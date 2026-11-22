@@ -13,7 +13,7 @@ mod common;
 
 use std::fs;
 
-use common::{CASES, STRINGS, SYNC, SYNC_LIMITS, corpus, manifest};
+use common::{CASES, STRINGS, SYNC, SYNC_LIMITS, corpus, manifest, templates};
 use tlmaccess_decode::canonical::{Field, Limits, check_schema, read};
 use tlmaccess_decode::grants::FIELDS as GRANTS;
 use tlmaccess_decode::policy::FIELDS as POLICY;
@@ -99,7 +99,7 @@ fn every_schema_of_the_corpus_has_plain_unique_names_in_order_and_no_cap_of_0() 
         ("sync proof", &SYNC[..]),
         ("policy", &POLICY[..]),
         ("case manifest", &CASES[..]),
-        ("strings manifest", &STRINGS[..]),
+        ("strings templates", &STRINGS[..]),
     ] {
         if let Err(rule) = check_schema(fields) {
             panic!("the {name} schema, field {rule}");
@@ -115,10 +115,5 @@ fn the_reader_parses_every_manifest_of_the_corpus_itself() {
             "{family}"
         );
     }
-    assert!(
-        !manifest("strings", &STRINGS)
-            .list("strings")
-            .unwrap()
-            .is_empty()
-    );
+    assert!(!templates(&STRINGS).list("strings").unwrap().is_empty());
 }

@@ -20,6 +20,11 @@ func manifest(t *testing.T, entries ...Entry) []byte {
 
 func entry(t *testing.T, id string, files map[string]string) Entry {
 	t.Helper()
+	return Entry{Files: filesOf(t, files), ID: id, Source: SourceAuthored, Want: Accept}
+}
+
+func filesOf(t *testing.T, files map[string]string) canon.Entries[string] {
+	t.Helper()
 	var pairs []canon.Entry[string]
 	for role, p := range files {
 		pairs = append(pairs, canon.Entry[string]{Name: role, Value: p})
@@ -28,7 +33,7 @@ func entry(t *testing.T, id string, files map[string]string) Entry {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return Entry{Files: e, ID: id, Source: SourceAuthored, Want: Accept}
+	return e
 }
 
 func TestLoadRefusesWhatItCannotTrust(t *testing.T) {

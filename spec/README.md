@@ -2,7 +2,7 @@
 
 This directory specifies the signed documents that tilism access hosts apply, precisely enough to write a second, independent reader of them from the text alone. The Go packages in this repository are the reference implementation. A reader written in another language is checked against this text and against the corpus in `testvectors/`.
 
-The specification covers the grants document that a server applies, the revocation records that take access away, the sync proof that says nothing is newer, the policy document that an owner signs for a tenant, the canonical JSON they are all written in, and the SSHSIG signatures that sign them. It also covers the read and call tokens that authenticate a call, and the protobuf messages that hosts and the coordinator exchange. The payloads of the host's applied-state, login and claims reports are specified too, and so are the request and the ask that an agent signs, the protocol by which the owner's tool asks a helper command to sign with an admin key, and the push by which the owner's device hands signed objects to a host directly. Last, it gives what a host that holds its own delegation checks before it signs an agent's certificate.
+The specification covers the grants document that a server applies, the revocation records that take access away, the sync proof that says nothing is newer, the policy document that an owner signs for a tenant, the canonical JSON they are all written in, and the SSHSIG signatures that sign them. It also covers the read and call tokens that authenticate a call, the document that an owner's device signs to change how the owner signs in to the console, and the protobuf messages that hosts and the coordinator exchange. The payloads of the host's applied-state, login and claims reports are specified too, and so are the request and the ask that an agent signs, the protocol by which the owner's tool asks a helper command to sign with an admin key, and the push by which the owner's device hands signed objects to a host directly. Last, it gives what a host that holds its own delegation checks before it signs an agent's certificate.
 
 ## Files
 
@@ -14,9 +14,11 @@ The specification covers the grants document that a server applies, the revocati
 | `revocation.md` | The revocation records, what each role may revoke, how a host applies them and the digest that covers them. |
 | `syncproof.md` | The sync proof: its document, its signer and the checks that a host makes on it. |
 | `hostreport.md` | The 3 signed reports of a host: the applied-state report, the login report and the claim report, their namespaces and the rules that the coordinator applies to them. |
-| `agentdoc.md` | The 2 documents that an agent signs: the request that it asks the owner to approve, and the ask that it sends the CA, with the clock window that readers apply. |
+| `agentdoc.md` | The 2 documents that an agent signs: the request that it asks the owner to approve, and the ask that it sends the CA, with the clock window that readers apply. It also gives the invite, the join, the seal and the join token by which a new agent joins. |
+| `pairing.md` | The pairing code that the owner types to approve a new key: its commitment, the order in which each flow commits and reveals, the confirmation code, how a typed code is read, and the join request of a new owner device that signs in. |
 | `policydoc.md` | The policy document, its chain and quorum, and the lookups every reader of it shares. |
 | `readauth.md` | The read token and the call token: their header, document, checks, namespaces and replay rules. |
+| `signin.md` | The sign-in method change document that an owner's device signs, and the checks the coordinator makes of it. |
 | `auditlog.md` | The rows of a tenant's activity log, their hash chain, and the cleartext members that a reader can check. |
 | `proto.md` | The open protobuf schema, its size caps and validation, and what the Connect wire layer enforces. |
 | `push.md` | The owner's push of grants documents and revocation records to a host over ssh, the envelope of each line, what the host does with it, and its answer. |
@@ -36,6 +38,8 @@ Every sentence that holds one of those words ends with a reference to the corpus
 A case of the `bundle` and `policydoc` families is a document in canonical form, a key that is trusted to sign it, and a detached signature. The verdict a case holds is what a reader decides about the signed bytes: `accept`, or `refuse` with a `reason`. The `reason` is the name of a refusal without its `Err` prefix, such as `NotCanonical`, `Key` or `Chain`. Each file has a table of the refusals its documents can give, and the rows of those tables use the same codes. A case of the `sshsig` family holds a signature, a message and a key, and also records what `ssh-keygen -Y verify` answered on each pinned version of OpenSSH. `testvectors/README.md` describes the layout of the corpus.
 
 The tables that list fields have 1 row for each key of the object. A field that is required is always present. A field that is optional is left out when it is empty, which `canonical-form.md` explains, and its row says what absence means. A limit written "at most N" is a limit on the number of elements or entries, and a limit written as a grammar names the grammar that is defined in the same file. Every number is a decimal integer unless a row says it is a decimal string.
+
+A describer, which shows the owner a document before a key signs it, shows an optional field that a document leaves out by what its table's "absent means" says, such as "any address" for an agent's `from`, and MUST NOT show it as `none`, as an empty value, or in any other words that read as nobody or nothing, because the owner would approve a wider document than they read. (no vector: what a describer shows, which no corpus case holds)
 
 ## Terms
 

@@ -17,7 +17,7 @@ import (
 	"github.com/tilism-labs/tilism-access/pkg/approval"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/testvectors"
+	"github.com/tilism-labs/tilism-access/pkg/texts"
 )
 
 func certOf(t *testing.T, w *world, id string) *ssh.Certificate {
@@ -315,13 +315,13 @@ func TestReuseSentenceIsTheManifestsText(t *testing.T) {
 		{"detection could not be asked", unchecked, "reuse-unchecked"},
 		{"a state that no code knows", detection(99), "reuse-unchecked"},
 	}
-	texts, err := testvectors.Strings()
+	templates, err := texts.Templates()
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			want := strings.NewReplacer("{until}", "15:04", "{host}", `"s2"`).Replace(texts[tc.id])
+			want := strings.NewReplacer("{until}", "15:04", "{host}", `"s2"`).Replace(templates[tc.id])
 			if got, err := reuseSentence(tc.state, until, "s2"); err != nil || got != want {
 				t.Errorf("reuseSentence = %q, %v, want %q", got, err, want)
 			}

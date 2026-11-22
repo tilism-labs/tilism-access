@@ -1,1 +1,0 @@
-{"strings":[{"id":"reuse-live","text":"Works until {until}. A second login on it raises an alarm."},{"id":"reuse-unavailable","text":"Works until {until}. Reuse detection is unavailable on {host}, so a second login on it may not raise an alarm."},{"id":"reuse-unchecked","text":"Works until {until}. Whether a second login on it raises an alarm could not be checked."}]}

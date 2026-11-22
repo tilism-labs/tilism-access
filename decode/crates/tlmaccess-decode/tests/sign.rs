@@ -265,7 +265,7 @@ fn a_plain_sign_refuses_an_sshsig_and_empty_stdin() {
 /// does not is refused before any describer reads the message. A key that does reaches the describer, which refuses the
 /// 1-byte message of this test as not described yet, as malformed, or, for a policy, a grants document, a key list or a
 /// revocation record, as no document of its kind.
-const NAMESPACES: [(&str, bool, bool); 24] = [
+const NAMESPACES: [(&str, bool, bool); 26] = [
     ("tlmaccess-grants", true, false),
     ("tlmaccess-grants-delegated", false, false),
     ("tlmaccess-revoke-owner", true, false),
@@ -281,11 +281,13 @@ const NAMESPACES: [(&str, bool, bool); 24] = [
     ("tlmaccess-cert-ask", false, false),
     ("tlmaccess-agent-invite", true, false),
     ("tlmaccess-agent-join", false, false),
+    ("tlmaccess-join-request", false, false),
     ("tlmaccess-policy", true, false),
     ("tlmaccess-keylist", true, false),
     ("tlmaccess-key-handle", true, false),
     ("tlmaccess-read", true, true),
     ("tlmaccess-call", true, true),
+    ("tlmaccess-signin-method", false, false),
     ("tlmaccess-key-check", true, false),
     ("tlmaccess-audit-head", false, false),
     ("tlmaccess-release", false, false),
@@ -319,10 +321,10 @@ fn each_key_signs_only_in_the_namespaces_that_its_role_signs() {
 
 #[test]
 fn a_namespace_that_sshsig_md_does_not_list_is_refused_as_unknown() {
-    let got = framed(KeyRole::Admin, &stdin("tlmaccess-console", b"x")).unwrap_err();
+    let got = framed(KeyRole::Admin, &stdin("tlmaccess-unlisted", b"x")).unwrap_err();
     assert_eq!(
         got,
-        Refusal::UnknownNamespace(Quoted::new("tlmaccess-console"))
+        Refusal::UnknownNamespace(Quoted::new("tlmaccess-unlisted"))
     );
 }
 

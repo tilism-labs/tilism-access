@@ -4,9 +4,11 @@ One corpus of signed inputs, with the verdict every implementation must reach on
 `ssh-keygen -Y verify` reached on each pinned OpenSSH version. The Go core, the Rust decoder and the Swift app test
 against this copy.
 
-The corpus so far is the `sshsig` family, which covers SSHSIG signatures, and the `bundle` and `policydoc` families,
-which cover the signed documents, and `strings`, which holds the sentences that a client shows. User certificates, KRLs
-and `authorized_keys` lines join with the first code that reads or renders them.
+The corpus so far is the `sshsig` family, which covers SSHSIG signatures, the `bundle` and `policydoc` families, which
+cover the signed documents, the `signer` family, which covers the requests that `tilism` sends a signing helper, and
+`strings`, which holds the escape and fill cases of the sentences that a client shows. User certificates, KRLs and `authorized_keys` lines join with
+the first code that reads or renders them. The `pairing` family, of `spec/pairing.md`'s worked examples, joins once that
+spec merges, because the corpus builds only on merged spec.
 
 ## Layout
 
@@ -25,8 +27,9 @@ and `authorized_keys` lines join with the first code that reads or renders them.
 - `vectest/` is the check that `pkg/bundle` and `pkg/policydoc` run on their family. It holds the family to an exact list
   of ids, and it requires that every exported `Err` sentinel of the package has a case or is named in that test's list of
   the sentinels that only a stateful check returns.
-- `strings/manifest.json` is canonical JSON of `id` and `text` that is written by hand, not by the generator. Its only
-  placeholders are `{until}` and `{host}`, and `Strings()` refuses any other brace and any id used twice.
+- `strings/escapes.json` is canonical JSON of `escapes` that is written by hand, not by the generator. "The escapes
+  vectors" below gives its fields.
+- `signer/manifest.json` is canonical JSON with 1 entry per case, and "The signer family" below gives its fields.
 - `vectors.go` is the Go loader, package `github.com/tilism-labs/tilism-access/testvectors`, which embeds the corpus.
 
 ## The document families
@@ -48,6 +51,58 @@ clock or a store (`CheckFirst`, `CheckNext`, `Check`, `Admit`, `DelegateAllows` 
 cases of the corpus, and their refusals stay with the package's own tests. Each package's `corpus_test.go` names the
 sentinels that only those checks return, with the checks. A case joins for a stateful check when a second implementation
 makes that check.
+
+## The escapes vectors
+
+The sentences that a client shows are templates of shipped code, so they are `pkg/texts/strings.json` and not part of
+the corpus. The package doc of `pkg/texts` (`doc.go`) gives their slots, the escape rule, the contract of `Fill` and
+`FillList`, and the list join. The corpus keeps the cases that every language runs against its own escape and fill of
+those templates.
+
+`strings/escapes.json` holds an `escapes` list. A case of the escape alone has `input`, the hex of the bytes, and
+`want`, the escaped text. A case of a fill has `id`, a template of `pkg/texts/strings.json`, `values`, which maps each
+slot to the hex of its value, and `want`, the filled text. Hex keeps a byte from hiding behind a JSON escape.
+`Escapes()` decodes the hex and refuses a case of neither form or of both (`ErrEscapeCase`), and Go runs the cases in
+`pkg/texts`' `TestEscapeAndFillPassTheSharedVectors`.
+
+## The signer family
+
+A case of `signer` is a request to a signing helper (`spec/signer.md`): the bytes on its stdin, what the helper knows
+besides them, and the verdict that a conforming helper reaches. Every case is built in Go, so there is no `source`, and
+nothing in it is a signature, so there is no `namespace` and no `openssh`. The helper's key is
+`keys/ecdsa-p256.pub`, since an exec key is P-256, and every baseline names it as an admin key, because the helper
+refuses a key that its baseline does not name. The expected `Description`, `to_sign` and agent keys of an accept are the
+decoder's own fixtures in `decode/`, keyed by case id, and are not part of the corpus.
+
+An entry has these fields.
+
+- `argv` is the call after `PREFIX`, without `--presence`, 1 token per element: `["sign"]`, `["sign","--message-stdin"]`,
+  `["sign-first-publish"]`, `["sign-publish"]`, `["sign-host-certs"]` or
+  `["forget-first-publish","sha256:<64 hex>"]`.
+- `want` is the helper's verdict, `accept` or `refuse`.
+- `answer` is set exactly on a refusal. It is 1 answer of signer.md's "Answers" table, which the helper's stderr starts
+  with, or `other` for that table's "any other failure", whose stderr starts with none of them.
+- `reason` is the Go sentinel without `Err`, such as `Shape` or `PlainSSHSIG`, set when Go refuses the request before
+  the helper runs. It is set only on a refusal, because the helper repeats each check that Go makes first, and an empty
+  `reason` on a refusal is a check that only the helper makes.
+- `digest` is the 64 lower-case hex digits of the digest line, which signer.md's `sign-host-certs` defines. It is set
+  exactly on a `sign-host-certs` accept.
+- `files` maps `stdin` (`stdin/<id>.bin`, the exact bytes on the helper's stdin, empty for `forget-first-publish`) and
+  `context` (`context/<id>.json`) in every case, and `baseline` (`baseline/<id>.bin`, the signed message bytes of the
+  helper's stored policy) when the helper holds one. `sign-publish`, `sign-host-certs` and `sign --message-stdin` of a
+  later policy carry a baseline, and the other calls carry one only when the case is about it.
+
+A case id is `<call>-<want>-<what>`. `<call>` is `sign`, `sign-message`, `sign-first-publish`, `sign-publish`,
+`sign-host-certs` or `forget-first-publish`, and `<what>` is lower-case words joined by `-`. `LoadSigner()` computes the
+prefix from `argv` and `want` and compares it, so a copied case with a stale id fails.
+
+A context is canonical JSON of `now`, the helper's clock in whole Unix seconds, and `role`, `admin` or `read`. The
+version and hash of the baseline are not fields, so a context can't disagree with its baseline: a runner computes the
+hash as the SHA-256 of the baseline's bytes and reads the version from the parsed document. A field such as the tenant
+or a server's base joins in the PR that adds the first case that needs it.
+
+`LoadSigner()` holds every case to these rules and decodes each context with no unknown field. What Go makes of each
+case is `internal/signer`'s corpus test, and what the decoder makes of it is the runner in `decode/`.
 
 ## OpenSSH versions
 

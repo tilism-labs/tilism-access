@@ -1,6 +1,6 @@
-// Package testvectors holds the corpus every implementation tests against: signed inputs with the verdict tilism
-// reaches on each, and the verdict that ssh-keygen -Y verify reached on each pinned OpenSSH version. The corpus is
-// embedded, so a test that loads it needs no path, no container and no network.
+// Package testvectors holds the corpus every implementation tests against: signed inputs with the verdict tilism reaches
+// on each, and the verdict that ssh-keygen -Y verify reached on each pinned OpenSSH version. The corpus is embedded, so
+// a test that loads it needs no path, no container and no network.
 package testvectors
 
 import (
@@ -11,14 +11,13 @@ import (
 	"path"
 	"regexp"
 	"strings"
-	"unicode"
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
 )
 
 // The private halves of keys/ are not embedded; a test never needs one.
 //
-//go:embed README.md keys/*.pub sshsig bundle policydoc strings
+//go:embed README.md keys/*.pub sshsig bundle policydoc strings signer
 var corpus embed.FS
 
 // Entry is 1 case of a manifest. Its fields are in the order RFC 8785 writes them.
@@ -40,9 +39,22 @@ type Entry struct {
 	Want string `bundle:"want"`
 }
 
-type Manifest struct {
-	Cases canon.List[Entry] `bundle:"cases"`
+type manifestOf[E any] struct {
+	Cases canon.List[E] `bundle:"cases"`
 }
+
+type Manifest = manifestOf[Entry]
+
+type caseEntry interface {
+	caseID() string
+	caseFiles() canon.Entries[string]
+	check() error
+}
+
+func (e Entry) caseID() string                   { return e.ID }
+func (e Entry) caseFiles() canon.Entries[string] { return e.Files }
+
+func (Entry) check() error { return nil }
 
 const (
 	Accept = "accept"
@@ -71,86 +83,48 @@ func Load(family string) ([]Case, error) { return LoadFS(corpus, family) }
 
 // LoadFS is Load over any file system whose root holds the families.
 func LoadFS(fsys fs.FS, family string) ([]Case, error) {
-	raw, err := fs.ReadFile(fsys, path.Join(family, "manifest.json"))
+	read, err := readFamily[Entry](fsys, family)
 	if err != nil {
-		return nil, fmt.Errorf("testvectors: %w", err)
+		return nil, err
 	}
-	var m Manifest
-	if _, err := canon.Decode(raw, limits, &m); err != nil {
-		return nil, fmt.Errorf("testvectors: %s manifest: %w", family, err)
-	}
-	cases := make([]Case, 0, m.Cases.Len())
-	for _, e := range m.Cases.All() {
-		c := Case{Entry: e, files: make(map[string][]byte, e.Files.Len())}
-		for f := range e.Files.All() {
-			// An escaping path is not a valid fs path once cleaned, so the file system refuses it.
-			b, err := fs.ReadFile(fsys, path.Join(family, f.Value))
-			if err != nil {
-				return nil, fmt.Errorf("testvectors: %s case %q, file %q: %w", family, e.ID, f.Name, err)
-			}
-			c.files[f.Name] = b
-		}
-		cases = append(cases, c)
+	cases := make([]Case, len(read))
+	for i, r := range read {
+		cases[i] = Case{Entry: r.entry, files: r.files}
 	}
 	return cases, nil
 }
 
-// The only placeholders that a text of the strings manifest may hold. A text with any other brace is refused by
-// [Strings].
-const (
-	PlaceholderUntil = "{until}"
-	PlaceholderHost  = "{host}"
-)
-
-var (
-	ErrDuplicateID = errors.New("testvectors: a strings manifest id is used twice")
-	ErrPlaceholder = errors.New("testvectors: a strings manifest text has a placeholder that is not one of the 2")
-	ErrText        = errors.New("testvectors: a strings manifest id or text is empty or has a character that is not printable")
-)
-
-var stringsLimits = canon.Limits{MaxBytes: 64 << 10, MaxDepth: 4, MaxKey: 16, MaxString: 512, MaxEntries: 64, MaxValues: 512, MaxHeld: 1 << 20}
-
-func printable(s string) bool {
-	return s != "" && strings.IndexFunc(s, func(r rune) bool { return !unicode.IsPrint(r) }) < 0
+type filed[E any] struct {
+	entry E
+	files map[string][]byte
 }
 
-// Text is 1 user-facing string of the strings manifest. Its fields are in the order RFC 8785 writes them.
-type Text struct {
-	ID   string `bundle:"id"`
-	Text string `bundle:"text"`
-}
-
-type stringsManifest struct {
-	Strings canon.List[Text] `bundle:"strings"`
-}
-
-// Strings returns, by id, the texts of the embedded corpus that a client shows a person. It fails on a manifest that is
-// not canonical or has a field the schema does not, a reused id ([ErrDuplicateID]), an empty or unprintable id or text
-// ([ErrText]), a brace beyond the 2 placeholders ([ErrPlaceholder]), or a text over [stringsLimits].
-func Strings() (map[string]string, error) { return stringsFS(corpus) }
-
-func stringsFS(fsys fs.FS) (map[string]string, error) {
-	raw, err := fs.ReadFile(fsys, "strings/manifest.json")
+// readFamily decodes the manifest of family as cases of E, holds each to its check, and reads the files that each
+// names, in manifest order.
+func readFamily[E caseEntry](fsys fs.FS, family string) ([]filed[E], error) {
+	raw, err := fs.ReadFile(fsys, path.Join(family, "manifest.json"))
 	if err != nil {
 		return nil, fmt.Errorf("testvectors: %w", err)
 	}
-	var m stringsManifest
-	if _, err := canon.Decode(raw, stringsLimits, &m); err != nil {
-		return nil, fmt.Errorf("testvectors: strings manifest: %w", err)
+	var m manifestOf[E]
+	if _, err := canon.Decode(raw, limits, &m); err != nil {
+		return nil, fmt.Errorf("testvectors: %s manifest: %w", family, err)
 	}
-	bare := strings.NewReplacer(PlaceholderUntil, "", PlaceholderHost, "")
-	out := make(map[string]string, m.Strings.Len())
-	for _, s := range m.Strings.All() {
-		if !printable(s.ID) || !printable(s.Text) {
-			return nil, fmt.Errorf("%w: %q", ErrText, s.ID)
+	out := make([]filed[E], 0, m.Cases.Len())
+	for _, e := range m.Cases.All() {
+		if err := e.check(); err != nil {
+			return nil, fmt.Errorf("testvectors: %s case %q: %w", family, e.caseID(), err)
 		}
-		if _, seen := out[s.ID]; seen {
-			return nil, fmt.Errorf("%w: %q", ErrDuplicateID, s.ID)
+		files := make(map[string][]byte, e.caseFiles().Len())
+		for f := range e.caseFiles().All() {
+			// An escaping path is not a valid fs path once cleaned, so the file system refuses it.
+			b, err := fs.ReadFile(fsys, path.Join(family, f.Value))
+			if err != nil {
+				return nil, fmt.Errorf("testvectors: %s case %q, file %q: %w", family, e.caseID(), f.Name, err)
+			}
+			files[f.Name] = b
 		}
-		if strings.ContainsAny(bare.Replace(s.Text), "{}") {
-			return nil, fmt.Errorf("%w: %q", ErrPlaceholder, s.ID)
-		}
-		out[s.ID] = s.Text
+		out = append(out, filed[E]{entry: e, files: files})
 	}
 	return out, nil
 }

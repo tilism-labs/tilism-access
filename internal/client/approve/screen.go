@@ -13,7 +13,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/policy"
 	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	"github.com/tilism-labs/tilism-access/testvectors"
+	"github.com/tilism-labs/tilism-access/pkg/texts"
 )
 
 // detection is what this device knows of whether a 2nd login with a root certificate would raise the reuse alarm on the
@@ -28,19 +28,19 @@ const (
 	unavailable
 )
 
-// reuseSentence is the text of the testvectors strings manifest for detection, with until in UTC (HH:MM). The app tests
-// against the same manifest, so the CLI and the app say the same thing.
+// reuseSentence is the text of pkg/texts' templates for detection, with until in UTC (HH:MM). The app reads the same
+// templates, so the CLI and the app say the same thing.
 func reuseSentence(d detection, until time.Time, host string) (string, error) {
 	id := cmp.Or(map[detection]string{live: "reuse-live", unavailable: "reuse-unavailable"}[d], "reuse-unchecked")
-	texts, err := testvectors.Strings()
+	templates, err := texts.Templates()
 	if err != nil {
 		return "", fmt.Errorf("the reuse sentence can't be read, so nothing was signed: %w", err)
 	}
-	text, ok := texts[id]
+	text, ok := templates[id]
 	if !ok {
 		return "", fmt.Errorf("the strings manifest has no text %q, so nothing was signed", id)
 	}
-	return strings.NewReplacer(testvectors.PlaceholderUntil, until.UTC().Format("15:04"), testvectors.PlaceholderHost, policy.Verbatim(host)).Replace(text), nil
+	return strings.NewReplacer(texts.PlaceholderUntil, until.UTC().Format("15:04"), texts.PlaceholderHost, policy.Verbatim(host)).Replace(text), nil
 }
 
 // show writes what the owner is about to sign, with every value that a document or an agent holds quoted by

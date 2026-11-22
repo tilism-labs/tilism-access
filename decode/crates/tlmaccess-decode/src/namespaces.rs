@@ -45,9 +45,11 @@ const fn entry(
 /// direction.
 ///
 /// `NOBODY` is for the namespaces that only other keys sign in (delegates, the narrowing key, sync keys, hosts, agents,
-/// the coordinator's audit-head key, the release key) and for `tlmaccess-agent-invite-approval`, which is reserved and
-/// never signed by anyone. `tlmaccess-read` and `tlmaccess-call` are signed by any key the policy trusts (readauth.md),
-/// and the read key signs the agent revocation (revocation.md).
+/// a new owner device that sends a join request, the coordinator's audit-head key, the release key) and for
+/// `tlmaccess-agent-invite-approval`, which is reserved and never signed by anyone. `tlmaccess-signin-method` is
+/// NOBODY until the decoder describes it (signin.md, from v0.2), so no helper signs in it before then.
+/// `tlmaccess-read` and `tlmaccess-call` are signed by any key the policy trusts (readauth.md), and the read key signs
+/// the agent revocation (revocation.md).
 static TABLE: &[Entry] = &[
     entry(grants::NAMESPACE, ADMIN, Some(grants::describe)),
     entry(grants::DELEGATED_NAMESPACE, NOBODY, None),
@@ -72,6 +74,7 @@ static TABLE: &[Entry] = &[
     entry("tlmaccess-cert-ask", NOBODY, None),
     entry(agent_invite::NAMESPACE, ADMIN, Some(agent_invite::describe)),
     entry("tlmaccess-agent-join", NOBODY, None),
+    entry("tlmaccess-join-request", NOBODY, None),
     entry(policy::NAMESPACE, ADMIN, Some(policy::describe)),
     entry(keylist::NAMESPACE, ADMIN, Some(keylist::describe)),
     entry(key_handle::NAMESPACE, ADMIN, Some(key_handle::describe)),
@@ -85,6 +88,7 @@ static TABLE: &[Entry] = &[
         ADMIN_OR_READ,
         Some(readauth::describe_call),
     ),
+    entry("tlmaccess-signin-method", NOBODY, None),
     entry(key_check::NAMESPACE, ADMIN, Some(key_check::describe)),
     entry("tlmaccess-audit-head", NOBODY, None),
     entry("tlmaccess-release", NOBODY, None),

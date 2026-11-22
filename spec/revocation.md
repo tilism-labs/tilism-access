@@ -61,7 +61,7 @@ An entry says what one record revokes. Exactly 1 of 5 shapes is legal, and the s
 | `id` | string | optional | 1 to 128 printable ASCII characters, none of them a space or `#` | The key ID of a certificate under `ca`. A KRL's text form ends a line at `#` and trims the space around an ID, so either would revoke another ID than the one named. |
 | `principal` | string | optional | `account@host`, where the account matches `[a-z_][a-z0-9_+-]{0,40}`, is not reserved and the host is a server name (bundle.md) | A principal, under `ca`, to remove from every line of that CA. |
 | `command` | string | optional | printable ASCII with no double quote and no backslash, not empty | With `principal`, the forced command that selects 1 kind of line. |
-| `not_after` | integer | optional | an integer from 1 to 2^53-1 | The certificate's own expiry as a Unix time in seconds. Only a serial or an ID entry may carry it. Absent means the entry stays until an owner clears it. |
+| `not_after` | integer | optional | an integer from 1 to 2^53-1 | A Unix time in seconds no earlier than the certificate's own expiry, which is the certificate's expiry when the writer knows it. Only a serial or an ID entry may carry it. Absent means the entry stays until an owner clears it. |
 | `of` | object | optional | a reference object | Where this entry was first added, when it consolidates an earlier entry under a new key. Absent means the entry is an original. |
 
 The reserved account names are `toor`, `tlmaccess-probe`, `tilism-access`, `_tilism-access`, `sync`, `shutdown`, `halt` and `operator`, and a principal whose account part is one of them MUST be refused with `Name`. (no vector: no case has a reserved principal) A principal, a certificate ID or a forced command outside its grammar MUST be refused with `Name`. (no vector: no case has a malformed principal, ID or command)
@@ -178,7 +178,7 @@ An entry stops counting when its `not_after` is present and the host's time high
 
 The host keeps a high-water mark of the time it has seen, in its own state, and it MUST NOT let the mark decrease. Every rule in this file that reads the time reads the mark and not the wall clock, so moving the clock back revives nothing. The week of grace covers a wrong host clock and a certificate expiry that was signed in advance. A host whose applied document has sync keys MUST NOT raise the mark past the `ts` of the latest sync proof it verified plus 10 minutes, so that a clock that runs fast once cannot spend every record for good, and so that its reports stay within the coordinator's bound on `time_mark` (hostreport.md, "What the coordinator checks", rule 2). Such a host that has verified no proof yet does not raise the mark at all. (no vector: the rule needs a clock)
 
-An entry with no `not_after` stays until an owner clears it. The record's ID stays in the host's set while the record is live, whether or not its entries still count.
+An entry with no `not_after` stays until an owner clears it. A writer that revokes a login certificate whose expiry it can't prove, such as one that a coordinator left out of a listing, writes its own clock plus 90,000 seconds. No login certificate outlives that, because each lifetime is at most 86,400 seconds (policydoc.md), which leaves 3,600 seconds for a start that a CA set ahead of the writer's clock, and the week of grace above covers a clock that is wrong by more. A writer MUST NOT write a `not_after` earlier than the certificate's expiry, because the entry would stop counting while the certificate still logs in. (no vector: a rule of the writer, which needs a clock) The record's ID stays in the host's set while the record is live, whether or not its entries still count.
 
 A record is spent when it has at least 1 `add` entry, every entry carries `not_after`, each is more than 7 days past the mark, and it holds no clear and no retire. A record that holds a clear or a retire is never spent, because dropping it would bring back what it ended. A spent record leaves the host's set and the coordinator's set, and the host and the coordinator both MUST use the one mark that the host put in the report that carried the proof's nonce, so that they drop the same records. (no vector: the rule needs a clock)
 
@@ -192,7 +192,7 @@ Any role may consolidate its own active entries into a new record. Each consolid
 
 ## Limits
 
-A role has a cap on its entries in force on 1 server, and the host and the coordinator also bound what they store. The owner has no cap on entries in force, because refusing a lost-device revocation would be worse than a large revocation list.
+A role has a cap on its entries in force on 1 server, and the host and the coordinator also bound what they store. The owner has no cap on entries in force, because refusing a lost-device revocation would be worse than a large revocation list. What a host and a coordinator store still bounds the owner's records, so an owner record past its room is refused with `Cap`, whether or not it meets `admin_threshold` ("What is stored").
 
 ### Entries in force
 
@@ -286,13 +286,19 @@ A host that withholds or loses a revocation produces a digest that differs, so n
 For each record that arrives, a host does the following in this order. A step that fails ends the work on that record, and a host MUST NOT parse a record before its signature has been checked. (no vector: the order of checks is not observable from a signed message)
 
 1. It reads the object from its inbox, at most 64 KiB for a record, with at most 16 signatures, and it refuses 2 signatures from the same key before it hashes anything. (no vector: the framing around the object and its signatures is a host input, and the corpus holds signed messages only)
-2. It selects the role and the key set from the namespace and the applied grants document, and verifies the signatures under those keys with the rules of sshsig.md. A signature by a key outside the set is refused and counted, and the record is not parsed. [vector: sshsig/refusal-untrusted-key-hash-sha384]
+2. It selects the role and the key set from the namespace and the applied grants document, and verifies the signatures under those keys with the rules of sshsig.md. A signature by a key outside the set is ignored, as sshsig.md's rules for a list of signatures say, so a stray signature cannot refuse a record that keys of the set signed. A record that no key of the set signed well is refused and counted, and is not parsed. [vector: sshsig/refusal-untrusted-key-hash-sha384]
 3. It parses the verified bytes in the type that the namespace selects, with the rules of canonical-form.md and of this file. [vector: bundle/revoke-owner-accept-every-entry-shape]
 4. It admits the record, as the admission section says.
 5. It keeps the record and its verdict in its set, and it keeps the copy with the most signatures when it has 2.
 6. It renders the grants document minus the active entries, and it reports its records digest.
 
 A host that cannot admit a record because the grants document it needs has not applied yet refuses the record and keeps it, and admits it again when a document that could change the refusal applies, as "Admission" says. (no vector: a host-only rule that needs a sequence of documents)
+
+## Describing a record
+
+A describer that shows the owner a record before a key signs it MUST name what each clear and each retire ends, and never only a record ID or a hash, because ending a revocation gives access back. For a clear, that's the entry that the reference names, and the description says that the clear also ends every entry that consolidates it ("Clears"). For a retire, it's every entry of the target record. Each entry is named by its fields, which are the key's fingerprint, or the CA with the serial, the ID, or the principal with the command for a line entry, and by its role, its scope and the words that its revocation ends. (no vector: what a describer shows, which no corpus case holds)
+
+The describer takes each record that a clear or a retire names from its caller, which is the request of `sign-record` for a helper (signer.md), and holds it only when the SHA-256 of its bytes is the named ID ("The record ID"), so the caller can't swap in another record. When it doesn't hold a named record, or a reference's `index` is past the end of that record's `add`, the describer MUST refuse to show an approval for the record, because the owner would approve an end of revocation they can't see. (no vector: what a describer shows, which no corpus case holds)
 
 ## Refusals
 

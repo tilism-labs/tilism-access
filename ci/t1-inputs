@@ -80,5 +80,6 @@ pkg/readauth/
 pkg/routinecert/
 pkg/sshsig/
 pkg/svc/
+pkg/texts/
 proto/
 testvectors/

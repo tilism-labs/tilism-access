@@ -71,8 +71,20 @@ pub fn corpus() -> PathBuf {
 
 /// The manifest of 1 family of the corpus, read by the reader under test.
 pub fn manifest(family: &str, fields: &'static [Field]) -> Object {
-    let path = corpus().join(family).join("manifest.json");
-    let bytes = fs::read(&path).unwrap_or_else(|err| panic!("{}: {err}", path.display()));
+    read_manifest(&corpus().join(family).join("manifest.json"), fields)
+}
+
+/// The client strings templates, which live in pkg/texts beside the Go code that fills them, read by the reader under
+/// test.
+pub fn templates(fields: &'static [Field]) -> Object {
+    read_manifest(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../pkg/texts/strings.json"),
+        fields,
+    )
+}
+
+fn read_manifest(path: &Path, fields: &'static [Field]) -> Object {
+    let bytes = fs::read(path).unwrap_or_else(|err| panic!("{}: {err}", path.display()));
     read(&bytes, &MANIFEST_LIMITS, fields).unwrap_or_else(|err| panic!("{}: {err}", path.display()))
 }
 
