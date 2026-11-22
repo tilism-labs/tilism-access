@@ -3,10 +3,12 @@ package coordinator
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"sync"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect/v2"
 
@@ -42,13 +44,18 @@ func (f *agentFake) asked() (version uint64, header string) {
 
 func startAgentFake(t *testing.T, f *agentFake) *svc.Service {
 	t.Helper()
+	return startAgentFakeWith(t, f, nil)
+}
+
+func startAgentFakeWith(t *testing.T, f *agentFake, connState func(net.Conn, http.ConnState)) *svc.Service {
+	t.Helper()
 	server := wire.NewServer()
 	agentv1connect.RegisterAgentServiceHandler(server.Connect(), f)
 	next, err := wire.Handler(server)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	ts := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		header := r.Header.Get(readauth.Header)
 		f.mu.Lock()
 		f.header = header
@@ -59,6 +66,9 @@ func startAgentFake(t *testing.T, f *agentFake) *svc.Service {
 		}
 		next.ServeHTTP(w, r)
 	}))
+	ts.EnableHTTP2 = true
+	ts.Config.ConnState = connState
+	ts.StartTLS()
 	t.Cleanup(ts.Close)
 	s, err := svc.New(ts.URL, svc.LeafPin(ts.Certificate().Raw).String(), "", "")
 	if err != nil {
@@ -119,5 +129,41 @@ func TestAgentGetPolicySaysWhyItWasRefused(t *testing.T) {
 				t.Errorf("the service was asked for version %d with the read header %q, want version 7 and a token", version, header)
 			}
 		})
+	}
+}
+
+func TestACallLeavesNoConnectionOpen(t *testing.T) {
+	var mu sync.Mutex
+	states := map[net.Conn]http.ConnState{}
+	f := &agentFake{answer: func() (*agentv1.AgentServiceGetPolicyResponse, error) {
+		return &agentv1.AgentServiceGetPolicyResponse{Policy: &commonv1.Entry{Object: []byte("policy")}}, nil
+	}}
+	s := startAgentFakeWith(t, f, func(c net.Conn, state http.ConnState) {
+		mu.Lock()
+		defer mu.Unlock()
+		states[c] = state
+	})
+	sign := func(_, _ string, _ []byte) (string, error) { return "a read token", nil }
+	if _, _, err := AgentGetPolicy(t.Context(), s, "11111111-2222-4333-8444-555555555555", sign, 7); err != nil {
+		t.Fatal(err)
+	}
+	open := func() (open, all int) {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, state := range states {
+			if state != http.StateClosed {
+				open++
+			}
+		}
+		return open, len(states)
+	}
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		n, all := open()
+		if all > 0 && n == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d of the %d connections of the call are still open after it returned", n, all)
+		}
 	}
 }

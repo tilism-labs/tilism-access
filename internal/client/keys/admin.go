@@ -97,6 +97,10 @@ func (a Admin) open(ctx context.Context, k Key) (*gate.Gate, ssh.PublicKey, erro
 	if err != nil {
 		return nil, nil, fmt.Errorf("the public key recorded for %s: %w", k.Label, err)
 	}
+	// A call into the app opens no file that the state names, so its refusal comes before the key file's check.
+	if err := signer.CheckCallbackConfig(ctx, k.Signer); err != nil {
+		return nil, nil, err
+	}
 	if mustBeEncrypted(k.Signer.Kind, false) {
 		switch err := requireEncrypted(k.Signer.Path); {
 		case errors.Is(err, errNotEncrypted):

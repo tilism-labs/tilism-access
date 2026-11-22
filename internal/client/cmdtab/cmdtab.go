@@ -15,6 +15,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
+	"github.com/tilism-labs/tilism-access/internal/signer"
 )
 
 const Description = "tilism access: the owner and agent command line"
@@ -87,7 +88,11 @@ type Entry struct {
 	Raw     Raw
 	// ToolExit lets the handler choose any exit code, because hook returns its tool's. Other commands are held to 0 to 6.
 	ToolExit bool
-	Handler  Handler
+	// InCall lets a call into the app ([signer.InProcess]) run the command, which Dispatch refuses for every other one. A
+	// call has no process of its own, so mark a command only when no use of the process on its path is left that is not
+	// allowed as not reached.
+	InCall  bool
+	Handler Handler
 }
 
 type Table []Entry
@@ -204,6 +209,12 @@ func Dispatch(ctx context.Context, t Table, env Env, args []string) int {
 		}
 		return ExitUsage
 	}
+	if signer.InProcess(ctx) {
+		if err := t.callRefusal(env, p, args); err != nil {
+			say(env.Stderr, "tilism: %v\n", err)
+			return ExitUsage
+		}
+	}
 	if code, asked := t.answerHelp(env, p); asked {
 		return code
 	}
@@ -215,6 +226,47 @@ func Dispatch(ctx context.Context, t Table, env Env, args []string) int {
 		reportError(env.Stderr, runtime.GOOS, msg, env.Terminal)
 	}
 	return exitCode(err, p.entry.ToolExit)
+}
+
+// callRefusal is why a call into the app ([signer.InProcess]) does not run what p holds, or nil when it runs it. A call
+// runs only a command marked [Entry.InCall], and refuses a relative --state, --agent-dir, TILISM_STATE or
+// TILISM_AGENT_DIR, which would resolve against the app's working directory. Dispatch asks it before any handler or help,
+// so nothing of a call resolves a path first.
+func (t Table) callRefusal(env Env, p *parsed, args []string) error {
+	if p.entry == nil || !p.entry.InCall {
+		return t.notInCall(args)
+	}
+	if name := localstate.Relative(env.Machine.Getenv, p.call.State, p.call.AgentDir); name != "" {
+		return fmt.Errorf("a call into the app takes only an absolute path for its state, and %s is relative", name)
+	}
+	return nil
+}
+
+func (t Table) notInCall(what any) error {
+	return fmt.Errorf("a call into the app runs only %s, and not %q", t.inCallNames(), what)
+}
+
+// handOff runs the command name of c's table with c, and holds it to the InCall mark that Dispatch holds c's own to, so
+// that a call runs only what the table marks.
+func (c *Call) handOff(ctx context.Context, name string) error {
+	e := c.Table.find(name)
+	switch {
+	case e == nil:
+		return fmt.Errorf("cmdtab: no command %s to hand %s to", name, c.Entry.Name)
+	case signer.InProcess(ctx) && !e.InCall:
+		return &ExitError{ExitUsage, c.Table.notInCall(name)}
+	}
+	return e.Handler(ctx, c)
+}
+
+func (t Table) inCallNames() string {
+	var names []string
+	for _, e := range t {
+		if e.InCall {
+			names = append(names, e.Name)
+		}
+	}
+	return strings.Join(names, ", ")
 }
 
 func reportError(w io.Writer, goos, msg string, terminal bool) {

@@ -2,12 +2,16 @@ package cmdtab
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"reflect"
 	"runtime"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/tilism-labs/tilism-access/internal/client/machine"
+	"github.com/tilism-labs/tilism-access/internal/signer"
 )
 
 func modeCombinations() []Set {
@@ -161,5 +165,43 @@ func TestACommandThatIsNotBuiltExitsOneAndSaysSo(t *testing.T) {
 	code := Dispatch(t.Context(), Commands(), Env{Stdout: &out, Stderr: &errOut}, []string{"host", "list"})
 	if code != ExitFailed || errOut.String() != "tilism: host list is not built yet\n" || out.Len() != 0 {
 		t.Errorf("host list = %d, stdout %q, stderr %q", code, out.String(), errOut.String())
+	}
+}
+
+func TestACallIntoTheAppRunsOnlyTheCommandsMarkedForIt(t *testing.T) {
+	var ran string
+	handler := func(_ context.Context, c *Call) error { ran = c.Entry.Name; return nil }
+	table := Table{
+		{Name: "pending", Sets: Owner, InCall: true, Handler: handler},
+		{Name: "scan", Sets: Owner, Handler: handler},
+		{Name: "key list", Sets: Owner, InCall: true, Handler: handler},
+		{Name: "key add", Sets: Owner, Args: "LABEL", Handler: handler},
+		{Name: "deny", Sets: Owner, InCall: true, Handler: func(ctx context.Context, c *Call) error { return c.handOff(ctx, "scan") }},
+	}
+	call := signer.WithCallbacks(t.Context(), func([]string, []byte) ([]byte, []byte, int, error) { return nil, nil, 1, nil }, nil)
+	rows := []struct {
+		name string
+		ctx  context.Context
+		args []string
+		ran  string
+	}{
+		{"a marked command", call, []string{"pending"}, "pending"},
+		{"a command that is not marked", call, []string{"scan"}, ""},
+		{"a noun alone", call, []string{"key"}, ""},
+		{"the help of no command", call, []string{"--help"}, ""},
+		{"another command of a noun whose other command is marked", call, []string{"key", "add", "x"}, ""},
+		{"a marked command that hands off to one that is not marked", call, []string{"deny"}, ""},
+		{"a command that is not marked, outside a call", t.Context(), []string{"scan"}, "scan"},
+	}
+	for _, r := range rows {
+		t.Run(r.name, func(t *testing.T) {
+			ran = ""
+			var out, errOut bytes.Buffer
+			code := Dispatch(r.ctx, table, Env{Machine: machine.New(func(string) string { return "" }), Stdout: &out, Stderr: &errOut}, r.args)
+			refused := code == ExitUsage && strings.Contains(errOut.String(), "a call into the app runs only pending, key list")
+			if ran != r.ran || refused != (r.ran == "") {
+				t.Errorf("%q exited %d and ran %q, want %q: %s", r.args, code, ran, r.ran, errOut.String())
+			}
+		})
 	}
 }

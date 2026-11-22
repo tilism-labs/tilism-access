@@ -61,10 +61,38 @@ func checkNamespace(namespace string) error {
 	return nil
 }
 
-// OpenSSHVerifier checks an SSHSIG signature with this package and with `ssh-keygen -Y verify`, and accepts it only
-// when both accept. It is the entry point for any component that acts on a signature, and it is safe for concurrent
-// use.
+// OpenSSHVerifier checks an SSHSIG signature with this package and with a second check, `ssh-keygen -Y verify` or the
+// iPhone app's own, and accepts it only when both accept. The zero OpenSSHVerifier has no second check, so every check
+// with it is [ErrCannotVerify].
 type OpenSSHVerifier struct {
+	second secondCheck
+}
+
+// secondCheck is the second check of 1 signature: nil for Good, an error that wraps [ErrOpenSSHRefused] for Refused,
+// and one that wraps [ErrCannotVerify] for NoVerdict. The caller has checked the namespace against namespaceForm, and
+// the check neither changes nor keeps msg and armored.
+type secondCheck interface {
+	check(ctx context.Context, pk ssh.PublicKey, namespace string, msg, armored []byte) error
+	String() string
+}
+
+func newVerifier(ctx context.Context, second secondCheck) (*OpenSSHVerifier, error) {
+	v := &OpenSSHVerifier{second: second}
+	if err := v.probe(ctx); err != nil {
+		return nil, err
+	}
+	return v, nil
+}
+
+// secondOf is v's second check, and [ErrCannotVerify] for a verifier that no constructor made.
+func (v *OpenSSHVerifier) secondOf() (secondCheck, error) {
+	if v == nil || v.second == nil {
+		return nil, fmt.Errorf("%w: this verifier has no second check, and NewOpenSSHVerifier makes one that has", ErrCannotVerify)
+	}
+	return v.second, nil
+}
+
+type keygen struct {
 	path    string
 	scratch string
 	timeout time.Duration
@@ -72,6 +100,8 @@ type OpenSSHVerifier struct {
 	// the tests set it; every verifier [NewOpenSSHVerifier] returns checks up to the root.
 	trustedAbove string
 }
+
+func (*keygen) String() string { return "ssh-keygen" }
 
 // NewOpenSSHVerifier returns a verifier that runs the ssh-keygen at path with its working files under scratch, which
 // only the current user may enter and whose ancestors no one else may write. It returns [ErrOpenSSHMissing] when there
@@ -89,29 +119,26 @@ func newOpenSSHVerifier(ctx context.Context, path, scratch, trustedAbove string)
 	if err != nil || !st.Mode().IsRegular() || st.Mode().Perm()&0o111 == 0 {
 		return nil, fmt.Errorf("%w: %q is not an executable file", ErrOpenSSHMissing, clip(path))
 	}
-	v := &OpenSSHVerifier{path: path, scratch: scratch, timeout: verifyTimeout, trustedAbove: trustedAbove}
-	root, err := v.openScratch()
+	k := &keygen{path: path, scratch: scratch, timeout: verifyTimeout, trustedAbove: trustedAbove}
+	root, err := k.openScratch()
 	if err != nil {
 		return nil, err
 	}
 	_ = root.Close()
-	if err := v.probe(ctx); err != nil {
-		return nil, err
-	}
-	return v, nil
+	return newVerifier(ctx, k)
 }
 
 // checkAncestors refuses a scratch path that someone else could redirect: one not in clean form, or with any ancestor
 // that is a symlink, is not owned by root or the current user, or is writable by its group or others.
-func (v *OpenSSHVerifier) checkAncestors() error {
+func (k *keygen) checkAncestors() error {
 	bad := func(dir, why string) error {
 		return fmt.Errorf("%w: %q, an ancestor of the scratch directory, %s", ErrCannotVerify, clip(dir), why)
 	}
-	if filepath.Clean(v.scratch) != v.scratch {
-		return fmt.Errorf("%w: scratch directory %q is not in clean form", ErrCannotVerify, clip(v.scratch))
+	if filepath.Clean(k.scratch) != k.scratch {
+		return fmt.Errorf("%w: scratch directory %q is not in clean form", ErrCannotVerify, clip(k.scratch))
 	}
-	for dir := filepath.Dir(v.scratch); ; dir = filepath.Dir(dir) {
-		if v.trustedAbove != "" && dir == v.trustedAbove {
+	for dir := filepath.Dir(k.scratch); ; dir = filepath.Dir(dir) {
+		if k.trustedAbove != "" && dir == k.trustedAbove {
 			return nil
 		}
 		st, err := os.Lstat(dir)
@@ -136,8 +163,8 @@ func (v *OpenSSHVerifier) checkAncestors() error {
 // openScratch checks the directory it opened, and not the name it was given, so a path swapped after the check changes
 // nothing for the files this process writes. Every later file operation goes through the returned root, which does not
 // follow a link out of the directory.
-func (v *OpenSSHVerifier) openScratch() (*os.Root, error) {
-	dir := v.scratch
+func (k *keygen) openScratch() (*os.Root, error) {
+	dir := k.scratch
 	bad := func(why string) error {
 		return fmt.Errorf("%w: scratch directory %q %s", ErrCannotVerify, clip(dir), why)
 	}
@@ -147,7 +174,7 @@ func (v *OpenSSHVerifier) openScratch() (*os.Root, error) {
 	if lst, err := os.Lstat(dir); err != nil || !lst.IsDir() {
 		return nil, bad("is not a directory (a symlink to one does not count)")
 	}
-	if err := v.checkAncestors(); err != nil {
+	if err := k.checkAncestors(); err != nil {
 		return nil, err
 	}
 	root, err := os.OpenRoot(dir)
@@ -185,6 +212,10 @@ func (v *OpenSSHVerifier) Verify(ctx context.Context, keys []ssh.PublicKey, name
 // ignored, and any other fault refuses the whole list. Too few signers wraps [ErrQuorum], and also [ErrUntrustedKey] if
 // any signature was ignored, so a caller can defer the list.
 func (v *OpenSSHVerifier) VerifyAll(ctx context.Context, keys []ssh.PublicKey, namespace string, msg []byte, armored [][]byte, need int) (Verified, error) {
+	second, err := v.secondOf()
+	if err != nil {
+		return Verified{}, err
+	}
 	msg = bytes.Clone(msg)
 	passed, err := checkAll(keys, namespace, msg, armored, need)
 	if err != nil {
@@ -192,7 +223,7 @@ func (v *OpenSSHVerifier) VerifyAll(ctx context.Context, keys []ssh.PublicKey, n
 	}
 	signers := make([]ssh.PublicKey, 0, len(passed))
 	for _, l := range passed {
-		if err := v.run(ctx, l.key, namespace, msg, l.armored); err != nil {
+		if err := second.check(ctx, l.key, namespace, msg, l.armored); err != nil {
 			return Verified{}, atSignature(l.index, len(armored), err)
 		}
 		signers = append(signers, l.key)
@@ -203,12 +234,12 @@ func (v *OpenSSHVerifier) VerifyAll(ctx context.Context, keys []ssh.PublicKey, n
 // said is what ssh-keygen wrote to w, quoted so that a control character in it cannot reach a terminal or a log.
 func said(w *capped.Writer) string { return strconv.Quote(string(bytes.TrimSpace(w.Bytes()))) }
 
-// run asks ssh-keygen whether armored is a signature by pk over msg in namespace; the caller has checked the namespace
-// against namespaceForm. It returns nil for an acceptance, an error wrapping [ErrOpenSSHRefused] for a refusal (exit
-// status 255 and the refusal line on its standard output), and one wrapping [ErrCannotVerify] for anything else,
-// including a 255 without that line.
-func (v *OpenSSHVerifier) run(ctx context.Context, pk ssh.PublicKey, namespace string, msg, armored []byte) error {
-	root, err := v.openScratch()
+// check asks ssh-keygen whether armored is a signature by pk over msg in namespace; the caller has checked the
+// namespace against namespaceForm. It returns nil for an acceptance, an error wrapping [ErrOpenSSHRefused] for a
+// refusal (exit status 255 and the refusal line on its standard output), and one wrapping [ErrCannotVerify] for
+// anything else, including a 255 without that line.
+func (k *keygen) check(ctx context.Context, pk ssh.PublicKey, namespace string, msg, armored []byte) error {
+	root, err := k.openScratch()
 	if err != nil {
 		return err
 	}
@@ -227,11 +258,11 @@ func (v *OpenSSHVerifier) run(ctx context.Context, pk ssh.PublicKey, namespace s
 			return fmt.Errorf("%w: scratch file: %w", ErrCannotVerify, err)
 		}
 	}
-	dir := filepath.Join(v.scratch, name)
+	dir := filepath.Join(k.scratch, name)
 
-	ctx, cancel := context.WithTimeout(ctx, v.timeout)
+	ctx, cancel := context.WithTimeout(ctx, k.timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, v.path, "-Y", "verify", "-f", filepath.Join(dir, "allowed_signers"), "-I", principal, "-n", namespace, "-s", filepath.Join(dir, "msg.sig")) //nolint:gosec // G204: the path is the caller's, the namespace matches namespaceForm, and the rest are files this call wrote
+	cmd := exec.CommandContext(ctx, k.path, "-Y", "verify", "-f", filepath.Join(dir, "allowed_signers"), "-I", principal, "-n", namespace, "-s", filepath.Join(dir, "msg.sig")) //nolint:gosec // G204: the path is the caller's, the namespace matches namespaceForm, and the rest are files this call wrote
 	// ssh-keygen needs nothing from the environment, and a root service's environment holds more than it should hand on.
 	cmd.Env = []string{"LC_ALL=C"}
 	cmd.Stdin = bytes.NewReader(msg)

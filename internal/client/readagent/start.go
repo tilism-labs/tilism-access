@@ -22,6 +22,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/unixpeer"
+	"github.com/tilism-labs/tilism-access/internal/signer"
 )
 
 const (
@@ -274,10 +275,14 @@ func Start(ctx context.Context, exe string, getenv func(string) string, ownerDir
 }
 
 // StartAt is [Start] for the holder that the tilism command command runs, at sock, which the caller takes from [SocketPath] or
-// [LoginSocketPath]. A nil pub is refused before anything is made or run.
+// [LoginSocketPath]. A nil pub and a call into the app ([signer.InProcess]), where exe would be the app's own binary, are
+// refused before anything is made or run.
 func StartAt(ctx context.Context, exe, command, sock string, pub ssh.PublicKey, key []byte) error {
-	if pub == nil {
+	switch {
+	case pub == nil:
 		return errors.New("readagent: no key to wait for")
+	case signer.InProcess(ctx):
+		return errors.New("readagent: a call into the app starts no holder, because the program that it would start is the app")
 	}
 	if !filepath.IsAbs(exe) {
 		return fmt.Errorf("readagent: the holder's program %s is not an absolute path", canon.Quote([]byte(exe)))

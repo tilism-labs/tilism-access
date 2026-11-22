@@ -92,8 +92,12 @@ func CanAskPassphrase(interactive bool, getenv func(string) string) bool {
 }
 
 // ReadPassphrase takes the passphrase from where [passphraseSource] says, and fails at once with [ErrNoPassphrase] when
-// there is nowhere, so that a command nobody can answer never waits. The caller zeroes what it returns.
+// there is nowhere, so that a command nobody can answer never waits. A ctx that is [InProcess] has nowhere, because the
+// askpass program would inherit its environment. The caller zeroes what it returns.
 func ReadPassphrase(ctx context.Context, prompt string, interactive bool, getenv func(string) string) ([]byte, error) {
+	if InProcess(ctx) {
+		return nil, ErrNoPassphrase
+	}
 	switch passphraseSource(interactive, getenv) {
 	case fromTerminal:
 		return PromptPassphrase(prompt)

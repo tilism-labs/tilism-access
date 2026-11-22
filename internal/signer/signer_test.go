@@ -102,27 +102,33 @@ func TestConformanceTableAgainstSignertest(t *testing.T) {
 			return err
 		}, wantErr: ErrHelper, wantText: "does not match"},
 	}
-	for _, r := range rows {
-		t.Run(r.name, func(t *testing.T) {
-			cfg, logPath := helperConfig(t, r.fault)
-			s, err := Load(t.Context(), cfg)
-			if !errors.Is(err, r.loadErr) {
-				t.Fatalf("Load: got %v, want %v", err, r.loadErr)
-			}
-			if r.loadErr != nil {
-				return
-			}
-			err = r.op(s)
-			if !errors.Is(err, r.wantErr) {
-				t.Fatalf("got %v, want %v", err, r.wantErr)
-			}
-			if err != nil && !strings.Contains(err.Error(), r.wantText) {
-				t.Errorf("error %q lacks %q", err, r.wantText)
-			}
-			if r.noSignRun && slices.ContainsFunc(calls(t, logPath), func(c string) bool { return strings.HasPrefix(c, "sign") }) {
-				t.Errorf("the helper was asked to sign: %q", calls(t, logPath))
-			}
-		})
+	for _, via := range []string{"command", "callback"} {
+		for _, r := range rows {
+			t.Run(via+"/"+r.name, func(t *testing.T) {
+				cfg, logPath := helperConfig(t, r.fault)
+				ctx := t.Context()
+				if via == "callback" {
+					cfg, ctx = callbackConfig(), WithCallbacks(ctx, serveCallback, nil)
+				}
+				s, err := Load(ctx, cfg)
+				if !errors.Is(err, r.loadErr) {
+					t.Fatalf("Load: got %v, want %v", err, r.loadErr)
+				}
+				if r.loadErr != nil {
+					return
+				}
+				err = r.op(s)
+				if !errors.Is(err, r.wantErr) {
+					t.Fatalf("got %v, want %v", err, r.wantErr)
+				}
+				if err != nil && !strings.Contains(err.Error(), r.wantText) {
+					t.Errorf("error %q lacks %q", err, r.wantText)
+				}
+				if r.noSignRun && slices.ContainsFunc(calls(t, logPath), func(c string) bool { return strings.HasPrefix(c, "sign") }) {
+					t.Errorf("the helper was asked to sign: %q", calls(t, logPath))
+				}
+			})
+		}
 	}
 }
 

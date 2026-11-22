@@ -24,10 +24,14 @@ vY8bRd5wF1vbEC4OpKTLXuwUBTEdqFSQ0IdrtGl6KUFv+rtRLiug6GvVSSx1mJQUZZsExt
 `
 )
 
-// probe runs the vector through ssh-keygen twice: the signature must be accepted and the same signature over a changed
-// message refused with a verdict, so a binary that accepts everything fails. A failure while ctx is done is
+// probe runs the vector through the second check twice: the signature must be accepted and the same signature over a
+// changed message refused with a verdict, so a check that accepts everything fails. A failure while ctx is done is
 // [ErrCannotVerify], not [ErrOpenSSHUnsupported].
 func (v *OpenSSHVerifier) probe(ctx context.Context) error {
+	second, err := v.secondOf()
+	if err != nil {
+		return err
+	}
 	key, _, _, _, err := ssh.ParseAuthorizedKey([]byte(probeKey))
 	if err != nil {
 		return fmt.Errorf("sshsig: probe key: %w", err)
@@ -36,12 +40,12 @@ func (v *OpenSSHVerifier) probe(ctx context.Context) error {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return fmt.Errorf("%w: probe: %w", ErrCannotVerify, ctxErr)
 		}
-		return fmt.Errorf("%w: ssh-keygen %s: %w", ErrOpenSSHUnsupported, what, cause)
+		return fmt.Errorf("%w: %s %s: %w", ErrOpenSSHUnsupported, second, what, cause)
 	}
-	if err := v.run(ctx, key, probeNamespace, []byte(probeMessage), []byte(probeSignature)); err != nil {
+	if err := second.check(ctx, key, probeNamespace, []byte(probeMessage), []byte(probeSignature)); err != nil {
 		return fail("does not accept the probe signature", err)
 	}
-	err = v.run(ctx, key, probeNamespace, append([]byte(probeMessage), '!'), []byte(probeSignature))
+	err = second.check(ctx, key, probeNamespace, append([]byte(probeMessage), '!'), []byte(probeSignature))
 	if errors.Is(err, ErrOpenSSHRefused) {
 		return nil
 	}

@@ -97,9 +97,13 @@ func (s systemdCreds) present(ctx context.Context) (bool, error) {
 	return version >= minCredsVersion, nil
 }
 
-// run starts systemd-creds and returns what it printed, which the caller clears. What it printed is cleared on every
-// error return, because it may be a key.
+// run starts systemd-creds and returns what it printed, which the caller clears, and clears it itself on every error
+// return, because it may be a key. It is never started for a ctx that is [signer.InProcess], because its environment comes
+// from the process's own.
 func (s systemdCreds) run(ctx context.Context, stdin []byte, argv ...string) ([]byte, error) {
+	if signer.InProcess(ctx) {
+		return nil, fmt.Errorf("%s is not started for a call into the app, whose environment is the request's and not the process's", credsProgram)
+	}
 	ctx, cancel := context.WithTimeout(ctx, s.deadline)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, credsProgram, argv...) //nolint:gosec // G204: a fixed program with fixed arguments

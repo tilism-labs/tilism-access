@@ -25,6 +25,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/tilism-labs/tilism-access/internal/signer/verifycode"
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 )
 
@@ -73,6 +74,13 @@ func PublicKey() ssh.PublicKey {
 		panic("signertest: " + err.Error())
 	}
 	return pk
+}
+
+// Check is the host program's check of a signature as a test stands it in, for a signer.VerifyCallback: [sshsig.Judge]'s
+// verdict as its [verifycode] code.
+func Check(armored, message []byte, namespace, keyLine string) int {
+	v, _ := sshsig.Judge(armored, message, namespace, keyLine)
+	return verifycode.Of(v)
 }
 
 // Signing returns the signing subcommands that the helper logged to logPath (see [LogEnv]), in the order it was asked:

@@ -71,13 +71,14 @@ func Resolve(getenv func(string) string, ownerFlag, agentFlag string) (Paths, er
 		config = filepath.Join(home, ".config")
 	}
 	base := filepath.Join(config, "tilism")
+	named := chosen(getenv, ownerFlag, agentFlag)
 	// A path is made absolute here because state.json records paths below the owner directory, and a relative one would
 	// name another file when a later command runs from another directory.
-	owner, err := filepath.Abs(cmp.Or(ownerFlag, getenv("TILISM_STATE"), filepath.Join(base, "owner")))
+	owner, err := filepath.Abs(cmp.Or(named[0].path, filepath.Join(base, "owner")))
 	if err != nil {
 		return Paths{}, fmt.Errorf("localstate: %w", err)
 	}
-	agent, err := filepath.Abs(cmp.Or(agentFlag, getenv("TILISM_AGENT_DIR"), filepath.Join(config, "tilism-agent")))
+	agent, err := filepath.Abs(cmp.Or(named[1].path, filepath.Join(config, "tilism-agent")))
 	if err != nil {
 		return Paths{}, fmt.Errorf("localstate: %w", err)
 	}
@@ -85,6 +86,32 @@ func Resolve(getenv func(string) string, ownerFlag, agentFlag string) (Paths, er
 		return Paths{}, ErrSameDirectory
 	}
 	return Paths{Mode: filepath.Join(base, "mode"), ModeLock: filepath.Join(base, "mode.lock"), Owner: owner, Agent: agent}, nil
+}
+
+type namedPath struct{ path, from string }
+
+// chosen are the owner state directory and the agent directory, as [Resolve] takes them from the flags --state and
+// --agent-dir or else from TILISM_STATE and TILISM_AGENT_DIR, before any default.
+func chosen(getenv func(string) string, ownerFlag, agentFlag string) [2]namedPath {
+	pick := func(flag, flagName, env string) namedPath {
+		if flag != "" {
+			return namedPath{flag, flagName}
+		}
+		return namedPath{getenv(env), env}
+	}
+	return [2]namedPath{pick(ownerFlag, "--state", "TILISM_STATE"), pick(agentFlag, "--agent-dir", "TILISM_AGENT_DIR")}
+}
+
+// Relative names the flag or the environment variable that gives [Resolve] a relative owner state directory or agent
+// directory, or is "" when none does. A call into the app has no working directory of its own, so it refuses such a
+// path before Resolve runs.
+func Relative(getenv func(string) string, ownerFlag, agentFlag string) string {
+	for _, n := range chosen(getenv, ownerFlag, agentFlag) {
+		if n.path != "" && !filepath.IsAbs(n.path) {
+			return n.from
+		}
+	}
+	return ""
 }
 
 func sameDirectory(a, b string) bool { return a == b || Resolved(a) == Resolved(b) }

@@ -190,10 +190,11 @@ func call[Q, R any](ctx context.Context, s *svc.Service, tenant, header string, 
 // can expire.
 func callOn[C, Q, R any](ctx context.Context, s *svc.Service, tenant, header string, sign Signer,
 	newClient func(*connect.Client) C, method func(C, context.Context, *Q) (*R, error), req *Q) (*R, error) {
-	cc, err := NewClient(s, tenant, header, sign)
+	cc, hc, err := newConnectClient(s, tenant, header, sign)
 	if err != nil {
 		return nil, err
 	}
+	defer hc.CloseIdleConnections()
 	ctx, cancel := context.WithTimeout(ctx, readauth.Life)
 	defer cancel()
 	resp, err := method(newClient(cc), ctx, req)
@@ -204,15 +205,20 @@ func callOn[C, Q, R any](ctx context.Context, s *svc.Service, tenant, header str
 // with the token in header beside [TenantHeader]. It sends only to s's origin, neither logs nor keeps a token, and wraps [readauth.ErrAudience] for a tenant that
 // is not a lower-case UUID.
 func NewClient(s *svc.Service, tenant, header string, sign Signer) (*connect.Client, error) {
+	cc, _, err := newConnectClient(s, tenant, header, sign)
+	return cc, err
+}
+
+func newConnectClient(s *svc.Service, tenant, header string, sign Signer) (*connect.Client, *http.Client, error) {
 	aud, err := readauth.Audience(tenant, s)
 	if err != nil {
-		return nil, fmt.Errorf("coordinator: %w", err)
+		return nil, nil, fmt.Errorf("coordinator: %w", err)
 	}
 	hc, err := dial.Client(s)
 	if err != nil {
-		return nil, fmt.Errorf("coordinator: %w", err)
+		return nil, nil, fmt.Errorf("coordinator: %w", err)
 	}
-	return wire.NewClient(&tokenClient{next: hc, tenant: tenant, aud: aud, header: header, sign: sign}, s.URL()), nil
+	return wire.NewClient(&tokenClient{next: hc, tenant: tenant, aud: aud, header: header, sign: sign}, s.URL()), hc, nil
 }
 
 // maxRemoteMessage is how many bytes of an error's message reach the terminal. The 32 of canon.Quote would cut most

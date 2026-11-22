@@ -334,11 +334,15 @@ func parseSigned(ctx context.Context, v sigdoc.Verifier, trusted []ssh.PublicKey
 	return policydoc.Parse(verified)
 }
 
-// verifier is the dual verifier of the policies that publish reads: p.Verifier, or else an OpenSSH verifier over the
-// ssh-keygen on the PATH, with a scratch directory that only this user can enter.
+// verifier is p.Verifier, or else an OpenSSH verifier over the ssh-keygen on the PATH, with a scratch directory that only
+// this user can enter. A call into the app ([signer.InProcess]) uses the app's own second check through the call's
+// callback, and reads no PATH and makes no directory.
 func (p Publisher) verifier(ctx context.Context, paths localstate.Paths) (sigdoc.Verifier, error) {
 	if p.Verifier != nil {
 		return p.Verifier, nil
+	}
+	if signer.InProcess(ctx) {
+		return sshsig.NewVerifierWithSecondCheck(ctx, signer.CallbackCheck(ctx))
 	}
 	keygen, err := exec.LookPath("ssh-keygen")
 	if err != nil {

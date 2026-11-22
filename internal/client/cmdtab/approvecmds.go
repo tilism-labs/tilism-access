@@ -36,7 +36,7 @@ func denyHandler(ctx context.Context, c *Call) error {
 	case errors.Is(err, approve.ErrChangeID) && len(c.Values("note")) > 0:
 		return &ExitError{ExitUsage, errors.New("denying a change (c-…) is tilism change cancel, which takes no note")}
 	case errors.Is(err, approve.ErrChangeID):
-		return changeCancelHandler(ctx, c)
+		return c.handOff(ctx, "change cancel")
 	case err != nil:
 		return &ExitError{ExitUsage, err}
 	}

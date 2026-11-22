@@ -54,9 +54,9 @@ var (
 	errNoPolicy = errors.New("this device follows no published policy, so it can't tell which agent signed a request. Run tilism publish first")
 )
 
-// Approver is `tilism approve r-…`, with `tilism pending` and `tilism deny r-…`, which share its session and its verification
-// of requests. Yes answers only whether to sign, and a nil Verifier means the one that [publish.Publisher] makes from the
-// ssh-keygen on the PATH.
+// Approver is `tilism approve r-…`, with `tilism pending` and `tilism deny r-…`, which share its session and its
+// verification of requests. Yes answers only whether to sign, and a nil Verifier means the one that [publish.Publisher]
+// makes from the ssh-keygen on the PATH, or in a call into the app from the app's own check.
 type Approver struct {
 	Admin    keys.Admin
 	Verifier sigdoc.Verifier

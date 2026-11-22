@@ -8,15 +8,11 @@ import (
 	"encoding/asn1"
 	"encoding/base64"
 	"encoding/binary"
-	"errors"
 	"fmt"
 	"io"
 	"math/big"
-	"os/exec"
-	"slices"
 	"strconv"
 	"strings"
-	"time"
 	"unicode"
 
 	"golang.org/x/crypto/ssh"
@@ -25,19 +21,17 @@ import (
 const (
 	// stdoutCap is how much of a helper's standard output is read. A signature is a few hundred bytes, so more than
 	// this is a helper that is not following the protocol.
-	stdoutCap = 64 << 10
-	stderrCap = 4 << 10
-	// waitDelay is how long a call waits for a killed helper's output to end. A grandchild that keeps the pipe open
-	// would otherwise hold the call until it exits.
-	waitDelay   = 2 * time.Second
+	stdoutCap   = 64 << 10
+	stderrCap   = 4 << 10
 	sshsigMagic = "SSHSIG"
 )
 
-// execSigner signs with a P-256 key held by a helper command. It keeps the context of the command it was loaded for,
-// because [ssh.Signer] has no place to pass one.
+// execSigner signs with a P-256 key held by a helper, and keeps the context of the command it was loaded for, because
+// [ssh.Signer] has no place to pass one. Only via differs between a helper command and the host program's callback: the
+// framing and each check of an answer are the signer's.
 type execSigner struct {
 	ctx      context.Context
-	cmd      []string
+	via      transport
 	presence bool
 	pub      ssh.PublicKey
 	storage  string
@@ -46,10 +40,11 @@ type execSigner struct {
 // loadExec runs the helper's `pub`, whose answer is the key and, after 1 space, the storage the helper declares. A
 // helper that declares none is taken for [StorageSoftware], so it never passes for hardware.
 func loadExec(ctx context.Context, c Config) (*execSigner, error) {
-	if len(c.Cmd) == 0 {
-		return nil, errors.New("signer: exec signer has no command")
+	via, err := transportFor(ctx, c)
+	if err != nil {
+		return nil, err
 	}
-	s := &execSigner{ctx: ctx, cmd: slices.Clone(c.Cmd), presence: c.Presence, storage: StorageSoftware}
+	s := &execSigner{ctx: ctx, via: via, presence: c.Presence, storage: StorageSoftware}
 	line, err := s.run(nil, "pub")
 	if err != nil {
 		return nil, err
@@ -195,22 +190,15 @@ func (e *helperError) Error() string {
 
 func (e *helperError) Unwrap() []error { return []error{ErrHelper, e.err} }
 
-// output calls the helper with `PREFIX... sub [--presence] extra...` and returns its standard output, trimmed. When
-// s.ctx ends the helper is killed, and the call stops waiting after waitDelay, so a grandchild that keeps the pipe open
-// cannot block it.
 func (s *execSigner) output(stdin []byte, sub string, extra ...string) (string, error) {
-	args := append(slices.Clone(s.cmd[1:]), sub)
+	args := []string{sub}
 	if s.presence {
 		args = append(args, "--presence")
 	}
 	args = append(args, extra...)
-	cmd := exec.CommandContext(s.ctx, s.cmd[0], args...) //nolint:gosec // G204: the prefix is the owner's own configuration, and no shell reads it
-	cmd.WaitDelay = waitDelay
-	cmd.Stdin = bytes.NewReader(stdin)
 	stdout := &capture{limit: stdoutCap}
 	stderr := &capture{limit: stderrCap}
-	cmd.Stdout, cmd.Stderr = stdout, stderr
-	err := cmd.Run()
+	err := s.via.run(s.ctx, args, stdin, stdout, stderr)
 	switch {
 	case s.ctx.Err() != nil:
 		return "", fmt.Errorf("%w: %s: %w", ErrHelper, sub, s.ctx.Err())

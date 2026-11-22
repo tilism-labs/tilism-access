@@ -50,9 +50,13 @@ var (
 	ErrPlainSSHSIG = errors.New("signer: refusing to sign an SSHSIG preimage without its message")
 )
 
-// Load returns the signer for c, bound to ctx, which must not be used after ctx ends. An encrypted key file fails with [ErrNoPassphrase] when neither a terminal nor
-// SSH_ASKPASS can ask its passphrase. An exec signer refuses a helper `pub` key other than c.Pub, so a swapped helper cannot become a different admin key.
+// Load returns the signer for c, bound to ctx, which must not be used after ctx ends. An exec signer refuses a helper `pub` key other than c.Pub, so a swapped helper
+// cannot become a different admin key. Under a ctx from [WithCallbacks], Load takes only an exec config whose command names no program ([CheckCallbackConfig]), and others
+// are [ErrCallbackOnly].
 func Load(ctx context.Context, c Config) (ssh.Signer, error) {
+	if err := CheckCallbackConfig(ctx, c); err != nil {
+		return nil, err
+	}
 	switch c.Kind {
 	case KindFile:
 		return loadFile(ctx, c, askPassphrase)
@@ -88,6 +92,9 @@ func validStorage(s string) bool {
 // and for an exec key what its helper declares to `pub`. An unpinned exec config is [ErrUnpinned], because its `pub`
 // could answer another key than the one Load takes.
 func Storage(ctx context.Context, c Config) (string, error) {
+	if err := CheckCallbackConfig(ctx, c); err != nil {
+		return "", err
+	}
 	switch c.Kind {
 	case KindFile:
 		return StorageSoftware, nil

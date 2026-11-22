@@ -2,12 +2,17 @@ package readagent
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/crypto/ssh"
+
+	"github.com/tilism-labs/tilism-access/internal/signer"
 )
 
 func TestLoginSocketPathFitsASocketInTheOwnerDirectory(t *testing.T) {
@@ -106,12 +111,27 @@ func TestRetireRemovesOnlyASocketInAPrivateDirectory(t *testing.T) {
 	}
 }
 
-func TestStartAtRefusesANilKeyBeforeAnythingRuns(t *testing.T) {
-	dir := filepath.Join(shortDir(t), "run")
-	if err := StartAt(t.Context(), "/nonexistent/tilism", "login-agent", filepath.Join(dir, "login.sock"), nil, nil); err == nil {
-		t.Fatal("a nil key was accepted")
-	}
-	if _, err := os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("the socket directory was made: %v", err)
+func TestStartAtRefusesANilKeyOrACallBeforeAnythingRuns(t *testing.T) {
+	s, key := newKey(t)
+	call := signer.WithCallbacks(t.Context(), nil, nil)
+	for _, r := range []struct {
+		name string
+		ctx  context.Context
+		pub  ssh.PublicKey
+		says string
+	}{
+		{"a nil key", t.Context(), nil, "no key to wait for"},
+		{"a call into the app", call, s.PublicKey(), "a call into the app starts no holder"},
+	} {
+		t.Run(r.name, func(t *testing.T) {
+			dir := filepath.Join(shortDir(t), "run")
+			err := StartAt(r.ctx, "/nonexistent/tilism", "login-agent", filepath.Join(dir, "login.sock"), r.pub, key)
+			if err == nil || !strings.Contains(err.Error(), r.says) {
+				t.Fatalf("got %v, want an error with %q", err, r.says)
+			}
+			if _, err := os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the socket directory was made: %v", err)
+			}
+		})
 	}
 }

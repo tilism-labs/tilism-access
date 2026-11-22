@@ -181,6 +181,10 @@ const plainReadKeyAdvice = "This version refuses a read key in a plain file, bec
 // Nothing was changed, and its message holds no path and no key.
 var ErrReadKeyLocked = errors.New("keys: this device's read key is locked, and nothing here can ask for its passphrase. Run tilism key unlock in a terminal, or unlock it in the tilism app")
 
+// errReadKeyInCall is a call into the app that would sign this device's tokens with a read key from a store, a holder
+// socket or the Secret Service, so that something other than the app's callback would sign.
+var errReadKeyInCall = errors.New("keys: a call into the app signs only through the app's signer, and this device's tokens are signed by its read key, which a call does not open")
+
 var errNoReadKeyAsk = errors.New("keys: this device has no desktop keyring (Secret Service) and no systemd-creds to seal your read key under, and there is no terminal and no SSH_ASKPASS program to ask for a passphrase to seal it with, and a read key is never kept in a plain file. Run this in a terminal, or set SSH_ASKPASS to a program that asks. Nothing was made")
 
 var ErrNoAgentKeyAsk = errors.New("keys: this machine has no desktop keyring (Secret Service) and no systemd-creds to seal the agent's key under, and there is no terminal and no SSH_ASKPASS program to ask for a passphrase to seal it with, and an agent key is never kept in a plain file. Run this in a terminal, or set SSH_ASKPASS to a program that prints the passphrase. Nothing was made")
@@ -228,7 +232,8 @@ func (a Admin) sealingStore(ctx context.Context, recorded string, passphrase *pa
 
 // OpenReadKey opens the sealed read key in dir through the store that s records and refuses a file that is not the recorded
 // key, so a file swapped in later never signs. While the read key is staged ([State.ReadKeyStaged]), the admin key signs this
-// device's tokens through [adminTokens] instead.
+// device's tokens through [adminTokens] instead. A call into the app ([signer.InProcess]) opens only the admin key and refuses
+// the read key with [errReadKeyInCall].
 func (a Admin) OpenReadKey(ctx context.Context, dir string, s State) (*ReadKey, error) {
 	if s.ReadKeyStaged {
 		i := s.signerIndex()
@@ -236,6 +241,9 @@ func (a Admin) OpenReadKey(ctx context.Context, dir string, s State) (*ReadKey, 
 			return nil, errNoSigner
 		}
 		return a.adminTokensOf(ctx, s.Keys[i])
+	}
+	if signer.InProcess(ctx) {
+		return nil, errReadKeyInCall
 	}
 	recorded, store, err := a.readKeyTarget(ctx, dir, s)
 	if err != nil {

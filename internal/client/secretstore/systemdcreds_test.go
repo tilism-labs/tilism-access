@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tilism-access/internal/signer"
 )
 
 const echoBody = `case "$2" in
@@ -39,6 +40,21 @@ func (c credsStub) record(t *testing.T, name string) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+func TestSystemdCredsIsNotStartedForACallIntoTheApp(t *testing.T) {
+	stub := installCredsStub(t, "systemd 259 (259.9)", echoBody)
+	ctx := signer.WithCallbacks(t.Context(), func([]string, []byte) ([]byte, []byte, int, error) { return nil, nil, 0, nil }, nil)
+	s := newSystemdCreds(1 << 10)
+	if _, err := s.Seal(ctx, []byte("key")); err == nil || !strings.Contains(err.Error(), "not started for a call into the app") {
+		t.Errorf("Seal in a call into the app: got %v, want the refusal", err)
+	}
+	if _, err := s.Open(ctx, []byte("sealed")); err == nil || !strings.Contains(err.Error(), "not started for a call into the app") {
+		t.Errorf("Open in a call into the app: got %v, want the refusal", err)
+	}
+	if _, err := os.Stat(filepath.Join(stub.dir, "argv")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("systemd-creds ran, and left %v for its argv", err)
+	}
 }
 
 func TestSystemdCredsRunIsBounded(t *testing.T) {

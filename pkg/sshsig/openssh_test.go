@@ -204,26 +204,30 @@ func TestVerifyReturnsCannotVerifyAndNoVerdictWhenSSHKeygenDoesNotRun(t *testing
 
 	for _, row := range []struct {
 		name   string
-		damage func(v *OpenSSHVerifier)
+		damage func(k *keygen)
 		ctx    context.Context
 		text   string
 	}{
-		{name: "the binary is gone", damage: func(v *OpenSSHVerifier) { v.path = filepath.Join(t.TempDir(), "absent") }},
-		{name: "the scratch directory is gone", damage: func(v *OpenSSHVerifier) { v.scratch = filepath.Join(t.TempDir(), "absent") }},
-		{name: "ssh-keygen exits with a usage error and not a refusal", damage: func(v *OpenSSHVerifier) { v.path = script(t, "exit 1") }},
-		{name: "ssh-keygen runs past the timeout", damage: func(v *OpenSSHVerifier) {
-			v.path, v.timeout = script(t, "exec /bin/sleep 30"), 200*time.Millisecond
+		{name: "the binary is gone", damage: func(k *keygen) { k.path = filepath.Join(t.TempDir(), "absent") }},
+		{name: "the scratch directory is gone", damage: func(k *keygen) { k.scratch = filepath.Join(t.TempDir(), "absent") }},
+		{name: "ssh-keygen exits with a usage error and not a refusal", damage: func(k *keygen) { k.path = script(t, "exit 1") }},
+		{name: "ssh-keygen runs past the timeout", damage: func(k *keygen) {
+			k.path, k.timeout = script(t, "exec /bin/sleep 30"), 200*time.Millisecond
 		}},
 		{name: "ssh-keygen exits 255 on a fatal error, without the line that marks a refusal", text: "no such uid",
-			damage: func(v *OpenSSHVerifier) { v.path = script(t, "echo 'no such uid' >&2; exit 255") }},
-		{name: "ssh-keygen leaves a child that holds its output open past the timeout", damage: func(v *OpenSSHVerifier) {
-			v.path, v.timeout = script(t, "/bin/sleep 15 &\nexec /bin/sleep 15"), 200*time.Millisecond
+			damage: func(k *keygen) { k.path = script(t, "echo 'no such uid' >&2; exit 255") }},
+		{name: "ssh-keygen leaves a child that holds its output open past the timeout", damage: func(k *keygen) {
+			k.path, k.timeout = script(t, "/bin/sleep 15 &\nexec /bin/sleep 15"), 200*time.Millisecond
 		}},
-		{name: "the caller's context is cancelled", ctx: canceled, damage: func(*OpenSSHVerifier) {}},
+		{name: "the caller's context is cancelled", ctx: canceled, damage: func(*keygen) {}},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			v := newTestVerifier(t)
-			row.damage(v)
+			k, ok := v.second.(*keygen)
+			if !ok {
+				t.Fatalf("the second check of NewOpenSSHVerifier is %T, not ssh-keygen", v.second)
+			}
+			row.damage(k)
 			ctx := row.ctx
 			if ctx == nil {
 				ctx = t.Context()

@@ -32,8 +32,12 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 	m.Recover = publish.Publisher{Admin: admin, Life: publish.DefaultLife}.Recover
 	m.Setups[machine.Agent] = agentdir.Setup{Admin: admin}.Run
 	m.IsAgentToken = agentdir.IsAgentToken
-	// An unusable mode file counts as no stored mode; status reports it, so help ignores the error.
-	stored, _ := m.Stored()
+	// A mode file that can't be used counts as no stored mode, so help ignores the error. A call into the app reads no state
+	// before Dispatch has refused a path that it would resolve against the app's working directory, so it reads none.
+	var stored machine.Stored
+	if !signer.InProcess(ctx) {
+		stored, _ = m.Stored()
+	}
 	env := cmdtab.Env{Modes: helpSet(stored), Machine: m, Admin: admin, Stdin: stdin, Stdout: stdout, Stderr: stderr, Terminal: m.Terminal}
 	return cmdtab.Dispatch(ctx, cmdtab.Commands(), env, args)
 }
