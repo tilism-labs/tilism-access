@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,6 +26,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/signer"
 	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
 	"github.com/tilism-labs/tilism-access/internal/signer/verifycode"
+	"github.com/tilism-labs/tilism-access/pkg/readauth"
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 )
 
@@ -373,15 +376,11 @@ func ownerState(t *testing.T, signerCfg signer.Config, ownReadKey bool) map[stri
 	}
 	line := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(signertest.PublicKey())))
 	s := keys.State{
-		Keys:           []keys.Key{{Label: "phone", Pub: line, Storage: signer.StorageSE, Kind: signer.StorageSE, Signer: signerCfg}},
-		ReadKey:        line,
-		ReadKeyStaged:  !ownReadKey,
-		Published:      true,
-		Head:           &keys.Head{Version: 1, Hash: "sha256:" + strings.Repeat("ab", 32)},
-		Tenant:         "123e4567-e89b-42d3-a456-426614174000",
-		CoordinatorURL: "https://127.0.0.1:1",
-		CoordinatorPin: "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+		Keys:          []keys.Key{{Label: "phone", Pub: line, Storage: signer.StorageSE, Kind: signer.StorageSE, Signer: signerCfg}},
+		ReadKey:       line,
+		ReadKeyStaged: !ownReadKey,
 	}
+	publishedAccount(&s)
 	if err := os.MkdirAll(paths.Owner, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -389,6 +388,30 @@ func ownerState(t *testing.T, signerCfg signer.Config, ownReadKey bool) map[stri
 		t.Fatal(err)
 	}
 	return env
+}
+
+func publishedAccount(s *keys.State) {
+	s.Published, s.Head = true, &keys.Head{Version: 1, Hash: "sha256:" + strings.Repeat("ab", 32)}
+	s.Tenant, s.CoordinatorURL = "123e4567-e89b-42d3-a456-426614174000", "https://127.0.0.1:1"
+	s.CoordinatorPin = "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+}
+
+func markOwnerDone(t *testing.T, env map[string]string) {
+	t.Helper()
+	backup, err := ssh.NewPublicKey(ed25519.PublicKey(bytes.Repeat([]byte{7}, ed25519.PublicKeySize)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	changeOwnerState(t, env, func(s *keys.State) {
+		s.Keys = append(s.Keys, keys.Key{Label: "backup-1", Pub: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(backup))), Storage: "software", Kind: "recovery"})
+	})
+	paths, err := localstate.Resolve(func(k string) string { return env[k] }, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := machine.Write(paths.Mode, machine.Stored{machine.Owner: machine.Done}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestACallReadsNoStoredModeForItsHelp(t *testing.T) {
@@ -433,10 +456,12 @@ func TestEachFirstCommandLoadsItsSignerThroughTheCallback(t *testing.T) {
 		asksTheSigner bool
 		probes        int
 		ownReadKey    bool
+		finishedOwner bool
 		env           map[string]string
 	}{
 		{name: "key list --json", args: []string{"key", "list", "--json"}, cfg: callbackCfg, exit: 0, stdout: `"label":"phone"`},
 		{name: "pending --json", args: []string{"pending", "--json"}, cfg: callbackCfg, exit: 1, stderr: pastTheVerifier, asksTheSigner: true, probes: 2},
+		{name: "status --json on a finished owner setup, which reads the head as pending does", args: []string{"status", "--json"}, cfg: callbackCfg, finishedOwner: true, exit: 1, stderr: pastTheVerifier, asksTheSigner: true, probes: 2},
 		{name: "approve", args: []string{"approve", id, "--yes"}, cfg: callbackCfg, exit: 1, stderr: pastTheVerifier, asksTheSigner: true, probes: 2},
 		{name: "deny, which reads no head and stops at the unreachable service", args: []string{"deny", id}, cfg: callbackCfg, exit: 1, stderr: "the denial could not be sent", asksTheSigner: true},
 		{name: "pending with a key file, which is not opened", args: []string{"pending", "--json"}, cfg: signer.Config{Kind: signer.KindFile, Path: "/no/such/key"}, exit: 1, stderr: refused},
@@ -444,7 +469,7 @@ func TestEachFirstCommandLoadsItsSignerThroughTheCallback(t *testing.T) {
 		{name: "pending with a read key of its own", args: []string{"pending", "--json"}, cfg: callbackCfg, ownReadKey: true, exit: 1, stderr: "this device's tokens are signed by its read key, which a call does not open"},
 		{name: "a relative TILISM_STATE", args: []string{"key", "list", "--json"}, cfg: callbackCfg, env: map[string]string{"TILISM_STATE": "owner"}, exit: cmdtab.ExitUsage, stderr: "TILISM_STATE is relative"},
 		{name: "deny of a change, which change cancel runs", args: []string{"deny", "c-" + strings.Repeat("ab", 16)}, cfg: callbackCfg, exit: 1, stderr: "no change waits on this device"},
-		{name: "a command that a call does not run", args: []string{"scan", "host"}, cfg: callbackCfg, exit: cmdtab.ExitUsage, stderr: "a call into the app runs only pending, approve, deny, key list, change cancel"},
+		{name: "a command that a call does not run", args: []string{"scan", "host"}, cfg: callbackCfg, exit: cmdtab.ExitUsage, stderr: "a call into the app runs only init, status, pending, approve, deny, key list, change cancel"},
 	}
 	for _, r := range rows {
 		t.Run(r.name, func(t *testing.T) {
@@ -461,6 +486,9 @@ func TestEachFirstCommandLoadsItsSignerThroughTheCallback(t *testing.T) {
 				})
 			}}
 			env := ownerState(t, r.cfg, r.ownReadKey)
+			if r.finishedOwner {
+				markOwnerDone(t, env)
+			}
 			maps.Copy(env, r.env)
 			request, err := json.Marshal(callRequest{Args: r.args, Env: env, TimeoutS: 20})
 			if err != nil {
@@ -478,6 +506,107 @@ func TestEachFirstCommandLoadsItsSignerThroughTheCallback(t *testing.T) {
 			}
 			if checked != r.probes {
 				t.Errorf("the app's check was asked %d times, want %d, the probe's when the command builds its verifier", checked, r.probes)
+			}
+		})
+	}
+}
+
+func appHoldingBothKeys(t *testing.T, asked *[]string) appSigner {
+	return func(request []byte) ([]byte, bool) {
+		var req signerRequest
+		if err := json.Unmarshal(request, &req); err != nil || len(req.Argv) < 3 || req.Argv[0] != "--key" {
+			t.Errorf("the signer was sent %q, which names no key: %v", request, err)
+			return nil, false
+		}
+		role, args := req.Argv[1], req.Argv[2:]
+		logged := role + " " + args[0]
+		if args[0] == "sign" && len(req.Stdin) >= 4 {
+			if n := int64(binary.BigEndian.Uint32(req.Stdin)); n <= int64(len(req.Stdin)-4) {
+				ns, _ := sshsig.PreimageNamespace(req.Stdin[4 : 4+n])
+				logged += " " + ns
+			}
+		}
+		*asked = append(*asked, logged)
+		serve := signertest.Serve
+		if role == "read" {
+			serve = signertest.ServeOther
+		}
+		var out, errOut bytes.Buffer
+		exit := serve(args, bytes.NewReader(req.Stdin), &out, &errOut)
+		answer, err := json.Marshal(signerAnswer{Exit: exit, Stdout: out.String(), Stderr: errOut.String()})
+		if err != nil {
+			t.Errorf("the answer of the signer: %v", err)
+			return nil, false
+		}
+		return answer, true
+	}
+}
+
+func callWith(t *testing.T, e *entry, env map[string]string, args ...string) callAnswer {
+	t.Helper()
+	request, err := json.Marshal(callRequest{Args: args, Env: env, TimeoutS: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ask(t, e, string(request))
+}
+
+func changeOwnerState(t *testing.T, env map[string]string, change func(*keys.State)) {
+	t.Helper()
+	paths, err := localstate.Resolve(func(k string) string { return env[k] }, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := keys.Load(paths.Owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	change(&s)
+	if err := keys.Save(paths.Owner, s); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestACallSignsItsReadTokensWithTheReadKeyThatTheAppHolds(t *testing.T) {
+	adminCfg := signer.Config{Kind: signer.KindExec, Cmd: []string{"--key", "admin"}, Pub: signertest.Pub(), Presence: true}
+	const pastTheReadToken = "the coordination service could not be asked for policy version 1"
+	readSign := "read sign " + readauth.Namespace
+	rows := []struct {
+		name   string
+		args   []string
+		byInit bool
+	}{
+		{name: "status --json", args: []string{"status", "--json"}},
+		{name: "pending --json", args: []string{"pending", "--json"}},
+		{name: "approve", args: []string{"approve", "r-" + strings.Repeat("ab", 16), "--yes"}},
+		{name: "pending --json after init owner in a call", args: []string{"pending", "--json"}, byInit: true},
+	}
+	for _, r := range rows {
+		t.Run(r.name, func(t *testing.T) {
+			var asked []string
+			e := &entry{run: run, sign: func() signer.Callback { return hostSigner(appHoldingBothKeys(t, &asked)) },
+				verify: func() signer.VerifyCallback { return hostVerifier(signertest.Check) }}
+			var env map[string]string
+			if r.byInit {
+				env = map[string]string{"XDG_CONFIG_HOME": t.TempDir()}
+				if a := callWith(t, e, env, "init", "owner", "--label", "phone", "--json"); a.Exit != cmdtab.ExitLook || !strings.Contains(a.Stdout, `"waiting_for":["account-token","backup-key"]`) {
+					t.Fatalf("init owner answered %+v, want exit 3 and the document of a setup that waits for the account token and the backup key", a)
+				}
+				markOwnerDone(t, env)
+				changeOwnerState(t, env, publishedAccount)
+				asked = nil
+			} else {
+				env = ownerState(t, adminCfg, true)
+				markOwnerDone(t, env)
+				changeOwnerState(t, env, func(s *keys.State) {
+					s.ReadKey, s.ReadKeyStore = strings.TrimSpace(string(ssh.MarshalAuthorizedKey(signertest.OtherPublicKey()))), "app"
+				})
+			}
+			if a := callWith(t, e, env, r.args...); a.Exit != 1 || !strings.Contains(a.Stderr, pastTheReadToken) {
+				t.Errorf("answer %+v, want exit 1 and stderr with %q", a, pastTheReadToken)
+			}
+			if !slices.Contains(asked, readSign) || slices.ContainsFunc(asked, func(l string) bool { return strings.HasPrefix(l, "admin sign") }) {
+				t.Errorf("the app was asked %q, want %q and no signature of the admin key", asked, readSign)
 			}
 		})
 	}

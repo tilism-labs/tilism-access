@@ -35,6 +35,7 @@ type fakeAccounts struct {
 	script  func(accounts.Want) (refused []error, err error)
 	// takes are the steps that take access away, which Apply runs first and which run whether or not before failed.
 	takes []accounts.Step
+	lost  []string
 }
 
 func newFakeAccounts() *fakeAccounts {
@@ -43,7 +44,7 @@ func newFakeAccounts() *fakeAccounts {
 
 func (f *fakeAccounts) Apply(_ context.Context, w accounts.Want, _ accounts.Record, before func(accounts.Step) error) (accounts.Result, error) {
 	f.wants = append(f.wants, w)
-	var res accounts.Result
+	res := accounts.Result{Lost: f.lost}
 	if f.script != nil {
 		var err error
 		if res.Refused, err = f.script(w); err != nil {
@@ -213,6 +214,7 @@ func TestPublishMakesTheDocumentsAccountsBeforeItsRenderAndKeepsTheAppliedOnesOn
 		within     time.Duration
 		fail       string
 		script     func(accounts.Want) ([]error, error)
+		lost       []string
 		applied    int
 		last       string
 		wantErr    bool
@@ -225,6 +227,8 @@ func TestPublishMakesTheDocumentsAccountsBeforeItsRenderAndKeepsTheAppliedOnesOn
 			wantDanger: "the narrowing lands all the same"},
 		{name: "a widening that the plan refuses an account of", v1: &narrow, v2: wide, within: 5 * time.Minute, script: answerFor(sudoID, false, []error{refusal}, nil),
 			applied: 2, wantDanger: "an account of the document is refused"},
+		{name: "a narrowing that takes back the memberships of an account that the host lacks", v1: &wide, v2: narrow, lost: []string{"gone"}, applied: 2,
+			wantDanger: "the account gone that tilism added to groups is not on this host any more"},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			r := newRig(t)
@@ -238,7 +242,7 @@ func TestPublishMakesTheDocumentsAccountsBeforeItsRenderAndKeepsTheAppliedOnesOn
 				previous, version = hash(v1), 2
 			}
 			v2 := r.roleDocBy(version, previous, row.v2)
-			r.accts.script, r.fail, r.accts.wants = row.script, row.fail, nil
+			r.accts.script, r.fail, r.accts.wants, r.accts.lost = row.script, row.fail, nil, row.lost
 			_, rep, err := r.apply(Options{ConfirmWithin: row.within}, v2)
 			h := r.held()
 			if got := r.appliedOf(v1, v2); (err != nil) != row.wantErr || got != row.applied || h.staged ||

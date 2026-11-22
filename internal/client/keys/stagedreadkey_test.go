@@ -35,7 +35,7 @@ func (c countingSigner) Sign(r io.Reader, data []byte) (*ssh.Signature, error) {
 func TestTheBackupSignsTokensAndNothingElseThroughTheGate(t *testing.T) {
 	signs := 0
 	key := softSigner(t)
-	tokens := adminTokens{gate.New(countingSigner{key, &signs})}
+	tokens := adminTokens(gate.New(countingSigner{key, &signs}))
 	msg := []byte("a message")
 	refused := []struct {
 		name string

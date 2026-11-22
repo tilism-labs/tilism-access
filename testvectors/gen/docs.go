@@ -22,6 +22,15 @@ import (
 // Signing them on every version would only repeat the sshsig family.
 const ciVersion = "OpenSSH_10.0p2"
 
+func (g *gen) ciVersion(family string) (testvectors.Version, error) {
+	for _, v := range g.versions {
+		if v.ID == ciVersion {
+			return v, nil
+		}
+	}
+	return testvectors.Version{}, fmt.Errorf("%s: README.md has no row for %s, the version that makes its files", family, ciVersion)
+}
+
 const tenantID = "0b1f4c9e-7a3d-4e52-9c86-3d2a1f0e5b74"
 
 type docFamily struct {
@@ -118,14 +127,9 @@ func (g *gen) docs(ctx context.Context, f docFamily) ([]*rec, error) {
 	if len(missing) == 0 {
 		return recs, nil
 	}
-	var v testvectors.Version
-	for _, c := range g.versions {
-		if c.ID == ciVersion {
-			v = c
-		}
-	}
-	if v.ID == "" {
-		return nil, fmt.Errorf("%s: README.md has no row for %s, the version that signs the documents", f.name, ciVersion)
+	v, err := g.ciVersion(f.name)
+	if err != nil {
+		return nil, err
 	}
 	m := &docMaterial{ctx: ctx, g: g, v: v, lines: map[string]string{}, certs: map[bool]string{}}
 	for _, name := range append([]string{"ed25519-other"}, fixedKeys...) {

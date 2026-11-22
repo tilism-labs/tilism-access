@@ -20,3 +20,7 @@ workspace = true
 [dependencies]
 tlmaccess-decode = { path = "../tlmaccess-decode" }
 uniffi = { workspace = true }
+
+[dev-dependencies]
+# The corpus reader that tests/check_signature.rs shares with the core's tests hashes with it, at the core's release.
+sha2 = "0.11.1"

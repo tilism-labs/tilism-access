@@ -2,11 +2,16 @@ package keys
 
 import (
 	"bytes"
+	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -52,15 +57,104 @@ func (w *world) stateBytes(t *testing.T) []byte {
 	return raw
 }
 
+func (w *world) initInCall(t *testing.T, label string, read serveFunc) (asked []string, err error) {
+	t.Helper()
+	return w.initInCallWith(t, read, "owner", "--label", label, "--json")
+}
+
+func (w *world) initInCallWith(t *testing.T, read serveFunc, args ...string) (asked []string, err error) {
+	t.Helper()
+	w.admin.Terminal, w.admin.StderrTerminal = false, false
+	m := machine.New(w.admin.Getenv)
+	m.Out = w.out
+	m.Setups[machine.Owner] = w.admin.OwnerSetup
+	err = m.Init(signer.WithCallbacks(t.Context(), appCallback(t, read, &asked), nil), args)
+	return asked, err
+}
+
+func inCall(read serveFunc) func(t *testing.T, w *world, label string) error {
+	return func(t *testing.T, w *world, label string) error {
+		_, err := w.initInCall(t, label, read)
+		return err
+	}
+}
+
+func TestInitOwnerInACallRecordsTheAppsKeysAndResumesFromThem(t *testing.T) {
+	t.Setenv(signertest.StorageEnv, signer.StorageSE)
+	w := newWorld(t, "", presence)
+	var docs [2]string
+	var signed []string
+	for i, run := range []string{"the first run", "the same keys again"} {
+		w.out.Reset()
+		asked, err := w.initInCall(t, "phone", signertest.ServeOther)
+		if !errors.Is(err, machine.ErrSetupWaiting) {
+			t.Fatalf("%s = %v, want the setup to wait for the account token", run, err)
+		}
+		docs[i] = w.out.String()
+		for _, a := range asked {
+			if strings.HasSuffix(a, " sign") {
+				signed = append(signed, run+": "+a)
+			}
+		}
+	}
+	want := Key{Label: "phone", Pub: keyLine(signertest.PublicKey()), Storage: signer.StorageSE, Kind: signer.StorageSE, Checked: checkTime.Unix(),
+		Signer: signer.Config{Kind: signer.KindExec, Cmd: []string{"--key", appAdminKeyRole}, Presence: true, Pub: signertest.Pub()}}
+	s := w.ownerState(t)
+	if len(s.Keys) != 1 || !reflect.DeepEqual(s.Keys[0], want) || s.ReadKey != keyLine(signertest.OtherPublicKey()) || s.ReadKeyStore != appReadKeyStore {
+		t.Errorf("the state holds %+v and the read key %q in %q; want %+v and the app's read key in %q", s.Keys, s.ReadKey, s.ReadKeyStore, want, appReadKeyStore)
+	}
+	if _, err := os.Lstat(filepath.Join(w.paths.Owner, SealedReadKeyFile)); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a sealed read key file is there (%v), and the app holds the read key", err)
+	}
+	if !strings.Contains(docs[0], `"waiting_for":["account-token","backup-key"]`) || docs[1] != docs[0] {
+		t.Errorf("the runs printed %q, want 1 document twice that waits for the account token and the backup key", docs)
+	}
+	if !slices.Equal(signed, []string{"the first run: admin sign"}) {
+		t.Errorf("the app signed %q, want the admin key's check in the first run and nothing in the second", signed)
+	}
+}
+
+func TestInitOwnerInACallWithoutJSONNamesNoStepThatACallRefuses(t *testing.T) {
+	w := newWorld(t, "", presence)
+	if _, err := w.initInCallWith(t, signertest.ServeOther, "owner", "--label", "phone"); !errors.Is(err, machine.ErrSetupWaiting) {
+		t.Fatalf("init owner in a call with no --json = %v, want the setup to wait for the account token", err)
+	}
+	out := w.out.String()
+	if !strings.Contains(out, "--anchor-key '"+keyLine(signertest.PublicKey())+"'") || strings.Contains(out, "--token-file") {
+		t.Errorf("the call printed %q, want the anchor flags and no step with --token-file", out)
+	}
+}
+
+func answeringPub(line string) serveFunc {
+	return func(_ []string, _ io.Reader, out, _ io.Writer) int {
+		_, _ = io.WriteString(out, line+"\n")
+		return 0
+	}
+}
+
 func TestInitOwnerWithTheAppsKeyRefusals(t *testing.T) {
+	ed25519Pin := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, ed25519.PublicKeySize))
 	tests := []struct {
 		name    string
 		pub     func(t *testing.T) string
 		label   string
 		prepare func(t *testing.T, w *world)
+		run     func(t *testing.T, w *world, label string) error
 		is      error
 		text    string
 	}{
+		{name: "the app's read key answers a key that is not P-256", label: "phone", run: inCall(answeringPub(ed25519Pin)), is: signer.ErrHelperOutput, text: "not an uncompressed P-256 point"},
+		{name: "the app's read key is its admin key", label: "phone", run: inCall(signertest.Serve), is: errAppKeysAreOne},
+		{name: "the app's keys outside a call", label: "phone", is: errAppKeysOutsideCall, run: func(t *testing.T, w *world, label string) error {
+			l, err := localstate.LockMode(w.paths)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = l.Release() }()
+			return w.admin.OwnerSetup(t.Context(), machine.SetupInput{Lock: l, Paths: w.paths, Owner: machine.OwnerKey{Label: label, App: true}, JSON: true})
+		}},
+		{name: "the app's keys over a device that has an owner key", label: "phone", run: inCall(signertest.ServeOther), is: errOtherKey,
+			prepare: func(t *testing.T, w *world) { w.withKey(t) }},
 		{name: "a --pub key that is not the helper's", label: "mac", is: signer.ErrPinMismatch, pub: func(t *testing.T) string {
 			file, _ := newPubFile(t)
 			return file
@@ -88,8 +182,12 @@ func TestInitOwnerWithTheAppsKeyRefusals(t *testing.T) {
 			if tc.pub != nil {
 				pubFile = tc.pub
 			}
+			run := func(t *testing.T, w *world, label string) error { return w.initAppKey(t, label, pubFile(t), "--json") }
+			if tc.run != nil {
+				run = tc.run
+			}
 			before := w.stateBytes(t)
-			err := w.initAppKey(t, tc.label, pubFile(t), "--json")
+			err := run(t, w, tc.label)
 			if err == nil || (tc.is != nil && !errors.Is(err, tc.is)) || !strings.Contains(err.Error(), tc.text) {
 				t.Fatalf("init owner with an app's key = %v, want an error that is %v and says %q", err, tc.is, tc.text)
 			}

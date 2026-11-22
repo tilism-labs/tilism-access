@@ -670,9 +670,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "tlmaccess-decode-diff"
+version = "0.0.0"
+dependencies = [
+ "tlmaccess-decode",
+]
+
+[[package]]
 name = "tlmaccess-decode-ffi"
 version = "0.0.0"
 dependencies = [
+ "sha2",
  "tlmaccess-decode",
  "uniffi",
 ]

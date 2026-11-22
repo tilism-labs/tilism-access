@@ -26,3 +26,23 @@ func TestTheVerifierOfACallChecksThroughTheAppsCallback(t *testing.T) {
 		t.Errorf("a call made the scratch directory of ssh-keygen: %v", err)
 	}
 }
+
+func TestFollowHeadInACallProbesTheAppsCheckOnce(t *testing.T) {
+	w := publishedWorld(t)
+	s := w.state(t)
+	read, err := w.admin.OpenReadKey(t.Context(), w.paths.Owner, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	probes := 0
+	check := func(armored, message []byte, namespace, keyLine string) int {
+		if namespace == "tilism-probe" {
+			probes++
+		}
+		return signertest.Check(armored, message, namespace, keyLine)
+	}
+	ctx := signer.WithCallbacks(t.Context(), nil, check)
+	if _, v, err := (Publisher{Admin: w.admin}).FollowHead(ctx, w.paths, w.co.service, &s, read.Read); err != nil || v == nil || probes != 2 {
+		t.Errorf("FollowHead: verifier %v, error %v, after %d probe questions; want a verifier after 2, 1 probe's", v, err, probes)
+	}
+}

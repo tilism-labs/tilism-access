@@ -56,7 +56,7 @@ CLI_PLATFORMS := darwin/arm64
 # nightly fuzz workflow on main runs `make fuzz FUZZTIME=2m`. A short PR run found little and grew t0 by each target.
 FUZZTIME ?= 30s
 
-.PHONY: t0 t1 t2 t3 floor floor-build clean shared-volumes download offline tidy lint proto test stress fuzz cross vuln licences decode decode-swift decode-cargo-home cache-isolation anyuid generate fmt get decode-cargo image shell shell-write vectors
+.PHONY: t0 t1 t2 t3 floor floor-build clean shared-volumes download offline tidy lint proto test stress fuzz difffuzz cross vuln licences decode decode-swift decode-cargo-home cache-isolation anyuid generate fmt get decode-cargo image shell shell-write vectors
 
 ## t0: everything a PR must pass before merge (testing tier T0)
 # The checks are independent, so a sub-make runs them T0_JOBS at a time, after download has run alone. Output is kept
@@ -197,10 +197,11 @@ offline: | download
 tidy: | download
 	$(RUN) sh -c 'go mod tidy -diff && go mod verify && for d in ci/lint ci/proto/buf ci/proto/plugins; do (cd $$d && go mod tidy -diff && go mod verify) || exit 1; done'
 
-## lint: lint the module, then cmd/tilism again under the archive tag, because the default run skips archive.go
+## lint: lint the module, then cmd/tilism again under the archive tag, because the default run skips archive.go, and internal/difffuzz under its tag, because the default run skips its fuzz targets
 lint: | download
 	$(RUN) golangci-lint run ./...
 	$(RUN) env CGO_ENABLED=1 golangci-lint run --build-tags archive ./cmd/tilism/...
+	$(RUN) golangci-lint run --build-tags difffuzz ./internal/difffuzz/...
 
 ## test: run every package's tests, except pkg/bundle's when TEST_SKIP_UNREACHED is set and ci/bundle-needed.sh finds the diff cannot reach it
 # pkg/bundle's tests are most of this target's time, so a PR's t0 sets TEST_SKIP_UNREACHED. Pushes to main and manual runs
@@ -230,6 +231,19 @@ stress: | download
 # bound. Each run then starts from the checked-in seeds, as it does on a fresh CI VM.
 fuzz: | download
 	$(RUN) sh -c 'set -e; go clean -fuzzcache; mkdir /tmp/fuzz-src; tar -C /src --exclude=./.git -cf /tmp/fuzz-src.tar .; tar -C /tmp/fuzz-src -xf /tmp/fuzz-src.tar; touch /tmp/fuzz-start; cd /tmp/fuzz-src; for pkg in $$(go list ./...); do names=$$(go test -list "^Fuzz" $$pkg) || exit 1; for f in $$(echo "$$names" | grep "^Fuzz" || true); do echo "fuzz $$pkg $$f for $(FUZZTIME)"; if ! go test -run "^$$" -fuzz "^$$f$$" -fuzztime $(FUZZTIME) $$pkg; then echo "new fuzz inputs:"; find . -path "*/testdata/fuzz/*" -type f -newer /tmp/fuzz-start -print -exec cat {} \;; exit 1; fi; done; done'
+
+## difffuzz: fuzz the Go parsers against the Rust decoder for FUZZTIME per target, and fail on any input they judge differently
+# The targets are in internal/difffuzz behind the difffuzz build tag, so `make test` and `make fuzz` never run them and
+# t0 does not change. The Rust entry (decode/crates/tlmaccess-decode-diff) is built once, in release mode like the
+# library that the apps ship, and the targets find it through TLA_DIFFUZZ_DECODE. Each target runs even when an earlier
+# one failed, so that 1 finding doesn't hide another, and the run fails at the end. The tree is read-only in the image,
+# so the fuzz runs in a copy under /tmp as `make fuzz` does, and Go writes a failing input to the copy's
+# internal/difffuzz/testdata/fuzz/<target>/ in its corpus-file form. The run prints those files, because the copy goes
+# with the container: a finding is filed with the input and both verdicts (testvectors/README.md, "Findings from the
+# differential fuzz"). The fuzz cache is emptied first, for the reason given at `make fuzz`.
+DIFFFUZZ_PKG := ./internal/difffuzz
+difffuzz: | download
+	$(RUN) sh -c 'set -e; cargo build --locked --release --manifest-path decode/Cargo.toml --package tlmaccess-decode-diff; export TLA_DIFFUZZ_DECODE=$$CARGO_TARGET_DIR/release/tlmaccess-decode-diff; go clean -fuzzcache; mkdir /tmp/fuzz-src; tar -C /src --exclude=./.git -cf /tmp/fuzz-src.tar .; tar -C /tmp/fuzz-src -xf /tmp/fuzz-src.tar; touch /tmp/fuzz-start; cd /tmp/fuzz-src; names=$$(go test -tags difffuzz -list "^Fuzz" $(DIFFFUZZ_PKG)) || exit 1; targets=$$(echo "$$names" | grep "^Fuzz") || { echo "no difffuzz target"; exit 1; }; failed=; for f in $$targets; do echo "difffuzz $$f for $(FUZZTIME)"; go test -tags difffuzz -run "^$$" -fuzz "^$$f$$" -fuzztime $(FUZZTIME) $(DIFFFUZZ_PKG) || failed=1; done; if [ -n "$$failed" ]; then echo "new fuzz inputs:"; find . -path "*/testdata/fuzz/*" -type f -newer /tmp/fuzz-start -print -exec cat {} \;; exit 1; fi'
 
 ## cross: build every package for each platform, cmd/tilism for the Mac, then the cgo archive for linux/amd64
 # The image's gcc targets its own architecture, so on an arm64 host the archive build needs the amd64 cross compiler

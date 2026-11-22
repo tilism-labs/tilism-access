@@ -4,6 +4,7 @@
 resolver = "2"
 members = [
   "crates/tlmaccess-decode",
+  "crates/tlmaccess-decode-diff",
   "crates/tlmaccess-decode-ffi",
 ]
 

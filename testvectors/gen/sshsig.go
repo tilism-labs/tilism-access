@@ -95,6 +95,7 @@ func (g *gen) existing(family string) ([]*rec, error) {
 	out := make([]*rec, 0, len(cases))
 	for _, c := range cases {
 		r := &rec{id: c.ID, namespace: c.Namespace, reason: c.Reason, source: c.Source, want: c.Want,
+			passphrase: c.Passphrase, publicKey: c.PublicKey,
 			files: map[string]string{}, openssh: map[string]string{},
 			pub: c.File("pub"), msg: c.File("msg"), sig: c.File("sig")}
 		for f := range c.Files.All() {

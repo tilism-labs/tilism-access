@@ -73,6 +73,51 @@ func TestFindingsShowsOnlyTheNetworkDenialResidualAsInformation(t *testing.T) {
 	}
 }
 
+func TestFindingSetSplitsEachFindingIntoKindSubjectAndText(t *testing.T) {
+	hostile := "x\n\x1b[31m" + strings.Repeat("y", 100)
+	quotedHostile := `"x\n\x1b[31m` + strings.Repeat("y", 25) + `"... (107 bytes)`
+	for _, tc := range []struct {
+		name   string
+		report hostreport.AppliedReport
+		want   Finding
+		line   string
+	}{
+		{name: "a notice with a kind and a subject",
+			report: hostreport.AppliedReport{Refused: bundle.NewList(hostreport.Refusal{Kind: "render", Subject: "deploy", Text: "a grant is left out"})},
+			want:   Finding{Kind: "render", Subject: `"deploy"`, Text: `"a grant is left out"`}, line: `notice "render" "deploy": "a grant is left out"`},
+		{name: "a notice of a kind that no client knows keeps its text",
+			report: hostreport.AppliedReport{Refused: bundle.NewList(hostreport.Refusal{Kind: "from-later", Text: "words of a later host"})},
+			want:   Finding{Kind: "from-later", Text: `"words of a later host"`}, line: `notice "from-later": "words of a later host"`},
+		{name: "a notice with no kind and no subject",
+			report: hostreport.AppliedReport{Refused: bundle.NewList(hostreport.Refusal{Text: "no more"})},
+			want:   Finding{Text: `"no more"`}, line: `notice: "no more"`},
+		{name: "a notice whose subject has a newline, a terminal escape and 100 bytes more",
+			report: hostreport.AppliedReport{Refused: bundle.NewList(hostreport.Refusal{Kind: "render", Subject: hostile, Text: hostile})},
+			want:   Finding{Kind: "render", Subject: quotedHostile, Text: quotedHostile}, line: `notice "render" ` + quotedHostile + ": " + quotedHostile},
+		{name: "a document that the host undid, which has the host's words quoted inside the client's sentence",
+			report: hostreport.AppliedReport{Hash: "sha256:aa", RolledBack: true, Rejected: hostreport.Rejection{Hash: "sha256:bb", Version: 2, Text: "sshd -t refused it"}},
+			want:   Finding{Text: `refused or undid version 2: "sshd -t refused it"`}, line: `refused or undid version 2: "sshd -t refused it"`},
+		{name: "a grants document that expired",
+			report: hostreport.AppliedReport{Expired: true},
+			want:   Finding{Text: "its grants document expired, so it dropped the routine and delegated CA lines"}, line: "its grants document expired, so it dropped the routine and delegated CA lines"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			looks, _ := FindingSet(tc.report)
+			lines, _ := Findings(tc.report)
+			if len(looks) != 1 || len(lines) != 1 {
+				t.Fatalf("FindingSet = %+v and Findings = %q, want 1 look each", looks, lines)
+			}
+			got := looks[0]
+			if got.Kind != tc.want.Kind || got.Subject != tc.want.Subject || got.Text != tc.want.Text || got.Line() != tc.line || lines[0] != tc.line {
+				t.Errorf("the finding is %+v with the line %q, want kind %q, subject %q, text %q and the line %q", got, got.Line(), tc.want.Kind, tc.want.Subject, tc.want.Text, tc.line)
+			}
+			if strings.ContainsAny(got.Subject+got.Text, "\n\x1b") {
+				t.Errorf("the finding %+v holds a raw newline or terminal escape", got)
+			}
+		})
+	}
+}
+
 func TestKeptKeyRefusesWhatTheHeadDidNotVouchFor(t *testing.T) {
 	admin, stranger := signerOf(t, 1), signerOf(t, 2)
 	head := headOf(admin)

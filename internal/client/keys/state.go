@@ -39,9 +39,9 @@ type State struct {
 	// ReadKey is the public key line of the device's read key, whose private half is sealed in the owner state directory
 	// ([SealedReadKeyFile]). It is kept apart from the admin keys.
 	ReadKey string `json:"read_key,omitempty"`
-	// ReadKeyStore is the name of the [secretstore.Store] that sealed the read key, the only store that opens it again. A
-	// state with a ReadKey and no ReadKeyStore is from before the read key was sealed, and [Admin.readKeyStore] refuses
-	// it.
+	// ReadKeyStore is the name of the [secretstore.Store] that sealed the read key, the only store that opens it again, or
+	// [appReadKeyStore] for a read key that the tilism app holds. A state with a ReadKey and no ReadKeyStore is from before
+	// the read key was sealed, and [Admin.readKeyStore] refuses it.
 	ReadKeyStore string `json:"read_key_store,omitempty"`
 	// ReadKeyStaged is that no accepted policy holds ReadKey yet, as on a device that recovered. [Admin.OpenReadKey] then has
 	// an admin key sign this device's tokens, because the coordination service takes a token only from a key of the head.
@@ -302,14 +302,19 @@ func (s State) waitsFor(what string) bool { return slices.Contains(s.SetupWaits(
 
 func (s *State) keyOf(label string, pub ssh.PublicKey) (Key, bool) {
 	k := s.find(label)
-	if k == nil {
-		return Key{}, false
-	}
-	have, err := names.KeyLine(k.Pub)
-	if err != nil || !bytes.Equal(have.Marshal(), pub.Marshal()) {
+	if k == nil || !sameKey(k.Pub, pub) {
 		return Key{}, false
 	}
 	return *k, true
+}
+
+// sameKey is whether line, a key line of state.json, is the key pub, compared by encoding and not by spelling.
+func sameKey(line string, pub ssh.PublicKey) bool {
+	have, err := names.KeyLine(line)
+	if err != nil {
+		return false
+	}
+	return bytes.Equal(have.Marshal(), pub.Marshal())
 }
 
 func (s *State) find(label string) *Key {

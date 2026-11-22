@@ -32,9 +32,9 @@ type SetupInput struct {
 	// TokenStdin is set when Token reads standard input, which a setup that asks its questions there must refuse before
 	// it calls Token, because the token has drained the stream. It is false when Token is nil.
 	TokenStdin bool
-	// Owner holds the flags of an app's key, which init accepts only for an owner setup that is given no token, and
-	// Confirmed holds the flags of the account that the app confirmed, accepted only with a token. All are the zero value
-	// for every other run.
+	// Owner holds the flags of an app's key, which init accepts only for an owner setup that is given no token, and Confirmed
+	// holds the flags of the account that the app confirmed, accepted only with a token. All are the zero value for every
+	// other run.
 	Owner     OwnerKey
 	Confirmed ConfirmedAccount
 	JSON      bool

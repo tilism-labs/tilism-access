@@ -225,7 +225,7 @@ func (p Publisher) surveyHead(ctx context.Context, paths localstate.Paths, backu
 	if err != nil {
 		return recoveryPlan{}, err
 	}
-	head, expired, err := p.followHead(ctx, paths, service, &s, read.Read)
+	head, v, expired, err := p.followHead(ctx, paths, service, &s, read.Read)
 	switch {
 	case coordinator.Unauthenticated(err):
 		return recoveryPlan{}, fmt.Errorf("%w: %w", errBackupRefused, err)
@@ -249,10 +249,7 @@ func (p Publisher) surveyHead(ctx context.Context, paths localstate.Paths, backu
 	if err != nil {
 		return recoveryPlan{}, err
 	}
-	pins := pinCall{paths: paths, service: service, s: &s, read: read.Read, head: head, distrust: distrust}
-	if pins.verifier, err = p.verifier(ctx, paths); err != nil {
-		return recoveryPlan{}, err
-	}
+	pins := pinCall{paths: paths, service: service, s: &s, read: read.Read, head: head, verifier: v, distrust: distrust}
 	if err := p.pinHeadHosts(ctx, pins); err != nil {
 		return recoveryPlan{}, err
 	}

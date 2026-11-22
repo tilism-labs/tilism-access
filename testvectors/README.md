@@ -6,7 +6,8 @@ against this copy.
 
 The corpus so far is the `sshsig` family, which covers SSHSIG signatures, the `bundle` and `policydoc` families, which
 cover the signed documents, the `signer` family, which covers the requests that `tilism` sends a signing helper, and
-`strings`, which holds the escape and fill cases of the sentences that a client shows. User certificates, KRLs and `authorized_keys` lines join with
+`strings`, which holds the escape and fill cases of the sentences that a client shows, and the `recoverykey` family, which
+covers the software recovery key file. User certificates, KRLs and `authorized_keys` lines join with
 the first code that reads or renders them. The `pairing` family, of `spec/pairing.md`'s worked examples, joins once that
 spec merges, because the corpus builds only on merged spec.
 
@@ -104,6 +105,25 @@ or a server's base joins in the PR that adds the first case that needs it.
 `LoadSigner()` holds every case to these rules and decodes each context with no unknown field. What Go makes of each
 case is `internal/signer`'s corpus test, and what the decoder makes of it is the runner in `decode/`.
 
+## The recoverykey family
+
+A case of `recoverykey` is a software recovery key file as `spec/recoverykey.md` specifies it, and the verdict that a
+reader reaches on it. `ssh-keygen` of `OpenSSH_10.0p2` made each with `-a 100` and the comment `recovery`, so `source` is
+`ssh-keygen`, and there is no `namespace`, since nothing is signed, and no `openssh` map. The key of each case is made
+once with a random salt, and the generator keeps it on a rerun.
+
+The roles are `key`, the private key file, and `pub`, the public file beside it, at `key/<id>` and `key/<id>.pub`. An
+entry has 2 fields that no other family uses. `passphrase` is the passphrase of an encrypted file, a fixed test string.
+`public_key` is the key line without its comment, which a reader must get from a file that it accepts, and it is set
+only on an accept. A refusal carries a `reason`, a short code of this family and not a Go sentinel:
+
+- `Unencrypted` is a file whose cipher is `none`, which rule 3 of "The private key file" refuses.
+
+`TestRecoveryKeyAcceptCasesHoldTheFormOfRules2And3`, `TestRecoveryKeyPublicFileIsThePublicKeyOfThePrivateFile` and
+`TestRecoveryKeyRefusalCasesAreUnencrypted` in this package open each file with `x/crypto/ssh` and read the header of
+the `openssh-key-v1` format, so they hold the cases to the spec without a second reader. A reader's own tests join
+the family with the first code that reads the file.
+
 ## OpenSSH versions
 
 Each row is a container of `gen/compose.yaml`, built from the Dockerfile of the same name under `gen/images/`. The id is
@@ -146,6 +166,27 @@ Left out, with the reason:
 - The upstream tarball is checked against the SHA-256 in the release announcement and against its detached signature
   from the release key `7168B983815A5EEF59A4ADFD2A3F414E736060BA`, which `openssh.com/portable.html` publishes. A new
   release is a new pin, checked the same way.
+
+## Findings from the differential fuzz
+
+`make difffuzz` runs each night. Go's fuzzer mutates the policy, grants and revocation
+documents of this corpus, and each input goes to the Go parser (`ParseDraft`) and to the Rust decoder
+(`decode/crates/tlmaccess-decode-diff`). The run fails when the 2 differ in accepting or refusing an input, and when they
+differ in the reason on a corpus document, which breaks 1 rule. The reason of a mutated document is not compared, because
+a document that breaks several rules gets no fixed reason (`spec/canonical-form.md`, "Refusals"). It covers only the
+documents that both sides read in full: the sync proof and the narrowing and delegated records have no Rust reader.
+
+A finding becomes a corpus case in 3 steps, and the fuzz adds none itself.
+
+1. Whoever reads the red run files an issue with the input, both verdicts and the kind. The run's log ends
+   with each failing input as the file that Go wrote (`go test fuzz v1`, then the bytes), and above it the `go:` and `rust:`
+   lines of the verdict that each side gave.
+2. The spec's owner decides from the spec which side is wrong, or whether the spec is silent. A finding is arbitrary bytes,
+   and a corpus case is written by the Go encoder and signed by the generator, so the spec's owner writes an encoder case that
+   reproduces the disagreement, signed in the namespace of the kind, and adds its id to the family's list in `vectest`.
+   The case records the verdict the spec gives and the reason it names. A finding that needs a format fix or a decoder fix
+   is filed to that side's owner, and the case waits for it.
+3. The case joins the seeds of the next night's run, because the fuzz seeds each target with every document of its kind.
 
 ## Regenerating
 

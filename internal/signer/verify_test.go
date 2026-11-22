@@ -4,8 +4,8 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/base64"
 	"errors"
-	"strings"
 	"testing"
 
 	"golang.org/x/crypto/ssh"
@@ -37,7 +37,7 @@ func signed(t *testing.T, msg []byte) (ssh.PublicKey, []byte) {
 func TestTheCallbackCheckAsksTheAppsCheck(t *testing.T) {
 	msg := []byte("callback check")
 	key, sig := signed(t, msg)
-	line := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key)))
+	line := key.Type() + " " + base64.StdEncoding.EncodeToString(key.Marshal())
 	for _, row := range []struct {
 		name   string
 		answer int

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tilism-access/internal/signer"
 )
 
 const recoverCall Mode = "recover"
@@ -72,6 +73,7 @@ func TestInit(t *testing.T) {
 		terminal bool
 		input    string
 		stored   Stored
+		call     bool
 		calls    []Mode
 		says     string
 		err      error
@@ -115,11 +117,17 @@ func TestInit(t *testing.T) {
 		{name: "--key means nothing without --recover", args: []string{"owner", "--key", "F"}, err: ErrUsage},
 		{name: "a recovery sets up no other mode", args: append([]string{"agent"}, recoverArgs...), err: ErrUsage},
 		{name: "a recovery prints no document", args: append([]string{"--json"}, recoverArgs...), err: ErrUsage},
+		{name: "a call sets up an owner from the app's keys", args: []string{"owner", "--label", "phone", "--json"}, call: true, calls: []Mode{Owner}},
+		{name: "a call takes no file or helper of an app's key", args: append([]string{"owner", "--json"}, appKeyFlags...), call: true, err: errCallForm},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, tc.terminal, tc.input, tc.stored)
-			err := r.m.Init(t.Context(), tc.args)
+			ctx := t.Context()
+			if tc.call {
+				ctx = signer.WithCallbacks(ctx, nil, nil)
+			}
+			err := r.m.Init(ctx, tc.args)
 			wantErr := tc.err != nil || tc.errSays != ""
 			if wantErr != (err != nil) || (tc.err != nil && !errors.Is(err, tc.err)) || (err != nil && !strings.Contains(err.Error(), tc.errSays)) {
 				t.Fatalf("Init = %v, want %v, saying %q", err, tc.err, tc.errSays)

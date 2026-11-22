@@ -4,6 +4,8 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
+	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -334,41 +336,41 @@ type serialEntry struct {
 	life time.Duration
 }
 
-func TestACertRevocationHasAnEntryForEveryCAThatMayHaveSignedTheSerial(t *testing.T) {
+func TestACertRevocationHasAnEntryUnderEveryCAOfTheHeadWhateverTheServiceLists(t *testing.T) {
 	const serial = 1201
-	routine := func(w *revokeWorld) ssh.Signer { return w.ca }
 	delegate := func(w *revokeWorld) ssh.Signer { return w.ci }
 	admin := func(w *revokeWorld) ssh.Signer { return w.phone }
 	stranger := func(*revokeWorld) ssh.Signer { s, _ := ed25519Signer(t); return s }
-	const hour = time.Hour
+	atThreshold2 := func(d *policydoc.Doc) { d.AdminThreshold = 2 }
+	noRoutineCA := func(d *policydoc.Doc) { d.RoutineCA = "" }
+	const past = (policydoc.UnprovenCertEnd + 3600) * time.Second
 	tests := []struct {
-		name      string
-		threshold uint64
-		certs     []issued
-		endless   bool
-		flag      string
-		want      []serialEntry
-		wantErr   string
+		name    string
+		head    func(*policydoc.Doc)
+		certs   []issued
+		endless bool
+		longer  []serialEntry
+		skipped bool
 	}{
-		{"no approved request holds the serial, at a threshold of 2", 2, nil, false, "", []serialEntry{{"routine", noEnd}}, ""},
-		{"an admin certificate at a threshold of 1", 1, []issued{{admin, false, hour}}, false, "", []serialEntry{{"routine", noEnd}, {"phone", hour}}, ""},
-		{"an admin certificate at a threshold of 2", 2, []issued{{admin, false, hour}}, false, "", []serialEntry{{"routine", noEnd}, {"phone", hour}}, "skipped"},
-		{"2 CAs that signed 1 serial, the admin key listed first", 2, []issued{{admin, false, 2 * hour}, {delegate, false, hour}}, false, "", []serialEntry{{"routine", noEnd}, {"ci", hour}, {"phone", 2 * hour}}, "skipped"},
-		{"2 CAs that signed 1 serial, the delegation's key listed first", 1, []issued{{delegate, false, hour}, {admin, false, 2 * hour}}, false, "", []serialEntry{{"routine", noEnd}, {"ci", hour}, {"phone", 2 * hour}}, ""},
-		{"2 certificates of 1 CA that end at different times", 1, []issued{{admin, false, 3 * hour}, {admin, false, hour}}, false, "", []serialEntry{{"routine", noEnd}, {"phone", 3 * hour}}, ""},
-		{"a certificate with no end", 1, []issued{{admin, false, noEnd}}, false, "", []serialEntry{{"routine", noEnd}, {"phone", noEnd}}, ""},
-		{"no stored certificate and --ca naming an admin key, at a threshold of 2", 2, nil, false, "phone", []serialEntry{{"routine", noEnd}, {"phone", noEnd}}, "skipped"},
-		{"a routine certificate that the service lists", 1, []issued{{routine, false, hour}}, false, "", []serialEntry{{"routine", noEnd}}, ""},
-		{"a list that never ends, an admin certificate and --ca routine", 1, []issued{{admin, false, hour}}, true, "routine", []serialEntry{{"routine", noEnd}, {"phone", noEnd}}, ""},
-		{"a list that never ends and no --ca", 1, []issued{{admin, false, hour}}, true, "", nil, "cut short"},
-		{"a certificate of a signer that is no CA of the head", 1, []issued{{stranger, false, hour}}, false, "", []serialEntry{{"routine", noEnd}}, ""},
-		{"a certificate that claims an admin key and another key signed", 1, []issued{{stranger, true, hour}}, false, "", []serialEntry{{"routine", noEnd}}, ""},
-		{"no stored certificate and a --ca that is no CA of the head", 1, nil, false, "nobody", nil, "neither routine"},
+		{"a list that holds no certificate of the serial", nil, nil, false, nil, false},
+		{"a list that holds no certificate of the serial, at a threshold of 2", atThreshold2, nil, false, nil, true},
+		{"a head with no routine CA and a list that holds no certificate of the serial", noRoutineCA, nil, false, nil, false},
+		{"an admin certificate that ends before the floor", nil, []issued{{admin, false, time.Hour}}, false, nil, false},
+		{"an admin certificate that ends after the floor", nil, []issued{{admin, false, past}}, false, []serialEntry{{"phone", past}}, false},
+		{"2 certificates of 1 CA, the later listed first", nil, []issued{{admin, false, past + time.Hour}, {admin, false, past}}, false, []serialEntry{{"phone", past + time.Hour}}, false},
+		{"2 CAs that signed 1 serial", nil, []issued{{delegate, false, past}, {admin, false, past + time.Hour}}, false, []serialEntry{{"ci", past}, {"phone", past + time.Hour}}, false},
+		{"a certificate with no end", nil, []issued{{admin, false, noEnd}}, false, []serialEntry{{"phone", noEnd}}, false},
+		{"a list that never ends", nil, []issued{{admin, false, past}}, true, []serialEntry{{"phone", past}}, false},
+		{"a certificate of a signer that is no CA of the head", nil, []issued{{stranger, false, past}}, false, nil, false},
+		{"a certificate that claims an admin key and another key signed", nil, []issued{{stranger, true, past}}, false, nil, false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			threshold := tc.threshold
-			w := newRevokeWorld(t, func(d *policydoc.Doc) { d.AdminThreshold = threshold })
+			var edits []func(*policydoc.Doc)
+			if tc.head != nil {
+				edits = append(edits, tc.head)
+			}
+			w := newRevokeWorld(t, edits...)
 			w.co.endless.Store(tc.endless)
 			for _, c := range tc.certs {
 				validBefore := uint64(ssh.CertTimeInfinity)
@@ -381,52 +383,59 @@ func TestACertRevocationHasAnEntryForEveryCAThatMayHaveSignedTheSerial(t *testin
 				}
 				w.co.approved = append(w.co.approved, req)
 			}
-			err := w.publisher().RevokeCert(t.Context(), serial, tc.flag)
-			if tc.want == nil {
-				if err == nil || !strings.Contains(err.Error(), tc.wantErr) || len(w.co.posted) != 0 {
-					t.Fatalf("RevokeCert = %v with %d records posted, want a refusal saying %q and none sent", err, len(w.co.posted), tc.wantErr)
-				}
-				return
+			w.out.Reset()
+			err := w.publisher().RevokeCert(t.Context(), serial)
+			if tc.skipped != errors.Is(err, ErrSkippedUntilQuorum) || (!tc.skipped && err != nil) {
+				t.Fatalf("RevokeCert = %v, want skipped = %v", err, tc.skipped)
 			}
-			if skipped := tc.wantErr == "skipped"; skipped != errors.Is(err, ErrSkippedUntilQuorum) || (!skipped && err != nil) {
-				t.Fatalf("RevokeCert = %v, want skipped = %v", err, skipped)
+			doc := w.headDoc(t)
+			ends := map[string]int64{w.ciLine: w.now.Unix() + policydoc.UnprovenCertEnd}
+			if doc.RoutineCA != "" {
+				ends[w.caLine] = ends[w.ciLine]
 			}
-			want := make([]bundle.Target, len(tc.want))
-			for i, e := range tc.want {
+			for _, k := range adminKeys(doc) {
+				ends[k.Key] = ends[w.ciLine]
+			}
+			for _, e := range tc.longer {
 				ca := map[string]string{"routine": w.caLine, "ci": w.ciLine}[e.ca]
 				if ca == "" {
-					ca = adminLine(w.headDoc(t), e.ca)
+					ca = adminLine(doc, e.ca)
 				}
-				want[i] = bundle.Target{CA: ca, Serial: serial}
+				ends[ca] = 0
 				if e.life != noEnd {
-					want[i].NotAfter = w.now.Add(e.life).Unix()
+					ends[ca] = w.now.Add(e.life).Unix()
 				}
 			}
-			slices.SortFunc(want, func(a, b bundle.Target) int { return strings.Compare(a.CA, b.CA) })
-			if len(w.co.posted) != 1 || !slices.Equal(targets(w.postedRevocation(t, 0, bundle.KindRevokeOwner)), want) || w.postedNamespace(t, 0) != bundle.NamespaceRevokeOwner {
-				t.Fatalf("the coordinator took %d records, want 1 owner record holding %+v", len(w.co.posted), want)
+			var want []bundle.Target
+			for _, ca := range slices.Sorted(maps.Keys(ends)) {
+				want = append(want, bundle.Target{CA: ca, Serial: serial, NotAfter: ends[ca]})
+			}
+			if len(w.co.posted) != 1 {
+				t.Fatalf("the coordinator took %d records, want 1", len(w.co.posted))
+			}
+			if got, ns := targets(w.postedRevocation(t, 0, bundle.KindRevokeOwner)), w.postedNamespace(t, 0); !slices.Equal(got, want) || ns != bundle.NamespaceRevokeOwner {
+				t.Fatalf("the record holds %+v in %s, want %+v in %s", got, ns, want, bundle.NamespaceRevokeOwner)
 			}
 			told := w.out.String()
-			if strings.Contains(told, "cut short") != tc.endless {
-				t.Errorf("the owner was told %q, want that the list was cut short = %v", told, tc.endless)
+			if !strings.Contains(told, fmt.Sprintf(certWrittenNote, serial, len(want))) || !strings.Contains(told, "tilism agent revoke NAME") {
+				t.Errorf("the owner was told %q, want that the posted record has an entry under each of the %d CAs, naming agent revoke", told, len(want))
 			}
-			if skipped := tc.wantErr == "skipped"; strings.Contains(told, "holds the revocation") == skipped || (skipped && !strings.Contains(told, "agent revoke")) {
-				t.Errorf("the owner was told %q, want that the entry is skipped, naming agent revoke, and not done = %v", told, skipped)
+			if strings.Contains(told, "hosts skip its entries under the admin keys") != tc.skipped {
+				t.Errorf("the owner was told %q, want the word that hosts skip the admin keys' entries = %v", told, tc.skipped)
 			}
 		})
 	}
 }
 
-func TestACertRevocationThatIsNotPostedNeverTellsTheOwnerThatItsEntriesCarryNoEnd(t *testing.T) {
+func TestACertRevocationThatIsNotPostedNeverTellsTheOwnerWhatThePostedRecordHolds(t *testing.T) {
 	w := newRevokeWorld(t)
-	w.co.endless.Store(true)
 	fail := func([]*commonv1.Entry) (*ownerv1.OwnerServicePostRecordsResponse, error) {
 		return nil, errors.New("the store is down")
 	}
 	w.co.answerRecords.Store(&fail)
-	err := w.publisher().RevokeCert(t.Context(), 1201, "routine")
-	if err == nil || !strings.Contains(err.Error(), "could not be sent") || strings.Contains(w.out.String(), "cut short") {
-		t.Fatalf("RevokeCert = %v and the owner was told %q, want a send that failed and no word of a list cut short", err, w.out)
+	err := w.publisher().RevokeCert(t.Context(), 1201)
+	if err == nil || !strings.Contains(err.Error(), "could not be sent") || strings.Contains(w.out.String(), "The posted record") {
+		t.Fatalf("RevokeCert = %v and the owner was told %q, want a send that failed and no word of a posted record", err, w.out)
 	}
 }
 
@@ -446,22 +455,14 @@ func TestAHeldCertRevocationSaysThatHostsSkipAnAdminEntryUntilAQuorumSigns(t *te
 			}
 			w.co.answerRecords.Store(&fail)
 			w.out.Reset()
-			err := w.publisher().RevokeCert(t.Context(), 1201, "phone")
+			err := w.publisher().RevokeCert(t.Context(), 1201)
 			if !errors.Is(err, ErrRecordHeld) || errors.Is(err, ErrSkippedUntilQuorum) {
 				t.Fatalf("RevokeCert = %v, want the held record's error", err)
 			}
-			if told := w.out.String(); strings.Contains(told, "hosts skip its entry") != tc.wantNote || (tc.wantNote && !strings.Contains(told, "is held on this device")) {
-				t.Errorf("the owner was told %q, want the word that hosts skip the entry = %v, with the record held", told, tc.wantNote)
+			if told := w.out.String(); strings.Contains(told, "hosts skip its entries") != tc.wantNote || (tc.wantNote && !strings.Contains(told, "is held on this device")) {
+				t.Errorf("the owner was told %q, want the word that hosts skip the entries = %v, with the record held", told, tc.wantNote)
 			}
 		})
-	}
-}
-
-func TestACertRevocationWithNoRoutineCAAndNoStoredCertificateIsRefusedAndNothingIsSent(t *testing.T) {
-	w := newRevokeWorld(t, func(d *policydoc.Doc) { d.RoutineCA = "" })
-	err := w.publisher().RevokeCert(t.Context(), 1201, "")
-	if err == nil || !strings.Contains(err.Error(), "no routine CA") || len(w.co.posted) != 0 {
-		t.Fatalf("RevokeCert = %v with %d records posted, want a refusal that names the missing routine CA and none sent", err, len(w.co.posted))
 	}
 }
 

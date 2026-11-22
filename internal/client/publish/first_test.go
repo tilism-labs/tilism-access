@@ -128,11 +128,12 @@ type coordinatorFake struct {
 	// reports are the applied-state reports that GetHostReport serves, by host. A host with no entry gets a signed report
 	// of a host that runs the head of its chain, an entry changes that report before it is signed, and a nil entry is
 	// not_found.
-	reports    map[string]func(*hostreport.AppliedReport)
-	reportSays atomic.Pointer[string]
-	admin      ssh.Signer
-	reportKeys map[string]ssh.Signer
-	invites    *inviteFake
+	reports     map[string]func(*hostreport.AppliedReport)
+	reportSays  atomic.Pointer[string]
+	reportReads atomic.Int64
+	admin       ssh.Signer
+	reportKeys  map[string]ssh.Signer
+	invites     *inviteFake
 }
 
 func startCoordinator(t *testing.T, anchor []ssh.PublicKey, readKey ssh.PublicKey, verifier *sshsig.OpenSSHVerifier) *coordinatorFake {
@@ -569,6 +570,7 @@ func (f *coordinatorFake) keyDocAt(host string, at time.Time) (*commonv1.Signed,
 }
 
 func (f *coordinatorFake) GetHostReport(_ context.Context, req *ownerv1.GetHostReportRequest) (*ownerv1.GetHostReportResponse, error) {
+	f.reportReads.Add(1)
 	if says := f.reportSays.Load(); says != nil {
 		return nil, connect.NewError(connect.CodeUnavailable, *says)
 	}

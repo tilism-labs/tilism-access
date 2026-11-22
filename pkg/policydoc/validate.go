@@ -18,10 +18,14 @@ import (
 // Attacker text is quoted only through [quote].
 
 const (
-	MinTTL         = 60
-	MaxTTL         = 24 * 3600
-	MaxEnvelopeTTL = 3600
-	DefaultTTL     = 3600
+	MinTTL = 60
+	MaxTTL = 24 * 3600
+	// UnprovenCertEnd is how far past its writer's clock a revocation entry for a login certificate ends when the writer
+	// can't prove the certificate's expiry. No login certificate outlives it, because it is MaxTTL and 1 hour more for a
+	// start that a CA set ahead of the writer's clock.
+	UnprovenCertEnd = 90_000
+	MaxEnvelopeTTL  = 3600
+	DefaultTTL      = 3600
 
 	// maxSyncHours is a year, since a longer window is the same as never dropping.
 	maxSyncHours = 24 * 366

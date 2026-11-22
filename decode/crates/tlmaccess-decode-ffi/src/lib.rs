@@ -12,6 +12,7 @@
 //! `DetailField` of the Mac app's `AppCore` (see the adapter in the access-apps repository).
 
 use std::fmt;
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -703,6 +704,66 @@ impl core::follow::SecondVerifier for ForeignVerifier {
     }
 }
 
+/// The bounds of [`check_signature`], which are those of `TilismJudge` in the Go client (cmd/tilism/archive.go and
+/// judge.go), so that the first check and the second give no verdict on the same inputs and on no others.
+///
+/// A signed message is a document, so [`MAX_MESSAGE`] is the cap of a grants or policy document, as Go derives its bound
+/// from `policydoc.MaxDocument`, and both follow the documents when that cap moves. The other 3 are literals.
+pub const MAX_SIGNATURE: usize = 1 << 20;
+pub const MAX_MESSAGE: usize = core::canonical::Limits::GRANTS.max_bytes;
+pub const MAX_NAMESPACE: usize = 256;
+pub const MAX_KEY_LINE: usize = 64 << 10;
+
+/// The second check of 1 signature (sshsig.md, "The second check"), for the app to answer `TilismSetVerifier` with: the
+/// core's `sshsig::verify` of the armored `signature` over `message` in `namespace`, trusting `allowed_key` and no
+/// other key. The check is the core's alone, so what `follow` accepts and what the Go client's callback accepts cannot
+/// differ.
+///
+/// [`Verdict::Good`] is an acceptance. [`Verdict::Refused`] is every refusal of `sshsig::verify`, which includes an
+/// `allowed_key` that is not a key line. [`Verdict::NoVerdict`] is an input over [`MAX_SIGNATURE`], [`MAX_MESSAGE`],
+/// [`MAX_NAMESPACE`] or [`MAX_KEY_LINE`] bytes, which is not looked at, and a check that panics, and nothing else.
+///
+/// `allowed_key` is held to the document grammar of a key line (1,024 bytes, and RSA of at least 2,048 bits), which is
+/// narrower than the keys that `pkg/sshsig` trusts. A key outside it is [`Verdict::Refused`] here, which fails closed,
+/// and no document can carry such a key.
+#[uniffi::export]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "UniFFI lowers bytes and strings only as owned values"
+)]
+#[must_use]
+pub fn check_signature(
+    namespace: String,
+    message: Vec<u8>,
+    signature: Vec<u8>,
+    allowed_key: String,
+) -> Verdict {
+    if signature.len() > MAX_SIGNATURE
+        || message.len() > MAX_MESSAGE
+        || namespace.len() > MAX_NAMESPACE
+        || allowed_key.len() > MAX_KEY_LINE
+    {
+        return Verdict::NoVerdict;
+    }
+    no_verdict_on_panic(|| {
+        let Ok(key) = core::KeyLine::parse(&allowed_key) else {
+            return Verdict::Refused;
+        };
+        if core::sshsig::verify(&signature, &namespace, &message, &[key]).is_ok() {
+            Verdict::Good
+        } else {
+            Verdict::Refused
+        }
+    })
+}
+
+/// Runs `check`, and answers [`Verdict::NoVerdict`] when it panics. A panic that left a non-throwing `UniFFI` function
+/// would reach the generated Swift as a `try!` and crash the app, and sshsig.md gives a panic in the second check as no
+/// verdict. `AssertUnwindSafe` holds because `check` borrows inputs that nothing reads again after a panic.
+fn no_verdict_on_panic(check: impl FnOnce() -> Verdict) -> Verdict {
+    std::panic::catch_unwind(AssertUnwindSafe(check)).unwrap_or(Verdict::NoVerdict)
+}
+
 /// A policy version that `follow` crossed: what it changed against the version before it, which the next approval shows.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct CrossedVersion {
@@ -820,7 +881,7 @@ mod tests {
     use super::{
         Baseline, BaselineOrigin, BundleStore, BundleStoreError, DecodeError, ForeignStore,
         ForeignVerifier, PolicyHead, SecondVerifier, SecondVerifierError, StoredBundle, Subcommand,
-        UNIX_EPOCH, Verdict, core, unix_seconds,
+        UNIX_EPOCH, Verdict, core, no_verdict_on_panic, unix_seconds,
     };
 
     /// A store that answers every server with the same thing.
@@ -922,6 +983,17 @@ mod tests {
             core::follow::Baseline::try_from(short_before),
             Err(core::Refusal::StoredPolicy(core::StoredFault::HashLength))
         );
+    }
+
+    #[test]
+    fn a_check_that_panics_is_no_verdict_and_one_that_answers_keeps_its_answer() {
+        assert_eq!(
+            no_verdict_on_panic(|| panic!("a check that fails")),
+            Verdict::NoVerdict
+        );
+        for verdict in [Verdict::Good, Verdict::Refused] {
+            assert_eq!(no_verdict_on_panic(|| verdict), verdict);
+        }
     }
 
     /// A verifier whose check cannot run.

@@ -17,12 +17,12 @@ import (
 
 // The private halves of keys/ are not embedded; a test never needs one.
 //
-//go:embed README.md keys/*.pub sshsig bundle policydoc strings signer
+//go:embed README.md keys/*.pub sshsig bundle policydoc strings signer recoverykey
 var corpus embed.FS
 
 // Entry is 1 case of a manifest. Its fields are in the order RFC 8785 writes them.
 type Entry struct {
-	// Files maps a role (pub, msg, sig, doc, cert) to a path relative to the family directory.
+	// Files maps a role (pub, msg, sig, doc, cert, key) to a path relative to the family directory.
 	Files canon.Entries[string] `bundle:"files"`
 	// ID is unique in the family.
 	ID        string `bundle:"id"`
@@ -30,6 +30,11 @@ type Entry struct {
 	// OpenSSH maps a version, as ssh -V prints its first field, to accept or refuse: what ssh-keygen -Y verify on that
 	// version answered.
 	OpenSSH canon.Entries[string] `bundle:"openssh,omitempty"`
+	// Passphrase is the passphrase of an encrypted key file, which only the recoverykey family has. It is test data.
+	Passphrase string `bundle:"passphrase,omitempty"`
+	// PublicKey is the key line, without a comment, that a reader must get from a key file that it accepts. Only the
+	// accept cases of the recoverykey family have it.
+	PublicKey string `bundle:"public_key,omitempty"`
 	// Reason is the name of the Go sentinel error that tilism refuses with, without its Err prefix. It is set only for
 	// a refusal.
 	Reason string `bundle:"reason,omitempty"`

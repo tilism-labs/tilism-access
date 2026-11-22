@@ -1,8 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
+	"encoding/pem"
 	"errors"
 	"io"
 	"io/fs"
@@ -55,6 +61,8 @@ func (f *fakeRunner) run(_ context.Context, service, work string, stdin []byte, 
 		return result{stderr: []byte(f.sshV[service])}, nil
 	case arg("-Y") == "" && slices.Contains(args, "-s"):
 		return f.certify(work, slices.Contains(args, "-h"))
+	case arg("-t") != "":
+		return f.keygen(work, arg("-t"), arg("-b"), arg("-N"), arg("-C"))
 	case arg("-Y") == "sign":
 		signer, err := ssh.ParsePrivateKey(read("key"))
 		if err != nil {
@@ -112,6 +120,42 @@ func (f *fakeRunner) certify(work string, host bool) (result, error) {
 		return result{}, err
 	}
 	return result{}, os.WriteFile(filepath.Join(work, "host-cert.pub"), ssh.MarshalAuthorizedKey(cert), 0o600)
+}
+
+func (f *fakeRunner) keygen(work, keyType, bits, passphrase, comment string) (result, error) {
+	var (
+		priv crypto.PrivateKey
+		err  error
+	)
+	switch {
+	case keyType == "ed25519":
+		_, priv, err = ed25519.GenerateKey(rand.Reader)
+	case keyType == "ecdsa" && bits == "256":
+		priv, err = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	default:
+		return result{}, errors.New("the fake ssh-keygen makes only ed25519 and ecdsa 256 keys")
+	}
+	if err != nil {
+		return result{}, err
+	}
+	var block *pem.Block
+	if passphrase == "" {
+		block, err = ssh.MarshalPrivateKey(priv, comment)
+	} else {
+		block, err = ssh.MarshalPrivateKeyWithPassphrase(priv, comment, []byte(passphrase))
+	}
+	if err != nil {
+		return result{}, err
+	}
+	signer, err := ssh.NewSignerFromKey(priv)
+	if err != nil {
+		return result{}, err
+	}
+	pub := append(bytes.TrimSuffix(ssh.MarshalAuthorizedKey(signer.PublicKey()), []byte("\n")), []byte(" "+comment+"\n")...)
+	if err := os.WriteFile(filepath.Join(work, "key"), pem.EncodeToMemory(block), 0o600); err != nil {
+		return result{}, err
+	}
+	return result{}, os.WriteFile(filepath.Join(work, "key.pub"), pub, 0o600)
 }
 
 func newRoot(t *testing.T) string {
@@ -192,6 +236,21 @@ func TestGenerateOnlyAddsWhatIsMissingAndFillsNewVersions(t *testing.T) {
 			if c.OpenSSH.Len() != 0 || c.Source != "ssh-keygen" || len(c.File("sig")) == 0 || (c.Reason != "") != (c.Want == testvectors.Refuse) {
 				t.Errorf("%s case %s: %d verdicts of OpenSSH, source %q, a signature of %d bytes, want %s with reason %q", family, c.ID, c.OpenSSH.Len(), c.Source, len(c.File("sig")), c.Want, c.Reason)
 			}
+		}
+	}
+
+	keys, err := testvectors.LoadFS(os.DirFS(root), "recoverykey")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(keys) != len(recoveryRows) {
+		t.Errorf("recoverykey has %d cases, want %d", len(keys), len(recoveryRows))
+	}
+	for _, c := range keys {
+		accepted := c.Want == testvectors.Accept && c.PublicKey != "" && c.Passphrase != "" && c.Reason == ""
+		refused := c.Want == testvectors.Refuse && c.PublicKey == "" && c.Reason != ""
+		if !accepted && !refused {
+			t.Errorf("case %s: want %s with passphrase %q, public key %q and reason %q", c.ID, c.Want, c.Passphrase, c.PublicKey, c.Reason)
 		}
 	}
 	first := tree(t, root)

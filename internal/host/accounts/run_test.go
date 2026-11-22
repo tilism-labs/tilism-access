@@ -83,11 +83,14 @@ func TestRemovingAMembershipThatIsAlreadyGoneIsDoneAndDoesNotStopTheRun(t *testi
 	for _, row := range []struct {
 		name    string
 		id      string
+		group   string
 		wantRun bool
 		wantErr bool
 	}{
-		{"the account is not in the group", "web www\n", false, false},
-		{"id cannot say, so gpasswd runs and fails", "", true, true},
+		{"the account is not in the group", "web www\n", "", false, false},
+		{"id cannot say, and there is no group file, so gpasswd runs and fails", "", "", true, true},
+		{"id cannot say, and the group file lists the account, so gpasswd runs and fails", "", "www:x:33:\nold:x:50:api,web\n", true, true},
+		{"id cannot say, and the group file does not list the account", "", "old:x:50:api,webmaster\n", false, false},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			f := installed("gpasswd", "useradd")
@@ -103,6 +106,9 @@ func TestRemovingAMembershipThatIsAlreadyGoneIsDoneAndDoesNotStopTheRun(t *testi
 				return nil, nil
 			}
 			env := newEnv(t, f, f, t.TempDir())
+			if row.group != "" {
+				env.Host = fstest.MapFS{"etc/group": {Data: []byte(row.group)}}
+			}
 			_, err := env.runSteps(context.Background(), []Step{{Kind: RemoveFromGroup, Account: "web", Group: "old"}, {Kind: CreateAccount, Account: "api"}}, nil)
 			ran := strings.Contains(f.Log(), `"gpasswd" "-d" "web" "old"`)
 			if (err != nil) != row.wantErr || ran != row.wantRun || strings.Contains(f.Log(), `"useradd"`) == row.wantErr {

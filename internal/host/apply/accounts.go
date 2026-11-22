@@ -55,6 +55,9 @@ func (p *Pipeline) stepWith(ctx context.Context, l *state.Ledger, w accounts.Wan
 	for _, r := range res.Refused {
 		p.danger("an account of the document is refused: " + r.Error())
 	}
+	for _, name := range res.Lost {
+		p.danger("the account " + name + " that tilism added to groups is not on this host any more, so tilism forgets the memberships that it took back")
+	}
 	return errors.Join(err, l.Done(res.Ran))
 }
 

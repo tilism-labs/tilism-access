@@ -39,15 +39,11 @@ func (p Publisher) ImportChange(ctx context.Context, file string) error {
 		if err != nil {
 			return err
 		}
-		head, _, err := p.followHead(ctx, paths, service, s, readKey.Read)
+		head, v, _, err := p.followHead(ctx, paths, service, s, readKey.Read)
 		if err != nil {
 			return err
 		}
 		imported, err := p.readImport(ctx, file)
-		if err != nil {
-			return err
-		}
-		v, err := p.verifier(ctx, paths)
 		if err != nil {
 			return err
 		}

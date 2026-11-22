@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
@@ -26,15 +27,11 @@ import (
 
 var ErrReadNamespace = errors.New("keys: the read key signs only read tokens, call tokens and agent revocation records")
 
-// readNamespace reports whether the read key may sign in namespace. It signs with no touch, so these 3 are all that it may
+// readKeyNamespaces are the namespaces that the read key may sign in. It signs with no touch, so these 3 are all that it may
 // reach, and nothing else it could sign would be safe without a person.
-func readNamespace(namespace string) bool {
-	switch namespace {
-	case readauth.Namespace, readauth.CallNamespace, bundle.NamespaceRevokeAgent:
-		return true
-	}
-	return false
-}
+var readKeyNamespaces = []string{readauth.Namespace, readauth.CallNamespace, bundle.NamespaceRevokeAgent}
+
+func readNamespace(namespace string) bool { return slices.Contains(readKeyNamespaces, namespace) }
 
 // namespaceSigner is the read key's signer, which signs a preimage only when [readNamespace] allows its namespace.
 type namespaceSigner struct{ ssh.Signer }
@@ -147,21 +144,38 @@ var errAdminTokenNamespace = errors.New("keys: while this device's read key is i
 
 var errStagedAgentRecord = errors.New("keys: this device's read key is in no policy yet, so it can't sign an agent's record. Publish first")
 
-// adminTokens is an admin key behind its gate that signs this device's tokens while the read key is in no policy. It signs only
-// the preimage of a read token or a call token, so the key signs nothing a person has not seen.
-type adminTokens struct{ g *gate.Gate }
-
-func (t adminTokens) PublicKey() ssh.PublicKey { return t.g.PublicKey() }
-
-// Sign refuses, because a token is signed by [adminTokens.SignMessage], which [sshsig.Sign] calls first.
-func (adminTokens) Sign(io.Reader, []byte) (*ssh.Signature, error) {
-	return nil, errAdminTokenNamespace
+// gateTokens is a key behind its gate that signs this device's tokens, and only a preimage in one of namespaces, so that the
+// key signs nothing else. refuse is the error of any other request, or "" for bytes that are no preimage.
+type gateTokens struct {
+	g          *gate.Gate
+	namespaces []string
+	refuse     func(namespace string) error
 }
 
-// SignMessage signs data, which must be the preimage of msg in the namespace of a read token or of a call token. The gate
-// signs it once, and only after the registration here.
-func (t adminTokens) SignMessage(data, msg []byte) (*ssh.Signature, error) {
-	for _, namespace := range []string{readauth.Namespace, readauth.CallNamespace} {
+// adminTokens is the admin key behind g, which signs only read tokens and call tokens: not a policy, a key list, an invite,
+// a certificate or an agent's record.
+func adminTokens(g *gate.Gate) gateTokens {
+	return gateTokens{g: g, namespaces: []string{readauth.Namespace, readauth.CallNamespace}, refuse: func(namespace string) error {
+		if namespace == bundle.NamespaceRevokeAgent {
+			return errStagedAgentRecord
+		}
+		return errAdminTokenNamespace
+	}}
+}
+
+func appTokens(g *gate.Gate) gateTokens {
+	return gateTokens{g: g, namespaces: readKeyNamespaces, refuse: func(string) error { return ErrReadNamespace }}
+}
+
+func (t gateTokens) PublicKey() ssh.PublicKey { return t.g.PublicKey() }
+
+// Sign refuses, because a token is signed by [gateTokens.SignMessage], which [sshsig.Sign] calls first.
+func (t gateTokens) Sign(io.Reader, []byte) (*ssh.Signature, error) { return nil, t.refuse("") }
+
+// SignMessage signs data, which must be the preimage of msg in one of t's namespaces. The gate signs it once, and only after
+// the registration here.
+func (t gateTokens) SignMessage(data, msg []byte) (*ssh.Signature, error) {
+	for _, namespace := range t.namespaces {
 		if bytes.Equal(data, sshsig.Preimage(namespace, msg)) {
 			if err := t.g.Register(namespace, msg); err != nil {
 				return nil, err
@@ -169,10 +183,8 @@ func (t adminTokens) SignMessage(data, msg []byte) (*ssh.Signature, error) {
 			return t.g.SignMessage(data, msg)
 		}
 	}
-	if bytes.Equal(data, sshsig.Preimage(bundle.NamespaceRevokeAgent, msg)) {
-		return nil, errStagedAgentRecord
-	}
-	return nil, errAdminTokenNamespace
+	namespace, _ := sshsig.PreimageNamespace(data)
+	return nil, t.refuse(namespace)
 }
 
 const plainReadKeyAdvice = "This version refuses a read key in a plain file, because no key may sit in a plain file, and a later version moves it into your keyring. Until then this device can't sign as the owner. To make a new owner device, run tilism --state DIR init owner with a new state directory."
@@ -185,14 +197,33 @@ var ErrReadKeyLocked = errors.New("keys: this device's read key is locked, and n
 // socket or the Secret Service, so that something other than the app's callback would sign.
 var errReadKeyInCall = errors.New("keys: a call into the app signs only through the app's signer, and this device's tokens are signed by its read key, which a call does not open")
 
+// appReadKeyStore is what state.json records for a read key that the tilism app holds. It names no [secretstore.Store] and no
+// sealed file, because the key never leaves the app, and it is a persisted value that never changes.
+const appReadKeyStore = "app"
+
+const (
+	appReadKeyRole  = "read"
+	appAdminKeyRole = "admin"
+)
+
+func appKeyConfig(role string) signer.Config {
+	return signer.Config{Kind: signer.KindExec, Cmd: []string{"--key", role}, Presence: role == appAdminKeyRole}
+}
+
+var errAppReadKeyOutsideCall = errors.New("keys: this device's read key is held by the tilism app, and only a call from the app can sign with it. Run the command in the app")
+
 var errNoReadKeyAsk = errors.New("keys: this device has no desktop keyring (Secret Service) and no systemd-creds to seal your read key under, and there is no terminal and no SSH_ASKPASS program to ask for a passphrase to seal it with, and a read key is never kept in a plain file. Run this in a terminal, or set SSH_ASKPASS to a program that asks. Nothing was made")
 
 var ErrNoAgentKeyAsk = errors.New("keys: this machine has no desktop keyring (Secret Service) and no systemd-creds to seal the agent's key under, and there is no terminal and no SSH_ASKPASS program to ask for a passphrase to seal it with, and an agent key is never kept in a plain file. Run this in a terminal, or set SSH_ASKPASS to a program that prints the passphrase. Nothing was made")
 
-// readKeyStore decides which store holds this device's read key: the one that s records. A state that records a read key and
-// no store predates the sealed key and is refused. Only a state with neither is a setup that has no key yet.
+// readKeyStore decides which store holds this device's read key: the one that s records. A state that records a read key
+// and no store predates the sealed key and is refused, and only a state with neither is a setup with no key yet. A read key
+// that the app holds is [errAppReadKeyOutsideCall] before any store, holder or passphrase is reached.
 func (a Admin) readKeyStore(ctx context.Context, dir string, s State) (secretstore.Store, error) {
-	if s.ReadKeyStore == "" && s.ReadKey != "" {
+	switch {
+	case s.ReadKeyStore == appReadKeyStore:
+		return nil, errAppReadKeyOutsideCall
+	case s.ReadKeyStore == "" && s.ReadKey != "":
 		return nil, fmt.Errorf("keys: state.json records a read key and no store that sealed it, so the key is in a plain file. %s", plainReadKeyAdvice)
 	}
 	return a.sealingStore(ctx, s.ReadKeyStore, &passphraseStore{a: a, dir: dir}, errNoReadKeyAsk)
@@ -232,8 +263,8 @@ func (a Admin) sealingStore(ctx context.Context, recorded string, passphrase *pa
 
 // OpenReadKey opens the sealed read key in dir through the store that s records and refuses a file that is not the recorded
 // key, so a file swapped in later never signs. While the read key is staged ([State.ReadKeyStaged]), the admin key signs this
-// device's tokens through [adminTokens] instead. A call into the app ([signer.InProcess]) opens only the admin key and refuses
-// the read key with [errReadKeyInCall].
+// device's tokens through [adminTokens] instead. In a call into the app ([signer.InProcess]) every key signs through the app's
+// callback.
 func (a Admin) OpenReadKey(ctx context.Context, dir string, s State) (*ReadKey, error) {
 	if s.ReadKeyStaged {
 		i := s.signerIndex()
@@ -243,7 +274,7 @@ func (a Admin) OpenReadKey(ctx context.Context, dir string, s State) (*ReadKey, 
 		return a.adminTokensOf(ctx, s.Keys[i])
 	}
 	if signer.InProcess(ctx) {
-		return nil, errReadKeyInCall
+		return a.appReadKey(ctx, s)
 	}
 	recorded, store, err := a.readKeyTarget(ctx, dir, s)
 	if err != nil {
@@ -251,6 +282,23 @@ func (a Admin) OpenReadKey(ctx context.Context, dir string, s State) (*ReadKey, 
 	}
 	key, _, err := a.openFrom(ctx, dir, store, recorded)
 	return key, err
+}
+
+// appReadKey is the read key of a call into the app, which signs through the call's callback as `--key read`. A state that
+// does not record [appReadKeyStore] is [errReadKeyInCall] before the callback is asked, and an app whose `pub` answers
+// another key is refused before anything is signed.
+func (a Admin) appReadKey(ctx context.Context, s State) (*ReadKey, error) {
+	if s.ReadKeyStore != appReadKeyStore {
+		return nil, errReadKeyInCall
+	}
+	held := Key{Label: "the read key", Pub: s.ReadKey, Signer: appKeyConfig(appReadKeyRole)}
+	g, _, err := a.open(ctx, held)
+	if err != nil {
+		return nil, fmt.Errorf("keys: the app's read key, so nothing was signed: %w", err)
+	}
+	// A read key is opened here only once a policy holds it, so the baseline is published. The app's read key signs with no
+	// prompt, so the ReadKey keeps no [tokenCache].
+	return &ReadKey{signer: appTokens(g.WithBaseline(gate.Baseline{Published: s.Published})), now: a.Now}, nil
 }
 
 // BackupTokens is the [ReadKey] of a device that has no state.json yet, whose tokens the backup key k signs through its gate.
@@ -300,7 +348,7 @@ func (a Admin) adminTokensOf(ctx context.Context, k Key) (*ReadKey, error) {
 }
 
 func (a Admin) adminReadKey(g *gate.Gate) *ReadKey {
-	return &ReadKey{signer: adminTokens{g}, now: a.Now, cache: newTokenCache()}
+	return &ReadKey{signer: adminTokens(g), now: a.Now, cache: newTokenCache()}
 }
 
 func (a Admin) readKeyTarget(ctx context.Context, dir string, s State) (ssh.PublicKey, secretstore.Store, error) {

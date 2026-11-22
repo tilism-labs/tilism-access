@@ -19,7 +19,8 @@ var (
 	// ErrHomeExists is an account that does not exist and whose home directory is already there. useradd and pw adopt such
 	// a home, with whatever .ssh/authorized_keys a deleted account left in it.
 	ErrHomeExists = errors.New("accounts: a new account's home directory already exists")
-	// ErrNoGroup is a group of a role that the host does not have. A role never creates one.
+	// ErrNoGroup is a group of a role that the host does not have, or that its name service could not answer for. A role
+	// never creates one.
 	ErrNoGroup   = errors.New("accounts: a role names a group the host does not have")
 	ErrRootAlias = errors.New("accounts: an existing account has uid 0")
 	// ErrOwnLogin is an existing account that something other than an approved certificate could log in as. Giving it sudo
@@ -31,9 +32,9 @@ var (
 	// ErrForeignDropIn is an account whose drop-in file is not this package's; writing it would replace what somebody
 	// else put under the prefix.
 	ErrForeignDropIn = errors.New("accounts: the file where an account's sudoers drop-in goes is not apply's")
-	// ErrUninspected is an existing account that the host could not say who logs in as (Account.Unread). The failure is the
+	// ErrUninspected is an account that the host could not say who logs in as (Account.Unread). The failure is the
 	// host's, since the account's holder cannot cause it.
-	ErrUninspected = errors.New("accounts: an existing account could not be inspected")
+	ErrUninspected = errors.New("accounts: an account could not be inspected")
 	// ErrReplaceableCommand is a sudo command that runs a file someone other than root can replace, or code that the
 	// caller chooses through the working directory, the PATH or the environment. The command is left out of the
 	// drop-in, an applied one included, and the account keeps the rest.
@@ -166,7 +167,7 @@ func plan(w Want, c Current) (take, give []Step, refused []error) {
 	for _, p := range c.Ours {
 		have, exists := c.Accounts[p.Account]
 		dropped := verdicts[p.Account].kind == revokeAll || !slices.Contains(w.Accounts[p.Account].Groups, p.Group)
-		if exists && dropped && (have.GroupsUnread || slices.Contains(have.Groups, p.Group)) {
+		if dropped && (!exists || have.GroupsUnread || slices.Contains(have.Groups, p.Group)) {
 			memberships = append(memberships, Step{Kind: RemoveFromGroup, Account: p.Account, Group: p.Group})
 		}
 	}

@@ -48,36 +48,68 @@ func Judge(report hostreport.AppliedReport, sent string, pin hosts.Pin) (v Verdi
 // of the exact kind [hostreport.KindNetworkDenialResidual], which a client shows and does not count. A notice of any other
 // kind, an unknown one included, is a look.
 func Findings(report hostreport.AppliedReport) (looks, info []string) {
+	l, i := FindingSet(report)
+	return lines(l), lines(i)
+}
+
+// Finding is 1 finding of [FindingSet], as `status --json` prints it and as [Finding.Line] says it. A notice's Subject and
+// Text are the host's words, quoted and clipped by [canon.Quote] once, here, so that no reader escapes them again.
+type Finding struct {
+	Kind    string
+	Subject string
+	Text    string
+	line    string
+}
+
+// Line is the sentence that `status` and `host push` print for f.
+func (f Finding) Line() string { return f.line }
+
+func FindingSet(report hostreport.AppliedReport) (looks, info []Finding) {
 	if revert, reverted := Reverted(report); reverted {
-		looks = append(looks, fmt.Sprintf("refused or undid version %d: %s", revert.Undone.Version, canon.Quote([]byte(revert.Undone.Text))))
+		text := fmt.Sprintf("refused or undid version %d: %s", revert.Undone.Version, canon.Quote([]byte(revert.Undone.Text)))
+		looks = append(looks, Finding{Text: text, line: text})
 	}
 	for _, r := range report.Refused.All() {
-		line := "notice" + noticeLabel(r) + ": " + canon.Quote([]byte(r.Text))
+		f := notice(r)
 		if r.Kind == hostreport.KindNetworkDenialResidual {
-			info = append(info, line)
+			info = append(info, f)
 		} else {
-			looks = append(looks, line)
+			looks = append(looks, f)
 		}
 	}
 	if report.Expired {
-		looks = append(looks, "its grants document expired, so it dropped the routine and delegated CA lines")
+		looks = append(looks, own("its grants document expired, so it dropped the routine and delegated CA lines"))
 	}
 	if report.RoutineDropped {
-		looks = append(looks, "it dropped the routine CA line, because it has had no verified sync for routine_sync_hours")
+		looks = append(looks, own("it dropped the routine CA line, because it has had no verified sync for routine_sync_hours"))
 	}
 	return looks, info
+}
+
+func own(text string) Finding { return Finding{Text: text, line: text} }
+
+func notice(r hostreport.Refusal) Finding {
+	f := Finding{Kind: r.Kind, Text: canon.Quote([]byte(r.Text))}
+	line := "notice"
+	if r.Kind != "" {
+		line += " " + canon.Quote([]byte(r.Kind))
+	}
+	if r.Subject != "" {
+		f.Subject = canon.Quote([]byte(r.Subject))
+		line += " " + f.Subject
+	}
+	f.line = line + ": " + f.Text
+	return f
+}
+
+func lines(fs []Finding) []string {
+	var out []string
+	for _, f := range fs {
+		out = append(out, f.line)
+	}
+	return out
 }
 
 // InfoLine is the indented line that shows 1 piece of info of [Findings] under the line of the server called name, the 1
 // wording that `status` and `host push` both print.
 func InfoLine(name, info string) string { return "  " + name + ": for information, " + info }
-
-func noticeLabel(r hostreport.Refusal) string {
-	label := ""
-	for _, part := range []string{r.Kind, r.Subject} {
-		if part != "" {
-			label += " " + canon.Quote([]byte(part))
-		}
-	}
-	return label
-}

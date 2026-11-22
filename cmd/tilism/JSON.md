@@ -101,12 +101,96 @@ The rules, each of which holds for version 1:
 7. Exit 0 prints the document, and any other exit prints nothing on stdout and 1 `tilism:` line on stderr.
 8. The examples in this section are real output, because a test of the CLI compares each to what `key list --json` prints.
 
+## `tilism status --json`
+
+This is what `tilism status` decides of the owner's servers, for a program that shows it, such as the tilism app. It comes from
+the same judgement as the human lines (`Publisher.Status` in internal/client/publish), so the 2 forms can't differ on it. It
+reads every host's report through the verifier and the read key, and nothing in it comes from a document that failed its check.
+It is never what a decision is made from. `tilism status [HOST...]` names the servers to show, and shows every server of the
+head when it names none.
+
+The full document, from a device whose head is version 13, with a server that is behind and carries a finding of the host's, a
+server that has made no report, and a server that is current and carries information:
+
+```json
+{
+  "v": 1,
+  "set_up": true,
+  "checked_at": "2027-01-15T08:00:00Z",
+  "policy": {"version": 13, "hash": "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"},
+  "devices": [
+    {"label": "mac", "fingerprint": "SHA256:aBjoQVgYpvDotFmrBMh2yYwfQItikhlVj1SWpUIaXrs"},
+    {"label": "phone", "fingerprint": "SHA256:mdW5ANCr4nE91OeGshvvpZAxcd7GrGSX2Y1JgmZxKJI"}
+  ],
+  "servers": [
+    {
+      "name": "app1", "tags": ["web", "db"], "host_key": "SHA256:9TVAGAV8pMvfSP6GRl7nL1CiE/CFzAQmr3r3aMP5N1Q", "pin": "host-cert",
+      "state": "behind", "expected_version": 13,
+      "report": {"reported_at": "2027-01-15T07:58:00Z", "applied_version": 12},
+      "looks": [{"kind": "render", "subject": "\"deploy\"", "text": "\"a grant is left out\""}],
+      "info": []
+    },
+    {
+      "name": "db1", "tags": [], "host_key": "SHA256:NcKPfqzVsQqfON4VscEDYyaPCHL8jrqeX7RgV06KS8E", "pin": "first-use",
+      "state": "no-report", "expected_version": 13, "report": null, "looks": [], "info": []
+    },
+    {
+      "name": "web1", "tags": ["web"], "host_key": "SHA256:9TVAGAV8pMvfSP6GRl7nL1CiE/CFzAQmr3r3aMP5N1Q", "pin": "host-cert",
+      "state": "current", "expected_version": 13,
+      "report": {"reported_at": "2027-01-15T07:58:00Z", "applied_version": 13},
+      "looks": [],
+      "info": [{"kind": "network-denial-residual", "subject": "", "text": "\"the kernel cannot deny it\""}]
+    }
+  ]
+}
+```
+
+The document of a device that is not a complete owner setup:
+
+```json
+{"v": 1, "set_up": false, "checked_at": "2027-01-15T08:00:00Z", "policy": null, "devices": [], "servers": []}
+```
+
+The rules, each of which holds for version 1:
+
+1. `v` is 1, any change to a key, a type or a meaning of version 1 is version 2, and a reader refuses a `v` that it doesn't know. Every key is always present, and every list is `[]` when empty.
+2. `policy` is the verified head that the CLI judged against, as its version and hash. `devices` are its admin keys, in the head's order, as label and fingerprint (the SHA256 form that `ssh-keygen -l` prints). `servers` are its servers in the head's order, which is by name, including a server with no report. A HOST that was asked for and that the head doesn't list is dropped, and so is any report for a name that the head doesn't list. An account that has published no policy is `set_up` true with `policy` null and every list empty.
+3. `report` is null unless the host's signed report verified against the host's report key, which the head's admin keys vouch for. Then it holds `reported_at`, the report's signed `ts`, and `applied_version`, which is null when the host has applied no grants document.
+4. `state` is 1 word, the first of these 13 that holds, in this order:
+   1. `unreadable`: a call to the service for the host failed.
+   2. `not-enrolled`: the service holds no key document for the host.
+   3. `no-report`: the service holds no report for the host.
+   4. `unverifiable`: the report doesn't verify, so `report` is null.
+   5. `clock-ahead`: the report is dated in the future.
+   6. `stale`: the report fails the freshness rule that `tilism status` applies, `enrol.Fresh`, so that the threshold is the CLI's and isn't restated here.
+   7. `waiting`: the service serves no document of the head for this server yet, so `expected_version` is null.
+   8. `unconfirmed`: the report names the expected document, from a pin that nothing but the owner's own answer vouched for, or from no pin, which `enrol.Judge` never counts as applied.
+   9. `behind`: the host runs a version below `expected_version`, or none.
+   10. `ahead`: the host runs a version above `expected_version`.
+   11. `other-document`: the host runs `expected_version` and another document.
+   12. `needs-look`: every check above passes, and the report carries at least 1 look.
+   13. `current`: every check above passes and the report carries no look, so `looks` is `[]`, though `info` can hold findings.
+
+   A reader refuses a `state` that it doesn't know, so that a new word fails closed. Only `current` is the green tick.
+5. `tags` are the head's tags of the server, in its order. `host_key` is the fingerprint of the host key that this device pinned for the server, and `pin` is how it came to trust it, in the words of the human line: `fingerprint`, `known-hosts`, `host-cert` or `first-use`. For a server that this device holds no record of, which the head names and `tilism host add` has not run for, `host_key` is `""` and `pin` is `none`, which means that this device holds no pin for the host. `expected_version` is the version that the head says the server runs, from the same expectation that the human line uses, and null when the head's change for it isn't served yet.
+6. `looks` and `info` are the findings of the host's report, split by the rule of `enrol.Findings` (spec/hostreport.md, "The kinds in use"): a notice of the kind `network-denial-residual` is information, and any other finding is a look, a kind that the CLI doesn't know included. Each is `{"kind", "subject", "text"}`, and they come with any `state` that has a report. A finding that has no kind or no subject has `""` for it. `kind` is the notice's kind as the report holds it, which the decoder holds to 32 printable ASCII bytes, and `""` for the findings that the CLI words itself, which are a refused or undone document, an expired grants document and a dropped routine CA line.
+7. Every host-supplied word of a finding is escaped exactly once, by the CLI, so a reader shows `subject` and `text` as they are and never unquotes or escapes them again. The CLI's own words are the `text` of the 3 findings that have no kind, 1 sentence each, and the sentence of a refused or undone document has the host's reason quoted inside it. Every other `subject` and `text` is the host's own word, whatever its kind, because the CLI writes no text for a known kind either. Each is a Go-quoted string, clipped, as the human line prints it: `canon.Quote`, which is `canon.QuoteUpTo` with a 32-byte clip that notes the full length, so that printable non-ASCII is not escaped. It is the rule of `pending --json`, and the 2 change together to the decoder's rule in #968 (v0.2).
+8. `checked_at` is this device's clock when it judged, and `reported_at` is the report's signed `ts`, both in RFC 3339 and UTC to the second. The app computes relative times itself.
+9. Exit 0 prints the document whatever the servers' states are, unlike the human command's exit 3 for anything that needs a look. A device that isn't a complete owner setup (the owner mode is not finished, or its account or backup key is missing) exits 0 with `"set_up": false`, `policy` null and every list empty, as `key list --json` does, and reads nothing from the service. Exit 75 and 77 are as for `pending --json`. A head that has lapsed is exit 3, as the human command exits for it, with nothing on stdout and its republish advice in 1 `tilism:` line on stderr, because a document judged against a lapsed head would show ticks that nothing can vouch for. A HOST that is no host name is exit 2. Any other exit, a mode file that can't be read included, prints nothing on stdout and 1 `tilism:` line on stderr.
+10. The examples in this section are real output, because a test of the CLI compares each to what `status --json` prints.
+
 ## `tilism init owner --signer-cmd CMD --label LABEL --pub FILE --json`
 
 This is what the setup recorded when the tilism app makes this device's first owner key, for a program that shows it and
 hands the anchor flags to the operator. The app's signer helper CMD holds the key, and FILE holds its public line. The setup
 pins the key to that line, has the helper sign a key check, saves the key and the device's read key, and waits for the
 account token, with no terminal. It holds only public facts, and it never asks for a touch itself, because the helper takes it.
+
+In a call from the iPhone app (`TilismCall`), `tilism init owner --label LABEL --json` prints the same document, with the
+phone as the account's first device. The app's signer holds both keys: the admin key is its answer to `--key admin pub`
+and the read key its answer to `--key read pub`, so the read key in `anchor_flags` is an `ecdsa-sha2-nistp256` line too. The
+setup reads no file and makes or seals no key. A call runs init in this form and no other, and a second run is the same
+document only for the same 2 keys under the same label.
 
 The document, from a device whose key `mac` is held in the Secure Enclave:
 

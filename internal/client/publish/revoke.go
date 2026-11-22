@@ -76,7 +76,7 @@ func (p Publisher) openRevocation(ctx context.Context, paths localstate.Paths, s
 	if err != nil {
 		return revocation{}, err
 	}
-	head, expired, err := p.followHead(ctx, paths, service, s, read.Read)
+	head, v, expired, err := p.followHead(ctx, paths, service, s, read.Read)
 	if err != nil {
 		if hint != "" {
 			err = fmt.Errorf("%w. %s", err, hint)
@@ -85,10 +85,6 @@ func (p Publisher) openRevocation(ctx context.Context, paths localstate.Paths, s
 	}
 	if expired {
 		return revocation{}, fmt.Errorf("the head policy expired at %s, so nothing was revoked. %s", expiryOf(head.Doc()), republishAdvice)
-	}
-	v, err := p.verifier(ctx, paths)
-	if err != nil {
-		return revocation{}, err
 	}
 	return revocation{p: p, owner: paths.Owner, service: service, s: s, read: read, head: head, verifier: v}, nil
 }
@@ -517,19 +513,21 @@ func (p Publisher) withPolicyEdit(ctx context.Context, paths localstate.Paths, e
 	return errors.Join(fmt.Errorf("%s: %w", msg, err), localstate.WriteFile(file, old))
 }
 
-const quorumSkipNote = "The record for serial %d is %s, and hosts skip its entry under an admin key until %d admin keys have signed it. Co-signing a record is not built yet, so a certificate of that serial that an admin key signed is not revoked. Run tilism agent revoke NAME to take the agent's key away, which covers the certificates of that key at once.\n"
+const quorumSkipNote = "The record for serial %d is %s, and hosts skip its entries under the admin keys until %d admin keys have signed it. Co-signing a record is not built yet, so a certificate of that serial that an admin key signed is not revoked. Run tilism agent revoke NAME to take the agent's key away, which covers the certificates of that key at once.\n"
 
-// RevokeCert is `tilism cert revoke SERIAL [--ca routine|LABEL]`: it posts 1 owner record with a serial entry for each CA
-// that [revocation.certTargets] finds, signed by 1 admin key through the gate. An entry that needs more admin keys than the
-// record has is reported as skipped, with [ErrSkippedUntilQuorum], never as done. A held record ends in [ErrRecordHeld].
-func (p Publisher) RevokeCert(ctx context.Context, serial uint64, ca string) error {
+const certWrittenNote = "The posted record has an entry for serial %d under each of the %d CAs of the policy that can sign a certificate.\n"
+
+// RevokeCert is `tilism cert revoke SERIAL`: it posts 1 owner record with a serial entry under each CA that
+// [revocation.certTargets] gives, signed by 1 admin key through the gate. An entry that needs more admin keys than the record
+// has is reported as skipped, with [ErrSkippedUntilQuorum], never as done. A held record ends in [ErrRecordHeld].
+func (p Publisher) RevokeCert(ctx context.Context, serial uint64) error {
 	return p.Admin.LockedState(func(paths localstate.Paths, s *keys.State) error {
 		r, err := p.openRevocation(ctx, paths, s, "")
 		if err != nil {
 			return err
 		}
 		now := p.Admin.Now()
-		targets, cut, err := r.certTargets(ctx, serial, ca)
+		targets, err := r.certTargets(ctx, serial, now)
 		if err != nil {
 			return err
 		}
@@ -546,69 +544,50 @@ func (p Publisher) RevokeCert(ctx context.Context, serial uint64, ca string) err
 			}
 			return err
 		}
-		if cut {
-			say(p.Admin.Out, "The list of approved requests was cut short after %d pages, so the entries for serial %d carry no end and stay until an owner clears them.\n", maxRequestPages, serial)
-		}
+		say(p.Admin.Out, certWrittenNote, serial, len(targets))
 		if rec.kept.Refused() {
 			say(p.Admin.Out, quorumSkipNote, serial, "stored", doc.AdminThreshold)
 			return ErrSkippedUntilQuorum
 		}
-		say(p.Admin.Out, "The coordination service holds the revocation of the certificate with serial %d, and gives it to hosts when they sync.\n", serial)
+		say(p.Admin.Out, "When the certificate is an agent's, run tilism agent revoke NAME as well, which takes that agent's key away and covers every certificate of it.\n")
 		return nil
 	})
 }
 
-// certTargets are the serial entries that revoke serial, 1 for each CA that may have signed a certificate of it, since
-// certificates under 2 CAs can share a serial. An entry carries a not_after only when its end is known, because an end that
-// comes early lets a certificate log in again. cut says the list was not read to its end, so it needs flag.
-func (r revocation) certTargets(ctx context.Context, serial uint64, flag string) ([]bundle.Target, bool, error) {
+// certTargets gives 1 serial entry under each CA of the head that can sign a login certificate, so a service that leaves a
+// certificate out of its list leaves no CA without an entry. Each ends no earlier than now plus [policydoc.UnprovenCertEnd],
+// since an entry that ends before its certificate lets it log in again.
+func (r revocation) certTargets(ctx context.Context, serial uint64, now time.Time) ([]bundle.Target, error) {
 	doc := r.head.Doc()
-	ends, cut, err := r.signersOfSerial(ctx, serial, append(agentCAs(doc), adminLines(doc)...))
+	cas := append(agentCAs(doc), adminLines(doc)...)
+	ends, err := r.signersOfSerial(ctx, serial, cas)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
-	if cut && flag == "" {
-		return nil, false, fmt.Errorf("the list of approved requests was cut short after %d pages, so the CAs of serial %d are not all known. Name a CA with --ca routine or --ca LABEL, so nothing was revoked", maxRequestPages, serial)
-	}
-	notAfter := map[string]int64{}
-	for line, validBefore := range ends {
-		notAfter[line] = 0
-		if !cut {
-			notAfter[line] = notAfterOf(validBefore)
+	floor := now.Unix() + policydoc.UnprovenCertEnd
+	notAfter := make(map[string]int64, len(cas))
+	for _, line := range cas {
+		notAfter[line] = floor
+		if ends[line] > uint64(floor) { //nolint:gosec // G115: the clock is after 1970
+			notAfter[line] = notAfterOf(ends[line])
 		}
-	}
-	if doc.RoutineCA != "" {
-		// Whatever the service lists under the routine CA is not all of its certificates, so no end is known for it.
-		notAfter[doc.RoutineCA] = 0
-	}
-	if flag != "" {
-		line, err := namedCA(doc, flag)
-		if err != nil {
-			return nil, false, err
-		}
-		if _, ok := notAfter[line]; !ok {
-			notAfter[line] = 0
-		}
-	}
-	if len(notAfter) == 0 {
-		return nil, false, errors.New("the policy has no routine CA and no approved request holds that serial, so name its CA with --ca LABEL. Nothing was revoked")
 	}
 	targets := make([]bundle.Target, 0, len(notAfter))
 	for _, line := range slices.Sorted(maps.Keys(notAfter)) {
 		targets = append(targets, bundle.Target{CA: line, Serial: serial, NotAfter: notAfter[line]})
 	}
-	return targets, cut, nil
+	return targets, nil
 }
 
 // signersOfSerial gives, for each CA of cas that signed a stored certificate of serial, the latest valid_before of those
-// certificates. cut says that the list went on past [maxRequestPages] pages, which were never read.
-func (r revocation) signersOfSerial(ctx context.Context, serial uint64, cas []string) (ends map[string]uint64, cut bool, err error) {
-	ends = map[string]uint64{}
+// certificates. It reads at most [maxRequestPages] pages, since an entry's end only lengthens with what the list shows.
+func (r revocation) signersOfSerial(ctx context.Context, serial uint64, cas []string) (map[string]uint64, error) {
+	ends := map[string]uint64{}
 	var after *string
 	for page := 0; page < maxRequestPages; page++ {
 		resp, err := coordinator.ListApprovedRequests(ctx, r.service, r.s.Tenant, r.read.Read, after)
 		if err != nil {
-			return nil, false, fmt.Errorf("the approved requests could not be listed, so nothing was revoked: %w", err)
+			return nil, fmt.Errorf("the approved requests could not be listed, so nothing was revoked: %w", err)
 		}
 		for _, req := range resp.GetRequests() {
 			if line, validBefore, ok := signerOf(req.GetCert(), serial, cas); ok {
@@ -616,11 +595,11 @@ func (r revocation) signersOfSerial(ctx context.Context, serial uint64, cas []st
 			}
 		}
 		if resp.Next == nil {
-			return ends, false, nil
+			break
 		}
 		after = resp.Next
 	}
-	return ends, true, nil
+	return ends, nil
 }
 
 // notAfterOf gives 0 for a certificate with no end, or one past what a not_after can hold, which stays until an owner clears
@@ -670,16 +649,4 @@ func adminLines(doc policydoc.Doc) []string {
 		lines = append(lines, k.Key)
 	}
 	return lines
-}
-
-func namedCA(doc policydoc.Doc, flag string) (string, error) {
-	if flag == "routine" && doc.RoutineCA != "" {
-		return doc.RoutineCA, nil
-	}
-	for _, k := range doc.AdminKeys.All() {
-		if k.Label == flag {
-			return k.Key, nil
-		}
-	}
-	return "", fmt.Errorf("--ca %s is neither routine, with a routine CA in the policy, nor the label of an admin key, so nothing was revoked", canon.Quote([]byte(flag)))
 }

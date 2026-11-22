@@ -41,11 +41,14 @@ const keyQuestion = "How will this device hold your owner key?\n" +
 
 const keysDir = "keys"
 
-// OwnerSetup is the owner part of `tilism init`: the key step makes the device's first admin key and its read key, and the
-// backup step makes a second key. A key enters state.json only after a key check verified it, and a setup that finds keys
-// already saved resumes from them. The caller holds the mode lock.
+// OwnerSetup is the owner part of `tilism init`: the key step makes the device's first admin key and its read key, and
+// the backup step makes a second key. A key enters state.json only after a key check verified it, and a setup that finds
+// keys already saved resumes from them. The caller holds the mode lock.
 func (a Admin) OwnerSetup(ctx context.Context, in machine.SetupInput) error {
 	a.command = "tilism init owner"
+	if in.Owner.App && !signer.InProcess(ctx) {
+		return errAppKeysOutsideCall
+	}
 	input := bufio.NewReader(a.In)
 	acct, given, err := a.readAccount(input, in.Token, in.TokenStdin, in.Confirmed)
 	if err != nil {
@@ -64,6 +67,8 @@ func (a Admin) OwnerSetup(ctx context.Context, in machine.SetupInput) error {
 		return err
 	}
 	switch {
+	case in.Owner.App:
+		return a.appKeysStep(ctx, in, s)
 	case in.Owner.SignerCmd != "":
 		return a.deviceKeyStep(ctx, in, s)
 	case in.Confirmed.Given():
@@ -80,7 +85,7 @@ func (a Admin) OwnerSetup(ctx context.Context, in machine.SetupInput) error {
 			return err
 		}
 	case s.waitsFor(waitAccount):
-		return a.waitForToken(in.Paths.Owner)
+		return a.waitForToken(ctx, in.Paths.Owner)
 	}
 	// An account that is recorded and a setup that is not done is a run that stopped between the 2, so it finishes here
 	// and does not wait for a token that it already has.
@@ -111,7 +116,7 @@ func (a Admin) offerInclude(ctx context.Context, in machine.SetupInput, input *b
 
 // waitForToken ends a setup that was given no token and prints the flags that the operator makes the account from. The
 // mode stays started, so that the run with the token resumes from the keys saved here.
-func (a Admin) waitForToken(dir string) error {
+func (a Admin) waitForToken(ctx context.Context, dir string) error {
 	s, err := Load(dir)
 	if err != nil {
 		return err
@@ -120,8 +125,12 @@ func (a Admin) waitForToken(dir string) error {
 	if err != nil {
 		return err
 	}
+	next := "Then run: tilism init owner --token-file FILE"
+	if signer.InProcess(ctx) {
+		next = "The app asks for it, and for the backup key, in a later step."
+	}
 	a.say(a.Out, "Your keys are ready. To make your account, give your operator these flags for tlmaccess-coordinator tenant create:\n%s\n"+
-		"The operator sends back an account token. Then run: tilism init owner --token-file FILE\n", flags)
+		"The operator sends back an account token. %s\n", flags, next)
 	return machine.ErrSetupWaiting
 }
 
@@ -197,6 +206,10 @@ func (a Admin) deviceKeyStep(ctx context.Context, in machine.SetupInput, s State
 			return err
 		}
 	}
+	return a.keyStepDone(ctx, in, s, k)
+}
+
+func (a Admin) keyStepDone(ctx context.Context, in machine.SetupInput, s State, k Key) error {
 	if in.JSON {
 		if err := writeSetupDoc(a.Out, s, k); err != nil {
 			return err
@@ -204,7 +217,7 @@ func (a Admin) deviceKeyStep(ctx context.Context, in machine.SetupInput, s State
 		return machine.ErrSetupWaiting
 	}
 	a.say(a.Out, ownerKeySaved, k.Label)
-	return a.waitForToken(in.Paths.Owner)
+	return a.waitForToken(ctx, in.Paths.Owner)
 }
 
 // saveAppKey pins the exec signer of flags.SignerCmd to pub before the helper is first run, so that a helper that answers
@@ -312,16 +325,24 @@ func (a Admin) saveFirstKey(ctx context.Context, dir string, k Key, store secret
 	if err != nil {
 		return State{}, err
 	}
+	s, err := saveWithReadKey(dir, k, readKey, store.Name())
+	if errors.Is(err, errKeyHeld) {
+		return State{}, fmt.Errorf("the key %s is the device's read key, which signs without a touch and never becomes an admin key. Move %s away, and run %s again to make a new key",
+			k.Label, filepath.Join(dir, keysDir, k.Label), a.command)
+	}
+	return s, err
+}
+
+// saveWithReadKey saves the read key with the first admin key by the same [Save]. It returns [errKeyHeld] unwrapped, for
+// the caller to say in the words of its own step, and the state it could not save with the error of [Save]. The empty
+// State comes with every other error.
+func saveWithReadKey(dir string, k Key, readKey, storeName string) (State, error) {
 	s, err := Load(dir)
 	if err != nil {
 		return State{}, err
 	}
-	s.ReadKey, s.ReadKeyStore = readKey, store.Name()
-	switch err := s.add(k); {
-	case errors.Is(err, errKeyHeld):
-		return State{}, fmt.Errorf("the key %s is the device's read key, which signs without a touch and never becomes an admin key. Move %s away, and run %s again to make a new key",
-			k.Label, filepath.Join(dir, keysDir, k.Label), a.command)
-	case err != nil:
+	s.ReadKey, s.ReadKeyStore = readKey, storeName
+	if err := s.add(k); err != nil {
 		return State{}, err
 	}
 	return s, Save(dir, s)

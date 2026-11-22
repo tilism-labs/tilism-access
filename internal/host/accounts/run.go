@@ -119,6 +119,9 @@ type Result struct {
 	// Refused is the refusals of the plan: a refused account keeps what its kind of refusal leaves it, and the steps for
 	// every other account run all the same.
 	Refused []error
+	// Lost is the accounts that the host lacks and that a removal of Ran took a membership of ours from, which the record
+	// forgets with that removal. A caller says so once, since the next run no longer sees them.
+	Lost []string
 }
 
 // Apply reads the host, plans and runs the steps, and a failed read runs nothing. Every takeaway runs even when another or
@@ -136,12 +139,24 @@ func (e Env) Apply(ctx context.Context, w Want, rec Record, before func(Step) er
 	}
 	take, give, refused := plan(w, c)
 	res := Result{Refused: refused}
-	if res.Ran, err = e.runTakeaways(ctx, take, before); err != nil {
+	res.Ran, err = e.runTakeaways(ctx, take, before)
+	res.Lost = c.lost(res.Ran)
+	if err != nil {
 		return res, err
 	}
 	ran, err := e.runSteps(ctx, give, before)
 	res.Ran = append(res.Ran, ran...)
 	return res, err
+}
+
+func (c Current) lost(ran []Step) []string {
+	var names []string
+	for _, s := range ran {
+		if _, has := c.Accounts[s.Account]; s.Kind == RemoveFromGroup && !has && !slices.Contains(names, s.Account) {
+			names = append(names, s.Account)
+		}
+	}
+	return names
 }
 
 // Gone is the accounts of rec.Created that the host lacks, which the caller forgets ([Record.Forget]) before the next
@@ -309,11 +324,18 @@ func (e Env) runStep(ctx context.Context, s Step) error {
 	return fmt.Errorf("accounts: unknown step kind %d", s.Kind)
 }
 
-// removeFromGroup does nothing when `id -nG` shows that the account is not in the group, since gpasswd would fail and
-// stop the run before the steps after it. When id cannot say, the removal runs and its failure stands.
+// removeFromGroup does nothing when `id -nG`, or else the local group file (nss.Reader.LocalMember), shows that the
+// account is not in the group, since gpasswd would fail and stop the run before the steps after it. When neither can say,
+// the removal runs and its failure stands.
 func (e Env) removeFromGroup(ctx context.Context, s Step) error {
-	if groups, err := e.nss().GroupNames(ctx, s.Account); err == nil && !slices.Contains(groups, s.Group) {
+	groups, err := e.nss().GroupNames(ctx, s.Account)
+	if err == nil && !slices.Contains(groups, s.Group) {
 		return nil
+	}
+	if err != nil {
+		if listed, err := e.nss().LocalMember(s.Group, s.Account); err == nil && !listed {
+			return nil
+		}
 	}
 	return e.exec(ctx, e.Platform.RemoveFromGroup(s.Account, s.Group))
 }

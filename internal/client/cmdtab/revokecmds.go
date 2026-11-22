@@ -104,11 +104,7 @@ func certRevokeHandler(ctx context.Context, c *Call) error {
 	if err != nil || serial == 0 || strconv.FormatUint(serial, 10) != c.Args[0] {
 		return usage
 	}
-	ca := ""
-	if v := c.Values("ca"); len(v) == 1 {
-		ca = v[0]
-	}
-	err = publish.Publisher{Admin: c.adminFor(), Life: publish.DefaultLife}.RevokeCert(ctx, serial, ca)
+	err = publish.Publisher{Admin: c.adminFor(), Life: publish.DefaultLife}.RevokeCert(ctx, serial)
 	switch {
 	case errors.Is(err, publish.ErrSkippedUntilQuorum):
 		return &ExitError{Code: ExitLook}

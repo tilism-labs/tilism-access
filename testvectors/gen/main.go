@@ -40,6 +40,7 @@ func realMain() int {
 
 type rec struct {
 	id, namespace, reason, source, want string
+	passphrase, publicKey               string
 	files, openssh                      map[string]string
 	pub, msg, sig                       []byte
 }
@@ -86,6 +87,9 @@ func (g *gen) generate(ctx context.Context) error {
 		if fams[f.name], err = g.docs(ctx, f); err != nil {
 			return err
 		}
+	}
+	if fams[recoveryFamily], err = g.recoverykey(ctx); err != nil {
+		return err
 	}
 	return g.flush(fams)
 }
@@ -307,5 +311,6 @@ func (r *rec) entry() (testvectors.Entry, error) {
 	if err != nil {
 		return testvectors.Entry{}, err
 	}
-	return testvectors.Entry{Files: files, ID: r.id, Namespace: r.namespace, OpenSSH: openssh, Reason: r.reason, Source: r.source, Want: r.want}, nil
+	return testvectors.Entry{Files: files, ID: r.id, Namespace: r.namespace, OpenSSH: openssh, Passphrase: r.passphrase, PublicKey: r.publicKey,
+		Reason: r.reason, Source: r.source, Want: r.want}, nil
 }

@@ -68,12 +68,31 @@ const (
 func Pub() string { return pubOf(fixedKey) }
 
 // PublicKey is the fixed key as an SSH public key, which is what an admin key of this helper is in a policy.
-func PublicKey() ssh.PublicKey {
-	pk, err := ssh.NewPublicKey(&fixedKey.PublicKey)
+func PublicKey() ssh.PublicKey { return publicKeyOf(fixedKey) }
+
+// OtherPublicKey is the key that [ServeOther] holds, as an SSH public key.
+func OtherPublicKey() ssh.PublicKey { return publicKeyOf(otherKey) }
+
+func publicKeyOf(k *ecdsa.PrivateKey) ssh.PublicKey {
+	pk, err := ssh.NewPublicKey(&k.PublicKey)
 	if err != nil {
 		panic("signertest: " + err.Error())
 	}
 	return pk
+}
+
+// ServeOther is a helper of the other fixed key, [OtherPublicKey]. It answers `pub` and `sign` as [Serve] does, with no
+// fault, and nothing else, because a read key signs no batch.
+func ServeOther(args []string, in io.Reader, out, errw io.Writer) int {
+	switch {
+	case len(args) > 0 && args[0] == "pub":
+		_, _ = fmt.Fprintln(out, pubOf(otherKey))
+		return 0
+	case len(args) > 0 && args[0] == "sign":
+		return sign(otherKey, args[1:], "", in, out, errw)
+	}
+	_, _ = fmt.Fprintf(errw, "unknown command %q\n", args)
+	return 2
 }
 
 // Check is the host program's check of a signature as a test stands it in, for a signer.VerifyCallback: [sshsig.Judge]'s
@@ -180,7 +199,7 @@ func Serve(args []string, in io.Reader, out, errw io.Writer) int {
 		_, _ = fmt.Fprintln(out, line)
 		return 0
 	case "sign":
-		return sign(args[1:], fault, in, out, errw)
+		return sign(fixedKey, args[1:], fault, in, out, errw)
 	case "sign-first-publish", "sign-publish", "sign-host-certs":
 		if fault != FaultNoBatch {
 			return batch(args[0], fault, in, out, errw)
@@ -190,7 +209,7 @@ func Serve(args []string, in io.Reader, out, errw io.Writer) int {
 	return 2
 }
 
-func sign(flags []string, fault string, in io.Reader, out, errw io.Writer) int {
+func sign(k *ecdsa.PrivateKey, flags []string, fault string, in io.Reader, out, errw io.Writer) int {
 	data, err := io.ReadAll(in)
 	if err != nil {
 		_, _ = fmt.Fprintln(errw, "reading stdin:", err)
@@ -211,7 +230,6 @@ func sign(flags []string, fault string, in io.Reader, out, errw io.Writer) int {
 		return 1
 	}
 	stateFromEnv().logApproval("sign")
-	k := fixedKey
 	switch fault {
 	case FaultFail:
 		return failAfterPrompt(errw)

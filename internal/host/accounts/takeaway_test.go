@@ -3,6 +3,7 @@ package accounts
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -67,6 +68,118 @@ func TestTakeawaysRunPastAFailedTakeawayOrAFailedWriteAndTheGrantsStayUnrun(t *t
 				if !strings.Contains(log, want) {
 					t.Errorf("log %q lacks %s", log, want)
 				}
+			}
+		})
+	}
+}
+
+func TestADirectoryHostTakesAwayPastAnAccountOrGroupThatItCannotAnswerForAndGivesItNothing(t *testing.T) {
+	tr := newTree(t)
+	a, b := tr.program("a"), tr.program("b")
+	securePath := strings.Join(newEnv(t, installed(), installed(), "").Platform.SecurePath(), ":")
+	dropIn := func(account string, sudo ...string) string { return Access{Sudo: sudo}.sudoers(account, securePath) }
+	ours := []rootgroups.Pair{pair("gone", "old"), pair("gone", "www"), pair("web", "old"), pair("web", "www")}
+	for _, row := range []struct {
+		name      string
+		sudo      []string
+		groups    []string
+		broken    bool
+		unprinted bool
+		ran       []Step
+		refused   []error
+	}{
+		{"a narrowing that drops the sudo command and a group takes both from each account", nil, []string{"www"}, false,
+			false, []Step{{Kind: RemoveSudoers, Account: "gone"}, {Kind: RemoveSudoers, Account: "web"},
+				{Kind: RemoveFromGroup, Account: "gone", Group: "old"}, {Kind: RemoveFromGroup, Account: "web", Group: "old"}},
+			[]error{ErrUninspected}},
+		{"a widening gives the account that cannot be read nothing", []string{a, b}, []string{"old", "www"}, false,
+			false, []Step{{Kind: WriteSudoers, Account: "web", Content: dropIn("web", a, b)}},
+			[]error{ErrUninspected}},
+		{"a group that cannot be read is refused, as on the gap of the listed groups' gids", []string{a}, []string{"old", "www", "dir"}, false,
+			false, nil,
+			[]error{ErrRootGroup, ErrUninspected, ErrRootGroup}},
+		{"a group whose entry getent did not print is refused, as one that cannot be read", []string{a}, []string{"old", "www", "dir"}, false,
+			true, nil,
+			[]error{ErrRootGroup, ErrUninspected, ErrRootGroup}},
+		{"getent cannot use the passwd database", nil, []string{"www"}, true, false, nil, nil},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			f := installed("gpasswd", "useradd", "usermod", "visudo")
+			answer := answers(map[string]string{ //nolint:gosec // G101: the fake's answers, whose passwd entries hold no password
+				"getent passwd web": "web:x:1001:1001::/home/web:/bin/bash\n", "id -nG web": "web old www\n", sshdFor("web"): sshdSays(".ssh/authorized_keys"),
+				"getent group old": "old:x:50:web,gone\n", "getent group www": "www:x:33:web,gone\n",
+			})
+			f.Script = func(c runner.Cmd) ([]byte, error) {
+				switch {
+				case c.Name == "visudo" || c.Name == "gpasswd":
+					return nil, nil
+				case row.broken && c.Name == "getent" && c.Args[0] == "passwd":
+					return nil, runnertest.Exit{Code: 1}
+				case row.unprinted && c.Name == "getent" && slices.Equal(c.Args, []string{"group", "dir"}):
+					return nil, nil
+				}
+				return answer(c)
+			}
+			dir := t.TempDir()
+			env := newEnv(t, f, f, dir)
+			host := fstest.MapFS{
+				"etc/nsswitch.conf":   {Data: []byte("passwd: files sss\ngroup: files sss\n")},
+				"etc/shadow":          {Data: []byte("web:!:19000:::::\n")},
+				"etc/ssh/sshd_config": {},
+				"etc/group":           {Data: []byte("old:x:50:web,gone\nwww:x:33:web,gone\n")},
+			}
+			for _, account := range []string{"gone", "web"} {
+				put(t, filepath.Join(dir, sudoersPrefix+account), dropIn(account, a))
+				host[strings.TrimPrefix(dir, "/")+"/"+sudoersPrefix+account] = &fstest.MapFile{Data: []byte(dropIn(account, a))}
+			}
+			env.Host = host
+			w := linuxWant(map[string]Access{"gone": {Groups: row.groups, Sudo: row.sudo}, "web": {Groups: row.groups, Sudo: row.sudo}}, "")
+			res, err := env.Apply(t.Context(), w, Record{Applied: ours, Ours: ours}, nil)
+			if (err != nil) != row.broken || !slices.Equal(res.Ran, row.ran) || len(res.Refused) != len(row.refused) {
+				t.Fatalf("Apply = %v, ran %v, refused %v; want an error: %v, ran %v, refused %v", err, res.Ran, res.Refused, row.broken, row.ran, row.refused)
+			}
+			for i, err := range res.Refused {
+				if !errors.Is(err, row.refused[i]) {
+					t.Errorf("refusal %d is %v; want %v", i, err, row.refused[i])
+				}
+			}
+		})
+	}
+}
+
+func TestApplyTakesBackAndNamesTheMembershipsOfOursOfAnAccountThatTheHostLacks(t *testing.T) {
+	removal := Step{Kind: RemoveFromGroup, Account: "gone", Group: "old"}
+	for _, row := range []struct {
+		name    string
+		members string
+		denied  string
+		fail    bool
+		ran     []Step
+		lost    []string
+	}{
+		{"userdel took the account out of the group", "api", "", false, []Step{removal}, []string{"gone"}},
+		{"the account's home cannot be looked at", "api", "home/gone", false, []Step{removal}, []string{"gone"}},
+		{"the group file lists the account and the removal fails", "api,gone", "", true, nil, nil},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			f := installed("gpasswd")
+			answer := answers(nil)
+			f.Script = func(c runner.Cmd) ([]byte, error) {
+				if c.Name == "gpasswd" {
+					return []byte("gpasswd: cannot lock /etc/group"), runnertest.Exit{Code: 1}
+				}
+				return answer(c)
+			}
+			env := newEnv(t, f, f, t.TempDir())
+			env.Host = deniedPath{fstest.MapFS{
+				"etc/nsswitch.conf":   {Data: []byte("passwd: files\ngroup: files\n")},
+				"etc/shadow":          {},
+				"etc/ssh/sshd_config": {},
+				"etc/group":           {Data: []byte("old:x:50:" + row.members + "\n")},
+			}, row.denied}
+			res, err := env.Apply(t.Context(), linuxWant(nil, ""), Record{Ours: []rootgroups.Pair{pair("gone", "old")}}, nil)
+			if (err != nil) != row.fail || !slices.Equal(res.Ran, row.ran) || !slices.Equal(res.Lost, row.lost) {
+				t.Errorf("Apply = %v, ran %v, lost %v; want an error: %v, %v run and %v lost", err, res.Ran, res.Lost, row.fail, row.ran, row.lost)
 			}
 		})
 	}

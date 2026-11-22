@@ -198,13 +198,17 @@ func (p Publisher) newServedReader(ctx context.Context, paths localstate.Paths, 
 	if err != nil {
 		return servedReader{}, err
 	}
+	return servedReaderOver(v, service, s, read, head), nil
+}
+
+func servedReaderOver(v sigdoc.Verifier, service *svc.Service, s *keys.State, read coordinator.Signer, head policydoc.Doc) servedReader {
 	return servedReader{
 		verifier: v, chain: newPolicyChain(fetcher(service, s.Tenant, read), head), tenant: s.Tenant,
 		grantsAt: func(ctx context.Context, server, hash string) (*commonv1.Entry, bool, error) {
 			return coordinator.GetGrantsAt(ctx, service, s.Tenant, read, server, hash)
 		},
 		steps: maxRevertSteps,
-	}, nil
+	}
 }
 
 // servedHeads is the head of the served chain, for each of servers that this device can follow. A server whose chain it can't

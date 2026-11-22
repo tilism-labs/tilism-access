@@ -14,9 +14,9 @@ import (
 
 const agentSectionNotBuilt = "The agent section of status is not built yet."
 
-// statusHandler prints this machine's mode, the half-finished setups that [machine.Mismatches] finds, and on a complete owner
-// setup the servers that [publish.Publisher.Status] decides. Anything that needs a look, a mismatch included, is exit 3. On
-// such a machine a HOST that is no host name is exit 2, and Status runs before anything is printed.
+// statusHandler prints this machine's mode, the half-finished setups that [machine.Mismatches] finds, and on a complete owner setup the
+// servers that [publish.Publisher.Status] decides. Anything that needs a look, a mismatch included, is exit 3. On such a machine a HOST
+// that is no host name is exit 2, and Status runs before anything is printed.
 func statusHandler(ctx context.Context, c *Call) error { return statusWith(ctx, c, ownerStatus) }
 
 // statusWith is [statusHandler] with the owner section's source given, so that a test needs no coordination service or
@@ -34,12 +34,14 @@ func statusWith(ctx context.Context, c *Call, readOwner func(context.Context, *C
 	}
 	var owner publish.Status
 	ownerShown := stored[machine.Owner] == machine.Done && in.OwnerAccount == machine.Present && in.OwnerBackup == machine.Present
+	if c.Has("json") {
+		if storedErr != nil {
+			return storedErr
+		}
+		return c.statusJSON(ctx, ownerShown, readOwner)
+	}
 	if ownerShown {
-		if owner, err = readOwner(ctx, c); err != nil {
-			var usage *publish.UsageError
-			if errors.As(err, &usage) {
-				return &ExitError{ExitUsage, err}
-			}
+		if owner, err = c.readOwner(ctx, readOwner); err != nil {
 			return err
 		}
 	}
@@ -64,8 +66,24 @@ func statusWith(ctx context.Context, c *Call, readOwner func(context.Context, *C
 	return nil
 }
 
+// readOwner turns a HOST that is no host name into a usage error.
+func (c *Call) readOwner(ctx context.Context, readOwner func(context.Context, *Call) (publish.Status, error)) (publish.Status, error) {
+	owner, err := readOwner(ctx, c)
+	var usage *publish.UsageError
+	if errors.As(err, &usage) {
+		return publish.Status{}, &ExitError{ExitUsage, err}
+	}
+	return owner, err
+}
+
 func ownerStatus(ctx context.Context, c *Call) (publish.Status, error) {
-	return publish.Publisher{Admin: c.adminFor(), Life: publish.DefaultLife}.Status(ctx, publish.StatusAsk{Hosts: c.Args})
+	return publish.Publisher{Admin: c.adminFor(), Life: publish.DefaultLife}.Status(ctx, statusAsk(c))
+}
+
+// statusAsk stops at a lapsed head with --json, because the document has no use for that head's servers, whose reports would be
+// read and thrown away.
+func statusAsk(c *Call) publish.StatusAsk {
+	return publish.StatusAsk{Hosts: c.Args, StopAtLapse: c.Has("json")}
 }
 
 // printOwner prints the owner section of status, whose information-only lines do not change the exit code
@@ -73,6 +91,9 @@ func ownerStatus(ctx context.Context, c *Call) (publish.Status, error) {
 func (c *Call) printOwner(s publish.Status) {
 	for _, info := range s.Info {
 		say(c.Stdout, "%s\n", info)
+	}
+	if s.Expired != "" {
+		say(c.Stdout, "%s\n", s.Expired)
 	}
 	for _, note := range s.Notes {
 		say(c.Stdout, "%s\n", note)

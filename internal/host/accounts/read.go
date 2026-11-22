@@ -32,6 +32,7 @@ type Record struct {
 	Created []string `bundle:"created,omitempty"`
 }
 
+// Account is an account that the host has, or one that its name service could not answer for (unreadable).
 type Account struct {
 	// UID is the uid as a decimal number, so that "0" is the only spelling of root's.
 	UID string
@@ -57,9 +58,12 @@ type Account struct {
 
 type Current struct {
 	Record
-	// Accounts holds the accounts that exist, among those the document names and those that the record has memberships of.
+	// Accounts holds the accounts that exist, among those the document names and those that the record has memberships of,
+	// and those of them that the name service could not answer for (unreadable).
 	Accounts map[string]Account
-	Groups   map[string]bool
+	// Groups says whether each group a role names exists. A group that the name service could not answer for, or whose
+	// entry does not parse, is false.
+	Groups map[string]bool
 	// Aliases names, for a group of a role that has the gid of a group on rootgroups' list, that listed group, so plan
 	// treats it as listed.
 	Aliases map[string]string
@@ -92,9 +96,10 @@ type survey struct {
 	locksErr    error
 }
 
-// read asks the host about everything plan decides on. A failed lookup of the passwd or group database is an error and
-// never an absent account, as is a host whose OS family has no root-group list (ErrFamily). An account that exists but
-// cannot be inspected comes back with Unread or WayInUnread set, so that plan refuses it and still plans every other.
+// read asks the host about everything plan decides on, and fails only on a failure that says nothing about 1 account, so
+// that 1 account or group the host cannot answer for never stops the takeaways of every other. A lookup is an absent
+// account only when the name service can say so. An account that cannot be inspected comes back with Unread or WayInUnread
+// set, and plan refuses it and still plans every other.
 func (e Env) read(ctx context.Context, w Want, rec Record) (Current, error) {
 	if _, listed := rootgroups.FamilyOf(string(w.Family)); !listed {
 		return Current{}, fmt.Errorf("%w: %q", ErrFamily, w.Family)
@@ -113,14 +118,18 @@ func (e Env) read(ctx context.Context, w Want, rec Record) (Current, error) {
 		lookups = append(lookups, p.Account)
 	}
 	for _, name := range slices.Compact(slices.Sorted(slices.Values(lookups))) {
-		a, exists, err := e.account(ctx, name, s, slices.Contains(wanted, name))
+		listed := slices.Contains(wanted, name)
+		a, exists, err := e.account(ctx, name, s, listed)
 		if err != nil {
 			return Current{}, err
 		}
-		if exists {
+		switch {
+		case exists:
 			c.Accounts[name] = a
-		} else if c.HomeTaken[name], err = e.taken(path.Join(homeBase, name)); err != nil {
-			return Current{}, err
+		case listed:
+			if c.HomeTaken[name], err = e.taken(path.Join(homeBase, name)); err != nil {
+				return Current{}, err
+			}
 		}
 	}
 	var rootGIDs map[string]string
@@ -129,21 +138,18 @@ func (e Env) read(ctx context.Context, w Want, rec Record) (Current, error) {
 			continue
 		}
 		entry, found, err := e.nss().Getent(ctx, "group", p.Group)
-		if err != nil {
+		if err != nil && !errors.Is(err, nss.ErrRead) {
 			return Current{}, err
 		}
-		c.Groups[p.Group] = found
-		if !found {
+		gid, gidErr := nss.GroupGID(entry)
+		c.Groups[p.Group] = found && gidErr == nil
+		if !c.Groups[p.Group] {
 			continue
 		}
 		if rootGIDs == nil {
 			if rootGIDs, c.AliasGap, err = e.nss().GIDs(ctx, rootgroups.Groups(w.Family)); err != nil {
 				return Current{}, err
 			}
-		}
-		gid, err := nss.GroupGID(entry)
-		if err != nil {
-			return Current{}, err
 		}
 		if root, ok := rootGIDs[gid]; ok && root != p.Group {
 			c.Aliases[p.Group] = root
@@ -206,11 +212,14 @@ func (e Env) replaceable(w Want, dirs []string) map[string]map[string]string {
 
 func (e Env) nss() nss.Reader { return nss.Reader{Runner: e.tool(), Host: e.Host} }
 
-// account returns an error only when the lookup of the passwd entry fails; any other failure about an account that exists
-// comes back as Unread or WayInUnread. The groups are read apart, so that an account that cannot be inspected still has
-// the memberships that the document dropped taken back.
+// account reports found when the account goes into Current.Accounts; a passwd lookup that is nss.ErrRead is found and
+// unreadable, and any other failure of it is an error. Any other failure about an account that exists comes back as Unread
+// or WayInUnread, and the groups are read apart so that the memberships that the document dropped are still taken back.
 func (e Env) account(ctx context.Context, name string, s survey, inspect bool) (Account, bool, error) {
 	line, found, err := e.nss().Getent(ctx, "passwd", name)
+	if errors.Is(err, nss.ErrRead) {
+		return unreadable(err), true, nil
+	}
 	if err != nil || !found {
 		return Account{}, false, err
 	}
@@ -219,6 +228,12 @@ func (e Env) account(ctx context.Context, name string, s survey, inspect bool) (
 	a.Groups, a.GroupsUnread = groups, groupsErr != nil
 	a.Unread = errors.Join(groupsErr, e.describe(ctx, &a, name, line, s, inspect))
 	return a, true, nil
+}
+
+// unreadable is an account that the name service could not answer for (why wraps nss.ErrRead), of which nothing is known.
+// plan treats it as narrowOnly, so each membership of ours that the document dropped is taken back.
+func unreadable(why error) Account {
+	return Account{Unread: why, GroupsUnread: true, LockUnread: true}
 }
 
 // describe returns the failure of the host that kept it from knowing more (Account.Unread). An account that is to be

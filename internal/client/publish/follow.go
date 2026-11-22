@@ -29,35 +29,34 @@ func fetcher(service *svc.Service, tenant string, read coordinator.Signer) polic
 }
 
 // followHead brings the owner's follower to the newest head that the service serves, makes the keys of s follow it, and
-// returns it with whether it has expired. A head below the version that s recorded, or at it with another document, is
-// refused with [policydoc.ErrChain]. A lapsed head is returned only as the base of a renewal.
-func (p Publisher) followHead(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, read coordinator.Signer) (head policydoc.Parsed, expired bool, err error) {
-	v, err := p.verifier(ctx, paths)
-	if err != nil {
-		return policydoc.Parsed{}, false, err
+// returns it with whether it has expired and the dual verifier that read it. A head below the version that s recorded, or at
+// it with another document, is refused with [policydoc.ErrChain]. A lapsed head is returned only as the base of a renewal.
+func (p Publisher) followHead(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, read coordinator.Signer) (head policydoc.Parsed, v sigdoc.Verifier, expired bool, err error) {
+	if v, err = p.verifier(ctx, paths); err != nil {
+		return policydoc.Parsed{}, nil, false, err
 	}
 	store := followerstore.New(filepath.Join(paths.Owner, localstate.FollowerFile))
 	if _, ok, err := store.Load(ctx); err != nil {
-		return policydoc.Parsed{}, false, err
+		return policydoc.Parsed{}, nil, false, err
 	} else if !ok {
 		if err := store.WriteAnchor(ctx, s.Anchor()); err != nil {
-			return policydoc.Parsed{}, false, err
+			return policydoc.Parsed{}, nil, false, err
 		}
 	}
 	head, expired, err = followRecord(ctx, v, fetcher(service, s.Tenant, read), store, p.Admin.Now())
 	if err != nil {
-		return policydoc.Parsed{}, false, err
+		return policydoc.Parsed{}, nil, false, err
 	}
 	if err := checkNotBehind(*s.Head, head); err != nil {
-		return policydoc.Parsed{}, false, err
+		return policydoc.Parsed{}, nil, false, err
 	}
 	if err := s.Follow(head.Doc(), head.Bytes()); err != nil {
-		return policydoc.Parsed{}, false, err
+		return policydoc.Parsed{}, nil, false, err
 	}
 	if err := keys.Save(paths.Owner, *s); err != nil {
-		return policydoc.Parsed{}, false, fmt.Errorf("the owner state could not follow version %d, so nothing was signed: %w", head.Doc().Version, err)
+		return policydoc.Parsed{}, nil, false, fmt.Errorf("the owner state could not follow version %d, so nothing was signed: %w", head.Doc().Version, err)
 	}
-	return head, expired, nil
+	return head, v, expired, nil
 }
 
 // followRecord walks the follower whose record is store to the newest head that fetch serves, and returns it with whether it
@@ -90,15 +89,14 @@ func followRecord(ctx context.Context, v sigdoc.Verifier, fetch policydoc.Fetch,
 // FollowHead is [Publisher.followHead] for a command that signs something other than a policy, such as `approve`. It
 // returns a head that has not expired and the dual verifier that read it, and a lapsed head is [policydoc.ErrExpired].
 func (p Publisher) FollowHead(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, read coordinator.Signer) (policydoc.Parsed, sigdoc.Verifier, error) {
-	head, expired, err := p.followHead(ctx, paths, service, s, read)
+	head, v, expired, err := p.followHead(ctx, paths, service, s, read)
 	if err != nil {
 		return policydoc.Parsed{}, nil, err
 	}
 	if expired {
 		return policydoc.Parsed{}, nil, errHeadExpired(head.Doc())
 	}
-	v, err := p.verifier(ctx, paths)
-	return head, v, err
+	return head, v, nil
 }
 
 // errHeadExpired is the refusal of a head that has lapsed, which only a republish renews.

@@ -9,6 +9,8 @@ import (
 	"os"
 	"slices"
 	"strings"
+
+	"github.com/tilism-labs/tilism-access/internal/signer"
 )
 
 // ErrUsage marks a refusal that exits 2, because the command line or the answer was wrong and not the machine.
@@ -47,7 +49,7 @@ const (
 // Init sets the machine up: `tilism init`. With neither modes nor a token it prints the modes when the machine has some
 // and otherwise asks, which it refuses to do when stdin is not a terminal, whatever stdout is.
 func (m Machine) Init(ctx context.Context, args []string) error {
-	modes, fl, err := parseInit(args)
+	modes, fl, err := parseInit(args, signer.InProcess(ctx))
 	if err != nil {
 		return err
 	}
@@ -131,7 +133,10 @@ func (t tokenSource) stdin() bool { return t.file == "-" }
 
 // OwnerKey is the 3 flags that make an owner's first key from one that an app holds, with no terminal. The parser refuses 1
 // or 2 of them, so a setup that gets a SignerCmd gets the other 2 as well, though it checks them anyway.
-type OwnerKey struct{ SignerCmd, Label, Pub string }
+type OwnerKey struct {
+	SignerCmd, Label, Pub string
+	App                   bool
+}
 
 func (k *OwnerKey) flag(name string) *string {
 	switch name {
@@ -214,7 +219,7 @@ func flagValue(args []string, i int, value string, hasValue bool, missing error)
 // parseInit reads the words after init but not the token itself. A word that is no mode is refused without being repeated,
 // because it may be a token on the command line, and so is a value after --token. A recovering device is never given an
 // account's token, because only the device that makes an account may sign its first policy.
-func parseInit(args []string) (modes []Mode, fl initFlags, err error) {
+func parseInit(args []string, inCall bool) (modes []Mode, fl initFlags, err error) {
 	tokens := 0
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -253,12 +258,29 @@ func parseInit(args []string) (modes []Mode, fl initFlags, err error) {
 	case fl.recover && tokens > 0:
 		return nil, initFlags{}, usageError("--recover takes no token. A token makes an account, and a recovering device joins one")
 	}
-	for _, refusal := range []error{keyFlagsRefusal(modes, fl, tokens), confirmFlagsRefusal(modes, fl, tokens), recoverRefusal(modes, fl), jsonRefusal(fl)} {
+	refusals := []error{keyFlagsRefusal(modes, fl, tokens), confirmFlagsRefusal(modes, fl, tokens), recoverRefusal(modes, fl), jsonRefusal(fl)}
+	if inCall {
+		refusals = []error{callFormRefusal(modes, fl)}
+		fl.key.App = true
+	}
+	for _, refusal := range refusals {
 		if refusal != nil {
 			return nil, initFlags{}, refusal
 		}
 	}
 	return modes, fl, nil
+}
+
+var errCallForm = usageError("a call into the app runs init only as tilism init owner --label LABEL [--json], whose keys the app holds. Run the other forms of init in a terminal")
+
+// callFormRefusal is the rule for init in a call into the app ([signer.InProcess]): its 1 form is `init owner --label LABEL
+// [--json]`. Everything else is refused before anything is read or written, because each reads a file that the app did not
+// choose, or the process's terminal, PATH or executable. Its message repeats no value.
+func callFormRefusal(modes []Mode, fl initFlags) error {
+	if !slices.Equal(modes, []Mode{Owner}) || fl.key.Label == "" || fl != (initFlags{key: OwnerKey{Label: fl.key.Label}, json: fl.json}) {
+		return errCallForm
+	}
+	return nil
 }
 
 // keyFlagsRefusal is the rule for the flags of an app's key: the 3 key flags come together, and they set up an owner

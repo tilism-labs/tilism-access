@@ -4,15 +4,20 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"golang.org/x/crypto/ssh"
+
 	"github.com/tilism-labs/tilism-access/internal/client/enrol"
 	"github.com/tilism-labs/tilism-access/internal/client/hosts"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	"github.com/tilism-labs/tilism-access/pkg/hostreport"
+	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
 )
 
@@ -57,34 +62,35 @@ func TestStatusLines(t *testing.T) {
 	other := bundle.RecordID([]byte("another document"))
 	tests := []struct {
 		name                   string
+		state                  State
 		prepare                func(t *testing.T, w *world)
 		hosts                  []string
 		applied, expected, pin string
 		looks                  []string
 		info                   []string
 	}{
-		{name: "a fresh verified report at the expected hash, from a pin that vouches", applied: "version 1", expected: "1", pin: "known-hosts"},
-		{name: "a report that the key document's key did not sign", prepare: func(t *testing.T, w *world) { w.co.reportsUnderAnotherKey(t, "web1") },
+		{name: "a fresh verified report at the expected hash, from a pin that vouches", state: StateCurrent, applied: "version 1", expected: "1", pin: "known-hosts"},
+		{name: "a report that the key document's key did not sign", state: StateUnverifiable, prepare: func(t *testing.T, w *world) { w.co.reportsUnderAnotherKey(t, "web1") },
 			applied: "unknown", looks: []string{"unverifiable: it is not signed by a key that is trusted for it"}},
-		{name: "a report 1 s older than the age bound", prepare: func(t *testing.T, w *world) {
+		{name: "a report 1 s older than the age bound", state: StateStale, prepare: func(t *testing.T, w *world) {
 			w.co.reportsAs("web1", older(enrol.MaxReportAge+time.Second))
 		}, applied: "version 1", looks: []string{"not reporting since"}},
-		{name: "a report dated further ahead than the clock window", prepare: func(t *testing.T, w *world) {
+		{name: "a report dated further ahead than the clock window", state: StateClockAhead, prepare: func(t *testing.T, w *world) {
 			w.co.reportsAs("web1", func(r *hostreport.AppliedReport) {
 				r.TS += uint64(hostreport.ClockWindow/time.Second) + 1
 				r.TimeMark = r.TS
 			})
 		}, applied: "version 1", looks: []string{"its clock is ahead"}},
-		{name: "a fresh report at the expected hash, from a first-use pin (F82)", prepare: func(t *testing.T, w *world) {
+		{name: "a fresh report at the expected hash, from a first-use pin (F82)", state: StateUnconfirmed, prepare: func(t *testing.T, w *world) {
 			store := w.hostStore(t)
 			record := store["web1"]
 			record.Pin, record.HostCert = hosts.PinFirstUse, ""
 			store["web1"] = record
 			w.saveStore(t, store)
 		}, applied: "version 1", expected: "1", pin: "first-use", looks: []string{"the pin is first-use", "does not count as applied"}},
-		{name: "a fresh report at the expected hash, for a host that this device holds no record of", hosts: []string{"web2"},
+		{name: "a fresh report at the expected hash, for a host that this device holds no record of", state: StateUnconfirmed, hosts: []string{"web2"},
 			applied: "version 1", expected: "1", pin: "no pin on this device", looks: []string{"holds no record of web2", "tilism host add web2"}},
-		{name: "a served document that ties to an older policy than the head", prepare: func(t *testing.T, w *world) {
+		{name: "a served document that ties to an older policy than the head", state: StateWaiting, prepare: func(t *testing.T, w *world) {
 			w.later(time.Hour)
 			stored := func() error { return errors.New("the answer is lost") }
 			w.co.afterStore.Store(&stored)
@@ -93,22 +99,28 @@ func TestStatusLines(t *testing.T) {
 			}
 			w.co.afterStore.Store(nil)
 		}, applied: "version 1", expected: "unknown", looks: []string{"a removal in this policy has not reached web1"}},
-		{name: "a service that withholds the newest document while the host reports the one before it", prepare: func(t *testing.T, w *world) {
+		{name: "a service that withholds the newest document while the host reports the one before it", state: StateBehind, prepare: func(t *testing.T, w *world) {
 			if _, err := w.publishFile(t, serversChanged); err != nil {
 				t.Fatal(err)
 			}
 			w.co.hostRuns(t, "web1", 0, nil)
 		}, applied: "version 1", expected: "2", looks: []string{"below the expected version 2"}},
-		{name: "a host that runs a document above the version that the service serves", prepare: func(t *testing.T, w *world) {
+		{name: "a report that is both stale and behind is stale, the first state that holds", state: StateStale, prepare: func(t *testing.T, w *world) {
+			if _, err := w.publishFile(t, serversChanged); err != nil {
+				t.Fatal(err)
+			}
+			w.co.hostRuns(t, "web1", 0, older(enrol.MaxReportAge+time.Second))
+		}, applied: "version 1", expected: "2", looks: []string{"not reporting since", "below the expected version 2"}},
+		{name: "a host that runs a document above the version that the service serves", state: StateAhead, prepare: func(t *testing.T, w *world) {
 			w.co.reportsAs("web1", func(r *hostreport.AppliedReport) { r.Hash, r.Version = other, 9 })
 		}, applied: "version 9", expected: "1", looks: []string{"above the version 1 that the service serves"}},
-		{name: "a host that runs another document at the expected version", prepare: func(t *testing.T, w *world) {
+		{name: "a host that runs another document at the expected version", state: StateOtherDocument, prepare: func(t *testing.T, w *world) {
 			w.co.reportsAs("web1", func(r *hostreport.AppliedReport) { r.Hash = other })
 		}, applied: "version 1", expected: "1", looks: []string{"another document at version 1"}},
-		{name: "a host that applied nothing", prepare: func(t *testing.T, w *world) {
+		{name: "a host that applied nothing", state: StateBehind, prepare: func(t *testing.T, w *world) {
 			w.co.reportsAs("web1", func(r *hostreport.AppliedReport) { r.Hash, r.Version = "", 0 })
 		}, applied: "nothing", expected: "1", looks: []string{"has applied no grants document"}},
-		{name: "a host that reverted the document that it refused", prepare: func(t *testing.T, w *world) {
+		{name: "a host that reverted the document that it refused", state: StateBehind, prepare: func(t *testing.T, w *world) {
 			if _, err := w.publishFile(t, serversChanged); err != nil {
 				t.Fatal(err)
 			}
@@ -116,34 +128,43 @@ func TestStatusLines(t *testing.T) {
 			rejected.Text = "sshd -t refused it"
 			w.co.hostRuns(t, "web1", 0, func(r *hostreport.AppliedReport) { r.RolledBack, r.Rejected = true, rejected })
 		}, applied: "version 1", expected: "2", looks: []string{`refused or undid version 2: "sshd -t refused it"`}},
-		{name: "a notice of the host's own", prepare: func(t *testing.T, w *world) {
+		{name: "a notice of the host's own", state: StateNeedsLook, prepare: func(t *testing.T, w *world) {
 			w.co.reportsAs("web1", func(r *hostreport.AppliedReport) {
 				r.Refused = bundle.NewList(hostreport.Refusal{Kind: "render", Subject: "deploy", Text: "a grant is left out"})
 			})
 		}, looks: []string{`notice "render" "deploy": "a grant is left out"`}},
-		{name: "a host whose platform cannot deny the network and says nothing else", prepare: func(t *testing.T, w *world) {
+		{name: "a host whose platform cannot deny the network and says nothing else", state: StateCurrent, prepare: func(t *testing.T, w *world) {
 			w.co.reportsAs("web1", func(r *hostreport.AppliedReport) {
 				r.Refused = bundle.NewList(hostreport.Refusal{Kind: hostreport.KindNetworkDenialResidual, Text: "the kernel cannot deny it"})
 			})
 		}, info: []string{`notice "network-denial-residual": "the kernel cannot deny it"`}},
-		{name: "a host with the residual and a fault of the same prefix", prepare: func(t *testing.T, w *world) {
+		{name: "a host with the residual and a fault of the same prefix", state: StateNeedsLook, prepare: func(t *testing.T, w *world) {
 			w.co.reportsAs("web1", func(r *hostreport.AppliedReport) {
 				r.Refused = bundle.NewList(
 					hostreport.Refusal{Kind: hostreport.KindNetworkDenialResidual, Text: "the kernel cannot deny it"},
 					hostreport.Refusal{Kind: "network-denial-off", Text: "the sandbox did not hold"})
 			})
 		}, looks: []string{`notice "network-denial-off": "the sandbox did not hold"`}, info: []string{"network-denial-residual"}},
-		{name: "a host that dropped its routine lines at the expiry", prepare: func(t *testing.T, w *world) {
+		{name: "a host that dropped its routine lines at the expiry", state: StateNeedsLook, prepare: func(t *testing.T, w *world) {
 			w.co.reportsAs("web1", func(r *hostreport.AppliedReport) { r.Expired = true })
 		}, looks: []string{"its grants document expired"}},
-		{name: "a service that holds no report", prepare: func(t *testing.T, w *world) { w.co.reportsAs("web1", nil) },
+		{name: "a host that dropped the routine CA line for want of a verified sync", state: StateNeedsLook, prepare: func(t *testing.T, w *world) {
+			w.co.reportsAs("web1", func(r *hostreport.AppliedReport) { r.RoutineDropped = true })
+		}, looks: []string{"dropped the routine CA line"}},
+		{name: "a host that runs the expected document after it undid an older one", state: StateNeedsLook, prepare: func(t *testing.T, w *world) {
+			if _, err := w.publishFile(t, serversChanged); err != nil {
+				t.Fatal(err)
+			}
+			w.co.rolledBack(t, "web1", 1, 0)
+		}, applied: "version 2", expected: "2", looks: []string{"refused or undid version 1"}},
+		{name: "a service that holds no report", state: StateNoReport, prepare: func(t *testing.T, w *world) { w.co.reportsAs("web1", nil) },
 			applied: "unknown", looks: []string{"never reported"}},
-		{name: "a service that holds no key document", prepare: func(t *testing.T, w *world) {
+		{name: "a service that holds no key document", state: StateNotEnrolled, prepare: func(t *testing.T, w *world) {
 			w.co.mu.Lock()
 			defer w.co.mu.Unlock()
 			w.co.hostKeys = map[string]*commonv1.Signed{"web1": nil}
 		}, applied: "unknown", looks: []string{"never enrolled at the coordination service"}},
-		{name: "a failed read whose message holds a terminal escape", prepare: func(t *testing.T, w *world) {
+		{name: "a failed read whose message holds a terminal escape", state: StateUnreadable, prepare: func(t *testing.T, w *world) {
 			says := "boom \x1b[31mred"
 			w.co.reportSays.Store(&says)
 		}, applied: "unknown", looks: []string{"could not be read", `\\x1b[31m`}},
@@ -169,6 +190,12 @@ func TestStatusLines(t *testing.T) {
 					t.Errorf("%s says %s %q, want %q", line.Name, c.column, c.got, c.want)
 				}
 			}
+			if line.State != tc.state || (line.State == StateCurrent && len(line.Look) > 0) {
+				t.Errorf("%s has the state %q and the looks %q, want the state %q, and never current beside a look", line.Name, line.State, line.Look, tc.state)
+			}
+			if unread := slices.Contains([]State{"", StateUnreadable, StateNotEnrolled, StateNoReport, StateUnverifiable}, tc.state); (line.Report == nil) != unread {
+				t.Errorf("%s in state %q has the report %+v, want one exactly when a report verified", line.Name, line.State, line.Report)
+			}
 			said := strings.Join(line.Look, "\n")
 			for _, want := range tc.looks {
 				if !strings.Contains(said, want) {
@@ -188,6 +215,50 @@ func TestStatusLines(t *testing.T) {
 				t.Errorf("the status of %s is %+v, want it clean only when no look is wanted, with no raw escape and a report that was made some time ago", line.Name, st)
 			}
 		})
+	}
+}
+
+func TestStatusHoldsTheFactsThatTheJSONIsMadeOf(t *testing.T) {
+	w := statusWorld(t)
+	if _, err := w.publishFile(t, "hosts: {web1: {tags: [web, db]}, web2: {}}\nroutine_sync_hours: 24\n"); err != nil {
+		t.Fatal(err)
+	}
+	w.co.hostRuns(t, "web1", 1, nil)
+	st, err := w.publisher().Status(t.Context(), StatusAsk{Hosts: []string{"web1", "web2", "web9"}})
+	if err != nil || len(st.Servers) != 3 || st.Head == nil {
+		t.Fatalf("Status = %+v, %v, want a head and 3 lines", st, err)
+	}
+	head, err := policydoc.ParseDraft(w.co.head.GetObject())
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := head.DraftDoc()
+	var labels []string
+	for _, k := range doc.AdminKeys.All() {
+		labels = append(labels, k.Label)
+	}
+	var got []string
+	fingerprints := map[string]string{}
+	for _, a := range st.Head.Admins {
+		got = append(got, a.Label)
+		fingerprints[a.Label] = a.Fingerprint
+	}
+	if st.Head.Version != doc.Version || st.Head.Hash != policydoc.Hash(w.co.head.GetObject()) || !slices.Equal(got, labels) ||
+		fingerprints["phone"] != ssh.FingerprintSHA256(w.phone.PublicKey()) || fingerprints["mac"] != ssh.FingerprintSHA256(signertest.PublicKey()) {
+		t.Errorf("the head is %+v, want version %d, the hash of the head, and the admin keys %q with their fingerprints", st.Head, doc.Version, labels)
+	}
+	web1, web2, web9 := st.Servers[0], st.Servers[1], st.Servers[2]
+	record := w.hostStore(t)["web1"]
+	version := uint64(2)
+	if !web1.Listed || !slices.Equal(web1.Tags, []string{"web", "db"}) || web1.HostKey != fingerprintOf(record.Key) || web1.HostKey == "" || web1.PinKind != hosts.PinKnownHosts ||
+		web1.ExpectedVersion == nil || *web1.ExpectedVersion != version || web1.Report == nil || web1.Report.Applied == nil || *web1.Report.Applied != version || web1.Report.At.IsZero() {
+		t.Errorf("web1 is %+v, want the head's tags, the pinned key and pin, and version 2 expected and applied", web1)
+	}
+	if !web2.Listed || web2.Tags == nil || len(web2.Tags) != 0 || web2.HostKey != "" || web2.PinKind != "" {
+		t.Errorf("web2 is %+v, want listed, no tag, and no key or pin for a host that this device holds no record of", web2)
+	}
+	if web9.Listed || web9.State != "" || web9.Report != nil || len(web9.Look) != 1 {
+		t.Errorf("web9 is %+v, want a line that is not listed, with no state and no report", web9)
 	}
 }
 
@@ -225,19 +296,37 @@ func TestStatusExpectsTheTopOfADelegatedRun(t *testing.T) {
 
 func TestStatusSaysWhatTheAccountHasToSay(t *testing.T) {
 	t.Run("an account that published nothing", func(t *testing.T) {
-		st, err := newWorld(t, "", nil).publisher().Status(t.Context(), StatusAsk{})
+		w := newWorld(t, "", nil)
+		w.later(0)
+		st, err := w.publisher().Status(t.Context(), StatusAsk{})
 		if err != nil || len(st.Info) != 1 || !strings.Contains(st.Info[0], "No policy is published yet") || !st.Clean() || len(st.Servers) != 0 {
 			t.Errorf("Status = %+v, %v, want 1 line of information, no server and no look", st, err)
 		}
-	})
-	t.Run("a head that lapsed", func(t *testing.T) {
-		w := statusWorld(t)
-		w.later(DefaultLife + time.Hour)
-		st, err := w.publisher().Status(t.Context(), StatusAsk{})
-		if err != nil || len(st.Notes) != 1 || !strings.Contains(st.Notes[0], "The policy expired at") || !strings.Contains(st.Notes[0], "tilism publish --republish") || st.Clean() {
-			t.Errorf("Status = %+v, %v, want the lapse and the way to renew it, and a look", st, err)
+		if !st.At.Equal(w.admin.Now()) {
+			t.Errorf("Status judged at %v, want the clock of this device, %v, which `status --json` prints as checked_at", st.At, w.admin.Now())
 		}
 	})
+	for _, tc := range []struct {
+		name    string
+		stop    bool
+		servers int
+	}{
+		{"a head that lapsed, with the servers read", false, 2},
+		{"a head that lapsed, when the caller stops at the lapse and no report is read", true, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := statusWorld(t)
+			w.later(DefaultLife + time.Hour)
+			before := w.co.reportReads.Load()
+			st, err := w.publisher().Status(t.Context(), StatusAsk{StopAtLapse: tc.stop})
+			if err != nil || !strings.Contains(st.Expired, "The policy expired at") || !strings.Contains(st.Expired, "tilism publish --republish") || len(st.Notes) != 0 || st.Clean() || len(st.Servers) != tc.servers {
+				t.Errorf("Status = %+v, %v, want the lapse and the way to renew it in Expired alone, a look and %d servers", st, err, tc.servers)
+			}
+			if reads := w.co.reportReads.Load() - before; (reads > 0) == tc.stop {
+				t.Errorf("Status read %d reports with stop at the lapse %v, want none exactly when it stops", reads, tc.stop)
+			}
+		})
+	}
 	t.Run("a signed policy that waits to be sent", func(t *testing.T) {
 		w := statusWorld(t)
 		file := filepath.Join(w.paths.Owner, localstate.PendingPublishFile)

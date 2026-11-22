@@ -56,7 +56,7 @@ func TestARevocationIsKeptBeforeItIsPosted(t *testing.T) {
 			return w.publisher().RevokeAgent(t.Context(), botName)
 		}},
 		{"an owner record", func(t *testing.T, w *revokeWorld) error {
-			return w.publisher().RevokeCert(t.Context(), 1201, "routine")
+			return w.publisher().RevokeCert(t.Context(), 1201)
 		}},
 	}
 	for _, tc := range tests {
@@ -100,7 +100,7 @@ func TestAFailedKeepStillUploadsTheDocumentAndPostsTheRecord(t *testing.T) {
 	t.Run("a record", func(t *testing.T) {
 		w := newRevokeWorld(t)
 		blockStore(t, w.world)
-		if err := w.publisher().RevokeCert(t.Context(), 1201, "routine"); err != nil {
+		if err := w.publisher().RevokeCert(t.Context(), 1201); err != nil {
 			t.Fatalf("RevokeCert: %v", err)
 		}
 		if len(w.co.posted) != 1 || strings.Count(w.out.String(), "can't deliver this record") != 1 {

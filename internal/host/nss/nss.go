@@ -188,6 +188,27 @@ func (r Reader) GIDs(ctx context.Context, groups []string) (gids map[string]stri
 	return gids, gap, nil
 }
 
+// LocalMember is whether a line of the local file etc/group for group lists account as a member, which says whether a
+// supplementary membership is still there where the name service cannot answer. A file that cannot be read, and a line
+// for group that is not a group entry, are an error.
+func (r Reader) LocalMember(group, account string) (bool, error) {
+	text, err := fs.ReadFile(r.Host, "etc/group")
+	if err != nil {
+		return false, err
+	}
+	for line := range strings.SplitSeq(string(text), "\n") {
+		f := strings.Split(strings.TrimLeft(line, compatBlanks), ":")
+		switch {
+		case f[0] != group:
+		case len(f) != 4:
+			return false, fmt.Errorf("/etc/group: the line of %s is not a group entry", group)
+		case slices.ContainsFunc(strings.Split(f[3], ","), func(m string) bool { return strings.TrimSpace(m) == account }):
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func GroupGID(entry string) (string, error) {
 	f := strings.Split(entry, ":")
 	if len(f) != 4 {

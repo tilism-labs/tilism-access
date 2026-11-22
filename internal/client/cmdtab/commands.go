@@ -12,12 +12,12 @@ import (
 func Commands() Table {
 	const both = Owner | Agent
 	return Table{
-		raw(bind(stub("init", Shared, "[--token | --token-file FILE | --recover --key FILE --confirm-tenant T --confirm-url U --confirm-pin P | owner|agent|server | owner --signer-cmd CMD --label LABEL --pub FILE [--json] | owner --token-file FILE --confirm-tenant T --confirm-url U --confirm-pin P [--json]]", "set up this machine; asks what it does if none is given"), initHandler), RawGrammar),
+		inCall(raw(bind(stub("init", Shared, "[--token | --token-file FILE | --recover --key FILE --confirm-tenant T --confirm-url U --confirm-pin P | owner|agent|server | owner --signer-cmd CMD --label LABEL --pub FILE [--json] | owner --token-file FILE --confirm-tenant T --confirm-url U --confirm-pin P [--json] | owner --label LABEL [--json], in a call from the app]", "set up this machine; asks what it does if none is given"), initHandler), RawGrammar)),
 		bind(stub("mode", Shared, "", "show this machine's modes"), modeHandler),
 		bind(stub("mode add", Shared, "MODE", "add a mode to this machine and run its setup"), modeAddHandler),
 		bind(stub("mode remove", Shared, "MODE", "remove a mode from this machine, leaving its files in place"), modeRemoveHandler),
-		tool(bind(stub("status", both, "[HOST...]", "one line per server (owner), or the agent's own view"), statusHandler),
-			"access_status"),
+		tool(Entry{Name: "status", Sets: both, Args: "[HOST...]", Summary: "one line per server (owner), or the agent's own view",
+			Output: "status --json (cmd/tilism/JSON.md)", InCall: true, Handler: statusHandler}, "access_status"),
 		{Name: "pending", Sets: Owner, Summary: "what waits for you", Output: "pending --json (cmd/tilism/JSON.md)", InCall: true, Handler: pendingHandler},
 		{Name: "approve", Sets: Owner, Args: "ID", Summary: "approve a request (r-...) or a change (c-...)",
 			Flags:   []Flag{{Name: "yes", Kind: Bool, Help: "answer the question of whether to sign, which never replaces the touch of your key"}},
@@ -91,9 +91,8 @@ func Commands() Table {
 		stub("change export", Owner, "", "export a change to sign on another device"),
 		{Name: "change import", Sets: Owner, Args: "FILE", Summary: "keep a change that another device exported, once every signature of it verifies",
 			Example: "tilism change import change.json", Handler: changeImportHandler},
-		{Name: "cert revoke", Sets: Owner, Args: "SERIAL", Summary: "revoke a certificate by serial",
-			Flags:   []Flag{{Name: "ca", Kind: String, Value: "routine|LABEL", Help: "a CA to revoke the serial under as well: routine, or the label of an admin key. The routine CA and the CAs of the approved requests that hold the serial are always revoked under, so this adds an admin key that no approved request names, and a list of approved requests too long to read to its end needs it"}},
-			Example: "tilism cert revoke 1201 --ca laptop", Handler: certRevokeHandler},
+		{Name: "cert revoke", Sets: Owner, Args: "SERIAL", Summary: "revoke a certificate by serial, under every CA of the policy that can sign one",
+			Example: "tilism cert revoke 1201", Handler: certRevokeHandler},
 		{Name: "ca host", Sets: Owner, Args: "SERVER", Summary: "make a server that host add added the CA that signs your agents' certificates, and publish it in 1 approval",
 			Flags:   []Flag{{Name: "no-tpm", Kind: Bool, Help: "keep the CA's key in a 0600 file that only the CA's own user reads, which is not encrypted, on a server with no usable TPM"}},
 			Example: "tilism ca host web1", Handler: caHostHandler},
@@ -154,6 +153,7 @@ func notBuilt(what string) Handler {
 func bind(e Entry, h Handler) Entry { e.Handler = h; return e }
 func raw(e Entry, r Raw) Entry      { e.Raw = r; return e }
 func hide(e Entry) Entry            { e.Hidden = true; return e }
+func inCall(e Entry) Entry          { e.InCall = true; return e }
 func toolExit(e Entry) Entry        { e.ToolExit = true; return e }
 
 func tool(e Entry, name string) Entry {

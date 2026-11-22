@@ -52,7 +52,7 @@ func (p Publisher) laterPlan(ctx context.Context, paths localstate.Paths, servic
 	}
 	read := readKey.Read
 	was := s.Head.Hash
-	head, expired, err := p.followHead(ctx, paths, service, s, read)
+	head, _, expired, err := p.followHead(ctx, paths, service, s, read)
 	if err != nil {
 		return plan{}, false, err
 	}

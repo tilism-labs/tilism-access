@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 
@@ -12,6 +13,34 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
 	"github.com/tilism-labs/tilism-access/internal/client/publish"
 )
+
+func statusCall(t *testing.T, stored machine.Stored, out, errOut io.Writer) *Call {
+	t.Helper()
+	dir := t.TempDir()
+	getenv := func(k string) string {
+		if k == "XDG_CONFIG_HOME" {
+			return dir
+		}
+		return ""
+	}
+	paths, err := localstate.Resolve(getenv, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored != nil {
+		if err := machine.Write(paths.Mode, stored); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, owner := stored[machine.Owner]; owner {
+		pub := publicKeyLine(t)
+		if err := keys.Save(paths.Owner, keys.State{Tenant: "123e4567-e89b-42d3-a456-426614174000", Keys: []keys.Key{
+			{Label: "laptop", Pub: pub, Storage: "file", Kind: "file"}, {Label: "backup-1", Pub: pub, Storage: "file", Kind: "file"}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return &Call{Machine: machine.New(getenv), Admin: keys.New(getenv), Stdout: out, Stderr: errOut}
+}
 
 func TestStatusPrintsAnOwnersServerLinesAndExits(t *testing.T) {
 	tests := []struct {
@@ -33,34 +62,36 @@ func TestStatusPrintsAnOwnersServerLinesAndExits(t *testing.T) {
 		{"a server with a look and information", publish.Status{Servers: []publish.ServerLine{
 			{Name: "web1", Applied: "version 3", Expected: "3", Reported: "12s ago", Pin: "known-hosts", Look: []string{"its grants document expired"}, Info: []string{"the residual"}}}}, nil, ExitLook,
 			"This machine: owner\nweb1: applied version 3, expected 3, reported 12s ago, pin known-hosts\n  web1: its grants document expired\n  web1: for information, the residual\n"},
+		{"a head that lapsed, whose sentence comes before the servers and makes exit 3", publish.Status{Expired: "The policy expired at 2027-01-14T08:00:00Z. Run tilism publish --republish.", Servers: []publish.ServerLine{
+			{Name: "web1", Applied: "version 3", Expected: "3", Reported: "12s ago", Pin: "known-hosts"}}}, nil, ExitLook,
+			"This machine: owner\nThe policy expired at 2027-01-14T08:00:00Z. Run tilism publish --republish.\nweb1: applied version 3, expected 3, reported 12s ago, pin known-hosts\n"},
 		{"a HOST that is no host name", publish.Status{}, &publish.UsageError{Err: errors.New("x is not a host name")}, ExitUsage, ""},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			getenv := func(k string) string {
-				if k == "XDG_CONFIG_HOME" {
-					return dir
-				}
-				return ""
-			}
-			paths, err := localstate.Resolve(getenv, "", "")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := machine.Write(paths.Mode, machine.Stored{machine.Owner: machine.Done}); err != nil {
-				t.Fatal(err)
-			}
-			pub := publicKeyLine(t)
-			if err := keys.Save(paths.Owner, keys.State{Tenant: "123e4567-e89b-42d3-a456-426614174000", Keys: []keys.Key{
-				{Label: "laptop", Pub: pub, Storage: "file", Kind: "file"}, {Label: "backup-1", Pub: pub, Storage: "file", Kind: "file"}}}); err != nil {
-				t.Fatal(err)
-			}
 			var out, errOut bytes.Buffer
-			c := &Call{Machine: machine.New(getenv), Admin: keys.New(getenv), Stdout: &out, Stderr: &errOut}
-			err = statusWith(t.Context(), c, func(context.Context, *Call) (publish.Status, error) { return tc.status, tc.err })
+			c := statusCall(t, machine.Stored{machine.Owner: machine.Done}, &out, &errOut)
+			err := statusWith(t.Context(), c, func(context.Context, *Call) (publish.Status, error) { return tc.status, tc.err })
 			if code := exitCode(err, false); code != tc.code || out.String() != tc.want {
 				t.Errorf("status = %d (%v), stdout %q, want %d and stdout %q", code, err, out.String(), tc.code, tc.want)
+			}
+		})
+	}
+}
+
+func TestStatusAsksToStopAtALapsedHeadOnlyForTheDocument(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		flags map[string][]string
+		want  bool
+	}{
+		{"the document", map[string][]string{"json": nil}, true},
+		{"the lines", nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ask := statusAsk(&Call{flags: tc.flags, Args: []string{"web1"}})
+			if ask.StopAtLapse != tc.want || len(ask.Hosts) != 1 || ask.Hosts[0] != "web1" {
+				t.Errorf("statusAsk = %+v, want the HOST web1 and stop at a lapse %v", ask, tc.want)
 			}
 		})
 	}

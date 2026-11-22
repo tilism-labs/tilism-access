@@ -292,7 +292,7 @@ func TestAnOnlineRevocationWhoseFollowFailsNamesOfflineAndSignsNothing(t *testin
 	if got := w.asked(t); !slices.Equal(got, asked) || len(w.unposted(t)) != 0 || w.policyYAML(t) != w.original {
 		t.Errorf("the helper was asked %v (before: %v), %d records are held, and policy.yaml is\n%s\nwant nothing signed, held or edited", got, asked, len(w.unposted(t)), w.policyYAML(t))
 	}
-	if err := w.publisher().RevokeCert(t.Context(), 1201, "routine"); err == nil || strings.Contains(err.Error(), "--offline") {
+	if err := w.publisher().RevokeCert(t.Context(), 1201); err == nil || strings.Contains(err.Error(), "--offline") {
 		t.Errorf("RevokeCert = %v, want a failure without a word of --offline, which only agent revoke has", err)
 	}
 }

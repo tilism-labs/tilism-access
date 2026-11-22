@@ -237,10 +237,9 @@ var callUsesAllowed = allowUses(map[string][]string{
 		"cmd/tilism/main.go main os.Stdout", "cmd/tilism/main.go main os.Stderr",
 	},
 	notReached: {
-		"cmd/tilism/main.go passwdHome os/user.Current",
-		"internal/client/agentdir/setup.go Setup.readyForSSH os.Executable",
 		"internal/client/cmdtab/cacmds.go caHostHandler os.Environ",
 		"internal/client/cmdtab/cacmds.go caUninstallHandler os.Environ",
+		"internal/client/cmdtab/cacmds.go ownerSessionPublisher os.Executable",
 		"internal/client/cmdtab/hostcmds.go hostAddOf os.Environ",
 		"internal/client/cmdtab/hostremovecmd.go hostRemoveHandler os.Environ",
 		"internal/client/cmdtab/logincmd.go loginHandler os.Executable",
@@ -251,18 +250,21 @@ var callUsesAllowed = allowUses(map[string][]string{
 		"internal/client/cmdtab/scancmds.go inventoryHandler os.Environ",
 		"internal/client/enrol/install.go checkScratch os.TempDir",
 		"internal/client/enrol/install.go checkScratch path/filepath.Abs",
-		"internal/client/keys/keygen.go Admin.runKeygen os/exec.CommandContext",
-		"internal/client/keys/keygen.go Admin.runKeygen os.Environ",
 		"internal/client/keys/loginkey.go Admin.startLoginAgent os.Executable",
-		"internal/client/keys/setup.go Admin.execConfig os/exec.LookPath",
-		"internal/client/keys/setup.go Admin.execConfig path/filepath.Abs",
 		"internal/client/local/local.go launch os/exec.CommandContext",
 		"internal/client/ownerssh/ownerssh.go execute os/exec.CommandContext",
-		"internal/client/secretstore/systemdcreds.go systemdCreds.present os/exec.LookPath",
 		"internal/daemon/daemon.go OpenVerifier os/exec.LookPath",
 		"internal/daemon/daemon.go OpenVerifier path/filepath.Abs",
-		"internal/ownerwarn/ownerwarn.go CanWrite os.UserHomeDir",
-		"internal/ownerwarn/ownerwarn.go canWrite path/filepath.Abs",
+	},
+	// init runs in a call only as `init owner --label LABEL [--json]`, which parseInit holds it to before any setup runs.
+	// Only init's other forms reach these, and the commands that a call does not run.
+	refusedAt("internal/client/machine/init.go:303") + ", init's 1 form in a call": {
+		"cmd/tilism/main.go passwdHome os/user.Current",
+		"internal/client/agentdir/setup.go Setup.readyForSSH os.Executable",
+		"internal/client/keys/keygen.go Admin.runKeygen os/exec.CommandContext", "internal/client/keys/keygen.go Admin.runKeygen os.Environ",
+		"internal/client/keys/setup.go Admin.execConfig os/exec.LookPath", "internal/client/keys/setup.go Admin.execConfig path/filepath.Abs",
+		"internal/client/secretstore/systemdcreds.go systemdCreds.present os/exec.LookPath",
+		"internal/ownerwarn/ownerwarn.go CanWrite os.UserHomeDir", "internal/ownerwarn/ownerwarn.go canWrite path/filepath.Abs",
 	},
 	appCheckAt("internal/client/publish/later.go:400") + ", or not reached through daemon.OpenVerifier": {
 		"pkg/sshsig/openssh.go keygen.check os/exec.CommandContext",
@@ -280,7 +282,7 @@ var callUsesAllowed = allowUses(map[string][]string{
 		"internal/client/secretstore/systemdcreds.go systemdCreds.run os/exec.CommandContext",
 		"internal/client/secretstore/systemdcreds.go systemdCreds.run os.Environ",
 	},
-	refusedAt("internal/signer/file.go:103") + ", or not reached through machine.ReadSecret": {
+	refusedAt("internal/signer/file.go:103") + ", or through machine.ReadSecret " + refusedAt("internal/client/machine/init.go:303"): {
 		"internal/signer/file.go PromptPassphrase os.Stdin", "internal/signer/file.go PromptPassphrase os.Stderr",
 	},
 	refusedAt("internal/signer/file.go:103"): {
