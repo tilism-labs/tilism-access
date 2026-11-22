@@ -1,0 +1,233 @@
+//go:build unix
+
+package cmd
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"time"
+
+	"github.com/tilism-labs/tilism-access/internal/host/apply"
+	"github.com/tilism-labs/tilism-access/internal/host/hostspool"
+	"github.com/tilism-labs/tilism-access/internal/host/spool"
+	"github.com/tilism-labs/tilism-access/internal/host/state"
+	"github.com/tilism-labs/tilism-access/internal/host/verify"
+	"github.com/tilism-labs/tilism-access/pkg/hostreport"
+	"github.com/tilism-labs/tilism-access/pkg/readauth"
+	"github.com/tilism-labs/tilism-access/pkg/svc"
+)
+
+type Pipeline interface {
+	Run(ctx context.Context, t apply.Trigger, body func(context.Context) error) (apply.Report, error)
+	Confirm(ctx context.Context) (apply.Confirmation, error)
+	Revert(ctx context.Context) ([]string, error)
+}
+
+var _ Pipeline = (*apply.Pipeline)(nil)
+
+// reportEvery is how old the last applied report may be before a run writes the next one whatever changed, well inside the
+// coordinator's stale-host alarm of 135 s.
+const reportEvery = 50
+
+type ran struct {
+	Applied string   `bundle:"applied,omitempty"`
+	Dangers uint64   `bundle:"dangers,omitempty"`
+	Refused []string `bundle:"refused,omitempty"`
+	Skipped string   `bundle:"skipped,omitempty"`
+	V       uint64   `bundle:"v"`
+}
+
+const skippedUnenrolled = "not_enrolled"
+
+// run is 1 apply run. It marks status.json running as soon as it holds the state lock and clears the mark as it ends, both
+// under the lock, so that sync waits out the run before it writes into the inbox.
+func run(ctx context.Context, e Env, args []string) error {
+	if err := flags(flag.NewFlagSet("run", flag.ContinueOnError), args); err != nil {
+		return err
+	}
+	h, err := openHost(ctx, e)
+	if err != nil {
+		return err
+	}
+	defer h.close()
+	en, err := h.enrolment(ctx)
+	switch {
+	case errors.Is(err, state.ErrNotEnrolled):
+		note(e, "this server is not enrolled, so the run applies nothing")
+		return answer(e, &ran{Skipped: skippedUnenrolled, V: outputVersion})
+	case err != nil:
+		return err
+	}
+	t := apply.Trigger{}
+	in, err := h.inbox(en)
+	if err != nil {
+		noteDanger(e, "the inbox waits for the next run, since %v", err)
+	} else {
+		defer in.From.Close()
+		t.Inbox = in
+	}
+	t.Begin = func(ctx context.Context) { h.begin(ctx, in) }
+	rep, err := h.pipelineRun(ctx, t, false, nil)
+	if err != nil {
+		return err
+	}
+	return answer(e, &ran{Applied: h.applied(ctx), Dangers: uint64(len(rep.Dangers)), Refused: rep.Refused, V: outputVersion})
+}
+
+// enrolment is the host's enrolment, read under the state lock, which it takes only for the read: a run that finds the
+// host enrolled and is cut by an enrol in between only applies under the new enrolment.
+func (h *host) enrolment(ctx context.Context) (verify.Enrolment, error) {
+	unlock, err := h.store.Lock(ctx)
+	if err != nil {
+		return verify.Enrolment{}, err
+	}
+	en, err := h.store.Enrolment(ctx)
+	return en, errors.Join(err, unlock())
+}
+
+func (h *host) inbox(en verify.Enrolment) (*apply.Inbox, error) {
+	cfg, err := h.spool.ReadSyncConfig()
+	if err != nil {
+		return nil, err
+	}
+	coord, err := svc.New(cfg.CoordinatorURL, cfg.CoordinatorPin, cfg.CoordinatorCA, "")
+	if err != nil {
+		return nil, err
+	}
+	aud, err := readauth.Audience(cfg.Tenant, coord)
+	if err != nil {
+		return nil, err
+	}
+	tr, err := h.transport()
+	if err != nil {
+		return nil, err
+	}
+	return &apply.Inbox{From: tr, Sync: cfg, Want: verify.Expect{Aud: aud, Host: en.Server}}, nil
+}
+
+func (h *host) transport() (*hostspool.Transport, error) {
+	l, err := h.e.Layout()
+	if err != nil {
+		return nil, err
+	}
+	return hostspool.Open(h.e.Paths.Base, l, h.e.Build, verify.New(h.v, h.store))
+}
+
+// begin marks status.json running and tidies the outbox when the run has its inbox. Neither stops the run, since
+// status.json is advice and a tidy that fails leaves files for the next one.
+func (h *host) begin(ctx context.Context, in *apply.Inbox) {
+	h.started = h.e.Clock().Unix()
+	h.mark(spool.Status{Running: true, Started: h.started})
+	if in != nil {
+		pruned, err := in.From.Tidy(ctx, h.e.Clock())
+		if err != nil {
+			note(h.e, "the outbox was not tidied, and the next run tries again: %v", err)
+		}
+		if pruned > 0 {
+			noteDanger(h.e, "%d record copies went past the 256 that the outbox keeps and were removed, and any that sync had not posted yet never reaches the coordinator", pruned)
+		}
+	}
+}
+
+// mark writes st to status.json, and only after begin has: a run that never took the lock leaves another run's mark.
+func (h *host) mark(st spool.Status) {
+	if h.started == 0 {
+		return
+	}
+	if err := h.spool.WriteStatus(st); err != nil {
+		note(h.e, "status.json was not written, so sync and pull may wait for the timer's run: %v", err)
+	}
+}
+
+// pipelineRun is 1 apply run of a verb, with body as its body. Its End writes the applied report before the lock goes,
+// when asked or when it is due, and then clears the running mark that Begin made.
+func (h *host) pipelineRun(ctx context.Context, t apply.Trigger, asked bool, body func(context.Context, Pipeline) error) (apply.Report, error) {
+	p, err := h.e.Pipeline(ctx, h.store, h.v)
+	if err != nil {
+		return apply.Report{}, err
+	}
+	t.Last = h.last
+	t.End = func(ctx context.Context, rep apply.Report) error {
+		err := h.reportRun(ctx, rep, asked)
+		h.mark(spool.Status{Running: false, Started: h.started})
+		return err
+	}
+	var inner func(context.Context) error
+	if body != nil {
+		inner = func(ctx context.Context) error { return body(ctx, p) }
+	}
+	rep, err := p.Run(ctx, t, inner)
+	for _, d := range rep.Dangers {
+		noteDanger(h.e, "%s", d)
+	}
+	return rep, err
+}
+
+// reportRun writes the applied report when asked or when it is due. A rolled-back host writes none, since one that
+// named the applied document would say that tilism's access is in force.
+func (h *host) reportRun(ctx context.Context, rep apply.Report, asked bool) error {
+	switch off, err := h.store.RolledBack(ctx); {
+	case err != nil:
+		return err
+	case off:
+		return nil
+	}
+	now := h.e.Clock()
+	if !asked {
+		due, err := h.reportDue(ctx, rep, now)
+		if err != nil || !due {
+			return err
+		}
+	}
+	key, err := loadReportKey(h.e.Paths.Etc)
+	if err != nil {
+		return err
+	}
+	mark, err := h.store.TimeMark(ctx)
+	if err != nil {
+		return err
+	}
+	err = h.fresh(ctx, key, rep, mark, now)
+	if errors.Is(err, spool.ErrNoFetcherKey) {
+		note(h.e, "the applied report waits for tlmaccess-syncd to make its key")
+		return nil
+	}
+	return err
+}
+
+// reportDue is whether a run that did rep writes the applied report. Only a due run writes one, since each new report
+// has sync fetch at once, and a run that a sync proof alone started would loop through sync.
+func (h *host) reportDue(ctx context.Context, rep apply.Report, now time.Time) (bool, error) {
+	last, had, err := h.last()
+	if err != nil || !had {
+		return true, err
+	}
+	en, err := h.store.Enrolment(ctx)
+	if err != nil {
+		return false, err
+	}
+	doc, applied, err := h.store.Applied(ctx)
+	if err != nil {
+		return false, err
+	}
+	var hash string
+	if applied {
+		hash = doc.Hash()
+	}
+	return reportChanged(last, en.Server, hash, rep) || now.Unix()-reportEvery >= int64(last.TS), nil //nolint:gosec // G115: a report's ts is at most 2^53-1
+}
+
+// reportChanged is whether a run that did rep changed what last says. A kept record counts whatever became of its
+// render, since the digest that a proof must hold moved with it.
+func reportChanged(last hostreport.AppliedReport, host, hash string, rep apply.Report) bool {
+	return last.Host != host || last.Hash != hash || rep.Rejected != nil || len(rep.Refused) > 0 || rep.Kept > 0
+}
+
+func (h *host) applied(ctx context.Context) string {
+	doc, ok, err := h.store.Applied(ctx)
+	if err != nil || !ok {
+		return ""
+	}
+	return doc.Hash()
+}

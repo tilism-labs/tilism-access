@@ -1,0 +1,16 @@
+== 10-tlmaccess.conf 0644
+# managed by tlmaccess-apply; first in sort order, so its values win
+AuthorizedKeysFile /etc/tlmaccess/current/keys/%u
+RevokedKeys /etc/tlmaccess/current/revoked.krl
+ExposeAuthInfo yes
+HostCertificate /etc/tlmaccess/current/host-cert.pub
+== host-cert.pub 0644
+ssh-ed25519-cert-v01@openssh.com AAAAhostcert host
+== keys/admin 0644
+cert-authority,principals="root@s2" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIqI4910CfGV/VLbLTy6XXLKZwm/HZQSG/N0iAG0D29c k1
+cert-authority,principals="root@s2" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIE5dw6ofRdfVqNUZsNMfszLjYqRtO43ol32D1uPybOU k2
+== keys/owner 0644
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOpKbGPinFIKvvVQexMuxfmVR3auvr57kkIe6mkURtIs k7
+== KRL revoked.krl version 7
+-- pass 0, CA ""
+-- check revoked=false ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIqI4910CfGV/VLbLTy6XXLKZwm/HZQSG/N0iAG0D29c

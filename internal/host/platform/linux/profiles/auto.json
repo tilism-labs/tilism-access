@@ -1,0 +1,8 @@
+{
+  "variant": "auto",
+  "sshd_config": "/etc/ssh/sshd_config",
+  "drop_in": "/etc/ssh/sshd_config.d/10-tlmaccess.conf",
+  "host_pub": "/etc/ssh/ssh_host_ed25519_key.pub",
+  "sudoers_dir": "/etc/sudoers.d",
+  "privsep_dir": "/run/sshd"
+}

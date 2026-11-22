@@ -1,0 +1,123 @@
+package localstate
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// Directories are created 0700 and files 0600.
+const dirMode = 0o700
+
+const tempMark = ".tmp-"
+
+func tempPattern(base string) string { return "." + base + tempMark + "*" }
+
+// IsTemp reports whether name is the name of a temporary file that [WriteFile] makes, which a crash before its rename
+// leaves behind.
+func IsTemp(name string) bool {
+	return strings.HasPrefix(name, ".") && strings.Contains(name, tempMark)
+}
+
+// PendingPublishExists reports whether a signed policy waits in [PendingPublishFile] in the owner directory. A file that
+// can't be told to exist or not is an error, so that no caller reads it as absent.
+func PendingPublishExists(owner string) (bool, error) {
+	_, err := os.Lstat(filepath.Join(owner, PendingPublishFile))
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, fs.ErrNotExist):
+		return false, nil
+	}
+	return false, fmt.Errorf("localstate: %w", err)
+}
+
+// WriteFile replaces path with data so that a crash leaves either the old file or the new one, and a failure leaves
+// path as it was. The file is 0600 ([WriteFileMode] gives it another mode).
+func WriteFile(path string, data []byte) error { return WriteFileMode(path, data, 0o600) }
+
+// WriteFileMode is [WriteFile] with the file given mode, for a file that the user owns and that has a mode of its own,
+// such as ~/.ssh/config.
+func WriteFileMode(path string, data []byte, mode os.FileMode) (err error) {
+	dir := filepath.Dir(path)
+	if err = os.MkdirAll(dir, dirMode); err != nil {
+		return fmt.Errorf("localstate: %w", err)
+	}
+	tmp, err := os.CreateTemp(dir, tempPattern(filepath.Base(path)))
+	if err != nil {
+		return fmt.Errorf("localstate: %w", err)
+	}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, os.Remove(tmp.Name()))
+		}
+	}()
+	if err = tmp.Chmod(mode); err == nil {
+		_, err = tmp.Write(data)
+	}
+	if err == nil {
+		err = tmp.Sync()
+	}
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp.Name(), path)
+	}
+	if err != nil {
+		return fmt.Errorf("localstate: write %s: %w", path, err)
+	}
+	return syncDir(dir)
+}
+
+var ErrTooLarge = errors.New("the file is over its cap")
+
+// ReadFile reads the whole of path, reading no more than limit+1 bytes, and refuses a file over limit with [ErrTooLarge]. A
+// missing file is an error that [errors.Is] matches with [fs.ErrNotExist].
+func ReadFile(path string, limit int64) ([]byte, error) {
+	f, err := os.Open(path) //nolint:gosec // G304: the caller names a file of its own state directory
+	if err != nil {
+		return nil, err
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err = errors.Join(err, f.Close()); err != nil {
+		return nil, fmt.Errorf("localstate: read %s: %w", path, err)
+	}
+	if int64(len(raw)) > limit {
+		return nil, fmt.Errorf("localstate: %s is over %d bytes: %w", path, limit, ErrTooLarge)
+	}
+	return raw, nil
+}
+
+// syncDir flushes the entries of dir, which is what makes a rename survive a crash.
+func syncDir(dir string) error {
+	d, err := os.Open(dir) //nolint:gosec // G304: the parent of a path the caller named
+	if err != nil {
+		return fmt.Errorf("localstate: %w", err)
+	}
+	err = d.Sync()
+	if cerr := d.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return fmt.Errorf("localstate: sync %s: %w", dir, err)
+	}
+	return nil
+}
+
+// OwnerStatePresent reports whether dir/state.json exists. It returns an error when it can't tell, such as a state
+// directory it may not search.
+func OwnerStatePresent(dir string) (bool, error) {
+	fi, err := os.Stat(filepath.Join(dir, StateFile))
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return false, nil
+	case err != nil:
+		return false, fmt.Errorf("localstate: %w", err)
+	}
+	return fi.Mode().IsRegular(), nil
+}

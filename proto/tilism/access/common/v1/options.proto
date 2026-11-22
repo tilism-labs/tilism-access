@@ -1,0 +1,18 @@
+syntax = "proto3";
+
+package tilism.access.common.v1;
+
+import "google/protobuf/descriptor.proto";
+
+option go_package = "github.com/tilism-labs/tilism-access/pkg/proto/common/v1;commonv1";
+
+// Message size limits for one procedure. The Connect handler and client options read them from here. limits.go in this
+// package repeats the caps of Fetch and PostRecords, and a test holds each constant equal to its option. A cap counts
+// the bytes of the JSON encoding, where each bytes field is base64. A procedure without an option is capped at 1 MiB,
+// and a cap of 0 is refused, because connect-go reads it as no limit.
+extend google.protobuf.MethodOptions {
+  // max_request_bytes is the largest request the handler reads and the client sends.
+  optional uint32 max_request_bytes = 51001;
+  // max_response_bytes is the largest response the client reads and the handler sends.
+  optional uint32 max_response_bytes = 51002;
+}

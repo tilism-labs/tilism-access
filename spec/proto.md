@@ -1,0 +1,1998 @@
+# The wire schema
+
+This file specifies the protobuf schema that a tilism access host and the owner's command line speak to the coordinator, and the rules of the wire that carry it. It is written so that a second implementation, in another language, of a host client, of an owner client or of a coordinator can be built from the text alone. The Go packages under `pkg/proto` are the reference implementation. The `.proto` files are published with those packages, and anyone can build a client for them.
+
+The schema has 7 files. `tilism/access/common/v1/common.proto` and `tilism/access/common/v1/options.proto` define the package `tilism.access.common.v1`, which holds the signed envelope messages and the 2 method options that set message size caps. `tilism/access/hostsync/v1/hostsync.proto` defines the package `tilism.access.hostsync.v1`, which holds the service `HostSyncService` that a host's sync daemon calls. `tilism/access/owner/v1/owner.proto` defines the package `tilism.access.owner.v1`, which holds the service `OwnerService` that the owner's command line and app call, and it has its own part of this file, from "The OwnerService schema". `tilism/access/agent/v1/agent.proto` and `tilism/access/approver/v1/approver.proto` define the services `AgentService` and `ApproverService`, which an agent's client and `tlmaccess-approver` call, and each has its own part from "The AgentService schema" and "The ApproverService schema". `tilism/access/ca/v1/ca.proto` defines the service `CAService`, which the routine CA calls, in "The CAService schema". All 7 files use `syntax = "proto3"`. A field marked `optional` has explicit presence, which means that an absent field and a field that is present with the empty value are 2 different messages.
+
+The messages are an envelope and nothing more. A signed object travels in a `bytes` field, and the receiver checks the signature over the bytes of that field exactly as it received them. The grants document, the revocation record and the SSHSIG signature are specified in `bundle.md`, `revocation.md`, `sshsig.md` and `canonical-form.md`, and this file does not restate them. A receiver MUST verify a signature over the decoded bytes of the field as received, and MUST NOT parse a signed object and encode it again before it verifies the signature. (no vector: the corpus holds no proto message and no decoder reads these messages, so the rule is held only by pkg/proto's design, in which nothing re-encodes a signed object)
+
+This file leaves out 3 things. It does not give the formats inside the signed payloads of host reports, login reports and claims reports, which `hostreport.md` specifies. The document inside a sync proof is in `syncproof.md`. It does not say how a service authenticates a host, beyond what the schema says. The host authenticates with mutual TLS, so no request names the host, and the coordinator takes the host from the key that the client certificate binds to it. It does not say how the coordinator stores or orders what it holds, beyond the rules of the answers to `Fetch` below.
+
+## Conventions
+
+The words in capitals that RFC 2119 defines have the meaning that `README.md` gives them. The corpus in `testvectors/` has no proto family, and no decoder reads these messages, so no statement in this file has a vector. Every paragraph or list item that holds one of those words ends with `(no vector: ` and a reason, which is usually that the Go packages' own tests cover the rule. The tests of `pkg/proto/wire`, `pkg/proto/common/v1`, `pkg/proto/hostsync/v1` and `pkg/proto/owner/v1` are those tests.
+
+Sizes are in bytes. A size written with a comma, such as 1,048,576, is a decimal integer. A hash, a record ID and a cursor are written as `sha256:` followed by 64 lower-case hexadecimal digits, which is the spelling of the signed documents, so a reader compares them as written. The fields `previous`, `after` and `after_record` of `FetchRequest` use it. A `nonce` is not a hash, and it is written as the 64 digits alone.
+
+## The wire
+
+### Procedures and paths
+
+Every procedure is unary, so a call is 1 request message and 1 response message, with no streaming. The protocol is Connect over HTTP, and the only codec is JSON. A call is an HTTP POST to a path made of a slash, the package-qualified service name, a slash and the method name. The service name is `tilism.access.hostsync.v1.HostSyncService`, so the paths are these.
+
+| Path | Method |
+|---|---|
+| `/tilism.access.hostsync.v1.HostSyncService/Report` | `Report` |
+| `/tilism.access.hostsync.v1.HostSyncService/PostLogins` | `PostLogins` |
+| `/tilism.access.hostsync.v1.HostSyncService/PostClaims` | `PostClaims` |
+| `/tilism.access.hostsync.v1.HostSyncService/PostRecords` | `PostRecords` |
+| `/tilism.access.hostsync.v1.HostSyncService/Fetch` | `Fetch` |
+| `/tilism.access.hostsync.v1.HostSyncService/GetPolicy` | `GetPolicy` |
+| `/tilism.access.hostsync.v1.HostSyncService/ListPending` | `ListPending` |
+| `/tilism.access.hostsync.v1.HostSyncService/Approve` | `Approve` |
+
+A client sends the headers `Content-Type: application/json` and `Connect-Protocol-Version: 1`, with the JSON encoding of the request message as the body. It sends no `Content-Encoding` header and sends `Accept-Encoding: identity`. A call that succeeds is answered with HTTP status 200, the content type `application/json` and the JSON encoding of the response message as the body. A call that fails is answered with a Connect error, which is a JSON object with a string `code` and a string `message`. The code is 1 of the lower-case names in the refusals section below. The message is text for a person, and no implementation depends on its wording.
+
+### What a handler enforces
+
+A handler, which is the coordinator's side of a call, applies these rules to every procedure. The order in which a request that breaks several rules is checked is not part of the contract, and the refusals are in the refusals section.
+
+- A handler MUST serve only the POST method, and MUST refuse any other method, including GET and HEAD, with HTTP status 405 and the header `Allow: POST`. (no vector: pkg/proto/wire's refusal tests send a GET to every procedure)
+- A handler MUST serve only the Connect protocol with the content type `application/json`, compared as the exact string. It MUST refuse every other content type with HTTP status 415. This covers binary protobuf, gRPC, gRPC-Web, and the type `application/json` with a parameter such as `charset=utf-8`. (no vector: pkg/proto/wire's refusal tests send binary protobuf and gRPC to every procedure, and the codec's registration leaves no binary codec)
+- A handler MUST refuse a request that lacks the header `Connect-Protocol-Version` with the value `1`, with the code `invalid_argument`. The header is also the guard against a cross-site request from a browser, because a browser can send a custom header cross-site only after a preflight. (no vector: pkg/proto/wire's refusal tests send a request without the header to every procedure)
+- A handler MUST NOT accept a compressed request, and MUST refuse a `Content-Encoding` other than `identity` with the code `unimplemented`. It MUST NOT compress a response. (no vector: pkg/proto/wire's refusal tests send a gzip body to every procedure)
+- A handler MUST refuse a request body that is larger than the request cap of its procedure, with the code `resource_exhausted`, and it MUST NOT send a response that is larger than the response cap of its procedure. A procedure that takes a call token reads the body to check the token, so a body over the cap under a call token is refused by the token's body check, with `unauthenticated` (readauth.md). The caps are in the next section. (no vector: pkg/proto/wire's refusal tests send an oversize body to every procedure, and HandlerOptions sets the response cap from the same method option)
+- A handler MUST decode the body with the strict JSON rules below, and MUST refuse a body that breaks them with the code `invalid_argument`. (no vector: pkg/proto/wire's refusal and codec tests cover each refusal of the decoder)
+- A handler MUST run the request checks of the validation section on the decoded request before it acts on it, and MUST refuse a request that fails a check with the code `invalid_argument`. (no vector: pkg/proto/wire's tests send an invalid Fetch request through the handler, and pkg/proto/hostsync/v1's tests cover each check)
+- The wire layer MUST NOT decide anything about security from a header, a timeout or any other metadata of the request beyond the guards above. The authentication of a call comes from the token headers and the tenant header that `readauth.md` specifies, which the service checks above the wire layer, and from the verified content of the signed objects. (no vector: this is a design rule of pkg/proto/wire, which reads no header but the 2 above)
+
+A request for a path of the right form that names no procedure of the service is answered with the code `unimplemented` and HTTP status 501, and a request for any other path is answered with HTTP status 404. The refusals for the method, for the content type and for a path that is not of the form of a procedure path come before the Connect protocol is parsed. They have no Connect code, and their body is plain text.
+
+### What a client enforces
+
+A client, which is the host's side of a call, applies these rules to every procedure.
+
+- A client MUST send only what the first section describes, which is POST, JSON, the header `Connect-Protocol-Version: 1` and no compression. (no vector: the corpus holds no message, and ClientOptions in pkg/proto/wire sets exactly these)
+- A client MUST refuse to send a request that is larger than the request cap of its procedure, with the code `resource_exhausted`, and MUST refuse a response that is larger than the response cap of its procedure, with the same code. (no vector: pkg/proto/wire's client tests serve an oversize response, and ClientOptions sets the send cap from the same method option)
+- A client MUST decode a response with the strict JSON rules below, so that a response with an unknown field is refused. The reference client reports this as the code `invalid_argument`. (no vector: pkg/proto/wire's client tests serve a response with an unknown field)
+- A client MUST run the response checks of the validation section on every decoded response, and MUST refuse a response that fails a check with the code `internal`. The message cap alone allows more than any 1 answer may hold, so this check is what holds an answer to its own limits. (no vector: pkg/proto/wire's client tests serve an answer past its limits)
+- A client MUST refuse a response whose content type is not `application/json`, with the code `internal`. (no vector: the reference client's transport refuses it, and no corpus message can hold a content type)
+
+The reference client does not run the request checks on what it sends, and the handler does. A client that sets a timeout needs one above the hold of 25 seconds that `Fetch` may ask for, and a client of `Fetch` does well to use 30 seconds.
+
+## The JSON encoding
+
+A message is written as its proto3 JSON mapping, and the codec is the Go protobuf JSON codec with its defaults. The rules below are what that codec does, and a second implementation has to do the same for every message of this file, because a message that 1 side writes and the other side reads differently would split what a host and the coordinator hold.
+
+A message is a JSON object, and a message with no fields is `{}`. A request or a response is exactly 1 such object, with no byte after it, and an empty body is refused. A writer MUST write each field under its JSON name, which is the lower camel case of the proto name, so that `after_record` is written `afterRecord`. A reader accepts both the JSON name and the proto name of a field, and refuses a field that is given twice, including 1 field that is given once under each name. Names are case-sensitive. (no vector: pkg/proto/wire's codec tests cover the duplicate and the 2-names cases)
+
+A reader MUST refuse a field that the message does not have, and it MUST do so for a request and for a response. The JSON codec that ships with the Go Connect library drops unknown fields, and an implementation MUST NOT do that, so that a message that carries data the schema does not name is refused and not silently reduced. (no vector: pkg/proto/wire's refusal tests send an unknown field to every procedure, and its client tests serve one in a response)
+
+A `bytes` field is a JSON string of base64 in the standard alphabet with padding. A writer MUST write that form. The reference reader also accepts the URL-safe alphabet, an unpadded string, and carriage return and line feed characters inside the string, and it refuses a string that is not base64, so a reader MAY accept those 3 spellings. The decoded bytes are what a signature covers, so the spelling does not change what is signed. (no vector: the codec of pkg/proto/wire decodes a bytes field, and the corpus holds no proto message)
+
+An enum is written as the name of its value. The reference reader also accepts the number of a value, and keeps a number that names no value, and it refuses a name that names no value. The validation section is what refuses an unknown number. A writer MUST write the name. (no vector: pkg/proto/hostsync/v1's tests cover a verdict that is not a known value)
+
+A field that has no presence and holds its empty value, which is an empty string, empty bytes, `false`, an empty list or an unset message, is left out by the reference writer, and a reader MUST treat it as absent. A field with presence is written when it is set, even with the empty value, so that `"previous":""` is a message that differs from one without `previous`. A writer MUST NOT write `null`. The reference reader reads `null` for a field as absent, and it refuses `null` as the whole body and as an element of a list. (no vector: pkg/proto/hostsync/v1's tests cover a present and empty `previous`, and the corpus holds no proto message)
+
+At most 1 member of a `oneof` is written, and a reader MUST refuse an object that names 2 members of the same `oneof`. (no vector: pkg/proto/wire's codec tests cover the duplicate field, and the codec of the reference refuses a second member of a `oneof`)
+
+A string is valid UTF-8, and a reader MUST refuse bytes that are not. White space between tokens carries no meaning. The reference writer adds it at random, so a reader MUST accept any JSON white space, and a size cap counts it. The JSON text of a message has no canonical form, because every signature covers the decoded bytes of a field and none covers the JSON text. (no vector: the codec of the reference does the work, and the corpus holds no proto message)
+
+## Size caps
+
+A cap counts the bytes of the JSON encoding of a message as written, where each `bytes` field is base64, so the cap is a cap on the HTTP body. A message that is exactly as large as its cap passes, and 1 byte more is refused.
+
+Each procedure has a request cap and a response cap. They are set by the method options `max_request_bytes` and `max_response_bytes`, which the section on the method options gives, and a procedure without an option for a cap has the default cap of 1,048,576 bytes (1 MiB). The documents set no size for what such a procedure carries, so a request or a response of that kind has the default. A cap of 0 is refused. A handler or a client MUST refuse a procedure whose cap is 0, and MUST NOT serve it, because the Connect library of the reference reads a cap of 0 as no limit, and a message of any size would then be read into memory. (no vector: pkg/proto/wire's construction tests refuse a request cap of 0 and a response cap of 0)
+
+The caps on a message are not the limits on what it carries. A wire cap is chosen so that the largest object that the signed-document rules allow fits in its message, which is the base64 size of the object plus room for 16 signatures and the envelope. The limits of what a message carries are below, and the validation section enforces them.
+
+| Limit | Value |
+|---|---|
+| Object of a grants document in an `Entry` | 4 MiB (4,194,304 bytes) |
+| Object of a revocation record in an `Entry` | 64 KiB (65,536 bytes) |
+| Signatures in 1 `Entry` | 16 |
+| Armored signature, in `Entry.sigs` and `Signed.sig` | 1 to 4,096 bytes |
+| Records in 1 `PostRecords` call | 1 to 16 |
+| Encoded length of the records of 1 `Fetch` answer | at most 524,288 (512 KiB) |
+| Payload of a `Signed` in a host report | 1 to 17,408 bytes, the largest applied-state report of `hostreport.md` |
+| Payload of a `Signed` in a login report | 1 to 458,752 bytes, the largest login report |
+| Payload of a `Signed` in a claims report | 1 to 327,680 bytes, the largest claim report |
+| Payload of a `Signed` in a host key document | 1 to 2,048 bytes, `hostreport.MaxKeyDoc`, the cap of the host key document of `hostreport.md` |
+| Base64 length of `Proof.proof` and `Proof.sig` together | at most 1,784 |
+
+The encoded length of an `Entry` is an upper bound on the length of its JSON encoding, and the coordinator and the client both count by it. It is 64 plus the base64 length of the object, plus for each signature the base64 length of the signature and 3. The base64 length of n bytes is the integer part of (n + 2) / 3, times 4. The 64 allows for the field names, the quotes, the separators and the white space that the reference writer adds. The sum for the records of 1 answer is the sum over its entries. The 1,784 for a proof is the base64 length of the 1,024 bytes that syncproof.md allows for the document, which is 1,368, plus the base64 length of 310, the bytes of the armored ed25519 SSHSIG that a sync key makes, which is 416. The caps of every procedure of `HostSyncService` are in the table of the service below, and pkg/proto's tests build the largest entry that the validation accepts and check that its JSON encoding fits the cap that carries it.
+
+A coordinator MUST stop a `Fetch` answer of records before the entry that would take the encoded length of the answer past 524,288, and a record at its own limit is at most 196,608 (192 KiB) encoded, so an answer always holds a record. (no vector: the corpus holds no proto message and the check depends on the coordinator's stored records, and pkg/proto/hostsync/v1's tests cover the client's refusal of a larger answer)
+
+## The schema
+
+### The `HostSyncService` service
+
+`HostSyncService` is what the host's sync daemon calls. Every call is unary and the host sends JSON. In the table, the request cap and the response cap are in bytes, and the default of 1,048,576 applies where the method has no option for it. The meaning column describes the method, and the rules of `Fetch` follow the table. `GetPolicy`, `ListPending` and `Approve` are v0.2 ("The host's delegation"), and take `AccessRequest`, `UploadVerdict` and `Refusal` from `OwnerService`.
+
+| Method | Request | Response | Request cap | Response cap | Meaning |
+|---|---|---|---|---|---|
+| `Report` | `ReportRequest` | `ReportResponse` | 1,048,576 (default) | 1,048,576 (default) | Posts the host's applied-state report. The report is signed with the host key in the namespace `tlmaccess-host-report`, and `hostreport.md` gives its format. The coordinator answers `failed_precondition` when the report names a grants document outside the documents the coordinator stores for the host. |
+| `PostLogins` | `PostLoginsRequest` | `PostLoginsResponse` | 1,048,576 (default) | 1,048,576 (default) | Posts 1 login report from the host's outbox, signed with the host key in the namespace `tlmaccess-host-logins`. |
+| `PostClaims` | `PostClaimsRequest` | `PostClaimsResponse` | 1,048,576 (default) | 1,048,576 (default) | Posts 1 claims report, signed with the host key in the namespace `tlmaccess-host-claims`. |
+| `PostRecords` | `PostRecordsRequest` | `PostRecordsResponse` | 3,407,872 (3.25 MiB) | 1,048,576 (default) | Uploads revocation records that the host received by push, so that the coordinator's digest of the host's records includes them. The response has 1 verdict for each uploaded record. |
+| `Fetch` | `FetchRequest` | `FetchResponse` | 1,048,576 (default) | 5,767,168 (5.5 MiB) | A long poll that answers with the first of the rules below that applies, and with `failed_precondition` when none does. With `hold` set it waits up to 25 seconds for something to change. |
+| `GetPolicy` | `HostSyncServiceGetPolicyRequest` | `HostSyncServiceGetPolicyResponse` | 1,048,576 (default) | 5,767,168 (5.5 MiB) | Returns the stored policy document of a version and the version of the head, for the host's delegation. |
+| `ListPending` | `HostSyncServiceListPendingRequest` | `HostSyncServiceListPendingResponse` | 1,048,576 (default) | 2,097,152 (2 MiB) | Pages through the pending requests that the host's delegation sees. |
+| `Approve` | `HostSyncServiceApproveRequest` | `HostSyncServiceApproveResponse` | 1,048,576 (default) | 1,048,576 (default) | Stores a certificate that the host's delegation signed for a pending request. |
+
+The request cap of `PostRecords` is 16 record entries of 192 KiB each, plus the envelope, so any 16 legal records fit. The response cap of `Fetch` is 5.5 MiB because the largest answer is a grants entry, which is a 4 MiB object as base64 plus 16 signatures. The response cap of `GetPolicy` is that of `AgentService.GetPolicy`, a policy entry, and `head` adds at most 26 bytes, which the 87,224 bytes that the largest entry leaves under the cap hold. The response cap of `ListPending` is that of `ApproverService.ListPending`. A report is a host-signed document, and the same host key signs the report of `Report`, `PostLogins` and `PostClaims`, each in its own namespace (`hostreport.md`, which also says what a coordinator checks of a report before it accepts it). A coordinator MUST answer `out_of_range` to a report whose `ts` is outside the window of rule 2 of those checks, and `invalid_argument` to one that fails its signature or its parse. A host's sync retries a report refused with `out_of_range`, because a host whose clock ran ahead has a report that comes into the window later, and drops a report refused with `invalid_argument` or `failed_precondition`, which no retry can change. (no vector: the coordinator implements the codes and sync the retry) The default cap holds the largest report of each of the 3 calls as base64 with the largest signature.
+
+`Report` records the named grants document as the one the host has applied. A coordinator MUST answer `failed_precondition` to a `Report` whose payload names a grants document outside the stored documents of the host. (no vector: the check depends on the coordinator's stored documents and on the payload format, which `hostreport.md` gives)
+
+A coordinator MUST refuse a record that a host posts with `PostRecords` only when the host itself would not keep it: a record for another tenant or server (admission rule 1 of `revocation.md`), a record that no key of its named role signed (the digest set of `revocation.md`), or a record past the host's own safety net or host total (`bundle.CheckSafetyNet` and `Tally.CheckSafetyNet`). It MUST store every other record that the host posted, including a record that the host keeps after it refused the record for `Quorum`, `Cap` or an entry that the role may not revoke, so that both digests cover it. `PostRecordsRequest` names no grants document, so the applied hash of a host, for its posts, is the hash in the last applied-state report that the coordinator accepted from it. A coordinator MUST verify a record that a host posts under the grants document of that hash, and MUST fail the call with `failed_precondition` when it has accepted no report from the host that names a document, or when that document is not a version that it stores for the server. (no vector: the checks need the records held and the stored documents, and `pkg/bundle`'s tests of `CheckSafetyNet` and `Tally.CheckSafetyNet` hold the totals)
+
+The host posts the records that it received by push (`push.md`). A host's sync MUST NOT post such a record until the coordinator has accepted an applied-state report that names the document the host has applied, and it holds the record, trying again with backoff, until then. A record judged under the document before the push can be refused for good, such as one signed by a key that only the pushed document adds, and the host's digest of its records and the coordinator's would then never meet again, so that no sync proof verifies on the host. A report that names a document the host took by push is refused with `failed_precondition` and dropped, as above, while the coordinator does not store that document, and a later report names it again once the owner's publish stores it, so the hold ends. A host's sync SHOULD retry a `PostRecords` that fails with `failed_precondition`, with backoff, and MUST NOT drop the record, for the same reason. (no vector: the coordinator implements the code and sync the hold and the retry)
+
+A host that calls `Fetch` goes through a round. Each call of a round after the first sets `after` to the hash of the last grants document that the host handed to apply in the round. The first call of a round has no `after`, except that a host's sync MUST keep `after` into the next round when the round stopped at the host's per-run caps, on the count of documents or on their bytes, and the host's `previous` is still the one that the round sent. Such a round's first call sets `after` to the hash of the last grants document that the stopped round handed to apply, so a document fetched past the byte cap and not handed is fetched again. After any other end of a round, which is rule 4's nothing, a proof, `failed_precondition` or any other error, the next round's first call has no `after`. The host keeps `after_record` across rounds: every call sets it to the ID of the last record that the host fetched, in this round or an earlier one, so that a round that stopped at the host's per-run caps resumes above that record, and the host wraps it to the lowest ID, by sending no `after_record`, only after a round that reached the end of the records without getting any. A host whose applied document cannot move, such as a host that was rolled back, one that retries a document refused before its swap, or one that waits on a probe or a confirm, would otherwise start every round at `previous`, and once it is further behind the head than its caps let 1 round fetch, it would never reach rule 3 and would never get a revocation record. With a kept `after` it gets each record within 1 walk of the documents between `previous` and the head. Rule 2 runs only without `after`, which is why `failed_precondition` drops it. A kept `after` that the coordinator does not hold, such as after a change of coordinator, gets nothing from rule 1, so the call answers by rule 3, 5 or 6, as any `after` off the head's path does.
+
+The coordinator keeps the grants documents of a host as a tree, because a host accepts 2 forks. A candidate document is no node of that tree (see "Candidate documents"), so no rule below serves one, and the owner document of rule 2 is a document of the chain. `Fetch` answers with the first of these rules that applies. A coordinator MUST follow the rules in this order. (no vector: the coordinator implements this, and the rules depend on its stored documents and records, which no corpus message can hold. internal/host/syncd's `TestARoundStopsAtApplysPerRunCaps` holds the host to the `after_record` that it keeps, and `TestARoundThatStopsAtTheCapsResumesAfterItsLastDocumentOnlyWhileTheAppliedDocumentStands` holds it to the `after` that it keeps after a round stopped on either cap.)
+
+1. The child of the document that `after` names, or of the document that `previous` names when `after` is absent, on the path to the head of the host's documents, and only when that document is an ancestor of the head. The answer is that child, as `grants`. A host on a fork off the path to the head gets no answer from this rule. When the host has no `previous` at all, which happens only when the host's first apply at enrolment failed, the answer is the current head.
+2. When `after` is absent, and an owner document replaced the host's applied document, which a delegate had signed, at the same parent and the same version, the answer is that owner document, as `grants`. The replacement is served once. `bundle.md` describes it.
+3. When the host's records have an ID above `after_record`, the answer is those records in ascending order of ID, as `records`, up to the length limit of 524,288 encoded bytes. This rule is skipped while the digest and the count of records in the host's last report equal the coordinator's.
+4. When `after` is the head, the answer is nothing, so no member of the answer is set, because the host applies the round and reports again.
+5. When `previous` is the head, the answer is a sync proof for the `nonce`, as `proof`, whose records digest is the coordinator's for the host. With `hold` false it comes at once. With `hold` true the call waits for a change and then answers as a new call would, or answers with the proof after 25 seconds. A held call also ends sooner, as the paragraph after this list says.
+6. Otherwise the call fails with `failed_precondition`, which tells the host that its applied document is off the coordinator's chain.
+
+A coordinator MUST NOT hold a call for longer than 25 seconds. (no vector: the check is a time and no corpus message can hold one)
+
+A coordinator MUST end the hold of a held call at once when the tenant's policy head moves, which `PublishPolicy` does, or when `CreateRequest` stores a request whose `host` is the caller's host. Both wakes serve the host's delegation and are v0.2 (access-coordinator#154). The call then answers as a new call with the same request would, by the rules above, except that rule 5 answers with a proof made at that moment and does not hold again. So a grants document or records that changed during the hold come first, and no proof covers less than what the coordinator holds when it answers. A host that holds a delegation then calls `GetPolicy` and `ListPending` again, so it sees a new head or a new request without waiting out the hold. (no vector: the coordinator implements the wake, and no corpus message can hold one)
+
+The digest of the records of a host is in `revocation.md`. The sync proof is a document that the coordinator's sync key signs, and `sshsig.md` names its namespace, `tlmaccess-sync`. The format of the document is in `syncproof.md`, and `Proof.proof` carries its bytes, which a receiver verifies as received.
+
+### The host's delegation
+
+This section is v0.2 (access#652, access-coordinator#154). A v0.1 coordinator serves none of its 3 procedures and answers each `unimplemented`.
+
+`GetPolicy`, `ListPending` and `Approve` serve the host's delegation, which is the delegation of the tenant's policy head whose `host` is the host that mutual TLS authenticated. `policydoc.md` (the delegation object and rule 13) allows at most 1. A coordinator MUST find it in the head on every call and never from the request, and MUST answer `not_found` to any of the 3 when the head has none, after the request checks of the validation section and before it reads the version or any request of the tenant. `GetPolicy` and `ListPending` have the option `idempotency_level = NO_SIDE_EFFECTS`, which here says only that they change nothing, because a host takes no token. (no vector: the coordinator implements this, and the corpus holds no stored head)
+
+`GetPolicy` answers in these steps, and the first step that ends the call gives the answer.
+
+1. The head has the host's delegation. Otherwise `not_found`.
+2. `version` is a version of the tenant's chain that the coordinator stores, at or below the head. A candidate is no version of the chain ("Candidate documents"). Otherwise `not_found`.
+3. When `if_not` is set and is the hash of the document of `version`, the answer holds `head` and no document.
+4. Otherwise the answer holds the document of `version`, exactly as the owner signed it, and `head`.
+
+`head` is the version of the tenant's policy head in every answer, so a host whose held version equals it fetches no document. `if_not` names the document of `version`, unlike `AgentService.GetPolicy`'s, which names the head's, so a host compares the version it holds without fetching it. A coordinator judges neither the head's `expires` nor the delegation's for `GetPolicy`, and answers under an expired head as under any other, because the host judges both when it verifies the document, and the renewal that ends an expired head is the next version. A host MUST NOT sign under the delegation after `GetPolicy` answers `not_found`, for any of the 3 reasons, until a later `GetPolicy` answers with a `head`. A request with no `if_not` is never answered with no document, and a client that sent no `if_not` MUST refuse an answer that holds none. (no vector: the coordinator implements the steps, the host's duty needs a stored chain, and the last rule needs the request that goes with the response)
+
+`ListPending` and `Approve` have the rules of `ApproverService.ListPending` and `ApproverService.Approve` ("Who may call ApproverService" and "The `ApproverService` service"), with the host's delegation in place of the delegation of a token. Where those rules refuse a delegate's token because the head or the delegation has expired, a coordinator MUST answer `not_found`, because mutual TLS authenticated the host and only its delegation is missing. So a request that the host's delegation does not see is absent from `ListPending` and `not_found` from `Approve`, every other refusal of `Approve` is a response with a `Refusal`, and the first approval of a request wins, whether it is the owner's, a delegate's or a host's. (no vector: the coordinator implements this, and pkg/policydoc's and pkg/approval's tests hold the checks)
+
+### The method options
+
+The file `options.proto` extends `google.protobuf.MethodOptions` with 2 options. Each is an `optional uint32`, so a method that does not set it is different from a method that sets it to 0, and the second is refused. The default of a cap that is not set is 1,048,576 bytes. A cap counts the bytes of the JSON encoding of a message, where each `bytes` field is base64. In `hostsync.proto` the options are set as `option (tilism.access.common.v1.max_request_bytes) = 3407872;` on `PostRecords`, `option (tilism.access.common.v1.max_response_bytes) = 5767168;` on `Fetch` and `GetPolicy`, and `option (tilism.access.common.v1.max_response_bytes) = 2097152;` on `ListPending`, and no other method of `HostSyncService` sets either. `OwnerService` sets them on 9 methods, which its table of methods lists, and `AgentService`, `ApproverService` and `CAService` set them on the methods that their own tables list.
+
+| Extension | Number | Type | Presence | Meaning |
+|---|---|---|---|---|
+| `max_request_bytes` | 51001 | `uint32` | optional, on a method | The largest request that the handler reads and the client sends. It is 3,407,872 on `PostRecords` of `HostSyncService`, and `OwnerService` sets it on 4 methods. |
+| `max_response_bytes` | 51002 | `uint32` | optional, on a method | The largest response that the client reads and the handler sends. It is 5,767,168 on `Fetch` and `GetPolicy` and 2,097,152 on `ListPending` of `HostSyncService`, and `OwnerService` sets it on 5 methods. |
+
+### The `Entry` message
+
+An `Entry` is a signed object exactly as a host holds it in its spool, which is the object and its signatures, and it is also the form of the hosted CA's binding. The signatures cover the exact bytes of `object`, so protobuf is the envelope and nothing on the receiving side re-encodes the object. An `Entry` never carries a hash, a version or a previous link, because a receiver derives those from the verified object. The checks of the validation section do not look inside the object or the signatures.
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `object` | `object` | `bytes` | 1 | No presence. Absent and empty are the same, and an empty object is refused. | The canonical JSON document, a grants document, a revocation record or a hosted CA's binding, exactly as signed. At most 4,194,304 bytes for a grants document and 65,536 for a record. |
+| `sigs` | `sigs` | `repeated bytes` | 2 | Repeated. Absent is an empty list, which is legal. | The armored SSHSIG signatures over `object`, at most 16, each 1 to 4,096 bytes. |
+
+### The `Signed` message
+
+A `Signed` is 1 signed payload and its detached signature. It carries a host report, a login report, a claims report or a host key document, whose own fields are defined by `hostreport.md` and not by this file.
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `payload` | `payload` | `bytes` | 1 | No presence. Absent and empty are the same, and an empty payload is refused. | The exact bytes that were signed. A request that holds a `Signed` limits it to the cap of its report in the table of limits above. |
+| `sig` | `sig` | `bytes` | 2 | No presence. Absent and empty are the same, and an empty signature is refused. | The armored SSHSIG signature over `payload`, 1 to 4,096 bytes. |
+
+### The `ReportRequest` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `report` | `report` | `Signed` | 1 | Message field with presence. Absent is refused as a payload that is empty. | The host report, signed with the host key. |
+
+### The `ReportResponse` message
+
+`ReportResponse` has no fields, so it is written `{}`, and it always passes the response check.
+
+### The `PostLoginsRequest` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `report` | `report` | `Signed` | 1 | Message field with presence. Absent is refused as a payload that is empty. | 1 login report, signed with the host key. |
+
+### The `PostLoginsResponse` message
+
+`PostLoginsResponse` has no fields, so it is written `{}`, and it always passes the response check.
+
+### The `PostClaimsRequest` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `report` | `report` | `Signed` | 1 | Message field with presence. Absent is refused as a payload that is empty. | 1 claims report, signed with the host key. |
+
+### The `PostClaimsResponse` message
+
+`PostClaimsResponse` has no fields, so it is written `{}`, and it always passes the response check.
+
+### The `PostRecordsRequest` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `entries` | `entries` | `repeated Entry` | 1 | Repeated. Absent is an empty list, which is refused. | The revocation records as the host holds them, 1 to 16 per call. The object of each is at most 65,536 bytes. |
+
+### The `RecordVerdict` enum
+
+`RecordVerdict` is the coordinator's decision on 1 uploaded record. It is a proto3 enum, so its first value is 0, and that value is a placeholder that no response uses.
+
+| Value | Number | Meaning |
+|---|---|---|
+| `RECORD_VERDICT_UNSPECIFIED` | 0 | The unset value. A response that holds it is refused. |
+| `RECORD_VERDICT_STORED` | 1 | The record is new and now counts in the host's digest. |
+| `RECORD_VERDICT_DUPLICATE` | 2 | The coordinator already held the record. |
+| `RECORD_VERDICT_REFUSED` | 3 | The coordinator refused the record for a reason of the rules of `PostRecords` above, such as a record that failed verification or failed to parse, for which it keeps nothing. |
+
+### The `PostRecordsResponse` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `verdicts` | `verdicts` | `repeated RecordVerdict` | 1 | Repeated. Absent is an empty list, which is refused. | 1 verdict for each uploaded record, in the order of the request, so there are 1 to 16. |
+
+A coordinator MUST send exactly 1 verdict for each record of the request, in the order of the request. A client MUST compare the number of verdicts with the number of records it sent, because the response check cannot know it. (no vector: the check needs the request that goes with the response, and pkg/proto/hostsync/v1's tests cover only the check that stands alone)
+
+### The `FetchRequest` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `previous` | `previous` | `optional string` | 1 | Explicit presence. Absent means the host has applied no grants document. Present and empty is refused. | The hash of the grants document that the host has applied, from the host's report, as `sha256:` and 64 lower-case hexadecimal digits. |
+| `after` | `after` | `optional string` | 2 | Explicit presence. Absent means a round that starts at `previous`. Present and empty is refused. | The hash, in the same spelling, of the last grants document that the host handed to apply, in this round or in the round before it when the round rule of `Fetch` lets the host keep it. |
+| `after_record` | `afterRecord` | `optional string` | 3 | Explicit presence. Absent means the lowest record ID. Present and empty is refused. | The ID of the last record that the host fetched, in this round or an earlier one as the round rule of `Fetch` says, in the same spelling, which is the record ID of `revocation.md` as written. |
+| `nonce` | `nonce` | `string` | 4 | No presence. Absent and empty are the same, and an empty nonce is refused. | 1 of the host's last 2 report nonces, as 64 lower-case hexadecimal digits. The sync proof is for this nonce. |
+| `hold` | `hold` | `bool` | 5 | No presence. Absent and `false` are the same, because a held call is a hint. | Asks the coordinator to wait for news, for up to 25 seconds, instead of answering with the proof at once. |
+
+### The `Proof` message
+
+A `Proof` is the sync proof and its signature. The format of the signed document is in `syncproof.md`.
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `proof` | `proof` | `bytes` | 1 | No presence. Absent and empty are the same, and an empty proof is refused. | The exact canonical bytes that the sync key signed. |
+| `sig` | `sig` | `bytes` | 2 | No presence. Absent and empty are the same, and an empty signature is refused. | The armored SSHSIG signature over `proof`, in the namespace `tlmaccess-sync`. |
+
+### The `Records` message
+
+`Records` is a batch of revocation records in ascending order of ID.
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `entries` | `entries` | `repeated Entry` | 1 | Repeated. Absent is an empty list, which is refused. | At least 1 record. Their encoded lengths, each counted with the rule of the size caps section, total at most 524,288. The coordinator stops before the record that would pass that, and 1 entry is at most 196,608 encoded, so a record at the limit of 65,536 bytes is always served. |
+
+### The `FetchResponse` message
+
+`FetchResponse` holds at most 1 answer. The answer is unset, which is written `{}`, when there is nothing to fetch.
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `grants` | `grants` | `Entry` | 1 | Member of the `answer` oneof. When set and empty, the object is empty and the answer is refused. | The next grants document, as an `Entry` whose object is at most 4,194,304 bytes. |
+| `records` | `records` | `Records` | 2 | Member of the `answer` oneof. When set and empty, it has no entries and the answer is refused. | A batch of revocation records. |
+| `proof` | `proof` | `Proof` | 3 | Member of the `answer` oneof. When set and empty, it has no proof and the answer is refused. | The sync proof and its signature. |
+
+### The `HostSyncServiceGetPolicyRequest` message
+
+The names of the 6 messages of `GetPolicy`, `ListPending` and `Approve` have the service in them because `AgentService` and `ApproverService` already have those short names, and this file describes each message under a heading of its short name.
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `version` | `version` | `uint64` | 1 | No presence. Absent and 0 are the same, and a version of 0 is refused. | The version to return, from 1 to 2^53-1. It is required. |
+| `if_not` | `ifNot` | `optional string` | 2 | Explicit presence. Absent means no condition. Present and empty is refused. | The hash of a policy document, as `sha256:` and 64 lower-case hexadecimal digits. When the document of `version` has it, the answer holds no document. |
+
+### The `HostSyncServiceGetPolicyResponse` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `policy` | `policy` | `Entry` | 1 | Message field with presence. Unset is legal, because the response alone cannot say whether the request had `if_not`. | The stored document of `version`, unset only when the request had `if_not` and that document has that hash. The object is at most 4,194,304 bytes. |
+| `head` | `head` | `uint64` | 2 | No presence. Absent and 0 are the same, and a head of 0 is refused. | The version of the tenant's policy head, from 1 to 2^53-1. |
+
+### The `HostSyncServiceListPendingRequest` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `after` | `after` | `optional string` | 1 | Explicit presence. Absent means the first page. Present and empty is refused. | The `next` of the previous page, in the form of `ListRecordsRequest.after`. |
+| `limit` | `limit` | `uint32` | 2 | No presence. Absent and 0 are the same, and a limit of 0 is refused. | The most requests in the page, from 1 to 100. |
+
+### The `HostSyncServiceListPendingResponse` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `requests` | `requests` | `repeated AccessRequest` | 1 | Repeated. Absent is an empty list, which is legal at the end of the list. | The pending requests of the page, at most 100. |
+| `next` | `next` | `optional string` | 2 | Explicit presence. Absent means the end of the list. Present and empty is refused. | The cursor for the next page. |
+
+### The `HostSyncServiceApproveRequest` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `id` | `id` | `string` | 1 | No presence. Absent and empty are the same, and an empty `id` is refused. | The `id` of a pending request, 32 lower-case hexadecimal characters. |
+| `cert` | `cert` | `bytes` | 2 | No presence. Absent and empty are the same, and an empty certificate is refused. | The certificate as its signer made it, signed by the key of the host's delegation, 1 to 4,096 bytes. |
+
+### The `HostSyncServiceApproveResponse` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `verdict` | `verdict` | `UploadVerdict` | 1 | No presence. Absent and unspecified are the same, and an unspecified verdict is refused. | The coordinator's decision. |
+| `refusal` | `refusal` | `optional Refusal` | 2 | Explicit presence. Set when the verdict is `UPLOAD_VERDICT_REFUSED` and only then. | Why the certificate was refused. |
+
+## Validation
+
+The messages have checks that a receiver runs after it decodes them. A handler runs the request checks and a client runs the response checks. The first column names the message, and the second column says what the check refuses. A message that is not named has no check of its own, because the check of the message that holds it covers it. The entry check, the signed check and the hash check are shared by several messages, and the table gives them first. The limits are the exact ones, and a check refuses a message that is over a limit by even 1 byte. The order in which a check looks at the parts of a message is not part of the contract.
+
+| Check | What it refuses |
+|---|---|
+| Entry check, given a limit on the object | An absent entry. An entry with an empty object. An object longer than the limit, which is 65,536 for a record and 4,194,304 for a grants document. More than 16 signatures. A signature that is empty or longer than 4,096 bytes. It does not require a signature and does not look inside the object or the signatures. |
+| Signed check, given a limit on the payload | An absent `Signed`, which is read as an empty payload. An empty payload, or a payload longer than the limit. A signature that is empty or longer than 4,096 bytes. |
+| Hash check | A string that is not `sha256:` followed by exactly 64 characters, each a digit or a lower-case letter from `a` to `f`. An upper-case letter from `A` to `F`, a bare string of 64 digits and any other prefix are refused. |
+| Nonce check | A string that is not exactly 64 characters, each a digit or a lower-case letter from `a` to `f`. |
+| ReportRequest, PostLoginsRequest and PostClaimsRequest | A `report` that fails the signed check with a limit of 17,408 (ReportRequest), 458,752 (PostLoginsRequest) or 327,680 (PostClaimsRequest). |
+| PostRecordsRequest | No entries. More than 16 entries. An entry that fails the entry check with a limit of 65,536. |
+| FetchRequest | A `previous`, `after` or `after_record` that is present and fails the hash check, which includes a present and empty one. A `nonce` that fails the nonce check. |
+| ReportResponse, PostLoginsResponse and PostClaimsResponse | Nothing. These always pass. |
+| PostRecordsResponse | No verdicts. More than 16 verdicts. A verdict that is `RECORD_VERDICT_UNSPECIFIED`, or a number that names no value. |
+| FetchResponse with no answer | Nothing. This passes. |
+| FetchResponse with `grants` | An entry that fails the entry check with a limit of 4,194,304. |
+| FetchResponse with `records` | No entries. An entry that fails the entry check with a limit of 65,536. A total encoded length of the entries above 524,288. |
+| FetchResponse with `proof` | An empty `proof` or an empty `sig`. A sum of the base64 lengths of `proof` and `sig` above 1,784. |
+| HostSyncServiceGetPolicyRequest | A `version` of 0 or above 2^53-1. An `if_not` that is present and fails the hash check. A request that sets both passes. |
+| HostSyncServiceGetPolicyResponse | A `policy` that is set and fails the entry check with a limit of 4,194,304. A `head` of 0 or above 2^53-1. An unset `policy` passes. |
+| HostSyncServiceListPendingRequest | The checks of ListPendingRequest. |
+| HostSyncServiceListPendingResponse | The checks of ListPendingResponse. |
+| HostSyncServiceApproveRequest | The checks of ApproveRequest. |
+| HostSyncServiceApproveResponse | The checks of ApproveResponse. |
+
+A receiver MUST refuse every message that the table says its check refuses, and it MUST NOT refuse a message that the table says passes. A handler gives `invalid_argument` and a client gives `internal`. A server does not run the response checks on what it sends, so a coordinator MUST send only responses that pass them, because a client refuses any other. (no vector: the corpus holds no proto message, and pkg/proto/hostsync/v1's tests have 1 row for each refusal in this table, and 1 row for each row that takes its checks from ApproverService)
+
+## Refusals
+
+The Connect codes that the reference handler and client give are below. A code is the lower-case name that is written in the `code` of the error body. The HTTP status is the one the reference handler writes. The message of an error is text for a person.
+
+| Code | Given by | HTTP status | When |
+|---|---|---|---|
+| `invalid_argument` | handler | 400 | The header `Connect-Protocol-Version` is absent or is not `1`. The body does not decode, which covers an empty body, an unknown field, a field given twice, a field of the wrong type, bytes that are not base64, invalid UTF-8, a name that names no enum value, 2 members of a `oneof` and data after the message. A request fails a check of the validation section. |
+| `resource_exhausted` | handler | 429 | The request body is larger than the request cap of the procedure, or a response would be larger than the response cap. A body over the cap under a call token is `unauthenticated` instead ("What a handler enforces"). |
+| `unimplemented` | handler | 501 | The request has a `Content-Encoding` other than `identity`. The path names no procedure of the service. The service has no implementation of the method. |
+| `internal` | handler | 500 | A request type has no check of its own, which cannot happen with this schema because a test walks every message. |
+| `out_of_range` | handler | 400 | A report's `ts` is outside the window of rule 2 of what a coordinator checks of a report (`hostreport.md`), which a host retries. |
+| `failed_precondition` | handler | 400 | `Report` names a grants document outside the stored documents of the host. `PostRecords` comes from a host with no accepted report that names a document, or whose applied hash is outside them. `Fetch` has no rule that applies. |
+| `not_found` | handler | 404 | `GetPolicy`, `ListPending` or `Approve` from a host that no delegation of the policy head names in `host`. `GetPolicy` for a `version` that is not stored or is above the head. `ListPending` or `Approve` while the head or the host's delegation has expired. `Approve` for an `id` that is unknown or that the host's delegation does not see. |
+| `resource_exhausted` | client | none | The request is larger than the request cap, or the response is larger than the response cap. |
+| `invalid_argument` | client | none | A response does not decode, which covers an unknown field. |
+| `internal` | client | none | A response fails a check of the validation section, or does not have the content type `application/json`, or the procedure has no usable caps. |
+
+An error that the handler sends reaches the caller of a client with its own code, so a `failed_precondition` from `Fetch` is a `failed_precondition` in the host. The refusals that come before the Connect protocol is parsed have no Connect code and a plain-text body.
+
+| HTTP status | When |
+|---|---|
+| 405 | The method is not POST. The response has the header `Allow: POST`. |
+| 415 | The content type is not exactly `application/json`. |
+| 404 | The path is not of the form of a procedure path. |
+
+## Examples
+
+The examples below have been decoded with the reference codec and run through the checks of the validation section. The bytes of every signed object are short stand-ins, because the wire layer does not look inside them, so none of them is a valid grants document or record. They show only the encoding and the checks. A signature is armored SSHSIG text in a real call, and it is a few characters here.
+
+A `Fetch` call from a host that has applied no document is the following request, with 64 hexadecimal digits for the nonce. It is the smallest request that passes the check.
+
+```
+POST /tilism.access.hostsync.v1.HostSyncService/Fetch
+Content-Type: application/json
+Connect-Protocol-Version: 1
+
+{"nonce":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
+```
+
+A host that has applied a document, is in the middle of a round and asks the coordinator to wait writes every field. `afterRecord` is the JSON name of `after_record`.
+
+```
+{"previous":"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","after":"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","afterRecord":"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","nonce":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","hold":true}
+```
+
+A `previous` that is present and empty is refused with `invalid_argument`, and the reference check reports `previous is not sha256: and 64 lowercase hex characters`. The same message without `previous` passes.
+
+```
+{"previous":"","nonce":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
+```
+
+A `nonce` that is not a hash gives the error body below, with HTTP status 400.
+
+```
+{"code":"invalid_argument","message":"nonce is not 64 lowercase hex characters"}
+```
+
+A host that holds version 7 asks `GetPolicy`, which is v0.2 ("The host's delegation"), with its hash, and the answer for a current host holds only the head. For a host behind the head the answer holds no document, and for a host on a fork it holds the document of version 7. The request is first and the 3 answers follow. A `uint64` is a JSON string, as the codec writes it.
+
+```
+{"version":"7","ifNot":"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
+{"head":"7"}
+{"head":"8"}
+{"policy":{"object":"e30=","sigs":["c2lnMQ=="]},"head":"8"}
+```
+
+The 4 answers of `Fetch` are written as follows. The first is the answer with nothing to fetch, and the other 3 are a grants entry, a batch of records and a proof.
+
+```
+{}
+{"grants":{"object":"e30=","sigs":["c2lnMQ=="]}}
+{"records":{"entries":[{"object":"e30=","sigs":["c2lnMQ=="]}]}}
+{"proof":{"proof":"e30=","sig":"c2ln"}}
+```
+
+A `grants` answer with an empty entry is refused by the client with `internal`, because the entry has no object.
+
+```
+{"grants":{}}
+```
+
+A `Report` request holds the signed report in the field `report`. A `PostRecords` call that uploads 1 record has a request with 1 entry and a response with 1 verdict.
+
+```
+{"report":{"payload":"cGF5bG9hZA==","sig":"c2ln"}}
+{"entries":[{"object":"e30=","sigs":["c2lnMQ==","c2lnMg=="]}]}
+{"verdicts":["RECORD_VERDICT_STORED"]}
+```
+
+## The OwnerService schema
+
+`tilism/access/owner/v1/owner.proto` defines the package `tilism.access.owner.v1`, which holds the service `OwnerService` that the owner's command line and app call. It is a fourth file of the schema, and it uses the same wire, the same JSON encoding, the same caps rules and the same `Entry` and `Signed` messages as the sections above. This part gives what differs. The service has 28 procedures so far, and the other procedures of the plan are added to it later.
+
+### Procedures and paths
+
+Every procedure is unary. The service name is `tilism.access.owner.v1.OwnerService`, so the paths are these.
+
+| Path | Method |
+|---|---|
+| `/tilism.access.owner.v1.OwnerService/PublishPolicy` | `PublishPolicy` |
+| `/tilism.access.owner.v1.OwnerService/GetPolicy` | `GetPolicy` |
+| `/tilism.access.owner.v1.OwnerService/PublishGrants` | `PublishGrants` |
+| `/tilism.access.owner.v1.OwnerService/GetGrants` | `GetGrants` |
+| `/tilism.access.owner.v1.OwnerService/PostRecords` | `PostRecords` |
+| `/tilism.access.owner.v1.OwnerService/ListRecords` | `ListRecords` |
+| `/tilism.access.owner.v1.OwnerService/ListHosts` | `ListHosts` |
+| `/tilism.access.owner.v1.OwnerService/GetCoordinatorKeys` | `GetCoordinatorKeys` |
+| `/tilism.access.owner.v1.OwnerService/ListActivity` | `ListActivity` |
+| `/tilism.access.owner.v1.OwnerService/Narrow` | `Narrow` |
+| `/tilism.access.owner.v1.OwnerService/GetHostReport` | `GetHostReport` |
+| `/tilism.access.owner.v1.OwnerService/PutHostKey` | `PutHostKey` |
+| `/tilism.access.owner.v1.OwnerService/GetHostKey` | `GetHostKey` |
+| `/tilism.access.owner.v1.OwnerService/ListRequests` | `ListRequests` |
+| `/tilism.access.owner.v1.OwnerService/GetRequest` | `GetRequest` |
+| `/tilism.access.owner.v1.OwnerService/ApproveRequest` | `ApproveRequest` |
+| `/tilism.access.owner.v1.OwnerService/DenyRequest` | `DenyRequest` |
+| `/tilism.access.owner.v1.OwnerService/CreateInvite` | `CreateInvite` |
+| `/tilism.access.owner.v1.OwnerService/GetInvite` | `GetInvite` |
+| `/tilism.access.owner.v1.OwnerService/ListInvites` | `ListInvites` |
+| `/tilism.access.owner.v1.OwnerService/WaitInvite` | `WaitInvite` |
+| `/tilism.access.owner.v1.OwnerService/CancelInvite` | `CancelInvite` |
+| `/tilism.access.owner.v1.OwnerService/ListKeyLists` | `ListKeyLists` |
+| `/tilism.access.owner.v1.OwnerService/ListLoginReports` | `ListLoginReports` |
+| `/tilism.access.owner.v1.OwnerService/PutKeyHandle` | `PutKeyHandle` |
+| `/tilism.access.owner.v1.OwnerService/GetKeyHandle` | `GetKeyHandle` |
+| `/tilism.access.owner.v1.OwnerService/ListChanges` | `ListChanges` |
+| `/tilism.access.owner.v1.OwnerService/ListCandidateGrants` | `ListCandidateGrants` |
+
+### Who may call OwnerService
+
+A procedure with the method option `idempotency_level = NO_SIDE_EFFECTS` takes a read token, and every other procedure takes a call token, as `readauth.md` says, except `GetKeyHandle`, which takes none. The key set is the same for every procedure of this service that takes a token, `Narrow` included. A coordinator MUST accept a token for a procedure of `OwnerService` when it is signed by an admin key or a read key of the tenant's stored policy head, and it MUST do so whether or not that head has expired, so that an expired policy cannot lock the owner out of the `PublishPolicy` that renews it. Before the tenant has a stored head, a coordinator MUST accept only a token signed by an admin key or a read key of the tenant's anchor. The anchor's read keys, at most 4, are the read keys of the devices the owner creates the tenant from, which the operator enters beside its admin keys when the tenant is made (`policydoc.CheckAnchorReadKeys`), so the owner's first `PublishPolicy` takes its call token from that read key with no second approval, and the key is known before the body is read, as `readauth.md` requires. A read key of the anchor can do before a head only what a read key of a head can do after one, and with no head there is no request, invite or record for it to act on. Once a head is stored, the anchor's read keys sign nothing, and the head's keys decide. A delegate key and an agent key are not in the set. (no vector: the coordinator holds the keys and `readauth.md` leaves the key policy to the verifier)
+
+From v0.2 (access-coordinator#114), `GetKeyHandle` is the 1 procedure of this service that takes no token, although it is marked `NO_SIDE_EFFECTS` and `readauth.md` gives such a procedure a read token. A device that recovers may hold no key that the head trusts, and it still has to fetch the handle of its backup key. A coordinator MUST serve it without a token, and a token sent on it, in either header, is ignored, and so is the `Tlmaccess-Tenant` header, because the tenant is the one in the request's body (`readauth.md` says the same). It MUST rate-limit it per source with the limiter that it applies to its other calls that carry no token, before it reads the body, and answer `resource_exhausted` to a source over its rate. A coordinator MUST NOT refuse `GetKeyHandle` only because it has no room left to track the caller's source. It MUST then limit the call by the tenant that the request names, after it has read the request under its cap and validated it, so that a flood that names other tenants cannot keep a device from fetching its handle. While it limits a call this way, it answers a request that names a stored handle with that handle, and every other request, whatever tenant it names, with `resource_exhausted`, so that the answer never shows whether a tenant exists. Its request cap is 256 bytes, which anyone may send, where the default is 1 MiB. What it returns is a key handle document, which holds nothing that gives a signature: the authenticator wraps the key under its own device secret, the passphrase encrypts the file, and the key is already public in the policy. The caller checks the document as rule 10 of "The key handle document" in `policydoc.md` says, which for a device that holds no head means that it uses the handle only to sign a read token for `GetPolicy` and then verifies the document under the head that the token fetched, so what the coordinator returns decides nothing. (no vector: the coordinator implements the rate limit, and the rest is a statement for readers)
+
+The token only says who is calling. The signatures on a document or a record, verified over the bytes received, are what decide whether it is stored, and nothing in a request beside an `Entry` decides the tenant, the server, the version or the `previous` of what it carries. A coordinator MUST read those from the verified document. (no vector: the check needs the coordinator's stored documents)
+
+A read key may sign the token of every procedure of this service, because what makes an act count is its document, which is the certificate of `ApproveRequest` (an admin key signed it), the invite of `CreateInvite` (an admin key), and the policy and the key list of `PublishPolicy` (admin keys). For `ApproveRequest` that means that a stolen read key can only deliver a certificate that an admin key signed already, and that `approval.CheckOwnerCert` binds to the request, so the owner's client sends that upload under a call token of the read key, and the owner touches an admin key once, for the certificate. The 2 acts that carry no document are `DenyRequest` and `CancelInvite`, and each can only move something toward no, which a read key already does when it revokes an agent with no touch. A state, a row, `joined_from` and a `note` that the coordinator relays are its word and not the signer's, and a client takes every decision from the signed document that it fetches. (no vector: the coordinator implements this)
+
+A `uint64` field is written as a JSON string of decimal digits, and the reference reader also accepts a JSON number that holds an integer. A writer MUST write the string. A `uint64` that holds a time in Unix seconds or a version is at most 2^53-1, the largest integer that a signed document holds. (no vector: the codec of pkg/proto/wire is protojson, and pkg/proto/owner/v1's tests cover the limits)
+
+### The `OwnerService` service
+
+The caps are in bytes, and the default of 1,048,576 applies where the method has no option for it. A coordinator MUST answer every upload with a verdict, as the `UploadVerdict` enum says, and a refused upload is a successful call whose verdict is `UPLOAD_VERDICT_REFUSED`. The Connect errors are a request that fails a check of the validation section, a token that fails `readauth.md`, a missing object, a document or record that was sent to a procedure that does not take its namespace, and a `Narrow` whose `ts` is outside the window, and the codes are in the refusals part below. (no vector: the coordinator's behaviour, which no corpus message can hold)
+
+| Method | Request | Response | Token | Request cap | Response cap | Meaning |
+|---|---|---|---|---|---|---|
+| `PublishPolicy` | `PublishPolicyRequest` | `PublishPolicyResponse` | call | 5,953,008 | 1,048,576 (default) | Uploads the next policy document, signed in the namespace `tlmaccess-policy`, and the key list that goes with it. |
+| `GetPolicy` | `GetPolicyRequest` | `GetPolicyResponse` | read | 1,048,576 (default) | 5,767,168 (5.5 MiB) | Returns the stored policy document of a version, of a hash, or the head. A hash may name a live candidate. |
+| `PublishGrants` | `PublishGrantsRequest` | `PublishGrantsResponse` | call | 5,767,168 (5.5 MiB) | 1,048,576 (default) | Uploads a grants document in the owner namespace of `bundle.md`. |
+| `GetGrants` | `GetGrantsRequest` | `GetGrantsResponse` | read | 1,048,576 (default) | 5,767,168 (5.5 MiB) | Returns a stored grants document of a server, the head when no hash is named. A hash may name a live candidate. |
+| `PostRecords` | `OwnerServicePostRecordsRequest` | `OwnerServicePostRecordsResponse` | call | 3,407,872 (3.25 MiB) | 1,048,576 (default) | Uploads owner and agent revocation records, with 1 result for each. |
+| `ListRecords` | `ListRecordsRequest` | `ListRecordsResponse` | read | 1,048,576 (default) | 1,048,576 (default) | Pages through the stored records in ascending ID order. |
+| `ListHosts` | `ListHostsRequest` | `ListHostsResponse` | read | 1,048,576 (default) | 1,048,576 (default) | Pages through the tenant's hosts. |
+| `GetCoordinatorKeys` | `GetCoordinatorKeysRequest` | `GetCoordinatorKeysResponse` | read | 1,048,576 (default) | 1,048,576 (default) | Returns the coordinator's public keys. |
+| `ListActivity` | `ListActivityRequest` | `ListActivityResponse` | read | 1,048,576 (default) | 1,048,576 (default) | Pages through the activity log, newest first. |
+| `Narrow` | `NarrowRequest` | `NarrowResponse` | call | 1,048,576 (default) | 3,407,872 (3.25 MiB) | Has the coordinator sign narrowing records for a scope. |
+| `GetHostReport` | `GetHostReportRequest` | `GetHostReportResponse` | read | 1,048,576 (default) | 1,048,576 (default) | Returns the last applied-state report that the coordinator accepted from a host, as the host signed it. |
+| `PutHostKey` | `PutHostKeyRequest` | `PutHostKeyResponse` | call | 1,048,576 (default) | 1,048,576 (default) | Uploads the host key document, signed in the namespace `tlmaccess-host-key`. |
+| `GetHostKey` | `GetHostKeyRequest` | `GetHostKeyResponse` | read | 1,048,576 (default) | 1,048,576 (default) | Returns the host key document that the coordinator holds for a host. |
+| `ListRequests` | `OwnerServiceListRequestsRequest` | `OwnerServiceListRequestsResponse` | read | 1,048,576 (default) | 2,097,152 (2 MiB) | Pages through the tenant's requests that are in 1 state, the pending ones when none is named. |
+| `GetRequest` | `OwnerServiceGetRequestRequest` | `OwnerServiceGetRequestResponse` | read | 1,048,576 (default) | 1,048,576 (default) | Returns 1 request of the tenant. |
+| `ApproveRequest` | `ApproveRequestRequest` | `ApproveRequestResponse` | call | 1,048,576 (default) | 1,048,576 (default) | Stores the owner's certificate for a pending request. |
+| `DenyRequest` | `DenyRequestRequest` | `DenyRequestResponse` | call | 1,048,576 (default) | 1,048,576 (default) | Denies a pending request, with an optional note. |
+| `CreateInvite` | `CreateInviteRequest` | `CreateInviteResponse` | call | 1,048,576 (default) | 1,048,576 (default) | Stores an invite that an admin key signed, in the namespace `tlmaccess-agent-invite`. |
+| `GetInvite` | `OwnerServiceGetInviteRequest` | `OwnerServiceGetInviteResponse` | read | 1,048,576 (default) | 1,048,576 (default) | Returns an invite as the owner signed it, with the join of the agent that used it. |
+| `ListInvites` | `ListInvitesRequest` | `ListInvitesResponse` | read | 1,048,576 (default) | 1,048,576 (default) | Pages through the tenant's invites, as advisory rows. |
+| `WaitInvite` | `WaitInviteRequest` | `WaitInviteResponse` | read | 1,048,576 (default) | 1,048,576 (default) | Returns an invite, held for up to 25 seconds as `Fetch` is. |
+| `CancelInvite` | `CancelInviteRequest` | `CancelInviteResponse` | call | 1,048,576 (default) | 1,048,576 (default) | Ends an open or joined invite. |
+| `ListKeyLists` | `ListKeyListsRequest` | `ListKeyListsResponse` | read | 1,048,576 (default) | 1,703,936 (1.625 MiB) | Returns the latest key list of each admin key of the stored head. |
+| `ListLoginReports` | `ListLoginReportsRequest` | `ListLoginReportsResponse` | read | 1,048,576 (default) | 1,048,576 (default) | Pages through the login reports or the claim reports of 1 host, as the host signed them. |
+| `PutKeyHandle` | `PutKeyHandleRequest` | `PutKeyHandleResponse` | call | 1,048,576 (default) | 1,048,576 (default) | Uploads the key handle document, signed in the namespace `tlmaccess-key-handle`. v0.2 (access-coordinator#114). |
+| `GetKeyHandle` | `GetKeyHandleRequest` | `GetKeyHandleResponse` | none | 256 | 1,048,576 (default) | Returns the key handle document that the coordinator holds for a key of a tenant, found by its fingerprint. The request cap holds the largest legal request, a tenant UUID of 36 characters and a fingerprint of 50, and is small because anyone may call it. v0.2 (access-coordinator#114). |
+| `ListChanges` | `ListChangesRequest` | `ListChangesResponse` | read | 1,048,576 (default) | 1,048,576 (default) | Returns the live candidate policies of the tenant, as advisory rows. |
+| `ListCandidateGrants` | `ListCandidateGrantsRequest` | `ListCandidateGrantsResponse` | read | 1,048,576 (default) | 1,048,576 (default) | Pages through the live candidate grants documents of the tenant, or of 1 server, as advisory rows. |
+
+The cap of 5,767,168 is the base64 size of a 4 MiB object plus 16 signatures and the envelope, which is the cap of a grants entry above. A policy document has the same size limit as a grants document, so a policy entry fits it. The request cap of `PublishPolicy` adds the key list entry beside the policy, which is at most 64 + 98,304 + 16 x 5,467 = 185,840 bytes encoded (a 73,728-byte object, and 16 signatures of 4,096 bytes), so it is 5,767,168 + 185,840 = 5,953,008. The cap of 3,407,872 is that of 16 record entries above, and `Narrow` answers with at most 16 records. A page of `ListRecords` and of `ListActivity` is held to 524,288 bytes, so it fits the default. The check of a `NarrowRequest` alone admits about 8 MB of entries, which is 1,000 lines of 8 KiB each, so it is the default cap of 1 MiB on the request and the limit of 16 records, which the coordinator enforces, that bound a call. The 3 host procedures have the default, which holds the largest report and the largest host key document as base64 with the largest signature. `ListLoginReports` has the default too, and holds a page to 786,432 by the count of `ReportLen`, which is 128 plus the base64 length of the payload and of the signature of each report, so the cursor and the envelope fit beside a full page. The largest report counts 617,264, so a page always holds a report. The cap of 2,097,152 holds a page of 100 requests at their largest, as for `AgentService.ListRequests`. The cap of 1,703,936 holds 16 key lists of 1 signature each, which is 16 x (64 + 98,304 + 5,467) = 1,661,360 encoded, and `ListKeyListsResponse` refuses a list with any other number of signatures so that the sum holds. The invite procedures have the default, which holds the largest invite, the largest join and the largest seal. `ListChanges` and `ListCandidateGrants` have the default, which holds 16 changes and a page of 100 grants with a cursor, each at its largest. The tests of `pkg/proto/wire` build the largest message that the validation accepts for each of the 9 caps that are not the default and for each procedure that has the default, where a message is worth the check, and check that its JSON encoding fits. (no vector: the corpus holds no proto message)
+
+An upload is identified by its object bytes, and an object that the coordinator does not hold is `UPLOAD_VERDICT_STORED`. A grants document or a policy document that arrives with object bytes that the coordinator holds is merged with the held copy by `sshsig.Merge`, the function that the coordinator calls. The coordinator gives it the keys that may sign a document of that namespace, which the package that owns the document names: `bundle.NamespaceKeys` for a grants document, and `policydoc.NamespaceKeys` of the head for a policy document. A tenant's first document has no head, so its keys are the anchor's keys, together with the document's own admin keys for a policy document. The coordinator merges each upload on its own and never a batch of several, because `Merge` keeps the first signature for each key before it verifies anything, so an invalid signature in one upload of a batch could displace a valid one in another. `Merge` keeps only the signatures by those keys, compared by the exact encoding of each key, so that the signature of a key's FIDO twin, which no reader trusts, cannot take the place of the key's own and lose its vote. It keeps 1 signature per key, the held ones before the arrived ones. The held signatures go first because each of them passed `Prune` when it was stored, so a junk duplicate that arrives cannot displace a valid held signature, and a valid arrival is never dropped for an invalid held one. When more than 16 keys are left, `Merge` returns an error that wraps `ErrSignatureCount`, and the upload is `UPLOAD_VERDICT_REFUSED` with `REFUSAL_LIMIT`. The limit counts the signatures before they are verified. A policy document is signed by the admin keys of the head, at most 16 by `policydoc.md`, and a grants document by the admin keys of the applied grants document, at most 16 by `bundle.md`, or for a delegated one by the keys of 1 delegation, at most 16 by `bundle.md`. Only a tenant's first policy document can have more than 16 left. A first grants document is signed by the anchor's keys, and a first policy document by the anchor's keys together with its own admin keys, at most 16. A coordinator MUST hold an anchor to `policydoc.CheckAnchor` when it makes one, which caps the anchor's keys at 16, so a first grants document has at most 16 left, and the limit is what bounds the list of a first policy document, which can have 32. Otherwise `Merge` runs `Prune` on what is left, which drops any signature that does not verify, and the answer is `UPLOAD_VERDICT_DUPLICATE` when the merge adds no signer and `UPLOAD_VERDICT_STORED` when it adds one. Because `Merge` bounds the list at 16 first, `Prune` never receives more than `MaxSignatures` and never returns nil for size. The quorum of a document is counted by the check of the package that owns it, so a host and the coordinator count the same way. A coordinator MUST NOT compare signature bytes for this, because a malleated signature would then look new. For a record whose bytes the coordinator holds, the answer is `UPLOAD_VERDICT_STORED` only when the upload becomes the kept copy under the best-copy rule of the admission rules of `revocation.md`, which keeps the copy with more signatures from the role's keys by the current document and keeps the held copy on a tie, and it is `UPLOAD_VERDICT_DUPLICATE` otherwise, so an upload that adds a signer and loses the tie is a duplicate. A refused upload is `UPLOAD_VERDICT_REFUSED` with the refusal that `bundle.md`, `revocation.md`, `policydoc.md` or `hostreport.md` gives for it. The schema does not call these functions, and the coordinator implements the merge. (no vector: the coordinator implements this, and the corpus holds no stored copy)
+
+`PostRecords` takes a record in the owner namespace and in the agent namespace only. A delegated record arrives through `ApproverService.PostRecords`, which is v0.2 ("The ApproverService schema"), and a narrowing record only through `Narrow`, so a record has 1 upload path. A coordinator MUST read the namespace from the armor of every signature of each entry before it verifies anything or stores any record, and when the signatures of an entry name more than 1 namespace, or an entry is in a namespace that `PostRecords` does not take, it MUST fail the call with the Connect code `invalid_argument`, because the request was sent to the wrong procedure and a Connect error has no result for each record. A record that fails verification or parsing is a refusal of that record, and it holds back no other record of the call. (no vector: the coordinator implements this, and the corpus holds no stored copy) A coordinator MAY read the `scope` of a record before it verifies, only to pick the head that verifies it, and MUST verify the record under the keys of its role in that head and refuse it when the verified `scope` is not the scope it read, as rule 1 of what the coordinator checks in `hostreport.md` does for a host. The head is the stored grants head of the server that `scope` names, or the stored policy head for `tenant`. A grants head of 1 host never admits a tenant record, because a host whose grants head lags and still holds a removed admin or agent key would then let that key's record in for every server, while the policy head is the owner's current statement of every role's keys, and each host still judges the record under its own grants head, as the admission rules of `revocation.md` say. A coordinator MUST fail a call with `failed_precondition` when a record names a tenant or server that has no stored head, which is the code of a hash outside the stored documents. (no vector: the coordinator implements this, and the corpus holds no stored copy)
+
+`PublishGrants` takes a grants document in the owner namespace `tlmaccess-grants` only, and a coordinator MUST fail the call with `invalid_argument` for a document in any other, after reading the namespace from the armor as for `PostRecords`. A delegated grants document arrives through `ApproverService.Cosign`, which is v0.2. A coordinator holds a server only once its host key document is stored (`PutHostKey`), so that a host's key comes only from an owner-signed document, and it MUST refuse a grants document for a server with none as `UPLOAD_VERDICT_REFUSED` with `REFUSAL_SCOPE`. A publish therefore uploads the policy first, then the host key document of each server that it enrols, and then the grants documents. (no vector: the coordinator implements this, and the corpus holds no stored copy)
+
+A coordinator MUST refuse a grants document whose `previous` names a document that it does not store for that server as a document of the chain, which a candidate is not, with `UPLOAD_VERDICT_REFUSED` and `REFUSAL_CHAIN`, and store nothing, so that the first document of a server, which has no `previous`, is the only root of its chain. (no vector: the coordinator implements this, and the corpus holds no stored copy)
+
+An owner grants document that is stored as a document of the chain becomes the head of its server's documents when it follows the head, when it replaces the head at the same parent and version (bundle.md), or when its `previous` names a document on the path from the server's first document to the head, its `version` is above the head's, it also carries signatures from at least `admin_threshold` distinct admin keys of the head, and the coordinator's last accepted applied-state report for the server names that ancestor with `rolled_back` set, and either the ancestor's child on the path to the head was stored before the coordinator received the first report of that `rolled_back` run (consecutive reports that name the same document with `rolled_back` set), or the `rejected` of the coordinator's last accepted report names that child or a document after it on the path, since 1 revert can undo more than 1 document and the host then names the newest. Both times are the coordinator's own receipt and storing times, never a report's `ts`. So the head moves this way once for each revert, and again only after the host has refused or reverted the document it moved to, which its report says in `rejected` (hostreport.md). A retry or a second device that chains on the same ancestor before the host has judged that document finds the ancestor's child newer than the run and not rejected. The ancestor may be a delegated document, and the new document chains on it as on any other. A coordinator MUST refuse an upload of an owner grants document whose bytes it does not hold, that neither follows nor replaces the head, and whose `previous` names a document on that path, when any of these conditions fails, and store nothing. The answer is `UPLOAD_VERDICT_REFUSED` with `REFUSAL_CHAIN` when any condition other than the head's quorum fails, and with `REFUSAL_QUORUM` when the head's quorum is the only one that fails, so that the owner's tool can tell signing with more current admin keys from fetching the head and the host's report again. So no upload strands the host on a document off the path, and the owner's tool never gets `UPLOAD_VERDICT_STORED` for new bytes that are never served. The last case is how the owner reaches a host whose dead-man revert landed an earlier document of the chain: the host's applied document is then that ancestor, and only a document that follows it can apply there. The head's quorum is required as well as the ancestor's, which the host checks, so that admin keys that the owner removed after the ancestor cannot move the head. The head's quorum is checked once, when the coordinator stores the document. A later upload of the same bytes is merged under `bundle.NamespaceKeys`, which may drop those signatures, and no reader checks the head's quorum on a stored document again. The owner's tool chains on the ancestor only when a `GetHostReport` whose report verifies under the host's report key and is within the 10-minute window of hostreport.md names the ancestor, has `rolled_back` set, which the host writes until a document applies and so tells a reverted host from a lagging one, and names in `rejected` the ancestor's child on the path to the head or a document after it on the path, which is the coordinator's second condition. A host names there the document that it reverted or refused (hostreport.md), so this holds after a revert, and again after the host refuses or reverts the document that the head moved to, even when later publishes have moved the head past it, so a narrowing that the refused document carried still reaches the host. Otherwise the tool publishes on the head as usual. Once the head has moved to a document that chains on the ancestor, the report's `rejected` names a document off the path until the host judges the new one, and rule 1 of `Fetch` serves the host that document and then each one after it. The document is compiled from the owner's current policy, as every publish is, and its `version` is the head's plus 1, so the head's version only grows. A host takes it because it follows the applied document and is at most 1,000 versions above it (bundle.md, "Version, chain and hash"). When the head is further above the ancestor than that, or the owner's current admin keys can't meet the ancestor's threshold, no document can reach the host, and the owner removes the host, reinstalls tilism on it, and enrols it again (hostreport.md, rule 8). The same holds for a host that reverts at boot before it ever reported the change it reverts, because its report then names the ancestor without `rolled_back` and both checks fail closed. A delegated document never moves the head this way, and a delegated document that names a document off that path is stored and never served, as rule 1 of `Fetch` says. A coordinator MUST refuse an upload of an owner grants document whose bytes it does not hold and whose `previous` names a document of the chain off that path, such as one that a recovery moved off it, with `UPLOAD_VERDICT_REFUSED` and `REFUSAL_CHAIN`, and store nothing, because rule 1 would never serve it and the narrowing it carries would reach no host. The owner's tool then fetches the head and publishes on it. (no vector: the coordinator implements this, and the corpus holds no stored copy)
+
+The coordinator checks a tenant's first grants document against the admin keys and the threshold of the policy head, and a host checks it against its own enrolment anchor, so a host that enrolled before an admin key change can refuse a first document that the coordinator stored. The host then reports the refusal or defers, and the owner publishes the document again, because the host is the verifier and the check of the coordinator is a filter.
+
+`GetGrants` with no hash answers with the head of the server's documents. With `if_not` set and the head's hash equal to it, the answer holds no document, so a caller that is current pays nothing for the document. A request with no `if_not` for a document that is not stored MUST be answered with `not_found`, and never with an answer that holds no document. A client that sent no `if_not` MUST refuse an answer that holds none. (no vector: the first rule is the coordinator's, and the second needs the request that goes with the response)
+
+`ListRecords`, `ListHosts`, `ListActivity`, `ListRequests`, `ListInvites`, `ListLoginReports` and `ListCandidateGrants` share 1 paging rule. A request has an optional opaque `after`, which is the `next` of the previous page, and the first page has none. A cursor of this service is text that only the coordinator reads, and it is not a hash. A response has `next` when it may have a page after it, and none at the end. A page may be empty at the end of the list. `ListHosts`, `ListActivity` and `ListLoginReports` take a `limit` from 1 to 1,000, and `ListRequests`, `ListInvites` and `ListCandidateGrants` from 1 to 100. `ListRecords` and `ListActivity` stop a page before the entry that would take it past 524,288, counted as the size caps section says for a record and as `EventLen` says for an event, and 1 entry is at most 196,608 and 1 event at most 4,096, so a page always holds the next entry. `ListLoginReports` stops a page before the report that would take it past 786,432, counted by `ReportLen`, as the paragraph on the caps above gives it. (no vector: the cursor and the stored rows are the coordinator's, and pkg/proto/owner/v1's tests cover the client's refusal of a larger page)
+
+`GetPolicy` with a `hash` answers the policy document of that hash, which is a document of the chain or a live candidate as the subsection "Candidate documents" defines it, and a request that sets both `version` and `hash` is `invalid_argument`, because a hash names 1 document. `OwnerService.GetGrants` with a `hash` serves a document of the chain of that server, a delegated document that `ApproverService.ListPendingGrants` would list for it, or a live candidate of it. A hash that is not stored, and a candidate that is not live, are `not_found`, with the sentence on `not_found` in the refusals section below. Which reads never serve a candidate is in the subsection "Candidate documents". (no vector: the coordinator implements this, and pkg/proto/owner/v1's tests hold the request check)
+
+`ListChanges` answers every live candidate policy of the tenant, newest first by `stored_at` with the hash breaking a tie, with no paging, so that an answer holds at most 16 changes, which is 1 candidate policy for each admin key as the subsection "Candidate documents" caps them. `signers` is the coordinator's count of the signatures that it holds on the candidate, so that a device that lists changes does not fetch up to 16 policy documents of 4 MiB to print it. `ListCandidateGrants` answers the live candidate grants documents of the tenant, or of `server` when the request sets it, by server and then by hash, under the paging rule above, and `GetGrants` with a row's `hash` gives the bytes. A row's `fingerprint` is the key that the candidate is charged to. Every column of both lists is advisory, and so is which rows are listed, and a device verifies every document that it fetches before it signs or uploads it. A co-signer learns which servers a change touches by compiling the change itself, and finds each server's candidate through `ListCandidateGrants` with `server` set. A candidate that is not live is in neither list. (no vector: the coordinator implements this, and pkg/proto/owner/v1's tests hold the response check)
+
+**An agent's revocation on a server.** When a server's head and its applied grants document differ, a coordinator that judges whether an agent is revoked MUST judge it under both documents and treat the agent as revoked when either says so, with `bundle.Revoked.Takes` as the match under each. (no vector: the coordinator implements this; pkg/bundle's tests hold the match, including that an ID entry under a delegation's CA takes no agent)
+
+`ListHosts` gives the name of each host, when it was enrolled, its state, and the hash of the grants document that its last report named. Every column is advisory, and a client takes any decision from the signed report. `GetCoordinatorKeys` returns key lines. The CLI adds them to the policy that it signs, and they reach a host only through that policy. A coordinator MUST NOT create or rotate a key in answering it. The `audit_head_keys` hold the current key and each earlier one, because an export of the log needs the old public keys. (no vector: the coordinator implements this)
+
+An activity event names what changed, such as record IDs, a count of entries, a document's hash and its version, and never copies an edit, which the signed records already hold. A coordinator MUST NOT write a `DUPLICATE` upload or a refusal into the log. (no vector: the coordinator implements this)
+
+`Narrow` has the coordinator sign records for the narrowing key of the policy head. The `ca` of the request is the CA that every entry names, and the coordinator MUST refuse the call with `REFUSAL_SCOPE` when `ca` is not the `routine_ca` of every stored head in the scope, when the scope holds no stored head, and for a serial entry until it records the issuance of certificates, because `revocation.md` refuses a narrowing serial entry that has no `not_after`. Once it records issuance, an entry naming a serial with no issuance record is refused with `REFUSAL_SCOPE`, and the owner revokes it with an owner record, because nothing then shows that the routine CA issued that certificate. It MUST refuse a `ts` more than 300 seconds before its clock or more than 30 seconds after it with the Connect code `failed_precondition`, and an entry list that needs more than 16 records with `REFUSAL_CAP`. It packs the entries in request order into records of at most 1,000 entries and 64 KiB, so the same request gives the same records with the same IDs, and a repeat of a request answers with the records that it already signed and does not sign them twice. A call signs every record or none. (no vector: the coordinator implements this, and the packing function of pkg/bundle is the reference)
+
+`GetHostReport` returns the last applied-state report that the coordinator accepted from the host, with the payload and the signature exactly as the host sent them, and the time at which the coordinator received it. A client MUST verify the report under the host key that the owner enrolled, as `hostreport.md` says, and MUST NOT take anything from `received_at` but a hint, because it is the coordinator's word. A coordinator MUST answer `not_found` for a host that has no accepted report. (no vector: the coordinator implements this, and the format of the report is in `hostreport.md`)
+
+`PutHostKey` carries the host key document of `hostreport.md`, which the owner signs in the namespace `tlmaccess-host-key`. A coordinator MUST verify it with `hostreport.VerifyKeyDoc` under the admin keys of the applied policy. A signature that fails there is `UPLOAD_VERDICT_REFUSED` with the reason that `sshsig.md` gives, as a read token's is. A key document asks for 1 signature, so the reasons it can reach are `Armor`, `Format`, `Namespace`, `HashAlgorithm`, `SignatureAlgorithm`, `UntrustedKey`, `BadSignature`, `UserPresence` and `OpenSSHRefused`. A signature by a key that is not an admin key is given as `UntrustedKey` and not as `Quorum`, which `VerifyKeyDoc` also wraps, because the document has no quorum to count. A check that gave no verdict, `CannotVerify`, is no refusal, so the coordinator fails the call and stores nothing. The other reasons of `sshsig.md` cannot arise, because the admin keys come from a stored policy, the list holds 1 signature, and the start-up checks of `ssh-keygen` run before any call. The tenant of a key document MUST be the tenant of the call, or the upload is `UPLOAD_VERDICT_REFUSED` with `REFUSAL_SCOPE`, as `bundle.md` refuses a tenant or server that is not the anchor's. The host is the one that the verified document names, because `PutHostKeyRequest` carries no host, as `PublishGrants` takes its server from the verified document. The coordinator then decides what to do with the document by `hostreport.CheckReplaces`, given the `ts` of the document that it holds for the host as the floor, and that document itself only while it still verifies under those keys. The same document as the one held is `UPLOAD_VERDICT_DUPLICATE`, and the coordinator keeps the held one and changes nothing. A document whose `ts` is not greater than the floor, which includes a resend of a held document that no longer verifies, is `UPLOAD_VERDICT_REFUSED` with `REFUSAL_NOT_NEWER`, and one whose `ts` is more than 10 minutes past the coordinator's clock is `UPLOAD_VERDICT_REFUSED` with `REFUSAL_INVALID`. A document that passes every check replaces the held one and is `UPLOAD_VERDICT_STORED`. There is no merge of signatures, because the document has 1 signature. `GetHostKey` returns the document that the coordinator holds for the host, as the owner signed it, and a coordinator MUST answer `not_found` when it holds none that counts. The owner's tool checks what it gets back as `hostreport.md` says. (no vector: the coordinator implements this, and `hostreport.CheckReplaces` is the reference)
+
+`PutKeyHandle` and `GetKeyHandle` are v0.2 (access-coordinator#114), and a v0.1 coordinator answers both `unimplemented`. `PutKeyHandle` carries the key handle document of `policydoc.md`, which 1 admin key of the tenant's stored policy head signs in the namespace `tlmaccess-key-handle`, whatever `admin_threshold` is. A tenant with no stored head is `failed_precondition`. A coordinator MUST verify the document with `policydoc.VerifyHandleDoc` under the admin keys of the stored head. A signature that fails there is `UPLOAD_VERDICT_REFUSED` with the reason that `sshsig.md` gives, which is 1 of `Armor`, `Format`, `Namespace`, `HashAlgorithm`, `SignatureAlgorithm`, `UntrustedKey`, `BadSignature`, `UserPresence` and `OpenSSHRefused`, as for `PutHostKey`, and a key that is not an admin key is `UntrustedKey` and not `Quorum`. A check that gave no verdict, `CannotVerify`, fails the call and stores nothing. A document that is signed correctly and does not read is refused with the reason of the decoder, which is `NotCanonical`, `DuplicateKey`, `UnknownField`, `MissingField`, `FieldType` or `Limit`, or of the format, which is `Name`, `Key` or `Invalid`. `policydoc.CheckHandleFor`, given the head, then gives `REFUSAL_SCOPE` for a document that is for another tenant, or for a key that is no admin key of the head under the document's label. The coordinator files the document under its tenant and the label of the verified document, because `PutKeyHandleRequest` carries no label, and it decides by `policydoc.CheckHandleReplaces`, given the `ts` of the document that it holds for that tenant and label as the floor, and that document itself only while it counts. The same document as the one held is `UPLOAD_VERDICT_DUPLICATE`, and the coordinator changes nothing. A `ts` that is not above the floor is `UPLOAD_VERDICT_REFUSED` with `REFUSAL_NOT_NEWER`, which includes a resend of a held document that no longer counts, and a `ts` more than 10 minutes past the coordinator's clock is `REFUSAL_INVALID`. A document that passes every check replaces the held one and is `UPLOAD_VERDICT_STORED`. The largest request is 16,384 bytes of base64 for a document of 12,288 bytes and 5,464 for a signature of 4,096, which is 21,848 bytes before the envelope, so the default cap holds it. (no vector: the coordinator implements this, and the functions of pkg/policydoc are the reference)
+
+`GetKeyHandle` takes the tenant and the fingerprint of the key that the handle is for, and it never lists. A coordinator MUST find the document by the tenant and by the fingerprint that `ssh.FingerprintSHA256` writes for the document's `key`, and it MUST answer only a document that counts under rule 9 of "The key handle document" in `policydoc.md`, judged against the tenant's head as it is when the call arrives. A tenant that has no head, a key it holds no handle for and a handle that no longer counts are 1 answer, `not_found`, so that a caller learns nothing of which tenants and keys exist. The coordinator returns the document exactly as the owner signed it. The caller runs the checks of rule 10 before it uses it, which begin with the fingerprint that it asked for, and the coordinator's word decides nothing. (no vector: the coordinator implements this, and the checks of the caller are in `policydoc.md`)
+
+`PublishPolicy` takes the key list of the policy with it, and the 2 are 1 approval. A coordinator MUST build the list from the policy that it is storing, as `policydoc.EncodeKeyList(policydoc.NewKeyList(doc, hash))`, and MUST refuse the upload when the object of the sent `keylist` is not equal to those bytes. It MUST refuse a list in which no signature verifies, with `policydoc.VerifyKeyList` under the admin keys of the new policy, and for each key that signed it MUST apply `policydoc.CheckKeyListReplaces`, so that the list with the highest version of each key is the one kept. When the list is refused nothing is stored, the policy included, and the answer is `UPLOAD_VERDICT_REFUSED` with the list's refusal and `keylist_refused` true, because the policy and the list can both fail with `REFUSAL_UNTRUSTED_KEY` or `REFUSAL_BAD_SIGNATURE`. A refusal of the policy has `keylist_refused` false. A policy of the chain that is a `UPLOAD_VERDICT_DUPLICATE` and whose list adds a signer is `UPLOAD_VERDICT_STORED`, and, as `readauth.md` allows for a call that does no harm when it runs twice (in "A call token"), spends nothing. The list is required, because a device that recovers trusts the owner's keys only through it. (no vector: the coordinator implements this, and the functions of pkg/policydoc are the reference)
+
+`ListRequests` and `GetRequest` show every request of the tenant, whichever agent made it, so an unknown `id` is the only `not_found`. `ListRequests` pages under the rule of `ListRecords` with a `limit` from 1 to 100, newest first as `AgentService.ListRequests` does, and gives the pending requests when it names no `state`. `ApproveRequest` stores a certificate only when `approval.CheckOwnerCert` accepts it, given the policy head, the stored request document, the certificate and the clock, and a coordinator MUST call it and MUST NOT implement its checks itself. The answer is `UPLOAD_VERDICT_STORED` for a certificate that is now the request's approval, and `UPLOAD_VERDICT_DUPLICATE` for the same certificate bytes at any age, found before any refusal, which changes and spends nothing. Otherwise it is `UPLOAD_VERDICT_REFUSED` with `REFUSAL_WINDOW` for an expired request, `REFUSAL_STALE` for a request that is no longer pending, `REFUSAL_UNTRUSTED_KEY` for a certificate that no admin key signed, `REFUSAL_SCOPE` for the `policydoc.ErrScope` of `CheckOwnerCert` (a lifetime over 86,400 seconds, or a time of issue at or after the head's `expires`, because the owner's certificate ends no later than the head does), and `REFUSAL_INVALID` for any other failed certificate check. `DenyRequest` moves a pending request to denied in the same conditional step as an approval, so that the first of an approval, a denial and a delegate's approval wins, and the loser is `REFUSAL_STALE`. A denial of a request that is already denied is `UPLOAD_VERDICT_DUPLICATE` whatever its `note`, and it changes nothing, so the first denial's note stays, because a denial is not signed and its note is advisory. A denial of an expired request is `REFUSAL_WINDOW` and stores nothing. A denial is not signed. The agent decides nothing from the coordinator's word, a forged denial costs the agent only a wait that withholding would cost anyway, and the real no is the absence of a certificate. The `note` reaches the agent as `denied_note`, which is the coordinator's word, and an agent MUST show it as quoted text. (no vector: the coordinator implements this, and the checks are in `pkg/approval`)
+
+`CreateInvite` verifies the signature under the admin keys of the stored head, and every rule of the invite in `agentdoc.md`, so that the refusals are `REFUSAL_UNTRUSTED_KEY` or `REFUSAL_NAMESPACE` for the signature, `REFUSAL_NAME`, `REFUSAL_INVALID` and `REFUSAL_KEY` for the fields, `REFUSAL_SCOPE` for another tenant, and `REFUSAL_WINDOW` for a `ts` outside the clock window. Bytes held for the `invite_id` are `UPLOAD_VERDICT_DUPLICATE` with the invite's current state, which the coordinator looks up first, and other bytes for a held `invite_id` are `REFUSAL_INVALID`. The tenant may hold 16 invite rows in any state, and the 17th is `REFUSAL_CAP`. A row is held until the later of its `expires` and 330 seconds after its `ts`, which is the keep rule of `agentdoc.md`'s invite rules, so a cancelled or approved invite keeps its place until then. The cap bounds what a stolen admin key can mint, and counting every held row also bounds the storage that a loop of creates and cancels could fill. The cost is that an owner who cancels 16 invites within an hour waits for the oldest to age out. The call deletes the tenant's rows that are past their hold and counts the rest in 1 statement, under the lock of the tenant that is the first step of the lock order below, because a tenant's first invite has no row to lock. The statement takes the time from the coordinator's clock when it runs, and never from the start of the transaction, which may be older than the wait for that lock. An invite writes `ACTIVITY_KIND_INVITE_CREATED`. (no vector: the coordinator implements this)
+
+A `CreateInviteRequest` with a `seal` stores the seal as 1 field of the invite's row, which `StoredInvite.seal` returns to every read of `OwnerService` and which is deleted with the row. `AgentService` never returns it, because the agent is no recipient. The coordinator MUST refuse, before it stores anything, a seal that `agentdoc.DecodeSeal` refuses, with the refusal that it names (`REFUSAL_LIMIT`, `REFUSAL_NOT_CANONICAL`, `REFUSAL_NAME`, `REFUSAL_INVALID` or `REFUSAL_KEY`, or the decoder's others), and a seal whose `tenant` or `invite_id` is not the invite's, with `REFUSAL_SCOPE`. It never judges the recipients, because every opener holds them to its own verified head. The invite and its seal are 1 upload: a retry of the same invite bytes with the same seal bytes is `UPLOAD_VERDICT_DUPLICATE`, and with other seal bytes, an absent seal included, it is `REFUSAL_INVALID`, because each seal draws fresh randomness and a device that retries resends the bytes of its first call. (no vector: the coordinator implements this, and pkg/agentdoc's `DecodeSeal` is the reference)
+
+Every invite procedure that takes a lock takes them in 1 order: (1) the tenant's advisory lock, which only `CreateInvite` takes, because it counts; (2) the tenant's policy head row `FOR SHARE`; (3) the invite's row `FOR UPDATE`. `JoinInvite` of `AgentService` takes step 2 before its invite row as well. `PublishPolicy` takes the head row `FOR UPDATE` and never touches an invite row. The order is fixed because Postgres queues a new `FOR SHARE` behind a waiting `FOR UPDATE`, so a procedure that held an invite row before it asked for the head share could close a cycle with a publish. (no vector: the coordinator implements this)
+
+`INVITE_STATE_APPROVED` is derived when an invite is read, and is never stored. An invite is read in this order: stored `INVITE_STATE_CANCELLED` first, then `INVITE_STATE_APPROVED` when it is joined and the head holds its join key as the key of the agent that the invite names, then `INVITE_STATE_EXPIRED` when its `expires` has passed, then the stored `INVITE_STATE_JOINED` or `INVITE_STATE_OPEN`. So the publish that adds the key is the approval and needs no document of its own, and an approval after `expires` still counts, because expiry only stops a join. A procedure that decides from the state reads the head under its step 2 lock of the order above, and never from a cached head. Only `INVITE_STATE_CANCELLED` is final, because an invite whose agent leaves the head reads `INVITE_STATE_EXPIRED` or `INVITE_STATE_JOINED` again. A publish is never refused because of an invite's state, because the policy is the owner's authority and a flag that the coordinator holds is not a veto over it. A device that publishes after a cancel took reads `GetInvite` afterwards, and when the state is cancelled it tells the owner that the key is in the policy from an invite that was cancelled. (no vector: the coordinator implements this)
+
+`GetInvite` returns the invite exactly as the owner signed it and the join exactly as the agent signed it, so that the owner's device runs `VerifyInvite` under the admin keys of its own verified policy and then `VerifyJoin`, as `agentdoc.md` requires, and takes nothing from the state, which is the coordinator's word. `joined_from` is the address that the join came from at the coordinator's socket, so behind a proxy it is the proxy's address unless the client's is passed on, and it is deleted with the invite. `ListInvites` gives advisory rows to choose from, newest first by the `ts` of the invite document with the `invite_id` breaking a tie, so that a cursor stays stable, and the device fetches the documents of the 1 that it acts on. `WaitInvite` is the long-poll of `GetInvite` with the shape of `WaitRequest` of `AgentService`: it answers at once when the state differs from `state_was` or `state_was` is absent, and otherwise a coordinator MUST hold the call for up to 25 seconds and answer as soon as the state changes, or with the invite as it is when the hold ends. Expiry and approval are derived and fire no event of their own, so a hold also ends at the invite's `expires` and when the tenant's policy changes. `WaitInvite` and `WaitRequest` share 1 notify, which carries a kind, an invite or a request, and an id, so that a held call wakes for the id it waits on. An `invite_id` that is unknown is `not_found` for each of the 3. (no vector: the coordinator implements this)
+
+`CancelInvite` moves an invite that is `INVITE_STATE_OPEN` or `INVITE_STATE_JOINED` to `INVITE_STATE_CANCELLED` in 1 conditional step under the invite's row lock, and answers with the state after the call. It runs in 1 transaction that takes its locks in the order above, and it reads the head under the share lock of step 2, so a publish that began first has committed when the cancel reads, and a publish that begins after the cancel waits for it. When the head holds the key, it answers `INVITE_STATE_APPROVED` and changes nothing, so that the cancelling device sees that its cancel did not take. A cancel of an invite that is cancelled answers `INVITE_STATE_CANCELLED` and changes nothing. It spends nothing of its call token, because the token covers the body and a repeat of a cancel changes nothing. A read key may sign it, so that a mistyped pairing code costs no touch, because a cancel can only end something, and only the owner's devices hold read keys. The `reason` is advisory, because the coordinator cannot check a pairing code. A cancel that takes writes `ACTIVITY_KIND_INVITE_CANCELLED` with the reason and the fingerprint of the key that signed the token. (no vector: the coordinator implements this)
+
+`ListKeyLists` gives, for each admin key of the stored head, the key list with the highest version that the key signed, among the lists of policies of the chain, as an `Entry` that holds that key's 1 signature in the namespace `tlmaccess-keylist`. A device that recovers has no head, so it signs the token with a backup admin key that the coordinator's head trusts, and then follows the rules of `policydoc.md` for a reader that holds no head. (no vector: the coordinator implements this)
+
+`ListLoginReports` gives the login reports of 1 host with `REPORT_KIND_LOGINS`, and its claim reports with `REPORT_KIND_CLAIMS`, each exactly as the host signed it and with the time at which the coordinator received it. A list of 1 kind never holds a report of the other, and a client MUST NOT count a claim as a login (`hostreport.md`, rule 7 of what the coordinator checks). The coordinator stores a report only after it has verified it under the host's key as enrolled when the report arrives, so a late report signed before a `PutHostKey` replacement is refused (`hostreport.md`, rule 2), keeps the bytes as the host sent them, stores a resend of the same bytes once, and keeps each report for at least the retention of the activity log, which a deployment sets, which is 90 days by default and never under 30. A login report is known by its host and its `seq`, and a login in it by its `LoginID` (`hostreport.md`, "One login, one LoginID"), so this schema names no identity of its own. A client MUST verify every report under the host key document that it holds for the host, and parse it from the verified bytes. A report that does not verify, such as one signed before a key replacement, is shown as unverifiable and counts as a gap in coverage, never as clean. A client MUST take nothing from `received_at` but the order of the list, because the coordinator can withhold a report but cannot forge one. A coordinator MUST answer `not_found` for a host that the tenant has not enrolled, so that a mistyped name is never an empty list that reads as a host with no logins. (no vector: the coordinator implements this, and the client's checks are in `hostreport.md`)
+
+The list is ordered by `received_at` and then by the coordinator's own number for a report, oldest first, and a coordinator MUST NOT reorder it across pages. A report that is stored after a page was read MUST sort after the cursor of that page, so a client that reads to the end of the list sees every report that was stored before its last call. A coordinator holds this by never giving a report a `received_at` below that of the latest report it stored for the host, even when its clock steps back, and by assigning the number in commit order, so that 2 stores of 1 host cannot commit out of the order of their numbers. The order is by receipt and not by `ts`. A host's outbox posts its reports in order, so a report whose `ts` lies inside a window can be received after reports whose `ts` lies past it. A client that wants the reports of a window MUST NOT stop at the first report whose `ts` is past the end of the window. A stored login or claim report has a `received_at` at most 7 days and 10 minutes past its `ts`, because the coordinator refuses one whose `ts` is older than that (`hostreport.md`, rule 2 of what the coordinator checks, and #217), so the client stops at the first report whose `received_at` is more than 7 days and 10 minutes past the end of the window, and it may stop earlier only when the `prev_nonempty` chain of the login reports that it holds shows that none is missing (`hostreport.md`, the login report object). `since` keeps the reports whose own `ts` is at least its value, and the coordinator reads that `ts` from the report that it verified. (no vector: the coordinator implements the order and the filter, and the stop rule is the client's)
+
+### Candidate documents
+
+A candidate is an owner policy document or an owner grants document that a coordinator stores beside the chain although fewer admin keys signed it than its quorum needs, so that another device of the owner can fetch it, add its signature and upload it again. This section owns what a candidate is, when it is admitted, what it is charged to, what caps it, when it ends and what never reads it. Every other sentence of this file that reads "a stored document", "the stored chain" or "the documents that the coordinator stores" for a host, a server or a head means a document of the chain, and never a candidate. The word is "candidate" because "the held copy" above already names any stored copy, and `policydoc.md` calls the kept key list of a key "the held list". This subsection adds no procedure, message or field, and the reads of a candidate are the 4 that the paragraph beginning "A candidate is no document of the chain" names. (no vector: the coordinator implements this, and the corpus holds no stored copy)
+
+A coordinator MUST store an upload of `PublishPolicy` or `PublishGrants` as a candidate, instead of refusing it, when all of these hold, and otherwise answers as the rules above say. (no vector: the coordinator implements this, and the functions of `pkg/policydoc` and `pkg/bundle` are the reference)
+
+1. The check that owns the document refuses it with `ErrQuorum`, which by `policydoc.md` and `bundle.md` means that every other rule of the check passed. The checks are `policydoc.Check` against the head, `policydoc.CheckFirst` for a tenant's first document, and for a grants document `bundle.CheckFirst` for a server's first one and `bundle.CheckNext` against the server's head for any other. The coordinator runs `policydoc.CheckFirst` only after `policydoc.CheckAnchor` of the tenant's stored anchor returns nil, because `CheckAnchor` refuses an anchor that no quorum can meet with `ErrQuorum` too. The anchor for `bundle.CheckFirst` is made from the policy head, as the paragraph on the first grants document above says.
+2. At least 1 signature verifies under the admitting keys. For a policy document these are `policydoc.NamespaceKeys` of the head, and for a tenant's first policy document the keys of the anchor, so that the document's own admin keys alone never admit it. For a grants document they are the admin keys of the server's head, or the admin keys of the policy head for a server's first grants document.
+3. For a server that has a head, a grants document's `previous` is the hash of the server's head, unless the document is the owner replacement of a delegated head, which `bundle.md` describes. An owner grants document that chains on an ancestor under the recovery rule above is never a candidate, and is refused with `REFUSAL_QUORUM` as that rule says when only the head's quorum fails.
+4. The document is an owner document. A delegated grants document is never a candidate, because its quorum is `signingDelegation`'s and is not the last rule of its check, and `Cosign`, which is v0.2, keeps its own rules.
+5. For a policy document, the key list that came with it passes the checks of `PublishPolicy` above under the candidate's own admin keys, except that `policydoc.CheckKeyListReplaces` runs only when the policy becomes the head.
+
+A candidate upload is answered `UPLOAD_VERDICT_STORED` when its object is new or its merge adds a signer to the document or to its key list, and `UPLOAD_VERDICT_DUPLICATE` when the merge adds none, with `version` or `hash` set as for any stored upload. No field says that the document is a candidate, so `UPLOAD_VERDICT_STORED` does not say that the document is the head. A device runs the owning check on the merged copy before it sends, and confirms a head only by reading it with `GetPolicy` or `GetGrants`. A later upload of a live candidate's bytes is merged by `sshsig.Merge` as the paragraph on uploads above says, under that paragraph's key sets, and for a server's first grants document under the admin keys of the policy head, as in rule 2, and the signatures of its key list are merged under the candidate's own admin keys. (no vector: the coordinator implements this, and the device's check is `policydoc.Check` or the grants check of `bundle`)
+
+When a merge makes the owning check pass, the coordinator makes the document the head in the transaction that a publish of a document with its full quorum uses, with the same key list verdicts and readmission, and writes `ACTIVITY_KIND_POLICY_PUBLISHED` or `ACTIVITY_KIND_GRANTS_PUBLISHED`. Every head move ends candidates, by whatever path it happens: a merge that completes a candidate, an upload with its full quorum such as the one that `approve c-…` sends, an owner grants document that moves the head under the recovery rule above, and a delegated grants document that `Cosign` makes the head. The coordinator deletes the candidates that a move ends in the move's own transaction. A policy head move ends every candidate policy of the tenant other than the new head, and every candidate grants document of the tenant that was stored before that policy was first stored. A candidate grants document that was stored after a competing candidate policy was first stored outlives that policy's head move, and that is intended. It ends at the first of these: the next grants head move of its server, a policy head move of a policy that was first stored after the candidate, or the next candidate of its key for that server that replaces it as the caps below say. A head move of a policy that was first stored before the candidate does not end it. So its slot is bounded, and a co-signer does not sign it, because a co-signer compiles the change itself and verifies every document that it fetches before it signs, as the paragraph on `ListChanges` and `ListCandidateGrants` in "The `OwnerService` service" above says. A grants head move ends every other candidate grants document of that server, so a delegated document that becomes the head ends the server's owner candidates, and a candidate cannot silently undo a delegate's approval when a later merge completes it. (no vector: the coordinator implements this, and the corpus holds no stored copy)
+
+A candidate is live while it is stored, no head move has ended it, it is not a candidate policy whose `expires` has passed, and, run against the current heads, rules 1 and 2 above still hold for it: the check that owns it refuses it only with `ErrQuorum`, and at least 1 of its signatures verifies under the admitting keys. A candidate whose only admitting signers left the admin keys in a head move is therefore not live, because it could not be stored as a new upload either. Only a live candidate holds a slot, is counted, is merged into, is listed or is served, and an upload of the bytes of a candidate that is not live is judged as a new upload. Whether a candidate is live is derived when it is read and is never stored, and the coordinator deletes a candidate that is not live in the transaction of the head move that ended it or in its retention job. (no vector: the coordinator implements this, and the corpus holds no stored copy)
+
+A policy head move ends the candidate grants documents that were stored before the policy was first stored, so the originating device stores the candidate policy first and its grants documents after, and a co-signer uploads the policy first and the grants documents after. Grants documents that landed first would tie to a policy that a competing head move can end, and the device would then mark those servers stuck and never send them a document again. "Stored before" is the order of the stores under the tenant's policy head row: a store of a candidate grants document takes that row `FOR SHARE`, which is step 2 of the lock order of the invite procedures above, and `PublishPolicy` takes it `FOR UPDATE`, so a policy head move and the first store of a policy are each ordered against every store of a candidate grants document. Every transaction that writes or deletes a candidate grants row takes the policy head row first, which is `PublishPolicy` `FOR UPDATE` and `PublishGrants` and `Cosign` `FOR SHARE`, in the lock order of the invite procedures above, so that a grants head move that deletes candidate rows cannot close a cycle with a policy head move. A policy can complete while the upload of 1 server's grants document fails, which leaves that server behind the policy. (no vector: the coordinator implements this, and the corpus holds no stored copy)
+
+A candidate is no document of the chain, so a coordinator MUST NOT serve one, or count it, in any of these: rules 1 and 2 of `Fetch`, `Report`, `PostRecords`, `HOST_STATE_FRESH` and `HOST_STATE_OFF_CHAIN`, `GetPolicy` by `version` or for the head in all 5 services, the `head` of `HostSyncService.GetPolicy`, `GetGrants` with no `hash` or with `if_not` in both services, `ApproverService.GetGrants` with a `hash`, and `ListKeyLists`. A `previous` that names a candidate's hash is `REFUSAL_CHAIN`. The only readers of a candidate are the merge above and the reads that `OwnerService` adds for a candidate, which are `OwnerService.GetPolicy` with a `hash`, `OwnerService.GetGrants` with a `hash`, `ListChanges` and `ListCandidateGrants`, and each of them reads a live candidate only. A candidate's key list is applied with `policydoc.CheckKeyListReplaces` and given by `ListKeyLists` only once its policy is the head, because 1 policy version has 1 key list (`policydoc.md`), and a list that counted at once would make the list of every other candidate at that version `NotNewer`. (no vector: the coordinator implements this, and the corpus holds no stored copy)
+
+A candidate is charged to the first key among the admitting keys whose signature verifies, in the order of the entry's signatures after `Prune`, and never to the key of the call token. A merge charges nothing. These caps hold:
+
+| Cap | Scope | Who can fill it |
+|---|---|---|
+| 1 candidate policy for each admin key | the tenant | that key, with 1 signature |
+| 1 candidate grants document for each admin key | the server | that key, with 1 signature |
+| 64 live candidate grants documents | the tenant | the admin keys together, 1 for each server and key |
+| 16 candidate policies, which the slot of each key gives, because a policy has at most 16 admin keys | the tenant | the admin keys together |
+
+A key's new candidate replaces the older candidate in its slot, which the coordinator deletes in the same transaction, when the older one carries no other key's signature. Otherwise the upload is `UPLOAD_VERDICT_REFUSED` with `REFUSAL_CAP` and nothing is stored. The coordinator counts the tenant's 64 only when an upload adds a candidate grants document without replacing one, and an upload over it is `REFUSAL_CAP` too. A document that meets its quorum is never a candidate and no cap applies to it, and a cap never blocks a removal, so a removal that a 2-of-N tenant can't fit in 64 candidate grants documents is completed on 1 device, or through `change export` and `change import`, and always lands. The worst case for 1 tenant is 64 grants documents of 4 MiB and 16 policies of 4 MiB with 16 key lists of 72 KiB, which is 320 MiB and the key lists. (no vector: the coordinator implements this, and the corpus holds no stored copy)
+
+A coordinator MUST write `ACTIVITY_KIND_CANDIDATE_STORED` when a candidate is stored, or when a merge adds a signer to the document or to its key list and leaves it short of its quorum. A completing merge writes only `ACTIVITY_KIND_POLICY_PUBLISHED` or `ACTIVITY_KIND_GRANTS_PUBLISHED`. The `subject` names the document, as `policy v7` or `grants v4 of web1`. There is no `CancelChange`. A change that 1 device cancels stays open to co-signing on another while its candidates are live, as the rules above say: a candidate policy until the policy head moves or its `expires` passes, and a candidate grants document until its server's grants head moves or a policy head move ends it. A candidate grants document whose server's head never moves again therefore stays until the next policy head move, and the tenant's 64 bound such documents until then. The co-signer still reviews the decoded change and touches before it signs. (no vector: the coordinator implements this, and the corpus holds no activity log)
+
+### The `UploadVerdict` enum
+
+| Value | Number | Meaning |
+|---|---|---|
+| `UPLOAD_VERDICT_UNSPECIFIED` | 0 | The unset value. A response that holds it is refused. |
+| `UPLOAD_VERDICT_STORED` | 1 | The object is new, or the merge of the arrived signatures into the held copy added a signer, or the upload became the kept copy of a record, or the key list of a policy of the chain that was already held added a signer. For a candidate document the verdict is the one that "Candidate documents" gives. |
+| `UPLOAD_VERDICT_DUPLICATE` | 2 | The coordinator held the object bytes, and the merge added no signer, or the record did not become the kept copy, or the host key document is the one held. |
+| `UPLOAD_VERDICT_REFUSED` | 3 | The upload failed verification or parsing. The refusal says why, and the coordinator keeps nothing. |
+
+### The `Refusal` enum
+
+A value is the name of a refusal in the refusal tables of `bundle.md`, `revocation.md`, `canonical-form.md`, `policydoc.md`, `hostreport.md`, `sshsig.md`, `readauth.md` or `agentdoc.md`, without the `Err` prefix and in capitals with underscores, so that `NotCanonical` is `REFUSAL_NOT_CANONICAL`. The rows give the table that the name comes from. `Replaced`, `Unsupported`, `DuplicateID`, `Unloadable`, `HeldRefused` and `IDMismatch` are not values, because only a host or a caller of the Go package can give them, and neither are the reasons `KeyLine`, `SignatureCount`, `DuplicateSigner`, `CannotVerify`, `OpenSSHMissing` and `OpenSSHUnsupported` of `sshsig.md`, which no upload can reach as a refusal of its own. A new upload with 2 signatures by 1 key reaches `DuplicateSigner`, and a coordinator answers it with `REFUSAL_QUORUM`, because the repeated signer counts once. A value is added when a later procedure needs one. The meaning of a value is the meaning in its table, except for 2 values in the answer of `Narrow`, which no table covers. `REFUSAL_SCOPE` there means that the scope holds no stored head, that the `ca` is not the `routine_ca` of every stored head in the scope, or that an entry is a serial with no issuance record. `REFUSAL_CAP` there means that the entries need more than 16 records. `REFUSAL_CAP` in the answer of `PublishPolicy` or `PublishGrants` means that the upload would store a candidate document beyond a cap of "Candidate documents".
+
+| Value | Number | Meaning |
+|---|---|---|
+| `REFUSAL_UNSPECIFIED` | 0 | The unset value. A response that holds it is refused. |
+| `REFUSAL_NOT_CANONICAL` | 1 | `NotCanonical`, in canonical-form.md. |
+| `REFUSAL_DUPLICATE_KEY` | 2 | `DuplicateKey`, in canonical-form.md. |
+| `REFUSAL_UNKNOWN_FIELD` | 3 | `UnknownField`, in canonical-form.md. |
+| `REFUSAL_MISSING_FIELD` | 4 | `MissingField`, in canonical-form.md. |
+| `REFUSAL_FIELD_TYPE` | 5 | `FieldType`, in canonical-form.md. |
+| `REFUSAL_LIMIT` | 6 | `Limit`, in canonical-form.md and hostreport.md. |
+| `REFUSAL_UNKNOWN_NAMESPACE` | 7 | `UnknownNamespace`, in bundle.md. |
+| `REFUSAL_NAMESPACE` | 8 | `Namespace`, in policydoc.md and sshsig.md. |
+| `REFUSAL_NAME` | 9 | `Name`, in bundle.md, revocation.md, policydoc.md and hostreport.md. |
+| `REFUSAL_KEY` | 10 | `Key`, in bundle.md, revocation.md, policydoc.md and hostreport.md. |
+| `REFUSAL_INVALID` | 11 | `Invalid`, in bundle.md, revocation.md, policydoc.md, hostreport.md and proto.md ("The delegate's certificate" and "The routine certificate"). |
+| `REFUSAL_SCOPE` | 12 | `Scope`, in bundle.md, revocation.md, policydoc.md and hostreport.md, and a grants document for a server with no stored host key document (`PublishGrants`). |
+| `REFUSAL_QUORUM` | 13 | `Quorum`, in bundle.md, revocation.md and policydoc.md. |
+| `REFUSAL_STALE` | 14 | `Stale`, in bundle.md. |
+| `REFUSAL_CHAIN` | 15 | `Chain`, in bundle.md and policydoc.md. |
+| `REFUSAL_STEP` | 16 | `Step`, in bundle.md. |
+| `REFUSAL_EXPIRED` | 17 | `Expired`, in policydoc.md. |
+| `REFUSAL_CAP` | 18 | `Cap`, in revocation.md. |
+| `REFUSAL_NOT_NEWER` | 19 | `NotNewer`, in hostreport.md. |
+| `REFUSAL_ARMOR` | 20 | `Armor`, in sshsig.md. |
+| `REFUSAL_FORMAT` | 21 | `Format`, in sshsig.md. |
+| `REFUSAL_HASH_ALGORITHM` | 22 | `HashAlgorithm`, in sshsig.md. |
+| `REFUSAL_SIGNATURE_ALGORITHM` | 23 | `SignatureAlgorithm`, in sshsig.md. |
+| `REFUSAL_UNTRUSTED_KEY` | 24 | `UntrustedKey`, in sshsig.md and proto.md ("The delegate's certificate" and "The routine certificate"). |
+| `REFUSAL_BAD_SIGNATURE` | 25 | `BadSignature`, in sshsig.md. |
+| `REFUSAL_USER_PRESENCE` | 26 | `UserPresence`, in sshsig.md. |
+| `REFUSAL_OPENSSH_REFUSED` | 27 | `OpenSSHRefused`, in sshsig.md. |
+| `REFUSAL_WINDOW` | 28 | `Window`, in agentdoc.md. |
+| `REFUSAL_RELEASED` | 29 | `Released`, in proto.md ("CAService refusals"). |
+| `REFUSAL_REVOKED` | 30 | `Revoked`, in proto.md ("CAService refusals"). |
+
+`REFUSAL_RELEASED` (29) and `REFUSAL_REVOKED` (30) appear only in `PostResultRequest`. A coordinator MUST NOT send either in any other message, because an older owner client that met one in a `NarrowResponse` or an upload refusal would fail on the name it does not know, and the checks of every response of `OwnerService`, `ApproverService` and `AgentService` refuse both. (no vector: the corpus holds no proto message, and pkg/proto/owner/v1's tests have 1 row for each of the 2 checks)
+
+### The `HostState` enum
+
+| Value | Number | Meaning |
+|---|---|---|
+| `HOST_STATE_UNSPECIFIED` | 0 | The unset value. A response that holds it is refused. |
+| `HOST_STATE_FRESH` | 1 | The host's last report is recent and names a document of the stored chain. |
+| `HOST_STATE_STALE` | 2 | The host's last report is older than the coordinator's freshness window. |
+| `HOST_STATE_OFF_CHAIN` | 3 | The host's last report named a document outside the stored chain. |
+| `HOST_STATE_NEVER_REPORTED` | 4 | The host is enrolled and has sent no report. |
+
+### The `ActivityKind` enum
+
+Each kind of the activity log has 1 value, named from it by replacing the dot with an underscore, except that the `revoke` of the log is `ACTIVITY_KIND_RECORDS_POSTED` and `ACTIVITY_KIND_NARROWED`, because the two are different acts of different keys. `ACTIVITY_KIND_INVITE_CREATED`, `ACTIVITY_KIND_INVITE_CANCELLED` and `ACTIVITY_KIND_CANDIDATE_STORED` are not in the log's list, which has no kind for a change. An invite's approval is derived when it is read and writes no kind of its own, because the publish that approves it is `ACTIVITY_KIND_POLICY_PUBLISHED`. The kind `grants.published`, which is `ACTIVITY_KIND_GRANTS_PUBLISHED`, is a coordinator addition to the log's list, and it means that a grants document became the head of its server's documents, or that `Cosign` stored a delegated grants document, whether short of its quorum or off the path that the recovery rule above gives. A coordinator MUST write it for every grants document that becomes a head and for every delegated grants document that `Cosign` stores, once for each document. A policy document that becomes the head writes `ACTIVITY_KIND_POLICY_PUBLISHED` in the same way, and a candidate document writes `ACTIVITY_KIND_CANDIDATE_STORED` as "Candidate documents" says. (no vector: the coordinator implements this, and the corpus holds no activity log)
+
+| Value | Number | Meaning |
+|---|---|---|
+| `ACTIVITY_KIND_UNSPECIFIED` | 0 | The unset value. A response that holds it is refused. |
+| `ACTIVITY_KIND_POLICY_PUBLISHED` | 1 | A policy document became the head. |
+| `ACTIVITY_KIND_GRANTS_PUBLISHED` | 2 | A grants document became the head of its server's documents, an upload added a signer to a grants document that the coordinator already stores, or, from v0.2, `Cosign` stored a delegated grants document. |
+| `ACTIVITY_KIND_RECORDS_POSTED` | 3 | Revocation records were stored. |
+| `ACTIVITY_KIND_NARROWED` | 4 | The coordinator signed narrowing records. |
+| `ACTIVITY_KIND_HOST_ENROLLED` | 5 | A host was enrolled. |
+| `ACTIVITY_KIND_LOGIN` | 6 | A host reported a login. v0.2, with login reports (hostreport.md, "The login report"). |
+| `ACTIVITY_KIND_REQUEST_CREATED` | 7 | An access request was created. |
+| `ACTIVITY_KIND_REQUEST_APPROVED` | 8 | An access request was approved. |
+| `ACTIVITY_KIND_BREAKGLASS_APPROVED` | 9 | A break-glass request was approved, in place of `ACTIVITY_KIND_REQUEST_APPROVED`. A break-glass request has no command, and its account reaches root on its host (policydoc.md, "What a delegate may sign") under the head that the approval was checked under, so its certificate opens a root shell. |
+| `ACTIVITY_KIND_REQUEST_DENIED` | 10 | An access request was denied. |
+| `ACTIVITY_KIND_KEYS_CHANGED` | 11 | The admin keys or the threshold of a policy changed. |
+| `ACTIVITY_KIND_INVITE_CREATED` | 12 | An invite was stored. |
+| `ACTIVITY_KIND_INVITE_CANCELLED` | 13 | An invite was cancelled, with the reason and the fingerprint of the key that signed the call. |
+| `ACTIVITY_KIND_CANDIDATE_STORED` | 14 | A candidate was stored, or a merge added a signer to the document or to its key list and left it short of its quorum. A completing merge writes only `ACTIVITY_KIND_POLICY_PUBLISHED` or `ACTIVITY_KIND_GRANTS_PUBLISHED`. The `subject` names the document, as `policy v7` or `grants v4 of web1`. |
+
+### The `RequestState` enum
+
+`REQUEST_STATE_EXPIRED` is derived from the `ts` of the request document and the coordinator's clock when the request is read, and it is never stored, so no second source of the fact exists. A request with no approval or denial is expired when its `ts` is more than 15 minutes behind the coordinator's clock, read in whole seconds as agentdoc.md's clock window reads it.
+
+| Value | Number | Meaning |
+|---|---|---|
+| `REQUEST_STATE_UNSPECIFIED` | 0 | The unset value. A message that holds it is refused. |
+| `REQUEST_STATE_PENDING` | 1 | No approval or denial is stored, and the request is not expired. |
+| `REQUEST_STATE_APPROVED` | 2 | A certificate is stored for the request. |
+| `REQUEST_STATE_DENIED` | 3 | The owner denied the request. |
+| `REQUEST_STATE_EXPIRED` | 4 | The request is older than 15 minutes and has no approval or denial. |
+
+### The `InviteState` enum
+
+| Value | Number | Meaning |
+|---|---|---|
+| `INVITE_STATE_UNSPECIFIED` | 0 | The unset value. A message that holds it is refused. |
+| `INVITE_STATE_OPEN` | 1 | The owner created the invite and no agent has joined. The only state in which a join is stored. |
+| `INVITE_STATE_JOINED` | 2 | A join document is stored, and the owner has not published the agent's key. A second join with other bytes and an invite-key signature that verifies over them moves it to `INVITE_STATE_CANCELLED`. |
+| `INVITE_STATE_APPROVED` | 3 | The owner's published policy holds the agent's key. This state is not final, because it is read from the head each time, and `GetInvite` of either service answers it. It is derived when the invite is read and never stored, as the rules of the invite procedures of `OwnerService` say. |
+| `INVITE_STATE_CANCELLED` | 4 | The owner cancelled the invite, or a second use of its join token did. This state is final, and `GetInvite` of either service answers it. |
+| `INVITE_STATE_EXPIRED` | 5 | The invite's life ended, and the invite is not approved. This state is not final, because an expired invite whose agent the head comes to hold reads `INVITE_STATE_APPROVED`. The invite key stops working at the expiry time, so no call of `AgentService` answers it, and the invite reads of `OwnerService` do until the coordinator drops the invite. |
+
+### The `AccessRequest` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `request` | `request` | `Signed` | 1 | Message field with presence. Absent is refused as a payload that is empty. | The request document exactly as the agent signed it, in the namespace `tlmaccess-agent-request`. The payload is at most 2,048 bytes. |
+| `state` | `state` | `RequestState` | 2 | No presence. Absent and unspecified are the same, and an unspecified state is refused. | The coordinator's word on where the request stands. |
+| `cert` | `cert` | `bytes` | 3 | Member of the `approval` oneof. Set when the state is `REQUEST_STATE_APPROVED`, and only then. | The certificate as its signer made it, 1 to 4,096 bytes. |
+| `denied_note` | `deniedNote` | `string` | 4 | Member of the `approval` oneof. Set only when the state is `REQUEST_STATE_DENIED`. | The reason that the owner gave to `DenyRequest`, 1 to 500 bytes of printable ASCII. A denial is not signed, so this is the coordinator's word, and a reader shows it as quoted text. |
+
+`AccessRequest` has no `id`, because the request document holds it. A reader MUST verify the request document under the agent's key in its own copy of the policy and read the `id` from it. An agent MUST verify a certificate against the signed policy before it writes the certificate anywhere. An admin key or a key of a delegation that covers the request must have signed it. When a delegation's key signed it, the checks of `approval.CheckDelegateCert` must hold. When an admin key signed it, the checks of `approval.CheckOwnerCert` must hold. Those checks hold the certificate's issue time to the 15 minutes before the agent's clock, so an agent that reads an approved certificate later than that refuses it and asks again, although the certificate has not ended. That function requires an admin key of the policy head, compared by exact encoding, and then runs the same checks on the certificate itself as `CheckDelegateCert` does. The scope checks of `policydoc.md` and a delegation's grants line do not apply, because the owner's authority is the policy's own. (no vector: the check needs the policy and the certificate)
+
+### The `PublishPolicyRequest` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `policy` | `policy` | `Entry` | 1 | Message field with presence. Absent is refused as an entry with no object. | The policy document and its signatures. The object is at most 4,194,304 bytes. |
+| `keylist` | `keylist` | `Entry` | 2 | Message field with presence. Absent is refused as an entry with no object. | The key list of the policy and its signatures, in the namespace `tlmaccess-keylist`, which the same admin keys sign. The object is at most 73,728 bytes. |
+
+### The `PublishPolicyResponse` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `verdict` | `verdict` | `UploadVerdict` | 1 | No presence. Absent and unspecified are the same, and an unspecified verdict is refused. | The coordinator's decision. |
+| `refusal` | `refusal` | `optional Refusal` | 2 | Explicit presence. Set when the verdict is `UPLOAD_VERDICT_REFUSED` and only then. | Why the upload was refused. |
+| `version` | `version` | `optional uint64` | 3 | Explicit presence. Set when the verdict is not `UPLOAD_VERDICT_REFUSED` and only then. | The version of the policy document, from 1 to 2^53-1. |
+| `keylist_refused` | `keylistRefused` | `bool` | 4 | No presence. Absent and false are the same, which is a refusal of the policy or no refusal. | True when the refusal is of the key list. It is set only when the verdict is `UPLOAD_VERDICT_REFUSED`. |
+
+### The `GetPolicyRequest` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `version` | `version` | `optional uint64` | 1 | Explicit presence. Absent means the head, or the document of `hash`. Present and 0 is refused. | The version to return, from 1 to 2^53-1. It is not sent with `hash`. |
+| `hash` | `hash` | `optional string` | 2 | Explicit presence. Absent means the head, or the version. Present and empty is refused. | The hash of a document of the chain or of a live candidate, as `sha256:` and 64 lower-case hexadecimal digits. It is not sent with `version`. |
+
+### The `GetPolicyResponse` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `policy` | `policy` | `Entry` | 1 | Message field with presence. Absent is refused as an entry with no object. | The stored policy document and its signatures. |
+
+### The `PublishGrantsRequest` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `grants` | `grants` | `Entry` | 1 | Message field with presence. Absent is refused as an entry with no object. | The grants document and its signatures. The object is at most 4,194,304 bytes. |
+
+### The `PublishGrantsResponse` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `verdict` | `verdict` | `UploadVerdict` | 1 | No presence. Absent and unspecified are the same, and an unspecified verdict is refused. | The coordinator's decision. |
+| `refusal` | `refusal` | `optional Refusal` | 2 | Explicit presence. Set when the verdict is `UPLOAD_VERDICT_REFUSED` and only then. | Why the upload was refused. |
+| `hash` | `hash` | `optional string` | 3 | Explicit presence. Set when the verdict is not `UPLOAD_VERDICT_REFUSED` and only then. | The hash of the grants document, as `sha256:` and 64 lower-case hexadecimal digits. |
+
+### The `GetGrantsRequest` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `server` | `server` | `string` | 1 | No presence. Absent and empty are the same, and an empty server is refused. | The server, as a host name. |
+| `hash` | `hash` | `optional string` | 2 | Explicit presence. Absent means the head. Present and empty is refused. | The hash of a stored document or of a live candidate, as `sha256:` and 64 lower-case hexadecimal digits. It is not sent with `if_not`. |
+| `if_not` | `ifNot` | `optional string` | 3 | Explicit presence. Absent means no condition. Present and empty is refused. | A hash in the same form. When the head has it, the answer holds no document. |
+
+### The `GetGrantsResponse` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `grants` | `grants` | `Entry` | 1 | Message field with presence. Unset is legal, because the response alone cannot say whether the request had `if_not`. | The stored grants document, unset only when the request had `if_not` and the head has that hash. |
+
+### The `OwnerServicePostRecordsRequest` message
+
+The name has the service in it because this file describes each message under a heading of its short name, and `HostSyncService` has a `PostRecordsRequest`.
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `entries` | `entries` | `repeated Entry` | 1 | Repeated. Absent is an empty list, which is refused. | Owner and agent revocation records, 1 to 16 per call. The object of each is at most 65,536 bytes. |
+
+### The `RecordResult` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `verdict` | `verdict` | `UploadVerdict` | 1 | No presence. Absent and unspecified are the same, and an unspecified verdict is refused. | The coordinator's decision on this record. |
+| `refusal` | `refusal` | `optional Refusal` | 2 | Explicit presence. Set when the verdict is `UPLOAD_VERDICT_REFUSED` and only then. | Why this record was refused. |
+
+### The `OwnerServicePostRecordsResponse` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `results` | `results` | `repeated RecordResult` | 1 | Repeated. Absent is an empty list, which is refused. | 1 result for each uploaded record, in the order of the request, so there are 1 to 16. |
+
+A coordinator MUST send exactly 1 result for each record of the request, and a client MUST compare the number of results with the number of records it sent, as for `PostRecordsResponse` above. (no vector: the check needs the request that goes with the response)
+
+### The `ListRecordsRequest` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `after` | `after` | `optional string` | 1 | Explicit presence. Absent means the first page. Present and empty is refused. | The `next` of the previous page, an opaque cursor of 1 to 128 printable ASCII characters. |
+| `server` | `server` | `optional string` | 2 | Explicit presence. Absent means every server. Present and empty is refused. | A host name that limits the page to the records of 1 server. |
+
+### The `ListRecordsResponse` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `entries` | `entries` | `repeated Entry` | 1 | Repeated. Absent is an empty list, which is legal at the end of the list. | Records in ascending ID order. Their encoded lengths total at most 524,288. |
+| `next` | `next` | `optional string` | 2 | Explicit presence. Absent means the end of the list. Present and empty is refused. | The cursor for the next page, in the same form as `after`. |
+
+### The `Host` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `name` | `name` | `string` | 1 | No presence. Absent and empty are the same, and an empty name is refused. | The host's name, in the host name grammar. |
+| `enrolled_at` | `enrolledAt` | `uint64` | 2 | No presence. Absent and 0 are the same, and a time of 0 is refused. | When the host was first enrolled, in Unix seconds, from 1 to 2^53-1. |
+| `state` | `state` | `HostState` | 3 | No presence. Absent and unspecified are the same, and an unspecified state is refused. | The host's state, which is advisory. |
+| `applied` | `applied` | `optional string` | 4 | Explicit presence. Absent means the host never reported. | The hash of the grants document that the host's last report named, as `sha256:` and 64 lower-case hexadecimal digits. |
+
+### The `ListHostsRequest` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `after` | `after` | `optional string` | 1 | Explicit presence. Absent means the first page. Present and empty is refused. | The `next` of the previous page, in the form of `ListRecordsRequest.after`. |
+| `limit` | `limit` | `uint32` | 2 | No presence. Absent and 0 are the same, and a limit of 0 is refused. | The most hosts in the page, from 1 to 1,000. |
+
+### The `ListHostsResponse` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `hosts` | `hosts` | `repeated Host` | 1 | Repeated. Absent is an empty list, which is legal. | The hosts of the page. |
+| `next` | `next` | `optional string` | 2 | Explicit presence. Absent means the end of the list. Present and empty is refused. | The cursor for the next page. |
+
+### The `GetCoordinatorKeysRequest` message
+
+`GetCoordinatorKeysRequest` has no fields, so it is written `{}`, and it always passes the request check.
+
+### The `GetCoordinatorKeysResponse` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `sync_keys` | `syncKeys` | `repeated string` | 1 | Repeated. Absent is an empty list. | The current sync keys, at most 4, each an `ssh-ed25519` key line. |
+| `next_sync_key` | `nextSyncKey` | `optional string` | 2 | Explicit presence. Absent means there is none. | The sync key that follows the current ones, an `ssh-ed25519` key line. |
+| `narrowing_key` | `narrowingKey` | `optional string` | 3 | Explicit presence. Absent means the coordinator has none. | The key line of the narrowing key. |
+| `audit_head_keys` | `auditHeadKeys` | `repeated string` | 4 | Repeated. Absent is an empty list. | The current audit-head key and every earlier one, as key lines. |
+
+### The `ActivityEvent` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `at` | `at` | `uint64` | 1 | No presence. Absent and 0 are the same, and a time of 0 is refused. | When the event happened, in Unix seconds, from 1 to 2^53-1. |
+| `kind` | `kind` | `ActivityKind` | 2 | No presence. Absent and unspecified are the same, and an unspecified kind is refused. | What the event records. |
+| `actor` | `actor` | `string` | 3 | No presence. Absent and empty are the same, and an empty actor is refused. | An agent name, `owner`, `console`, or the key ID of a login's certificate. Printable ASCII. |
+| `subject` | `subject` | `string` | 4 | No presence. Absent and empty are the same, and an empty subject is refused. | What the event was done to, such as `account@host` or `policy v3`. Printable ASCII. |
+| `detail` | `detail` | `optional string` | 5 | Explicit presence. Absent means there is none. Present and empty is refused. | Short text, printable ASCII. |
+
+The length of an event is 128 plus twice the length of its `actor`, `subject` and `detail` together, in bytes, and it is an upper bound on the JSON encoding of the event, because a quote or a backslash takes 2 bytes. It is at most 4,096. (no vector: pkg/proto/wire's tests check that the count is never below the encoding)
+
+### The `ListActivityRequest` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `after` | `after` | `optional string` | 1 | Explicit presence. Absent means the first page. Present and empty is refused. | The `next` of the previous page, in the form of `ListRecordsRequest.after`. |
+| `kinds` | `kinds` | `repeated ActivityKind` | 2 | Repeated. Absent is an empty list, which means every kind. | The kinds to return, at most 16, each a known value other than unspecified. |
+| `limit` | `limit` | `uint32` | 3 | No presence. Absent and 0 are the same, and a limit of 0 is refused. | The most events in the page, from 1 to 1,000. |
+
+### The `ListActivityResponse` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `events` | `events` | `repeated ActivityEvent` | 1 | Repeated. Absent is an empty list, which is legal at the end of the list. | The events of the page, newest first. Their lengths total at most 524,288. |
+| `next` | `next` | `optional string` | 2 | Explicit presence. Absent means the end of the list. Present and empty is refused. | The cursor for the next page. |
+
+### The `NarrowLine` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `principal` | `principal` | `string` | 1 | No presence. Absent and empty are the same, and an empty principal is refused. | An `account@host` principal whose account is not reserved. |
+| `command` | `command` | `string` | 2 | No presence. Absent and empty are the same, and an empty command is refused. | The forced command, printable ASCII with no double quote and no backslash, at most 8,192 bytes. |
+
+### The `NarrowEntry` message
+
+`NarrowEntry` holds exactly 1 member of the `shape` oneof, which is 1 of the narrowing shapes of `revocation.md`. The `ca` of the shape is in the request. A `not_after` is in no shape, because the coordinator takes it from its own issuance records and never from the request.
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `serial` | `serial` | `string` | 1 | Member of the `shape` oneof. | The serial of a certificate, a decimal from 1 to 2^64-1 with no sign and no leading zero. |
+| `id` | `id` | `string` | 2 | Member of the `shape` oneof. | A certificate key ID, 1 to 128 printable ASCII characters with no space and no `#` (revocation.md, the `id` row). |
+| `principal` | `principal` | `string` | 3 | Member of the `shape` oneof. | A principal to remove from every line of the CA. |
+| `line` | `line` | `NarrowLine` | 4 | Member of the `shape` oneof. | A principal and a forced command, to remove every line of the CA that gives the principal that command. |
+
+### The `NarrowRequest` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `scope` | `scope` | `string` | 1 | No presence. Absent and empty are the same, and an empty scope is refused. | `tenant` or `server:` followed by a host name. |
+| `ca` | `ca` | `string` | 2 | No presence. Absent and empty are the same, and an empty `ca` is refused. | The key line of the CA that every entry names. |
+| `ts` | `ts` | `uint64` | 3 | No presence. Absent and 0 are the same, and a `ts` of 0 is refused. | The time of the call, in Unix seconds, from 1 to 2^53-1. The call token's body hash covers it. |
+| `entries` | `entries` | `repeated NarrowEntry` | 4 | Repeated. Absent is an empty list, which is refused. | 1 to 1,000 entries. |
+
+### The `NarrowResponse` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `refusal` | `refusal` | `optional Refusal` | 1 | Explicit presence. Set when the coordinator signed nothing, and then `records` is empty. | Why the call was refused. |
+| `records` | `records` | `repeated Entry` | 2 | Repeated. Absent is an empty list, which is refused unless `refusal` is set. | The signed narrowing records, 1 to 16, so that the client can verify them and deliver them by push as well. The object of each is at most 65,536 bytes. |
+
+### The `GetHostReportRequest` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `host` | `host` | `string` | 1 | No presence. Absent and empty are the same, and an empty host is refused. | The host, as a host name. |
+
+### The `GetHostReportResponse` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `report` | `report` | `Signed` | 1 | Message field with presence. Absent is refused as a payload that is empty. | The applied-state report exactly as the host signed it, in the namespace `tlmaccess-host-report`. The payload is at most 17,408 bytes. |
+| `received_at` | `receivedAt` | `uint64` | 2 | No presence. Absent and 0 are the same, and a time of 0 is refused. | When the coordinator received the report, in Unix seconds, from 1 to 2^53-1. It is advisory. |
+
+### The `PutHostKeyRequest` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `key_doc` | `keyDoc` | `Signed` | 1 | Message field with presence. Absent is refused as a payload that is empty. | The host key document and the owner's signature over it. The payload is at most 2,048 bytes. |
+
+### The `PutHostKeyResponse` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `verdict` | `verdict` | `UploadVerdict` | 1 | No presence. Absent and unspecified are the same, and an unspecified verdict is refused. | The coordinator's decision. |
+| `refusal` | `refusal` | `optional Refusal` | 2 | Explicit presence. Set when the verdict is `UPLOAD_VERDICT_REFUSED` and only then. | Why the document was refused. |
+
+### The `GetHostKeyRequest` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `host` | `host` | `string` | 1 | No presence. Absent and empty are the same, and an empty host is refused. | The host, as a host name. |
+
+### The `GetHostKeyResponse` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `key_doc` | `keyDoc` | `Signed` | 1 | Message field with presence. Absent is refused as a payload that is empty. | The host key document exactly as the owner signed it, in the namespace `tlmaccess-host-key`. The payload is at most 2,048 bytes. |
+
+### The `OwnerServiceListRequestsRequest` message
+
+The name has the service in it for the reason that `AgentServiceGetPolicyRequest` has.
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `after` | `after` | `optional string` | 1 | Explicit presence. Absent means the first page. Present and empty is refused. | The `next` of the previous page, in the form of `ListRecordsRequest.after`. |
+| `limit` | `limit` | `uint32` | 2 | No presence. Absent and 0 are the same, and a limit of 0 is refused. | The most requests in the page, from 1 to 100. |
+| `state` | `state` | `optional RequestState` | 3 | Explicit presence. Absent means the pending requests. Present and unspecified is refused. | The state that the requests of the page are in. |
+
+### The `OwnerServiceListRequestsResponse` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `requests` | `requests` | `repeated AccessRequest` | 1 | Repeated. Absent is an empty list, which is legal at the end of the list. | The requests of the page, newest first, at most 100. |
+| `next` | `next` | `optional string` | 2 | Explicit presence. Absent means the end of the list. Present and empty is refused. | The cursor for the next page. |
+
+### The `OwnerServiceGetRequestRequest` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `id` | `id` | `string` | 1 | No presence. Absent and empty are the same, and an empty `id` is refused. | The `id` of a request of the tenant, 32 lower-case hexadecimal characters. |
+
+### The `OwnerServiceGetRequestResponse` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `request` | `request` | `AccessRequest` | 1 | Message field with presence. Absent is refused as a request with no document. | The request. |
+
+### The `ApproveRequestRequest` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `id` | `id` | `string` | 1 | No presence. Absent and empty are the same, and an empty `id` is refused. | The `id` of a pending request, 32 lower-case hexadecimal characters. |
+| `cert` | `cert` | `bytes` | 2 | No presence. Absent and empty are the same, and an empty certificate is refused. | The certificate as its signer made it, 1 to 4,096 bytes, signed by an admin key. |
+
+### The `ApproveRequestResponse` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `verdict` | `verdict` | `UploadVerdict` | 1 | No presence. Absent and unspecified are the same, and an unspecified verdict is refused. | The coordinator's decision. |
+| `refusal` | `refusal` | `optional Refusal` | 2 | Explicit presence. Set when the verdict is `UPLOAD_VERDICT_REFUSED` and only then. | Why the certificate was refused. |
+
+### The `DenyRequestRequest` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `id` | `id` | `string` | 1 | No presence. Absent and empty are the same, and an empty `id` is refused. | The `id` of a pending request, 32 lower-case hexadecimal characters. |
+| `note` | `note` | `optional string` | 2 | Explicit presence. Absent means a denial with no reason. Present and empty is refused. | The reason that the agent is shown, 1 to 500 bytes of printable ASCII. |
+
+### The `DenyRequestResponse` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `verdict` | `verdict` | `UploadVerdict` | 1 | No presence. Absent and unspecified are the same, and an unspecified verdict is refused. | The coordinator's decision. |
+| `refusal` | `refusal` | `optional Refusal` | 2 | Explicit presence. Set when the verdict is `UPLOAD_VERDICT_REFUSED` and only then. | Why the denial was refused. |
+
+### The `CreateInviteRequest` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `invite` | `invite` | `Signed` | 1 | Message field with presence. Absent is refused as a payload that is empty. | The invite document exactly as an admin key signed it, in the namespace `tlmaccess-agent-invite`. The payload is at most 2,048 bytes. |
+| `seal` | `seal` | `bytes` | 2 | No presence. Absent and empty are the same, which is an invite with no seal. | The invite's secret sealed to the owner's devices, as `agentdoc.md`'s "The sealed invite secret" describes, at most 8,192 bytes. A retry sends the bytes of the first call. |
+
+### The `CreateInviteResponse` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `verdict` | `verdict` | `UploadVerdict` | 1 | No presence. Absent and unspecified are the same, and an unspecified verdict is refused. | The coordinator's decision. |
+| `refusal` | `refusal` | `optional Refusal` | 2 | Explicit presence. Set when the verdict is `UPLOAD_VERDICT_REFUSED` and only then. | Why the invite was refused. |
+| `invite_id` | `inviteId` | `optional string` | 3 | Explicit presence. Set when the verdict is not `UPLOAD_VERDICT_REFUSED` and only then. | The invite's id, 32 lower-case hexadecimal characters. |
+| `state` | `state` | `optional InviteState` | 4 | Explicit presence. Set exactly when `invite_id` is. | The invite's state, which for `UPLOAD_VERDICT_DUPLICATE` is its current one. |
+
+### The `StoredInvite` message
+
+An invite as the coordinator holds it. A reader runs `VerifyInvite` on `invite` under the admin keys of its own verified policy, and `VerifyJoin` on `join`, and decides nothing from `state` or `joined_from`.
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `invite` | `invite` | `Signed` | 1 | Message field with presence. Absent is refused as a payload that is empty. | The invite document exactly as the owner signed it. The payload is at most 2,048 bytes. |
+| `state` | `state` | `InviteState` | 2 | No presence. Absent and unspecified are the same, and an unspecified state is refused. | The coordinator's word on where the invite stands. |
+| `join` | `join` | `optional Entry` | 3 | Message field with presence. Absent until an agent has joined. | The join document and its 2 signatures, as the agent signed them. The object is at most 2,048 bytes, and a join with any other number of signatures is refused. It is absent in `INVITE_STATE_OPEN` and present in `INVITE_STATE_JOINED` and `INVITE_STATE_APPROVED`. |
+| `joined_from` | `joinedFrom` | `optional string` | 4 | Explicit presence. Present and empty is refused. | The address that the join came from, as the coordinator saw it, 1 to 64 bytes of printable ASCII. It is set only with a `join`. It is the coordinator's word and advisory. |
+| `seal` | `seal` | `bytes` | 5 | No presence. Absent and empty are the same, which is an invite stored with no seal. | The seal that `CreateInvite` stored with the invite, exactly as the creating device sent it, at most 8,192 bytes. A reader opens it with `agentdoc.OpenInvite`, which judges it, and takes nothing from it before that. |
+
+### The `OwnerServiceGetInviteRequest` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `invite_id` | `inviteId` | `string` | 1 | No presence. Absent and empty are the same, and an empty `invite_id` is refused. | The invite's id, 32 lower-case hexadecimal characters. |
+
+### The `OwnerServiceGetInviteResponse` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `invite` | `invite` | `StoredInvite` | 1 | Message field with presence. Absent is refused as an invite with no document. | The invite. |
+
+### The `InviteRow` message
+
+Every column is advisory.
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `invite_id` | `inviteId` | `string` | 1 | No presence. Absent and empty are the same, and an empty `invite_id` is refused. | The invite's id, 32 lower-case hexadecimal characters. |
+| `agent` | `agent` | `string` | 2 | No presence. Absent and empty are the same, and an empty `agent` is refused. | The name that the invite gives the agent, in the account name grammar. |
+| `state` | `state` | `InviteState` | 3 | No presence. Absent and unspecified are the same, and an unspecified state is refused. | The invite's state. |
+| `expires` | `expires` | `uint64` | 4 | No presence. Absent and 0 are the same, and a time of 0 is refused. | When the invite stops working, in Unix seconds, from 1 to 2^53-1. |
+
+### The `ListInvitesRequest` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `after` | `after` | `optional string` | 1 | Explicit presence. Absent means the first page. Present and empty is refused. | The `next` of the previous page, in the form of `ListRecordsRequest.after`. |
+| `limit` | `limit` | `uint32` | 2 | No presence. Absent and 0 are the same, and a limit of 0 is refused. | The most invites in the page, from 1 to 100. |
+
+### The `ListInvitesResponse` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `invites` | `invites` | `repeated InviteRow` | 1 | Repeated. Absent is an empty list, which is legal at the end of the list. | The rows of the page, newest first by the `ts` of the invite document with the `invite_id` breaking a tie, at most 100. |
+| `next` | `next` | `optional string` | 2 | Explicit presence. Absent means the end of the list. Present and empty is refused. | The cursor for the next page. |
+
+### The `WaitInviteRequest` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `invite_id` | `inviteId` | `string` | 1 | No presence. Absent and empty are the same, and an empty `invite_id` is refused. | The invite's id, 32 lower-case hexadecimal characters. |
+| `state_was` | `stateWas` | `optional InviteState` | 2 | Explicit presence. Absent means the caller holds no state, and the call answers at once. | The state that the caller holds. |
+
+### The `WaitInviteResponse` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `invite` | `invite` | `StoredInvite` | 1 | Message field with presence. Absent is refused as an invite with no document. | The invite. |
+
+### The `CancelReason` enum
+
+The reason is advisory, because the coordinator cannot check a pairing code, and the activity log records it.
+
+| Value | Number | Meaning |
+|---|---|---|
+| `CANCEL_REASON_UNSPECIFIED` | 0 | The unset value. A message that holds it is refused. |
+| `CANCEL_REASON_MISMATCH` | 1 | The owner typed a pairing code that was not the agent's. |
+| `CANCEL_REASON_OWNER` | 2 | The owner chose to cancel. |
+
+### The `CancelInviteRequest` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `invite_id` | `inviteId` | `string` | 1 | No presence. Absent and empty are the same, and an empty `invite_id` is refused. | The invite's id, 32 lower-case hexadecimal characters. |
+| `reason` | `reason` | `CancelReason` | 2 | No presence. Absent and unspecified are the same, and an unspecified reason is refused. | Why the owner's device cancels. |
+
+### The `CancelInviteResponse` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `state` | `state` | `InviteState` | 1 | No presence. Absent and unspecified are the same, and an unspecified state is refused. | The invite's state after the call. It is `INVITE_STATE_CANCELLED` when the cancel took or the invite was already cancelled, and `INVITE_STATE_APPROVED` or `INVITE_STATE_EXPIRED` when the invite had ended first. A cancel never answers `INVITE_STATE_OPEN` or `INVITE_STATE_JOINED`, and the check of the response refuses both. |
+
+### The `ListKeyListsRequest` message
+
+`ListKeyListsRequest` has no fields, so it is written `{}`, and it always passes the request check.
+
+### The `ListKeyListsResponse` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `keylists` | `keylists` | `repeated Entry` | 1 | Repeated. Absent is an empty list. | The latest key list that each admin key of the head signed, at most 16. Each object is at most 73,728 bytes, and each entry holds that key's 1 signature, in the namespace `tlmaccess-keylist`. |
+
+### The `ReportKind` enum
+
+Every value is final when it ships, because a handler refuses a number that names no value (the validation section below), so a value that is added later would be refused by every coordinator that was built before it.
+
+| Value | Number | Meaning |
+|---|---|---|
+| `REPORT_KIND_UNSPECIFIED` | 0 | The unset value. A request that holds it is refused. |
+| `REPORT_KIND_LOGINS` | 1 | The login reports, which the host signs in the namespace `tlmaccess-host-logins`. A host sends them only when its log proves a login, and a login in one is a login. |
+| `REPORT_KIND_CLAIMS` | 2 | The claim reports, which the host signs in the namespace `tlmaccess-host-claims`. A host whose log any local process can write sends these in place of login reports, so a claim proves no login and no reader counts it as one. |
+
+### The `ListLoginReportsRequest` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `host` | `host` | `string` | 1 | No presence. Absent and empty are the same, and an empty host is refused. | The host whose reports are asked for, as a host name. |
+| `kind` | `kind` | `ReportKind` | 2 | No presence. Absent and unspecified are the same, and an unspecified kind is refused. | Whether the page holds login reports or claim reports. |
+| `since` | `since` | `optional uint64` | 3 | Explicit presence. Absent means every report. Present and 0 is refused. | Keeps the reports whose own `ts` is at least this, in Unix seconds, from 1 to 2^53-1. |
+| `after` | `after` | `optional string` | 4 | Explicit presence. Absent means the first page. Present and empty is refused. | The `next` of the previous page, in the form of `ListRecordsRequest.after`. |
+| `limit` | `limit` | `uint32` | 5 | No presence. Absent and 0 are the same, and a limit of 0 is refused. | The most reports in the page, from 1 to 1,000. |
+
+### The `StoredReport` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `report` | `report` | `Signed` | 1 | Message field with presence. Absent is refused as a payload that is empty. | The login report or the claim report exactly as the host signed it. The payload is at most 458,752 bytes, the cap of the larger of the 2 kinds, and a reader holds it to the cap of its kind when it parses it. |
+| `received_at` | `receivedAt` | `uint64` | 2 | No presence. Absent and 0 are the same, and a time of 0 is refused. | When the coordinator received the report, in Unix seconds, from 1 to 2^53-1. It is advisory, except that the order of the list follows it. |
+
+### The `ListLoginReportsResponse` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `reports` | `reports` | `repeated StoredReport` | 1 | Repeated. Absent is an empty list, which is legal. | The reports of the page, oldest received first, at most 1,000. Their lengths by `ReportLen` total at most 786,432. |
+| `next` | `next` | `optional string` | 2 | Explicit presence. Absent means the end of the list. Present and empty is refused. | The cursor for the next page. |
+
+### The `PutKeyHandleRequest` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `handle_doc` | `handleDoc` | `Signed` | 1 | Message field with presence. Absent is refused as a payload that is empty. | The key handle document and the signature of 1 admin key over it. The payload is at most 12,288 bytes. |
+
+### The `PutKeyHandleResponse` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `verdict` | `verdict` | `UploadVerdict` | 1 | No presence. Absent and unspecified are the same, and an unspecified verdict is refused. | The coordinator's decision. |
+| `refusal` | `refusal` | `optional Refusal` | 2 | Explicit presence. Set when the verdict is `UPLOAD_VERDICT_REFUSED` and only then. | Why the document was refused. |
+
+### The `GetKeyHandleRequest` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `tenant` | `tenant` | `string` | 1 | No presence. Absent and empty are the same, and an empty tenant is refused. | The coordinator tenant that holds the document, as the UUID of `readauth.md`, which is not the document's own `tenant`. |
+| `fingerprint` | `fingerprint` | `string` | 2 | No presence. Absent and empty are the same, and an empty fingerprint is refused. | The SHA256 fingerprint of the admin key that the handle is for, `SHA256:` and the 43 characters of the unpadded standard base64 of 32 bytes, as `ssh.FingerprintSHA256` writes it. |
+
+### The `GetKeyHandleResponse` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `handle_doc` | `handleDoc` | `Signed` | 1 | Message field with presence. Absent is refused as a payload that is empty. | The key handle document exactly as the owner signed it, in the namespace `tlmaccess-key-handle`. The payload is at most 12,288 bytes. |
+
+### The `ListChangesRequest` message
+
+`ListChangesRequest` has no fields, so it is written `{}`, and it always passes the request check.
+
+### The `CandidateChange` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `hash` | `hash` | `string` | 1 | No presence. Absent and empty are the same, and an empty hash is refused. | The hash of the candidate policy, as `sha256:` and 64 lower-case hexadecimal digits. |
+| `version` | `version` | `uint64` | 2 | No presence. Absent and 0 are the same, and a version of 0 is refused. | The version of the candidate policy, from 1 to 2^53-1. |
+| `signers` | `signers` | `uint32` | 3 | No presence. Absent and 0 are the same, and a count of 0 is refused. | The number of signatures that the coordinator holds on the candidate, from 1 to 16. |
+| `stored_at` | `storedAt` | `uint64` | 4 | No presence. Absent and 0 are the same, and a time of 0 is refused. | When the coordinator stored the candidate, in Unix seconds, from 1 to 2^53-1. |
+
+### The `ListChangesResponse` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `changes` | `changes` | `repeated CandidateChange` | 1 | Repeated. Absent is an empty list, which is legal when there is no candidate. | The live candidate policies of the tenant, newest first by `stored_at` with the hash breaking a tie, at most 16. |
+
+### The `ListCandidateGrantsRequest` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `after` | `after` | `optional string` | 1 | Explicit presence. Absent means the first page. Present and empty is refused. | The `next` of the previous page, in the form of `ListRecordsRequest.after`. |
+| `limit` | `limit` | `uint32` | 2 | No presence. Absent and 0 are the same, and a limit of 0 is refused. | The most grants in the page, from 1 to 100. |
+| `server` | `server` | `optional string` | 3 | Explicit presence. Absent means every server of the tenant. Present and empty is refused. | The server to list, as a host name. |
+
+### The `CandidateGrant` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `server` | `server` | `string` | 1 | No presence. Absent and empty are the same, and an empty server is refused. | The server that the candidate belongs to, as a host name. |
+| `hash` | `hash` | `string` | 2 | No presence. Absent and empty are the same, and an empty hash is refused. | The hash of the candidate grants document, as `sha256:` and 64 lower-case hexadecimal digits. |
+| `fingerprint` | `fingerprint` | `string` | 3 | No presence. Absent and empty are the same, and an empty fingerprint is refused. | The SHA256 fingerprint of the admin key that the candidate is charged to, in the spelling of `GetKeyHandleRequest.fingerprint`. |
+
+### The `ListCandidateGrantsResponse` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `grants` | `grants` | `repeated CandidateGrant` | 1 | Repeated. Absent is an empty list, which is legal at the end of the list. | The candidates of the page, by server and then by hash, at most 100. |
+| `next` | `next` | `optional string` | 2 | Explicit presence. Absent means the end of the list. Present and empty is refused. | The cursor for the next page. |
+
+### OwnerService validation
+
+The checks below are run as the validation section above says, by a handler on a request and by a client on a response. The entry check, the signed check and the hash check are the ones given there. The check of a verdict, the check of a cursor, the check of a key line and the check of a limit are shared by several messages, and the table gives them first. A message that is not named has no check of its own.
+
+| Check | What it refuses |
+|---|---|
+| Verdict check, given a verdict and a refusal | A verdict that is `UPLOAD_VERDICT_UNSPECIFIED` or a number that names no value. A refusal on a verdict that is not `UPLOAD_VERDICT_REFUSED`. A `UPLOAD_VERDICT_REFUSED` with no refusal. A refusal that is `REFUSAL_UNSPECIFIED`, `REFUSAL_RELEASED`, `REFUSAL_REVOKED` or a number that names no value. |
+| Cursor check | A cursor that is present and empty, longer than 128 bytes, or not printable ASCII. |
+| Key line check | A string that is not 1 key line in the 1 spelling of `revocation.md`. The sync key check also refuses a key that is not `ssh-ed25519`. |
+| Limit check | A limit below 1 or above 1,000. |
+| PublishPolicyRequest | A `policy` that fails the entry check with a limit of 4,194,304. A `keylist` that fails the entry check with a limit of 73,728. |
+| PublishPolicyResponse | A failed verdict check. A `version` that is set on a refusal or missing on any other verdict. A `version` that is 0 or above 2^53-1. A `keylist_refused` that is true when the verdict is not `UPLOAD_VERDICT_REFUSED`. |
+| GetPolicyRequest | A `version` that is present and is 0 or above 2^53-1. A `hash` that is present and fails the hash check. A request that sets both. |
+| GetPolicyResponse | A `policy` that fails the entry check with a limit of 4,194,304. |
+| PublishGrantsRequest | A `grants` that fails the entry check with a limit of 4,194,304. |
+| PublishGrantsResponse | A failed verdict check. A `hash` that is set on a refusal or missing on any other verdict. A `hash` that fails the hash check. |
+| GetGrantsRequest | A `server` that is not a host name. A `hash` or `if_not` that is present and fails the hash check. A request that sets both. |
+| GetGrantsResponse | A `grants` that is set and fails the entry check with a limit of 4,194,304. An unset `grants` passes. |
+| OwnerServicePostRecordsRequest | No entries. More than 16 entries. An entry that fails the entry check with a limit of 65,536. |
+| OwnerServicePostRecordsResponse | No results. More than 16 results. A result that fails the verdict check. |
+| ListRecordsRequest | A failed cursor check on `after`. A `server` that is present and is not a host name. |
+| ListRecordsResponse | An entry that fails the entry check with a limit of 65,536. A total encoded length of the entries above 524,288. A failed cursor check on `next`. No entries passes. |
+| ListHostsRequest | A failed cursor check on `after`. A failed limit check. |
+| ListHostsResponse | A host whose `name` is not a host name, whose `applied` is present and fails the hash check, whose `enrolled_at` is 0 or above 2^53-1, or whose `state` is unspecified or a number that names no value. A failed cursor check on `next`. |
+| GetCoordinatorKeysRequest | Nothing. This always passes. |
+| GetCoordinatorKeysResponse | More than 4 `sync_keys`. A `sync_keys` or `next_sync_key` that fails the sync key check. A `narrowing_key` or an `audit_head_keys` element that fails the key line check. |
+| ListActivityRequest | A failed cursor check on `after`. More than 16 `kinds`, or a kind that is unspecified or a number that names no value. A failed limit check. |
+| ListActivityResponse | An event whose `at` is 0 or above 2^53-1, whose `kind` is unspecified or a number that names no value, whose `actor` or `subject` is empty or not printable ASCII, whose `detail` is present and empty or not printable ASCII, or whose length is above 4,096. A total length of the events above 524,288. A failed cursor check on `next`. No events passes. |
+| NarrowRequest | A `scope` that is neither `tenant` nor `server:` and a host name. A `ca` that fails the key line check. A `ts` of 0 or above 2^53-1. No entries, or more than 1,000. An entry with no shape. A `serial` that is not a decimal from 1 to 2^64-1 with no leading zero. An `id` that is not 1 to 128 printable ASCII characters without a space. A `principal`, or the principal of a `line`, that is not `account@host` with an account of `[a-z_][a-z0-9_+-]{0,40}` that is not reserved. The command of a `line` that is empty, longer than 8,192 bytes, or not printable ASCII without a double quote and a backslash. |
+| NarrowResponse | A `refusal` that is present and is unspecified, `REFUSAL_RELEASED`, `REFUSAL_REVOKED` or a number that names no value. A `refusal` with records. Without a refusal, no records, more than 16 records, or a record that fails the entry check with a limit of 65,536. |
+| GetHostReportRequest and GetHostKeyRequest | A `host` that is not a host name. |
+| GetHostReportResponse | A `report` that fails the signed check with a limit of 17,408. A `received_at` of 0 or above 2^53-1. |
+| PutHostKeyRequest and GetHostKeyResponse | A `key_doc` that fails the signed check with a limit of 2,048. |
+| PutHostKeyResponse | A failed verdict check. |
+| OwnerServiceListRequestsRequest | A failed cursor check on `after`. A `limit` below 1 or above 100. A `state` that is present and is unspecified or a number that names no value. |
+| OwnerServiceListRequestsResponse | More than 100 requests. A request that fails the `AccessRequest` check. A failed cursor check on `next`. No requests passes. |
+| OwnerServiceGetRequestRequest | An `id` that is not 32 lower-case hexadecimal characters. |
+| OwnerServiceGetRequestResponse | A `request` that fails the `AccessRequest` check. |
+| ApproveRequestRequest | An `id` that is not 32 lower-case hexadecimal characters. A `cert` that is empty or longer than 4,096 bytes. |
+| ApproveRequestResponse and DenyRequestResponse | A failed verdict check. |
+| DenyRequestRequest | An `id` that is not 32 lower-case hexadecimal characters. A `note` that is present and is empty, longer than 500 bytes or not printable ASCII. |
+| CreateInviteRequest | An `invite` that fails the signed check with a limit of 2,048. A `seal` longer than 8,192 bytes. |
+| CreateInviteResponse | A failed verdict check. An `invite_id` that is set on a refusal or missing on any other verdict, or is not 32 lower-case hexadecimal characters. A `state` that is not set exactly when `invite_id` is, or that is unspecified or a number that names no value. |
+| StoredInvite | An `invite` that fails the signed check with a limit of 2,048. A `seal` longer than 8,192 bytes. A `state` that is unspecified or a number that names no value. A `join` that is set and fails the entry check with a limit of 2,048 or has any number of signatures but 2. A `join` that is set when the state is `INVITE_STATE_OPEN`, or missing when it is `INVITE_STATE_JOINED` or `INVITE_STATE_APPROVED`. A `joined_from` that is present with no `join`, is empty, is longer than 64 bytes or is not printable ASCII, where the length is checked before the text is scanned. |
+| OwnerServiceGetInviteRequest | An `invite_id` that is not 32 lower-case hexadecimal characters. |
+| OwnerServiceGetInviteResponse and WaitInviteResponse | An `invite` that fails the `StoredInvite` check. |
+| ListInvitesRequest | A failed cursor check on `after`. A `limit` below 1 or above 100. |
+| ListInvitesResponse | More than 100 rows. A row whose `invite_id` is not 32 lower-case hexadecimal characters, whose `agent` is not in the account name grammar, whose `state` is unspecified or a number that names no value, or whose `expires` is 0 or above 2^53-1. A failed cursor check on `next`. No rows passes. |
+| WaitInviteRequest | An `invite_id` that is not 32 lower-case hexadecimal characters. A `state_was` that is present and is unspecified or a number that names no value. |
+| CancelInviteRequest | An `invite_id` that is not 32 lower-case hexadecimal characters. A `reason` that is unspecified or a number that names no value. |
+| CancelInviteResponse | A `state` that is unspecified or a number that names no value. A `state` of `INVITE_STATE_OPEN` or `INVITE_STATE_JOINED`. |
+| ListKeyListsRequest | Nothing. This always passes. |
+| ListKeyListsResponse | More than 16 `keylists`. An entry that fails the entry check with a limit of 73,728, or that does not hold exactly 1 signature. No keylists passes. |
+| ListLoginReportsRequest | A `host` that is not a host name. A `kind` that is unspecified or a number that names no value. A `since` that is present and is 0 or above 2^53-1. A failed cursor check on `after`. A failed limit check. |
+| ListLoginReportsResponse | More than 1,000 `reports`. A report whose `report` fails the signed check with a limit of 458,752, or whose `received_at` is 0 or above 2^53-1. A total length of the reports above 786,432 by `ReportLen`. A failed cursor check on `next`. No reports passes. |
+| PutKeyHandleRequest and GetKeyHandleResponse | A `handle_doc` that fails the signed check with a limit of 12,288. |
+| PutKeyHandleResponse | A failed verdict check. |
+| GetKeyHandleRequest | A `tenant` that is not a coordinator tenant, the UUID of `readauth.md`. A `fingerprint` that is not `SHA256:` and the unpadded standard base64 of 32 bytes in its one spelling, which is 43 characters whose last one has no bit past the 32 bytes. A string of any other length is refused before it is decoded. |
+| ListChangesRequest | Nothing. This always passes. |
+| ListChangesResponse | More than 16 `changes`. A change that fails the `CandidateChange` check. No changes passes. |
+| CandidateChange | A `hash` that fails the hash check. A `version` or `stored_at` that is 0 or above 2^53-1. A `signers` below 1 or above 16. |
+| ListCandidateGrantsRequest | A failed cursor check on `after`. A `limit` below 1 or above 100. A `server` that is present and is not a host name. |
+| ListCandidateGrantsResponse | More than 100 `grants`. A grant that fails the `CandidateGrant` check. A failed cursor check on `next`. No grants passes. |
+| CandidateGrant | A `server` that is not a host name. A `hash` that fails the hash check. A `fingerprint` that fails the fingerprint check of `GetKeyHandleRequest`. |
+| AccessRequest | A `request` that fails the signed check with a limit of 2,048. A `state` that fails the enum check. A `cert` that is set when the state is not `REQUEST_STATE_APPROVED`, or missing when it is. A `cert` that fails the certificate check. A `denied_note` that is set when the state is not `REQUEST_STATE_DENIED`, or that is empty, longer than 500 bytes or not printable ASCII. |
+
+A receiver MUST refuse every message that the table says its check refuses, and MUST NOT refuse a message that the table says passes. A handler gives `invalid_argument` and a client gives `internal`. (no vector: the corpus holds no proto message, and pkg/proto/owner/v1's tests have 1 row for each refusal in this table)
+
+### OwnerService refusals
+
+The Connect codes are those of the refusals section above, with these additions. A request that is not authenticated is `unauthenticated`, as `readauth.md` says, and so is a call token whose spend ID is already spent, so a replay learns nothing, and `GetKeyHandle` is never one, because it takes no token. A `GetPolicy` or `GetGrants` for a version or hash that is not stored is `not_found`, and a hash of a candidate that is not live, as the subsection "Candidate documents" defines it, counts as one that is not stored. So is a `GetHostReport` for a host with no accepted report, a `GetHostKey` for a host with no document that counts, a `GetKeyHandle` for a tenant and key with no document that counts, and a `ListLoginReports` for a host that the tenant has not enrolled. A `GetRequest`, `ApproveRequest` or `DenyRequest` for an `id` that is not stored is `not_found`, and so is a `GetInvite`, `WaitInvite` or `CancelInvite` for an `invite_id` that is not stored. A `Narrow` whose `ts` is outside the window is `failed_precondition`, and so is a `Narrow` whose scope holds a stored head that names no narrowing key, a `PostRecords` for a tenant or server with no stored head and a `PutKeyHandle` for a tenant with none. A `GetKeyHandle` from a source over its rate is `resource_exhausted`, and so is a `GetKeyHandle` that the coordinator limits by the tenant it names, because it has no room to track the source, unless the request names a stored handle. A record, a grants document, a policy document or a key list whose signatures name a namespace that the procedure does not take, or more than 1 namespace, is `invalid_argument`. Every other refusal of a document, a record or a narrowing is a response with a `Refusal`, and not an error.
+
+### OwnerService examples
+
+An upload that is stored, and one that is refused, are written as follows. `version` is a `uint64`, so it is a JSON string.
+
+```
+{"verdict":"UPLOAD_VERDICT_STORED","version":"3"}
+{"verdict":"UPLOAD_VERDICT_REFUSED","refusal":"REFUSAL_QUORUM"}
+```
+
+A `Narrow` request that removes 1 certificate ID and 1 line, with the CA key line cut short here, and the refusal that it gets when the scope holds no head.
+
+```
+{"scope":"server:web1","ca":"ssh-ed25519 AAAA...","ts":"1700000000","entries":[{"id":"deploy-1201"},{"line":{"principal":"deploy@web1","command":"/usr/bin/backup"}}]}
+{"refusal":"REFUSAL_SCOPE"}
+```
+
+A `ListLoginReports` request for the login reports of a host from a time on, and a page of 1 report with the payload and the signature cut short here. `since` and `receivedAt` are `uint64`, so they are JSON strings, and `kind` is the name of its value.
+
+```
+{"host":"web1","kind":"REPORT_KIND_LOGINS","since":"1700000000","limit":1000}
+{"reports":[{"report":{"payload":"eyJob3N0Ijoid2ViMSIs...","sig":"LS0tLS1CRUdJTiBTU0hTSUc..."},"receivedAt":"1700000050"}],"next":"c"}
+```
+
+## The AgentService schema
+
+`tilism/access/agent/v1/agent.proto` defines the package `tilism.access.agent.v1`, which holds the service `AgentService` that an agent's `tlmaccess` client calls. It uses the same wire, the same JSON encoding, the same caps rules and the same `Entry` and `Signed` messages as the sections above, and it takes `UploadVerdict`, `Refusal`, `RequestState`, `InviteState` and `AccessRequest` from `OwnerService` where it needs them. This part gives what differs. Every document that travels in this service is signed in a namespace of its own, and the formats of the request, ask, join and invite documents are specified with `pkg/agentdoc`, so this part gives only their envelopes, their caps and the rules of the procedures. (no vector: the corpus holds no proto message)
+
+### Procedures and paths
+
+Every procedure is unary. The service name is `tilism.access.agent.v1.AgentService`, so the paths are these.
+
+| Path | Method |
+|---|---|
+| `/tilism.access.agent.v1.AgentService/CreateRequest` | `CreateRequest` |
+| `/tilism.access.agent.v1.AgentService/GetRequest` | `GetRequest` |
+| `/tilism.access.agent.v1.AgentService/WaitRequest` | `WaitRequest` |
+| `/tilism.access.agent.v1.AgentService/ListRequests` | `ListRequests` |
+| `/tilism.access.agent.v1.AgentService/GetPolicy` | `GetPolicy` |
+| `/tilism.access.agent.v1.AgentService/GetHostKey` | `GetHostKey` |
+| `/tilism.access.agent.v1.AgentService/RequestCert` | `RequestCert` |
+| `/tilism.access.agent.v1.AgentService/JoinInvite` | `JoinInvite` |
+| `/tilism.access.agent.v1.AgentService/GetInvite` | `GetInvite` |
+
+### Who may call AgentService
+
+A procedure with the method option `idempotency_level = NO_SIDE_EFFECTS` takes a read token, and every other procedure takes a call token, as `readauth.md` says. For every procedure but `JoinInvite` and `GetInvite`, a coordinator MUST accept a token only when it is signed by the key of an agent in the `agents` object of the tenant's stored policy head, compared by the exact encoding of the key, and the caller is that agent. A key appears in 1 place of a policy (`policydoc.md`), so the caller is never ambiguous. A coordinator MUST NOT accept an admin key, a read key or a delegation key for any procedure of this service. A coordinator MUST NOT accept an agent token while the head has expired. It answers a token that verifies under the key of an agent of that head with `permission_denied` that names `Expired`, before any procedure runs, and any other token with `unauthenticated`, so that an agent can tell that the owner's policy lapsed from a key that is wrong, and nothing runs for either. `OwnerService` reads an expired head's keys only so that the owner can publish its renewal, and no procedure of this service publishes a policy, so an expired head admits no agent. (no vector: the coordinator holds the keys and `readauth.md` leaves the key policy to the verifier)
+
+`JoinInvite` and `GetInvite` take a third kind of key, the invite key, in place of an agent key, and no other procedure does. A coordinator MUST take the invite from the key that signed the token and never from the request. It MUST accept the invite key for `GetInvite` until the invite's expiry time, whatever the invite's state, so that `tlmaccess init` can stop with the reason when the invite is `INVITE_STATE_APPROVED` or `INVITE_STATE_CANCELLED`. It MUST accept the invite key for `JoinInvite` only while the invite is `INVITE_STATE_OPEN` or `INVITE_STATE_JOINED` and before its expiry time, so that a second use of the join token reaches `JoinInvite`'s rule below and cancels the invite, and MUST check the state again in the transaction that stores the join document, so that 2 concurrent calls cannot both join. That transaction takes the tenant's policy head row `FOR SHARE` before the invite row `FOR UPDATE`, which is the order of the invite procedures of `OwnerService`. (no vector: the check needs the coordinator's stored invite)
+
+A procedure that takes an `id` MUST answer `not_found` for an `id` that is another agent's, as it does for an unknown one, so that no procedure of this service reads beyond the caller's own requests. The token only says who is calling. A coordinator MUST read the tenant and the agent of a request from the verified document and never from the envelope, and the state in an answer is its word, so a reader decides nothing from it. (no vector: the coordinator implements this)
+
+### The `AgentService` service
+
+The caps are in bytes, and the default of 1,048,576 applies where the method has no option for it.
+
+| Method | Request | Response | Token | Request cap | Response cap | Meaning |
+|---|---|---|---|---|---|---|
+| `CreateRequest` | `CreateRequestRequest` | `CreateRequestResponse` | call | 1,048,576 (default) | 1,048,576 (default) | Stores the agent's signed request, in the namespace `tlmaccess-agent-request`. |
+| `GetRequest` | `GetRequestRequest` | `GetRequestResponse` | read | 1,048,576 (default) | 1,048,576 (default) | Returns 1 of the agent's own requests. |
+| `WaitRequest` | `WaitRequestRequest` | `WaitRequestResponse` | read | 1,048,576 (default) | 1,048,576 (default) | Returns 1 of the agent's own requests, held for up to 25 seconds as `Fetch` is. |
+| `ListRequests` | `ListRequestsRequest` | `ListRequestsResponse` | read | 1,048,576 (default) | 2,097,152 (2 MiB) | Pages through the agent's own requests, newest first. |
+| `GetPolicy` | `AgentServiceGetPolicyRequest` | `AgentServiceGetPolicyResponse` | read | 1,048,576 (default) | 5,767,168 (5.5 MiB) | Returns a stored policy document, the head when no version is named. |
+| `GetHostKey` | `AgentServiceGetHostKeyRequest` | `AgentServiceGetHostKeyResponse` | read | 1,048,576 (default) | 1,048,576 (default) | Returns the host key document that the coordinator holds for a host. |
+| `RequestCert` | `RequestCertRequest` | `RequestCertResponse` | call | 1,048,576 (default) | 1,048,576 (default) | Relays the agent's signed ask to the CA, and returns the certificate that the CA issued, held for up to 25 seconds. |
+| `JoinInvite` | `JoinInviteRequest` | `JoinInviteResponse` | call | 1,048,576 (default) | 1,048,576 (default) | Binds a new agent key to an open invite, in the namespace `tlmaccess-agent-join`. |
+| `GetInvite` | `GetInviteRequest` | `GetInviteResponse` | read | 1,048,576 (default) | 1,048,576 (default) | Returns the state of the invite of the calling invite key. |
+
+The cap of 2,097,152 holds a page of 100 requests at their largest, as `ListRequestsResponse` below limits them, each with its document, its signature and its certificate at the caps below. The cap of 5,767,168 is that of a policy entry, as for `OwnerService.GetPolicy`. The tests of `pkg/proto/wire` build the largest message that the validation accepts for each of the 2 caps that are not the default, and check that its JSON encoding fits. (no vector: the corpus holds no proto message)
+
+`WaitRequest` is the long-poll of `GetRequest`, with the shape of `Fetch`'s hold. It answers at once when the request's state differs from `state_was`, or when `state_was` is absent. Otherwise a coordinator MUST hold the call for up to 25 seconds, answer as soon as the state changes, and answer with the request as it is when the hold ends, changed or not. A coordinator holds at most 2 calls of 1 agent at once, and answers a further call at once with the request as it is. A hold on a pending request ends at the request's expiry, 15 minutes after its `ts`, at the latest, and answers with `REQUEST_STATE_EXPIRED`, because the expiry is derived and fires no event that would wake a hold. A client that sets a timeout needs one above 25 seconds, as for `Fetch`. (no vector: the coordinator implements this)
+
+`ListRequests` gives the agent's own requests, newest first, under the paging rule of `ListRecords` above, with a `limit` from 1 to 100. A cursor of this service is text that only the coordinator reads. (no vector: the coordinator implements this)
+
+`GetPolicy` returns the stored policy document of the version, or of the head, exactly as the owner signed it, and an agent verifies it as `policydoc.md` says, because the coordinator's word decides nothing. An agent that holds an older version walks the chain forward, because each document must follow its predecessor. With `if_not` set and the head's hash equal to it, the answer holds no document. A request with no `if_not` for a version that is not stored MUST be answered with `not_found`, and never with an answer that holds no document. A client that sent no `if_not` MUST refuse an answer that holds none. The agent receives the whole policy document and not a view of it, so it sees every host's name and address, which accounts reach root, the other agents' names and keys, each delegation's keys and scope, and the admin keys. (no vector: the coordinator implements this, and the second rule needs the request that goes with the response)
+
+`GetHostKey` returns the document of `hostreport.md` that the owner signed in the namespace `tlmaccess-host-key`, as `OwnerService.GetHostKey` does, and a coordinator MUST answer `not_found` when it holds none that counts. The document names the host's report key and not sshd's host key, so it is no pin. An agent trusts a host's key only through the host's certificate (bundle.md, `host_cert`), with `@cert-authority` lines in its `known_hosts` that name the admin keys of the policy document that it verified, which every grants document copies, under the patterns of each host's name, `names` and `addrs`, and through nothing else. An agent can't reach a host that serves no host certificate, by `host_cert` or `host_cert_keep`, until the owner certifies that host. (no vector: the coordinator implements this)
+
+### The `CreateRequestRequest` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `request` | `request` | `Signed` | 1 | Message field with presence. Absent is refused as a payload that is empty. | The request document and the agent's signature over it, in the namespace `tlmaccess-agent-request`. The payload is at most 2,048 bytes. |
+
+### The `CreateRequestResponse` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `verdict` | `verdict` | `UploadVerdict` | 1 | No presence. Absent and unspecified are the same, and an unspecified verdict is refused. | The coordinator's decision. |
+| `refusal` | `refusal` | `optional Refusal` | 2 | Explicit presence. Set when the verdict is `UPLOAD_VERDICT_REFUSED` and only then. | Why the request was refused. |
+| `id` | `id` | `optional string` | 3 | Explicit presence. Set when the verdict is not `UPLOAD_VERDICT_REFUSED` and only then. | The request's `id` from the document, 32 lower-case hexadecimal characters. |
+| `state` | `state` | `optional RequestState` | 4 | Explicit presence. Set exactly when `id` is. | The request's state, which for `UPLOAD_VERDICT_DUPLICATE` is its current one. |
+
+### The `GetRequestRequest` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `id` | `id` | `string` | 1 | No presence. Absent and empty are the same, and an empty `id` is refused. | The `id` of 1 of the agent's own requests, 32 lower-case hexadecimal characters. |
+
+### The `GetRequestResponse` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `request` | `request` | `AccessRequest` | 1 | Message field with presence. Absent is refused as a request with no document. | The request. |
+
+### The `WaitRequestRequest` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `id` | `id` | `string` | 1 | No presence. Absent and empty are the same, and an empty `id` is refused. | The `id` of 1 of the agent's own requests. |
+| `state_was` | `stateWas` | `optional RequestState` | 2 | Explicit presence. Absent means the caller holds no state, and the call answers at once. | The state that the caller holds. |
+
+### The `WaitRequestResponse` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `request` | `request` | `AccessRequest` | 1 | Message field with presence. Absent is refused as a request with no document. | The request. |
+
+### The `ListRequestsRequest` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `after` | `after` | `optional string` | 1 | Explicit presence. Absent means the first page. Present and empty is refused. | The `next` of the previous page, in the form of `ListRecordsRequest.after`. |
+| `limit` | `limit` | `uint32` | 2 | No presence. Absent and 0 are the same, and a limit of 0 is refused. | The most requests in the page, from 1 to 100. |
+
+### The `ListRequestsResponse` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `requests` | `requests` | `repeated AccessRequest` | 1 | Repeated. Absent is an empty list, which is legal at the end of the list. | The requests of the page, newest first, at most 100. |
+| `next` | `next` | `optional string` | 2 | Explicit presence. Absent means the end of the list. Present and empty is refused. | The cursor for the next page. |
+
+### The `AgentServiceGetPolicyRequest` message
+
+The name has the service in it because this file describes each message under a heading of its short name, and `OwnerService` has a `GetPolicyRequest`, which has no `if_not`.
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `version` | `version` | `optional uint64` | 1 | Explicit presence. Absent means the head. Present and 0 is refused. | The version to return, from 1 to 2^53-1. It is not sent with `if_not`. |
+| `if_not` | `ifNot` | `optional string` | 2 | Explicit presence. Absent means no condition. Present and empty is refused. | The hash of a policy document, as `sha256:` and 64 lower-case hexadecimal digits. When the head has it, the answer holds no document. |
+
+### The `AgentServiceGetPolicyResponse` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `policy` | `policy` | `Entry` | 1 | Message field with presence. Unset is legal, because the response alone cannot say whether the request had `if_not`. | The stored policy document, unset only when the request had `if_not` and the head has that hash. The object is at most 4,194,304 bytes. |
+
+### The `AgentServiceGetHostKeyRequest` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `host` | `host` | `string` | 1 | No presence. Absent and empty are the same, and an empty host is refused. | The host, as a host name. |
+
+### The `AgentServiceGetHostKeyResponse` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `key_doc` | `keyDoc` | `Signed` | 1 | Message field with presence. Absent is refused as a payload that is empty. | The host key document exactly as the owner signed it, in the namespace `tlmaccess-host-key`. The payload is at most 2,048 bytes. |
+
+### The `RequestCertRequest` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `ask` | `ask` | `Signed` | 1 | Message field with presence. Absent is refused as a payload that is empty. | The agent's ask document and its signature, in the namespace `tlmaccess-cert-ask`. The payload is at most 4,096 bytes. The coordinator does not alter the ask, and decodes it only to check a posted cert, as "The `CAService` service" says. |
+
+`RequestCert` is 1 call. The coordinator relays the ask to the CA, which only makes outbound connections, through the jobs of `CAService`, and the CA decides. The coordinator holds the call for up to 25 seconds, and at most 8 calls of 1 agent at once, so a further call ends at once, and a call that ends with no result is `unavailable`, which a client retries with the same bytes. The ask holds a 16-byte `id` and a `ts`, and the CA refuses a `ts` outside its window and remembers each spent `id` for that window. A retry of the same signed bytes, after a lost answer, gets the certificate that the CA already issued for that `id` and spends nothing, and a new `id` is a new certificate. A refusal of the CA is `permission_denied`, as "CAService refusals" says. A coordinator MUST NOT issue, re-sign or alter anything of what the CA returns, and MUST record a certificate and answer the held call with it in 1 transaction, as `PostResult` below says. A client that sets a timeout needs one above 25 seconds, as for `Fetch`. (no vector: the coordinator and the CA implement this)
+
+### The `RequestCertResponse` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `certs` | `certs` | `repeated bytes` | 1 | Repeated. Absent is an empty list, which is refused. | The certificate that the CA issued, exactly 1, 1 to 4,096 bytes and as the CA made it. The field is repeated in the published schema, and the validation holds it to 1, because 1 ask names 1 command. |
+| `not_after` | `notAfter` | `uint64` | 2 | No presence. Absent and 0 are the same, and a time of 0 is refused. | When the certificate ends, in Unix seconds, from 1 to 2^53-1. |
+
+### The routine certificate
+
+The certificate that the routine CA signs for an ask, under a routine grant or an envelope grant, is an OpenSSH user certificate in the wire form of "The delegate's certificate", and it has the same shape, which internal/certshape holds for both. `pkg/routinecert` is the only code that decides what it holds. `routinecert.Build` makes the unsigned certificate from the policy head that the CA verified and the ask that `agentdoc.VerifyAsk` returned, and `routinecert.Check` accepts a certificate only when `Build` makes the same one for the same head and ask, so that the CA and the agent cannot disagree about its shape. Nothing in it comes from the coordinator. A CA MUST sign no certificate that has other fields than these, and an agent MUST NOT use one. (no vector: the corpus holds no certificate; pkg/routinecert's tests hold each field)
+
+| Field | Value |
+|---|---|
+| type | A user certificate. |
+| key | The agent's key in the policy head. |
+| key ID | The agent's name, which an `id` entry of a revocation record revokes (`revocation.md`). |
+| serial | The first 8 bytes of the ask's `id`, as an unsigned integer. An ask whose first 8 bytes are 0 gets no certificate, because a KRL cannot hold serial 0. |
+| principals | The 1 principal `account@host` of the ask. |
+| `valid_after` | The time of issue minus 60 seconds, which covers a host whose clock runs behind. |
+| `valid_before` | The time of issue plus the ask's `ttl_s`, or the head's `expires` when that is earlier. "What the routine CA may issue" in `policydoc.md` holds `ttl_s` to the grant's, and the ask's format holds it to at least 60 (`agentdoc.md`), which is the floor: `Build` adds none, because a shorter certificate gives less. A certificate ends no later than the head that judged it, so that a coordinator that withholds a newer head cannot get one that outlives this head by up to the grant's lifetime. `Build` clamps the lifetime and does not refuse it, so that a login asked for in the last day of a head still works, and a host drops the routine CA's line when its grants document expires anyway. A time of issue at or after the head's `expires` gets no certificate. |
+| critical options | `source-address` set to the agent's `from` in the head when it has one, `force-command` set to the ask's `command` when it has one, and no other. An envelope grant's certificate always has a `force-command`, because the grant lists its commands. |
+| extensions | `permit-pty` and no other, which is what a host's `restrict,pty` line of the routine CA allows (bundle.md). |
+
+`Check` takes the head, the caller's tenant, the ask, the certificate and the agent's clock. It refuses a certificate that has no key, no signing key or no signature, and a signing key that is not the head's `routine_ca`, compared by its wire form. It reads the time of issue as `valid_after` plus 60 seconds and refuses a time more than 30 seconds ahead of the clock or more than 15 minutes behind it, the window of "The delegate's certificate", which covers a certificate that the CA stored and returns to a retry of the ask, up to 330 seconds after it signed. It then judges the ask by "What the routine CA may issue" and compares the certificate with what `Build` makes at that time, apart from the nonce and the signature. The signature MUST verify under `routine_ca`, and the certificate MUST NOT have ended. (no vector: pkg/routinecert's tests have a row for each refusal that it adds to the shared shape, and pkg/approval's for the shape)
+
+| Refusal | Meaning |
+|---|---|
+| `UntrustedKey` | The head has no `routine_ca`, or a key other than it signed the certificate. |
+| `Invalid` | The ask is for another tenant than the caller's, names an agent that the head does not have, or has an `id` that starts with 8 zero bytes, or the clock is before 1970. Or the certificate lacks a key, a signing key or a signature, is not the one that `Build` makes, has a time of issue outside the window, has a signature that does not verify, or has ended. |
+
+An ask that no grant covers is refused with `policydoc`'s `Scope`, and so is a `ttl_s` over 86,400, which `Build` refuses before it multiplies, and a time of issue at or after the head's `expires`. A certificate that ends later than the head's `expires` is not the one that `Build` makes, so `Check` refuses it as `Invalid`. The signature MUST be `rsa-sha2-256` or `rsa-sha2-512` when `routine_ca` is an RSA key, and `ssh-rsa` (SHA-1) is refused as `Invalid`, because a host refuses it by default. A key of another type signs in its own algorithm. (no vector: pkg/routinecert's tests)
+
+### The `JoinInviteRequest` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `join` | `join` | `Entry` | 1 | Message field with presence. Absent is refused as an entry with no object. | The join document, in the namespace `tlmaccess-agent-join`, with exactly 2 signatures over the same bytes: the invite key's, which shows that the agent holds the join token, and the agent key's, which shows that it holds the key. The object is at most 2,048 bytes. |
+
+`join` is an `Entry` because a `Signed` holds 1 signature. A coordinator MUST verify both signatures before it stores the document, taking the invite key from the stored invite and never from the document, and MUST fail the call with `invalid_argument` when the signatures name another namespace or more than 1. A signature that does not verify is `UPLOAD_VERDICT_REFUSED` with the reason that `sshsig.md` gives, as for `PutHostKey`, and a join document whose `tenant` or `invite_id` is not the calling invite's is `UPLOAD_VERDICT_REFUSED` with `REFUSAL_SCOPE`, as `CreateRequest` refuses a `tenant` or `agent` that is not the caller's. It MUST then store the document with both signatures, so that the owner's device can verify them again. `JoinInvite` is single use. The invite key stops working for it when the invite leaves `INVITE_STATE_OPEN` and `INVITE_STATE_JOINED` or expires, and a call that finds the invite no longer open in the storing transaction answers `UPLOAD_VERDICT_DUPLICATE` with `INVITE_STATE_JOINED` when its bytes are those of the stored join document, and `UPLOAD_VERDICT_REFUSED` with `REFUSAL_STALE` otherwise, which here means that the invite is no longer open. A `JoinInvite` for a joined invite whose bytes differ from the stored join, and whose invite-key signature verifies over those bytes, moves the invite to `INVITE_STATE_CANCELLED` in the step that answers `REFUSAL_STALE`, because a second use shows that the token leaked, as agentdoc.md's rules of the invite say. The stored join stays. A retry of the stored bytes after a lost answer is `UPLOAD_VERDICT_DUPLICATE`, as above. A client whose join is refused with `REFUSAL_STALE`, or whose token is refused, calls `GetInvite`: `INVITE_STATE_JOINED` means that its own join stood, and `INVITE_STATE_CANCELLED` means that someone else used the token, so the agent MUST stop and show nothing, no pairing code included. (no vector: the coordinator implements this)
+
+### The `JoinInviteResponse` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `verdict` | `verdict` | `UploadVerdict` | 1 | No presence. Absent and unspecified are the same, and an unspecified verdict is refused. | The coordinator's decision. |
+| `refusal` | `refusal` | `optional Refusal` | 2 | Explicit presence. Set when the verdict is `UPLOAD_VERDICT_REFUSED` and only then. | Why the join was refused. |
+| `state` | `state` | `optional InviteState` | 3 | Explicit presence. Set when the verdict is not `UPLOAD_VERDICT_REFUSED` and only then. | The invite's state after the call, which is `INVITE_STATE_JOINED` for a join that was stored. |
+
+### The `GetInviteRequest` message
+
+`GetInviteRequest` has no fields, so it is written `{}`, and it always passes the request check. The invite is the one of the key that signed the token.
+
+### The `GetInviteResponse` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `state` | `state` | `InviteState` | 1 | No presence. Absent and unspecified are the same, and an unspecified state is refused. | The invite's state. |
+
+### AgentService validation
+
+The checks below are run as the validation section above says, by a handler on a request and by a client on a response. The signed check and the hash check are the ones given there, and the entry check is the one for an `Entry`. The id check, the cursor check, the certificate check and the enum check are shared by several messages, and the table gives them first. The verdict check is that of OwnerService validation. A message that is not named has no check of its own.
+
+| Check | What it refuses |
+|---|---|
+| Id check | A string that is not exactly 32 characters, each a digit or a lower-case letter from `a` to `f`. |
+| Cursor check | A cursor that is present and empty, longer than 128 bytes, or not printable ASCII. |
+| Certificate check | A certificate that is empty or longer than 4,096 bytes. It does not look inside the certificate. |
+| Enum check | A value that is unspecified or a number that names no value. |
+| CreateRequestRequest | A `request` that fails the signed check with a limit of 2,048. |
+| CreateRequestResponse | A failed verdict check. An `id` that is set on a refusal or missing on any other verdict. A failed id check on `id`. A `state` that is set when `id` is not, missing when it is, or that fails the enum check. |
+| GetRequestRequest | A failed id check on `id`. |
+| GetRequestResponse and WaitRequestResponse | A `request` that fails the `AccessRequest` check. |
+| WaitRequestRequest | A failed id check on `id`. A `state_was` that is present and fails the enum check. |
+| ListRequestsRequest | A failed cursor check on `after`. A `limit` of 0 or above 100. |
+| ListRequestsResponse | More than 100 requests. A request that fails the `AccessRequest` check. A failed cursor check on `next`. No requests passes. |
+| AgentServiceGetPolicyRequest | A `version` that is present and is 0 or above 2^53-1. An `if_not` that is present and fails the hash check. A request that sets both. |
+| AgentServiceGetPolicyResponse | A `policy` that is set and fails the entry check with a limit of 4,194,304. An unset `policy` passes. |
+| AgentServiceGetHostKeyRequest | A `host` that is not a host name. |
+| AgentServiceGetHostKeyResponse | A `key_doc` that fails the signed check with a limit of 2,048. |
+| RequestCertRequest | An `ask` that fails the signed check with a limit of 4,096. |
+| RequestCertResponse | Not exactly 1 cert. A cert that fails the certificate check. A `not_after` of 0 or above 2^53-1. |
+| JoinInviteRequest | A `join` that fails the entry check with a limit of 2,048, or that has any number of signatures but 2. |
+| JoinInviteResponse | A failed verdict check. A `state` that is set on a refusal or missing on any other verdict. A `state` that fails the enum check. |
+| GetInviteRequest | Nothing. This always passes. |
+| GetInviteResponse | A `state` that fails the enum check. |
+
+A receiver MUST refuse every message that the table says its check refuses, and MUST NOT refuse a message that the table says passes. A handler gives `invalid_argument` and a client gives `internal`. (no vector: the corpus holds no proto message, and pkg/proto/agent/v1's tests have 1 row for each refusal in this table)
+
+### AgentService refusals
+
+The Connect codes are those of the refusals section above, with these additions. A request that is not authenticated is `unauthenticated`, as `readauth.md` says, and so is an invite key that `JoinInvite` receives when its invite is in neither `INVITE_STATE_OPEN` nor `INVITE_STATE_JOINED`, or has expired, and one that `GetInvite` receives after the invite's expiry time. An agent's token while the head has expired is `permission_denied` that names `Expired`, by the token rule above. A `GetRequest`, `WaitRequest`, `GetPolicy` or `GetHostKey` for an `id`, a version or a host that is not stored, or that is another agent's, is `not_found`. A `RequestCert` whose ask has the key of a job that the coordinator keeps, but other signature bytes or another calling agent than that job's, is `failed_precondition`. A `RequestCert` from an agent that already has 8 open jobs is `permission_denied` and names `Cap`, as "The `CAService` service" says. A `CreateRequest` or a `JoinInvite` whose signatures name a namespace that the procedure does not take, or more than 1 namespace, is `invalid_argument`. Every other refusal of a request or a join is a response with a `Refusal`, and not an error, so a client can tell a queue that will drain from a document that never will be accepted. A `CreateRequest` answers as follows, and a refused one stores no request:
+
+| Verdict | Refusal | When |
+|---|---|---|
+| `UPLOAD_VERDICT_DUPLICATE` | none | The tenant holds a request with these bytes. The answer has its `id` and its current state. The coordinator looks this up after the signature and scope checks and before the `ts` window and the cap, so a retry after 300 seconds, or one made at 10 pending, is a duplicate and not a refusal. |
+| `UPLOAD_VERDICT_REFUSED` | the reason of `sshsig.md` | The signature does not verify under the calling agent's key, as `PutHostKey` gives it. A document that fails its format gives the refusal that the format names. |
+| `UPLOAD_VERDICT_REFUSED` | `REFUSAL_SCOPE` | The `tenant` or the `agent` of the document is not the caller. |
+| `UPLOAD_VERDICT_REFUSED` | `REFUSAL_WINDOW` | The `ts` is more than 300 seconds behind the coordinator's clock or more than 30 seconds ahead of it, by agentdoc.md's clock window. |
+| `UPLOAD_VERDICT_REFUSED` | `REFUSAL_INVALID` | The `id` is held for the tenant by a request whose bytes differ. |
+| `UPLOAD_VERDICT_REFUSED` | `REFUSAL_CAP` | The agent already has 10 pending requests. The coordinator counts them in the transaction that inserts the request, so that concurrent calls cannot pass the cap, and it does not count a request that has expired. |
+
+Here `REFUSAL_WINDOW` means that the `ts` is outside the window, `REFUSAL_INVALID` that the `id` is taken, and `REFUSAL_CAP` that the queue is full and will drain. A retry of the same bytes is safe after a lost answer. The coordinator MUST NOT refuse a request because no grant covers it, or because a revocation record revokes the agent, because the owner may approve anything that their own keys can sign, and may clear a record first. A certificate that the owner signs for a key that a record still revokes opens nothing, because every host refuses it, and the routine CA refuses it by its check 6, so revocation is enforced where it decides access. An owner's device or a delegate reads a stored request by agentdoc.md's reader rule. A `JoinInvite` answers as `CreateRequest` does for a signature, a `tenant` or `invite_id` that is not the invite's, and a call that finds the invite no longer open, with the refusals that its section gives. (no vector: the coordinator implements this)
+
+### AgentService examples
+
+A request that is stored and still pending, a request that was refused because the agent has 10 pending, and a pending request that the owner approved.
+
+```
+{"verdict":"UPLOAD_VERDICT_STORED","id":"00112233445566778899aabbccddeeff","state":"REQUEST_STATE_PENDING"}
+{"verdict":"UPLOAD_VERDICT_REFUSED","refusal":"REFUSAL_CAP"}
+{"request":{"request":{"payload":"AA==","sig":"AA=="},"state":"REQUEST_STATE_APPROVED","cert":"AA=="}}
+```
+
+## The ApproverService schema
+
+This schema is v0.2 (access#38, access-coordinator#45 and #154), because v0.1 ships no delegated approver. A v0.1 coordinator serves none of its procedures.
+
+`tilism/access/approver/v1/approver.proto` defines the package `tilism.access.approver.v1`, which holds the service `ApproverService` that `tlmaccess-approver` calls for a delegation. It uses `AccessRequest`, `UploadVerdict`, `Refusal` and `RecordResult` of the owner schema. This part gives what differs. A delegate is a key that the owner's policy names in a delegation, and what it may sign is in `policydoc.md`, under "What a delegate may sign". (no vector: the corpus holds no proto message)
+
+### Procedures and paths
+
+Every procedure is unary. The service name is `tilism.access.approver.v1.ApproverService`, so the paths are these.
+
+| Path | Method |
+|---|---|
+| `/tilism.access.approver.v1.ApproverService/ListPending` | `ListPending` |
+| `/tilism.access.approver.v1.ApproverService/Approve` | `Approve` |
+| `/tilism.access.approver.v1.ApproverService/GetPolicy` | `GetPolicy` |
+| `/tilism.access.approver.v1.ApproverService/GetGrants` | `GetGrants` |
+| `/tilism.access.approver.v1.ApproverService/ListPendingGrants` | `ListPendingGrants` |
+| `/tilism.access.approver.v1.ApproverService/Cosign` | `Cosign` |
+| `/tilism.access.approver.v1.ApproverService/PostRecords` | `PostRecords` |
+
+### Who may call ApproverService
+
+A procedure with the method option `idempotency_level = NO_SIDE_EFFECTS` takes a read token, and every other procedure takes a call token, as `readauth.md` says. A coordinator MUST accept a token only when it is signed by a key of a delegation in the tenant's stored policy head, compared by the exact encoding of the key, and only while that delegation has not expired, and the caller is that delegation. A key appears in 1 place of a policy, so the caller is never ambiguous. A coordinator MUST NOT accept an admin key, a read key or an agent key for any procedure of this service. It MUST NOT accept a key of a delegation that has `host` either, so that such a delegation acts only through `HostSyncService` and the host that mutual TLS authenticates. A coordinator MUST NOT accept a delegate token while the head has expired. `OwnerService` reads an expired head's keys only so that the owner can publish its renewal, and no procedure of this service publishes a policy, so an expired head admits no delegate, and `Approve` would otherwise store certificates under an expired policy. `ListPending` and `Approve` are for a delegation whose scope has the `cert` kind, and `ListPendingGrants` and `Cosign` for one that has the `policy` kind. A delegation without the kind gets an empty list from a list, `not_found` from `Approve`, because the request lies outside what it may see, and a refusal from `Cosign`. (no vector: the coordinator holds the keys and `readauth.md` leaves the key policy to the verifier)
+
+A procedure that takes an `id` or a server MUST answer `not_found` for one that lies outside the delegation's scope, as it does for an unknown one, so that no procedure of this service reads beyond what the delegation may sign. For a request, the scope is checks 1 to 7 of "What a delegate may sign" in `policydoc.md`, as `Approve` below says. The token only says who is calling. A coordinator MUST NOT decide anything from an envelope field beyond the token, and every document it stores is verified over its bytes. (no vector: the coordinator implements this)
+
+### The `ApproverService` service
+
+The caps are in bytes, and the default of 1,048,576 applies where the method has no option for it.
+
+| Method | Request | Response | Token | Request cap | Response cap | Meaning |
+|---|---|---|---|---|---|---|
+| `ListPending` | `ListPendingRequest` | `ListPendingResponse` | read | 1,048,576 (default) | 2,097,152 (2 MiB) | Pages through the pending requests that the delegation may approve. |
+| `Approve` | `ApproveRequest` | `ApproveResponse` | call | 1,048,576 (default) | 1,048,576 (default) | Stores a certificate for a pending request. |
+| `GetPolicy` | `ApproverServiceGetPolicyRequest` | `ApproverServiceGetPolicyResponse` | read | 1,048,576 (default) | 5,767,168 (5.5 MiB) | Returns a stored policy document, the head when no version is named. |
+| `GetGrants` | `ApproverServiceGetGrantsRequest` | `ApproverServiceGetGrantsResponse` | read | 1,048,576 (default) | 5,767,168 (5.5 MiB) | Returns a stored grants document of a server, the head when no hash is named. |
+| `ListPendingGrants` | `ListPendingGrantsRequest` | `ListPendingGrantsResponse` | read | 1,048,576 (default) | 1,048,576 (default) | Pages through the delegated grants documents that are short of the delegation's quorum. |
+| `Cosign` | `CosignRequest` | `CosignResponse` | call | 5,767,168 (5.5 MiB) | 1,048,576 (default) | Uploads a delegated grants document that the delegation signed, in the namespace `tlmaccess-grants-delegated`. |
+| `PostRecords` | `ApproverServicePostRecordsRequest` | `ApproverServicePostRecordsResponse` | call | 3,407,872 (3.25 MiB) | 1,048,576 (default) | Uploads delegated revocation records, in the namespace `tlmaccess-revoke-delegated`. |
+
+The caps are those of the `OwnerService` procedures that have the same shape, and the tests of `pkg/proto/wire` build the largest legal message for each of the 5 caps that are not the default. (no vector: the corpus holds no proto message)
+
+A delegation sees a request when checks 1 to 7 of "What a delegate may sign" in `policydoc.md` accept it, and a request that they do not accept is `not_found` for that delegation, whether it is unknown, outside the scope or any other delegation's, so that a delegate learns nothing beyond its own authority. Checks 1 to 7 are that authority: the delegation, its kind, and the host, account and agent it covers. Checks 8 to 11 judge the lifetime and command that the agent chose, and check 9 depends on the clock, so a request that the delegation sees stays seen while it is pending. `ListPending` gives the pending requests that the delegation sees, and `Approve` answers `not_found` for any other. A coordinator MUST decide what a delegation sees with `policydoc.DelegateCovers`, which runs checks 1 to 7, and MUST NOT implement the scope checks again, because the agent and `tlmaccess-approver` call the same functions. `policydoc.DelegateAllows` is `DelegateCovers` plus checks 8 to 11, so a listed request may still be one that the delegate cannot approve, and `Approve` answers it with `REFUSAL_SCOPE`. `tlmaccess-approver` repeats the check on the policy and grants documents that it fetches and verifies itself, before it signs. A delegate approves and never denies, and a denial is the owner's. (no vector: the coordinator implements this)
+
+`Approve` stores a certificate for a request that the delegation sees only when `approval.CheckDelegateCert` accepts it. That function of `pkg/approval` runs `policydoc.DelegateAllows` itself, and checks the certificate against the policy head, the stored request document and the coordinator's clock, as "The delegate's certificate" below says, and a coordinator MUST call it and MUST NOT implement its checks itself. It takes the caller's delegation and refuses a certificate that no key of that delegation signed. The answer is `UPLOAD_VERDICT_STORED` for a certificate that is now the request's approval. A request outside checks 1 to 7 is `not_found`, as above, and checks 8 to 11 and the certificate checks are typed refusals of a request that the delegation sees, each `UPLOAD_VERDICT_REFUSED`: a failure of checks 8 to 11 is `REFUSAL_SCOPE`, a certificate that no key of the caller's delegation signed is `REFUSAL_UNTRUSTED_KEY`, and a failed certificate check is `REFUSAL_INVALID`. (no vector: the checks are in `pkg/approval`)
+
+An owner's approval and a delegate's approval of 1 request race, and a coordinator MUST decide it in 1 conditional step that moves the request from pending to approved, so that the first to arrive wins. The loser is `UPLOAD_VERDICT_REFUSED` with `REFUSAL_STALE`, which here means that the request is no longer pending, so that a delegate learns that the owner got there first and is not told that the request is unknown. The same refusal answers a request that is denied. A request that is `REQUEST_STATE_EXPIRED` when the approval arrives, derived from its `ts` and the coordinator's clock as a read derives it, is `REFUSAL_WINDOW`, from the owner and from a delegate, because it is still inside the delegate's authority and the delegate should learn why. The coordinator looks for a duplicate before any of these refusals, so certificate bytes sent again for a request that holds them are `UPLOAD_VERDICT_DUPLICATE` at any age, and change nothing. (no vector: the coordinator implements this)
+
+`GetPolicy` and `GetGrants` have the rules of `AgentService.GetPolicy` and `OwnerService.GetGrants`, with the scope rule above for a server. `ListPendingGrants` gives the server and the hash of each stored delegated grants document of a server in the caller's scope whose signatures are the caller's delegation's and fewer than its quorum, and `GetGrants` with that hash gives the bytes, so that a second delegate fetches what it is meant to cosign and verifies it itself. `GetGrants` with a hash serves a document of the chain and a delegated document that `ListPendingGrants` lists, and never an owner's candidate, which only `OwnerService`'s reads serve. (no vector: the coordinator implements this)
+
+`Cosign` uploads a delegated grants document. A coordinator MUST read the namespace from the armor of every signature before it verifies anything, and MUST fail the call with `invalid_argument` when the signatures name more than 1 namespace or one other than `tlmaccess-grants-delegated`. It takes the delegation from the document's signers, never from the caller, and an upload by a delegation without the `policy` kind is `UPLOAD_VERDICT_REFUSED` with `REFUSAL_SCOPE`. It merges a document whose bytes it holds as `OwnerService` does, with 1 rule added, which `bundle.md` states: the signatures that `Prune` keeps all belong to 1 delegation, so an upload that would mix the signatures of 2 is `UPLOAD_VERDICT_REFUSED` with `REFUSAL_INVALID`, and so is a first upload whose signatures already span 2. `pkg/bundle` counts the quorum, and the coordinator does not. `hash` is that of the stored document. (no vector: the coordinator implements this)
+
+`PostRecords` is the upload path of delegated records, which `PostRecords` of `OwnerService` leaves to another service. It has the caps, the verdicts and the failures of that procedure, and it takes only the namespace `tlmaccess-revoke-delegated`. (no vector: the coordinator implements this)
+
+### The delegate's certificate
+
+The certificate that a delegate signs for `Approve` is an OpenSSH user certificate. Its `cert` bytes are its SSH wire form, which `ssh.Certificate.Marshal` writes and `ssh.ParsePublicKey` reads, and which refuses bytes after the certificate, so 1 certificate has 1 encoding. `pkg/approval` is the only code that decides what it holds. `approval.Build` makes the unsigned certificate from the policy head that the approver verified and the request that it verified, and `approval.CheckDelegateCert` accepts a certificate only when `Build` makes the same one for the same head, request and signing key, so that the approver and the coordinator cannot disagree about its shape. Nothing in it comes from the coordinator. A delegate MUST sign no certificate that has other fields than these, and a coordinator MUST NOT store one. (no vector: the corpus holds no certificate; pkg/approval's tests hold each field)
+
+| Field | Value |
+|---|---|
+| type | A user certificate. |
+| key | The agent's key in the policy head. |
+| key ID | The agent's name, which an `id` entry of a revocation record revokes (`revocation.md`). |
+| serial | The first 8 bytes of the request's `id`, as an unsigned integer. A request whose first 8 bytes are 0 gets no certificate, because a KRL cannot hold serial 0. |
+| principals | The 1 principal `account@host` of the request. |
+| `valid_after` | The time of issue minus 60 seconds, which covers a host whose clock runs behind. |
+| `valid_before` | The time of issue plus the request's `ttl_s`, which is `valid_after` plus 60 plus `ttl_s`. Check 9 of "What a delegate may sign" holds it to the delegation's `expires`, so a request whose lifetime would end later is refused with `Scope`. The certificate is clamped to the head's `expires` and is otherwise never shortened, because a delegation's `expires` is the owner's choice while the head renews on its own schedule, and a certificate that outlived its head would let a coordinator that withholds a newer head get more than the head gives. A time of issue at or after the head's `expires` gets no certificate. The owner's certificate has the same end. |
+| critical options | `source-address` set to the agent's `from` in the head when it has one, `force-command` set to the request's `command` when it has one, and no other. |
+| extensions | `permit-pty` and no other. The host's bounded line is what bounds forwarding, with `restrict,pty` (bundle.md), and the extensions are the set that the line allows, so the certificate asks for no more than the line gives. The certificate alone is not the bound, because a stolen delegate key signs certificates of its own, which no check here sees. |
+
+`CheckDelegateCert` takes the head, the caller's tenant and delegation, the verified request, the certificate and the coordinator's clock. It refuses a certificate that has no key, no signing key or no signature, and a signing key that is not a key of the caller's delegation, which is the only place that holds the caller to the delegation. It reads the time of issue as `valid_after` plus 60 seconds and refuses a time more than 30 seconds ahead of the clock or more than 15 minutes behind it, which is the window of a stored request (`agentdoc.md`). It then judges the request by checks 1 to 11 as of that time and not as of the clock, because check 9 holds `valid_before` to the delegation's `expires` and `Build` makes `valid_before` from the time of issue, so a certificate that ends exactly at `expires` would fail check 9 at any later clock (the row "a life that ends when the delegation does" of `TestCheckAcceptsTheCertificateThatBuildMakes`). It compares the certificate with what `Build` makes for it, apart from the nonce and the signature. The signature MUST verify under the key that `DelegationOf` finds in the head, and the certificate MUST NOT have ended. Its refusals are these.
+
+| Refusal | Meaning | Answer of `Approve` |
+|---|---|---|
+| `UntrustedKey` | No delegation of the head lists the key that signed the certificate, or the delegation that lists it is not the caller's. | `REFUSAL_UNTRUSTED_KEY` |
+| `Invalid` | The request is for another tenant than the caller's, its `id` is not 32 lower-case hexadecimal digits or starts with 8 zero bytes, or the clock is before 1970. Or the certificate lacks a key, a signing key or a signature, is not the one that `Build` makes, has a time of issue outside the window, has a signature that does not verify, or has ended. | `REFUSAL_INVALID` |
+
+A request that the delegation may not approve is refused with `policydoc`'s `Scope` or `Expired`, which `Approve` answers with `REFUSAL_SCOPE`, and so is a time of issue at or after the head's `expires`, which is a `Scope`. A `ttl_s` over 86,400 is a `Scope` of check 8, which `Build` refuses before it multiplies. When the delegate's key is an RSA key, the signature MUST be `rsa-sha2-256` or `rsa-sha2-512`, and `ssh-rsa` (SHA-1) is `Invalid`, because a host refuses it by default. A key of another type signs in its own algorithm. (no vector: pkg/approval's tests have a row for each refusal and each field)
+
+### The `ListPendingRequest` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `after` | `after` | `optional string` | 1 | Explicit presence. Absent means the first page. Present and empty is refused. | The `next` of the previous page, in the form of `ListRecordsRequest.after`. |
+| `limit` | `limit` | `uint32` | 2 | No presence. Absent and 0 are the same, and a limit of 0 is refused. | The most requests in the page, from 1 to 100. |
+
+### The `ListPendingResponse` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `requests` | `requests` | `repeated AccessRequest` | 1 | Repeated. Absent is an empty list, which is legal at the end of the list. | The pending requests of the page, at most 100. |
+| `next` | `next` | `optional string` | 2 | Explicit presence. Absent means the end of the list. Present and empty is refused. | The cursor for the next page. |
+
+### The `ApproveRequest` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `id` | `id` | `string` | 1 | No presence. Absent and empty are the same, and an empty `id` is refused. | The `id` of a pending request, 32 lower-case hexadecimal characters. |
+| `cert` | `cert` | `bytes` | 2 | No presence. Absent and empty are the same, and an empty certificate is refused. | The certificate as its signer made it, 1 to 4,096 bytes. |
+
+### The `ApproveResponse` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `verdict` | `verdict` | `UploadVerdict` | 1 | No presence. Absent and unspecified are the same, and an unspecified verdict is refused. | The coordinator's decision. |
+| `refusal` | `refusal` | `optional Refusal` | 2 | Explicit presence. Set when the verdict is `UPLOAD_VERDICT_REFUSED` and only then. | Why the certificate was refused. |
+
+### The `ApproverServiceGetPolicyRequest` message
+
+The name has the service in it for the reason that `AgentServiceGetPolicyRequest` has. Its fields are that message's.
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `version` | `version` | `optional uint64` | 1 | Explicit presence. Absent means the head. Present and 0 is refused. | The version to return, from 1 to 2^53-1. It is not sent with `if_not`. |
+| `if_not` | `ifNot` | `optional string` | 2 | Explicit presence. Absent means no condition. Present and empty is refused. | The hash of a policy document, as `sha256:` and 64 lower-case hexadecimal digits. When the head has it, the answer holds no document. |
+
+### The `ApproverServiceGetPolicyResponse` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `policy` | `policy` | `Entry` | 1 | Message field with presence. Unset is legal, because the response alone cannot say whether the request had `if_not`. | The stored policy document, unset only when the request had `if_not` and the head has that hash. |
+
+### The `ApproverServiceGetGrantsRequest` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `server` | `server` | `string` | 1 | No presence. Absent and empty are the same, and an empty server is refused. | The server, as a host name. |
+| `hash` | `hash` | `optional string` | 2 | Explicit presence. Absent means the head. Present and empty is refused. | The hash of a stored document, as `sha256:` and 64 lower-case hexadecimal digits. It is not sent with `if_not`. |
+| `if_not` | `ifNot` | `optional string` | 3 | Explicit presence. Absent means no condition. Present and empty is refused. | A hash in the same form. When the head has it, the answer holds no document. |
+
+### The `ApproverServiceGetGrantsResponse` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `grants` | `grants` | `Entry` | 1 | Message field with presence. Unset is legal, because the response alone cannot say whether the request had `if_not`. | The stored grants document, unset only when the request had `if_not` and the head has that hash. |
+
+### The `ApproverServicePostRecordsRequest` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `entries` | `entries` | `repeated Entry` | 1 | Repeated. Absent is an empty list, which is refused. | Delegated revocation records, 1 to 16 per call. The object of each is at most 65,536 bytes. |
+
+### The `ApproverServicePostRecordsResponse` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `results` | `results` | `repeated RecordResult` | 1 | Repeated. Absent is an empty list, which is refused. | 1 result for each uploaded record, in the order of the request, so there are 1 to 16. |
+
+A coordinator MUST send exactly 1 result for each record of the request, and a client MUST compare the number of results with the number of records it sent. (no vector: the check needs the request that goes with the response)
+
+### The `PendingGrant` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `server` | `server` | `string` | 1 | No presence. Absent and empty are the same, and an empty server is refused. | The server that the document belongs to, as a host name. |
+| `hash` | `hash` | `string` | 2 | No presence. Absent and empty are the same, and an empty hash is refused. | The hash of the document, as `sha256:` and 64 lower-case hexadecimal digits. |
+
+### The `ListPendingGrantsRequest` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `after` | `after` | `optional string` | 1 | Explicit presence. Absent means the first page. Present and empty is refused. | The `next` of the previous page, in the form of `ListRecordsRequest.after`. |
+| `limit` | `limit` | `uint32` | 2 | No presence. Absent and 0 are the same, and a limit of 0 is refused. | The most documents in the page, from 1 to 100. |
+
+### The `ListPendingGrantsResponse` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `grants` | `grants` | `repeated PendingGrant` | 1 | Repeated. Absent is an empty list, which is legal at the end of the list. | The documents of the page, at most 100. |
+| `next` | `next` | `optional string` | 2 | Explicit presence. Absent means the end of the list. Present and empty is refused. | The cursor for the next page. |
+
+### The `CosignRequest` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `grants` | `grants` | `Entry` | 1 | Message field with presence. Absent is refused as an entry with no object. | The delegated grants document and its signatures, in the namespace `tlmaccess-grants-delegated`. The object is at most 4,194,304 bytes. |
+
+### The `CosignResponse` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `verdict` | `verdict` | `UploadVerdict` | 1 | No presence. Absent and unspecified are the same, and an unspecified verdict is refused. | The coordinator's decision. |
+| `refusal` | `refusal` | `optional Refusal` | 2 | Explicit presence. Set when the verdict is `UPLOAD_VERDICT_REFUSED` and only then. | Why the document was refused. |
+| `hash` | `hash` | `optional string` | 3 | Explicit presence. Set when the verdict is not `UPLOAD_VERDICT_REFUSED` and only then. | The hash of the grants document, as `sha256:` and 64 lower-case hexadecimal digits. |
+
+### ApproverService validation
+
+The checks below are run as the validation section above says. The cursor check, the id check and the certificate check are those of AgentService validation, and the verdict check is that of OwnerService validation. A message that is not named has no check of its own.
+
+| Check | What it refuses |
+|---|---|
+| ListPendingRequest and ListPendingGrantsRequest | A failed cursor check on `after`. A `limit` of 0 or above 100. |
+| ListPendingResponse | More than 100 requests. A request that fails the `AccessRequest` check. A failed cursor check on `next`. No requests passes. |
+| ApproveRequest | A failed id check on `id`. A `cert` that fails the certificate check. |
+| ApproveResponse | A failed verdict check. |
+| ApproverServiceGetPolicyRequest | The checks of AgentServiceGetPolicyRequest. |
+| ApproverServiceGetPolicyResponse | The checks of AgentServiceGetPolicyResponse. |
+| ApproverServiceGetGrantsRequest | The checks of GetGrantsRequest. |
+| ApproverServiceGetGrantsResponse | The checks of GetGrantsResponse. |
+| ApproverServicePostRecordsRequest | The checks of OwnerServicePostRecordsRequest. |
+| ApproverServicePostRecordsResponse | The checks of OwnerServicePostRecordsResponse. |
+| ListPendingGrantsResponse | More than 100 documents. A document whose `server` is not a host name or whose `hash` fails the hash check. A failed cursor check on `next`. No documents passes. |
+| CosignRequest | A `grants` that fails the entry check with a limit of 4,194,304. |
+| CosignResponse | A failed verdict check. A `hash` that is set on a refusal or missing on any other verdict. A `hash` that fails the hash check. |
+
+A receiver MUST refuse every message that the table says its check refuses, and MUST NOT refuse a message that the table says passes. A handler gives `invalid_argument` and a client gives `internal`. (no vector: the corpus holds no proto message, and pkg/proto/approver/v1's tests have 1 row for each refusal in this table that is not an `OwnerService` check)
+
+### ApproverService refusals
+
+The Connect codes are those of the refusals section above, with these additions. A request that is not authenticated is `unauthenticated`, as `readauth.md` says. An `Approve` for an `id` that is unknown or that checks 1 to 7 of "What a delegate may sign" do not accept for the caller's delegation, and a `GetPolicy` or `GetGrants` for a version, hash or server that is not stored or is outside the scope, is `not_found`. A `Cosign` or a `PostRecords` whose signatures name a namespace that the procedure does not take, or more than 1 namespace, is `invalid_argument`. Every other refusal of a certificate, a document or a record is a response with a `Refusal`, and not an error.
+
+### ApproverService examples
+
+A certificate that lost the race to the owner's approval, and a cosigned document.
+
+```
+{"verdict":"UPLOAD_VERDICT_REFUSED","refusal":"REFUSAL_STALE"}
+{"verdict":"UPLOAD_VERDICT_STORED","hash":"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
+```
+
+## The CAService schema
+
+`tilism/access/ca/v1/ca.proto` defines the package `tilism.access.ca.v1`, which holds the service `CAService` that `tlmaccess-ca`, the routine CA, calls. It uses `Entry`, `Signed` and the `Refusal` enum of the sections above. The CA dials the coordinator and accepts no connection, so it takes the asks that agents send to `AgentService.RequestCert` as jobs from `Poll`, and answers each with `PostResult`. The coordinator can delay, drop or replay a job but cannot change one, because `agentdoc.VerifyAsk` binds an ask to its agent and the agent checks its certificate with `routinecert.Check`. (no vector: the corpus holds no proto message)
+
+### Procedures and paths
+
+Every procedure is unary. The service name is `tilism.access.ca.v1.CAService`, so the paths are these.
+
+| Path | Method |
+|---|---|
+| `/tilism.access.ca.v1.CAService/Lease` | `Lease` |
+| `/tilism.access.ca.v1.CAService/Poll` | `Poll` |
+| `/tilism.access.ca.v1.CAService/PostResult` | `PostResult` |
+| `/tilism.access.ca.v1.CAService/GetPolicy` | `GetPolicy` |
+| `/tilism.access.ca.v1.CAService/GetRecords` | `GetRecords` |
+
+### Who may call CAService
+
+A procedure with the method option `idempotency_level = NO_SIDE_EFFECTS` takes a read token, and every other procedure takes a call token, as `readauth.md` says. A coordinator MUST accept a token only when it is signed by the `relay_key` of the `ca_host` of the tenant's stored policy head, compared by the exact encoding of the key, and MUST NOT accept one while the head has expired. The exception is the reserved tenant below, which has no policy, and for which a coordinator MUST accept only the vendor relay key that its own configuration names. A key appears in 1 place of a policy, so no admin, read, agent or delegation key can call this service. A managed tenant's policy names the vendor relay key there, so the hosted CA and a customer's CA meet 1 rule. (no vector: the coordinator holds the keys and `readauth.md` leaves the key policy to the verifier)
+
+The tenant `00000000-0000-0000-0000-000000000000`, which `cav1.VendorTenant` names, is reserved for the hosted CA's bind jobs, and a coordinator MUST NOT give it to a customer. Its `Poll` gives only bind jobs and a customer tenant's gives only ask jobs, so a `PollResponse` never holds both kinds. Its `Lease` carries no policy, and its `GetPolicy` and `GetRecords` are `not_found`. The vendor tenant and its bind jobs are v0.2 (access#675, access#676): a v0.1 coordinator names no vendor relay key, so no token of that tenant verifies, and it refuses every `binding`. (no vector: the coordinator implements this from v0.2)
+
+A token binds its call to 1 tenant, 1 procedure and 300 seconds, and a call token to its body, so the relay needs no signed format of its own. A token for another tenant is refused with `Audience`, and a token signed by a key other than the relay key that the head names is refused with `Key` or `UntrustedKey`, as `readauth.md` gives them. A token in the namespace of the other kind is refused with `Namespace`, a token for another procedure with `Procedure`, a `PostResult` whose body names another job with `Body`, and a token outside its time with `Expired` or `NotYetValid`. A coordinator MUST spend the spend ID of a `Lease`, so that a captured `Lease` cannot hold the lease of a CA that has stopped. `PostResult` spends nothing, because a repeat of it changes nothing. A read token is a cache hit for 300 seconds. The reference CA sends 1 read token for 240 seconds of its life, so that none arrives in its last minute, and the coordinator then verifies about 1 signature for every 10 polls. (no vector: pkg/readauth's tests cover the refusals, and the coordinator holds the spend record)
+
+### The `CAService` service
+
+The caps are in bytes, and the default of 1,048,576 applies where the method has no option for it.
+
+| Method | Request | Response | Token | Request cap | Response cap | Meaning |
+|---|---|---|---|---|---|---|
+| `Lease` | `LeaseRequest` | `LeaseResponse` | call | 1,048,576 (default) | 1,048,576 (default) | Takes or renews the tenant's 1 lease, and reports the policy head that the CA judges under. |
+| `Poll` | `PollRequest` | `PollResponse` | read | 1,048,576 (default) | 2,097,152 (2 MiB) | Returns every job of the tenant with no result, held for up to 25 seconds as `Fetch` is. |
+| `PostResult` | `PostResultRequest` | `PostResultResponse` | call | 1,048,576 (default) | 1,048,576 (default) | Records the CA's answer to 1 job. |
+| `GetPolicy` | `CAServiceGetPolicyRequest` | `CAServiceGetPolicyResponse` | read | 1,048,576 (default) | 5,767,168 (5.5 MiB) | Returns a stored policy document, the head when no version is named. |
+| `GetRecords` | `GetRecordsRequest` | `GetRecordsResponse` | read | 1,048,576 (default) | 1,048,576 (default) | Pages through the tenant's revocation records in every scope, in ascending ID order. |
+
+The cap of 2,097,152 holds 64 bind jobs at their largest, which encode to about 2,030,800 bytes. A bind job has 16 admin key lines of at most 1,024 bytes, which JSON writes in up to 2,048 when a comment is backslashes, so it is about 31,700 bytes, and 64 ask jobs, each a 4,096-byte payload and a 4,096-byte signature as base64, are about 710,000. The 64-job limit is checked after decoding, and a 2 MiB `Poll` body can decode into about 700,000 empty jobs (`{}` and a comma are 3 bytes) before that check runs, so the CA's memory limit is sized for that. The cap of 5,767,168 is that of a policy entry, as for `AgentService.GetPolicy`. A page of `GetRecords` is held to 524,288, so it fits the default, and so does a `PostResult` with a binding of 65,536 bytes. The tests of `pkg/proto/wire` build the largest message that the validation accepts for each of the 2 caps that are not the default, and for `PostResult` and `GetRecords`, and check that its JSON encoding fits. (no vector: the corpus holds no proto message)
+
+`AgentService.RequestCert` stores the ask as a job of the agent's tenant, keyed by the SHA-256 of its payload, and a coordinator MUST keep the job and its result for the whole 330 seconds, the window of the ask, even after the job has a result. A retry of the same bytes finds the job and waits on it again. A `RequestCert` under the same key whose signature bytes or calling agent differ from the kept job's is refused with `failed_precondition` and is not joined to that job. A coordinator MUST count the agent's open jobs, which are its jobs with no result, in the transaction that makes a job, so that concurrent calls cannot pass the cap. It MUST refuse a `RequestCert` that would make a job for an agent that already has 8 open jobs, with `permission_denied` that names `Cap`, which is `REFUSAL_CAP` as `AgentService.CreateRequest` gives it for pending requests, and it does not count a retry of the same bytes, which joins its job. (no vector: the coordinator implements this)
+
+The lease gives each tenant exactly 1 poller, because 2 CAs with 2 spend stores could each sign 1 `id`. A CA chooses 16 random bytes as its `lease_id` when it starts and calls `Lease` every 20 seconds. A coordinator MUST grant a `Lease` when the tenant holds no live lease or holds one under the same `lease_id`, and the lease then lasts 60 seconds from the call. It MUST answer a `Lease` under any other `lease_id` with `failed_precondition`, and so a `Poll` or a `PostResult` whose `lease_id` is not the tenant's live lease. A CA that restarts takes a new `lease_id` and gets the lease once the old one lapses. A CA MUST sign nothing more than 55 seconds after it sent its last granted `Lease`, so that it has stopped before the coordinator's 60 seconds end and another CA can take the lease. `policy_version` and `policy_hash` are the head that the CA has verified and judges under, which the coordinator records as the CA's lag and which decide nothing. (no vector: the coordinator implements the lease, and internal/ca's `TestRelaySignsNothingWithoutTheLease` holds the CA's 55 seconds)
+
+`Poll` returns every job of the tenant that has no result, oldest first and at most 64, and changes nothing, so it renews no lease. It answers at once when there is a job. Otherwise a coordinator MUST hold the call for up to 25 seconds, answer as soon as a job arrives, and answer with no jobs when the hold ends. A new `Poll` under a lease ends the previous hold of that lease with no jobs, so that a replayed token cannot open more than 1 hold. A job is in every answer until it has a result, so the CA deduplicates by the ask's `id`. `policy_version` and `policy_hash` name the tenant's stored head, which is the coordinator's word, and a CA that lacks that head advances to it through `GetPolicy` and `policydoc.Follower` before it judges the batch. A client that sets a timeout needs one above 25 seconds, as for `Fetch`. (no vector: the coordinator implements this)
+
+An ask job takes a `cert` or a `refusal`, and a bind job takes a `binding` or a `refusal` of `REFUSAL_INVALID` or `REFUSAL_SCOPE`, and a `PostResult` of any other kind or value is `invalid_argument`. A refused bind job has a result, so it leaves `Poll` as any job with a result does. A `key` that names no kept job of the tenant is `not_found`. A coordinator MUST record a `cert` and answer the agent's held `RequestCert` with it in 1 transaction, so that no agent holds a certificate that the coordinator has not recorded. For a job that has a result, a `PostResult` with the same result succeeds and changes nothing, and one with another result is `already_exists` and the stored result stands. The issuance record is the certificate and its signed ask, which need no other signature, and the `not_after` of a narrowing serial entry is the certificate's `valid_before`, so it is never 0. A coordinator MUST run `routinecert.Check` on a posted `cert` for the job's ask, under the head that the result's `policy_version` and `policy_hash` name, and that head MUST be the stored head. A CA that lags a publish therefore gets `invalid_argument`, the job stays open, and the agent's retry of the same bytes joins it, so that a narrowing always takes effect at once. If either check fails, the coordinator refuses the `PostResult` with `invalid_argument` and records nothing, so that no one who holds the relay key and the lease can record bytes that `routine_ca` did not sign for that ask. For a `cert` result the version and hash are therefore binding, and the `PostResultRequest` check of "CAService validation" refuses a `cert` that sets neither. For a `refusal` they are the head that the CA judged under, which the coordinator does not keep, and for a bind job they are absent. (no vector: the coordinator implements this)
+
+`GetPolicy` has the rules of `AgentService.GetPolicy` and returns policy documents only. `GetRecords` gives the tenant's revocation records of every scope whose ID is above `after`, in ascending ID order, and a coordinator MUST stop a page before the entry that would take its encoded length past 524,288, as rule 3 of `Fetch` does. An empty page is the end of the list. The CA sends the ID of the last record of a page as the next `after`, and it verifies each record under the head that it judges by, as `revocation.md` says. (no vector: the coordinator implements this)
+
+This paragraph is v0.2 (access#675, access#676). The hosted CA has no owner device to take its anchor from. When `tilism ca managed` asks for a hosted CA, the coordinator makes a bind job of the vendor tenant, which carries the tenant, the anchor that the command sent (its admin keys and threshold), and a `nonce` of 32 random bytes that the run made. A coordinator MUST take the job's tenant from the caller's authenticated tenant, and MUST keep at most 1 bind job without a result for each tenant, counting it in the transaction that makes a job, and so answer a second `tilism ca managed` while 1 is open with `failed_precondition`. The hosted CA MUST refuse a bind job for a tenant that it already holds a key for with `REFUSAL_SCOPE`, and a bind job that it cannot honour for another reason with `REFUSAL_INVALID`, and a refused job clears as any job with a result does. A coordinator MUST keep a bind job and its result for 330 seconds from when it made the job, as it keeps an ask job, so that the run that asked reads the result in that time. Otherwise the hosted CA makes a new tenant key, saves the anchor, and answers with a `binding`, which is an `Entry` holding the tenant, the anchor, the nonce, `routine_ca` and the relay key, and exactly 2 signatures over it. The first is by the new `routine_ca` key, which is its proof of possession, and the second is by the vendor relay key, which lives on the CA's machine apart from the coordinator. `tilism ca managed` MUST verify both signatures. It verifies the vendor signature under the vendor relay key that it carries with its service pin, never under a key that the coordinator reports, and it MUST refuse to publish `routine_ca` unless the binding holds its own admin keys and threshold, its own tenant, that relay key and the nonce that its own run made. A compromised coordinator therefore can neither give the hosted CA an anchor of its own, nor name a `routine_ca` that it holds, nor answer a new run with an old binding, such as one whose key was rotated out. The pin's format and the binding's namespace and document format are settled in hosted mode (CA PR 11), and the document is at most 65,536 bytes. (no vector: the hosted CA and the client implement this)
+
+### The `LeaseRequest` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `lease_id` | `leaseId` | `string` | 1 | No presence. Absent and empty are the same, and an empty `lease_id` is refused. | The lease, 16 random bytes that the CA chose, as 32 lower-case hexadecimal characters. |
+| `policy_version` | `policyVersion` | `optional uint64` | 2 | Explicit presence. A CA leaves it out only for the vendor tenant, and sets it exactly when `policy_hash` is set. A coordinator grants a `Lease` without it, because the lag that it reports decides nothing. | The version of the head that the CA judges under, from 1 to 2^53-1. |
+| `policy_hash` | `policyHash` | `optional string` | 3 | Explicit presence. Set exactly when `policy_version` is. | The hash of that head, as `sha256:` and 64 lower-case hexadecimal digits. |
+
+### The `LeaseResponse` message
+
+`LeaseResponse` has no fields, so it is written `{}`, and it always passes the response check. A refused lease is `failed_precondition`.
+
+### The `PollRequest` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `lease_id` | `leaseId` | `string` | 1 | No presence. Absent and empty are the same, and an empty `lease_id` is refused. | The tenant's lease, as `Lease` took it. |
+
+### The `PollResponse` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `jobs` | `jobs` | `repeated Job` | 1 | Repeated. Absent is an empty list, which is legal when the hold ends with no job. | The jobs with no result, oldest first, at most 64. |
+| `policy_version` | `policyVersion` | `optional uint64` | 2 | Explicit presence. Absent only for the vendor tenant, and set exactly when `policy_hash` is. Absent with an ask job is refused, and so is set with a bind job. | The version of the tenant's stored head, the coordinator's word. |
+| `policy_hash` | `policyHash` | `optional string` | 3 | Explicit presence. Set exactly when `policy_version` is. | The hash of that head. |
+
+### The `Job` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `key` | `key` | `string` | 1 | No presence. Absent and empty are the same, and an empty key is refused. | The job's key, as `sha256:` and 64 lower-case hexadecimal digits, which `PostResult` names. An ask job's key is the SHA-256 of the ask's payload. |
+| `ask` | `ask` | `AskJob` | 2 | Member of the `work` oneof. Exactly 1 member is set. | An ask that an agent sent to `RequestCert`. |
+| `bind` | `bind` | `BindJob` | 3 | Member of the `work` oneof. Exactly 1 member is set. | A request of the hosted CA for a new tenant key, only in the vendor tenant. |
+
+### The `AskJob` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `agent` | `agent` | `string` | 1 | No presence. Absent and empty are the same, and an empty agent is refused. | The agent whose call token carried the ask, in the account grammar. The CA verifies the ask under that agent's key in the head, and `VerifyAsk` refuses an ask that names another agent. |
+| `ask` | `ask` | `Signed` | 2 | Message field with presence. Absent is refused as a payload that is empty. | The ask document exactly as the agent signed it, in the namespace `tlmaccess-cert-ask`. The payload is at most 4,096 bytes, as in `RequestCertRequest`. |
+
+### The `BindJob` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `tenant` | `tenant` | `string` | 1 | No presence. Absent and empty are the same, and an empty tenant is refused. | The tenant that the key is for, a lower-case UUID as `readauth.md` writes one, and never the vendor tenant. |
+| `admin_keys` | `adminKeys` | `repeated string` | 2 | Repeated. Absent is an empty list, which is refused. | The admin key lines of the anchor that `tilism ca managed` sent, 1 to 16. |
+| `threshold` | `threshold` | `uint32` | 3 | No presence. Absent and 0 are the same, and a threshold of 0 is refused. | The admin threshold of the anchor. |
+| `nonce` | `nonce` | `bytes` | 4 | No presence. Absent and empty are the same, and a length other than 32 is refused. | 32 random bytes that the `tilism ca managed` run made. The binding document covers them, and the client refuses a binding that holds another nonce. |
+
+### The `PostResultRequest` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `lease_id` | `leaseId` | `string` | 1 | No presence. Absent and empty are the same, and an empty `lease_id` is refused. | The tenant's lease, as `Lease` took it. |
+| `key` | `key` | `string` | 2 | No presence. Absent and empty are the same, and an empty key is refused. | The key of the job that this answers. |
+| `cert` | `cert` | `bytes` | 3 | Member of the `result` oneof. Exactly 1 member is set, and a `cert` that is set and empty is refused. | The certificate that the CA issued for an ask job, 1 to 4,096 bytes, as the CA made it. |
+| `refusal` | `refusal` | `Refusal` | 4 | Member of the `result` oneof. A value that is not 1 of the 7 of the table is refused. | Why the CA refused a job, from the table of "CAService refusals". A bind job takes only `REFUSAL_INVALID` and `REFUSAL_SCOPE`. |
+| `binding` | `binding` | `Entry` | 5 | Member of the `result` oneof. When set, an object that is empty and a count of signatures other than 2 are refused, and so is a `policy_version`. | The binding document of a bind job, with 2 signatures: the new `routine_ca` key's first and the vendor relay key's second. The object is at most 65,536 bytes. |
+| `policy_version` | `policyVersion` | `optional uint64` | 6 | Explicit presence. Absent for a bind job and refused with a `binding`, required for a `cert`, and set exactly when `policy_hash` is. | The version of the head that the CA judged under. A `cert` is checked under that head, and for a `refusal` it is advisory. |
+| `policy_hash` | `policyHash` | `optional string` | 7 | Explicit presence. Set exactly when `policy_version` is. | The hash of that head. |
+
+### The `PostResultResponse` message
+
+`PostResultResponse` has no fields, so it is written `{}`, and it always passes the response check.
+
+### The `CAServiceGetPolicyRequest` message
+
+The name has the service in it for the reason that `AgentServiceGetPolicyRequest` has. Its fields are that message's.
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `version` | `version` | `optional uint64` | 1 | Explicit presence. Absent means the head. Present and 0 is refused. | The version to return, from 1 to 2^53-1. It is not sent with `if_not`. |
+| `if_not` | `ifNot` | `optional string` | 2 | Explicit presence. Absent means no condition. Present and empty is refused. | The hash of a policy document, as `sha256:` and 64 lower-case hexadecimal digits. When the head has it, the answer holds no document. |
+
+### The `CAServiceGetPolicyResponse` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `policy` | `policy` | `Entry` | 1 | Message field with presence. Unset is legal, because the response alone cannot say whether the request had `if_not`. | The stored policy document, unset only when the request had `if_not` and the head has that hash. |
+
+### The `GetRecordsRequest` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `after` | `after` | `optional string` | 1 | Explicit presence. Absent means the first page. Present and empty is refused. | The ID of the last record of the previous page, which is the record ID of `revocation.md` as `sha256:` and 64 lower-case hexadecimal digits. |
+
+### The `GetRecordsResponse` message
+
+| Field | JSON name | Type | Number | Presence | Meaning |
+|---|---|---|---|---|---|
+| `entries` | `entries` | `repeated Entry` | 1 | Repeated. Absent is an empty list, which is the end of the list. | The records with an ID above `after`, in ascending ID order. Their encoded lengths total at most 524,288. |
+
+### CAService validation
+
+The checks below are run as the validation section above says. The id check, the certificate check and the enum check are those of AgentService validation, the policy check is the 1 below, and a message that is not named has no check of its own.
+
+| Check | What it refuses |
+|---|---|
+| Policy check | A `policy_version` and a `policy_hash` of which only 1 is set. A `policy_version` of 0 or above 2^53-1. A `policy_hash` that fails the hash check. Both absent passes. |
+| LeaseRequest | A failed id check on `lease_id`. A failed policy check. |
+| PollRequest | A failed id check on `lease_id`. |
+| PollResponse | More than 64 jobs. A job whose `key` fails the hash check or whose `work` is unset. An ask job whose `agent` is not in the account grammar or whose `ask` fails the signed check with a limit of 4,096. A bind job whose `tenant` is not a lower-case UUID or is the vendor tenant, or whose `admin_keys` are not 1 to 16 key lines of which no 2 are 1 secret, or whose `threshold` is below 1, above the number of keys or above 15, which are the rules of an anchor in `policydoc.md`, or whose `nonce` is not 32 bytes. A job of another kind than the first job. A failed policy check. Ask jobs with no `policy_version` and `policy_hash`. Bind jobs with a `policy_version` and `policy_hash`. No jobs passes. |
+| PostResultRequest | A failed id check on `lease_id`. A `key` that fails the hash check. A `result` that is unset. A `cert` that fails the certificate check or comes with no `policy_version` and `policy_hash`, a `refusal` that fails the enum check or is not 1 of the 7 values of the table in "CAService refusals" (`REFUSAL_EXPIRED`, `REFUSAL_RELEASED`, `REFUSAL_UNTRUSTED_KEY`, `REFUSAL_SCOPE`, `REFUSAL_INVALID`, `REFUSAL_WINDOW` and `REFUSAL_REVOKED`), or a `binding` that fails the entry check with a limit of 65,536, has other than 2 signatures, or comes with a `policy_version` and `policy_hash`. A failed policy check. |
+| CAServiceGetPolicyRequest | The checks of AgentServiceGetPolicyRequest. |
+| CAServiceGetPolicyResponse | The checks of AgentServiceGetPolicyResponse. |
+| GetRecordsRequest | An `after` that is present and fails the hash check. |
+| GetRecordsResponse | An entry that fails the entry check with a limit of 65,536. A total encoded length of the entries above 524,288. No entries passes. |
+
+A receiver MUST refuse every message that the table says its check refuses, and MUST NOT refuse a message that the table says passes. A handler gives `invalid_argument` and a client gives `internal`. (no vector: the corpus holds no proto message, and pkg/proto/ca/v1's tests have 1 row for each refusal in this table)
+
+### CAService refusals
+
+The Connect codes are those of the refusals section above, with these additions. A request that is not authenticated is `unauthenticated`, as `readauth.md` says. A `Lease` refused for another live lease, and a `Poll` or `PostResult` under a `lease_id` that is not the tenant's live lease, is `failed_precondition`. A `PostResult` for a job that is not kept, and a `GetPolicy` for a version that is not stored or in the vendor tenant, are `not_found`, and so is any `GetRecords` in the vendor tenant. A `PostResult` whose result is of the wrong kind for its job is `invalid_argument`, and one with another result for a job that has one is `already_exists`.
+
+The CA judges an ask by these checks, in the order of their numbers, and posts the refusal of the first that fails. A coordinator MUST answer the agent's held `RequestCert` with the Connect code `permission_denied`, with a message that names the refusal for a person, and MUST answer a retry of the same bytes the same way for as long as it keeps the job, which is the whole 330 seconds. While the stored head has expired, `RequestCert` gets the token rule's answer of `AgentService` (`permission_denied` that names `Expired`) and makes no job, and no CA could post the refusal then, because the coordinator accepts no token of the CA. That answer wins over a kept job, so a retry of the same bytes is answered `Expired` too while the head has expired. An agent decides nothing from the message, and `tilism test` explains it. (no vector: the CA implements the checks and the coordinator the code)
+
+| Refusal | Check that fails |
+|---|---|
+| `Expired` | 1. The tenant has a head, and it has not expired. The coordinator answers `Expired` itself while its stored head has expired, so the CA posts this only on clock skew. |
+| `Released` | 2. `routine_ca` and `ca_host.relay_key` are this CA's keys, and `routine_ca_operator` is absent for the hosted CA and `customer` for a customer's CA. |
+| `UntrustedKey` | 3. `agentdoc.VerifyAsk`, through the dual verifier, accepts the ask's signature under the head's key of the job's agent. |
+| `Scope` | 3. The ask names the job's tenant and agent, which `VerifyAsk` also checks. 7. `policydoc.RoutineAllows` allows the ask. |
+| `Invalid` | 4. The ask's `id` is not spent with other bytes. A spent `id` with the same bytes is no refusal, and the CA posts the certificate it stored for it once checks 6 and 7 pass again under the current head, so that a narrowing since the certificate was issued is `Revoked` or `Scope` and not a post that the coordinator refuses for 330 seconds. A stored certificate that the current head no longer gives for another reason, such as a changed `from`, is `Invalid`, and the CA signs no second certificate for the `id`. |
+| `Window` | 5. `agentdoc.CheckWindow` accepts the `ts`, which it allows 300 seconds behind and 30 seconds ahead. |
+| `Revoked` | 6. No active record revokes the agent's key, its name or the principal. |
+
+Check 6 reads the tenant's records as the routine CA admits them by the head, for the ask's host ("Admission by the policy" in `revocation.md`). It fails when an active entry is a key entry on the agent's key in the head or on `routine_ca`, or an entry under `routine_ca` that names the certificate's serial, the agent's name as an ID, the principal `account@host`, or that principal and the ask's `command` as a line. A key matches by its secret, so either form of a FIDO key matches, and the CA matches by its exact encoding, as a host's KRL and lines do. The serial is the one that "The routine certificate" gives, so a certificate that the CA stored for an `id` matches as the new one would. A key entry on `routine_ca` is outside the check's wording, but every host then drops the CA's lines, so the CA refuses too. Entries under a delegation's CA are not read. A principal that the head grants is a routine principal or a routine line in every owner document, and a delegate that moves it into its own `delegated` list makes that host refuse a certificate that the CA issued, which grants nothing. `bundle.Revoked.RevokesCert` is the match. (no vector: the CA implements the check; pkg/bundle's tests hold a row for each entry kind)
+
+### CAService examples
+
+A poll that held for 25 seconds and ended with no job, and a certificate posted for a job.
+
+```
+{"policyVersion":"7","policyHash":"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
+{"leaseId":"00112233445566778899aabbccddeeff","key":"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","cert":"AA==","policyVersion":"7","policyHash":"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
+```

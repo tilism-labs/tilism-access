@@ -1,0 +1,41 @@
+[Unit]
+Description=tilism access: fetches signed updates and sends status reports (no root)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+ExecStart=/usr/sbin/tlmaccess-syncd -base /var/lib/tilism-access
+Restart=always
+RestartSec=5
+User=tilism-access
+Group=tilism-access
+Environment=GOMEMLIMIT=24MiB GOMAXPROCS=2
+# Its own uid, writes only its inbox side and sync/; never sees state or the host key.
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+SystemCallFilter=@system-service
+# Denying capset stops systemd 255+ keeping CAP_SYS_ADMIN across User=, which fails in LXC and Docker (systemd issue #34565).
+SystemCallFilter=~capset
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryMax=64M
+# one mount for the spool: sync renames sync/.x into inbox/, which fails across two bind mounts (EXDEV). The spool's
+# own owners and modes keep it to inbox/ and sync/ (outbox 0750 and etc 0755 are root's; state is inaccessible below).
+ReadWritePaths=/var/lib/tilism-access
+InaccessiblePaths=-/etc/tilism-access -/var/lib/tilism-access/state
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictSUIDSGID=yes
+ProtectProc=invisible
+
+[Install]
+WantedBy=multi-user.target

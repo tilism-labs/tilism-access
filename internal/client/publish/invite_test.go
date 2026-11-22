@@ -1,0 +1,999 @@
+package publish
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect/v2"
+	"golang.org/x/crypto/ssh"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/tilism-labs/tilism-access/internal/client/join"
+	"github.com/tilism-labs/tilism-access/internal/client/keys"
+	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tilism-access/internal/client/policy"
+	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
+	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+)
+
+const (
+	inviteAgent = "web-agent"
+	codePrompt  = "Type the pairing code"
+)
+
+// stepClock is the clock of an invite test, which the service's handlers move 1 second a call, so a wait of 15 minutes
+// ends in milliseconds.
+type stepClock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *stepClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
+
+func (c *stepClock) advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.t = c.t.Add(d)
+}
+
+type typed struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (t *typed) Read(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.buf.Read(p)
+}
+
+func (t *typed) type_(s string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.buf.WriteString(s)
+}
+
+func (t *typed) unread() int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.buf.Len()
+}
+
+type cancelled struct {
+	id     string
+	reason ownerv1.CancelReason
+}
+
+// inviteFake is the coordination service's invite procedures. Every field that a test sets is set before the run starts, and
+// a hook runs with the lock held.
+type inviteFake struct {
+	clock *stepClock
+
+	mu      sync.Mutex
+	stored  map[string]*ownerv1.StoredInvite
+	extra   []*ownerv1.InviteRow
+	created bool
+	probe   func(proc string) // runs at the start of each call that follows the first answered CreateInvite, with no lock held
+	calls   []string
+	bodies  [][]byte // each request as its protobuf encoding, so that a secret in any field is a byte string in it
+	creates []*ownerv1.CreateInviteRequest
+	cancels []cancelled
+	lists   int
+	waits   int
+
+	createFails  int
+	createAnswer func(*ownerv1.CreateInviteRequest) (*ownerv1.CreateInviteResponse, error)
+	listAnswer   func(n int, rows []*ownerv1.InviteRow) *ownerv1.ListInvitesResponse
+	waitAnswer   func(n int, stored *ownerv1.StoredInvite) (*ownerv1.StoredInvite, error)
+	getAnswer    func(stored *ownerv1.StoredInvite) (*ownerv1.StoredInvite, error)
+	cancelAnswer func(req *ownerv1.CancelInviteRequest) (*ownerv1.CancelInviteResponse, error)
+}
+
+func (f *inviteFake) enter(proc string, msg proto.Message) {
+	body, err := proto.Marshal(msg)
+	if err != nil {
+		panic(err)
+	}
+	f.mu.Lock()
+	f.calls = append(f.calls, proc)
+	f.bodies = append(f.bodies, body)
+	probe := f.probe
+	if !f.created {
+		probe = nil
+	}
+	f.mu.Unlock()
+	if probe != nil {
+		probe(proc)
+	}
+}
+
+func (f *inviteFake) create(req *ownerv1.CreateInviteRequest) (*ownerv1.CreateInviteResponse, error) {
+	f.enter("CreateInvite", req)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.creates = append(f.creates, proto.Clone(req).(*ownerv1.CreateInviteRequest)) //nolint:forcetypeassert // Clone returns the type it is given
+	if f.createAnswer != nil {
+		return f.createAnswer(req)
+	}
+	inv, err := agentdoc.DecodeInvite(req.GetInvite().GetPayload())
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
+	}
+	verdict := ownerv1.UploadVerdict_UPLOAD_VERDICT_STORED
+	if _, held := f.stored[inv.InviteID]; held {
+		verdict = ownerv1.UploadVerdict_UPLOAD_VERDICT_DUPLICATE
+	} else {
+		f.stored[inv.InviteID] = &ownerv1.StoredInvite{Invite: proto.Clone(req.GetInvite()).(*commonv1.Signed), State: ownerv1.InviteState_INVITE_STATE_OPEN} //nolint:forcetypeassert // see above
+	}
+	if len(f.creates) <= f.createFails {
+		return nil, connect.NewError(connect.CodeUnavailable, "the answer was lost")
+	}
+	f.created = true
+	return &ownerv1.CreateInviteResponse{Verdict: verdict, InviteId: &inv.InviteID, State: &f.stored[inv.InviteID].State}, nil
+}
+
+func (f *inviteFake) rows() []*ownerv1.InviteRow {
+	rows := append([]*ownerv1.InviteRow(nil), f.extra...)
+	for id, s := range f.stored {
+		inv, err := agentdoc.DecodeInvite(s.GetInvite().GetPayload())
+		if err != nil {
+			panic(err)
+		}
+		rows = append(rows, &ownerv1.InviteRow{InviteId: id, Agent: inv.Agent, State: s.GetState(), Expires: inv.Expires})
+	}
+	return rows
+}
+
+func (f *inviteFake) list(_ *ownerv1.ListInvitesRequest) (*ownerv1.ListInvitesResponse, error) {
+	f.enter("ListInvites", &ownerv1.ListInvitesRequest{})
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lists++
+	if f.listAnswer != nil {
+		return f.listAnswer(f.lists, f.rows()), nil
+	}
+	return &ownerv1.ListInvitesResponse{Invites: f.rows()}, nil
+}
+
+func (f *inviteFake) get(id string) (*ownerv1.StoredInvite, error) {
+	s, ok := f.stored[id]
+	if !ok {
+		return nil, connect.NewError(connect.CodeNotFound, "no such invite")
+	}
+	return proto.Clone(s).(*ownerv1.StoredInvite), nil //nolint:forcetypeassert // Clone returns the type it is given
+}
+
+func (f *inviteFake) getInvite(req *ownerv1.OwnerServiceGetInviteRequest) (*ownerv1.OwnerServiceGetInviteResponse, error) {
+	f.enter("GetInvite", req)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	s, err := f.get(req.GetInviteId())
+	if err == nil && f.getAnswer != nil {
+		s, err = f.getAnswer(s)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &ownerv1.OwnerServiceGetInviteResponse{Invite: s}, nil
+}
+
+func (f *inviteFake) wait(req *ownerv1.WaitInviteRequest) (*ownerv1.WaitInviteResponse, error) {
+	f.enter("WaitInvite", req)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.waits++
+	f.clock.advance(time.Second)
+	s, err := f.get(req.GetInviteId())
+	if err == nil && f.waitAnswer != nil {
+		s, err = f.waitAnswer(f.waits, s)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &ownerv1.WaitInviteResponse{Invite: s}, nil
+}
+
+func (f *inviteFake) cancel(req *ownerv1.CancelInviteRequest) (*ownerv1.CancelInviteResponse, error) {
+	f.enter("CancelInvite", req)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.cancels = append(f.cancels, cancelled{req.GetInviteId(), req.GetReason()})
+	if f.cancelAnswer != nil {
+		return f.cancelAnswer(req)
+	}
+	if s, ok := f.stored[req.GetInviteId()]; ok {
+		s.State = ownerv1.InviteState_INVITE_STATE_CANCELLED
+		return &ownerv1.CancelInviteResponse{State: s.State}, nil
+	}
+	for _, row := range f.extra {
+		if row.GetInviteId() == req.GetInviteId() {
+			row.State = ownerv1.InviteState_INVITE_STATE_CANCELLED
+			return &ownerv1.CancelInviteResponse{State: row.State}, nil
+		}
+	}
+	return nil, connect.NewError(connect.CodeNotFound, "no such invite")
+}
+
+func (f *inviteFake) edit(t *testing.T, id string, change func(*ownerv1.StoredInvite)) {
+	t.Helper()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	s, ok := f.stored[id]
+	if !ok {
+		t.Fatalf("the service holds no invite %s", id)
+	}
+	change(s)
+}
+
+func (f *inviteFake) joinWith(t *testing.T, id string, entry *commonv1.Entry) {
+	t.Helper()
+	f.edit(t, id, func(s *ownerv1.StoredInvite) { s.Join, s.State = entry, ownerv1.InviteState_INVITE_STATE_JOINED })
+}
+
+func (f *inviteFake) setState(t *testing.T, id string, state ownerv1.InviteState) {
+	t.Helper()
+	f.edit(t, id, func(s *ownerv1.StoredInvite) { s.State = state })
+}
+
+func (f *inviteFake) hold(id, name string, state ownerv1.InviteState, now time.Time) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.extra = append(f.extra, &ownerv1.InviteRow{InviteId: id, Agent: name, State: state, Expires: uint64(now.Add(time.Hour).Unix())}) //nolint:gosec // G115: the test clock is after 1970
+}
+
+func (f *inviteFake) snapshot() (calls []string, creates []*ownerv1.CreateInviteRequest, cancels []cancelled) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.calls...), append([]*ownerv1.CreateInviteRequest(nil), f.creates...), append([]cancelled(nil), f.cancels...)
+}
+
+func (f *coordinatorFake) CreateInvite(ctx context.Context, req *ownerv1.CreateInviteRequest) (*ownerv1.CreateInviteResponse, error) {
+	if f.invites == nil {
+		return f.UnimplementedOwnerServiceHandler.CreateInvite(ctx, req)
+	}
+	return f.invites.create(req)
+}
+
+func (f *coordinatorFake) ListInvites(ctx context.Context, req *ownerv1.ListInvitesRequest) (*ownerv1.ListInvitesResponse, error) {
+	if f.invites == nil {
+		return f.UnimplementedOwnerServiceHandler.ListInvites(ctx, req)
+	}
+	return f.invites.list(req)
+}
+
+func (f *coordinatorFake) GetInvite(ctx context.Context, req *ownerv1.OwnerServiceGetInviteRequest) (*ownerv1.OwnerServiceGetInviteResponse, error) {
+	if f.invites == nil {
+		return f.UnimplementedOwnerServiceHandler.GetInvite(ctx, req)
+	}
+	return f.invites.getInvite(req)
+}
+
+func (f *coordinatorFake) WaitInvite(ctx context.Context, req *ownerv1.WaitInviteRequest) (*ownerv1.WaitInviteResponse, error) {
+	if f.invites == nil {
+		return f.UnimplementedOwnerServiceHandler.WaitInvite(ctx, req)
+	}
+	return f.invites.wait(req)
+}
+
+func (f *coordinatorFake) CancelInvite(ctx context.Context, req *ownerv1.CancelInviteRequest) (*ownerv1.CancelInviteResponse, error) {
+	if f.invites == nil {
+		return f.UnimplementedOwnerServiceHandler.CancelInvite(ctx, req)
+	}
+	return f.invites.cancel(req)
+}
+
+type inviteWorld struct {
+	*world
+	clock *stepClock
+	inv   *inviteFake
+	in    *typed
+	agent ssh.Signer
+	name  string
+}
+
+func newInviteWorld(t *testing.T) *inviteWorld { return inviteWorldOn(t, publishedWorld(t)) }
+
+func inviteWorldOn(t *testing.T, w *world) *inviteWorld {
+	t.Helper()
+	clock := &stepClock{t: time.Now()}
+	w.admin.Now, w.co.now = clock.Now, clock.Now
+	inv := &inviteFake{clock: clock, stored: map[string]*ownerv1.StoredInvite{}}
+	w.co.invites = inv
+	agent, _ := ed25519Signer(t)
+	in := &typed{}
+	w.admin.In = in
+	return &inviteWorld{world: w, clock: clock, inv: inv, in: in, agent: agent, name: inviteAgent}
+}
+
+func (w *inviteWorld) invite(t *testing.T, answers string) (*InviteRun, error) {
+	t.Helper()
+	w.in.type_(answers)
+	return w.publisher().InviteAgent(t.Context(), w.name)
+}
+
+func (w *inviteWorld) started(t *testing.T) *InviteRun {
+	t.Helper()
+	run, err := w.invite(t, "")
+	if err != nil {
+		t.Fatalf("InviteAgent: %v\n%s", err, w.out)
+	}
+	return run
+}
+
+func (w *inviteWorld) agentJoins(t *testing.T, run *InviteRun) string {
+	t.Helper()
+	text, err := run.Token().Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok, err := join.DecodeToken(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry, code, err := w.joinFor(tok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.inv.joinWith(t, run.id, entry)
+	return code
+}
+
+// joinFor makes no call to the service, so a hook of the service can use it where t.Fatal may not be called.
+func (w *inviteWorld) joinFor(tok join.Token) (*commonv1.Entry, string, error) {
+	doc, err := tok.NewJoin(w.agent.PublicKey(), w.clock.Now())
+	if err != nil {
+		return nil, "", err
+	}
+	sigs, err := tok.SignJoin(doc, w.agent)
+	if err != nil {
+		return nil, "", err
+	}
+	code, err := tok.Code(w.agent.PublicKey())
+	if err != nil {
+		return nil, "", err
+	}
+	return &commonv1.Entry{Object: doc, Sigs: sigs}, code, nil
+}
+
+func (w *inviteWorld) signatures(t *testing.T) int { return len(w.asked(t)) }
+
+func TestAgentInviteRefusesBeforeItSigns(t *testing.T) {
+	tests := []struct {
+		name    string
+		prepare func(t *testing.T) *inviteWorld
+		answer  string
+		is      error
+		want    string
+	}{
+		{name: "a name that is no agent's", is: nil, want: "is not an agent name", prepare: func(t *testing.T) *inviteWorld {
+			w := newInviteWorld(t)
+			w.name = "owner-login"
+			return w
+		}},
+		{name: "no terminal", is: ErrNeedsTerminal, prepare: func(t *testing.T) *inviteWorld {
+			w := newInviteWorld(t)
+			w.admin.Terminal = false
+			return w
+		}},
+		{name: "no published policy", want: "no published policy", prepare: func(t *testing.T) *inviteWorld {
+			return inviteWorldOn(t, newWorld(t, "", nil))
+		}},
+		{name: "a head that has lapsed", is: policydoc.ErrExpired, prepare: func(t *testing.T) *inviteWorld {
+			w := newInviteWorld(t)
+			w.later(400 * 24 * time.Hour)
+			return w
+		}},
+		{name: "a read key that can't be opened", want: "passphrase", prepare: func(t *testing.T) *inviteWorld {
+			w := newInviteWorld(t)
+			s := w.state(t)
+			s.ReadKeyStore = "passphrase"
+			if err := keys.Save(w.paths.Owner, s); err != nil {
+				t.Fatal(err)
+			}
+			session, err := os.MkdirTemp("", "k") //nolint:usetesting // t.TempDir() can pass the limit of a unix socket's path
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.RemoveAll(session) })
+			base := w.admin.Getenv
+			w.admin.Getenv = func(k string) string {
+				if k == "XDG_RUNTIME_DIR" {
+					return session
+				}
+				return base(k)
+			}
+			w.admin.Passphrase = func(string) ([]byte, error) { return nil, errors.New("no passphrase here") }
+			return w
+		}},
+		{name: "an open invite for the name that the owner keeps", is: ErrOpenInvite, answer: "n\n", want: "tilism agent add", prepare: func(t *testing.T) *inviteWorld {
+			w := newInviteWorld(t)
+			w.inv.hold(strings.Repeat("ab", 16), inviteAgent, ownerv1.InviteState_INVITE_STATE_OPEN, w.clock.Now())
+			return w
+		}},
+		{name: "a policy.yaml that has the agent already", is: policy.ErrAgentExists, want: "tilism agent revoke " + inviteAgent, prepare: func(t *testing.T) *inviteWorld {
+			w := newInviteWorld(t)
+			w.writePolicy(t, "hosts: {}\nagents:\n  "+inviteAgent+": {key: "+keyLineOf(t)+"}\n")
+			return w
+		}},
+		{name: "a policy.yaml that can't be read", want: "nothing was signed", prepare: func(t *testing.T) *inviteWorld {
+			w := newInviteWorld(t)
+			w.writePolicy(t, "hosts: [\n")
+			return w
+		}},
+		{name: "a policy.yaml that parses and has a finding, which AddAgent would refuse after the touch", want: "nothing was signed", prepare: func(t *testing.T) *inviteWorld {
+			w := newInviteWorld(t)
+			w.writePolicy(t, "hosts: {}\nagents: {}\n")
+			return w
+		}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			w := tc.prepare(t)
+			signed, requests := w.signatures(t), len(w.co.requests)
+			w.in.type_(tc.answer)
+			run, err := w.publisher().InviteAgent(t.Context(), w.name)
+			if run != nil || err == nil || (tc.is != nil && !errors.Is(err, tc.is)) || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("InviteAgent = %v, %v, want no run and an error that is %v and says %q", run, err, tc.is, tc.want)
+			}
+			_, creates, cancels := w.inv.snapshot()
+			if got := w.signatures(t) - signed; got != 0 || len(creates) != 0 || len(cancels) != 0 || len(w.co.requests) != requests {
+				t.Errorf("the run recorded %d signatures, sent %d CreateInvite calls, %d cancels and %d other requests, want none of them", got, len(creates), len(cancels), len(w.co.requests)-requests)
+			}
+		})
+	}
+}
+
+func (w *inviteWorld) matched(t *testing.T) (*InviteRun, join.Matched) {
+	t.Helper()
+	run := w.started(t)
+	w.in.type_(strings.ToLower(w.agentJoins(t, run)) + "\n")
+	m, err := run.AwaitJoin(t.Context())
+	if err != nil {
+		t.Fatalf("AwaitJoin: %v\n%s", err, w.out)
+	}
+	return run, m
+}
+
+func TestAgentInviteRunsFromTheSignedInviteToTheMatchedKey(t *testing.T) {
+	w := newInviteWorld(t)
+	signed := w.signatures(t)
+	run, m := w.matched(t)
+	if got := w.signatures(t) - signed; got != 1 {
+		t.Errorf("the helper signed %d times, want 1 touch", got)
+	}
+	_, creates, _ := w.inv.snapshot()
+	if len(creates) != 1 {
+		t.Fatalf("the service took %d CreateInvite calls, want 1", len(creates))
+	}
+	inv := creates[0].GetInvite()
+	if _, err := agentdoc.VerifyInvite(t.Context(), w.verifier, policydoc.NamespaceKeys(w.headDoc(t)), tenant, inv.GetPayload(), inv.GetSig()); err != nil {
+		t.Errorf("the invite that the service holds does not verify under the head's admin keys: %v", err)
+	}
+	if m.Agent() != inviteAgent || m.Key() == nil || !bytes.Equal(m.Key().Marshal(), w.agent.PublicKey().Marshal()) || m.InviteID() != run.id {
+		t.Errorf("Matched is %q with key %v for invite %s, want the agent %q with the key of its join for invite %s", m.Agent(), m.Key(), m.InviteID(), inviteAgent, run.id)
+	}
+	w.inv.setState(t, run.id, ownerv1.InviteState_INVITE_STATE_APPROVED)
+	if err := run.AfterPublish(t.Context()); err != nil {
+		t.Errorf("AfterPublish = %v, want nil for an approved invite", err)
+	}
+	if err := run.Close(); err != nil {
+		t.Errorf("Close = %v, want nil", err)
+	}
+	if _, _, cancels := w.inv.snapshot(); len(cancels) != 0 {
+		t.Errorf("the run sent %d cancels after the publish, want none", len(cancels))
+	}
+}
+
+func TestAgentInviteCancelsAnOpenInviteForTheSameNameOnAYes(t *testing.T) {
+	w := newInviteWorld(t)
+	old, other := strings.Repeat("ab", 16), strings.Repeat("cd", 16)
+	w.inv.hold(old, inviteAgent, ownerv1.InviteState_INVITE_STATE_OPEN, w.clock.Now())
+	w.inv.hold(other, "db-agent", ownerv1.InviteState_INVITE_STATE_OPEN, w.clock.Now())
+	run, err := w.invite(t, "y\n")
+	if err != nil {
+		t.Fatalf("InviteAgent: %v\n%s", err, w.out)
+	}
+	defer func() { _ = run.Close() }()
+	_, creates, cancels := w.inv.snapshot()
+	if len(cancels) != 1 || cancels[0] != (cancelled{old, ownerv1.CancelReason_CANCEL_REASON_OWNER}) || len(creates) != 1 {
+		t.Errorf("the service took cancels %v and %d creates, want 1 cancel of %s with the reason OWNER and 1 create", cancels, len(creates), old)
+	}
+	if told := w.out.String(); strings.Count(told, "An invite for ") != 1 || !strings.Contains(told, "An invite for "+inviteAgent+" is open until") {
+		t.Errorf("the owner was asked:\n%s\nwant the 1 question about the invite for %s", told, inviteAgent)
+	}
+}
+
+func TestTheInviteSecretLeavesThisDeviceOnlyInTheToken(t *testing.T) {
+	// The walk below covers the temporary directory, which on a CI runner is shared with every other job, so it is this test's own.
+	t.Setenv("TMPDIR", t.TempDir())
+	w := newInviteWorld(t)
+	run, _ := w.matched(t)
+	text, err := run.Token().Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fmt.Fprintln(w.out, text)
+	w.inv.setState(t, run.id, ownerv1.InviteState_INVITE_STATE_APPROVED)
+	if err := run.AfterPublish(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := run.Close(); err != nil {
+		t.Fatal(err)
+	}
+	seed, err := hex.DecodeString(strings.Fields(text)[6])
+	if err != nil || len(seed) != 32 {
+		t.Fatalf("the token's 7th word is not a 32-byte seed in hex: %v", err)
+	}
+	forms := map[string][]byte{
+		"raw": seed, "hex": []byte(hex.EncodeToString(seed)), "base64": []byte(base64.StdEncoding.EncodeToString(seed)),
+		"base64url": []byte(base64.URLEncoding.EncodeToString(seed)), "base64raw": []byte(base64.RawStdEncoding.EncodeToString(seed)),
+		"base64rawurl": []byte(base64.RawURLEncoding.EncodeToString(seed)),
+	}
+	w.inv.mu.Lock()
+	for i, body := range w.inv.bodies {
+		for form, secret := range forms {
+			if bytes.Contains(body, secret) {
+				t.Errorf("the request %s that the service took holds the seed as %s", w.inv.calls[i], form)
+			}
+		}
+	}
+	w.inv.mu.Unlock()
+	for _, dir := range []string{w.paths.Owner, os.TempDir()} {
+		_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+			if err != nil || !d.Type().IsRegular() {
+				return nil //nolint:nilerr // a file that can't be read can't hold anything that this test could name
+			}
+			if info, err := d.Info(); err != nil || info.Size() > 4<<20 {
+				return nil //nolint:nilerr // see above
+			}
+			raw, err := os.ReadFile(path) //nolint:gosec // G304: the path is under the test's own directories
+			if err != nil {
+				return nil //nolint:nilerr // see above
+			}
+			for form, secret := range forms {
+				if bytes.Contains(raw, secret) {
+					t.Errorf("%s holds the seed as %s", path, form)
+				}
+			}
+			return nil
+		})
+	}
+	told := w.out.String()
+	for form, secret := range forms {
+		want := 0
+		if form == "hex" {
+			want = 1
+		}
+		if got := strings.Count(told, string(secret)); got != want {
+			t.Errorf("the output holds the seed as %s %d times, want %d", form, got, want)
+		}
+	}
+}
+
+func TestAgentInviteWaitsForTheJoinWithoutTheOwnerLock(t *testing.T) {
+	w := newInviteWorld(t)
+	var mu sync.Mutex
+	var tries int
+	var busy []string
+	w.inv.probe = func(proc string) {
+		err := w.admin.LockedState(func(localstate.Paths, *keys.State) error { return nil })
+		mu.Lock()
+		defer mu.Unlock()
+		tries++
+		if err != nil {
+			busy = append(busy, fmt.Sprintf("%s met %v", proc, err))
+		}
+	}
+	run, _ := w.matched(t)
+	w.inv.setState(t, run.id, ownerv1.InviteState_INVITE_STATE_APPROVED)
+	if err := run.AfterPublish(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if mu.Lock(); tries < 3 || len(busy) != 0 {
+		t.Errorf("the service was asked %d times after the create, and the owner lock was held when it was asked: %q", tries, busy)
+	}
+	mu.Unlock()
+}
+
+// TestAWrongCodeCancelsTheInviteWithTheReasonMismatch holds that the cancel reaches the service after the secret is gone,
+// so that no device can approve the invite whatever the cancel does.
+func TestAWrongCodeCancelsTheInviteWithTheReasonMismatch(t *testing.T) {
+	tests := []struct {
+		name   string
+		typed  string
+		cancel func(*ownerv1.CancelInviteRequest) (*ownerv1.CancelInviteResponse, error)
+		want   []string
+	}{
+		{name: "a wrong code", typed: "ZZZZZZZZ\n", want: []string{"is cancelled. Run tilism agent add " + inviteAgent + " for a new one"}},
+		{name: "an empty line", typed: "\n"},
+		{name: "a line over the 64 bytes that an answer may have", typed: strings.Repeat("A", 65) + "\n"},
+		{name: "a cancel that fails", typed: "ZZZZZZZZ\n", want: []string{"No device can approve this invite now", "ends at"},
+			cancel: func(*ownerv1.CancelInviteRequest) (*ownerv1.CancelInviteResponse, error) {
+				return nil, connect.NewError(connect.CodeUnavailable, "down")
+			}},
+		{name: "a cancel that finds the key in the policy", typed: "ZZZZZZZZ\n", want: []string{"tilism agent revoke " + inviteAgent},
+			cancel: func(*ownerv1.CancelInviteRequest) (*ownerv1.CancelInviteResponse, error) {
+				return &ownerv1.CancelInviteResponse{State: ownerv1.InviteState_INVITE_STATE_APPROVED}, nil
+			}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newInviteWorld(t)
+			run := w.started(t)
+			w.agentJoins(t, run)
+			var secretAtCancel error
+			w.inv.cancelAnswer = func(req *ownerv1.CancelInviteRequest) (*ownerv1.CancelInviteResponse, error) {
+				_, secretAtCancel = run.token.Encode()
+				if tc.cancel != nil {
+					return tc.cancel(req)
+				}
+				return &ownerv1.CancelInviteResponse{State: ownerv1.InviteState_INVITE_STATE_CANCELLED}, nil
+			}
+			w.in.type_(tc.typed)
+			m, err := run.AwaitJoin(t.Context())
+			if m.Key() != nil || !errors.Is(err, join.ErrMismatch) {
+				t.Fatalf("AwaitJoin = %v, %v, want no key and %v", m.Key(), err, join.ErrMismatch)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(strings.ToLower(err.Error()), strings.ToLower(want)) {
+					t.Errorf("the error is %q, want it to say %q", err, want)
+				}
+			}
+			_, _, cancels := w.inv.snapshot()
+			if len(cancels) != 1 || cancels[0] != (cancelled{run.id, ownerv1.CancelReason_CANCEL_REASON_MISMATCH}) || !errors.Is(secretAtCancel, join.ErrForgotten) {
+				t.Errorf("the service took cancels %v, and the secret at the cancel was %v, want 1 cancel of %s with the reason MISMATCH after the secret was cleared", cancels, secretAtCancel, run.id)
+			}
+		})
+	}
+}
+
+func (w *inviteWorld) otherInvite(t *testing.T, run *InviteRun) *ownerv1.StoredInvite {
+	t.Helper()
+	other, err := join.NewInvite(bytes.NewReader(bytes.Repeat([]byte{0x77}, 48)), w.clock.Now(), tenant, w.name, run.head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok, err := other.Token(run.token.Account())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig, err := sshsig.Sign(w.phone, agentdoc.NamespaceInvite, other.Document())
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := tok.NewJoin(w.agent.PublicKey(), w.clock.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sigs, err := tok.SignJoin(doc, w.agent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &ownerv1.StoredInvite{
+		Invite: &commonv1.Signed{Payload: other.Document(), Sig: sig}, State: ownerv1.InviteState_INVITE_STATE_JOINED,
+		Join: &commonv1.Entry{Object: doc, Sigs: sigs},
+	}
+}
+
+func TestAgentInviteAsksForNoCodeUnlessTheJoinIsThisRunsAlone(t *testing.T) {
+	second := func(rows func(own []*ownerv1.InviteRow) []*ownerv1.InviteRow, next string) func(int, []*ownerv1.InviteRow) *ownerv1.ListInvitesResponse {
+		return func(n int, own []*ownerv1.InviteRow) *ownerv1.ListInvitesResponse {
+			resp := &ownerv1.ListInvitesResponse{Invites: own}
+			if n == 2 {
+				resp.Invites = rows(own)
+				if next != "" {
+					resp.Next = &next
+				}
+			}
+			return resp
+		}
+	}
+	extraRow := func(own []*ownerv1.InviteRow) []*ownerv1.InviteRow {
+		return append(own, &ownerv1.InviteRow{InviteId: strings.Repeat("ee", 16), Agent: inviteAgent, State: ownerv1.InviteState_INVITE_STATE_OPEN, Expires: own[0].GetExpires()})
+	}
+	tests := []struct {
+		name  string
+		setup func(t *testing.T, w *inviteWorld, run *InviteRun)
+		is    error
+		want  string
+	}{
+		{name: "another invite for the name that an admin key signed, served for this one", is: join.ErrNotThisInvite, setup: func(t *testing.T, w *inviteWorld, run *InviteRun) {
+			stored := w.otherInvite(t, run)
+			w.inv.waitAnswer = func(int, *ownerv1.StoredInvite) (*ownerv1.StoredInvite, error) { return stored, nil }
+		}},
+		{name: "2 open invites for the name", is: ErrOtherOpenInvite, want: "Run tilism agent add again, answer y", setup: func(_ *testing.T, w *inviteWorld, _ *InviteRun) {
+			w.inv.listAnswer = second(extraRow, "")
+		}},
+		{name: "no open invite for the name", is: ErrOtherOpenInvite, want: "Run tilism agent add again, answer y", setup: func(_ *testing.T, w *inviteWorld, _ *InviteRun) {
+			w.inv.listAnswer = second(func([]*ownerv1.InviteRow) []*ownerv1.InviteRow { return nil }, "")
+		}},
+		{name: "a listing that has a next page", setup: func(_ *testing.T, w *inviteWorld, _ *InviteRun) {
+			w.inv.listAnswer = second(func(own []*ownerv1.InviteRow) []*ownerv1.InviteRow { return own }, "page-2")
+		}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newInviteWorld(t)
+			run := w.started(t)
+			w.agentJoins(t, run)
+			tc.setup(t, w, run)
+			w.in.type_("ABCDEFGH\n")
+			m, err := run.AwaitJoin(t.Context())
+			if m.Key() != nil || err == nil || (tc.is != nil && !errors.Is(err, tc.is)) || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("AwaitJoin = %v, %v, want no key and an error that is %v and says %q", m.Key(), err, tc.is, tc.want)
+			}
+			if strings.Contains(w.out.String(), codePrompt) {
+				t.Errorf("the owner was asked for the code:\n%s", w.out)
+			}
+			if _, _, cancels := w.inv.snapshot(); len(cancels) != 0 {
+				t.Errorf("a refusal that asked nothing cancelled %v, which is Close's to do", cancels)
+			}
+			if w.in.unread() == 0 {
+				t.Error("what the owner typed was read, so the run read an answer that it had no question for")
+			}
+		})
+	}
+}
+
+func TestTheWaitForAJoinEndsAtTheInvitesExpiry(t *testing.T) {
+	const most = int(join.InviteLife/time.Second) + int(waitGrace/time.Second)
+	w := newInviteWorld(t)
+	w.inv.waitAnswer = func(n int, stored *ownerv1.StoredInvite) (*ownerv1.StoredInvite, error) {
+		if n > most {
+			t.Errorf("the run asked for the join a %dth time, past the %d that the invite's life and the grace allow", n, most)
+			return nil, connect.NewError(connect.CodeAborted, "stop")
+		}
+		return stored, nil
+	}
+	run := w.started(t)
+	_, err := run.AwaitJoin(t.Context())
+	if !errors.Is(err, join.ErrExpired) {
+		t.Errorf("AwaitJoin = %v, want %v", err, join.ErrExpired)
+	}
+	w.inv.mu.Lock()
+	defer w.inv.mu.Unlock()
+	if w.inv.waits != most {
+		t.Errorf("the service was asked %d times, want %d", w.inv.waits, most)
+	}
+}
+
+func TestTheWaitEndsOnTheStatesThatEndAnInvite(t *testing.T) {
+	state := func(s ownerv1.InviteState) func(int, *ownerv1.StoredInvite) (*ownerv1.StoredInvite, error) {
+		return func(_ int, stored *ownerv1.StoredInvite) (*ownerv1.StoredInvite, error) {
+			stored.State = s
+			return stored, nil
+		}
+	}
+	tests := []struct {
+		name  string
+		serve func(int, *ownerv1.StoredInvite) (*ownerv1.StoredInvite, error)
+		is    error
+		want  string
+	}{
+		{name: "cancelled, by a second use of the token or by the owner", serve: state(ownerv1.InviteState_INVITE_STATE_CANCELLED),
+			want: "Either its token was used twice, or you cancelled it, for example by running tilism agent add " + inviteAgent + " in another terminal"},
+		{name: "expired", serve: state(ownerv1.InviteState_INVITE_STATE_EXPIRED), is: join.ErrExpired},
+		{name: "approved before this device approved it", serve: state(ownerv1.InviteState_INVITE_STATE_APPROVED), want: "tilism agent revoke " + inviteAgent},
+		{name: "a service that is down", want: "could not be asked", serve: func(int, *ownerv1.StoredInvite) (*ownerv1.StoredInvite, error) {
+			return nil, connect.NewError(connect.CodeUnavailable, "down")
+		}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newInviteWorld(t)
+			run := w.started(t)
+			w.agentJoins(t, run)
+			w.inv.waitAnswer = tc.serve
+			_, err := run.AwaitJoin(t.Context())
+			if err == nil || (tc.is != nil && !errors.Is(err, tc.is)) || !strings.Contains(err.Error(), tc.want) || strings.Contains(w.out.String(), codePrompt) {
+				t.Errorf("AwaitJoin = %v, want an error that is %v and says %q, and no question", err, tc.is, tc.want)
+			}
+		})
+	}
+}
+
+func TestCreateInviteResendsTheSameBytesAndSignsOnce(t *testing.T) {
+	w := newInviteWorld(t)
+	w.inv.createFails = 1
+	signed := w.signatures(t)
+	run := w.started(t)
+	defer func() { _ = run.Close() }()
+	_, creates, _ := w.inv.snapshot()
+	if len(creates) != 2 || !proto.Equal(creates[0], creates[1]) {
+		t.Fatalf("the service took %d creates, want 2 with equal bodies", len(creates))
+	}
+	if got := w.signatures(t) - signed; got != 1 {
+		t.Errorf("the helper signed %d times, want 1", got)
+	}
+}
+
+func TestALostCreateIsCancelledAfterTheRunsContextEnded(t *testing.T) {
+	w := newInviteWorld(t)
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	w.inv.createAnswer = func(*ownerv1.CreateInviteRequest) (*ownerv1.CreateInviteResponse, error) {
+		stop()
+		return nil, connect.NewError(connect.CodeUnavailable, "down")
+	}
+	run, err := w.publisher().InviteAgent(ctx, w.name)
+	if run != nil || err == nil || !strings.Contains(err.Error(), "it ends at") {
+		t.Fatalf("InviteAgent = %v, %v, want no run and an error that says when the invite ends", run, err)
+	}
+	_, creates, cancels := w.inv.snapshot()
+	if len(creates) != 1 || len(cancels) != 1 || cancels[0].reason != ownerv1.CancelReason_CANCEL_REASON_OWNER {
+		t.Fatalf("the service took %d creates and cancels %v, want 1 create and 1 cancel with the reason OWNER", len(creates), cancels)
+	}
+	if sent, err := agentdoc.DecodeInvite(creates[0].GetInvite().GetPayload()); err != nil || cancels[0].id != sent.InviteID {
+		t.Errorf("the cancel is of %q, want the invite that the create sent", cancels[0].id)
+	}
+}
+
+func TestCreateInviteRefusalsSayWhatToDo(t *testing.T) {
+	answer := func(v ownerv1.UploadVerdict, why *ownerv1.Refusal, idOf func(string) string) func(*ownerv1.CreateInviteRequest) (*ownerv1.CreateInviteResponse, error) {
+		return func(req *ownerv1.CreateInviteRequest) (*ownerv1.CreateInviteResponse, error) {
+			inv, err := agentdoc.DecodeInvite(req.GetInvite().GetPayload())
+			if err != nil {
+				return nil, err
+			}
+			resp := &ownerv1.CreateInviteResponse{Verdict: v, Refusal: why}
+			if why == nil {
+				id, open := idOf(inv.InviteID), ownerv1.InviteState_INVITE_STATE_OPEN
+				resp.InviteId, resp.State = &id, &open
+			}
+			return resp, nil
+		}
+	}
+	same := func(id string) string { return id }
+	refused := func(r ownerv1.Refusal) *ownerv1.Refusal { return &r }
+	tests := []struct {
+		name   string
+		answer func(*ownerv1.CreateInviteRequest) (*ownerv1.CreateInviteResponse, error)
+		want   string
+	}{
+		{name: "stored", answer: answer(ownerv1.UploadVerdict_UPLOAD_VERDICT_STORED, nil, same)},
+		{name: "duplicate", answer: answer(ownerv1.UploadVerdict_UPLOAD_VERDICT_DUPLICATE, nil, same)},
+		{name: "a clock outside the window", want: "Check this device's clock",
+			answer: answer(ownerv1.UploadVerdict_UPLOAD_VERDICT_REFUSED, refused(ownerv1.Refusal_REFUSAL_WINDOW), same)},
+		{name: "16 invites held", want: "holds 16 invites",
+			answer: answer(ownerv1.UploadVerdict_UPLOAD_VERDICT_REFUSED, refused(ownerv1.Refusal_REFUSAL_CAP), same)},
+		{name: "a key that the head does not hold", want: "not an admin key",
+			answer: answer(ownerv1.UploadVerdict_UPLOAD_VERDICT_REFUSED, refused(ownerv1.Refusal_REFUSAL_UNTRUSTED_KEY), same)},
+		{name: "any other refusal, named", want: "REFUSAL_INVALID",
+			answer: answer(ownerv1.UploadVerdict_UPLOAD_VERDICT_REFUSED, refused(ownerv1.Refusal_REFUSAL_INVALID), same)},
+		{name: "a service that never answers, which may hold the invite", want: "it ends at",
+			answer: func(*ownerv1.CreateInviteRequest) (*ownerv1.CreateInviteResponse, error) {
+				return nil, connect.NewError(connect.CodeUnavailable, "down")
+			}},
+		{name: "an invite stored under another ID", want: "another ID",
+			answer: answer(ownerv1.UploadVerdict_UPLOAD_VERDICT_STORED, nil, func(string) string { return strings.Repeat("ab", 16) })},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newInviteWorld(t)
+			w.inv.createAnswer = tc.answer
+			run, err := w.invite(t, "")
+			if tc.want == "" {
+				if err != nil || run == nil {
+					t.Fatalf("InviteAgent = %v, %v, want a run", run, err)
+				}
+				_ = run.Close()
+				return
+			}
+			if run != nil || err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("InviteAgent = %v, %v, want no run and an error that says %q", run, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestAKeyFromACancelledInviteSaysToRevokeIt(t *testing.T) {
+	serve := func(s ownerv1.InviteState) func(*ownerv1.StoredInvite) (*ownerv1.StoredInvite, error) {
+		return func(stored *ownerv1.StoredInvite) (*ownerv1.StoredInvite, error) {
+			stored.State = s
+			return stored, nil
+		}
+	}
+	var look *LookError
+	tests := []struct {
+		name  string
+		serve func(*ownerv1.StoredInvite) (*ownerv1.StoredInvite, error)
+		check func(error) bool
+		want  string
+	}{
+		{name: "approved", serve: serve(ownerv1.InviteState_INVITE_STATE_APPROVED), check: func(err error) bool { return err == nil }},
+		{name: "cancelled", serve: serve(ownerv1.InviteState_INVITE_STATE_CANCELLED), want: "tilism agent revoke " + inviteAgent,
+			check: func(err error) bool { return errors.Is(err, ErrApprovedCancelled) }},
+		{name: "still joined", serve: serve(ownerv1.InviteState_INVITE_STATE_JOINED), want: "does not show its invite approved",
+			check: func(err error) bool { return errors.As(err, &look) }},
+		{name: "a service that can't be asked", want: "could not read the invite", check: func(err error) bool { return errors.As(err, &look) },
+			serve: func(*ownerv1.StoredInvite) (*ownerv1.StoredInvite, error) {
+				return nil, connect.NewError(connect.CodeUnavailable, "down")
+			}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newInviteWorld(t)
+			run := w.started(t)
+			w.agentJoins(t, run)
+			w.inv.getAnswer = tc.serve
+			err := run.AfterPublish(t.Context())
+			if !tc.check(err) || (tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want))) {
+				t.Errorf("AfterPublish = %v, want an error that says %q", err, tc.want)
+			}
+			if _, _, cancels := w.inv.snapshot(); len(cancels) != 0 || run.Close() != nil {
+				t.Errorf("a published invite was cancelled: %v", cancels)
+			}
+		})
+	}
+}
+
+func TestCloseCancelsOnlyAnInviteThatNeverReachedThePublish(t *testing.T) {
+	tests := []struct {
+		name    string
+		prepare func(t *testing.T, w *inviteWorld) *InviteRun
+		close   int
+		cancels int
+		wantErr string
+	}{
+		{name: "an invite that no agent joined", close: 1, cancels: 1, prepare: func(t *testing.T, w *inviteWorld) *InviteRun { return w.started(t) }},
+		{name: "a join that matched and was not published", close: 1, cancels: 1, prepare: func(t *testing.T, w *inviteWorld) *InviteRun {
+			run, _ := w.matched(t)
+			return run
+		}},
+		{name: "a second Close", close: 2, cancels: 1, prepare: func(t *testing.T, w *inviteWorld) *InviteRun { return w.started(t) }},
+		{name: "after the publish", close: 1, cancels: 0, prepare: func(t *testing.T, w *inviteWorld) *InviteRun {
+			run, _ := w.matched(t)
+			w.inv.setState(t, run.id, ownerv1.InviteState_INVITE_STATE_APPROVED)
+			if err := run.AfterPublish(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			return run
+		}},
+		{name: "a cancel that fails", close: 1, cancels: 1, wantErr: "ends at", prepare: func(t *testing.T, w *inviteWorld) *InviteRun {
+			run := w.started(t)
+			w.inv.cancelAnswer = func(*ownerv1.CancelInviteRequest) (*ownerv1.CancelInviteResponse, error) {
+				return nil, connect.NewError(connect.CodeUnavailable, "down")
+			}
+			return run
+		}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newInviteWorld(t)
+			run := tc.prepare(t, w)
+			var err error
+			for range tc.close {
+				err = run.Close()
+			}
+			_, _, cancels := w.inv.snapshot()
+			if len(cancels) != tc.cancels || (tc.cancels > 0 && cancels[0] != cancelled{run.id, ownerv1.CancelReason_CANCEL_REASON_OWNER}) {
+				t.Errorf("the service took cancels %v, want %d with the reason OWNER", cancels, tc.cancels)
+			}
+			if (tc.wantErr == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), tc.wantErr)) {
+				t.Errorf("Close = %v, want an error that says %q", err, tc.wantErr)
+			}
+		})
+	}
+	var none *InviteRun
+	if err := none.Close(); err != nil {
+		t.Errorf("Close of no run = %v, want nil", err)
+	}
+}

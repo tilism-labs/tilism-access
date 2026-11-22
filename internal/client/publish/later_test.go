@@ -1,0 +1,790 @@
+package publish
+
+import (
+	"bytes"
+	"cmp"
+	"crypto/ed25519"
+	"crypto/rand"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+
+	"github.com/tilism-labs/tilism-access/internal/client/changes"
+	"github.com/tilism-labs/tilism-access/internal/client/hosts"
+	"github.com/tilism-labs/tilism-access/internal/client/keys"
+	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tilism-access/internal/client/policy"
+	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
+	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tilism-access/pkg/proto/wire"
+	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+)
+
+const changedFile = "hosts: {}\nroles:\n  deploy: {account: deploy}\n"
+
+var firstAsked = []string{"sign-first-publish"}
+
+func publishedWorld(t *testing.T) *world {
+	t.Helper()
+	w := newWorld(t, "", nil)
+	if err := w.publish(t); err != nil {
+		t.Fatalf("the first publish: %v", err)
+	}
+	w.admin.In = strings.NewReader("y\n")
+	return w
+}
+
+func failedLaterWorld(t *testing.T) *world {
+	t.Helper()
+	w := publishedWorld(t)
+	w.writePolicy(t, changedFile)
+	w.co.downPublish.Store(true)
+	if err := w.publish(t); err == nil {
+		t.Fatal("the 2nd publish succeeded against a coordinator that refuses to take a policy")
+	}
+	w.co.downPublish.Store(false)
+	w.admin.In = strings.NewReader("n\n")
+	return w
+}
+
+func (w *world) headDoc(t *testing.T) policydoc.Doc {
+	t.Helper()
+	doc, err := w.tryHeadDoc()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return doc
+}
+
+func (w *world) tryHeadDoc() (policydoc.Doc, error) {
+	draft, err := policydoc.ParseDraft(w.co.head.GetObject())
+	if err != nil {
+		return policydoc.Doc{}, err
+	}
+	return draft.DraftDoc(), nil
+}
+
+func TestLaterPublishSignsTheVersionAfterTheHead(t *testing.T) {
+	tests := []struct {
+		name      string
+		file      string
+		republish bool
+		changes   bool
+	}{
+		{"a changed file", changedFile, false, true},
+		{"an unchanged file with --republish", "hosts: {}\n", true, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			w := publishedWorld(t)
+			head, first := w.headDoc(t), w.state(t).Head
+			w.writePolicy(t, tc.file)
+			w.republish = tc.republish
+			if err := w.publish(t); err != nil {
+				t.Fatalf("publish: %v", err)
+			}
+			if len(w.co.requests) != 2 || len(w.co.tokenKeys) != 2 {
+				t.Fatalf("the coordinator took %d requests with %d call tokens, want 2 of each", len(w.co.requests), len(w.co.tokenKeys))
+			}
+			req := w.co.requests[1]
+			object := req.GetPolicy().GetObject()
+			draft, err := policydoc.ParseDraft(object)
+			if err != nil {
+				t.Fatal(err)
+			}
+			doc := draft.DraftDoc()
+			if same, err := policy.Unchanged(head, doc); err != nil || same == tc.changes {
+				t.Errorf("the policy is unchanged from the head = %v, %v, want %v", same, err, !tc.changes)
+			}
+			if doc.Version != 2 || doc.Previous != first.Hash || doc.Tenant != tenant {
+				t.Errorf("the policy is version %d of %q after %q, want version 2 of %q after %q", doc.Version, doc.Tenant, doc.Previous, tenant, first.Hash)
+			}
+			wantList, err := policydoc.EncodeKeyList(policydoc.NewKeyList(doc, policydoc.Hash(object)))
+			if err != nil || !bytes.Equal(wantList, req.GetKeylist().GetObject()) {
+				t.Errorf("the key list is not the policy's: %v", err)
+			}
+			signerKey := signertest.PublicKey()
+			for _, d := range []struct {
+				namespace string
+				entry     *commonv1.Entry
+			}{{policydoc.Namespace, req.GetPolicy()}, {policydoc.KeyListNamespace, req.GetKeylist()}} {
+				if len(d.entry.GetSigs()) != 1 {
+					t.Fatalf("the %s has %d signatures, want 1", d.namespace, len(d.entry.GetSigs()))
+				}
+				if _, err := sshsig.Verify([]ssh.PublicKey{signerKey}, d.namespace, d.entry.GetObject(), d.entry.GetSigs()[0]); err != nil {
+					t.Errorf("the signature in %s is not the helper's: %v", d.namespace, err)
+				}
+			}
+			if want := ssh.FingerprintSHA256(w.read.PublicKey()); w.co.tokenKeys[1] != want {
+				t.Errorf("the call token names %s, want the read key, %s", w.co.tokenKeys[1], want)
+			}
+			if s := w.state(t); s.Head == nil || s.Head.Version != 2 || s.Head.Hash != policydoc.Hash(object) {
+				t.Errorf("the head after the publish is %+v", s.Head)
+			}
+			if _, err := os.Stat(filepath.Join(w.paths.Owner, localstate.PendingPublishFile)); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the saved pair is still there after the coordinator accepted it: %v", err)
+			}
+			if want := slices.Concat(firstAsked, []string{"sign-publish"}); !slices.Equal(w.asked(t), want) {
+				t.Errorf("the helper was asked %v, want %v: the pair under 1 approval and no touch for the call", w.asked(t), want)
+			}
+			if !strings.Contains(w.out.String(), "Signing this policy, which is version 2 after version 1") {
+				t.Error("the owner was not shown the change before the signing")
+			}
+		})
+	}
+}
+
+func TestLaterPublishShowsWhatWidensBeforeAnythingIsSigned(t *testing.T) {
+	one, two := emergencyKey(t), emergencyKey(t)
+	tests := []struct {
+		name      string
+		head      string
+		file      string
+		republish bool
+		shows     string
+		marked    bool
+		counted   string
+	}{
+		{"a new role", "", changedFile, false, `+ the role "deploy"`, true, "1 of these changes widen access.\n"},
+		{"a new expiry alone", "", "hosts: {}\n", true, "It changes nothing in the policy", false, ""},
+		{"the same emergency keys in another order", "hosts: {}\nbreak_glass: [" + one + ", " + two + "]\n", "hosts: {}\nbreak_glass: [" + two + ", " + one + "]\n", false,
+			"It changes only the order of entries, which grants nothing new.", false, ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld(t, "", nil)
+			w.writePolicy(t, cmp.Or(tc.head, "hosts: {}\n"))
+			if err := w.publish(t); err != nil {
+				t.Fatalf("the first publish: %v", err)
+			}
+			w.admin.In = strings.NewReader("n\n")
+			w.writePolicy(t, tc.file)
+			w.republish = tc.republish
+			if err := w.publish(t); err == nil || !strings.Contains(err.Error(), "not confirmed") {
+				t.Fatalf("publish = %v, want a refusal that the owner did not confirm", err)
+			}
+			if !strings.Contains(w.out.String(), tc.shows) {
+				t.Errorf("the owner was shown %q, want it to say %q", w.out.String(), tc.shows)
+			}
+			if got := strings.Contains(w.out.String(), "(widens access)"); got != tc.marked {
+				t.Errorf("the change is marked as widening access = %v, want %v", got, tc.marked)
+			}
+			if (tc.counted != "" && !strings.HasSuffix(w.out.String(), tc.counted+"Sign and publish this? [y/N] ")) || (tc.counted == "" && strings.Contains(w.out.String(), "of these changes")) {
+				t.Errorf("the owner was shown %q, want the count %q as the last line before the question", w.out.String(), tc.counted)
+			}
+			if !slices.Equal(w.asked(t), firstAsked) || len(w.co.requests) != 1 {
+				t.Errorf("the helper was asked %v and the coordinator took %d requests, want the first publish's alone", w.asked(t), len(w.co.requests))
+			}
+		})
+	}
+}
+
+func keyLineOf(t *testing.T) string {
+	t.Helper()
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k, err := ssh.NewPublicKey(pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(k)))
+}
+
+func emergencyKey(t *testing.T) string { return `"` + keyLineOf(t) + `"` }
+
+var hostHeldAsked = slices.Concat(firstAsked, []string{"sign-publish"})
+
+func hostHeldFile(key, extra string) string {
+	return "hosts: {web1: {}}\nroutine_sync_hours: 24\n" + extra + "delegations:\n  web1: {keys: [" + strconv.Quote(key) + "], quorum: 1, expires: 2030-01-01T00:00:00Z, scope: {hosts: [web1], kinds: [cert]}, host: web1}\n"
+}
+
+func withAnAgent(t *testing.T) string { return "agents:\n  bot: {key: " + keyLineOf(t) + "}\n" }
+
+func (w *world) recordDelegateKey(t *testing.T, key string) {
+	t.Helper()
+	store := w.hostStore(t)
+	web1, ok := store["web1"]
+	if !ok {
+		web1 = hosts.Host{Key: keyLineOf(t), ReportKey: keyLineOf(t), Pin: hosts.PinFirstUse, EnrolledAt: 1}
+	}
+	web1.DelegateKey = key
+	store["web1"] = web1
+	if err := hosts.Save(w.paths.Owner, store); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func hostHeldWorld(t *testing.T) (w *world, key string) {
+	t.Helper()
+	w = publishedWorld(t)
+	narrowing, sync := keyLineOf(t), keyLineOf(t)
+	w.co.coordKeys.Store(&ownerv1.GetCoordinatorKeysResponse{SyncKeys: []string{sync}, NarrowingKey: &narrowing})
+	key = lineOf(p256Key(t))
+	w.recordDelegateKey(t, key)
+	if _, err := w.publishFile(t, hostHeldFile(key, "")); err != nil {
+		t.Fatalf("the publish that gives web1 its delegation: %v", err)
+	}
+	w.admin.In = strings.NewReader("y\n")
+	return w, key
+}
+
+func hostHeldKeptWorld(t *testing.T) *world {
+	t.Helper()
+	w, key := hostHeldWorld(t)
+	w.writePolicy(t, hostHeldFile(key, withAnAgent(t)))
+	w.co.downPublish.Store(true)
+	if err := w.publish(t); err == nil {
+		t.Fatal("the 3rd publish succeeded against a coordinator that refuses to take a policy")
+	}
+	w.co.downPublish.Store(false)
+	w.admin.In = strings.NewReader("n\n")
+	return w
+}
+
+func TestAPublishKeepsAHostDelegationOnlyWhereTheRecordOrTheHeadAllowsIt(t *testing.T) {
+	tests := []struct {
+		name  string
+		build func(t *testing.T) (w *world, key string)
+		store func(t *testing.T, w *world)
+		file  func(t *testing.T, key string) string
+	}{
+		{"an agent is added by the device that recorded the key", hostHeldWorld, func(*testing.T, *world) {},
+			func(t *testing.T, key string) string { return hostHeldFile(key, withAnAgent(t)) }},
+		{"an agent is added by a device whose record has no delegate key", hostHeldWorld, func(t *testing.T, w *world) { w.recordDelegateKey(t, "") },
+			func(t *testing.T, key string) string { return hostHeldFile(key, withAnAgent(t)) }},
+		{"a store that the previous binary wrote, and a file with no host delegation", func(t *testing.T) (*world, string) {
+			w := publishedWorld(t)
+			narrowing, sync := keyLineOf(t), keyLineOf(t)
+			w.co.coordKeys.Store(&ownerv1.GetCoordinatorKeysResponse{SyncKeys: []string{sync}, NarrowingKey: &narrowing})
+			return w, ""
+		}, func(t *testing.T, w *world) { w.recordDelegateKey(t, "") },
+			func(*testing.T, string) string { return "hosts: {web1: {}}\nroutine_sync_hours: 24\n" }},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			w, key := tc.build(t)
+			tc.store(t, w)
+			was, had := w.headDoc(t).Delegations.Get("web1")
+			if _, err := w.publishFile(t, tc.file(t, key)); err != nil {
+				t.Fatalf("publish: %v", err)
+			}
+			now, held := w.headDoc(t).Delegations.Get("web1")
+			switch {
+			case !had && held:
+				t.Errorf("the head gained the delegation web1, which no file gave it")
+			case had && (!held || now.Host != "web1" || !reflect.DeepEqual(was, now)):
+				t.Errorf("the new head's delegation web1 is %+v, want %+v, held by web1", now, was)
+			}
+		})
+	}
+}
+
+func TestNothingToPublishSignsAndSendsNothing(t *testing.T) {
+	tests := []struct {
+		name    string
+		expired bool
+		want    []string
+	}{
+		{"a head that is current", false, []string{"Nothing to publish"}},
+		{"a head that has expired", true, []string{"expired at", "tilism publish --republish"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			w := publishedWorld(t)
+			if tc.expired {
+				w.admin.Now = func() time.Time { return time.Now().Add(2 * DefaultLife) }
+				w.co.now = w.admin.Now
+			}
+			before := w.state(t)
+			if err := w.publish(t); err != nil {
+				t.Fatalf("publish: %v", err)
+			}
+			for _, s := range tc.want {
+				if !strings.Contains(w.out.String(), s) {
+					t.Errorf("the output is %q, want it to say %q", w.out.String(), s)
+				}
+			}
+			if strings.Contains(w.out.String(), "Nothing to publish") == tc.expired {
+				t.Errorf("the output is %q, and %q is what only a current head gets", w.out.String(), "Nothing to publish")
+			}
+			if len(w.co.requests) != 1 || !slices.Equal(w.asked(t), firstAsked) || !reflect.DeepEqual(w.state(t), before) {
+				t.Errorf("the coordinator took %d requests and the helper was asked %v, want the first publish's alone, and the state unchanged", len(w.co.requests), w.asked(t))
+			}
+		})
+	}
+}
+
+func (w *world) sign(t *testing.T, namespace string, msg []byte) []byte {
+	t.Helper()
+	g, err := w.admin.SigningGate(t.Context(), w.state(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Register(namespace, msg); err != nil {
+		t.Fatal(err)
+	}
+	sig, err := sshsig.Sign(g, namespace, msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sig
+}
+
+func (w *world) followerRecord(t *testing.T) []byte {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(w.paths.Owner, localstate.FollowerFile))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func (w *world) setState(t *testing.T, change func(*keys.State)) {
+	t.Helper()
+	s := w.state(t)
+	change(&s)
+	if err := keys.Save(w.paths.Owner, s); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (w *world) phonePublishes(t *testing.T, edit func(*policydoc.Doc)) policydoc.Doc {
+	t.Helper()
+	return w.nextPolicy(t, edit, false)
+}
+
+func (w *world) nextPolicy(t *testing.T, edit func(*policydoc.Doc), cosigned bool) policydoc.Doc {
+	t.Helper()
+	var cosign func(raw []byte) []byte
+	if cosigned {
+		cosign = func(raw []byte) []byte { return w.sign(t, policydoc.Namespace, raw) }
+	}
+	doc, err := w.tryNextPolicy(edit, cosign)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return doc
+}
+
+// tryNextPolicy is [world.nextPolicy] with its error returned, for a caller that runs off the test goroutine, where t.Fatal
+// may not be called.
+func (w *world) tryNextPolicy(edit func(*policydoc.Doc), cosign func(raw []byte) []byte) (policydoc.Doc, error) {
+	doc, err := w.tryHeadDoc()
+	if err != nil {
+		return policydoc.Doc{}, err
+	}
+	doc.Previous, doc.Version = policydoc.Hash(w.co.head.GetObject()), doc.Version+1
+	edit(&doc)
+	raw, err := policydoc.Encode(&doc)
+	if err != nil {
+		return policydoc.Doc{}, err
+	}
+	sig, err := sshsig.Sign(w.phone, policydoc.Namespace, raw)
+	if err != nil {
+		return policydoc.Doc{}, err
+	}
+	sigs := [][]byte{sig}
+	if cosign != nil {
+		sigs = append(sigs, cosign(raw))
+	}
+	w.co.put(doc.Version, &commonv1.Entry{Object: raw, Sigs: sigs})
+	return doc, nil
+}
+
+func (w *world) follow(t *testing.T) {
+	t.Helper()
+	if err := w.publish(t); err != nil {
+		t.Fatalf("following the head: %v", err)
+	}
+}
+
+func (w *world) savedPair(t *testing.T) *ownerv1.PublishPolicyRequest {
+	t.Helper()
+	kept, err := changes.Read(t.Context(), filepath.Join(w.paths.Owner, localstate.PendingPublishFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return kept.Pair
+}
+
+func (w *world) keepPair(t *testing.T, req *ownerv1.PublishPolicyRequest) {
+	t.Helper()
+	var raw bytes.Buffer
+	if err := wire.Codec().MarshalWrite(t.Context(), &raw, req); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(w.paths.Owner, localstate.PendingPublishFile), raw.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (w *world) breakSaves() error {
+	file := filepath.Join(w.paths.Owner, localstate.StateFile)
+	if err := os.Rename(file, file+".kept"); err != nil {
+		return err
+	}
+	return os.Mkdir(file, 0o700)
+}
+
+func (w *world) mendSaves() error {
+	file := filepath.Join(w.paths.Owner, localstate.StateFile)
+	if err := os.Remove(file); err != nil {
+		return err
+	}
+	return os.Rename(file+".kept", file)
+}
+
+func TestLaterPublishRefusals(t *testing.T) {
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	breakGlass, err := ssh.NewPublicKey(pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	later := slices.Concat(firstAsked, []string{"sign-publish"})
+	tests := []struct {
+		name     string
+		failed   bool
+		build    func(t *testing.T) *world
+		prepare  func(t *testing.T, w *world)
+		want     []string
+		wantErr  error
+		notErr   error
+		asked    []string
+		requests int
+		saved    bool
+		follows  bool
+	}{
+		{name: "a head served with other bytes at a version that the follower holds", prepare: func(t *testing.T, w *world) {
+			w.follow(t)
+			w.forkHead(t)
+		}, wantErr: policydoc.ErrChain, want: []string{"can't be followed", "another document as version 1"}, asked: firstAsked, requests: 1},
+		{name: "a coordinator that withholds the version that this device published last", prepare: func(t *testing.T, w *world) {
+			w.publishSecond(t)
+			delete(w.co.stored, 2)
+			w.co.head = w.co.stored[1]
+		}, wantErr: policydoc.ErrChain, want: []string{"serves version 1 as its head", "recorded version 2", "nothing was signed"}, asked: later, requests: 2},
+		{name: "a coordinator that serves another document than the one that this device published last", prepare: func(t *testing.T, w *world) {
+			w.publishSecond(t)
+			w.forkHead(t)
+		}, wantErr: policydoc.ErrChain, want: []string{"another document as version 2", "recorded", "nothing was signed"}, asked: later, requests: 2, follows: true},
+		{name: "a state that records another head than the one that the coordinator holds, with no record yet", prepare: func(t *testing.T, w *world) {
+			w.dropFollowerRecord(t)
+			w.setState(t, func(s *keys.State) { s.Head.Hash = policydoc.Hash([]byte("a policy that this device recorded")) })
+		}, wantErr: policydoc.ErrChain, want: []string{"can't be followed", "the anchor names"}, asked: firstAsked, requests: 1},
+		{name: "a state whose keys did not sign the head that it records, with no record yet", prepare: func(t *testing.T, w *world) {
+			w.dropFollowerRecord(t)
+			w.setState(t, func(s *keys.State) { s.Keys[1].Pub = strings.TrimSpace(string(ssh.MarshalAuthorizedKey(breakGlass))) })
+		}, wantErr: sshsig.ErrUntrustedKey, want: []string{"can't be followed"}, asked: firstAsked, requests: 1},
+		{name: "a coordinator that cannot be asked for its head", prepare: func(_ *testing.T, w *world) { w.co.down.Store(true) },
+			want: []string{"could not be asked for policy version 1", "nothing was signed"}, asked: firstAsked, requests: 1},
+		{name: "a file that names a server, when the coordinator cannot give its keys", prepare: func(t *testing.T, w *world) {
+			w.writePolicy(t, "hosts: {web1: {}}\n")
+		}, want: []string{"could not be fetched", "nothing was signed"}, asked: firstAsked, requests: 1},
+		{name: "a coordinator whose error carries control characters", prepare: func(t *testing.T, w *world) {
+			w.writePolicy(t, "hosts: {web1: {}}\n")
+			says := "\x1b[2J" + strings.Repeat("x", 300)
+			w.co.coordKeysSays.Store(&says)
+		}, want: []string{"could not be fetched", `unavailable: "\x1b[2J` + strings.Repeat("x", 252) + `"... (304 bytes)`}, asked: firstAsked, requests: 1},
+		{name: "a coordinator whose status line carries control characters", prepare: func(t *testing.T, w *world) {
+			w.writePolicy(t, "hosts: {web1: {}}\n")
+			reason := "Bad \x1b[2JGateway"
+			w.co.coordKeysStatus.Store(&reason)
+		}, want: []string{"could not be fetched", `unavailable: "502 Bad \x1b[2JGateway"`}, asked: firstAsked, requests: 1},
+		{name: "a file with a finding that names a server is refused on its finding, with no call for keys", prepare: func(t *testing.T, w *world) {
+			w.writePolicy(t, "hosts: {web1: {}}\nbogus: 1\n")
+		}, want: []string{"the file has errors", "nothing was signed"}, asked: firstAsked, requests: 1},
+		{name: "a coordinator whose keys are not keys", prepare: func(t *testing.T, w *world) {
+			w.writePolicy(t, "hosts: {web1: {}}\n")
+			w.co.coordKeys.Store(&ownerv1.GetCoordinatorKeysResponse{SyncKeys: []string{"junk"}})
+		}, want: []string{"could not be fetched", "sync key 0", "nothing was signed"}, asked: firstAsked, requests: 1},
+		{name: "a coordinator that gives no narrowing or sync key for a server", prepare: func(t *testing.T, w *world) {
+			w.writePolicy(t, "hosts: {web1: {}}\n")
+			w.co.coordKeys.Store(&ownerv1.GetCoordinatorKeysResponse{})
+		}, want: []string{"gave no narrowing or sync key", "nothing was signed"}, asked: firstAsked, requests: 1},
+		{name: "a state that asks for every admin key of a head that is not so", prepare: func(t *testing.T, w *world) {
+			w.phonePublishes(t, func(d *policydoc.Doc) { withoutAdmin(d, "backup-1") })
+			w.follow(t)
+			w.setState(t, func(s *keys.State) { s.Require = 2 })
+			w.writePolicy(t, changedFile)
+		}, wantErr: keys.ErrAllKeys, want: []string{"nothing was signed", "tilism key add"}, asked: firstAsked, requests: 1, follows: true},
+		{name: "a call token that the coordinator refuses keeps the saved pair and says that a new run sends it with a new token", failed: true, prepare: func(_ *testing.T, w *world) { w.co.deny.Store(true) },
+			want: []string{"refused the call token", "tilism publish sends it again with a new token"}, asked: later, requests: 1, saved: true},
+		{name: "a saved pair that expired", failed: true, prepare: func(_ *testing.T, w *world) {
+			w.admin.Now = func() time.Time { return time.Now().Add(2 * DefaultLife) }
+			w.co.now = w.admin.Now
+		}, wantErr: policydoc.ErrExpired, want: []string{"can't be sent", "tilism change cancel c-"}, asked: later, requests: 1, saved: true},
+		{name: "a kept change that waits for more keys, and expired", prepare: func(t *testing.T, w *world) {
+			w.phonePublishes(t, func(d *policydoc.Doc) { d.AdminThreshold = 2 })
+			w.follow(t)
+			w.life = MinLife
+			w.keepAWaitingChange(t)
+			w.admin.Now = func() time.Time { return time.Now().Add(25 * time.Hour) }
+			w.co.now = w.admin.Now
+		}, wantErr: policydoc.ErrExpired, want: []string{"can't be sent", "tilism change cancel c-"}, asked: later, requests: 1, saved: true},
+		{name: "a kept change that waits for more keys, beside the policy that another device published after the same head", prepare: func(t *testing.T, w *world) {
+			w.phonePublishes(t, func(d *policydoc.Doc) { d.AdminThreshold = 2 })
+			w.follow(t)
+			w.keepAWaitingChange(t)
+			w.phonePublishes(t, func(d *policydoc.Doc) { d.Expires++ })
+		}, wantErr: policydoc.ErrChain, want: []string{"can't be sent", "tilism change cancel c-"}, asked: later, requests: 1, saved: true, follows: true},
+		{name: "a kept change of another layout", failed: true, prepare: func(t *testing.T, w *world) { w.rewriteStore(t, `{"v":1,`, `{"v":2,`) },
+			wantErr: changes.ErrFormat, want: []string{localstate.PendingPublishFile, "layout 2"}, asked: later, requests: 1, saved: true},
+		{name: "a kept change with a key that this version does not know", failed: true, prepare: func(t *testing.T, w *world) { w.rewriteStore(t, `{"v":1,`, `{"v":1,"extra":1,`) },
+			wantErr: changes.ErrFormat, want: []string{localstate.PendingPublishFile}, asked: later, requests: 1, saved: true},
+		{name: "a saved pair that does not follow the head", failed: true, prepare: func(t *testing.T, w *world) {
+			file := filepath.Join(w.paths.Owner, localstate.PendingPublishFile)
+			stale, err := os.ReadFile(file) //nolint:gosec // G304: a fixed name in the test's owner state directory
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := w.publish(t); err != nil {
+				t.Fatalf("sending the saved pair: %v", err)
+			}
+			w.writePolicy(t, "hosts: {}\nroles:\n  deploy: {account: deploy}\n  ops: {account: ops}\n")
+			w.admin.In = strings.NewReader("y\n")
+			if err := w.publish(t); err != nil {
+				t.Fatalf("the policy after the saved pair: %v", err)
+			}
+			if err := os.WriteFile(file, stale, 0o600); err != nil { //nolint:gosec // G703: the same fixed name
+				t.Fatal(err)
+			}
+		}, wantErr: policydoc.ErrChain, want: []string{"can't be sent", "tilism change cancel c-"}, asked: slices.Concat(later, []string{"sign-publish"}), requests: 3, saved: true, follows: true},
+		{name: "a saved pair beside the policy that another device published after the same head", failed: true, prepare: func(t *testing.T, w *world) {
+			w.phonePublishes(t, func(d *policydoc.Doc) { d.Expires++ })
+		}, wantErr: policydoc.ErrChain, want: []string{"can't be sent", "tilism change cancel c-"}, asked: later, requests: 1, saved: true, follows: true},
+		{name: "a saved pair whose key list is another policy's", failed: true, prepare: func(t *testing.T, w *world) {
+			req := w.savedPair(t)
+			req.Keylist = w.co.requests[0].GetKeylist()
+			w.keepPair(t, req)
+		}, want: []string{"can't be sent", "key list of its policy"}, asked: later, requests: 1, saved: true},
+		{name: "a saved pair that the owner state no longer makes", failed: true, prepare: func(t *testing.T, w *world) {
+			w.setState(t, func(s *keys.State) {
+				s.Keys = append(s.Keys, keys.Key{Label: "added", Pub: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(breakGlass))), Storage: "device", Kind: "device", Staged: true})
+			})
+		}, wantErr: policy.ErrNotCurrent, want: []string{"can't be sent", "tilism change cancel c-"}, asked: later, requests: 1, saved: true},
+		{name: "a file that gives a host's delegation another key than the one that this device recorded", prepare: func(t *testing.T, w *world) {
+			w.writePolicy(t, hostHeldFile(lineOf(p256Key(t)), ""))
+		}, build: func(t *testing.T) *world { w, _ := hostHeldWorld(t); return w },
+			wantErr: policy.ErrHostDelegation, want: []string{"nothing was signed", "recorded"}, asked: hostHeldAsked, requests: 2, follows: true},
+		{name: "a hosts.json that does not decode", prepare: func(t *testing.T, w *world) {
+			w.writePolicy(t, "hosts: {}\n")
+			if err := os.WriteFile(filepath.Join(w.paths.Owner, hosts.File), []byte("{"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}, build: func(t *testing.T) *world { w, _ := hostHeldWorld(t); return w },
+			notErr: policy.ErrHostDelegation, want: []string{"nothing was signed", "hosts.json could not be read"}, asked: hostHeldAsked, requests: 2, follows: true},
+		{name: "a saved pair whose host delegation no longer has the key that this device recorded", prepare: func(t *testing.T, w *world) {
+			w.recordDelegateKey(t, lineOf(p256Key(t)))
+		}, build: hostHeldKeptWorld,
+			wantErr: policy.ErrHostDelegation, want: []string{"can't be sent", "recorded"}, asked: slices.Concat(hostHeldAsked, []string{"sign-publish"}), requests: 2, saved: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var w *world
+			switch {
+			case tc.build != nil:
+				w = tc.build(t)
+			case tc.failed:
+				w = failedLaterWorld(t)
+			default:
+				w = publishedWorld(t)
+			}
+			tc.prepare(t, w)
+			before, record := w.state(t), w.followerRecord(t)
+			err := w.publish(t)
+			if err == nil || (tc.wantErr != nil && !errors.Is(err, tc.wantErr)) || (tc.notErr != nil && errors.Is(err, tc.notErr)) {
+				t.Fatalf("publish = %v, want an error wrapping %v and not %v", err, tc.wantErr, tc.notErr)
+			}
+			for _, s := range tc.want {
+				if !strings.Contains(err.Error(), s) {
+					t.Errorf("the error is %q, want it to say %q", err, s)
+				}
+			}
+			after := w.state(t)
+			if tc.follows {
+				before.Head = after.Head
+			}
+			_, statErr := os.Stat(filepath.Join(w.paths.Owner, localstate.PendingPublishFile))
+			switch {
+			case !slices.Equal(w.asked(t), tc.asked) || len(w.co.requests) != tc.requests:
+				t.Errorf("the helper was asked %v and the coordinator took %d requests, want %v and %d", w.asked(t), len(w.co.requests), tc.asked, tc.requests)
+			case (statErr == nil) != tc.saved:
+				t.Errorf("the saved pair exists = %v, want %v", statErr == nil, tc.saved)
+			case !reflect.DeepEqual(after, before):
+				t.Error("a refusal changed the state")
+			case record != nil && !tc.follows && !bytes.Equal(w.followerRecord(t), record):
+				t.Error("a refusal changed the follower's record")
+			}
+		})
+	}
+}
+
+func TestAFailedLaterUploadSendsTheSavedPairWithANewToken(t *testing.T) {
+	w := failedLaterWorld(t)
+	if err := w.publish(t); err != nil {
+		t.Fatalf("the retry: %v", err)
+	}
+	if want := slices.Concat(firstAsked, []string{"sign-publish"}); !slices.Equal(w.asked(t), want) {
+		t.Errorf("the helper was asked %v, want %v: the pair once, and no helper call for the attempts", w.asked(t), want)
+	}
+	if s := w.state(t); len(w.co.requests) != 2 || s.Head == nil || s.Head.Version != 2 {
+		t.Errorf("the coordinator took %d requests, and the head is %+v", len(w.co.requests), s.Head)
+	}
+}
+
+func TestASavedLaterPairThatNamesAServerIsSentAgainWithTheCoordinatorsKeys(t *testing.T) {
+	tests := []struct {
+		name    string
+		kept    func(t *testing.T, w *world)
+		wantErr string
+		sent    int
+	}{
+		{"a change of this build", func(*testing.T, *world) {}, "", 1},
+		{"a file of the previous binary", func(t *testing.T, w *world) { w.keepPair(t, w.savedPair(t)) }, "got no grants document", 0},
+		{"a document that names another server than its own", func(t *testing.T, w *world) { w.relabelFirstGrants(t) }, "labels a grants document for server web9", 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			line, sync := keyLineOf(t), keyLineOf(t)
+			w := publishedWorld(t)
+			w.co.coordKeys.Store(&ownerv1.GetCoordinatorKeysResponse{SyncKeys: []string{sync}, NarrowingKey: &line})
+			w.writePolicy(t, "hosts: {web1: {}}\nroutine_sync_hours: 24\n")
+			w.co.downPublish.Store(true)
+			err := w.publish(t)
+			if _, statErr := os.Stat(filepath.Join(w.paths.Owner, localstate.PendingPublishFile)); err == nil || statErr != nil {
+				t.Fatalf("the publish against a coordinator that refuses to take a policy = %v, and the saved pair is %v, want a failure that kept the pair", err, statErr)
+			}
+			w.co.downPublish.Store(false)
+			tc.kept(t, w)
+			err = w.publish(t)
+			if (err == nil) != (tc.wantErr == "") || (err != nil && !strings.Contains(err.Error(), tc.wantErr)) {
+				t.Fatalf("the retry = %v, want %q", err, tc.wantErr)
+			}
+			if len(w.co.grants) != tc.sent || (tc.sent == 1 && strings.Contains(w.out.String(), "got no grants document")) {
+				t.Errorf("the coordinator took %d grants documents, want %d, and the owner was told %q", len(w.co.grants), tc.sent, w.out.String())
+			}
+			doc := w.headDoc(t)
+			if tc.wantErr == "labels a grants document for server web9" {
+				if doc.Version != 1 {
+					t.Errorf("the head is version %d, want 1: a change that could not be sent whole sends nothing", doc.Version)
+				}
+				return
+			}
+			var gotSync []string
+			for _, k := range doc.SyncKeys.All() {
+				gotSync = append(gotSync, k)
+			}
+			if doc.NarrowingKey != line || !slices.Equal(gotSync, []string{sync}) || doc.Version != 2 {
+				t.Errorf("the head is version %d with narrowing key %q and sync keys %q, want version 2 with %q and [%q]", doc.Version, doc.NarrowingKey, gotSync, line, sync)
+			}
+			for _, key := range []struct{ role, line string }{{"narrowing", line}, {"sync", sync}} {
+				parsed, _, _, _, err := ssh.ParseAuthorizedKey([]byte(key.line))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if want := "the coordination service's " + key.role + " key " + ssh.FingerprintSHA256(parsed); !strings.Contains(w.out.String(), want) {
+					t.Errorf("the owner was shown %q, want it to say %q", w.out.String(), want)
+				}
+			}
+		})
+	}
+}
+
+func TestAPublishThatTheCoordinatorStoredAndThisDeviceNeverRecordedIsRecordedFromTheSavedPair(t *testing.T) {
+	lost := func(*world) error { return errors.New("the answer is lost") }
+	tests := []struct {
+		name   string
+		first  bool
+		lose   func(w *world) error
+		mend   func(t *testing.T, w *world) error
+		failed string
+		says   string
+	}{
+		{"a later policy whose answer was lost", false, lost, nil, "could not be sent", "already holds"},
+		{"a later policy whose state could not be saved", false, (*world).breakSaves, func(_ *testing.T, w *world) error { return w.mendSaves() }, "could not record it", "already holds"},
+		{"a first policy whose answer was lost", true, lost, nil, "could not be sent", "Published version 1"},
+		{"a later policy that lapsed after the follower recorded it", false, lost, func(t *testing.T, w *world) error {
+			w.followerAdvancesAlone(t)
+			w.admin.Now = func() time.Time { return time.Now().Add(2 * DefaultLife) }
+			w.co.now = w.admin.Now
+			return nil
+		}, "could not be sent", "tilism publish --republish"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld(t, "", nil)
+			if !tc.first {
+				w = publishedWorld(t)
+				w.writePolicy(t, changedFile)
+			}
+			hook := func() error { return tc.lose(w) }
+			w.co.afterStore.Store(&hook)
+			if err := w.publish(t); err == nil || !strings.Contains(err.Error(), tc.failed) {
+				t.Fatalf("the publish whose answer was lost = %v, want an error saying %q", err, tc.failed)
+			}
+			w.co.afterStore.Store(nil)
+			if tc.mend != nil {
+				if err := tc.mend(t, w); err != nil {
+					t.Fatal(err)
+				}
+			}
+			stored, askedBefore, requestsBefore := w.co.head, w.asked(t), len(w.co.requests)
+			if s := w.state(t); s.Head != nil && s.Head.Hash == policydoc.Hash(stored.GetObject()) {
+				t.Fatal("the lost publish was recorded, so the retry has nothing to recover")
+			}
+			if err := w.publish(t); err != nil {
+				t.Fatalf("the retry: %v", err)
+			}
+			wantAsked, wantRequests := askedBefore, requestsBefore
+			if tc.first {
+				wantRequests++
+			}
+			if s := w.state(t); s.Head == nil || s.Head.Hash != policydoc.Hash(stored.GetObject()) || s.Head.Version != w.headDoc(t).Version {
+				t.Errorf("the head after the retry is %+v, want the policy that the coordinator stored", s.Head)
+			}
+			if _, err := os.Stat(filepath.Join(w.paths.Owner, localstate.PendingPublishFile)); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the saved pair is still there after the policy was recorded: %v", err)
+			}
+			if !slices.Equal(w.asked(t), wantAsked) || len(w.co.requests) != wantRequests {
+				t.Errorf("the helper was asked %v and the coordinator took %d requests, want %v and %d", w.asked(t), len(w.co.requests), wantAsked, wantRequests)
+			}
+			if !strings.Contains(w.out.String(), tc.says) {
+				t.Errorf("the output does not say %q", tc.says)
+			}
+		})
+	}
+}
+
+func TestASavedPairThatIsAlreadyTheHeadIsRemovedAndThePublishGoesOn(t *testing.T) {
+	w := publishedWorld(t)
+	w.keepPair(t, w.co.requests[0])
+	headVersion := w.state(t).Head.Version
+	w.writePolicy(t, changedFile)
+	if err := w.publish(t); err != nil {
+		t.Fatalf("the publish after the stale pair: %v", err)
+	}
+	if s := w.state(t); s.Head == nil || s.Head.Version != headVersion+1 {
+		t.Errorf("the head after the publish is %+v, want version %d", s.Head, headVersion+1)
+	}
+	if _, err := os.Stat(filepath.Join(w.paths.Owner, localstate.PendingPublishFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the stale pair is still there: %v", err)
+	}
+	if !strings.Contains(w.out.String(), "is the head policy") {
+		t.Error("the output does not say that the stale pair was removed")
+	}
+}

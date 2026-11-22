@@ -1,0 +1,228 @@
+//! Steps 3 and 4 of `follow`: the walk of the policy chain from the baseline, and the replacement of this Mac's own
+//! unpublished version (signer.md, "`follow`").
+//!
+//! An entry moves the baseline only after `advance` has verified it with the admin keys of the baseline before it, in both
+//! checks, and held it to what `policydoc.md`'s "Following the chain" step 3 asks of a fetched version except its
+//! expiry. A version that the walk crosses was current when it was signed, and a reader that was away for longer than
+//! its expiry must still reach the head and its revocations (PR 700).
+
+use sha2::{Digest, Sha256};
+
+use super::frame::Entry;
+use super::refusal::{ChainStop, FollowRefusal};
+use super::verify::{SecondVerifier, Signed};
+use super::{Baseline, Crossed, Origin, Progress, Replaced};
+use crate::head::{PolicyHead, Step};
+use crate::names::hash_text;
+use crate::policy::describe::{changed, need::need};
+use crate::policy::{self, Policy, Stored};
+use crate::refusal::{ChainFault, Refusal};
+
+/// The baseline during the walk, and what step 4 needs to know about it.
+pub(super) struct Held<'a> {
+    pub(super) stored: Stored<'a>,
+    pub(super) origin: Origin,
+}
+
+impl<'a> Held<'a> {
+    /// Opens `baseline` as the stored policy, which is refused when it is not what its head says.
+    pub(super) fn open(baseline: &'a Baseline) -> Result<Self, FollowRefusal> {
+        Ok(Self {
+            stored: Stored::open(&baseline.head).map_err(FollowRefusal::Baseline)?,
+            origin: baseline.origin.clone(),
+        })
+    }
+
+    pub(super) fn into_baseline(self) -> Baseline {
+        Baseline {
+            head: self.stored.into_head(),
+            origin: self.origin,
+        }
+    }
+
+    /// The baseline before this one, when step 4 may replace the baseline: it is a policy at version 2 or later that this
+    /// helper signed, and no entry of a `follow` has matched it since. A baseline at version 1 is cleared by
+    /// `forget-first-publish` instead.
+    fn replaceable_from(&self) -> Option<&PolicyHead> {
+        match &self.origin {
+            Origin::Signed {
+                before: Some(before),
+                matched: false,
+            } if self.stored.head().version() >= 2 => Some(before),
+            _ => None,
+        }
+    }
+
+    /// Records that an entry has the baseline's hash, which is this helper's own version as the coordinator holds it.
+    fn match_entry(&mut self) {
+        if let Origin::Signed { matched, .. } = &mut self.origin {
+            *matched = true;
+        }
+    }
+}
+
+/// A policy that `advance` verified and checked, with the head that the baseline becomes.
+pub(super) struct Advanced {
+    head: PolicyHead,
+    policy: Policy,
+    crossed: Crossed,
+}
+
+/// Walks the policy entries from the baseline, oldest first. Each entry that passes becomes the baseline before the next
+/// is read, so a refusal at 1 entry leaves the baseline that the entries before it reached.
+pub(super) fn walk(
+    progress: &mut Progress<'_>,
+    entries: &[Entry<'_>],
+    verifier: &dyn SecondVerifier,
+) -> Result<(), FollowRefusal> {
+    for entry in entries {
+        take(progress, entry, verifier)?;
+    }
+    Ok(())
+}
+
+/// Where an entry stands against the baseline, by what can be known of it before it is verified.
+enum Place {
+    /// The baseline's own bytes.
+    Held,
+    /// A version below the baseline's, which is skipped.
+    Below,
+    /// The baseline's version and another document.
+    Fork,
+    /// Any other document, which has to be the version after the baseline.
+    Ahead,
+}
+
+fn place(head: &PolicyHead, document: &[u8]) -> Place {
+    if Sha256::digest(document).as_slice() == head.hash().as_slice() {
+        return Place::Held;
+    }
+    // The version is read from bytes that nothing has verified. It decides only whether the entry is ignored, which can
+    // lose an entry and never trusts one.
+    match Policy::claimed_version(document) {
+        Some(version) if version < head.version() => Place::Below,
+        Some(version) if version == head.version() => Place::Fork,
+        _ => Place::Ahead,
+    }
+}
+
+fn take(
+    progress: &mut Progress<'_>,
+    entry: &Entry<'_>,
+    verifier: &dyn SecondVerifier,
+) -> Result<(), FollowRefusal> {
+    let held = progress.held.as_mut().ok_or(FollowRefusal::NoBaseline)?;
+    match place(held.stored.head(), entry.document) {
+        Place::Held => held.match_entry(),
+        Place::Below => {}
+        Place::Fork => replace(progress, entry, verifier)?,
+        Place::Ahead => {
+            let version = next_version(held.stored.head());
+            let advanced = advance(&held.stored, entry, verifier)
+                .map_err(|stop| FollowRefusal::Chain { version, stop })?;
+            progress.cross(advanced);
+        }
+    }
+    Ok(())
+}
+
+/// Step 4: an entry at the baseline's version that is another document replaces the baseline when this helper signed the
+/// baseline and the coordinator took another device's version at that place, which the entry shows by following the
+/// version before the baseline. Otherwise it is a fork.
+fn replace(
+    progress: &mut Progress<'_>,
+    entry: &Entry<'_>,
+    verifier: &dyn SecondVerifier,
+) -> Result<(), FollowRefusal> {
+    let held = progress.held.as_ref().ok_or(FollowRefusal::NoBaseline)?;
+    let version = held.stored.head().version();
+    let chain_stop = |stop| FollowRefusal::Chain { version, stop };
+    let before = held
+        .replaceable_from()
+        .ok_or_else(|| chain_stop(ChainStop::Fork))?;
+    let before = Stored::open(before).map_err(FollowRefusal::Baseline)?;
+    let advanced = advance(&before, entry, verifier).map_err(chain_stop)?;
+    progress.replace(advanced);
+    Ok(())
+}
+
+/// The version that follows the head, which a refusal names when the entry is not that version.
+fn next_version(head: &PolicyHead) -> u64 {
+    head.version().saturating_add(1)
+}
+
+/// Verifies `entry` with the admin keys of `from` and holds it to what `policydoc.md`'s "Following the head" asks of the
+/// version after `from`, except the expiry. The checks run in the order that the spec gives: the signatures before any
+/// byte is read, then the tenant, the version, the `previous`, and the number of admin keys that signed.
+fn advance(
+    from: &Stored<'_>,
+    entry: &Entry<'_>,
+    verifier: &dyn SecondVerifier,
+) -> Result<Advanced, ChainStop> {
+    let was = from.doc();
+    let admin_keys = was.admin_key_lines();
+    let signed = Signed {
+        verifier,
+        namespace: policy::NAMESPACE,
+        message: entry.document,
+        signatures: &entry.signatures,
+    };
+    let signers = signed
+        .verified(&admin_keys, 1)
+        .map_err(ChainStop::Signature)?;
+    let policy = Policy::parse(policy::NAMESPACE, entry.document).map_err(ChainStop::Document)?;
+    let next = policy.doc();
+    if next.tenant != was.tenant {
+        return Err(ChainStop::Tenant);
+    }
+    // Only the version after the head moves the walk, so every other standing is a version that is missing.
+    match from.head().follow(next.version, next.previous.as_deref()) {
+        Ok(Step::Next) => {}
+        Err(Refusal::Chain(ChainFault::Previous)) => return Err(ChainStop::Previous),
+        _ => return Err(ChainStop::Missing),
+    }
+    let needed = need(was, next).signatures;
+    // `signers` are distinct keys, which `Signed::verified` gives: a key and its FIDO twin are 1 signer to it.
+    // A need that does not fit a count is not met, so that the check fails closed.
+    if !usize::try_from(needed).is_ok_and(|needed| signers.len() >= needed) {
+        return Err(ChainStop::Quorum {
+            signed: signers.len(),
+            needed,
+        });
+    }
+    let head = PolicyHead::of_signed(next.version, entry.document);
+    let changes = changed(was, next);
+    let crossed = Crossed {
+        version: next.version,
+        hash: hash_text(head.hash()),
+        change: changes.sentence,
+        details: changes.details,
+    };
+    Ok(Advanced {
+        head,
+        policy,
+        crossed,
+    })
+}
+
+impl Progress<'_> {
+    /// The entry becomes the baseline, and this helper no longer signed it.
+    fn cross(&mut self, advanced: Advanced) {
+        self.held = Some(Held {
+            stored: Stored::verified(advanced.head, advanced.policy),
+            origin: Origin::Followed,
+        });
+        self.moved = true;
+        self.crossed.push(advanced.crossed);
+    }
+
+    /// Step 4's replacement: the entry becomes the baseline, and the version of this helper that it replaces is recorded
+    /// so that the next approval can say that it was not published.
+    fn replace(&mut self, advanced: Advanced) {
+        self.replaced = self.held.as_ref().map(|held| Replaced {
+            version: held.stored.head().version(),
+            hash: hash_text(held.stored.head().hash()),
+        });
+        self.cross(advanced);
+    }
+}

@@ -1,0 +1,393 @@
+//! What the describers of the policy and of the grants document share: the comparison of 2 documents of 1 kind, as the
+//! rows that the details view lists and the clauses that the change sentence is made of, both in the order of the kinds
+//! of change, strongest first.
+//!
+//! A describer has an enum of the kinds of change that its document has, in the order that the owner reads them, and
+//! makes a [`Report`] of it. The words of the sentences around it are the describer's own.
+
+mod keys;
+mod named;
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::description::Detail;
+use crate::show::{joined, sentence_list};
+use crate::text::{Text, escape};
+use crate::{KeyIdentity, KeyLine};
+
+pub(crate) use keys::{
+    identities, identity_view, operator_name, push_identities, push_operator, push_sync_hours,
+    push_threshold,
+};
+pub(crate) use named::{
+    Delta, Shown, by_name, name_keys_by_name, now_differing, push_named, push_single, which_differ,
+};
+
+/// The kinds of change that a describer compares, in the order that the owner reads them. The order is the derived one,
+/// so it is the order of the enum's variants.
+pub(crate) trait ChangeKind: Copy + Ord {
+    /// What the change sentence calls the kind, after "changes".
+    fn noun(self) -> &'static str;
+
+    /// Whether a key that comes in under this kind is named in the change sentence: a key that can sign for the tenant,
+    /// mint its certificates, read what it keeps or open the way back in after the owner locked it out.
+    fn names_added_keys(self) -> bool;
+
+    /// Whether a key that goes out under this kind is named in the change sentence. A describer that names none leaves
+    /// it as it is.
+    fn names_removed_keys(self) -> bool {
+        false
+    }
+}
+
+/// What a row says happened to its subject.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Action {
+    Added,
+    Removed,
+    /// A row for an item that is kept and differs. A note under it names a kept item whose change the owner must see in
+    /// the change sentence, such as a delegation that gives its delegate more.
+    Changed,
+    /// Not a change but a property of the new document that the owner has to see: a role that hosts will refuse, or a
+    /// route to root. A document that differs in nothing else still changes nothing.
+    Flagged,
+}
+
+impl Action {
+    /// The actions that are changes, whose counts the change sentence gives.
+    const CHANGES: [Self; 3] = [Self::Added, Self::Removed, Self::Changed];
+
+    const fn word(self) -> &'static str {
+        match self {
+            Self::Added => "added",
+            Self::Removed => "removed",
+            Self::Changed => "changed",
+            Self::Flagged => "flagged",
+        }
+    }
+}
+
+struct Row<K> {
+    kind: K,
+    action: Action,
+    label: &'static str,
+    value: Text,
+}
+
+impl<K> Row<K> {
+    fn is_change(&self) -> bool {
+        self.action != Action::Flagged
+    }
+}
+
+/// A thing that the change sentence names: a key that comes in (an addition), a key that goes out (a removal) or a way
+/// into root (flagged). It is kept apart from the rows because 1 row can bring in several keys, and a row that is kept
+/// can bring in a key. The sentence lists the notes of 1 action in the order of their kinds, like the rows.
+struct Note<K> {
+    kind: K,
+    action: Action,
+    /// How many keys the note names: 1, except for a note of the keys of a new delegation, which names them together.
+    keys: usize,
+    text: Text,
+    /// Whether `text` is a whole sentence that [`Report::told`] gives, and not an item of the list that
+    /// [`Report::naming`] writes.
+    own_sentence: bool,
+}
+
+/// The rows and the notes of 1 comparison.
+pub(crate) struct Report<K> {
+    rows: Vec<Row<K>>,
+    notes: Vec<Note<K>>,
+}
+
+impl<K> Default for Report<K> {
+    fn default() -> Self {
+        Self {
+            rows: Vec::new(),
+            notes: Vec::new(),
+        }
+    }
+}
+
+impl<K: ChangeKind> Report<K> {
+    /// The report with its rows and its notes in the order of their kinds. The comparisons run in no particular order,
+    /// and the sort is stable, so each kind keeps the order of its rows and of its notes.
+    pub(crate) fn sorted(mut self) -> Self {
+        self.rows.sort_by_key(|row| row.kind);
+        self.notes.sort_by_key(|note| note.kind);
+        self
+    }
+
+    pub(crate) fn push(&mut self, kind: K, action: Action, label: &'static str, value: Text) {
+        self.rows.push(Row {
+            kind,
+            action,
+            label,
+            value,
+        });
+    }
+
+    /// A row that the change sentence names as `note`.
+    pub(crate) fn push_noted(
+        &mut self,
+        kind: K,
+        action: Action,
+        label: &'static str,
+        value: Text,
+        note: Text,
+    ) {
+        self.push(kind, action, label, value);
+        self.note(kind, action, note);
+    }
+
+    /// Names `text` in the change sentence under `action`, with no row of its own.
+    pub(crate) fn note(&mut self, kind: K, action: Action, text: Text) {
+        self.note_keys(kind, action, 1, text);
+    }
+
+    /// Names `keys` keys at once in the change sentence under `action`, in 1 note that `text` writes.
+    pub(crate) fn note_keys(&mut self, kind: K, action: Action, keys: usize, text: Text) {
+        self.notes.push(Note {
+            kind,
+            action,
+            keys,
+            text,
+            own_sentence: false,
+        });
+    }
+
+    /// How many keys the items of the list that [`Self::noted`] gives under `action` name, which is more than the
+    /// number of items when 1 names several. A key that [`Self::tell_key`] gives a sentence of its own is not in the
+    /// list, so it is not in the count.
+    pub(crate) fn noted_keys(&self, action: Action) -> usize {
+        self.notes
+            .iter()
+            .filter(|note| note.action == action && !note.own_sentence)
+            .map(|note| note.keys)
+            .sum()
+    }
+
+    /// An addition of `key`, which the change sentence names by its fingerprint when the kind is one of those that it
+    /// names keys of.
+    pub(crate) fn push_added_key(
+        &mut self,
+        kind: K,
+        label: &'static str,
+        key: &KeyLine,
+        value: Text,
+    ) {
+        self.push(kind, Action::Added, label, value);
+        self.name_key(kind, Action::Added, label, key);
+    }
+
+    /// A removal of `key`, which the change sentence names by its fingerprint when the kind is one of those that it
+    /// names removed keys of.
+    pub(crate) fn push_removed_key(
+        &mut self,
+        kind: K,
+        label: &'static str,
+        key: &KeyLine,
+        value: Text,
+    ) {
+        self.push(kind, Action::Removed, label, value);
+        self.name_key(kind, Action::Removed, label, key);
+    }
+
+    /// Names `key` in the change sentence as a key that comes in (`action` is an addition) or goes out (a removal), under
+    /// `label`, when the kind is one of those that it names keys of for that action.
+    pub(crate) fn name_key(&mut self, kind: K, action: Action, label: &'static str, key: &KeyLine) {
+        let named = match action {
+            Action::Added => kind.names_added_keys(),
+            Action::Removed => kind.names_removed_keys(),
+            Action::Changed | Action::Flagged => false,
+        };
+        if named {
+            self.note(
+                kind,
+                action,
+                Text::join([
+                    Text::fixed(label),
+                    Text::fixed(" "),
+                    escape(&key.fingerprint()),
+                ]),
+            );
+        }
+    }
+
+    /// Names 1 key that comes in in a sentence of its own, which `sentence` writes whole, when the kind is one of those
+    /// that it names added keys of. It is for a key whose wording holds commas and "and", which a list of keys would
+    /// run into each other.
+    pub(crate) fn tell_key(&mut self, kind: K, sentence: Text) {
+        if kind.names_added_keys() {
+            self.notes.push(Note {
+                kind,
+                action: Action::Added,
+                keys: 1,
+                text: sentence,
+                own_sentence: true,
+            });
+        }
+    }
+
+    /// Names `key` in the change sentence under `label`, with the host that holds it, as a key that a host starts to hold
+    /// (an addition) or stops holding (a removal). It is for a delegate's key, which signs for that host alone.
+    pub(crate) fn name_held_key(
+        &mut self,
+        kind: K,
+        action: Action,
+        label: &'static str,
+        host: &str,
+        key: &KeyLine,
+    ) {
+        self.note(
+            kind,
+            action,
+            Text::join([
+                Text::fixed(label),
+                Text::fixed(" "),
+                escape(&key.fingerprint()),
+                Text::fixed(" held by host "),
+                escape(host),
+            ]),
+        );
+    }
+
+    /// Names `key` in the change sentence under `label` as a key that comes in, followed by `remark` in
+    /// parentheses. It is for a delegate's key that something about its coming in changes what it can do.
+    pub(crate) fn name_key_with(
+        &mut self,
+        kind: K,
+        label: &'static str,
+        key: &KeyLine,
+        remark: &Text,
+    ) {
+        self.note(
+            kind,
+            Action::Added,
+            Text::join([
+                Text::fixed(label),
+                Text::fixed(" "),
+                escape(&key.fingerprint()),
+                Text::fixed(" ("),
+                remark.clone(),
+                Text::fixed(")"),
+            ]),
+        );
+    }
+
+    /// Names each key of `new` that `old` lacks as coming in, and each key of `old` that `new` lacks as going out, by
+    /// identity, under `label`. It is for keys that move without a row of their own: a routine CA key that replaces
+    /// another, and a key that joins or leaves a delegation that is kept.
+    pub(crate) fn name_key_changes(
+        &mut self,
+        kind: K,
+        label: &'static str,
+        old: &[KeyLine],
+        new: &[KeyLine],
+    ) {
+        for (action, from, against) in [(Action::Added, new, old), (Action::Removed, old, new)] {
+            let mut known: BTreeSet<&KeyIdentity> = against.iter().map(KeyLine::identity).collect();
+            for key in from {
+                if known.insert(key.identity()) {
+                    self.name_key(kind, action, label, key);
+                }
+            }
+        }
+    }
+
+    fn changes(&self) -> impl Iterator<Item = &Row<K>> {
+        self.rows.iter().filter(|row| row.is_change())
+    }
+
+    /// Whether nothing differs. A flagged row is no difference.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.changes().next().is_none()
+    }
+
+    /// The strongest kind that changed.
+    pub(crate) fn strongest(&self) -> Option<K> {
+        self.changes().next().map(|row| row.kind)
+    }
+
+    /// The items under `action` that go in a list, in the order that the comparisons wrote them.
+    pub(crate) fn noted(&self, action: Action) -> Vec<Text> {
+        self.texts(action, false)
+    }
+
+    /// The sentences of their own under `action` ([`Self::tell_key`]), each after a space, or nothing when it has none.
+    pub(crate) fn told(&self, action: Action) -> Option<Text> {
+        let sentences = self.texts(action, true);
+        (!sentences.is_empty()).then(|| {
+            Text::join(
+                sentences
+                    .into_iter()
+                    .flat_map(|sentence| [Text::fixed(" "), sentence]),
+            )
+        })
+    }
+
+    fn texts(&self, action: Action, own_sentence: bool) -> Vec<Text> {
+        self.notes
+            .iter()
+            .filter(|note| note.action == action && note.own_sentence == own_sentence)
+            .map(|note| note.text.clone())
+            .collect()
+    }
+
+    /// A sentence for what the report names under `action`, `start`, the items as a list and `end`, or nothing when it
+    /// names none.
+    pub(crate) fn naming(
+        &self,
+        action: Action,
+        start: &'static str,
+        end: &'static str,
+    ) -> Option<Text> {
+        let items = self.noted(action);
+        (!items.is_empty())
+            .then(|| Text::join([Text::fixed(start), sentence_list(items), Text::fixed(end)]))
+    }
+
+    /// 1 clause for each kind that changed, strongest first, such as `the admin keys (1 added, 1 removed)`.
+    pub(crate) fn clauses(&self) -> Vec<Text> {
+        let mut counts: BTreeMap<K, [usize; Action::CHANGES.len()]> = BTreeMap::new();
+        for row in self.changes() {
+            if let Some(count) = counts
+                .entry(row.kind)
+                .or_default()
+                .get_mut(row.action as usize)
+            {
+                *count += 1;
+            }
+        }
+        counts
+            .into_iter()
+            .map(|(kind, counts)| {
+                let parts = Action::CHANGES
+                    .into_iter()
+                    .zip(counts)
+                    .filter(|(_, count)| *count > 0)
+                    .map(|(action, count)| escape(&format!("{count} {}", action.word())));
+                Text::join([
+                    Text::fixed(kind.noun()),
+                    Text::fixed(" ("),
+                    joined(", ", parts),
+                    Text::fixed(")"),
+                ])
+            })
+            .collect()
+    }
+
+    /// The rows for the details view: the label of the subject, and what happened to it.
+    pub(crate) fn details(&self) -> impl Iterator<Item = Detail> {
+        self.rows.iter().map(|row| {
+            Detail::labelled(
+                row.label,
+                Text::join([
+                    Text::fixed(row.action.word()),
+                    Text::fixed(" "),
+                    row.value.clone(),
+                ]),
+            )
+        })
+    }
+}

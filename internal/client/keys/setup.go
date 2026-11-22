@@ -1,0 +1,537 @@
+package keys
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"golang.org/x/crypto/ssh"
+
+	"github.com/tilism-labs/tilism-access/internal/client/gate"
+	"github.com/tilism-labs/tilism-access/internal/client/machine"
+	"github.com/tilism-labs/tilism-access/internal/client/secretstore"
+	"github.com/tilism-labs/tilism-access/internal/client/sshconfig"
+	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/internal/signer"
+)
+
+func (a Admin) errNoTerminal() error {
+	return fmt.Errorf("making a key needs a terminal, to ask which key to use and to take your touch. Run %s in one", a.command)
+}
+
+func (a Admin) noAnswer(err error) error {
+	if errors.Is(err, io.EOF) {
+		return fmt.Errorf("no answer was given. Run %s again", a.command)
+	}
+	return err
+}
+
+const keyQuestion = "How will this device hold your owner key?\n" +
+	"  1  Security key  a FIDO key that you touch each time it signs\n" +
+	"  2  Signer app    the Mac app's signer, or another signer command\n" +
+	"  3  Key file      a private key file on this machine, under a passphrase that you type each time it signs, for a device with neither\n"
+
+const keysDir = "keys"
+
+// OwnerSetup is the owner part of `tilism init`: the key step makes the device's first admin key and its read key, and the
+// backup step makes a second key. A key enters state.json only after a key check verified it, and a setup that finds keys
+// already saved resumes from them. The caller holds the mode lock.
+func (a Admin) OwnerSetup(ctx context.Context, in machine.SetupInput) error {
+	a.command = "tilism init owner"
+	input := bufio.NewReader(a.In)
+	acct, given, err := a.readAccount(input, in.Token, in.TokenStdin, in.Confirmed)
+	if err != nil {
+		return err
+	}
+	if err := machine.SetState(in.Paths.Mode, machine.Owner, machine.Started); err != nil {
+		return err
+	}
+	lock, err := in.Lock.LockOwner(in.Paths)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = lock.Release() }()
+	s, err := Load(in.Paths.Owner)
+	if err != nil {
+		return err
+	}
+	switch {
+	case in.Owner.SignerCmd != "":
+		return a.deviceKeyStep(ctx, in, s)
+	case in.Confirmed.Given():
+		return a.importAccount(ctx, in, s, acct, input)
+	}
+	if s.waitsFor(waitBackup) {
+		if err := a.completeKeys(ctx, input, in.Paths.Owner, s); err != nil {
+			return err
+		}
+	}
+	switch {
+	case given:
+		if err := recordAccount(in.Paths.Owner, acct); err != nil {
+			return err
+		}
+	case s.waitsFor(waitAccount):
+		return a.waitForToken(in.Paths.Owner)
+	}
+	// An account that is recorded and a setup that is not done is a run that stopped between the 2, so it finishes here
+	// and does not wait for a token that it already has.
+	if err := machine.SetState(in.Paths.Mode, machine.Owner, machine.Done); err != nil {
+		return err
+	}
+	return a.offerInclude(ctx, in, input)
+}
+
+// offerInclude offers to put tilism's Include line at the top of ~/.ssh/config once an owner setup is done. It makes no
+// offer with --json, because stdout then holds the app's document, and the setup stays done whatever the offer does.
+func (a Admin) offerInclude(ctx context.Context, in machine.SetupInput, input *bufio.Reader) error {
+	if in.JSON || a.SSHHome == nil {
+		return nil
+	}
+	home, err := a.SSHHome()
+	if err == nil {
+		_, err = sshconfig.Offer(ctx, sshconfig.OfferInput{
+			Home: home, EnvHome: a.Getenv("HOME"), State: in.Paths.Owner, Uid: os.Geteuid(), Terminal: a.Terminal, Out: a.Out,
+			Ask: func(question string) (bool, error) { return a.Confirm(input, question) },
+		})
+	}
+	if err != nil {
+		return fmt.Errorf("your owner setup is done, but tilism could not offer its Include line for ~/.ssh/config: %w", err)
+	}
+	return nil
+}
+
+// waitForToken ends a setup that was given no token and prints the flags that the operator makes the account from. The
+// mode stays started, so that the run with the token resumes from the keys saved here.
+func (a Admin) waitForToken(dir string) error {
+	s, err := Load(dir)
+	if err != nil {
+		return err
+	}
+	flags, err := AnchorFlags(s)
+	if err != nil {
+		return err
+	}
+	a.say(a.Out, "Your keys are ready. To make your account, give your operator these flags for tlmaccess-coordinator tenant create:\n%s\n"+
+		"The operator sends back an account token. Then run: tilism init owner --token-file FILE\n", flags)
+	return machine.ErrSetupWaiting
+}
+
+var errNoDeviceKey = errors.New("this device has no owner key yet, and an account is recorded after the key that makes it. Run tilism init owner --signer-cmd CMD --label LABEL --pub FILE, or tilism init owner in a terminal, first")
+
+// importAccount records an account that the app confirmed and makes no key, leaving the backup step for a terminal. It
+// marks the setup done only when [State.SetupWaits] has nothing left, and otherwise stops with [machine.ErrSetupWaiting].
+// The caller holds the owner lock.
+func (a Admin) importAccount(ctx context.Context, in machine.SetupInput, s State, acct Account, input *bufio.Reader) error {
+	if s.waitsFor(waitDeviceKey) {
+		return errNoDeviceKey
+	}
+	if err := recordAccount(in.Paths.Owner, acct); err != nil {
+		return err
+	}
+	s, err := Load(in.Paths.Owner)
+	if err != nil {
+		return err
+	}
+	waits := s.SetupWaits()
+	if len(waits) == 0 {
+		if err := machine.SetState(in.Paths.Mode, machine.Owner, machine.Done); err != nil {
+			return err
+		}
+	}
+	if err := a.printImported(in.JSON, s); err != nil {
+		return err
+	}
+	if len(waits) > 0 {
+		return machine.ErrSetupWaiting
+	}
+	return a.offerInclude(ctx, in, input)
+}
+
+func (a Admin) printImported(asJSON bool, s State) error {
+	switch {
+	case asJSON:
+		return writeAccountDoc(a.Out, s)
+	case s.WaitsForBackup():
+		a.say(a.Out, "Your account is recorded. %s\n", machine.BackupWaiting)
+	default:
+		a.say(a.Out, "Your account is recorded, and your owner setup is done.\n")
+	}
+	return nil
+}
+
+const ownerKeySaved = "Your owner key %s works, and is saved on this device.\n"
+
+var errOtherKey = errors.New("this device already has an owner key, and it is not this one, so a first key can't be added or replaced. Run tilism key list to see it. Use another state directory (tilism --state DIR) for a second owner key")
+
+// deviceKeyStep makes the device's first admin key the exec-signer key of the app's helper, pinned to the --pub key,
+// with no terminal. Nothing is saved before the key check passes, and it stops with [machine.ErrSetupWaiting] before the
+// backup step. Any other key on the device, or a published policy, is refused.
+func (a Admin) deviceKeyStep(ctx context.Context, in machine.SetupInput, s State) error {
+	flags := in.Owner
+	if err := a.checkLabel(flags.Label); err != nil {
+		return err
+	}
+	if s.Published {
+		return errPublished
+	}
+	pub, err := readKeyLine(flags.Pub)
+	if err != nil {
+		return err
+	}
+	k, resumed := s.keyOf(flags.Label, pub)
+	switch {
+	case resumed:
+	case !s.waitsFor(waitDeviceKey):
+		return errOtherKey
+	default:
+		if s, k, err = a.saveAppKey(ctx, in.Paths.Owner, s, flags, pub); err != nil {
+			return err
+		}
+	}
+	if in.JSON {
+		if err := writeSetupDoc(a.Out, s, k); err != nil {
+			return err
+		}
+		return machine.ErrSetupWaiting
+	}
+	a.say(a.Out, ownerKeySaved, k.Label)
+	return a.waitForToken(in.Paths.Owner)
+}
+
+// saveAppKey pins the exec signer of flags.SignerCmd to pub before the helper is first run, so that a helper that answers
+// another key is refused by [signer.Load]. Nothing is saved before [Admin.checked] has the key sign a check.
+func (a Admin) saveAppKey(ctx context.Context, dir string, found State, flags machine.OwnerKey, pub ssh.PublicKey) (State, Key, error) {
+	store, err := a.readKeyStore(ctx, dir, found)
+	if err != nil {
+		return State{}, Key{}, err
+	}
+	cfg, err := a.execConfig(flags.SignerCmd)
+	if err != nil {
+		return State{}, Key{}, err
+	}
+	if cfg.Pub, err = signer.Pin(pub); err != nil {
+		return State{}, Key{}, fmt.Errorf("--pub must hold an ECDSA P-256 key, which is what an app's signer holds: %w", err)
+	}
+	k, err := a.checked(ctx, flags.Label, cfg)
+	if err != nil {
+		return State{}, Key{}, err
+	}
+	s, err := a.saveFirstKey(ctx, dir, k, store)
+	return s, k, err
+}
+
+// completeKeys runs the key step and then the backup step that s has not finished, each saving its key before the next begins
+// so that a stop resumes at the second. Neither runs once a policy is published, because a key that enters state.json then
+// would sit outside the signed policy.
+func (a Admin) completeKeys(ctx context.Context, in *bufio.Reader, dir string, s State) error {
+	if s.Published {
+		return errPublished
+	}
+	if !a.Terminal {
+		return a.errNoTerminal()
+	}
+	if s.waitsFor(waitDeviceKey) {
+		var err error
+		if s, err = a.firstKey(ctx, in, dir, s); err != nil {
+			return err
+		}
+		a.say(a.Out, ownerKeySaved, s.Keys[len(s.Keys)-1].Label)
+	}
+	k, err := a.backupKey(ctx, in, dir, s)
+	if err != nil {
+		return err
+	}
+	switch err := s.add(k); {
+	case errors.Is(err, errKeyHeld):
+		return fmt.Errorf("the backup key is a copy of a key you already have, because every new key is a different key, and a policy holds each key once. Move %s away, and run %s again to make a new backup key",
+			filepath.Join(dir, keysDir, backupLabel), a.command)
+	case err != nil:
+		return err
+	}
+	if err := Save(dir, s); err != nil {
+		return err
+	}
+	a.say(a.Out, "Your backup key %s works, and is saved on this device.\n", k.Label)
+	return nil
+}
+
+// FirstPublishNotices are what the owner is told once the first policy is published about where the backup key's file belongs.
+// They wait for the first publish because it has the backup key sign the key list and needs its file in place.
+func FirstPublishNotices(s State) []string {
+	var out []string
+	for _, k := range s.Keys {
+		switch {
+		case k.Kind == kindRecovery:
+			out = append(out, fmt.Sprintf("Move the recovery key's file, %s, to somewhere offline, such as a USB stick that you keep in a safe. Move it and don't copy it, because the only copy online is then gone. tilism key check passes it by from then on. To check it, put the file back and run tilism key check %s.",
+				k.Signer.Path, k.Label))
+		case k.Label == backupLabel && k.Signer.Kind == signer.KindSK:
+			out = append(out, fmt.Sprintf("Copy your backup key's handle, %s and %s.pub, to somewhere off this device, such as the USB stick that you keep the key with. A new device needs both files with the key to recover your account, and the key alone is not enough.",
+				k.Signer.Path, k.Signer.Path))
+		}
+	}
+	return out
+}
+
+// firstKey makes the first admin key and the read key and saves them together, so that state.json exists only once it
+// holds both. The read key's store is settled first, so a device that can't hold the read key stops before the person has
+// chosen a key.
+func (a Admin) firstKey(ctx context.Context, in *bufio.Reader, dir string, found State) (State, error) {
+	store, err := a.readKeyStore(ctx, dir, found)
+	if err != nil {
+		return State{}, err
+	}
+	kind, err := a.askSignerKind(in, keyMenu)
+	if err != nil {
+		return State{}, err
+	}
+	label, err := a.askLabel(in)
+	if err != nil {
+		return State{}, err
+	}
+	k, err := a.newKey(ctx, in, dir, label, kind)
+	if err != nil {
+		return State{}, err
+	}
+	return a.saveFirstKey(ctx, dir, k, store)
+}
+
+// saveFirstKey makes the device's read key, sealed by store, and saves it with k, a first admin key that passed its key
+// check. Both go in the same [Save], only after the sealed file has opened back to the key that was made.
+func (a Admin) saveFirstKey(ctx context.Context, dir string, k Key, store secretstore.Store) (State, error) {
+	defer forgetKept(store) // a failure between the seal and the open-back never reaches the store's Open
+	readKey, err := ensureReadKey(ctx, dir, os.Geteuid(), store)
+	if err != nil {
+		return State{}, err
+	}
+	s, err := Load(dir)
+	if err != nil {
+		return State{}, err
+	}
+	s.ReadKey, s.ReadKeyStore = readKey, store.Name()
+	switch err := s.add(k); {
+	case errors.Is(err, errKeyHeld):
+		return State{}, fmt.Errorf("the key %s is the device's read key, which signs without a touch and never becomes an admin key. Move %s away, and run %s again to make a new key",
+			k.Label, filepath.Join(dir, keysDir, k.Label), a.command)
+	case err != nil:
+		return State{}, err
+	}
+	return s, Save(dir, s)
+}
+
+// newKey saves nothing, because the caller decides what else must hold before the key is kept. A key file is kept only
+// if it asks for a passphrase, because the signer cannot tell an admin key from the read key and loads a plain file.
+func (a Admin) newKey(ctx context.Context, in *bufio.Reader, dir, label, kind string) (Key, error) {
+	var cfg signer.Config
+	var err error
+	switch kind {
+	case signer.KindSK:
+		cfg, err = a.keyHandle(ctx, dir, label, kind, nil)
+	case signer.KindFile:
+		cfg, err = a.keyHandle(ctx, dir, label, kind, func() (string, error) {
+			pass, err := a.askNewPassphrase(ctx, softwareNotice, keyFilePrompt, againPrompt)
+			defer clear(pass)
+			return string(pass), err
+		})
+	default:
+		cfg, err = a.execHelper(in)
+	}
+	if err != nil {
+		return Key{}, err
+	}
+	return a.checked(ctx, label, cfg)
+}
+
+// checked describes the key that cfg signs with and has it pass a key check. It loads the signer once and gives that
+// gate to both steps, so a key file asks for its passphrase once.
+func (a Admin) checked(ctx context.Context, label string, cfg signer.Config) (Key, error) {
+	g, err := a.load(ctx, cfg)
+	if err != nil {
+		return Key{}, err
+	}
+	k, err := a.describe(ctx, label, cfg, g)
+	if err != nil {
+		return Key{}, err
+	}
+	a.say(a.Err, "Checking the key. Touch it if it asks.\n")
+	if err := keyChallenge(g, label, g.PublicKey()); err != nil {
+		return Key{}, fmt.Errorf("the key did not pass its check, so nothing was saved: %w", err)
+	}
+	k.Checked = a.Now().Unix()
+	return k, nil
+}
+
+type menu struct {
+	question string
+	options  []option
+}
+
+type option struct{ name, kind string }
+
+func (m menu) hint() string {
+	nums := make([]string, len(m.options))
+	for i := range nums {
+		nums[i] = strconv.Itoa(i + 1)
+	}
+	return "Type " + strings.Join(nums[:len(nums)-1], ", ") + " or " + nums[len(nums)-1] + ".\n"
+}
+
+var (
+	keyMenu    = menu{keyQuestion, []option{{"security key", signer.KindSK}, {"signer app", signer.KindExec}, {"key file", signer.KindFile}}}
+	backupMenu = menu{backupQuestion, []option{{"security key", signer.KindSK}, {"recovery key", signer.KindFile}}}
+)
+
+func (a Admin) askSignerKind(in *bufio.Reader, m menu) (string, error) {
+	a.say(a.Err, "%s", m.question)
+	for {
+		a.say(a.Err, "> ")
+		line, err := in.ReadString('\n')
+		answer := strings.ToLower(strings.TrimSpace(line))
+		for i, o := range m.options {
+			if answer == strconv.Itoa(i+1) || answer == o.name {
+				return o.kind, nil
+			}
+		}
+		if err != nil {
+			return "", a.noAnswer(err)
+		}
+		a.say(a.Err, "%s", m.hint())
+	}
+}
+
+// checkLabel reserves backupLabel for the backup step, because a key of that name would stand in for the backup.
+func (a Admin) checkLabel(label string) error {
+	switch {
+	case label == backupLabel:
+		return fmt.Errorf("%s is the name that your backup key gets, and this key needs another. Run %s again", backupLabel, a.command)
+	case !names.ValidAccount(label):
+		return fmt.Errorf("a key name starts with a lower-case letter or _ and has up to 32 letters, digits, - and _, and %q is not one. Run %s again", label, a.command)
+	}
+	return nil
+}
+
+func (a Admin) askLabel(in *bufio.Reader) (string, error) {
+	a.say(a.Err, "Name this key, for example after this device (lower-case letters, digits, - and _):\n> ")
+	line, err := in.ReadString('\n')
+	label := strings.TrimSpace(line)
+	if label == "" && err != nil {
+		return "", a.noAnswer(err)
+	}
+	return label, a.checkLabel(label)
+}
+
+// keyHandle uses a handle that is already there and never replaces it, and a public half with no handle blocks the
+// label. passphrase runs only when a handle is made, and a handle that already exists must hold its key under a
+// passphrase as well.
+func (a Admin) keyHandle(ctx context.Context, dir, label, kind string, passphrase func() (string, error)) (signer.Config, error) {
+	path := filepath.Join(dir, keysDir, label)
+	hasHandle, err := exists(path)
+	if err != nil {
+		return signer.Config{}, err
+	}
+	if hasHandle {
+		if mustBeEncrypted(kind, passphrase != nil) {
+			switch err := requireEncrypted(path); {
+			case errors.Is(err, errNotEncrypted):
+				return signer.Config{}, fmt.Errorf("the key handle %s is not encrypted: %w. Move it away and run %s again", path, err, a.command)
+			case err != nil:
+				return signer.Config{}, fmt.Errorf("the key handle %s can't be read: %w. Fix it, or move it away, and run %s again", path, err, a.command)
+			}
+		}
+		a.say(a.Err, "Using the key handle %s that an earlier run made.\n", path)
+		return signer.Config{Kind: kind, Path: path}, nil
+	}
+	hasPub, err := exists(path + ".pub")
+	if err != nil {
+		return signer.Config{}, err
+	}
+	if hasPub {
+		return signer.Config{}, fmt.Errorf("%s.pub is left from a setup that stopped before it made the key, and it has no handle. Move it away, or give this key another name, and run %s again", path, a.command)
+	}
+	var pass string
+	if passphrase != nil {
+		if pass, err = passphrase(); err != nil {
+			return signer.Config{}, err
+		}
+	}
+	if kind == signer.KindSK {
+		a.say(a.Err, "Making the key. Insert your security key and touch it when it blinks.\n")
+	} else {
+		a.say(a.Err, "Making the key.\n")
+	}
+	if err := a.makeHandle(ctx, dir, label, kind, pass); err != nil {
+		return signer.Config{}, err
+	}
+	return signer.Config{Kind: kind, Path: path}, nil
+}
+
+// exists reports whether something, a dangling link included, is at path.
+func exists(path string) (bool, error) {
+	_, err := os.Lstat(path) //nolint:gosec // G703: a name below the owner state directory, built from a label that names.ValidAccount held
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("keys: %w", err)
+	}
+	return true, nil
+}
+
+// execHelper asks for the helper command and returns the config that [Admin.execConfig] makes of it. It gives up at the end
+// of input.
+func (a Admin) execHelper(in *bufio.Reader) (signer.Config, error) {
+	a.say(a.Err, "The signer command, as you would type it (no shell reads it):\n> ")
+	line, err := in.ReadString('\n')
+	if strings.TrimSpace(line) == "" && err != nil {
+		return signer.Config{}, a.noAnswer(err)
+	}
+	return a.execConfig(line)
+}
+
+// execConfig splits line on spaces and never runs it through a shell. Its program is saved as the absolute path it
+// resolves to now, because a program that shadows the bare name in PATH would see each request.
+func (a Admin) execConfig(line string) (signer.Config, error) {
+	cmd := strings.Fields(line)
+	if len(cmd) == 0 {
+		return signer.Config{}, fmt.Errorf("no signer command was given. Run %s again", a.command)
+	}
+	program, err := exec.LookPath(cmd[0])
+	if err == nil {
+		program, err = filepath.Abs(program)
+	}
+	if err != nil {
+		return signer.Config{}, fmt.Errorf("the signer program %q can't be found or used: %w. Install it, or type its full path, and run %s again", cmd[0], err, a.command)
+	}
+	cmd[0] = program
+	return signer.Config{Kind: signer.KindExec, Cmd: cmd, Presence: true}, nil
+}
+
+// describe pins an exec helper to the key that g holds, and [signer.Storage] runs the helper's `pub` once more and
+// refuses a key other than the pinned one.
+func (a Admin) describe(ctx context.Context, label string, cfg signer.Config, g *gate.Gate) (Key, error) {
+	var err error
+	pub := g.PublicKey()
+	switch {
+	case cfg.Kind == signer.KindSK && pub.Type() != ssh.KeyAlgoSKECDSA256:
+		return Key{}, fmt.Errorf("the key handle %s holds a %s key, and an owner key here is %s. Move the handle away, or give this key another name, and run %s again", cfg.Path, pub.Type(), ssh.KeyAlgoSKECDSA256, a.command)
+	case cfg.Kind == signer.KindFile && pub.Type() != ssh.KeyAlgoED25519:
+		return Key{}, fmt.Errorf("the key file %s holds a %s key, and a key file here is %s. Move the file away, or give this key another name, and run %s again", cfg.Path, pub.Type(), ssh.KeyAlgoED25519, a.command)
+	case cfg.Kind == signer.KindExec:
+		if cfg.Pub, err = signer.Pin(pub); err != nil {
+			return Key{}, err
+		}
+	}
+	storage, err := signer.Storage(ctx, cfg)
+	if err != nil {
+		return Key{}, err
+	}
+	return Key{Label: label, Pub: keyLine(pub), Storage: storage, Kind: storage, Signer: cfg}, nil
+}

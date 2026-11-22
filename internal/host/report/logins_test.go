@@ -1,0 +1,124 @@
+package report
+
+import (
+	"fmt"
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/tilism-labs/tilism-access/pkg/hostreport"
+)
+
+const testCA = "SHA256:+7Mp32er4lydoNiApNjjbYQK0PA6q+yZEYhxADwBN3M"
+
+func cert(sec int64, serial uint64, user string) Line {
+	return Line{sec * 1e6, fmt.Sprintf("s2 sshd-session[4]: Accepted publickey for %s from 192.0.2.10 port 50222 ssh2: ED25519-CERT "+
+		"SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA ID agent-m (serial %d) CA ED25519 %s", user, serial, testCA)}
+}
+
+func flood(n int, first int64) []Line {
+	var ls []Line
+	for i := range n {
+		ls = append(ls, cert(first+int64(i), uint64(i), "deploy"))
+	}
+	return ls
+}
+
+type outcome struct {
+	Claims            bool
+	Serials           []uint64
+	Seq, Prev, PrevTS uint64
+	Ats               []uint64
+	State             LoginState
+	Lost              int
+}
+
+func decodeOutcome(t *testing.T, b Built) outcome {
+	t.Helper()
+	o := outcome{Claims: b.Claims, State: b.State, Lost: b.Lost, Seq: b.Seq}
+	switch {
+	case b.Payload == nil:
+	case b.Claims:
+		r, err := hostreport.DecodeClaims(b.Payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range r.Claims.All() {
+			o.Serials, o.Ats = append(o.Serials, l.Serial), append(o.Ats, l.At)
+		}
+	default:
+		r, err := hostreport.DecodeLogins(b.Payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		o.Prev, o.PrevTS = r.PrevNonEmpty, r.PrevNonEmptyTS
+		for _, l := range r.Logins.All() {
+			o.Serials, o.Ats = append(o.Serials, l.Serial), append(o.Ats, l.At)
+		}
+	}
+	return o
+}
+
+func TestBuildLoginsSendsOnlyAProvingSourceAsLoginsAndAnyOtherAsClaims(t *testing.T) {
+	now := time.Unix(1_700_000_045, 0)
+	end := Cursor{Journal: "s=aa;i=2"}
+	mixed := []Line{
+		{10e6, "s2 sshd-session[4]: Failed publickey for deploy from 192.0.2.10 port 1 ssh2: ED25519-CERT SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA ID x (serial 9) CA ED25519 " + testCA},
+		cert(20, 1, "deploy"),
+		{30e6, "s2 sshd-session[4]: Accepted publickey for deploy from 192.0.2.10 port 2 ssh2: ED25519 SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},
+		{40e6, "s2 sshd-session[4]: pam_unix(sshd:session): session opened for user deploy"},
+	}
+	for _, c := range []struct {
+		name string
+		st   LoginState
+		ls   Lines
+		want outcome
+	}{
+		{"a source that proves gives 1 login report, past the lines that are no certificate login", LoginState{}, Lines{proof: true, Lines: mixed, End: end},
+			outcome{Serials: []uint64{1}, Ats: []uint64{20}, Seq: 1, State: LoginState{Cursor: end, Seq: 1, LastTS: 1_700_000_045}}},
+		{"the same lines from a source that any process can write are a claim report, numbered apart from the logins", LoginState{Seq: 5, LastTS: 9, ClaimSeq: 2},
+			Lines{Lines: mixed, End: end},
+			outcome{Claims: true, Serials: []uint64{1}, Ats: []uint64{20}, Seq: 3, State: LoginState{Cursor: end, Seq: 5, LastTS: 9, ClaimSeq: 3}}},
+		{"the next login report names the one before", LoginState{Cursor: Cursor{Journal: "s=aa;i=1"}, Seq: 6, LastTS: 1_700_000_000},
+			Lines{proof: true, Lines: []Line{cert(20, 8, "deploy")}, End: end},
+			outcome{Serials: []uint64{8}, Ats: []uint64{20}, Seq: 7, Prev: 6, PrevTS: 1_700_000_000, State: LoginState{Cursor: end, Seq: 7, LastTS: 1_700_000_045}}},
+		{"lines with no login leave nothing to send and move only the cursor", LoginState{Cursor: Cursor{Journal: "s=aa;i=1"}, Seq: 3, LastTS: 5},
+			Lines{proof: true, Lines: mixed[2:], End: end}, outcome{State: LoginState{Cursor: end, Seq: 3, LastTS: 5}}},
+		{"another program's line is no login, whatever it says", LoginState{},
+			Lines{Lines: []Line{{1e6, "s2 logger: Accepted publickey for root from 192.0.2.10 port 1 ssh2: ED25519-CERT SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA ID x (serial 1) CA ED25519 " + testCA}}, End: end},
+			outcome{State: LoginState{Cursor: end}}},
+		{"a login that the format cannot carry is counted and left out, and the others go", LoginState{},
+			Lines{proof: true, Lines: []Line{cert(1, 2, "Bad.User"), cert(2, 3, "deploy")}, End: end},
+			outcome{Serials: []uint64{3}, Ats: []uint64{2}, Seq: 1, State: LoginState{Cursor: end, Seq: 1, LastTS: 1_700_000_045}, Lost: 1}},
+		{"text that the reader passed over is counted too", LoginState{}, Lines{proof: true, End: end, skipped: 1}, outcome{State: LoginState{Cursor: end}, Lost: 1}},
+		{"a line dated years ahead is reported, and its time is not the cursor", LoginState{}, Lines{Lines: []Line{cert(4_000_000_000, 4, "deploy")}, End: end},
+			outcome{Claims: true, Serials: []uint64{4}, Ats: []uint64{4_000_000_000}, Seq: 1, State: LoginState{Cursor: end, ClaimSeq: 1}}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			b, err := BuildLogins(testHost, c.st, c.ls, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := decodeOutcome(t, b); !reflect.DeepEqual(got, c.want) {
+				t.Errorf("BuildLogins gave %+v; want %+v", got, c.want)
+			}
+		})
+	}
+}
+
+func TestBuildLoginsRefusesWhatTheFormatWouldRefuse(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		host string
+		ls   Lines
+	}{
+		{"a host that is no host name", "Not A Host", Lines{proof: true, Lines: []Line{cert(1, 1, "deploy")}}},
+		{"more logins than a report holds, which no reader gives", testHost, Lines{proof: true, Lines: flood(hostreport.MaxBatch+1, 100)}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if b, err := BuildLogins(c.host, LoginState{}, c.ls, time.Unix(1, 0)); err == nil {
+				t.Errorf("BuildLogins built %+v; want the format's refusal, and no state to keep", b)
+			}
+		})
+	}
+}

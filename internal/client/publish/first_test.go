@@ -1,0 +1,1264 @@
+package publish
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/rand"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect/v2"
+	"golang.org/x/crypto/ssh"
+
+	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tilism-access/internal/client/changes"
+	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
+	"github.com/tilism-labs/tilism-access/internal/client/keys"
+	"github.com/tilism-labs/tilism-access/internal/client/keys/keystest"
+	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tilism-access/internal/hostcert"
+	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/internal/signer"
+	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
+	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tilism-access/pkg/hostreport"
+	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tilism-access/pkg/proto/owner/v1/ownerv1connect"
+	"github.com/tilism-labs/tilism-access/pkg/proto/wire"
+	"github.com/tilism-labs/tilism-access/pkg/readauth"
+	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tilism-access/pkg/svc"
+)
+
+const (
+	helperEnv   = "TILISM_PUBLISH_TEST_HELPER"
+	tenant      = "123e4567-e89b-42d3-a456-426614174000"
+	otherTenant = "223e4567-e89b-42d3-a456-426614174000"
+)
+
+func TestMain(m *testing.M) {
+	if os.Getenv(helperEnv) == "1" {
+		args := os.Args[1:]
+		if i := slices.Index(args, "--"); i >= 0 {
+			args = args[i+1:]
+		}
+		os.Exit(signertest.Serve(args, os.Stdin, os.Stdout, os.Stderr))
+	}
+	os.Exit(m.Run())
+}
+
+// coordinatorFake is the coordination service's PublishPolicy and GetPolicy over the real Connect handler types. It holds a
+// call token to the call, the body that arrived and a key of the anchor, and a read token to the owner's read key, as a
+// coordinator does.
+type coordinatorFake struct {
+	ownerv1connect.UnimplementedOwnerServiceHandler
+	service    *svc.Service
+	anchor     []ssh.PublicKey
+	anchorRead []ssh.PublicKey
+	verifier   *sshsig.OpenSSHVerifier
+	now        func() time.Time
+
+	calls           atomic.Int64
+	down            atomic.Bool
+	deny            atomic.Bool
+	refuse          atomic.Bool
+	version         atomic.Uint64
+	downPublish     atomic.Bool
+	afterStore      atomic.Pointer[func() error]
+	coordKeys       atomic.Pointer[ownerv1.GetCoordinatorKeysResponse]
+	coordKeysSays   atomic.Pointer[string]
+	coordKeysStatus atomic.Pointer[string]
+	answerRecords   atomic.Pointer[func([]*commonv1.Entry) (*ownerv1.OwnerServicePostRecordsResponse, error)]
+	// onList runs on each call of ListRecords, endless gives every page a next cursor, and listFails makes it answer with an error. stalls makes
+	// it wait until the call's context ends, or for [stallLimit], and then answer with an empty list, as a slow service would.
+	onList    atomic.Pointer[func()]
+	endless   atomic.Bool
+	listFails atomic.Bool
+	stalls    atomic.Bool
+
+	getPolicyFailsAt atomic.Uint64
+
+	mu       sync.Mutex
+	head     *commonv1.Entry
+	stored   map[uint64]*commonv1.Entry
+	keyLists map[string]*commonv1.Entry
+
+	held      [][]byte
+	requests  []*ownerv1.PublishPolicyRequest
+	tokenKeys []string
+	// posted are the records that PostRecords took, listed the records that ListRecords serves page entries at a time (all
+	// at once when page is 0), and approved the requests that ListRequests serves.
+	posted, listed []*commonv1.Entry
+	page           int
+	approved       []*ownerv1.AccessRequest
+	timeouts       []string
+	chains         map[string][]*commonv1.Entry
+	grants         []*ownerv1.PublishGrantsRequest
+	answerGrants   atomic.Pointer[func(*ownerv1.PublishGrantsRequest) (*ownerv1.PublishGrantsResponse, error)]
+	insteadOf      map[string]*commonv1.Entry
+	hostKeys       map[string]*commonv1.Signed
+	// hostKeyPuts are the PutHostKey requests in the order that they arrived, and answerHostKey is the answer in place of
+	// STORED when it is set. afterHostKey runs once a PutHostKey was answered.
+	hostKeyPuts   []*ownerv1.PutHostKeyRequest
+	answerHostKey atomic.Pointer[func(*ownerv1.PutHostKeyRequest) (*ownerv1.PutHostKeyResponse, error)]
+	afterHostKey  atomic.Pointer[func()]
+	// needsHostKey is that a host has a row only once it has a key document in hostKeys, as at the coordination service: a
+	// grants document for a host with none is refused with REFUSAL_SCOPE, and GetHostKey answers not_found for it. A fixture
+	// that publishes for a host of an opted-in world gives it the row with [coordinatorFake.keyHost].
+	needsHostKey atomic.Bool
+	// reports are the applied-state reports that GetHostReport serves, by host. A host with no entry gets a signed report
+	// of a host that runs the head of its chain, an entry changes that report before it is signed, and a nil entry is
+	// not_found.
+	reports    map[string]func(*hostreport.AppliedReport)
+	reportSays atomic.Pointer[string]
+	admin      ssh.Signer
+	reportKeys map[string]ssh.Signer
+	invites    *inviteFake
+}
+
+func startCoordinator(t *testing.T, anchor []ssh.PublicKey, readKey ssh.PublicKey, verifier *sshsig.OpenSSHVerifier) *coordinatorFake {
+	t.Helper()
+	f := &coordinatorFake{anchor: anchor, anchorRead: []ssh.PublicKey{readKey}, verifier: verifier, now: time.Now}
+	server := wire.NewServer()
+	ownerv1connect.RegisterOwnerServiceHandler(server.Connect(), f)
+	next, err := wire.Handler(server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.calls.Add(1)
+		if f.down.Load() || (f.downPublish.Load() && strings.HasSuffix(r.URL.Path, "/PublishPolicy")) {
+			http.Error(w, "down", http.StatusServiceUnavailable)
+			return
+		}
+		if status := f.coordKeysStatus.Load(); status != nil && strings.HasSuffix(r.URL.Path, "/GetCoordinatorKeys") {
+			f.answerWithStatusLine(w, *status)
+			return
+		}
+		body, err := io.ReadAll(r.Body)
+		if err != nil || (f.deny.Load() && strings.HasSuffix(r.URL.Path, "/PublishPolicy")) || !f.accepts(r, body) {
+			refuseToken(w)
+			return
+		}
+		f.mu.Lock()
+		f.timeouts = append(f.timeouts, r.Header.Get("Connect-Timeout-Ms"))
+		f.mu.Unlock()
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		next.ServeHTTP(w, r)
+	}))
+	t.Cleanup(ts.Close)
+	if f.service, err = svc.New(ts.URL, svc.LeafPin(ts.Certificate().Raw).String(), "", ""); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+// answerWithStatusLine writes a 502 with reason as its phrase and a body that is no JSON, by hand, because net/http
+// writes only the reason phrases that it knows.
+func (f *coordinatorFake) answerWithStatusLine(w http.ResponseWriter, reason string) {
+	conn, buf, err := http.NewResponseController(w).Hijack()
+	if err != nil {
+		return
+	}
+	defer func() { _ = conn.Close() }()
+	_, _ = buf.WriteString("HTTP/1.1 502 " + reason + "\r\nContent-Type: text/plain\r\nContent-Length: 8\r\nConnection: close\r\n\r\nnot json")
+	_ = buf.Flush()
+}
+
+// readSigners are the keys that may sign a read token: the anchor's admin and read keys while the tenant has no head, and
+// once it has one only those of that head, so a backup key that a thief removed is no longer trusted. The caller holds f.mu.
+func (f *coordinatorFake) readSigners() []ssh.PublicKey {
+	if f.head == nil {
+		return append(slices.Clone(f.anchor), f.anchorRead...)
+	}
+	draft, err := policydoc.ParseDraft(f.head.GetObject())
+	if err != nil {
+		return []ssh.PublicKey{}
+	}
+	doc := draft.DraftDoc()
+	var lines []string
+	for _, k := range doc.AdminKeys.All() {
+		lines = append(lines, k.Key)
+	}
+	for _, k := range doc.ReadKeys.All() {
+		lines = append(lines, k.Key)
+	}
+	signers := []ssh.PublicKey{}
+	for _, line := range lines {
+		if pub, err := names.KeyLine(line); err == nil {
+			signers = append(signers, pub)
+		}
+	}
+	return signers
+}
+
+// refuseToken answers as the coordinator does to any token that it does not take: an unauthenticated Connect error that says
+// only that, so that a key that was never trusted and one that the head dropped get the same answer.
+func refuseToken(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusUnauthorized)
+	_, _ = io.WriteString(w, `{"code":"unauthenticated","message":"unauthenticated"}`)
+}
+
+// acceptsRead checks a read token: it is for this tenant, service and procedure, now, and is signed by a key that
+// [coordinatorFake.readSigners] names.
+func (f *coordinatorFake) acceptsRead(r *http.Request) bool {
+	tok, err := readauth.Parse(r.Header.Get(readauth.Header))
+	if err != nil {
+		return false
+	}
+	expect := readauth.Expect{Tenant: r.Header.Get(coordinator.TenantHeader), Services: []*svc.Service{f.service}, Procedure: r.URL.Path, Now: f.now()}
+	if tok.Check(expect) != nil {
+		return false
+	}
+	f.mu.Lock()
+	signers := f.readSigners()
+	f.mu.Unlock()
+	i := slices.IndexFunc(signers, func(k ssh.PublicKey) bool { return ssh.FingerprintSHA256(k) == tok.Claims().Key })
+	if i < 0 {
+		return false
+	}
+	_, err = tok.Verify(r.Context(), f.verifier, signers[i])
+	return err == nil
+}
+
+// accepts checks a call token: it is for this tenant, service and procedure, now, covers the body that arrived, and names a
+// key that [coordinatorFake.readSigners] names. A key that the head dropped, or that no head holds yet, such as a recovered
+// device's staged read key, is refused.
+func (f *coordinatorFake) accepts(r *http.Request, body []byte) bool {
+	if r.Header.Get(readauth.Header) != "" {
+		return f.acceptsRead(r)
+	}
+	tok, err := readauth.ParseCall(r.Header.Get(readauth.CallHeader))
+	if err != nil {
+		return false
+	}
+	err = tok.Check(readauth.Expect{Tenant: r.Header.Get(coordinator.TenantHeader), Services: []*svc.Service{f.service}, Procedure: r.URL.Path, Now: f.now()})
+	f.mu.Lock()
+	signers := f.readSigners()
+	f.mu.Unlock()
+	i := slices.IndexFunc(signers, func(k ssh.PublicKey) bool { return ssh.FingerprintSHA256(k) == tok.Claims().Key })
+	if err != nil || i < 0 {
+		return false
+	}
+	if _, err := tok.CheckBody(body, signers[i]); err != nil {
+		return false
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.tokenKeys = append(f.tokenKeys, tok.Claims().Key)
+	return true
+}
+
+func (f *coordinatorFake) PublishPolicy(_ context.Context, req *ownerv1.PublishPolicyRequest) (*ownerv1.PublishPolicyResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.requests = append(f.requests, req)
+	if f.refuse.Load() {
+		why := ownerv1.Refusal_REFUSAL_QUORUM
+		return &ownerv1.PublishPolicyResponse{Verdict: ownerv1.UploadVerdict_UPLOAD_VERDICT_REFUSED, Refusal: &why, KeylistRefused: true}, nil
+	}
+	draft, err := policydoc.ParseDraft(req.GetPolicy().GetObject())
+	if err != nil {
+		return nil, err
+	}
+	version := cmp.Or(f.version.Load(), draft.DraftDoc().Version)
+	object := req.GetPolicy().GetObject()
+	if slices.ContainsFunc(f.held, func(b []byte) bool { return bytes.Equal(b, object) }) {
+		return &ownerv1.PublishPolicyResponse{Verdict: ownerv1.UploadVerdict_UPLOAD_VERDICT_DUPLICATE, Version: &version}, nil
+	}
+	f.put(draft.DraftDoc().Version, req.GetPolicy())
+	f.holdKeyList(req.GetKeylist())
+	f.held = append(f.held, object)
+	if after := f.afterStore.Load(); after != nil {
+		if err := (*after)(); err != nil {
+			return nil, err
+		}
+	}
+	return &ownerv1.PublishPolicyResponse{Verdict: ownerv1.UploadVerdict_UPLOAD_VERDICT_STORED, Version: &version}, nil
+}
+
+func (f *coordinatorFake) holdKeyList(list *commonv1.Entry) {
+	if f.keyLists == nil {
+		f.keyLists = map[string]*commonv1.Entry{}
+	}
+	for _, sig := range list.GetSigs() {
+		if pub, err := sshsig.Signer(sig); err == nil {
+			f.keyLists[sshsig.SecretID(pub)] = &commonv1.Entry{Object: list.GetObject(), Sigs: [][]byte{sig}}
+		}
+	}
+}
+
+func (f *coordinatorFake) ListKeyLists(context.Context, *ownerv1.ListKeyListsRequest) (*ownerv1.ListKeyListsResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	ids := make([]string, 0, len(f.keyLists))
+	for id := range f.keyLists {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	resp := &ownerv1.ListKeyListsResponse{}
+	for _, id := range ids {
+		resp.Keylists = append(resp.Keylists, f.keyLists[id])
+	}
+	return resp, nil
+}
+
+func (f *coordinatorFake) PostRecords(_ context.Context, req *ownerv1.OwnerServicePostRecordsRequest) (*ownerv1.OwnerServicePostRecordsResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.posted = append(f.posted, req.GetEntries()...)
+	if answer := f.answerRecords.Load(); answer != nil {
+		return (*answer)(req.GetEntries())
+	}
+	resp := &ownerv1.OwnerServicePostRecordsResponse{}
+	for range req.GetEntries() {
+		resp.Results = append(resp.Results, &ownerv1.RecordResult{Verdict: ownerv1.UploadVerdict_UPLOAD_VERDICT_STORED})
+	}
+	return resp, nil
+}
+
+// ListRecords serves f.listed in pages, with the index of the page's first entry as the cursor.
+func (f *coordinatorFake) ListRecords(ctx context.Context, req *ownerv1.ListRecordsRequest) (*ownerv1.ListRecordsResponse, error) {
+	if hook := f.onList.Load(); hook != nil {
+		(*hook)()
+	}
+	if f.stalls.Load() {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(stallLimit):
+		}
+	}
+	if f.listFails.Load() {
+		return nil, errors.New("the store is down")
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	from, _ := strconv.Atoi(strings.TrimPrefix(req.GetAfter(), "at"))
+	to := len(f.listed)
+	if f.page > 0 {
+		to = min(to, from+f.page)
+	}
+	resp := &ownerv1.ListRecordsResponse{Entries: f.listed[from:to]}
+	if to < len(f.listed) || f.endless.Load() {
+		next := "at" + strconv.Itoa(to)
+		resp.Next = &next
+	}
+	return resp, nil
+}
+
+func (f *coordinatorFake) ListRequests(_ context.Context, _ *ownerv1.OwnerServiceListRequestsRequest) (*ownerv1.OwnerServiceListRequestsResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	resp := &ownerv1.OwnerServiceListRequestsResponse{Requests: f.approved}
+	if f.endless.Load() {
+		next := "more"
+		resp.Next = &next
+	}
+	return resp, nil
+}
+
+func (f *coordinatorFake) GetCoordinatorKeys(ctx context.Context, req *ownerv1.GetCoordinatorKeysRequest) (*ownerv1.GetCoordinatorKeysResponse, error) {
+	if says := f.coordKeysSays.Load(); says != nil {
+		return nil, connect.NewError(connect.CodeUnavailable, *says)
+	}
+	if offered := f.coordKeys.Load(); offered != nil {
+		return offered, nil
+	}
+	return f.UnimplementedOwnerServiceHandler.GetCoordinatorKeys(ctx, req)
+}
+
+func (f *coordinatorFake) put(version uint64, entry *commonv1.Entry) {
+	if f.stored == nil {
+		f.stored = map[uint64]*commonv1.Entry{}
+	}
+	f.stored[version], f.head = entry, entry
+}
+
+func (f *coordinatorFake) GetPolicy(_ context.Context, req *ownerv1.GetPolicyRequest) (*ownerv1.GetPolicyResponse, error) {
+	if req.Version != nil && f.getPolicyFailsAt.CompareAndSwap(*req.Version, 0) {
+		return nil, connect.NewError(connect.CodeUnavailable, "the walk was cut")
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if req.Version == nil {
+		return &ownerv1.GetPolicyResponse{Policy: f.head}, nil
+	}
+	entry, ok := f.stored[*req.Version]
+	if !ok {
+		return nil, connect.NewError(connect.CodeNotFound, "")
+	}
+	return &ownerv1.GetPolicyResponse{Policy: entry}, nil
+}
+
+// PublishGrants holds a grants document to the chain of its server as the service does: a held document is DUPLICATE, one
+// whose `previous` is no held document for the server, or that has none while a chain exists, is refused with
+// REFUSAL_CHAIN, and any other is STORED. A document that follows an earlier one than the head replaces the documents after
+// it.
+func (f *coordinatorFake) PublishGrants(_ context.Context, req *ownerv1.PublishGrantsRequest) (*ownerv1.PublishGrantsResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.grants = append(f.grants, req)
+	if answer := f.answerGrants.Load(); answer != nil {
+		return (*answer)(req)
+	}
+	object := req.GetGrants().GetObject()
+	draft, err := bundle.ParseDraft(bundle.KindGrants, object)
+	if err != nil {
+		return nil, err
+	}
+	g, _ := draft.DraftGrants()
+	hash := bundle.RecordID(object)
+	chain := f.chains[g.Server]
+	switch {
+	case f.needsHostKey.Load() && f.hostKeys[g.Server] == nil:
+		why := ownerv1.Refusal_REFUSAL_SCOPE
+		return &ownerv1.PublishGrantsResponse{Verdict: ownerv1.UploadVerdict_UPLOAD_VERDICT_REFUSED, Refusal: &why}, nil
+	case slices.ContainsFunc(chain, func(e *commonv1.Entry) bool { return bytes.Equal(e.GetObject(), object) }):
+		return &ownerv1.PublishGrantsResponse{Verdict: ownerv1.UploadVerdict_UPLOAD_VERDICT_DUPLICATE, Hash: &hash}, nil
+	case len(chain) > 0 && !slices.ContainsFunc(chain, func(e *commonv1.Entry) bool { return bundle.RecordID(e.GetObject()) == g.Previous }), len(chain) == 0 && g.Previous != "":
+		why := ownerv1.Refusal_REFUSAL_CHAIN
+		return &ownerv1.PublishGrantsResponse{Verdict: ownerv1.UploadVerdict_UPLOAD_VERDICT_REFUSED, Refusal: &why}, nil
+	}
+	if f.chains == nil {
+		f.chains = map[string][]*commonv1.Entry{}
+	}
+	f.chains[g.Server] = append(chain, req.GetGrants())
+	return &ownerv1.PublishGrantsResponse{Verdict: ownerv1.UploadVerdict_UPLOAD_VERDICT_STORED, Hash: &hash}, nil
+}
+
+func (f *coordinatorFake) GetGrants(_ context.Context, req *ownerv1.GetGrantsRequest) (*ownerv1.GetGrantsResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	chain := f.chains[req.GetServer()]
+	if req.Hash != nil {
+		if instead, ok := f.insteadOf[req.GetHash()]; ok {
+			if instead == nil {
+				return nil, connect.NewError(connect.CodeNotFound, "")
+			}
+			return &ownerv1.GetGrantsResponse{Grants: instead}, nil
+		}
+		for _, e := range chain {
+			if bundle.RecordID(e.GetObject()) == req.GetHash() {
+				return &ownerv1.GetGrantsResponse{Grants: e}, nil
+			}
+		}
+		return nil, connect.NewError(connect.CodeNotFound, "")
+	}
+	if len(chain) == 0 {
+		return nil, connect.NewError(connect.CodeNotFound, "")
+	}
+	return &ownerv1.GetGrantsResponse{Grants: chain[len(chain)-1]}, nil
+}
+
+func (f *coordinatorFake) reportKey(host string) (ssh.Signer, error) {
+	if key, ok := f.reportKeys[host]; ok {
+		return key, nil
+	}
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	key, err := ssh.NewSignerFromKey(priv)
+	if err != nil {
+		return nil, err
+	}
+	if f.reportKeys == nil {
+		f.reportKeys = map[string]ssh.Signer{}
+	}
+	f.reportKeys[host] = key
+	return key, nil
+}
+
+// GetHostKey serves the host's key document from f.hostKeys, or for a host with no entry one that f.admin signs and
+// serves again as it is, so that a device that kept it reads a duplicate. A nil entry is not_found, and so is a missing
+// entry when [coordinatorFake.needsHostKey] is set.
+func (f *coordinatorFake) GetHostKey(_ context.Context, req *ownerv1.GetHostKeyRequest) (*ownerv1.GetHostKeyResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	host := req.GetHost()
+	doc, ok := f.hostKeys[host]
+	switch {
+	case ok && doc == nil, !ok && f.needsHostKey.Load():
+		return nil, connect.NewError(connect.CodeNotFound, "")
+	case !ok:
+		var err error
+		if doc, err = f.keyDocAt(host, f.now()); err != nil {
+			return nil, err
+		}
+		if f.hostKeys == nil {
+			f.hostKeys = map[string]*commonv1.Signed{}
+		}
+		f.hostKeys[host] = doc
+	}
+	return &ownerv1.GetHostKeyResponse{KeyDoc: doc}, nil
+}
+
+func (f *coordinatorFake) PutHostKey(_ context.Context, req *ownerv1.PutHostKeyRequest) (*ownerv1.PutHostKeyResponse, error) {
+	f.mu.Lock()
+	f.hostKeyPuts = append(f.hostKeyPuts, req)
+	answer := f.answerHostKey.Load()
+	f.mu.Unlock()
+	if after := f.afterHostKey.Load(); after != nil {
+		defer (*after)()
+	}
+	if answer != nil {
+		return (*answer)(req)
+	}
+	doc, err := hostreport.DecodeKeyDoc(req.GetKeyDoc().GetPayload())
+	if err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.hostKeys == nil {
+		f.hostKeys = map[string]*commonv1.Signed{}
+	}
+	f.hostKeys[doc.Host] = req.GetKeyDoc()
+	return &ownerv1.PutHostKeyResponse{Verdict: ownerv1.UploadVerdict_UPLOAD_VERDICT_STORED}, nil
+}
+
+func (f *coordinatorFake) keyHost(t *testing.T, host string) {
+	t.Helper()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	doc, err := f.keyDocAt(host, f.now())
+	if err != nil {
+		t.Fatalf("making the key document of %s: %v", host, err)
+	}
+	if f.hostKeys == nil {
+		f.hostKeys = map[string]*commonv1.Signed{}
+	}
+	f.hostKeys[host] = doc
+}
+
+func (f *coordinatorFake) keyDocAt(host string, at time.Time) (*commonv1.Signed, error) {
+	key, err := f.reportKey(host)
+	if err != nil {
+		return nil, err
+	}
+	payload, err := hostcert.NewKeyDoc(tenant, host, key.PublicKey(), at)
+	if err != nil {
+		return nil, err
+	}
+	sig, err := sshsig.Sign(f.admin, hostreport.NamespaceHostKey, payload)
+	if err != nil {
+		return nil, err
+	}
+	return &commonv1.Signed{Payload: payload, Sig: sig}, nil
+}
+
+func (f *coordinatorFake) GetHostReport(_ context.Context, req *ownerv1.GetHostReportRequest) (*ownerv1.GetHostReportResponse, error) {
+	if says := f.reportSays.Load(); says != nil {
+		return nil, connect.NewError(connect.CodeUnavailable, *says)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	host := req.GetHost()
+	edit, ok := f.reports[host]
+	chain := f.chains[host]
+	if (ok && edit == nil) || len(chain) == 0 {
+		return nil, connect.NewError(connect.CodeNotFound, "")
+	}
+	key, err := f.reportKey(host)
+	if err != nil {
+		return nil, err
+	}
+	head := chain[len(chain)-1]
+	draft, err := bundle.ParseDraft(bundle.KindGrants, head.GetObject())
+	if err != nil {
+		return nil, err
+	}
+	g, _ := draft.DraftGrants()
+	at := uint64(f.now().Unix()) //nolint:gosec // G115: the clock is positive
+	report := hostreport.AppliedReport{
+		Build: "1.0.0", FetcherKey: lineOf(key.PublicKey()), Host: host, Hash: bundle.RecordID(head.GetObject()), Version: g.Version,
+		Nonce: strings.Repeat("0123456789abcdef", 4), Records: "sha256:" + strings.Repeat("0", 64), TimeMark: at, TS: at,
+	}
+	if edit != nil {
+		edit(&report)
+	}
+	payload, err := canon.Encode(report)
+	if err != nil {
+		return nil, err
+	}
+	sig, err := sshsig.Sign(key, hostreport.NamespaceApplied, payload)
+	if err != nil {
+		return nil, err
+	}
+	return &ownerv1.GetHostReportResponse{Report: &commonv1.Signed{Payload: payload, Sig: sig}, ReceivedAt: at}, nil
+}
+
+type world struct {
+	admin               keys.Admin
+	paths               localstate.Paths
+	out                 *bytes.Buffer
+	co                  *coordinatorFake
+	logPath             string
+	life                time.Duration
+	republish           bool
+	verifier            *sshsig.OpenSSHVerifier
+	phone               ssh.Signer
+	read                ssh.Signer
+	countLife           time.Duration
+	backupFile, askpass string
+	backupPub           ssh.PublicKey
+	exe                 string
+}
+
+const backupPassphrase = "the passphrase of the backup key"
+
+// makeBackupFile stretches the key with 1 round, because a key of the default 16 rounds takes a second to open under the race
+// detector.
+func makeBackupFile(t *testing.T, path string) ssh.PublicKey {
+	t.Helper()
+	keygen, err := exec.LookPath("ssh-keygen")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), keygen, "-q", "-t", "ed25519", "-a", "1", "-N", backupPassphrase, "-C", "", "-f", path) //nolint:gosec // G204: the program is the ssh-keygen of the build image and the arguments are the test's own
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("ssh-keygen: %v: %s", err, out)
+	}
+	raw, err := os.ReadFile(path + ".pub") //nolint:gosec // G304: the file ssh-keygen just made in the test's own directory
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, _, _, _, err := ssh.ParseAuthorizedKey(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pub
+}
+
+func (w *world) askpassGives(t *testing.T, passphrase string) {
+	t.Helper()
+	w.writeAskpass(t, "#!/bin/sh\necho '"+passphrase+"'\n")
+}
+
+func (w *world) askpassFails(t *testing.T) {
+	t.Helper()
+	w.writeAskpass(t, "#!/bin/sh\nexit 1\n")
+}
+
+func (w *world) writeAskpass(t *testing.T, script string) {
+	t.Helper()
+	if err := os.WriteFile(w.askpass, []byte(script), 0o700); err != nil { //nolint:gosec // G306: a program that the test runs
+		t.Fatal(err)
+	}
+}
+
+func p256Signer(t *testing.T) ssh.Signer {
+	t.Helper()
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := ssh.NewSignerFromKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func p256Key(t *testing.T) ssh.PublicKey {
+	t.Helper()
+	return p256Signer(t).PublicKey()
+}
+
+func newWorld(t *testing.T, fault string, mutate func(*keys.State)) *world {
+	t.Helper()
+	// A unix socket's path is limited to 103 bytes, and t.TempDir would put it under the name of the test.
+	dir, err := os.MkdirTemp("", "p") //nolint:usetesting // see above
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	getenv := func(k string) string {
+		if k == "XDG_CONFIG_HOME" {
+			return dir
+		}
+		return ""
+	}
+	logPath := filepath.Join(dir, "helper-calls")
+	t.Setenv(helperEnv, "1")
+	t.Setenv("GORACE", "atexit_sleep_ms=0") // the race detector would make the helper wait 1 s before each exit
+	t.Setenv(signertest.FaultEnv, fault)
+	t.Setenv(signertest.LogEnv, logPath)
+	phoneSigner := p256Signer(t)
+	phoneKey := phoneSigner.PublicKey()
+	readPub, readPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	readLine, err := ssh.NewPublicKey(readPub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := func(k ssh.PublicKey) string { return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(k))) }
+	verifier := newVerifier(t)
+	readSigner, err := ssh.NewSignerFromKey(readPriv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := &world{out: &bytes.Buffer{}, logPath: logPath, life: DefaultLife, verifier: verifier, phone: phoneSigner, read: readSigner,
+		co: startCoordinator(t, []ssh.PublicKey{phoneKey, signertest.PublicKey()}, readLine, verifier)}
+	w.co.admin = phoneSigner
+	w.backupFile = filepath.Join(dir, "keys", "backup-1")
+	w.backupPub = makeBackupFile(t, w.backupFile)
+	w.askpass = filepath.Join(dir, "askpass")
+	w.askpassGives(t, backupPassphrase)
+	w.exe = filepath.Join(dir, "ensure-stub")
+	if err := os.WriteFile(w.exe, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil { //nolint:gosec // G306: a script that the test runs, in its own temporary directory
+		t.Fatal(err)
+	}
+	t.Setenv("SSH_ASKPASS", w.askpass)
+	t.Setenv("SSH_ASKPASS_REQUIRE", "")
+	w.admin = keys.New(getenv)
+	w.admin.Terminal, w.admin.In, w.admin.Out, w.admin.Err = true, strings.NewReader("y\n"), w.out, w.out
+	if w.paths, err = localstate.Resolve(getenv, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	s := keys.State{
+		Keys: []keys.Key{
+			{Label: "phone", Pub: line(phoneKey), Storage: "device", Kind: "device"},
+			{Label: "mac", Pub: line(signertest.PublicKey()), Storage: signer.StorageSoftware, Kind: signer.StorageSoftware,
+				Signer: signer.Config{Kind: signer.KindExec, Cmd: []string{os.Args[0], "--"}, Pub: signertest.Pub()}},
+			// The backup key goes last, because the gate signs with the first key that has a signer, and a recovery key has
+			// none.
+			{Label: "backup-1", Pub: line(w.backupPub), Storage: signer.StorageSoftware, Kind: "recovery",
+				Signer: signer.Config{Kind: signer.KindFile, Path: w.backupFile}},
+		},
+		ReadKey: line(readLine), ReadKeyStore: keystest.PlaceReadKey(t, &w.admin, w.paths.Owner, readPriv), Tenant: tenant, CoordinatorURL: w.co.service.URL(), CoordinatorPin: w.co.service.Pin().String(), NewAccount: true,
+	}
+	if mutate != nil {
+		mutate(&s)
+	}
+	if err := keys.Save(w.paths.Owner, s); err != nil {
+		t.Fatal(err)
+	}
+	w.writePolicy(t, "hosts: {}\n")
+	return w
+}
+
+// newVerifier uses the scratch directory in TLMACCESS_TEST_SCRATCH, because the verifier insists that every directory
+// above its scratch is closed to other users. Outside the build image the test is skipped and inside it fails, so a
+// container change cannot drop these tests unnoticed.
+func newVerifier(t *testing.T) *sshsig.OpenSSHVerifier {
+	t.Helper()
+	parent := os.Getenv("TLMACCESS_TEST_SCRATCH")
+	if parent == "" {
+		if os.Getenv("TILISM_BUILD_IMAGE") == "1" {
+			t.Fatal("TLMACCESS_TEST_SCRATCH is not set in the build image, so the tests of a publish cannot run")
+		}
+		t.Skip("TLMACCESS_TEST_SCRATCH is not set: run the tests through make, which gives the build container a private scratch directory")
+	}
+	scratch, err := os.MkdirTemp(parent, "publish-test-") //nolint:usetesting // t.TempDir is under /tmp, which the verifier refuses
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(scratch) }) //nolint:gosec // scratch is the directory MkdirTemp just made
+	keygen, err := exec.LookPath("ssh-keygen")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if keygen, err = filepath.Abs(keygen); err != nil {
+		t.Fatal(err)
+	}
+	v, err := sshsig.NewOpenSSHVerifier(t.Context(), keygen, scratch)
+	if err != nil {
+		t.Fatalf("NewOpenSSHVerifier: %v", err)
+	}
+	return v
+}
+
+func (w *world) writePolicy(t *testing.T, text string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(w.paths.Owner, policyFile), []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (w *world) publish(t *testing.T) error {
+	t.Helper()
+	return Publisher{Admin: w.admin, Life: w.life, Republish: w.republish, Verifier: w.verifier}.Publish(t.Context())
+}
+
+func (w *world) state(t *testing.T) keys.State {
+	t.Helper()
+	s, err := keys.Load(w.paths.Owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func (w *world) asked(t *testing.T) []string {
+	t.Helper()
+	got, err := signertest.Signing(w.logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+const policyFile = "policy.yaml"
+
+func TestFirstPublishSendsTheFirstPolicyThatTheOwnerStateMakes(t *testing.T) {
+	w := newWorld(t, "", nil)
+	approvals := t.TempDir()
+	t.Setenv(signertest.StateEnv, approvals)
+	if err := w.publish(t); err != nil {
+		t.Fatalf("publish: %v", err)
+	}
+	if len(w.co.requests) != 1 || len(w.co.tokenKeys) != 1 {
+		t.Fatalf("the coordinator took %d requests with %d tokens, want 1 of each", len(w.co.requests), len(w.co.tokenKeys))
+	}
+	if ms, err := strconv.Atoi(w.co.timeouts[0]); err != nil || ms <= 0 || ms > int(readauth.Life.Milliseconds()) {
+		t.Errorf("the call carried a deadline of %q ms, want 1 to %d, so that it ends before its token can expire", w.co.timeouts[0], readauth.Life.Milliseconds())
+	}
+	req := w.co.requests[0]
+	object := req.GetPolicy().GetObject()
+	draft, err := policydoc.ParseDraft(object)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := draft.DraftDoc()
+	if doc.Tenant != tenant || doc.Version != 1 || doc.Previous != "" || doc.Services.CoordinatorURL != w.co.service.URL() {
+		t.Errorf("the policy is for tenant %q, version %d, previous %q and services %+v", doc.Tenant, doc.Version, doc.Previous, doc.Services)
+	}
+	if doc.RoutineCA != "" || doc.RoutineCAOperator != "" || doc.CAHost != (policydoc.CAHost{}) || doc.NarrowingKey != "" || doc.SyncKeys.Len() != 0 {
+		t.Errorf("the first policy holds a CA or a coordinator key that no one in the owner state decided: %+v", doc)
+	}
+	wantList, err := policydoc.EncodeKeyList(policydoc.NewKeyList(doc, policydoc.Hash(object)))
+	if err != nil || !bytes.Equal(wantList, req.GetKeylist().GetObject()) {
+		t.Errorf("the key list is not the policy's: %v", err)
+	}
+	signerKey := signertest.PublicKey()
+	if len(req.GetPolicy().GetSigs()) != 1 || len(req.GetKeylist().GetSigs()) != 2 {
+		t.Fatalf("the request carries %d signatures of the policy and %d of the key list, want 1 and 2", len(req.GetPolicy().GetSigs()), len(req.GetKeylist().GetSigs()))
+	}
+	for _, d := range []struct {
+		namespace string
+		msg, sig  []byte
+	}{{policydoc.Namespace, object, req.GetPolicy().GetSigs()[0]}, {policydoc.KeyListNamespace, wantList, req.GetKeylist().GetSigs()[0]}} {
+		if _, err := sshsig.Verify([]ssh.PublicKey{signerKey}, d.namespace, d.msg, d.sig); err != nil {
+			t.Errorf("the signature in %s is not the helper's: %v", d.namespace, err)
+		}
+	}
+	if want := ssh.FingerprintSHA256(w.read.PublicKey()); w.co.tokenKeys[0] != want {
+		t.Errorf("the call token names %s, want the read key, %s", w.co.tokenKeys[0], want)
+	}
+	if s := w.state(t); !s.Published || s.NewAccount || s.Head == nil || s.Head.Version != 1 || s.Head.Hash != policydoc.Hash(object) {
+		t.Errorf("the state after the first publish is %+v", s)
+	}
+	if _, err := os.Stat(filepath.Join(w.paths.Owner, localstate.PendingPublishFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the saved pair is still there after the coordinator accepted it: %v", err)
+	}
+	if got, err := signertest.Approvals(approvals); err != nil || !slices.Equal(got, []string{"sign-first-publish"}) {
+		t.Errorf("the owner was asked %v (%v), want 1 approval, for the pair, because the read key signs the call token", got, err)
+	}
+}
+
+// TestAFailedUploadSendsTheSavedPairWithANewToken holds that the retry asks the helper for nothing, because a helper that
+// keeps a baseline would refuse to sign version 1 again.
+func TestAFailedUploadSendsTheSavedPairWithANewToken(t *testing.T) {
+	w := newWorld(t, "", nil)
+	w.co.down.Store(true)
+	if err := w.publish(t); err == nil {
+		t.Fatal("publish succeeded against a coordinator that is down")
+	}
+	if s := w.state(t); s.Published || !s.NewAccount {
+		t.Errorf("a failed upload left %+v, want state unchanged", s)
+	}
+	w.co.down.Store(false)
+	w.admin.In = strings.NewReader("n\n")
+	if err := w.publish(t); err != nil {
+		t.Fatalf("the retry: %v", err)
+	}
+	if got := w.asked(t); !slices.Equal(got, firstAsked) {
+		t.Errorf("the helper was asked %v, want %v: the pair once, and nothing for the retry", got, firstAsked)
+	}
+	if len(w.co.requests) != 1 || !w.state(t).Published {
+		t.Errorf("the coordinator took %d requests, and the state is %+v", len(w.co.requests), w.state(t))
+	}
+}
+
+// TestFirstPublishRefusals is the table of everything that stops the first publish. A refusal before the owner has
+// confirmed anything must not have started the helper, which is what asks for a key file's passphrase.
+func TestFirstPublishRefusals(t *testing.T) {
+	tests := []struct {
+		name      string
+		fault     string
+		mutate    func(*keys.State)
+		prepare   func(t *testing.T, w *world)
+		want      []string
+		wantErr   error
+		helperRan bool
+		asked     []string
+		requests  int
+		saved     bool
+	}{
+		{name: "a policy is published with no head", mutate: func(s *keys.State) { s.Published = true }, want: []string{"no head"}},
+		{name: "a head is recorded with no published policy", mutate: func(s *keys.State) { s.Head = &keys.Head{Version: 1} }, want: []string{"no head"}},
+		{name: "a device that did not make the account", mutate: func(s *keys.State) { s.NewAccount = false }, wantErr: keys.ErrNoAccount},
+		{name: "a device that has no backup key yet", want: []string{"tilism init owner"}, wantErr: keys.ErrBackupWaiting, mutate: func(s *keys.State) {
+			s.Keys = slices.DeleteFunc(s.Keys, func(k keys.Key) bool { return k.Label == "backup-1" })
+		}},
+		{name: "a life of 0 on the publisher", prepare: func(_ *testing.T, w *world) { w.life = 0 }, wantErr: ErrLife},
+		{name: "a policy file that has an error", prepare: func(t *testing.T, w *world) { w.writePolicy(t, "hosts: {}\ntenant: x\n") }, want: []string{"nothing was signed"}},
+		{name: "a policy that names a server", prepare: func(t *testing.T, w *world) { w.writePolicy(t, "hosts: {web1: {}}\n") },
+			want: []string{"nothing was signed", "names 1 servers", "tilism host add"}},
+		{name: "no policy file", prepare: func(t *testing.T, w *world) {
+			if err := os.Remove(filepath.Join(w.paths.Owner, policyFile)); err != nil {
+				t.Fatal(err)
+			}
+		}, want: []string{"hosts: {}"}},
+		{name: "no terminal to confirm on", prepare: func(_ *testing.T, w *world) { w.admin.Terminal = false }, want: []string{"needs a terminal"}},
+		{name: "an answer of no", prepare: func(_ *testing.T, w *world) { w.admin.In = strings.NewReader("n\n") }, want: []string{"nothing was signed"}},
+		{name: "a helper that declines the pair is never asked for the token", fault: signertest.FaultDecline, wantErr: signer.ErrDeclined, helperRan: true, asked: []string{"sign-first-publish"}},
+		{name: "a refused key list is kept, and the way to a new pair is a reset baseline", prepare: func(_ *testing.T, w *world) { w.co.refuse.Store(true) },
+			want: []string{"refused the version 1 key list", "forget-first-publish"}, helperRan: true, asked: firstAsked, requests: 1, saved: true},
+		{name: "a refused call token is told apart from a refused pair", prepare: func(_ *testing.T, w *world) { w.co.deny.Store(true) },
+			want:      []string{"refused the call token", "refused this device's read key", "anchor must name it", "Ask your operator", "tenant create again with these flags: --anchor-key '", "--anchor-read-key '", "--anchor-threshold 1. The signed pair"},
+			helperRan: true, asked: firstAsked, saved: true},
+		{name: "a read key that the anchor does not hold is refused, and no admin key signs the token instead", prepare: func(_ *testing.T, w *world) {
+			w.co.mu.Lock()
+			defer w.co.mu.Unlock()
+			w.co.anchorRead = nil
+		}, want: []string{"refused the call token", "refused this device's read key", "anchor must name it", "tenant create"}, helperRan: true, asked: firstAsked, saved: true},
+		{name: "an unreachable coordinator is told apart from a refused call token", prepare: func(_ *testing.T, w *world) { w.co.down.Store(true) },
+			want: []string{"could not be sent", "tilism publish sends it again"}, helperRan: true, asked: firstAsked, saved: true},
+		{name: "an answer of another version than 1 is not recorded", prepare: func(_ *testing.T, w *world) { w.co.version.Store(4) },
+			want: []string{"answered version 4"}, helperRan: true, asked: firstAsked, requests: 1, saved: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld(t, tc.fault, tc.mutate)
+			if tc.prepare != nil {
+				tc.prepare(t, w)
+			}
+			before := w.state(t)
+			err := w.publish(t)
+			if err == nil || (tc.wantErr != nil && !errors.Is(err, tc.wantErr)) {
+				t.Fatalf("publish = %v, want an error wrapping %v", err, tc.wantErr)
+			}
+			for _, s := range tc.want {
+				if !strings.Contains(err.Error(), s) {
+					t.Errorf("the error is %q, want it to say %q", err, s)
+				}
+			}
+			_, statErr := os.Stat(filepath.Join(w.paths.Owner, localstate.PendingPublishFile))
+			_, logErr := os.Stat(w.logPath)
+			switch {
+			case (logErr == nil) != tc.helperRan:
+				t.Errorf("the helper was started = %v, want %v", logErr == nil, tc.helperRan)
+			case !slices.Equal(w.asked(t), tc.asked) || len(w.co.requests) != tc.requests:
+				t.Errorf("the helper was asked %v and the coordinator took %d requests, want %v and %d", w.asked(t), len(w.co.requests), tc.asked, tc.requests)
+			case (statErr == nil) != tc.saved:
+				t.Errorf("the saved pair exists = %v, want %v", statErr == nil, tc.saved)
+			case !reflect.DeepEqual(w.state(t), before):
+				t.Errorf("a refusal changed the state: %+v, was %+v", w.state(t), before)
+			}
+		})
+	}
+}
+
+func rewritePair(t *testing.T, w *world, edit func(*ownerv1.PublishPolicyRequest)) {
+	t.Helper()
+	file := filepath.Join(w.paths.Owner, localstate.PendingPublishFile)
+	kept, err := changes.Read(t.Context(), file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edit(kept.Pair)
+	raw, err := changes.Encode(t.Context(), kept)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestASavedPairThatTheOwnerStateHasLeftIsNotSent(t *testing.T) {
+	tests := []struct {
+		name   string
+		change func(t *testing.T, w *world)
+		want   string
+	}{
+		{"a key staged after the failed upload", func(t *testing.T, w *world) {
+			other, _, err := ed25519.GenerateKey(rand.Reader)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pub, err := ssh.NewPublicKey(other)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := w.state(t)
+			s.Keys = append(s.Keys, keys.Key{Label: "staged", Pub: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub))), Storage: "device", Kind: "device"})
+			if err := keys.Save(w.paths.Owner, s); err != nil {
+				t.Fatal(err)
+			}
+		}, "not the ones that this device holds now"},
+		{"a pair that expired", func(_ *testing.T, w *world) {
+			w.admin.Now = func() time.Time { return time.Now().Add(2 * DefaultLife) }
+		}, "it expired at"},
+		{"a pair whose signature is in the other namespace", func(t *testing.T, w *world) {
+			rewritePair(t, w, func(req *ownerv1.PublishPolicyRequest) { req.Policy.Sigs = req.Keylist.Sigs })
+		}, "is not by the key that signs for this device now"},
+		{"a pair with no signature", func(t *testing.T, w *world) {
+			rewritePair(t, w, func(req *ownerv1.PublishPolicyRequest) { req.Keylist.Sigs = nil })
+		}, "has 0 signatures"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld(t, "", nil)
+			w.co.down.Store(true)
+			if err := w.publish(t); err == nil {
+				t.Fatal("publish succeeded against a coordinator that is down")
+			}
+			tc.change(t, w)
+			w.co.down.Store(false)
+			before := w.state(t)
+			err := w.publish(t)
+			if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "forget-first-publish") {
+				t.Fatalf("the retry = %v, want an error saying %q and how to sign a new pair", err, tc.want)
+			}
+			if !slices.Equal(w.asked(t), firstAsked) || len(w.co.requests) != 0 {
+				t.Errorf("the helper was asked %v and the coordinator took %d requests, want %v and none: the retry signs and sends nothing", w.asked(t), len(w.co.requests), firstAsked)
+			}
+			if _, statErr := os.Stat(filepath.Join(w.paths.Owner, localstate.PendingPublishFile)); statErr != nil {
+				t.Errorf("the refused pair is gone: %v", statErr)
+			}
+			if !reflect.DeepEqual(w.state(t), before) || w.state(t).Published {
+				t.Errorf("the retry changed the state: %+v, was %+v", w.state(t), before)
+			}
+		})
+	}
+}
+
+// listSigners is the label of the admin key that each signature of req's key list verifies under, in the order of the
+// signatures. A signature that verifies under 2 keys shows as "a+b", and 1 that verifies under none as "".
+func (w *world) listSigners(t *testing.T, req *ownerv1.PublishPolicyRequest) []string {
+	t.Helper()
+	var out []string
+	for _, sig := range req.GetKeylist().GetSigs() {
+		var by []string
+		for _, k := range w.state(t).Keys {
+			pub, _, _, _, err := ssh.ParseAuthorizedKey([]byte(k.Pub))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := policydoc.VerifyKeyList(t.Context(), w.verifier, []ssh.PublicKey{pub}, req.GetKeylist().GetObject(), sig); err == nil {
+				by = append(by, k.Label)
+			}
+		}
+		out = append(out, strings.Join(by, "+"))
+	}
+	return out
+}
+
+func TestFirstPublishHasEveryAdminKeySignTheKeyListOnItsOwn(t *testing.T) {
+	w := newWorld(t, "", nil)
+	if err := w.publish(t); err != nil {
+		t.Fatalf("publish: %v", err)
+	}
+	if len(w.co.requests) != 1 {
+		t.Fatalf("the coordinator took %d requests, want 1", len(w.co.requests))
+	}
+	if got, want := w.listSigners(t, w.co.requests[0]), []string{"mac", "backup-1"}; !slices.Equal(got, want) {
+		t.Errorf("the key list is signed by %v, want %v: the device's key first, then the others, each once", got, want)
+	}
+	if got := w.asked(t); !slices.Equal(got, firstAsked) {
+		t.Errorf("the helper was asked %v, want %v", got, firstAsked)
+	}
+	text := w.out.String()
+	for _, s := range []string{"phone is another device's key", "Touch your key backup-1 to sign the key list"} {
+		if !strings.Contains(text, s) {
+			t.Errorf("the owner was told %q, want it to say %q", text, s)
+		}
+	}
+	published, notice := strings.Index(text, "Published version 1"), strings.Index(text, "Move the recovery key's file, "+w.backupFile)
+	if published < 0 || notice < published {
+		t.Errorf("the notice about the recovery key's file is at %d and the publish's success at %d, want the notice after it", notice, published)
+	}
+}
+
+// TestAFirstPublishThatABackupKeyRefusesEndsBeforeTheDeviceSigns holds that every key is asked to sign the first key list
+// before the device's one signature of version 1, which a signer app that keeps a baseline would not give again.
+func TestAFirstPublishThatABackupKeyRefusesEndsBeforeTheDeviceSigns(t *testing.T) {
+	tests := []struct {
+		name    string
+		mutate  func(*keys.State)
+		prepare func(t *testing.T, w *world)
+		want    []string
+	}{
+		{name: "a passphrase program that fails", prepare: func(t *testing.T, w *world) { w.askpassFails(t) },
+			want: []string{"backup-1 did not sign the key list", "nothing was signed or published"}},
+		{name: "a recovery key whose file was moved offline", prepare: func(t *testing.T, w *world) {
+			if err := os.Remove(w.backupFile); err != nil {
+				t.Fatal(err)
+			}
+		}, want: []string{"backup-1 did not sign the key list", "its key file ", "keys/backup-1 is not there", "Put the file back"}},
+		{name: "a security key that is not plugged in", mutate: func(s *keys.State) {
+			i := slices.IndexFunc(s.Keys, func(k keys.Key) bool { return k.Label == "backup-1" })
+			s.Keys[i].Kind, s.Keys[i].Storage = signer.StorageSK, signer.StorageSK
+			s.Keys[i].Signer = signer.Config{Kind: signer.KindSK, Path: "/nonexistent/backup-1"}
+		}, want: []string{"backup-1 did not sign the key list", "nothing was signed or published"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld(t, "", tc.mutate)
+			if tc.prepare != nil {
+				tc.prepare(t, w)
+			}
+			before := w.state(t)
+			err := w.publish(t)
+			if err == nil {
+				t.Fatal("publish succeeded with a backup key that can't sign")
+			}
+			for _, s := range tc.want {
+				if !strings.Contains(err.Error(), s) {
+					t.Errorf("the error is %q, want it to say %q", err, s)
+				}
+			}
+			if _, statErr := os.Stat(filepath.Join(w.paths.Owner, localstate.PendingPublishFile)); !errors.Is(statErr, os.ErrNotExist) {
+				t.Errorf("a pair is kept (%v), want nothing kept", statErr)
+			}
+			switch {
+			case len(w.asked(t)) != 0:
+				t.Errorf("the helper was asked %v, want nothing: the device signs after the others", w.asked(t))
+			case len(w.co.requests) != 0:
+				t.Errorf("the coordinator took %d requests, want none", len(w.co.requests))
+			case strings.Contains(w.out.String(), "Touch your key to sign the first policy"):
+				t.Errorf("the owner was asked to touch the device's key before the backup signed: %q", w.out.String())
+			case !reflect.DeepEqual(w.state(t), before):
+				t.Errorf("a refusal changed the state: %+v, was %+v", w.state(t), before)
+			}
+		})
+	}
+}
+
+func TestAKeptFirstPairThatLacksKeyListSignaturesIsCompletedAndNeverSignedAgain(t *testing.T) {
+	w := newWorld(t, "", nil)
+	w.co.down.Store(true)
+	if err := w.publish(t); err == nil {
+		t.Fatal("publish succeeded against a coordinator that is down")
+	}
+	file := filepath.Join(w.paths.Owner, localstate.PendingPublishFile)
+	var policySig []byte
+	rewritePair(t, w, func(req *ownerv1.PublishPolicyRequest) {
+		policySig, req.Keylist.Sigs = req.Policy.Sigs[0], req.Keylist.Sigs[:1]
+	})
+	w.admin.In = strings.NewReader("n\n")
+	if err := w.publish(t); err == nil {
+		t.Fatal("the retry succeeded against a coordinator that is down")
+	}
+	kept, err := changes.Read(t.Context(), file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(kept.Pair.GetKeylist().GetSigs()); n != 2 {
+		t.Errorf("the kept pair has %d key list signatures after the retry that could not send it, want 2: it is written back before anything is sent", n)
+	}
+	w.askpassFails(t)
+	w.co.down.Store(false)
+	if err := w.publish(t); err != nil {
+		t.Fatalf("the run that sends the completed pair: %v", err)
+	}
+	if len(w.co.requests) != 1 {
+		t.Fatalf("the coordinator took %d requests, want 1", len(w.co.requests))
+	}
+	req := w.co.requests[0]
+	if got, want := w.listSigners(t, req), []string{"mac", "backup-1"}; !slices.Equal(got, want) {
+		t.Errorf("the key list is signed by %v, want %v", got, want)
+	}
+	if sent := req.GetPolicy().GetSigs(); len(sent) != 1 || !bytes.Equal(sent[0], policySig) || !slices.Equal(w.asked(t), firstAsked) {
+		t.Errorf("the policy was signed again: the helper was asked %v", w.asked(t))
+	}
+}
+
+func TestAKeptFirstPairWithAKeyListSignatureThatIsNotItsKeysIsRefused(t *testing.T) {
+	stranger := p256Signer(t)
+	tests := []struct {
+		name string
+		edit func(t *testing.T, req *ownerv1.PublishPolicyRequest)
+		want string
+	}{
+		{"a signature by a key that the policy does not hold", func(t *testing.T, req *ownerv1.PublishPolicyRequest) {
+			sig, err := sshsig.Sign(stranger, policydoc.KeyListNamespace, req.Keylist.Object)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Keylist.Sigs = append(req.Keylist.Sigs, sig)
+		}, "is not by the key that signs for this device now"},
+		{"the device's signature twice, in place of the backup's", func(_ *testing.T, req *ownerv1.PublishPolicyRequest) {
+			req.Keylist.Sigs = [][]byte{req.Keylist.Sigs[0], req.Keylist.Sigs[0]}
+		}, "has 2 signatures by 1 keys"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld(t, "", nil)
+			w.co.down.Store(true)
+			if err := w.publish(t); err == nil {
+				t.Fatal("publish succeeded against a coordinator that is down")
+			}
+			rewritePair(t, w, func(req *ownerv1.PublishPolicyRequest) { tc.edit(t, req) })
+			w.co.down.Store(false)
+			before := w.state(t)
+			err := w.publish(t)
+			if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "tilism change cancel c-") {
+				t.Fatalf("the retry = %v, want an error saying %q and naming tilism change cancel", err, tc.want)
+			}
+			if !slices.Equal(w.asked(t), firstAsked) || len(w.co.requests) != 0 {
+				t.Errorf("the helper was asked %v and the coordinator took %d requests, want %v and none", w.asked(t), len(w.co.requests), firstAsked)
+			}
+			if _, statErr := os.Stat(filepath.Join(w.paths.Owner, localstate.PendingPublishFile)); statErr != nil {
+				t.Errorf("the refused pair is gone: %v", statErr)
+			}
+			if !reflect.DeepEqual(w.state(t), before) {
+				t.Errorf("the retry changed the state: %+v, was %+v", w.state(t), before)
+			}
+		})
+	}
+}
+
+func TestALaterPublishKeepsOneKeyListSignatureAndAsksNoBackupKey(t *testing.T) {
+	w := publishedWorld(t)
+	w.askpassFails(t)
+	w.writePolicy(t, changedFile)
+	if err := w.publish(t); err != nil {
+		t.Fatalf("the later publish: %v", err)
+	}
+	if len(w.co.requests) != 2 {
+		t.Fatalf("the coordinator took %d requests, want 2", len(w.co.requests))
+	}
+	if got, want := w.listSigners(t, w.co.requests[1]), []string{"mac"}; !slices.Equal(got, want) {
+		t.Errorf("the key list of the later policy is signed by %v, want %v", got, want)
+	}
+}

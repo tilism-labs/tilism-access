@@ -1,0 +1,28 @@
+tilism-access
+Copyright 2026 The tilism-access authors
+
+This product is licensed under the Apache License, Version 2.0. The full text is in the LICENSE file.
+
+Third-party material
+====================
+
+Entries below name material that this repository ships under another licence, and the credit that licence requires.
+Go module dependencies are not listed here. `make licences` lists them and fails on a copyleft or unidentified
+licence.
+
+EFF large wordlist
+------------------
+
+internal/client/keys/eff_large_wordlist.txt is EFF's Long Wordlist, 7,776 words with their dice indices. The owner
+CLI draws the passphrase of a backup key from it.
+
+  Work:      EFF's Long Wordlist (eff_large_wordlist.txt)
+  Creator:   Joseph Bonneau, for the Electronic Frontier Foundation
+  Source:    https://www.eff.org/dice
+  Licence:   Creative Commons Attribution 3.0 United States
+             https://creativecommons.org/licenses/by/3.0/us/
+  Changes:   none. This repository holds the file as its source copy had it.
+
+EFF's copyright page asks that "if you redistribute something you got from the EFF site, it is appreciated if
+you make it known where the file originated, so people can get more info or updated versions." Attribution under
+the licence also means keeping this credit with the file and saying whether it was changed.

@@ -1,0 +1,36 @@
+#!/bin/sh
+# pkg(8) pre-install for tilism access on FreeBSD and OPNsense: makes the account sync runs as. It is
+# its own group's only member, has no supplementary group, and cannot log in. The package makes it, and an OPNsense
+# account sync leaves it, since that purges only uids of 2000 and up that config.xml does not list.
+set -eu
+
+# The account's uid and gid. Fixed, so that a reinstall, an upgrade and a restored configuration all find the same
+# account, and below 1000, where FreeBSD keeps the accounts of services. 683 is free in FreeBSD's ports UIDs and GIDs files
+# and in the base system's master.passwd and group (read on 2026-11-18). It is provisional.
+SYNC_ID=683
+SYNC_NAME=_tilism-access
+
+refuse() {
+	echo "tilism-access: $*, so the package is not installed" >&2
+	exit 1
+}
+
+# The group and the account are each made only when missing, so that a run that failed between the 2 can be run again. One
+# of this name that is not the one this package makes is somebody else's, and the install refuses. Both refusals come
+# before the first change. The group must have the gid and no members, which are the last 2 fields of its line. The uid
+# and the gid are not checked for a stranger's when the name is missing, because pw refuses an id that is already allocated.
+if pw usershow -n "$SYNC_NAME" >/dev/null 2>&1; then
+	if [ "$(id -u "$SYNC_NAME")" != "$SYNC_ID" ] || [ "$(id -G "$SYNC_NAME")" != "$SYNC_ID" ]; then
+		refuse "$SYNC_NAME exists with another uid, primary group or supplementary group"
+	fi
+fi
+
+if ! pw groupshow -n "$SYNC_NAME" >/dev/null 2>&1; then
+	pw groupadd -n "$SYNC_NAME" -g "$SYNC_ID"
+elif [ "$(pw groupshow -n "$SYNC_NAME" | cut -d: -f3,4)" != "$SYNC_ID:" ]; then
+	refuse "the group $SYNC_NAME exists with another gid or with members"
+fi
+
+if ! pw usershow -n "$SYNC_NAME" >/dev/null 2>&1; then
+	pw useradd -n "$SYNC_NAME" -u "$SYNC_ID" -g "$SYNC_NAME" -c "tilism access sync (no login)" -d /nonexistent -s /usr/sbin/nologin -h -
+fi

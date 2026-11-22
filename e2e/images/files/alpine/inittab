@@ -1,0 +1,5 @@
+# BusyBox init for OpenRC in a container: no gettys, and the 4 stages of Alpine's own inittab.
+::sysinit:/sbin/openrc sysinit
+::sysinit:/sbin/openrc boot
+::wait:/sbin/openrc default
+::shutdown:/sbin/openrc shutdown

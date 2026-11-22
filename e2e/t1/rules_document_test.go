@@ -1,0 +1,63 @@
+package t1
+
+import (
+	"slices"
+	"testing"
+
+	"github.com/tilism-labs/tilism-access/e2e/fixture"
+	"github.com/tilism-labs/tilism-access/internal/citier"
+	"github.com/tilism-labs/tilism-access/pkg/bundle"
+)
+
+func TestT1TheRevocationListBuildsAndChecksOnEveryVersion(t *testing.T) {
+	citier.Require(t)
+	eachEnrollingRow(t, func(t *testing.T, r *rig) {
+		principal := r.principal("rt")
+		revoked, err := fixture.NewKey()
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.land(fixture.RoutineCA(r.routine.PublicKey()), fixture.RoutinePrincipals(fixture.Account, principal))
+		r.revoke(fixture.RevokeKey(revoked.PublicKey()), fixture.RevokeID(r.routine.PublicKey(), "t1-revoked"))
+		r.requireLogins(
+			loginCase{name: "other", ca: r.routine, principal: principal, exit: exitLogin, opts: []fixture.CertOption{fixture.KeyID("t1-other")}},
+			loginCase{name: "revokedid", ca: r.routine, principal: principal, exit: exitRefused, opts: []fixture.CertOption{fixture.KeyID("t1-revoked")}},
+			loginCase{name: "revokedkey", ca: r.routine, principal: principal, exit: exitRefused, opts: []fixture.CertOption{fixture.Subject(revoked)}},
+		)
+	})
+}
+
+func TestT1ADroppedPrincipalIsRefusedAfterANarrowedDocument(t *testing.T) {
+	citier.Require(t)
+	eachEnrollingRow(t, func(t *testing.T, r *rig) {
+		deploy, ci := r.principal("deploy"), r.principal("ci")
+		ca := fixture.RoutineCA(r.routine.PublicKey())
+		v1 := r.land(ca, fixture.RoutinePrincipals(fixture.Account, deploy, ci))
+		r.requireLogins(loginCase{name: "cibefore", ca: r.routine, principal: ci, exit: exitLogin})
+		// Version 2 keeps version 1's end, because a new end changes every line's expiry-time and reads as a widening.
+		r.land(fixture.Follows(v1, 2), ca, fixture.RoutinePrincipals(fixture.Account, deploy))
+		r.requireLogins(
+			loginCase{name: "deploy", ca: r.routine, principal: deploy, exit: exitLogin},
+			loginCase{name: "ci", ca: r.routine, principal: ci, exit: exitRefused},
+		)
+	})
+}
+
+// The root account takes certificates from an admin or delegate key only. A second document that gives it a routine principal
+// or a routine bounded line is refused at Parse, and a vendor-held routine CA is left out of its line at render.
+func TestT1TheRootAccountTakesNoRoutineLine(t *testing.T) {
+	citier.Require(t)
+	eachEnrollingRow(t, func(t *testing.T, r *rig) {
+		const root = "t1root"
+		principal := r.principal(root)
+		v1 := []fixture.Edit{fixture.RoutineCA(r.routine.PublicKey()), fixture.RootAccount(root), fixture.AdminPrincipals(root, principal)}
+		first := r.land(v1...)
+		asRoot := []sessionOpt{asAccount(root)}
+		r.requireLogins(loginCase{name: "root", ca: r.admin, principal: principal, exit: exitLogin, session: asRoot})
+
+		follow := fixture.Follows(first, 2)
+		r.refuse(slices.Concat(v1, []fixture.Edit{follow, fixture.RoutinePrincipals(root, principal)})...)
+		r.refuse(slices.Concat(v1, []fixture.Edit{follow, fixture.BoundedLines(root, bundle.Line{CA: "routine", Principal: principal})})...)
+		r.requireLogins(loginCase{name: "routine", ca: r.routine, principal: principal, exit: exitRefused, session: asRoot})
+	})
+}

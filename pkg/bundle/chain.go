@@ -1,0 +1,290 @@
+package bundle
+
+import (
+	"slices"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+
+	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+)
+
+// maxOwnerStep is the most that an owner document may move the version of the applied document. A delegated document
+// moves it by exactly 1.
+const maxOwnerStep = 1000
+
+// Head is what apply keeps of the grants document it runs, which is all that the chain check reads. [Parsed.Head] makes
+// it.
+type Head struct {
+	// Hash is what the next document's `previous` must be.
+	Hash string
+	// Delegated says that a delegate signed the document, which an owner document may replace once.
+	Delegated bool
+	Tenant    string
+	Server    string
+	Version   uint64
+	Previous  string
+	// AdminKeys and Threshold are the keys that sign the next owner document, and how many of them must.
+	AdminKeys []ssh.PublicKey
+	Threshold int
+}
+
+// Hash is the hash that the next grants document's `previous` names: [RecordID] of the bytes that were signed. It
+// panics on the zero Parsed and on an object that is not a grants document.
+func (p Parsed) Hash() string {
+	p.mustBeGrants()
+	return RecordID(p.signer.Message())
+}
+
+func (p Parsed) mustBeGrants() {
+	if k := p.Kind(); k != KindGrants && k != KindGrantsDelegated {
+		panic("bundle: " + k.String() + " is not a grants document")
+	}
+}
+
+// Head is the part of a grants document that the chain check reads. It panics on the zero Parsed and on an object that is
+// not a grants document.
+func (p Parsed) Head() Head {
+	p.mustBeGrants()
+	g := *p.grants
+	h := Head{
+		Hash: p.Hash(), Delegated: p.kind == KindGrantsDelegated, Tenant: g.Tenant, Server: g.Server,
+		Version: g.Version, Previous: g.Previous, Threshold: max(1, int(g.AdminThreshold)), //nolint:gosec // at most 15
+	}
+	h.AdminKeys = keysOf(g.AdminKeys)
+	return h
+}
+
+// keysOf is the keys of lines. A line that is not 1 key is left out, as Parse has refused such a line in a key list.
+func keysOf(lines List[string]) []ssh.PublicKey {
+	var keys []ssh.PublicKey
+	for _, line := range lines.All() {
+		if k, err := names.KeyLine(line); err == nil {
+			keys = append(keys, k)
+		}
+	}
+	return keys
+}
+
+// Anchor is the enrolment anchor that a host verifies its first fetched head against: the tenant, server, admin keys and
+// threshold it was enrolled with, and the head version that the first document may not be below. The zero Anchor holds no
+// key and no threshold, so [CheckFirst] refuses everything against it.
+type Anchor struct {
+	tenant, server string
+	keys           []ssh.PublicKey
+	threshold      int
+	floor          uint64
+}
+
+// NewAnchor refuses an anchor that could not have been enrolled: a tenant that is no tenant ID, a server that is no server name, or admin keys and a threshold that
+// [CheckSigners] refuses. floor is the version of the head that the host enrolled at, and 0 for no floor.
+func NewAnchor(tenant, server string, adminKeys []ssh.PublicKey, threshold int, floor uint64) (Anchor, error) {
+	if !names.ValidTenant(tenant) || !ValidServer(server) {
+		return Anchor{}, refuse(ErrName, "tenant %s or server %s", quote([]byte(tenant)), quote([]byte(server)))
+	}
+	if err := CheckSigners(adminKeys, threshold); err != nil {
+		return Anchor{}, err
+	}
+	return Anchor{tenant: tenant, server: server, keys: slices.Clone(adminKeys), threshold: threshold, floor: floor}, nil
+}
+
+// CheckSigners refuses keys and a threshold that no quorum could be made of. More than [MaxAdminKeys] keys are an
+// [ErrLimit], checked first, and a threshold below 1, above the number of keys or above [MaxThreshold] is an
+// [ErrInvalid]. A nil key, a certificate, a refused key type, or 2 keys of 1 [sshsig.SecretID] are an [ErrKey], since 1
+// secret would count twice toward the threshold.
+func CheckSigners(keys []ssh.PublicKey, threshold int) error {
+	if len(keys) > MaxAdminKeys {
+		return refuse(ErrLimit, "%d signing keys, over the %d that a set may hold", len(keys), MaxAdminKeys)
+	}
+	if threshold < 1 || threshold > len(keys) || threshold > MaxThreshold {
+		return refuse(ErrInvalid, "threshold %d for %d keys (want 1 to the number of keys, and at most %d)", threshold, len(keys), MaxThreshold)
+	}
+	secrets := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		if k == nil {
+			return refuse(ErrKey, "a nil key among the signing keys")
+		}
+		if _, isCert := k.(*ssh.Certificate); isCert {
+			return refuse(ErrKey, "a certificate among the signing keys, and a signing key is a key")
+		}
+		if err := names.KeyType(k); err != nil {
+			return err
+		}
+		id := sshsig.SecretID(k)
+		if secrets[id] {
+			return refuse(ErrKey, "2 signing keys of 1 secret, a key and its FIDO twin or a repeat")
+		}
+		secrets[id] = true
+	}
+	return nil
+}
+
+// AdminQuorum refuses with [ErrQuorum] unless at least threshold distinct keys of signers are admin keys. It checks no
+// signature itself, so signers MUST be keys whose signatures were verified, as [Parsed.Keys] gives them.
+func AdminQuorum(signers, admin []ssh.PublicKey, threshold int) error {
+	keys := map[string]bool{}
+	for _, k := range admin {
+		keys[blob(k)] = true
+	}
+	if n := countKeys(keys, signers); n < max(1, threshold) {
+		return refuse(ErrQuorum, "%d signatures from the admin keys, and admin_threshold is %d", n, max(1, threshold))
+	}
+	return nil
+}
+
+// CheckFirst holds the first grants document that a host applies to the anchor, and its version may not be below the
+// anchor's, so that a coordinator cannot enrol a host at an older document that the quorum once signed. The admin quorum
+// is the last refusal, so that [ErrQuorum] means every other rule passed, and the coordinator stores a document with that
+// error as a candidate.
+func CheckFirst(a Anchor, next Parsed) error {
+	if next.Kind() != KindGrants {
+		return refuse(ErrInvalid, "the first document is %v, and only an owner's can be", next.Kind())
+	}
+	g, _ := next.Grants()
+	switch {
+	case a.threshold < 1:
+		return refuse(ErrInvalid, "the anchor holds no admin key or threshold, and was not made by NewAnchor")
+	case g.Tenant != a.tenant || g.Server != a.server:
+		return refuse(ErrScope, "the document is for server %s of tenant %s", quote([]byte(g.Server)), quote([]byte(g.Tenant)))
+	case g.Version < a.floor:
+		return refuse(ErrStale, "version %d, and the anchor was made at %d", g.Version, a.floor)
+	}
+	return AdminQuorum(next.Keys(), a.keys, a.threshold)
+}
+
+// Step is what a grants document that passed [CheckNext], or [CheckStep], asks apply to do besides apply it.
+type Step struct {
+	// Replaces is the hash of the delegated document that the owner document replaces, which apply records so that it
+	// never applies that document again. It is "" for a document that follows the applied one.
+	Replaces string
+}
+
+// Current is the grants document that the host runs, as [CheckNext] reads it. A delegated next document is compared
+// with the document itself and an owner's is not, so apply can keep only the [Head] for an owner document.
+type Current struct {
+	Head Head
+	// Doc is the applied document. It is needed when the next document is delegated, and is checked against Head.
+	Doc *Parsed
+}
+
+func (p Parsed) Current() Current { return Current{Head: p.Head(), Doc: &p} }
+
+// check refuses a Current whose Doc is no grants document, on which [Parsed.Hash] panics. Every exported function that
+// takes a Current runs it first, before anything reads Doc, and a nil Doc passes.
+func (c Current) check() error {
+	if c.Doc != nil && c.Doc.grants == nil {
+		return refuse(ErrInvalid, "the applied document is not a grants document")
+	}
+	return nil
+}
+
+func (c Current) appliedGrants() (Grants, error) {
+	if err := c.check(); err != nil {
+		return Grants{}, err
+	}
+	if c.Doc == nil {
+		return Grants{}, refuse(ErrInvalid, "a delegated document is checked against the applied document, and none was given")
+	}
+	if c.Doc.Hash() != c.Head.Hash {
+		return Grants{}, refuse(ErrInvalid, "the applied document is not the one that the head describes")
+	}
+	g, _ := c.Doc.Grants()
+	return g, nil
+}
+
+// CheckNext holds next to [CheckStep] and to the delegation that signed a delegated document not having lapsed by now, apply's time
+// high-water mark, and decides whether a document applies. For an owner document the admin quorum is the last refusal, so that
+// [ErrQuorum] means every other rule passed and the coordinator stores the document as a candidate.
+func CheckNext(applied Current, next Parsed, replaced []string, now time.Time) (Step, error) {
+	step, by, err := checkStep(applied, next, replaced)
+	if err != nil || by.id == "" {
+		return step, err
+	}
+	if err := checkLive(by.id, by.delegation, now); err != nil {
+		return Step{}, err
+	}
+	return step, nil
+}
+
+// CheckStep holds next to every rule of [CheckNext] that does not read the time, so it leaves out that the delegation
+// has not lapsed. It proves that next is a lawful successor of applied, as a walk back through long-applied documents
+// needs, but not that next is valid now, so a caller that decides whether to apply or trust a document must use
+// [CheckNext].
+func CheckStep(applied Current, next Parsed, replaced []string) (Step, error) {
+	step, _, err := checkStep(applied, next, replaced)
+	return step, err
+}
+
+// stepSigner is the delegation of the applied document that signed a delegated document. The zero value, with no id, is
+// for an owner document.
+type stepSigner struct {
+	id         string
+	delegation Delegation
+}
+
+// checkStep is [CheckStep], and also returns the delegation that signed next, so that [CheckNext] can hold it to the
+// time without looking it up again.
+func checkStep(applied Current, next Parsed, replaced []string) (Step, stepSigner, error) {
+	if err := applied.check(); err != nil {
+		return Step{}, stepSigner{}, err
+	}
+	step, err := checkChain(applied.Head, next, replaced)
+	if err != nil || next.Kind() != KindGrantsDelegated {
+		return step, stepSigner{}, err
+	}
+	was, err := applied.appliedGrants()
+	if err != nil {
+		return Step{}, stepSigner{}, err
+	}
+	to, _ := next.Grants()
+	id, err := signingDelegation(was, next.Keys())
+	if err != nil {
+		return Step{}, stepSigner{}, err
+	}
+	if err := checkDelegatedStep(was, to, id); err != nil {
+		return Step{}, stepSigner{}, err
+	}
+	d, _ := was.Delegations.Get(id)
+	return step, stepSigner{id, d}, nil
+}
+
+// checkChain refuses a document at or below the applied version with [ErrStale], a different `previous` at a higher
+// version with [ErrChain], which apply defers, and a step out of range with [ErrStep]. A replaced hash is [ErrReplaced]
+// whatever else holds, so that no sync brings back a replaced document.
+func checkChain(head Head, next Parsed, replaced []string) (Step, error) {
+	if k := next.Kind(); k != KindGrants && k != KindGrantsDelegated {
+		return Step{}, refuse(ErrInvalid, "%v is not a grants document", k)
+	}
+	to, _ := next.Grants()
+	if to.Tenant != head.Tenant || to.Server != head.Server {
+		return Step{}, refuse(ErrScope, "the document is for server %s of tenant %s", quote([]byte(to.Server)), quote([]byte(to.Tenant)))
+	}
+	if slices.Contains(replaced, next.Hash()) {
+		return Step{}, refuse(ErrReplaced, "an owner document took its place")
+	}
+	owner := next.Kind() == KindGrants
+	var step Step
+	if owner && head.Delegated && to.Previous == head.Previous && to.Version == head.Version {
+		step.Replaces = head.Hash
+	} else {
+		maxStep := uint64(1)
+		if owner {
+			maxStep = maxOwnerStep
+		}
+		switch {
+		case to.Version <= head.Version:
+			return Step{}, refuse(ErrStale, "version %d, and %d is applied", to.Version, head.Version)
+		case to.Previous != head.Hash:
+			return Step{}, refuse(ErrChain, "previous is %s", quote([]byte(to.Previous)))
+		case to.Version-head.Version > maxStep:
+			return Step{}, refuse(ErrStep, "version %d after %d, and the most is %d", to.Version, head.Version, maxStep)
+		}
+	}
+	if owner {
+		if err := AdminQuorum(next.Keys(), head.AdminKeys, head.Threshold); err != nil {
+			return Step{}, err
+		}
+	}
+	return step, nil
+}

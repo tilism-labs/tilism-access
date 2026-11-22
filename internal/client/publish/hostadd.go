@@ -1,0 +1,578 @@
+package publish
+
+import (
+	"bufio"
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+
+	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tilism-access/internal/client/enrol"
+	"github.com/tilism-labs/tilism-access/internal/client/hosts"
+	"github.com/tilism-labs/tilism-access/internal/client/keys"
+	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tilism-access/internal/client/policy"
+	"github.com/tilism-labs/tilism-access/internal/client/scan"
+	"github.com/tilism-labs/tilism-access/internal/hostanchor"
+	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/internal/sigdoc"
+	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tilism-access/pkg/svc"
+)
+
+const (
+	// reportWait is how long host add waits for the host to report that it applied the policy it was sent, and reportPolls
+	// is how many times it asks in that time, so that a run costs at most 18 calls.
+	reportWait  = 90 * time.Second
+	reportPolls = 18
+)
+
+// ErrNotBuiltYet is a host that the policy already names and that this device holds a record for with another key than the one
+// that the host presents.
+var ErrNotBuiltYet = errors.New("publish: host add does not replace the key of a server that the policy already names yet")
+
+// ErrHostDropped is a run that took the key of a host with no login, because the stored head named the host, and then followed
+// a head that no longer does. Enrolling it again takes the owner's own ssh login, which a host that applied its grants refuses,
+// and a rerun of host add cannot take that login for it.
+var ErrHostDropped = errors.New("publish: the published policy no longer names the host, so host add must enrol it again, which takes your own ssh login, and a host that has applied its grants refuses that login. Run host add again only once your login works on the server")
+
+// UsageError is a command line that host add refuses before it reads any state or reaches any host.
+type UsageError struct{ Err error }
+
+func (e *UsageError) Error() string { return e.Err.Error() }
+func (e *UsageError) Unwrap() error { return e.Err }
+
+// LookError is a host add that did what it could and needs the owner to look. The command reports it as exit 3. Its text never
+// wraps the lock or the read key's own error, which [cmdtab]'s exit code would read as "nothing was done".
+type LookError struct{ Text string }
+
+func (e *LookError) Error() string { return e.Text }
+
+// HostAdd is what `tilism host add` asks. Fingerprint accepts a key that nothing else vouches for, and Keys are the release
+// keys, pinned by the binary, that Release is verified against.
+type HostAdd struct {
+	Name, Target, Fingerprint, Release string
+	Keys                               []ssh.PublicKey
+	ProbeConfig                        enrol.ProbeConfig
+}
+
+// Command is the command line that runs this host add again, with every flag the run was given and no other. It quotes each
+// value for a POSIX shell, so the owner who runs what is printed gets the same run.
+func (a HostAdd) Command() string {
+	words := []string{"tilism", "host", "add", canon.ShellWord(a.Name)}
+	for _, flag := range []struct{ name, value string }{{"target", a.Target}, {"fingerprint", a.Fingerprint}, {"release", a.Release}} {
+		if flag.value != "" {
+			words = append(words, "--"+flag.name, canon.ShellWord(flag.value))
+		}
+	}
+	return strings.Join(words, " ")
+}
+
+// checkHostName holds a policy host name to the grammar of one, a [UsageError] otherwise. It is the 1 owner of that rule,
+// for host add's NAME and the SERVER of the CA verbs.
+func checkHostName(name string) error {
+	if !names.ValidLowerHost(name) {
+		return &UsageError{fmt.Errorf("%s is not a host name in lower case", canon.Quote([]byte(name)))}
+	}
+	return nil
+}
+
+func (a HostAdd) check() error {
+	if err := checkHostName(a.Name); err != nil {
+		return err
+	}
+	err := hosts.CheckFingerprint(a.Fingerprint)
+	if a.Target != "" && !scan.ValidTarget(a.Target) {
+		err = fmt.Errorf("%w: --target %s", scan.ErrBadTarget, canon.Quote([]byte(a.Target)))
+	}
+	if err != nil {
+		return &UsageError{err}
+	}
+	return nil
+}
+
+// AddHost is `tilism host add NAME`: it pins the server, installs and enrols it, publishes the policy that names it in 1
+// approval, and waits up to 90 seconds for a report that verifies under the host's key document. A server that the head policy
+// already names is never installed or enrolled again. No ssh runs under the owner lock.
+func (p Publisher) AddHost(ctx context.Context, a HostAdd) error {
+	if err := checkLife(p.Life); err != nil {
+		return err
+	}
+	if err := a.check(); err != nil {
+		return err
+	}
+	ad := &addition{p: p, a: a}
+	if err := ad.readLocally(); err != nil {
+		return err
+	}
+	// The publish asks the owner to confirm it, so a run with no terminal would install and enrol the host and then be refused.
+	if err := p.needTerminal("host add publishes the policy that names the server", a.Command()); err != nil {
+		return err
+	}
+	if err := ad.probe(ctx); err != nil {
+		return err
+	}
+	if err := ad.followAndRoute(ctx); err != nil {
+		return err
+	}
+	if !ad.enrol {
+		return ad.finishKnown(ctx)
+	}
+	session, err := enrol.OpenSession(ad.cfg, ad.target, ad.seen.Key)
+	if err != nil {
+		return err
+	}
+	out, err := ad.enrolAndPublish(ctx, session)
+	if err == nil {
+		ad.pull(ctx, session)
+	}
+	if closeErr := session.Close(); closeErr != nil {
+		err = errors.Join(err, closeErr)
+	}
+	if err != nil {
+		return err
+	}
+	return ad.awaitReport(ctx, out)
+}
+
+type addition struct {
+	p Publisher
+	a HostAdd
+
+	paths  localstate.Paths
+	target string
+	cfg    enrol.ProbeConfig
+	seen   hosts.Seen
+	pinned hosts.Pin
+
+	// presentedOnly is that the key was read with no login, which only a host that the head names may be added from.
+	presentedOnly bool
+
+	enrol, republish bool
+
+	anchor  hostanchor.Anchor
+	version uint64
+	head    string
+
+	delegatePub  ssh.PublicKey
+	delegationID string
+	noDelegation error
+}
+
+// readLocally reads the state and policy.yaml with no lock, because a later step holds each of them again where it
+// decides.
+func (ad *addition) readLocally() error {
+	paths, s, err := ad.p.Admin.Owner()
+	if err != nil {
+		return err
+	}
+	ad.paths = paths
+	switch later, err := laterState(s); {
+	case err != nil:
+		return err
+	case !later:
+		return ErrNoHead
+	}
+	data, err := policy.ReadFile(filepath.Join(paths.Owner, policy.FileName))
+	if err != nil {
+		return fmt.Errorf("reading %s: %w", policy.FileName, err)
+	}
+	entry, named, err := hostEntry(data, ad.a.Name)
+	if err != nil {
+		return err
+	}
+	ad.target, ad.cfg = ad.a.Target, ad.a.ProbeConfig
+	if named {
+		if ad.target != "" && ad.target != entry.target {
+			return &UsageError{fmt.Errorf("policy.yaml gives host %s the target %s, and --target says %s", ad.a.Name, canon.Quote([]byte(entry.target)), canon.Quote([]byte(ad.target)))}
+		}
+		ad.target, ad.cfg.Port = entry.target, entry.port
+	} else {
+		if ad.target == "" {
+			return &UsageError{fmt.Errorf("policy.yaml names no host %s, so --target USER@HOST says where it is", ad.a.Name)}
+		}
+		if _, err := policy.AddHost(data, ad.a.Name, ad.target); err != nil {
+			return err
+		}
+	}
+	if !scan.ValidTarget(ad.target) {
+		return fmt.Errorf("%w: the target of host %s in %s is %s", scan.ErrBadTarget, ad.a.Name, policy.FileName, canon.Quote([]byte(ad.target)))
+	}
+	// A hosts.json that does not read stops the run before the host is probed. Step 4 reads it again under the lock.
+	_, err = hosts.Load(paths.Owner)
+	return err
+}
+
+func fileHost(data []byte, name string) (policydoc.Host, bool, error) {
+	f, found := policy.Decode(data)
+	if len(found) > 0 {
+		return policydoc.Host{}, false, fmt.Errorf("%s does not read: %s. Run tilism check --offline", policy.FileName, found[0].Message)
+	}
+	host, named := f.Hosts.Get(name)
+	return host, named, nil
+}
+
+type fileEntry struct {
+	target string
+	port   int
+}
+
+// reachOf is how host, the policy's entry for the server called name, says to reach it. A server with no target is reached by
+// its name, which is an ssh alias, and no port is the owner's own.
+func reachOf(host policydoc.Host, name string) fileEntry {
+	// A port past what ssh can connect to stays past it, so that the probe refuses it ([enrol.ErrPort]) and no copy of the
+	// limit lives here.
+	return fileEntry{target: cmp.Or(host.Target, name), port: int(min(host.Port, math.MaxInt32))}
+}
+
+func hostEntry(data []byte, name string) (entry fileEntry, named bool, err error) {
+	host, named, err := fileHost(data, name)
+	if err != nil || !named {
+		return fileEntry{}, false, err
+	}
+	return reachOf(host, name), true, nil
+}
+
+// probe is step 3. It reads the host's key over ssh, which pins nothing: how the key is pinned is decided under the lock.
+func (ad *addition) probe(ctx context.Context) error {
+	say(ad.p.Admin.Out, "Reading the host key of %s at %s.\n", ad.a.Name, ad.target)
+	read := enrol.Probe
+	if ad.a.Fingerprint != "" && ad.storedHeadNames(ctx) {
+		read, ad.presentedOnly = enrol.ProbePresented, true
+	}
+	seen, err := read(ctx, ad.cfg, ad.target, ad.a.Fingerprint)
+	if err != nil {
+		return err
+	}
+	ad.seen = seen
+	return nil
+}
+
+// storedHeadNames reports whether the head that this device last stored names the host, read with no network and no lock. An
+// unreadable head is a host that it does not name, so that the probe keeps every login check.
+func (ad *addition) storedHeadNames(ctx context.Context) bool {
+	head, err := ad.p.StoredHead(ctx, ad.paths)
+	if err != nil {
+		return false
+	}
+	_, named := head.Doc().Hosts.Get(ad.a.Name)
+	return named
+}
+
+func (ad *addition) pinnedBy(pin hosts.Pin) {
+	ad.pinned = pin
+	say(ad.p.Admin.Out, "Host %s presents %s, pinned by %s.\n", ad.a.Name, ssh.FingerprintSHA256(ad.seen.Key), pin)
+}
+
+// ask is the question about a key that nothing vouches for, which only a person at a terminal answers, and no flag answers
+// it. The answer is read 1 byte at a time, so that a later question of this run reads the line after it from the same
+// stream.
+func (ad *addition) ask() hosts.Ask {
+	in := bufio.NewReader(byteReader{ad.p.Admin.In})
+	return func(fingerprint string) (bool, error) {
+		say(ad.p.Admin.Err, "Nothing vouches for the key that %s presents, %s.\nCheck it on the server with: ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub\n", ad.a.Name, fingerprint)
+		return ad.p.Admin.Confirm(in, "Is that the server's key?")
+	}
+}
+
+type byteReader struct{ io.Reader }
+
+func (r byteReader) Read(b []byte) (int, error) {
+	if len(b) > 1 {
+		b = b[:1]
+	}
+	return r.Reader.Read(b)
+}
+
+type followed struct {
+	paths    localstate.Paths
+	s        *keys.State
+	service  *svc.Service
+	read     *keys.ReadKey
+	head     policydoc.Parsed
+	verifier sigdoc.Verifier
+	store    hosts.Hosts
+}
+
+// followAndRoute follows the head under the owner lock, with no ssh, and sends a host that it names down [addition.known].
+// A host that it lacks is pinned by what the probe saw and gets the anchor that its first document is judged by.
+func (ad *addition) followAndRoute(ctx context.Context) error {
+	return ad.p.Admin.LockedState(func(paths localstate.Paths, s *keys.State) error {
+		service, err := s.Service()
+		if err != nil {
+			return err
+		}
+		switch later, err := laterState(*s); {
+		case err != nil:
+			return err
+		case !later:
+			return ErrNoHead
+		}
+		switch waits, err := localstate.PendingPublishExists(paths.Owner); {
+		case err != nil:
+			return err
+		case waits:
+			return ErrPairFirst
+		}
+		read, err := ad.p.Admin.OpenReadKey(ctx, paths.Owner, *s)
+		if err != nil {
+			return err
+		}
+		head, verifier, err := ad.p.FollowHead(ctx, paths, service, s, read.Read)
+		if err != nil {
+			return err
+		}
+		store, err := hosts.Load(paths.Owner)
+		if err != nil {
+			return err
+		}
+		f := followed{paths: paths, s: s, service: service, read: read, head: head, verifier: verifier, store: store}
+		ad.head = head.Hash()
+		if _, named := head.Doc().Hosts.Get(ad.a.Name); named {
+			return ad.known(ctx, f)
+		}
+		if ad.presentedOnly {
+			// The stored head named the host but the followed head does not, and a host to enrol must have passed the logins that
+			// [enrol.ProbePresented] skipped.
+			return fmt.Errorf("%w: host %s", ErrHostDropped, canon.Quote([]byte(ad.a.Name)))
+		}
+		return ad.anchorFor(ctx, f)
+	})
+}
+
+// anchorFor settles the pin of a host that the head lacks, which a person confirms when nothing vouches for the key, and
+// makes the anchor that the host's first document is judged by.
+func (ad *addition) anchorFor(ctx context.Context, f followed) error {
+	pinned, err := f.store.Decide(ad.a.Name, ad.seen, ad.ask())
+	if err != nil {
+		return err
+	}
+	ad.pinnedBy(pinned)
+	if ad.version, err = ad.p.EnrolVersion(ctx, f.paths, f.service, f.s, f.read.Read, f.head.Doc(), ad.a.Name); err != nil {
+		return err
+	}
+	if ad.anchor, err = enrol.NewAnchor(f.head.Doc(), f.service, ad.a.Name, ad.version); err != nil {
+		return err
+	}
+	ad.enrol = true
+	return nil
+}
+
+// enrolAndPublish installs and enrols the host over session, and then publishes. A failure of the first is the host's and
+// nothing is recorded yet; a failure after the enrol is the owner's to run again.
+func (ad *addition) enrolAndPublish(ctx context.Context, session *enrol.Session) (Enrolled, error) {
+	release := enrol.Release{Dir: ad.a.Release, Keys: ad.a.Keys, Scratch: ad.cfg.Scratch}
+	if ad.a.Release != "" {
+		v, err := ad.p.verifier(ctx, ad.paths)
+		if err != nil {
+			return Enrolled{}, err
+		}
+		release.Verifier = v
+	}
+	installed, err := enrol.Install(ctx, session, release)
+	if err != nil {
+		return Enrolled{}, err
+	}
+	if installed.Fresh {
+		say(ad.p.Admin.Out, "Installed tilism access on %s, which is %s.\n", ad.a.Name, installed.Target)
+	} else {
+		say(ad.p.Admin.Out, "%s has tilism access, and is %s.\n", ad.a.Name, installed.Target)
+	}
+	enrolled, err := enrol.Enroll(ctx, session, ad.anchor)
+	if err != nil {
+		return Enrolled{}, err
+	}
+	say(ad.p.Admin.Out, "Enrolled %s, which reports under %s.\n", ad.a.Name, ssh.FingerprintSHA256(enrolled.ReportPub))
+	var delegateLine string
+	switch pub, why := delegateKey(ad.a.Name, enrolled); {
+	case pub != nil:
+		ad.delegatePub, delegateLine = pub, keyLine(pub)
+	default:
+		say(ad.p.Admin.Out, "%s\n", why)
+	}
+	e := Enrolment{
+		Name: ad.a.Name, Head: ad.head, Version: ad.version, ReplacesKey: ad.a.Fingerprint != "",
+		Record: hosts.Host{Key: keyLine(ad.seen.Key), ReportKey: keyLine(enrolled.ReportPub), Pin: ad.pinned, EnrolledAt: ad.p.Admin.Now().Unix(), DelegateKey: delegateLine},
+	}
+	var out Enrolled
+	publish := func(ctx context.Context) (err error) {
+		out, err = ad.p.PublishEnrolment(ctx, e)
+		return err
+	}
+	words := editWords{
+		lead: fmt.Sprintf("host %s is installed and enrolled", ad.a.Name), kept: "keeps its entry for the host", change: "The entry",
+		afterPair: ". That publish does not send the host's key document, which host add signs in 1 more approval when you run it again once the pair is sent",
+	}
+	if err := ad.p.withPolicyEdit(ctx, ad.paths, ad.editPolicy, publish, words); err != nil {
+		return Enrolled{}, ad.afterEnrol(err)
+	}
+	say(ad.p.Admin.Out, "Published version %d, which names %s.\n", out.Head.Version, ad.a.Name)
+	ad.sayDelegation()
+	return out, nil
+}
+
+// delegationLife is how long the delegation that host add writes lasts. The owner changes it in policy.yaml.
+const delegationLife = 365 * 24 * time.Hour
+
+// delegateKey is the delegate key that host add records for the host that answered with e, or nil with a sentence that says
+// why. A host has a key only when its answer has one and [enrol.TrustedEKIssuer] trusts the issuer of its TPM's
+// certificate, and the issuer reaches the sentence only through [canon.Quote].
+func delegateKey(name string, e hostanchor.Enrolled) (ssh.PublicKey, string) {
+	switch {
+	case e.DelegatePub == nil:
+		return nil, fmt.Sprintf("%s has no TPM, so it holds no delegate key, and you approve its agents' requests.", name)
+	case enrol.TrustedEKIssuer(e.EKIssuer):
+		return e.DelegatePub, ""
+	case e.EKIssuer == "":
+		return nil, fmt.Sprintf("The TPM certificate of %s names no issuer, so tilism does not trust it to keep a delegate key, and you approve its agents' requests.", name)
+	}
+	return nil, fmt.Sprintf("The TPM certificate of %s is issued by %s, which tilism does not trust to keep a delegate key, so you approve its agents' requests.", name, canon.Quote([]byte(e.EKIssuer)))
+}
+
+// editPolicy is the edit of policy.yaml that [Publisher.withPolicyEdit] restores when nothing was published: the server's
+// entry and, for a host with a delegate key, its delegation, in 1 edit so that no restore leaves 1 of them.
+func (ad *addition) editPolicy(old []byte) ([]byte, error) {
+	next, err := ad.addHostEntry(old)
+	if err != nil || ad.delegatePub == nil {
+		return next, err
+	}
+	withDelegation, id, err := policy.SetHostDelegation(next, ad.a.Name, keyLine(ad.delegatePub), ad.p.Admin.Now().Add(delegationLife).Unix())
+	switch {
+	case errors.Is(err, policy.ErrNoDelegationID):
+		ad.noDelegation = err
+		return next, nil
+	case err != nil:
+		return nil, err
+	}
+	ad.delegationID = id
+	return withDelegation, nil
+}
+
+func (ad *addition) sayDelegation() {
+	name, fingerprint := ad.a.Name, ""
+	if ad.delegatePub != nil {
+		fingerprint = ssh.FingerprintSHA256(ad.delegatePub)
+	}
+	switch {
+	case ad.delegationID != "":
+		say(ad.p.Admin.Out, "The delegate key of %s is %s, and the delegation %s names it.\n", name, fingerprint, ad.delegationID)
+	case ad.noDelegation != nil:
+		say(ad.p.Admin.Out, "The delegate key of %s is %s, and this device recorded it, but no delegation names it: %v. Write one in policy.yaml under another ID, with `host: %s` and that key, and publish it.\n",
+			name, fingerprint, ad.noDelegation, name)
+	}
+}
+
+// addHostEntry is the edit of policy.yaml that names the server, and it refuses a file whose entry is no longer the one that
+// was probed, which another editor may have changed while the host was installed and enrolled.
+func (ad *addition) addHostEntry(old []byte) ([]byte, error) {
+	next, err := policy.AddHost(old, ad.a.Name, ad.target)
+	if err != nil {
+		return nil, err
+	}
+	entry, named, err := hostEntry(next, ad.a.Name)
+	switch {
+	case err != nil:
+		return nil, err
+	case !named || entry.target != ad.target || entry.port != ad.cfg.Port:
+		return nil, fmt.Errorf("its entry for host %s is not the one that was probed", ad.a.Name)
+	}
+	return next, nil
+}
+
+// afterEnrol makes a busy lock or a locked read key after the enrol into a [LookError]. The host is enrolled, so exit 75
+// and 77, which promise that nothing was done, would be false, and running host add again is what finishes it.
+func (ad *addition) afterEnrol(err error) error {
+	return afterRemote(err, "host "+ad.a.Name+" is installed and enrolled", ad.a.Command())
+}
+
+// afterRemote makes a busy lock or a locked read key, after a change on a host, into a [LookError] that says lead and names
+// rerun. Their exit codes (75 and 77) promise that nothing was done, which the change makes false. Every other error is
+// returned as it is.
+func afterRemote(err error, lead, rerun string) error {
+	return afterStep(err, lead, publishFollows, rerun)
+}
+
+const publishFollows = "the publish that follows"
+
+// afterStep is [afterRemote] for a step that is not the publish that follows. step is a noun phrase that fits before "met" and
+// "needs", such as "dropping the record".
+func afterStep(err error, lead, step, rerun string) error {
+	var met string
+	switch {
+	case errors.Is(err, localstate.ErrBusy):
+		met = "met another tilism command's lock. Run it again when that command ends"
+	case errors.Is(err, keys.ErrReadKeyLocked):
+		met = "needs the read key, which is locked. Run tilism key unlock, and then run it again"
+	default:
+		return err
+	}
+	return &LookError{fmt.Sprintf("%s, and %s %s: %s. %v", lead, step, met, rerun, err)}
+}
+
+func (ad *addition) pull(ctx context.Context, session *enrol.Session) {
+	if err := enrol.Pull(ctx, session); err != nil {
+		say(ad.p.Admin.Out, "Could not ask %s to pull now, and it fetches on its own interval: %v\n", ad.a.Name, err)
+		return
+	}
+	say(ad.p.Admin.Out, "Asked %s to pull.\n", ad.a.Name)
+}
+
+// awaitReport returns nil only for a report that verifies under the host's key document, is for this host, is fresh, and
+// names the hash of the grants document that this publish sent it, from a pin that vouches for the key. The report's words
+// are the host's, so they are quoted.
+func (ad *addition) awaitReport(ctx context.Context, out Enrolled) error {
+	name := ad.a.Name
+	sent := out.Hashes[name]
+	notYet := func(why string) error {
+		return &LookError{fmt.Sprintf("version %d of the policy is published, and host %s has not reported applying it: %s. It applies it when its sync next runs", out.Head.Version, name, why)}
+	}
+	if sent == "" {
+		return notYet("the coordination service took no grants document for it")
+	}
+	_, s, err := ad.p.Admin.Owner()
+	if err != nil {
+		return notYet(err.Error())
+	}
+	service, err := s.Service()
+	if err != nil {
+		return notYet(err.Error())
+	}
+	read, err := ad.p.Admin.OpenReadKey(ctx, ad.paths.Owner, s)
+	if err != nil {
+		return notYet(err.Error())
+	}
+	every := cmp.Or(ad.p.reportWaitOverride, reportWait) / reportPolls
+	last := "no report has been read"
+	for range reportPolls {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(every):
+		}
+		report, _, err := enrol.ReadApplied(ctx, enrol.KeyDocRead{Service: service, Tenant: s.Tenant, Host: name, Read: read.Read,
+			Verifier: out.Verifier, Head: out.Head, Kept: out.Kept, Now: ad.p.Admin.Now()})
+		verdict, _ := enrol.Judge(report, sent, ad.pinned)
+		switch {
+		case err != nil:
+			last = "the last read was " + canon.Quote([]byte(err.Error()))
+		case verdict == enrol.Refused:
+			return &LookError{fmt.Sprintf("host %s refused version %d of the policy: %s", name, out.Head.Version, canon.Quote([]byte(report.Rejected.Text)))}
+		case verdict == enrol.NotYet:
+			last = fmt.Sprintf("its newest report names version %d", report.Version)
+		case verdict == enrol.NotConfirmed:
+			return &LookError{fmt.Sprintf("host %s applied version %d, and its key is not confirmed. %s", name, report.Version, ad.unconfirmed())}
+		default:
+			say(ad.p.Admin.Out, "%s is enrolled: pin %s %s, applied version %d\n", name, ad.pinned, ssh.FingerprintSHA256(ad.seen.Key), report.Version)
+			return nil
+		}
+	}
+	return notYet(last)
+}

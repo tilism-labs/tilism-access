@@ -1,0 +1,478 @@
+package policy
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"go.yaml.in/yaml/v3"
+
+	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+)
+
+var ErrNoSuchAgent = errors.New("policy.yaml has no such agent")
+
+// RemoveAgent is data, a policy.yaml, without the agent called name and the grants whose `who` is that agent. A
+// delegation's `agents` list is left alone, since emptying it would widen the delegation. It returns [ErrNoSuchAgent] when
+// the file has no such agent.
+func RemoveAgent(data []byte, name string) ([]byte, error) {
+	doc, found := parse(data)
+	if found != nil {
+		return nil, fmt.Errorf("policy.yaml does not read: %s", found[0].Message)
+	}
+	top := doc.Content[0]
+	agents := section(top, "agents")
+	if agents == nil || !dropEntry(agents, hasKey(name)) {
+		return nil, ErrNoSuchAgent
+	}
+	if len(agents.Content) == 0 {
+		dropEntry(top, hasKey("agents"))
+	}
+	if grants := section(top, "grants"); grants != nil {
+		grants.Content = slices.DeleteFunc(grants.Content, func(g *yaml.Node) bool {
+			who := section(g, "who")
+			return who != nil && who.Value == name
+		})
+		if len(grants.Content) == 0 {
+			dropEntry(top, hasKey("grants"))
+		}
+	}
+	return encode(&doc)
+}
+
+func encode(doc *yaml.Node) ([]byte, error) {
+	var out bytes.Buffer
+	enc := yaml.NewEncoder(&out)
+	enc.SetIndent(2)
+	if err := errors.Join(enc.Encode(doc), enc.Close()); err != nil {
+		return nil, fmt.Errorf("policy.yaml could not be written back: %w", err)
+	}
+	return out.Bytes(), nil
+}
+
+var ErrAgentExists = errors.New("policy.yaml already has that agent")
+
+var ErrAgentName = errors.New("not a name that an agent may have: it is an account name other than owner and owner-login")
+
+// CheckAgentName is nil for a name that an agent of policy.yaml may have, as [policydoc.ValidAgentName], the 1 owner of
+// that grammar, decides. A refusal wraps [ErrAgentName].
+func CheckAgentName(name string) error {
+	if !policydoc.ValidAgentName(name) {
+		return fmt.Errorf("%s is %w", canon.Quote([]byte(name)), ErrAgentName)
+	}
+	return nil
+}
+
+// AgentNamed reports whether data, a policy.yaml, has an entry under `agents` called name, whatever the entry says. A file that
+// has no such entry must also read as [Decode] reads it, because that is the file that [AddAgent] then refuses.
+func AgentNamed(data []byte, name string) (bool, error) {
+	doc, found := parse(data)
+	if found != nil {
+		return false, fmt.Errorf("policy.yaml does not read: %s", found[0].Message)
+	}
+	if hasAgent(doc.Content[0], name) {
+		return true, nil
+	}
+	if _, found := Decode(data); len(found) > 0 {
+		return false, fmt.Errorf("policy.yaml does not read: %s", found[0].Message)
+	}
+	return false, nil
+}
+
+func hasAgent(top *yaml.Node, name string) bool {
+	agents := section(top, "agents")
+	return agents != nil && section(agents, name) != nil
+}
+
+// AddAgent is data, a policy.yaml, with the entry `name: {key: keyLine}` at the end of `agents`, and nothing else changed. It
+// returns [ErrAgentName] for a name that no agent may have and [ErrAgentExists] for a file that has the agent already. It
+// returns an error unless what it wrote holds exactly 1 agent more, with that key.
+func AddAgent(data []byte, name, keyLine string) ([]byte, error) {
+	if err := CheckAgentName(name); err != nil {
+		return nil, err
+	}
+	if _, err := names.KeyLine(keyLine); err != nil {
+		return nil, fmt.Errorf("the key of the agent %s: %w", canon.Quote([]byte(name)), err)
+	}
+	doc, found := parse(data)
+	if found != nil {
+		return nil, fmt.Errorf("policy.yaml does not read: %s", found[0].Message)
+	}
+	top := doc.Content[0]
+	if hasAgent(top, name) {
+		return nil, fmt.Errorf("%w: %s", ErrAgentExists, canon.Quote([]byte(name)))
+	}
+	before, found := Decode(data)
+	if len(found) > 0 {
+		return nil, fmt.Errorf("policy.yaml does not read: %s", found[0].Message)
+	}
+	agents := section(top, "agents")
+	if agents == nil {
+		agents = &yaml.Node{Kind: yaml.MappingNode}
+		top.Content = append(top.Content, text("agents"), agents)
+	}
+	agents.Content = append(agents.Content, text(name), flowMapping("key", keyLine))
+	out, err := encode(&doc)
+	if err != nil {
+		return nil, err
+	}
+	if err := agentReadsBack(out, before.Agents.Len()+1, name, keyLine); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func agentReadsBack(out []byte, want int, name, keyLine string) error {
+	after, found := Decode(out)
+	if len(found) > 0 {
+		return fmt.Errorf("the agent %s was written so that policy.yaml does not read: %s", canon.Quote([]byte(name)), found[0].Message)
+	}
+	got, ok := after.Agents.Get(name)
+	if !ok || after.Agents.Len() != want {
+		return fmt.Errorf("the agent %s was not written as the 1 agent that the file gained", canon.Quote([]byte(name)))
+	}
+	gotBytes, err := canon.Encode(got)
+	if err != nil {
+		return err
+	}
+	wantBytes, err := canon.Encode(policydoc.Agent{Key: keyLine})
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(gotBytes, wantBytes) {
+		return fmt.Errorf("the agent %s reads back as another agent than the one that was meant", canon.Quote([]byte(name)))
+	}
+	return nil
+}
+
+var ErrNoHosts = errors.New("policy.yaml has no hosts section to add a server to")
+
+// AddHost is data, a policy.yaml, with the server called name under `hosts` as `name: {target: T}`, and the file as it is
+// when it already names the server, whatever its entry says. It returns [ErrNoHosts] for a file with no mapping under
+// `hosts`.
+func AddHost(data []byte, name, target string) ([]byte, error) {
+	doc, found := parse(data)
+	if found != nil {
+		return nil, fmt.Errorf("policy.yaml does not read: %s", found[0].Message)
+	}
+	hosts := section(doc.Content[0], "hosts")
+	if hosts == nil || hosts.Kind != yaml.MappingNode {
+		return nil, ErrNoHosts
+	}
+	if section(hosts, name) != nil {
+		return data, nil
+	}
+	if len(hosts.Content) == 0 {
+		hosts.Style &^= yaml.FlowStyle
+	}
+	hosts.Content = append(hosts.Content, text(name), flowMapping("target", target))
+	return encode(&doc)
+}
+
+var ErrNoSuchHost = errors.New("policy.yaml has no such host")
+
+// ErrHostNamed is a host that policy.yaml names where taking it out would change access that the owner wrote: a delegation
+// that lists it in its scope, or a tag that only it carries.
+var ErrHostNamed = errors.New("policy.yaml names the host outside its own entries")
+
+// RemoveHost is data, a policy.yaml, without the host called name, the grants whose `on` is that host, and the delegation
+// whose `host` is that host. It returns [ErrNoSuchHost] when the file has no such host, and [ErrHostNamed] when another scope
+// lists the host or a tag that only it carries, because narrowing those lists would change access that the owner wrote.
+func RemoveHost(data []byte, name string) ([]byte, error) {
+	f, found := Decode(data)
+	if len(found) > 0 {
+		return nil, fmt.Errorf("policy.yaml does not read: %s", found[0].Message)
+	}
+	host, ok := f.Hosts.Get(name)
+	if !ok {
+		return nil, ErrNoSuchHost
+	}
+	if places := namedBesides(f, name, host); len(places) > 0 {
+		return nil, fmt.Errorf("%w, so it can't be removed until you edit those places by hand: %s", ErrHostNamed, strings.Join(places, "; "))
+	}
+	doc, found := parse(data)
+	if found != nil {
+		return nil, fmt.Errorf("policy.yaml does not read: %s", found[0].Message)
+	}
+	top := doc.Content[0]
+	if hosts := section(top, "hosts"); hosts != nil {
+		dropEntry(hosts, hasKey(name))
+	}
+	dropSection(top, "grants", func(g *yaml.Node) bool {
+		on := section(g, "on")
+		return on != nil && on.Value == name
+	})
+	if delegations := section(top, "delegations"); delegations != nil {
+		for again := true; again; {
+			again = dropEntry(delegations, func(_, d *yaml.Node) bool { h := section(d, "host"); return h != nil && h.Value == name })
+		}
+		if len(delegations.Content) == 0 {
+			dropEntry(top, hasKey("delegations"))
+		}
+	}
+	return encode(&doc)
+}
+
+func dropSection(top *yaml.Node, key string, match func(item *yaml.Node) bool) {
+	items := section(top, key)
+	if items == nil {
+		return
+	}
+	items.Content = slices.DeleteFunc(items.Content, match)
+	if len(items.Content) == 0 {
+		dropEntry(top, hasKey(key))
+	}
+}
+
+func namedBesides(f File, name string, host policydoc.Host) []string {
+	var places []string
+	var lone []string
+	for _, tag := range host.Tags.All() {
+		carried := false
+		for h := range f.Hosts.All() {
+			carried = carried || (h.Name != name && canon.ListHas(h.Value.Tags, tag))
+		}
+		if !carried {
+			lone = append(lone, "tag:"+tag)
+		}
+	}
+	for d := range f.Delegations.All() {
+		if d.Value.Host == name {
+			continue
+		}
+		if canon.ListHas(d.Value.Scope.Hosts, name) {
+			places = append(places, fmt.Sprintf("the delegation %s lists it in scope.hosts", canon.Quote([]byte(d.Name))))
+		}
+		for _, tag := range lone {
+			if canon.ListHas(d.Value.Scope.Hosts, tag) {
+				places = append(places, fmt.Sprintf("the delegation %s lists %s in scope.hosts, which only it carries", canon.Quote([]byte(d.Name)), tag))
+			}
+		}
+	}
+	for _, tag := range lone {
+		for _, g := range f.Grants.All() {
+			if g.On == tag {
+				places = append(places, fmt.Sprintf("a grant is on %s, which only it carries", tag))
+				break
+			}
+		}
+	}
+	return places
+}
+
+var errBadOwnerGrant = errors.New("policy.yaml can't take that owner grant")
+
+// AddOwnerGrant is data, a policy.yaml, with the grant `{who: owner, as: account, on: host}` at the end of `grants`, where on
+// is never a wildcard or a tag, so the grant covers that server alone. A file that holds that very grant already comes back as
+// it is.
+func AddOwnerGrant(data []byte, account, host string) ([]byte, error) {
+	if !names.ValidAccount(account) || !names.ValidLowerHost(host) {
+		return nil, fmt.Errorf("%w: %s on %s", errBadOwnerGrant, canon.Quote([]byte(account)), canon.Quote([]byte(host)))
+	}
+	doc, found := parse(data)
+	if found != nil {
+		return nil, fmt.Errorf("policy.yaml does not read: %s", found[0].Message)
+	}
+	top := doc.Content[0]
+	grants := section(top, "grants")
+	switch {
+	case grants == nil:
+		grants = &yaml.Node{Kind: yaml.SequenceNode}
+		top.Content = append(top.Content, text("grants"), grants)
+	case grants.Kind == yaml.ScalarNode && grants.Tag == "!!null":
+		*grants = yaml.Node{Kind: yaml.SequenceNode}
+	case grants.Kind != yaml.SequenceNode:
+		return nil, fmt.Errorf("%w: grants is not a list", errBadOwnerGrant)
+	}
+	grant := flowMapping("who", policydoc.OwnerWho, "as", account, "on", host)
+	if slices.ContainsFunc(grants.Content, func(g *yaml.Node) bool { return sameGrant(g, grant) }) {
+		return data, nil
+	}
+	if len(grants.Content) == 0 {
+		grants.Style &^= yaml.FlowStyle
+	}
+	grants.Content = append(grants.Content, grant)
+	return encode(&doc)
+}
+
+func text(s string) *yaml.Node { return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: s} }
+
+func flowMapping(kv ...string) *yaml.Node {
+	m := &yaml.Node{Kind: yaml.MappingNode, Style: yaml.FlowStyle}
+	for _, s := range kv {
+		m.Content = append(m.Content, text(s))
+	}
+	return m
+}
+
+func sameGrant(a, b *yaml.Node) bool {
+	if a.Kind != yaml.MappingNode || len(a.Content) != len(b.Content) {
+		return false
+	}
+	for i := 0; i+1 < len(b.Content); i += 2 {
+		if v := section(a, b.Content[i].Value); v == nil || v.Value != b.Content[i+1].Value {
+			return false
+		}
+	}
+	return true
+}
+
+// ErrNoDelegationID is a host that has no delegation in policy.yaml and whose name can't be the ID of one, because the name
+// is no delegation ID or the file has that ID for another delegation. [SetHostDelegation] then changes nothing.
+var ErrNoDelegationID = errors.New("policy.yaml has no delegation ID that the host's name can be")
+
+// SetHostDelegation is data, a policy.yaml, whose delegation for host lists key and no other key, and the ID of that
+// delegation. A new delegation names no account, so the host's signer signs nothing until the owner names accounts. It
+// returns [ErrNoDelegationID] when the host has no delegation and its name can't be the ID of 1.
+func SetHostDelegation(data []byte, host, key string, expires int64) (out []byte, id string, err error) {
+	f, found := Decode(data)
+	if len(found) > 0 {
+		return nil, "", fmt.Errorf("policy.yaml does not read: %s", found[0].Message)
+	}
+	doc, found := parse(data)
+	if found != nil {
+		return nil, "", fmt.Errorf("policy.yaml does not read: %s", found[0].Message)
+	}
+	var want policydoc.Delegation
+	switch held := delegationsOfHost(f, host); len(held) {
+	case 0:
+		_, taken := f.Delegations.Get(host)
+		if taken || !names.ValidDelegation(host) {
+			return nil, "", fmt.Errorf("%w: %s", ErrNoDelegationID, canon.Quote([]byte(host)))
+		}
+		id, want = host, newHostDelegation(host, key, expires)
+	case 1:
+		id = held[0]
+		want, _ = f.Delegations.Get(id)
+		want.Keys = policydoc.NewList(key)
+	default:
+		return nil, "", fmt.Errorf("policy.yaml gives host %s %d delegations, and a host has 1", canon.Quote([]byte(host)), len(held))
+	}
+	if err := writeHostDelegation(&doc, id, want); err != nil {
+		return nil, "", err
+	}
+	if out, err = encode(&doc); err != nil {
+		return nil, "", err
+	}
+	if err := readsBackAs(out, host, id, want); err != nil {
+		return nil, "", err
+	}
+	return out, id, nil
+}
+
+func delegationsOfHost(f File, host string) []string {
+	var ids []string
+	for d := range f.Delegations.All() {
+		if d.Value.Host == host {
+			ids = append(ids, d.Name)
+		}
+	}
+	return ids
+}
+
+func newHostDelegation(host, key string, expires int64) policydoc.Delegation {
+	return policydoc.Delegation{
+		Keys: policydoc.NewList(key), Quorum: 1, Expires: expires, Host: host,
+		Scope: policydoc.Scope{Hosts: policydoc.NewList(host), Kinds: policydoc.NewList("cert")},
+	}
+}
+
+func writeHostDelegation(doc *yaml.Node, id string, want policydoc.Delegation) error {
+	top := doc.Content[0]
+	delegations := section(top, "delegations")
+	if delegations == nil {
+		delegations = &yaml.Node{Kind: yaml.MappingNode}
+		top.Content = append(top.Content, text("delegations"), delegations)
+	}
+	if entry := section(delegations, id); entry != nil {
+		// An entry with no `keys` is left as it is, and the read-back refuses it.
+		if keys := section(entry, "keys"); keys != nil {
+			keys.Kind, keys.Tag, keys.Value, keys.Content = yaml.SequenceNode, "!!seq", "", []*yaml.Node{text(want.Keys.At(0))}
+		}
+		return nil
+	}
+	flow := func(kind yaml.Kind, items ...*yaml.Node) *yaml.Node {
+		return &yaml.Node{Kind: kind, Style: yaml.FlowStyle, Content: items}
+	}
+	scalar := func(tag, value string) *yaml.Node { return &yaml.Node{Kind: yaml.ScalarNode, Tag: tag, Value: value} }
+	entry := &yaml.Node{Kind: yaml.MappingNode, Content: []*yaml.Node{
+		text("keys"), flow(yaml.SequenceNode, text(want.Keys.At(0))),
+		text("quorum"), scalar("!!int", strconv.FormatUint(want.Quorum, 10)),
+		text("expires"), scalar("!!timestamp", time.Unix(want.Expires, 0).UTC().Format(time.RFC3339)),
+		text("scope"), flow(yaml.MappingNode, text("hosts"), flow(yaml.SequenceNode, text(want.Scope.Hosts.At(0))), text("kinds"), flow(yaml.SequenceNode, text(want.Scope.Kinds.At(0)))),
+		text("host"), text(want.Host),
+	}}
+	delegations.Content = append(delegations.Content, text(id), entry)
+	return nil
+}
+
+func readsBackAs(out []byte, host, id string, want policydoc.Delegation) error {
+	after, found := Decode(out)
+	if len(found) > 0 {
+		return fmt.Errorf("the delegation of host %s was written so that policy.yaml does not read: %s", canon.Quote([]byte(host)), found[0].Message)
+	}
+	got, ok := after.Delegations.Get(id)
+	if !ok || len(delegationsOfHost(after, host)) != 1 {
+		return fmt.Errorf("the delegation %s of host %s was not written as the only one of the host", canon.Quote([]byte(id)), canon.Quote([]byte(host)))
+	}
+	gotBytes, err := canon.Encode(got)
+	if err != nil {
+		return err
+	}
+	wantBytes, err := canon.Encode(want)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(gotBytes, wantBytes) {
+		return fmt.Errorf("the delegation %s of host %s reads back as another delegation than the one that was meant", canon.Quote([]byte(id)), canon.Quote([]byte(host)))
+	}
+	return nil
+}
+
+// DelegationsNaming is the names of the delegations of data, a policy.yaml, whose scope lists the agent called name in its
+// `agents`. It decides nothing; it only lets a caller say which list an owner has to edit by hand.
+func DelegationsNaming(data []byte, name string) []string {
+	f, found := Decode(data)
+	if len(found) != 0 {
+		return nil
+	}
+	var out []string
+	for d := range f.Delegations.All() {
+		if canon.ListHas(d.Value.Scope.Agents, name) {
+			out = append(out, d.Name)
+		}
+	}
+	return out
+}
+
+func section(m *yaml.Node, key string) *yaml.Node {
+	if m.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		if m.Content[i].Value == key {
+			return m.Content[i+1]
+		}
+	}
+	return nil
+}
+
+func hasKey(name string) func(key, value *yaml.Node) bool {
+	return func(key, _ *yaml.Node) bool { return key.Value == name }
+}
+
+func dropEntry(m *yaml.Node, match func(key, value *yaml.Node) bool) bool {
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		if match(m.Content[i], m.Content[i+1]) {
+			m.Content = slices.Delete(m.Content, i, i+2)
+			return true
+		}
+	}
+	return false
+}

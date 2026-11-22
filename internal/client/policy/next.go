@@ -1,0 +1,70 @@
+package policy
+
+import (
+	"bytes"
+	"cmp"
+	"time"
+
+	"github.com/tilism-labs/tilism-access/internal/client/keys"
+	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+)
+
+// NextSources are the sources of the policy that follows head, with the keys and threshold that this device staged and
+// without the keys that `key revoke` marked. A key that the head holds keeps the head's label, kind and place, because a
+// change of either needs the quorum.
+func NextSources(s keys.State, head policydoc.Doc, headHash string, now time.Time, life time.Duration) Sources {
+	admin := make([]policydoc.AdminKey, 0, head.AdminKeys.Len())
+	removed := map[string]bool{}
+	for _, k := range head.AdminKeys.All() {
+		if s.IsRemoving(k.Key) {
+			removed[k.Label] = true
+			continue
+		}
+		admin = append(admin, k)
+	}
+	for _, k := range s.Keys {
+		if k.Staged {
+			admin = append(admin, policydoc.AdminKey{Key: k.Pub, Label: k.Label, Kind: k.Kind})
+		}
+	}
+	return Sources{
+		Tenant: s.Tenant, Version: head.Version + 1, Previous: headHash, Expires: now.Add(life).Unix(),
+		AdminKeys: policydoc.NewList(admin...), AdminThreshold: cmp.Or(s.Require, head.AdminThreshold), ReadKeys: nextReadKeys(s, head.ReadKeys, removed),
+		RoutineCA: head.RoutineCA, RoutineCAOperator: head.RoutineCAOperator, CAHost: head.CAHost, Services: head.Services,
+	}
+}
+
+func nextReadKeys(s keys.State, head policydoc.List[policydoc.ReadKey], removed map[string]bool) policydoc.List[policydoc.ReadKey] {
+	if len(s.Removing) == 0 && !s.ReadKeyStaged {
+		return head
+	}
+	next := make([]policydoc.ReadKey, 0, head.Len()+1)
+	held := false
+	for _, r := range head.All() {
+		switch {
+		case removed[r.Device] && names.SameKey(r.Key, s.ReadKey):
+			r.Device = s.SignerLabel()
+		case removed[r.Device] || s.IsRemoving(r.Key):
+			continue
+		}
+		held = held || names.SameKey(r.Key, s.ReadKey)
+		next = append(next, r)
+	}
+	if s.ReadKeyStaged && !held {
+		next = append(next, policydoc.ReadKey{Key: s.ReadKey, Device: s.SignerLabel()})
+	}
+	return policydoc.NewList(next...)
+}
+
+// Unchanged reports whether next holds what head holds, apart from the version, the chain link and the expiry that every
+// policy has of its own. The two are compared as canonical bytes.
+func Unchanged(head, next policydoc.Doc) (bool, error) {
+	next.Version, next.Previous, next.Expires = head.Version, head.Previous, head.Expires
+	a, err := policydoc.Encode(&head)
+	if err != nil {
+		return false, err
+	}
+	b, err := policydoc.Encode(&next)
+	return bytes.Equal(a, b), err
+}

@@ -1,0 +1,218 @@
+package keys
+
+import (
+	"bufio"
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+
+	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tilism-access/internal/client/machine"
+	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tilism-access/pkg/readauth"
+	"github.com/tilism-labs/tilism-access/pkg/svc"
+)
+
+// Account is the tenant that an account token names and the coordination service that holds it, in the 1 spelling that
+// [AccountOf] makes. Compare accounts with ==, and never the text they were written as.
+type Account struct{ Tenant, URL, Pin string }
+
+const askOperator = "Ask your operator for the account token, and then run tilism init owner --token-file FILE"
+
+// errBadToken is what `tilism init owner --token-file` says of a token that is not an account's. It never repeats the token.
+var errBadToken = errors.New("that is not an account token. It is 3 words, the tenant, the coordination service's URL and its pin. " + askOperator)
+
+var errAccountSet = errors.New("this device already belongs to an account, and a token can't change that. Use another state directory (tilism --state DIR) for a second account")
+
+var ErrNoAccount = errors.New("this device has no account. Run tilism init owner --token-file FILE with the token from the page that made your account")
+
+// parseAccountToken reads a new-account token in the 1 spelling that [readauth.Audience] writes. A token whose service
+// needs a root certificate (a CA pin) is refused, because the token carries none.
+func parseAccountToken(token string) (Account, error) {
+	f := strings.Fields(token)
+	if len(f) != 3 {
+		return Account{}, errBadToken
+	}
+	acct, err := AccountOf(f[0], f[1], f[2])
+	switch {
+	case errors.Is(err, errNotAnAccount):
+		return Account{}, errBadToken
+	case err != nil:
+		return Account{}, err
+	case acct != (Account{f[0], f[1], f[2]}):
+		return Account{}, errBadToken
+	}
+	return acct, nil
+}
+
+// errNotAnAccount is a tenant that no account has, or a service that no audience can name. It repeats no value.
+var errNotAnAccount = errors.New("the tenant is not a lower-case UUID, or the audience that it makes is too long")
+
+// AccountOf is the account that tenant, url and pin name, in the 1 spelling that [readauth.Audience] writes. It is the
+// only code that makes an account from words, so that they are compared as accounts and never as the text they were typed
+// as. A CA pin is refused, and a refusal repeats no word of its input that the service's own parse did not already repeat.
+func AccountOf(tenant, url, pin string) (Account, error) {
+	s, err := svc.New(url, pin, "", "")
+	if err != nil {
+		return Account{}, fmt.Errorf("the service can't be used: %w", err)
+	}
+	if _, err := readauth.Audience(tenant, s); err != nil {
+		return Account{}, errNotAnAccount
+	}
+	return Account{tenant, s.URL(), s.Pin().String()}, nil
+}
+
+// Service is the coordination service that this device's account is on, and [ErrNoAccount] when it has none.
+func (s State) Service() (*svc.Service, error) {
+	if s.Tenant == "" {
+		return nil, ErrNoAccount
+	}
+	return svc.New(s.CoordinatorURL, s.CoordinatorPin, "", "")
+}
+
+// readAccount reads the token that init was given and has the person confirm the account it names, before any key is made
+// or anything is written. A token from stdin is refused before read runs, because the y/N is read from the same stream, and
+// when the app confirmed the account (want.Given) nobody is asked and the token must name that account.
+func (a Admin) readAccount(in *bufio.Reader, read func() (string, error), tokenStdin bool, want machine.ConfirmedAccount) (acct Account, given bool, err error) {
+	if read == nil {
+		return Account{}, false, nil
+	}
+	if !want.Given() {
+		if tokenStdin {
+			return Account{}, false, fmt.Errorf("%w. Run %s --token in a terminal, or %s --token-file FILE", errAccountTokenOnStdin, a.command, a.command)
+		}
+		if !a.Terminal {
+			return Account{}, false, fmt.Errorf("%w. Run %s --token-file FILE in one", errAccountNoTerminal, a.command)
+		}
+	}
+	raw, err := read()
+	if err != nil {
+		return Account{}, false, err
+	}
+	if acct, err = parseAccountToken(raw); err != nil {
+		return Account{}, false, err
+	}
+	if want.Given() {
+		if err := checkConfirmed(acct, want); err != nil {
+			return Account{}, false, err
+		}
+		return acct, true, nil
+	}
+	a.say(a.Err, "This token makes this device the owner of the account\n  tenant  %s\n  service %s\n  pin     %s\n", acct.Tenant, acct.URL, acct.Pin)
+	yes, err := a.Confirm(in, "Is that your account?")
+	switch {
+	case err != nil:
+		return Account{}, false, err
+	case !yes:
+		return Account{}, false, errAccountNotConfirmed
+	}
+	return acct, true, nil
+}
+
+// checkConfirmed is nil when acct is the account that the app confirmed, compared as the accounts that [AccountOf]
+// makes of them, so a different tenant, URL or pin never matches. A mismatch repeats no value of the token or of the
+// flags.
+func checkConfirmed(acct Account, want machine.ConfirmedAccount) error {
+	confirmed, err := AccountOf(want.Tenant, want.URL, want.Pin)
+	switch {
+	case errors.Is(err, errNotAnAccount):
+		return errConfirmedNotAnAccount
+	case err != nil:
+		return fmt.Errorf("the confirmed account: %w", err)
+	case confirmed != acct:
+		return errAccountMismatch
+	}
+	return nil
+}
+
+// errConfirmedNotAnAccount names both flags because [errNotAnAccount] does not say which of the 2 is at fault.
+var errConfirmedNotAnAccount = errors.New("--confirm-tenant is not a lower-case UUID, or --confirm-url makes an audience that is too long, so they can't be an account's")
+
+var errAccountMismatch = errors.New("the token names another account than the one that was confirmed, so nothing was written. " + askOperator)
+
+var errAccountNoTerminal = errors.New("an account token asks you to confirm its account, which needs a terminal")
+
+var errAccountTokenOnStdin = errors.New("an account token is confirmed with y/N, which is read from stdin, so the token can't come from stdin")
+
+var errAccountNotConfirmed = errors.New("not confirmed, so nothing was written. " + askOperator)
+
+// Confirm writes prompt and a [y/N] to the questions stream and reads 1 answer from in. Only y and yes confirm, so an
+// empty answer and the end of input are a no.
+func (a Admin) Confirm(in *bufio.Reader, prompt string) (bool, error) {
+	a.say(a.Err, "%s [y/N] ", prompt)
+	line, err := in.ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return false, err
+	}
+	answer := strings.ToLower(strings.TrimSpace(line))
+	return answer == "y" || answer == "yes", nil
+}
+
+// FirstThreshold is the threshold of an account's first policy. The first document needs the anchor's whole threshold,
+// and the device that makes the account holds only its own keys, so it is 1.
+const FirstThreshold = 1
+
+// AnchorFlags is the flags of `tlmaccess-coordinator tenant create` that name the anchor: the first policy's admin keys,
+// this device's read key and the threshold. The anchor is held to [policydoc.CheckAnchorReadKeys], so that the client never
+// prints an anchor that the coordinator refuses.
+func AnchorFlags(s State) (string, error) {
+	anchor := policydoc.Anchor{Threshold: FirstThreshold}
+	flags := make([]string, 0, len(s.Keys)+2)
+	for _, k := range s.Keys {
+		anchor.Keys = append(anchor.Keys, k.Pub)
+		flags = append(flags, "--anchor-key "+canon.ShellWord(k.Pub))
+	}
+	if err := policydoc.CheckAnchorReadKeys(anchor, []string{s.ReadKey}); err != nil {
+		return "", fmt.Errorf("the anchor of this device's keys is one that a coordinator refuses, so there are no flags to give your operator: %w. Run tilism init owner with another state directory (tilism --state DIR) to make new keys", err)
+	}
+	flags = append(flags, "--anchor-read-key "+canon.ShellWord(s.ReadKey), fmt.Sprintf("--anchor-threshold %d", FirstThreshold))
+	return strings.Join(flags, " "), nil
+}
+
+// AccountPresence is the probe that status gives [machine.Inputs.OwnerAccount]: Present when the owner state in dir names
+// an account, Absent when the account token is the only thing that owner setup still lacks, and Unknown otherwise.
+func AccountPresence(dir string) machine.Presence { return setupPresence(dir, waitAccount) }
+
+// BackupPresence is the probe that status gives [machine.Inputs.OwnerBackup]: Present when the owner state in dir holds the
+// backup key, Absent when the backup key is the only thing that owner setup still lacks, and Unknown otherwise.
+func BackupPresence(dir string) machine.Presence { return setupPresence(dir, waitBackup) }
+
+func setupPresence(dir, what string) machine.Presence {
+	s, err := Load(dir)
+	switch waits := s.SetupWaits(); {
+	case err != nil:
+		return machine.Unknown
+	case !slices.Contains(waits, what):
+		return machine.Present
+	case len(waits) == 1:
+		return machine.Absent
+	}
+	return machine.Unknown
+}
+
+// ErrBackupWaiting is what a first publish says while owner setup lacks the backup key. It is the line that status
+// prints for the same state.
+//
+//nolint:staticcheck // ST1005: the closing full stop is part of the sentence that status prints
+var ErrBackupWaiting = errors.New(machine.BackupWaiting)
+
+// WaitsForBackup is whether owner setup still lacks the backup key. A first policy is refused while it does, because no
+// command adds the key once a policy is published.
+func (s State) WaitsForBackup() bool { return s.waitsFor(waitBackup) }
+
+// recordAccount makes this device the one that made the account a names, which lets its first policy be signed with no
+// policy before it. The caller holds the owner lock, and a device with a policy or another account is refused while the
+// same account again is not, so that a stopped setup can run again.
+func recordAccount(dir string, a Account) error {
+	s, err := Load(dir)
+	if err != nil {
+		return err
+	}
+	if have := (Account{s.Tenant, s.CoordinatorURL, s.CoordinatorPin}); s.Published || (have != Account{} && have != a) {
+		return errAccountSet
+	}
+	s.Tenant, s.CoordinatorURL, s.CoordinatorPin, s.NewAccount = a.Tenant, a.URL, a.Pin, true
+	return Save(dir, s)
+}

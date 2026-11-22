@@ -1,0 +1,180 @@
+syntax = "proto3";
+
+package tilism.access.hostsync.v1;
+
+import "tilism/access/common/v1/common.proto";
+import "tilism/access/common/v1/options.proto";
+import "tilism/access/owner/v1/owner.proto";
+
+option go_package = "github.com/tilism-labs/tilism-access/pkg/proto/hostsync/v1;hostsyncv1";
+
+// HostSyncService is what tlmaccess-syncd calls. The host authenticates by mTLS, so no request names the host: the
+// coordinator takes the host from the key that the client certificate binds to it. Every call is unary and the host
+// sends JSON. GetPolicy, ListPending and Approve serve the host's delegation, which is the delegation of the tenant's
+// policy head whose host is this host. A head with none answers not_found.
+service HostSyncService {
+  // Report posts the host's applied-state report. The coordinator accepts it only under its rules, and
+  // answers FailedPrecondition when the report names a grants document outside the stored tree.
+  rpc Report(ReportRequest) returns (ReportResponse);
+  // PostLogins posts 1 login report from the host's outbox.
+  rpc PostLogins(PostLoginsRequest) returns (PostLoginsResponse);
+  // PostClaims posts 1 claims report.
+  rpc PostClaims(PostClaimsRequest) returns (PostClaimsResponse);
+  // PostRecords uploads revocation records that the host received by push, so the coordinator's digest includes them.
+  rpc PostRecords(PostRecordsRequest) returns (PostRecordsResponse) {
+    // 16 record entries at 192 KiB each, plus the envelope, 3.25 MiB, so any 16 legal records fit.
+    option (tilism.access.common.v1.max_request_bytes) = 3407872;
+  }
+  // Fetch is a long poll that answers with the first rule that applies, and FailedPrecondition when none
+  // does. With hold set it waits up to 25 s for something to change. The hold also ends at once when the tenant's
+  // policy head moves, or when a request is stored whose host is this host, and the call then answers as a new call
+  // would, except that a proof is made at once and never held again.
+  rpc Fetch(FetchRequest) returns (FetchResponse) {
+    // A grants entry is the largest answer: 4 MiB as base64 plus 16 signatures, 5.5 MiB.
+    option (tilism.access.common.v1.max_response_bytes) = 5767168;
+  }
+  // GetPolicy returns the stored policy document of version, and the version of the head, for the host's delegation.
+  // A head with no delegation for the host, a version that is not stored and a version above the head are not_found,
+  // and each means the host signs nothing. if_not names the document of version, not the head's.
+  rpc GetPolicy(HostSyncServiceGetPolicyRequest) returns (HostSyncServiceGetPolicyResponse) {
+    // A policy entry, as AgentService.GetPolicy has, and the head's version.
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (tilism.access.common.v1.max_response_bytes) = 5767168;
+  }
+  // ListPending pages through the pending requests that the host's delegation sees, under ApproverService.ListPending's
+  // rules.
+  rpc ListPending(HostSyncServiceListPendingRequest) returns (HostSyncServiceListPendingResponse) {
+    // 100 requests at their largest, each about 16 KB as JSON, plus the envelope.
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (tilism.access.common.v1.max_response_bytes) = 2097152;
+  }
+  // Approve stores a certificate that the host's delegation signed for a pending request, under
+  // ApproverService.Approve's rules.
+  rpc Approve(HostSyncServiceApproveRequest) returns (HostSyncServiceApproveResponse) {}
+}
+
+message ReportRequest {
+  // report is the host report, signed with the host key (namespace tlmaccess-host-report).
+  tilism.access.common.v1.Signed report = 1;
+}
+
+message ReportResponse {}
+
+message PostLoginsRequest {
+  // report is 1 login report, signed with the host key.
+  tilism.access.common.v1.Signed report = 1;
+}
+
+message PostLoginsResponse {}
+
+message PostClaimsRequest {
+  // report is 1 claims report, signed with the host key.
+  tilism.access.common.v1.Signed report = 1;
+}
+
+message PostClaimsResponse {}
+
+message PostRecordsRequest {
+  // entries are revocation records as the host holds them, at most 16 per call.
+  repeated tilism.access.common.v1.Entry entries = 1;
+}
+
+// RecordVerdict is the coordinator's decision on 1 uploaded record.
+enum RecordVerdict {
+  RECORD_VERDICT_UNSPECIFIED = 0;
+  // RECORD_VERDICT_STORED means the record is new and now counts in the host's digest.
+  RECORD_VERDICT_STORED = 1;
+  // RECORD_VERDICT_DUPLICATE means the coordinator already held the record.
+  RECORD_VERDICT_DUPLICATE = 2;
+  // RECORD_VERDICT_REFUSED means the record failed verification or Parse. Sync keeps nothing for it.
+  RECORD_VERDICT_REFUSED = 3;
+}
+
+message PostRecordsResponse {
+  // verdicts has 1 entry per uploaded record, in request order.
+  repeated RecordVerdict verdicts = 1;
+}
+
+message FetchRequest {
+  // previous is the hash of the applied grants document, written "sha256:" and 64 lowercase hex characters, from the
+  // host's report. It is absent when the host has applied no grants document, and present and empty is refused.
+  optional string previous = 1;
+  // after is the hash of the last grants document sync handed to apply, in the same spelling. It is absent when a
+  // round starts at previous, and kept from the round before only as spec/proto.md's round rule of Fetch says.
+  optional string after = 2;
+  // after_record is the ID of the last record sync fetched, in this round or an earlier one, in the same spelling. It
+  // is absent when sync starts again at the lowest record ID.
+  optional string after_record = 3;
+  // nonce is 1 of the host's last 2 report nonces, 64 lowercase hex characters.
+  string nonce = 4;
+  // hold asks the coordinator to wait for news instead of answering with the proof at once.
+  bool hold = 5;
+}
+
+// Proof is the sync proof and its signature: proof holds the exact canonical bytes that the sync key
+// signed, and sig is the armored SSHSIG over them.
+message Proof {
+  bytes proof = 1;
+  bytes sig = 2;
+}
+
+// Records is a batch of revocation records in ascending ID order.
+message Records {
+  // entries are at least 1 record, and their encoded sizes (each record with its signatures, as commonv1.EncodedLen
+  // counts them) total at most 512 KiB. The coordinator stops before the record that would pass that, and 1 entry is
+  // at most 192 KiB, so a record at the cap is always served.
+  repeated tilism.access.common.v1.Entry entries = 1;
+}
+
+message FetchResponse {
+  // answer is unset when there is nothing to fetch.
+  oneof answer {
+    tilism.access.common.v1.Entry grants = 1;
+    Records records = 2;
+    Proof proof = 3;
+  }
+}
+
+// The service name is in the names of the next 6 messages because the spec describes each message under a heading of its
+// short name, and AgentService and ApproverService have the short names already.
+message HostSyncServiceGetPolicyRequest {
+  // version names the stored version to return, from 1 to 2^53-1. It is required.
+  uint64 version = 1;
+  // if_not is a policy hash. When the document of version has it, the answer holds no document.
+  optional string if_not = 2;
+}
+
+message HostSyncServiceGetPolicyResponse {
+  // policy is unset only when the request had if_not and the document of version has that hash.
+  tilism.access.common.v1.Entry policy = 1;
+  // head is the version of the tenant's policy head, from 1 to 2^53-1.
+  uint64 head = 2;
+}
+
+message HostSyncServiceListPendingRequest {
+  // after is the next of the previous page. It is absent for the first page.
+  optional string after = 1;
+  // limit is 1 to 100.
+  uint32 limit = 2;
+}
+
+message HostSyncServiceListPendingResponse {
+  // requests are pending requests, at most 100, and may be empty at the end of the list.
+  repeated tilism.access.owner.v1.AccessRequest requests = 1;
+  // next is the cursor for the next page. It is absent at the end of the list.
+  optional string next = 2;
+}
+
+message HostSyncServiceApproveRequest {
+  // id is the id of a pending request, 32 lowercase hex characters.
+  string id = 1;
+  // cert is the certificate, as the host made it, signed by the key of the host's delegation.
+  bytes cert = 2;
+}
+
+message HostSyncServiceApproveResponse {
+  // verdict is as ApproverService.Approve's.
+  tilism.access.owner.v1.UploadVerdict verdict = 1;
+  // refusal is set when the verdict is REFUSED, and only then.
+  optional tilism.access.owner.v1.Refusal refusal = 2;
+}

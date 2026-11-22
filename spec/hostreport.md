@@ -1,0 +1,296 @@
+# The host reports
+
+A host tells the coordinator 3 things in signed documents: which grants document it runs and in what state (the applied-state report), which certificate logins its sshd accepted (the login report), and which certificate logins its log names when that log proves nothing (the claim report). This file describes the 3 documents, how a coordinator verifies them, and the rules that it applies to them. How they travel is in proto.md, as the payload of the `Signed` message of `Report`, `PostLogins` and `PostClaims`. The sync proof, which answers a report, is in syncproof.md. The file also describes a 4th document, which the owner signs and not the host: the host key document, which says under which key the coordinator verifies the reports.
+
+The words in capitals that mark a requirement are used as README.md describes. A report is canonical JSON, so the rules of canonical-form.md apply to its bytes and its fields, and this file does not repeat them. The corpus has no family for the reports, so every requirement below ends with a reason and no vector, and pkg/hostreport's tests hold the rules.
+
+## Signer and namespace
+
+A report is signed with a detached SSHSIG (sshsig.md) by the key that the owner enrolled at the coordinator for the host, which is the host's own key and not a key of a grants document. The namespace is the kind of the report, and the call that carries it fixes it.
+
+| Namespace | Report | Call |
+|---|---|---|
+| `tlmaccess-host-report` | the applied-state report | `Report` |
+| `tlmaccess-host-logins` | the login report | `PostLogins` |
+| `tlmaccess-host-claims` | the claim report | `PostClaims` |
+
+A verifier MUST accept a report only if its signature verifies under the enrolled key of the host, in the namespace of the call, so it refuses a report that is signed in another of the 3 namespaces with the namespace check of sshsig.md. (no vector: the corpus holds no report)
+
+The namespace is not a field of the document, because the signature covers it. A login report that is presented as a claim report fails the check, and so no claim can be counted as a login (the claim rules below say why that matters).
+
+A reader keeps the bytes of the report exactly as it received them and verifies the signature over those bytes. It parses a report only after the signature has verified, with 1 exception: the coordinator reads the claimed `host` of the payload of a `Report` before it verifies, only to find the enrolled key (rule 1 of what the coordinator checks, below), and `DecodeApplied` under the cap of the report is the one function that does that read. A reader MUST NOT re-encode a report, and it MUST refuse bytes that are not in the canonical form, with `NotCanonical`. [vector: bundle/grants-refuse-not-canonical]
+
+## The documents
+
+Each report is a JSON object with at most the sizes in this table. The caps hold for signed input too, because a host can be compromised and signs what it likes.
+
+| Report | Bytes | Largest legal report | Elements |
+|---|---|---|---|
+| applied-state | 17,408 | 16,882 | at most 16 caps, 8 refusals, 16 refused plain keys and 64 routine accounts |
+| login | 458,752 | 452,233 | at most 500 logins, 500 plain logins, 500 accounts of `static_keys` and 500 fingerprints in all of them |
+| claim | 327,680 | 319,135 | at most 500 claims |
+
+The keys are at most 32 bytes and the strings at most 1,600 bytes as written, which is 800 characters with every one escaped. A document is at most 3 levels deep. A reader MUST refuse a report over any of these with `Limit`. (no vector: the corpus holds no report)
+
+The largest legal report of each kind has every text at its cap, written with every character escaped, and every number at 2^53-1. The comment of the `fetcher_key` is backslashes, which a key line allows and which are written as 2 bytes each, up to the 1,600 bytes of a string. The payload cap of the `Signed` message of each call is the byte cap above, and a report in its largest size, as base64 with the largest signature, fits the default message cap of 1,048,576 bytes (proto.md).
+
+The largest applied-state report has no `login_seq`. The field needs the cap `login-proof`, which takes the place of 1 of the 16 longest caps and is 53 bytes shorter, so a report with the field is at most 16,858 bytes, which is 24 less than the largest.
+
+Apply writes a login report only for a batch that holds a login, and a host with more than 500 logins to report sends more than 1 report, though a reader does not refuse an empty one. A host whose login log can be written by any local process never sends a login report, because the log proves nothing, and sends a claim report instead. Both reports are v0.2 ("The login report" and "The claim report").
+
+## The applied-state report
+
+The report says which grants document the host runs, with the state of its records and its clock, so that the coordinator can answer with the right bundle and a sync proof for it. It is built from the host's own status, and it is signed by apply.
+
+### The applied report object
+
+Every key is written in the order of the table, which is ascending, as canonical-form.md requires. A boolean that is optional is written only as `true`.
+
+| Field | Type | Presence | Limits | Meaning |
+|---|---|---|---|---|
+| `build` | string | required | 1 to 128 printable ASCII characters | The build ID of apply, which is an upgrade-skew guard and not an authentication. |
+| `caps` | array of strings | optional | at most 16, each 1 to 32 printable ASCII characters | What the host can do, such as `routine-accounts`. Absent means none. |
+| `expired` | boolean | optional | `true` | The grants document has passed its expiry, so the host has dropped the routine and delegated CA lines. A v0.1 host never sets it, although it drops those lines at expiry (bundle.md, "Expiry"). |
+| `fetcher_key` | string | required | an `ssh-ed25519` key line | The public key of the host's sync process, which the coordinator binds to the host. |
+| `hash` | string | optional | a hash, and given with `version` | The hash of the grants document that the host has applied, as bundle.md gives it for `previous`. Absent means the host has applied none. |
+| `host` | string | required | server name (bundle.md), at most 64 bytes | The server that the report is for. |
+| `login_seq` | unsigned integer | optional | an integer from 1 to 2^53-1, and given with the cap `login-proof` | The `seq` of the latest login report that the host has written. Absent means it has written none. |
+| `nonce` | string | required | exactly 64 lower-case hexadecimal digits | A fresh random value in every report. A sync proof answers 1 of the last 2 (syncproof.md). |
+| `records` | string | required | `sha256:` and 64 lower-case hexadecimal digits | The host's digest of its own verified records, in the spelling of revocation.md. |
+| `records_count` | unsigned integer | required | an integer from 0 to 2^53-1 | How many records the digest covers. |
+| `refused` | array of refusal objects | optional | at most 8 | The host's notices for the owner: the logins that its sshd would refuse, and what a run could not do, by the kinds of "The refusal object". Absent means none. |
+| `refused_plain` | array of plain login objects | optional | at most 16 | The plain keys that sshd refused lately, on connections that offered no certificate. Absent means none. |
+| `rejected` | object | optional | a rejection object | The newest grants document that the host refused to apply, or applied and then reverted (by its login probe, a lockout check or the dead-man), with that document's version. Absent means none. A coordinator reads it to move a server's head on a reverted host (proto.md, `PublishGrants`), so a host that names a document here while `rolled_back` is set MUST also list it, and every other document that the same revert undid, as replaced and never apply them again, whatever the refusal was, even one it would otherwise retry, such as a lockout or `sshd -t` refusal. Only a document that passed every check of `bundle.md`, "What a host verifies, in order", "Version, chain and hash" and "Delegated documents", is named here, kept or listed as replaced. A document that fails one of those checks is reported only as a notice of kind `rejected`, because 1 key or the coordinator alone can make such a document, and listing it would let them fill the host's record of replaced documents. While `rolled_back` is set, the host MUST write `rejected` in every report, naming the newest document that it reverted, or refused after it passed those checks, since the revert, so that any fresh report carries it and a reader never mistakes a dropped field for a host that judged nothing. |
+| `rolled_back` | boolean | optional | `true` | The host's applied state is older than what its last report named: an older `version`, or no `hash` after a report that had one. The host writes it in every report until a grants document applies, so that a reader can tell a rolled-back host from one that the coordinator withholds a document from, or one that never applied. |
+| `routine_accounts` | array of strings | optional | at most 64, each an account name | The accounts that the live generation writes a routine CA line for. For a host whose `caps` hold `routine-accounts`, absent means none, and for another host it means unknown. |
+| `routine_dropped` | boolean | optional | `true` | The host has dropped the routine CA line because it has had no verified sync for `routine_sync_hours`. A v0.1 host never sets it, because it does not drop (syncproof.md, "What a host checks"). |
+| `time_mark` | unsigned integer | required | an integer from 0 to 2^53-1 | The host's high-water mark of the time it has seen, in Unix seconds. The coordinator judges which records are spent by it (revocation.md). |
+| `ts` | unsigned integer | required | an integer from 0 to 2^53-1 | The Unix time in seconds at which the host built the report. |
+| `version` | unsigned integer | optional | an integer from 1 to 2^53-1, and given with `hash` | The version of the grants document that the host has applied. |
+
+The cap `login-proof` says that the host's login log proves a login and that the run which built the report read that log. A host that sends claim reports never has it, and a host whose read of its log failed in that run leaves it out of that report, so that a reader never takes a broken reader for a quiet host.
+
+The cap `network-denied` says that the kernel denied apply all network access for the run that built the report, as the host's service unit sets it up. A host MUST NOT write the cap when that denial is not in force, which includes every platform where the kernel cannot deny it, and such a host says why with a notice of 1 of the 3 `network-denial-` kinds below. A reader MUST take a report without the cap as one whose denial is not in force or not known, so that a report from a binary older than the cap never reads as denial in force. (no vector: the corpus holds no report)
+
+### The rejection object
+
+| Field | Type | Presence | Limits | Meaning |
+|---|---|---|---|---|
+| `hash` | string | required | a hash | The hash of the grants document that the host refused, or applied and then reverted. |
+| `text` | string | optional | at most 800 printable ASCII characters | The host's own words for why. A reader shows it escaped and never acts on it. |
+| `version` | unsigned integer | required | an integer from 1 to 2^53-1 | The version of that document. |
+
+### The refusal object
+
+| Field | Type | Presence | Limits | Meaning |
+|---|---|---|---|---|
+| `kind` | string | optional | at most 32 printable ASCII characters | The kind of failure, which a console words itself when it knows it. |
+| `subject` | string | optional | at most 64 printable ASCII characters | What the failure is about, such as an account. |
+| `text` | string | required | 1 to 300 printable ASCII characters | The sentence that the owner reads. |
+
+The kinds in use are these. A reader shows the `text` of a notice whose kind it doesn't know, escaped, and accepts or refuses nothing because of a notice, so that a new kind needs no reader to change first. A reader that tells the owner which reports need a look shows a `network-denial-residual` notice as information and doesn't count it as needing a look, because a host whose kernel can't deny apply network access sends it in every report, and a look that never clears teaches the owner to ignore looks. A notice of any other kind, `network-denial-off` and a kind the reader doesn't know included, needs a look.
+
+| Kind | Meaning |
+|---|---|
+| `render` | The live generation leaves out a grant, or holds a line that sshd would refuse, so the login it describes fails. |
+| `rejected` | A grants document was refused before the host applied any version. |
+| `inbox` | A run could not remove inbox entries, or removed some unread because they were over what 1 run reads. |
+| `login` | Lines of the login log are in no report. |
+| `network-denial-residual` | The platform's kernel cannot deny apply network access, so only the code's own guards keep it off the network. This is the documented residual of the platform, and the cap `network-denied` is absent. |
+| `network-denial-off` | The platform can deny apply network access, but the run's probe found that it was not denied, so the service's sandbox did not hold. It is a fault, and the cap is absent. |
+| `network-denial-unknown` | The run's probe failed for a reason that says neither way, so the host cannot tell whether the denial is in force. The cap is absent. |
+| `more` | More notices than fit in the report, with their count. |
+
+### The plain login object
+
+A plain login is a login with a key and no certificate, for which sshd logs no CA or serial. The object holds the key's fingerprint and the account, with when the key was first and last seen since the previous report. It is the element of `refused_plain` and of `plain_logins`.
+
+| Field | Type | Presence | Limits | Meaning |
+|---|---|---|---|---|
+| `count` | unsigned integer | required | an integer from 1 to 2^53-1 | How many times the key was seen. |
+| `first` | unsigned integer | required | an integer from 0 to 2^53-1, at most `last` | The Unix time of the first sight. |
+| `fp` | string | required | a fingerprint | The fingerprint of the key. |
+| `last` | unsigned integer | required | an integer from 0 to 2^53-1 | The Unix time of the last sight. |
+| `user` | string | required | account name grammar | The account. |
+
+A fingerprint is `SHA256:` and the unpadded base64 of 32 bytes, in the one spelling that `ssh-keygen -l` writes, which readauth.md describes in its section on the key fingerprint, so it is 50 bytes long.
+
+### The rules of the applied report
+
+The decoder holds each field to its grammar, reads nothing of the coordinator's state, and gives these refusals.
+
+- A `host` that is not a server name (bundle.md) MUST be refused with `Name`. (no vector: the corpus holds no report)
+- A `nonce` that is not 64 lower-case hexadecimal digits, or a `hash`, a `records` or a `rejected.hash` that is not a hash, MUST be refused with `Invalid`. (no vector: the corpus holds no report)
+- A `hash` without a `version`, or a `version` without a `hash`, MUST be refused with `Invalid`. (no vector: the corpus holds no report)
+- A `login_seq` without the cap `login-proof` MUST be refused with `Invalid`. (no vector: the corpus holds no report)
+- A `fetcher_key` that is not exactly 1 public key in the spelling of bundle.md's section on key lines MUST be refused with `Key`, and so MUST one that is not an `ssh-ed25519` key, because sync's key is that type. (no vector: the corpus holds no report)
+- A `build`, a cap, a refusal or a rejection text that is empty where it needs text, over its length, or not printable ASCII, MUST be refused with `Invalid`, because a control character in a text would reach a log or a console. (no vector: the corpus holds no report)
+- A `routine_accounts` entry that is not an account name MUST be refused with `Name`. (no vector: the corpus holds no report)
+- A `rejected` whose `version` is 0 MUST be refused with `Invalid`. (no vector: the corpus holds no report)
+- A plain login with a `count` of 0, or a `first` after its `last`, or a `fp` that is not a fingerprint, MUST be refused with `Invalid`, and one whose `user` is not an account name with `Name`. (no vector: the corpus holds no report)
+- An array over the number in the table MUST be refused with `Limit`. (no vector: the corpus holds no report)
+
+### Example
+
+This is the report of a host `s2` that runs the grants document of version 2 and holds no records. Its records digest is that of no records, the SHA-256 of 8 zero bytes (revocation.md). Its sync key is the corpus key `ed25519`.
+
+```json
+{"build":"1.4.0+3f2a9c1","caps":["routine-accounts"],"fetcher_key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBG3c9B02GKG5KwL91+XmbQZXmD7Oidj0C2I6UMoiCqV testvectors-ed25519","hash":"sha256:0000000000000000000000000000000000000000000000000000000000000000","host":"s2","nonce":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","records":"sha256:af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4de5b2328de0e83dfc","records_count":0,"routine_accounts":["deploy"],"time_mark":1700000050,"ts":1700000100,"version":2}
+```
+
+## The login report
+
+Login reports are v0.2 (access#25, access#331 and access#332). A v0.1 host writes none, so its applied report never has `login_seq`, the cap `login-proof` or `refused_plain`.
+
+The login report holds the certificate logins that sshd logged since the last report, so that the coordinator can match each against what the CA issued. A host sends it only when its log proves a login, which is a log that no local process can write.
+
+### The login report object
+
+| Field | Type | Presence | Limits | Meaning |
+|---|---|---|---|---|
+| `host` | string | required | server name (bundle.md), at most 64 bytes | The server that the report is for. |
+| `logins` | array of login objects | optional | at most 500 | The certificate logins. Absent means none. |
+| `plain_logins` | array of plain login objects | optional | at most 500 | The logins with a plain key. Absent means none. |
+| `prev_nonempty` | unsigned integer | optional | an integer from 1 to 2^53-1, below `seq`, and given with `prev_nonempty_ts` | The `seq` of the last earlier report that held a login. A reader that holds this report and not that one knows a report was dropped. Absent means none. |
+| `prev_nonempty_ts` | unsigned integer | optional | an integer from 1 to 2^53-1 | The `ts` of that report, so that a reader knows whether it should still be held. Given with `prev_nonempty`, or not at all. Absent means none. |
+| `seq` | unsigned integer | required | an integer from 1 to 2^53-1 | Counts the host's login reports from 1. |
+| `static_keys` | object | optional | at most 500 entries, each a name and an array of fingerprints, and 500 fingerprints in all | Maps an account to the fingerprints of the keys in its static `authorized_keys` files. A reader does not flag a plain login by 1 of the account's own. Absent means none. |
+| `ts` | unsigned integer | required | an integer from 0 to 2^53-1 | The Unix time in seconds at which the host built the report. |
+
+The names of `static_keys` are account names and its values are arrays of fingerprints.
+
+### The login object
+
+A login is 1 certificate login, as sshd logs it. It is the element of `logins` and of `claims`.
+
+| Field | Type | Presence | Limits | Meaning |
+|---|---|---|---|---|
+| `at` | unsigned integer | required | an integer from 0 to 2^53-1 | The Unix time of the login. |
+| `ca` | string | required | a fingerprint | The fingerprint of the CA key that signed the certificate. |
+| `cert_fp` | string | optional | a fingerprint | The fingerprint of the key that the certificate certifies. With the CA, the serial and the key ID it pins which certificate this was, so a serial that is used for another key shows. |
+| `from` | string | optional | at most 64 printable ASCII characters | The client address that sshd logged. |
+| `key_id` | string | required | 1 to 128 printable ASCII characters | The key ID of the certificate. |
+| `port` | unsigned integer | optional | an integer from 1 to 65,535 | The client port that sshd logged. With `at` it tells 2 logins in the same second apart. |
+| `serial` | string | required | a decimal string, from 0 to 2^64-1 | The serial of the certificate, as a decimal string, because it can pass 2^53-1 (canonical-form.md). |
+| `user` | string | required | account name grammar | The account that was logged in to. |
+
+### The rules of the login report
+
+- A `host` that is not a server name (bundle.md) MUST be refused with `Name`, and so MUST a `user` of a login or of a plain login, and an account of `static_keys`, that is not an account name. (no vector: the corpus holds no report)
+- A `seq` of 0, or a `prev_nonempty` that is not below `seq`, MUST be refused with `Invalid`. (no vector: the corpus holds no report)
+- A `prev_nonempty` without a `prev_nonempty_ts`, or a `prev_nonempty_ts` without a `prev_nonempty`, MUST be refused with `Invalid`. (no vector: the corpus holds no report)
+- A `ca`, a `cert_fp`, a `fp` or a fingerprint of `static_keys` that is not a fingerprint MUST be refused with `Invalid`. (no vector: the corpus holds no report)
+- A `key_id` or a `from` that is empty where it needs text, over its length, or not printable ASCII, and a `port` over 65,535, MUST be refused with `Invalid`. (no vector: the corpus holds no report)
+- A plain login with a `count` of 0 or a `first` after its `last` MUST be refused with `Invalid`. (no vector: the corpus holds no report)
+- More than 500 logins, plain logins or accounts, or more than 500 fingerprints in `static_keys` in all, MUST be refused with `Limit`. (no vector: the corpus holds no report)
+
+### One login, one LoginID
+
+A login report is known by its host and `seq`, and resending it resends the same bytes, which are 1 report. A reader that holds 2 different login reports with 1 `seq` from 1 host MUST treat that host's login reports as unreadable, because a host never reuses a `seq`. A login's `LoginID` is the report's host and every field of its login object, with an absent optional field counting as absent. Inside 1 report, 2 equal login objects are 2 logins, because a login with no `port` can repeat within 1 second. Across reports, a `LoginID` counts as the most times it appears in any 1 of them, because a host whose run a crash cut short may log the same login again in its next report. Claims count by the same rule, where a claim report is known by its bytes because it has no `seq`. A coordinator and every reader that counts logins count by this rule. (no vector: a rule over several reports, which a corpus case does not hold)
+
+`LoginID`, `CountLogins` and `CountClaims` of pkg/hostreport are the one definition of the rule, for the coordinator and the CLI alike. `CountLogins(host, payloads)` and `CountClaims(host, payloads)` count the reports of 1 host, which the caller verified under that host's key, so a conflict of `seq` makes that host's reports unreadable and no other's. They refuse a payload whose `host` is another host with `Scope`, and `CountLogins` refuses 2 different reports with 1 `seq` with `ErrSeqReused`.
+
+### Example
+
+This is a report with 1 login, the 7th report of the host, after one that held a login at the 6th.
+
+```json
+{"host":"s2","logins":[{"at":1700000042,"ca":"SHA256:+7Mp32er4lydoNiApNjjbYQK0PA6q+yZEYhxADwBN3M","cert_fp":"SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","from":"192.0.2.10","key_id":"agent-m","port":50222,"serial":"42","user":"deploy"}],"prev_nonempty":6,"prev_nonempty_ts":1700000000,"seq":7,"static_keys":{"deploy":["SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"]},"ts":1700000045}
+```
+
+## The claim report
+
+Claim reports are v0.2 (access#335), and a v0.1 host writes none.
+
+A claim report is what a host sends in place of a login report when its login log can be written by any local process, such as syslog's auth log. The logins that such a log names prove nothing, so they travel as claims, in a report with its own namespace and its own call. No reader counts a claim as a login.
+
+### The claim report object
+
+| Field | Type | Presence | Limits | Meaning |
+|---|---|---|---|---|
+| `claims` | array of login objects | required | at most 500 | The logins that the log names. A host sends an empty list only when `dropped` says what was cut, though a reader does not refuse an empty list without `dropped`. |
+| `dropped` | unsigned integer | optional | an integer from 1 to 2^53-1 | How many claims the host cut at its cap before this report. Absent means none. |
+| `host` | string | required | server name (bundle.md), at most 64 bytes | The server that the report is for. |
+| `ts` | unsigned integer | required | an integer from 0 to 2^53-1 | The Unix time in seconds at which the host built the report. |
+
+A claim is a login object, and the rules of the login report apply to each: a `user` that is not an account name MUST be refused with `Name`, a `ca` or a `cert_fp` that is not a fingerprint, or a `key_id` or a `from` that is not text within its length, with `Invalid`, and more than 500 claims with `Limit`. A `host` that is not a server name (bundle.md) MUST be refused with `Name`. (no vector: the corpus holds no report)
+
+### Example
+
+This is a claim report of the same login, from a host that cut 3 claims.
+
+```json
+{"claims":[{"at":1700000042,"ca":"SHA256:+7Mp32er4lydoNiApNjjbYQK0PA6q+yZEYhxADwBN3M","from":"192.0.2.10","key_id":"agent-m","port":50222,"serial":"42","user":"deploy"}],"dropped":3,"host":"s2","ts":1700000045}
+```
+
+## The host key document
+
+The coordinator verifies every report under the key that the owner enrolled for the host. The owner's tool uploads that key as a host key document, which the owner signs, so that the key comes from the owner and not from the coordinator's word, and a coordinator cannot swap a host's key and then accept reports that it forged. The document is canonical JSON like a report, with a closed field set. The owner's tool uploads it with `OwnerService.PutHostKey` and reads it back with `GetHostKey`.
+
+### The host key document object
+
+| Field | Type | Presence | Limits | Meaning |
+|---|---|---|---|---|
+| `host` | string | required | server name (bundle.md), at most 64 bytes | The server whose report key this is. |
+| `key` | string | required | exactly 1 public key, in the spelling of bundle.md's section on key lines | The key line of the key that the host signs its reports with. |
+| `tenant` | string | required | tenant ID | The tenant ID that the owner signs the document for (README.md, "Terms"), so that a document of one tenant cannot be given to another that has the same owner. |
+| `ts` | unsigned integer | required | an integer from 0 to 2^53-1 | The Unix time in seconds at which the owner signed the document. |
+
+The document is at most 2,048 bytes, and a reader MUST refuse one over it with `Limit`. The largest legal document has a `key` whose comment is backslashes, written at 1,599 bytes, which is as many as the 1,600 of a string leave room for, and a `host`, a `tenant` and a `ts` at their caps, and it is 1,781 bytes. (no vector: the corpus holds no report)
+
+### The rules of the host key document
+
+- The signature is a detached SSHSIG in the namespace `tlmaccess-host-key` by 1 of the admin keys of the owner's applied policy document (policydoc.md). A verifier MUST accept the document only if the signature verifies under 1 of those keys, so it refuses the host's own key, the coordinator's keys and a key that signed in another namespace. It asks for 1 signature, whatever `admin_threshold` is, because the threshold is 1 unless the owner opts in, and a host key can only make a host lie about itself. (no vector: the corpus holds no report)
+- A verifier MUST check the size before it verifies, and it MUST NOT read the document before the signature has verified, as the reports above. A signature that fails is refused with the reason sshsig.md gives it, such as `UntrustedKey` for a key that is not an admin key, `Namespace` or `BadSignature`, as a read token's is. (no vector: the corpus holds no report)
+- A `tenant` that is not a tenant ID (README.md, "Terms"), or a `host` that is not a server name (bundle.md), MUST be refused with `Name`, and a `key` that is not exactly 1 public key in its one spelling with `Key`. Unlike a `fetcher_key`, a `key` is any type that a key line may have. (no vector: the corpus holds no report)
+- The coordinator MUST refuse a document whose `tenant` is not the tenant of the call with `Scope`, as bundle.md refuses a grants document for another tenant. The call names no host: the coordinator files the document under its own `host`, as `PublishGrants` takes the server from the verified grants document. (no vector: needs coordinator state)
+- The coordinator MUST refuse a document whose `ts` is not strictly greater than that of the document that it holds for the host with `NotNewer`, so that an older signed document cannot put an older key back. The document that it holds is no refusal: the coordinator answers a resend of the same document as a duplicate and changes nothing, so a `PutHostKey` that is retried after a lost response succeeds. (no vector: needs coordinator state)
+- The coordinator MUST refuse a document whose `ts` is more than 10 minutes past its clock with `Invalid`, the window of rule 2 in the section below, so that a `ts` far in the future, whether forged with an admin key or written by an honest clock, cannot hold the floor out of reach. (no vector: needs coordinator state)
+- A document counts as held only while it verifies under the admin keys of the applied policy. When the applied policy changes, the coordinator MUST run the verification again on the stored bytes of each document under the new admin keys. A document that fails is no longer used, so its `key` is trusted for nothing, but its `ts` stays the floor for the host, so that only a newer document replaces it. An older document by a current admin key could otherwise put a retired host key back. The owner re-enrols with a new document, which it must sign anyway to make the host usable. The floor is the `ts` of the document at the time the coordinator accepted it, kept apart from the document and never cleared, whether the host is listed or retired (rule 8 below). A stored document that the coordinator can no longer read therefore keeps its floor, an older document cannot replace it, and the owner enrols the host again with a newer one. Only a host for which the coordinator never accepted a document has no floor, and its upload is judged as a host's first. (no vector: needs coordinator state, and `hostreport.CheckReplaces` is the reference)
+- The owner's tool MUST verify the document that `GetHostKey` returns under the admin keys of its own last published policy, and compare its `tenant` and `host` with the ones that it asked for, before it trusts the `key`. The coordinator's copy of a key is never evidence of the key. (no vector: needs the tool's state)
+- The owner's tool MUST keep, for each host, the document with the highest `ts` among those that it uploaded and the coordinator accepted and those that `GetHostKey` returned and it accepted. It keeps a document that it signed only after the coordinator accepts the upload, because a refused one (an honest clock far ahead, for one) would become a floor that blocks the owner's later documents. It MUST refuse a document that `GetHostKey` returns when the coordinator's rules above would refuse it as an upload over the kept document, so that an older document is refused and the kept one itself is accepted. A tool with no kept document, such as a new device, takes any document that verifies, which is the first use of a host and not a gap. Without the rule, a coordinator could return an older document that the owner signed for a key since retired, and the tool would trust that key and the reports forged under it. (no vector: needs the CLI's own state)
+
+`CheckReplaces` in pkg/hostreport holds the strictly-greater comparison, the duplicate and the 10-minute window for the coordinator and the owner's tool alike. The caller passes the floor, which is the `ts` that it kept when it accepted the document, whether or not that document still verifies or can still be read, and no floor (a nil one, since 0 is a legal `ts`) only for a host whose document it never accepted. It passes the held document only while it verifies.
+
+### Example
+
+This is the document for the host `s2` of the corpus's tenant, whose report key is the corpus key `ed25519`.
+
+```json
+{"host":"s2","key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBG3c9B02GKG5KwL91+XmbQZXmD7Oidj0C2I6UMoiCqV testvectors-ed25519","tenant":"0b1f4c9e-7a3d-4e52-9c86-3d2a1f0e5b74","ts":1700000000}
+```
+
+## What the coordinator checks
+
+The decoder reads the report alone. The checks below compare it with what the coordinator holds, so no corpus case can show them. A report that fails the signature or the parse is refused, and a report that parses and fails a rule below MUST NOT be accepted. (no vector: needs coordinator state)
+
+1. The coordinator needs the host's name before it has verified anything, because a request names no host and the first `Report` of a host comes before any binding, so it MAY read `host` from the payload of a `Report` with `DecodeApplied` for that lookup of the enrolled key and for nothing else, and it MUST verify the signature, decode the report and refuse it when the decoded `host` is not the host whose key verified it. (no vector: needs coordinator state)
+2. The `ts` of an applied-state report MUST be within 10 minutes of the coordinator's clock, before or after. A login report or a claim report MUST have a `ts` no more than 10 minutes past the coordinator's clock, and no more than 7 days and 10 minutes before it. The host's outbox keeps these reports for 7 days, and a reuse scan needs the ones that arrive late. A late report changes no mark and no liveness, and a resent one is the same report by the identity rule of the login report, so accepting it can only add logins. A late report is verified under the host key that the coordinator holds when it arrives, as rule 6 says, so one signed before the host key was replaced is refused, and a reader counts what it lacks as a gap in coverage, never as no login. A report outside its window is answered with the Connect code `out_of_range` (proto.md), so that sync retries it rather than dropping it. The `time_mark` of an applied-state report MUST NOT be more than 10 minutes past its `ts`, and a report that breaks this is refused with `Invalid`. The coordinator stores the mark as the host's and judges with it which records are spent, so a mark far in the future, from a clock that ran fast once or a stolen host key, would otherwise stop every entry with a `not_after` from counting toward its role's cap, for good, since the mark never decreases (revocation.md). (no vector: needs coordinator state)
+3. The `ts` of an applied-state report MUST be strictly greater than the `ts` of the last applied-state report that the coordinator accepted from the host, so that a replay of an old report cannot show a dead apply as alive. (no vector: needs coordinator state)
+4. When an applied-state report has a `hash`, it MUST name a grants document in the host's stored tree, and a coordinator answers `failed_precondition` to one that does not (proto.md). (no vector: needs coordinator state) A report without a `hash` is the report of a host that has applied nothing: it names no document, so the coordinator accepts it, takes the host to have applied none, and does not answer `failed_precondition`.
+5. The `fetcher_key` of an applied-state report MUST equal the key of the client certificate of the call. (no vector: needs coordinator state) The coordinator then binds that key to the host, so a changed `fetcher_key` rebinds it, and every other call accepts only the bound key.
+6. The `host` of a login report or a claim report MUST be the host that the binding of the client certificate names, and the coordinator MUST verify it under that host's enrolled key. (no vector: needs coordinator state)
+7. A coordinator MUST NOT count a claim as a login. A claim marks no certificate as used, satisfies no check and clears no alarm, and a coordinator MAY add it to what it counts as an alarm only if it labels it as logged and not confirmed. (no vector: needs coordinator state)
+8. A host that the tenant's stored policy head does not list is removed. Every call of `HostSyncService` MUST check, inside the transaction that answers it, that the stored head lists the call's host, and MUST refuse the call as it refuses a key that is bound to no host when it does not, so that a call in flight cannot bind or serve a host that a head has just dropped. When the coordinator stores a head that drops a host, it MUST, in the same transaction, remove the host's fetcher-key binding, its last applied-state report, its time mark and its own verdicts of the tenant's records, and keep its host key document as retired. A retired document binds nothing and makes no `Report` verify, its `ts` stays the floor that a later `PutHostKey` for the host must pass, and the host's kept reports are verified under it. The removal deletes no revocation record of either scope, and it changes which records the coordinator may delete only as revocation.md, "Expiry and the clock", says. The coordinator keeps the host's login reports, claim reports and audit events for their retention, because they are the evidence of what happened on the host, and `ListLoginReports` answers for a removed host under its retired document. The stored head is the only trigger, so the owner's signed policy is the removal, and no other message removes a host. (no vector: needs coordinator state)
+   A removed host goes on rendering its last grants document and gets no new record, so a revocation made after the drop does not reach it until that document expires. The owner's tool MUST therefore refuse to publish a head that drops a host unless that host has confirmed a rollback (`tilism host remove`), or unless the owner forces it, in which case the tool shows that window as a danger line. (no vector: an order of operations in the owner's tool)
+   A host that a later head lists again is a new host. Listing it again revives nothing: its document stays retired, and every host call for it is refused, until a `PutHostKey` stores a new current document for it. The coordinator MUST refuse a `PutHostKey` whose `key` is the key of any retired document of the host with `NotNewer`, so the host needs a new report key, which only a fresh install has, since a host's enrol refuses a host that has applied a document. Its first applied-state report then binds its fetcher key as for a host that was never enrolled. The coordinator keeps each retired document for as long as it keeps a report that it verified, and `GetHostKey` answers for a removed host with its retired document. After a re-list it answers with the current one, so a reader counts the reports of the old key as a gap in coverage, never as no login. (no vector: needs coordinator state) Nothing revokes the removed host's certificate, which lapses at its policy's `expires`, so this rule ends what the coordinator serves the host and not what clients trust. (no vector: needs coordinator state)
+
+The `hash` of an applied-state report and the `previous` of a `Fetch` call are in 1 spelling, `sha256:` and 64 lower-case hexadecimal digits (proto.md), so the coordinator compares them as they are.
+
+## Refusals
+
+The names are those of the refusals of the other documents. `NotNewer` is the host key document's and the key list's, each with its own error value, and `SeqReused` is the refusal of the login count, which no decoder gives. The first 5 are the decoder's, described in canonical-form.md. A signature that fails is refused with sshsig.md's reason, which this table does not repeat.
+
+| Reason | When a reader gives it |
+|---|---|
+| `NotCanonical` | The bytes are not the canonical form of what they say. [vector: bundle/grants-refuse-not-canonical] |
+| `UnknownField` | The report has a key that the tables above lack. (no vector: the corpus holds no report) |
+| `MissingField` | The report lacks a required field. (no vector: the corpus holds no report) |
+| `FieldType` | A field has the wrong JSON type. [vector: bundle/grants-refuse-wrong-type] |
+| `Limit` | The report or the host key document is over a cap, or a list is longer than its limit. (no vector: the corpus holds no report) |
+| `Name` | A `host`, a `tenant`, a `user` or an account is not in the grammar of its name. (no vector: the corpus holds no report) |
+| `Key` | The `fetcher_key` is not exactly 1 `ssh-ed25519` public key in its one spelling, or the `key` of a host key document is not exactly 1 public key in its one spelling. (no vector: the corpus holds no report) |
+| `Invalid` | A hash, the nonce or a fingerprint is not in its spelling, a text is not printable ASCII within its length, or a number breaks the rule of its row, such as a `ts` of a host key document more than 10 minutes past the coordinator's clock. (no vector: the corpus holds no report) |
+| `NotNewer` | The `ts` of a host key document is not greater than that of the one held. Unlike `Stale` of a grants document, a coordinator answers it with a refusal and does not drop it silently, and a retried copy of the held document is no refusal. (no vector: needs coordinator state) |
+| `SeqReused` | A reader that counts logins holds 2 different login reports of 1 host with 1 `seq`. (no vector: a rule over several reports, which a corpus case does not hold) |
+| `Scope` | The `tenant` of a host key document is not the tenant of the call, or a report that a reader counts for 1 host names another host. (no vector: needs coordinator state) |

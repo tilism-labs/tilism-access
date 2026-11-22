@@ -1,0 +1,106 @@
+// Package localstate is where the tilism CLI keeps its own files on one machine: the paths, the atomic write and the
+// locks. A second implementation, such as the Mac app, reads the same layout.
+package localstate
+
+import (
+	"cmp"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strconv"
+)
+
+// ErrNoConfigDir is returned when neither XDG_CONFIG_HOME nor HOME names a directory, so the CLI has nowhere to put
+// its files.
+var ErrNoConfigDir = errors.New("this machine has no config directory. Set HOME or XDG_CONFIG_HOME")
+
+// StateFile is the file whose presence means the owner state exists. The mode file and the locks never count.
+const StateFile = "state.json"
+
+// PendingPublishFile is the file in the owner directory that holds a signed change until the coordination service accepts it,
+// so a failed upload sends this change again and never asks for it again. A command that changes the admin keys or their
+// rules refuses while it exists, because the change was signed for those keys.
+const PendingPublishFile = "pending-publish.json"
+
+// FollowerFile is the record of the policy chain that the owner's device follows, in the owner state directory.
+const FollowerFile = "head.json"
+
+// ApprovalJournalFile is the owner's journal of the certificates that `approve` signed. It keeps a request from getting a 2nd
+// certificate, and holds a signed certificate until the coordination service has it.
+const ApprovalJournalFile = "approvals.journal"
+
+// LoginCertFile is the owner's login certificate, below the owner state directory. It is here, and not in the package that
+// signs it, because the ssh config writer names it and that package may not import the one that signs.
+const LoginCertFile = "login/id-cert.pub"
+
+// LoginPubFile is the public half of the owner's login key, which ssh names as its IdentityFile. It is here for the same reason
+// as [LoginCertFile].
+const LoginPubFile = "login/id.pub"
+
+// LoginHeadFile is the record of the policy head that the login certificate was built from, beside the certificate. `ensure`
+// reads it to skip a read of the head.
+const LoginHeadFile = "login/id-cert.head"
+
+// LoginHeadRecord is the content of [LoginHeadFile] for the head with this version and hash. It is the 1 spelling of the
+// record, so that a reader compares bytes.
+func LoginHeadRecord(version uint64, hash string) []byte {
+	return []byte(strconv.FormatUint(version, 10) + " " + hash + "\n")
+}
+
+// ErrSameDirectory is --state and --agent-dir naming 1 directory, which would make the agent share the owner's lock and put
+// the agent's files in the directory that holds the owner's keys.
+var ErrSameDirectory = errors.New("the owner state directory and the agent directory are the same directory. Name another with --state or --agent-dir")
+
+type Paths struct {
+	Mode     string
+	ModeLock string
+	Owner    string
+	Agent    string
+}
+
+// Resolve finds the paths from the environment: --state and --agent-dir win over TILISM_STATE and TILISM_AGENT_DIR,
+// which win over the defaults below $XDG_CONFIG_HOME/tilism or $HOME/.config/tilism. An XDG_CONFIG_HOME that is empty
+// or relative is ignored.
+func Resolve(getenv func(string) string, ownerFlag, agentFlag string) (Paths, error) {
+	config := getenv("XDG_CONFIG_HOME")
+	if !filepath.IsAbs(config) {
+		home := getenv("HOME")
+		if !filepath.IsAbs(home) {
+			return Paths{}, ErrNoConfigDir
+		}
+		config = filepath.Join(home, ".config")
+	}
+	base := filepath.Join(config, "tilism")
+	// A path is made absolute here because state.json records paths below the owner directory, and a relative one would
+	// name another file when a later command runs from another directory.
+	owner, err := filepath.Abs(cmp.Or(ownerFlag, getenv("TILISM_STATE"), filepath.Join(base, "owner")))
+	if err != nil {
+		return Paths{}, fmt.Errorf("localstate: %w", err)
+	}
+	agent, err := filepath.Abs(cmp.Or(agentFlag, getenv("TILISM_AGENT_DIR"), filepath.Join(config, "tilism-agent")))
+	if err != nil {
+		return Paths{}, fmt.Errorf("localstate: %w", err)
+	}
+	if sameDirectory(owner, agent) {
+		return Paths{}, ErrSameDirectory
+	}
+	return Paths{Mode: filepath.Join(base, "mode"), ModeLock: filepath.Join(base, "mode.lock"), Owner: owner, Agent: agent}, nil
+}
+
+func sameDirectory(a, b string) bool { return a == b || Resolved(a) == Resolved(b) }
+
+// Resolved is p, cleaned, with the symbolic links of the part of it that exists followed, so that a directory that is not made
+// yet is compared by where it will be made.
+func Resolved(p string) string {
+	p = filepath.Clean(p)
+	rest := ""
+	for q := p; ; q = filepath.Dir(q) {
+		if real, err := filepath.EvalSymlinks(q); err == nil {
+			return filepath.Join(real, rest)
+		}
+		rest = filepath.Join(filepath.Base(q), rest)
+		if filepath.Dir(q) == q {
+			return p
+		}
+	}
+}

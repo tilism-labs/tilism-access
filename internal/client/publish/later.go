@@ -1,0 +1,536 @@
+package publish
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+
+	"github.com/tilism-labs/tilism-access/internal/client/changes"
+	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
+	"github.com/tilism-labs/tilism-access/internal/client/gate"
+	"github.com/tilism-labs/tilism-access/internal/client/hosts"
+	"github.com/tilism-labs/tilism-access/internal/client/keys"
+	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tilism-access/internal/client/policy"
+	"github.com/tilism-labs/tilism-access/internal/hostcert"
+	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/internal/sigdoc"
+	"github.com/tilism-labs/tilism-access/internal/signer"
+	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tilism-access/pkg/svc"
+)
+
+// scratchDir is the verifier's working directory in the owner state directory, private to the user and out of the shared
+// temporary directory that [sshsig.NewOpenSSHVerifier] refuses.
+const scratchDir = "verify"
+
+const republishAdvice = "Run tilism publish --republish to sign it again with a new expiry."
+
+func expiryOf(doc policydoc.Doc) string { return time.Unix(doc.Expires, 0).UTC().Format(time.RFC3339) }
+
+// laterPlan plans the policy after the first over the head that this device last recorded, signed in the 1 approval of
+// `sign-publish`. It reports adopted when the head was the saved pair's own policy and there is nothing to sign, and e and m
+// are never both set.
+func (p Publisher) laterPlan(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, e *Enrolment, m *CAMove) (pl plan, adopted bool, err error) {
+	readKey, err := p.Admin.OpenReadKey(ctx, paths.Owner, *s)
+	if err != nil {
+		return plan{}, false, err
+	}
+	read := readKey.Read
+	was := s.Head.Hash
+	head, expired, err := p.followHead(ctx, paths, service, s, read)
+	if err != nil {
+		return plan{}, false, err
+	}
+	if m != nil && expired {
+		return plan{}, false, errHeadExpired(head.Doc())
+	}
+	if p.onlyHead != "" && head.Hash() != p.onlyHead {
+		return plan{}, false, fmt.Errorf("%w: the head is not the one that policy.yaml was held to, so nothing was signed", ErrHeadMoved)
+	}
+	en, err := p.enrollingOf(ctx, paths, s.Tenant, e, head)
+	if err != nil {
+		return plan{}, false, err
+	}
+	vet := func(compiled) error { return nil }
+	switch {
+	case en != nil:
+		vet = func(c compiled) error { return en.vet(head.Doc(), c) }
+	case m != nil:
+		vet = func(c compiled) error { return m.vet(head.Doc(), c) }
+	}
+	adopted, err = p.adopt(ctx, paths, head, was, expired)
+	switch {
+	case err != nil:
+		return plan{}, false, err
+	case adopted:
+		return plan{}, true, p.refuseLaggingServers(ctx, paths, service, s, read, head.Doc())
+	}
+	return plan{
+		name:    nameLater,
+		compile: func() (compiled, error) { return p.compileNext(ctx, paths, service, s, read, head, expired, vet, m) },
+		sign:    func(g *gate.Gate, c compiled) (signatures, error) { return p.signLater(ctx, g, paths, c, en) },
+		check: func(ctx context.Context, kept changes.Change) error {
+			return p.checkSavedNext(ctx, paths, service, kept.Pair, *s, read, head)
+		},
+		missing: func(doc policydoc.Doc, grants int, signers []ssh.PublicKey) (int, []string) {
+			return changes.Missing(head.Doc(), doc, grants, signers), changes.Unsigned(head.Doc(), signers)
+		},
+		checkForeign: func(ctx context.Context, kept changes.Change) error {
+			_, err := p.chained(ctx, paths, kept.Pair, head)
+			return err
+		},
+		resign: func(id string) string {
+			return fmt.Sprintf("A signer app that keeps a baseline refuses to sign version %d a second time, and can forget only version 1. Run tilism change cancel %s to drop the change, and then tilism publish signs a new policy with a signer that keeps no baseline",
+				head.Doc().Version+1, id)
+		},
+		call:         readKey.Call,
+		read:         read,
+		tokenRefused: fmt.Sprintf("The signed pair is kept in %s, and tilism publish sends it again with a new token", filepath.Join(paths.Owner, localstate.PendingPublishFile)),
+		enrolling:    en,
+	}, false, nil
+}
+
+// signLater has the gate sign the next policy, its key list and the grants documents of its servers in 1 approval. Each
+// certificate is checked as the host will check it before anything is kept, so that a failure before `sign-publish` leaves
+// hosts.json as it was.
+func (p Publisher) signLater(ctx context.Context, g *gate.Gate, paths localstate.Paths, c compiled, en *enrolling) (signatures, error) {
+	store, err := hosts.Load(paths.Owner)
+	if err != nil {
+		return signatures{}, err
+	}
+	pub := gate.Publish{Policy: c.policy, KeyList: c.keyList}
+	if en != nil {
+		doc, err := en.keyDoc(ctx, store, p.Admin.Now())
+		if err != nil {
+			return signatures{}, err
+		}
+		pub.HostKeys = [][]byte{doc}
+	}
+	approval, docs, reissued, err := p.reissueCerts(g, store, c.doc, pub, c.grants)
+	if err != nil {
+		return signatures{}, err
+	}
+	if !reissued {
+		if docs, err = withHostCerts(store, c.doc, c.grants); err != nil {
+			return signatures{}, err
+		}
+	}
+	pub.Grants = rawOf(docs)
+	var signed gate.Signed
+	if reissued {
+		if err = hosts.Save(paths.Owner, store); err != nil {
+			return signatures{}, err
+		}
+		signed, err = g.SignApproved(approval, pub.Grants)
+	} else {
+		signed, err = g.SignPublish(pub)
+	}
+	switch {
+	case errors.Is(err, signer.ErrExtrasDeclined):
+		return signatures{policy: signed.Policy, keyList: signed.KeyList, declined: true}, nil
+	case err != nil:
+		return signatures{}, err
+	}
+	return signatures{policy: signed.Policy, keyList: signed.KeyList, grants: signedGrantsOf(docs, signed.Grants), hostKeys: signedKeyDocs(pub.HostKeys, signed.HostKeys)}, nil
+}
+
+// requestGrants are the documents grants as the request of `sign-host-certs` carries them, with `host_cert_keep` for a host that
+// is not certified and follows another. A certificate held for a host that is not certified is left out, because the helper signs
+// the follow-on with no prompt only when each `host_cert` in it is one that it signed.
+func requestGrants(doc policydoc.Doc, grants []policy.HostGrants, certified map[string]*ssh.Certificate) ([]policy.HostGrants, error) {
+	out := make([]policy.HostGrants, len(grants))
+	for i, d := range grants {
+		out[i] = d
+		if certified[d.Server] != nil {
+			continue
+		}
+		var err error
+		if out[i], err = d.WithHostCert(doc, ""); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// reissueCerts has the gate sign a new certificate for each host of doc that [hosts.BuildCerts] certifies and that has a
+// document in grants, and puts each in store once [hostcert.CheckHostCert] accepts it. An error leaves store holding the
+// certificates that passed, and the caller does not save it.
+func (p Publisher) reissueCerts(g *gate.Gate, store hosts.Hosts, doc policydoc.Doc, pub gate.Publish, grants []policy.HostGrants) (approval gate.Approval, followOn []policy.HostGrants, reissued bool, err error) {
+	now := p.Admin.Now()
+	build := hosts.BuildCerts
+	if p.buildCertsOverride != nil {
+		build = p.buildCertsOverride
+	}
+	built, err := build(store, doc, now)
+	if err != nil {
+		return gate.Approval{}, nil, false, err
+	}
+	for _, host := range hostNames(doc) {
+		_, enrolled := store[host]
+		if _, certified := built[host]; enrolled && !certified {
+			say(p.Admin.Out, "%s keeps its host certificate, which this device can't renew because it hasn't confirmed %s's key. Run tilism host add %s on this device to confirm it.\n", host, host, host)
+		}
+	}
+	built = maps.Clone(built)
+	for host := range built {
+		if !slices.ContainsFunc(grants, func(d policy.HostGrants) bool { return d.Server == host }) {
+			delete(built, host)
+		}
+	}
+	if len(built) == 0 {
+		return gate.Approval{}, nil, false, nil
+	}
+	order := slices.Sorted(maps.Keys(built))
+	certs := make([]*ssh.Certificate, 0, len(order))
+	for _, host := range order {
+		cert := built[host]
+		if cert == nil {
+			return gate.Approval{}, nil, false, fmt.Errorf("no certificate was built for host %s", host)
+		}
+		certs = append(certs, cert)
+	}
+	request, err := requestGrants(doc, grants, built)
+	if err != nil {
+		return gate.Approval{}, nil, false, err
+	}
+	pub.Grants = rawOf(request)
+	if approval, err = g.SignHostCerts(certs, pub); err != nil {
+		return gate.Approval{}, nil, false, fmt.Errorf("signing the host certificates: %w", err)
+	}
+	admins := policydoc.NamespaceKeys(doc)
+	for i, host := range order {
+		pinned, err := names.KeyLine(store[host].Key)
+		if err != nil {
+			return gate.Approval{}, nil, false, fmt.Errorf("the pinned key of host %s: %w", host, err)
+		}
+		line := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(certs[i])))
+		if err := hostcert.CheckHostCert(line, pinned, admins, now); err != nil {
+			return gate.Approval{}, nil, false, fmt.Errorf("the host certificate that was made for host %s: %w", host, err)
+		}
+		kept := store[host]
+		kept.HostCert = line
+		store[host] = kept
+	}
+	followOn = slices.Clone(request)
+	for i, d := range request {
+		if built[d.Server] == nil {
+			continue
+		}
+		if followOn[i], err = d.WithHostCert(doc, store.HostCert(d.Server)); err != nil {
+			return gate.Approval{}, nil, false, err
+		}
+	}
+	return approval, followOn, true, nil
+}
+
+// adopt decides what a kept change that holds the same policy as head, the head that this device follows, means. The change is
+// refused unless at least 1 signature of its policy is by a key that signed the head ([changes.SignedByAny]). An adopted
+// change is removed and nothing is signed or sent, because a signer that keeps a baseline would refuse to sign the version
+// again.
+func (p Publisher) adopt(ctx context.Context, paths localstate.Paths, head policydoc.Parsed, was string, expired bool) (bool, error) {
+	file := filepath.Join(paths.Owner, localstate.PendingPublishFile)
+	kept, err := changes.Read(ctx, file)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return false, nil
+	case err != nil:
+		return false, err
+	case !bytes.Equal(kept.Pair.GetPolicy().GetObject(), head.Bytes()):
+		return false, nil
+	}
+	if err := changes.SignedByAny(kept, head.Keys()); err != nil {
+		return false, fmt.Errorf("the policy in %s is the head, and it can't be recorded as this device's own: %w. Run tilism change cancel %s to drop it and go on", file, err, kept.ID())
+	}
+	if err := os.Remove(file); err != nil {
+		return false, fmt.Errorf("the policy in %s is the head, and the file could not be removed: %w", file, err)
+	}
+	if head.Hash() == was {
+		say(p.Admin.Out, "The saved pair in %s is the head policy, which this device recorded already, so it is removed.\n", file)
+		return false, nil
+	}
+	say(p.Admin.Out, "The coordination service already holds the version %d policy of the change that this device kept, so it is recorded as the head and the change is removed, and nothing was signed or sent.\n", head.Doc().Version)
+	if expired {
+		say(p.Admin.Out, "It expired at %s. %s\n", expiryOf(head.Doc()), republishAdvice)
+	}
+	return true, nil
+}
+
+// checkSavedNext holds a pair that an earlier run saved to head with the rules that the coordination service and the hosts
+// hold it to, as the owner state and hosts.json are now, so that nothing changed since the signing is slipped into an old
+// approval.
+func (p Publisher) checkSavedNext(ctx context.Context, paths localstate.Paths, service *svc.Service, req *ownerv1.PublishPolicyRequest, s keys.State, read coordinator.Signer, head policydoc.Parsed) error {
+	saved, err := p.chained(ctx, paths, req, head)
+	if err != nil {
+		return err
+	}
+	move, err := caMoveOf(head.Doc(), saved.Doc())
+	if err != nil {
+		return err
+	}
+	src, err := p.nextSources(ctx, service, s, read, head, saved.Doc().Hosts.Len(), move)
+	if err != nil {
+		return err
+	}
+	if err := policy.CheckCurrent(saved.Doc(), req.GetPolicy().GetObject(), src); err != nil {
+		return err
+	}
+	return p.checkHostDelegations(paths, head.Doc(), saved.Doc())
+}
+
+// checkHostDelegations holds the delegations of next that name a host to hosts.json and head ([policy.CheckHostDelegations]),
+// for new and saved pairs alike. A hosts.json that can't be read is an error that wraps no [policy.ErrHostDelegation],
+// because no verdict was reached.
+func (Publisher) checkHostDelegations(paths localstate.Paths, head, next policydoc.Doc) error {
+	store, err := hosts.Load(paths.Owner)
+	if err != nil {
+		return fmt.Errorf("%s could not be read: %w", hosts.File, err)
+	}
+	recorded, err := store.DelegateKeys()
+	if err != nil {
+		return fmt.Errorf("%s could not be read: %w", hosts.File, err)
+	}
+	return policy.CheckHostDelegations(head, next, recorded)
+}
+
+// chained is the policy of req as the dual verifier reads it, when at least 1 admin key of head signed it and it follows head
+// and has not expired. [policydoc.Check] may answer [policydoc.ErrQuorum], its last refusal, so every other rule held.
+func (p Publisher) chained(ctx context.Context, paths localstate.Paths, req *ownerv1.PublishPolicyRequest, head policydoc.Parsed) (policydoc.Parsed, error) {
+	v, err := p.verifier(ctx, paths)
+	if err != nil {
+		return policydoc.Parsed{}, err
+	}
+	saved, err := parseSigned(ctx, v, policydoc.NamespaceKeys(head.Doc()), req.GetPolicy())
+	if err != nil {
+		return policydoc.Parsed{}, err
+	}
+	if err := policydoc.Check(head, saved, p.Admin.Now()); err != nil && !errors.Is(err, policydoc.ErrQuorum) {
+		return policydoc.Parsed{}, err
+	}
+	return saved, nil
+}
+
+// parseSigned reads the policy in entry as signed by at least 1 of trusted, through the dual verifier.
+func parseSigned(ctx context.Context, v sigdoc.Verifier, trusted []ssh.PublicKey, entry *commonv1.Entry) (policydoc.Parsed, error) {
+	kind := sigdoc.Kind{Package: "publish", Namespace: policydoc.Namespace, MaxBytes: policydoc.MaxDocument}
+	_, verified, err := sigdoc.Verify(ctx, v, trusted, 1, kind, entry.GetObject(), entry.GetSigs(), func(msg []byte) ([]byte, error) { return msg, nil })
+	if err != nil {
+		return policydoc.Parsed{}, err
+	}
+	return policydoc.Parse(verified)
+}
+
+// verifier is the dual verifier of the policies that publish reads: p.Verifier, or else an OpenSSH verifier over the
+// ssh-keygen on the PATH, with a scratch directory that only this user can enter.
+func (p Publisher) verifier(ctx context.Context, paths localstate.Paths) (sigdoc.Verifier, error) {
+	if p.Verifier != nil {
+		return p.Verifier, nil
+	}
+	keygen, err := exec.LookPath("ssh-keygen")
+	if err != nil {
+		return nil, fmt.Errorf("following the head policy needs ssh-keygen to check its signatures: %w", err)
+	}
+	if keygen, err = filepath.Abs(keygen); err != nil {
+		return nil, err
+	}
+	scratch := filepath.Join(paths.Owner, scratchDir)
+	if err := os.MkdirAll(scratch, 0o700); err != nil {
+		return nil, err
+	}
+	return sshsig.NewOpenSSHVerifier(ctx, keygen, scratch)
+}
+
+// OpenVerifier is [Publisher.verifier] for a reader outside this package, such as `tilism host push` reading a host's report
+// under the key document that this device kept.
+func (p Publisher) OpenVerifier(ctx context.Context, paths localstate.Paths) (sigdoc.Verifier, error) {
+	return p.verifier(ctx, paths)
+}
+
+func (p Publisher) compileOverHead(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, read coordinator.Signer, followed policydoc.Parsed, move *CAMove) (out policy.Compiled, heads map[string]policy.Head, stuck unfollowed, lines chainLines, err error) {
+	out, err = p.compileFile(paths, func(servers []string) (policy.Sources, map[string]policy.Head, error) {
+		src, err := p.nextSources(ctx, service, *s, read, followed, len(servers), move)
+		if err != nil {
+			return policy.Sources{}, nil, err
+		}
+		heads, stuck, lines, err = p.chainHeads(ctx, paths, service, s, read, followed.Doc(), servers)
+		return src, heads, err
+	})
+	return out, heads, stuck, lines, err
+}
+
+// compileNext refuses a delegation that a host holds and that this device can't vouch for ([Publisher.checkHostDelegations]) before it asks whether the file
+// changes anything, so that a republish of the head is held as well. It signs nothing and opens no key.
+func (p Publisher) compileNext(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, read coordinator.Signer, followed policydoc.Parsed, expired bool, vet func(compiled) error, move *CAMove) (compiled, error) {
+	head := followed.Doc()
+	out, heads, stuck, lines, err := p.compileOverHead(ctx, paths, service, s, read, followed, move)
+	if err != nil {
+		return compiled{}, err
+	}
+	// A server with no head to follow was compiled as a first document, which no chain takes.
+	out.Grants = slices.DeleteFunc(out.Grants, func(g policy.HostGrants) bool { _, unfollowable := stuck[g.Server]; return unfollowable })
+	doc := out.Doc
+	if n := doc.Hosts.Len(); n > 0 && (doc.NarrowingKey == "" || doc.SyncKeys.Len() == 0) {
+		return compiled{}, fmt.Errorf("nothing was signed, because the file names %d servers, and the coordination service gave no narrowing or sync key for them", n)
+	}
+	if err := p.checkHostDelegations(paths, head, doc); err != nil {
+		return compiled{}, fmt.Errorf("nothing was signed, because %w", err)
+	}
+	removes, err := p.checkDropped(head, doc)
+	if err != nil {
+		return compiled{}, err
+	}
+	same, err := policy.Unchanged(head, doc)
+	if err != nil {
+		return compiled{}, err
+	}
+	if same && !p.Republish {
+		if err := p.refuseLagging(head, heads, stuck, lines); err != nil {
+			return compiled{}, err
+		}
+	}
+	switch {
+	case same && !p.Republish && expired:
+		say(p.Admin.Out, "Your policy file matches the published policy (v%d), which expired at %s. %s\n", head.Version, expiryOf(head), republishAdvice)
+		return compiled{}, errNothing
+	case same && !p.Republish:
+		say(p.Admin.Out, "Nothing to publish: your policy file matches the published policy (v%d).\n", head.Version)
+		return compiled{}, errNothing
+	}
+	// An unchanged file has ended above, where refuseLagging names each reverted server itself, so the owner reads
+	// each line once and only of a publish that sends documents.
+	for _, server := range slices.Sorted(maps.Keys(lines)) {
+		say(p.Admin.Out, "%s\n", lines[server])
+	}
+	if err := p.checkAllKeys(head, doc); err != nil {
+		return compiled{}, fmt.Errorf("nothing was signed, because %w", err)
+	}
+	diff, err := policy.Diff(head, doc)
+	if err != nil {
+		return compiled{}, fmt.Errorf("nothing was signed, because %w", err)
+	}
+	keyList, err := policydoc.EncodeKeyList(policydoc.NewKeyList(doc, policydoc.Hash(out.Raw)))
+	if err != nil {
+		return compiled{}, err
+	}
+	c := compiled{policy: out.Raw, keyList: keyList, doc: doc, grants: out.Grants, stuck: stuck}
+	if err := vet(c); err != nil {
+		return compiled{}, err
+	}
+	c, capNote := p.holdToCap(head, c)
+	need := changes.Need(head, doc, len(c.grants))
+	danger, err := p.forcedRemovalDanger(ctx, paths, service, s, read, followed, removes)
+	if err != nil {
+		return compiled{}, fmt.Errorf("nothing was signed, because %w", err)
+	}
+	return c, p.confirm(nameLater, func() error {
+		p.showChange(head, doc, diff, same, need)
+		if capNote != "" {
+			say(p.Admin.Out, "%s\n", capNote)
+		}
+		if danger != "" {
+			say(p.Admin.Out, "%s\n", danger)
+		}
+		return nil
+	})
+}
+
+// ErrDropsHost is a policy that lacks a host of the head that has not confirmed a rollback, which no publish signs except
+// the removal of that host. The coordination service forgets a dropped host, and a host still under tilism's sshd would keep
+// its last access with nothing to revoke it.
+var ErrDropsHost = errors.New("publish: nothing was signed, because the policy drops a host that has not confirmed a rollback")
+
+// checkDropped refuses a doc that lacks a host of head other than the one that p.removing names, and reports whether doc
+// drops p.removing. A saved pair is not held to it again, because the check passed when the pair was signed.
+func (p Publisher) checkDropped(head, doc policydoc.Doc) (removes bool, err error) {
+	var strays []string
+	for _, name := range hostNames(head) {
+		if _, kept := doc.Hosts.Get(name); kept {
+			continue
+		}
+		if name == p.removing {
+			removes = true
+			continue
+		}
+		strays = append(strays, name)
+	}
+	if len(strays) == 0 {
+		return removes, nil
+	}
+	cmds := make([]string, len(strays))
+	for i, name := range strays {
+		cmds[i] = "tilism host remove " + name
+	}
+	return false, fmt.Errorf("%w: %s. Run %s", ErrDropsHost, strings.Join(strays, ", "), strings.Join(cmds, " and "))
+}
+
+// checkAllKeys refuses a compiled policy whose threshold needs every one of its admin keys, unless the head has the same
+// threshold and number of keys, and then it warns. Refusing that would block every publish of such an owner, a removal among
+// them.
+func (p Publisher) checkAllKeys(head, doc policydoc.Doc) error {
+	err := keys.CheckAllKeys(int(doc.AdminThreshold), doc.AdminKeys.Len()) //nolint:gosec // G115: the threshold is at most 15
+	if err != nil && doc.AdminThreshold == head.AdminThreshold && doc.AdminKeys.Len() == head.AdminKeys.Len() {
+		say(p.Admin.Out, "Warning: %v.\n", err)
+		return nil
+	}
+	return err
+}
+
+// nextSources is the 1 owner of when the service's keys are taken, so that a saved pair is held to what a new one would be
+// made from. move is the 1 place that puts the CA fields of a document anywhere but the head's own ([CAMove.setOn]).
+func (p Publisher) nextSources(ctx context.Context, service *svc.Service, s keys.State, read coordinator.Signer, head policydoc.Parsed, servers int, move *CAMove) (policy.Sources, error) {
+	src := policy.NextSources(s, head.Doc(), head.Hash(), p.Admin.Now(), p.Life)
+	if move != nil {
+		if err := move.setOn(&src); err != nil {
+			return policy.Sources{}, err
+		}
+	}
+	if servers == 0 {
+		return src, nil
+	}
+	offered, err := coordinator.GetCoordinatorKeys(ctx, service, s.Tenant, read)
+	if err != nil {
+		return policy.Sources{}, fmt.Errorf("the policy names servers, which carry the coordination service's keys, and they could not be fetched: %w", err)
+	}
+	src.NarrowingKey, src.SyncKeys = offered.GetNarrowingKey(), policydoc.NewList(offered.GetSyncKeys()...)
+	return src, nil
+}
+
+// showChange marks and then counts what widens access, so that a mark that scrolled away is still told. When need is more
+// than the 1 key that this device signs with, the owner is told before anything else that the change is kept until the others
+// have signed it.
+func (p Publisher) showChange(head, next policydoc.Doc, diff []policy.Change, same bool, need int) {
+	say(p.Admin.Out, "Signing %s, which is version %d after version %d and expires %s.\n", nameLater, next.Version, head.Version, time.Unix(next.Expires, 0).UTC().Format(time.RFC3339))
+	if need > 1 {
+		say(p.Admin.Out, "This change needs %d of your admin keys, and this device signs 1 now, so it is kept on this device and nothing is sent until the others have signed it.\n", need)
+	}
+	switch {
+	case len(diff) == 0 && same:
+		say(p.Admin.Out, "It changes nothing in the policy, and gives it a new expiry.\n")
+		return
+	case len(diff) == 0:
+		say(p.Admin.Out, "It changes only the order of entries, which grants nothing new.\n")
+		return
+	}
+	widening := 0
+	for _, c := range diff {
+		say(p.Admin.Out, "%s\n", c)
+		if c.Widens {
+			widening++
+		}
+	}
+	say(p.Admin.Out, "%d of these changes widen access.\n", widening)
+}

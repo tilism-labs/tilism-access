@@ -1,0 +1,45 @@
+hosts:
+  web1:
+    target: ops@web1.example.test
+    sudo: true
+    tags: [web]
+  db1:
+    target: ops@db1.example.test
+    sudo: true
+    port: 2222
+    tags: [db]
+    root_account: rescue
+agents:
+  build-agent:
+    key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINY6O3agneXvVUDFvK48Phw+bTMoBmoVxadjTLf+FJ20 build-agent
+    from: 192.0.2.0/24
+roles:
+  deploy:
+    account: deploy
+    groups: [www-data]
+    sudo: ["/usr/bin/systemctl reload nginx"]
+  dba:
+    account: dba
+    sudo_as:
+      postgres: ["/usr/bin/pg_dump --schema-only"]
+grants:
+  - {who: owner, as: ops, on: "*"}
+  - {who: build-agent, as: deploy, on: "tag:web", ttl: 1h}
+  - {who: build-agent, as: dba, on: db1, ttl: 30m}
+  - {who: build-agent, as: rescue, on: db1, approval: required, max: 30m}
+  - {who: build-agent, as: root, on: "tag:web", envelope: true, ttl: 15m, commands: ["/usr/bin/id -un"]}
+delegations:
+  ci:
+    keys:
+      - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA2ClcBUxnnwKvqguPLKTgf62M9mJXZzDlLpUWBXfj3K ci-delegate
+    quorum: 1
+    expires: 2027-03-01T00:00:00Z
+    scope:
+      hosts: ["tag:web"]
+      kinds: [cert]
+      accounts: [deploy]
+      commands: ["/usr/local/bin/deploy"]
+      max_ttl: 1h
+break_glass:
+  - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKTKf3zU18lcpP/0UXnWpjgZW7l0u1W4FgXkauRN0WR4 emergency-1
+routine_sync_hours: 24

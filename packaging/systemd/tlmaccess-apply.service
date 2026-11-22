@@ -1,0 +1,40 @@
+[Unit]
+Description=tilism access: applies owner-signed SSH access to this server (root, no network)
+# Runs come back to back (path unit, timer, one-shots' pull); each is bounded by the spool's per-run caps and the path
+# unit's own trigger limit, so the default start limit (5 in 10 s) would only fail the unit and, with it, the path unit.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/tlmaccess-apply run
+# The run exits itself at its hard bound of 36 minutes, so this kill, 4 minutes later, reaches only a process that cannot
+# (one stuck in a read of a hung disk). A run that is killed inside a readmission walk loses its work back to the last
+# batch, so the bound is above the longest legitimate run. It is cmd.RunTimeout, which a test in internal/host/cmd holds
+# equal to this line.
+TimeoutStartSec=40min
+# One-shots of this binary run under these same properties (systemd-run), so the runner's one-shot allowlist must accept
+# every line below that is not named in TestOneShotAcceptsTheApplyUnitSandbox. GOMEMLIMIT keeps the heap well under MemoryMax.
+Environment=GOMEMLIMIT=48MiB
+NoNewPrivileges=yes
+PrivateTmp=yes
+# sshd's privilege separation directory. A host whose sshd starts on the first connection (Ubuntu's ssh.socket) has no
+# /run/sshd before it, and ProtectSystem=strict leaves /run read-only, so systemd makes the directory before each run and
+# leaves it writable. Preserve keeps it after this one-shot stops, for sshd to find.
+RuntimeDirectory=sshd
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+# What the run writes, plus the spool: useradd/usermod need /etc, /home, /var/log; /etc cannot be
+# narrowed to files, so the parts that load code or configure auth stay read-only below. This narrows what a bug can
+# reach; it is not containment (the process is root). Narrowing its capability set is a phase-2 item.
+ProtectHome=no
+ProtectSystem=strict
+ReadWritePaths=/etc /home /var/log /var/mail /var/spool/mail /var/lib/tilism-access
+ReadOnlyPaths=-/etc/pam.d -/etc/security -/etc/systemd -/etc/cron.d -/etc/cron.daily -/etc/cron.hourly -/etc/cron.weekly -/etc/cron.monthly -/etc/crontab -/etc/ld.so.preload -/etc/ld.so.conf -/etc/ld.so.conf.d -/etc/profile -/etc/profile.d -/etc/environment -/etc/sudoers -/etc/ssh/sshd_config -/etc/init.d -/etc/udev -/etc/apt -/etc/modprobe.d -/etc/modules-load.d -/etc/sysctl.d -/etc/sudo.conf -/etc/logrotate.d -/etc/logrotate.conf -/etc/update-motd.d -/etc/ld.so.cache -/etc/nsswitch.conf -/etc/polkit-1/rules.d -/etc/rc.local -/etc/default -/etc/bash.bashrc
+# No network (R56): no IP traffic, and no socket families but AF_UNIX (the login probe's socketpair and the control
+# sockets of the tools apply runs). The denial probe in every run checks that this holds.
+IPAddressDeny=any
+RestrictAddressFamilies=AF_UNIX
+# AF_UNIX would still reach a local resolver that does the lookup on apply's behalf (nss-resolve's varlink socket,
+# nscd): hidden, so a name in a config fails in the run and says so (P10), and apply has no DNS channel out.
+InaccessiblePaths=-/run/systemd/resolve -/run/nscd
+MemoryMax=256M

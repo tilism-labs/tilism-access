@@ -1,0 +1,120 @@
+//! The core of the decode-and-sign library: it decodes the documents a person signs, independently of the Go encoder
+//! that produced them, so that what the person sees is what the signature covers.
+//!
+//! This crate has no FFI and no `unsafe` code. The bindings for Swift and Kotlin live in the separate
+//! `tlmaccess-decode-ffi` crate, so that a bug in them cannot change what the decoder accepts.
+
+mod base64;
+mod batch;
+mod bundles;
+pub mod canonical;
+mod certificate;
+mod certificate_describe;
+mod certificate_rules;
+mod change;
+mod decoded;
+mod description;
+mod document;
+mod enrolment;
+pub mod follow;
+mod forget_first_publish;
+pub mod grants;
+mod head;
+mod host_cert;
+mod key_check;
+mod key_line;
+mod key_wire;
+pub mod keylist;
+pub mod names;
+mod namespaces;
+mod own_admin_key;
+mod pem;
+pub mod policy;
+mod readauth;
+mod readauth_audience;
+mod refusal;
+mod request;
+pub mod revocation;
+mod seal_key;
+mod show;
+mod sign_host_certs;
+mod sign_publish;
+pub mod sshsig;
+mod text;
+mod utc;
+mod wire;
+
+pub use batch::{BATCH_LIMIT, FramingFault};
+pub use bundles::BundleStore;
+pub use decoded::{AgentKey, Decoded, ToSign};
+pub use description::{Description, Detail, REASON_LIMIT};
+pub use forget_first_publish::ForgetFault;
+pub use head::{BundleHead, PolicyHead};
+pub use key_line::{Curve, KeyFault, KeyIdentity, KeyLine, KeyType};
+pub use refusal::{
+    BundleChainFault, BundleTieFault, CertFault, CertField, ChainFault, EntryFault, Field,
+    FrameFault, OwnKeyFault, PreimageFault, Refusal, StoredFault, TextFault, TieFault, TiedEntry,
+    TiedField, Undescribed,
+};
+pub use request::{Context, KeyRole, Subcommand};
+pub use seal_key::SealKey;
+pub use sign_host_certs::{HostCerts, HostCertsFault};
+pub use sign_publish::PublishFault;
+pub use text::{Quoted, Text, escape};
+
+/// The most stdin that [`decode`] reads for 1 call: the largest document the format allows, a policy or grants document
+/// of 4 MiB (spec/canonical-form.md "Limits"), plus 64 KiB for the length frame and the SSHSIG preimage. The decoder
+/// refuses longer input before it parses anything, so every caller has the same bound. A caller that reads stdin should
+/// stop at this many bytes plus 1 rather than buffer the rest.
+pub const STDIN_LIMIT: usize = (4 << 20) + (64 << 10);
+
+/// Decodes what a helper call is asked to sign, from the raw bytes of its stdin.
+///
+/// For `sign-publish` it reads the chunks of a publish (at most [`BATCH_LIMIT`] bytes), holds them to the checks of
+/// signer.md's "`sign-publish`", and describes the whole request once, with the documents' bytes to sign in the order of
+/// the helper's answer. `sign-first-publish` reads the same chunks for a tenant's first publish, which no stored policy
+/// precedes.
+///
+/// For `sign-host-certs` it reads the request line and the chunks (at most [`BATCH_LIMIT`] bytes), holds them to
+/// signer.md's "`sign-host-certs`" steps 1 to 5, and describes the whole request once, with the bytes to sign of each
+/// certificate in the order of the helper's answer. For `forget-first-publish` it reads no stdin: it holds the admin key and
+/// the stored policy to the hash and to not being published, and describes the approval, and nothing is signed.
+///
+/// For `sign` it first refuses stdin longer than [`STDIN_LIMIT`]. For `sign --message-stdin` it then splits the frame, parses the
+/// SSHSIG preimage with nothing left over, requires the algorithm `sha512` and a hash that is the sha512 of the
+/// message, refuses an admin key that the stored policy of the context does not list (except for a key check), and then
+/// describes the message by its namespace, if the context's key signs in that namespace. For a plain `sign` it refuses
+/// stdin that starts with `SSHSIG`, so no SSHSIG is signed without its message check, and otherwise holds the admin key
+/// to the stored policy, reads stdin as the to-be-signed bytes of a certificate that the context's admin key signed,
+/// with nothing left over, and describes it.
+///
+/// # Errors
+///
+/// Returns a [`Refusal`] for anything it cannot fully decode and describe. The helper must then sign nothing and show
+/// no prompt.
+pub fn decode(subcommand: Subcommand, context: &Context, stdin: &[u8]) -> Result<Decoded, Refusal> {
+    match subcommand {
+        Subcommand::SignPublish => sign_publish::decode(context, stdin),
+        Subcommand::SignFirstPublish => sign_publish::decode_first(context, stdin),
+        Subcommand::SignHostCerts => sign_host_certs::decode(context, stdin),
+        Subcommand::ForgetFirstPublish { hash } => forget_first_publish::decode(context, &hash),
+        Subcommand::Sign { message_stdin } => {
+            if stdin.len() > STDIN_LIMIT {
+                return Err(Refusal::InputTooLarge);
+            }
+            if stdin.is_empty() {
+                return Err(Refusal::EmptyInput);
+            }
+            if message_stdin {
+                let request = sshsig::open(stdin)?;
+                own_admin_key::hold_to_stored(context, Some(request.namespace))?;
+                namespaces::describe(context, &request)
+            } else if stdin.starts_with(sshsig::MAGIC) {
+                Err(Refusal::PlainSshsig)
+            } else {
+                own_admin_key::hold_to_stored(context, None)?;
+                certificate_describe::describe(context, stdin)
+            }
+        }
+    }
+}

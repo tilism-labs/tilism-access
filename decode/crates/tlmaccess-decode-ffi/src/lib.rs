@@ -1,0 +1,1063 @@
+//! The `UniFFI` bindings of `tlmaccess-decode`. They hold no logic of their own: every record is a copy of what the
+//! core's accessors return, and every refusal is the core's own message, including the refusal of a helper's own key
+//! that is not a key line, which [`decode`] takes as the line that the app holds and parses with the core's
+//! `KeyLine::parse`.
+//!
+//! The boundary the core keeps stays closed here. [`Decoded`] and [`ToSign`] are objects, not records: they have no
+//! exported constructor and their fields are private, so the Swift that `UniFFI` generates has no memberwise
+//! initializer for either, and the only way to get one from the library is [`decode`]. Swift can still subclass the
+//! generated class and fake one, which `UniFFI` cannot prevent, so the app copies a [`Decoded`] into types of its own
+//! before anything signs. [`Description`] and [`DetailField`] are records, because they are only shown to the owner: no
+//! exported function takes one, and no signature is made from one. They map 1 for 1 onto `Description` and
+//! `DetailField` of the Mac app's `AppCore` (see the adapter in the access-apps repository).
+
+use std::fmt;
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use tlmaccess_decode as core;
+
+uniffi::setup_scaffolding!();
+
+/// 1 labelled raw field for the details view.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DetailField {
+    pub label: String,
+    pub value: String,
+}
+
+impl From<&core::Detail> for DetailField {
+    fn from(detail: &core::Detail) -> Self {
+        Self {
+            label: detail.label().to_owned(),
+            value: detail.value().to_owned(),
+        }
+    }
+}
+
+/// What the owner reads before approving. Every text in it is non-empty printable ASCII, which the core checked.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Description {
+    pub reason: String,
+    pub kind: String,
+    pub headline: String,
+    pub change: Option<String>,
+    pub details: Vec<DetailField>,
+}
+
+impl From<&core::Description> for Description {
+    fn from(description: &core::Description) -> Self {
+        Self {
+            reason: description.reason().to_owned(),
+            kind: description.kind().to_owned(),
+            headline: description.headline().to_owned(),
+            change: description.change().map(str::to_owned),
+            details: description
+                .details()
+                .iter()
+                .map(DetailField::from)
+                .collect(),
+        }
+    }
+}
+
+/// 1 signature the helper makes if the owner approves: exactly the bytes the key signs, and their SSHSIG namespace, or
+/// `None` for certificate bytes. Only [`decode`] makes one.
+#[derive(Debug, PartialEq, Eq, uniffi::Object)]
+pub struct ToSign {
+    namespace: Option<String>,
+    bytes: Vec<u8>,
+}
+
+#[uniffi::export]
+impl ToSign {
+    /// The SSHSIG namespace of [`ToSign::bytes`], or `None` for certificate bytes.
+    #[must_use]
+    pub fn namespace(&self) -> Option<String> {
+        self.namespace.clone()
+    }
+
+    /// Exactly the bytes the key signs.
+    #[must_use]
+    pub fn bytes(&self) -> Vec<u8> {
+        self.bytes.clone()
+    }
+}
+
+impl From<&core::ToSign> for ToSign {
+    fn from(to_sign: &core::ToSign) -> Self {
+        Self {
+            namespace: to_sign.namespace().map(str::to_owned),
+            bytes: to_sign.bytes().to_vec(),
+        }
+    }
+}
+
+/// The policy that the app last signed: its version, the SHA-256 digest of its document, and the document, which are the
+/// app's `PolicyHead`. The app gives 1 to [`decode`] as the baseline of the next policy, and gets 1 back on [`Decoded`]
+/// for the policy it is about to sign. The core holds the rules of what a head is: its hash is 32 bytes, and it is
+/// checked against its document when it is used.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PolicyHead {
+    pub version: u64,
+    pub hash: Vec<u8>,
+    pub document: Vec<u8>,
+}
+
+impl From<&core::PolicyHead> for PolicyHead {
+    fn from(head: &core::PolicyHead) -> Self {
+        Self {
+            version: head.version(),
+            hash: head.hash().to_vec(),
+            document: head.document().to_vec(),
+        }
+    }
+}
+
+impl TryFrom<PolicyHead> for core::PolicyHead {
+    type Error = core::Refusal;
+
+    fn try_from(head: PolicyHead) -> Result<Self, Self::Error> {
+        Self::new(head.version, &head.hash, head.document)
+    }
+}
+
+/// The grants document that the app holds as the base of 1 server: its version, the SHA-256 digest of its document,
+/// and the document, as [`PolicyHead`] holds a policy. The app gives 1 to [`decode`] through its [`BundleStore`], when
+/// the decoder asks for the server of the grants document it is reading, and gets 1 back on [`Decoded`] for the
+/// document it is about to sign. The core holds the rules of what a head is.
+///
+/// `delegated` is for the app to set: it is true when the document came in under the namespace
+/// `tlmaccess-grants-delegated` in `follow`'s step 6, which the bytes of the document cannot say. A document that came in
+/// under `tlmaccess-grants`, and a bundle that this Mac signed, is not delegated. A bundle that has the version and the
+/// `previous` of a stored document replaces it only when it is delegated, and is described in full otherwise.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct StoredBundle {
+    pub version: u64,
+    pub hash: Vec<u8>,
+    pub document: Vec<u8>,
+    pub delegated: bool,
+}
+
+impl From<&core::BundleHead> for StoredBundle {
+    fn from(head: &core::BundleHead) -> Self {
+        Self {
+            version: head.version(),
+            hash: head.hash().to_vec(),
+            document: head.document().to_vec(),
+            delegated: head.delegated(),
+        }
+    }
+}
+
+impl TryFrom<StoredBundle> for core::BundleHead {
+    type Error = core::Refusal;
+
+    fn try_from(head: StoredBundle) -> Result<Self, Self::Error> {
+        Ok(Self::new(head.version, &head.hash, head.document)?.with_delegated(head.delegated))
+    }
+}
+
+/// The grants document that the app stores for `server` once the signature is made. The server is the document's own,
+/// because only the decoder reads it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SignedBundle {
+    pub server: String,
+    pub bundle: StoredBundle,
+}
+
+/// That the app could not read the grants document that it stored for a server. It is the 1 error that [`BundleStore`]
+/// answers with: the core refuses on it, because a grants document that is described in full when a base exists hides
+/// what it changes. Any other error that the foreign code throws arrives as this one.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
+pub enum BundleStoreError {
+    Unreadable,
+}
+
+impl fmt::Display for BundleStoreError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the stored grants document cannot be read")
+    }
+}
+
+impl From<uniffi::UnexpectedUniFFICallbackError> for BundleStoreError {
+    fn from(_: uniffi::UnexpectedUniFFICallbackError) -> Self {
+        Self::Unreadable
+    }
+}
+
+/// The grants documents that the app keeps, which the foreign code implements (the keychain of the Mac app). The decoder
+/// asks for the document of 1 server after it has read the server out of the grants document it is asked to sign.
+#[uniffi::export(with_foreign)]
+pub trait BundleStore: Send + Sync {
+    /// The base that the app holds for `server`, which is the document of `follow`'s step 6 or a bundle that this Mac
+    /// signed under the current baseline (signer.md, "Bundles"), or `None` when the app holds none. The core describes a
+    /// document against it only when the document follows it, or replaces it as a delegated document
+    /// ([`StoredBundle::delegated`]), and in full otherwise.
+    ///
+    /// # Errors
+    ///
+    /// [`BundleStoreError::Unreadable`] when the app cannot read what it stored, which is a refusal and never `None`.
+    fn stored(&self, server: String) -> Result<Option<StoredBundle>, BundleStoreError>;
+}
+
+/// The foreign store as the core asks for it. A failure of the store, and a head that is not 32 bytes of hash, are
+/// refusals: the core never describes in full for a store that cannot answer.
+struct ForeignStore(Arc<dyn BundleStore>);
+
+impl core::BundleStore for ForeignStore {
+    fn stored(&self, server: &str) -> Result<Option<core::BundleHead>, core::Refusal> {
+        self.0
+            .stored(server.to_owned())
+            .map_err(|_| core::Refusal::BundleStore)?
+            .map(core::BundleHead::try_from)
+            .transpose()
+    }
+}
+
+/// What the app keeps of a `sign-host-certs` request that decoded (signer.md, "`sign-host-certs`").
+///
+/// The decoder holds no state, so the app keeps the nonce: it refuses a request whose nonce it has seen, and spends the
+/// nonce before it shows the approval. On yes it records [`Decoded::publish_digest`] with the time of the approval,
+/// and `certificates` for 15 minutes, before it signs, and it answers `digest_line` and then 1 signature line for each
+/// of the decoded request's `to_sign`, in order.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct HostCerts {
+    /// The 32 bytes of the request's nonce.
+    pub nonce: Vec<u8>,
+    /// The Unix second at which the request expires, which the app keeps the nonce until.
+    pub expiry: i64,
+    /// The SHA-256 of the bytes to sign of each certificate, in the order of `to_sign`, which is the certificate record
+    /// that a `sign-publish` within 15 minutes is given.
+    pub certificates: Vec<Vec<u8>>,
+    /// The first line of the answer: `digest ` and 64 lower-case hexadecimal digits.
+    pub digest_line: String,
+}
+
+impl From<&core::HostCerts> for HostCerts {
+    fn from(host_certs: &core::HostCerts) -> Self {
+        Self {
+            nonce: host_certs.nonce().to_vec(),
+            expiry: host_certs.expiry(),
+            certificates: host_certs
+                .certificates()
+                .iter()
+                .map(|hash| hash.to_vec())
+                .collect(),
+            digest_line: host_certs.digest_line().to_owned(),
+        }
+    }
+}
+
+/// An agent's key that a policy adds or replaces, which the owner must pair before the app signs it (agentdoc.md, "The
+/// pairing code").
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct AgentKey {
+    /// The agent's name, as the policy spells it.
+    pub name: String,
+    /// The key line of the policy, whose wire form the pairing code binds.
+    pub key_line: String,
+}
+
+impl From<&core::AgentKey> for AgentKey {
+    fn from(key: &core::AgentKey) -> Self {
+        Self {
+            name: key.name().to_owned(),
+            key_line: key.line().to_owned(),
+        }
+    }
+}
+
+/// A request that decoded fully. Only [`decode`] makes one.
+#[derive(Debug, PartialEq, Eq, uniffi::Object)]
+pub struct Decoded {
+    description: Description,
+    to_sign: Vec<Arc<ToSign>>,
+    policy_head: Option<PolicyHead>,
+    agent_keys: Vec<AgentKey>,
+    bundle_heads: Vec<SignedBundle>,
+    publish_digest: Option<Vec<u8>>,
+    host_certs: Option<HostCerts>,
+}
+
+#[uniffi::export]
+impl Decoded {
+    /// What the owner reads before approving.
+    #[must_use]
+    pub fn description(&self) -> Description {
+        self.description.clone()
+    }
+
+    /// In the order of the signatures in the helper's answer.
+    #[must_use]
+    pub fn to_sign(&self) -> Vec<Arc<ToSign>> {
+        self.to_sign.clone()
+    }
+
+    /// For a policy document, the head that the app stores as the policy once the signature is made, and `None` for every
+    /// other request.
+    #[must_use]
+    pub fn policy_head(&self) -> Option<PolicyHead> {
+        self.policy_head.clone()
+    }
+
+    /// For a policy that the request signs or approves, each agent whose key the policy adds or replaces against the
+    /// stored policy, by name, and every agent when nothing is stored. That is the policy of `sign --message-stdin`, of
+    /// `sign-first-publish`, of `sign-publish` and of `sign-host-certs`. The app asks the owner for the pairing code of
+    /// each before it signs, and for `sign-host-certs` at that approval, because the `sign-publish` that follows may be
+    /// signed with no prompt. Empty for every other request.
+    #[must_use]
+    pub fn agent_keys(&self) -> Vec<AgentKey> {
+        self.agent_keys.clone()
+    }
+
+    /// For each grants document of the request, in the order that the request had them, its server and the head that the
+    /// app stores for that server once the signature is made. A publish has 1 for each server that it carries a grants
+    /// document for, and never 2 for 1 server, and a request with no grants document has none.
+    #[must_use]
+    pub fn bundle_heads(&self) -> Vec<SignedBundle> {
+        self.bundle_heads.clone()
+    }
+
+    /// For a `sign-publish` and a `sign-host-certs`, the 32 bytes that the helper's record of an approved publish holds
+    /// and that a later `sign-publish` is compared with: the SHA-256 of the policy pair, the bundles with their
+    /// `host_cert` left out, and the host-key pairs of the request, as the chunks framed them. `None` for every other
+    /// request, for a publish that carries a login certificate, and for a publish that leaves out a certificate that the
+    /// certificate record holds, because signer.md, "The checks", step 3 signs with no prompt only a request that "carries
+    /// no login certificate" and whose bundles carry every certified server's certificate.
+    ///
+    /// With a fresh record, `None` and any digest but the record's are a mismatch, which step 3 refuses with `refusing a
+    /// publish that is not the one approved`, so the owner gets no second prompt. With no fresh record, step 4's approval
+    /// runs whatever this returns.
+    #[must_use]
+    pub fn publish_digest(&self) -> Option<Vec<u8>> {
+        self.publish_digest.clone()
+    }
+
+    /// For a `sign-host-certs`, what the app keeps and answers with, and `None` for every other request.
+    #[must_use]
+    pub fn host_certs(&self) -> Option<HostCerts> {
+        self.host_certs.clone()
+    }
+}
+
+impl From<&core::Decoded> for Decoded {
+    fn from(decoded: &core::Decoded) -> Self {
+        Self {
+            description: Description::from(decoded.description()),
+            to_sign: decoded
+                .to_sign()
+                .iter()
+                .map(|to_sign| Arc::new(ToSign::from(to_sign)))
+                .collect(),
+            policy_head: decoded.policy_head().map(PolicyHead::from),
+            agent_keys: decoded.agent_keys().iter().map(AgentKey::from).collect(),
+            bundle_heads: decoded
+                .bundle_heads()
+                .iter()
+                .map(|(server, head)| SignedBundle {
+                    server: server.clone(),
+                    bundle: StoredBundle::from(head),
+                })
+                .collect(),
+            publish_digest: decoded.publish_digest().map(|digest| digest.to_vec()),
+            host_certs: decoded.host_certs().map(HostCerts::from),
+        }
+    }
+}
+
+/// Which of the device's keys a call uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum KeyRole {
+    Admin,
+    Read,
+}
+
+impl From<KeyRole> for core::KeyRole {
+    fn from(role: KeyRole) -> Self {
+        match role {
+            KeyRole::Admin => Self::Admin,
+            KeyRole::Read => Self::Read,
+        }
+    }
+}
+
+/// The helper subcommands that read stdin.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum Subcommand {
+    Sign {
+        message_stdin: bool,
+    },
+    /// `sign-publish`: the chunks of a publish after the first. Its stdin is read to [`batch_stdin_limit`] bytes.
+    SignPublish,
+    /// `sign-first-publish`: the same chunks, for a tenant's first publish, which no stored policy precedes. Its stdin is
+    /// read to [`batch_stdin_limit`] bytes.
+    SignFirstPublish,
+    /// `sign-host-certs`: the request line, the chunks of the publish that follows and the host certificates. Its stdin is
+    /// read to [`batch_stdin_limit`] bytes. A request of another version is [`DecodeError::UnknownCommand`].
+    SignHostCerts,
+    /// `forget-first-publish <hash>`: `hash` is the argument as the app was given it, and stdin is not read. The answer has
+    /// nothing to sign.
+    ForgetFirstPublish {
+        hash: String,
+    },
+}
+
+impl From<Subcommand> for core::Subcommand {
+    fn from(subcommand: Subcommand) -> Self {
+        match subcommand {
+            Subcommand::Sign { message_stdin } => Self::Sign { message_stdin },
+            Subcommand::SignPublish => Self::SignPublish,
+            Subcommand::SignFirstPublish => Self::SignFirstPublish,
+            Subcommand::SignHostCerts => Self::SignHostCerts,
+            Subcommand::ForgetFirstPublish { hash } => Self::ForgetFirstPublish { hash },
+        }
+    }
+}
+
+/// Why the decoder will not describe a request. The helper signs nothing and shows no prompt.
+///
+/// `message` is the line the core writes for the refusal, which clips and escapes any text from the input, so it is safe
+/// to show. Every refusal but 1 is [`DecodeError::Refused`], because the signer protocol gives a helper's refusals 1
+/// status (any non-zero) and puts the reason on stderr, so nothing downstream branches on which refusal it was. The 1
+/// other, [`DecodeError::UnknownCommand`], is the one that the protocol gives status 2.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
+pub enum DecodeError {
+    Refused {
+        message: String,
+    },
+    /// The core's `Refusal::UnknownCommand`: a request of a version that this decoder does not implement. The signer
+    /// protocol answers it `unknown command` with exit status 2, which is how its caller learns to fall back, so the app
+    /// exits 2 on it and 1 on [`DecodeError::Refused`].
+    UnknownCommand,
+}
+
+impl fmt::Display for DecodeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Refused { message } => f.write_str(message),
+            Self::UnknownCommand => f.write_str(&core::Refusal::UnknownCommand.to_string()),
+        }
+    }
+}
+
+impl From<&core::Refusal> for DecodeError {
+    fn from(refusal: &core::Refusal) -> Self {
+        match refusal {
+            core::Refusal::UnknownCommand => Self::UnknownCommand,
+            other => Self::Refused {
+                message: other.to_string(),
+            },
+        }
+    }
+}
+
+/// The time `at` in whole Unix seconds, with the fraction dropped, as the core's `Context::new` takes it. A time before
+/// 1970, or one that `i64` seconds do not hold, is the core's `Refusal::Clock`.
+fn unix_seconds(at: SystemTime) -> Result<i64, core::Refusal> {
+    at.duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|since| i64::try_from(since.as_secs()).ok())
+        .ok_or(core::Refusal::Clock)
+}
+
+/// Decodes what a helper call is asked to sign, from the raw bytes of its stdin. It is the core's `decode`, with the
+/// own key parsed by the core's `KeyLine::parse` first: see there for what it refuses.
+///
+/// `own_key` is the OpenSSH key line of the key this call signs with, the line the app holds for it. The core signs a
+/// certificate only when that key is the certificate's signature key. The core reads the time from the system clock
+/// of this call, so that the app cannot pass a time that it chose.
+///
+/// `policy` is the policy that the app last signed, or `None` when it has signed none. The core describes a policy
+/// document as the change against it, and refuses a `policy` that is not what its hash and version say.
+///
+/// `baseline_origin` is how the app came to hold `policy` (the `origin` of its stored [`Baseline`]), or `None` when it
+/// says nothing of it. Only `forget-first-publish` reads it, and it refuses a baseline that the coordinator published:
+/// one that `follow` took, or one that this Mac signed and a `follow` has matched. With `None` the baseline is taken as
+/// unpublished, so the app gives the origin whenever it holds a policy.
+///
+/// `tenant` is the coordinator's ID of the tenant that this device is enrolled in, a UUID of 36 bytes in lower case, or
+/// `None` when the app has none. A read or call token is signed only for the tenant of the `policy` when there is one,
+/// and otherwise only for `tenant`. When both are given and differ, no token is signed, and with neither the read key
+/// signs none. A first policy is refused when `tenant` is given and the policy is for another tenant.
+///
+/// `bundles` is where the app keeps the base of each server, or `None` when it keeps none. The core asks it for the
+/// document of the server that a grants document is for, once it has read the server, and describes the document as the
+/// change against the answer when it follows or replaces it, and in full otherwise. A grants document is signed only as
+/// the compile of the `policy`, so it is refused when `policy` is `None`, whatever `bundles` is.
+///
+/// `certificate_record` is the SHA-256 of the bytes to sign of each host certificate that this helper signed in
+/// `sign-host-certs` in the last 15 minutes, 32 bytes each, or empty when it holds none. A bundle of a `sign-publish`
+/// that carries a `host_cert` is signed only when the hash of that certificate's bytes to sign is in it, so the app gives
+/// the record that is still fresh and spends it after the request.
+///
+/// # Errors
+///
+/// Returns [`DecodeError::Refused`] for anything the core refuses, for an `own_key` that is not a key line, which the
+/// core refuses as `Refusal::OwnKey`, for a `policy` or a `baseline_origin` whose hash is not 32 bytes, for a `tenant`
+/// that is not a UUID, which is `Refusal::TenantId`, for a clock that holds no time since 1970, which is `Refusal::Clock`, and for a
+/// `bundles` that fails or gives a document whose hash is not 32 bytes, which is `Refusal::BundleStore` and
+/// `Refusal::StoredBundle`, and for a `certificate_record` of a hash that is not 32 bytes, which is
+/// `Refusal::CertificateRecord`.
+#[uniffi::export]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "UniFFI lowers bytes and strings only as owned values"
+)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each argument is 1 piece of the state that the app keeps, and the app gives them as they are"
+)]
+pub fn decode(
+    subcommand: Subcommand,
+    role: KeyRole,
+    own_key: String,
+    policy: Option<PolicyHead>,
+    baseline_origin: Option<BaselineOrigin>,
+    tenant: Option<String>,
+    bundles: Option<Arc<dyn BundleStore>>,
+    certificate_record: Vec<Vec<u8>>,
+    stdin: Vec<u8>,
+) -> Result<Arc<Decoded>, DecodeError> {
+    let key =
+        core::KeyLine::parse(&own_key).map_err(|_| DecodeError::from(&core::Refusal::OwnKey))?;
+    let now = unix_seconds(SystemTime::now()).map_err(|refusal| DecodeError::from(&refusal))?;
+    let mut context = core::Context::new(role.into(), &key, now);
+    if let Some(head) = policy {
+        let head =
+            core::PolicyHead::try_from(head).map_err(|refusal| DecodeError::from(&refusal))?;
+        context = context.with_policy(head);
+    }
+    if let Some(origin) = baseline_origin {
+        let origin = core::follow::Origin::try_from(origin)
+            .map_err(|refusal| DecodeError::from(&refusal))?;
+        context = context.with_baseline_origin(origin);
+    }
+    if let Some(id) = tenant {
+        context = context
+            .with_tenant(&id)
+            .map_err(|refusal| DecodeError::from(&refusal))?;
+    }
+    if let Some(store) = bundles {
+        context = context.with_bundles(Arc::new(ForeignStore(store)));
+    }
+    context = context
+        .with_certificate_record(certificate_record)
+        .map_err(|refusal| DecodeError::from(&refusal))?;
+    core::decode(subcommand.into(), &context, &stdin)
+        .map(|decoded| Arc::new(Decoded::from(&decoded)))
+        .map_err(|refusal| DecodeError::from(&refusal))
+}
+
+/// How the app came to hold its baseline, which `follow`'s step 4 reads. It is the core's `Origin`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum BaselineOrigin {
+    /// A version that `follow` verified.
+    Followed,
+    /// A version that this Mac signed. `before` is the baseline before it, or `None` for a first policy, and `matched`
+    /// is whether an entry of a `follow` has had its hash since.
+    Signed {
+        before: Option<PolicyHead>,
+        matched: bool,
+    },
+}
+
+/// The policy that the app holds as its baseline and how it came to hold it, which the app gives to [`follow`] and stores
+/// again from its answer.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Baseline {
+    pub head: PolicyHead,
+    pub origin: BaselineOrigin,
+}
+
+impl From<&core::follow::Origin> for BaselineOrigin {
+    fn from(origin: &core::follow::Origin) -> Self {
+        match origin {
+            core::follow::Origin::Followed => Self::Followed,
+            core::follow::Origin::Signed { before, matched } => Self::Signed {
+                before: before.as_ref().map(PolicyHead::from),
+                matched: *matched,
+            },
+        }
+    }
+}
+
+impl TryFrom<BaselineOrigin> for core::follow::Origin {
+    type Error = core::Refusal;
+
+    fn try_from(origin: BaselineOrigin) -> Result<Self, Self::Error> {
+        Ok(match origin {
+            BaselineOrigin::Followed => Self::Followed,
+            BaselineOrigin::Signed { before, matched } => Self::Signed {
+                before: before.map(core::PolicyHead::try_from).transpose()?,
+                matched,
+            },
+        })
+    }
+}
+
+impl From<&core::follow::Baseline> for Baseline {
+    fn from(baseline: &core::follow::Baseline) -> Self {
+        Self {
+            head: PolicyHead::from(&baseline.head),
+            origin: BaselineOrigin::from(&baseline.origin),
+        }
+    }
+}
+
+impl TryFrom<Baseline> for core::follow::Baseline {
+    type Error = core::Refusal;
+
+    fn try_from(baseline: Baseline) -> Result<Self, Self::Error> {
+        Ok(Self {
+            head: core::PolicyHead::try_from(baseline.head)?,
+            origin: core::follow::Origin::try_from(baseline.origin)?,
+        })
+    }
+}
+
+/// What the second check said of 1 signature (sshsig.md, "The second check").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum Verdict {
+    /// The check accepted the signature.
+    Good,
+    /// The check ran to its end and failed, which includes a key other than the one expected, a bad signature, another
+    /// namespace and a signature or a key that the check cannot parse.
+    Refused,
+    /// The check did not run to its end, such as a crash, a resource failure, a timeout or a callback that never
+    /// answered.
+    NoVerdict,
+}
+
+impl From<Verdict> for core::follow::Verdict {
+    fn from(verdict: Verdict) -> Self {
+        match verdict {
+            Verdict::Good => Self::Good,
+            Verdict::Refused => Self::Refused,
+            Verdict::NoVerdict => Self::NoVerdict,
+        }
+    }
+}
+
+/// That the app could not run the second check at all. It is the 1 error that [`SecondVerifier`] answers with, and the
+/// core takes it as no verdict. Any other error that the foreign code throws arrives as this one.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
+pub enum SecondVerifierError {
+    Failed,
+}
+
+impl fmt::Display for SecondVerifierError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the second check could not run")
+    }
+}
+
+impl From<uniffi::UnexpectedUniFFICallbackError> for SecondVerifierError {
+    fn from(_: uniffi::UnexpectedUniFFICallbackError) -> Self {
+        Self::Failed
+    }
+}
+
+/// The second check of a signature, which the foreign code implements: `ssh-keygen -Y verify` on the Mac, and pkg/sshsig
+/// on the iPhone (sshsig.md, "The second check"). The core calls it for each signature that its own check accepted,
+/// before it moves the baseline.
+#[uniffi::export(with_foreign)]
+pub trait SecondVerifier: Send + Sync {
+    /// Whether `signature`, an armored SSHSIG, is a good signature in `namespace` over `message` by `allowed_key`, which
+    /// is a key without a comment, `<key type> <base64 key>`, and the only key that the check trusts.
+    ///
+    /// # Errors
+    ///
+    /// [`SecondVerifierError::Failed`] when the check cannot run, which the core takes as [`Verdict::NoVerdict`].
+    fn verify(
+        &self,
+        namespace: String,
+        message: Vec<u8>,
+        signature: Vec<u8>,
+        allowed_key: String,
+    ) -> Result<Verdict, SecondVerifierError>;
+}
+
+/// The foreign verifier as the core calls it. A check that cannot run is no verdict.
+struct ForeignVerifier(Arc<dyn SecondVerifier>);
+
+impl core::follow::SecondVerifier for ForeignVerifier {
+    fn verify(
+        &self,
+        namespace: &str,
+        message: &[u8],
+        signature: &[u8],
+        allowed_key: &core::KeyLine,
+    ) -> core::follow::Verdict {
+        self.0
+            .verify(
+                namespace.to_owned(),
+                message.to_vec(),
+                signature.to_vec(),
+                allowed_key.key_text(),
+            )
+            .map_or(
+                core::follow::Verdict::NoVerdict,
+                core::follow::Verdict::from,
+            )
+    }
+}
+
+/// A policy version that `follow` crossed: what it changed against the version before it, which the next approval shows.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct CrossedVersion {
+    pub version: u64,
+    /// `sha256:` and 64 lower-case hexadecimal digits.
+    pub hash: String,
+    pub change: String,
+    pub details: Vec<DetailField>,
+}
+
+impl From<&core::follow::Crossed> for CrossedVersion {
+    fn from(crossed: &core::follow::Crossed) -> Self {
+        Self {
+            version: crossed.version(),
+            hash: crossed.hash().to_owned(),
+            change: crossed.change().to_owned(),
+            details: crossed.details().iter().map(DetailField::from).collect(),
+        }
+    }
+}
+
+/// The version of this Mac that another device's version took the place of, which the next approval names as not
+/// published.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ReplacedVersion {
+    pub version: u64,
+    pub hash: String,
+}
+
+/// What `follow` did. The app stores `baseline`, and when `moved` it first drops every base that it holds and then
+/// stores `bases`. It prints `answer` when there is one, and otherwise exits non-zero with `refusal` on stderr. A refusal
+/// is not an error here, because the entries before it have moved the baseline and the app stores that.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FollowResult {
+    pub baseline: Option<Baseline>,
+    pub moved: bool,
+    pub crossed: Vec<CrossedVersion>,
+    pub replaced: Option<ReplacedVersion>,
+    /// The base of each server whose run passed. `delegated` is set from the namespace of the run's last entry.
+    pub bases: Vec<SignedBundle>,
+    /// The answer line, `policy <version> <hash>` or `policy none`, with no line feed.
+    pub answer: Option<String>,
+    /// The core's refusal text, which is signer.md's.
+    pub refusal: Option<String>,
+}
+
+impl From<&core::follow::Followed> for FollowResult {
+    fn from(followed: &core::follow::Followed) -> Self {
+        Self {
+            baseline: followed.baseline().map(Baseline::from),
+            moved: followed.moved(),
+            crossed: followed
+                .crossed()
+                .iter()
+                .map(CrossedVersion::from)
+                .collect(),
+            replaced: followed.replaced().map(|replaced| ReplacedVersion {
+                version: replaced.version(),
+                hash: replaced.hash().to_owned(),
+            }),
+            bases: followed
+                .bases()
+                .iter()
+                .map(|base| SignedBundle {
+                    server: base.server().to_owned(),
+                    bundle: StoredBundle::from(base.head()),
+                })
+                .collect(),
+            answer: followed.answer(),
+            refusal: followed.refusal().map(ToString::to_string),
+        }
+    }
+}
+
+/// Follows the policy chain that other devices published, from the app's baseline, and reads the grants documents that the
+/// bundles of the next publish follow (signer.md, "`follow`"). It is the core's `follow` and stores nothing.
+///
+/// `baseline` is the policy that the app holds, with how it came to hold it, or `None` when it holds none. `stdin` is the
+/// helper's whole input, at most [`follow_stdin_limit`] bytes. `verifier` runs the second check.
+///
+/// # Errors
+///
+/// [`DecodeError::Refused`] for a `baseline` whose hash is not 32 bytes. Every other refusal is in the result.
+#[uniffi::export]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "UniFFI lowers bytes and records only as owned values"
+)]
+pub fn follow(
+    baseline: Option<Baseline>,
+    stdin: Vec<u8>,
+    verifier: Arc<dyn SecondVerifier>,
+) -> Result<FollowResult, DecodeError> {
+    let baseline = baseline
+        .map(core::follow::Baseline::try_from)
+        .transpose()
+        .map_err(|refusal| DecodeError::from(&refusal))?;
+    let followed = core::follow::follow(baseline.as_ref(), &stdin, &ForeignVerifier(verifier));
+    Ok(FollowResult::from(&followed))
+}
+
+/// The most stdin that [`follow`] reads for 1 call, so the app reads it from here and stops at that many bytes plus 1.
+#[uniffi::export]
+#[must_use]
+pub fn follow_stdin_limit() -> u64 {
+    core::follow::FOLLOW_LIMIT as u64
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use std::sync::Arc;
+
+    use super::{
+        Baseline, BaselineOrigin, BundleStore, BundleStoreError, DecodeError, ForeignStore,
+        ForeignVerifier, PolicyHead, SecondVerifier, SecondVerifierError, StoredBundle, Subcommand,
+        UNIX_EPOCH, Verdict, core, unix_seconds,
+    };
+
+    /// A store that answers every server with the same thing.
+    struct Fixed(Result<Option<StoredBundle>, BundleStoreError>);
+
+    impl BundleStore for Fixed {
+        fn stored(&self, _server: String) -> Result<Option<StoredBundle>, BundleStoreError> {
+            self.0.clone()
+        }
+    }
+
+    fn asked(
+        answer: Result<Option<StoredBundle>, BundleStoreError>,
+    ) -> Result<Option<core::BundleHead>, core::Refusal> {
+        core::BundleStore::stored(&ForeignStore(Arc::new(Fixed(answer))), "s1")
+    }
+
+    #[test]
+    fn a_stored_bundle_crosses_the_boundary_as_it_is_and_a_store_that_fails_or_lies_is_a_refusal() {
+        let record = StoredBundle {
+            version: 3,
+            hash: vec![0xcd; 32],
+            document: b"{}".to_vec(),
+            delegated: true,
+        };
+        let head = asked(Ok(Some(record.clone())))
+            .expect("a head")
+            .expect("a stored bundle");
+        assert!(head.delegated());
+        assert_eq!(StoredBundle::from(&head), record);
+        assert_eq!(asked(Ok(None)), Ok(None));
+
+        assert_eq!(
+            asked(Err(BundleStoreError::Unreadable)),
+            Err(core::Refusal::BundleStore)
+        );
+        let short = StoredBundle {
+            hash: vec![0; 31],
+            ..record
+        };
+        assert_eq!(
+            asked(Ok(Some(short))),
+            Err(core::Refusal::StoredBundle(core::StoredFault::HashLength))
+        );
+    }
+
+    #[test]
+    fn a_policy_head_crosses_the_boundary_as_it_is_and_a_hash_that_is_not_32_bytes_is_refused() {
+        let record = PolicyHead {
+            version: 7,
+            hash: vec![0xab; 32],
+            document: b"{}".to_vec(),
+        };
+        let head = core::PolicyHead::try_from(record.clone()).expect("a head of a 32-byte hash");
+        assert_eq!(PolicyHead::from(&head), record);
+
+        for length in [0, 31, 33] {
+            let short = PolicyHead {
+                hash: vec![0; length],
+                ..record.clone()
+            };
+            assert_eq!(
+                core::PolicyHead::try_from(short),
+                Err(core::Refusal::StoredPolicy(core::StoredFault::HashLength)),
+                "a hash of {length} bytes"
+            );
+        }
+    }
+
+    #[test]
+    fn a_baseline_crosses_the_boundary_as_it_is_and_a_hash_that_is_not_32_bytes_is_refused() {
+        let head = PolicyHead {
+            version: 7,
+            hash: vec![0xab; 32],
+            document: b"{}".to_vec(),
+        };
+        let record = Baseline {
+            head: head.clone(),
+            origin: BaselineOrigin::Signed {
+                before: Some(head),
+                matched: true,
+            },
+        };
+        let baseline =
+            core::follow::Baseline::try_from(record.clone()).expect("a baseline of 32-byte hashes");
+        assert_eq!(Baseline::from(&baseline), record);
+
+        let short_before = Baseline {
+            origin: BaselineOrigin::Signed {
+                before: Some(PolicyHead {
+                    hash: vec![0; 31],
+                    ..record.head.clone()
+                }),
+                matched: false,
+            },
+            ..record
+        };
+        assert_eq!(
+            core::follow::Baseline::try_from(short_before),
+            Err(core::Refusal::StoredPolicy(core::StoredFault::HashLength))
+        );
+    }
+
+    /// A verifier whose check cannot run.
+    struct Broken;
+
+    impl SecondVerifier for Broken {
+        fn verify(
+            &self,
+            _namespace: String,
+            _message: Vec<u8>,
+            _signature: Vec<u8>,
+            _allowed_key: String,
+        ) -> Result<Verdict, SecondVerifierError> {
+            Err(SecondVerifierError::Failed)
+        }
+    }
+
+    #[test]
+    fn a_second_check_that_cannot_run_is_no_verdict_and_never_a_good_one() {
+        let key = core::KeyLine::parse(
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBG3c9B02GKG5KwL91+XmbQZXmD7Oidj0C2I6UMoiCqV",
+        )
+        .expect("a key line");
+        let verdict = core::follow::SecondVerifier::verify(
+            &ForeignVerifier(Arc::new(Broken)),
+            "tlmaccess-policy",
+            b"message",
+            b"signature",
+            &key,
+        );
+        assert_eq!(verdict, core::follow::Verdict::NoVerdict);
+    }
+
+    /// A verifier that gives 1 verdict and holds what it was asked.
+    struct Answers(Verdict, std::sync::Mutex<Vec<Asked>>);
+
+    /// The namespace, message, signature and key text of 1 call.
+    type Asked = (String, Vec<u8>, Vec<u8>, String);
+
+    impl SecondVerifier for Answers {
+        fn verify(
+            &self,
+            namespace: String,
+            message: Vec<u8>,
+            signature: Vec<u8>,
+            allowed_key: String,
+        ) -> Result<Verdict, SecondVerifierError> {
+            self.1
+                .lock()
+                .expect("a lock")
+                .push((namespace, message, signature, allowed_key));
+            Ok(self.0)
+        }
+    }
+
+    #[test]
+    fn each_verdict_and_each_argument_of_the_second_check_crosses_the_boundary_as_it_is() {
+        let text =
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBG3c9B02GKG5KwL91+XmbQZXmD7Oidj0C2I6UMoiCqV";
+        let key = core::KeyLine::parse(text).expect("a key line");
+        for (given, want) in [
+            (Verdict::Good, core::follow::Verdict::Good),
+            (Verdict::Refused, core::follow::Verdict::Refused),
+            (Verdict::NoVerdict, core::follow::Verdict::NoVerdict),
+        ] {
+            let answers = Arc::new(Answers(given, std::sync::Mutex::default()));
+            let verdict = core::follow::SecondVerifier::verify(
+                &ForeignVerifier(answers.clone()),
+                "tlmaccess-policy",
+                b"message",
+                b"signature",
+                &key,
+            );
+            assert_eq!(verdict, want);
+            assert_eq!(
+                *answers.1.lock().expect("a lock"),
+                [(
+                    "tlmaccess-policy".to_owned(),
+                    b"message".to_vec(),
+                    b"signature".to_vec(),
+                    text.to_owned()
+                )]
+            );
+        }
+    }
+
+    #[test]
+    fn only_a_request_of_an_unknown_version_crosses_as_unknown_command_and_the_subcommands_cross_as_they_are()
+     {
+        let unknown = DecodeError::from(&core::Refusal::UnknownCommand);
+        assert_eq!(unknown, DecodeError::UnknownCommand);
+        assert_eq!(unknown.to_string(), "unknown command");
+        let other = DecodeError::from(&core::Refusal::EmptyInput);
+        assert_eq!(
+            other,
+            DecodeError::Refused {
+                message: core::Refusal::EmptyInput.to_string()
+            }
+        );
+        assert_eq!(
+            core::Subcommand::from(Subcommand::SignHostCerts),
+            core::Subcommand::SignHostCerts
+        );
+        let hash = "sha256:00".to_owned();
+        assert_eq!(
+            core::Subcommand::from(Subcommand::ForgetFirstPublish { hash: hash.clone() }),
+            core::Subcommand::ForgetFirstPublish { hash }
+        );
+    }
+
+    #[test]
+    fn the_clock_is_whole_seconds_since_1970_and_refuses_what_that_does_not_hold() {
+        let fractional = UNIX_EPOCH + Duration::new(1_700_000_000, 999_000_000);
+        assert_eq!(unix_seconds(fractional), Ok(1_700_000_000));
+        assert_eq!(
+            unix_seconds(UNIX_EPOCH - Duration::from_secs(1)),
+            Err(core::Refusal::Clock)
+        );
+        // 2^63 seconds is 1 more than `i64` holds. A platform whose `SystemTime` cannot reach it has no such clock.
+        if let Some(late) = UNIX_EPOCH.checked_add(Duration::from_secs(1 << 63)) {
+            assert_eq!(unix_seconds(late), Err(core::Refusal::Clock));
+        }
+    }
+}
+
+/// The most stdin that [`decode`] reads for a `sign`, so the app reads it from here and keeps no copy of its own.
+#[uniffi::export]
+#[must_use]
+pub fn stdin_limit() -> u64 {
+    core::STDIN_LIMIT as u64
+}
+
+/// The most stdin that [`decode`] reads for `sign-publish`, `sign-first-publish` and `sign-host-certs`, so the app reads
+/// it from here and keeps no copy of its own.
+#[uniffi::export]
+#[must_use]
+pub fn batch_stdin_limit() -> u64 {
+    core::BATCH_LIMIT as u64
+}

@@ -1,0 +1,328 @@
+package bundle
+
+import (
+	"errors"
+	"strconv"
+	"testing"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+)
+
+func signedGrants(t *testing.T, namespace string, g Grants, signers ...int) Parsed {
+	t.Helper()
+	var keys []ssh.Signer
+	var trusted []ssh.PublicKey
+	for _, n := range signers {
+		s, err := ssh.NewSignerFromKey(testSeed(n))
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys = append(keys, s)
+		trusted = append(trusted, s.PublicKey())
+	}
+	p, err := Parse(verifyBy(t, namespace, grantsBytes(t, g), trusted, keys...))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	return p
+}
+
+func TestCheckChainHoldsADocumentToTheAppliedHeadAndItsOwnerSigners(t *testing.T) {
+	applied := signedGrants(t, NamespaceGrants, baseGrants(), 1, 2)
+	head := applied.Head()
+	asDelegated := head
+	asDelegated.Delegated, asDelegated.Version, asDelegated.Previous, asDelegated.Hash = true, 3, head.Hash, "sha256:"+zeros(63)+"d"
+	next := func(version uint64, previous string, edit func(*Grants)) Grants {
+		g := baseGrants()
+		g.Version, g.Previous = version, previous
+		if edit != nil {
+			edit(&g)
+		}
+		return g
+	}
+	const owner, delegated = NamespaceGrants, NamespaceGrantsDelegated
+	for _, row := range []struct {
+		name      string
+		head      Head
+		namespace string
+		doc       Grants
+		signers   []int
+		replaced  bool
+		want      error
+		replaces  bool
+	}{
+		{name: "an owner document that follows", head: head, namespace: owner, doc: next(3, head.Hash, nil), signers: []int{1, 2}},
+		{name: "an owner step of 1,000", head: head, namespace: owner, doc: next(1002, head.Hash, nil), signers: []int{1, 2}},
+		{name: "an owner step of 1,001", head: head, namespace: owner, doc: next(1003, head.Hash, nil), signers: []int{1, 2}, want: ErrStep},
+		{name: "a delegated document that follows", head: head, namespace: delegated, doc: next(3, head.Hash, nil), signers: []int{8, 9}},
+		{name: "a delegated step of 2", head: head, namespace: delegated, doc: next(4, head.Hash, nil), signers: []int{8, 9}, want: ErrStep},
+		{name: "a previous that is not the applied hash", head: head, namespace: owner, doc: next(3, "sha256:"+zeros(64), nil), signers: []int{1, 2}, want: ErrChain},
+		{name: "1 of 2 admin signers", head: head, namespace: owner, doc: next(3, head.Hash, nil), signers: []int{1}, want: ErrQuorum},
+		{name: "a step over 1,000 and 1 of 2 admin signers", head: head, namespace: owner, doc: next(1003, head.Hash, nil), signers: []int{1}, want: ErrStep},
+
+		{name: "a document for another tenant", head: head, namespace: owner, doc: next(3, head.Hash, func(g *Grants) { g.Tenant = tenantB }), signers: []int{1, 2}, want: ErrScope},
+		{name: "a document for another server", head: head, namespace: owner, doc: next(3, head.Hash, onServer("s3")), signers: []int{1, 2}, want: ErrScope},
+		{name: "a document that an owner replaced", head: head, namespace: delegated, doc: next(3, head.Hash, nil), signers: []int{8, 9}, replaced: true, want: ErrReplaced},
+		{name: "an owner document at the version of an applied owner one", head: head, namespace: owner, doc: next(2, head.Previous, nil), signers: []int{1, 2}, want: ErrStale},
+		{name: "an owner document with the previous and version of an applied delegated one", head: asDelegated, namespace: owner,
+			doc: next(3, head.Hash, nil), signers: []int{1, 2}, replaces: true},
+		{name: "the same, with 1 signer", head: asDelegated, namespace: owner, doc: next(3, head.Hash, nil), signers: []int{1}, want: ErrQuorum},
+		{name: "a delegated document at the version of an applied delegated one", head: asDelegated, namespace: delegated,
+			doc: next(3, head.Hash, nil), signers: []int{8, 9}, want: ErrStale},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			p := signedGrants(t, row.namespace, row.doc, row.signers...)
+			var replaced []string
+			if row.replaced {
+				replaced = []string{p.Hash()}
+			}
+			step, err := checkChain(row.head, p, replaced)
+			if !errors.Is(err, row.want) {
+				t.Fatalf("checkChain = %v; want %v", err, row.want)
+			}
+			if want := map[bool]string{true: row.head.Hash}[row.replaces]; err == nil && step.Replaces != want {
+				t.Errorf("Step.Replaces = %q; want %q", step.Replaces, want)
+			}
+		})
+	}
+	t.Run("a revocation record", func(t *testing.T) {
+		ver, _ := verify(t, NamespaceRevokeOwner, []byte(revocationDoc(t, KindRevokeOwner)))
+		p, err := Parse(ver)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := checkChain(head, p, nil); !errors.Is(err, ErrInvalid) {
+			t.Errorf("checkChain = %v; want ErrInvalid", err)
+		}
+	})
+}
+
+func onServer(name string) func(*Grants) {
+	return func(g *Grants) {
+		g.Server = name
+		d, _ := g.Delegations.Get("ci")
+		d.Scope.Hosts = NewList("s2", name)
+		g.Delegations = put(g.Delegations, "ci", d)
+	}
+}
+
+func zeros(n int) string {
+	b := make([]byte, n)
+	for i := range b {
+		b[i] = '0'
+	}
+	return string(b)
+}
+
+type dssType struct{ ssh.PublicKey }
+
+func (dssType) Type() string { return "ssh-dss" }
+
+func TestNewAnchorRefusesAnAnchorThatCouldNotHaveBeenEnrolled(t *testing.T) {
+	twin := twinOf(pub(1))
+	for _, row := range []struct {
+		name      string
+		tenant    string
+		server    string
+		keys      []ssh.PublicKey
+		threshold int
+		want      error
+	}{
+		{"2 keys and a threshold of 2", tenantA, "s2", pubs(1, 2), 2, nil},
+		{"a tenant that is a host name", "a1.example.test", "s2", pubs(1, 2), 2, ErrName},
+		{"a server that is no host name", tenantA, "S 2", pubs(1, 2), 2, ErrName},
+		{"15 keys and a threshold of 15", tenantA, "s2", pubs(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15), 15, nil},
+		{"no key", tenantA, "s2", nil, 1, ErrInvalid},
+		{"a nil key", tenantA, "s2", []ssh.PublicKey{pub(1), nil}, 1, ErrKey},
+		{"a threshold of 0", tenantA, "s2", pubs(1, 2), 0, ErrInvalid},
+		{"a threshold above the number of keys", tenantA, "s2", pubs(1, 2), 3, ErrInvalid},
+		{"a threshold of 16", tenantA, "s2", pubs(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16), 16, ErrInvalid},
+		{"a key and its FIDO twin", tenantA, "s2", append(pubs(2), pub(1), twin), 2, ErrKey},
+		{"a key of type ssh-dss", tenantA, "s2", []ssh.PublicKey{pub(1), dssType{pub(2)}}, 1, ErrKey},
+		{"a certificate", tenantA, "s2", []ssh.PublicKey{pub(1), &ssh.Certificate{Key: pub(2)}}, 1, ErrKey},
+		{"17 keys, over the 16 that an anchor may hold", tenantA, "s2", pubs(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17), 2, ErrLimit},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			if _, err := NewAnchor(row.tenant, row.server, row.keys, row.threshold, 0); !errors.Is(err, row.want) {
+				t.Errorf("NewAnchor = %v; want %v", err, row.want)
+			}
+		})
+	}
+}
+
+func TestCheckFirstHoldsTheFirstDocumentToTheAnchor(t *testing.T) {
+	anchor, err := NewAnchor(tenantA, "s2", pubs(1, 2), 2, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := baseGrants()
+	other.Tenant = tenantB
+	elsewhere := baseGrants()
+	onServer("s3")(&elsewhere)
+	old := baseGrants()
+	old.Version = 1
+	for _, row := range []struct {
+		name      string
+		anchor    Anchor
+		namespace string
+		doc       Grants
+		signers   []int
+		want      error
+	}{
+		{"a document with a previous that the quorum signed, which a host that enrols at the head has", anchor, NamespaceGrants, baseGrants(), []int{1, 2}, nil},
+		{"1 of 2 admin signers", anchor, NamespaceGrants, baseGrants(), []int{1}, ErrQuorum},
+		{"a delegated document", anchor, NamespaceGrantsDelegated, baseGrants(), []int{8, 9}, ErrInvalid},
+		{"a document for another tenant", anchor, NamespaceGrants, other, []int{1, 2}, ErrScope},
+		{"a document for another server", anchor, NamespaceGrants, elsewhere, []int{1, 2}, ErrScope},
+		{"a document below the head that the anchor enrolled at", anchor, NamespaceGrants, old, []int{1, 2}, ErrStale},
+		{"a document below the head that the anchor enrolled at and 1 of 2 admin signers", anchor, NamespaceGrants, old, []int{1}, ErrStale},
+		{"an anchor that NewAnchor did not make", Anchor{}, NamespaceGrants, baseGrants(), []int{1, 2}, ErrInvalid},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			if err := CheckFirst(row.anchor, signedGrants(t, row.namespace, row.doc, row.signers...)); !errors.Is(err, row.want) {
+				t.Errorf("CheckFirst = %v; want %v", err, row.want)
+			}
+		})
+	}
+}
+
+func TestCheckNextRunsTheDelegatesCheckForADelegatedDocument(t *testing.T) {
+	appliedDoc := signedGrants(t, NamespaceGrants, delegatedApplied(), 1, 2)
+	head := appliedDoc.Head()
+	g := delegatedApplied()
+	g.Version, g.Previous = 3, head.Hash
+	g.Accounts = put(g.Accounts, "deploy", Account{Bounded: mustAccount(&g, "deploy").Bounded})
+	byQuorum := signedGrants(t, NamespaceGrantsDelegated, g, 8, 9)
+	byOne := signedGrants(t, NamespaceGrantsDelegated, g, 8)
+	lookalike := delegatedApplied()
+	lookalike.Previous = "sha256:" + zeros(63) + "1"
+	otherDoc := signedGrants(t, NamespaceGrants, lookalike, 1, 2)
+	for _, row := range []struct {
+		name    string
+		applied Current
+		next    Parsed
+		want    error
+	}{
+		{"a delegated document that the delegation's quorum signed", appliedDoc.Current(), byQuorum, nil},
+		{"a delegated document that 1 key of a quorum of 2 signed", appliedDoc.Current(), byOne, ErrInvalid},
+		{"a delegated document, with no applied document to compare", Current{Head: head}, byQuorum, ErrInvalid},
+		{"a delegated document, with an applied document that is not the head", Current{Head: head, Doc: &otherDoc}, byQuorum, ErrInvalid},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			if _, err := CheckNext(row.applied, row.next, nil, delegatedNow); !errors.Is(err, row.want) {
+				t.Errorf("CheckNext = %v; want %v", err, row.want)
+			}
+		})
+	}
+	t.Run("an owner document, which needs only the head", func(t *testing.T) {
+		o := delegatedApplied()
+		o.Version, o.Previous = 3, head.Hash
+		next := signedGrants(t, NamespaceGrants, o, 1, 2)
+		if _, err := CheckNext(Current{Head: head}, next, nil, delegatedNow); err != nil {
+			t.Errorf("CheckNext = %v; want none", err)
+		}
+	})
+}
+
+func TestAHandBuiltCurrentWithNoGrantsDocumentIsRefusedNotPanickedOn(t *testing.T) {
+	appliedDoc := signedGrants(t, NamespaceGrants, delegatedApplied(), 1, 2)
+	g := delegatedApplied()
+	g.Version, g.Previous = 3, appliedDoc.Head().Hash
+	next := signedGrants(t, NamespaceGrantsDelegated, g, 8, 9)
+	ver, _ := verify(t, NamespaceRevokeOwner, revocationBytes(t, baseRevocation(KindRevokeOwner)))
+	r, err := Parse(ver)
+	if err != nil {
+		t.Fatalf("Parse of the revocation: %v", err)
+	}
+	o := delegatedApplied()
+	o.Version, o.Previous = 3, appliedDoc.Head().Hash
+	ownerNext := signedGrants(t, NamespaceGrants, o, 1, 2)
+	held := Current{Head: appliedDoc.Head(), Doc: &r}
+	for _, row := range []struct {
+		name string
+		call func() error
+	}{
+		{"CheckStep with an owner document as next", func() error { _, err := CheckStep(held, ownerNext, nil); return err }},
+		{"SigningDelegation with a delegated document as next", func() error { _, err := SigningDelegation(held, next); return err }},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			if err := row.call(); !errors.Is(err, ErrInvalid) {
+				t.Errorf("%s = %v; want ErrInvalid", row.name, err)
+			}
+		})
+	}
+}
+
+func TestCheckStepIsCheckNextWithoutTheTimeBounds(t *testing.T) {
+	appliedDoc := signedGrants(t, NamespaceGrants, delegatedApplied(), 1, 2)
+	g := delegatedApplied()
+	g.Version, g.Previous = 3, appliedDoc.Head().Hash
+	g.Accounts = put(g.Accounts, "deploy", Account{Bounded: mustAccount(&g, "deploy").Bounded})
+	d, _ := g.Delegations.Get("ci")
+	lapsed := time.Unix(d.Expires, 0)
+	for _, row := range []struct {
+		name   string
+		next   Parsed
+		now    time.Time
+		stepOK bool
+	}{
+		{"a delegated step whose delegation has expired", signedGrants(t, NamespaceGrantsDelegated, g, 8, 9), lapsed, true},
+		{"a delegated step that 1 key of a quorum of 2 signed", signedGrants(t, NamespaceGrantsDelegated, g, 8), delegatedNow, false},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			_, errNext := CheckNext(appliedDoc.Current(), row.next, nil, row.now)
+			_, errStep := CheckStep(appliedDoc.Current(), row.next, nil)
+			switch {
+			case errNext == nil:
+				t.Fatal("CheckNext accepted the document, which the row needs refused")
+			case row.stepOK && errStep != nil:
+				t.Errorf("CheckStep = %v; want none", errStep)
+			case !row.stepOK && (errStep == nil || errStep.Error() != errNext.Error()):
+				t.Errorf("CheckStep = %v; want CheckNext's refusal %v", errStep, errNext)
+			}
+		})
+	}
+}
+
+func TestSettleRetriesDeferredDocumentsUntilAPassAppliesNothing(t *testing.T) {
+	type doc struct{ name, after string }
+	chain := func(n int) []doc {
+		var out []doc
+		for i := n; i >= 1; i-- {
+			after := ""
+			if i > 1 {
+				after = "d" + strconv.Itoa(i-1)
+			}
+			out = append(out, doc{"d" + strconv.Itoa(i), after})
+		}
+		return out
+	}
+	for _, row := range []struct {
+		name                       string
+		pending                    []doc
+		applied, deferred, refused int
+	}{
+		{"a document that comes before the one it needs", []doc{{"v44", "v43"}, {"v43", ""}}, 2, 0, 0},
+		{"a chain in reverse, which a pass applies 1 link of", chain(MaxPasses + 4), MaxPasses, 4, 0},
+		{"a document that waits for one that never comes", []doc{{"v44", "v43"}, {"x", ""}}, 1, 1, 0},
+		{"a refused document, which later ones do not wait for", []doc{{"bad", ""}, {"v1", ""}}, 1, 0, 1},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			done := map[string]bool{}
+			a, d, r := Settle(row.pending, func(p doc) Outcome {
+				switch {
+				case p.name == "bad":
+					return Refused
+				case p.after != "" && !done[p.after]:
+					return Deferred
+				}
+				done[p.name] = true
+				return Applied
+			})
+			if len(a) != row.applied || len(d) != row.deferred || len(r) != row.refused {
+				t.Errorf("applied %d, deferred %d, refused %d; want %d, %d, %d", len(a), len(d), len(r), row.applied, row.deferred, row.refused)
+			}
+		})
+	}
+}

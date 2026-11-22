@@ -1,0 +1,163 @@
+syntax = "proto3";
+
+package tilism.access.agent.v1;
+
+import "tilism/access/common/v1/common.proto";
+import "tilism/access/common/v1/options.proto";
+import "tilism/access/owner/v1/owner.proto";
+
+option go_package = "github.com/tilism-labs/tilism-access/pkg/proto/agent/v1;agentv1";
+
+// AgentService is what an agent's tlmaccess client calls. A procedure marked NO_SIDE_EFFECTS takes a read token and every
+// other procedure takes a call token (readauth.md). The coordinator accepts a token only from the key of an agent in
+// the tenant's stored policy head while that head has not expired, and the caller is that agent. JoinInvite and
+// GetInvite take the invite key in its place. A procedure that takes an id answers not_found for an id that is another
+// agent's, as for an unknown one. Every call is unary and the caller sends JSON.
+service AgentService {
+  // CreateRequest stores the agent's signed request, in the namespace tlmaccess-agent-request. A refused request carries
+  // a Refusal. A retry of the same bytes is DUPLICATE and answers with the request's current state, and that lookup runs
+  // before the ts window and the cap on pending requests.
+  rpc CreateRequest(CreateRequestRequest) returns (CreateRequestResponse) {}
+  // GetRequest returns 1 of the agent's own requests.
+  rpc GetRequest(GetRequestRequest) returns (GetRequestResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // WaitRequest is GetRequest held for up to 25 seconds, as HostSyncService.Fetch holds: it answers at once when the state
+  // differs from state_was, and otherwise when the state changes or the hold ends.
+  rpc WaitRequest(WaitRequestRequest) returns (WaitRequestResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // ListRequests pages through the agent's own requests, newest first.
+  rpc ListRequests(ListRequestsRequest) returns (ListRequestsResponse) {
+    // 100 requests at their largest, each about 16 KB as JSON, plus the envelope.
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (tilism.access.common.v1.max_response_bytes) = 2097152;
+  }
+  // GetPolicy returns a stored policy document, the head when no version is named.
+  rpc GetPolicy(AgentServiceGetPolicyRequest) returns (AgentServiceGetPolicyResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (tilism.access.common.v1.max_response_bytes) = 5767168;
+  }
+  // GetHostKey returns the host key document that the coordinator holds for a host.
+  rpc GetHostKey(AgentServiceGetHostKeyRequest) returns (AgentServiceGetHostKeyResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // RequestCert relays the agent's signed ask to the CA and returns the certificate that the CA issued. The coordinator
+  // holds the call for up to 25 seconds, and a call that ends with no result is unavailable. A retry of the same bytes
+  // gets the certificate already issued and spends nothing.
+  rpc RequestCert(RequestCertRequest) returns (RequestCertResponse) {}
+  // JoinInvite binds a new agent key to an open invite. A refused join carries a Refusal.
+  rpc JoinInvite(JoinInviteRequest) returns (JoinInviteResponse) {}
+  // GetInvite returns the state of the invite that the calling invite key belongs to, in whatever state the invite is in
+  // until its expiry time.
+  rpc GetInvite(GetInviteRequest) returns (GetInviteResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+}
+
+message CreateRequestRequest {
+  // request is the request document, signed in the namespace tlmaccess-agent-request.
+  tilism.access.common.v1.Signed request = 1;
+}
+
+message CreateRequestResponse {
+  tilism.access.owner.v1.UploadVerdict verdict = 1;
+  // refusal is set when the verdict is REFUSED, and only then.
+  optional tilism.access.owner.v1.Refusal refusal = 2;
+  // id is the request's id, 32 lowercase hex characters. It is set when the verdict is not REFUSED.
+  optional string id = 3;
+  // state is the request's state, set exactly when id is.
+  optional tilism.access.owner.v1.RequestState state = 4;
+}
+
+message GetRequestRequest {
+  // id is a request id, 32 lowercase hex characters.
+  string id = 1;
+}
+
+message GetRequestResponse {
+  tilism.access.owner.v1.AccessRequest request = 1;
+}
+
+message WaitRequestRequest {
+  // id is a request id, 32 lowercase hex characters.
+  string id = 1;
+  // state_was is the state that the caller holds. It is absent when the caller holds none, and then the call answers at
+  // once.
+  optional tilism.access.owner.v1.RequestState state_was = 2;
+}
+
+message WaitRequestResponse {
+  tilism.access.owner.v1.AccessRequest request = 1;
+}
+
+message ListRequestsRequest {
+  // after is the next of the previous page. It is absent for the first page.
+  optional string after = 1;
+  // limit is 1 to 100.
+  uint32 limit = 2;
+}
+
+message ListRequestsResponse {
+  // requests are at most 100, and may be empty at the end of the list.
+  repeated tilism.access.owner.v1.AccessRequest requests = 1;
+  // next is the cursor for the next page. It is absent at the end of the list.
+  optional string next = 2;
+}
+
+// The service name is in the names of the next 4 messages because the spec describes each message under a heading of its
+// short name, and OwnerService has them already.
+message AgentServiceGetPolicyRequest {
+  // version names a stored version. It is absent for the head, and it is not sent with if_not.
+  optional uint64 version = 1;
+  // if_not is a policy hash. When the head has it, the answer holds no document.
+  optional string if_not = 2;
+}
+
+message AgentServiceGetPolicyResponse {
+  // policy is unset only when the request had if_not and the head has that hash.
+  tilism.access.common.v1.Entry policy = 1;
+}
+
+message AgentServiceGetHostKeyRequest {
+  // host is the host whose key document is asked for.
+  string host = 1;
+}
+
+message AgentServiceGetHostKeyResponse {
+  // key_doc is the host key document exactly as the owner signed it, in the namespace tlmaccess-host-key.
+  tilism.access.common.v1.Signed key_doc = 1;
+}
+
+message RequestCertRequest {
+  // ask is the agent's ask document, signed in the namespace tlmaccess-cert-ask. Only the CA reads it.
+  tilism.access.common.v1.Signed ask = 1;
+}
+
+message RequestCertResponse {
+  // certs is the certificate that the CA issued, exactly 1, as the CA made it. The published schema has the field
+  // repeated, so validation is what holds it to 1.
+  repeated bytes certs = 1;
+  // not_after is when the certificate ends, in Unix seconds, from 1 to 2^53-1.
+  uint64 not_after = 2;
+}
+
+message JoinInviteRequest {
+  // join is the join document and its 2 signatures, the invite key's and the agent key's, in the namespace
+  // tlmaccess-agent-join. It is an Entry because a Signed holds 1 signature.
+  tilism.access.common.v1.Entry join = 1;
+}
+
+message JoinInviteResponse {
+  tilism.access.owner.v1.UploadVerdict verdict = 1;
+  // refusal is set when the verdict is REFUSED, and only then.
+  optional tilism.access.owner.v1.Refusal refusal = 2;
+  // state is the invite's state after the call, set when the verdict is not REFUSED.
+  optional tilism.access.owner.v1.InviteState state = 3;
+}
+
+message GetInviteRequest {}
+
+message GetInviteResponse {
+  tilism.access.owner.v1.InviteState state = 1;
+}

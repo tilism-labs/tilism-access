@@ -1,0 +1,718 @@
+package policydoc
+
+import (
+	"net/netip"
+	"slices"
+	"strings"
+
+	"golang.org/x/crypto/ssh"
+
+	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tilism-access/pkg/svc"
+)
+
+// Each rule of a policy document reads the document alone, which is what lets [Parse] be a function of the signed bytes.
+// Attacker text is quoted only through [quote].
+
+const (
+	MinTTL         = 60
+	MaxTTL         = 24 * 3600
+	MaxEnvelopeTTL = 3600
+	DefaultTTL     = 3600
+
+	// maxSyncHours is a year, since a longer window is the same as never dropping.
+	maxSyncHours = 24 * 366
+	MaxCommand   = 200
+	// OwnerWho is the identity that a grant names for the owner's own logins, which no agent may take.
+	OwnerWho = "owner"
+	// OwnerLoginKeyID is the key ID of the owner's login certificate. No agent may take it, or a helper would show that
+	// agent's certificate as the owner's login.
+	OwnerLoginKeyID = "owner-login"
+)
+
+// ValidAgentName reports whether name may name an agent: an account name other than [OwnerWho] and [OwnerLoginKeyID].
+// It is the 1 owner of that grammar, so that an invite or a request for a name that no policy can hold is refused where
+// it is read.
+func ValidAgentName(name string) bool {
+	return names.ValidAccount(name) && name != OwnerWho && name != OwnerLoginKeyID
+}
+
+func validate(d *Doc) error {
+	c := &checker{d: d}
+	for _, rule := range []func() error{
+		c.header, c.keys, c.threshold, c.adminKeys, c.sync, c.operator, c.caHost, c.roots, c.hosts, c.roles, c.agents, c.grants, c.delegations,
+		c.services, c.vendor,
+	} {
+		if err := rule(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+type checker struct {
+	d    *Doc
+	tags map[string]bool
+	// rootNames are the accounts that are root by name: root, toor (uid 0 on the BSDs), and the root account and the owner's
+	// account of every host that has a root account.
+	rootNames map[string]bool
+}
+
+// roots must run before any rule reads rootNames, since a host's role is checked against the root accounts of hosts that
+// come after it.
+func (c *checker) roots() error {
+	c.rootNames = map[string]bool{names.RootAccount: true, names.BSDRootAccount: true}
+	for h := range c.d.Hosts.All() {
+		if h.Value.RootAccount != "" {
+			c.rootNames[h.Value.RootAccount] = true
+		}
+		if owner := h.Value.OwnerAccount(); owner != "" {
+			c.rootNames[owner] = true
+		}
+	}
+	return nil
+}
+
+func tenantAndVersion(tenant string, version uint64) error {
+	switch {
+	case !names.ValidTenant(tenant):
+		return refuseAt("tenant", ErrName, "%s is not a tenant ID", quote(tenant))
+	case version == 0:
+		return refuseAt("version", ErrInvalid, "0, and the first version is 1")
+	}
+	return nil
+}
+
+func (c *checker) header() error {
+	d := c.d
+	if err := tenantAndVersion(d.Tenant, d.Version); err != nil {
+		return err
+	}
+	switch {
+	case d.Expires <= 0:
+		return refuseAt("expires", ErrInvalid, "%d is not a Unix time after 1970", d.Expires)
+	case d.Version == 1 && d.Previous != "":
+		return refuseAt("previous", ErrInvalid, "version 1 follows no document, and has a previous")
+	case d.Version > 1 && !names.ValidPreviousHash(d.Previous):
+		return refuseAt("previous", ErrInvalid, "%s is not sha256: and 64 hex digits, which every document after version 1 needs", quote(d.Previous))
+	}
+	return nil
+}
+
+var readKeyTypes = []string{ssh.KeyAlgoED25519, ssh.KeyAlgoECDSA256}
+
+// keys refuses a key that sits in 2 places, since 1 key in 2 roles would let its holder act in both, and a key and its
+// FIDO twin on the same point are 1 key ([sshsig.SecretID]). A read key is never a FIDO key, because it signs with no
+// touch.
+func (c *checker) keys() error {
+	d := c.d
+	seen := map[string]string{}
+	points := map[string]string{}
+	add := func(at, line string) (ssh.PublicKey, error) {
+		k, err := names.KeyLine(line)
+		if err != nil {
+			return nil, canon.At(at, err)
+		}
+		id := sshsig.SecretID(k)
+		if prev, dup := seen[id]; dup {
+			return nil, refuseAt(at, ErrKey, "is the same key as %s, and a key has 1 role", prev)
+		}
+		seen[id] = at
+		if point, ok := p256Point(k); ok {
+			points[point] = at
+		}
+		return k, nil
+	}
+	ofType := func(role string, types ...string) func(at, line string) (ssh.PublicKey, error) {
+		return func(at, line string) (ssh.PublicKey, error) {
+			k, err := add(at, line)
+			if err == nil && !slices.Contains(types, k.Type()) {
+				return nil, refuseAt(at, ErrKey, "is %s, and %s", k.Type(), role)
+			}
+			return k, err
+		}
+	}
+	readKey := ofType("a read key is ed25519 or ecdsa-sha2-nistp256", readKeyTypes...)
+	syncKey := ofType("a sync key is ed25519", ssh.KeyAlgoED25519)
+	for i, k := range d.AdminKeys.All() {
+		if _, err := add(canon.PathField(canon.PathIndex("admin_keys", i), "key"), k.Key); err != nil {
+			return err
+		}
+	}
+	if err := readKeys(d.ReadKeys, readKey); err != nil {
+		return err
+	}
+	for _, one := range []struct{ path, line string }{{"routine_ca", d.RoutineCA}, {"ca_host.relay_key", d.CAHost.RelayKey}, {"narrowing_key", d.NarrowingKey}} {
+		if one.line == "" {
+			continue
+		}
+		if _, err := add(one.path, one.line); err != nil {
+			return err
+		}
+	}
+	for i, line := range d.SyncKeys.All() {
+		if _, err := syncKey(canon.PathIndex("sync_keys", i), line); err != nil {
+			return err
+		}
+	}
+	for i, line := range d.BreakGlass.All() {
+		if _, err := add(canon.PathIndex("break_glass", i), line); err != nil {
+			return err
+		}
+	}
+	for a := range d.Agents.All() {
+		if _, err := add(canon.PathField(canon.PathKey("agents", a.Name), "key"), a.Value.Key); err != nil {
+			return err
+		}
+	}
+	for del := range d.Delegations.All() {
+		keys := canon.PathField(canon.PathKey("delegations", del.Name), "keys")
+		for i, line := range del.Value.Keys.All() {
+			if _, err := add(canon.PathIndex(keys, i), line); err != nil {
+				return err
+			}
+		}
+	}
+	return sealsOpenNoKey(d.ReadKeys, points)
+}
+
+var adminKinds = []string{"se", "sk", "software", "recovery", "device"}
+
+// AdminKinds is the kinds an admin key may declare, so that a reader of a device's own state holds a kind to the list that a
+// policy is held to. It is a copy that the caller may change.
+func AdminKinds() []string { return slices.Clone(adminKinds) }
+
+func (c *checker) threshold() error {
+	d := c.d
+	if t, n := d.AdminThreshold, uint64(d.AdminKeys.Len()); t < 1 || t > n || t > bundle.MaxThreshold { //nolint:gosec // Len is not negative
+		return refuseAt("admin_threshold", ErrInvalid, "%d with %d admin keys (want 1 to the number of keys, and at most %d)", t, n, bundle.MaxThreshold)
+	}
+	return nil
+}
+
+// adminKeys is run by [KeyList] with keys alone, so that a list and the policy it is signed beside have 1 set of rules
+// for the keys they both carry.
+func (c *checker) adminKeys() error {
+	d := c.d
+	labels := map[string]bool{}
+	for i, k := range d.AdminKeys.All() {
+		at := canon.PathIndex("admin_keys", i)
+		switch {
+		case !names.ValidAccount(k.Label):
+			return refuseAt(canon.PathField(at, "label"), ErrName, "%s", quote(k.Label))
+		case labels[k.Label]:
+			return refuseAt(canon.PathField(at, "label"), ErrInvalid, "%s is another admin key's", quote(k.Label))
+		case !slices.Contains(adminKinds, k.Kind):
+			return refuseAt(canon.PathField(at, "kind"), ErrInvalid, "%s (want one of %s)", quote(k.Kind), strings.Join(adminKinds, ", "))
+		}
+		labels[k.Label] = true
+	}
+	devices := map[string]bool{}
+	for i, k := range d.ReadKeys.All() {
+		at := canon.PathField(canon.PathIndex("read_keys", i), "device")
+		switch {
+		case !labels[k.Device]:
+			return refuseAt(at, ErrInvalid, "%s is the label of no admin key", quote(k.Device))
+		case devices[k.Device]:
+			return refuseAt(at, ErrInvalid, "%s has another read key", quote(k.Device))
+		}
+		devices[k.Device] = true
+	}
+	return nil
+}
+
+func (c *checker) sync() error {
+	d := c.d
+	switch h := d.RoutineSyncHours; {
+	case h > maxSyncHours:
+		return refuseAt("routine_sync_hours", ErrInvalid, "%d is over a year", h)
+	case h > 0 && d.SyncKeys.Len() == 0:
+		return refuseAt("routine_sync_hours", ErrInvalid, "needs sync keys: without one no host can verify a sync, so routine access would always drop")
+	}
+	return nil
+}
+
+func (c *checker) operator() error {
+	if op := c.d.RoutineCAOperator; op != "" && op != names.OperatorCustomer {
+		return refuseAt("routine_ca_operator", ErrInvalid, "%s (absent means the vendor, and the only value written is %q)", quote(op), names.OperatorCustomer)
+	}
+	return nil
+}
+
+func (c *checker) vendorOperated() bool { return c.d.RoutineCAOperator != names.OperatorCustomer }
+
+func (c *checker) caHost() error {
+	h := c.d.CAHost
+	switch {
+	case h == CAHost{}:
+		return nil
+	case h.Name == "" || h.RelayKey == "":
+		return refuseAt("ca_host", ErrInvalid, "needs a name and a relay_key")
+	case !names.ValidHost(h.Name):
+		return refuseAt("ca_host.name", ErrName, "%s", quote(h.Name))
+	case c.d.RoutineCA == "":
+		return refuseAt("ca_host", ErrInvalid, "names the machine that runs the routine CA, and the document has none")
+	}
+	return nil
+}
+
+// TargetUser is the user that a target names, which is what comes before its only at sign. A target that has none, or more
+// than 1, names no user, and ssh would not read the same user from it as a reader that cut at the first at sign.
+func TargetUser(target string) (user string, ok bool) {
+	user, host, _ := strings.Cut(target, "@")
+	if host == "" || strings.Contains(host, "@") {
+		return "", false
+	}
+	return user, true
+}
+
+// RootLogsIn reports whether root can log in on the host directly: a host with no root_account lets root log in, and one
+// with a root_account does not.
+func (h Host) RootLogsIn() bool {
+	return h.RootAccount == ""
+}
+
+// OwnerAccount is the owner's own account on a host that has a root account, where recovery logs in and so carries the
+// emergency keys, and empty on any other host. No role may give it away.
+func (h Host) OwnerAccount() string {
+	if h.RootLogsIn() {
+		return ""
+	}
+	user, _ := TargetUser(h.Target)
+	return user
+}
+
+// breakGlass holds a host with a root account to what the grants document asks of its break-glass account, the target's user: not reserved
+// (toor is), root or the host's own root account. Without that the grants document never renders and the host loses its emergency keys.
+func breakGlass(at string, h Host, keys bool) error {
+	if h.RootLogsIn() {
+		return nil
+	}
+	if h.Target == "" {
+		if keys {
+			return refuseAt(at, ErrInvalid, "has a root account and no target, and the compile takes the break-glass account from the target")
+		}
+		return nil
+	}
+	user, _ := TargetUser(h.Target)
+	target := canon.PathField(at, "target")
+	switch {
+	case !names.ValidAccount(user) || names.Reserved(user):
+		return refuseAt(target, ErrName, "the user %s is not an account name, or is reserved, and it is the break-glass account", quote(user))
+	case user == names.RootAccount || user == h.RootAccount:
+		return refuseAt(target, ErrInvalid, "the user %s is root or its root account, and it is the break-glass account", quote(user))
+	}
+	return nil
+}
+
+// validTarget is the grammar of an ssh destination: [A-Za-z0-9_][A-Za-z0-9._@:%\[\]-]{0,252}, so it is never an option.
+func validTarget(s string) bool {
+	if s == "" || len(s) > 253 {
+		return false
+	}
+	for i := range len(s) {
+		switch c := s[i]; {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '_':
+		case i > 0 && strings.IndexByte("._@:%[]-", c) >= 0:
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// ValidAddr reports whether s is an IP address in its one spelling, with no zone. It is the 1 owner of that question, so a
+// reader of a target does not parse an address of its own.
+func ValidAddr(s string) bool {
+	a, err := netip.ParseAddr(s)
+	return err == nil && a.Zone() == "" && !a.Is4In6() && a.String() == s
+}
+
+// validFrom is the grammar of the addresses an agent's certificates are limited to: 1 to 200 bytes of comma-separated
+// addresses and prefixes, each in its one spelling, so a prefix has its host bits clear and a single host is a bare
+// address.
+func validFrom(s string) bool {
+	if s == "" || len(s) > 200 {
+		return false
+	}
+	for item := range strings.SplitSeq(s, ",") {
+		if p, err := netip.ParsePrefix(item); err == nil {
+			if p != p.Masked() || p.String() != item || p.Bits() == p.Addr().BitLen() || p.Addr().Is4In6() {
+				return false
+			}
+			continue
+		}
+		if !ValidAddr(item) {
+			return false
+		}
+	}
+	return true
+}
+
+// hosts refuses 2 hosts that answer to 1 name or address: the owner signs each host's certificate with the principals
+// the document gives it, so a host that listed another's name would be accepted as that host.
+func (c *checker) hosts() error {
+	c.tags = map[string]bool{}
+	owner := map[string]string{}
+	claim := func(path, host, name string) error {
+		if o, taken := owner[name]; taken && o != host {
+			return refuseAt(path, ErrName, "%s is also a name or address of host %s", quote(name), quote(o))
+		}
+		owner[name] = host
+		return nil
+	}
+	for e := range c.d.Hosts.All() {
+		h, host := e.Value, e.Name
+		at := canon.PathKey("hosts", host)
+		if !names.ValidLowerHost(host) {
+			return refuseAt(at, ErrName, "not a host name in lower case")
+		}
+		if err := claim(at, host, host); err != nil {
+			return err
+		}
+		for i, n := range h.Names.All() {
+			path := canon.PathIndex(canon.PathField(at, "names"), i)
+			if !names.ValidLowerHost(n) {
+				return refuseAt(path, ErrName, "%s", quote(n))
+			}
+			if err := claim(path, host, n); err != nil {
+				return err
+			}
+		}
+		for i, a := range h.Addrs.All() {
+			path := canon.PathIndex(canon.PathField(at, "addrs"), i)
+			if !ValidAddr(a) {
+				return refuseAt(path, ErrName, "%s", quote(a))
+			}
+			if err := claim(path, host, a); err != nil {
+				return err
+			}
+		}
+		for i, t := range h.Tags.All() {
+			if !names.ValidLowerHost(t) {
+				return refuseAt(canon.PathIndex(canon.PathField(at, "tags"), i), ErrName, "%s", quote(t))
+			}
+			c.tags[t] = true
+		}
+		switch {
+		case h.Port > 65535:
+			return refuseAt(canon.PathField(at, "port"), ErrInvalid, "%d", h.Port)
+		case h.Target != "" && !validTarget(h.Target):
+			return refuseAt(canon.PathField(at, "target"), ErrName, "%s", quote(h.Target))
+		case h.RootAccount != "" && !names.ValidAccount(h.RootAccount):
+			return refuseAt(canon.PathField(at, "root_account"), ErrName, "%s", quote(h.RootAccount))
+		}
+		if _, ok := TargetUser(h.Target); h.Target != "" && !ok {
+			return refuseAt(canon.PathField(at, "target"), ErrName, "%s names no user, or more than 1", quote(h.Target))
+		}
+		if err := breakGlass(at, h, c.d.BreakGlass.Len() > 0); err != nil {
+			return err
+		}
+		if err := c.hostRoles(host, h.Roles); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *checker) hostRoles(host string, roles Entries[Role]) error {
+	for e := range roles.All() {
+		if err := c.roleBody(host, e.Name, e.Value); err != nil {
+			return err
+		}
+		if g, ok := c.d.Roles.Get(e.Name); !ok || g.Account != e.Value.Account {
+			return refuseAt(rolePath(host, e.Name), ErrInvalid, "replaces no global role of the account %s", quote(e.Value.Account))
+		}
+	}
+	return nil
+}
+
+func rolePath(host, name string) string {
+	if host == "" {
+		return canon.PathKey("roles", name)
+	}
+	return canon.PathKey(canon.PathField(canon.PathKey("hosts", host), "roles"), name)
+}
+
+// roleBody holds a role's account and run-as users out of root, toor and the root account of any host, since root is
+// reached by a sudo command and by approval, and a routine certificate for 1 of them would be root.
+func (c *checker) roleBody(host, name string, r Role) error {
+	at := rolePath(host, name)
+	if !names.ValidAccount(name) {
+		return refuseAt(at, ErrName, "the name is not an account name")
+	}
+	if !names.ValidAccount(r.Account) || c.rootNames[r.Account] {
+		return refuseAt(canon.PathField(at, "account"), ErrName, "%s", quote(r.Account))
+	}
+	for i, g := range r.Groups.All() {
+		if !names.ValidAccount(g) {
+			return refuseAt(canon.PathIndex(canon.PathField(at, "groups"), i), ErrName, "%s", quote(g))
+		}
+	}
+	for u := range r.SudoAs.All() {
+		if !names.ValidAccount(u.Name) || c.rootNames[u.Name] {
+			return refuseAt(canon.PathKey(canon.PathField(at, "sudo_as"), u.Name), ErrName, "a run-as user is an account name that is not root")
+		}
+	}
+	return nil
+}
+
+func (c *checker) roles() error {
+	for e := range c.d.Roles.All() {
+		if err := c.roleBody("", e.Name, e.Value); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *checker) agents() error {
+	for a := range c.d.Agents.All() {
+		at := canon.PathKey("agents", a.Name)
+		if !ValidAgentName(a.Name) {
+			return refuseAt(at, ErrName, "an agent name is an account name that is not %q or %q", OwnerWho, OwnerLoginKeyID)
+		}
+		if a.Value.From != "" && !validFrom(a.Value.From) {
+			return refuseAt(canon.PathField(at, "from"), ErrName, "%s", quote(a.Value.From))
+		}
+	}
+	return nil
+}
+
+// target holds the place at path to "*", a host of the document or "tag:" and a tag that a host has, so that a typo is
+// refused and not an access that silently covers nothing.
+func (c *checker) target(path, on string) error {
+	if on == "*" {
+		return nil
+	}
+	if tag, ok := strings.CutPrefix(on, "tag:"); ok {
+		if !c.tags[tag] {
+			return refuseAt(path, ErrInvalid, "%s is a tag that no host has", quote(on))
+		}
+		return nil
+	}
+	if _, ok := c.d.Hosts.Get(on); !ok {
+		return refuseAt(path, ErrInvalid, "%s is no host of the document", quote(on))
+	}
+	return nil
+}
+
+// ValidCommand holds a command to printable ASCII of 1 to 200 bytes. The grammars that sudoers and sshd need are applied
+// when the CLI compiles the grants documents.
+func ValidCommand(s string) bool { return names.Text(s, 1, MaxCommand) }
+
+func (c *checker) grants() error {
+	for i, g := range c.d.Grants.All() {
+		at := canon.PathIndex("grants", i)
+		if !names.ValidAccount(g.As) {
+			return refuseAt(canon.PathField(at, "as"), ErrName, "%s", quote(g.As))
+		}
+		if err := c.target(canon.PathField(at, "on"), g.On); err != nil {
+			return err
+		}
+		if err := c.grant(at, g); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// grant refuses a field that the grant's kind does not use, instead of ignoring it, so that a document has 1 spelling for
+// each meaning.
+func (c *checker) grant(at string, g Grant) error {
+	if g.Who == OwnerWho {
+		if g.TTL != 0 || g.Command != "" || g.Approval != "" || g.Max != 0 || g.Envelope || g.Commands.Len() != 0 {
+			return refuseAt(at, ErrInvalid, "is the owner's, which has only who, as and on")
+		}
+		return nil
+	}
+	if _, ok := c.d.Agents.Get(g.Who); !ok {
+		return refuseAt(canon.PathField(at, "who"), ErrInvalid, "%s is neither %q nor an agent of the document", quote(g.Who), OwnerWho)
+	}
+	inRange := func(n, most uint64) bool { return n >= MinTTL && n <= most }
+	switch {
+	case g.Approval != "" && g.Approval != "required":
+		return refuseAt(canon.PathField(at, "approval"), ErrInvalid, "%s (want \"required\" or none)", quote(g.Approval))
+	case g.Approval == "required":
+		if g.Envelope || g.TTL != 0 || g.Command != "" || g.Commands.Len() != 0 {
+			return refuseAt(at, ErrInvalid, "needs approval, and has only who, as, on and max_s")
+		}
+		if !inRange(g.Max, MaxTTL) {
+			return refuseAt(canon.PathField(at, "max_s"), ErrInvalid, "%d (want %d to %d)", g.Max, MinTTL, MaxTTL)
+		}
+	case g.Envelope:
+		if g.As != names.RootAccount || g.Max != 0 || g.Command != "" {
+			return refuseAt(at, ErrInvalid, "is an envelope, which is for as root and has no command or max_s")
+		}
+		if !inRange(g.TTL, MaxEnvelopeTTL) {
+			return refuseAt(canon.PathField(at, "ttl_s"), ErrInvalid, "%d (want %d to %d for an envelope)", g.TTL, MinTTL, MaxEnvelopeTTL)
+		}
+		// A routine CA line on root with no command is a root shell for whoever holds the CA key.
+		if g.Commands.Len() == 0 {
+			return refuseAt(canon.PathField(at, "commands"), ErrInvalid, "an envelope lists at least 1 command")
+		}
+		for i, cmd := range g.Commands.All() {
+			if !ValidCommand(cmd) {
+				return refuseAt(canon.PathIndex(canon.PathField(at, "commands"), i), ErrName, "%s", quote(cmd))
+			}
+		}
+	default:
+		if g.Max != 0 || g.Commands.Len() != 0 {
+			return refuseAt(at, ErrInvalid, "is routine, and has no max_s or commands")
+		}
+		if g.TTL != 0 && !inRange(g.TTL, MaxTTL) {
+			return refuseAt(canon.PathField(at, "ttl_s"), ErrInvalid, "%d (want %d to %d)", g.TTL, MinTTL, MaxTTL)
+		}
+		if g.Command != "" && !ValidCommand(g.Command) {
+			return refuseAt(canon.PathField(at, "command"), ErrName, "%s", quote(g.Command))
+		}
+		if _, ok := c.d.Roles.Get(g.As); !ok {
+			return refuseAt(canon.PathField(at, "as"), ErrInvalid, "%s is no role of the document", quote(g.As))
+		}
+	}
+	return nil
+}
+
+func (c *checker) delegations() error {
+	d := c.d
+	heldBy := map[string]string{}
+	for e := range d.Delegations.All() {
+		del, at := e.Value, canon.PathKey("delegations", e.Name)
+		if !names.ValidDelegation(e.Name) {
+			return refuseAt(at, ErrName, "not a delegation ID")
+		}
+		if q, n := del.Quorum, uint64(del.Keys.Len()); q < 1 || q > n || q > bundle.MaxThreshold { //nolint:gosec // Len is not negative
+			return refuseAt(canon.PathField(at, "quorum"), ErrInvalid, "%d with %d keys (want 1 to the number of keys, and at most %d)", q, n, bundle.MaxThreshold)
+		}
+		if del.Expires <= 0 {
+			return refuseAt(canon.PathField(at, "expires"), ErrInvalid, "%d is not a Unix time after 1970", del.Expires)
+		}
+		if del.Host != "" {
+			if err := c.hostDelegation(at, e.Name, del, heldBy); err != nil {
+				return err
+			}
+		}
+		if err := c.scope(canon.PathField(at, "scope"), del.Scope); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// hostDelegation holds a delegation that names its host to its checks and, when it accepts, adds del.Host to heldBy,
+// which maps each host an earlier delegation named to its ID. The checks run in order so that a grammar breach is Name
+// before the lookup can make it Invalid.
+func (c *checker) hostDelegation(at, id string, del Delegation, heldBy map[string]string) error {
+	hostAt := canon.PathField(at, "host")
+	if !names.ValidLowerHost(del.Host) {
+		return refuseAt(hostAt, ErrName, "not a host name in lower case")
+	}
+	if _, ok := c.d.Hosts.Get(del.Host); !ok {
+		return refuseAt(hostAt, ErrInvalid, "%s is not the key of a host of the document", quote(del.Host))
+	}
+	if n := del.Keys.Len(); n != 1 {
+		return refuseAt(canon.PathField(at, "keys"), ErrInvalid, "a delegation with a host has exactly 1 key, and this has %d", n)
+	}
+	scopeAt := canon.PathField(at, "scope")
+	if k := del.Scope.Kinds; k.Len() != 1 || k.At(0) != "cert" {
+		return refuseAt(canon.PathField(scopeAt, "kinds"), ErrInvalid, `a delegation with a host has exactly the kinds ["cert"]`)
+	}
+	if h := del.Scope.Hosts; h.Len() != 1 || h.At(0) != del.Host {
+		return refuseAt(canon.PathField(scopeAt, "hosts"), ErrInvalid, "a delegation with a host has exactly the hosts [%s]", del.Host)
+	}
+	if other, taken := heldBy[del.Host]; taken {
+		return refuseAt(hostAt, ErrInvalid, "%s is also the host of delegation %s", quote(del.Host), quote(other))
+	}
+	heldBy[del.Host] = id
+	return nil
+}
+
+func (c *checker) scope(at string, s Scope) error {
+	if s.Hosts.Len() == 0 || s.Kinds.Len() == 0 {
+		return refuseAt(at, ErrInvalid, "hosts and kinds are required")
+	}
+	for i, k := range s.Kinds.All() {
+		if k != "cert" && k != "policy" {
+			return refuseAt(canon.PathIndex(canon.PathField(at, "kinds"), i), ErrInvalid, "unknown kind %s", quote(k))
+		}
+	}
+	for i, h := range s.Hosts.All() {
+		if err := c.target(canon.PathIndex(canon.PathField(at, "hosts"), i), h); err != nil {
+			return err
+		}
+	}
+	for i, a := range s.Accounts.All() {
+		if !names.ValidAccount(a) {
+			return refuseAt(canon.PathIndex(canon.PathField(at, "accounts"), i), ErrName, "%s", quote(a))
+		}
+	}
+	for i, a := range s.Agents.All() {
+		if _, ok := c.d.Agents.Get(a); !ok {
+			return refuseAt(canon.PathIndex(canon.PathField(at, "agents"), i), ErrInvalid, "%s is no agent of the document", quote(a))
+		}
+	}
+	for i, cmd := range s.Commands.All() {
+		if !ValidCommand(cmd) {
+			return refuseAt(canon.PathIndex(canon.PathField(at, "commands"), i), ErrName, "%s", quote(cmd))
+		}
+	}
+	if s.MaxTTL != 0 && (s.MaxTTL < MinTTL || s.MaxTTL > MaxTTL) {
+		return refuseAt(canon.PathField(at, "max_ttl_s"), ErrInvalid, "%d (want %d to %d)", s.MaxTTL, MinTTL, MaxTTL)
+	}
+	return nil
+}
+
+// services holds each service to a URL and a pin that pkg/svc accepts, in the one spelling that it writes, since 2
+// spellings of 1 origin would give 2 byte strings for 1 meaning.
+func (c *checker) services() error {
+	s := c.d.Services
+	for _, one := range []struct{ name, urlField, url, pin, root string }{
+		{"coordinator", "coordinator_url", s.CoordinatorURL, s.CoordinatorPin, s.CoordinatorRoot},
+		{"ca", "ca_url", s.CAURL, s.CAPin, s.CARoot},
+	} {
+		if one.url == "" && one.pin == "" && one.root == "" {
+			continue
+		}
+		sv, err := svc.New(one.url, one.pin, one.root, "")
+		if err != nil {
+			return refuseAt("services", ErrInvalid, "%s: %v", one.name, err)
+		}
+		if sv.URL() != one.url {
+			return refuseAt(canon.PathField("services", one.urlField), ErrInvalid, "%s is not in its one spelling, %s", quote(one.url), quote(sv.URL()))
+		}
+	}
+	return nil
+}
+
+// vendor holds a vendor-run routine CA out of root and what reaches it, since an envelope or a routine grant whose
+// role's account reaches root would give root to whoever holds the CA key. A grant counts by its role's account because
+// a host merges the rules of every role of 1 account.
+func (c *checker) vendor() error {
+	if !c.vendorOperated() {
+		return nil
+	}
+	var reaching map[string]string
+	for i, g := range c.d.Grants.All() {
+		switch g.Kind() {
+		case OwnerGrant, ApprovalGrant: // root comes from the owner or a per-request approval, under a key that the owner holds
+		case EnvelopeGrant:
+			return refuseAt(canon.PathField(canon.PathIndex("grants", i), "envelope"), ErrInvalid, "an envelope, and the routine CA is run by the vendor, which gets none")
+		case RoutineGrant:
+			// A grant of a role that the document lacks, which grant refuses, has no account and so no root.
+			r, ok := c.d.Roles.Get(g.As)
+			if !ok {
+				continue
+			}
+			if reaching == nil {
+				reaching = c.d.rootReachingAnywhere()
+			}
+			if why, reaches := reaching[r.Account]; reaches {
+				return refuseAt(canon.PathField(canon.PathIndex("grants", i), "as"), ErrInvalid, "%s gives the account %s, which reaches root (%s), and the routine CA is run by the vendor", quote(g.As), quote(r.Account), why)
+			}
+		}
+	}
+	return nil
+}

@@ -1,0 +1,24 @@
+syntax = "proto3";
+
+package tilism.access.common.v1;
+
+option go_package = "github.com/tilism-labs/tilism-access/pkg/proto/common/v1;commonv1";
+
+// Entry is a signed object exactly as the host's spool body holds it, or the hosted CA's binding. The signatures cover the exact
+// bytes of object, so protobuf is only the envelope and nothing on the receiving side re-encodes the object. Entry
+// never carries a hash, a version or a previous link, because those are derived from the verified object.
+message Entry {
+  // object is the canonical JSON document (a grants document, a revocation record or a hosted CA's binding), as signed.
+  bytes object = 1;
+  // sigs are the armored SSHSIG signatures over object, at most 16, each at most 4,096 bytes.
+  repeated bytes sigs = 2;
+}
+
+// Signed is one signed payload and its detached signature: a host report, a login report or a claims report. The
+// payload's own fields are defined in the report formats, not here.
+message Signed {
+  // payload is the exact bytes that were signed.
+  bytes payload = 1;
+  // sig is the armored SSHSIG signature over payload.
+  bytes sig = 2;
+}

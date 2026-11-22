@@ -1,0 +1,671 @@
+// Package publish is `tilism publish`: it checks policy.yaml, has an admin key sign what it compiles to, and sends that to
+// the coordination service. Every signature goes through the gate of internal/client/gate.
+package publish
+
+import (
+	"bufio"
+	"bytes"
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+
+	"github.com/tilism-labs/tilism-access/internal/client/changes"
+	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
+	"github.com/tilism-labs/tilism-access/internal/client/gate"
+	"github.com/tilism-labs/tilism-access/internal/client/hosts"
+	"github.com/tilism-labs/tilism-access/internal/client/keys"
+	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tilism-access/internal/client/policy"
+	"github.com/tilism-labs/tilism-access/internal/sigdoc"
+	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tilism-access/pkg/svc"
+)
+
+const (
+	DefaultLife = 365 * 24 * time.Hour
+	// MinLife is the shortest policy that publish makes. An expired pair can't be replaced without resetting a helper's
+	// baseline, so the floor is 1 day, which leaves time to notice a failed upload and send it again.
+	MinLife = 24 * time.Hour
+)
+
+var ErrLife = fmt.Errorf("--policy-life takes a duration of at least %.0fh, such as 8760h, because a policy that expires before a failed upload is sent again can't be signed again without resetting a helper's baseline", MinLife.Hours())
+
+// ParseLife reads the value of `--policy-life`, and returns [ErrLife] for a value below [MinLife] or one that is no
+// duration.
+func ParseLife(s string) (time.Duration, error) {
+	d, _ := time.ParseDuration(s)
+	return d, checkLife(d)
+}
+
+func checkLife(d time.Duration) error {
+	if d < MinLife {
+		return ErrLife
+	}
+	return nil
+}
+
+// Publisher is `tilism publish`. Life must be at least [MinLife], Republish signs an unchanged policy as a new version
+// for a new expiry, and a nil Verifier means the one [sshsig.NewOpenSSHVerifier] makes from ssh-keygen on the PATH.
+type Publisher struct {
+	Admin     keys.Admin
+	Life      time.Duration
+	Republish bool
+	Verifier  sigdoc.Verifier
+	// Exe is the tilism program that the owner's ssh config runs as `ensure`. Only the commands that run ssh to an enrolled
+	// server as the owner need it.
+	Exe string
+	// onlyHead is the hash of the one head that a later publish may follow, and empty for any. A head that moved is
+	// [ErrHeadMoved].
+	onlyHead string
+	// removing is the host this publish may drop from the policy, or empty for none. Only [Publisher.RemoveHost] sets it,
+	// once the host confirmed its rollback or the owner forced the removal, which forceRemove records.
+	removing          string
+	forceRemove       bool
+	countLifeOverride time.Duration
+	// buildCertsOverride replaces [hosts.BuildCerts] when it is not nil. Only a test sets it, because no real input makes the
+	// builder certify a key other than the pinned one.
+	buildCertsOverride func(hosts.Hosts, policydoc.Doc, time.Time) (map[string]*ssh.Certificate, error)
+	maxChangeOverride  int64
+	reportWaitOverride time.Duration
+}
+
+const (
+	nameFirst = "the first policy"
+	nameLater = "this policy"
+)
+
+// plan is what differs between the first policy and a later one. [Publisher] runs its steps in the order that keeps the
+// key closed until the owner has confirmed what it signs.
+type plan struct {
+	name string
+	// compile reads policy.yaml, shows what it changes and asks the owner to confirm it. It signs nothing and opens no key,
+	// and it returns what is signed.
+	compile func() (compiled, error)
+	sign    func(g *gate.Gate, c compiled) (signatures, error)
+	// announces is that sign says its own touch notice, because it asks other keys before the gate's, and a notice that came
+	// first would send the owner's touch to the wrong key.
+	announces bool
+	// trusted are the keys whose signatures a kept change may carry and still be this device's, and nil means g's key alone.
+	trusted []ssh.PublicKey
+	// complete gives a kept change the signatures it lacks, by asking the keys that have not signed, and writes it back to
+	// file before anything is sent. It never signs the policy again.
+	complete func(ctx context.Context, file string, kept changes.Change) (changes.Change, error)
+	check    func(ctx context.Context, kept changes.Change) error
+	// missing is how many more of the head's admin keys the change to doc needs once signers signed all of it, and the
+	// labels of those that have not. The first policy needs 1 key and has none.
+	missing func(doc policydoc.Doc, grants int, signers []ssh.PublicKey) (int, []string)
+	// checkForeign holds a kept change that another key signed to what stays true on any device: it still follows the head and
+	// has not expired. It skips [Publisher.checkDropped] because the building device ran it.
+	checkForeign func(ctx context.Context, kept changes.Change) error
+	resign       func(id string) string
+	// call signs every call token of the plan's publish with no touch, because each upload carries its own signatures. It is this device's
+	// read key, and never nil, so the gate signs no call token.
+	call         coordinator.Signer
+	read         coordinator.Signer
+	tokenRefused string
+	enrolling    *enrolling
+}
+
+// compiled is what a plan has the owner confirm and the gate sign. The grants have no host certificate yet, because a
+// certificate is made after the owner confirms the policy ([Publisher.signLater]).
+type compiled struct {
+	policy, keyList []byte
+	doc             policydoc.Doc
+	grants          []policy.HostGrants
+	stuck           unfollowed
+	overCap         bool
+}
+
+type signatures struct {
+	policy, keyList []byte
+	otherKeyLists   [][]byte
+	grants          []signedGrants
+	hostKeys        []signedKeyDoc
+	declined        bool
+}
+
+// errNothing is a later publish that changes nothing, which is no failure and sends nothing.
+var errNothing = errors.New("publish: nothing to publish")
+
+// Publish publishes the policy that policy.yaml compiles to under the owner lock. The first is refused with [keys.ErrBackupWaiting] until the backup key
+// exists, because no command adds it after a publish. A change that needs more of the head's admin keys than this device signs with is kept, sends nothing,
+// and ends every run with [ErrChangeWaits] while it waits.
+func (p Publisher) Publish(ctx context.Context) error {
+	_, err := p.PublishWithHashes(ctx)
+	return err
+}
+
+// PublishWithHashes is [Publisher.Publish] that also returns the hash of the grants document that the coordination service
+// took for each server. A server whose document did not go has no entry, and the error says so.
+func (p Publisher) PublishWithHashes(ctx context.Context) (hashes map[string]string, err error) {
+	if err := checkLife(p.Life); err != nil {
+		return nil, err
+	}
+	err = p.Admin.LockedState(func(paths localstate.Paths, s *keys.State) error {
+		service, err := s.Service()
+		if err != nil {
+			return err
+		}
+		later, err := laterState(*s)
+		if err != nil {
+			return err
+		}
+		var pl plan
+		if later {
+			if err = p.postUnposted(ctx, paths, service, s); err != nil {
+				return err
+			}
+			var adopted bool
+			if pl, adopted, err = p.laterPlan(ctx, paths, service, s, nil, nil); err != nil || adopted {
+				return err
+			}
+			if err = p.sendHeld(ctx, service, paths, s, pl.read, pl.call); err != nil {
+				return err
+			}
+		} else if pl, err = p.firstPlan(ctx, paths, *s); err != nil {
+			return err
+		}
+		file := filepath.Join(paths.Owner, localstate.PendingPublishFile)
+		pub, err := p.pair(ctx, paths, file, *s, pl)
+		if errors.Is(err, errNothing) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		hashes, err = p.send(ctx, service, paths, s, file, pub, pl)
+		return err
+	})
+	return hashes, err
+}
+
+func laterState(s keys.State) (later bool, err error) {
+	switch {
+	case s.Published && s.Head != nil:
+		return true, nil
+	case s.Published || s.Head != nil:
+		return false, errors.New("this device records a published policy with no head, or a head with no published policy, which it can't follow, and no command repairs that yet")
+	case !s.NewAccount:
+		return false, keys.ErrNoAccount
+	case s.WaitsForBackup():
+		return false, keys.ErrBackupWaiting
+	}
+	return false, nil
+}
+
+// send uploads pub's policy and then its grants documents, and returns the hash that the service took each document as.
+// Every grants upload of a publish goes through here except `host add`'s, which has the host's key document go between the
+// 2.
+func (p Publisher) send(ctx context.Context, service *svc.Service, paths localstate.Paths, s *keys.State, file string, pub publication, pl plan) (map[string]string, error) {
+	doc, err := p.sendPolicy(ctx, service, paths, s, file, pub, pl)
+	if err != nil {
+		return nil, err
+	}
+	return p.sendGrants(ctx, service, paths, s, doc, pub, pl.call)
+}
+
+// sendPolicy records the policy as the head ([keys.State.Accepted]) only once the coordination service has it, as stored or as
+// the one it already held. A policy that the service refuses takes out the grants documents that were kept where they were
+// signed ([Publisher.dropGrants]).
+func (p Publisher) sendPolicy(ctx context.Context, service *svc.Service, paths localstate.Paths, s *keys.State, file string, pub publication, pl plan) (policydoc.Doc, error) {
+	object := pub.pair.GetPolicy().GetObject()
+	draft, err := policydoc.ParseDraft(object)
+	if err != nil {
+		return policydoc.Doc{}, err
+	}
+	doc := draft.DraftDoc()
+	resp, err := coordinator.PublishPolicy(ctx, service, s.Tenant, pl.call, pub.pair)
+	switch {
+	case coordinator.Unauthenticated(err):
+		return doc, coordinator.RefusedToken("the policy's upload", pl.tokenRefused, err)
+	case err != nil:
+		return doc, fmt.Errorf("the policy could not be sent to the coordination service. It is kept in %s, and tilism publish sends it again: %w", file, err)
+	case resp.GetVerdict() == ownerv1.UploadVerdict_UPLOAD_VERDICT_REFUSED:
+		p.dropGrants(paths, pub.grants)
+		return doc, refused(resp, doc.Version, file, pl.resign(changes.ID(object)))
+	case resp.GetVersion() != doc.Version:
+		return doc, fmt.Errorf("the coordination service answered version %d to a policy of version %d, and nothing is recorded. The signed pair is kept in %s", resp.GetVersion(), doc.Version, file)
+	}
+	if err := p.record(ctx, paths, s, file, doc, pub.pair.GetPolicy()); err != nil {
+		return doc, err
+	}
+	say(p.Admin.Out, "Published version %d of your policy.\n", doc.Version)
+	if doc.Version == 1 {
+		for _, notice := range keys.FirstPublishNotices(*s) {
+			say(p.Admin.Out, "%s\n", notice)
+		}
+	}
+	return doc, nil
+}
+
+// record makes signed the head that this device follows and drops the saved pair in file. The coordination service holds the
+// policy before this is called, so a failed save leaves the pair for the next run's follow, and a failed store in the
+// follower's record is no failure of the publish.
+func (p Publisher) record(ctx context.Context, paths localstate.Paths, s *keys.State, file string, doc policydoc.Doc, signed *commonv1.Entry) error {
+	s.Accepted(doc, signed.GetObject())
+	if err := keys.Save(paths.Owner, *s); err != nil {
+		return fmt.Errorf("the coordination service holds the policy, and this device could not record it. The signed pair is kept in %s, and tilism publish records it from there: %w", file, err)
+	}
+	if err := os.Remove(file); err != nil {
+		say(p.Admin.Err, "The policy is published, and %s could not be removed: %v\n", file, err)
+	}
+	if err := p.storeOwnHead(ctx, paths, *s, policydoc.Signed{Doc: signed.GetObject(), Sigs: signed.GetSigs()}); err != nil {
+		say(p.Admin.Err, "This device could not store version %d as its verified head (%v), so signing without the coordination service refuses until a command that reads it runs, such as tilism login.\n", doc.Version, err)
+	}
+	return nil
+}
+
+// refused is the error for a policy or key list that the coordination service refused. The pair stays in file, because the
+// owner may have no other way to get it signed again.
+func refused(resp *ownerv1.PublishPolicyResponse, version uint64, file, resign string) error {
+	what := "policy"
+	if resp.GetKeylistRefused() {
+		what = "key list"
+	}
+	return fmt.Errorf("the coordination service refused the version %d %s: %s. The signed pair is kept in %s, and sending it again is refused the same way. %s", version, what, resp.GetRefusal(), file, resign)
+}
+
+type publication struct {
+	pair     *ownerv1.PublishPolicyRequest
+	grants   []signedGrants
+	hostKeys []signedKeyDoc
+	declined bool
+	stuck    unfollowed
+}
+
+// pair returns the signed change to send. A new change is compiled, shown and confirmed before the key is opened to sign it,
+// and is saved before it is returned so that no network call comes before the save. A change that still needs more of the
+// head's admin keys is saved and never returned: its error is [ErrChangeWaits].
+func (p Publisher) pair(ctx context.Context, paths localstate.Paths, file string, s keys.State, pl plan) (publication, error) {
+	kept, err := changes.Read(ctx, file)
+	switch {
+	case err == nil:
+		return p.keptChange(ctx, file, s, pl, kept)
+	case !errors.Is(err, fs.ErrNotExist):
+		return publication{}, err
+	}
+	return p.newChange(ctx, paths, file, s, pl)
+}
+
+// keptChange sends again, without signing, a kept change that needs no more keys, because a signer that keeps a baseline
+// would refuse the version a second time. A change that another key signed is held only to the chain and its expiry.
+func (p Publisher) keptChange(ctx context.Context, file string, s keys.State, pl plan, kept changes.Change) (publication, error) {
+	g, err := p.Admin.SigningGate(ctx, s)
+	if err != nil {
+		return publication{}, err
+	}
+	signers := []ssh.PublicKey{g.PublicKey()}
+	trusted := signers
+	if pl.trusted != nil {
+		trusted = pl.trusted
+	}
+	doc, err := kept.Doc()
+	if err == nil {
+		err = changes.Classify(kept, doc, trusted)
+	}
+	foreign := errors.Is(err, changes.ErrForeign) && pl.checkForeign != nil
+	switch {
+	case foreign:
+		err = pl.checkForeign(ctx, kept)
+	case err == nil:
+		err = pl.check(ctx, kept)
+	}
+	switch {
+	case err != nil && foreign:
+		return publication{}, fmt.Errorf("the change in %s, which another of your admin keys signed, can't be completed: %w. Run tilism change cancel %s to drop it", file, err, kept.ID())
+	case err != nil:
+		return publication{}, fmt.Errorf("the policy that you signed earlier, in %s, can't be sent: %w. %s", file, err, pl.resign(kept.ID()))
+	case foreign:
+		return publication{}, p.waitsFor(kept.ID(), doc)
+	}
+	if missing, unsigned := pl.missing(doc, len(kept.Grants), signers); missing > 0 {
+		return publication{}, p.waits(kept.ID(), doc, missing, unsigned)
+	}
+	if pl.complete != nil {
+		if kept, err = pl.complete(ctx, file, kept); err != nil {
+			return publication{}, err
+		}
+	}
+	grants, err := keptGrants(kept)
+	if err != nil {
+		return publication{}, err
+	}
+	say(p.Admin.Out, "Sending the policy that you signed earlier, which the coordination service has not accepted.\n")
+	return publication{pair: kept.Pair, grants: grants, stuck: unkept(doc, grants)}, nil
+}
+
+// completeFirst asks the keys that have not signed a kept first pair's key list, and writes the pair back before anything is
+// sent. The policy is not signed again, because a signer app that keeps a baseline would refuse version 1 a second time.
+func (p Publisher) completeFirst(ctx context.Context, file string, s keys.State, signers []ssh.PublicKey, kept changes.Change) (changes.Change, error) {
+	list := kept.Pair.GetKeylist()
+	if list == nil {
+		return changes.Change{}, fmt.Errorf("the key list in %s is missing", file)
+	}
+	var have []ssh.PublicKey
+	for _, sig := range list.GetSigs() {
+		key, err := sshsig.Verify(signers, policydoc.KeyListNamespace, list.GetObject(), sig)
+		if err != nil {
+			return changes.Change{}, fmt.Errorf("the key list in %s: %w", file, err)
+		}
+		have = append(have, key)
+	}
+	if len(have) >= len(signers) {
+		return kept, nil
+	}
+	say(p.Admin.Out, "The policy that you signed earlier has a key list that not every admin key has signed, which a recovery needs. The keys that have not are asked now, and the policy is not signed again.\n")
+	more, err := p.Admin.SignKeyList(ctx, s, list.GetObject(), have...)
+	if err != nil {
+		return changes.Change{}, err
+	}
+	list.Sigs = append(list.Sigs, more...)
+	raw, err := changes.Encode(ctx, kept)
+	if err != nil {
+		return changes.Change{}, err
+	}
+	return kept, localstate.WriteFile(file, raw)
+}
+
+func unkept(doc policydoc.Doc, kept []signedGrants) unfollowed {
+	has := make(map[string]bool, len(kept))
+	for _, g := range kept {
+		has[g.server] = true
+	}
+	out := unfollowed{}
+	for _, server := range hostNames(doc) {
+		if !has[server] {
+			out[server] = fmt.Sprintf(keptNoDocument, server)
+		}
+	}
+	return out
+}
+
+// newChange compiles policy.yaml, has the owner confirm it, signs it and keeps the signed change in file before anything is
+// sent. It is the 1 place that keeps the grants documents that it signed ([Publisher.keepGrants]), so that no later run keeps
+// again a document that the service refused.
+func (p Publisher) newChange(ctx context.Context, paths localstate.Paths, file string, s keys.State, pl plan) (publication, error) {
+	c, err := pl.compile()
+	if err != nil {
+		return publication{}, err
+	}
+	g, err := p.Admin.SigningGate(ctx, s)
+	if err != nil {
+		return publication{}, err
+	}
+	if !pl.announces {
+		say(p.Admin.Err, "Touch your key to sign %s.\n", pl.name)
+	}
+	sigs, err := pl.sign(g, c)
+	if err != nil {
+		return publication{}, fmt.Errorf("signing %s: %w", pl.name, err)
+	}
+	req := &ownerv1.PublishPolicyRequest{
+		Policy:  &commonv1.Entry{Object: c.policy, Sigs: [][]byte{sigs.policy}},
+		Keylist: &commonv1.Entry{Object: c.keyList, Sigs: append([][]byte{sigs.keyList}, sigs.otherKeyLists...)},
+	}
+	kept := changes.Change{Pair: req}
+	if !c.overCap {
+		kept.Grants = keptOf(sigs.grants)
+	}
+	raw, err := changes.Encode(ctx, kept)
+	if err != nil {
+		return publication{}, err
+	}
+	if err := localstate.WriteFile(file, raw); err != nil {
+		return publication{}, err
+	}
+	p.keepGrants(paths, c.doc, sigs.grants)
+	if missing, unsigned := pl.missing(c.doc, len(sigs.grants), []ssh.PublicKey{g.PublicKey()}); missing > 0 {
+		return publication{}, p.waits(changes.ID(c.policy), c.doc, missing, unsigned)
+	}
+	return publication{pair: req, grants: sigs.grants, hostKeys: sigs.hostKeys, declined: sigs.declined, stuck: c.stuck}, nil
+}
+
+// holdToCap is c held to the cap of a file that keeps a change, with the sentence that tells the owner what that does, or ""
+// when c fits. The cap never blocks a change, so it takes the grants documents out of what is kept. It runs before the owner
+// is shown how many keys the change needs, because the count of a change without its documents is the one that holds.
+func (p Publisher) holdToCap(head policydoc.Doc, c compiled) (compiled, string) {
+	sizes := []int{len(c.policy), len(c.keyList)}
+	for _, g := range c.grants {
+		sizes = append(sizes, len(g.Raw))
+	}
+	if changes.Fits(cmp.Or(p.maxChangeOverride, changes.MaxBytes), sizes...) == nil {
+		return c, ""
+	}
+	c.overCap = true
+	if changes.Need(head, c.doc, len(c.grants)) <= 1 {
+		return c, "The grants documents of this policy are too large to keep, so only the policy is kept. If the upload fails, tilism publish sends the policy again, and tilism publish --republish sends the documents after it."
+	}
+	stuck := unfollowed{}
+	for _, server := range hostNames(c.doc) {
+		stuck[server] = fmt.Sprintf(grantsTooLarge, server)
+	}
+	maps.Copy(stuck, c.stuck)
+	c.grants, c.stuck = nil, stuck
+	note := "The grants documents of this policy need more of your admin keys than this device signs with, and are too large to keep until the others have signed them, so this change is made without them, and no server gets a grants document with it."
+	if changes.Need(head, c.doc, 0) <= 1 {
+		return c, note + " The policy is sent at once, so a removal in it does not reach its hosts: revoke for anything urgent."
+	}
+	return c, note + " The policy is kept on this device until the others have signed it."
+}
+
+// ErrChangeWaits is a publish that kept a change and sent nothing, because the change needs more of the head's admin keys
+// than this device signs with, or because another key signed the kept change. `tilism publish` exits 4 for it.
+var ErrChangeWaits = errors.New("the change waits for more of your admin keys, and nothing was sent")
+
+func (p Publisher) waits(id string, doc policydoc.Doc, missing int, unsigned []string) error {
+	say(p.Admin.Out, "Change %s (version %d) needs %d more of your admin keys. Admin keys that have not signed it: %s.\n", id, doc.Version, missing, strings.Join(unsigned, ", "))
+	say(p.Admin.Out, "It is kept on this device and nothing was sent. It ends when the head moves, or at its expiry, %s.\n", expiryOf(doc))
+	say(p.Admin.Out, "To gather the other signatures, export it with tilism change export, which is not built yet. To drop it, run tilism change cancel %s.\n", id)
+	return waitsError(id)
+}
+
+func (p Publisher) waitsFor(id string, doc policydoc.Doc) error {
+	say(p.Admin.Out, "Change %s (version %d) was signed by another of your admin keys, and nothing was sent. It waits for tilism approve %s, which is not built yet. It ends when the head moves, or at its expiry, %s. To drop it, run tilism change cancel %s.\n",
+		id, doc.Version, id, expiryOf(doc), id)
+	return waitsError(id)
+}
+
+func waitsError(id string) error { return fmt.Errorf("%s: %w", id, ErrChangeWaits) }
+
+func keptOf(grants []signedGrants) []changes.Grants {
+	out := make([]changes.Grants, len(grants))
+	for i, g := range grants {
+		out[i] = changes.Grants{Server: g.server, Request: g.req}
+	}
+	return out
+}
+
+type inputs func(servers []string) (policy.Sources, map[string]policy.Head, error)
+
+// compileFile reads policy.yaml once, compiles it, shows its findings, and refuses a file that is missing or has an error
+// finding. The servers are asked before the compile, because a file that names servers needs the coordinator's keys to
+// compile at all.
+func (p Publisher) compileFile(paths localstate.Paths, in inputs) (policy.Compiled, error) {
+	hidden, err := policy.LoadDismissals(paths.Owner)
+	if err != nil {
+		return policy.Compiled{}, err
+	}
+	data, err := policy.ReadFile(filepath.Join(paths.Owner, policy.FileName))
+	if err != nil {
+		return policy.Compiled{}, refuseFile(paths, err)
+	}
+	var servers []string
+	if f, found := policy.Decode(data); len(found) == 0 {
+		for h := range f.Hosts.All() {
+			servers = append(servers, h.Name)
+		}
+	}
+	src, heads, err := in(servers)
+	if err != nil {
+		return policy.Compiled{}, fmt.Errorf("nothing was signed, because %w", err)
+	}
+	out, found, err := policy.CompileData(data, src, heads, hidden)
+	for _, f := range found {
+		if !f.Dismissed {
+			say(p.Admin.Out, "%s\n", f)
+		}
+	}
+	if errors.Is(err, policy.ErrRefused) {
+		return policy.Compiled{}, fmt.Errorf("nothing was signed, because %w. Fix them and run tilism publish again", err)
+	}
+	return out, err
+}
+
+func refuseFile(paths localstate.Paths, err error) error {
+	if errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("there is no %s in %s. Make it with the line hosts: {}, which is a policy with no servers, and run tilism publish again", policy.FileName, paths.Owner)
+	}
+	return err
+}
+
+var ErrNeedsTerminal = errors.New("this asks you to confirm it, which needs a terminal")
+
+// needTerminal is the refusal of a command that has to ask the owner to confirm what it publishes but has no terminal. A
+// caller that can know before it does anything that its publish will ask calls it first, so that it is refused before it
+// has changed anything.
+func (p Publisher) needTerminal(what, command string) error {
+	if p.Admin.Terminal {
+		return nil
+	}
+	return fmt.Errorf("%w: %s. Run %s in one", ErrNeedsTerminal, what, command)
+}
+
+// confirm has the owner read what show prints and answer y. Nothing is signed before it, and without a terminal it refuses.
+func (p Publisher) confirm(what string, show func() error) error {
+	if err := p.needTerminal("publishing "+what, "tilism publish"); err != nil {
+		return err
+	}
+	if err := show(); err != nil {
+		return err
+	}
+	switch yes, err := p.Admin.Confirm(bufio.NewReader(p.Admin.In), "Sign and publish this?"); {
+	case err != nil:
+		return err
+	case !yes:
+		return errors.New("not confirmed, so nothing was signed")
+	}
+	return nil
+}
+
+func say(w io.Writer, format string, args ...any) { _, _ = fmt.Fprintf(w, format, args...) }
+
+// firstPlan is the plan of the account's first policy: policy.yaml as it compiles with no server, and the pair in the 1
+// approval of `sign-first-publish`. A state with no read key that opens is refused, because the call token has no other
+// signer.
+func (p Publisher) firstPlan(ctx context.Context, paths localstate.Paths, s keys.State) (plan, error) {
+	readKey, err := p.Admin.OpenReadKey(ctx, paths.Owner, s)
+	if err != nil {
+		return plan{}, err
+	}
+	signers, err := s.KeyListSigners()
+	if err != nil {
+		return plan{}, err
+	}
+	file := filepath.Join(paths.Owner, localstate.PendingPublishFile)
+	return plan{
+		name:      nameFirst,
+		compile:   func() (compiled, error) { return p.compileFirst(paths, s) },
+		sign:      func(g *gate.Gate, c compiled) (signatures, error) { return p.signFirst(ctx, s, g, c) },
+		announces: true,
+		trusted:   signers,
+		complete: func(ctx context.Context, at string, kept changes.Change) (changes.Change, error) {
+			return p.completeFirst(ctx, at, s, signers, kept)
+		},
+		check:   func(_ context.Context, kept changes.Change) error { return p.checkSavedFirst(kept.Pair, s) },
+		missing: func(policydoc.Doc, int, []ssh.PublicKey) (int, []string) { return 0, nil },
+		resign: func(id string) string {
+			return "A signer app that keeps a baseline refuses to sign version 1 a second time. Ask it to forget the refused version 1 with its forget-first-publish command, or make a new device key if it has none. Then run tilism change cancel " + id + " to drop the saved pair, and run tilism publish again to sign a new first policy"
+		},
+		call:         readKey.Call,
+		tokenRefused: firstTokenRefused(s, file),
+	}, nil
+}
+
+// firstTokenRefused is what the owner is told when the coordinator refuses the first publish's call token: the anchor lacks
+// this device's read key, so it gives the flags of a tenant whose anchor names it ([keys.AnchorFlags]).
+func firstTokenRefused(s keys.State, file string) string {
+	flags, err := keys.AnchorFlags(s)
+	if err != nil {
+		flags = "(none can be made: " + err.Error() + ")"
+	}
+	return fmt.Sprintf("The coordinator refused this device's read key, so the tenant's anchor must name it. Ask your operator to run tlmaccess-coordinator tenant create again with these flags: %s. The signed pair is kept in %s", flags, file)
+}
+
+// checkSavedFirst holds a pair that an earlier run saved to s to being the first policy that s makes ([policy.CheckFirst])
+// and not expired. Its signatures are held by [changes.Classify], which [Publisher.keptChange] runs first.
+func (p Publisher) checkSavedFirst(req *ownerv1.PublishPolicyRequest, s keys.State) error {
+	object := req.GetPolicy().GetObject()
+	draft, err := policydoc.ParseDraft(object)
+	if err != nil {
+		return err
+	}
+	doc, now := draft.DraftDoc(), p.Admin.Now()
+	// FirstSources sets the expiry from its life, and CheckFirst leaves the expiry out, which is checked here.
+	if err := policy.CheckFirst(doc, object, policy.FirstSources(s, now, 0)); err != nil {
+		return err
+	}
+	if doc.Expires <= now.Unix() {
+		return fmt.Errorf("it expired at %s", time.Unix(doc.Expires, 0).UTC().Format(time.RFC3339))
+	}
+	return nil
+}
+
+// signFirst has every admin key of s that this device can reach sign the first key list, and then has the gate sign the first
+// policy and its key list. The other keys come first, because a signer app that keeps a baseline refuses version 1 a second
+// time, so a missing backup key or a wrong passphrase must end the run before the device's one signature is spent.
+func (p Publisher) signFirst(ctx context.Context, s keys.State, g *gate.Gate, c compiled) (signatures, error) {
+	others, err := p.Admin.SignKeyList(ctx, s, c.keyList, g.PublicKey())
+	if err != nil {
+		return signatures{}, err
+	}
+	say(p.Admin.Err, "Touch your key to sign %s.\n", nameFirst)
+	policySig, keyListSig, err := g.SignFirstPublish(c.policy, c.keyList)
+	return signatures{policy: policySig, keyList: keyListSig, otherKeyLists: others}, err
+}
+
+// compileFirst reads policy.yaml with the owner state's sources alone ([policy.FirstSources]), refuses it if it has errors
+// or names a server, and has the owner confirm the policy and its key list shown in full. No key is opened before it
+// returns.
+func (p Publisher) compileFirst(paths localstate.Paths, s keys.State) (compiled, error) {
+	sources := policy.FirstSources(s, p.Admin.Now(), p.Life)
+	out, err := p.compileFile(paths, func([]string) (policy.Sources, map[string]policy.Head, error) { return sources, nil, nil })
+	if err != nil {
+		return compiled{}, err
+	}
+	if err := policy.CheckFirst(out.Doc, out.Raw, sources); err != nil {
+		return compiled{}, fmt.Errorf("nothing was signed, because %w", err)
+	}
+	keyList, err := policydoc.EncodeKeyList(policydoc.NewKeyList(out.Doc, policydoc.Hash(out.Raw)))
+	if err != nil {
+		return compiled{}, err
+	}
+	return compiled{policy: out.Raw, keyList: keyList}, p.confirm(nameFirst, func() error { return showFirst(p.Admin.Out, out.Raw, keyList) })
+}
+
+func showFirst(w io.Writer, policyJSON, keyListJSON []byte) error {
+	for _, d := range []struct {
+		title string
+		doc   []byte
+	}{{"policy", policyJSON}, {"key list", keyListJSON}} {
+		var shown bytes.Buffer
+		if err := json.Indent(&shown, d.doc, "", "  "); err != nil {
+			return err
+		}
+		say(w, "The first %s:\n%s\n", d.title, shown.String())
+	}
+	return nil
+}

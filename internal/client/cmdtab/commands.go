@@ -1,0 +1,167 @@
+package cmdtab
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/tilism-labs/tilism-access/internal/version"
+)
+
+// Commands returns the table: every command, hidden ones included, in the order help lists them. A command that is not
+// built yet has only its name, sets, summary, positionals and MCP tool, and a handler that says it is not built.
+func Commands() Table {
+	const both = Owner | Agent
+	return Table{
+		raw(bind(stub("init", Shared, "[--token | --token-file FILE | --recover --key FILE --confirm-tenant T --confirm-url U --confirm-pin P | owner|agent|server | owner --signer-cmd CMD --label LABEL --pub FILE [--json] | owner --token-file FILE --confirm-tenant T --confirm-url U --confirm-pin P [--json]]", "set up this machine; asks what it does if none is given"), initHandler), RawGrammar),
+		bind(stub("mode", Shared, "", "show this machine's modes"), modeHandler),
+		bind(stub("mode add", Shared, "MODE", "add a mode to this machine and run its setup"), modeAddHandler),
+		bind(stub("mode remove", Shared, "MODE", "remove a mode from this machine, leaving its files in place"), modeRemoveHandler),
+		tool(bind(stub("status", both, "[HOST...]", "one line per server (owner), or the agent's own view"), statusHandler),
+			"access_status"),
+		{Name: "pending", Sets: Owner, Summary: "what waits for you", Output: "pending --json (cmd/tilism/JSON.md)", Handler: pendingHandler},
+		{Name: "approve", Sets: Owner, Args: "ID", Summary: "approve a request (r-...) or a change (c-...)",
+			Flags:   []Flag{{Name: "yes", Kind: Bool, Help: "answer the question of whether to sign, which never replaces the touch of your key"}},
+			Example: "tilism approve r-0123456789abcdef0123456789abcdef", Handler: approveHandler},
+		{Name: "deny", Sets: Owner, Args: "ID", Summary: "deny a request (r-...) or a change (c-...)",
+			Flags:   []Flag{{Name: "note", Kind: String, Value: "TEXT", Help: "tell the agent why, in 1 to 500 characters of printable ASCII"}},
+			Example: "tilism deny r-0123456789abcdef0123456789abcdef --note \"use the deploy account\"", Handler: denyHandler},
+		{Name: "check", Sets: Owner, Summary: "check policy.yaml before publishing: static and preflight tiers",
+			Flags: []Flag{
+				{Name: "offline", Kind: Bool, Help: "run the static tier only, with no network"},
+				{Name: "file", Kind: String, Value: "FILE", Help: "check FILE instead of policy.yaml in the owner state directory"},
+				{Name: "dismiss", Kind: String, Count: 2, Value: "ROLE CMD", Help: "hide, on this device, the warning of sudo command CMD of ROLE on the servers that have it now, until CMD changes"},
+			},
+			Example: "tilism check --offline", Handler: checkHandler},
+		{Name: "publish", Sets: Owner, Summary: "check, then sign and send policy.yaml",
+			Flags: []Flag{
+				{Name: "policy-life", Kind: String, Value: "D", Help: "how long the policy lives, at least 24h, such as 8760h, which is the default (365 days)"},
+				{Name: "republish", Kind: Bool, Help: "sign a policy that changes nothing as a new version, for a new expiry"},
+			},
+			Example: "tilism publish", Handler: publishHandler},
+		{Name: "login", Sets: Owner, Summary: "get the owner certificate and write the ssh config",
+			Flags:   []Flag{{Name: "hours", Kind: Int, Value: "N", Help: "how long the login lasts, 1 to 12 hours, 12 by default"}},
+			Example: "tilism login", Handler: loginHandler},
+		stub("console", Owner, "", "open the signed-in console, or print its one-use link"),
+		{Name: "host add", Sets: Owner, Args: "NAME", Summary: "pin a server, install and enrol it, and publish the policy that names it, in 1 approval",
+			Flags: []Flag{
+				{Name: "target", Kind: String, Value: "USER@HOST", Help: "where to reach the server, for a name that policy.yaml does not have yet"},
+				{Name: "fingerprint", Kind: String, Value: "SHA256:...", Help: "the fingerprint of the server's key, which you checked on the server, so that no question is asked"},
+				{Name: "release", Kind: String, Value: "DIR", Help: "the signed release to install on a server that has no tilism access, which the binary's release key must have signed"},
+			},
+			Example: "tilism host add web1 --target deploy@web1.example", Handler: hostAddHandler},
+		{Name: "host remove", Sets: Owner, Args: "NAME", Summary: "take a server out of the policy and restore its static keys", Example: "tilism host remove web1",
+			Flags: []Flag{{Name: "force", Kind: Bool, Help: "publish without the server's rollback when it can't be reached, which leaves it its last access until that expires"}}, Handler: hostRemoveHandler},
+		stub("host list", Owner, "", "list the servers in the policy"),
+		stub("host show", Owner, "", "show one server"),
+		{Name: "host push", Sets: Owner, Args: "[HOST...]", Summary: "send each server the signed documents and records that this device holds for it, over ssh",
+			Example: "tilism host push web1", Handler: hostPushHandler},
+		{Name: "host setup-root", Sets: Owner, Args: "NAME", Summary: "add your root login on an enrolled server to policy.yaml and publish it",
+			Example: "tilism host setup-root db1", Handler: hostSetupRootHandler},
+		bind(stub("local status", Server, "", "show this server's state, as root through sudo"), localStatusHandler),
+		stub("local pull", Server, "", "fetch and apply the latest bundle on this server"),
+		stub("local confirm", Server, "", "confirm a pending change on this server"),
+		stub("local revert", Server, "", "revert this server's pending change"),
+		{Name: "local rollback", Sets: Server, Summary: "take tilism out of this server's sshd until it enrols again", Example: "tilism local rollback",
+			Flags: []Flag{{Name: "yes", Kind: Bool, Help: "answer the question of whether to roll back"}}, Handler: localRollbackHandler},
+		stub("local version", Server, "", "print the server components' versions"),
+		{Name: "agent add", Sets: Owner, Args: "NAME", Summary: "add an agent: print its join token, wait for the agent to join, and publish its key once you type the code it shows",
+			Example: "tilism agent add build-agent", Handler: agentAddHandler},
+		stub("agent list", Owner, "", "list the agents"),
+		stub("agent show", Owner, "", "show one agent"),
+		{Name: "agent revoke", Sets: Owner, Args: "NAME", Summary: "revoke an agent at once, then take it out of policy.yaml and publish",
+			Flags:   []Flag{{Name: "offline", Kind: Bool, Help: "sign the revocation on this device without the coordination service and hold it for tilism host push"}},
+			Example: "tilism agent revoke build-agent", Handler: agentRevokeHandler},
+		stub("device add", Owner, "LABEL", "add an owner device"),
+		{Name: "key list", Sets: Owner, Summary: "show this device's account and list its keys", Output: "key list --json (cmd/tilism/JSON.md)",
+			Example: "tilism key list --json", Handler: keyListHandler},
+		{Name: "key add", Sets: Owner, Args: "LABEL", Summary: "add an admin key, which waits for your next publish",
+			Flags:   []Flag{{Name: "pub", Kind: String, Value: "FILE", Help: "add the public key in FILE, which another device of yours holds"}},
+			Example: "tilism key add phone --pub phone.pub", Handler: keyAddHandler},
+		bind(stub("key show", Owner, "LABEL", "show one admin key"), keyShowHandler),
+		bind(stub("key check", Owner, "[LABEL]", "check that an admin key still signs, and when it last did"), keyCheckHandler),
+		bind(stub("key unlock", Owner, "", "unlock this device's read key, which sits under a passphrase when the device has no keyring"), keyUnlockHandler),
+		bind(stub("key require", Owner, "N", "set how many of your keys a key change needs (two-key protection), from your next publish"), keyRequireHandler),
+		{Name: "key revoke", Sets: Owner, Args: "LABEL", Summary: "revoke an admin key and its device's read key, and publish the policy without them",
+			Example: "tilism key revoke laptop", Handler: keyRevokeHandler},
+		stub("role move", Owner, "ROLE...|--all", "move roles between servers by editing policy.yaml"),
+		stub("change list", Owner, "", "list the changes"),
+		stub("change show", Owner, "", "show one change, decoded"),
+		{Name: "change cancel", Sets: Owner, Args: "ID", Summary: "cancel a change",
+			Example: "tilism change cancel c-0123456789abcdef0123456789abcdef", Handler: changeCancelHandler},
+		stub("change export", Owner, "", "export a change to sign on another device"),
+		{Name: "change import", Sets: Owner, Args: "FILE", Summary: "keep a change that another device exported, once every signature of it verifies",
+			Example: "tilism change import change.json", Handler: changeImportHandler},
+		{Name: "cert revoke", Sets: Owner, Args: "SERIAL", Summary: "revoke a certificate by serial",
+			Flags:   []Flag{{Name: "ca", Kind: String, Value: "routine|LABEL", Help: "a CA to revoke the serial under as well: routine, or the label of an admin key. The routine CA and the CAs of the approved requests that hold the serial are always revoked under, so this adds an admin key that no approved request names, and a list of approved requests too long to read to its end needs it"}},
+			Example: "tilism cert revoke 1201 --ca laptop", Handler: certRevokeHandler},
+		{Name: "ca host", Sets: Owner, Args: "SERVER", Summary: "make a server that host add added the CA that signs your agents' certificates, and publish it in 1 approval",
+			Flags:   []Flag{{Name: "no-tpm", Kind: Bool, Help: "keep the CA's key in a 0600 file that only the CA's own user reads, which is not encrypted, on a server with no usable TPM"}},
+			Example: "tilism ca host web1", Handler: caHostHandler},
+		stub("ca managed", Owner, "", "give the CA back to tilism, which ends standing root grants"),
+		{Name: "ca uninstall", Sets: Owner, Args: "SERVER", Summary: "remove the routine CA and its key from a server that host add added, after saying what stops",
+			Flags:   []Flag{{Name: "yes", Kind: Bool, Help: "answer the question of whether to remove the CA, which is otherwise asked at a terminal"}},
+			Example: "tilism ca uninstall web1", Handler: caUninstallHandler},
+		stub("api get", Owner, "PROCEDURE", "call a coordinator procedure by name and print its JSON"),
+		{Name: "scan", Sets: Shared, Args: "HOST...", Summary: "check a host read-only, with no state, and never pin it",
+			Flags: []Flag{
+				{Name: "sudo", Kind: Bool, Help: "run the collector under sudo -n, which must need no password, to read other users' keys, sudoers and the login logs"},
+				{Name: "show-commands", Kind: Bool, Help: "print the ssh line and the script that runs on each server before they run"},
+				{Name: "out", Kind: String, Value: "FILE", Help: "write the report to FILE instead of tilism-scan-DATE.html"},
+			},
+			Example: "tilism scan web1 db1 --sudo", Handler: scanHandler},
+		tool(Entry{Name: "request", Sets: Agent, Args: `ACCOUNT@HOST TTL "reason"`, Summary: "ask for access to a host, and print the request's ID",
+			Example: `tilism request root@web1 15m "the nightly migration needs root"`, Handler: requestHandler}, "access_request"),
+		tool(Entry{Name: "wait", Sets: Agent, Args: "ID", Summary: "wait for a request to be decided, and make its login work once it is approved",
+			Example: "tilism wait r-0123456789abcdef0123456789abcdef", Handler: waitHandler}, "access_wait"),
+		tool(stub("test", Agent, "[ROLE.HOST]", "check that the agent's certificate works"), "access_test"),
+		raw(stub("ssh", Plumbing, "", "ssh with the agent's certificate"), RawPass),
+		toolExit(raw(stub("hook", Plumbing, "", "the tool-call hook for an agent's tool"), RawPass)),
+		raw(stub("mcp", Plumbing, "", "serve the agent's 4 MCP tools"), RawPass),
+		stub("completion", Shared, "bash|zsh|fish", "print a shell completion script"),
+		{Name: "help", Sets: Shared, Summary: "print help for a command, or the exit codes", Args: "[COMMAND | exit-codes]",
+			Example: "tilism help exit-codes", Handler: helpHandler},
+		{Name: "version", Sets: Shared, Summary: "print the version", Example: "tilism version", Handler: versionHandler},
+		{Name: "ensure", Sets: both | Plumbing, Hidden: true, Args: "HOST", Summary: "renew the owner login certificate, or the agent's routine certificate, before ssh uses it",
+			Example: "tilism ensure web1", Handler: ensureHandler},
+		hide(stub("cert", Owner, "", "work with certificates")),
+		hide(raw(stub("run", Plumbing, "", "run a command as the agent"), RawPass)),
+		hide(stub("policy bundle", Owner, "", "build the signed bundle of a policy")),
+		{Name: "inventory", Sets: Owner, Args: "NAME[=TARGET]...", Hidden: true, Summary: "write each server's facts as JSON, read-only",
+			Flags: []Flag{
+				{Name: "sudo", Kind: Bool, Help: "run the collector under sudo -n, which must need no password"},
+				{Name: "out", Kind: String, Value: "DIR", Help: "write the files to DIR instead of ./inventory"},
+			},
+			Example: "tilism inventory web1=deploy@web1.example.com --out facts", Handler: inventoryHandler},
+		{Name: "read-agent", Sets: Owner, Hidden: true, Summary: "hold the unlocked read key for a login session",
+			Flags:   []Flag{{Name: "socket", Kind: String, Value: "PATH", Help: "the socket that the process serves, which its starter bound and passed as descriptor 4"}},
+			Example: "tilism read-agent --socket PATH", Handler: readAgentHandler},
+		{Name: "login-agent", Sets: both, Hidden: true, Summary: "hold the login key of the owner or the agent for ssh",
+			Flags:   []Flag{{Name: "socket", Kind: String, Value: "PATH", Help: "the socket that the process serves, which its starter bound and passed as descriptor 4"}},
+			Example: "tilism login-agent --socket PATH", Handler: loginAgentHandler},
+		hide(stub("key use", Owner, "", "choose the key that signs")),
+		hide(stub("key upload-handle", Owner, "", "upload a key handle")),
+	}
+}
+
+func stub(name string, sets Set, args, summary string) Entry {
+	return Entry{Name: name, Sets: sets, Args: args, Summary: summary, Handler: notBuilt(name)}
+}
+
+func notBuilt(what string) Handler {
+	return func(context.Context, *Call) error { return fmt.Errorf("%s is not built yet", what) }
+}
+
+func bind(e Entry, h Handler) Entry { e.Handler = h; return e }
+func raw(e Entry, r Raw) Entry      { e.Raw = r; return e }
+func hide(e Entry) Entry            { e.Hidden = true; return e }
+func toolExit(e Entry) Entry        { e.ToolExit = true; return e }
+
+func tool(e Entry, name string) Entry {
+	e.MCP = &Tool{Name: name, Handler: notBuilt(name + " (MCP tool)")}
+	return e
+}
+
+func versionHandler(_ context.Context, c *Call) error {
+	say(c.Stdout, "tilism %s\n", version.String())
+	return nil
+}

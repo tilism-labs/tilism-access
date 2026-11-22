@@ -1,0 +1,306 @@
+package publish
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+
+	"github.com/tilism-labs/tilism-access/internal/client/gate"
+	"github.com/tilism-labs/tilism-access/internal/client/hosts"
+	"github.com/tilism-labs/tilism-access/internal/client/policy"
+	"github.com/tilism-labs/tilism-access/internal/enroltest"
+	"github.com/tilism-labs/tilism-access/internal/hostcert"
+	"github.com/tilism-labs/tilism-access/pkg/hostreport"
+	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+)
+
+func (a *addWorld) enrolledBy(t *testing.T, pin hosts.Pin) {
+	t.Helper()
+	var look *LookError
+	if pin == hosts.PinFirstUse {
+		a.admin.In = strings.NewReader("y\ny\n")
+		if err := a.add(t, a.args(t)); !errors.As(err, &look) {
+			t.Fatalf("the first device's add = %v, want the look that says the key is not confirmed", err)
+		}
+	} else {
+		a.vouch(t)
+		if err := a.add(t, a.args(t)); err != nil {
+			t.Fatalf("the first device's add: %v\n%s", err, a.out)
+		}
+	}
+	if record := a.hostStore(t)["web1"]; record.Pin != pin || record.KeyDoc == nil || (record.HostCert != "") != pin.Vouches() {
+		t.Fatalf("the first device holds %+v, want the pin %s, a key document, and a certificate only if the pin vouches", record, pin)
+	}
+}
+
+func (a *addWorld) asDevice2(t *testing.T) {
+	t.Helper()
+	if err := os.Remove(filepath.Join(a.paths.Owner, hosts.File)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (a *addWorld) editRecord(t *testing.T, edit func(*hosts.Host)) {
+	t.Helper()
+	store := a.hostStore(t)
+	record := store["web1"]
+	edit(&record)
+	store["web1"] = record
+	a.saveStore(t, store)
+}
+
+func (a *addWorld) serveKeyDocFor(t *testing.T, key ssh.PublicKey, by ssh.Signer, age time.Duration) {
+	t.Helper()
+	enrolled := time.Unix(a.hostStore(t)["web1"].EnrolledAt, 0)
+	doc, err := hostcert.NewKeyDoc(tenant, "web1", key, enrolled.Add(age))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig, err := sshsig.Sign(by, hostreport.NamespaceHostKey, doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.co.mu.Lock()
+	defer a.co.mu.Unlock()
+	a.co.hostKeys = map[string]*commonv1.Signed{"web1": {Payload: doc, Sig: sig}}
+}
+
+func TestHostAddOnAKnownHost(t *testing.T) {
+	signed := []string{"sign-host-certs", "sign-publish"}
+	noKnownHosts := func(t *testing.T, a *addWorld, _ *HostAdd) { enroltest.Write(t, a.owner.KnownHosts, "") }
+	tests := []struct {
+		name               string
+		first              hosts.Pin
+		prepare            func(t *testing.T, a *addWorld, h *HostAdd)
+		in                 string
+		wantErr            error
+		failText           string
+		pin                hosts.Pin
+		cert               bool
+		noKeyDoc           bool
+		asked              []string
+		policies, puts     int
+		untouched          bool
+		wantOut, notOut    string
+		noLogin, namesBoth bool
+	}{
+		{name: "a record that holds all of it, and known_hosts that still vouches, which changes nothing and asks nothing", first: hosts.PinKnownHosts,
+			pin: hosts.PinKnownHosts, cert: true, untouched: true, wantOut: "web1 is enrolled: pin known-hosts"},
+		{name: "a known-hosts record and a known_hosts with no entry, which keeps the pin", first: hosts.PinKnownHosts, prepare: noKnownHosts,
+			pin: hosts.PinKnownHosts, cert: true, untouched: true},
+		{name: "a first-use record and a known_hosts that now vouches, which sends the certificate in 1 approval", first: hosts.PinFirstUse, in: "y\n",
+			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) { a.vouch(t) },
+			pin:     hosts.PinKnownHosts, cert: true, asked: signed, policies: 1, wantOut: "sends its host certificate"},
+		{name: "a record with no key document, and the service's document for the record's report key", first: hosts.PinKnownHosts,
+			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) { a.editRecord(t, func(r *hosts.Host) { r.KeyDoc = nil }) },
+			pin:     hosts.PinKnownHosts, cert: true},
+		{name: "a record with no key document, and the service's document for another key, which is replaced by 1 signed alone", first: hosts.PinKnownHosts,
+			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) {
+				a.editRecord(t, func(r *hosts.Host) { r.KeyDoc = nil })
+				a.serveKeyDocFor(t, enroltest.NewSigner(t).PublicKey(), a.phone, -time.Hour)
+			},
+			pin: hosts.PinKnownHosts, cert: true, asked: []string{"sign"}, puts: 1},
+		{name: "a record with no key document, and the service's document for another key that is newer than the record, which is refused and never overwritten",
+			first: hosts.PinKnownHosts, wantErr: ErrRecordStale, noKeyDoc: true, untouched: true,
+			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) {
+				a.editRecord(t, func(r *hosts.Host) { r.KeyDoc = nil })
+				a.serveKeyDocFor(t, enroltest.NewSigner(t).PublicKey(), a.phone, time.Minute)
+			},
+			pin: hosts.PinKnownHosts, cert: true},
+		{name: "a record with no key document, and no document at the service, which is sent again as 1 signed alone", first: hosts.PinKnownHosts,
+			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) {
+				a.editRecord(t, func(r *hosts.Host) { r.KeyDoc = nil })
+				a.co.mu.Lock()
+				defer a.co.mu.Unlock()
+				a.co.hostKeys = map[string]*commonv1.Signed{"web1": nil}
+			},
+			pin: hosts.PinKnownHosts, cert: true, asked: []string{"sign"}, puts: 1},
+		{name: "a record with no key document, and a service's document that no admin key signed, which is replaced by 1 signed alone", first: hosts.PinKnownHosts,
+			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) {
+				a.editRecord(t, func(r *hosts.Host) { r.KeyDoc = nil })
+				a.serveKeyDocFor(t, a.report.PublicKey(), enroltest.NewSigner(t), time.Hour)
+			},
+			pin: hosts.PinKnownHosts, cert: true, asked: []string{"sign"}, puts: 1},
+		{name: "a record with no key document, and a service that refuses the key document that replaces another, which leaves hosts.json as it was", first: hosts.PinKnownHosts,
+			failText: "refused", noKeyDoc: true, untouched: true,
+			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) {
+				a.editRecord(t, func(r *hosts.Host) { r.KeyDoc = nil })
+				a.serveKeyDocFor(t, enroltest.NewSigner(t).PublicKey(), a.phone, -time.Hour)
+				refuse := func(*ownerv1.PutHostKeyRequest) (*ownerv1.PutHostKeyResponse, error) {
+					why := ownerv1.Refusal_REFUSAL_NOT_NEWER
+					return &ownerv1.PutHostKeyResponse{Verdict: ownerv1.UploadVerdict_UPLOAD_VERDICT_REFUSED, Refusal: &why}, nil
+				}
+				a.co.answerHostKey.Store(&refuse)
+			},
+			pin: hosts.PinKnownHosts, cert: true, asked: []string{"sign"}, puts: 1},
+		{name: "a raised pin and a policy.yaml that lacks web1, which is refused before anything is signed", first: hosts.PinFirstUse, wantErr: ErrFileBehindHead, untouched: true,
+			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) { a.vouch(t); a.writePolicy(t, "hosts: {}\n") },
+			pin:     hosts.PinFirstUse},
+		{name: "a policy.yaml that lacks web1, and a newer key document of db1 at the service, which is refused and saves nothing", first: hosts.PinFirstUse, wantErr: ErrFileBehindHead, untouched: true,
+			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) {
+				a.vouch(t)
+				store := a.hostStore(t)
+				store["db1"] = hosts.Host{Key: keyLineOf(t), ReportKey: keyLineOf(t), Pin: hosts.PinKnownHosts, EnrolledAt: 1}
+				a.saveStore(t, store)
+				a.co.keyHost(t, "db1")
+				if _, err := a.publishFile(t, "hosts:\n  web1: {target: "+addTarget+"}\n  db1: {}\nroutine_sync_hours: 24\n"); err != nil {
+					t.Fatal(err)
+				}
+				a.keepsAnOlderKeyDoc(t, "db1")
+				a.writePolicy(t, "hosts: {db1: {}}\nroutine_sync_hours: 24\n")
+			},
+			pin: hosts.PinFirstUse},
+		{name: "a policy.yaml with a finding that refuses it, which names the finding", first: hosts.PinFirstUse, wantErr: policy.ErrRefused, untouched: true,
+			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) {
+				a.vouch(t)
+				a.writePolicy(t, "hosts: {}\ngrants:\n  - {who: owner, as: deploy, on: ghost}\n")
+			},
+			pin: hosts.PinFirstUse, wantOut: "ghost"},
+		{name: "a head that moves after the check, which the republish refuses and signs nothing over", first: hosts.PinFirstUse, in: "y\n", wantErr: ErrHeadMoved,
+			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) {
+				a.vouch(t)
+				a.editRecord(t, func(r *hosts.Host) { r.KeyDoc = nil })
+				a.serveKeyDocFor(t, enroltest.NewSigner(t).PublicKey(), a.phone, -time.Hour)
+				moves := func() {
+					if _, err := a.tryNextPolicy(func(d *policydoc.Doc) { d.Expires++ }, nil); err != nil {
+						t.Error(err)
+					}
+				}
+				a.co.afterHostKey.Store(&moves)
+			},
+			pin: hosts.PinKnownHosts, asked: []string{"sign"}, puts: 1},
+		{name: "no record, and a policy.yaml that lacks web1, which is refused before anything is signed", first: hosts.PinFirstUse, in: "y\n", wantErr: ErrFileBehindHead, untouched: true, noKeyDoc: true,
+			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) {
+				a.asDevice2(t)
+				a.vouch(t)
+				a.writePolicy(t, "hosts: {}\n")
+			}},
+		{name: "no record, a certificate in the head's document and no question to a person, which takes the certificate", first: hosts.PinKnownHosts,
+			prepare: func(t *testing.T, a *addWorld, h *HostAdd) { a.asDevice2(t); noKnownHosts(t, a, h) },
+			pin:     hosts.PinHostCert, cert: true},
+		{name: "no record and no certificate, which a person's yes pins as first-use with no enrol", first: hosts.PinFirstUse, in: "y\n",
+			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) { a.asDevice2(t) },
+			pin:     hosts.PinFirstUse, wantOut: "Its key is not confirmed"},
+		{name: "no record and no certificate, and a known_hosts that vouches, which pins it and sends the certificate", first: hosts.PinFirstUse, in: "y\n",
+			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) { a.asDevice2(t); a.vouch(t) },
+			pin:     hosts.PinKnownHosts, cert: true, asked: signed, policies: 1},
+		{name: "a record with another key that a --fingerprint accepts", first: hosts.PinKnownHosts, wantErr: ErrNotBuiltYet,
+			prepare: func(t *testing.T, a *addWorld, h *HostAdd) {
+				a.editRecord(t, func(r *hosts.Host) { r.Key = keyLineOf(t) })
+				h.Fingerprint = a.fingerprint()
+			},
+			pin: hosts.PinKnownHosts, cert: true, untouched: true},
+		{name: "a first-use record and the --fingerprint of its key, which pins it with no login and sends the certificate", first: hosts.PinFirstUse, in: "y\n",
+			prepare: func(_ *testing.T, a *addWorld, h *HostAdd) { h.Fingerprint = a.fingerprint() },
+			pin:     hosts.PinFingerprint, cert: true, asked: signed, policies: 1, noLogin: true, wantOut: "sends its host certificate"},
+		{name: "a first-use record and the --fingerprint of another key, which is refused with both fingerprints named and no login", first: hosts.PinFirstUse,
+			prepare: func(t *testing.T, a *addWorld, h *HostAdd) {
+				h.Fingerprint = ssh.FingerprintSHA256(enroltest.NewSigner(t).PublicKey())
+			},
+			wantErr: hosts.ErrFingerprint, pin: hosts.PinFirstUse, untouched: true, noLogin: true, namesBoth: true},
+		{name: "a head that dropped the host since this device stored it, and the --fingerprint of its key, which is refused before any enrol", first: hosts.PinFirstUse,
+			prepare: func(t *testing.T, a *addWorld, h *HostAdd) {
+				h.Fingerprint = a.fingerprint()
+				if _, err := a.tryNextPolicy(func(d *policydoc.Doc) { d.Hosts = policydoc.Entries[policydoc.Host]{} }, nil); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantErr: ErrHostDropped, pin: hosts.PinFirstUse, untouched: true, noLogin: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			a := newAddWorld(t)
+			a.enrolledBy(t, tc.first)
+			h := a.args(t)
+			if tc.prepare != nil {
+				tc.prepare(t, a, &h)
+			}
+			a.admin.In = strings.NewReader(tc.in)
+			hostsBefore, askedBefore, policiesBefore, putsBefore, ranBefore, grantsBefore, connsBefore :=
+				a.hostsBytes(t), len(a.asked(t)), len(a.co.requests), len(a.co.hostKeyPuts), len(a.ranOnHost()), len(a.co.grants), len(a.host.Seen())
+			switch err := a.add(t, h); {
+			case tc.failText != "":
+				if err == nil || !strings.Contains(err.Error(), tc.failText) {
+					t.Fatalf("AddHost = %v, want a failure that says %q\n%s", err, tc.failText, a.out)
+				}
+			case !errors.Is(err, tc.wantErr):
+				t.Fatalf("AddHost = %v, want %v\n%s", err, tc.wantErr, a.out)
+			case tc.namesBoth:
+				for _, fingerprint := range []string{a.fingerprint(), h.Fingerprint} {
+					if !strings.Contains(err.Error(), fingerprint) {
+						t.Errorf("the refusal %q does not name %s", err, fingerprint)
+					}
+				}
+			}
+			if tc.noLogin {
+				for i, c := range a.host.Seen()[connsBefore:] {
+					if c.Offered != 0 || c.Command != "" {
+						t.Errorf("connection %d was offered %d keys and ran %q, and a run with no login offers none", i, c.Offered, c.Command)
+					}
+				}
+			}
+			record := a.hostStore(t)["web1"]
+			if record.Pin != tc.pin || (record.HostCert != "") != tc.cert || (record.KeyDoc == nil) != tc.noKeyDoc {
+				t.Errorf("the record of web1 is %+v, want the pin %s, a key document: %v, and a certificate: %v", record, tc.pin, !tc.noKeyDoc, tc.cert)
+			}
+			if got := a.asked(t)[askedBefore:]; !slices.Equal(got, tc.asked) || len(a.co.requests)-policiesBefore != tc.policies || len(a.co.hostKeyPuts)-putsBefore != tc.puts {
+				t.Errorf("the helper signed %v, and the coordinator took %d policies and %d key documents, want %v, %d and %d",
+					got, len(a.co.requests)-policiesBefore, len(a.co.hostKeyPuts)-putsBefore, tc.asked, tc.policies, tc.puts)
+			}
+			if ran := a.ranOnHost()[ranBefore:]; len(ran) != 0 {
+				t.Errorf("the host was installed or enrolled again: %q", ran)
+			}
+			if tc.untouched && !bytes.Equal(a.hostsBytes(t), hostsBefore) {
+				t.Errorf("hosts.json changed:\n%s", a.hostsBytes(t))
+			}
+			if tc.policies == 1 {
+				if sent := a.sent(t, grantsBefore)["web1"]; sent.HostCert != record.HostCert {
+					t.Errorf("the grants document that was sent carries the certificate %q, and the record holds %q", sent.HostCert, record.HostCert)
+				}
+			}
+			if tc.wantOut != "" && !strings.Contains(a.out.String(), tc.wantOut) {
+				t.Errorf("the output lacks %q:\n%s", tc.wantOut, a.out)
+			}
+		})
+	}
+}
+
+func TestSignKeyDocAloneNeedsAPublishedBaseline(t *testing.T) {
+	admin := p256Signer(t)
+	report, _ := ed25519Signer(t)
+	doc, err := hostcert.NewKeyDoc(tenant, "web1", report.PublicKey(), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name     string
+		baseline gate.Baseline
+		want     error
+	}{
+		{"an account with no published policy", gate.Baseline{NewAccount: true}, gate.ErrNoBaseline},
+		{"an account with a published policy", gate.Baseline{Published: true}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sig, err := signKeyDocAlone(gate.New(admin).WithBaseline(tc.baseline), doc)
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("signKeyDocAlone = %v, want %v", err, tc.want)
+			}
+			if tc.want != nil {
+				return
+			}
+			if _, err := sshsig.Verify([]ssh.PublicKey{admin.PublicKey()}, hostreport.NamespaceHostKey, doc, sig); err != nil {
+				t.Errorf("the signature does not verify: %v", err)
+			}
+		})
+	}
+}

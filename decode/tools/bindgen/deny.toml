@@ -1,0 +1,48 @@
+# cargo-deny policy for the binding generator, run by `make decode` beside decode/deny.toml. The generator runs at build
+# time on our own library, writes Swift and ships nowhere, so it is held to the same licences, sources and single
+# versions as the library and to the same advisories except for the 1 below. The licence list is decode/deny.toml's,
+# and the 2 files change together.
+
+[advisories]
+unmaintained = "all"
+yanked = "deny"
+# basic-toml is unmaintained. It comes through askama_derive, a proc macro of uniffi_bindgen that reads the askama.toml of
+# the crate it is compiled into, and the only such file is uniffi_bindgen's own, from crates.io. The generator never runs
+# it on input that anyone else writes, and no replacement is released for uniffi_bindgen 0.32.2 to take.
+ignore = [{ id = "RUSTSEC-2026-0374", reason = "askama_derive reads uniffi_bindgen's own askama.toml at build time, never an input" }]
+
+[licenses]
+allow = [
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "MIT",
+  "Unicode-3.0",
+  "Zlib",
+]
+unused-allowed-license = "allow"
+# The same approval as decode/deny.toml (tilism/access#367), for the generator's 2 extra crates too.
+exceptions = [
+  { crate = "uniffi", allow = ["MPL-2.0"] },
+  { crate = "uniffi_bindgen", allow = ["MPL-2.0"] },
+  { crate = "uniffi_core", allow = ["MPL-2.0"] },
+  { crate = "uniffi_internal_macros", allow = ["MPL-2.0"] },
+  { crate = "uniffi_macros", allow = ["MPL-2.0"] },
+  { crate = "uniffi_meta", allow = ["MPL-2.0"] },
+  { crate = "uniffi_pipeline", allow = ["MPL-2.0"] },
+  { crate = "uniffi_udl", allow = ["MPL-2.0"] },
+]
+
+[bans]
+multiple-versions = "deny"
+wildcards = "deny"
+allow-wildcard-paths = true
+skip = [{ crate = "syn@2", reason = "uniffi_macros and uniffi_internal_macros use syn 2 while serde_derive uses syn 3" }]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

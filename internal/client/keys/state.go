@@ -1,0 +1,322 @@
+// Package keys is the owner's keys on this device: the admin keys kept in state.json, the device's read key, the key
+// and backup steps of `tilism init owner`, and the `tilism key` commands. Every signature an admin key makes here
+// passes the gate in internal/client/gate.
+package keys
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+
+	"golang.org/x/crypto/ssh"
+
+	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/internal/signer"
+	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+)
+
+const stateVersion = 1
+
+// kindDevice is both the kind and the storage of a key that another owner device holds, whose signer this device does
+// not know.
+const kindDevice = "device"
+
+// kindRecovery is the policydoc kind of the opt-in software recovery key, whose admin changes `tilism status` flags. An
+// owner has at most 1, because only the backup step makes one, under [backupLabel], which [Admin.checkLabel] keeps from
+// every other key.
+const kindRecovery = "recovery"
+
+type State struct {
+	Version int   `json:"version"`
+	Keys    []Key `json:"keys"`
+	// ReadKey is the public key line of the device's read key, whose private half is sealed in the owner state directory
+	// ([SealedReadKeyFile]). It is kept apart from the admin keys.
+	ReadKey string `json:"read_key,omitempty"`
+	// ReadKeyStore is the name of the [secretstore.Store] that sealed the read key, the only store that opens it again. A
+	// state with a ReadKey and no ReadKeyStore is from before the read key was sealed, and [Admin.readKeyStore] refuses
+	// it.
+	ReadKeyStore string `json:"read_key_store,omitempty"`
+	// ReadKeyStaged is that no accepted policy holds ReadKey yet, as on a device that recovered. [Admin.OpenReadKey] then has
+	// an admin key sign this device's tokens, because the coordination service takes a token only from a key of the head.
+	ReadKeyStaged bool `json:"read_key_staged,omitempty"`
+	// Published is whether a policy has been published. Until then a key added waits for the first publish; after it,
+	// the keys change through a signed policy.
+	Published bool `json:"published,omitempty"`
+
+	// Tenant, CoordinatorURL and CoordinatorPin name the account and the coordination service that `init owner` was given
+	// in its token. The pin is a leaf pin: a CA pin needs its root, which the token does not carry.
+	Tenant         string `json:"tenant,omitempty"`
+	CoordinatorURL string `json:"coordinator_url,omitempty"`
+	CoordinatorPin string `json:"coordinator_pin,omitempty"`
+	// NewAccount is set by `init owner` on the device that made the account and cleared when the coordination service
+	// accepts the first policy. While it is set the device may sign a policy of version 1 and no other.
+	NewAccount bool  `json:"new_account,omitempty"`
+	Head       *Head `json:"head,omitempty"`
+	// Require is the admin threshold that `key require` asks the next publish to carry, or 0 for the head's own.
+	Require uint64 `json:"require,omitempty"`
+	// Grants is the newest grants document of each server that this device sent or verified, which is the floor of that
+	// server's chain. A document that the service serves below it, at it with another hash, or tied to an older policy, is
+	// a rollback.
+	Grants map[string]GrantsFloor `json:"grants,omitempty"`
+	// Removing is the key lines that `key revoke` has marked for the next publish to leave out of the policy. Only
+	// [State.Follow] clears a mark, once the verified head holds the key no longer, and a marked admin key never signs again
+	// on this device.
+	Removing []string `json:"removing,omitempty"`
+	// RecoveryLost is the key lines of the admin keys that the owner chose as lost in `init --recover`, kept until that recovery
+	// is done. A rerun whose head no longer holds the chosen key knows its revoke landed and asks nothing more.
+	RecoveryLost []string `json:"recovery_lost,omitempty"`
+}
+
+// Head is a document that the coordination service accepted, a policy or a server's grants document: its version and its
+// Hash, which the next document names as its Previous.
+type Head struct {
+	Version uint64 `json:"version"`
+	Hash    string `json:"hash"`
+	// Threshold is the policy's admin threshold, or 0 for a head that was recorded before the threshold could change.
+	Threshold uint64 `json:"threshold,omitempty"`
+}
+
+// headThreshold is the admin threshold of the head policy. A head recorded without one is a first threshold.
+func (s *State) headThreshold() uint64 {
+	if s.Head == nil || s.Head.Threshold == 0 {
+		return FirstThreshold
+	}
+	return s.Head.Threshold
+}
+
+type Key struct {
+	Label string `json:"label"`
+	// Pub is the key's line in its 1 spelling, without a comment.
+	Pub string `json:"pub"`
+	// Storage is how the key is held, as [signer.Storage] reports it; a helper's report is unverified, so no decision
+	// branches on Storage. Kind is branched on only for kindDevice and kindRecovery, which this CLI sets itself.
+	Storage string        `json:"storage"`
+	Kind    string        `json:"kind"`
+	Signer  signer.Config `json:"signer"`
+	Checked int64         `json:"checked,omitempty"`
+	// Staged is that the key was added after a policy was published. A publish takes it into the policy, and
+	// [State.Accepted] clears it once the coordination service has the policy that holds it.
+	Staged bool `json:"staged,omitempty"`
+}
+
+// hasSigner reports whether this device can sign with the key: it is neither another device's key nor the offline recovery
+// key.
+func (k Key) hasSigner() bool { return k.Kind != kindDevice && k.Kind != kindRecovery }
+
+// MarkRemoving marks the keys of lines, admin or read keys of the head, so that the next publish drops them and no admin
+// key among them signs again here. A line that is no key is an error and nothing is marked; the caller saves.
+func (s *State) MarkRemoving(lines ...string) error {
+	return addKeys(&s.Removing, lines, "marked for removal")
+}
+
+// IsRemoving reports whether the key of line is marked by [State.MarkRemoving], by [sshsig.SecretID]. A line that is no
+// key is not marked.
+func (s State) IsRemoving(line string) bool { return containsKey(s.Removing, line) }
+
+// RecordLost records the keys of lines as the admin keys that the owner chose as lost in a recovery. A line that is no key
+// is an error and nothing is recorded; the caller saves.
+func (s *State) RecordLost(lines ...string) error {
+	return addKeys(&s.RecoveryLost, lines, "recorded as lost")
+}
+
+// addKeys appends the lines whose key dst does not hold yet. A line that is no key is an error, and nothing is appended.
+func addKeys(dst *[]string, lines []string, what string) error {
+	for _, l := range lines {
+		if secretID(l) == "" {
+			return fmt.Errorf("keys: %q is not a key that can be %s", l, what)
+		}
+	}
+	for _, l := range lines {
+		if !containsKey(*dst, l) {
+			*dst = append(*dst, l)
+		}
+	}
+	return nil
+}
+
+// IsRecoveryLost reports whether the key of line is recorded by [State.RecordLost], by [sshsig.SecretID]. A line that is no
+// key is not recorded.
+func (s State) IsRecoveryLost(line string) bool { return containsKey(s.RecoveryLost, line) }
+
+// ClearRecoveryLost forgets the keys that [State.RecordLost] recorded, which a recovery does as it ends. The caller saves.
+func (s *State) ClearRecoveryLost() { s.RecoveryLost = nil }
+
+func containsKey(lines []string, line string) bool {
+	id := secretID(line)
+	return id != "" && slices.ContainsFunc(lines, func(l string) bool { return secretID(l) == id })
+}
+
+// signerIndex is the index in s.Keys of the key that signs for this device, or -1 when none can. It is the first key with
+// a signer that is neither staged nor marked for removal, because the key that is being revoked must never sign its own
+// removal. Only when there is none does the recovery key sign.
+func (s State) signerIndex() int {
+	usable := func(k Key) bool { return !k.Staged && !s.IsRemoving(k.Pub) }
+	if i := slices.IndexFunc(s.Keys, func(k Key) bool { return k.hasSigner() && usable(k) }); i >= 0 {
+		return i
+	}
+	return slices.IndexFunc(s.Keys, func(k Key) bool { return k.Kind == kindRecovery && usable(k) })
+}
+
+func (s State) SignerLabel() string {
+	if i := s.signerIndex(); i >= 0 {
+		return s.Keys[i].Label
+	}
+	return ""
+}
+
+var ErrNewerState = errors.New("the owner state was written by a newer tilism. Upgrade this tilism")
+
+// Load reads the owner state in dir. A state that is not there has no keys. A field it does not know is refused, so a
+// misspelt or newer file is never half read.
+func Load(dir string) (State, error) {
+	raw, err := os.ReadFile(filepath.Join(dir, localstate.StateFile)) //nolint:gosec // G304: a fixed name in the owner state directory
+	if errors.Is(err, fs.ErrNotExist) {
+		return State{}, nil
+	}
+	if err != nil {
+		return State{}, fmt.Errorf("keys: %w", err)
+	}
+	var s State
+	if err := localstate.DecodeJSON(raw, &s); err != nil {
+		return State{}, fmt.Errorf("keys: %s is not a state this tilism reads: %w", localstate.StateFile, err)
+	}
+	if s.Version > stateVersion {
+		return State{}, ErrNewerState
+	}
+	return s, nil
+}
+
+// Save writes s to the owner state in dir, atomically. The caller holds the owner lock.
+func Save(dir string, s State) error {
+	s.Version = stateVersion
+	raw, err := json.MarshalIndent(s, "", "  ")
+	if err != nil {
+		return fmt.Errorf("keys: %w", err)
+	}
+	return localstate.WriteFile(filepath.Join(dir, localstate.StateFile), append(raw, '\n'))
+}
+
+// Accepted records that the coordination service took doc, whose canonical bytes are raw, as the policy head. What it
+// clears is decided by doc and not by the state now, so that a key staged or a threshold asked for after doc was signed
+// stays waiting for the publish that holds it.
+func (s *State) Accepted(doc policydoc.Doc, raw []byte) {
+	s.Published, s.NewAccount, s.Head = true, false, &Head{Version: doc.Version, Hash: policydoc.Hash(raw), Threshold: doc.AdminThreshold}
+	held := map[string]bool{}
+	for _, k := range doc.AdminKeys.All() {
+		held[secretID(k.Key)] = true
+	}
+	for i := range s.Keys {
+		s.Keys[i].Staged = s.Keys[i].Staged && !held[secretID(s.Keys[i].Pub)]
+	}
+	if id := secretID(s.ReadKey); s.ReadKeyStaged && id != "" {
+		for _, r := range doc.ReadKeys.All() {
+			s.ReadKeyStaged = s.ReadKeyStaged && secretID(r.Key) != id
+		}
+	}
+	if s.Require == doc.AdminThreshold {
+		s.Require = 0
+	}
+}
+
+var errKeyHeld = errors.New("the key is already one of this device's keys")
+
+// add is the 1 place that decides whether the key of k may enter state.json; a key that [State.holds] is refused with
+// [errKeyHeld]. The label is the caller's to refuse, and the caller saves.
+func (s *State) add(k Key) error {
+	if s.holds(k.Pub) {
+		return errKeyHeld
+	}
+	s.Keys = append(s.Keys, k)
+	return nil
+}
+
+// hasSecurityKey reports whether any admin key of s is a FIDO key, whichever device holds it. It reads the type of the
+// recorded public key, not the storage, which a signer helper declares for itself.
+func (s *State) hasSecurityKey() bool {
+	return slices.ContainsFunc(s.Keys, func(k Key) bool {
+		pub, err := names.KeyLine(k.Pub)
+		return err == nil && pub.Type() == ssh.KeyAlgoSKECDSA256
+	})
+}
+
+// holds reports whether pub is the secret of an admin key of s or of its read key, by [sshsig.SecretID], so that a key
+// and its FIDO twin are 1. The read key counts because it signs without a touch, so it must never become an admin key.
+func (s *State) holds(pub string) bool {
+	id := secretID(pub)
+	return id != "" && (secretID(s.ReadKey) == id || slices.ContainsFunc(s.Keys, func(k Key) bool { return secretID(k.Pub) == id }))
+}
+
+func secretID(line string) string {
+	k, err := names.KeyLine(line)
+	if err != nil {
+		return ""
+	}
+	return sshsig.SecretID(k)
+}
+
+// PublicKeys are the admin keys that s records, staged ones included, parsed.
+func (s *State) PublicKeys() ([]ssh.PublicKey, error) {
+	out := make([]ssh.PublicKey, len(s.Keys))
+	for i, k := range s.Keys {
+		pub, err := names.KeyLine(k.Pub)
+		if err != nil {
+			return nil, fmt.Errorf("the public key recorded for %s: %w", k.Label, err)
+		}
+		out[i] = pub
+	}
+	return out, nil
+}
+
+// What owner setup can still lack, in the order that [State.SetupWaits] lists it and that `init owner --json` prints it.
+const (
+	waitDeviceKey = "device-key"
+	waitAccount   = "account-token"
+	waitBackup    = "backup-key"
+)
+
+// SetupWaits lists what owner setup still lacks, in the order device-key, account-token, backup-key, and is empty (never
+// nil) when nothing is. The device key is any key but the backup that this device can sign with, so a key that another
+// device holds or the offline recovery key never stands in for it.
+func (s State) SetupWaits() []string {
+	waits := make([]string, 0, 3)
+	if !slices.ContainsFunc(s.Keys, func(k Key) bool { return k.Label != backupLabel && k.hasSigner() }) {
+		waits = append(waits, waitDeviceKey)
+	}
+	if s.Tenant == "" {
+		waits = append(waits, waitAccount)
+	}
+	if s.find(backupLabel) == nil {
+		waits = append(waits, waitBackup)
+	}
+	return waits
+}
+
+func (s State) waitsFor(what string) bool { return slices.Contains(s.SetupWaits(), what) }
+
+func (s *State) keyOf(label string, pub ssh.PublicKey) (Key, bool) {
+	k := s.find(label)
+	if k == nil {
+		return Key{}, false
+	}
+	have, err := names.KeyLine(k.Pub)
+	if err != nil || !bytes.Equal(have.Marshal(), pub.Marshal()) {
+		return Key{}, false
+	}
+	return *k, true
+}
+
+func (s *State) find(label string) *Key {
+	for i := range s.Keys {
+		if s.Keys[i].Label == label {
+			return &s.Keys[i]
+		}
+	}
+	return nil
+}

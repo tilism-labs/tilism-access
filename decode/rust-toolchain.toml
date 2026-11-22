@@ -1,0 +1,8 @@
+# The build image has no rustup, so ci/install-tools.sh installs this version and ci/decode.sh fails the build if the
+# two differ. The file is for a developer's own rustup and editor, which pick up the same toolchain. The targets are what
+# darwin.sh builds the Mac and iPhone apps' library for, and the image ignores them.
+[toolchain]
+channel = "1.100.0"
+profile = "minimal"
+components = ["clippy", "rustfmt"]
+targets = ["aarch64-apple-darwin", "x86_64-apple-darwin", "aarch64-apple-ios", "aarch64-apple-ios-sim"]

@@ -1,0 +1,109 @@
+package policy
+
+import (
+	"errors"
+	"strings"
+
+	"github.com/tilism-labs/tilism-access/internal/rootgroups"
+	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+)
+
+type Sources struct {
+	Tenant            string
+	Version           uint64
+	Previous          string
+	Expires           int64
+	AdminKeys         policydoc.List[policydoc.AdminKey]
+	AdminThreshold    uint64
+	ReadKeys          policydoc.List[policydoc.ReadKey]
+	RoutineCA         string
+	RoutineCAOperator string
+	CAHost            policydoc.CAHost
+	NarrowingKey      string
+	SyncKeys          policydoc.List[string]
+	Services          policydoc.Services
+}
+
+// setOn sets every field of doc that the sources hold, and leaves the fields that policy.yaml holds. It is the one place
+// that says which fields those are, for [Compile] and for [CheckCurrent].
+func (s Sources) setOn(doc *policydoc.Doc) {
+	doc.Tenant, doc.Version, doc.Previous, doc.Expires = s.Tenant, s.Version, s.Previous, s.Expires
+	doc.AdminKeys, doc.AdminThreshold, doc.ReadKeys = s.AdminKeys, s.AdminThreshold, s.ReadKeys
+	doc.RoutineCA, doc.RoutineCAOperator, doc.CAHost = s.RoutineCA, s.RoutineCAOperator, s.CAHost
+	doc.NarrowingKey, doc.SyncKeys, doc.Services = s.NarrowingKey, s.SyncKeys, s.Services
+}
+
+// setOn sets every field of doc that the file holds, and leaves the fields that [Sources] holds. It and [fileOf], its
+// reverse, are the only places that list the fields of a File.
+func (f File) setOn(doc *policydoc.Doc) {
+	doc.Hosts, doc.Agents, doc.Roles, doc.Grants, doc.Delegations = f.Hosts, f.Agents, f.Roles, f.Grants, f.Delegations
+	doc.BreakGlass, doc.RoutineSyncHours = f.BreakGlass, f.RoutineSyncHours
+}
+
+// fileOf is the reverse of [File.setOn], so that the compile of a published document gives the grants documents that its
+// file gave.
+func fileOf(doc policydoc.Doc) File {
+	return File{Hosts: doc.Hosts, Agents: doc.Agents, Roles: doc.Roles, Grants: doc.Grants, Delegations: doc.Delegations,
+		BreakGlass: doc.BreakGlass, RoutineSyncHours: doc.RoutineSyncHours}
+}
+
+// unscanned judges every host by the root groups of every OS family, because no host has been scanned yet.
+func unscanned(string) rootgroups.Family { return rootgroups.Unknown }
+
+// Compile joins the file with its sources into the policy document and its canonical bytes. policydoc.Encode reads them
+// back as ParseDraft does, so a refusal of a rule or a limit comes from it, and then CheckRootGroups runs.
+func Compile(f File, s Sources) (policydoc.Doc, []byte, error) {
+	var doc policydoc.Doc
+	f.setOn(&doc)
+	s.setOn(&doc)
+	raw, err := policydoc.Encode(&doc)
+	if err != nil {
+		return policydoc.Doc{}, nil, err
+	}
+	if err := policydoc.CheckRootGroups(doc, unscanned); err != nil {
+		return policydoc.Doc{}, nil, err
+	}
+	return doc, raw, nil
+}
+
+var reasons = []struct {
+	sentinel error
+	name     string
+}{
+	{policydoc.ErrName, "Name"}, {policydoc.ErrKey, "Key"}, {policydoc.ErrInvalid, "Invalid"},
+	{policydoc.ErrRootGroup, "RootGroup"}, {policydoc.ErrLimit, "Limit"},
+	{bundle.ErrName, "Name"}, {bundle.ErrInvalid, "Invalid"},
+}
+
+func withReason(err error) string {
+	msg := err.Error()
+	for _, r := range reasons {
+		if errors.Is(err, r.sentinel) {
+			return msg + " (" + r.name + ")"
+		}
+	}
+	return msg
+}
+
+func (f File) lineOf(path string) int {
+	for {
+		if line, ok := f.lines[path]; ok {
+			return line
+		}
+		i := strings.LastIndexAny(path, ".[")
+		if i < 0 {
+			return 1
+		}
+		path = path[:i]
+	}
+}
+
+func (f File) compileFinding(err error) Finding {
+	line := 1
+	var field *policydoc.FieldError
+	if errors.As(err, &field) {
+		line = f.lineOf(field.Path)
+	}
+	return Finding{Line: line, Message: withReason(err)}
+}

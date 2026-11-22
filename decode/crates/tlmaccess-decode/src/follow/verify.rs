@@ -1,0 +1,102 @@
+//! The check of an entry's signatures: sshsig.md's own rules, and then the second check for each signature that they
+//! accepted (sshsig.md, "The second check").
+//!
+//! Moving a baseline counts as acting on a signature, so `follow` owes both checks before it moves. The decoder runs the
+//! first itself. The app supplies the second as a [`SecondVerifier`], because which check it is depends on the app: on
+//! the Mac it is `ssh-keygen -Y verify`, and on the iPhone it is pkg/sshsig.
+
+use super::refusal::SignatureFault;
+use crate::KeyLine;
+use crate::sshsig::{self, Accepted};
+
+/// What the second check said of 1 signature (sshsig.md, "The second check").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    /// The check accepted the signature.
+    Good,
+    /// The check ran to its end and failed, which includes a key other than the one expected, a bad signature, another
+    /// namespace and a signature or a key that the check cannot parse.
+    Refused,
+    /// The check did not run to its end, such as a crash, a resource failure, a timeout or a callback that never
+    /// answered. It says nothing about the signature, and the signature is not accepted on it either.
+    NoVerdict,
+}
+
+/// The second check of a signature, which the app supplies.
+pub trait SecondVerifier {
+    /// Asks whether `signature`, an armored SSHSIG, is a good signature in `namespace` over `message` by
+    /// `allowed_key`, which is the only key that the check trusts.
+    fn verify(
+        &self,
+        namespace: &str,
+        message: &[u8],
+        signature: &[u8],
+        allowed_key: &KeyLine,
+    ) -> Verdict;
+}
+
+/// A function is a verifier, so that a test can pass a map's lookup.
+impl<F> SecondVerifier for F
+where
+    F: Fn(&str, &[u8], &[u8], &KeyLine) -> Verdict,
+{
+    fn verify(
+        &self,
+        namespace: &str,
+        message: &[u8],
+        signature: &[u8],
+        allowed_key: &KeyLine,
+    ) -> Verdict {
+        self(namespace, message, signature, allowed_key)
+    }
+}
+
+/// What a caller needs to check the signatures of 1 entry: the second check, and the entry's bytes.
+pub(super) struct Signed<'a> {
+    pub(super) verifier: &'a dyn SecondVerifier,
+    pub(super) namespace: &'a str,
+    pub(super) message: &'a [u8],
+    pub(super) signatures: &'a [&'a [u8]],
+}
+
+impl Signed<'_> {
+    /// The distinct trusted keys that made a good signature, when at least `needed` did and the second check accepts
+    /// every signature that the first accepted. A list is judged by check (sshsig.md, "The second check"): the first
+    /// check runs over the whole list in the order of "Verifying a list of signatures", and its refusal is the reason.
+    /// Only then does the second check run on each accepted signature in list order, stopping at the first that it
+    /// doesn't give `Good`.
+    pub(super) fn verified<'k>(
+        &self,
+        trusted: &'k [KeyLine],
+        needed: usize,
+    ) -> Result<Vec<&'k KeyLine>, SignatureFault> {
+        let accepted = sshsig::accepted_quorum(
+            self.signatures,
+            self.namespace,
+            self.message,
+            trusted,
+            needed,
+        )
+        .map_err(SignatureFault::Sshsig)?;
+        for Accepted { index, key } in &accepted {
+            self.second_check(*index, key)?;
+        }
+        Ok(accepted.into_iter().map(|accepted| accepted.key).collect())
+    }
+
+    fn second_check(&self, index: usize, key: &KeyLine) -> Result<(), SignatureFault> {
+        // A signature that the list has no place for cannot be shown to the second check, so it is not accepted.
+        let signature = self
+            .signatures
+            .get(index)
+            .ok_or(SignatureFault::CannotVerify)?;
+        match self
+            .verifier
+            .verify(self.namespace, self.message, signature, key)
+        {
+            Verdict::Good => Ok(()),
+            Verdict::Refused => Err(SignatureFault::OpenSshRefused),
+            Verdict::NoVerdict => Err(SignatureFault::CannotVerify),
+        }
+    }
+}

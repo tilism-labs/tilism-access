@@ -1,0 +1,152 @@
+//! The agents of a policy: what the owner's agents sign in with, and from where.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::report::{Kind, Report};
+use crate::KeyLine;
+use crate::change::{Delta, Shown, by_name, push_named, which_differ};
+use crate::decoded::AgentKey;
+use crate::policy::document::GrantKind;
+use crate::policy::{Agent, Doc};
+use crate::show::{fields, joined, key, optional, sentence_list, target};
+use crate::text::{Text, escape};
+
+/// What a grant of an approval or of an envelope is called after its target, in the words of the grants' own rows
+/// (`approval required`, `envelope`), so that the sentence says no more than the grant gives.
+const APPROVAL: &str = " (approval required)";
+const ENVELOPE: &str = " (envelope)";
+
+/// An agent whose key the owner's device must pair: one that the policy adds, or one whose key it replaces.
+struct Arrival<'a> {
+    name: &'a str,
+    agent: &'a Agent,
+    replaces: bool,
+}
+
+impl Arrival<'_> {
+    /// The sentence of the change sentence that names the agent, its key and what its grants in `doc` give it, which is
+    /// the form of signer.md's "An agent's key". It is a sentence of its own, so that the commas and "and"s of 1 agent
+    /// stay inside its own words. A key that replaces another says so, because the owner then pairs with a new holder
+    /// of a name that is already trusted.
+    fn sentence(&self, doc: &Doc) -> Text {
+        let name = escape(self.name);
+        let key = escape(&self.agent.key.fingerprint());
+        let (start, middle) = if self.replaces {
+            ("It gives agent ", " a new key, ")
+        } else {
+            ("It adds agent ", ", key ")
+        };
+        Text::join([
+            Text::fixed(start),
+            name,
+            Text::fixed(middle),
+            key,
+            Text::fixed(", "),
+            access(doc, self.name),
+            Text::fixed("."),
+        ])
+    }
+}
+
+/// The roles that the grants of `doc` give the agent `name`, each with the targets it is on and the kind of grant when
+/// that is not a routine one. A grant of the agent's own is the only way its key opens a login on a server, except that
+/// a delegation whose scope names no agent may sign for any agent of the document (policydoc.md, "What a delegate may
+/// sign", checks 6 and 7), which the delegation's own note names, so an agent with no grant says so and no more.
+fn access(doc: &Doc, name: &str) -> Text {
+    let mut on: BTreeMap<(&str, Option<&str>), BTreeSet<&str>> = BTreeMap::new();
+    for grant in doc.grants.iter().filter(|grant| grant.who == name) {
+        let kind = match grant.kind() {
+            GrantKind::Approval => Some(APPROVAL),
+            GrantKind::Envelope => Some(ENVELOPE),
+            GrantKind::Owner | GrantKind::Routine => None,
+        };
+        on.entry((&grant.as_name, kind))
+            .or_default()
+            .insert(&grant.on);
+    }
+    if on.is_empty() {
+        return Text::fixed("with no grants of its own");
+    }
+    joined(
+        " and ",
+        on.into_iter().map(|((role, kind), targets)| {
+            Text::join([
+                Text::fixed("to role "),
+                escape(role),
+                Text::fixed(" on "),
+                sentence_list(targets.into_iter().map(target).collect()),
+                Text::fixed(kind.unwrap_or_default()),
+            ])
+        }),
+    )
+}
+
+/// Writes a row for each agent that is added, removed, or has another key or `from`, and gives back the keys that the
+/// owner's device must pair: the key of each agent that is added and the new key of each agent whose key is replaced, by
+/// agent name. The rows, the keys and the change sentence's naming of those agents all come from the 1 comparison of the
+/// agents, so they cannot disagree.
+pub(super) fn compare(report: &mut Report, old: &Doc, new: &Doc) -> Vec<AgentKey> {
+    let delta = Delta::between(&by_name(&old.agents), &by_name(&new.agents));
+    let arrivals = arriving(&delta);
+    name_arrivals(report, new, &arrivals);
+    let keys = arrivals
+        .iter()
+        .map(|arrival| AgentKey::new(arrival.name, &arrival.agent.key))
+        .collect();
+    push_named(report, Kind::Agents, "agent", delta);
+    keys
+}
+
+/// The agents that `delta` adds and the kept ones whose key is replaced, by name.
+fn arriving<'a>(delta: &'a Delta<'a, String, Agent>) -> Vec<Arrival<'a>> {
+    let added = delta.added.iter().map(|(name, agent)| Arrival {
+        name,
+        agent,
+        replaces: false,
+    });
+    let replaced = delta
+        .kept
+        .iter()
+        .filter(|(_, was, now)| replaces(&was.key, &now.key))
+        .map(|(name, _, now)| Arrival {
+            name,
+            agent: now,
+            replaces: true,
+        });
+    let mut arrivals: Vec<Arrival<'a>> = added.chain(replaced).collect();
+    arrivals.sort_by(|a, b| a.name.cmp(b.name));
+    arrivals
+}
+
+/// Names every agent of `arrivals` in the change sentence, with no cap: the owner reads that sentence and not the
+/// details, a hostile `tilism` can ask for any key under any name (signer.md, "An agent's key"), and an agent past a
+/// cap would be a key that the owner approves unnamed.
+fn name_arrivals(report: &mut Report, doc: &Doc, arrivals: &[Arrival<'_>]) {
+    for arrival in arrivals {
+        report.tell_key(Kind::Agents, arrival.sentence(doc));
+    }
+}
+
+/// Whether `new` is another key than `old`, which `Shown::differing` and the keys that need pairing both ask. Keys are
+/// compared by identity because the pairing code binds the key that the join carries, and a FIDO twin of a key is the
+/// same holder, so swapping a key for its twin brings in nobody for the owner to pair with.
+fn replaces(old: &KeyLine, new: &KeyLine) -> bool {
+    old.identity() != new.identity()
+}
+
+impl Shown for Agent {
+    fn show(&self) -> Text {
+        fields([
+            ("key", key(&self.key)),
+            ("from", optional(self.from.as_deref())),
+        ])
+    }
+
+    fn differing(&self, old: &Self) -> Vec<&'static str> {
+        let Self { key, from } = self;
+        which_differ([
+            ("key", replaces(&old.key, key)),
+            ("from", *from != old.from),
+        ])
+    }
+}

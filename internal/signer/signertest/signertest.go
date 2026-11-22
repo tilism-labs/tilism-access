@@ -1,0 +1,305 @@
+// Package signertest is a reference implementation of the exec signer protocol with a fixed key, for tests that need a
+// helper process. It is not for production use, and the key is public. A subcommand it does not know gets exit status 2
+// and `unknown command`.
+package signertest
+
+import (
+	"bytes"
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+
+	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+)
+
+const (
+	// FaultEnv names how the helper misbehaves. Empty means it follows the protocol.
+	FaultEnv = "TILISM_SIGNERTEST_FAULT"
+	// LogEnv is a file that gets one line per call, the arguments after the prefix.
+	LogEnv = "TILISM_SIGNERTEST_LOG"
+	// HeartbeatEnv is a file that the grandchild of the hang faults appends a byte to every 20 ms, and
+	// HeartbeatEnv+".pid" holds its process ID, so that a test can tell whether it is still alive.
+	HeartbeatEnv = "TILISM_SIGNERTEST_HEARTBEAT"
+	// StorageEnv is the storage that `pub` declares after the key. Empty means it declares none, as a helper that
+	// predates the declaration does.
+	StorageEnv = "TILISM_SIGNERTEST_STORAGE"
+	// StateEnv is a directory where the helper keeps its record of an approved publish and the log of its approvals. Empty
+	// means it keeps no record and never skips an approval.
+	StateEnv = "TILISM_SIGNERTEST_STATE"
+	// roleEnv is set on the grandchild only.
+	roleEnv = "TILISM_SIGNERTEST_ROLE"
+)
+
+const (
+	// FaultFail makes `sign` and the batch subcommands exit with status 1 and a long stderr that starts with a control
+	// character.
+	FaultFail    = "fail"
+	FaultGarbage = "garbage"
+	// FaultTwoLines makes `sign` print a correct signature wrapped over 2 lines, as the base64 tool does.
+	FaultTwoLines = "two-lines"
+	// FaultHuge makes `sign` print a correct signature followed by more than 64 KiB of spaces.
+	FaultHuge = "huge"
+	// FaultOtherKey makes `sign` sign with a key other than the one `pub` answers.
+	FaultOtherKey = "other-key"
+	// FaultOtherPub makes `pub` answer a key other than the one `sign` signs with.
+	FaultOtherPub = "other-pub"
+	// FaultHang makes `sign` start a grandchild that holds standard output open, and then never answer.
+	FaultHang = "hang"
+)
+
+// Pub is the standard base64 of the fixed key's uncompressed P-256 point: what `pub` answers, and what a config pins.
+func Pub() string { return pubOf(fixedKey) }
+
+// PublicKey is the fixed key as an SSH public key, which is what an admin key of this helper is in a policy.
+func PublicKey() ssh.PublicKey {
+	pk, err := ssh.NewPublicKey(&fixedKey.PublicKey)
+	if err != nil {
+		panic("signertest: " + err.Error())
+	}
+	return pk
+}
+
+// Signing returns the signing subcommands that the helper logged to logPath (see [LogEnv]), in the order it was asked:
+// `sign`, `sign-first-publish` and so on, with the calls to `pub` left out. A log that was never written has none.
+func Signing(logPath string) ([]string, error) {
+	b, err := os.ReadFile(logPath) //nolint:gosec // G304: the log of the caller's own helper
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("signertest: %w", err)
+	}
+	var out []string
+	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		if name, _, _ := strings.Cut(line, " "); strings.HasPrefix(name, "sign") {
+			out = append(out, name)
+		}
+	}
+	return out, nil
+}
+
+// Approvals returns the subcommands that the helper would have prompted the owner for, in the order it was asked, from
+// stateDir: each `sign`, and each batch except a `sign-publish` that an approved publish covered.
+func Approvals(stateDir string) ([]string, error) {
+	b, err := os.ReadFile(filepath.Join(stateDir, approvalsFile)) //nolint:gosec // G304: the state directory of the caller's own helper
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("signertest: %w", err)
+	}
+	return strings.Fields(string(b)), nil
+}
+
+// AgeApproval moves the time of the approved publish in stateDir back by d, as if the approval had come d earlier, so
+// that a test can pass the 120-second bound without waiting for it. It fails when the directory holds no record.
+func AgeApproval(stateDir string, d time.Duration) error {
+	s := state(stateDir)
+	r, err := readRecord(s.recordPath())
+	if err != nil {
+		return fmt.Errorf("signertest: %w", err)
+	}
+	r.at = r.at.Add(-d)
+	if err := s.writeRecord(r); err != nil {
+		return fmt.Errorf("signertest: %w", err)
+	}
+	return nil
+}
+
+var fixedKey, otherKey = keyFrom("tilism-signertest fixed key"), keyFrom("tilism-signertest other key")
+
+func keyFrom(label string) *ecdsa.PrivateKey {
+	h := sha256.Sum256([]byte(label))
+	k, err := ecdsa.ParseRawPrivateKey(elliptic.P256(), h[:])
+	if err != nil {
+		panic("signertest: " + err.Error())
+	}
+	return k
+}
+
+func pubOf(k *ecdsa.PrivateKey) string {
+	b, err := k.PublicKey.Bytes()
+	if err != nil {
+		panic("signertest: " + err.Error())
+	}
+	return base64.StdEncoding.EncodeToString(b)
+}
+
+// Serve runs 1 helper invocation. args is what follows the command prefix: a subcommand, then an optional --presence
+// and an optional --message-stdin. It returns the process exit status.
+func Serve(args []string, in io.Reader, out, errw io.Writer) int {
+	if os.Getenv(roleEnv) == "hold" {
+		hold()
+		return 0
+	}
+	if len(args) == 0 {
+		_, _ = fmt.Fprintln(errw, "usage: pub|sign [--presence] [--message-stdin]")
+		return 2
+	}
+	if lp := os.Getenv(LogEnv); lp != "" {
+		if f, err := os.OpenFile(lp, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil { //nolint:gosec // G304: the path is the test's own environment
+			_, _ = fmt.Fprintln(f, strings.Join(args, " "))
+			_ = f.Close()
+		}
+	}
+	fault := os.Getenv(FaultEnv)
+	switch args[0] {
+	case "pub":
+		k := fixedKey
+		if fault == FaultOtherPub {
+			k = otherKey
+		}
+		line := pubOf(k)
+		if storage := os.Getenv(StorageEnv); storage != "" {
+			line += " " + storage
+		}
+		_, _ = fmt.Fprintln(out, line)
+		return 0
+	case "sign":
+		return sign(args[1:], fault, in, out, errw)
+	case "sign-first-publish", "sign-publish", "sign-host-certs":
+		if fault != FaultNoBatch {
+			return batch(args[0], fault, in, out, errw)
+		}
+	}
+	_, _ = fmt.Fprintf(errw, "unknown command %s\n", args[0])
+	return 2
+}
+
+func sign(flags []string, fault string, in io.Reader, out, errw io.Writer) int {
+	data, err := io.ReadAll(in)
+	if err != nil {
+		_, _ = fmt.Fprintln(errw, "reading stdin:", err)
+		return 1
+	}
+	if slices.Contains(flags, "--message-stdin") {
+		preimage, msg, err := splitFramed(data)
+		if err == nil {
+			err = checkMessage(preimage, msg)
+		}
+		if err != nil {
+			_, _ = fmt.Fprintln(errw, "refusing to sign:", err)
+			return 1
+		}
+		data = preimage
+	} else if bytes.HasPrefix(data, []byte("SSHSIG")) {
+		_, _ = fmt.Fprintln(errw, "refusing to sign an SSHSIG preimage without its message: use --message-stdin")
+		return 1
+	}
+	stateFromEnv().logApproval("sign")
+	k := fixedKey
+	switch fault {
+	case FaultFail:
+		return failAfterPrompt(errw)
+	case FaultGarbage:
+		_, _ = fmt.Fprintln(out, "this is not a signature")
+		return 0
+	case FaultOtherKey:
+		k = otherKey
+	case FaultHang:
+		if err := startHolder(); err != nil {
+			_, _ = fmt.Fprintln(errw, "starting the grandchild:", err)
+			return 1
+		}
+		time.Sleep(time.Hour)
+		return 1
+	}
+	line, err := signLine(k, data)
+	if err != nil {
+		_, _ = fmt.Fprintln(errw, err)
+		return 1
+	}
+	switch fault {
+	case FaultHuge:
+		line += strings.Repeat(" ", 64<<10)
+	case FaultTwoLines:
+		line = line[:len(line)/2] + "\n" + line[len(line)/2:]
+	}
+	_, _ = fmt.Fprintln(out, line)
+	return 0
+}
+
+func failAfterPrompt(errw io.Writer) int {
+	_, _ = fmt.Fprintf(errw, "\x1b[31mrefused\x1b[0m\n%s\n", strings.Repeat("x", 8<<10))
+	return 1
+}
+
+func signLine(k *ecdsa.PrivateKey, data []byte) (string, error) {
+	h := sha256.Sum256(data)
+	der, err := ecdsa.SignASN1(rand.Reader, k, h[:])
+	if err != nil {
+		return "", err
+	}
+	return base64.StdEncoding.EncodeToString(der), nil
+}
+
+// splitFramed undoes the framing of `sign --message-stdin`: the preimage's length as 4 bytes big-endian, the preimage,
+// then the message to the end of input.
+func splitFramed(in []byte) (preimage, msg []byte, err error) {
+	if len(in) < 4 {
+		return nil, nil, errors.New("short --message-stdin framing")
+	}
+	n := int64(binary.BigEndian.Uint32(in))
+	if n > int64(len(in)-4) {
+		return nil, nil, errors.New("the preimage is longer than the input")
+	}
+	return in[4 : 4+n], in[4+n:], nil
+}
+
+// checkMessage is what a helper does with the message of `--message-stdin`: the preimage must be an SSHSIG preimage
+// whose hash algorithm is sha512 and whose hash is that of the message.
+func checkMessage(preimage, msg []byte) error {
+	ns, ok := sshsig.PreimageNamespace(preimage)
+	if !ok {
+		return errors.New("not an SSHSIG preimage")
+	}
+	if !bytes.Equal(preimage, sshsig.Preimage(ns, msg)) {
+		return errors.New("the message does not match the preimage")
+	}
+	return nil
+}
+
+func startHolder() error {
+	cmd := exec.CommandContext(context.Background(), os.Args[0], os.Args[1:]...) //nolint:gosec // G204: this is the process's own command line
+	cmd.Env = append(os.Environ(), roleEnv+"=hold")
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, os.Stdout, os.Stderr
+	return cmd.Start()
+}
+
+// hold is the grandchild: it leaves a heartbeat for as long as it lives, and stops by itself after 20 seconds, so a
+// test that fails to kill it does not leave it behind.
+func hold() {
+	path := os.Getenv(HeartbeatEnv)
+	if path == "" {
+		return
+	}
+	if err := os.WriteFile(path+".pid", []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil { //nolint:gosec // G703: the path is the test's own environment
+		return
+	}
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) //nolint:gosec // G304: the path is the test's own environment
+	if err != nil {
+		return
+	}
+	defer func() { _ = f.Close() }()
+	for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		if _, err := f.Write([]byte{'.'}); err != nil {
+			return
+		}
+	}
+}

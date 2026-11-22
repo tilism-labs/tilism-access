@@ -1,0 +1,32 @@
+[package]
+name = "tlmaccess-decode"
+description = "Independent decoder for tilism access signed documents, with no FFI"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+sha2 = "0.11.1"
+# Point decoding (SEC1, on the curve, not the identity), which is what Go's parser requires of a key, and the ECDSA
+# check of an SSHSIG signature, which is the `ecdsa` feature: it adds `arithmetic`, the `ecdsa` crate and the hash of the
+# curve (SHA-256 on P-256, SHA-384 on P-384, SHA-512 on P-521). The checks themselves live in `primeorder`, `primefield`,
+# `elliptic-curve` and `ecdsa`, which these crates take with caret ranges, so the exact versions below do not freeze
+# them. `Cargo.lock` does, through the `--locked` builds in `ci/decode.sh`. The exact versions make a move of the curve
+# crates a manifest edit that review sees.
+p256 = { version = "=0.14.0", default-features = false, features = ["ecdsa"] }
+p384 = { version = "=0.14.0", default-features = false, features = ["ecdsa"] }
+p521 = { version = "=0.14.0", default-features = false, features = ["ecdsa"] }
+# Ed25519 verification of an SSHSIG signature. Its default features (precomputed tables, zeroizing) are for signing
+# speed and secrets, and `legacy_compatibility` must stay off, because it drops the check that a signature's scalar is
+# below the group order.
+ed25519-dalek = { version = "=3.0.0", default-features = false }
+# RSASSA-PKCS1-v1_5 verification of an SSHSIG signature with a public key, and nothing else: no signing, no decryption,
+# no key generation. The release is exact because RUSTSEC-2023-0071, a timing leak in the private-key operation, is
+# patched from 0.10.0 on, and `cargo deny` then reports it for any older one. `pkcs1v15` is the verifier, and the
+# default features (key encodings, the system's random source) are not needed.
+rsa = { version = "=0.10.0", default-features = false, features = ["pkcs1v15"] }

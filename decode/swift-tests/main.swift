@@ -1,0 +1,407 @@
+// Drives the generated Swift bindings against the built library, with the bytes that the helper reads from stdin. The
+// expectations are the ones of the key-check test in crates/tlmaccess-decode/tests/sign.rs, so a change to what the
+// decoder describes fails here and there together. swift-test.sh compiles this file with the bindings and runs it.
+import Foundation
+
+var failures = 0
+
+func expect(_ condition: Bool, _ what: String) {
+    if !condition {
+        failures += 1
+        print("FAIL: \(what)")
+    }
+}
+
+// The key-check message: its text and 32 random bytes, here 0xab each.
+let keyCheckNamespace = "tlmaccess-key-check"
+let keyCheckMessage = Data((keyCheckNamespace + "\n").utf8) + Data(repeating: 0xab, count: 32)
+// sha512 of `keyCheckMessage`, from `sha512sum`: the test builds the SSHSIG preimage by hand and has no hash of its own to trust.
+let digestHex = "e040fcfc40ae152b0b93fdbb045204928373df454d322e0ce886dc5801b321d9"
+    + "0cdd23840d7e7c250df86905990d9ff6f5337c25bc281cc80c8795a8ea9c6ad7"
+
+func hex(_ text: String) -> Data {
+    var bytes = Data()
+    var index = text.startIndex
+    while index < text.endIndex {
+        let next = text.index(index, offsetBy: 2)
+        bytes.append(UInt8(text[index ..< next], radix: 16)!)
+        index = next
+    }
+    return bytes
+}
+
+func bigEndian(_ length: Int) -> Data {
+    withUnsafeBytes(of: UInt32(length).bigEndian) { Data($0) }
+}
+
+func sshString(_ bytes: Data) -> Data {
+    bigEndian(bytes.count) + bytes
+}
+
+// "SSHSIG", then the namespace, the reserved field, the hash algorithm and the hash, each as a length-prefixed string.
+func preimage(namespace: String, digest: Data) -> Data {
+    Data("SSHSIG".utf8) + sshString(Data(namespace.utf8)) + sshString(Data()) + sshString(Data("sha512".utf8)) + sshString(digest)
+}
+
+// What `--message-stdin` reads: the length of the preimage, the preimage, then the message. It is the key check unless
+// a test names another namespace and message, and then it needs that message's own digest.
+func stdin(
+    digest: Data, namespace: String = keyCheckNamespace, message: Data = keyCheckMessage
+) -> Data {
+    let head = preimage(namespace: namespace, digest: digest)
+    return bigEndian(head.count) + head + message
+}
+
+let digest = hex(digestHex)
+
+// The digest of `data` that `tool` (a coreutils `shaNNNsum` of the image) writes, which is `hexLength` characters, for a
+// message that only exists at run time.
+func checksum(_ data: Data, tool: String, hexLength: Int) -> Data {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/\(tool)")
+    let input = Pipe()
+    let output = Pipe()
+    process.standardInput = input
+    process.standardOutput = output
+    try! process.run()
+    input.fileHandleForWriting.write(data)
+    try! input.fileHandleForWriting.close()
+    let line = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+    process.waitUntilExit()
+    return hex(String(line.prefix(hexLength)))
+}
+
+func sha512(_ data: Data) -> Data {
+    checksum(data, tool: "sha512sum", hexLength: 128)
+}
+
+func sha256(_ data: Data) -> Data {
+    checksum(data, tool: "sha256sum", hexLength: 64)
+}
+
+// A read token for a tenant that is not the one the device is enrolled in. The helper's clock is the system's, so the
+// window starts now. The key claim is the fingerprint of `ownKey`, from `ssh-keygen -lf testvectors/keys/ed25519.pub`.
+let enrolledTenant = "01234567-89ab-cdef-0123-456789abcdef"
+let otherTenant = "fedcba98-7654-3210-fedc-ba9876543210"
+let issued = Int(Date().timeIntervalSince1970)
+let otherTenantToken = Data(
+    ("{\"aud\":\"\(otherTenant) https://coord.example.org:8443 sha256:\(String(repeating: "ab", count: 32))\","
+        + "\"exp\":\(issued + 300),\"iat\":\(issued),\"key\":\"SHA256:9TVAGAV8pMvfSP6GRl7nL1CiE/CFzAQmr3r3aMP5N1Q\","
+        + "\"proc\":\"/tilism.access.owner.v1.OwnerService/ListRecords\"}").utf8
+)
+
+// A store of the grants documents that fails on every call, as a keychain read that failed does. The core asks a store
+// only for a grants document, so the key check below never reaches it, and the test shows that a Swift class can be given
+// as the store.
+final class UnreadableStore: BundleStore {
+    func stored(server: String) throws -> StoredBundle? {
+        throw BundleStoreError.Unreadable
+    }
+}
+
+// The helper's own key line, which is testvectors/keys/ed25519.pub: the key that the core's own tests build their
+// context from.
+let ownKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBG3c9B02GKG5KwL91+XmbQZXmD7Oidj0C2I6UMoiCqV testvectors-ed25519"
+
+do {
+    let decoded = try decode(
+        subcommand: .sign(messageStdin: true), role: .admin, ownKey: ownKey, policy: nil, baselineOrigin: nil, tenant: nil, bundles: UnreadableStore(), certificateRecord: [],
+        stdin: stdin(digest: digest)
+    )
+    let description = decoded.description()
+    expect(description.reason == "check that this key can sign (check abababab)", "reason is \(description.reason)")
+    expect(description.kind == "Key check", "kind is \(description.kind)")
+    expect(
+        description.headline
+            == "This signs a test message, to check that this key works. Nothing else reads the signature.",
+        "headline is \(description.headline)"
+    )
+    expect(description.change == nil, "a key check has no change line")
+    let details = description.details.map { [$0.label, $0.value] }
+    expect(
+        details == [["namespace", keyCheckNamespace], ["random bytes", String(repeating: "ab", count: 32)]],
+        "details are \(details)"
+    )
+    let toSign = decoded.toSign()
+    expect(toSign.count == 1, "a key check signs 1 thing, not \(toSign.count)")
+    expect(toSign.first?.namespace() == keyCheckNamespace, "the signature is in the key-check namespace")
+    expect(toSign.first?.bytes() == preimage(namespace: keyCheckNamespace, digest: digest), "the key signs the preimage and nothing else")
+    expect(decoded.policyHead() == nil, "a key check gives no policy head")
+    expect(decoded.bundleHeads().isEmpty, "a key check gives no bundle head")
+} catch {
+    expect(false, "a key check was refused: \(error)")
+}
+
+// Each refusal must cross as the 1 typed error with the core's own line, never as a crash and never as a description.
+var wrongHash = digest
+wrongHash[0] ^= 0x01
+let refusals: [(name: String, ownKey: String, policy: PolicyHead?, tenant: String?, stdin: Data, line: String)] = [
+    (
+        "a hash that is not the message's", ownKey, nil, nil, stdin(digest: wrongHash),
+        "refusing to sign: the message does not match the hash in the preimage"
+    ),
+    (
+        "stdin one byte over the limit", ownKey, nil, nil, Data(count: Int(stdinLimit()) + 1),
+        "refusing to sign: stdin is longer than \(stdinLimit()) bytes"
+    ),
+    (
+        // The valid request of the test above, so only the own key can be what the core refuses.
+        "an own key that is not a key line", "not a key line", nil, nil, stdin(digest: digest),
+        "refusing to sign: the helper's own key is not a valid key line"
+    ),
+    (
+        // The valid request again, so only the stored policy's hash, which is 31 bytes, can be what the core refuses.
+        "a stored policy whose hash is not 32 bytes", ownKey,
+        PolicyHead(version: 1, hash: Data(count: 31), document: Data("{}".utf8)), nil, stdin(digest: digest),
+        "refusing to sign: the stored policy is refused: its hash is not 32 bytes"
+    ),
+    (
+        // The valid request again, so only the tenant ID, which is not a UUID, can be what the core refuses.
+        "a tenant ID that is not a UUID", ownKey, nil, "a1.example.test", stdin(digest: digest),
+        "refusing to sign: the tenant ID of this device is not a UUID of 36 bytes in lower case"
+    ),
+    (
+        // A valid tenant ID must reach the core and bind, so a token for another tenant is refused for its audience.
+        "a read token for another tenant than the valid tenant ID", ownKey, nil, enrolledTenant,
+        stdin(digest: sha512(otherTenantToken), namespace: "tlmaccess-read", message: otherTenantToken),
+        "refusing to sign: a tlmaccess-read message is malformed: the audience is for another tenant than this device's"
+    ),
+]
+for refusal in refusals {
+    do {
+        _ = try decode(
+            subcommand: .sign(messageStdin: true), role: .admin, ownKey: refusal.ownKey, policy: refusal.policy,
+            baselineOrigin: nil, tenant: refusal.tenant, bundles: nil, certificateRecord: [], stdin: refusal.stdin
+        )
+        expect(false, "\(refusal.name) was described")
+    } catch DecodeError.Refused(let line) {
+        expect(line == refusal.line, "\(refusal.name) reads \(line)")
+    } catch {
+        expect(false, "\(refusal.name) is not a DecodeError.Refused: \(error)")
+    }
+}
+
+// A grants document is signed only as the compile of the stored policy, and described against the stored grants document
+// that the app's store gives. The policy is the corpus's accepting document, and the grants document of its server `s1`
+// copies the fields that signer.md ties to it, so the 3 answers that a store can give are the only thing that differs
+// between the calls below. The helper's clock is the system's, and the policy expires in 2033.
+func corpus(_ path: String) -> Data {
+    try! Data(contentsOf: URL(fileURLWithPath: "../testvectors/" + path))
+}
+
+func corpusLine(_ path: String) -> String {
+    String(decoding: corpus(path), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+}
+
+let policyText = corpus("policydoc/msg/policy-accept-base.json")
+let policyHead = PolicyHead(version: 1, hash: sha256(policyText), document: policyText)
+let grantsKeys = [
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBG3c9B02GKG5KwL91+XmbQZXmD7Oidj0C2I6UMoiCqV testvectors-ed25519",
+    corpusLine("keys/ecdsa-p256.pub"),
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDl7W68PlJF7Af3PrV7U11eW1L7iTy1qtjfA3ObeeDrJ k3",
+]
+let grantsReadKey =
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOd9kMuRnmyQb1xZx+5oIm58d+oQrtI5kHgM+Uy/vkLP testvectors-ed25519-other"
+let policyTenant = "0b1f4c9e-7a3d-4e52-9c86-3d2a1f0e5b74"
+let grantsMembers: [String] = [
+    "\"admin_keys\":[" + grantsKeys.map { "\"\($0)\"" }.joined(separator: ",") + "]",
+    "\"admin_threshold\":2",
+    "\"break_glass\":[\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKuk/sOqEsl9ubtQq8nfN/OwmkklXEbhZeQHmJ4OdwqX k9\"]",
+    "\"expires\":2000000000",
+    "\"narrowing_key\":\"" + corpusLine("keys/ecdsa-p521.pub") + "\"",
+    "\"read_keys\":[\"\(grantsReadKey)\"]",
+    "\"routine_ca\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGdgsfYmcMZD3a+tGTeqmB9mlCbVJUpQZEBHCDDDSGrC k5\"",
+    "\"routine_ca_operator\":\"customer\"",
+    "\"routine_sync_hours\":24",
+    "\"server\":\"s1\"",
+    "\"sync_keys\":[\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJqDN7Q8+funwFiPVrYld/RuA5BBg11e7EXnP07oKYK5 k8\"]",
+    "\"tenant\":\"\(policyTenant)\"",
+    "\"version\":1",
+]
+let grantsDocument = Data(("{" + grantsMembers.joined(separator: ",") + "}").utf8)
+let grantsStdin = stdin(digest: sha512(grantsDocument), namespace: "tlmaccess-grants", message: grantsDocument)
+
+/// A store that has nothing for any server, as the app of a server that it never signed for.
+final class EmptyStore: BundleStore {
+    func stored(server: String) throws -> StoredBundle? {
+        nil
+    }
+}
+
+/// A store whose document hashes to 31 bytes, which no hash is.
+final class ShortHashStore: BundleStore {
+    func stored(server: String) throws -> StoredBundle? {
+        StoredBundle(version: 1, hash: Data(count: 31), document: Data("{}".utf8), delegated: false)
+    }
+}
+
+let grantsRefusals: [(name: String, policy: PolicyHead?, bundles: BundleStore?, line: String)] = [
+    (
+        "a store that throws", policyHead, UnreadableStore(),
+        "refusing to sign: the app could not read the grants document that it stored for this server"
+    ),
+    (
+        "a stored document whose hash is not 32 bytes", policyHead, ShortHashStore(),
+        "refusing to sign: the stored grants document is refused: its hash is not 32 bytes"
+    ),
+    (
+        "no stored policy", nil, EmptyStore(),
+        "refusing to sign: the grants document is refused: this machine has signed no policy, and a grants document is signed only as the compile of the policy that it signed"
+    ),
+]
+for refusal in grantsRefusals {
+    do {
+        _ = try decode(
+            subcommand: .sign(messageStdin: true), role: .admin, ownKey: ownKey, policy: refusal.policy, baselineOrigin: nil, tenant: nil,
+            bundles: refusal.bundles, certificateRecord: [], stdin: grantsStdin
+        )
+        expect(false, "\(refusal.name) was described")
+    } catch DecodeError.Refused(let line) {
+        expect(line == refusal.line, "\(refusal.name) reads \(line)")
+    } catch {
+        expect(false, "\(refusal.name) is not a DecodeError.Refused: \(error)")
+    }
+}
+
+do {
+    let decoded = try decode(
+        subcommand: .sign(messageStdin: true), role: .admin, ownKey: ownKey, policy: policyHead, baselineOrigin: nil, tenant: nil,
+        bundles: EmptyStore(), certificateRecord: [], stdin: grantsStdin
+    )
+    expect(decoded.description().reason == "publish grants for s1 in full", "reason is \(decoded.description().reason)")
+    expect(decoded.toSign().first?.namespace() == "tlmaccess-grants", "the signature is in the grants namespace")
+    let signed = decoded.bundleHeads().first
+    expect(signed?.server == "s1", "the bundle head is for the server of the document")
+    expect(signed?.bundle.version == 1, "the bundle head is at the version of the document")
+    expect(signed?.bundle.hash == sha256(grantsDocument), "the bundle head is the hash of the document")
+    expect(signed?.bundle.document == grantsDocument, "the bundle head holds the document")
+} catch {
+    expect(false, "a grants document with nothing stored was refused: \(error)")
+}
+
+// A publish is described once for everything it signs, and what the app stores afterwards comes back across the
+// boundary: the next policy, its key list and the grants documents of 2 servers, under the first admin key of the policy,
+// which is `ownKey`. The next policy changes only `routine_sync_hours`, which every grants document copies, so a change
+// needs 1 signature. No server has a stored document, so each is shown in full.
+func hexString(_ data: Data) -> String {
+    data.map { String(format: "%02x", $0) }.joined()
+}
+
+/// A pair of a publish: the preimage of `message` in `namespace`, then the message, each as a string.
+func publishPair(_ namespace: String, _ message: Data) -> Data {
+    sshString(preimage(namespace: namespace, digest: sha512(message))) + sshString(message)
+}
+
+/// The grants document of `server` under the next policy, whose fields are in the order of their names.
+func nextGrants(server: String, extra: [String] = []) -> Data {
+    let members = grantsMembers.map { member -> String in
+        switch member {
+        case "\"routine_sync_hours\":24": return "\"routine_sync_hours\":12"
+        case "\"server\":\"s1\"": return "\"server\":\"\(server)\""
+        default: return member
+        }
+    }
+    let body = (members + extra).sorted().joined(separator: ",")
+    return Data("{\(body)}".utf8)
+}
+
+let nextPolicy = Data(
+    String(decoding: policyText, as: UTF8.self)
+        .replacingOccurrences(
+            of: ",\"read_keys\":[", with: ",\"previous\":\"sha256:\(hexString(sha256(policyText)))\",\"read_keys\":["
+        )
+        .replacingOccurrences(of: "\"version\":1}", with: "\"version\":2}")
+        .replacingOccurrences(of: "\"routine_sync_hours\":24", with: "\"routine_sync_hours\":12").utf8
+)
+// Written as parts, which the compiler type-checks one by one: as 1 chain of `+` it gives up.
+let nextKeyListParts: [String] = [
+    "{\"admin_keys\":[{\"key\":\"\(grantsKeys[0])\",\"kind\":\"se\",\"label\":\"laptop\"},",
+    "{\"key\":\"\(grantsKeys[1])\",\"kind\":\"software\",\"label\":\"phone\"},",
+    "{\"key\":\"\(grantsKeys[2])\",\"kind\":\"sk\",\"label\":\"backup-1\"}],",
+    "\"policy\":\"sha256:\(hexString(sha256(nextPolicy)))\",",
+    "\"read_keys\":[{\"device\":\"phone\",\"key\":\"\(grantsReadKey)\"}],",
+    "\"tenant\":\"\(policyTenant)\",\"version\":2}",
+]
+let nextKeyList = Data(nextKeyListParts.joined().utf8)
+let s1Grants = nextGrants(server: "s1")
+let s2Grants = nextGrants(server: "s2", extra: ["\"root_account\":\"admin\"", "\"break_glass_account\":\"aaraj\""])
+let policyPair = publishPair("tlmaccess-policy", nextPolicy)
+let keyListPair = publishPair("tlmaccess-keylist", nextKeyList)
+let publishStdin = [
+    policyPair, keyListPair, publishPair("tlmaccess-grants", s1Grants), publishPair("tlmaccess-grants", s2Grants),
+].reduce(Data(), +)
+
+do {
+    let decoded = try decode(
+        subcommand: .signPublish, role: .admin, ownKey: ownKey, policy: policyHead, baselineOrigin: nil, tenant: nil,
+        bundles: EmptyStore(), certificateRecord: [], stdin: publishStdin
+    )
+    expect(decoded.description().kind == "Publish", "kind is \(decoded.description().kind)")
+    let signed = decoded.toSign().map { $0.namespace() }
+    expect(
+        signed == ["tlmaccess-policy", "tlmaccess-keylist", "tlmaccess-grants", "tlmaccess-grants"],
+        "a publish signs the pair and the 2 bundles in the order of the request, not \(signed)"
+    )
+    expect(decoded.policyHead()?.version == 2, "the policy head is the next version")
+    let heads = decoded.bundleHeads()
+    expect(heads.map { $0.server } == ["s1", "s2"], "a bundle head for each server, in the order of the request")
+    expect(
+        heads.map { $0.bundle.hash } == [sha256(s1Grants), sha256(s2Grants)],
+        "each bundle head is the hash of its document"
+    )
+    // The digest frames the pair as it came and then each bundle's canonical bytes, with no preimage.
+    let framedBundles = [policyPair, keyListPair, sshString(s1Grants), sshString(s2Grants)].reduce(Data(), +)
+    expect(decoded.publishDigest() == sha256(framedBundles), "the publish digest holds the pair and the bundles")
+    // With no bundle, the digest frames the policy pair and the key list pair as they came.
+    let pairOnly = try decode(
+        subcommand: .signPublish, role: .admin, ownKey: ownKey, policy: policyHead, baselineOrigin: nil, tenant: nil,
+        bundles: EmptyStore(), certificateRecord: [], stdin: policyPair + keyListPair
+    )
+    expect(pairOnly.publishDigest() == sha256(policyPair + keyListPair), "the publish digest")
+} catch {
+    expect(false, "a publish was refused: \(error)")
+}
+
+// A policy with no stored one is a tenant's first, which brings in the key of each agent for the owner to pair.
+do {
+    let first = try decode(
+        subcommand: .sign(messageStdin: true), role: .admin, ownKey: ownKey, policy: nil, baselineOrigin: nil, tenant: nil,
+        bundles: EmptyStore(), certificateRecord: [],
+        stdin: stdin(digest: sha512(policyText), namespace: "tlmaccess-policy", message: policyText)
+    )
+    let keys = first.agentKeys()
+    expect(keys.map { $0.name } == ["agent-m", "agent-n"], "the first policy names its agents, not \(keys.map { $0.name })")
+    expect(
+        keys.last?.keyLine
+            == "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINZpJ8n4XlnaUzhkvE3f+XmXFdrEXer9y/mxAMSiMhCo k11",
+        "an agent key crosses as its key line"
+    )
+} catch {
+    expect(false, "a first policy was refused: \(error)")
+}
+
+expect(
+    batchStdinLimit() >= 4_268_265 + 16_777_216,
+    "the publish limit \(batchStdinLimit()) leaves less than 16,777,216 bytes after the pair"
+)
+do {
+    _ = try decode(
+        subcommand: .signPublish, role: .admin, ownKey: ownKey, policy: policyHead, baselineOrigin: nil, tenant: nil,
+        bundles: EmptyStore(), certificateRecord: [], stdin: Data(count: Int(batchStdinLimit()) + 1)
+    )
+    expect(false, "a publish one byte over the limit was described")
+} catch DecodeError.Refused(let line) {
+    expect(
+        batchStdinLimit() == 21_045_737
+            && line == "bad sign-publish framing: the request is longer than 21,045,737 bytes",
+        "a publish one byte over the limit reads \(line)"
+    )
+} catch {
+    expect(false, "a publish over the limit is not a DecodeError.Refused: \(error)")
+}
+
+if failures > 0 {
+    print("\(failures) expectation(s) failed")
+    exit(1)
+}
+print("swift decode tests passed")

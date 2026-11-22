@@ -1,0 +1,153 @@
+syntax = "proto3";
+
+package tilism.access.ca.v1;
+
+import "tilism/access/common/v1/common.proto";
+import "tilism/access/common/v1/options.proto";
+import "tilism/access/owner/v1/owner.proto";
+
+option go_package = "github.com/tilism-labs/tilism-access/pkg/proto/ca/v1;cav1";
+
+// CAService is what tlmaccess-ca calls. The CA dials the coordinator and accepts no connection, so it takes the asks of
+// AgentService.RequestCert by Poll and answers them by PostResult. A procedure marked NO_SIDE_EFFECTS takes a read token
+// and every other procedure takes a call token (readauth.md). The coordinator accepts a token only from the relay_key
+// of the ca_host of the tenant's stored policy head while that head has not expired, and for the reserved vendor tenant
+// only from the vendor relay key of its own configuration. Every call is unary and the CA sends JSON.
+service CAService {
+  // Lease takes or renews the tenant's 1 lease, which lasts 60 seconds, and reports the policy that the CA applies. A
+  // lease held under another lease_id is failed_precondition.
+  rpc Lease(LeaseRequest) returns (LeaseResponse) {}
+  // Poll returns every job of the tenant with no result, oldest first and at most 64, and changes nothing. With no job
+  // it holds for up to 25 seconds, as HostSyncService.Fetch holds.
+  rpc Poll(PollRequest) returns (PollResponse) {
+    // 64 bind jobs at their largest, each about 32 KB as JSON, plus the envelope.
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (tilism.access.common.v1.max_response_bytes) = 2097152;
+  }
+  // PostResult records the CA's answer to 1 job: a certificate or a refusal for an ask, or a binding for a bind job.
+  rpc PostResult(PostResultRequest) returns (PostResultResponse) {}
+  // GetPolicy returns a stored policy document, the head when no version is named, as AgentService.GetPolicy does.
+  rpc GetPolicy(CAServiceGetPolicyRequest) returns (CAServiceGetPolicyResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (tilism.access.common.v1.max_response_bytes) = 5767168;
+  }
+  // GetRecords pages through the tenant's revocation records in every scope, in ascending ID order, as rule 3 of
+  // HostSyncService.Fetch pages them.
+  rpc GetRecords(GetRecordsRequest) returns (GetRecordsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+}
+
+message LeaseRequest {
+  // lease_id is 16 random bytes that the CA chose when it started, as 32 lowercase hex characters.
+  string lease_id = 1;
+  // policy_version is the version of the policy head that the CA has verified and judges under. It is absent, with
+  // policy_hash, only for the vendor tenant, which has no policy.
+  optional uint64 policy_version = 2;
+  // policy_hash is the hash of that head, written "sha256:" and 64 lowercase hex characters, and set exactly when
+  // policy_version is.
+  optional string policy_hash = 3;
+}
+
+message LeaseResponse {}
+
+message PollRequest {
+  // lease_id is the tenant's lease, as Lease took it.
+  string lease_id = 1;
+}
+
+message PollResponse {
+  // jobs are at most 64, oldest first, and empty when the hold ended with none. The vendor tenant's are all bind jobs
+  // and a customer tenant's are all ask jobs.
+  repeated Job jobs = 1;
+  // policy_version is the version of the tenant's stored head, the coordinator's word. It is absent, with policy_hash,
+  // only for the vendor tenant.
+  optional uint64 policy_version = 2;
+  // policy_hash is the hash of that head, set exactly when policy_version is.
+  optional string policy_hash = 3;
+}
+
+// Job is 1 piece of work for the CA, which the coordinator keeps, with its result, for its 330 seconds.
+message Job {
+  // key names the job in PostResult, written "sha256:" and 64 lowercase hex characters. An ask job's key is the SHA-256
+  // of the ask's payload.
+  string key = 1;
+  // work is set, and exactly 1 of its members.
+  oneof work {
+    AskJob ask = 2;
+    BindJob bind = 3;
+  }
+}
+
+// AskJob is an ask that an agent sent to AgentService.RequestCert.
+message AskJob {
+  // agent is the agent whose call token carried the ask. The CA verifies the ask under that agent's key in the head.
+  string agent = 1;
+  // ask is the ask document exactly as the agent signed it, in the namespace tlmaccess-cert-ask.
+  tilism.access.common.v1.Signed ask = 2;
+}
+
+// BindJob asks the hosted CA for a new tenant key. Only the vendor tenant's Poll returns one.
+message BindJob {
+  // tenant is the tenant that the key is for, a lowercase UUID, and never the vendor tenant.
+  string tenant = 1;
+  // admin_keys are the admin key lines of the anchor that tilism ca managed sent, 1 to 16.
+  repeated string admin_keys = 2;
+  // threshold is the anchor's admin threshold.
+  uint32 threshold = 3;
+  // nonce is 32 random bytes that the tilism ca managed run made. The binding document covers it, and the client
+  // refuses a binding whose nonce is not its own run's, so that an old binding cannot answer a new run.
+  bytes nonce = 4;
+}
+
+message PostResultRequest {
+  // lease_id is the tenant's lease, as Lease took it.
+  string lease_id = 1;
+  // key is the key of the job that this answers.
+  string key = 2;
+  // result is set, and exactly 1 of its members.
+  oneof result {
+    // cert is the certificate that the CA issued for an ask job, as the CA made it.
+    bytes cert = 3;
+    // refusal is why the CA refused a job, 1 of EXPIRED, RELEASED, UNTRUSTED_KEY, SCOPE, INVALID, WINDOW and REVOKED
+    // for an ask job, and INVALID or SCOPE for a bind job.
+    tilism.access.owner.v1.Refusal refusal = 4;
+    // binding is the binding document that the hosted CA made for a bind job, with exactly 2 signatures over it. The first
+    // is by the new routine_ca key, which proves that the CA holds it, and the second is by the vendor relay key.
+    tilism.access.common.v1.Entry binding = 5;
+  }
+  // policy_version is the version of the head that the CA judged under. A cert result sets it, and the coordinator
+  // checks the cert under that head, which must be the stored head. It is advisory for a refusal of an ask job and
+  // absent, with policy_hash, for a bind job.
+  optional uint64 policy_version = 6;
+  // policy_hash is the hash of that head, set exactly when policy_version is.
+  optional string policy_hash = 7;
+}
+
+message PostResultResponse {}
+
+// The service name is in the names of the next 2 messages because the spec describes each message under a heading of its
+// short name, and OwnerService has them already.
+message CAServiceGetPolicyRequest {
+  // version names a stored version. It is absent for the head, and it is not sent with if_not.
+  optional uint64 version = 1;
+  // if_not is a policy hash. When the head has it, the answer holds no document.
+  optional string if_not = 2;
+}
+
+message CAServiceGetPolicyResponse {
+  // policy is unset only when the request had if_not and the head has that hash.
+  tilism.access.common.v1.Entry policy = 1;
+}
+
+message GetRecordsRequest {
+  // after is the ID of the last record of the previous page, written "sha256:" and 64 lowercase hex characters. It is
+  // absent for the first page.
+  optional string after = 1;
+}
+
+message GetRecordsResponse {
+  // entries are the records with an ID above after, in ascending ID order, and empty at the end. Their encoded sizes
+  // total at most 512 KiB, as a Fetch records answer's do.
+  repeated tilism.access.common.v1.Entry entries = 1;
+}

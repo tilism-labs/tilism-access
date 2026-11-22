@@ -1,0 +1,71 @@
+//go:build unix
+
+package report
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tilism-labs/tilism-access/pkg/hostreport"
+)
+
+func TestRolledBackHoldsWhileTheHostRunsLessThanItLastReported(t *testing.T) {
+	const other = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+	last := hostreport.AppliedReport{Hash: testHash, Version: 5}
+	marked := hostreport.AppliedReport{Hash: testHash, Version: 5, RolledBack: true}
+	for _, c := range []struct {
+		name    string
+		last    hostreport.AppliedReport
+		had     bool
+		hash    string
+		version uint64
+		want    bool
+	}{
+		{"a host with no earlier report has not rolled back", hostreport.AppliedReport{}, false, "", 0, false},
+		{"the document that the last report named is no roll back", last, true, testHash, 5, false},
+		{"a newer document is no roll back", last, true, other, 6, false},
+		{"an older document than the last report named is a roll back", last, true, other, 4, true},
+		{"no document after a report that named one is a roll back", last, true, "", 0, true},
+		{"a roll back stays while the host runs the document that the last report named", marked, true, testHash, 5, true},
+		{"a document that applies after a roll back ends it", marked, true, other, 6, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := RolledBack(c.last, c.had, c.hash, c.version); got != c.want {
+				t.Errorf("RolledBack = %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+func TestReissueKeepsTheMarkAndDigestAndRenewsOnlyTheNonceTsAndFetcherKey(t *testing.T) {
+	const newKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBG3c9B02GKG5KwL91+XmbQZXmD7Oidj0C2I6UMoiCqV rotated\n"
+	in := baseApplied(t)
+	in.Dangers, in.RolledBack = []string{"account web: no delegated principals"}, true
+	raw, err := BuildApplied(in, testNonce, 1_700_000_100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last, err := hostreport.DecodeApplied(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := &fakeOutbox{nextTS: 1_700_000_201}
+	if err := (Publisher{out, sealer}).Reissue(last, []byte(newKey), time.Unix(1_700_000_200, 0)); err != nil {
+		t.Fatal(err)
+	}
+	payload, ok := cutNamespace(out.applied, hostreport.NamespaceApplied)
+	if !ok {
+		t.Fatalf("the reissued report was sealed as %q", out.applied)
+	}
+	got, err := hostreport.DecodeApplied(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := last
+	want.FetcherKey, want.Nonce, want.TS = strings.TrimSuffix(newKey, "\n"), out.nonce, 1_700_000_201
+	if got.Nonce == last.Nonce || !reflect.DeepEqual(got, want) {
+		t.Errorf("reissued report = %+v\nwant %+v, with a nonce other than %q", got, want, last.Nonce)
+	}
+}

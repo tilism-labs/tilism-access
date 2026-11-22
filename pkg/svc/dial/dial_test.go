@@ -1,0 +1,412 @@
+package dial
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"errors"
+	"math/big"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tilism-labs/tilism-access/pkg/svc"
+)
+
+const serviceName = "coord.example.com"
+
+type authority struct {
+	cert *x509.Certificate
+	key  *ecdsa.PrivateKey
+}
+
+func newCert(t *testing.T, parent *authority, ca bool, dns string, notBefore, notAfter time.Time) *authority {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serial, err := rand.Int(rand.Reader, big.NewInt(1<<62))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tpl := &x509.Certificate{
+		SerialNumber: serial, Subject: pkix.Name{CommonName: "cert.test"},
+		NotBefore: notBefore, NotAfter: notAfter,
+		BasicConstraintsValid: true, IsCA: ca,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	if ca {
+		tpl.KeyUsage = x509.KeyUsageCertSign
+	}
+	if dns != "" {
+		tpl.DNSNames = []string{dns}
+	}
+	signer, signKey := tpl, key
+	if parent != nil {
+		signer, signKey = parent.cert, parent.key
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tpl, signer, &key.PublicKey, signKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &authority{c, key}
+}
+
+func valid(t *testing.T, parent *authority, ca bool, dns string) *authority {
+	t.Helper()
+	return newCert(t, parent, ca, dns, time.Now().Add(-time.Hour), time.Now().Add(time.Hour))
+}
+
+func pemOf(c *x509.Certificate) string {
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.Raw}))
+}
+
+func serverCert(leaf *authority, rest ...*authority) tls.Certificate {
+	c := tls.Certificate{Certificate: [][]byte{leaf.cert.Raw}, PrivateKey: leaf.key}
+	for _, r := range rest {
+		c.Certificate = append(c.Certificate, r.cert.Raw)
+	}
+	return c
+}
+
+func leafService(t *testing.T, leaf *authority) *svc.Service {
+	t.Helper()
+	s, err := svc.New("https://"+serviceName+":8443", svc.LeafPin(leaf.cert.Raw).String(), "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func caService(t *testing.T, root *authority) *svc.Service {
+	t.Helper()
+	s, err := svc.New("https://"+serviceName+":8443", svc.CAPin(root.cert.Raw).String(), pemOf(root.cert), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+type served struct {
+	peers []*x509.Certificate
+	err   error
+}
+
+func listen(t *testing.T, cfg *tls.Config) (addr string, got <-chan served) {
+	t.Helper()
+	ln, err := tls.Listen("tcp", "127.0.0.1:0", cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	ch := make(chan served, 4)
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer func() { _ = c.Close() }()
+				tc, ok := c.(*tls.Conn)
+				if !ok {
+					return
+				}
+				err := tc.HandshakeContext(context.Background())
+				ch <- served{tc.ConnectionState().PeerCertificates, err}
+			}()
+		}
+	}()
+	return ln.Addr().String(), ch
+}
+
+func handshake(t *testing.T, addr string, cfg *tls.Config) error {
+	t.Helper()
+	d := tls.Dialer{Config: cfg, NetDialer: &net.Dialer{Timeout: 5 * time.Second}}
+	c, err := d.DialContext(t.Context(), "tcp", addr)
+	if err != nil {
+		return err
+	}
+	return c.Close()
+}
+
+func isX509[E error](err error) bool {
+	var e E
+	return errors.As(err, &e)
+}
+
+func TestHandshakeAcceptsOnlyTheCertificateThePinNames(t *testing.T) {
+	root := valid(t, nil, true, "")
+	inter := valid(t, root, true, "")
+	leaf := valid(t, inter, false, serviceName)
+	otherRoot := valid(t, nil, true, "")
+	otherInter := valid(t, otherRoot, true, "")
+	unpinnedLeaf := valid(t, otherInter, false, serviceName)
+	wrongName := valid(t, inter, false, "elsewhere.example.com")
+	selfSigned := valid(t, nil, false, "")
+	otherSelfSigned := valid(t, nil, false, "")
+
+	for _, tc := range []struct {
+		name    string
+		service *svc.Service
+		server  tls.Certificate
+		maxVer  uint16
+		check   func(error) bool // nil for a handshake that must succeed
+	}{
+		{"leaf pin names the certificate sent", leafService(t, selfSigned), serverCert(selfSigned), 0, nil},
+		{"leaf pin, another certificate sent", leafService(t, selfSigned), serverCert(otherSelfSigned), 0,
+			func(err error) bool { return errors.Is(err, ErrPinMismatch) }},
+		{"CA pin, leaf and intermediate sent and the root not", caService(t, root), serverCert(leaf, inter), 0, nil},
+		{"CA pin, chain of an unpinned root", caService(t, root), serverCert(unpinnedLeaf, otherInter), 0,
+			isX509[x509.UnknownAuthorityError]},
+		{"CA pin, leaf valid for another name", caService(t, root), serverCert(wrongName, inter), 0,
+			isX509[x509.HostnameError]},
+		{"service that speaks only TLS 1.2", leafService(t, selfSigned), serverCert(selfSigned), tls.VersionTLS12,
+			func(err error) bool { return strings.Contains(err.Error(), "protocol version") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			scfg := &tls.Config{Certificates: []tls.Certificate{tc.server}, MaxVersion: tc.maxVer}
+			addr, _ := listen(t, scfg)
+			cfg, err := TLSConfig(tc.service)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = handshake(t, addr, cfg)
+			if tc.check == nil && err != nil {
+				t.Fatalf("handshake refused: %v", err)
+			}
+			if tc.check != nil && (err == nil || !tc.check(err)) {
+				t.Fatalf("handshake error = %v, want the refusal this row names", err)
+			}
+		})
+	}
+}
+
+func TestLeafPinChecksTheFirstCertificateAndItsValidityOnly(t *testing.T) {
+	pinned := valid(t, nil, false, "")
+	other := valid(t, nil, false, "")
+	expired := newCert(t, nil, false, "", time.Now().Add(-2*time.Hour), time.Now().Add(-time.Hour))
+	future := newCert(t, nil, false, "", time.Now().Add(time.Hour), time.Now().Add(2*time.Hour))
+	for _, tc := range []struct {
+		name string
+		pin  *authority
+		sent []*authority
+		want error
+	}{
+		{"pinned first, others after it", pinned, []*authority{pinned, other, other}, nil},
+		{"nothing sent", pinned, nil, ErrNoCertificate},
+		{"pinned certificate second", pinned, []*authority{other, pinned}, ErrPinMismatch},
+		{"pinned certificate expired", expired, []*authority{expired}, ErrExpired},
+		{"pinned certificate not yet valid", future, []*authority{future}, ErrExpired},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := TLSConfig(leafService(t, tc.pin))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var cs tls.ConnectionState
+			for _, a := range tc.sent {
+				cs.PeerCertificates = append(cs.PeerCertificates, a.cert)
+			}
+			if err := cfg.VerifyConnection(cs); !errors.Is(err, tc.want) {
+				t.Fatalf("VerifyConnection = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestCAPinRefusesAVerifiedChainThatDoesNotEndAtThePin(t *testing.T) {
+	root := valid(t, nil, true, "")
+	other := valid(t, nil, true, "")
+	cfg, err := TLSConfig(caService(t, root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name   string
+		chains [][]*x509.Certificate
+		want   error
+	}{
+		{"chain ending at the pinned root", [][]*x509.Certificate{{other.cert, root.cert}}, nil},
+		{"no verified chain", nil, ErrNoCertificate},
+		{"chain ending at another root", [][]*x509.Certificate{{root.cert, other.cert}}, ErrPinMismatch},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := cfg.VerifyConnection(tls.ConnectionState{VerifiedChains: tc.chains})
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("VerifyConnection = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestTLSConfigRefusesAServiceOrKeyItCannotUse(t *testing.T) {
+	pinned := valid(t, nil, false, "")
+	_, whole, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, another, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spliced := append(ed25519.PrivateKey{}, whole...)
+	copy(spliced[32:], another[32:]) // the seed of one key with the public half of another
+	for _, tc := range []struct {
+		name string
+		s    *svc.Service
+		opts []Option
+		want error
+	}{
+		{"no service", nil, nil, ErrUnset},
+		{"zero service", &svc.Service{}, nil, ErrUnset},
+		{"client key shorter than a seed", leafService(t, pinned), []Option{WithClientKey(append(ed25519.PrivateKey(nil), whole[:16]...))}, ErrClientKey},
+		{"client key whose halves do not belong together", leafService(t, pinned), []Option{WithClientKey(spliced)}, ErrClientKey},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := TLSConfig(tc.s, tc.opts...); !errors.Is(err, tc.want) {
+				t.Fatalf("TLSConfig = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestClientCertificateCarriesTheSyncKey(t *testing.T) {
+	pinned := valid(t, nil, false, "")
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr, got := listen(t, &tls.Config{Certificates: []tls.Certificate{serverCert(pinned)}, ClientAuth: tls.RequestClientCert})
+	cfg, err := TLSConfig(leafService(t, pinned), WithClientKey(priv))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := handshake(t, addr, cfg); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case s := <-got:
+		if s.err != nil || len(s.peers) != 1 {
+			t.Fatalf("server saw %d client certificates and error %v", len(s.peers), s.err)
+		}
+		if k, err := svc.ClientKey(s.peers[0]); err != nil || !k.Equal(pub) {
+			t.Fatalf("server read key %x, %v, want the sync key", k, err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the server saw no connection")
+	}
+}
+
+func httpService(t *testing.T, h http.Handler) (client *http.Client, dialled <-chan string, serverPort string) {
+	t.Helper()
+	root := valid(t, nil, true, "")
+	leaf := valid(t, root, false, serviceName)
+	srv := httptest.NewUnstartedServer(h)
+	srv.EnableHTTP2 = true
+	srv.TLS = &tls.Config{Certificates: []tls.Certificate{serverCert(leaf)}}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	_, port, err := net.SplitHostPort(srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := svc.New("https://"+net.JoinHostPort(serviceName, port), svc.CAPin(root.cert.Raw).String(), pemOf(root.cert), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := Client(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	guard, ok := c.Transport.(*originGuard)
+	if !ok {
+		t.Fatal("Client has no originGuard")
+	}
+	tr := guard.next
+	ch := make(chan string, 8)
+	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		ch <- addr
+		return (&net.Dialer{}).DialContext(ctx, network, srv.Listener.Addr().String())
+	}
+	t.Cleanup(tr.CloseIdleConnections)
+	return c, ch, port
+}
+
+func TestClientSpeaksH2AndDialsTheServiceNotAProxy(t *testing.T) {
+	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:1")
+	t.Setenv("https_proxy", "http://127.0.0.1:1")
+	c, dialled, port := httpService(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) }))
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://"+net.JoinHostPort(serviceName, port)+"/x", http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.ProtoMajor != 2 {
+		t.Errorf("protocol HTTP/%d, want HTTP/2", resp.ProtoMajor)
+	}
+	if addr := <-dialled; addr != net.JoinHostPort(serviceName, port) {
+		t.Errorf("dialled %q, want the service address", addr)
+	}
+}
+
+func TestClientReturnsARedirectInsteadOfFollowingIt(t *testing.T) {
+	c, _, port := httpService(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/next" {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		http.Redirect(w, r, "/next", http.StatusFound)
+	}))
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://"+net.JoinHostPort(serviceName, port)+"/", http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusFound {
+		t.Errorf("status %d, want the 302 itself", resp.StatusCode)
+	}
+}
+
+func TestClientRefusesARequestForAnotherOriginBeforeDialling(t *testing.T) {
+	c, dialled, port := httpService(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	for _, target := range []string{"http://" + net.JoinHostPort(serviceName, port) + "/"} {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, target, http.NoBody)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp, err := c.Do(req); !errors.Is(err, ErrOrigin) {
+			if err == nil {
+				_ = resp.Body.Close()
+			}
+			t.Errorf("request for %s: err = %v, want ErrOrigin", target, err)
+		}
+	}
+	select {
+	case addr := <-dialled:
+		t.Errorf("dialled %s for a request that should have been refused", addr)
+	default:
+	}
+}

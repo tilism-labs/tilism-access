@@ -1,0 +1,239 @@
+// Package changes is the 1 change that this device keeps while it waits to be sent: a policy, its key list and the grants
+// document of each server, each with the signatures that it has so far. A file that this package does not understand is
+// refused, so that it is never sent or half read.
+package changes
+
+import (
+	"bytes"
+	"cmp"
+	"errors"
+	"fmt"
+	"strings"
+
+	"golang.org/x/crypto/ssh"
+
+	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+)
+
+const (
+	// MaxBytes is the most that a change file holds. The reader refuses a larger file before it reads past the cap, and the
+	// writer refuses a change that would encode to more ([Encode]), so a file that was written can always be read, and
+	// cancelled.
+	MaxBytes int64 = 256 << 20
+	// MaxGrants is the most grants entries that a file holds, which is the most servers that a policy has.
+	MaxGrants = 4096
+	idDigits  = 32
+	idPrefix  = "c-"
+	// entryRoom is what 1 document of a change takes beyond its object: the armored signatures that its entry may carry, a
+	// host certificate, and the names of the JSON keys around them.
+	entryRoom = 16 << 10
+)
+
+type Grants struct {
+	Server  string
+	Request *ownerv1.PublishGrantsRequest
+}
+
+// Document is the grants document of g as the file claims it, with no signature read. It refuses a document that is for
+// another server than the one that g is labelled with, because the floor of a server's chain is kept under the label.
+func (g Grants) Document() (bundle.Grants, error) {
+	return grantsOf(g.Server, g.Request.GetGrants().GetObject())
+}
+
+func grantsOf(server string, object []byte) (bundle.Grants, error) {
+	draft, err := bundle.ParseDraft(bundle.KindGrants, object)
+	if err != nil {
+		return bundle.Grants{}, err
+	}
+	doc, _ := draft.DraftGrants()
+	if doc.Server != server {
+		return bundle.Grants{}, fmt.Errorf("the change labels a grants document for server %s that is the document of server %s", server, canon.Quote([]byte(doc.Server)))
+	}
+	return doc, nil
+}
+
+// Change is the signed policy and key list, as the request that sends them, and the signed grants document of each server
+// that the policy names and that this device could follow.
+type Change struct {
+	Pair   *ownerv1.PublishPolicyRequest
+	Grants []Grants
+}
+
+// ErrForeign is a change with a signature by a key other than the ones that [Classify] was asked about, which another
+// device signed.
+var ErrForeign = errors.New("changes: a signature is by another key")
+
+// ID is the ID of the change whose policy has the canonical bytes policy: `c-` and the first 32 lower-case hex digits of the
+// policy's hash. It is the 1 maker of the ID, and [ParseID] its 1 reader.
+func ID(policy []byte) string {
+	return idPrefix + digits(policy)
+}
+
+func digits(policy []byte) string {
+	_, hex, _ := strings.Cut(policydoc.Hash(policy), ":")
+	return hex[:idDigits]
+}
+
+// ParseID reads a change's ID as the owner types it, `c-` and 32 lower-case hex digits, and returns the digits. Any other
+// text is refused.
+func ParseID(arg string) (string, error) {
+	id, ok := strings.CutPrefix(arg, idPrefix)
+	if !ok || !names.ValidHex16(id) {
+		return "", fmt.Errorf("a change's ID is c- and 32 lower-case hex digits, and %q is not one", arg)
+	}
+	return id, nil
+}
+
+func (c Change) ID() string { return ID(c.policy()) }
+
+// Doc is the policy of c as a document. It reads no signature, so it says only what the file claims.
+func (c Change) Doc() (policydoc.Doc, error) {
+	draft, err := policydoc.ParseDraft(c.policy())
+	if err != nil {
+		return policydoc.Doc{}, err
+	}
+	return draft.DraftDoc(), nil
+}
+
+func (c Change) policy() []byte { return c.Pair.GetPolicy().GetObject() }
+
+// Need is how many distinct admin keys of head must sign the change to doc that has grants documents: the most of what doc
+// needs ([policydoc.Need]) and what its grants documents need, which is head's threshold once it is 2 or more. It is the 1
+// owner of how many keys a publish needs.
+func Need(head, doc policydoc.Doc, grants int) int {
+	need := policydoc.Need(head, doc)
+	if grants > 0 {
+		need = max(need, int(head.AdminThreshold)) //nolint:gosec // G115: the threshold is at most 15
+	}
+	return need
+}
+
+// Missing is how many more admin keys of head the change to doc needs, when signers are the keys that signed every
+// document of it. Keys are counted by [sshsig.SecretID], so a key and its FIDO twin are 1, and a signer that is no admin
+// key of head counts for nothing.
+func Missing(head, doc policydoc.Doc, grants int, signers []ssh.PublicKey) int {
+	signed := head.AdminKeys.Len() - len(Unsigned(head, signers))
+	return max(0, Need(head, doc, grants)-signed)
+}
+
+func Unsigned(head policydoc.Doc, signers []ssh.PublicKey) []string {
+	return labels(head, signers, false)
+}
+
+func Signed(head policydoc.Doc, signers []ssh.PublicKey) []string { return labels(head, signers, true) }
+
+// labels are the labels of head's admin keys whose secret is among signers when among is true, and the ones whose secret is not
+// when it is false. A key line that is no key is never among the signers.
+func labels(head policydoc.Doc, signers []ssh.PublicKey, among bool) []string {
+	signed := make(map[string]bool, len(signers))
+	for _, k := range signers {
+		signed[sshsig.SecretID(k)] = true
+	}
+	var out []string
+	for _, k := range head.AdminKeys.All() {
+		has := false
+		if key, err := names.KeyLine(k.Key); err == nil {
+			has = signed[sshsig.SecretID(key)]
+		}
+		if has == among {
+			out = append(out, k.Label)
+		}
+	}
+	return out
+}
+
+// Fits refuses a change that would encode to more than limit bytes, from the sizes of the objects that it will carry, before
+// anything is signed. Each object is held as base64 with [entryRoom], so a change that passes encodes within limit once it
+// carries its signatures.
+func Fits(limit int64, objects ...int) error {
+	var total int64
+	for _, n := range objects {
+		total += int64(commonv1.Base64Len(n)) + entryRoom
+	}
+	if total > limit {
+		return fmt.Errorf("the change would take about %d bytes to keep, over the %d that a change file holds: %w", total, limit, localstate.ErrTooLarge)
+	}
+	return nil
+}
+
+// Classify holds c, whose policy is doc, to what every change that this device made is: each of its documents has 1 signature
+// by 1 of trusted, and the key list may have 1 by each. A signature by a key outside trusted wraps [ErrForeign], and any other
+// fault, including no signature, is malformed.
+func Classify(c Change, doc policydoc.Doc, trusted []ssh.PublicKey) error {
+	wantList, err := policydoc.EncodeKeyList(policydoc.NewKeyList(doc, policydoc.Hash(c.policy())))
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(wantList, c.Pair.GetKeylist().GetObject()) {
+		return errors.New("its key list is not the key list of its policy")
+	}
+	documents := []document{
+		{policydoc.Namespace, policydoc.Namespace, c.Pair.GetPolicy(), 1},
+		{policydoc.KeyListNamespace, policydoc.KeyListNamespace, c.Pair.GetKeylist(), max(1, len(trusted))},
+	}
+	for _, g := range c.Grants {
+		documents = append(documents, document{"grants document of " + g.Server, bundle.NamespaceGrants, g.Request.GetGrants(), 1})
+	}
+	for _, d := range documents {
+		if err := d.classify(trusted); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// SignedByAny holds that at least 1 signature of c's policy is by a key of trusted, and says nothing of the other documents of
+// c.
+func SignedByAny(c Change, trusted []ssh.PublicKey) error {
+	var first error
+	for _, sig := range c.Pair.GetPolicy().GetSigs() {
+		_, err := sshsig.Verify(trusted, policydoc.Namespace, c.policy(), sig)
+		if err == nil {
+			return nil
+		}
+		first = cmp.Or(first, err)
+	}
+	if first == nil {
+		return errors.New("its policy has no signature")
+	}
+	return fmt.Errorf("no signature of its policy is by a key that signed the head: %w", first)
+}
+
+type document struct {
+	name, namespace string
+	entry           *commonv1.Entry
+	most            int
+}
+
+// classify is [Classify] for 1 document: no signature, more than d.most, or 2 by 1 key is malformed, and each signature
+// must be by a key of trusted. A signature by another key is [ErrForeign] even beside others, so that a document that 2
+// devices signed is not taken for a malformed one.
+func (d document) classify(trusted []ssh.PublicKey) error {
+	sigs := d.entry.GetSigs()
+	if len(sigs) == 0 {
+		return fmt.Errorf("its %s has 0 signatures, and a published policy has 1", d.name)
+	}
+	signed := make(map[string]bool, len(sigs))
+	for _, sig := range sigs {
+		key, err := sshsig.Verify(trusted, d.namespace, d.entry.GetObject(), sig)
+		if err != nil {
+			reason := fmt.Errorf("its signature in %s is not by the key that signs for this device now: %w", d.name, err)
+			if errors.Is(err, sshsig.ErrUntrustedKey) {
+				return fmt.Errorf("%w: %w", ErrForeign, reason)
+			}
+			return reason
+		}
+		signed[sshsig.SecretID(key)] = true
+	}
+	if len(sigs) > d.most || len(signed) != len(sigs) {
+		return fmt.Errorf("its %s has %d signatures by %d keys, and a published policy has 1 for each key, at most %d", d.name, len(sigs), len(signed), d.most)
+	}
+	return nil
+}

@@ -1,0 +1,1351 @@
+//! `decode` of a `sign-publish` request, through its public entry point: the framing, the pair, the bundles, the host-key
+//! pairs and the login certificate of signer.md's "`sign-publish`", under 1 description.
+//!
+//! The baseline is the corpus's accepting policy `policy-accept-base` with this test's own P-256 key as its admin key
+//! `phone`, which is the key of the call, so that a host certificate can be signed by it. The next policy changes
+//! `routine_sync_hours`, which every bundle copies, so a bundle that is tied to the baseline and not to the policy of its own
+//! request is refused. The builders are written apart from the code under test on purpose: a change that makes both wrong in
+//! the same way is not a thing a shared helper could catch.
+
+#![allow(clippy::too_many_lines)]
+
+mod common;
+mod publish_kit;
+mod stdin;
+
+use std::fmt::Debug;
+use std::sync::Arc;
+
+use common::{base64, fido_seal_key, fingerprint, generated_key, hash_text, quoted, unbase64};
+use publish_kit::bundle::{Cert, Doc, bundle_part};
+use publish_kit::{
+    ADMIN_1, ADMIN_3, Admin, GRANTS, HOST_KEY, KEY_LIST, NOW, POLICY, Part, READ_KEY, Request,
+    TENANT, World, edited, head, host_key, key_list, mismatched, next, part,
+};
+use sha2::{Digest, Sha256};
+use stdin::{preimage, string};
+use tlmaccess_decode::canonical::Limits;
+use tlmaccess_decode::{
+    BATCH_LIMIT, BundleHead, BundleTieFault, CertFault, ChainFault, Context, Decoded, FramingFault,
+    KeyRole, OwnKeyFault, PolicyHead, PublishFault, Quoted, Refusal, Subcommand, TieFault,
+    TiedField, decode,
+};
+
+const PAIR: &str = "refusing to sign this publish as a pair";
+const FIRST: &str = "refusing to sign the first publish";
+
+/// Puts the owner's login certificate last in the request.
+impl Request {
+    fn login(mut self, login: &Login) -> Self {
+        self.login = Some(login.bytes());
+        self
+    }
+}
+
+/// A host certificate for `host` that `admin` names as its signer, signed by `signer`: the `host_cert` line of a bundle, and
+/// the SHA-256 of its bytes to sign, which is what the certificate record holds.
+fn host_cert(admin: &Admin, signer: &Admin, host: &str) -> (String, [u8; 32]) {
+    Cert::host(host, admin).line(signer)
+}
+
+/// The owner's login certificate, as the bytes to sign, with each field that a row may break.
+#[derive(Clone)]
+struct Login {
+    cert_type: u32,
+    key_id: &'static str,
+    principals: Vec<&'static str>,
+    valid_after: i64,
+    valid_before: i64,
+    extensions: Vec<&'static str>,
+    signer_wire: Vec<u8>,
+}
+
+impl Login {
+    /// The login certificate that the baseline's next policy gives the owner: `deploy` on `s1` and `s2`, valid from a minute
+    /// ago for 12 hours, signed by `admin`.
+    fn of(admin: &Admin) -> Self {
+        Self {
+            cert_type: 1,
+            key_id: "owner-login",
+            principals: vec!["deploy@s1", "deploy@s2"],
+            valid_after: NOW - 60,
+            valid_before: NOW - 60 + 12 * 3600,
+            extensions: vec!["permit-pty"],
+            signer_wire: admin.wire.clone(),
+        }
+    }
+
+    fn bytes(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        string(&mut out, b"ssh-ed25519-cert-v01@openssh.com");
+        string(&mut out, &[7; 32]);
+        string(&mut out, &[9; 32]);
+        out.extend_from_slice(&1_u64.to_be_bytes());
+        out.extend_from_slice(&self.cert_type.to_be_bytes());
+        string(&mut out, self.key_id.as_bytes());
+        let mut principals = Vec::new();
+        for principal in &self.principals {
+            string(&mut principals, principal.as_bytes());
+        }
+        string(&mut out, &principals);
+        out.extend_from_slice(&self.valid_after.unsigned_abs().to_be_bytes());
+        out.extend_from_slice(&self.valid_before.unsigned_abs().to_be_bytes());
+        string(&mut out, b"");
+        let mut extensions = Vec::new();
+        for extension in &self.extensions {
+            string(&mut extensions, extension.as_bytes());
+            string(&mut extensions, b"");
+        }
+        string(&mut out, &extensions);
+        string(&mut out, b"");
+        string(&mut out, &self.signer_wire);
+        out
+    }
+}
+
+/// A bundle of the first policy, which has the `routine_sync_hours` of the baseline and not of its next version.
+fn first_bundle(doc: Doc) -> Doc {
+    doc.with("routine_sync_hours", "24")
+}
+
+fn run(context: &Context, request: &Request) -> Result<Decoded, Refusal> {
+    decode(Subcommand::SignPublish, context, &request.bytes())
+}
+
+fn run_first(context: &Context, request: &Request) -> Result<Decoded, Refusal> {
+    decode(Subcommand::SignFirstPublish, context, &request.bytes())
+}
+
+/// What a row wants of a refusal.
+enum Want {
+    /// The cause of the refusal, which `sign-publish` answers with the words of a pair in front.
+    Cause(Refusal),
+    /// A cause whose line holds this text.
+    Says(&'static str),
+}
+
+/// The rows that went wrong, so that a test that a broken guard turns red lists every row of that guard.
+#[derive(Default)]
+struct Rows(Vec<String>);
+
+impl Rows {
+    fn is<T: PartialEq + Debug>(&mut self, name: &str, got: &T, want: &T) {
+        if got != want {
+            self.0.push(format!("{name}: got {got:?}, want {want:?}"));
+        }
+    }
+
+    fn holds(&mut self, name: &str, holds: bool) {
+        if !holds {
+            self.0.push(name.to_owned());
+        }
+    }
+
+    /// A request that is refused as a pair, for the cause that `want` says.
+    fn refused(&mut self, name: &str, got: Result<Decoded, Refusal>, want: Want) {
+        self.refused_with(PAIR, name, got, want);
+    }
+
+    /// A request that is refused with the words `words` in front, for the cause that `want` says.
+    fn refused_with(
+        &mut self,
+        words: &'static str,
+        name: &str,
+        got: Result<Decoded, Refusal>,
+        want: Want,
+    ) {
+        let Err(refusal) = got else {
+            self.0.push(format!("{name}: was described"));
+            return;
+        };
+        let Refusal::Batch { answer, cause } = &refusal else {
+            self.0.push(format!("{name}: refused as {refusal:?}"));
+            return;
+        };
+        self.is(&format!("{name}: the answer"), answer, &words);
+        match want {
+            Want::Cause(want) => self.is(&format!("{name}: the cause"), &**cause, &want),
+            Want::Says(text) => self.holds(
+                &format!("{name}: the cause says {text}, and reads {cause}"),
+                cause.to_string().contains(text),
+            ),
+        }
+        self.holds(
+            &format!("{name}: the line starts with the answer"),
+            refusal.to_string().starts_with(words),
+        );
+    }
+
+    fn end(self) {
+        assert!(
+            self.0.is_empty(),
+            "rows that are wrong:\n{}",
+            self.0.join("\n")
+        );
+    }
+}
+
+fn publish(fault: PublishFault) -> Want {
+    Want::Cause(Refusal::Publish(fault))
+}
+
+fn certificate(fault: CertFault) -> Want {
+    Want::Cause(Refusal::Certificate(fault))
+}
+
+fn bundle_tie(fault: BundleTieFault) -> Want {
+    Want::Cause(Refusal::BundleTie(fault))
+}
+
+fn text<'a>(decoded: &'a Decoded, labelled: &str) -> Vec<&'a str> {
+    decoded
+        .description()
+        .details()
+        .iter()
+        .filter(|detail| detail.label() == labelled)
+        .map(tlmaccess_decode::Detail::value)
+        .collect()
+}
+
+#[test]
+fn a_publish_is_described_once_and_signs_every_document_in_the_order_of_the_answer() {
+    let world = World::new();
+    let (v2, pair) = world.pair(&[]);
+    let s1_stored = Doc::of(&world.admin)
+        .with("routine_sync_hours", "24")
+        .text();
+    let s1 = Doc::of(&world.admin).after(&s1_stored, 2).text();
+    let s2 = Doc::s2(&world.admin).text();
+    let hk = host_key("s1", TENANT);
+    let login = Login::of(&world.admin);
+    let request = pair
+        .clone()
+        .with([part(GRANTS, &s1), part(GRANTS, &s2), part(HOST_KEY, &hk)])
+        .login(&login);
+    let with_base_only = pair.with([part(GRANTS, &s1), part(HOST_KEY, &hk)]);
+    let stored = BundleHead::new(
+        1,
+        &Sha256::digest(s1_stored.as_bytes()),
+        s1_stored.clone().into_bytes(),
+    )
+    .expect("a hash of 32 bytes");
+    let context = world.context().with_bundles(Arc::new(
+        move |server: &str| -> Result<Option<BundleHead>, Refusal> {
+            Ok((server == "s1").then(|| stored.clone()))
+        },
+    ));
+
+    let decoded = run(&context, &request).expect("a publish that passes every check");
+
+    let mut rows = Rows::default();
+    let signed: Vec<(Option<&str>, Vec<u8>)> = decoded
+        .to_sign()
+        .iter()
+        .map(|item| (item.namespace(), item.bytes().to_vec()))
+        .collect();
+    let want: Vec<(Option<&str>, Vec<u8>)> = vec![
+        (Some(POLICY), preimage(POLICY, v2.as_bytes())),
+        (Some(KEY_LIST), request.key_list.preimage.clone()),
+        (Some(GRANTS), preimage(GRANTS, s1.as_bytes())),
+        (Some(GRANTS), preimage(GRANTS, s2.as_bytes())),
+        (Some(HOST_KEY), preimage(HOST_KEY, hk.as_bytes())),
+        (None, login.bytes()),
+    ];
+    rows.is("what is signed, in the order of the answer", &signed, &want);
+
+    let description = decoded.description();
+    rows.is(
+        "the reason",
+        &description.reason(),
+        &"publish policy version 2 with 2 bundles, 1 host key and a login certificate",
+    );
+    rows.is("the kind", &description.kind(), &"Publish");
+    for (name, phrase) in [
+        (
+            "the policy and what it follows",
+            "This publishes version 2 of the policy for 0b1f4c9e-7a3d-4e52-9c86-3d2a1f0e5b74, which follows the stored version 1.",
+        ),
+        ("every server", "It signs the grants of 2 servers: s1, s2."),
+        (
+            "the bundle that has no base",
+            "It shows the grants of s2 in full, because nothing stored here is what they follow or replace.",
+        ),
+        ("the host key", "It registers the host key of 1 server: s1."),
+        (
+            "the login line",
+            "It signs your login to s1, s2 for 12 hours.",
+        ),
+    ] {
+        rows.holds(
+            &format!("the headline has {name}"),
+            description.headline().contains(phrase),
+        );
+    }
+    let change = description.change().expect("a change sentence");
+    for (name, phrase) in [
+        (
+            "the policy change",
+            "this changes the narrowing key and the sync keys",
+        ),
+        (
+            "the keys that the list confirms",
+            "The key list confirms the admin keys and the read keys of the stored policy, unchanged.",
+        ),
+        (
+            "a bundle against its base",
+            "Grants for server s1: Compared with the stored version 1",
+        ),
+        (
+            "a bundle in full",
+            "Grants for server s2: Nothing is stored on this Mac to compare it with",
+        ),
+    ] {
+        rows.holds(
+            &format!("the change has {name}: {change}"),
+            change.contains(phrase),
+        );
+    }
+    rows.is(
+        "the host key row",
+        &text(&decoded, "host key of s1").len(),
+        &1,
+    );
+    rows.is(
+        "the host key's signed-at row, which the single approval shows too",
+        &text(&decoded, "host key of s1 signed at"),
+        &vec!["2023-11-14 22:13:20 UTC"],
+    );
+    rows.is(
+        "the login rows",
+        &(
+            text(&decoded, "login certificate valid for"),
+            text(&decoded, "login principals"),
+        ),
+        &(vec!["12 hours"], vec!["deploy@s1, deploy@s2"]),
+    );
+    rows.is(
+        "a row of a bundle names its server",
+        &text(&decoded, "s2 grants server"),
+        &vec!["s2"],
+    );
+
+    rows.is(
+        "the policy head",
+        &decoded.policy_head().map(PolicyHead::version),
+        &Some(2),
+    );
+    let heads: Vec<(&str, u64, Vec<u8>)> = decoded
+        .bundle_heads()
+        .iter()
+        .map(|(server, head)| (server.as_str(), head.version(), head.hash().to_vec()))
+        .collect();
+    rows.is(
+        "1 bundle head for each server, in the order of the request",
+        &heads,
+        &vec![
+            ("s1", 2, Sha256::digest(s1.as_bytes()).to_vec()),
+            ("s2", 1, Sha256::digest(s2.as_bytes()).to_vec()),
+        ],
+    );
+    // The digest frames the pair, then each bundle as its message with no preimage, then the host-key pair.
+    let mut framed = Vec::new();
+    for chunk in [
+        &request.policy.preimage,
+        v2.as_bytes(),
+        &request.key_list.preimage,
+        request.key_list.message.as_bytes(),
+        s1.as_bytes(),
+        &preimage(HOST_KEY, hk.as_bytes()),
+        hk.as_bytes(),
+    ] {
+        string(&mut framed, chunk);
+    }
+    let digest = |decoded: &Decoded| decoded.publish_digest().map(|digest| digest.to_vec());
+    rows.is(
+        "the digest of the approved publish, for a request with no login certificate",
+        &digest(&run(&context, &with_base_only).expect("the publish without its login")),
+        &Some(Sha256::digest(&framed).to_vec()),
+    );
+    rows.is(
+        "no digest for a request with a login certificate, which no record may let through unprompted",
+        &digest(
+            &run(&context, &with_base_only.clone().login(&login))
+                .expect("the publish with its login"),
+        ),
+        &None,
+    );
+    rows.end();
+}
+
+#[test]
+fn a_publish_with_its_host_certificates_has_the_digest_of_its_bundles_without_them_and_none_when_it_leaves_one_out()
+ {
+    let world = World::new();
+    let admin = &world.admin;
+    let (_, pair) = world.pair(&[]);
+    let (s1_line, s1_hash) = host_cert(admin, admin, "s1");
+    let (s2_line, s2_hash) = host_cert(admin, admin, "s2");
+    let certified = |doc: Doc, line: &str| doc.with("host_cert", quoted(line));
+    let request = |s1: &Doc, s2: &Doc| pair.clone().with([bundle_part(s1), bundle_part(s2)]);
+    let (s1, s2) = (Doc::of(admin), Doc::s2(admin));
+    let both = world
+        .context()
+        .with_certificate_record([s1_hash, s2_hash])
+        .expect("32-byte hashes");
+    let digest = |context: &Context, request: &Request| {
+        run(context, request)
+            .expect("a publish that passes every check")
+            .publish_digest()
+            .copied()
+    };
+
+    let bare = digest(&world.context(), &request(&s1, &s2));
+    let mut rows = Rows::default();
+    rows.holds(
+        "the publish with no certificate has a digest",
+        bare.is_some(),
+    );
+    rows.is(
+        "the bundles with their certificates have the digest of the bundles without them",
+        &digest(
+            &both,
+            &request(
+                &certified(s1.clone(), &s1_line),
+                &certified(s2.clone(), &s2_line),
+            ),
+        ),
+        &bare,
+    );
+    rows.is(
+        "a certificate of the record that no bundle carries leaves no digest",
+        &digest(&both, &request(&certified(s1, &s1_line), &s2)),
+        &None,
+    );
+    rows.end();
+}
+
+#[test]
+fn the_key_list_names_a_key_that_it_adds_or_removes_and_one_that_it_changes_by_its_fingerprint() {
+    let world = World::new();
+    let admin = &world.admin;
+    // A policy with a threshold of 1 is the one whose keys a single signature may change.
+    let v1 = edited(
+        &world.v1,
+        r#""admin_threshold":2,"agents""#,
+        r#""admin_threshold":1,"agents""#,
+    );
+    let context = Context::new(KeyRole::Admin, &admin.key(), NOW).with_policy(head(&v1, 1));
+    let tablet = generated_key(71);
+    let relabel = (r#""label":"laptop""#, r#""label":"main""#);
+    let remove = (
+        format!(
+            r#",{{"key":{},"kind":"sk","label":"backup-1"}}]"#,
+            quoted(ADMIN_3)
+        ),
+        "]".to_owned(),
+    );
+    // A read key's device is the label of an admin key, so the new one is on the key that `relabel` names `main`.
+    let add = (
+        r#"testvectors-ed25519-other"}]"#.to_owned(),
+        format!(
+            r#"testvectors-ed25519-other"}},{{"device":"main","key":{}}}]"#,
+            quoted(&tablet)
+        ),
+    );
+    let (laptop, backup) = (fingerprint(ADMIN_1), fingerprint(ADMIN_3));
+    let cases = [
+        (
+            "a label that changes",
+            vec![(relabel.0.to_owned(), relabel.1.to_owned())],
+            format!("it changes admin key {laptop} (label)."),
+        ),
+        (
+            "a key that comes in, a key that goes out and a label that changes",
+            vec![(relabel.0.to_owned(), relabel.1.to_owned()), remove, add],
+            format!(
+                "it adds read key {}, removes admin key {backup} and changes admin key {laptop} (label).",
+                fingerprint(&tablet)
+            ),
+        ),
+    ];
+    let mut rows = Rows::default();
+    for (name, changes, says) in cases {
+        let edits: Vec<(&str, &str)> = changes
+            .iter()
+            .map(|(from, to)| (from.as_str(), to.as_str()))
+            .collect();
+        let v2 = next(&v1, &v1, 2, &edits);
+        let list = edits
+            .iter()
+            .fold(key_list(&v2, 2, admin), |list, (from, to)| {
+                edited(&list, from, to)
+            });
+        let request = Request {
+            key_list: part(KEY_LIST, &list),
+            ..Request::pair(&v2, 2, admin)
+        };
+        match run(&context, &request) {
+            Ok(decoded) => {
+                let change = decoded
+                    .description()
+                    .change()
+                    .unwrap_or_default()
+                    .to_owned();
+                rows.holds(
+                    &format!("{name}: the change reads {change}"),
+                    change.contains(&format!(
+                        "The key list confirms the keys of the new policy: {says}"
+                    )),
+                );
+            }
+            Err(refusal) => rows.holds(&format!("{name}: refused as {refusal}"), false),
+        }
+    }
+    rows.end();
+}
+
+#[test]
+fn a_request_that_is_not_framed_as_a_publish_is_answered_bad_framing_before_anything_is_read() {
+    let world = World::new();
+    let (_, pair) = world.pair(&[]);
+    let framed = pair.bytes();
+    let too_many = {
+        let chunks = 4 + 4 * Limits::GRANTS.max_entries + 1 + 1;
+        vec![0_u8; 4 * chunks]
+    };
+    let mut cut = pair.bytes();
+    cut.truncate(cut.len() - 1);
+    let with = |extra: Part| pair.clone().with([extra]).bytes();
+    let bad_policy = Request {
+        policy: mismatched(POLICY, &pair.policy.message),
+        ..pair.clone()
+    };
+    let bad_key_list = Request {
+        key_list: mismatched(KEY_LIST, &pair.key_list.message),
+        ..pair.clone()
+    };
+    let cases: [(&str, Vec<u8>, FramingFault); 10] = [
+        (
+            "a request over the limit",
+            vec![0; BATCH_LIMIT + 1],
+            FramingFault::TooLarge,
+        ),
+        (
+            "a last chunk that is cut short",
+            cut,
+            FramingFault::CutShort,
+        ),
+        (
+            "a length that runs past the end",
+            [framed.clone(), vec![0, 0, 1, 0, 1]].concat(),
+            FramingFault::CutShort,
+        ),
+        (
+            "more chunks than a policy has servers for",
+            too_many,
+            FramingFault::TooManyChunks,
+        ),
+        (
+            "a pair that does not start with a preimage",
+            with(Part {
+                preimage: b"not a preimage".to_vec(),
+                message: "x".to_owned(),
+            }),
+            FramingFault::Preimage,
+        ),
+        (
+            "a pair of a kind that a publish does not carry",
+            with(part(POLICY, "{}")),
+            FramingFault::Kind,
+        ),
+        (
+            "a policy whose preimage commits to another message",
+            bad_policy.bytes(),
+            FramingFault::Preimage,
+        ),
+        (
+            "a key list whose preimage commits to another message",
+            bad_key_list.bytes(),
+            FramingFault::Preimage,
+        ),
+        (
+            "a bundle whose preimage commits to another message",
+            with(mismatched(GRANTS, &Doc::of(&world.admin).text())),
+            FramingFault::Preimage,
+        ),
+        (
+            "a host key whose preimage commits to another message",
+            with(mismatched(HOST_KEY, &host_key("s1", TENANT))),
+            FramingFault::Preimage,
+        ),
+    ];
+    // 3 whole chunks are fewer than the 4 of the pair.
+    let mut three = Vec::new();
+    for chunk in [
+        &pair.policy.preimage[..],
+        pair.policy.message.as_bytes(),
+        b"x",
+    ] {
+        string(&mut three, chunk);
+    }
+    let mut rows = Rows::default();
+    for (subcommand, batch) in [
+        (Subcommand::SignPublish, "sign-publish"),
+        (Subcommand::SignFirstPublish, "sign-first-publish"),
+    ] {
+        for (name, stdin, fault) in &cases {
+            let got = decode(subcommand.clone(), &world.context(), stdin);
+            let want = Refusal::Framing {
+                batch,
+                fault: *fault,
+            };
+            rows.is(
+                &format!("{batch}: {name}"),
+                &got.as_ref().err(),
+                &Some(&want),
+            );
+            rows.holds(
+                &format!("{batch}: {name}: the line starts with bad {batch} framing"),
+                want.to_string()
+                    .starts_with(&format!("bad {batch} framing")),
+            );
+        }
+        rows.is(
+            &format!("{batch}: 3 chunks"),
+            &decode(subcommand.clone(), &world.context(), &three).err(),
+            &Some(Refusal::Framing {
+                batch,
+                fault: FramingFault::TooFewChunks,
+            }),
+        );
+    }
+    // The smallest request that a helper must accept is inside the limit: the pair of the largest documents (signer.md,
+    // "The batches") and 16,777,216 bytes of chunks after it (signer.md, "`sign-host-certs`").
+    rows.holds(
+        "the limit leaves 16,777,216 bytes after the pair of the largest documents",
+        BATCH_LIMIT >= 4_268_265 + 16_777_216,
+    );
+    rows.holds(
+        "the limit is written with digit grouping",
+        BATCH_LIMIT == 21_045_737
+            && FramingFault::TooLarge.to_string() == "the request is longer than 21,045,737 bytes",
+    );
+    rows.end();
+}
+
+#[test]
+fn the_pair_is_refused_unless_it_is_the_next_policy_that_needs_1_signature_and_its_own_key_list() {
+    let world = World::new();
+    let admin = &world.admin;
+    let v2 = next(&world.v1, &world.v1, 2, &[]);
+    let v3 = next(&world.v1, &v2, 3, &[]);
+    let v2_threshold = next(
+        &world.v1,
+        &world.v1,
+        2,
+        &[(
+            r#""admin_threshold":2,"agents""#,
+            r#""admin_threshold":3,"agents""#,
+        )],
+    );
+    let v2_wrong_previous = edited(
+        &v2,
+        &hash_text(world.v1.as_bytes()),
+        &hash_text(b"another policy"),
+    );
+    let pair = |policy: &str, version| Request::pair(policy, version, admin);
+    let mut rows = Rows::default();
+    let cases: Vec<(&str, Context, Request, Want)> = vec![
+        (
+            "no policy held",
+            Context::new(KeyRole::Admin, &admin.key(), NOW),
+            pair(&v2, 2),
+            publish(PublishFault::NoBaseline),
+        ),
+        (
+            "the version that is held",
+            world.context(),
+            pair(&world.v1, 1),
+            publish(PublishFault::NotNext { baseline: 1 }),
+        ),
+        (
+            "a version 2 ahead of the one held",
+            world.context(),
+            pair(&v3, 3),
+            publish(PublishFault::NotNext { baseline: 1 }),
+        ),
+        (
+            "a previous that is not the hash of the policy held",
+            world.context(),
+            pair(&v2_wrong_previous, 2),
+            Want::Cause(Refusal::Chain(ChainFault::Previous)),
+        ),
+        (
+            "a change that needs 2 signatures",
+            world.context(),
+            pair(&v2_threshold, 2),
+            publish(PublishFault::NeedsQuorum { signatures: 2 }),
+        ),
+        (
+            "a key list of another policy",
+            world.context(),
+            Request {
+                key_list: part(KEY_LIST, &key_list(&world.v1, 1, admin)),
+                ..pair(&v2, 2)
+            },
+            Want::Cause(Refusal::KeyListTie(TieFault::Differs)),
+        ),
+        (
+            "a key list under another namespace",
+            world.context(),
+            Request {
+                key_list: part(HOST_KEY, &key_list(&v2, 2, admin)),
+                ..pair(&v2, 2)
+            },
+            Want::Says("the key list is refused"),
+        ),
+        (
+            "a policy under another namespace",
+            world.context(),
+            Request {
+                policy: part(KEY_LIST, &v2),
+                ..pair(&v2, 2)
+            },
+            Want::Says("the policy document is refused"),
+        ),
+        (
+            "the read key",
+            Context::new(KeyRole::Read, &admin.key(), NOW).with_policy(head(&world.v1, 1)),
+            pair(&v2, 2),
+            Want::Cause(Refusal::NotSignedByKey {
+                namespace: POLICY,
+                role: KeyRole::Read,
+            }),
+        ),
+        (
+            "an admin key that the policy held does not list",
+            Context::new(KeyRole::Admin, &Admin::new(8).key(), NOW).with_policy(head(&world.v1, 1)),
+            pair(&v2, 2),
+            Want::Cause(Refusal::OwnKeyNotAdmin(OwnKeyFault::Stored)),
+        ),
+    ];
+    for (name, context, request, want) in cases {
+        rows.refused(name, run(&context, &request), want);
+    }
+    let held = run(&world.context(), &pair(&world.v1, 1));
+    rows.holds(
+        "the refusal names the version that is held",
+        held.err().is_some_and(|refusal| {
+            refusal
+                .to_string()
+                .contains("version 1 that this machine holds")
+        }),
+    );
+    rows.end();
+}
+
+#[test]
+fn a_bundle_is_refused_unless_it_is_tied_to_the_policy_of_its_request_for_a_server_of_it() {
+    let world = World::new();
+    let admin = &world.admin;
+    let (_, pair) = world.pair(&[]);
+    let s1 = || Doc::of(admin);
+    let s2 = || Doc::s2(admin);
+    let bundle = bundle_part;
+    let cases: Vec<(&str, Request, Want)> = vec![
+        (
+            "a bundle that is tied to the baseline and not to the policy of its request",
+            pair.clone()
+                .with([bundle(&s1().with("routine_sync_hours", "24"))]),
+            bundle_tie(BundleTieFault::Field(TiedField::RoutineSyncHours)),
+        ),
+        (
+            "a server that the policy lacks",
+            pair.clone()
+                .with([bundle(&s1().with("server", quoted("s9")))]),
+            bundle_tie(BundleTieFault::Server),
+        ),
+        (
+            "2 bundles for 1 server",
+            pair.clone().with([bundle(&s1()), bundle(&s1())]),
+            publish(PublishFault::DuplicateBundle {
+                server: Quoted::new("s1"),
+            }),
+        ),
+        (
+            "more bundles than the policy has servers",
+            pair.clone().with([
+                bundle(&s1()),
+                bundle(&s2()),
+                bundle(&s1().with("server", quoted("s3"))),
+            ]),
+            publish(PublishFault::TooManyBundles {
+                bundles: 3,
+                servers: 2,
+            }),
+        ),
+    ];
+    let mut rows = Rows::default();
+    for (name, request, want) in cases {
+        rows.refused(name, run(&world.context(), &request), want);
+    }
+    rows.end();
+}
+
+#[test]
+fn a_bundle_with_a_host_certificate_is_signed_only_for_one_that_sign_host_certs_signed_with_this_key()
+ {
+    let world = World::new();
+    let admin = &world.admin;
+    let other = Admin::new(8);
+    let (_, pair) = world.pair(&[]);
+    let (line, hash) = host_cert(admin, admin, "s1");
+    let (forged, forged_hash) = host_cert(admin, &other, "s1");
+    let (for_s2, for_s2_hash) = host_cert(admin, admin, "s2");
+    let with_cert = |line: &str| {
+        pair.clone()
+            .with([bundle_part(&Doc::of(admin).with("host_cert", quoted(line)))])
+    };
+    let record = |hashes: Vec<[u8; 32]>| {
+        world
+            .context()
+            .with_certificate_record(hashes)
+            .expect("32-byte hashes")
+    };
+    let mut rows = Rows::default();
+    let ok = run(&record(vec![hash]), &with_cert(&line));
+    rows.holds(
+        "a certificate in the record, signed by this key",
+        ok.is_ok(),
+    );
+    rows.refused(
+        "a certificate that the record lacks",
+        run(&record(vec![[0; 32]]), &with_cert(&line)),
+        publish(PublishFault::HostCertNotRecorded {
+            server: Quoted::new("s1"),
+        }),
+    );
+    rows.refused(
+        "no record",
+        run(&world.context(), &with_cert(&line)),
+        publish(PublishFault::HostCertNotRecorded {
+            server: Quoted::new("s1"),
+        }),
+    );
+    rows.refused(
+        "a certificate in the record that another key signed",
+        run(&record(vec![forged_hash]), &with_cert(&forged)),
+        publish(PublishFault::HostCertSignature {
+            server: Quoted::new("s1"),
+        }),
+    );
+    rows.refused(
+        "a certificate in the record and signed by this key that is for another server",
+        run(&record(vec![for_s2_hash]), &with_cert(&for_s2)),
+        publish(PublishFault::HostCertServer {
+            server: Quoted::new("s1"),
+        }),
+    );
+    rows.is(
+        "a hash of the record that is not 32 bytes",
+        &world
+            .context()
+            .with_certificate_record([vec![0_u8; 31]])
+            .err(),
+        &Some(Refusal::CertificateRecord),
+    );
+    rows.end();
+}
+
+#[test]
+fn a_host_key_pair_is_refused_unless_it_names_a_server_of_the_policy_once_and_follows_every_bundle()
+{
+    let world = World::new();
+    let admin = &world.admin;
+    let (_, pair) = world.pair(&[]);
+    let hk = |host: &str| part(HOST_KEY, &host_key(host, TENANT));
+    let cases: Vec<(&str, Request, Want)> = vec![
+        (
+            "a bundle after a host key",
+            pair.clone().with([hk("s1"), bundle_part(&Doc::of(admin))]),
+            publish(PublishFault::BundleAfterHostKey),
+        ),
+        (
+            "a server that the policy lacks",
+            pair.clone().with([hk("s9")]),
+            publish(PublishFault::HostKeyServer {
+                server: Quoted::new("s9"),
+            }),
+        ),
+        (
+            "2 host keys for 1 server",
+            pair.clone().with([hk("s1"), hk("s1")]),
+            publish(PublishFault::DuplicateHostKey {
+                server: Quoted::new("s1"),
+            }),
+        ),
+        (
+            "another tenant",
+            pair.clone().with([part(
+                HOST_KEY,
+                &host_key("s1", "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f"),
+            )]),
+            publish(PublishFault::HostKeyTenant),
+        ),
+    ];
+    let mut rows = Rows::default();
+    for (name, request, want) in cases {
+        rows.refused(name, run(&world.context(), &request), want);
+    }
+    rows.end();
+}
+
+#[test]
+fn a_login_certificate_is_refused_unless_it_is_the_owners_for_the_policy_of_its_request() {
+    let world = World::new();
+    let admin = &world.admin;
+    let login = Login::of(admin);
+    let short = next(
+        &world.v1,
+        &world.v1,
+        2,
+        &[(
+            r#""expires":2000000000"#,
+            &format!(r#""expires":{}"#, NOW + 3600),
+        )],
+    );
+    let late = Login {
+        valid_before: NOW + 7200,
+        ..login.clone()
+    };
+    let (_, pair) = world.pair(&[]);
+    let cases: Vec<(&str, Request, CertFault)> = vec![
+        (
+            "a principal that the owner has no login for",
+            pair.clone().login(&Login {
+                principals: vec!["deploy@s1", "deploy@s2", "root@s1"],
+                ..login.clone()
+            }),
+            CertFault::LoginPrincipals,
+        ),
+        (
+            "a principal that the owner lacks",
+            pair.clone().login(&Login {
+                principals: vec!["deploy@s1"],
+                ..login.clone()
+            }),
+            CertFault::LoginPrincipals,
+        ),
+        (
+            "a principal listed twice",
+            pair.clone().login(&Login {
+                principals: vec!["deploy@s1", "deploy@s2", "deploy@s2"],
+                ..login.clone()
+            }),
+            CertFault::LoginPrincipals,
+        ),
+        (
+            "a key ID that is not owner-login",
+            pair.clone().login(&Login {
+                key_id: "agent-m",
+                ..login.clone()
+            }),
+            CertFault::NotOwnerLogin,
+        ),
+        (
+            "a host certificate",
+            pair.clone().login(&Login {
+                cert_type: 2,
+                ..login.clone()
+            }),
+            CertFault::NotOwnerLogin,
+        ),
+        (
+            "another signer than this key",
+            pair.clone().login(&Login {
+                signer_wire: Admin::new(8).wire,
+                ..login.clone()
+            }),
+            CertFault::ForeignSigner,
+        ),
+        (
+            "a life of more than 12 hours",
+            pair.clone().login(&Login {
+                valid_before: NOW - 60 + 12 * 3600 + 1,
+                ..login.clone()
+            }),
+            CertFault::LoginTooLong,
+        ),
+        (
+            "no permit-pty",
+            pair.clone().login(&Login {
+                extensions: Vec::new(),
+                ..login.clone()
+            }),
+            CertFault::LoginNoPermitPty,
+        ),
+        (
+            "a start more than 5 minutes ago",
+            pair.clone().login(&Login {
+                valid_after: NOW - 301,
+                valid_before: NOW - 301 + 3600,
+                ..login.clone()
+            }),
+            CertFault::NotAboutNow,
+        ),
+        (
+            "a start more than 2 minutes ahead",
+            pair.clone().login(&Login {
+                valid_after: NOW + 121,
+                valid_before: NOW + 121 + 3600,
+                ..login.clone()
+            }),
+            CertFault::NotAboutNow,
+        ),
+        (
+            "an end after the policy ends",
+            Request::pair(&short, 2, admin).login(&late),
+            CertFault::LoginOutlivesPolicy,
+        ),
+    ];
+    let mut rows = Rows::default();
+    for (name, request, fault) in cases {
+        rows.refused(name, run(&world.context(), &request), certificate(fault));
+    }
+    // The window is closed at both ends: 5 minutes ago and 2 minutes ahead are inside it.
+    for (name, valid_after) in [("5 minutes ago", NOW - 300), ("2 minutes ahead", NOW + 120)] {
+        let edge = Login {
+            valid_after,
+            valid_before: valid_after + 3600,
+            ..login.clone()
+        };
+        rows.holds(
+            &format!("a start {name} is inside the window"),
+            run(&world.context(), &pair.clone().login(&edge)).is_ok(),
+        );
+    }
+    rows.end();
+}
+
+#[test]
+fn a_first_publish_is_described_once_naming_every_key_and_signs_every_document_in_the_order_of_the_answer()
+ {
+    let world = World::new();
+    let admin = &world.admin;
+    let s1_stored = first_bundle(Doc::of(admin)).text();
+    let s1 = first_bundle(Doc::of(admin).after(&s1_stored, 2)).text();
+    let s2 = first_bundle(Doc::s2(admin)).text();
+    let hk = host_key("s1", TENANT);
+    let login = Login::of(admin);
+    let request = world
+        .first_pair()
+        .with([part(GRANTS, &s1), part(GRANTS, &s2), part(HOST_KEY, &hk)])
+        .login(&login);
+    // A base that the app holds for s1 follows nothing of a first publish, so no bundle is described against it.
+    let stored = BundleHead::new(
+        1,
+        &Sha256::digest(s1_stored.as_bytes()),
+        s1_stored.into_bytes(),
+    )
+    .expect("a hash of 32 bytes");
+    let context = world.first_context().with_bundles(Arc::new(
+        move |server: &str| -> Result<Option<BundleHead>, Refusal> {
+            Ok((server == "s1").then(|| stored.clone()))
+        },
+    ));
+
+    let decoded = run_first(&context, &request).expect("a first publish that passes every check");
+
+    let mut rows = Rows::default();
+    let signed: Vec<(Option<&str>, Vec<u8>)> = decoded
+        .to_sign()
+        .iter()
+        .map(|item| (item.namespace(), item.bytes().to_vec()))
+        .collect();
+    let want: Vec<(Option<&str>, Vec<u8>)> = vec![
+        (Some(POLICY), request.policy.preimage.clone()),
+        (Some(KEY_LIST), request.key_list.preimage.clone()),
+        (Some(GRANTS), preimage(GRANTS, s1.as_bytes())),
+        (Some(GRANTS), preimage(GRANTS, s2.as_bytes())),
+        (Some(HOST_KEY), preimage(HOST_KEY, hk.as_bytes())),
+        (None, login.bytes()),
+    ];
+    rows.is("what is signed, in the order of the answer", &signed, &want);
+
+    let description = decoded.description();
+    rows.is(
+        "the reason",
+        &description.reason(),
+        &"publish the first policy, version 1 with 2 bundles, 1 host key and a login certificate",
+    );
+    for (name, phrase) in [
+        (
+            "the first policy",
+            "This publishes version 1 of the policy for 0b1f4c9e-7a3d-4e52-9c86-3d2a1f0e5b74, which is the first, with no policy stored here before it.",
+        ),
+        ("every server", "It signs the grants of 2 servers: s1, s2."),
+        (
+            "every bundle in full",
+            "It shows the grants of s1, s2 in full, because nothing stored here is what they follow or replace.",
+        ),
+        ("the host key", "It registers the host key of 1 server: s1."),
+        (
+            "the login line",
+            "It signs your login to s1, s2 for 12 hours.",
+        ),
+    ] {
+        rows.holds(
+            &format!("the headline has {name}"),
+            description.headline().contains(phrase),
+        );
+    }
+    let change = description.change().expect("a change sentence");
+    let keys = format!(
+        "The key list names the admin keys laptop ({}), phone ({}) and backup-1 ({}) and the read keys of the devices phone ({}, no seal key).",
+        fingerprint(ADMIN_1),
+        fingerprint(&admin.line),
+        fingerprint(ADMIN_3),
+        fingerprint(READ_KEY),
+    );
+    for (name, phrase) in [
+        (
+            "the policy in full",
+            "Nothing is stored on this Mac to compare it with, so everything in it is new.",
+        ),
+        ("every key by its label", keys.as_str()),
+        (
+            "a bundle that the store has a base for, in full",
+            "Grants for server s1: Nothing is stored on this Mac to compare it with",
+        ),
+    ] {
+        rows.holds(
+            &format!("the change has {name}: {change}"),
+            change.contains(phrase),
+        );
+    }
+    rows.is(
+        "the policy head",
+        &decoded.policy_head().map(PolicyHead::version),
+        &Some(1),
+    );
+    let heads: Vec<(&str, u64, Vec<u8>)> = decoded
+        .bundle_heads()
+        .iter()
+        .map(|(server, head)| (server.as_str(), head.version(), head.hash().to_vec()))
+        .collect();
+    rows.is(
+        "1 bundle head for each server, in the order of the request",
+        &heads,
+        &vec![
+            ("s1", 2, Sha256::digest(s1.as_bytes()).to_vec()),
+            ("s2", 1, Sha256::digest(s2.as_bytes()).to_vec()),
+        ],
+    );
+    rows.is(
+        "no digest, because no sign-host-certs precedes a first publish",
+        &decoded.publish_digest(),
+        &None,
+    );
+    rows.end();
+}
+
+#[test]
+fn a_first_publish_is_refused_unless_it_is_version_1_of_a_machine_with_no_policy_and_its_own_key_list()
+ {
+    let world = World::new();
+    let admin = &world.admin;
+    let v2 = next(&world.v1, &world.v1, 2, &[]);
+    let with_previous = edited(
+        &world.v1,
+        r#","read_keys":["#,
+        &format!(
+            r#","previous":"{}","read_keys":["#,
+            hash_text(b"another policy")
+        ),
+    );
+    let list = key_list(&world.v1, 1, admin);
+    let backup = format!(
+        r#",{{"key":{},"kind":"sk","label":"backup-1"}}"#,
+        quoted(ADMIN_3)
+    );
+    let extra_reader = format!(
+        r#"testvectors-ed25519-other"}},{{"device":"laptop","key":{}}}]"#,
+        quoted(&generated_key(71))
+    );
+    let with_list = |list: String| Request {
+        key_list: part(KEY_LIST, &list),
+        ..world.first_pair()
+    };
+    let cases: Vec<(&str, Context, Request, Want)> = vec![
+        (
+            "a stored head",
+            world.context(),
+            world.first_pair(),
+            publish(PublishFault::BaselineHeld),
+        ),
+        (
+            "version 2",
+            world.first_context(),
+            Request::pair(&v2, 2, admin),
+            publish(PublishFault::NotFirst { version: 2 }),
+        ),
+        (
+            "version 1 with a previous",
+            world.first_context(),
+            Request::pair(&with_previous, 1, admin),
+            Want::Says("version 1 follows no document"),
+        ),
+        (
+            "a key list that leaves out an admin key",
+            world.first_context(),
+            with_list(edited(&list, &backup, "")),
+            Want::Cause(Refusal::KeyListTie(TieFault::Differs)),
+        ),
+        (
+            "a key list that adds a read key",
+            world.first_context(),
+            with_list(edited(
+                &list,
+                r#"testvectors-ed25519-other"}]"#,
+                &extra_reader,
+            )),
+            Want::Cause(Refusal::KeyListTie(TieFault::Differs)),
+        ),
+        (
+            "the read key",
+            Context::new(KeyRole::Read, &admin.key(), NOW),
+            world.first_pair(),
+            Want::Cause(Refusal::NotSignedByKey {
+                namespace: POLICY,
+                role: KeyRole::Read,
+            }),
+        ),
+        (
+            "an admin key that the policy does not list",
+            Context::new(KeyRole::Admin, &Admin::new(8).key(), NOW),
+            world.first_pair(),
+            Want::Cause(Refusal::OwnKeyNotAdmin(OwnKeyFault::First)),
+        ),
+    ];
+    let mut rows = Rows::default();
+    for (name, context, request, want) in cases {
+        rows.refused_with(FIRST, name, run_first(&context, &request), want);
+    }
+    rows.end();
+}
+
+#[test]
+fn a_first_publish_names_the_seal_key_of_each_read_key_in_the_change_sentence() {
+    let world = World::new();
+    let admin = &world.admin;
+    let sealed = |text: &str| {
+        edited(
+            text,
+            r#"testvectors-ed25519-other"}]"#,
+            &format!(
+                r#"testvectors-ed25519-other","seal_key":"{}"}}]"#,
+                fido_seal_key()
+            ),
+        )
+    };
+    let policy = sealed(&world.v1);
+    let request = Request {
+        key_list: part(KEY_LIST, &sealed(&key_list(&policy, 1, admin))),
+        ..Request::pair(&policy, 1, admin)
+    };
+    let decoded = run_first(&world.first_context(), &request)
+        .expect("a first publish whose read key has a seal key");
+    let seal = format!(
+        "SHA256:{}",
+        base64(&Sha256::digest(unbase64(&fido_seal_key()))).trim_end_matches('=')
+    );
+    let says = format!(
+        "the read keys of the devices phone ({}, seal key {seal}).",
+        fingerprint(READ_KEY)
+    );
+    let change = decoded.description().change().unwrap_or_default();
+    assert!(change.contains(&says), "the change reads {change}");
+}
+
+#[test]
+fn a_first_publish_is_held_to_the_enrolled_tenant_only_when_the_device_has_one() {
+    let world = World::new();
+    let request = world.first_pair();
+    let enrolled = |tenant: &str| {
+        world
+            .first_context()
+            .with_tenant(tenant)
+            .expect("a tenant ID")
+    };
+    let mut rows = Rows::default();
+    rows.refused_with(
+        FIRST,
+        "a policy of another tenant than the enrolled one",
+        run_first(&enrolled("0b1f4c9e-7a3d-4e52-9c86-3d2a1f0e5b75"), &request),
+        Want::Cause(Refusal::Chain(ChainFault::EnrolledTenant)),
+    );
+    for (name, context) in [
+        ("a policy of the enrolled tenant", enrolled(TENANT)),
+        ("a device with no enrolled tenant", world.first_context()),
+    ] {
+        let got = run_first(&context, &request);
+        rows.holds(&format!("{name}: refused as {got:?}"), got.is_ok());
+    }
+    rows.end();
+}
+
+#[test]
+fn a_first_publish_holds_each_other_document_to_what_sign_publish_checks_of_its_kind() {
+    let world = World::new();
+    let admin = &world.admin;
+    let pair = world.first_pair();
+    let (line, _) = host_cert(admin, admin, "s1");
+    let hk = |host: &str| part(HOST_KEY, &host_key(host, TENANT));
+    let cases: Vec<(&str, Request, Want)> = vec![
+        (
+            "a bundle that is tied to another policy",
+            pair.clone().with([bundle_part(&Doc::of(admin))]),
+            bundle_tie(BundleTieFault::Field(TiedField::RoutineSyncHours)),
+        ),
+        (
+            "a bundle with a host certificate that the record lacks",
+            pair.clone().with([bundle_part(&first_bundle(
+                Doc::of(admin).with("host_cert", quoted(&line)),
+            ))]),
+            publish(PublishFault::HostCertNotRecorded {
+                server: Quoted::new("s1"),
+            }),
+        ),
+        (
+            "a host key of a server that the policy lacks",
+            pair.clone().with([hk("s9")]),
+            publish(PublishFault::HostKeyServer {
+                server: Quoted::new("s9"),
+            }),
+        ),
+        (
+            "a bundle after a host key",
+            pair.clone()
+                .with([hk("s1"), bundle_part(&first_bundle(Doc::of(admin)))]),
+            publish(PublishFault::BundleAfterHostKey),
+        ),
+        (
+            "a login certificate with a principal that the owner lacks",
+            pair.clone().login(&Login {
+                principals: vec!["deploy@s1"],
+                ..Login::of(admin)
+            }),
+            certificate(CertFault::LoginPrincipals),
+        ),
+    ];
+    let mut rows = Rows::default();
+    for (name, request, want) in cases {
+        rows.refused_with(
+            FIRST,
+            name,
+            run_first(&world.first_context(), &request),
+            want,
+        );
+    }
+    rows.end();
+}

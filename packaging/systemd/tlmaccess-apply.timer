@@ -1,0 +1,13 @@
+[Unit]
+Description=tilism access: runs tlmaccess-apply every minute, in case an update was missed
+
+[Timer]
+# F89: the first tick is relative to the timer's own start, never to a service run that may not have happened
+OnActiveSec=1min
+OnBootSec=1min
+OnUnitActiveSec=60s
+AccuracySec=1s
+Unit=tlmaccess-apply.service
+
+[Install]
+WantedBy=timers.target

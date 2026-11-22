@@ -1,0 +1,253 @@
+//! The framing that the batch subcommands share (signer.md, "Notation" and "The batches"): stdin as chunks, and the
+//! request of a publish as the pair of a policy and its key list, then the pairs of the other documents, then perhaps a
+//! login certificate. It reads lengths and the namespace of each preimage and decodes no document, so a request that
+//! breaks it costs no more than the bytes read up to the break.
+//!
+//! `sign-publish` and `sign-first-publish` read their request here, and `sign-host-certs` takes the same chunks and the
+//! same digest.
+
+use std::fmt;
+
+use sha2::{Digest, Sha256};
+
+use crate::canonical::Limits;
+use crate::enrolment::host_key;
+use crate::{grants, sshsig, wire};
+
+/// The pair of the largest legal policy and key list, with the 4 length prefixes (signer.md, "The batches").
+const PAIR_BYTES: usize = 4_268_265;
+/// The most that the chunks after the pair may total in a request that a helper must accept, the same floor for every
+/// batch that has a pair (signer.md, "The batches" and "`sign-host-certs`").
+const AFTER_PAIR_BYTES: usize = 16 << 20;
+/// What the request line of `sign-host-certs` and its length prefix take before the pair: at most 115 bytes of line with
+/// the counts that a policy allows, and room to spare.
+const LINE_BYTES: usize = 256;
+
+/// The most stdin that a batch request is read from: the largest pair, then at most 16,777,216 bytes of chunks after it
+/// (signer.md, "The batches"), and the request line of `sign-host-certs` in front. A larger request is refused as
+/// framing, which signer.md allows. A caller that reads stdin stops at this many bytes plus 1.
+pub const BATCH_LIMIT: usize = PAIR_BYTES + AFTER_PAIR_BYTES + LINE_BYTES;
+
+/// The most chunks of a request: the 4 of the pair, a bundle pair and a host-key pair for each of the most servers that a
+/// policy may have, and a login certificate. It keeps a request of empty chunks from costing 4 bytes of input for each
+/// 16 of memory.
+const CHUNK_LIMIT: usize = 4 + 2 * 2 * Limits::GRANTS.max_entries + 1;
+
+/// How a batch speaks in its answers (signer.md, "Answers").
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Batch {
+    /// The subcommand, which `bad <name> framing` names.
+    pub(crate) name: &'static str,
+    /// The words that start the refusal of a document of the request, before any prompt.
+    pub(crate) refusal: &'static str,
+}
+
+pub(crate) const SIGN_PUBLISH: Batch = Batch {
+    name: "sign-publish",
+    refusal: "refusing to sign this publish as a pair",
+};
+
+pub(crate) const SIGN_FIRST_PUBLISH: Batch = Batch {
+    name: "sign-first-publish",
+    refusal: "refusing to sign the first publish",
+};
+
+/// `sign-host-certs` gives no words for its refusals (signer.md, "`sign-host-certs`", steps 3 to 5), only a reason that
+/// `tilism` reads as a failure.
+pub(crate) const SIGN_HOST_CERTS: Batch = Batch {
+    name: "sign-host-certs",
+    refusal: "refusing to sign these host certificates",
+};
+
+/// What is wrong with the framing of a batch request, which a helper answers as `bad <batch> framing`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FramingFault {
+    /// The request is longer than [`BATCH_LIMIT`].
+    TooLarge,
+    /// A chunk length is cut short or runs past the end of stdin.
+    CutShort,
+    /// There are fewer than the 4 chunks of the policy pair and the key list pair.
+    TooFewChunks,
+    /// There are more chunks than any policy needs.
+    TooManyChunks,
+    /// The preimage of a pair is not an SSHSIG preimage that names `sha512` and holds the SHA-512 of the message beside it
+    /// (signer.md, "The batches"), so the helper would sign something that it does not show or record.
+    Preimage,
+    /// The preimage of a pair after the first 4 chunks names a namespace that is neither `tlmaccess-grants` nor
+    /// `tlmaccess-host-key`, which are the only kinds of pair that a publish carries there.
+    Kind,
+    /// The request line of `sign-host-certs` is not `tlmaccess-host-certs 3 <nonce> <expiry> <n> <k>` in its exact form.
+    RequestLine,
+    /// The chunks of a `sign-host-certs` request leave no certificate.
+    NoCertificate,
+    /// A `sign-host-certs` request says that it carries more bundles than the policy has servers.
+    BundleCount,
+    /// A `sign-host-certs` request says that it carries more host-key pairs than the policy has servers.
+    HostKeyCount,
+}
+
+impl fmt::Display for FramingFault {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::TooLarge => {
+                return write!(f, "the request is longer than {} bytes", grouped(BATCH_LIMIT));
+            }
+            Self::CutShort => "a chunk length is cut short or runs past the end of stdin",
+            Self::TooFewChunks => "there are fewer than the 4 chunks of the policy and its key list",
+            Self::TooManyChunks => "there are more chunks than a policy has servers for",
+            Self::Preimage => {
+                "a pair does not start with an SSHSIG preimage of sha512 that holds the SHA-512 of its message"
+            }
+            Self::Kind => {
+                "a pair after the first 2 is neither a tlmaccess-grants pair nor a tlmaccess-host-key pair"
+            }
+            Self::RequestLine => {
+                "the request line is not tlmaccess-host-certs 3, a nonce of 64 hexadecimal digits, an expiry and 2 counts"
+            }
+            Self::NoCertificate => "no chunk is left for a certificate",
+            Self::BundleCount => "the count of bundles is above the policy's servers",
+            Self::HostKeyCount => "the count of host-key pairs is above the policy's servers",
+        })
+    }
+}
+
+/// `value` in decimal with a comma between each 3 digits, as the refusals of this crate write a limit.
+fn grouped(value: usize) -> String {
+    let digits = value.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (at, digit) in digits.chars().enumerate() {
+        if at > 0 && (digits.len() - at).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
+
+/// A preimage and the message that it commits to, which [`publish_of`] has checked against each other
+/// ([`sshsig::bind`]), so that everything after the framing can trust that the preimage is the one for the message.
+pub(crate) type Pair<'a> = sshsig::Request<'a>;
+
+/// The request of `sign-publish` and `sign-first-publish`: the 4 chunks, then the pairs of the bundles, then the pairs of
+/// the host keys, then perhaps the bytes to sign of a login certificate.
+#[derive(Debug)]
+pub(crate) struct Publish<'a> {
+    pub(crate) policy: Pair<'a>,
+    pub(crate) key_list: Pair<'a>,
+    /// The `tlmaccess-grants` pairs, in the order they came.
+    pub(crate) bundles: Vec<Pair<'a>>,
+    /// The `tlmaccess-host-key` pairs, in the order they came.
+    pub(crate) host_keys: Vec<Pair<'a>>,
+    /// Whether no bundle pair came after a host-key pair. A request that breaks the order is framed, because the rule is
+    /// one of the documents ("Host-key pairs"), and the decoder of the documents refuses it.
+    pub(crate) ordered: bool,
+    pub(crate) login: Option<&'a [u8]>,
+}
+
+/// Splits `stdin` into the chunks of a publish.
+///
+/// # Errors
+///
+/// A [`FramingFault`] for the first rule of "The batches" that the request breaks.
+pub(crate) fn read_publish(stdin: &[u8]) -> Result<Publish<'_>, FramingFault> {
+    publish_of(&chunks(stdin)?)
+}
+
+/// Reads `chunks`, which are already split, as the chunks of a publish: the 4 of the pair, the pairs after them by the
+/// namespace of their preimage, and perhaps a last chunk that is the login certificate. Every pair is bound here, so that
+/// no pair of any kind reaches a document check with a preimage that is not the one for its message.
+///
+/// # Errors
+///
+/// [`FramingFault::TooFewChunks`], [`FramingFault::Preimage`] and [`FramingFault::Kind`].
+pub(crate) fn publish_of<'a>(chunks: &[&'a [u8]]) -> Result<Publish<'a>, FramingFault> {
+    let (head, rest) = chunks
+        .split_first_chunk::<4>()
+        .ok_or(FramingFault::TooFewChunks)?;
+    let [policy, policy_message, key_list, key_list_message] = *head;
+    let (pairs, odd) = rest.as_chunks::<2>();
+    let mut request = Publish {
+        policy: bind(policy, policy_message)?,
+        key_list: bind(key_list, key_list_message)?,
+        bundles: Vec::new(),
+        host_keys: Vec::new(),
+        ordered: true,
+        login: odd.first().copied(),
+    };
+    for &[preimage, message] in pairs {
+        let pair = bind(preimage, message)?;
+        match pair.namespace {
+            grants::NAMESPACE => {
+                request.ordered &= request.host_keys.is_empty();
+                request.bundles.push(pair);
+            }
+            host_key::NAMESPACE => request.host_keys.push(pair),
+            _ => return Err(FramingFault::Kind),
+        }
+    }
+    Ok(request)
+}
+
+fn bind<'a>(preimage: &'a [u8], message: &'a [u8]) -> Result<Pair<'a>, FramingFault> {
+    sshsig::bind(preimage, message).map_err(|_| FramingFault::Preimage)
+}
+
+/// The chunks of `stdin`, each a 4-byte big-endian length and that many bytes, to the end of the input.
+fn chunks(stdin: &[u8]) -> Result<Vec<&[u8]>, FramingFault> {
+    split(within_limit(stdin)?)
+}
+
+/// `stdin`, if it is no longer than [`BATCH_LIMIT`]. A caller that reads the first chunk before it splits the rest holds
+/// the whole of stdin to the limit here first.
+pub(crate) fn within_limit(stdin: &[u8]) -> Result<&[u8], FramingFault> {
+    if stdin.len() > BATCH_LIMIT {
+        return Err(FramingFault::TooLarge);
+    }
+    Ok(stdin)
+}
+
+/// The chunks of `rest`, each a 4-byte big-endian length and that many bytes, to the end of the input. It does not check
+/// the length of `rest` ([`within_limit`]).
+pub(crate) fn split(mut rest: &[u8]) -> Result<Vec<&[u8]>, FramingFault> {
+    let mut chunks = Vec::new();
+    while !rest.is_empty() {
+        if chunks.len() == CHUNK_LIMIT {
+            return Err(FramingFault::TooManyChunks);
+        }
+        chunks.push(wire::read_string(&mut rest).ok_or(FramingFault::CutShort)?);
+    }
+    Ok(chunks)
+}
+
+impl Publish<'_> {
+    /// The record of an approved publish: the SHA-256 of the policy pair, then `bundles`, then the host-key pairs, as
+    /// `sign-host-certs` framed them on stdin, each chunk with its 4-byte length in front. `bundles` are the canonical
+    /// bytes of each bundle with its `host_cert` left out, in the order of the request, and a bundle has no preimage
+    /// in the record. `sign-host-certs` records it for the publish that follows it, and `sign-publish` computes it for
+    /// its own request, so both read it here (signer.md, "`sign-host-certs`" step 7 and "`sign-publish`" step 3). This
+    /// publish's own `bundles` field is not read, because a `sign-host-certs` request holds the bundles as chunks and no
+    /// pairs.
+    pub(crate) fn approved_digest(
+        &self,
+        bundles: impl IntoIterator<Item = impl AsRef<[u8]>>,
+    ) -> [u8; 32] {
+        let mut hash = Sha256::new();
+        let mut frame = |chunk: &[u8]| {
+            // A chunk was read behind a length of 4 bytes, so its length fits them.
+            hash.update(u32::try_from(chunk.len()).unwrap_or(u32::MAX).to_be_bytes());
+            hash.update(chunk);
+        };
+        for pair in [&self.policy, &self.key_list] {
+            frame(pair.preimage);
+            frame(pair.message);
+        }
+        for bundle in bundles {
+            frame(bundle.as_ref());
+        }
+        for pair in &self.host_keys {
+            frame(pair.preimage);
+            frame(pair.message);
+        }
+        hash.finalize().into()
+    }
+}

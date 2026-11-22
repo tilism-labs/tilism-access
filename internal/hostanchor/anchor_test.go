@@ -1,0 +1,127 @@
+package hostanchor
+
+import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"math/big"
+	"strings"
+	"testing"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+
+	"github.com/tilism-labs/tilism-access/pkg/svc"
+)
+
+const (
+	testTenant = "6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b"
+	testPin    = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+)
+
+func key(t *testing.T, name string) ssh.PublicKey {
+	t.Helper()
+	seed := sha256.Sum256([]byte("hostanchor test key " + name))
+	pub, err := ssh.NewPublicKey(ed25519.NewKeyFromSeed(seed[:]).Public())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pub
+}
+
+func good(t *testing.T) Anchor {
+	t.Helper()
+	coord, err := svc.New("https://coordinator.example.com", testPin, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return Anchor{Tenant: testTenant, Server: "web1", AdminKeys: []ssh.PublicKey{key(t, "a"), key(t, "b")}, Threshold: 2, Version: 7, Coordinator: coord}
+}
+
+func bigRoot(t *testing.T) (string, string) {
+	t.Helper()
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Unix(1_900_000_000, 0)
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "test root"}, NotBefore: now,
+		NotAfter: now.Add(time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
+	for i := range 200 {
+		tmpl.DNSNames = append(tmpl.DNSNames, fmt.Sprintf("name-%03d.coordinator.example.com", i))
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, pub, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+	if _, err := svc.New("https://coordinator.example.com", svc.CAPin(der).String(), root, ""); err != nil || len(root) <= MaxCA {
+		t.Fatalf("the root is %d bytes and svc says %v; want one over %d that svc takes", len(root), err, MaxCA)
+	}
+	return root, svc.CAPin(der).String()
+}
+
+func TestAnAnchorReadsBackAsItWasWritten(t *testing.T) {
+	a := good(t)
+	b, err := Encode(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := Decode(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Tenant != a.Tenant || got.Server != a.Server || got.Threshold != 2 || got.Version != 7 || len(got.AdminKeys) != 2 ||
+		got.Coordinator.URL() != a.Coordinator.URL() || got.Coordinator.Pin() != a.Coordinator.Pin() {
+		t.Errorf("decoded %+v, want %+v", got, a)
+	}
+}
+
+func TestDecodeRefusesAnAnchorThatCannotEnrolAHost(t *testing.T) {
+	encoded := func(t *testing.T) string {
+		b, err := Encode(good(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	for _, c := range []struct {
+		name   string
+		change func(s string) string
+	}{
+		{"another format version", func(s string) string { return strings.Replace(s, `"v":1`, `"v":2`, 1) }},
+		{"a tenant that is not a UUID", func(s string) string { return strings.Replace(s, testTenant, "acme", 1) }},
+		{"a threshold above the admin keys", func(s string) string { return strings.Replace(s, `"threshold":2`, `"threshold":3`, 1) }},
+		{"an admin key that does not parse", func(s string) string {
+			return strings.Replace(strings.Replace(s, "ssh-ed25519 AAAA", "ssh-ed25519 !AAA", 1), `"threshold":2`, `"threshold":1`, 1)
+		}},
+		{"a coordinator that is not https", func(s string) string {
+			return strings.Replace(s, "https://coordinator.example.com", "http://coordinator.example.com", 1)
+		}},
+		{"a field that the format does not have", func(s string) string { return strings.Replace(s, `{`, `{"a":1,`, 1) }},
+		{"a coordinator root over 8 KiB that its pin names", func(s string) string {
+			pem, pin := bigRoot(t)
+			quoted, err := json.Marshal(pem)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return strings.Replace(s, `"coordinator_pin":"`+testPin+`"`, `"coordinator_ca":`+string(quoted)+`,"coordinator_pin":"`+pin+`"`, 1)
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			raw := c.change(encoded(t))
+			if raw == encoded(t) {
+				t.Fatal("the change changed nothing")
+			}
+			if _, err := Decode([]byte(raw)); !errors.Is(err, ErrAnchor) {
+				t.Errorf("Decode = %v, want ErrAnchor", err)
+			}
+		})
+	}
+}

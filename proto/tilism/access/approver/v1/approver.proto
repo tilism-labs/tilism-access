@@ -1,0 +1,153 @@
+syntax = "proto3";
+
+package tilism.access.approver.v1;
+
+import "tilism/access/common/v1/common.proto";
+import "tilism/access/common/v1/options.proto";
+import "tilism/access/owner/v1/owner.proto";
+
+option go_package = "github.com/tilism-labs/tilism-access/pkg/proto/approver/v1;approverv1";
+
+// ApproverService is what tlmaccess-approver calls on behalf of a delegation. A procedure marked NO_SIDE_EFFECTS takes a
+// read token and every other procedure takes a call token (readauth.md). The coordinator accepts a token only from a
+// key of a delegation in the tenant's stored policy head that has no host, while both the head and the delegation have
+// not expired, and the caller is that delegation. A procedure that takes an id or a server answers not_found for one
+// outside the delegation's scope, as for an unknown one. Every call is unary and the caller sends JSON.
+service ApproverService {
+  // ListPending pages through the pending requests that the caller's delegation may approve.
+  rpc ListPending(ListPendingRequest) returns (ListPendingResponse) {
+    // 100 requests at their largest, each about 16 KB as JSON, plus the envelope.
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (tilism.access.common.v1.max_response_bytes) = 2097152;
+  }
+  // Approve stores a certificate for a pending request. The coordinator takes the delegation from the key that signed
+  // the certificate, and the first approval of a request, the owner's or a delegate's, wins. A request that the caller's
+  // delegation cannot see is not_found, and any other refusal carries a Refusal.
+  rpc Approve(ApproveRequest) returns (ApproveResponse) {}
+  // GetPolicy returns a stored policy document, the head when no version is named.
+  rpc GetPolicy(ApproverServiceGetPolicyRequest) returns (ApproverServiceGetPolicyResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (tilism.access.common.v1.max_response_bytes) = 5767168;
+  }
+  // GetGrants returns a stored grants document of a server, the head when no hash is named.
+  rpc GetGrants(ApproverServiceGetGrantsRequest) returns (ApproverServiceGetGrantsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (tilism.access.common.v1.max_response_bytes) = 5767168;
+  }
+  // ListPendingGrants pages through the delegated grants documents of the caller's delegation that are short of its
+  // quorum. GetGrants returns the bytes of each.
+  rpc ListPendingGrants(ListPendingGrantsRequest) returns (ListPendingGrantsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Cosign uploads a delegated grants document that the caller's delegation has signed, in the namespace
+  // tlmaccess-grants-delegated. The coordinator takes the delegation from the document's signers, never from the caller.
+  rpc Cosign(CosignRequest) returns (CosignResponse) {
+    option (tilism.access.common.v1.max_request_bytes) = 5767168;
+  }
+  // PostRecords uploads delegated revocation records, at most 16 per call, in the namespace tlmaccess-revoke-delegated.
+  // It has the caps and the failures of OwnerService.PostRecords.
+  rpc PostRecords(ApproverServicePostRecordsRequest) returns (ApproverServicePostRecordsResponse) {
+    option (tilism.access.common.v1.max_request_bytes) = 3407872;
+  }
+}
+
+message ListPendingRequest {
+  // after is the next of the previous page. It is absent for the first page.
+  optional string after = 1;
+  // limit is 1 to 100.
+  uint32 limit = 2;
+}
+
+message ListPendingResponse {
+  // requests are pending requests, at most 100, and may be empty at the end of the list.
+  repeated tilism.access.owner.v1.AccessRequest requests = 1;
+  // next is the cursor for the next page. It is absent at the end of the list.
+  optional string next = 2;
+}
+
+message ApproveRequest {
+  // id is the id of a pending request, 32 lowercase hex characters.
+  string id = 1;
+  // cert is the certificate, as its signer made it, and a delegation key of the cert kind signed it.
+  bytes cert = 2;
+}
+
+message ApproveResponse {
+  // verdict is STORED for a certificate that is now the request's approval, DUPLICATE for the same bytes as the stored
+  // approval, and REFUSED otherwise, which includes a request that another approval moved out of pending first.
+  tilism.access.owner.v1.UploadVerdict verdict = 1;
+  // refusal is set when the verdict is REFUSED, and only then.
+  optional tilism.access.owner.v1.Refusal refusal = 2;
+}
+
+// The service name is in the names of the next 6 messages because the spec describes each message under a heading of its
+// short name, and OwnerService has them already.
+message ApproverServiceGetPolicyRequest {
+  // version names a stored version. It is absent for the head, and it is not sent with if_not.
+  optional uint64 version = 1;
+  // if_not is a policy hash. When the head has it, the answer holds no document.
+  optional string if_not = 2;
+}
+
+message ApproverServiceGetPolicyResponse {
+  // policy is unset only when the request had if_not and the head has that hash.
+  tilism.access.common.v1.Entry policy = 1;
+}
+
+message ApproverServiceGetGrantsRequest {
+  // server is the server the grants document belongs to.
+  string server = 1;
+  // hash names a stored document. It is absent for the head, and it is not sent with if_not.
+  optional string hash = 2;
+  // if_not is a hash. When the head has it, the answer holds no document.
+  optional string if_not = 3;
+}
+
+message ApproverServiceGetGrantsResponse {
+  // grants is unset only when the request had if_not and the head has that hash.
+  tilism.access.common.v1.Entry grants = 1;
+}
+
+message ApproverServicePostRecordsRequest {
+  // entries are delegated records, 1 to 16 per call.
+  repeated tilism.access.common.v1.Entry entries = 1;
+}
+
+message ApproverServicePostRecordsResponse {
+  // results has 1 entry per uploaded record, in request order.
+  repeated tilism.access.owner.v1.RecordResult results = 1;
+}
+
+// PendingGrant names 1 delegated grants document that is short of its delegation's quorum.
+message PendingGrant {
+  // server is the server the document belongs to.
+  string server = 1;
+  // hash is the document's hash, as sha256: and 64 lowercase hex digits.
+  string hash = 2;
+}
+
+message ListPendingGrantsRequest {
+  // after is the next of the previous page. It is absent for the first page.
+  optional string after = 1;
+  // limit is 1 to 100.
+  uint32 limit = 2;
+}
+
+message ListPendingGrantsResponse {
+  // grants are at most 100, and may be empty at the end of the list.
+  repeated PendingGrant grants = 1;
+  // next is the cursor for the next page. It is absent at the end of the list.
+  optional string next = 2;
+}
+
+message CosignRequest {
+  tilism.access.common.v1.Entry grants = 1;
+}
+
+message CosignResponse {
+  tilism.access.owner.v1.UploadVerdict verdict = 1;
+  // refusal is set when the verdict is REFUSED, and only then.
+  optional tilism.access.owner.v1.Refusal refusal = 2;
+  // hash is the hash of the grants document as sha256: and 64 lowercase hex digits, set when the verdict is not REFUSED.
+  optional string hash = 3;
+}

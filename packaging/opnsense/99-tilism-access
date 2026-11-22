@@ -1,0 +1,14 @@
+#!/bin/sh
+# OPNsense start hook (/usr/local/etc/rc.syshook.d/start/99-tilism-access), which does what the rc.d script does:
+# one detached apply pass, and sync under the same chain. OPNsense has no rc.conf.d knob for it, and
+# the number 99 runs it after every other start hook. A second apply pass is harmless, because apply holds a lock.
+set -eu
+
+# Only the base system's directories, so that nothing under /usr/local can stand in for a tool of the chain.
+PATH=/sbin:/bin:/usr/sbin:/usr/bin
+export PATH
+
+# Detached, because apply may wait on the network, and boot does not. Its output goes to syslog under its own tag, as
+# cron's pass does, so a failed boot pass is not lost.
+daemon -S -T tlmaccess-apply /usr/local/sbin/tlmaccess-apply run
+daemon -r -R 5 -S -T tlmaccess-syncd -P /var/run/tilism_access.pid limits -v 1g -n 64 -c 0 proccontrol -m nonewprivs -s enable chroot -u _tilism-access -g _tilism-access -G _tilism-access /var/db/tilism-access /bin/tlmaccess-syncd -base /

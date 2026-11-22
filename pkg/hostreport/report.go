@@ -1,0 +1,289 @@
+package hostreport
+
+import (
+	"golang.org/x/crypto/ssh"
+
+	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/pkg/bundle"
+)
+
+const (
+	// MaxBatch is the most logins, plain logins, claims and static key fingerprints that 1 report holds.
+	MaxBatch = 500
+	// MaxAppliedReport, MaxLoginReport and MaxClaimReport are the largest report of each kind, in bytes, and the wire
+	// caps of pkg/proto are derived from these.
+	MaxAppliedReport = 17 << 10
+	MaxLoginReport   = 448 << 10
+	MaxClaimReport   = 320 << 10
+
+	// MaxRefusals is the most refusal notices that an applied report holds. The `refused` tag of AppliedReport carries
+	// the same number, which a tag cannot take from a constant.
+	MaxRefusals = 8
+	// MaxRefusedText is the longest text of a refusal notice, and MaxRejectedText that of a rejection, in bytes.
+	MaxRefusedText  = 300
+	MaxRejectedText = 800
+
+	maxPort    = 65535
+	maxBuild   = 128
+	maxKeyID   = 128
+	maxFrom    = 64
+	maxTag     = 32
+	maxSubject = 64
+)
+
+// CapLoginProof is the cap that says that the host's login log proves a login and that the run which built the report
+// read that log, so that a reader never takes a broken reader for a quiet host.
+const CapLoginProof = "login-proof"
+
+// limits returns the caps of a document of at most max bytes and values values, set just over the largest legal report
+// of each kind, so a hostile report costs a coordinator no more than a legal one.
+func limits(max, values int) canon.Limits {
+	return canon.Limits{MaxBytes: max, MaxDepth: 3, MaxKey: 32, MaxString: 2 * MaxRejectedText, MaxEntries: MaxBatch, MaxValues: values, MaxHeld: 8 << 20}
+}
+
+// AppliedReport is what a host says about the grants document it runs. Nothing in it is trusted until [VerifyApplied]
+// has checked its signature.
+type AppliedReport struct {
+	// Build is apply's own build ID, an upgrade-skew guard and not an authentication.
+	Build string              `bundle:"build"`
+	Caps  bundle.List[string] `bundle:"caps,omitempty,max=16"`
+	// Expired says that the host has dropped the routine and delegated CA lines because the grants document passed its
+	// expiry.
+	Expired    bool   `bundle:"expired,omitempty"`
+	FetcherKey string `bundle:"fetcher_key"`
+	Hash       string `bundle:"hash,omitempty"`
+	Host       string `bundle:"host"`
+	// LoginSeq is the Seq of the latest login report that the host has written. Only a host with [CapLoginProof] gives
+	// it.
+	LoginSeq uint64 `bundle:"login_seq,omitempty"`
+	// Nonce is fresh in every report. A sync proof answers 1 of the last 2.
+	Nonce        string                  `bundle:"nonce"`
+	Records      string                  `bundle:"records"`
+	RecordsCount uint64                  `bundle:"records_count"`
+	Refused      bundle.List[Refusal]    `bundle:"refused,omitempty,max=8"`
+	RefusedPlain bundle.List[PlainLogin] `bundle:"refused_plain,omitempty,max=16"`
+	Rejected     Rejection               `bundle:"rejected,omitempty"`
+	// RolledBack says that the host's applied state is older than what it last reported. It stays until a document
+	// applies.
+	RolledBack bool `bundle:"rolled_back,omitempty"`
+	// RoutineAccounts are the accounts that the live generation writes a routine CA line for. Empty means none for a
+	// host whose Caps list routine-accounts, and unknown for one that does not.
+	RoutineAccounts bundle.List[string] `bundle:"routine_accounts,omitempty,max=64"`
+	RoutineDropped  bool                `bundle:"routine_dropped,omitempty"`
+	// TimeMark is the host's high-water mark of the time it has seen, in Unix seconds.
+	TimeMark uint64 `bundle:"time_mark"`
+	TS       uint64 `bundle:"ts"`
+	Version  uint64 `bundle:"version,omitempty"`
+}
+
+type Rejection struct {
+	Hash    string `bundle:"hash"`
+	Text    string `bundle:"text,omitempty"`
+	Version uint64 `bundle:"version"`
+}
+
+// KindNetworkDenialResidual is the [Refusal.Kind] of a host whose platform's kernel cannot deny apply network access, a
+// documented residual and not a fault. It is the 1 kind that a client shows as information; every other kind, unknown ones
+// included, needs a look.
+const KindNetworkDenialResidual = "network-denial-residual"
+
+type Refusal struct {
+	Kind    string `bundle:"kind,omitempty"`
+	Subject string `bundle:"subject,omitempty"`
+	Text    string `bundle:"text"`
+}
+
+// PlainLogin is a login with a plain key, for which sshd logs no CA or serial.
+type PlainLogin struct {
+	Count uint64 `bundle:"count"`
+	First uint64 `bundle:"first"`
+	FP    string `bundle:"fp"`
+	Last  uint64 `bundle:"last"`
+	User  string `bundle:"user"`
+}
+
+type Login struct {
+	At     uint64 `bundle:"at"`
+	CA     string `bundle:"ca"`
+	CertFP string `bundle:"cert_fp,omitempty"`
+	From   string `bundle:"from,omitempty"`
+	KeyID  string `bundle:"key_id"`
+	Port   uint64 `bundle:"port,omitempty"`
+	Serial uint64 `bundle:"serial,decimal"`
+	User   string `bundle:"user"`
+}
+
+// LoginReport is a batch of the certificate logins that sshd logged since the last one. Apply writes it only for a log
+// that proves a login.
+type LoginReport struct {
+	Host        string                  `bundle:"host"`
+	Logins      bundle.List[Login]      `bundle:"logins,omitempty"`
+	PlainLogins bundle.List[PlainLogin] `bundle:"plain_logins,omitempty"`
+	// PrevNonEmpty is the Seq of the last earlier report that held a login, and PrevNonEmptyTS its TS. A reader that
+	// holds this report but not that one knows a report was dropped.
+	PrevNonEmpty   uint64                              `bundle:"prev_nonempty,omitempty"`
+	PrevNonEmptyTS uint64                              `bundle:"prev_nonempty_ts,omitempty"`
+	Seq            uint64                              `bundle:"seq"`
+	StaticKeys     bundle.Entries[bundle.List[string]] `bundle:"static_keys,omitempty"`
+	TS             uint64                              `bundle:"ts"`
+}
+
+// ClaimReport is what a host whose login log any local process can write sends instead of a [LoginReport]. It is a
+// report of its own so that no reader counts a claim as a login.
+type ClaimReport struct {
+	Claims  bundle.List[Login] `bundle:"claims"`
+	Dropped uint64             `bundle:"dropped,omitempty"`
+	Host    string             `bundle:"host"`
+	TS      uint64             `bundle:"ts"`
+}
+
+// DecodeApplied decodes raw as an applied report and holds it to the rules of the format. It reads bytes that nobody
+// has checked, so a coordinator calls [VerifyApplied] and apply calls this on what it has built.
+func DecodeApplied(raw []byte) (AppliedReport, error) {
+	return canon.DecodeChecked(raw, limits(MaxAppliedReport, 300), AppliedReport.validate)
+}
+
+// DecodeLogins is [DecodeApplied] for a login report. Its 8,600 values are 500 logins of 9 values, 500 plain logins of
+// 6, and 1,000 for static_keys, which holds at most 500 accounts and 500 fingerprints.
+func DecodeLogins(raw []byte) (LoginReport, error) {
+	return canon.DecodeChecked(raw, limits(MaxLoginReport, 8_600), LoginReport.validate)
+}
+
+func DecodeClaims(raw []byte) (ClaimReport, error) {
+	return canon.DecodeChecked(raw, limits(MaxClaimReport, 4_600), ClaimReport.validate)
+}
+
+func (r AppliedReport) validate() error {
+	switch {
+	case !names.Text(r.Build, 1, maxBuild):
+		return invalid("build is not 1 to %d printable characters", maxBuild)
+	case !bundle.ValidServer(r.Host):
+		return refuse(bundle.ErrName, "host %s", quote(r.Host))
+	case !names.ValidHex32(r.Nonce):
+		return invalid("nonce %s is not 64 hex digits", quote(r.Nonce))
+	case (r.Hash == "") != (r.Version == 0):
+		return invalid("hash and version are given together or not at all")
+	case r.LoginSeq != 0 && !canon.ListHas(r.Caps, CapLoginProof):
+		return invalid("login_seq is given without the cap %s", CapLoginProof)
+	case r.Hash != "" && !names.ValidPreviousHash(r.Hash):
+		return invalid("hash %s is not sha256: and 64 hex digits", quote(r.Hash))
+	case !names.ValidPreviousHash(r.Records):
+		return invalid("records %s is not sha256: and 64 hex digits", quote(r.Records))
+	}
+	if k, err := names.KeyLine(r.FetcherKey); err != nil {
+		return err
+	} else if k.Type() != ssh.KeyAlgoED25519 {
+		return refuse(bundle.ErrKey, "fetcher_key is a %s key, and sync's is ed25519", k.Type())
+	}
+	for _, c := range r.Caps.All() {
+		if !names.Text(c, 1, maxTag) {
+			return invalid("a cap is not 1 to %d printable characters", maxTag)
+		}
+	}
+	for _, a := range r.RoutineAccounts.All() {
+		if !names.ValidAccount(a) {
+			return refuse(bundle.ErrName, "routine account %s", quote(a))
+		}
+	}
+	for _, f := range r.Refused.All() {
+		if !names.Text(f.Kind, 0, maxTag) || !names.Text(f.Subject, 0, maxSubject) || !names.Text(f.Text, 1, MaxRefusedText) {
+			return invalid("a refusal has a kind, a subject or a text outside its length or printable characters")
+		}
+	}
+	for _, p := range r.RefusedPlain.All() {
+		if err := p.validate(); err != nil {
+			return err
+		}
+	}
+	if j := r.Rejected; j != (Rejection{}) {
+		if j.Version == 0 || !names.ValidPreviousHash(j.Hash) || !names.Text(j.Text, 0, MaxRejectedText) {
+			return invalid("rejected has no version, a hash that is not sha256: and 64 hex digits, or a text over %d characters", MaxRejectedText)
+		}
+	}
+	return nil
+}
+
+func (r LoginReport) validate() error {
+	switch {
+	case !bundle.ValidServer(r.Host):
+		return refuse(bundle.ErrName, "host %s", quote(r.Host))
+	case r.PrevNonEmpty >= r.Seq: // also refuses a seq of 0, which is below every prev_nonempty
+		return invalid("seq is 0, or prev_nonempty is not below it")
+	case (r.PrevNonEmpty == 0) != (r.PrevNonEmptyTS == 0):
+		return invalid("prev_nonempty and prev_nonempty_ts are given together or not at all")
+	}
+	for _, l := range r.Logins.All() {
+		if err := l.validate(); err != nil {
+			return err
+		}
+	}
+	for _, p := range r.PlainLogins.All() {
+		if err := p.validate(); err != nil {
+			return err
+		}
+	}
+	total := 0
+	for e := range r.StaticKeys.All() {
+		if !names.ValidAccount(e.Name) {
+			return refuse(bundle.ErrName, "static_keys account %s", quote(e.Name))
+		}
+		for _, fp := range e.Value.All() {
+			if total++; total > MaxBatch {
+				return refuse(bundle.ErrLimit, "static_keys holds over %d fingerprints", MaxBatch)
+			}
+			if !names.ValidFingerprint(fp) {
+				return invalid("static_keys fingerprint %s is not SHA256: and 43 base64 characters", quote(fp))
+			}
+		}
+	}
+	return nil
+}
+
+func (r ClaimReport) validate() error {
+	if !bundle.ValidServer(r.Host) {
+		return refuse(bundle.ErrName, "host %s", quote(r.Host))
+	}
+	for _, l := range r.Claims.All() {
+		if err := l.validate(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (l Login) validate() error {
+	switch {
+	case !names.ValidFingerprint(l.CA) || (l.CertFP != "" && !names.ValidFingerprint(l.CertFP)):
+		return invalid("ca or cert_fp is not SHA256: and 43 base64 characters")
+	case !names.ValidAccount(l.User):
+		return refuse(bundle.ErrName, "user %s", quote(l.User))
+	case !names.Text(l.KeyID, 1, maxKeyID) || !names.Text(l.From, 0, maxFrom):
+		return invalid("key_id or from is outside its length or printable characters")
+	case l.Port > maxPort:
+		return invalid("port %d is over %d", l.Port, maxPort)
+	}
+	return nil
+}
+
+func (p PlainLogin) validate() error {
+	switch {
+	case !names.ValidFingerprint(p.FP):
+		return invalid("fp %s is not SHA256: and 43 base64 characters", quote(p.FP))
+	case !names.ValidAccount(p.User):
+		return refuse(bundle.ErrName, "user %s", quote(p.User))
+	case p.Count == 0 || p.First > p.Last:
+		return invalid("count is 0, or first is after last")
+	}
+	return nil
+}
+
+func invalid(format string, args ...any) error {
+	return canon.Refuse(bundle.ErrInvalid, format, args...)
+}
+
+func refuse(sentinel error, format string, args ...any) error {
+	return canon.Refuse(sentinel, format, args...)
+}
+
+func quote(s string) string { return canon.Quote([]byte(s)) }

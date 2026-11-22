@@ -1,0 +1,533 @@
+// Package apply is the pipeline that applies 1 verified grants document end to end, and the run around it, which holds the
+// state lock. A document is staged before it is armed or published and recorded as applied only once its generation is
+// live, so the next run's prologue can tell a document that went live from one that never did. A narrowing is never armed,
+// and revocation records land all the same.
+package apply
+
+import (
+	"cmp"
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+
+	"github.com/tilism-labs/tilism-access/internal/host/accounts"
+	"github.com/tilism-labs/tilism-access/internal/host/generation"
+	"github.com/tilism-labs/tilism-access/internal/host/hostspool"
+	"github.com/tilism-labs/tilism-access/internal/host/loginprobe"
+	"github.com/tilism-labs/tilism-access/internal/host/platform"
+	"github.com/tilism-labs/tilism-access/internal/host/report"
+	"github.com/tilism-labs/tilism-access/internal/host/revert"
+	"github.com/tilism-labs/tilism-access/internal/host/rootreach"
+	"github.com/tilism-labs/tilism-access/internal/host/sessions"
+	"github.com/tilism-labs/tilism-access/internal/host/state"
+	"github.com/tilism-labs/tilism-access/internal/host/verify"
+	"github.com/tilism-labs/tilism-access/internal/rootgroups"
+	"github.com/tilism-labs/tilism-access/internal/sigdoc"
+	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tilism-access/pkg/hostreport"
+)
+
+var (
+	ErrNotLocked = errors.New("apply: a document is applied only inside Run, which holds the state lock")
+	// ErrReverted is why a document that a revert undid counts as refused: it was armed and not confirmed, or the login
+	// probe refused it.
+	ErrReverted = errors.New("apply: the document was reverted, since it was not confirmed")
+	// ErrProbeWaits is why Apply defers a document while a change that is armed, or a first document, waits for the login
+	// probe. It is no refusal, and sync delivers the document again.
+	ErrProbeWaits = errors.New("apply: the document waits, since a change waits for the login probe")
+	// ErrConfirmWaits is why publish defers a document that would land unarmed while any change waits to be confirmed or
+	// reverted. It is no refusal, and sync delivers the document again once the change is confirmed or reverted.
+	ErrConfirmWaits = errors.New("apply: the document waits, since a change waits to be confirmed or reverted")
+	ErrBadConfig    = errors.New("apply: not a pipeline that can apply")
+	ErrRolledBack   = errors.New("apply: this server is rolled back, so nothing applies, waits to be confirmed or reverts")
+)
+
+type Config struct {
+	StateDir    string
+	Store       *state.Store
+	Generations *generation.Store
+	Publisher   *generation.Publisher
+	Runner      revert.Runner
+	Platform    platform.Platform
+	Verifier    sigdoc.Verifier
+	// Probe is the login probe of the live generation: nil for a pass, loginprobe.ErrRefused for a refusal, and any
+	// other error for a probe that could not tell.
+	Probe func(ctx context.Context) error
+	// PrivsepDir makes sshd's privilege separation directory when the host lacks it. A run calls it first, ahead of
+	// everything that starts an sshd.
+	PrivsepDir func() error
+	// Floor is the check that the host's OpenSSH can list a key revocation list, with generation.ErrNoKRLListing for a
+	// host that cannot. publish asks it only before it stages a grants document, since a revocation, a revert and a heal
+	// restore documents that were live and must land on any host.
+	Floor     func(ctx context.Context) error
+	HostKey   ssh.PublicKey
+	RootReach Scanner
+	Processes platform.Processes
+	Logins    sessions.Logins
+	Killer    sessions.Killer
+	// Clock is the wall clock, which a revert's deadline and the end of a session are read against. The other rules of a run
+	// read the time mark instead.
+	Clock func() time.Time
+	// Family is the OS family of the host, which the build fixes and no document can change. It judges the groups that a
+	// role gives.
+	Family   rootgroups.Family
+	Accounts Accounts
+}
+
+type Scanner interface {
+	Scan(ctx context.Context, users []string, roles rootreach.RoleSudo) (rootreach.Result, error)
+}
+
+var _ Scanner = rootreach.Env{}
+
+// Pipeline applies documents under the state lock. It is for 1 goroutine, and 1 Run at a time.
+type Pipeline struct {
+	cfg            Config
+	check          *verify.Checker
+	guard          *revert.Guard
+	crash          func(point string) error
+	scanTimeout    time.Duration
+	enforceTimeout time.Duration
+
+	running    bool
+	mark       time.Time
+	report     Report
+	waited     int
+	ahead      func(context.Context)
+	last       func() (hostreport.AppliedReport, bool, error)
+	budget     runBudget
+	scanCut    bool
+	superseded string
+}
+
+func New(c Config) (*Pipeline, error) {
+	if c.Store == nil || c.Generations == nil || c.Publisher == nil || c.Runner == nil || c.Platform == nil || c.Verifier == nil ||
+		c.Probe == nil || c.PrivsepDir == nil || c.Floor == nil || c.HostKey == nil || c.RootReach == nil || c.Processes == nil || c.Logins == nil || c.Killer == nil ||
+		c.Clock == nil || c.Accounts == nil {
+		return nil, fmt.Errorf("%w: a field of the config is missing", ErrBadConfig)
+	}
+	if err := accounts.CheckFamily(c.Family); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrBadConfig, err)
+	}
+	p := &Pipeline{cfg: c, check: verify.New(c.Verifier, c.Store)}
+	g, err := revert.New(c.StateDir, c.Runner, c.Platform, c.Publisher, c.Store, p.revertFacts)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrBadConfig, err)
+	}
+	p.guard = g
+	return p, nil
+}
+
+// Trigger is what started a run; a run with RevertID reverts the change of that ID whatever the clock says, unless it was
+// confirmed. Begin and End run under the state lock around the whole run, and End is called whatever the run's error.
+// Revert marks the waiting change as the owner's revert before probeArmed, so the run's own probe never confirms it.
+type Trigger struct {
+	RevertID string
+	Inbox    *Inbox
+	Begin    func(ctx context.Context)
+	End      func(ctx context.Context, rep Report) error
+	Last     func() (hostreport.AppliedReport, bool, error)
+	RollBack bool
+	Revert   bool
+}
+
+type Options struct{ ConfirmWithin time.Duration }
+
+type Outcome struct {
+	Verdict verify.Verdict
+	Applied bool
+	Armed   bool
+}
+
+type Report struct {
+	// Refused are the documents that a revert of this run undid, oldest first. Rejected is the newest document that this
+	// run refused.
+	Refused  []string
+	Rejected *report.Rejected
+	Dangers  []string
+	Ended    int
+	Pulled   hostspool.Pulled
+	// Kept is how many records the inbox step wrote to the host's state, which changes the digest that a sync proof must
+	// hold. Pulled's tally is no stand-in, since it counts a record that was kept and not rendered as failed.
+	Kept int
+	// RollBackPending is that the host is rolled back and sshd may still serve tilism's drop-in, and RolledBack that the
+	// run found the rollback done. A run that failed before it could tell has neither.
+	RollBackPending, RolledBack bool
+}
+
+// Run takes the state lock, runs the prologue, the inbox step when t has an inbox, then body, and ends the sessions that the
+// applied state no longer admits. A prologue that fails skips the inbox, body and epilogue, since a publish over a state that
+// cannot be believed could widen access, but those sessions are still ended. The Report is the run's whatever the error.
+func (p *Pipeline) Run(ctx context.Context, t Trigger, body func(context.Context) error) (rep Report, err error) {
+	unlock, err := p.cfg.Store.Lock(ctx)
+	if err != nil {
+		return Report{}, err
+	}
+	p.running, p.report, p.waited, p.ahead, p.last = true, Report{}, 0, nil, t.Last
+	p.budget, p.scanCut, p.superseded = runBudget{start: p.cfg.Clock()}, false, ""
+	defer func() {
+		p.running = false
+		err = errors.Join(err, unlock())
+	}()
+	if t.Begin != nil {
+		t.Begin(ctx)
+	}
+	err = p.run(ctx, t, body)
+	if t.End != nil {
+		err = errors.Join(err, t.End(ctx, p.report))
+	}
+	return p.report, err
+}
+
+func (p *Pipeline) run(ctx context.Context, t Trigger, body func(context.Context) error) error {
+	if err := p.cfg.PrivsepDir(); err != nil {
+		p.danger("sshd's privilege separation directory cannot be made: " + err.Error())
+	}
+	if t.RollBack {
+		if err := p.cfg.Store.RollBack(ctx); err != nil {
+			return err
+		}
+	}
+	switch off, err := p.cfg.Store.RolledBack(ctx); {
+	case err != nil:
+		return err
+	case off && body != nil:
+		return errors.Join(p.whileRolledBack(ctx, t), ErrRolledBack)
+	case off:
+		return p.whileRolledBack(ctx, t)
+	}
+	if err := p.advanceMark(ctx); err != nil {
+		return err
+	}
+	if err := p.prologue(ctx, t); err != nil {
+		p.danger("the run applies and publishes nothing, since its prologue failed, and it still ends revoked sessions: " + err.Error())
+		return errors.Join(err, p.enforce(ctx))
+	}
+	// Before the inbox and the body, which could otherwise apply a document that a crash left kept and unlisted.
+	lerr := p.listKept(ctx)
+	var ierr, berr error
+	if t.Inbox != nil {
+		ierr = p.inbox(ctx, *t.Inbox)
+	}
+	if body != nil {
+		berr = errors.Join(body(ctx), p.readmitPending(ctx), p.Revoke(ctx))
+	}
+	if t.Inbox == nil && body == nil {
+		// a timer run whose inbox did not open still renders what retryRoles marked, since the marker holds the live keys
+		// wider than the host until a render lands
+		ierr = p.Revoke(ctx)
+	}
+	return errors.Join(lerr, ierr, berr, p.waitLine(ctx), p.enforce(ctx), p.epilogue(ctx))
+}
+
+func (p *Pipeline) waitLine(ctx context.Context) error {
+	p.budgetLine()
+	why, err := p.waits(ctx)
+	if err != nil {
+		return err
+	}
+	if why != "" {
+		p.danger(fmt.Sprintf("grants documents of the inbox wait for the login probe (%d in this run), and revocation records land, since %s", p.waited, why))
+		return nil
+	}
+	if p.waited == 0 {
+		return nil
+	}
+	rec, held, err := p.guard.Read(ctx)
+	if err != nil || !held {
+		return err
+	}
+	p.danger(fmt.Sprintf("grants documents of the inbox that only narrow wait until the change to %s is confirmed or reverted (%d in this run), and revocation records land", lastOf(rec), p.waited))
+	return nil
+}
+
+func (p *Pipeline) advanceMark(ctx context.Context) error {
+	var g bundle.Grants
+	doc, ok, err := p.cfg.Store.Applied(ctx)
+	if err != nil {
+		return err
+	}
+	if ok {
+		if g, err = grantsOf(doc); err != nil {
+			return err
+		}
+	}
+	m, err := report.AdvanceMark(ctx, p.cfg.Store, p.cfg.Clock(), g)
+	if err != nil {
+		return err
+	}
+	p.mark = time.Unix(int64(m), 0) //nolint:gosec // G115: the mark is at most 2^53-1
+	return nil
+}
+
+// Apply verifies in, the signatures before anything else, then the document, its chain and the floor against the
+// applied state, and applies it only when it is accepted. A stale document is nothing new and a refused one is the
+// run's Rejected.
+func (p *Pipeline) Apply(ctx context.Context, in verify.Signed, o Options) (Outcome, error) {
+	if !p.running {
+		return Outcome{}, ErrNotLocked
+	}
+	v, err := p.check.Grants(ctx, in.Raw, in.Sigs, p.mark)
+	if err != nil {
+		return Outcome{}, err
+	}
+	return p.publish(ctx, v, in, o)
+}
+
+// publish stages an accepted document, arms it when it widens, and publishes it, and a failure before the swap takes the stage, the arm and the accounts back. It is Deferred
+// with ErrProbeWaits while a change waits for its probe, with ErrConfirmWaits when it does not widen while a change waits to be confirmed, and with ErrRunBudget once the run
+// is RunBudget old.
+func (p *Pipeline) publish(ctx context.Context, v verify.GrantsVerdict, in verify.Signed, o Options) (Outcome, error) {
+	out := Outcome{Verdict: v.Verdict}
+	switch v.Outcome {
+	case verify.Accepted:
+		if why, err := p.waits(ctx); err != nil || why != "" {
+			if why != "" {
+				p.waited++
+			}
+			return Outcome{Verdict: verify.Verdict{Outcome: verify.Deferred, Reason: ErrProbeWaits}}, err
+		}
+		// The run's first document is not held off here, however old the run is, so that a run that is cut always moved on.
+		if p.budget.documents > 0 && p.budgetSpent() {
+			return p.deferUnderBudget(ErrRunBudget), nil
+		}
+		p.budget.documents++
+	case verify.Refused:
+		p.report.Rejected = &report.Rejected{Hash: bundle.RecordID(in.Raw), Why: v.Reason}
+		return out, nil
+	case verify.Replay, verify.Stale, verify.Deferred:
+		return out, nil
+	default:
+		return out, fmt.Errorf("apply: verify gave no outcome that apply knows: %v", v.Outcome)
+	}
+	if err := p.recordsAhead(ctx); err != nil {
+		return out, err
+	}
+	// The earlier document's readmission ends here, before anything is staged, so that no readmission sits between this
+	// document's swap and a revert that is due.
+	switch err := p.finishReadmission(ctx, v.Doc.Hash()); {
+	case errors.Is(err, ErrRunBudget):
+		return p.deferUnderBudget(err), nil
+	case err != nil:
+		return out, err
+	}
+	next, err := p.inputOf(ctx, v.Doc)
+	if err != nil {
+		return out, err
+	}
+	applied, have, err := p.cfg.Store.Applied(ctx)
+	if err != nil {
+		return out, err
+	}
+	widen := false
+	if have {
+		prev, err := p.inputOf(ctx, applied)
+		if err != nil {
+			return out, err
+		}
+		if widen, err = widens(prev, next); err != nil {
+			return out, err
+		}
+		adds, err := p.rolesAdd(prev.Grants, next.Grants)
+		if err != nil {
+			return out, err
+		}
+		widen = widen || adds
+	} else if o.ConfirmWithin != 0 {
+		p.danger("--confirm-within is ignored for a first document, which has no document before it to go back to, so the login probe alone judges it")
+	}
+	// A document that lands unarmed while a change waits is named by no record, so the change's revert would give back what
+	// the document took away, and it waits before anything is staged. One that widens is armed and joins the change, which
+	// the revert undoes with it.
+	if have && !widen {
+		rec, held, err := p.guard.Read(ctx)
+		if err != nil {
+			return out, err
+		}
+		if held {
+			p.waited++
+			return Outcome{Verdict: verify.Verdict{Outcome: verify.Deferred, Reason: fmt.Errorf("%w: the change to %s", ErrConfirmWaits, lastOf(rec))}}, nil
+		}
+	}
+	// What gives access, a first document included, faces the lockout checks and a failed account step.
+	gives := widen || !have
+	// The 1 gate of the host's floor: every document that gives access and stages comes through here, and no revocation,
+	// revert or heal does. A refusal fails this document alone and is a danger, so the run still lands its inbox's records,
+	// reverts what is due and ends revoked sessions.
+	if gives {
+		if err := p.cfg.Floor(ctx); err != nil {
+			p.danger(err.Error())
+			return out, fmt.Errorf("apply: the document is not applied: %w", err)
+		}
+	}
+	a := verify.Applying{Signed: in, Doc: v.Doc, Step: v.Step, Generation: "apply-" + rand.Text()}
+	if err := p.cfg.Store.Stage(ctx, a); err != nil {
+		return out, err
+	}
+	if err := p.at("staged"); err != nil {
+		return out, err
+	}
+	var rec revert.Record
+	if widen {
+		if rec, err = p.arm(ctx, applied.Hash(), a, o.ConfirmWithin); err != nil {
+			return out, errors.Join(err, p.undo(ctx, a))
+		}
+	}
+	if err := p.documentAccounts(ctx, next.Grants, gives); err != nil {
+		return out, p.failBeforeSwap(ctx, a, err)
+	}
+	if err := p.at("accounts"); err != nil {
+		return out, err
+	}
+	// The render reads the accounts that the step made, and the scan the drop-ins.
+	if next, err = p.inputOf(ctx, v.Doc); err != nil {
+		return out, p.failBeforeSwap(ctx, a, err)
+	}
+	var dangers []string
+	if gives {
+		dangers, err = p.cfg.Publisher.PublishWidening(ctx, a.Generation, v.Doc.Hash(), next)
+	} else {
+		dangers, err = p.cfg.Publisher.Publish(ctx, a.Generation, v.Doc.Hash(), next)
+	}
+	switch {
+	case errors.Is(err, generation.ErrPublished):
+		p.danger(err.Error())
+	case errors.Is(err, generation.ErrSwapUnknown):
+		return out, err // the stage and the arm stay for settle, which reads the link again
+	case err != nil:
+		return out, p.failBeforeSwap(ctx, a, err)
+	}
+	p.danger(dangers...)
+	if err := p.at("published"); err != nil {
+		return out, err
+	}
+	if !have {
+		out.Applied, err = p.first(ctx, a)
+		return out, err
+	}
+	if err := p.record(ctx, a); err != nil {
+		return out, err
+	}
+	out.Applied, out.Armed = true, widen
+	return out, p.judge(ctx, widen, rec, &out)
+}
+
+// failBeforeSwap takes back the stage and the arm of a document that cannot go live and brings the host's accounts back to
+// the applied document, or to none for a first document. Naming a refused document on a rolled-back host comes last, so
+// that no failure of the listing holds off the cleanup.
+func (p *Pipeline) failBeforeSwap(ctx context.Context, a verify.Applying, err error) error {
+	failed := errors.Join(err, p.undo(ctx, a))
+	p.converge(ctx)
+	return errors.Join(failed, p.rejectBeforeSwap(ctx, a, err))
+}
+
+// rolesAdd is whether next's roles or root account give an account, a group or a sudo command that prev's lack. A role
+// grant shows in no rendered line, so widens cannot see it.
+func (p *Pipeline) rolesAdd(prev, next bundle.Grants) (bool, error) {
+	was, err := accounts.NewWant(prev, p.cfg.Family)
+	if err != nil {
+		return false, err
+	}
+	now, err := accounts.NewWant(next, p.cfg.Family)
+	if err != nil {
+		return false, err
+	}
+	return now.Adds(was), nil
+}
+
+// arm keeps the running document in confirmed.json before it records the change, so that a crash between the 2 never
+// leaves a record with nothing to revert to. A change that arrives while another waits joins its window, since Arm keeps
+// the later deadline, so a document with no window never confirms one the owner asked to confirm by hand.
+func (p *Pipeline) arm(ctx context.Context, applied string, next verify.Applying, within time.Duration) (revert.Record, error) {
+	now := p.cfg.Clock()
+	_, waits, err := p.guard.Read(ctx)
+	if err != nil {
+		return revert.Record{}, err
+	}
+	if !waits {
+		if err := p.cfg.Store.KeepConfirmed(ctx, applied); err != nil {
+			return revert.Record{}, err
+		}
+		if err := p.at("confirmed-kept"); err != nil {
+			return revert.Record{}, err
+		}
+	}
+	rec, err := p.guard.Arm(ctx, now, within, applied, next.Doc.Hash())
+	if err != nil {
+		return revert.Record{}, err
+	}
+	return rec, p.at("armed")
+}
+
+// judge acts on the login probe's verdict on a swap. A refusal reverts an armed change, made due first so that a revert
+// that fails is retried by the next run, and keeps a narrowing with danger, since a revert would give back what it took
+// away.
+func (p *Pipeline) judge(ctx context.Context, armed bool, rec revert.Record, out *Outcome) error {
+	judged, err := p.probe(ctx)
+	switch {
+	case !judged:
+		return nil
+	case errors.Is(err, loginprobe.ErrRefused) && armed:
+		out.Applied, out.Armed = false, false
+		return p.refuse(ctx)
+	case errors.Is(err, loginprobe.ErrRefused):
+		p.danger("the login probe refuses the live generation, which only narrows access, so it stays: " + err.Error())
+		return nil
+	case err != nil:
+		p.danger("the login probe could not judge the live generation: " + err.Error())
+	}
+	if armed && rec.Window == 0 {
+		out.Armed = false
+		if err := p.at("probed"); err != nil {
+			return err
+		}
+		return p.confirm(ctx)
+	}
+	return nil
+}
+
+func (p *Pipeline) danger(lines ...string) {
+	for _, l := range lines {
+		if l != "" && !slices.Contains(p.report.Dangers, l) {
+			p.report.Dangers = append(p.report.Dangers, l)
+		}
+	}
+}
+
+func (p *Pipeline) at(point string) error {
+	if p.crash == nil {
+		return nil
+	}
+	return p.crash(point)
+}
+
+// enforce ends the sessions that the applied state no longer admits, judging certificate expiry at the later of the time
+// mark and the clock, since a stalled mark would let an expired certificate run on and ending a session only narrows. All
+// connections share 1 deadline, and each run starts at a different connection, so slow ones never delay a revoked session
+// for good.
+func (p *Pipeline) enforce(ctx context.Context) error {
+	doc, ok, err := p.cfg.Store.Applied(ctx)
+	if err != nil || !ok {
+		return err
+	}
+	g, err := grantsOf(doc)
+	if err != nil {
+		return err
+	}
+	rev, err := verify.Revocations(ctx, p.cfg.Store, g, p.mark)
+	if err != nil {
+		return fmt.Errorf("apply: %w", err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, cmp.Or(p.enforceTimeout, enforceBound))
+	defer cancel()
+	now := p.cfg.Clock()
+	rep, err := sessions.Enforce(ctx, p.cfg.Processes, p.cfg.Logins, p.cfg.Killer, rev, uint64(max(p.mark.Unix(), now.Unix(), 0)), uint64(max(now.UnixNano(), 0)))
+	p.report.Ended += rep.Ended
+	p.danger(rep.Dangers...)
+	return err
+}

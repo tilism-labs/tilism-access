@@ -1,0 +1,503 @@
+package publish
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+
+	"github.com/tilism-labs/tilism-access/internal/client/enrol"
+	"github.com/tilism-labs/tilism-access/internal/client/hosts"
+	"github.com/tilism-labs/tilism-access/internal/client/keys"
+	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tilism-access/internal/client/scan"
+	"github.com/tilism-labs/tilism-access/internal/enroltest"
+	"github.com/tilism-labs/tilism-access/internal/hostanchor"
+	"github.com/tilism-labs/tilism-access/internal/release"
+	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
+	"github.com/tilism-labs/tilism-access/pkg/hostreport"
+	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+)
+
+const (
+	addPolicy   = "hosts: {}\nroutine_sync_hours: 24\n"
+	addHost     = "127.0.0.1"
+	addTarget   = "deploy@" + addHost
+	namedPolicy = "hosts:\n  web1: {target: " + addTarget + "}\nroutine_sync_hours: 24\n"
+	probeMarker = "a=absent"
+)
+
+type addWorld struct {
+	*world
+	host    *enroltest.Server
+	owner   enroltest.Owner
+	report  ssh.Signer
+	scratch string
+	ca      ssh.PublicKey
+}
+
+func newAddWorld(t *testing.T) *addWorld {
+	t.Helper()
+	w := enrolWorld(t)
+	w.writePolicy(t, addPolicy)
+	host := enroltest.NewServer(t, false)
+	report, _ := ed25519Signer(t)
+	w.co.mu.Lock()
+	w.co.reportKeys = map[string]ssh.Signer{"web1": report}
+	w.co.mu.Unlock()
+	a := &addWorld{world: w, host: host, owner: enroltest.NewOwner(t, host, addHost), report: report, scratch: t.TempDir()}
+	a.ca = enroltest.NewOwnerLogin(t, w.paths.Owner, "deploy")
+	host.AcceptCertificatesFrom(a.ca)
+	a.answerWith(host.HostKey.PublicKey())
+	host.ScriptContaining(probeMarker, enroltest.Reply{Text: "Linux\nx86_64\ninstalled\n"})
+	host.ScriptContaining("tlmaccess-apply pull", enroltest.Reply{})
+	w.admin.In = strings.NewReader("y\n")
+	return a
+}
+
+func (a *addWorld) answerWith(hostPub ssh.PublicKey) {
+	a.answerEnrolled(hostanchor.Enrolled{HostPub: hostPub})
+}
+
+func (a *addWorld) answerEnrolled(e hostanchor.Enrolled) {
+	e.ReportPub = a.report.PublicKey()
+	raw, err := hostanchor.EncodeEnrolled(e)
+	if err != nil {
+		panic(err)
+	}
+	a.host.AnswerEnroll(string(raw)+"\n", 0)
+}
+
+func (a *addWorld) answerWithDelegateKey(t *testing.T, issuer string) ssh.PublicKey {
+	t.Helper()
+	delegate := p256Signer(t).PublicKey()
+	a.answerEnrolled(hostanchor.Enrolled{HostPub: a.host.HostKey.PublicKey(), DelegatePub: delegate, EKIssuer: issuer})
+	return delegate
+}
+
+func (a *addWorld) vouch(t *testing.T) {
+	t.Helper()
+	enroltest.Write(t, a.owner.KnownHosts, fmt.Sprintf("[127.0.0.1]:%d %s", a.host.Port, enroltest.KeyLine(a.host.HostKey.PublicKey())))
+}
+
+func (a *addWorld) hostKeyLine() string { return lineOf(a.host.HostKey.PublicKey()) }
+func (a *addWorld) fingerprint() string { return ssh.FingerprintSHA256(a.host.HostKey.PublicKey()) }
+
+func (a *addWorld) args(t *testing.T) HostAdd {
+	t.Helper()
+	return HostAdd{Name: "web1", Target: addTarget, ProbeConfig: enrol.ProbeConfig{Environ: os.Environ(), Config: a.owner.Config, Scratch: a.scratch}}
+}
+
+func (a *addWorld) addNamed(t *testing.T) error {
+	t.Helper()
+	a.writePolicy(t, fmt.Sprintf("hosts:\n  web1: {target: %s, port: %d}\nroutine_sync_hours: 24\n", addTarget, a.host.Port))
+	h := a.args(t)
+	h.Target = ""
+	return a.add(t, h)
+}
+
+func (a *addWorld) add(t *testing.T, h HostAdd) error {
+	t.Helper()
+	p := a.publisher()
+	p.reportWaitOverride = 90 * time.Millisecond
+	return p.AddHost(t.Context(), h)
+}
+
+func (a *addWorld) policyBytes(t *testing.T) []byte {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(a.paths.Owner, policyFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func (a *addWorld) ranOnHost() []string {
+	var out []string
+	for _, c := range a.host.Seen() {
+		if strings.Contains(c.Command, "tlmaccess-apply") || strings.Contains(c.Command, "uname -s") || strings.Contains(c.Command, "tar -xf") {
+			out = append(out, c.Command)
+		}
+	}
+	return out
+}
+
+// askedToListKRL is whether the host was asked to list a key revocation list, which [enrol.Probe] asks of every host it returns
+// a key for and [enrol.ProbePresented] never asks.
+func (a *addWorld) askedToListKRL() bool {
+	for _, c := range a.host.Seen() {
+		if strings.Contains(c.Command, "ssh-keygen -Q -l") {
+			return true
+		}
+	}
+	return false
+}
+
+func TestHostAddCases(t *testing.T) {
+	tests := []struct {
+		name      string
+		prepare   func(t *testing.T, a *addWorld, h *HostAdd)
+		pin       hosts.Pin
+		wantLook  string
+		wantErr   error
+		wantUsage string
+		untouched bool
+		want      string
+	}{
+		{name: "a server that policy.yaml lacks, with --target, which known_hosts vouches for", pin: hosts.PinKnownHosts, want: "web1: {target: " + addTarget + "}",
+			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) { a.vouch(t) }},
+		{name: "a server that policy.yaml names with its target, and no --target", pin: hosts.PinKnownHosts, want: addTarget,
+			prepare: func(t *testing.T, a *addWorld, h *HostAdd) {
+				a.vouch(t)
+				a.writePolicy(t, namedPolicy)
+				h.Target = ""
+			}},
+		{name: "a policy port, which the owner's own config does not have", pin: hosts.PinKnownHosts, want: addTarget,
+			prepare: func(t *testing.T, a *addWorld, h *HostAdd) {
+				a.vouch(t)
+				enroltest.Write(t, a.owner.Config, strings.Replace(enroltest.Snapshot(a.owner.Config), fmt.Sprintf("Port %d", a.host.Port), "Port 1", 1))
+				a.writePolicy(t, fmt.Sprintf("hosts:\n  web1: {target: %s, port: %d}\nroutine_sync_hours: 24\n", addTarget, a.host.Port))
+				h.Target = ""
+			}},
+		{name: "a key that a --fingerprint vouches for", pin: hosts.PinFingerprint, want: addTarget,
+			prepare: func(t *testing.T, a *addWorld, h *HostAdd) { h.Fingerprint = a.fingerprint() }},
+		{name: "a key that nothing vouches for, and a person who says yes, which is applied and not confirmed", pin: hosts.PinFirstUse, want: addTarget,
+			wantLook: "is not confirmed",
+			prepare:  func(_ *testing.T, a *addWorld, _ *HostAdd) { a.admin.In = strings.NewReader("y\ny\n") }},
+		{name: "an installed host and a release, which a host with no tlmaccess-apply is installed from", pin: hosts.PinKnownHosts, want: addTarget,
+			prepare: func(t *testing.T, a *addWorld, h *HostAdd) {
+				a.vouch(t)
+				key := enroltest.NewSigner(t)
+				h.Release, h.Keys = enroltest.WriteRelease(t, release.Target{GOOS: "linux", GOARCH: "amd64"}, key), []ssh.PublicKey{key.PublicKey()}
+				a.host.ScriptContaining(probeMarker, enroltest.Reply{Text: "Linux\nx86_64\nabsent\n"}, enroltest.Reply{Text: "Linux\nx86_64\ninstalled\n"})
+				a.host.ScriptContaining("tar -xf", enroltest.Reply{})
+			}},
+		{name: "a changed key that a --fingerprint accepts, over a record with a key document", pin: hosts.PinFingerprint, want: addTarget,
+			prepare: func(t *testing.T, a *addWorld, h *HostAdd) {
+				a.saveStore(t, hosts.Hosts{"web1": {Key: keyLineOf(t), ReportKey: keyLineOf(t), Pin: hosts.PinKnownHosts, EnrolledAt: 1, KeyDoc: &hosts.KeptKeyDoc{Floor: 1}}})
+				h.Fingerprint = a.fingerprint()
+			}},
+		{name: "a name that the file lacks and no --target", wantUsage: "--target USER@HOST", untouched: true,
+			prepare: func(_ *testing.T, _ *addWorld, h *HostAdd) { h.Target = "" }},
+		{name: "a --target that the file contradicts", wantUsage: "--target says", untouched: true,
+			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) {
+				a.writePolicy(t, "hosts:\n  web1: {target: root@elsewhere.test}\nroutine_sync_hours: 24\n")
+			}},
+		{name: "a name that is no host name", wantUsage: "is not a host name", untouched: true, prepare: func(_ *testing.T, _ *addWorld, h *HostAdd) { h.Name = "Web 1" }},
+		{name: "a fingerprint in another spelling", wantUsage: "SHA256", untouched: true, prepare: func(_ *testing.T, _ *addWorld, h *HostAdd) { h.Fingerprint = "MD5:aa" }},
+		{name: "a target in the file that ssh would read as an option", wantErr: scan.ErrBadTarget, untouched: true,
+			prepare: func(t *testing.T, a *addWorld, h *HostAdd) {
+				a.writePolicy(t, "hosts:\n  web1: {target: \"deploy@web1%x\"}\nroutine_sync_hours: 24\n")
+				h.Target = ""
+			}},
+		{name: "a record with the key that the host presents and a head that lacks the host, which is enrolled again with the record kept", pin: hosts.PinKnownHosts, want: addTarget,
+			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) {
+				a.vouch(t)
+				a.saveStore(t, hosts.Hosts{"web1": {Key: a.hostKeyLine(), ReportKey: keyLineOf(t), Pin: hosts.PinKnownHosts, EnrolledAt: 1}})
+			}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			a := newAddWorld(t)
+			h := a.args(t)
+			if tc.prepare != nil {
+				tc.prepare(t, a, &h)
+			}
+			policyBefore, hostsBefore := a.policyBytes(t), a.hostsBytes(t)
+			err := a.add(t, h)
+			var usage *UsageError
+			var look *LookError
+			switch {
+			case tc.wantUsage != "":
+				if !errors.As(err, &usage) || !strings.Contains(err.Error(), tc.wantUsage) {
+					t.Fatalf("AddHost = %v, want a usage error that says %q", err, tc.wantUsage)
+				}
+			case tc.wantErr != nil:
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("AddHost = %v, want %v", err, tc.wantErr)
+				}
+			case tc.wantLook != "":
+				if !errors.As(err, &look) || !strings.Contains(err.Error(), tc.wantLook) || !strings.Contains(err.Error(), "--fingerprint "+a.fingerprint()) {
+					t.Fatalf("AddHost = %v, want a look that says %q and sends the owner to a run of host add with the key's --fingerprint", err, tc.wantLook)
+				}
+			case err != nil:
+				t.Fatalf("AddHost: %v\n%s", err, a.out)
+			}
+			if tc.untouched {
+				if !bytes.Equal(a.policyBytes(t), policyBefore) || !bytes.Equal(a.hostsBytes(t), hostsBefore) || len(a.ranOnHost()) != 0 {
+					t.Errorf("a refusal changed policy.yaml or hosts.json, or went past the host's key: ran %q", a.ranOnHost())
+				}
+				return
+			}
+			if !a.askedToListKRL() {
+				t.Errorf("the host was not asked to list a key revocation list, so the probe did not log in to a host that the head does not name")
+			}
+			record := a.hostStore(t)["web1"]
+			if record.Key != a.hostKeyLine() || record.ReportKey != lineOf(a.report.PublicKey()) || record.Pin != tc.pin || record.KeyDoc == nil || len(a.co.hostKeyPuts) != 1 {
+				t.Errorf("the record of web1 is %+v after %d key documents were sent, want its key, its report key, the pin %s and the key document", record, len(a.co.hostKeyPuts), tc.pin)
+			}
+			if entry, ok := a.headDoc(t).Hosts.Get("web1"); !ok || entry.Target != addTarget || !strings.Contains(string(a.policyBytes(t)), tc.want) {
+				t.Errorf("the published policy holds %+v for web1 (%v), and policy.yaml is\n%s", entry, ok, a.policyBytes(t))
+			}
+			if want := "web1 is enrolled: pin " + string(tc.pin) + " " + a.fingerprint() + ", applied version 1"; tc.wantLook == "" && !strings.Contains(a.out.String(), want) {
+				t.Errorf("the output lacks %q:\n%s", want, a.out)
+			}
+		})
+	}
+}
+
+func TestHostAddRefusesWhatItMustNotTrust(t *testing.T) {
+	staleReport := func(r *hostreport.AppliedReport) { r.Hash = "sha256:" + strings.Repeat("0", 64) }
+	tests := []struct {
+		name      string
+		prepare   func(t *testing.T, a *addWorld, h *HostAdd)
+		wantErr   error
+		look      string
+		published bool
+		enrolled  bool
+		unreached bool
+	}{
+		{name: "an answer of enroll with another host_pub than the pin", wantErr: enrol.ErrHostPubNotPin, enrolled: true,
+			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) {
+				a.vouch(t)
+				a.answerWith(enroltest.NewSigner(t).PublicKey())
+			}},
+		{name: "no terminal, for a host that known_hosts vouches for, which the publish would refuse after the enrol", wantErr: ErrNeedsTerminal, unreached: true,
+			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) {
+				a.vouch(t)
+				a.admin.Terminal = false
+			}},
+		{name: "another command's lock before the host is touched", wantErr: localstate.ErrBusy,
+			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) {
+				a.vouch(t)
+				ml, err := localstate.LockMode(a.paths)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = ml.Release() })
+			}},
+		{name: "a report that names a document before the one that was sent", look: "has not reported applying it", published: true, enrolled: true,
+			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) {
+				a.vouch(t)
+				a.co.reports = map[string]func(*hostreport.AppliedReport){"web1": staleReport}
+			}},
+		{name: "a report that says the host refused the document that was sent", look: `refused version 2 of the policy: "no way"`, published: true, enrolled: true,
+			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) {
+				a.vouch(t)
+				a.co.reports = map[string]func(*hostreport.AppliedReport){"web1": func(r *hostreport.AppliedReport) {
+					r.Rejected = hostreport.Rejection{Hash: r.Hash, Text: "no way", Version: r.Version}
+					staleReport(r)
+				}}
+			}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			a := newAddWorld(t)
+			h := a.args(t)
+			if tc.prepare != nil {
+				tc.prepare(t, a, &h)
+			}
+			policyBefore, hostsBefore, requests := a.policyBytes(t), a.hostsBytes(t), len(a.co.requests)
+			err := a.add(t, h)
+			var look *LookError
+			switch {
+			case tc.look != "":
+				if !errors.As(err, &look) || !strings.Contains(err.Error(), tc.look) {
+					t.Fatalf("AddHost = %v, want a look that says %q", err, tc.look)
+				}
+			case !errors.Is(err, tc.wantErr):
+				t.Fatalf("AddHost = %v, want %v", err, tc.wantErr)
+			}
+			if (len(a.co.requests) > requests) != tc.published || (len(a.ranOnHost()) > 0) != tc.enrolled {
+				t.Errorf("the coordinator took %d policies and the host ran %q, want a policy: %v and a host that was %s", len(a.co.requests)-requests, a.ranOnHost(), tc.published, map[bool]string{true: "enrolled", false: "left alone"}[tc.enrolled])
+			}
+			if tc.unreached && len(a.host.Seen()) != 0 {
+				t.Errorf("the host was connected to %d times by a run that was refused before the probe", len(a.host.Seen()))
+			}
+			if !tc.published && (!bytes.Equal(a.policyBytes(t), policyBefore) || !bytes.Equal(a.hostsBytes(t), hostsBefore)) {
+				t.Errorf("a refusal changed policy.yaml or hosts.json:\n%s", a.policyBytes(t))
+			}
+		})
+	}
+}
+
+func TestHostAddNeedsAPublishedPolicyAndReachesNoHostWithout(t *testing.T) {
+	w := newWorld(t, "", nil)
+	host := enroltest.NewServer(t, false)
+	owner := enroltest.NewOwner(t, host, "web1.test")
+	err := w.publisher().AddHost(t.Context(), HostAdd{Name: "web1", Target: addTarget, ProbeConfig: enrol.ProbeConfig{Environ: os.Environ(), Config: owner.Config}})
+	if !errors.Is(err, ErrNoHead) || len(host.Seen()) != 0 {
+		t.Errorf("AddHost = %v after %d connections to the host, want %v and none", err, len(host.Seen()), ErrNoHead)
+	}
+}
+
+func TestHostAddRunsNoSSHUnderTheOwnerLock(t *testing.T) {
+	a := newAddWorld(t)
+	a.vouch(t)
+	var mu sync.Mutex
+	var tries int
+	var busy []string
+	a.host.OnCommand(func(command string) {
+		err := a.admin.LockedState(func(localstate.Paths, *keys.State) error { return nil })
+		mu.Lock()
+		defer mu.Unlock()
+		tries++
+		if err != nil {
+			busy = append(busy, fmt.Sprintf("%q met %v", command, err))
+		}
+	})
+	if err := a.add(t, a.args(t)); err != nil {
+		t.Fatalf("AddHost: %v\n%s", err, a.out)
+	}
+	if mu.Lock(); tries < 5 || len(busy) != 0 {
+		t.Errorf("the host was asked %d times, and the owner lock was held when it was asked: %q", tries, busy)
+	}
+	mu.Unlock()
+}
+
+func TestHostAddAfterTheEnrolHoldsALockAsAnExit3(t *testing.T) {
+	a := newAddWorld(t)
+	a.vouch(t)
+	a.host.OnCommand(func(command string) {
+		if !strings.Contains(command, "enroll --again") {
+			return
+		}
+		ml, err := localstate.LockMode(a.paths)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		t.Cleanup(func() { _ = ml.Release() })
+	})
+	policyBefore := a.policyBytes(t)
+	err := a.add(t, a.args(t))
+	var look *LookError
+	if err == nil || !errors.As(err, &look) || errors.Is(err, localstate.ErrBusy) || !strings.Contains(err.Error(), "tilism host add web1") {
+		t.Fatalf("AddHost = %v, want a look that says to run tilism host add web1 again and wraps no busy lock", err)
+	}
+	if !bytes.Equal(a.policyBytes(t), policyBefore) {
+		t.Errorf("a publish that never happened left policy.yaml edited:\n%s", a.policyBytes(t))
+	}
+}
+
+func TestHostAddRestoresPolicyYAMLOnlyWhenNothingNeedsTheEdit(t *testing.T) {
+	failGrants := func(*ownerv1.PublishGrantsRequest) (*ownerv1.PublishGrantsResponse, error) {
+		return nil, errors.New("the grants upload is down")
+	}
+	tests := []struct {
+		name     string
+		fault    string
+		inject   func(t *testing.T, a *addWorld)
+		kept     bool
+		keyDocs  int
+		want     string
+		wantIs   error
+		noRecord bool
+	}{
+		{name: "a signature that fails", fault: signertest.FaultFail, want: "is restored"},
+		{name: "a policy that can't be sent", inject: func(_ *testing.T, a *addWorld) { a.co.downPublish.Store(true) }, kept: true, want: "which host add signs in 1 more approval"},
+		{name: "a grants upload that fails after the policy was accepted", inject: func(_ *testing.T, a *addWorld) { a.co.answerGrants.Store(&failGrants) }, kept: true, keyDocs: 1, want: "the policy is published"},
+		{name: "another device that publishes while the host is enrolled", want: "is restored", wantIs: ErrHeadMoved, noRecord: true,
+			inject: func(t *testing.T, a *addWorld) {
+				// OnCommand runs on the host's goroutine, where t.Fatal may not be called.
+				a.host.OnCommand(func(command string) {
+					if !strings.Contains(command, "enroll --again") {
+						return
+					}
+					if _, err := a.tryNextPolicy(func(d *policydoc.Doc) { d.Expires++ }, nil); err != nil {
+						t.Error(err)
+					}
+				})
+			}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			a := newAddWorld(t)
+			a.vouch(t)
+			delegate := a.answerWithDelegateKey(t, listedIssuer)
+			t.Setenv(signertest.FaultEnv, tc.fault)
+			if tc.inject != nil {
+				tc.inject(t, a)
+			}
+			policyBefore := a.policyBytes(t)
+			err := a.add(t, a.args(t))
+			if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "agent") || (tc.wantIs != nil && !errors.Is(err, tc.wantIs)) {
+				t.Fatalf("AddHost = %v, want an error that says %q, wraps %v and never speaks of an agent", err, tc.want, tc.wantIs)
+			}
+			if kept := !bytes.Equal(a.policyBytes(t), policyBefore); kept != tc.kept {
+				t.Errorf("policy.yaml names the host: %v, want %v:\n%s", kept, tc.kept, a.policyBytes(t))
+			}
+			if has := strings.Contains(string(a.policyBytes(t)), "host: web1"); has != tc.kept {
+				t.Errorf("policy.yaml holds the delegation of web1: %v, want %v:\n%s", has, tc.kept, a.policyBytes(t))
+			}
+			record := a.hostStore(t)["web1"]
+			wantKey, wantDelegate := a.hostKeyLine(), lineOf(delegate)
+			if tc.noRecord {
+				wantKey, wantDelegate = "", ""
+			}
+			if record.Key != wantKey || record.DelegateKey != wantDelegate || (record.KeyDoc != nil) != (tc.keyDocs > 0) || len(a.co.hostKeyPuts) != tc.keyDocs {
+				t.Errorf("the record of web1 is %+v after %d key documents, want the key %q, the delegate key %q and %d key documents", record, len(a.co.hostKeyPuts), wantKey, wantDelegate, tc.keyDocs)
+			}
+		})
+	}
+}
+
+func TestHostAddFailsWithoutLosingWhatItKnew(t *testing.T) {
+	t.Run("an enroll whose ssh fails", func(t *testing.T) {
+		a := newAddWorld(t)
+		a.vouch(t)
+		a.host.AnswerEnroll("", 1)
+		policyBefore, requests := a.policyBytes(t), len(a.co.requests)
+		var exit interface{ ExitCode() int }
+		if err := a.add(t, a.args(t)); !errors.As(err, &exit) || exit.ExitCode() != 1 {
+			t.Fatalf("AddHost = %v, want the failed ssh of enroll", err)
+		}
+		if !bytes.Equal(a.policyBytes(t), policyBefore) || a.hostsBytes(t) != nil || len(a.co.requests) != requests {
+			t.Errorf("an enroll that failed left policy.yaml edited, a record or a policy:\n%s", a.policyBytes(t))
+		}
+	})
+	t.Run("a coordinator that refuses its keys after the record is saved", func(t *testing.T) {
+		a := newAddWorld(t)
+		a.vouch(t)
+		delegate := a.answerWithDelegateKey(t, listedIssuer)
+		a.host.OnCommand(func(command string) {
+			if strings.Contains(command, "enroll --again") {
+				down := "the coordinator is down"
+				a.co.coordKeysSays.Store(&down)
+			}
+		})
+		policyBefore, requests := a.policyBytes(t), len(a.co.requests)
+		err := a.add(t, a.args(t))
+		if err == nil || !strings.Contains(err.Error(), "is restored") {
+			t.Fatalf("AddHost = %v, want an error that says policy.yaml is restored", err)
+		}
+		record := a.hostStore(t)["web1"]
+		if !bytes.Equal(a.policyBytes(t), policyBefore) || len(a.co.requests) != requests || record.Key != a.hostKeyLine() || record.DelegateKey != lineOf(delegate) || record.KeyDoc != nil {
+			t.Errorf("a compile that failed after the record was saved left policy.yaml\n%s\nand the record %+v after %d policies, want policy.yaml restored, no policy and the record with its delegate key and no key document",
+				a.policyBytes(t), record, len(a.co.requests)-requests)
+		}
+	})
+	t.Run("a pull that fails and a host that never reports", func(t *testing.T) {
+		a := newAddWorld(t)
+		a.vouch(t)
+		a.host.ScriptContaining("tlmaccess-apply pull", enroltest.Reply{Status: 1})
+		a.co.reports = map[string]func(*hostreport.AppliedReport){"web1": nil}
+		err := a.add(t, a.args(t))
+		var look *LookError
+		if !errors.As(err, &look) || !strings.Contains(err.Error(), "has not reported applying it") || !strings.Contains(a.out.String(), "Could not ask web1 to pull") {
+			t.Fatalf("AddHost = %v after\n%s\nwant a look that says the host has not reported, and a pull that failed and was said", err, a.out)
+		}
+		record := a.hostStore(t)["web1"]
+		if _, named := a.headDoc(t).Hosts.Get("web1"); !named || record.KeyDoc == nil || !strings.Contains(string(a.policyBytes(t)), "web1") {
+			t.Errorf("the published policy names web1: %v, the record is %+v, and policy.yaml is\n%s", named, record, a.policyBytes(t))
+		}
+	})
+}

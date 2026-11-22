@@ -1,0 +1,19 @@
+remove $SUDOERS/tlmaccess-gone
+output "id" "-nG" "web"
+  deadline true
+path gpasswd found
+combined "gpasswd" "-d" "web" "old"
+  deadline true
+path useradd found
+combined "useradd" "-m" "-s" "/bin/bash" "-p" "*" "web"
+  deadline true
+path usermod found
+combined "usermod" "-aG" "www" "web"
+  deadline true
+writetemp $SUDOERS/.tlmaccess-check-RANDOM 0440
+    | # managed by tlmaccess-apply
+    | Defaults!/usr/bin/df secure_path="/usr/bin:/bin"
+    | web ALL=(root) CWD=/ NOPASSWD: /usr/bin/df -h
+combined "visudo" "-cf" "$SUDOERS/.tlmaccess-check-RANDOM"
+  deadline true
+rename $SUDOERS/.tlmaccess-check-RANDOM $SUDOERS/tlmaccess-web

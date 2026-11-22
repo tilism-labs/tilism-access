@@ -1,0 +1,185 @@
+package svc
+
+import (
+	"crypto/ed25519"
+	"crypto/x509"
+	"encoding/pem"
+	"fmt"
+	"net/netip"
+	"net/url"
+	"strconv"
+	"strings"
+
+	"github.com/tilism-labs/tilism-access/internal/names"
+)
+
+// Service is the client's description of one coordination service. Its fields are private so that a Service is
+// either the zero value, which every consumer refuses, or one that [New] checked.
+type Service struct {
+	url        string
+	pin        Pin
+	root       *x509.Certificate
+	serverName string
+}
+
+// New checks and builds a Service. rootPEM must be empty for a "sha256:" pin, since a root beside a leaf pin would
+// never be used and would hide a mistake, and serverName defaults to the URL's host.
+func New(rawURL, pin, rootPEM, serverName string) (*Service, error) {
+	canon, host, err := canonicalURL(rawURL)
+	if err != nil {
+		return nil, err
+	}
+	p, err := ParsePin(pin)
+	if err != nil {
+		return nil, err
+	}
+	s := &Service{url: canon, pin: p, serverName: host}
+	if serverName != "" {
+		if !validHost(serverName) {
+			return nil, fmt.Errorf("%w: %q", ErrServerName, truncate(serverName))
+		}
+		s.serverName = serverName
+	}
+	switch {
+	case p.IsCA():
+		if rootPEM == "" {
+			return nil, fmt.Errorf("%w: pin %s", ErrNoCA, p)
+		}
+		if s.root, err = parseRoot(p, rootPEM); err != nil {
+			return nil, err
+		}
+	case rootPEM != "":
+		return nil, fmt.Errorf("%w: a root certificate was given with the leaf pin %s", ErrRootMismatch, p)
+	}
+	return s, nil
+}
+
+// URL is the canonical origin, such as "https://coordinator.example.com:8443". Two spellings of one address give one
+// URL, so it can be compared and signed over as a string.
+func (s *Service) URL() string { return s.url }
+
+func (s *Service) Pin() Pin { return s.pin }
+
+// Root is the root certificate a CA pin names, and nil for a leaf pin. The caller must not modify it.
+func (s *Service) Root() *x509.Certificate { return s.root }
+
+func (s *Service) ServerName() string { return s.serverName }
+
+// HasOrigin reports whether u names this service's origin: https, no userinfo, and a host and port that canonicalise to
+// [Service.URL]'s. A written-out default port matches, and an upper-case host does not.
+func (s *Service) HasOrigin(u *url.URL) bool {
+	if u == nil || u.User != nil || u.Scheme != "https" {
+		return false
+	}
+	canon, _, err := canonicalURL("https://" + u.Host)
+	return err == nil && canon == s.url
+}
+
+// parseRoot reads exactly one PEM certificate that is a self-signed CA and hashes to p. An intermediate is refused,
+// since Go treats a pinned certificate as a trust anchor whatever its position, so pinning one would trust everything
+// it signs.
+func parseRoot(p Pin, rootPEM string) (*x509.Certificate, error) {
+	blk, rest := pem.Decode([]byte(rootPEM))
+	if blk == nil || blk.Type != "CERTIFICATE" || strings.TrimSpace(string(rest)) != "" {
+		return nil, fmt.Errorf("%w: want exactly one PEM certificate", ErrRootInvalid)
+	}
+	root, err := x509.ParseCertificate(blk.Bytes)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrRootInvalid, err)
+	}
+	// CheckSignatureFrom refuses an intermediate and a v3 certificate that is not a CA, but accepts a CA with no key
+	// usage and a v1 or v2 certificate, so the certSign clause is what refuses those.
+	if root.KeyUsage&x509.KeyUsageCertSign == 0 || root.CheckSignatureFrom(root) != nil {
+		return nil, fmt.Errorf("%w: not a self-signed CA that may sign certificates", ErrRootInvalid)
+	}
+	if !p.Matches(root.Raw) {
+		return nil, fmt.Errorf("%w: pin %s, root %s", ErrRootMismatch, p, CAPin(root.Raw))
+	}
+	return root, nil
+}
+
+// canonicalURL returns the one spelling of an origin and its host. A refusal says why and never quotes the input,
+// because the input may hold a password in its userinfo or a token in its query, and the error reaches logs.
+func canonicalURL(raw string) (canon, host string, err error) {
+	bad := func(why string) (string, string, error) {
+		return "", "", fmt.Errorf("%w: %s", ErrURL, why)
+	}
+	if strings.Contains(raw, "#") || strings.Contains(raw, "?") {
+		return bad("a query or fragment")
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return bad("unparseable")
+	}
+	switch {
+	case !strings.HasPrefix(raw, "https://"):
+		return bad("the scheme must be lower-case https")
+	case strings.HasSuffix(u.Host, ":"):
+		return bad("an empty port")
+	case u.User != nil:
+		return bad("userinfo")
+	case u.Opaque != "" || (u.Path != "" && u.Path != "/") || u.RawPath != "":
+		return bad("a path")
+	}
+	host = u.Hostname()
+	if !validHost(host) {
+		return bad("the host must be a lower-case ASCII name or an IP literal")
+	}
+	canonHost := host
+	if strings.Contains(host, ":") {
+		canonHost = "[" + host + "]"
+	}
+	port := u.Port()
+	if port == "" || port == "443" {
+		return "https://" + canonHost, host, nil
+	}
+	if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 || strconv.Itoa(n) != port {
+		return bad("the port must be 1 to 65535 with no leading zeros")
+	}
+	return "https://" + canonHost + ":" + port, host, nil
+}
+
+// validHost accepts an IP literal as netip prints it, or a DNS name of lower-case letters, digits and hyphens. An
+// IPv4-mapped IPv6 literal is refused so each address has 1 spelling, and a name whose last label is a
+// [names.NumericLabel] is refused since a resolver may read it as an IPv4 address.
+func validHost(h string) bool {
+	if a, err := netip.ParseAddr(h); err == nil {
+		return a.Zone() == "" && !a.Is4In6() && a.String() == h
+	}
+	if h == "" || len(h) > 253 {
+		return false
+	}
+	labels := strings.Split(h, ".")
+	for _, l := range labels {
+		if l == "" || len(l) > 63 || l[0] == '-' || l[len(l)-1] == '-' {
+			return false
+		}
+		for i := range len(l) {
+			if c := l[i]; (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' {
+				return false
+			}
+		}
+	}
+	return !names.NumericLabel(labels[len(labels)-1])
+}
+
+// ClientKey is the ed25519 key of a certificate a host's sync daemon presented. It checks only the key type, since the
+// handshake proved the peer holds the key and the caller compares it, and a nil certificate is [ErrClientKey].
+func ClientKey(c *x509.Certificate) (ed25519.PublicKey, error) {
+	if c == nil {
+		return nil, fmt.Errorf("%w: no certificate", ErrClientKey)
+	}
+	k, ok := c.PublicKey.(ed25519.PublicKey)
+	if !ok || len(k) != ed25519.PublicKeySize {
+		return nil, fmt.Errorf("%w: %s", ErrClientKey, c.PublicKeyAlgorithm)
+	}
+	return k, nil
+}
+
+func truncate(s string) string {
+	const n = 64
+	if len(s) > n {
+		return s[:n] + "..."
+	}
+	return s
+}

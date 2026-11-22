@@ -1,0 +1,446 @@
+package machine
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"slices"
+	"strings"
+)
+
+// ErrUsage marks a refusal that exits 2, because the command line or the answer was wrong and not the machine.
+var ErrUsage = errors.New("usage error")
+
+type usageError string
+
+func (e usageError) Error() string      { return string(e) }
+func (usageError) Is(target error) bool { return target == ErrUsage }
+
+// ErrNoTerminal is what init says when it has to ask and stdin is not a terminal. It is the whole message and already
+// starts with the program's name, so the caller prints it as it is.
+//
+//nolint:staticcheck // ST1005: the closing full stop is part of cli.md's sentence
+var ErrNoTerminal = errors.New("tilism init needs to know what this machine does. Run it in a terminal, or name the modes:" +
+	" tilism init owner, tilism init agent --token-file FILE, tilism init server --token-file FILE" +
+	" (combine them, e.g. tilism init owner agent --token-file FILE).")
+
+// errTokenArgument refuses a token on the command line. The argument list reaches shell history, process listings and
+// agent transcripts, and a token carries an invite secret, so the refusal never holds what was typed.
+var errTokenArgument = usageError("a token is never an argument, because a command line is kept in shell history and process listings." +
+	" Run tilism init --token to be asked for it, or tilism init --token-file FILE to read it from a file (- for stdin)")
+
+// errNotAMode refuses a word that is no mode, and never repeats it.
+var errNotAMode = usageError("that word is not a mode, and the modes are owner, agent and server. If it was a token: " + string(errTokenArgument))
+
+const (
+	question = "What will this machine do? Pick all that apply, e.g. 1 2:\n" +
+		"  1  Owner   approve access with your key: your laptop or desktop\n" +
+		"  2  Agent   an AI agent or script here logs in to your servers\n" +
+		"  3  Server  people and agents log in to this machine through tilism\n"
+	questionNote = "  A machine can be more than one: your laptop is often owner and agent."
+	badAnswer    = "Type one or more numbers from 1 to 3, separated by spaces.\n"
+)
+
+// Init sets the machine up: `tilism init`. With neither modes nor a token it prints the modes when the machine has some
+// and otherwise asks, which it refuses to do when stdin is not a terminal, whatever stdout is.
+func (m Machine) Init(ctx context.Context, args []string) error {
+	modes, fl, err := parseInit(args)
+	if err != nil {
+		return err
+	}
+	switch {
+	case len(modes) > 0:
+		return m.add(ctx, args, modes, fl)
+	case fl.tok.given():
+		return m.addForToken(ctx, args, fl)
+	}
+	stored, err := m.Stored()
+	if err != nil {
+		return err
+	}
+	if len(stored) > 0 {
+		m.showModes(stored)
+		m.say("To add a mode, run: tilism mode add MODE\n")
+		return nil
+	}
+	if !m.Terminal {
+		return ErrNoTerminal
+	}
+	if modes, err = m.ask(); err != nil {
+		return err
+	}
+	return m.add(ctx, args, modes, fl)
+}
+
+// errTokenKindUnknown is `init` with a token alone whose kind has no setup to route to. It names the form of each mode that
+// takes a token.
+var errTokenKindUnknown = errors.New("init can't tell which mode this token is for. Run tilism init agent --token-file FILE for an agent's join token, or tilism init owner --token-file FILE for your account's token")
+
+// addForToken reads the token once and sets up the mode it is for, so that the setup is given the very text that was
+// classified and a token from standard input is not drained twice.
+func (m Machine) addForToken(ctx context.Context, args []string, fl initFlags) error {
+	if m.IsAgentToken == nil {
+		return errTokenKindUnknown
+	}
+	text, err := m.tokenReader(fl.tok, "")()
+	if err != nil {
+		return err
+	}
+	if !m.IsAgentToken(text) {
+		return errTokenKindUnknown
+	}
+	fl.tok = tokenSource{text: text}
+	return m.add(ctx, args, []Mode{Agent}, fl)
+}
+
+var errTokenFile = usageError("--token-file needs a file, or - for stdin. Run tilism help init for the forms")
+
+// SplitFlag cuts a flag word, "-name", "--name" or "--name=value", into its name, its value and whether it had a value.
+// It is the 1 place that decides how many dashes a flag takes.
+func SplitFlag(word string) (name, value string, hasValue bool) {
+	return strings.Cut(strings.TrimPrefix(strings.TrimPrefix(word, "-"), "-"), "=")
+}
+
+const maxFlagName = 20
+
+// ShownFlag is the flag word that a refusal may repeat: "--name" when the name is a short run of lower-case letters and
+// dashes, and "(not shown)" otherwise, so a token typed where a flag goes is never printed. What follows "=" is never
+// shown.
+func ShownFlag(word string) string {
+	name, _, _ := SplitFlag(word)
+	if name == "" || len(name) > maxFlagName || strings.Trim(name, "abcdefghijklmnopqrstuvwxyz-") != "" {
+		return "(not shown)"
+	}
+	return "--" + name
+}
+
+type tokenSource struct {
+	prompt bool
+	file   string
+	text   string
+}
+
+func (t tokenSource) given() bool { return t.prompt || t.file != "" || t.text != "" }
+
+// stdin is the 1 place that decides whether the token is read from standard input. A setup that also asks its questions
+// there is told through [SetupInput].TokenStdin, so that it refuses before it reads.
+func (t tokenSource) stdin() bool { return t.file == "-" }
+
+// OwnerKey is the 3 flags that make an owner's first key from one that an app holds, with no terminal. The parser refuses 1
+// or 2 of them, so a setup that gets a SignerCmd gets the other 2 as well, though it checks them anyway.
+type OwnerKey struct{ SignerCmd, Label, Pub string }
+
+func (k *OwnerKey) flag(name string) *string {
+	switch name {
+	case "signer-cmd":
+		return &k.SignerCmd
+	case "label":
+		return &k.Label
+	case "pub":
+		return &k.Pub
+	}
+	return nil
+}
+
+func (k OwnerKey) set() int { return countGiven(k.SignerCmd, k.Label, k.Pub) }
+
+// ConfirmedAccount is the account that the owner confirmed in the app, passed by the 3 --confirm-* flags in place of the
+// y/N. A setup checks the token against all 3, so that a value that is missing is a mismatch and never a wildcard.
+type ConfirmedAccount struct{ Tenant, URL, Pin string }
+
+func (c ConfirmedAccount) Given() bool { return c.set() > 0 }
+
+func (c *ConfirmedAccount) flag(name string) *string {
+	switch name {
+	case "confirm-tenant":
+		return &c.Tenant
+	case "confirm-url":
+		return &c.URL
+	case "confirm-pin":
+		return &c.Pin
+	}
+	return nil
+}
+
+func (c ConfirmedAccount) set() int { return countGiven(c.Tenant, c.URL, c.Pin) }
+
+func countGiven(values ...string) int {
+	n := 0
+	for _, v := range values {
+		if v != "" {
+			n++
+		}
+	}
+	return n
+}
+
+type initFlags struct {
+	tok        tokenSource
+	key        OwnerKey
+	confirm    ConfirmedAccount
+	json       bool
+	recover    bool
+	recoverKey string
+}
+
+func (f *initFlags) valueFlag(name string) *string {
+	if name == "key" {
+		return &f.recoverKey
+	}
+	if p := f.key.flag(name); p != nil {
+		return p
+	}
+	return f.confirm.flag(name)
+}
+
+// flagValue is the value of the flag at args[i], written --name=value or --name value, and the index of the last word
+// that it used. missing is the refusal for a flag with no value or an empty one, which never holds what was typed.
+func flagValue(args []string, i int, value string, hasValue bool, missing error) (string, int, error) {
+	if !hasValue {
+		if i++; i == len(args) {
+			return "", i, missing
+		}
+		value = args[i]
+	}
+	if value == "" {
+		return "", i, missing
+	}
+	return value, i, nil
+}
+
+// parseInit reads the words after init but not the token itself. A word that is no mode is refused without being repeated,
+// because it may be a token on the command line, and so is a value after --token. A recovering device is never given an
+// account's token, because only the device that makes an account may sign its first policy.
+func parseInit(args []string) (modes []Mode, fl initFlags, err error) {
+	tokens := 0
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		name, value, hasValue := SplitFlag(a)
+		valueFlag := fl.valueFlag(name)
+		switch mode, isMode := ParseMode(a); {
+		case isMode:
+			modes = appendNew(modes, mode)
+		case !strings.HasPrefix(a, "-"):
+			return nil, initFlags{}, errNotAMode
+		case name == "recover" && !hasValue:
+			modes, fl.recover = appendNew(modes, Owner), true
+		case name == "json" && !hasValue:
+			fl.json = true
+		case name == "token" && hasValue:
+			return nil, initFlags{}, errTokenArgument
+		case name == "token":
+			tokens, fl.tok.prompt = tokens+1, true
+		case name == "token-file":
+			tokens++
+			if fl.tok.file, i, err = flagValue(args, i, value, hasValue, errTokenFile); err != nil {
+				return nil, initFlags{}, err
+			}
+		case valueFlag != nil:
+			missing := usageError("--" + name + " needs a value. Run tilism help init for the forms")
+			if *valueFlag, i, err = flagValue(args, i, value, hasValue, missing); err != nil {
+				return nil, initFlags{}, err
+			}
+		default:
+			return nil, initFlags{}, usageError(fmt.Sprintf("unknown flag %s. Run tilism help init to list the flags", ShownFlag(a)))
+		}
+	}
+	switch {
+	case tokens > 1:
+		return nil, initFlags{}, usageError("init takes 1 token. Run tilism help init for the forms")
+	case fl.recover && tokens > 0:
+		return nil, initFlags{}, usageError("--recover takes no token. A token makes an account, and a recovering device joins one")
+	}
+	for _, refusal := range []error{keyFlagsRefusal(modes, fl, tokens), confirmFlagsRefusal(modes, fl, tokens), recoverRefusal(modes, fl), jsonRefusal(fl)} {
+		if refusal != nil {
+			return nil, initFlags{}, refusal
+		}
+	}
+	return modes, fl, nil
+}
+
+// keyFlagsRefusal is the rule for the flags of an app's key: the 3 key flags come together, and they set up an owner
+// alone, with no token, no --recover and no other mode. Its messages repeat no value.
+func keyFlagsRefusal(modes []Mode, fl initFlags, tokens int) error {
+	switch set := fl.key.set(); {
+	case set == 0:
+		return nil
+	case set < 3:
+		return usageError("--signer-cmd, --label and --pub come together. Run tilism help init for the forms")
+	case tokens > 0 || fl.recover || !slices.Equal(modes, []Mode{Owner}):
+		return usageError("--signer-cmd, --label and --pub set up an owner alone, with no token, no --recover and no other mode. Run tilism help init for the forms")
+	}
+	return nil
+}
+
+// confirmFlagsRefusal is the rule for the flags of a confirmed account: the 3 confirm flags come together and take the
+// account token of an owner alone. A recovery takes the same flags with no token, and [recoverRefusal] holds the rest of
+// its form.
+func confirmFlagsRefusal(modes []Mode, fl initFlags, tokens int) error {
+	switch set := fl.confirm.set(); {
+	case set == 0, set == 3 && fl.recover:
+		return nil
+	case set < 3:
+		return usageError("--confirm-tenant, --confirm-url and --confirm-pin come together. Run tilism help init for the forms")
+	case tokens == 0 || !slices.Equal(modes, []Mode{Owner}):
+		return usageError("--confirm-tenant, --confirm-url and --confirm-pin go with the account token of an owner alone, given with --token or --token-file, and with no other mode. Run tilism help init for the forms")
+	}
+	return nil
+}
+
+// recoverRefusal is the rule for --recover and --key: a recovery sets up an owner alone from the key file that --key names and
+// the account that the 3 confirm flags name, and prints no document. --key means nothing without --recover. Its messages
+// repeat no value.
+func recoverRefusal(modes []Mode, fl initFlags) error {
+	switch {
+	case !fl.recover && fl.recoverKey != "":
+		return usageError("--key goes with --recover alone. Run tilism help init for the forms")
+	case !fl.recover:
+		return nil
+	case !slices.Equal(modes, []Mode{Owner}):
+		return usageError("--recover sets up an owner alone, with no other mode. Run tilism help init for the forms")
+	case fl.recoverKey == "" || fl.confirm.set() < 3:
+		return usageError("--recover needs --key FILE, the backup key's file, and --confirm-tenant, --confirm-url and --confirm-pin, the account to recover. Run tilism help init for the forms")
+	case fl.json:
+		return usageError("--recover prints no document, so --json is refused. Run tilism help init for the forms")
+	}
+	return nil
+}
+
+func jsonRefusal(fl initFlags) error {
+	if fl.json && fl.key.set() == 0 && fl.confirm.set() == 0 {
+		return usageError("--json goes with --signer-cmd, --label and --pub, or with --confirm-tenant, --confirm-url and --confirm-pin, because init prints no document without them. Run tilism help init for the forms")
+	}
+	return nil
+}
+
+// MaxToken is the most that init reads as a token, far above the longest one, so that a file that is not a token is
+// refused for its size and never read whole.
+const MaxToken = 1 << 10
+
+// tokenMode is the 1 mode of asked that a token belongs to, or "" when init was given none. An agent's token and a
+// server's outrank the account token, because `init owner agent --token-file F` carries the agent's join token.
+func tokenMode(asked []Mode, src tokenSource) Mode {
+	if !src.given() {
+		return ""
+	}
+	for _, mode := range []Mode{Agent, Server, Owner} {
+		if slices.Contains(asked, mode) {
+			return mode
+		}
+	}
+	return ""
+}
+
+// tokenReader reads the token of mode from src, or is nil when init was given none. A refusal never repeats what was read.
+func (m Machine) tokenReader(src tokenSource, mode Mode) func() (string, error) {
+	if !src.given() {
+		return nil
+	}
+	return func() (string, error) {
+		var raw []byte
+		var err error
+		switch {
+		case src.text != "":
+			return src.text, nil
+		case src.prompt && !m.Terminal:
+			return "", usageError("--token asks in a terminal, and this is not one. Put the token in a file and run " + tokenFileForm(mode))
+		case src.prompt:
+			raw, err = m.ReadSecret("Token: ")
+		case src.stdin():
+			raw, err = io.ReadAll(io.LimitReader(m.In, MaxToken+1))
+		default:
+			raw, err = readFileCapped(src.file)
+		}
+		if err != nil {
+			return "", err
+		}
+		if len(raw) > MaxToken {
+			return "", usageError(fmt.Sprintf("that is over %d bytes, which no token is", MaxToken))
+		}
+		return strings.TrimSpace(string(raw)), nil
+	}
+}
+
+func tokenFileForm(mode Mode) string {
+	if mode == "" {
+		return "tilism init agent --token-file FILE for an agent's join token, or tilism init owner --token-file FILE for your account's token"
+	}
+	return fmt.Sprintf("tilism init %s --token-file FILE", mode)
+}
+
+// readFileCapped reads at most MaxToken+1 bytes of path. Its error leaves out the path and the reason, because a token
+// typed where a file goes would otherwise be repeated.
+func readFileCapped(path string) ([]byte, error) {
+	f, err := os.Open(path) //nolint:gosec // G304: the file the person named after --token-file
+	if err != nil {
+		return nil, errTokenUnreadable
+	}
+	defer func() { _ = f.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(f, MaxToken+1))
+	if err != nil {
+		return nil, errTokenUnreadable
+	}
+	return raw, nil
+}
+
+var errTokenUnreadable = usageError("the token file can't be read. Check its path and its permissions")
+
+func ParseMode(word string) (Mode, bool) {
+	mode := Mode(strings.ToLower(word))
+	return mode, slices.Contains(Modes(), mode)
+}
+
+func appendNew(modes []Mode, mode Mode) []Mode {
+	if slices.Contains(modes, mode) {
+		return modes
+	}
+	return append(modes, mode)
+}
+
+// ask prints the question and reads answers until one is good, and gives up when stdin ends.
+func (m Machine) ask() ([]Mode, error) {
+	m.say("%s%s\n", question, m.muted(questionNote))
+	in := bufio.NewReader(m.In)
+	for {
+		m.say("> ")
+		line, err := in.ReadString('\n')
+		if modes, ok := parseAnswer(line); ok {
+			return modes, nil
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return nil, usageError("no answer was given. Run tilism init again")
+			}
+			return nil, err
+		}
+		m.say("%s", badAnswer)
+	}
+}
+
+func parseAnswer(line string) ([]Mode, bool) {
+	words := strings.Fields(line)
+	var modes []Mode
+	for _, w := range words {
+		mode, isMode := ParseMode(w)
+		if n := strings.Index("123", w); len(w) == 1 && n >= 0 {
+			mode, isMode = Modes()[n], true
+		}
+		if !isMode {
+			return nil, false
+		}
+		modes = appendNew(modes, mode)
+	}
+	return modes, len(words) > 0
+}
+
+// muted dims a line only when stdout is a terminal, so that `tilism init | tee log` writes no escape codes into the
+// pipe, and not when NO_COLOR asks for plain output.
+func (m Machine) muted(s string) string {
+	if !m.StdoutTerminal || m.Getenv("NO_COLOR") != "" || m.Getenv("TERM") == "dumb" {
+		return s
+	}
+	return "\x1b[2m" + s + "\x1b[0m"
+}

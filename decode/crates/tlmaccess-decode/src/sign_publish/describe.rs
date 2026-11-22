@@ -1,0 +1,279 @@
+//! The 1 description of a `sign-publish` or `sign-first-publish` request (signer.md, "The checks", step 4): the policy
+//! change against the baseline, whether the keys that the key list confirms are unchanged or which were added and
+//! removed, every server with its bundle and whether the bundle is shown in full, each host key that is registered, and
+//! the login line. A first publish has no baseline, so its policy is shown in full and its key list names every key.
+//!
+//! The texts of the documents are the ones that their describers wrote, so a bundle is described by the code that
+//! describes a bundle alone, and this module only puts them side by side. It words only what no document says: the
+//! order of the parts, and which documents the request holds.
+
+use std::collections::BTreeSet;
+
+use super::login::Login;
+use super::pair::Checked;
+use crate::description::{Description, Detail};
+use crate::enrolment::host_key::HostKey;
+use crate::grants::Described as Bundle;
+use crate::policy::Doc;
+use crate::policy::describe::{confirmed_keys, listed_keys};
+use crate::refusal::Refusal;
+use crate::show::{joined, key, list, number, sentence_list};
+use crate::text::{Text, escape};
+use crate::utc;
+
+/// What a request holds, once every document has passed.
+pub(crate) struct Parts<'a> {
+    /// The policy that this machine holds, which the request follows, or `None` for a first publish.
+    pub(super) baseline: Option<&'a Doc>,
+    pub(super) pair: &'a Checked,
+    pub(super) bundles: &'a [Bundle],
+    pub(super) host_keys: &'a [HostKey],
+    pub(super) login: Option<&'a Login>,
+}
+
+impl<'a> Parts<'a> {
+    /// The parts of a request that holds no login certificate, which is what `sign-host-certs` describes of the publish
+    /// that follows it.
+    pub(crate) fn without_login(
+        baseline: &'a Doc,
+        pair: &'a Checked,
+        bundles: &'a [Bundle],
+        host_keys: &'a [HostKey],
+    ) -> Self {
+        Self {
+            baseline: Some(baseline),
+            pair,
+            bundles,
+            host_keys,
+            login: None,
+        }
+    }
+
+    pub(crate) fn policy(&self) -> &Doc {
+        self.pair.policy.doc()
+    }
+
+    fn servers(&self) -> Vec<&str> {
+        self.bundles
+            .iter()
+            .map(|bundle| bundle.grants.doc().server.as_str())
+            .collect()
+    }
+}
+
+/// Builds the description of the request. The reason holds the version and the counts, which are numbers and fixed
+/// phrases, so that it stays inside [`crate::REASON_LIMIT`] whatever the documents say.
+///
+/// # Errors
+///
+/// [`Refusal::Description`] when a text breaks the rules of a description, which is a bug of this describer.
+pub(super) fn describe(parts: &Parts<'_>) -> Result<Description, Refusal> {
+    Description::new(
+        reason(parts),
+        Text::fixed("Publish"),
+        headline(parts),
+        Some(change(parts)),
+        details(parts),
+    )
+}
+
+/// `3 bundles`, or `1 bundle`.
+pub(crate) fn counted(count: usize, singular: &'static str, plural: &'static str) -> Text {
+    Text::join([
+        number(count),
+        Text::fixed(" "),
+        Text::fixed(if count == 1 { singular } else { plural }),
+    ])
+}
+
+fn reason(parts: &Parts<'_>) -> Text {
+    let mut clauses = Vec::new();
+    if !parts.bundles.is_empty() {
+        clauses.push(counted(parts.bundles.len(), "bundle", "bundles"));
+    }
+    if !parts.host_keys.is_empty() {
+        clauses.push(counted(parts.host_keys.len(), "host key", "host keys"));
+    }
+    if parts.login.is_some() {
+        clauses.push(Text::fixed("a login certificate"));
+    }
+    let with =
+        (!clauses.is_empty()).then(|| Text::join([Text::fixed(" with "), sentence_list(clauses)]));
+    let start = match parts.baseline {
+        Some(_) => Text::fixed("publish policy version "),
+        None => Text::fixed("publish the first policy, version "),
+    };
+    Text::join(
+        [start, number(parts.policy().version)]
+            .into_iter()
+            .chain(with),
+    )
+}
+
+/// `start`, the count of `names` and the names, such as `It signs the grants of 2 servers: s1, s2.`
+pub(crate) fn naming(start: &'static str, names: &[&str]) -> Text {
+    Text::join([
+        Text::fixed(start),
+        counted(names.len(), "server", "servers"),
+        Text::fixed(": "),
+        list(names.iter().copied()),
+        Text::fixed("."),
+    ])
+}
+
+/// What the request does, 1 sentence for each kind of document that it holds.
+fn headline(parts: &Parts<'_>) -> Text {
+    let doc = parts.policy();
+    let position = match parts.baseline {
+        Some(baseline) => Text::join([
+            Text::fixed("which follows the stored version "),
+            number(baseline.version),
+        ]),
+        None => Text::fixed("which is the first, with no policy stored here before it"),
+    };
+    let mut sentences = vec![Text::join([
+        Text::fixed("This publishes version "),
+        number(doc.version),
+        Text::fixed(" of the policy for "),
+        escape(&doc.tenant),
+        Text::fixed(", "),
+        position,
+        Text::fixed("."),
+    ])];
+    sentences.extend(grants(parts));
+    sentences.extend(registers(parts));
+    if let Some(login) = parts.login {
+        let servers: BTreeSet<&str> = doc
+            .owner_logins()
+            .into_iter()
+            .map(|(_, server)| server)
+            .collect();
+        sentences.push(Text::join([
+            Text::fixed("It signs your login to "),
+            list(servers),
+            Text::fixed(" for "),
+            escape(&utc::duration(login.lifetime)),
+            Text::fixed("."),
+        ]));
+    }
+    joined(" ", sentences)
+}
+
+/// What the request says of its bundles, if it carries any: the servers that it signs grants for, and the grants that it
+/// shows in full.
+pub(crate) fn grants(parts: &Parts<'_>) -> Vec<Text> {
+    if parts.bundles.is_empty() {
+        return Vec::new();
+    }
+    let mut sentences = vec![naming("It signs the grants of ", &parts.servers())];
+    let in_full: Vec<&str> = parts
+        .bundles
+        .iter()
+        .filter(|bundle| bundle.in_full)
+        .map(|bundle| bundle.grants.doc().server.as_str())
+        .collect();
+    if !in_full.is_empty() {
+        sentences.push(Text::join([
+            Text::fixed("It shows the grants of "),
+            list(in_full),
+            Text::fixed(" in full, because nothing stored here is what they follow or replace."),
+        ]));
+    }
+    sentences
+}
+
+/// What the request registers, if it carries a host-key pair.
+pub(crate) fn registers(parts: &Parts<'_>) -> Option<Text> {
+    if parts.host_keys.is_empty() {
+        return None;
+    }
+    let hosts: Vec<&str> = parts
+        .host_keys
+        .iter()
+        .map(|registered| registered.host.as_str())
+        .collect();
+    Some(naming("It registers the host key of ", &hosts))
+}
+
+/// The change of the policy against the baseline, what the key list confirms, and what each bundle changes against its
+/// base, which the owner reads and the details view does not repeat.
+pub(crate) fn change(parts: &Parts<'_>) -> Text {
+    let policy = parts.pair.described.description.change_text().cloned();
+    let keys = parts.baseline.map_or_else(
+        || listed_keys(parts.policy()),
+        |baseline| confirmed_keys(baseline, parts.policy()),
+    );
+    let bundles = parts.bundles.iter().filter_map(|bundle| {
+        bundle.description.change_text().map(|change| {
+            Text::join([
+                Text::fixed("Grants for server "),
+                escape(&bundle.grants.doc().server),
+                Text::fixed(": "),
+                change.clone(),
+            ])
+        })
+    });
+    joined(" ", policy.into_iter().chain([keys]).chain(bundles))
+}
+
+/// The rows of the policy, then the key list, then each bundle's rows with its server before the label, the host keys,
+/// and the login certificate.
+pub(crate) fn details(parts: &Parts<'_>) -> Vec<Detail> {
+    let mut details = parts.pair.described.description.details().to_vec();
+    details.extend([
+        Detail::labelled(
+            "admin keys in the key list",
+            number(parts.pair.key_list.admin_keys.len()),
+        ),
+        Detail::labelled(
+            "read keys in the key list",
+            number(parts.pair.key_list.read_keys.len()),
+        ),
+    ]);
+    for bundle in parts.bundles {
+        let owner = Text::join([escape(&bundle.grants.doc().server), Text::fixed(" grants")]);
+        details.extend(
+            bundle
+                .description
+                .details()
+                .iter()
+                .map(|detail| detail.prefixed(&owner)),
+        );
+    }
+    for registered in parts.host_keys {
+        let host = || escape(&registered.host);
+        details.extend([
+            Detail::new(
+                Text::join([Text::fixed("host key of "), host()]),
+                key(&registered.key),
+            ),
+            Detail::new(
+                Text::join([
+                    Text::fixed("host key of "),
+                    host(),
+                    Text::fixed(" signed at"),
+                ]),
+                registered.signed_at_text(),
+            ),
+        ]);
+    }
+    if let Some(login) = parts.login {
+        details.extend([
+            Detail::labelled(
+                "login certificate valid for",
+                escape(&utc::duration(login.lifetime)),
+            ),
+            Detail::labelled(
+                "login principals",
+                list(
+                    parts
+                        .policy()
+                        .owner_login_principals()
+                        .iter()
+                        .map(String::as_str),
+                ),
+            ),
+        ]);
+    }
+    details
+}

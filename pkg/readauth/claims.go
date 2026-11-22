@@ -1,0 +1,88 @@
+package readauth
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/pkg/svc"
+)
+
+// validate is what [Parse] and [Make] share, so a token that is made is a token that parses.
+func (c *Claims) validate() error { return validateCommon(c.Aud, c.Key, c.Proc, c.Exp, c.Iat) }
+
+func (c *CallClaims) validate() error {
+	if err := validateCommon(c.Aud, c.Key, c.Proc, c.Exp, c.Iat); err != nil {
+		return err
+	}
+	if !names.ValidPreviousHash(c.Body) {
+		return fmt.Errorf("%w: body is not sha256: and 64 lower-case hex digits", ErrMalformed)
+	}
+	return nil
+}
+
+func validateCommon(aud, key, proc string, exp, iat int64) error {
+	if err := validAudience(aud); err != nil {
+		return fmt.Errorf("%w: %w", ErrMalformed, err)
+	}
+	if !names.ValidFingerprint(key) {
+		return fmt.Errorf("%w: key is not a SHA256 fingerprint", ErrMalformed)
+	}
+	if !validProcedure(proc) {
+		return fmt.Errorf("%w: proc is not a Connect procedure name", ErrMalformed)
+	}
+	if life := exp - iat; life < 1 || life > int64(Life/time.Second) {
+		return fmt.Errorf("%w: lifetime is not 1 to %d seconds", ErrMalformed, int64(Life/time.Second))
+	}
+	return nil
+}
+
+// validAudience accepts "TENANT URL PIN" with a tenant that is a lower-case hyphenated UUID, an https URL and a pin in
+// the one spelling of [svc.ParsePin]. It only keeps junk out of what the coordinator logs, and [Token.Check] compares
+// the URL.
+func validAudience(aud string) error {
+	if len(aud) > maxAudience {
+		return fmt.Errorf("audience is over %d bytes", maxAudience)
+	}
+	f := strings.Split(aud, " ")
+	if len(f) != 3 {
+		return errors.New("want TENANT URL PIN")
+	}
+	if !ValidTenant(f[0]) {
+		return errors.New("tenant is not a lower-case UUID")
+	}
+	if !strings.HasPrefix(f[1], "https://") {
+		return errors.New("URL is not an https URL")
+	}
+	_, err := svc.ParsePin(f[2])
+	return err
+}
+
+// ValidTenant reports whether s is a tenant ID, the 1 spelling of a tenant in an audience and in the Tlmaccess-Tenant
+// header. The coordinator holds the header to it, so that the 2 cannot accept different spellings.
+func ValidTenant(s string) bool { return names.ValidTenant(s) }
+
+func validProcedure(s string) bool {
+	rest, ok := strings.CutPrefix(s, "/")
+	if !ok || len(s) > maxProcedure {
+		return false
+	}
+	service, method, _ := strings.Cut(rest, "/")
+	return strings.Contains(service, ".") && procedureName(service) && procedureName(method)
+}
+
+func procedureName(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := range len(s) {
+		switch c := s[i]; {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '.', c == '_':
+		default:
+			return false
+		}
+	}
+	return true
+}

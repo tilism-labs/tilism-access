@@ -1,0 +1,15 @@
+[Unit]
+Description=OpenSSH server (upstream build)
+After=network.target
+
+[Service]
+ExecStartPre=/usr/local/bin/ssh-keygen -A
+ExecStartPre=/usr/local/sbin/sshd -t
+ExecStart=/usr/local/sbin/sshd -D
+ExecReload=/usr/local/sbin/sshd -t
+ExecReload=/bin/kill -HUP $MAINPID
+KillMode=process
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

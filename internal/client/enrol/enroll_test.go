@@ -1,0 +1,242 @@
+package enrol
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"os/exec"
+	"strings"
+	"testing"
+
+	"golang.org/x/crypto/ssh"
+
+	"github.com/tilism-labs/tilism-access/internal/client/ownerssh"
+	"github.com/tilism-labs/tilism-access/internal/enroltest"
+	"github.com/tilism-labs/tilism-access/internal/hostanchor"
+	"github.com/tilism-labs/tilism-access/internal/hostanswer"
+	"github.com/tilism-labs/tilism-access/pkg/svc"
+)
+
+const coordinatorPin = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+// answerOf is the bytes that enroll prints for these 2 keys. It is a literal and not [hostanchor.EncodeEnrolled], so
+// that a host built before this encoder is read as it was.
+func answerOf(host, report ssh.PublicKey) string {
+	return fmt.Sprintf(`{"host_pub":%q,"report_pub":%q,"v":1}`+"\n", enroltest.Line(host), enroltest.Line(report))
+}
+
+func TestEnrollTakesOnlyAnAnswerItKnows(t *testing.T) {
+	report := enroltest.NewSigner(t).PublicKey()
+	delegate := enroltest.NewECDSASigner(t)
+	tests := []struct {
+		name         string
+		answer       func(pin ssh.PublicKey) string
+		status       uint32
+		wantErr      error
+		wantExit     int
+		wantDelegate ssh.PublicKey
+	}{
+		{name: "the bytes that enroll printed at 21de403, with the pinned host key", answer: func(pin ssh.PublicKey) string { return answerOf(pin, report) }},
+		{
+			name:    "another host key than the pin",
+			answer:  func(ssh.PublicKey) string { return answerOf(enroltest.NewSigner(t).PublicKey(), report) },
+			wantErr: ErrHostPubNotPin,
+		},
+		{
+			name: "an answer of version 2",
+			answer: func(pin ssh.PublicKey) string {
+				return strings.Replace(answerOf(pin, report), `"v":1`, `"v":2`, 1)
+			},
+			wantErr: hostanchor.ErrEnrolled,
+		},
+		{
+			name: "a delegate key that is ed25519, which a TPM has not",
+			answer: func(pin ssh.PublicKey) string {
+				return fmt.Sprintf(`{"delegate_pub":%q,"host_pub":%q,"report_pub":%q,"v":1}`+"\n", enroltest.Line(report), enroltest.Line(pin), enroltest.Line(report))
+			},
+			wantErr: hostanchor.ErrEnrolled,
+		},
+		{
+			name: "a delegate key that is P-256, with the issuer of its certificate",
+			answer: func(pin ssh.PublicKey) string {
+				return fmt.Sprintf(`{"delegate_pub":%q,"ek_issuer":%q,"host_pub":%q,"report_pub":%q,"v":1}`+"\n", enroltest.Line(delegate.PublicKey()), "CN=A CA,O=Google LLC",
+					enroltest.Line(pin), enroltest.Line(report))
+			},
+			wantDelegate: delegate.PublicKey(),
+		},
+		{name: "a report key that is the host key", answer: func(pin ssh.PublicKey) string { return answerOf(pin, pin) }, wantErr: hostanchor.ErrEnrolled},
+		{
+			name:    "a report key that is not ed25519",
+			answer:  func(pin ssh.PublicKey) string { return answerOf(pin, enroltest.NewECDSASigner(t).PublicKey()) },
+			wantErr: hostanchor.ErrEnrolled,
+		},
+		{name: "more than the cap", answer: func(ssh.PublicKey) string { return strings.Repeat("a", 8<<10) }, wantErr: ownerssh.ErrTooLong},
+		{name: "a host whose sudo needs a password", answer: func(ssh.PublicKey) string { return "" }, status: 1, wantExit: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := newRig(t, false)
+			pin := r.host.HostKey.PublicKey()
+			r.host.AnswerEnroll(tt.answer(pin), tt.status)
+			s, err := OpenSession(r.probeConfig(), testTarget, pin)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = s.Close() }()
+			got, err := Enroll(t.Context(), s, anchorOf(t))
+			var exit *exec.ExitError
+			switch {
+			case tt.wantExit != 0 && (!errors.As(err, &exit) || exit.ExitCode() != tt.wantExit):
+				t.Fatalf("Enroll = %+v, %v, want a failed ssh that ended with %d", got, err, tt.wantExit)
+			case tt.wantExit == 0 && !errors.Is(err, tt.wantErr):
+				t.Fatalf("Enroll = %v, want %v", err, tt.wantErr)
+			}
+			if err != nil {
+				if got.ReportPub != nil || got.HostPub != nil {
+					t.Errorf("Enroll refused and still returned %+v", got)
+				}
+				return
+			}
+			if !bytes.Equal(got.ReportPub.Marshal(), report.Marshal()) || !bytes.Equal(got.HostPub.Marshal(), pin.Marshal()) {
+				t.Errorf("Enroll returned %s and %s, want the answer's 2 keys", enroltest.Line(got.HostPub), enroltest.Line(got.ReportPub))
+			}
+			if (tt.wantDelegate == nil) != (got.DelegatePub == nil) || tt.wantDelegate != nil && !bytes.Equal(got.DelegatePub.Marshal(), tt.wantDelegate.Marshal()) {
+				t.Errorf("Enroll returned the delegate key %v, want %v", got.DelegatePub, tt.wantDelegate)
+			}
+		})
+	}
+}
+
+func TestEnrollRefusesASessionThatHoldsNoPin(t *testing.T) {
+	owner := OwnerConfig{path: "/nonexistent/config", refused: map[string]string{"web1": ""}}
+	s, err := owner.Open(nil, "web1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Enroll(t.Context(), s, anchorOf(t)); !errors.Is(err, ErrNotPinned) {
+		t.Fatalf("Enroll = %v, want %v", err, ErrNotPinned)
+	}
+}
+
+func TestEnrollSendsTheAnchorOfTheFollowedHead(t *testing.T) {
+	r := newRig(t, false)
+	pin := r.host.HostKey.PublicKey()
+	r.host.AnswerEnroll(answerOf(pin, enroltest.NewSigner(t).PublicKey()), 0)
+	s, err := OpenSession(r.probeConfig(), testTarget, pin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	a := anchorOf(t)
+	if _, err := Enroll(t.Context(), s, a); err != nil {
+		t.Fatal(err)
+	}
+	want, err := hostanchor.Encode(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conns := r.host.Seen()
+	if len(conns) != 1 {
+		t.Fatalf("the host saw %d connections, want 1", len(conns))
+	}
+	if conns[0].Command != enrollCommand || !bytes.Equal(conns[0].Stdin, want) {
+		t.Fatalf("the host ran %q with %q on its standard input, want %q with %q", conns[0].Command, conns[0].Stdin, enrollCommand, want)
+	}
+	got, err := hostanchor.Decode(conns[0].Stdin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Tenant != tenant || got.Server != host || got.Version != 5 || len(got.AdminKeys) != 2 || got.Threshold != 2 {
+		t.Errorf("the host read tenant %s, server %s, version %d, %d admin keys and threshold %d, want the head's: 2 keys and 2", got.Tenant,
+			got.Server, got.Version, len(got.AdminKeys), got.Threshold)
+	}
+}
+
+func TestPullRunsTheHostsPullAndSaysWhyItFailed(t *testing.T) {
+	tests := []struct {
+		name     string
+		reply    enroltest.Reply
+		wantErr  error
+		wantExit int
+	}{
+		{name: "a pull that ends well", reply: enroltest.Reply{Text: "pulled\n"}},
+		{name: "a pull that fails", reply: enroltest.Reply{Status: 1}, wantExit: 1},
+		{name: "a pull that prints more than the cap", reply: enroltest.Reply{Text: strings.Repeat("a", maxPullOutput+1)}, wantErr: ownerssh.ErrTooLong},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := newRig(t, false)
+			r.host.Script(pullCommand, tt.reply)
+			s, err := OpenSession(r.probeConfig(), testTarget, r.host.HostKey.PublicKey())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = s.Close() }()
+			err = Pull(t.Context(), s)
+			var exit *exec.ExitError
+			switch {
+			case tt.wantExit != 0 && (!errors.As(err, &exit) || exit.ExitCode() != tt.wantExit):
+				t.Errorf("Pull = %v, want a failed ssh that ended with %d", err, tt.wantExit)
+			case tt.wantExit == 0 && !errors.Is(err, tt.wantErr):
+				t.Errorf("Pull = %v, want %v", err, tt.wantErr)
+			}
+			if conns := r.host.Seen(); len(conns) != 1 || conns[0].Command != pullCommand {
+				t.Errorf("the host saw %+v, want 1 connection that ran %q", conns, pullCommand)
+			}
+		})
+	}
+}
+
+func TestRollbackTakesOnlyARolledBackAnswer(t *testing.T) {
+	tests := []struct {
+		name    string
+		reply   enroltest.Reply
+		wantErr error
+		wantIn  string
+	}{
+		{name: "rolled back, with status 0", reply: enroltest.Reply{Text: `{"rolled_back":true,"v":1}` + "\n"}},
+		{name: "pending, with the status that the host fails with", reply: enroltest.Reply{Text: `{"pending":true,"rolled_back":false,"v":1}` + "\n", Stderr: "tlmaccess-apply: the rollback is pending\n", Status: 1},
+			wantErr: ErrRollbackPending, wantIn: `"tlmaccess-apply: the rollback is"`},
+		{name: "rolled back, with a status other than 0", reply: enroltest.Reply{Text: `{"rolled_back":true,"v":1}` + "\n", Status: 1}, wantErr: ErrNotRolledBack, wantIn: "exit status 1"},
+		{name: "sudo that wants a password", reply: enroltest.Reply{Stderr: "sudo: a password is required\n", Status: 1}, wantErr: ErrNotRolledBack, wantIn: `"sudo: a password is required"`},
+		{name: "an answer that is not the host's", reply: enroltest.Reply{Text: "ok\n"}, wantErr: ErrNotRolledBack, wantIn: "not one that tilism reads"},
+		{name: "an answer of version 2", reply: enroltest.Reply{Text: `{"rolled_back":true,"v":2}` + "\n"}, wantErr: ErrNotRolledBack, wantIn: "not one that tilism reads"},
+		{name: "an answer over the cap", reply: enroltest.Reply{Text: strings.Repeat("a", hostanswer.MaxAnswer+1)}, wantErr: ownerssh.ErrTooLong},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := newRig(t, false)
+			r.host.Script(rollbackCommand, tt.reply)
+			s, err := OpenSession(r.probeConfig(), testTarget, r.host.HostKey.PublicKey())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = s.Close() }()
+			err = Rollback(t.Context(), s)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("Rollback = %v, want %v", err, tt.wantErr)
+			}
+			if err != nil && !strings.Contains(err.Error(), tt.wantIn) {
+				t.Errorf("the error %q does not hold %q", err, tt.wantIn)
+			}
+			if conns := r.host.Seen(); len(conns) != 1 || conns[0].Command != rollbackCommand {
+				t.Errorf("the host saw %+v, want 1 connection that ran %q", conns, rollbackCommand)
+			}
+		})
+	}
+}
+
+func anchorOf(t *testing.T) hostanchor.Anchor {
+	t.Helper()
+	head := headOf(signerOf(t, 1), signerOf(t, 2))
+	head.Tenant, head.AdminThreshold = tenant, 2
+	service, err := svc.New("https://coordinator.example.com", coordinatorPin, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := NewAnchor(head, service, host, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}

@@ -1,0 +1,298 @@
+// Package cmdtab is the tilism command table and what reads it: the parser, the help text and the exit codes. The table
+// is data, each entry only points at a hand-written handler, and feature packages never import this one.
+package cmdtab
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/tilism-labs/tilism-access/internal/client/keys"
+	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tilism-access/internal/client/machine"
+)
+
+const Description = "tilism access: the owner and agent command line"
+
+type Set uint8
+
+// The command sets. Plumbing is the agent machine's own helpers (ssh, hook, mcp), and Shared is what every machine has
+// whatever its mode.
+const (
+	Owner Set = 1 << iota
+	Agent
+	Server
+	Plumbing
+	Shared
+)
+
+type Kind uint8
+
+const (
+	Bool Kind = iota
+	String
+	Int
+)
+
+type Flag struct {
+	Name  string
+	Kind  Kind
+	Count int
+	Value string
+	Help  string
+}
+
+func (f Flag) arity() int {
+	if f.Kind == Bool {
+		return 0
+	}
+	return max(f.Count, 1)
+}
+
+type Raw uint8
+
+// RawNone reads everything. RawGrammar reads only the global flags and leaves the rest, in order, to the handler,
+// for commands with a grammar of their own such as init. RawPass leaves everything after the command name to the
+// handler, for ssh, run, hook and mcp, which pass their arguments to another program.
+const (
+	RawNone Raw = iota
+	RawGrammar
+	RawPass
+)
+
+// Handler runs a command. A nil error is exit 0, and an *ExitError chooses the code.
+type Handler func(ctx context.Context, c *Call) error
+
+// Tool is an MCP tool bound to a handler of its own, never to the command's whole handler.
+type Tool struct {
+	Name    string
+	Handler Handler
+}
+
+type Entry struct {
+	Name    string
+	Sets    Set
+	Summary string
+	Args    string
+	Flags   []Flag
+	Output  string
+	Example string
+	MCP     *Tool
+	Hidden  bool
+	Raw     Raw
+	// ToolExit lets the handler choose any exit code, because hook returns its tool's. Other commands are held to 0 to 6.
+	ToolExit bool
+	Handler  Handler
+}
+
+type Table []Entry
+
+type Call struct {
+	Entry       *Entry
+	Table       Table
+	Modes       Set
+	Args        []string
+	Raw         []string
+	Machine     machine.Machine
+	Admin       keys.Admin
+	State       string
+	AgentDir    string
+	Quiet       bool
+	Stdin       io.Reader
+	Stdout      io.Writer
+	Stderr      io.Writer
+	flags       map[string][]string
+	controlling func() bool
+}
+
+func (c *Call) Has(name string) bool { _, ok := c.flags[name]; return ok }
+
+func (c *Call) Values(name string) []string { return c.flags[name] }
+
+func (c *Call) Int(name string) int {
+	if v := c.flags[name]; len(v) > 0 {
+		n, _ := strconv.Atoi(v[0])
+		return n
+	}
+	return 0
+}
+
+type Env struct {
+	Modes Set
+	// Machine is what the mode commands work on. Only they read it, so a table that has none of them takes the zero
+	// value.
+	Machine  machine.Machine
+	Admin    keys.Admin
+	Stdin    io.Reader
+	Stdout   io.Writer
+	Stderr   io.Writer
+	Terminal bool
+	// ControllingTerminal is whether /dev/tty opens as a terminal. nil means [tty.Controlling], and only a test sets it, so
+	// that no test depends on the terminal that runs it.
+	ControllingTerminal func() bool
+}
+
+// Exit codes, the same for every command. exitCodes lists them with their meanings.
+const (
+	ExitDone    = 0
+	ExitFailed  = 1
+	ExitUsage   = 2
+	ExitLook    = 3
+	ExitWaiting = 4
+	ExitDenied  = 5
+	ExitExpired = 6
+	ExitBusy    = 75
+	ExitLocked  = 77
+)
+
+type exitInfo struct {
+	code    int
+	meaning string
+}
+
+// exitCodes is the one list of the codes. Dispatch accepts only these from a handler, and `help exit-codes` prints
+// them. It is a function so that no caller can change the list.
+func exitCodes() []exitInfo {
+	return []exitInfo{
+		{ExitDone, "done"},
+		{ExitFailed, "error"},
+		{ExitUsage, "usage error"},
+		{ExitLook, "done, but something needs a look (an item refused inside a run that finished, drift, danger)"},
+		{ExitWaiting, "still waiting (wait, and request without --wait, and publish of a change that needs more of your admin keys)"},
+		{ExitDenied, "denied"},
+		{ExitExpired, "expired"},
+		{ExitBusy, "another tilism command holds this machine's lock: try again when it ends"},
+		{ExitLocked, "this device's read key is locked, before anything was changed: run tilism key unlock"},
+	}
+}
+
+// ExitError carries an exit code. A nil Err exits with the code and prints nothing.
+type ExitError struct {
+	Code int
+	Err  error
+}
+
+func (e *ExitError) Error() string {
+	if e.Err == nil {
+		return ""
+	}
+	return e.Err.Error()
+}
+
+func (e *ExitError) Unwrap() error { return e.Err }
+
+// Refusals of the parser. Each exits 2.
+var (
+	ErrUnknownCommand = errors.New("unknown command")
+	ErrUnknownFlag    = errors.New("unknown flag")
+	ErrFlagValue      = errors.New("bad flag value")
+)
+
+// Dispatch parses args against the table, runs the command, and returns the exit code. It is the only place a handler's
+// error becomes a line on stderr and a code.
+func Dispatch(ctx context.Context, t Table, env Env, args []string) int {
+	p, err := t.parse(args)
+	if err != nil {
+		say(env.Stderr, "tilism: %v\n", err)
+		if errors.Is(err, ErrUnknownCommand) {
+			t.writeHelp(env.Stderr, env.Modes)
+		}
+		return ExitUsage
+	}
+	if code, asked := t.answerHelp(env, p); asked {
+		return code
+	}
+	c := p.call
+	c.Entry, c.Table, c.Modes, c.Machine, c.Admin = p.entry, t, env.Modes, env.Machine, env.Admin
+	c.Stdin, c.Stdout, c.Stderr, c.controlling = env.Stdin, env.Stdout, env.Stderr, env.ControllingTerminal
+	err = p.entry.Handler(ctx, &c)
+	if msg := strings.TrimSpace(errText(err)); msg != "" {
+		reportError(env.Stderr, runtime.GOOS, msg, env.Terminal)
+	}
+	return exitCode(err, p.entry.ToolExit)
+}
+
+func reportError(w io.Writer, goos, msg string, terminal bool) {
+	say(w, "tilism: %s\n", msg)
+	if hint := LocalNetworkHint(goos, msg, terminal); hint != "" {
+		say(w, "%s\n", hint)
+	}
+}
+
+// answerHelp prints the help a parsed command line asked for, and reports whether it did. A noun with no command
+// under it is a usage error, and so is anything but --help after it.
+func (t Table) answerHelp(env Env, p *parsed) (code int, asked bool) {
+	switch {
+	case p.noun != "" && !p.help:
+		say(env.Stderr, "tilism: %s needs a command. Run tilism help %s to list them.\n", p.noun, p.noun)
+		return ExitUsage, true
+	case p.noun != "":
+		t.writeNoun(env.Stdout, p.noun)
+	case p.entry == nil:
+		t.writeHelp(env.Stdout, env.Modes)
+	case p.help:
+		t.writeEntry(env.Stdout, p.entry)
+	default:
+		return ExitDone, false
+	}
+	return ExitDone, true
+}
+
+// exitCode is the one place that turns a handler's error into a code. A busy lock is [ExitBusy] and a locked read key is
+// [ExitLocked] whatever wraps them, so an adapter's ExitError can't hide them, and both promise that nothing was done.
+func exitCode(err error, anyCode bool) int {
+	if err == nil {
+		return ExitDone
+	}
+	if errors.Is(err, localstate.ErrBusy) {
+		return ExitBusy
+	}
+	if errors.Is(err, keys.ErrReadKeyLocked) {
+		return ExitLocked
+	}
+	var xe *ExitError
+	if errors.As(err, &xe) && (anyCode || slices.ContainsFunc(exitCodes(), func(c exitInfo) bool { return c.code == xe.Code })) {
+		return xe.Code
+	}
+	return ExitFailed
+}
+
+func errText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+func (e *Entry) allFlags() []Flag {
+	if e.Output == "" {
+		return e.Flags
+	}
+	return append(slices.Clone(e.Flags), Flag{Name: "json", Kind: Bool, Help: "print the resource's fields as JSON"})
+}
+
+func say(w io.Writer, format string, a ...any) { _, _ = fmt.Fprintf(w, format, a...) }
+
+func (t Table) Tools() []Tool {
+	var tools []Tool
+	for _, e := range t {
+		if e.MCP != nil {
+			tools = append(tools, *e.MCP)
+		}
+	}
+	return tools
+}
+
+func (t Table) find(name string) *Entry {
+	for i := range t {
+		if t[i].Name == name {
+			return &t[i]
+		}
+	}
+	return nil
+}

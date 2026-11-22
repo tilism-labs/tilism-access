@@ -1,0 +1,221 @@
+//! What the caller tells the decoder about 1 helper invocation, besides the bytes on stdin.
+
+use std::fmt;
+use std::sync::Arc;
+
+use crate::bundles::{BundleStore, Bundles};
+use crate::follow::Origin;
+use crate::head::{BundleHead, PolicyHead};
+use crate::key_line::KeyLine;
+use crate::names::check_tenant_uuid;
+use crate::refusal::Refusal;
+
+/// Which of the device's keys a call uses. The admin key signs every owner document. The read key signs only the tokens
+/// and the agent revocation that `namespaces` lists for it, and never a certificate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyRole {
+    Admin,
+    Read,
+}
+
+impl fmt::Display for KeyRole {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Admin => "admin",
+            Self::Read => "read",
+        })
+    }
+}
+
+/// The helper subcommands that read stdin (spec/signer.md, "The subcommands"), and `forget-first-publish`, which reads
+/// none. The batch subcommands join when the issue that decodes them lands, and a caller must match this enum with a
+/// refusing arm for the ones it does not know.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Subcommand {
+    /// `sign`. With `message_stdin`, stdin is the 4-byte big-endian length of an SSHSIG preimage, the preimage, then
+    /// the message to the end of input. Without it, stdin is certificate bytes.
+    Sign { message_stdin: bool },
+    /// `sign-publish`. Stdin is the chunks of a publish after the first (signer.md, "`sign-publish`"), at most
+    /// [`crate::BATCH_LIMIT`] bytes. It needs the admin key and the policy that this machine last signed or followed.
+    SignPublish,
+    /// `sign-first-publish`. Stdin is the chunks of `sign-publish`, which the first publish of a tenant may carry in
+    /// full (signer.md, "`sign-first-publish`"), at most [`crate::BATCH_LIMIT`] bytes. It needs the admin key and no
+    /// stored policy.
+    SignFirstPublish,
+    /// `sign-host-certs`. Stdin is the request line, the 4 chunks of the policy pair of the `sign-publish` that follows,
+    /// its n bundles with no `host_cert`, its k host-key pairs and the bytes to sign of each host certificate, at most
+    /// [`crate::BATCH_LIMIT`] bytes. It needs the admin key and the policy that this machine last signed or followed.
+    ///
+    /// The answer holds the nonce of the request, which the app keeps (see [`crate::HostCerts`]). The decoder holds no
+    /// state, so the app refuses a nonce it has seen, and spends the nonce before it shows the approval.
+    SignHostCerts,
+    /// `forget-first-publish <hash>`, where `hash` is the argument as the caller was given it. Stdin is not read. It
+    /// needs the admin key and the policy that this machine last signed, which must be version 1, have this hash and
+    /// not be one that a `follow` saw published ([`Context::with_baseline_origin`]), and it signs nothing: the answer
+    /// holds the approval and no document to sign.
+    ForgetFirstPublish { hash: String },
+}
+
+/// What the decoder knows about the call besides stdin. Build it with [`Context::new`], so that a field added later
+/// does not break a caller.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct Context {
+    /// The key this call signs with.
+    pub role: KeyRole,
+    /// The public key of that key. A certificate is signed only when it names this key, in the same wire form, as its
+    /// signature key, because a certificate that names another signer, or the same secret in another form (a FIDO
+    /// twin), would be one that this signature does not make.
+    pub key: KeyLine,
+    /// The helper's clock, in whole Unix seconds. A token that the key signs without asking the owner is held to it,
+    /// so that the helper does not sign a token for a time that is not near.
+    pub now: i64,
+    /// The policy that this machine last signed, which a policy document is described as a change against. It is
+    /// `None` until this machine has signed one, and then the document is described in full. The app owns the rule
+    /// that no policy goes back to a lower version or changes at its own version; the decoder describes what it is
+    /// given and holds the head to what it can check from the head itself. A key list is signed only as the list of
+    /// this policy, so with `None` a key list is refused.
+    pub policy: Option<PolicyHead>,
+    /// How the app came to hold `policy`, which only `forget-first-publish` reads. Private, so that the only way to set
+    /// it is [`Context::with_baseline_origin`].
+    baseline_origin: Option<Origin>,
+    /// The coordinator's ID of the tenant that this device is enrolled in, which is also the `tenant` of every policy
+    /// document (README.md, "Terms"). The stored policy's own `tenant` binds a token when there is one, and this binds
+    /// it when there is none. Private, so that the only way to set it is [`Context::with_tenant`], which holds it to its
+    /// grammar.
+    tenant: Option<String>,
+    /// Where the head of a server's grants chain is asked for, once the decoder knows the
+    /// server. `None` when the app keeps none, and then a grants document is described in full. Private, so that the only
+    /// way to set it is [`Context::with_bundles`].
+    bundles: Option<Bundles>,
+    /// The certificate record of `sign-host-certs` (signer.md, "`sign-host-certs`"): the SHA-256 of the bytes to sign of
+    /// each certificate that this helper signed in its last 15 minutes. Private, so that the only way to set it is
+    /// [`Context::with_certificate_record`].
+    certificate_record: Vec<[u8; 32]>,
+}
+
+impl Context {
+    /// A call that signs with the key `key`, which holds `role`, at the time `now` in whole Unix seconds (the helper's
+    /// clock, with any fraction dropped). It has no default, so that no caller builds a context that skips the clock.
+    /// It holds no stored policy until [`Context::with_policy`] gives it one.
+    #[must_use]
+    pub fn new(role: KeyRole, key: &KeyLine, now: i64) -> Self {
+        Self {
+            role,
+            key: key.clone(),
+            now,
+            policy: None,
+            baseline_origin: None,
+            tenant: None,
+            bundles: None,
+            certificate_record: Vec::new(),
+        }
+    }
+
+    /// The same call with `record` as the certificate record of `sign-host-certs`: the SHA-256 of the bytes to sign of
+    /// each host certificate that this helper signed in its last 15 minutes. A bundle of a `sign-publish` that carries
+    /// a `host_cert` is signed only when the hash of that certificate's bytes to sign is in the record and its
+    /// signature verifies under this call's key, and with no record every such bundle is refused. The app keeps the
+    /// record, drops what is older than 15 minutes, and spends it after the request.
+    ///
+    /// # Errors
+    ///
+    /// [`Refusal::CertificateRecord`] when a hash of `record` is not 32 bytes. It never becomes a shorter record, which
+    /// would refuse a certificate that the helper signed.
+    pub fn with_certificate_record<H: AsRef<[u8]>>(
+        mut self,
+        record: impl IntoIterator<Item = H>,
+    ) -> Result<Self, Refusal> {
+        self.certificate_record = record
+            .into_iter()
+            .map(|hash| <[u8; 32]>::try_from(hash.as_ref()).map_err(|_| Refusal::CertificateRecord))
+            .collect::<Result<_, _>>()?;
+        Ok(self)
+    }
+
+    /// The hashes of [`Context::with_certificate_record`], which are none when the caller gave none.
+    pub(crate) fn certificate_record(&self) -> &[[u8; 32]] {
+        &self.certificate_record
+    }
+
+    /// The same call with `store` as where the base of a server's grants documents is asked for. A grants document is
+    /// described as what it changes against that base when it follows or replaces it, and in full otherwise. It is
+    /// refused when the store fails, or when what it gives is not a grants document of that server at the version it
+    /// says. A grants document is also refused unless it is tied to the stored policy ([`Context::with_policy`]),
+    /// whether or not a store is given.
+    #[must_use]
+    pub fn with_bundles(mut self, store: Arc<dyn BundleStore>) -> Self {
+        self.bundles = Some(Bundles::new(store));
+        self
+    }
+
+    /// The same call with `head` as the policy that this machine last signed. A policy document is then described as
+    /// what it changes against `head`, and is refused when `head` is not a policy that hashes to its hash, when the
+    /// document does not follow it, or when it is for another tenant. Every admin sign is also refused unless this
+    /// call's key is an admin key of `head`, because no verifier accepts the signature of another key. The key is
+    /// compared by its wire encoding, so the FIDO twin of an admin key is refused. A `tlmaccess-key-check` sign is the
+    /// exception, since the owner's new admin key signs it before any policy lists the key.
+    #[must_use]
+    pub fn with_policy(mut self, head: PolicyHead) -> Self {
+        self.policy = Some(head);
+        self
+    }
+
+    /// The same call with `origin` as how the app came to hold the policy of [`Context::with_policy`], which is what it
+    /// stores with that baseline for `follow` (see [`crate::follow::Baseline`]). `forget-first-publish` refuses a baseline
+    /// that `origin` says the coordinator published: one that `follow` took, or one that this Mac signed and a `follow`
+    /// has matched since. With no origin, the baseline is taken as unpublished, so an app that can tell gives it.
+    #[must_use]
+    pub fn with_baseline_origin(mut self, origin: Origin) -> Self {
+        self.baseline_origin = Some(origin);
+        self
+    }
+
+    /// The origin that [`Context::with_baseline_origin`] set, or `None` when the caller gave none.
+    #[must_use]
+    pub fn baseline_origin(&self) -> Option<&Origin> {
+        self.baseline_origin.as_ref()
+    }
+
+    /// The same call with `id` as the tenant that this device is enrolled in. A read or call token is then signed only
+    /// for that tenant (readauth.md, "What a call holds a token to"), and a stored policy of another tenant refuses
+    /// every token.
+    ///
+    /// # Errors
+    ///
+    /// [`Refusal::TenantId`] when `id` is not a UUID of 36 bytes in lower case. It never becomes "no tenant", which
+    /// would let every token through.
+    pub fn with_tenant(mut self, id: &str) -> Result<Self, Refusal> {
+        check_tenant_uuid(id).map_err(|_| Refusal::TenantId)?;
+        self.tenant = Some(id.to_owned());
+        Ok(self)
+    }
+
+    /// The tenant ID that [`Context::with_tenant`] set, or `None` when the caller gave none.
+    #[must_use]
+    pub fn tenant(&self) -> Option<&str> {
+        self.tenant.as_deref()
+    }
+
+    /// The same call with no store of grants bases, so that every grants document is described in full. A first publish
+    /// has nothing before it for any document to follow.
+    pub(crate) fn without_bundles(&self) -> Self {
+        Self {
+            bundles: None,
+            ..self.clone()
+        }
+    }
+
+    /// The base that the store of [`Context::with_bundles`] holds for `server` (see [`BundleStore::stored`]). It is
+    /// `None` when the store has none or the context has no store.
+    ///
+    /// # Errors
+    ///
+    /// Whatever the store refuses with.
+    pub(crate) fn stored_bundle(&self, server: &str) -> Result<Option<BundleHead>, Refusal> {
+        self.bundles
+            .as_ref()
+            .map_or(Ok(None), |bundles| bundles.stored(server))
+    }
+}

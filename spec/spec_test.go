@@ -1,0 +1,298 @@
+package spec
+
+import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+	"testing"
+
+	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/reflect/protoregistry"
+
+	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
+	"github.com/tilism-labs/tilism-access/pkg/hostreport"
+	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	_ "github.com/tilism-labs/tilism-access/pkg/proto/agent/v1"
+	_ "github.com/tilism-labs/tilism-access/pkg/proto/approver/v1"
+	_ "github.com/tilism-labs/tilism-access/pkg/proto/ca/v1"
+	_ "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
+	_ "github.com/tilism-labs/tilism-access/pkg/proto/hostsync/v1"
+	_ "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tilism-access/testvectors"
+)
+
+func read(t *testing.T, name string) string {
+	t.Helper()
+	b, err := fs.ReadFile(os.DirFS("."), name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func markdown(t *testing.T) []string {
+	t.Helper()
+	names, err := filepath.Glob("*.md")
+	if err != nil || len(names) == 0 {
+		t.Fatalf("no Markdown files in the spec directory: %v", err)
+	}
+	return names
+}
+
+var vectorRef = regexp.MustCompile(`\[vector: ([a-z]+)/([A-Za-z0-9._-]+)\]`)
+
+func TestEveryVectorReferenceResolvesToACaseOfTheCorpus(t *testing.T) {
+	ids := map[string]map[string]bool{}
+	for _, name := range markdown(t) {
+		text := read(t, name)
+		if name != "README.md" {
+			if open, ok := strings.Count(text, "[vector: "), len(vectorRef.FindAllString(text, -1)); open != ok {
+				t.Errorf("%s: %d vector references are written, and %d have the form [vector: <family>/<case id>]", name, open, ok)
+			}
+		}
+		for _, m := range vectorRef.FindAllStringSubmatch(text, -1) {
+			family, id := m[1], m[2]
+			if ids[family] == nil {
+				cases, err := testvectors.Load(family)
+				if err != nil {
+					t.Errorf("%s: %s names the family %q, which does not load: %v", name, m[0], family, err)
+					continue
+				}
+				ids[family] = map[string]bool{}
+				for _, c := range cases {
+					ids[family][c.ID] = true
+				}
+			}
+			if !ids[family][id] {
+				t.Errorf("%s: %s names a case that the %s family does not have", name, m[0], family)
+			}
+		}
+	}
+}
+
+func jsonExamples(t *testing.T, name string) []string {
+	t.Helper()
+	var examples []string
+	for _, m := range regexp.MustCompile("(?s)```json\n(.*?)\n```").FindAllStringSubmatch(read(t, name), -1) {
+		examples = append(examples, m[1])
+	}
+	return examples
+}
+
+func TestTheExamplesOfTheAgentDocumentsDecode(t *testing.T) {
+	examples := jsonExamples(t, "agentdoc.md")
+	if len(examples) != 5 {
+		t.Fatalf("agentdoc.md has %d examples, want 5", len(examples))
+	}
+	if _, err := agentdoc.DecodeSeal([]byte(examples[4])); err != nil {
+		t.Errorf("the seal example: %v", err)
+	}
+	if _, err := agentdoc.DecodeRequest([]byte(examples[0])); err != nil {
+		t.Errorf("the request example: %v", err)
+	}
+	if _, err := agentdoc.DecodeAsk([]byte(examples[1])); err != nil {
+		t.Errorf("the ask example: %v", err)
+	}
+	if _, err := agentdoc.DecodeInvite([]byte(examples[2])); err != nil {
+		t.Errorf("the invite example: %v", err)
+	}
+	if _, err := agentdoc.DecodeJoin([]byte(examples[3])); err != nil {
+		t.Errorf("the join example: %v", err)
+	}
+}
+
+func TestTheExamplesOfTheHostReportsDecode(t *testing.T) {
+	examples := jsonExamples(t, "hostreport.md")
+	if len(examples) != 4 {
+		t.Fatalf("hostreport.md has %d examples, want 4", len(examples))
+	}
+	if _, err := hostreport.DecodeApplied([]byte(examples[0])); err != nil {
+		t.Errorf("the applied-state example: %v", err)
+	}
+	if _, err := hostreport.DecodeLogins([]byte(examples[1])); err != nil {
+		t.Errorf("the login example: %v", err)
+	}
+	if _, err := hostreport.DecodeClaims([]byte(examples[2])); err != nil {
+		t.Errorf("the claim example: %v", err)
+	}
+	if _, err := hostreport.DecodeKeyDoc([]byte(examples[3])); err != nil {
+		t.Errorf("the host key document example: %v", err)
+	}
+}
+
+func TestTheExampleOfTheKeyListDecodesAndNamesTheSmallestPolicy(t *testing.T) {
+	text := read(t, "policydoc.md")
+	smallest := regexp.MustCompile("(?s)```\n(.*?)\n```").FindStringSubmatch(text)
+	lines, _ := section(text, "Example")
+	example := regexp.MustCompile("(?s)```json\n(.*?)\n```").FindStringSubmatch(strings.Join(lines, "\n"))
+	if smallest == nil || example == nil {
+		t.Fatal("policydoc.md has no smallest policy document or no example of a key list")
+	}
+	kl, err := policydoc.DecodeKeyList([]byte(example[1]))
+	if err != nil {
+		t.Fatalf("the key list example: %v", err)
+	}
+	if want := policydoc.Hash([]byte(smallest[1])); kl.Policy != want {
+		t.Errorf("the key list example names the policy %s, and the smallest policy document hashes to %s", kl.Policy, want)
+	}
+}
+
+func TestTheExampleOfTheKeyHandleDocumentDecodesAndNamesTheCorpusKey(t *testing.T) {
+	lines, ok := section(read(t, "policydoc.md"), "Example of a key handle document")
+	example := regexp.MustCompile("(?s)```json\n(.*?)\n```").FindStringSubmatch(strings.Join(lines, "\n"))
+	if !ok || example == nil {
+		t.Fatal("policydoc.md has no example of a key handle document")
+	}
+	d, err := policydoc.DecodeHandleDoc([]byte(example[1]))
+	if err != nil {
+		t.Fatalf("the key handle document example: %v", err)
+	}
+	pub, err := os.ReadFile("../testvectors/sshsig/pub/sk-ecdsa-sha512-authored.pub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := strings.TrimSpace(string(pub)); d.Key != want {
+		t.Errorf("the example names the key %s, and the spec says it is %s", d.Key, want)
+	}
+}
+
+func section(text, heading string) (lines []string, ok bool) {
+	in := false
+	for line := range strings.SplitSeq(text, "\n") {
+		switch {
+		case line == "### "+heading:
+			in, ok = true, true
+		case in && strings.HasPrefix(line, "#"):
+			return lines, ok
+		case in:
+			lines = append(lines, line)
+		}
+	}
+	return lines, ok
+}
+
+// refusalFiles are the files that must list the sentinels of each package, by its directory. The decoder's sentinels are
+// also in canonical-form.md, and each package lists the ones it re-exports in its own file.
+var refusalFiles = map[string][]string{
+	"../pkg/bundle":      {"bundle.md", "revocation.md", "canonical-form.md"},
+	"../pkg/policydoc":   {"policydoc.md"},
+	"../pkg/hostreport":  {"hostreport.md"},
+	"../pkg/agentdoc":    {"agentdoc.md"},
+	"../pkg/sshsig":      {"sshsig.md"},
+	"../pkg/readauth":    {"readauth.md"},
+	"../pkg/approval":    {"proto.md"},
+	"../pkg/routinecert": {"proto.md"},
+}
+
+func sentinels(t *testing.T, dir string) []string {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no Go files in %s: %v", dir, err)
+	}
+	var out []string
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), f, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range file.Decls {
+			gd, ok := d.(*ast.GenDecl)
+			if !ok || gd.Tok != token.VAR {
+				continue
+			}
+			for _, s := range gd.Specs {
+				vs, ok := s.(*ast.ValueSpec)
+				if !ok {
+					continue
+				}
+				for _, n := range vs.Names {
+					if n.IsExported() && strings.HasPrefix(n.Name, "Err") {
+						out = append(out, strings.TrimPrefix(n.Name, "Err"))
+					}
+				}
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// refusalText returns the text of files, each followed by a newline so that the last line of one file never joins the
+// first line of the next.
+func refusalText(t *testing.T, files []string) string {
+	t.Helper()
+	var text string
+	for _, f := range files {
+		text += read(t, f) + "\n"
+	}
+	return text
+}
+
+var tableRowName = regexp.MustCompile("(?m)^\\| `([^`]+)` \\|")
+
+func refusalRows(text string) []string {
+	var rows []string
+	for _, m := range tableRowName.FindAllStringSubmatch(text, -1) {
+		rows = append(rows, m[1])
+	}
+	return rows
+}
+
+func TestEveryRefusalOfEveryPackageHasARowInItsFile(t *testing.T) {
+	for dir, files := range refusalFiles {
+		rows := refusalRows(refusalText(t, files))
+		names := sentinels(t, dir)
+		if len(names) == 0 {
+			t.Errorf("%s declares no exported sentinel, so the test reads nothing", dir)
+		}
+		for _, name := range names {
+			if !slices.Contains(rows, name) {
+				t.Errorf("%s: no table row for the refusal %s in %s", dir, name, strings.Join(files, " or "))
+			}
+		}
+	}
+}
+
+// refusalNormalForm returns an enum value of the owner schema without its REFUSAL_ prefix and its underscores. Go names
+// use Go initialisms (OpenSSHRefused, IDMismatch), so the two are compared with case folded, which a CamelCase
+// conversion could not guarantee.
+func refusalNormalForm(value string) string {
+	return strings.ReplaceAll(strings.TrimPrefix(value, "REFUSAL_"), "_", "")
+}
+
+func TestEveryValueOfTheRefusalEnumNamesARowOfARefusalFile(t *testing.T) {
+	d, err := protoregistry.GlobalFiles.FindDescriptorByName("tilism.access.owner.v1.Refusal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	enum, ok := d.(protoreflect.EnumDescriptor)
+	if !ok {
+		t.Fatalf("%s is not an enum", d.FullName())
+	}
+	values := enum.Values()
+	var rows []string
+	for _, files := range refusalFiles {
+		rows = append(rows, refusalRows(refusalText(t, files))...)
+	}
+	for i := 1; i < values.Len(); i++ { // value 0 is REFUSAL_UNSPECIFIED, which names no refusal
+		value := string(values.Get(i).Name())
+		form := refusalNormalForm(value)
+		if !slices.ContainsFunc(rows, func(row string) bool { return strings.EqualFold(row, form) }) {
+			t.Errorf("%s: no refusal file has a table row that matches %s with case folded", value, form)
+		}
+	}
+	if values.Len() < 2 {
+		t.Error("the Refusal enum has no value but the unspecified one, so the test reads nothing")
+	}
+}

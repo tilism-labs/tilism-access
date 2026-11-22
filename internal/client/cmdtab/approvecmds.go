@@ -1,0 +1,48 @@
+package cmdtab
+
+import (
+	"context"
+	"errors"
+
+	"github.com/tilism-labs/tilism-access/internal/client/approve"
+)
+
+// approveHandler is `tilism approve`. A change's ID (c-…) is a usage error.
+func approveHandler(ctx context.Context, c *Call) error {
+	if len(c.Args) != 1 {
+		return &ExitError{ExitUsage, errors.New("approve takes 1 request ID, r- and 32 hex digits. Run tilism help approve for its form")}
+	}
+	id, err := approve.ParseID(c.Args[0])
+	if err != nil {
+		return &ExitError{ExitUsage, err}
+	}
+	return approve.Approver{Admin: c.adminFor(), Yes: c.Has("yes")}.Approve(ctx, id)
+}
+
+func pendingHandler(ctx context.Context, c *Call) error {
+	if len(c.Args) > 0 {
+		return &ExitError{ExitUsage, errors.New("pending takes no arguments. Run tilism help pending for its form")}
+	}
+	return approve.Approver{Admin: c.adminFor(), JSON: c.Has("json")}.Pending(ctx)
+}
+
+// denyHandler is `tilism deny`. A change's ID (c-…) is `tilism change cancel`, which takes no note.
+func denyHandler(ctx context.Context, c *Call) error {
+	if len(c.Args) != 1 {
+		return &ExitError{ExitUsage, errors.New("deny takes 1 request ID, r- and 32 hex digits. Run tilism help deny for its form")}
+	}
+	id, err := approve.ParseID(c.Args[0])
+	switch {
+	case errors.Is(err, approve.ErrChangeID) && len(c.Values("note")) > 0:
+		return &ExitError{ExitUsage, errors.New("denying a change (c-…) is tilism change cancel, which takes no note")}
+	case errors.Is(err, approve.ErrChangeID):
+		return changeCancelHandler(ctx, c)
+	case err != nil:
+		return &ExitError{ExitUsage, err}
+	}
+	var note *string
+	if notes := c.Values("note"); len(notes) == 1 {
+		note = &notes[0]
+	}
+	return approve.Approver{Admin: c.adminFor()}.Deny(ctx, id, note)
+}

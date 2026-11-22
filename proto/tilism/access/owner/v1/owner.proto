@@ -1,0 +1,799 @@
+syntax = "proto3";
+
+package tilism.access.owner.v1;
+
+import "tilism/access/common/v1/common.proto";
+import "tilism/access/common/v1/options.proto";
+
+option go_package = "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1;ownerv1";
+
+// OwnerService is what the owner's CLI and Mac app call. A procedure marked NO_SIDE_EFFECTS takes a read token and every
+// other procedure takes a call token (readauth.md). The coordinator accepts either kind for any procedure of this
+// service when an admin key or a read key of the tenant's stored policy head signed it, expired head or not, and before
+// a head exists only when an admin key of the anchor signed it. GetKeyHandle is the one exception and takes no token.
+// Every call is unary and the caller sends JSON.
+service OwnerService {
+  // PublishPolicy uploads the next policy document, in the namespace tlmaccess-policy. The coordinator decides from the
+  // signatures on the document. A document whose signatures name another namespace, or more than 1, fails the call
+  // with invalid_argument. The key list that goes with the policy is part of the same decision, and nothing is stored
+  // when either is refused.
+  rpc PublishPolicy(PublishPolicyRequest) returns (PublishPolicyResponse) {
+    // A policy entry is as large as a grants entry, 4 MiB as base64 plus 16 signatures, 5,767,168. The key list entry
+    // beside it is at most 64 + 98,304 + 16 x 5,467 = 185,840, so the cap is 5,953,008.
+    option (tilism.access.common.v1.max_request_bytes) = 5953008;
+  }
+  // GetPolicy returns a stored policy document: the head, the version that is named, or the document of the hash that is
+  // named, which may be a live candidate.
+  rpc GetPolicy(GetPolicyRequest) returns (GetPolicyResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (tilism.access.common.v1.max_response_bytes) = 5767168;
+  }
+  // PublishGrants uploads a grants document in the namespace tlmaccess-grants. The server, the version and the previous
+  // link come from the verified document, never from the request. A document whose signatures name another namespace,
+  // or more than 1, fails the call with
+  // invalid_argument.
+  rpc PublishGrants(PublishGrantsRequest) returns (PublishGrantsResponse) {
+    option (tilism.access.common.v1.max_request_bytes) = 5767168;
+  }
+  // GetGrants returns a stored grants document of a server, the head when no hash is named. A hash may name a live
+  // candidate as well as a document of the chain.
+  rpc GetGrants(GetGrantsRequest) returns (GetGrantsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (tilism.access.common.v1.max_response_bytes) = 5767168;
+  }
+  // PostRecords uploads owner and agent revocation records, at most 16 per call. A record in another namespace, or 1
+  // whose signatures name more than 1, fails
+  // the whole call with invalid_argument, and a record that fails verification is refused alone.
+  rpc PostRecords(OwnerServicePostRecordsRequest) returns (OwnerServicePostRecordsResponse) {
+    // 16 record entries at 192 KiB each, plus the envelope, 3.25 MiB, so any 16 legal records fit.
+    option (tilism.access.common.v1.max_request_bytes) = 3407872;
+  }
+  // ListRecords pages through the stored records in ascending ID order.
+  rpc ListRecords(ListRecordsRequest) returns (ListRecordsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // ListHosts pages through the tenant's hosts. Everything in a row is advisory, and status takes its decisions from
+  // the host's verified report.
+  rpc ListHosts(ListHostsRequest) returns (ListHostsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // GetCoordinatorKeys returns the coordinator's public keys. It never creates or rotates a key.
+  rpc GetCoordinatorKeys(GetCoordinatorKeysRequest) returns (GetCoordinatorKeysResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // ListActivity pages through the activity log, newest first.
+  rpc ListActivity(ListActivityRequest) returns (ListActivityResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Narrow asks the coordinator to sign narrowing records for a scope.
+  rpc Narrow(NarrowRequest) returns (NarrowResponse) {
+    // At most 16 records of at most 192 KiB each as entries, the size that PostRecords takes for 16 records.
+    option (tilism.access.common.v1.max_response_bytes) = 3407872;
+  }
+  // GetHostReport returns the last applied-state report that the coordinator accepted from a host, as the host signed it.
+  rpc GetHostReport(GetHostReportRequest) returns (GetHostReportResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // PutHostKey uploads the host key document that the owner signed, in the namespace tlmaccess-host-key.
+  rpc PutHostKey(PutHostKeyRequest) returns (PutHostKeyResponse) {}
+  // GetHostKey returns the host key document that the coordinator holds for a host.
+  rpc GetHostKey(GetHostKeyRequest) returns (GetHostKeyResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // ListRequests pages through the tenant's requests that are in 1 state, the pending ones when no state is named,
+  // newest first as AgentService.ListRequests does.
+  rpc ListRequests(OwnerServiceListRequestsRequest) returns (OwnerServiceListRequestsResponse) {
+    // 100 requests at their largest, each about 16 KB as JSON, plus the envelope, as AgentService.ListRequests has.
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (tilism.access.common.v1.max_response_bytes) = 2097152;
+  }
+  // GetRequest returns 1 request of the tenant.
+  rpc GetRequest(OwnerServiceGetRequestRequest) returns (OwnerServiceGetRequestResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // ApproveRequest stores the owner's certificate for a pending request. The first approval or denial of a request wins.
+  rpc ApproveRequest(ApproveRequestRequest) returns (ApproveRequestResponse) {}
+  // DenyRequest denies a pending request. The denial is not signed, because the agent decides nothing from it.
+  rpc DenyRequest(DenyRequestRequest) returns (DenyRequestResponse) {}
+  // CreateInvite stores the invite that an admin key signed, in the namespace tlmaccess-agent-invite.
+  rpc CreateInvite(CreateInviteRequest) returns (CreateInviteResponse) {}
+  // GetInvite returns an invite as the owner signed it, with the join of the agent that used it.
+  rpc GetInvite(OwnerServiceGetInviteRequest) returns (OwnerServiceGetInviteResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // ListInvites pages through the tenant's invites, newest first by the ts of the invite document with the invite_id
+  // breaking a tie, so that a cursor stays stable. A row is advisory, and the device fetches the documents of the 1 it
+  // acts on.
+  rpc ListInvites(ListInvitesRequest) returns (ListInvitesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // WaitInvite is GetInvite held for up to 25 seconds, as AgentService.WaitRequest holds a request: it answers at once
+  // when the state differs from state_was, and otherwise when the state changes or the hold ends.
+  rpc WaitInvite(WaitInviteRequest) returns (WaitInviteResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // CancelInvite ends an open or joined invite. It spends nothing of its call token, because the token covers the body
+  // and a repeat of a cancel changes nothing (readauth.md lets such a handler skip the spend).
+  rpc CancelInvite(CancelInviteRequest) returns (CancelInviteResponse) {}
+  // ListKeyLists returns the latest key list that each admin key of the stored head signed, for a device that recovers.
+  rpc ListKeyLists(ListKeyListsRequest) returns (ListKeyListsResponse) {
+    // 16 lists of at most 72 KiB with 1 signature each, 1,661,360 encoded, and the envelope.
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (tilism.access.common.v1.max_response_bytes) = 1703936;
+  }
+  // ListLoginReports pages through the login reports or the claim reports that the coordinator holds for 1 host, each as
+  // the host signed it, oldest received first. The coordinator's word on them is advisory, and a reader verifies every
+  // report under the host key that it pinned.
+  rpc ListLoginReports(ListLoginReportsRequest) returns (ListLoginReportsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // PutKeyHandle uploads the key handle document that an admin key signed, in the namespace tlmaccess-key-handle. The
+  // label comes from the verified document, because the request carries none.
+  rpc PutKeyHandle(PutKeyHandleRequest) returns (PutKeyHandleResponse) {}
+  // GetKeyHandle returns the key handle document that the coordinator holds for a key of a tenant, found by the key's
+  // fingerprint and never listed. It is the one procedure of this service that takes no token, because a device that
+  // recovers may hold no key that the head trusts. The caller verifies the document under its own head's admin keys
+  // before it uses the handle. The NO_SIDE_EFFECTS marking only says that the call changes nothing.
+  rpc GetKeyHandle(GetKeyHandleRequest) returns (GetKeyHandleResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    // Anyone can call it, so the request is capped well under the default. The largest legal one is a tenant UUID of 36
+    // characters and a fingerprint of 50, and the cap is 256.
+    option (tilism.access.common.v1.max_request_bytes) = 256;
+  }
+  // ListChanges lists the live candidate policies of the tenant, so that a 2nd device finds a change that it can
+  // co-sign. Every column is advisory, and a device verifies each document that it fetches with GetPolicy by hash.
+  rpc ListChanges(ListChangesRequest) returns (ListChangesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // ListCandidateGrants pages through the live candidate grants documents of the tenant, or of 1 server. GetGrants
+  // with a row's hash gives the bytes.
+  rpc ListCandidateGrants(ListCandidateGrantsRequest) returns (ListCandidateGrantsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+}
+
+// UploadVerdict is the coordinator's decision on 1 uploaded document or record.
+enum UploadVerdict {
+  UPLOAD_VERDICT_UNSPECIFIED = 0;
+  // UPLOAD_VERDICT_STORED means the object is new, or merging the arrived signatures into the held copy added a signer, or
+  // the upload became the kept copy of a record.
+  UPLOAD_VERDICT_STORED = 1;
+  // UPLOAD_VERDICT_DUPLICATE means the coordinator held the object bytes already, and the merge added no signer, or the
+  // record did not become the kept copy, or the host key document is the one held. A merge that leaves more than 16
+  // keys is REFUSED with LIMIT instead. The count is of signatures that are not verified yet, and the 16 is the cap of
+  // the admin keys of policydoc.md and bundle.md.
+  UPLOAD_VERDICT_DUPLICATE = 2;
+  // UPLOAD_VERDICT_REFUSED means the upload failed verification or Parse, and the refusal field says why.
+  UPLOAD_VERDICT_REFUSED = 3;
+}
+
+// Refusal is the reason of a refused upload or narrowing. Each value is a name from the refusal tables of bundle.md,
+// revocation.md, canonical-form.md, policydoc.md, hostreport.md, sshsig.md or readauth.md, without the Err prefix, in
+// capitals with underscores. A name that only a host can give is left out. In the answer of Narrow, which no
+// table covers, SCOPE is a scope with no stored head, a ca that is not the routine_ca of every head in it, or a serial
+// entry, and CAP is a list of entries that needs more than 16 records. RELEASED (29) and REVOKED (30) come from the
+// routine CA's table in proto.md, and appear only in CAService's PostResultRequest. No response of OwnerService,
+// ApproverService or AgentService carries them, and their validators refuse both.
+enum Refusal {
+  REFUSAL_UNSPECIFIED = 0;
+  REFUSAL_NOT_CANONICAL = 1;
+  REFUSAL_DUPLICATE_KEY = 2;
+  REFUSAL_UNKNOWN_FIELD = 3;
+  REFUSAL_MISSING_FIELD = 4;
+  REFUSAL_FIELD_TYPE = 5;
+  REFUSAL_LIMIT = 6;
+  REFUSAL_UNKNOWN_NAMESPACE = 7;
+  REFUSAL_NAMESPACE = 8;
+  REFUSAL_NAME = 9;
+  REFUSAL_KEY = 10;
+  REFUSAL_INVALID = 11;
+  REFUSAL_SCOPE = 12;
+  REFUSAL_QUORUM = 13;
+  REFUSAL_STALE = 14;
+  REFUSAL_CHAIN = 15;
+  REFUSAL_STEP = 16;
+  REFUSAL_EXPIRED = 17;
+  REFUSAL_CAP = 18;
+  REFUSAL_NOT_NEWER = 19;
+  REFUSAL_ARMOR = 20;
+  REFUSAL_FORMAT = 21;
+  REFUSAL_HASH_ALGORITHM = 22;
+  REFUSAL_SIGNATURE_ALGORITHM = 23;
+  REFUSAL_UNTRUSTED_KEY = 24;
+  REFUSAL_BAD_SIGNATURE = 25;
+  REFUSAL_USER_PRESENCE = 26;
+  REFUSAL_OPENSSH_REFUSED = 27;
+  REFUSAL_WINDOW = 28;
+  REFUSAL_RELEASED = 29;
+  REFUSAL_REVOKED = 30;
+}
+
+// RequestState is where a request stands. EXPIRED is derived from the request's ts and the coordinator's clock when the
+// request is read, and never stored.
+enum RequestState {
+  REQUEST_STATE_UNSPECIFIED = 0;
+  REQUEST_STATE_PENDING = 1;
+  REQUEST_STATE_APPROVED = 2;
+  REQUEST_STATE_DENIED = 3;
+  REQUEST_STATE_EXPIRED = 4;
+}
+
+// InviteState is where an invite stands. OPEN and JOINED are the states that JoinInvite accepts, and CANCELLED is the
+// only final one, because APPROVED and EXPIRED are derived from the policy head and the clock each time the invite is
+// read.
+enum InviteState {
+  INVITE_STATE_UNSPECIFIED = 0;
+  INVITE_STATE_OPEN = 1;
+  INVITE_STATE_JOINED = 2;
+  INVITE_STATE_APPROVED = 3;
+  INVITE_STATE_CANCELLED = 4;
+  INVITE_STATE_EXPIRED = 5;
+}
+
+// AccessRequest is a stored request. It carries no id, because the request document holds it and the reader verifies
+// that document. AgentService, ApproverService and OwnerService all answer with it, so it is defined here, in the
+// package that the other 2 import.
+message AccessRequest {
+  // request is the request document, signed by the agent in the namespace tlmaccess-agent-request.
+  tilism.access.common.v1.Signed request = 1;
+  // state is the coordinator's word, and a reader decides nothing from it.
+  RequestState state = 2;
+  oneof approval {
+    // cert is the certificate as its signer made it. It is set when the state is APPROVED, and only then.
+    bytes cert = 3;
+    // denied_note is the reason that the owner gave to DenyRequest. A denial is not signed, so it is the coordinator's
+    // word, and a reader shows it as quoted text. It is set only when the state is DENIED.
+    string denied_note = 4;
+  }
+}
+
+message PublishPolicyRequest {
+  // policy is the policy document, signed in the namespace tlmaccess-policy.
+  tilism.access.common.v1.Entry policy = 1;
+  // keylist is the key list of the policy, signed in the namespace tlmaccess-keylist by the admin keys that signed the
+  // policy. It is an Entry because each of those keys signs the same bytes, and an Entry holds them once. It is required,
+  // because a device that recovers trusts the owner's keys only through it.
+  tilism.access.common.v1.Entry keylist = 2;
+}
+
+message PublishPolicyResponse {
+  UploadVerdict verdict = 1;
+  // refusal is set when the verdict is REFUSED, and only then.
+  optional Refusal refusal = 2;
+  // version is the version of the policy document, set when the verdict is not REFUSED.
+  optional uint64 version = 3;
+  // keylist_refused is true when the refusal is of the key list and false when it is of the policy, because both can
+  // fail with the same reason. It is true only when the verdict is REFUSED.
+  bool keylist_refused = 4;
+}
+
+message GetPolicyRequest {
+  // version names a stored version. It is absent for the head, and it is not sent with hash.
+  optional uint64 version = 1;
+  // hash names a document of the chain or a live candidate, as sha256: and 64 lowercase hex digits. It is absent for
+  // the head or a version, and it is not sent with version.
+  optional string hash = 2;
+}
+
+message GetPolicyResponse {
+  tilism.access.common.v1.Entry policy = 1;
+}
+
+message PublishGrantsRequest {
+  tilism.access.common.v1.Entry grants = 1;
+}
+
+message PublishGrantsResponse {
+  UploadVerdict verdict = 1;
+  // refusal is set when the verdict is REFUSED, and only then.
+  optional Refusal refusal = 2;
+  // hash is the hash of the grants document as sha256: and 64 lowercase hex digits, set when the verdict is not REFUSED.
+  optional string hash = 3;
+}
+
+message GetGrantsRequest {
+  // server is the server the grants document belongs to.
+  string server = 1;
+  // hash names a stored document. It is absent for the head, and it is not sent with if_not.
+  optional string hash = 2;
+  // if_not is a hash. When the head has it, the answer holds no document.
+  optional string if_not = 3;
+}
+
+message GetGrantsResponse {
+  // grants is unset only when the request had if_not and the head has that hash.
+  tilism.access.common.v1.Entry grants = 1;
+}
+
+// The service name is in the name of this message and of its response because the spec describes each message under a
+// heading of its short name, and HostSyncService has a PostRecordsRequest already.
+message OwnerServicePostRecordsRequest {
+  // entries are owner and agent records, 1 to 16 per call.
+  repeated tilism.access.common.v1.Entry entries = 1;
+}
+
+message RecordResult {
+  UploadVerdict verdict = 1;
+  // refusal is set when the verdict is REFUSED, and only then.
+  optional Refusal refusal = 2;
+}
+
+message OwnerServicePostRecordsResponse {
+  // results has 1 entry per uploaded record, in request order.
+  repeated RecordResult results = 1;
+}
+
+message ListRecordsRequest {
+  // after is the next of the previous page. It is absent for the first page.
+  optional string after = 1;
+  // server limits the page to the records of 1 server.
+  optional string server = 2;
+}
+
+message ListRecordsResponse {
+  // entries are records in ascending ID order. They may be empty at the end of the list. Their encoded sizes, as
+  // commonv1.EncodedLen counts them, total at most 512 KiB.
+  repeated tilism.access.common.v1.Entry entries = 1;
+  // next is the cursor for the next page. It is absent at the end of the list.
+  optional string next = 2;
+}
+
+enum HostState {
+  HOST_STATE_UNSPECIFIED = 0;
+  HOST_STATE_FRESH = 1;
+  HOST_STATE_STALE = 2;
+  HOST_STATE_OFF_CHAIN = 3;
+  HOST_STATE_NEVER_REPORTED = 4;
+}
+
+message Host {
+  string name = 1;
+  // enrolled_at is when the host was first enrolled, in Unix seconds, from 1 to 2^53-1.
+  uint64 enrolled_at = 2;
+  HostState state = 3;
+  // applied is the hash of the grants document that the host's last report named, as sha256: and 64 lowercase hex digits. It is
+  // absent for a host that never reported.
+  optional string applied = 4;
+}
+
+message ListHostsRequest {
+  optional string after = 1;
+  // limit is 1 to 1,000.
+  uint32 limit = 2;
+}
+
+message ListHostsResponse {
+  repeated Host hosts = 1;
+  optional string next = 2;
+}
+
+message GetCoordinatorKeysRequest {}
+
+message GetCoordinatorKeysResponse {
+  // sync_keys are the current sync keys, at most 4, each an ssh-ed25519 key line.
+  repeated string sync_keys = 1;
+  // next_sync_key is the key that the coordinator will sign with after the current ones, an ssh-ed25519 key line.
+  optional string next_sync_key = 2;
+  // narrowing_key is the key line of the narrowing key. It is absent when the coordinator has none.
+  optional string narrowing_key = 3;
+  // audit_head_keys are the current audit-head key and every earlier one, as key lines.
+  repeated string audit_head_keys = 4;
+}
+
+// ActivityKind is what an activity event records. The kinds of the activity log are here one to one, except that its
+// revoke is RECORDS_POSTED and NARROWED, and GRANTS_PUBLISHED, INVITE_CREATED, INVITE_CANCELLED and CANDIDATE_STORED
+// have no kind there. An invite's approval is derived from the policy head when it is read and writes no event of its
+// own, because the publish that approves it is POLICY_PUBLISHED. POLICY_PUBLISHED means that the policy
+// became the head, GRANTS_PUBLISHED that a grants document became the head or that Cosign stored a delegated one, and
+// CANDIDATE_STORED that a candidate was stored, or that a merge added a signer to the document or to its key list and
+// left it short of its quorum. A completing merge writes only the PUBLISHED kind (spec/proto.md, "Candidate documents").
+enum ActivityKind {
+  ACTIVITY_KIND_UNSPECIFIED = 0;
+  ACTIVITY_KIND_POLICY_PUBLISHED = 1;
+  ACTIVITY_KIND_GRANTS_PUBLISHED = 2;
+  ACTIVITY_KIND_RECORDS_POSTED = 3;
+  ACTIVITY_KIND_NARROWED = 4;
+  ACTIVITY_KIND_HOST_ENROLLED = 5;
+  ACTIVITY_KIND_LOGIN = 6;
+  ACTIVITY_KIND_REQUEST_CREATED = 7;
+  ACTIVITY_KIND_REQUEST_APPROVED = 8;
+  ACTIVITY_KIND_BREAKGLASS_APPROVED = 9;
+  ACTIVITY_KIND_REQUEST_DENIED = 10;
+  ACTIVITY_KIND_KEYS_CHANGED = 11;
+  ACTIVITY_KIND_INVITE_CREATED = 12;
+  ACTIVITY_KIND_INVITE_CANCELLED = 13;
+  ACTIVITY_KIND_CANDIDATE_STORED = 14;
+}
+
+// ActivityEvent names what changed (record IDs, entry counts, a document hash and version) and never copies the edit,
+// which the signed records already hold. It is at most 4,096 bytes, counted by ownerv1.EventLen.
+message ActivityEvent {
+  // at is Unix seconds.
+  uint64 at = 1;
+  ActivityKind kind = 2;
+  // actor is an agent name, owner, console, or the key ID of a login's certificate.
+  string actor = 3;
+  // subject is what the event was done to, such as account@host or policy v3.
+  string subject = 4;
+  // detail is short text, absent when the event has none.
+  optional string detail = 5;
+}
+
+message ListActivityRequest {
+  optional string after = 1;
+  // kinds limits the page to these kinds, at most 16. It is empty for every kind.
+  repeated ActivityKind kinds = 2;
+  // limit is 1 to 1,000.
+  uint32 limit = 3;
+}
+
+message ListActivityResponse {
+  // events may be empty at the end of the list. Their sizes by ownerv1.EventLen total at most 512 KiB, and the
+  // coordinator stops before the event that would pass that.
+  repeated ActivityEvent events = 1;
+  optional string next = 2;
+}
+
+// NarrowLine is the line shape of a narrowing: every line of the CA that gives the principal this forced command.
+message NarrowLine {
+  string principal = 1;
+  string command = 2;
+}
+
+// NarrowEntry is 1 of the 4 narrowing shapes of revocation.md. The CA is in the request.
+message NarrowEntry {
+  oneof shape {
+    // serial is the decimal serial of a certificate. Serial entries are accepted by the schema and refused by the
+    // coordinator until it records issuance.
+    string serial = 1;
+    // id is a certificate key ID.
+    string id = 2;
+    // principal is an account@host to remove from every line of the CA.
+    string principal = 3;
+    NarrowLine line = 4;
+  }
+}
+
+message NarrowRequest {
+  // scope is tenant or server:<name>.
+  string scope = 1;
+  // ca is the routine CA key line that every entry names.
+  string ca = 2;
+  // ts is Unix seconds, and the call token's body hash covers it, so a retry with the same body builds the same records.
+  uint64 ts = 3;
+  // entries are 1 to 1,000.
+  repeated NarrowEntry entries = 4;
+}
+
+message NarrowResponse {
+  // refusal is set when the coordinator signed nothing, and then records is empty.
+  optional Refusal refusal = 1;
+  // records are the signed narrowing records, 1 to 16, in the order the coordinator packed the entries.
+  repeated tilism.access.common.v1.Entry records = 2;
+}
+
+message GetHostReportRequest {
+  // host is the host whose report is asked for.
+  string host = 1;
+}
+
+message GetHostReportResponse {
+  // report is the applied-state report exactly as the host signed it, in the namespace tlmaccess-host-report. The caller
+  // verifies it against the host key that it pinned.
+  tilism.access.common.v1.Signed report = 1;
+  // received_at is when the coordinator received the report, in Unix seconds, from 1 to 2^53-1. It is the coordinator's
+  // word and advisory.
+  uint64 received_at = 2;
+}
+
+message PutHostKeyRequest {
+  // key_doc is the host key document and the owner's signature over it.
+  tilism.access.common.v1.Signed key_doc = 1;
+}
+
+message PutHostKeyResponse {
+  UploadVerdict verdict = 1;
+  // refusal is set when the verdict is REFUSED, and only then.
+  optional Refusal refusal = 2;
+}
+
+message GetHostKeyRequest {
+  // host is the host whose key document is asked for.
+  string host = 1;
+}
+
+message GetHostKeyResponse {
+  // key_doc is the host key document exactly as the owner signed it.
+  tilism.access.common.v1.Signed key_doc = 1;
+}
+
+// The service name is in the names of the request and the response of ListRequests, GetRequest and GetInvite, because
+// the spec describes each message under a heading of its short name, and AgentService has them already.
+message OwnerServiceListRequestsRequest {
+  // after is the next of the previous page. It is absent for the first page.
+  optional string after = 1;
+  // limit is 1 to 100.
+  uint32 limit = 2;
+  // state limits the page to the requests in this state. It is absent for the pending ones.
+  optional RequestState state = 3;
+}
+
+message OwnerServiceListRequestsResponse {
+  // requests are at most 100, and may be empty at the end of the list.
+  repeated AccessRequest requests = 1;
+  // next is the cursor for the next page. It is absent at the end of the list.
+  optional string next = 2;
+}
+
+message OwnerServiceGetRequestRequest {
+  // id is a request id, 32 lowercase hex characters.
+  string id = 1;
+}
+
+message OwnerServiceGetRequestResponse {
+  AccessRequest request = 1;
+}
+
+message ApproveRequestRequest {
+  // id is the id of a pending request, 32 lowercase hex characters.
+  string id = 1;
+  // cert is the certificate, as its signer made it, and an admin key signed it.
+  bytes cert = 2;
+}
+
+message ApproveRequestResponse {
+  // verdict is STORED for a certificate that is now the request's approval, DUPLICATE for the same bytes as the stored
+  // approval, and REFUSED otherwise, which includes a request that another approval or a denial moved out of pending
+  // first.
+  UploadVerdict verdict = 1;
+  // refusal is set when the verdict is REFUSED, and only then.
+  optional Refusal refusal = 2;
+}
+
+message DenyRequestRequest {
+  // id is the id of a pending request, 32 lowercase hex characters.
+  string id = 1;
+  // note is the reason that the agent is shown, as the coordinator's word and not the owner's signed one. It is absent
+  // for a denial with no reason.
+  optional string note = 2;
+}
+
+message DenyRequestResponse {
+  // verdict is STORED for a request that is now denied, DUPLICATE for a repeat of the same denial, and REFUSED
+  // otherwise, which includes a request that an approval or another denial moved out of pending first.
+  UploadVerdict verdict = 1;
+  // refusal is set when the verdict is REFUSED, and only then.
+  optional Refusal refusal = 2;
+}
+
+message CreateInviteRequest {
+  // invite is the invite document, signed by an admin key in the namespace tlmaccess-agent-invite.
+  tilism.access.common.v1.Signed invite = 1;
+  // seal is the invite's secret sealed to the owner's devices (agentdoc.md, "The sealed invite secret"), at most 8,192
+  // bytes, and empty when the head has no seal key. A retry sends the bytes of the first call.
+  bytes seal = 2;
+}
+
+message CreateInviteResponse {
+  UploadVerdict verdict = 1;
+  // refusal is set when the verdict is REFUSED, and only then.
+  optional Refusal refusal = 2;
+  // invite_id is the invite's id, 32 lowercase hex characters. It is set when the verdict is not REFUSED.
+  optional string invite_id = 3;
+  // state is the invite's state, which for a DUPLICATE is its current one. It is set exactly when invite_id is.
+  optional InviteState state = 4;
+}
+
+// StoredInvite is an invite as the coordinator holds it. A reader runs VerifyInvite on the invite under the admin keys of
+// its own verified policy and VerifyJoin on the join, and decides nothing from the state or from joined_from.
+message StoredInvite {
+  // invite is the invite document exactly as the owner signed it.
+  tilism.access.common.v1.Signed invite = 1;
+  // state is the coordinator's word on where the invite stands.
+  InviteState state = 2;
+  // join is the join document and its 2 signatures, as the agent signed it. It is absent until an agent has joined, so
+  // an OPEN invite has none and a JOINED or APPROVED one has it.
+  optional tilism.access.common.v1.Entry join = 3;
+  // joined_from is the address that the join came from, as the coordinator saw it, so a person can compare it with where
+  // the agent runs. It is the coordinator's word and advisory, and behind a proxy it is the proxy's address. It is set
+  // only with a join.
+  optional string joined_from = 4;
+  // seal is the seal that CreateInvite stored with the invite, exactly as the creating device sent it, at most 8,192
+  // bytes, and empty when it sent none. A reader opens it with agentdoc.OpenInvite, which judges it.
+  bytes seal = 5;
+}
+
+message OwnerServiceGetInviteRequest {
+  // invite_id is an invite id, 32 lowercase hex characters.
+  string invite_id = 1;
+}
+
+message OwnerServiceGetInviteResponse {
+  StoredInvite invite = 1;
+}
+
+// InviteRow is 1 row of a list of invites. Every column is advisory.
+message InviteRow {
+  // invite_id is the invite's id, 32 lowercase hex characters.
+  string invite_id = 1;
+  // agent is the name that the invite gives the agent.
+  string agent = 2;
+  InviteState state = 3;
+  // expires is when the invite stops working, in Unix seconds, from 1 to 2^53-1.
+  uint64 expires = 4;
+}
+
+message ListInvitesRequest {
+  // after is the next of the previous page. It is absent for the first page.
+  optional string after = 1;
+  // limit is 1 to 100.
+  uint32 limit = 2;
+}
+
+message ListInvitesResponse {
+  // invites are at most 100, and may be empty at the end of the list.
+  repeated InviteRow invites = 1;
+  // next is the cursor for the next page. It is absent at the end of the list.
+  optional string next = 2;
+}
+
+message WaitInviteRequest {
+  // invite_id is an invite id, 32 lowercase hex characters.
+  string invite_id = 1;
+  // state_was is the state that the caller holds. It is absent when the caller holds none, and then the call answers at
+  // once.
+  optional InviteState state_was = 2;
+}
+
+message WaitInviteResponse {
+  StoredInvite invite = 1;
+}
+
+// CancelReason is why the owner's device cancels an invite. It is advisory, because the coordinator cannot check a
+// pairing code, and the activity log records it.
+enum CancelReason {
+  CANCEL_REASON_UNSPECIFIED = 0;
+  // CANCEL_REASON_MISMATCH means the owner typed a pairing code that was not the agent's.
+  CANCEL_REASON_MISMATCH = 1;
+  // CANCEL_REASON_OWNER means the owner chose to cancel.
+  CANCEL_REASON_OWNER = 2;
+}
+
+message CancelInviteRequest {
+  // invite_id is an invite id, 32 lowercase hex characters.
+  string invite_id = 1;
+  CancelReason reason = 2;
+}
+
+message CancelInviteResponse {
+  // state is the invite's state after the call. It is CANCELLED when the cancel took or the invite was already
+  // cancelled, and APPROVED or EXPIRED when the invite had ended first, so the caller sees that its cancel did not take.
+  // A cancel never answers OPEN or JOINED, and the check of the response refuses both.
+  InviteState state = 1;
+}
+
+message ListKeyListsRequest {}
+
+message ListKeyListsResponse {
+  // keylists are the latest list that each admin key of the head signed, at most 16. Each entry holds that key's 1
+  // signature, in the namespace tlmaccess-keylist.
+  repeated tilism.access.common.v1.Entry keylists = 1;
+}
+
+// ReportKind is which of a host's 2 signed reports of logins a list asks for. Every value is final on its first
+// release, because a handler refuses a number that names no value.
+enum ReportKind {
+  // REPORT_KIND_UNSPECIFIED is the unset value, and a request that holds it is refused.
+  REPORT_KIND_UNSPECIFIED = 0;
+  // REPORT_KIND_LOGINS asks for the login reports, which the host signs in the namespace tlmaccess-host-logins. A host
+  // sends them only when its log proves a login, and a login in one is a login (hostreport.md, the login report).
+  REPORT_KIND_LOGINS = 1;
+  // REPORT_KIND_CLAIMS asks for the claim reports, which the host signs in the namespace tlmaccess-host-claims. A host
+  // whose log any local process can write sends these in place of login reports, so a claim proves no login and a
+  // reader never counts it as one (hostreport.md, the claim report).
+  REPORT_KIND_CLAIMS = 2;
+}
+
+message ListLoginReportsRequest {
+  // host is the host whose reports are asked for.
+  string host = 1;
+  // kind says whether the page holds login reports or claim reports.
+  ReportKind kind = 2;
+  // since keeps the reports whose own ts is at least this, in Unix seconds, from 1 to 2^53-1. It is absent for every
+  // report.
+  optional uint64 since = 3;
+  // after is the next of the previous page. It is absent for the first page.
+  optional string after = 4;
+  // limit is 1 to 1,000.
+  uint32 limit = 5;
+}
+
+// StoredReport is a report as the coordinator holds it.
+message StoredReport {
+  // report is the login report or the claim report exactly as the host signed it. The payload is at most 458,752 bytes,
+  // the cap of the larger of the 2 kinds, and a reader holds it to the cap of its kind when it parses it.
+  tilism.access.common.v1.Signed report = 1;
+  // received_at is when the coordinator received the report, in Unix seconds, from 1 to 2^53-1. It is the coordinator's
+  // word and advisory, except that the order of the list follows it.
+  uint64 received_at = 2;
+}
+
+message ListLoginReportsResponse {
+  // reports are in the order of received_at and then the coordinator's own number for a report, oldest first, and may be
+  // empty at the end of the list. Their sizes by ownerv1.ReportLen total at most 786,432, and the coordinator stops
+  // before the report that would pass that.
+  repeated StoredReport reports = 1;
+  // next is the cursor for the next page. It is absent at the end of the list.
+  optional string next = 2;
+}
+
+message PutKeyHandleRequest {
+  // handle_doc is the key handle document and the signature of 1 admin key over it.
+  tilism.access.common.v1.Signed handle_doc = 1;
+}
+
+message PutKeyHandleResponse {
+  UploadVerdict verdict = 1;
+  // refusal is set when the verdict is REFUSED, and only then.
+  optional Refusal refusal = 2;
+}
+
+message GetKeyHandleRequest {
+  // tenant is the coordinator tenant that holds the key handle document, the UUID that readauth.md spells, and not the
+  // document's own tenant field, which names the policy's tenant.
+  string tenant = 1;
+  // fingerprint is the SHA256 fingerprint of the admin key that the handle is for, as ssh.FingerprintSHA256 writes it.
+  string fingerprint = 2;
+}
+
+message GetKeyHandleResponse {
+  // handle_doc is the key handle document exactly as the owner signed it, in the namespace tlmaccess-key-handle.
+  tilism.access.common.v1.Signed handle_doc = 1;
+}
+
+message ListChangesRequest {}
+
+// CandidateChange is 1 row of the live candidate policies. Every column is advisory.
+message CandidateChange {
+  // hash is the hash of the candidate policy, as sha256: and 64 lowercase hex digits.
+  string hash = 1;
+  // version is the version of the candidate policy, from 1 to 2^53-1.
+  uint64 version = 2;
+  // signers is the number of signatures that the coordinator holds on the candidate, from 1 to 16.
+  uint32 signers = 3;
+  // stored_at is when the coordinator stored the candidate, in Unix seconds, from 1 to 2^53-1.
+  uint64 stored_at = 4;
+}
+
+message ListChangesResponse {
+  // changes are the live candidate policies of the tenant, newest first by stored_at with the hash breaking a tie, at
+  // most 16. The list is empty when there is none, and it has no paging.
+  repeated CandidateChange changes = 1;
+}
+
+message ListCandidateGrantsRequest {
+  // after is the next of the previous page. It is absent for the first page.
+  optional string after = 1;
+  // limit is 1 to 100.
+  uint32 limit = 2;
+  // server limits the list to the candidates of 1 server. It is absent for every server of the tenant.
+  optional string server = 3;
+}
+
+// CandidateGrant is 1 row of the live candidate grants documents. Every column is advisory.
+message CandidateGrant {
+  // server is the server that the candidate belongs to, as a host name.
+  string server = 1;
+  // hash is the hash of the candidate grants document, as sha256: and 64 lowercase hex digits.
+  string hash = 2;
+  // fingerprint is the SHA256 fingerprint of the admin key that the candidate is charged to, as ssh.FingerprintSHA256
+  // writes it.
+  string fingerprint = 3;
+}
+
+message ListCandidateGrantsResponse {
+  // grants are by server and then by hash, at most 100, and may be empty at the end of the list.
+  repeated CandidateGrant grants = 1;
+  // next is the cursor for the next page. It is absent at the end of the list.
+  optional string next = 2;
+}

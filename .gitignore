@@ -1,0 +1,18 @@
+# Build output
+/dist/
+/bin/
+# What decode/bindings.sh and decode/darwin.sh build on a developer's machine, where cargo writes to decode/target.
+/decode/target/
+*.test
+*.out
+
+# Coverage and profiles
+coverage.*
+*.prof
+
+# Fuzz failures are copied into testdata/fuzz by hand when kept, so the cache stays out
+/.cache/
+
+# The default scratch directory of e2e/coord, which a test binary that was killed leaves behind in its working directory:
+# the package directory under go test, and the checkout root under make t1 and make floor
+coord-scratch-*/

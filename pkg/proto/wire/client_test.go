@@ -1,0 +1,73 @@
+package wire_test
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"connectrpc.com/connect/v2"
+
+	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
+	hostsyncv1 "github.com/tilism-labs/tilism-access/pkg/proto/hostsync/v1"
+	"github.com/tilism-labs/tilism-access/pkg/proto/hostsync/v1/hostsyncv1connect"
+	"github.com/tilism-labs/tilism-access/pkg/proto/wire"
+)
+
+func TestClientRefusesWhatACoordinatorMustNotSend(t *testing.T) {
+	entry := `{"object":"` + strings.Repeat("QUFB", 20480) + `"}`
+	records := `{"records":{"entries":[` + strings.TrimSuffix(strings.Repeat(entry+",", 9), ",") + `]}}`
+	report := func(c hostsyncv1connect.HostSyncServiceClient) error {
+		_, err := c.Report(t.Context(), &hostsyncv1.ReportRequest{Report: &commonv1.Signed{Payload: []byte("p"), Sig: []byte("s")}})
+		return err
+	}
+	fetch := func(c hostsyncv1connect.HostSyncServiceClient) error {
+		prev := "sha256:" + hash64
+		_, err := c.Fetch(t.Context(), &hostsyncv1.FetchRequest{Previous: &prev, Nonce: hash64})
+		return err
+	}
+	tests := []struct {
+		name string
+		call func(hostsyncv1connect.HostSyncServiceClient) error
+		body string
+		want connect.Code
+	}{
+		{"unknown field", report, `{"nope":1}`, connect.CodeInvalidArgument},
+		{"oversize response", report, `{}` + strings.Repeat(" ", commonv1.DefaultWireMax), connect.CodeResourceExhausted},
+		{"answer past its limits", fetch, records, connect.CodeInternal},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			t.Cleanup(srv.Close)
+			client := hostsyncv1connect.NewHostSyncServiceClient(wire.NewClient(srv.Client(), srv.URL))
+			err := tc.call(client)
+			if got := connect.CodeOf(err); err == nil || got != tc.want {
+				t.Errorf("got %v with the code %v, want the code %v", err, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestClientRefusesToSendARequestPastItsCap(t *testing.T) {
+	var received atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		n, _ := io.Copy(io.Discard, r.Body)
+		received.Add(n)
+	}))
+	t.Cleanup(srv.Close)
+	client := hostsyncv1connect.NewHostSyncServiceClient(wire.NewClient(srv.Client(), srv.URL))
+	_, err := client.Approve(t.Context(), &hostsyncv1.HostSyncServiceApproveRequest{Id: hash64[:32], Cert: make([]byte, commonv1.DefaultWireMax)})
+	if got := connect.CodeOf(err); got != connect.CodeResourceExhausted {
+		t.Errorf("got %v with the code %v, want the code %v", err, got, connect.CodeResourceExhausted)
+	}
+	srv.Close() // waits for the handler, so that received is final
+	if n := received.Load(); n != 0 {
+		t.Errorf("the server received %d bytes of the request, want none", n)
+	}
+}

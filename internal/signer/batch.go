@@ -1,0 +1,374 @@
+package signer
+
+import (
+	"bytes"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+)
+
+// A batch is signed only by the signer that [Load] returned for an exec key, and a wrapper around the signer hides it.
+// So a caller that wants a gate in front of the batch gates the documents before it calls.
+
+var (
+	// ErrShape is a batch whose documents are not what its operation signs, such as a document in the wrong namespace, a
+	// key list that is not the policy's, or a bundle not tied to the policy ([CheckBundleTie]). The helper was not run.
+	ErrShape = errors.New("signer: the documents are not what this batch signs")
+	// ErrBatchUnsupported is a batch that cannot go in 1 request, and nothing was signed or shown, so the caller may sign
+	// each document on its own. It is never the answer to a request that a helper declined.
+	ErrBatchUnsupported = errors.New("signer: the signer does not sign this batch in 1 request")
+	// ErrFramingRefused is a publish that a helper answered with `bad sign-first-publish framing`, or `bad sign-publish
+	// framing` when the request carried more than the pair, before any prompt, so nothing was signed. The caller signs
+	// nothing on its own and stops, because the answer does not say which chunk the helper could not read.
+	ErrFramingRefused = errors.New("signer: the helper could not read this batch")
+	// ErrDeclined is a helper that refused the request as a whole before it asked the owner anything, and the error
+	// carries its reason. Nothing was signed, and the caller signs none of the documents on its own, because the
+	// helper's checks of the documents are what a single signature skips.
+	ErrDeclined = errors.New("signer: the helper declined the request")
+	// ErrExtrasDeclined is a publish whose pair the helper signed and whose bundles, host key documents or certificate it
+	// declined, and only the pair's signatures are returned. The helper's baseline is now the pair's version, so the
+	// caller publishes the pair and the refused documents go with the next publish.
+	ErrExtrasDeclined = errors.New("signer: the helper signed the pair of a publish and declined what comes with it")
+)
+
+const (
+	firstPublishCmd = "sign-first-publish"
+	publishCmd      = "sign-publish"
+	hostCertsCmd    = "sign-host-certs"
+	// What a helper's stderr starts with when it declines a request as a whole, which is [ErrDeclined]. A helper that
+	// words it otherwise fails the call with [ErrHelper] just the same.
+	firstPublishDeclined = "refusing to sign the first publish"
+	publishDeclined      = "refusing to sign this publish as a pair"
+	// hostCertRequestTTL is how long a sign-host-certs request is good for. A helper refuses one good for more than 2
+	// minutes, and one it has seen.
+	hostCertRequestTTL = 90 * time.Second
+	// hostCertClockHint is added to a refusal of sign-host-certs, because a helper on another machine whose clock is more
+	// than 30 seconds behind or 90 seconds ahead refuses every request, and its reason names the expiry and not the
+	// clocks.
+	hostCertClockHint = "if the helper's reason is the expiry, its clock and this machine's differ by too much"
+)
+
+// Publish is what 1 owner approval covers in a publish after the first: the policy and its key list, the bundles
+// compiled from it, the host key documents it registers, and optionally the owner's login certificate. Nothing but
+// these documents is ever signed.
+type Publish struct {
+	Policy, KeyList Document
+	// Bundles are for distinct servers of the policy, in the order the signatures come back in.
+	Bundles []Document
+	// HostKeys are host key documents ([hostreport.KeyDoc]) for distinct servers of the policy, in the order the
+	// signatures come back in. They go to the helper after the bundles.
+	HostKeys []Document
+	// LoginCert is the to-be-signed bytes of a certificate, which are not an SSHSIG preimage. Empty means none.
+	LoginCert []byte
+}
+
+// Signatures are what a helper signed for a batch, 1 for each document that was asked, none for any other. The
+// signatures are not verified here.
+type Signatures struct {
+	Policy, KeyList *ssh.Signature
+	Bundles         []*ssh.Signature
+	HostKeys        []*ssh.Signature
+	LoginCert       *ssh.Signature
+}
+
+// SignFirstPublish has the helper sign the policy of version 1 and its key list under 1 approval, and refuses anything
+// else with [ErrShape]. [ErrBatchUnsupported] means nothing was signed and the pair is signed 1 document at a time,
+// [ErrFramingRefused] that nothing is signed, and [ErrDeclined] that the pair is not signed 1 document at a time either.
+func SignFirstPublish(s ssh.Signer, policy, keyList Document) (Signatures, error) {
+	p := Publish{Policy: policy, KeyList: keyList}
+	if err := checkPublish(p, true); err != nil {
+		return Signatures{}, err
+	}
+	return signPublish(s, firstPublishCmd, p)
+}
+
+// SignPublish has the helper sign, under 1 approval, the policy, its key list, each bundle, each host key document and
+// the certificate of a publish after the first. [ErrExtrasDeclined] returns the pair's signatures, which the caller
+// publishes; with [ErrDeclined] or [ErrFramingRefused] nothing is signed, and with [ErrBatchUnsupported] each document
+// is signed on its own.
+func SignPublish(s ssh.Signer, p Publish) (Signatures, error) {
+	if err := checkPublish(p, false); err != nil {
+		return Signatures{}, err
+	}
+	return signPublish(s, publishCmd, p)
+}
+
+// signPublish returns the pair with [ErrExtrasDeclined] and does not drop it, because the helper's baseline has moved
+// to its version by then and the version could never be signed again.
+func signPublish(s ssh.Signer, sub string, p Publish) (Signatures, error) {
+	e, err := execOf(s)
+	if err != nil {
+		return Signatures{}, err
+	}
+	sigs, err := e.askPublish(sub, p)
+	if !errors.Is(err, ErrDeclined) || !p.hasExtras() {
+		return sigs, err
+	}
+	pair, pairErr := e.askPublish(sub, Publish{Policy: p.Policy, KeyList: p.KeyList})
+	switch {
+	case errors.Is(pairErr, ErrBatchUnsupported):
+		// A helper that declined the publish and then has no such command contradicts itself, and the caller must not
+		// sign singly what the helper declined.
+		return Signatures{}, fmt.Errorf("%w; it then answered the pair alone with: %s", err, pairErr) //nolint:errorlint // the second answer is text, so that it cannot be [ErrBatchUnsupported]
+	case pairErr != nil:
+		return Signatures{}, pairErr
+	}
+	return pair, fmt.Errorf("%w: %s", ErrExtrasDeclined, err) //nolint:errorlint // the reason is text here: the pair was signed, so the error must not be [ErrDeclined]
+}
+
+func (p Publish) hasExtras() bool {
+	return len(p.Bundles) > 0 || len(p.HostKeys) > 0 || len(p.LoginCert) > 0
+}
+
+func (p Publish) chunks() [][]byte {
+	chunks := [][]byte{p.Policy.Data, p.Policy.Msg, p.KeyList.Data, p.KeyList.Msg}
+	for _, d := range slices.Concat(p.Bundles, p.HostKeys) {
+		chunks = append(chunks, d.Data, d.Msg)
+	}
+	if len(p.LoginCert) > 0 {
+		chunks = append(chunks, p.LoginCert)
+	}
+	return chunks
+}
+
+func (s *execSigner) askPublish(sub string, p Publish) (Signatures, error) {
+	want := 2 + len(p.Bundles) + len(p.HostKeys)
+	if len(p.LoginCert) > 0 {
+		want++
+	}
+	declined := publishDeclined
+	if sub == firstPublishCmd {
+		declined = firstPublishDeclined
+	}
+	chunks := p.chunks()
+	out, err := s.ask(sub, declined, afterPair(chunks), chunks)
+	if err != nil {
+		return Signatures{}, err
+	}
+	sigs, err := parseSignatures(out, want)
+	if err != nil {
+		return Signatures{}, err
+	}
+	firstHostKey := 2 + len(p.Bundles)
+	r := Signatures{
+		Policy: sigs[0], KeyList: sigs[1],
+		Bundles:  sigs[2:firstHostKey],
+		HostKeys: sigs[firstHostKey : firstHostKey+len(p.HostKeys)],
+	}
+	if len(p.LoginCert) > 0 {
+		r.LoginCert = sigs[want-1]
+	}
+	return r, nil
+}
+
+// hostCertChunks is the publish that the helper records for `sign-host-certs`, with each bundle as its canonical bytes
+// alone. The helper hashes these chunks, as [frameChunks] frames them, into its record.
+func (p Publish) hostCertChunks() [][]byte {
+	chunks := [][]byte{p.Policy.Data, p.Policy.Msg, p.KeyList.Data, p.KeyList.Msg}
+	for _, b := range p.Bundles {
+		chunks = append(chunks, b.Msg)
+	}
+	for _, k := range p.HostKeys {
+		chunks = append(chunks, k.Data, k.Msg)
+	}
+	return chunks
+}
+
+// maxAfterPair is how many bytes of chunks a helper takes after the pair of a `sign-host-certs` request, and after the pair
+// of the `sign-publish` that follows it, counting each chunk with its 4-byte length.
+const maxAfterPair = 16_777_216
+
+const pairChunks = 4
+
+func afterPair(chunks [][]byte) int {
+	n := 0
+	for _, c := range chunks[pairChunks:] {
+		n += 4 + len(c)
+	}
+	return n
+}
+
+const (
+	// maxCertSignature is what an ecdsa-sha2-nistp256 signature adds to a certificate's to-be-signed bytes in its wire
+	// form: 4 + 23 + 78 = 105. It holds for every signature that [Load]'s exec signer returns, because [parseSignature]
+	// makes each 1 of that format.
+	maxCertSignature = 4 + (4 + len(ssh.KeyAlgoECDSA256)) + (4 + 2*(4+33))
+	// longestCertType is the longest key type that a host certificate has: the certificate form of
+	// sk-ecdsa-sha2-nistp256.
+	longestCertType = len(ssh.CertAlgoSKECDSA256v01)
+	// hostCertFraming is what a `host_cert` member adds to a bundle besides its line. The line is a type, 1 space and
+	// base64, so it holds no character that the canonical encoder escapes.
+	hostCertFraming = len(`,"host_cert":""`)
+)
+
+// hostCertMember is an upper bound of the bytes that a certificate whose to-be-signed bytes are tbsLen long adds to the
+// bundle of its server in the follow-on, counting tbsLen + [maxCertSignature] bytes as base64.
+func hostCertMember(tbsLen int) int {
+	return hostCertFraming + longestCertType + 1 + (tbsLen+maxCertSignature+2)/3*4
+}
+
+// followOnBytes is an upper bound of the bytes after the pair in the `sign-publish` that follows a request of p and tbs,
+// before any certificate is signed. It is above the request's own size, so it is the 1 number that [SignHostCerts]
+// checks against [maxAfterPair].
+func followOnBytes(p Publish, tbs [][]byte) int {
+	n := afterPair(p.hostCertChunks())
+	for _, b := range p.Bundles {
+		n += 4 + len(b.Data)
+	}
+	for _, b := range tbs {
+		n += hostCertMember(len(b))
+	}
+	return n
+}
+
+// SignHostCerts has the helper sign every host certificate in tbs under 1 approval, which records p so that the
+// `sign-publish` that comes within 2 minutes with only the certificates added needs no second prompt. An answer whose
+// digest is not [HostCertDigest] of tbs is [ErrHelperOutput]. [ErrBatchUnsupported] means that nothing was signed or
+// shown, and each certificate is signed on its own.
+func SignHostCerts(s ssh.Signer, p Publish, tbs [][]byte) ([]*ssh.Signature, error) {
+	if len(tbs) == 0 {
+		return nil, fmt.Errorf("%w: no host certificate to sign", ErrShape)
+	}
+	for _, b := range tbs {
+		if err := refusePlain(b); err != nil {
+			return nil, err
+		}
+	}
+	if len(p.LoginCert) > 0 {
+		return nil, fmt.Errorf("%w: a host certificate request records no login certificate", ErrShape)
+	}
+	grants, err := checkPublishGrants(p, false)
+	if err != nil {
+		return nil, err
+	}
+	for _, g := range grants {
+		if g.HostCert != "" {
+			return nil, fmt.Errorf("%w: the bundle for %q has a host_cert, and a host certificate request carries each bundle without it", ErrShape, g.Server)
+		}
+	}
+	e, err := execOf(s)
+	if err != nil {
+		return nil, err
+	}
+	nonce := make([]byte, 32)
+	_, _ = rand.Read(nonce) // crypto/rand ends the program rather than fail
+	req := fmt.Sprintf("tlmaccess-host-certs 3 %x %d %d %d", nonce, time.Now().Add(hostCertRequestTTL).Unix(), len(p.Bundles), len(p.HostKeys))
+	if n := followOnBytes(p, tbs); n > maxAfterPair {
+		return nil, fmt.Errorf("%w: up to %d bytes follow the pair in the sign-publish, and a helper takes %d", ErrBatchUnsupported, n, maxAfterPair)
+	}
+	out, err := e.ask(hostCertsCmd, "", 0, slices.Concat([][]byte{[]byte(req)}, p.hostCertChunks(), tbs))
+	if err != nil {
+		var he *helperError
+		if errors.As(err, &he) && !errors.Is(err, ErrBatchUnsupported) {
+			err = fmt.Errorf("%w (%s)", err, hostCertClockHint)
+		}
+		return nil, err
+	}
+	first, rest, _ := strings.Cut(out, "\n")
+	if strings.TrimSpace(first) != "digest "+HostCertDigest(tbs) {
+		return nil, fmt.Errorf("%w: sign-host-certs committed to another set of certificates than was sent", ErrHelperOutput)
+	}
+	return parseSignatures(rest, len(tbs))
+}
+
+// HostCertDigest is the SHA-256 of the sorted SHA-256s of each host certificate's bytes, in hex, which the helper's
+// answer to sign-host-certs has to match. It binds the set and not the order or the signatures, so the code that builds
+// a certificate verifies its signature.
+func HostCertDigest(tbs [][]byte) string {
+	sums := make([][]byte, len(tbs))
+	for i, b := range tbs {
+		h := sha256.Sum256(b)
+		sums[i] = h[:]
+	}
+	slices.SortFunc(sums, bytes.Compare)
+	h := sha256.Sum256(bytes.Join(sums, nil))
+	return hex.EncodeToString(h[:])
+}
+
+func execOf(s ssh.Signer) (*execSigner, error) {
+	e, ok := s.(*execSigner)
+	if !ok {
+		return nil, fmt.Errorf("%w: only an exec helper signs a batch", ErrBatchUnsupported)
+	}
+	return e, nil
+}
+
+// ask runs the batch subcommand sub with chunks on stdin and returns its answer. `bad <sub> framing` is
+// [ErrFramingRefused] for sign-first-publish and for a request with extras, and an ordinary helper error otherwise.
+func (s *execSigner) ask(sub, declined string, extras int, chunks [][]byte) (string, error) {
+	out, err := s.output(frameChunks(chunks), sub)
+	var he *helperError
+	if err == nil || !errors.As(err, &he) {
+		return out, err
+	}
+	said := he.stderr.text()
+	switch {
+	case strings.HasPrefix(said, "unknown command"):
+		return "", fmt.Errorf("%w: %w", ErrBatchUnsupported, err)
+	case declined != "" && strings.HasPrefix(said, declined):
+		return "", fmt.Errorf("%w: %w", ErrDeclined, err)
+	case (sub == firstPublishCmd || extras > 0) && strings.HasPrefix(said, "bad "+sub+" framing"):
+		return "", fmt.Errorf("%w: %sNothing was signed or approved. From v0.2 (tilism/access#561) tilism asks again with fewer kinds of chunk: %w",
+			ErrFramingRefused, sizeNote(extras), err)
+	}
+	return "", err
+}
+
+// sizeNote says how far a request is over what a helper must take, for a helper that may have refused the size alone.
+// It is empty for a request within the floor, and ends in a space otherwise.
+func sizeNote(extras int) string {
+	if extras <= maxAfterPair {
+		return ""
+	}
+	return fmt.Sprintf("the request carries %s bytes after the pair and a helper must take %s, so the size may be the reason. ",
+		withCommas(extras), withCommas(maxAfterPair))
+}
+
+func withCommas(n int) string {
+	digits := strconv.Itoa(n)
+	var out []byte
+	for i := range len(digits) {
+		if i > 0 && (len(digits)-i)%3 == 0 {
+			out = append(out, ',')
+		}
+		out = append(out, digits[i])
+	}
+	return string(out)
+}
+
+// frameChunks is stdin for a batch: each chunk as its length in 4 bytes big-endian, then the bytes.
+func frameChunks(chunks [][]byte) []byte {
+	var out []byte
+	for _, c := range chunks {
+		out = binary.BigEndian.AppendUint32(out, uint32(len(c))) //nolint:gosec // G115: a chunk is a document that the shape check parsed under its cap, or certificate bytes, and a wrapped length makes a frame that the helper refuses
+		out = append(out, c...)
+	}
+	return out
+}
+
+// parseSignatures reads exactly 1 line of 1 signature for each document that was asked, so a helper that signs a third
+// document under the approval of a pair is refused here.
+func parseSignatures(out string, want int) ([]*ssh.Signature, error) {
+	lines := strings.Split(out, "\n")
+	if len(lines) != want {
+		return nil, fmt.Errorf("%w: answered %d signatures, and %d were asked", ErrHelperOutput, len(lines), want)
+	}
+	sigs := make([]*ssh.Signature, len(lines))
+	for i, l := range lines {
+		sig, err := parseSignature(l)
+		if err != nil {
+			return nil, err
+		}
+		sigs[i] = sig
+	}
+	return sigs, nil
+}

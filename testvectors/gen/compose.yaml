@@ -1,0 +1,59 @@
+# One service per OpenSSH version, each an image with ssh and ssh-keygen and nothing else. The generator
+# (testvectors/gen) runs `docker compose -p tlmaccess-testvectors run --rm --no-deps <service> ssh-keygen …` with TV_WORK
+# set to a directory it made for the case. That directory is the container's only writable path and it has no network, so
+# a version's ssh-keygen sees only the files of 1 case. The container runs as the caller's uid, which the images give a
+# passwd entry (ssh-keygen refuses to run for a uid it cannot look up) and which can read the 0600 key files that the
+# generator stages.
+x-vector: &vector
+  network_mode: none
+  user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+  working_dir: /work
+  environment:
+    HOME: /work
+  volumes:
+    - ${TV_WORK:?TV_WORK is the directory to mount at /work, which the generator sets}:/work
+  tmpfs:
+    - /tmp
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  mem_limit: 256m
+  cpus: 1
+  pids_limit: 64
+
+x-build: &build
+  context: images
+  args:
+    HOST_UID: ${HOST_UID:-1000}
+
+services:
+  ubuntu-20.04:
+    <<: *vector
+    build: {<<: *build, dockerfile: ubuntu-20.04.Dockerfile}
+  debian-11:
+    <<: *vector
+    build: {<<: *build, dockerfile: debian-11.Dockerfile}
+  ubuntu-22.04:
+    <<: *vector
+    build: {<<: *build, dockerfile: ubuntu-22.04.Dockerfile}
+  debian-12:
+    <<: *vector
+    build: {<<: *build, dockerfile: debian-12.Dockerfile}
+  ubuntu-24.04:
+    <<: *vector
+    build: {<<: *build, dockerfile: ubuntu-24.04.Dockerfile}
+  rocky-10:
+    <<: *vector
+    build: {<<: *build, dockerfile: rocky-10.Dockerfile}
+  debian-13:
+    <<: *vector
+    build: {<<: *build, dockerfile: debian-13.Dockerfile}
+  ubuntu-26.04:
+    <<: *vector
+    build: {<<: *build, dockerfile: ubuntu-26.04.Dockerfile}
+  alpine-3.24:
+    <<: *vector
+    build: {<<: *build, dockerfile: alpine-3.24.Dockerfile}
+  upstream:
+    <<: *vector
+    build: {<<: *build, dockerfile: upstream.Dockerfile}

@@ -1,0 +1,32 @@
+writetemp $STORE/gen/b.staging/.check-RANDOM 0600
+    | ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIqI4910CfGV/VLbLTy6XXLKZwm/HZQSG/N0iAG0D29c
+combined "ssh-keygen" "-k" "-f" "$STORE/gen/b.staging/revoked.krl" "-z" "7" "$STORE/gen/b.staging/.check-RANDOM"
+  deadline true
+remove $STORE/gen/b.staging/.check-RANDOM
+writetemp $STORE/gen/b.staging/.check-RANDOM 0600
+    | serial: 5
+    | id: ok
+writetemp $STORE/gen/b.staging/.check-RANDOM 0600
+    | ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIE5dw6ofRdfVqNUZsNMfszLjYqRtO43ol32D1uPybOU
+combined "ssh-keygen" "-k" "-u" "-f" "$STORE/gen/b.staging/revoked.krl" "-s" "$STORE/gen/b.staging/.check-RANDOM" "-z" "7" "$STORE/gen/b.staging/.check-RANDOM"
+  deadline true
+remove $STORE/gen/b.staging/.check-RANDOM
+remove $STORE/gen/b.staging/.check-RANDOM
+write $STORE/gen/b.staging/revoked.krl 0644
+    | krl
+combined "ssh-keygen" "-Q" "-f" "$STORE/gen/b.staging/revoked.krl" "$STORE/gen/b.staging/.check-keys/0" "$STORE/gen/b.staging/.check-keys/1"
+  deadline true
+run "ssh-keygen" "-Q" "-l" "-f" "$STORE/gen/b.staging/revoked.krl"
+  deadline true
+writetemp $STORE/gen/b.staging/.check-RANDOM 0600
+    | AuthorizedKeysFile $STORE/gen/b.staging/keys/%u
+    | RevokedKeys $STORE/gen/b.staging/revoked.krl
+writetemp $STORE/gen/b.staging/.check-RANDOM 0600
+    | Port 22
+    | Include $STORE/gen/b.staging/.check-RANDOM
+    | Include /etc/ssh/sshd_config.d/20-other.conf
+    | UsePAM yes
+combined "sshd" "-t" "-f" "$STORE/gen/b.staging/.check-RANDOM"
+  deadline true
+remove $STORE/gen/b.staging/.check-RANDOM
+remove $STORE/gen/b.staging/.check-RANDOM

@@ -1,0 +1,106 @@
+//! The comparisons of the keys and the numbers that the policy and the grants document write in the same way: sets of
+//! keys, the admin threshold, the sync hours and who runs the routine CA.
+//!
+//! Every set of keys is compared by [`KeyLine::identity`], so a key and its FIDO twin are 1 key and a key with another
+//! comment is the same key.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::{Action, ChangeKind, Delta, Report};
+use crate::show::{key, number};
+use crate::text::Text;
+use crate::{KeyIdentity, KeyLine};
+
+/// The keys as a set of identities, since the order of a list of keys means nothing.
+pub(crate) fn identities(keys: &[KeyLine]) -> BTreeSet<&KeyIdentity> {
+    keys.iter().map(KeyLine::identity).collect()
+}
+
+/// A list of keys that are held by identity, such as the break-glass keys and the sync keys.
+pub(crate) fn identity_view(keys: &[KeyLine]) -> BTreeMap<&KeyIdentity, &KeyLine> {
+    keys.iter().map(|line| (line.identity(), line)).collect()
+}
+
+/// Writes an addition for each key of `new` that `old` lacks, and a removal for each key of `old` that `new` lacks.
+pub(crate) fn push_identities<K: ChangeKind>(
+    report: &mut Report<K>,
+    kind: K,
+    label: &'static str,
+    old: &[KeyLine],
+    new: &[KeyLine],
+) {
+    let delta = Delta::between(&identity_view(old), &identity_view(new));
+    for (_, line) in delta.added {
+        report.push_added_key(kind, label, line, key(line));
+    }
+    for (_, line) in delta.removed {
+        report.push_removed_key(kind, label, line, key(line));
+    }
+}
+
+/// Who holds the routine CA's private half, which decides whether the vendor could mint any certificate.
+pub(crate) fn operator_name(vendor_operated: bool) -> Text {
+    Text::fixed(if vendor_operated {
+        "the vendor"
+    } else {
+        "the customer"
+    })
+}
+
+/// Writes a row when the routine CA's operator changes. A comparison with nothing has no operator to change from, and the
+/// details always say who runs the CA.
+pub(crate) fn push_operator<K: ChangeKind>(
+    report: &mut Report<K>,
+    kind: K,
+    old_vendor_operated: bool,
+    new_vendor_operated: bool,
+) {
+    if old_vendor_operated != new_vendor_operated {
+        report.push(
+            kind,
+            Action::Changed,
+            "routine CA operator",
+            Text::join([
+                Text::fixed("from "),
+                operator_name(old_vendor_operated),
+                Text::fixed(" to "),
+                operator_name(new_vendor_operated),
+            ]),
+        );
+    }
+}
+
+/// A threshold of 0 is no threshold, which is what a comparison with nothing has, so it is an addition.
+pub(crate) fn push_threshold<K: ChangeKind>(report: &mut Report<K>, kind: K, old: u64, new: u64) {
+    let label = "admin threshold";
+    match (old, new) {
+        (was, now) if was == now => {}
+        (0, now) => report.push(kind, Action::Added, label, number(now)),
+        (was, now) => report.push(
+            kind,
+            Action::Changed,
+            label,
+            Text::join([number(was), Text::fixed(" to "), number(now)]),
+        ),
+    }
+}
+
+pub(crate) fn push_sync_hours<K: ChangeKind>(
+    report: &mut Report<K>,
+    kind: K,
+    old: Option<u64>,
+    new: Option<u64>,
+) {
+    let label = "sync hours";
+    match (old, new) {
+        (Some(was), Some(now)) if was != now => report.push(
+            kind,
+            Action::Changed,
+            label,
+            Text::join([number(was), Text::fixed(" to "), number(now)]),
+        ),
+        (None, Some(now)) => report.push(kind, Action::Added, label, number(now)),
+        (Some(was), None) => report.push(kind, Action::Removed, label, number(was)),
+        _ => {}
+    }
+}

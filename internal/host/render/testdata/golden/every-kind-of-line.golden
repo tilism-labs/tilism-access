@@ -1,0 +1,20 @@
+== 10-tlmaccess.conf 0644
+# managed by tlmaccess-apply; first in sort order, so its values win
+AuthorizedKeysFile /etc/tlmaccess/current/keys/%u
+RevokedKeys /etc/tlmaccess/current/revoked.krl
+ExposeAuthInfo yes
+== keys/deploy 0644
+cert-authority,principals="adm@s2" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIqI4910CfGV/VLbLTy6XXLKZwm/HZQSG/N0iAG0D29c k1
+cert-authority,principals="adm@s2" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIE5dw6ofRdfVqNUZsNMfszLjYqRtO43ol32D1uPybOU k2
+restrict,pty,cert-authority,principals="dg@s2",expiry-time="20300317164640" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIO1JKMYo0cLG6ukDOJBZlWEpWSc6XGP5NjbBRhSshzfR k3
+restrict,pty,cert-authority,principals="rt@s2",expiry-time="20330518023320" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIO1JKMYo0cLG6ukDOJBZlWEpWSc6XGP5NjbBRhSshzfR k3
+restrict,pty,cert-authority,principals="rb@s2",expiry-time="20330518023320",command="/bin/rb",from="192.0.2.0/24" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIO1JKMYo0cLG6ukDOJBZlWEpWSc6XGP5NjbBRhSshzfR k3
+restrict,pty,cert-authority,principals="db@s2",expiry-time="20300317164640",command="/bin/db" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMqTrBcFGHBx1nuDx/8O/oEI6OxFMFdddyaHkzPb2r58 k4
+restrict,pty,cert-authority,principals="db@s2",expiry-time="20300317164640",command="/bin/db" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIG56HN0psLeP0Tr0xVmP7/TvKpcWbjym8uT7/M2AUFvx k5
+== keys/root 0644
+cert-authority,principals="root@s2" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIqI4910CfGV/VLbLTy6XXLKZwm/HZQSG/N0iAG0D29c k1
+cert-authority,principals="root@s2" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIE5dw6ofRdfVqNUZsNMfszLjYqRtO43ol32D1uPybOU k2
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOpKbGPinFIKvvVQexMuxfmVR3auvr57kkIe6mkURtIs k7
+== KRL revoked.krl version 7
+-- pass 0, CA ""
+-- check revoked=false ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIqI4910CfGV/VLbLTy6XXLKZwm/HZQSG/N0iAG0D29c

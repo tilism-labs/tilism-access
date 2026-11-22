@@ -1,0 +1,51 @@
+#!/bin/sh
+### BEGIN INIT INFO
+# Provides:          tlmaccess-syncd
+# Required-Start:    $remote_fs $network $syslog
+# Required-Stop:     $remote_fs $network $syslog
+# Default-Start:     2 3 4 5
+# Default-Stop:      0 1 6
+# Short-Description: tilism access sync
+# Description:       Fetches signed updates and sends status reports for tilism access, as its own user and never as
+#                    root. Apply is cron's (/etc/cron.d/tilism-access).
+### END INIT INFO
+#
+# sysvinit script for hosts with no systemd. It is installed as /etc/init.d/tlmaccess-syncd.
+# start-stop-daemon drops root: --chuid sets the uid and the gid, and replaces root's supplementary groups with the
+# user's, which has none.
+#
+# Sync's stderr goes to syslog under its own tag, as apply's does from cron. --background alone would send it to /dev/null,
+# so --no-close keeps the descriptors, and the pipe's only writer is sync, which makes logger exit when sync does. The
+# pidfile names sync because --make-pidfile records the forked child that then execs it, and not logger. The line is
+# backgrounded because logger runs as long as sync does. That also means that a failure of start-stop-daemon itself reaches
+# syslog, not this script's exit status.
+set -eu
+
+# Only the base system's directories, so that nothing under /usr/local can stand in for a tool this script runs.
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+DAEMON=/usr/sbin/tlmaccess-syncd
+PIDFILE=/run/tlmaccess-syncd.pid
+
+case "${1:-}" in
+start)
+	echo "Starting tlmaccess-syncd"
+	start-stop-daemon --start --oknodo --quiet --background --no-close --make-pidfile --pidfile "$PIDFILE" --chuid tilism-access:tilism-access --exec "$DAEMON" -- -base /var/lib/tilism-access 2>&1 >/dev/null | logger -t tlmaccess-syncd -p daemon.notice >/dev/null 2>&1 &
+	;;
+stop)
+	echo "Stopping tlmaccess-syncd"
+	start-stop-daemon --stop --oknodo --quiet --retry TERM/10/KILL/5 --pidfile "$PIDFILE" --exec "$DAEMON"
+	rm -f "$PIDFILE"
+	;;
+restart | force-reload)
+	"$0" stop
+	"$0" start
+	;;
+status)
+	start-stop-daemon --status --pidfile "$PIDFILE" --exec "$DAEMON" || exit $?
+	echo "tlmaccess-syncd is running"
+	;;
+*)
+	echo "Usage: $0 {start|stop|restart|force-reload|status}" >&2
+	exit 2
+	;;
+esac

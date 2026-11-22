@@ -1,0 +1,5 @@
+# The portable tarball's sshd_config reads no drop-in directory, which tlmaccess needs (its drop-in is
+# /etc/ssh/sshd_config.d/10-tlmaccess.conf), and its build has no PAM.
+Include /etc/ssh/sshd_config.d/*.conf
+HostKey /etc/ssh/ssh_host_ed25519_key
+UsePAM no

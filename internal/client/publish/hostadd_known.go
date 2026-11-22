@@ -1,0 +1,217 @@
+package publish
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+
+	"golang.org/x/crypto/ssh"
+
+	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tilism-access/internal/client/enrol"
+	"github.com/tilism-labs/tilism-access/internal/client/gate"
+	"github.com/tilism-labs/tilism-access/internal/client/hosts"
+	"github.com/tilism-labs/tilism-access/internal/client/policy"
+	"github.com/tilism-labs/tilism-access/internal/hostcert"
+	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/pkg/hostreport"
+	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+)
+
+// ErrRecordStale is a record of a host that the coordination service has a newer key document for, which names another report
+// key: another device added the host again after this record was made.
+var ErrRecordStale = errors.New("publish: this device's record of the host is older than the service's key document of it")
+
+// ErrFileBehindHead is a republish that policy.yaml would turn into a change of the policy: the file is not the published
+// policy, and a republish signs the file as it stands.
+var ErrFileBehindHead = errors.New("publish: policy.yaml is not the published policy")
+
+// known is step 4 for a host that the head policy names, which no run installs or enrols again. It runs under the owner lock,
+// and every route saves hosts.json only after its last check.
+func (ad *addition) known(ctx context.Context, f followed) error {
+	name := ad.a.Name
+	record, held := f.store[name]
+	if !held {
+		return ad.pinKnown(ctx, f)
+	}
+	// A record never asks a person, because [hosts.Hosts.Decide] reaches its question only for a host with no record.
+	pinned, err := f.store.Decide(name, ad.seen, nil)
+	switch {
+	case err != nil:
+		return err
+	case !record.PinsKey(ad.seen.Key):
+		return fmt.Errorf("%w: host %s", ErrNotBuiltYet, canon.Quote([]byte(name)))
+	}
+	if err := ad.holdFileToHead(ctx, f, needsCert(pinned, record.HostCert)); err != nil {
+		return err
+	}
+	ad.pinnedBy(pinned)
+	changed := record.Pin != pinned
+	record.Pin = pinned
+	if record.KeyDoc == nil {
+		if record.KeyDoc, err = ad.keepKeyDoc(ctx, f, record); err != nil {
+			return err
+		}
+		changed = true
+	}
+	if !changed {
+		return ad.settled(record)
+	}
+	return ad.saveSettled(f, record)
+}
+
+// pinKnown is [addition.known] for a host that this device holds no record of. The question to a person waits until the
+// head's certificate is known to be missing, because a person's answer is worth less than an admin's signature.
+func (ad *addition) pinKnown(ctx context.Context, f followed) error {
+	name := ad.a.Name
+	if _, err := f.store.Decide(name, ad.seen, nil); err != nil && !errors.Is(err, hosts.ErrNoTerminal) {
+		return err
+	}
+	record, err := ad.p.PinFromHostCert(ctx, f.paths, f.service, f.s, f.read.Read, name, ad.seen.Key)
+	switch {
+	case err == nil:
+		ad.pinnedBy(record.Pin)
+		return ad.settled(record)
+	case !errors.Is(err, ErrNoHostCert):
+		return err
+	}
+	pinned, err := f.store.Decide(name, ad.seen, ad.ask())
+	if err != nil {
+		return err
+	}
+	if err := ad.holdFileToHead(ctx, f, needsCert(pinned, "")); err != nil {
+		return err
+	}
+	doc, kept, err := enrol.ReadKeyDoc(ctx, ad.keyDocRead(f, nil))
+	if err != nil {
+		return err
+	}
+	ad.pinnedBy(pinned)
+	return ad.saveSettled(f, keyDocRecord(ad.seen.Key, pinned, doc, kept))
+}
+
+func (ad *addition) keyDocRead(f followed, kept *hosts.KeptKeyDoc) enrol.KeyDocRead {
+	return enrol.KeyDocRead{Service: f.service, Tenant: f.s.Tenant, Host: ad.a.Name, Read: f.read.Read, Verifier: f.verifier, Head: f.head.Doc(), Kept: kept, Now: ad.p.Admin.Now()}
+}
+
+// keepKeyDoc keeps the service's key document when it verifies under the head and names the record's report key, and
+// replaces an unvouched one, one for another host, or none with a fresh one that the owner signs alone. A verified document
+// for another report key is [ErrRecordStale] when newer than the record, and is replaced when older. Any other read failure
+// is returned.
+func (ad *addition) keepKeyDoc(ctx context.Context, f followed, record hosts.Host) (*hosts.KeptKeyDoc, error) {
+	doc, kept, err := enrol.ReadKeyDoc(ctx, ad.keyDocRead(f, nil))
+	switch {
+	case err == nil && names.SameKey(doc.Key, record.ReportKey):
+		return kept, nil
+	case err == nil && doc.TS > uint64(max(record.EnrolledAt, 0)):
+		return nil, fmt.Errorf("%w: the key document of host %s is newer than this device's record of it, and names another report key, so nothing was signed. Another device added the host after this record was made, and this device cannot replace its record yet (tilism/access#791), so run host commands for %s from the device that added it",
+			ErrRecordStale, canon.Quote([]byte(ad.a.Name)), canon.Quote([]byte(ad.a.Name)))
+	case err == nil || errors.Is(err, enrol.ErrNoKeyDoc) || errors.Is(err, enrol.ErrKeyDocUnverified) || errors.Is(err, enrol.ErrKeyDocScope):
+		return ad.signKeyDoc(ctx, f, record)
+	}
+	return nil, err
+}
+
+// signKeyDoc has the owner sign a new key document for the record's report key, alone and in 1 approval, and uploads it. The
+// document is kept only when [enrol.UploadKeyDoc] returns a record for it, so a refused upload leaves hosts.json as it was.
+func (ad *addition) signKeyDoc(ctx context.Context, f followed, record hosts.Host) (*hosts.KeptKeyDoc, error) {
+	reportKey, err := names.KeyLine(record.ReportKey)
+	if err != nil {
+		return nil, fmt.Errorf("the report key of host %s: %w", canon.Quote([]byte(ad.a.Name)), err)
+	}
+	now := ad.p.Admin.Now()
+	doc, err := hostcert.NewKeyDoc(f.s.Tenant, ad.a.Name, reportKey, now)
+	if err != nil {
+		return nil, err
+	}
+	g, err := ad.p.Admin.SigningGate(ctx, *f.s)
+	if err != nil {
+		return nil, err
+	}
+	say(ad.p.Admin.Err, "Touch your key to sign the key document of %s.\n", ad.a.Name)
+	sig, err := signKeyDocAlone(g, doc)
+	if err != nil {
+		return nil, fmt.Errorf("signing the key document of host %s: %w", canon.Quote([]byte(ad.a.Name)), err)
+	}
+	return enrol.UploadKeyDoc(ctx, f.read.Call, f.service, f.s.Tenant, enrol.KeptTrust{Verifier: f.verifier, Head: f.head.Doc()}, nil, doc, sig, now)
+}
+
+// signKeyDocAlone signs a host key document that no publish carries through [gate.Gate.Register], which holds it to the
+// baseline of a published policy, so that no key document is signed for an account that has none.
+func signKeyDocAlone(g *gate.Gate, doc []byte) ([]byte, error) {
+	if err := g.Register(hostreport.NamespaceHostKey, doc); err != nil {
+		return nil, err
+	}
+	return sshsig.Sign(g, hostreport.NamespaceHostKey, doc)
+}
+
+func (ad *addition) saveSettled(f followed, record hosts.Host) error {
+	f.store[ad.a.Name] = record
+	if err := hosts.Save(f.paths.Owner, f.store); err != nil {
+		return err
+	}
+	return ad.settled(record)
+}
+
+// needsCert is whether a host gets a republish: the pin vouches for the key and nothing holds a certificate for it, which
+// only a publish can sign.
+func needsCert(pin hosts.Pin, cert string) bool { return pin.Vouches() && cert == "" }
+
+// holdFileToHead refuses a run that republishes, before anything is saved or signed, unless this device's policy.yaml
+// compiles to the head's own policy. A file that lags the head would sign a policy that reverts another device's changes,
+// with only the owner's reading of the diff as a guard.
+func (ad *addition) holdFileToHead(ctx context.Context, f followed, republishes bool) error {
+	if !republishes {
+		return nil
+	}
+	var findings bytes.Buffer
+	quiet := ad.p
+	quiet.Admin.Out = &findings
+	out, err := quiet.compileFile(f.paths, func(servers []string) (policy.Sources, map[string]policy.Head, error) {
+		src, err := quiet.nextSources(ctx, f.service, *f.s, f.read.Read, f.head, len(servers), nil)
+		return src, nil, err
+	})
+	if errors.Is(err, policy.ErrRefused) {
+		say(ad.p.Admin.Out, "%s", findings.String())
+	}
+	if err != nil {
+		return err
+	}
+	switch same, err := policy.Unchanged(f.head.Doc(), out.Doc); {
+	case err != nil:
+		return err
+	case !same:
+		return fmt.Errorf("%w (version %d): a new version that sends the certificate of host %s would sign the file as it is, so nothing was signed. Bring %s up to the published policy, or run tilism publish, and then run %s again",
+			ErrFileBehindHead, f.head.Doc().Version, canon.Quote([]byte(ad.a.Name)), policy.FileName, ad.a.Command())
+	}
+	return nil
+}
+
+func (ad *addition) settled(record hosts.Host) error {
+	ad.republish = needsCert(record.Pin, record.HostCert)
+	return nil
+}
+
+func (ad *addition) finishKnown(ctx context.Context) error {
+	name := ad.a.Name
+	if ad.republish {
+		say(ad.p.Admin.Out, "%s's pin vouches for its key, so a new version of the policy sends its host certificate, which asks you to confirm it.\n", name)
+		republish := ad.p
+		republish.Republish, republish.onlyHead = true, ad.head
+		if err := republish.Publish(ctx); err != nil {
+			return err
+		}
+	}
+	say(ad.p.Admin.Out, "%s is enrolled: pin %s %s.\n", name, ad.pinned, ssh.FingerprintSHA256(ad.seen.Key))
+	if !ad.pinned.Vouches() {
+		say(ad.p.Admin.Out, "Its key is not confirmed. %s.\n", ad.unconfirmed())
+	}
+	return nil
+}
+
+func (ad *addition) unconfirmed() string {
+	fingerprint := ssh.FingerprintSHA256(ad.seen.Key)
+	return fmt.Sprintf("Nothing but your answer vouched for %s. Check it on the server with ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub, and then run %s --fingerprint %s to confirm it",
+		fingerprint, ad.a.Command(), fingerprint)
+}

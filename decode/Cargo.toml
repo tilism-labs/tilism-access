@@ -1,0 +1,28 @@
+# The decode-and-sign library: an independent Rust decoder of the signed documents, checked against the same vectors as
+# the Go core. Every build and test runs in the pinned build image through `make decode`.
+[workspace]
+resolver = "2"
+members = [
+  "crates/tlmaccess-decode",
+  "crates/tlmaccess-decode-ffi",
+]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100"
+license = "Apache-2.0"
+publish = false
+
+# UniFFI's version is exact because the generator that writes the Swift (tools/bindgen, a workspace of its own) and the
+# scaffolding compiled into the library must be the same release, or the generated code reads the library's metadata
+# wrongly. bindings.sh fails when the 2 lock files name different versions.
+[workspace.dependencies]
+uniffi = { version = "=0.32.2", default-features = false }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+# A lower priority lets a single pedantic lint be allowed by name in a crate.
+pedantic = { level = "warn", priority = -1 }

@@ -1,0 +1,37 @@
+package commonv1
+
+// A wire cap is the base64 size of the object cap plus room for 16 signatures and the envelope, so every object that
+// bundle.Parse accepts fits in its message.
+const (
+	MaxGrantsObject = 4 << 20
+	MaxRecordObject = 64 << 10
+	MaxEntrySigs    = 16
+	// MaxSigBytes is the most bytes in 1 armored signature. 16 of them as base64 fit in the room that the wire caps leave.
+	MaxSigBytes = 4096
+	// MaxRecordBatch is the most encoded entry bytes in a Fetch records answer. The coordinator stops before the record
+	// that would pass it, and 1 entry is at most RecordEntryWireMax, so an answer holds a record.
+	MaxRecordBatch = 512 << 10
+	MaxPostRecords = 16
+	// MaxProofDocBytes is the largest sync proof, in bytes. It is bundle.MaxSyncProof, which this package does not
+	// import so that the wire package stays free of the verifier.
+	MaxProofDocBytes = 1024
+	// MaxProofSigBytes is the armored ed25519 SSHSIG of a sync proof, in bytes. Only an ed25519 key signs a proof,
+	// whose signature has 1 length.
+	MaxProofSigBytes = 310
+	MaxProofWire     = (MaxProofDocBytes+2)/3*4 + (MaxProofSigBytes+2)/3*4
+
+	// MaxAppliedDocBytes, MaxLoginsDocBytes and MaxClaimsDocBytes are the payload caps of a Signed applied-state, login
+	// and claims report. They copy hostreport.MaxAppliedReport, hostreport.MaxLoginReport and
+	// hostreport.MaxClaimReport, which this package does not import so that the wire package stays free of the
+	// verifier.
+	MaxAppliedDocBytes = 17 << 10
+	MaxLoginsDocBytes  = 448 << 10
+	MaxClaimsDocBytes  = 320 << 10
+
+	GrantsEntryWireMax = 5632 << 10
+	RecordEntryWireMax = 192 << 10
+	PostRecordsWireMax = 3328 << 10
+	// GetKeyHandleWireMax is the cap of a GetKeyHandle request, which anyone can send because it takes no token.
+	GetKeyHandleWireMax = 256
+	DefaultWireMax      = 1 << 20
+)

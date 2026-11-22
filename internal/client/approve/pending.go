@@ -1,0 +1,318 @@
+package approve
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"path/filepath"
+	"slices"
+	"time"
+
+	"github.com/tilism-labs/tilism-access/internal/approvaljournal"
+	"github.com/tilism-labs/tilism-access/internal/client/changes"
+	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
+	"github.com/tilism-labs/tilism-access/internal/client/jsondoc"
+	"github.com/tilism-labs/tilism-access/internal/client/keys"
+	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tilism-access/internal/client/policy"
+	"github.com/tilism-labs/tilism-access/internal/sigdoc"
+	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
+	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
+	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+)
+
+const (
+	// jsonVersion is the `v` of `pending --json`. A change to a key, a type or a meaning of it is the next version.
+	jsonVersion = 1
+	kindRequest = "request"
+)
+
+// Pending is `tilism pending`. A request is shown only when an agent of the followed head signed it and its ts is inside the stored
+// window, and one with a signed line in the journal is never offered for `approve` or `deny` again. With a.JSON the rows are printed in
+// 1 write after every row is built, so any error leaves Admin.Out empty.
+func (a Approver) Pending(ctx context.Context) error {
+	return a.Admin.LockedState(func(paths localstate.Paths, s *keys.State) error {
+		sess, err := a.openPublished(ctx, paths, s)
+		if err != nil {
+			return err
+		}
+		j, err := approvaljournal.Open(filepath.Join(paths.Owner, localstate.ApprovalJournalFile), a.Admin.Now())
+		if err != nil {
+			return err
+		}
+		defer func() { _ = j.Close() }()
+		unsent := j.Pending(a.Admin.Now())
+		var kept *changes.Change
+		if !a.JSON {
+			if kept, err = readHeld(ctx, paths); err != nil {
+				return err
+			}
+		}
+		head, v, err := a.followHead(ctx, paths, s, sess)
+		if err != nil {
+			return a.ended(unsent, uncounted(kept, "the head could not be read"), err)
+		}
+		held, err := a.heldLine(ctx, v, head, kept)
+		if err != nil {
+			return a.ended(unsent, held, err)
+		}
+		resp, err := coordinator.ListRequests(ctx, sess.service, s.Tenant, sess.read, nil)
+		if err != nil {
+			return a.ended(unsent, held, fmt.Errorf("the pending requests could not be read: %w", err))
+		}
+		rows := make([]row, 0, len(resp.GetRequests()))
+		for i, listed := range resp.GetRequests() {
+			r, err := a.classify(ctx, v, head.Doc(), s.Tenant, i+1, listed.GetRequest(), journaled(j, unsent))
+			if err != nil {
+				return a.ended(unsent, held, err)
+			}
+			rows = append(rows, r)
+		}
+		more := resp.GetNext() != ""
+		if a.JSON {
+			return jsondoc.Write(a.Admin.Out, newListing(a.Admin.Now(), rows, unsent, more))
+		}
+		a.listPending(rows, unsent, held, more)
+		return nil
+	})
+}
+
+// readHeld is the change that this device holds, or nil when it holds none. A file that can't be read is an error, because
+// the listing would otherwise say that nothing waits.
+func readHeld(ctx context.Context, paths localstate.Paths) (*changes.Change, error) {
+	kept, err := changes.Read(ctx, filepath.Join(paths.Owner, localstate.PendingPublishFile))
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil, nil
+	case err != nil:
+		return nil, fmt.Errorf("the change that this device holds can't be read: %w", err)
+	}
+	return &kept, nil
+}
+
+// heldLine is what the text form says of kept, the change that this device holds. The count of keys it still needs comes only
+// from [changes.Verify] under head, so that a number is never printed for a signature that was not read, and a verifier that
+// could not run ends the listing.
+func (a Approver) heldLine(ctx context.Context, v sigdoc.Verifier, head policydoc.Parsed, kept *changes.Change) (string, error) {
+	if kept == nil {
+		return "", nil
+	}
+	verified, err := changes.Verify(ctx, v, head, *kept, a.Admin.Now())
+	switch {
+	case errors.Is(err, sshsig.ErrCannotVerify):
+		return uncounted(kept, "ssh-keygen could not be run"), fmt.Errorf("the change that this device holds could not be verified: %w", err)
+	case err != nil:
+		return fmt.Sprintf("%s can't be completed, because %s. Run tilism change cancel %s to drop it", kept.ID(), policy.Verbatim(err.Error()), kept.ID()), nil
+	}
+	name := fmt.Sprintf("%s (version %d)", kept.ID(), verified.Doc.Version)
+	missing := changes.Missing(head.Doc(), verified.Doc, len(kept.Grants), verified.Signers)
+	if missing == 0 {
+		return name + " has every signature that it needs, and is not sent yet", nil
+	}
+	return fmt.Sprintf("%s waits for %d more of your admin keys", name, missing), nil
+}
+
+// ended prints, in the text form only, what this device knows without the service, the unsent certificates and the held
+// change, and then returns err in either form. The JSON form prints nothing.
+func (a Approver) ended(unsent []approvaljournal.Signed, held string, err error) error {
+	if !a.JSON {
+		a.listLocal(unsent, held)
+	}
+	return err
+}
+
+func journaled(j *approvaljournal.Journal, unsent []approvaljournal.Signed) func(id string) fate {
+	return func(id string) fate {
+		switch {
+		case slices.ContainsFunc(unsent, func(c approvaljournal.Signed) bool { return c.ID == id }):
+			return signedUnsent
+		case j.Signed(id):
+			return signedSent
+		}
+		return notSigned
+	}
+}
+
+// fate is what the journal says of a request that verified: never signed, signed and not sent, or signed and sent. The journal is the 1
+// owner of "this device signed it" ([approvaljournal.Journal.Signed]).
+type fate int
+
+const (
+	notSigned fate = iota
+	signedUnsent
+	signedSent
+)
+
+type row struct {
+	n    int
+	req  *shownRequest
+	why  notShown
+	fate fate
+}
+
+// Every text value of shownRequest is quoted by [policy.Verbatim], once, here. The fields are listed one by one so that the CI
+// token, the tenant and the coordinator's state can't reach the JSON.
+type shownRequest struct {
+	Kind        string `json:"kind"`
+	ID          string `json:"id"`
+	Agent       string `json:"agent"`
+	Account     string `json:"account"`
+	Host        string `json:"host"`
+	ReachesRoot bool   `json:"reaches_root"`
+	TTL         uint64 `json:"ttl_s"`
+	AskedAt     string `json:"asked_at"`
+	Command     string `json:"command,omitempty"`
+	Reason      string `json:"reason"`
+}
+
+// notShown is why a listed document shows no field: the words of the listing and the code of the JSON, held together so that
+// the 2 forms can't name different reasons.
+type notShown struct {
+	text string
+	code string
+}
+
+func noAgent() notShown {
+	return notShown{text: "no agent of your policy signed it", code: "no-agent"}
+}
+
+func outsideWindow() notShown {
+	return notShown{text: "it is outside the 900-second window of a request", code: "outside-window"}
+}
+
+// classify is the one place that decides what a listed document may show. A document that no agent of d signed for tenant, or
+// whose ts is outside the stored window, has no request in its row, not even its ID, because it is the coordination service's
+// word until it verifies.
+func (a Approver) classify(ctx context.Context, v sigdoc.Verifier, d policydoc.Doc, tenant string, n int, doc *commonv1.Signed, journal func(id string) fate) (row, error) {
+	req, err := agentdoc.VerifyByAnyAgent(ctx, v, d, tenant, doc.GetPayload(), doc.GetSig())
+	switch {
+	case errors.Is(err, agentdoc.ErrNoAgent):
+		return row{n: n, why: noAgent()}, nil
+	case err != nil:
+		return row{}, fmt.Errorf("a request could not be verified: %w", err)
+	case agentdoc.CheckStoredWindow(req.TS, a.Admin.Now()) != nil:
+		//nolint:nilerr // the window's refusal is the row's reason, and carries the ts, which is a field
+		return row{n: n, why: outsideWindow()}, nil
+	}
+	q := policy.Verbatim
+	shown := shownRequest{
+		Kind: kindRequest, ID: idPrefix + req.ID, Agent: q(req.Agent), Account: q(req.Account), Host: q(req.Host),
+		ReachesRoot: d.ReachesRoot(req.Host, req.Account), TTL: req.TTL, AskedAt: at(req.TS), Reason: q(req.Reason),
+	}
+	if req.Command != "" {
+		shown.Command = q(req.Command)
+	}
+	return row{n: n, req: &shown, fate: journal(req.ID)}, nil
+}
+
+func (r row) text() string {
+	if r.req == nil {
+		return fmt.Sprintf("  not shown: document %d of the listing, because %s\n", r.n, r.why.text)
+	}
+	s := r.req
+	if r.fate == signedSent {
+		return fmt.Sprintf("  %s was signed and sent from this device, and the coordination service still lists it\n", s.ID)
+	}
+	line := fmt.Sprintf("  %s  the agent %s asks to log in as %s on %s for %d seconds, asked at %s\n", s.ID, s.Agent, s.Account, s.Host, s.TTL, s.AskedAt)
+	if s.ReachesRoot {
+		line += "    root     this login reaches root on the server\n"
+	}
+	if s.Command != "" {
+		line += fmt.Sprintf("    command  %s\n", s.Command)
+	}
+	return line + fmt.Sprintf("    reason   %s\n", s.Reason)
+}
+
+// A request that this device signed and has not sent is listed among the certificates, not the requests, so that it is
+// offered once, with the command that sends it.
+func (a Approver) listPending(rows []row, unsent []approvaljournal.Signed, held string, more bool) {
+	w := a.Admin.Out
+	var offered, sent []row
+	for _, r := range rows {
+		switch r.fate {
+		case notSigned:
+			offered = append(offered, r)
+		case signedSent:
+			sent = append(sent, r)
+		case signedUnsent:
+		}
+	}
+	if len(offered) == 0 && len(unsent) == 0 && held == "" {
+		say(w, "Nothing waits for you.\n")
+	}
+	if len(offered) > 0 {
+		say(w, "Requests that wait for you (tilism approve r-… or tilism deny r-…):\n")
+	}
+	for _, r := range offered {
+		say(w, "%s", r.text())
+	}
+	if more {
+		say(w, "  The coordination service lists more requests than this page holds.\n")
+	}
+	if len(sent) > 0 {
+		say(w, "Requests that this device answered already:\n")
+	}
+	for _, r := range sent {
+		say(w, "%s", r.text())
+	}
+	a.listLocal(unsent, held)
+}
+
+func (a Approver) listLocal(unsent []approvaljournal.Signed, held string) {
+	w := a.Admin.Out
+	if len(unsent) > 0 {
+		say(w, "Certificates that this device signed and did not send:\n")
+	}
+	for _, c := range unsent {
+		say(w, "  %s%s  tilism approve %s%s sends it\n", idPrefix, c.ID, idPrefix, c.ID)
+	}
+	if held != "" {
+		say(w, "The change that this device holds:\n  %s\n", held)
+	}
+}
+
+func uncounted(kept *changes.Change, because string) string {
+	if kept == nil {
+		return ""
+	}
+	return fmt.Sprintf("%s: its signatures could not be counted, because %s", kept.ID(), because)
+}
+
+// listing is the document that `pending --json` prints, with lists never nil so that an empty one is `[]`.
+type listing struct {
+	V        int            `json:"v"`
+	ReadAt   string         `json:"read_at"`
+	Waiting  []shownRequest `json:"waiting"`
+	NotShown []hiddenDoc    `json:"not_shown"`
+	Unsent   []unsentCert   `json:"unsent"`
+	More     bool           `json:"more"`
+}
+
+type hiddenDoc struct {
+	N   int    `json:"n"`
+	Why string `json:"why"`
+}
+
+type unsentCert struct {
+	ID string `json:"id"`
+}
+
+// `waiting` holds only what waits for the owner, so a request that this device signed is not in it: an unsent one is in
+// `unsent`, and a sent one is nowhere.
+func newListing(now time.Time, rows []row, unsent []approvaljournal.Signed, more bool) listing {
+	l := listing{V: jsonVersion, ReadAt: jsondoc.Time(now), Waiting: []shownRequest{}, NotShown: []hiddenDoc{}, Unsent: []unsentCert{}, More: more}
+	for _, r := range rows {
+		switch {
+		case r.req == nil:
+			l.NotShown = append(l.NotShown, hiddenDoc{N: r.n, Why: r.why.code})
+		case r.fate == notSigned:
+			l.Waiting = append(l.Waiting, *r.req)
+		}
+	}
+	for _, c := range unsent {
+		l.Unsent = append(l.Unsent, unsentCert{ID: idPrefix + c.ID})
+	}
+	return l
+}

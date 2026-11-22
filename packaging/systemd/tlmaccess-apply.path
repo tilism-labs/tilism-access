@@ -1,0 +1,14 @@
+[Unit]
+Description=tilism access: runs tlmaccess-apply when tlmaccess-syncd fetches an update
+
+[Path]
+PathChanged=/var/lib/tilism-access/inbox
+Unit=tlmaccess-apply.service
+# A flooding sync trips this and the path unit stays failed (status says so): updates then come with the timer, at
+# most a minute late, rather than keep root apply running back to back. systemd below 250 warns about these 2 lines
+# and ignores them, and apply's per-run caps and the timer bound the runs there.
+TriggerLimitIntervalSec=10s
+TriggerLimitBurst=40
+
+[Install]
+WantedBy=paths.target

@@ -1,0 +1,108 @@
+package cmdtab
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/tilism-labs/tilism-access/internal/client/keys"
+	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tilism-access/internal/client/machine"
+	"github.com/tilism-labs/tilism-access/internal/client/publish"
+)
+
+func TestStatusPrintsAnOwnersServerLinesAndExits(t *testing.T) {
+	tests := []struct {
+		name   string
+		status publish.Status
+		err    error
+		code   int
+		want   string
+	}{
+		{"a server at the expected version", publish.Status{Servers: []publish.ServerLine{
+			{Name: "web1", Applied: "version 3", Expected: "3", Reported: "12s ago", Pin: "known-hosts"}}}, nil, ExitDone,
+			"This machine: owner\nweb1: applied version 3, expected 3, reported 12s ago, pin known-hosts\n"},
+		{"a server that is behind", publish.Status{Servers: []publish.ServerLine{
+			{Name: "db1", Applied: "version 2", Expected: "3", Reported: "6m ago", Pin: "first-use", Look: []string{"not reporting since 2026-11-18T22:01:05Z", "applied version 2, which is below the expected version 3"}}}}, nil, ExitLook,
+			"This machine: owner\ndb1: applied version 2, expected 3, reported 6m ago, pin first-use\n  db1: not reporting since 2026-11-18T22:01:05Z\n  db1: applied version 2, which is below the expected version 3\n"},
+		{"a server whose only finding is information", publish.Status{Servers: []publish.ServerLine{
+			{Name: "web1", Applied: "version 3", Expected: "3", Reported: "12s ago", Pin: "known-hosts", Info: []string{`notice "network-denial-residual": "no kernel denial"`}}}}, nil, ExitDone,
+			"This machine: owner\nweb1: applied version 3, expected 3, reported 12s ago, pin known-hosts\n  web1: for information, notice \"network-denial-residual\": \"no kernel denial\"\n"},
+		{"a server with a look and information", publish.Status{Servers: []publish.ServerLine{
+			{Name: "web1", Applied: "version 3", Expected: "3", Reported: "12s ago", Pin: "known-hosts", Look: []string{"its grants document expired"}, Info: []string{"the residual"}}}}, nil, ExitLook,
+			"This machine: owner\nweb1: applied version 3, expected 3, reported 12s ago, pin known-hosts\n  web1: its grants document expired\n  web1: for information, the residual\n"},
+		{"a HOST that is no host name", publish.Status{}, &publish.UsageError{Err: errors.New("x is not a host name")}, ExitUsage, ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			getenv := func(k string) string {
+				if k == "XDG_CONFIG_HOME" {
+					return dir
+				}
+				return ""
+			}
+			paths, err := localstate.Resolve(getenv, "", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := machine.Write(paths.Mode, machine.Stored{machine.Owner: machine.Done}); err != nil {
+				t.Fatal(err)
+			}
+			pub := publicKeyLine(t)
+			if err := keys.Save(paths.Owner, keys.State{Tenant: "123e4567-e89b-42d3-a456-426614174000", Keys: []keys.Key{
+				{Label: "laptop", Pub: pub, Storage: "file", Kind: "file"}, {Label: "backup-1", Pub: pub, Storage: "file", Kind: "file"}}}); err != nil {
+				t.Fatal(err)
+			}
+			var out, errOut bytes.Buffer
+			c := &Call{Machine: machine.New(getenv), Admin: keys.New(getenv), Stdout: &out, Stderr: &errOut}
+			err = statusWith(t.Context(), c, func(context.Context, *Call) (publish.Status, error) { return tc.status, tc.err })
+			if code := exitCode(err, false); code != tc.code || out.String() != tc.want {
+				t.Errorf("status = %d (%v), stdout %q, want %d and stdout %q", code, err, out.String(), tc.code, tc.want)
+			}
+		})
+	}
+}
+
+func TestStatusPrintsTheMachineLineAndExits3OnAMismatch(t *testing.T) {
+	tests := []struct {
+		name   string
+		stored machine.Stored
+		code   int
+		want   []string
+	}{
+		{"a machine with no mode", nil, ExitDone, []string{"This machine has no modes yet. Run tilism init to set it up."}},
+		{"an agent whose section is not built", machine.Stored{machine.Agent: machine.Done}, ExitDone,
+			[]string{"This machine: agent", agentSectionNotBuilt}},
+		{"an owner setup that did not finish, beside an agent", machine.Stored{machine.Owner: machine.Started, machine.Agent: machine.Done}, ExitLook,
+			[]string{"This machine: owner, agent", "Owner setup didn't finish. Run tilism init owner, or tilism mode remove owner.", agentSectionNotBuilt}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			getenv := func(k string) string {
+				if k == "XDG_CONFIG_HOME" {
+					return dir
+				}
+				return ""
+			}
+			paths, err := localstate.Resolve(getenv, "", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.stored != nil {
+				if err := machine.Write(paths.Mode, tc.stored); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var out, errOut bytes.Buffer
+			env := Env{Machine: machine.New(getenv), Admin: keys.New(getenv), Stdout: &out, Stderr: &errOut}
+			code := Dispatch(t.Context(), Commands(), env, []string{"status"})
+			if want := strings.Join(tc.want, "\n") + "\n"; code != tc.code || out.String() != want || errOut.Len() != 0 {
+				t.Errorf("status = %d, stdout %q, stderr %q, want %d, stdout %q and no stderr", code, out.String(), errOut.String(), tc.code, want)
+			}
+		})
+	}
+}

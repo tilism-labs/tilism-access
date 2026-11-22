@@ -1,0 +1,210 @@
+package publish
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
+	"github.com/tilism-labs/tilism-access/internal/client/keys"
+	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tilism-access/internal/followerstore"
+	"github.com/tilism-labs/tilism-access/internal/sigdoc"
+	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tilism-access/pkg/svc"
+)
+
+func fetcher(service *svc.Service, tenant string, read coordinator.Signer) policydoc.Fetch {
+	return func(ctx context.Context, version uint64) (policydoc.Signed, bool, error) {
+		entry, ok, err := coordinator.GetPolicy(ctx, service, tenant, read, version)
+		if err != nil {
+			return policydoc.Signed{}, false, fmt.Errorf("the coordination service could not be asked for policy version %d: %w", version, err)
+		}
+		return policydoc.Signed{Doc: entry.GetObject(), Sigs: entry.GetSigs()}, ok, nil
+	}
+}
+
+// followHead brings the owner's follower to the newest head that the service serves, makes the keys of s follow it, and
+// returns it with whether it has expired. A head below the version that s recorded, or at it with another document, is
+// refused with [policydoc.ErrChain]. A lapsed head is returned only as the base of a renewal.
+func (p Publisher) followHead(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, read coordinator.Signer) (head policydoc.Parsed, expired bool, err error) {
+	v, err := p.verifier(ctx, paths)
+	if err != nil {
+		return policydoc.Parsed{}, false, err
+	}
+	store := followerstore.New(filepath.Join(paths.Owner, localstate.FollowerFile))
+	if _, ok, err := store.Load(ctx); err != nil {
+		return policydoc.Parsed{}, false, err
+	} else if !ok {
+		if err := store.WriteAnchor(ctx, s.Anchor()); err != nil {
+			return policydoc.Parsed{}, false, err
+		}
+	}
+	head, expired, err = followRecord(ctx, v, fetcher(service, s.Tenant, read), store, p.Admin.Now())
+	if err != nil {
+		return policydoc.Parsed{}, false, err
+	}
+	if err := checkNotBehind(*s.Head, head); err != nil {
+		return policydoc.Parsed{}, false, err
+	}
+	if err := s.Follow(head.Doc(), head.Bytes()); err != nil {
+		return policydoc.Parsed{}, false, err
+	}
+	if err := keys.Save(paths.Owner, *s); err != nil {
+		return policydoc.Parsed{}, false, fmt.Errorf("the owner state could not follow version %d, so nothing was signed: %w", head.Doc().Version, err)
+	}
+	return head, expired, nil
+}
+
+// followRecord walks the follower whose record is store to the newest head that fetch serves, and returns it with whether it
+// has expired. It is the 1 reading of an expired head, which it takes from [policydoc.Follower.Held]. The record must exist,
+// with its anchor, which each caller writes first.
+func followRecord(ctx context.Context, v sigdoc.Verifier, fetch policydoc.Fetch, store policydoc.Store, now time.Time) (head policydoc.Parsed, expired bool, err error) {
+	f, err := policydoc.NewFollower(ctx, v, fetch, store)
+	if err != nil {
+		return policydoc.Parsed{}, false, fmt.Errorf("the head policy can't be followed, so nothing was signed: %w", err)
+	}
+	for more := true; more; {
+		if more, err = f.Advance(ctx, now); err != nil {
+			return policydoc.Parsed{}, false, fmt.Errorf("the head policy can't be followed, so nothing was signed: %w", err)
+		}
+	}
+	head, ok, err := f.Head(now)
+	if expired = errors.Is(err, policydoc.ErrExpired); expired {
+		head, ok = f.Held()
+		err = nil
+	}
+	switch {
+	case err != nil:
+		return policydoc.Parsed{}, false, fmt.Errorf("the head policy can't be read, so nothing was signed: %w", err)
+	case !ok:
+		return policydoc.Parsed{}, false, errors.New("the follower holds no head policy after it advanced, so nothing was signed")
+	}
+	return head, expired, nil
+}
+
+// FollowHead is [Publisher.followHead] for a command that signs something other than a policy, such as `approve`. It
+// returns a head that has not expired and the dual verifier that read it, and a lapsed head is [policydoc.ErrExpired].
+func (p Publisher) FollowHead(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, read coordinator.Signer) (policydoc.Parsed, sigdoc.Verifier, error) {
+	head, expired, err := p.followHead(ctx, paths, service, s, read)
+	if err != nil {
+		return policydoc.Parsed{}, nil, err
+	}
+	if expired {
+		return policydoc.Parsed{}, nil, errHeadExpired(head.Doc())
+	}
+	v, err := p.verifier(ctx, paths)
+	return head, v, err
+}
+
+// errHeadExpired is the refusal of a head that has lapsed, which only a republish renews.
+func errHeadExpired(head policydoc.Doc) error {
+	return fmt.Errorf("the head policy expired at %s. %s: %w", expiryOf(head), republishAdvice, policydoc.ErrExpired)
+}
+
+// ErrNoStoredHead is a device whose follower's record holds no head yet: the record is missing, or it holds only the anchor.
+// It is not [ErrNoHead], which is an account that has published no policy at all.
+var ErrNoStoredHead = errors.New("this device has not stored a verified policy yet")
+
+// StoredHead is the head that this device last stored, for `tilism ensure` and `tilism host push`, which must not touch the network or the record. It
+// verifies the saved head again with the keys saved beside it. A head that has ended is [policydoc.ErrExpired], a damaged record
+// [followerstore.ErrDamaged], and a record with no head [ErrNoStoredHead].
+func (p Publisher) StoredHead(ctx context.Context, paths localstate.Paths) (policydoc.Parsed, error) {
+	path := filepath.Join(paths.Owner, localstate.FollowerFile)
+	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+		return policydoc.Parsed{}, ErrNoStoredHead
+	}
+	v, err := p.verifier(ctx, paths)
+	if err != nil {
+		return policydoc.Parsed{}, err
+	}
+	noNetwork := func(context.Context, uint64) (policydoc.Signed, bool, error) {
+		return policydoc.Signed{}, false, errors.New("reading the stored head asks the service for nothing")
+	}
+	f, err := policydoc.NewFollower(ctx, v, noNetwork, followerstore.New(path))
+	if err != nil {
+		return policydoc.Parsed{}, fmt.Errorf("the stored head policy can't be read: %w", err)
+	}
+	head, ok, err := f.Head(p.Admin.Now())
+	switch {
+	case err != nil:
+		return policydoc.Parsed{}, fmt.Errorf("the stored head policy can't be used: %w", err)
+	case !ok:
+		return policydoc.Parsed{}, ErrNoStoredHead
+	}
+	return head, nil
+}
+
+// ErrStateOffTheStoredHead is a stored head that the owner state does not follow, which `tilism login` brings together.
+var ErrStateOffTheStoredHead = errors.New("this device's stored policy is not the one that its owner state follows, so it can't tell what to sign. Run tilism login")
+
+// StateHead is the head that this device may sign for without the network: [Publisher.StoredHead], held to being the head that
+// s records, by version and hash. Any mismatch, or a state that records no head, is [ErrStateOffTheStoredHead], so that no
+// signer acts on a head that the state has passed.
+func (p Publisher) StateHead(ctx context.Context, paths localstate.Paths, s keys.State) (policydoc.Parsed, error) {
+	head, err := p.StoredHead(ctx, paths)
+	switch {
+	case err != nil:
+		return policydoc.Parsed{}, err
+	case s.Head == nil, s.Head.Version != head.Doc().Version, s.Head.Hash != head.Hash():
+		return policydoc.Parsed{}, ErrStateOffTheStoredHead
+	}
+	return head, nil
+}
+
+// storeOwnHead makes the pair that this device just published the head in the follower's record, only through
+// [policydoc.Follower.Advance], so nothing here takes a head on this device's word. The caller holds the owner lock and has
+// saved s.
+func (p Publisher) storeOwnHead(ctx context.Context, paths localstate.Paths, s keys.State, pair policydoc.Signed) error {
+	v, err := p.verifier(ctx, paths)
+	if err != nil {
+		return err
+	}
+	store := followerstore.New(filepath.Join(paths.Owner, localstate.FollowerFile))
+	held := map[uint64]policydoc.Signed{s.Head.Version: pair}
+	switch saved, ok, err := store.Load(ctx); {
+	case err != nil:
+		return err
+	case !ok:
+		if err := store.WriteAnchor(ctx, s.Anchor()); err != nil {
+			return err
+		}
+	case saved.Version != 0:
+		held[saved.Version] = saved.Signed
+	}
+	ownOnly := func(_ context.Context, version uint64) (policydoc.Signed, bool, error) {
+		signed, ok := held[version]
+		return signed, ok, nil
+	}
+	f, err := policydoc.NewFollower(ctx, v, ownOnly, store)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Advance(ctx, p.Admin.Now()); err != nil {
+		return err
+	}
+	head, ok := f.Held()
+	switch {
+	case !ok:
+		return fmt.Errorf("the record holds no policy after it advanced: %w", policydoc.ErrChain)
+	case head.Doc().Version != s.Head.Version || head.Hash() != s.Head.Hash:
+		return fmt.Errorf("the record holds version %d, and the published policy is version %d, which it can't reach without the service: %w", head.Doc().Version, s.Head.Version, policydoc.ErrChain)
+	}
+	return nil
+}
+
+// checkNotBehind refuses with [policydoc.ErrChain] a followed head that this device has passed: one below the version that
+// recorded holds, or at that version with another hash.
+func checkNotBehind(recorded keys.Head, followed policydoc.Parsed) error {
+	switch version := followed.Doc().Version; {
+	case version < recorded.Version:
+		return fmt.Errorf("the coordination service serves version %d as its head, and this device recorded version %d, so nothing was signed: %w", version, recorded.Version, policydoc.ErrChain)
+	case version == recorded.Version && followed.Hash() != recorded.Hash:
+		return fmt.Errorf("the coordination service serves another document as version %d than the one that this device recorded, so nothing was signed: %w", version, policydoc.ErrChain)
+	}
+	return nil
+}

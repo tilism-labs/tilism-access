@@ -1,0 +1,12 @@
+write $UNITS/tlmaccess-apply.path 0644
+write $UNITS/tlmaccess-apply.service 0644
+write $UNITS/tlmaccess-apply.timer 0644
+write $UNITS/tlmaccess-syncd.service 0644
+run "systemctl" "daemon-reload"
+  deadline false
+run "systemctl" "enable" "--now" "tlmaccess-apply.path"
+  deadline false
+run "systemctl" "enable" "--now" "tlmaccess-apply.timer"
+  deadline false
+run "systemctl" "start" "tlmaccess-apply.service"
+  deadline false

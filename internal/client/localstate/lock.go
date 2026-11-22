@@ -1,0 +1,118 @@
+package localstate
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+// ErrBusy is returned when another tilism command holds the lock. Its text is the whole message.
+//
+//nolint:staticcheck // ST1005: the closing full stop is part of cli.md's sentence
+var ErrBusy = errors.New("another tilism command is changing this machine's setup. Wait for it to finish, then try again.")
+
+// lock is a held flock(2) on a lock file. The lock ends when the file is closed, or when the process dies, so a
+// crash never leaves one behind.
+type lock struct{ f *os.File }
+
+// Release ends the lock. The lock file stays.
+func (l *lock) Release() error { return l.f.Close() }
+
+// ModeLock is the lock of the mode file. A command that changes local state holds it for the whole setup.
+type ModeLock struct{ lock }
+
+type OwnerLock struct{ lock }
+
+type AgentLock struct{ lock }
+
+const EnsureLockFile = "ensure.lock"
+
+// EnsureLock is the lock of the owner's login certificate, which `tilism login` and `tilism ensure` take so that only 1 of
+// them signs it at a time. `login` takes it after the owner lock, and `ensure` takes it alone.
+type EnsureLock struct{ lock }
+
+// LockMode takes the mode file's lock, exclusive and without waiting. A second writer gets ErrBusy.
+func LockMode(p Paths) (*ModeLock, error) {
+	l, err := take(p.ModeLock)
+	if err != nil {
+		return nil, err
+	}
+	return &ModeLock{*l}, nil
+}
+
+// LockOwner takes the owner state's lock. It is a method of the mode lock so that no command can take the 2 locks in
+// the wrong order: the mode lock comes first.
+func (*ModeLock) LockOwner(p Paths) (*OwnerLock, error) {
+	l, err := take(filepath.Join(p.Owner, "lock"))
+	if err != nil {
+		return nil, err
+	}
+	return &OwnerLock{*l}, nil
+}
+
+// LockAgent takes the agent directory's lock, which no command takes without the mode lock first. It is apart from the
+// owner's lock because a machine that is both an owner and an agent has 2 directories that change on their own.
+func (*ModeLock) LockAgent(p Paths) (*AgentLock, error) {
+	l, err := take(filepath.Join(p.Agent, "lock"))
+	if err != nil {
+		return nil, err
+	}
+	return &AgentLock{*l}, nil
+}
+
+// LockEnsure takes the lock of the login certificate, and is a method of the owner lock so that no command can take it
+// before the owner lock. It gets [ErrBusy] when `ensure` is signing, and does not wait.
+func (*OwnerLock) LockEnsure(p Paths) (*EnsureLock, error) { return TryEnsure(p.Owner) }
+
+// TryEnsure takes the lock of the login certificate in owner without waiting, and without the mode lock or the owner lock,
+// for `tilism ensure` and [OwnerLock.LockEnsure]. It makes the directory when it is missing, so a caller that must not make
+// one checks [OwnerStatePresent] first. A held lock is [ErrBusy].
+func TryEnsure(owner string) (*EnsureLock, error) {
+	l, err := take(filepath.Join(owner, EnsureLockFile))
+	if err != nil {
+		return nil, err
+	}
+	return &EnsureLock{*l}, nil
+}
+
+// WaitEnsure is [TryEnsure] that tries again every poll while the lock is held, until ctx ends, and then returns the error of
+// ctx. Any error but [ErrBusy] ends the wait at once, and a poll of 0 or less is refused, since it would spin.
+func WaitEnsure(ctx context.Context, owner string, poll time.Duration) (*EnsureLock, error) {
+	if poll <= 0 {
+		return nil, errors.New("localstate: a wait for the lock needs a positive poll")
+	}
+	for {
+		l, err := TryEnsure(owner)
+		if !errors.Is(err, ErrBusy) {
+			return l, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("localstate: waiting for %s: %w", EnsureLockFile, context.Cause(ctx))
+		case <-time.After(poll):
+		}
+	}
+}
+
+func take(path string) (*lock, error) {
+	if err := os.MkdirAll(filepath.Dir(path), dirMode); err != nil {
+		return nil, fmt.Errorf("localstate: %w", err)
+	}
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600) //nolint:gosec // G304: a fixed name inside the CLI's own directory
+	if err != nil {
+		return nil, fmt.Errorf("localstate: %w", err)
+	}
+	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		_ = f.Close()
+		if errors.Is(err, unix.EWOULDBLOCK) {
+			return nil, ErrBusy
+		}
+		return nil, fmt.Errorf("localstate: lock %s: %w", path, err)
+	}
+	return &lock{f}, nil
+}

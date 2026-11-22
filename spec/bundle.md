@@ -1,0 +1,355 @@
+# The grants document
+
+A server applies 2 kinds of signed object. The grants document says who may log in to the server and as which account. Only the owner, or a delegate within a scope the owner set, signs it. Revocation records take access away again, and revocation.md specifies them. This file specifies the grants document: its signers, its fields, the rules a document satisfies on its own, the chain that orders documents, host certificates, and what a host verifies before it applies one.
+
+A grants document is canonical JSON as canonical-form.md defines it, followed by a detached SSHSIG signature as sshsig.md defines it. This file does not restate either format. The word bundle in the names of the corpus and of some limits means the signed objects of this file and of revocation.md.
+
+## Signed objects and namespaces
+
+Every signed object has a namespace. The namespace names the signer's role, so a verifier knows which keys may have signed an object, and which rules apply to it, before it parses anything. A reader takes the type of an object from the namespace it verified the signature in, and never from anything the object says.
+
+| Namespace | Object | Signed by | The keys come from |
+|---|---|---|---|
+| `tlmaccess-grants` | grants document | admin keys, at least `admin_threshold` of them | the applied grants document, or the enrolment anchor for a first document |
+| `tlmaccess-grants-delegated` | delegated grants document | the keys of 1 delegation, at least its `quorum` | the `delegations` of the applied grants document |
+| `tlmaccess-revoke-owner` | revocation record | 1 admin key, or the quorum for some records | the applied grants document |
+| `tlmaccess-revoke-narrowing` | revocation record | the narrowing key | the applied grants document |
+| `tlmaccess-revoke-agent` | revocation record | 1 read key | the applied grants document |
+| `tlmaccess-revoke-delegated` | revocation record | 1 key of a delegation | the applied grants document |
+| `tlmaccess-sync` | sync proof (syncproof.md) | a sync key | the `sync_keys` of the applied grants document |
+
+A reader MUST refuse a verified message in a namespace that this table does not list, with `UnknownNamespace`. [vector: bundle/grants-refuse-unknown-namespace]
+
+A message in the namespace `tlmaccess-sync` is a sync proof, whose document and checks syncproof.md specifies. [vector: bundle/sync-accept]
+
+The policy document has its own namespace, `tlmaccess-policy`, and policydoc.md specifies it. The other namespaces in use are listed in sshsig.md.
+
+A reader parses an object only after its signature has verified, under the keys that the namespace selects. A reader MUST NOT decode the bytes of an object to find out which keys may have signed it. (no vector: an order of operations, which a corpus case cannot show; pkg/bundle's Parse takes only verified bytes)
+
+An owner's tool also reads grants documents that nobody has signed yet, to show and edit them. It reads them with the same decoder and the same rules. A document that nobody has signed MUST NOT be applied, and a host MUST NOT apply any rule of the chain to one. (no vector: a property of the programming interface, which pkg/bundle's tests cover)
+
+## What a host verifies, in order
+
+A host that is handed a grants document does the following, in this order. The first step that fails refuses the document, and nothing after it runs.
+
+1. It selects the keys from the namespace. For `tlmaccess-grants` these are the admin keys of the grants document it has applied, or of the enrolment anchor when it has applied none. For `tlmaccess-grants-delegated` these are the keys of every delegation of the applied document whose scope has the `policy` kind.
+2. It verifies the SSHSIG signatures over the raw bytes as sshsig.md describes, in the namespace, against that key set. At most 16 signatures are allowed, and 2 signatures by 1 signer are refused before any hashing.
+3. It parses the verified bytes with the rules of this file that read the document alone. This needs the bytes and nothing else, so it gives the same answer on every machine at every time.
+4. It holds the parsed document to the chain, which compares it with the applied document or the anchor, and for a delegated document also to the delegation's scope.
+5. It renders the document into the files of the server, and swaps them in. This is not part of the format and this specification does not define it.
+
+A host MUST carry out steps 1 to 4 in this order. (no vector: an order of operations, which a corpus case cannot show; pkg/bundle's chain tests cover steps 3 and 4)
+
+A document whose signature verified but which breaks a rule is refused with the reason of the rule. A host that cannot decide yet whether a document follows the applied one, because its predecessor has not been applied, defers the document and tries it again after the next document applies. The chain section below says when that happens. A host also defers a grants document whose signature is by a key outside the set of step 1, because a document that has not applied yet may add its signer.
+
+## The enrolment anchor
+
+A host that has applied no document verifies its first one against an anchor, which it made when it was enrolled. An anchor holds the tenant ID (README.md, "Terms"), the server name, the admin keys that sign the first document, how many of them must sign, and the lowest version the first document may have, which is the version of the head at enrolment, or 0 for no lowest version.
+
+An anchor MUST be refused when its tenant is not a tenant ID or its server is not a server name, when it holds more than 16 admin keys, which is the refusal `Limit`, when it holds no admin key, when its threshold is below 1, above the number of keys or above 15, or when 2 of its keys are the same key. A key and its FIDO twin are the same key, because a threshold that counted both would let 1 secret fill 2 places in the quorum. (no vector: an anchor is made by the host at enrolment and no corpus case holds one; pkg/bundle's chain tests cover it)
+
+### The anchor as the owner sends it
+
+The owner's CLI sends the anchor to the host on the standard input of `tlmaccess-apply enroll`, together with where the host's sync process finds the coordinator. It is 1 object in canonical form of at most 65,536 bytes, whose strings are at most 16,384 bytes as written, with the fields below. It is not signed, because the owner's pinned ssh session carries it and the admin keys sign the first document. A host MUST refuse an anchor that is not in canonical form, that has a field the table does not list or lacks a required one, or whose `v` is not 1. (no vector: the anchor is a host's input at enrolment and no corpus case holds one; internal/hostanchor's tests cover it)
+
+| Field | Type | Required | Limits | Meaning, and what absent means |
+|---|---|---|---|---|
+| `admin_keys` | array of strings | required | 1 to 16, each a key line | The admin keys that sign the first document. |
+| `coordinator_ca` | string | optional | 1 PEM certificate, at most 8,192 bytes as written | The root certificate that a `ca-sha256` pin names, which is self-signed and may sign certificates. Absent means the pin is a leaf pin, and it is present only with a `ca-sha256` pin. |
+| `coordinator_pin` | string | required | a pin | The coordinator's TLS pin, of its leaf certificate or of its root. |
+| `coordinator_url` | string | required | an `https` origin | Where the host's sync process reaches the coordinator. |
+| `server` | string | required | server name | The server, as the first document names it. |
+| `tenant` | string | required | tenant ID (README.md, "Terms") | The tenant, as the first document names it. The host's sync process sends it on every call. |
+| `threshold` | unsigned integer | required | 1 to the number of admin keys, and at most 15 | How many admin keys must sign the first document. |
+| `v` | unsigned integer | required | the value 1 | The version of this format. |
+| `version` | unsigned integer | required | 0 to 2^53 - 1 | The lowest version that the first document may have, and 0 for none. |
+
+A host MUST refuse an anchor for a host that has applied a document unless it records the same tenant, server, admin keys, threshold and version as the enrolment it has, because the host verifies only its first document against the enrolment. It MUST refuse an anchor of another tenant or server than the enrolment it has, except on a host that a rollback left with no applied and no staged document, which enrols afresh as a host with no enrolment does. (no vector: both need the host's state; internal/host/cmd's tests cover them)
+
+## The objects of a grants document
+
+### The grants object
+
+The top-level object of a grants document has the fields below. The grants document has no `kind` field, because the namespace says who signed it, and it has no field for revocations, which are separate records. It has no field for edit areas either, and a reader MUST refuse one as an unknown field. [vector: bundle/grants-refuse-unknown-field]
+
+| Field | Type | Required | Limits | Meaning, and what absent means |
+|---|---|---|---|---|
+| `tenant` | string | required | tenant ID | The tenant ID of the tenant the document is for (README.md, "Terms"). Every document of 1 chain has the same tenant. |
+| `server` | string | required | server name | The server the document is for. Every document of 1 chain has the same server. |
+| `version` | unsigned integer | required | 1 to 2^53 - 1 | The position of the document in its chain. The chain section says how it steps. |
+| `previous` | string | optional | hash | The hash of the grants document this one follows. A first document has none. |
+| `expires` | integer | required | greater than 0 | A Unix time in seconds. A host drops the routine and delegated access that this document grants once its clock passes it. |
+| `admin_keys` | array of strings | required | at most 16, each a key line | The keys that sign owner grants documents. It is never empty, because the threshold needs at least 1 key. |
+| `admin_threshold` | unsigned integer | required | 1 to the number of admin keys, and at most 15 | How many distinct admin keys must sign an owner document. The cap of 15 exists because a signed object carries at most 16 signatures. |
+| `read_keys` | array of strings | optional | at most 16, each a key line | The owner's read keys. One of them signs the revocation of an agent. Absent means none. |
+| `agents` | map of agent objects, by agent name | optional | at most 256 entries | The owner's agents and their keys. Absent means none. |
+| `routine_ca` | string | optional | key line | The key whose certificates the routine principals and the routine bounded lines trust. Absent means the document has no routine CA. |
+| `routine_ca_operator` | string | optional | the value `customer` | Who holds the private half of the routine CA. Absent means the vendor holds it, and `customer` means the owner does. No other value is written, so that the vendor has 1 spelling. |
+| `narrowing_key` | string | optional | key line | The key that signs the coordinator's narrowing revocations. Absent means there is none. |
+| `sync_keys` | array of strings | optional | at most 4, each an `ssh-ed25519` key line | The coordinator's keys for the sync proof. Absent means none. |
+| `routine_sync_hours` | unsigned integer | optional | 1 to 8,784 (366 days), and only with at least 1 sync key | How many hours a host keeps routine access without a verified sync. Absent means never drop it. A v0.1 host keeps routine access whatever it says (syncproof.md, "What a host checks"). |
+| `delegations` | map of delegation objects, by delegation ID | optional | at most 64 entries | The delegates. Absent means none. |
+| `accounts` | map of account objects, by account name | optional | at most 256 entries | The accounts on the server and who may log in to each. Absent means none. |
+| `roles` | map of role objects, by role name | optional | at most 128 entries | The access roles. Absent means none. |
+| `root_account` | string | optional | account name | The 1 account that root access goes through on a host that does not let root log in. Absent means the host logs root in directly. |
+| `break_glass_account` | string | optional | account name | The owner's own account that carries the emergency keys on a host that has a root account. Absent means none. |
+| `break_glass` | array of strings | optional | at most 16, each a key line | The emergency keys that the owner keeps offline. Absent means none. |
+| `host_cert` | string | optional | host certificate line | An OpenSSH host certificate for the server. Absent means none. |
+| `host_cert_keep` | boolean | optional | true, or absent | Tells the host to keep serving the host certificate it has. Not with `host_cert`. |
+
+A reader MUST accept a document that writes every field above that this table lists, and MUST accept a document of the same shape in the delegated namespace. [vector: bundle/grants-accept-base] [vector: bundle/grants-delegated-accept-base]
+
+The file `grants-accept-base` writes every field but `routine_ca_operator`, `root_account`, `break_glass_account`, `host_cert` and `host_cert_keep`, and the corpus has 1 case for each of those, named in the sections below.
+
+A reader MUST accept a document whose `previous` is absent, because the first document of a chain has none. (no vector: every corpus grants case has a previous; pkg/bundle's chain tests cover a first document)
+
+### The agent object
+
+An agent is an identity that acts for the owner, with the keys it signs in with. A read key revokes an agent by these keys, and by the certificate IDs that name the agent.
+
+| Field | Type | Required | Limits | Meaning, and what absent means |
+|---|---|---|---|---|
+| `keys` | array of strings | required | at most 4, each a key line | The keys the agent signs in with. |
+
+### The account object
+
+An account holds who may log in to 1 account on the server. A principal is `account@host`, where the host part names the server. A host writes the routine CA's line of principals, which holds the routine and the delegated principals, with `restrict,pty` in front of its other options, as it writes a bounded line, so that a certificate the routine CA signs can turn on a terminal and nothing else. Of the cert-authority lines, only an admin CA's goes without it, because the owner holds those keys. (no vector: a rendering rule, which is outside the bytes of a document; internal/host/render's tests cover it)
+
+| Field | Type | Required | Limits | Meaning, and what absent means |
+|---|---|---|---|---|
+| `admin_principals` | array of strings | optional | at most 32, each a principal | The principals that an admin certificate may name for this account. Absent means none. |
+| `routine_principals` | array of strings | optional | at most 128, each a principal | The principals that a routine certificate may name. Absent means none. A document that lists any needs a `routine_ca`. |
+| `bounded` | array of bounded line objects | optional | at most 128 | The bounded lines. Absent means none. |
+| `delegated` | map of arrays of strings, by delegation ID | optional | at most 64 entries, each array at most 4 principals | The principals that a delegate added, listed under the ID of the delegation that added them. They grant access like routine principals, but only while the document holds that delegation and it has not expired. Absent means none. |
+
+### The bounded line object
+
+A bounded line trusts a CA for exactly 1 principal on the account, with options that hold even if the CA is compromised. A host writes the line with `restrict,pty` in front of its other options, so that a certificate the CA signs can turn on a terminal and nothing else: no forwarding of ports, the agent or X11, and no user rc file. (no vector: a rendering rule, which is outside the bytes of a document; internal/host/render's tests cover it)
+
+| Field | Type | Required | Limits | Meaning, and what absent means |
+|---|---|---|---|---|
+| `ca` | string | required | `routine`, or the ID of a delegation | Which CA the line trusts. `routine` is the document's routine CA. Any other value is the ID of a delegation that signs certificates. |
+| `principal` | string | required | a principal | The 1 principal the line accepts. |
+| `command` | string | optional | printable ASCII with no `"` and no `\` | The command sshd forces for the line. Absent means the line forces none. |
+| `from` | string | optional | 1 to 200 characters of hexadecimal digits and `.`, `:`, `/` and `,` | The addresses the line accepts a login from. Absent means any address. |
+
+### The role object
+
+A role says what an account may do. The host creates the account, adds it to the groups, and writes the commands to its sudo rules. There are no wildcards in a command, so a role that needs more than a fixed command installs a wrapper and lists the wrapper.
+
+| Field | Type | Required | Limits | Meaning, and what absent means |
+|---|---|---|---|---|
+| `account` | string | required | account name, not `root`, not the root account, not the break-glass account | The account the host creates for this role. |
+| `groups` | array of strings | optional | at most 32, each an account name | The groups the account joins. Absent means none. |
+| `sudo` | array of strings | optional | at most 128, each a command | The exact commands the account may run as root. Absent means none. |
+| `sudo_as` | map of arrays of strings, by run-as user | optional | at most 16 entries, each array at most 128 commands | The exact commands the account may run as another user, by that user's account name. Absent means none. |
+
+A command with no arguments means that no arguments are allowed. A host that writes a sudo rule for it MUST write the rule so that sudo allows no arguments, because sudo reads a bare command as the command with any arguments. (no vector: a rendering rule, which is outside the bytes of a document; pkg/bundle's tests cover the grammar only)
+
+### The delegation object
+
+A delegation is a delegate: keys that sign delegated documents, or certificates, within a scope. The owner grants it by signing the document that holds it.
+
+| Field | Type | Required | Limits | Meaning, and what absent means |
+|---|---|---|---|---|
+| `keys` | array of strings | required | at most 16, each a key line | The delegate's keys. |
+| `quorum` | unsigned integer | required | 1 to the number of keys, and at most 15 | How many of the keys must sign a delegated document. |
+| `expires` | integer | required | greater than 0 | A Unix time in seconds at which the delegation lapses. |
+| `scope` | delegation scope object | required | see below | What the delegate may do. |
+
+### The delegation scope object
+
+| Field | Type | Required | Limits | Meaning, and what absent means |
+|---|---|---|---|---|
+| `hosts` | array of strings | required | 1 to 256, each a host name | The servers the delegate covers. A server enforces this field for itself. |
+| `kinds` | array of strings | required | 1 or 2 entries, each `cert` or `policy`, and a repeat is accepted | What the delegate may sign. `cert` lets its keys act as a CA on the bounded lines that name the delegation. `policy` lets it sign delegated grants documents. |
+| `accounts` | array of strings | optional | at most 256, each an account name | The accounts the delegate may touch. A server enforces this field for itself. Absent means none. |
+
+## Grammars
+
+Several fields hold names, key lines and commands. Each grammar below is exact, because the text is later written into files that sshd or sudo reads line by line, and a reader MUST apply it to every value that a field says holds one. A value that is outside the grammar is refused with `Name`. A key line is refused with `Key` instead, and a `previous` that is not a hash is refused with `Invalid`. The `ca` of a bounded line has no grammar of its own: a value that is not `routine` and names no delegation of the document that signs certificates is refused with `Invalid`. [vector: bundle/grants-refuse-bad-tenant]
+
+- A host name is 1 or more labels separated by `.`. A label is 1 to 63 letters, digits and hyphens, and does not start or end with a hyphen. The whole name is at most 64 bytes. Upper-case letters are allowed. The last label is not all digits and does not start with `0x` or `0X` (policydoc.md, "Grammars"), so that no resolver reads the name as an IPv4 address. So `.`, `..`, `-o`, `10.0.0.5` and `167772165` are not host names, and the underscore is not a character of a host name.
+- A server name is a host name with no upper-case letter, because every server of a policy is named in lower case (policydoc.md) and principals, scopes and reports name a server byte for byte.
+- An account name, which is also the grammar of a group, a role name, an agent name and a run-as user, is 1 to 32 characters. The first is a lower-case letter or `_`, and the others are lower-case letters, digits, `_` and `-`.
+- A delegation ID is an account name that does not start with `_`, and it is not `routine`, which a bounded line uses for the routine CA.
+- A principal is `local@host` split at the first `@`. The host part is a host name with no upper-case letter, because every server of a policy is named in lower case (policydoc.md) and records and certificates compare a principal byte for byte, so a principal such as `deploy@Web1` would match no server and could still be read as `deploy@web1`. The local part is 1 to 41 characters, where the first is a lower-case letter or `_` and the others are lower-case letters, digits, `_`, `+` and `-`. The local part must not be a reserved name.
+- A hash is the 7 characters `sha256:` followed by exactly 64 lower-case hexadecimal digits.
+- A bounded line's command is printable ASCII, which is the bytes from 0x20 to 0x7e, with no `"` and no `\`. It may be empty only by being absent.
+- A sudo command, in a role's `sudo` and `sudo_as`, is an absolute path to a program followed by literal arguments, separated by single spaces. The program is the text before the first space. It starts with `/`, and it is a clean path, which means that cleaning it with the rules of a Unix path removes nothing, so it has no `//`, no `.` or `..` element and no trailing `/`, and it is not `/` itself. The whole command is printable ASCII. It contains none of the characters `,` `:` `=` `\` `*` `?` `[` `]` `!` `(` `)` `{` `}` `#` `$` `"` `'` `` ` `` `;` `&` `|` `<` `>`, which sudo or a shell reads as syntax or as a wildcard. It does not end in a space and holds no 2 spaces in a row. A command that ends in `/` would be a directory to sudo, which allows every command under it, and `ALL` is not an absolute path, so the rules refuse both.
+
+A reader MUST refuse a sudo command that breaks any of these rules with `Name`. (no vector: the corpus has no case with a bad sudo command; pkg/bundle's tests cover each character)
+
+The reserved names are `toor`, `tlmaccess-probe`, `tilism-access`, `_tilism-access`, `sync`, `shutdown`, `halt` and `operator`. No document may use one as an account name, a group, a role name, an agent name, a delegation ID, a run-as user, the account of a role, the root account, the break-glass account, or the local part of a principal. `root` is not reserved, because an account may be named `root`, and the places where it may not are given by the rules on roles, run-as users and the break-glass account below. A reader MUST refuse a reserved name with `Name`. (no vector: the corpus has no reserved-name case; pkg/bundle's tests cover each name)
+
+### Key lines
+
+A key line is the text of 1 OpenSSH public key as `authorized_keys` writes it, and it has exactly 1 spelling. It is the key type, 1 space and the base64 of the key, and optionally 1 more space and a comment. The base64 uses the standard alphabet with padding, and it is the text that encoding the decoded bytes writes, so the unused trailing bits of its last character are zero. The comment is not empty, and it neither starts nor ends with a space. The line has no space before the key type or after the last field, no run of 2 spaces between the fields and no tab. An `ssh-rsa` key also writes its public exponent and its modulus as minimal integers, with no redundant leading zero byte, so that the blob is what encoding the key writes. A key line satisfies all of these rules and the rules below, and a reader MUST refuse one that does not with `Key`. [vector: bundle/revoke-owner-refuse-key-that-is-not-a-key]
+
+A reader MUST refuse a key line with a space before the key type with `Key`. [vector: bundle/grants-refuse-key-line-with-a-leading-space]
+
+A reader MUST refuse a key line with a space after its last field with `Key`. [vector: bundle/grants-refuse-key-line-with-a-trailing-space]
+
+A reader MUST refuse a key line with a run of 2 spaces between its fields with `Key`. [vector: bundle/grants-refuse-key-line-with-2-spaces]
+
+A reader MUST refuse a key line whose base64 does not re-encode to the same text, because the unused trailing bits of its last character are not zero, with `Key`. [vector: bundle/grants-refuse-key-line-with-trailing-bits-in-the-base64]
+
+A reader MUST refuse an `ssh-rsa` key line whose integers are not minimally encoded with `Key`. [vector: bundle/grants-refuse-key-line-with-a-non-minimal-rsa-integer]
+
+An `ssh-rsa` modulus MUST be positive, and a reader MUST refuse a key line whose modulus is negative with `Key`. [vector: bundle/grants-refuse-key-line-with-a-negative-rsa-modulus]
+
+An `ssh-rsa` public exponent MUST be odd and from 3 to 2^24-1, and a reader MUST refuse a key line whose exponent is not with `Key`. (no vector: the corpus has no such key; internal/names reads every key line with golang.org/x/crypto/ssh, which refuses it)
+
+The point of an ECDSA key, `sk-ecdsa-sha2-nistp256@openssh.com` included, MUST be in uncompressed form, `04` and then both coordinates at the curve's full length, each below the field prime, and on the curve that its key type names, so the point at infinity is refused whether it is written as `00` or as `04` and zeros, and a reader MUST refuse a key line whose point is not with `Key`. (no vector: the corpus has no such key; internal/names reads every key line with golang.org/x/crypto/ssh, which refuses it)
+
+- It is at most 1,024 bytes, comment included.
+- It holds exactly 1 public key and nothing else. It has no options before the key type, and no text after the key other than the comment. A line that holds a certificate is not a key line.
+- The key type is `ssh-ed25519`, `sk-ssh-ed25519@openssh.com`, `ecdsa-sha2-nistp256`, `ecdsa-sha2-nistp384`, `ecdsa-sha2-nistp521`, `sk-ecdsa-sha2-nistp256@openssh.com`, or `ssh-rsa` with a modulus of at least 2,048 bits. Every other type is refused, because OpenSSH on a host must be able to load it.
+- Every byte is printable ASCII, 0x20 to 0x7e, and none is `"` or `,`. A line break would add a line to the file the key is written into, and a quote or a comma would end an option of it.
+
+No key may appear twice in a grants document, in 1 field or in 2, so a key has 1 role. A key and its FIDO twin are the same key for this rule, as sshsig.md defines the identity of a signer. The routine CA, the narrowing key, each admin, read, sync, agent, delegate and emergency key all count. A reader MUST refuse a document that breaks this with `Key`. [vector: bundle/grants-refuse-admin-key-twice]
+
+The `sync_keys` are held to a further rule. Each MUST be an `ssh-ed25519` key, and not its FIDO twin, because the coordinator's sync key is a software Ed25519 key. A reader MUST refuse any other type with `Key`. (no vector: the corpus has no sync key of another type; pkg/bundle's tests cover it)
+
+## Rules a document satisfies on its own
+
+Each rule below reads the document alone. None depends on the host, the time, a list that changes between versions of a host, or another document, which is what makes parsing a function of the signed bytes. The rules that compare 2 documents are in the sections after this one. When a document breaks several rules a reader reports 1 of them, and which one is not part of the contract. Every refusal in this section is `Invalid`, except a refusal of a name's grammar, which is `Name`, and a refusal of a key, which is `Key`.
+
+**The header.** The tenant MUST be a tenant ID, the server MUST be a server name, `version` MUST NOT be 0, `expires` MUST be greater than 0, and `previous`, when present, MUST be a hash. A tenant that is not a tenant ID, or a server that is not a server name, is `Name`. [vector: bundle/grants-refuse-bad-tenant] [vector: bundle/grants-refuse-version-0]
+
+**The admin threshold.** `admin_threshold` MUST be at least 1, at most the number of admin keys, and at most 15. (no vector: the corpus has no threshold case; pkg/bundle's tests cover it)
+
+**The sync fields.** `routine_sync_hours` MUST be at most 8,784, and a document that sets it MUST list at least 1 sync key. Without a sync key no host could verify a sync, and from v0.2 (#658) routine access would always drop. (no vector: the corpus has no case that breaks this; pkg/bundle's tests cover it)
+
+**The routine CA operator.** `routine_ca_operator`, when present, MUST be `customer`. A document that omits it names the vendor as the operator, and the corpus case below writes `customer`. A reader MUST accept it. [vector: bundle/grants-accept-customer-run-routine-ca]
+
+**The host certificate.** `host_cert_keep` and `host_cert` MUST NOT both be set. [vector: bundle/grants-refuse-host-cert-and-keep] The host certificate section below gives the rules on `host_cert` itself.
+
+**The routine CA's principals.** A document that has any routine principal, any delegated principal or any bounded line of the routine CA MUST have a `routine_ca`, because such a line renders nothing without it. (no vector: the corpus has no case that breaks this; pkg/bundle's tests cover it)
+
+**The root account and the break-glass account.** The root account is a real, named account other than `root`, which only a certificate from an admin key or a delegate key reaches. The break-glass account is the owner's own account, and carries the emergency keys on a host that has a root account. A document MUST satisfy all of these. (no vector: the corpus has only the accepting case below; pkg/bundle's tests cover each refusal)
+
+- `break_glass_account` is not set without `root_account`.
+- When `root_account` is set and `break_glass` lists any key, `break_glass_account` is set too, because root cannot log in on such a host, so a key on it would reach nothing.
+- `root_account` and `break_glass_account` are not the same account, and neither is `root`. Each is an account name, and not a reserved name.
+- The account that either one names, when the document holds it under `accounts`, has no routine principals and no bounded line of the routine CA, because only an admin or delegate certificate reaches it.
+
+A reader MUST accept a document that sets both accounts correctly. [vector: bundle/grants-accept-root-and-break-glass-account]
+
+**Accounts.** Each key of `accounts` MUST be an account name and not reserved. Each admin principal and routine principal MUST be a principal. Each key of `agents` MUST be an account name and not reserved. (no vector: the corpus has no case that breaks this; pkg/bundle's tests cover it)
+
+**Roles.** Each role name and each `account` MUST be an account name and not reserved. A role's `account` MUST NOT be `root`, the root account or the break-glass account, because a role on one of them would give it to the role's sudo list. Each group MUST be an account name and not reserved. Each run-as user in `sudo_as` MUST be an account name, not reserved, and not `root`, the root account or the break-glass account. Each command MUST be a sudo command. (no vector: the corpus has no case that breaks this; pkg/bundle's tests cover it)
+
+**Delegations.** Each delegation ID MUST be a delegation ID. `quorum` MUST be at least 1, at most the number of keys, and at most 15. `expires` MUST be greater than 0. The scope MUST have at least 1 host and at least 1 kind, every kind MUST be `cert` or `policy`, every host MUST be a host name, and every account MUST be an account name that is not reserved. A scope that has any other field is refused with `UnknownField`, which is how a grants document refuses the agents, commands and lifetime that only the policy document's scope defines. (no vector: the corpus has the delegation of its accepting cases only; pkg/bundle's tests cover each refusal)
+
+**Delegated principals.** Every list in an account's `delegated` map MUST be under the ID of a delegation that the document holds. That delegation MUST have the `policy` kind, MUST name the account in its scope's `accounts`, and MUST name the document's own server in its scope's `hosts`. Every principal in the list MUST be a principal. These rules mean that an owner who narrows a delegation has to drop what it granted, because a document that keeps the principals is refused. (no vector: the corpus's delegated principal is a valid one; pkg/bundle's tests cover each refusal)
+
+**Bounded lines.** The principal of a bounded line MUST be a principal, its command MUST satisfy the grammar above, and its `from` MUST satisfy the grammar above. A line whose `ca` is `routine` MUST have a routine CA in the document. A line whose `ca` is anything else MUST name a delegation of the document that has the `cert` kind, that names the account in its scope's `accounts`, and that names the document's server in its scope's `hosts`. A line of a delegation on an account that reaches root, as defined below, MUST have a `command`, so that 1 stolen delegate key cannot open a root shell. A bounded line of the routine CA on `root` MUST have a `command`. (no vector: the corpus's bounded line is a valid one; pkg/bundle's tests cover each refusal)
+
+### Accounts that reach root
+
+Some rules depend on whether an account reaches root. The set is computed from the document alone. An account reaches root when it is `root`, when it is `toor`, which is the same user on the BSDs, when it is the root account or the break-glass account, when it is the `account` of a role that has any `sudo` command, or when it is the `account` of a role that has a non-empty `sudo_as` list for a run-as user that itself reaches root. The last rule is transitive, however many steps it takes.
+
+These rules use the set.
+
+- A delegation with the `policy` kind MUST NOT name, in its scope's `accounts`, an account that reaches root, whatever the roles are. A policy delegate holds a quorum of its own and no admin threshold, so root would otherwise be 1 quorum away. A delegation with only the `cert` kind MAY name such an account, the root account included, for the bounded lines of its own CA, which only the owner writes. (no vector: the corpus has no case that breaks this; pkg/bundle's tests cover it)
+- When the routine CA is held by the vendor, which is when `routine_ca_operator` is absent, an account that has routine principals or a bounded line of the routine CA MUST NOT reach root. Whoever holds the CA key could otherwise get root, and root comes only from a per-request approval under an admin or delegate CA. A bounded line of the routine CA on any other account is allowed, because it is narrower than a routine principal there: it lets the host hold a routine grant's command and source address even when the CA that forces them is compromised. That holds only while the account has no routine principal and no routine line without a command, either of which lets a certificate with no forced command log in, so the owner's tool warns when it compiles such a mix. A document whose routine CA is held by the customer is not held to this rule. Whoever runs the CA, a host renders no routine principal and no bounded line of the routine CA on an account that the host service did not create, except an envelope's lines on `root`, which only a customer-run CA can have. Such an account takes certificates from an admin or delegate key only, as each login is approved. A reader of the document cannot know which accounts those are, so this is the host's rule, not a refusal. (no vector: the corpus has no case that breaks this; pkg/bundle's tests cover it)
+
+### Rules the format leaves to other tools
+
+The groups that reach root and the directories that no sudo command may sit in change between versions of a host, so a reader does not check them, and a document is not refused for them. The owner's tool refuses them when it compiles a document, and a host refuses a newly granted pair of an account and a group that uses one, meaning a pair that the applied document lacks, and keeps an applied grant working. A document that lists such a group is therefore valid for a reader of this specification.
+
+The list is 1 table of groups for each OS family (Linux and FreeBSD today), and it is the same table for the compile and for apply. A group is on it when it reaches root or reads root's credentials, such as `docker` or `shadow`, and a group that only reads logs or the screen, such as `adm`, is not. The compile judges each host by that host's own family and by its roles as the host resolves them, and a host whose family is not known is judged by the groups of every family together. Apply takes the family from the platform it runs on and never from a document, and refuses on a family that the table lacks.
+
+A reader does not add the list to the set in "Accounts that reach root", because it never reads the list. Apply does when it renders lines: it adds each account that holds a pair of a group on the list to the seeds of that set, so that the account counts as reaching root for every rule of the render that uses the set, and the walk carries the rest. A pair that is applied and no longer refused therefore still keeps a delegate from a login with no command on its account. Apply does not add the seeds when it judges a delegated document, so a delegated document that adds a principal on such an account applies, and the render leaves the principal out with a danger line. (no vector: the list is outside the format; internal/host/render's TestALineThatItsAccountOrItsCAMayNotHaveIsLeftOutAndListed covers the render)
+
+## Version, chain and hash
+
+Grants documents of 1 server form a chain. Each document names the document before it by hash, and carries a version that grows.
+
+The hash of a grants document is the lower-case hexadecimal SHA-256 of the exact bytes that were signed, after the 7 characters `sha256:`. The signatures are not part of the hash, so 2 copies of 1 document that carry different signatures have the same hash. The next document writes this value in `previous`. A revocation record's ID is built the same way, as revocation.md says. [vector: bundle/grants-accept-base]
+
+A host checks a document that follows the applied one by the rules below. The tenant and the server of the document MUST equal those of the applied document, and a document for another tenant or server is refused with `Scope`. (no vector: the chain checks need an applied document, which a corpus case cannot hold; pkg/bundle's chain tests cover them)
+
+- If the document's hash is on the list of delegated documents that an owner document replaced, it is refused with `Replaced`, whatever else holds. An apply reports a `Replaced` document as stale, which records no new refusal. The host recorded its hash when an owner document replaced it or a revert undid it, so a sync that sends it again is nothing new. (no vector: the check needs an applied document, which a corpus case cannot hold; pkg/bundle's chain tests and internal/host/verify's grants table cover it)
+- When the document is an owner document, the applied document is a delegated one, and the document has the same `previous` and the same `version` as the applied document, it replaces the applied document. This is the only case in which a host takes a document at the applied version. The host records the replaced hash and never takes that document from a sync again, so that no upload or fetch can bring it back. The one exception is the host's own dead-man revert, which lands the last confirmed document when an armed change goes unconfirmed, and records the reverted document's hash with the replaced ones. (no vector: the check needs an applied document, which a corpus case cannot hold; pkg/bundle's chain tests cover it)
+- Otherwise the document's `version` MUST be greater than the applied one, or the document is `Stale`, and a host drops a stale document without recording a refusal. Its `previous` MUST equal the hash of the applied document, or the document is `Chain`. A document with a different `previous` at a higher version may follow a document that the host has not reached yet, so a host defers it and tries it again after the next document applies. Its `version` MUST be at most 1,000 above the applied version for an owner document, and exactly 1 above it for a delegated document, or the document is `Step`. (no vector: the check needs an applied document, which a corpus case cannot hold; pkg/bundle's chain tests cover it)
+- An owner document MUST also carry signatures from at least `admin_threshold` distinct admin keys of the applied document, where `admin_threshold` is the applied document's value. A delegated document needs no admin signature. A document with too few is refused with `Quorum`. A host that has reverted to an earlier document keeps the admin threshold of the last document that applied forward as a floor. It counts every quorum of an owner document, a first document's after it enrols again included, against the larger of that floor and the threshold that this section names, but never against more than the number of admin keys that the quorum reads. So a host can refuse with `Quorum` a document that a coordinator stores as the head. (no vector: the check needs an applied document, which a corpus case cannot hold; pkg/bundle's chain tests cover it)
+
+For an owner document, `Quorum` is the last refusal of the chain check and of the first-document check below, so that `ErrQuorum` from pkg/bundle's `CheckFirst`, `CheckNext` or `CheckStep` means that every other rule passed. A delegated document's quorum is its delegation's and is not its last rule, so the same does not hold for it. (no vector: the checks need an applied document or an anchor, which a corpus case cannot hold; pkg/bundle's `TestCheckFirstHoldsTheFirstDocumentToTheAnchor` pins, with the row "a document below the head that the anchor enrolled at and 1 of 2 admin signers", that the count of `CheckFirst` comes after the version rule just before it, and `TestCheckChainHoldsADocumentToTheAppliedHeadAndItsOwnerSigners` pins, with the row "a step over 1,000 and 1 of 2 admin signers", that the count of the chain check, which `CheckNext` and `CheckStep` both run, comes after the step rule just before it)
+
+A walk over documents applied in the past, which proves only that each is a lawful successor of the one before, uses these checks and the delegated checks below without the time-bound one, that the delegation has not lapsed, because a grants document carries no signing time; pkg/bundle's `CheckStep` runs them, and a host that decides whether to apply a document uses `CheckNext`. (no vector: the checks need an applied document; pkg/bundle's chain tests cover them)
+
+The first document that a host applies is checked against the anchor instead. It MUST be an owner document, which is refused with `Invalid` otherwise. Its tenant and server MUST equal the anchor's, or it is refused with `Scope`. Its `version` MUST NOT be below the anchor's lowest version, or it is refused with `Stale`, so that a coordinator cannot enrol a host at an older document that the quorum once signed. The host records this refusal, unlike the drop of a stale next document. At least the anchor's threshold of the anchor's keys MUST have signed it, or it is refused with `Quorum`. Its `previous` is not checked, because a host enrols at whatever the head is. (no vector: the first-document check needs an anchor, which a corpus case cannot hold; pkg/bundle's chain tests cover it)
+
+The keys that may sign the next document are the applied document's: its `admin_keys` for an owner document, and the keys of every delegation whose scope has the `policy` kind for a delegated one, whatever that delegation's `expires` and `hosts` say, since the checks above hold those. The signatures that a stored delegated document holds MUST all belong to 1 delegation, so a merge that would mix the signatures of 2 delegations is refused, as a host refuses such a list. pkg/bundle's `NamespaceKeys` gives these sets, and the first document has none, since its keys are the anchor's.
+
+A document that is applied moves the host's applied version and hash. A host keeps only what the next check needs of an owner document, which is its hash, its tenant, its server, its version, its `previous`, its admin keys and its threshold. It also keeps the whole document when the applied document is a delegated one, because a delegated next document is compared with it.
+
+## Delegated documents
+
+No v0.1 tool signs or uploads a delegated grants document, because the delegated approver and `Cosign` are v0.2 ("The ApproverService schema" in proto.md). A v0.1 host checks one by the rules below when it is handed one.
+
+A delegate signs a delegated grants document in the namespace `tlmaccess-grants-delegated`. A host that is given one checks it against the applied document, which may be an owner's or an earlier delegated one, because a delegate's document may follow another delegate's and the delegations do not change between them. The host holds the document to the chain rules above, and to the rules below.
+
+The delegation is the one whose keys signed the document. Every signer MUST be a key of the same delegation of the applied document, and at least that delegation's `quorum` of distinct keys MUST have signed. Keys are compared by their encoding, so a signer that only shares a secret with a delegate key, such as its FIDO twin, is no delegate key. The host MUST NOT take the delegation's ID from the caller, so that the caller cannot name a wider delegation than the signers'. A document that fails this is refused with `Invalid`. (no vector: the delegated check needs an applied document, which a corpus case cannot hold; pkg/bundle's delegated tests cover each refusal)
+
+The delegation MUST hold the `policy` kind, MUST NOT have lapsed, which means the host's time high-water mark MUST be before its `expires`, and MUST name the document's server in its `hosts`. The time is the host's high-water mark, which revocation.md defines, and not its wall clock, so that turning the clock back does not revive a lapsed delegation. (no vector: the delegated check needs an applied document and a clock; pkg/bundle's delegated tests cover each refusal)
+
+A delegated document MUST change nothing but `accounts`, `version` and `previous`. Every other field MUST equal the applied document's, `expires` included. A delegated document that changed `expires` could shorten it, and a host drops every delegated line when the document expires, so it could drop the lines of the delegations outside its scope. The rule is written as what a delegate may change, so a field that a later version adds is out of the delegate's reach until the format says otherwise. (no vector: the delegated check needs an applied document; pkg/bundle's delegated tests cover it)
+
+Within `accounts`, a delegate MAY change or create an account only if its scope names the account. (no vector: the check needs an applied document; pkg/bundle's delegated tests cover it) In such an account, a delegate does the following.
+
+- MAY add the principal `<account>@<server>`, for the document's own server and no other, to the account's `delegated` list under its own delegation ID. It MUST NOT add a principal to `routine_principals`, which is the owner's. (no vector: the check needs an applied document; pkg/bundle's delegated tests cover it)
+- MAY remove routine principals, principals in its own `delegated` list, and bounded lines whose `ca` is its own delegation ID. (no vector: the check needs an applied document; pkg/bundle's delegated tests cover it)
+- MAY remove an account, when the account is in its scope, has no admin principals, has no bounded line of another CA, and has no `delegated` list of another delegation. (no vector: the check needs an applied document; pkg/bundle's delegated tests cover it)
+- MUST NOT add a bounded line, change an admin principal, change another delegation's `delegated` list, remove another delegation's bounded line, or change an account outside its scope. (no vector: the check needs an applied document; pkg/bundle's delegated tests cover it)
+
+A delegated document steps its version by exactly 1. At the same parent, an owner document beats a delegated one. An owner document with the same `previous` and `version` as the applied delegated document replaces it, once, and the delegate's tool then issues its grant again if it still applies.
+
+### What a delegate's principals grant
+
+A principal in an account's `delegated` list grants access only while the document holds that delegation and the delegation has not expired. A delegation that has lapsed takes back what it granted, and one that the owner renews has it again. A host MUST compute the routine principals of an account at a time as follows, with the time the host's high-water mark. (no vector: the computation needs a clock, which a corpus case cannot hold; pkg/bundle's tests cover it)
+
+1. Start with the account's `routine_principals`, each with no end of its own.
+2. For each entry of the account's `delegated` map, look up the delegation by its ID. When the document does not hold it, or when the time is at or after the smaller of the delegation's `expires` and the document's `expires`, skip it. Otherwise add each of its principals, with that smaller value as its end.
+3. A principal that is listed more than once appears once. It has no end if the owner listed it, and otherwise the latest end among the delegations that listed it.
+
+The result is the list of the principals that a routine certificate may name for that account at that time. A host that renders the principal writes the end, 1 hour early, as the `expiry-time` of the line, so that sshd drops it on time even if the host has stopped, and it writes the document's `expires` for a principal that has no end. An early end only closes access sooner, and it covers a local time that a clock change repeats. An account that the document does not hold has none.
+
+## Host certificates
+
+A grants document may carry the server's host certificate, so that clients that trust the owner's CA trust the server's host key. The field `host_cert` holds 1 OpenSSH host certificate in the form `authorized_keys` writes it. The fields of the certificate that the owner's device signs are in signer.md, under "The host certificate".
+
+A reader MUST refuse a `host_cert` that is not exactly 1 host certificate, with `Key`. A host certificate line has the same spelling as a key line, with a host certificate type in place of the key type, and it is held to the same rules on spaces, base64 and printable text. A user certificate is refused. So is a line that has options before the certificate type, text after the certificate other than its comment, a character outside printable ASCII, a `"` or a `,`. [vector: bundle/grants-refuse-host-cert-that-is-a-user-cert]
+
+The key that the certificate certifies is held to the key types and the rules for an `ssh-rsa` key that a key line has, so a reader MUST refuse a host certificate for a key of another type, for an RSA key of fewer than 2,048 bits, or for an RSA key whose modulus is not positive, with `Key`. (no vector: the corpus has no host certificate for such a key; pkg/bundle's tests cover it)
+
+A reader MUST accept a document that holds such a certificate. [vector: bundle/grants-accept-host-cert]
+
+A device that can certify no host key sends `host_cert_keep` instead of a certificate. It tells the host to keep serving the certificate it has. A reader MUST accept `host_cert_keep` alone, and MUST refuse a document that has both fields with `Invalid`. [vector: bundle/grants-accept-host-cert-keep] [vector: bundle/grants-refuse-host-cert-and-keep]
+
+The reader checks the shape of the line and the type of the certified key, and nothing else. It does not verify the certificate's signature, its validity period, its principals or the key that signed it. The signature on the document already authorises the bytes, and the host check below catches a broken certificate before clients do.
+
+Before a host serves the certificate of a document it applies, it MUST check that the certificate certifies the host's own host key, that it verifies under 1 of the document's `admin_keys`, and that the host's time mark is inside its validity period. A certificate that `host_cert_keep` keeps is checked again in the same way under the document that keeps it, and one that fails is served no longer. When a check of a new certificate fails, the host MUST keep serving the certificate it already has. (no vector: a host-only check that needs the host's own key)
+
+## Expiry
+
+`expires` is the time after which the document stops granting routine and delegated access. A host whose time high-water mark has passed `expires` swaps in a generation without the routine and delegated CA lines, with the admin and break-glass access untouched, and reports that it expired. The next valid document restores them. A delegate's principals end at the smaller of the delegation's `expires` and the document's `expires`, as the section above says. A host MUST NOT read an expired document as invalid, since only the access that expiry takes away changes. (no vector: expiry depends on a clock and on rendering, which a corpus case cannot hold)
+
+## Refusals
+
+Each row is the reason code of a refusal, which is the name of the sentinel error without its `Err` prefix, and it is what a corpus case writes in `reason`. The refusals of the decoder are in canonical-form.md and the refusals of revocation records are in revocation.md. Here are those that a grants document or the chain can give.
+
+| Reason | When a host gives it |
+|---|---|
+| `UnknownNamespace` | A verified message is in a namespace this specification has no object for. |
+| `Name` | A name, a principal, a command or an address is outside its grammar, or is reserved. |
+| `Key` | A key line is not exactly 1 public key of an accepted type, a host certificate is not exactly 1 host certificate, or 1 key is in 2 places of a document. |
+| `Invalid` | A document is well formed and breaks a rule of the format, such as a threshold above the number of admin keys, a version of 0, a `previous` that is not a hash, a bounded line of a CA that signs no certificates, or an account that reaches root under a vendor-run CA. A chain check also gives it for a first document that is not an owner's and for a delegated document that its delegation may not make. |
+| `Scope` | A document is for another tenant or server than the applied document or the anchor. |
+| `Quorum` | An owner document has fewer than `admin_threshold` distinct signatures from the applied admin keys, or a first document has fewer than the anchor's threshold. A coordinator also gives it for an owner document on an ancestor of the head that meets every other condition of the head rule and has fewer than `admin_threshold` distinct signatures from the head's admin keys (`proto.md`, `PublishGrants`). |
+| `Stale` | A document's version is at or below the applied version, which a host drops without recording a refusal, or a first document's version is below the anchor's lowest version, which a host refuses and records. |
+| `Chain` | A document's `previous` is not the applied hash, at a version above the applied one. A host defers it. A coordinator gives it for an uploaded document whose `previous` it does not store, for an owner document whose `previous` is a stored document off the path to the head, and for an owner document on an ancestor of the head that the head rule does not admit for a reason other than the head's quorum (`proto.md`, `PublishGrants`). The owner's tool then fetches the head and the host's report before it publishes again. |
+| `Step` | A document follows the applied one but moves its version by more than its signer may. |
+| `Replaced` | A delegated document was replaced by an owner document, and a host never applies it again. |

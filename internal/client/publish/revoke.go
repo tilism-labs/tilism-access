@@ -1,0 +1,685 @@
+package publish
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"math"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+
+	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
+	"github.com/tilism-labs/tilism-access/internal/client/held"
+	"github.com/tilism-labs/tilism-access/internal/client/keys"
+	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tilism-access/internal/client/policy"
+	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/internal/sigdoc"
+	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tilism-access/pkg/svc"
+)
+
+// idLife is how long an agent's ID entries last: the longest lifetime that any certificate can have
+// ([policydoc.MaxTTL]), so that an entry never revokes a later agent of the same name.
+const idLife = policydoc.MaxTTL * time.Second
+
+// errCapRefused is the coordination service's REFUSAL_CAP for a record: its stored room for the role is past 2 times the
+// cap, in entries that the count of entries in force can't see.
+var errCapRefused = errors.New("the coordination service refused the record for its cap")
+
+const maxRequestPages = 20
+
+// ErrSkippedUntilQuorum is an owner record that the coordination service stored, whose entry hosts skip until more
+// admin keys have signed it. It is no failure, and it is not done.
+var ErrSkippedUntilQuorum = errors.New("publish: the record is stored, and hosts skip its entry until a quorum signs it")
+
+// ErrPairWaits is wrapped by the error of a command that edits policy.yaml and publishes when its publish fails and a signed
+// pair is kept. policy.yaml then stays as edited, and the next step is tilism publish, never the command again.
+var ErrPairWaits = errors.New("the signed policy may be saved as a signed pair")
+
+// SavedPairNext is the next step that the owner is told of a signed pair that a publish left kept. It is the 1 text of
+// every message that follows a failed agent revoke.
+const SavedPairNext = "tilism publish, which sends the saved pair, or says how to drop it with tilism change cancel when it can't be sent"
+
+// revocation is 1 run of a revoke command. An offline run has no service and no read key, and its head is the one that this
+// device stored.
+type revocation struct {
+	p        Publisher
+	owner    string
+	service  *svc.Service
+	s        *keys.State
+	read     *keys.ReadKey
+	head     policydoc.Parsed
+	verifier sigdoc.Verifier
+	offline  bool
+}
+
+// openRevocation follows the head and refuses one that has lapsed, because a record is judged against a head that the
+// coordination service and the hosts still accept. It never uses the held copy that a renewal follows.
+func (p Publisher) openRevocation(ctx context.Context, paths localstate.Paths, s *keys.State, hint string) (revocation, error) {
+	service, err := s.Service()
+	if err != nil {
+		return revocation{}, err
+	}
+	read, err := p.Admin.OpenReadKey(ctx, paths.Owner, *s)
+	if err != nil {
+		return revocation{}, err
+	}
+	head, expired, err := p.followHead(ctx, paths, service, s, read.Read)
+	if err != nil {
+		if hint != "" {
+			err = fmt.Errorf("%w. %s", err, hint)
+		}
+		return revocation{}, err
+	}
+	if expired {
+		return revocation{}, fmt.Errorf("the head policy expired at %s, so nothing was revoked. %s", expiryOf(head.Doc()), republishAdvice)
+	}
+	v, err := p.verifier(ctx, paths)
+	if err != nil {
+		return revocation{}, err
+	}
+	return revocation{p: p, owner: paths.Owner, service: service, s: s, read: read, head: head, verifier: v}, nil
+}
+
+// openStoredRevocation is [Publisher.openRevocation] for a run that asks the coordination service nothing and opens no read
+// key, so a locked key and a service that is down both leave it able to sign. A stored head that has lapsed is refused.
+func (p Publisher) openStoredRevocation(ctx context.Context, paths localstate.Paths, s *keys.State) (revocation, error) {
+	head, err := p.StateHead(ctx, paths, *s)
+	if errors.Is(err, policydoc.ErrExpired) {
+		err = fmt.Errorf("%w. %s", err, republishAdvice)
+	}
+	if err != nil {
+		return revocation{}, fmt.Errorf("this device can't sign a revocation without the coordination service, so nothing was revoked: %w", err)
+	}
+	v, err := p.verifier(ctx, paths)
+	if err != nil {
+		return revocation{}, err
+	}
+	return revocation{p: p, owner: paths.Owner, s: s, head: head, verifier: v, offline: true}, nil
+}
+
+// ErrRecordHeld is a revocation that this device signed and holds, and that the coordination service has no verdict on.
+// `tilism host push` sends the record to the servers, and the next publish posts it. It is no failure and it is not done,
+// so the command ends in exit 3.
+var ErrRecordHeld = errors.New("publish: the revocation is held on this device")
+
+type heldRecord struct {
+	name, kind, tail string
+	version          uint64
+	cause            error
+}
+
+func (h *heldRecord) Error() string {
+	text := fmt.Sprintf("Signed the revocation of the agent %s as %s under policy v%d. It is held on this device and the coordination service doesn't have it yet", canon.Quote([]byte(h.name)), h.kind, h.version)
+	if h.cause != nil {
+		text += fmt.Sprintf(" (%v)", h.cause)
+	}
+	return text + ". tilism host push delivers it to your servers now, and tilism publish sends it to the coordination service once it is back, then takes the agent out of the policy. " + h.tail
+}
+
+func (h *heldRecord) Is(target error) bool { return target == ErrRecordHeld }
+
+type notSent struct{ err error }
+
+func (n *notSent) Error() string {
+	return "the record is held on this device for tilism host push and the next tilism publish, and could not be sent to the coordination service: " + n.err.Error()
+}
+
+func (n *notSent) Unwrap() error { return n.err }
+
+func (n *notSent) Is(target error) bool { return target == ErrRecordHeld }
+
+func offlineHint(name string) string {
+	return fmt.Sprintf("With the coordination service down, tilism agent revoke %s --offline signs it on this device, and tilism host push delivers it.", canon.Quote([]byte(name)))
+}
+
+// RevokeAgent is `tilism agent revoke NAME`: it posts an agent record signed by the read key, or an owner record for 1
+// touch when the agent role's room can't take it, then takes the agent out of policy.yaml and publishes. A failed publish
+// restores the file, but the revocation stands. A post with no verdict leaves the record held, only takes the agent out of
+// policy.yaml, and returns [ErrRecordHeld].
+func (p Publisher) RevokeAgent(ctx context.Context, name string) error {
+	return p.revokeAndDrop(ctx, name, func(ctx context.Context, paths localstate.Paths, s *keys.State) (revocation, error) {
+		return p.openRevocation(ctx, paths, s, offlineHint(name))
+	})
+}
+
+// RevokeAgentOffline is `tilism agent revoke NAME --offline`: it signs 1 owner record under the head that this device
+// stored, with no call to the coordination service and no read key, and holds it. It never publishes, so once it signed
+// it ends in [ErrRecordHeld] after taking the agent out of policy.yaml.
+func (p Publisher) RevokeAgentOffline(ctx context.Context, name string) error {
+	return p.revokeAndDrop(ctx, name, p.openStoredRevocation)
+}
+
+// revokeAndDrop runs the revocation that open makes of name under the owner lock, then the wrapper half. A held record
+// skips the publish, because the service that it needs may be the one that is down.
+func (p Publisher) revokeAndDrop(ctx context.Context, name string, open func(context.Context, localstate.Paths, *keys.State) (revocation, error)) error {
+	var paths localstate.Paths
+	err := p.Admin.LockedState(func(ps localstate.Paths, s *keys.State) error {
+		paths = ps
+		r, err := open(ctx, ps, s)
+		if err != nil {
+			return err
+		}
+		return r.revokeAgent(ctx, name)
+	})
+	var h *heldRecord
+	switch {
+	case errors.As(err, &h):
+		h.tail = p.takeAgentOut(paths, name)
+		return h
+	case err != nil:
+		return err
+	}
+	return p.dropAgentAndPublish(ctx, paths, name)
+}
+
+// revokeAgent signs and sends the record that revokes name. Offline it signs the owner record only, because the read key is
+// not opened and the room of the agent role can't be counted.
+func (r revocation) revokeAgent(ctx context.Context, name string) error {
+	now := r.p.Admin.Now()
+	rev, err := agentRevocation(r.head.Doc(), name, now)
+	if err != nil {
+		return err
+	}
+	why := r.whyOffline()
+	if !r.offline {
+		var done bool
+		if why, done, err = r.tryAgentRecord(ctx, name, rev, now); done || err != nil {
+			return err
+		}
+	}
+	say(r.p.Admin.Out, "%s The same entries go as an owner record, which has no cap and takes 1 touch.\n", why)
+	rev.Role = "owner"
+	rec, err := r.signed(ctx, bundle.KindRevokeOwner, bundle.NamespaceRevokeOwner, rev, r.signAsOwner(ctx))
+	if err != nil {
+		return err
+	}
+	return r.send(ctx, rec, name, "an owner record")
+}
+
+// tryAgentRecord signs and sends the agent record of rev unless [revocation.whyOwnerRecord] gives a reason to send it as an
+// owner record, and returns that reason. A cap refusal is a reason too, because a cap never blocks a revocation.
+func (r revocation) tryAgentRecord(ctx context.Context, name string, rev bundle.Revocation, now time.Time) (why string, done bool, err error) {
+	rec, err := r.signed(ctx, bundle.KindRevokeAgent, bundle.NamespaceRevokeAgent, rev, r.read.SignAgentRecord)
+	if err != nil {
+		return "", false, err
+	}
+	if why, err = r.whyOwnerRecord(ctx, rec.parsed, now); err != nil || why != "" {
+		return why, false, err
+	}
+	if err := r.send(ctx, rec, name, "an agent record"); !errors.Is(err, errCapRefused) {
+		return "", true, err
+	}
+	return "The coordination service refused the agent record for its cap.", false, nil
+}
+
+// send has rec posted, or held when the run is offline. A record that is held is the [*heldRecord] that the caller
+// finishes.
+func (r revocation) send(ctx context.Context, rec record, name, kind string) error {
+	h := &heldRecord{name: name, kind: kind, version: r.head.Doc().Version}
+	if r.offline {
+		if err := r.hold(rec); err != nil {
+			return err
+		}
+		return h
+	}
+	var unsent *notSent
+	switch err := r.post(ctx, rec); {
+	case errors.As(err, &unsent):
+		h.cause = unsent.err
+		return h
+	case err != nil:
+		return err
+	}
+	r.sayPosted(name)
+	return nil
+}
+
+// keepRecord keeps rec for `tilism host push` ([held.KeepRecord]), and says whether it is held, which a keep whose prune
+// failed after the write is. err may be set for a record that is held.
+func (r revocation) keepRecord(rec record) (kept bool, err error) {
+	err = held.KeepRecord(r.owner, rec.entry)
+	var pruned *held.PruneError
+	return err == nil || errors.As(err, &pruned), err
+}
+
+// hold keeps rec, which is all that an offline revocation does with it. A record that can't be kept is signed and nowhere, so
+// nothing is revoked.
+func (r revocation) hold(rec record) error {
+	kept, err := r.keepRecord(rec)
+	switch {
+	case !kept:
+		return fmt.Errorf("the record could not be kept on this device, so nothing was revoked: %w", err)
+	case err != nil:
+		sayKeepFailed(r.p.Admin.Err, "this record", err)
+	}
+	return nil
+}
+
+func (r revocation) sayPosted(name string) {
+	say(r.p.Admin.Out, "Posted the revocation of the agent %s to the coordination service, which gives it to hosts when they sync.\n", canon.Quote([]byte(name)))
+}
+
+// whyOffline is the reason that an offline run signs an owner record, and "" for an online run, and a run asks it before
+// [revocation.whyOwnerRecord]. The agent role's room can't be counted without the service, and a cap never blocks a
+// revocation.
+func (r revocation) whyOffline() string {
+	if !r.offline {
+		return ""
+	}
+	return "The coordination service is not asked with --offline, so the agent role's room can't be counted, and hosts might refuse an agent record."
+}
+
+// whyOwnerRecord is the reason that the revocation goes as an owner record without an agent record being tried, and ""
+// when one is to be tried. A cap never blocks a revocation, so a full agent role and a count that can't be made give the
+// same cue; only the owner's interrupt is an error.
+func (r revocation) whyOwnerRecord(ctx context.Context, rec bundle.Parsed, now time.Time) (string, error) {
+	full, err := r.agentRoleFull(ctx, rec, now)
+	switch {
+	case ctx.Err() != nil:
+		return "", ctx.Err()
+	case err != nil:
+		return fmt.Sprintf("The agent role's room could not be counted (%v), so hosts might refuse an agent record.", err), nil
+	case full:
+		return fmt.Sprintf("The agent role is at its cap of %d entries on a server, so hosts would refuse an agent record.", agentCap), nil
+	}
+	return "", nil
+}
+
+// agentRevocation builds the agent record that revokes name from doc alone, so the record names no key that is no agent's,
+// and a name that doc does not hold is refused before anything is signed.
+func agentRevocation(doc policydoc.Doc, name string, now time.Time) (bundle.Revocation, error) {
+	agent, ok := doc.Agents.Get(name)
+	if !ok {
+		return bundle.Revocation{}, fmt.Errorf("the published policy has no agent %s, so nothing was revoked", canon.Quote([]byte(name)))
+	}
+	add := []bundle.Target{{Key: agent.Key}}
+	for _, ca := range agentCAs(doc) {
+		add = append(add, bundle.Target{CA: ca, ID: name, NotAfter: now.Add(idLife).Unix()})
+	}
+	return bundle.Revocation{Tenant: doc.Tenant, Role: "agent", Scope: "tenant", TS: uint64(now.Unix()), Add: bundle.NewList(add...)}, nil //nolint:gosec // G115: the clock is after 1970
+}
+
+// agentCAs are the key lines of the CAs that sign an agent's certificates: the routine CA, and each key of a delegation that
+// signs certificates.
+func agentCAs(doc policydoc.Doc) []string {
+	var cas []string
+	if doc.RoutineCA != "" {
+		cas = append(cas, doc.RoutineCA)
+	}
+	for d := range doc.Delegations.All() {
+		if !canon.ListHas(d.Value.Scope.Kinds, "cert") {
+			continue
+		}
+		for _, k := range d.Value.Keys.All() {
+			cas = append(cas, k)
+		}
+	}
+	return cas
+}
+
+// record is a revocation record that is signed, read back through the dual verifier and judged by the head's role rules as
+// the coordination service judges it, so that what is sent is what a host reads.
+type record struct {
+	entry  *commonv1.Entry
+	parsed bundle.Parsed
+	// kept is the record as admission keeps it; its Refused says an owner record has fewer signatures than its entries need,
+	// which hosts keep and skip.
+	kept bundle.Record
+}
+
+// signed has sign sign rev as a record of kind in namespace and reads it back, and a record that
+// [policydoc.CheckTenantRecord] refuses is never sent.
+func (r revocation) signed(ctx context.Context, kind bundle.Kind, namespace string, rev bundle.Revocation, sign func(msg []byte) ([]byte, error)) (record, error) {
+	_, msg, err := bundle.NewRevocationDraft(kind, rev)
+	if err != nil {
+		return record{}, fmt.Errorf("the record can't be made, so nothing was revoked: %w", err)
+	}
+	sig, err := sign(msg)
+	if err != nil {
+		return record{}, err
+	}
+	signers, _ := policydoc.RecordKeys(r.head.Doc(), namespace)
+	verified, err := r.verifier.VerifyAll(ctx, signers, namespace, msg, [][]byte{sig}, 1)
+	if err != nil {
+		return record{}, fmt.Errorf("the signed record does not verify, so nothing was revoked: %w", err)
+	}
+	parsed, err := bundle.Parse(verified)
+	if err != nil {
+		return record{}, err
+	}
+	kept, err := policydoc.CheckTenantRecord(r.head.Doc(), parsed)
+	if err != nil {
+		return record{}, fmt.Errorf("the record is one that its role may not send, so nothing was revoked: %w", err)
+	}
+	return record{entry: &commonv1.Entry{Object: msg, Sigs: [][]byte{sig}}, parsed: parsed, kept: kept}, nil
+}
+
+func (r revocation) signAsOwner(ctx context.Context) func(msg []byte) ([]byte, error) {
+	return func(msg []byte) ([]byte, error) {
+		g, err := r.p.Admin.SigningGate(ctx, *r.s)
+		if err != nil {
+			return nil, err
+		}
+		if err := g.Register(bundle.NamespaceRevokeOwner, msg); err != nil {
+			return nil, err
+		}
+		say(r.p.Admin.Err, "Touch your key to sign the revocation.\n")
+		return sshsig.Sign(g, bundle.NamespaceRevokeOwner, msg)
+	}
+}
+
+// post sends rec under a call token of the read key and refuses any verdict but stored or duplicate; a cap refusal wraps
+// [errCapRefused]. The record is kept for `tilism host push` first, so a service that is down still leaves it on this device,
+// and a failed keep never stops the post. A post that gets no verdict is a [*notSent] when the record is held.
+func (r revocation) post(ctx context.Context, rec record) error {
+	kept, err := r.keepRecord(rec)
+	if err != nil {
+		sayKeepFailed(r.p.Admin.Err, "this record", err)
+	}
+	verdicts, err := r.p.postEntries(ctx, r.service, r.s.Tenant, r.read.Call, r.owner, []*commonv1.Entry{rec.entry})
+	switch {
+	case err != nil && kept:
+		return &notSent{err}
+	case err != nil:
+		return fmt.Errorf("the record is not held on this device and could not be sent, so nothing is revoked yet: %w", err)
+	case !verdicts[0].refused:
+		return nil
+	case verdicts[0].refusal == ownerv1.Refusal_REFUSAL_CAP:
+		return fmt.Errorf("%w, so nothing is revoked by it", errCapRefused)
+	}
+	return fmt.Errorf("the coordination service refused the record (%s), so nothing is revoked", verdicts[0].refusal)
+}
+
+// dropAgentAndPublish takes the agent and the grants that name it out of policy.yaml and publishes, through
+// [Publisher.withPolicyEdit]. A publish that kept a change that waits for more admin keys is never reported as published.
+func (p Publisher) dropAgentAndPublish(ctx context.Context, paths localstate.Paths, name string) error {
+	remove, words := p.agentRemoval(paths, name, "the agent is revoked")
+	return p.withPolicyEdit(ctx, paths, remove, p.Publish, words)
+}
+
+// takeAgentOut is the edit half of [Publisher.dropAgentAndPublish] for a held revocation, which publishes nothing. It
+// leaves policy.yaml without the agent whatever happens after, and returns the sentence that is true of the file.
+func (p Publisher) takeAgentOut(paths localstate.Paths, name string) string {
+	remove, words := p.agentRemoval(paths, name, "the revocation is held")
+	file := filepath.Join(paths.Owner, policy.FileName)
+	switch _, err := p.editPolicyFile(paths, remove, words); {
+	case errors.Is(err, errNothingToEdit):
+		return "policy.yaml needs no change."
+	case err != nil:
+		return fmt.Sprintf("%v. Take the agent out of %s by hand before the next tilism publish.", err, file)
+	}
+	// A kept change that waits is sent by the next publish, so the removal goes in the one after it. A file that can't be told
+	// to have one is treated as one that has.
+	if waits, err := localstate.PendingPublishExists(paths.Owner); waits || err != nil {
+		return "policy.yaml is left without the agent, and the removal goes in the publish after the change that waits completes or is cancelled."
+	}
+	return "policy.yaml is left without the agent."
+}
+
+func (p Publisher) agentRemoval(paths localstate.Paths, name, lead string) (edit func(old []byte) ([]byte, error), words editWords) {
+	file := filepath.Join(paths.Owner, policy.FileName)
+	remove := func(old []byte) ([]byte, error) {
+		next, err := policy.RemoveAgent(old, name)
+		if errors.Is(err, policy.ErrNoSuchAgent) {
+			say(p.Admin.Out, "%s has no agent %s, so it needs no change. Run tilism publish to publish it as it is.\n", file, canon.Quote([]byte(name)))
+			return nil, errNothingToEdit
+		}
+		return next, err
+	}
+	return remove, editWords{lead: lead, kept: "is left without it", change: "The removal", restored: func(old []byte) string {
+		lists := policy.DelegationsNaming(old, name)
+		if len(lists) == 0 {
+			return ""
+		}
+		return fmt.Sprintf(". The scope.agents of the delegations %s names the agent, which the owner must take out of that list by hand before the policy can be published", canon.Quote([]byte(strings.Join(lists, ", "))))
+	}}
+}
+
+// errNothingToEdit is what an edit of [Publisher.withPolicyEdit] returns when policy.yaml needs no change and the owner was
+// told so, which ends the wrapper with no publish and no error.
+var errNothingToEdit = errors.New("publish: policy.yaml needs no edit")
+
+// errPolicyOut is what a publish function of [Publisher.withPolicyEdit] wraps when the coordination service holds the
+// policy that the edit is part of, so the file stays: it is the source of the published head.
+var errPolicyOut = errors.New("the coordination service holds the policy")
+
+type editWords struct {
+	lead, kept, change, afterPair string
+	restored                      func(old []byte) string
+}
+
+// editPolicyFile replaces policy.yaml with what edit makes of it and returns the file as it was. A file that edit leaves as it
+// is gives [errNothingToEdit].
+func (p Publisher) editPolicyFile(paths localstate.Paths, edit func(old []byte) ([]byte, error), w editWords) (old []byte, err error) {
+	file := filepath.Join(paths.Owner, policy.FileName)
+	old, err = policy.ReadFile(file)
+	if err != nil {
+		return nil, fmt.Errorf("%s, and %s could not be read: %w", w.lead, file, err)
+	}
+	next, err := edit(old)
+	switch {
+	case errors.Is(err, errNothingToEdit):
+		return old, err
+	case err != nil:
+		return nil, fmt.Errorf("%s, and %s was left as it is: %w", w.lead, file, err)
+	}
+	return old, localstate.WriteFile(file, next)
+}
+
+// withPolicyEdit replaces policy.yaml with what edit makes of it, runs publish, and restores the file when the publish does
+// not happen. The edit stays when a signed pair is kept, a change waits ([ErrChangeWaits]) or the error wraps [errPolicyOut],
+// and a file that can't be told to have a change or a pair counts as one that has. edit returning [errNothingToEdit] ends it
+// with nil.
+func (p Publisher) withPolicyEdit(ctx context.Context, paths localstate.Paths, edit func(old []byte) ([]byte, error), publish func(context.Context) error, w editWords) error {
+	file := filepath.Join(paths.Owner, policy.FileName)
+	old, err := p.editPolicyFile(paths, edit, w)
+	if errors.Is(err, errNothingToEdit) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	// A change that was kept before this publish is not the edit's.
+	earlier, earlierErr := localstate.PendingPublishExists(paths.Owner)
+	err = publish(ctx)
+	if err == nil {
+		return nil
+	}
+	switch {
+	case errors.Is(err, ErrChangeWaits) && (earlier || earlierErr != nil):
+		return fmt.Errorf("%s, and %s %s. %s goes in the next publish after the change completes or is cancelled: %w", w.lead, file, w.kept, w.change, err)
+	case errors.Is(err, ErrChangeWaits):
+		return fmt.Errorf("%s, and %s %s. %s is in the change that waits, which is sent when the other keys have signed it: %w", w.lead, file, w.kept, w.change, err)
+	case errors.Is(err, errPolicyOut):
+		return fmt.Errorf("%s, and the policy is published, so %s %s: %w", w.lead, file, w.kept, err)
+	}
+	waits, statErr := localstate.PendingPublishExists(paths.Owner)
+	if waits || statErr != nil {
+		return errors.Join(fmt.Errorf("%s, and %s %s, because %w in %s. The next step is %s%s: %w", w.lead, file, w.kept, ErrPairWaits, filepath.Join(paths.Owner, localstate.PendingPublishFile), SavedPairNext, w.afterPair, err), statErr)
+	}
+	msg := fmt.Sprintf("%s, and %s is restored because the policy was not published", w.lead, file)
+	if w.restored != nil {
+		msg += w.restored(old)
+	}
+	return errors.Join(fmt.Errorf("%s: %w", msg, err), localstate.WriteFile(file, old))
+}
+
+const quorumSkipNote = "The record for serial %d is %s, and hosts skip its entry under an admin key until %d admin keys have signed it. Co-signing a record is not built yet, so a certificate of that serial that an admin key signed is not revoked. Run tilism agent revoke NAME to take the agent's key away, which covers the certificates of that key at once.\n"
+
+// RevokeCert is `tilism cert revoke SERIAL [--ca routine|LABEL]`: it posts 1 owner record with a serial entry for each CA
+// that [revocation.certTargets] finds, signed by 1 admin key through the gate. An entry that needs more admin keys than the
+// record has is reported as skipped, with [ErrSkippedUntilQuorum], never as done. A held record ends in [ErrRecordHeld].
+func (p Publisher) RevokeCert(ctx context.Context, serial uint64, ca string) error {
+	return p.Admin.LockedState(func(paths localstate.Paths, s *keys.State) error {
+		r, err := p.openRevocation(ctx, paths, s, "")
+		if err != nil {
+			return err
+		}
+		now := p.Admin.Now()
+		targets, cut, err := r.certTargets(ctx, serial, ca)
+		if err != nil {
+			return err
+		}
+		doc := r.head.Doc()
+		rev := bundle.Revocation{Tenant: doc.Tenant, Role: "owner", Scope: "tenant", TS: uint64(now.Unix()), Add: bundle.NewList(targets...)} //nolint:gosec // G115: the clock is after 1970
+		rec, err := r.signed(ctx, bundle.KindRevokeOwner, bundle.NamespaceRevokeOwner, rev, r.signAsOwner(ctx))
+		if err != nil {
+			return err
+		}
+		if err := r.post(ctx, rec); err != nil {
+			// A held record reaches hosts by push, which skip its entry as they would a stored one, so the owner hears that too.
+			if errors.Is(err, ErrRecordHeld) && rec.kept.Refused() {
+				say(p.Admin.Out, quorumSkipNote, serial, "held on this device", doc.AdminThreshold)
+			}
+			return err
+		}
+		if cut {
+			say(p.Admin.Out, "The list of approved requests was cut short after %d pages, so the entries for serial %d carry no end and stay until an owner clears them.\n", maxRequestPages, serial)
+		}
+		if rec.kept.Refused() {
+			say(p.Admin.Out, quorumSkipNote, serial, "stored", doc.AdminThreshold)
+			return ErrSkippedUntilQuorum
+		}
+		say(p.Admin.Out, "The coordination service holds the revocation of the certificate with serial %d, and gives it to hosts when they sync.\n", serial)
+		return nil
+	})
+}
+
+// certTargets are the serial entries that revoke serial, 1 for each CA that may have signed a certificate of it, since
+// certificates under 2 CAs can share a serial. An entry carries a not_after only when its end is known, because an end that
+// comes early lets a certificate log in again. cut says the list was not read to its end, so it needs flag.
+func (r revocation) certTargets(ctx context.Context, serial uint64, flag string) ([]bundle.Target, bool, error) {
+	doc := r.head.Doc()
+	ends, cut, err := r.signersOfSerial(ctx, serial, append(agentCAs(doc), adminLines(doc)...))
+	if err != nil {
+		return nil, false, err
+	}
+	if cut && flag == "" {
+		return nil, false, fmt.Errorf("the list of approved requests was cut short after %d pages, so the CAs of serial %d are not all known. Name a CA with --ca routine or --ca LABEL, so nothing was revoked", maxRequestPages, serial)
+	}
+	notAfter := map[string]int64{}
+	for line, validBefore := range ends {
+		notAfter[line] = 0
+		if !cut {
+			notAfter[line] = notAfterOf(validBefore)
+		}
+	}
+	if doc.RoutineCA != "" {
+		// Whatever the service lists under the routine CA is not all of its certificates, so no end is known for it.
+		notAfter[doc.RoutineCA] = 0
+	}
+	if flag != "" {
+		line, err := namedCA(doc, flag)
+		if err != nil {
+			return nil, false, err
+		}
+		if _, ok := notAfter[line]; !ok {
+			notAfter[line] = 0
+		}
+	}
+	if len(notAfter) == 0 {
+		return nil, false, errors.New("the policy has no routine CA and no approved request holds that serial, so name its CA with --ca LABEL. Nothing was revoked")
+	}
+	targets := make([]bundle.Target, 0, len(notAfter))
+	for _, line := range slices.Sorted(maps.Keys(notAfter)) {
+		targets = append(targets, bundle.Target{CA: line, Serial: serial, NotAfter: notAfter[line]})
+	}
+	return targets, cut, nil
+}
+
+// signersOfSerial gives, for each CA of cas that signed a stored certificate of serial, the latest valid_before of those
+// certificates. cut says that the list went on past [maxRequestPages] pages, which were never read.
+func (r revocation) signersOfSerial(ctx context.Context, serial uint64, cas []string) (ends map[string]uint64, cut bool, err error) {
+	ends = map[string]uint64{}
+	var after *string
+	for page := 0; page < maxRequestPages; page++ {
+		resp, err := coordinator.ListApprovedRequests(ctx, r.service, r.s.Tenant, r.read.Read, after)
+		if err != nil {
+			return nil, false, fmt.Errorf("the approved requests could not be listed, so nothing was revoked: %w", err)
+		}
+		for _, req := range resp.GetRequests() {
+			if line, validBefore, ok := signerOf(req.GetCert(), serial, cas); ok {
+				ends[line] = max(ends[line], validBefore)
+			}
+		}
+		if resp.Next == nil {
+			return ends, false, nil
+		}
+		after = resp.Next
+	}
+	return ends, true, nil
+}
+
+// notAfterOf gives 0 for a certificate with no end, or one past what a not_after can hold, which stays until an owner clears
+// it, so that the entry never ends before its certificate does.
+func notAfterOf(validBefore uint64) int64 {
+	if validBefore > canon.MaxSafeInt {
+		return 0
+	}
+	return int64(validBefore)
+}
+
+// signerOf gives the line, of cas, of the CA that signed the certificate of serial, and the end of its validity. A CA that
+// is none of cas, and a signature that does not verify, give false, so the coordination service cannot name a CA that did
+// not sign.
+func signerOf(raw []byte, serial uint64, cas []string) (line string, validBefore uint64, ok bool) {
+	pub, err := ssh.ParsePublicKey(raw)
+	cert, isCert := pub.(*ssh.Certificate)
+	if err != nil || !isCert || cert.Serial != serial || cert.SignatureKey == nil || cert.Signature == nil {
+		return "", 0, false
+	}
+	for _, line := range cas {
+		if ca, err := names.KeyLine(line); err == nil && bytes.Equal(ca.Marshal(), cert.SignatureKey.Marshal()) {
+			return line, cert.ValidBefore, signatureHolds(cert)
+		}
+	}
+	return "", 0, false
+}
+
+// signatureHolds reports whether the signing key of cert made its signature. It judges cert at its own start, since an
+// expired certificate is still the one that the entry names.
+func signatureHolds(cert *ssh.Certificate) bool {
+	checker := ssh.CertChecker{
+		SupportedCriticalOptions: slices.Collect(maps.Keys(cert.CriticalOptions)),
+		IsUserAuthority:          func(ssh.PublicKey) bool { return true },
+		Clock:                    func() time.Time { return time.Unix(int64(min(cert.ValidAfter, math.MaxInt64)), 0) },
+	}
+	principal := ""
+	if len(cert.ValidPrincipals) > 0 {
+		principal = cert.ValidPrincipals[0]
+	}
+	return checker.CheckCert(principal, cert) == nil
+}
+
+func adminLines(doc policydoc.Doc) []string {
+	var lines []string
+	for _, k := range doc.AdminKeys.All() {
+		lines = append(lines, k.Key)
+	}
+	return lines
+}
+
+func namedCA(doc policydoc.Doc, flag string) (string, error) {
+	if flag == "routine" && doc.RoutineCA != "" {
+		return doc.RoutineCA, nil
+	}
+	for _, k := range doc.AdminKeys.All() {
+		if k.Label == flag {
+			return k.Key, nil
+		}
+	}
+	return "", fmt.Errorf("--ca %s is neither routine, with a routine CA in the policy, nor the label of an admin key, so nothing was revoked", canon.Quote([]byte(flag)))
+}

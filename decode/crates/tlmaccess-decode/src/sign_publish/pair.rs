@@ -1,0 +1,104 @@
+//! The pair of `sign-publish` (signer.md, "The checks"): the policy that is the next version after the baseline and needs 1
+//! signature, and the key list that is its own. The pair of `sign-first-publish` is version 1 and the key list that is
+//! its own.
+
+use crate::batch::{Pair, Publish};
+use crate::head::Step;
+use crate::keylist;
+use crate::policy::describe::{Described, FIRST_VERSION, describe_against};
+use crate::policy::{Policy, Stored};
+use crate::refusal::{ChainFault, Refusal};
+use crate::request::Context;
+use crate::sign_publish::PublishFault;
+
+/// A policy and key list that passed, with the policy described against the baseline.
+pub(crate) struct Checked {
+    pub(crate) policy: Policy,
+    pub(crate) described: Described,
+    pub(crate) key_list: keylist::KeyList,
+}
+
+/// Checks the pair of `request` against `baseline`: the policy is a policy that the reader accepts, is the next version
+/// after the baseline, names it as its `previous`, is for its tenant and has not expired, and its change needs 1 signature
+/// by the chain rule of the baseline. The key list is the list that the policy gives.
+///
+/// # Errors
+///
+/// [`PublishFault::NotNext`] for a policy at another version, which names the baseline's, and [`Refusal::Chain`] for a
+/// policy that does not follow the baseline in another way. [`PublishFault::NeedsQuorum`] for a change that needs more
+/// than 1 signature, and the refusal of the reader of each document for a document that it does not accept.
+pub(crate) fn check(
+    context: &Context,
+    baseline: &Stored<'_>,
+    request: &Publish<'_>,
+) -> Result<Checked, Refusal> {
+    let policy = read_policy(&request.policy)?;
+    let not_next = || {
+        Refusal::Publish(PublishFault::NotNext {
+            baseline: baseline.head().version(),
+        })
+    };
+    let described = match describe_against(context, &policy, request.policy.message, Some(baseline))
+    {
+        // A version more than 1 ahead is a gap that this machine has not followed.
+        Err(Refusal::Chain(ChainFault::Gap)) => return Err(not_next()),
+        other => other?,
+    };
+    if described.step != Some(Step::Next) {
+        return Err(not_next());
+    }
+    if let Some(need) = described.need.filter(|need| need.signatures != 1) {
+        return Err(Refusal::Publish(PublishFault::NeedsQuorum {
+            signatures: need.signatures,
+        }));
+    }
+
+    let key_list = read_key_list(&request.key_list, &policy, &described)?;
+    Ok(Checked {
+        policy,
+        described,
+        key_list,
+    })
+}
+
+/// Checks the pair of `request` as a tenant's first: the policy is version 1, which the reader accepts only with nothing
+/// before it, lists this call's key, is for the enrolled tenant and has not expired, and the key list is the list that the
+/// policy gives, so it names exactly the policy's admin keys and read keys. No signature count is held, because a first
+/// document has no head to take it from. A context with no enrolled tenant holds the policy to none, because signer.md
+/// does not require a Mac to be enrolled before a first publish.
+///
+/// # Errors
+///
+/// [`PublishFault::NotFirst`] for a policy at another version, [`Refusal::OwnKeyNotAdmin`] for one that does not list
+/// the call's key, [`Refusal::Chain`] for one for another tenant than the enrolled one or one that has expired, and the
+/// refusal of the reader of each document for a document that it does not accept.
+pub(super) fn check_first(context: &Context, request: &Publish<'_>) -> Result<Checked, Refusal> {
+    let policy = read_policy(&request.policy)?;
+    let version = policy.doc().version;
+    if version != FIRST_VERSION {
+        return Err(Refusal::Publish(PublishFault::NotFirst { version }));
+    }
+    let described = describe_against(context, &policy, request.policy.message, None)?;
+    let key_list = read_key_list(&request.key_list, &policy, &described)?;
+    Ok(Checked {
+        policy,
+        described,
+        key_list,
+    })
+}
+
+/// Reads the policy pair's message, which is not yet held to any baseline.
+fn read_policy(pair: &Pair<'_>) -> Result<Policy, Refusal> {
+    Ok(Policy::parse(pair.namespace, pair.message)?)
+}
+
+/// Reads the key list pair, which must be the list of `policy`, the policy that `described` says the hash of.
+fn read_key_list(
+    pair: &Pair<'_>,
+    policy: &Policy,
+    described: &Described,
+) -> Result<keylist::KeyList, Refusal> {
+    let key_list = keylist::read(pair)?;
+    keylist::tie(policy.doc(), described.head.hash(), pair.message)?;
+    Ok(key_list)
+}

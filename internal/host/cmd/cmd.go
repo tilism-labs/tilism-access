@@ -1,0 +1,234 @@
+//go:build unix
+
+// Package cmd is the verbs of tlmaccess-apply, each answering in versioned JSON. Each verb takes a fixed set of typed flags and
+// no path, command text or bytes to pass through, so the caller decides nothing that root then acts on, except verify-release,
+// which only reads its 1 path.
+package cmd
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"io/fs"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tilism-access/internal/host/netdenial"
+	"github.com/tilism-labs/tilism-access/internal/host/runner"
+	"github.com/tilism-labs/tilism-access/internal/host/spool"
+	"github.com/tilism-labs/tilism-access/internal/host/state"
+	"github.com/tilism-labs/tilism-access/internal/hostanswer"
+	"github.com/tilism-labs/tilism-access/internal/sigdoc"
+	"github.com/tilism-labs/tilism-access/internal/tpmkey"
+)
+
+const (
+	Name        = hostanswer.Program
+	Description = "tilism access: applies owner-signed SSH access to this server (root, no network)"
+)
+
+// A refusal and a failure are both exit 1, since the JSON or the message says which. exitHardBound is a run that
+// outlived its hard bound and ended itself.
+const (
+	exitOK        = 0
+	exitFail      = 1
+	exitUsage     = 2
+	exitHardBound = 3
+)
+
+const (
+	// hardBound is how long a verb that opens the state may run before it exits itself: 1.5 times the longest run that a
+	// full store legitimately makes. The run exits itself because cron has no start timeout, and a wedged run there would
+	// hold the state lock for good.
+	hardBound = 36 * time.Minute
+	// RunTimeout is the TimeoutStartSec of the apply unit: the hard bound and 4 minutes, so that systemd's kill reaches
+	// only a process that cannot exit itself. [spool.RunStale] is the same age.
+	RunTimeout = hardBound + 4*time.Minute
+)
+
+const outputVersion uint64 = 1
+
+type Runner interface {
+	state.Runner
+	Run(c runner.Cmd) error
+	Path(name string) (string, error)
+}
+
+// Paths are Etc, /etc/tilism-access, which holds the report key, and Base, the spool directory /var/lib/tilism-access
+// (/var/db/tilism-access on FreeBSD).
+type Paths struct{ Etc, Base string }
+
+func (p Paths) State() string { return p.Base + "/state" }
+
+// Facts are what the verbs ask of the host's platform. HostPub is the profile's sshd host public key, and Systemd is
+// whether systemd starts apply's unit.
+type Facts struct {
+	HostPub string
+	Systemd bool
+}
+
+// Env is everything a verb reads of the process and the host, so that a test runs a verb without being root.
+type Env struct {
+	Stdin          io.Reader
+	Stdout, Stderr io.Writer
+	Root           bool
+	Paths          Paths
+	Layout         func() (spool.Layout, error)
+	Run            Runner
+	// TPM is the chip that enrol makes the host's delegate key in: [tpmkey.Hardware] in production, so that no input of a
+	// verb or the environment picks what is opened.
+	TPM tpmkey.Chip
+	// Verifier is the dual verifier that re-verifies applied.json on every read, made only by a verb that opens state/.
+	Verifier func(ctx context.Context) (v sigdoc.Verifier, done func(), err error)
+	Facts    func() (Facts, error)
+	// Systemd is whether systemd is PID 1. It does not select a platform, so a verb that never selects one (status,
+	// verify-release) is confined on a host whose platform is not admitted too.
+	Systemd  func() (bool, error)
+	Cgroup   func() ([]byte, error)
+	IsSelf   func(path string) (bool, error)
+	Probe    func() (netdenial.State, error)
+	Exists   func(path string) bool
+	Pipeline func(ctx context.Context, store *state.Store, v sigdoc.Verifier) (Pipeline, error)
+	Clock    func() time.Time
+	// ReleaseKey is the release public key text that this binary embeds, which verify-release checks a release against
+	// and nothing else.
+	ReleaseKey     string
+	Build, Version string
+	Pull           PullTimes
+	// Units is the systemd units that this binary carries, and UnitDir is where systemd reads them, empty on a platform
+	// with no systemd, where install-units refuses.
+	Units   fs.FS
+	UnitDir string
+	// Exit is [os.Exit] in production. A verb that opens the state calls it when the run outlives its hard bound, so a
+	// verb without it is refused.
+	Exit      func(code int)
+	HardBound time.Duration
+}
+
+type verb struct {
+	usage, help string
+	root        bool
+	// confinement is how the verb runs as root on a host with systemd, and the 1 place that says whether a verb may run
+	// unconfined. A verb run without root is never confined.
+	confinement confinement
+	run         func(ctx context.Context, e Env, args []string) error
+}
+
+var verbs = map[string]verb{
+	"enroll": {"enroll [--again] < ANCHOR", "Enrol this server from the anchor on standard input and print its host keys, and its delegate key when it has a TPM. Run by tilism host add.", true, confined, enroll},
+	"status": {"status", "Print this server's newest signed applied report, or without root its liveness and version. Run by tilism or by hand.", false, confined, status},
+	"pull":   {"pull", "Ask tlmaccess-syncd to fetch updates now, and wait up to 30 seconds for a run to answer. Run by tilism or by hand.", true, confined, pull},
+	"run":    {"run", "Apply what tlmaccess-syncd delivered, and finish or revert what an earlier run left. Run by the units and cron.", true, confined, run},
+	"receive": {"receive < PUSH", "Apply the owner's push on standard input, which needs no coordinator, and print what came of each object. " +
+		"Run by tilism host push.", true, confined, receive},
+	"confirm": {"confirm", "Keep the change that waits for your confirmation, with every document of its window. Run by tilism or by hand.", true, confined,
+		confirm},
+	"revert": {"revert", "Go back to the last confirmed document now, before the change's deadline. Run by tilism or by hand.", true, confined, revertNow},
+	"rollback": {"rollback", "Take tilism's access out of sshd until this server enrols again, which after a grants document needs the recovery path (#339). " +
+		"Run by tilism host remove or by hand.", true, confined, rollback},
+	"install-units": {"install-units", "Write this binary's systemd units, reload systemd, and start tlmaccess-apply's path, timer and one run. Run by install.sh.", true,
+		neverConfined, installUnits},
+	"verify-release": {"verify-release DIR", "Check a release directory against the release key in this binary, before an upgrade replaces it. " +
+		"Run by whatever starts the upgrade, before anything from the release runs.", true, confinedSharingTmp, verifyRelease},
+	"version": {"version", "Print the version and build of tlmaccess-apply. Run by tilism or by hand.", false, neverConfined,
+		func(_ context.Context, e Env, _ []string) error {
+			return answer(e, &struct {
+				Build   string `bundle:"build"`
+				V       uint64 `bundle:"v"`
+				Version string `bundle:"version"`
+			}{e.Build, outputVersion, e.Version})
+		}},
+}
+
+var errUsage = errors.New("usage")
+
+// takesNoArgument is the verbs that read standard input and take no flag. Main refuses an argument to one before it
+// confines the verb, since the confining process reads the input for its child before the child could refuse it.
+var takesNoArgument = map[string]bool{"receive": true}
+
+func Main(ctx context.Context, args []string, e Env) int {
+	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
+		usage(e.Stderr)
+		return exitUsage
+	}
+	if args[0] == "--version" {
+		_, _ = fmt.Fprintln(e.Stdout, Name, e.Version)
+		return exitOK
+	}
+	v, ok := verbs[args[0]]
+	if !ok {
+		_, _ = fmt.Fprintf(e.Stderr, "%s: unknown command %s\n", Name, canon.Quote([]byte(args[0])))
+		return exitUsage
+	}
+	if v.root && !e.Root {
+		_, _ = fmt.Fprintf(e.Stderr, "%s: %s runs only as root: sudo %s %s\n", Name, args[0], Name, args[0])
+		return exitFail
+	}
+	if takesNoArgument[args[0]] && len(args) > 1 {
+		return usageRefusal(e, v)
+	}
+	if v.confinement != neverConfined && e.Root {
+		needed, err := confineNeeded(e)
+		if err != nil {
+			return fail(e, args[0], err)
+		}
+		if needed {
+			return confine(ctx, e, args[0], args[1:], v.confinement)
+		}
+	}
+	switch err := v.run(ctx, e, args[1:]); {
+	case errors.Is(err, errUsage):
+		return usageRefusal(e, v)
+	case err != nil:
+		return fail(e, args[0], err)
+	}
+	return exitOK
+}
+
+func usageRefusal(e Env, v verb) int {
+	_, _ = fmt.Fprintf(e.Stderr, "Usage: %s %s\n", Name, v.usage)
+	return exitUsage
+}
+
+func fail(e Env, name string, err error) int {
+	_, _ = fmt.Fprintf(e.Stderr, "%s: %s: %v\n", Name, name, err)
+	return exitFail
+}
+
+func usage(w io.Writer) {
+	_, _ = fmt.Fprintf(w, "%s\n\nUsage: %s COMMAND\n\nCommands:\n", Description, Name)
+	for _, name := range slices.Sorted(maps.Keys(verbs)) {
+		_, _ = fmt.Fprintf(w, "  %-28s %s\n", verbs[name].usage, verbs[name].help)
+	}
+}
+
+func flags(fs *flag.FlagSet, args []string) error {
+	fs.SetOutput(io.Discard)
+	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
+		return errUsage
+	}
+	return nil
+}
+
+func answer(e Env, v any) error {
+	b, err := canon.Encode(v)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(e.Stdout, "%s\n", b)
+	return err
+}
+
+// note writes a line for the person at the terminal; only [noteDanger]'s lines are read by a program.
+func note(e Env, format string, a ...any) {
+	_, _ = fmt.Fprintf(e.Stderr, "%s%s\n", hostanswer.NotePrefix, strings.TrimSpace(fmt.Sprintf(format, a...)))
+}
+
+// noteDanger writes a note that begins [hostanswer.DangerNote], by which `tilism host push` and `tilism local status` find a
+// host that is rolled back or not safe.
+func noteDanger(e Env, format string, a ...any) { note(e, hostanswer.DangerLead+format, a...) }

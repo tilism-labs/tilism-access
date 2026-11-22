@@ -1,0 +1,4 @@
+go test fuzz v1
+string("tilism-test")
+[]byte("hello")
+[]byte("-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAEoAAAAac2stc3NoLWVkMjU1MTlAb3BlbnNzaC5jb20AAAAg1UyGGS\nQSmzddKeC/FenUx6JfUT3QvuHIneWoQFrz/DYAAAAEc3NoOgAAAAt0aWxpc20tdGVzdAAA\nAAAAAAAGc2hhNTEyAAAAYwAAABpzay1zc2gtZWQyNTUxOUBvcGVuc3NoLmNvbQAAAEC6cT\nccUXvWpWNaLZWQATyG5q1OKA0+ql2UKeIzq9Dem4HOYyQT3TmNx3yqG3xnrvX2yNGAnSd9\nOj8aRCycTgUIAQ==\n-----END SSH SIGNATURE-----\n")

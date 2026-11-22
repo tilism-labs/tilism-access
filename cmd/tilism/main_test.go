@@ -1,0 +1,48 @@
+package main
+
+import (
+	"bytes"
+	"os/user"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/tilism-labs/tilism-access/internal/client/machine"
+)
+
+func env(dir string) func(string) string {
+	return func(k string) string {
+		if k == "XDG_CONFIG_HOME" {
+			return dir
+		}
+		return ""
+	}
+}
+
+func TestNewAdminOffersTheIncludeLine(t *testing.T) {
+	admin := newAdmin(env(t.TempDir()), false, strings.NewReader(""), &bytes.Buffer{}, &bytes.Buffer{})
+	if admin.SSHHome == nil {
+		t.Fatal("the Admin has no SSHHome, so the owner setup makes no Include offer")
+	}
+	if _, err := user.Current(); err != nil {
+		t.Skipf("this uid has no password database entry, so SSHHome has no home to return: %v", err)
+	}
+	if home, err := admin.SSHHome(); err != nil || !filepath.IsAbs(home) {
+		t.Errorf("SSHHome = %q, %v; want the absolute home of the password database", home, err)
+	}
+}
+
+func TestHelpFollowsTheStoredModes(t *testing.T) {
+	dir := t.TempDir()
+	if err := machine.Write(filepath.Join(dir, "tilism", "mode"), machine.Stored{machine.Server: machine.Done}); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if code := run(t.Context(), []string{"help"}, env(dir), strings.NewReader(""), &out, &bytes.Buffer{}); code != 0 {
+		t.Fatalf("help exited %d", code)
+	}
+	first, other, _ := strings.Cut(out.String(), "Other commands:")
+	if !strings.Contains(first, "  local status") || !strings.Contains(other, "  pending") {
+		t.Errorf("help for a server machine:\n%s", out.String())
+	}
+}
