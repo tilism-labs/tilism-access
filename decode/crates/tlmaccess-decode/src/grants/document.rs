@@ -34,6 +34,8 @@ pub struct Doc {
     pub admin_keys: Vec<KeyLine>,
     /// How many distinct admin keys must sign an owner document.
     pub admin_threshold: u64,
+    /// The admin keys that the owner designated as recovery keys, each 1 of `admin_keys` in the same encoding.
+    pub recovery_keys: Vec<KeyLine>,
     /// The owner's read keys.
     pub read_keys: Vec<KeyLine>,
     /// The owner's agents, by agent name.

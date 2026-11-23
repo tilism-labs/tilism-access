@@ -1,6 +1,6 @@
-//! The pair of `sign-publish` (signer.md, "The checks"): the policy that is the next version after the baseline and needs 1
-//! signature, and the key list that is its own. The pair of `sign-first-publish` is version 1 and the key list that is
-//! its own.
+//! The pair of `sign-publish` (signer.md, "The checks"): the policy that is the next version after the baseline and whose
+//! change the helper's 1 signature meets, and the key list that is its own. The pair of `sign-first-publish` is version 1
+//! and the key list that is its own.
 
 use crate::batch::{Pair, Publish};
 use crate::head::Step;
@@ -19,14 +19,16 @@ pub(crate) struct Checked {
 }
 
 /// Checks the pair of `request` against `baseline`: the policy is a policy that the reader accepts, is the next version
-/// after the baseline, names it as its `previous`, is for its tenant and has not expired, and its change needs 1 signature
-/// by the chain rule of the baseline. The key list is the list that the policy gives.
+/// after the baseline, names it as its `previous`, is for its tenant and has not expired, and the 1 signature of the
+/// context's key meets all 3 counts of check 5 with the baseline as the head. The key list is the list that the policy
+/// gives.
 ///
 /// # Errors
 ///
 /// [`PublishFault::NotNext`] for a policy at another version, which names the baseline's, and [`Refusal::Chain`] for a
-/// policy that does not follow the baseline in another way. [`PublishFault::NeedsQuorum`] for a change that needs more
-/// than 1 signature, and the refusal of the reader of each document for a document that it does not accept.
+/// policy that does not follow the baseline in another way. [`PublishFault::NeedsQuorum`], [`PublishFault::NeedsRecovery`]
+/// or [`PublishFault::NeedsOwnKeys`] for a change whose counts that 1 signature does not meet, and the refusal of the
+/// reader of each document for a document that it does not accept.
 pub(crate) fn check(
     context: &Context,
     baseline: &Stored<'_>,
@@ -47,10 +49,9 @@ pub(crate) fn check(
     if described.step != Some(Step::Next) {
         return Err(not_next());
     }
-    if let Some(need) = described.need.filter(|need| need.signatures != 1) {
-        return Err(Refusal::Publish(PublishFault::NeedsQuorum {
-            signatures: need.signatures,
-        }));
+    if let Some(need) = described.need {
+        need.met_by(baseline.doc(), policy.doc(), &[&context.key])
+            .map_err(|shortfall| Refusal::Publish(PublishFault::from(shortfall)))?;
     }
 
     let key_list = read_key_list(&request.key_list, &policy, &described)?;

@@ -195,7 +195,7 @@ func TestDelegateCheckLeavesEveryFieldButTheAccountsAndTheChainsToTheOwner(t *te
 	applied.Delegations = put(applied.Delegations, "ci", d)
 	other := Grants{
 		Tenant: tenantB, Server: "s9", Version: 9, Previous: "sha256:" + strings.Repeat("1", 64), Expires: 1_000_000_000,
-		AdminKeys: NewList(testKey(21)), AdminThreshold: 1, ReadKeys: NewList(testKey(22)),
+		AdminKeys: NewList(testKey(21)), AdminThreshold: 1, RecoveryKeys: NewList(testKey(21)), ReadKeys: NewList(testKey(22)),
 		Agents:    ents(Entry[Agent]{Name: "x", Value: Agent{Keys: NewList(testKey(23))}}),
 		RoutineCA: testKey(24), RoutineCAOperator: names.OperatorCustomer, NarrowingKey: testKey(25),
 		SyncKeys: NewList(testKey(26)), RoutineSyncHours: 5,

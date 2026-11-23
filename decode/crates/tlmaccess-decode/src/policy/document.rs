@@ -80,6 +80,14 @@ impl Doc {
             .collect()
     }
 
+    /// The recovery keys, which are the admin keys of kind `recovery` (policydoc.md, "Recovery keys").
+    pub(crate) fn recovery_keys(&self) -> impl Iterator<Item = &KeyLine> {
+        self.admin_keys
+            .iter()
+            .filter(|admin| admin.is_recovery())
+            .map(|admin| &admin.key)
+    }
+
     /// Whether `key` is 1 of the admin keys by wire encoding, which is how a verifier trusts them, so the FIDO twin of
     /// an admin key is not 1 (policydoc.md, "The chain and the quorum"). It is the 1 comparison that holds this device's
     /// own key to a policy.

@@ -108,6 +108,15 @@ fn first_bundle(doc: Doc) -> Doc {
     doc.with("routine_sync_hours", "24")
 }
 
+/// The baseline's admin key `backup-1` as the policy writes it, and as a recovery key.
+const SK_BACKUP: &str = r#""kind":"sk","label":"backup-1""#;
+const RECOVERY_BACKUP: &str = r#""kind":"recovery","label":"backup-1""#;
+
+/// `policy` with its admin key `backup-1` designated as a recovery key.
+fn designated(policy: &str) -> String {
+    edited(policy, SK_BACKUP, RECOVERY_BACKUP)
+}
+
 fn run(context: &Context, request: &Request) -> Result<Decoded, Refusal> {
     decode(Subcommand::SignPublish, context, &request.bytes())
 }
@@ -634,9 +643,30 @@ fn a_request_that_is_not_framed_as_a_publish_is_answered_bad_framing_before_anyt
 }
 
 #[test]
-fn the_pair_is_refused_unless_it_is_the_next_policy_that_needs_1_signature_and_its_own_key_list() {
+fn the_pair_is_refused_unless_its_1_signature_meets_the_next_policy_and_the_key_list_is_its_own() {
     let world = World::new();
     let admin = &world.admin;
+    // A baseline at threshold 1, so that `need` is 1 for every change and counts 2 and 3 decide.
+    let lone = edited(
+        &world.v1,
+        r#""admin_threshold":2"#,
+        r#""admin_threshold":1"#,
+    );
+    let lone_recovery = designated(&lone);
+    let held =
+        |policy: &str| Context::new(KeyRole::Admin, &admin.key(), NOW).with_policy(head(policy, 1));
+    let undesignated = next(
+        &lone_recovery,
+        &lone_recovery,
+        2,
+        &[(RECOVERY_BACKUP, SK_BACKUP)],
+    );
+    let swapped = next(
+        &lone,
+        &lone,
+        2,
+        &[(admin.line.as_str(), Admin::new(8).line.as_str())],
+    );
     let v2 = next(&world.v1, &world.v1, 2, &[]);
     let v3 = next(&world.v1, &v2, 3, &[]);
     let v2_threshold = next(
@@ -685,6 +715,21 @@ fn the_pair_is_refused_unless_it_is_the_next_policy_that_needs_1_signature_and_i
             world.context(),
             pair(&v2_threshold, 2),
             publish(PublishFault::NeedsQuorum { signatures: 2 }),
+        ),
+        (
+            "a change against the recovery keys, which this key is not 1 of",
+            held(&lone_recovery),
+            pair(&undesignated, 2),
+            publish(PublishFault::NeedsRecovery),
+        ),
+        (
+            "a change of the admin keys that leaves this key out",
+            held(&lone),
+            pair(&swapped, 2),
+            publish(PublishFault::NeedsOwnKeys {
+                signed: 0,
+                signatures: 1,
+            }),
         ),
         (
             "a key list of another policy",
@@ -789,6 +834,18 @@ fn a_bundle_is_refused_unless_it_is_tied_to_the_policy_of_its_request_for_a_serv
     for (name, request, want) in cases {
         rows.refused(name, run(&world.context(), &request), want);
     }
+    let mut recovery = World::new();
+    recovery.v1 = designated(&recovery.v1);
+    let (v2, pair) = recovery.pair(&[]);
+    let pair = Request {
+        key_list: part(KEY_LIST, &designated(&key_list(&v2, 2, admin))),
+        ..pair
+    };
+    rows.refused(
+        "a bundle that leaves out the recovery key that the policy designates",
+        run(&recovery.context(), &pair.with([bundle(&s1())])),
+        bundle_tie(BundleTieFault::Field(TiedField::RecoveryKeys)),
+    );
     rows.end();
 }
 

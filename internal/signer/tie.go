@@ -36,6 +36,20 @@ func untied(format string, args ...any) error {
 	return fmt.Errorf("%w: a bundle's %s", ErrShape, fmt.Sprintf(format, args...))
 }
 
+const recoveryKind = "recovery"
+
+// RecoveryKeys are the keys of the policy's admin keys of kind recovery, which is what a grants document's `recovery_keys`
+// hold. A policy with none gives an empty list, which an absent `recovery_keys` equals.
+func RecoveryKeys(doc policydoc.Doc) []string {
+	var keys []string
+	for _, k := range doc.AdminKeys.All() {
+		if k.Kind == recoveryKind {
+			keys = append(keys, k.Key)
+		}
+	}
+	return keys
+}
+
 // wantBreakGlassAccount is the break_glass_account that the compile gives a document for host: the owner's account of a
 // host that has a root account, when the policy has emergency keys, and none otherwise.
 func wantBreakGlassAccount(doc policydoc.Doc, host policydoc.Host) string {

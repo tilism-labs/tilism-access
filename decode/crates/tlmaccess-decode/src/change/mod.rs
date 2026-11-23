@@ -11,13 +11,13 @@ mod named;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::description::Detail;
-use crate::show::{joined, sentence_list};
+use crate::show::{self, joined, sentence_list};
 use crate::text::{Text, escape};
 use crate::{KeyIdentity, KeyLine};
 
 pub(crate) use keys::{
-    identities, identity_view, operator_name, push_identities, push_operator, push_sync_hours,
-    push_threshold,
+    identities, identity_view, operator_name, push_identities, push_operator, push_recovery_keys,
+    push_sync_hours, push_threshold,
 };
 pub(crate) use named::{
     Delta, Shown, by_name, name_keys_by_name, now_differing, push_named, push_single, which_differ,
@@ -37,6 +37,48 @@ pub(crate) trait ChangeKind: Copy + Ord {
     /// it as it is.
     fn names_removed_keys(self) -> bool {
         false
+    }
+}
+
+/// Who must sign a change of the recovery keys, which depends on whether the head has a recovery key (policydoc.md,
+/// "Recovery keys").
+#[derive(Debug, Clone)]
+pub(crate) enum RecoverySigners {
+    /// The head has a recovery key, and 1 of its recovery keys must sign.
+    Key,
+    /// The head has none, so the change designates the first recovery keys under the head's admin threshold alone, which
+    /// this text writes.
+    Threshold(Text),
+}
+
+impl RecoverySigners {
+    /// The signers for a head that has `admin_keys` admin keys, a `threshold` of them and, or not, a recovery key.
+    pub(crate) fn of_head(has_recovery_key: bool, threshold: u64, admin_keys: usize) -> Self {
+        if has_recovery_key {
+            Self::Key
+        } else {
+            Self::Threshold(Text::join([
+                show::number(threshold),
+                Text::fixed(" of "),
+                show::number(admin_keys),
+                Text::fixed(" admin keys"),
+            ]))
+        }
+    }
+
+    /// The start of the sentence, after a space, up to where it names the keys.
+    fn lead(&self) -> Text {
+        match self {
+            Self::Key => {
+                Text::fixed(" This change of the recovery keys needs a recovery key's signature")
+            }
+            Self::Threshold(head) => Text::join([
+                Text::fixed(
+                    " This designates the first recovery keys, which needs only the admin threshold of ",
+                ),
+                head.clone(),
+            ]),
+        }
     }
 }
 
@@ -89,9 +131,19 @@ struct Note<K> {
     /// How many keys the note names: 1, except for a note of the keys of a new delegation, which names them together.
     keys: usize,
     text: Text,
-    /// Whether `text` is a whole sentence that [`Report::told`] gives, and not an item of the list that
-    /// [`Report::naming`] writes.
-    own_sentence: bool,
+    place: Place,
+}
+
+/// Where the change sentence writes a note.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Place {
+    /// An item of the list that [`Report::naming`] writes.
+    List,
+    /// A whole sentence that [`Report::told`] gives.
+    Sentence,
+    /// A recovery key that [`Report::recovery`] names. It is never an item of the list, so a recovery key that is also
+    /// an admin key that comes in is counted once among the keys that come in.
+    Recovery,
 }
 
 /// The rows and the notes of 1 comparison.
@@ -152,7 +204,7 @@ impl<K: ChangeKind> Report<K> {
             action,
             keys,
             text,
-            own_sentence: false,
+            place: Place::List,
         });
     }
 
@@ -162,7 +214,7 @@ impl<K: ChangeKind> Report<K> {
     pub(crate) fn noted_keys(&self, action: Action) -> usize {
         self.notes
             .iter()
-            .filter(|note| note.action == action && !note.own_sentence)
+            .filter(|note| note.action == action && note.place == Place::List)
             .map(|note| note.keys)
             .sum()
     }
@@ -202,15 +254,7 @@ impl<K: ChangeKind> Report<K> {
             Action::Changed | Action::Flagged => false,
         };
         if named {
-            self.note(
-                kind,
-                action,
-                Text::join([
-                    Text::fixed(label),
-                    Text::fixed(" "),
-                    escape(&key.fingerprint()),
-                ]),
-            );
+            self.note(kind, action, named_key(label, key));
         }
     }
 
@@ -224,9 +268,23 @@ impl<K: ChangeKind> Report<K> {
                 action: Action::Added,
                 keys: 1,
                 text: sentence,
-                own_sentence: true,
+                place: Place::Sentence,
             });
         }
+    }
+
+    /// A recovery key that comes in (`action` is an addition) or goes out (a removal), as a row under `kind` and as a
+    /// key that [`Self::recovery`] names.
+    pub(crate) fn push_recovery_key(&mut self, kind: K, action: Action, key: &KeyLine) {
+        let label = "recovery key";
+        self.push(kind, action, label, show::key(key));
+        self.notes.push(Note {
+            kind,
+            action,
+            keys: 1,
+            text: named_key(label, key),
+            place: Place::Recovery,
+        });
     }
 
     /// Names `key` in the change sentence under `label`, with the host that holds it, as a key that a host starts to hold
@@ -243,9 +301,7 @@ impl<K: ChangeKind> Report<K> {
             kind,
             action,
             Text::join([
-                Text::fixed(label),
-                Text::fixed(" "),
-                escape(&key.fingerprint()),
+                named_key(label, key),
                 Text::fixed(" held by host "),
                 escape(host),
             ]),
@@ -265,9 +321,7 @@ impl<K: ChangeKind> Report<K> {
             kind,
             Action::Added,
             Text::join([
-                Text::fixed(label),
-                Text::fixed(" "),
-                escape(&key.fingerprint()),
+                named_key(label, key),
                 Text::fixed(" ("),
                 remark.clone(),
                 Text::fixed(")"),
@@ -311,12 +365,12 @@ impl<K: ChangeKind> Report<K> {
 
     /// The items under `action` that go in a list, in the order that the comparisons wrote them.
     pub(crate) fn noted(&self, action: Action) -> Vec<Text> {
-        self.texts(action, false)
+        self.texts(action, Place::List)
     }
 
     /// The sentences of their own under `action` ([`Self::tell_key`]), each after a space, or nothing when it has none.
     pub(crate) fn told(&self, action: Action) -> Option<Text> {
-        let sentences = self.texts(action, true);
+        let sentences = self.texts(action, Place::Sentence);
         (!sentences.is_empty()).then(|| {
             Text::join(
                 sentences
@@ -326,12 +380,34 @@ impl<K: ChangeKind> Report<K> {
         })
     }
 
-    fn texts(&self, action: Action, own_sentence: bool) -> Vec<Text> {
+    fn texts(&self, action: Action, place: Place) -> Vec<Text> {
         self.notes
             .iter()
-            .filter(|note| note.action == action && note.own_sentence == own_sentence)
+            .filter(|note| note.action == action && note.place == place)
             .map(|note| note.text.clone())
             .collect()
+    }
+
+    /// The sentence, after a space, that names each recovery key that comes in and goes out
+    /// ([`Self::push_recovery_key`]) and says what `signers` the change needs, or nothing when it changes no recovery
+    /// key (policydoc.md, "Recovery keys"). A thief must not hide such a change, so it has a sentence of its own and
+    /// is not 1 of the keys that the list names.
+    pub(crate) fn recovery(&self, signers: &RecoverySigners) -> Option<Text> {
+        let clauses: Vec<Text> = [(Action::Added, "adds "), (Action::Removed, "removes ")]
+            .into_iter()
+            .filter_map(|(action, verb)| {
+                let keys = self.texts(action, Place::Recovery);
+                (!keys.is_empty()).then(|| Text::join([Text::fixed(verb), sentence_list(keys)]))
+            })
+            .collect();
+        (!clauses.is_empty()).then(|| {
+            Text::join([
+                signers.lead(),
+                Text::fixed(": it "),
+                sentence_list(clauses),
+                Text::fixed("."),
+            ])
+        })
     }
 
     /// A sentence for what the report names under `action`, `start`, the items as a list and `end`, or nothing when it
@@ -390,4 +466,13 @@ impl<K: ChangeKind> Report<K> {
             )
         })
     }
+}
+
+/// A key as the change sentence names it: `label` and the key's fingerprint, such as `admin key SHA256:...`.
+fn named_key(label: &'static str, key: &KeyLine) -> Text {
+    Text::join([
+        Text::fixed(label),
+        Text::fixed(" "),
+        escape(&key.fingerprint()),
+    ])
 }

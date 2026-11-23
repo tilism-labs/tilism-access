@@ -247,6 +247,10 @@ func bundleFamily() docFamily {
 				g.Accounts = put(g.Accounts, "ops", bundle.Account{RoutinePrincipals: bundle.NewList("ops@s2")})
 				return nil
 			})},
+			{id: "grants-accept-recovery-keys", signer: "ed25519", ns: g, build: grants(func(m *docMaterial, g *bundle.Grants) error {
+				g.RecoveryKeys = bundle.NewList(m.key("ecdsa-p256"))
+				return nil
+			})},
 			{id: "grants-accept-root-and-break-glass-account", signer: "ed25519", ns: g, build: grants(func(_ *docMaterial, g *bundle.Grants) error {
 				g.RootAccount, g.BreakGlassAccount = "tlmroot", "owner"
 				return nil
@@ -303,6 +307,10 @@ func bundleFamily() docFamily {
 			{id: "grants-refuse-host-cert-that-is-a-user-cert", signer: "ed25519", ns: g, reason: "Key", build: grants(func(m *docMaterial, g *bundle.Grants) (err error) {
 				g.HostCert, err = m.cert(false)
 				return err
+			})},
+			{id: "grants-refuse-recovery-key-not-admin", signer: "ed25519", ns: g, reason: "Invalid", build: grants(func(m *docMaterial, g *bundle.Grants) error {
+				g.RecoveryKeys = bundle.NewList(m.key("rsa-2048"))
+				return nil
 			})},
 			{id: "grants-refuse-version-0", signer: "ed25519", ns: g, reason: "Invalid", build: grants(func(_ *docMaterial, g *bundle.Grants) error { g.Version = 0; return nil })},
 			{id: "grants-refuse-host-cert-and-keep", signer: "ed25519", ns: g, reason: "Invalid", build: grants(func(m *docMaterial, g *bundle.Grants) error {

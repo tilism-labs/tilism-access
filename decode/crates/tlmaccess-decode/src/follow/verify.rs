@@ -70,6 +70,39 @@ impl Signed<'_> {
         trusted: &'k [KeyLine],
         needed: usize,
     ) -> Result<Vec<&'k KeyLine>, SignatureFault> {
+        Ok(keys(self.checked(trusted, needed, &[])?))
+    }
+
+    /// The places in the list of the good signatures by `trusted`, when at least 1 passes both checks as
+    /// [`Self::verified`] holds them. It is the admission of a document under the keys of the head alone, before any
+    /// byte of it is parsed (policydoc.md, "The chain and the quorum").
+    pub(super) fn admitted(&self, trusted: &[KeyLine]) -> Result<Vec<usize>, SignatureFault> {
+        Ok(self
+            .checked(trusted, 1, &[])?
+            .into_iter()
+            .map(|accepted| accepted.index)
+            .collect())
+    }
+
+    /// [`Self::verified`] with a need of 1, after [`Self::admitted`] gave `admitted`. The first check runs over the whole
+    /// list again, under `trusted`, and the second check runs only on the signatures that it has not yet seen, so that
+    /// each signature costs at most 1 second check.
+    pub(super) fn verified_again<'k>(
+        &self,
+        trusted: &'k [KeyLine],
+        admitted: &[usize],
+    ) -> Result<Vec<&'k KeyLine>, SignatureFault> {
+        Ok(keys(self.checked(trusted, 1, admitted)?))
+    }
+
+    /// The good signatures by `trusted`, when at least `needed` pass the first check and the second check accepts each
+    /// of them whose place is not in `seen`.
+    fn checked<'k>(
+        &self,
+        trusted: &'k [KeyLine],
+        needed: usize,
+        seen: &[usize],
+    ) -> Result<Vec<Accepted<'k>>, SignatureFault> {
         let accepted = sshsig::accepted_quorum(
             self.signatures,
             self.namespace,
@@ -79,9 +112,11 @@ impl Signed<'_> {
         )
         .map_err(SignatureFault::Sshsig)?;
         for Accepted { index, key } in &accepted {
-            self.second_check(*index, key)?;
+            if !seen.contains(index) {
+                self.second_check(*index, key)?;
+            }
         }
-        Ok(accepted.into_iter().map(|accepted| accepted.key).collect())
+        Ok(accepted)
     }
 
     fn second_check(&self, index: usize, key: &KeyLine) -> Result<(), SignatureFault> {
@@ -99,4 +134,9 @@ impl Signed<'_> {
             Verdict::NoVerdict => Err(SignatureFault::CannotVerify),
         }
     }
+}
+
+/// The keys of the good signatures, in the order of the list.
+fn keys(accepted: Vec<Accepted<'_>>) -> Vec<&KeyLine> {
+    accepted.into_iter().map(|accepted| accepted.key).collect()
 }

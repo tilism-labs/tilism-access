@@ -38,6 +38,31 @@ pub(crate) fn push_identities<K: ChangeKind>(
     }
 }
 
+/// Writes a recovery key that comes in for each of `new` that `old` lacks, and 1 that goes out for each of `old` that
+/// `new` lacks, under `kind`, which is the recovery keys' own and never the admin keys' (policydoc.md, "Recovery
+/// keys"). They are compared by encoding, as the chain rule compares them, so a recovery key rewritten as its FIDO twin
+/// is 1 that goes out and 1 that comes in.
+pub(crate) fn push_recovery_keys<'a, K: ChangeKind>(
+    report: &mut Report<K>,
+    kind: K,
+    old: impl IntoIterator<Item = &'a KeyLine>,
+    new: impl IntoIterator<Item = &'a KeyLine>,
+) {
+    let delta = Delta::between(&by_encoding(old), &by_encoding(new));
+    for (action, lines) in [
+        (Action::Added, delta.added),
+        (Action::Removed, delta.removed),
+    ] {
+        for (_, line) in lines {
+            report.push_recovery_key(kind, action, line);
+        }
+    }
+}
+
+fn by_encoding<'a>(keys: impl IntoIterator<Item = &'a KeyLine>) -> BTreeMap<&'a [u8], &'a KeyLine> {
+    keys.into_iter().map(|line| (line.wire(), line)).collect()
+}
+
 /// Who holds the routine CA's private half, which decides whether the vendor could mint any certificate.
 pub(crate) fn operator_name(vendor_operated: bool) -> Text {
     Text::fixed(if vendor_operated {

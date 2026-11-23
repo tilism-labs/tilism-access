@@ -30,7 +30,7 @@ const (
 // document that breaks several gets.
 func validateGrants(g *Grants) error {
 	for _, rule := range []func(*Grants) error{
-		checkHeader, checkKeys, checkHostCert, checkThreshold, checkSync, checkOperator, checkRootAccounts,
+		checkHeader, checkKeys, checkRecoveryKeys, checkHostCert, checkThreshold, checkSync, checkOperator, checkRootAccounts,
 		checkAccounts, checkRoles, checkDelegations, checkDelegatedPrincipals, checkBounded, checkVendor,
 	} {
 		if err := rule(g); err != nil {
@@ -127,6 +127,35 @@ func checkKeys(g *Grants) error {
 		}
 	}
 	return list("break_glass", "", g.BreakGlass)
+}
+
+// checkRecoveryKeys holds each recovery key to being 1 of the admin keys in the same encoding, and to appearing once.
+// An admin key's FIDO twin is not that admin key here, because verifiers trust exact encodings.
+func checkRecoveryKeys(g *Grants) error {
+	admin := make(map[string]bool, g.AdminKeys.Len())
+	for _, line := range g.AdminKeys.All() {
+		k, err := names.KeyLine(line)
+		if err != nil {
+			return err
+		}
+		admin[string(k.Marshal())] = true
+	}
+	seen := make(map[string]bool, g.RecoveryKeys.Len())
+	for i, line := range g.RecoveryKeys.All() {
+		k, err := names.KeyLine(line)
+		if err != nil {
+			return fmt.Errorf("recovery_keys[%d]: %w", i, err)
+		}
+		w := string(k.Marshal())
+		switch {
+		case seen[w]:
+			return refuse(ErrKey, "recovery_keys[%d] repeats an earlier recovery key", i)
+		case !admin[w]:
+			return refuse(ErrInvalid, "recovery_keys[%d] is not 1 of the admin keys", i)
+		}
+		seen[w] = true
+	}
+	return nil
 }
 
 func checkHostCert(g *Grants) error {

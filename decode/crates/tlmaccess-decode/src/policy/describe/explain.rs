@@ -37,10 +37,10 @@ pub(super) struct Facts<'a> {
 /// The reason holds the version and the strongest kind of change, which are a number and a fixed phrase, so that it
 /// stays inside [`crate::REASON_LIMIT`] whatever the document says. The headline says where the document stands against
 /// the stored policy. The change sentence leads with the strongest kind of change, then the others in order, names the
-/// keys that come in, the keys that a host stops holding, the delegations that widen and the roles that reach root,
-/// and says what the change needs. With no stored policy it says instead that everything is new, and names the keys
-/// that can sign or read and the roles that reach root. The details hold what the document is and then every row of
-/// the comparison.
+/// recovery keys that come in and go out with the signature that they need, the keys that come in, the keys that a host
+/// stops holding, the delegations that widen and the roles that reach root, and says what the change needs. With no
+/// stored policy it says instead that everything is new, and names the keys that can sign or read and the roles that
+/// reach root. The details hold what the document is and then every row of the comparison.
 ///
 /// # Errors
 ///
@@ -99,8 +99,8 @@ fn headline(facts: &Facts<'_>) -> Text {
             Text::fixed(", "),
             position(against),
             Text::fixed(", and it needs "),
-            against.need.text(),
-            Text::fixed(" of the stored policy to sign it."),
+            against.need.text_of_stored(),
+            Text::fixed(" to sign it."),
         ],
     };
     Text::join(start.into_iter().chain(rest))
@@ -173,14 +173,15 @@ fn compared(report: &Report, against: &Against) -> Text {
         against.need.text(),
         Text::fixed("."),
     ]);
-    Text::join([changes(report, &stored), needs])
+    Text::join([changes(report, &stored, against.need), needs])
 }
 
-/// What a document changed against the document that `was` names, such as `the stored version 3`: the kinds of change
-/// strongest first, the keys that come in and go out, the delegations that widen, and the roles that reach root. It is
-/// the change sentence of a description against a stored policy, and of a version that `follow` crossed, so that the
-/// owner reads both alike.
-pub(super) fn changes(report: &Report, was: &Text) -> Text {
+/// What a document changed against the document that `was` names, such as `the stored version 3`, and `need` is what
+/// the change needs: the kinds of change strongest first, the recovery keys that come in and go out with who signs
+/// that, the other keys that come in and go out, the delegations that widen, and the roles that reach root. It is the
+/// change sentence of a description against a stored policy, and of a version that `follow` crossed, so that the owner
+/// reads both alike.
+pub(super) fn changes(report: &Report, was: &Text, need: Need) -> Text {
     let summary = if report.is_empty() {
         Text::join([
             Text::fixed("Nothing differs from "),
@@ -201,9 +202,17 @@ pub(super) fn changes(report: &Report, was: &Text) -> Text {
     let removes = report.naming(Action::Removed, " It removes ", ".");
     let widens = report.naming(Action::Changed, " It widens ", ".");
     Text::join(
-        [Some(summary), adds, told, removes, widens, flags(report)]
-            .into_iter()
-            .flatten(),
+        [
+            Some(summary),
+            report.recovery(&need.recovery_signers()),
+            adds,
+            told,
+            removes,
+            widens,
+            flags(report),
+        ]
+        .into_iter()
+        .flatten(),
     )
 }
 

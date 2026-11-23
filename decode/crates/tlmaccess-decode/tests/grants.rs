@@ -11,7 +11,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 
 use common::{
-    CASES, base64, corpus, corpus_key, generated_key, manifest, quoted, strings, with_keys,
+    CASES, base64, corpus, corpus_key, fido_twin, generated_key, manifest, quoted, strings,
+    with_keys,
 };
 use tlmaccess_decode::canonical::{Field, Limits, Object, Schema, read};
 use tlmaccess_decode::grants::{FIELDS, Fault, Grants, NAMESPACE, Reason};
@@ -269,6 +270,7 @@ impl Draft {
             ("narrowing_key", r#""<k7>""#.to_owned()),
             ("previous", quoted(A_HASH)),
             ("read_keys", r#"["<k3>"]"#.to_owned()),
+            ("recovery_keys", r#"["<k2>"]"#.to_owned()),
             ("roles", ROLES.to_owned()),
             ("root_account", quoted("admin")),
             ("routine_ca", r#""<k6>""#.to_owned()),
@@ -364,6 +366,7 @@ fn the_full_document_is_typed_field_by_field() {
     assert_eq!((doc.expires, doc.admin_threshold), (2_000_000_000, 2));
     let held = |keys: &[KeyLine]| fingerprints(keys);
     assert_eq!(held(&doc.admin_keys), [fingerprint(1), fingerprint(2)]);
+    assert_eq!(held(&doc.recovery_keys), [fingerprint(2)]);
     assert_eq!(held(&doc.read_keys), [fingerprint(3)]);
     assert_eq!(
         held(&doc.agents.get("agent-m").unwrap().keys),
@@ -518,6 +521,14 @@ fn refusals() -> Vec<Refusal> {
             Invalid,
         ),
         ("admin_threshold", "a threshold of 0", full().with("admin_threshold", "0"), Invalid),
+        // The recovery keys. The corpus refuses one that is no admin key at all.
+        (
+            "recovery_keys",
+            "a recovery key that is the FIDO twin of an admin key",
+            full().with("recovery_keys", strings(&[fido_twin(&format!("{} k2", generated_key(2))).as_str()])),
+            Invalid,
+        ),
+        ("recovery_keys", "a recovery key listed twice", full().with("recovery_keys", r#"["<k2>","<k2>"]"#), Key),
         ("routine_sync_hours", "a window over 8,784 hours", full().with("routine_sync_hours", "8785"), Invalid),
         ("routine_sync_hours", "a window and no sync key", full().without("sync_keys"), Invalid),
         ("routine_ca_operator", "an operator that is not customer", full().with("routine_ca_operator", quoted("vendor")), Invalid),
@@ -1014,7 +1025,7 @@ fn every_field_of_the_schema_has_a_row_that_accepts_it_and_a_row_that_refuses_it
 }
 
 /// The caps of bundle.md's tables (the `Limits` column and the cap of each field), by path.
-const CAPS: [(&str, usize); 22] = [
+const CAPS: [(&str, usize); 23] = [
     ("accounts", 256),
     ("accounts.admin_principals", 32),
     ("accounts.bounded", 128),
@@ -1031,6 +1042,7 @@ const CAPS: [(&str, usize); 22] = [
     ("delegations.scope.hosts", 256),
     ("delegations.scope.kinds", 2),
     ("read_keys", 16),
+    ("recovery_keys", 4),
     ("roles", 128),
     ("roles.groups", 32),
     ("roles.sudo", 128),

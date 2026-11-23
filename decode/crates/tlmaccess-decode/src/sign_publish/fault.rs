@@ -4,6 +4,7 @@
 
 use std::fmt;
 
+use crate::policy::describe::need::Shortfall;
 use crate::text::Quoted;
 
 /// What a `sign-publish` request breaks that is a rule of the request and no fault of a document.
@@ -22,6 +23,12 @@ pub enum PublishFault {
     /// The change needs more than the 1 signature that a publish of a single key carries (policydoc.md, "How many
     /// signatures a change needs").
     NeedsQuorum { signatures: u64 },
+    /// The change is against the recovery keys of the policy that this machine holds, which has one, and this call's key
+    /// is not 1 of them (policydoc.md, "Recovery keys").
+    NeedsRecovery,
+    /// The change of the admin keys or the threshold needs `signatures` of the policy's own admin keys, by encoding, and
+    /// this call's key gives `signed` of them, which is 0 when the policy does not list it.
+    NeedsOwnKeys { signed: usize, signatures: u64 },
     /// The request carries more bundles than the policy has servers.
     TooManyBundles { bundles: usize, servers: usize },
     /// Two bundles are for the same server.
@@ -40,6 +47,19 @@ pub enum PublishFault {
     HostCertSignature { server: Quoted },
     /// A bundle's `host_cert` is in the record and verifies, and its key ID is not the bundle's server.
     HostCertServer { server: Quoted },
+}
+
+impl From<Shortfall> for PublishFault {
+    fn from(shortfall: Shortfall) -> Self {
+        match shortfall {
+            Shortfall::Quorum { needed, .. } => Self::NeedsQuorum { signatures: needed },
+            Shortfall::Recovery => Self::NeedsRecovery,
+            Shortfall::OwnQuorum { signed, needed } => Self::NeedsOwnKeys {
+                signed,
+                signatures: needed,
+            },
+        }
+    }
 }
 
 impl fmt::Display for PublishFault {
@@ -62,6 +82,13 @@ impl fmt::Display for PublishFault {
             Self::NeedsQuorum { signatures } => write!(
                 f,
                 "the change needs {signatures} admin signatures of the policy that this machine holds, and a publish carries 1"
+            ),
+            Self::NeedsRecovery => f.write_str(
+                "the change is against the recovery keys of the policy that this machine holds, and this key is not 1 of them",
+            ),
+            Self::NeedsOwnKeys { signed, signatures } => write!(
+                f,
+                "the change of the admin keys or the threshold needs {signatures} signatures of the policy's own admin keys, and this key gives {signed}"
             ),
             Self::TooManyBundles { bundles, servers } => write!(
                 f,

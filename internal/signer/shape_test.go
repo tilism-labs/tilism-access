@@ -16,7 +16,7 @@ func tiePolicy(t *testing.T) policydoc.Doc {
 	d := policyDoc(t, tenantA, 2)
 	d.AdminKeys = canon.NewList(
 		policydoc.AdminKey{Key: keyLine(t, 1), Label: "laptop", Kind: "software"},
-		policydoc.AdminKey{Key: keyLine(t, 2), Label: "phone", Kind: "software"})
+		policydoc.AdminKey{Key: keyLine(t, 2), Label: "phone", Kind: "recovery"})
 	d.AdminThreshold = 2
 	d.ReadKeys = canon.NewList(policydoc.ReadKey{Key: keyLine(t, 3), Device: "laptop"})
 	d.RoutineCA, d.RoutineCAOperator = keyLine(t, 4), names.OperatorCustomer
@@ -31,7 +31,7 @@ func tieGrants(t *testing.T) bundle.Grants {
 	d := tiePolicy(t)
 	return bundle.Grants{
 		Tenant: d.Tenant, Server: "s1", Expires: d.Expires,
-		AdminKeys: canon.NewList(keyLine(t, 2), keyLine(t, 1)), AdminThreshold: d.AdminThreshold,
+		AdminKeys: canon.NewList(keyLine(t, 2), keyLine(t, 1)), AdminThreshold: d.AdminThreshold, RecoveryKeys: canon.NewList(keyLine(t, 2)),
 		ReadKeys:  canon.NewList(keyLine(t, 3)),
 		RoutineCA: d.RoutineCA, RoutineCAOperator: d.RoutineCAOperator,
 		NarrowingKey: d.NarrowingKey,
@@ -53,6 +53,7 @@ func TestTheBundleTieHoldsEachFieldOfTheGrantsToThePolicys(t *testing.T) {
 			g.AdminKeys = canon.NewList(keyLine(t, 1), keyLine(t, 2), keyLine(t, 8))
 		}},
 		{name: "a lower admin threshold", field: "admin_threshold", change: func(_ *testing.T, g *bundle.Grants) { g.AdminThreshold = 1 }},
+		{name: "no recovery key, when the policy designates one", field: "recovery_keys", change: func(_ *testing.T, g *bundle.Grants) { g.RecoveryKeys = canon.List[string]{} }},
 		{name: "a read key that the policy does not name", field: "read_keys", change: func(t *testing.T, g *bundle.Grants) { g.ReadKeys = canon.NewList(keyLine(t, 8)) }},
 		{name: "another routine CA", field: "routine_ca", change: func(t *testing.T, g *bundle.Grants) { g.RoutineCA = keyLine(t, 8) }},
 		{name: "a routine CA run by the vendor", field: "routine_ca_operator", change: func(_ *testing.T, g *bundle.Grants) { g.RoutineCAOperator = "" }},

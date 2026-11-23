@@ -15,6 +15,9 @@ type Grants struct {
 	// admin keys, and at most 15, because a signed object carries at most 16 signatures.
 	AdminKeys      List[string] `bundle:"admin_keys,max=16"`
 	AdminThreshold uint64       `bundle:"admin_threshold"`
+	// RecoveryKeys are the admin keys that the owner designated as recovery keys, each also in AdminKeys in the same
+	// encoding. A change to them or to the threshold needs 1 of them among its signers.
+	RecoveryKeys List[string] `bundle:"recovery_keys,omitempty,max=4"`
 	// ReadKeys are the owner's read keys. One of them signs the revocation of an agent without a touch.
 	ReadKeys List[string]   `bundle:"read_keys,omitempty,max=16"`
 	Agents   Entries[Agent] `bundle:"agents,omitempty,max=256"`

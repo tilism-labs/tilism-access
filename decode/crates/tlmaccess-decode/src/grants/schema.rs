@@ -43,7 +43,7 @@ const DELEGATION: [Field; 4] = [
 ];
 
 /// The grants object, read with [`Limits::GRANTS`](crate::canonical::Limits::GRANTS).
-pub static FIELDS: [Field; 22] = [
+pub static FIELDS: [Field; 23] = [
     Field::optional(
         "accounts",
         Schema::map_at_most(&Schema::Object(&ACCOUNT), 256),
@@ -63,6 +63,7 @@ pub static FIELDS: [Field; 22] = [
     Field::optional("narrowing_key", STR),
     Field::optional("previous", STR),
     Field::optional("read_keys", S16),
+    Field::optional("recovery_keys", S4),
     Field::optional(
         "roles",
         Schema::map_at_most(&Schema::Object(&ROLE_FIELDS), 128),

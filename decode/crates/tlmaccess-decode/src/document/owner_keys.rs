@@ -40,8 +40,10 @@ pub(crate) const ADMIN_KEYS: Schema = Schema::list_at_most(&Schema::Object(&ADMI
 /// The array of read keys.
 pub(crate) const READ_KEYS: Schema = Schema::list_at_most(&Schema::Object(&READ_KEY), MAX_KEYS);
 
+/// The kind of an admin key that the owner designated as a recovery key (policydoc.md, "Recovery keys").
+const RECOVERY_KIND: &str = "recovery";
 /// The kinds of an admin key.
-const ADMIN_KINDS: [&str; 5] = ["se", "sk", "software", "recovery", "device"];
+const ADMIN_KINDS: [&str; 5] = ["se", "sk", "software", RECOVERY_KIND, "device"];
 /// A read key signs with no touch, so it is a software or Secure Enclave key and never a FIDO key.
 const READ_KEY_TYPES: [KeyType; 2] = [KeyType::Ed25519, KeyType::EcdsaP256];
 
@@ -53,8 +55,16 @@ pub struct AdminKey {
     pub key: KeyLine,
     /// The owner's name for the key.
     pub label: String,
-    /// How the owner's tool recorded that the key is held. No check, gate or decision may rely on it.
+    /// How the owner's tool recorded that the key is held, which no check, gate or decision may rely on, or `recovery`,
+    /// which is the owner's signed designation of the key's role and which the chain's recovery rule reads.
     pub kind: String,
+}
+
+impl AdminKey {
+    /// Whether the owner designated the key as a recovery key.
+    pub(crate) fn is_recovery(&self) -> bool {
+        self.kind == RECOVERY_KIND
+    }
 }
 
 /// The key of 1 owner device that signs read tokens and revokes agents.

@@ -13,6 +13,9 @@ pub(super) use crate::change::Action;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Kind {
     AdminKeys,
+    /// The recovery keys, which are admin keys and are counted apart from them, so that a change that only moves a
+    /// designation is not shown as a change of the admin keys, or as no change (policydoc.md, "Recovery keys").
+    RecoveryKeys,
     Threshold,
     ReadKeys,
     BreakGlass,
@@ -31,6 +34,7 @@ impl ChangeKind for Kind {
     fn noun(self) -> &'static str {
         match self {
             Self::AdminKeys => "the admin keys",
+            Self::RecoveryKeys => "the recovery keys",
             Self::Threshold => "the admin threshold",
             Self::ReadKeys => "the read keys and seal keys",
             Self::BreakGlass => "the break-glass keys",

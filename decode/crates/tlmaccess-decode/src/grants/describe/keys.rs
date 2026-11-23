@@ -1,9 +1,11 @@
-//! The keys of a grants document: the admin keys and their threshold, the read keys, the break-glass keys, the routine CA
-//! and the keys of the coordinator. The comparisons are the policy describer's own (`change`), and every set of keys is
-//! compared by identity.
+//! The keys of a grants document: the admin keys, their threshold and the recovery keys, the read keys, the break-glass
+//! keys, the routine CA and the keys of the coordinator. The comparisons are the policy describer's own (`change`), and
+//! every set of keys but the recovery keys is compared by identity.
 
 use super::report::{Kind, Report};
-use crate::change::{push_identities, push_single, push_sync_hours, push_threshold};
+use crate::change::{
+    push_identities, push_recovery_keys, push_single, push_sync_hours, push_threshold,
+};
 use crate::grants::Doc;
 
 /// Writes the rows of the keys, in the order of their kinds.
@@ -20,6 +22,12 @@ pub(super) fn compare(report: &mut Report, old: &Doc, new: &Doc) {
         Kind::Threshold,
         old.admin_threshold,
         new.admin_threshold,
+    );
+    push_recovery_keys(
+        report,
+        Kind::RecoveryKeys,
+        &old.recovery_keys,
+        &new.recovery_keys,
     );
     push_identities(
         report,

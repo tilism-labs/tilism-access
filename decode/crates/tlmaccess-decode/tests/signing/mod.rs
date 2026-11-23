@@ -42,6 +42,16 @@ impl Signer {
         KeyLine::parse(&self.line()).expect("a key line")
     }
 
+    /// The key line of the key's FIDO twin: the same point as an `sk-ssh-ed25519@openssh.com` key, which this signer
+    /// cannot sign as.
+    pub fn twin_line(&self) -> String {
+        let mut wire = Vec::new();
+        string(&mut wire, b"sk-ssh-ed25519@openssh.com");
+        string(&mut wire, &self.key.verifying_key().to_bytes());
+        string(&mut wire, b"ssh:");
+        format!("sk-ssh-ed25519@openssh.com {}", base64(&wire))
+    }
+
     /// The armored signature over `message` in `namespace`, hashed with sha512.
     pub fn sign(&self, namespace: &str, message: &[u8]) -> Vec<u8> {
         let signature = self.key.sign(&preimage(namespace, message));

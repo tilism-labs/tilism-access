@@ -363,6 +363,8 @@ The recovery keys of a document are its admin keys of kind `recovery`, compared 
 
 So at a threshold of 1 a thief who holds 1 owner device can't remove a recovery key, designate their own, or raise the threshold to outvote it, and a recovery key alone can sign a document that sets the whole admin set, which ends any key the thief added. An owner with 2 recovery keys replaces a lost one with the other. An owner who loses every recovery key can't replace them and enrols again as a new tenant. A head with no recovery key has none of this protection, and its first recovery key is designated under `need` alone, so the owner's tool designates 2 when it creates the tenant. (no vector: a check against a head, which the corpus does not hold; pkg/policydoc's tests cover it)
 
+A description of a policy or a grants document change MUST name a change of the recovery keys as a kind of its own, apart from the admin keys, naming each recovery key that it adds or removes, and saying that the change needs a recovery key's signature when the head has a recovery key, or that it designates the first recovery keys under the head's threshold alone when the head has none, and MUST NOT count a recovery key among the admin keys that change or show a change that only moves a designation as no change, because a change against the recovery keys is the one that a thief must not hide. (no vector: what a describer shows, which no corpus case holds)
+
 The rule can't help an owner who holds fewer keys than the threshold, such as 1 recovery key at a threshold of 2, because a recovery key that could sign alone would be a master key in a thief's hands.
 
 ### A tenant's first document

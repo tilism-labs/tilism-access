@@ -33,6 +33,20 @@ const SYNC_12: (&str, &str) = (r#""routine_sync_hours":24"#, r#""routine_sync_ho
 const SYNC_8: (&str, &str) = (r#""routine_sync_hours":24"#, r#""routine_sync_hours":8"#);
 const SYNC_6: (&str, &str) = (r#""routine_sync_hours":24"#, r#""routine_sync_hours":6"#);
 
+/// Edits that make an admin key a recovery key, by the label that `policy` gives its third, first and second signer.
+const RECOVERY_C: (&str, &str) = (
+    r#""kind":"software","label":"backup-1""#,
+    r#""kind":"recovery","label":"backup-1""#,
+);
+const RECOVERY_LAPTOP: (&str, &str) = (
+    r#""kind":"software","label":"laptop""#,
+    r#""kind":"recovery","label":"laptop""#,
+);
+const RECOVERY_PHONE: (&str, &str) = (
+    r#""kind":"software","label":"phone""#,
+    r#""kind":"recovery","label":"phone""#,
+);
+
 fn head(version: u64, text: &str) -> PolicyHead {
     PolicyHead::new(
         version,
@@ -62,8 +76,8 @@ fn signed_here(version: u64, text: &str, before: Option<&str>) -> Baseline {
 }
 
 /// 5 signers and 4 policy versions: version 1 is signed by `a`, `b` or `c` (2 of 3), version 2 changes only the sync
-/// hours so that 1 of them signs it, version 3 replaces the admin keys by `d` and `e`, which 2 of `a`, `b` and `c` sign,
-/// and version 4 changes the sync hours again, which `d` signs.
+/// hours so that 1 of them signs it, version 3 replaces the admin keys by `d` and `e`, which 2 of `a`, `b` and `c` and 1
+/// of `d` and `e` sign, and version 4 changes the sync hours again, which `d` signs.
 struct Chain {
     a: Signer,
     b: Signer,
@@ -384,7 +398,7 @@ fn a_walk_of_several_versions_crosses_each_with_its_change_under_the_keys_of_the
     let v4 = policy(4, Some(&v3), &[&chain.d, &chain.e], 1, &[SYNC_6]);
     let request = [
         signed(POLICY, &expired_v2, &[&chain.a]),
-        signed(POLICY, &v3, &[&chain.a, &chain.c]),
+        signed(POLICY, &v3, &[&chain.a, &chain.c, &chain.d]),
         signed(POLICY, &v4, &[&chain.d]),
     ]
     .concat();
@@ -427,6 +441,28 @@ fn a_walk_of_several_versions_crosses_each_with_its_change_under_the_keys_of_the
 }
 
 #[test]
+fn a_recovery_key_alone_signs_a_document_that_replaces_every_other_admin_key_and_adds_a_recovery_key()
+ {
+    let chain = Chain::new();
+    let (c, d) = (&chain.c, &chain.d);
+    let head = policy(1, None, &[&chain.a, &chain.b, c], 1, &[RECOVERY_C]);
+    let next = policy(
+        2,
+        Some(&head),
+        &[c, d],
+        1,
+        &[RECOVERY_LAPTOP, RECOVERY_PHONE],
+    );
+    let followed = follow(
+        Some(&followed_at(1, &head)),
+        &signed(POLICY, &next, &[c]),
+        &accepting,
+    );
+    assert_eq!(followed.refusal(), None);
+    assert_eq!(reached(&followed), 2);
+}
+
+#[test]
 fn an_entry_that_is_the_baseline_or_below_its_version_is_skipped_and_the_walk_goes_on() {
     let chain = Chain::new();
     // The baseline is version 3, which `a` and `c` no longer sign for, so a version below it that they signed would
@@ -452,6 +488,20 @@ fn an_entry_that_the_walk_refuses_leaves_the_baseline_where_it_was() {
     let fork = policy(1, None, &[a, b, c], 2, &[SYNC_12]);
     // A change of the admin keys needs the threshold of 2, which 1 signature does not meet.
     let rotation = policy(2, Some(&chain.v1), &[d, &chain.e], 1, &[]);
+    // `a` rewritten as its FIDO twin, which takes `a`'s vote away, so it is a change of the admin keys.
+    let to_twin = |head: &str, threshold| {
+        edit(
+            &policy(2, Some(head), &[a, b, c], threshold, &[]),
+            &a.line(),
+            &a.twin_line(),
+        )
+    };
+    let at_1 = policy(1, None, &[a, b, c], 1, &[]);
+    // `c` is the recovery key of the head and no longer 1 of the document that follows it.
+    let with_recovery = policy(1, None, &[a, b, c], 1, &[RECOVERY_C]);
+    let without_recovery = policy(2, Some(&with_recovery), &[a, b, c], 1, &[]);
+    // A raised threshold outvotes the recovery key, so it is against the recovery keys though they stay.
+    let raised = policy(2, Some(&with_recovery), &[a, b, c], 2, &[RECOVERY_C]);
     let garbage = "{}";
     let v2_signed_by_a = a.sign(POLICY, chain.v2.as_bytes());
     let not_the_signed_bytes = entry(chain.v2.as_bytes(), &[a.sign(POLICY, chain.v3.as_bytes())]);
@@ -510,9 +560,9 @@ fn an_entry_that_the_walk_refuses_leaves_the_baseline_where_it_was() {
             chain_refusal(4, quorum_untrusted()),
         ),
         row(
-            "a change of the admin keys that 1 of 3 admin keys signed",
+            "a change of the admin keys that 1 of 3 admin keys and 1 of its own new keys signed",
             followed_at(1, &chain.v1),
-            signed(POLICY, &rotation, &[a]),
+            signed(POLICY, &rotation, &[a, d]),
             chain_refusal(
                 2,
                 ChainStop::Quorum {
@@ -520,6 +570,48 @@ fn an_entry_that_the_walk_refuses_leaves_the_baseline_where_it_was() {
                     needed: 2,
                 },
             ),
+        ),
+        row(
+            "an admin key rewritten as its FIDO twin that 1 of 3 admin keys signed",
+            followed_at(1, &chain.v1),
+            signed(POLICY, &to_twin(&chain.v1, 2), &[a]),
+            chain_refusal(
+                2,
+                ChainStop::Quorum {
+                    signed: 1,
+                    needed: 2,
+                },
+            ),
+        ),
+        row(
+            "a change against the recovery keys that no recovery key signed",
+            followed_at(1, &with_recovery),
+            signed(POLICY, &without_recovery, &[a]),
+            chain_refusal(2, ChainStop::Recovery),
+        ),
+        row(
+            "a raised threshold that its own 2 keys and no recovery key signed",
+            followed_at(1, &with_recovery),
+            signed(POLICY, &raised, &[a, b]),
+            chain_refusal(2, ChainStop::Recovery),
+        ),
+        row(
+            "an admin key rewritten as its FIDO twin that only the old encoding signed",
+            followed_at(1, &at_1),
+            signed(POLICY, &to_twin(&at_1, 1), &[a]),
+            chain_refusal(
+                2,
+                ChainStop::OwnQuorum {
+                    signed: 0,
+                    needed: 1,
+                },
+            ),
+        ),
+        row(
+            "a document that is no policy and that only a key the baseline does not trust signed",
+            followed_at(1, &chain.v1),
+            signed(POLICY, garbage, &[d]),
+            chain_refusal(2, quorum_untrusted()),
         ),
         row(
             "a signature over other bytes than the document",

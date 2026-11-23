@@ -238,6 +238,10 @@ struct Row {
     need: &'static str,
     /// A detail label and a part of its value, which a row of the table is shown as.
     shown: Vec<(&'static str, String)>,
+    /// Parts of the change sentence.
+    says: Vec<String>,
+    /// Parts that the change sentence never has.
+    never: Vec<&'static str>,
 }
 
 fn row(
@@ -254,6 +258,8 @@ fn row(
         noun,
         need,
         shown,
+        says: Vec::new(),
+        never: Vec::new(),
     }
 }
 
@@ -263,10 +269,24 @@ impl Row {
     fn against(self, stored: Vec<(String, String)>) -> Self {
         Self { stored, ..self }
     }
+
+    fn says(self, part: String) -> Self {
+        let mut says = self.says;
+        says.push(part);
+        Self { says, ..self }
+    }
+
+    fn never_says(self, part: &'static str) -> Self {
+        let mut never = self.never;
+        never.push(part);
+        Self { never, ..self }
+    }
 }
 
 const QUORUM: &str = "2 of 3 admin keys";
 const ONE: &str = "1 of 3 admin keys";
+/// What a change of the admin keys needs, which the document's own threshold of its own keys signs as well.
+const ADMIN_CHANGE: &str = "2 of 3 admin keys, and 2 of its own 3 admin keys";
 
 /// 1 row for each kind of change, in the order that the change sentence leads with, and for each input of `need`.
 #[allow(
@@ -281,7 +301,7 @@ fn kinds() -> Vec<Row> {
             "an admin key is relabelled",
             vec![swap(r#""label":"backup-1""#, r#""label":"backup-2""#)],
             "the admin keys",
-            QUORUM,
+            ADMIN_CHANGE,
             vec![
                 ("admin key", "changed key SHA256:".to_owned()),
                 (
@@ -297,21 +317,61 @@ fn kinds() -> Vec<Row> {
                 r#""kind":"software","label":"backup-1""#,
             )],
             "the admin keys",
-            QUORUM,
+            ADMIN_CHANGE,
             vec![("admin key", "kind software".to_owned())],
         ),
+        row(
+            "an admin key is rewritten as its FIDO twin",
+            vec![swap(ADMIN_KEY, &fido_twin(ADMIN_KEY))],
+            "the admin keys",
+            ADMIN_CHANGE,
+            vec![("admin key", "differs in key".to_owned())],
+        ),
+        // Only a designation moves, so the lead is not the admin keys, and the recovery key is named with its need.
+        row(
+            "a recovery key has another kind",
+            vec![],
+            "the recovery keys",
+            "2 of 3 admin keys, a recovery key among them, and 2 of its own 3 admin keys",
+            vec![("recovery key", format!("removed {}", fingerprint(ADMIN_KEY)))],
+        )
+        .against(vec![swap(
+            r#""kind":"sk","label":"backup-1""#,
+            r#""kind":"recovery","label":"backup-1""#,
+        )])
+        .says(format!(
+            "this changes the recovery keys (1 removed). This change of the recovery keys needs a recovery key's signature: it removes recovery key {}.",
+            fingerprint(ADMIN_KEY)
+        )),
+        // The stored policy has no recovery key, so its admin threshold alone designates the first, and no recovery key's
+        // signature is asked.
+        row(
+            "a first recovery key is designated",
+            vec![swap(
+                r#""kind":"sk","label":"backup-1""#,
+                r#""kind":"recovery","label":"backup-1""#,
+            )],
+            "the recovery keys",
+            ADMIN_CHANGE,
+            vec![("recovery key", format!("added {}", fingerprint(ADMIN_KEY)))],
+        )
+        .says(format!(
+            "this changes the recovery keys (1 added). This designates the first recovery keys, which needs only the admin threshold of 2 of 3 admin keys: it adds recovery key {}.",
+            fingerprint(ADMIN_KEY)
+        ))
+        .never_says("needs a recovery key's signature"),
         row(
             "the threshold is raised",
             vec![swap(r#""admin_threshold":2"#, r#""admin_threshold":3"#)],
             "the admin threshold",
-            QUORUM,
+            "2 of 3 admin keys, and 3 of its own 3 admin keys",
             vec![("admin threshold", "changed 2 to 3".to_owned())],
         ),
         row(
             "the threshold is lowered",
             vec![swap(r#""admin_threshold":2"#, r#""admin_threshold":1"#)],
             "the admin threshold",
-            QUORUM,
+            "2 of 3 admin keys, and 1 of its own 3 admin keys",
             vec![("admin threshold", "changed 2 to 1".to_owned())],
         ),
         row(
@@ -571,10 +631,29 @@ fn check_kind(row: &Row, base: &str) -> Result<(), String> {
         change.ends_with(&format!(" It needs {}.", row.need)),
         || format!("{}: {change}", row.name),
     )?;
+    // The headline names the stored policy as whose admin keys the first count reads.
+    let of_stored = row
+        .need
+        .replacen(" admin keys", " admin keys of the stored policy", 1);
+    let headline = decoded.description().headline();
+    ensure(
+        headline.ends_with(&format!(", and it needs {of_stored} to sign it.")),
+        || format!("{}: {headline}", row.name),
+    )?;
     let reason = format!("publish policy version 2, which changes {}", row.noun);
     ensure(decoded.description().reason() == reason, || {
         format!("{}: {}", row.name, decoded.description().reason())
     })?;
+    for part in &row.says {
+        ensure(change.contains(part.as_str()), || {
+            format!("{}: no {part:?} in {change}", row.name)
+        })?;
+    }
+    for part in &row.never {
+        ensure(!change.contains(part), || {
+            format!("{}: {part:?} in {change}", row.name)
+        })?;
+    }
     for (label, part) in &row.shown {
         ensure(shows(&decoded, label, part), || {
             format!(
@@ -601,11 +680,10 @@ fn a_change_is_described_by_its_strongest_kind_and_what_it_needs_of_the_stored_a
 fn a_rewriting_that_keeps_every_identity_is_no_change_and_needs_1_signature() {
     let base = base();
     let stored = head(1, &base);
-    let laptop = corpus_key("ed25519");
     let cases = [
         (
-            "an admin key as its FIDO twin",
-            swap(&laptop, &fido_twin(&laptop)),
+            "a break-glass key as its FIDO twin",
+            swap(BREAK_GLASS, &fido_twin(BREAK_GLASS)),
         ),
         (
             "a break-glass key with another comment",
@@ -735,8 +813,9 @@ fn a_root_that_is_wrapped_again_is_no_change_and_another_url_is() {
 fn every_kind_of_change_is_in_the_sentence_and_the_details_strongest_first() {
     // The rows that change a field that another row changes, or that would break a rule next to the others. A row against
     // another stored policy is left out too, because its edits are those of a next policy that follows that one.
-    const LEFT_OUT: [&str; 9] = [
+    const LEFT_OUT: [&str; 10] = [
         "an admin key has another kind",
+        "a first recovery key is designated",
         "the threshold is lowered",
         "a read key moves to another device",
         "an owner grant covers a server that only the new policy has",

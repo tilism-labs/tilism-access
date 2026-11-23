@@ -258,6 +258,8 @@ func TestParseRefusesAGrantsDocumentThatBreaksARule(t *testing.T) {
 		{"a line break before the key, which the parser skips as junk", func(g *Grants) { g.AdminKeys = NewList("junk\n"+testKey(1), testKey(2)) }, ErrKey, "printable ASCII"},
 		{"a C1 control character in the comment of a key", func(g *Grants) { g.AdminKeys = NewList(testKey(1)+"\u009b2J", testKey(2)) }, ErrKey, "printable ASCII"},
 		{"a quote in the comment of a key", func(g *Grants) { g.AdminKeys = NewList(testKey(1)+` a"b`, testKey(2)) }, ErrKey, "or a comma"},
+		{"a recovery key that is no admin key", func(g *Grants) { g.RecoveryKeys = NewList(testKey(9)) }, ErrInvalid, "not 1 of the admin keys"},
+		{"a recovery key named twice", func(g *Grants) { g.RecoveryKeys = NewList(testKey(1), testKey(1)) }, ErrKey, "repeats an earlier recovery key"},
 		{"a comma in the comment of a key", func(g *Grants) { g.AdminKeys = NewList(testKey(1)+" a,b", testKey(2)) }, ErrKey, "or a comma"},
 		{"an admin key line over 1 KiB", func(g *Grants) { g.AdminKeys = NewList(testKey(1)+strings.Repeat("c", 1100), testKey(2)) }, ErrKey, "over the"},
 		{"a sync key that is not ed25519", func(g *Grants) { g.SyncKeys = NewList(testECDSAKey()) }, ErrKey, "ed25519"},

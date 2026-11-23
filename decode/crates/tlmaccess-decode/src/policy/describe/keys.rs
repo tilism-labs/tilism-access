@@ -3,40 +3,23 @@
 //! routine CA and the keys of the coordinator.
 //!
 //! Every set of keys is compared by [`KeyLine::identity`], so a key and its FIDO twin are 1 key and a key with another
-//! comment is the same key.
+//! comment is the same key. An admin key that is rewritten as its twin is still 1 key, and it is a key that changed,
+//! because the quorum rule compares admin keys by encoding.
 
 use std::collections::BTreeMap;
 
 use super::report::{Action, Kind, Report};
 use crate::change::{
-    Delta, Shown, now_differing, push_identities, push_single, push_sync_hours, push_threshold,
-    which_differ,
+    Delta, Shown, now_differing, push_identities, push_recovery_keys, push_single, push_sync_hours,
+    push_threshold, which_differ,
 };
 use crate::policy::{AdminKey, CaHost, Doc, ReadKey};
 use crate::show::{fields, joined, key, optional, sentence_list};
 use crate::text::{Text, escape};
 use crate::{KeyIdentity, KeyLine, SealKey};
 
-/// An admin key as the quorum rule compares it: its key, its label and its kind.
-pub(super) type AdminId<'a> = (&'a KeyIdentity, &'a str, &'a str);
 /// A read key as the quorum rule compares it: its key, its device and its seal key, with an absent seal key as `None`.
 pub(super) type ReadId<'a> = (&'a KeyIdentity, &'a str, Option<&'a [u8]>);
-
-pub(super) fn admin_view(doc: &Doc) -> BTreeMap<AdminId<'_>, &AdminKey> {
-    doc.admin_keys
-        .iter()
-        .map(|admin| {
-            (
-                (
-                    admin.key.identity(),
-                    admin.label.as_str(),
-                    admin.kind.as_str(),
-                ),
-                admin,
-            )
-        })
-        .collect()
-}
 
 pub(super) fn read_view(doc: &Doc) -> BTreeMap<ReadId<'_>, &ReadKey> {
     doc.read_keys
@@ -207,15 +190,47 @@ pub(super) fn compare(report: &mut Report, old: &Doc, new: &Doc) {
     );
 }
 
+/// Writes the rows of the admin keys, and those of the recovery keys under their own kind. A kind that moves to or from
+/// `recovery` is a change of the recovery keys alone, so the admin key's row does not count it (policydoc.md, "Recovery
+/// keys").
 fn admin_keys(report: &mut Report, old: &Doc, new: &Doc) {
     push_keys(
         report,
         Kind::AdminKeys,
         "admin key",
-        &old.admin_keys,
-        &new.admin_keys,
-        |admin| &admin.key,
+        &AdminRow::of(old),
+        &AdminRow::of(new),
+        |row| &row.0.key,
     );
+    push_recovery_keys(
+        report,
+        Kind::RecoveryKeys,
+        old.recovery_keys(),
+        new.recovery_keys(),
+    );
+}
+
+/// An admin key as its row compares it: in every field, except a kind that a designation moves, which is the recovery
+/// keys' row.
+struct AdminRow<'a>(&'a AdminKey);
+
+impl<'a> AdminRow<'a> {
+    fn of(doc: &'a Doc) -> Vec<Self> {
+        doc.admin_keys.iter().map(AdminRow).collect()
+    }
+}
+
+impl Shown for AdminRow<'_> {
+    fn show(&self) -> Text {
+        self.0.show()
+    }
+
+    fn differing(&self, old: &Self) -> Vec<&'static str> {
+        let designation = self.0.is_recovery() || old.0.is_recovery();
+        let mut fields = self.0.differing(old.0);
+        fields.retain(|field| !(designation && *field == "kind"));
+        fields
+    }
 }
 
 fn read_keys(report: &mut Report, old: &Doc, new: &Doc) {
@@ -231,7 +246,7 @@ fn read_keys(report: &mut Report, old: &Doc, new: &Doc) {
 
 /// Writes the rows of the keys of 1 role: a key that only `new` has comes in, a key that only `old` has goes out, and a
 /// key that both have, by identity, is changed when a field of it differs. The quorum rule counts such a change as the
-/// key leaving and another coming in ([`admin_view`]), which `need` says, so the rows say what the key is now. The change
+/// key leaving and another coming in, which `need` says, so the rows say what the key is now. The change
 /// sentence also names a kept key whose change is strong ([`STRONG_FIELDS`]).
 fn push_keys<T: Shown>(
     report: &mut Report,
@@ -333,8 +348,9 @@ impl Shown for AdminKey {
 
     fn differing(&self, old: &Self) -> Vec<&'static str> {
         let Self { key, label, kind } = self;
+        // By encoding, as `need` compares admin keys, so a key rewritten as its FIDO twin is shown as what it is now.
         which_differ([
-            ("key", key.identity() != old.key.identity()),
+            ("key", key.wire() != old.key.wire()),
             ("label", *label != old.label),
             ("kind", *kind != old.kind),
         ])

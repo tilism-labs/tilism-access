@@ -208,6 +208,7 @@ pub enum TieFault {
 pub enum TiedField {
     AdminKeys,
     AdminThreshold,
+    RecoveryKeys,
     ReadKeys,
     RoutineCa,
     RoutineCaOperator,
@@ -229,6 +230,7 @@ impl TiedField {
         match self {
             Self::AdminKeys => "admin_keys",
             Self::AdminThreshold => "admin_threshold",
+            Self::RecoveryKeys => "recovery_keys",
             Self::ReadKeys => "read_keys",
             Self::RoutineCa => "routine_ca",
             Self::RoutineCaOperator => "routine_ca_operator",

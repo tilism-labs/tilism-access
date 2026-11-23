@@ -132,9 +132,9 @@ func claimServer(seen map[string]bool, kind, server string) error {
 	return nil
 }
 
-// CheckBundleTie holds the grants document g to be the policy's: its tenant, its server and every field that the compile
-// copies from the policy, all but `version`, `previous`, `host_cert` and `host_cert_keep`. A host takes a bundle as its
-// quorum, keys and CA, so a value that the policy does not name is one that the owner never approved.
+// CheckBundleTie holds the grants document g to be the policy's: its tenant, its server and every field that the compile copies
+// from the policy, all but `version`, `previous`, `host_cert` and `host_cert_keep`. A host takes a bundle as its quorum, keys
+// and CA, so a value that the policy does not name is one that the owner never approved.
 func CheckBundleTie(doc policydoc.Doc, g bundle.Grants) error {
 	if err := checkOfPolicy(doc, "a bundle", g.Tenant, g.Server); err != nil {
 		return err
@@ -143,6 +143,7 @@ func CheckBundleTie(doc policydoc.Doc, g bundle.Grants) error {
 	if name, bad := firstUntied([]tieField{
 		{"admin_keys", sameSet(values(g.AdminKeys), mapValues(doc.AdminKeys, func(k policydoc.AdminKey) string { return k.Key }))},
 		{"admin_threshold", g.AdminThreshold == doc.AdminThreshold},
+		{"recovery_keys", sameSet(values(g.RecoveryKeys), RecoveryKeys(doc))},
 		{"read_keys", sameSet(values(g.ReadKeys), mapValues(doc.ReadKeys, func(k policydoc.ReadKey) string { return k.Key }))},
 		{"routine_ca", g.RoutineCA == doc.RoutineCA},
 		{"routine_ca_operator", g.RoutineCAOperator == doc.RoutineCAOperator},

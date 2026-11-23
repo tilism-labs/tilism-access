@@ -2,7 +2,7 @@
 
 use super::host_cert::kept;
 use super::report::Report;
-use crate::change::{Action, ChangeKind, operator_name};
+use crate::change::{Action, ChangeKind, RecoverySigners, operator_name};
 use crate::description::{Description, Detail};
 use crate::grants::Doc;
 use crate::refusal::Refusal;
@@ -67,9 +67,10 @@ pub(super) struct Facts<'a> {
 /// The reason holds the server and the strongest kind of change. A server name has at most 64 characters, and the longest
 /// noun of a kind has 26, so it stays inside [`crate::REASON_LIMIT`] whatever the document says. The headline says where
 /// the document stands against the stored one. The change sentence leads with the strongest kind of change, then the
-/// others in order, names the keys that come in and go out and flags the ways into root that come in. With no
-/// base it says instead that everything is new, and counts and names the keys and the ways into root. The details
-/// hold what the document is and then every row of the comparison.
+/// others in order, names the recovery keys that come in and go out with the signature that they need, names the other
+/// keys that come in and go out and flags the ways into root that come in. With no base it says instead that everything
+/// is new, and counts and names the keys and the ways into root. The details hold what the document is and then every
+/// row of the comparison.
 ///
 /// # Errors
 ///
@@ -156,7 +157,7 @@ fn position(against: Against<'_>) -> Text {
 fn change(facts: &Facts<'_>) -> Text {
     let report = facts.report;
     match facts.against {
-        Against::Compared { base, .. } => compared(report, base.version),
+        Against::Compared { base, .. } => compared(report, base),
         Against::InFull(why) => in_full(report, why),
     }
 }
@@ -213,9 +214,9 @@ fn counted(
     })
 }
 
-/// What a document that is described against its base, the stored version `stored`, changes.
-fn compared(report: &Report, stored: u64) -> Text {
-    let stored = number(stored);
+/// What a document that is described against its `base`, the stored version, changes.
+fn compared(report: &Report, base: &Doc) -> Text {
+    let stored = number(base.version);
     let summary = if report.is_empty() {
         Text::join([
             Text::fixed("Nothing differs from the stored version "),
@@ -234,7 +235,22 @@ fn compared(report: &Report, stored: u64) -> Text {
     let adds = report.naming(Action::Added, " It adds ", ".");
     let removes = report.naming(Action::Removed, " It removes ", ".");
     let flags = report.naming(Action::Flagged, " It flags ", " as reaching root.");
-    Text::join([Some(summary), adds, removes, flags].into_iter().flatten())
+    let signers = RecoverySigners::of_head(
+        !base.recovery_keys.is_empty(),
+        base.admin_threshold,
+        base.admin_keys.len(),
+    );
+    Text::join(
+        [
+            Some(summary),
+            report.recovery(&signers),
+            adds,
+            removes,
+            flags,
+        ]
+        .into_iter()
+        .flatten(),
+    )
 }
 
 fn details(facts: &Facts<'_>) -> Vec<Detail> {

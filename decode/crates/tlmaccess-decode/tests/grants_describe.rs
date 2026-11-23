@@ -1008,6 +1008,8 @@ struct Row {
     next: Doc,
     reason: &'static str,
     change: Vec<String>,
+    /// Pieces that the change sentence never has.
+    never: Vec<&'static str>,
     details: Vec<(&'static str, String)>,
 }
 
@@ -1019,6 +1021,7 @@ fn row(name: &'static str, stored: Doc, next: Doc, reason: &'static str) -> Row 
         next,
         reason,
         change: Vec::new(),
+        never: Vec::new(),
         details: Vec::new(),
     }
 }
@@ -1033,6 +1036,11 @@ impl Row {
     fn says(mut self, pieces: &[&str]) -> Self {
         self.change
             .extend(pieces.iter().map(|piece| (*piece).to_owned()));
+        self
+    }
+
+    fn never_says(mut self, piece: &'static str) -> Self {
+        self.never.push(piece);
         self
     }
 
@@ -1082,6 +1090,50 @@ fn each_kind_of_change_is_named_against_the_stored_grants_document() {
             "Compared with the stored version 1, this changes the admin keys (1 added).",
             &format!(" It adds admin key {}.", fp(ADMIN_3)),
         ]),
+        row(
+            "a recovery key that is replaced by another admin key",
+            base.clone().with("recovery_keys", strings(&[ADMIN_2])),
+            base.clone().with("recovery_keys", strings(&[ADMIN_3])),
+            "publish grants for s1, changing the recovery keys",
+        )
+        // The tie holds the document's recovery keys to the policy's, which designates `backup-1`, ADMIN_3.
+        .under(edited(
+            &describing_policy(),
+            r#""kind":"sk","label":"backup-1""#,
+            r#""kind":"recovery","label":"backup-1""#,
+        ))
+        // Only designations move, so no admin key is counted, and each recovery key is named with what it needs.
+        .says(&[
+            "Compared with the stored version 1, this changes the recovery keys (1 added, 1 removed).",
+            &format!(
+                " This change of the recovery keys needs a recovery key's signature: it adds recovery key {} and removes recovery key {}.",
+                fp(ADMIN_3),
+                fp(ADMIN_2)
+            ),
+        ])
+        .lists("recovery key", &format!("added {}", fp(ADMIN_3)))
+        .lists("recovery key", &format!("removed {}", fp(ADMIN_2))),
+        row(
+            "the first recovery key is designated",
+            base.clone(),
+            base.clone().with("recovery_keys", strings(&[ADMIN_3])),
+            "publish grants for s1, changing the recovery keys",
+        )
+        // The stored document has no recovery key, so its admin threshold alone designates the first.
+        .under(edited(
+            &describing_policy(),
+            r#""kind":"sk","label":"backup-1""#,
+            r#""kind":"recovery","label":"backup-1""#,
+        ))
+        .says(&[
+            "Compared with the stored version 1, this changes the recovery keys (1 added).",
+            &format!(
+                " This designates the first recovery keys, which needs only the admin threshold of 2 of 3 admin keys: it adds recovery key {}.",
+                fp(ADMIN_3)
+            ),
+        ])
+        .never_says("needs a recovery key's signature")
+        .lists("recovery key", &format!("added {}", fp(ADMIN_3))),
         row(
             "the admin threshold",
             base.clone().with("admin_threshold", "1"),
@@ -1261,6 +1313,7 @@ fn each_kind_of_change_is_named_against_the_stored_grants_document() {
         next,
         reason,
         change,
+        never,
         details,
     } in rows
     {
@@ -1280,6 +1333,12 @@ fn each_kind_of_change_is_named_against_the_stored_grants_document() {
             wrong.holds(
                 &format!("{name}: {piece:?} is in {:?}", change_of(&decoded)),
                 change_of(&decoded).contains(piece.as_str()),
+            );
+        }
+        for piece in &never {
+            wrong.holds(
+                &format!("{name}: {piece:?} is not in {:?}", change_of(&decoded)),
+                !change_of(&decoded).contains(piece),
             );
         }
         for (label, value) in &details {

@@ -1,10 +1,10 @@
 //! Steps 3 and 4 of `follow`: the walk of the policy chain from the baseline, and the replacement of this Mac's own
 //! unpublished version (signer.md, "`follow`").
 //!
-//! An entry moves the baseline only after `advance` has verified it with the admin keys of the baseline before it, in both
-//! checks, and held it to what `policydoc.md`'s "Following the chain" step 3 asks of a fetched version except its
-//! expiry. A version that the walk crosses was current when it was signed, and a reader that was away for longer than
-//! its expiry must still reach the head and its revocations (PR 700).
+//! An entry moves the baseline only after `advance` has admitted it under the admin keys of the baseline before it,
+//! verified it again under those and its own, in both checks, and held it to what `policydoc.md`'s "Following the chain"
+//! step 3 asks of a fetched version except its expiry. A version that the walk crosses was current when it was signed,
+//! and a reader that was away for longer than its expiry must still reach the head and its revocations (PR 700).
 
 use sha2::{Digest, Sha256};
 
@@ -151,27 +151,31 @@ fn next_version(head: &PolicyHead) -> u64 {
     head.version().saturating_add(1)
 }
 
-/// Verifies `entry` with the admin keys of `from` and holds it to what `policydoc.md`'s "Following the head" asks of the
-/// version after `from`, except the expiry. The checks run in the order that the spec gives: the signatures before any
-/// byte is read, then the tenant, the version, the `previous`, and the number of admin keys that signed.
+/// Verifies `entry` by the admission rule of `policydoc.md`'s "The chain and the quorum" and holds it to what its
+/// "Following the head" asks of the version after `from`, except the expiry. The checks run in the order that the spec
+/// gives: 1 signature under the admin keys of `from` alone before any byte is read, then the signatures again under the
+/// admin keys of `from` and of the entry together, then the tenant, the version, the `previous`, and the 3 counts of the
+/// signers.
 fn advance(
     from: &Stored<'_>,
     entry: &Entry<'_>,
     verifier: &dyn SecondVerifier,
 ) -> Result<Advanced, ChainStop> {
     let was = from.doc();
-    let admin_keys = was.admin_key_lines();
+    let head_keys = was.admin_key_lines();
     let signed = Signed {
         verifier,
         namespace: policy::NAMESPACE,
         message: entry.document,
         signatures: &entry.signatures,
     };
-    let signers = signed
-        .verified(&admin_keys, 1)
-        .map_err(ChainStop::Signature)?;
+    let admitted = signed.admitted(&head_keys).map_err(ChainStop::Signature)?;
     let policy = Policy::parse(policy::NAMESPACE, entry.document).map_err(ChainStop::Document)?;
     let next = policy.doc();
+    let trusted = [head_keys, next.admin_key_lines()].concat();
+    let signers = signed
+        .verified_again(&trusted, &admitted)
+        .map_err(ChainStop::Signature)?;
     if next.tenant != was.tenant {
         return Err(ChainStop::Tenant);
     }
@@ -181,15 +185,7 @@ fn advance(
         Err(Refusal::Chain(ChainFault::Previous)) => return Err(ChainStop::Previous),
         _ => return Err(ChainStop::Missing),
     }
-    let needed = need(was, next).signatures;
-    // `signers` are distinct keys, which `Signed::verified` gives: a key and its FIDO twin are 1 signer to it.
-    // A need that does not fit a count is not met, so that the check fails closed.
-    if !usize::try_from(needed).is_ok_and(|needed| signers.len() >= needed) {
-        return Err(ChainStop::Quorum {
-            signed: signers.len(),
-            needed,
-        });
-    }
+    need(was, next).met_by(was, next, &signers)?;
     let head = PolicyHead::of_signed(next.version, entry.document);
     let changes = changed(was, next);
     let crossed = Crossed {

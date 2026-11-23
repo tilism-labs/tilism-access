@@ -50,9 +50,10 @@ fn first_difference<T: Copy, const N: usize>(rows: [(T, bool); N]) -> Option<T> 
 /// The 1 list of the fields that a grants document copies from the policy, each with whether it is the policy's. A key
 /// is compared by its line, as Go compares the strings, and the lists of keys are compared as sets, because the compile
 /// and the policy order them their own ways. `admin_keys` and `read_keys` are compared with the keys of the policy's
-/// entries. The accounts are the server's: its `root_account`, and its owner account when the policy has emergency keys
-/// and none otherwise.
-fn tied(doc: &Doc, policy: &Policy, host: &Host) -> [(TiedField, bool); 12] {
+/// entries. `recovery_keys` is compared by encoding with the policy's admin keys of kind `recovery`, and an absent list is
+/// empty, so a bundle that leaves the backup out is refused. The accounts are the server's: its `root_account`, and its
+/// owner account when the policy has emergency keys and none otherwise.
+fn tied(doc: &Doc, policy: &Policy, host: &Host) -> [(TiedField, bool); 13] {
     let break_glass_account = if policy.break_glass.is_empty() {
         None
     } else {
@@ -69,6 +70,10 @@ fn tied(doc: &Doc, policy: &Policy, host: &Host) -> [(TiedField, bool); 12] {
         (
             TiedField::AdminThreshold,
             doc.admin_threshold == policy.admin_threshold,
+        ),
+        (
+            TiedField::RecoveryKeys,
+            encodings(&doc.recovery_keys) == encodings(policy.recovery_keys()),
         ),
         (
             TiedField::ReadKeys,
@@ -267,6 +272,10 @@ fn same_keys<'a>(
 
 fn lines<'a>(keys: impl IntoIterator<Item = &'a KeyLine>) -> BTreeSet<String> {
     keys.into_iter().map(KeyLine::line).collect()
+}
+
+fn encodings<'a>(keys: impl IntoIterator<Item = &'a KeyLine>) -> BTreeSet<&'a [u8]> {
+    keys.into_iter().map(KeyLine::wire).collect()
 }
 
 fn same_set(ours: &[String], theirs: &[String]) -> bool {

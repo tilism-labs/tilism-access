@@ -354,10 +354,10 @@ fn the_grants_entries_are_held_to_the_baseline_that_the_walk_reached() {
     let world = World::new();
     let baseline = world.baseline();
     let v1 = std::str::from_utf8(baseline.head.document()).expect("a policy is text");
-    // Version 2 replaces the admin keys by `d` and `e` with a threshold of 1, and `a` and `b` sign it.
+    // Version 2 replaces the admin keys by `d` and `e` with a threshold of 1, and `a`, `b` and `d` sign it.
     let v2 = policy(2, Some(v1), &[&world.d, &world.e], 1, &[]);
     let g1 = world.owner(&[]);
-    let walk = signed(POLICY, &v2, &[&world.a, &world.b]);
+    let walk = signed(POLICY, &v2, &[&world.a, &world.b, &world.d]);
 
     let new_keys = follow(
         Some(&baseline),

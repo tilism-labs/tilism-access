@@ -21,6 +21,7 @@ pub(super) fn document(object: &Object) -> Typed<Doc> {
         expires: object.int("expires")?,
         admin_keys: key_lines(object.list("admin_keys")?, "an admin key")?,
         admin_threshold: object.uint("admin_threshold")?,
+        recovery_keys: key_lines(object.list("recovery_keys")?, "a recovery key")?,
         read_keys: key_lines(object.list("read_keys")?, "a read key")?,
         agents: entries(object.map("agents")?, agent)?,
         routine_ca: optional_key(object.string("routine_ca")?, "the routine CA key")?,

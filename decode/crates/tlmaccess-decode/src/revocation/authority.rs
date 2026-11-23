@@ -215,14 +215,14 @@ impl<'a> Authority<'a> {
 
     /// What an owner record needs: `admin_threshold` when an entry touches admin access, and 1 otherwise.
     pub(super) fn need(&self, touches_admin: bool) -> Need {
-        Need {
-            signatures: if touches_admin {
+        Need::of_stored(
+            if touches_admin {
                 self.doc.admin_threshold
             } else {
                 1
             },
-            of: self.doc.admin_keys.len(),
-        }
+            self.doc.admin_keys.len(),
+        )
     }
 
     /// The admin threshold of the stored policy, which a clear or a retire may need.

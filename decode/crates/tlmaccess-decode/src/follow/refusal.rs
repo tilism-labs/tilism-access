@@ -5,6 +5,7 @@
 use std::fmt;
 
 use crate::policy;
+use crate::policy::describe::need::Shortfall;
 use crate::refusal::{Cause, Refusal};
 use crate::sshsig;
 
@@ -68,6 +69,15 @@ pub enum ChainStop {
         signed: usize,
         needed: u64,
     },
+    /// The change is against the recovery keys of the version before it, which has one, and no recovery key of that
+    /// version signed.
+    Recovery,
+    /// The entry changes the admin keys or the threshold, and fewer of its own admin keys, by encoding, signed than its
+    /// own threshold.
+    OwnQuorum {
+        signed: usize,
+        needed: u64,
+    },
 }
 
 /// Why `follow` refuses a request, or stops part of the way through it. What an earlier step moved stays moved
@@ -84,6 +94,16 @@ pub enum FollowRefusal {
         version: u64,
         stop: ChainStop,
     },
+}
+
+impl From<Shortfall> for ChainStop {
+    fn from(shortfall: Shortfall) -> Self {
+        match shortfall {
+            Shortfall::Quorum { signed, needed } => Self::Quorum { signed, needed },
+            Shortfall::Recovery => Self::Recovery,
+            Shortfall::OwnQuorum { signed, needed } => Self::OwnQuorum { signed, needed },
+        }
+    }
 }
 
 impl fmt::Display for SignatureFault {
@@ -117,6 +137,13 @@ impl fmt::Display for ChainStop {
             Self::Quorum { signed, needed } => write!(
                 f,
                 "has {signed} signatures of the admin keys of the version before it, and its change needs {needed}"
+            ),
+            Self::Recovery => f.write_str(
+                "has no signature of a recovery key of the version before it, and its change is against the recovery keys",
+            ),
+            Self::OwnQuorum { signed, needed } => write!(
+                f,
+                "has {signed} signatures of its own admin keys, and its new admin keys or threshold need {needed}"
             ),
         }
     }

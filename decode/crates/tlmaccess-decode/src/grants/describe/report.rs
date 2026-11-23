@@ -15,6 +15,9 @@ use crate::utc::signed_moment;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Kind {
     AdminKeys,
+    /// The recovery keys, which are admin keys and are counted apart from them, so that a change that only moves a
+    /// designation is not shown as a change of the admin keys, or as no change (policydoc.md, "Recovery keys").
+    RecoveryKeys,
     Threshold,
     RootAccess,
     Approvers,
@@ -33,6 +36,7 @@ impl ChangeKind for Kind {
     fn noun(self) -> &'static str {
         match self {
             Self::AdminKeys => "the admin keys",
+            Self::RecoveryKeys => "the recovery keys",
             Self::Threshold => "the admin threshold",
             Self::RootAccess => "root access",
             Self::Approvers => "the approvers",
@@ -134,6 +138,7 @@ fn nothing() -> Doc {
         expires: 0,
         admin_keys: Vec::new(),
         admin_threshold: 0,
+        recovery_keys: Vec::new(),
         read_keys: Vec::new(),
         agents: Entries(Vec::new()),
         routine_ca: None,

@@ -246,7 +246,7 @@ func TestTheBundleTieHoldsTheDelegationsRolesAgentsAndAccountsToThePolicys(t *te
 // This fails until the author of a new bundle.Grants field says whether CheckBundleTie holds it, because a field that no
 // one classified is one that a compromised `tilism` can set without the owner's approval showing it.
 func TestEveryFieldOfAGrantsDocumentIsTiedOrNamedAsNotTied(t *testing.T) {
-	tied := []string{"tenant", "server", "expires", "admin_keys", "admin_threshold", "read_keys", "routine_ca", "routine_ca_operator",
+	tied := []string{"tenant", "server", "expires", "admin_keys", "admin_threshold", "recovery_keys", "read_keys", "routine_ca", "routine_ca_operator",
 		"narrowing_key", "sync_keys", "routine_sync_hours", "break_glass", "root_account", "break_glass_account", "agents", "delegations", "roles"}
 	notTied := []string{"version", "previous", "host_cert", "host_cert_keep", "accounts"}
 	typ := reflect.TypeFor[bundle.Grants]()

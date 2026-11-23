@@ -381,6 +381,22 @@ func TestSealedRefusesADocumentThatIsNotTiedToThePolicy(t *testing.T) {
 	}
 }
 
+func TestCompileGrantsWritesTheAdminKeysOfKindRecoveryAsRecoveryKeys(t *testing.T) {
+	f, doc := compileFile(t, "hosts:\n  web1: {}\n", func(s *Sources) {
+		s.AdminKeys = policydoc.NewList(
+			policydoc.AdminKey{Key: keyN(t, 1), Label: "laptop", Kind: "se"},
+			policydoc.AdminKey{Key: keyN(t, 2), Label: "phone", Kind: "recovery"})
+	})
+	got, found := CompileGrants(f, doc, nil)
+	if len(found) > 0 || len(got) != 1 {
+		t.Fatalf("%d documents, findings %v", len(got), strs(found))
+	}
+	want := wantGrants(t, "web1", func(g *bundle.Grants) { g.RecoveryKeys = bundle.NewList(keyN(t, 2)) })
+	if !bytes.Equal(got[0].Raw, want) {
+		t.Errorf("the compiled document is\n%s\nwant\n%s", got[0].Raw, want)
+	}
+}
+
 func TestCompileGrantsReportsEachRefusalAndWarningAtItsLine(t *testing.T) {
 	const delegation = "  d:\n    keys: [<k21>]\n    quorum: 1\n    expires: 2027-03-01T00:00:00Z\n"
 	const agent = "agents:\n  a: {key: <k20>}\n"
