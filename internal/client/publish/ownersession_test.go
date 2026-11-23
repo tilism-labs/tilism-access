@@ -39,8 +39,10 @@ func ownerCommands() []ownerCommand {
 }
 
 func TestOwnerCommandsLogInToAnAppliedServerWithTheOwnerCertificate(t *testing.T) {
+	t.Parallel()
 	for _, c := range ownerCommands() {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			a := c.world(t)
 			c.script(t, a)
 			a.host.TakeOnlyCertificatesFrom(a.ca)
@@ -55,6 +57,7 @@ func TestOwnerCommandsLogInToAnAppliedServerWithTheOwnerCertificate(t *testing.T
 }
 
 func TestOwnerCommandsRefuseAServerThatTheOwnersSessionCannotReach(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		prepare func(t *testing.T, a *addWorld)
@@ -83,6 +86,7 @@ func TestOwnerCommandsRefuseAServerThatTheOwnersSessionCannotReach(t *testing.T)
 	for _, c := range ownerCommands() {
 		for _, tc := range tests {
 			t.Run(c.name+", "+tc.name, func(t *testing.T) {
+				t.Parallel()
 				a := c.world(t)
 				c.script(t, a)
 				tc.prepare(t, a)

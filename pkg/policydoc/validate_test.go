@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"golang.org/x/crypto/ssh"
+
+	"github.com/tilism-labs/tilism-access/pkg/bundle"
 )
 
 func items[T any](l List[T]) []T {
@@ -159,6 +161,15 @@ func TestParseDraftRefusesWhatTheFormatForbids(t *testing.T) {
 			d.AdminKeys = NewList(AdminKey{Key: "nope", Label: "laptop", Kind: "se"})
 			d.AdminThreshold = 1
 		}), ErrKey, "admin_keys[0]"},
+		// The decoder checks every label before the recovery cap, so a bad label stays Name when the cap is also broken.
+		{"a label that is no account name after 5 recovery keys", with(func(d *Doc) {
+			var keys []AdminKey
+			for i := range bundle.MaxRecoveryKeys + 1 {
+				keys = append(keys, AdminKey{Key: keyN(60 + i), Label: fmt.Sprintf("spare-%d", i+1), Kind: "recovery"})
+			}
+			d.AdminKeys = NewList(append(keys, AdminKey{Key: keyN(70), Label: "Not An Account", Kind: "se"})...)
+			d.AdminThreshold = 1
+		}), ErrName, "admin_keys[5].label"},
 		{"a key in 2 roles", with(func(d *Doc) { d.NarrowingKey = keyN(1) }), ErrKey, "1 role"},
 		{"a break-glass key that is the narrowing key", with(func(d *Doc) { d.BreakGlass = NewList(keyN(7)) }), ErrKey, "1 role"},
 		{"an agent's key that is an admin key", with(func(d *Doc) { d.Agents = put(d.Agents, "agent-n", Agent{Key: keyN(1)}) }), ErrKey, "1 role"},
@@ -330,6 +341,7 @@ func TestParseDraftRefusesWhatTheFormatForbids(t *testing.T) {
 
 		{"a service URL without a pin", with(func(d *Doc) { d.Services.CoordinatorPin = "" }), ErrInvalid, "coordinator: svc"},
 		{"a service URL in 2 spellings", with(func(d *Doc) { d.Services.CAURL = "https://ca.example.test:443" }), ErrInvalid, "one spelling"},
+		{"a console URL in 2 spellings", with(func(d *Doc) { d.Services.ConsoleURL = "https://console.example.test:443" }), ErrInvalid, "one spelling"},
 		{"a CA pin without its root", with(func(d *Doc) { d.Services.CAPin = "ca-sha256:" + strings.Repeat("c", 64) }), ErrInvalid, "ca: svc"},
 
 		{"an envelope under the vendor's CA", with(func(d *Doc) { d.RoutineCAOperator = "" }), ErrInvalid, "envelope"},

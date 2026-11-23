@@ -1,0 +1,18 @@
+reason: publish the first policy, version 1
+kind: Publish
+headline: This publishes version 1 of the policy for 0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77, which is the first, with no policy stored here before it.
+change: Nothing is stored on this Mac to compare it with, so everything in it is new. It brings in 3 keys: admin key SHA256:aBjoQVgYpvDotFmrBMh2yYwfQItikhlVj1SWpUIaXrs, admin key SHA256:+/EazwYsgzww+aM3eqXOWB0UqN1bRHirpLRmkPscrFE and read key SHA256:4b2cAwP0clQuXI7N55Mbj/gM25/u5l1swIa/MZC00hs. The key list names the admin keys laptop (SHA256:aBjoQVgYpvDotFmrBMh2yYwfQItikhlVj1SWpUIaXrs) and tablet (SHA256:+/EazwYsgzww+aM3eqXOWB0UqN1bRHirpLRmkPscrFE) and the read keys of the devices tablet (SHA256:4b2cAwP0clQuXI7N55Mbj/gM25/u5l1swIa/MZC00hs, no seal key).
+detail: tenant = 0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77
+detail: version = 1
+detail: expires = 2025-06-15 15:06:40 UTC
+detail: routine CA run by = the vendor
+detail: document hash = sha256:5c198a1fdc0a28c0a24a02a404daa13229cbe7be186dfd611c04bb31b80bb187
+detail: admin key = added key SHA256:aBjoQVgYpvDotFmrBMh2yYwfQItikhlVj1SWpUIaXrs (ecdsa-sha2-nistp256, comment "testvectors-ecdsa-p256"), label laptop, kind software
+detail: admin key = added key SHA256:+/EazwYsgzww+aM3eqXOWB0UqN1bRHirpLRmkPscrFE (ecdsa-sha2-nistp384, comment "testvectors-ecdsa-p384"), label tablet, kind software
+detail: admin threshold = added 1
+detail: read key = added key SHA256:4b2cAwP0clQuXI7N55Mbj/gM25/u5l1swIa/MZC00hs (ssh-ed25519, comment "testvectors-ed25519-other"), device tablet, seal key none
+detail: host = added db1: names none, addresses none, port 22, tags none, target none, root account none, strict no, sudo no
+detail: admin keys in the key list = 2
+detail: read keys in the key list = 1
+to_sign: tlmaccess-policy
+to_sign: tlmaccess-keylist

@@ -92,6 +92,7 @@ func (w *world) sent(t *testing.T, from int) map[string]bundle.Grants {
 }
 
 func TestPublishSendsEachServerItsGrantsDocument(t *testing.T) {
+	t.Parallel()
 	w, _ := serverWorld(t, "")
 	hashes, err := w.publisher().PublishWithHashes(t.Context())
 	if err != nil {
@@ -289,6 +290,7 @@ func (w *world) sibling(t *testing.T, i int, edit func(*bundle.Grants)) *commonv
 }
 
 func TestAPublishChainsAServerOnTheDocumentItsRevertNames(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		prepare func(t *testing.T, w *world)
@@ -331,6 +333,7 @@ func TestAPublishChainsAServerOnTheDocumentItsRevertNames(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w := publishedTwice(t)
 			tc.prepare(t, w)
 			w.keepsAnOlderKeyDoc(t, "web1")
@@ -362,6 +365,7 @@ func TestAPublishChainsAServerOnTheDocumentItsRevertNames(t *testing.T) {
 }
 
 func TestAPublishFollowsAServersChainThroughDelegatedDocuments(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		prepare func(t *testing.T, w *world, d delegates)
@@ -405,6 +409,7 @@ func TestAPublishFollowsAServersChainThroughDelegatedDocuments(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w, d := delegatedWorld(t)
 			tc.prepare(t, w, d)
 			_, wantPrevious := w.co.chainAt(t, "web1", tc.follows)
@@ -444,6 +449,7 @@ func TestAPublishFollowsAServersChainThroughDelegatedDocuments(t *testing.T) {
 // on the head and is told as unconfirmed, because holding the document back would keep a revocation from every host that is
 // slow to report.
 func TestAHostWithNoFreshReportGetsTheNextDocumentOnTheHead(t *testing.T) {
+	t.Parallel()
 	stale := func(r *hostreport.AppliedReport) {
 		r.TS = r.TS - uint64(enrol.MaxReportAge/time.Second) - 1
 	}
@@ -469,6 +475,7 @@ func TestAHostWithNoFreshReportGetsTheNextDocumentOnTheHead(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w := publishedTwice(t)
 			w.keepsAnOlderKeyDoc(t, "web1")
 			tc.prepare(t, w)
@@ -497,6 +504,7 @@ func TestAHostWithNoFreshReportGetsTheNextDocumentOnTheHead(t *testing.T) {
 }
 
 func TestAPublishRefusesWhatAServersChainCannotCarry(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		prepare func(t *testing.T, w *world)
@@ -541,6 +549,7 @@ func TestAPublishRefusesWhatAServersChainCannotCarry(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w, _ := serverWorld(t, "")
 			tc.prepare(t, w)
 			w.admin.In = strings.NewReader("y\n")
@@ -573,6 +582,7 @@ func TestAPublishRefusesWhatAServersChainCannotCarry(t *testing.T) {
 // documents, so that a removal reaches every server that it can, while web1 gets none, keeps its floor, and the publish
 // fails.
 func TestAServerThatCannotBeFollowedDoesNotHoldBackTheOthers(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		prepare func(t *testing.T, w *world)
@@ -678,6 +688,7 @@ func TestAServerThatCannotBeFollowedDoesNotHoldBackTheOthers(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w, _ := serverWorld(t, "")
 			tc.prepare(t, w)
 			w.admin.In = strings.NewReader("y\n")
@@ -708,11 +719,13 @@ func TestAServerThatCannotBeFollowedDoesNotHoldBackTheOthers(t *testing.T) {
 // the policy that they tie to, which still lists the removed key, so the publish does not wedge on a signature that no
 // admin key can make again.
 func TestAPublishAfterTheRemovalOfAKeyFollowsTheDocumentsThatKeySigned(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		dropFloor bool
 	}{{"the device that published the documents", false}, {"a device with no floor", true}} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w, _ := serverWorld(t, "")
 			lost := p256Signer(t)
 			w.phonePublishes(t, func(d *policydoc.Doc) {
@@ -784,6 +797,7 @@ func (w *world) later(d time.Duration) {
 // TestAPublishRaisesTheFloorToADocumentThatAnotherDevicePublished: the floor holds the newer document, so a service that
 // later serves this device's own older one is refused as a rollback.
 func TestAPublishRaisesTheFloorToADocumentThatAnotherDevicePublished(t *testing.T) {
+	t.Parallel()
 	w, _ := serverWorld(t, "")
 	w.reissueHeld(t, nil, func(*bundle.Grants) {})
 	w.admin.In = strings.NewReader("n\n")
@@ -797,6 +811,7 @@ func TestAPublishRaisesTheFloorToADocumentThatAnotherDevicePublished(t *testing.
 }
 
 func TestAnAdoptedPolicyOrAnUnchangedFileNamesEveryServerThatLagsTheHead(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		prepare func(t *testing.T, w *world)
@@ -820,11 +835,11 @@ func TestAnAdoptedPolicyOrAnUnchangedFileNamesEveryServerThatLagsTheHead(t *test
 			w.co.afterStore.Store(nil)
 		}, []string{"web1", "web2", "3 of its servers", "the coordination service holds no grants document for web3"}, threeServers},
 		{"a file that matches a head whose documents the helper declined", func(t *testing.T, w *world) {
-			t.Setenv(signertest.FaultEnv, signertest.FaultDeclineExtras)
+			w.helper.set(t, signertest.FaultEnv, signertest.FaultDeclineExtras)
 			if _, err := w.publishFile(t, serversChanged); err == nil {
 				t.Fatal("the publish whose documents were declined succeeded")
 			}
-			t.Setenv(signertest.FaultEnv, "")
+			w.helper.set(t, signertest.FaultEnv, "")
 		}, []string{"web1", "web2", "2 of its servers", "tilism publish --republish", "follows an older policy than the head"}, ""},
 		{"a file that matches the head while a server reverted", func(t *testing.T, w *world) {
 			if _, err := w.publishFile(t, serversChanged); err != nil {
@@ -840,6 +855,7 @@ func TestAnAdoptedPolicyOrAnUnchangedFileNamesEveryServerThatLagsTheHead(t *test
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w, _ := serverWorld(t, "")
 			if _, err := w.publisher().PublishWithHashes(t.Context()); err != nil {
 				t.Fatal(err)
@@ -869,6 +885,7 @@ func TestAnAdoptedPolicyOrAnUnchangedFileNamesEveryServerThatLagsTheHead(t *test
 }
 
 func TestAGrantsDocumentOlderThanTheLookbackIsNotTrusted(t *testing.T) {
+	t.Parallel()
 	w, _ := serverWorld(t, "")
 	if _, err := w.publisher().PublishWithHashes(t.Context()); err != nil {
 		t.Fatal(err)
@@ -903,6 +920,7 @@ func TestAGrantsDocumentOlderThanTheLookbackIsNotTrusted(t *testing.T) {
 }
 
 func TestAGrantsUploadThatTheServiceDoesNotTakeStopsThePublish(t *testing.T) {
+	t.Parallel()
 	refused := func(why ownerv1.Refusal) *ownerv1.PublishGrantsResponse {
 		return &ownerv1.PublishGrantsResponse{Verdict: ownerv1.UploadVerdict_UPLOAD_VERDICT_REFUSED, Refusal: &why}
 	}
@@ -931,6 +949,7 @@ func TestAGrantsUploadThatTheServiceDoesNotTakeStopsThePublish(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w, _ := serverWorld(t, "")
 			if tc.prepare != nil {
 				tc.prepare(t, w)
@@ -956,12 +975,13 @@ func TestAGrantsUploadThatTheServiceDoesNotTakeStopsThePublish(t *testing.T) {
 }
 
 func TestAHelperThatDeclinesTheGrantsDocumentsPublishesThePolicyAndNamesEachServerBehind(t *testing.T) {
+	t.Parallel()
 	w, _ := serverWorld(t, "")
 	first, err := w.publisher().PublishWithHashes(t.Context())
 	if err != nil {
 		t.Fatalf("the publish before: %v", err)
 	}
-	t.Setenv(signertest.FaultEnv, signertest.FaultDeclineExtras)
+	w.helper.set(t, signertest.FaultEnv, signertest.FaultDeclineExtras)
 	hashes, err := w.publishFile(t, serversChanged)
 	if err == nil || !strings.Contains(err.Error(), "2 of its servers got no grants document") {
 		t.Fatalf("the declined publish = %v, want an error that counts the servers behind", err)
@@ -974,7 +994,7 @@ func TestAHelperThatDeclinesTheGrantsDocumentsPublishesThePolicyAndNamesEachServ
 	if s := w.state(t); s.Head == nil || s.Head.Version != 3 || len(w.co.grants) != 2 || len(hashes) != 0 || s.Grants["web1"].Hash != first["web1"] {
 		t.Errorf("the head is %+v, the coordinator took %d documents and the floor of web1 is %+v, want version 3, the 2 documents of before and the floor of before", s.Head, len(w.co.grants), s.Grants["web1"])
 	}
-	t.Setenv(signertest.FaultEnv, "")
+	w.helper.set(t, signertest.FaultEnv, "")
 	hashes, err = w.publishFile(t, serversChanged+"  ops: {account: ops}\n")
 	if err != nil {
 		t.Fatalf("the publish after: %v", err)

@@ -10,6 +10,7 @@ use crate::policy::document::GrantKind;
 use crate::policy::{Agent, Doc};
 use crate::show::{fields, joined, key, optional, sentence_list, target};
 use crate::text::{Text, escape};
+use crate::texts;
 
 /// What a grant of an approval or of an envelope is called after its target, in the words of the grants' own rows
 /// (`approval required`, `envelope`), so that the sentence says no more than the grant gives.
@@ -26,11 +27,24 @@ struct Arrival<'a> {
 impl Arrival<'_> {
     /// The sentence of the change sentence that names the agent, its key and what its grants in `doc` give it, which is
     /// the form of signer.md's "An agent's key". It is a sentence of its own, so that the commas and "and"s of 1 agent
-    /// stay inside its own words. A key that replaces another says so, because the owner then pairs with a new holder
-    /// of a name that is already trusted.
+    /// stay inside its own words. An agent that the policy adds with routine grants of 1 role is the client string
+    /// `agent-adds`, which the CLI shows too. A key that replaces another says so, because the owner then pairs with a
+    /// new holder of a name that is already trusted.
     fn sentence(&self, doc: &Doc) -> Text {
         let name = escape(self.name);
         let key = escape(&self.agent.key.fingerprint());
+        let on = grants_of(doc, self.name);
+        if let (false, [((role, None), targets)]) = (self.replaces, on.as_slice()) {
+            return texts::fill(
+                texts::AGENT_ADDS,
+                &[
+                    ("agent", name),
+                    ("key", key),
+                    ("role", escape(role)),
+                    ("targets", on_targets(targets)),
+                ],
+            );
+        }
         let (start, middle) = if self.replaces {
             ("It gives agent ", " a new key, ")
         } else {
@@ -42,17 +56,18 @@ impl Arrival<'_> {
             Text::fixed(middle),
             key,
             Text::fixed(", "),
-            access(doc, self.name),
+            access(&on),
             Text::fixed("."),
         ])
     }
 }
 
-/// The roles that the grants of `doc` give the agent `name`, each with the targets it is on and the kind of grant when
-/// that is not a routine one. A grant of the agent's own is the only way its key opens a login on a server, except that
-/// a delegation whose scope names no agent may sign for any agent of the document (policydoc.md, "What a delegate may
-/// sign", checks 6 and 7), which the delegation's own note names, so an agent with no grant says so and no more.
-fn access(doc: &Doc, name: &str) -> Text {
+/// A role that grants give an agent, with the kind of grant when that is not a routine one, and the targets it is on.
+type RoleOn<'a> = ((&'a str, Option<&'static str>), BTreeSet<&'a str>);
+
+/// The roles that the grants of `doc` give the agent `name`, in order, each with the targets it is on and the kind of
+/// grant when that is not a routine one.
+fn grants_of<'a>(doc: &'a Doc, name: &str) -> Vec<RoleOn<'a>> {
     let mut on: BTreeMap<(&str, Option<&str>), BTreeSet<&str>> = BTreeMap::new();
     for grant in doc.grants.iter().filter(|grant| grant.who == name) {
         let kind = match grant.kind() {
@@ -64,17 +79,30 @@ fn access(doc: &Doc, name: &str) -> Text {
             .or_default()
             .insert(&grant.on);
     }
+    on.into_iter().collect()
+}
+
+/// The targets of a role as a sentence's list, the `{targets}` of the client strings.
+fn on_targets(targets: &BTreeSet<&str>) -> Text {
+    sentence_list(targets.iter().copied().map(target).collect())
+}
+
+/// What the roles `on` give an agent. A grant of the agent's own is the only way its key opens a login on a server,
+/// except that a delegation whose scope names no agent may sign for any agent of the document (policydoc.md, "What a
+/// delegate may sign", checks 6 and 7), which the delegation's own note names, so an agent with no grant says so and no
+/// more.
+fn access(on: &[RoleOn<'_>]) -> Text {
     if on.is_empty() {
         return Text::fixed("with no grants of its own");
     }
     joined(
         " and ",
-        on.into_iter().map(|((role, kind), targets)| {
+        on.iter().map(|((role, kind), targets)| {
             Text::join([
                 Text::fixed("to role "),
                 escape(role),
                 Text::fixed(" on "),
-                sentence_list(targets.into_iter().map(target).collect()),
+                on_targets(targets),
                 Text::fixed(kind.unwrap_or_default()),
             ])
         }),

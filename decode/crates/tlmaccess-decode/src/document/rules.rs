@@ -1,13 +1,16 @@
 //! The limits and rules that policydoc.md and bundle.md state in the same words, so that the policy reader and the
 //! grants reader hold a document to them through 1 function each.
 
-use super::Fault;
+use super::{AdminKey, Fault};
 use crate::names::check_tenant_uuid;
 
 type Outcome = Result<(), Fault>;
 
 /// The most keys that a threshold or a quorum may ask for, because a signed object carries at most 16 signatures.
 const MAX_THRESHOLD: u64 = 15;
+/// The most admin keys of kind `recovery`, and the cap of a grants document's `recovery_keys`, which reads this
+/// constant, so that every recovery key of a policy reaches every server's grants chain.
+pub(crate) const MAX_RECOVERY_KEYS: usize = 4;
 /// A year of 366 days, since a longer window is the same as never dropping routine access.
 const MAX_SYNC_HOURS: u64 = 24 * 366;
 
@@ -26,6 +29,16 @@ pub(crate) const DELEGATION_KINDS: [&str; 2] = [CERT_KIND, POLICY_KIND];
 pub(crate) fn threshold_fits(threshold: u64, keys: usize) -> bool {
     let keys = u64::try_from(keys).unwrap_or(u64::MAX);
     (1..=keys.min(MAX_THRESHOLD)).contains(&threshold)
+}
+
+/// At most 4 of the admin keys are of kind `recovery`, so that no policy holds recovery keys that no grants document can.
+pub(crate) fn check_recovery_cap(admin: &[AdminKey]) -> Outcome {
+    if admin.iter().filter(|key| key.is_recovery()).count() > MAX_RECOVERY_KEYS {
+        return Err(Fault::invalid(&format!(
+            "more than {MAX_RECOVERY_KEYS} admin keys are of kind recovery, which is the most that a grants document's recovery_keys can carry"
+        )));
+    }
+    Ok(())
 }
 
 /// The tenant is a tenant ID, the lower-case UUID of spec/README.md "Terms".

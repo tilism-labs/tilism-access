@@ -46,7 +46,7 @@ func expiresUp(d *policydoc.Doc) { d.Expires++ }
 
 func newRecovery(t *testing.T, edits ...func(*policydoc.Doc)) *recoveryWorld {
 	t.Helper()
-	old := publishedWorld(t)
+	old := publishedWorld(t, passphraseBackup)
 	for _, edit := range edits {
 		old.phonePublishes(t, edit)
 	}
@@ -137,6 +137,7 @@ func (r *recoveryWorld) head(t *testing.T) policydoc.Doc {
 }
 
 func TestRecoverPublishesThePolicyWithoutTheLostKeyAndHoldsTheNewReadKey(t *testing.T) {
+	t.Parallel()
 	r := newRecovery(t, expiresUp, expiresUp)
 	rendered, err := policy.Render(r.head(t))
 	if err != nil {
@@ -206,6 +207,7 @@ func (r *recoveryWorld) savedState(t *testing.T, edit func(*keys.State)) {
 const lastRenderable = 253402300799
 
 func TestRecoverRefusesWhatTheBackupKeyCannotCarryToAHead(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		edits   []func(*policydoc.Doc)
@@ -255,6 +257,7 @@ func TestRecoverRefusesWhatTheBackupKeyCannotCarryToAHead(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			edits := tc.edits
 			if edits == nil {
 				edits = []func(*policydoc.Doc){expiresUp}
@@ -282,6 +285,7 @@ func TestRecoverRefusesWhatTheBackupKeyCannotCarryToAHead(t *testing.T) {
 }
 
 func TestAdminKeyOfFindsTheBackupInTheHeadAndRefusesAHeadThatLacksIt(t *testing.T) {
+	t.Parallel()
 	backup := p256Key(t)
 	phone := policydoc.AdminKey{Key: lineOf(p256Key(t)), Label: "phone", Kind: "device"}
 	spare := policydoc.AdminKey{Key: lineOf(backup), Label: "spare", Kind: "recovery"}
@@ -294,6 +298,7 @@ func TestAdminKeyOfFindsTheBackupInTheHeadAndRefusesAHeadThatLacksIt(t *testing.
 }
 
 func TestRecoverFromAnExpiredHeadSetsUpAndWaitsForTheRepublish(t *testing.T) {
+	t.Parallel()
 	r := newRecovery(t, expiresUp)
 	r.admin.Now = func() time.Time { return time.Unix(r.head(t).Expires, 0).Add(24 * time.Hour) }
 	r.old.co.now = r.admin.Now
@@ -311,6 +316,7 @@ func TestRecoverFromAnExpiredHeadSetsUpAndWaitsForTheRepublish(t *testing.T) {
 }
 
 func TestRecoverResumesAWalkThatANetworkErrorCut(t *testing.T) {
+	t.Parallel()
 	r := newRecovery(t, expiresUp, expiresUp, expiresUp, expiresUp)
 	r.old.co.getPolicyFailsAt.Store(3)
 	if err := r.recoverNow(t); err == nil || !strings.Contains(err.Error(), "version 3") {
@@ -328,6 +334,7 @@ func TestRecoverResumesAWalkThatANetworkErrorCut(t *testing.T) {
 }
 
 func TestARecoveryThatWasCutShortIsFinishedByARerun(t *testing.T) {
+	t.Parallel()
 	r := newRecovery(t, expiresUp)
 	obstacle := filepath.Join(r.paths.Owner, policyFile)
 	if err := os.MkdirAll(obstacle, 0o700); err != nil {
@@ -379,6 +386,7 @@ func candidates(d policydoc.Doc) []string {
 }
 
 func TestRecoverAsksWhichDeviceIsLostAndNeverGuesses(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		answers []string
@@ -390,6 +398,7 @@ func TestRecoverAsksWhichDeviceIsLostAndNeverGuesses(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			r := newRecovery(t, func(d *policydoc.Doc) {
 				d.ReadKeys = policydoc.NewList(append(readKeysSlice(*d), policydoc.ReadKey{Key: keyLineOf(t), Device: "mac"})...)
 			})
@@ -427,6 +436,7 @@ func staleReadKeys(d *policydoc.Doc) {
 }
 
 func TestASecondRecoveryFromTheSameBackupDropsTheOldReadKeyAndKeepsTheBackup(t *testing.T) {
+	t.Parallel()
 	r := newRecovery(t, staleReadKeys)
 	if err := r.recoverAll(t); err != nil {
 		t.Fatalf("Recover: %v", err)
@@ -470,6 +480,7 @@ func recoveredWithTheMacLeft(t *testing.T) (*recoveryWorld, string) {
 }
 
 func TestANewRecoveryAfterAFinishedOneAsksAboutEveryDevice(t *testing.T) {
+	t.Parallel()
 	r, _ := recoveredWithTheMacLeft(t)
 	s := r.state(t)
 	if err := s.RecordLost(adminKeyLine(t, r.head(t), "mac")); err != nil {
@@ -492,6 +503,7 @@ func TestANewRecoveryAfterAFinishedOneAsksAboutEveryDevice(t *testing.T) {
 }
 
 func TestARerunAfterTheLostKeyWasRevokedRevokesNothingElse(t *testing.T) {
+	t.Parallel()
 	r, phone := recoveredWithTheMacLeft(t)
 	r.stopBeforeDone(t, phone)
 	records, policies := len(r.old.co.posted), len(r.old.co.requests)
@@ -537,6 +549,7 @@ func (r *recoveryWorld) stopBeforeDone(t *testing.T, line string) {
 }
 
 func TestARerunAfterAnExpiredHeadAndARepublishRevokesTheLostKey(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		answers []string
@@ -547,6 +560,7 @@ func TestARerunAfterAnExpiredHeadAndARepublishRevokesTheLostKey(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			r := newRecovery(t, expiresUp)
 			asked := candidates(r.head(t))
 			if len(asked) != 1 {
@@ -583,6 +597,7 @@ func TestARerunAfterAnExpiredHeadAndARepublishRevokesTheLostKey(t *testing.T) {
 }
 
 func TestARefusedRevokeClearsTheChoiceAndTheRerunAsksAgain(t *testing.T) {
+	t.Parallel()
 	r := newRecovery(t, expiresUp)
 	asked := candidates(r.head(t))
 	if len(asked) != 1 {
@@ -610,6 +625,7 @@ func TestARefusedRevokeClearsTheChoiceAndTheRerunAsksAgain(t *testing.T) {
 }
 
 func TestARecoveryUnderAnotherStateDirectoryTouchesNothingOutsideIt(t *testing.T) {
+	t.Parallel()
 	r := newRecovery(t, expiresUp)
 	decoy := r.paths.Owner
 	if err := os.MkdirAll(decoy, 0o700); err != nil {
@@ -636,21 +652,12 @@ func TestARecoveryUnderAnotherStateDirectoryTouchesNothingOutsideIt(t *testing.T
 
 func (w *world) countAsks(t *testing.T) func() int {
 	t.Helper()
-	log := filepath.Join(t.TempDir(), "asked")
-	w.writeAskpass(t, "#!/bin/sh\necho asked >> '"+log+"'\necho '"+backupPassphrase+"'\n")
-	return func() int {
-		raw, err := os.ReadFile(log) //nolint:gosec // G304: the file that the world's own askpass program writes in the test's temp directory
-		switch {
-		case errors.Is(err, fs.ErrNotExist):
-			return 0
-		case err != nil:
-			t.Fatal(err)
-		}
-		return strings.Count(string(raw), "\n")
-	}
+	before := w.askpassAsked(t)
+	return func() int { return w.askpassAsked(t) - before }
 }
 
 func TestARecoveryAsksForTheBackupPassphraseOncePerThingItSigns(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		edit  func(*policydoc.Doc)
@@ -661,6 +668,7 @@ func TestARecoveryAsksForTheBackupPassphraseOncePerThingItSigns(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			r := newRecovery(t, tc.edit)
 			asked := r.old.countAsks(t)
 			if err := r.recoverAll(t); err != nil {
@@ -674,6 +682,7 @@ func TestARecoveryAsksForTheBackupPassphraseOncePerThingItSigns(t *testing.T) {
 }
 
 func TestARecoveryIsDoneOnlyWhenTheServiceTookThePolicyThatLacksTheLostKey(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		edits   []func(*policydoc.Doc)
@@ -688,6 +697,7 @@ func TestARecoveryIsDoneOnlyWhenTheServiceTookThePolicyThatLacksTheLostKey(t *te
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			r := newRecovery(t, tc.edits...)
 			if tc.prepare != nil {
 				tc.prepare(r)
@@ -813,6 +823,7 @@ func (r *recoveryWorld) pinned(t *testing.T) []string {
 }
 
 func TestARecoveryPinsOnlyWhatTheKeysThatStayVouchFor(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		hosts    []string
@@ -840,6 +851,7 @@ func TestARecoveryPinsOnlyWhatTheKeysThatStayVouchFor(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			h := newHostRecovery(t, tc.hosts...)
 			tc.serve(t, h)
 			if tc.rerun {
@@ -889,6 +901,7 @@ func TestARecoveryPinsOnlyWhatTheKeysThatStayVouchFor(t *testing.T) {
 }
 
 func TestARerunAfterTheHeadDroppedTheBackupKeyIsRefusedAsTheServiceRefusesTheKey(t *testing.T) {
+	t.Parallel()
 	r := newRecovery(t, expiresUp)
 	r.old.co.downPublish.Store(true)
 	if err := r.recoverAll(t); err == nil {

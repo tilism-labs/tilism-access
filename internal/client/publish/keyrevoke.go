@@ -154,6 +154,11 @@ func (r revocation) revokeKey(ctx context.Context, label string) (dropped, error
 			targets = append(targets, bundle.Target{Key: k.Line})
 		}
 	}
+	// The review's drops are marked now, so the keys that stay are asked again: a drop of the last recovery key left would
+	// leave a policy that no key can sign.
+	if err := signableWithout(doc, *r.s, key.Key, canon.Quote([]byte(label)), true); err != nil {
+		return dropped{}, err
+	}
 	otherKey, err := r.agentsOfAnotherKey(drop.agents)
 	if err != nil {
 		return dropped{}, err
@@ -258,9 +263,9 @@ func (r revocation) confirmDrop(label string, reads int, chosen, otherKey []reco
 }
 
 // keyToRevoke is the head's admin key that label names, or a refusal: a label that is no admin key of the head, the head's
-// only admin key not already being revoked, or a head needing more admin keys to sign than would be left. Keys that a revoke
-// in flight marks do not count as left. The head's labels decide, because the owner state's follow them only when this device
-// publishes.
+// only admin key not already being revoked, a head needing more admin keys to sign than would be left, or the last recovery
+// key that stays, whose removal only a recovery key signs. Keys that a revoke in flight marks do not count as left. The head's
+// labels decide.
 func (r revocation) keyToRevoke(label string) (policydoc.AdminKey, error) {
 	doc := r.head.Doc()
 	quoted := canon.Quote([]byte(label))
@@ -279,17 +284,47 @@ func (r revocation) keyToRevoke(label string) (policydoc.AdminKey, error) {
 	case doc.AdminThreshold > uint64(left): //nolint:gosec // G115: left is a count of at most 16 keys
 		return policydoc.AdminKey{}, fmt.Errorf("a change of your keys needs %d of your admin keys, and %d would be left without %s and the keys that are being revoked already, so nothing was revoked. A lost key can't sign its own removal, and no command can repair that", doc.AdminThreshold, left, quoted)
 	}
+	if err := signableWithout(doc, *r.s, found.Key, quoted, false); err != nil {
+		return policydoc.AdminKey{}, err
+	}
 	return found, nil
 }
 
-func adminsStaying(doc policydoc.Doc, s keys.State, skip string) int {
-	left := 0
+// signableWithout refuses the revoke of skip when the admin keys of head that stay could not sign the policy without it
+// even if all signed: a revoke of the last recovery key that stays, which only a recovery key can sign.
+// [revocation.keyToRevoke] asks it before the review and [revocation.revokeKey] again after the drops are marked, since a
+// drop can take the last one. reviewed marks the second, so only that refusal tells the owner to keep a recovery key that
+// the review offers to drop.
+func signableWithout(head policydoc.Doc, s keys.State, skip, quoted string, reviewed bool) error {
+	next := head
+	next.AdminKeys = policydoc.NewList(stayingAdmins(head, s, skip)...)
+	err := policydoc.Shortfall(head, next, policydoc.NamespaceKeys(next))
+	var short *policydoc.ShortError
+	switch {
+	case err == nil:
+		return nil
+	case errors.As(err, &short) && short.Count == 2:
+		keep := ""
+		if reviewed {
+			keep = " Keep a recovery key that the review offers to drop."
+		}
+		return fmt.Errorf("a change of your recovery keys needs a recovery key of your policy to sign it, and none would be left without %s and the other keys that are being revoked, so nothing was revoked.%s A lost recovery key can't sign its own removal, and an owner who loses every recovery key sets up a new account", quoted, keep)
+	}
+	return fmt.Errorf("the admin keys that would be left without %s could not sign the policy without it, so nothing was revoked: %w", quoted, err)
+}
+
+func stayingAdmins(doc policydoc.Doc, s keys.State, skip string) []policydoc.AdminKey {
+	var left []policydoc.AdminKey
 	for _, k := range doc.AdminKeys.All() {
 		if k.Key != skip && !s.IsRemoving(k.Key) {
-			left++
+			left = append(left, k)
 		}
 	}
 	return left
+}
+
+func adminsStaying(doc policydoc.Doc, s keys.State, skip string) int {
+	return len(stayingAdmins(doc, s, skip))
 }
 
 // reviewLost returns the keys that only the lost key's versions added and that the owner chose to drop, and changes nothing, so

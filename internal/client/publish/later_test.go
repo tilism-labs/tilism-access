@@ -3,6 +3,7 @@ package publish
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
@@ -22,6 +23,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/policy"
+	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
@@ -34,9 +36,9 @@ const changedFile = "hosts: {}\nroles:\n  deploy: {account: deploy}\n"
 
 var firstAsked = []string{"sign-first-publish"}
 
-func publishedWorld(t *testing.T) *world {
+func publishedWorld(t *testing.T, opts ...worldOption) *world {
 	t.Helper()
-	w := newWorld(t, "", nil)
+	w := newWorld(t, "", nil, opts...)
 	if err := w.publish(t); err != nil {
 		t.Fatalf("the first publish: %v", err)
 	}
@@ -75,6 +77,7 @@ func (w *world) tryHeadDoc() (policydoc.Doc, error) {
 }
 
 func TestLaterPublishSignsTheVersionAfterTheHead(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		file      string
@@ -86,6 +89,7 @@ func TestLaterPublishSignsTheVersionAfterTheHead(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w := publishedWorld(t)
 			head, first := w.headDoc(t), w.state(t).Head
 			w.writePolicy(t, tc.file)
@@ -145,6 +149,7 @@ func TestLaterPublishSignsTheVersionAfterTheHead(t *testing.T) {
 }
 
 func TestLaterPublishShowsWhatWidensBeforeAnythingIsSigned(t *testing.T) {
+	t.Parallel()
 	one, two := emergencyKey(t), emergencyKey(t)
 	tests := []struct {
 		name      string
@@ -162,6 +167,7 @@ func TestLaterPublishShowsWhatWidensBeforeAnythingIsSigned(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w := newWorld(t, "", nil)
 			w.writePolicy(t, cmp.Or(tc.head, "hosts: {}\n"))
 			if err := w.publish(t); err != nil {
@@ -254,6 +260,7 @@ func hostHeldKeptWorld(t *testing.T) *world {
 }
 
 func TestAPublishKeepsAHostDelegationOnlyWhereTheRecordOrTheHeadAllowsIt(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		build func(t *testing.T) (w *world, key string)
@@ -274,6 +281,7 @@ func TestAPublishKeepsAHostDelegationOnlyWhereTheRecordOrTheHeadAllowsIt(t *test
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w, key := tc.build(t)
 			tc.store(t, w)
 			was, had := w.headDoc(t).Delegations.Get("web1")
@@ -292,6 +300,7 @@ func TestAPublishKeepsAHostDelegationOnlyWhereTheRecordOrTheHeadAllowsIt(t *test
 }
 
 func TestNothingToPublishSignsAndSendsNothing(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		expired bool
@@ -302,6 +311,7 @@ func TestNothingToPublishSignsAndSendsNothing(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w := publishedWorld(t)
 			if tc.expired {
 				w.admin.Now = func() time.Time { return time.Now().Add(2 * DefaultLife) }
@@ -328,18 +338,26 @@ func TestNothingToPublishSignsAndSendsNothing(t *testing.T) {
 
 func (w *world) sign(t *testing.T, namespace string, msg []byte) []byte {
 	t.Helper()
-	g, err := w.admin.SigningGate(t.Context(), w.state(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := g.Register(namespace, msg); err != nil {
-		t.Fatal(err)
-	}
-	sig, err := sshsig.Sign(g, namespace, msg)
+	sig, err := w.trySign(t.Context(), namespace, msg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return sig
+}
+
+func (w *world) trySign(ctx context.Context, namespace string, msg []byte) ([]byte, error) {
+	s, err := keys.Load(w.paths.Owner)
+	if err != nil {
+		return nil, err
+	}
+	g, err := w.admin.SigningGate(ctx, s)
+	if err != nil {
+		return nil, err
+	}
+	if err := g.Register(namespace, msg); err != nil {
+		return nil, err
+	}
+	return sshsig.Sign(g, namespace, msg)
 }
 
 func (w *world) followerRecord(t *testing.T) []byte {
@@ -378,29 +396,66 @@ func (w *world) nextPolicy(t *testing.T, edit func(*policydoc.Doc), cosigned boo
 	return doc
 }
 
-// tryNextPolicy is [world.nextPolicy] with its error returned, for a caller that runs off the test goroutine, where t.Fatal
-// may not be called.
+// tryNextPolicy is [world.nextPolicy] with its error returned, for a caller that runs off the test goroutine, where t.Fatal may not be called.
 func (w *world) tryNextPolicy(edit func(*policydoc.Doc), cosign func(raw []byte) []byte) (policydoc.Doc, error) {
-	doc, err := w.tryHeadDoc()
+	head, err := w.tryHeadDoc()
 	if err != nil {
 		return policydoc.Doc{}, err
 	}
+	doc := head
 	doc.Previous, doc.Version = policydoc.Hash(w.co.head.GetObject()), doc.Version+1
 	edit(&doc)
 	raw, err := policydoc.Encode(&doc)
 	if err != nil {
 		return policydoc.Doc{}, err
 	}
-	sig, err := sshsig.Sign(w.phone, policydoc.Namespace, raw)
-	if err != nil {
-		return policydoc.Doc{}, err
-	}
-	sigs := [][]byte{sig}
+	signers, beside := []ssh.Signer{w.phone}, []ssh.PublicKey{w.phone.PublicKey()}
 	if cosign != nil {
+		beside = append(beside, signertest.PublicKey())
+	}
+	if w.backupPub != nil && w.backupSigns(head, doc, beside) {
+		backup, err := w.tryBackupSigner()
+		if err != nil {
+			return policydoc.Doc{}, err
+		}
+		signers = append(signers, backup)
+	}
+	var sigs [][]byte
+	var signed []ssh.PublicKey
+	for _, s := range signers {
+		sig, err := sshsig.Sign(s, policydoc.Namespace, raw)
+		if err != nil {
+			return policydoc.Doc{}, err
+		}
+		sigs, signed = append(sigs, sig), append(signed, s.PublicKey())
+	}
+	switch {
+	case cosign != nil:
 		sigs = append(sigs, cosign(raw))
+	case changes.Missing(head, doc, 0, signed) == 0 && policydoc.Shortfall(head, doc, signed) != nil:
+		sig, err := w.trySign(context.Background(), policydoc.Namespace, raw)
+		if err != nil {
+			return policydoc.Doc{}, err
+		}
+		sigs = append(sigs, sig)
 	}
 	w.co.put(doc.Version, &commonv1.Entry{Object: raw, Sigs: sigs})
 	return doc, nil
+}
+
+func (w *world) backupSigns(head, doc policydoc.Doc, beside []ssh.PublicKey) bool {
+	var short *policydoc.ShortError
+	backup := lineOf(w.backupPub)
+	return errors.As(policydoc.Shortfall(head, doc, beside), &short) && short.Count == 2 &&
+		slices.ContainsFunc(head.RecoveryKeys(), func(k string) bool { return names.SameKey(k, backup) })
+}
+
+func (w *world) tryBackupSigner() (ssh.Signer, error) {
+	raw, err := os.ReadFile(w.backupFile)
+	if err != nil {
+		return nil, err
+	}
+	return ssh.ParsePrivateKeyWithPassphrase(raw, []byte(backupPassphrase))
 }
 
 func (w *world) follow(t *testing.T) {
@@ -447,6 +502,7 @@ func (w *world) mendSaves() error {
 }
 
 func TestLaterPublishRefusals(t *testing.T) {
+	t.Parallel()
 	pub, _, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -595,6 +651,7 @@ func TestLaterPublishRefusals(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			var w *world
 			switch {
 			case tc.build != nil:
@@ -635,6 +692,7 @@ func TestLaterPublishRefusals(t *testing.T) {
 }
 
 func TestAFailedLaterUploadSendsTheSavedPairWithANewToken(t *testing.T) {
+	t.Parallel()
 	w := failedLaterWorld(t)
 	if err := w.publish(t); err != nil {
 		t.Fatalf("the retry: %v", err)
@@ -648,6 +706,7 @@ func TestAFailedLaterUploadSendsTheSavedPairWithANewToken(t *testing.T) {
 }
 
 func TestASavedLaterPairThatNamesAServerIsSentAgainWithTheCoordinatorsKeys(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		kept    func(t *testing.T, w *world)
@@ -660,6 +719,7 @@ func TestASavedLaterPairThatNamesAServerIsSentAgainWithTheCoordinatorsKeys(t *te
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			line, sync := keyLineOf(t), keyLineOf(t)
 			w := publishedWorld(t)
 			w.co.coordKeys.Store(&ownerv1.GetCoordinatorKeysResponse{SyncKeys: []string{sync}, NarrowingKey: &line})
@@ -706,6 +766,7 @@ func TestASavedLaterPairThatNamesAServerIsSentAgainWithTheCoordinatorsKeys(t *te
 }
 
 func TestAPublishThatTheCoordinatorStoredAndThisDeviceNeverRecordedIsRecordedFromTheSavedPair(t *testing.T) {
+	t.Parallel()
 	lost := func(*world) error { return errors.New("the answer is lost") }
 	tests := []struct {
 		name   string
@@ -727,6 +788,7 @@ func TestAPublishThatTheCoordinatorStoredAndThisDeviceNeverRecordedIsRecordedFro
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w := newWorld(t, "", nil)
 			if !tc.first {
 				w = publishedWorld(t)
@@ -771,6 +833,7 @@ func TestAPublishThatTheCoordinatorStoredAndThisDeviceNeverRecordedIsRecordedFro
 }
 
 func TestASavedPairThatIsAlreadyTheHeadIsRemovedAndThePublishGoesOn(t *testing.T) {
+	t.Parallel()
 	w := publishedWorld(t)
 	w.keepPair(t, w.co.requests[0])
 	headVersion := w.state(t).Head.Version

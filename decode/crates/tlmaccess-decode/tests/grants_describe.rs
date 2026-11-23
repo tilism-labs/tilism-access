@@ -1008,8 +1008,6 @@ struct Row {
     next: Doc,
     reason: &'static str,
     change: Vec<String>,
-    /// Pieces that the change sentence never has.
-    never: Vec<&'static str>,
     details: Vec<(&'static str, String)>,
 }
 
@@ -1021,7 +1019,6 @@ fn row(name: &'static str, stored: Doc, next: Doc, reason: &'static str) -> Row 
         next,
         reason,
         change: Vec::new(),
-        never: Vec::new(),
         details: Vec::new(),
     }
 }
@@ -1036,11 +1033,6 @@ impl Row {
     fn says(mut self, pieces: &[&str]) -> Self {
         self.change
             .extend(pieces.iter().map(|piece| (*piece).to_owned()));
-        self
-    }
-
-    fn never_says(mut self, piece: &'static str) -> Self {
-        self.never.push(piece);
         self
     }
 
@@ -1113,27 +1105,37 @@ fn each_kind_of_change_is_named_against_the_stored_grants_document() {
         ])
         .lists("recovery key", &format!("added {}", fp(ADMIN_3)))
         .lists("recovery key", &format!("removed {}", fp(ADMIN_2))),
+        // A key that comes in or goes out as an admin key and a recovery key is counted once, under the recovery keys.
         row(
-            "the first recovery key is designated",
-            base.clone(),
+            "an admin key that comes in as a recovery key",
+            base.clone().with("admin_keys", strings(&[ADMIN_1, ADMIN_2])),
             base.clone().with("recovery_keys", strings(&[ADMIN_3])),
             "publish grants for s1, changing the recovery keys",
         )
-        // The stored document has no recovery key, so its admin threshold alone designates the first.
         .under(edited(
             &describing_policy(),
             r#""kind":"sk","label":"backup-1""#,
             r#""kind":"recovery","label":"backup-1""#,
         ))
-        .says(&[
-            "Compared with the stored version 1, this changes the recovery keys (1 added).",
-            &format!(
-                " This designates the first recovery keys, which needs only the admin threshold of 2 of 3 admin keys: it adds recovery key {}.",
-                fp(ADMIN_3)
-            ),
-        ])
-        .never_says("needs a recovery key's signature")
-        .lists("recovery key", &format!("added {}", fp(ADMIN_3))),
+        .says(&[&format!(
+            "Compared with the stored version 1, this changes the recovery keys (1 added). This change of the recovery keys needs a recovery key's signature: it adds recovery key {}.",
+            fp(ADMIN_3)
+        )]),
+        row(
+            "a recovery key that goes out with its admin key",
+            base.clone().with("recovery_keys", strings(&[ADMIN_3])),
+            base.clone().with("admin_keys", strings(&[ADMIN_1, ADMIN_2])),
+            "publish grants for s1, changing the recovery keys",
+        )
+        .under(edited(
+            &describing_policy(),
+            &format!(r#",{{"key":{},"kind":"sk","label":"backup-1"}}"#, quoted(ADMIN_3)),
+            "",
+        ))
+        .says(&[&format!(
+            "Compared with the stored version 1, this changes the recovery keys (1 removed). This change of the recovery keys needs a recovery key's signature: it removes recovery key {}.",
+            fp(ADMIN_3)
+        )]),
         row(
             "the admin threshold",
             base.clone().with("admin_threshold", "1"),
@@ -1142,6 +1144,23 @@ fn each_kind_of_change_is_named_against_the_stored_grants_document() {
         )
         .says(&["this changes the admin threshold (1 changed)."])
         .lists("admin threshold", "changed 1 to 2"),
+        // A threshold that moves is against the recovery keys of a base that has one, though no recovery key moves.
+        row(
+            "the admin threshold beside a recovery key",
+            base.clone()
+                .with("admin_threshold", "1")
+                .with("recovery_keys", strings(&[ADMIN_3])),
+            base.clone().with("recovery_keys", strings(&[ADMIN_3])),
+            "publish grants for s1, changing the admin threshold",
+        )
+        .under(edited(
+            &describing_policy(),
+            r#""kind":"sk","label":"backup-1""#,
+            r#""kind":"recovery","label":"backup-1""#,
+        ))
+        .says(&[
+            "this changes the admin threshold (1 changed). This change of the admin threshold needs a recovery key's signature.",
+        ]),
         row(
             "the routine CA key",
             base.clone().with("routine_ca", quoted(&generated_key(12))),
@@ -1313,7 +1332,6 @@ fn each_kind_of_change_is_named_against_the_stored_grants_document() {
         next,
         reason,
         change,
-        never,
         details,
     } in rows
     {
@@ -1333,12 +1351,6 @@ fn each_kind_of_change_is_named_against_the_stored_grants_document() {
             wrong.holds(
                 &format!("{name}: {piece:?} is in {:?}", change_of(&decoded)),
                 change_of(&decoded).contains(piece.as_str()),
-            );
-        }
-        for piece in &never {
-            wrong.holds(
-                &format!("{name}: {piece:?} is not in {:?}", change_of(&decoded)),
-                !change_of(&decoded).contains(piece),
             );
         }
         for (label, value) in &details {

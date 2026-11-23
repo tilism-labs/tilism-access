@@ -62,6 +62,7 @@ func holdsMove(ca, operator string, host policydoc.CAHost, m CAMove) string {
 }
 
 func TestACAMovePublishesOnlyTheCAThisRunInstalled(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		prepare func(t *testing.T, w *world, m CAMove)
@@ -110,6 +111,7 @@ func TestACAMovePublishesOnlyTheCAThisRunInstalled(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w, m := serversPublished(t), caMove(t)
 			if tc.prepare != nil {
 				tc.prepare(t, w, m)
@@ -151,7 +153,9 @@ func TestACAMovePublishesOnlyTheCAThisRunInstalled(t *testing.T) {
 }
 
 func TestACAMoveSignsEveryServersGrantsDocumentInItsOneApproval(t *testing.T) {
+	t.Parallel()
 	t.Run("2 servers in 1 approval", func(t *testing.T) {
+		t.Parallel()
 		w, m := serversPublished(t), caMove(t)
 		asked, documents := len(w.asked(t)), len(w.co.grants)
 		if err := w.moveCA(t, m); err != nil {
@@ -172,6 +176,7 @@ func TestACAMoveSignsEveryServersGrantsDocumentInItsOneApproval(t *testing.T) {
 	})
 	// The coordination service of this world gives no keys, as one that cannot is, so a move that asked for them would fail.
 	t.Run("a policy with no server, which needs no coordinator keys and no grants document", func(t *testing.T) {
+		t.Parallel()
 		w, m := publishedWorld(t), caMove(t)
 		asked, documents := len(w.asked(t)), len(w.co.grants)
 		if err := w.moveCA(t, m); err != nil {
@@ -182,6 +187,7 @@ func TestACAMoveSignsEveryServersGrantsDocumentInItsOneApproval(t *testing.T) {
 		}
 	})
 	t.Run("a server that can't be followed", func(t *testing.T) {
+		t.Parallel()
 		w, _ := serverWorld(t, "")
 		w.reissueHeld(t, p256Signer(t), func(*bundle.Grants) {})
 		w.writePolicy(t, serversFile)
@@ -201,6 +207,7 @@ func TestACAMoveSignsEveryServersGrantsDocumentInItsOneApproval(t *testing.T) {
 }
 
 func TestCASetupRefusesAStateNoCAMoveCanFollow(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		world func(t *testing.T) *world
@@ -221,15 +228,19 @@ func TestCASetupRefusesAStateNoCAMoveCanFollow(t *testing.T) {
 	for _, tc := range tests {
 		for _, run := range []struct {
 			name string
-			do   func(w *world, m CAMove) error
+			do   func(t *testing.T, w *world, m CAMove) error
 		}{
-			{"setup", func(w *world, _ CAMove) error { _, err := w.publisher().CASetup(t.Context(), "web1"); return err }},
-			{"move", func(w *world, m CAMove) error { return w.moveCA(t, m) }},
+			{"setup", func(t *testing.T, w *world, _ CAMove) error {
+				_, err := w.publisher().CASetup(t.Context(), "web1")
+				return err
+			}},
+			{"move", func(t *testing.T, w *world, m CAMove) error { return w.moveCA(t, m) }},
 		} {
 			t.Run(tc.name+"/"+run.name, func(t *testing.T) {
+				t.Parallel()
 				w := tc.world(t)
 				asked, policies := len(w.asked(t)), len(w.co.requests)
-				if err := run.do(w, caMove(t)); !errors.Is(err, tc.want) {
+				if err := run.do(t, w, caMove(t)); !errors.Is(err, tc.want) {
 					t.Fatalf("it failed with %v, want %v", err, tc.want)
 				}
 				if got := len(w.asked(t)) - asked; got != 0 || len(w.co.requests) != policies {
@@ -241,28 +252,31 @@ func TestCASetupRefusesAStateNoCAMoveCanFollow(t *testing.T) {
 }
 
 func TestTheCAAnchorIsTheVerifiedHead(t *testing.T) {
-	staged := ""
+	t.Parallel()
 	tests := []struct {
 		name    string
-		prepare func(t *testing.T, w *world)
+		prepare func(t *testing.T, w *world) (staged string)
 	}{
 		{"the head that this device published", nil},
-		{"a head that another device published and this one follows", func(t *testing.T, w *world) {
+		{"a head that another device published and this one follows", func(t *testing.T, w *world) string {
 			w.phonePublishes(t, func(d *policydoc.Doc) { d.Expires++ })
+			return ""
 		}},
-		{"a head, with a key that this device staged", func(t *testing.T, w *world) {
-			staged = keyLineOf(t)
+		{"a head, with a key that this device staged", func(t *testing.T, w *world) string {
+			staged := keyLineOf(t)
 			w.setState(t, func(s *keys.State) {
 				s.Keys = append(s.Keys, keys.Key{Label: "added", Pub: staged, Storage: "device", Kind: "device", Staged: true})
 			})
+			return staged
 		}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			staged = ""
+			t.Parallel()
 			w := addedWorld(t).world
+			staged := ""
 			if tc.prepare != nil {
-				tc.prepare(t, w)
+				staged = tc.prepare(t, w)
 			}
 			got, err := w.publisher().CASetup(t.Context(), "web1")
 			if err != nil {
@@ -316,6 +330,7 @@ func (w *world) keepSignedPair(t *testing.T, edit func(*policydoc.Doc)) {
 }
 
 func TestASavedPairIsAMoveOnlyWhenTheCAIsAllItChanges(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		first   bool
@@ -333,6 +348,7 @@ func TestASavedPairIsAMoveOnlyWhenTheCAIsAllItChanges(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w, m := serversPublished(t), caMove(t)
 			if tc.first {
 				if err := w.moveCA(t, caMove(t)); err != nil {
@@ -356,6 +372,7 @@ func TestASavedPairIsAMoveOnlyWhenTheCAIsAllItChanges(t *testing.T) {
 }
 
 func TestAMoveThatCouldNotBeSentIsSentByTilismPublish(t *testing.T) {
+	t.Parallel()
 	w, m := serversPublished(t), caMove(t)
 	w.co.downPublish.Store(true)
 	if err := w.moveCA(t, m); err == nil {

@@ -661,6 +661,8 @@ fn the_pair_is_refused_unless_its_1_signature_meets_the_next_policy_and_the_key_
         2,
         &[(RECOVERY_BACKUP, SK_BACKUP)],
     );
+    // The baseline has no recovery key, so no key of it can sign this, and its 1 signature meets counts 1 and 3.
+    let designated_late = next(&lone, &lone, 2, &[(SK_BACKUP, RECOVERY_BACKUP)]);
     let swapped = next(
         &lone,
         &lone,
@@ -720,6 +722,15 @@ fn the_pair_is_refused_unless_its_1_signature_meets_the_next_policy_and_the_key_
             "a change against the recovery keys, which this key is not 1 of",
             held(&lone_recovery),
             pair(&undesignated, 2),
+            publish(PublishFault::NeedsRecovery),
+        ),
+        (
+            "a first recovery key designated after version 1",
+            held(&lone),
+            Request {
+                key_list: part(KEY_LIST, &designated(&key_list(&designated_late, 2, admin))),
+                ..pair(&designated_late, 2)
+            },
             publish(PublishFault::NeedsRecovery),
         ),
         (

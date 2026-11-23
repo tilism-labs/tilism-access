@@ -170,7 +170,7 @@ A verifier MUST refuse an empty namespace, and MUST refuse a namespace that has 
 
 A verifier MUST refuse a signature whose namespace is not the one the caller asked for, with the reason `Namespace`. [vector: sshsig/refusal-namespace-other]
 
-The table lists every namespace in which a tilism component signs or verifies, and the 1 that v0.2 specifies before its code is built, whose row says "from v0.2". `tlmaccess-agent-invite-approval` is reserved and never signed, so a verifier refuses every signature in it. The `Who signs` column is a summary, and the file in the last column owns every rule of the namespace, including which keys a verifier trusts. The corpus signs its sshsig family in the namespace `tlmaccess-test`, which no tilism object uses.
+The table lists every namespace in which a tilism component signs or verifies, and the ones that v0.2 specifies before their code is built, whose rows say "from v0.2". `tlmaccess-agent-invite-approval` is reserved and never signed, so a verifier refuses every signature in it. The `Who signs` column is a summary, and the file in the last column owns every rule of the namespace, including which keys a verifier trusts. The corpus signs its sshsig family in the namespace `tlmaccess-test`, which no tilism object uses.
 
 | Namespace | What is signed | Who signs | Described in |
 |---|---|---|---|
@@ -195,6 +195,7 @@ The table lists every namespace in which a tilism component signs or verifies, a
 | `tlmaccess-key-handle` | a key handle document | 1 of the admin keys of the owner's policy head | `policydoc.md` |
 | `tlmaccess-read` | a read token | a key that the verifier's policy trusts, as `readauth.md` describes | `readauth.md` |
 | `tlmaccess-call` | a call token | a key that the verifier's policy trusts, as `readauth.md` describes | `readauth.md` |
+| `tlmaccess-console` | a console sign-in token, from v0.2 | 1 admin key of the tenant's policy head | `signin.md` |
 | `tlmaccess-signin-method` | a sign-in method change document, from v0.2 | 1 admin key of the tenant's policy head, or of its anchor before it has a head | `signin.md` |
 | `tlmaccess-key-check` | a key check, which no other component reads | the owner's own new or existing admin key, on the owner's device | this file |
 | `tlmaccess-audit-head` | a head of a tenant's activity log | the tenant's audit-head key, which the coordinator holds | `auditlog.md` |

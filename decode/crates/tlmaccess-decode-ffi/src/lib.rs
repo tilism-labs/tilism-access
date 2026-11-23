@@ -12,7 +12,7 @@
 //! `DetailField` of the Mac app's `AppCore` (see the adapter in the access-apps repository).
 
 use std::fmt;
-use std::panic::AssertUnwindSafe;
+use std::panic::UnwindSafe;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -707,8 +707,10 @@ impl core::follow::SecondVerifier for ForeignVerifier {
 /// The bounds of [`check_signature`], which are those of `TilismJudge` in the Go client (cmd/tilism/archive.go and
 /// judge.go), so that the first check and the second give no verdict on the same inputs and on no others.
 ///
-/// A signed message is a document, so [`MAX_MESSAGE`] is the cap of a grants or policy document, as Go derives its bound
-/// from `policydoc.MaxDocument`, and both follow the documents when that cap moves. The other 3 are literals.
+/// A signed message is a document, so [`MAX_MESSAGE`] is the cap of a grants or policy document, as Go takes its bound as
+/// max(`policydoc.MaxDocument`, `MaxGrantsObject`), the caps of a policy and of a grants object, which are both 4,194,304
+/// bytes (policydoc.md, "Limits of the decoder", and proto.md). Both follow the documents when a cap moves. The other 3
+/// are literals.
 pub const MAX_SIGNATURE: usize = 1 << 20;
 pub const MAX_MESSAGE: usize = core::canonical::Limits::GRANTS.max_bytes;
 pub const MAX_NAMESPACE: usize = 256;
@@ -738,6 +740,21 @@ pub fn check_signature(
     signature: Vec<u8>,
     allowed_key: String,
 ) -> Verdict {
+    bounded(&namespace, &message, &signature, &allowed_key, verify)
+}
+
+/// A check of 1 signature, given the namespace, the message, the armored signature and the allowed key.
+type Check = fn(&str, &[u8], &[u8], &str) -> Verdict;
+
+/// [`check_signature`] with `check` as the check: [`Verdict::NoVerdict`] for an input over its bound, and otherwise what
+/// `check` answers, under [`no_verdict_on_panic`]. The check is an argument so that a test can give one that panics.
+fn bounded(
+    namespace: &str,
+    message: &[u8],
+    signature: &[u8],
+    allowed_key: &str,
+    check: Check,
+) -> Verdict {
     if signature.len() > MAX_SIGNATURE
         || message.len() > MAX_MESSAGE
         || namespace.len() > MAX_NAMESPACE
@@ -745,23 +762,27 @@ pub fn check_signature(
     {
         return Verdict::NoVerdict;
     }
-    no_verdict_on_panic(|| {
-        let Ok(key) = core::KeyLine::parse(&allowed_key) else {
-            return Verdict::Refused;
-        };
-        if core::sshsig::verify(&signature, &namespace, &message, &[key]).is_ok() {
-            Verdict::Good
-        } else {
-            Verdict::Refused
-        }
-    })
+    no_verdict_on_panic(|| check(namespace, message, signature, allowed_key))
+}
+
+/// The core's check: `allowed_key` as a key line, and `sshsig::verify` of the signature under it alone.
+fn verify(namespace: &str, message: &[u8], signature: &[u8], allowed_key: &str) -> Verdict {
+    let Ok(key) = core::KeyLine::parse(allowed_key) else {
+        return Verdict::Refused;
+    };
+    if core::sshsig::verify(signature, namespace, message, &[key]).is_ok() {
+        Verdict::Good
+    } else {
+        Verdict::Refused
+    }
 }
 
 /// Runs `check`, and answers [`Verdict::NoVerdict`] when it panics. A panic that left a non-throwing `UniFFI` function
 /// would reach the generated Swift as a `try!` and crash the app, and sshsig.md gives a panic in the second check as no
-/// verdict. `AssertUnwindSafe` holds because `check` borrows inputs that nothing reads again after a panic.
-fn no_verdict_on_panic(check: impl FnOnce() -> Verdict) -> Verdict {
-    std::panic::catch_unwind(AssertUnwindSafe(check)).unwrap_or(Verdict::NoVerdict)
+/// verdict. The bound holds `check` to what it may capture, which is shared borrows of inputs that a panic cannot leave
+/// half changed.
+fn no_verdict_on_panic(check: impl FnOnce() -> Verdict + UnwindSafe) -> Verdict {
+    std::panic::catch_unwind(check).unwrap_or(Verdict::NoVerdict)
 }
 
 /// A policy version that `follow` crossed: what it changed against the version before it, which the next approval shows.
@@ -879,9 +900,9 @@ mod tests {
     use std::sync::Arc;
 
     use super::{
-        Baseline, BaselineOrigin, BundleStore, BundleStoreError, DecodeError, ForeignStore,
+        Baseline, BaselineOrigin, BundleStore, BundleStoreError, Check, DecodeError, ForeignStore,
         ForeignVerifier, PolicyHead, SecondVerifier, SecondVerifierError, StoredBundle, Subcommand,
-        UNIX_EPOCH, Verdict, core, no_verdict_on_panic, unix_seconds,
+        UNIX_EPOCH, Verdict, bounded, core, no_verdict_on_panic, unix_seconds,
     };
 
     /// A store that answers every server with the same thing.
@@ -994,6 +1015,12 @@ mod tests {
         for verdict in [Verdict::Good, Verdict::Refused] {
             assert_eq!(no_verdict_on_panic(|| verdict), verdict);
         }
+    }
+
+    #[test]
+    fn check_signature_is_no_verdict_when_its_check_panics() {
+        let panics: Check = |_, _, _, _| panic!("a check that fails");
+        assert_eq!(bounded("", b"", b"", "", panics), Verdict::NoVerdict);
     }
 
     /// A verifier whose check cannot run.

@@ -28,6 +28,7 @@ func TestTheVerifierOfACallChecksThroughTheAppsCallback(t *testing.T) {
 }
 
 func TestFollowHeadInACallProbesTheAppsCheckOnce(t *testing.T) {
+	t.Parallel()
 	w := publishedWorld(t)
 	s := w.state(t)
 	read, err := w.admin.OpenReadKey(t.Context(), w.paths.Owner, s)

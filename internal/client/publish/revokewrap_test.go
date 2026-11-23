@@ -16,6 +16,7 @@ import (
 )
 
 func TestAnAgentRevocationThatIsNotPublishedLeavesPolicyYAMLAsTheNextPublishNeedsIt(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name        string
 		setup       func(t *testing.T, w *revokeWorld)
@@ -47,6 +48,7 @@ func TestAnAgentRevocationThatIsNotPublishedLeavesPolicyYAMLAsTheNextPublishNeed
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w := newRevokeWorld(t)
 			tc.setup(t, w)
 			w.admin.In = strings.NewReader(tc.answer)
@@ -72,6 +74,7 @@ func TestAnAgentRevocationThatIsNotPublishedLeavesPolicyYAMLAsTheNextPublishNeed
 }
 
 func TestAnAnswerToThePostThatIsNoStoredVerdictLeavesTheRevocationUnconfirmed(t *testing.T) {
+	t.Parallel()
 	refused := ownerv1.Refusal_REFUSAL_QUORUM
 	stored := &ownerv1.RecordResult{Verdict: ownerv1.UploadVerdict_UPLOAD_VERDICT_STORED}
 	tests := []struct {
@@ -92,6 +95,7 @@ func TestAnAnswerToThePostThatIsNoStoredVerdictLeavesTheRevocationUnconfirmed(t 
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w := newRevokeWorld(t)
 			w.co.answerRecords.Store(&tc.answer)
 			err := w.publisher().RevokeAgent(t.Context(), botName)
@@ -111,6 +115,7 @@ func TestAnAnswerToThePostThatIsNoStoredVerdictLeavesTheRevocationUnconfirmed(t 
 }
 
 func TestAnAgentRevocationBesideAChangeThatWaitsIsNotReportedAsPublished(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		setup func(t *testing.T, w *revokeWorld)
@@ -129,6 +134,7 @@ func TestAnAgentRevocationBesideAChangeThatWaitsIsNotReportedAsPublished(t *test
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w := newRevokeWorld(t, func(d *policydoc.Doc) { d.AdminThreshold = 2 })
 			w.admin.In = strings.NewReader("y\n")
 			tc.setup(t, w)
@@ -153,6 +159,7 @@ func TestAnAgentRevocationBesideAChangeThatWaitsIsNotReportedAsPublished(t *test
 }
 
 func TestAnAgentThatPolicyYAMLAlreadyLacksIsRevokedAndNothingIsPublished(t *testing.T) {
+	t.Parallel()
 	w := newRevokeWorld(t)
 	without := "hosts: {" + botServer + ": {}}\n"
 	w.writePolicy(t, without)

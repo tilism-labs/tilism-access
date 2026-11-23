@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func envOf(vars map[string]string) func(string) string {
@@ -248,6 +250,27 @@ func TestASecondWriterIsRefusedUntilTheFirstReleases(t *testing.T) {
 	again, err := LockMode(p)
 	if err != nil {
 		t.Fatalf("LockMode after release: %v", err)
+	}
+	_ = again.Release()
+}
+
+func TestReleaseEndsTheLockWhileAnotherDescriptorSharesTheFile(t *testing.T) {
+	p := Paths{ModeLock: filepath.Join(t.TempDir(), "mode.lock")}
+	held, err := LockMode(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dup, err := unix.Dup(int(held.f.Fd()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = unix.Close(dup) }()
+	if err := held.Release(); err != nil {
+		t.Fatal(err)
+	}
+	again, err := LockMode(p)
+	if err != nil {
+		t.Fatalf("LockMode after Release, with a copy of the descriptor still open = %v, want the lock", err)
 	}
 	_ = again.Release()
 }

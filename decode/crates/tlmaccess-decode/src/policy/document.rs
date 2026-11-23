@@ -51,6 +51,8 @@ pub struct Doc {
     pub routine_sync_hours: Option<u64>,
     /// The emergency keys the owner keeps offline.
     pub break_glass: Vec<KeyLine>,
+    /// The host keys that no device trusts for any server, plain or in a host certificate.
+    pub revoked_host_keys: Vec<KeyLine>,
     /// The servers, by host name.
     pub hosts: Entries<Host>,
     /// The owner's agents, by agent name.
@@ -61,7 +63,7 @@ pub struct Doc {
     pub grants: Vec<Grant>,
     /// The delegates, by delegation ID.
     pub delegations: Entries<Delegation>,
-    /// Where the coordinator and the routine CA are, and what pins their certificates.
+    /// Where the coordinator, the routine CA and the console are, and what pins the first 2 services' certificates.
     pub services: Option<Services>,
 }
 
@@ -86,6 +88,11 @@ impl Doc {
             .iter()
             .filter(|admin| admin.is_recovery())
             .map(|admin| &admin.key)
+    }
+
+    /// The console's origin, which is absent when the document has no services or its services name no console.
+    pub(crate) fn console_url(&self) -> Option<&str> {
+        self.services.as_ref()?.console_url.as_deref()
     }
 
     /// Whether `key` is 1 of the admin keys by wire encoding, which is how a verifier trusts them, so the FIDO twin of
@@ -263,7 +270,8 @@ impl Scope {
     }
 }
 
-/// Where the coordinator and the routine CA are. A service is present when the document writes any of its 3 fields.
+/// Where the coordinator, the routine CA and the console are. The coordinator or the routine CA is present when the
+/// document writes any of its 3 fields.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct Services {
@@ -271,6 +279,8 @@ pub struct Services {
     pub coordinator: Option<Service>,
     /// The routine CA.
     pub ca: Option<Service>,
+    /// The console's origin, which a device only opens in the browser and so pins nothing.
+    pub console_url: Option<String>,
 }
 
 /// 1 service. Each field is `None` when the document leaves it out.

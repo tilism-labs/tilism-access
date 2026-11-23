@@ -70,6 +70,7 @@ func (w *world) stageKey(t *testing.T, label string) {
 }
 
 func TestTheNextPolicyHoldsTheAdminKeysThatTheHeadHolds(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name       string
 		staged     bool
@@ -90,6 +91,7 @@ func TestTheNextPolicyHoldsTheAdminKeysThatTheHeadHolds(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			spare := keys.Key{Label: "spare", Pub: newKeyLine(t), Storage: "device", Kind: "device"}
 			w := newWorld(t, "", func(s *keys.State) { s.Keys = append(s.Keys, spare) })
 			if err := w.publish(t); err != nil {
@@ -179,7 +181,9 @@ func (w *world) signedPair(t *testing.T, doc policydoc.Doc) *ownerv1.PublishPoli
 }
 
 func TestASavedPairSignedByAKeyOutsideTheChainIsRefused(t *testing.T) {
+	t.Parallel()
 	t.Run("adopt", func(t *testing.T) {
+		t.Parallel()
 		w := publishedWorld(t)
 		first := w.headDoc(t)
 		doc := w.phonePublishes(t, func(d *policydoc.Doc) { d.Expires++ })
@@ -197,6 +201,7 @@ func TestASavedPairSignedByAKeyOutsideTheChainIsRefused(t *testing.T) {
 		}
 	})
 	t.Run("checkSavedNext", func(t *testing.T) {
+		t.Parallel()
 		w := publishedWorld(t)
 		followed := w.phonePublishes(t, func(d *policydoc.Doc) { withoutAdmin(d, "mac") })
 		head, err := parseSigned(t.Context(), w.verifier, policydoc.NamespaceKeys(w.headDoc(t)), w.co.head)
@@ -218,6 +223,7 @@ func TestASavedPairSignedByAKeyOutsideTheChainIsRefused(t *testing.T) {
 }
 
 func TestAFollowThatACrashCutShortIsRepairedByTheNextRun(t *testing.T) {
+	t.Parallel()
 	spare := keys.Key{Label: "spare", Pub: newKeyLine(t), Storage: "device", Kind: "device"}
 	w := newWorld(t, "", func(s *keys.State) { s.Keys = append(s.Keys, spare) })
 	if err := w.publish(t); err != nil {
@@ -269,6 +275,7 @@ func (refusingVerifier) VerifyAll(context.Context, []ssh.PublicKey, string, []by
 }
 
 func TestStoredHeadReadsTheRecordAsItIsAndNothingElse(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		prepare  func(t *testing.T, w *world)
@@ -291,6 +298,7 @@ func TestStoredHeadReadsTheRecordAsItIsAndNothingElse(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w := publishedWorld(t)
 			if tc.prepare != nil {
 				tc.prepare(t, w)

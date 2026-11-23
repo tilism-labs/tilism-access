@@ -1,16 +1,121 @@
 # Sign-in documents
 
-An owner's device signs a sign-in method change document to add or remove a way to sign in to the console, or to turn the provider methods off or on, and the coordinator is the only verifier that acts on one. It is signed with SSHSIG as `sshsig.md` defines it, in its own namespace. A sign-in itself grants nothing: no session can sign, approve, grant, add a device or a server, or recover.
+An owner's device signs 2 things for sign-in, and the coordinator is the only verifier that acts on them. The console sign-in token opens a console session in 1 browser. The sign-in method change document adds or removes a way to sign in to the console, or turns the provider methods off or on. Each is signed with SSHSIG as `sshsig.md` defines it, in its own namespace. A sign-in itself grants nothing: no session can sign, approve, grant, add a device or a server, or recover.
 
-The format is v0.2, so that no device holds an older form when the sign-in flows arrive. A coordinator serves it from v0.3, with the sign-in providers, the passkeys, the console and its sessions, which this file does not specify, and until then no coordinator accepts a method change. The requirement words and the annotations are used as `README.md` says, and the corpus holds no case of this format, so every requirement ends with a reason that no vector exists.
+These formats are v0.2, so that no device holds an older form when the sign-in flows arrive. A coordinator serves them from v0.3, with the sign-in providers, the passkeys, the console and its sessions, which this file does not specify, and until then no coordinator accepts a console token or a method change. The requirement words and the annotations are used as `README.md` says, and the corpus holds no case of these formats, so every requirement ends with a reason that no vector exists.
 
 ## Terms
 
-The console is the coordinator's web page, on a name of its own. A console session is a session of 1 browser in the console, which the coordinator makes after a sign-in and records with the method that made it. A sign-in method is a provider identity or a passkey. A provider identity is the pair of a provider, which is `apple`, `github` or `google`, and the provider's stable subject for the person, which is the `sub` of Apple and Google and the numeric user ID of GitHub. A passkey is a WebAuthn credential that the coordinator registered, named by its credential ID and its public key. The provider methods are the 3 providers together.
+The console is the coordinator's web page, on a name of its own. Its origin is the `console_url` of the services object of the device's verified policy head (`policydoc.md`), which the owner's admin keys sign, so moving the console is 1 publish and no device is re-pointed by hand. That publish needs the head's admin threshold and, when the head has a recovery key, a recovery key's signature, the first `console_url` of a tenant included (`policydoc.md`, "How many signatures a change needs" and "Recovery keys"). A device whose head has no `console_url` starts no console sign-in, and it never derives an origin from another field. A console session is a session of 1 browser in the console, which the coordinator makes after a sign-in and records with the method that made it. A sign-in method is a provider identity or a passkey. A provider identity is the pair of a provider, which is `apple`, `github` or `google`, and the provider's stable subject for the person, which is the `sub` of Apple and Google and the numeric user ID of GitHub. A passkey is a WebAuthn credential that the coordinator registered, named by its credential ID and its public key. The provider methods are the 3 providers together.
 
 The run of an add is the provider sign-in or the passkey registration that the owner's device starts to add a method, and in which the coordinator verifies the method and its attributes.
 
-The audience of a document is the audience of `readauth.md`: the tenant, the URL of the coordination service on the `api` name and its pin, in the 1 spelling that `readauth.md` gives. A device writes it from its account, and the coordinator compares it with the audience that it writes itself, byte for byte.
+The audience of a document is the audience of `readauth.md`: the tenant, the URL of the coordination service on the `api` name and its pin, in the 1 spelling that `readauth.md` gives. A device writes it from the services object of its verified head, and the coordinator compares it with the audience that it writes itself, byte for byte.
+
+## The console sign-in token
+
+A device of the owner, such as `tilism console` or the Mac app, signs a token with an admin key, and the browser that asked for it presents it to the coordinator. The token carries a challenge that the coordinator gave that browser, so a token works in that browser only, once, and only for 300 seconds after the challenge was made. It also names the console origin that the device opened, so a token made through any other origin is refused.
+
+### How it travels
+
+A token is written as a token of `readauth.md` is, `BASE64URL(D) "." BASE64URL(S)`, by the spelling rules of its section "How a token travels" (the 2 parts, the 1 spelling of each, the cap of 4,096 bytes on `S`, and verifying over the decoded bytes), except that `D` is at most 768 bytes after decoding. Its rules for a header, 1 line of it and the kinds of header, are not taken, because the token travels in no header. `D` is the console claims object and `S` is the armored SSHSIG signature over `D` in the namespace `tlmaccess-console`. The token takes the travel form, the audience and the limits of the document from `readauth.md` because it is a token of that kind that a browser carries instead of a request, so a later change to that form changes both together. The token travels in the fragment of the console's address, as "Getting a challenge" says, and so it reaches no server log and no `Referer` header.
+
+### The console claims object
+
+The document `D` is 1 canonical JSON object with every field required. It holds no other field, and a document that is not canonical, repeats a key, has an unknown or missing key, has a value of the wrong type or breaks a limit is `Malformed`.
+
+| Field | Type | Required | Limits | Meaning, and what absent means |
+|---|---|---|---|---|
+| `aud` | string | required | Audience, at most 224 bytes | The tenant and the coordination service that the token is for. Absent is refused. |
+| `chal` | string | required | Challenge | The challenge that the coordinator gave the browser that presents the token. Absent is refused. |
+| `exp` | integer | required | Greater than `iat` by 1 to 300 | The Unix time in seconds at which the token stops being valid, as in a read token. Absent is refused. |
+| `iat` | integer | required | Less than `exp` by 1 to 300 | The Unix time in seconds at which the device made the token, as in a read token. Absent is refused. |
+| `key` | string | required | Key fingerprint | The fingerprint of the admin key that signed, in the grammar of `readauth.md`. Absent is refused. |
+| `path` | string | required | Return path | The console page that the browser opens once it is signed in. Absent is refused. |
+| `site` | string | required | Service URL, at most 224 bytes | The console origin that the device opened in step 1 of "Getting a challenge", in the 1 spelling of a service URL in `policydoc.md`. Absent is refused. |
+
+The document has the limits of a call token in `readauth.md`, "Limits of the document", except for its size and its counts: it is at most 768 bytes, and it holds 7 entries and at most 8 values, counting the object itself. A document at the limit of every field is at most 766 bytes, counting an audience and a site of 224 bytes each, both times at 17 bytes, which is a minus sign and 16 digits, and a path of 128. The audience, the key fingerprint and the lifetime have the grammars of `readauth.md`, and so do the numbers. The `console_url` of a policy is at most 224 bytes (`policydoc.md`), so every console can be named in a token.
+
+A challenge is the unpadded base64 of exactly 32 bytes in the URL-safe alphabet of RFC 4648 section 5, in its 1 spelling, so it is 43 characters and the 2 unused bits of its last character are zero.
+
+A return path is 1 to 128 bytes. Its first byte is `/`, and its second byte, when it has one, is neither `/` nor `\`. Every byte is printable ASCII from 0x21 to 0x7E other than `"`, `#` and `\`, so the path names a page of the console's own origin and needs no escape in JSON. A device writes `/` when the owner names no page.
+
+A verifier MUST refuse a document or a claim that breaks any rule of this section with `Malformed`. (no vector: the corpus holds no token, and no open implementation verifies one)
+
+### Getting a challenge
+
+The challenge starts in the browser that will hold the session and reaches the device by a loopback redirect, as RFC 8252 section 7.3 describes for a native app. `CONSOLE` below is the console's origin as "Terms" gives it. A device that runs this flow MUST open the system's default browser, the one that will hold the session, and not a browser of its own, as RFC 8252 section 8.12 advises. (no vector: the device's behaviour, which no corpus case holds)
+
+1. The device makes a state of 32 random bytes, written in the challenge grammar, and listens for HTTP on the address `127.0.0.1` alone, on a port that the system gives it. It opens the browser at `CONSOLE/signin/device?port=P&state=S`, where `P` is the port in decimal and `S` the state.
+2. The console reads a request of `/signin/device` whose query is exactly `port=P&state=S` in that spelling. It refuses, and redirects nowhere, a request whose query is not, whose `port` is not a decimal number from 1024 to 65535 written with no leading zero, or whose `state` is not in the challenge grammar. It refuses a request that carries a `Sec-Fetch-Site` header whose value is not `none`, or that is past the bound of its live challenges, with a redirect (303) to exactly `http://127.0.0.1:P/console?state=S&error=refused` and no challenge, so that the device learns that a browser with its state was turned away. Otherwise it makes a challenge of 32 random bytes, binds it to the browser that made the request, and answers with a page that shows the code of the challenge ("The sign-in code") and then navigates the browser to exactly `http://127.0.0.1:P/console?state=S&chal=C`, where `C` is the challenge in its grammar.
+3. The device reads a `GET` of `/console` whose query is `state=S&chal=C` or `state=S&error=refused` in that spelling, with `S` equal to its own state byte for byte and `C` in the challenge grammar, as a request with its state. It answers any other request with status 400, and it keeps listening until 300 seconds after step 1. The state is in the address that the device opened, which another user of the machine or malware may read from the process list, and the owner's own browser sends 1 request with the state, a refused one included, unless something holds it back, so a race usually shows as a second one.
+   1. The device acts on the first request with its state when that request has a challenge. A first request with `error=refused` ends the sign-in, the device answers it with status 400 and a page that says the sign-in ended, and it tells the owner that the console refused a browser.
+   2. When a second request with its state comes before the device answers with the token, the device answers both with status 400, discards any signature that it made, and tells the owner that 2 browsers asked for the same sign-in.
+   3. When one comes after the device answered with the token, the device answers it with status 400 and a page that says the sign-in ended, and tells the owner that another browser may hold the session.
+4. The device signs the console claims object for that challenge, with `CONSOLE` as `site`, with an admin key, and answers the request with a redirect (303) to `CONSOLE/signin/device/done#T`, where `T` is the token.
+5. The console page reads the token from the fragment, removes the fragment from the browser's history, and presents the token to the coordinator from its own origin, so the browser's binding goes with it.
+
+A device that runs this flow MUST take the console's origin only from the `console_url` of its verified head, and never from a flag, an environment variable or a page, so that what it opens and what `site` names is the console that the owner's keys signed. It reads `console_url` once, at step 1, and that origin is `CONSOLE` for every later step. When the verified head that it holds before the touch has another `console_url`, it ends the sign-in and tells the owner that the console moved, so it never signs for an origin other than the one it opened. (no vector: the device's behaviour, which no corpus case holds) A device that runs this flow MUST act on no request whose state is not its own, so that a challenge of another browser is never signed. (no vector: the device's behaviour, which no corpus case holds) A device that runs this flow MUST read requests as step 3 says, its sub-steps included. (no vector: the device's behaviour, which no corpus case holds)
+
+Before the touch, a device that runs this flow MUST ask for the code as "The sign-in code" says, and show that it signs 1 browser in to the console, with the console's origin, the tenant and the coordination service of `aud`, the return path and the lifetime, so that the owner sees what the touch is for. A device keeps the origin of the last console that it signed a browser in to. When `CONSOLE` differs from it, the device says so before the touch, names both origins, and signs only when the owner confirms the new one, so that a console that a stolen device moved, in a tenant with a threshold of 1 and no recovery key, shows at the owner's next sign-in on every other device, even after the owner removes the stolen key and carries `console_url` forward. A device that has signed no browser in to a console yet treats `CONSOLE` as new in the same way, so a device that joined after a move still asks. (no vector: the device's display, which no corpus case holds) A signer MUST NOT sign in `tlmaccess-console` with a read key, because a read key signs with no prompt. (no vector: a property of the signer, which no corpus case holds)
+
+A console MUST make every refusal of step 2, the one of a `Sec-Fetch-Site` that is not `none` included, so that a page of another site can't start a sign-in in the owner's browser. (no vector: the console's behaviour, which no corpus case holds) A browser sends `none` for an address that the device opened, and it sends no header at all when it is too old to know the header, which the console lets through. A console MUST send a browser to no address other than the ones step 2 gives, so that a sign-in can't be steered to another host. (no vector: the console's behaviour, which no corpus case holds) A console MUST bind each challenge to the browser that it gave it to, so that a token for that challenge is refused in any other browser. (no vector: needs a browser and the coordinator's store) How it binds a challenge, such as by a cookie, is the coordinator's design. A console MUST bound the live challenges that it holds and refuse a request past its bound as step 2 says, so that requests from anywhere can't fill its store, and the device of a turned-away browser hears of it. (no vector: the console's behaviour, which no corpus case holds; the bounds are the coordinator's design, #906)
+
+### The sign-in code
+
+The console shows the owner a code, and the owner types it into the device before the touch, so that the device signs only for the challenge of the browser in front of the owner. The code is a function of the challenge alone, so it changes no format. Its label is fixed, and a change to the code would be a new console flow, because a device and a console have no way to agree on another.
+
+```
+code = first 5 bytes of SHA-256(S("tlmaccess-console-code-v1") || S(chal))
+```
+
+`chal` is the 32 bytes that the challenge spells. `S` is that of `pairing.md`, "Encoding", and the code is written and shown as `pairing.md`, "The code", writes a code. Every implementation MUST compute the code by this formula and no other. (no vector: the corpus holds no console case, and the example below gives its bytes)
+
+A console MUST show the code of the challenge that it bound to a browser on the page of step 2, before that page navigates to the device, and MUST keep it shown while the navigation is pending, until the device answers. (no vector: the console's behaviour, which no corpus case holds) The sign-in code is neither a pairing code nor a confirmation code of `pairing.md`, so its rule that a console shows neither doesn't apply.
+
+The device checks the code in these steps, once it acts on a request with a challenge (step 3.1 of "Getting a challenge").
+
+1. It asks the owner for the code that the browser shows, and never shows its own.
+2. It reads the entry by `pairing.md`'s "Reading a typed code".
+3. It compares the entry with the code of the challenge in the request that it acts on, and signs when they are equal.
+4. An entry that differs signs nothing and counts 1 try, and the device asks again.
+5. At the 3rd entry that differs, the device MUST end the sign-in, answer the request with status 400 and a page that says the sign-in ended, and tell the owner that the codes didn't match.
+
+A device MUST make these steps, and MUST NOT show its own code. (no vector: the device's behaviour, which no corpus case holds)
+
+When another browser's request reached the device first, by any way of holding the owner's browser back, the device holds the code of that browser's challenge, and the owner types the code that their own browser shows, or none, so the device signs nothing. The owner can't sign by clicking through, because the device never shows its code. That holds whether the owner's browser was refused, rate-limited at the console's edge, or kept from the device's port. The second-request rule of step 3 and the refused redirect of step 2 stay as defence in depth.
+
+For the challenge of the example below, the 32 bytes 0x00 to 0x1F, the hash is `26a2f2682a9034113a3ad3799847a53e3351b57f778c43cd51044e039f6734be`, its first 5 bytes are `26a2f2682a`, and the code is `4THF-4T1A`.
+
+### Checking a token
+
+The coordinator checks a token in these steps, in this order, and the first that fails gives its refusal.
+
+1. It reads the token by the rules of "How it travels" and of "The console claims object". Otherwise `Malformed`.
+2. The `TENANT` of `aud` names a tenant that it holds, and `aud` equals, byte for byte, the audience that it writes for that tenant and 1 of its coordination services, as step 1 of "What a call holds a token to" in `readauth.md` says. Otherwise `Audience`.
+3. `site` equals, byte for byte, the `console_url` of the tenant's stored head, which is the origin that the console serves for that tenant, and the `Origin` header of the request that presents the token equals `site`. Otherwise `Audience`.
+4. The time holds by step 3 of the same section of `readauth.md`. Otherwise `Expired` or `NotYetValid`.
+5. `chal` names a challenge that the coordinator made at most 300 seconds ago, that it gave the browser presenting the token, and that is not spent, and the coordinator spends it, testing and spending it in 1 atomic step. Otherwise `Challenge`.
+6. `key` names an admin key of the tenant, by the rules of the key fingerprint in `readauth.md`. The admin keys are those of the tenant's stored policy head, whether or not it has expired. A tenant with no head has no `console_url`, so step 3 has refused its tokens already. A read key, a delegate key and an agent key are not among them. A key that is no such admin key is `UntrustedKey`, and a key whose fingerprint differs from the claim is `Key`.
+7. The signature verifies by `sshsig.md` as 1 signature of a list, in `tlmaccess-console`, with that key as the only trusted key and a need of 1, both checks included. Otherwise the reason that `sshsig.md` gives.
+
+A coordinator MUST run these steps in this order. (no vector: the coordinator implements this, and the corpus holds no token) Step 5 comes before the signature, so that a browser with no live challenge never costs an `ssh-keygen` run. The challenge is spent there, and not after the signature, because only the browser that it was given to can present it, so nobody else can spend it, and a token that fails a later step costs that browser only a new sign-in.
+
+A coordinator MUST make a console session only from a token that passes every step, and MUST record on the session that a device-signed token made it, which admin key signed and the token's `site`. It MUST end the session when that key is no longer among the admin keys of step 6 of "Checking a token", or when its `site` is no longer the `console_url` of the tenant's stored head, so that a session made through a console that has since moved does not outlast the move. (no vector: the coordinator's sessions, which the corpus does not hold) It answers every refusal with the same result to the page and keeps the reason for its own log, as `readauth.md` says of its tokens.
+
+### Example
+
+The values are those of the worked example of `readauth.md`: the same key, tenant, coordination service and time. The console's origin is `https://console.example.com`. The challenge is the 32 bytes 0x00 to 0x1F, which is `AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8`, and the path is `/servers`. The document is 356 bytes long, written on 1 line, and its SHA-256 is `4e6bb8d8cf535775ad27587489e037dae487df4652c009a8bd8855fdfd5f1e00`.
+
+```
+{"aud":"0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77 https://coordinator.example.com:8443 sha256:abababababababababababababababababababababababababababababababab","chal":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8","exp":1800000300,"iat":1800000000,"key":"SHA256:+7Mp32er4lydoNiApNjjbYQK0PA6q+yZEYhxADwBN3M","path":"/servers","site":"https://console.example.com"}
+```
+
+Its `BASE64URL(D)` is these 475 characters.
+
+```
+eyJhdWQiOiIwYjljN2EwZS01ZDQxLTRjMWUtOWEzYi0yZjZkOGUxYzRhNzcgaHR0cHM6Ly9jb29yZGluYXRvci5leGFtcGxlLmNvbTo4NDQzIHNoYTI1NjphYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiIiwiY2hhbCI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHhBUkVoTVVGUllYR0JrYUd4d2RIaDgiLCJleHAiOjE4MDAwMDAzMDAsImlhdCI6MTgwMDAwMDAwMCwia2V5IjoiU0hBMjU2Ois3TXAzMmVyNGx5ZG9OaUFwTmpqYllRSzBQQTZxK3laRVloeEFEd0JOM00iLCJwYXRoIjoiL3NlcnZlcnMiLCJzaXRlIjoiaHR0cHM6Ly9jb25zb2xlLmV4YW1wbGUuY29tIn0
+```
 
 ## The sign-in method change document
 
@@ -98,28 +203,33 @@ A removal of a passkey whose credential ID is the 16 bytes 0x00 to 0x0F is 391 b
 {"aud":"0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77 https://coordinator.example.com:8443 sha256:abababababababababababababababababababababababababababababababab","change":"c0ffee00c0ffee00c0ffee00c0ffee00","credential":"AAECAwQFBgcICQoLDA0ODw","exp":1800000300,"iat":1800000000,"key_hash":"sha256:dbe9294bd0f0c2a9d0fec4885af43d4726b4447ade7d23d9e42849542af5a881","op":"remove","provider":"passkey"}
 ```
 
-## Evolving the format
+## Evolving the formats
 
-The format is verified by the coordinator alone, and a reader refuses an unknown field. So a new field of a method change ships to the coordinator before any device writes it, and so does a new value of `op` or `provider`, such as a tenant's own identity provider. A device's decoder that shows a document before it is signed takes the new field or value in the same release as the coordinator. A change that a reader would read differently is a new namespace.
+Each format is verified by the coordinator alone, and a reader refuses an unknown field. So a new field of a console token or a method change ships to the coordinator before any device writes it, and so does a new value of `op` or `provider`, such as a tenant's own identity provider. A device's decoder that shows a document before it is signed takes the new field or value in the same release as the coordinator. A change that a reader would read differently is a new namespace.
 
 ## Refusals
 
 | Reason | When a verifier gives it |
 |---|---|
-| `Malformed` | A document is not in its 1 spelling: over its size, not canonical JSON of the right fields, a field outside its grammar, a set of fields that the method change rules don't allow, or a lifetime outside 1 to 300 seconds. |
-| `Audience` | `aud` is not the audience that the coordinator writes for the tenant of the call and 1 of its coordination services. |
+| `Malformed` | A token or a document is not in its 1 spelling: over its size, not 2 strict base64 parts, not canonical JSON of the right fields, a field outside its grammar, a set of fields that the method change rules don't allow, or a lifetime outside 1 to 300 seconds. |
+| `Audience` | `aud` is not the audience that the coordinator writes for the tenant and 1 of its coordination services, or names a tenant that it doesn't hold, or a console token's `site` is not the `console_url` of the tenant's stored head or the `Origin` of the request that presents it. |
 | `Expired` | The coordinator's time, in whole seconds, is equal to or later than `exp`. |
 | `NotYetValid` | `iat` is more than 30 seconds later than the coordinator's time. |
+| `Challenge` | The challenge of a console token was not given to this browser, is more than 300 seconds old, or is spent. |
+| `Key` | The admin key that the coordinator holds for a console token's `key` has another fingerprint than the claim. |
 | `Method` | A method change does not apply: an add that differs from the coordinator's record of the run for its change ID, that has no such record, or of a method that a tenant already holds, or a removal of a method that the tenant does not hold or with other attributes than the tenant holds it with. |
 | `Spent` | The change ID of a method change is already spent. |
 
-The verification of the signature also gives the refusals of `sshsig.md`, among them `UntrustedKey` for a key that is no admin key of the tenant.
+The verification of a signature also gives the refusals of `sshsig.md`, among them `UntrustedKey` for a key that is no admin key of the tenant.
 
 ## Security considerations
 
-This file assumes an attacker who holds 1 of the owner's sign-in methods, an attacker who can make the owner's browser open a link, malware on the owner's machine that can use the read key, which signs with no prompt, and an attacker on the network. It does not defend against a hostile coordinator, which can make any session and add any method, nor against malware that the owner touches an admin key for.
+This file assumes an attacker who holds 1 of the owner's sign-in methods, another user of the owner's machine, an attacker who can make the owner's browser open a link, malware on the owner's machine that can use the read key, which signs with no prompt, and an attacker on the network. It does not defend against a hostile coordinator, which can make any session and add any method, nor against malware that the owner touches an admin key for.
 
-- Only admin keys sign a method change, and a signer refuses the namespace for a read key. So malware with the read key adds and removes no method, and every change costs the owner a touch on the device.
+- Only admin keys sign the 2 formats, and a signer refuses each namespace for a read key. So malware with the read key gets no session or method of its own signing, and every sign-in and change costs the owner a touch on the device.
+- The console token's challenge is bound to 1 browser and spent once. So an attacker's token can't sign the owner's browser in to the attacker's tenant (login CSRF), a token copied from the owner's screen or history fails in another browser, and a replay fails once the challenge is spent or 300 seconds old. The state of the loopback redirect keeps a page from feeding the device a challenge of its own browser. Another user of the machine, or malware, that reads the state from the process list can race the owner's browser, and the sign-in code makes the device wait for that browser's code, which the owner can't type, because the owner's browser shows another one, so the device signs nothing. When the owner's browser's request comes before the touch, the device also sees 2 requests and signs nothing.
+- The console refuses to start a sign-in from a request that another site made, by its `Sec-Fetch-Site`. So a page can't make the owner's browser fetch a challenge for a port that the page's accomplice on the machine listens on.
+- The console token names the console origin that the device opened, the device takes that origin only from its verified head, and the coordinator compares `site` with its own origin. So a link or a flag that points the device at another origin, which could fetch a real challenge for its own browser and relay it, gets a token that the coordinator refuses.
 - An add matches the coordinator's record of a run that a call authenticated by an owner device's key started under the same change ID. So a person who holds only a session can't start a run whose result the owner's device will be asked to sign, and an add signed for 1 run can't apply another run's method.
 - A removal needs the signature too. So a person who holds a session can't remove the owner's methods and keep the console with their own.
 - The document names the tenant in `aud`, a one-use change ID and a lifetime of at most 300 seconds. So an old signed add can't come back after the owner removed the method, and a change for 1 tenant can't be used on another that shares the key.
@@ -127,4 +237,4 @@ This file assumes an attacker who holds 1 of the owner's sign-in methods, an att
 - Ending a removed method's sessions means that removing a stolen method ends the thief's console access at once.
 - Spending a change ID only after every other check passed keeps a junk signature from burning the owner's.
 
-This remains open. The coordinator alone keeps the list of methods, so a device learns of a method that no signature added only by listing the signed changes, which is v0.3.
+These remain open. A process on the owner's machine that listens on a loopback port can still get a challenge bound to the owner's browser, when it can open that browser itself, as the device does, which makes a request whose `Sec-Fetch-Site` is `none`, or when a page of another site starts step 2 in a browser too old to send the header. It then answers with a token of its own tenant, which signs the owner's browser in to that tenant. This needs code running on the owner's machine, such as another local user's, and the owner then sees a console of a tenant that isn't theirs, with no access to the owner's own. The coordinator alone keeps the list of methods, so a device learns of a method that no signature added only by listing the signed changes, which is v0.3.

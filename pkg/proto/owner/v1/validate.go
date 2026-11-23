@@ -50,8 +50,11 @@ const (
 	// joinSignatures is the invite key's signature and the agent key's, both over the same bytes.
 	joinSignatures = 2
 
-	maxInviteDoc = 2 << 10
+	// The invite is at most 4,096 bytes and the join 2,048. The invite grows with its commits.
+	maxInviteDoc = agentdoc.MaxInvite
 	maxJoinDoc   = 2 << 10
+	// maxReveals is the most reveals of 1 invite, because each is a device's and a policy holds 16 read keys.
+	maxReveals = agentdoc.MaxSealRecipients
 	// maxSeal is the format's own cap of an invite's seal, so a stored seal over it is one that no opener accepts.
 	maxSeal = agentdoc.MaxSeal
 
@@ -539,14 +542,17 @@ func (x *CreateInviteResponse) Validate() error {
 	return CheckCreated(x.GetVerdict(), x.Refusal, x.InviteId, x.State != nil, int32(x.GetState()), InviteState_name)
 }
 
-// Validate refuses an invite document that is missing or over its cap, a seal over its cap, an unknown state, a join that
-// fails [CheckJoin] or disagrees with the state, and a bad joined_from. An absent invite is refused as one with no
-// document, because the getters answer for a nil receiver.
+// Validate refuses an invite document that is missing or over its cap, a seal over its cap, reveals that fail
+// [CheckReveals], an unknown state, a join that fails [CheckJoin] or disagrees with the state, and a bad joined_from. An
+// absent invite is refused as one with no document, because the getters answer for a nil receiver.
 func (x *StoredInvite) Validate() error {
 	if err := commonv1.ValidateSigned(x.GetInvite(), maxInviteDoc); err != nil {
 		return fmt.Errorf("invite: %w", err)
 	}
 	if err := checkSeal(x.GetSeal()); err != nil {
+		return err
+	}
+	if err := CheckReveals(x.GetReveals()); err != nil {
 		return err
 	}
 	if err := CheckEnum("state", int32(x.GetState()), InviteState_name); err != nil {
@@ -639,6 +645,48 @@ func (x *CancelInviteResponse) Validate() error {
 	}
 	return nil
 }
+
+// Validate refuses a device that is no account name and a reveal that is not exactly [agentdoc.NonceSize] bytes. Whether
+// the reveal meets the device's commitment is for the coordinator and the agent to check.
+func (x *InviteReveal) Validate() error { return checkReveal(x.GetDevice(), x.GetReveal()) }
+
+func checkReveal(device string, reveal []byte) error {
+	if !names.ValidAccount(device) {
+		return errors.New("device is not an account name")
+	}
+	if n := len(reveal); n != agentdoc.NonceSize {
+		return fmt.Errorf("reveal is %d bytes, want %d", n, agentdoc.NonceSize)
+	}
+	return nil
+}
+
+// CheckReveals refuses more than 16 reveals, a reveal that fails [InviteReveal.Validate], and 2 reveals with 1 device,
+// for a StoredInvite and for AgentService's GetInviteResponse. No reveal at all passes.
+func CheckReveals(reveals []*InviteReveal) error {
+	if n := len(reveals); n > maxReveals {
+		return fmt.Errorf("%d reveals, over the %d limit", n, maxReveals)
+	}
+	seen := make(map[string]bool, len(reveals))
+	for i, r := range reveals {
+		if err := r.Validate(); err != nil {
+			return fmt.Errorf("reveal %d: %w", i, err)
+		}
+		if seen[r.GetDevice()] {
+			return fmt.Errorf("reveal %d repeats device %s", i, r.GetDevice())
+		}
+		seen[r.GetDevice()] = true
+	}
+	return nil
+}
+
+func (x *RevealInviteRequest) Validate() error {
+	if err := CheckID(x.GetInviteId()); err != nil {
+		return err
+	}
+	return checkReveal(x.GetDevice(), x.GetReveal())
+}
+
+func (x *RevealInviteResponse) Validate() error { return CheckVerdict(x.GetVerdict(), x.Refusal) }
 
 func (*ListKeyListsRequest) Validate() error { return nil }
 

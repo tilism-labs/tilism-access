@@ -8,8 +8,14 @@ import (
 	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"errors"
+	"fmt"
 	"io"
+	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -30,6 +36,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/client/changes"
 	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
+	"github.com/tilism-labs/tilism-access/internal/client/coordinator/waittest"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/keys/keystest"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
@@ -50,21 +57,9 @@ import (
 )
 
 const (
-	helperEnv   = "TILISM_PUBLISH_TEST_HELPER"
 	tenant      = "123e4567-e89b-42d3-a456-426614174000"
 	otherTenant = "223e4567-e89b-42d3-a456-426614174000"
 )
-
-func TestMain(m *testing.M) {
-	if os.Getenv(helperEnv) == "1" {
-		args := os.Args[1:]
-		if i := slices.Index(args, "--"); i >= 0 {
-			args = args[i+1:]
-		}
-		os.Exit(signertest.Serve(args, os.Stdin, os.Stdout, os.Stderr))
-	}
-	os.Exit(m.Run())
-}
 
 // coordinatorFake is the coordination service's PublishPolicy and GetPolicy over the real Connect handler types. It holds a
 // call token to the call, the body that arrived and a key of the anchor, and a read token to the owner's read key, as a
@@ -77,17 +72,18 @@ type coordinatorFake struct {
 	verifier   *sshsig.OpenSSHVerifier
 	now        func() time.Time
 
-	calls           atomic.Int64
-	down            atomic.Bool
-	deny            atomic.Bool
-	refuse          atomic.Bool
-	version         atomic.Uint64
-	downPublish     atomic.Bool
-	afterStore      atomic.Pointer[func() error]
-	coordKeys       atomic.Pointer[ownerv1.GetCoordinatorKeysResponse]
-	coordKeysSays   atomic.Pointer[string]
-	coordKeysStatus atomic.Pointer[string]
-	answerRecords   atomic.Pointer[func([]*commonv1.Entry) (*ownerv1.OwnerServicePostRecordsResponse, error)]
+	calls                        atomic.Int64
+	down                         atomic.Bool
+	deny                         atomic.Bool
+	refuse                       atomic.Bool
+	version                      atomic.Uint64
+	downPublish                  atomic.Bool
+	policyLimited, grantsLimited atomic.Int64
+	afterStore                   atomic.Pointer[func() error]
+	coordKeys                    atomic.Pointer[ownerv1.GetCoordinatorKeysResponse]
+	coordKeysSays                atomic.Pointer[string]
+	coordKeysStatus              atomic.Pointer[string]
+	answerRecords                atomic.Pointer[func([]*commonv1.Entry) (*ownerv1.OwnerServicePostRecordsResponse, error)]
 	// onList runs on each call of ListRecords, endless gives every page a next cursor, and listFails makes it answer with an error. stalls makes
 	// it wait until the call's context ends, or for [stallLimit], and then answer with an empty list, as a slow service would.
 	onList    atomic.Pointer[func()]
@@ -145,7 +141,11 @@ func startCoordinator(t *testing.T, anchor []ssh.PublicKey, readKey ssh.PublicKe
 	if err != nil {
 		t.Fatal(err)
 	}
-	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	cert, err := coordinatorCert()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.calls.Add(1)
 		if f.down.Load() || (f.downPublish.Load() && strings.HasSuffix(r.URL.Path, "/PublishPolicy")) {
 			http.Error(w, "down", http.StatusServiceUnavailable)
@@ -166,12 +166,42 @@ func startCoordinator(t *testing.T, anchor []ssh.PublicKey, readKey ssh.PublicKe
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		next.ServeHTTP(w, r)
 	}))
+	ts.TLS = &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}}
+	ts.StartTLS()
 	t.Cleanup(ts.Close)
 	if f.service, err = svc.New(ts.URL, svc.LeafPin(ts.Certificate().Raw).String(), "", ""); err != nil {
 		t.Fatal(err)
 	}
 	return f
 }
+
+// coordinatorCert is the 1 certificate that every test coordinator serves, over an ECDSA P-256 key made once per test process,
+// because the RSA key of httptest.NewTLSServer costs about 10 s of handshakes under the race detector.
+var coordinatorCert = sync.OnceValues(func() (tls.Certificate, error) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	tpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: "publish-test-coordinator"},
+		NotBefore:    time.Unix(0, 0),
+		NotAfter:     time.Date(2084, time.January, 29, 16, 0, 0, 0, time.UTC),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		IPAddresses:  []net.IP{net.IPv4(127, 0, 0, 1), net.IPv6loopback},
+		DNSNames:     []string{"localhost"},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, &key.PublicKey, key)
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	leaf, err := x509.ParseCertificate(der)
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key, Leaf: leaf}, nil
+})
 
 // answerWithStatusLine writes a 502 with reason as its phrase and a body that is no JSON, by hand, because net/http
 // writes only the reason phrases that it knows.
@@ -274,6 +304,9 @@ func (f *coordinatorFake) PublishPolicy(_ context.Context, req *ownerv1.PublishP
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.requests = append(f.requests, req)
+	if limitHolds(&f.policyLimited) {
+		return nil, errLimit
+	}
 	if f.refuse.Load() {
 		why := ownerv1.Refusal_REFUSAL_QUORUM
 		return &ownerv1.PublishPolicyResponse{Verdict: ownerv1.UploadVerdict_UPLOAD_VERDICT_REFUSED, Refusal: &why, KeylistRefused: true}, nil
@@ -420,6 +453,9 @@ func (f *coordinatorFake) PublishGrants(_ context.Context, req *ownerv1.PublishG
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.grants = append(f.grants, req)
+	if limitHolds(&f.grantsLimited) {
+		return nil, errLimit
+	}
 	if answer := f.answerGrants.Load(); answer != nil {
 		return (*answer)(req)
 	}
@@ -612,64 +648,127 @@ func (f *coordinatorFake) GetHostReport(_ context.Context, req *ownerv1.GetHostR
 }
 
 type world struct {
-	admin               keys.Admin
-	paths               localstate.Paths
-	out                 *bytes.Buffer
-	co                  *coordinatorFake
-	logPath             string
-	life                time.Duration
-	republish           bool
-	verifier            *sshsig.OpenSSHVerifier
-	phone               ssh.Signer
-	read                ssh.Signer
-	countLife           time.Duration
-	backupFile, askpass string
-	backupPub           ssh.PublicKey
-	exe                 string
+	admin      keys.Admin
+	paths      localstate.Paths
+	out        *bytes.Buffer
+	co         *coordinatorFake
+	helper     *signerHelper
+	life       time.Duration
+	republish  bool
+	verifier   *sshsig.OpenSSHVerifier
+	phone      ssh.Signer
+	read       ssh.Signer
+	countLife  time.Duration
+	backupFile string
+	backupPub  ssh.PublicKey
+	ownBackup  bool
+	exe        string
+	slept      waittest.SleepLog
 }
+
+type worldOption func(*worldOptions)
+
+type worldOptions struct {
+	ownBackup bool
+}
+
+func passphraseBackup(o *worldOptions) { o.ownBackup = true }
 
 const backupPassphrase = "the passphrase of the backup key"
 
-// makeBackupFile stretches the key with 1 round, because a key of the default 16 rounds takes a second to open under the race
-// detector.
-func makeBackupFile(t *testing.T, path string) ssh.PublicKey {
+type keyFile struct {
+	file, pubFile []byte
+	pub           ssh.PublicKey
+}
+
+// sharedBackup is the backup key file that every world not testing the passphrase step copies, made once per test process.
+// The askpass program's answer for it is written once, so that no world changes it while another reads it.
+var sharedBackup = sync.OnceValues(func() (keyFile, error) {
+	dir, err := os.MkdirTemp("", "publish-backup-")
+	if err != nil {
+		return keyFile{}, err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	path := filepath.Join(dir, "backup")
+	pub, err := keygenBackup(context.Background(), path)
+	if err != nil {
+		return keyFile{}, err
+	}
+	k := keyFile{pub: pub}
+	if k.file, err = os.ReadFile(path); err != nil { //nolint:gosec // G304: the file ssh-keygen just made in a directory of this process's own
+		return keyFile{}, err
+	}
+	if k.pubFile, err = os.ReadFile(path + ".pub"); err != nil { //nolint:gosec // G304: as above
+		return keyFile{}, err
+	}
+	return k, writeAnswer(pub, backupPassphrase)
+})
+
+func copyBackupFile(t *testing.T, path string) ssh.PublicKey {
 	t.Helper()
-	keygen, err := exec.LookPath("ssh-keygen")
+	backup, err := sharedBackup()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(t.Context(), keygen, "-q", "-t", "ed25519", "-a", "1", "-N", backupPassphrase, "-C", "", "-f", path) //nolint:gosec // G204: the program is the ssh-keygen of the build image and the arguments are the test's own
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("ssh-keygen: %v: %s", err, out)
+	for name, raw := range map[string][]byte{path: backup.file, path + ".pub": backup.pubFile} {
+		if err := os.WriteFile(name, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	raw, err := os.ReadFile(path + ".pub") //nolint:gosec // G304: the file ssh-keygen just made in the test's own directory
+	return backup.pub
+}
+
+func makeBackupFile(t *testing.T, path string) ssh.PublicKey {
+	t.Helper()
+	pub, err := keygenBackup(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	pub, _, _, _, err := ssh.ParseAuthorizedKey(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
+	giveAnswer(t, pub, backupPassphrase)
 	return pub
 }
 
-func (w *world) askpassGives(t *testing.T, passphrase string) {
-	t.Helper()
-	w.writeAskpass(t, "#!/bin/sh\necho '"+passphrase+"'\n")
+// keygenBackup makes an ed25519 key file at path under backupPassphrase with ssh-keygen and returns its public key. The key
+// is stretched with 1 round, because the default 16 rounds take a second to open under the race detector.
+func keygenBackup(ctx context.Context, path string) (ssh.PublicKey, error) {
+	keygen, err := exec.LookPath("ssh-keygen")
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
+	}
+	cmd := exec.CommandContext(ctx, keygen, "-q", "-t", "ed25519", "-a", "1", "-N", backupPassphrase, "-C", "", "-f", path) //nolint:gosec // G204: the program is the ssh-keygen of the build image and the arguments are the test's own
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return nil, fmt.Errorf("ssh-keygen: %w: %s", err, out)
+	}
+	raw, err := os.ReadFile(path + ".pub") //nolint:gosec // G304: the file ssh-keygen just made in the test's own directory
+	if err != nil {
+		return nil, err
+	}
+	pub, _, _, _, err := ssh.ParseAuthorizedKey(raw)
+	return pub, err
 }
 
 func (w *world) askpassFails(t *testing.T) {
 	t.Helper()
-	w.writeAskpass(t, "#!/bin/sh\nexit 1\n")
+	w.mustOwnBackup(t)
+	giveAnswer(t, w.backupPub, "")
 }
 
-func (w *world) writeAskpass(t *testing.T, script string) {
+func (w *world) askpassAsked(t *testing.T) int {
 	t.Helper()
-	if err := os.WriteFile(w.askpass, []byte(script), 0o700); err != nil { //nolint:gosec // G306: a program that the test runs
-		t.Fatal(err)
+	w.mustOwnBackup(t)
+	return askedFor(t, w.backupPub)
+}
+
+func (w *world) mustOwnBackup(t *testing.T) {
+	t.Helper()
+	if !w.ownBackup {
+		t.Fatal("the world shares its backup key with other worlds: make it with passphraseBackup to change or count its answers")
 	}
 }
 
@@ -691,8 +790,12 @@ func p256Key(t *testing.T) ssh.PublicKey {
 	return p256Signer(t).PublicKey()
 }
 
-func newWorld(t *testing.T, fault string, mutate func(*keys.State)) *world {
+func newWorld(t *testing.T, fault string, mutate func(*keys.State), opts ...worldOption) *world {
 	t.Helper()
+	var o worldOptions
+	for _, opt := range opts {
+		opt(&o)
+	}
 	// A unix socket's path is limited to 103 bytes, and t.TempDir would put it under the name of the test.
 	dir, err := os.MkdirTemp("", "p") //nolint:usetesting // see above
 	if err != nil {
@@ -705,11 +808,8 @@ func newWorld(t *testing.T, fault string, mutate func(*keys.State)) *world {
 		}
 		return ""
 	}
-	logPath := filepath.Join(dir, "helper-calls")
-	t.Setenv(helperEnv, "1")
-	t.Setenv("GORACE", "atexit_sleep_ms=0") // the race detector would make the helper wait 1 s before each exit
-	t.Setenv(signertest.FaultEnv, fault)
-	t.Setenv(signertest.LogEnv, logPath)
+	helper := newSignerHelper(t, dir)
+	helper.set(t, signertest.FaultEnv, fault)
 	phoneSigner := p256Signer(t)
 	phoneKey := phoneSigner.PublicKey()
 	readPub, readPriv, err := ed25519.GenerateKey(rand.Reader)
@@ -726,19 +826,20 @@ func newWorld(t *testing.T, fault string, mutate func(*keys.State)) *world {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := &world{out: &bytes.Buffer{}, logPath: logPath, life: DefaultLife, verifier: verifier, phone: phoneSigner, read: readSigner,
+	w := &world{out: &bytes.Buffer{}, helper: helper, life: DefaultLife, verifier: verifier, phone: phoneSigner, read: readSigner,
 		co: startCoordinator(t, []ssh.PublicKey{phoneKey, signertest.PublicKey()}, readLine, verifier)}
 	w.co.admin = phoneSigner
 	w.backupFile = filepath.Join(dir, "keys", "backup-1")
-	w.backupPub = makeBackupFile(t, w.backupFile)
-	w.askpass = filepath.Join(dir, "askpass")
-	w.askpassGives(t, backupPassphrase)
+	w.ownBackup = o.ownBackup
+	if w.ownBackup {
+		w.backupPub = makeBackupFile(t, w.backupFile)
+	} else {
+		w.backupPub = copyBackupFile(t, w.backupFile)
+	}
 	w.exe = filepath.Join(dir, "ensure-stub")
 	if err := os.WriteFile(w.exe, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil { //nolint:gosec // G306: a script that the test runs, in its own temporary directory
 		t.Fatal(err)
 	}
-	t.Setenv("SSH_ASKPASS", w.askpass)
-	t.Setenv("SSH_ASKPASS_REQUIRE", "")
 	w.admin = keys.New(getenv)
 	w.admin.Terminal, w.admin.In, w.admin.Out, w.admin.Err = true, strings.NewReader("y\n"), w.out, w.out
 	if w.paths, err = localstate.Resolve(getenv, "", ""); err != nil {
@@ -748,7 +849,7 @@ func newWorld(t *testing.T, fault string, mutate func(*keys.State)) *world {
 		Keys: []keys.Key{
 			{Label: "phone", Pub: line(phoneKey), Storage: "device", Kind: "device"},
 			{Label: "mac", Pub: line(signertest.PublicKey()), Storage: signer.StorageSoftware, Kind: signer.StorageSoftware,
-				Signer: signer.Config{Kind: signer.KindExec, Cmd: []string{os.Args[0], "--"}, Pub: signertest.Pub()}},
+				Signer: signer.Config{Kind: signer.KindExec, Cmd: helper.cmd(), Pub: signertest.Pub()}},
 			// The backup key goes last, because the gate signs with the first key that has a signer, and a recovery key has
 			// none.
 			{Label: "backup-1", Pub: line(w.backupPub), Storage: signer.StorageSoftware, Kind: "recovery",
@@ -806,7 +907,7 @@ func (w *world) writePolicy(t *testing.T, text string) {
 
 func (w *world) publish(t *testing.T) error {
 	t.Helper()
-	return Publisher{Admin: w.admin, Life: w.life, Republish: w.republish, Verifier: w.verifier}.Publish(t.Context())
+	return Publisher{Admin: w.admin, Life: w.life, Republish: w.republish, Verifier: w.verifier, sleepOverride: w.slept.Sleep}.Publish(t.Context())
 }
 
 func (w *world) state(t *testing.T) keys.State {
@@ -820,7 +921,7 @@ func (w *world) state(t *testing.T) keys.State {
 
 func (w *world) asked(t *testing.T) []string {
 	t.Helper()
-	got, err := signertest.Signing(w.logPath)
+	got, err := signertest.Signing(w.helper.logPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -830,9 +931,10 @@ func (w *world) asked(t *testing.T) []string {
 const policyFile = "policy.yaml"
 
 func TestFirstPublishSendsTheFirstPolicyThatTheOwnerStateMakes(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "", nil)
 	approvals := t.TempDir()
-	t.Setenv(signertest.StateEnv, approvals)
+	w.helper.set(t, signertest.StateEnv, approvals)
 	if err := w.publish(t); err != nil {
 		t.Fatalf("publish: %v", err)
 	}
@@ -888,6 +990,7 @@ func TestFirstPublishSendsTheFirstPolicyThatTheOwnerStateMakes(t *testing.T) {
 // TestAFailedUploadSendsTheSavedPairWithANewToken holds that the retry asks the helper for nothing, because a helper that
 // keeps a baseline would refuse to sign version 1 again.
 func TestAFailedUploadSendsTheSavedPairWithANewToken(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "", nil)
 	w.co.down.Store(true)
 	if err := w.publish(t); err == nil {
@@ -912,6 +1015,7 @@ func TestAFailedUploadSendsTheSavedPairWithANewToken(t *testing.T) {
 // TestFirstPublishRefusals is the table of everything that stops the first publish. A refusal before the owner has
 // confirmed anything must not have started the helper, which is what asks for a key file's passphrase.
 func TestFirstPublishRefusals(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		fault     string
@@ -954,11 +1058,14 @@ func TestFirstPublishRefusals(t *testing.T) {
 		}, want: []string{"refused the call token", "refused this device's read key", "anchor must name it", "tenant create"}, helperRan: true, asked: firstAsked, saved: true},
 		{name: "an unreachable coordinator is told apart from a refused call token", prepare: func(_ *testing.T, w *world) { w.co.down.Store(true) },
 			want: []string{"could not be sent", "tilism publish sends it again"}, helperRan: true, asked: firstAsked, saved: true},
+		{name: "a service that always holds the policy back with resource_exhausted ends the publish after the retries", prepare: func(_ *testing.T, w *world) { w.co.policyLimited.Store(100) },
+			want: []string{"could not be sent", "tilism publish sends it again", "resource_exhausted"}, helperRan: true, asked: firstAsked, requests: 1 + coordinator.LimitRetries, saved: true},
 		{name: "an answer of another version than 1 is not recorded", prepare: func(_ *testing.T, w *world) { w.co.version.Store(4) },
 			want: []string{"answered version 4"}, helperRan: true, asked: firstAsked, requests: 1, saved: true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w := newWorld(t, tc.fault, tc.mutate)
 			if tc.prepare != nil {
 				tc.prepare(t, w)
@@ -974,7 +1081,7 @@ func TestFirstPublishRefusals(t *testing.T) {
 				}
 			}
 			_, statErr := os.Stat(filepath.Join(w.paths.Owner, localstate.PendingPublishFile))
-			_, logErr := os.Stat(w.logPath)
+			_, logErr := os.Stat(w.helper.logPath)
 			switch {
 			case (logErr == nil) != tc.helperRan:
 				t.Errorf("the helper was started = %v, want %v", logErr == nil, tc.helperRan)
@@ -1007,6 +1114,7 @@ func rewritePair(t *testing.T, w *world, edit func(*ownerv1.PublishPolicyRequest
 }
 
 func TestASavedPairThatTheOwnerStateHasLeftIsNotSent(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		change func(t *testing.T, w *world)
@@ -1039,6 +1147,7 @@ func TestASavedPairThatTheOwnerStateHasLeftIsNotSent(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w := newWorld(t, "", nil)
 			w.co.down.Store(true)
 			if err := w.publish(t); err == nil {
@@ -1086,6 +1195,7 @@ func (w *world) listSigners(t *testing.T, req *ownerv1.PublishPolicyRequest) []s
 }
 
 func TestFirstPublishHasEveryAdminKeySignTheKeyListOnItsOwn(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "", nil)
 	if err := w.publish(t); err != nil {
 		t.Fatalf("publish: %v", err)
@@ -1114,6 +1224,7 @@ func TestFirstPublishHasEveryAdminKeySignTheKeyListOnItsOwn(t *testing.T) {
 // TestAFirstPublishThatABackupKeyRefusesEndsBeforeTheDeviceSigns holds that every key is asked to sign the first key list
 // before the device's one signature of version 1, which a signer app that keeps a baseline would not give again.
 func TestAFirstPublishThatABackupKeyRefusesEndsBeforeTheDeviceSigns(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		mutate  func(*keys.State)
@@ -1135,7 +1246,8 @@ func TestAFirstPublishThatABackupKeyRefusesEndsBeforeTheDeviceSigns(t *testing.T
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			w := newWorld(t, "", tc.mutate)
+			t.Parallel()
+			w := newWorld(t, "", tc.mutate, passphraseBackup)
 			if tc.prepare != nil {
 				tc.prepare(t, w)
 			}
@@ -1167,7 +1279,8 @@ func TestAFirstPublishThatABackupKeyRefusesEndsBeforeTheDeviceSigns(t *testing.T
 }
 
 func TestAKeptFirstPairThatLacksKeyListSignaturesIsCompletedAndNeverSignedAgain(t *testing.T) {
-	w := newWorld(t, "", nil)
+	t.Parallel()
+	w := newWorld(t, "", nil, passphraseBackup)
 	w.co.down.Store(true)
 	if err := w.publish(t); err == nil {
 		t.Fatal("publish succeeded against a coordinator that is down")
@@ -1206,6 +1319,7 @@ func TestAKeptFirstPairThatLacksKeyListSignaturesIsCompletedAndNeverSignedAgain(
 }
 
 func TestAKeptFirstPairWithAKeyListSignatureThatIsNotItsKeysIsRefused(t *testing.T) {
+	t.Parallel()
 	stranger := p256Signer(t)
 	tests := []struct {
 		name string
@@ -1225,6 +1339,7 @@ func TestAKeptFirstPairWithAKeyListSignatureThatIsNotItsKeysIsRefused(t *testing
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w := newWorld(t, "", nil)
 			w.co.down.Store(true)
 			if err := w.publish(t); err == nil {
@@ -1251,7 +1366,8 @@ func TestAKeptFirstPairWithAKeyListSignatureThatIsNotItsKeysIsRefused(t *testing
 }
 
 func TestALaterPublishKeepsOneKeyListSignatureAndAsksNoBackupKey(t *testing.T) {
-	w := publishedWorld(t)
+	t.Parallel()
+	w := publishedWorld(t, passphraseBackup)
 	w.askpassFails(t)
 	w.writePolicy(t, changedFile)
 	if err := w.publish(t); err != nil {

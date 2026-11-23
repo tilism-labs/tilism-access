@@ -1,0 +1,6 @@
+reason: forget the first policy you signed
+kind: Forget first policy
+headline: Forget the first policy you signed (version 1, sha256:5c198a1fdc0a28c0a24a02a404daa13229cbe7be186dfd611c04bb31b80bb187)? The coordinator refused it, and you will sign a new one
+change: (none)
+detail: version = 1
+detail: policy hash = sha256:5c198a1fdc0a28c0a24a02a404daa13229cbe7be186dfd611c04bb31b80bb187

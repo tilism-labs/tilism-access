@@ -29,6 +29,7 @@ var signerAnswers = []string{
 	"bad sign-record framing",
 	"refusing to sign this record",
 	"refusing to follow",
+	"denied by the owner",
 }
 
 const (
@@ -62,6 +63,8 @@ type SignerEntry struct {
 	Want   string `bundle:"want"`
 }
 
+type SignerManifest = manifestOf[SignerEntry]
+
 // SignerContext is a case's context file: what the helper knows beyond its stdin, its key and its baseline.
 type SignerContext struct {
 	// Now is the helper's clock in whole Unix seconds.
@@ -82,23 +85,18 @@ func (c SignerCase) File(role string) []byte { return c.files[role] }
 var contextLimits = canon.Limits{MaxBytes: 256, MaxDepth: 1, MaxKey: 8, MaxString: 16, MaxEntries: 2, MaxValues: 3, MaxHeld: 1 << 10}
 
 // LoadSigner returns the cases of the signer family from the embedded corpus, in manifest order. It fails as [Load]
-// does, with [ErrSignerCase] when a case breaks a rule of the family or 2 cases share an id, and when a context file is
-// not canonical, has a field the schema does not, or holds a clock that is not positive or a role that is not admin or
-// read.
-func LoadSigner() ([]SignerCase, error) { return loadSignerFS(corpus) }
+// does, with [ErrSignerCase] when a case breaks a rule of the family, and when a context file is not canonical, has a
+// field the schema does not, or holds a clock that is not positive or a role that is not admin or read.
+func LoadSigner() ([]SignerCase, error) { return LoadSignerFS(corpus) }
 
-func loadSignerFS(fsys fs.FS) ([]SignerCase, error) {
+// LoadSignerFS is [LoadSigner] over any file system whose root holds the families.
+func LoadSignerFS(fsys fs.FS) ([]SignerCase, error) {
 	read, err := readFamily[SignerEntry](fsys, "signer")
 	if err != nil {
 		return nil, err
 	}
 	cases := make([]SignerCase, 0, len(read))
-	seen := make(map[string]bool, len(read))
 	for _, r := range read {
-		if seen[r.entry.ID] {
-			return nil, fmt.Errorf("%w: the id %q is used twice", ErrSignerCase, r.entry.ID)
-		}
-		seen[r.entry.ID] = true
 		ctx, err := canon.DecodeChecked(r.files[roleContext], contextLimits, checkContext)
 		if err != nil {
 			return nil, fmt.Errorf("testvectors: signer case %q, context: %w", r.entry.ID, err)
@@ -123,7 +121,7 @@ func (e SignerEntry) caseID() string                   { return e.ID }
 func (e SignerEntry) caseFiles() canon.Entries[string] { return e.Files }
 
 var (
-	policyHash = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+	sha256Hash = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 	digestHex  = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	caseWords  = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 )
@@ -195,7 +193,7 @@ func signerCall(argv []string) (string, bool) {
 			return head, true
 		}
 	case "forget-first-publish":
-		if len(args) == 1 && policyHash.MatchString(args[0]) {
+		if len(args) == 1 && sha256Hash.MatchString(args[0]) {
 			return head, true
 		}
 	}

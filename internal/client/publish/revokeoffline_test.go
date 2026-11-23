@@ -98,6 +98,7 @@ func followedWorld(t *testing.T, edit ...func(*policydoc.Doc)) *revokeWorld {
 }
 
 func TestAnOfflineRevocationAsksTheCoordinationServiceNothing(t *testing.T) {
+	t.Parallel()
 	w := followedWorld(t)
 	store := w.readKeyStore(t)
 	store.OpenErr = errors.New("the read key is locked")
@@ -118,6 +119,7 @@ func TestAnOfflineRevocationAsksTheCoordinationServiceNothing(t *testing.T) {
 }
 
 func TestAnOfflineRevocationRefusesWhatItCannotSignFor(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		agent string
@@ -148,6 +150,7 @@ func TestAnOfflineRevocationRefusesWhatItCannotSignFor(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w := followedWorld(t)
 			tc.spoil(t, w)
 			asked := w.asked(t)
@@ -169,6 +172,7 @@ func TestAnOfflineRevocationRefusesWhatItCannotSignFor(t *testing.T) {
 }
 
 func TestAnOfflineRevocationSignsAnOwnerRecordUnderTheStoredHead(t *testing.T) {
+	t.Parallel()
 	w := followedWorld(t)
 	head, err := w.publisher().StateHead(t.Context(), w.paths, w.state(t))
 	if err != nil {
@@ -207,6 +211,7 @@ func TestAnOfflineRevocationSignsAnOwnerRecordUnderTheStoredHead(t *testing.T) {
 }
 
 func TestARevocationThatCannotBeKeptSaysNothingWasRevoked(t *testing.T) {
+	t.Parallel()
 	w := followedWorld(t)
 	blockHeldStore(t, w.world)
 	err := w.publisher().RevokeAgentOffline(t.Context(), botName)
@@ -219,6 +224,7 @@ func TestARevocationThatCannotBeKeptSaysNothingWasRevoked(t *testing.T) {
 }
 
 func TestAHeldRevocationSaysHeldAndIsNeverReportedAsRevoked(t *testing.T) {
+	t.Parallel()
 	fail := func([]*commonv1.Entry) (*ownerv1.OwnerServicePostRecordsResponse, error) {
 		return nil, errors.New("the store is down")
 	}
@@ -234,6 +240,7 @@ func TestAHeldRevocationSaysHeldAndIsNeverReportedAsRevoked(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			var w *revokeWorld
 			if tc.waits {
 				w = followedWorld(t, func(d *policydoc.Doc) { d.AdminThreshold = 2 })
@@ -282,6 +289,7 @@ func TestAHeldRevocationSaysHeldAndIsNeverReportedAsRevoked(t *testing.T) {
 }
 
 func TestAnOnlineRevocationWhoseFollowFailsNamesOfflineAndSignsNothing(t *testing.T) {
+	t.Parallel()
 	w := followedWorld(t)
 	w.co.down.Store(true)
 	asked := w.asked(t)
@@ -298,6 +306,7 @@ func TestAnOnlineRevocationWhoseFollowFailsNamesOfflineAndSignsNothing(t *testin
 }
 
 func TestAPublishPostsHeldRecordsFirstAndSettlesThem(t *testing.T) {
+	t.Parallel()
 	refusedQuorum := ownerv1.Refusal_REFUSAL_QUORUM
 	answer := func(w *world, verdict ownerv1.UploadVerdict, refusal *ownerv1.Refusal) {
 		f := func(entries []*commonv1.Entry) (*ownerv1.OwnerServicePostRecordsResponse, error) {
@@ -335,6 +344,7 @@ func TestAPublishPostsHeldRecordsFirstAndSettlesThem(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w := publishedWorld(t)
 			for ts := range tc.held {
 				w.holdOwnerRecord(t, uint64(ts+1))
@@ -370,6 +380,7 @@ func TestAPublishPostsHeldRecordsFirstAndSettlesThem(t *testing.T) {
 }
 
 func TestAPublishPostsTheOldestHeldRecordsFirst(t *testing.T) {
+	t.Parallel()
 	w := publishedWorld(t)
 	for ts := range 17 {
 		w.holdOwnerRecord(t, uint64(100-ts))
@@ -392,6 +403,7 @@ func TestAPublishPostsTheOldestHeldRecordsFirst(t *testing.T) {
 }
 
 func TestARevocationHeldAfterAFailedPostIsPostedByThePublishThatFollows(t *testing.T) {
+	t.Parallel()
 	w := newRevokeWorld(t)
 	fail := func([]*commonv1.Entry) (*ownerv1.OwnerServicePostRecordsResponse, error) {
 		return nil, errors.New("the store is down")

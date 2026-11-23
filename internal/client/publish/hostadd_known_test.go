@@ -76,6 +76,7 @@ func (a *addWorld) serveKeyDocFor(t *testing.T, key ssh.PublicKey, by ssh.Signer
 }
 
 func TestHostAddOnAKnownHost(t *testing.T) {
+	t.Parallel()
 	signed := []string{"sign-host-certs", "sign-publish"}
 	noKnownHosts := func(t *testing.T, a *addWorld, _ *HostAdd) { enroltest.Write(t, a.owner.KnownHosts, "") }
 	tests := []struct {
@@ -219,6 +220,7 @@ func TestHostAddOnAKnownHost(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			a := newAddWorld(t)
 			a.enrolledBy(t, tc.first)
 			h := a.args(t)
@@ -276,6 +278,7 @@ func TestHostAddOnAKnownHost(t *testing.T) {
 }
 
 func TestSignKeyDocAloneNeedsAPublishedBaseline(t *testing.T) {
+	t.Parallel()
 	admin := p256Signer(t)
 	report, _ := ed25519Signer(t)
 	doc, err := hostcert.NewKeyDoc(tenant, "web1", report.PublicKey(), time.Now())
@@ -291,6 +294,7 @@ func TestSignKeyDocAloneNeedsAPublishedBaseline(t *testing.T) {
 		{"an account with a published policy", gate.Baseline{Published: true}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			sig, err := signKeyDocAlone(gate.New(admin).WithBaseline(tc.baseline), doc)
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("signKeyDocAlone = %v, want %v", err, tc.want)

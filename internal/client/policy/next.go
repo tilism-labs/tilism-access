@@ -32,6 +32,7 @@ func NextSources(s keys.State, head policydoc.Doc, headHash string, now time.Tim
 		Tenant: s.Tenant, Version: head.Version + 1, Previous: headHash, Expires: now.Add(life).Unix(),
 		AdminKeys: policydoc.NewList(admin...), AdminThreshold: cmp.Or(s.Require, head.AdminThreshold), ReadKeys: nextReadKeys(s, head.ReadKeys, removed),
 		RoutineCA: head.RoutineCA, RoutineCAOperator: head.RoutineCAOperator, CAHost: head.CAHost, Services: head.Services,
+		Carried: carriedFrom(head),
 	}
 }
 

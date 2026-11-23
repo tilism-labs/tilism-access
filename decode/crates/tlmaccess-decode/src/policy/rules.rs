@@ -10,8 +10,9 @@ use super::document::Doc;
 use super::lookups::Lookups;
 use super::{agents, delegations, grants, hosts, roles, services, vendor};
 use crate::document::{
-    Claimed, Fault, SYNC_KEY_TYPES, check_expiry, check_labels, check_operator, check_seal_keys,
-    check_sync, check_tenant, check_version, claim_keys, require_type, threshold_fits,
+    Claimed, Fault, Reason, SYNC_KEY_TYPES, check_expiry, check_labels, check_operator,
+    check_recovery_cap, check_seal_keys, check_sync, check_tenant, check_version, claim_keys,
+    require_type, threshold_fits,
 };
 use crate::names::{check_hash, check_host_name};
 
@@ -56,9 +57,9 @@ fn header(doc: &Doc) -> Outcome {
     }
 }
 
-/// Rule 2. No key appears twice, in 1 field or in 2, a read key is `ssh-ed25519` or `ecdsa-sha2-nistp256`, and a sync
-/// key is `ssh-ed25519`. That every key field is a key line is checked as the document is typed, and the seal keys
-/// are held to their own rules after the keys.
+/// Rule 2. No key appears twice, in 1 field or in 2, a read key is `ssh-ed25519` or `ecdsa-sha2-nistp256`, a sync key
+/// is `ssh-ed25519`, and a revoked host key is not a FIDO key. That every key field is a key line is checked as the
+/// document is typed, and the seal keys are held to their own rules after the keys.
 fn keys(doc: &Doc) -> Outcome {
     let mut claimed = Claimed::default();
     claim_keys(&mut claimed, &doc.admin_keys, &doc.read_keys)?;
@@ -82,6 +83,18 @@ fn keys(doc: &Doc) -> Outcome {
     for key in &doc.break_glass {
         claimed.claim("a break-glass key", key)?;
     }
+    for key in &doc.revoked_host_keys {
+        if key.key_type().is_fido() {
+            return Err(Fault::new(
+                Reason::Key,
+                &format!(
+                    "a revoked host key may not be a {} key, because no host key is a FIDO key",
+                    key.key_type().name()
+                ),
+            ));
+        }
+        claimed.claim("a revoked host key", key)?;
+    }
     for (_, agent) in doc.agents.members() {
         claimed.claim("an agent's key", &agent.key)?;
     }
@@ -93,15 +106,17 @@ fn keys(doc: &Doc) -> Outcome {
     check_seal_keys(&claimed, &doc.read_keys)
 }
 
-/// Rule 3. The threshold is from 1 to the number of admin keys and at most 15, and the labels, kinds and devices fit
-/// together as `check_labels` says.
+/// Rule 3. The threshold is from 1 to the number of admin keys and at most 15, the labels, kinds and devices fit
+/// together as `check_labels` says, and at most 4 admin keys are recovery keys. The cap comes after the labels so that
+/// a label that is no account name stays `Name` when the cap is also broken.
 fn admin_keys(doc: &Doc) -> Outcome {
     if !threshold_fits(doc.admin_threshold, doc.admin_keys.len()) {
         return Err(Fault::invalid(
             "the admin threshold is not from 1 to the number of admin keys, and at most 15",
         ));
     }
-    check_labels(&doc.admin_keys, &doc.read_keys)
+    check_labels(&doc.admin_keys, &doc.read_keys)?;
+    check_recovery_cap(&doc.admin_keys)
 }
 
 /// Rule 6. A `ca_host` has a name that is a host name and goes with a `routine_ca`. That it writes both of its fields

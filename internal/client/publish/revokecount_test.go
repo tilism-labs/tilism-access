@@ -80,6 +80,7 @@ func (v *agentVerifications) VerifyAll(ctx context.Context, keys []ssh.PublicKey
 }
 
 func TestARevocationThatTheAgentRoleCannotTakeGoesAsAnOwnerRecord(t *testing.T) {
+	t.Parallel()
 	var (
 		agentNS     = bundle.NamespaceRevokeAgent
 		otherNS     = bundle.NamespaceRevokeNarrowing
@@ -144,6 +145,7 @@ func TestARevocationThatTheAgentRoleCannotTakeGoesAsAnOwnerRecord(t *testing.T) 
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w := newRevokeWorld(t)
 			w.co.page = 4
 			tc.setup(t, w)
@@ -173,6 +175,7 @@ func TestARevocationThatTheAgentRoleCannotTakeGoesAsAnOwnerRecord(t *testing.T) 
 }
 
 func TestARecordThatTheServiceListsManyTimesIsVerifiedOnce(t *testing.T) {
+	t.Parallel()
 	w := newRevokeWorld(t)
 	w.agentRecords(t, entriesPerRecord, w.read, w.botLine)
 	for range 9 {
@@ -191,6 +194,7 @@ func TestARecordThatTheServiceListsManyTimesIsVerifiedOnce(t *testing.T) {
 }
 
 func TestACountThatVerifiesPastItsDeadlineStopsAndSendsTheOwnerRecord(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		records  int
@@ -207,6 +211,7 @@ func TestACountThatVerifiesPastItsDeadlineStopsAndSendsTheOwnerRecord(t *testing
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w := newRevokeWorld(t)
 			w.agentRecords(t, tc.records, w.read, w.botLine)
 			advance := w.runningClock()

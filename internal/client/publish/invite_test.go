@@ -376,6 +376,7 @@ func (w *inviteWorld) joinFor(tok join.Token) (*commonv1.Entry, string, error) {
 func (w *inviteWorld) signatures(t *testing.T) int { return len(w.asked(t)) }
 
 func TestAgentInviteRefusesBeforeItSigns(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		prepare func(t *testing.T) *inviteWorld
@@ -446,6 +447,7 @@ func TestAgentInviteRefusesBeforeItSigns(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w := tc.prepare(t)
 			signed, requests := w.signatures(t), len(w.co.requests)
 			w.in.type_(tc.answer)
@@ -473,6 +475,7 @@ func (w *inviteWorld) matched(t *testing.T) (*InviteRun, join.Matched) {
 }
 
 func TestAgentInviteRunsFromTheSignedInviteToTheMatchedKey(t *testing.T) {
+	t.Parallel()
 	w := newInviteWorld(t)
 	signed := w.signatures(t)
 	run, m := w.matched(t)
@@ -503,6 +506,7 @@ func TestAgentInviteRunsFromTheSignedInviteToTheMatchedKey(t *testing.T) {
 }
 
 func TestAgentInviteCancelsAnOpenInviteForTheSameNameOnAYes(t *testing.T) {
+	t.Parallel()
 	w := newInviteWorld(t)
 	old, other := strings.Repeat("ab", 16), strings.Repeat("cd", 16)
 	w.inv.hold(old, inviteAgent, ownerv1.InviteState_INVITE_STATE_OPEN, w.clock.Now())
@@ -523,6 +527,7 @@ func TestAgentInviteCancelsAnOpenInviteForTheSameNameOnAYes(t *testing.T) {
 
 func TestTheInviteSecretLeavesThisDeviceOnlyInTheToken(t *testing.T) {
 	// The walk below covers the temporary directory, which on a CI runner is shared with every other job, so it is this test's own.
+	// Serial, because t.Setenv sets it for the whole process.
 	t.Setenv("TMPDIR", t.TempDir())
 	w := newInviteWorld(t)
 	run, _ := w.matched(t)
@@ -589,6 +594,7 @@ func TestTheInviteSecretLeavesThisDeviceOnlyInTheToken(t *testing.T) {
 }
 
 func TestAgentInviteWaitsForTheJoinWithoutTheOwnerLock(t *testing.T) {
+	t.Parallel()
 	w := newInviteWorld(t)
 	var mu sync.Mutex
 	var tries int
@@ -616,6 +622,7 @@ func TestAgentInviteWaitsForTheJoinWithoutTheOwnerLock(t *testing.T) {
 // TestAWrongCodeCancelsTheInviteWithTheReasonMismatch holds that the cancel reaches the service after the secret is gone,
 // so that no device can approve the invite whatever the cancel does.
 func TestAWrongCodeCancelsTheInviteWithTheReasonMismatch(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		typed  string
@@ -636,6 +643,7 @@ func TestAWrongCodeCancelsTheInviteWithTheReasonMismatch(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w := newInviteWorld(t)
 			run := w.started(t)
 			w.agentJoins(t, run)
@@ -694,6 +702,7 @@ func (w *inviteWorld) otherInvite(t *testing.T, run *InviteRun) *ownerv1.StoredI
 }
 
 func TestAgentInviteAsksForNoCodeUnlessTheJoinIsThisRunsAlone(t *testing.T) {
+	t.Parallel()
 	second := func(rows func(own []*ownerv1.InviteRow) []*ownerv1.InviteRow, next string) func(int, []*ownerv1.InviteRow) *ownerv1.ListInvitesResponse {
 		return func(n int, own []*ownerv1.InviteRow) *ownerv1.ListInvitesResponse {
 			resp := &ownerv1.ListInvitesResponse{Invites: own}
@@ -731,6 +740,7 @@ func TestAgentInviteAsksForNoCodeUnlessTheJoinIsThisRunsAlone(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w := newInviteWorld(t)
 			run := w.started(t)
 			w.agentJoins(t, run)
@@ -754,6 +764,7 @@ func TestAgentInviteAsksForNoCodeUnlessTheJoinIsThisRunsAlone(t *testing.T) {
 }
 
 func TestTheWaitForAJoinEndsAtTheInvitesExpiry(t *testing.T) {
+	t.Parallel()
 	const most = int(join.InviteLife/time.Second) + int(waitGrace/time.Second)
 	w := newInviteWorld(t)
 	w.inv.waitAnswer = func(n int, stored *ownerv1.StoredInvite) (*ownerv1.StoredInvite, error) {
@@ -776,6 +787,7 @@ func TestTheWaitForAJoinEndsAtTheInvitesExpiry(t *testing.T) {
 }
 
 func TestTheWaitEndsOnTheStatesThatEndAnInvite(t *testing.T) {
+	t.Parallel()
 	state := func(s ownerv1.InviteState) func(int, *ownerv1.StoredInvite) (*ownerv1.StoredInvite, error) {
 		return func(_ int, stored *ownerv1.StoredInvite) (*ownerv1.StoredInvite, error) {
 			stored.State = s
@@ -798,6 +810,7 @@ func TestTheWaitEndsOnTheStatesThatEndAnInvite(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w := newInviteWorld(t)
 			run := w.started(t)
 			w.agentJoins(t, run)
@@ -811,6 +824,7 @@ func TestTheWaitEndsOnTheStatesThatEndAnInvite(t *testing.T) {
 }
 
 func TestCreateInviteResendsTheSameBytesAndSignsOnce(t *testing.T) {
+	t.Parallel()
 	w := newInviteWorld(t)
 	w.inv.createFails = 1
 	signed := w.signatures(t)
@@ -826,6 +840,7 @@ func TestCreateInviteResendsTheSameBytesAndSignsOnce(t *testing.T) {
 }
 
 func TestALostCreateIsCancelledAfterTheRunsContextEnded(t *testing.T) {
+	t.Parallel()
 	w := newInviteWorld(t)
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
@@ -847,6 +862,7 @@ func TestALostCreateIsCancelledAfterTheRunsContextEnded(t *testing.T) {
 }
 
 func TestCreateInviteRefusalsSayWhatToDo(t *testing.T) {
+	t.Parallel()
 	answer := func(v ownerv1.UploadVerdict, why *ownerv1.Refusal, idOf func(string) string) func(*ownerv1.CreateInviteRequest) (*ownerv1.CreateInviteResponse, error) {
 		return func(req *ownerv1.CreateInviteRequest) (*ownerv1.CreateInviteResponse, error) {
 			inv, err := agentdoc.DecodeInvite(req.GetInvite().GetPayload())
@@ -887,6 +903,7 @@ func TestCreateInviteRefusalsSayWhatToDo(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w := newInviteWorld(t)
 			w.inv.createAnswer = tc.answer
 			run, err := w.invite(t, "")
@@ -905,13 +922,17 @@ func TestCreateInviteRefusalsSayWhatToDo(t *testing.T) {
 }
 
 func TestAKeyFromACancelledInviteSaysToRevokeIt(t *testing.T) {
+	t.Parallel()
 	serve := func(s ownerv1.InviteState) func(*ownerv1.StoredInvite) (*ownerv1.StoredInvite, error) {
 		return func(stored *ownerv1.StoredInvite) (*ownerv1.StoredInvite, error) {
 			stored.State = s
 			return stored, nil
 		}
 	}
-	var look *LookError
+	isLook := func(err error) bool {
+		_, ok := errors.AsType[*LookError](err)
+		return ok
+	}
 	tests := []struct {
 		name  string
 		serve func(*ownerv1.StoredInvite) (*ownerv1.StoredInvite, error)
@@ -922,14 +943,15 @@ func TestAKeyFromACancelledInviteSaysToRevokeIt(t *testing.T) {
 		{name: "cancelled", serve: serve(ownerv1.InviteState_INVITE_STATE_CANCELLED), want: "tilism agent revoke " + inviteAgent,
 			check: func(err error) bool { return errors.Is(err, ErrApprovedCancelled) }},
 		{name: "still joined", serve: serve(ownerv1.InviteState_INVITE_STATE_JOINED), want: "does not show its invite approved",
-			check: func(err error) bool { return errors.As(err, &look) }},
-		{name: "a service that can't be asked", want: "could not read the invite", check: func(err error) bool { return errors.As(err, &look) },
+			check: isLook},
+		{name: "a service that can't be asked", want: "could not read the invite", check: isLook,
 			serve: func(*ownerv1.StoredInvite) (*ownerv1.StoredInvite, error) {
 				return nil, connect.NewError(connect.CodeUnavailable, "down")
 			}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w := newInviteWorld(t)
 			run := w.started(t)
 			w.agentJoins(t, run)
@@ -946,6 +968,7 @@ func TestAKeyFromACancelledInviteSaysToRevokeIt(t *testing.T) {
 }
 
 func TestCloseCancelsOnlyAnInviteThatNeverReachedThePublish(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		prepare func(t *testing.T, w *inviteWorld) *InviteRun
@@ -977,6 +1000,7 @@ func TestCloseCancelsOnlyAnInviteThatNeverReachedThePublish(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w := newInviteWorld(t)
 			run := tc.prepare(t, w)
 			var err error

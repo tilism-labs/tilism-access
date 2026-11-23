@@ -28,8 +28,8 @@ pub(crate) use owner_keys::{
 };
 pub(crate) use role::{FIELDS as ROLE_FIELDS, read as read_role};
 pub(crate) use rules::{
-    CERT_KIND, DELEGATION_KINDS, POLICY_KIND, check_expiry, check_operator, check_sync,
-    check_tenant, check_version, threshold_fits, vendor_operated,
+    CERT_KIND, DELEGATION_KINDS, MAX_RECOVERY_KEYS, POLICY_KIND, check_expiry, check_operator,
+    check_recovery_cap, check_sync, check_tenant, check_version, threshold_fits, vendor_operated,
 };
 pub(crate) use typed::{
     Typed, entries, key_line, key_lines, non_zero, objects, optional, optional_key, string_lists,

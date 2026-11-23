@@ -33,6 +33,12 @@ const SYNC_12: (&str, &str) = (r#""routine_sync_hours":24"#, r#""routine_sync_ho
 const SYNC_8: (&str, &str) = (r#""routine_sync_hours":24"#, r#""routine_sync_hours":8"#);
 const SYNC_6: (&str, &str) = (r#""routine_sync_hours":24"#, r#""routine_sync_hours":6"#);
 
+/// An edit that adds a console URL, which takes the admin threshold to follow though the other services do not.
+const CONSOLE: (&str, &str) = (
+    r#","coordinator_pin""#,
+    r#","console_url":"https://console.example.test","coordinator_pin""#,
+);
+
 /// Edits that make an admin key a recovery key, by the label that `policy` gives its third, first and second signer.
 const RECOVERY_C: (&str, &str) = (
     r#""kind":"software","label":"backup-1""#,
@@ -496,12 +502,15 @@ fn an_entry_that_the_walk_refuses_leaves_the_baseline_where_it_was() {
             &a.twin_line(),
         )
     };
+    let console_added = policy(2, Some(&chain.v1), &[a, b, c], 2, &[CONSOLE]);
     let at_1 = policy(1, None, &[a, b, c], 1, &[]);
     // `c` is the recovery key of the head and no longer 1 of the document that follows it.
     let with_recovery = policy(1, None, &[a, b, c], 1, &[RECOVERY_C]);
     let without_recovery = policy(2, Some(&with_recovery), &[a, b, c], 1, &[]);
     // A raised threshold outvotes the recovery key, so it is against the recovery keys though they stay.
     let raised = policy(2, Some(&with_recovery), &[a, b, c], 2, &[RECOVERY_C]);
+    // A head with no recovery key has none to sign, so a version after the first can't designate one.
+    let designated_late = policy(2, Some(&at_1), &[a, b, c], 1, &[RECOVERY_C]);
     let garbage = "{}";
     let v2_signed_by_a = a.sign(POLICY, chain.v2.as_bytes());
     let not_the_signed_bytes = entry(chain.v2.as_bytes(), &[a.sign(POLICY, chain.v3.as_bytes())]);
@@ -584,6 +593,18 @@ fn an_entry_that_the_walk_refuses_leaves_the_baseline_where_it_was() {
             ),
         ),
         row(
+            "a console URL added that 1 of 3 admin keys signed",
+            followed_at(1, &chain.v1),
+            signed(POLICY, &console_added, &[a]),
+            chain_refusal(
+                2,
+                ChainStop::Quorum {
+                    signed: 1,
+                    needed: 2,
+                },
+            ),
+        ),
+        row(
             "a change against the recovery keys that no recovery key signed",
             followed_at(1, &with_recovery),
             signed(POLICY, &without_recovery, &[a]),
@@ -593,6 +614,12 @@ fn an_entry_that_the_walk_refuses_leaves_the_baseline_where_it_was() {
             "a raised threshold that its own 2 keys and no recovery key signed",
             followed_at(1, &with_recovery),
             signed(POLICY, &raised, &[a, b]),
+            chain_refusal(2, ChainStop::Recovery),
+        ),
+        row(
+            "a first recovery key designated after version 1 that every admin key signed",
+            followed_at(1, &at_1),
+            signed(POLICY, &designated_late, &[a, b, c]),
             chain_refusal(2, ChainStop::Recovery),
         ),
         row(

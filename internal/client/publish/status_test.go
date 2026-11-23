@@ -59,6 +59,7 @@ func older(d time.Duration) func(*hostreport.AppliedReport) {
 }
 
 func TestStatusLines(t *testing.T) {
+	t.Parallel()
 	other := bundle.RecordID([]byte("another document"))
 	tests := []struct {
 		name                   string
@@ -172,6 +173,7 @@ func TestStatusLines(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w := statusWorld(t)
 			if tc.prepare != nil {
 				tc.prepare(t, w)
@@ -219,6 +221,7 @@ func TestStatusLines(t *testing.T) {
 }
 
 func TestStatusHoldsTheFactsThatTheJSONIsMadeOf(t *testing.T) {
+	t.Parallel()
 	w := statusWorld(t)
 	if _, err := w.publishFile(t, "hosts: {web1: {tags: [web, db]}, web2: {}}\nroutine_sync_hours: 24\n"); err != nil {
 		t.Fatal(err)
@@ -263,7 +266,9 @@ func TestStatusHoldsTheFactsThatTheJSONIsMadeOf(t *testing.T) {
 }
 
 func TestStatusRefusesWhatItCannotTrustBeforeItShowsALine(t *testing.T) {
+	t.Parallel()
 	t.Run("a HOST that is an option of another program", func(t *testing.T) {
+		t.Parallel()
 		w := statusWorld(t)
 		calls := len(w.co.timeouts)
 		st, err := w.publisher().Status(t.Context(), StatusAsk{Hosts: []string{"web1", "-oProxyCommand=x"}})
@@ -273,6 +278,7 @@ func TestStatusRefusesWhatItCannotTrustBeforeItShowsALine(t *testing.T) {
 		}
 	})
 	t.Run("a service that serves an older document than this device recorded", func(t *testing.T) {
+		t.Parallel()
 		w := statusWorld(t)
 		if _, err := w.publishFile(t, serversChanged); err != nil {
 			t.Fatal(err)
@@ -286,6 +292,7 @@ func TestStatusRefusesWhatItCannotTrustBeforeItShowsALine(t *testing.T) {
 }
 
 func TestStatusExpectsTheTopOfADelegatedRun(t *testing.T) {
+	t.Parallel()
 	w, d := delegatedWorld(t)
 	w.serveSteps(t, d, 1)
 	st, err := w.publisher().Status(t.Context(), StatusAsk{Hosts: []string{"web1"}})
@@ -295,7 +302,9 @@ func TestStatusExpectsTheTopOfADelegatedRun(t *testing.T) {
 }
 
 func TestStatusSaysWhatTheAccountHasToSay(t *testing.T) {
+	t.Parallel()
 	t.Run("an account that published nothing", func(t *testing.T) {
+		t.Parallel()
 		w := newWorld(t, "", nil)
 		w.later(0)
 		st, err := w.publisher().Status(t.Context(), StatusAsk{})
@@ -315,6 +324,7 @@ func TestStatusSaysWhatTheAccountHasToSay(t *testing.T) {
 		{"a head that lapsed, when the caller stops at the lapse and no report is read", true, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w := statusWorld(t)
 			w.later(DefaultLife + time.Hour)
 			before := w.co.reportReads.Load()
@@ -328,6 +338,7 @@ func TestStatusSaysWhatTheAccountHasToSay(t *testing.T) {
 		})
 	}
 	t.Run("a signed policy that waits to be sent", func(t *testing.T) {
+		t.Parallel()
 		w := statusWorld(t)
 		file := filepath.Join(w.paths.Owner, localstate.PendingPublishFile)
 		if err := os.WriteFile(file, []byte("{}\n"), 0o600); err != nil {

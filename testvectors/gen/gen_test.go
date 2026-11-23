@@ -192,6 +192,16 @@ func tree(t *testing.T, root string) map[string]string {
 	return out
 }
 
+func familyTree(files map[string]string, root, family string) map[string]string {
+	out := map[string]string{}
+	for p, b := range files {
+		if rel, ok := strings.CutPrefix(p, filepath.Join(root, family)+string(filepath.Separator)); ok {
+			out[rel] = b
+		}
+	}
+	return out
+}
+
 func TestGenerateOnlyAddsWhatIsMissingAndFillsNewVersions(t *testing.T) {
 	v1 := testvectors.Version{ID: "OpenSSH_9.9p1", Service: "one", HashAlg: true}
 	v2 := testvectors.Version{ID: "OpenSSH_8.4p1", Service: "two"}
@@ -254,6 +264,26 @@ func TestGenerateOnlyAddsWhatIsMissingAndFillsNewVersions(t *testing.T) {
 		}
 	}
 	first := tree(t, root)
+
+	signerCases, err := testvectors.LoadSignerFS(os.DirFS(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := (&gen{root: root}).signerRows()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(signerCases) != len(rows) {
+		t.Errorf("signer has %d cases, want %d", len(signerCases), len(rows))
+	}
+	other := newRoot(t)
+	if err := generate(t, other, f, v1, v2); err != nil {
+		t.Fatal(err)
+	}
+	signerOne, signerTwo := familyTree(first, root, signerFamily), familyTree(tree(t, other), other, signerFamily)
+	if len(signerOne) == 0 || !mapsEqual(signerOne, signerTwo) {
+		t.Errorf("2 fresh roots hold the signer family differently: %d files and %d files", len(signerOne), len(signerTwo))
+	}
 
 	if err := generate(t, root, f, v1, v2); err != nil {
 		t.Fatal(err)

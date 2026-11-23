@@ -98,6 +98,13 @@ func parseRoot(p Pin, rootPEM string) (*x509.Certificate, error) {
 	return root, nil
 }
 
+// CanonicalURL is the one spelling of a service origin, for a field that names an origin with no pin, such as a policy's
+// console_url. It refuses what [New] refuses of a URL, and its error never quotes the input.
+func CanonicalURL(raw string) (string, error) {
+	canon, _, err := canonicalURL(raw)
+	return canon, err
+}
+
 // canonicalURL returns the one spelling of an origin and its host. A refusal says why and never quotes the input,
 // because the input may hold a password in its userinfo or a token in its query, and the error reaches logs.
 func canonicalURL(raw string) (canon, host string, err error) {

@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/crypto/ssh"
+
 	"github.com/tilism-labs/tilism-access/internal/client/changes"
 	"github.com/tilism-labs/tilism-access/internal/client/held"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
@@ -21,12 +23,32 @@ import (
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 )
 
-func (w *world) holdAfter(t *testing.T, prev *commonv1.Entry, edit func(*bundle.Grants)) *commonv1.Entry {
+func (w *world) backupSigner(t *testing.T) ssh.Signer {
+	t.Helper()
+	raw, err := os.ReadFile(w.backupFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backup, err := ssh.ParsePrivateKeyWithPassphrase(raw, []byte(backupPassphrase))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return backup
+}
+
+func (w *world) holdAfter(t *testing.T, prev *commonv1.Entry, edit func(*bundle.Grants), also ...ssh.Signer) *commonv1.Entry {
 	t.Helper()
 	g := grantsOf(t, prev)
 	g.Version, g.Previous, g.HostCert, g.HostCertKeep = g.Version+1, bundle.RecordID(prev.GetObject()), "", true
 	edit(&g)
 	entry := w.signedEntry(t, g)
+	for _, s := range also {
+		sig, err := sshsig.Sign(s, bundle.NamespaceGrants, entry.GetObject())
+		if err != nil {
+			t.Fatal(err)
+		}
+		entry.Sigs = append(entry.Sigs, sig)
+	}
 	if err := held.KeepGrants(w.paths.Owner, w.headDoc(t), []*commonv1.Entry{entry}); err != nil {
 		t.Fatal(err)
 	}
@@ -58,6 +80,7 @@ func (w *world) versionsAt(t *testing.T, server string) []uint64 {
 // TestPublishSendsHeldDocumentsAboveTheFloorFirst: a publish uploads the held documents above a server's floor, oldest
 // first, before it signs, so that no fork is signed beside a document that `host push` may have put on a host.
 func TestPublishSendsHeldDocumentsAboveTheFloorFirst(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		hold     func(t *testing.T, w *world, first *commonv1.Entry)
@@ -78,6 +101,7 @@ func TestPublishSendsHeldDocumentsAboveTheFloorFirst(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w, _ := serverWorld(t, "")
 			if _, err := w.publisher().PublishWithHashes(t.Context()); err != nil {
 				t.Fatal(err)
@@ -109,6 +133,7 @@ func TestPublishSendsHeldDocumentsAboveTheFloorFirst(t *testing.T) {
 // TestAHeldUploadStopsThePublishOnlyWhenTheServiceGaveNoVerdict: a refused held document does not stop the publish, which would keep an owner from a revocation,
 // while an upload with no verdict does, because the publish would sign a fork beside it.
 func TestAHeldUploadStopsThePublishOnlyWhenTheServiceGaveNoVerdict(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		prepare func(t *testing.T, w *world, first *commonv1.Entry)
@@ -138,6 +163,7 @@ func TestAHeldUploadStopsThePublishOnlyWhenTheServiceGaveNoVerdict(t *testing.T)
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w, _ := serverWorld(t, "")
 			if _, err := w.publisher().PublishWithHashes(t.Context()); err != nil {
 				t.Fatal(err)
@@ -170,6 +196,7 @@ func TestAHeldUploadStopsThePublishOnlyWhenTheServiceGaveNoVerdict(t *testing.T)
 }
 
 func TestAKeptPolicyThatTheServiceRefusedKeepsNoDocumentsOnTheNextRun(t *testing.T) {
+	t.Parallel()
 	w, _ := serverWorld(t, "")
 	if _, err := w.publisher().PublishWithHashes(t.Context()); err != nil {
 		t.Fatal(err)
@@ -192,6 +219,7 @@ func TestAKeptPolicyThatTheServiceRefusedKeepsNoDocumentsOnTheNextRun(t *testing
 }
 
 func TestAChangeThatWaitsForMoreKeysKeepsItsDocumentsWhereItSignsThem(t *testing.T) {
+	t.Parallel()
 	w, _ := serverWorld(t, "")
 	w.writePolicy(t, "hosts: {}\n")
 	w.phonePublishes(t, func(d *policydoc.Doc) { d.AdminThreshold = 2 })
@@ -210,6 +238,7 @@ func TestAChangeThatWaitsForMoreKeysKeepsItsDocumentsWhereItSignsThem(t *testing
 }
 
 func TestARerunOfAWaitingChangeSendsNoHeldDocumentBeforeItsPolicy(t *testing.T) {
+	t.Parallel()
 	w, _ := serverWorld(t, "")
 	now := time.Now()
 	w.admin.Now = func() time.Time { return now }
@@ -247,6 +276,7 @@ func TestARerunOfAWaitingChangeSendsNoHeldDocumentBeforeItsPolicy(t *testing.T) 
 }
 
 func TestAHeldDocumentSignedBelowTheThresholdOfTheDocumentItFollowsIsNotSentAfterAnotherDeviceCompletedTheChange(t *testing.T) {
+	t.Parallel()
 	w, _ := serverWorld(t, "")
 	now := time.Now()
 	w.admin.Now = func() time.Time { return now }
@@ -300,22 +330,26 @@ func TestAHeldDocumentSignedBelowTheThresholdOfTheDocumentItFollowsIsNotSentAfte
 }
 
 func TestAHeldDocumentIsCountedUnderTheThresholdOfTheDocumentItFollows(t *testing.T) {
+	t.Parallel()
 	const below = "1 signatures from the admin keys, and admin_threshold is 2"
 	tests := []struct {
 		name     string
 		from, to uint64
 		held     int
+		recovery bool
 		noPolicy bool
 		want     []uint64
 		said     string
 	}{
-		{"a threshold lowered from 2 to 1, which the floor's 2 still needs", 2, 1, 1, false, []uint64{1, 2}, below},
-		{"a threshold raised from 1 to 2, which the floor's 1 is met by", 1, 2, 1, false, []uint64{1, 2}, ""},
-		{"a threshold raised from 1 to 2, and a second document that follows the first's 2", 1, 2, 2, false, []uint64{1, 2}, below},
-		{"a threshold lowered from 2 to 1 and a floor that records no policy", 2, 1, 1, true, []uint64{1, 2}, "the floor records version 2 and no policy that it ties to"},
+		{"a threshold lowered from 2 to 1, which the floor's 2 still needs", 2, 1, 1, false, false, []uint64{1, 2}, below},
+		{"a threshold raised from 1 to 2, which the floor's 1 is met by", 1, 2, 1, true, false, []uint64{1, 2}, ""},
+		{"a threshold raised from 1 to 2, which no recovery key signed", 1, 2, 1, false, false, []uint64{1}, "no recovery key of the applied document signed"},
+		{"a threshold raised from 1 to 2, and a second document that follows the first's 2", 1, 2, 2, true, false, []uint64{1, 2}, below},
+		{"a threshold lowered from 2 to 1 and a floor that records no policy", 2, 1, 1, false, true, []uint64{1, 2}, "the floor records version 2 and no policy that it ties to"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w, _ := serverWorld(t, "")
 			now := time.Now()
 			w.admin.Now = func() time.Time { return now }
@@ -331,8 +365,12 @@ func TestAHeldDocumentIsCountedUnderTheThresholdOfTheDocumentItFollows(t *testin
 			w.nextPolicy(t, func(d *policydoc.Doc) { d.AdminThreshold = tc.to }, tc.from == 2)
 			w.publishWhileServersLag(t)
 			prev, _ := w.co.chainAt(t, "web1", len(w.versionsAt(t, "web1"))-1)
-			for range tc.held {
-				prev = w.holdAfter(t, prev, func(g *bundle.Grants) { g.AdminThreshold = tc.to })
+			for i := range tc.held {
+				var also []ssh.Signer
+				if tc.recovery && i == 0 {
+					also = append(also, w.backupSigner(t))
+				}
+				prev = w.holdAfter(t, prev, func(g *bundle.Grants) { g.AdminThreshold = tc.to }, also...)
 			}
 			if tc.noPolicy {
 				s := w.state(t)

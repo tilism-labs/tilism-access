@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use super::keys::read_view;
 use super::owner::moves;
 use crate::KeyLine;
-use crate::change::{RecoverySigners, identity_view};
+use crate::change::{identities, identity_view};
 use crate::policy::Doc;
 use crate::show::number;
 use crate::text::Text;
@@ -19,7 +19,8 @@ pub(crate) struct Need {
     /// How many admin keys the stored policy has.
     pub(crate) of: usize,
     /// Whether a recovery key of the stored policy must be among the signers, which a change against the recovery keys
-    /// asks when the stored policy has one.
+    /// asks when the stored policy or the document has one. A stored policy with none has none to sign, so a document
+    /// that designates the first recovery keys after it never meets this.
     pub(crate) recovery: bool,
     /// What the document's own admin keys must sign when the admin keys or the threshold change, and `None` otherwise.
     pub(crate) own: Option<Own>,
@@ -30,7 +31,8 @@ pub(crate) struct Need {
 pub(crate) enum Shortfall {
     /// Fewer distinct admin keys of the stored policy signed than `need`.
     Quorum { signed: usize, needed: u64 },
-    /// The change is against the recovery keys of the stored policy, which has one, and none of them signed.
+    /// The change is against the recovery keys, the stored policy or the document has one, and no recovery key of the
+    /// stored policy signed, which is always so when it has none.
     Recovery,
     /// The admin keys or the threshold change, and fewer of the document's own admin keys, by encoding, signed than its
     /// own threshold.
@@ -66,13 +68,6 @@ impl Need {
     /// of the stored policy`.
     pub(crate) fn text_of_stored(self) -> Text {
         self.worded(Some(" of the stored policy"))
-    }
-
-    /// Who must sign a change of the recovery keys: a recovery key when the stored policy has one, and otherwise its
-    /// admin threshold alone. A change of the recovery keys moves an admin key's kind or presence, which can take over a
-    /// server, so `signatures` is the stored policy's threshold whenever this is read.
-    pub(crate) fn recovery_signers(self) -> RecoverySigners {
-        RecoverySigners::of_head(self.recovery, self.signatures, self.of)
     }
 
     /// Whether `signers`, the signers of the change from `was` to `next` that this is the need of, meet each of the 3
@@ -154,30 +149,37 @@ impl Need {
 
 /// What the change from `head` to `next` needs.
 ///
-/// `need` is the head's threshold when the change can take over a server, and 1 for any other change. A change can take
-/// over a server when the admin keys differ (each key's encoding with its label and kind), the read keys differ (each
-/// key's identity with its device and seal key), the break-glass keys differ by identity, the owner's grants move, or
-/// the threshold differs in either direction. The admin keys compare by encoding because verifiers trust exact
-/// encodings, so rewriting an admin key as its FIDO twin is a change and rewriting a read key so is none.
+/// `need` is the head's threshold when the change can take over a server or trusts a stolen host key again, and 1 for
+/// any other change. That is when the admin keys differ (each key's encoding with its label and kind), the read keys
+/// differ (each key's identity with its device and seal key), the break-glass keys differ by identity, a revoked host
+/// key of `head` is not among those of `next` by identity, the owner's grants move, the console URL differs (an absent
+/// one included), or the threshold differs in either direction. The other services stay at 1, because the coordinator
+/// and the CA that they name can't grant access. The admin keys compare by encoding because verifiers trust exact
+/// encodings, so rewriting an admin key as its FIDO twin is a change and rewriting a read key so is none. Adding a
+/// revoked host key alone needs 1, so that the owner revokes a lost host key from 1 device at once.
 ///
-/// A recovery key of the head must sign when the head has one and the change is against the recovery keys: the
-/// recovery keys differ by encoding, or the threshold differs. The document's own threshold of its own keys must sign
-/// when the admin keys or the threshold differ.
+/// A recovery key of the head must sign when the change is against the recovery keys (they differ by encoding, or the
+/// threshold differs) and the head or `next` has one. A head with none has none to sign, so only a tenant's first
+/// document designates recovery keys, and a later one that designates the first is refused. The document's own
+/// threshold of its own keys must sign when the admin keys or the threshold differ.
 pub(crate) fn need(head: &Doc, next: &Doc) -> Need {
     let threshold_moves = head.admin_threshold != next.admin_threshold;
     let admin_keys_move = admin_encodings(head) != admin_encodings(next);
-    let takes_over = admin_keys_move
+    let quorum = admin_keys_move
         || threshold_moves
         || read_view(head).keys().ne(read_view(next).keys())
         || identity_view(&head.break_glass)
             .keys()
             .ne(identity_view(&next.break_glass).keys())
-        || !moves(head, next).is_empty();
-    let against_recovery = threshold_moves || recovery_encodings(head) != recovery_encodings(next);
+        || !identities(&head.revoked_host_keys).is_subset(&identities(&next.revoked_host_keys))
+        || !moves(head, next).is_empty()
+        || head.console_url() != next.console_url();
+    let (head_recovery, next_recovery) = (recovery_encodings(head), recovery_encodings(next));
+    let against_recovery = threshold_moves || head_recovery != next_recovery;
     Need {
-        signatures: if takes_over { head.admin_threshold } else { 1 },
+        signatures: if quorum { head.admin_threshold } else { 1 },
         of: head.admin_keys.len(),
-        recovery: against_recovery && head.recovery_keys().next().is_some(),
+        recovery: against_recovery && !(head_recovery.is_empty() && next_recovery.is_empty()),
         own: (admin_keys_move || threshold_moves).then_some(Own {
             signatures: next.admin_threshold,
             of: next.admin_keys.len(),

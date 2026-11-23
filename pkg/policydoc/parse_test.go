@@ -107,7 +107,7 @@ func largeDoc(t testing.TB) Doc {
 	}
 	d.ReadKeys = NewList(reads...)
 	d.RoutineCA, d.NarrowingKey, d.CAHost.RelayKey = nextKey(), nextKey(), nextKey()
-	d.SyncKeys, d.BreakGlass = keys(".sync_keys"), keys(".break_glass")
+	d.SyncKeys, d.BreakGlass, d.RevokedHostKeys = keys(".sync_keys"), keys(".break_glass"), keys(".revoked_host_keys")
 
 	tags := make([]string, caps[".hosts[].tags"])
 	for i := range tags {

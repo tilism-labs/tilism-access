@@ -215,6 +215,22 @@ fn add_host(name: &str) -> (String, String) {
     swap(last, &added)
 }
 
+/// The edit that gives the base document, which revokes no host key, the revoked host key `key`.
+fn revoke(key: &str) -> (String, String) {
+    swap(
+        r#"}],"roles""#,
+        &format!(r#"}}],"revoked_host_keys":[{}],"roles""#, json(key)),
+    )
+}
+
+/// The edit that gives the base document, which has no console, the console URL `url`.
+fn console(url: &str) -> (String, String) {
+    swap(
+        r#","coordinator_pin""#,
+        &format!(r#","console_url":"{url}","coordinator_pin""#),
+    )
+}
+
 /// The edit that adds the delegation `ops2`, with the key line `key`, after `ops`. It signs as root, for any command.
 fn new_delegation(key: &str) -> (String, String) {
     swap(
@@ -240,8 +256,6 @@ struct Row {
     shown: Vec<(&'static str, String)>,
     /// Parts of the change sentence.
     says: Vec<String>,
-    /// Parts that the change sentence never has.
-    never: Vec<&'static str>,
 }
 
 fn row(
@@ -259,7 +273,6 @@ fn row(
         need,
         shown,
         says: Vec::new(),
-        never: Vec::new(),
     }
 }
 
@@ -274,12 +287,6 @@ impl Row {
         let mut says = self.says;
         says.push(part);
         Self { says, ..self }
-    }
-
-    fn never_says(self, part: &'static str) -> Self {
-        let mut never = self.never;
-        never.push(part);
-        Self { never, ..self }
     }
 }
 
@@ -343,23 +350,46 @@ fn kinds() -> Vec<Row> {
             "this changes the recovery keys (1 removed). This change of the recovery keys needs a recovery key's signature: it removes recovery key {}.",
             fingerprint(ADMIN_KEY)
         )),
-        // The stored policy has no recovery key, so its admin threshold alone designates the first, and no recovery key's
-        // signature is asked.
+        // A key that comes in or goes out as an admin key of kind `recovery` is counted once, under the recovery keys, so
+        // the lead is not the admin keys.
         row(
-            "a first recovery key is designated",
+            "a new admin key is a recovery key",
             vec![swap(
-                r#""kind":"sk","label":"backup-1""#,
-                r#""kind":"recovery","label":"backup-1""#,
+                r#"}],"admin_threshold""#,
+                &format!(
+                    r#"}},{{"key":{},"kind":"recovery","label":"recovery-1"}}],"admin_threshold""#,
+                    json(&generated_key(45))
+                ),
             )],
             "the recovery keys",
-            ADMIN_CHANGE,
-            vec![("recovery key", format!("added {}", fingerprint(ADMIN_KEY)))],
+            "2 of 3 admin keys, a recovery key among them, and 2 of its own 4 admin keys",
+            vec![(
+                "recovery key",
+                format!("added {}", fingerprint(&generated_key(45))),
+            )],
         )
         .says(format!(
-            "this changes the recovery keys (1 added). This designates the first recovery keys, which needs only the admin threshold of 2 of 3 admin keys: it adds recovery key {}.",
+            "this changes the recovery keys (1 added). This change of the recovery keys needs a recovery key's signature: it adds recovery key {}.",
+            fingerprint(&generated_key(45))
+        )),
+        row(
+            "a recovery key goes out with its admin key",
+            vec![swap(
+                &format!(r#",{{"key":{},"kind":"sk","label":"backup-1"}}"#, json(ADMIN_KEY)),
+                "",
+            )],
+            "the recovery keys",
+            "2 of 3 admin keys, a recovery key among them, and 2 of its own 2 admin keys",
+            vec![("recovery key", format!("removed {}", fingerprint(ADMIN_KEY)))],
+        )
+        .against(vec![swap(
+            r#""kind":"sk","label":"backup-1""#,
+            r#""kind":"recovery","label":"backup-1""#,
+        )])
+        .says(format!(
+            "this changes the recovery keys (1 removed). This change of the recovery keys needs a recovery key's signature: it removes recovery key {}.",
             fingerprint(ADMIN_KEY)
-        ))
-        .never_says("needs a recovery key's signature"),
+        )),
         row(
             "the threshold is raised",
             vec![swap(r#""admin_threshold":2"#, r#""admin_threshold":3"#)],
@@ -410,6 +440,27 @@ fn kinds() -> Vec<Row> {
                 ),
             ],
         ),
+        row(
+            "a revoked host key is added",
+            vec![revoke(&generated_key(46))],
+            "the revoked host keys",
+            ONE,
+            vec![(
+                "revoked host key",
+                format!("added {}", fingerprint(&generated_key(46))),
+            )],
+        ),
+        row(
+            "a revoked host key is dropped",
+            vec![],
+            "the revoked host keys",
+            QUORUM,
+            vec![(
+                "revoked host key",
+                format!("removed {}", fingerprint(&generated_key(46))),
+            )],
+        )
+        .against(vec![revoke(&generated_key(46))]),
         row(
             "an owner grant stops covering a server",
             vec![swap(OWNER_GRANT, OWNER_GRANT_ON_S1)],
@@ -595,6 +646,16 @@ fn kinds() -> Vec<Row> {
                 "coordinator is now url https://coordinator2.example.test".to_owned(),
             )],
         ),
+        row(
+            "a console URL is added",
+            vec![console("https://console.example.test")],
+            "the services",
+            QUORUM,
+            vec![(
+                "console URL",
+                "added https://console.example.test".to_owned(),
+            )],
+        ),
     ]
 }
 
@@ -647,11 +708,6 @@ fn check_kind(row: &Row, base: &str) -> Result<(), String> {
     for part in &row.says {
         ensure(change.contains(part.as_str()), || {
             format!("{}: no {part:?} in {change}", row.name)
-        })?;
-    }
-    for part in &row.never {
-        ensure(!change.contains(part), || {
-            format!("{}: {part:?} in {change}", row.name)
         })?;
     }
     for (label, part) in &row.shown {
@@ -809,13 +865,82 @@ fn a_root_that_is_wrapped_again_is_no_change_and_another_url_is() {
     );
 }
 
+/// The fields that no v0.2 device writes: a co-signer reads in the change sentence each revoked host key that comes in
+/// or goes out, that a drop needs the stored threshold, and a console URL as it was and as it is.
+#[test]
+fn a_revoked_host_key_or_a_console_url_that_differs_is_shown_in_the_change_sentence() {
+    let base = base();
+    let revoked = fingerprint(&generated_key(45));
+    let with_key = edits(&base, &[revoke(&generated_key(45))]);
+    let with_console = edits(&base, &[console("https://console.example.test")]);
+    let cases = [
+        (
+            "an added revoked host key",
+            &base,
+            with_key.clone(),
+            format!(". It adds revoked host key {revoked}. It needs {ONE}."),
+        ),
+        (
+            "a dropped revoked host key",
+            &with_key,
+            base.clone(),
+            format!(
+                ". It stops revoking host key {revoked}, which needs the admin threshold of the stored version 1. It needs {QUORUM}."
+            ),
+        ),
+        (
+            "a console URL that changes",
+            &with_console,
+            edit(&with_console, "console.example", "console2.example"),
+            format!(
+                ". The console URL changes from https://console.example.test to https://console2.example.test. It needs {QUORUM}."
+            ),
+        ),
+    ];
+    let failures: Vec<String> = cases
+        .into_iter()
+        .filter_map(|(name, stored, next, says)| {
+            let decoded = describe(Some(&head(1, stored)), FRESH, &next_of(&next, stored)).unwrap();
+            let change = change_of(&decoded);
+            ensure(change.ends_with(&says), || format!("{name}: {change}")).err()
+        })
+        .collect();
+    all_rows_hold(&failures);
+}
+
+#[test]
+fn a_dropped_revoked_host_key_is_named_once_in_the_change_sentence() {
+    let base = base();
+    let key = generated_key(45);
+    let stored = edits(&base, &[revoke(&key)]);
+    let decoded = describe(Some(&head(1, &stored)), FRESH, &next_of(&base, &stored)).unwrap();
+    let change = change_of(&decoded);
+    let named = change.matches(&fingerprint(&key)).count();
+    assert_eq!(named, 1, "the key is named {named} times: {change}");
+}
+
+#[test]
+fn a_policy_with_nothing_stored_names_no_revoked_host_key_among_the_keys_it_brings_in() {
+    let decoded = describe(None, FRESH, &corpus_text("policy-accept-revoked-host-keys")).unwrap();
+    let change = decoded
+        .description()
+        .change()
+        .expect("a sentence of what is new");
+    assert!(change.contains("It brings in 8 keys: "), "{change}");
+    assert!(!change.contains("revoked host key"), "{change}");
+    assert!(
+        shows(&decoded, "revoked host key", "added SHA256:"),
+        "{:?}",
+        rows(&decoded)
+    );
+}
+
 #[test]
 fn every_kind_of_change_is_in_the_sentence_and_the_details_strongest_first() {
     // The rows that change a field that another row changes, or that would break a rule next to the others. A row against
     // another stored policy is left out too, because its edits are those of a next policy that follows that one.
-    const LEFT_OUT: [&str; 10] = [
+    const LEFT_OUT: [&str; 9] = [
         "an admin key has another kind",
-        "a first recovery key is designated",
         "the threshold is lowered",
         "a read key moves to another device",
         "an owner grant covers a server that only the new policy has",
@@ -836,9 +961,11 @@ fn every_kind_of_change_is_in_the_sentence_and_the_details_strongest_first() {
 
     let nouns = [
         "the admin keys",
+        "the recovery keys",
         "the admin threshold",
         "the read keys and seal keys",
         "the break-glass keys",
+        "the revoked host keys",
         "which servers the owner's grants cover",
         "the routine CA",
         "the narrowing key and the sync keys",
@@ -884,9 +1011,11 @@ fn every_kind_of_change_is_in_the_sentence_and_the_details_strongest_first() {
         labels,
         [
             "admin key",
+            "recovery key",
             "admin threshold",
             "read key",
             "break-glass key",
+            "revoked host key",
             "owner grants",
             "routine CA key",
             "narrowing key",
@@ -895,7 +1024,8 @@ fn every_kind_of_change_is_in_the_sentence_and_the_details_strongest_first() {
             "grant",
             "host",
             "delegation",
-            "service"
+            "service",
+            "console URL"
         ]
     );
 }
@@ -944,13 +1074,18 @@ fn a_policy_with_nothing_stored_counts_and_names_the_keys_that_come_in_and_flags
         r#""logs":{"account":"logs","groups":["systemd-journal"]}"#,
         r#""logs":{"account":"logs","groups":["docker"]}"#,
     );
-    let decoded = describe(None, FRESH, &edits(&vendor, &[reaching])).unwrap();
+    let designated = swap(
+        r#""kind":"sk","label":"backup-1""#,
+        r#""kind":"recovery","label":"backup-1""#,
+    );
+    let decoded = describe(None, FRESH, &edits(&vendor, &[reaching, designated])).unwrap();
     let change = decoded
         .description()
         .change()
         .expect("a sentence of what is new");
-    // 3 admin keys, 1 read key, 1 break-glass key, the routine CA key and 2 delegate keys in the list, which the count of
-    // 8 is of. The 2 agent keys have a sentence each after it, and the count leaves them out.
+    // 2 admin keys, 1 recovery key, 1 read key, 1 break-glass key, the routine CA key and 2 delegate keys in the list,
+    // which the count of 8 is of, so the recovery key is counted once. The 2 agent keys have a sentence each after it,
+    // and the count leaves them out.
     let start = "Nothing is stored on this Mac to compare it with, so everything in it is new. It brings in 8 keys: ";
     assert!(change.starts_with(start), "{change}");
     assert!(
@@ -958,7 +1093,7 @@ fn a_policy_with_nothing_stored_counts_and_names_the_keys_that_come_in_and_flags
         "{change}"
     );
     for (label, line) in [
-        ("admin key", ADMIN_KEY),
+        ("recovery key", ADMIN_KEY),
         ("read key", READ_KEY),
         ("break-glass key", BREAK_GLASS),
         ("routine CA key", ROUTINE_CA),

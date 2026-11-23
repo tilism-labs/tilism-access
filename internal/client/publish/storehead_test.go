@@ -17,6 +17,7 @@ import (
 )
 
 func TestAPublishLeavesTheStoredHeadAtTheStateHead(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		publish func(t *testing.T) *world
@@ -79,6 +80,7 @@ func TestAPublishLeavesTheStoredHeadAtTheStateHead(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w := tc.publish(t)
 			s := w.state(t)
 			head, err := w.publisher().StateHead(t.Context(), w.paths, s)
@@ -99,6 +101,7 @@ func TestAPublishLeavesTheStoredHeadAtTheStateHead(t *testing.T) {
 }
 
 func TestStoreOwnHeadStoresNothingThatTheChainRefuses(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		pair func(t *testing.T, w *world) policydoc.Signed
@@ -119,6 +122,7 @@ func TestStoreOwnHeadStoresNothingThatTheChainRefuses(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w := publishedWorld(t)
 			pair := tc.pair(t, w)
 			draft, err := policydoc.ParseDraft(pair.Doc)
@@ -140,6 +144,7 @@ func TestStoreOwnHeadStoresNothingThatTheChainRefuses(t *testing.T) {
 }
 
 func TestAPublishWhoseHeadCannotBeStoredIsStillPublished(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		world   func(t *testing.T) *world
@@ -154,6 +159,7 @@ func TestAPublishWhoseHeadCannotBeStoredIsStillPublished(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w := tc.world(t)
 			record := filepath.Join(w.paths.Owner, localstate.FollowerFile)
 			afterStore := func() error {

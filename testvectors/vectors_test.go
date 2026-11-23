@@ -62,6 +62,16 @@ func TestLoadRefusesWhatItCannotTrust(t *testing.T) {
 	}
 }
 
+func TestLoadRefusesTwoCasesWithOneID(t *testing.T) {
+	fsys := fstest.MapFS{
+		"f/a.txt":         {Data: []byte("a")},
+		"f/manifest.json": {Data: manifest(t, entry(t, "x", map[string]string{"msg": "a.txt"}), entry(t, "x", map[string]string{"msg": "a.txt"}))},
+	}
+	if _, err := LoadFS(fsys, "f"); !errors.Is(err, ErrDuplicateID) {
+		t.Errorf("LoadFS error = %v; want %v", err, ErrDuplicateID)
+	}
+}
+
 func TestLoadReadsEachFileForItsRole(t *testing.T) {
 	fsys := fstest.MapFS{
 		"keys/k.pub":      {Data: []byte("key")},

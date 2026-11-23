@@ -3,6 +3,7 @@ package keys
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
@@ -26,9 +27,9 @@ func CheckAllKeys(threshold, count int) error {
 	return nil
 }
 
-// Require asks that the next publish carry an admin threshold of n, which the owner state keeps until a publish that holds
-// it is accepted ([State.Accepted]). Once the head's threshold is over 1 it refuses any other threshold, and it refuses
-// while a signed pair or change waits ([Admin.lockedKeyChange]).
+// Require asks that the next publish carry an admin threshold of n, and the owner state keeps n until a publish that holds it is accepted ([State.Accepted]). It refuses while a signed
+// pair or change waits, and refuses any other threshold once the head's is over 1. When the head holds a recovery key, it tells the owner before saving that the change also needs that
+// key's signature.
 func (a Admin) Require(n int) error {
 	return a.lockedKeyChange(func(p localstate.Paths, s *State) error {
 		if !s.Published {
@@ -48,6 +49,12 @@ func (a Admin) Require(n int) error {
 		if head := s.headThreshold(); head > 1 && asked != head {
 			return CoSigningRefusal(int(head), "changing the admin threshold") //nolint:gosec // G115: a threshold is at most 15
 		}
+		// The warning comes before the save, because the saved threshold rides in every later publish until one carrying it is
+		// accepted.
+		if recovery := s.headRecoveryLabels(); len(recovery) > 0 && asked != s.headThreshold() {
+			a.say(a.Out, "A change of the threshold needs your recovery key %s to sign it as well, so that publish keeps the change on this device, and no command adds that signature to a kept change yet (#801). Every later publish waits for it until you run tilism key require %d, which takes the change back.\n",
+				strings.Join(recovery, " or "), s.headThreshold())
+		}
 		s.Require = asked
 		if err := Save(p.Owner, *s); err != nil {
 			return err
@@ -55,4 +62,14 @@ func (a Admin) Require(n int) error {
 		a.say(a.Out, "Your next publish asks for %d of your %d admin keys on every key change. Run tilism publish to sign it.\n", n, len(pubs))
 		return nil
 	})
+}
+
+func (s State) headRecoveryLabels() []string {
+	var out []string
+	for _, k := range s.Keys {
+		if k.Kind == kindRecovery && !k.Staged && !s.IsRemoving(k.Pub) {
+			out = append(out, k.Label)
+		}
+	}
+	return out
 }

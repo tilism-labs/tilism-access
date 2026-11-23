@@ -8,6 +8,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"golang.org/x/crypto/ssh"
@@ -121,6 +122,45 @@ func Need(head, doc policydoc.Doc, grants int) int {
 func Missing(head, doc policydoc.Doc, grants int, signers []ssh.PublicKey) int {
 	signed := head.AdminKeys.Len() - len(Unsigned(head, signers))
 	return max(0, Need(head, doc, grants)-signed)
+}
+
+// Lacking is what the change to doc still needs before it is sent: missing is [Missing] of signers, and once that is 0,
+// short is what policy, the keys that signed its policy, still fail ([policydoc.Shortfall]), a recovery key of the head
+// or the policy's own threshold. Both are zero for a change that has every signature that it needs.
+func Lacking(head, doc policydoc.Doc, grants int, signers, policy []ssh.PublicKey) (missing int, short error) {
+	if missing := Missing(head, doc, grants, signers); missing > 0 {
+		return missing, nil
+	}
+	return 0, policydoc.Shortfall(head, doc, policy)
+}
+
+// Awaits is the owner's words for the key that the change from head to doc still needs when [Lacking] gives short, as a
+// predicate that follows "Change c-... (version N)", and "" when short is nil. Any other error is its own text.
+func Awaits(head, doc policydoc.Doc, short error) string {
+	var s *policydoc.ShortError
+	switch {
+	case short == nil:
+		return ""
+	case !errors.As(short, &s):
+	case s.Count == 2 && len(head.RecoveryKeys()) == 0:
+		return "designates a recovery key, which only your first policy or a recovery key's signature can do, and your policy has no recovery key, so no key can sign it and it can only be dropped"
+	case s.Count == 2:
+		return fmt.Sprintf("needs your recovery key %s to sign it as well, because it changes your recovery keys or your admin threshold", strings.Join(recoveryLabels(head), " or "))
+	case s.Count == 3:
+		return fmt.Sprintf("needs %d of the admin keys that it names to sign it, so a key that it adds signs it as well", doc.AdminThreshold)
+	}
+	return "waits, because " + short.Error()
+}
+
+func recoveryLabels(head policydoc.Doc) []string {
+	recovery := head.RecoveryKeys()
+	var out []string
+	for _, k := range head.AdminKeys.All() {
+		if slices.Contains(recovery, k.Key) {
+			out = append(out, k.Label)
+		}
+	}
+	return out
 }
 
 func Unsigned(head policydoc.Doc, signers []ssh.PublicKey) []string {

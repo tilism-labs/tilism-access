@@ -48,6 +48,7 @@ func (w *agentWorld) file(t *testing.T) []byte {
 }
 
 func TestAnAgentPublishThatDoesNotHappenRestoresPolicyYAML(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		key    func(t *testing.T, w *agentWorld) string
@@ -59,6 +60,7 @@ func TestAnAgentPublishThatDoesNotHappenRestoresPolicyYAML(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w := newAgentWorld(t)
 			key := tc.key(t, w)
 			before, version, asked, requests := w.file(t), w.headDoc(t).Version, len(w.asked(t)), len(w.co.requests)
@@ -77,6 +79,7 @@ func TestAnAgentPublishThatDoesNotHappenRestoresPolicyYAML(t *testing.T) {
 }
 
 func TestAnAgentPublishCarriesTheGrantsWrittenForIt(t *testing.T) {
+	t.Parallel()
 	w := newAgentWorld(t)
 	w.writePolicy(t, serversChanged+"grants:\n  - {who: bot, as: deploy, on: web1}\n")
 	key, version, out := keyLineOf(t), w.headDoc(t).Version, w.out.Len()
@@ -129,6 +132,7 @@ func (w *inviteWorld) joinsAtTheFirstWait(t *testing.T, out *bytes.Buffer, code 
 }
 
 func TestAddAgentPublishesAKeyOnlyAfterItsCodeMatchedAndAnswersEachRefusalWithTheInvitesFate(t *testing.T) {
+	t.Parallel()
 	right := strings.ToLower
 	inviteOnly, invitePlusPublish := []string{"sign"}, []string{"sign", "sign-host-certs"}
 	tests := []struct {
@@ -158,6 +162,7 @@ func TestAddAgentPublishesAKeyOnlyAfterItsCodeMatchedAndAnswersEachRefusalWithTh
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w, aw := newAgentAddWorld(t)
 			if tc.prepare != nil {
 				tc.prepare(t, aw)
@@ -166,7 +171,7 @@ func TestAddAgentPublishesAKeyOnlyAfterItsCodeMatchedAndAnswersEachRefusalWithTh
 			w.admin.Out = &token
 			w.joinsAtTheFirstWait(t, &token, tc.code, tc.answer)
 			approvals := t.TempDir()
-			t.Setenv(signertest.StateEnv, approvals)
+			w.helper.set(t, signertest.StateEnv, approvals)
 			before, version := aw.file(t), w.headDoc(t).Version
 			err := w.publisher().AddAgent(t.Context(), w.name)
 			if (tc.wantErr == nil && tc.wantText == "") != (err == nil) || (tc.wantErr != nil && !errors.Is(err, tc.wantErr)) || (err != nil && !strings.Contains(err.Error(), tc.wantText)) {
@@ -210,6 +215,7 @@ func TestAddAgentPublishesAKeyOnlyAfterItsCodeMatchedAndAnswersEachRefusalWithTh
 }
 
 func TestAddAgentThatMeetsABusyLockAfterTheInviteWasSentIsALook(t *testing.T) {
+	t.Parallel()
 	w, _ := newAgentAddWorld(t)
 	var token bytes.Buffer
 	w.admin.Out = &token
@@ -234,6 +240,7 @@ func TestAddAgentThatMeetsABusyLockAfterTheInviteWasSentIsALook(t *testing.T) {
 }
 
 func TestPublishAgentRefusesAKeyThatThisRunsInviteDidNotApprove(t *testing.T) {
+	t.Parallel()
 	w, aw := newAgentAddWorld(t)
 	other, otherMatch := w.matched(t)
 	defer func() { _ = other.Close() }()

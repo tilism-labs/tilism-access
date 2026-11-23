@@ -1,7 +1,7 @@
 //! The words of the description: what the owner reads at the top of the prompt, in the change sentence and in the details.
 
 use super::need::Need;
-use super::report::{Action, Report};
+use super::report::{Action, Kind, Report};
 use crate::change::{ChangeKind, operator_name};
 use crate::description::{Description, Detail};
 use crate::head::Step;
@@ -173,15 +173,16 @@ fn compared(report: &Report, against: &Against) -> Text {
         against.need.text(),
         Text::fixed("."),
     ]);
-    Text::join([changes(report, &stored, against.need), needs])
+    Text::join([changes(report, &stored), needs])
 }
 
-/// What a document changed against the document that `was` names, such as `the stored version 3`, and `need` is what
-/// the change needs: the kinds of change strongest first, the recovery keys that come in and go out with who signs
-/// that, the other keys that come in and go out, the delegations that widen, and the roles that reach root. It is the
-/// change sentence of a description against a stored policy, and of a version that `follow` crossed, so that the owner
-/// reads both alike.
-pub(super) fn changes(report: &Report, was: &Text, need: Need) -> Text {
+/// What a document changed against the document that `was` names, such as `the stored version 3`: the kinds of change
+/// strongest first, the recovery keys that come in and go out with the recovery key's signature that they need, the
+/// other keys that come in and go out, a sentence for each revoked host key that stops being revoked, which needs the
+/// admin threshold of `was`, the delegations that widen, a console URL as it was and as it is, and the roles that reach
+/// root. It is the change sentence of a description against a stored policy, and of a version that `follow` crossed,
+/// so that the owner reads both alike.
+pub(super) fn changes(report: &Report, was: &Text) -> Text {
     let summary = if report.is_empty() {
         Text::join([
             Text::fixed("Nothing differs from "),
@@ -200,19 +201,26 @@ pub(super) fn changes(report: &Report, was: &Text, need: Need) -> Text {
     let adds = report.naming(Action::Added, " It adds ", ".");
     let told = report.told(Action::Added);
     let removes = report.naming(Action::Removed, " It removes ", ".");
-    let widens = report.naming(Action::Changed, " It widens ", ".");
-    Text::join(
-        [
-            Some(summary),
-            report.recovery(&need.recovery_signers()),
-            adds,
-            told,
-            removes,
-            widens,
-            flags(report),
-        ]
+    let drops = report
+        .told_of(Kind::RevokedHostKeys, Action::Removed)
         .into_iter()
-        .flatten(),
+        .map(|stops| {
+            Text::join([
+                Text::fixed(" "),
+                stops,
+                Text::fixed(", which needs the admin threshold of "),
+                was.clone(),
+                Text::fixed("."),
+            ])
+        });
+    let widens = report.naming(Action::Changed, " It widens ", ".");
+    let changed = report.told(Action::Changed);
+    Text::join(
+        [Some(summary), report.recovery(), adds, told, removes]
+            .into_iter()
+            .flatten()
+            .chain(drops)
+            .chain([widens, changed, flags(report)].into_iter().flatten()),
     )
 }
 

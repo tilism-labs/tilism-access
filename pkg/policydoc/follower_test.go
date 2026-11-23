@@ -80,7 +80,7 @@ func rotate(d *Doc) {
 }
 
 func rotating(t *testing.T) []link {
-	return chain(t, step{nothing, []int{1, 2}}, step{rotate, []int{1, 2}}, step{narrowing(33), []int{40}}, step{narrowing(34), []int{41}})
+	return chain(t, step{nothing, []int{1, 2}}, step{rotate, []int{1, 2, 40, 41}}, step{narrowing(33), []int{40}}, step{narrowing(34), []int{41}})
 }
 
 type fakeCoordinator struct {
@@ -198,7 +198,7 @@ func TestFollowerResumesFromTheLastSavedHeadAfterARestart(t *testing.T) {
 
 func TestFollowerRefuses(t *testing.T) {
 	rotated := rotating(t)
-	forked := chain(t, step{nothing, []int{1, 2}}, step{rotate, []int{1, 2}}, step{narrowing(35), []int{40}})
+	forked := chain(t, step{nothing, []int{1, 2}}, step{rotate, []int{1, 2, 40, 41}}, step{narrowing(35), []int{40}})
 	otherFirst := chain(t, step{func(d *Doc) { d.Expires++ }, []int{1, 2}})
 	replaceFirstKey := func(d *Doc) {
 		d.AdminKeys = NewList(append([]AdminKey{{Key: keyN(50), Label: "laptop", Kind: "se"}}, items(d.AdminKeys)[1:]...)...)
@@ -211,6 +211,14 @@ func TestFollowerRefuses(t *testing.T) {
 	}
 	skipped := slices.Clone(rotated[:3])
 	skipped[2] = rotated[3]
+	notAPolicy := append(chain(t, step{nothing, []int{1, 2}}), func() link {
+		raw := []byte("not a policy document")
+		sig, err := sshsig.Sign(signerN(30), Namespace, raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return link{Signed: Signed{Doc: raw, Sigs: [][]byte{sig}}}
+	}())
 	for _, row := range []struct {
 		name      string
 		served    []link
@@ -228,6 +236,7 @@ func TestFollowerRefuses(t *testing.T) {
 	}{
 		{name: "a third version signed by 2 keys of the second", served: ousted(2, 3), anchorAt: 2, wantHead: 3},
 		{name: "a third version that the key that the second one ousted signs", served: ousted(1, 2), anchorAt: 2, want: ErrQuorum, wantHead: 2},
+		{name: "a version that is no policy document and that only a key outside the head signs", served: notAPolicy, anchorAt: 1, want: sshsig.ErrUntrustedKey, wantHead: 1},
 		{name: "a fetch that serves version 4 as version 3", served: skipped, anchorAt: 1, saved: 2, want: ErrChain, wantHead: 2},
 		{name: "a coordinator that serves another document as the held version", served: forked, anchored: rotated, anchorAt: 1, saved: 3, want: ErrChain, wantHead: 3},
 		{name: "a coordinator that serves another document as the anchored version", served: otherFirst, anchored: rotated, anchorAt: 1, want: ErrChain},

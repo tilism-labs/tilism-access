@@ -29,11 +29,25 @@ pub(crate) fn push_identities<K: ChangeKind>(
     old: &[KeyLine],
     new: &[KeyLine],
 ) {
+    push_identities_apart(report, kind, label, old, new, |_| false);
+}
+
+/// [`push_identities`], except for each key that comes in or goes out for which `apart` holds, which another kind
+/// tallies. It is for the admin keys of a grants document, whose recovery keys are the recovery keys' own
+/// ([`push_recovery_keys`]), so that a key is counted once.
+pub(crate) fn push_identities_apart<K: ChangeKind>(
+    report: &mut Report<K>,
+    kind: K,
+    label: &'static str,
+    old: &[KeyLine],
+    new: &[KeyLine],
+    apart: impl Fn(&KeyLine) -> bool,
+) {
     let delta = Delta::between(&identity_view(old), &identity_view(new));
-    for (_, line) in delta.added {
+    for (_, line) in delta.added.into_iter().filter(|(_, line)| !apart(line)) {
         report.push_added_key(kind, label, line, key(line));
     }
-    for (_, line) in delta.removed {
+    for (_, line) in delta.removed.into_iter().filter(|(_, line)| !apart(line)) {
         report.push_removed_key(kind, label, line, key(line));
     }
 }

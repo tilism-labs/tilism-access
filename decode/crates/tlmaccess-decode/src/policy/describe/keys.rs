@@ -1,6 +1,6 @@
 //! The keys of a policy and what a change of them is: the views that the quorum rule compares (policydoc.md, "How many
 //! signatures a change needs"), and the rows for the admin keys, the threshold, the read keys, the break-glass keys, the
-//! routine CA and the keys of the coordinator.
+//! revoked host keys, the routine CA and the keys of the coordinator.
 //!
 //! Every set of keys is compared by [`KeyLine::identity`], so a key and its FIDO twin are 1 key and a key with another
 //! comment is the same key. An admin key that is rewritten as its twin is still 1 key, and it is a key that changed,
@@ -10,8 +10,8 @@ use std::collections::BTreeMap;
 
 use super::report::{Action, Kind, Report};
 use crate::change::{
-    Delta, Shown, now_differing, push_identities, push_recovery_keys, push_single, push_sync_hours,
-    push_threshold, which_differ,
+    Delta, Shown, identity_view, now_differing, push_identities, push_recovery_keys, push_single,
+    push_sync_hours, push_threshold, which_differ,
 };
 use crate::policy::{AdminKey, CaHost, Doc, ReadKey};
 use crate::show::{fields, joined, key, optional, sentence_list};
@@ -190,18 +190,52 @@ pub(super) fn compare(report: &mut Report, old: &Doc, new: &Doc) {
     );
 }
 
+/// Writes a row for each revoked host key that `new` adds or drops against `old`, by identity. The change sentence names
+/// each of them only against a stored policy: with none stored, every key of `new` is new, and a list of the keys that
+/// the document brings in would count a key that no device trusts.
+pub(super) fn revoked_host_keys(report: &mut Report, old: Option<&Doc>, new: &Doc) {
+    const LABEL: &str = "revoked host key";
+    let held = old.map_or(&[][..], |old| old.revoked_host_keys.as_slice());
+    let delta = Delta::between(&identity_view(held), &identity_view(&new.revoked_host_keys));
+    for (action, lines) in [
+        (Action::Added, delta.added),
+        (Action::Removed, delta.removed),
+    ] {
+        for (_, line) in lines {
+            report.push(Kind::RevokedHostKeys, action, LABEL, key(line));
+            if old.is_some() {
+                if action == Action::Removed {
+                    // The sentence names the key, so no list of removed keys does. The describer finishes it with the
+                    // threshold that the drop needs, which only it knows.
+                    report.tell(
+                        Kind::RevokedHostKeys,
+                        action,
+                        Text::join([
+                            Text::fixed("It stops revoking host key "),
+                            escape(&line.fingerprint()),
+                        ]),
+                    );
+                } else {
+                    report.name_key(Kind::RevokedHostKeys, action, LABEL, line);
+                }
+            }
+        }
+    }
+}
+
 /// Writes the rows of the admin keys, and those of the recovery keys under their own kind. A kind that moves to or from
-/// `recovery` is a change of the recovery keys alone, so the admin key's row does not count it (policydoc.md, "Recovery
-/// keys").
+/// `recovery` is a change of the recovery keys alone, so the admin key's row does not count it, and a recovery key that
+/// comes in or goes out is tallied under the recovery keys alone, so that each key is counted once, under the kind
+/// that it has (policydoc.md, "Recovery keys").
 fn admin_keys(report: &mut Report, old: &Doc, new: &Doc) {
-    push_keys(
-        report,
-        Kind::AdminKeys,
-        "admin key",
-        &AdminRow::of(old),
-        &AdminRow::of(new),
-        |row| &row.0.key,
-    );
+    let (old_rows, new_rows) = (AdminRow::of(old), AdminRow::of(new));
+    let mut delta = by_identity(&old_rows, &new_rows, |row| &row.0.key);
+    for side in [&mut delta.added, &mut delta.removed] {
+        side.retain(|(_, row)| !row.0.is_recovery());
+    }
+    push_keys(report, Kind::AdminKeys, "admin key", delta, |row| {
+        &row.0.key
+    });
     push_recovery_keys(
         report,
         Kind::RecoveryKeys,
@@ -234,29 +268,22 @@ impl Shown for AdminRow<'_> {
 }
 
 fn read_keys(report: &mut Report, old: &Doc, new: &Doc) {
-    push_keys(
-        report,
-        Kind::ReadKeys,
-        "read key",
-        &old.read_keys,
-        &new.read_keys,
-        |read| &read.key,
-    );
+    let key_of: fn(&ReadKey) -> &KeyLine = |read| &read.key;
+    let delta = by_identity(&old.read_keys, &new.read_keys, key_of);
+    push_keys(report, Kind::ReadKeys, "read key", delta, key_of);
 }
 
-/// Writes the rows of the keys of 1 role: a key that only `new` has comes in, a key that only `old` has goes out, and a
-/// key that both have, by identity, is changed when a field of it differs. The quorum rule counts such a change as the
-/// key leaving and another coming in, which `need` says, so the rows say what the key is now. The change
-/// sentence also names a kept key whose change is strong ([`STRONG_FIELDS`]).
+/// Writes the rows of the keys of 1 role, from `delta`, their comparison by identity: a key that only the new document
+/// has comes in, a key that only the old one has goes out, and a key that both have is changed when a field of it
+/// differs. The quorum rule counts such a change as the key leaving and another coming in, which `need` says, so the
+/// rows say what the key is now. The change sentence also names a kept key whose change is strong ([`STRONG_FIELDS`]).
 fn push_keys<T: Shown>(
     report: &mut Report,
     kind: Kind,
     label: &'static str,
-    old: &[T],
-    new: &[T],
+    delta: Delta<'_, &KeyIdentity, T>,
     key_of: fn(&T) -> &KeyLine,
 ) {
-    let delta = by_identity(old, new, key_of);
     for (_, item) in delta.added {
         report.push_added_key(kind, label, key_of(item), item.show());
     }

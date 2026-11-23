@@ -146,7 +146,21 @@ func Diff(head, next policydoc.Doc) ([]Change, error) {
 	if h, n := head.RoutineSyncHours, next.RoutineSyncHours; h != n {
 		out = append(out, Change{Words: fmt.Sprintf("routine access is kept %s without a verified sync, and the head keeps it %s", hoursWords(n), hoursWords(h)), Widens: h > 0 && (n == 0 || n > h)})
 	}
-	return out, nil
+	return append(out, revokedHostKeyChanges(head, next)...), nil
+}
+
+// revokedHostKeyChanges names each host key that next revokes or no longer revokes, by key identity, so that a key whose
+// comment changes is neither. A drop trusts a stolen host key again, so it widens and needs the head's threshold.
+func revokedHostKeyChanges(head, next policydoc.Doc) []Change {
+	var out []Change
+	for _, k := range policydoc.DroppedRevokedHostKeys(next, head) {
+		out = append(out, Change{Words: "the host key " + fingerprint(k) + " is revoked, so no device trusts it for any server"})
+	}
+	for _, k := range policydoc.DroppedRevokedHostKeys(head, next) {
+		out = append(out, Change{Words: fmt.Sprintf("the host key %s is no longer revoked, so devices trust it again, which needs %d of your admin keys, the head's threshold",
+			fingerprint(k), head.AdminThreshold), Widens: true})
+	}
+	return out
 }
 
 // described sets each field of next that [Diff] reports to the head's, so that what is left to differ is a field that no line
@@ -156,7 +170,7 @@ func described(head, next policydoc.Doc) error {
 	next.RoutineCA, next.RoutineCAOperator, next.CAHost = head.RoutineCA, head.RoutineCAOperator, head.CAHost
 	next.NarrowingKey, next.SyncKeys, next.RoutineSyncHours, next.BreakGlass = head.NarrowingKey, head.SyncKeys, head.RoutineSyncHours, head.BreakGlass
 	next.Hosts, next.Agents, next.Roles, next.Grants, next.Delegations = head.Hosts, head.Agents, head.Roles, head.Grants, head.Delegations
-	next.Services = head.Services
+	next.Services, next.RevokedHostKeys = head.Services, head.RevokedHostKeys
 	same, err := Unchanged(head, next)
 	switch {
 	case err != nil:
@@ -215,8 +229,8 @@ func grantsOf(d policydoc.Doc) (map[string]bundle.Grants, error) {
 	return out, nil
 }
 
-// settings are everything that the policy holds in its own fields, bar the threshold and the sync hours, which are [Diff]'s,
-// and the chain fields, which are no access.
+// settings are everything that the policy holds in its own fields, bar the threshold, the sync hours and the revoked host keys, which are
+// [Diff]'s, and the chain fields, which are no access.
 func settings(d policydoc.Doc) (facts, error) {
 	b := newCollector()
 	for _, k := range d.AdminKeys.All() {
@@ -240,9 +254,14 @@ func settings(d policydoc.Doc) (facts, error) {
 	if c := d.CAHost; c != (policydoc.CAHost{}) {
 		b.item("the machine "+Verbatim(c.Name)+" runs the routine CA, and its relay key is "+fingerprint(c.RelayKey), "cahost", "", c)
 	}
-	if s := d.Services; s != (policydoc.Services{}) {
+	s := d.Services
+	s.ConsoleURL = ""
+	if s != (policydoc.Services{}) {
 		b.item(fmt.Sprintf("the services: coordination service %s %s with the root %s, CA %s %s with the root %s",
 			Verbatim(s.CoordinatorURL), Verbatim(s.CoordinatorPin), rootWords(s.CoordinatorRoot), Verbatim(s.CAURL), Verbatim(s.CAPin), rootWords(s.CARoot)), "services", "", s)
+	}
+	if u := d.Services.ConsoleURL; u != "" {
+		b.put("the console "+Verbatim(u)+", which devices open to sign a browser in", "console", u)
 	}
 	for h := range d.Hosts.All() {
 		b.item(hostFactWords(h.Name, h.Value), "host", h.Name, h.Value)

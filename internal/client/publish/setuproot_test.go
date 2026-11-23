@@ -43,7 +43,7 @@ func newSetupRootWorld(t *testing.T, grants string) *setupRootWorld {
 	}
 	w.follow(t)
 	s := &setupRootWorld{world: w, approvals: t.TempDir()}
-	t.Setenv(signertest.StateEnv, s.approvals)
+	w.helper.set(t, signertest.StateEnv, s.approvals)
 	w.admin.In = strings.NewReader("y\n")
 	return s
 }
@@ -95,6 +95,7 @@ func (s *setupRootWorld) grantsOf(t *testing.T) map[string]policy.HostGrants {
 }
 
 func TestSetupRootRefusesWhatItCannotSetUpAndChangesNothing(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		host    string
@@ -122,6 +123,7 @@ func TestSetupRootRefusesWhatItCannotSetUpAndChangesNothing(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			s := newSetupRootWorld(t, "")
 			if tc.prepare != nil {
 				tc.prepare(t, s)
@@ -139,6 +141,7 @@ func TestSetupRootRefusesWhatItCannotSetUpAndChangesNothing(t *testing.T) {
 }
 
 func TestSetupRootGivesTheLoginOfTheServersAccountOnThatServerAlone(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		grants  string
@@ -150,6 +153,7 @@ func TestSetupRootGivesTheLoginOfTheServersAccountOnThatServerAlone(t *testing.T
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			s := newSetupRootWorld(t, tc.grants)
 			before, out := s.grantsOf(t), s.out.Len()
 			if err := s.setUp(t, tc.host); err != nil {
@@ -174,6 +178,7 @@ func TestSetupRootGivesTheLoginOfTheServersAccountOnThatServerAlone(t *testing.T
 }
 
 func TestSetupRootSaysWhatItCheckedWhenTheHeadAlreadyGivesTheLogin(t *testing.T) {
+	t.Parallel()
 	const grant = "grants:\n  - {who: owner, as: root, on: %s}\n"
 	tests := []struct {
 		name     string
@@ -187,6 +192,7 @@ func TestSetupRootSaysWhatItCheckedWhenTheHeadAlreadyGivesTheLogin(t *testing.T)
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			s := newSetupRootWorld(t, fmt.Sprintf(grant, tc.on))
 			if tc.dropFile {
 				s.writePolicy(t, setupRootFile)
@@ -205,6 +211,7 @@ func TestSetupRootSaysWhatItCheckedWhenTheHeadAlreadyGivesTheLogin(t *testing.T)
 }
 
 func TestSetupRootRefusesWhileASignedPolicyWaits(t *testing.T) {
+	t.Parallel()
 	s := newSetupRootWorld(t, "")
 	s.co.downPublish.Store(true)
 	if err := s.setUp(t, "web1"); !errors.Is(err, ErrPairWaits) {
@@ -223,6 +230,7 @@ func TestSetupRootRefusesWhileASignedPolicyWaits(t *testing.T) {
 }
 
 func TestSetupRootWithNoTerminalNamesItselfAsTheCommandToRun(t *testing.T) {
+	t.Parallel()
 	s := newSetupRootWorld(t, "")
 	s.admin.Terminal = false
 	before, requests := s.file(t), len(s.co.requests)
@@ -245,6 +253,7 @@ func TestSetupRootWithNoTerminalNamesItselfAsTheCommandToRun(t *testing.T) {
 }
 
 func TestSetupRootLeavesPolicyYAMLAsThePublishNeedsIt(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		prepare   func(s *setupRootWorld)
@@ -259,6 +268,7 @@ func TestSetupRootLeavesPolicyYAMLAsThePublishNeedsIt(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			s := newSetupRootWorld(t, "")
 			if tc.prepare != nil {
 				tc.prepare(s)
@@ -280,6 +290,7 @@ func TestSetupRootLeavesPolicyYAMLAsThePublishNeedsIt(t *testing.T) {
 }
 
 func TestSetupRootFollowsTheHeadThatIsAheadOfTheStoredOne(t *testing.T) {
+	t.Parallel()
 	s := newSetupRootWorld(t, "")
 	stored := s.followerRecord(t)
 	if _, err := s.publishFile(t, setupRootFile+"grants:\n  - {who: owner, as: root, on: web1}\n"); err != nil {

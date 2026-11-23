@@ -9,6 +9,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
 	agentv1 "github.com/tilism-labs/tilism-access/pkg/proto/agent/v1"
 	approverv1 "github.com/tilism-labs/tilism-access/pkg/proto/approver/v1"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
@@ -70,7 +71,7 @@ func TestAgentCapsAreTheFormatCapsAndTheLargestLegalMessagesFit(t *testing.T) {
 		{"GetHostKey", 0, 0, nil, false},
 		{"RequestCert", 0, 0, &agentv1.RequestCertResponse{Certs: [][]byte{make([]byte, ownerv1.MaxCert)}, NotAfter: canon.MaxSafeInt}, true},
 		{"JoinInvite", 0, 0, &agentv1.JoinInviteRequest{Join: &commonv1.Entry{Object: make([]byte, 2<<10), Sigs: slices.Repeat([][]byte{make([]byte, commonv1.MaxSigBytes)}, 2)}}, false},
-		{"GetInvite", 0, 0, nil, false},
+		{"GetInvite", 0, 0, &agentv1.GetInviteResponse{State: ownerv1.InviteState_INVITE_STATE_JOINED, Invite: worstSigned(agentdoc.MaxInvite), Reveals: worstReveals()}, true},
 	})
 }
 

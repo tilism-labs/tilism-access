@@ -22,6 +22,9 @@ const (
 	// MaxAdminKeys is the most admin keys that a grants document, a policy document or an anchor holds. The tag
 	// `max=16` of each document's admin_keys field is this number.
 	MaxAdminKeys = 16
+	// MaxRecoveryKeys is the most recovery keys that a grants document carries, and so the most admin keys of kind
+	// recovery that a policy holds. The tag `max=4` of Grants.RecoveryKeys is this number.
+	MaxRecoveryKeys = 4
 	// maxSyncHours is a year, since a longer window is the same as never dropping.
 	maxSyncHours = 24 * 366
 )

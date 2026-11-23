@@ -70,6 +70,7 @@ func (w *world) saveStore(t *testing.T, store hosts.Hosts) {
 }
 
 func TestAnEnrollingPublishSignsOnlyWhatTheAnchorTrusts(t *testing.T) {
+	t.Parallel()
 	farFloor := uint64(time.Now().Add(time.Hour).Unix()) //nolint:gosec // G115: the clock is positive
 	refuse := func(*ownerv1.PutHostKeyRequest) (*ownerv1.PutHostKeyResponse, error) {
 		why := ownerv1.Refusal_REFUSAL_NOT_NEWER
@@ -172,12 +173,13 @@ func TestAnEnrollingPublishSignsOnlyWhatTheAnchorTrusts(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w := enrolWorld(t)
 			e := w.enrolment(t, cmp.Or(tc.pin, hosts.PinKnownHosts))
 			if tc.prepare != nil {
 				tc.prepare(t, w, &e)
 			}
-			t.Setenv(signertest.FaultEnv, tc.fault)
+			w.helper.set(t, signertest.FaultEnv, tc.fault)
 			before, storeBefore, askedBefore := w.hostsBytes(t), w.hostStore(t), len(w.asked(t))
 			_, err := w.publisher().PublishEnrolment(t.Context(), e)
 			switch {
@@ -206,6 +208,7 @@ func TestAnEnrollingPublishSignsOnlyWhatTheAnchorTrusts(t *testing.T) {
 }
 
 func TestAnEnrollingPublishIs1ApprovalAndKeepsTheKeyDocument(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		pin       hosts.Pin
@@ -219,6 +222,7 @@ func TestAnEnrollingPublishIs1ApprovalAndKeepsTheKeyDocument(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w := enrolWorld(t)
 			e := w.enrolment(t, tc.pin)
 			e.ReplacesKey = tc.replaces
@@ -227,7 +231,7 @@ func TestAnEnrollingPublishIs1ApprovalAndKeepsTheKeyDocument(t *testing.T) {
 					DelegateKey: lineOf(p256Signer(t).PublicKey())}})
 			}
 			approvals := t.TempDir()
-			t.Setenv(signertest.StateEnv, approvals)
+			w.helper.set(t, signertest.StateEnv, approvals)
 			out, err := w.publisher().PublishEnrolment(t.Context(), e)
 			if err != nil {
 				t.Fatalf("PublishEnrolment: %v", err)
@@ -275,6 +279,7 @@ func mustKey(t *testing.T, line string) ssh.PublicKey {
 }
 
 func TestAnEnrollingPublishLeavesWhatItsFailureNeeds(t *testing.T) {
+	t.Parallel()
 	failGrants := func(*ownerv1.PublishGrantsRequest) (*ownerv1.PublishGrantsResponse, error) {
 		return nil, errors.New("the grants upload is down")
 	}
@@ -305,9 +310,10 @@ func TestAnEnrollingPublishLeavesWhatItsFailureNeeds(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w := enrolWorld(t)
 			e := w.enrolment(t, hosts.PinKnownHosts)
-			t.Setenv(signertest.FaultEnv, tc.fault)
+			w.helper.set(t, signertest.FaultEnv, tc.fault)
 			if tc.inject != nil {
 				tc.inject(t, w)
 			}
@@ -353,6 +359,7 @@ func breakHosts(t *testing.T, w *world) {
 }
 
 func TestAnEnrollingPublishSendsTheOtherServersDocumentsWhateverBecameOfTheKeyDocument(t *testing.T) {
+	t.Parallel()
 	failHostKey := func(*ownerv1.PutHostKeyRequest) (*ownerv1.PutHostKeyResponse, error) {
 		return nil, errors.New("the key document upload is down")
 	}
@@ -367,6 +374,7 @@ func TestAnEnrollingPublishSendsTheOtherServersDocumentsWhateverBecameOfTheKeyDo
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w := enrolWorld(t)
 			w.co.keyHost(t, "db1")
 			if _, err := w.publishFile(t, "hosts: {db1: {}}\nroutine_sync_hours: 24\n"); err != nil {
@@ -411,6 +419,7 @@ func (w *world) enrolVersion(t *testing.T, server string) (uint64, error) {
 }
 
 func TestEnrolVersionIsTheVersionOfTheDocumentTheNextPublishSends(t *testing.T) {
+	t.Parallel()
 	w, _ := serverWorld(t, "")
 	if _, err := w.publisher().PublishWithHashes(t.Context()); err != nil {
 		t.Fatalf("the publish of the first documents: %v", err)

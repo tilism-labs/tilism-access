@@ -1,6 +1,7 @@
 package publish
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,7 +11,35 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-func TestAStagedKeyAndARequiredThresholdWaitForTheCoordinatorToTakeThePolicy(t *testing.T) {
+func TestAStagedKeyStaysStagedThroughAFailedUploadAndClearsOnTheRetry(t *testing.T) {
+	t.Parallel()
+	w := publishedWorld(t)
+	pubFile := filepath.Join(t.TempDir(), "tablet.pub")
+	if err := os.WriteFile(pubFile, ssh.MarshalAuthorizedKey(p256Key(t)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.admin.Add(t.Context(), "tablet", pubFile); err != nil {
+		t.Fatal(err)
+	}
+	w.co.downPublish.Store(true)
+	if err := w.publish(t); err == nil {
+		t.Fatal("the publish succeeded against a coordinator that refuses to take a policy")
+	}
+	if s := w.state(t); !s.Keys[3].Staged || s.Head.Version != 1 {
+		t.Errorf("after the failed upload the state holds %+v at version %d, want the key staged and version 1", s.Keys[3], s.Head.Version)
+	}
+	w.co.downPublish.Store(false)
+	w.admin.In = strings.NewReader("n\n")
+	if err := w.publish(t); err != nil {
+		t.Fatalf("the retry: %v", err)
+	}
+	if s := w.state(t); s.Keys[3].Staged || s.Head.Version != 2 {
+		t.Errorf("after the accepted retry the state holds %+v at version %d, want the key held and version 2", s.Keys[3], s.Head.Version)
+	}
+}
+
+func TestARaisedThresholdWaitsForTheRecoveryKeyAndClearsOnceAnotherDevicePublishesIt(t *testing.T) {
+	t.Parallel()
 	w := publishedWorld(t)
 	pub := p256Key(t)
 	pubFile := filepath.Join(t.TempDir(), "tablet.pub")
@@ -23,17 +52,25 @@ func TestAStagedKeyAndARequiredThresholdWaitForTheCoordinatorToTakeThePolicy(t *
 	if err := w.admin.Require(2); err != nil {
 		t.Fatal(err)
 	}
-	w.co.downPublish.Store(true)
-	if err := w.publish(t); err == nil {
-		t.Fatal("the publish succeeded against a coordinator that refuses to take a policy")
+	if err := w.publish(t); !errors.Is(err, ErrChangeWaits) {
+		t.Fatalf("publish = %v, want %v", err, ErrChangeWaits)
 	}
 	if s := w.state(t); s.Require != 2 || !s.Keys[3].Staged || s.Head.Version != 1 {
-		t.Errorf("after the failed upload the state asks for %d and holds %+v at version %d, want the key staged, 2 asked and version 1", s.Require, s.Keys[3], s.Head.Version)
+		t.Errorf("after the change was kept the state asks for %d and holds %+v at version %d, want the key staged, 2 asked and version 1", s.Require, s.Keys[3], s.Head.Version)
 	}
-	w.co.downPublish.Store(false)
+	kept := w.keptChange(t)
+	draft, err := kept.Doc()
+	if err != nil {
+		t.Fatal(err)
+	}
+	backup, err := w.tryBackupSigner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.co.put(draft.Version, alsoSignedBy(t, kept, backup).Pair.GetPolicy())
 	w.admin.In = strings.NewReader("n\n")
 	if err := w.publish(t); err != nil {
-		t.Fatalf("the retry: %v", err)
+		t.Fatalf("the publish after the change was completed: %v", err)
 	}
 
 	doc := w.headDoc(t)

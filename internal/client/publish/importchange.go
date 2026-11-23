@@ -100,9 +100,12 @@ func (p Publisher) readImport(ctx context.Context, file string) (changes.Change,
 // are the head's own and the rest are numbers and hash digits, so no text of the file is printed.
 func (p Publisher) saysImported(id string, head policydoc.Doc, v changes.Verified, grants int) {
 	say(p.Admin.Out, "Kept change %s (version %d), which these admin keys signed: %s.\n", id, v.Doc.Version, strings.Join(changes.Signed(head, v.Signers), ", "))
-	if missing := changes.Missing(head, v.Doc, grants, v.Signers); missing > 0 {
+	switch missing, short := changes.Lacking(head, v.Doc, grants, v.Signers, v.Policy); {
+	case missing > 0:
 		say(p.Admin.Out, "It needs %d more of your admin keys. Admin keys that have not signed it: %s.\n", missing, strings.Join(changes.Unsigned(head, v.Signers), ", "))
-	} else {
+	case short != nil:
+		say(p.Admin.Out, "It %s.\n", changes.Awaits(head, v.Doc, short))
+	default:
 		say(p.Admin.Out, "It has every signature that it needs.\n")
 	}
 	say(p.Admin.Out, "Nothing was signed or sent. It waits for tilism approve %s, which is not built yet. It ends when the head moves, or at its expiry, %s. To drop it, run tilism change cancel %s.\n",

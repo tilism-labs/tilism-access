@@ -57,6 +57,7 @@ var hints = map[string]string{
 	"file.narrowing_key":       `the coordinator's keys come from the coordinator, and you approve them in the publish diff`,
 	"file.sync_keys":           `the coordinator's keys come from the coordinator, and you approve them in the publish diff`,
 	"file.services":            `the service pins come from the owner state`,
+	"file.revoked_host_keys":   `the revoked host keys come from the published head, and this version of tilism keeps them as they are`,
 	"grant.ttl_s":              `write "ttl" as a duration, such as 1h`,
 	"grant.max_s":              `write "max" as a duration, such as 30m`,
 	"scope.max_ttl_s":          `write "max_ttl" as a duration, such as 1h`,

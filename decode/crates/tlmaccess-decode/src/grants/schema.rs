@@ -3,7 +3,7 @@
 //! `max=` of the Go field.
 
 use crate::canonical::{Field, Schema};
-use crate::document::ROLE_FIELDS;
+use crate::document::{MAX_RECOVERY_KEYS, ROLE_FIELDS};
 
 const STR: Schema = Schema::Str;
 const UINT: Schema = Schema::Uint;
@@ -16,6 +16,9 @@ const S16: Schema = Schema::list_at_most(&STR, 16);
 const S32: Schema = Schema::list_at_most(&STR, 32);
 const S128: Schema = Schema::list_at_most(&STR, 128);
 const S256: Schema = Schema::list_at_most(&STR, 256);
+/// The recovery keys, capped by the constant that caps a policy's admin keys of kind `recovery`, so that the 2 can't
+/// drift apart.
+const RECOVERY_KEYS: Schema = Schema::list_at_most(&STR, MAX_RECOVERY_KEYS);
 
 const AGENT: [Field; 1] = [Field::required("keys", S4)];
 const LINE: [Field; 4] = [
@@ -63,7 +66,7 @@ pub static FIELDS: [Field; 23] = [
     Field::optional("narrowing_key", STR),
     Field::optional("previous", STR),
     Field::optional("read_keys", S16),
-    Field::optional("recovery_keys", S4),
+    Field::optional("recovery_keys", RECOVERY_KEYS),
     Field::optional(
         "roles",
         Schema::map_at_most(&Schema::Object(&ROLE_FIELDS), 128),

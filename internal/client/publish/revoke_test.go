@@ -108,7 +108,7 @@ func newRevokeWorld(t *testing.T, edit ...func(*policydoc.Doc)) *revokeWorld {
 }
 
 func (w *world) publisher() Publisher {
-	return Publisher{Admin: w.admin, Life: w.life, Verifier: w.verifier, Exe: w.exe, countLifeOverride: w.countLife}
+	return Publisher{Admin: w.admin, Life: w.life, Verifier: w.verifier, Exe: w.exe, countLifeOverride: w.countLife, sleepOverride: w.slept.Sleep}
 }
 
 func (w *world) postedNamespace(t *testing.T, i int) string {
@@ -187,6 +187,7 @@ func hostGrants(t *testing.T, doc policydoc.Doc) bundle.Grants {
 }
 
 func TestRevokingAnAgentPutsItsKeyAndNameOnTheRevocationList(t *testing.T) {
+	t.Parallel()
 	w := newRevokeWorld(t)
 	g := hostGrants(t, w.headDoc(t))
 	if err := w.publisher().RevokeAgent(t.Context(), botName); err != nil {
@@ -244,6 +245,7 @@ func TestRevokingAnAgentPutsItsKeyAndNameOnTheRevocationList(t *testing.T) {
 }
 
 func TestARevocationThatThePolicyCannotMakeIsRefusedAndNothingIsSent(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		agent   string
@@ -257,6 +259,7 @@ func TestARevocationThatThePolicyCannotMakeIsRefusedAndNothingIsSent(t *testing.
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w := newRevokeWorld(t)
 			if tc.lapsed {
 				err := w.admin.LockedState(func(paths localstate.Paths, s *keys.State) error {
@@ -281,6 +284,7 @@ func TestARevocationThatThePolicyCannotMakeIsRefusedAndNothingIsSent(t *testing.
 }
 
 func TestAReadKeyRecordForAKeyThatIsNoAgentsIsRefusedBeforeItIsSent(t *testing.T) {
+	t.Parallel()
 	w := newRevokeWorld(t)
 	doc := w.headDoc(t)
 	tests := []struct {
@@ -290,6 +294,7 @@ func TestAReadKeyRecordForAKeyThatIsNoAgentsIsRefusedBeforeItIsSent(t *testing.T
 		{"an admin key", bundle.Target{Key: adminLine(doc, "phone")}},
 		{"an agent's name under an admin CA", bundle.Target{CA: adminLine(doc, "phone"), ID: botName, NotAfter: w.now.Add(time.Hour).Unix()}},
 	}
+	// The rows run in turn, because they share the parent's world and each holds its lock.
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			err := w.admin.LockedState(func(paths localstate.Paths, s *keys.State) error {
@@ -337,6 +342,7 @@ type serialEntry struct {
 }
 
 func TestACertRevocationHasAnEntryUnderEveryCAOfTheHeadWhateverTheServiceLists(t *testing.T) {
+	t.Parallel()
 	const serial = 1201
 	delegate := func(w *revokeWorld) ssh.Signer { return w.ci }
 	admin := func(w *revokeWorld) ssh.Signer { return w.phone }
@@ -366,6 +372,7 @@ func TestACertRevocationHasAnEntryUnderEveryCAOfTheHeadWhateverTheServiceLists(t
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			var edits []func(*policydoc.Doc)
 			if tc.head != nil {
 				edits = append(edits, tc.head)
@@ -428,6 +435,7 @@ func TestACertRevocationHasAnEntryUnderEveryCAOfTheHeadWhateverTheServiceLists(t
 }
 
 func TestACertRevocationThatIsNotPostedNeverTellsTheOwnerWhatThePostedRecordHolds(t *testing.T) {
+	t.Parallel()
 	w := newRevokeWorld(t)
 	fail := func([]*commonv1.Entry) (*ownerv1.OwnerServicePostRecordsResponse, error) {
 		return nil, errors.New("the store is down")
@@ -440,6 +448,7 @@ func TestACertRevocationThatIsNotPostedNeverTellsTheOwnerWhatThePostedRecordHold
 }
 
 func TestAHeldCertRevocationSaysThatHostsSkipAnAdminEntryUntilAQuorumSigns(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		threshold uint64
@@ -449,6 +458,7 @@ func TestAHeldCertRevocationSaysThatHostsSkipAnAdminEntryUntilAQuorumSigns(t *te
 		{"a threshold of 1", 1, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w := newRevokeWorld(t, func(d *policydoc.Doc) { d.AdminThreshold = tc.threshold })
 			fail := func([]*commonv1.Entry) (*ownerv1.OwnerServicePostRecordsResponse, error) {
 				return nil, errors.New("the store is down")

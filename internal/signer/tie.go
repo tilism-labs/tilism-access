@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 )
@@ -34,20 +35,6 @@ func quote(s string) string { return canon.Quote([]byte(s)) }
 // text of the bundle goes through [quote].
 func untied(format string, args ...any) error {
 	return fmt.Errorf("%w: a bundle's %s", ErrShape, fmt.Sprintf(format, args...))
-}
-
-const recoveryKind = "recovery"
-
-// RecoveryKeys are the keys of the policy's admin keys of kind recovery, which is what a grants document's `recovery_keys`
-// hold. A policy with none gives an empty list, which an absent `recovery_keys` equals.
-func RecoveryKeys(doc policydoc.Doc) []string {
-	var keys []string
-	for _, k := range doc.AdminKeys.All() {
-		if k.Kind == recoveryKind {
-			keys = append(keys, k.Key)
-		}
-	}
-	return keys
 }
 
 // wantBreakGlassAccount is the break_glass_account that the compile gives a document for host: the owner's account of a
@@ -161,6 +148,26 @@ func tieLines(doc policydoc.Doc, g bundle.Grants) error {
 // sameSet reports whether a and b hold the same items, whatever their order and however often an item repeats.
 func sameSet(a, b []string) bool {
 	return slices.Equal(slices.Compact(slices.Sorted(slices.Values(a))), slices.Compact(slices.Sorted(slices.Values(b))))
+}
+
+// sameKeys reports whether the key lines a and b hold the same keys as sets, each by its wire form, so a comment does
+// not tell 2 lines apart. A line that is not exactly 1 key ties with nothing.
+func sameKeys(a, b []string) bool {
+	ea, okA := wireForms(a)
+	eb, okB := wireForms(b)
+	return okA && okB && sameSet(ea, eb)
+}
+
+func wireForms(lines []string) ([]string, bool) {
+	out := make([]string, 0, len(lines))
+	for _, l := range lines {
+		k, err := names.KeyLine(l)
+		if err != nil {
+			return nil, false
+		}
+		out = append(out, string(k.Marshal()))
+	}
+	return out, true
 }
 
 func values[T any](l canon.List[T]) []T { return mapValues(l, func(v T) T { return v }) }

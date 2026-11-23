@@ -137,6 +137,7 @@ func (c *certWorld) store(t *testing.T, store hosts.Hosts) []byte {
 }
 
 func TestADeviceWithNoPinTakesOnlyACertificateTheHeadVouchesFor(t *testing.T) {
+	t.Parallel()
 	outsider := p256Signer(t)
 	keep := func(g *bundle.Grants) { g.HostCert, g.HostCertKeep = "", true }
 	adminCert := func(c *certWorld, t *testing.T) string { return c.certFor(t, c.phone, "web1", "web1") }
@@ -183,6 +184,7 @@ func TestADeviceWithNoPinTakesOnlyACertificateTheHeadVouchesFor(t *testing.T) {
 			cert: func(c *certWorld, t *testing.T) string { return c.certFor(t, c.phone, "web1", "web2") }, want: ErrCertNames},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			c := newCertWorld(t)
 			var store hosts.Hosts
 			if tc.store != nil {
@@ -229,6 +231,7 @@ func TestADeviceWithNoPinTakesOnlyACertificateTheHeadVouchesFor(t *testing.T) {
 }
 
 func TestADeviceWithNoPinPinsTheKeyOfTheHeadsCertificate(t *testing.T) {
+	t.Parallel()
 	c := newCertWorld(t)
 	c.co.reports = map[string]func(*hostreport.AppliedReport){"web1": nil}
 	c.store(t, nil)

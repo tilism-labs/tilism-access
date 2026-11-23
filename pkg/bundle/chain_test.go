@@ -41,7 +41,24 @@ func TestCheckChainHoldsADocumentToTheAppliedHeadAndItsOwnerSigners(t *testing.T
 		}
 		return g
 	}
+	guardedDoc := baseGrants()
+	guardedDoc.AdminKeys, guardedDoc.AdminThreshold, guardedDoc.RecoveryKeys = NewList(testKey(1), testKey(2), testKey(11)), 1, NewList(testKey(2))
+	guarded := signedGrants(t, NamespaceGrants, guardedDoc, 1).Head()
+	floored := guarded
+	floored.Threshold = 2
+	unthresholded := guarded
+	unthresholded.AdminThreshold = 0
+	after := func(edit func(*Grants)) Grants {
+		g := guardedDoc
+		g.Version, g.Previous = 3, guarded.Hash
+		if edit != nil {
+			edit(&g)
+		}
+		return g
+	}
+	twinOf2 := testFIDOTwin(testKey(2))
 	const owner, delegated = NamespaceGrants, NamespaceGrantsDelegated
+	const recoverySigns, noneSigns = 1, 2
 	for _, row := range []struct {
 		name      string
 		head      Head
@@ -50,6 +67,7 @@ func TestCheckChainHoldsADocumentToTheAppliedHeadAndItsOwnerSigners(t *testing.T
 		signers   []int
 		replaced  bool
 		want      error
+		count2    int
 		replaces  bool
 	}{
 		{name: "an owner document that follows", head: head, namespace: owner, doc: next(3, head.Hash, nil), signers: []int{1, 2}},
@@ -60,6 +78,25 @@ func TestCheckChainHoldsADocumentToTheAppliedHeadAndItsOwnerSigners(t *testing.T
 		{name: "a previous that is not the applied hash", head: head, namespace: owner, doc: next(3, "sha256:"+zeros(64), nil), signers: []int{1, 2}, want: ErrChain},
 		{name: "1 of 2 admin signers", head: head, namespace: owner, doc: next(3, head.Hash, nil), signers: []int{1}, want: ErrQuorum},
 		{name: "a step over 1,000 and 1 of 2 admin signers", head: head, namespace: owner, doc: next(1003, head.Hash, nil), signers: []int{1}, want: ErrStep},
+
+		{name: "a change that is not against the recovery keys, which a key that is no recovery key signed", head: guarded, namespace: owner,
+			doc: after(func(g *Grants) { g.Expires++ }), signers: []int{1}},
+		{name: "a thief at threshold 1 who drops the recovery key and replaces the admin keys", head: guarded, namespace: owner,
+			doc: after(func(g *Grants) { g.AdminKeys, g.RecoveryKeys = NewList(testKey(1), testKey(13)), List[string]{} }), signers: []int{1}, want: ErrQuorum, count2: recoverySigns},
+		{name: "a rewrite of the recovery key as its FIDO twin, which a key that is no recovery key signed", head: guarded, namespace: owner,
+			doc: after(func(g *Grants) {
+				g.AdminKeys, g.RecoveryKeys = NewList(testKey(1), twinOf2, testKey(11)), NewList(twinOf2)
+			}), signers: []int{1}, want: ErrQuorum, count2: recoverySigns},
+		{name: "a change of the threshold, which a key that is no recovery key signed", head: guarded, namespace: owner,
+			doc: after(func(g *Grants) { g.AdminThreshold = 2 }), signers: []int{1}, want: ErrQuorum, count2: recoverySigns},
+		{name: "a change of the threshold, which the recovery key signed", head: guarded, namespace: owner,
+			doc: after(func(g *Grants) { g.AdminThreshold = 2 }), signers: []int{2}},
+		{name: "a first recovery key after an applied document with none, which every admin key signed", head: head, namespace: owner,
+			doc: next(3, head.Hash, func(g *Grants) { g.RecoveryKeys = NewList(testKey(2)) }), signers: []int{1, 2}, want: ErrQuorum, count2: noneSigns},
+		{name: "a head whose threshold a floor raised, and a document at the applied threshold that no recovery key signed", head: floored, namespace: owner,
+			doc: after(nil), signers: []int{1, 11}},
+		{name: "a hand-built head that leaves its own admin_threshold at 0", head: unthresholded, namespace: owner,
+			doc: after(nil), signers: []int{1}, want: ErrInvalid},
 
 		{name: "a document for another tenant", head: head, namespace: owner, doc: next(3, head.Hash, func(g *Grants) { g.Tenant = tenantB }), signers: []int{1, 2}, want: ErrScope},
 		{name: "a document for another server", head: head, namespace: owner, doc: next(3, head.Hash, onServer("s3")), signers: []int{1, 2}, want: ErrScope},
@@ -80,6 +117,13 @@ func TestCheckChainHoldsADocumentToTheAppliedHeadAndItsOwnerSigners(t *testing.T
 			step, err := checkChain(row.head, p, replaced)
 			if !errors.Is(err, row.want) {
 				t.Fatalf("checkChain = %v; want %v", err, row.want)
+			}
+			got := 0
+			if recovery := (*RecoveryError)(nil); errors.As(err, &recovery) {
+				got = map[bool]int{false: recoverySigns, true: noneSigns}[recovery.Designation]
+			}
+			if got != row.count2 {
+				t.Errorf("checkChain = %v; want the count-2 refusal %d, which is 0 for none, 1 for a recovery key's and 2 for a designation's", err, row.count2)
 			}
 			if want := map[bool]string{true: row.head.Hash}[row.replaces]; err == nil && step.Replaces != want {
 				t.Errorf("Step.Replaces = %q; want %q", step.Replaces, want)

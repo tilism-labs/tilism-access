@@ -1,15 +1,12 @@
 package agentdoc
 
 import (
-	"bytes"
 	"crypto/ecdh"
-	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/base64"
 	"errors"
 	"slices"
 	"strings"
-
-	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/names"
@@ -17,17 +14,17 @@ import (
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 )
 
-// MaxSeal is the largest sealed invite secret, in bytes, and the wire cap of a call that carries a seal.
+// MaxSeal is the largest seal, in bytes, and the wire cap of a call that carries a seal.
 const MaxSeal = 8 << 10
 
 // MaxSealRecipients is the most entries of a seal, 1 for each read key that a policy may hold.
 const MaxSealRecipients = 16
 
 // sealedBytes is an entry's HPKE output: the encapsulated key, an uncompressed P-256 point of 65 bytes, then the
-// ciphertext of the 32-byte seed and the 16-byte tag of ChaCha20-Poly1305.
+// ciphertext of the 32-byte nonce and the 16-byte tag of ChaCha20-Poly1305.
 const (
 	encBytes    = 65
-	sealedBytes = encBytes + ed25519.SeedSize + 16
+	sealedBytes = encBytes + NonceSize + 16
 )
 
 // sealLimits are the caps on reading a seal. Depth 3 is the seal, its array of entries and an entry, and the 69 values
@@ -37,13 +34,12 @@ var sealLimits = canon.Limits{
 	MaxEntries: MaxSealRecipients, MaxValues: 69, MaxHeld: 16 << 10,
 }
 
-// ErrSeal is a seal entry that does not open under the opener's key, or opens to a secret whose public key is not the
-// invite key. Neither is a typo, so the owner's device cancels the invite and never asks for the code.
-var ErrSeal = errors.New("agentdoc: the sealed invite secret does not open to the invite key")
+// ErrSeal is a seal entry that does not open under the opener's key, or a nonce that misses its device's commitment in
+// the invite. Neither is a typo, so the owner's device cancels the invite and never asks for the code.
+var ErrSeal = errors.New("agentdoc: the sealed reveal nonce does not open to the invite's commitment")
 
-// Seal is an invite's secret, the private seed of the invite key, sealed to each owner device of 1 policy head. It is
-// not signed: [OpenInvite] checks that the seed it opens is the verified invite key's seed, which nobody can seal
-// without holding it.
+// Seal is the reveal nonce E of each owner device of 1 policy head, sealed to that device. It is not signed:
+// [OpenInvite] checks the E it opens against the verified invite's commitment, which nobody can meet without the E.
 type Seal struct {
 	InviteID string `bundle:"invite_id"`
 	// Recipients are the entries, 1 for each read key of the head that has a seal key, in ascending order of Device.
@@ -54,7 +50,7 @@ type Seal struct {
 	Version uint64 `bundle:"version"`
 }
 
-// SealEntry is the seed sealed to 1 device. Device and Key are the device and the seal key of a read key, and Sealed is
+// SealEntry is the E of 1 device, sealed to it. Device and Key are the device and the seal key of a read key, and Sealed is
 // HPKE's encapsulated key and ciphertext, in standard padded base64.
 type SealEntry struct {
 	Device string `bundle:"device"`
@@ -71,7 +67,7 @@ type sealRecipient struct {
 
 // sealAAD is the associated data of 1 entry, so that it opens only for its own device, invite, invite key, tenant and
 // head version, and only beside its list of recipients. The list stops a coordinator from dropping a removed device's
-// entry to hide that it can open the seed.
+// entry to hide that it can open its E.
 type sealAAD struct {
 	Device     string                    `bundle:"device"`
 	InviteID   string                    `bundle:"invite_id"`
@@ -88,7 +84,7 @@ func DecodeSeal(raw []byte) (Seal, error) {
 }
 
 func (s Seal) validate() error {
-	if err := validateIDs(s.Tenant, s.InviteID); err != nil {
+	if err := validateIDs(s.Tenant, "invite_id", s.InviteID); err != nil {
 		return err
 	}
 	switch {
@@ -124,40 +120,43 @@ func decodeSealed(s string) ([]byte, error) {
 	return raw, nil
 }
 
-// SealInvite seals seed to every read key of head that has a seal key and returns the seal's canonical bytes, read back
-// as [DecodeSeal] reads them. Each call seals with fresh randomness, so a retry of CreateInvite resends the first
-// call's bytes: the coordinator refuses other seal bytes for an invite that it holds.
-func SealInvite(inv Invite, head policydoc.Doc, seed []byte) ([]byte, error) {
-	if err := seedIsInviteKeys(inv, seed); err != nil {
-		return nil, err
-	}
-	return sealSeed(inv, head, seed)
-}
-
-// sealSeed is [SealInvite] without the check of seed, which a test skips to seal a seed that is not the invite key's.
-func sealSeed(inv Invite, head policydoc.Doc, seed []byte) ([]byte, error) {
+// SealInvite draws a fresh reveal nonce E for every read key of head that has a seal key, seals each to its key, and
+// returns inv with Commits set to each E's commitment and the seal's canonical bytes. Each call seals with fresh
+// randomness, so a retry of CreateInvite resends the first call's bytes: the coordinator refuses other seal bytes for an
+// invite that it holds.
+func SealInvite(inv Invite, head policydoc.Doc) (Invite, []byte, error) {
 	to := recipientsOf(head)
 	entries := make([]SealEntry, len(to))
+	commits := make([]CommitEntry, len(to))
 	for i, r := range to {
-		sealed, err := sealTo(r, sealData(inv, head.Version, to, r.Device), seed)
+		nonce := make([]byte, NonceSize)
+		_, _ = rand.Read(nonce)
+		commit, err := Commitment(FlowAgentInvite, inv.Tenant, inv.InviteID, nonce, nil)
 		if err != nil {
-			return nil, err
+			return Invite{}, nil, err
+		}
+		sealed, err := sealTo(r, sealData(inv, head.Version, to, r.Device), nonce)
+		clear(nonce)
+		if err != nil {
+			return Invite{}, nil, err
 		}
 		entries[i] = SealEntry{Device: r.Device, Key: r.Key, Sealed: sealed}
+		commits[i] = CommitEntry{Commit: commit, Device: r.Device}
 	}
 	raw, err := canon.Encode(&Seal{InviteID: inv.InviteID, Recipients: canon.NewList(entries...), Tenant: inv.Tenant, Version: head.Version})
 	if err != nil {
-		return nil, err
+		return Invite{}, nil, err
 	}
 	if _, err := DecodeSeal(raw); err != nil {
-		return nil, err
+		return Invite{}, nil, err
 	}
-	return raw, nil
+	inv.Commits = canon.NewList(commits...)
+	return inv, raw, nil
 }
 
 // OpenInvite opens the entry of raw that is sealed to device under key, the device's private seal key, and returns the
-// invite's secret, which the caller holds only in memory. key is opaque and must be a P-256 key. Only [ErrSeal] tells of
-// an attack or a bug, so it is the only refusal after which the caller cancels the invite.
+// device's reveal nonce E, which the caller holds only in memory. key is opaque and must be a P-256 key. Only [ErrSeal]
+// tells of an attack or a bug, so it is the only refusal after which the caller cancels the invite.
 func OpenInvite(verified VerifiedInvite, head policydoc.Doc, device string, key ecdh.KeyExchanger, raw []byte) ([]byte, error) {
 	inv := verified.invite
 	s, err := DecodeSeal(raw)
@@ -182,14 +181,20 @@ func OpenInvite(verified VerifiedInvite, head policydoc.Doc, device string, key 
 	if i < 0 {
 		return nil, refuse(bundle.ErrScope, "the seal has no entry for device %s under its seal key", quote(device))
 	}
-	seed, err := openFrom(s.Recipients.At(i).Sealed, key, sealData(inv, s.Version, to, device))
+	if _, ok := inv.commitOf(device); !ok {
+		return nil, refuse(bundle.ErrScope, "the invite has no commitment for device %s", quote(device))
+	}
+	nonce, err := openFrom(s.Recipients.At(i).Sealed, key, sealData(inv, s.Version, to, device))
 	if err != nil {
 		return nil, err
 	}
-	if err := seedIsInviteKeys(inv, seed); err != nil {
+	if err := verified.CheckReveal(device, nonce); err != nil {
+		if errors.Is(err, ErrCommit) {
+			return nil, refuse(ErrSeal, "the entry of device %s opens to a nonce that misses its commitment", quote(device))
+		}
 		return nil, err
 	}
-	return seed, nil
+	return nonce, nil
 }
 
 // recipientsOf returns every read key of head that has a seal key, in ascending order of device, which is the order of a
@@ -207,19 +212,4 @@ func recipientsOf(head policydoc.Doc) []sealRecipient {
 
 func sealData(inv Invite, version uint64, to []sealRecipient, device string) sealAAD {
 	return sealAAD{Device: device, InviteID: inv.InviteID, InviteKey: inv.InviteKey, Recipients: canon.NewList(to...), Tenant: inv.Tenant, Version: version}
-}
-
-// seedIsInviteKeys refuses a seed whose ed25519 public key is not inv's invite key with [ErrSeal].
-func seedIsInviteKeys(inv Invite, seed []byte) error {
-	want, err := inv.PublicKey()
-	if err != nil {
-		return err
-	}
-	if len(seed) == ed25519.SeedSize {
-		got, err := ssh.NewPublicKey(ed25519.NewKeyFromSeed(seed).Public())
-		if err == nil && bytes.Equal(got.Marshal(), want.Marshal()) {
-			return nil
-		}
-	}
-	return refuse(ErrSeal, "the secret is not the seed of the invite key")
 }

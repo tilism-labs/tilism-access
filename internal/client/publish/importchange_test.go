@@ -201,6 +201,7 @@ func (w *world) checkUntouched(t *testing.T, before untouched) {
 }
 
 func TestImportKeepsAChangeOnlyWhenEverySignatureVerifies(t *testing.T) {
+	t.Parallel()
 	noEdit := func(*policydoc.Doc) {}
 	needsTwo := func(t *testing.T) func(*policydoc.Doc) {
 		line := keyLineOf(t)
@@ -225,8 +226,16 @@ func TestImportKeepsAChangeOnlyWhenEverySignatureVerifies(t *testing.T) {
 			w := thresholdTwoWorld(t)
 			return w, alsoSignedBy(t, w.keptElsewhere(t), w.phone)
 		}, nil, "", "It has every signature that it needs"},
+		{"a change that adds a key, which signs its policy and its key list beside the phone", func(t *testing.T) (*world, changes.Change) {
+			w := thresholdTwoWorld(t)
+			tablet := p256Signer(t)
+			line := lineOf(tablet.PublicKey())
+			return w, w.foreignChange(t, func(d *policydoc.Doc) {
+				d.AdminKeys = policydoc.NewList(append(adminKeys(*d), policydoc.AdminKey{Key: line, Label: "tablet", Kind: "device"})...)
+			}, w.phone, tablet)
+		}, nil, "", "needs 1 more of your admin keys"},
 		{"a signature by an admin key of another tenant's head, beside the phone's", func(t *testing.T) (*world, changes.Change) {
-			stranger := anotherTenantsAdmin(t) // first, because each world sets the helper's environment for the test
+			stranger := anotherTenantsAdmin(t)
 			w := thresholdTwoWorld(t)
 			return w, w.foreignChange(t, noEdit, w.phone, stranger)
 		}, sshsig.ErrQuorum, "", ""},
@@ -286,6 +295,7 @@ func TestImportKeepsAChangeOnlyWhenEverySignatureVerifies(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w, c := tc.setup(t)
 			file := exported(t, c)
 			before := w.watch(t)
@@ -320,6 +330,7 @@ func TestImportKeepsAChangeOnlyWhenEverySignatureVerifies(t *testing.T) {
 }
 
 func TestImportRefusesAChangeWithNoSignatureBeforeTheVerifierRuns(t *testing.T) {
+	t.Parallel()
 	w := thresholdTwoWorld(t)
 	c := w.foreignChange(t, func(*policydoc.Doc) {})
 	counting := &countingVerifier{inner: w.verifier}
@@ -332,8 +343,10 @@ func TestImportRefusesAChangeWithNoSignatureBeforeTheVerifierRuns(t *testing.T) 
 }
 
 func TestImportRefusesWhileAChangeWaits(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"a file that holds a change that verifies", "a file that does not exist"} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			w := thresholdTwoWorld(t)
 			file := filepath.Join(t.TempDir(), "missing.json")
 			if strings.Contains(name, "verifies") {
@@ -358,7 +371,9 @@ func TestImportRefusesWhileAChangeWaits(t *testing.T) {
 }
 
 func TestImportReadsOnlyARegularFileUnderTheCap(t *testing.T) {
+	t.Parallel()
 	t.Run("a FIFO", func(t *testing.T) {
+		t.Parallel()
 		w := thresholdTwoWorld(t)
 		fifo := filepath.Join(t.TempDir(), "change.fifo")
 		if err := syscall.Mkfifo(fifo, 0o600); err != nil {
@@ -379,6 +394,7 @@ func TestImportReadsOnlyARegularFileUnderTheCap(t *testing.T) {
 		}
 	})
 	t.Run("a file over the cap", func(t *testing.T) {
+		t.Parallel()
 		w := thresholdTwoWorld(t)
 		file := filepath.Join(t.TempDir(), "change.json")
 		if err := os.WriteFile(file, bytes.Repeat([]byte("x"), 65), 0o600); err != nil {
@@ -396,6 +412,7 @@ func TestImportReadsOnlyARegularFileUnderTheCap(t *testing.T) {
 }
 
 func TestAForeignChangeIsHeldToTheChainAndNotToThisDevicesState(t *testing.T) {
+	t.Parallel()
 	addsAKey := func(t *testing.T) func(*policydoc.Doc) {
 		line := newKeyLine(t)
 		return func(d *policydoc.Doc) {
@@ -419,6 +436,7 @@ func TestAForeignChangeIsHeldToTheChainAndNotToThisDevicesState(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w := thresholdTwoWorld(t)
 			foreign := w.foreignChange(t, tc.edit(t), w.phone)
 			if err := w.publisher().ImportChange(t.Context(), exported(t, foreign)); err != nil {
@@ -440,6 +458,7 @@ func TestAForeignChangeIsHeldToTheChainAndNotToThisDevicesState(t *testing.T) {
 }
 
 func TestAChangeThatAnotherDeviceCompletedClearsHere(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		file func(t *testing.T, w *world, kept changes.Change) changes.Change
@@ -453,6 +472,7 @@ func TestAChangeThatAnotherDeviceCompletedClearsHere(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w := thresholdTwoWorld(t)
 			kept := w.keptElsewhere(t)
 			if err := w.publisher().ImportChange(t.Context(), exported(t, tc.file(t, w, kept))); err != nil {

@@ -7,6 +7,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"math/big"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/sshsigtest"
+	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	"github.com/tilism-labs/tilism-access/pkg/svc"
 )
@@ -188,6 +190,48 @@ func policyFamily() docFamily {
 				return nil
 			})},
 			{id: "policy-refuse-threshold-0", signer: "ed25519", ns: ns, reason: "Invalid", build: policy(func(_ *docMaterial, d *policydoc.Doc) error { d.AdminThreshold = 0; return nil })},
+			{id: "policy-refuse-5-recovery-keys", signer: "ed25519", ns: ns, reason: "Invalid", build: policy(func(_ *docMaterial, d *policydoc.Doc) error {
+				var keys []policydoc.AdminKey
+				for _, k := range d.AdminKeys.All() {
+					keys = append(keys, k)
+				}
+				for i := range bundle.MaxRecoveryKeys + 1 {
+					keys = append(keys, policydoc.AdminKey{Key: seedKey(60 + i), Label: "spare-" + strconv.Itoa(i+1), Kind: "recovery"})
+				}
+				d.AdminKeys = policydoc.NewList(keys...)
+				return nil
+			})},
+
+			{id: "policy-accept-revoked-host-keys", signer: "ed25519", ns: ns, build: policy(func(_ *docMaterial, d *policydoc.Doc) error {
+				d.RevokedHostKeys = policydoc.NewList(seedKey(40), seedKey(41))
+				return nil
+			})},
+			{id: "policy-accept-console-url", signer: "ed25519", ns: ns, build: policy(func(_ *docMaterial, d *policydoc.Doc) error {
+				d.Services.ConsoleURL = "https://console.example.test"
+				return nil
+			})},
+			// A console_url at its cap of 224 bytes is accepted and 1 byte more is refused, so a reader that measures
+			// anything but the URL's bytes, or is off by 1, fails one.
+			{id: "policy-accept-console-url-at-cap", signer: "ed25519", ns: ns, build: policy(func(_ *docMaterial, d *policydoc.Doc) error {
+				d.Services.ConsoleURL = consoleURLOf(policydoc.MaxConsoleURL)
+				return nil
+			})},
+			{id: "policy-refuse-console-url-over-cap", signer: "ed25519", ns: ns, reason: "Invalid", build: policy(func(_ *docMaterial, d *policydoc.Doc) error {
+				d.Services.ConsoleURL = consoleURLOf(policydoc.MaxConsoleURL + 1)
+				return nil
+			})},
+			{id: "policy-refuse-revoked-host-key-fido", signer: "ed25519", ns: ns, reason: "Key", build: policy(func(_ *docMaterial, d *policydoc.Doc) error {
+				s, err := sshsigtest.NewSK(ssh.KeyAlgoSKECDSA256, 0x02)
+				if err != nil {
+					return err
+				}
+				d.RevokedHostKeys = policydoc.NewList(strings.TrimSpace(string(ssh.MarshalAuthorizedKey(s.PublicKey()))))
+				return nil
+			})},
+			{id: "policy-refuse-revoked-host-key-in-2-roles", signer: "ed25519", ns: ns, reason: "Key", build: policy(func(m *docMaterial, d *policydoc.Doc) error {
+				d.RevokedHostKeys = policydoc.NewList(m.key("ed25519"))
+				return nil
+			})},
 
 			{id: "policy-accept-host-delegation", signer: "ed25519", ns: ns, build: hostDelegation(nil)},
 			{id: "policy-refuse-host-delegation-not-lower-case", signer: "ed25519", ns: ns, reason: "Name", build: hostDelegation(func(_ *policydoc.Doc, web1 *policydoc.Delegation) { web1.Host = "S1" })},
@@ -210,4 +254,17 @@ func policyFamily() docFamily {
 			})},
 		}
 	}}
+}
+
+func consoleURLOf(n int) string {
+	const scheme = "https://"
+	var b strings.Builder
+	b.WriteString(scheme)
+	left := n - len(scheme)
+	for left > 63 {
+		b.WriteString(strings.Repeat("c", 63) + ".")
+		left -= 64
+	}
+	b.WriteString(strings.Repeat("d", left))
+	return b.String()
 }

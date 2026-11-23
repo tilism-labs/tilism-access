@@ -142,6 +142,7 @@ func (a *addWorld) askedToListKRL() bool {
 }
 
 func TestHostAddCases(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		prepare   func(t *testing.T, a *addWorld, h *HostAdd)
@@ -206,6 +207,7 @@ func TestHostAddCases(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			a := newAddWorld(t)
 			h := a.args(t)
 			if tc.prepare != nil {
@@ -255,6 +257,7 @@ func TestHostAddCases(t *testing.T) {
 }
 
 func TestHostAddRefusesWhatItMustNotTrust(t *testing.T) {
+	t.Parallel()
 	staleReport := func(r *hostreport.AppliedReport) { r.Hash = "sha256:" + strings.Repeat("0", 64) }
 	tests := []struct {
 		name      string
@@ -300,6 +303,7 @@ func TestHostAddRefusesWhatItMustNotTrust(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			a := newAddWorld(t)
 			h := a.args(t)
 			if tc.prepare != nil {
@@ -330,6 +334,7 @@ func TestHostAddRefusesWhatItMustNotTrust(t *testing.T) {
 }
 
 func TestHostAddNeedsAPublishedPolicyAndReachesNoHostWithout(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "", nil)
 	host := enroltest.NewServer(t, false)
 	owner := enroltest.NewOwner(t, host, "web1.test")
@@ -340,6 +345,7 @@ func TestHostAddNeedsAPublishedPolicyAndReachesNoHostWithout(t *testing.T) {
 }
 
 func TestHostAddRunsNoSSHUnderTheOwnerLock(t *testing.T) {
+	t.Parallel()
 	a := newAddWorld(t)
 	a.vouch(t)
 	var mu sync.Mutex
@@ -364,6 +370,7 @@ func TestHostAddRunsNoSSHUnderTheOwnerLock(t *testing.T) {
 }
 
 func TestHostAddAfterTheEnrolHoldsALockAsAnExit3(t *testing.T) {
+	t.Parallel()
 	a := newAddWorld(t)
 	a.vouch(t)
 	a.host.OnCommand(func(command string) {
@@ -389,6 +396,7 @@ func TestHostAddAfterTheEnrolHoldsALockAsAnExit3(t *testing.T) {
 }
 
 func TestHostAddRestoresPolicyYAMLOnlyWhenNothingNeedsTheEdit(t *testing.T) {
+	t.Parallel()
 	failGrants := func(*ownerv1.PublishGrantsRequest) (*ownerv1.PublishGrantsResponse, error) {
 		return nil, errors.New("the grants upload is down")
 	}
@@ -420,10 +428,11 @@ func TestHostAddRestoresPolicyYAMLOnlyWhenNothingNeedsTheEdit(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			a := newAddWorld(t)
 			a.vouch(t)
 			delegate := a.answerWithDelegateKey(t, listedIssuer)
-			t.Setenv(signertest.FaultEnv, tc.fault)
+			a.helper.set(t, signertest.FaultEnv, tc.fault)
 			if tc.inject != nil {
 				tc.inject(t, a)
 			}
@@ -451,7 +460,9 @@ func TestHostAddRestoresPolicyYAMLOnlyWhenNothingNeedsTheEdit(t *testing.T) {
 }
 
 func TestHostAddFailsWithoutLosingWhatItKnew(t *testing.T) {
+	t.Parallel()
 	t.Run("an enroll whose ssh fails", func(t *testing.T) {
+		t.Parallel()
 		a := newAddWorld(t)
 		a.vouch(t)
 		a.host.AnswerEnroll("", 1)
@@ -465,6 +476,7 @@ func TestHostAddFailsWithoutLosingWhatItKnew(t *testing.T) {
 		}
 	})
 	t.Run("a coordinator that refuses its keys after the record is saved", func(t *testing.T) {
+		t.Parallel()
 		a := newAddWorld(t)
 		a.vouch(t)
 		delegate := a.answerWithDelegateKey(t, listedIssuer)
@@ -486,6 +498,7 @@ func TestHostAddFailsWithoutLosingWhatItKnew(t *testing.T) {
 		}
 	})
 	t.Run("a pull that fails and a host that never reports", func(t *testing.T) {
+		t.Parallel()
 		a := newAddWorld(t)
 		a.vouch(t)
 		a.host.ScriptContaining("tlmaccess-apply pull", enroltest.Reply{Status: 1})

@@ -12,6 +12,7 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 )
 
@@ -37,7 +38,11 @@ func largestKeyList() KeyList {
 	var reads []ReadKey
 	for i := range 16 {
 		label := fmt.Sprintf("k%031d", i)
-		admins = append(admins, AdminKey{Key: line(i + 1), Label: label, Kind: "recovery"})
+		kind := "recovery"
+		if i >= bundle.MaxRecoveryKeys {
+			kind = "software"
+		}
+		admins = append(admins, AdminKey{Key: line(i + 1), Label: label, Kind: kind})
 		reads = append(reads, ReadKey{Key: line(i + 17), Device: label, SealKey: sealKeyN(i + 1)})
 	}
 	return KeyList{AdminKeys: NewList(admins...), Policy: Hash(nil), ReadKeys: NewList(reads...), Tenant: tenantA, Version: canon.MaxSafeInt}

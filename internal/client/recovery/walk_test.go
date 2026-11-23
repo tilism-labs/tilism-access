@@ -117,7 +117,7 @@ func TestTaintedKeysAreThoseThatOnlyTheLostKeysVersionsAdded(t *testing.T) {
 				{func(d *policydoc.Doc) {
 					d.AdminKeys = policydoc.NewList(admin(p.laptop, "laptop"), admin(p.tablet, "tablet"))
 					d.ReadKeys = policydoc.NewList(read(p.laptopRead, "laptop"))
-				}, phone},
+				}, []ssh.Signer{p.phone, p.tablet}},
 				{func(d *policydoc.Doc) {
 					addAdmin(d, admin(p.phone, "phone"))
 					addRead(d, read(p.phoneRead, "phone"))

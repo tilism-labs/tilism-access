@@ -54,6 +54,9 @@ func TestTheBundleTieHoldsEachFieldOfTheGrantsToThePolicys(t *testing.T) {
 		}},
 		{name: "a lower admin threshold", field: "admin_threshold", change: func(_ *testing.T, g *bundle.Grants) { g.AdminThreshold = 1 }},
 		{name: "no recovery key, when the policy designates one", field: "recovery_keys", change: func(_ *testing.T, g *bundle.Grants) { g.RecoveryKeys = canon.List[string]{} }},
+		{name: "a tied bundle whose recovery key carries another comment, since keys tie by wire form", change: func(t *testing.T, g *bundle.Grants) {
+			g.RecoveryKeys = canon.NewList(keyLine(t, 2) + " another-comment")
+		}},
 		{name: "a read key that the policy does not name", field: "read_keys", change: func(t *testing.T, g *bundle.Grants) { g.ReadKeys = canon.NewList(keyLine(t, 8)) }},
 		{name: "another routine CA", field: "routine_ca", change: func(t *testing.T, g *bundle.Grants) { g.RoutineCA = keyLine(t, 8) }},
 		{name: "a routine CA run by the vendor", field: "routine_ca_operator", change: func(_ *testing.T, g *bundle.Grants) { g.RoutineCAOperator = "" }},

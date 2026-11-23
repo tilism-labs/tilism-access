@@ -140,6 +140,19 @@ func (p Publish) chunks() [][]byte {
 	return chunks
 }
 
+// Stdin is the stdin that [SignFirstPublish] and [SignPublish] write to the helper for p: each chunk as its length in 4
+// bytes big-endian and then its bytes, the policy's pair first and the login certificate last. A caller that builds a
+// helper's stdin by hand, for a test vector, uses it to write what the helper client writes.
+func (p Publish) Stdin() []byte { return frameChunks(p.chunks()) }
+
+// HostCertsStdin is the stdin that [SignHostCerts] writes to the helper for p and the certificates' to-be-signed bytes
+// tbs, under the request's nonce, which is 32 bytes because a helper refuses any other length, and its expiry in Unix
+// seconds. p's login certificate is not part of it.
+func (p Publish) HostCertsStdin(nonce []byte, expiry int64, tbs [][]byte) []byte {
+	line := fmt.Sprintf("tlmaccess-host-certs 3 %x %d %d %d", nonce, expiry, len(p.Bundles), len(p.HostKeys))
+	return frameChunks(slices.Concat([][]byte{[]byte(line)}, p.hostCertChunks(), tbs))
+}
+
 func (s *execSigner) askPublish(sub string, p Publish) (Signatures, error) {
 	want := 2 + len(p.Bundles) + len(p.HostKeys)
 	if len(p.LoginCert) > 0 {
@@ -149,8 +162,7 @@ func (s *execSigner) askPublish(sub string, p Publish) (Signatures, error) {
 	if sub == firstPublishCmd {
 		declined = firstPublishDeclined
 	}
-	chunks := p.chunks()
-	out, err := s.ask(sub, declined, afterPair(chunks), chunks)
+	out, err := s.ask(sub, declined, afterPair(p.chunks()), p.Stdin())
 	if err != nil {
 		return Signatures{}, err
 	}
@@ -235,25 +247,8 @@ func followOnBytes(p Publish, tbs [][]byte) int {
 // digest is not [HostCertDigest] of tbs is [ErrHelperOutput]. [ErrBatchUnsupported] means that nothing was signed or
 // shown, and each certificate is signed on its own.
 func SignHostCerts(s ssh.Signer, p Publish, tbs [][]byte) ([]*ssh.Signature, error) {
-	if len(tbs) == 0 {
-		return nil, fmt.Errorf("%w: no host certificate to sign", ErrShape)
-	}
-	for _, b := range tbs {
-		if err := refusePlain(b); err != nil {
-			return nil, err
-		}
-	}
-	if len(p.LoginCert) > 0 {
-		return nil, fmt.Errorf("%w: a host certificate request records no login certificate", ErrShape)
-	}
-	grants, err := checkPublishGrants(p, false)
-	if err != nil {
+	if err := checkHostCerts(p, tbs); err != nil {
 		return nil, err
-	}
-	for _, g := range grants {
-		if g.HostCert != "" {
-			return nil, fmt.Errorf("%w: the bundle for %q has a host_cert, and a host certificate request carries each bundle without it", ErrShape, g.Server)
-		}
 	}
 	e, err := execOf(s)
 	if err != nil {
@@ -261,11 +256,11 @@ func SignHostCerts(s ssh.Signer, p Publish, tbs [][]byte) ([]*ssh.Signature, err
 	}
 	nonce := make([]byte, 32)
 	_, _ = rand.Read(nonce) // crypto/rand ends the program rather than fail
-	req := fmt.Sprintf("tlmaccess-host-certs 3 %x %d %d %d", nonce, time.Now().Add(hostCertRequestTTL).Unix(), len(p.Bundles), len(p.HostKeys))
+	expiry := time.Now().Add(hostCertRequestTTL).Unix()
 	if n := followOnBytes(p, tbs); n > maxAfterPair {
 		return nil, fmt.Errorf("%w: up to %d bytes follow the pair in the sign-publish, and a helper takes %d", ErrBatchUnsupported, n, maxAfterPair)
 	}
-	out, err := e.ask(hostCertsCmd, "", 0, slices.Concat([][]byte{[]byte(req)}, p.hostCertChunks(), tbs))
+	out, err := e.ask(hostCertsCmd, "", 0, p.HostCertsStdin(nonce, expiry, tbs))
 	if err != nil {
 		var he *helperError
 		if errors.As(err, &he) && !errors.Is(err, ErrBatchUnsupported) {
@@ -278,6 +273,31 @@ func SignHostCerts(s ssh.Signer, p Publish, tbs [][]byte) ([]*ssh.Signature, err
 		return nil, fmt.Errorf("%w: sign-host-certs committed to another set of certificates than was sent", ErrHelperOutput)
 	}
 	return parseSignatures(rest, len(tbs))
+}
+
+// checkHostCerts is every refusal of [SignHostCerts] that comes before a helper is reached: the shape of p and tbs.
+func checkHostCerts(p Publish, tbs [][]byte) error {
+	if len(tbs) == 0 {
+		return fmt.Errorf("%w: no host certificate to sign", ErrShape)
+	}
+	for _, b := range tbs {
+		if err := refusePlain(b); err != nil {
+			return err
+		}
+	}
+	if len(p.LoginCert) > 0 {
+		return fmt.Errorf("%w: a host certificate request records no login certificate", ErrShape)
+	}
+	grants, err := checkPublishGrants(p, false)
+	if err != nil {
+		return err
+	}
+	for _, g := range grants {
+		if g.HostCert != "" {
+			return fmt.Errorf("%w: the bundle for %q has a host_cert, and a host certificate request carries each bundle without it", ErrShape, g.Server)
+		}
+	}
+	return nil
 }
 
 // HostCertDigest is the SHA-256 of the sorted SHA-256s of each host certificate's bytes, in hex, which the helper's
@@ -302,10 +322,10 @@ func execOf(s ssh.Signer) (*execSigner, error) {
 	return e, nil
 }
 
-// ask runs the batch subcommand sub with chunks on stdin and returns its answer. `bad <sub> framing` is
-// [ErrFramingRefused] for sign-first-publish and for a request with extras, and an ordinary helper error otherwise.
-func (s *execSigner) ask(sub, declined string, extras int, chunks [][]byte) (string, error) {
-	out, err := s.output(frameChunks(chunks), sub)
+// ask runs the batch subcommand sub with stdin and returns its answer. `bad <sub> framing` is [ErrFramingRefused] for
+// sign-first-publish and for a request with extras, and an ordinary helper error otherwise.
+func (s *execSigner) ask(sub, declined string, extras int, stdin []byte) (string, error) {
+	out, err := s.output(stdin, sub)
 	var he *helperError
 	if err == nil || !errors.As(err, &he) {
 		return out, err

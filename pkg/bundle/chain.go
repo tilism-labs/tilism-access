@@ -25,9 +25,15 @@ type Head struct {
 	Server    string
 	Version   uint64
 	Previous  string
-	// AdminKeys and Threshold are the keys that sign the next owner document, and how many of them must.
+	// AdminKeys and Threshold are the keys that sign the next owner document, and how many of them must. A host raises
+	// Threshold to the floor that it keeps, so it can be above the document's own.
 	AdminKeys []ssh.PublicKey
 	Threshold int
+	// RecoveryKeys and AdminThreshold decide whether the next owner document is against the recovery keys
+	// ([OwnerQuorum]). A Head that [Parsed.Head] did not make must set both, and [OwnerQuorum] refuses an AdminThreshold
+	// of 0 as [ErrInvalid].
+	RecoveryKeys   []ssh.PublicKey
+	AdminThreshold int
 }
 
 // Hash is the hash that the next grants document's `previous` names: [RecordID] of the bytes that were signed. It
@@ -51,8 +57,9 @@ func (p Parsed) Head() Head {
 	h := Head{
 		Hash: p.Hash(), Delegated: p.kind == KindGrantsDelegated, Tenant: g.Tenant, Server: g.Server,
 		Version: g.Version, Previous: g.Previous, Threshold: max(1, int(g.AdminThreshold)), //nolint:gosec // at most 15
+		AdminThreshold: int(g.AdminThreshold), //nolint:gosec // at most 15
 	}
-	h.AdminKeys = keysOf(g.AdminKeys)
+	h.AdminKeys, h.RecoveryKeys = keysOf(g.AdminKeys), keysOf(g.RecoveryKeys)
 	return h
 }
 
@@ -131,6 +138,66 @@ func AdminQuorum(signers, admin []ssh.PublicKey, threshold int) error {
 		return refuse(ErrQuorum, "%d signatures from the admin keys, and admin_threshold is %d", n, max(1, threshold))
 	}
 	return nil
+}
+
+// OwnerQuorum refuses with [ErrQuorum] an owner document next whose signers fall short of head's Threshold of its admin keys ([AdminQuorum]) or of
+// [RecoveryQuorum], whose refusal is a [*RecoveryError]. Anything but a parsed owner grants document, or a head with no AdminThreshold, is refused as
+// [ErrInvalid].
+func OwnerQuorum(head Head, next Parsed) error {
+	switch {
+	case next.Kind() != KindGrants:
+		return refuse(ErrInvalid, "%v is not an owner grants document", next.Kind())
+	case head.AdminThreshold < 1:
+		return refuse(ErrInvalid, "the head holds no admin_threshold, and was not made by Parsed.Head")
+	}
+	to, _ := next.Grants()
+	if err := AdminQuorum(next.Keys(), head.AdminKeys, head.Threshold); err != nil {
+		return err
+	}
+	if RecoveryQuorum(next.Keys(), head.RecoveryKeys, keysOf(to.RecoveryKeys), head.AdminThreshold, int(to.AdminThreshold)) { //nolint:gosec // at most 15
+		return nil
+	}
+	if len(head.RecoveryKeys) == 0 {
+		return &RecoveryError{Designation: true, detail: "the document designates a recovery key, and the applied document has none that could sign it"}
+	}
+	return &RecoveryError{detail: "no recovery key of the applied document signed, and a change against the recovery keys needs one"}
+}
+
+// RecoveryError is the [ErrQuorum] refusal of the recovery count by [OwnerQuorum], so that the owner's tool can tell
+// which key has to sign without reading the message. Designation says that the document designates a recovery key after
+// an applied document with none, which no signature cures.
+type RecoveryError struct {
+	Designation bool
+	detail      string
+}
+
+func (e *RecoveryError) Error() string { return ErrQuorum.Error() + ": " + e.detail }
+func (e *RecoveryError) Unwrap() error { return ErrQuorum }
+
+// RecoveryQuorum reports whether signers hold a change of recovery keys from was to next, compared by encoding, or of
+// threshold from wasThreshold to nextThreshold: such a change needs a key of was among signers, so an empty was admits
+// none. It checks no signature, so signers MUST be keys whose signatures were verified.
+func RecoveryQuorum(signers, was, next []ssh.PublicKey, wasThreshold, nextThreshold int) bool {
+	if wasThreshold == nextThreshold && slices.Equal(encodings(was), encodings(next)) {
+		return true
+	}
+	if len(was) == 0 {
+		return len(next) == 0
+	}
+	recovery := make(map[string]bool, len(was))
+	for _, k := range was {
+		recovery[sshsig.SecretID(k)] = true
+	}
+	return slices.ContainsFunc(signers, func(s ssh.PublicKey) bool { return recovery[sshsig.SecretID(s)] })
+}
+
+func encodings(keys []ssh.PublicKey) []string {
+	out := make([]string, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, blob(k))
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 // CheckFirst holds the first grants document that a host applies to the anchor, and its version may not be below the
@@ -282,7 +349,7 @@ func checkChain(head Head, next Parsed, replaced []string) (Step, error) {
 		}
 	}
 	if owner {
-		if err := AdminQuorum(next.Keys(), head.AdminKeys, head.Threshold); err != nil {
+		if err := OwnerQuorum(head, next); err != nil {
 			return Step{}, err
 		}
 	}

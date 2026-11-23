@@ -1,0 +1,17 @@
+reason: sign a host certificate valid for 578 days 16 hours 54 minutes 20 seconds
+kind: Host certificate
+headline: This signs a certificate that vouches that the key SHA256:9TVAGAV8pMvfSP6GRl7nL1CiE/CFzAQmr3r3aMP5N1Q is the host under the 1 principal listed below until 2025-06-15 15:06:40 UTC.
+change: (none)
+detail: key ID = db1
+detail: principal = db1
+detail: certified key = ssh-ed25519 SHA256:9TVAGAV8pMvfSP6GRl7nL1CiE/CFzAQmr3r3aMP5N1Q
+detail: valid after = 2023-11-14 22:12:20 UTC
+detail: valid before = 2025-06-15 15:06:40 UTC
+detail: lifetime = 578 days 16 hours 54 minutes 20 seconds
+detail: critical options = none
+detail: extensions = none
+detail: type = host
+detail: serial = 0
+detail: signed by = SHA256:aBjoQVgYpvDotFmrBMh2yYwfQItikhlVj1SWpUIaXrs
+detail: nonce = 0909090909090909090909090909090909090909090909090909090909090909
+to_sign: certificate

@@ -551,6 +551,17 @@ fn a_list_that_the_reader_refuses_is_refused_with_the_reason_of_the_spec() {
             Reason::Invalid,
         ),
         (
+            "5 admin keys of kind recovery",
+            base_list_with_admins(&[
+                edit(&laptop, r#""kind":"se""#, r#""kind":"recovery""#),
+                edit(&phone, r#""kind":"software""#, r#""kind":"recovery""#),
+                edit(&backup, r#""kind":"sk""#, r#""kind":"recovery""#),
+                admin(&generated_key(5), "recovery", "recovery-4"),
+                admin(&generated_key(6), "recovery", "recovery-5"),
+            ]),
+            Reason::Invalid,
+        ),
+        (
             "a read key whose device is the label of no admin key",
             base_list_with_reads(&[read("tablet", &phone_key, None)]),
             Reason::Invalid,

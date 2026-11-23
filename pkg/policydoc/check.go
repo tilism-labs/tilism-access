@@ -24,11 +24,23 @@ func secretID(line string) string {
 	return sshsig.SecretID(k)
 }
 
-// adminView is what a signer shows an owner about the admin keys: each key with its label and kind.
+// encodingOf is the wire form of the key on line, which is what a verifier trusts. A line that is not a key has the
+// encoding "".
+func encodingOf(line string) string {
+	k, err := names.KeyLine(line)
+	if err != nil {
+		return ""
+	}
+	return string(k.Marshal())
+}
+
+// adminView is what a signer shows an owner about the admin keys: each key by its encoding, with its label and kind. It is
+// the encoding and not the identity, because a verifier trusts exact encodings, so rewriting a key as its FIDO twin takes
+// the key's vote away.
 func adminView(d Doc) []string {
 	ids := make([]string, 0, d.AdminKeys.Len())
 	for _, k := range d.AdminKeys.All() {
-		ids = append(ids, secretID(k.Key)+" "+k.Label+" "+k.Kind)
+		ids = append(ids, encodingOf(k.Key)+" "+k.Label+" "+k.Kind)
 	}
 	slices.Sort(ids)
 	return ids
@@ -43,6 +55,22 @@ func readView(d Doc) []string {
 	}
 	slices.Sort(ids)
 	return ids
+}
+
+// DroppedRevokedHostKeys are the revoked host keys of head that next lacks, in head's order, compared by key identity so that
+// a key whose comment changes is not dropped. [Need] costs head's threshold for any of them.
+func DroppedRevokedHostKeys(head, next Doc) []string {
+	kept := map[string]bool{}
+	for _, k := range next.RevokedHostKeys.All() {
+		kept[secretID(k)] = true
+	}
+	var dropped []string
+	for _, k := range head.RevokedHostKeys.All() {
+		if !kept[secretID(k)] {
+			dropped = append(dropped, k)
+		}
+	}
+	return dropped
 }
 
 func breakGlassView(d Doc) []string {
@@ -143,17 +171,37 @@ func sameBits(a, b []uint64) bool {
 	return true
 }
 
-// Need is how many distinct admin keys of head must sign next: head's threshold when next changes what can take over a host
-// (the admin keys, read keys, break-glass keys, owner's grants or threshold), and 1 for any other change. A raise of the
-// threshold costs head's threshold too, or a thief with 1 key could make the owner's next change need the thief's own
-// signature.
+// Need is how many distinct admin keys of head must sign next: head's threshold when next changes what can take over a
+// host (the admin keys by encoding, read keys, break-glass keys, owner's grants or threshold), drops a revoked host key or
+// changes the services' console_url, and 1 for any other change. A raise of the threshold costs head's threshold too, or a
+// thief with 1 key could make the owner's next change need the thief's own signature.
 func Need(head, next Doc) int {
-	if !slices.Equal(adminView(head), adminView(next)) || !slices.Equal(readView(head), readView(next)) ||
+	if adminsChange(head, next) || !slices.Equal(readView(head), readView(next)) ||
 		!slices.Equal(breakGlassView(head), breakGlassView(next)) || ownerGrantsMove(head, next) ||
-		next.AdminThreshold != head.AdminThreshold {
+		len(DroppedRevokedHostKeys(head, next)) > 0 || head.Services.ConsoleURL != next.Services.ConsoleURL {
 		return int(head.AdminThreshold) //nolint:gosec // the threshold is at most 15
 	}
 	return 1
+}
+
+func adminsChange(head, next Doc) bool {
+	return next.AdminThreshold != head.AdminThreshold || !slices.Equal(adminView(head), adminView(next))
+}
+
+// kindRecovery is the kind of an admin key that is a recovery key. It is the owner's signed designation of the key's
+// role, and no claim about its storage.
+const kindRecovery = "recovery"
+
+// RecoveryKeys are the key lines of d's admin keys of kind recovery, in the order of the document. A document with none
+// gives an empty list, which an absent `recovery_keys` equals.
+func (d Doc) RecoveryKeys() []string {
+	var lines []string
+	for _, k := range d.AdminKeys.All() {
+		if k.Kind == kindRecovery {
+			lines = append(lines, k.Key)
+		}
+	}
+	return lines
 }
 
 func adminLines(d Doc) []string {
@@ -164,13 +212,58 @@ func adminLines(d Doc) []string {
 	return lines
 }
 
+// Shortfall returns nil when signers meet all 3 counts for the change from head to next, and otherwise a [*ShortError] for
+// the first they fail: [Need] admin keys of head by identity, a recovery key of head when the change is against the
+// recovery keys, changes the services' console_url, or next has one and head has none, and next's threshold of next's own
+// admin keys by encoding when the admin keys or threshold differ. It reads no signature and admits nothing.
+func Shortfall(head, next Doc, signers []ssh.PublicKey) error {
+	if got, need := signedBy(signers, adminLines(head)), Need(head, next); got < need {
+		return short(1, "%d admin keys of the head signed, and this change needs %d", got, need)
+	}
+	recovery := lineKeys(head.RecoveryKeys())
+	if !bundle.RecoveryQuorum(signers, recovery, lineKeys(next.RecoveryKeys()), int(head.AdminThreshold), int(next.AdminThreshold)) { //nolint:gosec // the threshold is at most 15
+		if len(recovery) == 0 {
+			return short(2, "the head has no recovery key to sign, and a document that follows it can't designate one")
+		}
+		return short(2, "no recovery key of the head signed, and a change against the recovery keys needs one")
+	}
+	if len(recovery) > 0 && head.Services.ConsoleURL != next.Services.ConsoleURL && signedBy(signers, head.RecoveryKeys()) == 0 {
+		return short(2, "no recovery key of the head signed, and a change of the console_url needs one")
+	}
+	if adminsChange(head, next) {
+		if got := signedByEncoding(signers, adminLines(next)); got < int(next.AdminThreshold) { //nolint:gosec // the threshold is at most 15
+			return short(3, "%d of the document's own admin keys signed, and its new threshold is %d", got, next.AdminThreshold)
+		}
+	}
+	return nil
+}
+
+// ShortError is the refusal of [Shortfall], an [ErrQuorum] that names the count that the signers fail, so that a caller can
+// say which key must sign without reading the message. Count is 1, 2 or 3: too few admin keys of the head, no recovery key
+// of the head, or too few of the document's own admin keys.
+type ShortError struct {
+	Count  int
+	detail string
+}
+
+func (e *ShortError) Error() string { return ErrQuorum.Error() + ": " + e.detail }
+func (e *ShortError) Unwrap() error { return ErrQuorum }
+
+func short(count int, format string, args ...any) error {
+	return &ShortError{Count: count, detail: fmt.Sprintf(format, args...)}
+}
+
 // NamespaceKeys returns the keys that may sign the document after head in [Namespace]: head's admin keys, in the order of
 // the document. A caller that filters signatures by these keys compares encodings, as the verifier trusts them, so the
 // FIDO twin of an admin key never reaches Check.
-func NamespaceKeys(head Doc) []ssh.PublicKey {
+func NamespaceKeys(head Doc) []ssh.PublicKey { return lineKeys(adminLines(head)) }
+
+// lineKeys are the keys of the admin key lines, in their order. A line that is not 1 key, which only a hand-built Doc
+// has, is left out.
+func lineKeys(lines []string) []ssh.PublicKey {
 	var keys []ssh.PublicKey
-	for _, line := range adminLines(head) {
-		if k, err := names.KeyLine(line); err == nil { // Parse has held every admin key to 1 key
+	for _, line := range lines {
+		if k, err := names.KeyLine(line); err == nil {
 			keys = append(keys, k)
 		}
 	}
@@ -187,6 +280,22 @@ func signedBy(signers []ssh.PublicKey, lines []string) int {
 	for _, s := range signers {
 		if id := sshsig.SecretID(s); admin[id] {
 			counted[id] = true
+		}
+	}
+	return len(counted)
+}
+
+// signedByEncoding counts the keys that signed among the key lines by their exact encodings, so the FIDO twin of a key on
+// a line does not count for it.
+func signedByEncoding(signers []ssh.PublicKey, lines []string) int {
+	listed := map[string]bool{}
+	for _, l := range lines {
+		listed[encodingOf(l)] = true
+	}
+	counted := map[string]bool{}
+	for _, s := range signers {
+		if e := string(s.Marshal()); listed[e] {
+			counted[e] = true
 		}
 	}
 	return len(counted)
@@ -213,12 +322,7 @@ func followsHead(head, next Parsed) error {
 }
 
 func signedByQuorum(head, next Parsed) error {
-	h := head.Doc()
-	need := Need(h, next.Doc())
-	if got := signedBy(next.Keys(), adminLines(h)); got < need {
-		return refuse(ErrQuorum, "%d admin keys of the head signed, and this change needs %d", got, need)
-	}
-	return nil
+	return Shortfall(head.Doc(), next.Doc(), next.Keys())
 }
 
 // checkWalk is [Check] without the expiry of next, for a reader that follows the policy chain. A version that expired
@@ -231,10 +335,9 @@ func checkWalk(head, next Parsed) error {
 	return signedByQuorum(head, next)
 }
 
-// Check holds next to the rules that depend on head: the same tenant, the version after head's, a previous that is
-// head's hash, an expiry after now, and as many admin keys of head among its signers as [Need] says. The caller has
-// verified next under head's admin keys. The signer count is the last refusal, so [ErrQuorum] means every other check
-// passed.
+// Check holds next to the rules that depend on head: the same tenant, the version after head's, a previous that is head's
+// hash, an expiry after now, and signers that meet the 3 counts of [Shortfall]. The caller has admitted next by [Admit]
+// under head's [NamespaceKeys]. The signer count is the last refusal, so [ErrQuorum] means every other check passed.
 func Check(head, next Parsed, now time.Time) error {
 	if err := followsHead(head, next); err != nil {
 		return err

@@ -87,9 +87,11 @@ func (p Publisher) laterPlan(ctx context.Context, paths localstate.Paths, servic
 		check: func(ctx context.Context, kept changes.Change) error {
 			return p.checkSavedNext(ctx, paths, service, kept.Pair, *s, read, head)
 		},
-		missing: func(doc policydoc.Doc, grants int, signers []ssh.PublicKey) (int, []string) {
-			return changes.Missing(head.Doc(), doc, grants, signers), changes.Unsigned(head.Doc(), signers)
+		missing: func(doc policydoc.Doc, grants int, signers []ssh.PublicKey) (int, []string, string) {
+			missing, short := changes.Lacking(head.Doc(), doc, grants, signers, signers)
+			return missing, changes.Unsigned(head.Doc(), signers), changes.Awaits(head.Doc(), doc, short)
 		},
+		threshold: head.Doc().AdminThreshold,
 		checkForeign: func(ctx context.Context, kept changes.Change) error {
 			_, err := p.chained(ctx, paths, kept.Pair, head)
 			return err
@@ -324,14 +326,10 @@ func (p Publisher) chained(ctx context.Context, paths localstate.Paths, req *own
 	return saved, nil
 }
 
-// parseSigned reads the policy in entry as signed by at least 1 of trusted, through the dual verifier.
+// parseSigned reads the policy in entry by [policydoc.Admit]: signed by at least 1 of trusted, the keys of the head that it
+// follows, and read with the signatures of its own admin keys as well.
 func parseSigned(ctx context.Context, v sigdoc.Verifier, trusted []ssh.PublicKey, entry *commonv1.Entry) (policydoc.Parsed, error) {
-	kind := sigdoc.Kind{Package: "publish", Namespace: policydoc.Namespace, MaxBytes: policydoc.MaxDocument}
-	_, verified, err := sigdoc.Verify(ctx, v, trusted, 1, kind, entry.GetObject(), entry.GetSigs(), func(msg []byte) ([]byte, error) { return msg, nil })
-	if err != nil {
-		return policydoc.Parsed{}, err
-	}
-	return policydoc.Parse(verified)
+	return policydoc.Admit(ctx, v, trusted, 1, policydoc.Signed{Doc: entry.GetObject(), Sigs: entry.GetSigs()})
 }
 
 // verifier is p.Verifier, or else an OpenSSH verifier over the ssh-keygen on the PATH, with a scratch directory that only

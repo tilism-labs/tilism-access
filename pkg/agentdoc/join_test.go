@@ -1,6 +1,7 @@
 package agentdoc
 
 import (
+	"bytes"
 	"cmp"
 	"errors"
 	"testing"
@@ -34,7 +35,7 @@ func TestVerifyInviteAcceptsOnlyAnAdminsSignatureInItsNamespaceForItsTenant(t *t
 				t.Fatal(err)
 			}
 			got, err := VerifyInvite(t.Context(), v, []ssh.PublicKey{seededSigner(t, seedAdmin).PublicKey()}, row.tenant, raw, sig)
-			if !errors.Is(err, row.want) || (row.want == nil && got.Invite() != inv) {
+			if !errors.Is(err, row.want) || (row.want == nil && !bytes.Equal(encode(t, got.Invite()), raw)) {
 				t.Errorf("got %+v and %v, want %v", got, err, row.want)
 			}
 		})

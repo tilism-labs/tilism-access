@@ -15,12 +15,14 @@ import (
 	"time"
 
 	"github.com/tilism-labs/tilism-access/internal/host/accounts"
+	"github.com/tilism-labs/tilism-access/internal/host/generation"
 	"github.com/tilism-labs/tilism-access/internal/host/loginprobe"
 	"github.com/tilism-labs/tilism-access/internal/host/platform"
 	"github.com/tilism-labs/tilism-access/internal/host/platform/linux"
 	"github.com/tilism-labs/tilism-access/internal/host/runner"
 	"github.com/tilism-labs/tilism-access/internal/host/runner/runnertest"
 	"github.com/tilism-labs/tilism-access/internal/host/state"
+	"github.com/tilism-labs/tilism-access/internal/rootgroups"
 )
 
 func probeHost(t *testing.T, passwd string) (accounts.Env, *runnertest.Fake) {
@@ -79,6 +81,44 @@ func TestProbeWhoseAccountStepHangsIsInconclusiveAtItsBound(t *testing.T) {
 	err := probe(ctx, host, st, 50*time.Millisecond, f, t.TempDir(), "/krl", "/etc/ssh/sshd_config")
 	if took := time.Since(start); !errors.Is(err, loginprobe.ErrInconclusive) || took > 2*time.Second || strings.Contains(f.Log(), `start "sshd"`) {
 		t.Errorf("probe = %v after %v, log:\n%s\nwant an inconclusive probe within 2 s and no sshd", err, took, f.Log())
+	}
+}
+
+func TestTheAccountStepAdoptsAnAccountWhoseOnlyKeyFileIsTheLiveGenerations(t *testing.T) {
+	const storeDir = "/etc/tilism-access"
+	f := &runnertest.Fake{Have: map[string]bool{"useradd": true, "id": true}}
+	f.Script = func(c runner.Cmd) ([]byte, error) {
+		switch c.Name {
+		case "getent":
+			return []byte("build:x:1001:1001::/home/build:/bin/bash\n"), nil
+		case "id":
+			return []byte("build\n"), nil
+		case "sshd":
+			return []byte("authorizedkeysfile " + storeDir + "/current/keys/%u\n"), nil
+		}
+		return nil, nil
+	}
+	tools := runner.NewTools(f)
+	v := linux.OS(tools.Have).Variants[0]
+	prof, err := platform.DecodeProfile(v.Profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gens, err := generation.New(storeDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := accountsEnv(Parts{Tools: tools, Platform: v.New(prof, fstest.MapFS{}, fstest.MapFS{})}, gens)
+	env.Runner, env.Host = f, fstest.MapFS{
+		"etc/nsswitch.conf":                    {Data: []byte("passwd: files\n")},
+		"etc/shadow":                           {Data: []byte("build:*:20411:0:99999:7:::\n")},
+		"etc/ssh/sshd_config":                  {Data: []byte("AuthorizedKeysFile " + storeDir + "/current/keys/%u\n")},
+		"etc/tilism-access/current/keys/build": {Data: []byte("cert-authority,principals=\"build\" ssh-ed25519 AAAA routine\n")},
+	}
+	want := accounts.Want{Family: rootgroups.Linux, Accounts: map[string]accounts.Access{"build": {}}}
+	res, err := env.Apply(t.Context(), want, accounts.Record{Created: []string{"build"}}, nil)
+	if err != nil || len(res.Refused) != 0 {
+		t.Errorf("Apply = %v, refused %v; want build adopted with no refusal", err, res.Refused)
 	}
 }
 

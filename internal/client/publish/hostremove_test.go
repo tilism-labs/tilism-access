@@ -104,6 +104,7 @@ const (
 )
 
 func TestHostRemove(t *testing.T) {
+	t.Parallel()
 	waits := func(t *testing.T, a *addWorld, _ *bool) {
 		a.phonePublishes(t, func(d *policydoc.Doc) { d.AdminThreshold = 2 })
 		a.admin.In = strings.NewReader("y\n")
@@ -278,6 +279,7 @@ func TestHostRemove(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			a := newRemoveWorld(t, tc.delegate)
 			a.host.ScriptContaining(rollbackMarker, cmpReply(tc.reply))
 			force := false
@@ -333,6 +335,7 @@ func TestHostRemove(t *testing.T) {
 }
 
 func TestHostRemoveRerunRollsBackOnlyAHostThatDidNotConfirm(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		replies   []enroltest.Reply
@@ -346,6 +349,7 @@ func TestHostRemoveRerunRollsBackOnlyAHostThatDidNotConfirm(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			a := newRemoveWorld(t, false)
 			a.host.ScriptContaining(rollbackMarker, tc.replies...)
 			if tc.prepare != nil {

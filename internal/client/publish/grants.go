@@ -26,6 +26,7 @@ import (
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
 	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 	"github.com/tilism-labs/tilism-access/pkg/svc"
 )
 
@@ -493,12 +494,12 @@ func (p Publisher) sendHeld(ctx context.Context, service *svc.Service, paths loc
 	return nil
 }
 
-// heldQuorum counts the owner signatures of the held document g under the admin keys and threshold of follows, the document
-// that g follows, as the service does. A document that falls short would be stored as a candidate and recorded as the
-// floor, so every later publish would fail with [keys.ErrGrantsRollback].
+// heldQuorum counts the owner signatures of the held document g under the admin keys, threshold and recovery keys of
+// follows, the document that g follows, as the service does. A document that falls short would be stored as a candidate and
+// recorded as the floor, so every later publish would fail with [keys.ErrGrantsRollback].
 func heldQuorum(ctx context.Context, v sigdoc.Verifier, follows bundle.Head, g signedGrants) (bundle.Head, error) {
 	entry := g.req.GetGrants()
-	_, verified, err := sigdoc.Verify(ctx, v, follows.AdminKeys, 1, ownerKind, entry.GetObject(), entry.GetSigs(), unchanged) // the quorum is AdminQuorum's
+	_, verified, err := sigdoc.Verify(ctx, v, follows.AdminKeys, 1, ownerKind, entry.GetObject(), entry.GetSigs(), unchanged) // OwnerQuorum counts the quorum below
 	if err != nil {
 		return bundle.Head{}, err
 	}
@@ -506,22 +507,27 @@ func heldQuorum(ctx context.Context, v sigdoc.Verifier, follows bundle.Head, g s
 	if err != nil {
 		return bundle.Head{}, err
 	}
-	if err := bundle.AdminQuorum(next.Keys(), follows.AdminKeys, follows.Threshold); err != nil {
+	if err := bundle.OwnerQuorum(follows, next); err != nil {
 		return bundle.Head{}, err
 	}
 	return next.Head(), nil
 }
 
 func quorumAdvice(err error) string {
-	if errors.Is(err, bundle.ErrQuorum) {
+	var recovery *bundle.RecoveryError
+	switch {
+	case errors.As(err, &recovery) && recovery.Designation:
+		return ". No key can sign it, because a server takes a first recovery key only from the first grants document that it applies"
+	case recovery != nil:
+		return ". A recovery key of this owner has to sign it first"
+	case errors.Is(err, bundle.ErrQuorum):
 		return ". Another device of this owner has to sign it first"
 	}
 	return ""
 }
 
-// floorRule is the admin keys and threshold that the first held document above floor is counted under, those of the policy
-// that the floor ties to. A floor that records no policy is an error, since counting under the head's rule could send a
-// document that the service stores as a candidate.
+// floorRule is the admin keys, recovery keys and threshold that the first held document above floor is counted under, those of the policy that the floor ties to. A floor
+// that records no policy is an error, since counting under the head's rule could send a document that the service stores as a candidate.
 func (c *policyChain) floorRule(ctx context.Context, head policydoc.Doc, floor keys.GrantsFloor) (bundle.Head, error) {
 	tied := head
 	if floor.Version > 0 {
@@ -533,7 +539,12 @@ func (c *policyChain) floorRule(ctx context.Context, head policydoc.Doc, floor k
 			return bundle.Head{}, err
 		}
 	}
-	return bundle.Head{AdminKeys: policydoc.NamespaceKeys(tied), Threshold: int(tied.AdminThreshold)}, nil //nolint:gosec // G115: the threshold is at most 15
+	recovery, err := sshsig.ParseKeys(tied.RecoveryKeys())
+	if err != nil {
+		return bundle.Head{}, err
+	}
+	threshold := int(tied.AdminThreshold) //nolint:gosec // G115: the threshold is at most 15
+	return bundle.Head{AdminKeys: policydoc.NamespaceKeys(tied), Threshold: threshold, RecoveryKeys: recovery, AdminThreshold: threshold}, nil
 }
 
 func heldGrants(server string, d held.Document) (signedGrants, bundle.Grants, error) {
@@ -563,7 +574,7 @@ func (p Publisher) behind(notes []string) error {
 // and DUPLICATE count, and the answered hash must be the document's own. A refusal is returned as a [*refusedUpload] and the
 // held copy is left, because whether to drop it depends on whose document it is.
 func (p Publisher) sendOne(ctx context.Context, service *svc.Service, paths localstate.Paths, s *keys.State, g signedGrants, policyVersion uint64, advice string, sign coordinator.Signer) (string, error) {
-	resp, err := coordinator.PublishGrants(ctx, service, s.Tenant, sign, g.req)
+	resp, err := coordinator.PublishGrants(ctx, p.waiter(), service, s.Tenant, sign, g.req)
 	switch {
 	case coordinator.Unauthenticated(err):
 		return "", coordinator.RefusedToken(fmt.Sprintf("the grants document of %s", g.server), advice, err)

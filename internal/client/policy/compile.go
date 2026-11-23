@@ -23,15 +23,31 @@ type Sources struct {
 	NarrowingKey      string
 	SyncKeys          policydoc.List[string]
 	Services          policydoc.Services
+	Carried           Carried
 }
 
-// setOn sets every field of doc that the sources hold, and leaves the fields that policy.yaml holds. It is the one place
-// that says which fields those are, for [Compile] and for [CheckCurrent].
+// Carried are the fields that every reader accepts and that this version of tilism never writes. The policy after a head
+// takes them from the head byte for byte, so that a device that can't change them never drops what a newer device wrote.
+type Carried struct {
+	RevokedHostKeys policydoc.List[string]
+	ConsoleURL      string
+}
+
+// carriedFrom is what head carries into the policy after it. It is the 1 place that names those fields of a head, so a field
+// that joins them is carried by every policy that follows a head.
+func carriedFrom(head policydoc.Doc) Carried {
+	return Carried{RevokedHostKeys: head.RevokedHostKeys, ConsoleURL: head.Services.ConsoleURL}
+}
+
+// setOn sets every field of doc that the sources hold and is the one place that says which fields those are, for
+// [Compile] and [CheckCurrent]. The console URL is set from Carried after the services, so that no source of the service
+// pins can drop it.
 func (s Sources) setOn(doc *policydoc.Doc) {
 	doc.Tenant, doc.Version, doc.Previous, doc.Expires = s.Tenant, s.Version, s.Previous, s.Expires
 	doc.AdminKeys, doc.AdminThreshold, doc.ReadKeys = s.AdminKeys, s.AdminThreshold, s.ReadKeys
 	doc.RoutineCA, doc.RoutineCAOperator, doc.CAHost = s.RoutineCA, s.RoutineCAOperator, s.CAHost
 	doc.NarrowingKey, doc.SyncKeys, doc.Services = s.NarrowingKey, s.SyncKeys, s.Services
+	doc.RevokedHostKeys, doc.Services.ConsoleURL = s.Carried.RevokedHostKeys, s.Carried.ConsoleURL
 }
 
 // setOn sets every field of doc that the file holds, and leaves the fields that [Sources] holds. It and [fileOf], its

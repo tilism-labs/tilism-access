@@ -68,10 +68,13 @@ func signatureCounts(c changes.Change) []int {
 }
 
 func TestAPublishThatNeedsMoreKeysThanItSignsWithIsKeptAndSendsNothing(t *testing.T) {
+	t.Parallel()
+	needsAKey := []string{"needs 1 more of your admin keys", "needs 2 of your admin keys, and this device signs 1 now"}
 	tests := []struct {
 		name    string
 		setup   func(t *testing.T) (w *world, file string)
 		servers []string
+		told    []string
 	}{
 		{"documents that need the head's threshold and a policy that needs 1", func(t *testing.T) (*world, string) {
 			w, _ := serverWorld(t, "")
@@ -79,13 +82,19 @@ func TestAPublishThatNeedsMoreKeysThanItSignsWithIsKeptAndSendsNothing(t *testin
 			w.phonePublishes(t, func(d *policydoc.Doc) { d.AdminThreshold = 2 })
 			w.follow(t)
 			return w, serversFile
-		}, []string{"web1", "web2"}},
+		}, []string{"web1", "web2"}, needsAKey},
 		{"a policy that needs the head's threshold and no server", func(t *testing.T) (*world, string) {
 			return thresholdTwoWorld(t), breakGlassFile(t)
-		}, nil},
+		}, nil, needsAKey},
+		{"a raise of the threshold that no recovery key signed", func(t *testing.T) (*world, string) {
+			w := publishedWorld(t)
+			w.setState(t, func(s *keys.State) { s.Require = 2 })
+			return w, changedFile
+		}, nil, []string{"needs your recovery key backup-1 to sign it as well", "No command adds that key's signature to a kept change yet", "and then run tilism key require 1"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w, file := tc.setup(t)
 			w.writePolicy(t, file)
 			w.admin.In = strings.NewReader("y\n")
@@ -99,7 +108,7 @@ func TestAPublishThatNeedsMoreKeysThanItSignsWithIsKeptAndSendsNothing(t *testin
 				t.Errorf("the error is %q, want it to name the change %s", err, kept.ID())
 			}
 			told := w.out.String()
-			for _, s := range []string{kept.ID(), "needs 1 more of your admin keys", "nothing was sent", "tilism change cancel " + kept.ID(), "needs 2 of your admin keys, and this device signs 1 now"} {
+			for _, s := range append([]string{kept.ID(), "nothing was sent", "tilism change cancel " + kept.ID()}, tc.told...) {
 				if !strings.Contains(told, s) {
 					t.Errorf("the owner was told %q, want it to say %q", told, s)
 				}
@@ -131,6 +140,7 @@ func TestAPublishThatNeedsMoreKeysThanItSignsWithIsKeptAndSendsNothing(t *testin
 }
 
 func TestASecondChangeIsNeverCompiledWhileOneWaits(t *testing.T) {
+	t.Parallel()
 	w := thresholdTwoWorld(t)
 	w.keepAWaitingChange(t)
 	kept, asked, requests := w.keptChange(t), w.asked(t), len(w.co.requests)
@@ -152,6 +162,7 @@ func TestASecondChangeIsNeverCompiledWhileOneWaits(t *testing.T) {
 }
 
 func TestAChangeThatAnotherKeySignedIsHeldAndNeverSent(t *testing.T) {
+	t.Parallel()
 	w := thresholdTwoWorld(t)
 	doc := w.headDoc(t)
 	doc.Previous, doc.Version, doc.Expires = policydoc.Hash(w.co.head.GetObject()), doc.Version+1, doc.Expires+1
@@ -194,6 +205,7 @@ func TestAChangeThatAnotherKeySignedIsHeldAndNeverSent(t *testing.T) {
 }
 
 func TestARetryOfAKeptChangeNamesTheServerThatHasNoDocumentInIt(t *testing.T) {
+	t.Parallel()
 	w, _ := serverWorld(t, "")
 	w.reissueHeld(t, p256Signer(t), func(*bundle.Grants) {})
 	w.admin.In = strings.NewReader("y\n")
@@ -227,6 +239,7 @@ func (h hookedReader) Read(p []byte) (int, error) {
 }
 
 func TestAChangeThatCouldNotBeKeptIsNoWaitingChange(t *testing.T) {
+	t.Parallel()
 	w := thresholdTwoWorld(t)
 	w.writePolicy(t, breakGlassFile(t))
 	w.admin.In = hookedReader{strings.NewReader("y\n"), func() { _ = os.Mkdir(w.storeFile(), 0o700) }}
@@ -241,7 +254,9 @@ func TestAChangeThatCouldNotBeKeptIsNoWaitingChange(t *testing.T) {
 }
 
 func TestAChangeOverTheCapIsKeptWithoutItsDocumentsAndNeverRefused(t *testing.T) {
+	t.Parallel()
 	t.Run("a change that this device sends alone is published whole", func(t *testing.T) {
+		t.Parallel()
 		w, _ := serverWorld(t, "")
 		p := w.publisher()
 		p.maxChangeOverride = 1
@@ -253,6 +268,7 @@ func TestAChangeOverTheCapIsKeptWithoutItsDocumentsAndNeverRefused(t *testing.T)
 		}
 	})
 	t.Run("the failed upload of such a change keeps the pair alone, and its retry names the cap as a reason", func(t *testing.T) {
+		t.Parallel()
 		w, _ := serverWorld(t, "")
 		p := w.publisher()
 		p.maxChangeOverride = 1
@@ -277,6 +293,7 @@ func TestAChangeOverTheCapIsKeptWithoutItsDocumentsAndNeverRefused(t *testing.T)
 		}
 	})
 	t.Run("a change that waits for more keys is kept, and the key is asked", func(t *testing.T) {
+		t.Parallel()
 		w := thresholdTwoWorld(t)
 		w.writePolicy(t, breakGlassFile(t))
 		asked := w.asked(t)
@@ -291,6 +308,7 @@ func TestAChangeOverTheCapIsKeptWithoutItsDocumentsAndNeverRefused(t *testing.T)
 		}
 	})
 	t.Run("a removal whose documents need more keys than this device signs with goes out without them", func(t *testing.T) {
+		t.Parallel()
 		w, _ := serverWorld(t, "")
 		if err := w.publish(t); err != nil {
 			t.Fatalf("the publish of the 2 servers: %v", err)
@@ -329,6 +347,7 @@ func TestAChangeOverTheCapIsKeptWithoutItsDocumentsAndNeverRefused(t *testing.T)
 }
 
 func TestAPolicyThatKeepsTheHeadsAllKeysThresholdPublishesWithAWarning(t *testing.T) {
+	t.Parallel()
 	w := publishedWorld(t)
 	w.phonePublishes(t, func(d *policydoc.Doc) {
 		withoutAdmin(d, "backup-1")
@@ -346,6 +365,7 @@ func TestAPolicyThatKeepsTheHeadsAllKeysThresholdPublishesWithAWarning(t *testin
 }
 
 func TestAOneKeyPolicyIsStillPublished(t *testing.T) {
+	t.Parallel()
 	w := publishedWorld(t)
 	w.phonePublishes(t, func(d *policydoc.Doc) {
 		withoutAdmin(d, "phone")

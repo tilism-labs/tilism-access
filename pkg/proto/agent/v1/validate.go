@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
 	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
 )
@@ -104,7 +105,16 @@ func (x *JoinInviteResponse) Validate() error {
 
 func (*GetInviteRequest) Validate() error { return nil }
 
-// Validate refuses a state that is not a known value.
+// Validate refuses a state that is not a known value, an invite that is present and fails the signed check with the
+// invite's cap, and reveals that [ownerv1.CheckReveals] refuses. An absent invite passes.
 func (x *GetInviteResponse) Validate() error {
-	return ownerv1.CheckEnum("state", int32(x.GetState()), ownerv1.InviteState_name)
+	if err := ownerv1.CheckEnum("state", int32(x.GetState()), ownerv1.InviteState_name); err != nil {
+		return err
+	}
+	if x.Invite != nil {
+		if err := commonv1.ValidateSigned(x.GetInvite(), agentdoc.MaxInvite); err != nil {
+			return fmt.Errorf("invite: %w", err)
+		}
+	}
+	return ownerv1.CheckReveals(x.GetReveals())
 }

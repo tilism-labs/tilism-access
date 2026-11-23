@@ -150,6 +150,7 @@ func setDelegated(t *testing.T, id string, principals ...string) func(*bundle.Gr
 }
 
 func TestAPublishCarriesNoPrincipalsOfAnOwnerDocumentTheCurrentKeysDidNotSign(t *testing.T) {
+	t.Parallel()
 	const dropped = "delegated principals of its current grants document are dropped from the next one, because fewer of this policy's admin keys signed"
 	for _, tc := range []struct {
 		name      string
@@ -164,6 +165,7 @@ func TestAPublishCarriesNoPrincipalsOfAnOwnerDocumentTheCurrentKeysDidNotSign(t 
 		{"finding 4: signed by 1 current key under a policy of threshold 1, when the head's is 2, under a delegate's document", false, true, func(d *policydoc.Doc) { d.AdminThreshold = 2 }, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w, _ := serverWorld(t, "")
 			lost := p256Signer(t)
 			_, ca := ed25519Signer(t)
@@ -209,6 +211,7 @@ func TestAPublishCarriesNoPrincipalsOfAnOwnerDocumentTheCurrentKeysDidNotSign(t 
 }
 
 func TestAWalkBackToARevertedDocumentStopsAtItsCap(t *testing.T) {
+	t.Parallel()
 	w, _ := serverWorld(t, "")
 	w.publishUpTo(t, 3)
 	reader := w.chainReader(t)
@@ -235,6 +238,7 @@ func TestAWalkBackToARevertedDocumentStopsAtItsCap(t *testing.T) {
 }
 
 func TestAWalkDownADelegatedRunStopsAtItsCap(t *testing.T) {
+	t.Parallel()
 	w, d := delegatedWorld(t)
 	w.serveSteps(t, d, 2)
 	reader := w.chainReader(t)

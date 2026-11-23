@@ -94,6 +94,7 @@ func (a *addWorld) commandsWith(marker string) []enroltest.Conn {
 }
 
 func TestCAHostReachesOnlyAnAddedServerWithAPinThatVouches(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		world   func(t *testing.T) *addWorld
@@ -151,6 +152,7 @@ func TestCAHostReachesOnlyAnAddedServerWithAPinThatVouches(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			a := tc.world(t)
 			_, _, reply := newCAKeys(t, cacmd.CustodyTPM)
 			a.host.ScriptContaining(caMarker, reply)
@@ -177,6 +179,7 @@ func TestCAHostReachesOnlyAnAddedServerWithAPinThatVouches(t *testing.T) {
 // TestCAHostRunsNoSSHUnderTheOwnerLock has the host try the owner lock on each command, which only a run that holds it would
 // meet busy, and checks that the host was asked to install, so that a run that never reached it cannot pass.
 func TestCAHostRunsNoSSHUnderTheOwnerLock(t *testing.T) {
+	t.Parallel()
 	a := addedWorld(t)
 	_, _, reply := newCAKeys(t, cacmd.CustodyTPM)
 	a.host.ScriptContaining(caMarker, reply)
@@ -200,6 +203,7 @@ func TestCAHostRunsNoSSHUnderTheOwnerLock(t *testing.T) {
 }
 
 func TestCAHostPublishesTheKeysThisRunInstalled(t *testing.T) {
+	t.Parallel()
 	a := addedWorld(t)
 	ca, relay, reply := newCAKeys(t, cacmd.CustodyTPM)
 	a.host.ScriptContaining(caMarker, reply)
@@ -225,6 +229,7 @@ func TestCAHostPublishesTheKeysThisRunInstalled(t *testing.T) {
 }
 
 func TestTheCASpecIsTheVerifiedHeadsAndOneCahostReads(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		noTPM   bool
@@ -235,6 +240,7 @@ func TestTheCASpecIsTheVerifiedHeadsAndOneCahostReads(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			a := addedWorld(t)
 			_, _, reply := newCAKeys(t, tc.custody)
 			a.host.ScriptContaining(caMarker, reply)
@@ -260,6 +266,7 @@ func TestTheCASpecIsTheVerifiedHeadsAndOneCahostReads(t *testing.T) {
 		})
 	}
 	t.Run("a run again after the policy names the CA", func(t *testing.T) {
+		t.Parallel()
 		a := addedWorld(t)
 		_, _, reply := newCAKeys(t, cacmd.CustodyTPM)
 		a.host.ScriptContaining(caMarker, reply)
@@ -296,6 +303,7 @@ func readSpec(t *testing.T, conn enroltest.Conn) cahost.Spec {
 }
 
 func TestCAHostAfterTheInstallSaysSoAndARerunFinishesIt(t *testing.T) {
+	t.Parallel()
 	// The lead says "may run" for every row, because a sudo that needs a password fails after the install began and ran nothing.
 	const lead = "web1 may run the routine CA, and your policy doesn't name it yet"
 	tests := []struct {
@@ -356,6 +364,7 @@ func TestCAHostAfterTheInstallSaysSoAndARerunFinishesIt(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			a := addedWorld(t)
 			custody := cacmd.CustodyTPM
 			if tc.noTPM {
@@ -400,9 +409,11 @@ func TestCAHostAfterTheInstallSaysSoAndARerunFinishesIt(t *testing.T) {
 }
 
 func TestCAHostTellsWhatMovingTheCADoesToTheServerThatHasIt(t *testing.T) {
+	t.Parallel()
 	const line = "Your routine CA is on ca1 now."
 	for _, held := range []bool{true, false} {
 		t.Run(fmt.Sprintf("another machine is the CA: %v", held), func(t *testing.T) {
+			t.Parallel()
 			a := addedWorld(t)
 			_, _, reply := newCAKeys(t, cacmd.CustodyTPM)
 			a.host.ScriptContaining(caMarker, reply)
@@ -449,6 +460,7 @@ func caNamedWorld(t *testing.T) *addWorld {
 }
 
 func TestCAUninstallReachesOnlyAnAddedServer(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		world   func(t *testing.T) *addWorld
@@ -486,6 +498,7 @@ func TestCAUninstallReachesOnlyAnAddedServer(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			a := tc.world(t)
 			a.host.ScriptContaining(uninstallMarker, enroltest.Reply{})
 			args := a.uninstallArgs(t, true)
@@ -509,6 +522,7 @@ func TestCAUninstallReachesOnlyAnAddedServer(t *testing.T) {
 }
 
 func TestCAUninstallRemovesNothingWithoutAYes(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		terminal bool
@@ -522,6 +536,7 @@ func TestCAUninstallRemovesNothingWithoutAYes(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			a := addedWorld(t)
 			a.host.ScriptContaining(uninstallMarker, enroltest.Reply{})
 			a.admin.Terminal, a.admin.In = tc.terminal, strings.NewReader(tc.answer)
@@ -540,6 +555,7 @@ func TestCAUninstallRemovesNothingWithoutAYes(t *testing.T) {
 func (a *addWorld) uninstalls() []enroltest.Conn { return a.commandsWith(uninstallMarker) }
 
 func TestCAUninstallSaysWhatRemovingTheCAStops(t *testing.T) {
+	t.Parallel()
 	const (
 		cost   = "the CA's key for good, and agents get no routine certificates on any server until tilism ca host names a new CA"
 		strong = "Removing it deletes " + cost
@@ -567,6 +583,7 @@ func TestCAUninstallSaysWhatRemovingTheCAStops(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			a := tc.world(t)
 			a.out.Reset()
 			a.host.ScriptContaining(uninstallMarker, enroltest.Reply{})
@@ -598,6 +615,7 @@ func TestCAUninstallSaysWhatRemovingTheCAStops(t *testing.T) {
 }
 
 func TestCAUninstallARemovalThatFailsIsAnError(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		reply   enroltest.Reply
@@ -610,6 +628,7 @@ func TestCAUninstallARemovalThatFailsIsAnError(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			a := addedWorld(t)
 			a.host.ScriptContaining(uninstallMarker, tc.reply, enroltest.Reply{})
 			err := a.uninstallCA(t, a.uninstallArgs(t, true))
@@ -624,6 +643,7 @@ func TestCAUninstallARemovalThatFailsIsAnError(t *testing.T) {
 }
 
 func TestCAUninstallWritesNoSharedSSHFileAndRemovesItsPrivateDirectory(t *testing.T) {
+	// Serial, because each row sets the process's TMPDIR with t.Setenv to see what the run leaves there.
 	tests := []struct {
 		name        string
 		reply       enroltest.Reply
@@ -676,6 +696,7 @@ func TestCAUninstallWritesNoSharedSSHFileAndRemovesItsPrivateDirectory(t *testin
 }
 
 func TestCAUninstallNeedsNoLockNoVouchingPinAndWritesNothing(t *testing.T) {
+	t.Parallel()
 	a := newAddWorld(t)
 	a.admin.In = strings.NewReader("y\ny\n")
 	var look *LookError

@@ -871,8 +871,13 @@ func (*GetInviteRequest) Descriptor() ([]byte, []int) {
 }
 
 type GetInviteResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	State         v11.InviteState        `protobuf:"varint,1,opt,name=state,proto3,enum=tilism.access.owner.v1.InviteState" json:"state,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	State v11.InviteState        `protobuf:"varint,1,opt,name=state,proto3,enum=tilism.access.owner.v1.InviteState" json:"state,omitempty"`
+	// invite is the invite document exactly as the owner signed it, at most 4,096 bytes, which the agent authenticates by
+	// its join token's invite_hash. A coordinator that does not serve it yet leaves it absent.
+	Invite *v1.Signed `protobuf:"bytes,2,opt,name=invite,proto3" json:"invite,omitempty"`
+	// reveals are the reveals that RevealInvite stored, oldest first, at most 16, with no device twice.
+	Reveals       []*v11.InviteReveal `protobuf:"bytes,3,rep,name=reveals,proto3" json:"reveals,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -912,6 +917,20 @@ func (x *GetInviteResponse) GetState() v11.InviteState {
 		return x.State
 	}
 	return v11.InviteState(0)
+}
+
+func (x *GetInviteResponse) GetInvite() *v1.Signed {
+	if x != nil {
+		return x.Invite
+	}
+	return nil
+}
+
+func (x *GetInviteResponse) GetReveals() []*v11.InviteReveal {
+	if x != nil {
+		return x.Reveals
+	}
+	return nil
 }
 
 var File_tilism_access_agent_v1_agent_proto protoreflect.FileDescriptor
@@ -975,9 +994,11 @@ const file_tilism_access_agent_v1_agent_proto_rawDesc = "" +
 	"\n" +
 	"\b_refusalB\b\n" +
 	"\x06_state\"\x12\n" +
-	"\x10GetInviteRequest\"N\n" +
+	"\x10GetInviteRequest\"\xc7\x01\n" +
 	"\x11GetInviteResponse\x129\n" +
-	"\x05state\x18\x01 \x01(\x0e2#.tilism.access.owner.v1.InviteStateR\x05state2\x8e\b\n" +
+	"\x05state\x18\x01 \x01(\x0e2#.tilism.access.owner.v1.InviteStateR\x05state\x127\n" +
+	"\x06invite\x18\x02 \x01(\v2\x1f.tilism.access.common.v1.SignedR\x06invite\x12>\n" +
+	"\areveals\x18\x03 \x03(\v2$.tilism.access.owner.v1.InviteRevealR\areveals2\x8e\b\n" +
 	"\fAgentService\x12n\n" +
 	"\rCreateRequest\x12,.tilism.access.agent.v1.CreateRequestRequest\x1a-.tilism.access.agent.v1.CreateRequestResponse\"\x00\x12h\n" +
 	"\n" +
@@ -1033,6 +1054,7 @@ var file_tilism_access_agent_v1_agent_proto_goTypes = []any{
 	(*v11.AccessRequest)(nil),              // 22: tilism.access.owner.v1.AccessRequest
 	(*v1.Entry)(nil),                       // 23: tilism.access.common.v1.Entry
 	(v11.InviteState)(0),                   // 24: tilism.access.owner.v1.InviteState
+	(*v11.InviteReveal)(nil),               // 25: tilism.access.owner.v1.InviteReveal
 }
 var file_tilism_access_agent_v1_agent_proto_depIdxs = []int32{
 	18, // 0: tilism.access.agent.v1.CreateRequestRequest.request:type_name -> tilism.access.common.v1.Signed
@@ -1051,29 +1073,31 @@ var file_tilism_access_agent_v1_agent_proto_depIdxs = []int32{
 	20, // 13: tilism.access.agent.v1.JoinInviteResponse.refusal:type_name -> tilism.access.owner.v1.Refusal
 	24, // 14: tilism.access.agent.v1.JoinInviteResponse.state:type_name -> tilism.access.owner.v1.InviteState
 	24, // 15: tilism.access.agent.v1.GetInviteResponse.state:type_name -> tilism.access.owner.v1.InviteState
-	0,  // 16: tilism.access.agent.v1.AgentService.CreateRequest:input_type -> tilism.access.agent.v1.CreateRequestRequest
-	2,  // 17: tilism.access.agent.v1.AgentService.GetRequest:input_type -> tilism.access.agent.v1.GetRequestRequest
-	4,  // 18: tilism.access.agent.v1.AgentService.WaitRequest:input_type -> tilism.access.agent.v1.WaitRequestRequest
-	6,  // 19: tilism.access.agent.v1.AgentService.ListRequests:input_type -> tilism.access.agent.v1.ListRequestsRequest
-	8,  // 20: tilism.access.agent.v1.AgentService.GetPolicy:input_type -> tilism.access.agent.v1.AgentServiceGetPolicyRequest
-	10, // 21: tilism.access.agent.v1.AgentService.GetHostKey:input_type -> tilism.access.agent.v1.AgentServiceGetHostKeyRequest
-	12, // 22: tilism.access.agent.v1.AgentService.RequestCert:input_type -> tilism.access.agent.v1.RequestCertRequest
-	14, // 23: tilism.access.agent.v1.AgentService.JoinInvite:input_type -> tilism.access.agent.v1.JoinInviteRequest
-	16, // 24: tilism.access.agent.v1.AgentService.GetInvite:input_type -> tilism.access.agent.v1.GetInviteRequest
-	1,  // 25: tilism.access.agent.v1.AgentService.CreateRequest:output_type -> tilism.access.agent.v1.CreateRequestResponse
-	3,  // 26: tilism.access.agent.v1.AgentService.GetRequest:output_type -> tilism.access.agent.v1.GetRequestResponse
-	5,  // 27: tilism.access.agent.v1.AgentService.WaitRequest:output_type -> tilism.access.agent.v1.WaitRequestResponse
-	7,  // 28: tilism.access.agent.v1.AgentService.ListRequests:output_type -> tilism.access.agent.v1.ListRequestsResponse
-	9,  // 29: tilism.access.agent.v1.AgentService.GetPolicy:output_type -> tilism.access.agent.v1.AgentServiceGetPolicyResponse
-	11, // 30: tilism.access.agent.v1.AgentService.GetHostKey:output_type -> tilism.access.agent.v1.AgentServiceGetHostKeyResponse
-	13, // 31: tilism.access.agent.v1.AgentService.RequestCert:output_type -> tilism.access.agent.v1.RequestCertResponse
-	15, // 32: tilism.access.agent.v1.AgentService.JoinInvite:output_type -> tilism.access.agent.v1.JoinInviteResponse
-	17, // 33: tilism.access.agent.v1.AgentService.GetInvite:output_type -> tilism.access.agent.v1.GetInviteResponse
-	25, // [25:34] is the sub-list for method output_type
-	16, // [16:25] is the sub-list for method input_type
-	16, // [16:16] is the sub-list for extension type_name
-	16, // [16:16] is the sub-list for extension extendee
-	0,  // [0:16] is the sub-list for field type_name
+	18, // 16: tilism.access.agent.v1.GetInviteResponse.invite:type_name -> tilism.access.common.v1.Signed
+	25, // 17: tilism.access.agent.v1.GetInviteResponse.reveals:type_name -> tilism.access.owner.v1.InviteReveal
+	0,  // 18: tilism.access.agent.v1.AgentService.CreateRequest:input_type -> tilism.access.agent.v1.CreateRequestRequest
+	2,  // 19: tilism.access.agent.v1.AgentService.GetRequest:input_type -> tilism.access.agent.v1.GetRequestRequest
+	4,  // 20: tilism.access.agent.v1.AgentService.WaitRequest:input_type -> tilism.access.agent.v1.WaitRequestRequest
+	6,  // 21: tilism.access.agent.v1.AgentService.ListRequests:input_type -> tilism.access.agent.v1.ListRequestsRequest
+	8,  // 22: tilism.access.agent.v1.AgentService.GetPolicy:input_type -> tilism.access.agent.v1.AgentServiceGetPolicyRequest
+	10, // 23: tilism.access.agent.v1.AgentService.GetHostKey:input_type -> tilism.access.agent.v1.AgentServiceGetHostKeyRequest
+	12, // 24: tilism.access.agent.v1.AgentService.RequestCert:input_type -> tilism.access.agent.v1.RequestCertRequest
+	14, // 25: tilism.access.agent.v1.AgentService.JoinInvite:input_type -> tilism.access.agent.v1.JoinInviteRequest
+	16, // 26: tilism.access.agent.v1.AgentService.GetInvite:input_type -> tilism.access.agent.v1.GetInviteRequest
+	1,  // 27: tilism.access.agent.v1.AgentService.CreateRequest:output_type -> tilism.access.agent.v1.CreateRequestResponse
+	3,  // 28: tilism.access.agent.v1.AgentService.GetRequest:output_type -> tilism.access.agent.v1.GetRequestResponse
+	5,  // 29: tilism.access.agent.v1.AgentService.WaitRequest:output_type -> tilism.access.agent.v1.WaitRequestResponse
+	7,  // 30: tilism.access.agent.v1.AgentService.ListRequests:output_type -> tilism.access.agent.v1.ListRequestsResponse
+	9,  // 31: tilism.access.agent.v1.AgentService.GetPolicy:output_type -> tilism.access.agent.v1.AgentServiceGetPolicyResponse
+	11, // 32: tilism.access.agent.v1.AgentService.GetHostKey:output_type -> tilism.access.agent.v1.AgentServiceGetHostKeyResponse
+	13, // 33: tilism.access.agent.v1.AgentService.RequestCert:output_type -> tilism.access.agent.v1.RequestCertResponse
+	15, // 34: tilism.access.agent.v1.AgentService.JoinInvite:output_type -> tilism.access.agent.v1.JoinInviteResponse
+	17, // 35: tilism.access.agent.v1.AgentService.GetInvite:output_type -> tilism.access.agent.v1.GetInviteResponse
+	27, // [27:36] is the sub-list for method output_type
+	18, // [18:27] is the sub-list for method input_type
+	18, // [18:18] is the sub-list for extension type_name
+	18, // [18:18] is the sub-list for extension extendee
+	0,  // [0:18] is the sub-list for field type_name
 }
 
 func init() { file_tilism_access_agent_v1_agent_proto_init() }

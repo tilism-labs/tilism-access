@@ -41,7 +41,7 @@ func TestNeedCountsTheSignaturesAChangeTakes(t *testing.T) {
 		{"an admin key is rewritten as its FIDO twin with the same label and kind", func(d *Doc) {
 			twin := AdminKey{Key: lineOf(fidoTwinOf(t, signerN(1).PublicKey())), Label: "laptop", Kind: "se"}
 			d.AdminKeys = NewList(append([]AdminKey{twin}, items(d.AdminKeys)[1:]...)...)
-		}, 1},
+		}, 2},
 		{"an admin key changes kind", func(d *Doc) {
 			d.AdminKeys = NewList(append([]AdminKey{{Key: keyN(1), Label: "laptop", Kind: "recovery"}}, items(d.AdminKeys)[1:]...)...)
 		}, 2},
@@ -55,8 +55,9 @@ func TestNeedCountsTheSignaturesAChangeTakes(t *testing.T) {
 		}, 2},
 		{"the threshold is lowered", func(d *Doc) { d.AdminThreshold = 1 }, 2},
 		{"the threshold is raised", func(d *Doc) { d.AdminThreshold = 3 }, 2},
-		{"the routine CA, the narrowing key and the grants change", func(d *Doc) {
-			d.RoutineCA, d.NarrowingKey = keyN(32), keyN(33)
+		{"a console is added", func(d *Doc) { d.Services.ConsoleURL = "https://console.example.test" }, 2},
+		{"the routine CA, the narrowing key, the CA's URL and the grants change", func(d *Doc) {
+			d.RoutineCA, d.NarrowingKey, d.Services.CAURL = keyN(32), keyN(33), "https://ca2.example.test"
 			d.Grants = NewList(Grant{Who: "owner", As: "deploy", On: "*"})
 		}, 1},
 	} {
@@ -64,6 +65,49 @@ func TestNeedCountsTheSignaturesAChangeTakes(t *testing.T) {
 			next := baseDoc()
 			row.edit(&next)
 			if got := Need(baseDoc(), next); got != row.want {
+				t.Errorf("Need = %d; want %d", got, row.want)
+			}
+		})
+	}
+}
+
+func TestNeedCostsTheThresholdForAConsoleThatMovesOrGoes(t *testing.T) {
+	head := baseDoc()
+	head.Services.ConsoleURL = "https://console.example.test"
+	for _, row := range []struct {
+		name string
+		url  string
+	}{
+		{"the console moves", "https://console2.example.test"},
+		{"the console is removed", ""},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			next := head
+			next.Services.ConsoleURL = row.url
+			if got := Need(head, next); got != 2 {
+				t.Errorf("Need = %d; want the head's threshold, 2", got)
+			}
+		})
+	}
+}
+
+func TestNeedCostsTheThresholdOnlyToDropARevokedHostKey(t *testing.T) {
+	head := baseDoc()
+	head.RevokedHostKeys = NewList(keyN(40))
+	for _, row := range []struct {
+		name string
+		keys List[string]
+		want int
+	}{
+		{"a revoked host key is added", NewList(keyN(40), keyN(41)), 1},
+		{"a revoked host key is dropped", NewList[string](), 2},
+		{"a revoked host key is replaced", NewList(keyN(41)), 2},
+		{"a revoked host key gets a comment", NewList(keyN(40) + " old-web1"), 1},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			next := baseDoc()
+			next.RevokedHostKeys = row.keys
+			if got := Need(head, next); got != row.want {
 				t.Errorf("Need = %d; want %d", got, row.want)
 			}
 		})
@@ -126,29 +170,73 @@ func TestNeedHoldsARemovedHostThatComesBackTagged(t *testing.T) {
 }
 
 func TestCheckRefuses(t *testing.T) {
-	head := parsed(t, baseDoc(), []int{1, 2}, []int{1, 2})
 	addAdmin := func(d *Doc) {
 		d.AdminKeys = NewList(append(items(d.AdminKeys), AdminKey{Key: keyN(30), Label: "tablet", Kind: "se"})...)
 	}
+	setAdmins := func(admins ...AdminKey) func(d *Doc) {
+		return func(d *Doc) { d.AdminKeys = NewList(admins...) }
+	}
+	laptop, phone := AdminKey{Key: keyN(1), Label: "laptop", Kind: "se"}, AdminKey{Key: keyN(2), Label: "phone", Kind: "software"}
+	backup := AdminKey{Key: keyN(3), Label: "backup-1", Kind: "recovery"}
+	twinLaptop := AdminKey{Key: lineOf(fidoTwinOf(t, signerN(1).PublicKey())), Label: "laptop", Kind: "se"}
+	twinBackup := AdminKey{Key: lineOf(fidoTwinOf(t, signerN(3).PublicKey())), Label: "backup-1", Kind: "recovery"}
+	recoveryHead := func(d *Doc) { d.AdminKeys, d.AdminThreshold = NewList(laptop, phone, backup), 1 }
+	noRecoveryAtOne := func(d *Doc) { d.AdminThreshold = 1 }
+	deviceAndBackup := func(d *Doc) { d.AdminKeys, d.ReadKeys, d.AdminThreshold = NewList(laptop, backup), List[ReadKey]{}, 1 }
 	for _, row := range []struct {
 		name string
+		head func(d *Doc)
 		edit func(d *Doc)
 		by   []int
 		want error
 	}{
-		{"a change of the grants that 1 admin key signs", func(d *Doc) { d.Grants = NewList(Grant{Who: "owner", As: "deploy", On: "*"}) }, []int{1}, nil},
-		{"a change of the admin keys that 2 admin keys sign", addAdmin, []int{1, 3}, nil},
-		{"a change of the admin keys that 1 admin key signs", addAdmin, []int{1}, ErrQuorum},
-		{"a change that only a key outside the admin keys signs", func(*Doc) {}, []int{20}, ErrQuorum},
-		{"a change of the admin keys that 1 admin key and the key it adds sign", addAdmin, []int{1, 30}, ErrQuorum},
-		{"another tenant", func(d *Doc) { d.Tenant = tenantB }, []int{1}, ErrChain},
-		{"a version that skips 1", func(d *Doc) { d.Version = 3 }, []int{1}, ErrChain},
-		{"a previous that is not the head's hash", func(d *Doc) { d.Previous = Hash([]byte("another")) }, []int{1}, ErrChain},
-		{"a document that has expired", func(d *Doc) { d.Expires = now.Unix() }, []int{1}, ErrExpired},
-		{"a change of the admin keys that has expired and that 1 admin key signs", func(d *Doc) { addAdmin(d); d.Expires = now.Unix() }, []int{1}, ErrExpired},
+		{"a change of the grants that 1 admin key signs", nil, func(d *Doc) { d.Grants = NewList(Grant{Who: "owner", As: "deploy", On: "*"}) }, []int{1}, nil},
+		{"a change of the admin keys that 2 admin keys sign", nil, addAdmin, []int{1, 3}, nil},
+		{"a change of the admin keys that 1 admin key signs", nil, addAdmin, []int{1}, ErrQuorum},
+		{"a change that only a key outside the admin keys signs", nil, func(*Doc) {}, []int{20}, ErrQuorum},
+		{"a change of the admin keys that 1 admin key and the key it adds sign", nil, addAdmin, []int{1, 30}, ErrQuorum},
+		{"a change that replaces 2 admin keys and that only the head's keys sign", nil, setAdmins(
+			AdminKey{Key: keyN(40), Label: "laptop", Kind: "se"}, AdminKey{Key: keyN(41), Label: "phone", Kind: "software"}, AdminKey{Key: keyN(3), Label: "backup-1", Kind: "sk"},
+		), []int{1, 2}, ErrQuorum},
+		{"an admin key rewritten as its FIDO twin, which the key's own encoding signs", nil, func(d *Doc) {
+			d.AdminKeys = NewList(append([]AdminKey{twinLaptop}, items(d.AdminKeys)[1:]...)...)
+		}, []int{1, 2}, ErrQuorum},
+		{"at threshold 1, a key that is no recovery key removes the recovery key", recoveryHead, setAdmins(laptop, phone), []int{1}, ErrQuorum},
+		{"at threshold 1, a key that is no recovery key designates its own", recoveryHead, func(d *Doc) {
+			d.AdminKeys = NewList(append(items(d.AdminKeys), AdminKey{Key: keyN(30), Label: "tablet", Kind: "recovery"})...)
+		}, []int{1, 30}, ErrQuorum},
+		{"at threshold 1, 2 keys that are no recovery key raise the threshold", recoveryHead, func(d *Doc) { d.AdminThreshold = 2 }, []int{1, 2}, ErrQuorum},
+		{"at threshold 1, a head with no recovery key, whose key designates its own", noRecoveryAtOne, func(d *Doc) {
+			d.AdminKeys = NewList(append(items(d.AdminKeys), AdminKey{Key: keyN(30), Label: "tablet", Kind: "recovery"})...)
+		}, []int{1, 30}, ErrQuorum},
+		{"at threshold 1, a key that is no recovery key rewrites the recovery key as its FIDO twin", recoveryHead, setAdmins(laptop, phone, twinBackup), []int{1}, ErrQuorum},
+		{"at threshold 1, the device key and the recovery key, each counting for every count, raise the threshold of the 2 to 2", deviceAndBackup, func(d *Doc) { d.AdminThreshold = 2 }, []int{1, 3}, nil},
+		{"at threshold 1, a key that is no recovery key moves the console", recoveryHead, func(d *Doc) {
+			d.Services.ConsoleURL = "https://console.example.test"
+		}, []int{1}, ErrQuorum},
+		{"at threshold 1, the recovery key alone moves the console", recoveryHead, func(d *Doc) {
+			d.Services.ConsoleURL = "https://console.example.test"
+		}, []int{3}, nil},
+		{"at threshold 1, a head with no recovery key, whose key moves the console", noRecoveryAtOne, func(d *Doc) {
+			d.Services.ConsoleURL = "https://console.example.test"
+		}, []int{1}, nil},
+		{"at threshold 1, a key that is no recovery key relabels the recovery key", recoveryHead, setAdmins(laptop, phone, AdminKey{Key: keyN(3), Label: "spare", Kind: "recovery"}), []int{1}, nil},
+		{"at threshold 1, the recovery key alone replaces every other admin key", recoveryHead, func(d *Doc) {
+			d.AdminKeys, d.ReadKeys = NewList(AdminKey{Key: keyN(40), Label: "mac", Kind: "se"}, backup), List[ReadKey]{}
+		}, []int{3}, nil},
+		{"another tenant", nil, func(d *Doc) { d.Tenant = tenantB }, []int{1}, ErrChain},
+		{"a version that skips 1", nil, func(d *Doc) { d.Version = 3 }, []int{1}, ErrChain},
+		{"a previous that is not the head's hash", nil, func(d *Doc) { d.Previous = Hash([]byte("another")) }, []int{1}, ErrChain},
+		{"a document that has expired", nil, func(d *Doc) { d.Expires = now.Unix() }, []int{1}, ErrExpired},
+		{"a change of the admin keys that has expired and that 1 admin key signs", nil, func(d *Doc) { addAdmin(d); d.Expires = now.Unix() }, []int{1}, ErrExpired},
 	} {
 		t.Run(row.name, func(t *testing.T) {
-			next := baseDoc()
+			headDoc := baseDoc()
+			if row.head != nil {
+				row.head(&headDoc)
+			}
+			head := parsed(t, headDoc, []int{1, 2}, []int{1, 2})
+			next := headDoc
 			next.Version, next.Previous = 2, head.Hash()
 			row.edit(&next)
 			p := parsed(t, next, []int{1, 2, 3, 20, 30}, row.by)
@@ -166,13 +254,14 @@ func TestCheckRefuses(t *testing.T) {
 	}
 }
 
-func TestCheckAcceptsOptingInToAQuorumWithOneSignature(t *testing.T) {
+func TestCheckAcceptsOptingInToAQuorumWithOneKeyOfTheHead(t *testing.T) {
 	headDoc := baseDoc()
 	headDoc.AdminThreshold = 1
 	head := parsed(t, headDoc, []int{1, 2, 3}, []int{1})
 	next := baseDoc()
 	next.Version, next.Previous = 2, head.Hash()
-	if err := Check(head, parsed(t, next, []int{1, 2, 3}, []int{1}), now); err != nil {
+	next.AdminKeys = NewList(append(items(next.AdminKeys), AdminKey{Key: keyN(30), Label: "tablet", Kind: "se"})...)
+	if err := Check(head, parsed(t, next, []int{1, 2, 3, 30}, []int{1, 30}), now); err != nil {
 		t.Fatalf("Check = %v", err)
 	}
 }
@@ -379,5 +468,11 @@ func TestAdminKeyCapsAreBundleMaxAdminKeys(t *testing.T) {
 		if got := tagMax(t, row.v, row.field); got != bundle.MaxAdminKeys {
 			t.Errorf("%T.%s has max=%d, and bundle.MaxAdminKeys is %d", row.v, row.field, got, bundle.MaxAdminKeys)
 		}
+	}
+}
+
+func TestTheRecoveryKeysTagIsBundleMaxRecoveryKeys(t *testing.T) {
+	if got := tagMax(t, bundle.Grants{}, "RecoveryKeys"); got != bundle.MaxRecoveryKeys {
+		t.Errorf("bundle.Grants.RecoveryKeys has max=%d, and bundle.MaxRecoveryKeys is %d", got, bundle.MaxRecoveryKeys)
 	}
 }

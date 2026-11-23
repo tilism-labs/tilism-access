@@ -180,11 +180,7 @@ func (d Doc) HostDelegation(host string) (id string, ok bool) {
 // IsAdminKey reports whether key is an admin key of d, the keys of [NamespaceKeys], compared by wire form, so the FIDO
 // twin of an admin key is no admin key here, and neither is a nil key.
 func (d Doc) IsAdminKey(key ssh.PublicKey) bool {
-	if key == nil {
-		return false
-	}
-	want := key.Marshal()
-	return slices.ContainsFunc(NamespaceKeys(d), func(k ssh.PublicKey) bool { return bytes.Equal(k.Marshal(), want) })
+	return key != nil && holdsEncoding(NamespaceKeys(d), key)
 }
 
 // CheckDelegation reports whether the delegation id can sign certificates at all: it exists, has not expired and has

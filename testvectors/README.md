@@ -7,9 +7,8 @@ against this copy.
 The corpus so far is the `sshsig` family, which covers SSHSIG signatures, the `bundle` and `policydoc` families, which
 cover the signed documents, the `signer` family, which covers the requests that `tilism` sends a signing helper, and
 `strings`, which holds the escape and fill cases of the sentences that a client shows, and the `recoverykey` family, which
-covers the software recovery key file. User certificates, KRLs and `authorized_keys` lines join with
-the first code that reads or renders them. The `pairing` family, of `spec/pairing.md`'s worked examples, joins once that
-spec merges, because the corpus builds only on merged spec.
+covers the software recovery key file, and the `pairing` family, which holds the worked examples of `spec/pairing.md`. User
+certificates, KRLs and `authorized_keys` lines join with the first code that reads or renders them.
 
 ## Layout
 
@@ -31,7 +30,11 @@ spec merges, because the corpus builds only on merged spec.
 - `strings/escapes.json` is canonical JSON of `escapes` that is written by hand, not by the generator. "The escapes
   vectors" below gives its fields.
 - `signer/manifest.json` is canonical JSON with 1 entry per case, and "The signer family" below gives its fields.
-- `vectors.go` is the Go loader, package `github.com/tilism-labs/tilism-access/testvectors`, which embeds the corpus.
+- `pairing/manifest.json` is canonical JSON that is written by hand, as `strings/escapes.json` is, and `make vectors`
+  does not touch it. "The pairing family" below gives its fields.
+- `vectors.go` is the Go loader, package `github.com/tilism-labs/tilism-access/testvectors`, which embeds the corpus. A case id is unique
+  in its family, and every family but `strings`, whose cases have no id, loads through 1 reader that refuses 2 cases
+  with 1 id.
 
 ## The document families
 
@@ -70,7 +73,9 @@ slot to the hex of its value, and `want`, the filled text. Hex keeps a byte from
 
 A case of `signer` is a request to a signing helper (`spec/signer.md`): the bytes on its stdin, what the helper knows
 besides them, and the verdict that a conforming helper reaches. Every case is built in Go, so there is no `source`, and
-nothing in it is a signature, so there is no `namespace` and no `openssh`. The helper's key is
+there is no `namespace` and no `openssh`. The only signature in a case is the host certificate of
+`sign-host-certs-refuse-bundle-has-host-cert`, which a fixed-seed ed25519 key makes, so that a rerun repeats it. The
+helper's key is
 `keys/ecdsa-p256.pub`, since an exec key is P-256, and every baseline names it as an admin key, because the helper
 refuses a key that its baseline does not name. The expected `Description`, `to_sign` and agent keys of an accept are the
 decoder's own fixtures in `decode/`, keyed by case id, and are not part of the corpus.
@@ -95,7 +100,8 @@ An entry has these fields.
 
 A case id is `<call>-<want>-<what>`. `<call>` is `sign`, `sign-message`, `sign-first-publish`, `sign-publish`,
 `sign-host-certs` or `forget-first-publish`, and `<what>` is lower-case words joined by `-`. `LoadSigner()` computes the
-prefix from `argv` and `want` and compares it, so a copied case with a stale id fails.
+prefix from `argv` and `want` and compares it, so a copied case whose call or verdict is stale fails. It does not
+compare `<what>`.
 
 A context is canonical JSON of `now`, the helper's clock in whole Unix seconds, and `role`, `admin` or `read`. The
 version and hash of the baseline are not fields, so a context can't disagree with its baseline: a runner computes the
@@ -104,6 +110,49 @@ or a server's base joins in the PR that adds the first case that needs it.
 
 `LoadSigner()` holds every case to these rules and decodes each context with no unknown field. What Go makes of each
 case is `internal/signer`'s corpus test, and what the decoder makes of it is the runner in `decode/`.
+
+## The pairing family
+
+A case of `pairing` is 1 value that `spec/pairing.md` defines, or 1 line that an owner typed, with the answer that a
+conforming implementation reaches. Its inputs are in the case and no file is named, since each is a few dozen bytes, so
+there is no `files`, `source`, `namespace` or `openssh`. The manifest is written by hand from the file's "Worked
+examples", and each case is cited there as `[vector: pairing/<id>]`. An entry has these fields.
+
+- `function` is `commit` ("The commitment"), `code` ("The code"), `confirm` ("The confirmation code") or `read`
+  ("Reading a typed code").
+- `inputs` maps each input name to its value, and `LoadPairing()` holds each function to the names that it reads. A name
+  that is absent is the empty string, which the formulas frame as `S("")`. `flow` is `agent-invite`, `device-invite` or
+  `device-signin`, and `tenant` and `device` are text. `head` is `sha256:` and 64 lower-case hex digits, which a runner
+  turns into the 32 bytes. `run_id` is the text of the `invite_id` or `request_id`, which a runner turns into its 32
+  ASCII bytes in an invite flow and its 16 bytes in `device-signin`, as "Encoding" gives. `joiner_key`, `commit_nonce`,
+  `answer_nonce` and `typed` are lower-case hex of at least 1 byte, so a value that is set is never the empty string.
+  `joiner_key` is the hex of the wire encoding and not a key line, and `typed` is the hex of the bytes that the owner
+  typed, so that no JSON escape can hide a byte. `LoadPairing()` holds `flow`, `head` and the hex inputs to these forms,
+  and `tenant`, `device` and `run_id` to none.
+- `commit` reads `flow`, `tenant`, `run_id` and `commit_nonce`, and in `device-signin` also `joiner_key` and `head`,
+  which are its extra. `code` reads `flow`, `tenant`, `run_id`, `joiner_key` and `commit_nonce`, and may set `device`,
+  `answer_nonce` and `head`, which are empty in some flows. `confirm` reads `flow`, `tenant`, `run_id`, `joiner_key`,
+  `commit_nonce` (N), `answer_nonce` (E) and `head`. It does not hash `flow`, but `run_id` takes its byte form from it, so
+  every case names it. `read` reads `typed` alone.
+- `hash` is the full SHA-256, which is the commitment itself for a `commit`. It is set on every `commit`, and on a `code`
+  or `confirm` only where `pairing.md` prints it. `code` is the 8 characters of the alphabet, without the hyphen that the
+  joiner shows. `preimage` is the hex of the bytes that the hash is over, set only where `pairing.md` gives them.
+- `want` is `accept` for every computation. A `read` is `accept`, with the normalized `code`, or `refuse`, with the
+  `reason` `Typo`. `65E6-H7P1` is an accept with the code `65E6H7P1`, because reading only normalizes, and comparing it
+  with the expected code is the flow's.
+
+A case id is `<function>-<what>`, and a `read` id is `read-<want>-<what>`, where `<what>` is lower-case words joined by
+`-`. `LoadPairing()` computes the prefix from `function` and `want` and compares it, so a copied case whose function or
+verdict is stale fails. It does not compare `<what>`. It also holds `reason` to a refusal and a refusal to `Typo`, `hash`,
+`code` and `preimage` to their forms and functions, and every case to its inputs, and it decodes the manifest with no
+unknown field.
+
+The cases are the 2 commitments and codes of the agent invite, the commitment, code and confirmation of the sign-in
+join, the 6 rows of "Cases that must differ or fail" that compute a value (the forked head gives a code and a
+confirmation), and the 12 inputs of "Typed input". The row that needs a seal stays with `pkg/agentdoc`'s seal tests.
+
+This package checks the shape of the manifest only. The Go computations are `pkg/agentdoc`'s corpus test, and the Rust
+ones are the decoder's runner in `decode/`.
 
 ## The recoverykey family
 

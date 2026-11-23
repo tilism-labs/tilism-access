@@ -78,6 +78,7 @@ func reissueWorld(t *testing.T) *world {
 }
 
 func TestALaterPublishReissuesOnlyCertificatesItCanCheck(t *testing.T) {
+	t.Parallel()
 	certifiesReportKey := func(store hosts.Hosts, doc policydoc.Doc, now time.Time) (map[string]*ssh.Certificate, error) {
 		swapped := maps.Clone(store)
 		web := swapped["web"]
@@ -103,12 +104,13 @@ func TestALaterPublishReissuesOnlyCertificatesItCanCheck(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w := reissueWorld(t)
 			before, storeBefore := w.hostsFile(t), w.hostStore(t)
 			askedBefore, grantsBefore, head := len(w.asked(t)), len(w.co.grants), w.state(t).Head.Version
 			approvals := t.TempDir()
-			t.Setenv(signertest.StateEnv, approvals)
-			t.Setenv(signertest.FaultEnv, tc.fault)
+			w.helper.set(t, signertest.StateEnv, approvals)
+			w.helper.set(t, signertest.FaultEnv, tc.fault)
 			w.life = tc.life
 			w.writePolicy(t, reissueChanged)
 			w.admin.In = strings.NewReader("y\n")
@@ -157,8 +159,8 @@ func cutHostCert(t *testing.T, raw []byte) []byte {
 func reissueOf(t *testing.T, w *world, grants []policy.HostGrants) (approval gate.Approval, followOn []policy.HostGrants, reissued bool, g *gate.Gate, state string) {
 	t.Helper()
 	state = t.TempDir()
-	t.Setenv(signertest.StateEnv, state)
-	s, err := signer.Load(t.Context(), signer.Config{Kind: signer.KindExec, Cmd: []string{os.Args[0], "--"}, Pub: signertest.Pub()})
+	w.helper.set(t, signertest.StateEnv, state)
+	s, err := signer.Load(t.Context(), signer.Config{Kind: signer.KindExec, Cmd: w.helper.cmd(), Pub: signertest.Pub()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,6 +182,7 @@ func reissueOf(t *testing.T, w *world, grants []policy.HostGrants) (approval gat
 }
 
 func TestTheFollowOnOfAReissueIsTheRequestWithOnlyTheCertificatesAdded(t *testing.T) {
+	t.Parallel()
 	w := reissueWorld(t)
 	doc := w.headDoc(t)
 	grants, err := policy.HeadGrants(doc)
@@ -224,6 +227,7 @@ func TestTheFollowOnOfAReissueIsTheRequestWithOnlyTheCertificatesAdded(t *testin
 }
 
 func TestAHostWithNoDocumentInThePublishGetsNoCertificate(t *testing.T) {
+	t.Parallel()
 	w := reissueWorld(t)
 	grants, err := policy.HeadGrants(w.headDoc(t))
 	if err != nil {

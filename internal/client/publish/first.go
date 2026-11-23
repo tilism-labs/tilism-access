@@ -81,6 +81,11 @@ type Publisher struct {
 	buildCertsOverride func(hosts.Hosts, policydoc.Doc, time.Time) (map[string]*ssh.Certificate, error)
 	maxChangeOverride  int64
 	reportWaitOverride time.Duration
+	sleepOverride      func(context.Context, time.Duration) error
+}
+
+func (p Publisher) waiter() coordinator.Waiter {
+	return coordinator.Waiter{Sleep: p.sleepOverride, Out: p.Admin.Err}
 }
 
 const (
@@ -106,8 +111,10 @@ type plan struct {
 	complete func(ctx context.Context, file string, kept changes.Change) (changes.Change, error)
 	check    func(ctx context.Context, kept changes.Change) error
 	// missing is how many more of the head's admin keys the change to doc needs once signers signed all of it, and the
-	// labels of those that have not. The first policy needs 1 key and has none.
-	missing func(doc policydoc.Doc, grants int, signers []ssh.PublicKey) (int, []string)
+	// labels of those that have not. When that is none, it also returns the owner's words for the key still asked for, or
+	// "". The first policy needs 1 key and has none.
+	missing   func(doc policydoc.Doc, grants int, signers []ssh.PublicKey) (int, []string, string)
+	threshold uint64
 	// checkForeign holds a kept change that another key signed to what stays true on any device: it still follows the head and
 	// has not expired. It skips [Publisher.checkDropped] because the building device ran it.
 	checkForeign func(ctx context.Context, kept changes.Change) error
@@ -228,7 +235,7 @@ func (p Publisher) sendPolicy(ctx context.Context, service *svc.Service, paths l
 		return policydoc.Doc{}, err
 	}
 	doc := draft.DraftDoc()
-	resp, err := coordinator.PublishPolicy(ctx, service, s.Tenant, pl.call, pub.pair)
+	resp, err := coordinator.PublishPolicy(ctx, p.waiter(), service, s.Tenant, pl.call, pub.pair)
 	switch {
 	case coordinator.Unauthenticated(err):
 		return doc, coordinator.RefusedToken("the policy's upload", pl.tokenRefused, err)
@@ -332,8 +339,8 @@ func (p Publisher) keptChange(ctx context.Context, file string, s keys.State, pl
 	case foreign:
 		return publication{}, p.waitsFor(kept.ID(), doc)
 	}
-	if missing, unsigned := pl.missing(doc, len(kept.Grants), signers); missing > 0 {
-		return publication{}, p.waits(kept.ID(), doc, missing, unsigned)
+	if err := p.incomplete(pl, kept.ID(), doc, len(kept.Grants), signers); err != nil {
+		return publication{}, err
 	}
 	if pl.complete != nil {
 		if kept, err = pl.complete(ctx, file, kept); err != nil {
@@ -428,8 +435,8 @@ func (p Publisher) newChange(ctx context.Context, paths localstate.Paths, file s
 		return publication{}, err
 	}
 	p.keepGrants(paths, c.doc, sigs.grants)
-	if missing, unsigned := pl.missing(c.doc, len(sigs.grants), []ssh.PublicKey{g.PublicKey()}); missing > 0 {
-		return publication{}, p.waits(changes.ID(c.policy), c.doc, missing, unsigned)
+	if err := p.incomplete(pl, changes.ID(c.policy), c.doc, len(sigs.grants), []ssh.PublicKey{g.PublicKey()}); err != nil {
+		return publication{}, err
 	}
 	return publication{pair: req, grants: sigs.grants, hostKeys: sigs.hostKeys, declined: sigs.declined, stuck: c.stuck}, nil
 }
@@ -467,9 +474,36 @@ func (p Publisher) holdToCap(head policydoc.Doc, c compiled) (compiled, string) 
 var ErrChangeWaits = errors.New("the change waits for more of your admin keys, and nothing was sent")
 
 func (p Publisher) waits(id string, doc policydoc.Doc, missing int, unsigned []string) error {
-	say(p.Admin.Out, "Change %s (version %d) needs %d more of your admin keys. Admin keys that have not signed it: %s.\n", id, doc.Version, missing, strings.Join(unsigned, ", "))
+	return p.keptFor(id, doc, fmt.Sprintf("needs %d more of your admin keys. Admin keys that have not signed it: %s", missing, strings.Join(unsigned, ", ")),
+		"To gather the other signatures, export it with tilism change export, which is not built yet.", "")
+}
+
+// incomplete tells the owner what the change id waits for and returns the error that ends the publish when what signers
+// signed is not enough to send it ([plan.missing]). It is nil for a change that has every signature that it needs.
+func (p Publisher) incomplete(pl plan, id string, doc policydoc.Doc, grants int, signers []ssh.PublicKey) error {
+	switch missing, unsigned, awaits := pl.missing(doc, grants, signers); {
+	case missing > 0:
+		return p.waits(id, doc, missing, unsigned)
+	case awaits != "":
+		return p.keptFor(id, doc, awaits, "No command adds that key's signature to a kept change yet (#801), so the change waits for it here.", pl.takeBack(doc))
+	}
+	return nil
+}
+
+// takeBack is what the owner runs after tilism change cancel when the change to doc carries a threshold that is not the
+// head's, because the raise is saved apart from the change and outlives the cancel. It is "" for a change at the head's
+// threshold.
+func (pl plan) takeBack(doc policydoc.Doc) string {
+	if pl.threshold == 0 || doc.AdminThreshold == pl.threshold {
+		return ""
+	}
+	return fmt.Sprintf(", and then run tilism key require %d to take back the raise, which every later publish carries until then", pl.threshold)
+}
+
+func (p Publisher) keptFor(id string, doc policydoc.Doc, why, next, then string) error {
+	say(p.Admin.Out, "Change %s (version %d) %s.\n", id, doc.Version, why)
 	say(p.Admin.Out, "It is kept on this device and nothing was sent. It ends when the head moves, or at its expiry, %s.\n", expiryOf(doc))
-	say(p.Admin.Out, "To gather the other signatures, export it with tilism change export, which is not built yet. To drop it, run tilism change cancel %s.\n", id)
+	say(p.Admin.Out, "%s To drop it, run tilism change cancel %s%s.\n", next, id, then)
 	return waitsError(id)
 }
 
@@ -586,7 +620,7 @@ func (p Publisher) firstPlan(ctx context.Context, paths localstate.Paths, s keys
 			return p.completeFirst(ctx, at, s, signers, kept)
 		},
 		check:   func(_ context.Context, kept changes.Change) error { return p.checkSavedFirst(kept.Pair, s) },
-		missing: func(policydoc.Doc, int, []ssh.PublicKey) (int, []string) { return 0, nil },
+		missing: func(policydoc.Doc, int, []ssh.PublicKey) (int, []string, string) { return 0, nil, "" },
 		resign: func(id string) string {
 			return "A signer app that keeps a baseline refuses to sign version 1 a second time. Ask it to forget the refused version 1 with its forget-first-publish command, or make a new device key if it has none. Then run tilism change cancel " + id + " to drop the saved pair, and run tilism publish again to sign a new first policy"
 		},

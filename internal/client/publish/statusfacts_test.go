@@ -6,6 +6,7 @@ import (
 )
 
 func TestTheStateOfALineIsTheFirstOfTheFixedOrderThatHolds(t *testing.T) {
+	t.Parallel()
 	words := []State{
 		"unreadable", "not-enrolled", "no-report", "unverifiable", "clock-ahead", "stale", "waiting", "unconfirmed", "behind", "ahead",
 		"other-document", "needs-look", "current",

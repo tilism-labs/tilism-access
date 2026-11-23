@@ -47,9 +47,8 @@ type Store interface {
 	Save(ctx context.Context, held uint64, s Saved) error
 }
 
-// Follower is the 1 reader of the policy chain that the approver, the agent and the owner's tool share, and is not safe for
-// concurrent use. A document becomes the head only through [CheckFirst] or [checkWalk], except the head that [NewFollower]
-// restores, which the store decides.
+// Follower is the 1 reader of the policy chain that the approver, the agent and the owner's tool share, and is not safe for concurrent use. A document becomes the head only through [CheckFirst]
+// or [checkWalk], each admitted by [Admit], except the head that [NewFollower] restores, which the store decides.
 type Follower struct {
 	anchor Anchor
 	v      sigdoc.Verifier
@@ -87,7 +86,7 @@ func NewFollower(ctx context.Context, v sigdoc.Verifier, fetch Fetch, store Stor
 		if err != nil {
 			return nil, fmt.Errorf("policydoc: the saved head's signers: %w", err)
 		}
-		head, err := f.verify(ctx, keys, saved.Signed)
+		head, err := verifyUnder(ctx, f.v, keys, 1, saved.Signed)
 		if err != nil {
 			return nil, fmt.Errorf("policydoc: the saved head: %w", err)
 		}
@@ -142,7 +141,7 @@ func (f *Follower) Advance(ctx context.Context, now time.Time) (more bool, err e
 		if err != nil || !ok {
 			return false, err
 		}
-		p, err := f.verify(ctx, NamespaceKeys(head.Doc()), next)
+		p, err := Admit(ctx, f.v, NamespaceKeys(head.Doc()), 1, next)
 		if err != nil {
 			return false, err
 		}
@@ -175,7 +174,7 @@ func (f *Follower) start(ctx context.Context, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	p, err := f.verify(ctx, keys, s)
+	p, err := Admit(ctx, f.v, keys, 1, s)
 	if err != nil {
 		return err
 	}
@@ -199,17 +198,6 @@ func (f *Follower) getHeld(ctx context.Context, version uint64) (Signed, error) 
 		err = refuse(ErrChain, "the coordinator holds no version %d, which this reader starts from", version)
 	}
 	return s, err
-}
-
-// verify is the only way from fetched or saved bytes to a [Parsed] here: [sigdoc.Verify] caps the size and checks the
-// signatures against keys with 1 as the least, and [Parse] decodes the bytes that were verified.
-func (f *Follower) verify(ctx context.Context, keys []ssh.PublicKey, s Signed) (Parsed, error) {
-	kind := sigdoc.Kind{Package: "policydoc", Namespace: Namespace, MaxBytes: MaxDocument}
-	_, v, err := sigdoc.Verify(ctx, f.v, keys, 1, kind, s.Doc, s.Sigs, func(verified []byte) ([]byte, error) { return verified, nil })
-	if err != nil {
-		return Parsed{}, err
-	}
-	return Parse(v)
 }
 
 // adopt takes p as the head only once the store has it, so that the follower never holds a head that a restart would

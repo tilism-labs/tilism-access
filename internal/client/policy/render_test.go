@@ -15,7 +15,7 @@ func sourcesOf(doc policydoc.Doc) Sources {
 		Tenant: doc.Tenant, Version: doc.Version, Previous: doc.Previous, Expires: doc.Expires,
 		AdminKeys: doc.AdminKeys, AdminThreshold: doc.AdminThreshold, ReadKeys: doc.ReadKeys,
 		RoutineCA: doc.RoutineCA, RoutineCAOperator: doc.RoutineCAOperator, CAHost: doc.CAHost,
-		NarrowingKey: doc.NarrowingKey, SyncKeys: doc.SyncKeys, Services: doc.Services,
+		NarrowingKey: doc.NarrowingKey, SyncKeys: doc.SyncKeys, Services: doc.Services, Carried: carriedFrom(doc),
 	}
 }
 

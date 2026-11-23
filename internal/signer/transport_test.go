@@ -97,7 +97,7 @@ func TestACallbackIsAskedWhatAHelperCommandIsAsked(t *testing.T) {
 	}
 	want := []asked{
 		{[]string{"pub", "--presence"}, nil},
-		{[]string{"sign", "--presence", "--message-stdin"}, frameMessage(sshsig.Preimage("test-ns", []byte("m")), []byte("m"))},
+		{[]string{"sign", "--presence", "--message-stdin"}, MessageStdin(sshsig.Preimage("test-ns", []byte("m")), []byte("m"))},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("the callback was called with %q, want %q", got, want)

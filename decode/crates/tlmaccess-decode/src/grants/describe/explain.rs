@@ -2,7 +2,7 @@
 
 use super::host_cert::kept;
 use super::report::Report;
-use crate::change::{Action, ChangeKind, RecoverySigners, operator_name};
+use crate::change::{Action, ChangeKind, operator_name};
 use crate::description::{Description, Detail};
 use crate::grants::Doc;
 use crate::refusal::Refusal;
@@ -67,8 +67,9 @@ pub(super) struct Facts<'a> {
 /// The reason holds the server and the strongest kind of change. A server name has at most 64 characters, and the longest
 /// noun of a kind has 26, so it stays inside [`crate::REASON_LIMIT`] whatever the document says. The headline says where
 /// the document stands against the stored one. The change sentence leads with the strongest kind of change, then the
-/// others in order, names the recovery keys that come in and go out with the signature that they need, names the other
-/// keys that come in and go out and flags the ways into root that come in. With no base it says instead that everything
+/// others in order, names the recovery keys that come in and go out with the signature that they need, says that a
+/// change of the threshold needs that signature too when the base has a recovery key, names the other keys that come in
+/// and go out and flags the ways into root that come in. With no base it says instead that everything
 /// is new, and counts and names the keys and the ways into root. The details hold what the document is and then every
 /// row of the comparison.
 ///
@@ -157,7 +158,7 @@ fn position(against: Against<'_>) -> Text {
 fn change(facts: &Facts<'_>) -> Text {
     let report = facts.report;
     match facts.against {
-        Against::Compared { base, .. } => compared(report, base),
+        Against::Compared { base, .. } => compared(report, base, facts.doc),
         Against::InFull(why) => in_full(report, why),
     }
 }
@@ -214,8 +215,8 @@ fn counted(
     })
 }
 
-/// What a document that is described against its `base`, the stored version, changes.
-fn compared(report: &Report, base: &Doc) -> Text {
+/// What a document `doc` that is described against its `base`, the stored version, changes.
+fn compared(report: &Report, base: &Doc, doc: &Doc) -> Text {
     let stored = number(base.version);
     let summary = if report.is_empty() {
         Text::join([
@@ -235,22 +236,24 @@ fn compared(report: &Report, base: &Doc) -> Text {
     let adds = report.naming(Action::Added, " It adds ", ".");
     let removes = report.naming(Action::Removed, " It removes ", ".");
     let flags = report.naming(Action::Flagged, " It flags ", " as reaching root.");
-    let signers = RecoverySigners::of_head(
-        !base.recovery_keys.is_empty(),
-        base.admin_threshold,
-        base.admin_keys.len(),
-    );
+    let recovery = report
+        .recovery()
+        .or_else(|| threshold_against_recovery(base, doc));
     Text::join(
-        [
-            Some(summary),
-            report.recovery(&signers),
-            adds,
-            removes,
-            flags,
-        ]
-        .into_iter()
-        .flatten(),
+        [Some(summary), recovery, adds, removes, flags]
+            .into_iter()
+            .flatten(),
     )
+}
+
+/// The sentence for a change of the admin threshold that keeps the recovery keys of a `base` that has one, or nothing
+/// otherwise. Such a change is against the recovery keys, because a raised threshold outvotes them, so it needs a
+/// recovery key's signature (bundle.md, "Version, chain and hash"), and a grants description says no other way what a
+/// change needs.
+fn threshold_against_recovery(base: &Doc, doc: &Doc) -> Option<Text> {
+    (base.admin_threshold != doc.admin_threshold && !base.recovery_keys.is_empty()).then(|| {
+        Text::fixed(" This change of the admin threshold needs a recovery key's signature.")
+    })
 }
 
 fn details(facts: &Facts<'_>) -> Vec<Detail> {

@@ -150,6 +150,9 @@ service OwnerService {
   rpc ListCandidateGrants(ListCandidateGrantsRequest) returns (ListCandidateGrantsResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
+  // RevealInvite stores 1 owner device's reveal nonce for a joined invite. It writes, so it has no idempotency level:
+  // only reads are NO_SIDE_EFFECTS.
+  rpc RevealInvite(RevealInviteRequest) returns (RevealInviteResponse) {}
 }
 
 // UploadVerdict is the coordinator's decision on 1 uploaded document or record.
@@ -569,8 +572,8 @@ message DenyRequestResponse {
 message CreateInviteRequest {
   // invite is the invite document, signed by an admin key in the namespace tlmaccess-agent-invite.
   tilism.access.common.v1.Signed invite = 1;
-  // seal is the invite's secret sealed to the owner's devices (agentdoc.md, "The sealed invite secret"), at most 8,192
-  // bytes, and empty when the head has no seal key. A retry sends the bytes of the first call.
+  // seal is each owner device's reveal nonce sealed to that device (agentdoc.md, "The seal"), at most 8,192 bytes, and
+  // empty when the head has no seal key. A retry sends the bytes of the first call.
   bytes seal = 2;
 }
 
@@ -601,6 +604,32 @@ message StoredInvite {
   // seal is the seal that CreateInvite stored with the invite, exactly as the creating device sent it, at most 8,192
   // bytes, and empty when it sent none. A reader opens it with agentdoc.OpenInvite, which judges it.
   bytes seal = 5;
+  // reveals are the reveals that RevealInvite stored, oldest first, at most 16, with no device twice.
+  repeated InviteReveal reveals = 6;
+}
+
+// InviteReveal is 1 owner device's reveal for an invite, as RevealInvite stored it. The agent checks it against the
+// invite's commits.
+message InviteReveal {
+  // device is the device of the owner device that revealed, in the account name grammar.
+  string device = 1;
+  // reveal is the device's reveal nonce, exactly 32 bytes.
+  bytes reveal = 2;
+}
+
+message RevealInviteRequest {
+  // invite_id is an invite id, 32 lowercase hex characters.
+  string invite_id = 1;
+  // device is the device of the revealing owner device, in the account name grammar.
+  string device = 2;
+  // reveal is the device's reveal nonce, exactly 32 bytes.
+  bytes reveal = 3;
+}
+
+message RevealInviteResponse {
+  UploadVerdict verdict = 1;
+  // refusal is set when the verdict is REFUSED, and only then.
+  optional Refusal refusal = 2;
 }
 
 message OwnerServiceGetInviteRequest {

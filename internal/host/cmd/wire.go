@@ -50,7 +50,7 @@ func NewPipeline(p Parts, store *state.Store, v sigdoc.Verifier) (*apply.Pipelin
 	if err != nil {
 		return nil, err
 	}
-	host := accounts.Env{Runner: p.Run, Host: regfile.FS("/"), Platform: p.Platform, Tools: p.Tools}
+	host := accountsEnv(p, gens)
 	krl := gens.LivePath(render.KRLFile)
 	return apply.New(apply.Config{
 		StateDir: p.StateDir, Store: store, Generations: gens, Publisher: pub, Runner: p.Run, Platform: p.Platform, Verifier: v,
@@ -64,6 +64,13 @@ func NewPipeline(p Parts, store *state.Store, v sigdoc.Verifier) (*apply.Pipelin
 		Processes:  p.Platform.Processes(), Logins: report.Reader{Log: p.Platform.LoginLog(), Run: p.Run}, Killer: p.Run,
 		Clock: time.Now, Family: p.Family, Accounts: host,
 	})
+}
+
+// accountsEnv is the host as the account step sees it. KeysDir makes the key file that render writes for an account count
+// as apply's own and never as a way in of the account's; without it, every account that apply makes is refused on the
+// next run.
+func accountsEnv(p Parts, gens *generation.Store) accounts.Env {
+	return accounts.Env{Runner: p.Run, Host: regfile.FS("/"), Platform: p.Platform, Tools: p.Tools, KeysDir: gens.LivePath(render.KeysDir)}
 }
 
 // requireKRLListing asks the host's ssh-keygen whether it can list a key revocation list. It is asked on every run and

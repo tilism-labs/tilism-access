@@ -16,6 +16,7 @@ const S16: Schema = Schema::list_at_most(&STR, 16);
 const S32: Schema = Schema::list_at_most(&STR, 32);
 const S64: Schema = Schema::list_at_most(&STR, 64);
 const S256: Schema = Schema::list_at_most(&STR, 256);
+const S1024: Schema = Schema::list_at_most(&STR, 1024);
 
 const CA_HOST: [Field; 2] = [
     Field::required("name", STR),
@@ -62,17 +63,18 @@ const DELEGATION: [Field; 5] = [
     Field::required("quorum", UINT),
     Field::required("scope", Schema::Object(&SCOPE)),
 ];
-const SERVICES: [Field; 6] = [
+const SERVICES: [Field; 7] = [
     Field::optional("ca_pin", STR),
     Field::optional("ca_root", STR),
     Field::optional("ca_url", STR),
+    Field::optional("console_url", STR),
     Field::optional("coordinator_pin", STR),
     Field::optional("coordinator_root", STR),
     Field::optional("coordinator_url", STR),
 ];
 
 /// The policy object, read with [`Limits::GRANTS`](crate::canonical::Limits::GRANTS).
-pub static FIELDS: [Field; 20] = [
+pub static FIELDS: [Field; 21] = [
     Field::required("admin_keys", ADMIN_KEYS),
     Field::required("admin_threshold", UINT),
     Field::optional("agents", Schema::map_at_most(&Schema::Object(&AGENT), 256)),
@@ -91,6 +93,7 @@ pub static FIELDS: [Field; 20] = [
     Field::optional("narrowing_key", STR),
     Field::optional("previous", STR),
     Field::optional("read_keys", READ_KEYS),
+    Field::optional("revoked_host_keys", S1024),
     Field::optional(
         "roles",
         Schema::map_at_most(&Schema::Object(&ROLE_FIELDS), 128),

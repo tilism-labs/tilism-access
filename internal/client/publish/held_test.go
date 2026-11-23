@@ -14,7 +14,9 @@ import (
 )
 
 func TestAPublishKeepsEachDocumentItSendsBeforeTheServiceHasIt(t *testing.T) {
+	t.Parallel()
 	t.Run("a first and a later publish keep the documents that the service took", func(t *testing.T) {
+		t.Parallel()
 		w, _ := serverWorld(t, "")
 		first, err := w.publisher().PublishWithHashes(t.Context())
 		if err != nil {
@@ -34,6 +36,7 @@ func TestAPublishKeepsEachDocumentItSendsBeforeTheServiceHasIt(t *testing.T) {
 		}
 	})
 	t.Run("a policy upload that fails after the signing still leaves the documents held", func(t *testing.T) {
+		t.Parallel()
 		w, _ := serverWorld(t, "")
 		w.co.downPublish.Store(true)
 		if _, err := w.publisher().PublishWithHashes(t.Context()); err == nil {
@@ -48,6 +51,7 @@ func TestAPublishKeepsEachDocumentItSendsBeforeTheServiceHasIt(t *testing.T) {
 }
 
 func TestARevocationIsKeptBeforeItIsPosted(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		revoke func(t *testing.T, w *revokeWorld) error
@@ -61,6 +65,7 @@ func TestARevocationIsKeptBeforeItIsPosted(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w := newRevokeWorld(t)
 			fail := func([]*commonv1.Entry) (*ownerv1.OwnerServicePostRecordsResponse, error) {
 				return nil, errors.New("the store is down")
@@ -81,6 +86,7 @@ func TestARevocationIsKeptBeforeItIsPosted(t *testing.T) {
 }
 
 func TestAFailedKeepStillUploadsTheDocumentAndPostsTheRecord(t *testing.T) {
+	t.Parallel()
 	blockStore := func(t *testing.T, w *world) {
 		t.Helper()
 		if err := os.WriteFile(filepath.Join(w.paths.Owner, "held"), []byte("not a directory"), 0o600); err != nil {
@@ -88,6 +94,7 @@ func TestAFailedKeepStillUploadsTheDocumentAndPostsTheRecord(t *testing.T) {
 		}
 	}
 	t.Run("a grants document", func(t *testing.T) {
+		t.Parallel()
 		w, _ := serverWorld(t, "")
 		blockStore(t, w)
 		if _, err := w.publisher().PublishWithHashes(t.Context()); err != nil {
@@ -98,6 +105,7 @@ func TestAFailedKeepStillUploadsTheDocumentAndPostsTheRecord(t *testing.T) {
 		}
 	})
 	t.Run("a record", func(t *testing.T) {
+		t.Parallel()
 		w := newRevokeWorld(t)
 		blockStore(t, w.world)
 		if err := w.publisher().RevokeCert(t.Context(), 1201); err != nil {
@@ -110,6 +118,7 @@ func TestAFailedKeepStillUploadsTheDocumentAndPostsTheRecord(t *testing.T) {
 }
 
 func TestARefusedUploadDropsTheDocumentsItKept(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		refuse func(w *world)
@@ -126,6 +135,7 @@ func TestARefusedUploadDropsTheDocumentsItKept(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w, _ := serverWorld(t, "")
 			tc.refuse(w)
 			if _, err := w.publisher().PublishWithHashes(t.Context()); err == nil {
@@ -141,6 +151,7 @@ func TestARefusedUploadDropsTheDocumentsItKept(t *testing.T) {
 }
 
 func TestAKeepWhosePruneFailsSaysTheDocumentsAreHeld(t *testing.T) {
+	t.Parallel()
 	w, _ := serverWorld(t, "")
 	stuck := filepath.Join(w.paths.Owner, "held", "grants", "web1", ".1.json.tmp-1", "inside")
 	if err := os.MkdirAll(filepath.Dir(stuck), 0o700); err != nil {

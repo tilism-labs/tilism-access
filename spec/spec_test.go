@@ -60,14 +60,14 @@ func TestEveryVectorReferenceResolvesToACaseOfTheCorpus(t *testing.T) {
 		for _, m := range vectorRef.FindAllStringSubmatch(text, -1) {
 			family, id := m[1], m[2]
 			if ids[family] == nil {
-				cases, err := testvectors.Load(family)
+				familyIDs, err := testvectors.IDs(family)
 				if err != nil {
 					t.Errorf("%s: %s names the family %q, which does not load: %v", name, m[0], family, err)
 					continue
 				}
 				ids[family] = map[string]bool{}
-				for _, c := range cases {
-					ids[family][c.ID] = true
+				for _, known := range familyIDs {
+					ids[family][known] = true
 				}
 			}
 			if !ids[family][id] {
@@ -184,7 +184,7 @@ var refusalFiles = map[string][]string{
 	"../pkg/bundle":      {"bundle.md", "revocation.md", "canonical-form.md"},
 	"../pkg/policydoc":   {"policydoc.md"},
 	"../pkg/hostreport":  {"hostreport.md"},
-	"../pkg/agentdoc":    {"agentdoc.md"},
+	"../pkg/agentdoc":    {"agentdoc.md", "pairing.md"},
 	"../pkg/sshsig":      {"sshsig.md"},
 	"../pkg/readauth":    {"readauth.md"},
 	"../pkg/approval":    {"proto.md"},

@@ -42,6 +42,7 @@ var zeroOK = map[protoreflect.FullName]string{
 	"tilism.access.owner.v1.ApproveRequestResponse.verdict":        "an unspecified verdict is refused, so absent and unspecified are the same",
 	"tilism.access.owner.v1.DenyRequestResponse.verdict":           "an unspecified verdict is refused, so absent and unspecified are the same",
 	"tilism.access.owner.v1.CreateInviteResponse.verdict":          "an unspecified verdict is refused, so absent and unspecified are the same",
+	"tilism.access.owner.v1.RevealInviteResponse.verdict":          "an unspecified verdict is refused, so absent and unspecified are the same",
 	"tilism.access.owner.v1.StoredInvite.state":                    "an unspecified state is refused, so absent and unspecified are the same",
 	"tilism.access.owner.v1.InviteRow.state":                       "an unspecified state is refused, so absent and unspecified are the same",
 	"tilism.access.owner.v1.InviteRow.expires":                     "a time of 0 is refused, so absent and 0 are the same",

@@ -19,6 +19,7 @@ pub(super) enum Kind {
     Threshold,
     ReadKeys,
     BreakGlass,
+    RevokedHostKeys,
     OwnerGrants,
     RoutineCa,
     CoordinatorKeys,
@@ -38,6 +39,7 @@ impl ChangeKind for Kind {
             Self::Threshold => "the admin threshold",
             Self::ReadKeys => "the read keys and seal keys",
             Self::BreakGlass => "the break-glass keys",
+            Self::RevokedHostKeys => "the revoked host keys",
             Self::OwnerGrants => "which servers the owner's grants cover",
             Self::RoutineCa => "the routine CA",
             Self::CoordinatorKeys => "the narrowing key and the sync keys",
@@ -52,13 +54,16 @@ impl ChangeKind for Kind {
 
     /// A key that comes in under the admin keys, the read keys, the break-glass keys, the routine CA, the agents or the
     /// delegations is named in the change sentence: it can sign for the tenant, read what it keeps, open the way back in
-    /// after the owner locked it out, mint certificates, or log in to the servers that the agent's grants cover.
+    /// after the owner locked it out, mint certificates, or log in to the servers that the agent's grants cover. A
+    /// revoked host key is named too, because no v0.2 device adds one, so a co-signer has to see what another device
+    /// did (policydoc.md, "Fields that are read before they are written").
     fn names_added_keys(self) -> bool {
         matches!(
             self,
             Self::AdminKeys
                 | Self::ReadKeys
                 | Self::BreakGlass
+                | Self::RevokedHostKeys
                 | Self::RoutineCa
                 | Self::Agents
                 | Self::Delegations
@@ -83,6 +88,7 @@ impl Report {
                 new.vendor_operated(),
             );
         }
+        keys::revoked_host_keys(&mut report, old, new);
         let old = old.unwrap_or(&nothing);
         keys::compare(&mut report, old, new);
         owner::compare(&mut report, old, new);
@@ -114,6 +120,7 @@ fn nothing() -> Doc {
         sync_keys: Vec::new(),
         routine_sync_hours: None,
         break_glass: Vec::new(),
+        revoked_host_keys: Vec::new(),
         hosts: Entries(Vec::new()),
         agents: Entries(Vec::new()),
         roles: Entries(Vec::new()),

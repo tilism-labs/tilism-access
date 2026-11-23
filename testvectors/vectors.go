@@ -17,7 +17,7 @@ import (
 
 // The private halves of keys/ are not embedded; a test never needs one.
 //
-//go:embed README.md keys/*.pub sshsig bundle policydoc strings signer recoverykey
+//go:embed README.md keys/*.pub sshsig bundle policydoc strings signer recoverykey pairing
 var corpus embed.FS
 
 // Entry is 1 case of a manifest. Its fields are in the order RFC 8785 writes them.
@@ -83,8 +83,32 @@ type Case struct {
 func (c Case) File(role string) []byte { return c.files[role] }
 
 // Load returns the cases of a family from the embedded corpus, in manifest order. It fails when the manifest is not
-// canonical or has a field the schema does not, and when a case names a file that is not there.
+// canonical or has a field the schema does not, when 2 cases share an id ([ErrDuplicateID]), and when a case names a file
+// that is not there.
 func Load(family string) ([]Case, error) { return LoadFS(corpus, family) }
+
+// IDs returns the ids of the cases of family from the embedded corpus, in manifest order, through the family's own
+// loader. It fails as that loader does.
+func IDs(family string) ([]string, error) {
+	switch family {
+	case "signer":
+		return idsOf(LoadSigner())
+	case "pairing":
+		return idsOf(LoadPairing())
+	}
+	return idsOf(Load(family))
+}
+
+func idsOf[C interface{ caseID() string }](cases []C, err error) ([]string, error) {
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, len(cases))
+	for i, c := range cases {
+		ids[i] = c.caseID()
+	}
+	return ids, nil
+}
 
 // LoadFS is Load over any file system whose root holds the families.
 func LoadFS(fsys fs.FS, family string) ([]Case, error) {
@@ -104,8 +128,10 @@ type filed[E any] struct {
 	files map[string][]byte
 }
 
-// readFamily decodes the manifest of family as cases of E, holds each to its check, and reads the files that each
-// names, in manifest order.
+var ErrDuplicateID = errors.New("testvectors: 2 cases of a family share an id")
+
+// readFamily decodes the manifest of family as cases of E, holds each to its check and to an id that no earlier case
+// has, and reads the files that each names, in manifest order.
 func readFamily[E caseEntry](fsys fs.FS, family string) ([]filed[E], error) {
 	raw, err := fs.ReadFile(fsys, path.Join(family, "manifest.json"))
 	if err != nil {
@@ -116,10 +142,15 @@ func readFamily[E caseEntry](fsys fs.FS, family string) ([]filed[E], error) {
 		return nil, fmt.Errorf("testvectors: %s manifest: %w", family, err)
 	}
 	out := make([]filed[E], 0, m.Cases.Len())
+	seen := make(map[string]bool, m.Cases.Len())
 	for _, e := range m.Cases.All() {
 		if err := e.check(); err != nil {
 			return nil, fmt.Errorf("testvectors: %s case %q: %w", family, e.caseID(), err)
 		}
+		if seen[e.caseID()] {
+			return nil, fmt.Errorf("%w: %s case %q", ErrDuplicateID, family, e.caseID())
+		}
+		seen[e.caseID()] = true
 		files := make(map[string][]byte, e.caseFiles().Len())
 		for f := range e.caseFiles().All() {
 			// An escaping path is not a valid fs path once cleaned, so the file system refuses it.

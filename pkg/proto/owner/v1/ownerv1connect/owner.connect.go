@@ -84,6 +84,8 @@ const (
 	// OwnerServiceListCandidateGrantsProcedure is the procedure name of the OwnerService's
 	// ListCandidateGrants RPC.
 	OwnerServiceListCandidateGrantsProcedure = "/tilism.access.owner.v1.OwnerService/ListCandidateGrants"
+	// OwnerServiceRevealInviteProcedure is the procedure name of the OwnerService's RevealInvite RPC.
+	OwnerServiceRevealInviteProcedure = "/tilism.access.owner.v1.OwnerService/RevealInvite"
 )
 
 var (
@@ -301,6 +303,13 @@ var (
 			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
+	ownerServiceRevealInviteSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_tilism_access_owner_v1_owner_proto.Services().ByName("OwnerService").Methods().ByName("RevealInvite"),
+			Procedure:  OwnerServiceRevealInviteProcedure,
+		}
+	})
 )
 
 // OwnerServiceClient is a client for the tilism.access.owner.v1.OwnerService service.
@@ -385,6 +394,9 @@ type OwnerServiceClient interface {
 	// ListCandidateGrants pages through the live candidate grants documents of the tenant, or of 1 server. GetGrants
 	// with a row's hash gives the bytes.
 	ListCandidateGrants(context.Context, *v1.ListCandidateGrantsRequest) (*v1.ListCandidateGrantsResponse, error)
+	// RevealInvite stores 1 owner device's reveal nonce for a joined invite. It writes, so it has no idempotency level:
+	// only reads are NO_SIDE_EFFECTS.
+	RevealInvite(context.Context, *v1.RevealInviteRequest) (*v1.RevealInviteResponse, error)
 }
 
 // NewOwnerServiceClient constructs a client for the tilism.access.owner.v1.OwnerService service.
@@ -475,6 +487,9 @@ type OwnerServiceHandler interface {
 	// ListCandidateGrants pages through the live candidate grants documents of the tenant, or of 1 server. GetGrants
 	// with a row's hash gives the bytes.
 	ListCandidateGrants(context.Context, *v1.ListCandidateGrantsRequest) (*v1.ListCandidateGrantsResponse, error)
+	// RevealInvite stores 1 owner device's reveal nonce for a joined invite. It writes, so it has no idempotency level:
+	// only reads are NO_SIDE_EFFECTS.
+	RevealInvite(context.Context, *v1.RevealInviteRequest) (*v1.RevealInviteResponse, error)
 }
 
 // RegisterOwnerServiceHandler registers svc as the tilism.access.owner.v1.OwnerService
@@ -510,6 +525,7 @@ func RegisterOwnerServiceHandler(server *connect.Server, svc OwnerServiceHandler
 		connect.Method{Spec: ownerServiceGetKeyHandleSpec(), Handler: adapter.getKeyHandle},
 		connect.Method{Spec: ownerServiceListChangesSpec(), Handler: adapter.listChanges},
 		connect.Method{Spec: ownerServiceListCandidateGrantsSpec(), Handler: adapter.listCandidateGrants},
+		connect.Method{Spec: ownerServiceRevealInviteSpec(), Handler: adapter.revealInvite},
 	)
 }
 
@@ -626,6 +642,10 @@ func (UnimplementedOwnerServiceHandler) ListChanges(context.Context, *v1.ListCha
 
 func (UnimplementedOwnerServiceHandler) ListCandidateGrants(context.Context, *v1.ListCandidateGrantsRequest) (*v1.ListCandidateGrantsResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "tilism.access.owner.v1.OwnerService.ListCandidateGrants is not implemented")
+}
+
+func (UnimplementedOwnerServiceHandler) RevealInvite(context.Context, *v1.RevealInviteRequest) (*v1.RevealInviteResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "tilism.access.owner.v1.OwnerService.RevealInvite is not implemented")
 }
 
 type ownerServiceClient struct {
@@ -851,6 +871,14 @@ func (c *ownerServiceClient) ListChanges(ctx context.Context, req *v1.ListChange
 func (c *ownerServiceClient) ListCandidateGrants(ctx context.Context, req *v1.ListCandidateGrantsRequest) (*v1.ListCandidateGrantsResponse, error) {
 	var res v1.ListCandidateGrantsResponse
 	if err := c.client.CallUnary(ctx, ownerServiceListCandidateGrantsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *ownerServiceClient) RevealInvite(ctx context.Context, req *v1.RevealInviteRequest) (*v1.RevealInviteResponse, error) {
+	var res v1.RevealInviteResponse
+	if err := c.client.CallUnary(ctx, ownerServiceRevealInviteSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -1188,6 +1216,18 @@ func (h ownerServiceHandler) listCandidateGrants(ctx context.Context, _ connect.
 		return err
 	}
 	res, err := h.svc.ListCandidateGrants(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h ownerServiceHandler) revealInvite(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RevealInviteRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.RevealInvite(ctx, &req)
 	if err != nil {
 		return err
 	}

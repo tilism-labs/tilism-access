@@ -54,6 +54,9 @@ type Doc struct {
 	SyncKeys         List[string] `bundle:"sync_keys,omitempty,max=4"`
 	RoutineSyncHours uint64       `bundle:"routine_sync_hours,omitempty"`
 	BreakGlass       List[string] `bundle:"break_glass,omitempty,max=16"`
+	// RevokedHostKeys are host keys that no device trusts for any server, and a device refuses a listed key when it
+	// connects.
+	RevokedHostKeys List[string] `bundle:"revoked_host_keys,omitempty,max=1024"`
 
 	Hosts       Entries[Host]       `bundle:"hosts,max=4096"`
 	Agents      Entries[Agent]      `bundle:"agents,omitempty,max=256"`
@@ -72,8 +75,8 @@ type AdminKey struct {
 	Kind  string `bundle:"kind"`
 }
 
-// ReadKey is a device's read key, an ed25519 or ECDSA P-256 key, and each device has at most 1. SealKey is the device's P-256 key that
-// the other owner devices seal an invite's secret to, absent for a device that opens no seal.
+// ReadKey is a device's read key, an ed25519 or ECDSA P-256 key, and each device has at most 1. SealKey is the device's
+// P-256 key that an invite's seal holds the device's reveal nonce E under, absent for a device that opens no seal.
 type ReadKey struct {
 	Key     string `bundle:"key"`
 	Device  string `bundle:"device"`
@@ -188,4 +191,11 @@ type Services struct {
 	CAURL           string `bundle:"ca_url,omitempty"`
 	CAPin           string `bundle:"ca_pin,omitempty"`
 	CARoot          string `bundle:"ca_root,omitempty"`
+	// ConsoleURL is the console's origin, which a device opens for a console sign-in. It has no pin, because the device
+	// only opens it in the browser.
+	ConsoleURL string `bundle:"console_url,omitempty"`
 }
+
+// MaxConsoleURL is the longest console_url in bytes, the cap of a console token's site, so that every console a policy
+// names can be named in a token.
+const MaxConsoleURL = 224

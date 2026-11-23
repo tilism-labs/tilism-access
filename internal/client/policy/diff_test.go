@@ -184,6 +184,17 @@ func TestDiffMarksWhatWidensAccess(t *testing.T) {
 			next: func(s *Sources) {
 				s.Services.CAURL, s.Services.CAPin, s.Services.CARoot = "https://ca.example.test", caPin, caPEM
 			}, widens: true},
+		{name: "another console URL", fields: []string{"Services"},
+			says: `the console "https://console2.example.test", which devices open to sign a browser in`,
+			gone: `the console "https://console.example.test", which devices open to sign a browser in`,
+			head: func(s *Sources) { s.Carried.ConsoleURL = "https://console.example.test" },
+			next: func(s *Sources) { s.Carried.ConsoleURL = "https://console2.example.test" }, widens: true},
+		{name: "a revoked host key added", fields: []string{"RevokedHostKeys"},
+			says: "the host key " + fp(37) + " is revoked, so no device trusts it for any server",
+			next: func(s *Sources) { s.Carried.RevokedHostKeys = policydoc.NewList(keyOf(37)) }},
+		{name: "a revoked host key dropped", fields: []string{"RevokedHostKeys"},
+			says: "the host key " + fp(37) + " is no longer revoked, so devices trust it again, which needs 2 of your admin keys, the head's threshold",
+			head: func(s *Sources) { s.Carried.RevokedHostKeys = policydoc.NewList(keyOf(37)) }, widens: true},
 
 		{name: "a longer routine sync time", fields: []string{"RoutineSyncHours"},
 			says: "routine access is kept for 48 hours without a verified sync, and the head keeps it for 24 hours",

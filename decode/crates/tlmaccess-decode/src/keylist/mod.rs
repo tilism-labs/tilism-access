@@ -17,8 +17,9 @@ mod describe;
 
 use crate::canonical::{self, Field, Limits, Schema, push_string};
 use crate::document::{
-    ADMIN_KEYS, AdminKey, Claimed, Fault, READ_KEYS, ReadKey, Typed, check_labels, check_seal_keys,
-    check_tenant, check_version, claim_keys, objects, read_admin_key, read_read_key,
+    ADMIN_KEYS, AdminKey, Claimed, Fault, READ_KEYS, ReadKey, Typed, check_labels,
+    check_recovery_cap, check_seal_keys, check_tenant, check_version, claim_keys, objects,
+    read_admin_key, read_read_key,
 };
 use crate::names::check_hash;
 use crate::policy::Doc;
@@ -148,7 +149,8 @@ impl KeyList {
         let mut claimed = Claimed::default();
         claim_keys(&mut claimed, &self.admin_keys, &self.read_keys)?;
         check_seal_keys(&claimed, &self.read_keys)?;
-        check_labels(&self.admin_keys, &self.read_keys)
+        check_labels(&self.admin_keys, &self.read_keys)?;
+        check_recovery_cap(&self.admin_keys)
     }
 }
 

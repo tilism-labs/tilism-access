@@ -36,11 +36,8 @@ func sealHead(t testing.TB, devices ...string) policydoc.Doc {
 	return policydoc.Doc{Version: 7, ReadKeys: policydoc.NewList(reads...)}
 }
 
-func inviteSeed() []byte { return bytes.Repeat([]byte{seedInvite}, 32) }
-
 type sealFixture struct {
 	sealer policydoc.Doc
-	seed   []byte
 	raw    []byte
 	inv    Invite
 	head   policydoc.Doc
@@ -51,7 +48,17 @@ type sealFixture struct {
 func goodSeal(t *testing.T) sealFixture {
 	t.Helper()
 	head := sealHead(t, "laptop", "phone")
-	return sealFixture{sealer: head, seed: inviteSeed(), inv: baseInvite(t), head: head, device: "laptop", key: sealScalar(t, 2)}
+	return sealFixture{sealer: head, head: head, device: "laptop", key: sealScalar(t, 2)}
+}
+
+func commitsEdit(edit func([]CommitEntry) []CommitEntry) func(*testing.T, *sealFixture) {
+	return func(_ *testing.T, f *sealFixture) {
+		var entries []CommitEntry
+		for _, e := range f.inv.Commits.All() {
+			entries = append(entries, e)
+		}
+		f.inv.Commits = canon.NewList(edit(entries)...)
+	}
 }
 
 func entryOf(edit func(e *SealEntry)) func(*testing.T, *sealFixture) {
@@ -73,14 +80,50 @@ func reseal(edit func(s *Seal, entries []SealEntry) []SealEntry) func(*testing.T
 	}
 }
 
-const openVector = `{"invite_id":"1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f","recipients":[{"device":"laptop","key":"BFUPRxAD89+Xw99QaseX9nIfsaH7e49vg9IkSYplyI4kE2CT1wEuUJpzcVy9CwCjzA/0tcAbP/oZarH7MnA2uOY=","sealed":"BIs5ZQkcwejoD/lFUh/s6qxJ+vj8NbVumRJD1nwJe/aiZNX4rYYEyTl6HT8HaRrY+u1pZm1P2Mqo5AvPyzzLpKMz1C87np+xcJOxYExfF9IY5ps5g//gpMb1CAbqYaCCnZu7lo9rHmhx1hoE7f1dWhU="},{"device":"phone","key":"BFkat3HrvP1tnLkJTRBlKK3Rpp1EwsH2J/CJ7Fi5xhrfn05qvw0EXAxpOjxorXyXynK+ZN70om/s0mPdmKkngPA=","sealed":"BB95i6cYif/TYlTdgokh4GVGAm9lessAj12q+zu9mDCxNpsNksU+kPrJxFHKRsocUpet1kroTcawILHj6E990JG7kRRoZIIW66QPqQe1OUKYQHy6s/kL6x/y4yT53flzZcAB5NADI6uVsLkrkMXNfCc="}],"tenant":"0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77","version":7}`
+const openVector = `{"invite_id":"1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f","recipients":[{"device":"laptop","key":"BFUPRxAD89+Xw99QaseX9nIfsaH7e49vg9IkSYplyI4kE2CT1wEuUJpzcVy9CwCjzA/0tcAbP/oZarH7MnA2uOY=","sealed":"BJ00aqvhRm21AGdJrlJR91kSojNrUCJUDynx29yY6jI2LBKWtwJ7tZIU1ZcXe3zJDsxyrr6icpsWGAu6ich8h1e5+cEiVxU7PT2twUXM0pKlO3FOeCepRG4am7cPFCAzkNkJpDQ8VQyAvJBnF4urJZ4="},{"device":"phone","key":"BFkat3HrvP1tnLkJTRBlKK3Rpp1EwsH2J/CJ7Fi5xhrfn05qvw0EXAxpOjxorXyXynK+ZN70om/s0mPdmKkngPA=","sealed":"BCCcMXtjeTXdPaHFT2NJXfsx+X0pPfCFcQMgWVyarLg/3eTGn8F6DHTCDMaSZi8EmJK6N6S6R9LHDNipmYY5H5t95/qwmyCqkDH+60lKUVs1IY8C1sb/gw8X+JMRfdR4vcmNgt+4oNidV9Xc6G4/RKo="}],"tenant":"0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77","version":7}`
 
 func TestTheOpenVectorOpensOnEachRecipient(t *testing.T) {
-	for i, device := range []string{"laptop", "phone"} {
-		seed, err := OpenInvite(VerifiedInvite{baseInvite(t)}, sealHead(t, "laptop", "phone"), device, sealScalar(t, byte(2+i)), []byte(openVector))
-		if err != nil || !bytes.Equal(seed, inviteSeed()) {
-			t.Errorf("%s: got %x and %v, want the seed %x", device, seed, err, inviteSeed())
+	for i, row := range []struct {
+		device string
+		want   []byte
+	}{{"laptop", nonceOf(0x11)}, {"phone", nonceOf(0x22)}} {
+		nonce, err := OpenInvite(VerifiedInvite{exampleInvite(t)}, sealHead(t, "laptop", "phone"), row.device, sealScalar(t, byte(2+i)), []byte(openVector))
+		if err != nil || !bytes.Equal(nonce, row.want) {
+			t.Errorf("%s: got %x and %v, want the nonce %x", row.device, nonce, err, row.want)
 		}
+	}
+}
+
+func TestSealInviteCommitsToEachNonceItSealsInTheOrderOfTheSeal(t *testing.T) {
+	head := sealHead(t, "laptop", "phone")
+	inv, raw, err := SealInvite(baseInvite(t), head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed, err := DecodeInvite(encode(t, inv))
+	if err != nil {
+		t.Fatalf("the invite that SealInvite made is refused: %v", err)
+	}
+	s, err := DecodeSeal(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if signed.Commits.Len() != 2 || s.Recipients.Len() != 2 {
+		t.Fatalf("the invite has %d commits and the seal %d recipients, want 2 and 2", signed.Commits.Len(), s.Recipients.Len())
+	}
+	var nonces [2][]byte
+	for i, device := range []string{"laptop", "phone"} {
+		if signed.Commits.At(i).Device != device || s.Recipients.At(i).Device != device {
+			t.Errorf("entry %d is for %s in the commits and %s in the seal, want %s in both", i, signed.Commits.At(i).Device, s.Recipients.At(i).Device, device)
+		}
+		nonce, err := OpenInvite(VerifiedInvite{signed}, head, device, sealScalar(t, byte(2+i)), raw)
+		if err != nil {
+			t.Fatalf("%s: %v", device, err)
+		}
+		nonces[i] = nonce
+	}
+	if bytes.Equal(nonces[0], nonces[1]) {
+		t.Errorf("both devices were sealed the nonce %x", nonces[0])
 	}
 }
 
@@ -118,7 +161,6 @@ func TestSealAndOpenRefuse(t *testing.T) {
 	}{
 		{name: "nothing changed, which opens"},
 
-		{name: "a seed that is not the invite key's, which the sealer refuses", before: func(_ *testing.T, f *sealFixture) { f.seed = bytes.Repeat([]byte{seedOther}, 32) }, want: ErrSeal, sealer: true},
 		{name: "a head with no seal key", before: func(_ *testing.T, f *sealFixture) { f.sealer = policydoc.Doc{Version: 7} }, want: bundle.ErrInvalid, sealer: true},
 
 		{name: "a seal 1 byte over the cap", after: func(_ *testing.T, f *sealFixture) { f.raw = pad(MaxSeal + 1)(f.raw) }, want: bundle.ErrLimit},
@@ -150,19 +192,17 @@ func TestSealAndOpenRefuse(t *testing.T) {
 			f.key = k
 		}, want: bundle.ErrKey},
 		{name: "an opener whose key is not its device's", after: func(t *testing.T, f *sealFixture) { f.key = sealScalar(t, 9) }, want: bundle.ErrScope},
+		{name: "an invite with no commit for the opener's device, beside an entry that does not open, which is judged first", after: func(t *testing.T, f *sealFixture) {
+			commitsEdit(func(e []CommitEntry) []CommitEntry { return e[1:] })(t, f)
+			entryOf(func(e *SealEntry) { e.Sealed = base64.StdEncoding.EncodeToString(make([]byte, sealedBytes)) })(t, f)
+		}, want: bundle.ErrScope},
 
 		{name: "an entry whose encapsulated key is no point", after: entryOf(func(e *SealEntry) { e.Sealed = base64.StdEncoding.EncodeToString(make([]byte, sealedBytes)) }), want: ErrSeal},
 		{name: "an entry whose version was changed", after: reseal(func(s *Seal, e []SealEntry) []SealEntry { s.Version++; return e }), want: ErrSeal},
 		{name: "a seal whose entry of a device that the head removed was dropped", before: func(t *testing.T, f *sealFixture) {
 			f.sealer = sealHead(t, "laptop", "phone", "tablet")
 		}, after: reseal(func(_ *Seal, e []SealEntry) []SealEntry { return e[:2] }), want: ErrSeal},
-		{name: "a seed that is not the invite key's", after: func(t *testing.T, f *sealFixture) {
-			raw, err := sealSeed(f.inv, f.sealer, bytes.Repeat([]byte{seedOther}, 32))
-			if err != nil {
-				t.Fatal(err)
-			}
-			f.raw = raw
-		}, want: ErrSeal},
+		{name: "a nonce that misses the commit of its device", after: commitsEdit(func(e []CommitEntry) []CommitEntry { e[0].Commit = e[1].Commit; return e }), want: ErrSeal},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			f := goodSeal(t)
@@ -170,7 +210,7 @@ func TestSealAndOpenRefuse(t *testing.T) {
 				row.before(t, &f)
 			}
 			var err error
-			f.raw, err = SealInvite(f.inv, f.sealer, f.seed)
+			f.inv, f.raw, err = SealInvite(baseInvite(t), f.sealer)
 			if row.sealer || err != nil {
 				if !row.sealer || !errors.Is(err, row.want) {
 					t.Fatalf("SealInvite: got %v, want %v", err, row.want)
@@ -180,12 +220,12 @@ func TestSealAndOpenRefuse(t *testing.T) {
 			if row.after != nil {
 				row.after(t, &f)
 			}
-			seed, err := OpenInvite(VerifiedInvite{f.inv}, f.head, f.device, f.key, f.raw)
+			nonce, err := OpenInvite(VerifiedInvite{f.inv}, f.head, f.device, f.key, f.raw)
 			if !errors.Is(err, row.want) {
 				t.Fatalf("OpenInvite: got %v, want %v", err, row.want)
 			}
-			if err == nil && !bytes.Equal(seed, inviteSeed()) {
-				t.Errorf("the seal opened to another seed")
+			if err == nil && len(nonce) != NonceSize {
+				t.Errorf("the seal opened to %d bytes, want a nonce of %d", len(nonce), NonceSize)
 			}
 		})
 	}

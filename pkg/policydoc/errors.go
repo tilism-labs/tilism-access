@@ -32,7 +32,8 @@ var (
 	// ErrChain is a document that does not follow the head it is checked against: another tenant, a version that is not the head's plus 1, a previous that is not the hash of the head, or a first
 	// document that claims a head. A key list that names another tenant or a policy that is not the head's is one too.
 	ErrChain = errors.New("policydoc: does not follow the head")
-	// ErrQuorum is a document with fewer signatures from the admin keys of the head than the change needs.
+	// ErrQuorum is a document whose signers fail a count of [Shortfall], or an anchor whose threshold no quorum can
+	// meet.
 	ErrQuorum  = errors.New("policydoc: too few signatures for the change")
 	ErrExpired = errors.New("policydoc: expired")
 	// ErrNotNewer is a key list whose version is not above that of the list held for the same key, or a key handle

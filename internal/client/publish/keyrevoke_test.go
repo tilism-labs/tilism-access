@@ -105,6 +105,7 @@ func readKeysOf(doc policydoc.Doc) []string {
 }
 
 func TestKeyRevokeHostsSkipTheKeyUntilThePolicyWithoutItReaches(t *testing.T) {
+	t.Parallel()
 	w := newKeyWorld(t, false)
 	before := hostGrants(t, w.headDoc(t))
 	if err := w.publisher().RevokeKey(t.Context(), "phone"); err != nil {
@@ -146,6 +147,7 @@ func TestKeyRevokeHostsSkipTheKeyUntilThePolicyWithoutItReaches(t *testing.T) {
 }
 
 func TestKeyRevokeDropsTheKeyAndItsDevicesReadKeyAndTheMarkStaysUntilTheFollowerSeesTheHead(t *testing.T) {
+	t.Parallel()
 	w := newKeyWorld(t, false)
 	ownRead := lineOf(w.read.PublicKey())
 	if err := w.publisher().RevokeKey(t.Context(), "phone"); err != nil {
@@ -176,7 +178,16 @@ func TestKeyRevokeDropsTheKeyAndItsDevicesReadKeyAndTheMarkStaysUntilTheFollower
 }
 
 func TestKeyRevokeOfTheKeyThisDeviceSignsWithIsSignedByTheKeyThatIsLeft(t *testing.T) {
-	w := newKeyWorld(t, true)
+	t.Parallel()
+	w := newKeyWorld(t, true, func(d *policydoc.Doc) {
+		admin := adminKeys(*d)
+		for i := range admin {
+			if admin[i].Label == "laptop" {
+				admin[i].Kind = "software"
+			}
+		}
+		d.AdminKeys = policydoc.NewList(admin...)
+	})
 	w.answer("y", "y")
 	if err := w.publisher().RevokeKey(t.Context(), "laptop"); err != nil {
 		t.Fatalf("RevokeKey: %v", err)
@@ -201,10 +212,11 @@ func TestKeyRevokeOfTheKeyThisDeviceSignsWithIsSignedByTheKeyThatIsLeft(t *testi
 }
 
 func TestKeyRevokeNeverLeavesAThresholdThatNeedsEveryKey(t *testing.T) {
+	t.Parallel()
 	w := thresholdTwoWorld(t)
 	w.serveKeyLists(t, true, false)
 	w.answer("y", "y")
-	err := w.publisher().RevokeKey(t.Context(), "backup-1")
+	err := w.publisher().RevokeKey(t.Context(), "phone")
 	if !errors.Is(err, ErrChangeWaits) || !AfterRecord(err) {
 		t.Fatalf("RevokeKey = %v, want a change that waits, after the record", err)
 	}
@@ -215,7 +227,7 @@ func TestKeyRevokeNeverLeavesAThresholdThatNeedsEveryKey(t *testing.T) {
 	if derr != nil {
 		t.Fatal(derr)
 	}
-	if got, want := labelsOf(doc), []string{"mac", "phone"}; !slices.Equal(got, want) || doc.AdminThreshold != 1 {
+	if got, want := labelsOf(doc), []string{"backup-1", "mac"}; !slices.Equal(got, want) || doc.AdminThreshold != 1 {
 		t.Errorf("the kept change holds the admin keys %v at %d, want %v at 1", got, doc.AdminThreshold, want)
 	}
 	if len(w.co.posted) != 1 || len(w.co.requests) != 1 || !strings.Contains(w.out.String(), "keeps reading") {
@@ -224,11 +236,12 @@ func TestKeyRevokeNeverLeavesAThresholdThatNeedsEveryKey(t *testing.T) {
 }
 
 func TestKeyRevokeBesideAChangeThatWaitsPostsTheRecordAndKeepsTheMark(t *testing.T) {
+	t.Parallel()
 	w := thresholdTwoWorld(t)
 	w.serveKeyLists(t, true, false)
 	w.keepAWaitingChange(t)
 	w.answer("y", "y")
-	err := w.publisher().RevokeKey(t.Context(), "backup-1")
+	err := w.publisher().RevokeKey(t.Context(), "phone")
 	if err == nil || !AfterRecord(err) || !strings.Contains(err.Error(), "tilism change cancel c-") {
 		t.Fatalf("RevokeKey = %v, want an error after the record that names tilism change cancel", err)
 	}
@@ -239,6 +252,7 @@ func TestKeyRevokeBesideAChangeThatWaitsPostsTheRecordAndKeepsTheMark(t *testing
 }
 
 func TestKeyRevokeThatCannotPostMarksNothing(t *testing.T) {
+	t.Parallel()
 	w := newKeyWorld(t, false)
 	fail := func([]*commonv1.Entry) (*ownerv1.OwnerServicePostRecordsResponse, error) {
 		return nil, errors.New("the store is down")
@@ -258,6 +272,7 @@ func TestKeyRevokeThatCannotPostMarksNothing(t *testing.T) {
 }
 
 func TestKeyRevokeRefusesBeforeAnythingIsSigned(t *testing.T) {
+	t.Parallel()
 	restrict := func(threshold uint64, labels ...string) func(t *testing.T) *world {
 		return func(t *testing.T) *world {
 			w := publishedWorld(t)
@@ -304,12 +319,32 @@ func TestKeyRevokeRefusesBeforeAnythingIsSigned(t *testing.T) {
 			})
 			return w
 		}, "phone", "can't sign its own removal"},
+		{"the only recovery key, whose removal only a recovery key can sign", func(t *testing.T) *world { return publishedWorld(t) }, "backup-1", "so nothing was revoked. A lost recovery key can't sign its own removal"},
+		{"a review that drops the last recovery key left", func(t *testing.T) *world {
+			w := newKeyWorld(t, false, func(d *policydoc.Doc) {
+				admin := adminKeys(*d)
+				for i := range admin {
+					switch admin[i].Label {
+					case "phone":
+						admin[i].Kind = "recovery"
+					case "laptop":
+						admin[i].Kind = "software"
+					}
+				}
+				d.AdminKeys = policydoc.NewList(admin...)
+			})
+			w.phonePublishes(t, func(d *policydoc.Doc) {
+				d.AdminKeys = policydoc.NewList(append(adminKeys(*d), policydoc.AdminKey{Key: keyLineOf(t), Label: "spare", Kind: "recovery"})...)
+			})
+			w.answer("y", "y", "y")
+			return w.world
+		}, "phone", "Keep a recovery key that the review offers to drop"},
 		{"an answer of no, with a threshold that would drop", func(t *testing.T) *world {
 			w := thresholdTwoWorld(t)
 			w.serveKeyLists(t, true, false)
 			w.answer("n")
 			return w
-		}, "backup-1", "not confirmed, so nothing was revoked"},
+		}, "phone", "not confirmed, so nothing was revoked"},
 		{"an answer to the review that is no y or n", func(t *testing.T) *world {
 			w := newKeyWorld(t, false)
 			w.answer("maybe")
@@ -328,6 +363,7 @@ func TestKeyRevokeRefusesBeforeAnythingIsSigned(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w := tc.world(t)
 			asked, before := w.asked(t), w.state(t)
 			err := w.publisher().RevokeKey(t.Context(), tc.label)
@@ -355,6 +391,7 @@ func (h *hookedInput) Read(p []byte) (int, error) {
 }
 
 func TestKeyRevokeIsDoneOnlyWhenTheHeadLacksTheKeyAndSaysSoOfASignedPairThatWaited(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		setup   func(t *testing.T, w *keyWorld)
@@ -389,6 +426,7 @@ func TestKeyRevokeIsDoneOnlyWhenTheHeadLacksTheKeyAndSaysSoOfASignedPairThatWait
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w := newKeyWorld(t, false)
 			tc.setup(t, w)
 			w.out.Reset()
@@ -415,6 +453,7 @@ func TestKeyRevokeIsDoneOnlyWhenTheHeadLacksTheKeyAndSaysSoOfASignedPairThatWait
 }
 
 func TestKeyRevokeWhoseHeadCannotBeReadAfterThePublishIsNotDone(t *testing.T) {
+	t.Parallel()
 	w := newKeyWorld(t, false)
 	record := filepath.Join(w.paths.Owner, localstate.FollowerFile)
 	afterStore := func() error {
@@ -431,6 +470,7 @@ func TestKeyRevokeWhoseHeadCannotBeReadAfterThePublishIsNotDone(t *testing.T) {
 }
 
 func TestKeyRevokeWhoseMarkCannotBeSavedIsAnErrorAfterTheRecordAndPublishesNothing(t *testing.T) {
+	t.Parallel()
 	w := newKeyWorld(t, false)
 	state := filepath.Join(w.paths.Owner, localstate.StateFile)
 	stored := func(entries []*commonv1.Entry) (*ownerv1.OwnerServicePostRecordsResponse, error) {
@@ -475,6 +515,7 @@ func (w *world) serveKeyLists(t *testing.T, helper, phone bool) {
 }
 
 func TestKeyRevokeDropsTheAgentsThatOnlyTheLostKeyAddedAndRestoresPolicyYAMLWhenThePublishDoesNot(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		publish string
@@ -485,6 +526,7 @@ func TestKeyRevokeDropsTheAgentsThatOnlyTheLostKeyAddedAndRestoresPolicyYAMLWhen
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w := newKeyWorld(t, false)
 			w.answer("y", "y", tc.publish)
 			err := w.publisher().RevokeKey(t.Context(), "phone")
@@ -512,6 +554,7 @@ func TestKeyRevokeDropsTheAgentsThatOnlyTheLostKeyAddedAndRestoresPolicyYAMLWhen
 }
 
 func TestKeyRevokeLeavesTheAgentOfPolicyYAMLThatHoldsAnotherKey(t *testing.T) {
+	t.Parallel()
 	swapped := keyLineOf(t)
 	w := newKeyWorld(t, false, func(d *policydoc.Doc) {
 		d.Agents = entries(t, policydoc.Entry[policydoc.Agent]{Name: botName, Value: policydoc.Agent{Key: swapped}})
@@ -534,13 +577,11 @@ func TestKeyRevokeLeavesTheAgentOfPolicyYAMLThatHoldsAnotherKey(t *testing.T) {
 }
 
 func TestKeyRevokeDropsTheAdminAndReadKeysThatOnlyTheLostKeyAdded(t *testing.T) {
+	t.Parallel()
 	tablet, tabletRead := keyLineOf(t), keyLineOf(t)
-	addTablet := func(threshold uint64) func(*policydoc.Doc) {
-		return func(d *policydoc.Doc) {
-			d.AdminKeys = policydoc.NewList(append(adminKeys(*d), policydoc.AdminKey{Key: tablet, Label: "tablet", Kind: "software"})...)
-			d.ReadKeys = policydoc.NewList(append(readKeysSlice(*d), policydoc.ReadKey{Key: tabletRead, Device: "tablet"})...)
-			d.AdminThreshold = threshold
-		}
+	addTablet := func(d *policydoc.Doc) {
+		d.AdminKeys = policydoc.NewList(append(adminKeys(*d), policydoc.AdminKey{Key: tablet, Label: "tablet", Kind: "software"})...)
+		d.ReadKeys = policydoc.NewList(append(readKeysSlice(*d), policydoc.ReadKey{Key: tabletRead, Device: "tablet"})...)
 	}
 	tests := []struct {
 		name      string
@@ -555,7 +596,11 @@ func TestKeyRevokeDropsTheAdminAndReadKeysThatOnlyTheLostKeyAdded(t *testing.T) 
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			w := newKeyWorld(t, false, addTablet(tc.threshold))
+			t.Parallel()
+			w := newKeyWorld(t, false, addTablet)
+			if tc.threshold != 1 {
+				w.phonePublishes(t, func(d *policydoc.Doc) { d.AdminThreshold = tc.threshold })
+			}
 			w.answer(tc.answers...)
 			err := w.publisher().RevokeKey(t.Context(), "phone")
 			if tc.waits != errors.Is(err, ErrChangeWaits) || (err != nil && !tc.waits) {

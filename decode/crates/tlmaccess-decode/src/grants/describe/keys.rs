@@ -2,20 +2,34 @@
 //! keys, the routine CA and the keys of the coordinator. The comparisons are the policy describer's own (`change`), and
 //! every set of keys but the recovery keys is compared by identity.
 
+use std::collections::BTreeSet;
+
 use super::report::{Kind, Report};
+use crate::KeyLine;
 use crate::change::{
-    push_identities, push_recovery_keys, push_single, push_sync_hours, push_threshold,
+    push_identities, push_identities_apart, push_recovery_keys, push_single, push_sync_hours,
+    push_threshold,
 };
 use crate::grants::Doc;
 
 /// Writes the rows of the keys, in the order of their kinds.
 pub(super) fn compare(report: &mut Report, old: &Doc, new: &Doc) {
-    push_identities(
+    // An admin key that comes in or goes out as a recovery key is tallied under the recovery keys alone. A key that
+    // comes in is in no list of `old`, and 1 that goes out in none of `new`, so 1 set of both documents' recovery keys
+    // decides both.
+    let recovery: BTreeSet<&[u8]> = old
+        .recovery_keys
+        .iter()
+        .chain(&new.recovery_keys)
+        .map(KeyLine::wire)
+        .collect();
+    push_identities_apart(
         report,
         Kind::AdminKeys,
         "admin key",
         &old.admin_keys,
         &new.admin_keys,
+        |key| recovery.contains(key.wire()),
     );
     push_threshold(
         report,

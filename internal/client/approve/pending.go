@@ -107,11 +107,13 @@ func (a Approver) heldLine(ctx context.Context, v sigdoc.Verifier, head policydo
 		return fmt.Sprintf("%s can't be completed, because %s. Run tilism change cancel %s to drop it", kept.ID(), policy.Verbatim(err.Error()), kept.ID()), nil
 	}
 	name := fmt.Sprintf("%s (version %d)", kept.ID(), verified.Doc.Version)
-	missing := changes.Missing(head.Doc(), verified.Doc, len(kept.Grants), verified.Signers)
-	if missing == 0 {
-		return name + " has every signature that it needs, and is not sent yet", nil
+	switch missing, short := changes.Lacking(head.Doc(), verified.Doc, len(kept.Grants), verified.Signers, verified.Policy); {
+	case missing > 0:
+		return fmt.Sprintf("%s waits for %d more of your admin keys", name, missing), nil
+	case short != nil:
+		return fmt.Sprintf("%s %s", name, changes.Awaits(head.Doc(), verified.Doc, short)), nil
 	}
-	return fmt.Sprintf("%s waits for %d more of your admin keys", name, missing), nil
+	return name + " has every signature that it needs, and is not sent yet", nil
 }
 
 // ended prints, in the text form only, what this device knows without the service, the unsent certificates and the held

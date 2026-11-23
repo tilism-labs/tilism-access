@@ -350,7 +350,8 @@ pub enum Refusal {
     EmptyInput,
     /// Stdin is longer than [`crate::STDIN_LIMIT`], which is refused before anything is parsed.
     InputTooLarge,
-    /// A plain `sign` was sent stdin that starts with `SSHSIG`, so no SSHSIG is ever signed without its message check.
+    /// The bytes to sign of a certificate, the stdin of a plain `sign` or the login certificate of a publish, start with
+    /// `SSHSIG`, so no SSHSIG is ever signed without its message check.
     PlainSshsig,
     /// The `--message-stdin` frame is wrong.
     Frame(FrameFault),
@@ -481,7 +482,7 @@ impl Refusal {
                 write!(f, "stdin is longer than {} bytes", crate::STDIN_LIMIT)
             }
             Self::PlainSshsig => {
-                f.write_str("a plain sign was sent an SSHSIG preimage, which needs --message-stdin")
+                f.write_str("the bytes to sign of a certificate are an SSHSIG preimage, which only --message-stdin signs")
             }
             Self::Frame(fault) => write!(f, "bad --message-stdin framing: {}", frame_text(*fault)),
             Self::Preimage(fault) => write!(f, "not an SSHSIG preimage: {}", preimage_text(*fault)),

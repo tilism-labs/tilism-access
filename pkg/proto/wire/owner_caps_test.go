@@ -1,6 +1,7 @@
 package wire_test
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -67,7 +68,7 @@ func TestOwnerCapsAreTheFormatCapsAndTheLargestLegalMessagesFit(t *testing.T) {
 		{"GetRequest", 0, 0, &ownerv1.OwnerServiceGetRequestResponse{Request: worstAccessRequest()}, true},
 		{"ApproveRequest", 0, 0, &ownerv1.ApproveRequestRequest{Id: "00112233445566778899aabbccddeeff", Cert: make([]byte, ownerv1.MaxCert)}, false},
 		{"DenyRequest", 0, 0, nil, false},
-		{"CreateInvite", 0, 0, &ownerv1.CreateInviteRequest{Invite: worstSigned(2 << 10), Seal: make([]byte, agentdoc.MaxSeal)}, false},
+		{"CreateInvite", 0, 0, &ownerv1.CreateInviteRequest{Invite: worstSigned(agentdoc.MaxInvite), Seal: make([]byte, agentdoc.MaxSeal)}, false},
 		{"GetInvite", 0, 0, &ownerv1.OwnerServiceGetInviteResponse{Invite: worstInvite()}, true},
 		{"ListInvites", 0, 0, &ownerv1.ListInvitesResponse{Invites: slices.Repeat([]*ownerv1.InviteRow{worstInviteRow()}, ownerv1.MaxPage), Next: worstCursor()}, true},
 		{"WaitInvite", 0, 0, &ownerv1.WaitInviteResponse{Invite: worstInvite()}, true},
@@ -78,6 +79,7 @@ func TestOwnerCapsAreTheFormatCapsAndTheLargestLegalMessagesFit(t *testing.T) {
 		{"GetKeyHandle", commonv1.GetKeyHandleWireMax, 0, &ownerv1.GetKeyHandleResponse{HandleDoc: worstSigned(policydoc.MaxHandleDoc)}, true},
 		{"ListChanges", 0, 0, &ownerv1.ListChangesResponse{Changes: slices.Repeat([]*ownerv1.CandidateChange{worstCandidateChange()}, 16)}, true},
 		{"ListCandidateGrants", 0, 0, &ownerv1.ListCandidateGrantsResponse{Grants: slices.Repeat([]*ownerv1.CandidateGrant{worstCandidateGrant()}, ownerv1.MaxPage), Next: worstCursor()}, true},
+		{"RevealInvite", 0, 0, &ownerv1.RevealInviteRequest{InviteId: strings.Repeat("f", 32), Device: strings.Repeat("a", 32), Reveal: make([]byte, agentdoc.NonceSize)}, false},
 	}
 	if want := svc.Methods().Len(); len(tests) != want {
 		t.Fatalf("the table has %d methods and OwnerService has %d", len(tests), want)
@@ -170,10 +172,19 @@ func worstKeyListEntry() *commonv1.Entry {
 	return &commonv1.Entry{Object: make([]byte, policydoc.MaxKeyList), Sigs: [][]byte{make([]byte, commonv1.MaxSigBytes)}}
 }
 
+func worstReveals() []*ownerv1.InviteReveal {
+	var out []*ownerv1.InviteReveal
+	for i := range agentdoc.MaxSealRecipients {
+		out = append(out, &ownerv1.InviteReveal{Device: fmt.Sprintf("d%031d", i), Reveal: make([]byte, agentdoc.NonceSize)})
+	}
+	return out
+}
+
 func worstInvite() *ownerv1.StoredInvite {
 	return &ownerv1.StoredInvite{
-		Invite:     worstSigned(2 << 10),
+		Invite:     worstSigned(agentdoc.MaxInvite),
 		Seal:       make([]byte, agentdoc.MaxSeal),
+		Reveals:    worstReveals(),
 		State:      ownerv1.InviteState_INVITE_STATE_JOINED,
 		Join:       &commonv1.Entry{Object: make([]byte, 2<<10), Sigs: slices.Repeat([][]byte{make([]byte, commonv1.MaxSigBytes)}, 2)},
 		JoinedFrom: proto.String(strings.Repeat("a", 64)),

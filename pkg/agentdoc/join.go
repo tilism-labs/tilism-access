@@ -36,7 +36,7 @@ func DecodeJoin(raw []byte) (Join, error) {
 }
 
 func (j Join) validate() error {
-	if err := validateIDs(j.Tenant, j.InviteID); err != nil {
+	if err := validateIDs(j.Tenant, "invite_id", j.InviteID); err != nil {
 		return err
 	}
 	if _, err := j.PublicKey(); err != nil {

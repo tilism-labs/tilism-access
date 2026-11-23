@@ -91,7 +91,11 @@ func (g *gen) generate(ctx context.Context) error {
 	if fams[recoveryFamily], err = g.recoverykey(ctx); err != nil {
 		return err
 	}
-	return g.flush(fams)
+	signerCases, err := g.signerCases()
+	if err != nil {
+		return err
+	}
+	return g.flush(fams, signerCases)
 }
 
 func (g *gen) stage(files map[string][]byte, modes map[string]os.FileMode) (string, error) {
@@ -249,8 +253,14 @@ func (g *gen) verify(ctx context.Context, v testvectors.Version, r *rec) (string
 
 // flush writes the files and then the manifest of each family, last, so that a run that fails part way never leaves a
 // manifest that names a file that is not there.
-func (g *gen) flush(fams map[string][]*rec) error {
+func (g *gen) flush(fams map[string][]*rec, signerCases []testvectors.SignerEntry) error {
 	manifests := map[string][]byte{}
+	slices.SortFunc(signerCases, func(a, b testvectors.SignerEntry) int { return strings.Compare(a.ID, b.ID) })
+	signerManifest, err := canon.Encode(testvectors.SignerManifest{Cases: canon.NewList(signerCases...)})
+	if err != nil {
+		return err
+	}
+	manifests[path.Join(signerFamily, "manifest.json")] = signerManifest
 	for fam, recs := range fams {
 		slices.SortFunc(recs, func(a, b *rec) int { return strings.Compare(a.id, b.id) })
 		entries := make([]testvectors.Entry, 0, len(recs))
@@ -291,6 +301,7 @@ func (g *gen) flush(fams map[string][]*rec) error {
 	for _, fam := range slices.Sorted(maps.Keys(fams)) {
 		fmt.Printf("%s: %d cases\n", fam, len(fams[fam]))
 	}
+	fmt.Printf("%s: %d cases\n", signerFamily, len(signerCases))
 	fmt.Printf("%d files written\n", written)
 	return nil
 }

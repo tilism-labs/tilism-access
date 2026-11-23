@@ -71,9 +71,9 @@ func TestLoadSignerReadsACaseOfEachCall(t *testing.T) {
 		t.Run(row.name, func(t *testing.T) {
 			e := signerCase(t)
 			row.edit(&e)
-			cases, err := loadSignerFS(signerFS(t, goodContext, e))
+			cases, err := LoadSignerFS(signerFS(t, goodContext, e))
 			if err != nil || len(cases) != 1 {
-				t.Fatalf("loadSignerFS = %d cases, %v", len(cases), err)
+				t.Fatalf("LoadSignerFS = %d cases, %v", len(cases), err)
 			}
 			c := cases[0]
 			if c.Context != (SignerContext{Now: 1700000000, Role: RoleAdmin}) || string(c.File("stdin")) != "stdin" || string(c.File("baseline")) != "baseline" {
@@ -127,16 +127,11 @@ func TestLoadSignerRefusesACaseThatBreaksARuleOfTheFamily(t *testing.T) {
 		t.Run(row.name, func(t *testing.T) {
 			e := signerCase(t)
 			row.edit(&e)
-			if _, err := loadSignerFS(signerFS(t, row.ctx, e)); !errors.Is(err, row.is) {
-				t.Errorf("loadSignerFS error = %v; want %v", err, row.is)
+			if _, err := LoadSignerFS(signerFS(t, row.ctx, e)); !errors.Is(err, row.is) {
+				t.Errorf("LoadSignerFS error = %v; want %v", err, row.is)
 			}
 		})
 	}
-	t.Run("an id used twice", func(t *testing.T) {
-		if _, err := loadSignerFS(signerFS(t, goodContext, signerCase(t), signerCase(t))); !errors.Is(err, ErrSignerCase) {
-			t.Errorf("loadSignerFS error = %v; want %v", err, ErrSignerCase)
-		}
-	})
 }
 
 func TestSignerAnswersAreSignerMDsTable(t *testing.T) {

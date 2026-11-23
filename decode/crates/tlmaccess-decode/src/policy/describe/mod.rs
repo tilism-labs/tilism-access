@@ -69,7 +69,7 @@ pub(crate) fn changed(old: &Doc, new: &Doc) -> Changed {
     let (report, _) = Report::between(Some(old), new);
     let was = Text::join([Text::fixed("version "), number(old.version)]);
     Changed {
-        sentence: changes(&report, &was, need(old, new)),
+        sentence: changes(&report, &was),
         details: report.details().collect(),
     }
 }

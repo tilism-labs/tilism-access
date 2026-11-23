@@ -2,7 +2,7 @@
 
 An owner's device approves a new key only after the owner has typed a code that the device holding that key shows. This file gives the 1 construction of that code, which every flow that adds a key this way shares: an agent that joins by invite, a new owner device that joins by invite, and a new owner device that signs in and sends a join request. It gives the commitment that comes before each code, the order in which the 2 sides commit and reveal, how a typed code is read, the join request of the sign-in flow, and the rules that hold the 2 sides to that order. agentdoc.md gives the agent's invite, its seal and its join token, and proto.md gives the procedures that carry each message. The coordinator relays every message of every flow, and the construction is built so that it gains no more than 1 online guess at a 40-bit code per run.
 
-The words in capitals that mark a requirement are used as README.md describes. The corpus has no family for pairing codes, so every requirement below ends with a reason and no vector. The worked examples hold the bytes that a second implementation checks its encoder against.
+The words in capitals that mark a requirement are used as README.md describes. The corpus has the family `pairing`, which holds the worked examples below as cases, so a requirement that computes a value or reads a typed code ends with the case that exercises it, and every other requirement ends with a reason and no vector. The worked examples hold the bytes that a second implementation checks its encoder against.
 
 ## Terms
 
@@ -41,7 +41,7 @@ A nonce is 32 bytes from a cryptographically secure random number generator, and
 commit = SHA-256(S("tlmaccess-sas-commit-v1") || S(flow) || S(tenant) || S(run_id) || S(commit_nonce) || S(extra))
 ```
 
-`extra` is the empty string in the invite flows. In `device-signin` it is `S(wire(joiner_key)) || S(head)`, with the head that the joiner holds, and the whole of it is then framed once more as the last field. A commitment is written as 64 lower-case hexadecimal digits. Every implementation MUST compute a commitment by this formula and no other. (no vector: the corpus holds no pairing case, and the worked examples below give its bytes)
+`extra` is the empty string in the invite flows. In `device-signin` it is `S(wire(joiner_key)) || S(head)`, with the head that the joiner holds, and the whole of it is then framed once more as the last field. A commitment is written as 64 lower-case hexadecimal digits. Every implementation MUST compute a commitment by this formula and no other. [vector: pairing/commit-agent-invite-laptop] [vector: pairing/commit-device-signin]
 
 ## The code
 
@@ -49,7 +49,7 @@ commit = SHA-256(S("tlmaccess-sas-commit-v1") || S(flow) || S(tenant) || S(run_i
 code = first 5 bytes of SHA-256(S("tlmaccess-sas-code-v1") || S(flow) || S(tenant) || S(run_id) || S(device) || S(wire(joiner_key)) || S(commit_nonce) || S(answer_nonce) || S(head))
 ```
 
-The 40 bits are written in Crockford's base32, upper case, with the alphabet `0123456789ABCDEFGHJKMNPQRSTVWXYZ`. They are read from the most significant bit in groups of 5, and each group is the character at its index, so the code is 8 characters, with no padding and no check symbol. The joiner shows it as the first 4 characters, a hyphen and the last 4, as `65E6-H7P0`. Every implementation MUST compute a code by this formula and no other. (no vector: the corpus holds no pairing case, and the worked examples below give its bytes)
+The 40 bits are written in Crockford's base32, upper case, with the alphabet `0123456789ABCDEFGHJKMNPQRSTVWXYZ`. They are read from the most significant bit in groups of 5, and each group is the character at its index, so the code is 8 characters, with no padding and no check symbol. The joiner shows it as the first 4 characters, a hyphen and the last 4, as `65E6-H7P0`. Every implementation MUST compute a code by this formula and no other. [vector: pairing/code-agent-invite-laptop] [vector: pairing/code-device-signin]
 
 The invite secret is not an input. It still signs an agent's join, which shows that the joiner holds the join token (agentdoc.md, "The rules of the join").
 
@@ -61,11 +61,11 @@ In `device-signin` the owner compares on the approver, so the new device would n
 confirm = first 5 bytes of SHA-256(S("tlmaccess-sas-confirm-v1") || S(tenant) || S(run_id) || S(wire(joiner_key)) || S(N) || S(E) || S(head))
 ```
 
-The approver fills `head` with the verified head that it compared with the join request ("The approver's steps", step 4), and the new device fills it with the head that its join request committed to. It is written and shown as a code is. Every implementation MUST compute it by this formula and no other. (no vector: the corpus holds no pairing case, and the worked examples below give its bytes)
+The approver fills `head` with the verified head that it compared with the join request ("The approver's steps", step 4), and the new device fills it with the head that its join request committed to. It is written and shown as a code is. Every implementation MUST compute it by this formula and no other. [vector: pairing/confirm-device-signin]
 
 ## Reading a typed code
 
-A side that reads a code that the owner typed, which is a code on the approver or a confirmation code on the new device, reads the UTF-8 bytes of the line that the owner typed, without its line ending, by these steps. The steps work on bytes. Every reader MUST read input by these steps and no others, so that 2 implementations accept the same input. (no vector: needs the device's input)
+A side that reads any code that the owner typed, such as a code on the approver, a confirmation code on the new device or the console sign-in code on the owner's device (signin.md), reads the UTF-8 bytes of the line that the owner typed, without its line ending, by these steps. The steps work on bytes. Every reader MUST read input by these steps and no others, so that 2 implementations accept the same input. [vector: pairing/read-accept-lower-case-with-hyphen] [vector: pairing/read-refuse-en-dash]
 
 1. When any byte is above 0x7F, which is any character outside ASCII, the input is a typo.
 2. Every leading and trailing byte 0x20 (space) and 0x09 (tab) is dropped.
@@ -113,11 +113,11 @@ The request carries the whole new device, which is its admin key with a label an
 | `ts` | unsigned integer | required | an integer from 0 to 2^53-1 | The Unix time in seconds at which the new device signed. |
 | `version` | unsigned integer | required | an integer from 1 to 2^53-1 | The version of the head that `head` names. |
 
-The document is at most 2,048 bytes, and a reader MUST refuse one over it with `Limit`. (no vector: the corpus holds no pairing case) The largest legal request has `key` at the 1,024 bytes of a key line, `read_key` at the 160 bytes of an `ecdsa-sha2-nistp256` key line with no comment, `label` at 32 bytes, `kind` at 8 bytes and every number at its cap, and it is 1,673 bytes. A `tenant` or a `label` outside its grammar MUST be refused with `Name`. (no vector: the corpus holds no pairing case) A `commit` or a `request_id` that is not its count of lower-case hexadecimal digits, a `head` that is not a Hash, a `kind` outside the 5, and a `version` of 0 MUST be refused with `Invalid`. (no vector: the corpus holds no pairing case) A `key` or a `read_key` that is not exactly 1 public key in its one spelling, or that has a comment, a `read_key` of another type than the 2, and a `seal_key` that is not a P-256 point in its one spelling MUST be refused with `Key`. (no vector: the corpus holds no pairing case) These are the rules of each field alone. The approver holds the device to policydoc.md's rules across the document at step 5 of "The approver's steps". A reader MUST NOT treat `kind` as true, and no check, gate or decision relies on it, as policydoc.md says of an admin key's kind. (no vector: needs the reader's decisions)
+The document is at most 2,048 bytes, and a reader MUST refuse one over it with `Limit`. (no vector: the corpus holds no join request case) The largest legal request has `key` at the 1,024 bytes of a key line, `read_key` at the 160 bytes of an `ecdsa-sha2-nistp256` key line with no comment, `label` at 32 bytes, `kind` at 8 bytes and every number at its cap, and it is 1,673 bytes. A `tenant` or a `label` outside its grammar MUST be refused with `Name`. (no vector: the corpus holds no join request case) A `commit` or a `request_id` that is not its count of lower-case hexadecimal digits, a `head` that is not a Hash, a `kind` outside the 5, and a `version` of 0 MUST be refused with `Invalid`. (no vector: the corpus holds no join request case) A `key` or a `read_key` that is not exactly 1 public key in its one spelling, or that has a comment, a `read_key` of another type than the 2, and a `seal_key` that is not a P-256 point in its one spelling MUST be refused with `Key`. (no vector: the corpus holds no join request case) These are the rules of each field alone. The approver holds the device to policydoc.md's rules across the document at step 5 of "The approver's steps". A reader MUST NOT treat `kind` as true, and no check, gate or decision relies on it, as policydoc.md says of an admin key's kind. (no vector: needs the reader's decisions)
 
 #### Verifying a join request
 
-A reader of a join request, which is the coordinator or an approver, MUST accept it only when every step below passes, and MUST NOT trust any field before step 3 has passed. (no vector: the corpus holds no pairing case)
+A reader of a join request, which is the coordinator or an approver, MUST accept it only when every step below passes, and MUST NOT trust any field before step 3 has passed. (no vector: the corpus holds no join request case)
 
 1. **Size.** The bytes are at most 2,048. Otherwise `Limit`.
 2. **Form and fields.** The bytes are in canonical form and decode as the join request object, and each field meets its rules. Otherwise the refusal of canonical-form.md, or the one that the rule names.
@@ -164,6 +164,7 @@ The approver's inputs are the stored join request, its own verified head, its cl
 | Reason | When a side gives it |
 |---|---|
 | `Commit` | A revealed nonce does not meet the commitment that the side holds, or names a device that the invite's commitments lack. |
+| `Typo` | A code that the owner typed is a typo by step 1 or step 5 of "Reading a typed code". It counts for nothing toward `Mismatch`, and the reader asks again. [vector: pairing/read-refuse-no-break-space] [vector: pairing/read-refuse-too-short] |
 | `Mismatch` | The 3rd well-formed code that the owner typed differs from the approver's. |
 | `Pinned` | An approver that pinned 1 join of an invite is asked to reveal for, or approve, another. |
 | `Head` | A join request names a head other than the approver's own verified head. |
@@ -176,14 +177,14 @@ A signature that fails is refused with sshsig.md's reason, and bytes that are no
 
 ## Worked examples
 
-The examples use the tenant `0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77` and the `agent_key` of agentdoc.md's join example, whose wire encoding is `0000000b7373682d65643235353139000000209073f20ed52df08662c4563dec397b9f4f1de539697652a26d1c5ef53a951db8`. (no vector: the corpus holds no pairing case, and a runner for these examples is to join pkg/agentdoc's tests)
+The examples use the tenant `0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77` and the `agent_key` of agentdoc.md's join example, whose wire encoding is `0000000b7373682d65643235353139000000209073f20ed52df08662c4563dec397b9f4f1de539697652a26d1c5ef53a951db8`. Each value that the examples compute is a case of the family `pairing`, and the documents of the examples, the invite and the join request, are not.
 
 **An agent invite.** The invite is agentdoc.md's invite example, `invite_id` `1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f`, sealed to `laptop` and `phone`. `laptop`'s E is 32 bytes that are each `11`, and `phone`'s is 32 bytes that are each `22`. The commitments, with `run_id` the 32 bytes of the text `1f1f…1f` and an empty `extra`, are these.
 
 | Device | `commit` |
 |---|---|
-| `laptop` | `730456d9225e77c25cfa995b15656a65376464cc23e42b054c17decef88820bb` |
-| `phone` | `9d8604c83d6528dadb18d0a7fe116db6cbde5d3ef6a7c4966dda32872f81041e` |
+| `laptop` | `730456d9225e77c25cfa995b15656a65376464cc23e42b054c17decef88820bb` [vector: pairing/commit-agent-invite-laptop] |
+| `phone` | `9d8604c83d6528dadb18d0a7fe116db6cbde5d3ef6a7c4966dda32872f81041e` [vector: pairing/commit-agent-invite-phone] |
 
 The v0.2 invite with those commitments is the 450 bytes below, and its SHA-256, which the join token carries as `invite_hash`, is `c1c1d219cf90f047584e73d64972ac013fa66d395950607ecc22efabe065bdfa`.
 
@@ -191,37 +192,37 @@ The v0.2 invite with those commitments is the 450 bytes below, and its SHA-256, 
 {"agent":"agent-m","commits":[{"commit":"730456d9225e77c25cfa995b15656a65376464cc23e42b054c17decef88820bb","device":"laptop"},{"commit":"9d8604c83d6528dadb18d0a7fe116db6cbde5d3ef6a7c4966dda32872f81041e","device":"phone"}],"expires":1700000900,"invite_id":"1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f","invite_key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIqI4910CfGV/VLbLTy6XXLKZwm/HZQSG/N0iAG0D29c","tenant":"0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77","ts":1700000000}
 ```
 
-When `laptop` reveals, the input of the code is the 226 bytes below, as hexadecimal on 1 line. Its SHA-256 is `315c689ec0c8591feb013827c7080bd88dafd46c0f7d3ce3816b8d19b0ed2a97`, and the code is `65E6H7P0`, shown as `65E6-H7P0`. When `phone` reveals, the code is `93DQS63G`, from the hash `48db7c98708cd14ed90f93fb25579153902025b19c59402292230f89d81697ae`.
+When `laptop` reveals, the input of the code is the 226 bytes below, as hexadecimal on 1 line. Its SHA-256 is `315c689ec0c8591feb013827c7080bd88dafd46c0f7d3ce3816b8d19b0ed2a97`, and the code is `65E6H7P0`, shown as `65E6-H7P0`. [vector: pairing/code-agent-invite-laptop] When `phone` reveals, the code is `93DQS63G`, from the hash `48db7c98708cd14ed90f93fb25579153902025b19c59402292230f89d81697ae`. [vector: pairing/code-agent-invite-phone]
 
 ```
 00000015746c6d6163636573732d7361732d636f64652d76310000000c6167656e742d696e766974650000002430623963376130652d356434312d346331652d396133622d326636643865316334613737000000203166316631663166316631663166316631663166316631663166316631663166000000066c6170746f70000000330000000b7373682d65643235353139000000209073f20ed52df08662c4563dec397b9f4f1de539697652a26d1c5ef53a951db80000002011111111111111111111111111111111111111111111111111111111111111110000000000000000
 ```
 
-**A sign-in join.** The new key is the `ssh-ed25519` key of the seed of 32 bytes that are each `06`, `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIqHX/8es4RRV3rNWv7kBUVlaN18ieCQhjoFV7x69J8X`. The `request_id` is `2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f`, so `run_id` is 16 bytes that are each `2f`. N is 32 bytes that are each `44`, E is 32 bytes that are each `55`, and the head is version 7 with the hash `sha256:ab998269d4c3b58714867444408a0f3ace5b0d0cf57a02b8e729d719eb3c1658`. The new device is `desktop`, of the kind `software`. Its read key is the `ssh-ed25519` key of the seed of 32 bytes that are each `07`, `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOpKbGPinFIKvvVQexMuxfmVR3auvr57kkIe6mkURtIs`, and its seal key is the P-256 point of the scalar of 32 bytes that are each `08`. `extra` is `000000330000000b7373682d65643235353139000000208a875fff1eb38451577acd5afee405456568dd7c89e090863a0557bc7af49f1700000020ab998269d4c3b58714867444408a0f3ace5b0d0cf57a02b8e729d719eb3c1658`, and the commitment is `17342b55596b0050f3e0d9b9bc4bf4dad59f61443721e0fe4a82a956283ddfbe`. The join request is the 603 bytes below.
+**A sign-in join.** The new key is the `ssh-ed25519` key of the seed of 32 bytes that are each `06`, `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIqHX/8es4RRV3rNWv7kBUVlaN18ieCQhjoFV7x69J8X`. The `request_id` is `2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f`, so `run_id` is 16 bytes that are each `2f`. N is 32 bytes that are each `44`, E is 32 bytes that are each `55`, and the head is version 7 with the hash `sha256:ab998269d4c3b58714867444408a0f3ace5b0d0cf57a02b8e729d719eb3c1658`. The new device is `desktop`, of the kind `software`. Its read key is the `ssh-ed25519` key of the seed of 32 bytes that are each `07`, `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOpKbGPinFIKvvVQexMuxfmVR3auvr57kkIe6mkURtIs`, and its seal key is the P-256 point of the scalar of 32 bytes that are each `08`. `extra` is `000000330000000b7373682d65643235353139000000208a875fff1eb38451577acd5afee405456568dd7c89e090863a0557bc7af49f1700000020ab998269d4c3b58714867444408a0f3ace5b0d0cf57a02b8e729d719eb3c1658`, and the commitment is `17342b55596b0050f3e0d9b9bc4bf4dad59f61443721e0fe4a82a956283ddfbe`. [vector: pairing/commit-device-signin] The join request is the 603 bytes below.
 
 ```
 {"commit":"17342b55596b0050f3e0d9b9bc4bf4dad59f61443721e0fe4a82a956283ddfbe","head":"sha256:ab998269d4c3b58714867444408a0f3ace5b0d0cf57a02b8e729d719eb3c1658","key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIqHX/8es4RRV3rNWv7kBUVlaN18ieCQhjoFV7x69J8X","kind":"software","label":"desktop","read_key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOpKbGPinFIKvvVQexMuxfmVR3auvr57kkIe6mkURtIs","request_id":"2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f","seal_key":"BDrasV1mJWvxXNcWA1s/BBRE5RL+0d1k1Lp1WX0g42bxVG0skKg+uroBWVCZ5fP/u9M4THSU3mdZ/dXmXvrpzGc=","tenant":"0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77","ts":1700000000,"version":7}
 ```
 
-The code and the confirmation code do not read the request's bytes, so the device's label, kind, read key and seal key change neither. The code is `Q81P2ZE7`, from the hash `ba03617dc7b179cf3fc3cfa588f753fda06bfcb859371d28a7208198521ef6a7`. The confirmation code is `1FVDK9QF`, from the hash `0bf6d9a6ef4c3bb8115f6be43d48ddf49b73f2de4fd22a51f7449859c9a7fc9e`.
+The code and the confirmation code do not read the request's bytes, so the device's label, kind, read key and seal key change neither. The code is `Q81P2ZE7`, from the hash `ba03617dc7b179cf3fc3cfa588f753fda06bfcb859371d28a7208198521ef6a7`. [vector: pairing/code-device-signin] The confirmation code is `1FVDK9QF`, from the hash `0bf6d9a6ef4c3bb8115f6be43d48ddf49b73f2de4fd22a51f7449859c9a7fc9e`. [vector: pairing/confirm-device-signin]
 
 **Cases that must differ or fail.** Each row changes 1 input of the examples above and gives what a correct implementation computes.
 
 | Case | Input changed | Result |
 |---|---|---|
-| A reveal 1 bit off | `laptop`'s E with its first byte `10` in place of `11` | `commit` `7fb120caf3563b4aa8d6ea77f50196a952d487858728c0b11c8a326c2b4ea48b`, which is not `laptop`'s, so `Commit` |
-| Another run | `laptop`'s E under the `invite_id` `2f2f…2f` | `commit` `27e440d1fcf1c757a8111ac80640e8a946b2dd98bf11c57e48621ad102496c48` |
-| A swapped key | `laptop`'s code with the invite example's `invite_key` as the joiner's key | `SSN0473E` |
-| Another flow | `laptop`'s inputs under `device-invite` | `15QP76S2` |
-| Framing | `device` `lapto` and a key of the byte `p` followed by `laptop`'s key, which plain concatenation would join to the same bytes as `laptop` and its key | `S3K0VPAT`, where `laptop` gives `65E6H7P0` |
-| A forked head | the sign-in example with the approver's head `sha256:2f69e1c0473f581e3384a5fa3215f054c087816ec244cd93287be46a7c7e958e` in its `head` slot | the approver's code `QSNN3M6T` and confirmation `G2SQPCES`, where the new device's are `Q81P2ZE7` and `1FVDK9QF` |
-| A sealed E that is not committed | a seal entry that opens to any value whose `commit` is not its device's | `Seal` (agentdoc.md, "Opening a seal") |
+| A reveal 1 bit off | `laptop`'s E with its first byte `10` in place of `11` | `commit` `7fb120caf3563b4aa8d6ea77f50196a952d487858728c0b11c8a326c2b4ea48b`, which is not `laptop`'s, so `Commit` [vector: pairing/commit-reveal-one-bit-off] |
+| Another run | `laptop`'s E under the `invite_id` `2f2f…2f` | `commit` `27e440d1fcf1c757a8111ac80640e8a946b2dd98bf11c57e48621ad102496c48` [vector: pairing/commit-another-run] |
+| A swapped key | `laptop`'s code with the invite example's `invite_key` as the joiner's key | `SSN0473E` [vector: pairing/code-swapped-key] |
+| Another flow | `laptop`'s inputs under `device-invite` | `15QP76S2` [vector: pairing/code-another-flow] |
+| Framing | `device` `lapto` and a key of the byte `p` followed by `laptop`'s key, which plain concatenation would join to the same bytes as `laptop` and its key | `S3K0VPAT`, where `laptop` gives `65E6H7P0` [vector: pairing/code-framing] |
+| A forked head | the sign-in example with the approver's head `sha256:2f69e1c0473f581e3384a5fa3215f054c087816ec244cd93287be46a7c7e958e` in its `head` slot | the approver's code `QSNN3M6T` and confirmation `G2SQPCES`, where the new device's are `Q81P2ZE7` and `1FVDK9QF` [vector: pairing/code-forked-head] [vector: pairing/confirm-forked-head] |
+| A sealed E that is not committed | a seal entry that opens to any value whose `commit` is not its device's | `Seal` (agentdoc.md, "Opening a seal") (no vector: needs a seal, which pkg/agentdoc's seal tests hold) |
 
 The forked head is the relay that a code with 2 head slots, 1 for each side, would let through: a coordinator that serves the 2 sides different heads and relays each side's hash to the other makes both compute over the same 2 hashes, and the codes match. With 1 slot that each side fills from its own view, the 2 sides' codes differ.
 
-**Typed input.** Against the code `65E6H7P0`, the inputs `65E6H7P0`, `65e6-h7p0` and `65E6-H7P0` match, and so does ` 65E6-H7P0` with a leading space, which step 2 drops. `65E6-H7P0` followed by a non-breaking space U+00A0, the bytes `c2 a0`, is a typo by step 1, because step 2 drops only the ASCII space and tab. `65E6H7P`, `65E6H7P00`, `65E-6H7P0`, `65E6 H7P0`, `65E6–H7P0` with an en dash, and `65E6H7PO` with the letter O are typos. `65E6-H7P1` is well formed and differs.
+**Typed input.** Against the code `65E6H7P0`, the inputs `65E6H7P0` [vector: pairing/read-accept-bare], `65e6-h7p0` [vector: pairing/read-accept-lower-case-with-hyphen] and `65E6-H7P0` [vector: pairing/read-accept-hyphen] match, and so does ` 65E6-H7P0` with a leading space, which step 2 drops. [vector: pairing/read-accept-leading-space] `65E6-H7P0` followed by a non-breaking space U+00A0, the bytes `c2 a0`, is a typo by step 1, because step 2 drops only the ASCII space and tab. [vector: pairing/read-refuse-no-break-space] `65E6H7P` [vector: pairing/read-refuse-too-short], `65E6H7P00` [vector: pairing/read-refuse-too-long], `65E-6H7P0` [vector: pairing/read-refuse-hyphen-in-the-wrong-place], `65E6 H7P0` [vector: pairing/read-refuse-space-inside], `65E6–H7P0` with an en dash [vector: pairing/read-refuse-en-dash], and `65E6H7PO` with the letter O [vector: pairing/read-refuse-letter-o] are typos. `65E6-H7P1` is well formed and differs. [vector: pairing/read-accept-code-that-differs]
 
-These examples wait for a runner. A family for them needs a manifest format and a loader in testvectors/, and a runner beside the code functions, which are both code.
+A runner for these cases is pkg/agentdoc's corpus test, and the decoder's in Rust.
 
 ## Evolving the construction
 

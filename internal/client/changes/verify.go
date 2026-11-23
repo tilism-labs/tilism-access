@@ -17,25 +17,27 @@ import (
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 )
 
-// Verified is a change that every signature of verified under a head: Doc is its policy, and Signers are the admin keys of
-// the head that signed every one of its documents, each once, which [Missing] counts.
+// Verified is a change that every signature of verified under a head: Doc is its policy, Signers the keys that signed every
+// one of its documents, each once, and Policy the keys that signed the policy ([Lacking]).
 type Verified struct {
 	Doc     policydoc.Doc
 	Signers []ssh.PublicKey
+	Policy  []ssh.PublicKey
 }
 
 // Verify decides whether this device may keep a change that it did not build, and how many keys have signed it. Every signature
-// of every document must be by a distinct admin key of head, and the change must follow head. Nothing the file says is used
-// before the signatures it rests on are checked.
+// of every document must be by a distinct admin key of head, or, on the policy and its key list, of the policy's own admin keys,
+// and the change must follow head. Nothing the file says is used before the signatures it rests on are checked.
 func Verify(ctx context.Context, v sigdoc.Verifier, head policydoc.Parsed, c Change, now time.Time) (Verified, error) {
 	trusted := policydoc.NamespaceKeys(head.Doc())
-	signed, err := verifyEntry(ctx, v, trusted, policydoc.Namespace, policydoc.MaxDocument, "policy", c.Pair.GetPolicy())
+	policy := c.Pair.GetPolicy()
+	n, err := signatures("policy", policy)
 	if err != nil {
 		return Verified{}, err
 	}
-	parsed, err := policydoc.Parse(signed)
+	parsed, err := policydoc.Admit(ctx, v, trusted, n, policydoc.Signed{Doc: policy.GetObject(), Sigs: policy.GetSigs()})
 	if err != nil {
-		return Verified{}, err
+		return Verified{}, fmt.Errorf("its policy: %w", err)
 	}
 	if bytes.Equal(parsed.Bytes(), head.Bytes()) {
 		return Verified{}, errors.New("its policy is the head policy, which is published already")
@@ -51,7 +53,7 @@ func Verify(ctx context.Context, v sigdoc.Verifier, head policydoc.Parsed, c Cha
 	if !bytes.Equal(wantList, c.Pair.GetKeylist().GetObject()) {
 		return Verified{}, errors.New("its key list is not the key list of its policy")
 	}
-	listSigned, err := verifyEntry(ctx, v, trusted, policydoc.KeyListNamespace, policydoc.MaxKeyList, "key list", c.Pair.GetKeylist())
+	listSigned, err := verifyEntry(ctx, v, policydoc.MaySign(trusted, doc), policydoc.KeyListNamespace, policydoc.MaxKeyList, "key list", c.Pair.GetKeylist())
 	if err != nil {
 		return Verified{}, err
 	}
@@ -71,16 +73,16 @@ func Verify(ctx context.Context, v sigdoc.Verifier, head policydoc.Parsed, c Cha
 		}
 		signers = intersect(signers, grantsSigned.Keys())
 	}
-	return Verified{Doc: doc, Signers: signers}, nil
+	return Verified{Doc: doc, Signers: signers, Policy: parsed.Keys()}, nil
 }
 
 // verifyEntry requires every signature of entry to be by a distinct key of trusted in namespace: the verifier is asked for as
 // many as there are, so one that it ignores falls short. A document with no signature is refused before the verifier is
 // called.
 func verifyEntry(ctx context.Context, v sigdoc.Verifier, trusted []ssh.PublicKey, namespace string, maxBytes int, name string, entry *commonv1.Entry) (sshsig.Verified, error) {
-	n := len(entry.GetSigs())
-	if n < 1 {
-		return sshsig.Verified{}, fmt.Errorf("its %s has no signature, and a change has at least 1 on each document", name)
+	n, err := signatures(name, entry)
+	if err != nil {
+		return sshsig.Verified{}, err
 	}
 	kind := sigdoc.Kind{Package: "changes", Namespace: namespace, MaxBytes: maxBytes}
 	_, signed, err := sigdoc.Verify(ctx, v, trusted, n, kind, entry.GetObject(), entry.GetSigs(), func(msg []byte) ([]byte, error) { return msg, nil })
@@ -88,6 +90,15 @@ func verifyEntry(ctx context.Context, v sigdoc.Verifier, trusted []ssh.PublicKey
 		return sshsig.Verified{}, fmt.Errorf("its %s: %w", name, err)
 	}
 	return signed, nil
+}
+
+// signatures is how many signatures entry carries, and it refuses one that carries none.
+func signatures(name string, entry *commonv1.Entry) (int, error) {
+	n := len(entry.GetSigs())
+	if n < 1 {
+		return 0, fmt.Errorf("its %s has no signature, and a change has at least 1 on each document", name)
+	}
+	return n, nil
 }
 
 func intersect(a, b []ssh.PublicKey) []ssh.PublicKey {

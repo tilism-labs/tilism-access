@@ -143,7 +143,7 @@ func CheckBundleTie(doc policydoc.Doc, g bundle.Grants) error {
 	if name, bad := firstUntied([]tieField{
 		{"admin_keys", sameSet(values(g.AdminKeys), mapValues(doc.AdminKeys, func(k policydoc.AdminKey) string { return k.Key }))},
 		{"admin_threshold", g.AdminThreshold == doc.AdminThreshold},
-		{"recovery_keys", sameSet(values(g.RecoveryKeys), RecoveryKeys(doc))},
+		{"recovery_keys", sameKeys(values(g.RecoveryKeys), doc.RecoveryKeys())},
 		{"read_keys", sameSet(values(g.ReadKeys), mapValues(doc.ReadKeys, func(k policydoc.ReadKey) string { return k.Key }))},
 		{"routine_ca", g.RoutineCA == doc.RoutineCA},
 		{"routine_ca_operator", g.RoutineCAOperator == doc.RoutineCAOperator},

@@ -2,10 +2,12 @@ package agentv1_test
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
 	agentv1 "github.com/tilism-labs/tilism-access/pkg/proto/agent/v1"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
 	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
@@ -20,6 +22,14 @@ func ptr[T any](v T) *T { return &v }
 
 func signed(payload int) *commonv1.Signed {
 	return &commonv1.Signed{Payload: make([]byte, payload), Sig: make([]byte, 1)}
+}
+
+func reveals(n int) []*ownerv1.InviteReveal {
+	var out []*ownerv1.InviteReveal
+	for i := range n {
+		out = append(out, &ownerv1.InviteReveal{Device: "d" + strconv.Itoa(10+i), Reveal: make([]byte, agentdoc.NonceSize)})
+	}
+	return out
 }
 
 func entry(object int, sigs int) *commonv1.Entry {
@@ -116,6 +126,10 @@ func TestValidateRefusesWhatTheDocsLimit(t *testing.T) {
 		{"joined invite with a state that is not a known value", &agentv1.JoinInviteResponse{Verdict: stored, State: ptr(ownerv1.InviteState(9))}, "state is 9"},
 		{"invite request", &agentv1.GetInviteRequest{}, ""},
 		{"invite with a state that is not a known value", &agentv1.GetInviteResponse{State: 9}, "state"},
+		{"invite answer with no invite, which a coordinator that does not serve it yet gives", &agentv1.GetInviteResponse{State: joined}, ""},
+		{"invite answer with the invite at the format cap and 16 reveals", &agentv1.GetInviteResponse{State: joined, Invite: signed(agentdoc.MaxInvite), Reveals: reveals(16)}, ""},
+		{"invite answer with the invite past the format cap", &agentv1.GetInviteResponse{State: joined, Invite: signed(agentdoc.MaxInvite + 1)}, "payload"},
+		{"invite answer with 17 reveals, which shows that it runs the reveal rules", &agentv1.GetInviteResponse{State: joined, Reveals: reveals(17)}, "17 reveals"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

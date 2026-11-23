@@ -108,9 +108,13 @@ func (c *checker) header() error {
 
 var readKeyTypes = []string{ssh.KeyAlgoED25519, ssh.KeyAlgoECDSA256}
 
+// fidoTypes are the FIDO types of a key line, which sshd never holds as a host key. A revoked host key may be of any other
+// type that [names.KeyLine] accepts, so a type that key lines gain is a revoked host key's too.
+var fidoTypes = []string{ssh.KeyAlgoSKED25519, ssh.KeyAlgoSKECDSA256}
+
 // keys refuses a key that sits in 2 places, since 1 key in 2 roles would let its holder act in both, and a key and its
 // FIDO twin on the same point are 1 key ([sshsig.SecretID]). A read key is never a FIDO key, because it signs with no
-// touch.
+// touch, and a revoked host key is never also a key that signs.
 func (c *checker) keys() error {
 	d := c.d
 	seen := map[string]string{}
@@ -141,6 +145,13 @@ func (c *checker) keys() error {
 	}
 	readKey := ofType("a read key is ed25519 or ecdsa-sha2-nistp256", readKeyTypes...)
 	syncKey := ofType("a sync key is ed25519", ssh.KeyAlgoED25519)
+	hostKey := func(at, line string) (ssh.PublicKey, error) {
+		k, err := add(at, line)
+		if err == nil && slices.Contains(fidoTypes, k.Type()) {
+			return nil, refuseAt(at, ErrKey, "is %s, and a revoked host key is not a FIDO key", k.Type())
+		}
+		return k, err
+	}
 	for i, k := range d.AdminKeys.All() {
 		if _, err := add(canon.PathField(canon.PathIndex("admin_keys", i), "key"), k.Key); err != nil {
 			return err
@@ -167,6 +178,11 @@ func (c *checker) keys() error {
 			return err
 		}
 	}
+	for i, line := range d.RevokedHostKeys.All() {
+		if _, err := hostKey(canon.PathIndex("revoked_host_keys", i), line); err != nil {
+			return err
+		}
+	}
 	for a := range d.Agents.All() {
 		if _, err := add(canon.PathField(canon.PathKey("agents", a.Name), "key"), a.Value.Key); err != nil {
 			return err
@@ -183,7 +199,7 @@ func (c *checker) keys() error {
 	return sealsOpenNoKey(d.ReadKeys, points)
 }
 
-var adminKinds = []string{"se", "sk", "software", "recovery", "device"}
+var adminKinds = []string{"se", "sk", "software", kindRecovery, "device"}
 
 // AdminKinds is the kinds an admin key may declare, so that a reader of a device's own state holds a kind to the list that a
 // policy is held to. It is a copy that the caller may change.
@@ -224,6 +240,22 @@ func (c *checker) adminKeys() error {
 			return refuseAt(at, ErrInvalid, "%s has another read key", quote(k.Device))
 		}
 		devices[k.Device] = true
+	}
+	return recoveryCap(d.AdminKeys)
+}
+
+// recoveryCap refuses more admin keys of kind recovery than a grants document can carry ([bundle.MaxRecoveryKeys]).
+// [checker.adminKeys] runs it after every label, kind and device check, so that a key that breaks one of those keeps
+// its own refusal.
+func recoveryCap(keys List[AdminKey]) error {
+	recovery := 0
+	for i, k := range keys.All() {
+		if k.Kind != kindRecovery {
+			continue
+		}
+		if recovery++; recovery > bundle.MaxRecoveryKeys {
+			return refuseAt(canon.PathField(canon.PathIndex("admin_keys", i), "kind"), ErrInvalid, "is recovery key %d, and a policy has at most %d", recovery, bundle.MaxRecoveryKeys)
+		}
 	}
 	return nil
 }
@@ -669,8 +701,8 @@ func (c *checker) scope(at string, s Scope) error {
 	return nil
 }
 
-// services holds each service to a URL and a pin that pkg/svc accepts, in the one spelling that it writes, since 2
-// spellings of 1 origin would give 2 byte strings for 1 meaning.
+// services holds each service to a URL and a pin, and the console's origin to a URL alone, each in the one spelling
+// that pkg/svc writes, since 2 spellings of 1 origin would give 2 byte strings for 1 meaning.
 func (c *checker) services() error {
 	s := c.d.Services
 	for _, one := range []struct{ name, urlField, url, pin, root string }{
@@ -686,6 +718,19 @@ func (c *checker) services() error {
 		}
 		if sv.URL() != one.url {
 			return refuseAt(canon.PathField("services", one.urlField), ErrInvalid, "%s is not in its one spelling, %s", quote(one.url), quote(sv.URL()))
+		}
+	}
+	if s.ConsoleURL != "" {
+		at := canon.PathField("services", "console_url")
+		u, err := svc.CanonicalURL(s.ConsoleURL)
+		if err != nil {
+			return refuseAt(at, ErrInvalid, "%v", err)
+		}
+		if len(s.ConsoleURL) > MaxConsoleURL {
+			return refuseAt(at, ErrInvalid, "is %d bytes, over %d, the longest site that a console token names", len(s.ConsoleURL), MaxConsoleURL)
+		}
+		if u != s.ConsoleURL {
+			return refuseAt(at, ErrInvalid, "%s is not in its one spelling, %s", quote(s.ConsoleURL), quote(u))
 		}
 	}
 	return nil

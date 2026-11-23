@@ -130,12 +130,12 @@ func refusePlain(data []byte) error {
 // and show the message. [sshsig.Assemble], which [sshsig.Sign] calls next, verifies the signature, so a helper that
 // signs with another key is refused there.
 func (s *execSigner) SignMessage(data, msg []byte) (*ssh.Signature, error) {
-	return s.sign(frameMessage(data, msg), "--message-stdin")
+	return s.sign(MessageStdin(data, msg), "--message-stdin")
 }
 
-// frameMessage is stdin for `sign --message-stdin`: the preimage's length as 4 bytes big-endian, the preimage, then the
-// message to the end of input. Nothing touches the disk, and the framing survives an `ssh host helper` prefix.
-func frameMessage(data, msg []byte) []byte {
+// MessageStdin is the stdin that [execSigner.SignMessage] writes for `sign --message-stdin`: data's length as 4 bytes
+// big-endian, data, which is the SSHSIG preimage, then msg to the end of input with no length of its own.
+func MessageStdin(data, msg []byte) []byte {
 	out := binary.BigEndian.AppendUint32(make([]byte, 0, 4+len(data)+len(msg)), uint32(len(data))) //nolint:gosec // G115: a preimage is a few dozen bytes, and a wrapped length makes a frame that the helper's own check refuses
 	return append(append(out, data...), msg...)
 }

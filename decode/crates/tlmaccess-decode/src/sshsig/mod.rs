@@ -55,6 +55,21 @@ pub(crate) fn verify_field(key: &crate::KeyLine, field: &[u8], data: &[u8]) -> R
 /// The 6 bytes that start every SSHSIG preimage and blob.
 pub(crate) const MAGIC: &[u8] = b"SSHSIG";
 
+/// Refuses `to_sign`, which a call signs as the bytes to sign of a certificate, when it starts with [`MAGIC`], so that no
+/// SSHSIG is ever signed without its message check (signer.md, "`sign`"). The stdin of a plain `sign` and the login
+/// certificate of a publish are both signed that way.
+///
+/// # Errors
+///
+/// [`Refusal::PlainSshsig`].
+pub(crate) fn refuse_preimage(to_sign: &[u8]) -> Result<(), crate::Refusal> {
+    if to_sign.starts_with(MAGIC) {
+        Err(crate::Refusal::PlainSshsig)
+    } else {
+        Ok(())
+    }
+}
+
 /// The namespace as text, if it follows the grammar of sshsig.md: non-empty, with ASCII letters, digits, `.`, `_`
 /// and `-` only. The grammar is ASCII, so the bytes are valid UTF-8 whenever it holds.
 pub(crate) fn namespace_text(bytes: &[u8]) -> Option<&str> {

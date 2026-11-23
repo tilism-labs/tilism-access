@@ -28,6 +28,7 @@ pub mod keylist;
 pub mod names;
 mod namespaces;
 mod own_admin_key;
+pub mod pairing;
 mod pem;
 pub mod policy;
 mod readauth;
@@ -41,6 +42,7 @@ mod sign_host_certs;
 mod sign_publish;
 pub mod sshsig;
 mod text;
+mod texts;
 mod utc;
 mod wire;
 
@@ -109,9 +111,8 @@ pub fn decode(subcommand: Subcommand, context: &Context, stdin: &[u8]) -> Result
                 let request = sshsig::open(stdin)?;
                 own_admin_key::hold_to_stored(context, Some(request.namespace))?;
                 namespaces::describe(context, &request)
-            } else if stdin.starts_with(sshsig::MAGIC) {
-                Err(Refusal::PlainSshsig)
             } else {
+                sshsig::refuse_preimage(stdin)?;
                 own_admin_key::hold_to_stored(context, None)?;
                 certificate_describe::describe(context, stdin)
             }

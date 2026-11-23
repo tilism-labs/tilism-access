@@ -1,7 +1,10 @@
 package policy
 
 import (
+	"bytes"
+	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -50,6 +53,62 @@ func TestNextSourcesCarriesTheStagedReadKeyOfARecoveredDevice(t *testing.T) {
 			next := NextSources(tc.s, tc.head, "sha256:head", time.Unix(1_700_000_000, 0), time.Hour)
 			if got := readsOf(next.ReadKeys); !slices.Equal(got, tc.want) {
 				t.Errorf("the next policy's read keys are %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestThePolicyAfterAHeadCarriesWhatThisVersionNeverWrites(t *testing.T) {
+	revoked := []string{keyN(t, 41) + " old-web1", keyN(t, 40)}
+	const console = "https://console.example.test"
+	carrying := func(s *Sources) {
+		s.Carried = Carried{RevokedHostKeys: policydoc.NewList(revoked...), ConsoleURL: console}
+	}
+	file, found := Decode([]byte("hosts: {}\n"))
+	if len(found) > 0 {
+		t.Fatalf("decode: %v", strs(found))
+	}
+	tests := []struct {
+		name        string
+		head        func(*Sources)
+		skip        bool
+		wantRevoked []string
+		wantConsole string
+	}{
+		{name: "a head with both fields", head: carrying, wantRevoked: revoked, wantConsole: console},
+		{name: "a head with neither field"},
+		{name: "a head with both fields, under sources that skip the carry", head: carrying, skip: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, head := compileFile(t, "hosts: {}\n", tc.head)
+			s := keys.State{Tenant: tenantA}
+			src := NextSources(s, head, "sha256:"+strings.Repeat("cd", 32), time.Unix(1_700_000_000, 0), time.Hour)
+			if tc.skip {
+				src.Carried = Carried{}
+			}
+			doc, raw, err := Compile(file, src)
+			if err != nil {
+				t.Fatalf("Compile: %v", err)
+			}
+			current := CheckCurrent(doc, raw, NextSources(s, head, src.Previous, time.Unix(1_700_000_000, 0), time.Hour))
+			if tc.skip {
+				if !errors.Is(current, ErrNotCurrent) {
+					t.Errorf("CheckCurrent of a policy that dropped the head's fields = %v, want %v", current, ErrNotCurrent)
+				}
+				return
+			}
+			if current != nil {
+				t.Errorf("CheckCurrent: %v", current)
+			}
+			if got := itemsOf(doc.RevokedHostKeys); !slices.Equal(got, tc.wantRevoked) {
+				t.Errorf("the next policy revokes %q, want %q", got, tc.wantRevoked)
+			}
+			if got := doc.Services.ConsoleURL; got != tc.wantConsole {
+				t.Errorf("the next policy's console URL is %q, want %q", got, tc.wantConsole)
+			}
+			if tc.head == nil && (bytes.Contains(raw, []byte("revoked_host_keys")) || bytes.Contains(raw, []byte("console_url"))) {
+				t.Errorf("the next policy of a head with neither field writes one: %s", raw)
 			}
 		})
 	}

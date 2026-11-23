@@ -23,8 +23,8 @@ pub enum PublishFault {
     /// The change needs more than the 1 signature that a publish of a single key carries (policydoc.md, "How many
     /// signatures a change needs").
     NeedsQuorum { signatures: u64 },
-    /// The change is against the recovery keys of the policy that this machine holds, which has one, and this call's key
-    /// is not 1 of them (policydoc.md, "Recovery keys").
+    /// The change is against the recovery keys, the policy or the one that this machine holds has one, and this call's
+    /// key is not a recovery key of the one held, which no key is when it has none (policydoc.md, "Recovery keys").
     NeedsRecovery,
     /// The change of the admin keys or the threshold needs `signatures` of the policy's own admin keys, by encoding, and
     /// this call's key gives `signed` of them, which is 0 when the policy does not list it.
@@ -84,7 +84,7 @@ impl fmt::Display for PublishFault {
                 "the change needs {signatures} admin signatures of the policy that this machine holds, and a publish carries 1"
             ),
             Self::NeedsRecovery => f.write_str(
-                "the change is against the recovery keys of the policy that this machine holds, and this key is not 1 of them",
+                "the change is against the recovery keys of the policy that this machine holds and needs 1 of them, which this key is not, and no recovery key can ever sign it when that policy has none",
             ),
             Self::NeedsOwnKeys { signed, signatures } => write!(
                 f,

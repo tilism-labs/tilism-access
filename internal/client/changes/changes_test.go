@@ -182,18 +182,7 @@ func TestTheIDIsCAndTheFirst32DigitsOfThePolicyHash(t *testing.T) {
 }
 
 func TestNeedAndMissingCountTheKeysOfTheHead(t *testing.T) {
-	pubs, lines := make([]ssh.PublicKey, 0, 4), make([]string, 0, 4)
-	for range 4 {
-		pub, _, err := ed25519.GenerateKey(rand.Reader)
-		if err != nil {
-			t.Fatal(err)
-		}
-		key, err := ssh.NewPublicKey(pub)
-		if err != nil {
-			t.Fatal(err)
-		}
-		pubs, lines = append(pubs, key), append(lines, strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key))))
-	}
+	pubs, lines := newKeys(t, 4)
 	head := func(threshold uint64) policydoc.Doc {
 		return policydoc.Doc{AdminThreshold: threshold, AdminKeys: policydoc.NewList(
 			policydoc.AdminKey{Key: lines[0], Label: "a"}, policydoc.AdminKey{Key: lines[1], Label: "b"}, policydoc.AdminKey{Key: lines[2], Label: "c"})}
@@ -225,6 +214,56 @@ func TestNeedAndMissingCountTheKeysOfTheHead(t *testing.T) {
 			}
 			if got := Unsigned(tc.head, tc.signers); !slices.Equal(got, tc.unsignedFor) {
 				t.Errorf("Unsigned = %v, want %v", got, tc.unsignedFor)
+			}
+		})
+	}
+}
+
+func newKeys(t *testing.T, n int) ([]ssh.PublicKey, []string) {
+	t.Helper()
+	pubs, lines := make([]ssh.PublicKey, 0, n), make([]string, 0, n)
+	for range n {
+		pub, _, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		key, err := ssh.NewPublicKey(pub)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pubs, lines = append(pubs, key), append(lines, strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key))))
+	}
+	return pubs, lines
+}
+
+func TestAwaitsNamesWhatEachCountOfCheck5StillNeeds(t *testing.T) {
+	pubs, lines := newKeys(t, 3)
+	device := policydoc.AdminKey{Key: lines[0], Label: "a"}
+	backup := policydoc.AdminKey{Key: lines[1], Label: "backup", Kind: "recovery"}
+	added := policydoc.AdminKey{Key: lines[2], Label: "c"}
+	doc := func(threshold uint64, keys ...policydoc.AdminKey) policydoc.Doc {
+		return policydoc.Doc{AdminThreshold: threshold, AdminKeys: policydoc.NewList(keys...)}
+	}
+	tests := []struct {
+		name      string
+		head, doc policydoc.Doc
+		short     error
+		want      string
+	}{
+		{"a change that has every signature", doc(1, device), doc(1, device), nil, ""},
+		{"a raise under a head with a recovery key", doc(1, device, backup), doc(2, device, backup), nil, "needs your recovery key backup to sign it as well"},
+		{"a designation under a head with no recovery key", doc(1, device), doc(1, device, backup), nil, "your policy has no recovery key, so no key can sign it"},
+		{"a raise to 2 that a key it adds has not signed", doc(1, device), doc(2, device, added), nil, "needs 2 of the admin keys that it names to sign it"},
+		{"an error that is no count", doc(1, device), doc(1, device), errors.New("the store is down"), "waits, because the store is down"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			short := tc.short
+			if short == nil {
+				short = policydoc.Shortfall(tc.head, tc.doc, pubs[:1])
+			}
+			if got := Awaits(tc.head, tc.doc, short); got != tc.want && (tc.want == "" || !strings.Contains(got, tc.want)) {
+				t.Errorf("Awaits(%v) = %q, want %q", short, got, tc.want)
 			}
 		})
 	}

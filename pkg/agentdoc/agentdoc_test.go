@@ -7,8 +7,12 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"math/big"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -60,6 +64,15 @@ func baseInvite(t testing.TB) Invite {
 	}
 }
 
+func exampleInvite(t testing.TB) Invite {
+	inv := baseInvite(t)
+	inv.Commits = canon.NewList(
+		CommitEntry{Commit: "730456d9225e77c25cfa995b15656a65376464cc23e42b054c17decef88820bb", Device: "laptop"},
+		CommitEntry{Commit: "9d8604c83d6528dadb18d0a7fe116db6cbde5d3ef6a7c4966dda32872f81041e", Device: "phone"},
+	)
+	return inv
+}
+
 func baseJoin(t testing.TB) Join {
 	i := baseInvite(t)
 	return Join{AgentKey: keyLine(seededSigner(t, seedAgent), ""), InviteID: i.InviteID, Tenant: i.Tenant, TS: i.TS + 100}
@@ -91,10 +104,31 @@ func largestAsk() Ask {
 	return Ask{Account: r.Account, Agent: r.Agent, Command: r.Command, Host: r.Host, ID: r.ID, Tenant: r.Tenant, TS: r.TS, TTL: r.TTL}
 }
 
+func devicesOf(n int) []string {
+	var out []string
+	for i := range n {
+		out = append(out, fmt.Sprintf("d%031d", i))
+	}
+	return out
+}
+
+func commitsOf(t testing.TB, devices ...string) canon.List[CommitEntry] {
+	t.Helper()
+	var entries []CommitEntry
+	for i, d := range devices {
+		c, err := Commitment(FlowAgentInvite, baseAsk().Tenant, baseAsk().ID, nonceOf(byte(i)), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		entries = append(entries, CommitEntry{Commit: c, Device: d})
+	}
+	return canon.NewList(entries...)
+}
+
 func largestInvite(t testing.TB) Invite {
 	return Invite{
-		Agent: strings.Repeat("a", 32), Expires: canon.MaxSafeInt, InviteID: baseAsk().ID, InviteKey: longKeyLine(seededSigner(t, seedInvite)),
-		Tenant: baseAsk().Tenant, TS: canon.MaxSafeInt - MaxInviteLife,
+		Agent: strings.Repeat("a", 32), Commits: commitsOf(t, devicesOf(MaxCommits)...), Expires: canon.MaxSafeInt, InviteID: baseAsk().ID,
+		InviteKey: longKeyLine(seededSigner(t, seedInvite)), Tenant: baseAsk().Tenant, TS: canon.MaxSafeInt - MaxInviteLife,
 	}
 }
 
@@ -236,8 +270,30 @@ func ecdsaLine(t testing.TB) string {
 	return keyLine(s, "")
 }
 
+func TestTheExampleInviteIsTheBytesOfPairingMd(t *testing.T) {
+	const want = `{"agent":"agent-m","commits":[{"commit":"730456d9225e77c25cfa995b15656a65376464cc23e42b054c17decef88820bb","device":"laptop"},{"commit":"9d8604c83d6528dadb18d0a7fe116db6cbde5d3ef6a7c4966dda32872f81041e","device":"phone"}],"expires":1700000900,"invite_id":"1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f","invite_key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIqI4910CfGV/VLbLTy6XXLKZwm/HZQSG/N0iAG0D29c","tenant":"0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77","ts":1700000000}`
+	const hash = "c1c1d219cf90f047584e73d64972ac013fa66d395950607ecc22efabe065bdfa"
+	raw := encode(t, exampleInvite(t))
+	if string(raw) != want {
+		t.Errorf("the example invite encodes to %s, want %s", raw, want)
+	}
+	if sum := sha256.Sum256(raw); hex.EncodeToString(sum[:]) != hash {
+		t.Errorf("its hash is %x, want %s", sum, hash)
+	}
+	if _, err := DecodeInvite([]byte(want)); err != nil {
+		t.Errorf("the example invite is refused: %v", err)
+	}
+}
+
 func TestDecodeInviteRefusesAFieldThatBreaksItsGrammar(t *testing.T) {
-	refusals(t, baseInvite(t), func(b []byte) error { _, err := DecodeInvite(b); return err }, []refusalRow[Invite]{
+	commits := func(i *Invite, edit func([]CommitEntry) []CommitEntry) {
+		var entries []CommitEntry
+		for _, e := range i.Commits.All() {
+			entries = append(entries, e)
+		}
+		i.Commits = canon.NewList(edit(entries)...)
+	}
+	refusals(t, exampleInvite(t), func(b []byte) error { _, err := DecodeInvite(b); return err }, []refusalRow[Invite]{
 		{name: "an unknown key", raw: unknownKey, want: canon.ErrUnknownField},
 		{name: "1 byte over the cap", raw: pad(MaxInvite + 1), want: bundle.ErrLimit},
 		{name: "a tenant in upper case", edit: func(i *Invite) { i.Tenant = strings.ToUpper(i.Tenant) }, want: bundle.ErrName},
@@ -249,6 +305,25 @@ func TestDecodeInviteRefusesAFieldThatBreaksItsGrammar(t *testing.T) {
 		{name: "an expires at the longest life", edit: func(i *Invite) { i.Expires = i.TS + MaxInviteLife }},
 		{name: "an invite_key that is no key", edit: func(i *Invite) { i.InviteKey = "ssh-ed25519 AAAA" }, want: bundle.ErrKey},
 		{name: "an invite_key that is not ed25519", edit: func(i *Invite) { i.InviteKey = ecdsaLine(t) }, want: bundle.ErrKey},
+		{name: "no commits, the form of v0.1", edit: func(i *Invite) { i.Commits = canon.List[CommitEntry]{} }},
+		{name: "16 commits, the most", edit: func(i *Invite) { i.Commits = commitsOf(t, devicesOf(MaxCommits)...) }},
+		{name: "an empty commits array", edit: func(i *Invite) { i.Commits = canon.List[CommitEntry]{} }, want: canon.ErrNotCanonical, raw: func(raw []byte) []byte {
+			// An encoder that wrote the empty array itself must not write it a second time, which would fail on the key and not on the rule.
+			raw = bytes.Replace(raw, []byte(`"commits":[],`), nil, 1)
+			return bytes.Replace(raw, []byte(`"expires"`), []byte(`"commits":[],"expires"`), 1)
+		}},
+		{name: "commits out of order", edit: func(i *Invite) { commits(i, func(e []CommitEntry) []CommitEntry { slices.Reverse(e); return e }) }, want: bundle.ErrInvalid},
+		{name: "a device twice", edit: func(i *Invite) {
+			commits(i, func(e []CommitEntry) []CommitEntry { e[1].Device = e[0].Device; return e })
+		}, want: bundle.ErrInvalid},
+		{name: "a commit in upper case", edit: func(i *Invite) {
+			commits(i, func(e []CommitEntry) []CommitEntry { e[0].Commit = strings.ToUpper(e[0].Commit); return e })
+		}, want: bundle.ErrInvalid},
+		{name: "a commit of 63 digits", edit: func(i *Invite) {
+			commits(i, func(e []CommitEntry) []CommitEntry { e[0].Commit = e[0].Commit[1:]; return e })
+		}, want: bundle.ErrInvalid},
+		{name: "a commit device that is no account name", edit: func(i *Invite) { commits(i, func(e []CommitEntry) []CommitEntry { e[0].Device = "A"; return e }) }, want: bundle.ErrName},
+		{name: "a 17th commit", edit: func(i *Invite) { i.Commits = commitsOf(t, devicesOf(MaxCommits+1)...) }, want: bundle.ErrLimit},
 	})
 }
 

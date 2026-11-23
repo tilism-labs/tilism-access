@@ -3,6 +3,7 @@ package join
 import (
 	"bytes"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -32,7 +33,7 @@ func TestNewInviteMakesOnlyAnInviteThatAReaderAccepts(t *testing.T) {
 		Agent: agentName, Expires: frozenTS + uint64(InviteLife/time.Second), InviteID: strings.Repeat("1f", 16),
 		InviteKey: keyLine(edSigner(t, 1).PublicKey()), Tenant: tenantID, TS: frozenTS,
 	}
-	if inv != wantInvite {
+	if !reflect.DeepEqual(inv, wantInvite) {
 		t.Errorf("the invite is %+v, want %+v: the agent, the tenant, the clock, %v of life and the key of the seed", inv, wantInvite, InviteLife)
 	}
 	tok, err := p.Token(testAccount)

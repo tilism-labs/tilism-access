@@ -132,6 +132,14 @@ func storedInvite(edit func(*ownerv1.StoredInvite)) *ownerv1.StoredInvite {
 	return i
 }
 
+func revealsOf(n int) []*ownerv1.InviteReveal {
+	var out []*ownerv1.InviteReveal
+	for i := range n {
+		out = append(out, &ownerv1.InviteReveal{Device: "d" + strconv.Itoa(10+i), Reveal: make([]byte, agentdoc.NonceSize)})
+	}
+	return out
+}
+
 func joinedInvite(edit func(*ownerv1.StoredInvite)) *ownerv1.StoredInvite {
 	return storedInvite(func(i *ownerv1.StoredInvite) {
 		i.State, i.Join = ownerv1.InviteState_INVITE_STATE_JOINED, entry(1, 1, 1)
@@ -395,8 +403,26 @@ func TestValidateRefusesWhatTheDocsLimit(t *testing.T) {
 		{"denial of a bad id", &ownerv1.DenyRequestRequest{Id: "x"}, "id"},
 		{"denial that disagrees with its refusal", &ownerv1.DenyRequestResponse{Verdict: stored, Refusal: quorum}, "refusal is set exactly"},
 
-		{"invite at 2 KiB", &ownerv1.CreateInviteRequest{Invite: signed(2048)}, ""},
-		{"invite past 2 KiB", &ownerv1.CreateInviteRequest{Invite: signed(2049)}, "payload"},
+		{"invite at the format cap", &ownerv1.CreateInviteRequest{Invite: signed(agentdoc.MaxInvite)}, ""},
+		{"invite past the format cap", &ownerv1.CreateInviteRequest{Invite: signed(agentdoc.MaxInvite + 1)}, "payload"},
+		{"stored invite past the format cap", &ownerv1.OwnerServiceGetInviteResponse{Invite: storedInvite(func(i *ownerv1.StoredInvite) { i.Invite = signed(agentdoc.MaxInvite + 1) })}, "payload"},
+		{"a reveal", &ownerv1.InviteReveal{Device: "laptop", Reveal: make([]byte, agentdoc.NonceSize)}, ""},
+		{"a reveal of a device that is no account name", &ownerv1.InviteReveal{Device: "A", Reveal: make([]byte, agentdoc.NonceSize)}, "device"},
+		{"a reveal of 31 bytes", &ownerv1.InviteReveal{Device: "laptop", Reveal: make([]byte, agentdoc.NonceSize-1)}, "reveal is 31"},
+		{"stored invite with 16 reveals", &ownerv1.OwnerServiceGetInviteResponse{Invite: storedInvite(func(i *ownerv1.StoredInvite) { i.Reveals = revealsOf(agentdoc.MaxSealRecipients) })}, ""},
+		{"stored invite with 17 reveals", &ownerv1.OwnerServiceGetInviteResponse{Invite: storedInvite(func(i *ownerv1.StoredInvite) { i.Reveals = revealsOf(agentdoc.MaxSealRecipients + 1) })}, "17 reveals"},
+		{"stored invite with a reveal that fails its check", &ownerv1.WaitInviteResponse{Invite: storedInvite(func(i *ownerv1.StoredInvite) {
+			i.Reveals = []*ownerv1.InviteReveal{{Device: "laptop"}}
+		})}, "reveal 0"},
+		{"stored invite with 2 reveals of 1 device", &ownerv1.OwnerServiceGetInviteResponse{Invite: storedInvite(func(i *ownerv1.StoredInvite) {
+			i.Reveals = []*ownerv1.InviteReveal{revealsOf(1)[0], revealsOf(1)[0]}
+		})}, "repeats device"},
+		{"a reveal call", &ownerv1.RevealInviteRequest{InviteId: hexID, Device: "laptop", Reveal: make([]byte, agentdoc.NonceSize)}, ""},
+		{"a reveal call of a bad id", &ownerv1.RevealInviteRequest{InviteId: "x", Device: "laptop", Reveal: make([]byte, agentdoc.NonceSize)}, "id"},
+		{"a reveal call of a bad device", &ownerv1.RevealInviteRequest{InviteId: hexID, Device: "A", Reveal: make([]byte, agentdoc.NonceSize)}, "device"},
+		{"a reveal call of 33 bytes", &ownerv1.RevealInviteRequest{InviteId: hexID, Device: "laptop", Reveal: make([]byte, agentdoc.NonceSize+1)}, "reveal is 33"},
+		{"a reveal answer that disagrees with its refusal", &ownerv1.RevealInviteResponse{Verdict: refused}, "refusal is set exactly"},
+		{"a stored reveal answer", &ownerv1.RevealInviteResponse{Verdict: stored}, ""},
 		{"invite with a seal at the format cap", &ownerv1.CreateInviteRequest{Invite: signed(1), Seal: make([]byte, agentdoc.MaxSeal)}, ""},
 		{"invite with a seal past the format cap", &ownerv1.CreateInviteRequest{Invite: signed(1), Seal: make([]byte, agentdoc.MaxSeal+1)}, "seal"},
 		{"stored invite with a seal past the format cap", &ownerv1.OwnerServiceGetInviteResponse{Invite: storedInvite(func(i *ownerv1.StoredInvite) { i.Seal = make([]byte, agentdoc.MaxSeal+1) })}, "seal"},

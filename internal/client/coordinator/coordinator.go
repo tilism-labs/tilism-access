@@ -31,8 +31,12 @@ const TenantHeader = "Tlmaccess-Tenant"
 // audience aud.
 type Signer func(aud, proc string, body []byte) (string, error)
 
-func PublishPolicy(ctx context.Context, s *svc.Service, tenant string, sign Signer, req *ownerv1.PublishPolicyRequest) (*ownerv1.PublishPolicyResponse, error) {
-	return call(ctx, s, tenant, readauth.CallHeader, sign, ownerv1connect.OwnerServiceClient.PublishPolicy, req)
+// PublishPolicy sends req to the service s as the owner of tenant. A refusal by the limit on new heads is waited out and
+// sent again as w says, with a new token for the same req.
+func PublishPolicy(ctx context.Context, w Waiter, s *svc.Service, tenant string, sign Signer, req *ownerv1.PublishPolicyRequest) (*ownerv1.PublishPolicyResponse, error) {
+	return resendAfterLimit(ctx, w, policyLimitLine, ownerv1connect.OwnerServicePublishPolicyProcedure, req, func() (*ownerv1.PublishPolicyResponse, error) {
+		return call(ctx, s, tenant, readauth.CallHeader, sign, ownerv1connect.OwnerServiceClient.PublishPolicy, req)
+	})
 }
 
 // GetPolicy returns the policy entry that the service s stores as version of tenant's chain, and ok false when it stores none.
@@ -51,10 +55,12 @@ func GetPolicy(ctx context.Context, s *svc.Service, tenant string, sign Signer, 
 	return resp.GetPolicy(), true, nil
 }
 
-// PublishGrants sends req, a grants document, to the service s as the owner of tenant. The document is what counts and
-// not the token, so sign may be the read key's.
-func PublishGrants(ctx context.Context, s *svc.Service, tenant string, sign Signer, req *ownerv1.PublishGrantsRequest) (*ownerv1.PublishGrantsResponse, error) {
-	return call(ctx, s, tenant, readauth.CallHeader, sign, ownerv1connect.OwnerServiceClient.PublishGrants, req)
+// PublishGrants sends req, a grants document, to the service s as the owner of tenant; the document is what counts and not
+// the token, so sign may be the read key's. A refusal by the limit on new heads is waited out as [PublishPolicy]'s is.
+func PublishGrants(ctx context.Context, w Waiter, s *svc.Service, tenant string, sign Signer, req *ownerv1.PublishGrantsRequest) (*ownerv1.PublishGrantsResponse, error) {
+	return resendAfterLimit(ctx, w, grantsLimitLine, ownerv1connect.OwnerServicePublishGrantsProcedure, req, func() (*ownerv1.PublishGrantsResponse, error) {
+		return call(ctx, s, tenant, readauth.CallHeader, sign, ownerv1connect.OwnerServiceClient.PublishGrants, req)
+	})
 }
 
 // GetGrants returns the grants document entry that the service s holds as the head of server's chain, and ok false when it
@@ -242,8 +248,7 @@ func quoteRemote(err error) error {
 
 // PublishPolicyCap is the largest request that PublishPolicy takes, in bytes of its JSON encoding.
 func PublishPolicyCap() (int, error) {
-	req, _, err := wire.Caps(connect.Spec{Schema: ownerv1.File_tilism_access_owner_v1_owner_proto.Services().ByName("OwnerService").Methods().ByName("PublishPolicy")})
-	return req, err
+	return requestCap(ownerv1connect.OwnerServicePublishPolicyProcedure)
 }
 
 func Unauthenticated(err error) bool { return connect.CodeOf(err) == connect.CodeUnauthenticated }

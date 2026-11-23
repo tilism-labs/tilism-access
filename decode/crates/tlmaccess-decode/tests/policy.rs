@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::fs;
 
 use common::{
-    CASES, corpus, corpus_key, fido_key, fido_seal_key, generated_key, manifest, quoted,
+    CASES, corpus, corpus_key, fido_key, fido_seal_key, fido_twin, generated_key, manifest, quoted,
     seal_key_of, strings, with_keys,
 };
 use tlmaccess_decode::canonical::{self, Limits, read};
@@ -216,12 +216,35 @@ fn a_delegation_that_names_its_host_is_typed_with_it() {
 }
 
 #[test]
+fn the_revoked_host_keys_and_the_console_url_are_typed_from_their_corpus_cases() {
+    let revoked = Policy::parse(
+        NAMESPACE,
+        &corpus_document("policy-accept-revoked-host-keys"),
+    )
+    .unwrap();
+    let comments: Vec<_> = revoked
+        .doc()
+        .revoked_host_keys
+        .iter()
+        .map(|key| key.comment())
+        .collect();
+    assert_eq!(comments, [Some("k40"), Some("k41")]);
+    let console = Policy::parse(NAMESPACE, &corpus_document("policy-accept-console-url")).unwrap();
+    let services = console.doc().services.as_ref().unwrap();
+    assert_eq!(
+        services.console_url.as_deref(),
+        Some("https://console.example.test")
+    );
+}
+
+#[test]
 fn a_document_that_leaves_every_optional_field_out_has_none_of_them() {
     let policy = Draft::base().parse().unwrap();
     let doc = policy.doc();
     assert_eq!(doc.admin_keys.len(), 1);
     assert!(doc.read_keys.is_empty() && doc.sync_keys.is_empty());
     assert!(doc.break_glass.is_empty() && doc.grants.is_empty());
+    assert!(doc.revoked_host_keys.is_empty());
     assert!(doc.hosts.is_empty() && doc.agents.is_empty());
     assert!(doc.roles.is_empty() && doc.delegations.is_empty());
     assert!(doc.routine_ca.is_none() && doc.narrowing_key.is_none());
@@ -394,12 +417,12 @@ impl Draft {
     }
 }
 
-/// `count` admin keys, labelled `k1` and up, as a field of a document.
-fn admin_key_array(count: u8) -> String {
+/// `count` admin keys of `kind`, labelled `k1` and up, as a field of a document.
+fn admin_key_array(count: u8, kind: &str) -> String {
     let keys: Vec<String> = (1..=count)
         .map(|n| {
             format!(
-                r#"{{"key":{},"kind":"software","label":"k{n}"}}"#,
+                r#"{{"key":{},"kind":"{kind}","label":"k{n}"}}"#,
                 quoted(&generated_key(n))
             )
         })
@@ -442,12 +465,19 @@ fn a_document_that_breaks_a_rule_is_refused_with_the_reason_of_the_rule() {
         // The schema's cap of 16 admin keys and of 16 read keys, which the policy's own limits do not reach.
         (
             "17 admin keys",
-            Draft::base().with("admin_keys", admin_key_array(17)),
+            Draft::base().with("admin_keys", admin_key_array(17, "software")),
             over_a_cap,
         ),
         (
             "17 read keys",
             Draft::base().with("read_keys", read_keys(&seventeen_read_keys)),
+            over_a_cap,
+        ),
+        // The cap of 1,024 revoked host keys, which the reader holds before it reads a key, so 1 key written 1,025
+        // times is over it.
+        (
+            "1,025 revoked host keys",
+            Draft::base().with("revoked_host_keys", strings(&vec![other; 1025])),
             over_a_cap,
         ),
         // Rule 1.
@@ -537,6 +567,12 @@ fn a_document_that_breaks_a_rule_is_refused_with_the_reason_of_the_rule() {
             Draft::base().with("sync_keys", strings(&[p256])),
             Reason::Key,
         ),
+        // The corpus refuses a FIDO P-256 revoked host key, and this row refuses the other FIDO type.
+        (
+            "a revoked host key that is a FIDO Ed25519 key",
+            Draft::base().with("revoked_host_keys", strings(&[&fido_twin(other)])),
+            Reason::Key,
+        ),
         // Rule 2: the seal keys.
         (
             "a seal key of the wrong length",
@@ -609,13 +645,22 @@ fn a_document_that_breaks_a_rule_is_refused_with_the_reason_of_the_rule() {
         (
             "a threshold above 15",
             Draft::base()
-                .with("admin_keys", admin_key_array(16))
+                .with("admin_keys", admin_key_array(16, "software"))
                 .with("admin_threshold", "16"),
             Reason::Invalid,
         ),
         (
             "an admin label that is no account name",
             Draft::base().with("admin_keys", admin_keys(&[(admin, "Laptop", "software")])),
+            Reason::Name,
+        ),
+        // The cap of 4 recovery keys runs after the labels, so a label that is no account name stays `Name`.
+        (
+            "an admin label that is no account name among 5 recovery keys",
+            Draft::base().with(
+                "admin_keys",
+                admin_key_array(5, "recovery").replacen(r#""label":"k1"}"#, r#""label":"K1"}"#, 1),
+            ),
             Reason::Name,
         ),
         (
@@ -704,8 +749,13 @@ fn a_document_at_the_edge_of_each_rule_is_accepted() {
         (
             "16 admin keys and a threshold of 15",
             Draft::base()
-                .with("admin_keys", admin_key_array(16))
+                .with("admin_keys", admin_key_array(16, "software"))
                 .with("admin_threshold", "15"),
+        ),
+        // The corpus holds the refusal at 5, so this is what keeps the cap from drifting down to 3.
+        (
+            "4 admin keys of kind recovery",
+            Draft::base().with("admin_keys", admin_key_array(4, "recovery")),
         ),
         (
             "a later version with a previous",
@@ -1520,6 +1570,16 @@ fn a_document_that_breaks_rules_7_to_15_is_refused_with_the_reason_of_the_rule()
             Draft::full().edit("services", &pin("sha256", 'b'), &pin("ca-sha256", 'c')),
             invalid,
             "the routine CA: a ca-sha256 pin comes with a root",
+        ),
+        (
+            "a console URL that writes the default port",
+            Draft::full().edit(
+                "services",
+                r#","coordinator_pin""#,
+                r#","console_url":"https://console.example.test:443","coordinator_pin""#,
+            ),
+            invalid,
+            "the console: the URL is not a service URL",
         ),
         // Rule 15.
         (

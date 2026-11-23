@@ -6,7 +6,6 @@ import (
 	"slices"
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/signer"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 )
@@ -52,7 +51,7 @@ func (c *grantsCompiler) build(server string, h policydoc.Host, ps []piece) (bun
 		Tenant: d.Tenant, Server: server, Version: VersionAfter(c.heads, server), Expires: d.Expires,
 		AdminKeys:      sortedOf(d.AdminKeys, func(k policydoc.AdminKey) string { return k.Key }),
 		AdminThreshold: d.AdminThreshold,
-		RecoveryKeys:   bundle.NewList(slices.Compact(slices.Sorted(slices.Values(signer.RecoveryKeys(d))))...),
+		RecoveryKeys:   bundle.NewList(slices.Compact(slices.Sorted(slices.Values(d.RecoveryKeys())))...),
 		ReadKeys:       sortedOf(d.ReadKeys, func(k policydoc.ReadKey) string { return k.Key }),
 		RoutineCA:      d.RoutineCA, RoutineCAOperator: d.RoutineCAOperator, NarrowingKey: d.NarrowingKey,
 		SyncKeys: sorted(d.SyncKeys), RoutineSyncHours: d.RoutineSyncHours, BreakGlass: sorted(d.BreakGlass),

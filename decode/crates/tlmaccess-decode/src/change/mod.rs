@@ -16,8 +16,8 @@ use crate::text::{Text, escape};
 use crate::{KeyIdentity, KeyLine};
 
 pub(crate) use keys::{
-    identities, identity_view, operator_name, push_identities, push_operator, push_recovery_keys,
-    push_sync_hours, push_threshold,
+    identities, identity_view, operator_name, push_identities, push_identities_apart,
+    push_operator, push_recovery_keys, push_sync_hours, push_threshold,
 };
 pub(crate) use named::{
     Delta, Shown, by_name, name_keys_by_name, now_differing, push_named, push_single, which_differ,
@@ -37,48 +37,6 @@ pub(crate) trait ChangeKind: Copy + Ord {
     /// it as it is.
     fn names_removed_keys(self) -> bool {
         false
-    }
-}
-
-/// Who must sign a change of the recovery keys, which depends on whether the head has a recovery key (policydoc.md,
-/// "Recovery keys").
-#[derive(Debug, Clone)]
-pub(crate) enum RecoverySigners {
-    /// The head has a recovery key, and 1 of its recovery keys must sign.
-    Key,
-    /// The head has none, so the change designates the first recovery keys under the head's admin threshold alone, which
-    /// this text writes.
-    Threshold(Text),
-}
-
-impl RecoverySigners {
-    /// The signers for a head that has `admin_keys` admin keys, a `threshold` of them and, or not, a recovery key.
-    pub(crate) fn of_head(has_recovery_key: bool, threshold: u64, admin_keys: usize) -> Self {
-        if has_recovery_key {
-            Self::Key
-        } else {
-            Self::Threshold(Text::join([
-                show::number(threshold),
-                Text::fixed(" of "),
-                show::number(admin_keys),
-                Text::fixed(" admin keys"),
-            ]))
-        }
-    }
-
-    /// The start of the sentence, after a space, up to where it names the keys.
-    fn lead(&self) -> Text {
-        match self {
-            Self::Key => {
-                Text::fixed(" This change of the recovery keys needs a recovery key's signature")
-            }
-            Self::Threshold(head) => Text::join([
-                Text::fixed(
-                    " This designates the first recovery keys, which needs only the admin threshold of ",
-                ),
-                head.clone(),
-            ]),
-        }
     }
 }
 
@@ -128,7 +86,8 @@ impl<K> Row<K> {
 struct Note<K> {
     kind: K,
     action: Action,
-    /// How many keys the note names: 1, except for a note of the keys of a new delegation, which names them together.
+    /// How many keys the note names in a list: 1, except for a note of the keys of a new delegation, which names them
+    /// together, and 0 for a sentence of its own, which no count includes.
     keys: usize,
     text: Text,
     place: Place,
@@ -141,9 +100,18 @@ enum Place {
     List,
     /// A whole sentence that [`Report::told`] gives.
     Sentence,
-    /// A recovery key that [`Report::recovery`] names. It is never an item of the list, so a recovery key that is also
-    /// an admin key that comes in is counted once among the keys that come in.
+    /// A recovery key that [`Report::recovery`] names in a comparison, and that a description in full names among the
+    /// keys that come in ([`Report::noted`]). The admin keys' rows leave out a recovery key that comes in or goes out, so
+    /// each key is named and counted once, under the kind that it has.
     Recovery,
+}
+
+impl Place {
+    /// Whether a description in full lists the note among what comes in, where a recovery key has no sentence of its
+    /// own because nothing is compared.
+    fn in_full_list(self) -> bool {
+        matches!(self, Self::List | Self::Recovery)
+    }
 }
 
 /// The rows and the notes of 1 comparison.
@@ -208,13 +176,13 @@ impl<K: ChangeKind> Report<K> {
         });
     }
 
-    /// How many keys the items of the list that [`Self::noted`] gives under `action` name, which is more than the
-    /// number of items when 1 names several. A key that [`Self::tell_key`] gives a sentence of its own is not in the
-    /// list, so it is not in the count.
+    /// How many keys the items that [`Self::noted`] gives under `action` name, which is more than the number of items
+    /// when 1 names several. A key that [`Self::tell_key`] gives a sentence of its own is not among them, so it is not
+    /// in the count.
     pub(crate) fn noted_keys(&self, action: Action) -> usize {
         self.notes
             .iter()
-            .filter(|note| note.action == action && note.place == Place::List)
+            .filter(|note| note.action == action && note.place.in_full_list())
             .map(|note| note.keys)
             .sum()
     }
@@ -263,14 +231,21 @@ impl<K: ChangeKind> Report<K> {
     /// run into each other.
     pub(crate) fn tell_key(&mut self, kind: K, sentence: Text) {
         if kind.names_added_keys() {
-            self.notes.push(Note {
-                kind,
-                action: Action::Added,
-                keys: 1,
-                text: sentence,
-                place: Place::Sentence,
-            });
+            self.tell(kind, Action::Added, sentence);
         }
+    }
+
+    /// Gives `sentence`, which it writes whole, to the change sentence under `action`, apart from any list. It is for a
+    /// change that the owner must read and that no list of keys or items can say, such as a value shown as it was and
+    /// as it is.
+    pub(crate) fn tell(&mut self, kind: K, action: Action, sentence: Text) {
+        self.notes.push(Note {
+            kind,
+            action,
+            keys: 0,
+            text: sentence,
+            place: Place::Sentence,
+        });
     }
 
     /// A recovery key that comes in (`action` is an addition) or goes out (a removal), as a row under `kind` and as a
@@ -363,9 +338,14 @@ impl<K: ChangeKind> Report<K> {
         self.changes().next().map(|row| row.kind)
     }
 
-    /// The items under `action` that go in a list, in the order that the comparisons wrote them.
+    /// The items under `action` that a description in full lists, in the order of their kinds: those of the list that
+    /// [`Self::naming`] writes and the recovery keys.
     pub(crate) fn noted(&self, action: Action) -> Vec<Text> {
-        self.texts(action, Place::List)
+        self.notes
+            .iter()
+            .filter(|note| note.action == action && note.place.in_full_list())
+            .map(|note| note.text.clone())
+            .collect()
     }
 
     /// The sentences of their own under `action` ([`Self::tell_key`]), each after a space, or nothing when it has none.
@@ -380,6 +360,18 @@ impl<K: ChangeKind> Report<K> {
         })
     }
 
+    /// The texts that [`Self::tell`] was given for `kind` under `action`, in the order that they were written. The caller
+    /// finishes each into a sentence, which is for a sentence that needs a fact that the comparison does not hold.
+    pub(crate) fn told_of(&self, kind: K, action: Action) -> Vec<Text> {
+        self.notes
+            .iter()
+            .filter(|note| {
+                note.kind == kind && note.action == action && note.place == Place::Sentence
+            })
+            .map(|note| note.text.clone())
+            .collect()
+    }
+
     fn texts(&self, action: Action, place: Place) -> Vec<Text> {
         self.notes
             .iter()
@@ -389,10 +381,12 @@ impl<K: ChangeKind> Report<K> {
     }
 
     /// The sentence, after a space, that names each recovery key that comes in and goes out
-    /// ([`Self::push_recovery_key`]) and says what `signers` the change needs, or nothing when it changes no recovery
-    /// key (policydoc.md, "Recovery keys"). A thief must not hide such a change, so it has a sentence of its own and
-    /// is not 1 of the keys that the list names.
-    pub(crate) fn recovery(&self, signers: &RecoverySigners) -> Option<Text> {
+    /// ([`Self::push_recovery_key`]) and says that the change needs a recovery key's signature, or nothing when it
+    /// changes no recovery key (policydoc.md, "Recovery keys"). A thief must not hide such a change, so it has a
+    /// sentence of its own and is not 1 of the keys that the list names. The sentence is the same whether or not the
+    /// stored document has a recovery key: with none, no recovery key can sign the change, which the checks refuse,
+    /// because no change after a tenant's first document designates the first.
+    pub(crate) fn recovery(&self) -> Option<Text> {
         let clauses: Vec<Text> = [(Action::Added, "adds "), (Action::Removed, "removes ")]
             .into_iter()
             .filter_map(|(action, verb)| {
@@ -402,8 +396,9 @@ impl<K: ChangeKind> Report<K> {
             .collect();
         (!clauses.is_empty()).then(|| {
             Text::join([
-                signers.lead(),
-                Text::fixed(": it "),
+                Text::fixed(
+                    " This change of the recovery keys needs a recovery key's signature: it ",
+                ),
                 sentence_list(clauses),
                 Text::fixed("."),
             ])
@@ -418,7 +413,7 @@ impl<K: ChangeKind> Report<K> {
         start: &'static str,
         end: &'static str,
     ) -> Option<Text> {
-        let items = self.noted(action);
+        let items = self.texts(action, Place::List);
         (!items.is_empty())
             .then(|| Text::join([Text::fixed(start), sentence_list(items), Text::fixed(end)]))
     }

@@ -160,4 +160,9 @@ message GetInviteRequest {}
 
 message GetInviteResponse {
   tilism.access.owner.v1.InviteState state = 1;
+  // invite is the invite document exactly as the owner signed it, at most 4,096 bytes, which the agent authenticates by
+  // its join token's invite_hash. A coordinator that does not serve it yet leaves it absent.
+  tilism.access.common.v1.Signed invite = 2;
+  // reveals are the reveals that RevealInvite stored, oldest first, at most 16, with no device twice.
+  repeated tilism.access.owner.v1.InviteReveal reveals = 3;
 }

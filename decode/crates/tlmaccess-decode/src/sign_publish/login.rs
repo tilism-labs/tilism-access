@@ -6,6 +6,7 @@ use crate::certificate_rules::check_publish_login;
 use crate::policy::Doc as PolicyDoc;
 use crate::refusal::Refusal;
 use crate::request::Context;
+use crate::sshsig;
 
 /// What the owner is told of a login certificate that passed.
 pub(super) struct Login {
@@ -18,13 +19,14 @@ pub(super) struct Login {
 ///
 /// # Errors
 ///
-/// [`Refusal::Certificate`] for bytes that are no certificate that the decoder reads, and for a certificate that breaks
-/// the profile.
+/// [`Refusal::PlainSshsig`] for bytes that start as an SSHSIG preimage does, [`Refusal::Certificate`] for other bytes that
+/// are no certificate that the decoder reads, and for a certificate that breaks the profile.
 pub(super) fn check(
     context: &Context,
     to_sign: &[u8],
     policy: &PolicyDoc,
 ) -> Result<Login, Refusal> {
+    sshsig::refuse_preimage(to_sign)?;
     let certificate = Certificate::parse(to_sign).map_err(Refusal::Certificate)?;
     check_publish_login(&certificate, &context.key, policy, context.now)
         .map_err(Refusal::Certificate)?;

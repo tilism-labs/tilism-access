@@ -69,8 +69,8 @@ pub enum ChainStop {
         signed: usize,
         needed: u64,
     },
-    /// The change is against the recovery keys of the version before it, which has one, and no recovery key of that
-    /// version signed.
+    /// The change is against the recovery keys, the entry or the version before it has one, and no recovery key of that
+    /// version signed, which is always so when it has none.
     Recovery,
     /// The entry changes the admin keys or the threshold, and fewer of its own admin keys, by encoding, signed than its
     /// own threshold.
@@ -139,7 +139,7 @@ impl fmt::Display for ChainStop {
                 "has {signed} signatures of the admin keys of the version before it, and its change needs {needed}"
             ),
             Self::Recovery => f.write_str(
-                "has no signature of a recovery key of the version before it, and its change is against the recovery keys",
+                "has no signature of a recovery key of the version before it, and its change is against the recovery keys, which no recovery key can ever sign when that version has none",
             ),
             Self::OwnQuorum { signed, needed } => write!(
                 f,

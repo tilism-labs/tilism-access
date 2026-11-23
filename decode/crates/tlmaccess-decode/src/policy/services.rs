@@ -3,14 +3,18 @@
 //! A service that has any of its 3 fields has a URL in its 1 spelling and a pin, and a `ca-sha256:` pin comes with a
 //! root that is exactly 1 PEM `CERTIFICATE` block whose DER form hashes to the pin, while any other pin comes with no
 //! root. That the root is self-signed, is a CA and may sign certificates is not checked: policydoc.md lets the owner's
-//! signer skip it.
+//! signer skip it. The console has a URL alone, in its 1
+//! spelling and of at most [`MAX_CONSOLE_URL`] bytes.
 
 use super::document::{Doc, Service};
 use crate::document::Fault;
 use crate::names::{PinKind, check_pin, check_service_url};
 use crate::pem;
 
-/// Holds the coordinator and the routine CA, when the document has them, to the rules of a service.
+/// The longest console URL in bytes, the scheme included (policydoc.md, "The services object").
+const MAX_CONSOLE_URL: usize = 224;
+
+/// Holds the coordinator, the routine CA and the console, when the document has them, to the rules of a service.
 pub(super) fn check(doc: &Doc) -> Result<(), Fault> {
     let Some(services) = &doc.services else {
         return Ok(());
@@ -21,7 +25,22 @@ pub(super) fn check(doc: &Doc) -> Result<(), Fault> {
     ]
     .into_iter()
     .filter_map(|(who, service)| service.as_ref().map(|service| (who, service)))
-    .try_for_each(|(who, service)| check_service(who, service))
+    .try_for_each(|(who, service)| check_service(who, service))?;
+    services
+        .console_url
+        .as_deref()
+        .map_or(Ok(()), check_console)
+}
+
+fn check_console(url: &str) -> Result<(), Fault> {
+    check_service_url(url)
+        .map_err(|fault| Fault::invalid(&format!("the console: the URL is {fault}")))?;
+    if url.len() > MAX_CONSOLE_URL {
+        return Err(Fault::invalid(&format!(
+            "the console: the URL is over {MAX_CONSOLE_URL} bytes"
+        )));
+    }
+    Ok(())
 }
 
 fn check_service(who: &str, service: &Service) -> Result<(), Fault> {

@@ -30,6 +30,7 @@ pub(super) fn document(object: &Object) -> Typed<Doc> {
         sync_keys: key_lines(object.list("sync_keys")?, "a sync key")?,
         routine_sync_hours: non_zero(object.uint("routine_sync_hours")?),
         break_glass: key_lines(object.list("break_glass")?, "a break-glass key")?,
+        revoked_host_keys: key_lines(object.list("revoked_host_keys")?, "a revoked host key")?,
         hosts: entries(object.map("hosts")?, host)?,
         agents: entries(object.map("agents")?, agent)?,
         roles: entries(object.map("roles")?, read_role)?,
@@ -123,6 +124,7 @@ fn services(object: &Object) -> Typed<Services> {
             object.string("ca_pin")?,
             object.string("ca_root")?,
         ),
+        console_url: optional(object.string("console_url")?),
     })
 }
 

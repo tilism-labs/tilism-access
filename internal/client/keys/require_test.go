@@ -99,6 +99,24 @@ func TestKeyRequireCountsTheStagedKeysAndChangesNothingElse(t *testing.T) {
 	}
 }
 
+func TestKeyRequireSaysBeforeItSavesThatAChangeOfTheThresholdWaitsForTheRecoveryKey(t *testing.T) {
+	w := newWorld(t, "", presence)
+	w.saveWithReadKey(t, []Key{skKey(w), recoveryKeyOf(w)})
+	w.setState(t, func(s *State) { s.Published, s.Head = true, &Head{Version: 1, Hash: "sha256:head"} })
+	file, _ := newPubFile(t)
+	if err := w.admin.Add(t.Context(), "phone", file); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.admin.Require(2); err != nil {
+		t.Fatal(err)
+	}
+	told := w.out.String()
+	warning := strings.Index(told, "needs your recovery key "+backupLabel+" to sign it as well")
+	if warning < 0 || !strings.Contains(told, "until you run tilism key require 1, which takes the change back") || warning > strings.Index(told, "Your next publish asks for 2") {
+		t.Errorf("key require told the owner %q, want the warning about the recovery key with the command that takes the change back, before it says the threshold is saved", told)
+	}
+}
+
 func TestAcceptedClearsOnlyWhatTheAcceptedPolicyCarries(t *testing.T) {
 	_, first := newPubFile(t)
 	_, second := newPubFile(t)

@@ -23,6 +23,7 @@ func ownersDelegation(id, key, scopeAccounts, host string) string {
 }
 
 func TestHostAddWritesTheDelegationOnlyForATrustedTPM(t *testing.T) {
+	t.Parallel()
 	other := lineOf(p256Signer(t).PublicKey())
 	tests := []struct {
 		name     string
@@ -53,6 +54,7 @@ func TestHostAddWritesTheDelegationOnlyForATrustedTPM(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			a := newAddWorld(t)
 			a.vouch(t)
 			h := a.args(t)
@@ -120,6 +122,7 @@ func TestHostAddWritesTheDelegationOnlyForATrustedTPM(t *testing.T) {
 }
 
 func TestHostAddsAdviceIsACommandLineThatHostAddTakes(t *testing.T) {
+	t.Parallel()
 	a := newAddWorld(t)
 	a.vouch(t)
 	a.admin.Terminal = false

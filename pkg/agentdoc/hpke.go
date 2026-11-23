@@ -22,9 +22,9 @@ var (
 	sealAEAD = hpke.ChaCha20Poly1305()
 )
 
-// sealTo seals seed to r's seal key with aad as the associated data, and returns the entry's sealed: HPKE's
+// sealTo seals nonce to r's seal key with aad as the associated data, and returns the entry's sealed: HPKE's
 // encapsulated key and then the ciphertext, in base64.
-func sealTo(r sealRecipient, aad sealAAD, seed []byte) (string, error) {
+func sealTo(r sealRecipient, aad sealAAD, nonce []byte) (string, error) {
 	pub, err := names.SealKey(r.Key)
 	if err != nil {
 		return "", err
@@ -41,7 +41,7 @@ func sealTo(r sealRecipient, aad sealAAD, seed []byte) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	ct, err := sender.Seal(data, seed)
+	ct, err := sender.Seal(data, nonce)
 	if err != nil {
 		return "", err
 	}
@@ -72,9 +72,9 @@ func openFrom(sealed string, key ecdh.KeyExchanger, aad sealAAD) ([]byte, error)
 	if err != nil {
 		return nil, fmt.Errorf("agentdoc: the device's seal key: %w", err)
 	}
-	seed, err := r.Open(data, ct)
+	nonce, err := r.Open(data, ct)
 	if err != nil {
 		return nil, refuse(ErrSeal, "the entry does not open under this device's seal key")
 	}
-	return seed, nil
+	return nonce, nil
 }
