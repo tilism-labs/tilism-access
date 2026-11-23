@@ -523,18 +523,14 @@ fn an_owner_record_is_described_by_what_each_entry_takes_away_and_what_it_needs(
         serial_entry(ROUTINE_CA, 1201, Some(TS + 3_600)),
         copied_key,
         id_entry(&admin_ca, "agent-m", Some(TS + 86_400)),
-    ])
-    .replace(
-        r#"],"role""#,
-        &format!(r#"],"clear":[{{"index":3,"record":"{A_RECORD}"}}],"role""#),
-    );
+    ]);
     let decoded = owner(Some(&stored()), &record)
         .expect("an owner record that the policy lets the owner sign");
     let description = decoded.description();
 
     assert_eq!(
         description.reason(),
-        "publish a revocation record of 3 entries and 1 clear"
+        "publish a revocation record of 3 entries"
     );
     assert_eq!(description.kind(), "Revocation");
     assert_eq!(
@@ -558,7 +554,7 @@ fn an_owner_record_is_described_by_what_each_entry_takes_away_and_what_it_needs(
     assert_eq!(
         description.change(),
         Some(
-            format!("It ends earlier revocations, which gives that access back: it clears 1 entry of earlier records. It revokes 1 key, 1 certificate ID and 1 certificate serial, the strongest first: {admin_entry}; {key_text}; {serial_text}. It needs 2 of 3 admin keys of the stored policy to sign it. A clear or a retire needs as many as the entry or record that it names, up to 2.").as_str()
+            format!("It revokes 1 key, 1 certificate ID and 1 certificate serial, the strongest first: {admin_entry}; {key_text}; {serial_text}. It needs 2 of 3 admin keys of the stored policy to sign it.").as_str()
         )
     );
     let rows: Vec<(&str, &str)> = description
@@ -566,7 +562,6 @@ fn an_owner_record_is_described_by_what_each_entry_takes_away_and_what_it_needs(
         .iter()
         .map(|row| (row.label(), row.value()))
         .collect();
-    let ended = format!("ends entry 3 of the record {A_RECORD}");
     assert_eq!(
         rows,
         [
@@ -577,7 +572,6 @@ fn an_owner_record_is_described_by_what_each_entry_takes_away_and_what_it_needs(
             ("add 0", serial_text.as_str()),
             ("add 1", key_text.as_str()),
             ("add 2", admin_entry.as_str()),
-            ("clear 0", ended.as_str()),
         ]
     );
     let [to_sign] = decoded.to_sign() else {
@@ -588,13 +582,37 @@ fn an_owner_record_is_described_by_what_each_entry_takes_away_and_what_it_needs(
 }
 
 #[test]
-fn an_owner_record_that_retires_a_record_and_names_a_principal_says_what_it_may_need() {
-    // A retire gives access back, and a principal on an ordinary account needs 1 key by the stored policy, which a host
-    // may raise for a principal that it treats as an admin principal.
-    let record = owner_record(&[principal_entry(ROUTINE_CA, "deploy@s1")]).replace(
-        r#"],"role""#,
-        &format!(r#"],"retire":["{A_RECORD}"],"role""#),
-    );
+fn an_owner_record_with_a_clear_or_a_retire_is_refused_because_this_helper_holds_none_of_the_records_they_name()
+ {
+    // Each record also adds an entry that the stored policy lets the owner revoke, so only the clear or the retire refuses.
+    let refusal = |ends: String| {
+        let add = format!(r#""add":[{}],"#, key_entry(&generated_key(2)));
+        owner(
+            Some(&stored()),
+            &record_of("owner", TENANT, "tenant", &(add + &ends)),
+        )
+        .err()
+    };
+    let unseen = Some(Refusal::RevocationEndsUnseen);
+    assert_rows([
+        (
+            "a clear",
+            refusal(format!(r#""clear":[{{"index":0,"record":"{A_RECORD}"}}],"#)),
+            unseen.clone(),
+        ),
+        (
+            "a retire",
+            refusal(format!(r#""retire":["{A_RECORD}"],"#)),
+            unseen,
+        ),
+    ]);
+}
+
+#[test]
+fn an_owner_record_that_names_a_principal_says_what_it_may_need() {
+    // A principal on an ordinary account needs 1 key by the stored policy, which a host may raise for a principal that it
+    // treats as an admin principal.
+    let record = owner_record(&[principal_entry(ROUTINE_CA, "deploy@s1")]);
     let decoded = owner(Some(&stored()), &record).expect("an owner record");
     let principal_text = format!(
         "the principal deploy@s1 from every line of the CA {} [the routine CA]",
@@ -603,7 +621,7 @@ fn an_owner_record_that_retires_a_record_and_names_a_principal_says_what_it_may_
     assert_eq!(
         decoded.description().change(),
         Some(
-            format!("It ends earlier revocations, which gives that access back: it retires 1 record. It revokes 1 principal, the strongest first: {principal_text}. It needs 1 of 3 admin keys of the stored policy to sign it. A clear or a retire needs as many as the entry or record that it names, up to 2. A host may need more for a principal that it treats as an admin principal, which the stored policy does not say.").as_str()
+            format!("It revokes 1 principal, the strongest first: {principal_text}. It needs 1 of 3 admin keys of the stored policy to sign it. A host may need more for a principal that it treats as an admin principal, which the stored policy does not say.").as_str()
         )
     );
 }

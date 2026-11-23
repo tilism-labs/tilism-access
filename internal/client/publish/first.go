@@ -473,9 +473,9 @@ func (p Publisher) holdToCap(head policydoc.Doc, c compiled) (compiled, string) 
 // than this device signs with, or because another key signed the kept change. `tilism publish` exits 4 for it.
 var ErrChangeWaits = errors.New("the change waits for more of your admin keys, and nothing was sent")
 
-func (p Publisher) waits(id string, doc policydoc.Doc, missing int, unsigned []string) error {
+func (p Publisher) waits(id string, doc policydoc.Doc, missing int, unsigned []string, then string) error {
 	return p.keptFor(id, doc, fmt.Sprintf("needs %d more of your admin keys. Admin keys that have not signed it: %s", missing, strings.Join(unsigned, ", ")),
-		"To gather the other signatures, export it with tilism change export, which is not built yet.", "")
+		"To gather the other signatures, export it with tilism change export, which is not built yet.", then)
 }
 
 // incomplete tells the owner what the change id waits for and returns the error that ends the publish when what signers
@@ -483,7 +483,7 @@ func (p Publisher) waits(id string, doc policydoc.Doc, missing int, unsigned []s
 func (p Publisher) incomplete(pl plan, id string, doc policydoc.Doc, grants int, signers []ssh.PublicKey) error {
 	switch missing, unsigned, awaits := pl.missing(doc, grants, signers); {
 	case missing > 0:
-		return p.waits(id, doc, missing, unsigned)
+		return p.waits(id, doc, missing, unsigned, pl.takeBack(doc))
 	case awaits != "":
 		return p.keptFor(id, doc, awaits, "No command adds that key's signature to a kept change yet (#801), so the change waits for it here.", pl.takeBack(doc))
 	}
@@ -491,13 +491,13 @@ func (p Publisher) incomplete(pl plan, id string, doc policydoc.Doc, grants int,
 }
 
 // takeBack is what the owner runs after tilism change cancel when the change to doc carries a threshold that is not the
-// head's, because the raise is saved apart from the change and outlives the cancel. It is "" for a change at the head's
-// threshold.
+// head's, whether it raises or lowers it, because the threshold is saved apart from the change and outlives the cancel. It is
+// "" for a change at the head's threshold.
 func (pl plan) takeBack(doc policydoc.Doc) string {
 	if pl.threshold == 0 || doc.AdminThreshold == pl.threshold {
 		return ""
 	}
-	return fmt.Sprintf(", and then run tilism key require %d to take back the raise, which every later publish carries until then", pl.threshold)
+	return fmt.Sprintf(", and then run tilism key require %d to take back the change of the threshold, which every later publish carries until then", pl.threshold)
 }
 
 func (p Publisher) keptFor(id string, doc policydoc.Doc, why, next, then string) error {

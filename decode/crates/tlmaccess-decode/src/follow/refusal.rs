@@ -7,6 +7,7 @@ use std::fmt;
 use crate::policy;
 use crate::policy::describe::need::Shortfall;
 use crate::refusal::{Cause, Refusal};
+use crate::sign_publish::describe::counted;
 use crate::sshsig;
 
 /// What is wrong with the framing of a request, which signer.md's step 1 answers as `bad follow framing`. The variant
@@ -136,14 +137,16 @@ impl fmt::Display for ChainStop {
             Self::Previous => f.write_str("does not name the hash of the version before it"),
             Self::Quorum { signed, needed } => write!(
                 f,
-                "has {signed} signatures of the admin keys of the version before it, and its change needs {needed}"
+                "has {} of the admin keys of the version before it, and its change needs {needed}",
+                counted(*signed, "signature", "signatures").as_str(),
             ),
             Self::Recovery => f.write_str(
                 "has no signature of a recovery key of the version before it, and its change is against the recovery keys, which no recovery key can ever sign when that version has none",
             ),
             Self::OwnQuorum { signed, needed } => write!(
                 f,
-                "has {signed} signatures of its own admin keys, and its new admin keys or threshold need {needed}"
+                "has {} of its own admin keys, and its new admin keys or threshold need {needed}",
+                counted(*signed, "signature", "signatures").as_str(),
             ),
         }
     }

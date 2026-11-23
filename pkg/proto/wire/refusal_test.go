@@ -56,6 +56,7 @@ type reply struct {
 	code     string
 	msg      string
 	encoding string
+	allow    string
 }
 
 func post(t *testing.T, h http.Handler, method, path string, header map[string]string, body []byte) reply {
@@ -78,7 +79,7 @@ func post(t *testing.T, h http.Handler, method, path string, header map[string]s
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := reply{status: resp.StatusCode, encoding: resp.Header.Get("Content-Encoding")}
+	r := reply{status: resp.StatusCode, encoding: resp.Header.Get("Content-Encoding"), allow: resp.Header.Get("Allow")}
 	var e struct{ Code, Message string }
 	if json.Unmarshal(raw, &e) == nil {
 		r.code, r.msg = e.Code, e.Message
@@ -134,25 +135,75 @@ func TestEveryProcedureRefusesWhatTheOptionsRefuse(t *testing.T) {
 			status int
 			code   string
 			msg    string
+			allow  string
 		}{
-			{"unknown field", full, "POST", base, []byte(`{"nope":1}`), 400, "invalid_argument", "unknown field"},
-			{"binary protobuf", optionsOnly, "POST", with("Content-Type", "application/proto"), []byte("{}"), 415, "", ""},
-			{"JSON with a parameter", full, "POST", with("Content-Type", "application/json; charset=utf-8"), []byte("{}"), 415, "", "application/json"},
-			{"gRPC", full, "POST", with("Content-Type", "application/grpc"), []byte("{}"), 415, "", "application/json"},
-			{"gzip body", full, "POST", with("Content-Encoding", "gzip"), gz(t, "{}"), 501, "unimplemented", "gzip"},
-			{"oversize body", full, "POST", base, []byte("{}" + strings.Repeat(" ", reqCap)), 429, "resource_exhausted", "larger than"},
-			{"GET", full, "GET", base, nil, 405, "", "POST"},
-			{"no protocol header", full, "POST", map[string]string{"Content-Type": "application/json"}, []byte("{}"), 400, "invalid_argument", "Connect-Protocol-Version"},
+			{"unknown field", full, "POST", base, []byte(`{"nope":1}`), 400, "invalid_argument", "unknown field", ""},
+			{"binary protobuf", optionsOnly, "POST", with("Content-Type", "application/proto"), []byte("{}"), 415, "", "", ""},
+			{"JSON with a parameter", full, "POST", with("Content-Type", "application/json; charset=utf-8"), []byte("{}"), 415, "", "application/json", ""},
+			{"gRPC", full, "POST", with("Content-Type", "application/grpc"), []byte("{}"), 415, "", "application/json", ""},
+			{"gzip body", full, "POST", with("Content-Encoding", "gzip"), gz(t, "{}"), 501, "unimplemented", "gzip", ""},
+			{"oversize body", full, "POST", base, []byte("{}" + strings.Repeat(" ", reqCap)), 429, "resource_exhausted", "larger than", ""},
+			{"GET", full, "GET", base, nil, 405, "", "POST", "POST"},
+			{"HEAD", full, "HEAD", base, nil, 405, "", "", "POST"},
+			{"no protocol header", full, "POST", map[string]string{"Content-Type": "application/json"}, []byte("{}"), 400, "invalid_argument", "Connect-Protocol-Version", ""},
+			{"protocol version 2", full, "POST", with("Connect-Protocol-Version", "2"), []byte("{}"), 400, "invalid_argument", "Connect-Protocol-Version", ""},
 		}
 		for _, r := range rows {
 			t.Run(spec.Procedure+"/"+r.name, func(t *testing.T) {
 				got := post(t, r.h, r.method, spec.Procedure, r.header, r.body)
-				if got.status != r.status || got.code != r.code || !strings.Contains(got.msg, r.msg) {
-					t.Errorf("got status %d code %q msg %q, want status %d code %q msg containing %q",
-						got.status, got.code, got.msg, r.status, r.code, r.msg)
+				if got.status != r.status || got.code != r.code || !strings.Contains(got.msg, r.msg) || got.allow != r.allow {
+					t.Errorf("got status %d code %q msg %q Allow %q, want status %d code %q msg containing %q Allow %q",
+						got.status, got.code, got.msg, got.allow, r.status, r.code, r.msg, r.allow)
 				}
 			})
 		}
+	}
+}
+
+func TestAMessageAtItsRequestCapPassesAndOneByteMoreIsRefused(t *testing.T) {
+	server := newServer(t)
+	h, err := wire.Handler(server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reqCap int
+	for spec := range server.Connect().Specs() {
+		if spec.Procedure == hostsyncv1connect.HostSyncServiceFetchProcedure {
+			if reqCap, _, err = wire.Caps(spec); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, tc := range []struct {
+		name   string
+		size   int
+		status int
+		code   string
+	}{{"at the cap", reqCap, 200, ""}, {"1 byte over the cap", reqCap + 1, 429, "resource_exhausted"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := post(t, h, "POST", hostsyncv1connect.HostSyncServiceFetchProcedure, jsonHeader, []byte(okFetch+strings.Repeat(" ", tc.size-len(okFetch))))
+			if got.status != tc.status || got.code != tc.code {
+				t.Errorf("a body of %d bytes: got status %d code %q, want status %d code %q", tc.size, got.status, got.code, tc.status, tc.code)
+			}
+		})
+	}
+}
+
+func TestTheWireLayerDecidesNothingFromTheHeadersOfOtherLayers(t *testing.T) {
+	h, err := wire.Handler(newServer(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, extra := range [][2]string{
+		{"Tlmaccess-Read", "junk.junk"}, {"Tlmaccess-Call", "junk.junk"}, {"Tlmaccess-Tenant", "not-a-tenant"},
+		{"Authorization", "Bearer x"}, {"X-Forwarded-For", "203.0.113.9"}, {"User-Agent", "not-a-client"}, {"Connect-Timeout-Ms", "5000"},
+	} {
+		t.Run(extra[0], func(t *testing.T) {
+			header := map[string]string{"Content-Type": "application/json", "Connect-Protocol-Version": "1", extra[0]: extra[1]}
+			if got := post(t, h, "POST", hostsyncv1connect.HostSyncServiceFetchProcedure, header, []byte(okFetch)); got.status != 200 {
+				t.Errorf("got status %d code %q msg %q, want 200", got.status, got.code, got.msg)
+			}
+		})
 	}
 }
 

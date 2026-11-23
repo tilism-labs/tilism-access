@@ -146,7 +146,29 @@ func Diff(head, next policydoc.Doc) ([]Change, error) {
 	if h, n := head.RoutineSyncHours, next.RoutineSyncHours; h != n {
 		out = append(out, Change{Words: fmt.Sprintf("routine access is kept %s without a verified sync, and the head keeps it %s", hoursWords(n), hoursWords(h)), Widens: h > 0 && (n == 0 || n > h)})
 	}
+	out = append(out, consoleChange(head, next)...)
 	return append(out, revokedHostKeyChanges(head, next)...), nil
+}
+
+// consoleChange is the line for a move of the console URL, which says that the change needs a recovery key's signature when
+// the head has a recovery key. A console that is set or moved widens, because devices sign a browser in to it.
+func consoleChange(head, next policydoc.Doc) []Change {
+	h, n := head.Services.ConsoleURL, next.Services.ConsoleURL
+	if h == n {
+		return nil
+	}
+	words := fmt.Sprintf("the console moves from %s to %s, which devices open to sign a browser in", consoleWords(h), consoleWords(n))
+	if len(head.RecoveryKeys()) > 0 {
+		words += ", and this change needs a recovery key's signature"
+	}
+	return []Change{{Words: words, Widens: n != ""}}
+}
+
+func consoleWords(u string) string {
+	if u == "" {
+		return "none"
+	}
+	return Verbatim(u)
 }
 
 // revokedHostKeyChanges names each host key that next revokes or no longer revokes, by key identity, so that a key whose
@@ -229,8 +251,8 @@ func grantsOf(d policydoc.Doc) (map[string]bundle.Grants, error) {
 	return out, nil
 }
 
-// settings are everything that the policy holds in its own fields, bar the threshold, the sync hours and the revoked host keys, which are
-// [Diff]'s, and the chain fields, which are no access.
+// settings are everything that the policy holds in its own fields, bar the threshold, the sync hours, the revoked host keys and the console
+// URL, which are [Diff]'s, and the chain fields, which are no access.
 func settings(d policydoc.Doc) (facts, error) {
 	b := newCollector()
 	for _, k := range d.AdminKeys.All() {
@@ -259,9 +281,6 @@ func settings(d policydoc.Doc) (facts, error) {
 	if s != (policydoc.Services{}) {
 		b.item(fmt.Sprintf("the services: coordination service %s %s with the root %s, CA %s %s with the root %s",
 			Verbatim(s.CoordinatorURL), Verbatim(s.CoordinatorPin), rootWords(s.CoordinatorRoot), Verbatim(s.CAURL), Verbatim(s.CAPin), rootWords(s.CARoot)), "services", "", s)
-	}
-	if u := d.Services.ConsoleURL; u != "" {
-		b.put("the console "+Verbatim(u)+", which devices open to sign a browser in", "console", u)
 	}
 	for h := range d.Hosts.All() {
 		b.item(hostFactWords(h.Name, h.Value), "host", h.Name, h.Value)

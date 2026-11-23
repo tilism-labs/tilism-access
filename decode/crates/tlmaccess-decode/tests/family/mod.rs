@@ -1,10 +1,9 @@
 //! What the runners of the corpus families share: a run that reports each case that it could not run or that came out
-//! wrong, the decoder's own fixtures keyed by case id, and hex. It is written apart from the decoder on purpose: a change
+//! wrong, and the decoder's own fixtures keyed by case id. It is written apart from the decoder on purpose: a change
 //! that makes both wrong in the same way is not a thing that a shared helper could catch.
 // Each test crate that includes this module uses some of it.
 #![allow(dead_code)]
 
-use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -66,32 +65,4 @@ pub fn fixtures_without_a_case(family: &str, cases: &[Value]) -> Vec<String> {
         .collect();
     stale.sort();
     stale
-}
-
-/// The bytes that lower-case hex digits spell.
-///
-/// # Errors
-///
-/// A line that says why `text` is not an even count of lower-case hex digits.
-pub fn unhex(text: &str) -> Result<Vec<u8>, String> {
-    let digit = |byte: u8| match byte {
-        b'0'..=b'9' => Ok(byte - b'0'),
-        b'a'..=b'f' => Ok(byte - b'a' + 10),
-        _ => Err(format!("{text:?} is not lower-case hex")),
-    };
-    if !text.len().is_multiple_of(2) {
-        return Err(format!("{text:?} has an odd count of hex digits"));
-    }
-    text.as_bytes()
-        .chunks(2)
-        .map(|pair| Ok(digit(pair[0])? << 4 | digit(pair[1])?))
-        .collect()
-}
-
-/// `bytes` as lower-case hex, 2 digits for each byte.
-pub fn hex(bytes: &[u8]) -> String {
-    bytes.iter().fold(String::new(), |mut out, byte| {
-        write!(out, "{byte:02x}").expect("a write to a string");
-        out
-    })
 }

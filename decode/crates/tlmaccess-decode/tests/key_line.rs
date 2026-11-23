@@ -4,6 +4,9 @@
 use std::collections::BTreeSet;
 use std::fs;
 
+mod common;
+
+use common::unhex;
 use tlmaccess_decode::{KeyFault, KeyIdentity, KeyLine, KeyType, SealKey};
 
 // The builders are written apart from the parser on purpose: a change that makes both wrong in the same way is not a
@@ -43,13 +46,6 @@ fn decode(text: &str) -> Vec<u8> {
         }
     }
     out
-}
-
-fn from_hex(text: &str) -> Vec<u8> {
-    text.as_bytes()
-        .chunks(2)
-        .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).expect("hex"), 16).expect("hex"))
-        .collect()
 }
 
 /// A wire form: each field as a 4-byte length and its bytes.
@@ -204,7 +200,7 @@ fn off_prime_rows() -> Vec<(String, String, KeyFault)> {
         let written = add(&x, &prime(name));
         rows.push((
             format!("{name} with x = {tiny_x} written as x + p"),
-            Corpus::read(name).with_coordinates(&written, &from_hex(y)),
+            Corpus::read(name).with_coordinates(&written, &unhex(y).expect("lower-case hex")),
             KeyFault::EcdsaPoint,
         ));
     }
@@ -429,7 +425,8 @@ fn lines_at_the_edge_of_every_rule_are_kept() {
     ] {
         let mut x = prime(corpus_key);
         *x.last_mut().expect("a prime") = 0xff - k;
-        let text = Corpus::read(corpus_key).with_coordinates(&x, &from_hex(y));
+        let text =
+            Corpus::read(corpus_key).with_coordinates(&x, &unhex(y).expect("lower-case hex"));
         lines.push((name, text, kind));
     }
     let padding = 1024 - ed.text.len() - 1;

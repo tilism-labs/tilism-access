@@ -12,6 +12,7 @@ mod certificate;
 mod certificate_describe;
 mod certificate_rules;
 mod change;
+mod console;
 mod decoded;
 mod description;
 mod document;
@@ -56,7 +57,7 @@ pub use key_line::{Curve, KeyFault, KeyIdentity, KeyLine, KeyType};
 pub use refusal::{
     BundleChainFault, BundleTieFault, CertFault, CertField, ChainFault, EntryFault, Field,
     FrameFault, OwnKeyFault, PreimageFault, Refusal, StoredFault, TextFault, TieFault, TiedEntry,
-    TiedField, Undescribed,
+    TiedField, TiedPolicy, Undescribed,
 };
 pub use request::{Context, KeyRole, Subcommand};
 pub use seal_key::SealKey;

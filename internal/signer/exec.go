@@ -8,6 +8,7 @@ import (
 	"encoding/asn1"
 	"encoding/base64"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"math/big"
@@ -21,9 +22,10 @@ import (
 const (
 	// stdoutCap is how much of a helper's standard output is read. A signature is a few hundred bytes, so more than
 	// this is a helper that is not following the protocol.
-	stdoutCap   = 64 << 10
-	stderrCap   = 4 << 10
-	sshsigMagic = "SSHSIG"
+	stdoutCap         = 64 << 10
+	stderrCap         = 4 << 10
+	sshsigMagic       = "SSHSIG"
+	ownerDeniedAnswer = "denied by the owner"
 )
 
 // execSigner signs with a P-256 key held by a helper, and keeps the context of the command it was loaded for, because
@@ -109,12 +111,18 @@ func parsePin(b64 string) (ssh.PublicKey, error) {
 func (s *execSigner) PublicKey() ssh.PublicKey { return s.pub }
 
 // Sign signs data, which must not be an SSHSIG preimage, and does not verify the signature: the owner of the format
-// verifies what it builds from it.
+// verifies what it builds from it. A helper that exits non-zero with `denied by the owner` is [ErrOwnerDenied],
+// whatever its status, and only this call reads that answer.
 func (s *execSigner) Sign(_ io.Reader, data []byte) (*ssh.Signature, error) {
 	if err := refusePlain(data); err != nil {
 		return nil, err
 	}
-	return s.sign(data)
+	sig, err := s.sign(data)
+	var he *helperError
+	if errors.As(err, &he) && strings.HasPrefix(he.stderr.text(), ownerDeniedAnswer) {
+		return nil, fmt.Errorf("%w: %w", ErrOwnerDenied, err)
+	}
+	return sig, err
 }
 
 // refusePlain refuses an SSHSIG preimage among bytes that go to a helper with no message beside them. Checking here

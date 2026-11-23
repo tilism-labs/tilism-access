@@ -12,13 +12,18 @@ import (
 	"testing"
 
 	"golang.org/x/crypto/ssh"
+	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/reflect/protoregistry"
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	"github.com/tilism-labs/tilism-access/pkg/hostreport"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	_ "github.com/tilism-labs/tilism-access/pkg/proto/agent/v1"
+	_ "github.com/tilism-labs/tilism-access/pkg/proto/approver/v1"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
+	_ "github.com/tilism-labs/tilism-access/pkg/proto/hostsync/v1"
 	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
 )
 
@@ -248,6 +253,8 @@ func TestValidateRefusesWhatTheDocsLimit(t *testing.T) {
 		{"refusal on a stored verdict", &ownerv1.PublishPolicyResponse{Verdict: stored, Refusal: quorum, Version: ptr(uint64(3))}, "refusal is set exactly"},
 		{"refused with no refusal", &ownerv1.PublishPolicyResponse{Verdict: refused}, "refusal is set exactly"},
 		{"refusal that is not a known value", &ownerv1.PublishPolicyResponse{Verdict: refused, Refusal: ptr(ownerv1.Refusal(99))}, "known value"},
+		{"record result refusal that only PostResult carries", &ownerv1.OwnerServicePostRecordsResponse{
+			Results: []*ownerv1.RecordResult{{Verdict: refused, Refusal: ptr(ownerv1.Refusal_REFUSAL_RELEASED)}}}, "PostResult"},
 		{"upload refusal that only PostResult carries", &ownerv1.PublishPolicyResponse{Verdict: refused, Refusal: ptr(ownerv1.Refusal_REFUSAL_REVOKED)}, "PostResult"},
 		{"stored with no version", &ownerv1.PublishPolicyResponse{Verdict: stored}, "version"},
 		{"stored with version 0", &ownerv1.PublishPolicyResponse{Verdict: stored, Version: ptr(uint64(0))}, "version"},
@@ -548,5 +555,40 @@ func TestRefusalHasAValueNamedForEachSshsigReasonAKeyDocumentReaches(t *testing.
 				t.Errorf("value %d is named %s, want the name of %s", tc.value, got, want)
 			}
 		})
+	}
+}
+
+func TestEveryRefusalFieldOfTheServicePackagesRefusesTheTwoThatOnlyPostResultCarries(t *testing.T) {
+	heldByParent := map[protoreflect.FullName]bool{"tilism.access.owner.v1.RecordResult": true}
+	swept := 0
+	protoregistry.GlobalTypes.RangeMessages(func(mt protoreflect.MessageType) bool {
+		md := mt.Descriptor()
+		refusal := md.Fields().ByName("refusal")
+		if !strings.HasPrefix(string(md.FullName()), "tilism.access.") || strings.HasPrefix(string(md.FullName()), "tilism.access.ca.") ||
+			refusal == nil || refusal.Enum() == nil || refusal.Enum().FullName() != "tilism.access.owner.v1.Refusal" {
+			return true
+		}
+		if _, ok := mt.New().Interface().(validator); !ok {
+			if !heldByParent[md.FullName()] {
+				t.Errorf("%s has a refusal and no Validate", md.FullName())
+			}
+			return true
+		}
+		for _, value := range []ownerv1.Refusal{ownerv1.Refusal_REFUSAL_RELEASED, ownerv1.Refusal_REFUSAL_REVOKED} {
+			swept++
+			m := mt.New()
+			m.Set(refusal, protoreflect.ValueOfEnum(protoreflect.EnumNumber(value)))
+			if verdict := md.Fields().ByName("verdict"); verdict != nil {
+				m.Set(verdict, protoreflect.ValueOfEnum(protoreflect.EnumNumber(ownerv1.UploadVerdict_UPLOAD_VERDICT_REFUSED)))
+			}
+			v, _ := m.Interface().(validator)
+			if err := v.Validate(); err == nil || !strings.Contains(err.Error(), "only CAService.PostResult") {
+				t.Errorf("%s with %s: got %v, want the refusal that only PostResult carries", md.FullName(), value, err)
+			}
+		}
+		return true
+	})
+	if swept == 0 {
+		t.Error("no message with a refusal is registered, so nothing was checked")
 	}
 }

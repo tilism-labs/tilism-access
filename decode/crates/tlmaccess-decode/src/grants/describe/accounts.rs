@@ -4,7 +4,7 @@
 use super::report::{Kind, Report};
 use crate::change::{Delta, Shown, by_name, push_named, which_differ};
 use crate::grants::{Account, BoundedLine, Doc};
-use crate::show::{fields, forced_command, joined, names, optional};
+use crate::show::{addresses, fields, forced_command, joined, names, or_absent};
 use crate::text::{Text, escape};
 
 /// Writes a row for each account that is added, removed or differs.
@@ -13,19 +13,24 @@ pub(super) fn compare(report: &mut Report, old: &Doc, new: &Doc) {
     push_named(report, Kind::Accounts, "account", delta);
 }
 
-/// A bounded line as the owner reads it. Its command is what sshd forces, so it is shown as a forced command.
+/// A bounded line as the owner reads it. Its command is what sshd forces, so it is shown as a forced command, and an
+/// absent `command` and `from` read as what they mean (bundle.md, "The bounded line object").
 fn show_line(line: &BoundedLine) -> Text {
-    fields([
-        ("ca", escape(&line.ca)),
-        ("principal", escape(&line.principal)),
-        (
-            "command",
-            line.command
-                .as_deref()
-                .map_or_else(|| Text::fixed("none"), forced_command),
-        ),
-        ("from", optional(line.from.as_deref())),
-    ])
+    joined(
+        ", ",
+        [
+            fields([
+                ("ca", escape(&line.ca)),
+                ("principal", escape(&line.principal)),
+            ]),
+            or_absent(
+                "command",
+                line.command.as_deref().map(forced_command),
+                "no forced command",
+            ),
+            fields([("from", addresses(line.from.as_deref()))]),
+        ],
+    )
 }
 
 /// The comparison of a bounded line: every field of it.

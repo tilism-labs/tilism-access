@@ -1,4 +1,5 @@
-//! What the audience of a read or call token is held to besides its grammar (readauth.md, "What a call holds a token to").
+//! What the audience of a read or call token is held to besides its grammar (readauth.md, "What a call holds a token to"),
+//! which the console sign-in token's audience is held to as well (signin.md, step 2 of "Checking a token").
 //!
 //! The read key signs a token with no prompt, so the audience is what keeps the helper from signing a token for a
 //! tenant that the owner never enrolled this device in. A verifier compares `aud` byte for byte with the audience that
@@ -36,7 +37,17 @@ pub(crate) fn hold(
     aud_tenant: &str,
 ) -> Result<(), Refusal> {
     let stored = context.policy.as_ref().map(Stored::open).transpose()?;
-    let head = stored.as_ref().map(|stored| stored.doc().tenant.as_str());
+    hold_to(context, stored.as_ref(), document, aud_tenant)
+}
+
+/// [`hold`] for a caller that has opened the stored policy of `context` already, as `stored`, so that it is read once.
+pub(crate) fn hold_to(
+    context: &Context,
+    stored: Option<&Stored<'_>>,
+    document: &Document,
+    aud_tenant: &str,
+) -> Result<(), Refusal> {
+    let head = stored.map(|stored| stored.doc().tenant.as_str());
     let tenant = match (head, context.tenant()) {
         (None, None) if context.role == KeyRole::Read => {
             return Err(document.refuse(UNKNOWN_TENANT));

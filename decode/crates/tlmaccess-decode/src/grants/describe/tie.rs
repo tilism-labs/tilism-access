@@ -18,22 +18,22 @@ use crate::document::{Entries, Role};
 use crate::grants::{self, Doc};
 use crate::names::ROUTINE;
 use crate::policy::{self, Doc as Policy, Host};
-use crate::refusal::{BundleTieFault, EntryFault, Refusal, TiedEntry, TiedField};
+use crate::refusal::{BundleTieFault, EntryFault, TiedEntry, TiedField};
 use crate::text::Quoted;
 
 /// Refuses `doc` unless its tenant is `policy`'s, its server is a server of `policy`, the fields of [`tied`] are
 /// `policy`'s, and each delegation, role and agent of `doc` is 1 that `policy` has for the server, with the same
 /// values. A document may hold fewer of each than `policy` has, because the compile copies only what reaches the
-/// server.
-pub(super) fn check(doc: &Doc, policy: &Policy) -> Result<(), Refusal> {
+/// server. The fault does not say which policy `policy` is, which is for the caller to say.
+pub(super) fn check(doc: &Doc, policy: &Policy) -> Result<(), BundleTieFault> {
     if doc.tenant != policy.tenant {
-        return Err(Refusal::BundleTie(BundleTieFault::Tenant));
+        return Err(BundleTieFault::Tenant);
     }
     let Some(host) = policy.hosts.get(&doc.server) else {
-        return Err(Refusal::BundleTie(BundleTieFault::Server));
+        return Err(BundleTieFault::Server);
     };
     if let Some(field) = first_difference(tied(doc, policy, host)) {
-        return Err(Refusal::BundleTie(BundleTieFault::Field(field)));
+        return Err(BundleTieFault::Field(field));
     }
     delegations(doc, policy)?;
     roles(doc, policy, host)?;
@@ -122,14 +122,18 @@ fn tied(doc: &Doc, policy: &Policy, host: &Host) -> [(TiedField, bool); 13] {
 /// (policydoc.md, "Which servers a target covers"). Its keys, kinds and accounts are the policy's as sets, its quorum
 /// and expiry are the policy's, and its `hosts` is the server alone, because the compile writes the server and nothing
 /// else there.
-fn delegations(doc: &Doc, policy: &Policy) -> Result<(), Refusal> {
+fn delegations(doc: &Doc, policy: &Policy) -> Result<(), BundleTieFault> {
     for (id, ours) in doc.delegations.members() {
         let theirs = known(&policy.delegations, TiedEntry::Delegation, id)?;
         if !policy.covers(&theirs.scope.hosts, &doc.server) {
-            return Err(refusal(TiedEntry::Delegation, id, EntryFault::NotOnServer));
+            return Err(entry_fault(
+                TiedEntry::Delegation,
+                id,
+                EntryFault::NotOnServer,
+            ));
         }
         if let Some(field) = first_difference(delegation_rows(&doc.server, ours, theirs)) {
-            return Err(refusal(
+            return Err(entry_fault(
                 TiedEntry::Delegation,
                 id,
                 EntryFault::Differs(field),
@@ -160,16 +164,20 @@ fn delegation_rows(
 /// Each role of `doc` is the role of its name in the version that the server uses (`Policy::role_on`). Its account is
 /// the policy's, and its groups, its sudo commands and the commands of each run-as user are the policy's as sets, with
 /// the same run-as users. Its account must also be 1 that the document reaches (`reaches`).
-fn roles(doc: &Doc, policy: &Policy, host: &Host) -> Result<(), Refusal> {
+fn roles(doc: &Doc, policy: &Policy, host: &Host) -> Result<(), BundleTieFault> {
     for (name, ours) in doc.roles.members() {
         let theirs = policy
             .role_on(host, name)
-            .ok_or_else(|| refusal(TiedEntry::Role, name, EntryFault::Unknown))?;
+            .ok_or_else(|| entry_fault(TiedEntry::Role, name, EntryFault::Unknown))?;
         if let Some(field) = first_difference(role_rows(ours, theirs)) {
-            return Err(refusal(TiedEntry::Role, name, EntryFault::Differs(field)));
+            return Err(entry_fault(
+                TiedEntry::Role,
+                name,
+                EntryFault::Differs(field),
+            ));
         }
         if !reaches(doc, &ours.account) {
-            return Err(refusal(TiedEntry::Role, name, EntryFault::Unreached));
+            return Err(entry_fault(TiedEntry::Role, name, EntryFault::Unreached));
         }
     }
     Ok(())
@@ -208,11 +216,15 @@ fn run_as(sudo_as: &Entries<Vec<String>>) -> BTreeMap<&str, BTreeSet<&String>> {
 }
 
 /// Each agent of `doc` is the policy's agent of its name, and its `keys` hold exactly that agent's `key`.
-fn agents(doc: &Doc, policy: &Policy) -> Result<(), Refusal> {
+fn agents(doc: &Doc, policy: &Policy) -> Result<(), BundleTieFault> {
     for (name, ours) in doc.agents.members() {
         let theirs = known(&policy.agents, TiedEntry::Agent, name)?;
         if ours.keys.len() != 1 || !same_key(ours.keys.first(), Some(&theirs.key)) {
-            return Err(refusal(TiedEntry::Agent, name, EntryFault::Differs("keys")));
+            return Err(entry_fault(
+                TiedEntry::Agent,
+                name,
+                EntryFault::Differs("keys"),
+            ));
         }
     }
     Ok(())
@@ -220,7 +232,7 @@ fn agents(doc: &Doc, policy: &Policy) -> Result<(), Refusal> {
 
 /// A bounded line under a delegation's CA has a command among that delegation's `commands` when the policy lists any,
 /// because the bundle carries no `commands` of its own and the host holds the delegate to them through these lines.
-fn bounded_commands(doc: &Doc, policy: &Policy) -> Result<(), Refusal> {
+fn bounded_commands(doc: &Doc, policy: &Policy) -> Result<(), BundleTieFault> {
     let lines = doc
         .accounts
         .members()
@@ -236,27 +248,31 @@ fn bounded_commands(doc: &Doc, policy: &Policy) -> Result<(), Refusal> {
                 .as_ref()
                 .is_some_and(|command| commands.contains(command));
         if !allowed {
-            return Err(Refusal::BundleTie(BundleTieFault::LineCommand {
+            return Err(BundleTieFault::LineCommand {
                 delegation: Quoted::new(&line.ca),
-            }));
+            });
         }
     }
     Ok(())
 }
 
-/// The entry of `entries` that the document's `id` names, or the refusal that the policy has none.
-fn known<'a, T>(entries: &'a Entries<T>, entry: TiedEntry, id: &str) -> Result<&'a T, Refusal> {
+/// The entry of `entries` that the document's `id` names, or the fault that the policy has none.
+fn known<'a, T>(
+    entries: &'a Entries<T>,
+    entry: TiedEntry,
+    id: &str,
+) -> Result<&'a T, BundleTieFault> {
     entries
         .get(id)
-        .ok_or_else(|| refusal(entry, id, EntryFault::Unknown))
+        .ok_or_else(|| entry_fault(entry, id, EntryFault::Unknown))
 }
 
-fn refusal(entry: TiedEntry, id: &str, fault: EntryFault) -> Refusal {
-    Refusal::BundleTie(BundleTieFault::Entry {
+fn entry_fault(entry: TiedEntry, id: &str, fault: EntryFault) -> BundleTieFault {
+    BundleTieFault::Entry {
         entry,
         id: Quoted::new(id),
         fault,
-    })
+    }
 }
 
 fn same_key(ours: Option<&KeyLine>, theirs: Option<&KeyLine>) -> bool {

@@ -363,6 +363,32 @@ fn with_no_baseline_an_empty_request_answers_none_and_any_other_is_refused() {
 }
 
 #[test]
+fn a_chain_stop_counts_1_signature_in_the_singular() {
+    let rows = [
+        (
+            "the admin keys of the version before it",
+            ChainStop::Quorum {
+                signed: 1,
+                needed: 2,
+            },
+            "has 1 signature of the admin keys of the version before it",
+        ),
+        (
+            "its own admin keys",
+            ChainStop::OwnQuorum {
+                signed: 1,
+                needed: 2,
+            },
+            "has 1 signature of its own admin keys",
+        ),
+    ];
+    for (name, stop, words) in rows {
+        let text = chain_refusal(2, stop).to_string();
+        assert!(text.contains(words), "{name}: {text}");
+    }
+}
+
+#[test]
 fn a_baseline_that_is_not_what_its_head_says_is_refused_and_given_back() {
     let chain = Chain::new();
     let other = head(1, &chain.v2);
@@ -468,6 +494,46 @@ fn a_recovery_key_alone_signs_a_document_that_replaces_every_other_admin_key_and
     assert_eq!(reached(&followed), 2);
 }
 
+/// A console that moves is against the recovery keys, so a head with a recovery key needs 1 among the signers, and a
+/// head with none needs its threshold alone (policydoc.md, "Recovery keys"). The refusal is in the table below.
+#[test]
+fn a_console_move_follows_with_a_recovery_signer_under_a_recovery_key_and_with_the_threshold_alone_under_none()
+ {
+    let chain = Chain::new();
+    let (a, b, c) = (&chain.a, &chain.b, &chain.c);
+    let with_recovery = policy(1, None, &[a, b, c], 1, &[RECOVERY_C]);
+    let at_1 = policy(1, None, &[a, b, c], 1, &[]);
+    let cases = [
+        (
+            "a console added under a recovery key, which that key signed",
+            &with_recovery,
+            policy(
+                2,
+                Some(&with_recovery),
+                &[a, b, c],
+                1,
+                &[RECOVERY_C, CONSOLE],
+            ),
+            c,
+        ),
+        (
+            "a console added under a head with no recovery key, which 1 of its 3 keys signed",
+            &at_1,
+            policy(2, Some(&at_1), &[a, b, c], 1, &[CONSOLE]),
+            a,
+        ),
+    ];
+    for (name, head, next, signer) in cases {
+        let followed = follow(
+            Some(&followed_at(1, head)),
+            &signed(POLICY, &next, &[signer]),
+            &accepting,
+        );
+        assert_eq!(followed.refusal(), None, "{name}");
+        assert_eq!(reached(&followed), 2, "{name}");
+    }
+}
+
 #[test]
 fn an_entry_that_is_the_baseline_or_below_its_version_is_skipped_and_the_walk_goes_on() {
     let chain = Chain::new();
@@ -509,6 +575,14 @@ fn an_entry_that_the_walk_refuses_leaves_the_baseline_where_it_was() {
     let without_recovery = policy(2, Some(&with_recovery), &[a, b, c], 1, &[]);
     // A raised threshold outvotes the recovery key, so it is against the recovery keys though they stay.
     let raised = policy(2, Some(&with_recovery), &[a, b, c], 2, &[RECOVERY_C]);
+    // A console that moves is against the recovery keys, so the head's threshold of 1 is not enough alone.
+    let console_moved = policy(
+        2,
+        Some(&with_recovery),
+        &[a, b, c],
+        1,
+        &[RECOVERY_C, CONSOLE],
+    );
     // A head with no recovery key has none to sign, so a version after the first can't designate one.
     let designated_late = policy(2, Some(&at_1), &[a, b, c], 1, &[RECOVERY_C]);
     let garbage = "{}";
@@ -614,6 +688,12 @@ fn an_entry_that_the_walk_refuses_leaves_the_baseline_where_it_was() {
             "a raised threshold that its own 2 keys and no recovery key signed",
             followed_at(1, &with_recovery),
             signed(POLICY, &raised, &[a, b]),
+            chain_refusal(2, ChainStop::Recovery),
+        ),
+        row(
+            "a console added under a recovery key that no recovery key signed",
+            followed_at(1, &with_recovery),
+            signed(POLICY, &console_moved, &[a]),
             chain_refusal(2, ChainStop::Recovery),
         ),
         row(

@@ -34,9 +34,11 @@ pub(super) fn compare(report: &mut Report, old: &Doc, new: &Doc) {
 /// The console URL, which has no pin and so is shown as its URL alone.
 struct Console<'a>(&'a str);
 
-/// Writes the row of a console URL that differs, and tells the change sentence the old URL and the new one, because no
-/// v0.2 device writes the field and a co-signer has to see what another device did (policydoc.md, "Fields that are read
-/// before they are written").
+/// Writes the row of a console URL that differs, and tells the change sentence that the console moves, from the old URL to
+/// the new one, because no v0.2 device writes the field and a co-signer has to see what another device did (policydoc.md,
+/// "Fields that are read before they are written"). When `old` has a recovery key, the sentence says that the move needs
+/// a recovery key's signature, because a move is against the recovery keys ("Recovery keys") and a thief who holds the
+/// threshold of owner devices must not hide it.
 fn console(report: &mut Report, old: &Doc, new: &Doc) {
     let (was, now) = (old.console_url(), new.console_url());
     if was == now {
@@ -49,15 +51,20 @@ fn console(report: &mut Report, old: &Doc, new: &Doc) {
         was.map(Console).as_ref(),
         now.map(Console).as_ref(),
     );
+    let needs = if old.recovery_keys().next().is_some() {
+        ", which needs a recovery key's signature."
+    } else {
+        "."
+    };
     report.tell(
         Kind::Services,
         Action::Changed,
         Text::join([
-            Text::fixed("The console URL changes from "),
+            Text::fixed("The console moves from "),
             optional(was),
             Text::fixed(" to "),
             optional(now),
-            Text::fixed("."),
+            Text::fixed(needs),
         ]),
     );
 }

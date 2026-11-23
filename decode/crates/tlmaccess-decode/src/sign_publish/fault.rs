@@ -4,6 +4,7 @@
 
 use std::fmt;
 
+use super::describe::counted;
 use crate::policy::describe::need::Shortfall;
 use crate::text::Quoted;
 
@@ -17,9 +18,12 @@ pub enum PublishFault {
     BaselineHeld,
     /// `sign-first-publish` of a policy that is not version 1, which `version` is the version of.
     NotFirst { version: u64 },
-    /// The policy is not the version after the baseline, which `baseline` is the version of, so that the owner sees which
-    /// versions this machine has not followed.
+    /// The policy is more than 1 version after the baseline, which `baseline` is the version of, so that the owner sees
+    /// which versions this machine has not followed.
     NotNext { baseline: u64 },
+    /// The policy is at the baseline's version or below it, which `baseline` is the version of, so that no version lies
+    /// in between and the owner sees which version the publish has to be.
+    NotNewer { baseline: u64 },
     /// The change needs more than the 1 signature that a publish of a single key carries (policydoc.md, "How many
     /// signatures a change needs").
     NeedsQuorum { signatures: u64 },
@@ -79,6 +83,10 @@ impl fmt::Display for PublishFault {
                 f,
                 "the policy is not the next version after the version {baseline} that this machine holds, so the versions in between have not been followed"
             ),
+            Self::NotNewer { baseline } => write!(
+                f,
+                "the policy is not newer than the version {baseline} that this machine holds, and a publish is the next version after it"
+            ),
             Self::NeedsQuorum { signatures } => write!(
                 f,
                 "the change needs {signatures} admin signatures of the policy that this machine holds, and a publish carries 1"
@@ -88,11 +96,14 @@ impl fmt::Display for PublishFault {
             ),
             Self::NeedsOwnKeys { signed, signatures } => write!(
                 f,
-                "the change of the admin keys or the threshold needs {signatures} signatures of the policy's own admin keys, and this key gives {signed}"
+                "the change of the admin keys or the threshold needs {} of the policy's own admin keys, and this key gives {signed}",
+                counted(*signatures, "signature", "signatures").as_str(),
             ),
             Self::TooManyBundles { bundles, servers } => write!(
                 f,
-                "the request carries {bundles} bundles and the policy has {servers} servers"
+                "the request carries {} and the policy has {}",
+                counted(*bundles, "bundle", "bundles").as_str(),
+                counted(*servers, "server", "servers").as_str(),
             ),
             Self::DuplicateBundle { server } => {
                 write!(f, "2 bundles are for the server {server}")

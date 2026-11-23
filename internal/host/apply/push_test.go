@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"golang.org/x/crypto/ssh"
 	"golang.org/x/sys/unix"
 
 	"github.com/tilism-labs/tilism-access/internal/host/hostspool"
@@ -18,6 +19,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/host/spool/wire"
 	"github.com/tilism-labs/tilism-access/internal/host/verify"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 )
 
 func (r *rig) push(envs ...wire.Envelope) (hostspool.Pulled, Report, error) {
@@ -37,6 +39,13 @@ func (r *rig) pushTo(b *inbox, envs ...wire.Envelope) (hostspool.Pulled, Report,
 
 func envelopeOf(k wire.Kind, s verify.Signed) wire.Envelope {
 	return wire.Envelope{Build: "the owner's build", Kind: k, Object: s.Raw, Sigs: s.Sigs}
+}
+
+func resigned(t testing.TB, s verify.Signed, k ssh.Signer) verify.Signed {
+	t.Helper()
+	sig, err := sshsig.Sign(k, bundle.NamespaceGrants, s.Raw)
+	must(t, err)
+	return verify.Signed{Raw: s.Raw, Sigs: [][]byte{sig}}
 }
 
 func (r *rig) recordCount() int {
@@ -72,6 +81,25 @@ func TestAPushIsJudgedByTheInboxStagesAndCountsAsNoSync(t *testing.T) {
 				return []wire.Envelope{envelopeOf(wire.KindGrants, bad), envelopeOf(wire.KindRevocation, rec)}
 			},
 			applied: func(d docs) string { return hash(d.first) }, grants: hostspool.Tally{verify.Refused: 1}, records: 1, refusals: 1},
+		{name: "a document that only a key outside the owner's signed is deferred and not applied (bundle.md, step 1)",
+			prepare: func(r *rig, d docs) { _, _, err := r.apply(Options{}, d.first); must(r.t, err) },
+			push: func(r *rig, d docs, _ verify.Signed) []wire.Envelope {
+				return []wire.Envelope{envelopeOf(wire.KindGrants, resigned(r.t, d.wider, signer(r.t, "stranger")))}
+			},
+			applied: func(d docs) string { return hash(d.first) }, grants: hostspool.Tally{verify.Deferred: 1}},
+		{name: "a document of another server is refused by the chain check that a delivery gets",
+			prepare: func(r *rig, d docs) { _, _, err := r.apply(Options{}, d.first); must(r.t, err) },
+			push: func(r *rig, d docs, _ verify.Signed) []wire.Envelope {
+				other := r.doc(2, hash(d.first), func(g *bundle.Grants) { g.Server = "s2" }, "ops", "dev", "qa")
+				return []wire.Envelope{envelopeOf(wire.KindGrants, other)}
+			},
+			applied: func(d docs) string { return hash(d.first) }, grants: hostspool.Tally{verify.Refused: 1}, refusals: 1},
+		{name: "a replay of an older document does not move the host back",
+			prepare: func(r *rig, d docs) { _, _, err := r.apply(Options{}, d.first, d.wider); must(r.t, err) },
+			push: func(_ *rig, d docs, _ verify.Signed) []wire.Envelope {
+				return []wire.Envelope{envelopeOf(wire.KindGrants, d.first)}
+			},
+			applied: func(d docs) string { return hash(d.wider) }, grants: hostspool.Tally{verify.Stale: 1}},
 		{name: "a rolled-back host keeps the record and defers the document",
 			prepare: func(r *rig, d docs) {
 				_, _, err := r.apply(Options{}, d.first)

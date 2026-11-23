@@ -289,7 +289,7 @@ var callUsesAllowed = allowUses(map[string][]string{
 		"internal/signer/file.go runAskpass os/exec.CommandContext", "internal/signer/file.go runAskpass os.Environ",
 		"internal/client/keys/passphrasestore.go Admin.startReadAgent os.Executable",
 	},
-	refusedAt("internal/signer/signer.go:79"): {
+	refusedAt("internal/signer/signer.go:84"): {
 		"internal/signer/file.go askPassphrase os.Stdin", "internal/signer/file.go askPassphrase os.Getenv",
 		"internal/signer/sk.go skSigner.runAdd os/exec.CommandContext", "internal/signer/sk.go skSigner.runAdd os.Stdin",
 		"internal/signer/sk.go skSigner.runAdd os.Environ", "internal/signer/sk.go skSigner.runAdd os.Getenv",

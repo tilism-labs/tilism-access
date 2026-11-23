@@ -86,6 +86,11 @@ func TestDiffMarksWhatWidensAccess(t *testing.T) {
 		return `the read key of "phone" (` + fp(3) + `, seal key ` + sealFingerprintN(t, n) + `)`
 	}
 	phoneUnsealed := `the read key of "phone" (` + fp(3) + `, no seal key)`
+	withRecovery := policydoc.NewList(policydoc.AdminKey{Key: keyOf(1), Label: "laptop", Kind: "se"}, policydoc.AdminKey{Key: keyOf(2), Label: "phone", Kind: "recovery"})
+	const needsRecoveryKey = ", and this change needs a recovery key's signature"
+	consoleMove := func(from, to, cost string) string {
+		return "the console moves from " + from + " to " + to + ", which devices open to sign a browser in" + cost
+	}
 	rootWords := func(pemText string) string { return " with the root " + Verbatim(policydoc.Hash([]byte(pemText))) }
 	coordPEM, coordPin := selfSignedRoot(t)
 	caPEM, caPin := selfSignedRoot(t)
@@ -184,11 +189,21 @@ func TestDiffMarksWhatWidensAccess(t *testing.T) {
 			next: func(s *Sources) {
 				s.Services.CAURL, s.Services.CAPin, s.Services.CARoot = "https://ca.example.test", caPin, caPEM
 			}, widens: true},
-		{name: "another console URL", fields: []string{"Services"},
-			says: `the console "https://console2.example.test", which devices open to sign a browser in`,
-			gone: `the console "https://console.example.test", which devices open to sign a browser in`,
+		{name: "another console URL", fields: []string{"Services"}, says: consoleMove(`"https://console.example.test"`, `"https://console2.example.test"`, ""),
 			head: func(s *Sources) { s.Carried.ConsoleURL = "https://console.example.test" },
 			next: func(s *Sources) { s.Carried.ConsoleURL = "https://console2.example.test" }, widens: true},
+		{name: "a console URL where there was none", fields: []string{"Services"}, says: consoleMove("none", `"https://console.example.test"`, ""),
+			next: func(s *Sources) { s.Carried.ConsoleURL = "https://console.example.test" }, widens: true},
+		{name: "a console URL that is dropped", fields: []string{"Services"}, says: consoleMove(`"https://console.example.test"`, "none", ""),
+			head: func(s *Sources) { s.Carried.ConsoleURL = "https://console.example.test" }},
+		{name: "another console URL under a head with a recovery key", fields: []string{"Services"},
+			says: consoleMove(`"https://console.example.test"`, `"https://console2.example.test"`, needsRecoveryKey),
+			head: func(s *Sources) { s.AdminKeys, s.Carried.ConsoleURL = withRecovery, "https://console.example.test" },
+			next: func(s *Sources) { s.AdminKeys, s.Carried.ConsoleURL = withRecovery, "https://console2.example.test" }, widens: true},
+		{name: "a console URL where there was none under a head with a recovery key", fields: []string{"Services"},
+			says: consoleMove("none", `"https://console.example.test"`, needsRecoveryKey),
+			head: func(s *Sources) { s.AdminKeys = withRecovery },
+			next: func(s *Sources) { s.AdminKeys, s.Carried.ConsoleURL = withRecovery, "https://console.example.test" }, widens: true},
 		{name: "a revoked host key added", fields: []string{"RevokedHostKeys"},
 			says: "the host key " + fp(37) + " is revoked, so no device trusts it for any server",
 			next: func(s *Sources) { s.Carried.RevokedHostKeys = policydoc.NewList(keyOf(37)) }},

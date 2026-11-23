@@ -169,7 +169,7 @@ func exitCodes() []exitInfo {
 		{ExitUsage, "usage error"},
 		{ExitLook, "done, but something needs a look (an item refused inside a run that finished, drift, danger)"},
 		{ExitWaiting, "still waiting (wait, and request without --wait, and publish of a change that needs more of your admin keys)"},
-		{ExitDenied, "denied"},
+		{ExitDenied, "denied (your owner denied your request, or you declined an approval in your signing helper and so denied it)"},
 		{ExitExpired, "expired"},
 		{ExitBusy, "another tilism command holds this machine's lock: try again when it ends"},
 		{ExitLocked, "this device's read key is locked, before anything was changed: run tilism key unlock"},

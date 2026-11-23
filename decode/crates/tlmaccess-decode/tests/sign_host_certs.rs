@@ -9,9 +9,7 @@ mod common;
 mod publish_kit;
 mod stdin;
 
-use std::fmt::Write as _;
-
-use common::{generated_key, quoted};
+use common::{generated_key, hex, quoted};
 use publish_kit::bundle::{Cert, Doc, bundle_part, own_key};
 use publish_kit::{
     Admin, GRANTS, HOST_KEY, KEY_LIST, NOW, POLICY, Part, Request, Rows, TENANT, World, head,
@@ -21,7 +19,7 @@ use sha2::{Digest, Sha256};
 use stdin::string;
 use tlmaccess_decode::{
     BundleTieFault, CertFault, Context, Decoded, FramingFault, HostCertsFault, KeyRole,
-    PublishFault, Quoted, Refusal, Subcommand, TiedField, decode,
+    PublishFault, Quoted, Refusal, Subcommand, TiedField, TiedPolicy, decode,
 };
 
 const ANSWER: &str = "refusing to sign these host certificates";
@@ -122,14 +120,6 @@ fn framing(fault: FramingFault) -> Refusal {
         batch: "sign-host-certs",
         fault,
     }
-}
-
-fn hex(bytes: &[u8]) -> String {
-    let mut out = String::new();
-    for byte in bytes {
-        write!(out, "{byte:02x}").expect("a write to a string");
-    }
-    out
 }
 
 fn sha256(bytes: &[u8]) -> Vec<u8> {
@@ -598,9 +588,10 @@ fn the_bundles_are_held_to_what_sign_publish_checks_of_them_and_each_certificate
                 s1.clone().with("routine_sync_hours", "24"),
                 s2.clone(),
             ]),
-            refused(Refusal::BundleTie(BundleTieFault::Field(
-                TiedField::RoutineSyncHours,
-            ))),
+            refused(Refusal::BundleTie(
+                TiedPolicy::Request,
+                BundleTieFault::Field(TiedField::RoutineSyncHours),
+            )),
         ),
         (
             "2 bundles for 1 server",
@@ -775,6 +766,12 @@ fn a_certificate_is_signed_only_when_it_is_a_host_certificate_of_the_profile_for
         "bytes that are no certificate",
         &run(&world.context(), &not_a_certificate).err(),
         &Some(refused(Refusal::Certificate(CertFault::Truncated))),
+    );
+    let sshsig = ok.clone().with_certificates(vec![b"SSHSIG".to_vec()]);
+    rows.is(
+        "a chunk that starts as an SSHSIG preimage",
+        &run(&world.context(), &sshsig).err(),
+        &Some(refused(Refusal::PlainSshsig)),
     );
     let twins = [
         host(),

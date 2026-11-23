@@ -19,6 +19,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/host/state"
 	"github.com/tilism-labs/tilism-access/internal/host/verify"
 	"github.com/tilism-labs/tilism-access/internal/sigdoc"
+	"github.com/tilism-labs/tilism-access/pkg/hostreport"
 )
 
 type countingReader struct{ left, read int }
@@ -116,6 +117,8 @@ func TestReceiveRefusesAPushOverTheCapBeforeItOpensTheState(t *testing.T) {
 
 func TestReceiveAnswersWhatItsRunDidAndExitsOneUnlessEveryObjectLanded(t *testing.T) {
 	good := push(t, 1)
+	unclipped := slices.Repeat([]string{strings.Repeat(`"`, 3*hostreport.MaxRefusedText)}, wire.MaxFiles)
+	clipped := slices.Repeat([]string{`"` + strings.Repeat(`\"`, hostreport.MaxRefusedText) + `"`}, wire.MaxFiles)
 	for _, c := range []struct {
 		name   string
 		stdin  string
@@ -138,6 +141,9 @@ func TestReceiveAnswersWhatItsRunDidAndExitsOneUnlessEveryObjectLanded(t *testin
 		{name: "a document is refused and worded", stdin: good, rep: apply.Report{Dangers: []string{"a", "b"}, Pulled: hostspool.Pulled{
 			Grants: hostspool.Tally{verify.Refused: 1}, Refusals: []string{"grants document sha256:ab: bad\x00 signature"}}}, code: exitFail,
 			answer: `{"applied":"","dangers":2,"grants":{"refused":1},"records":{},"refused":["grants document sha256:ab: bad? signature"],"unread":0,"v":1}`},
+		{name: "the largest run of refusals is clipped to a line under the cap", stdin: good, rep: apply.Report{Pulled: hostspool.Pulled{
+			Grants: hostspool.Tally{verify.Refused: wire.MaxFiles}, Refusals: unclipped}}, code: exitFail,
+			answer: `{"applied":"","dangers":0,"grants":{"refused":16},"records":{},"refused":[` + strings.Join(clipped, ",") + `],"unread":0,"v":1}`},
 		{name: "a proof line is not read", stdin: good + proofLine(t), rep: apply.Report{Pulled: hostspool.Pulled{Grants: hostspool.Tally{verify.Accepted: 1}}},
 			code: exitFail, answer: `{"applied":"","dangers":0,"grants":{"accepted":1},"records":{},"refused":["line 2 was not read: a push carries no sync proof"],` +
 				`"unread":1,"v":1}`},
@@ -155,6 +161,9 @@ func TestReceiveAnswersWhatItsRunDidAndExitsOneUnlessEveryObjectLanded(t *testin
 			want := c.answer
 			if want != "" {
 				want += "\n"
+			}
+			if r.out.Len() > pushanswer.MaxAnswer {
+				t.Errorf("receive printed %d bytes with its LF, over the %d that spec/push.md allows", r.out.Len(), pushanswer.MaxAnswer)
 			}
 			if code != c.code || r.out.String() != want {
 				t.Errorf("receive exited %d (%s) printing %q; want %d printing %q", code, r.errOut.String(), r.out.String(), c.code, want)

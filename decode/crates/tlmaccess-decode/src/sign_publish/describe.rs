@@ -8,6 +8,7 @@
 //! order of the parts, and which documents the request holds.
 
 use std::collections::BTreeSet;
+use std::fmt::Display;
 
 use super::login::Login;
 use super::pair::Checked;
@@ -78,12 +79,17 @@ pub(super) fn describe(parts: &Parts<'_>) -> Result<Description, Refusal> {
 }
 
 /// `3 bundles`, or `1 bundle`.
-pub(crate) fn counted(count: usize, singular: &'static str, plural: &'static str) -> Text {
-    Text::join([
-        number(count),
-        Text::fixed(" "),
-        Text::fixed(if count == 1 { singular } else { plural }),
-    ])
+pub(crate) fn counted<N: Display + PartialEq + From<u8>>(
+    count: N,
+    singular: &'static str,
+    plural: &'static str,
+) -> Text {
+    let noun = if count == N::from(1) {
+        singular
+    } else {
+        plural
+    };
+    Text::join([number(count), Text::fixed(" "), Text::fixed(noun)])
 }
 
 fn reason(parts: &Parts<'_>) -> Text {

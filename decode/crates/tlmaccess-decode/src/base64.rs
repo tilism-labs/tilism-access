@@ -1,6 +1,7 @@
 //! Standard-alphabet base64 (RFC 4648 section 4), for the 2 jobs of key lines: reading the 1 spelling of a key's text,
-//! and writing a fingerprint. There is no crate for it, because a decoder that runs on what a person signs takes as few
-//! dependencies as it can (decode/deny.toml).
+//! and writing a fingerprint, and the URL-safe alphabet of its section 5 for the grammar of a console challenge
+//! (signin.md). There is no crate for it, because a decoder that runs on what a person signs takes as few dependencies
+//! as it can (decode/deny.toml).
 
 /// The base64 of `bytes`, with `=` padding.
 pub(crate) fn encode(bytes: &[u8]) -> String {
@@ -44,6 +45,33 @@ pub(crate) fn decode_canonical(text: &str) -> Option<Vec<u8>> {
         }
     }
     (encode(&out) == text).then_some(out)
+}
+
+/// Whether `text` is the 1 unpadded spelling of `len` bytes in the URL-safe alphabet of RFC 4648 section 5, which has
+/// `-` and `_` where the standard alphabet has `+` and `/`: exactly as many characters as the bytes need, and a last
+/// character whose unused trailing bits are zero, because each other text re-encodes to another.
+pub(crate) fn is_url_safe_unpadded(text: &str, len: usize) -> bool {
+    let bits = len * 8;
+    let chars = bits.div_ceil(6);
+    let unused = chars * 6 - bits;
+    text.len() == chars
+        && text
+            .bytes()
+            .all(|character| url_safe_value(character).is_some())
+        && text
+            .bytes()
+            .last()
+            .and_then(url_safe_value)
+            .is_none_or(|last| last & ((1 << unused) - 1) == 0)
+}
+
+fn url_safe_value(character: u8) -> Option<u32> {
+    match character {
+        b'-' => Some(62),
+        b'_' => Some(63),
+        b'+' | b'/' => None,
+        _ => value(character),
+    }
 }
 
 /// The character of the low 6 bits of `sextet`.

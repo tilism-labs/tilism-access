@@ -10,6 +10,8 @@ use std::fmt;
 
 use sha2::{Digest, Sha256};
 
+use crate::canonical::hex_digit;
+
 /// The 32 characters of Crockford's base32 in upper case, each at its index (pairing.md, "The code").
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 /// The characters of a code, which hold 40 bits at 5 bits each.
@@ -141,26 +143,20 @@ fn framed(out: &mut Vec<u8>, field: &[u8]) {
 /// its digits spell in `device-signin`.
 fn run_id_bytes(flow: Flow, run_id: &str) -> Result<Vec<u8>, RunIdFault> {
     let digits = run_id.as_bytes();
-    if digits.len() != RUN_ID_DIGITS
-        || !digits
-            .iter()
-            .all(|digit| matches!(digit, b'0'..=b'9' | b'a'..=b'f'))
-    {
+    if digits.len() != RUN_ID_DIGITS {
         return Err(RunIdFault);
     }
+    let values = digits
+        .iter()
+        .map(|&digit| hex_digit(digit))
+        .collect::<Option<Vec<u8>>>()
+        .ok_or(RunIdFault)?;
     if flow != Flow::DeviceSignin {
         return Ok(digits.to_vec());
     }
-    let value = |digit: u8| {
-        if digit.is_ascii_digit() {
-            digit - b'0'
-        } else {
-            digit - b'a' + 10
-        }
-    };
-    Ok(digits
+    Ok(values
         .chunks(2)
-        .map(|pair| value(pair[0]) << 4 | value(pair[1]))
+        .map(|pair| pair[0] << 4 | pair[1])
         .collect())
 }
 

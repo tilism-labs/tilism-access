@@ -24,17 +24,27 @@ func (a Approver) Deny(ctx context.Context, id string, note *string) error {
 		if err != nil {
 			return err
 		}
-		resp, err := coordinator.DenyRequest(ctx, sess.service, s.Tenant, sess.call, req)
-		if err != nil {
-			return fmt.Errorf("the denial could not be sent, so request %s%s may still be pending: %w", idPrefix, id, err)
+		if err := sendDenial(ctx, sess, s.Tenant, req); err != nil {
+			return err
 		}
-		if held(resp.GetVerdict()) {
-			say(a.Admin.Out, "Denied request %s%s.\n", idPrefix, id)
-			return nil
-		}
-		if text, ok := lostTo(resp.GetRefusal()); ok {
-			return fmt.Errorf("request %s%s was not denied: %s", idPrefix, id, text)
-		}
-		return fmt.Errorf("request %s%s was not denied: the coordination service refused with %s", idPrefix, id, resp.GetRefusal())
+		say(a.Admin.Out, "Denied request %s%s.\n", idPrefix, id)
+		return nil
 	})
+}
+
+// sendDenial sends req under the session's call token and is nil only when the service holds the denial. It is the 1 sender
+// of a denial, and prints nothing.
+func sendDenial(ctx context.Context, sess session, tenant string, req *ownerv1.DenyRequestRequest) error {
+	id := req.GetId()
+	resp, err := coordinator.DenyRequest(ctx, sess.service, tenant, sess.call, req)
+	if err != nil {
+		return fmt.Errorf("the denial could not be sent, so request %s%s may still be pending: %w", idPrefix, id, err)
+	}
+	if held(resp.GetVerdict()) {
+		return nil
+	}
+	if text, ok := lostTo(resp.GetRefusal()); ok {
+		return fmt.Errorf("request %s%s was not denied: %s", idPrefix, id, text)
+	}
+	return fmt.Errorf("request %s%s was not denied: the coordination service refused with %s", idPrefix, id, resp.GetRefusal())
 }

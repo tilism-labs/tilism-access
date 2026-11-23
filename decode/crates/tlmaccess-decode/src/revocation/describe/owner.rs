@@ -1,7 +1,10 @@
 //! The description of an owner record, which the admin key signs after the owner approves it. The owner reads the change
-//! sentence and not the details, which the prompt collapses, so the sentence leads with what gives access back, then
-//! counts what the record revokes by kind and names the strongest entries first, and says how many admin keys it needs.
-//! The details hold every entry.
+//! sentence and not the details, which the prompt collapses, so the sentence counts what the record revokes by kind and
+//! names the strongest entries first, and says how many admin keys it needs. The details hold every entry.
+//!
+//! A record with a `clear` or a `retire` is refused. Each gives back what an earlier record took away, and revocation.md's
+//! "Describing a record" has the describer name each entry that it ends from the named record, which the caller must
+//! send. This decoder is reached by `sign --message-stdin`, which carries no named record, so it holds none.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashSet};
@@ -51,8 +54,9 @@ impl Row<'_> {
     }
 }
 
-/// Describes an owner record, and refuses one for another tenant than the stored policy's and one that holds an entry
-/// that a host on the stored policy does not act on (see `Authority::judge_owner`).
+/// Describes an owner record. It refuses a record with a `clear` or a `retire` before anything else, one for another
+/// tenant than the stored policy's, and one that holds an entry that a host on the stored policy does not act on (see
+/// `Authority::judge_owner`).
 ///
 /// With no stored policy nothing is judged and the description says so, since the owner reads the record and approves
 /// it: its tenant is shown and not checked.
@@ -60,36 +64,25 @@ pub(super) fn describe(
     record: &Record,
     authority: Option<&Authority<'_>>,
 ) -> Result<Description, Refusal> {
+    if !record.clear.is_empty() || !record.retire.is_empty() {
+        return Err(Refusal::RevocationEndsUnseen);
+    }
     let rows = judge(record, authority).map_err(refuse(Role::Owner))?;
     let need = authority.map(|authority| authority.need(rows.iter().any(Row::touches_admin)));
     let mut details = record_details(record);
     details.extend(need.map(|need| Detail::labelled("signatures needed", need.text())));
     details.extend(rows.iter().enumerate().map(|(position, row)| {
         let text = entry::text(row.entry, row.judged.as_ref());
-        Detail::new(position_label("add ", position), text)
-    }));
-    details.extend(record.clear.iter().enumerate().map(|(position, clear)| {
-        let text = Text::join([
-            Text::fixed("ends entry "),
-            number(clear.index),
-            Text::fixed(" of the record "),
-            escape(&clear.record),
-        ]);
-        Detail::new(position_label("clear ", position), text)
-    }));
-    details.extend(record.retire.iter().enumerate().map(|(position, id)| {
-        let text = Text::join([
-            Text::fixed("drops the record "),
-            escape(id),
-            Text::fixed(" and all its entries"),
-        ]);
-        Detail::new(position_label("retire ", position), text)
+        Detail::new(Text::join([Text::fixed("add "), number(position)]), text)
     }));
     Description::new(
-        reason(record),
+        Text::join([
+            Text::fixed("publish a revocation record of "),
+            counted(record.add.len(), " entry", " entries"),
+        ]),
         Text::fixed("Revocation"),
         headline(record, authority.is_some()),
-        Some(change(record, &rows, need, authority)),
+        Some(change(&rows, need, authority)),
         details,
     )
 }
@@ -112,28 +105,6 @@ fn judge<'a>(record: &'a Record, authority: Option<&Authority<'a>>) -> Result<Ve
         .collect()
 }
 
-/// The label of the row that holds the entry at `position` of the list that `list` names.
-fn position_label(list: &'static str, position: usize) -> Text {
-    Text::join([Text::fixed(list), number(position)])
-}
-
-fn reason(record: &Record) -> Text {
-    let lists = [
-        (record.add.len(), " entry", " entries"),
-        (record.clear.len(), " clear", " clears"),
-        (record.retire.len(), " retire", " retires"),
-    ];
-    let present = lists
-        .into_iter()
-        .filter(|(count, ..)| *count > 0)
-        .map(|(count, one, many)| counted(count, one, many))
-        .collect();
-    Text::join([
-        Text::fixed("publish a revocation record of "),
-        sentence_list(present),
-    ])
-}
-
 fn headline(record: &Record, stored: bool) -> Text {
     let mut parts = vec![
         Text::fixed("This signs a revocation record for the tenant "),
@@ -150,44 +121,9 @@ fn headline(record: &Record, stored: bool) -> Text {
     Text::join(parts)
 }
 
-/// The change sentence: what gives access back, what the record revokes, and what it needs.
-fn change(
-    record: &Record,
-    rows: &[Row<'_>],
-    need: Option<Need>,
-    authority: Option<&Authority<'_>>,
-) -> Text {
-    let sentences = [
-        gives_back(record),
-        revokes(rows),
-        Some(needs(record, rows, need, authority)),
-    ];
-    joined(" ", sentences.into_iter().flatten())
-}
-
-/// What the clears and the retires end, which gives back what the earlier records took away.
-fn gives_back(record: &Record) -> Option<Text> {
-    let mut ended = Vec::new();
-    if !record.clear.is_empty() {
-        ended.push(Text::join([
-            Text::fixed("clears "),
-            counted(record.clear.len(), " entry", " entries"),
-            Text::fixed(" of earlier records"),
-        ]));
-    }
-    if !record.retire.is_empty() {
-        ended.push(Text::join([
-            Text::fixed("retires "),
-            counted(record.retire.len(), " record", " records"),
-        ]));
-    }
-    (!ended.is_empty()).then(|| {
-        Text::join([
-            Text::fixed("It ends earlier revocations, which gives that access back: it "),
-            sentence_list(ended),
-            Text::fixed("."),
-        ])
-    })
+/// The change sentence: what the record revokes, and what it needs.
+fn change(rows: &[Row<'_>], need: Option<Need>, authority: Option<&Authority<'_>>) -> Text {
+    joined(" ", [revokes(rows), needs(rows, need, authority)])
 }
 
 /// The rows that the change sentence names, strongest first: every CA key, and the `NAMED` strongest of the other rows,
@@ -216,11 +152,9 @@ fn named_rows<'r, 'a>(rows: &'r [Row<'a>]) -> Vec<&'r Row<'a>> {
 }
 
 /// What the entries revoke, counted by kind, and the strongest of them by name: those that touch admin access and the
-/// keys of CAs first, and then keys, principals, lines, IDs and serials.
-fn revokes(rows: &[Row<'_>]) -> Option<Text> {
-    if rows.is_empty() {
-        return None;
-    }
+/// keys of CAs first, and then keys, principals, lines, IDs and serials. `rows` is never empty, because a record with
+/// no `clear` and no `retire` has at least 1 entry (revocation.md, "The revocation record object").
+fn revokes(rows: &[Row<'_>]) -> Text {
     let mut kinds: BTreeMap<Kind, usize> = BTreeMap::new();
     for row in rows {
         *kinds.entry(Kind::of(&row.entry.shape)).or_default() += 1;
@@ -238,7 +172,7 @@ fn revokes(rows: &[Row<'_>]) -> Option<Text> {
             Text::fixed(" more, which the details list"),
         ]));
     }
-    Some(Text::join([
+    Text::join([
         Text::fixed("It revokes "),
         sentence_list(
             kinds
@@ -249,20 +183,14 @@ fn revokes(rows: &[Row<'_>]) -> Option<Text> {
         Text::fixed(", the strongest first: "),
         joined("; ", listed),
         Text::fixed("."),
-    ]))
+    ])
 }
 
 /// How many admin keys the record needs, or that nothing can be said without a stored policy.
 ///
-/// A clear or a retire needs as many signatures as the entry or record that it names, which this cannot see, so it is
-/// said to need up to the threshold. The stored policy says nothing of the admin principals of a server's accounts, so a
+/// The stored policy says nothing of the admin principals of a server's accounts, so a
 /// principal entry may need the threshold at a host that treats the principal as an admin principal.
-fn needs(
-    record: &Record,
-    rows: &[Row<'_>],
-    need: Option<Need>,
-    authority: Option<&Authority<'_>>,
-) -> Text {
+fn needs(rows: &[Row<'_>], need: Option<Need>, authority: Option<&Authority<'_>>) -> Text {
     let (Some(need), Some(authority)) = (need, authority) else {
         return Text::fixed(
             "No policy is stored on this Mac, so this cannot say how many admin keys the record needs, or whether it names an admin key or a break-glass key.",
@@ -273,15 +201,6 @@ fn needs(
         need.text(),
         Text::fixed(" of the stored policy to sign it."),
     ];
-    if !record.clear.is_empty() || !record.retire.is_empty() {
-        parts.extend([
-            Text::fixed(
-                " A clear or a retire needs as many as the entry or record that it names, up to ",
-            ),
-            number(authority.threshold()),
-            Text::fixed("."),
-        ]);
-    }
     let names_principal = rows.iter().any(|row| row.entry.shape.principal().is_some());
     if names_principal && need.signatures < authority.threshold() {
         parts.push(Text::fixed(

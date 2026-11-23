@@ -67,6 +67,8 @@ func TestParseRefusesEveryNonEnvelope(t *testing.T) {
 		{"a build over MaxBuild", strings.Replace(okLine, `"b"`, `"`+strings.Repeat("b", MaxBuild+1)+`"`, 1), nil, "a build ID of 129 bytes"},
 		{"a grants file with a proof", `{"body":{"object":"AA==","proof":"AA=="},` + okTail, nil, "optional sigs"},
 		{"a sync file with an object", `{"body":{"object":"AA==","proof":"AA==","sig":"AA=="},"build":"b","kind":"sync","v":1}`, nil, "exactly proof and sig"},
+		{"an object written empty", `{"body":{"object":""},` + okTail, canon.ErrNotCanonical, ""},
+		{"a body with no object", `{"body":{},` + okTail, nil, "optional sigs"},
 		{"an empty signature", `{"body":{"object":"AA==","sigs":[""]},` + okTail, nil, "empty or not base64"},
 		{"base64 with a line break", strings.Replace(okLine, `AA==`, `AA\n==`, 1), nil, "line break"},
 		{"base64 with stray bits", strings.Replace(okLine, `AA==`, `AB==`, 1), nil, "not base64"},

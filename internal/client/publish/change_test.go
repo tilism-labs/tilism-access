@@ -91,6 +91,11 @@ func TestAPublishThatNeedsMoreKeysThanItSignsWithIsKeptAndSendsNothing(t *testin
 			w.setState(t, func(s *keys.State) { s.Require = 2 })
 			return w, changedFile
 		}, nil, []string{"needs your recovery key backup-1 to sign it as well", "No command adds that key's signature to a kept change yet", "and then run tilism key require 1"}},
+		{"a lowering of the threshold that also lacks admin keys", func(t *testing.T) (*world, string) {
+			w := thresholdTwoWorld(t)
+			w.setState(t, func(s *keys.State) { s.Require = 1 })
+			return w, changedFile
+		}, nil, append([]string{"and then run tilism key require 2 to take back the change of the threshold"}, needsAKey...)},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

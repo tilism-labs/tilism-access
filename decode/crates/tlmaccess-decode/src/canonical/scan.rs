@@ -130,7 +130,8 @@ fn unescape_control(s: &[u8]) -> Option<(char, usize)> {
     Some((char::from(code), 6))
 }
 
-const fn hex_digit(c: u8) -> Option<u8> {
+/// The value of a lower-case hexadecimal digit, and `None` for any other byte, upper case included.
+pub(crate) const fn hex_digit(c: u8) -> Option<u8> {
     match c {
         b'0'..=b'9' => Some(c - b'0'),
         b'a'..=b'f' => Some(c - b'a' + 10),

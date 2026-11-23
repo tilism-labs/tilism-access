@@ -50,7 +50,7 @@ use crate::document::{Fault as DocumentFault, decoded};
 use crate::head::BundleHead;
 use crate::names::hash_text;
 use crate::policy::{Doc as PolicyDoc, Stored as StoredPolicy};
-use crate::refusal::{BundleChainFault, BundleTieFault, Refusal};
+use crate::refusal::{BundleChainFault, BundleTieFault, Refusal, TiedPolicy};
 use crate::request::Context;
 use crate::sshsig::Request;
 
@@ -66,15 +66,16 @@ use crate::sshsig::Request;
 /// context's store gives when it fails.
 pub(crate) fn describe(context: &Context, request: &Request<'_>) -> Result<Decoded, Refusal> {
     let next = read_request(request)?;
-    let policy = context
-        .policy
-        .as_ref()
-        .ok_or(Refusal::BundleTie(BundleTieFault::NoPolicy))?;
+    let policy = context.policy.as_ref().ok_or(Refusal::BundleTie(
+        TiedPolicy::Stored,
+        BundleTieFault::NoPolicy,
+    ))?;
     let described = describe_under(
         context,
         next,
         request.message,
         StoredPolicy::open(policy)?.doc(),
+        TiedPolicy::Stored,
     )?;
     let server = described.grants.doc().server.clone();
     Ok(
@@ -118,8 +119,9 @@ pub(crate) struct Described {
 
 /// Ties `next`, which was read from `message`, to `policy`, which is the policy that the document is the compile of,
 /// and describes it against the base that the context's store holds for its server, or in full when it has none that
-/// the document follows or replaces. [`describe`] is this for the stored policy of the context, and a request that
-/// signs a policy beside its grants documents calls it for the policy of the same request.
+/// the document follows or replaces. `tied` says which policy `policy` is, for the refusal: [`describe`] is this for the
+/// stored policy of the context, and a request that signs a policy beside its grants documents calls it for the policy
+/// of the same request.
 ///
 /// # Errors
 ///
@@ -131,9 +133,10 @@ pub(crate) fn describe_under(
     next: Grants,
     message: &[u8],
     policy: &PolicyDoc,
+    tied: TiedPolicy,
 ) -> Result<Described, Refusal> {
     let doc = next.doc();
-    tie::check(doc, policy)?;
+    tie::check(doc, policy).map_err(|fault| Refusal::BundleTie(tied, fault))?;
     if doc.expires <= context.now {
         return Err(Refusal::BundleChain(BundleChainFault::Expired));
     }

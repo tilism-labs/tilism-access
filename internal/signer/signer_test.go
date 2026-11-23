@@ -68,6 +68,7 @@ func TestConformanceTableAgainstSignertest(t *testing.T) {
 		op        func(s ssh.Signer) error
 		wantErr   error
 		wantText  string
+		notErr    error
 		noSignRun bool
 	}{
 		{name: "a correct helper's signatures verify under the pinned key", op: func(s ssh.Signer) error {
@@ -86,7 +87,12 @@ func TestConformanceTableAgainstSignertest(t *testing.T) {
 			_, err = sshsig.Verify([]ssh.PublicKey{s.PublicKey()}, "test-ns", msg, armored)
 			return err
 		}},
-		{name: "a helper that exits non-zero gives an error that shows its stderr", fault: signertest.FaultFail, op: plain, wantErr: ErrHelper, wantText: "refused"},
+		{name: "a helper that exits non-zero gives an error that shows its stderr, and is no owner's denial", fault: signertest.FaultFail, op: plain, wantErr: ErrHelper, wantText: "refused", notErr: ErrOwnerDenied},
+		{name: "a helper whose owner declined, with status 3, is the owner's denial and a helper failure", fault: signertest.FaultOwnerDenied, op: plain, wantErr: ErrOwnerDenied, wantText: "denied by the owner"},
+		{name: "a helper whose owner declined, with status 1, is the owner's denial as well", fault: signertest.FaultOwnerDeniedStatus1, op: plain, wantErr: ErrOwnerDenied},
+		{name: "a helper whose owner declined is also a helper failure for a caller that does not read the answer", fault: signertest.FaultOwnerDenied, op: plain, wantErr: ErrHelper},
+		{name: "an answer that does not start the stderr is no owner's denial", fault: signertest.FaultDeniedNotFirst, op: plain, wantErr: ErrHelper, notErr: ErrOwnerDenied},
+		{name: "the answer to the signing of an SSHSIG is any other failure", fault: signertest.FaultOwnerDenied, op: func(s ssh.Signer) error { _, err := sshsig.Sign(s, "test-ns", msg); return err }, wantErr: ErrHelper, notErr: ErrOwnerDenied},
 		{name: "a helper that writes garbage signs nothing", fault: signertest.FaultGarbage, op: plain, wantErr: ErrHelperOutput},
 		{name: "a helper that wraps its answer over 2 lines signs nothing", fault: signertest.FaultTwoLines, op: plain, wantErr: ErrHelperOutput},
 		{name: "a helper that writes more than 64 KiB signs nothing", fault: signertest.FaultHuge, op: plain, wantErr: ErrHelperOutput},
@@ -120,6 +126,9 @@ func TestConformanceTableAgainstSignertest(t *testing.T) {
 				err = r.op(s)
 				if !errors.Is(err, r.wantErr) {
 					t.Fatalf("got %v, want %v", err, r.wantErr)
+				}
+				if r.notErr != nil && errors.Is(err, r.notErr) {
+					t.Errorf("got %v, which is %v", err, r.notErr)
 				}
 				if err != nil && !strings.Contains(err.Error(), r.wantText) {
 					t.Errorf("error %q lacks %q", err, r.wantText)

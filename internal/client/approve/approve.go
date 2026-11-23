@@ -22,6 +22,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/publish"
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/sigdoc"
+	"github.com/tilism-labs/tilism-access/internal/signer"
 	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
 	"github.com/tilism-labs/tilism-access/pkg/approval"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
@@ -50,6 +51,9 @@ var (
 	ErrChangeID = errors.New("changes are not built yet")
 	ErrNotFound = errors.New("no pending request that an agent of your policy signed has that ID")
 	ErrDeclined = errors.New("not confirmed, so nothing was signed")
+	// ErrDeniedInHelper is an approval that the owner declined on purpose in the signing helper's prompt, which was sent as a
+	// denial. It is no failure of the signer: the request is denied, and nothing was signed.
+	ErrDeniedInHelper = errors.New("you declined in your signing helper")
 
 	errNoPolicy = errors.New("this device follows no published policy, so it can't tell which agent signed a request. Run tilism publish first")
 )
@@ -124,7 +128,9 @@ func ParseID(arg string) (string, error) {
 func FormatID(id string) string { return idPrefix + id }
 
 // Approve signs and sends the certificate for request id under the owner lock. Every refusal comes before the admin key is
-// asked for anything, and a request whose signed certificate was never sent is sent again and signed no second time.
+// asked for anything, and a request whose signed certificate was never sent is sent again and signed no second time. The
+// signer is asked only for a request with no signed line, so a helper's `denied by the owner` never denies a request that this
+// device approved.
 func (a Approver) Approve(ctx context.Context, id string) error {
 	if !a.Admin.Terminal && !a.Yes {
 		return ErrNoTerminal
@@ -156,6 +162,9 @@ func (a Approver) Approve(ctx context.Context, id string) error {
 			return err
 		}
 		cert, err := a.sign(g, head.Doc(), s.Tenant, req)
+		if errors.Is(err, signer.ErrOwnerDenied) {
+			return a.denyForOwner(ctx, sess, s.Tenant, req.ID)
+		}
 		if err != nil {
 			return err
 		}
@@ -255,6 +264,16 @@ func (a Approver) sign(g *gate.Gate, d policydoc.Doc, tenant string, req agentdo
 		return nil, fmt.Errorf("the certificate that was signed is not one that your policy allows, so it was not kept or sent: %w", err)
 	}
 	return cert, nil
+}
+
+// denyForOwner answers a helper whose owner declined the certificate's prompt on purpose: it denies request id with no note
+// and no second question, and returns [ErrDeniedInHelper] when the service holds the denial. A denial that could not be sent
+// leaves the request pending, and the error says so.
+func (a Approver) denyForOwner(ctx context.Context, sess session, tenant, id string) error {
+	if err := sendDenial(ctx, sess, tenant, &ownerv1.DenyRequestRequest{Id: id}); err != nil {
+		return fmt.Errorf("you declined in your signing helper, and nothing was signed. %w", err)
+	}
+	return fmt.Errorf("%w: request %s%s is denied, and nothing was signed", ErrDeniedInHelper, idPrefix, id)
 }
 
 func (a Approver) post(ctx context.Context, j *approvaljournal.Journal, req agentdoc.Request, serial uint64, upload approvaljournal.Upload) error {

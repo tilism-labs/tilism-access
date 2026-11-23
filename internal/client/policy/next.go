@@ -28,10 +28,13 @@ func NextSources(s keys.State, head policydoc.Doc, headHash string, now time.Tim
 			admin = append(admin, policydoc.AdminKey{Key: k.Pub, Label: k.Label, Kind: k.Kind})
 		}
 	}
+	// The console URL is [Carried]'s alone, so that [Sources.Services] holds no second copy of it for [Sources.setOn] to overwrite.
+	services := head.Services
+	services.ConsoleURL = ""
 	return Sources{
 		Tenant: s.Tenant, Version: head.Version + 1, Previous: headHash, Expires: now.Add(life).Unix(),
 		AdminKeys: policydoc.NewList(admin...), AdminThreshold: cmp.Or(s.Require, head.AdminThreshold), ReadKeys: nextReadKeys(s, head.ReadKeys, removed),
-		RoutineCA: head.RoutineCA, RoutineCAOperator: head.RoutineCAOperator, CAHost: head.CAHost, Services: head.Services,
+		RoutineCA: head.RoutineCA, RoutineCAOperator: head.RoutineCAOperator, CAHost: head.CAHost, Services: services,
 		Carried: carriedFrom(head),
 	}
 }

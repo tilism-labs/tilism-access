@@ -20,7 +20,7 @@ use crate::description::{Description, Detail};
 use crate::document::decoded;
 use crate::names::hash_text;
 use crate::policy::{Doc, Stored};
-use crate::refusal::{Refusal, TieFault};
+use crate::refusal::{Refusal, TieFault, TiedPolicy};
 use crate::request::Context;
 use crate::sshsig::Request;
 use crate::text::{Text, escape};
@@ -37,9 +37,14 @@ pub(crate) fn describe(context: &Context, request: &Request<'_>) -> Result<Decod
     let head = context
         .policy
         .as_ref()
-        .ok_or(Refusal::KeyListTie(TieFault::NoPolicy))?;
+        .ok_or(Refusal::KeyListTie(TiedPolicy::Stored, TieFault::NoPolicy))?;
     let stored = Stored::open(head)?;
-    tie(stored.doc(), head.hash(), request.message)?;
+    tie(
+        stored.doc(),
+        head.hash(),
+        request.message,
+        TiedPolicy::Stored,
+    )?;
     let description = description(&list)?;
     Ok(decoded(NAMESPACE, request, description))
 }
@@ -56,16 +61,21 @@ pub(crate) fn read(request: &Request<'_>) -> Result<KeyList, Refusal> {
 
 /// Holds `message`, a key list, to being the list of the policy `doc` whose bytes hash to `policy_hash`: the list that
 /// the policy gives, in 1 comparison of bytes, which covers the tenant, the version, the hash and the keys with their
-/// order.
+/// order. `tied` says which policy `doc` is, for the refusal.
 ///
 /// # Errors
 ///
 /// [`Refusal::KeyListTie`] for a list that differs.
-pub(crate) fn tie(doc: &Doc, policy_hash: &[u8; 32], message: &[u8]) -> Result<(), Refusal> {
+pub(crate) fn tie(
+    doc: &Doc,
+    policy_hash: &[u8; 32],
+    message: &[u8],
+    tied: TiedPolicy,
+) -> Result<(), Refusal> {
     if KeyList::of(doc, &hash_text(policy_hash)).encode() == message {
         Ok(())
     } else {
-        Err(Refusal::KeyListTie(TieFault::Differs))
+        Err(Refusal::KeyListTie(tied, TieFault::Differs))
     }
 }
 

@@ -197,6 +197,7 @@ The table lists every namespace in which a tilism component signs or verifies, a
 | `tlmaccess-call` | a call token | a key that the verifier's policy trusts, as `readauth.md` describes | `readauth.md` |
 | `tlmaccess-console` | a console sign-in token, from v0.2 | 1 admin key of the tenant's policy head | `signin.md` |
 | `tlmaccess-signin-method` | a sign-in method change document, from v0.2 | 1 admin key of the tenant's policy head, or of its anchor before it has a head | `signin.md` |
+| `tlmaccess-signup` | the sign-up claims, from v0.2 | every admin key of the anchor that the sign-up sends | `signin.md` |
 | `tlmaccess-key-check` | a key check, which no other component reads | the owner's own new or existing admin key, on the owner's device | this file |
 | `tlmaccess-audit-head` | a head of a tenant's activity log | the tenant's audit-head key, which the coordinator holds | `auditlog.md` |
 | `tlmaccess-release` | a release's `SHA256SUMS` | the release key pinned in the binary that checks it | the release process, outside this specification |

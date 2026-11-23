@@ -56,8 +56,8 @@ pub(crate) fn verify_field(key: &crate::KeyLine, field: &[u8], data: &[u8]) -> R
 pub(crate) const MAGIC: &[u8] = b"SSHSIG";
 
 /// Refuses `to_sign`, which a call signs as the bytes to sign of a certificate, when it starts with [`MAGIC`], so that no
-/// SSHSIG is ever signed without its message check (signer.md, "`sign`"). The stdin of a plain `sign` and the login
-/// certificate of a publish are both signed that way.
+/// SSHSIG is ever signed without its message check (signer.md, "`sign`"). The stdin of a plain `sign`, the login
+/// certificate of a publish and each certificate of `sign-host-certs` are all signed that way.
 ///
 /// # Errors
 ///

@@ -145,7 +145,7 @@ func Awaits(head, doc policydoc.Doc, short error) string {
 	case s.Count == 2 && len(head.RecoveryKeys()) == 0:
 		return "designates a recovery key, which only your first policy or a recovery key's signature can do, and your policy has no recovery key, so no key can sign it and it can only be dropped"
 	case s.Count == 2:
-		return fmt.Sprintf("needs your recovery key %s to sign it as well, because it changes your recovery keys or your admin threshold", strings.Join(recoveryLabels(head), " or "))
+		return fmt.Sprintf("needs your recovery key %s to sign it as well, because it changes your recovery keys, your admin threshold or your console", strings.Join(recoveryLabels(head), " or "))
 	case s.Count == 3:
 		return fmt.Sprintf("needs %d of the admin keys that it names to sign it, so a key that it adds signs it as well", doc.AdminThreshold)
 	}

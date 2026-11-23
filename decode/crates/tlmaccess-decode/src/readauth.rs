@@ -46,9 +46,11 @@ static CALL_FIELDS: [Field; 6] = [
     Field::required("proc", Schema::Str),
 ];
 
-/// The caps of a document, which are those of `pkg/readauth` and are small because the signer of a token is a key that
-/// the verifier has not found yet. The call token has 1 more entry and value, and 128 more bytes.
-const fn limits(max_bytes: usize, fields: usize) -> Limits {
+/// The caps of a document of `fields` entries and at most `max_bytes` bytes, which are small because the signer of a token
+/// is a key that the verifier has not found yet (readauth.md, "Limits of the document"). The call token has 1 more entry
+/// and value than the read token, and 128 more bytes, and the console sign-in token of signin.md takes these caps with
+/// its own size and counts.
+pub(crate) const fn limits(max_bytes: usize, fields: usize) -> Limits {
     Limits {
         max_bytes,
         max_depth: 1,
@@ -117,11 +119,8 @@ impl<'a> Claims<'a> {
         })
     }
 
-    /// Holds the claims to their grammars, to the lifetime, to the helper's clock and to the key of this call. The
-    /// refusal is the sentence of the first claim that fails, and it never holds a time.
-    ///
-    /// Only the lifetime and the clock bound the times, because readauth.md lets `exp` and `iat` be negative, so a time
-    /// that no calendar date holds is shown as its seconds.
+    /// Holds the claims to their grammars and to the [`Window`]. The refusal is the sentence of the first claim that
+    /// fails, and it never holds a time.
     fn check(&self, context: &Context) -> Result<Checked<'a>, &'static str> {
         let audience = check_audience(self.aud)
             .map_err(|_| "the audience is not a tenant, a service URL and a pin")?;
@@ -130,42 +129,82 @@ impl<'a> Claims<'a> {
         if let Some(body) = self.body {
             check_hash(body).map_err(|_| "the body is not a SHA-256 hash")?;
         }
-        let lifetime = self
-            .exp
-            .checked_sub(self.iat)
-            .filter(|lifetime| (1..=MAX_LIFETIME).contains(lifetime))
-            .and_then(|lifetime| u64::try_from(lifetime).ok())
-            .ok_or("the lifetime is not 1 to 300 seconds")?;
-        // The verifier refuses a token whose `iat` is more than 30 seconds past its clock, and one whose `exp` is not
-        // past it (readauth.md:160), and a signer writes `iat` as its own clock (readauth.md:126), so an honest token
-        // passes. `saturating_add` keeps a clock at the top of `i64` from wrapping.
-        if self.iat > context.now.saturating_add(MAX_AHEAD) {
-            return Err("the token starts more than 30 seconds from now");
-        }
-        if self.exp <= context.now {
-            return Err("the token has already ended");
-        }
-        // The claim selects the verifier's key, so a token that names another key than the one that signs it is one that
-        // no verifier would accept as this call's.
-        if self.key != context.key.fingerprint() {
-            return Err("the key is not the fingerprint of the key of this call");
-        }
-        Ok(Checked {
-            audience,
-            lifetime,
-            issued: signed_moment(self.iat),
-            expires: signed_moment(self.exp),
-        })
+        let window = Window::check(context, self.iat, self.exp, self.key)?;
+        Ok(Checked { audience, window })
     }
 }
 
 /// What the claims settle once they pass, in the form that the owner reads.
 struct Checked<'a> {
     audience: Audience<'a>,
+    window: Window,
+}
+
+/// The times of a token and the key that it names, once they pass, in the form that the owner reads. A read token, a
+/// call token and a console sign-in token (signin.md, step 4 of "Checking a token") are held to them alike.
+pub(crate) struct Window {
     /// In seconds.
     lifetime: u64,
+    /// The fingerprint of the key of this call, which [`Window::check`] held the token's `key` to, so that a row of
+    /// `signed by` shows only a key that was checked.
+    signer: Text,
     issued: Text,
     expires: Text,
+}
+
+impl Window {
+    /// Holds `iat` and `exp` to a lifetime of 1 to 300 seconds and to the helper's clock, and `key` to the fingerprint
+    /// of the key of this call. The refusal is the sentence of the first that fails, and it never holds a time.
+    ///
+    /// Only the lifetime and the clock bound the times, because readauth.md lets `exp` and `iat` be negative, so a time
+    /// that no calendar date holds is shown as its seconds.
+    pub(crate) fn check(
+        context: &Context,
+        iat: i64,
+        exp: i64,
+        key: &str,
+    ) -> Result<Self, &'static str> {
+        let lifetime = exp
+            .checked_sub(iat)
+            .filter(|lifetime| (1..=MAX_LIFETIME).contains(lifetime))
+            .and_then(|lifetime| u64::try_from(lifetime).ok())
+            .ok_or("the lifetime is not 1 to 300 seconds")?;
+        // The verifier refuses a token whose `iat` is more than 30 seconds past its clock, and one whose `exp` is not
+        // past it (readauth.md:160), and a signer writes `iat` as its own clock (readauth.md:126), so an honest token
+        // passes. `saturating_add` keeps a clock at the top of `i64` from wrapping.
+        if iat > context.now.saturating_add(MAX_AHEAD) {
+            return Err("the token starts more than 30 seconds from now");
+        }
+        if exp <= context.now {
+            return Err("the token has already ended");
+        }
+        // The claim selects the verifier's key, so a token that names another key than the one that signs it is one that
+        // no verifier would accept as this call's.
+        if key != context.key.fingerprint() {
+            return Err("the key is not the fingerprint of the key of this call");
+        }
+        Ok(Self {
+            lifetime,
+            signer: escape(key),
+            issued: signed_moment(iat),
+            expires: signed_moment(exp),
+        })
+    }
+
+    /// When the token stops being valid, as the owner reads it.
+    pub(crate) fn expires(&self) -> Text {
+        self.expires.clone()
+    }
+
+    /// The rows of the key that signs and of the times, which every token's details end with.
+    pub(crate) fn details(self) -> [Detail; 4] {
+        [
+            Detail::labelled("signed by", self.signer),
+            Detail::labelled("issued", self.issued),
+            Detail::labelled("expires", self.expires),
+            Detail::labelled("lifetime", escape(&utc::duration(self.lifetime))),
+        ]
+    }
 }
 
 pub(crate) fn describe_read(context: &Context, request: &Request<'_>) -> Result<Decoded, Refusal> {
@@ -192,7 +231,7 @@ fn describe(kind: &Kind, context: &Context, request: &Request<'_>) -> Result<Dec
             Text::fixed("This signs a token that lets whoever holds it call "),
             escape(claims.procedure),
             Text::fixed(kind.scope),
-            checked.expires.clone(),
+            checked.window.expires(),
             Text::fixed("."),
         ]),
         claims.body.map(|body| {
@@ -211,24 +250,27 @@ fn describe(kind: &Kind, context: &Context, request: &Request<'_>) -> Result<Dec
 
 /// Every claim, with the procedure first and the audience split into its parts.
 fn details(claims: &Claims<'_>, checked: Checked<'_>) -> Vec<Detail> {
-    let row = |label: &'static str, value: &str| Detail::labelled(label, escape(value));
+    let mut rows = vec![Detail::labelled("procedure", escape(claims.procedure))];
+    rows.extend(audience_details(checked.audience));
+    rows.extend(
+        claims
+            .body
+            .map(|body| Detail::labelled("body hash", escape(body))),
+    );
+    rows.extend(checked.window.details());
+    rows
+}
+
+/// The rows of an audience, split into its parts: the coordination service, the tenant and the pin.
+pub(crate) fn audience_details(audience: Audience<'_>) -> [Detail; 3] {
     let Audience {
         tenant,
         service,
         pin,
-    } = checked.audience;
-    let mut rows = vec![
-        row("procedure", claims.procedure),
-        row("service", service),
-        row("tenant", tenant),
-        row("pin", pin),
-    ];
-    rows.extend(claims.body.map(|body| row("body hash", body)));
-    rows.extend([
-        row("signed by", claims.key),
-        Detail::labelled("issued", checked.issued),
-        Detail::labelled("expires", checked.expires),
-        row("lifetime", &utc::duration(checked.lifetime)),
-    ]);
-    rows
+    } = audience;
+    [
+        Detail::labelled("service", escape(service)),
+        Detail::labelled("tenant", escape(tenant)),
+        Detail::labelled("pin", escape(pin)),
+    ]
 }

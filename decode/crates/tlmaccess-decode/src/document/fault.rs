@@ -109,7 +109,7 @@ impl Fault {
 /// on a document that was well formed.
 impl From<canonical::Error> for Fault {
     fn from(error: canonical::Error) -> Self {
-        Self::new(Reason::Document(error.reason()), &error.to_string())
+        Self::new(Reason::Document(error.reason()), &error.sentence())
     }
 }
 

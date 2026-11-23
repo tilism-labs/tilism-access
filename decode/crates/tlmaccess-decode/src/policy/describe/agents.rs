@@ -2,13 +2,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::report::{Kind, Report};
+use super::report::{Action, Kind, Report};
 use crate::KeyLine;
 use crate::change::{Delta, Shown, by_name, push_named, which_differ};
 use crate::decoded::AgentKey;
 use crate::policy::document::GrantKind;
 use crate::policy::{Agent, Doc};
-use crate::show::{fields, joined, key, optional, sentence_list, target};
+use crate::show::{addresses, fields, joined, key, sentence_list, target};
 use crate::text::{Text, escape};
 use crate::texts;
 
@@ -109,14 +109,15 @@ fn access(on: &[RoleOn<'_>]) -> Text {
     )
 }
 
-/// Writes a row for each agent that is added, removed, or has another key or `from`, and gives back the keys that the
-/// owner's device must pair: the key of each agent that is added and the new key of each agent whose key is replaced, by
-/// agent name. The rows, the keys and the change sentence's naming of those agents all come from the 1 comparison of the
-/// agents, so they cannot disagree.
+/// Writes a row for each agent that is added, removed, or has another key or `from`, names each kept agent whose `from`
+/// widens, and gives back the keys that the owner's device must pair: the key of each agent that is added and the new key
+/// of each agent whose key is replaced, by agent name. The rows, the keys and the change sentence's naming of those agents
+/// all come from the 1 comparison of the agents, so they cannot disagree.
 pub(super) fn compare(report: &mut Report, old: &Doc, new: &Doc) -> Vec<AgentKey> {
     let delta = Delta::between(&by_name(&old.agents), &by_name(&new.agents));
     let arrivals = arriving(&delta);
     name_arrivals(report, new, &arrivals);
+    name_widening(report, &delta);
     let keys = arrivals
         .iter()
         .map(|arrival| AgentKey::new(arrival.name, &arrival.agent.key))
@@ -155,6 +156,40 @@ fn name_arrivals(report: &mut Report, doc: &Doc, arrivals: &[Arrival<'_>]) {
     }
 }
 
+/// Names in the change sentence each kept agent whose `from` lets its certificates be used from more addresses, with the
+/// addresses it now has. The row of the agent says only that it differs in `from`, which reads the same for a narrowing.
+fn name_widening(report: &mut Report, delta: &Delta<'_, String, Agent>) {
+    for (name, was, now) in &delta.kept {
+        if from_widens(was.from.as_deref(), now.from.as_deref()) {
+            report.note(
+                Kind::Agents,
+                Action::Changed,
+                Text::join([
+                    Text::fixed("agent "),
+                    escape(name),
+                    Text::fixed(" (from, now "),
+                    addresses(now.from.as_deref()),
+                    Text::fixed(")"),
+                ]),
+            );
+        }
+    }
+}
+
+/// Whether the from list `new` allows an address that `old` did not. An absent `from` means any address (policydoc.md,
+/// "The agent object"), so removing it widens, and a list widens when it has an item that `old` lacks. Each address
+/// and prefix has 1 spelling, so the items compare as text. A list that trades a prefix for a host inside it counts as
+/// wider, which says more than the change does and never less.
+fn from_widens(old: Option<&str>, new: Option<&str>) -> bool {
+    match (old, new) {
+        (None, _) => false,
+        (Some(_), None) => true,
+        (Some(old), Some(new)) => new
+            .split(',')
+            .any(|item| !old.split(',').any(|was| was == item)),
+    }
+}
+
 /// Whether `new` is another key than `old`, which `Shown::differing` and the keys that need pairing both ask. Keys are
 /// compared by identity because the pairing code binds the key that the join carries, and a FIDO twin of a key is the
 /// same holder, so swapping a key for its twin brings in nobody for the owner to pair with.
@@ -166,7 +201,7 @@ impl Shown for Agent {
     fn show(&self) -> Text {
         fields([
             ("key", key(&self.key)),
-            ("from", optional(self.from.as_deref())),
+            ("from", addresses(self.from.as_deref())),
         ])
     }
 

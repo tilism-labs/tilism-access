@@ -76,6 +76,7 @@ func sealedLine(t *testing.T, signer ssh.Signer, r hostreport.AppliedReport) []b
 func TestHostPushConfirmsOnlyWhatTheSignedReportSays(t *testing.T) {
 	const (
 		noLandedRecord = `{"applied":"","dangers":0,"grants":{"accepted":1},"records":{"failed":1},"refused":[],"unread":0,"v":1}`
+		deferredRecord = `{"applied":"","dangers":0,"grants":{"accepted":1},"records":{"deferred":1},"refused":[],"unread":0,"v":1}`
 		grantFailed    = `{"applied":"","dangers":0,"grants":{"failed":1},"records":{},"refused":[],"unread":0,"v":1}`
 		lineUnread     = `{"applied":"","dangers":0,"grants":{"accepted":1},"records":{},"refused":[],"unread":1,"v":1}`
 		dangerLeft     = `{"applied":"","dangers":1,"grants":{"accepted":1},"records":{},"refused":[],"unread":0,"v":1}`
@@ -166,6 +167,10 @@ func TestHostPushConfirmsOnlyWhatTheSignedReportSays(t *testing.T) {
 			chain: func(t *testing.T) held.Chain {
 				return held.Chain{Grants: []held.Document{document(t, 7, 1000)}, Records: []held.Record{record(t, 1)}}
 			}, want: []string{"web1: applied v7", "records 1 failed"}, applied: true},
+		{name: "an answer that defers a record that the sent document is for, beside a report of that document", answer: deferredRecord,
+			chain: func(t *testing.T) held.Chain {
+				return held.Chain{Grants: []held.Document{document(t, 7, 1000)}, Records: []held.Record{record(t, 1)}}
+			}, want: []string{"web1: applied v7", "records 1 deferred"}, applied: true},
 		{name: "an answer that says a grants document failed, beside a report of the sent document", answer: grantFailed,
 			want: []string{"web1: applied v7", "grants 1 failed"}, applied: true},
 		{name: "an answer that says a line was not read, beside a report of the sent document", answer: lineUnread,

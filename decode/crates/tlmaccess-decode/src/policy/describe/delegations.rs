@@ -6,7 +6,7 @@ use super::report::{Action, Kind, Report};
 use crate::change::{Delta, Shown, by_name, identities, push_named, which_differ};
 use crate::policy::{Delegation, Doc, Scope};
 use crate::show::{
-    fields, forced_commands, joined, key, names, number, optional, optional_number, sentence_list,
+    fields, forced_commands, joined, key, names, number, optional, or_absent, sentence_list,
     targets,
 };
 use crate::text::{Text, escape};
@@ -18,6 +18,10 @@ const KEY_LABEL: &str = "delegate key";
 
 /// What the change sentence calls the keys of 1 delegation that it names together.
 const KEYS_LABEL: &str = "delegate keys";
+
+/// What an absent or empty `agents` and `commands` of a scope allow (policydoc.md, "The scope object").
+const ANY_AGENT: &str = "any agent";
+const ANY_COMMAND: &str = "any command";
 
 /// The names of a delegation's fields. A row of the details says that a delegation "differs in" a field, and the change
 /// sentence says that it widens one, so the owner finds the 1 from the other by the same words.
@@ -247,37 +251,42 @@ fn reach(delegation: &Delegation) -> Text {
             labelled(label::HOSTS, targets(hosts)),
             labelled(label::KINDS, names(kinds)),
             labelled(label::ACCOUNTS, names(accounts)),
-            or_any(label::AGENTS, agents, "any agent", names),
-            or_any(label::COMMANDS, commands, "any command", forced_commands),
+            or_any(label::AGENTS, agents, ANY_AGENT, names),
+            or_any(label::COMMANDS, commands, ANY_COMMAND, forced_commands),
             labelled(label::QUORUM, number(quorum)),
-            labelled(
-                label::LONGEST_CERTIFICATE,
-                Text::join([
-                    number(scope.longest_certificate_s()),
-                    Text::fixed(" seconds"),
-                ]),
-            ),
+            longest_certificate(scope),
             labelled(label::EXPIRES, signed_moment(*expires)),
         ],
     )
+}
+
+/// The longest certificate that the scope lets its delegate sign, which is 86,400 seconds when the scope leaves
+/// `max_ttl_s` out (policydoc.md, "The scope object"), and says so.
+fn longest_certificate(scope: &Scope) -> Text {
+    let seconds = Text::join([
+        number(scope.longest_certificate_s()),
+        Text::fixed(" seconds"),
+    ]);
+    let value = if scope.max_ttl_s.is_some() {
+        seconds
+    } else {
+        Text::join([seconds, Text::fixed(" (the default)")])
+    };
+    labelled(label::LONGEST_CERTIFICATE, value)
 }
 
 fn labelled(label: &'static str, value: Text) -> Text {
     fields([(label, value)])
 }
 
-/// `items` under `label`, or `any` when there are none, which is how an empty list of agents or commands reads.
+/// `items` under `label`, or `any` alone when there are none, which is how an empty list of agents or commands reads.
 fn or_any(
     label: &'static str,
     items: &[String],
     any: &'static str,
     show: fn(&[String]) -> Text,
 ) -> Text {
-    if items.is_empty() {
-        Text::fixed(any)
-    } else {
-        labelled(label, show(items))
-    }
+    or_absent(label, (!items.is_empty()).then(|| show(items)), any)
 }
 
 fn field_names(fields: &[&'static str]) -> Text {
@@ -396,21 +405,26 @@ fn loosens(old: &[String], new: &[String]) -> bool {
 impl Shown for Delegation {
     fn show(&self) -> Text {
         let scope = &self.scope;
-        fields([
-            (label::KEYS, joined(", ", self.keys.iter().map(key))),
-            (label::HOST, optional(self.host.as_deref())),
-            (label::QUORUM, number(self.quorum)),
-            (label::EXPIRES, signed_moment(self.expires)),
-            (label::HOSTS, targets(&scope.hosts)),
-            (label::KINDS, names(&scope.kinds)),
-            (label::ACCOUNTS, names(&scope.accounts)),
-            (label::AGENTS, names(&scope.agents)),
-            (label::COMMANDS, forced_commands(&scope.commands)),
-            (
-                "longest certificate in seconds",
-                optional_number(scope.max_ttl_s),
-            ),
-        ])
+        joined(
+            ", ",
+            [
+                labelled(label::KEYS, joined(", ", self.keys.iter().map(key))),
+                labelled(label::HOST, optional(self.host.as_deref())),
+                labelled(label::QUORUM, number(self.quorum)),
+                labelled(label::EXPIRES, signed_moment(self.expires)),
+                labelled(label::HOSTS, targets(&scope.hosts)),
+                labelled(label::KINDS, names(&scope.kinds)),
+                labelled(label::ACCOUNTS, names(&scope.accounts)),
+                or_any(label::AGENTS, &scope.agents, ANY_AGENT, names),
+                or_any(
+                    label::COMMANDS,
+                    &scope.commands,
+                    ANY_COMMAND,
+                    forced_commands,
+                ),
+                longest_certificate(scope),
+            ],
+        )
     }
 
     fn differing(&self, old: &Self) -> Vec<&'static str> {

@@ -138,14 +138,22 @@ fn command_list(items: &[String], show: impl Fn(&str) -> Text) -> Text {
     }
 }
 
-/// An optional name of the document, or `none`.
+/// An optional name of the document, or `none`. It is only for a field whose absence means nothing is there: a field
+/// whose absence means "unrestricted" is shown by [`or_absent`] or [`addresses`], so it never reads as `none`.
 pub(crate) fn optional(value: Option<&str>) -> Text {
     value.map_or_else(none, escape)
 }
 
-/// A number of the document, or `none`.
-pub(crate) fn optional_number(value: Option<u64>) -> Text {
-    value.map_or_else(none, number)
+/// `value` after `label`, or `absent` alone when the document leaves the field out. `absent` says what the absence
+/// means, such as `any agent`, in words that a label in front would turn into a value.
+pub(crate) fn or_absent(label: &'static str, value: Option<Text>, absent: &'static str) -> Text {
+    value.map_or_else(|| Text::fixed(absent), |value| fields([(label, value)]))
+}
+
+/// The addresses of a `from`, or `any address` when it is absent, which is what an absent `from` means for an agent
+/// (policydoc.md, "The agent object") and for a bounded line (bundle.md, "The bounded line object").
+pub(crate) fn addresses(from: Option<&str>) -> Text {
+    from.map_or_else(|| Text::fixed("any address"), escape)
 }
 
 pub(crate) fn number(value: impl Display) -> Text {

@@ -71,6 +71,7 @@ func TestValidateRefusesWhatTheDocsLimit(t *testing.T) {
 		{"stored request", &agentv1.CreateRequestResponse{Verdict: stored, Id: ptr(id), State: ptr(pending)}, ""},
 		{"duplicate request", &agentv1.CreateRequestResponse{Verdict: duplicate, Id: ptr(id), State: ptr(approved)}, ""},
 		{"refused request with the cap", &agentv1.CreateRequestResponse{Verdict: refused, Refusal: ptr(ownerv1.Refusal_REFUSAL_CAP)}, ""},
+		{"refused request with an id", &agentv1.CreateRequestResponse{Verdict: refused, Refusal: ptr(ownerv1.Refusal_REFUSAL_CAP), Id: ptr(id)}, "id is set exactly"},
 		{"stored request with no id", &agentv1.CreateRequestResponse{Verdict: stored}, "id is set exactly"},
 		{"stored request with a bad id", &agentv1.CreateRequestResponse{Verdict: stored, Id: ptr("x"), State: ptr(pending)}, "id is not"},
 		{"stored request with no state", &agentv1.CreateRequestResponse{Verdict: stored, Id: ptr(id)}, "state is set exactly"},
@@ -100,6 +101,8 @@ func TestValidateRefusesWhatTheDocsLimit(t *testing.T) {
 
 		{"policy head", &agentv1.AgentServiceGetPolicyRequest{}, ""},
 		{"policy version 0", &agentv1.AgentServiceGetPolicyRequest{Version: ptr(uint64(0))}, "version"},
+		{"policy version 2^53-1", &agentv1.AgentServiceGetPolicyRequest{Version: ptr(uint64(canon.MaxSafeInt))}, ""},
+		{"policy version past 2^53-1", &agentv1.AgentServiceGetPolicyRequest{Version: ptr(uint64(canon.MaxSafeInt + 1))}, "version"},
 		{"policy if_not that is bare hex", &agentv1.AgentServiceGetPolicyRequest{IfNot: ptr(hash[len("sha256:"):])}, "if_not"},
 		{"policy version with if_not", &agentv1.AgentServiceGetPolicyRequest{Version: ptr(uint64(2)), IfNot: ptr(hash)}, "both"},
 		{"policy answer with no document", &agentv1.AgentServiceGetPolicyResponse{}, ""},

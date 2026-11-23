@@ -2,11 +2,14 @@ package cmdtab
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/tilism-labs/tilism-access/internal/client/approve"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tilism-access/internal/signer"
 )
 
 func holdModeLock(t *testing.T, getenv func(string) string) {
@@ -92,6 +95,27 @@ func TestApproveReadsItsArgumentsAndItsYesFlag(t *testing.T) {
 			env := Env{Admin: keys.New(getenv), Stdin: strings.NewReader(""), Stdout: &out, Stderr: &errOut}
 			if code := Dispatch(t.Context(), Commands(), env, tc.args); code != tc.code || !strings.Contains(errOut.String(), tc.says) {
 				t.Errorf("%q = %d, stderr %q, want %d and %q", tc.args, code, errOut.String(), tc.code, tc.says)
+			}
+		})
+	}
+}
+
+func TestApproveExitTellsADenialInTheHelperFromAFailure(t *testing.T) {
+	denied := fmt.Errorf("%w: request r-%s is denied, and nothing was signed", approve.ErrDeniedInHelper, strings.Repeat("ab", 16))
+	failed := fmt.Errorf("signing the certificate: %w", signer.ErrOwnerDenied)
+	tests := []struct {
+		name string
+		err  error
+		code int
+	}{
+		{"an approval that the owner declined in the helper", denied, ExitDenied},
+		{"the helper's answer on a path that did not send the denial", failed, ExitFailed},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			err := approveExit(tc.err)
+			if got := exitCode(err, false); got != tc.code || errText(err) != tc.err.Error() {
+				t.Errorf("exit code = %d with the text %q, want %d and %q", got, errText(err), tc.code, tc.err.Error())
 			}
 		})
 	}

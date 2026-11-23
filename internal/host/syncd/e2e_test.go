@@ -97,6 +97,46 @@ func TestAFetchedDocumentAndAForgedProofReachApplyAsSent(t *testing.T) {
 	}
 }
 
+// A signature covers the bytes of an object as the coordinator sent them, so sync hands them to apply unchanged. These bytes
+// are not canonical JSON, and a parse followed by an encode would write them differently.
+func TestASignedObjectThatAReEncodeWouldChangeReachesApplyAsSent(t *testing.T) {
+	odd := []byte("{ \"k\" : 1 }\n")
+	sig := sign(t, testSigner(t, "admin"), bundle.NamespaceGrants, odd)
+	entry := &commonv1.Entry{Object: odd, Sigs: [][]byte{sig}}
+	for _, c := range []struct {
+		name   string
+		kind   wire.Kind
+		answer *hostsyncv1.FetchResponse
+	}{
+		{"a grants document", wire.KindGrants, &hostsyncv1.FetchResponse{Answer: &hostsyncv1.FetchResponse_Grants{Grants: entry}}},
+		{"a record", wire.KindRevocation, &hostsyncv1.FetchResponse{Answer: &hostsyncv1.FetchResponse_Records{Records: &hostsyncv1.Records{Entries: []*commonv1.Entry{entry}}}}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t)
+			k := newCoordinator(t)
+			k.fetch = func(_ context.Context, req *hostsyncv1.FetchRequest) (*hostsyncv1.FetchResponse, error) {
+				if req.After == nil && req.AfterRecord == nil {
+					return c.answer, nil
+				}
+				return &hostsyncv1.FetchResponse{}, nil
+			}
+			f.point(k)
+			f.report("")
+			s, w := f.start()
+			if _, err := s.round(t.Context(), w); err != nil {
+				t.Fatal(err)
+			}
+			got := f.drain()
+			if len(got.Items) != 1 {
+				t.Fatalf("apply read %d files, want 1 %s", len(got.Items), c.kind)
+			}
+			if item := got.Items[0]; item.Kind != c.kind || !bytes.Equal(item.Object, odd) || !slices.EqualFunc(item.Sigs, [][]byte{sig}, bytes.Equal) {
+				t.Errorf("apply read a %s of %q, want a %s of %q with the signature as sent", item.Kind, item.Object, c.kind, odd)
+			}
+		})
+	}
+}
+
 func testSigner(t *testing.T, name string) ssh.Signer {
 	t.Helper()
 	seed := sha256.Sum256([]byte("syncd e2e key " + name))

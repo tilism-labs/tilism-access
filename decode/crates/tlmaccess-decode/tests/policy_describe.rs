@@ -9,11 +9,11 @@
 mod common;
 mod stdin;
 
-use std::fmt::Write;
 use std::fs;
 
 use common::{
-    base64, corpus, corpus_key, fido_seal_key, fido_twin, generated_key, quoted, unbase64,
+    base64, corpus, corpus_key, fido_seal_key, fido_twin, generated_key, hash_text, quoted,
+    unbase64,
 };
 use sha2::{Digest, Sha256};
 use stdin::stdin;
@@ -60,15 +60,6 @@ fn base() -> String {
     corpus_text("policy-accept-base")
 }
 
-/// `sha256:` and the digits of the hash of `text`, which is what a `previous` holds.
-fn hash_text(text: &str) -> String {
-    let mut out = String::from("sha256:");
-    for byte in Sha256::digest(text.as_bytes()) {
-        write!(out, "{byte:02x}").expect("a write to a string");
-    }
-    out
-}
-
 /// The stored policy that is `text` at `version`.
 fn head(version: u64, text: &str) -> PolicyHead {
     PolicyHead::new(
@@ -107,7 +98,10 @@ fn follow(text: &str, previous: &str, version: u64) -> String {
     edit(
         &text,
         r#","read_keys":["#,
-        &format!(r#","previous":"{}","read_keys":["#, hash_text(previous)),
+        &format!(
+            r#","previous":"{}","read_keys":["#,
+            hash_text(previous.as_bytes())
+        ),
     )
 }
 
@@ -866,13 +860,19 @@ fn a_root_that_is_wrapped_again_is_no_change_and_another_url_is() {
 }
 
 /// The fields that no v0.2 device writes: a co-signer reads in the change sentence each revoked host key that comes in
-/// or goes out, that a drop needs the stored threshold, and a console URL as it was and as it is.
+/// or goes out, that a drop needs the stored threshold, and that the console moves, from what to what, with the recovery
+/// key's signature that a move needs when the stored policy has a recovery key.
 #[test]
 fn a_revoked_host_key_or_a_console_url_that_differs_is_shown_in_the_change_sentence() {
     let base = base();
     let revoked = fingerprint(&generated_key(45));
     let with_key = edits(&base, &[revoke(&generated_key(45))]);
     let with_console = edits(&base, &[console("https://console.example.test")]);
+    let with_recovery = edit(
+        &with_console,
+        r#""kind":"sk","label":"backup-1""#,
+        r#""kind":"recovery","label":"backup-1""#,
+    );
     let cases = [
         (
             "an added revoked host key",
@@ -889,11 +889,19 @@ fn a_revoked_host_key_or_a_console_url_that_differs_is_shown_in_the_change_sente
             ),
         ),
         (
-            "a console URL that changes",
+            "a console URL that changes under a stored policy with no recovery key",
             &with_console,
             edit(&with_console, "console.example", "console2.example"),
             format!(
-                ". The console URL changes from https://console.example.test to https://console2.example.test. It needs {QUORUM}."
+                ". The console moves from https://console.example.test to https://console2.example.test. It needs {QUORUM}."
+            ),
+        ),
+        (
+            "a console URL that changes under a stored recovery key",
+            &with_recovery,
+            edit(&with_recovery, "console.example", "console2.example"),
+            format!(
+                ". The console moves from https://console.example.test to https://console2.example.test, which needs a recovery key's signature. It needs {QUORUM}, a recovery key among them."
             ),
         ),
     ];
@@ -1063,7 +1071,10 @@ fn a_policy_with_nothing_stored_is_described_in_full_and_gives_its_head() {
         );
     }
     assert_eq!(detail_value(&decoded, "routine CA run by"), "the customer");
-    assert_eq!(detail_value(&decoded, "document hash"), hash_text(&base));
+    assert_eq!(
+        detail_value(&decoded, "document hash"),
+        hash_text(base.as_bytes())
+    );
     assert_eq!(decoded.policy_head(), Some(&head(1, &base)));
 }
 
@@ -1537,7 +1548,7 @@ fn a_key_that_comes_in_is_named_with_what_it_gains_and_a_key_that_moves_to_less_
     });
     let freed_note = format!(
         "delegate key {named} (no longer held by host s1, now with hosts every server, kinds cert, policy, accounts root, any agent, \
-         any command, quorum 1, longest certificate 86400 seconds, expires 2030-03-17 17:46:40 UTC)"
+         any command, quorum 1, longest certificate 86400 seconds (the default), expires 2030-03-17 17:46:40 UTC)"
     );
     // The row, what is stored, what follows, what the change sentence says changed, and the whole of what it says
     // between the summary and the need.
@@ -1627,7 +1638,7 @@ fn a_key_that_comes_in_is_named_with_what_it_gains_and_a_key_that_moves_to_less_
             "the delegations (1 added)",
             format!(
                 ". It adds delegate key {named} (in a new delegation with hosts tag:web, kinds cert, accounts root, \
-                 any agent, any command, quorum 1, longest certificate 86400 seconds, expires 2030-03-17 17:46:40 UTC). \
+                 any agent, any command, quorum 1, longest certificate 86400 seconds (the default), expires 2030-03-17 17:46:40 UTC). \
                  It needs "
             ),
         ),
@@ -1638,7 +1649,7 @@ fn a_key_that_comes_in_is_named_with_what_it_gains_and_a_key_that_moves_to_less_
             "the delegations (1 added)",
             format!(
                 ". It adds delegate keys {named} and {new} (in a new delegation with hosts every server, kinds cert, accounts none, \
-                 any agent, any command, quorum 1, longest certificate 86400 seconds, expires 2030-03-17 17:46:40 UTC). \
+                 any agent, any command, quorum 1, longest certificate 86400 seconds (the default), expires 2030-03-17 17:46:40 UTC). \
                  It needs "
             ),
         ),
@@ -1809,6 +1820,95 @@ fn a_delegation_that_gives_more_is_named_in_the_sentence_and_one_that_gives_less
                         .contains(&format!(". It widens delegation ops ({fields}). It needs ")),
                     None => !change.contains(" It widens "),
                 };
+            ensure(holds, || format!("{name}: {change}")).err()
+        })
+        .collect();
+    all_rows_hold(&failures);
+}
+
+#[test]
+fn a_field_whose_absence_means_unrestricted_is_shown_as_what_it_allows_and_never_as_none() {
+    let base = base();
+    // The row, the field that the edit drops from the base document, the detail that shows the kept item, and the words
+    // of the absence that it must hold (policydoc.md, "The agent object" and "The scope object").
+    let cases = [
+        (
+            "an agent's from",
+            r#""from":"192.0.2.4/31,198.51.100.7","#,
+            "agent",
+            "from any address",
+        ),
+        (
+            "a scope's agents",
+            r#""agents":["agent-m"],"#,
+            "delegation",
+            ", any agent, ",
+        ),
+        (
+            "a scope's commands",
+            r#""commands":["/usr/local/bin/deploy"],"#,
+            "delegation",
+            ", any command, ",
+        ),
+        (
+            "a scope's max_ttl_s",
+            r#","max_ttl_s":3600"#,
+            "delegation",
+            "longest certificate 86400 seconds (the default)",
+        ),
+    ];
+    let failures: Vec<String> = cases
+        .into_iter()
+        .filter_map(|(name, field, label, absent)| {
+            let decoded = describe(
+                Some(&head(1, &base)),
+                FRESH,
+                &next_of(&edit(&base, field, ""), &base),
+            )
+            .unwrap();
+            ensure(shows(&decoded, label, absent), || {
+                format!("{name}: {}", detail_value(&decoded, label))
+            })
+            .err()
+        })
+        .collect();
+    all_rows_hold(&failures);
+}
+
+#[test]
+fn an_agent_whose_from_allows_more_addresses_is_named_in_the_sentence_and_one_that_allows_fewer_is_not()
+ {
+    let base = base();
+    let from = |now: Option<&str>| {
+        swap(
+            r#""from":"192.0.2.4/31,198.51.100.7","#,
+            &now.map_or_else(String::new, |now| format!(r#""from":"{now}","#)),
+        )
+    };
+    // The row, the from that agent-m has after the edit, and the widening that the sentence names, or none.
+    let cases = [
+        (
+            "the from is dropped",
+            None,
+            Some("It widens agent agent-m (from, now any address)."),
+        ),
+        (
+            "the from gains an address",
+            Some("192.0.2.4/31,198.51.100.7,203.0.113.9"),
+            Some("It widens agent agent-m (from, now 192.0.2.4/31,198.51.100.7,203.0.113.9)."),
+        ),
+        ("the from loses an address", Some("198.51.100.7"), None),
+    ];
+    let failures: Vec<String> = cases
+        .into_iter()
+        .filter_map(|(name, now, widens)| {
+            let next = next_of(&edits(&base, &[from(now)]), &base);
+            let decoded = describe(Some(&head(1, &base)), FRESH, &next).unwrap();
+            let change = change_of(&decoded);
+            let holds = match widens {
+                Some(note) => change.contains(note),
+                None => !change.contains(" It widens "),
+            };
             ensure(holds, || format!("{name}: {change}")).err()
         })
         .collect();

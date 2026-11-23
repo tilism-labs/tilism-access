@@ -5,7 +5,7 @@
 mod common;
 mod family;
 
-use common::{MANIFEST_LIMITS, manifest};
+use common::{MANIFEST_LIMITS, hex, manifest, unhex};
 use tlmaccess_decode::canonical::{Field, Object, Schema, read};
 use tlmaccess_decode::pairing::{
     self, Flow, Hashed, Inputs, Typo, code, commitment, confirmation, read_typed,
@@ -48,6 +48,16 @@ fn a_case_that_the_runner_cannot_run_fails_and_says_why() {
             r#"{"code":"65E6H7P0","function":"read","id":"read-accept-x","inputs":{"typed":"3635453648375030","typo":"30"},"want":"accept"}"#,
             "is no input of the family",
         ),
+        (
+            "a commit with no hash",
+            r#"{"function":"commit","id":"commit-x","inputs":{},"want":"accept"}"#,
+            "a commit case gives no hash",
+        ),
+        (
+            "a code with no code",
+            r#"{"function":"code","hash":"00","id":"code-x","inputs":{},"want":"accept"}"#,
+            "a code case gives no code",
+        ),
     ];
     for (name, case, why) in rows {
         let listed = read(
@@ -89,16 +99,16 @@ impl<'a> Given<'a> {
                 "tenant" => given.tenant = value,
                 "run_id" => given.run_id = value,
                 "device" => given.device = value,
-                "joiner_key" => given.joiner_key = family::unhex(value)?,
-                "commit_nonce" => given.commit_nonce = family::unhex(value)?,
-                "answer_nonce" => given.answer_nonce = family::unhex(value)?,
+                "joiner_key" => given.joiner_key = unhex(value)?,
+                "commit_nonce" => given.commit_nonce = unhex(value)?,
+                "answer_nonce" => given.answer_nonce = unhex(value)?,
                 "head" => {
                     let digits = value
                         .strip_prefix("sha256:")
                         .ok_or_else(|| format!("the head {value:?} is not sha256:"))?;
-                    given.head = family::unhex(digits)?;
+                    given.head = unhex(digits)?;
                 }
-                "typed" => given.typed = family::unhex(value)?,
+                "typed" => given.typed = unhex(value)?,
                 other => return Err(format!("the input {other} is no input of the family")),
             }
         }
@@ -141,13 +151,19 @@ fn run(case: &Object) -> Result<(), String> {
     if field("want")? != "accept" {
         return Err("a computation always accepts".to_owned());
     }
+    // The README sets the hash of every commit and the code of every code and confirmation, so a case without it has
+    // nothing to compare.
+    let required = if function == "commit" { "hash" } else { "code" };
+    if field(required)?.is_empty() {
+        return Err(format!("a {function} case gives no {required}"));
+    }
     let hashed = compute(&given.inputs()?).map_err(|err| err.to_string())?;
     // A commitment is its hash, and only a code and a confirmation are written as a code.
     let written = (function != "commit").then(|| hashed.code().to_string());
     for (name, got) in [
-        ("hash", Some(family::hex(hashed.hash()))),
+        ("hash", Some(hex(hashed.hash()))),
         ("code", written),
-        ("preimage", Some(family::hex(hashed.input()))),
+        ("preimage", Some(hex(hashed.input()))),
     ] {
         let want = field(name)?;
         match got {

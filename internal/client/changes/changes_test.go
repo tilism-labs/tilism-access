@@ -244,6 +244,10 @@ func TestAwaitsNamesWhatEachCountOfCheck5StillNeeds(t *testing.T) {
 	doc := func(threshold uint64, keys ...policydoc.AdminKey) policydoc.Doc {
 		return policydoc.Doc{AdminThreshold: threshold, AdminKeys: policydoc.NewList(keys...)}
 	}
+	withConsole := func(d policydoc.Doc, url string) policydoc.Doc {
+		d.Services.ConsoleURL = url
+		return d
+	}
 	tests := []struct {
 		name      string
 		head, doc policydoc.Doc
@@ -252,6 +256,8 @@ func TestAwaitsNamesWhatEachCountOfCheck5StillNeeds(t *testing.T) {
 	}{
 		{"a change that has every signature", doc(1, device), doc(1, device), nil, ""},
 		{"a raise under a head with a recovery key", doc(1, device, backup), doc(2, device, backup), nil, "needs your recovery key backup to sign it as well"},
+		{"a console move under a head with a recovery key", withConsole(doc(1, device, backup), "https://a.example.test"), withConsole(doc(1, device, backup), "https://b.example.test"), nil,
+			"needs your recovery key backup to sign it as well, because it changes your recovery keys, your admin threshold or your console"},
 		{"a designation under a head with no recovery key", doc(1, device), doc(1, device, backup), nil, "your policy has no recovery key, so no key can sign it"},
 		{"a raise to 2 that a key it adds has not signed", doc(1, device), doc(2, device, added), nil, "needs 2 of the admin keys that it names to sign it"},
 		{"an error that is no count", doc(1, device), doc(1, device), errors.New("the store is down"), "waits, because the store is down"},

@@ -12,6 +12,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 	"github.com/tilism-labs/tilism-access/pkg/svc"
 )
@@ -89,31 +90,147 @@ func TestParseRefusesWhatIsNotTheOneSpellingOfAToken(t *testing.T) {
 		edit(&c)
 		return forge(t, c, s, Namespace)
 	}
-	for _, c := range []struct{ name, header string }{
-		{"empty signature", docB64 + "."},
-		{"a second dot", good + ".AA"},
-		{"signature over 4 KiB", docB64 + "." + base64.RawURLEncoding.EncodeToString([]byte(strings.Repeat("s", maxSig+1)))},
-		{"line break inside the document part", docB64[:10] + "\n" + docB64[10:] + "." + sigB64},
-		{"document with whitespace", withDoc(t, good, func(d string) string { return strings.Replace(d, `,"exp"`, `, "exp"`, 1) })},
-		{"audience with 2 fields", with(func(c *Claims) { c.Aud = tenantA + " https://coordinator.example.com:8443" })},
-		{"tenant of the wrong length", with(func(c *Claims) { c.Aud = strings.Replace(c.Aud, tenantA, tenantA[:35], 1) })},
-		{"tenant in upper case", with(func(c *Claims) { c.Aud = strings.Replace(c.Aud, tenantA, strings.ToUpper(tenantA), 1) })},
-		{"tenant without its hyphens", with(func(c *Claims) { c.Aud = strings.Replace(c.Aud, tenantA, strings.ReplaceAll(tenantA, "-", "a"), 1) })},
-		{"audience URL that is not https", with(func(c *Claims) { c.Aud = strings.Replace(c.Aud, "https://", "http://", 1) })},
-		{"audience pin in another spelling", with(func(c *Claims) { c.Aud = c.Aud[:len(c.Aud)-64] + strings.ToUpper(c.Aud[len(c.Aud)-64:]) })},
-		{"key without the SHA256 prefix", with(func(c *Claims) { c.Key = strings.TrimPrefix(c.Key, "SHA256:") })},
-		{"key of the wrong length", with(func(c *Claims) { c.Key = "SHA256:abc" })},
-		{"procedure without a method", with(func(c *Claims) { c.Proc = "/tilism.access.owner.v1.OwnerService" })},
-		{"procedure without a leading slash", with(func(c *Claims) { c.Proc = strings.TrimPrefix(c.Proc, "/") })},
-		{"procedure in no package", with(func(c *Claims) { c.Proc = "/v1/hosts" })},
-		{"procedure with a character outside the names", with(func(c *Claims) { c.Proc = "/a.b.Svc/Do It" })},
-		{"procedure over 128 bytes", with(func(c *Claims) { c.Proc = "/a.b.Svc/" + strings.Repeat("M", maxProcedure) })},
-		{"lifetime of 0", with(func(c *Claims) { c.Exp = c.Iat })},
-		{"lifetime over 5 minutes", with(func(c *Claims) { c.Exp = c.Iat + 301 })},
+	for _, ok := range []string{"cw", "----", "____", base64.RawURLEncoding.EncodeToString(make([]byte, 4096))} {
+		if _, err := Parse(docB64 + "." + ok); err != nil {
+			t.Fatalf("the signature part %.20q, in its one spelling: %v", ok, err)
+		}
+	}
+	for _, c := range []struct {
+		name, header string
+		why          error
+	}{
+		{"empty signature", docB64 + ".", nil},
+		{"a second dot", good + ".AA", nil},
+		{"= padding on the signature", docB64 + ".cw==", nil},
+		{"+ in the signature, where the URL alphabet has -", docB64 + ".++++", nil},
+		{"/ in the signature, where the URL alphabet has _", docB64 + ".////", nil},
+		{"a non-zero trailing bit in the signature", docB64 + ".cx", nil},
+		{"a non-zero trailing bit in the document", nonZeroTrailingBit(t, s), nil},
+		{"a key repeated", withDoc(t, good, func(d string) string { return strings.Replace(d, `"exp":`, `"exp":1,"exp":`, 1) }), canon.ErrDuplicateKey},
+		{"a field missing", withDoc(t, good, func(d string) string { before, _, _ := strings.Cut(d, `,"proc"`); return before + "}" }), canon.ErrMissingField},
+		{"a string where a number is", withDoc(t, good, func(d string) string { return strings.Replace(d, `"exp":1800000300`, `"exp":"1800000300"`, 1) }), canon.ErrFieldType},
+		{"a key over 8 bytes", withDoc(t, good, func(d string) string { return strings.Replace(d, `"proc":`, `"proc12345":`, 1) }), canon.ErrLimit},
+		{"a string over 224 bytes", with(func(c *Claims) { c.Proc = "/a.b.Svc/" + strings.Repeat("M", maxAudience-8) }), canon.ErrLimit},
+		{"signature over 4 KiB", docB64 + "." + base64.RawURLEncoding.EncodeToString(make([]byte, 4097)), nil},
+		{"line break inside the document part", docB64[:10] + "\n" + docB64[10:] + "." + sigB64, nil},
+		{"document with whitespace", withDoc(t, good, func(d string) string { return strings.Replace(d, `,"exp"`, `, "exp"`, 1) }), nil},
+		{"audience with 2 fields", with(func(c *Claims) { c.Aud = tenantA + " https://coordinator.example.com:8443" }), nil},
+		{"tenant of the wrong length", with(func(c *Claims) { c.Aud = strings.Replace(c.Aud, tenantA, tenantA[:35], 1) }), nil},
+		{"tenant in upper case", with(func(c *Claims) { c.Aud = strings.Replace(c.Aud, tenantA, strings.ToUpper(tenantA), 1) }), nil},
+		{"tenant without its hyphens", with(func(c *Claims) { c.Aud = strings.Replace(c.Aud, tenantA, strings.ReplaceAll(tenantA, "-", "a"), 1) }), nil},
+		{"audience URL that is not https", with(func(c *Claims) { c.Aud = strings.Replace(c.Aud, "https://", "http://", 1) }), nil},
+		{"audience pin in another spelling", with(func(c *Claims) { c.Aud = c.Aud[:len(c.Aud)-64] + strings.ToUpper(c.Aud[len(c.Aud)-64:]) }), nil},
+		{"key without the SHA256 prefix", with(func(c *Claims) { c.Key = strings.TrimPrefix(c.Key, "SHA256:") }), nil},
+		{"key of the wrong length", with(func(c *Claims) { c.Key = "SHA256:abc" }), nil},
+		{"procedure without a method", with(func(c *Claims) { c.Proc = "/tilism.access.owner.v1.OwnerService" }), nil},
+		{"procedure without a leading slash", with(func(c *Claims) { c.Proc = strings.TrimPrefix(c.Proc, "/") }), nil},
+		{"procedure in no package", with(func(c *Claims) { c.Proc = "/v1/hosts" }), nil},
+		{"procedure with a character outside the names", with(func(c *Claims) { c.Proc = "/a.b.Svc/Do It" }), nil},
+		{"procedure over 128 bytes", with(func(c *Claims) { c.Proc = "/a.b.Svc/" + strings.Repeat("M", maxProcedure) }), nil},
+		{"lifetime of 0", with(func(c *Claims) { c.Exp = c.Iat }), nil},
+		{"lifetime over 5 minutes", with(func(c *Claims) { c.Exp = c.Iat + 301 }), nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if _, err := Parse(c.header); !errors.Is(err, ErrMalformed) {
+			_, err := Parse(c.header)
+			if !errors.Is(err, ErrMalformed) {
 				t.Errorf("err = %v, want ErrMalformed", err)
+			}
+			if c.why != nil && !errors.Is(err, c.why) {
+				t.Errorf("err = %v, want it to wrap %v", err, c.why)
+			}
+		})
+	}
+}
+
+func nonZeroTrailingBit(t *testing.T, s ssh.Signer) string {
+	t.Helper()
+	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+	for pad := range 3 {
+		c := claims(t, s)
+		c.Proc += strings.Repeat("x", pad)
+		docB64, sigB64, _ := strings.Cut(forge(t, c, s, Namespace), ".")
+		if len(docB64)%4 == 0 {
+			continue
+		}
+		last := strings.IndexByte(alphabet, docB64[len(docB64)-1])
+		bent := docB64[:len(docB64)-1] + alphabet[last+1:last+2]
+		want, err1 := base64.RawURLEncoding.DecodeString(docB64)
+		got, err2 := base64.RawURLEncoding.DecodeString(bent)
+		if err1 != nil || err2 != nil || !bytes.Equal(want, got) {
+			t.Fatalf("the document part with a trailing bit set is not the same bytes: %v, %v", err1, err2)
+		}
+		return bent + "." + sigB64
+	}
+	t.Fatal("no document of the padded lengths has unused bits")
+	return ""
+}
+
+func TestTheLimitsOfADocumentAreTheSpecsAndItsLargestLegalFormFitsThem(t *testing.T) {
+	s := signerN(t, 1)
+	pin := "sha256:" + strings.Repeat("ab", 32)
+	url := "https://" + strings.Repeat("a", maxAudience-len(tenantA)-len(pin)-2-len("https://"))
+	read := Claims{Aud: tenantA + " " + url + " " + pin, Exp: canon.MaxSafeInt, Iat: canon.MaxSafeInt - int64(Life/time.Second),
+		Key: ssh.FingerprintSHA256(s.PublicKey()), Proc: "/a.b.Svc/" + strings.Repeat("M", maxProcedure-len("/a.b.Svc/"))}
+	call := CallClaims{Aud: read.Aud, Body: BodyHash(requestBody), Exp: read.Exp, Iat: read.Iat, Key: read.Key, Proc: read.Proc}
+	if len(read.Aud) != maxAudience || len(read.Proc) != maxProcedure {
+		t.Fatalf("the claims are %d and %d bytes, want the caps %d and %d", len(read.Aud), len(read.Proc), maxAudience, maxProcedure)
+	}
+	for _, c := range []struct {
+		name   string
+		got    canon.Limits
+		want   canon.Limits
+		parse  func() error
+		length func() (int, error)
+	}{
+		{"read token", limits, canon.Limits{MaxBytes: 512, MaxDepth: 1, MaxKey: 8, MaxString: 224, MaxEntries: 5, MaxValues: 6, MaxHeld: 4096},
+			func() error { _, err := Parse(forge(t, read, s, Namespace)); return err },
+			func() (int, error) { return canon.Decode(mustEncode(t, &read), limits, new(Claims)) }},
+		{"call token", callLimits, canon.Limits{MaxBytes: 640, MaxDepth: 1, MaxKey: 8, MaxString: 224, MaxEntries: 6, MaxValues: 7, MaxHeld: 4096},
+			func() error { _, err := ParseCall(forgeCall(t, call, s, CallNamespace)); return err },
+			func() (int, error) { return canon.Decode(mustEncode(t, &call), callLimits, new(CallClaims)) }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if c.got != c.want {
+				t.Errorf("limits = %+v, want %+v", c.got, c.want)
+			}
+			if err := c.parse(); err != nil {
+				t.Errorf("the largest legal document: %v", err)
+			}
+			if charged, err := c.length(); err != nil || charged > c.want.MaxHeld {
+				t.Errorf("the largest legal document charged %d bytes with err %v, want at most the 4 KiB cap", charged, err)
+			}
+		})
+	}
+}
+
+func mustEncode(t *testing.T, v any) []byte {
+	t.Helper()
+	doc, err := canon.Encode(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return doc
+}
+
+func TestTheCapsOnADocumentAreEnforcedAtEachLayer(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		cap    int
+		parsed int
+		limit  canon.Limits
+	}{{"read token", 512, maxDoc, limits}, {"call token", 640, maxCallDoc, callLimits}} {
+		t.Run(c.name, func(t *testing.T) {
+			for _, over := range []bool{false, true} {
+				n := c.cap
+				if over {
+					n++
+				}
+				part := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{' '}, n))
+				_, headerErr := decode64(part, c.parsed)
+				_, docErr := canon.Decode(bytes.Repeat([]byte{' '}, n), c.limit, new(Claims))
+				if (headerErr != nil) != over || errors.Is(docErr, canon.ErrLimit) != over {
+					t.Errorf("a document of %d bytes: the header check gave %v and the decoder %v, want a refusal of each only over %d bytes", n, headerErr, docErr, c.cap)
+				}
 			}
 		})
 	}

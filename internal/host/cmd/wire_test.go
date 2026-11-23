@@ -5,6 +5,7 @@ package cmd
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -84,41 +85,58 @@ func TestProbeWhoseAccountStepHangsIsInconclusiveAtItsBound(t *testing.T) {
 	}
 }
 
-func TestTheAccountStepAdoptsAnAccountWhoseOnlyKeyFileIsTheLiveGenerations(t *testing.T) {
+func TestTheAccountStepAdoptsAnAccountWhoseOnlyKeyFileIsTheLiveGenerationsAndRefusesAKeyInTheDefaultFile(t *testing.T) {
 	const storeDir = "/etc/tilism-access"
-	f := &runnertest.Fake{Have: map[string]bool{"useradd": true, "id": true}}
-	f.Script = func(c runner.Cmd) ([]byte, error) {
-		switch c.Name {
-		case "getent":
-			return []byte("build:x:1001:1001::/home/build:/bin/bash\n"), nil
-		case "id":
-			return []byte("build\n"), nil
-		case "sshd":
-			return []byte("authorizedkeysfile " + storeDir + "/current/keys/%u\n"), nil
-		}
-		return nil, nil
-	}
-	tools := runner.NewTools(f)
-	v := linux.OS(tools.Have).Variants[0]
-	prof, err := platform.DecodeProfile(v.Profile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	gens, err := generation.New(storeDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	env := accountsEnv(Parts{Tools: tools, Platform: v.New(prof, fstest.MapFS{}, fstest.MapFS{})}, gens)
-	env.Runner, env.Host = f, fstest.MapFS{
-		"etc/nsswitch.conf":                    {Data: []byte("passwd: files\n")},
-		"etc/shadow":                           {Data: []byte("build:*:20411:0:99999:7:::\n")},
-		"etc/ssh/sshd_config":                  {Data: []byte("AuthorizedKeysFile " + storeDir + "/current/keys/%u\n")},
-		"etc/tilism-access/current/keys/build": {Data: []byte("cert-authority,principals=\"build\" ssh-ed25519 AAAA routine\n")},
-	}
-	want := accounts.Want{Family: rootgroups.Linux, Accounts: map[string]accounts.Access{"build": {}}}
-	res, err := env.Apply(t.Context(), want, accounts.Record{Created: []string{"build"}}, nil)
-	if err != nil || len(res.Refused) != 0 {
-		t.Errorf("Apply = %v, refused %v; want build adopted with no refusal", err, res.Refused)
+	const live = storeDir + "/current/keys/%u"
+	for _, row := range []struct {
+		name      string
+		patterns  string
+		home      fstest.MapFS
+		wantOwnIn bool
+	}{
+		{"the live generation's key file alone", live, nil, false},
+		{"the live generation's key file and a default file with a key", live + " .ssh/authorized_keys",
+			fstest.MapFS{"home/build/.ssh/authorized_keys": {Data: []byte("ssh-ed25519 AAAA\n")}}, true},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			f := &runnertest.Fake{Have: map[string]bool{"useradd": true, "id": true}}
+			f.Script = func(c runner.Cmd) ([]byte, error) {
+				switch c.Name {
+				case "getent":
+					return []byte("build:x:1001:1001::/home/build:/bin/bash\n"), nil
+				case "id":
+					return []byte("build\n"), nil
+				case "sshd":
+					return []byte("authorizedkeysfile " + row.patterns + "\n"), nil
+				}
+				return nil, nil
+			}
+			tools := runner.NewTools(f)
+			v := linux.OS(tools.Have).Variants[0]
+			prof, err := platform.DecodeProfile(v.Profile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			gens, err := generation.New(storeDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			env := accountsEnv(Parts{Tools: tools, Platform: v.New(prof, fstest.MapFS{}, fstest.MapFS{})}, gens)
+			host := fstest.MapFS{
+				"etc/nsswitch.conf":                    {Data: []byte("passwd: files\n")},
+				"etc/shadow":                           {Data: []byte("build:*:20411:0:99999:7:::\n")},
+				"etc/ssh/sshd_config":                  {Data: []byte("AuthorizedKeysFile " + row.patterns + "\n")},
+				"etc/tilism-access/current/keys/build": {Data: []byte("cert-authority,principals=\"build\" ssh-ed25519 AAAA routine\n")},
+			}
+			maps.Copy(host, row.home)
+			env.Runner, env.Host = f, host
+			want := accounts.Want{Family: rootgroups.Linux, Accounts: map[string]accounts.Access{"build": {}}}
+			res, err := env.Apply(t.Context(), want, accounts.Record{Created: []string{"build"}}, nil)
+			refusedOwn := errors.Is(errors.Join(res.Refused...), accounts.ErrOwnLogin)
+			if err != nil || refusedOwn != row.wantOwnIn || (!row.wantOwnIn && len(res.Refused) != 0) {
+				t.Errorf("Apply = %v, refused %v; want ErrOwnLogin among the refusals: %v, and no refusal when it is false", err, res.Refused, row.wantOwnIn)
+			}
+		})
 	}
 }
 

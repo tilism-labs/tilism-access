@@ -49,17 +49,24 @@ func startAgentFake(t *testing.T, f *agentFake) *svc.Service {
 
 func startAgentFakeWith(t *testing.T, f *agentFake, connState func(net.Conn, http.ConnState)) *svc.Service {
 	t.Helper()
+	return startReadFake(t, func(s *wire.Server) { agentv1connect.RegisterAgentServiceHandler(s.Connect(), f) }, func(header string) {
+		f.mu.Lock()
+		f.header = header
+		f.mu.Unlock()
+	}, connState)
+}
+
+func startReadFake(t *testing.T, register func(*wire.Server), saw func(header string), connState func(net.Conn, http.ConnState)) *svc.Service {
+	t.Helper()
 	server := wire.NewServer()
-	agentv1connect.RegisterAgentServiceHandler(server.Connect(), f)
+	register(server)
 	next, err := wire.Handler(server)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ts := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		header := r.Header.Get(readauth.Header)
-		f.mu.Lock()
-		f.header = header
-		f.mu.Unlock()
+		saw(header)
 		if header == "" {
 			http.Error(w, "no read token", http.StatusUnauthorized)
 			return

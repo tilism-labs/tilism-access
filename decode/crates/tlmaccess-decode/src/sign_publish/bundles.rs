@@ -9,7 +9,7 @@ use crate::batch::Pair;
 use crate::grants::{self, Described};
 use crate::host_cert::HostCert;
 use crate::policy::Doc as PolicyDoc;
-use crate::refusal::Refusal;
+use crate::refusal::{Refusal, TiedPolicy};
 use crate::request::Context;
 use crate::sign_publish::PublishFault;
 use crate::sshsig;
@@ -66,7 +66,13 @@ pub(crate) fn decode_all(
                 server: Quoted::new(&server),
             }));
         }
-        bundles.push(grants::describe_under(context, grants, message, policy)?);
+        bundles.push(grants::describe_under(
+            context,
+            grants,
+            message,
+            policy,
+            TiedPolicy::Request,
+        )?);
     }
     Ok(bundles)
 }

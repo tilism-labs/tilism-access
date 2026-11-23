@@ -102,13 +102,20 @@ impl Error {
     }
 }
 
+impl Error {
+    /// The sentence about the rule and the byte it was found at, without the name of the reason, for a layer that
+    /// writes the name itself.
+    pub(crate) fn sentence(&self) -> String {
+        match self.offset {
+            Some(offset) => format!("{} at byte {offset}", self.detail),
+            None => self.detail.to_owned(),
+        }
+    }
+}
+
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}: {}", self.reason.name(), self.detail)?;
-        match self.offset {
-            Some(offset) => write!(f, " at byte {offset}"),
-            None => Ok(()),
-        }
+        write!(f, "{}: {}", self.reason.name(), self.sentence())
     }
 }
 

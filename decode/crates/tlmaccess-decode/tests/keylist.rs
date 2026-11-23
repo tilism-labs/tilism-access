@@ -11,10 +11,9 @@
 mod common;
 mod stdin;
 
-use std::fmt::Write;
 use std::fs;
 
-use common::{corpus, corpus_key, fido_seal_key, generated_key, seal_key_of};
+use common::{corpus, corpus_key, fido_seal_key, generated_key, hash_text, seal_key_of};
 use sha2::{Digest, Sha256};
 use stdin::{preimage, stdin};
 use tlmaccess_decode::canonical::Reason as Canonical;
@@ -22,7 +21,7 @@ use tlmaccess_decode::keylist::{KeyList, NAMESPACE};
 use tlmaccess_decode::policy::{Policy, Reason};
 use tlmaccess_decode::{
     Context, Decoded, KeyLine, KeyRole, PolicyHead, Refusal, StoredFault, Subcommand, TieFault,
-    ToSign, decode,
+    TiedPolicy, ToSign, decode,
 };
 
 /// The 73,728 bytes that a key list may have.
@@ -46,15 +45,6 @@ fn corpus_policy(id: &str) -> String {
 
 fn base() -> String {
     corpus_policy("policy-accept-base")
-}
-
-/// `sha256:` and the digits of the hash of `text`.
-fn hash_text(text: &str) -> String {
-    let mut out = String::from("sha256:");
-    for byte in Sha256::digest(text.as_bytes()) {
-        write!(out, "{byte:02x}").expect("a write to a string");
-    }
-    out
 }
 
 /// `text` with the first `from` written as `to`. It panics when `text` has no `from`, so that a row whose anchor drifted
@@ -116,7 +106,7 @@ fn fields_of(policy: &str) -> Fields {
             "admin_keys",
             array(policy, "admin_keys").expect("admin keys").to_owned(),
         ),
-        ("policy", format!("\"{}\"", hash_text(policy))),
+        ("policy", format!("\"{}\"", hash_text(policy.as_bytes()))),
     ];
     fields.extend(array(policy, "read_keys").map(|keys| ("read_keys", keys.to_owned())));
     fields.push(("tenant", value(policy, "tenant").to_owned()));
@@ -261,7 +251,7 @@ fn check_accepted(policy: &str, list: &str) -> Result<(), String> {
     let parsed = Policy::parse("tlmaccess-policy", policy.as_bytes()).map_err(|e| e.to_string())?;
     same(
         "the list that the policy gives",
-        KeyList::of(parsed.doc(), &hash_text(policy)).encode(),
+        KeyList::of(parsed.doc(), &hash_text(policy.as_bytes())).encode(),
         list.as_bytes().to_vec(),
     )?;
     let read_back = KeyList::parse(NAMESPACE, list.as_bytes()).map_err(|e| e.to_string())?;
@@ -646,7 +636,10 @@ fn a_list_that_is_not_byte_for_byte_the_one_of_the_stored_policy_is_refused() {
                 return Some(format!("{name}: the reader refuses it, as {fault}"));
             }
             let got = describe(Some(&head), list.as_bytes());
-            let tied = matches!(got, Err(Refusal::KeyListTie(TieFault::Differs)));
+            let tied = matches!(
+                got,
+                Err(Refusal::KeyListTie(TiedPolicy::Stored, TieFault::Differs))
+            );
             (!tied).then(|| format!("{name}: {got:?}"))
         })
         .collect();
@@ -656,9 +649,27 @@ fn a_list_that_is_not_byte_for_byte_the_one_of_the_stored_policy_is_refused() {
 #[test]
 fn a_list_is_refused_when_no_policy_is_stored_and_the_refusal_says_so() {
     let refusal = describe(None, list_of(&base()).as_bytes()).unwrap_err();
-    assert_eq!(refusal, Refusal::KeyListTie(TieFault::NoPolicy));
+    assert_eq!(
+        refusal,
+        Refusal::KeyListTie(TiedPolicy::Stored, TieFault::NoPolicy)
+    );
     assert!(
         refusal.to_string().contains("signed no policy"),
+        "{refusal}"
+    );
+}
+
+#[test]
+fn a_list_that_differs_is_refused_in_a_plain_sign_as_not_the_one_that_the_stored_policy_gives() {
+    let refusal = describe(
+        Some(&head_of(&base())),
+        base_list_without("read_keys").as_bytes(),
+    )
+    .unwrap_err();
+    assert!(
+        refusal
+            .to_string()
+            .contains("not the list that the stored policy gives"),
         "{refusal}"
     );
 }

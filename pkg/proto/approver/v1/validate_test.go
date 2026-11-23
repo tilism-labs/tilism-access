@@ -34,11 +34,15 @@ func TestValidateRefusesWhatTheDocsLimit(t *testing.T) {
 		want string // empty means the message is valid
 	}{
 		{"pending limit 0", &approverv1.ListPendingRequest{}, "limit"},
+		{"pending limit 101", &approverv1.ListPendingRequest{Limit: 101}, "limit"},
 		{"pending limit 100", &approverv1.ListPendingRequest{Limit: 100, After: ptr("c")}, ""},
+		{"pending cursor that is present and empty", &approverv1.ListPendingRequest{Limit: 1, After: ptr("")}, "after"},
 		{"empty page of pending requests", &approverv1.ListPendingResponse{}, ""},
 		{"pending page with a bad request", &approverv1.ListPendingResponse{Requests: []*ownerv1.AccessRequest{{}}}, "request 0"},
 
 		{"approval", &approverv1.ApproveRequest{Id: id, Cert: []byte{1}}, ""},
+		{"approval with a certificate of 4,096 bytes", &approverv1.ApproveRequest{Id: id, Cert: make([]byte, 4096)}, ""},
+		{"approval with a certificate past 4,096 bytes", &approverv1.ApproveRequest{Id: id, Cert: make([]byte, 4097)}, "cert"},
 		{"approval of a bad id", &approverv1.ApproveRequest{Id: "x", Cert: []byte{1}}, "id"},
 		{"stored approval", &approverv1.ApproveResponse{Verdict: stored}, ""},
 		{"refused approval with no refusal", &approverv1.ApproveResponse{Verdict: refused}, "refusal is set exactly"},

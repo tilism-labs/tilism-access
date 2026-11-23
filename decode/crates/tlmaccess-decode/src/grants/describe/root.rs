@@ -12,7 +12,7 @@ use crate::change::Action;
 use crate::grants::Doc;
 use crate::grants::lookups::Lookups;
 use crate::names::ROUTINE;
-use crate::show::{forced_command, joined};
+use crate::show::{addresses, forced_command, joined};
 use crate::text::{Text, escape};
 
 /// How a certificate or a line gets in.
@@ -82,10 +82,7 @@ impl<'a> Route<'a> {
                     ])
                 },
             ),
-            self.from.map_or_else(
-                || Text::fixed(", from any address"),
-                |from| Text::join([Text::fixed(", from "), escape(from)]),
-            ),
+            Text::join([Text::fixed(", from "), addresses(self.from)]),
         ]
     }
 }

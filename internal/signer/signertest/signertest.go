@@ -62,6 +62,14 @@ const (
 	FaultOtherPub = "other-pub"
 	// FaultHang makes `sign` start a grandchild that holds standard output open, and then never answer.
 	FaultHang = "hang"
+	// FaultOwnerDenied makes `sign` answer `denied by the owner` with exit status 3, as a helper does when the owner
+	// declines its prompt on purpose.
+	FaultOwnerDenied = "owner-denied"
+	// FaultOwnerDeniedStatus1 is [FaultOwnerDenied] with exit status 1, which tilism takes as the same answer.
+	FaultOwnerDeniedStatus1 = "owner-denied-status-1"
+	// FaultDeniedNotFirst makes `sign` fail with a reason that holds `denied by the owner` after other words, so that
+	// its stderr does not start with the answer.
+	FaultDeniedNotFirst = "denied-not-first"
 )
 
 // Pub is the standard base64 of the fixed key's uncompressed P-256 point: what `pub` answers, and what a config pins.
@@ -233,6 +241,12 @@ func sign(k *ecdsa.PrivateKey, flags []string, fault string, in io.Reader, out, 
 	switch fault {
 	case FaultFail:
 		return failAfterPrompt(errw)
+	case FaultOwnerDenied:
+		return answer(errw, "denied by the owner", 3)
+	case FaultOwnerDeniedStatus1:
+		return answer(errw, "denied by the owner", 1)
+	case FaultDeniedNotFirst:
+		return answer(errw, "the prompt closed, and was not denied by the owner", 1)
 	case FaultGarbage:
 		_, _ = fmt.Fprintln(out, "this is not a signature")
 		return 0
@@ -259,6 +273,11 @@ func sign(k *ecdsa.PrivateKey, flags []string, fault string, in io.Reader, out, 
 	}
 	_, _ = fmt.Fprintln(out, line)
 	return 0
+}
+
+func answer(errw io.Writer, text string, status int) int {
+	_, _ = fmt.Fprintln(errw, text)
+	return status
 }
 
 func failAfterPrompt(errw io.Writer) int {

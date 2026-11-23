@@ -16,7 +16,16 @@ func approveHandler(ctx context.Context, c *Call) error {
 	if err != nil {
 		return &ExitError{ExitUsage, err}
 	}
-	return approve.Approver{Admin: c.adminFor(), Yes: c.Has("yes")}.Approve(ctx, id)
+	return approveExit(approve.Approver{Admin: c.adminFor(), Yes: c.Has("yes")}.Approve(ctx, id))
+}
+
+// approveExit makes an approval that the owner declined in the signing helper exit 5, "denied", so that it is told from a
+// signer that failed, which is exit 1 and leaves the request pending.
+func approveExit(err error) error {
+	if errors.Is(err, approve.ErrDeniedInHelper) {
+		return &ExitError{ExitDenied, err}
+	}
+	return err
 }
 
 func pendingHandler(ctx context.Context, c *Call) error {

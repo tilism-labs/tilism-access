@@ -269,17 +269,64 @@ func TestApproveSendsASignedCertificateAgainAndSignsNoSecondOne(t *testing.T) {
 		t.Errorf("the approval of another document under the ID = %v with %d stored, want %v and none", err, len(w.co.certs()), ErrSigned)
 	}
 	w.co.list(a)
-	if err := w.approve(reqID, "", false); err != nil {
+	t.Setenv(signertest.FaultEnv, signertest.FaultOwnerDenied)
+	if err := w.approve(reqID, "y\n", false); err != nil {
 		t.Fatalf("the second approval: %v", err)
 	}
 	if got := len(w.asked()); got != 1 {
 		t.Errorf("the helper was asked %v, want the certificate alone", w.asked())
+	}
+	if got := w.co.denied(); len(got) != 0 {
+		t.Errorf("the service was asked to deny %+v after the owner approved", got)
 	}
 	if signed, pending := w.journaled(reqID); !signed || pending != 0 {
 		t.Errorf("the journal holds signed = %v and %d pending, want a signed line and a posted one", signed, pending)
 	}
 	if cert := certOf(t, w, reqID); !bytes.Equal(cert.Marshal(), w.co.certs()[reqID]) {
 		t.Error("the service holds bytes that are not the certificate that was signed")
+	}
+}
+
+func TestApproveSendsTheDenialThatTheOwnerGaveInTheHelper(t *testing.T) {
+	tests := []struct {
+		name    string
+		fault   string
+		refuse  ownerv1.Refusal
+		denied  bool
+		sent    bool
+		errSays string
+	}{
+		{name: "the answer with status 3", fault: signertest.FaultOwnerDenied, denied: true, sent: true, errSays: "request r-" + reqID + " is denied, and nothing was signed"},
+		{name: "a cancel, which is any other failure", fault: signertest.FaultFail, errSays: "signing the certificate"},
+		{name: "a denial that another approval beat", fault: signertest.FaultOwnerDenied, refuse: ownerv1.Refusal_REFUSAL_STALE, sent: true, errSays: "decided the request first"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld(t)
+			w.co.list(request(t, edSigner(1), nil))
+			w.co.denyWith = tc.refuse
+			t.Setenv(signertest.FaultEnv, tc.fault)
+			err := w.approve(reqID, "y\n", false)
+			if got := errors.Is(err, ErrDeniedInHelper); got != tc.denied {
+				t.Errorf("approve = %v, which is ErrDeniedInHelper = %v, want %v", err, got, tc.denied)
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.errSays) {
+				t.Errorf("approve = %v, want an error that says %q", err, tc.errSays)
+			}
+			var want []denial
+			if tc.sent {
+				want = []denial{{id: reqID}}
+			}
+			if got := w.co.denied(); !slices.Equal(got, want) {
+				t.Errorf("the service was asked to deny %+v, want %+v, with no note", got, want)
+			}
+			if got := w.asked(); len(got) != 1 {
+				t.Errorf("the helper was asked %v, want the certificate once and no second prompt", got)
+			}
+			if signed, pending := w.journaled(reqID); signed || pending != 0 || len(w.co.certs()) != 0 {
+				t.Errorf("the journal holds signed = %v and %d pending, and the service holds %d certificates, want nothing signed or sent", signed, pending, len(w.co.certs()))
+			}
+		})
 	}
 }
 

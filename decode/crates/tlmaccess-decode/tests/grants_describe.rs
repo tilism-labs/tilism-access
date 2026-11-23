@@ -24,7 +24,7 @@ use tlmaccess_decode::grants::{Grants, Reason};
 use tlmaccess_decode::{
     BundleChainFault, BundleHead, BundleTieFault, Context, Decoded, Detail, EntryFault, KeyLine,
     KeyRole, PolicyHead, Quoted, REASON_LIMIT, Refusal, StoredFault, Subcommand, TiedEntry,
-    TiedField, decode,
+    TiedField, TiedPolicy, decode,
 };
 
 const NAMESPACE: &str = "tlmaccess-grants";
@@ -314,17 +314,17 @@ fn a_grants_document_is_refused_unless_it_is_tied_to_the_stored_policy() {
     let policy = policy_head(&policy_text());
     let other_comment = ADMIN_1.replace("testvectors-ed25519", "renamed");
     let base = Doc::base;
-    let field = |which| Refusal::BundleTie(BundleTieFault::Field(which));
+    let field = |which| Refusal::BundleTie(TiedPolicy::Stored, BundleTieFault::Field(which));
     let cases = [
         (
             "tenant",
             base().with("tenant", quoted("1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f")),
-            Refusal::BundleTie(BundleTieFault::Tenant),
+            Refusal::BundleTie(TiedPolicy::Stored, BundleTieFault::Tenant),
         ),
         (
             "a server that the policy lacks",
             base().server("s9"),
-            Refusal::BundleTie(BundleTieFault::Server),
+            Refusal::BundleTie(TiedPolicy::Stored, BundleTieFault::Server),
         ),
         (
             "an admin key of another comment",
@@ -393,7 +393,10 @@ fn a_grants_document_is_refused_unless_it_is_tied_to_the_stored_policy() {
     rows.is(
         "no stored policy, whatever the store holds",
         run(&Doc::base().text(), None, &Store::Empty, FRESH).err(),
-        Some(Refusal::BundleTie(BundleTieFault::NoPolicy)),
+        Some(Refusal::BundleTie(
+            TiedPolicy::Stored,
+            BundleTieFault::NoPolicy,
+        )),
     );
     let reordered = Doc::base().with("admin_keys", strings(&[ADMIN_3, ADMIN_1, ADMIN_2]));
     rows.holds(
@@ -433,7 +436,12 @@ fn a_grants_document_is_refused_unless_its_root_and_break_glass_accounts_are_its
             .with("root_account", quoted("admin"))
             .with("break_glass_account", quoted("aaraj"))
     };
-    let field = |which| Some(Refusal::BundleTie(BundleTieFault::Field(which)));
+    let field = |which| {
+        Some(Refusal::BundleTie(
+            TiedPolicy::Stored,
+            BundleTieFault::Field(which),
+        ))
+    };
     tied_rows(vec![
         (
             "a server with its root account and its owner account",
@@ -532,18 +540,24 @@ fn a_grants_document_is_refused_unless_its_delegations_roles_and_agents_are_the_
     let two_groups = edited(&policy, r#"["adm"]"#, r#"["adm","staff"]"#);
 
     let entry = |entry, id: &str, fault| {
-        Some(Refusal::BundleTie(BundleTieFault::Entry {
-            entry,
-            id: Quoted::new(id),
-            fault,
-        }))
+        Some(Refusal::BundleTie(
+            TiedPolicy::Stored,
+            BundleTieFault::Entry {
+                entry,
+                id: Quoted::new(id),
+                fault,
+            },
+        ))
     };
     let delegation = |field| entry(TiedEntry::Delegation, "ops", EntryFault::Differs(field));
     let role = |id, field| entry(TiedEntry::Role, id, EntryFault::Differs(field));
     let agent = |field| entry(TiedEntry::Agent, "agent-m", EntryFault::Differs(field));
-    let line = Some(Refusal::BundleTie(BundleTieFault::LineCommand {
-        delegation: Quoted::new("ops"),
-    }));
+    let line = Some(Refusal::BundleTie(
+        TiedPolicy::Stored,
+        BundleTieFault::LineCommand {
+            delegation: Quoted::new("ops"),
+        },
+    ));
 
     // Documents of `s1` that hold 1 kind of entry, and the document that holds all of them and so is the compile.
     let delegations = |json: String| Doc::base().with("delegations", json);
@@ -784,6 +798,25 @@ fn a_grants_document_is_refused_unless_its_delegations_roles_and_agents_are_the_
         ),
     ];
     tied_rows(cases);
+}
+
+#[test]
+fn a_grants_document_for_a_server_that_the_policy_lacks_is_refused_in_a_plain_sign_by_the_stored_policy()
+ {
+    let policy = policy_head(&policy_text());
+    let refusal = run(
+        &Doc::base().server("s9").text(),
+        Some(&policy),
+        &Store::Empty,
+        FRESH,
+    )
+    .expect_err("a server that the policy lacks");
+    assert!(
+        refusal
+            .to_string()
+            .contains("for a server that the stored policy does not have"),
+        "{refusal}"
+    );
 }
 
 #[test]
@@ -1396,6 +1429,36 @@ fn the_change_sentence_lists_the_kinds_of_change_strongest_first() {
             host_cert_fingerprint(),
         )),
     );
+    rows.end();
+}
+
+#[test]
+fn a_bounded_line_field_whose_absence_means_unrestricted_is_shown_as_what_it_allows_and_never_as_none()
+ {
+    // The row, a bounded line that leaves out 1 of `command` and `from`, and the words of its absence (bundle.md, "The
+    // bounded line object").
+    let cases = [
+        (
+            "a line's command",
+            r#"{"ca":"routine","from":"192.0.2.0/24","principal":"ops@s1"}"#,
+            "principal ops@s1, no forced command, from 192.0.2.0/24",
+        ),
+        (
+            "a line's from",
+            r#"{"ca":"routine","command":"/usr/local/bin/deploy","principal":"ops@s1"}"#,
+            r#"command "/usr/local/bin/deploy", from any address"#,
+        ),
+    ];
+    let mut rows = Rows::default();
+    for (name, line, absent) in cases {
+        let next = Doc::base().with("accounts", format!(r#"{{"ops":{{"bounded":[{line}]}}}}"#));
+        let decoded = against(&Doc::base(), &next).expect("described");
+        let shown = detail(&decoded, "account");
+        rows.holds(
+            &format!("{name}: {shown:?}"),
+            shown.iter().any(|shown| shown.contains(absent)),
+        );
+    }
     rows.end();
 }
 

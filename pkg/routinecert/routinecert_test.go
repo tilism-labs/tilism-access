@@ -236,25 +236,43 @@ func TestCheckRefusesACertificateThatTheRoutineCADidNotMakeForTheAsk(t *testing.
 	noGrant := head()
 	noGrant.Grants = policydoc.NewList(policydoc.Grant{Who: "agent-n", As: "root", On: "s1", Envelope: true, TTL: 600, Commands: policydoc.NewList("/usr/bin/id")})
 	shortHead := headEndingAt(issued.Unix() + 600)
+	shortAsk := ask()
+	shortAsk.TTL = policydoc.MinTTL
+	ended := func(t *testing.T, _ *ssh.Certificate) *ssh.Certificate {
+		t.Helper()
+		cert, err := Build(head(), tenant, shortAsk, issued.Add(-3*time.Minute))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cert.SignCert(rand.Reader, signerN(3)); err != nil {
+			t.Fatal(err)
+		}
+		return cert
+	}
 	for _, row := range []struct {
 		name   string
 		d      policydoc.Doc
 		signer int
 		check  agentdoc.Ask
-		post   func(*ssh.Certificate) *ssh.Certificate
+		post   func(*testing.T, *ssh.Certificate) *ssh.Certificate
 		is     error
 	}{
 		{"a certificate that another key signed", head(), 4, ask(), nil, ErrUntrustedKey},
 		{"a head that has no routine CA", noCA, 3, ask(), nil, ErrUntrustedKey},
 		{"a certificate made for another ask", head(), 3, otherID, nil, ErrInvalid},
-		{"a certificate with no signing key", head(), 3, ask(), func(c *ssh.Certificate) *ssh.Certificate { c.SignatureKey = nil; return c }, ErrInvalid},
+		{"a certificate with no signing key", head(), 3, ask(), func(_ *testing.T, c *ssh.Certificate) *ssh.Certificate { c.SignatureKey = nil; return c }, ErrInvalid},
+		{"a certificate whose signature does not verify", head(), 3, ask(), func(_ *testing.T, c *ssh.Certificate) *ssh.Certificate {
+			c.Signature.Blob[0] ^= 0xff
+			return c
+		}, ErrInvalid},
+		{"a certificate that ended before the check", head(), 3, shortAsk, ended, ErrInvalid},
 		{"a head whose grants no longer cover the ask", noGrant, 3, ask(), nil, policydoc.ErrScope},
 		{"a certificate that ends after the head that checks it", shortHead, 3, ask(), nil, ErrInvalid},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			cert := signed(t, ask(), row.signer)
 			if row.post != nil {
-				cert = row.post(cert)
+				cert = row.post(t, cert)
 			}
 			if err := Check(row.d, tenant, row.check, cert, issued.Add(5*time.Second)); !errors.Is(err, row.is) {
 				t.Errorf("Check error = %v; want %v", err, row.is)

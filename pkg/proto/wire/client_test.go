@@ -1,6 +1,8 @@
 package wire_test
 
 import (
+	"bytes"
+	"cmp"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -29,28 +31,69 @@ func TestClientRefusesWhatACoordinatorMustNotSend(t *testing.T) {
 		return err
 	}
 	tests := []struct {
-		name string
-		call func(hostsyncv1connect.HostSyncServiceClient) error
-		body string
-		want connect.Code
+		name        string
+		call        func(hostsyncv1connect.HostSyncServiceClient) error
+		body        string
+		contentType string
+		want        connect.Code
 	}{
-		{"unknown field", report, `{"nope":1}`, connect.CodeInvalidArgument},
-		{"oversize response", report, `{}` + strings.Repeat(" ", commonv1.DefaultWireMax), connect.CodeResourceExhausted},
-		{"answer past its limits", fetch, records, connect.CodeInternal},
+		{"unknown field", report, `{"nope":1}`, "", connect.CodeInvalidArgument},
+		{"response of exactly its cap", report, `{}` + strings.Repeat(" ", commonv1.DefaultWireMax-2), "", 0},
+		{"response 1 byte over its cap", report, `{}` + strings.Repeat(" ", commonv1.DefaultWireMax-1), "", connect.CodeResourceExhausted},
+		{"oversize response", report, `{}` + strings.Repeat(" ", commonv1.DefaultWireMax), "", connect.CodeResourceExhausted},
+		{"answer past its limits", fetch, records, "", connect.CodeInternal},
+		{"a content type that is not application/json", report, `{}`, "text/plain", connect.CodeUnknown},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("Content-Type", cmp.Or(tc.contentType, "application/json"))
 				_, _ = w.Write([]byte(tc.body))
 			}))
 			t.Cleanup(srv.Close)
 			client := hostsyncv1connect.NewHostSyncServiceClient(wire.NewClient(srv.Client(), srv.URL))
 			err := tc.call(client)
-			if got := connect.CodeOf(err); err == nil || got != tc.want {
-				t.Errorf("got %v with the code %v, want the code %v", err, got, tc.want)
+			if got := connect.CodeOf(err); (err == nil) != (tc.want == 0) || err != nil && got != tc.want {
+				t.Errorf("got %v with the code %v, want the code %v (0 is none)", err, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestClientSendsOnlyPostJSONTheProtocolVersionAndNoCompression(t *testing.T) {
+	type sent struct {
+		method string
+		header http.Header
+		body   []byte
+	}
+	seen := make(chan sent, 2)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		seen <- sent{r.Method, r.Header.Clone(), body}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	t.Cleanup(srv.Close)
+	client := hostsyncv1connect.NewHostSyncServiceClient(wire.NewClient(&http.Client{Transport: &http.Transport{DisableCompression: true}}, srv.URL))
+	_, _ = client.Report(t.Context(), &hostsyncv1.ReportRequest{Report: &commonv1.Signed{Payload: []byte("p"), Sig: []byte("s")}})
+	_, _ = client.GetPolicy(t.Context(), &hostsyncv1.HostSyncServiceGetPolicyRequest{Version: 1})
+	if len(seen) != 2 {
+		t.Fatalf("the server saw %d requests, want 2", len(seen))
+	}
+	for i := range 2 {
+		r := <-seen
+		want := map[string]string{"Content-Type": "application/json", "Connect-Protocol-Version": "1", "Content-Encoding": ""}
+		for name, value := range want {
+			if got := r.header.Get(name); got != value {
+				t.Errorf("request %d: %s = %q, want %q", i, name, got, value)
+			}
+		}
+		if got := r.header.Get("Accept-Encoding"); got != "" && got != "identity" {
+			t.Errorf("request %d: Accept-Encoding = %q, want none or identity", i, got)
+		}
+		if r.method != http.MethodPost || !bytes.HasPrefix(r.body, []byte("{")) {
+			t.Errorf("request %d: method %s with the body %q, want POST and a JSON object", i, r.method, r.body)
+		}
 	}
 }
 

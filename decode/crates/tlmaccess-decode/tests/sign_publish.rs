@@ -28,7 +28,7 @@ use tlmaccess_decode::canonical::Limits;
 use tlmaccess_decode::{
     BATCH_LIMIT, BundleHead, BundleTieFault, CertFault, ChainFault, Context, Decoded, FramingFault,
     KeyRole, OwnKeyFault, PolicyHead, PublishFault, Quoted, Refusal, Subcommand, TieFault,
-    TiedField, decode,
+    TiedField, TiedPolicy, decode,
 };
 
 const PAIR: &str = "refusing to sign this publish as a pair";
@@ -203,7 +203,7 @@ fn certificate(fault: CertFault) -> Want {
 }
 
 fn bundle_tie(fault: BundleTieFault) -> Want {
-    Want::Cause(Refusal::BundleTie(fault))
+    Want::Cause(Refusal::BundleTie(TiedPolicy::Request, fault))
 }
 
 fn text<'a>(decoded: &'a Decoded, labelled: &str) -> Vec<&'a str> {
@@ -698,7 +698,7 @@ fn the_pair_is_refused_unless_its_1_signature_meets_the_next_policy_and_the_key_
             "the version that is held",
             world.context(),
             pair(&world.v1, 1),
-            publish(PublishFault::NotNext { baseline: 1 }),
+            publish(PublishFault::NotNewer { baseline: 1 }),
         ),
         (
             "a version 2 ahead of the one held",
@@ -737,10 +737,7 @@ fn the_pair_is_refused_unless_its_1_signature_meets_the_next_policy_and_the_key_
             "a change of the admin keys that leaves this key out",
             held(&lone),
             pair(&swapped, 2),
-            publish(PublishFault::NeedsOwnKeys {
-                signed: 0,
-                signatures: 1,
-            }),
+            Want::Says("needs 1 signature of the policy's own admin keys, and this key gives 0"),
         ),
         (
             "a key list of another policy",
@@ -749,7 +746,7 @@ fn the_pair_is_refused_unless_its_1_signature_meets_the_next_policy_and_the_key_
                 key_list: part(KEY_LIST, &key_list(&world.v1, 1, admin)),
                 ..pair(&v2, 2)
             },
-            Want::Cause(Refusal::KeyListTie(TieFault::Differs)),
+            Want::Cause(Refusal::KeyListTie(TiedPolicy::Request, TieFault::Differs)),
         ),
         (
             "a key list under another namespace",
@@ -819,7 +816,7 @@ fn a_bundle_is_refused_unless_it_is_tied_to_the_policy_of_its_request_for_a_serv
             "a server that the policy lacks",
             pair.clone()
                 .with([bundle(&s1().with("server", quoted("s9")))]),
-            bundle_tie(BundleTieFault::Server),
+            Want::Says("for a server that the request's policy does not have"),
         ),
         (
             "2 bundles for 1 server",
@@ -1267,7 +1264,7 @@ fn a_first_publish_is_refused_unless_it_is_version_1_of_a_machine_with_no_policy
             "a key list that leaves out an admin key",
             world.first_context(),
             with_list(edited(&list, &backup, "")),
-            Want::Cause(Refusal::KeyListTie(TieFault::Differs)),
+            Want::Cause(Refusal::KeyListTie(TiedPolicy::Request, TieFault::Differs)),
         ),
         (
             "a key list that adds a read key",
@@ -1277,7 +1274,7 @@ fn a_first_publish_is_refused_unless_it_is_version_1_of_a_machine_with_no_policy
                 r#"testvectors-ed25519-other"}]"#,
                 &extra_reader,
             )),
-            Want::Cause(Refusal::KeyListTie(TieFault::Differs)),
+            Want::Cause(Refusal::KeyListTie(TiedPolicy::Request, TieFault::Differs)),
         ),
         (
             "the read key",

@@ -42,6 +42,7 @@ func TestValidateRefusesWhatTheDocsLimit(t *testing.T) {
 		{"after is bare hex", &hostsyncv1.FetchRequest{Previous: ptr(hash), Nonce: nonce, After: ptr(nonce)}, "after is"},
 		{"after_record is bare hex", &hostsyncv1.FetchRequest{Previous: ptr(hash), Nonce: nonce, AfterRecord: ptr(nonce)}, "after_record"},
 		{"nonce is short", &hostsyncv1.FetchRequest{Previous: ptr(hash), Nonce: nonce[:63]}, "nonce"},
+		{"nonce is in upper case", &hostsyncv1.FetchRequest{Previous: ptr(hash), Nonce: strings.ToUpper(nonce)}, "nonce"},
 		{"after is present and empty", &hostsyncv1.FetchRequest{Previous: ptr(hash), Nonce: nonce, After: ptr("")}, "after is"},
 		{"after_record is present and empty", &hostsyncv1.FetchRequest{Previous: ptr(hash), Nonce: nonce, AfterRecord: ptr("")}, "after_record"},
 		{"report has no payload", &hostsyncv1.ReportRequest{Report: &commonv1.Signed{Sig: []byte("s")}}, "payload"},
@@ -59,6 +60,7 @@ func TestValidateRefusesWhatTheDocsLimit(t *testing.T) {
 		{"no records", &hostsyncv1.PostRecordsRequest{}, "no records"},
 		{"too many records", &hostsyncv1.PostRecordsRequest{Entries: repeat(entry(1, 1), commonv1.MaxPostRecords+1)}, "over the"},
 		{"record has no object", &hostsyncv1.PostRecordsRequest{Entries: repeat(entry(0, 1), 1)}, "no object"},
+		{"record that is absent", &hostsyncv1.PostRecordsRequest{Entries: []*commonv1.Entry{nil}}, "no object"},
 		{"record object past 64 KiB", &hostsyncv1.PostRecordsRequest{Entries: repeat(entry(commonv1.MaxRecordObject+1), 1)}, "object"},
 		{"record with 17 signatures", &hostsyncv1.PostRecordsRequest{Entries: repeat(entry(1, make([]int, 17)...), 1)}, "signatures"},
 		{"signature past 4,096 bytes", &hostsyncv1.PostRecordsRequest{Entries: repeat(entry(1, commonv1.MaxSigBytes+1), 1)}, "signature 0"},
@@ -72,6 +74,7 @@ func TestValidateRefusesWhatTheDocsLimit(t *testing.T) {
 		{"verdict that is not a known value", &hostsyncv1.PostRecordsResponse{Verdicts: []hostsyncv1.RecordVerdict{1, 7}}, "known value"},
 		{"unspecified verdict", &hostsyncv1.PostRecordsResponse{Verdicts: []hostsyncv1.RecordVerdict{0}}, "unspecified"},
 		{"3 known verdicts", &hostsyncv1.PostRecordsResponse{Verdicts: []hostsyncv1.RecordVerdict{1, 2, 3}}, ""},
+		{"grants entry with an empty object", answer(&hostsyncv1.FetchResponse_Grants{Grants: entry(0, 1)}), "no object"},
 		{"grants object past 4 MiB", answer(&hostsyncv1.FetchResponse_Grants{Grants: entry(commonv1.MaxGrantsObject + 1)}), "object"},
 		{"largest proof and signature", answer(&hostsyncv1.FetchResponse_Proof{Proof: &hostsyncv1.Proof{
 			Proof: make([]byte, commonv1.MaxProofDocBytes), Sig: make([]byte, commonv1.MaxProofSigBytes)}}), ""},

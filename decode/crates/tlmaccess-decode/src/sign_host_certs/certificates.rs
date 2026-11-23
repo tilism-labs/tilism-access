@@ -13,6 +13,7 @@ use crate::certificate::Certificate;
 use crate::certificate_rules::check_host_profile;
 use crate::refusal::Refusal;
 use crate::request::Context;
+use crate::sshsig;
 use crate::text::{Quoted, Text};
 
 /// The most certificates that 1 request carries: 1 for each server of the largest policy. The approval names every
@@ -32,8 +33,9 @@ pub(super) struct Checked {
 ///
 /// # Errors
 ///
-/// [`HostCertsFault::TooManyCertificates`] and [`HostCertsFault::DuplicateKeyId`], and [`Refusal::Certificate`] for bytes
-/// that are no certificate that the decoder reads and for a certificate that breaks the host certificate profile.
+/// [`HostCertsFault::TooManyCertificates`] and [`HostCertsFault::DuplicateKeyId`], [`Refusal::PlainSshsig`] for a chunk
+/// that starts as an SSHSIG preimage does, and [`Refusal::Certificate`] for bytes that are no certificate that the
+/// decoder reads and for a certificate that breaks the host certificate profile.
 pub(super) fn check(context: &Context, chunks: &[&[u8]]) -> Result<Checked, Refusal> {
     if chunks.len() > CERTIFICATE_LIMIT {
         return Err(Refusal::HostCerts(HostCertsFault::TooManyCertificates {
@@ -47,6 +49,7 @@ pub(super) fn check(context: &Context, chunks: &[&[u8]]) -> Result<Checked, Refu
         hashes: Vec::with_capacity(chunks.len()),
     };
     for chunk in chunks {
+        sshsig::refuse_preimage(chunk)?;
         let certificate = Certificate::parse(chunk).map_err(Refusal::Certificate)?;
         check_host_profile(&certificate, &context.key, context.now)
             .map_err(Refusal::Certificate)?;

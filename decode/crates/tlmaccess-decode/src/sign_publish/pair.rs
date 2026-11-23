@@ -7,7 +7,7 @@ use crate::head::Step;
 use crate::keylist;
 use crate::policy::describe::{Described, FIRST_VERSION, describe_against};
 use crate::policy::{Policy, Stored};
-use crate::refusal::{ChainFault, Refusal};
+use crate::refusal::{ChainFault, Refusal, TiedPolicy};
 use crate::request::Context;
 use crate::sign_publish::PublishFault;
 
@@ -25,8 +25,9 @@ pub(crate) struct Checked {
 ///
 /// # Errors
 ///
-/// [`PublishFault::NotNext`] for a policy at another version, which names the baseline's, and [`Refusal::Chain`] for a
-/// policy that does not follow the baseline in another way. [`PublishFault::NeedsQuorum`], [`PublishFault::NeedsRecovery`]
+/// [`PublishFault::NotNext`] for a policy more than 1 version after the baseline and [`PublishFault::NotNewer`] for one at
+/// the baseline's version or below, which both name the baseline's, and [`Refusal::Chain`] for a policy that does not
+/// follow the baseline in another way. [`PublishFault::NeedsQuorum`], [`PublishFault::NeedsRecovery`]
 /// or [`PublishFault::NeedsOwnKeys`] for a change whose counts that 1 signature does not meet, and the refusal of the
 /// reader of each document for a document that it does not accept.
 pub(crate) fn check(
@@ -35,19 +36,17 @@ pub(crate) fn check(
     request: &Publish<'_>,
 ) -> Result<Checked, Refusal> {
     let policy = read_policy(&request.policy)?;
-    let not_next = || {
-        Refusal::Publish(PublishFault::NotNext {
-            baseline: baseline.head().version(),
-        })
-    };
+    let held = baseline.head().version();
     let described = match describe_against(context, &policy, request.policy.message, Some(baseline))
     {
         // A version more than 1 ahead is a gap that this machine has not followed.
-        Err(Refusal::Chain(ChainFault::Gap)) => return Err(not_next()),
+        Err(Refusal::Chain(ChainFault::Gap)) => {
+            return Err(Refusal::Publish(PublishFault::NotNext { baseline: held }));
+        }
         other => other?,
     };
     if described.step != Some(Step::Next) {
-        return Err(not_next());
+        return Err(Refusal::Publish(PublishFault::NotNewer { baseline: held }));
     }
     if let Some(need) = described.need {
         need.met_by(baseline.doc(), policy.doc(), &[&context.key])
@@ -100,6 +99,11 @@ fn read_key_list(
     described: &Described,
 ) -> Result<keylist::KeyList, Refusal> {
     let key_list = keylist::read(pair)?;
-    keylist::tie(policy.doc(), described.head.hash(), pair.message)?;
+    keylist::tie(
+        policy.doc(),
+        described.head.hash(),
+        pair.message,
+        TiedPolicy::Request,
+    )?;
     Ok(key_list)
 }

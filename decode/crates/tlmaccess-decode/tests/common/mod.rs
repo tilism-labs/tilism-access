@@ -167,13 +167,37 @@ pub fn unbase64(text: &str) -> Vec<u8> {
     out
 }
 
+/// `bytes` as lower-case hex, 2 digits for each byte.
+pub fn hex(bytes: &[u8]) -> String {
+    bytes.iter().fold(String::new(), |mut out, byte| {
+        write!(out, "{byte:02x}").expect("a write to a string");
+        out
+    })
+}
+
+/// The bytes that lower-case hex digits spell.
+///
+/// # Errors
+///
+/// A line that says why `text` is not an even count of lower-case hex digits.
+pub fn unhex(text: &str) -> Result<Vec<u8>, String> {
+    let digit = |byte: u8| match byte {
+        b'0'..=b'9' => Ok(byte - b'0'),
+        b'a'..=b'f' => Ok(byte - b'a' + 10),
+        _ => Err(format!("{text:?} is not lower-case hex")),
+    };
+    if !text.len().is_multiple_of(2) {
+        return Err(format!("{text:?} has an odd count of hex digits"));
+    }
+    text.as_bytes()
+        .chunks(2)
+        .map(|pair| Ok(digit(pair[0])? << 4 | digit(pair[1])?))
+        .collect()
+}
+
 /// `sha256:` and the digits of the hash of `bytes`, which is what a `previous` holds.
 pub fn hash_text(bytes: &[u8]) -> String {
-    let mut out = String::from("sha256:");
-    for byte in Sha256::digest(bytes) {
-        write!(out, "{byte:02x}").expect("a write to a string");
-    }
-    out
+    format!("sha256:{}", hex(&Sha256::digest(bytes)))
 }
 
 /// The fingerprint of a key line, which `ssh-keygen -l` prints.

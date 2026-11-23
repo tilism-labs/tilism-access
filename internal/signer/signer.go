@@ -48,6 +48,10 @@ var (
 	ErrUnpinned     = errors.New("signer: the storage of an exec key can only be asked once its key is pinned")
 	// ErrPlainSSHSIG is a request to sign an SSHSIG preimage without its message, which the exec protocol forbids.
 	ErrPlainSSHSIG = errors.New("signer: refusing to sign an SSHSIG preimage without its message")
+	// ErrOwnerDenied is a helper that answered `denied by the owner`, the owner declining its prompt on purpose, and
+	// nothing was signed. It also wraps [ErrHelper], so a caller that does not read this answer fails as on any other
+	// helper failure.
+	ErrOwnerDenied = errors.New("signer: the owner declined in the helper (denied by the owner)")
 )
 
 // Load returns the signer for c, bound to ctx, which must not be used after ctx ends. An exec signer refuses a helper `pub` key other than c.Pub, so a swapped helper

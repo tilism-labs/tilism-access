@@ -1,1 +1,1 @@
-refusing to sign this publish as a pair: the grants document is refused: its admin_threshold is not the stored policy's
+refusing to sign this publish as a pair: the grants document is refused: its admin_threshold is not that of the request's policy
