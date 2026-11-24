@@ -71,24 +71,8 @@ func (s state) logApproval(sub string) {
 	_ = f.Close()
 }
 
-// writeRecord keeps r as the approved publish, in place of any earlier one, by a temporary file and a rename so that a
-// reader sees a whole record or none.
 func (s state) writeRecord(r record) error {
-	if s == "" {
-		return nil
-	}
-	tmp, err := os.CreateTemp(string(s), approvedFile+"-*")
-	if err != nil {
-		return err
-	}
-	_, err = fmt.Fprintf(tmp, "%x %d\n", r.sum, r.at.Unix())
-	if err = errors.Join(err, tmp.Close()); err == nil {
-		err = os.Rename(tmp.Name(), s.recordPath())
-	}
-	if err != nil {
-		_ = os.Remove(tmp.Name())
-	}
-	return err
+	return s.write(approvedFile, fmt.Sprintf("%x %d\n", r.sum, r.at.Unix()))
 }
 
 func readRecord(path string) (record, error) {
@@ -229,9 +213,16 @@ func signBatch(sub, fault string, in io.Reader, out, errw io.Writer) int {
 		return 1
 	}
 	chunks, err := unframe(data)
-	if err != nil || len(chunks) < 4 || (sub == "sign-first-publish" && len(chunks) != 4) || (fault == FaultPairOnly && len(chunks) != 4) {
+	if err != nil || len(chunks) < 4 || (sub == firstPublishCmd && len(chunks) != 4) || (fault == FaultPairOnly && len(chunks) != 4) {
 		_, _ = fmt.Fprintf(errw, "bad %s framing\n", sub)
 		return 1
+	}
+	if sub == firstPublishCmd {
+		release, err := st.startFirstPublish()
+		if err != nil {
+			return answer(errw, firstPublishRefused+": "+err.Error(), 1)
+		}
+		defer release()
 	}
 	if fault == FaultDeclineThenUnknown && len(chunks) == 4 {
 		_, _ = fmt.Fprintf(errw, "unknown command %s\n", sub)
@@ -239,8 +230,8 @@ func signBatch(sub, fault string, in io.Reader, out, errw io.Writer) int {
 	}
 	if fault == FaultDecline || ((fault == FaultDeclineExtras || fault == FaultDeclineThenUnknown) && len(chunks) > 4) {
 		what := "refusing to sign this publish as a pair"
-		if sub == "sign-first-publish" {
-			what = "refusing to sign the first publish"
+		if sub == firstPublishCmd {
+			what = firstPublishRefused
 		}
 		_, _ = fmt.Fprintln(errw, what+": the fault asked for it")
 		return 1
@@ -267,6 +258,11 @@ func signBatch(sub, fault string, in io.Reader, out, errw io.Writer) int {
 		}
 	} else {
 		st.logApproval(sub)
+	}
+	if sub == firstPublishCmd {
+		if err := st.storeSignedBaseline(); err != nil {
+			return answer(errw, firstPublishRefused+": "+err.Error(), 1)
+		}
 	}
 	toSign := make([][]byte, 0, pairs+1)
 	for i := range pairs {

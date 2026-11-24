@@ -276,6 +276,9 @@ func TestGenerateOnlyAddsWhatIsMissingAndFillsNewVersions(t *testing.T) {
 	if len(signerCases) != len(rows) {
 		t.Errorf("signer has %d cases, want %d", len(signerCases), len(rows))
 	}
+	if pushCases, err := testvectors.LoadPushFS(os.DirFS(root)); err != nil || len(pushCases) == 0 {
+		t.Errorf("the push family has %d cases and the load gave %v", len(pushCases), err)
+	}
 	other := newRoot(t)
 	if err := generate(t, other, f, v1, v2); err != nil {
 		t.Fatal(err)

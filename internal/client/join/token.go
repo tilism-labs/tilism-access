@@ -89,28 +89,54 @@ type Token struct {
 // [ErrTokenVersion], and any other text, a word not in its encoder's spelling included, is [ErrMalformedToken]. No refusal
 // repeats a word of the text, since it may hold the secret.
 func DecodeToken(text string) (Token, error) {
-	if len(text) > machine.MaxToken {
-		return Token{}, fmt.Errorf("%w (it is over %d bytes)", ErrMalformedToken, machine.MaxToken)
-	}
-	f := strings.Fields(text)
-	if len(f) > 0 && f[0] != tokenWord && strings.HasPrefix(f[0], tokenFamily) {
-		return Token{}, ErrTokenVersion
-	}
-	if len(f) != tokenWords || f[0] != tokenWord {
-		return Token{}, ErrMalformedToken
+	f, err := joinToken.split(text)
+	if err != nil {
+		return Token{}, err
 	}
 	t, ok := tokenOf(f)
 	if !ok {
 		return Token{}, ErrMalformedToken
 	}
-	// A token has 1 spelling, so a word that was accepted in another spelling (an upper-case secret, a version with a
-	// leading zero, a URL with a trailing slash) is refused when it doesn't encode back to itself.
-	enc, err := t.Encode()
-	if err != nil || !slices.Equal(strings.Fields(enc), f) {
-		t.Forget()
-		return Token{}, ErrMalformedToken
+	if err := joinToken.spelled(f, t.Encode, t.Forget); err != nil {
+		return Token{}, err
 	}
 	return t, nil
+}
+
+type tokenKind struct {
+	word, family string
+	words        int
+	malformed    error
+	otherVersion error
+}
+
+var joinToken = tokenKind{word: tokenWord, family: tokenFamily, words: tokenWords, malformed: ErrMalformedToken, otherVersion: ErrTokenVersion}
+
+// split refuses text over [machine.MaxToken] bytes before it splits it at runs of Unicode white space. A first word of
+// another version is k.otherVersion, and text of another count of words or another first word is k.malformed.
+func (k tokenKind) split(text string) ([]string, error) {
+	if len(text) > machine.MaxToken {
+		return nil, fmt.Errorf("%w (it is over %d bytes)", k.malformed, machine.MaxToken)
+	}
+	f := strings.Fields(text)
+	if len(f) > 0 && f[0] != k.word && strings.HasPrefix(f[0], k.family) {
+		return nil, k.otherVersion
+	}
+	if len(f) != k.words || f[0] != k.word {
+		return nil, k.malformed
+	}
+	return f, nil
+}
+
+// spelled refuses a token that does not encode back to f, such as one with an upper-case secret or a URL with a trailing
+// slash, so that a token has 1 spelling. A refused token is forgotten, so that its secret is cleared.
+func (k tokenKind) spelled(f []string, encode func() (string, error), forget func()) error {
+	enc, err := encode()
+	if err != nil || !slices.Equal(strings.Fields(enc), f) {
+		forget()
+		return k.malformed
+	}
+	return nil
 }
 
 // tokenOf makes a Token of the words of a token, or reports false for a word that is no part of one. It holds the secret
@@ -120,19 +146,30 @@ func tokenOf(f []string) (Token, bool) {
 	if err != nil {
 		return Token{}, false
 	}
-	version, err := strconv.ParseUint(f[7], 10, 64)
-	if err != nil || version == 0 || version > canon.MaxSafeInt {
+	version, ok := versionWord(f[7])
+	if !ok || !names.ValidAccount(f[1]) || !names.ValidHex16(f[5]) || !names.ValidPreviousHash(f[8]) {
 		return Token{}, false
 	}
-	if !names.ValidAccount(f[1]) || !names.ValidHex16(f[5]) || !names.ValidPreviousHash(f[8]) {
+	s, ok := secretWord(f[6])
+	if !ok {
 		return Token{}, false
 	}
-	seed, err := hex.DecodeString(f[6])
-	if err != nil || len(seed) != ed25519.SeedSize {
-		return Token{}, false
-	}
+	return Token{agent: f[1], acct: acct, inviteID: f[5], secret: s, version: version, hash: f[8]}, true
+}
+
+// versionWord reads VERSION, the version of a policy head: a decimal integer from 1 to 2^53-1.
+func versionWord(w string) (uint64, bool) {
+	version, err := strconv.ParseUint(w, 10, 64)
+	return version, err == nil && version != 0 && version <= canon.MaxSafeInt
+}
+
+func secretWord(w string) (*secret, bool) {
+	seed, err := hex.DecodeString(w)
 	defer clear(seed)
-	return Token{agent: f[1], acct: acct, inviteID: f[5], secret: newSecret(seed), version: version, hash: f[8]}, true
+	if err != nil || len(seed) != ed25519.SeedSize {
+		return nil, false
+	}
+	return newSecret(seed), true
 }
 
 // Encode is the text of the token. It fails with [ErrForgotten] once the secret is cleared.

@@ -95,7 +95,11 @@ func (g *gen) generate(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return g.flush(fams, signerCases)
+	pushCases, err := g.pushCases(fams["bundle"])
+	if err != nil {
+		return err
+	}
+	return g.flush(fams, signerCases, pushCases)
 }
 
 func (g *gen) stage(files map[string][]byte, modes map[string]os.FileMode) (string, error) {
@@ -253,7 +257,7 @@ func (g *gen) verify(ctx context.Context, v testvectors.Version, r *rec) (string
 
 // flush writes the files and then the manifest of each family, last, so that a run that fails part way never leaves a
 // manifest that names a file that is not there.
-func (g *gen) flush(fams map[string][]*rec, signerCases []testvectors.SignerEntry) error {
+func (g *gen) flush(fams map[string][]*rec, signerCases []testvectors.SignerEntry, pushCases []testvectors.PushEntry) error {
 	manifests := map[string][]byte{}
 	slices.SortFunc(signerCases, func(a, b testvectors.SignerEntry) int { return strings.Compare(a.ID, b.ID) })
 	signerManifest, err := canon.Encode(testvectors.SignerManifest{Cases: canon.NewList(signerCases...)})
@@ -261,6 +265,12 @@ func (g *gen) flush(fams map[string][]*rec, signerCases []testvectors.SignerEntr
 		return err
 	}
 	manifests[path.Join(signerFamily, "manifest.json")] = signerManifest
+	slices.SortFunc(pushCases, func(a, b testvectors.PushEntry) int { return strings.Compare(a.ID, b.ID) })
+	pushManifest, err := canon.Encode(testvectors.PushManifest{Cases: canon.NewList(pushCases...)})
+	if err != nil {
+		return err
+	}
+	manifests[path.Join(pushFamily, "manifest.json")] = pushManifest
 	for fam, recs := range fams {
 		slices.SortFunc(recs, func(a, b *rec) int { return strings.Compare(a.id, b.id) })
 		entries := make([]testvectors.Entry, 0, len(recs))
@@ -302,6 +312,7 @@ func (g *gen) flush(fams map[string][]*rec, signerCases []testvectors.SignerEntr
 		fmt.Printf("%s: %d cases\n", fam, len(fams[fam]))
 	}
 	fmt.Printf("%s: %d cases\n", signerFamily, len(signerCases))
+	fmt.Printf("%s: %d cases\n", pushFamily, len(pushCases))
 	fmt.Printf("%d files written\n", written)
 	return nil
 }

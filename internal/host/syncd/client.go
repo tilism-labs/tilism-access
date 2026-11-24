@@ -22,6 +22,9 @@ type conn struct {
 	cfg  spool.SyncConfig
 	http *http.Client
 	api  hostsyncv1connect.HostSyncServiceClient
+	// aud is the audience that Fetch names, so that a coordinator at 1 URL with 2 pins signs the proof for the pin that
+	// this host was configured with.
+	aud string
 }
 
 // client returns the client for etc/sync.json, made again only when the config changed, pinned TLS to the configured
@@ -42,13 +45,17 @@ func (s *syncd) client() (hostsyncv1connect.HostSyncServiceClient, error) {
 	if err != nil {
 		return nil, err
 	}
+	aud, err := readauth.Audience(cfg.Tenant, coord)
+	if err != nil {
+		return nil, err
+	}
 	hc, err := dial.Client(coord, dial.WithClientKey(s.key))
 	if err != nil {
 		return nil, err
 	}
 	s.dropConn()
 	api := hostsyncv1connect.NewHostSyncServiceClient(wire.NewClient(tenantClient{next: hc, tenant: cfg.Tenant}, coord.URL()))
-	s.conn = &conn{cfg: cfg, http: hc, api: api}
+	s.conn = &conn{cfg: cfg, http: hc, api: api, aud: aud}
 	s.posted, s.accepted = [32]byte{}, ""
 	s.Log.Info("coordinator", "url", coord.URL(), "server", cfg.Server, "tenant", cfg.Tenant)
 	return s.conn.api, nil

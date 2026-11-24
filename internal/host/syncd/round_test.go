@@ -306,4 +306,13 @@ func TestARoundUsesTheSyncConfigThatApplyWroteLast(t *testing.T) {
 	if b, _, _ := second.seen(); len(b) != 1 {
 		t.Errorf("the second coordinator had %d calls, want 1", len(b))
 	}
+	for _, k := range []*coordinator{first, second} {
+		got, want := "", testTenant+" "+k.url+" "+k.pin
+		if fetches, _, _ := k.seen(); len(fetches) > 0 {
+			got = fetches[0].GetAudience()
+		}
+		if got != want {
+			t.Errorf("the coordinator at %s got Fetch audience %q, want %q", k.url, got, want)
+		}
+	}
 }

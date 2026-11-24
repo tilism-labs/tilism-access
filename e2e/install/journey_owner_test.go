@@ -69,7 +69,7 @@ const (
 	promptOwnerKey   = "/keys/" + journeyOwnerLabel + ": "
 )
 
-var promptRecoveryKeys = []string{"/keys/recovery-1: ", "/keys/recovery-2: "}
+var promptRecoveryKeys = []string{"/keys/recovery-1: ", "/keys/recovery-2: ", "/keys/recovery-1): ", "/keys/recovery-2): "}
 
 var recoveryPassphrase = regexp.MustCompile(`shown once:\n\n  ([^\n]+)\n`)
 

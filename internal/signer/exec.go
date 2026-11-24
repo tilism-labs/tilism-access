@@ -26,6 +26,7 @@ const (
 	stderrCap         = 4 << 10
 	sshsigMagic       = "SSHSIG"
 	ownerDeniedAnswer = "denied by the owner"
+	unknownCommand    = "unknown command"
 )
 
 // execSigner signs with a P-256 key held by a helper, and keeps the context of the command it was loaded for, because
@@ -118,8 +119,7 @@ func (s *execSigner) Sign(_ io.Reader, data []byte) (*ssh.Signature, error) {
 		return nil, err
 	}
 	sig, err := s.sign(data)
-	var he *helperError
-	if errors.As(err, &he) && strings.HasPrefix(he.stderr.text(), ownerDeniedAnswer) {
+	if helperAnswer(err, ownerDeniedAnswer) == ownerDeniedAnswer {
 		return nil, fmt.Errorf("%w: %w", ErrOwnerDenied, err)
 	}
 	return sig, err
@@ -197,6 +197,32 @@ func (e *helperError) Error() string {
 }
 
 func (e *helperError) Unwrap() []error { return []error{ErrHelper, e.err} }
+
+// helperAnswer returns the first of answers that the stderr of a helper that exited non-zero starts with, or "" when
+// err is no such exit or its stderr starts with none of them. An empty answer never matches, so a caller can pass ""
+// for an answer that its subcommand does not have.
+func helperAnswer(err error, answers ...string) string {
+	var he *helperError
+	if !errors.As(err, &he) {
+		return ""
+	}
+	said := he.stderr.text()
+	for _, a := range answers {
+		if a != "" && strings.HasPrefix(said, a) {
+			return a
+		}
+	}
+	return ""
+}
+
+// execOf is the helper behind s, or unsupported for a signer that has none, which is a key file or an sk key.
+func execOf(s ssh.Signer, unsupported error, does string) (*execSigner, error) {
+	e, ok := s.(*execSigner)
+	if !ok {
+		return nil, fmt.Errorf("%w: only an exec helper %s", unsupported, does)
+	}
+	return e, nil
+}
 
 func (s *execSigner) output(stdin []byte, sub string, extra ...string) (string, error) {
 	args := []string{sub}

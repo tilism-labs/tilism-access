@@ -70,6 +70,11 @@ const (
 	// FaultDeniedNotFirst makes `sign` fail with a reason that holds `denied by the owner` after other words, so that
 	// its stderr does not start with the answer.
 	FaultDeniedNotFirst = "denied-not-first"
+	// FaultTerminalOnly makes `read-token` answer `unknown command`, as a helper does whose only user interface is a
+	// terminal, or that has no prompt of a fresh user approval.
+	FaultTerminalOnly = "terminal-only"
+	// FaultEmptyToken makes `read-token` exit 0 with nothing on standard output, a helper at fault and no token.
+	FaultEmptyToken = "empty-token"
 )
 
 // Pub is the standard base64 of the fixed key's uncompressed P-256 point: what `pub` answers, and what a config pins.
@@ -224,6 +229,8 @@ func Serve(args []string, in io.Reader, out, errw io.Writer) int {
 		if fault != FaultNoBatch {
 			return batch(args[0], fault, in, out, errw)
 		}
+	case readTokenCmd:
+		return readToken(fault, out, errw)
 	}
 	_, _ = fmt.Fprintf(errw, "unknown command %s\n", args[0])
 	return 2
@@ -243,6 +250,9 @@ func sign(k *ecdsa.PrivateKey, flags []string, fault string, in io.Reader, out, 
 		if err != nil {
 			_, _ = fmt.Fprintln(errw, "refusing to sign:", err)
 			return 1
+		}
+		if err := stateFromEnv().checkJoin(preimage, msg); err != nil {
+			return answer(errw, joinRefused+": "+err.Error(), 1)
 		}
 		data = preimage
 	} else if bytes.HasPrefix(data, []byte("SSHSIG")) {

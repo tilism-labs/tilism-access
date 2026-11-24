@@ -44,10 +44,10 @@ func (s *syncd) route(r wire.Sealed) (asked, bool) {
 	return q, true
 }
 
-// fetch calls Fetch until the coordinator has nothing more for this round, and stages each new answer in b. It also stops
-// at an answer with nothing new in it, so that a coordinator that sends the same entries again cannot keep a round going.
+// fetch calls Fetch until the coordinator has nothing more for this round, and stages each new answer in b. It also stops at
+// an answer with nothing new in it, so that a coordinator that sends the same entries again cannot keep a round going.
 func (s *syncd) fetch(ctx context.Context, api hostsyncv1connect.HostSyncServiceClient, a asked, hold bool, b *batch) (end, error) {
-	req := &hostsyncv1.FetchRequest{Previous: a.previous, Nonce: a.nonce, Hold: hold, After: b.after, AfterRecord: s.afterRecord}
+	req := &hostsyncv1.FetchRequest{Previous: a.previous, Nonce: a.nonce, Hold: hold, After: b.after, AfterRecord: s.afterRecord, Audience: &s.conn.aud}
 	records := false
 	// ranOut ends the round at an answer that comes only after no record was found above after_record, so the records
 	// ran out and the cursor wraps when the round got none.

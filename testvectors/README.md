@@ -7,8 +7,9 @@ against this copy.
 The corpus so far is the `sshsig` family, which covers SSHSIG signatures, the `bundle` and `policydoc` families, which
 cover the signed documents, the `signer` family, which covers the requests that `tilism` sends a signing helper, and
 `strings`, which holds the escape and fill cases of the sentences that a client shows, and the `recoverykey` family, which
-covers the software recovery key file, and the `pairing` family, which holds the worked examples of `spec/pairing.md`. User
-certificates, KRLs and `authorized_keys` lines join with the first code that reads or renders them.
+covers the software recovery key file, the `pairing` family, which holds the worked examples of `spec/pairing.md`, and
+the `push` family, which holds the framing and envelope checks of `spec/push.md`. User certificates, KRLs and
+`authorized_keys` lines join with the first code that reads or renders them.
 
 ## Layout
 
@@ -32,6 +33,8 @@ certificates, KRLs and `authorized_keys` lines join with the first code that rea
 - `signer/manifest.json` is canonical JSON with 1 entry per case, and "The signer family" below gives its fields.
 - `pairing/manifest.json` is canonical JSON that is written by hand, as `strings/escapes.json` is, and `make vectors`
   does not touch it. "The pairing family" below gives its fields.
+- `push/manifest.json` is canonical JSON with 1 entry per case, and the push of each is a file in `push/push/`. "The push
+  family" below gives its fields.
 - `vectors.go` is the Go loader, package `github.com/tilism-labs/tilism-access/testvectors`, which embeds the corpus. A case id is unique
   in its family, and every family but `strings`, whose cases have no id, loads through 1 reader that refuses 2 cases
   with 1 id.
@@ -153,6 +156,43 @@ confirmation), and the 12 inputs of "Typed input". The row that needs a seal sta
 
 This package checks the shape of the manifest only. The Go computations are `pkg/agentdoc`'s corpus test, and the Rust
 ones are the decoder's runner in `decode/`.
+
+## The push family
+
+A case of `push` is 1 push as the owner's device writes it to `tlmaccess-apply receive` (`spec/push.md`), as raw bytes,
+and what the host's framing and envelope checks make of it. The generator builds each push in Go from the rules of the
+spec and calls no host code, and the objects and signatures in its lines are those of the bundle family's
+`revoke-narrowing-accept` and `grants-accept-base`, so that `accept-spec-example` is the push that `push.md` prints, byte
+for byte. The envelope is not signed, and a host reads no object, so there is no `source`, `namespace` or `openssh`. An
+entry has these fields.
+
+- `files` has the 1 role `push`, the path of the push relative to the family directory (`push/<id>.bin`).
+- `want` is `accept` when the push passes the framing checks, whatever becomes of its lines, and `refuse` when the host
+  refuses it whole. A case id is `<want>-<what>`, with `<what>` lower-case words joined by `-`, and `LoadPush()` compares
+  the prefix, so a copied case whose verdict is stale fails.
+- `reason` is set exactly on a refusal. It names the check of "Framing" that refuses the push: `Size` (over 8,912,912
+  bytes), `Empty`, `NoFinalLF` or `Lines` (more than 16 lines).
+- `lines` is set exactly on an accept, with 1 entry for each line of the push, in order. A line that a host reads has a
+  `kind` (`grants` or `revocation`) and a `hash`, the SHA-256 of its decoded object as `sha256:` and 64 lower-case hex
+  digits. A line that it does not read has a `reason`: `Canonical` (any break of canonical-form.md, such as a line with
+  no envelope), `Kind` (the kind `sync`, with a body that is otherwise a push's), `Version` (a `v` other than 1), `Build`
+  (a build ID over 128 bytes), `Cap` (a line over the cap of its kind) or `Base64` (a line break in base64). `LoadPush()` holds each entry to 1 of the 2 shapes, and
+  holds an accept to 1 entry for each LF of its push.
+
+The accept cases are a push of the spec's example, of a record and a grants document, of 16 lines, and of a record at its
+kind's cap of 175,053 bytes. Six more accepts each hold a bad line between a record and a grants document, so that the
+bad line is not read and both neighbours are. The refusals are an empty push, a push with no final LF, a push of 17 lines
+and a push of 2 grants lines, each within its own cap, that is 8,912,913 bytes together. That one is 8.9 MB, since the
+cap that it holds the host to is in bytes, and the objects in its lines are zeros. The host's test shortens its last line
+by 1 byte to show that a push of exactly 8,912,912 bytes is read. The object of the line at the cap decodes to about 131
+KB, which is over revocation.md's 65,536 bytes, so a host reads that line at the envelope check and would refuse the
+object when it verifies it, which no case holds. The records come before the grants
+documents in every accept case that a host reads whole, as the client's push writes them, so that its encoder can be held
+to those bytes.
+
+A host's tests read each case and hold the outcome of each line to `lines` or the refusal to `reason`, and the client's
+tests hold the lines that its store writes and the push that its packer makes to these bytes. This package checks the
+shape of the manifest only.
 
 ## The recoverykey family
 

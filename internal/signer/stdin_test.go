@@ -63,7 +63,7 @@ func TestTheStdinBuildersGiveWhatTheSigningCallsWriteToTheHelper(t *testing.T) {
 			}},
 		{"sign --message-stdin", "sign",
 			func(s ssh.Signer) error {
-				e, err := execOf(s)
+				e, err := execOf(s, ErrBatchUnsupported, "signs a batch")
 				if err != nil {
 					return err
 				}

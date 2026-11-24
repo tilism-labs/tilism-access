@@ -10,16 +10,16 @@ The device runs the verb `receive` of `tlmaccess-apply` through `sudo -n` over a
 
 ## Framing
 
-A push is 1 to 16 lines. Each line is 1 envelope, followed by 1 LF (0x0A), and a writer MUST end every line with an LF, the last line included. (no vector: the framing of a process's input, which internal/host/spool's tests cover) An envelope is canonical JSON, which has no white space outside a string and writes an LF inside a string as `\n`, so an LF ends a line and nothing else.
+A push is 1 to 16 lines. Each line is 1 envelope, followed by 1 LF (0x0A), and a writer MUST end every line with an LF, the last line included. [vector: push/accept-16-lines] [vector: push/refuse-no-final-lf] An envelope is canonical JSON, which has no white space outside a string and writes an LF inside a string as `\n`, so an LF ends a line and nothing else.
 
 The whole push, with its line ends, is at most 8,912,912 bytes. That is 8.5 MiB (8,388,608 plus 524,288 bytes) for the envelopes, which is what 1 run of the host reads from its own inbox, plus the 16 line ends. A grants envelope at its cap fills more than half of that, so a push holds at most 1 such envelope, and a writer splits a larger set of objects into several pushes.
 
-A host checks the push as a whole before it opens its state. It reads at most 1 byte past the cap, so a push over the cap costs it no more than that. A push that fails a check is refused whole: the host judges no line of it, changes nothing, writes no answer, and exits with status 1. A host MUST refuse a push whole in each of these cases, before it judges any line, and the order of the checks is not observable. (no vector: the framing of a process's input, which internal/host/spool's and internal/host/cmd's tests cover)
+A host checks the push as a whole before it opens its state. It reads at most 1 byte past the cap, so a push over the cap costs it no more than that. A push that fails a check is refused whole: the host judges no line of it, changes nothing, writes no answer, and exits with status 1. A host MUST refuse a push whole in each of these cases, before it judges any line, and the order of the checks is not observable. (no vector: the state, the answer and the exit status of a process, which internal/host/spool's and internal/host/cmd's tests cover)
 
-1. The push is over 8,912,912 bytes. It is refused whole.
-2. The push is empty. It is refused whole.
-3. The last byte of the push is not an LF. It is refused whole, because the stream was cut short or was not written as this section says.
-4. The push holds more than 16 lines. It is refused whole.
+1. The push is over 8,912,912 bytes. It is refused whole. [vector: push/refuse-over-size]
+2. The push is empty. It is refused whole. [vector: push/refuse-empty]
+3. The last byte of the push is not an LF. It is refused whole, because the stream was cut short or was not written as this section says. [vector: push/refuse-no-final-lf]
+4. The push holds more than 16 lines. It is refused whole. [vector: push/refuse-17-lines]
 
 Each line of a push that passes is then judged on its own, as the host judges each file of its own inbox, and a line that fails the checks of the next section is not read any further and holds back no other line.
 
@@ -43,13 +43,13 @@ Every field is required. The keys are written in the order of the table, which i
 | `object` | string | required | standard base64 with padding and no line break, of 1 or more bytes | For `grants`, the exact signed bytes of 1 grants document (bundle.md). For `revocation`, the exact signed bytes of 1 revocation record (revocation.md). |
 | `sigs` | array of strings | optional | at most 16, each standard base64 with padding and no line break, of 1 or more bytes | The armored SSHSIG signatures over the object (sshsig.md). Absent means none. |
 
-A host MUST refuse a line whose envelope breaks the rules of canonical-form.md or of these 2 tables, including a `v` other than 1, a `build` that is empty or over 128 bytes, a `kind` that the table does not list, a body field that the table does not list, an `object` that is empty, a signature that is empty, and base64 in any other spelling. (no vector: the corpus holds signed messages and no envelope, and internal/host/spool's tests cover each refusal) The kind `sync`, which a host's own sync uses inside the host for a sync proof, is not a kind of a push, and a host MUST refuse a line of that kind, because a push carries no sync proof (syncproof.md). (no vector: a host input, which internal/host/spool's tests cover) An empty `sigs` is left out, as canonical-form.md says of an optional field, so an envelope has 1 spelling.
+A host MUST refuse a line whose envelope breaks the rules of canonical-form.md [vector: push/accept-line-no-envelope] or of these 2 tables, including a `v` other than 1 [vector: push/accept-line-version-2], a `build` that is empty or over 128 bytes [vector: push/accept-line-build-129], a `kind` that the table does not list, a body field that the table does not list, an `object` that is empty, a signature that is empty, and base64 in any other spelling [vector: push/accept-line-base64-line-break]. (no vector: the other refusals of this sentence, which internal/host/spool's tests cover) The kind `sync`, which a host's own sync uses inside the host for a sync proof, is not a kind of a push, and a host MUST refuse a line of that kind, because a push carries no sync proof (syncproof.md). [vector: push/accept-line-sync-kind] An empty `sigs` is left out, as canonical-form.md says of an optional field, so an envelope has 1 spelling.
 
 The envelope says nothing about the object's signers, its tenant or its server. The host reads those from the object after its signatures verify, and it takes the hash, the version and the `previous` of a grants document from the verified document and never from the envelope.
 
 ### The cap of a line
 
-A line's envelope, without its LF, MUST be at most the cap of its kind, and a host MUST refuse a line over it. (no vector: a host input, which internal/host/spool's tests cover) The cap of a kind is the base64 length of the largest object of that kind, plus room for 16 signatures of the largest length, plus the frame of the envelope. The base64 length of n bytes is the integer part of (n + 2) / 3, times 4.
+A line's envelope, without its LF, MUST be at most the cap of its kind, and a host MUST refuse a line over it. [vector: push/accept-line-at-cap] [vector: push/accept-line-over-cap] The cap of a kind is the base64 length of the largest object of that kind, plus room for 16 signatures of the largest length, plus the frame of the envelope. The base64 length of n bytes is the integer part of (n + 2) / 3, times 4.
 
 | Part | grants | revocation |
 |---|---|---|

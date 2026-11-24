@@ -105,7 +105,7 @@ func SignPublish(s ssh.Signer, p Publish) (Signatures, error) {
 // signPublish returns the pair with [ErrExtrasDeclined] and does not drop it, because the helper's baseline has moved
 // to its version by then and the version could never be signed again.
 func signPublish(s ssh.Signer, sub string, p Publish) (Signatures, error) {
-	e, err := execOf(s)
+	e, err := execOf(s, ErrBatchUnsupported, "signs a batch")
 	if err != nil {
 		return Signatures{}, err
 	}
@@ -250,7 +250,7 @@ func SignHostCerts(s ssh.Signer, p Publish, tbs [][]byte) ([]*ssh.Signature, err
 	if err := checkHostCerts(p, tbs); err != nil {
 		return nil, err
 	}
-	e, err := execOf(s)
+	e, err := execOf(s, ErrBatchUnsupported, "signs a batch")
 	if err != nil {
 		return nil, err
 	}
@@ -314,29 +314,25 @@ func HostCertDigest(tbs [][]byte) string {
 	return hex.EncodeToString(h[:])
 }
 
-func execOf(s ssh.Signer) (*execSigner, error) {
-	e, ok := s.(*execSigner)
-	if !ok {
-		return nil, fmt.Errorf("%w: only an exec helper signs a batch", ErrBatchUnsupported)
-	}
-	return e, nil
-}
-
 // ask runs the batch subcommand sub with stdin and returns its answer. `bad <sub> framing` is [ErrFramingRefused] for
 // sign-first-publish and for a request with extras, and an ordinary helper error otherwise.
 func (s *execSigner) ask(sub, declined string, extras int, stdin []byte) (string, error) {
 	out, err := s.output(stdin, sub)
-	var he *helperError
-	if err == nil || !errors.As(err, &he) {
-		return out, err
+	if err == nil {
+		return out, nil
 	}
-	said := he.stderr.text()
-	switch {
-	case strings.HasPrefix(said, "unknown command"):
+	framing := ""
+	if sub == firstPublishCmd || extras > 0 {
+		framing = "bad " + sub + " framing"
+	}
+	switch helperAnswer(err, unknownCommand, declined, framing) {
+	case "": // first, because declined and framing are "" for a request that has no such answer
+		return "", err
+	case unknownCommand:
 		return "", fmt.Errorf("%w: %w", ErrBatchUnsupported, err)
-	case declined != "" && strings.HasPrefix(said, declined):
+	case declined:
 		return "", fmt.Errorf("%w: %w", ErrDeclined, err)
-	case (sub == firstPublishCmd || extras > 0) && strings.HasPrefix(said, "bad "+sub+" framing"):
+	case framing:
 		return "", fmt.Errorf("%w: %sNothing was signed or approved. From v0.2 (tilism/access#561) tilism asks again with fewer kinds of chunk: %w",
 			ErrFramingRefused, sizeNote(extras), err)
 	}
