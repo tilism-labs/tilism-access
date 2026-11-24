@@ -47,10 +47,10 @@ func RecordKeys(d Doc, namespace string) ([]ssh.PublicKey, bool) {
 	return bundle.NamespaceKeys(roleKeys(d), namespace)
 }
 
-// Revoke returns what the active entries of recs, which [CheckPolicyRecord] accepted, revoke on server, as on a host of
-// that server. now is the caller's high-water mark of the time, never a wall clock that may run ahead, which would end
-// entries early. The projection holds no accounts, so a host still needs admin_threshold for entries on its admin
-// principals and enforces that itself.
+// Revoke returns what the active entries of recs, which [CheckPolicyRecord] accepted, revoke on server, as on a host of that
+// server. now is the caller's high-water mark of the time, never a wall clock that may run ahead, which would end entries
+// early. The projection holds no accounts, so a host still needs admin_threshold for entries on its admin principals and
+// enforces that itself.
 func Revoke(d Doc, server string, recs []bundle.Record, now time.Time) bundle.Revoked {
 	g := roleKeys(d)
 	g.Server = server

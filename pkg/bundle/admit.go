@@ -1,13 +1,9 @@
 package bundle
 
 import (
-	"bytes"
 	"cmp"
-	"crypto/sha256"
-	"encoding/binary"
 	"errors"
 	"fmt"
-	"io"
 	"iter"
 	"maps"
 	"slices"
@@ -59,7 +55,7 @@ type Record struct {
 }
 
 // Refused reports whether an owner record has fewer signatures than an entry of it needs. Such a record is kept, and its
-// admin-touching entries are skipped while its routine entries still revoke, but its clears and retires never act.
+// admin-touching entries are skipped while its routine entries still revoke, but its retires never act.
 func (r Record) Refused() bool { return r.refused }
 
 func (r Record) ID() string { return r.id }
@@ -89,7 +85,6 @@ type item struct {
 	id                 string
 	principal, command string
 	notAfter           int64
-	of                 Ref
 	// need is how many admin keys had to sign the record for this entry to be admitted, by the grants document of its
 	// day. What ends the entry is read from the current document.
 	need int
@@ -127,7 +122,7 @@ func newItems(rev Revocation) ([]item, error) {
 		if err != nil {
 			return nil, fmt.Errorf("add[%d]: %w", i, err)
 		}
-		it := item{kind: kind, serial: t.Serial, id: t.ID, principal: t.Principal, command: t.Command, notAfter: t.NotAfter, of: t.Of, need: 1}
+		it := item{kind: kind, serial: t.Serial, id: t.ID, principal: t.Principal, command: t.Command, notAfter: t.NotAfter, need: 1}
 		if kind == tKey {
 			it.key, err = names.KeyLine(t.Key)
 		} else {
@@ -196,8 +191,8 @@ func holdToRole(s scope, c cand) (Record, error) {
 		have = need
 	}
 	// An owner record with too few signatures, or with an entry that the document does not let it revoke, is kept with its
-	// verdict and not refused: its clears and retires never act and its admin-touching entries are skipped, but its other
-	// entries still revoke.
+	// verdict and not refused: its retires never act and its admin-touching entries are skipped, but its other entries
+	// still revoke.
 	short := scoped != nil || have < need
 	switch {
 	case short && have == 0 && scoped != nil:
@@ -240,90 +235,6 @@ type Kept struct {
 	Signers int
 }
 
-type copyOf struct {
-	of   Ref
-	hash [32]byte
-}
-
-func cmpCopy(a, b copyOf) int {
-	return cmp.Or(cmp.Compare(a.of.Record, b.of.Record), cmp.Compare(a.of.Index, b.of.Index), bytes.Compare(a.hash[:], b.hash[:]))
-}
-
-// storedEntries counts the add entries of the records of held that keep accepts and of rev, and their clear entries if
-// clears is set. An entry whose `of` copies a held original of the same content is free once per original, but a copy of
-// a copy pays, so a key can not store without bound by copying its own copies.
-func storedEntries(held iter.Seq2[Kept, error], keep func(Kept) bool, rev Revocation, clears bool) (int, error) {
-	var copies []copyOf
-	n := 0
-	count := func(r Revocation) {
-		for _, t := range r.Add.All() {
-			n++
-			if t.Of != (Ref{}) {
-				copies = append(copies, copyOf{t.Of, targetHash(t)})
-			}
-		}
-		if clears {
-			n += r.Clear.Len()
-		}
-	}
-	for k, err := range held {
-		if err != nil {
-			return 0, err
-		}
-		if keep(k) {
-			count(k.Rev)
-		}
-	}
-	count(rev)
-	if len(copies) == 0 {
-		return n, nil
-	}
-	slices.SortFunc(copies, cmpCopy)
-	named := map[string]bool{}
-	for _, c := range copies {
-		named[c.of.Record] = true
-	}
-	free := map[Ref]bool{}
-	for k, err := range held {
-		if err != nil {
-			return 0, err
-		}
-		if !named[k.ID] || !keep(k) {
-			continue
-		}
-		for i, t := range k.Rev.Add.All() {
-			ref := Ref{k.ID, uint64(i)} //nolint:gosec // an index is not negative
-			if _, copied := slices.BinarySearchFunc(copies, copyOf{ref, targetHash(t)}, cmpCopy); copied && t.Of == (Ref{}) {
-				free[ref] = true
-			}
-		}
-	}
-	return n - len(free), nil
-}
-
-// targetHash is the hash of what an entry says, `of` aside, so that 2 entries are the same entry when their hashes are.
-func targetHash(t Target) [32]byte {
-	h := sha256.New()
-	var b [8]byte
-	text := func(s string) {
-		binary.BigEndian.PutUint64(b[:], uint64(len(s)))
-		h.Write(b[:])
-		_, _ = io.WriteString(h, s)
-	}
-	number := func(n uint64) {
-		binary.BigEndian.PutUint64(b[:], n)
-		h.Write(b[:])
-	}
-	text(t.CA)
-	text(t.Command)
-	text(t.ID)
-	text(t.Key)
-	number(uint64(t.NotAfter)) //nolint:gosec // the bits are hashed
-	text(t.Principal)
-	number(t.Serial)
-	return [32]byte(h.Sum(nil))
-}
-
 func (k Kept) forServer(tenant, server string) bool {
 	return k.Rev.Tenant == tenant && (k.Rev.Scope == scopeTenant || k.Rev.Scope == scopeServerPrefix+server)
 }
@@ -343,8 +254,8 @@ func (k Kept) meetsQuorum(adminThreshold int) bool {
 }
 
 // exemptFromTotal reports whether k is outside a total: an agent revocation, or an owner record that meets adminThreshold,
-// or, in the coordinator's total only (cleanups is set), an owner record with no add entry, whose clears and retires only
-// free room.
+// or, in the coordinator's total only (cleanups is set), an owner record with no add entry, whose retires only free
+// room.
 func exemptFromTotal(k Kept, adminThreshold int, cleanups bool) bool {
 	return k.Rev.Role == "agent" || k.meetsQuorum(adminThreshold) || cleanups && cleanup(k)
 }
@@ -380,10 +291,12 @@ func hostTotalError() error {
 	return refuse(ErrCap, "the host would keep more than %d records or %d bytes", hostRecords, hostBytes)
 }
 
+func storedEntries(rev Revocation) int { return rev.Add.Len() + rev.Clear.Len() }
+
 // roomCounts is the records, bytes and entries that the room of rec would hold with rec: the records that inRoom accepts,
-// and their entries as [storedEntries] counts them. held is read 3 times.
+// and their [storedEntries]. held is read once.
 func roomCounts(held iter.Seq2[Kept, error], rec Kept, inRoom func(Kept) bool) (records, size, entries int, err error) {
-	records, size = 1, rec.Bytes
+	records, size, entries = 1, rec.Bytes, storedEntries(rec.Rev)
 	for k, err := range held {
 		if err != nil {
 			return 0, 0, 0, err
@@ -391,10 +304,10 @@ func roomCounts(held iter.Seq2[Kept, error], rec Kept, inRoom func(Kept) bool) (
 		if inRoom(k) {
 			records++
 			size += k.Bytes
+			entries += storedEntries(k.Rev)
 		}
 	}
-	entries, err = storedEntries(held, inRoom, rec.Rev, true)
-	return records, size, entries, err
+	return records, size, entries, nil
 }
 
 // roomVerdict refuses with [ErrCap] a room of role that holds more than limit entries, more than limit records, or more than
@@ -702,7 +615,7 @@ func (s scope) agentMay(it item, class caClass) bool {
 		s.agentNames[it.id] && (class == caRoutine || class == caDelegate)
 }
 
-// check holds one entry to what role may revoke, and returns how many admin keys a clear of it needs. A Scope or Quorum
+// check holds one entry to what role may revoke, and returns how many admin keys the entry needs. A Scope or Quorum
 // refusal's basis reads the same inputs ([footprint], [Bases.caMay]), so a change to what a role's rule reads here
 // changes those 2 with it, or readmission skips a record that the new rule would admit.
 func (s scope) check(role string, it item) (int, error) {

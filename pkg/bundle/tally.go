@@ -9,75 +9,6 @@ import (
 	"slices"
 )
 
-// Lookup answers the free-copy rule for a [Tally] from the coordinator's own tables: what an original says, and which
-// records hold a copy of it. The zero Lookup holds nothing, so a Tally that is given it finds no original and no copy.
-type Lookup struct {
-	byID func(id string) (Kept, bool, error)
-	byOf func(role string, of Ref) iter.Seq2[Kept, error]
-}
-
-// LookupFrom is the [Lookup] of a store that can give a record by its ID, and the records that have an add entry whose `of`
-// names a given entry. byOf yields each such record of the role once, in any order, and either function may be called with
-// the record being added or removed, which the Tally ignores.
-func LookupFrom(byID func(id string) (Kept, bool, error), byOf func(role string, of Ref) iter.Seq2[Kept, error]) Lookup {
-	return Lookup{byID: byID, byOf: byOf}
-}
-
-// original is the record that holds the entry that of names, and its content hash, when the entry is an add entry of a
-// record of role that carries no `of` of its own, so that a chain of copies is never an original.
-func (l Lookup) original(role string, of Ref) (Kept, [32]byte, bool, error) {
-	if l.byID == nil {
-		return Kept{}, [32]byte{}, false, nil
-	}
-	k, ok, err := l.byID(of.Record)
-	if err != nil || !ok || k.ID != of.Record || k.Rev.Role != role {
-		return Kept{}, [32]byte{}, false, err
-	}
-	for i, t := range k.Rev.Add.All() {
-		if uint64(i) == of.Index { //nolint:gosec // an index is not negative
-			if t.Of != (Ref{}) {
-				return Kept{}, [32]byte{}, false, nil
-			}
-			return k, targetHash(t), true, nil
-		}
-	}
-	return Kept{}, [32]byte{}, false, nil
-}
-
-type span struct {
-	lo, hi int
-	any    bool
-}
-
-func (s span) with(b int) span {
-	if !s.any {
-		return span{b, b, true}
-	}
-	return span{min(s.lo, b), max(s.hi, b), true}
-}
-
-func (t *Tally) copies(l Lookup, role string, of Ref, hash [32]byte, skip string) (span, error) {
-	var out span
-	if l.byOf == nil {
-		return out, nil
-	}
-	for k, err := range l.byOf(role, of) {
-		if err != nil {
-			return span{}, err
-		}
-		if k.ID == skip || k.Rev.Role != role || !k.forServer(t.tenant, t.server) {
-			continue
-		}
-		for _, e := range k.Rev.Add.All() {
-			if e.Of == of && targetHash(e) == hash {
-				out = out.with(bucket(k))
-				break
-			}
-		}
-	}
-	return out, nil
-}
-
 // bucket is the owner histogram bucket of k: the number of admin keys that signed it, up to 16. Every record of a role other
 // than the owner is in bucket 0.
 func bucket(k Kept) int {
@@ -87,25 +18,8 @@ func bucket(k Kept) int {
 	return min(max(k.Signers, 0), ownerBuckets-1)
 }
 
-func freeAt(bo int, sp span, t int) bool {
-	switch {
-	case !sp.any:
-		return false
-	case bo >= t:
-		return sp.hi >= t
-	}
-	return sp.lo < t
-}
-
-func b2i(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
-}
-
 type roleTally struct {
-	records, bytes, entries, free int
+	records, bytes, entries int
 }
 
 // ownerBuckets is the buckets of owner records by the number of admin keys that signed them: 0 to [MaxThreshold], and 1
@@ -116,113 +30,62 @@ type ownerBucket struct {
 	records, bytes, entries, cleanups, cleanupBytes int
 }
 
-// Tally is the state of [CheckStored] for 1 server, kept as records enter and leave the set that the coordinator counts. A
-// coordinator holds its row for the whole update that reads it, since 2 updates that each read the row and write it back lose
-// 1 of the records.
+// Tally is the state of [CheckStored] for 1 server, kept as records enter and leave the set that the coordinator counts.
+// A coordinator holds its row for the whole update that reads it, since 2 updates that each read the row and write it
+// back lose 1 of the records.
 type Tally struct {
 	tenant, server string
 	roles          map[string]*roleTally
 	owner          [ownerBuckets]ownerBucket
-	ownerFree      [MaxThreshold + 1][2]int
 }
 
 func NewTally(tenant, server string) *Tally {
 	return &Tally{tenant: tenant, server: server, roles: map[string]*roleTally{}}
 }
 
-type copyNaming struct {
-	of   Ref
-	hash [32]byte
-	bo   int
-}
-
-func (t *Tally) naming(l Lookup, k Kept) ([]copyNaming, error) {
-	var refs []Ref
-	says := map[Ref][][32]byte{}
-	for _, e := range k.Rev.Add.All() {
-		if e.Of == (Ref{}) {
-			continue
-		}
-		if _, seen := says[e.Of]; !seen {
-			refs = append(refs, e.Of)
-		}
-		says[e.Of] = append(says[e.Of], targetHash(e))
-	}
-	var out []copyNaming
-	for _, of := range refs {
-		orig, hash, ok, err := l.original(k.Rev.Role, of)
+// RebuildTally is the Tally of the records that held yields for the server of a tenant that are neither spent nor retired.
+// An error from held leaves no Tally.
+func RebuildTally(tenant, server string, held iter.Seq2[Kept, error]) (*Tally, error) {
+	t := NewTally(tenant, server)
+	for k, err := range held {
 		if err != nil {
 			return nil, err
 		}
-		if ok && orig.forServer(t.tenant, t.server) && slices.Contains(says[of], hash) {
-			out = append(out, copyNaming{of, hash, bucket(orig)})
-		}
+		t.Add(k)
 	}
-	return out, nil
+	return t, nil
 }
 
-func (t *Tally) addFree(role string, bo int, sp span, sign int) {
-	if !sp.any {
-		return
+// LoadTally reads the Tally that [Tally.MarshalBinary] wrote for the server of a tenant. A Tally of another version is
+// rebuilt from held by [RebuildTally], and a damaged form or a Tally of another server is refused.
+func LoadTally(b []byte, tenant, server string, held iter.Seq2[Kept, error]) (*Tally, error) {
+	t := new(Tally)
+	switch err := t.UnmarshalBinary(b); {
+	case errors.Is(err, errTallyVersion):
+		return RebuildTally(tenant, server, held)
+	case err != nil:
+		return nil, err
+	case t.tenant != tenant || t.server != server:
+		return nil, fmt.Errorf("%w: it is the Tally of server %s of tenant %s", errTally, quote([]byte(t.server)), quote([]byte(t.tenant)))
 	}
-	if role != "owner" {
-		if r := t.roles[role]; r != nil {
-			r.free += sign
-		}
-		return
-	}
-	for th := 1; th <= MaxThreshold; th++ {
-		if freeAt(bo, sp, th) {
-			t.ownerFree[th][b2i(bo >= th)] += sign
-		}
-	}
+	return t, nil
 }
 
-// Add counts k, a record that entered the set of the server, and does nothing for a record that is not for the tenant
-// and server. Each record is added once, and removed once, in any order, and an error from l leaves the Tally as it was.
-func (t *Tally) Add(k Kept, l Lookup) error { return t.apply(k, l, 1) }
+// Add counts k, a record that entered the set of the server. It does nothing for a record that is not for the tenant and
+// server. Each record is added once, and removed once, in any order.
+func (t *Tally) Add(k Kept) { t.apply(k, 1) }
 
 // Remove undoes [Tally.Add] of k. A Kept other than the one that Add was given makes the Tally wrong: a better copy of a
-// record is a Remove of the old copy and an Add of the new one. An error is from l, and leaves the Tally as it was.
-func (t *Tally) Remove(k Kept, l Lookup) error { return t.apply(k, l, -1) }
+// record is a Remove of the old copy and an Add of the new one.
+func (t *Tally) Remove(k Kept) { t.apply(k, -1) }
 
-// apply reads everything l says before the Tally changes.
-func (t *Tally) apply(k Kept, l Lookup, sign int) error {
+func (t *Tally) apply(k Kept, sign int) {
 	if !k.forServer(t.tenant, t.server) {
-		return nil
+		return
 	}
-	role, bk := k.Rev.Role, bucket(k)
-	named, err := t.naming(l, k)
-	if err != nil {
-		return err
-	}
-	type freed struct {
-		bo int
-		sp span
-	}
-	shifts := make([]freed, len(named))
-	for i, n := range named {
-		if shifts[i].sp, err = t.copies(l, role, n.of, n.hash, k.ID); err != nil {
-			return err
-		}
-		shifts[i].bo = n.bo
-	}
-	var own []freed
-	for i, e := range k.Rev.Add.All() {
-		if e.Of != (Ref{}) {
-			continue
-		}
-		sp, err := t.copies(l, role, Ref{k.ID, uint64(i)}, targetHash(e), "") //nolint:gosec // an index is not negative
-		if err != nil {
-			return err
-		}
-		if sp.any {
-			own = append(own, freed{bk, sp})
-		}
-	}
-	entries := k.Rev.Add.Len() + k.Rev.Clear.Len()
+	role, entries := k.Rev.Role, storedEntries(k.Rev)
 	if role == "owner" {
-		b := &t.owner[bk]
+		b := &t.owner[bucket(k)]
 		b.records += sign
 		b.bytes += sign * k.Bytes
 		b.entries += sign * entries
@@ -230,62 +93,36 @@ func (t *Tally) apply(k Kept, l Lookup, sign int) error {
 			b.cleanups += sign
 			b.cleanupBytes += sign * k.Bytes
 		}
-	} else {
-		r := t.roles[role]
-		if r == nil {
-			r = &roleTally{}
-			t.roles[role] = r
-		}
-		r.records += sign
-		r.bytes += sign * k.Bytes
-		r.entries += sign * entries
+		return
 	}
-	for _, s := range shifts {
-		t.addFree(role, s.bo, s.sp, -sign)
-		t.addFree(role, s.bo, s.sp.with(bk), sign)
+	r := t.roles[role]
+	if r == nil {
+		r = &roleTally{}
+		t.roles[role] = r
 	}
-	for _, s := range own {
-		t.addFree(role, s.bo, s.sp, sign)
-	}
-	if r := t.roles[role]; r != nil && r.records <= 0 {
+	r.records += sign
+	r.bytes += sign * k.Bytes
+	r.entries += sign * entries
+	if r.records <= 0 {
 		delete(t.roles, role)
 	}
-	return nil
 }
 
-func (t *Tally) room(c Kept, adminThreshold int, l Lookup) (records, size, entries int, err error) {
+func (t *Tally) room(c Kept, adminThreshold int) (records, size, entries int) {
 	role := c.Rev.Role
 	th := min(max(1, adminThreshold), MaxThreshold)
 	quorum := c.meetsQuorum(adminThreshold)
-	records, size, entries = 1, c.Bytes, c.Rev.Add.Len()+c.Rev.Clear.Len()
-	free := 0
+	records, size, entries = 1, c.Bytes, storedEntries(c.Rev)
 	if role == "owner" {
 		for b, o := range t.owner {
 			if (b >= th) == quorum {
 				records, size, entries = records+o.records, size+o.bytes, entries+o.entries
 			}
 		}
-		free = t.ownerFree[th][b2i(quorum)]
 	} else if r := t.roles[role]; r != nil {
-		records, size, entries, free = records+r.records, size+r.bytes, entries+r.entries, r.free
+		records, size, entries = records+r.records, size+r.bytes, entries+r.entries
 	}
-	named, err := t.naming(l, c)
-	if err != nil {
-		return 0, 0, 0, err
-	}
-	for _, n := range named {
-		if role == "owner" && (n.bo >= th) != quorum {
-			continue
-		}
-		sp, err := t.copies(l, role, n.of, n.hash, c.ID)
-		if err != nil {
-			return 0, 0, 0, err
-		}
-		if !freeAt(n.bo, sp, th) {
-			free++
-		}
-	}
-	return records, size, entries - free, nil
+	return records, size, entries
 }
 
 func (t *Tally) totals(c Kept, adminThreshold int, cleanups bool) (records, size int) {
@@ -333,16 +170,13 @@ func (t *Tally) checkScope(c Kept) error {
 }
 
 // Check gives the verdict of [CheckStored] over the records that the Tally holds, for a record c: [ErrScope] for a record
-// of another tenant or server, and [ErrCap] for a record that takes its room or the server past its caps. An error from l
-// is returned as it is. adminThreshold decides which owner records meet it, since the Tally keeps no threshold of its own.
-func (t *Tally) Check(c Kept, adminThreshold, times int, l Lookup) error {
+// of another tenant or server, and [ErrCap] for a record that takes its room or the server past its caps. adminThreshold
+// decides which owner records meet it, since the Tally keeps no threshold of its own.
+func (t *Tally) Check(c Kept, adminThreshold, times int) error {
 	if err := t.checkScope(c); err != nil {
 		return err
 	}
-	records, size, entries, err := t.room(c, adminThreshold, l)
-	if err != nil {
-		return err
-	}
+	records, size, entries := t.room(c, adminThreshold)
 	if err := storedRoomVerdict(c.Rev.Role, records, size, entries, times); err != nil {
 		return err
 	}
@@ -354,15 +188,12 @@ func (t *Tally) Check(c Kept, adminThreshold, times int, l Lookup) error {
 
 // CheckSafetyNet gives the verdict of [CheckSafetyNet] over the records that the Tally holds, in the same order and with
 // the same errors, for a record that a host posts. Unlike [Tally.Check] it counts the owner records with no add entry in
-// the total. An error from l is returned as it is.
-func (t *Tally) CheckSafetyNet(c Kept, adminThreshold int, l Lookup) error {
+// the total.
+func (t *Tally) CheckSafetyNet(c Kept, adminThreshold int) error {
 	if err := t.checkScope(c); err != nil {
 		return err
 	}
-	records, size, entries, err := t.room(c, adminThreshold, l)
-	if err != nil {
-		return err
-	}
+	records, size, entries := t.room(c, adminThreshold)
 	if err := safetyNetRoomVerdict(c.Rev.Role, records, size, entries); err != nil {
 		return err
 	}
@@ -374,7 +205,11 @@ func (t *Tally) CheckSafetyNet(c Kept, adminThreshold int, l Lookup) error {
 
 var errTally = errors.New("bundle: not a tally")
 
-const tallyVersion = 1
+// errTallyVersion refuses a Tally whose binary form has another version byte, from 1 up, and [LoadTally] answers it by
+// rebuilding the Tally. Version 0 is damage and is refused with errTally alone.
+var errTallyVersion = fmt.Errorf("%w: another version", errTally)
+
+const tallyVersion = 2
 
 // MarshalBinary is the canonical form of the Tally, so that the same set of records, whatever the order they were added and
 // removed in, gives the same bytes. A count below 0, which a record removed and never added leaves, is an error.
@@ -393,7 +228,9 @@ func (t *Tally) MarshalBinary() ([]byte, error) {
 	str(t.server)
 	used := 0
 	for _, b := range t.owner {
-		used += b2i(b != ownerBucket{})
+		if b != (ownerBucket{}) {
+			used++
+		}
 	}
 	num(used)
 	for i, b := range t.owner {
@@ -404,19 +241,6 @@ func (t *Tally) MarshalBinary() ([]byte, error) {
 			num(b.entries)
 			num(b.cleanups)
 			num(b.cleanupBytes)
-		}
-	}
-	cells := 0
-	for _, row := range t.ownerFree {
-		cells += b2i(row[0] != 0) + b2i(row[1] != 0)
-	}
-	num(cells)
-	for th, row := range t.ownerFree {
-		for room, n := range row {
-			if n != 0 {
-				out = append(out, byte(th), byte(room))
-				num(n)
-			}
 		}
 	}
 	roles := make([]string, 0, len(t.roles))
@@ -434,7 +258,6 @@ func (t *Tally) MarshalBinary() ([]byte, error) {
 		num(r.records)
 		num(r.bytes)
 		num(r.entries)
-		num(r.free)
 	}
 	if negative {
 		return nil, fmt.Errorf("%w: a count below 0, from a record that was removed and not added", errTally)
@@ -497,10 +320,17 @@ func (r *tallyReader) byteIn(limit int, what string) int {
 	return int(b[0])
 }
 
-// UnmarshalBinary reads what [Tally.MarshalBinary] wrote and refuses anything else, including a form that is not
-// canonical and a state that no sequence of [Tally.Add] and [Tally.Remove] reaches. The receiver is unchanged when it
+// UnmarshalBinary reads what [Tally.MarshalBinary] wrote and refuses anything else, including a form that is not canonical
+// and a state that no sequence of [Tally.Add] and [Tally.Remove] reaches. A form of another version from 1 up is refused
+// with [errTallyVersion] before anything else is read, and version 0 with errTally alone. The receiver is unchanged when it
 // fails.
 func (t *Tally) UnmarshalBinary(b []byte) error {
+	switch {
+	case len(b) > 0 && b[0] == 0:
+		return fmt.Errorf("%w: version 0", errTally)
+	case len(b) > 0 && b[0] != tallyVersion:
+		return fmt.Errorf("%w (%d)", errTallyVersion, b[0])
+	}
 	r := &tallyReader{b: b}
 	r.take(1)
 	got := NewTally(r.str(), r.str())
@@ -514,24 +344,10 @@ func (t *Tally) UnmarshalBinary(b []byte) error {
 			break
 		}
 	}
-	ownerEntries := 0
-	for _, o := range got.owner {
-		ownerEntries += o.entries
-	}
-	for range r.number() {
-		th, room := r.byteIn(MaxThreshold+1, "threshold"), r.byteIn(2, "room")
-		if th == 0 {
-			r.fail("threshold 0")
-		}
-		got.ownerFree[th][room] = r.number()
-		if r.err != nil {
-			break
-		}
-	}
 	for range r.number() {
 		role := r.str()
-		rt := &roleTally{records: r.number(), bytes: r.number(), entries: r.number(), free: r.number()}
-		if role == "owner" || got.roles[role] != nil || rt.records == 0 || rt.free > rt.entries {
+		rt := &roleTally{records: r.number(), bytes: r.number(), entries: r.number()}
+		if role == "owner" || got.roles[role] != nil || rt.records == 0 {
 			r.fail("role %s", quote([]byte(role)))
 		}
 		got.roles[role] = rt
@@ -541,11 +357,6 @@ func (t *Tally) UnmarshalBinary(b []byte) error {
 	}
 	if r.err != nil {
 		return r.err
-	}
-	for th, row := range got.ownerFree {
-		if row[0]+row[1] > ownerEntries {
-			return fmt.Errorf("%w: %d free owner originals at threshold %d, for %d entries", errTally, row[0]+row[1], th, ownerEntries)
-		}
 	}
 	if again, err := got.MarshalBinary(); err != nil || !bytes.Equal(again, b) {
 		return fmt.Errorf("%w: not the canonical form", errTally)

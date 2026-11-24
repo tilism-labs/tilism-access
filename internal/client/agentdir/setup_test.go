@@ -732,3 +732,24 @@ func TestInitAgentIsReachedByEveryFormOfTheCommand(t *testing.T) {
 		})
 	}
 }
+
+func TestInitWithAV1JoinTokenSaysItIsAnotherVersion(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args func(file string) []string
+	}{
+		{"no mode named", func(file string) []string { return []string{"--token-file", file} }},
+		{"the agent mode named", func(file string) []string { return []string{"agent", "--token-file", file} }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newSetupWorld(t)
+			words := strings.Fields(w.token(1))
+			v1 := strings.Join(append([]string{"tlmaccess-join-v1"}, append(words[1:6:6], words[7:]...)...), " ")
+			err := w.run(false, "", tc.args(w.tokenFile(v1))...)
+			joins, _, reads := w.owner.snapshot()
+			if !errors.Is(err, join.ErrTokenVersion) || len(joins) != 0 || reads != 0 {
+				t.Errorf("init with a v1 token = %v after %d joins and %d reads, want %v and no call", err, len(joins), reads, join.ErrTokenVersion)
+			}
+		})
+	}
+}

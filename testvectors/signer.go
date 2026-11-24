@@ -28,6 +28,8 @@ var signerAnswers = []string{
 	"bad follow framing",
 	"bad sign-record framing",
 	"refusing to sign this record",
+	"bad open-seal framing",
+	"refusing to open this seal",
 	"refusing to follow",
 	"refusing to sign this join",
 	"refusing to read a token",

@@ -64,7 +64,9 @@ const (
 	pairingNotice = "Your owner types it on their device to approve this agent.\n"
 )
 
-var joinTokenText = regexp.MustCompile(`tlmaccess-join-v1 [^\r\n]*`)
+// joinTokenText matches a line that starts with the first word of any version of the join token, so that a later version is
+// redacted before this pattern is updated.
+var joinTokenText = regexp.MustCompile(`tlmaccess-join-v\S* [^\r\n]*`)
 
 // redactJoinToken is text with every join token replaced by a marker. A token is a secret that works once, and `agent add`
 // shows it, so no failure message may hold it.

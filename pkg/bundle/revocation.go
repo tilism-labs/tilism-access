@@ -13,15 +13,16 @@ import (
 // maxRecordEntries is the most entries a record holds, adds and clears together.
 const maxRecordEntries = 1000
 
-// Revocation is a revocation record: one role's statement that some access is revoked, and for the owner that some revocations are cleared, or that
-// some records are dropped. Its ID is the SHA-256 of its canonical bytes, [RecordID], so it carries no sequence number and no chain.
+// Revocation is a revocation record: one role's statement that some access is revoked, and for the owner that some records
+// are dropped. Its ID is the SHA-256 of its canonical bytes, [RecordID], so it carries no sequence number and no chain.
 type Revocation struct {
 	Tenant string       `bundle:"tenant"`
 	Role   string       `bundle:"role"`
 	Scope  string       `bundle:"scope"`
 	TS     uint64       `bundle:"ts"`
 	Add    List[Target] `bundle:"add,omitempty,max=1000"`
-	// Clear names entries of earlier records that stop counting. Only an owner record has it.
+	// Clear is a field of v0.1 that named entries of earlier records. It ends nothing and no writer writes it, but a reader
+	// accepts it. Only an owner record has it.
 	Clear List[Ref] `bundle:"clear,omitempty,max=1000"`
 	// Retire names records, by ID, that the host drops, entries and all. Only an owner record has it. A retire needs the
 	// signatures its target needed, and the retire record itself is never dropped.
@@ -29,8 +30,8 @@ type Revocation struct {
 }
 
 // Target is one entry of a record's add list, in exactly 1 shape: Key alone, CA and Serial or CA and ID, which alone may
-// carry NotAfter, CA and Principal, or CA, Principal and Command. Of, the zero Ref when absent, names where an entry
-// that this one consolidates was first added.
+// carry NotAfter, CA and Principal, or CA, Principal and Command. Of is a v0.1 field that changes nothing and that no
+// writer writes, but a reader accepts it.
 type Target struct {
 	CA        string `bundle:"ca,omitempty"`
 	Command   string `bundle:"command,omitempty"`
@@ -232,15 +233,26 @@ func validateTarget(t Target) error {
 	return nil
 }
 
-// NewRevocationDraft returns the canonical bytes of r, which a signer signs in the namespace of kind, and the draft
-// that [ParseDraft] reads from them. It holds r to the rules of [Parse], so a record that it returns is one that Parse
-// accepts once it is signed. An entry that consolidates another carries its Of, which the constructor takes as it is:
-// whether the consolidation is for a key rotation is the signer's decision and no rule reads it. A record's ID is the hash
-// of its bytes and a clear ends the entries of that ID, so a revocation that repeats a cleared record needs a fresh TS to
-// be a new record.
+// NewRevocationDraft returns the canonical bytes of r, which a signer signs in the namespace of kind, and the draft that
+// [ParseDraft] reads from them. It holds r to the rules of [Parse], so a record that it returns is one that Parse accepts
+// once it is signed. It takes `clear` and `of` as they are; a writer builds its records with [NewWriterDraft].
 func NewRevocationDraft(kind Kind, r Revocation) (Draft, []byte, error) {
 	if !isRevocation(kind) {
 		return Draft{}, nil, refuse(ErrUnsupported, "%v is not a revocation", kind)
 	}
 	return newDraft(kind, &r)
+}
+
+// NewWriterDraft is [NewRevocationDraft] for a writer of records: it refuses with [ErrInvalid] a record that holds `clear`
+// or an entry that holds `of`. A writer builds every record through it, so the rule has 1 owner.
+func NewWriterDraft(kind Kind, r Revocation) (Draft, []byte, error) {
+	if r.Clear.Len() > 0 {
+		return Draft{}, nil, refuse(ErrInvalid, "a record that a writer writes holds no clear")
+	}
+	for i, t := range r.Add.All() {
+		if t.Of != (Ref{}) {
+			return Draft{}, nil, refuse(ErrInvalid, "add[%d]: an entry that a writer writes holds no of", i)
+		}
+	}
+	return NewRevocationDraft(kind, r)
 }

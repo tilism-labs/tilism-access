@@ -24,15 +24,6 @@ func (it item) ident() ident {
 	return ident{it.kind, blob(it.key), blob(it.ca), it.serial, it.id, it.principal, it.command}
 }
 
-// content is everything an entry says except where it came from. An `of` copy shares a cap slot with its original only
-// when the 2 have the same content, so a copy cannot claim an origin to hide a different entry.
-type content struct {
-	ident
-	notAfter int64
-}
-
-func (it item) content() content { return content{it.ident(), it.notAfter} }
-
 // expiryGrace is how long after its not_after an entry still counts, by the host's high-water mark of the time it has
 // seen. The host's clock can be wrong and a certificate's expiry is signed in advance, so the entry outlives the
 // certificate by a week.
@@ -49,9 +40,9 @@ type activeItem struct {
 
 func (a activeItem) item() item { return a.rec.items[a.i] }
 
-// need is how many admin keys a clear of the entry needs: admin_threshold for an entry that touches admin access, and 1
-// for the rest. It is read from the document at each use and never from the one that the record was admitted under, so
-// a rise of admin_threshold also raises what ends an entry already held.
+// need is how many admin keys the entry needs: admin_threshold for an entry that touches admin access, and 1 for the rest,
+// and the price of a retire of its record is the largest of these. It is read from the document at each use and never from
+// the one that the record was admitted under, so a rise of admin_threshold also raises what retires a held record.
 func (s scope) need(it item) int {
 	if it.kind == tKey {
 		if secret := sshsig.SecretID(it.key); !s.adminSecrets[secret] && !s.breakGlassSecrets[secret] {
@@ -84,8 +75,9 @@ func retiredIDs(s scope, recs []Record) map[string]bool {
 }
 
 // Spent reports whether rec has left storage and the digest by expiry: it has an add entry, every one carries
-// `not_after`, and each is more than 7 days past hwm. A record that holds a clear or a retire is never spent, since
-// dropping it would bring back what it ended.
+// `not_after`, and each is more than 7 days past hwm. A record that holds a retire is never spent, since dropping it
+// would bring back what it ended, nor is one that holds a clear, so that a v0.1 host and a later one keep the same
+// records digest.
 func Spent(rec Revocation, hwm time.Time) bool {
 	if rec.Add.Len() == 0 || rec.Clear.Len() > 0 || rec.Retire.Len() > 0 {
 		return false
@@ -99,8 +91,8 @@ func Spent(rec Revocation, hwm time.Time) bool {
 }
 
 // Retirable returns the IDs, in order, of the records of recs for the server of g that have nothing left in force by the
-// high-water mark now: every entry has expired or been cleared. The answer is for the 1 server of g, so the caller must
-// ask for every server in a record's scope and propose only the records that every one of them lists.
+// high-water mark now: every entry has expired. The answer is for the 1 server of g, so the caller must ask for every
+// server in a record's scope and propose only the records that every one of them lists.
 func Retirable(g Grants, recs []Record, now time.Time) []string {
 	var mine []Record
 	for _, r := range recs {

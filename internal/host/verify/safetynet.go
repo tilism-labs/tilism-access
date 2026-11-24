@@ -157,9 +157,7 @@ func newSafetyNet(g, floored bundle.Grants, held iter.Seq2[bundle.Stored, error]
 			return nil, fmt.Errorf("verify: records held: %w", err)
 		}
 		if k.counts() {
-			if err := n.tally.Add(k.Kept, bundle.Lookup{}); err != nil {
-				return nil, fmt.Errorf("verify: the safety net: %w", err)
-			}
+			n.tally.Add(k.Kept)
 		}
 		if candidates[k.ID] != nil {
 			n.heldCopy[k.ID] = k
@@ -214,24 +212,21 @@ func (n *safetyNet) judge(k copyKept) (bool, error) {
 	}
 	leaves := replaces && old.counts()
 	if leaves {
-		if err := n.tally.Remove(old.Kept, bundle.Lookup{}); err != nil {
-			return false, err
-		}
+		n.tally.Remove(old.Kept)
 	}
-	err := n.tally.CheckSafetyNet(k.Kept, n.threshold, bundle.Lookup{})
+	err := n.tally.CheckSafetyNet(k.Kept, n.threshold)
 	if errors.Is(err, bundle.ErrCap) {
 		err = n.exact(k.Kept)
 	}
 	if err != nil {
 		if leaves && errors.Is(err, bundle.ErrCap) {
-			if addErr := n.tally.Add(old.Kept, bundle.Lookup{}); addErr != nil {
-				return false, addErr
-			}
+			n.tally.Add(old.Kept)
 		}
 		return false, err
 	}
 	n.keptNow, n.keptIDs[k.ID] = append(n.keptNow, k.Kept), true
-	return true, n.tally.Add(k.Kept, bundle.Lookup{})
+	n.tally.Add(k.Kept)
+	return true, nil
 }
 
 func (n *safetyNet) exact(k bundle.Kept) error {

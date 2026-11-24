@@ -144,8 +144,8 @@ func (ss *storedSource) read(st Stored) (*Record, error) {
 	return &Record{id: st.ID, rev: rev, signers: signers, items: items, refused: owner && !ss.s.holds(rev, items, signers)}, nil
 }
 
-// holds reports whether an owner record's signatures support every entry by the document. It follows from the record and
-// the document alone, so the host and the coordinator agree on it whatever the order that records arrived in.
+// holds reports whether an owner record's signatures support every entry by the document. It follows from the record
+// and the document alone, so the host and the coordinator agree on it whatever the order that records arrived in.
 func (s scope) holds(rev Revocation, items []item, signers int) bool {
 	need := 1
 	for i := range items {
@@ -236,8 +236,8 @@ func ReadStored(g Grants, st Stored, held iter.Seq2[Stored, error], now time.Tim
 }
 
 // ReadmitStored is [ReadStored] for a batch of kept records, which it admits together in record-ID order, each counting
-// toward the next. Each [Admission] of the result carries that record's own error, [ErrUnloadable] included; the returned
-// error is for a store that cannot be read.
+// toward the next. Each [Admission] of the result carries that record's own error, [ErrUnloadable] included; the
+// returned error is for a store that cannot be read.
 func ReadmitStored(g Grants, sts []Stored, held iter.Seq2[Stored, error], now time.Time) ([]Admission, error) {
 	return admitInputs(g, held, len(sts), func(i int) (cand, error) { return storedCandidate(sts[i]) }, nil, now)
 }

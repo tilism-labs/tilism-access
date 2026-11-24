@@ -347,7 +347,7 @@ func BenchmarkFullStoreBesideTwoGrantsDocuments(b *testing.B) {
 						b.Fatalf("%d verdicts for %d candidates", len(out), len(in))
 					}
 				case "readmit":
-					rd := NewReadmitter(*applied, disk.stream(b, sample), noRecord, hostNow)
+					rd := NewReadmitter(*applied, disk.stream(b, sample), hostNow)
 					for batch := range 2 {
 						sts := make([]Stored, 16)
 						for i := range sts {

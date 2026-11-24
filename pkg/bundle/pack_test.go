@@ -122,6 +122,8 @@ func TestPackNarrowingRefuses(t *testing.T) {
 		{"an entry too big for a record on its own", packTenant,
 			[]Target{{CA: testKey(5), Principal: "a@b", Command: strings.Repeat("a", 70_000)}}, ErrLimit, "entry 0"},
 		{"an entry that is no legal entry", packTenant, []Target{packEntry(0), {}}, ErrInvalid, "entry 1"},
+		{"an entry that holds of, which no writer writes", packTenant,
+			[]Target{packEntry(0), {CA: testKey(5), ID: "id-1", Of: validRef}}, ErrInvalid, "add[1]"},
 		{"a tenant that is a host name", "a1.example.test", packEntries(1), ErrName, "tenant"},
 	} {
 		t.Run(row.name, func(t *testing.T) {

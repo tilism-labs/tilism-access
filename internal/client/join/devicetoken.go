@@ -2,15 +2,11 @@ package join
 
 import (
 	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
-	"strconv"
-	"strings"
 
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
 )
 
@@ -36,15 +32,7 @@ var deviceToken = tokenKind{
 
 // DeviceToken is the device token, which the owner carries by hand from the inviting device to a new owner device. It
 // holds the invite secret, a bearer secret until the invite expires, and prints no secret in any verb.
-type DeviceToken struct {
-	label      string
-	acct       keys.Account
-	inviteID   string
-	inviteHash [sha256.Size]byte
-	secret     *secret
-	version    uint64
-	hash       string
-}
+type DeviceToken struct{ tokenBody }
 
 // DecodeDeviceToken reads text as a device token of 10 words split at any white space, by the steps that [DecodeToken]
 // reads a join token by. Text over [machine.MaxToken] bytes is refused before it is split, another first word that
@@ -55,49 +43,22 @@ func DecodeDeviceToken(text string) (DeviceToken, error) {
 	if err != nil {
 		return DeviceToken{}, err
 	}
-	t, ok := deviceTokenOf(f)
+	b, ok := readTokenBody(f)
 	if !ok {
 		return DeviceToken{}, ErrMalformedDeviceToken
 	}
+	t := DeviceToken{tokenBody: b}
 	if err := deviceToken.spelled(f, t.Encode, t.Forget); err != nil {
 		return DeviceToken{}, err
 	}
 	return t, nil
 }
 
-func deviceTokenOf(f []string) (DeviceToken, bool) {
-	acct, err := keys.AccountOf(f[2], f[3], f[4])
-	if err != nil {
-		return DeviceToken{}, false
-	}
-	version, ok := versionWord(f[8])
-	if !ok || !names.ValidAccount(f[1]) || !names.ValidHex16(f[5]) || !names.ValidHex32(f[6]) || !names.ValidPreviousHash(f[9]) {
-		return DeviceToken{}, false
-	}
-	t := DeviceToken{label: f[1], acct: acct, inviteID: f[5], version: version, hash: f[9]}
-	if _, err := hex.Decode(t.inviteHash[:], []byte(f[6])); err != nil {
-		return DeviceToken{}, false
-	}
-	if t.secret, ok = secretWord(f[7]); !ok {
-		return DeviceToken{}, false
-	}
-	return t, true
-}
-
 // Encode is the text of the token, the only writer of the secret. It fails with [ErrForgotten] once the secret is cleared.
-func (t DeviceToken) Encode() (string, error) {
-	seed, err := t.secret.get()
-	if err != nil {
-		return "", err
-	}
-	return strings.Join([]string{
-		deviceTokenWord, t.label, t.acct.Tenant, t.acct.URL, t.acct.Pin, t.inviteID, hex.EncodeToString(t.inviteHash[:]),
-		hex.EncodeToString(seed), strconv.FormatUint(t.version, 10), t.hash,
-	}, " "), nil
-}
+func (t DeviceToken) Encode() (string, error) { return t.encode(deviceTokenWord) }
 
 // Label is the invite's label, which the new device shows and nothing trusts.
-func (t DeviceToken) Label() string { return t.label }
+func (t DeviceToken) Label() string { return t.name }
 
 func (t DeviceToken) Account() keys.Account { return t.acct }
 
@@ -120,5 +81,5 @@ func (t DeviceToken) Forget() { t.secret.forget() }
 
 // Format prints the token without its secret, in every verb, so that %v, %+v, %#v and a log line never print it.
 func (t DeviceToken) Format(f fmt.State, _ rune) {
-	_, _ = io.WriteString(f, deviceTokenWord+" "+t.label+" "+t.acct.Tenant+" (secret not shown)")
+	_, _ = io.WriteString(f, deviceTokenWord+" "+t.name+" "+t.acct.Tenant+" (secret not shown)")
 }

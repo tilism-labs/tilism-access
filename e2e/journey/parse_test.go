@@ -15,9 +15,13 @@ const (
 )
 
 var parseToken = strings.Join([]string{
-	"tlmaccess-join-v1", "build-agent", testTenant, testURL, testPin, "1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f", parseSeed, "3",
+	"tlmaccess-join-v2", "build-agent", testTenant, testURL, testPin, "1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+	"c1c1d219cf90f047584e73d64972ac013fa66d395950607ecc22efabe065bdfa", parseSeed, "3",
 	"sha256:abababababababababababababababababababababababababababababababab",
 }, " ")
+
+var parseTokenV1 = strings.Replace(strings.Replace(parseToken, "tlmaccess-join-v2", "tlmaccess-join-v1", 1),
+	" c1c1d219cf90f047584e73d64972ac013fa66d395950607ecc22efabe065bdfa", "", 1)
 
 // pairingText is the line that the agent prints, as the terminal writes it. It comes from the code that prints it, so that
 // a change to its wording turns the rows red, and not the 1st journey that runs the agent.
@@ -48,6 +52,7 @@ func TestParseTakesExactlyOne(t *testing.T) {
 		{"no join token", "join token", "Ctrl-C ends the invite.\n", "no join token"},
 		{"2 join tokens", "join token", parseToken + "\n" + parseToken + "\n", "more than 1 join token"},
 		{"a join token that is not one", "join token", strings.Replace(parseToken, " 3 sha256", " 0 sha256", 1) + "\n", "refused"},
+		{"a v1 join token", "join token", parseTokenV1 + "\n", join.ErrTokenVersion.Error()},
 		{"no pairing code", "pairing code", "Joining.\n", "no pairing code line"},
 		{"2 pairing codes", "pairing code", pairingText(parseCode) + pairingText("AAAAAAAA"), "more than 1 pairing code line"},
 		{"a pairing code that is not 8 characters of the alphabet", "pairing code", pairingText("7k3qw9"), "8 characters"},

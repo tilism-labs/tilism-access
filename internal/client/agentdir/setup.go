@@ -65,11 +65,12 @@ func (s Setup) refuseCA() error {
 }
 
 // IsAgentToken reports whether text is an agent's join token, which routes `tilism init --token` with no mode named to this
-// setup. It is the join package's own decoder, so that the token that routes is the token that the setup then reads.
+// setup. A token of another version of the format is an agent's token too, which the setup then refuses by name
+// ([join.ErrTokenVersion]).
 func IsAgentToken(text string) bool {
 	tok, err := join.DecodeToken(text)
 	if err != nil {
-		return false
+		return errors.Is(err, join.ErrTokenVersion)
 	}
 	tok.Forget()
 	return true

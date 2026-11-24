@@ -8,7 +8,8 @@ import (
 
 // PackNarrowing splits entries into narrowing records, in request order, each filled up to the byte cap of a narrowing
 // record. The coordinator and the CLI both call it, so a retried request builds the same records with the same IDs. It
-// refuses an empty list, an entry that is no legal entry, and an entry that alone does not fit a record.
+// refuses an empty list, an entry that is no legal entry, an entry that holds `of`, and an entry that alone does not
+// fit a record.
 func PackNarrowing(tenant, scope string, ts uint64, entries []Target) ([]Revocation, error) {
 	if len(entries) == 0 {
 		return nil, refuse(ErrInvalid, "no entries to pack")
@@ -36,7 +37,7 @@ func PackNarrowing(tenant, scope string, ts uint64, entries []Target) ([]Revocat
 	size := 0
 	flush := func() error {
 		r := newRecord(cur)
-		if _, _, err := NewRevocationDraft(KindRevokeNarrowing, r); err != nil {
+		if _, _, err := NewWriterDraft(KindRevokeNarrowing, r); err != nil {
 			return fmt.Errorf("record %d: %w", len(out), err)
 		}
 		out = append(out, r)

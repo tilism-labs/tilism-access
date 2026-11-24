@@ -92,12 +92,13 @@ func revokedAt(t *testing.T, r *Records, d policydoc.Doc, ask agentdoc.Ask, now 
 	return got
 }
 
-func TestJudgeRefusesARevokedAgentUntilAnOwnerClearReachesThePass(t *testing.T) {
+func TestJudgeRefusesARevokedAgentUntilAnOwnerRetireReachesThePass(t *testing.T) {
 	v := newVerifier(t)
 	d := recordDoc(readKey)
 	byID := entryOf(t, revocation("agent", bundle.Target{CA: keyLine(caKey), ID: "agent-m"}), readKey)
-	clear := bundle.Revocation{Tenant: tenant, Role: "owner", Scope: "tenant", TS: 2,
-		Clear: bundle.NewList(bundle.Ref{Record: bundle.RecordID(byID.GetObject())})}
+	id := bundle.RecordID(byID.GetObject())
+	clear := bundle.Revocation{Tenant: tenant, Role: "owner", Scope: "tenant", TS: 2, Clear: bundle.NewList(bundle.Ref{Record: id})}
+	retire := bundle.Revocation{Tenant: tenant, Role: "owner", Scope: "tenant", TS: 3, Retire: bundle.NewList(id)}
 	pages := &pagedRecords{}
 	records := NewRecords(pages, v, quiet)
 	j, err := New(Config{
@@ -114,7 +115,8 @@ func TestJudgeRefusesARevokedAgentUntilAnOwnerClearReachesThePass(t *testing.T) 
 		want    Outcome
 	}{
 		{"a read key's record of the agent's ID", []*commonv1.Entry{byID}, epoch, Refused},
-		{"that record and the owner's clear of it", []*commonv1.Entry{byID, entryOf(t, clear, adminKey)}, epoch.Add(31 * time.Second), Issued},
+		{"that record and the owner's clear of it, which ends nothing", []*commonv1.Entry{byID, entryOf(t, clear, adminKey)}, epoch.Add(31 * time.Second), Refused},
+		{"that record and the owner's retire of it", []*commonv1.Entry{byID, entryOf(t, retire, adminKey)}, epoch.Add(62 * time.Second), Issued},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			pages.entries = row.entries

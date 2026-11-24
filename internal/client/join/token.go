@@ -2,6 +2,7 @@ package join
 
 import (
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -18,13 +19,13 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/names"
 )
 
-const tokenWord = "tlmaccess-join-v1" //nolint:gosec // G101: the name of the token's format, which holds no credential
+const tokenWord = "tlmaccess-join-v2" //nolint:gosec // G101: the name of the token's format, which holds no credential
 
-// tokenFamily is what every version of the join token starts with, so that a token of another version is refused by name
-// and not as junk.
+// tokenFamily is what every version of the join token starts with, so that a token of another version is refused by
+// name and not as junk.
 const tokenFamily = "tlmaccess-join-"
 
-const tokenWords = 9
+const tokenWords = 10
 
 // ErrMalformedToken is text that is not a join token. Its message repeats nothing of the text, because the text may hold the
 // invite secret.
@@ -75,28 +76,22 @@ func (s *secret) forget() {
 
 // Token is the join token that the owner carries by hand to the joining machine, a bearer secret that works until the
 // invite expires, 15 minutes at most. The zero value fails every use with [ErrForgotten], and no verb prints its secret.
-type Token struct {
-	agent    string
-	acct     keys.Account
-	inviteID string
-	secret   *secret
-	version  uint64
-	hash     string
-}
+type Token struct{ tokenBody }
 
-// DecodeToken reads text as the 9 words of a `tlmaccess-join-v1` token, split at any white space, and refuses text over
-// [machine.MaxToken] bytes before it is split. Any other first word that starts with "tlmaccess-join-" is
-// [ErrTokenVersion], and any other text, a word not in its encoder's spelling included, is [ErrMalformedToken]. No refusal
-// repeats a word of the text, since it may hold the secret.
+// DecodeToken reads text as the 10 words of a `tlmaccess-join-v2` token, split at any white space, and refuses text over
+// [machine.MaxToken] bytes before it is split. Any other first word that starts with "tlmaccess-join-", a v1 token's
+// included, is [ErrTokenVersion], and any other text, a word not in its encoder's spelling included, is
+// [ErrMalformedToken]. No refusal repeats a word of the text, since it may hold the secret.
 func DecodeToken(text string) (Token, error) {
 	f, err := joinToken.split(text)
 	if err != nil {
 		return Token{}, err
 	}
-	t, ok := tokenOf(f)
+	b, ok := readTokenBody(f)
 	if !ok {
 		return Token{}, ErrMalformedToken
 	}
+	t := Token{tokenBody: b}
 	if err := joinToken.spelled(f, t.Encode, t.Forget); err != nil {
 		return Token{}, err
 	}
@@ -139,22 +134,48 @@ func (k tokenKind) spelled(f []string, encode func() (string, error), forget fun
 	return nil
 }
 
-// tokenOf makes a Token of the words of a token, or reports false for a word that is no part of one. It holds the secret
-// only on success.
-func tokenOf(f []string) (Token, bool) {
+// tokenBody is what the join token and the device token both carry, and it is the only reader and writer of the 9 words
+// after the first, so that the 2 can't drift in a word's rule.
+type tokenBody struct {
+	name       string // AGENT or LABEL, which the machine shows and nothing trusts
+	acct       keys.Account
+	inviteID   string
+	inviteHash [sha256.Size]byte
+	secret     *secret
+	version    uint64
+	hash       string
+}
+
+// readTokenBody reports false for a word that is no part of a token, and holds the secret only on success.
+func readTokenBody(f []string) (tokenBody, bool) {
 	acct, err := keys.AccountOf(f[2], f[3], f[4])
 	if err != nil {
-		return Token{}, false
+		return tokenBody{}, false
 	}
-	version, ok := versionWord(f[7])
-	if !ok || !names.ValidAccount(f[1]) || !names.ValidHex16(f[5]) || !names.ValidPreviousHash(f[8]) {
-		return Token{}, false
+	version, ok := versionWord(f[8])
+	if !ok || !names.ValidAccount(f[1]) || !names.ValidHex16(f[5]) || !names.ValidHex32(f[6]) || !names.ValidPreviousHash(f[9]) {
+		return tokenBody{}, false
 	}
-	s, ok := secretWord(f[6])
-	if !ok {
-		return Token{}, false
+	b := tokenBody{name: f[1], acct: acct, inviteID: f[5], version: version, hash: f[9]}
+	if _, err := hex.Decode(b.inviteHash[:], []byte(f[6])); err != nil {
+		return tokenBody{}, false
 	}
-	return Token{agent: f[1], acct: acct, inviteID: f[5], secret: s, version: version, hash: f[8]}, true
+	if b.secret, ok = secretWord(f[7]); !ok {
+		return tokenBody{}, false
+	}
+	return b, true
+}
+
+// encode is the text of a token that opens with word. It fails with [ErrForgotten] once the secret is cleared.
+func (b tokenBody) encode(word string) (string, error) {
+	seed, err := b.secret.get()
+	if err != nil {
+		return "", err
+	}
+	return strings.Join([]string{
+		word, b.name, b.acct.Tenant, b.acct.URL, b.acct.Pin, b.inviteID, hex.EncodeToString(b.inviteHash[:]),
+		hex.EncodeToString(seed), strconv.FormatUint(b.version, 10), b.hash,
+	}, " "), nil
 }
 
 // versionWord reads VERSION, the version of a policy head: a decimal integer from 1 to 2^53-1.
@@ -173,19 +194,14 @@ func secretWord(w string) (*secret, bool) {
 }
 
 // Encode is the text of the token. It fails with [ErrForgotten] once the secret is cleared.
-func (t Token) Encode() (string, error) {
-	seed, err := t.secret.get()
-	if err != nil {
-		return "", err
-	}
-	return strings.Join([]string{
-		tokenWord, t.agent, t.acct.Tenant, t.acct.URL, t.acct.Pin, t.inviteID, hex.EncodeToString(seed),
-		strconv.FormatUint(t.version, 10), t.hash,
-	}, " "), nil
-}
+func (t Token) Encode() (string, error) { return t.encode(tokenWord) }
 
 // Agent is the name that the owner gave the invite. The machine shows it and nothing trusts it.
-func (t Token) Agent() string { return t.agent }
+func (t Token) Agent() string { return t.name }
+
+// InviteHash is the SHA-256 of the invite's bytes that the admin key signed, which the machine holds the invite that it
+// fetches to.
+func (t Token) InviteHash() [sha256.Size]byte { return t.inviteHash }
 
 func (t Token) Account() keys.Account { return t.acct }
 
@@ -200,7 +216,7 @@ func (t Token) Forget() { t.secret.forget() }
 
 // Format prints the token without its secret, in every verb.
 func (t Token) Format(f fmt.State, _ rune) {
-	_, _ = io.WriteString(f, tokenWord+" "+t.agent+" "+t.acct.Tenant+" (secret not shown)")
+	_, _ = io.WriteString(f, tokenWord+" "+t.name+" "+t.acct.Tenant+" (secret not shown)")
 }
 
 // inviteSigner is the invite key, made from the secret for 1 use, so that a cleared secret signs nothing.

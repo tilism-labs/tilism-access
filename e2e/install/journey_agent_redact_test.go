@@ -17,7 +17,7 @@ func TestAgentJourneyFailuresDoNotPrintTheJoinToken(t *testing.T) {
 		t.Skip("the journey's pseudo-terminal is made on Linux only")
 	}
 	const seed = "9f2c41a7e0b35d68c1f4a90e7b2d3c58"
-	const prints = "printf 'tlmaccess-join-v1 %s\\n' '" + seed + "'\n"
+	const prints = "printf 'tlmaccess-join-v2 %s\\n' '" + seed + "'\n"
 	tilisms := []struct {
 		name string
 		run  func(ctx context.Context, j *agentJourney, contains []string) error

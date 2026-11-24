@@ -1,6 +1,7 @@
 package bundle
 
 import (
+	"bytes"
 	"errors"
 	"reflect"
 	"slices"
@@ -204,6 +205,42 @@ func TestRecordIDIsTheSHA256OfTheBytes(t *testing.T) {
 	}
 	if !names.ValidPreviousHash(RecordID(nil)) {
 		t.Error("an ID is not in the form that a reference to it must have")
+	}
+}
+
+func TestNewWriterDraftRefusesAClearAndAnOf(t *testing.T) {
+	plain := baseRevocation(KindRevokeNarrowing)
+	plain.Add = NewList(Target{CA: testKey(5), Serial: 1201, NotAfter: 1})
+	withOf := plain
+	withOf.Add = NewList(Target{CA: testKey(5), Serial: 1202, NotAfter: 1}, Target{CA: testKey(5), Serial: 1201, NotAfter: 1, Of: validRef})
+	owner := baseRevocation(KindRevokeOwner)
+	owner.Add = NewList(Target{CA: testKey(5), Serial: 1201})
+	withClear := owner
+	withClear.Clear = NewList(validRef)
+	for _, row := range []struct {
+		name string
+		kind Kind
+		in   Revocation
+		want error
+	}{
+		{"a record with neither", KindRevokeNarrowing, plain, nil},
+		{"an entry that holds an of", KindRevokeNarrowing, withOf, ErrInvalid},
+		{"an owner record that holds a clear", KindRevokeOwner, withClear, ErrInvalid},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			_, raw, err := NewWriterDraft(row.kind, row.in)
+			if !errors.Is(err, row.want) {
+				t.Fatalf("NewWriterDraft = %v; want %v", err, row.want)
+			}
+			if row.want != nil && raw != nil {
+				t.Errorf("NewWriterDraft refused the record and still returned %d bytes", len(raw))
+			}
+			if row.want == nil {
+				if _, want, _ := NewRevocationDraft(row.kind, row.in); !bytes.Equal(raw, want) {
+					t.Errorf("NewWriterDraft gave other bytes than NewRevocationDraft")
+				}
+			}
+		})
 	}
 }
 

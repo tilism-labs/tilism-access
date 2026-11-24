@@ -11,8 +11,8 @@ type ActiveEntry struct {
 	Record string
 	Index  uint64
 	Target Target
-	// Origin is what a consolidated copy of the entry names in its `of`: the entry's own `of` when it has one, and its own
-	// Record and Index otherwise. It is read 1 link back and never followed.
+	// Origin is the entry's own `of` when it has one, and its own Record and Index otherwise. An `of` changes nothing in
+	// force, so Origin is only a name for where the entry came from.
 	Origin Ref
 }
 
@@ -50,7 +50,8 @@ func ActiveEntriesAdmitted(g Grants, recs iter.Seq2[Stored, error], now time.Tim
 
 // activeEntry copies the target, since the walk does not keep the record.
 func activeEntry(a activeItem) ActiveEntry {
-	e := ActiveEntry{Record: a.rec.id, Index: uint64(a.i), Target: a.rec.rev.Add.At(a.i), Origin: a.item().of} //nolint:gosec // an index is not negative
+	e := ActiveEntry{Record: a.rec.id, Index: uint64(a.i), Target: a.rec.rev.Add.At(a.i)} //nolint:gosec // an index is not negative
+	e.Origin = e.Target.Of
 	if e.Origin == (Ref{}) {
 		e.Origin = Ref{e.Record, e.Index}
 	}

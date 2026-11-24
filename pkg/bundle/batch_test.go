@@ -67,11 +67,6 @@ func TestAdmitBatchAgreesWithAdmittingOneAtATimeInIDOrder(t *testing.T) {
 		return candOf(t, rev, 3)
 	}
 	room := held("agent", 5_000, 1, long)
-	clear := func() cand {
-		rev := record("owner")
-		rev.Clear = NewList(Ref{room.id, 0})
-		return candOf(t, rev, 1)
-	}()
 	retire := func() cand {
 		rev := record("owner")
 		rev.Retire = NewList(room.id)
@@ -87,7 +82,6 @@ func TestAdmitBatchAgreesWithAdmittingOneAtATimeInIDOrder(t *testing.T) {
 		}
 		return before, after
 	}
-	beforeClear, afterClear := around(clear)
 	beforeRetire, afterRetire := around(retire)
 	var big, small cand
 	for ts := uint64(1); big.id == "" || small.id == "" || big.id > small.id; ts++ {
@@ -102,10 +96,6 @@ func TestAdmitBatchAgreesWithAdmittingOneAtATimeInIDOrder(t *testing.T) {
 		{"3 candidates for 2 places", []Record{held("agent", 4_998, 1, long)}, []cand{agent(1, 1), agent(2, 1), agent(3, 1)}, nil},
 		{"a refused candidate, before one that fits", []Record{held("agent", 4_998, 1, long)}, []cand{big, small},
 			map[string]bool{big.id: false, small.id: true}},
-		{"a candidate whose ID is before an owner clear that frees a place", []Record{room}, []cand{beforeClear, clear},
-			map[string]bool{beforeClear.id: false, clear.id: true}},
-		{"a candidate whose ID is after an owner clear that frees a place", []Record{room}, []cand{afterClear, clear},
-			map[string]bool{afterClear.id: true, clear.id: true}},
 		{"a candidate whose ID is before an owner retire that frees the places", []Record{room}, []cand{beforeRetire, retire},
 			map[string]bool{beforeRetire.id: false, retire.id: true}},
 		{"a candidate whose ID is after an owner retire that frees the places", []Record{room}, []cand{afterRetire, retire},
@@ -140,26 +130,6 @@ func TestAdmitBatchAgreesWithAdmittingOneAtATimeInIDOrder(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-func TestAdmitBatchCountsTheCopiesOfALaterCandidateEachAtItsOwnRef(t *testing.T) {
-	const long = 2_000_000_000
-	g := revGrants()
-	original := candOf(t, record("agent", Target{CA: testKey(5), ID: "agent-m"}), 3)
-	var copies cand
-	for ts := uint64(1); copies.id == "" || copies.id > original.id; ts++ {
-		of := Target{CA: testKey(5), ID: "agent-m", Of: Ref{original.id, 0}}
-		rev := record("agent", of, of, of)
-		rev.TS = ts
-		copies = candOf(t, rev, 3)
-	}
-	out, err := admitBatch(newScope(g), sliceSource{g, []Record{held("agent", 4_998, 1, long)}}, nil, []cand{original, copies}, hostNow)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if out[0].Err != nil || !errors.Is(out[1].Err, ErrCap) {
-		t.Errorf("verdicts %v and %v; want the original admitted and its copies over the cap", out[0].Err, out[1].Err)
 	}
 }
 

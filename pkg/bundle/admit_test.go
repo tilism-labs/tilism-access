@@ -315,23 +315,7 @@ func TestAdmitCapsTheEntriesOfEachRolePerServer(t *testing.T) {
 	for i := range elsewhere {
 		elsewhere[i].rev.Scope = "server:s3"
 	}
-	copyOf := func(role string, h []heldRev, serial uint64, notAfter int64) Revocation {
-		return record(role, Target{CA: testKey(5), Serial: serial, NotAfter: notAfter, Of: Ref{stored2ID(t, h[0]), 0}})
-	}
 	owner := func(rev Revocation, signers ...int) heldRev { return heldRev{rev, signers} }
-	clearAll := func(h []heldRev) []heldRev {
-		var out []heldRev
-		for _, r := range h {
-			refs := make([]Ref, r.rev.Add.Len())
-			for i := range refs {
-				refs[i] = Ref{stored2ID(t, r), uint64(i)}
-			}
-			rev := record("owner")
-			rev.TS, rev.Clear = r.rev.TS, NewList(refs...)
-			out = append(out, owner(rev, 1, 2))
-		}
-		return out
-	}
 	clearOne := func(h []heldRev) heldRev {
 		rev := record("owner")
 		rev.Clear = NewList(Ref{stored2ID(t, h[0]), 0})
@@ -350,8 +334,6 @@ func TestAdmitCapsTheEntriesOfEachRolePerServer(t *testing.T) {
 	idle := func(role string, n int) []heldRev { return heldRecords(role, n, 1, 1, past) }
 	more := func(h []heldRev, rest ...heldRev) []heldRev { return append(slicesClone(h), rest...) }
 	narrowingFull := room("narrowing", 20_000)
-	otherRole := room("owner", 1)
-	otherRole[0].signers = []int{1}
 	for _, row := range []struct {
 		name   string
 		held   []heldRev
@@ -368,23 +350,16 @@ func TestAdmitCapsTheEntriesOfEachRolePerServer(t *testing.T) {
 			record("narrowing", Target{CA: testKey(5), Serial: 99_999, NotAfter: long}), 6, nil},
 		{"a narrowing record that repeats an entry the key holds", narrowingFull,
 			record("narrowing", Target{CA: testKey(5), Serial: 1, NotAfter: long}), 6, ErrCap},
-		{"a narrowing record whose entry consolidates a held one, so the 2 count once", narrowingFull, copyOf("narrowing", narrowingFull, 1, long), 6, nil},
-		{"a narrowing record whose entry consolidates a held one but expires later", narrowingFull, copyOf("narrowing", narrowingFull, 1, long+1), 6, ErrCap},
-		{"a narrowing record whose entry names another entry of the key in its of", narrowingFull, copyOf("narrowing", narrowingFull, 99_999, long), 6, ErrCap},
-		{"2 entries that consolidate an entry of another role, which is no original of this role's", append(room("narrowing", 19_999), otherRole...),
-			record("narrowing", Target{CA: testKey(5), Serial: 1, NotAfter: long, Of: Ref{stored2ID(t, otherRole[0]), 0}},
-				Target{CA: testKey(5), Serial: 1, NotAfter: long, Of: Ref{stored2ID(t, otherRole[0]), 0}}), 6, ErrCap},
 		{"a delegate record when another delegate holds 5,000", room("delegated:dev", 5_000), record("delegated:ci", Target{CA: testKey(8), ID: "x"}), 8, nil},
 		{"an owner record when the owner holds 30,000", heldRecords("owner", 30_000, 1, 400, 0), record("owner", Target{CA: testKey(5), Serial: 99_999}), 1, nil},
 		{"an agent record when 5,000 held entries are long past their expiry", heldRecords("agent", 5_000, 1, 400, past), agentEntry, 3, nil},
-		{"an agent record when 5,000 held entries are cleared", more(room("agent", 5_000), clearAll(room("agent", 5_000))...), agentEntry, 3, nil},
 		{"an agent record whose own entry is long past its expiry, when 5,000 are held", room("agent", 5_000),
 			record("agent", Target{CA: testKey(5), ID: "agent-m", NotAfter: past}), 3, nil},
 		{"an agent record with an entry in force, when 1,001 held records have none", idle("agent", 1_001), agentEntry, 3, nil},
 		{"an agent record when 5,000 held entries are of a record that the owner retired", more(room("agent", 5_000), retireAll(room("agent", 5_000))), agentEntry, 3, nil},
 		{"an agent record when the 5,000 held entries are for another server", elsewhere, agentEntry, 3, nil},
-		{"a record when an owner cleared 1 of the 20,000", more(narrowingFull, clearOne(narrowingFull)),
-			record("narrowing", Target{CA: testKey(5), Serial: 99_999, NotAfter: long}), 6, nil},
+		{"a record when an owner cleared 1 of the 20,000, which ends nothing", more(narrowingFull, clearOne(narrowingFull)),
+			record("narrowing", Target{CA: testKey(5), Serial: 99_999, NotAfter: long}), 6, ErrCap},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			slice, stream := admitBoth(t, row.held, row.rev, row.signer)
@@ -393,6 +368,36 @@ func TestAdmitCapsTheEntriesOfEachRolePerServer(t *testing.T) {
 			}
 			if !errors.Is(stream, row.want) {
 				t.Errorf("admit over a stream = %v; want %v", stream, row.want)
+			}
+		})
+	}
+}
+
+func TestAnEntryThatHoldsOfCountsTowardTheCapAsAnyEntry(t *testing.T) {
+	const long = 2_000_000_000
+	room := func(n int) []heldRev { return heldRecords("narrowing", n, 1, 400, long) }
+	full, nearlyFull := room(20_000), room(19_999)
+	entry := func(serial uint64, of Ref) Target {
+		return Target{CA: testKey(5), Serial: serial, NotAfter: long, Of: of}
+	}
+	named := Ref{stored2ID(t, full[0]), 0}
+	for _, row := range []struct {
+		name string
+		held []heldRev
+		rev  Revocation
+		want error
+	}{
+		{"an entry that says what the held entry it names says, at the cap", full, record("narrowing", entry(1, named)), ErrCap},
+		{"an entry that says something else than the held entry it names, at the cap", full, record("narrowing", entry(99_999, named)), ErrCap},
+		{"an entry whose of names a record that is not held, at the cap", full, record("narrowing", entry(99_999, Ref{kid(7), 0})), ErrCap},
+		{"an entry that holds an of, when 1 place is left", nearlyFull, record("narrowing", entry(1, named)), nil},
+		{"2 entries that name the same held entry, when 1 place is left", nearlyFull,
+			record("narrowing", entry(1, named), entry(1, named)), ErrCap},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			slice, stream := admitBoth(t, row.held, row.rev, 6)
+			if !errors.Is(slice, row.want) || !errors.Is(stream, row.want) {
+				t.Errorf("admit over a slice = %v, over a stream = %v; want %v from both", slice, stream, row.want)
 			}
 		})
 	}
@@ -421,19 +426,8 @@ func TestCheckStoredCapsEveryEntryARoleHoldsOnAServerWhateverItsVerdict(t *testi
 			stored("narrowing", tenantA, s2, 1), 2, nil},
 		{"a narrowing record that takes the key past twice its cap", []Revocation{stored("narrowing", tenantA, s2, 40_000)},
 			stored("narrowing", tenantA, s2, 1), 2, ErrCap},
-		{"a record whose entry copies a held one of the same content, at exactly twice the cap", []Revocation{stored("narrowing", tenantA, s2, 40_000)},
-			Revocation{Tenant: tenantA, Role: "narrowing", Scope: s2, Add: NewList(Target{Of: Ref{"r0", 0}})}, 2, nil},
-		{"a record whose 2 entries copy 1 held entry, so that the second counts", []Revocation{stored("narrowing", tenantA, s2, 40_000)},
-			Revocation{Tenant: tenantA, Role: "narrowing", Scope: s2, Add: NewList(Target{Of: Ref{"r0", 0}}, Target{Of: Ref{"r0", 0}})}, 2, ErrCap},
-		{"a record that copies a copy of a copy of a held entry, which is never an original",
-			[]Revocation{stored("narrowing", tenantA, s2, 40_000),
-				{Tenant: tenantA, Role: "narrowing", Scope: s2, Add: NewList(Target{Of: Ref{"r0", 0}})},
-				{Tenant: tenantA, Role: "narrowing", Scope: s2, Add: NewList(Target{Of: Ref{"r1", 0}})}},
-			Revocation{Tenant: tenantA, Role: "narrowing", Scope: s2, Add: NewList(Target{Of: Ref{"r2", 0}})}, 2, ErrCap},
-		{"a record whose entry copies a held one with other content", []Revocation{stored("narrowing", tenantA, s2, 40_000)},
-			Revocation{Tenant: tenantA, Role: "narrowing", Scope: s2, Add: NewList(Target{Serial: 9, Of: Ref{"r0", 0}})}, 2, ErrCap},
-		{"a record whose entry copies a record that is not held", []Revocation{stored("narrowing", tenantA, s2, 40_000)},
-			Revocation{Tenant: tenantA, Role: "narrowing", Scope: s2, Add: NewList(Target{Of: Ref{"r9", 0}})}, 2, ErrCap},
+		{"a record whose entry holds an of, which counts as any entry, past twice the cap", []Revocation{stored("narrowing", tenantA, s2, 40_000)},
+			Revocation{Tenant: tenantA, Role: "narrowing", Scope: s2, Add: NewList(Target{Of: Ref{"r0", 0}})}, 2, ErrCap},
 		{"the same record at 4 times the cap", []Revocation{stored("narrowing", tenantA, s2, 40_000)}, stored("narrowing", tenantA, s2, 1), 4, nil},
 		{"an agent record past twice the read keys' cap", []Revocation{stored("agent", tenantA, s2, 10_000)}, stored("agent", tenantA, s2, 1), 2, ErrCap},
 		{"a delegate record past twice the delegate's cap", []Revocation{stored("delegated:ci", tenantA, s2, 10_000)},
@@ -507,7 +501,7 @@ func TestCheckSafetyNetStopsARoleAt4TimesItsCapInEntriesRecordsAndBytes(t *testi
 		ks[0].Signers = n
 		return ks
 	}
-	copyOf := Kept{ID: "new", Bytes: 1, Rev: Revocation{Tenant: tenantA, Role: "narrowing", Scope: s2, Add: NewList(Target{Of: Ref{"r0", 0}})}}
+	withOf := Kept{ID: "new", Bytes: 1, Rev: Revocation{Tenant: tenantA, Role: "narrowing", Scope: s2, Add: NewList(Target{Of: Ref{"r0", 0}})}}
 	scoped := func(ks []Kept, scope string) []Kept {
 		ks[0].Rev.Scope = scope
 		return ks
@@ -545,7 +539,7 @@ func TestCheckSafetyNetStopsARoleAt4TimesItsCapInEntriesRecordsAndBytes(t *testi
 		{"an owner record with 1 signature when the 80,000 held entries meet admin_threshold", signedHeld(of("owner", 1, 80_000, 0, 0), 2),
 			signed(next("owner", s2), 1), nil},
 		{"a narrowing record with 2 signatures when the key's room is full", of("narrowing", 1, 80_000, 0, 0), signed(next("narrowing", s2), 2), ErrCap},
-		{"a narrowing record whose entry copies a held one of the same content, at exactly 80,000 entries", of("narrowing", 1, 80_000, 0, 0), copyOf, nil},
+		{"a narrowing record whose entry holds an of, which counts as any entry, past 80,000 entries", of("narrowing", 1, 80_000, 0, 0), withOf, ErrCap},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			if err := CheckSafetyNet(keptSeq(row.held), row.rec, "s2", 2); !errors.Is(err, row.want) {

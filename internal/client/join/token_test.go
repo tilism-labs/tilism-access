@@ -7,21 +7,83 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
 	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
+	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
 )
 
 func goodWords() []string {
 	return []string{
-		"tlmaccess-join-v1", agentName, tenantID, serviceURL, servicePin, strings.Repeat("1f", 16), strings.Repeat("01", 32),
-		"3", "sha256:" + strings.Repeat("ab", 32),
+		"tlmaccess-join-v2", agentName, tenantID, serviceURL, servicePin, strings.Repeat("1f", 16), strings.Repeat("cd", 32),
+		strings.Repeat("01", 32), "3", "sha256:" + strings.Repeat("ab", 32),
 	}
+}
+
+func v1Token(w []string) string {
+	return strings.Join(append([]string{"tlmaccess-join-v1"}, append(w[1:6:6], w[7:]...)...), " ")
+}
+
+const workedJoinToken = "tlmaccess-join-v2 agent-m 0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77 https://coordinator.example.test " +
+	"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f " +
+	"c1c1d219cf90f047584e73d64972ac013fa66d395950607ecc22efabe065bdfa " +
+	"0101010101010101010101010101010101010101010101010101010101010101 7 " +
+	"sha256:ab998269d4c3b58714867444408a0f3ace5b0d0cf57a02b8e729d719eb3c1658"
+
+func TestTheWorkedJoinTokenReadsAsAgentdocMdStatesIt(t *testing.T) {
+	tok, err := DecodeToken(workedJoinToken)
+	if err != nil {
+		t.Fatalf("the worked join token: %v", err)
+	}
+	defer tok.Forget()
+	wantAcct := keys.Account{Tenant: tenantID, URL: serviceURL, Pin: "sha256:" + strings.Repeat("a", 64)}
+	if tok.Agent() != "agent-m" || tok.Account() != wantAcct || tok.InviteID() != strings.Repeat("1f", 16) {
+		t.Errorf("read the agent %q, the account %+v and the invite %q", tok.Agent(), tok.Account(), tok.InviteID())
+	}
+	if h := tok.InviteHash(); hex.EncodeToString(h[:]) != "c1c1d219cf90f047584e73d64972ac013fa66d395950607ecc22efabe065bdfa" {
+		t.Errorf("read the invite hash %x", h)
+	}
+	if v, h := tok.Anchor(); v != 7 || h != "sha256:ab998269d4c3b58714867444408a0f3ace5b0d0cf57a02b8e729d719eb3c1658" {
+		t.Errorf("read the anchor %d %s", v, h)
+	}
+	if seed, err := tok.secret.get(); err != nil || !bytes.Equal(seed, bytes.Repeat([]byte{1}, ed25519.SeedSize)) {
+		t.Errorf("read a secret that is not the example's: %v", err)
+	}
+	if enc, err := tok.Encode(); err != nil || enc != workedJoinToken {
+		t.Errorf("the token encodes as another text (%d bytes), %v", len(enc), err)
+	}
+}
+
+func TestTheLongestJoinTokenFitsTheTokenCap(t *testing.T) {
+	pin := "sha256:" + strings.Repeat("a", 64)
+	// The audience is the tenant, the URL and the pin, each after a space, so the URL has what is left of 224 bytes.
+	host := strings.Repeat("a", 63) + "." + strings.Repeat("b", commonv1.MaxAudienceBytes-len(tenantID)-len(pin)-2-len("https://")-64)
+	acct, err := keys.AccountOf(tenantID, "https://"+host, pin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(tenantID) + len(acct.URL) + len(acct.Pin) + 2; n != commonv1.MaxAudienceBytes {
+		t.Fatalf("the audience is %d bytes, so this test is not at the cap of %d", n, commonv1.MaxAudienceBytes)
+	}
+	w := goodWords()
+	w[1], w[2], w[3], w[4], w[8] = strings.Repeat("a", 32), acct.Tenant, acct.URL, acct.Pin, strconv.FormatUint(canon.MaxSafeInt, 10)
+	text := strings.Join(w, " ")
+	if len(text) > machine.MaxToken {
+		t.Fatalf("the longest token is %d bytes, over the cap of %d", len(text), machine.MaxToken)
+	}
+	tok, err := DecodeToken(text)
+	if err != nil {
+		t.Fatalf("the longest token: %v", err)
+	}
+	tok.Forget()
 }
 
 func TestDecodeTokenRefusesATokenItDoesNotKnow(t *testing.T) {
@@ -35,11 +97,12 @@ func TestDecodeTokenRefusesATokenItDoesNotKnow(t *testing.T) {
 	}{
 		{"a token with a trailing newline", func(w []string) string { return strings.Join(w, " ") + "\n" }, nil},
 		{"a token split by tabs and newlines", func(w []string) string { return strings.Join(w, "\t\n") }, nil},
-		{"another version of the format", edit(0, "tlmaccess-join-v2"), ErrTokenVersion},
-		{"another prefix", edit(0, "tlmaccess-join-v1x"), ErrTokenVersion},
-		{"a prefix in upper case", edit(0, "TLMACCESS-JOIN-V1"), ErrMalformedToken},
-		{"8 words", func(w []string) string { return strings.Join(w[:8], " ") }, ErrMalformedToken},
-		{"10 words", func(w []string) string { return strings.Join(append(w, "extra"), " ") }, ErrMalformedToken},
+		{"a v1 token, which has no INVITE_HASH", v1Token, ErrTokenVersion},
+		{"another version of the format", edit(0, "tlmaccess-join-v3"), ErrTokenVersion},
+		{"another prefix", edit(0, "tlmaccess-join-v2x"), ErrTokenVersion},
+		{"a prefix in upper case", edit(0, "TLMACCESS-JOIN-V2"), ErrMalformedToken},
+		{"9 words", func(w []string) string { return strings.Join(w[:9], " ") }, ErrMalformedToken},
+		{"11 words", func(w []string) string { return strings.Join(append(w, "extra"), " ") }, ErrMalformedToken},
 		{"no words", func([]string) string { return " \n" }, ErrMalformedToken},
 		{"an agent that is no account name", edit(1, "Agent_M"), ErrMalformedToken},
 		{"a tenant in upper case", edit(2, strings.ToUpper(tenantID)), ErrMalformedToken},
@@ -47,13 +110,15 @@ func TestDecodeTokenRefusesATokenItDoesNotKnow(t *testing.T) {
 		{"a CA pin", edit(4, "ca-sha256:"+strings.Repeat("0", 64)), ErrMalformedToken},
 		{"an invite ID of 31 digits", edit(5, strings.Repeat("1", 31)), ErrMalformedToken},
 		{"an invite ID in upper case", edit(5, strings.Repeat("1F", 16)), ErrMalformedToken},
-		{"a secret of 63 digits", edit(6, strings.Repeat("0", 63)), ErrMalformedToken},
-		{"a secret in upper case", edit(6, strings.Repeat("AB", 32)), ErrMalformedToken},
-		{"version 0", edit(7, "0"), ErrMalformedToken},
-		{"version 01", edit(7, "01"), ErrMalformedToken},
-		{"a version over 2^53-1", edit(7, "9007199254740992"), ErrMalformedToken},
-		{"a hash with no sha256 prefix", edit(8, strings.Repeat("ab", 32)), ErrMalformedToken},
-		{"a hash of 63 digits", edit(8, "sha256:"+strings.Repeat("a", 63)), ErrMalformedToken},
+		{"an invite hash of 63 digits", edit(6, strings.Repeat("c", 63)), ErrMalformedToken},
+		{"an invite hash in upper case", edit(6, strings.Repeat("CD", 32)), ErrMalformedToken},
+		{"a secret of 63 digits", edit(7, strings.Repeat("0", 63)), ErrMalformedToken},
+		{"a secret in upper case", edit(7, strings.Repeat("AB", 32)), ErrMalformedToken},
+		{"version 0", edit(8, "0"), ErrMalformedToken},
+		{"version 01", edit(8, "01"), ErrMalformedToken},
+		{"a version over 2^53-1", edit(8, "9007199254740992"), ErrMalformedToken},
+		{"a hash with no sha256 prefix", edit(9, strings.Repeat("ab", 32)), ErrMalformedToken},
+		{"a hash of 63 digits", edit(9, "sha256:"+strings.Repeat("a", 63)), ErrMalformedToken},
 		{"1,025 bytes", func([]string) string { return strings.Repeat("a", machine.MaxToken+1) }, ErrMalformedToken},
 	} {
 		t.Run(row.name, func(t *testing.T) {
@@ -161,7 +226,7 @@ func TestATokenAndAnInvitePrintNoSecret(t *testing.T) {
 		v    any
 		want string
 	}{
-		{"a Token", tok, "tlmaccess-join-v1 agent-m " + tenantID + " (secret not shown)"},
+		{"a Token", tok, "tlmaccess-join-v2 agent-m " + tenantID + " (secret not shown)"},
 		{"a Pending", p, "invite " + strings.Repeat("1f", 16) + " for agent-m (secret not shown)"},
 		{"a DeviceToken", device, "tlmaccess-device-v1 desktop " + tenantID + " (secret not shown)"},
 	} {

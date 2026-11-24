@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -266,10 +267,10 @@ func newAgentWorld(t *testing.T, agent ssh.Signer, joins []joinStep, gets []getS
 	if err != nil {
 		t.Fatal(err)
 	}
-	tok := Token{
-		agent: agentName, acct: acct, inviteID: strings.Repeat("1f", 16), secret: newSecret(bytes.Repeat([]byte{inviteSeed}, 32)),
-		version: headVersion, hash: "sha256:" + strings.Repeat("ab", 32),
-	}
+	tok := Token{tokenBody{
+		name: agentName, acct: acct, inviteID: strings.Repeat("1f", 16), inviteHash: sha256.Sum256([]byte("invite")),
+		secret: newSecret(bytes.Repeat([]byte{inviteSeed}, 32)), version: headVersion, hash: "sha256:" + strings.Repeat("ab", 32),
+	}}
 	text, err := tok.Encode()
 	if err != nil {
 		t.Fatal(err)

@@ -20,7 +20,7 @@ func TestAFailedStepOnASystemdServerReportsTheStatusOfItsUnits(t *testing.T) {
 	for name, script := range map[string]string{
 		"docker":     "shift 3\nexec \"$@\"\n",
 		"systemctl":  "echo \"systemctl $*\"\ncase \"$*\" in *tlmaccess-syncd*) echo 'tlmaccess-syncd.service - sync  Active: failed (Result: exit-code)';; esac\n",
-		"journalctl": "echo \"journalctl $*\"\necho 'tlmaccess-syncd[41]: status=226/NAMESPACE'\nprintf 'tlmaccess-join-v1 %s\\n' '" + seed + "'\n",
+		"journalctl": "echo \"journalctl $*\"\necho 'tlmaccess-syncd[41]: status=226/NAMESPACE'\nprintf 'tlmaccess-join-v2 %s\\n' '" + seed + "'\n",
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+script), 0o700); err != nil { //nolint:gosec // G306: a fake must be executable
 			t.Fatal(err)

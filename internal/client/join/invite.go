@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
 	"errors"
@@ -111,7 +112,10 @@ func (p *Pending) Token(acct keys.Account) (Token, error) {
 	if made, err := keys.AccountOf(acct.Tenant, acct.URL, acct.Pin); err != nil || made != acct {
 		return Token{}, errors.New("the account is not in the spelling that an account token has, so the machine that joins could not read a token for it")
 	}
-	return Token{agent: p.agent, acct: acct, inviteID: p.inviteID, secret: p.secret, version: p.version, hash: p.hash}, nil
+	return Token{tokenBody{
+		name: p.agent, acct: acct, inviteID: p.inviteID, inviteHash: sha256.Sum256(p.doc), secret: p.secret, version: p.version,
+		hash: p.hash,
+	}}, nil
 }
 
 // Forget clears the invite secret, so that the invite's token can't be written again. It is safe on a Pending that was

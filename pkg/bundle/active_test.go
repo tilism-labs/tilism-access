@@ -85,8 +85,8 @@ func TestActiveEntriesAdmittedYieldsWhatIsInForceWhereItWasFirstAdded(t *testing
 	}{
 		{"a record signed only by a rotated narrowing key gives nothing under the document that names the new key", rotated,
 			[]Stored{signed, original}, []ActiveEntry{activeAt(original, 0, expiring(8, 2_000_000_000))}},
-		{"an entry that a clear ended is not yielded", g, []Stored{routine, cleared},
-			activeSorted(activeAt(routine, 0, serial(1)), activeAt(routine, 2, serial(3)))},
+		{"an entry that a clear names is yielded, since a clear ends nothing", g, []Stored{routine, cleared},
+			activeSorted(activeAt(routine, 0, serial(1)), activeAt(routine, 1, serial(2)), activeAt(routine, 2, serial(3)))},
 		{"an entry more than 7 days past its not_after is not yielded, and one just inside the week is", g, []Stored{aged},
 			activeSorted(activeAt(aged, 1, expiring(6, hostNow.Unix()-week)), activeAt(aged, 2, expiring(7, 2_000_000_000)))},
 		{"the entries of a retired record are not yielded", g, []Stored{retired, retire}, nil},

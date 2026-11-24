@@ -32,7 +32,7 @@ func clearOf(t *testing.T, signers int, refs ...Ref) Record {
 	return mustAdmit(t, revGrants(), nil, rev, keys...)
 }
 
-func TestRevokeEndsAnEntryOnlyWhenAClearHasTheSignaturesItNeeds(t *testing.T) {
+func TestRevokeEndsNoEntryThatAHeldClearNames(t *testing.T) {
 	g := revGrants()
 	routine := func(serials ...uint64) Record {
 		var add []Target
@@ -41,25 +41,20 @@ func TestRevokeEndsAnEntryOnlyWhenAClearHasTheSignaturesItNeeds(t *testing.T) {
 		}
 		return mustAdmit(t, g, nil, record("owner", add...), 1)
 	}
-	admin := func(of Ref) Record {
-		return mustAdmit(t, g, nil, record("owner", Target{CA: testKey(1), Serial: 7, Of: of}), 1, 2)
-	}
-	first, second := routine(1, 2, 3), admin(Ref{})
+	second := mustAdmit(t, g, nil, record("owner", Target{CA: testKey(1), Serial: 7}), 1, 2)
+	first := routine(1, 2, 3)
 	copyOfFirst := mustAdmit(t, g, nil, record("narrowing", Target{CA: testKey(5), Serial: 2, NotAfter: 2_000_000_000, Of: refTo(first, 1)}), 6)
-	copyOfSecond := admin(refTo(second, 0))
 	for _, row := range []struct {
 		name string
 		recs []Record
 		want []uint64
 	}{
 		{"no clear", []Record{first, second}, []uint64{1, 2, 3, 7}},
-		{"a clear that names an entry", []Record{first, clearOf(t, 1, refTo(first, 1))}, []uint64{1, 3}},
-		{"a clear that comes before its target", []Record{clearOf(t, 1, refTo(first, 1)), first}, []uint64{1, 3}},
-		{"a clear of the original when only the copy is held", []Record{copyOfFirst, clearOf(t, 1, refTo(first, 1))}, nil},
-		{"a clear of an entry of an admin CA by 1 admin key", []Record{second, clearOf(t, 1, refTo(second, 0))}, []uint64{7}},
-		{"a clear of an admin entry's original by 1 admin key, which leaves the copy", []Record{copyOfSecond, clearOf(t, 1, refTo(second, 0))}, []uint64{7}},
-		{"a clear of an entry of an admin CA by the quorum", []Record{second, clearOf(t, 2, refTo(second, 0))}, nil},
-		{"2 clears of an admin entry, the quorum's first", []Record{second, clearOf(t, 2, refTo(second, 0)), clearOf(t, 1, refTo(second, 0))}, nil},
+		{"a clear that names an entry", []Record{first, clearOf(t, 1, refTo(first, 1))}, []uint64{1, 2, 3}},
+		{"a clear that comes before its target", []Record{clearOf(t, 1, refTo(first, 1)), first}, []uint64{1, 2, 3}},
+		{"a clear of the original when a copy that holds an of is held", []Record{copyOfFirst, first, clearOf(t, 1, refTo(first, 1))}, []uint64{1, 2, 3}},
+		{"a clear of an entry of an admin CA by the quorum", []Record{second, clearOf(t, 2, refTo(second, 0))}, []uint64{7}},
+		{"2 clears of an admin entry, the quorum's first", []Record{second, clearOf(t, 2, refTo(second, 0)), clearOf(t, 1, refTo(second, 0))}, []uint64{7}},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			if got := serialsOf(Revoke(g, row.recs, hostNow)); !slices.Equal(got, row.want) {
@@ -96,7 +91,7 @@ func TestRevokeDropsARecordOnlyWhenARetireHasTheSignaturesItNeeds(t *testing.T) 
 		{"a retire that comes before its target", []Record{retireOf(t, 1, routine.ID()), routine, other}, []uint64{3}},
 		{"a retire of a record that needed the quorum, by 1 admin key", []Record{admin, retireOf(t, 1, admin.ID())}, []uint64{7}},
 		{"a retire of a record that needed the quorum, by the quorum", []Record{admin, retiresAdmin}, nil},
-		{"a retire by the quorum of a record that holds a clear, which ends the clear", []Record{admin, clearsAdmin, retireOf(t, 2, clearsAdmin.ID())}, []uint64{7}},
+		{"a retire by the quorum of a record that holds a clear, which leaves what the clear named", []Record{admin, clearsAdmin, retireOf(t, 2, clearsAdmin.ID())}, []uint64{7}},
 		{"a retire of a record whose entry has a copy, which keeps the copy", []Record{routine, copyOfFirst, other, retireOf(t, 1, routine.ID())}, []uint64{1, 3}},
 		{"a retire of a record that retires, which keeps its entries", []Record{routine, other, mixed, retireOf(t, 1, mixed.ID())}, []uint64{3, 9}},
 	} {
@@ -108,13 +103,15 @@ func TestRevokeDropsARecordOnlyWhenARetireHasTheSignaturesItNeeds(t *testing.T) 
 	}
 }
 
-func TestRetireOfARecordThatHoldsClearsNeedsWhatItsClearsNeeded(t *testing.T) {
+func TestARetireOfARecordThatHoldsAClearActsAtItsEntriesPrice(t *testing.T) {
 	g := revGrants()
 	admin := mustAdmit(t, g, nil, record("owner", Target{CA: testKey(1), Serial: 7}), 1, 2)
 	routine := mustAdmit(t, g, nil, record("owner", Target{CA: testKey(5), Serial: 1}), 1)
 	byQuorum, byOne := clearOf(t, 2, refTo(admin, 0)), clearOf(t, 1, refTo(admin, 0))
 	routineByTwo := clearOf(t, 2, refTo(routine, 0))
 	unheld := clearOf(t, 1, Ref{validRef.Record, 0})
+	adminWithClear := mustAdmit(t, g, nil, Revocation{Tenant: tenantA, Role: "owner", Scope: "server:s2", TS: 1,
+		Add: NewList(Target{CA: testKey(1), Serial: 8}), Clear: NewList(refTo(routine, 0))}, 1, 2)
 	for _, row := range []struct {
 		name   string
 		recs   []Record
@@ -122,11 +119,12 @@ func TestRetireOfARecordThatHoldsClearsNeedsWhatItsClearsNeeded(t *testing.T) {
 		by     int
 		want   bool
 	}{
-		{"a clear of an admin entry that the quorum signed, retired by 1 key", []Record{admin, byQuorum}, byQuorum, 1, false},
-		{"a clear of an admin entry that the quorum signed, retired by the quorum", []Record{admin, byQuorum}, byQuorum, 2, true},
-		{"a clear of an admin entry that 1 key signed, retired by 1 key", []Record{admin, byOne}, byOne, 1, false},
-		{"a clear of a routine entry that 2 keys signed, retired by 1 key", []Record{routine, routineByTwo}, routineByTwo, 1, false},
-		{"a clear of an entry that is not held, retired by 1 key", []Record{unheld}, unheld, 1, false},
+		{"a clear of an admin entry that the quorum signed, retired by 1 key", []Record{admin, byQuorum}, byQuorum, 1, true},
+		{"a clear of an admin entry that 1 key signed, retired by 1 key", []Record{admin, byOne}, byOne, 1, true},
+		{"a clear of a routine entry that 2 keys signed, retired by 1 key", []Record{routine, routineByTwo}, routineByTwo, 1, true},
+		{"a clear of an entry that is not held, retired by 1 key", []Record{unheld}, unheld, 1, true},
+		{"a clear and an admin entry, retired by 1 key, which the admin entry prices at the quorum", []Record{routine, adminWithClear}, adminWithClear, 1, false},
+		{"a clear and an admin entry, retired by the quorum", []Record{routine, adminWithClear}, adminWithClear, 2, true},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			recs := append(slices.Clone(row.recs), retireOf(t, row.by, row.target.ID()))
@@ -137,7 +135,7 @@ func TestRetireOfARecordThatHoldsClearsNeedsWhatItsClearsNeeded(t *testing.T) {
 	}
 }
 
-func TestAnEntryIsEndedByTheDocumentNowAndNotTheOneItWasAdmittedUnder(t *testing.T) {
+func TestARetireIsPricedByTheDocumentNowAndNotTheOneTheRecordWasAdmittedUnder(t *testing.T) {
 	g := revGrants()
 	withThreshold := func(n uint64) Grants {
 		d := revGrants()
@@ -149,23 +147,22 @@ func TestAnEntryIsEndedByTheDocumentNowAndNotTheOneItWasAdmittedUnder(t *testing
 	breakGlassNow := revGrants()
 	breakGlassNow.BreakGlass = NewList(testKey(10), testKey(20))
 	admin := mustAdmit(t, g, nil, record("owner", Target{CA: testKey(1), Serial: 7}), 1, 2)
-	copyOfAdmin := mustAdmit(t, g, nil, record("owner", Target{CA: testKey(1), Serial: 7, Of: refTo(admin, 0)}), 1, 2)
 	key := mustAdmit(t, g, nil, record("owner", Target{Key: testKey(20)}), 1)
 	for _, row := range []struct {
 		name string
-		recs []Record
+		rec  Record
+		by   int
 		now  Grants
 		want int
 	}{
-		{"a clear of an admin entry that 2 keys signed, when the threshold is 3", []Record{admin, clearOf(t, 2, refTo(admin, 0))}, withThreshold(3), 1},
-		{"a clear that names the original of an admin entry copied elsewhere, when the threshold is 3",
-			[]Record{admin, copyOfAdmin, clearOf(t, 2, refTo(admin, 0))}, withThreshold(3), 2},
-		{"a retire of an admin record that 2 keys signed, when the threshold is 3", []Record{admin, retireOf(t, 2, admin.ID())}, withThreshold(3), 1},
-		{"a clear by 1 key of a key entry for a key that is now an admin key", []Record{key, clearOf(t, 1, refTo(key, 0))}, adminNow, 1},
-		{"a clear by 1 key of a key entry for a key that is now a break-glass key", []Record{key, clearOf(t, 1, refTo(key, 0))}, breakGlassNow, 1},
+		{"a retire of an admin record that 2 keys signed, when the threshold is 2", admin, 2, withThreshold(2), 0},
+		{"a retire of an admin record that 2 keys signed, when the threshold is 3", admin, 2, withThreshold(3), 1},
+		{"a retire by 1 key of a key entry for a key that is not an admin key", key, 1, g, 0},
+		{"a retire by 1 key of a key entry for a key that is now an admin key", key, 1, adminNow, 1},
+		{"a retire by 1 key of a key entry for a key that is now a break-glass key", key, 1, breakGlassNow, 1},
 	} {
 		t.Run(row.name, func(t *testing.T) {
-			if n := len(active(newScope(row.now), row.recs, hostNow)); n != row.want {
+			if n := len(active(newScope(row.now), []Record{row.rec, retireOf(t, row.by, row.rec.ID())}, hostNow)); n != row.want {
 				t.Errorf("%d entries are in force; want %d", n, row.want)
 			}
 		})
@@ -216,7 +213,7 @@ func TestRetirableListsTheRecordsWithNothingLeftInForceThatTheOwnerMayRetire(t *
 		{"a record whose entries are long past their expiry", []Record{expired}, []string{expired.ID()}},
 		{"2 such records, in order of their IDs", []Record{expired2, expired}, slices.Sorted(slices.Values([]string{expired.ID(), expired2.ID()}))},
 		{"a record with an entry in force", []Record{live}, nil},
-		{"a record whose entries are cleared, and not the clear", []Record{cleared, clearOf(t, 1, refTo(cleared, 0))}, []string{cleared.ID()}},
+		{"a record that a clear names, which keeps its entry in force", []Record{cleared, clearOf(t, 1, refTo(cleared, 0))}, nil},
 		{"a record that the owner retired", []Record{expired, retireOf(t, 1, expired.ID())}, nil},
 		{"a record for another server", []Record{elsewhere}, nil},
 	} {

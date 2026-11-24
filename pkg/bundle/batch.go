@@ -36,9 +36,9 @@ type heldCopy struct {
 	refused bool
 }
 
-// AdmitFrom is [Admit] for a batch of verified records over a stream of the held records, with an [Admission] for each input in input order.
-// Candidates are admitted in record-ID order, so the verdicts match admitting them 1 at a time in that order. held is read up to 8 times and must
-// give the same records each time.
+// AdmitFrom is [Admit] for a batch of verified records over a stream of the held records, with an [Admission] for each input in input
+// order. Candidates are admitted in record-ID order, so the verdicts match admitting them 1 at a time in that order. held is read up to
+// 5 times and must give the same records each time.
 func AdmitFrom(g Grants, held iter.Seq2[Stored, error], batch []Parsed, now time.Time) ([]Admission, error) {
 	return admitInputs(g, held, len(batch), func(i int) (cand, error) { return candidate(batch[i]) }, heldCopies(held), now)
 }
@@ -261,8 +261,7 @@ func keep(out []Admission, queue []ready, run []Record, verdicts []error) (admit
 }
 
 // admitBatch admits the candidates in record-ID order over held. 1 walk of the store serves every capped candidate until
-// an owner candidate that holds a clear or retire is admitted, since it changes which entries count for the candidates
-// after it.
+// an owner candidate that holds a retire is admitted, since it changes which entries count for the candidates after it.
 func admitBatch(s scope, held source, heldCopies map[string]heldCopy, in []cand, now time.Time) ([]Admission, error) {
 	out, best, queue := prepareBatch(s, heldCopies, in)
 	var extra []Record
@@ -292,11 +291,11 @@ func admitBatch(s scope, held source, heldCopies map[string]heldCopy, in []cand,
 }
 
 func endsRun(rec Record) bool {
-	return roleCap(rec.rev.Role) == 0 && (rec.rev.Clear.Len() > 0 || rec.rev.Retire.Len() > 0)
+	return roleCap(rec.rev.Role) == 0 && rec.rev.Retire.Len() > 0
 }
 
-// capRun gives the verdict, nil for admitted, on each record of run, in order, by its role's cap on entries in force, and
-// a repeated entry counts again so repeats gain no room. The cap is a verdict on the record, so the host keeps a refused
+// capRun gives the verdict, nil for admitted, on each record of run, in order, by its role's cap on entries in force, and a
+// repeated entry counts again so repeats gain no room. The cap is a verdict on the record, so the host keeps a refused
 // record and counts it in its digest.
 func capRun(s scope, held source, heldCopies map[string]heldCopy, extra, run []Record, now time.Time) ([]error, error) {
 	verdicts := make([]error, len(run))
@@ -309,15 +308,13 @@ func capRun(s scope, held source, heldCopies map[string]heldCopy, extra, run []R
 	if len(roles) == 0 {
 		return verdicts, nil
 	}
-	origin := &wasOrigins{at: map[[32]byte]int{}, admitted: make([]bool, len(run)), cur: -1}
+	notYet := map[string]bool{}
 	dups := map[string]bool{}
-	var notYet []Record
-	for k, r := range run {
+	for _, r := range run {
 		if h, isHeld := heldCopies[r.id]; isHeld && !h.refused {
 			dups[r.id] = true
 		} else {
-			origin.at[idKey(r.id)] = k
-			notYet = append(notYet, r)
+			notYet[r.id] = true
 		}
 	}
 	for _, r := range extra {
@@ -325,12 +322,11 @@ func capRun(s scope, held source, heldCopies map[string]heldCopy, extra, run []R
 			dups[r.id] = true
 		}
 	}
-	all := withRecords{held, slices.Concat(extra, run)}
-	cs, err := newCapState(s, all, now, nil)
+	cs, err := newCapState(s, withRecords{held, slices.Concat(extra, run)}, now, nil)
 	if err != nil {
 		return nil, err
 	}
-	if err := cs.load(all, origin, func(role string) bool { return roles[role] }, notYet, dups); err != nil {
+	if err := cs.load(func(role string) bool { return roles[role] }, notYet, dups); err != nil {
 		return nil, err
 	}
 	for k := range run {
@@ -338,15 +334,9 @@ func capRun(s scope, held source, heldCopies map[string]heldCopy, extra, run []R
 		// A better copy of a held record that the host kept active adds no entry, and an active record is never demoted,
 		// so it takes the held copy's verdict, which is admitted.
 		if h, isHeld := heldCopies[r.id]; roleCap(r.rev.Role) == 0 || isHeld && !h.refused {
-			origin.admitted[k] = true
 			continue
 		}
-		origin.cur = k
-		verdict, err := cs.try(r)
-		if err != nil {
-			return nil, err
-		}
-		verdicts[k], origin.admitted[k] = verdict, verdict == nil
+		verdicts[k] = cs.try(r)
 	}
 	return verdicts, nil
 }

@@ -12,12 +12,6 @@ func TestCheckDraftAgreesWithAdmitFromOnTheSignedForm(t *testing.T) {
 	room := func(role string, n int) func() []heldRev {
 		return func() []heldRev { return heldRecords(role, n, 1, 400, long) }
 	}
-	clearedOne := func() []heldRev {
-		full := room("narrowing", 20_000)()
-		rev := record("owner")
-		rev.Clear = NewList(Ref{stored2ID(t, full[0]), 0})
-		return append(full, heldRev{rev, []int{1, 2}})
-	}
 	fresh := record("narrowing", Target{CA: testKey(5), Serial: 99_999, NotAfter: long})
 	elsewhere := fresh
 	elsewhere.Scope = "server:s3"
@@ -34,7 +28,6 @@ func TestCheckDraftAgreesWithAdmitFromOnTheSignedForm(t *testing.T) {
 		{"a narrowing record for another server", nil, elsewhere, []int{6}, ErrScope},
 		{"a narrowing record that takes the key past 20,000", room("narrowing", 20_000), fresh, []int{6}, ErrCap},
 		{"a narrowing record that takes the key to exactly 20,000", room("narrowing", 19_999), fresh, []int{6}, nil},
-		{"a narrowing record when an owner cleared 1 of the 20,000", clearedOne, fresh, []int{6}, nil},
 		{"an agent entry that names no agent", nil, record("agent", Target{CA: testKey(5), ID: "nobody"}), []int{3}, ErrScope},
 		{"a delegate ID under another delegation's CA", nil, record("delegated:ci", Target{CA: testKey(11), ID: "x"}), []int{8}, ErrScope},
 		{"a delegate record that takes the delegate past 5,000", room("delegated:ci", 5_000), record("delegated:ci", Target{CA: testKey(8), ID: "x"}), []int{8}, ErrCap},

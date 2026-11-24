@@ -2,6 +2,7 @@ package join
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"reflect"
 	"strings"
@@ -51,6 +52,9 @@ func TestNewInviteMakesOnlyAnInviteThatAReaderAccepts(t *testing.T) {
 	version, hash := decoded.Anchor()
 	if decoded.Agent() != agentName || decoded.Account() != testAccount || decoded.InviteID() != inv.InviteID || version != headVersion || hash != h.Hash() {
 		t.Errorf("the token names %s, %+v, %s and %d %s, want the invite's agent, account and ID and the head's version and hash", decoded.Agent(), decoded.Account(), decoded.InviteID(), version, hash)
+	}
+	if decoded.InviteHash() != sha256.Sum256(p.Document()) {
+		t.Errorf("the token's INVITE_HASH is %x, want the SHA-256 of the invite's bytes, which the admin key signs", decoded.InviteHash())
 	}
 	if _, err := p.Token(testAccount); err != nil {
 		t.Fatal(err)

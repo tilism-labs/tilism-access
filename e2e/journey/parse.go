@@ -13,9 +13,9 @@ import (
 // refuses. The output of the join token holds the token, so no error quotes the output or what matched.
 
 var (
-	// joinTokenLine is a line that starts with a join token's first word, to the end of the line. The journey's terminal
-	// writes a line end as LF alone, so no pattern here reads a CR.
-	joinTokenLine = regexp.MustCompile(`(?m)^tlmaccess-join-v1 [^\n]*`)
+	// joinTokenLine matches a line that starts with the first word of any version of the join token, so that a build that
+	// prints another version's token fails with [join.ErrTokenVersion] and not as output with no token.
+	joinTokenLine = regexp.MustCompile(`(?m)^tlmaccess-join-v\S* [^\n]*`)
 	// pairingLine is the line of [join.PairingLine], with the code as its 1 group. The code's own form is checked by
 	// [pairingCode], so that a malformed code is told from no line.
 	pairingLine = regexp.MustCompile(`(?m)^Your pairing code is ([^\s.]*)\. Your owner types it on their device to approve this agent\.$`)

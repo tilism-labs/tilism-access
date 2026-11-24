@@ -124,8 +124,8 @@ func TestARecordIsKeptOnlyWithinTheHostsSafetyNet(t *testing.T) {
 		kept  []bool
 	}{
 		{"an agent record that takes its room past 20,000 entries", fill(50), []Signed{candidate(x.rk1)}, []bool{false}},
-		{"an agent record whose room fits once copies that say what their originals say are free",
-			append(append([]bundle.Stored{}, freeing...), copiesOf(freeing[0], originals[0])...), []Signed{candidate(x.rk1)}, []bool{true}},
+		{"an agent record whose room is full, whose entries that hold an of count as any entry",
+			append(append([]bundle.Stored{}, freeing...), copiesOf(freeing[0], originals[0])...), []Signed{candidate(x.rk1)}, []bool{false}},
 		{"2 agent records of 1 round when the room has space for 1",
 			append(fill(49), held(entries(perRecord-1, expired), x.rk1)), pair, []bool{false, true}},
 		{"a room that its spent and retired records would fill",

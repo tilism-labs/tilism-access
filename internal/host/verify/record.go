@@ -261,8 +261,8 @@ type RevocationState interface {
 }
 
 // Revocations is what a render of g revokes at now, with g's admin threshold raised to the host's floor. Every render
-// reads it, so that after a revert a clear or a retire signed by fewer admin keys than the floor never lifts an entry
-// that touches admin access.
+// reads it, so that after a revert a retire signed by fewer admin keys than the floor never lifts an entry that touches
+// admin access.
 func Revocations(ctx context.Context, st RevocationState, g bundle.Grants, now time.Time) (bundle.Revoked, error) {
 	floor, err := st.ThresholdFloor(ctx)
 	if err != nil {

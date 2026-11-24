@@ -114,8 +114,11 @@ func TestDecodeDeviceTokenHoldsEachRuleOfTheTokenLine(t *testing.T) {
 	}
 }
 
-func TestAJoinTokenReaderRefusesADeviceToken(t *testing.T) {
+func TestAJoinTokenReaderRefusesADeviceTokenAndTheDeviceReaderRefusesAJoinToken(t *testing.T) {
 	if _, err := DecodeToken(strings.Join(workedDeviceToken(), " ")); !errors.Is(err, ErrMalformedToken) {
-		t.Errorf("got %v, want %v", err, ErrMalformedToken)
+		t.Errorf("DecodeToken of a device token: got %v, want %v", err, ErrMalformedToken)
+	}
+	if _, err := DecodeDeviceToken(workedJoinToken); !errors.Is(err, ErrMalformedDeviceToken) {
+		t.Errorf("DecodeDeviceToken of a join token: got %v, want %v", err, ErrMalformedDeviceToken)
 	}
 }
