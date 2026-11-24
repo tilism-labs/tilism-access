@@ -9,19 +9,14 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
 	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 )
 
 var errAppKeysOutsideCall = errors.New("the app's keys are recorded only in a call from the tilism app, so nothing was saved. Run tilism init owner with --signer-cmd, --label and --pub, or in a terminal")
 
-// errAppKeysAreOne is the app answering the same key as its admin key and as its read key. A key has 1 role, because the read
-// key signs with no touch and an admin key only with 1.
-var errAppKeysAreOne = errors.New("the app answered the same key as its admin key and as its read key, and a key has 1 role, so nothing was saved. The app makes a key of its own for each")
-
 // appKeysStep is the key step of the owner setup in a call into the app, and records the keys that the app's callback answers
-// to `pub`, so the key that is recorded is the key that signs. Nothing is saved before the admin key passes its key check. A
-// device that has an owner key or a read key already is refused, unless they are these 2 under this label, so a second run
-// can't replace its keys in place.
+// to `pub`, so the key that is recorded is the key that signs. Every `pub` is asked before any key signs, and nothing is saved
+// before all 3 signing keys pass their key checks. A device that has an owner key or a read key already is refused, unless they
+// are these 4 under these labels, so a second run can't replace its keys in place.
 func (a Admin) appKeysStep(ctx context.Context, in machine.SetupInput, s State) error {
 	label := in.Owner.Label
 	if err := a.checkLabel(label); err != nil {
@@ -30,26 +25,26 @@ func (a Admin) appKeysStep(ctx context.Context, in machine.SetupInput, s State) 
 	if s.Published {
 		return errPublished
 	}
-	admin, err := a.appPublicKey(ctx, appAdminKeyRole)
-	if err != nil {
+	pubs := make([]ssh.PublicKey, 0, len(appKeyRoles))
+	for _, role := range appKeyRoles {
+		pub, err := a.appPublicKey(ctx, role)
+		if err != nil {
+			return err
+		}
+		pubs = append(pubs, pub)
+	}
+	if err := distinctAppKeys(appKeyRoles, pubs); err != nil {
 		return err
 	}
-	read, err := a.appPublicKey(ctx, appReadKeyRole)
-	if err != nil {
-		return err
-	}
-	// [State.add] refuses the pair too, but only after the admin key has signed its check, which costs the owner a Face ID
-	// for a setup that can't be saved.
-	if sshsig.SecretID(admin) == sshsig.SecretID(read) {
-		return errAppKeysAreOne
-	}
+	admin, read, recovery := pubs[0], pubs[1], pubs[2:]
 	k, resumed := s.keyOf(label, admin)
 	switch {
-	case resumed && s.ReadKeyStore == appReadKeyStore && sameKey(s.ReadKey, read):
+	case resumed && s.ReadKeyStore == appReadKeyStore && sameKey(s.ReadKey, read) && s.holdsAppRecoveryKeys(recovery):
 	case !s.waitsFor(waitDeviceKey) || s.ReadKey != "":
 		return errOtherKey
 	default:
-		if s, k, err = a.saveAppKeys(ctx, in.Paths.Owner, label, admin, read); err != nil {
+		var err error
+		if s, k, err = a.saveAppKeys(ctx, in.Paths.Owner, label, admin, read, recovery); err != nil {
 			return err
 		}
 	}
@@ -64,18 +59,31 @@ func (a Admin) appPublicKey(ctx context.Context, role string) (ssh.PublicKey, er
 	return g.PublicKey(), nil
 }
 
-// saveAppKeys saves the admin key and the read key by the same [Save], so state.json exists only once it holds both. The
-// admin key's callback is pinned to admin before its key check, so a callback that answers another key is refused.
-func (a Admin) saveAppKeys(ctx context.Context, dir, label string, admin, read ssh.PublicKey) (State, Key, error) {
-	adminCfg := appKeyConfig(appAdminKeyRole)
+// appKeyChecked is the app's key of role, with public key pub, once it has passed its key check under label. Its signer is
+// pinned to pub, so a callback that then answers another key is refused.
+func (a Admin) appKeyChecked(ctx context.Context, role, label string, pub ssh.PublicKey) (Key, error) {
+	cfg := appKeyConfig(role)
 	var err error
-	if adminCfg.Pub, err = signer.Pin(admin); err != nil {
-		return State{}, Key{}, err
+	if cfg.Pub, err = signer.Pin(pub); err != nil {
+		return Key{}, err
 	}
-	k, err := a.checked(ctx, label, adminCfg)
+	return a.checked(ctx, label, cfg, keyFileTypes)
+}
+
+// saveAppKeys saves the keys by the same [Save], so state.json exists only once it holds them all, and saves each signing key
+// only once it has passed its key check.
+func (a Admin) saveAppKeys(ctx context.Context, dir, label string, admin, read ssh.PublicKey, recovery []ssh.PublicKey) (State, Key, error) {
+	k, err := a.appKeyChecked(ctx, appAdminKeyRole, label, admin)
 	if err != nil {
 		return State{}, Key{}, err
 	}
-	s, err := saveWithReadKey(dir, k, keyLine(read), appReadKeyStore)
+	more := make([]Key, len(recovery))
+	for i, pub := range recovery {
+		if more[i], err = a.appKeyChecked(ctx, recoveryLabels[i], recoveryLabels[i], pub); err != nil {
+			return State{}, Key{}, err
+		}
+		more[i].Kind = kindRecovery
+	}
+	s, err := saveWithReadKey(dir, keyLine(read), appReadKeyStore, append([]Key{k}, more...)...)
 	return s, k, err
 }

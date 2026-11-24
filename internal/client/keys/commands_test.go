@@ -51,7 +51,7 @@ func TestKeyCheckPassesTheOfflineRecoveryKeyByUnlessNamed(t *testing.T) {
 		laptopAt int64
 	}{
 		{"a check of all keys passes it by and checks the others", "", "", checkTime.Unix()},
-		{"a check that names it opens the missing file", backupLabel, "can't be read", 0},
+		{"a check that names it opens the missing file", recoveryLabels[0], "can't be read", 0},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

@@ -10,10 +10,11 @@ const setupDocVersion = 1
 
 // setupDoc holds only public facts, because [Key] does not carry a secret of the signer.
 type setupDoc struct {
-	V           int         `json:"v"`
-	Key         setupKeyDoc `json:"key"`
-	AnchorFlags string      `json:"anchor_flags"`
-	WaitingFor  []string    `json:"waiting_for"`
+	V           int          `json:"v"`
+	Key         setupKeyDoc  `json:"key"`
+	AnchorFlags string       `json:"anchor_flags"`
+	Recovery    *recoveryDoc `json:"recovery"`
+	WaitingFor  []string     `json:"waiting_for"`
 }
 
 type setupKeyDoc struct {
@@ -31,6 +32,7 @@ func writeSetupDoc(w io.Writer, s State, k Key) error {
 		V:           setupDocVersion,
 		Key:         setupKeyDoc{Label: k.Label, Pub: k.Pub, Storage: k.Storage},
 		AnchorFlags: flags,
+		Recovery:    recoveryDocOf(s),
 		WaitingFor:  s.SetupWaits(),
 	})
 }
@@ -41,6 +43,7 @@ const accountDocVersion = 1
 type accountDoc struct {
 	V          int              `json:"v"`
 	Account    accountFieldsDoc `json:"account"`
+	Recovery   *recoveryDoc     `json:"recovery"`
 	WaitingFor []string         `json:"waiting_for"`
 }
 
@@ -54,6 +57,22 @@ func writeAccountDoc(w io.Writer, s State) error {
 	return jsondoc.Write(w, accountDoc{
 		V:          accountDocVersion,
 		Account:    accountFieldsDoc{Tenant: s.Tenant, URL: s.CoordinatorURL, Pin: s.CoordinatorPin},
+		Recovery:   recoveryDocOf(s),
 		WaitingFor: s.SetupWaits(),
 	})
+}
+
+// recoveryDoc is the 3 values that a recovery needs and the policy can't give before the device holds a head. They are
+// spelled as the policy spells its tenant and services object, and not as [accountFieldsDoc].
+type recoveryDoc struct {
+	Tenant         string `json:"tenant"`
+	CoordinatorURL string `json:"coordinator_url"`
+	CoordinatorPin string `json:"coordinator_pin"`
+}
+
+func recoveryDocOf(s State) *recoveryDoc {
+	if s.Tenant == "" {
+		return nil
+	}
+	return &recoveryDoc{Tenant: s.Tenant, CoordinatorURL: s.CoordinatorURL, CoordinatorPin: s.CoordinatorPin}
 }

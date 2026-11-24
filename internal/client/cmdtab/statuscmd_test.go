@@ -35,7 +35,8 @@ func statusCall(t *testing.T, stored machine.Stored, out, errOut io.Writer) *Cal
 	if _, owner := stored[machine.Owner]; owner {
 		pub := publicKeyLine(t)
 		if err := keys.Save(paths.Owner, keys.State{Tenant: "123e4567-e89b-42d3-a456-426614174000", Keys: []keys.Key{
-			{Label: "laptop", Pub: pub, Storage: "file", Kind: "file"}, {Label: "backup-1", Pub: pub, Storage: "file", Kind: "file"}}}); err != nil {
+			{Label: "laptop", Pub: pub, Storage: "file", Kind: "file"}, {Label: "recovery-1", Pub: pub, Storage: "software", Kind: "recovery"},
+			{Label: "recovery-2", Pub: pub, Storage: "software", Kind: "recovery"}}}); err != nil {
 			t.Fatal(err)
 		}
 	}

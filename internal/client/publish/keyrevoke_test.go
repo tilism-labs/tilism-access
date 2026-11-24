@@ -157,7 +157,7 @@ func TestKeyRevokeDropsTheKeyAndItsDevicesReadKeyAndTheMarkStaysUntilTheFollower
 		t.Errorf("the owner was shown %q, want the key, its device's read key and the threshold", told)
 	}
 	doc := w.headDoc(t)
-	if got, want := labelsOf(doc), []string{"backup-1", "laptop"}; !slices.Equal(got, want) || doc.AdminThreshold != 1 {
+	if got, want := labelsOf(doc), []string{"backup-1", "backup-2", "laptop"}; !slices.Equal(got, want) || doc.AdminThreshold != 1 {
 		t.Errorf("the head holds the admin keys %v at %d, want %v at 1", got, doc.AdminThreshold, want)
 	}
 	if got, want := readKeysOf(doc), []string{"laptop:" + ownRead}; !slices.Equal(got, want) {
@@ -194,7 +194,7 @@ func TestKeyRevokeOfTheKeyThisDeviceSignsWithIsSignedByTheKeyThatIsLeft(t *testi
 	}
 	doc := w.headDoc(t)
 	ownRead := lineOf(w.read.PublicKey())
-	if got, want := labelsOf(doc), []string{"backup-1", "phone"}; !slices.Equal(got, want) {
+	if got, want := labelsOf(doc), []string{"backup-1", "backup-2", "phone"}; !slices.Equal(got, want) {
 		t.Errorf("the head holds the admin keys %v, want %v", got, want)
 	}
 	if got := readKeysOf(doc); !slices.Contains(got, "backup-1:"+ownRead) || !slices.Contains(got, "phone:"+w.phoneRead) || len(got) != 2 {
@@ -319,7 +319,12 @@ func TestKeyRevokeRefusesBeforeAnythingIsSigned(t *testing.T) {
 			})
 			return w
 		}, "phone", "can't sign its own removal"},
-		{"the only recovery key, whose removal only a recovery key can sign", func(t *testing.T) *world { return publishedWorld(t) }, "backup-1", "so nothing was revoked. A lost recovery key can't sign its own removal"},
+		{"the only recovery key, whose removal only a recovery key can sign", func(t *testing.T) *world {
+			w := publishedWorld(t)
+			w.phonePublishes(t, func(d *policydoc.Doc) { withoutAdmin(d, "backup-2") })
+			w.follow(t)
+			return w
+		}, "backup-1", "so nothing was revoked. A lost recovery key can't sign its own removal"},
 		{"a review that drops the last recovery key left", func(t *testing.T) *world {
 			w := newKeyWorld(t, false, func(d *policydoc.Doc) {
 				admin := adminKeys(*d)
@@ -327,7 +332,7 @@ func TestKeyRevokeRefusesBeforeAnythingIsSigned(t *testing.T) {
 					switch admin[i].Label {
 					case "phone":
 						admin[i].Kind = "recovery"
-					case "laptop":
+					case "laptop", "backup-2":
 						admin[i].Kind = "software"
 					}
 				}
@@ -599,7 +604,7 @@ func TestKeyRevokeDropsTheAdminAndReadKeysThatOnlyTheLostKeyAdded(t *testing.T) 
 			t.Parallel()
 			w := newKeyWorld(t, false, addTablet)
 			if tc.threshold != 1 {
-				w.phonePublishes(t, func(d *policydoc.Doc) { d.AdminThreshold = tc.threshold })
+				w.phonePublishes(t, func(d *policydoc.Doc) { d.AdminThreshold = tc.threshold; withoutAdmin(d, "backup-2") })
 			}
 			w.answer(tc.answers...)
 			err := w.publisher().RevokeKey(t.Context(), "phone")

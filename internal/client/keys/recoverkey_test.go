@@ -13,11 +13,16 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/signer"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tilism-access/testvectors"
 )
 
 func backupMedia(t *testing.T, pub string) (file string) {
 	t.Helper()
-	file = filepath.Join(t.TempDir(), backupLabel)
+	name := recoveryLabels[0]
+	if strings.HasPrefix(pub, "sk-") {
+		name = backupLabel
+	}
+	file = filepath.Join(t.TempDir(), name)
 	handle, err := handleFile(false)
 	if err != nil {
 		t.Fatal(err)
@@ -25,6 +30,21 @@ func backupMedia(t *testing.T, pub string) (file string) {
 	writeFile(t, file, string(handle))
 	writeFile(t, file+".pub", pub+"\n")
 	return file
+}
+
+func corpusCase(t *testing.T, id string) testvectors.Case {
+	t.Helper()
+	cases, err := testvectors.Load("recoverykey")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range cases {
+		if c.ID == id {
+			return c
+		}
+	}
+	t.Fatalf("the recoverykey family has no case %s", id)
+	return testvectors.Case{}
 }
 
 func (w *world) countLoads() *int {
@@ -82,6 +102,11 @@ func TestRecoveryKeyTakesOnlyAnEncryptedFileThatSignsForItsPublicFile(t *testing
 		}, "over its cap", 0},
 		{"a public file of another key", func(t *testing.T, w *world, file string) {
 			writeFile(t, file+".pub", keyLine(w.soft.PublicKey())+"\n")
+		}, "does not hold the key of the private key file", 0},
+		{"a key file that opens to another key than its header and its public file name", func(t *testing.T, _ *world, file string) {
+			c := corpusCase(t, "recoverykey-accept-ed25519")
+			writeFile(t, file, string(c.File("key")))
+			writeFile(t, file+".pub", string(c.File("pub")))
 		}, "holds another key", 1},
 	}
 	for _, tc := range tests {
@@ -229,10 +254,15 @@ func TestRecoveredStateRefusesAFileThatWasSwappedAfterTheKeyCheck(t *testing.T) 
 				t.Fatal(err)
 			}
 			writeFile(t, file, string(plain))
-		}, "is not encrypted any more"},
+		}, "was changed after it was checked"},
 		{"a public file of another key", func(t *testing.T, w *world, file string) {
 			writeFile(t, file+".pub", keyLine(w.soft.PublicKey())+"\n")
 		}, "holds another key than the one that was checked"},
+		{"a public file that is gone, which is a read error and not another key", func(t *testing.T, _ *world, file string) {
+			if err := os.Remove(file + ".pub"); err != nil {
+				t.Fatal(err)
+			}
+		}, "no such file or directory. Run tilism init --recover again with the file of your recovery key"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

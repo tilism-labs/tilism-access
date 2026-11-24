@@ -89,19 +89,31 @@ func publicKeyOf(k *ecdsa.PrivateKey) ssh.PublicKey {
 	return pk
 }
 
-// ServeOther is a helper of the other fixed key, [OtherPublicKey]. It answers `pub` and `sign` as [Serve] does, with no
-// fault, and nothing else, because a read key signs no batch.
+// ServeOther is [ServeKey] of the other fixed key, [OtherPublicKey], for a test whose app holds a second key beside the
+// fixed one.
 func ServeOther(args []string, in io.Reader, out, errw io.Writer) int {
-	switch {
-	case len(args) > 0 && args[0] == "pub":
-		_, _ = fmt.Fprintln(out, pubOf(otherKey))
-		return 0
-	case len(args) > 0 && args[0] == "sign":
-		return sign(otherKey, args[1:], "", in, out, errw)
-	}
-	_, _ = fmt.Fprintf(errw, "unknown command %q\n", args)
-	return 2
+	return ServeKey(otherKey)(args, in, out, errw)
 }
+
+// ServeKey is a helper of k, for a test whose app holds a key beside the fixed one. It answers `pub` and `sign` as [Serve]
+// does, with no fault, and nothing else, because none of those keys signs a batch.
+func ServeKey(k *ecdsa.PrivateKey) func(args []string, in io.Reader, out, errw io.Writer) int {
+	return func(args []string, in io.Reader, out, errw io.Writer) int {
+		switch {
+		case len(args) > 0 && args[0] == "pub":
+			_, _ = fmt.Fprintln(out, pubOf(k))
+			return 0
+		case len(args) > 0 && args[0] == "sign":
+			return sign(k, args[1:], "", in, out, errw)
+		}
+		_, _ = fmt.Fprintf(errw, "unknown command %q\n", args)
+		return 2
+	}
+}
+
+// Key is a P-256 key made from label, the same key for the same label, for a test that needs more keys than the fixed 2.
+// It is public, as the fixed keys are.
+func Key(label string) *ecdsa.PrivateKey { return keyFrom(label) }
 
 // Check is the host program's check of a signature as a test stands it in, for a signer.VerifyCallback: [sshsig.Judge]'s
 // verdict as its [verifycode] code.

@@ -57,19 +57,19 @@ const (
 var checkTime = time.Date(2026, 11, 17, 9, 30, 0, 0, time.UTC)
 
 type world struct {
-	admin        Admin
-	paths        localstate.Paths
-	out          *bytes.Buffer
-	prompt       *bytes.Buffer
-	sk           *sshsigtest.SK
-	backup       *sshsigtest.SK
-	soft         ssh.Signer
-	stores       *secretstoretest.Fake
-	recovery     ssh.Signer
-	typed        []string
-	keygens      []string
-	passphrases  map[string]string
-	clearHandles bool
+	admin               Admin
+	paths               localstate.Paths
+	out                 *bytes.Buffer
+	prompt              *bytes.Buffer
+	sk                  *sshsigtest.SK
+	backup              *sshsigtest.SK
+	soft                ssh.Signer
+	stores              *secretstoretest.Fake
+	recovery, recovery2 ssh.Signer
+	typed               []string
+	keygens             []string
+	passphrases         map[string]string
+	clearHandles        bool
 }
 
 type answers struct{ lines []string }
@@ -124,7 +124,7 @@ func newWorld(t *testing.T, input string, skFlags byte) *world {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := &world{out: &bytes.Buffer{}, prompt: &bytes.Buffer{}, sk: sk, backup: backup, soft: softSigner(t), recovery: softSigner(t), passphrases: map[string]string{}}
+	w := &world{out: &bytes.Buffer{}, prompt: &bytes.Buffer{}, sk: sk, backup: backup, soft: softSigner(t), recovery: handleSigner(t), recovery2: softSigner(t), passphrases: map[string]string{}}
 	var typed []string
 	if input != "" {
 		typed = strings.Split(strings.TrimSuffix(input, "\n"), "\n")
@@ -150,8 +150,10 @@ func newWorld(t *testing.T, input string, skFlags byte) *world {
 			return gate.New(w.backup), nil
 		case c.Kind == signer.KindSK:
 			return gate.New(w.sk), nil
-		case c.Kind == signer.KindFile && filepath.Base(c.Path) == backupLabel:
+		case c.Kind == signer.KindFile && filepath.Base(c.Path) == recoveryLabels[0]:
 			return gate.New(w.recovery), nil
+		case c.Kind == signer.KindFile && filepath.Base(c.Path) == recoveryLabels[1]:
+			return gate.New(w.recovery2), nil
 		case c.Kind == signer.KindFile:
 			return gate.New(w.soft), nil
 		}
@@ -161,19 +163,18 @@ func newWorld(t *testing.T, input string, skFlags byte) *world {
 		w.keygens = append(w.keygens, label)
 		w.passphrases[label] = passphrase
 		body := []byte("made for " + label)
+		pub := body
 		if passphrase != "" {
 			handle, err := handleFile(w.clearHandles)
 			if err != nil {
 				t.Fatal(err)
 			}
-			body = handle
+			body, pub = handle, ssh.MarshalAuthorizedKey(handleSigner(t).PublicKey())
 		}
-		for _, f := range []string{path, path + ".pub"} {
-			if err := os.WriteFile(f, body, 0o600); err != nil { //nolint:gosec // G703: the path the key was to be made at, inside the test's temporary directory
-				return err
-			}
+		if err := os.WriteFile(path, body, 0o600); err != nil { //nolint:gosec // G703: the path the key was to be made at, inside the test's temporary directory
+			return err
 		}
-		return nil
+		return os.WriteFile(path+".pub", pub, 0o600) //nolint:gosec // G703: as above
 	}
 	if w.paths, err = w.admin.paths(); err != nil {
 		t.Fatal(err)
@@ -181,31 +182,50 @@ func newWorld(t *testing.T, input string, skFlags byte) *world {
 	return w
 }
 
-// handleFiles is a private key file that asks for a passphrase and the same key in the clear. 1 file serves every call
-// because encrypting one takes a second under the race detector.
-var handleFiles = sync.OnceValues(func() (files [2][]byte, err error) {
+// handleKey is a private key file that asks for its passphrase, handlePassphrase, the same key in the clear, and the key's
+// signer. 1 file serves every call because encrypting one takes a second under the race detector.
+type handleKey struct {
+	encrypted, plain []byte
+	signer           ssh.Signer
+}
+
+const handlePassphrase = "a passphrase"
+
+var handleFiles = sync.OnceValues(func() (handleKey, error) {
 	_, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
-		return files, err
+		return handleKey{}, err
 	}
-	enc, err := ssh.MarshalPrivateKeyWithPassphrase(priv, "", []byte("a passphrase"))
+	enc, err := ssh.MarshalPrivateKeyWithPassphrase(priv, "", []byte(handlePassphrase))
 	if err != nil {
-		return files, err
+		return handleKey{}, err
 	}
 	plain, err := ssh.MarshalPrivateKey(priv, "")
 	if err != nil {
-		return files, err
+		return handleKey{}, err
 	}
-	return [2][]byte{pem.EncodeToMemory(enc), pem.EncodeToMemory(plain)}, nil
+	s, err := ssh.NewSignerFromKey(priv)
+	return handleKey{pem.EncodeToMemory(enc), pem.EncodeToMemory(plain), s}, err
 })
 
 func handleFile(clear bool) ([]byte, error) {
 	files, err := handleFiles()
 	if clear {
-		return files[1], err
+		return files.plain, err
 	}
-	return files[0], err
+	return files.encrypted, err
 }
+
+func handleSigner(t *testing.T) ssh.Signer {
+	t.Helper()
+	files, err := handleFiles()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files.signer
+}
+
+const backupLabel = "backup-1"
 
 func helper(t *testing.T) string {
 	t.Helper()
@@ -263,19 +283,21 @@ func backupKeyOf(w *world) Key {
 		Signer: signer.Config{Kind: signer.KindSK, Path: filepath.Join(w.paths.Owner, keysDir, backupLabel)}, Checked: checkTime.Unix()}
 }
 
-func recoveryKeyOf(w *world) Key {
-	return Key{Label: backupLabel, Pub: keyLine(w.recovery.PublicKey()), Storage: signer.StorageSoftware, Kind: kindRecovery,
-		Signer: signer.Config{Kind: signer.KindFile, Path: filepath.Join(w.paths.Owner, keysDir, backupLabel)}, Checked: checkTime.Unix()}
+func recoveryKeyOf(w *world) Key { return recoveryKeysOf(w)[0] }
+
+func recoveryKeysOf(w *world) []Key {
+	out := make([]Key, len(recoveryLabels))
+	for i, s := range []ssh.Signer{w.recovery, w.recovery2} {
+		out[i] = Key{Label: recoveryLabels[i], Pub: keyLine(s.PublicKey()), Storage: signer.StorageSoftware, Kind: kindRecovery,
+			Signer: signer.Config{Kind: signer.KindFile, Path: filepath.Join(w.paths.Owner, keysDir, recoveryLabels[i])}, Checked: checkTime.Unix()}
+	}
+	return out
 }
 
 func execKeyOf(t *testing.T, cmd []string, storage string) Key {
 	t.Helper()
 	return Key{Label: "mac", Pub: pinLine(t, signertest.Pub()), Storage: storage, Kind: storage,
 		Signer: signer.Config{Kind: signer.KindExec, Cmd: cmd, Presence: true, Pub: signertest.Pub()}, Checked: checkTime.Unix()}
-}
-
-func stagedSKKey(w *world) Key {
-	return Key{Label: "phone", Pub: keyLine(w.sk.PublicKey()), Storage: kindDevice, Kind: kindDevice}
 }
 
 func uncheckedKey(k Key) Key {
@@ -329,11 +351,23 @@ func (w *world) readKeyLines(t *testing.T) []string {
 func (w *world) withBothKeys(t *testing.T) []Key {
 	t.Helper()
 	keys := []Key{skKey(w), backupKeyOf(w)}
+	w.withUnchecked(t, keys)
+	return keys
+}
+
+func (w *world) withSetupKeys(t *testing.T) []Key {
+	t.Helper()
+	keys := append([]Key{skKey(w)}, recoveryKeysOf(w)...)
+	w.withUnchecked(t, keys)
+	return keys
+}
+
+func (w *world) withUnchecked(t *testing.T, keys []Key) {
+	t.Helper()
 	for i := range keys {
 		keys[i].Checked = 0
 	}
 	w.saveWithReadKey(t, keys)
-	return keys
 }
 
 func pinLine(t *testing.T, pin string) string {

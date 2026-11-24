@@ -12,7 +12,7 @@ import (
 
 func TestSetupWaitsListsWhatOwnerSetupLacksInFixedOrder(t *testing.T) {
 	mac := Key{Label: "mac", Kind: "se"}
-	backup := Key{Label: backupLabel, Kind: "sk"}
+	recovery := []Key{{Label: recoveryLabels[0], Kind: kindRecovery}, {Label: recoveryLabels[1], Kind: kindRecovery}}
 	all := []string{waitDeviceKey, waitAccount, waitBackup}
 	tests := []struct {
 		name  string
@@ -22,8 +22,11 @@ func TestSetupWaitsListsWhatOwnerSetupLacksInFixedOrder(t *testing.T) {
 		{"a new device", State{}, all},
 		{"a device key", State{Keys: []Key{mac}}, []string{waitAccount, waitBackup}},
 		{"another device's key is not the device key", State{Keys: []Key{{Label: "phone", Kind: kindDevice}}}, all},
-		{"the backup is not the device key", State{Keys: []Key{backup}}, []string{waitDeviceKey, waitAccount}},
-		{"both keys and an account", State{Keys: []Key{mac, backup}, Tenant: accountTenant}, []string{}},
+		{"the recovery keys are not the device key", State{Keys: recovery}, []string{waitDeviceKey, waitAccount}},
+		{"1 recovery key is fewer than 2", State{Keys: []Key{mac, recovery[0]}, Tenant: accountTenant}, []string{waitBackup}},
+		{"a key of another kind under a recovery key's label is no recovery key", State{Keys: []Key{mac, recovery[0], {Label: recoveryLabels[1], Kind: "sk"}}, Tenant: accountTenant}, []string{waitBackup}},
+		{"a published device waits for no recovery key", State{Keys: []Key{mac}, Tenant: accountTenant, Published: true}, []string{}},
+		{"the device key, the recovery keys and an account", State{Keys: append([]Key{mac}, recovery...), Tenant: accountTenant}, []string{}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

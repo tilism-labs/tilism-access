@@ -142,7 +142,11 @@ func TestAnOfflineRevocationRefusesWhatItCannotSignFor(t *testing.T) {
 		}, "Run tilism login"},
 		{"an agent that the head lacks", "nobody", func(*testing.T, *revokeWorld) {}, "has no agent"},
 		{"every signing key that the head dropped", botName, func(t *testing.T, w *revokeWorld) {
-			w.phonePublishes(t, func(d *policydoc.Doc) { withoutAdmin(d, "mac"); withoutAdmin(d, "backup-1") })
+			w.phonePublishes(t, func(d *policydoc.Doc) {
+				withoutAdmin(d, "mac")
+				withoutAdmin(d, "backup-1")
+				withoutAdmin(d, "backup-2")
+			})
 			if err := w.publisher().RevokeAgent(t.Context(), "nobody"); err == nil || !strings.Contains(err.Error(), "has no agent") {
 				t.Fatalf("the follow: RevokeAgent = %v", err)
 			}

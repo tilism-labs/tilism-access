@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -41,9 +42,9 @@ const keyQuestion = "How will this device hold your owner key?\n" +
 
 const keysDir = "keys"
 
-// OwnerSetup is the owner part of `tilism init`: the key step makes the device's first admin key and its read key, and
-// the backup step makes a second key. A key enters state.json only after a key check verified it, and a setup that finds
-// keys already saved resumes from them. The caller holds the mode lock.
+// OwnerSetup is the owner part of `tilism init`: the key step makes the device's first admin key and its read key, and the recovery step makes
+// the 2 recovery keys ([recoveryLabels]). A key enters state.json only after a key check verified it, and the caller holds the mode lock. A
+// published state whose head is not this device's own first policy is a recovery that stopped part way, refused with [errRecoveryUnfinished].
 func (a Admin) OwnerSetup(ctx context.Context, in machine.SetupInput) error {
 	a.command = "tilism init owner"
 	if in.Owner.App && !signer.InProcess(ctx) {
@@ -87,12 +88,27 @@ func (a Admin) OwnerSetup(ctx context.Context, in machine.SetupInput) error {
 	case s.waitsFor(waitAccount):
 		return a.waitForToken(ctx, in.Paths.Owner)
 	}
+	if s.Published && !s.ownFirstHead() {
+		return errRecoveryUnfinished
+	}
 	// An account that is recorded and a setup that is not done is a run that stopped between the 2, so it finishes here
 	// and does not wait for a token that it already has.
 	if err := machine.SetState(in.Paths.Mode, machine.Owner, machine.Done); err != nil {
 		return err
 	}
 	return a.offerInclude(ctx, in, input)
+}
+
+// errRecoveryUnfinished refuses a published state whose setup is not done, which a recovery that stopped part way leaves. Only
+// `tilism init --recover` finishes it, because the rest of a recovery revokes the lost device and publishes this device's read
+// key.
+var errRecoveryUnfinished = errors.New("a recovery of this account stopped part way on this device, and init owner does not finish one. Run " +
+	recoverCommand + " again with the same flags")
+
+// ownFirstHead reports whether the head of s is version 1 as this device's own owner setup published it. A recovery fails it in
+// each of its windows, so a stopped recovery stays started until `init --recover` finishes it.
+func (s State) ownFirstHead() bool {
+	return s.Head != nil && s.Head.Version == 1 && !s.ReadKeyStaged && len(s.RecoveryLost) == 0
 }
 
 // offerInclude offers to put tilism's Include line at the top of ~/.ssh/config once an owner setup is done. It makes no
@@ -127,7 +143,7 @@ func (a Admin) waitForToken(ctx context.Context, dir string) error {
 	}
 	next := "Then run: tilism init owner --token-file FILE"
 	if signer.InProcess(ctx) {
-		next = "The app asks for it, and for the backup key, in a later step."
+		next = "The app asks for it in a later step."
 	}
 	a.say(a.Out, "Your keys are ready. To make your account, give your operator these flags for tlmaccess-coordinator tenant create:\n%s\n"+
 		"The operator sends back an account token. %s\n", flags, next)
@@ -136,7 +152,7 @@ func (a Admin) waitForToken(ctx context.Context, dir string) error {
 
 var errNoDeviceKey = errors.New("this device has no owner key yet, and an account is recorded after the key that makes it. Run tilism init owner --signer-cmd CMD --label LABEL --pub FILE, or tilism init owner in a terminal, first")
 
-// importAccount records an account that the app confirmed and makes no key, leaving the backup step for a terminal. It
+// importAccount records an account that the app confirmed and makes no key, leaving the recovery step for a terminal. It
 // marks the setup done only when [State.SetupWaits] has nothing left, and otherwise stops with [machine.ErrSetupWaiting].
 // The caller holds the owner lock.
 func (a Admin) importAccount(ctx context.Context, in machine.SetupInput, s State, acct Account, input *bufio.Reader) error {
@@ -181,9 +197,9 @@ const ownerKeySaved = "Your owner key %s works, and is saved on this device.\n"
 
 var errOtherKey = errors.New("this device already has an owner key, and it is not this one, so a first key can't be added or replaced. Run tilism key list to see it. Use another state directory (tilism --state DIR) for a second owner key")
 
-// deviceKeyStep makes the device's first admin key the exec-signer key of the app's helper, pinned to the --pub key,
-// with no terminal. Nothing is saved before the key check passes, and it stops with [machine.ErrSetupWaiting] before the
-// backup step. Any other key on the device, or a published policy, is refused.
+// deviceKeyStep makes the device's first admin key the exec-signer key of the app's helper, pinned to the --pub key, with
+// no terminal. Nothing is saved before the key check passes, and it stops with [machine.ErrSetupWaiting] before the
+// recovery step. Any other key on the device, or a published policy, is refused.
 func (a Admin) deviceKeyStep(ctx context.Context, in machine.SetupInput, s State) error {
 	flags := in.Owner
 	if err := a.checkLabel(flags.Label); err != nil {
@@ -234,7 +250,7 @@ func (a Admin) saveAppKey(ctx context.Context, dir string, found State, flags ma
 	if cfg.Pub, err = signer.Pin(pub); err != nil {
 		return State{}, Key{}, fmt.Errorf("--pub must hold an ECDSA P-256 key, which is what an app's signer holds: %w", err)
 	}
-	k, err := a.checked(ctx, flags.Label, cfg)
+	k, err := a.checked(ctx, flags.Label, cfg, keyFileTypes)
 	if err != nil {
 		return State{}, Key{}, err
 	}
@@ -242,13 +258,10 @@ func (a Admin) saveAppKey(ctx context.Context, dir string, found State, flags ma
 	return s, k, err
 }
 
-// completeKeys runs the key step and then the backup step that s has not finished, each saving its key before the next begins
-// so that a stop resumes at the second. Neither runs once a policy is published, because a key that enters state.json then
-// would sit outside the signed policy.
+// completeKeys runs the key step and then the recovery step that s has not finished, each saving its keys before the next
+// begins so that a stop resumes at the second. The caller runs it only before a policy is published, because a key that
+// enters state.json then would sit outside the signed policy.
 func (a Admin) completeKeys(ctx context.Context, in *bufio.Reader, dir string, s State) error {
-	if s.Published {
-		return errPublished
-	}
 	if !a.Terminal {
 		return a.errNoTerminal()
 	}
@@ -259,36 +272,17 @@ func (a Admin) completeKeys(ctx context.Context, in *bufio.Reader, dir string, s
 		}
 		a.say(a.Out, ownerKeySaved, s.Keys[len(s.Keys)-1].Label)
 	}
-	k, err := a.backupKey(ctx, in, dir, s)
-	if err != nil {
-		return err
-	}
-	switch err := s.add(k); {
-	case errors.Is(err, errKeyHeld):
-		return fmt.Errorf("the backup key is a copy of a key you already have, because every new key is a different key, and a policy holds each key once. Move %s away, and run %s again to make a new backup key",
-			filepath.Join(dir, keysDir, backupLabel), a.command)
-	case err != nil:
-		return err
-	}
-	if err := Save(dir, s); err != nil {
-		return err
-	}
-	a.say(a.Out, "Your backup key %s works, and is saved on this device.\n", k.Label)
-	return nil
+	return a.recoveryKeys(ctx, in, dir, s)
 }
 
-// FirstPublishNotices are what the owner is told once the first policy is published about where the backup key's file belongs.
-// They wait for the first publish because it has the backup key sign the key list and needs its file in place.
+// FirstPublishNotices are what the owner is told once the first policy is published about where each recovery key file
+// belongs. They wait for the first publish because it has each recovery key sign the key list and needs its file in place.
 func FirstPublishNotices(s State) []string {
 	var out []string
 	for _, k := range s.Keys {
-		switch {
-		case k.Kind == kindRecovery:
+		if k.Kind == kindRecovery && k.Signer.Kind == signer.KindFile {
 			out = append(out, fmt.Sprintf("Move the recovery key's file, %s, to somewhere offline, such as a USB stick that you keep in a safe. Move it and don't copy it, because the only copy online is then gone. tilism key check passes it by from then on. To check it, put the file back and run tilism key check %s.",
 				k.Signer.Path, k.Label))
-		case k.Label == backupLabel && k.Signer.Kind == signer.KindSK:
-			out = append(out, fmt.Sprintf("Copy your backup key's handle, %s and %s.pub, to somewhere off this device, such as the USB stick that you keep the key with. A new device needs both files with the key to recover your account, and the key alone is not enough.",
-				k.Signer.Path, k.Signer.Path))
 		}
 	}
 	return out
@@ -325,7 +319,7 @@ func (a Admin) saveFirstKey(ctx context.Context, dir string, k Key, store secret
 	if err != nil {
 		return State{}, err
 	}
-	s, err := saveWithReadKey(dir, k, readKey, store.Name())
+	s, err := saveWithReadKey(dir, readKey, store.Name(), k)
 	if errors.Is(err, errKeyHeld) {
 		return State{}, fmt.Errorf("the key %s is the device's read key, which signs without a touch and never becomes an admin key. Move %s away, and run %s again to make a new key",
 			k.Label, filepath.Join(dir, keysDir, k.Label), a.command)
@@ -333,17 +327,19 @@ func (a Admin) saveFirstKey(ctx context.Context, dir string, k Key, store secret
 	return s, err
 }
 
-// saveWithReadKey saves the read key with the first admin key by the same [Save]. It returns [errKeyHeld] unwrapped, for
-// the caller to say in the words of its own step, and the state it could not save with the error of [Save]. The empty
-// State comes with every other error.
-func saveWithReadKey(dir string, k Key, readKey, storeName string) (State, error) {
+// saveWithReadKey saves the read key with the first admin key by the same [Save]. It returns [errKeyHeld] unwrapped, for the
+// caller to say in the words of its own step, and the state it could not save with the error of [Save]. The empty State comes
+// with every other error.
+func saveWithReadKey(dir, readKey, storeName string, keys ...Key) (State, error) {
 	s, err := Load(dir)
 	if err != nil {
 		return State{}, err
 	}
 	s.ReadKey, s.ReadKeyStore = readKey, storeName
-	if err := s.add(k); err != nil {
-		return State{}, err
+	for _, k := range keys {
+		if err := s.add(k); err != nil {
+			return State{}, err
+		}
 	}
 	return s, Save(dir, s)
 }
@@ -368,17 +364,18 @@ func (a Admin) newKey(ctx context.Context, in *bufio.Reader, dir, label, kind st
 	if err != nil {
 		return Key{}, err
 	}
-	return a.checked(ctx, label, cfg)
+	return a.checked(ctx, label, cfg, keyFileTypes)
 }
 
-// checked describes the key that cfg signs with and has it pass a key check. It loads the signer once and gives that
-// gate to both steps, so a key file asks for its passphrase once.
-func (a Admin) checked(ctx context.Context, label string, cfg signer.Config) (Key, error) {
+var keyFileTypes = []string{ssh.KeyAlgoED25519}
+
+// checked loads the signer once and gives that gate to both steps, so that a key file asks for its passphrase once.
+func (a Admin) checked(ctx context.Context, label string, cfg signer.Config, fileTypes []string) (Key, error) {
 	g, err := a.load(ctx, cfg)
 	if err != nil {
 		return Key{}, err
 	}
-	k, err := a.describe(ctx, label, cfg, g)
+	k, err := a.describe(ctx, label, cfg, g, fileTypes)
 	if err != nil {
 		return Key{}, err
 	}
@@ -405,10 +402,7 @@ func (m menu) hint() string {
 	return "Type " + strings.Join(nums[:len(nums)-1], ", ") + " or " + nums[len(nums)-1] + ".\n"
 }
 
-var (
-	keyMenu    = menu{keyQuestion, []option{{"security key", signer.KindSK}, {"signer app", signer.KindExec}, {"key file", signer.KindFile}}}
-	backupMenu = menu{backupQuestion, []option{{"security key", signer.KindSK}, {"recovery key", signer.KindFile}}}
-)
+var keyMenu = menu{keyQuestion, []option{{"security key", signer.KindSK}, {"signer app", signer.KindExec}, {"key file", signer.KindFile}}}
 
 func (a Admin) askSignerKind(in *bufio.Reader, m menu) (string, error) {
 	a.say(a.Err, "%s", m.question)
@@ -428,11 +422,12 @@ func (a Admin) askSignerKind(in *bufio.Reader, m menu) (string, error) {
 	}
 }
 
-// checkLabel reserves backupLabel for the backup step, because a key of that name would stand in for the backup.
+// checkLabel reserves the names of [recoveryLabels] for the recovery step, because a key of one of them would stand in
+// for a recovery key.
 func (a Admin) checkLabel(label string) error {
 	switch {
-	case label == backupLabel:
-		return fmt.Errorf("%s is the name that your backup key gets, and this key needs another. Run %s again", backupLabel, a.command)
+	case slices.Contains(recoveryLabels[:], label):
+		return fmt.Errorf("%s is the name of one of your recovery keys, and this key needs another. Run %s again", label, a.command)
 	case !names.ValidAccount(label):
 		return fmt.Errorf("a key name starts with a lower-case letter or _ and has up to 32 letters, digits, - and _, and %q is not one. Run %s again", label, a.command)
 	}
@@ -535,16 +530,16 @@ func (a Admin) execConfig(line string) (signer.Config, error) {
 	return signer.Config{Kind: signer.KindExec, Cmd: cmd, Presence: true}, nil
 }
 
-// describe pins an exec helper to the key that g holds, and [signer.Storage] runs the helper's `pub` once more and
-// refuses a key other than the pinned one.
-func (a Admin) describe(ctx context.Context, label string, cfg signer.Config, g *gate.Gate) (Key, error) {
+// describe pins an exec helper to the key that g holds, and [signer.Storage] runs the helper's `pub` once more and refuses a
+// key other than the pinned one.
+func (a Admin) describe(ctx context.Context, label string, cfg signer.Config, g *gate.Gate, fileTypes []string) (Key, error) {
 	var err error
 	pub := g.PublicKey()
 	switch {
 	case cfg.Kind == signer.KindSK && pub.Type() != ssh.KeyAlgoSKECDSA256:
 		return Key{}, fmt.Errorf("the key handle %s holds a %s key, and an owner key here is %s. Move the handle away, or give this key another name, and run %s again", cfg.Path, pub.Type(), ssh.KeyAlgoSKECDSA256, a.command)
-	case cfg.Kind == signer.KindFile && pub.Type() != ssh.KeyAlgoED25519:
-		return Key{}, fmt.Errorf("the key file %s holds a %s key, and a key file here is %s. Move the file away, or give this key another name, and run %s again", cfg.Path, pub.Type(), ssh.KeyAlgoED25519, a.command)
+	case cfg.Kind == signer.KindFile && !slices.Contains(fileTypes, pub.Type()):
+		return Key{}, fmt.Errorf("the key file %s holds a %s key, and a key file here is %s. Move the file away, or give this key another name, and run %s again", cfg.Path, pub.Type(), strings.Join(fileTypes, " or "), a.command)
 	case cfg.Kind == signer.KindExec:
 		if cfg.Pub, err = signer.Pin(pub); err != nil {
 			return Key{}, err

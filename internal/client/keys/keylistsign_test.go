@@ -106,7 +106,7 @@ func TestSignKeyListSignsNothingWhenAnyKeyCannot(t *testing.T) {
 		{"a recovery key whose file is not there", presence, func(w *world) ([]Key, []Key) {
 			ks := []Key{skKey(w), recoveryKeyOf(w)}
 			return ks, ks
-		}, []string{"backup-1 did not sign", "Put the file back", filepath.Join("keys", backupLabel)}},
+		}, []string{"recovery-1 did not sign", "Put the file back", filepath.Join("keys", recoveryLabels[0])}},
 		{"a signer that holds another key than the one recorded", presence, func(w *world) ([]Key, []Key) {
 			wrong := backupKeyOf(w)
 			wrong.Pub = keyLine(softSigner(t).PublicKey())
@@ -146,19 +146,18 @@ func TestKeyListSignersLeaveOutAnotherDevicesKey(t *testing.T) {
 	}
 }
 
-func TestFirstPublishNoticesTellEachBackupWhereItsFileBelongs(t *testing.T) {
+func TestFirstPublishNoticesTellEachRecoveryKeyFileWhereItBelongs(t *testing.T) {
 	w := newWorld(t, "", presence)
-	other := backupKeyOf(w)
-	other.Label = "laptop2"
+	inApp := recoveryKeyOf(w)
+	inApp.Signer = appKeyConfig(recoveryLabels[0])
 	tests := []struct {
 		name string
 		keys []Key
 		want []string
 	}{
-		{"a recovery key", []Key{skKey(w), recoveryKeyOf(w)}, []string{recoveryKeyOf(w).Signer.Path, "offline", "tilism key check backup-1"}},
-		{"a security key backup", []Key{skKey(w), backupKeyOf(w)}, []string{backupKeyOf(w).Signer.Path + " and " + backupKeyOf(w).Signer.Path + ".pub", "off this device"}},
-		{"a security key that is not the backup", []Key{skKey(w), other}, nil},
-		{"no backup yet", []Key{skKey(w)}, nil},
+		{"a recovery key in a file", []Key{skKey(w), recoveryKeyOf(w)}, []string{recoveryKeyOf(w).Signer.Path, "offline", "tilism key check recovery-1"}},
+		{"a recovery key that the app holds", []Key{skKey(w), inApp}, nil},
+		{"a security key", []Key{skKey(w), backupKeyOf(w)}, nil},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

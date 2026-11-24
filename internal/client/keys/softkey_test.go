@@ -59,7 +59,7 @@ func TestKeyStepAsksAKeyFilePassphraseOnce(t *testing.T) {
 	}
 	t.Setenv("SSH_ASKPASS", program)
 	t.Setenv("SSH_ASKPASS_REQUIRE", "")
-	if _, err := w.admin.checked(t.Context(), "laptop", signer.Config{Kind: signer.KindFile, Path: path}); err != nil {
+	if _, err := w.admin.checked(t.Context(), "laptop", signer.Config{Kind: signer.KindFile, Path: path}, keyFileTypes); err != nil {
 		t.Fatal(err)
 	}
 	log, err := os.ReadFile(asked) //nolint:gosec // G304: a file the test made

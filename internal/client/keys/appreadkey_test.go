@@ -2,6 +2,7 @@ package keys
 
 import (
 	"bytes"
+	"crypto/ecdsa"
 	"io"
 	"strings"
 	"testing"
@@ -19,16 +20,31 @@ import (
 
 type serveFunc func(args []string, in io.Reader, out, errw io.Writer) int
 
-func appCallback(t *testing.T, read serveFunc, asked *[]string) signer.Callback {
+type appKeys map[string]serveFunc
+
+func phoneKeys(with appKeys) appKeys {
+	keys := appKeys{appReadKeyRole: signertest.ServeOther}
+	for _, role := range recoveryLabels {
+		keys[role] = signertest.ServeKey(appRecoveryKey(role))
+	}
+	for role, serve := range with {
+		keys[role] = serve
+	}
+	return keys
+}
+
+func appRecoveryKey(role string) *ecdsa.PrivateKey { return signertest.Key("the app's " + role) }
+
+func appCallback(t *testing.T, keys appKeys, asked *[]string) signer.Callback {
 	return func(argv []string, stdin []byte) ([]byte, []byte, int, error) {
 		if len(argv) < 3 || argv[0] != "--key" {
 			t.Errorf("the app was asked %q, which names no key", argv)
 			return nil, nil, 2, nil
 		}
 		*asked = append(*asked, argv[1]+" "+argv[2])
-		serve := serveFunc(signertest.Serve)
-		if argv[1] == appReadKeyRole {
-			serve = read
+		serve, ok := keys[argv[1]]
+		if !ok {
+			serve = signertest.Serve
 		}
 		var out, errOut bytes.Buffer
 		status := serve(argv[2:], bytes.NewReader(stdin), &out, &errOut)
@@ -69,7 +85,7 @@ func TestOpenReadKeyInACallSignsOnlyWithTheReadKeyThatTheAppHolds(t *testing.T) 
 			var asked []string
 			ctx := t.Context()
 			if r.call {
-				ctx = signer.WithCallbacks(ctx, appCallback(t, r.read, &asked), nil)
+				ctx = signer.WithCallbacks(ctx, appCallback(t, appKeys{appReadKeyRole: r.read}, &asked), nil)
 			}
 			a := New(func(string) string { return "" })
 			a.Stores = secretstoretest.New(t, "fake-store")

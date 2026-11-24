@@ -111,7 +111,7 @@ func TestKeyRequireSaysBeforeItSavesThatAChangeOfTheThresholdWaitsForTheRecovery
 		t.Fatal(err)
 	}
 	told := w.out.String()
-	warning := strings.Index(told, "needs your recovery key "+backupLabel+" to sign it as well")
+	warning := strings.Index(told, "needs your recovery key "+recoveryLabels[0]+" to sign it as well")
 	if warning < 0 || !strings.Contains(told, "until you run tilism key require 1, which takes the change back") || warning > strings.Index(told, "Your next publish asks for 2") {
 		t.Errorf("key require told the owner %q, want the warning about the recovery key with the command that takes the change back, before it says the threshold is saved", told)
 	}

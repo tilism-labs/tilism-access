@@ -27,7 +27,7 @@ func TestAMarkedKeyNeverSignsAndTheRecoveryKeySignsOnlyWhenNothingElseCan(t *tes
 		{name: "the recovery key signs when the only key that signs is marked", recovery: true, file: true, mark: []int{0}, want: "recovery"},
 		{name: "the recovery key does not sign while another key can", recovery: true, file: true, want: "laptop"},
 		{name: "a marked recovery key does not sign either", recovery: true, file: true, mark: []int{0, 1}, errText: "none of this device's admin keys can sign here"},
-		{name: "a recovery key whose file is gone is refused with its path", recovery: true, mark: []int{0}, errText: filepath.Join("keys", backupLabel)},
+		{name: "a recovery key whose file is gone is refused with its path", recovery: true, mark: []int{0}, errText: filepath.Join("keys", recoveryLabels[0])},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -47,7 +47,7 @@ func TestAMarkedKeyNeverSignsAndTheRecoveryKeySignsOnlyWhenNothingElseCan(t *tes
 				if err != nil {
 					t.Fatal(err)
 				}
-				writeFile(t, filepath.Join(w.paths.Owner, keysDir, backupLabel), string(file))
+				writeFile(t, filepath.Join(w.paths.Owner, keysDir, recoveryLabels[0]), string(file))
 			}
 			g, err := w.admin.SigningGate(t.Context(), w.ownerState(t))
 			if tc.errText != "" {

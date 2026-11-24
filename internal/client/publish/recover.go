@@ -436,7 +436,7 @@ func (p Publisher) recovered(ctx context.Context, in machine.SetupInput) error {
 		say(out, "Your other admin keys, %s, stay. Run tilism key revoke LABEL for each device that you lost.\n", strings.Join(stays, ", "))
 	}
 	if s.Keys[0].Signer.Kind == signer.KindFile {
-		say(out, "The backup key signed this device's first policy, so its file need not stay here now:\n")
+		say(out, "The recovery key signed this device's first policy, so its file need not stay here now:\n")
 		for _, notice := range keys.FirstPublishNotices(s) {
 			say(out, "%s\n", notice)
 		}

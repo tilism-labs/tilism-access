@@ -28,9 +28,8 @@ const stateVersion = 1
 // not know.
 const kindDevice = "device"
 
-// kindRecovery is the policydoc kind of the opt-in software recovery key, whose admin changes `tilism status` flags. An
-// owner has at most 1, because only the backup step makes one, under [backupLabel], which [Admin.checkLabel] keeps from
-// every other key.
+// kindRecovery is the policydoc kind of a recovery key, whose admin changes `tilism status` flags. An owner setup ends with 2,
+// under [recoveryLabels], which [Admin.checkLabel] keeps from every other key.
 const kindRecovery = "recovery"
 
 type State struct {
@@ -237,20 +236,46 @@ func (s *State) add(k Key) error {
 	return nil
 }
 
-// hasSecurityKey reports whether any admin key of s is a FIDO key, whichever device holds it. It reads the type of the
-// recorded public key, not the storage, which a signer helper declares for itself.
-func (s *State) hasSecurityKey() bool {
-	return slices.ContainsFunc(s.Keys, func(k Key) bool {
-		pub, err := names.KeyLine(k.Pub)
-		return err == nil && pub.Type() == ssh.KeyAlgoSKECDSA256
-	})
-}
-
 // holds reports whether pub is the secret of an admin key of s or of its read key, by [sshsig.SecretID], so that a key
 // and its FIDO twin are 1. The read key counts because it signs without a touch, so it must never become an admin key.
 func (s *State) holds(pub string) bool {
+	_, ok := s.holder(pub)
+	return ok
+}
+
+func (s *State) holder(pub string) (name string, ok bool) {
 	id := secretID(pub)
-	return id != "" && (secretID(s.ReadKey) == id || slices.ContainsFunc(s.Keys, func(k Key) bool { return secretID(k.Pub) == id }))
+	switch {
+	case id == "":
+		return "", false
+	case secretID(s.ReadKey) == id:
+		return "this device's read key", true
+	}
+	if i := slices.IndexFunc(s.Keys, func(k Key) bool { return secretID(k.Pub) == id }); i >= 0 {
+		return s.Keys[i].Label, true
+	}
+	return "", false
+}
+
+// ErrRecoveryKeyIsAnother is a state whose recovery key is 1 identity with another of its admin keys or with its read
+// key, so that the first document would hold 1 key twice.
+var ErrRecoveryKeyIsAnother = errors.New("a policy holds each key once, so nothing was signed. Set up the account in another state directory (tilism --state DIR) with tilism init owner")
+
+// CheckRecoveryKeys refuses s with [ErrRecoveryKeyIsAnother] when a recovery key is a key that the rest of s holds, by the
+// rule of [State.holds]. The first publish runs it before it builds the first document, because a state that this device
+// did not write has passed no [State.add].
+func (s State) CheckRecoveryKeys() error {
+	for i, r := range s.Keys {
+		if r.Kind != kindRecovery {
+			continue
+		}
+		rest := s
+		rest.Keys = slices.Delete(slices.Clone(s.Keys), i, i+1)
+		if other, ok := rest.holder(r.Pub); ok {
+			return fmt.Errorf("the recovery key %s is the same key as %s, counting a key and its FIDO twin as 1, and %w", r.Label, other, ErrRecoveryKeyIsAnother)
+		}
+	}
+	return nil
 }
 
 func secretID(line string) string {
@@ -275,24 +300,31 @@ func (s *State) PublicKeys() ([]ssh.PublicKey, error) {
 }
 
 // What owner setup can still lack, in the order that [State.SetupWaits] lists it and that `init owner --json` prints it.
+// waitBackup is the recovery keys, under the name that version 1 of that document gave the backup key that they replace.
 const (
 	waitDeviceKey = "device-key"
 	waitAccount   = "account-token"
 	waitBackup    = "backup-key"
 )
 
-// SetupWaits lists what owner setup still lacks, in the order device-key, account-token, backup-key, and is empty (never
-// nil) when nothing is. The device key is any key but the backup that this device can sign with, so a key that another
-// device holds or the offline recovery key never stands in for it.
+// SetupWaits lists what owner setup still lacks, in the order device-key, account-token, backup-key, and is empty (never nil)
+// when nothing is. The device key is never a key that another device holds or a recovery key. The recovery keys are waited for
+// while fewer keys than [recoveryLabels] are of kind recovery, so no setup reaches its first publish with fewer than 2.
 func (s State) SetupWaits() []string {
 	waits := make([]string, 0, 3)
-	if !slices.ContainsFunc(s.Keys, func(k Key) bool { return k.Label != backupLabel && k.hasSigner() }) {
+	if !slices.ContainsFunc(s.Keys, Key.hasSigner) {
 		waits = append(waits, waitDeviceKey)
 	}
 	if s.Tenant == "" {
 		waits = append(waits, waitAccount)
 	}
-	if s.find(backupLabel) == nil {
+	recovery := 0
+	for _, k := range s.Keys {
+		if k.Kind == kindRecovery {
+			recovery++
+		}
+	}
+	if !s.Published && recovery < len(recoveryLabels) {
 		waits = append(waits, waitBackup)
 	}
 	return waits

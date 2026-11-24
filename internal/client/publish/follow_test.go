@@ -83,11 +83,11 @@ func TestTheNextPolicyHoldsTheAdminKeysThatTheHeadHolds(t *testing.T) {
 		{name: "a key that another device added, with a kind that this device would not give it", edit: func(d *policydoc.Doc, tablet string) {
 			d.AdminKeys = policydoc.NewList(append(adminKeys(*d), policydoc.AdminKey{Key: tablet, Label: "tablet", Kind: "software"})...)
 			d.AdminThreshold = 2
-		}, wantKeys: []string{"backup-1/recovery", "mac/software", "phone/device", "spare/device", "tablet/software"}, wantNeed: 1, stateHolds: "tablet"},
+		}, wantKeys: []string{"backup-1/recovery", "backup-2/recovery", "mac/software", "phone/device", "spare/device", "tablet/software"}, wantNeed: 1, stateHolds: "tablet"},
 		{name: "a key that another device removed", edit: func(d *policydoc.Doc, _ string) { withoutAdmin(d, "spare") },
-			wantKeys: []string{"backup-1/recovery", "mac/software", "phone/device"}, wantNeed: 1, stateLacks: "spare"},
+			wantKeys: []string{"backup-1/recovery", "backup-2/recovery", "mac/software", "phone/device"}, wantNeed: 1, stateLacks: "spare"},
 		{name: "a key that only this device holds", staged: true, edit: func(d *policydoc.Doc, _ string) { d.Expires++ },
-			wantKeys: []string{"backup-1/recovery", "mac/software", "phone/device", "spare/device", "staged/device"}, wantNeed: 1, stateHolds: "staged"},
+			wantKeys: []string{"backup-1/recovery", "backup-2/recovery", "mac/software", "phone/device", "spare/device", "staged/device"}, wantNeed: 1, stateHolds: "staged"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -244,7 +244,7 @@ func TestAFollowThatACrashCutShortIsRepairedByTheNextRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := adminLabels(draft.DraftDoc()), []string{"backup-1/recovery", "mac/software", "phone/device"}; !slices.Equal(got, want) {
+	if got, want := adminLabels(draft.DraftDoc()), []string{"backup-1/recovery", "backup-2/recovery", "mac/software", "phone/device"}; !slices.Equal(got, want) {
 		t.Errorf("the policy after the crash holds the admin keys %v, want %v", got, want)
 	}
 	if got := keyLabels(w.state(t)); slices.Contains(got, "spare") {

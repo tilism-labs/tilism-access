@@ -573,7 +573,7 @@ func TestLaterPublishRefusals(t *testing.T) {
 			w.co.coordKeys.Store(&ownerv1.GetCoordinatorKeysResponse{})
 		}, want: []string{"gave no narrowing or sync key", "nothing was signed"}, asked: firstAsked, requests: 1},
 		{name: "a state that asks for every admin key of a head that is not so", prepare: func(t *testing.T, w *world) {
-			w.phonePublishes(t, func(d *policydoc.Doc) { withoutAdmin(d, "backup-1") })
+			w.phonePublishes(t, func(d *policydoc.Doc) { withoutAdmin(d, "backup-1"); withoutAdmin(d, "backup-2") })
 			w.follow(t)
 			w.setState(t, func(s *keys.State) { s.Require = 2 })
 			w.writePolicy(t, changedFile)

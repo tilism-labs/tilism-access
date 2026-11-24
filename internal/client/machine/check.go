@@ -28,16 +28,16 @@ type Inputs struct {
 	// OwnerAccount is whether the owner state names an account: Absent when the keys are made and no account token has
 	// come, Present once it has, and Unknown otherwise.
 	OwnerAccount Presence
-	// OwnerBackup is whether the owner state holds the backup key: Absent when the device key and the account are there and
-	// the backup is not, and Present once the backup is made.
+	// OwnerBackup is whether the owner state holds its 2 recovery keys: Absent when the device key and the account are there
+	// and the recovery keys are not, and Present once they are made.
 	OwnerBackup Presence
 }
 
-// BackupWaiting is what a device says of an owner setup that has its account and no backup key, in status and in the
-// refusal of a first publish, so that the 2 never differ.
+// BackupWaiting is what a device says of an owner setup that has its account and not its 2 recovery keys, in status and in
+// the refusal of a first publish, so that the 2 never differ.
 //
 //nolint:gosec // G101: a sentence for the person, which names no credential
-const BackupWaiting = "Owner setup is waiting for your backup key. Run tilism init owner in a terminal to make it, before your first publish."
+const BackupWaiting = "Owner setup is waiting for your 2 recovery keys. Run tilism init owner in a terminal to make them, before your first publish."
 
 // AgentNotJoined is what a machine says of an agent setup that has no join token yet, in status and in `init agent` that
 // was given none, so that the 2 never differ.

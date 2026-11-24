@@ -38,7 +38,7 @@ func (w *world) keptChange(t *testing.T) changes.Change {
 func thresholdTwoWorld(t *testing.T) *world {
 	t.Helper()
 	w := publishedWorld(t)
-	w.phonePublishes(t, func(d *policydoc.Doc) { d.AdminThreshold = 2 })
+	w.phonePublishes(t, func(d *policydoc.Doc) { d.AdminThreshold = 2; withoutAdmin(d, "backup-2") })
 	w.follow(t)
 	w.admin.In = strings.NewReader("y\n")
 	return w
@@ -79,7 +79,7 @@ func TestAPublishThatNeedsMoreKeysThanItSignsWithIsKeptAndSendsNothing(t *testin
 		{"documents that need the head's threshold and a policy that needs 1", func(t *testing.T) (*world, string) {
 			w, _ := serverWorld(t, "")
 			w.writePolicy(t, "hosts: {}\n")
-			w.phonePublishes(t, func(d *policydoc.Doc) { d.AdminThreshold = 2 })
+			w.phonePublishes(t, func(d *policydoc.Doc) { d.AdminThreshold = 2; withoutAdmin(d, "backup-2") })
 			w.follow(t)
 			return w, serversFile
 		}, []string{"web1", "web2"}, needsAKey},
@@ -90,7 +90,7 @@ func TestAPublishThatNeedsMoreKeysThanItSignsWithIsKeptAndSendsNothing(t *testin
 			w := publishedWorld(t)
 			w.setState(t, func(s *keys.State) { s.Require = 2 })
 			return w, changedFile
-		}, nil, []string{"needs your recovery key backup-1 to sign it as well", "No command adds that key's signature to a kept change yet", "and then run tilism key require 1"}},
+		}, nil, []string{"needs your recovery key backup-1 or backup-2 to sign it as well", "No command adds that key's signature to a kept change yet", "and then run tilism key require 1"}},
 		{"a lowering of the threshold that also lacks admin keys", func(t *testing.T) (*world, string) {
 			w := thresholdTwoWorld(t)
 			w.setState(t, func(s *keys.State) { s.Require = 1 })
@@ -318,7 +318,7 @@ func TestAChangeOverTheCapIsKeptWithoutItsDocumentsAndNeverRefused(t *testing.T)
 		if err := w.publish(t); err != nil {
 			t.Fatalf("the publish of the 2 servers: %v", err)
 		}
-		w.phonePublishes(t, func(d *policydoc.Doc) { d.AdminThreshold = 2 })
+		w.phonePublishes(t, func(d *policydoc.Doc) { d.AdminThreshold = 2; withoutAdmin(d, "backup-2") })
 		w.writePolicy(t, "hosts: {web1: {}}\nroutine_sync_hours: 24\n")
 		w.out.Reset()
 		var shown string
@@ -356,6 +356,7 @@ func TestAPolicyThatKeepsTheHeadsAllKeysThresholdPublishesWithAWarning(t *testin
 	w := publishedWorld(t)
 	w.phonePublishes(t, func(d *policydoc.Doc) {
 		withoutAdmin(d, "backup-1")
+		withoutAdmin(d, "backup-2")
 		d.AdminThreshold = 2
 	})
 	w.follow(t)
@@ -375,6 +376,7 @@ func TestAOneKeyPolicyIsStillPublished(t *testing.T) {
 	w.phonePublishes(t, func(d *policydoc.Doc) {
 		withoutAdmin(d, "phone")
 		withoutAdmin(d, "backup-1")
+		withoutAdmin(d, "backup-2")
 		var reads []policydoc.ReadKey
 		for _, k := range d.ReadKeys.All() {
 			k.Device = "mac"

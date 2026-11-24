@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
 	"crypto/ed25519"
 	"encoding/binary"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -398,12 +400,17 @@ func publishedAccount(s *keys.State) {
 
 func markOwnerDone(t *testing.T, env map[string]string) {
 	t.Helper()
-	backup, err := ssh.NewPublicKey(ed25519.PublicKey(bytes.Repeat([]byte{7}, ed25519.PublicKeySize)))
-	if err != nil {
-		t.Fatal(err)
-	}
 	changeOwnerState(t, env, func(s *keys.State) {
-		s.Keys = append(s.Keys, keys.Key{Label: "backup-1", Pub: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(backup))), Storage: "software", Kind: "recovery"})
+		for i, label := range []string{"recovery-1", "recovery-2"} {
+			if slices.ContainsFunc(s.Keys, func(k keys.Key) bool { return k.Label == label }) {
+				continue
+			}
+			pub, err := ssh.NewPublicKey(ed25519.PublicKey(bytes.Repeat([]byte{byte(7 + i)}, ed25519.PublicKeySize)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.Keys = append(s.Keys, keys.Key{Label: label, Pub: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub))), Storage: "software", Kind: "recovery"})
+		}
 	})
 	paths, err := localstate.Resolve(func(k string) string { return env[k] }, "", "")
 	if err != nil {
@@ -511,7 +518,9 @@ func TestEachFirstCommandLoadsItsSignerThroughTheCallback(t *testing.T) {
 	}
 }
 
-func appHoldingBothKeys(t *testing.T, asked *[]string) appSigner {
+func appRecoveryKey(role string) *ecdsa.PrivateKey { return signertest.Key("the app's " + role) }
+
+func appHoldingItsKeys(t *testing.T, asked *[]string) appSigner {
 	return func(request []byte) ([]byte, bool) {
 		var req signerRequest
 		if err := json.Unmarshal(request, &req); err != nil || len(req.Argv) < 3 || req.Argv[0] != "--key" {
@@ -528,8 +537,11 @@ func appHoldingBothKeys(t *testing.T, asked *[]string) appSigner {
 		}
 		*asked = append(*asked, logged)
 		serve := signertest.Serve
-		if role == "read" {
+		switch role {
+		case "read":
 			serve = signertest.ServeOther
+		case "recovery-1", "recovery-2":
+			serve = signertest.ServeKey(appRecoveryKey(role))
 		}
 		var out, errOut bytes.Buffer
 		exit := serve(args, bytes.NewReader(req.Stdin), &out, &errOut)
@@ -584,13 +596,13 @@ func TestACallSignsItsReadTokensWithTheReadKeyThatTheAppHolds(t *testing.T) {
 	for _, r := range rows {
 		t.Run(r.name, func(t *testing.T) {
 			var asked []string
-			e := &entry{run: run, sign: func() signer.Callback { return hostSigner(appHoldingBothKeys(t, &asked)) },
+			e := &entry{run: run, sign: func() signer.Callback { return hostSigner(appHoldingItsKeys(t, &asked)) },
 				verify: func() signer.VerifyCallback { return hostVerifier(signertest.Check) }}
 			var env map[string]string
 			if r.byInit {
 				env = map[string]string{"XDG_CONFIG_HOME": t.TempDir()}
-				if a := callWith(t, e, env, "init", "owner", "--label", "phone", "--json"); a.Exit != cmdtab.ExitLook || !strings.Contains(a.Stdout, `"waiting_for":["account-token","backup-key"]`) {
-					t.Fatalf("init owner answered %+v, want exit 3 and the document of a setup that waits for the account token and the backup key", a)
+				if a := callWith(t, e, env, "init", "owner", "--label", "phone", "--json"); a.Exit != cmdtab.ExitLook || !strings.Contains(a.Stdout, `"waiting_for":["account-token"]`) {
+					t.Fatalf("init owner answered %+v, want exit 3 and the document of a setup that waits for the account token", a)
 				}
 				markOwnerDone(t, env)
 				changeOwnerState(t, env, publishedAccount)
@@ -609,5 +621,60 @@ func TestACallSignsItsReadTokensWithTheReadKeyThatTheAppHolds(t *testing.T) {
 				t.Errorf("the app was asked %q, want %q and no signature of the admin key", asked, readSign)
 			}
 		})
+	}
+}
+
+func TestARecoveryReadsTheFileThatTheExportSealsForTheRecoveryKeyThatACallDesignated(t *testing.T) {
+	var asked []string
+	e := &entry{run: run, sign: func() signer.Callback { return hostSigner(appHoldingItsKeys(t, &asked)) },
+		verify: func() signer.VerifyCallback { return hostVerifier(signertest.Check) }}
+	env := map[string]string{"XDG_CONFIG_HOME": t.TempDir()}
+	if a := callWith(t, e, env, "init", "owner", "--label", "phone", "--json"); a.Exit != cmdtab.ExitLook || !strings.Contains(a.Stdout, `"waiting_for":["account-token"]`) {
+		t.Fatalf("init owner answered %+v, want exit 3 and the document of a setup that waits for the account token", a)
+	}
+	paths, err := localstate.Resolve(func(k string) string { return env[k] }, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := keys.Load(paths.Owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(s.Keys, func(k keys.Key) bool { return k.Label == "recovery-1" && k.Kind == "recovery" })
+	if i < 0 {
+		t.Fatalf("the call recorded the keys %+v, want recovery-1 of kind recovery", s.Keys)
+	}
+	recorded := s.Keys[i].Pub
+
+	scalar, err := appRecoveryKey("recovery-1").Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, refusal := sealRecoveryKey(scalar, []byte(sealPassphrase), []byte("recovery-1"))
+	if refusal != "" {
+		t.Fatalf("the export refused with %q", refusal)
+	}
+	media := filepath.Join(t.TempDir(), "recovery-1")
+	if err := os.WriteFile(media, file, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(media+".pub", []byte(recorded+" recovery-1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	askpass := filepath.Join(t.TempDir(), "askpass")
+	if err := os.WriteFile(askpass, []byte("#!/bin/sh\necho '"+sealPassphrase+"'\n"), 0o700); err != nil { //nolint:gosec // G306: a program that the signer runs, in the test's own directory
+		t.Fatal(err)
+	}
+	t.Setenv("SSH_ASKPASS", askpass)
+	t.Setenv("SSH_ASKPASS_REQUIRE", "force")
+	fresh := map[string]string{"XDG_CONFIG_HOME": t.TempDir()}
+	a := keys.New(func(k string) string { return fresh[k] })
+	a.Terminal, a.In, a.Out, a.Err = true, strings.NewReader(""), io.Discard, io.Discard
+	k, err := a.RecoveryKey(t.Context(), media)
+	if err != nil {
+		t.Fatalf("the recovery's read of the sealed file: %v", err)
+	}
+	if k.Pub != recorded || k.Signer.Kind != signer.KindFile || k.Signer.Path != media {
+		t.Errorf("the recovery holds %+v, want the key %s that the call recorded, as the file %s", k, recorded, media)
 	}
 }

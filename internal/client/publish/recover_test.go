@@ -160,7 +160,7 @@ func TestRecoverPublishesThePolicyWithoutTheLostKeyAndHoldsTheNewReadKey(t *test
 		t.Errorf("the state is %+v, want a published account at version 4 whose read key is held", s)
 	}
 	head := r.head(t)
-	if got, want := labelsOf(head), []string{"backup-1", "mac"}; !slices.Equal(got, want) {
+	if got, want := labelsOf(head), []string{"backup-1", "backup-2", "mac"}; !slices.Equal(got, want) {
 		t.Errorf("the head holds the admin keys %v, want %v", got, want)
 	}
 	if got, want := readKeysOf(head), []string{"backup-1:" + s.ReadKey}; !slices.Equal(got, want) {
@@ -182,7 +182,7 @@ func TestRecoverPublishesThePolicyWithoutTheLostKeyAndHoldsTheNewReadKey(t *test
 	if got := r.mode(t); got != machine.Done {
 		t.Errorf("the owner mode is %q, want done", got)
 	}
-	for _, say := range []string{"at policy version 3", "Your other admin keys, mac, stay"} {
+	for _, say := range []string{"at policy version 3", "Your other admin keys, mac, backup-2, stay"} {
 		if !strings.Contains(r.out.String(), say) {
 			t.Errorf("the output lacks %q:\n%s", say, r.out)
 		}
@@ -417,7 +417,7 @@ func TestRecoverAsksWhichDeviceIsLostAndNeverGuesses(t *testing.T) {
 				}
 				return
 			}
-			want := []string{"backup-1", asked[1-tc.lostAt]}
+			want := []string{"backup-1", "backup-2", asked[1-tc.lostAt]}
 			slices.Sort(want)
 			if got := labelsOf(r.head(t)); !slices.Equal(got, want) || len(r.old.co.posted) != 1 || r.mode(t) != machine.Done {
 				t.Errorf("the head holds %v after %d records, in mode %q, want %v, 1 record and done", got, len(r.old.co.posted), r.mode(t), want)
@@ -442,7 +442,7 @@ func TestASecondRecoveryFromTheSameBackupDropsTheOldReadKeyAndKeepsTheBackup(t *
 		t.Fatalf("Recover: %v", err)
 	}
 	head := r.head(t)
-	if got, want := labelsOf(head), []string{"backup-1", "mac", "phone"}; !slices.Equal(got, want) {
+	if got, want := labelsOf(head), []string{"backup-1", "backup-2", "mac", "phone"}; !slices.Equal(got, want) {
 		t.Errorf("the head holds the admin keys %v, want every one of %v", got, want)
 	}
 	if got, want := readKeysOf(head), []string{"backup-1:" + r.state(t).ReadKey}; !slices.Equal(got, want) {
@@ -470,7 +470,7 @@ func recoveredWithTheMacLeft(t *testing.T) (*recoveryWorld, string) {
 	if err := r.recoverNow(t); err != nil {
 		t.Fatalf("the first run: %v", err)
 	}
-	if got, want := labelsOf(r.head(t)), []string{"backup-1", "mac"}; !slices.Equal(got, want) || len(candidates(r.head(t))) != 1 {
+	if got, want := labelsOf(r.head(t)), []string{"backup-1", "backup-2", "mac"}; !slices.Equal(got, want) || len(candidates(r.head(t))) != 1 {
 		t.Fatalf("the first run left the admin keys %v and the devices %v, want %v and the mac alone", got, candidates(r.head(t)), want)
 	}
 	if got := r.state(t).RecoveryLost; len(got) != 0 {
@@ -515,10 +515,10 @@ func TestARerunAfterTheLostKeyWasRevokedRevokesNothingElse(t *testing.T) {
 	if strings.Contains(r.out.String(), "Is the device of the admin key") {
 		t.Errorf("the rerun asked which device was lost, which its record answers:\n%s", r.out)
 	}
-	if got, want := labelsOf(r.head(t)), []string{"backup-1", "mac"}; !slices.Equal(got, want) || len(r.old.co.posted) != records || len(r.old.co.requests) != policies || r.mode(t) != machine.Done {
+	if got, want := labelsOf(r.head(t)), []string{"backup-1", "backup-2", "mac"}; !slices.Equal(got, want) || len(r.old.co.posted) != records || len(r.old.co.requests) != policies || r.mode(t) != machine.Done {
 		t.Errorf("the rerun left the admin keys %v, %d records and %d policies, in mode %q, want %v, %d, %d and done", got, len(r.old.co.posted), len(r.old.co.requests), r.mode(t), want, records, policies)
 	}
-	if !strings.Contains(r.out.String(), "Your other admin keys, mac, stay") {
+	if !strings.Contains(r.out.String(), "Your other admin keys, mac, backup-2, stay") {
 		t.Errorf("the rerun did not tell the owner that the mac stays:\n%s", r.out)
 	}
 }
@@ -880,7 +880,7 @@ func TestARecoveryPinsOnlyWhatTheKeysThatStayVouchFor(t *testing.T) {
 			if h.mode(t) != machine.Done {
 				t.Errorf("the owner mode is %q, want done, because an unpinned host is no failure", h.mode(t))
 			}
-			if got, want := labelsOf(h.head(t)), []string{"backup-1", "mac"}; !slices.Equal(got, want) {
+			if got, want := labelsOf(h.head(t)), []string{"backup-1", "backup-2", "mac"}; !slices.Equal(got, want) {
 				t.Errorf("the head holds the admin keys %v, want %v: the lost phone and the tablet that only its version added are gone", got, want)
 			}
 			lostLine := lineOf(h.old.phone.PublicKey())

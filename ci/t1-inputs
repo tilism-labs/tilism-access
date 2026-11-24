@@ -43,6 +43,7 @@ internal/client/publish/
 internal/client/push/
 internal/client/readagent/
 internal/client/recovery/
+internal/client/recoverykey/
 internal/client/scan/
 internal/client/secretstore/
 internal/client/sshconfig/

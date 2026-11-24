@@ -137,8 +137,8 @@ func TestInitOwnerWithAConfirmedAccountMatchesJSONMd(t *testing.T) {
 		want     error
 		mode     machine.State
 	}{
-		{"the backup key waits", examples[0], func(t *testing.T, w *world) { w.withKey(t) }, true, machine.ErrSetupWaiting, machine.Started},
-		{"the backup key was made first", examples[1], func(t *testing.T, w *world) { w.withBothKeys(t) }, false, nil, machine.Done},
+		{"the recovery keys wait", examples[0], func(t *testing.T, w *world) { w.withKey(t) }, true, machine.ErrSetupWaiting, machine.Started},
+		{"the recovery keys were made first", examples[1], func(t *testing.T, w *world) { w.withSetupKeys(t) }, false, nil, machine.Done},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -167,19 +167,19 @@ func TestInitOwnerWithAConfirmedAccountMatchesJSONMd(t *testing.T) {
 	}
 }
 
-func TestInitOwnerAfterAConfirmedAccountMakesTheBackupAndFinishes(t *testing.T) {
+func TestInitOwnerAfterAConfirmedAccountMakesTheRecoveryKeysAndFinishes(t *testing.T) {
 	w := newWorld(t, pressEnter, presence)
 	w.withKey(t)
 	if err := w.initConfirmed(t, goodToken, false, goodAccount); !errors.Is(err, machine.ErrSetupWaiting) || !strings.Contains(w.out.String(), machine.BackupWaiting) {
-		t.Fatalf("the import = %v and printed %q, want it to wait for the backup key and say so", err, w.out)
+		t.Fatalf("the import = %v and printed %q, want it to wait for the recovery keys and say so", err, w.out)
 	}
 	w.admin.Terminal, w.admin.StderrTerminal = true, true
 	if err := w.initOwner(t); err != nil {
 		t.Fatalf("init owner in a terminal after the import = %v, want it to finish", err)
 	}
 	stored, _ := machine.Read(w.paths.Mode)
-	if s := w.ownerState(t); stored[machine.Owner] != machine.Done || len(s.SetupWaits()) != 0 || s.Tenant != accountTenant || !slices.Equal(w.keygens, []string{backupLabel}) {
-		t.Errorf("mode %v, state %+v, keygens %v; want owner done, nothing awaited, the account kept and 1 key made, the backup", stored, s, w.keygens)
+	if s := w.ownerState(t); stored[machine.Owner] != machine.Done || len(s.SetupWaits()) != 0 || s.Tenant != accountTenant || !slices.Equal(w.keygens, recoveryLabels[:]) {
+		t.Errorf("mode %v, state %+v, keygens %v; want owner done, nothing awaited, the account kept and the 2 recovery keys made", stored, s, w.keygens)
 	}
 }
 
@@ -193,7 +193,7 @@ func TestInitOwnerWithATokenMakesThisDeviceTheOneThatMadeTheAccount(t *testing.T
 		prepare    func(t *testing.T, w *world)
 		want       error
 	}{
-		{"an account token on a device with its keys", good, "y", false, func(t *testing.T, w *world) { w.withBothKeys(t) }, nil},
+		{"an account token on a device with its keys", good, "y", false, func(t *testing.T, w *world) { w.withSetupKeys(t) }, nil},
 		{"no answer to the account", good, "", false, nil, errAccountNotConfirmed},
 		{"no terminal to confirm in", good, "y", true, nil, errAccountNoTerminal},
 		{"a token on stdin, where the y/N is read too", onStdin, "SECRET-JUNK\ny", false, nil, errAccountTokenOnStdin},
@@ -201,7 +201,7 @@ func TestInitOwnerWithATokenMakesThisDeviceTheOneThatMadeTheAccount(t *testing.T
 		{"a service in another spelling than the audience's", accountTenant + " https://coordinator.example.com:443 " + accountPin, "y", false, nil, errBadToken},
 		{"a pin that needs a root the token does not carry", accountTenant + " https://coordinator.example.com ca-sha256:" + strings.Repeat("0", 64), "y", false, nil, svc.ErrNoCA},
 		{"a device of another account", good, "y", false, func(t *testing.T, w *world) {
-			w.withBothKeys(t)
+			w.withSetupKeys(t)
 			s := w.ownerState(t)
 			s.Tenant, s.CoordinatorURL, s.CoordinatorPin = "123e4567-e89b-42d3-a456-426614174001", "https://other.example.com", accountPin
 			if err := Save(w.paths.Owner, s); err != nil {
@@ -209,7 +209,7 @@ func TestInitOwnerWithATokenMakesThisDeviceTheOneThatMadeTheAccount(t *testing.T
 			}
 		}, errAccountSet},
 		{"a device whose policy is published", good, "y", false, func(t *testing.T, w *world) {
-			w.withBothKeys(t)
+			w.withSetupKeys(t)
 			s := w.ownerState(t)
 			s.Published = true
 			if err := Save(w.paths.Owner, s); err != nil {
@@ -250,10 +250,10 @@ func TestInitOwnerWithATokenMakesThisDeviceTheOneThatMadeTheAccount(t *testing.T
 
 func TestInitOwnerWithNoTokenPrintsTheAnchorFlagsAndWaits(t *testing.T) {
 	w := newWorld(t, "", presence)
-	saved := w.withBothKeys(t)
+	saved := w.withSetupKeys(t)
 	w.initOwnerKeys(t)
 	want := "Your keys are ready. To make your account, give your operator these flags for tlmaccess-coordinator tenant create:\n" +
-		"--anchor-key '" + saved[0].Pub + "' --anchor-key '" + saved[1].Pub + "' --anchor-read-key '" + w.ownerState(t).ReadKey + "' --anchor-threshold 1\n" +
+		"--anchor-key '" + saved[0].Pub + "' --anchor-key '" + saved[1].Pub + "' --anchor-key '" + saved[2].Pub + "' --anchor-read-key '" + w.ownerState(t).ReadKey + "' --anchor-threshold 1\n" +
 		"The operator sends back an account token. Then run: tilism init owner --token-file FILE\n"
 	if w.out.String() != want {
 		t.Errorf("init owner with no token printed %q, want %q", w.out, want)
@@ -265,7 +265,7 @@ func TestInitOwnerWithNoTokenPrintsTheAnchorFlagsAndWaits(t *testing.T) {
 
 func TestAnchorFlagsRefuseAnAnchorThatACoordinatorRefuses(t *testing.T) {
 	w := newWorld(t, "", presence)
-	w.withBothKeys(t)
+	w.withSetupKeys(t)
 	s := w.ownerState(t)
 	s.ReadKey = ""
 	flags, err := AnchorFlags(s)
@@ -278,7 +278,7 @@ func TestInitOwnerTokenAfterTheKeys(t *testing.T) {
 	token := accountTenant + " " + accountURL + " " + accountPin
 	t.Run("a token resumes from the saved keys", func(t *testing.T) {
 		w := newWorld(t, "y", presence)
-		saved := w.withBothKeys(t)
+		saved := w.withSetupKeys(t)
 		w.initOwnerKeys(t)
 		if err := w.initWithToken(t, token); err != nil {
 			t.Fatal(err)
@@ -295,7 +295,7 @@ func TestInitOwnerTokenAfterTheKeys(t *testing.T) {
 	})
 	t.Run("a token on an owner whose setup is done is refused", func(t *testing.T) {
 		w := newWorld(t, "y", presence)
-		w.withBothKeys(t)
+		w.withSetupKeys(t)
 		w.initOwnerKeys(t)
 		if err := w.initWithToken(t, token); err != nil {
 			t.Fatal(err)
@@ -314,7 +314,7 @@ func TestInitOwnerTokenAfterTheKeys(t *testing.T) {
 
 func (w *world) recordedAccount(t *testing.T) {
 	t.Helper()
-	w.withBothKeys(t)
+	w.withSetupKeys(t)
 	s := w.ownerState(t)
 	s.Tenant, s.CoordinatorURL, s.CoordinatorPin, s.NewAccount = accountTenant, accountURL, accountPin, true
 	if err := Save(w.paths.Owner, s); err != nil {
@@ -342,7 +342,7 @@ func TestAccountAndBackupPresenceTellWhatOwnerSetupStillLacks(t *testing.T) {
 	}{
 		{"no owner state", func() {}, machine.Unknown, machine.Unknown},
 		{"only the first key", func() { w.withKey(t) }, machine.Unknown, machine.Unknown},
-		{"both keys and no account", func() { w.withBothKeys(t) }, machine.Absent, machine.Present},
+		{"the setup's keys and no account", func() { w.withSetupKeys(t) }, machine.Absent, machine.Present},
 		{"an account recorded", func() { w.recordedAccount(t) }, machine.Present, machine.Present},
 		{"the first key and an account", func() {
 			w.withKey(t)

@@ -110,7 +110,29 @@ func TilismJudge(armored *C.char, armoredLen C.int, message *C.char, messageLen 
 	return C.int(code)
 }
 
-// TilismFree frees an answer that TilismCall returned, or a refusal of TilismJudge. A nil pointer is ignored.
+// TilismSealRecoveryKey seals the P-256 key with the 32-byte big-endian scalar under passphrase and returns the recovery key
+// file's PEM text, which the caller frees with TilismFree. On failure it returns NULL and *refusal is "EmptyPassphrase",
+// "Scalar", "TooLong" or "internal". It zeroes only its own copies of the scalar and the passphrase, and the app must not
+// count on more.
+//
+//export TilismSealRecoveryKey
+func TilismSealRecoveryKey(scalar *C.char, scalarLen C.int, passphrase *C.char, passphraseLen C.int, comment *C.char, commentLen C.int, refusal **C.char) *C.char {
+	file, reason := sealRecoveryKey(cBytesUpTo(scalar, scalarLen, maxSealScalar), cBytesUpTo(passphrase, passphraseLen, maxSealPassphrase),
+		cBytesUpTo(comment, commentLen, maxSealComment))
+	if refusal != nil {
+		*refusal = nil
+		if reason != "" {
+			*refusal = C.CString(reason)
+		}
+	}
+	if reason != "" {
+		return nil
+	}
+	return C.CString(string(file))
+}
+
+// TilismFree frees an answer that TilismCall returned, a refusal of TilismJudge, or a file or a refusal of
+// TilismSealRecoveryKey. A nil pointer is ignored.
 //
 //export TilismFree
 func TilismFree(p *C.char) { C.tilismFree(p) }
@@ -193,6 +215,15 @@ func registeredVerifier() appVerifier {
 		defer C.tilismFree(key)
 		return int(C.tilismVerify(fn, a, C.int(len(armored)), m, C.int(len(message)), ns, key))
 	}
+}
+
+// cBytesUpTo copies the n bytes at p, but no more than limit+1 of them, so that a buffer over limit is still refused by the
+// plain-Go check and the app can't make Go copy more. A nil p and an n of 0 or less are no bytes.
+func cBytesUpTo(p *C.char, n C.int, limit int) []byte {
+	if p == nil || n <= 0 {
+		return nil
+	}
+	return C.GoBytes(C.tilismBytes(p), C.int(min(int(n), limit+1)))
 }
 
 // cBytesAtMost copies the C string p, but no more than n+1 bytes of it, so that a string over n bytes is still over n for

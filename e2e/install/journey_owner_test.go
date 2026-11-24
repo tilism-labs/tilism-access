@@ -54,22 +54,22 @@ const (
 )
 
 const (
-	promptKeyKind     = "for a device with neither\n> "
-	promptKeyLabel    = "(lower-case letters, digits, - and _):\n> "
-	promptBackupKind  = "tilism status flags every change that it signs\n> "
-	promptSaved       = "Press Enter once you have saved it: "
-	promptAccount     = "Is that your account? [y/N] "
-	promptInclude     = "Add them? [y/N] "
-	promptServerKey   = "Is that the server's key? [y/N] "
-	promptSign        = "Sign and publish this? [y/N] "
-	promptReadNew     = "Passphrase for this device's read key: "
-	promptReadAgain   = "Type the passphrase for this device's read key again: "
-	promptReadOpen    = "Enter the passphrase of this device's read key: "
-	promptKeyFileNew  = "Passphrase: "
-	promptAgain       = "Again: "
-	promptOwnerKey    = "/keys/" + journeyOwnerLabel + ": "
-	promptRecoveryKey = "/keys/backup-1: "
+	promptKeyKind    = "for a device with neither\n> "
+	promptKeyLabel   = "(lower-case letters, digits, - and _):\n> "
+	promptSaved      = "Press Enter once you have saved it: "
+	promptAccount    = "Is that your account? [y/N] "
+	promptInclude    = "Add them? [y/N] "
+	promptServerKey  = "Is that the server's key? [y/N] "
+	promptSign       = "Sign and publish this? [y/N] "
+	promptReadNew    = "Passphrase for this device's read key: "
+	promptReadAgain  = "Type the passphrase for this device's read key again: "
+	promptReadOpen   = "Enter the passphrase of this device's read key: "
+	promptKeyFileNew = "Passphrase: "
+	promptAgain      = "Again: "
+	promptOwnerKey   = "/keys/" + journeyOwnerLabel + ": "
 )
+
+var promptRecoveryKeys = []string{"/keys/recovery-1: ", "/keys/recovery-2: "}
 
 var recoveryPassphrase = regexp.MustCompile(`shown once:\n\n  ([^\n]+)\n`)
 
@@ -81,7 +81,7 @@ const firstPolicy = "hosts: {}\ngrants:\n  - {who: owner, as: " + journeyAccount
 func TestJourneyOwner(t *testing.T) {
 	j := newOwnerJourney(t, journey.CoordinatorBinary(t))
 	journey.Journey{Name: "owner", Steps: []journey.Step{
-		{Name: "init owner makes the owner key and the recovery key", Run: j.initOwner},
+		{Name: "init owner makes the owner key and the 2 recovery keys", Run: j.initOwner},
 		{Name: "the operator makes the account and init owner takes its token", Run: j.takeAccount},
 		{Name: "publish makes the first policy", Run: j.firstPublish},
 		{Name: "host add pins the server on the first-use answer, installs it and enrols it", Run: j.hostAddFirstUse},
@@ -342,13 +342,15 @@ func (j *ownerJourney) secrets() []journey.Rule {
 		journey.Typed(promptKeyFileNew, journeyPassphrase),
 		journey.Typed(promptAgain, journeyPassphrase),
 		journey.Typed(promptOwnerKey, journeyPassphrase),
-		{Prompt: promptRecoveryKey, Reply: func(seen []byte) (string, error) {
+	}
+	for _, prompt := range promptRecoveryKeys {
+		rules = append(rules, journey.Rule{Prompt: prompt, Reply: func(seen []byte) (string, error) {
 			recovery := j.remember(seen)
 			if recovery == "" {
 				return "", errors.New("no output has shown the recovery passphrase yet, so there is none to type")
 			}
 			return recovery, nil
-		}},
+		}})
 	}
 	for i := range rules {
 		rules[i].Max = maxPassphraseAsks
@@ -356,7 +358,7 @@ func (j *ownerJourney) secrets() []journey.Rule {
 	return rules
 }
 
-// saved is the rule for the question that ends the recovery key's notice. It keeps the passphrase as soon as the output holds
+// saved is the rule for the question that ends the recovery keys' notice. It keeps the passphrase as soon as the output holds
 // it.
 func (j *ownerJourney) saved() journey.Rule {
 	return journey.Rule{Prompt: promptSaved, Reply: func(seen []byte) (string, error) {
@@ -433,7 +435,6 @@ func (j *ownerJourney) initOwner(ctx context.Context) error {
 	res, err := j.run(ctx, cmdtab.ExitLook, []string{"tenant create"}, []journey.Rule{
 		journey.Typed(promptKeyKind, "3"),
 		journey.Typed(promptKeyLabel, journeyOwnerLabel),
-		journey.Typed(promptBackupKind, "2"),
 		j.saved(),
 	}, "init", "owner")
 	if err != nil {

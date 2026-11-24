@@ -32,6 +32,7 @@ internal/client/keys/
 internal/client/localstate/
 internal/client/machine/
 internal/client/readagent/
+internal/client/recoverykey/
 internal/client/secretstore/
 internal/client/sshconfig/
 internal/client/unixpeer/

@@ -44,6 +44,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/signer"
 	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
+	"github.com/tilism-labs/tilism-access/internal/sshsigtest"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	"github.com/tilism-labs/tilism-access/pkg/hostreport"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
@@ -683,14 +684,18 @@ type keyFile struct {
 
 // sharedBackup is the backup key file that every world not testing the passphrase step copies, made once per test process.
 // The askpass program's answer for it is written once, so that no world changes it while another reads it.
-var sharedBackup = sync.OnceValues(func() (keyFile, error) {
+var sharedBackup = sync.OnceValues(newSharedKeyFile)
+
+var sharedRecovery = sync.OnceValues(newSharedKeyFile)
+
+func newSharedKeyFile() (keyFile, error) {
 	dir, err := os.MkdirTemp("", "publish-backup-")
 	if err != nil {
 		return keyFile{}, err
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 	path := filepath.Join(dir, "backup")
-	pub, err := keygenBackup(context.Background(), path)
+	pub, err := keygenBackup(context.Background(), path, sharedRounds)
 	if err != nil {
 		return keyFile{}, err
 	}
@@ -702,28 +707,33 @@ var sharedBackup = sync.OnceValues(func() (keyFile, error) {
 		return keyFile{}, err
 	}
 	return k, writeAnswer(pub, backupPassphrase)
-})
+}
 
 func copyBackupFile(t *testing.T, path string) ssh.PublicKey {
+	return copyKeyFile(t, path, sharedBackup)
+}
+
+func copyKeyFile(t *testing.T, path string, shared func() (keyFile, error)) ssh.PublicKey {
 	t.Helper()
-	backup, err := sharedBackup()
+	k, err := shared()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for name, raw := range map[string][]byte{path: backup.file, path + ".pub": backup.pubFile} {
+	for name, raw := range map[string][]byte{path: k.file, path + ".pub": k.pubFile} {
 		if err := os.WriteFile(name, raw, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	return backup.pub
+	return k.pub
 }
 
+// makeBackupFile writes the key file under the [recoveryRounds] that a recovery reads.
 func makeBackupFile(t *testing.T, path string) ssh.PublicKey {
 	t.Helper()
-	pub, err := keygenBackup(t.Context(), path)
+	pub, err := keygenBackup(t.Context(), path, recoveryRounds)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -731,9 +741,14 @@ func makeBackupFile(t *testing.T, path string) ssh.PublicKey {
 	return pub
 }
 
-// keygenBackup makes an ed25519 key file at path under backupPassphrase with ssh-keygen and returns its public key. The key
-// is stretched with 1 round, because the default 16 rounds take a second to open under the race detector.
-func keygenBackup(ctx context.Context, path string) (ssh.PublicKey, error) {
+// The bcrypt rounds of a test's key files. A shared file takes 1 round, because a key of the default 16 rounds takes a
+// second to open under the race detector, and a file that a recovery reads takes the 16 that a reader takes at the least.
+const (
+	sharedRounds   = "1"
+	recoveryRounds = "16"
+)
+
+func keygenBackup(ctx context.Context, path, rounds string) (ssh.PublicKey, error) {
 	keygen, err := exec.LookPath("ssh-keygen")
 	if err != nil {
 		return nil, err
@@ -741,7 +756,7 @@ func keygenBackup(ctx context.Context, path string) (ssh.PublicKey, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
-	cmd := exec.CommandContext(ctx, keygen, "-q", "-t", "ed25519", "-a", "1", "-N", backupPassphrase, "-C", "", "-f", path) //nolint:gosec // G204: the program is the ssh-keygen of the build image and the arguments are the test's own
+	cmd := exec.CommandContext(ctx, keygen, "-q", "-t", "ed25519", "-a", rounds, "-N", backupPassphrase, "-C", "", "-f", path) //nolint:gosec // G204: the program is the ssh-keygen of the build image and the arguments are the test's own
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("ssh-keygen: %w: %s", err, out)
 	}
@@ -830,6 +845,7 @@ func newWorld(t *testing.T, fault string, mutate func(*keys.State), opts ...worl
 		co: startCoordinator(t, []ssh.PublicKey{phoneKey, signertest.PublicKey()}, readLine, verifier)}
 	w.co.admin = phoneSigner
 	w.backupFile = filepath.Join(dir, "keys", "backup-1")
+	recoveryFile := filepath.Join(dir, "keys", "backup-2")
 	w.ownBackup = o.ownBackup
 	if w.ownBackup {
 		w.backupPub = makeBackupFile(t, w.backupFile)
@@ -850,10 +866,12 @@ func newWorld(t *testing.T, fault string, mutate func(*keys.State), opts ...worl
 			{Label: "phone", Pub: line(phoneKey), Storage: "device", Kind: "device"},
 			{Label: "mac", Pub: line(signertest.PublicKey()), Storage: signer.StorageSoftware, Kind: signer.StorageSoftware,
 				Signer: signer.Config{Kind: signer.KindExec, Cmd: helper.cmd(), Pub: signertest.Pub()}},
-			// The backup key goes last, because the gate signs with the first key that has a signer, and a recovery key has
-			// none.
+			// The 2 recovery keys go last, because the gate signs with the first key that has a signer, and a recovery key
+			// has none.
 			{Label: "backup-1", Pub: line(w.backupPub), Storage: signer.StorageSoftware, Kind: "recovery",
 				Signer: signer.Config{Kind: signer.KindFile, Path: w.backupFile}},
+			{Label: "backup-2", Pub: line(copyKeyFile(t, recoveryFile, sharedRecovery)), Storage: signer.StorageSoftware, Kind: "recovery",
+				Signer: signer.Config{Kind: signer.KindFile, Path: recoveryFile}},
 		},
 		ReadKey: line(readLine), ReadKeyStore: keystest.PlaceReadKey(t, &w.admin, w.paths.Owner, readPriv), Tenant: tenant, CoordinatorURL: w.co.service.URL(), CoordinatorPin: w.co.service.Pin().String(), NewAccount: true,
 	}
@@ -962,8 +980,8 @@ func TestFirstPublishSendsTheFirstPolicyThatTheOwnerStateMakes(t *testing.T) {
 		t.Errorf("the key list is not the policy's: %v", err)
 	}
 	signerKey := signertest.PublicKey()
-	if len(req.GetPolicy().GetSigs()) != 1 || len(req.GetKeylist().GetSigs()) != 2 {
-		t.Fatalf("the request carries %d signatures of the policy and %d of the key list, want 1 and 2", len(req.GetPolicy().GetSigs()), len(req.GetKeylist().GetSigs()))
+	if len(req.GetPolicy().GetSigs()) != 1 || len(req.GetKeylist().GetSigs()) != 3 {
+		t.Fatalf("the request carries %d signatures of the policy and %d of the key list, want 1 and 3", len(req.GetPolicy().GetSigs()), len(req.GetKeylist().GetSigs()))
 	}
 	for _, d := range []struct {
 		namespace string
@@ -1012,10 +1030,29 @@ func TestAFailedUploadSendsTheSavedPairWithANewToken(t *testing.T) {
 	}
 }
 
+func fidoPair(t *testing.T) (sk, plain string) {
+	t.Helper()
+	k, err := sshsigtest.NewSK(ssh.KeyAlgoSKECDSA256, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	crypto, ok := k.PublicKey().(ssh.CryptoPublicKey)
+	if !ok {
+		t.Fatal("the FIDO key has no crypto public key")
+	}
+	twin, err := ssh.NewPublicKey(crypto.CryptoPublicKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := func(pk ssh.PublicKey) string { return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pk))) }
+	return line(k.PublicKey()), line(twin)
+}
+
 // TestFirstPublishRefusals is the table of everything that stops the first publish. A refusal before the owner has
 // confirmed anything must not have started the helper, which is what asks for a key file's passphrase.
 func TestFirstPublishRefusals(t *testing.T) {
 	t.Parallel()
+	sk, plain := fidoPair(t)
 	tests := []struct {
 		name      string
 		fault     string
@@ -1031,9 +1068,17 @@ func TestFirstPublishRefusals(t *testing.T) {
 		{name: "a policy is published with no head", mutate: func(s *keys.State) { s.Published = true }, want: []string{"no head"}},
 		{name: "a head is recorded with no published policy", mutate: func(s *keys.State) { s.Head = &keys.Head{Version: 1} }, want: []string{"no head"}},
 		{name: "a device that did not make the account", mutate: func(s *keys.State) { s.NewAccount = false }, wantErr: keys.ErrNoAccount},
-		{name: "a device that has no backup key yet", want: []string{"tilism init owner"}, wantErr: keys.ErrBackupWaiting, mutate: func(s *keys.State) {
+		{name: "a device that has 1 recovery key of 2", want: []string{"tilism init owner"}, wantErr: keys.ErrBackupWaiting, mutate: func(s *keys.State) {
 			s.Keys = slices.DeleteFunc(s.Keys, func(k keys.Key) bool { return k.Label == "backup-1" })
 		}},
+		{name: "2 recovery keys that are a key and its FIDO twin", wantErr: keys.ErrRecoveryKeyIsAnother, mutate: func(s *keys.State) {
+			s.Keys[2].Pub, s.Keys[3].Pub = sk, plain
+		}},
+		{name: "a recovery key that is the FIDO twin of an admin key", wantErr: keys.ErrRecoveryKeyIsAnother, mutate: func(s *keys.State) {
+			s.Keys[0].Pub, s.Keys[2].Pub = sk, plain
+		}},
+		{name: "a recovery key that is this device's read key", wantErr: keys.ErrRecoveryKeyIsAnother, want: []string{"same key as this device's read key"},
+			mutate: func(s *keys.State) { s.Keys[2].Pub = s.ReadKey }},
 		{name: "a life of 0 on the publisher", prepare: func(_ *testing.T, w *world) { w.life = 0 }, wantErr: ErrLife},
 		{name: "a policy file that has an error", prepare: func(t *testing.T, w *world) { w.writePolicy(t, "hosts: {}\ntenant: x\n") }, want: []string{"nothing was signed"}},
 		{name: "a policy that names a server", prepare: func(t *testing.T, w *world) { w.writePolicy(t, "hosts: {web1: {}}\n") },
@@ -1203,7 +1248,7 @@ func TestFirstPublishHasEveryAdminKeySignTheKeyListOnItsOwn(t *testing.T) {
 	if len(w.co.requests) != 1 {
 		t.Fatalf("the coordinator took %d requests, want 1", len(w.co.requests))
 	}
-	if got, want := w.listSigners(t, w.co.requests[0]), []string{"mac", "backup-1"}; !slices.Equal(got, want) {
+	if got, want := w.listSigners(t, w.co.requests[0]), []string{"mac", "backup-1", "backup-2"}; !slices.Equal(got, want) {
 		t.Errorf("the key list is signed by %v, want %v: the device's key first, then the others, each once", got, want)
 	}
 	if got := w.asked(t); !slices.Equal(got, firstAsked) {
@@ -1238,11 +1283,11 @@ func TestAFirstPublishThatABackupKeyRefusesEndsBeforeTheDeviceSigns(t *testing.T
 				t.Fatal(err)
 			}
 		}, want: []string{"backup-1 did not sign the key list", "its key file ", "keys/backup-1 is not there", "Put the file back"}},
-		{name: "a security key that is not plugged in", mutate: func(s *keys.State) {
-			i := slices.IndexFunc(s.Keys, func(k keys.Key) bool { return k.Label == "backup-1" })
-			s.Keys[i].Kind, s.Keys[i].Storage = signer.StorageSK, signer.StorageSK
-			s.Keys[i].Signer = signer.Config{Kind: signer.KindSK, Path: "/nonexistent/backup-1"}
-		}, want: []string{"backup-1 did not sign the key list", "nothing was signed or published"}},
+		{name: "a recovery key in a security key that is not plugged in", mutate: func(s *keys.State) {
+			i := slices.IndexFunc(s.Keys, func(k keys.Key) bool { return k.Label == "backup-2" })
+			s.Keys[i].Storage = signer.StorageSK
+			s.Keys[i].Signer = signer.Config{Kind: signer.KindSK, Path: "/nonexistent/backup-2"}
+		}, want: []string{"backup-2 did not sign the key list", "nothing was signed or published"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1298,8 +1343,8 @@ func TestAKeptFirstPairThatLacksKeyListSignaturesIsCompletedAndNeverSignedAgain(
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := len(kept.Pair.GetKeylist().GetSigs()); n != 2 {
-		t.Errorf("the kept pair has %d key list signatures after the retry that could not send it, want 2: it is written back before anything is sent", n)
+	if n := len(kept.Pair.GetKeylist().GetSigs()); n != 3 {
+		t.Errorf("the kept pair has %d key list signatures after the retry that could not send it, want 3: it is written back before anything is sent", n)
 	}
 	w.askpassFails(t)
 	w.co.down.Store(false)
@@ -1310,7 +1355,7 @@ func TestAKeptFirstPairThatLacksKeyListSignaturesIsCompletedAndNeverSignedAgain(
 		t.Fatalf("the coordinator took %d requests, want 1", len(w.co.requests))
 	}
 	req := w.co.requests[0]
-	if got, want := w.listSigners(t, req), []string{"mac", "backup-1"}; !slices.Equal(got, want) {
+	if got, want := w.listSigners(t, req), []string{"mac", "backup-1", "backup-2"}; !slices.Equal(got, want) {
 		t.Errorf("the key list is signed by %v, want %v", got, want)
 	}
 	if sent := req.GetPolicy().GetSigs(); len(sent) != 1 || !bytes.Equal(sent[0], policySig) || !slices.Equal(w.asked(t), firstAsked) {

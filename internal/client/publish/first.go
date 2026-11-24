@@ -211,7 +211,7 @@ func laterState(s keys.State) (later bool, err error) {
 	case s.WaitsForBackup():
 		return false, keys.ErrBackupWaiting
 	}
-	return false, nil
+	return false, s.CheckRecoveryKeys()
 }
 
 // send uploads pub's policy and then its grants documents, and returns the hash that the service took each document as.

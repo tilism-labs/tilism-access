@@ -17,6 +17,7 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tilism-access/internal/client/recoverykey"
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/signer"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
@@ -24,6 +25,8 @@ import (
 )
 
 const recoverCommand = "tilism init --recover"
+
+const recoveringLabel = "backup"
 
 var errNotRegular = errors.New("it is not a regular file")
 
@@ -53,29 +56,25 @@ func readRegular(path string, limit int64) ([]byte, error) {
 	return raw, nil
 }
 
-// RecoveryKey is the backup key that file and file+".pub" hold, which a device with no state recovers an account from. A
-// plain file is never accepted as an admin key, and the key signs a check that proves the file is the key that its public
-// file says.
+// RecoveryKey is the recovery key that file and file+".pub" hold, which a device with no state recovers an account from. A plain
+// file is never accepted as an admin key, and the key signs a check that proves what the file opens to is the key that its
+// public file and its header name.
 func (a Admin) RecoveryKey(ctx context.Context, file string) (Key, error) {
 	a.command = recoverCommand
-	if _, err := readRegular(file, MaxKeyFile); err != nil {
-		return Key{}, fmt.Errorf("the key file %s: %w. Run %s again with the file of your backup key", file, err, a.command)
-	}
-	pub, err := readPublicFile(file + ".pub")
+	raw, err := readRegular(file, MaxKeyFile)
 	if err != nil {
-		return Key{}, fmt.Errorf("%w. Run %s again with the file of your backup key, which has its public half beside it", err, a.command)
+		return Key{}, fmt.Errorf("the key file %s: %w. Run %s again with the file of your recovery key", file, err, a.command)
 	}
-	switch err := requireEncrypted(file); {
-	case errors.Is(err, errNotEncrypted):
-		return Key{}, fmt.Errorf("the key file %s is not encrypted: %w. A backup key is kept under a passphrase, and a plain file is never taken as an admin key. Run %s again with the file of your backup key", file, err, a.command)
-	case err != nil:
-		return Key{}, fmt.Errorf("the key file %s can't be read: %w. Run %s again", file, err, a.command)
+	defer clear(raw)
+	pubRaw, pub, err := readPublicFile(file + ".pub")
+	if err != nil {
+		return Key{}, fmt.Errorf("%w. Run %s again with the file of your recovery key, which has its public file beside it", err, a.command)
 	}
-	kind := signer.KindFile
-	if strings.HasPrefix(pub.Type(), "sk-") {
-		kind = signer.KindSK
+	kind, err := a.checkBackupFile(file, raw, pubRaw, pub)
+	if err != nil {
+		return Key{}, err
 	}
-	k, err := a.checked(ctx, backupLabel, signer.Config{Kind: kind, Path: file})
+	k, err := a.checked(ctx, recoveringLabel, signer.Config{Kind: kind, Path: file}, recoverykey.Types())
 	if err != nil {
 		return Key{}, err
 	}
@@ -85,14 +84,33 @@ func (a Admin) RecoveryKey(ctx context.Context, file string) (Key, error) {
 	return k, nil
 }
 
-func readPublicFile(path string) (ssh.PublicKey, error) {
-	if _, err := readRegular(path, names.MaxKeyLine+2); err != nil {
-		return nil, fmt.Errorf("the public key file %s: %w", path, err)
+// checkBackupFile holds raw and pubRaw, the bytes of the recovery key's file and its public file, to what a recovery key's file
+// is, before anything asks for its passphrase, and returns the kind of the signer that opens it. It is the 1 rule of both reads
+// of the files.
+func (a Admin) checkBackupFile(file string, raw, pubRaw []byte, pub ssh.PublicKey) (string, error) {
+	if strings.HasPrefix(pub.Type(), "sk-") {
+		if err := requireEncryptedBytes(raw); err != nil {
+			return "", fmt.Errorf("the key file %s is not encrypted: %w. A recovery key is kept under a passphrase, and a plain file is never taken as an admin key. Run %s again with the file of your recovery key", file, err, a.command)
+		}
+		return signer.KindSK, nil
 	}
-	return readKeyLine(path)
+	if _, err := recoverykey.Check(raw, pubRaw); err != nil {
+		return "", fmt.Errorf("the key file %s is not a recovery key file that tilism reads: %w. Run %s again with the file of your recovery key and its public file", file, err, a.command)
+	}
+	return signer.KindFile, nil
 }
 
-// RecoveredState places the backup key k in dir under the label that the policy gives it and returns the state of the
+// readPublicFile reads path, a regular file that is no link, and returns its bytes and its 1 public key.
+func readPublicFile(path string) ([]byte, ssh.PublicKey, error) {
+	raw, err := readRegular(path, names.MaxKeyLine+2)
+	if err != nil {
+		return nil, nil, fmt.Errorf("the public key file %s: %w", path, err)
+	}
+	pub, err := parseKeyLine(raw, path)
+	return raw, pub, err
+}
+
+// RecoveredState places the recovery key k in dir under the label that the policy gives it and returns the state of the
 // recovered device, for the caller to complete and save. A kind other than `sk` or `recovery` is refused before a file is
 // written, and a pair already there is kept only when its bytes match, so a run that a crash cut short runs again. The caller
 // holds the owner lock.
@@ -102,11 +120,11 @@ func (a Admin) RecoveredState(ctx context.Context, dir string, k Key, admin poli
 		return State{}, fmt.Errorf("the policy gives the key a name that no key may have, %s, so nothing was written", canon.Quote([]byte(admin.Label)))
 	}
 	if want := backupKindOf(k); admin.Kind != want {
-		return State{}, fmt.Errorf("the policy lists %s as a key of kind %q, and a backup key that is held like this one is kind %q, so a recovery can't use it as one. Run %s with the file of your backup key",
+		return State{}, fmt.Errorf("the policy lists %s as a key of kind %q, and a recovery key that is held like this one is kind %q, so a recovery can't use it as one. Run %s with the file of your recovery key",
 			admin.Label, admin.Kind, want, a.command)
 	}
 	k.Label, k.Kind = admin.Label, admin.Kind
-	priv, pub, err := recoveryFiles(k)
+	priv, pub, err := a.recoveryFiles(k)
 	if err != nil {
 		return State{}, err
 	}
@@ -137,8 +155,8 @@ func (a Admin) RecoveredState(ctx context.Context, dir string, k Key, admin poli
 	}, nil
 }
 
-// backupKindOf is the policydoc kind of a recovery key held as k is: `sk` for a security key's handle and `recovery` for a
-// key file.
+// backupKindOf is the policydoc kind of a recovery key held as k is: `sk` for a security key's handle and `recovery`
+// for a key file.
 func backupKindOf(k Key) string {
 	if k.Signer.Kind == signer.KindSK {
 		return signer.StorageSK
@@ -146,24 +164,25 @@ func backupKindOf(k Key) string {
 	return kindRecovery
 }
 
-// recoveryFiles reads the backup key's file and its public file again for the copy and holds the bytes to what
-// [Admin.RecoveryKey] checked, so a file swapped since the check is refused and never copied. The caller clears priv.
-func recoveryFiles(k Key) (priv, pub []byte, err error) {
+// recoveryFiles reads the recovery key's file and its public file again and holds them to what [Admin.RecoveryKey] checked,
+// so a file swapped since the check is refused and never copied. The caller clears priv.
+func (a Admin) recoveryFiles(k Key) (priv, pub []byte, err error) {
 	file := k.Signer.Path
 	if priv, err = readRegular(file, MaxKeyFile); err != nil {
-		return nil, nil, fmt.Errorf("the backup key's file %s: %w", file, err)
+		return nil, nil, fmt.Errorf("the recovery key's file %s: %w", file, err)
 	}
-	if err := requireEncryptedBytes(priv); err != nil {
+	pub, got, err := readPublicFile(file + ".pub")
+	switch {
+	case err != nil:
 		clear(priv)
-		return nil, nil, fmt.Errorf("the key file %s is not encrypted any more, so it was changed after it was checked: %w. Run %s again with the file of your backup key", file, err, recoverCommand)
+		return nil, nil, fmt.Errorf("%w. Run %s again with the file of your recovery key, which has its public file beside it", err, a.command)
+	case keyLine(got) != k.Pub:
+		clear(priv)
+		return nil, nil, fmt.Errorf("%s.pub holds another key than the one that was checked, so it was changed after the check. Run %s again with the public file that was made with the key", file, a.command)
 	}
-	if pub, err = readRegular(file+".pub", names.MaxKeyLine+2); err != nil {
+	if _, err := a.checkBackupFile(file, priv, pub, got); err != nil {
 		clear(priv)
-		return nil, nil, fmt.Errorf("the backup key's file %s.pub: %w", file, err)
-	}
-	if got, err := parseKeyLine(pub, file+".pub"); err != nil || keyLine(got) != k.Pub {
-		clear(priv)
-		return nil, nil, fmt.Errorf("%s.pub holds another key than the one that was checked, so it was changed after the check. Run %s again with the public file that was made with the key", file, recoverCommand)
+		return nil, nil, fmt.Errorf("%s was changed after it was checked: %w", file, err)
 	}
 	return priv, pub, nil
 }

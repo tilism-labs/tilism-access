@@ -175,8 +175,8 @@ func AnchorFlags(s State) (string, error) {
 // an account, Absent when the account token is the only thing that owner setup still lacks, and Unknown otherwise.
 func AccountPresence(dir string) machine.Presence { return setupPresence(dir, waitAccount) }
 
-// BackupPresence is the probe that status gives [machine.Inputs.OwnerBackup]: Present when the owner state in dir holds the
-// backup key, Absent when the backup key is the only thing that owner setup still lacks, and Unknown otherwise.
+// BackupPresence is the probe that status gives [machine.Inputs.OwnerBackup]: Present when the owner state in dir holds its
+// recovery keys, Absent when they are the only thing that owner setup still lacks, and Unknown otherwise.
 func BackupPresence(dir string) machine.Presence { return setupPresence(dir, waitBackup) }
 
 func setupPresence(dir, what string) machine.Presence {
@@ -192,14 +192,14 @@ func setupPresence(dir, what string) machine.Presence {
 	return machine.Unknown
 }
 
-// ErrBackupWaiting is what a first publish says while owner setup lacks the backup key. It is the line that status
+// ErrBackupWaiting is what a first publish says while owner setup lacks its 2 recovery keys. It is the line that status
 // prints for the same state.
 //
 //nolint:staticcheck // ST1005: the closing full stop is part of the sentence that status prints
 var ErrBackupWaiting = errors.New(machine.BackupWaiting)
 
-// WaitsForBackup is whether owner setup still lacks the backup key. A first policy is refused while it does, because no
-// command adds the key once a policy is published.
+// WaitsForBackup is whether owner setup still lacks its 2 recovery keys. A first policy is refused while it does, because a
+// tenant designates recovery keys only in its first document or under a recovery key's signature.
 func (s State) WaitsForBackup() bool { return s.waitsFor(waitBackup) }
 
 // recordAccount makes this device the one that made the account a names, which lets its first policy be signed with no

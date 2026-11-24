@@ -77,7 +77,7 @@ func TestOwnerSetupOffersTheIncludeLineOnlyWhenTheSetupIsDone(t *testing.T) {
 	t.Run("waiting for the account token", func(t *testing.T) {
 		w := newWorld(t, "", presence)
 		home := w.withHome(t)
-		w.withBothKeys(t)
+		w.withSetupKeys(t)
 		w.initOwnerKeys(t)
 		if _, err := os.Lstat(filepath.Join(home, ".ssh")); !errors.Is(err, fs.ErrNotExist) || strings.Contains(w.out.String(), "Include") || strings.Contains(w.prompt.String(), "Add them?") {
 			t.Errorf("a setup that waits touched ~/.ssh (%v) or offered the line: out %q, questions %q", err, w.out, w.prompt)
@@ -98,7 +98,7 @@ func TestOwnerSetupWithJSONMakesNoIncludeOffer(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newWorld(t, "", presence)
 			home := w.withHome(t)
-			w.withBothKeys(t)
+			w.withSetupKeys(t)
 			if err := w.initConfirmed(t, goodToken+"\n", false, goodAccount, tc.extra...); err != nil {
 				t.Fatal(err)
 			}
@@ -132,6 +132,7 @@ func TestOwnerSetupSavesKeysOnlyAfterTheySigned(t *testing.T) {
 	helperCmd := helper(t)
 	bin := onPath(t, "mysigner")
 	macKey := func(cmd []string, storage string) Key { return execKeyOf(t, cmd, storage) }
+	both := recoveryLabels[:]
 	tests := []struct {
 		name      string
 		input     string
@@ -142,63 +143,44 @@ func TestOwnerSetupSavesKeysOnlyAfterTheySigned(t *testing.T) {
 		want      func(w *world) []Key
 	}{
 		{
-			name:    "an sk key and its backup are made, sign a check, and are saved",
+			name:    "an sk key and the 2 recovery keys are made, sign a check, and are saved",
 			input:   "1\nlaptop\n" + pressEnter,
-			keygens: []string{"laptop", backupLabel},
-			want:    func(w *world) []Key { return []Key{skKey(w), backupKeyOf(w)} },
+			keygens: append([]string{"laptop"}, both...),
+			want:    func(w *world) []Key { return append([]Key{skKey(w)}, recoveryKeysOf(w)...) },
 		},
 		{
 			name:      "a key file is made under the passphrase typed twice, signs a check, and is saved as software",
-			input:     "3\nlaptop\n1\n" + pressEnter,
+			input:     "3\nlaptop\n" + pressEnter,
 			typed:     []string{"a good passphrase", "a good passphrase"},
-			keygens:   []string{"laptop", backupLabel},
+			keygens:   append([]string{"laptop"}, both...),
 			madeUnder: "a good passphrase",
-			want:      func(w *world) []Key { return []Key{softKeyOf(w), backupKeyOf(w)} },
+			want:      func(w *world) []Key { return append([]Key{softKeyOf(w)}, recoveryKeysOf(w)...) },
 		},
 		{
 			name:    "an exec helper is pinned, signs a check, and is saved as software",
-			input:   "2\nmac\n" + helperCmd + "\n1\n" + pressEnter,
-			keygens: []string{backupLabel},
+			input:   "2\nmac\n" + helperCmd + "\n" + pressEnter,
+			keygens: both,
 			want: func(w *world) []Key {
-				return []Key{macKey(strings.Fields(helperCmd), signer.StorageSoftware), backupKeyOf(w)}
-			},
-		},
-		{
-			name:    "an owner with no security key chooses the recovery key, which is made under the shown passphrase and saved as kind recovery",
-			input:   "2\nmac\n" + helperCmd + "\nneither\n2\n" + pressEnter,
-			keygens: []string{backupLabel},
-			want: func(w *world) []Key {
-				return []Key{macKey(strings.Fields(helperCmd), signer.StorageSoftware), recoveryKeyOf(w)}
-			},
-		},
-		{
-			name:  "an owner whose security key was staged with key add --pub is not offered the recovery key",
-			input: pressEnter,
-			prepare: func(t *testing.T, w *world) {
-				w.saveWithReadKey(t, []Key{uncheckedKey(softKeyOf(w)), stagedSKKey(w)})
-			},
-			keygens: []string{backupLabel},
-			want: func(w *world) []Key {
-				return []Key{uncheckedKey(softKeyOf(w)), stagedSKKey(w), backupKeyOf(w)}
+				return append([]Key{macKey(strings.Fields(helperCmd), signer.StorageSoftware)}, recoveryKeysOf(w)...)
 			},
 		},
 		{
 			name:  "an exec helper that declares se is saved as se",
-			input: "2\nmac\n" + helperCmd + "\n1\n" + pressEnter,
+			input: "2\nmac\n" + helperCmd + "\n" + pressEnter,
 			prepare: func(t *testing.T, _ *world) {
 				t.Setenv(signertest.StorageEnv, signer.StorageSE)
 			},
-			keygens: []string{backupLabel},
+			keygens: both,
 			want: func(w *world) []Key {
-				return []Key{macKey(strings.Fields(helperCmd), signer.StorageSE), backupKeyOf(w)}
+				return append([]Key{macKey(strings.Fields(helperCmd), signer.StorageSE)}, recoveryKeysOf(w)...)
 			},
 		},
 		{
 			name:    "a bare signer name is saved as the absolute path it resolves to",
-			input:   "2\nmac\nmysigner --\n1\n" + pressEnter,
-			keygens: []string{backupLabel},
+			input:   "2\nmac\nmysigner --\n" + pressEnter,
+			keygens: both,
 			want: func(w *world) []Key {
-				return []Key{macKey([]string{filepath.Join(bin, "mysigner"), "--"}, signer.StorageSoftware), backupKeyOf(w)}
+				return append([]Key{macKey([]string{filepath.Join(bin, "mysigner"), "--"}, signer.StorageSoftware)}, recoveryKeysOf(w)...)
 			},
 		},
 		{
@@ -207,24 +189,31 @@ func TestOwnerSetupSavesKeysOnlyAfterTheySigned(t *testing.T) {
 			prepare: func(t *testing.T, w *world) {
 				writeFile(t, filepath.Join(w.paths.Owner, keysDir, "laptop"), "earlier handle")
 			},
-			keygens: []string{backupLabel},
-			want:    func(w *world) []Key { return []Key{skKey(w), backupKeyOf(w)} },
+			keygens: both,
+			want:    func(w *world) []Key { return append([]Key{skKey(w)}, recoveryKeysOf(w)...) },
 		},
 		{
-			name:  "a setup that stopped after its first key resumes at the backup step and makes no second first key",
+			name:  "a setup that stopped after its first key resumes at the recovery step and makes no second first key",
 			input: pressEnter,
 			prepare: func(t *testing.T, w *world) {
 				w.withKey(t)
 			},
-			keygens: []string{backupLabel},
+			keygens: both,
+			want:    func(w *world) []Key { return append([]Key{uncheckedKey(skKey(w))}, recoveryKeysOf(w)...) },
+		},
+		{
+			name:  "a setup that stopped after its first recovery key makes only the second",
+			input: pressEnter,
+			prepare: func(t *testing.T, w *world) {
+				w.withUnchecked(t, []Key{skKey(w), recoveryKeyOf(w)})
+			},
+			keygens: both[1:],
 			want: func(w *world) []Key {
-				first := skKey(w)
-				first.Checked = 0
-				return []Key{first, backupKeyOf(w)}
+				return []Key{uncheckedKey(skKey(w)), uncheckedKey(recoveryKeyOf(w)), recoveryKeysOf(w)[1]}
 			},
 		},
 		{
-			name:  "an encrypted backup handle that an earlier run left is used, with no new key and no passphrase shown",
+			name:  "encrypted recovery key files that an earlier run left are used, with no new key and no passphrase shown",
 			input: "",
 			prepare: func(t *testing.T, w *world) {
 				w.withKey(t)
@@ -232,13 +221,11 @@ func TestOwnerSetupSavesKeysOnlyAfterTheySigned(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				writeFile(t, filepath.Join(w.paths.Owner, keysDir, backupLabel), string(handle))
+				for _, label := range both {
+					w.leaveRecoveryFile(t, label, handle, w.recovery.PublicKey())
+				}
 			},
-			want: func(w *world) []Key {
-				first := skKey(w)
-				first.Checked = 0
-				return []Key{first, backupKeyOf(w)}
-			},
+			want: func(w *world) []Key { return append([]Key{uncheckedKey(skKey(w))}, recoveryKeysOf(w)...) },
 		},
 	}
 	for _, tc := range tests {
@@ -256,12 +243,18 @@ func TestOwnerSetupSavesKeysOnlyAfterTheySigned(t *testing.T) {
 			if !reflect.DeepEqual(w.keygens, tc.keygens) {
 				t.Errorf("keygen made keys for %v, want %v", w.keygens, tc.keygens)
 			}
-			got, shown := w.passphrases[backupLabel], w.shownPassphrase()
-			switch {
-			case slices.Contains(tc.keygens, backupLabel) && (got == "" || got != shown):
-				t.Errorf("the backup handle was made under %q, want the shown %q", got, shown)
-			case !slices.Contains(tc.keygens, backupLabel) && (got != "" || shown != ""):
-				t.Errorf("a backup handle that was there was given %q and a passphrase %q was shown, want neither", got, shown)
+			shown := w.shownPassphrase()
+			for _, label := range both {
+				got := w.passphrases[label]
+				switch made := slices.Contains(tc.keygens, label); {
+				case made && (got == "" || got != shown):
+					t.Errorf("the recovery key %s was made under %q, want the shown %q", label, got, shown)
+				case !made && got != "":
+					t.Errorf("the recovery key %s that was there was given %q, want none", label, got)
+				}
+			}
+			if !slices.ContainsFunc(tc.keygens, func(l string) bool { return slices.Contains(both, l) }) && shown != "" {
+				t.Errorf("a passphrase %q was shown for recovery keys that were all there", shown)
 			}
 			if w.passphrases["laptop"] != tc.madeUnder {
 				t.Errorf("the first handle was made under %q, want %q", w.passphrases["laptop"], tc.madeUnder)
@@ -276,15 +269,21 @@ func TestOwnerSetupSavesKeysOnlyAfterTheySigned(t *testing.T) {
 
 func TestOwnerSetupWithKeysAlreadySavedMakesNoSecondKey(t *testing.T) {
 	w := newWorld(t, "", presence)
-	before := w.withBothKeys(t)
+	before := w.withSetupKeys(t)
 	w.initOwnerKeys(t)
 	if s := w.ownerState(t); !reflect.DeepEqual(s.Keys, before) || len(w.keygens) != 0 || w.prompt.Len() != 0 {
-		t.Errorf("keys %+v, keygens %v, prompt %q; want the 2 saved keys, no keygen and no question", s.Keys, w.keygens, w.prompt)
+		t.Errorf("keys %+v, keygens %v, prompt %q; want the 3 saved keys, no keygen and no question", s.Keys, w.keygens, w.prompt)
 	}
 }
 
-func TestBackupStepRefusals(t *testing.T) {
-	helperCmd := helper(t)
+func (w *world) leaveRecoveryFile(t *testing.T, label string, file []byte, pub ssh.PublicKey) {
+	t.Helper()
+	path := filepath.Join(w.paths.Owner, keysDir, label)
+	writeFile(t, path, string(file))
+	writeFile(t, path+".pub", string(ssh.MarshalAuthorizedKey(pub)))
+}
+
+func TestRecoveryStepRefusals(t *testing.T) {
 	tests := []struct {
 		name     string
 		input    string
@@ -295,30 +294,33 @@ func TestBackupStepRefusals(t *testing.T) {
 		shown    bool
 	}{
 		{"an input that ends before the owner presses Enter", "1\nlaptop\n", nil, "no answer was given", false, nil, true},
-		{"a handle that ssh-keygen left in the clear", "1\nlaptop\n" + pressEnter, func(w *world) { w.clearHandles = true },
+		{"a file that ssh-keygen left in the clear", "1\nlaptop\n" + pressEnter, func(w *world) { w.clearHandles = true },
 			"did not put a passphrase on the key", false, nil, true},
-		{"a backup key whose signature has no touch", "1\nlaptop\n" + pressEnter, func(w *world) {
-			w.backup = untouchedBackup(t)
-		}, "did not pass its check, so nothing was saved", true, nil, true},
-		{"a backup handle in the clear that an earlier run left", "1\nlaptop\n", func(w *world) {
+		{"a recovery key file in the clear that an earlier run left", "1\nlaptop\n", func(w *world) {
 			handle, err := handleFile(true)
 			if err != nil {
 				t.Fatal(err)
 			}
-			writeFile(t, filepath.Join(w.paths.Owner, keysDir, backupLabel), string(handle))
+			writeFile(t, filepath.Join(w.paths.Owner, keysDir, recoveryLabels[0]), string(handle))
 		}, "is not encrypted", true, nil, false},
-		{"a backup handle that cannot be read says so, not that it is in the clear", "1\nlaptop\n", func(w *world) {
-			if err := os.MkdirAll(filepath.Join(w.paths.Owner, keysDir, backupLabel), 0o700); err != nil {
+		{"a recovery key file that cannot be read says so, not that it is in the clear", "1\nlaptop\n", func(w *world) {
+			if err := os.MkdirAll(filepath.Join(w.paths.Owner, keysDir, recoveryLabels[0]), 0o700); err != nil {
 				t.Fatal(err)
 			}
 		}, "can't be read", true, nil, false},
-		{"a backup key that is the same key as the first, which a policy holds once", "1\nlaptop\n" + pressEnter, func(w *world) {
-			w.backup = w.sk
-		}, "a copy of a key you already have", true, nil, true},
+		{"a recovery key file that an earlier run left and init --recover refuses", "1\nlaptop\n", func(w *world) {
+			handle, err := handleFile(false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			w.leaveRecoveryFile(t, recoveryLabels[0], handle, w.soft.PublicKey())
+		}, "is not one that tilism init --recover reads: recoverykey: the public file", true, nil, false},
+		{"a recovery key that is the same key as the first, which a policy holds once", "3\nlaptop\n" + pressEnter, func(w *world) {
+			w.typed = []string{"a good passphrase", "a good passphrase"}
+			w.recovery = w.soft
+		}, "is a copy of a key you already have", true, softKeyOf, true},
 		{"output that is not a terminal, which would keep the passphrase", "1\nlaptop\n", func(w *world) { w.admin.StderrTerminal = false },
 			"stderr is not a terminal", false, nil, false},
-		{"an input that ends at the question of which key holds the backup, which nobody chose", "2\nmac\n" + helperCmd + "\n", nil,
-			"no answer was given", false, func(*world) Key { return execKeyOf(t, strings.Fields(helperCmd), signer.StorageSoftware) }, false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -338,41 +340,55 @@ func TestBackupStepRefusals(t *testing.T) {
 				t.Errorf("saved keys = %+v, want only the first key", s.Keys)
 			}
 			if shown := w.shownPassphrase() != ""; shown != tc.shown {
-				t.Errorf("a backup passphrase was shown = %v, want %v", shown, tc.shown)
+				t.Errorf("a recovery passphrase was shown = %v, want %v", shown, tc.shown)
 			}
 			if stored, _ := machine.Read(w.paths.Mode); stored[machine.Owner] != machine.Started {
 				t.Errorf("mode file = %v, want owner started", stored)
 			}
-			if has, _ := exists(filepath.Join(w.paths.Owner, keysDir, backupLabel)); has != tc.handle {
-				t.Errorf("the backup handle is in place = %v, want %v", has, tc.handle)
+			if has, _ := exists(filepath.Join(w.paths.Owner, keysDir, recoveryLabels[0])); has != tc.handle {
+				t.Errorf("the first recovery key's file is in place = %v, want %v", has, tc.handle)
 			}
 		})
 	}
 }
 
-func TestOwnerSetupMakesNoKeyOnceAPolicyIsPublished(t *testing.T) {
-	w := newWorld(t, "", presence)
-	w.withKey(t)
-	published := w.ownerState(t)
-	published.Published = true
-	if err := Save(w.paths.Owner, published); err != nil {
-		t.Fatal(err)
+func TestOwnerSetupOverAPublishedState(t *testing.T) {
+	tests := []struct {
+		name   string
+		change func(*State)
+		want   error
+	}{
+		{"a setup whose first publish landed", func(*State) {}, nil},
+		{"a recovery with no head", func(s *State) { s.Head = nil }, errRecoveryUnfinished},
+		{"a recovery whose read key waits for its publish", func(s *State) { s.ReadKeyStaged = true }, errRecoveryUnfinished},
+		{"a recovery that chose a lost device and has not revoked it", func(s *State) { s.RecoveryLost = []string{s.Keys[0].Pub} }, errRecoveryUnfinished},
+		{"a head past version 1", func(s *State) { s.Head.Version = 2 }, errRecoveryUnfinished},
 	}
-	if err := w.initOwner(t); !errors.Is(err, errPublished) {
-		t.Fatalf("init owner = %v, want errPublished", err)
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld(t, "", presence)
+			w.recordedAccount(t)
+			w.setState(t, func(s *State) {
+				s.Published, s.NewAccount, s.Head = true, false, &Head{Version: 1, Hash: "sha256:00"}
+				tc.change(s)
+			})
+			before := w.ownerState(t)
+			err := w.initOwner(t)
+			if !errors.Is(err, tc.want) || (tc.want != nil && !strings.Contains(err.Error(), "Run tilism init --recover again")) {
+				t.Fatalf("init owner = %v, want %v", err, tc.want)
+			}
+			if s := w.ownerState(t); !reflect.DeepEqual(s.Keys, before.Keys) || len(w.keygens) != 0 {
+				t.Errorf("keys %+v and keygens %v, want the keys found and no keygen", s.Keys, w.keygens)
+			}
+			want := machine.Done
+			if tc.want != nil {
+				want = machine.Started
+			}
+			if stored, _ := machine.Read(w.paths.Mode); stored[machine.Owner] != want {
+				t.Errorf("mode file = %v, want owner %v", stored, want)
+			}
+		})
 	}
-	if s := w.ownerState(t); len(s.Keys) != 1 || len(w.keygens) != 0 {
-		t.Errorf("keys %+v and keygens %v after the refusal, want the first key and no keygen", s.Keys, w.keygens)
-	}
-}
-
-func untouchedBackup(t *testing.T) *sshsigtest.SK {
-	t.Helper()
-	sk, err := sshsigtest.NewSK(ssh.KeyAlgoSKECDSA256, untouched)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return sk
 }
 
 func TestOwnerSetupWithAFailingStoreMakesNoKey(t *testing.T) {
@@ -484,7 +500,7 @@ func TestOwnerSetupRefusals(t *testing.T) {
 			}
 		}, "holds a ecdsa-sha2-nistp256 key"},
 		{"a label that is not an account name", "1\nMy Laptop\n", false, presence, nil, "a key name starts with"},
-		{"a first key named like the backup key, which would stand in for it", "1\n" + backupLabel + "\n", false, presence, nil, "is the name that your backup key gets"},
+		{"a first key named like a recovery key, which would stand in for it", "1\n" + recoveryLabels[0] + "\n", false, presence, nil, "is the name of one of your recovery keys"},
 		{"an input that ends before the question is answered", "", false, presence, nil, "no answer was given"},
 		{"a security key whose signature has no touch", "1\nlaptop\n", false, untouched, nil, "did not pass its check, so nothing was saved"},
 		{"a signer program that is not there", "2\nmac\n/no/such/signer\n", false, presence, nil, "can't be found or used"},

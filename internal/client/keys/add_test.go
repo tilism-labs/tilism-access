@@ -128,7 +128,7 @@ func TestKeyAddRefusals(t *testing.T) {
 			file, _ := pubFileOf(t, pub)
 			return file
 		}, false, nil, "enrols itself, where its own key step checks"},
-		{"the name of the backup key", backupLabel, func(*world) string { return pubFile }, false, nil, "is the name that your backup key gets"},
+		{"the name of a recovery key", recoveryLabels[1], func(*world) string { return pubFile }, false, nil, "is the name of one of your recovery keys"},
 		{"no terminal to ask which key to make", "second", func(*world) string { return "" }, true, nil, "Run tilism key add in one"},
 	}
 	for _, tc := range tests {

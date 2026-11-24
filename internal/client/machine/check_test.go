@@ -85,7 +85,7 @@ func TestMismatchesNamesEachHalfFinishedSetup(t *testing.T) {
 func TestMismatchesNamesAnOwnerWaitingForItsAccountTokenOrItsBackupKey(t *testing.T) {
 	const waiting = "Owner setup is waiting for the account token from your operator. Send them the tenant create flags that tilism init owner printed," +
 		" then run tilism init owner --token-file FILE."
-	const noBackup = "Owner setup is waiting for your backup key. Run tilism init owner in a terminal to make it, before your first publish."
+	const noBackup = "Owner setup is waiting for your 2 recovery keys. Run tilism init owner in a terminal to make them, before your first publish."
 	tests := []struct {
 		name            string
 		state           State
