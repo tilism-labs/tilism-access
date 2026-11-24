@@ -84,6 +84,6 @@ func (a Admin) saveAppKeys(ctx context.Context, dir, label string, admin, read s
 		}
 		more[i].Kind = kindRecovery
 	}
-	s, err := saveWithReadKey(dir, keyLine(read), appReadKeyStore, append([]Key{k}, more...)...)
+	s, err := saveWithReadKey(dir, keyLine(read), appReadKeyStore, nil, append([]Key{k}, more...)...)
 	return s, k, err
 }

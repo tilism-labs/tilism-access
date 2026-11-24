@@ -56,9 +56,12 @@ type passphraseStore struct {
 	a     Admin
 	dir   string
 	agent bool
-	// kept is the passphrase that Seal was given, held for the open-back that follows it, so that a setup asks twice and
-	// not 3 times. Open takes it and clears it.
+	// kept is the command's passphrase, from Seal or from Open while keepAsked is set, which every later Seal and Open uses
+	// without asking. Whoever makes the store ends with [forgetKept], which clears it.
 	kept []byte
+	// keepAsked makes Open keep the passphrase that it asked for and that opened the key, as Seal keeps its own, so a later
+	// seal can reuse it ([keepPassphrase]).
+	keepAsked bool
 }
 
 func (*passphraseStore) Name() string { return passphraseStoreName }
@@ -69,30 +72,33 @@ func usesHolder(store secretstore.Store) bool {
 	return ok && !p.agent
 }
 
-// Seal returns key encrypted under a new passphrase that it asks for twice, and keeps it for the next Open. A caller whose
-// Open may never come ends with [forgetKept].
+// Seal returns key encrypted under the kept passphrase, or under a new one that it asks for twice and keeps. The caller ends
+// with [forgetKept].
 func (p *passphraseStore) Seal(ctx context.Context, key []byte) ([]byte, error) {
-	notice, prompt, again := readKeyNotice(p.a.Getenv, runtime.GOOS), readKeyNewPrompt, readKeyAgainPrompt
-	if p.agent {
-		notice, prompt, again = agentKeyNotice, agentKeyNewPrompt, agentKeyAgainPrompt
-	}
-	pass, err := p.a.askNewPassphrase(ctx, notice, prompt, again)
-	if err != nil {
-		return nil, err
+	pass := p.kept
+	if pass == nil {
+		notice, prompt, again := readKeyNotice(p.a.Getenv, runtime.GOOS), readKeyNewPrompt, readKeyAgainPrompt
+		if p.agent {
+			notice, prompt, again = agentKeyNotice, agentKeyNewPrompt, agentKeyAgainPrompt
+		}
+		var err error
+		if pass, err = p.a.askNewPassphrase(ctx, notice, prompt, again); err != nil {
+			return nil, err
+		}
 	}
 	sealed, err := secretstore.EncryptKey(key, pass)
 	if err != nil {
-		clear(pass)
+		if p.kept == nil {
+			clear(pass)
+		}
 		return nil, err
 	}
-	clear(p.kept)
 	p.kept = pass
 	return sealed, nil
 }
 
-// forgetKept zeroes the passphrase that store's Seal kept, when store is the passphrase store and Open has not taken it. A
-// caller that sealed a key calls it when it ends, so that a failure between Seal and Open leaves no passphrase in the
-// heap.
+// forgetKept zeroes the passphrase that store kept, when store is the passphrase store. A caller that sealed a key, or set
+// keepAsked, calls it when it ends, so that no passphrase stays in the heap after the command.
 func forgetKept(store secretstore.Store) {
 	if p, ok := store.(*passphraseStore); ok {
 		clear(p.kept)
@@ -100,13 +106,22 @@ func forgetKept(store secretstore.Store) {
 	}
 }
 
-// Open decrypts sealed under the passphrase that Seal kept, or under 1 answer to a question, and starts the holder of the
-// key it got; a wrong passphrase is 1 error, with no second question and no holder. The holder's socket is made of the
-// decrypted key, so a file that holds another key than state.json records never gets the recorded key's socket.
+// keepPassphrase has store, when it is the passphrase store, keep the passphrase that its first Seal or Open of the command
+// takes, and returns [forgetKept] for the caller to defer. It seals the seal key under the read key's passphrase even when
+// the read key is a file that an earlier run left.
+func keepPassphrase(store secretstore.Store) func() {
+	if p, ok := store.(*passphraseStore); ok {
+		p.keepAsked = true
+	}
+	return func() { forgetKept(store) }
+}
+
+// Open decrypts sealed under the kept passphrase, or under 1 answer to a question, and starts the holder of the read key it
+// got; a wrong passphrase is 1 error, with no second question and no holder. The holder's socket is made of the decrypted key,
+// so a file that holds another key than state.json records never gets the recorded key's socket.
 func (p *passphraseStore) Open(ctx context.Context, sealed []byte) ([]byte, error) {
-	pass := p.kept
-	p.kept = nil
-	if pass == nil {
+	pass, asked := p.kept, p.kept == nil
+	if asked {
 		prompt := readKeyOpenPrompt
 		if p.agent {
 			prompt = agentKeyOpenPrompt
@@ -116,17 +131,24 @@ func (p *passphraseStore) Open(ctx context.Context, sealed []byte) ([]byte, erro
 			return nil, err
 		}
 	}
-	defer clear(pass)
 	key, err := secretstore.DecryptKey(sealed, pass)
-	if err != nil {
+	switch {
+	case err != nil && asked:
+		clear(pass)
+		fallthrough
+	case err != nil:
 		return nil, fmt.Errorf("the passphrase is wrong, or the file is not a key that this version sealed: %w", err)
+	case asked && p.keepAsked:
+		p.kept = pass
+	case asked:
+		clear(pass)
 	}
-	s, err := parseEd25519Key(key)
+	s, err := ssh.ParsePrivateKey(key)
 	if err != nil {
 		clear(key)
 		return nil, err
 	}
-	if p.agent {
+	if p.agent || s.PublicKey().Type() != ssh.KeyAlgoED25519 {
 		return key, nil
 	}
 	if err := p.a.ensureHolder(ctx, p.dir, key, s.PublicKey()); err != nil {

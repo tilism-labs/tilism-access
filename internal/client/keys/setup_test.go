@@ -437,19 +437,22 @@ func TestOwnerSetupWithAFailingStoreMakesNoKey(t *testing.T) {
 	}
 }
 
-// The test also requires that the walk saw the sealed read key, because a walk that found nothing would pass.
+// The test also requires that the walk saw the sealed read key and the sealed seal key, because a walk that found nothing
+// would pass.
 func TestOwnerSetupLeavesNoPlainPrivateKeyInTheOwnerState(t *testing.T) {
 	w := newWorld(t, "1\nlaptop\n"+pressEnter, presence)
 	w.initOwnerKeys(t)
-	var sawSealed bool
+	saw := map[string]bool{}
 	eachStateFile(t, w.paths.Owner, func(path string, raw []byte) {
-		sawSealed = sawSealed || filepath.Base(path) == SealedReadKeyFile
+		saw[filepath.Base(path)] = true
 		if _, err := ssh.ParseRawPrivateKey(raw); err == nil {
 			t.Errorf("%s holds a private key with no passphrase", path)
 		}
 	})
-	if !sawSealed {
-		t.Errorf("the walk did not see %s", SealedReadKeyFile)
+	for _, sealed := range []string{SealedReadKeyFile, SealedSealKeyFile} {
+		if !saw[sealed] {
+			t.Errorf("the walk did not see %s", sealed)
+		}
 	}
 }
 

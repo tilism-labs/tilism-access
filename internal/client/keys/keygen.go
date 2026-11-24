@@ -122,11 +122,24 @@ func ensureReadKey(ctx context.Context, dir string, euid int, store secretstore.
 type sealedKind struct {
 	name   string
 	advice string
+	// parse is the signer of an opened key, and refuses a key of another type than the kind's. It does not clear the key.
+	parse func(raw []byte) (ssh.Signer, error)
+	// draw makes the key of a new file, as an unencrypted OpenSSH private key in PEM form, which the caller clears, and its
+	// public half.
+	draw func() ([]byte, ssh.PublicKey, error)
 }
 
-func readKeyKind() sealedKind  { return sealedKind{"read key", plainReadKeyAdvice} }
-func loginKeyKind() sealedKind { return sealedKind{"login key", plainLoginKeyAdvice} }
-func agentKeyKind() sealedKind { return sealedKind{"agent key", plainAgentKeyAdvice} }
+func readKeyKind() sealedKind {
+	return sealedKind{"read key", plainReadKeyAdvice, parseEd25519Key, newEd25519Key}
+}
+
+func loginKeyKind() sealedKind {
+	return sealedKind{"login key", plainLoginKeyAdvice, parseEd25519Key, newEd25519Key}
+}
+
+func agentKeyKind() sealedKind {
+	return sealedKind{"agent key", plainAgentKeyAdvice, parseEd25519Key, newEd25519Key}
+}
 
 const plainAgentKeyAdvice = "This version refuses an agent key in a plain file, because no key may sit in a plain file, and it never deletes yours. Move it away, and tilism makes its own agent key."
 
@@ -171,7 +184,7 @@ func unsealedKey(ctx context.Context, f *os.File, path string, kind sealedKind, 
 	if err != nil {
 		return nil, nil, err
 	}
-	s, err := parseEd25519Key(raw)
+	s, err := kind.parse(raw)
 	if err != nil {
 		clear(raw)
 		return nil, nil, fmt.Errorf("keys: the %s %s: %w", kind.name, path, err)
@@ -317,15 +330,18 @@ func newEd25519Key() ([]byte, ssh.PublicKey, error) {
 	return raw, want, nil
 }
 
-// newSealedKey makes a key of kind, seals it under store into a new file at path, and returns what the file opens back to: the
-// private key, which the caller clears, and its signer. A file that does not open back is removed, because it would stop the
-// next run.
+// newSealedKey makes a key of kind, seals it under store into a new file at path, and returns what the file opens back to:
+// the private key, which the caller clears, and its signer. A file that does not open back is removed, because it would stop
+// the next run.
 func newSealedKey(ctx context.Context, path string, kind sealedKind, euid int, store secretstore.Store) ([]byte, ssh.Signer, error) {
-	raw, want, err := newEd25519Key()
+	raw, want, err := kind.draw()
 	if err != nil {
 		return nil, nil, err
 	}
 	defer clear(raw)
+	if want == nil {
+		return nil, nil, fmt.Errorf("keys: the new %s has no public half, so nothing was sealed", kind.name)
+	}
 	sealed, err := store.Seal(ctx, raw)
 	if err != nil {
 		return nil, nil, fmt.Errorf("keys: %s could not seal the %s: %w", store.Name(), kind.name, err)

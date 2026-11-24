@@ -12,6 +12,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/policy"
 	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/internal/signer"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
@@ -100,6 +101,13 @@ func TestACAMovePublishesOnlyTheCAThisRunInstalled(t *testing.T) {
 			if err := w.moveCA(t, m); err != nil {
 				t.Fatalf("the first move: %v", err)
 			}
+		}},
+		// A move is never the publish that adds this device's seal key, which changes nothing else.
+		{name: "a head that holds the move, on a device with no seal key yet", wantErr: ErrCAUnchanged, prepare: func(t *testing.T, w *world, m CAMove) {
+			if err := w.moveCA(t, m); err != nil {
+				t.Fatalf("the first move: %v", err)
+			}
+			withKeyOf(signer.KindFile)(t, w)
 		}},
 		// A move is never a renewal, so --republish makes no new expiry of a move that changes nothing.
 		{name: "a head that holds the move, under --republish", wantErr: ErrCAUnchanged, prepare: func(t *testing.T, w *world, m CAMove) {

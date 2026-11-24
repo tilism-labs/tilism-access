@@ -186,7 +186,7 @@ func TestRecoveredStateTakesTheLabelAndKindFromThePolicy(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newWorld(t, "", presence)
 			k, admin := recoveredFrom(t, w, tc.kind, tc.label, tc.policyKind)
-			s, err := w.admin.RecoveredState(t.Context(), w.paths.Owner, k, admin, recoveredAccount)
+			s, err := w.admin.RecoveredState(t.Context(), w.paths.Owner, k, admin, recoveredAccount, policydoc.Doc{})
 			if tc.refused {
 				if err == nil {
 					t.Fatalf("RecoveredState took the key as a %q of kind %q", tc.label, tc.policyKind)
@@ -225,16 +225,16 @@ func TestRecoveredStateTakesTheLabelAndKindFromThePolicy(t *testing.T) {
 func TestRecoveredStateRunsAgainOverItsOwnCopiesAndNeverOverAnother(t *testing.T) {
 	w := newWorld(t, "", presence)
 	k, admin := recoveredFrom(t, w, signer.KindFile, backupLabel, "recovery")
-	first, err := w.admin.RecoveredState(t.Context(), w.paths.Owner, k, admin, recoveredAccount)
+	first, err := w.admin.RecoveredState(t.Context(), w.paths.Owner, k, admin, recoveredAccount, policydoc.Doc{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	again, err := w.admin.RecoveredState(t.Context(), w.paths.Owner, k, admin, recoveredAccount)
+	again, err := w.admin.RecoveredState(t.Context(), w.paths.Owner, k, admin, recoveredAccount, policydoc.Doc{})
 	if err != nil || again.ReadKey != first.ReadKey {
 		t.Fatalf("the rerun gave the read key %q and %v, want %q kept", again.ReadKey, err, first.ReadKey)
 	}
 	writeFile(t, filepath.Join(w.paths.Owner, keysDir, backupLabel), "another key")
-	if _, err := w.admin.RecoveredState(t.Context(), w.paths.Owner, k, admin, recoveredAccount); err == nil || !strings.Contains(err.Error(), "it is not the key of the file that you gave") {
+	if _, err := w.admin.RecoveredState(t.Context(), w.paths.Owner, k, admin, recoveredAccount, policydoc.Doc{}); err == nil || !strings.Contains(err.Error(), "it is not the key of the file that you gave") {
 		t.Errorf("a rerun over another file = %v, want a refusal", err)
 	}
 	if got := string(mustRead(t, filepath.Join(w.paths.Owner, keysDir, backupLabel))); got != "another key" {
@@ -269,7 +269,7 @@ func TestRecoveredStateRefusesAFileThatWasSwappedAfterTheKeyCheck(t *testing.T) 
 			w := newWorld(t, "", presence)
 			k, admin := recoveredFrom(t, w, signer.KindFile, backupLabel, "recovery")
 			tc.swap(t, w, k.Signer.Path)
-			if _, err := w.admin.RecoveredState(t.Context(), w.paths.Owner, k, admin, recoveredAccount); err == nil || !strings.Contains(err.Error(), tc.wants) {
+			if _, err := w.admin.RecoveredState(t.Context(), w.paths.Owner, k, admin, recoveredAccount, policydoc.Doc{}); err == nil || !strings.Contains(err.Error(), tc.wants) {
 				t.Errorf("RecoveredState = %v, want an error saying %q", err, tc.wants)
 			}
 			if _, err := os.Stat(w.paths.Owner); !errors.Is(err, os.ErrNotExist) {

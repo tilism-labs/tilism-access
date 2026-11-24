@@ -45,6 +45,10 @@ type State struct {
 	// ReadKeyStaged is that no accepted policy holds ReadKey yet, as on a device that recovered. [Admin.OpenReadKey] then has
 	// an admin key sign this device's tokens, because the coordination service takes a token only from a key of the head.
 	ReadKeyStaged bool `json:"read_key_staged,omitempty"`
+	// SealKey is the public half of the device's seal key, whose private half is sealed by the read key's store
+	// ([SealedSealKeyFile]). It is empty on a device that has no seal key yet and on one whose seal key the tilism app or a
+	// signer helper makes.
+	SealKey string `json:"seal_key,omitempty"`
 	// Published is whether a policy has been published. Until then a key added waits for the first publish; after it,
 	// the keys change through a signed policy.
 	Published bool `json:"published,omitempty"`

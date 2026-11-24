@@ -169,7 +169,7 @@ func (ad *addition) holdFileToHead(ctx context.Context, f followed, republishes 
 	quiet := ad.p
 	quiet.Admin.Out = &findings
 	out, err := quiet.compileFile(f.paths, func(servers []string) (policy.Sources, map[string]policy.Head, error) {
-		src, err := quiet.nextSources(ctx, f.service, *f.s, f.read.Read, f.head, len(servers), nil)
+		src, err := quiet.nextSources(ctx, f.service, *f.s, f.read.Read, f.head, len(servers), nil, false)
 		return src, nil, err
 	})
 	if errors.Is(err, policy.ErrRefused) {

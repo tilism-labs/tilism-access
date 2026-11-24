@@ -114,7 +114,7 @@ func readPublicFile(path string) ([]byte, ssh.PublicKey, error) {
 // recovered device, for the caller to complete and save. A kind other than `sk` or `recovery` is refused before a file is
 // written, and a pair already there is kept only when its bytes match, so a run that a crash cut short runs again. The caller
 // holds the owner lock.
-func (a Admin) RecoveredState(ctx context.Context, dir string, k Key, admin policydoc.AdminKey, acct Account) (State, error) {
+func (a Admin) RecoveredState(ctx context.Context, dir string, k Key, admin policydoc.AdminKey, acct Account, head policydoc.Doc) (State, error) {
 	a.command = recoverCommand
 	if !names.ValidAccount(admin.Label) {
 		return State{}, fmt.Errorf("the policy gives the key a name that no key may have, %s, so nothing was written", canon.Quote([]byte(admin.Label)))
@@ -144,15 +144,20 @@ func (a Admin) RecoveredState(ctx context.Context, dir string, k Key, admin poli
 	if err != nil {
 		return State{}, err
 	}
-	defer forgetKept(store) // a failure between the seal and the open-back never reaches the store's Open
+	// The passphrase is forgotten after a failure between the seal and the open-back too, which never reaches the store's Open.
+	defer keepPassphrase(store)()
 	readKey, err := ensureReadKey(ctx, dir, os.Geteuid(), store)
 	if err != nil {
 		return State{}, err
 	}
-	return State{
+	s := State{
 		Keys: []Key{k}, ReadKey: readKey, ReadKeyStore: store.Name(), ReadKeyStaged: true,
 		Tenant: acct.Tenant, CoordinatorURL: acct.URL, CoordinatorPin: acct.Pin,
-	}, nil
+	}
+	if s.SealKey, err = a.ensureSealKey(ctx, dir, os.Geteuid(), store, sealKeyTaken(s, &head)); err != nil {
+		return State{}, err
+	}
+	return s, nil
 }
 
 // backupKindOf is the policydoc kind of a recovery key held as k is: `sk` for a security key's handle and `recovery`

@@ -192,7 +192,7 @@ func (p Publisher) setUpFromBackup(ctx context.Context, paths localstate.Paths, 
 	if err != nil {
 		return fmt.Errorf("policy version %d can't be written as policy.yaml, so nothing more was written: %w", head.Doc().Version, err)
 	}
-	s, err := a.RecoveredState(ctx, paths.Owner, key, admin, acct)
+	s, err := a.RecoveredState(ctx, paths.Owner, key, admin, acct, head.Doc())
 	if err != nil {
 		return err
 	}

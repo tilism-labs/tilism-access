@@ -183,7 +183,7 @@ func ownedSources(s keys.State) Sources {
 	// A read key names its device by the label of an admin key, and the state does not say which key is this device's, so the
 	// first label stands for it.
 	if s.ReadKey != "" && len(s.Keys) > 0 {
-		out.ReadKeys = policydoc.NewList(policydoc.ReadKey{Key: s.ReadKey, Device: s.Keys[0].Label})
+		out.ReadKeys = policydoc.NewList(policydoc.ReadKey{Key: s.ReadKey, Device: s.Keys[0].Label, SealKey: s.SealKey})
 	}
 	return out
 }

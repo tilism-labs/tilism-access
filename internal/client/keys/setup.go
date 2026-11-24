@@ -337,12 +337,16 @@ func (a Admin) firstKey(ctx context.Context, in *bufio.Reader, dir string, found
 // saveFirstKey never probes for a store, because both callers settled store before they made any key. The read key and the
 // store that sealed it are saved by the same [Save], after the sealed file has opened back to the key that was made.
 func (a Admin) saveFirstKey(ctx context.Context, dir string, store secretstore.Store, keys ...Key) (State, error) {
-	defer forgetKept(store) // a failure between the seal and the open-back never reaches the store's Open
+	// The passphrase is forgotten after a failure between the seal and the open-back too, which never reaches the store's Open.
+	defer keepPassphrase(store)()
 	readKey, err := ensureReadKey(ctx, dir, os.Geteuid(), store)
 	if err != nil {
 		return State{}, err
 	}
-	s, err := saveWithReadKey(dir, readKey, store.Name(), keys...)
+	seal := func(s State) (string, error) {
+		return a.ensureSealKey(ctx, dir, os.Geteuid(), store, sealKeyTaken(s, nil))
+	}
+	s, err := saveWithReadKey(dir, readKey, store.Name(), seal, keys...)
 	if !errors.Is(err, errKeyHeld) {
 		return s, err
 	}
@@ -360,10 +364,14 @@ func (a Admin) saveFirstKey(ctx context.Context, dir string, store secretstore.S
 	return State{}, fmt.Errorf("a key of this setup is one of this device's keys already, and a policy holds each key once: %w. Use another state directory (tilism --state DIR)", err)
 }
 
-// saveWithReadKey saves the read key with the first admin key by the same [Save]. It returns [errKeyHeld] unwrapped, for the
-// caller to say in the words of its own step, and the state it could not save with the error of [Save]. The empty State comes
-// with every other error.
-func saveWithReadKey(dir, readKey, storeName string, keys ...Key) (State, error) {
+// sealer makes the device's seal key for the state about to be saved, whose keys it must not be the point of, and returns
+// its public half.
+type sealer func(s State) (string, error)
+
+// saveWithReadKey saves the read key, keys and the seal key by the same [Save]. It returns [errKeyHeld] unwrapped, before
+// any seal key is made, and the state it could not save with the error of [Save]. The empty State comes with every other
+// error.
+func saveWithReadKey(dir, readKey, storeName string, seal sealer, keys ...Key) (State, error) {
 	s, err := Load(dir)
 	if err != nil {
 		return State{}, err
@@ -371,6 +379,11 @@ func saveWithReadKey(dir, readKey, storeName string, keys ...Key) (State, error)
 	s.ReadKey, s.ReadKeyStore = readKey, storeName
 	for _, k := range keys {
 		if err := s.add(k); err != nil {
+			return State{}, err
+		}
+	}
+	if seal != nil && s.makesSealKey() {
+		if s.SealKey, err = seal(s); err != nil {
 			return State{}, err
 		}
 	}

@@ -82,8 +82,10 @@ func (p Publisher) laterPlan(ctx context.Context, paths localstate.Paths, servic
 		return plan{}, true, p.refuseLaggingServers(ctx, paths, service, s, read, head.Doc())
 	}
 	return plan{
-		name:    nameLater,
-		compile: func() (compiled, error) { return p.compileNext(ctx, paths, service, s, read, head, expired, vet, m) },
+		name: nameLater,
+		compile: func() (compiled, error) {
+			return p.compileNext(ctx, paths, service, s, read, head, expired, vet, m, e == nil && m == nil)
+		},
 		sign: func(g *gate.Gate, c compiled) (signatures, error) {
 			g.WithFollow(signerChain(ctx, v, fetcher(service, s.Tenant, read), head, c.bases.of(c.grants)))
 			sigs, err := p.signLater(ctx, g, paths, c, en)
@@ -290,7 +292,13 @@ func (p Publisher) checkSavedNext(ctx context.Context, paths localstate.Paths, s
 	if err != nil {
 		return err
 	}
-	src, err := p.nextSources(ctx, service, s, read, head, saved.Doc().Hosts.Len(), move)
+	// The pair that is the head with this device's seal key added, and nothing else, is held to its sources. Any other pair is
+	// held to sources that add no seal key, so that one that carries the seal key beside another change is refused.
+	sealed := head.Doc()
+	sealed.ReadKeys = policy.WithOwnSealKey(sealed.ReadKeys, s)
+	seal, err := policy.Unchanged(sealed, saved.Doc())
+	seal = seal && err == nil
+	src, err := p.nextSources(ctx, service, s, read, head, saved.Doc().Hosts.Len(), move, seal)
 	if err != nil {
 		return err
 	}
@@ -368,9 +376,9 @@ func (p Publisher) OpenVerifier(ctx context.Context, paths localstate.Paths) (si
 	return p.verifier(ctx, paths)
 }
 
-func (p Publisher) compileOverHead(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, read coordinator.Signer, followed policydoc.Parsed, move *CAMove) (out policy.Compiled, heads map[string]policy.Head, bases baseChains, stuck unfollowed, lines chainLines, err error) {
+func (p Publisher) compileOverHead(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, read coordinator.Signer, followed policydoc.Parsed, move *CAMove, seal bool) (out policy.Compiled, heads map[string]policy.Head, bases baseChains, stuck unfollowed, lines chainLines, err error) {
 	out, err = p.compileFile(paths, func(servers []string) (policy.Sources, map[string]policy.Head, error) {
-		src, err := p.nextSources(ctx, service, *s, read, followed, len(servers), move)
+		src, err := p.nextSources(ctx, service, *s, read, followed, len(servers), move, seal)
 		if err != nil {
 			return policy.Sources{}, nil, err
 		}
@@ -380,31 +388,59 @@ func (p Publisher) compileOverHead(ctx context.Context, paths localstate.Paths, 
 	return out, heads, bases, stuck, lines, err
 }
 
-// compileNext refuses a delegation that a host holds and that this device can't vouch for ([Publisher.checkHostDelegations]) before it asks whether the file changes anything, so that a republish of the head is held as well.
-// It signs nothing and opens no key.
-func (p Publisher) compileNext(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, read coordinator.Signer, followed policydoc.Parsed, expired bool, vet func(compiled) error, move *CAMove) (compiled, error) {
+type overCompiled struct {
+	out     policy.Compiled
+	heads   map[string]policy.Head
+	bases   baseChains
+	stuck   unfollowed
+	lines   chainLines
+	removes bool
+	same    bool
+}
+
+// overHead is [Publisher.compileOverHead] with the server that no chain takes left out, held to the service's keys, the host
+// delegations and the dropped hosts before [Publisher.compileNext] asks whether it changes anything.
+func (p Publisher) overHead(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, read coordinator.Signer, followed policydoc.Parsed, move *CAMove, seal bool) (overCompiled, error) {
 	head := followed.Doc()
-	out, heads, bases, stuck, lines, err := p.compileOverHead(ctx, paths, service, s, read, followed, move)
+	out, heads, bases, stuck, lines, err := p.compileOverHead(ctx, paths, service, s, read, followed, move, seal)
 	if err != nil {
-		return compiled{}, err
+		return overCompiled{}, err
 	}
 	// A server with no head to follow was compiled as a first document, which no chain takes.
 	out.Grants = slices.DeleteFunc(out.Grants, func(g policy.HostGrants) bool { _, unfollowable := stuck[g.Server]; return unfollowable })
 	doc := out.Doc
 	if n := doc.Hosts.Len(); n > 0 && (doc.NarrowingKey == "" || doc.SyncKeys.Len() == 0) {
-		return compiled{}, fmt.Errorf("nothing was signed, because the file names %d servers, and the coordination service gave no narrowing or sync key for them", n)
+		return overCompiled{}, fmt.Errorf("nothing was signed, because the file names %d servers, and the coordination service gave no narrowing or sync key for them", n)
 	}
 	if err := p.checkHostDelegations(paths, head, doc); err != nil {
-		return compiled{}, fmt.Errorf("nothing was signed, because %w", err)
+		return overCompiled{}, fmt.Errorf("nothing was signed, because %w", err)
 	}
 	removes, err := p.checkDropped(head, doc)
 	if err != nil {
-		return compiled{}, err
+		return overCompiled{}, err
 	}
 	same, err := policy.Unchanged(head, doc)
 	if err != nil {
+		return overCompiled{}, err
+	}
+	return overCompiled{out: out, heads: heads, bases: bases, stuck: stuck, lines: lines, removes: removes, same: same}, nil
+}
+
+// compileNext refuses a delegation that a host holds and that this device can't vouch for ([Publisher.checkHostDelegations]) before it asks whether the file
+// changes anything, so that a republish of the head is held as well. It signs nothing and opens no admin key.
+func (p Publisher) compileNext(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, read coordinator.Signer, followed policydoc.Parsed, expired bool, vet func(compiled) error, move *CAMove, gain bool) (compiled, error) {
+	head := followed.Doc()
+	r, err := p.overHead(ctx, paths, service, s, read, followed, move, false)
+	if err == nil && gain && r.same && p.gainSealKey(ctx, paths, s, head) {
+		quiet := p
+		quiet.Admin.Out = io.Discard
+		r, err = quiet.overHead(ctx, paths, service, s, read, followed, move, true)
+	}
+	if err != nil {
 		return compiled{}, err
 	}
+	out, heads, bases, stuck, lines, removes, same := r.out, r.heads, r.bases, r.stuck, r.lines, r.removes, r.same
+	doc := out.Doc
 	if same && !p.Republish {
 		if err := p.refuseLagging(head, heads, stuck, lines); err != nil {
 			return compiled{}, err
@@ -500,8 +536,11 @@ func (p Publisher) checkAllKeys(head, doc policydoc.Doc) error {
 
 // nextSources is the 1 owner of when the service's keys are taken, so that a saved pair is held to what a new one would be
 // made from. move is the 1 place that puts the CA fields of a document anywhere but the head's own ([CAMove.setOn]).
-func (p Publisher) nextSources(ctx context.Context, service *svc.Service, s keys.State, read coordinator.Signer, head policydoc.Parsed, servers int, move *CAMove) (policy.Sources, error) {
+func (p Publisher) nextSources(ctx context.Context, service *svc.Service, s keys.State, read coordinator.Signer, head policydoc.Parsed, servers int, move *CAMove, seal bool) (policy.Sources, error) {
 	src := policy.NextSources(s, head.Doc(), head.Hash(), p.Admin.Now(), p.Life)
+	if seal {
+		src.ReadKeys = policy.WithOwnSealKey(src.ReadKeys, s)
+	}
 	if move != nil {
 		if err := move.setOn(&src); err != nil {
 			return policy.Sources{}, err

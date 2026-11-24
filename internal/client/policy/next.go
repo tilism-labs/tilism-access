@@ -46,19 +46,34 @@ func nextReadKeys(s keys.State, head policydoc.List[policydoc.ReadKey], removed 
 	next := make([]policydoc.ReadKey, 0, head.Len()+1)
 	held := false
 	for _, r := range head.All() {
+		own := names.SameKey(r.Key, s.ReadKey)
 		switch {
-		case removed[r.Device] && names.SameKey(r.Key, s.ReadKey):
+		case removed[r.Device] && own:
 			r.Device = s.SignerLabel()
 		case removed[r.Device] || s.IsRemoving(r.Key):
 			continue
 		}
-		held = held || names.SameKey(r.Key, s.ReadKey)
+		held = held || own
 		next = append(next, r)
 	}
 	if s.ReadKeyStaged && !held {
-		next = append(next, policydoc.ReadKey{Key: s.ReadKey, Device: s.SignerLabel()})
+		next = append(next, policydoc.ReadKey{Key: s.ReadKey, Device: s.SignerLabel(), SealKey: s.SealKey})
 	}
 	return policydoc.NewList(next...)
+}
+
+// WithOwnSealKey is reads with the owner state's seal key as the seal_key of this device's read key, where that read key has
+// none. A publish adds it alone, because beside any other change the owner would approve a key change while reading about
+// something else.
+func WithOwnSealKey(reads policydoc.List[policydoc.ReadKey], s keys.State) policydoc.List[policydoc.ReadKey] {
+	out := make([]policydoc.ReadKey, 0, reads.Len())
+	for _, r := range reads.All() {
+		if r.SealKey == "" && names.SameKey(r.Key, s.ReadKey) {
+			r.SealKey = s.SealKey
+		}
+		out = append(out, r)
+	}
+	return policydoc.NewList(out...)
 }
 
 // Unchanged reports whether next holds what head holds, apart from the version, the chain link and the expiry that every

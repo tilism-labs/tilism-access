@@ -3,6 +3,7 @@ package keys
 import (
 	"bytes"
 	"context"
+	"crypto/ecdh"
 	"crypto/rand"
 	"errors"
 	"fmt"
@@ -66,6 +67,8 @@ type Admin struct {
 	Now        func() time.Time
 	// Stores finds the store that seals the read key, and is a test seam: nil means [secretstore.System].
 	Stores secretstore.Finder
+	// SealKeys draws a new seal key, and is a test seam: nil means a P-256 key from crypto/rand.
+	SealKeys func() (*ecdh.PrivateKey, error)
 	// StartReadAgent starts the holder of the unlocked read key for the owner state directory ownerDir, and nil means
 	// [readagent.Start] with this program. The caller clears key.
 	StartReadAgent func(ctx context.Context, getenv func(string) string, ownerDir string, pub ssh.PublicKey, key []byte) error

@@ -97,8 +97,9 @@ const (
 // key closed until the owner has confirmed what it signs.
 type plan struct {
 	name string
-	// compile reads policy.yaml, shows what it changes and asks the owner to confirm it. It signs nothing and opens no key,
-	// and it returns what is signed.
+	// compile reads policy.yaml, shows what it changes, asks the owner to confirm it and returns what is signed. It signs
+	// nothing and opens no admin key, though a later policy's compile may open the read key first to make a seal key
+	// ([Publisher.gainSealKey]).
 	compile func() (compiled, error)
 	sign    func(g *gate.Gate, c compiled) (signatures, error)
 	// announces is that sign says its own touch notice, because it asks other keys before the gate's, and a notice that came
@@ -173,6 +174,8 @@ func (p Publisher) PublishWithHashes(ctx context.Context) (hashes map[string]str
 		if err != nil {
 			return err
 		}
+		// A first publish gains no seal key: it joins in the next publish as its only change ([Publisher.gainSealKey]), which
+		// keeps 1 path that adds a seal key and an approval that shows it alone.
 		var pl plan
 		if later {
 			if err = p.postUnposted(ctx, paths, service, s); err != nil {

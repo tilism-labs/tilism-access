@@ -83,6 +83,9 @@ func Pub() string { return pubOf(fixedKey) }
 // PublicKey is the fixed key as an SSH public key, which is what an admin key of this helper is in a policy.
 func PublicKey() ssh.PublicKey { return publicKeyOf(fixedKey) }
 
+// PrivateKey is the fixed key itself, for a test whose device signs with that key from a key file in place of the helper.
+func PrivateKey() *ecdsa.PrivateKey { return fixedKey }
+
 // OtherPublicKey is the key that [ServeOther] holds, as an SSH public key.
 func OtherPublicKey() ssh.PublicKey { return publicKeyOf(otherKey) }
 
