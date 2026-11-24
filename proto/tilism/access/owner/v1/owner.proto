@@ -10,8 +10,8 @@ option go_package = "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1;own
 // OwnerService is what the owner's CLI and Mac app call. A procedure marked NO_SIDE_EFFECTS takes a read token and every
 // other procedure takes a call token (readauth.md). The coordinator accepts either kind for any procedure of this
 // service when an admin key or a read key of the tenant's stored policy head signed it, expired head or not, and before
-// a head exists only when an admin key of the anchor signed it. GetKeyHandle is the one exception and takes no token.
-// Every call is unary and the caller sends JSON.
+// a head exists only when an admin key of the anchor signed it. GetKeyHandle and SignUp are the exceptions and take no
+// token. Every call is unary and the caller sends JSON.
 service OwnerService {
   // PublishPolicy uploads the next policy document, in the namespace tlmaccess-policy. The coordinator decides from the
   // signatures on the document. A document whose signatures name another namespace, or more than 1, fails the call
@@ -153,6 +153,17 @@ service OwnerService {
   // RevealInvite stores 1 owner device's reveal nonce for a joined invite. It writes, so it has no idempotency level:
   // only reads are NO_SIDE_EFFECTS.
   rpc RevealInvite(RevealInviteRequest) returns (RevealInviteResponse) {}
+  // SignUp makes a managed tenant that already holds its anchor, from a one-use sign-up code, its PKCE verifier and the
+  // signature of each admin key of the anchor over the sign-up claims, in the namespace tlmaccess-signup. It takes no
+  // token, because the call makes the tenant. It spends a code and makes a tenant, so it has no idempotency level: only
+  // reads are NO_SIDE_EFFECTS.
+  rpc SignUp(SignUpRequest) returns (SignUpResponse) {
+    // Anyone can call it, so the request is capped well under the default. The largest legal one is 24 key lines of
+    // 1,024 bytes whose comments are backslashes, which JSON writes in 1,969 bytes each, 16 signatures of 4,096 bytes,
+    // which it writes in 5,466 each, the code, the verifier and the threshold, 135,020 bytes with the names and
+    // separators, and the cap leaves 4,244 bytes over it for the space that a writer may add.
+    option (tilism.access.common.v1.max_request_bytes) = 139264;
+  }
 }
 
 // UploadVerdict is the coordinator's decision on 1 uploaded document or record.
@@ -406,6 +417,9 @@ enum ActivityKind {
   ACTIVITY_KIND_INVITE_CREATED = 12;
   ACTIVITY_KIND_INVITE_CANCELLED = 13;
   ACTIVITY_KIND_CANDIDATE_STORED = 14;
+  // CERT_ISSUED is the owner's view of the cert.issued row of spec/auditlog.md: a routine certificate that the routine
+  // CA issued through the coordinator. Its actor is the agent's name.
+  ACTIVITY_KIND_CERT_ISSUED = 15;
 }
 
 // ActivityEvent names what changed (record IDs, entry counts, a document hash and version) and never copies the edit,
@@ -420,11 +434,16 @@ message ActivityEvent {
   string subject = 4;
   // detail is short text, absent when the event has none.
   optional string detail = 5;
+  // clear holds the cleartext members of the row that the event shows, as spec/auditlog.md "The cleartext members of
+  // each kind" lists them. It is present only on a kind that the section lists, which is CERT_ISSUED, and then holds
+  // every member of that kind and no other. It is checked by ownerv1.CheckClear and counted by ownerv1.EventLen.
+  map<string, string> clear = 6;
 }
 
 message ListActivityRequest {
   optional string after = 1;
-  // kinds limits the page to these kinds, at most 16. It is empty for every kind.
+  // kinds limits the page to these kinds, at most 16. It is empty for every kind except ACTIVITY_KIND_CERT_ISSUED,
+  // which only a list that names it selects.
   repeated ActivityKind kinds = 2;
   // limit is 1 to 1,000.
   uint32 limit = 3;
@@ -825,4 +844,35 @@ message ListCandidateGrantsResponse {
   repeated CandidateGrant grants = 1;
   // next is the cursor for the next page. It is absent at the end of the list.
   optional string next = 2;
+}
+
+message SignUpRequest {
+  // code is the one-use sign-up code that the coordinator's sign-in gave the device: the unpadded URL-safe base64 of 32
+  // bytes, 43 characters.
+  string code = 1;
+  // code_verifier is the PKCE verifier whose S256 challenge the device sent when it started the sign-in, 43 to 128
+  // characters.
+  string code_verifier = 2;
+  // admin_keys are the admin key lines of the anchor, 1 to 16, each of which signs the sign-up claims.
+  repeated string admin_keys = 3;
+  // threshold is the admin threshold of the anchor, 1 to 15.
+  uint32 threshold = 4;
+  // read_keys are the read key lines of the anchor, 1 to 4, which sign the tokens of the owner's calls until the tenant
+  // has a head.
+  repeated string read_keys = 5;
+  // recovery_keys are the key lines that the tenant's first document designates with the kind recovery, 1 to 4, each 1
+  // of admin_keys or a key that the first document adds, and no 2 of 1 identity.
+  repeated string recovery_keys = 6;
+  // sigs are the armored SSHSIG signatures in the namespace tlmaccess-signup over the sign-up claims, 1 by each admin
+  // key, each 1 to 4,096 bytes.
+  repeated bytes sigs = 7;
+}
+
+message SignUpResponse {
+  // tenant is the ID of the tenant that the call made, or of the tenant of the code's provider identity whose stored
+  // anchor is the request's anchor, as the UUID of readauth.md. It is empty when existing_created_at is set.
+  string tenant = 1;
+  // existing_created_at is the time in Unix seconds at which the coordinator made the tenant that the code's provider
+  // identity already holds, when that tenant's stored anchor is not the request's anchor. It is 0 when tenant is set.
+  uint64 existing_created_at = 2;
 }

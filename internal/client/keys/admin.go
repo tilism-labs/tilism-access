@@ -50,7 +50,7 @@ type Admin struct {
 
 	// load makes the gate over the signer of a key config, and a raw signer never leaves it. It is unexported so that
 	// the only callers are [Admin.open], which pins the key it loads, and [Admin.checked].
-	load func(ctx context.Context, c signer.Config) (*gate.Gate, error)
+	load func(ctx context.Context, c signer.Config, ask signer.Ask) (*gate.Gate, error)
 
 	// shared is the read key that [Admin.ShareTokens] keeps for 1 run. It is a pointer so that every copy of the Admin that
 	// the run makes shares it.
@@ -75,7 +75,7 @@ type Admin struct {
 }
 
 func New(getenv func(string) string) Admin {
-	return Admin{Getenv: getenv, load: gate.Load, Now: time.Now}
+	return Admin{Getenv: getenv, load: gate.LoadAsking, Now: time.Now}
 }
 
 func (a Admin) askPassphrase(ctx context.Context, prompt string) ([]byte, error) {
@@ -93,6 +93,12 @@ func (a Admin) say(w io.Writer, format string, args ...any) { _, _ = fmt.Fprintf
 // the place where a swapped sk public file is caught. A key file must still ask for its passphrase, so a passphrase
 // taken off since the key was saved does not go unnoticed.
 func (a Admin) open(ctx context.Context, k Key) (*gate.Gate, ssh.PublicKey, error) {
+	return a.openAsking(ctx, k, nil)
+}
+
+// openAsking is [Admin.open] with ask for the passphrase of a key file ([signer.LoadAsking]), and a nil ask asks as
+// [signer.Load] does.
+func (a Admin) openAsking(ctx context.Context, k Key, ask signer.Ask) (*gate.Gate, ssh.PublicKey, error) {
 	pub, err := names.KeyLine(k.Pub)
 	if err != nil {
 		return nil, nil, fmt.Errorf("the public key recorded for %s: %w", k.Label, err)
@@ -109,7 +115,7 @@ func (a Admin) open(ctx context.Context, k Key) (*gate.Gate, ssh.PublicKey, erro
 			return nil, nil, fmt.Errorf("the key file of %s can't be read: %w", k.Label, err)
 		}
 	}
-	g, err := a.load(ctx, k.Signer)
+	g, err := a.load(ctx, k.Signer, ask)
 	if err != nil {
 		return nil, nil, err
 	}

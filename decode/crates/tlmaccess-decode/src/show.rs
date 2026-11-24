@@ -160,6 +160,21 @@ pub(crate) fn number(value: impl Display) -> Text {
     escape(&value.to_string())
 }
 
+/// `count` and its noun in the form that `count` takes: `3 bundles`, or `1 bundle`. The nouns are without a leading
+/// space.
+pub(crate) fn counted<N: Display + PartialEq + From<u8>>(
+    count: N,
+    singular: &'static str,
+    plural: &'static str,
+) -> Text {
+    let noun = if count == N::from(1) {
+        singular
+    } else {
+        plural
+    };
+    Text::join([number(count), Text::fixed(" "), Text::fixed(noun)])
+}
+
 /// `yes` or `no`.
 pub(crate) fn flag(value: bool) -> Text {
     Text::fixed(if value { "yes" } else { "no" })

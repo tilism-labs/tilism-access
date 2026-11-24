@@ -258,11 +258,12 @@ var callUsesAllowed = allowUses(map[string][]string{
 	},
 	// init runs in a call only as `init owner --label LABEL [--json]`, which parseInit holds it to before any setup runs.
 	// Only init's other forms reach these, and the commands that a call does not run.
-	refusedAt("internal/client/machine/init.go:303") + ", init's 1 form in a call": {
+	refusedAt("internal/client/machine/init.go:319") + ", init's 1 form in a call": {
 		"cmd/tilism/main.go passwdHome os/user.Current",
 		"internal/client/agentdir/setup.go Setup.readyForSSH os.Executable",
 		"internal/client/keys/keygen.go Admin.runKeygen os/exec.CommandContext", "internal/client/keys/keygen.go Admin.runKeygen os.Environ",
 		"internal/client/keys/setup.go Admin.execConfig os/exec.LookPath", "internal/client/keys/setup.go Admin.execConfig path/filepath.Abs",
+		"internal/client/keys/recoverysetup.go Admin.appRecoveryKeys path/filepath.Abs",
 		"internal/client/secretstore/systemdcreds.go systemdCreds.present os/exec.LookPath",
 		"internal/ownerwarn/ownerwarn.go CanWrite os.UserHomeDir", "internal/ownerwarn/ownerwarn.go canWrite path/filepath.Abs",
 	},
@@ -282,14 +283,14 @@ var callUsesAllowed = allowUses(map[string][]string{
 		"internal/client/secretstore/systemdcreds.go systemdCreds.run os/exec.CommandContext",
 		"internal/client/secretstore/systemdcreds.go systemdCreds.run os.Environ",
 	},
-	refusedAt("internal/signer/file.go:103") + ", or through machine.ReadSecret " + refusedAt("internal/client/machine/init.go:303"): {
+	refusedAt("internal/signer/file.go:103") + ", or through machine.ReadSecret " + refusedAt("internal/client/machine/init.go:319"): {
 		"internal/signer/file.go PromptPassphrase os.Stdin", "internal/signer/file.go PromptPassphrase os.Stderr",
 	},
 	refusedAt("internal/signer/file.go:103"): {
 		"internal/signer/file.go runAskpass os/exec.CommandContext", "internal/signer/file.go runAskpass os.Environ",
 		"internal/client/keys/passphrasestore.go Admin.startReadAgent os.Executable",
 	},
-	refusedAt("internal/signer/signer.go:84"): {
+	refusedAt("internal/signer/signer.go:99"): {
 		"internal/signer/file.go askPassphrase os.Stdin", "internal/signer/file.go askPassphrase os.Getenv",
 		"internal/signer/sk.go skSigner.runAdd os/exec.CommandContext", "internal/signer/sk.go skSigner.runAdd os.Stdin",
 		"internal/signer/sk.go skSigner.runAdd os.Environ", "internal/signer/sk.go skSigner.runAdd os.Getenv",

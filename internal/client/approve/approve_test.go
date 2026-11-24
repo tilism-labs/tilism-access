@@ -134,7 +134,9 @@ func TestApproveRefusesBeforeItSigns(t *testing.T) {
 			w.co.list(request(t, edSigner(1), func(r *agentdoc.Request) { r.TS = epochTS - 901 }))
 		}, answer: "y\n", terminal: true, want: agentdoc.ErrWindow},
 		{name: "a request that no agent of the policy signed", setup: func(t *testing.T, w *world) { w.co.list(request(t, edSigner(2), nil)) }, answer: "y\n", terminal: true, want: ErrNotFound},
-		{name: "an answer of n", setup: list, answer: "n\n", terminal: true, want: ErrDeclined, calls: 1, shown: true},
+		// The world's key is an exec helper that batches, and approve still asks: only a batch promises that the helper shows
+		// what it signs.
+		{name: "an answer of n, from an exec helper that batches", setup: list, answer: "n\n", terminal: true, want: ErrDeclined, calls: 1, shown: true},
 		{name: "a head that has lapsed", setup: func(t *testing.T, w *world) {
 			w.co.list(request(t, edSigner(1), func(r *agentdoc.Request) { r.TS = epochTS + 3*3600 - 60 }))
 			w.later(3 * time.Hour)

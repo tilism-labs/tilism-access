@@ -10,7 +10,7 @@ use crate::document::Fault;
 use crate::refusal::Refusal;
 use crate::revocation::authority::{Authority, Judged};
 use crate::revocation::document::{Record, Role};
-use crate::show::{number, sentence_list};
+use crate::show::{counted, number, sentence_list};
 use crate::text::{Text, escape};
 
 /// How many agents the headline names. The details name the agent of every entry.
@@ -87,7 +87,7 @@ fn distinct<'a>(agents: &[&'a str]) -> Vec<&'a str> {
 fn reason(agents: usize) -> Text {
     Text::join([
         Text::fixed("revoke the access of "),
-        entry::counted(agents, " agent", " agents"),
+        counted(agents, "agent", "agents"),
     ])
 }
 

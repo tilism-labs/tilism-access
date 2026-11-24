@@ -211,7 +211,7 @@ func TestInitOwnerWithATokenMakesThisDeviceTheOneThatMadeTheAccount(t *testing.T
 		{"a device whose policy is published", good, "y", false, func(t *testing.T, w *world) {
 			w.withSetupKeys(t)
 			s := w.ownerState(t)
-			s.Published = true
+			s.Published, s.Head = true, &Head{Version: 1, Hash: "sha256:00"}
 			if err := Save(w.paths.Owner, s); err != nil {
 				t.Fatal(err)
 			}
@@ -253,7 +253,7 @@ func TestInitOwnerWithNoTokenPrintsTheAnchorFlagsAndWaits(t *testing.T) {
 	saved := w.withSetupKeys(t)
 	w.initOwnerKeys(t)
 	want := "Your keys are ready. To make your account, give your operator these flags for tlmaccess-coordinator tenant create:\n" +
-		"--anchor-key '" + saved[0].Pub + "' --anchor-key '" + saved[1].Pub + "' --anchor-key '" + saved[2].Pub + "' --anchor-read-key '" + w.ownerState(t).ReadKey + "' --anchor-threshold 1\n" +
+		"--anchor-key '" + saved[0].Pub + "' --anchor-key '" + saved[1].Pub + "' --anchor-key '" + saved[2].Pub + "' --anchor-recovery-key '" + saved[1].Pub + "' --anchor-recovery-key '" + saved[2].Pub + "' --anchor-read-key '" + w.ownerState(t).ReadKey + "' --anchor-threshold 1\n" +
 		"The operator sends back an account token. Then run: tilism init owner --token-file FILE\n"
 	if w.out.String() != want {
 		t.Errorf("init owner with no token printed %q, want %q", w.out, want)
@@ -266,11 +266,25 @@ func TestInitOwnerWithNoTokenPrintsTheAnchorFlagsAndWaits(t *testing.T) {
 func TestAnchorFlagsRefuseAnAnchorThatACoordinatorRefuses(t *testing.T) {
 	w := newWorld(t, "", presence)
 	w.withSetupKeys(t)
-	s := w.ownerState(t)
-	s.ReadKey = ""
-	flags, err := AnchorFlags(s)
-	if !errors.Is(err, policydoc.ErrKey) || flags != "" || !strings.Contains(err.Error(), "--state DIR") {
-		t.Errorf("AnchorFlags = %q, %v, want no flags and an error wrapping %v that names a next step", flags, err, policydoc.ErrKey)
+	full := w.ownerState(t)
+	for _, c := range []struct {
+		name   string
+		change func(*State)
+		is     error
+		next   string
+	}{
+		{"a state with no read key", func(s *State) { s.ReadKey = "" }, policydoc.ErrKey, "--state DIR"},
+		{"a state with no recovery key", func(s *State) { s.Keys = s.Keys[:1] }, errAnchorNoRecoveryKey, "Run tilism init owner in a terminal"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := full
+			s.Keys = slices.Clone(full.Keys)
+			c.change(&s)
+			flags, err := AnchorFlags(s)
+			if !errors.Is(err, c.is) || flags != "" || !strings.Contains(err.Error(), c.next) {
+				t.Errorf("AnchorFlags = %q, %v, want no flags and an error wrapping %v that says %q", flags, err, c.is, c.next)
+			}
+		})
 	}
 }
 

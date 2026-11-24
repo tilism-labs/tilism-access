@@ -11,19 +11,19 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 )
 
-// Anchor is what the owner's tool prints for the operator to make the account from: the admin keys and threshold of the
-// first policy and the read keys of the devices that make the account.
+// Anchor is what the owner's tool prints for the operator to make the account from: the admin keys and threshold of the first
+// policy, the read keys of the devices that make the account, and the owner's recovery keys.
 type Anchor struct {
-	Keys, ReadKeys []string
+	Keys, ReadKeys, RecoveryKeys []string
 	// Threshold is the value of --anchor-threshold; 0 leaves the flag to the coordinator's own default.
 	Threshold int
 }
 
 const anchorHeading = "tenant create:\n"
 
-// ParseAnchor reads the anchor flags out of the output of `tilism init owner` and refuses what it does not understand, such
-// as a line with no --anchor-key. The error for output with no anchor line quotes the end of the output, so a caller redacts
-// any secret out of it first.
+// ParseAnchor reads the anchor flags out of the output of `tilism init owner` and refuses what it does not understand, such as
+// a line with no --anchor-key or no --anchor-recovery-key. The error for output with no anchor line quotes the end of the
+// output, so a caller redacts any secret out of it first.
 func ParseAnchor(output []byte) (Anchor, error) {
 	_, rest, found := strings.Cut(string(output), anchorHeading)
 	if !found {
@@ -44,6 +44,8 @@ func ParseAnchor(output []byte) (Anchor, error) {
 			a.Keys = append(a.Keys, value)
 		case "--anchor-read-key":
 			a.ReadKeys = append(a.ReadKeys, value)
+		case "--anchor-recovery-key":
+			a.RecoveryKeys = append(a.RecoveryKeys, value)
 		case "--anchor-threshold":
 			if a.Threshold, err = strconv.Atoi(value); err != nil || a.Threshold < 1 {
 				return Anchor{}, fmt.Errorf("journey: --anchor-threshold %s is not a count", canon.Quote([]byte(value)))
@@ -55,6 +57,9 @@ func ParseAnchor(output []byte) (Anchor, error) {
 	if len(a.Keys) == 0 {
 		return Anchor{}, errors.New("journey: the anchor line has no --anchor-key")
 	}
+	if len(a.RecoveryKeys) == 0 {
+		return Anchor{}, errors.New("journey: the anchor line has no --anchor-recovery-key, and a tenant that a coordinator makes from v0.2 holds at least 1")
+	}
 	return a, nil
 }
 
@@ -65,6 +70,9 @@ func (a Anchor) args() []string {
 	}
 	for _, k := range a.ReadKeys {
 		args = append(args, "--anchor-read-key", k)
+	}
+	for _, k := range a.RecoveryKeys {
+		args = append(args, "--anchor-recovery-key", k)
 	}
 	if a.Threshold > 0 {
 		args = append(args, "--anchor-threshold", strconv.Itoa(a.Threshold))

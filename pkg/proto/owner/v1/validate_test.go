@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
+	"errors"
 	"reflect"
 	"slices"
 	"strconv"
@@ -103,6 +104,22 @@ func event(actor, subject string, detail *string) *ownerv1.ActivityEvent {
 	return &ownerv1.ActivityEvent{At: 1700000000, Kind: ownerv1.ActivityKind_ACTIVITY_KIND_LOGIN, Actor: actor, Subject: subject, Detail: detail}
 }
 
+func issuedPage(edit func(clear map[string]string)) *ownerv1.ListActivityResponse {
+	clear := map[string]string{
+		"ca":           "SHA256:+7Mp32er4lydoNiApNjjbYQK0PA6q+yZEYhxADwBN3M",
+		"cert":         strings.Repeat("5e", 32),
+		"cert_fp":      "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+		"key_id":       "agent-m",
+		"serial":       "42",
+		"valid_after":  "1700000000",
+		"valid_before": "1700003600",
+	}
+	edit(clear)
+	e := event("agent-m", "cert 42", nil)
+	e.Kind, e.Clear = ownerv1.ActivityKind_ACTIVITY_KIND_CERT_ISSUED, clear
+	return &ownerv1.ListActivityResponse{Events: []*ownerv1.ActivityEvent{e}}
+}
+
 func access(state ownerv1.RequestState, edit func(*ownerv1.AccessRequest)) *ownerv1.AccessRequest {
 	r := &ownerv1.AccessRequest{Request: signed(1), State: state}
 	if state == ownerv1.RequestState_REQUEST_STATE_APPROVED {
@@ -186,6 +203,65 @@ func candidateGrants(rows ...*ownerv1.CandidateGrant) *ownerv1.ListCandidateGran
 	return &ownerv1.ListCandidateGrantsResponse{Grants: rows}
 }
 
+func edLines(t *testing.T, n int) []string {
+	t.Helper()
+	out := make([]string, n)
+	for i := range out {
+		_, priv, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out[i] = keyLine(t, priv.Public())
+	}
+	return out
+}
+
+func fidoTwin(t *testing.T, line string) string {
+	t.Helper()
+	k, _, _, _, err := ssh.ParseAuthorizedKey([]byte(line))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plain struct {
+		Name  string
+		Point []byte
+	}
+	if err := ssh.Unmarshal(k.Marshal(), &plain); err != nil {
+		t.Fatal(err)
+	}
+	twin, err := ssh.ParsePublicKey(ssh.Marshal(struct {
+		Name        string
+		Point       []byte
+		Application string
+	}{ssh.KeyAlgoSKED25519, plain.Point, "ssh:"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(twin)))
+}
+
+func signUpOf(keys []string, edit ...func(*ownerv1.SignUpRequest)) *ownerv1.SignUpRequest {
+	r := &ownerv1.SignUpRequest{
+		Code:         strings.Repeat("A", 43),
+		CodeVerifier: strings.Repeat("v", 43),
+		AdminKeys:    keys[:2],
+		Threshold:    1,
+		ReadKeys:     keys[2:3],
+		RecoveryKeys: keys[:1],
+		Sigs:         repeat([]byte{1}, 2),
+	}
+	for _, e := range edit {
+		e(r)
+	}
+	return r
+}
+
+func withAdminKeys(keys []string, n int) func(*ownerv1.SignUpRequest) {
+	return func(r *ownerv1.SignUpRequest) {
+		r.AdminKeys, r.Sigs = keys[:n], repeat([]byte{1}, n)
+	}
+}
+
 func TestValidateRefusesWhatTheDocsLimit(t *testing.T) {
 	_, edKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -198,6 +274,17 @@ func TestValidateRefusesWhatTheDocsLimit(t *testing.T) {
 	ed, ec := keyLine(t, edKey.Public()), keyLine(t, &ecKey.PublicKey)
 	syncKeys, recordEntries := tagMax(t, policydoc.Doc{}, "SyncKeys"), tagMax(t, bundle.Revocation{}, "Add")
 	adminKeys := tagMax(t, policydoc.Doc{}, "AdminKeys")
+	k := edLines(t, 24)
+	// The rows at 4 and 5 read keys hold the mirror maxAnchorReadKeys of validate.go to the cap of policydoc, which has no
+	// exported constant to name.
+	anchor := policydoc.Anchor{Keys: k[:2], Threshold: 1}
+	if err := policydoc.CheckAnchorReadKeys(anchor, k[2:6]); err != nil {
+		t.Fatalf("policydoc refuses 4 read keys, which the rows below take for the most: %v", err)
+	}
+	if err := policydoc.CheckAnchorReadKeys(anchor, k[2:7]); !errors.Is(err, policydoc.ErrLimit) {
+		t.Fatalf("policydoc takes 5 read keys, which the rows below take for 1 over the most: %v", err)
+	}
+	signUp := func(edit ...func(*ownerv1.SignUpRequest)) *ownerv1.SignUpRequest { return signUpOf(k, edit...) }
 	narrow := func(entries ...*ownerv1.NarrowEntry) *ownerv1.NarrowRequest {
 		return &ownerv1.NarrowRequest{Scope: "tenant", Ca: ed, Ts: 1700000000, Entries: entries}
 	}
@@ -319,6 +406,16 @@ func TestValidateRefusesWhatTheDocsLimit(t *testing.T) {
 		{"event with a subject that is empty", &ownerv1.ListActivityResponse{Events: []*ownerv1.ActivityEvent{event("a", "", nil)}}, "subject"},
 		{"event with a detail that is present and empty", &ownerv1.ListActivityResponse{Events: []*ownerv1.ActivityEvent{event("a", "s", ptr(""))}}, "detail"},
 		{"event 1 character past its limit", &ownerv1.ListActivityResponse{Events: []*ownerv1.ActivityEvent{event("a", "s", ptr(*biggest+"d"))}}, "over the 4096"},
+		{"certificate issuance with every member", issuedPage(func(map[string]string) {}), ""},
+		{"clear on a kind that has no members", &ownerv1.ListActivityResponse{Events: []*ownerv1.ActivityEvent{{At: 1, Kind: ownerv1.ActivityKind_ACTIVITY_KIND_LOGIN, Actor: "a", Subject: "s", Clear: map[string]string{"ca": "x"}}}}, "gives no cleartext"},
+		{"certificate issuance with no clear", &ownerv1.ListActivityResponse{Events: []*ownerv1.ActivityEvent{{At: 1, Kind: ownerv1.ActivityKind_ACTIVITY_KIND_CERT_ISSUED, Actor: "a", Subject: "s"}}}, "clear has 0 members"},
+		{"certificate issuance with a member replaced by another", issuedPage(func(c map[string]string) { delete(c, "cert"); c["extra"] = "x" }), "misses the member cert"},
+		{"certificate issuance with an 8th member", issuedPage(func(c map[string]string) { c["extra"] = "x" }), "clear has 8 members"},
+		{"certificate issuance with a serial that has a leading zero", issuedPage(func(c map[string]string) { c["serial"] = "042" }), "serial is outside"},
+		{"certificate issuance with a cert in upper case", issuedPage(func(c map[string]string) { c["cert"] = strings.Repeat("5E", 32) }), "cert is outside"},
+		{"certificate issuance with a key_id of 129 bytes", issuedPage(func(c map[string]string) { c["key_id"] = strings.Repeat("k", 129) }), "key_id is outside"},
+		{"certificate issuance with 2 bad members names the first in member order", issuedPage(func(c map[string]string) { c["ca"], c["cert"] = "x", "X" }), "member ca is"},
+		{"certificate issuance whose valid_before is not above valid_after", issuedPage(func(c map[string]string) { c["valid_before"] = c["valid_after"] }), "valid_before is not above"},
 		{"page of events at the batch limit", page(128, event("a", "s", biggest)), ""},
 		{"page of events past the batch limit", page(129, event("a", "s", biggest)), "events count"},
 
@@ -334,6 +431,7 @@ func TestValidateRefusesWhatTheDocsLimit(t *testing.T) {
 		{"entry with no shape", narrow(&ownerv1.NarrowEntry{}), "no shape"},
 		{"largest serial", narrow(serial("18446744073709551615")), ""},
 		{"serial with a leading zero", narrow(serial("01")), "serial"},
+		{"serial 0", narrow(serial("0")), "serial"},
 		{"serial past 2^64-1", narrow(serial("18446744073709551616")), "serial"},
 		{"id with a space", narrow(id("a b")), "id"},
 		{"principal of a reserved account", narrow(principal("toor@web1")), "principal"},
@@ -519,6 +617,53 @@ func TestValidateRefusesWhatTheDocsLimit(t *testing.T) {
 		{"page of 1,001 reports", &ownerv1.ListLoginReportsResponse{Reports: repeat(storedReport(1), ownerv1.MaxLimit+1)}, "1001 reports"},
 		{"page of reports past the budget", &ownerv1.ListLoginReportsResponse{Reports: repeat(storedReport(commonv1.MaxLoginsDocBytes), 2)}, "reports count"},
 		{"page of reports with a bad cursor", &ownerv1.ListLoginReportsResponse{Next: ptr("")}, "next"},
+
+		{"sign-up of 2 admin keys, 1 read key and 1 recovery key", signUp(), ""},
+		{"sign-up code of 42 characters", signUp(func(r *ownerv1.SignUpRequest) { r.Code = strings.Repeat("A", 42) }), "code is not"},
+		{"sign-up code with a character outside the URL-safe alphabet", signUp(func(r *ownerv1.SignUpRequest) { r.Code = strings.Repeat("A", 42) + "+" }), "code is not"},
+		{"sign-up code with a bit past its 32 bytes", signUp(func(r *ownerv1.SignUpRequest) { r.Code = strings.Repeat("A", 42) + "B" }), "code is not"},
+		{"sign-up verifier of 42 characters", signUp(func(r *ownerv1.SignUpRequest) { r.CodeVerifier = strings.Repeat("v", 42) }), "code_verifier is 42"},
+		{"sign-up verifier of 128 characters", signUp(func(r *ownerv1.SignUpRequest) { r.CodeVerifier = strings.Repeat("v", 128) }), ""},
+		{"sign-up verifier of 129 characters", signUp(func(r *ownerv1.SignUpRequest) { r.CodeVerifier = strings.Repeat("v", 129) }), "code_verifier is 129"},
+		{"sign-up verifier of every unreserved punctuation mark", signUp(func(r *ownerv1.SignUpRequest) { r.CodeVerifier = strings.Repeat("-._~", 11) }), ""},
+		{"sign-up verifier that RFC 7636 gives as its example, with upper case and digits", signUp(func(r *ownerv1.SignUpRequest) { r.CodeVerifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk" }), ""},
+		{"sign-up verifier with a character outside the unreserved set", signUp(func(r *ownerv1.SignUpRequest) { r.CodeVerifier = strings.Repeat("v", 42) + "+" }), "not a letter"},
+
+		{"sign-up with no admin keys", signUp(func(r *ownerv1.SignUpRequest) { r.AdminKeys, r.Sigs = nil, nil }), "0 admin_keys"},
+		{"sign-up with the most admin keys", signUp(withAdminKeys(k, adminKeys)), ""},
+		{"sign-up with more admin keys than a policy holds", signUp(withAdminKeys(k, adminKeys+1)), "17 admin_keys"},
+		{"sign-up with an admin key that is no key line", signUp(func(r *ownerv1.SignUpRequest) { r.AdminKeys = []string{"junk", k[1]} }), "admin_keys 0"},
+		{"sign-up with a threshold of 0", signUp(func(r *ownerv1.SignUpRequest) { r.Threshold = 0 }), "threshold 0"},
+		{"sign-up with the largest threshold", signUp(func(r *ownerv1.SignUpRequest) { r.Threshold = bundle.MaxThreshold }), ""},
+		{"sign-up with a threshold above the largest", signUp(func(r *ownerv1.SignUpRequest) { r.Threshold = bundle.MaxThreshold + 1 }), "threshold 16"},
+
+		{"sign-up with no read keys", signUp(func(r *ownerv1.SignUpRequest) { r.ReadKeys = nil }), "0 read_keys"},
+		{"sign-up with 4 read keys", signUp(func(r *ownerv1.SignUpRequest) { r.ReadKeys = k[2:6] }), ""},
+		{"sign-up with 5 read keys", signUp(func(r *ownerv1.SignUpRequest) { r.ReadKeys = k[2:7] }), "5 read_keys"},
+		{"sign-up with a read key that is no key line", signUp(func(r *ownerv1.SignUpRequest) { r.ReadKeys = []string{ed, "junk"} }), "read_keys 1"},
+
+		{"sign-up with no recovery keys", signUp(func(r *ownerv1.SignUpRequest) { r.RecoveryKeys = nil }), "0 recovery_keys"},
+		{"sign-up with the most recovery keys", signUp(func(r *ownerv1.SignUpRequest) { r.RecoveryKeys = k[6 : 6+bundle.MaxRecoveryKeys] }), ""},
+		{"sign-up with more recovery keys than a policy holds", signUp(func(r *ownerv1.SignUpRequest) { r.RecoveryKeys = k[6 : 7+bundle.MaxRecoveryKeys] }), "5 recovery_keys"},
+		{"sign-up with a recovery key that is no key line", signUp(func(r *ownerv1.SignUpRequest) { r.RecoveryKeys = []string{"junk"} }), "recovery_keys 0"},
+		{"sign-up with a recovery key that is no admin key", signUp(func(r *ownerv1.SignUpRequest) { r.RecoveryKeys = k[6:7] }), ""},
+		{"sign-up with a recovery key that is an admin key with another comment", signUp(func(r *ownerv1.SignUpRequest) { r.RecoveryKeys = []string{k[0] + " laptop"} }), ""},
+		{"sign-up with 1 recovery key twice", signUp(func(r *ownerv1.SignUpRequest) { r.RecoveryKeys = []string{k[6], k[6]} }), "identity of an earlier"},
+		{"sign-up with a recovery key and its FIDO twin", signUp(func(r *ownerv1.SignUpRequest) { r.RecoveryKeys = []string{k[6], fidoTwin(t, k[6])} }), "identity of an earlier"},
+		{"sign-up with a recovery key that is the FIDO twin of an admin key", signUp(func(r *ownerv1.SignUpRequest) { r.RecoveryKeys = []string{fidoTwin(t, k[0])} }), "is no admin key"},
+
+		{"sign-up with fewer signatures than admin keys", signUp(func(r *ownerv1.SignUpRequest) { r.Sigs = r.Sigs[:1] }), "1 sigs for 2"},
+		{"sign-up with more signatures than admin keys", signUp(func(r *ownerv1.SignUpRequest) { r.Sigs = repeat([]byte{1}, 3) }), "3 sigs for 2"},
+		{"sign-up with an empty signature", signUp(func(r *ownerv1.SignUpRequest) { r.Sigs = [][]byte{{1}, {}} }), "sig 1"},
+		{"sign-up with a signature of 4,096 bytes", signUp(func(r *ownerv1.SignUpRequest) { r.Sigs = [][]byte{make([]byte, commonv1.MaxSigBytes), {1}} }), ""},
+		{"sign-up with a signature of 4,097 bytes", signUp(func(r *ownerv1.SignUpRequest) { r.Sigs = [][]byte{{1}, make([]byte, commonv1.MaxSigBytes+1)} }), "sig 1"},
+
+		{"sign-up answer with a tenant", &ownerv1.SignUpResponse{Tenant: handleTenant}, ""},
+		{"sign-up answer with the creation time of another tenant", &ownerv1.SignUpResponse{ExistingCreatedAt: canon.MaxSafeInt}, ""},
+		{"sign-up answer with a creation time past 2^53-1", &ownerv1.SignUpResponse{ExistingCreatedAt: canon.MaxSafeInt + 1}, "existing_created_at"},
+		{"sign-up answer with a tenant and a creation time", &ownerv1.SignUpResponse{Tenant: handleTenant, ExistingCreatedAt: 1}, "exactly when"},
+		{"sign-up answer with neither", &ownerv1.SignUpResponse{}, "exactly when"},
+		{"sign-up answer with a tenant that is not a UUID", &ownerv1.SignUpResponse{Tenant: "home"}, "tenant is not"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

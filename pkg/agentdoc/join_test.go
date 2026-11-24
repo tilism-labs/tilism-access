@@ -35,8 +35,11 @@ func TestVerifyInviteAcceptsOnlyAnAdminsSignatureInItsNamespaceForItsTenant(t *t
 				t.Fatal(err)
 			}
 			got, err := VerifyInvite(t.Context(), v, []ssh.PublicKey{seededSigner(t, seedAdmin).PublicKey()}, row.tenant, raw, sig)
-			if !errors.Is(err, row.want) || (row.want == nil && !bytes.Equal(encode(t, got.Invite()), raw)) {
+			if !errors.Is(err, row.want) {
 				t.Errorf("got %+v and %v, want %v", got, err, row.want)
+			}
+			if inv, ok := got.Invite(); row.want == nil && (!ok || !bytes.Equal(encode(t, inv), raw)) {
+				t.Errorf("the verified invite is %+v and %v, and its bytes are not the payload's", inv, ok)
 			}
 		})
 	}

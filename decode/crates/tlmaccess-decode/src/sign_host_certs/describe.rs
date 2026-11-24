@@ -9,8 +9,8 @@ use crate::certificate::Certificate;
 use crate::certificate_describe;
 use crate::description::{Description, Detail};
 use crate::refusal::Refusal;
-use crate::show::{joined, number};
-use crate::sign_publish::describe::{self as publish, Parts, counted, naming};
+use crate::show::{counted, joined, number};
+use crate::sign_publish::describe::{self as publish, Parts, naming};
 use crate::text::{Text, escape};
 
 /// Builds the description of the request, where `stored` is the version of the policy that this machine holds. The

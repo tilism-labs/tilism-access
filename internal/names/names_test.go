@@ -81,6 +81,14 @@ func TestNameGrammarsRefuseWhatSshdOrSudoReadAsSyntax(t *testing.T) {
 		{"a 16-byte ID in upper case", ValidHex16, strings.Repeat("0F", 16), false},
 		{"a 16-byte ID of 31 digits", ValidHex16, strings.Repeat("a", 31), false},
 
+		{"a decimal of 2^64-1", ValidDecimal, "18446744073709551615", true},
+		{"a decimal that is 0", ValidDecimal, "0", true},
+		{"a decimal that is empty", ValidDecimal, "", false},
+		{"a decimal with a leading zero", ValidDecimal, "01", false},
+		{"a decimal with a sign", ValidDecimal, "+1", false},
+		{"a decimal of 2^64", ValidDecimal, "18446744073709551616", false},
+		{"a decimal longer than 2^64-1", ValidDecimal, strings.Repeat("1", 21), false},
+
 		{"a CI token", ValidCIToken, "ghs_Ab0-9_x.Y", true},
 		{"a CI token of 256 bytes", ValidCIToken, strings.Repeat("a", MaxCIToken), true},
 		{"a CI token that is empty", ValidCIToken, "", false},

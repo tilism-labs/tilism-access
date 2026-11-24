@@ -50,7 +50,7 @@ use crate::document::{Fault as DocumentFault, decoded};
 use crate::head::BundleHead;
 use crate::names::hash_text;
 use crate::policy::{Doc as PolicyDoc, Stored as StoredPolicy};
-use crate::refusal::{BundleChainFault, BundleTieFault, Refusal, TiedPolicy};
+use crate::refusal::{BundleChainFault, Refusal, TiedPolicy};
 use crate::request::Context;
 use crate::sshsig::Request;
 
@@ -59,17 +59,14 @@ use crate::sshsig::Request;
 ///
 /// # Errors
 ///
-/// [`Refusal::Grants`] for a message that is not a grants document that the reader accepts, [`Refusal::BundleTie`] for a
-/// document that is not the stored policy's or a call with no stored policy, [`Refusal::StoredPolicy`] for a stored
-/// policy that is not what its head says, [`Refusal::BundleChain`] for a document that has expired,
-/// [`Refusal::StoredBundle`] for a stored grants document that is not what its head says, and the refusal that the
-/// context's store gives when it fails.
+/// [`Refusal::Grants`] for a message that is not a grants document that the reader accepts,
+/// [`Refusal::BundleNoPolicy`] for a call with no stored policy, [`Refusal::BundleTie`] for a document that is not the
+/// stored policy's, [`Refusal::StoredPolicy`] for a stored policy that is not what its head says,
+/// [`Refusal::BundleChain`] for a document that has expired, [`Refusal::StoredBundle`] for a stored grants document that
+/// is not what its head says, and the refusal that the context's store gives when it fails.
 pub(crate) fn describe(context: &Context, request: &Request<'_>) -> Result<Decoded, Refusal> {
     let next = read_request(request)?;
-    let policy = context.policy.as_ref().ok_or(Refusal::BundleTie(
-        TiedPolicy::Stored,
-        BundleTieFault::NoPolicy,
-    ))?;
+    let policy = context.policy.as_ref().ok_or(Refusal::BundleNoPolicy)?;
     let described = describe_under(
         context,
         next,

@@ -45,7 +45,7 @@ func TestNewPassphraseIsAskedAgainOnceAfterAShortOrDifferentAnswer(t *testing.T)
 
 func TestKeyStepAsksAKeyFilePassphraseOnce(t *testing.T) {
 	w := newWorld(t, "", presence)
-	w.admin.load = gate.Load
+	w.admin.load = gate.LoadAsking
 	handle, err := handleFile(false)
 	if err != nil {
 		t.Fatal(err)

@@ -163,6 +163,14 @@ func (s State) signerIndex() int {
 	return slices.IndexFunc(s.Keys, func(k Key) bool { return k.Kind == kindRecovery && usable(k) })
 }
 
+// HelperSignsAlone reports whether a publish after the first is signed by an exec helper alone, so that the helper's own
+// approval is the only place that the owner reads what is signed. A first publish is never signed by the helper alone,
+// because it waits for the recovery keys.
+func (s State) HelperSignsAlone() bool {
+	i := s.signerIndex()
+	return i >= 0 && s.Keys[i].Signer.CanBatch()
+}
+
 func (s State) SignerLabel() string {
 	if i := s.signerIndex(); i >= 0 {
 		return s.Keys[i].Label

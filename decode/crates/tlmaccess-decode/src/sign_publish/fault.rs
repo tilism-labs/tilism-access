@@ -4,8 +4,8 @@
 
 use std::fmt;
 
-use super::describe::counted;
 use crate::policy::describe::need::Shortfall;
+use crate::show::counted;
 use crate::text::Quoted;
 
 /// What a `sign-publish` request breaks that is a rule of the request and no fault of a document.

@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"io"
 	"io/fs"
@@ -13,6 +14,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"golang.org/x/crypto/ssh"
@@ -24,17 +26,68 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
 )
 
-const appKeyHeading = "`tilism init owner --signer-cmd CMD --label LABEL --pub FILE --json`"
+const appKeyHeading = "`tilism init owner --signer-cmd CMD --label LABEL --pub FILE --recovery-pub FILE --recovery-pub FILE --json`"
 
 func (w *world) initAppKey(t *testing.T, label, pubFile string, extra ...string) error {
+	t.Helper()
+	return w.initAppKeys(t, label, pubFile, w.appRecoveryPubs(t, "app", appRecoveryPrefix), extra...)
+}
+
+func (w *world) initAppKeys(t *testing.T, label, pubFile string, recoveryPubs [2]string, extra ...string) error {
 	t.Helper()
 	w.admin.Terminal, w.admin.StderrTerminal = false, false
 	m := machine.New(w.admin.Getenv)
 	m.Out = w.out
 	m.Setups[machine.Owner] = w.admin.OwnerSetup
-	args := append([]string{"owner", "--signer-cmd", helper(t), "--label", label, "--pub", pubFile}, extra...)
-	return m.Init(t.Context(), args)
+	args := []string{"owner", "--signer-cmd", helper(t), "--label", label, "--pub", pubFile}
+	for _, f := range recoveryPubs {
+		args = append(args, "--recovery-pub", f)
+	}
+	return m.Init(t.Context(), append(args, extra...))
 }
+
+const appRecoveryPassphrase = "the passphrase that the app showed once"
+
+// sealedRecoveryFiles caches the sealed recovery key files by the key's name, because bcrypt takes a second under the
+// race detector.
+var sealedRecoveryFiles = struct {
+	sync.Mutex
+	files map[string][]byte
+}{files: map[string][]byte{}}
+
+func sealedRecoveryFile(t *testing.T, name string) []byte {
+	t.Helper()
+	sealedRecoveryFiles.Lock()
+	defer sealedRecoveryFiles.Unlock()
+	if f, ok := sealedRecoveryFiles.files[name]; ok {
+		return f
+	}
+	block, err := ssh.MarshalPrivateKeyWithPassphrase(signertest.Key(name), "", []byte(appRecoveryPassphrase))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := pem.EncodeToMemory(block)
+	sealedRecoveryFiles.files[name] = f
+	return f
+}
+
+func (w *world) appRecoveryPubs(t *testing.T, dir, prefix string) [2]string {
+	t.Helper()
+	var out [2]string
+	for i, role := range recoveryLabels {
+		pub, err := ssh.NewPublicKey(&signertest.Key(prefix + role).PublicKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		file := filepath.Join(filepath.Dir(w.paths.Owner), dir, role)
+		writeFile(t, file, string(sealedRecoveryFile(t, prefix+role)))
+		writeFile(t, file+".pub", keyLine(pub)+" "+role+"\n")
+		out[i] = file + ".pub"
+	}
+	return out
+}
+
+const appRecoveryPrefix = "the app's "
 
 func pubFileOfSSH(t *testing.T, pk ssh.PublicKey) string {
 	t.Helper()
@@ -143,6 +196,12 @@ func TestInitOwnerInACallWithoutJSONNamesNoStepThatACallRefuses(t *testing.T) {
 	}
 }
 
+func withRecoveryPubs(pubs func(t *testing.T, w *world) [2]string) func(t *testing.T, w *world, label string) error {
+	return func(t *testing.T, w *world, label string) error {
+		return w.initAppKeys(t, label, helperPubFile(t), pubs(t, w), "--json")
+	}
+}
+
 func answeringPub(line string) serveFunc {
 	return func(_ []string, _ io.Reader, out, _ io.Writer) int {
 		_, _ = io.WriteString(out, line+"\n")
@@ -190,8 +249,36 @@ func TestInitOwnerWithTheAppsKeyRefusals(t *testing.T) {
 		{name: "a device whose key of this name is another key", label: "laptop", is: errOtherKey, prepare: func(t *testing.T, w *world) { w.withKey(t) }},
 		{name: "a device whose policy is published", label: "mac", is: errPublished, prepare: func(t *testing.T, w *world) {
 			w.withBothKeys(t)
-			w.setState(t, func(s *State) { s.Published = true })
+			w.setState(t, func(s *State) { s.Published, s.Head = true, &Head{Version: 1, Hash: "sha256:00"} })
 		}},
+		{name: "a --recovery-pub that is no public file's name", label: "mac", text: "--recovery-pub names the public file of a recovery key file",
+			run: withRecoveryPubs(func(t *testing.T, w *world) [2]string {
+				pubs := w.appRecoveryPubs(t, "app", appRecoveryPrefix)
+				return [2]string{pubs[0], strings.TrimSuffix(pubs[1], ".pub")}
+			})},
+		{name: "a recovery key file that the reader refuses", label: "mac", text: "is not one that tilism init --recover reads",
+			run: withRecoveryPubs(func(t *testing.T, w *world) [2]string {
+				pubs := w.appRecoveryPubs(t, "app", appRecoveryPrefix)
+				block, err := ssh.MarshalPrivateKey(appRecoveryKey(recoveryLabels[1]), "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				writeFile(t, strings.TrimSuffix(pubs[1], ".pub"), string(pem.EncodeToMemory(block)))
+				return pubs
+			})},
+		{name: "the app's 2 recovery key files are 1 key", label: "mac", is: errAppKeysAreOne, text: "as its recovery-1 key and as its recovery-2 key",
+			run: withRecoveryPubs(func(t *testing.T, w *world) [2]string {
+				pubs := w.appRecoveryPubs(t, "app", appRecoveryPrefix)
+				return [2]string{pubs[0], pubs[0]}
+			})},
+		{name: "a second run with other recovery key files", label: "mac", is: errOtherRecoveryKeys,
+			prepare: func(t *testing.T, w *world) {
+				if err := w.initAppKey(t, "mac", helperPubFile(t), "--json"); !errors.Is(err, machine.ErrSetupWaiting) {
+					t.Fatalf("the first run = %v, want the setup to wait for the account token", err)
+				}
+				w.out.Reset()
+			},
+			run: withRecoveryPubs(func(t *testing.T, w *world) [2]string { return w.appRecoveryPubs(t, "other", "another ") })},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -269,6 +356,18 @@ func TestInitOwnerWithTheAppsKeyMatchesJSONMd(t *testing.T) {
 	}
 	if signed, err := signertest.Signing(signLog); err != nil || len(signed) != 1 {
 		t.Errorf("the helper signed %v (%v), want 1 key check from the first run and none from the second", signed, err)
+	}
+	var want []Key
+	for i, pubFile := range w.appRecoveryPubs(t, "app", appRecoveryPrefix) {
+		pub, err := ssh.NewPublicKey(&appRecoveryKey(recoveryLabels[i]).PublicKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want = append(want, Key{Label: recoveryLabels[i], Pub: keyLine(pub), Storage: signer.StorageSoftware, Kind: kindRecovery,
+			Signer: signer.Config{Kind: signer.KindFile, Path: strings.TrimSuffix(pubFile, ".pub")}})
+	}
+	if got := w.ownerState(t).Keys[1:]; !reflect.DeepEqual(got, want) {
+		t.Errorf("the state holds the recovery keys %+v, want the app's 2 key files %+v", got, want)
 	}
 	w.out.Reset()
 	if err := w.initAppKey(t, "mac", pubFile); !errors.Is(err, machine.ErrSetupWaiting) || !strings.Contains(w.asExample(t, w.out.String()), example.AnchorFlags+"\n") {

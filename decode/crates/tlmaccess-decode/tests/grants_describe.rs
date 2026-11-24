@@ -393,10 +393,7 @@ fn a_grants_document_is_refused_unless_it_is_tied_to_the_stored_policy() {
     rows.is(
         "no stored policy, whatever the store holds",
         run(&Doc::base().text(), None, &Store::Empty, FRESH).err(),
-        Some(Refusal::BundleTie(
-            TiedPolicy::Stored,
-            BundleTieFault::NoPolicy,
-        )),
+        Some(Refusal::BundleNoPolicy),
     );
     let reordered = Doc::base().with("admin_keys", strings(&[ADMIN_3, ADMIN_1, ADMIN_2]));
     rows.holds(

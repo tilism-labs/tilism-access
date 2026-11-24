@@ -38,6 +38,10 @@ type Config struct {
 	Pub string `json:"pub,omitempty"`
 }
 
+// CanBatch reports whether the signer that [Load] makes for c may have a batch, which only an exec helper does. It does
+// not say that the helper has the subcommands, and one that has none answers [ErrBatchUnsupported].
+func (c Config) CanBatch() bool { return c.Kind == KindExec || c.Kind == KindExecLegacy }
+
 // Errors that a caller tells apart with [errors.Is]. None of their messages holds key material, and what a helper
 // printed on stderr only ever appears quoted and cut to 4 KiB.
 var (
@@ -57,13 +61,24 @@ var (
 // Load returns the signer for c, bound to ctx, which must not be used after ctx ends. An exec signer refuses a helper `pub` key other than c.Pub, so a swapped helper
 // cannot become a different admin key. Under a ctx from [WithCallbacks], Load takes only an exec config whose command names no program ([CheckCallbackConfig]), and others
 // are [ErrCallbackOnly].
-func Load(ctx context.Context, c Config) (ssh.Signer, error) {
+func Load(ctx context.Context, c Config) (ssh.Signer, error) { return LoadAsking(ctx, c, nil) }
+
+// Ask answers a question for the passphrase of a key file, after showing prompt. [LoadAsking] zeroes what it returns once the
+// key is parsed.
+type Ask func(ctx context.Context, prompt string) ([]byte, error)
+
+// LoadAsking is [Load] with ask in place of the terminal and the SSH_ASKPASS program for the passphrase of an encrypted key
+// file. ask is called once and only for an encrypted key file, and a nil ask is Load's.
+func LoadAsking(ctx context.Context, c Config, ask Ask) (ssh.Signer, error) {
 	if err := CheckCallbackConfig(ctx, c); err != nil {
 		return nil, err
 	}
+	if ask == nil {
+		ask = askPassphrase
+	}
 	switch c.Kind {
 	case KindFile:
-		return loadFile(ctx, c, askPassphrase)
+		return loadFile(ctx, c, ask)
 	case KindExec, KindExecLegacy:
 		s, err := loadExec(ctx, c)
 		if err != nil {

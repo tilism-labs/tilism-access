@@ -858,6 +858,9 @@ func newWorld(t *testing.T, fault string, mutate func(*keys.State), opts ...worl
 	}
 	w.admin = keys.New(getenv)
 	w.admin.Terminal, w.admin.In, w.admin.Out, w.admin.Err = true, strings.NewReader("y\n"), w.out, w.out
+	w.admin.Passphrase = func(prompt string) ([]byte, error) {
+		return signer.ReadPassphrase(context.Background(), prompt, false, os.Getenv)
+	}
 	if w.paths, err = localstate.Resolve(getenv, "", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -944,6 +947,18 @@ func (w *world) asked(t *testing.T) []string {
 		t.Fatal(err)
 	}
 	return got
+}
+
+func (w *world) signedSince(t *testing.T, n int) []string {
+	t.Helper()
+	noBatch := w.helper.settings[signertest.FaultEnv] == signertest.FaultNoBatch
+	var signed []string
+	for i, sub := range w.asked(t) {
+		if i >= n && (!noBatch || !strings.HasPrefix(sub, "sign-")) {
+			signed = append(signed, sub)
+		}
+	}
+	return signed
 }
 
 const policyFile = "policy.yaml"

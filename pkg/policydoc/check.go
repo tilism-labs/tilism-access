@@ -188,16 +188,16 @@ func adminsChange(head, next Doc) bool {
 	return next.AdminThreshold != head.AdminThreshold || !slices.Equal(adminView(head), adminView(next))
 }
 
-// kindRecovery is the kind of an admin key that is a recovery key. It is the owner's signed designation of the key's
+// KindRecovery is the kind of an admin key that is a recovery key. It is the owner's signed designation of the key's
 // role, and no claim about its storage.
-const kindRecovery = "recovery"
+const KindRecovery = "recovery"
 
 // RecoveryKeys are the key lines of d's admin keys of kind recovery, in the order of the document. A document with none
 // gives an empty list, which an absent `recovery_keys` equals.
 func (d Doc) RecoveryKeys() []string {
 	var lines []string
 	for _, k := range d.AdminKeys.All() {
-		if k.Kind == kindRecovery {
+		if k.Kind == KindRecovery {
 			lines = append(lines, k.Key)
 		}
 	}

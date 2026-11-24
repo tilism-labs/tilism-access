@@ -247,6 +247,7 @@ func TestAChangeThatCouldNotBeKeptIsNoWaitingChange(t *testing.T) {
 	t.Parallel()
 	w := thresholdTwoWorld(t)
 	w.writePolicy(t, breakGlassFile(t))
+	w.helper.withoutBatches(t)
 	w.admin.In = hookedReader{strings.NewReader("y\n"), func() { _ = os.Mkdir(w.storeFile(), 0o700) }}
 	requests := len(w.co.requests)
 	err := w.publish(t)
@@ -321,6 +322,7 @@ func TestAChangeOverTheCapIsKeptWithoutItsDocumentsAndNeverRefused(t *testing.T)
 		w.phonePublishes(t, func(d *policydoc.Doc) { d.AdminThreshold = 2; withoutAdmin(d, "backup-2") })
 		w.writePolicy(t, "hosts: {web1: {}}\nroutine_sync_hours: 24\n")
 		w.out.Reset()
+		w.helper.withoutBatches(t)
 		var shown string
 		w.admin.In = hookedReader{strings.NewReader("y\n"), func() {
 			if shown == "" {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	"golang.org/x/crypto/ssh"
 
@@ -55,7 +56,7 @@ func (a Admin) recoveryKeys(ctx context.Context, in *bufio.Reader, dir string, s
 		if err != nil {
 			return err
 		}
-		if err := a.checkRecoveryFile(cfg.Path); err != nil {
+		if _, err := a.checkRecoveryFile(cfg.Path); err != nil {
 			return err
 		}
 		k, err := a.checked(ctx, label, cfg, keyFileTypes)
@@ -79,23 +80,48 @@ func (a Admin) recoveryKeys(ctx context.Context, in *bufio.Reader, dir string, s
 }
 
 // checkRecoveryFile holds the recovery key file at path and its public file to what `init --recover` accepts
-// ([recoverykey.Check]) before the key is designated. Otherwise a file could sign the key list and then be refused on the day
-// that it is needed.
-func (a Admin) checkRecoveryFile(path string) error {
+// ([recoverykey.Check]) before the key is designated, and returns the key that both hold. Otherwise a file could sign the key
+// list and then be refused on the day that it is needed.
+func (a Admin) checkRecoveryFile(path string) (ssh.PublicKey, error) {
 	raw, err := readRegular(path, MaxKeyFile)
 	if err != nil {
-		return fmt.Errorf("the recovery key file %s: %w. Move it away, and run %s again to make a new one", path, err, a.command)
+		return nil, fmt.Errorf("the recovery key file %s: %w. Move it away, and run %s again to make a new one", path, err, a.command)
 	}
 	defer clear(raw)
 	pubRaw, _, err := readPublicFile(path + ".pub")
 	if err != nil {
-		return fmt.Errorf("%w. Move %s and its public file away, and run %s again to make a new one", err, path, a.command)
+		return nil, fmt.Errorf("%w. Move %s and its public file away, and run %s again to make a new one", err, path, a.command)
 	}
-	if _, err := recoverykey.Check(raw, pubRaw); err != nil {
-		return fmt.Errorf("the recovery key file %s is not one that %s reads: %w. Move it and its public file away, and run %s again to make a new one",
+	pub, err := recoverykey.Check(raw, pubRaw)
+	if err != nil {
+		return nil, fmt.Errorf("the recovery key file %s is not one that %s reads: %w. Move it and its public file away, and run %s again to make a new one",
 			path, recoverCommand, err, a.command)
 	}
-	return nil
+	return pub, nil
+}
+
+// appRecoveryKeys are the recovery keys of the app's key step from the 2 --recovery-pub files, each signed by the key file
+// beside it without ".pub" and held to [Admin.checkRecoveryFile] before anything is signed or saved. No key check signs
+// here, because the passphrase is the app's to give.
+func (a Admin) appRecoveryKeys(pubFiles [2]string) ([]Key, error) {
+	out := make([]Key, len(pubFiles))
+	for i, pubFile := range pubFiles {
+		path, ok := strings.CutSuffix(pubFile, ".pub")
+		if !ok {
+			return nil, fmt.Errorf("--recovery-pub names the public file of a recovery key file, which is the key file's name with .pub added, and %s is not one", pubFile)
+		}
+		path, err := filepath.Abs(path)
+		if err != nil {
+			return nil, fmt.Errorf("keys: %w", err)
+		}
+		pub, err := a.checkRecoveryFile(path)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = Key{Label: recoveryLabels[i], Pub: keyLine(pub), Storage: signer.StorageSoftware, Kind: kindRecovery,
+			Signer: signer.Config{Kind: signer.KindFile, Path: path}}
+	}
+	return out, nil
 }
 
 // recoveryPassphrase returns the passphrase only once the owner has confirmed that it is saved, because a key made under a

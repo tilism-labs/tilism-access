@@ -8,7 +8,7 @@ A row is a JSON object in the canonical form of `canonical-form.md`, with the li
 
 | Field | Type | Presence | Limits | Meaning |
 |---|---|---|---|---|
-| `actor` | string | required | 1 to 256 bytes of UTF-8 | Who acted, as the coordinator records it, such as an agent's name, `owner`, `operator`, `console`, a host's name, or the key ID of a login's certificate. A reader decides nothing from it. |
+| `actor` | string | required | 1 to 256 bytes of UTF-8 | Who acted, as the coordinator records it, such as an agent's name, `owner`, `operator`, `console`, a host's name, the key ID of a login's certificate, or `delegation/` and a delegation ID. A reader decides nothing from it. |
 | `clear` | object | optional | the members its `kind` defines below | The cleartext members of the event that a reader may check, which the hash covers. Absent when the kind defines none, and never an empty object. |
 | `detail` | string | required | standard base64 with padding, at most 98,304 bytes | The sealed detail exactly as the coordinator stores it, which only the coordinator can open. The hash covers the sealed bytes, so verifying a row needs no key and still works after the tenant's data key is deleted. |
 | `id` | string | required | 36 characters: lower-case hexadecimal in the 8-4-4-4-12 form of a UUID | The row's ID. The sealed detail is bound to it. |

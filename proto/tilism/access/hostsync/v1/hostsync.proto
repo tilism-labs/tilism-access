@@ -109,6 +109,10 @@ message FetchRequest {
   string nonce = 4;
   // hold asks the coordinator to wait for news instead of answering with the proof at once.
   bool hold = 5;
+  // audience is the audience that the host writes for its tenant and its coordination service (spec/readauth.md, "The
+  // audience"), at most 224 bytes. The sync proof is for it. It is absent for the first coordination service, which an
+  // older host sends, and present and empty is refused.
+  optional string audience = 6;
 }
 
 // Proof is the sync proof and its signature: proof holds the exact canonical bytes that the sync key

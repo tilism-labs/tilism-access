@@ -174,6 +174,8 @@ func TestTheLargestDocumentOfEachKindFitsItsCap(t *testing.T) {
 		{"ask", encode(t, largestAsk()), MaxAsk, func(b []byte) error { _, err := DecodeAsk(b); return err }},
 		{"invite", encode(t, largestInvite(t)), MaxInvite, func(b []byte) error { _, err := DecodeInvite(b); return err }},
 		{"join", encode(t, largestJoin(t)), MaxJoin, func(b []byte) error { _, err := DecodeJoin(b); return err }},
+		{"device invite", encode(t, largestDeviceInvite(t)), MaxDeviceInvite, func(b []byte) error { _, err := DecodeDeviceInvite(b); return err }},
+		{"device join", encode(t, largestDeviceJoin(t)), MaxDeviceJoin, func(b []byte) error { _, err := DecodeDeviceJoin(b); return err }},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			t.Logf("the largest %s is %d bytes, and its cap is %d", row.name, len(row.raw), row.cap)

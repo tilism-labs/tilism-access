@@ -1,6 +1,6 @@
 // Package gate is the one place an admin key signs on this device: it signs only the exact SSHSIG or certificate
-// to-be-signed bytes that a call site registered, and once. The 2 kinds are registered apart, so neither can be spent
-// as the other.
+// to-be-signed bytes that a call site registered, and once. The 2 kinds are registered apart, so neither can be spent as
+// the other.
 package gate
 
 import (
@@ -79,6 +79,9 @@ func startsAsCertificate(tbs []byte) bool {
 type Gate struct {
 	signer   ssh.Signer
 	baseline Baseline
+	ask      func() error
+	once     sync.Once
+	answer   error
 
 	mu         sync.Mutex
 	registered map[string][]byte
@@ -90,10 +93,13 @@ func New(s ssh.Signer) *Gate {
 	return &Gate{signer: s, registered: map[string][]byte{}, certs: map[string][]byte{}}
 }
 
-// Load returns the gate over the signer that [signer.Load] makes for c. It is the only way outside a test to get a signer
-// of an admin key.
-func Load(ctx context.Context, c signer.Config) (*Gate, error) {
-	s, err := signer.Load(ctx, c)
+// Load returns the gate over the signer that [signer.Load] makes for c. It and [LoadAsking] are the only ways outside a
+// test to get a signer of an admin key.
+func Load(ctx context.Context, c signer.Config) (*Gate, error) { return LoadAsking(ctx, c, nil) }
+
+// LoadAsking is [Load] with ask for the passphrase of a key file, and a nil ask is Load's.
+func LoadAsking(ctx context.Context, c signer.Config, ask signer.Ask) (*Gate, error) {
+	s, err := signer.LoadAsking(ctx, c, ask)
 	if err != nil {
 		return nil, err
 	}
@@ -105,6 +111,24 @@ func Load(ctx context.Context, c signer.Config) (*Gate, error) {
 func (g *Gate) WithBaseline(b Baseline) *Gate {
 	g.baseline = b
 	return g
+}
+
+// WithConfirm sets what the gate asks the owner before it signs the documents of a publish 1 at a time, since a helper
+// that answers `unknown command` shows nothing of them. ask runs once for the gate, and a refusal signs nothing.
+func (g *Gate) WithConfirm(ask func() error) *Gate {
+	g.ask = ask
+	return g
+}
+
+// confirmed is nil when a document may be signed on its own: there is no question, or the owner said yes to it. It asks
+// once, and a refusal is the answer of every later call.
+func (g *Gate) confirmed() error {
+	g.once.Do(func() {
+		if g.ask != nil {
+			g.answer = g.ask()
+		}
+	})
+	return g.answer
 }
 
 // Register allows 1 signature of msg in namespace; a second signature needs a second registration. A policy, a host key
@@ -304,8 +328,8 @@ func (p Publish) documents() ([]message, signer.Publish) {
 }
 
 // signPublish signs the documents of p through batchOf, under 1 approval when the helper has the batch, and each on its
-// own when it answers `unknown command`. When the helper signed the pair and declined the rest, the pair's signatures
-// come back with that error.
+// own when it answers `unknown command`, after the question of [Gate.WithConfirm] if it has one. When the helper signed the
+// pair and declined the rest, the pair's signatures come back with that error.
 func (g *Gate) signPublish(batchOf func(ssh.Signer, signer.Publish) (signer.Signatures, error), p Publish) (Signed, error) {
 	if err := g.checkBaseline(policydoc.Namespace, p.Policy); err != nil {
 		return Signed{}, err
@@ -317,6 +341,11 @@ func (g *Gate) signPublish(batchOf func(ssh.Signer, signer.Publish) (signer.Sign
 		return Signed{}, batchErr
 	}
 	batched := batchErr == nil || declined
+	if !batched {
+		if err := g.confirmed(); err != nil {
+			return Signed{}, err
+		}
+	}
 	if declined {
 		msgs = msgs[:2]
 	}
@@ -508,7 +537,12 @@ func (a Approval) holds(grants [][]byte) error {
 	return nil
 }
 
+// signEach signs each of tbs on its own through a registration, for a helper with no batch, once the owner has said yes to
+// [Gate.WithConfirm]'s question.
 func (g *Gate) signEach(tbs [][]byte) ([]*ssh.Signature, error) {
+	if err := g.confirmed(); err != nil {
+		return nil, err
+	}
 	sigs := make([]*ssh.Signature, len(tbs))
 	for i, b := range tbs {
 		if err := g.RegisterCert(b); err != nil {

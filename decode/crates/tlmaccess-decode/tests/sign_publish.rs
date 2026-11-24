@@ -27,8 +27,8 @@ use stdin::{preimage, string};
 use tlmaccess_decode::canonical::Limits;
 use tlmaccess_decode::{
     BATCH_LIMIT, BundleHead, BundleTieFault, CertFault, ChainFault, Context, Decoded, FramingFault,
-    KeyRole, OwnKeyFault, PolicyHead, PublishFault, Quoted, Refusal, Subcommand, TieFault,
-    TiedField, TiedPolicy, decode,
+    KeyRole, OwnKeyFault, PolicyHead, PublishFault, Quoted, Refusal, Subcommand, TiedField,
+    TiedPolicy, decode,
 };
 
 const PAIR: &str = "refusing to sign this publish as a pair";
@@ -746,7 +746,7 @@ fn the_pair_is_refused_unless_its_1_signature_meets_the_next_policy_and_the_key_
                 key_list: part(KEY_LIST, &key_list(&world.v1, 1, admin)),
                 ..pair(&v2, 2)
             },
-            Want::Cause(Refusal::KeyListTie(TiedPolicy::Request, TieFault::Differs)),
+            Want::Cause(Refusal::KeyListTie(TiedPolicy::Request)),
         ),
         (
             "a key list under another namespace",
@@ -1264,7 +1264,7 @@ fn a_first_publish_is_refused_unless_it_is_version_1_of_a_machine_with_no_policy
             "a key list that leaves out an admin key",
             world.first_context(),
             with_list(edited(&list, &backup, "")),
-            Want::Cause(Refusal::KeyListTie(TiedPolicy::Request, TieFault::Differs)),
+            Want::Cause(Refusal::KeyListTie(TiedPolicy::Request)),
         ),
         (
             "a key list that adds a read key",
@@ -1274,7 +1274,7 @@ fn a_first_publish_is_refused_unless_it_is_version_1_of_a_machine_with_no_policy
                 r#"testvectors-ed25519-other"}]"#,
                 &extra_reader,
             )),
-            Want::Cause(Refusal::KeyListTie(TiedPolicy::Request, TieFault::Differs)),
+            Want::Cause(Refusal::KeyListTie(TiedPolicy::Request)),
         ),
         (
             "the read key",

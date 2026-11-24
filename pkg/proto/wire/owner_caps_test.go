@@ -1,17 +1,23 @@
 package wire_test
 
 import (
+	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
 	"testing"
 
 	"connectrpc.com/connect/v2"
+	"golang.org/x/crypto/ssh"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
 	"github.com/tilism-labs/tilism-access/pkg/hostreport"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
@@ -80,6 +86,7 @@ func TestOwnerCapsAreTheFormatCapsAndTheLargestLegalMessagesFit(t *testing.T) {
 		{"ListChanges", 0, 0, &ownerv1.ListChangesResponse{Changes: slices.Repeat([]*ownerv1.CandidateChange{worstCandidateChange()}, 16)}, true},
 		{"ListCandidateGrants", 0, 0, &ownerv1.ListCandidateGrantsResponse{Grants: slices.Repeat([]*ownerv1.CandidateGrant{worstCandidateGrant()}, ownerv1.MaxPage), Next: worstCursor()}, true},
 		{"RevealInvite", 0, 0, &ownerv1.RevealInviteRequest{InviteId: strings.Repeat("f", 32), Device: strings.Repeat("a", 32), Reveal: make([]byte, agentdoc.NonceSize)}, false},
+		{"SignUp", commonv1.SignUpWireMax, 0, worstSignUp(t), false},
 	}
 	if want := svc.Methods().Len(); len(tests) != want {
 		t.Fatalf("the table has %d methods and OwnerService has %d", len(tests), want)
@@ -129,10 +136,29 @@ func TestGetKeyHandleRequestFitsItsCap(t *testing.T) {
 	}
 }
 
+func TestSignUpWorstRequestIsTheSizeThatTheProcedureTableCounts(t *testing.T) {
+	const counted = 135_020
+	b, err := protojson.Marshal(worstSignUp(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, b); err != nil {
+		t.Fatal(err)
+	}
+	if compact.Len() != counted {
+		t.Errorf("the largest legal request is %d bytes without added white space, want the %d that the procedure table counts", compact.Len(), counted)
+	}
+	if headroom := commonv1.SignUpWireMax - counted; headroom != 4_244 {
+		t.Errorf("SignUp's cap leaves %d bytes of headroom over its largest request, want the 4,244 that the procedure table counts", headroom)
+	}
+}
+
 func TestEventLenBoundsTheJSON(t *testing.T) {
 	quotes := strings.Repeat(`"`, 600)
 	e := &ownerv1.ActivityEvent{At: canon.MaxSafeInt, Kind: ownerv1.ActivityKind_ACTIVITY_KIND_GRANTS_PUBLISHED,
-		Actor: quotes, Subject: quotes, Detail: proto.String(quotes)}
+		Actor: quotes, Subject: quotes, Detail: proto.String(quotes),
+		Clear: map[string]string{"key_id": quotes, "serial": quotes}}
 	b, err := protojson.Marshal(e)
 	if err != nil {
 		t.Fatal(err)
@@ -201,6 +227,32 @@ func worstCandidateChange() *ownerv1.CandidateChange {
 
 func worstCandidateGrant() *ownerv1.CandidateGrant {
 	return &ownerv1.CandidateGrant{Server: strings.Repeat("a", 62) + ".a", Hash: "sha256:" + strings.Repeat("f", 64), Fingerprint: "SHA256:" + strings.Repeat("A", 43)}
+}
+
+func worstSignUp(t testing.TB) *ownerv1.SignUpRequest {
+	t.Helper()
+	lines := make([]string, 24)
+	for i := range lines {
+		pub, _, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		k, err := ssh.NewPublicKey(pub)
+		if err != nil {
+			t.Fatal(err)
+		}
+		line := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(k))) + " "
+		lines[i] = line + strings.Repeat(`\`, names.MaxKeyLine-len(line))
+	}
+	return &ownerv1.SignUpRequest{
+		Code:         strings.Repeat("A", 43),
+		CodeVerifier: strings.Repeat("v", 128),
+		AdminKeys:    lines[:16],
+		Threshold:    15,
+		ReadKeys:     lines[16:20],
+		RecoveryKeys: lines[20:],
+		Sigs:         slices.Repeat([][]byte{make([]byte, commonv1.MaxSigBytes)}, 16),
+	}
 }
 
 func worstSigned(payload int) *commonv1.Signed {

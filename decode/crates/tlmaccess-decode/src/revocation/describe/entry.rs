@@ -4,7 +4,7 @@
 use crate::KeyLine;
 use crate::revocation::authority::{CaClass, Judged};
 use crate::revocation::document::{Entry, Shape};
-use crate::show::{forced_command, key, number, quote};
+use crate::show::{counted, forced_command, key, number, quote};
 use crate::text::{Text, escape};
 use crate::utc::moment;
 
@@ -31,14 +31,14 @@ impl Kind {
         }
     }
 
-    /// The noun in the singular and the plural, each with the space that goes before it.
+    /// The noun in the singular and the plural.
     const fn nouns(self) -> (&'static str, &'static str) {
         match self {
-            Self::Key => (" key", " keys"),
-            Self::Principal => (" principal", " principals"),
-            Self::Line => (" line", " lines"),
-            Self::Id => (" certificate ID", " certificate IDs"),
-            Self::Serial => (" certificate serial", " certificate serials"),
+            Self::Key => ("key", "keys"),
+            Self::Principal => ("principal", "principals"),
+            Self::Line => ("line", "lines"),
+            Self::Id => ("certificate ID", "certificate IDs"),
+            Self::Serial => ("certificate serial", "certificate serials"),
         }
     }
 
@@ -50,16 +50,8 @@ impl Kind {
 
     /// The kind in the plural alone, such as `certificate IDs`.
     pub(super) fn plural(self) -> Text {
-        Text::fixed(self.nouns().1.trim_start())
+        Text::fixed(self.nouns().1)
     }
-}
-
-/// `count` and its noun, which starts with a space, in the form that `count` takes: `1 entry`, `3 entries`.
-pub(super) fn counted(count: usize, one: &'static str, many: &'static str) -> Text {
-    Text::join([
-        number(count),
-        Text::fixed(if count == 1 { one } else { many }),
-    ])
 }
 
 /// The entry as the owner reads it: what it revokes, where it was first added when it consolidates another, and what the

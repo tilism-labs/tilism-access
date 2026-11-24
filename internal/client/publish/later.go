@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -374,8 +375,8 @@ func (p Publisher) compileOverHead(ctx context.Context, paths localstate.Paths, 
 	return out, heads, stuck, lines, err
 }
 
-// compileNext refuses a delegation that a host holds and that this device can't vouch for ([Publisher.checkHostDelegations]) before it asks whether the file
-// changes anything, so that a republish of the head is held as well. It signs nothing and opens no key.
+// compileNext refuses a delegation that a host holds and that this device can't vouch for ([Publisher.checkHostDelegations]) before it asks whether the file changes anything, so that a republish of the head is held as well.
+// It signs nothing and opens no key.
 func (p Publisher) compileNext(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, read coordinator.Signer, followed policydoc.Parsed, expired bool, vet func(compiled) error, move *CAMove) (compiled, error) {
 	head := followed.Doc()
 	out, heads, stuck, lines, err := p.compileOverHead(ctx, paths, service, s, read, followed, move)
@@ -438,16 +439,17 @@ func (p Publisher) compileNext(ctx context.Context, paths localstate.Paths, serv
 	if err != nil {
 		return compiled{}, fmt.Errorf("nothing was signed, because %w", err)
 	}
-	return c, p.confirm(nameLater, func() error {
-		p.showChange(head, doc, diff, same, need)
+	c.ask, err = p.confirm(nameLater, s.HelperSignsAlone(), func(w io.Writer) error {
+		showChange(w, head, doc, diff, same, need)
 		if capNote != "" {
-			say(p.Admin.Out, "%s\n", capNote)
+			say(w, "%s\n", capNote)
 		}
 		if danger != "" {
-			say(p.Admin.Out, "%s\n", danger)
+			say(w, "%s\n", danger)
 		}
 		return nil
 	})
+	return c, err
 }
 
 // ErrDropsHost is a policy that lacks a host of the head that has not confirmed a rollback, which no publish signs except
@@ -514,25 +516,25 @@ func (p Publisher) nextSources(ctx context.Context, service *svc.Service, s keys
 // showChange marks and then counts what widens access, so that a mark that scrolled away is still told. When need is more
 // than the 1 key that this device signs with, the owner is told before anything else that the change is kept until the others
 // have signed it.
-func (p Publisher) showChange(head, next policydoc.Doc, diff []policy.Change, same bool, need int) {
-	say(p.Admin.Out, "Signing %s, which is version %d after version %d and expires %s.\n", nameLater, next.Version, head.Version, time.Unix(next.Expires, 0).UTC().Format(time.RFC3339))
+func showChange(w io.Writer, head, next policydoc.Doc, diff []policy.Change, same bool, need int) {
+	say(w, "Signing %s, which is version %d after version %d and expires %s.\n", nameLater, next.Version, head.Version, time.Unix(next.Expires, 0).UTC().Format(time.RFC3339))
 	if need > 1 {
-		say(p.Admin.Out, "This change needs %d of your admin keys, and this device signs 1 now, so it is kept on this device and nothing is sent until the others have signed it.\n", need)
+		say(w, "This change needs %d of your admin keys, and this device signs 1 now, so it is kept on this device and nothing is sent until the others have signed it.\n", need)
 	}
 	switch {
 	case len(diff) == 0 && same:
-		say(p.Admin.Out, "It changes nothing in the policy, and gives it a new expiry.\n")
+		say(w, "It changes nothing in the policy, and gives it a new expiry.\n")
 		return
 	case len(diff) == 0:
-		say(p.Admin.Out, "It changes only the order of entries, which grants nothing new.\n")
+		say(w, "It changes only the order of entries, which grants nothing new.\n")
 		return
 	}
 	widening := 0
 	for _, c := range diff {
-		say(p.Admin.Out, "%s\n", c)
+		say(w, "%s\n", c)
 		if c.Widens {
 			widening++
 		}
 	}
-	say(p.Admin.Out, "%d of these changes widen access.\n", widening)
+	say(w, "%d of these changes widen access.\n", widening)
 }

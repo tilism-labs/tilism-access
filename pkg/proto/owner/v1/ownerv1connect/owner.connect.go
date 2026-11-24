@@ -86,6 +86,8 @@ const (
 	OwnerServiceListCandidateGrantsProcedure = "/tilism.access.owner.v1.OwnerService/ListCandidateGrants"
 	// OwnerServiceRevealInviteProcedure is the procedure name of the OwnerService's RevealInvite RPC.
 	OwnerServiceRevealInviteProcedure = "/tilism.access.owner.v1.OwnerService/RevealInvite"
+	// OwnerServiceSignUpProcedure is the procedure name of the OwnerService's SignUp RPC.
+	OwnerServiceSignUpProcedure = "/tilism.access.owner.v1.OwnerService/SignUp"
 )
 
 var (
@@ -310,6 +312,13 @@ var (
 			Procedure:  OwnerServiceRevealInviteProcedure,
 		}
 	})
+	ownerServiceSignUpSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_tilism_access_owner_v1_owner_proto.Services().ByName("OwnerService").Methods().ByName("SignUp"),
+			Procedure:  OwnerServiceSignUpProcedure,
+		}
+	})
 )
 
 // OwnerServiceClient is a client for the tilism.access.owner.v1.OwnerService service.
@@ -397,6 +406,11 @@ type OwnerServiceClient interface {
 	// RevealInvite stores 1 owner device's reveal nonce for a joined invite. It writes, so it has no idempotency level:
 	// only reads are NO_SIDE_EFFECTS.
 	RevealInvite(context.Context, *v1.RevealInviteRequest) (*v1.RevealInviteResponse, error)
+	// SignUp makes a managed tenant that already holds its anchor, from a one-use sign-up code, its PKCE verifier and the
+	// signature of each admin key of the anchor over the sign-up claims, in the namespace tlmaccess-signup. It takes no
+	// token, because the call makes the tenant. It spends a code and makes a tenant, so it has no idempotency level: only
+	// reads are NO_SIDE_EFFECTS.
+	SignUp(context.Context, *v1.SignUpRequest) (*v1.SignUpResponse, error)
 }
 
 // NewOwnerServiceClient constructs a client for the tilism.access.owner.v1.OwnerService service.
@@ -490,6 +504,11 @@ type OwnerServiceHandler interface {
 	// RevealInvite stores 1 owner device's reveal nonce for a joined invite. It writes, so it has no idempotency level:
 	// only reads are NO_SIDE_EFFECTS.
 	RevealInvite(context.Context, *v1.RevealInviteRequest) (*v1.RevealInviteResponse, error)
+	// SignUp makes a managed tenant that already holds its anchor, from a one-use sign-up code, its PKCE verifier and the
+	// signature of each admin key of the anchor over the sign-up claims, in the namespace tlmaccess-signup. It takes no
+	// token, because the call makes the tenant. It spends a code and makes a tenant, so it has no idempotency level: only
+	// reads are NO_SIDE_EFFECTS.
+	SignUp(context.Context, *v1.SignUpRequest) (*v1.SignUpResponse, error)
 }
 
 // RegisterOwnerServiceHandler registers svc as the tilism.access.owner.v1.OwnerService
@@ -526,6 +545,7 @@ func RegisterOwnerServiceHandler(server *connect.Server, svc OwnerServiceHandler
 		connect.Method{Spec: ownerServiceListChangesSpec(), Handler: adapter.listChanges},
 		connect.Method{Spec: ownerServiceListCandidateGrantsSpec(), Handler: adapter.listCandidateGrants},
 		connect.Method{Spec: ownerServiceRevealInviteSpec(), Handler: adapter.revealInvite},
+		connect.Method{Spec: ownerServiceSignUpSpec(), Handler: adapter.signUp},
 	)
 }
 
@@ -646,6 +666,10 @@ func (UnimplementedOwnerServiceHandler) ListCandidateGrants(context.Context, *v1
 
 func (UnimplementedOwnerServiceHandler) RevealInvite(context.Context, *v1.RevealInviteRequest) (*v1.RevealInviteResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "tilism.access.owner.v1.OwnerService.RevealInvite is not implemented")
+}
+
+func (UnimplementedOwnerServiceHandler) SignUp(context.Context, *v1.SignUpRequest) (*v1.SignUpResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "tilism.access.owner.v1.OwnerService.SignUp is not implemented")
 }
 
 type ownerServiceClient struct {
@@ -879,6 +903,14 @@ func (c *ownerServiceClient) ListCandidateGrants(ctx context.Context, req *v1.Li
 func (c *ownerServiceClient) RevealInvite(ctx context.Context, req *v1.RevealInviteRequest) (*v1.RevealInviteResponse, error) {
 	var res v1.RevealInviteResponse
 	if err := c.client.CallUnary(ctx, ownerServiceRevealInviteSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *ownerServiceClient) SignUp(ctx context.Context, req *v1.SignUpRequest) (*v1.SignUpResponse, error) {
+	var res v1.SignUpResponse
+	if err := c.client.CallUnary(ctx, ownerServiceSignUpSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -1228,6 +1260,18 @@ func (h ownerServiceHandler) revealInvite(ctx context.Context, _ connect.Spec, s
 		return err
 	}
 	res, err := h.svc.RevealInvite(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h ownerServiceHandler) signUp(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SignUpRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.SignUp(ctx, &req)
 	if err != nil {
 		return err
 	}

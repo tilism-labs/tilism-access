@@ -34,7 +34,7 @@ const NEVER_SIGNED: &str = "a namespace that this helper never signs";
 /// Every case of the bundle family that is not in the namespace `tlmaccess-grants`, by case ID, and why this reader
 /// does not run it. The test below fails for a case that is neither run nor listed, and for a listed case that is not
 /// in the manifest or is a grants case.
-const NOT_RUN: [(&str, &str); 23] = [
+const NOT_RUN: [(&str, &str); 25] = [
     ("grants-delegated-accept-base", NEVER_SIGNED),
     ("grants-refuse-unknown-namespace", NEVER_SIGNED),
     ("revoke-agent-accept", READ_BY_REVOCATION),
@@ -65,8 +65,10 @@ const NOT_RUN: [(&str, &str); 23] = [
     ("sync-refuse-host-that-is-no-host-name", NEVER_SIGNED),
     ("sync-refuse-missing-field", NEVER_SIGNED),
     ("sync-refuse-nonce-of-63-digits", NEVER_SIGNED),
+    ("sync-refuse-not-canonical", NEVER_SIGNED),
     ("sync-refuse-ns-field", NEVER_SIGNED),
     ("sync-refuse-records-in-upper-case", NEVER_SIGNED),
+    ("sync-refuse-wrong-type", NEVER_SIGNED),
 ];
 
 #[test]

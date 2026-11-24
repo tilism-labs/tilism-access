@@ -144,7 +144,7 @@ func newWorld(t *testing.T, input string, skFlags byte) *world {
 		w.typed = w.typed[1:]
 		return []byte(line), nil
 	}
-	w.admin.load = func(ctx context.Context, c signer.Config) (*gate.Gate, error) {
+	w.admin.load = func(ctx context.Context, c signer.Config, ask signer.Ask) (*gate.Gate, error) {
 		switch {
 		case c.Kind == signer.KindSK && filepath.Base(c.Path) == backupLabel:
 			return gate.New(w.backup), nil
@@ -157,7 +157,7 @@ func newWorld(t *testing.T, input string, skFlags byte) *world {
 		case c.Kind == signer.KindFile:
 			return gate.New(w.soft), nil
 		}
-		return gate.Load(ctx, c)
+		return gate.LoadAsking(ctx, c, ask)
 	}
 	w.admin.Keygen = func(_ context.Context, _, path, label, passphrase string) error {
 		w.keygens = append(w.keygens, label)

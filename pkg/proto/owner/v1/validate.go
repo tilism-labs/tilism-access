@@ -1,9 +1,9 @@
 package ownerv1
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
-	"strconv"
 
 	"golang.org/x/crypto/ssh"
 
@@ -13,6 +13,7 @@ import (
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
 	"github.com/tilism-labs/tilism-access/pkg/readauth"
+	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 )
 
 const (
@@ -76,13 +77,32 @@ const (
 	// maxAdminKeys mirrors the max= of the admin_keys field of policydoc.Doc, because ListKeyLists gives 1 list for each
 	// admin key and ListChanges lists at most 1 candidate policy for each.
 	maxAdminKeys = 16
+	// maxThreshold mirrors bundle.MaxThreshold, the most that a policy's admin_threshold may be.
+	maxThreshold = 15
+	// maxRecoveryKeys mirrors bundle.MaxRecoveryKeys, the most recovery keys that a policy may hold.
+	maxRecoveryKeys = 4
+	// maxAnchorReadKeys mirrors the 4 of policydoc.CheckAnchorReadKeys, the most read keys that an anchor may hold.
+	maxAnchorReadKeys = 4
+
+	// codeBytes is the size of a sign-up code before its base64, which is 43 characters.
+	codeBytes   = 32
+	minVerifier = 43
+	maxVerifier = 128
 )
 
 // EventLen is an upper bound on the JSON encoding of e, which the coordinator pages ListActivity by and a client refuses
 // a page past. Each string counts twice its length because a quote or a backslash takes 2 bytes, and Validate holds
 // every string to printable ASCII, so no other character expands.
 func EventLen(e *ActivityEvent) int {
-	return 128 + 2*(len(e.GetActor())+len(e.GetSubject())+len(e.GetDetail()))
+	n := 128 + 2*(len(e.GetActor())+len(e.GetSubject())+len(e.GetDetail()))
+	if len(e.GetClear()) == 0 {
+		return n
+	}
+	n += clearOverhead
+	for name, value := range e.GetClear() {
+		n += memberOverhead + 2*(len(name)+len(value))
+	}
+	return n
 }
 
 // ReportLen is an upper bound on the JSON encoding of r, which the coordinator pages ListLoginReports by and a client
@@ -304,6 +324,9 @@ func (e *ActivityEvent) validate() error {
 			return err
 		}
 	}
+	if err := CheckClear(e.GetKind(), e.GetClear()); err != nil {
+		return err
+	}
 	if n := EventLen(e); n > MaxEventLen {
 		return fmt.Errorf("event counts %d bytes, over the %d limit", n, MaxEventLen)
 	}
@@ -337,8 +360,7 @@ func (e *NarrowEntry) validate() error {
 	switch e.GetShape().(type) {
 	case *NarrowEntry_Serial:
 		// A serial is a decimal from 1 to 2^64-1 with no leading zero.
-		_, err := strconv.ParseUint(e.GetSerial(), 10, 64)
-		ok, what = err == nil && e.GetSerial()[0] != '0', "serial"
+		ok, what = names.ValidDecimal(e.GetSerial()) && e.GetSerial() != "0", "serial"
 	case *NarrowEntry_Id:
 		ok, what = names.ValidCertID(e.GetId()), "id"
 	case *NarrowEntry_Principal:
@@ -646,8 +668,8 @@ func (x *CancelInviteResponse) Validate() error {
 	return nil
 }
 
-// Validate refuses a device that is no account name and a reveal that is not exactly [agentdoc.NonceSize] bytes. Whether
-// the reveal meets the device's commitment is for the coordinator and the agent to check.
+// Validate refuses a device that is no account name and a reveal that is not exactly [agentdoc.NonceSize] bytes. Whether the reveal meets the device's commitment is for the coordinator and the
+// agent to check.
 func (x *InviteReveal) Validate() error { return checkReveal(x.GetDevice(), x.GetReveal()) }
 
 func checkReveal(device string, reveal []byte) error {
@@ -774,6 +796,122 @@ func (x *AccessRequest) Validate() error {
 		if approved {
 			return errors.New("cert is set exactly when the state is APPROVED")
 		}
+	}
+	return nil
+}
+
+// Validate refuses a malformed code, verifier, key or signature, counts outside their limits, 2 recovery keys of 1
+// identity, and a recovery key that is no admin key but has an admin key's identity, because the first document holds no 2
+// keys of 1 identity. It does not check the anchor's own rules or a signature, which the coordinator does after this.
+func (x *SignUpRequest) Validate() error {
+	if err := checkCode(x.GetCode()); err != nil {
+		return err
+	}
+	if err := checkVerifier(x.GetCodeVerifier()); err != nil {
+		return err
+	}
+	admin, err := parseKeys("admin_keys", x.GetAdminKeys(), maxAdminKeys)
+	if err != nil {
+		return err
+	}
+	if t := x.GetThreshold(); t < 1 || t > maxThreshold {
+		return fmt.Errorf("threshold %d is outside 1 to %d", t, maxThreshold)
+	}
+	if _, err := parseKeys("read_keys", x.GetReadKeys(), maxAnchorReadKeys); err != nil {
+		return err
+	}
+	recovery, err := parseKeys("recovery_keys", x.GetRecoveryKeys(), maxRecoveryKeys)
+	if err != nil {
+		return err
+	}
+	if err := CheckRecoveryIdentities(admin, recovery); err != nil {
+		return err
+	}
+	if n := len(x.GetSigs()); n != len(admin) {
+		return fmt.Errorf("%d sigs for %d admin keys, want 1 each", n, len(admin))
+	}
+	for i, sig := range x.GetSigs() {
+		if err := commonv1.ValidateSig(sig); err != nil {
+			return fmt.Errorf("sig %d: %w", i, err)
+		}
+	}
+	return nil
+}
+
+// checkCode refuses a code that is not the unpadded URL-safe base64 of 32 bytes in its 1 spelling. The decoder skips CR
+// and LF and takes bits past the last byte, so the encoding is compared with the code.
+func checkCode(code string) error {
+	e := base64.RawURLEncoding
+	if b, _ := e.DecodeString(code); len(b) != codeBytes || e.EncodeToString(b) != code {
+		return errors.New("code is not 43 characters of the unpadded URL-safe base64 of 32 bytes, in its 1 spelling")
+	}
+	return nil
+}
+
+func checkVerifier(v string) error {
+	if len(v) < minVerifier || len(v) > maxVerifier {
+		return fmt.Errorf("code_verifier is %d characters, want %d to %d", len(v), minVerifier, maxVerifier)
+	}
+	for i := range len(v) {
+		if c := v[i]; !isUnreserved(c) {
+			return fmt.Errorf("code_verifier has a character that is not a letter, a digit or - . _ ~ at %d", i)
+		}
+	}
+	return nil
+}
+
+func isUnreserved(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '.' || c == '_' || c == '~'
+}
+
+func parseKeys(what string, lines []string, max int) ([]ssh.PublicKey, error) {
+	if err := CheckCount(what, len(lines), max); err != nil {
+		return nil, err
+	}
+	keys := make([]ssh.PublicKey, len(lines))
+	for i, line := range lines {
+		k, err := names.KeyLine(line)
+		if err != nil {
+			return nil, fmt.Errorf("%s %d: %w", what, i, err)
+		}
+		keys[i] = k
+	}
+	return keys, nil
+}
+
+// CheckRecoveryIdentities is the rule of the recovery_keys of a [SignUpRequest], for SignUp and the operator's `tenant
+// create`. It refuses 2 recovery keys of 1 identity, so a key and its FIDO twin are 1 recovery key, and a recovery key
+// that is not an admin key but has the identity of 1, so a key keeps 1 role.
+func CheckRecoveryIdentities(admin, recovery []ssh.PublicKey) error {
+	adminEncodings := map[string]bool{}
+	adminSecrets := map[string]bool{}
+	for _, k := range admin {
+		adminEncodings[string(k.Marshal())] = true
+		adminSecrets[sshsig.SecretID(k)] = true
+	}
+	seen := map[string]bool{}
+	for i, k := range recovery {
+		id := sshsig.SecretID(k)
+		if seen[id] {
+			return fmt.Errorf("recovery_keys %d has the identity of an earlier recovery key", i)
+		}
+		seen[id] = true
+		if !adminEncodings[string(k.Marshal())] && adminSecrets[id] {
+			return fmt.Errorf("recovery_keys %d is no admin key and has the identity of 1", i)
+		}
+	}
+	return nil
+}
+
+func (x *SignUpResponse) Validate() error {
+	if (x.GetTenant() != "") == (x.GetExistingCreatedAt() != 0) {
+		return errors.New("tenant is set exactly when existing_created_at is not")
+	}
+	if x.GetTenant() != "" && !readauth.ValidTenant(x.GetTenant()) {
+		return errors.New("tenant is not a coordinator tenant")
+	}
+	if x.GetExistingCreatedAt() > canon.MaxSafeInt {
+		return fmt.Errorf("existing_created_at %d is over %d", x.GetExistingCreatedAt(), uint64(canon.MaxSafeInt))
 	}
 	return nil
 }

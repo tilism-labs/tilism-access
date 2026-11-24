@@ -179,12 +179,28 @@ The rules, each of which holds for version 1:
 9. Exit 0 prints the document whatever the servers' states are, unlike the human command's exit 3 for anything that needs a look. A device that isn't a complete owner setup (the owner mode is not finished, or its account or its recovery keys are missing) exits 0 with `"set_up": false`, `policy` null and every list empty, as `key list --json` does, and reads nothing from the service. Exit 75 and 77 are as for `pending --json`. A head that has lapsed is exit 3, as the human command exits for it, with nothing on stdout and its republish advice in 1 `tilism:` line on stderr, because a document judged against a lapsed head would show ticks that nothing can vouch for. A HOST that is no host name is exit 2. Any other exit, a mode file that can't be read included, prints nothing on stdout and 1 `tilism:` line on stderr.
 10. The examples in this section are real output, because a test of the CLI compares each to what `status --json` prints.
 
-## `tilism init owner --signer-cmd CMD --label LABEL --pub FILE --json`
+## `tilism init owner --signer-cmd CMD --label LABEL --pub FILE --recovery-pub FILE --recovery-pub FILE --json`
 
-This is what the setup recorded when the tilism app makes this device's first owner key, for a program that shows it and
-hands the anchor flags to the operator. The app's signer helper CMD holds the key, and FILE holds its public line. The setup
-pins the key to that line, has the helper sign a key check, saves the key and the device's read key, and waits for the
-account token, with no terminal. It holds only public facts, and it never asks for a touch itself, because the helper takes it.
+This is what the setup recorded when the tilism app makes this device's first owner key and its 2 recovery keys, for a
+program that shows it and hands the anchor flags to the operator. The app's signer helper CMD holds the key, and `--pub FILE`
+holds its public line. Each `--recovery-pub FILE`, given exactly twice, is the public file of a recovery key file of
+spec/recoverykey.md that the app wrote, and the private file is beside it, at FILE without `.pub`. The setup holds each pair
+to the check that `tilism init --recover` reads a recovery key file with, refuses 2 of the 3 keys that are 1 key, pins the
+owner key to its line, has the helper sign a key check, and then saves the owner key, the recovery keys as `recovery-1` and
+`recovery-2` of kind `recovery`, each with the absolute path of its private file, and the device's read key, and waits for
+the account token, with no terminal. It asks no passphrase, because no recovery key signs here. It holds only public facts,
+and it never asks for a touch itself, because the helper takes it.
+
+The first publish, which may run long after this, has each recovery key sign the first key list from the private file whose
+path the setup recorded, so the app keeps both files there until that publish. It asks each file's passphrase as tilism
+asks any passphrase: on the terminal when stdin is one, and otherwise from the `SSH_ASKPASS` program, with the prompt as its
+1 argument. The prompt names the key by its number among the recovery keys, so that the app's dialog can say which
+passphrase it wants: `Enter passphrase for recovery key 1 of 2 (PATH): `, and `recovery key 2 of 2` for the second, where
+PATH is the recorded private file and the prompt ends with a space. A passphrase that does not open the file, or an empty one, is asked again, up to 3 tries, and the prompt of a retry has the line
+`That passphrase does not open recovery key 1 of 2.` before it. After the third, the publish signs and sends nothing, and its
+`tilism:` line says that the passphrase was wrong 3 times for the key file at its path and to run `tilism publish` again. An
+askpass program that fails, as one does when the person cancels, ends the publish at the first try, and a file that is not at
+its recorded path is named by that path.
 
 In a call from the iPhone app (`TilismCall`), `tilism init owner --label LABEL --json` prints the same document, with the
 phone as the account's first device. The app's signer holds every key: the admin key is its answer to `--key admin pub`,
@@ -192,11 +208,11 @@ the read key its answer to `--key read pub`, so the read key in `anchor_flags` i
 the 2 recovery keys its answers to `--key recovery-1 pub` and `--key recovery-2 pub`, which the app makes in software and
 seals in the files of spec/recoverykey.md itself. The setup asks every `pub` before any key signs, has the admin key and
 both recovery keys sign their key check, and records the recovery keys as `recovery-1` and `recovery-2`, so `anchor_flags`
-holds an `--anchor-key` for each of the 3 admin keys and `waiting_for` lacks `backup-key`. The setup reads no file and makes or
+holds an `--anchor-key` for each of the 3 admin keys, an `--anchor-recovery-key` for each of the 2 recovery keys, and `waiting_for` lacks `backup-key`. The setup reads no file and makes or
 seals no key. A call runs init in this form and no other, and a second run is the same document only for the same 4 keys
 under the same label.
 
-The document, from a device whose key `mac` is held in the Secure Enclave:
+The document, from a device whose key `mac` is held in the Secure Enclave, with the app's 2 recovery key files:
 
 ```json
 {
@@ -206,9 +222,9 @@ The document, from a device whose key `mac` is held in the Secure Enclave:
     "pub": "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBGLcmPpBE+o1FRjAOBZUsJY1POTc/sTtEGe999/mOLd5zhGkzJmMo4369xaCWAxxZaByW2fqoQFVbr/R12ug8iw=",
     "storage": "se"
   },
-  "anchor_flags": "--anchor-key 'ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBGLcmPpBE+o1FRjAOBZUsJY1POTc/sTtEGe999/mOLd5zhGkzJmMo4369xaCWAxxZaByW2fqoQFVbr/R12ug8iw=' --anchor-read-key 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBG3c9B02GKG5KwL91+XmbQZXmD7Oidj0C2I6UMoiCqV' --anchor-threshold 1",
+  "anchor_flags": "--anchor-key 'ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBGLcmPpBE+o1FRjAOBZUsJY1POTc/sTtEGe999/mOLd5zhGkzJmMo4369xaCWAxxZaByW2fqoQFVbr/R12ug8iw=' --anchor-key 'ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBBir5guulFcHIsbxbAAUAJdMweCP+46GlBMS4e+i+NoFBuDRFZQ+w5ox66qr0+EWWW7PkIvBghm3sGxf1aRwkls=' --anchor-key 'ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBCxWGCZkEU59ZWBoqfXP50UpCOV2lBddAdhCyoCnSsPdcOUpK4+WiCQ2lTYFEbjWcBgD/e7IblTp5Gyjqun3aC8=' --anchor-recovery-key 'ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBBir5guulFcHIsbxbAAUAJdMweCP+46GlBMS4e+i+NoFBuDRFZQ+w5ox66qr0+EWWW7PkIvBghm3sGxf1aRwkls=' --anchor-recovery-key 'ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBCxWGCZkEU59ZWBoqfXP50UpCOV2lBddAdhCyoCnSsPdcOUpK4+WiCQ2lTYFEbjWcBgD/e7IblTp5Gyjqun3aC8=' --anchor-read-key 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBG3c9B02GKG5KwL91+XmbQZXmD7Oidj0C2I6UMoiCqV' --anchor-threshold 1",
   "recovery": null,
-  "waiting_for": ["account-token", "backup-key"]
+  "waiting_for": ["account-token"]
 }
 ```
 
@@ -216,9 +232,9 @@ The rules, each of which holds for version 1:
 
 1. `v` is 1, any change to a key, a type or a meaning of version 1 is version 2, and a reader refuses a `v` that it doesn't know.
 2. Every key is always present, and `waiting_for` is `[]` when nothing is waited for.
-3. `pub` is the key line in its 1 spelling, and `storage` is what the signer helper declared: `software`, `sk` or `se`. `anchor_flags` is exactly the line that the text form of the command prints, the flags of `tlmaccess-coordinator tenant create` that name the anchor, each key quoted for a POSIX shell: 1 `--anchor-key` for each admin key, 1 `--anchor-read-key` for this device's read key (the public key line that signs the first publish's call token, and that `policydoc.CheckAnchorReadKeys` accepts), and `--anchor-threshold`. The read key's flag was added within version 1, so a reader that passes the line on whole, as the app does, needs no change. An anchor that `policydoc.CheckAnchorReadKeys` refuses is a failure of rule 5, with no document. `recovery` is the handoff of spec/recoverykey.md ("What the owner's tool hands the writer"): the account's `tenant`, `coordinator_url` and `coordinator_pin`, spelled as spec/policydoc.md spells the policy's tenant and its services object, which the app keeps beside each recovery key file because a recovery needs them before the device holds a head. It is null while the device records no account, which is every run that waits for `account-token`. It was added within version 1.
-4. `waiting_for` holds values from `device-key`, `account-token` and `backup-key`, in that order, and a reader treats a value that it doesn't know as still waiting. `backup-key` is the 2 recovery keys, which a terminal's `tilism init owner` makes, under the name that version 1 gave the backup key that they replace.
-5. Exit 3, which is a setup that waits, prints the document. Exit 75 prints nothing on stdout and the lock's `tilism:` line on stderr, and means that another tilism command holds the lock and that nothing was done, so the app tries again. Any other non-zero exit prints nothing on stdout and 1 `tilism:` line on stderr. The same key under the same label again is exit 3 with the same document, and any other key on the device is refused.
+3. `pub` is the key line in its 1 spelling, and `storage` is what the signer helper declared: `software`, `sk` or `se`. `anchor_flags` is exactly the line that the text form of the command prints, the flags of `tlmaccess-coordinator tenant create` that name the anchor, each key quoted for a POSIX shell: 1 `--anchor-key` for each admin key, 1 `--anchor-recovery-key` for each recovery key that the state holds, in the order that they were made, 1 `--anchor-read-key` for this device's read key (the public key line that signs the first publish's call token, and that `policydoc.CheckAnchorReadKeys` accepts), and `--anchor-threshold`. The read key's flag and the recovery keys' flag were added within version 1, which holds because a reader passes the line on whole, as the app does, and never reads a flag out of it. An anchor that `policydoc.CheckAnchorReadKeys` refuses, and a state with no recovery key, whose anchor a coordinator refuses from v0.2 (spec/proto.md), are failures of rule 5, with no document. `recovery` is the handoff of spec/recoverykey.md ("What the owner's tool hands the writer"): the account's `tenant`, `coordinator_url` and `coordinator_pin`, spelled as spec/policydoc.md spells the policy's tenant and its services object, which the app keeps beside each recovery key file because a recovery needs them before the device holds a head. It is null while the device records no account, which is every run that waits for `account-token`. It was added within version 1.
+4. `waiting_for` holds values from `device-key`, `account-token` and `backup-key`, in that order, and a reader treats a value that it doesn't know as still waiting. `backup-key` is the 2 recovery keys, under the name that version 1 gave the backup key that they replace. This command saves them with the owner key, so its document never holds `backup-key`.
+5. Exit 3, which is a setup that waits, prints the document. Exit 75 prints nothing on stdout and the lock's `tilism:` line on stderr, and means that another tilism command holds the lock and that nothing was done, so the app tries again. Any other non-zero exit prints nothing on stdout and 1 `tilism:` line on stderr. The same key under the same label, with the same 2 recovery keys, again is exit 3 with the same document, and any other key on the device is refused, other recovery keys included.
 6. It never holds a token, a passphrase or a private key. The read key that it holds is the public line in `anchor_flags` and never the key itself.
 7. The example in this section is real output, because a test of the CLI compares it to what `init owner --json` prints, with the device's read key, which is made at random, replaced by the one that the example shows.
 
@@ -229,7 +245,8 @@ shows it. The app has shown the owner the account's tenant, URL and pin and has 
 owner confirmed, and the setup refuses a token that names another account before it writes anything. FILE holds the token
 (`TENANT URL PIN`), or is `-` for stdin, which is allowed here because no question shares it. The flags hold only those 3
 public fields. A secret of an account never goes on the command line. The device needs its owner key first. The setup makes
-no key, and it leaves the 2 recovery keys, which a terminal makes, to `tilism init owner`.
+no key. The app's key step saves the 2 recovery keys with the owner key, so its device's setup is done here, and a device
+that has no recovery key yet waits for the 2 that a terminal's `tilism init owner` makes.
 
 The document, from a device that has its key and no recovery key:
 

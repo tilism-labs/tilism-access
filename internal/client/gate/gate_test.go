@@ -36,13 +36,14 @@ var signerExempt = map[exemptKey]string{
 }
 
 // TestNothingOutsideTheGateReachesARawSigner fails on any exported API outside the gate that returns an ssh.Signer, and on
-// a call to signer.Load outside this package, since either lets new code sign unregistered bytes. readagent.Dial is exempt
-// because its signer signs only in the read namespaces.
+// a use of any signer loader outside this package, since either lets new code sign unregistered bytes. readagent.Dial is
+// exempt because its signer signs only in the read namespaces.
 func TestNothingOutsideTheGateReachesARawSigner(t *testing.T) {
 	fset := token.NewFileSet()
 	var leaks []string
 	used := map[exemptKey]bool{}
 	files := 0
+	loaders := signerLoaders(t, fset)
 	for _, root := range []string{"..", filepath.Join("..", "..", "..", "cmd")} {
 		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
@@ -53,8 +54,11 @@ func TestNothingOutsideTheGateReachesARawSigner(t *testing.T) {
 				return err
 			}
 			files++
-			inGate := filepath.Dir(path) == filepath.Join("..", "gate")
-			leaks = append(leaks, scanFile(fset, filepath.ToSlash(path), f, inGate, signerExempt, used)...)
+			calls := loaders
+			if filepath.Dir(path) == filepath.Join("..", "gate") {
+				calls = nil
+			}
+			leaks = append(leaks, scanFile(fset, filepath.ToSlash(path), f, calls, signerExempt, used)...)
 			return nil
 		})
 		if err != nil {
@@ -84,7 +88,7 @@ func TestTheScanFlagsEveryTypeThatCanSign(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if leaks := rawSignerLeaks(fset, f, false); len(leaks) != 1 {
+			if leaks := rawSignerLeaks(fset, f, nil); len(leaks) != 1 {
 				t.Errorf("the scan found %v in %q, want 1 leak", leaks, tc.decl)
 			}
 		})
@@ -112,7 +116,7 @@ func TestAnExemptionCoversOnlyItsFunctionInItsFile(t *testing.T) {
 				t.Fatal(err)
 			}
 			used := map[exemptKey]bool{}
-			if got := scanFile(fset, tc.path, f, false, exempt, used); len(got) != tc.wantLeaks {
+			if got := scanFile(fset, tc.path, f, nil, exempt, used); len(got) != tc.wantLeaks {
 				t.Errorf("leaks = %q, want %d", got, tc.wantLeaks)
 			}
 			if got := staleExemptions(exempt, used); len(got) != tc.wantStale {
@@ -122,9 +126,9 @@ func TestAnExemptionCoversOnlyItsFunctionInItsFile(t *testing.T) {
 	}
 }
 
-func scanFile(fset *token.FileSet, path string, f *ast.File, inGate bool, exempt map[exemptKey]string, used map[exemptKey]bool) []string {
+func scanFile(fset *token.FileSet, path string, f *ast.File, loaders []string, exempt map[exemptKey]string, used map[exemptKey]bool) []string {
 	var out []string
-	for _, l := range rawSignerLeaks(fset, f, inGate) {
+	for _, l := range rawSignerLeaks(fset, f, loaders) {
 		k := exemptKey{path, l.decl}
 		if _, ok := exempt[k]; ok && l.decl != "" {
 			used[k] = true
@@ -170,7 +174,7 @@ func isSelector(n ast.Node, pkg, sel string) bool {
 
 type leak struct{ decl, text string }
 
-func rawSignerLeaks(fset *token.FileSet, f *ast.File, inGate bool) []leak {
+func rawSignerLeaks(fset *token.FileSet, f *ast.File, loaders []string) []leak {
 	sshName, signerName := importName(f, sshPath, "ssh"), importName(f, signerPath, "signer")
 	signerTypes := []struct{ pkg, name string }{
 		{sshName, "Signer"}, {sshName, "AlgorithmSigner"}, {sshName, "MultiAlgorithmSigner"},
@@ -212,15 +216,47 @@ func rawSignerLeaks(fset *token.FileSet, f *ast.File, inGate bool) []leak {
 			}
 		}
 	}
-	if !inGate {
-		ast.Inspect(f, func(n ast.Node) bool {
-			if isSelector(n, signerName, "Load") {
-				add(n, "", "signer.Load is called outside the gate")
+	ast.Inspect(f, func(n ast.Node) bool {
+		for _, name := range loaders {
+			if isSelector(n, signerName, name) {
+				add(n, "", "signer."+name+" is used outside the gate")
 			}
-			return true
-		})
-	}
+		}
+		return true
+	})
 	return leaks
+}
+
+// signerLoaders finds the signer package's loaders by [rawSignerLeaks] rather than a list, so a new loader is held to the
+// gate. It fails when the package hands out a signer some other way, or when it finds no loader.
+func signerLoaders(t *testing.T, fset *token.FileSet) []string {
+	t.Helper()
+	dir := filepath.Join("..", "..", "signer")
+	paths, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var loaders []string
+	for _, path := range paths {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(fset, path, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range rawSignerLeaks(fset, f, nil) {
+			if l.decl == "" {
+				t.Errorf("%s, and only the signer package's functions are held to the gate", l.text)
+				continue
+			}
+			loaders = append(loaders, l.decl)
+		}
+	}
+	if len(loaders) == 0 {
+		t.Fatalf("no function of %s returns an ssh.Signer, so the scan reads none of its loaders", dir)
+	}
+	return loaders
 }
 
 func exportedReceiver(e ast.Expr) bool {

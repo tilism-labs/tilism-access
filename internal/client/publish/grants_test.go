@@ -801,6 +801,7 @@ func TestAPublishRaisesTheFloorToADocumentThatAnotherDevicePublished(t *testing.
 	w, _ := serverWorld(t, "")
 	w.reissueHeld(t, nil, func(*bundle.Grants) {})
 	w.admin.In = strings.NewReader("n\n")
+	w.helper.withoutBatches(t)
 	if _, err := w.publisher().PublishWithHashes(t.Context()); err == nil || !strings.Contains(err.Error(), "not confirmed") {
 		t.Fatalf("the publish that the owner declined = %v, want an error that says it was not confirmed", err)
 	}

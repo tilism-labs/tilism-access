@@ -48,7 +48,8 @@ const fn entry(
 /// a new owner device that sends a join request, the coordinator's audit-head key, the release key) and for
 /// `tlmaccess-agent-invite-approval`, which is reserved and never signed by anyone. `tlmaccess-signin-method` and
 /// `tlmaccess-signup` are NOBODY until the decoder describes them (signin.md, from v0.2), so no helper signs in either
-/// before then. `tlmaccess-console` is the admin key's alone, because a read key signs with no prompt and signin.md
+/// before then, and `tlmaccess-device-invite` and `tlmaccess-device-join` are NOBODY on the same terms (pairing.md,
+/// from v0.2). `tlmaccess-console` is the admin key's alone, because a read key signs with no prompt and signin.md
 /// forbids it there. `tlmaccess-read` and `tlmaccess-call` are signed by any key the policy trusts (readauth.md), and
 /// the read key signs the agent revocation (revocation.md).
 static TABLE: &[Entry] = &[
@@ -76,6 +77,8 @@ static TABLE: &[Entry] = &[
     entry(agent_invite::NAMESPACE, ADMIN, Some(agent_invite::describe)),
     entry("tlmaccess-agent-join", NOBODY, None),
     entry("tlmaccess-join-request", NOBODY, None),
+    entry("tlmaccess-device-invite", NOBODY, None),
+    entry("tlmaccess-device-join", NOBODY, None),
     entry(policy::NAMESPACE, ADMIN, Some(policy::describe)),
     entry(keylist::NAMESPACE, ADMIN, Some(keylist::describe)),
     entry(key_handle::NAMESPACE, ADMIN, Some(key_handle::describe)),

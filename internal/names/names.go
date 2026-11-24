@@ -4,6 +4,7 @@ package names
 
 import (
 	"encoding/base64"
+	"strconv"
 	"strings"
 )
 
@@ -231,6 +232,18 @@ func ValidFingerprint(s string) bool {
 	e := base64.RawStdEncoding
 	b, err := e.DecodeString(body)
 	return err == nil && len(b) == 32 && e.EncodeToString(b) == body
+}
+
+const maxDecimal = len("18446744073709551615")
+
+// ValidDecimal reports whether s is the decimal spelling of an integer from 0 to 2^64-1, with no sign and no leading
+// zero, so that every value has 1 spelling. A string longer than 20 digits is refused before it is parsed.
+func ValidDecimal(s string) bool {
+	if len(s) == 0 || len(s) > maxDecimal {
+		return false
+	}
+	n, err := strconv.ParseUint(s, 10, 64)
+	return err == nil && strconv.FormatUint(n, 10) == s
 }
 
 // KeyText reports whether s, a key line or a host certificate line, is printable ASCII without a quote or a comma.

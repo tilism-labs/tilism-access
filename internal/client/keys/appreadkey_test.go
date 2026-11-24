@@ -33,7 +33,7 @@ func phoneKeys(with appKeys) appKeys {
 	return keys
 }
 
-func appRecoveryKey(role string) *ecdsa.PrivateKey { return signertest.Key("the app's " + role) }
+func appRecoveryKey(role string) *ecdsa.PrivateKey { return signertest.Key(appRecoveryPrefix + role) }
 
 func appCallback(t *testing.T, keys appKeys, asked *[]string) signer.Callback {
 	return func(argv []string, stdin []byte) ([]byte, []byte, int, error) {

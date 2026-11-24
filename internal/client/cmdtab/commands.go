@@ -12,7 +12,7 @@ import (
 func Commands() Table {
 	const both = Owner | Agent
 	return Table{
-		inCall(raw(bind(stub("init", Shared, "[--token | --token-file FILE | --recover --key FILE --confirm-tenant T --confirm-url U --confirm-pin P | owner|agent|server | owner --signer-cmd CMD --label LABEL --pub FILE [--json] | owner --token-file FILE --confirm-tenant T --confirm-url U --confirm-pin P [--json] | owner --label LABEL [--json], in a call from the app]", "set up this machine; asks what it does if none is given"), initHandler), RawGrammar)),
+		inCall(raw(bind(stub("init", Shared, "[--token | --token-file FILE | --recover --key FILE --confirm-tenant T --confirm-url U --confirm-pin P | owner|agent|server | owner --signer-cmd CMD --label LABEL --pub FILE --recovery-pub FILE --recovery-pub FILE [--json] | owner --token-file FILE --confirm-tenant T --confirm-url U --confirm-pin P [--json] | owner --label LABEL [--json], in a call from the app]", "set up this machine; asks what it does if none is given"), initHandler), RawGrammar)),
 		bind(stub("mode", Shared, "", "show this machine's modes"), modeHandler),
 		bind(stub("mode add", Shared, "MODE", "add a mode to this machine and run its setup"), modeAddHandler),
 		bind(stub("mode remove", Shared, "MODE", "remove a mode from this machine, leaving its files in place"), modeRemoveHandler),

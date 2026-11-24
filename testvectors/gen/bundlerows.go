@@ -286,6 +286,10 @@ func bundleFamily() docFamily {
 
 			{id: "sync-accept", signer: "ed25519", ns: sy, build: syncProof(nil)},
 			{id: "sync-refuse-aud-over-cap", signer: "ed25519", ns: sy, reason: "Limit", build: syncProof(func(p *bundle.SyncProof) { p.Aud = strings.Repeat("a", 225) })},
+			{id: "sync-refuse-not-canonical", signer: "ed25519", ns: sy, reason: "NotCanonical", build: mutate(syncProof(nil), withSpace)},
+			{id: "sync-refuse-wrong-type", signer: "ed25519", ns: sy, reason: "FieldType", build: mutate(syncProof(nil), func(s string) string {
+				return strings.Replace(s, `"head_version":2`, `"head_version":"2"`, 1)
+			})},
 			{id: "sync-refuse-empty-aud", signer: "ed25519", ns: sy, reason: "Invalid", build: syncProof(func(p *bundle.SyncProof) { p.Aud = "" })},
 			{id: "sync-refuse-missing-field", signer: "ed25519", ns: sy, reason: "MissingField", build: mutate(syncProof(nil), func(s string) string {
 				return strings.Replace(s, `,"ts":1700000000`, ``, 1)

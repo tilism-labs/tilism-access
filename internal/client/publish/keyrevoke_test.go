@@ -533,6 +533,7 @@ func TestKeyRevokeDropsTheAgentsThatOnlyTheLostKeyAddedAndRestoresPolicyYAMLWhen
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			w := newKeyWorld(t, false)
+			w.helper.withoutBatches(t)
 			w.answer("y", "y", tc.publish)
 			err := w.publisher().RevokeKey(t.Context(), "phone")
 			if (err == nil) != tc.dropped {

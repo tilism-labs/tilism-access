@@ -290,7 +290,7 @@ func TestAFailureAfterSealForgetsThePassphrase(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := &passphraseStore{a: w.admin, dir: dir}
-	if _, err := w.admin.saveFirstKey(t.Context(), dir, Key{}, store); err == nil {
+	if _, err := w.admin.saveFirstKey(t.Context(), dir, store, Key{}); err == nil {
 		t.Fatal("saveFirstKey succeeded, want the write of the sealed file to fail")
 	}
 	if len(kept) == 0 || !bytes.Equal(kept, make([]byte, len(kept))) || store.kept != nil {

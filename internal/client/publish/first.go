@@ -135,6 +135,7 @@ type compiled struct {
 	grants          []policy.HostGrants
 	stuck           unfollowed
 	overCap         bool
+	ask             func() error
 }
 
 type signatures struct {
@@ -412,8 +413,23 @@ func (p Publisher) newChange(ctx context.Context, paths localstate.Paths, file s
 	if err != nil {
 		return publication{}, err
 	}
-	if !pl.announces {
-		say(p.Admin.Err, "Touch your key to sign %s.\n", pl.name)
+	touch := func() {
+		if !pl.announces {
+			say(p.Admin.Err, "Touch your key to sign %s.\n", pl.name)
+		}
+	}
+	if c.ask == nil {
+		touch()
+	} else {
+		// A helper that has the batch asks in its own window, and one that has none is asked about at the terminal first, so
+		// the owner is told to touch only after a yes.
+		g.WithConfirm(func() error {
+			if err := c.ask(); err != nil {
+				return err
+			}
+			touch()
+			return nil
+		})
 	}
 	sigs, err := pl.sign(g, c)
 	if err != nil {
@@ -578,14 +594,28 @@ func (p Publisher) needTerminal(what, command string) error {
 	return fmt.Errorf("%w: %s. Run %s in one", ErrNeedsTerminal, what, command)
 }
 
-// confirm has the owner read what show prints and answer y. Nothing is signed before it, and without a terminal it refuses.
-func (p Publisher) confirm(what string, show func() error) error {
-	if err := p.needTerminal("publishing "+what, "tilism publish"); err != nil {
-		return err
+// confirm prints what show writes to the questions stream and has the owner answer y, and without a terminal the question is
+// the refusal of [Publisher.needTerminal]. When byHelper is set, the helper's window is the owner's confirmation, so the
+// question is returned for the gate to put only if the helper answers `unknown command`. Nothing is signed before the owner
+// has answered.
+func (p Publisher) confirm(what string, byHelper bool, show func(io.Writer) error) (ask func() error, err error) {
+	ask = p.askToSign
+	if refused := p.needTerminal("publishing "+what, "tilism publish"); refused != nil {
+		if !byHelper {
+			return nil, refused
+		}
+		ask = func() error { return refused }
 	}
-	if err := show(); err != nil {
-		return err
+	if err := show(p.Admin.Err); err != nil {
+		return nil, err
 	}
+	if byHelper {
+		return ask, nil
+	}
+	return nil, ask()
+}
+
+func (p Publisher) askToSign() error {
 	switch yes, err := p.Admin.Confirm(bufio.NewReader(p.Admin.In), "Sign and publish this?"); {
 	case err != nil:
 		return err
@@ -673,7 +703,8 @@ func (p Publisher) signFirst(ctx context.Context, s keys.State, g *gate.Gate, c 
 
 // compileFirst reads policy.yaml with the owner state's sources alone ([policy.FirstSources]), refuses it if it has errors
 // or names a server, and has the owner confirm the policy and its key list shown in full. No key is opened before it
-// returns.
+// returns. A first publish is always asked here, because its recovery keys sign the key list with a plain `sign`, which
+// shows nothing.
 func (p Publisher) compileFirst(paths localstate.Paths, s keys.State) (compiled, error) {
 	sources := policy.FirstSources(s, p.Admin.Now(), p.Life)
 	out, err := p.compileFile(paths, func([]string) (policy.Sources, map[string]policy.Head, error) { return sources, nil, nil })
@@ -687,7 +718,8 @@ func (p Publisher) compileFirst(paths localstate.Paths, s keys.State) (compiled,
 	if err != nil {
 		return compiled{}, err
 	}
-	return compiled{policy: out.Raw, keyList: keyList}, p.confirm(nameFirst, func() error { return showFirst(p.Admin.Out, out.Raw, keyList) })
+	ask, err := p.confirm(nameFirst, false, func(w io.Writer) error { return showFirst(w, out.Raw, keyList) })
+	return compiled{policy: out.Raw, keyList: keyList, ask: ask}, err
 }
 
 func showFirst(w io.Writer, policyJSON, keyListJSON []byte) error {

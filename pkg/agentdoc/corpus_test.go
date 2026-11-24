@@ -4,11 +4,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"strings"
 	"testing"
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	"github.com/tilism-labs/tilism-access/testvectors"
 )
 
@@ -45,6 +45,8 @@ var pendingConfirms = map[string]bool{"confirm-device-signin": true, "confirm-fo
 
 const framingCase = "code-framing"
 
+const anotherFlowCase = "code-another-flow"
+
 type pairingInputs struct {
 	t *testing.T
 	c testvectors.PairingEntry
@@ -61,11 +63,14 @@ func (p pairingInputs) bytes(name string) []byte {
 
 func (p pairingInputs) head() []byte {
 	p.t.Helper()
-	b, err := hex.DecodeString(strings.TrimPrefix(p.c.Input("head"), "sha256:"))
-	if err != nil {
-		p.t.Fatalf("the input head is not hex: %v", err)
+	if p.c.Input("head") == "" {
+		return nil
 	}
-	return b
+	h, err := policydoc.ParseHash(p.c.Input("head"))
+	if err != nil {
+		p.t.Fatalf("the input head: %v", err)
+	}
+	return h[:]
 }
 
 func (p pairingInputs) run() string {
@@ -104,15 +109,19 @@ func (p pairingInputs) code() {
 	if got := codeOf(flow, tenant, run, device, wire, nonce, answer, head); got != p.c.Code {
 		p.t.Errorf("codeOf is %q, want %q", got, p.c.Code)
 	}
-	if flow != FlowAgentInvite || p.c.ID == framingCase {
+	if (flow != FlowAgentInvite && flow != FlowDeviceInvite) || p.c.ID == framingCase || p.c.ID == anotherFlowCase {
 		return
 	}
 	key, err := ssh.ParsePublicKey(wire)
 	if err != nil {
-		p.t.Fatalf("the joiner_key of an agent invite is no key: %v", err)
+		p.t.Fatalf("the joiner_key of an invite is no key: %v", err)
 	}
-	if got, err := InviteCode(tenant, p.c.Input("run_id"), device, key, nonce); err != nil || got != p.c.Code {
-		p.t.Errorf("InviteCode is %q and %v, want %q", got, err, p.c.Code)
+	got, err := InviteCode(tenant, p.c.Input("run_id"), device, key, nonce)
+	if flow == FlowDeviceInvite {
+		got, err = DeviceInviteCode(tenant, p.c.Input("run_id"), device, key, nonce, p.c.Input("head"))
+	}
+	if err != nil || got != p.c.Code {
+		p.t.Errorf("the %s code is %q and %v, want %q", flow, got, err, p.c.Code)
 	}
 }
 

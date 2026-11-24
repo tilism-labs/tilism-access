@@ -2,10 +2,12 @@ package policydoc
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/netip"
 	"reflect"
+	"strings"
 	"testing"
 
 	"golang.org/x/crypto/ssh"
@@ -32,6 +34,28 @@ func TestParseTakesOnlyThePolicyNamespace(t *testing.T) {
 	})
 }
 
+func TestParseHashReadsWhatHashWritesAndNothingElse(t *testing.T) {
+	raw := encoded(t, baseDoc())
+	got, err := ParseHash(Hash(raw))
+	if want := sha256.Sum256(raw); err != nil || got != want {
+		t.Errorf("ParseHash(Hash(raw)) = %x and %v, want %x", got, err, want)
+	}
+	digits := strings.Repeat("ab", 32)
+	for name, s := range map[string]string{
+		"no prefix":                    digits,
+		"another algorithm":            "sha512:" + digits,
+		"63 digits":                    "sha256:" + digits[1:],
+		"65 digits":                    "sha256:" + digits + "a",
+		"upper-case digits":            "sha256:" + strings.ToUpper(digits),
+		"a character that is no digit": "sha256:" + digits[:63] + "g",
+		"empty":                        "",
+	} {
+		if _, err := ParseHash(s); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s: got %v, want ErrInvalid", name, err)
+		}
+	}
+}
+
 func TestTheZeroParsedAndDraftPanic(t *testing.T) {
 	for name, use := range map[string]func(){
 		"Parsed.Doc":   func() { Parsed{}.Doc() },
@@ -39,6 +63,8 @@ func TestTheZeroParsedAndDraftPanic(t *testing.T) {
 		"Parsed.Bytes": func() { Parsed{}.Bytes() },
 		"Parsed.Hash":  func() { Parsed{}.Hash() },
 		"Draft.Doc":    func() { Draft{}.DraftDoc() },
+
+		"Parsed.CheckDeviceRoom": func() { _ = Parsed{}.CheckDeviceRoom("tablet") },
 	} {
 		t.Run(name, func(t *testing.T) {
 			defer func() {

@@ -131,13 +131,19 @@ func (t tokenSource) given() bool { return t.prompt || t.file != "" || t.text !=
 // there is told through [SetupInput].TokenStdin, so that it refuses before it reads.
 func (t tokenSource) stdin() bool { return t.file == "-" }
 
-// OwnerKey is the 3 flags that make an owner's first key from one that an app holds, with no terminal. The parser refuses 1
-// or 2 of them, so a setup that gets a SignerCmd gets the other 2 as well, though it checks them anyway.
+// OwnerKey is the flags that make an owner's first keys from keys that an app made, with no terminal. The parser refuses
+// some of them without the rest, so a setup that gets a SignerCmd gets the others as well, though it checks them anyway.
 type OwnerKey struct {
 	SignerCmd, Label, Pub string
-	App                   bool
+	// RecoveryPubs are the 2 --recovery-pub files, in the order given, as an array so that the flags stay comparable.
+	RecoveryPubs [2]string
+	App          bool
 }
 
+var errThirdRecoveryPub = usageError("--recovery-pub comes exactly twice, once for each of the 2 recovery keys. Run tilism help init for the forms")
+
+// flag is the field that the flag called name sets. --recovery-pub sets the first of [OwnerKey.RecoveryPubs] that is empty,
+// and the parser refuses a third before this.
 func (k *OwnerKey) flag(name string) *string {
 	switch name {
 	case "signer-cmd":
@@ -146,11 +152,18 @@ func (k *OwnerKey) flag(name string) *string {
 		return &k.Label
 	case "pub":
 		return &k.Pub
+	case "recovery-pub":
+		if k.RecoveryPubs[0] == "" {
+			return &k.RecoveryPubs[0]
+		}
+		return &k.RecoveryPubs[1]
 	}
 	return nil
 }
 
-func (k OwnerKey) set() int { return countGiven(k.SignerCmd, k.Label, k.Pub) }
+func (k OwnerKey) set() int {
+	return countGiven(k.SignerCmd, k.Label, k.Pub, k.RecoveryPubs[0], k.RecoveryPubs[1])
+}
 
 // ConfirmedAccount is the account that the owner confirmed in the app, passed by the 3 --confirm-* flags in place of the
 // y/N. A setup checks the token against all 3, so that a value that is missing is a mismatch and never a wildcard.
@@ -243,6 +256,8 @@ func parseInit(args []string, inCall bool) (modes []Mode, fl initFlags, err erro
 			if fl.tok.file, i, err = flagValue(args, i, value, hasValue, errTokenFile); err != nil {
 				return nil, initFlags{}, err
 			}
+		case name == "recovery-pub" && fl.key.RecoveryPubs[1] != "":
+			return nil, initFlags{}, errThirdRecoveryPub
 		case valueFlag != nil:
 			missing := usageError("--" + name + " needs a value. Run tilism help init for the forms")
 			if *valueFlag, i, err = flagValue(args, i, value, hasValue, missing); err != nil {
@@ -283,16 +298,16 @@ func callFormRefusal(modes []Mode, fl initFlags) error {
 	return nil
 }
 
-// keyFlagsRefusal is the rule for the flags of an app's key: the 3 key flags come together, and they set up an owner
-// alone, with no token, no --recover and no other mode. Its messages repeat no value.
+// keyFlagsRefusal is the rule for the flags of an app's key: the 3 key flags and the 2 --recovery-pub come together, and they
+// set up an owner alone, with no token, no --recover and no other mode. Its messages repeat no value.
 func keyFlagsRefusal(modes []Mode, fl initFlags, tokens int) error {
 	switch set := fl.key.set(); {
 	case set == 0:
 		return nil
-	case set < 3:
-		return usageError("--signer-cmd, --label and --pub come together. Run tilism help init for the forms")
+	case set < 5:
+		return usageError("--signer-cmd, --label, --pub and --recovery-pub twice come together. Run tilism help init for the forms")
 	case tokens > 0 || fl.recover || !slices.Equal(modes, []Mode{Owner}):
-		return usageError("--signer-cmd, --label and --pub set up an owner alone, with no token, no --recover and no other mode. Run tilism help init for the forms")
+		return usageError("--signer-cmd, --label, --pub and --recovery-pub set up an owner alone, with no token, no --recover and no other mode. Run tilism help init for the forms")
 	}
 	return nil
 }
@@ -333,7 +348,7 @@ func recoverRefusal(modes []Mode, fl initFlags) error {
 
 func jsonRefusal(fl initFlags) error {
 	if fl.json && fl.key.set() == 0 && fl.confirm.set() == 0 {
-		return usageError("--json goes with --signer-cmd, --label and --pub, or with --confirm-tenant, --confirm-url and --confirm-pin, because init prints no document without them. Run tilism help init for the forms")
+		return usageError("--json goes with --signer-cmd, --label, --pub and --recovery-pub, or with --confirm-tenant, --confirm-url and --confirm-pin, because init prints no document without them. Run tilism help init for the forms")
 	}
 	return nil
 }

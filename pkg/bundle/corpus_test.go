@@ -58,8 +58,10 @@ var corpusIDs = []string{
 	"sync-refuse-host-that-is-no-host-name",
 	"sync-refuse-missing-field",
 	"sync-refuse-nonce-of-63-digits",
+	"sync-refuse-not-canonical",
 	"sync-refuse-ns-field",
 	"sync-refuse-records-in-upper-case",
+	"sync-refuse-wrong-type",
 }
 
 var statefulOnly = map[string]string{

@@ -24,6 +24,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/policy"
 	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/internal/signer"
 	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
@@ -174,6 +175,7 @@ func TestLaterPublishShowsWhatWidensBeforeAnythingIsSigned(t *testing.T) {
 				t.Fatalf("the first publish: %v", err)
 			}
 			w.admin.In = strings.NewReader("n\n")
+			w.helper.withoutBatches(t)
 			w.writePolicy(t, tc.file)
 			w.republish = tc.republish
 			if err := w.publish(t); err == nil || !strings.Contains(err.Error(), "not confirmed") {
@@ -188,8 +190,88 @@ func TestLaterPublishShowsWhatWidensBeforeAnythingIsSigned(t *testing.T) {
 			if (tc.counted != "" && !strings.HasSuffix(w.out.String(), tc.counted+"Sign and publish this? [y/N] ")) || (tc.counted == "" && strings.Contains(w.out.String(), "of these changes")) {
 				t.Errorf("the owner was shown %q, want the count %q as the last line before the question", w.out.String(), tc.counted)
 			}
-			if !slices.Equal(w.asked(t), firstAsked) || len(w.co.requests) != 1 {
-				t.Errorf("the helper was asked %v and the coordinator took %d requests, want the first publish's alone", w.asked(t), len(w.co.requests))
+			if want := slices.Concat(firstAsked, []string{"sign-publish"}); !slices.Equal(w.asked(t), want) || len(w.co.requests) != 1 {
+				t.Errorf("the helper was asked %v and the coordinator took %d requests, want %v and the first publish's request alone", w.asked(t), len(w.co.requests), want)
+			}
+		})
+	}
+}
+
+func withKeyOf(kind string) func(t *testing.T, w *world) {
+	return func(t *testing.T, w *world) {
+		t.Helper()
+		w.setState(t, func(s *keys.State) {
+			i := slices.IndexFunc(s.Keys, func(k keys.Key) bool { return k.Label == "mac" })
+			s.Keys[i].Signer = signer.Config{Kind: kind, Path: "/nonexistent/mac"}
+		})
+	}
+}
+
+func TestTheTerminalAsksBeforeASignatureOnlyWhenNoExecHelperShowsIt(t *testing.T) {
+	t.Parallel()
+	later := func(prepares ...func(t *testing.T, w *world)) func(t *testing.T) *world {
+		return func(t *testing.T) *world {
+			t.Helper()
+			w := publishedWorld(t)
+			w.writePolicy(t, changedFile)
+			for _, prepare := range prepares {
+				prepare(t, w)
+			}
+			return w
+		}
+	}
+	noBatch := func(t *testing.T, w *world) { w.helper.withoutBatches(t) }
+	noTerminal := func(_ *testing.T, w *world) { w.admin.Terminal = false }
+	const (
+		first, next = "The first policy:", "Signing this policy, which is version 2"
+		question    = "Sign and publish this? [y/N]"
+		touch       = "Touch your key to sign"
+	)
+	tests := []struct {
+		name    string
+		world   func(t *testing.T) *world
+		answer  string
+		shows   string
+		asks    bool
+		wantErr string
+		signed  []string
+	}{
+		{"an exec helper that batches, for a later publish", later(), "", next, false, "", []string{"sign-publish"}},
+		{"an exec helper that batches, with no terminal", later(noTerminal), "y\n", next, false, "", []string{"sign-publish"}},
+		{"an exec helper that batches, for a first publish, whose recovery keys sign the key list", func(t *testing.T) *world { return newWorld(t, "", nil) }, "n\n", first, true, "not confirmed", nil},
+		{"an exec helper that answered unknown command to the batch, and a yes", later(noBatch), "y\n", next, true, "", []string{"sign-publish", "sign", "sign"}},
+		{"an exec helper that answered unknown command to the batch, with no terminal", later(noBatch, noTerminal), "y\n", next, false, "needs a terminal", []string{"sign-publish"}},
+		{"a file key", later(withKeyOf(signer.KindFile)), "n\n", next, true, "not confirmed", nil},
+		{"a file key, with no terminal", later(withKeyOf(signer.KindFile), noTerminal), "y\n", "", false, "needs a terminal", nil},
+		{"an sk key", later(withKeyOf(signer.KindSK)), "n\n", next, true, "not confirmed", nil},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w := tc.world(t)
+			before, stdout, stderr := len(w.asked(t)), &bytes.Buffer{}, &bytes.Buffer{}
+			w.admin.Out, w.admin.Err, w.admin.In = stdout, stderr, strings.NewReader(tc.answer)
+			err := w.publish(t)
+			if (err == nil) != (tc.wantErr == "") || (err != nil && !strings.Contains(err.Error(), tc.wantErr)) {
+				t.Fatalf("publish = %v, want an error that says %q\n%s", err, tc.wantErr, stderr)
+			}
+			if asked := strings.Contains(stderr.String(), question); asked != tc.asks {
+				t.Errorf("the terminal asked = %v, want %v\n%s", asked, tc.asks, stderr)
+			}
+			if tc.shows != "" && (!strings.Contains(stderr.String(), tc.shows) || strings.Contains(stdout.String(), tc.shows)) {
+				t.Errorf("stderr shows %q = %v and stdout shows it = %v, want the diff on stderr alone", tc.shows, strings.Contains(stderr.String(), tc.shows), strings.Contains(stdout.String(), tc.shows))
+			}
+			if at := strings.Index(stderr.String(), question); at >= 0 {
+				before, after := stderr.String()[:at], stderr.String()[at:]
+				if !strings.Contains(before, tc.shows) || strings.Contains(before, touch) {
+					t.Errorf("before the question the owner read %q, want the diff and no touch notice", before)
+				}
+				if tc.wantErr == "" && !strings.Contains(after, touch) {
+					t.Errorf("after a yes the owner read %q, want the touch notice", after)
+				}
+			}
+			if got := w.asked(t)[before:]; !slices.Equal(got, tc.signed) {
+				t.Errorf("the helper was asked %v, want %v", got, tc.signed)
 			}
 		})
 	}

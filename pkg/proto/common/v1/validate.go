@@ -17,7 +17,7 @@ func ValidateEntry(e *Entry, maxObject int) error {
 		return fmt.Errorf("entry has %d signatures, over the %d limit", n, MaxEntrySigs)
 	}
 	for i, sig := range e.GetSigs() {
-		if err := validateSig(sig); err != nil {
+		if err := ValidateSig(sig); err != nil {
 			return fmt.Errorf("entry signature %d: %w", i, err)
 		}
 	}
@@ -59,13 +59,14 @@ func ValidateSigned(s *Signed, maxPayload int) error {
 	} else if n > maxPayload {
 		return fmt.Errorf("payload is %d bytes, over the %d limit", n, maxPayload)
 	}
-	if err := validateSig(s.GetSig()); err != nil {
+	if err := ValidateSig(s.GetSig()); err != nil {
 		return fmt.Errorf("signature: %w", err)
 	}
 	return nil
 }
 
-func validateSig(sig []byte) error {
+// ValidateSig refuses an armored signature that is empty or over [MaxSigBytes]. It does not look inside it.
+func ValidateSig(sig []byte) error {
 	if len(sig) == 0 {
 		return errors.New("is empty")
 	}

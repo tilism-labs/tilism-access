@@ -87,7 +87,7 @@ func TestKeyCheckMessageIsThePrefixAndFreshRandomBytes(t *testing.T) {
 	w := newWorld(t, "", presence)
 	k := w.withKey(t)
 	rec := &recorder{Signer: w.sk}
-	w.admin.load = func(context.Context, signer.Config) (*gate.Gate, error) { return gate.New(rec), nil }
+	w.admin.load = func(context.Context, signer.Config, signer.Ask) (*gate.Gate, error) { return gate.New(rec), nil }
 	for range 2 {
 		if err := w.admin.check(t.Context(), k); err != nil {
 			t.Fatal(err)
@@ -148,7 +148,7 @@ func TestKeyCommandRefusals(t *testing.T) {
 				w.withKey(t)
 			}
 			if tc.other != nil {
-				w.admin.load = func(context.Context, signer.Config) (*gate.Gate, error) { return gate.New(tc.other), nil }
+				w.admin.load = func(context.Context, signer.Config, signer.Ask) (*gate.Gate, error) { return gate.New(tc.other), nil }
 			}
 			if err := tc.run(w.admin); err == nil || !strings.Contains(err.Error(), tc.wantText) {
 				t.Errorf("err = %v, want one saying %q", err, tc.wantText)

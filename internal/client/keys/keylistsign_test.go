@@ -1,12 +1,18 @@
 package keys
 
 import (
+	"fmt"
+	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/tilism-labs/tilism-access/internal/client/gate"
 	"github.com/tilism-labs/tilism-access/internal/signer"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
@@ -126,6 +132,121 @@ func TestSignKeyListSignsNothingWhenAnyKeyCannot(t *testing.T) {
 				if !strings.Contains(err.Error(), s) {
 					t.Errorf("the error is %q, want it to say %q", err, s)
 				}
+			}
+		})
+	}
+}
+
+// fastRecoveryFiles are 2 recovery key files that ssh-keygen seals under [appRecoveryPassphrase] with 1 round of bcrypt, made
+// once per test process, because a file of 16 rounds takes a second to open under the race detector.
+var fastRecoveryFiles = sync.OnceValues(func() ([2][2][]byte, error) {
+	var out [2][2][]byte
+	keygen, err := exec.LookPath("ssh-keygen")
+	if err != nil {
+		return out, err
+	}
+	dir, err := os.MkdirTemp("", "keys-recovery-")
+	if err != nil {
+		return out, err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	for i, label := range recoveryLabels {
+		path := filepath.Join(dir, label)
+		cmd := exec.Command(keygen, "-q", "-t", "ecdsa", "-b", "256", "-a", "1", "-N", appRecoveryPassphrase, "-C", label, "-f", path) //nolint:gosec // G204: the ssh-keygen of the build image, with the test's own arguments
+		if msg, err := cmd.CombinedOutput(); err != nil {
+			return out, fmt.Errorf("ssh-keygen: %w: %s", err, msg)
+		}
+		for j, name := range []string{path, path + ".pub"} {
+			if out[i][j], err = os.ReadFile(name); err != nil { //nolint:gosec // G304: a file that ssh-keygen just made in this process's own directory
+				return out, err
+			}
+		}
+	}
+	return out, nil
+})
+
+// fastRecoveryKeys writes the [fastRecoveryFiles] beside the owner state, as the Mac app keeps its files. They are not made by
+// [Admin.appRecoveryKeys], because its reader's check takes no file of fewer than 16 rounds.
+func (w *world) fastRecoveryKeys(t *testing.T) []Key {
+	t.Helper()
+	files, err := fastRecoveryFiles()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := make([]Key, len(recoveryLabels))
+	for i, label := range recoveryLabels {
+		path := filepath.Join(filepath.Dir(w.paths.Owner), "app", label)
+		writeFile(t, path, string(files[i][0]))
+		writeFile(t, path+".pub", string(files[i][1]))
+		pub, err := parseKeyLine(files[i][1], path+".pub")
+		if err != nil {
+			t.Fatal(err)
+		}
+		out[i] = Key{Label: label, Pub: keyLine(pub), Storage: signer.StorageSoftware, Kind: kindRecovery,
+			Signer: signer.Config{Kind: signer.KindFile, Path: path}}
+	}
+	return out
+}
+
+func TestSignKeyListAsksEachRecoveryKeyFileByItsNumberUpTo3Times(t *testing.T) {
+	const wrong = "not the passphrase"
+	type prompt struct {
+		n     int
+		again bool
+	}
+	tests := []struct {
+		name    string
+		typed   []string
+		asked   []prompt
+		wantErr string
+	}{
+		{"the right passphrase for each", []string{appRecoveryPassphrase, appRecoveryPassphrase}, []prompt{{1, false}, {2, false}}, ""},
+		{"a wrong passphrase and then the right one", []string{wrong, appRecoveryPassphrase, appRecoveryPassphrase},
+			[]prompt{{1, false}, {1, true}, {2, false}}, ""},
+		{"an empty answer, which is asked again as a wrong one", []string{"", appRecoveryPassphrase, appRecoveryPassphrase},
+			[]prompt{{1, false}, {1, true}, {2, false}}, ""},
+		{"3 wrong passphrases", []string{wrong, wrong, wrong, appRecoveryPassphrase}, []prompt{{1, false}, {1, true}, {1, true}},
+			"recovery-1 did not sign the key list, and nothing was signed or published: the passphrase was wrong 3 times for its key file "},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld(t, "", presence)
+			w.admin.load = gate.LoadAsking
+			recovery := w.fastRecoveryKeys(t)
+			ks := append([]Key{skKey(w)}, recovery...)
+			list := listOf(t, ks...)
+			w.typed = tc.typed
+			var asked []string
+			answer := w.admin.Passphrase
+			w.admin.Passphrase = func(prompt string) ([]byte, error) {
+				asked = append(asked, prompt)
+				return answer(prompt)
+			}
+			sigs, err := w.admin.SignKeyList(t.Context(), State{Keys: ks}, list, pubOf(t, ks[0]))
+			if tc.wantErr != "" {
+				if err == nil || sigs != nil || !strings.Contains(err.Error(), tc.wantErr) || !strings.Contains(err.Error(), "run tilism publish again") || len(w.typed) != 1 {
+					t.Fatalf("SignKeyList = %d signatures, %v, with %d answers left; want none, an error saying %q and to run the publish again, and 1 answer left", len(sigs), err, len(w.typed), tc.wantErr)
+				}
+			} else {
+				if err != nil || len(sigs) != len(recovery) {
+					t.Fatalf("SignKeyList = %d signatures, %v, want 1 by each recovery key", len(sigs), err)
+				}
+				for i, sig := range sigs {
+					if _, err := sshsig.Verify([]ssh.PublicKey{pubOf(t, recovery[i])}, policydoc.KeyListNamespace, list, sig); err != nil {
+						t.Errorf("signature %d does not verify under %s: %v", i, recovery[i].Label, err)
+					}
+				}
+			}
+			var want []string
+			for _, p := range tc.asked {
+				reason := ""
+				if p.again {
+					reason = fmt.Sprintf("That passphrase does not open recovery key %d of 2.\n", p.n)
+				}
+				want = append(want, fmt.Sprintf("%sEnter passphrase for recovery key %d of 2 (%s): ", reason, p.n, recovery[p.n-1].Signer.Path))
+			}
+			if !slices.Equal(asked, want) {
+				t.Errorf("the person was asked %q, want %q", asked, want)
 			}
 		})
 	}

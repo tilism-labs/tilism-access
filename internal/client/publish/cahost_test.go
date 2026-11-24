@@ -215,16 +215,17 @@ func TestCAHostPublishesTheKeysThisRunInstalled(t *testing.T) {
 		t.Errorf("the host saw %d connections, %d of them to install the CA, want 1 of each", got, len(a.installs()))
 	}
 	asks := a.asked(t)
-	if got := len(asks) - asked; got != 2 || !slices.Contains(asks, "sign-host-certs") || strings.Count(a.out.String(), "Sign and publish this?") != 1 {
-		t.Errorf("the helper was asked %d times and the owner was asked %d times, want its 2 signing calls and 1 question", got, strings.Count(a.out.String(), "Sign and publish this?"))
+	if got := len(asks) - asked; got != 2 || !slices.Contains(asks, "sign-host-certs") || strings.Contains(a.out.String(), "Sign and publish this?") {
+		t.Errorf("the helper was asked %d times and the terminal asked = %v, want its 2 signing calls and no question at the terminal", got, strings.Contains(a.out.String(), "Sign and publish this?"))
 	}
 	doc := a.headDoc(t)
 	if doc.RoutineCA != ca || doc.CAHost.Name != "web1" || doc.CAHost.RelayKey != relay {
 		t.Errorf("the head names the CA %q at %q with the relay key %q, want %q at web1 with %q", doc.RoutineCA, doc.CAHost.Name, doc.CAHost.RelayKey, ca, relay)
 	}
-	sentence, prompt, done := strings.Index(a.out.String(), "Signing this makes web1 your routine CA (key SHA256:"), strings.Index(a.out.String(), "Sign and publish this?"), "web1 is now your routine CA."
-	if sentence < 0 || prompt < sentence || !strings.Contains(a.out.String(), done) {
-		t.Errorf("the output has the sentence at %d and the question at %d and lacks %q:\n%s", sentence, prompt, done, a.out)
+	for _, s := range []string{"Signing this makes web1 your routine CA (key SHA256:", "web1 is now your routine CA."} {
+		if !strings.Contains(a.out.String(), s) {
+			t.Errorf("the output lacks %q:\n%s", s, a.out)
+		}
 	}
 }
 
@@ -330,7 +331,8 @@ func TestCAHostAfterTheInstallSaysSoAndARerunFinishesIt(t *testing.T) {
 				}
 			}
 		}},
-		{name: "a confirm that is declined", want: "not confirmed", prepare: func(_ *testing.T, a *addWorld) func() {
+		{name: "a confirm that is declined", want: "not confirmed", prepare: func(t *testing.T, a *addWorld) func() {
+			a.helper.withoutBatches(t)
 			a.admin.In = strings.NewReader("n\n")
 			return func() {}
 		}},

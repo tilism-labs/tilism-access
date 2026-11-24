@@ -173,8 +173,12 @@ func TestHostRemove(t *testing.T) {
 		{name: "a forced removal that the person confirms shows the danger line and publishes without a rollback", outcome: outcomeRemoved, danger: true,
 			prepare: func(_ *testing.T, _ *addWorld, force *bool) { *force = true },
 			wantOut: []string{"web1 is not rolled back, because of --force", "and was not rolled back, so it still serves tilism's sshd configuration"}},
+		// A helper that batches asks in its own window, so the person is asked at the terminal only when it has no batch.
 		{name: "a forced removal that the person declines shows the danger line and changes nothing", in: "n\n", outcome: outcomeUntouched, danger: true, failText: "not confirmed",
-			prepare: func(_ *testing.T, _ *addWorld, force *bool) { *force = true }},
+			prepare: func(t *testing.T, a *addWorld, force *bool) {
+				a.helper.withoutBatches(t)
+				*force = true
+			}},
 		{name: "a rollback that is pending publishes nothing", reply: enroltest.Reply{Text: pendingAnswer, Status: 1}, wantErr: enrol.ErrRollbackPending, rollbacks: 1, outcome: outcomeUntouched,
 			failText: "tilism local status on web1"},
 		{name: "a host whose sudo needs a password publishes nothing", reply: enroltest.Reply{Stderr: "sudo: a password is required\n", Status: 1}, wantErr: enrol.ErrNotRolledBack, rollbacks: 1,
@@ -428,7 +432,7 @@ func (a *addWorld) checkOutcome(t *testing.T, outcome int, marked bool, before w
 	if len(asked) < before.asked {
 		t.Fatalf("the helper log holds %d calls, fewer than the %d before the run", len(asked), before.asked)
 	}
-	signed, taken := asked[before.asked:], len(a.co.requests)-before.requests
+	signed, taken := a.signedSince(t, before.asked), len(a.co.requests)-before.requests
 	policyAsBefore := bytes.Equal(policyNow, before.policy)
 	storeAsWanted := reflect.DeepEqual(storeNow, before.withRolledBack(marked))
 	switch outcome {

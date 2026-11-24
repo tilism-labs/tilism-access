@@ -9,7 +9,7 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashSet};
 
-use super::entry::{self, Kind, counted};
+use super::entry::{self, Kind};
 use super::{record_details, refuse};
 use crate::KeyLine;
 use crate::description::{Description, Detail};
@@ -18,7 +18,7 @@ use crate::policy::describe::need::Need;
 use crate::refusal::Refusal;
 use crate::revocation::authority::{Authority, Judged};
 use crate::revocation::document::{Entry, Record, Role, Shape};
-use crate::show::{joined, number, sentence_list};
+use crate::show::{counted, joined, number, sentence_list};
 use crate::text::{Text, escape};
 
 /// How many entries the change sentence names, strongest first, besides the keys of CAs, which it always names. The
@@ -78,7 +78,7 @@ pub(super) fn describe(
     Description::new(
         Text::join([
             Text::fixed("publish a revocation record of "),
-            counted(record.add.len(), " entry", " entries"),
+            counted(record.add.len(), "entry", "entries"),
         ]),
         Text::fixed("Revocation"),
         headline(record, authority.is_some()),

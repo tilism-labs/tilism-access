@@ -29,6 +29,8 @@ var signerAnswers = []string{
 	"bad sign-record framing",
 	"refusing to sign this record",
 	"refusing to follow",
+	"refusing to sign this join",
+	"refusing to read a token",
 	"denied by the owner",
 }
 

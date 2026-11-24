@@ -3,10 +3,12 @@ package policydoc
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"strings"
 
 	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 )
 
@@ -47,6 +49,19 @@ func Encode(d *Doc) ([]byte, error) {
 func Hash(raw []byte) string {
 	h := sha256.Sum256(raw)
 	return "sha256:" + hex.EncodeToString(h[:])
+}
+
+// ParseHash is the inverse of [Hash]: the 32 bytes of the SHA-256 that s spells. Any other text is refused with
+// [ErrInvalid], and the refusal clips s.
+func ParseHash(s string) ([sha256.Size]byte, error) {
+	// The length is checked before Decode, which writes as many bytes as the digits spell.
+	if names.ValidPreviousHash(s) {
+		var h [sha256.Size]byte
+		if _, err := hex.Decode(h[:], []byte(strings.TrimPrefix(s, "sha256:"))); err == nil {
+			return h, nil
+		}
+	}
+	return [sha256.Size]byte{}, refuse(ErrInvalid, "%s is not sha256: and 64 lower-case hex digits", quote(s))
 }
 
 // Parsed is a policy document that a verifier accepted, decoded, with the keys that signed it. Only [Parse] makes a

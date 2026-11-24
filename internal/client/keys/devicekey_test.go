@@ -20,7 +20,7 @@ func TestOwnerSetupMakesTheDeviceKeyOfAStateThatOnlyHoldsAnotherDevicesKey(t *te
 		want  []string
 	}{
 		{"the key step of an app's key", "", func(t *testing.T, w *world) error { return w.initAppKey(t, "mac", helperPubFile(t), "--json") },
-			[]string{"phone", "mac"}},
+			append([]string{"phone", "mac"}, recoveryLabels[:]...)},
 		{"the key step in a terminal", "1\nlaptop\n" + pressEnter, func(t *testing.T, w *world) error { return w.initOwner(t) },
 			append([]string{"phone", "laptop"}, recoveryLabels[:]...)},
 	}

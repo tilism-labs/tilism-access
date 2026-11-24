@@ -2,13 +2,17 @@ package keys
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io/fs"
+	"slices"
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/tilism-labs/tilism-access/internal/client/gate"
 	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/internal/signer"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 )
@@ -45,6 +49,7 @@ func (a Admin) SignKeyList(ctx context.Context, s State, list []byte, except ...
 	for _, pk := range except {
 		skip[sshsig.SecretID(pk)] = true
 	}
+	recovery := slices.DeleteFunc(slices.Clone(s.Keys), func(k Key) bool { return k.Kind != kindRecovery })
 	var sigs [][]byte
 	for _, k := range s.Keys {
 		switch {
@@ -54,7 +59,11 @@ func (a Admin) SignKeyList(ctx context.Context, s State, list []byte, except ...
 		case skip[secretID(k.Pub)]:
 			continue
 		}
-		sig, err := a.signKeyList(ctx, k, kl, list)
+		name := k.Label
+		if i := slices.IndexFunc(recovery, func(r Key) bool { return r.Label == k.Label }); i >= 0 {
+			name = recoveryKeyName(i+1, len(recovery))
+		}
+		sig, err := a.signKeyList(ctx, k, name, kl, list)
 		if err != nil {
 			return nil, err
 		}
@@ -63,7 +72,15 @@ func (a Admin) SignKeyList(ctx context.Context, s State, list []byte, except ...
 	return sigs, nil
 }
 
-func (a Admin) signKeyList(ctx context.Context, k Key, kl policydoc.KeyList, list []byte) ([]byte, error) {
+func recoveryKeyName(n, count int) string { return fmt.Sprintf("recovery key %d of %d", n, count) }
+
+// recoveryPassphraseTries is how many answers the passphrase of a recovery key file gets, so that a program that answers for
+// the person and keeps answering wrong is not run for ever.
+const recoveryPassphraseTries = 3
+
+var errRecoveryPassphraseWrong = fmt.Errorf("the passphrase was wrong %d times", recoveryPassphraseTries)
+
+func (a Admin) signKeyList(ctx context.Context, k Key, name string, kl policydoc.KeyList, list []byte) ([]byte, error) {
 	named := false
 	for _, ak := range kl.AdminKeys.All() {
 		named = named || secretID(ak.Key) == secretID(k.Pub)
@@ -72,7 +89,7 @@ func (a Admin) signKeyList(ctx context.Context, k Key, kl policydoc.KeyList, lis
 		return nil, fmt.Errorf("the key list does not name %s, so that key does not sign it", k.Label)
 	}
 	a.say(a.Err, "Touch your key %s to sign the key list that lets it recover your account.\n", k.Label)
-	g, pub, err := a.open(ctx, k)
+	g, pub, err := a.openKeyListSigner(ctx, k, name)
 	if err != nil {
 		return nil, a.keyListRefusal(k, err)
 	}
@@ -89,9 +106,39 @@ func (a Admin) signKeyList(ctx context.Context, k Key, kl policydoc.KeyList, lis
 	return armored, nil
 }
 
+// openKeyListSigner opens k to sign the first key list. A recovery key file is asked its passphrase up to [recoveryPassphraseTries]
+// times, and each try opens the file again, so it is held to the key recorded for it each time.
+func (a Admin) openKeyListSigner(ctx context.Context, k Key, name string) (*gate.Gate, ssh.PublicKey, error) {
+	if k.Kind != kindRecovery || k.Signer.Kind != signer.KindFile {
+		return a.open(ctx, k)
+	}
+	prompt := fmt.Sprintf("Enter passphrase for %s (%s): ", name, k.Signer.Path)
+	reason := ""
+	// An empty answer is a wrong passphrase for a file that has one, and the parser would refuse it with an error of its own,
+	// which would end the tries at the first press of Enter.
+	ask := func(ctx context.Context, _ string) ([]byte, error) {
+		pass, err := a.askPassphrase(ctx, reason+prompt)
+		if err == nil && len(pass) == 0 {
+			return nil, x509.IncorrectPasswordError
+		}
+		return pass, err
+	}
+	for range recoveryPassphraseTries {
+		g, pub, err := a.openAsking(ctx, k, ask)
+		if !errors.Is(err, x509.IncorrectPasswordError) {
+			return g, pub, err
+		}
+		reason = "That passphrase does not open " + name + ".\n"
+	}
+	return nil, nil, errRecoveryPassphraseWrong
+}
+
 func (a Admin) keyListRefusal(k Key, err error) error {
-	if k.Kind == kindRecovery && errors.Is(err, fs.ErrNotExist) {
+	switch {
+	case k.Kind == kindRecovery && errors.Is(err, fs.ErrNotExist):
 		return fmt.Errorf("%s did not sign the key list, and nothing was signed or published: its key file %s is not there. Put the file back for this publish, and move it offline again afterwards: %w", k.Label, k.Signer.Path, err)
+	case errors.Is(err, errRecoveryPassphraseWrong):
+		return fmt.Errorf("%s did not sign the key list, and nothing was signed or published: %w for its key file %s. Find the passphrase that you saved for it, and run tilism publish again", k.Label, err, k.Signer.Path)
 	}
 	return fmt.Errorf("%s did not sign the key list, and nothing was signed or published. Plug it in or fix what the error says, and run tilism publish again: %w", k.Label, err)
 }

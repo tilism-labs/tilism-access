@@ -237,9 +237,9 @@ func verifyAs(ctx context.Context, v sigdoc.Verifier, d policydoc.Doc, tenant, i
 	return req, nil
 }
 
-// sign builds the certificate for the verified request, shows it, asks, and has g sign exactly the bytes that it shows. It
-// returns the certificate only when [approval.CheckOwnerCert] accepts it as signed, so that a signature that no one would
-// accept is never journaled or sent.
+// sign builds and shows the certificate for the verified request, asks whatever key signs, because a plain `sign` makes no
+// promise that a helper shows it, and has g sign exactly the bytes that it shows. It returns the certificate only when
+// [approval.CheckOwnerCert] accepts it as signed, so that a signature that no one would accept is never journaled or sent.
 func (a Approver) sign(g *gate.Gate, d policydoc.Doc, tenant string, req agentdoc.Request) (*ssh.Certificate, error) {
 	cert, err := approval.BuildOwner(d, tenant, g.PublicKey(), req, a.Admin.Now())
 	if err != nil {

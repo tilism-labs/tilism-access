@@ -113,7 +113,8 @@ func (p Publisher) AddHost(ctx context.Context, a HostAdd) error {
 	if err := ad.readLocally(); err != nil {
 		return err
 	}
-	// The publish asks the owner to confirm it, so a run with no terminal would install and enrol the host and then be refused.
+	// The probe can meet a host key that nothing vouches for, which only a person at a terminal answers, so a run with no
+	// terminal is refused before the probe, where a refusal has installed and enrolled nothing.
 	if err := p.needTerminal("host add publishes the policy that names the server", a.Command()); err != nil {
 		return err
 	}

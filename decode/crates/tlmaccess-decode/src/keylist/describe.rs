@@ -20,7 +20,7 @@ use crate::description::{Description, Detail};
 use crate::document::decoded;
 use crate::names::hash_text;
 use crate::policy::{Doc, Stored};
-use crate::refusal::{Refusal, TieFault, TiedPolicy};
+use crate::refusal::{Refusal, TiedPolicy};
 use crate::request::Context;
 use crate::sshsig::Request;
 use crate::text::{Text, escape};
@@ -29,15 +29,12 @@ use crate::text::{Text, escape};
 ///
 /// # Errors
 ///
-/// [`Refusal::KeyList`] for a message that is not a key list that the reader accepts, [`Refusal::KeyListTie`] for a call
-/// with no stored policy and for a list that is not the one that the stored policy gives, and [`Refusal::StoredPolicy`]
-/// for a stored policy that is not what its head says.
+/// [`Refusal::KeyList`] for a message that is not a key list that the reader accepts, [`Refusal::KeyListNoPolicy`] for a
+/// call with no stored policy, [`Refusal::KeyListTie`] for a list that is not the one that the stored policy gives, and
+/// [`Refusal::StoredPolicy`] for a stored policy that is not what its head says.
 pub(crate) fn describe(context: &Context, request: &Request<'_>) -> Result<Decoded, Refusal> {
     let list = read(request)?;
-    let head = context
-        .policy
-        .as_ref()
-        .ok_or(Refusal::KeyListTie(TiedPolicy::Stored, TieFault::NoPolicy))?;
+    let head = context.policy.as_ref().ok_or(Refusal::KeyListNoPolicy)?;
     let stored = Stored::open(head)?;
     tie(
         stored.doc(),
@@ -75,7 +72,7 @@ pub(crate) fn tie(
     if KeyList::of(doc, &hash_text(policy_hash)).encode() == message {
         Ok(())
     } else {
-        Err(Refusal::KeyListTie(tied, TieFault::Differs))
+        Err(Refusal::KeyListTie(tied))
     }
 }
 

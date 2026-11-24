@@ -50,9 +50,9 @@ func corpusCase(t *testing.T, id string) testvectors.Case {
 func (w *world) countLoads() *int {
 	n := new(int)
 	inner := w.admin.load
-	w.admin.load = func(ctx context.Context, c signer.Config) (*gate.Gate, error) {
+	w.admin.load = func(ctx context.Context, c signer.Config, ask signer.Ask) (*gate.Gate, error) {
 		*n++
-		return inner(ctx, c)
+		return inner(ctx, c, ask)
 	}
 	return n
 }

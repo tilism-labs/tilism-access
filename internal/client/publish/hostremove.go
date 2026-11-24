@@ -131,6 +131,8 @@ func (p Publisher) checkRemovable(paths localstate.Paths, r HostRemove, rm remov
 	if err := checkNoPending(paths, r); err != nil {
 		return err
 	}
+	// Refuse every run with no terminal before the rollback: a helper that answers `unknown command` falls back to the
+	// terminal's question, and its refusal would otherwise come after the rollback has changed the server.
 	if err := p.needTerminal("host remove publishes the policy without the server", r.Command()); err != nil {
 		return err
 	}

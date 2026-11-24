@@ -27,7 +27,7 @@ func TestAnAgentRevocationThatIsNotPublishedLeavesPolicyYAMLAsTheNextPublishNeed
 		wantPending bool
 	}{
 		{"the owner confirms the publish", func(*testing.T, *revokeWorld) {}, "y\n", "", false, false, false},
-		{"the owner refuses the publish", func(*testing.T, *revokeWorld) {}, "n\n", "restored", true, true, false},
+		{"the owner refuses the publish", func(t *testing.T, w *revokeWorld) { w.helper.withoutBatches(t) }, "n\n", "restored", true, true, false},
 		{"the upload fails after the pair is signed", func(_ *testing.T, w *revokeWorld) { w.co.downPublish.Store(true) }, "y\n",
 			"tilism publish, which sends the saved pair, or says how to drop it with tilism change cancel", false, true, true},
 		{"the head moves after an earlier publish kept its pair", func(t *testing.T, w *revokeWorld) {

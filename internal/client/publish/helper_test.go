@@ -24,13 +24,16 @@ const helperArg = "-publish.signertest-helper"
 
 const helperSettingsFile = "signertest.json"
 
-// askpassScript is the 1 SSH_ASKPASS program of the test process. It answers by the key in KEYFILE.pub and not the path,
-// because a recovery opens the backup key both where the test put it and where it copies it to.
+// askpassScript is the 1 SSH_ASKPASS program of the test process. It answers by the key in KEYFILE.pub and not the path, because
+// a recovery opens the backup key both where the test put it and where it copies it to.
 //
 //nolint:gosec // G101: a program that reads the answers and holds none
 const askpassScript = `#!/bin/sh
-key=${1#Enter passphrase for }
-key=${key%: }
+key=${1##*Enter passphrase for }
+case $key in
+*\(*\):\ ) key=${key#*\(}; key=${key%\): } ;;
+*) key=${key%: } ;;
+esac
 id=$(cut -d ' ' -f 2 "$key.pub" | tr '/+' '_-') || exit 1
 answers=$(dirname "$0")/answers
 echo asked >> "$answers/$id.asked"
@@ -145,6 +148,11 @@ func newSignerHelper(t *testing.T, dir string) *signerHelper {
 }
 
 func (h *signerHelper) cmd() []string { return []string{os.Args[0], helperArg, h.dir, "--"} }
+
+func (h *signerHelper) withoutBatches(t *testing.T) {
+	t.Helper()
+	h.set(t, signertest.FaultEnv, signertest.FaultNoBatch)
+}
 
 func (h *signerHelper) set(t *testing.T, name, value string) {
 	t.Helper()

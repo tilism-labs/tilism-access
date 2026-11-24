@@ -13,6 +13,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
+	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 	"github.com/tilism-labs/tilism-access/pkg/svc"
 )
@@ -172,6 +173,9 @@ func TestTheLimitsOfADocumentAreTheSpecsAndItsLargestLegalFormFitsThem(t *testin
 	read := Claims{Aud: tenantA + " " + url + " " + pin, Exp: canon.MaxSafeInt, Iat: canon.MaxSafeInt - int64(Life/time.Second),
 		Key: ssh.FingerprintSHA256(s.PublicKey()), Proc: "/a.b.Svc/" + strings.Repeat("M", maxProcedure-len("/a.b.Svc/"))}
 	call := CallClaims{Aud: read.Aud, Body: BodyHash(requestBody), Exp: read.Exp, Iat: read.Iat, Key: read.Key, Proc: read.Proc}
+	if maxAudience != commonv1.MaxAudienceBytes {
+		t.Fatalf("maxAudience is %d, but the FetchRequest audience is capped at %d", maxAudience, commonv1.MaxAudienceBytes)
+	}
 	if len(read.Aud) != maxAudience || len(read.Proc) != maxProcedure {
 		t.Fatalf("the claims are %d and %d bytes, want the caps %d and %d", len(read.Aud), len(read.Proc), maxAudience, maxProcedure)
 	}

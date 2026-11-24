@@ -8,11 +8,11 @@ The words in capitals that mark a requirement are used as README.md describes. T
 
 A proof is signed with a detached SSHSIG (sshsig.md) in the namespace `tlmaccess-sync`, by 1 of the `sync_keys` of the applied grants document (bundle.md). The namespace is what makes the object a sync proof, so the document has no field that says so. A verifier MUST accept a proof only under the `sync_keys` of the applied grants document, and a key of another role, such as an admin key, MUST NOT verify one. (no vector: the keys that a verifier trusts for a namespace come from the applied grants document, which a corpus case cannot hold) The namespace check of sshsig.md is what refuses a proof that is signed in another namespace.
 
-A host keeps the bytes of the proof exactly as it received them and verifies the signature over those bytes. It parses a proof only after the signature has verified. A host MUST NOT re-encode a proof, and it MUST refuse bytes that are not in the canonical form, with `NotCanonical`. (no vector: the proof shares the grants document's decoder, whose vector bundle/grants-refuse-not-canonical covers it)
+A host keeps the bytes of the proof exactly as it received them and verifies the signature over those bytes. It parses a proof only after the signature has verified. A host MUST NOT re-encode a proof, and it MUST refuse bytes that are not in the canonical form, with `NotCanonical`. [vector: bundle/sync-refuse-not-canonical]
 
 ## The document
 
-A proof is a JSON object of at most 1,024 bytes, with keys of at most 12 bytes and strings of at most 224 bytes as written. A reader MUST refuse a proof over any of these with `Limit`. [vector: bundle/sync-refuse-aud-over-cap] (no vector: the corpus has no case over the 1,024 bytes of the whole document) The proof and its armored ed25519 signature, which is 310 bytes, travel as at most 1,784 base64 bytes together, which is the base64 length of 1,024 plus that of 310 (proto.md).
+A proof is a JSON object of at most 1,024 bytes, with keys of at most 12 bytes and strings of at most 224 bytes as written. A reader MUST refuse a proof over any of these with `Limit`. [vector: bundle/sync-refuse-aud-over-cap] (no vector: the corpus has no case over the 1,024 bytes of the whole document) (no vector: a key over 12 bytes is also a key that the table lacks, so no case breaks the key cap alone) The proof and its armored ed25519 signature, which is 310 bytes, travel as at most 1,784 base64 bytes together, which is the base64 length of 1,024 plus that of 310 (proto.md).
 
 ### The sync proof object
 
@@ -28,7 +28,7 @@ Every field is required. The keys are written in the order of the table, which i
 | `records` | string | required | `sha256:` and 64 lower-case hexadecimal digits | The coordinator's digest of the host's records, in the spelling of the records digest in revocation.md. |
 | `ts` | unsigned integer | required | an integer from 0 to 2^53-1 | The Unix time in seconds at which the coordinator signed. |
 
-There is no field for the namespace. The SSHSIG signature already covers it, and a second copy in the document would be a second check of 1 fact. A proof that has a key `ns`, or any key that the table does not list, MUST be refused with `UnknownField`. [vector: bundle/sync-refuse-ns-field] A proof that lacks a field MUST be refused with `MissingField`. [vector: bundle/sync-refuse-missing-field] A field of the wrong JSON type, including a number written as a string, MUST be refused with `FieldType`. (no vector: the proof shares the grants document's decoder, whose vector bundle/grants-refuse-wrong-type covers it)
+There is no field for the namespace. The SSHSIG signature already covers it, and a second copy in the document would be a second check of 1 fact. A proof that has a key `ns`, or any key that the table does not list, MUST be refused with `UnknownField`. [vector: bundle/sync-refuse-ns-field] A proof that lacks a field MUST be refused with `MissingField`. [vector: bundle/sync-refuse-missing-field] A field of the wrong JSON type, including a number written as a string, MUST be refused with `FieldType`. [vector: bundle/sync-refuse-wrong-type]
 
 The decoder holds each field to its grammar and reads nothing of the host's state, and it gives these refusals.
 
@@ -68,10 +68,10 @@ The names are those of the refusals of the other documents, and no refusal is sp
 
 | Reason | When a reader gives it |
 |---|---|
-| `NotCanonical` | The bytes are not the canonical form of what they say. (no vector: the proof shares the grants document's decoder, whose vector bundle/grants-refuse-not-canonical covers it) |
+| `NotCanonical` | The bytes are not the canonical form of what they say. [vector: bundle/sync-refuse-not-canonical] |
 | `UnknownField` | The proof has a key that the table above lacks, such as `ns`. [vector: bundle/sync-refuse-ns-field] |
 | `MissingField` | The proof lacks a field. [vector: bundle/sync-refuse-missing-field] |
-| `FieldType` | A field has the wrong JSON type. (no vector: the proof shares the grants document's decoder, whose vector bundle/grants-refuse-wrong-type covers it) |
+| `FieldType` | A field has the wrong JSON type. [vector: bundle/sync-refuse-wrong-type] |
 | `Limit` | The proof, or its `aud`, is over a cap. [vector: bundle/sync-refuse-aud-over-cap] |
 | `Name` | The `host` is not a server name. [vector: bundle/sync-refuse-host-that-is-no-host-name] |
 | `Invalid` | The `aud` is empty, or a hash, the nonce or the digest is not in its spelling, or the `head_version` is 0. [vector: bundle/sync-refuse-head-version-0] |

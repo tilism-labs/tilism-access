@@ -3,6 +3,7 @@ package agentdoc
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"strings"
@@ -123,6 +124,9 @@ func TestInviteCodeIsTheFormulaOfPairingMd(t *testing.T) {
 		{"a nonce of 31 bytes", laptop("laptop", agent, nonceOf(0x11)[1:]), "", bundle.ErrInvalid},
 		{"a device that is no account name", laptop("Laptop", agent, nonceOf(0x11)), "", bundle.ErrName},
 		{"no key", laptop("laptop", nil, nonceOf(0x11)), "", bundle.ErrInvalid},
+		{"a device invite's head of 31 bytes", func() (string, error) {
+			return DeviceInviteCode(tenant, id, "laptop", agent, nonceOf(0x11), "sha256:"+strings.Repeat("ab", 31))
+		}, "", bundle.ErrInvalid},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			got, err := row.code()
@@ -177,7 +181,18 @@ func TestReadCodeReadsATypedCodeByTheStepsOfPairingMd(t *testing.T) {
 }
 
 func TestCheckRevealHoldsARevealToTheCommitmentOfItsDevice(t *testing.T) {
-	v := VerifiedInvite{exampleInvite(t)}
+	inv := exampleInvite(t)
+	for name, holder := range map[string]interface {
+		CheckReveal(device string, nonce []byte) error
+	}{
+		"a verified invite": VerifiedInvite{inv},
+		"a token invite":    tokenOf(t, TokenAgentInvite, encode(t, inv), inv.Tenant, inv.InviteID),
+	} {
+		t.Run(name, func(t *testing.T) { checkRevealRows(t, holder.CheckReveal) })
+	}
+}
+
+func checkRevealRows(t *testing.T, check func(device string, nonce []byte) error) {
 	for _, row := range []struct {
 		name   string
 		device string
@@ -191,8 +206,30 @@ func TestCheckRevealHoldsARevealToTheCommitmentOfItsDevice(t *testing.T) {
 		{"a reveal of 31 bytes", "laptop", nonceOf(0x11)[1:], ErrCommit},
 	} {
 		t.Run(row.name, func(t *testing.T) {
-			if err := v.CheckReveal(row.device, row.nonce); !errors.Is(err, row.want) {
+			if err := check(row.device, row.nonce); !errors.Is(err, row.want) {
 				t.Errorf("got %v, want %v", err, row.want)
+			}
+		})
+	}
+}
+
+func TestAnchorCheckIsTheWorkedExampleOfPairingMd(t *testing.T) {
+	var inviteHash [sha256.Size]byte
+	if _, err := hex.Decode(inviteHash[:], []byte("b4d83ef6babedd54bd584786f5929e62c4b6db3e691f54eb7271683eb46fd396")); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range []struct {
+		name, head, want string
+		err              error
+	}{
+		{"the token's head", "sha256:ab998269d4c3b58714867444408a0f3ace5b0d0cf57a02b8e729d719eb3c1658", "0668b55b7b6def802a9fc267eb1304d3", nil},
+		{"another head", "sha256:2f69e1c0473f581e3384a5fa3215f054c087816ec244cd93287be46a7c7e958e", "9da4207bef03aec9ac75a5506d553ce5", nil},
+		{"a head with no sha256: prefix", "ab998269d4c3b58714867444408a0f3ace5b0d0cf57a02b8e729d719eb3c1658", "", bundle.ErrInvalid},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			got, err := AnchorCheck(inviteHash, row.head)
+			if got != row.want || !errors.Is(err, row.err) {
+				t.Errorf("got %q and %v, want %q and %v", got, err, row.want, row.err)
 			}
 		})
 	}

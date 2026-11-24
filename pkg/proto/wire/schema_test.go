@@ -55,6 +55,8 @@ var zeroOK = map[protoreflect.FullName]string{
 	"tilism.access.owner.v1.CandidateChange.signers":               "a count of 0 is refused by CheckCount, so absent and 0 are the same",
 	"tilism.access.owner.v1.CandidateChange.stored_at":             "a time of 0 is refused by CheckTime, so absent and 0 are the same",
 	"tilism.access.owner.v1.ListCandidateGrantsRequest.limit":      "a limit of 0 is refused by CheckPage, so absent and 0 are the same",
+	"tilism.access.owner.v1.SignUpRequest.threshold":               "a threshold of 0 is refused, so absent and 0 are the same",
+	"tilism.access.owner.v1.SignUpResponse.existing_created_at":    "0 is the answer that names a tenant, and an answer that names neither is refused, so absent and 0 are the same",
 	"tilism.access.agent.v1.CreateRequestResponse.verdict":         "an unspecified verdict is refused, so absent and unspecified are the same",
 	"tilism.access.agent.v1.ListRequestsRequest.limit":             "a limit of 0 is refused, so absent and 0 are the same",
 	"tilism.access.agent.v1.RequestCertResponse.not_after":         "a time of 0 is refused, so absent and 0 are the same",

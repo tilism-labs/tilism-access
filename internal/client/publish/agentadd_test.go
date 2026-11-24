@@ -50,26 +50,30 @@ func (w *agentWorld) file(t *testing.T) []byte {
 func TestAnAgentPublishThatDoesNotHappenRestoresPolicyYAML(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		name   string
-		key    func(t *testing.T, w *agentWorld) string
-		answer string
-		want   string
+		name    string
+		key     func(t *testing.T, w *agentWorld) string
+		noBatch bool
+		answer  string
+		want    string
 	}{
-		{"the owner declines the publish", func(t *testing.T, _ *agentWorld) string { return keyLineOf(t) }, "n\n", "restored"},
-		{"the key is also an admin key", func(t *testing.T, w *agentWorld) string { return adminLine(w.headDoc(t), "phone") }, "y\n", "restored"},
+		{"the owner declines the publish", func(t *testing.T, _ *agentWorld) string { return keyLineOf(t) }, true, "n\n", "restored"},
+		{"the key is also an admin key", func(t *testing.T, w *agentWorld) string { return adminLine(w.headDoc(t), "phone") }, false, "y\n", "restored"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			w := newAgentWorld(t)
+			if tc.noBatch {
+				w.helper.withoutBatches(t)
+			}
 			key := tc.key(t, w)
 			before, version, asked, requests := w.file(t), w.headDoc(t).Version, len(w.asked(t)), len(w.co.requests)
 			err := w.add(t, "bot", key, tc.answer)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("publishAgent = %v, want an error that says %q", err, tc.want)
 			}
-			if after := w.file(t); !bytes.Equal(after, before) || w.headDoc(t).Version != version || len(w.asked(t)) != asked || len(w.co.requests) != requests {
-				t.Errorf("policy.yaml is %q, the head is version %d, the helper was asked %d more times and the coordinator took %d more requests, want the file as it was (%q), version %d and none of the rest", after, w.headDoc(t).Version, len(w.asked(t))-asked, len(w.co.requests)-requests, before, version)
+			if after := w.file(t); !bytes.Equal(after, before) || w.headDoc(t).Version != version || len(w.signedSince(t, asked)) != 0 || len(w.co.requests) != requests {
+				t.Errorf("policy.yaml is %q, the head is version %d, the helper signed %v and the coordinator took %d more requests, want the file as it was (%q), version %d and none of the rest", after, w.headDoc(t).Version, w.signedSince(t, asked), len(w.co.requests)-requests, before, version)
 			}
 			if waits, statErr := localstate.PendingPublishExists(w.paths.Owner); statErr != nil || waits {
 				t.Errorf("a signed pair waits = %v (%v), want none", waits, statErr)
@@ -138,6 +142,7 @@ func TestAddAgentPublishesAKeyOnlyAfterItsCodeMatchedAndAnswersEachRefusalWithTh
 	tests := []struct {
 		name      string
 		prepare   func(t *testing.T, aw *agentWorld)
+		noBatch   bool
 		code      func(shown string) string
 		answer    string
 		wantErr   error
@@ -152,7 +157,7 @@ func TestAddAgentPublishesAKeyOnlyAfterItsCodeMatchedAndAnswersEachRefusalWithTh
 			told: []string{"Ctrl-C stops the wait and leaves the invite open until ", "the next tilism agent add " + inviteAgent + " offers to cancel it"}},
 		{name: "a wrong code", code: func(string) string { return "ZZZZZZZZ" }, answer: "y\n", wantErr: join.ErrMismatch, wantText: "Run tilism agent add " + inviteAgent + " for a new one",
 			approvals: inviteOnly, cancelled: ownerv1.CancelReason_CANCEL_REASON_MISMATCH},
-		{name: "the owner declines the publish", code: right, answer: "n\n", wantText: "The invite for " + inviteAgent + " is cancelled when this command ends",
+		{name: "the owner declines the publish", noBatch: true, code: right, answer: "n\n", wantText: "The invite for " + inviteAgent + " is cancelled when this command ends",
 			approvals: inviteOnly, cancelled: ownerv1.CancelReason_CANCEL_REASON_OWNER},
 		{name: "a publish that needs a second admin key", prepare: func(t *testing.T, aw *agentWorld) {
 			aw.phonePublishes(t, func(d *policydoc.Doc) { d.AdminThreshold = 2 })
@@ -172,6 +177,9 @@ func TestAddAgentPublishesAKeyOnlyAfterItsCodeMatchedAndAnswersEachRefusalWithTh
 			w.joinsAtTheFirstWait(t, &token, tc.code, tc.answer)
 			approvals := t.TempDir()
 			w.helper.set(t, signertest.StateEnv, approvals)
+			if tc.noBatch {
+				w.helper.withoutBatches(t)
+			}
 			before, version := aw.file(t), w.headDoc(t).Version
 			err := w.publisher().AddAgent(t.Context(), w.name)
 			if (tc.wantErr == nil && tc.wantText == "") != (err == nil) || (tc.wantErr != nil && !errors.Is(err, tc.wantErr)) || (err != nil && !strings.Contains(err.Error(), tc.wantText)) {

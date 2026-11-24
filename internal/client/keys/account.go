@@ -150,23 +150,34 @@ func (a Admin) Confirm(in *bufio.Reader, prompt string) (bool, error) {
 	return answer == "y" || answer == "yes", nil
 }
 
+var errAnchorNoRecoveryKey = errors.New("this device holds no recovery key yet, and a coordinator makes no account whose anchor names none, so there are no flags to give your operator. Run tilism init owner in a terminal to make your 2 recovery keys")
+
 // FirstThreshold is the threshold of an account's first policy. The first document needs the anchor's whole threshold,
 // and the device that makes the account holds only its own keys, so it is 1.
 const FirstThreshold = 1
 
-// AnchorFlags is the flags of `tlmaccess-coordinator tenant create` that name the anchor: the first policy's admin keys,
-// this device's read key and the threshold. The anchor is held to [policydoc.CheckAnchorReadKeys], so that the client never
-// prints an anchor that the coordinator refuses.
+// AnchorFlags is the flags of `tlmaccess-coordinator tenant create` that name the anchor: the first policy's admin keys, this
+// device's read key and the threshold. The anchor is held to [policydoc.CheckAnchorReadKeys], so that the client never prints
+// an anchor that the coordinator refuses. Each recovery key is also named by an --anchor-recovery-key, in the order the keys
+// were made, and a state that holds none is refused with [errAnchorNoRecoveryKey], because a coordinator makes no such tenant.
 func AnchorFlags(s State) (string, error) {
+	if !slices.ContainsFunc(s.Keys, func(k Key) bool { return k.Kind == kindRecovery }) {
+		return "", errAnchorNoRecoveryKey
+	}
 	anchor := policydoc.Anchor{Threshold: FirstThreshold}
-	flags := make([]string, 0, len(s.Keys)+2)
+	flags := make([]string, 0, len(s.Keys)+len(recoveryLabels)+2)
+	var recovery []string
 	for _, k := range s.Keys {
 		anchor.Keys = append(anchor.Keys, k.Pub)
 		flags = append(flags, "--anchor-key "+canon.ShellWord(k.Pub))
+		if k.Kind == kindRecovery {
+			recovery = append(recovery, "--anchor-recovery-key "+canon.ShellWord(k.Pub))
+		}
 	}
 	if err := policydoc.CheckAnchorReadKeys(anchor, []string{s.ReadKey}); err != nil {
 		return "", fmt.Errorf("the anchor of this device's keys is one that a coordinator refuses, so there are no flags to give your operator: %w. Run tilism init owner with another state directory (tilism --state DIR) to make new keys", err)
 	}
+	flags = append(flags, recovery...)
 	flags = append(flags, "--anchor-read-key "+canon.ShellWord(s.ReadKey), fmt.Sprintf("--anchor-threshold %d", FirstThreshold))
 	return strings.Join(flags, " "), nil
 }

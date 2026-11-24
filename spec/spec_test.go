@@ -108,6 +108,27 @@ func TestTheExamplesOfTheAgentDocumentsDecode(t *testing.T) {
 	}
 }
 
+func TestTheDeviceInviteAndDeviceJoinExamplesOfPairingMdDecode(t *testing.T) {
+	text := read(t, "pairing.md")
+	block := func(intro string) string {
+		_, after, ok := strings.Cut(text, intro)
+		if !ok {
+			t.Fatalf("pairing.md has no sentence that starts %q", intro)
+		}
+		m := regexp.MustCompile("(?s)```\n(.*?)\n```").FindStringSubmatch(after)
+		if m == nil {
+			t.Fatalf("pairing.md has no block after %q", intro)
+		}
+		return m[1]
+	}
+	if _, err := agentdoc.DecodeDeviceInvite([]byte(block("The device invite is the 450 bytes below"))); err != nil {
+		t.Errorf("the device invite example: %v", err)
+	}
+	if _, err := agentdoc.DecodeDeviceJoin([]byte(block("The device join is the 415 bytes below"))); err != nil {
+		t.Errorf("the device join example: %v", err)
+	}
+}
+
 func TestTheExamplesOfTheHostReportsDecode(t *testing.T) {
 	examples := jsonExamples(t, "hostreport.md")
 	if len(examples) != 4 {

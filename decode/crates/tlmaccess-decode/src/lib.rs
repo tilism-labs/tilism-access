@@ -56,8 +56,8 @@ pub use head::{BundleHead, PolicyHead};
 pub use key_line::{Curve, KeyFault, KeyIdentity, KeyLine, KeyType};
 pub use refusal::{
     BundleChainFault, BundleTieFault, CertFault, CertField, ChainFault, EntryFault, Field,
-    FrameFault, OwnKeyFault, PreimageFault, Refusal, StoredFault, TextFault, TieFault, TiedEntry,
-    TiedField, TiedPolicy, Undescribed,
+    FrameFault, OwnKeyFault, PreimageFault, Refusal, StoredFault, TextFault, TiedEntry, TiedField,
+    TiedPolicy, Undescribed,
 };
 pub use request::{Context, KeyRole, Subcommand};
 pub use seal_key::SealKey;

@@ -125,40 +125,60 @@ func decodeSealed(s string) ([]byte, error) {
 // randomness, so a retry of CreateInvite resends the first call's bytes: the coordinator refuses other seal bytes for an
 // invite that it holds.
 func SealInvite(inv Invite, head policydoc.Doc) (Invite, []byte, error) {
+	commits, raw, err := sealInvite(inv, head)
+	if err != nil {
+		return Invite{}, nil, err
+	}
+	inv.Commits = commits
+	return inv, raw, nil
+}
+
+// SealDeviceInvite is [SealInvite] for a device invite, whose commitments are of the flow [FlowDeviceInvite]. head is the
+// head that the inviting device writes into the device token, so that the seal's version is the token's.
+func SealDeviceInvite(inv DeviceInvite, head policydoc.Doc) (DeviceInvite, []byte, error) {
+	commits, raw, err := sealInvite(inv, head)
+	if err != nil {
+		return DeviceInvite{}, nil, err
+	}
+	inv.Commits = commits
+	return inv, raw, nil
+}
+
+func sealInvite(inv inviteDoc, head policydoc.Doc) (canon.List[CommitEntry], []byte, error) {
+	c, flow := inv.core(), inv.flow()
 	to := recipientsOf(head)
 	entries := make([]SealEntry, len(to))
 	commits := make([]CommitEntry, len(to))
 	for i, r := range to {
 		nonce := make([]byte, NonceSize)
 		_, _ = rand.Read(nonce)
-		commit, err := Commitment(FlowAgentInvite, inv.Tenant, inv.InviteID, nonce, nil)
+		commit, err := Commitment(flow, c.Tenant, c.InviteID, nonce, nil)
 		if err != nil {
-			return Invite{}, nil, err
+			return canon.List[CommitEntry]{}, nil, err
 		}
-		sealed, err := sealTo(r, sealData(inv, head.Version, to, r.Device), nonce)
+		sealed, err := sealTo(r, sealData(c, head.Version, to, r.Device), nonce)
 		clear(nonce)
 		if err != nil {
-			return Invite{}, nil, err
+			return canon.List[CommitEntry]{}, nil, err
 		}
 		entries[i] = SealEntry{Device: r.Device, Key: r.Key, Sealed: sealed}
 		commits[i] = CommitEntry{Commit: commit, Device: r.Device}
 	}
-	raw, err := canon.Encode(&Seal{InviteID: inv.InviteID, Recipients: canon.NewList(entries...), Tenant: inv.Tenant, Version: head.Version})
+	raw, err := canon.Encode(&Seal{InviteID: c.InviteID, Recipients: canon.NewList(entries...), Tenant: c.Tenant, Version: head.Version})
 	if err != nil {
-		return Invite{}, nil, err
+		return canon.List[CommitEntry]{}, nil, err
 	}
 	if _, err := DecodeSeal(raw); err != nil {
-		return Invite{}, nil, err
+		return canon.List[CommitEntry]{}, nil, err
 	}
-	inv.Commits = canon.NewList(commits...)
-	return inv, raw, nil
+	return canon.NewList(commits...), raw, nil
 }
 
 // OpenInvite opens the entry of raw that is sealed to device under key, the device's private seal key, and returns the
 // device's reveal nonce E, which the caller holds only in memory. key is opaque and must be a P-256 key. Only [ErrSeal]
 // tells of an attack or a bug, so it is the only refusal after which the caller cancels the invite.
 func OpenInvite(verified VerifiedInvite, head policydoc.Doc, device string, key ecdh.KeyExchanger, raw []byte) ([]byte, error) {
-	inv := verified.invite
+	inv := verified.core()
 	s, err := DecodeSeal(raw)
 	if err != nil {
 		return nil, err
@@ -210,6 +230,6 @@ func recipientsOf(head policydoc.Doc) []sealRecipient {
 	return out
 }
 
-func sealData(inv Invite, version uint64, to []sealRecipient, device string) sealAAD {
+func sealData(inv inviteCore, version uint64, to []sealRecipient, device string) sealAAD {
 	return sealAAD{Device: device, InviteID: inv.InviteID, InviteKey: inv.InviteKey, Recipients: canon.NewList(to...), Tenant: inv.Tenant, Version: version}
 }

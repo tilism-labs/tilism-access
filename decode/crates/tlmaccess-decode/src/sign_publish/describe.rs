@@ -8,7 +8,6 @@
 //! order of the parts, and which documents the request holds.
 
 use std::collections::BTreeSet;
-use std::fmt::Display;
 
 use super::login::Login;
 use super::pair::Checked;
@@ -18,7 +17,7 @@ use crate::grants::Described as Bundle;
 use crate::policy::Doc;
 use crate::policy::describe::{confirmed_keys, listed_keys};
 use crate::refusal::Refusal;
-use crate::show::{joined, key, list, number, sentence_list};
+use crate::show::{counted, joined, key, list, number, sentence_list};
 use crate::text::{Text, escape};
 use crate::utc;
 
@@ -76,20 +75,6 @@ pub(super) fn describe(parts: &Parts<'_>) -> Result<Description, Refusal> {
         Some(change(parts)),
         details(parts),
     )
-}
-
-/// `3 bundles`, or `1 bundle`.
-pub(crate) fn counted<N: Display + PartialEq + From<u8>>(
-    count: N,
-    singular: &'static str,
-    plural: &'static str,
-) -> Text {
-    let noun = if count == N::from(1) {
-        singular
-    } else {
-        plural
-    };
-    Text::join([number(count), Text::fixed(" "), Text::fixed(noun)])
 }
 
 fn reason(parts: &Parts<'_>) -> Text {

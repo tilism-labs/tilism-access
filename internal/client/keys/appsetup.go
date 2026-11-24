@@ -52,7 +52,7 @@ func (a Admin) appKeysStep(ctx context.Context, in machine.SetupInput, s State) 
 }
 
 func (a Admin) appPublicKey(ctx context.Context, role string) (ssh.PublicKey, error) {
-	g, err := a.load(ctx, appKeyConfig(role))
+	g, err := a.load(ctx, appKeyConfig(role), nil)
 	if err != nil {
 		return nil, fmt.Errorf("the app's %s key, so nothing was saved: %w", role, err)
 	}

@@ -190,6 +190,8 @@ The table lists every namespace in which a tilism component signs or verifies, a
 | `tlmaccess-agent-invite` | the owner's invite for 1 new agent key | 1 of the admin keys of the owner's applied policy | `agentdoc.md` |
 | `tlmaccess-agent-join` | a new agent's join of an open invite | 2 signatures over the same bytes, by the invite key that the stored invite names and by the `agent_key` that the join names | `agentdoc.md` |
 | `tlmaccess-join-request` | a new owner device's join request, from v0.2 | the `key` that the request names, which is the new device's | `pairing.md` |
+| `tlmaccess-device-invite` | the owner's invite for 1 new owner device, from v0.2 | 1 of the admin keys of the owner's applied policy | `pairing.md` |
+| `tlmaccess-device-join` | a new owner device's join of an open device invite, from v0.2 | 2 signatures over the same bytes, by the invite key that the stored invite names and by the `key` that the join names, which is the new device's admin key | `pairing.md` |
 | `tlmaccess-policy` | a policy document | the admin keys of the policy it follows | `policydoc.md` |
 | `tlmaccess-keylist` | a key list | 1 of the admin keys of the policy that the list names | `policydoc.md` |
 | `tlmaccess-key-handle` | a key handle document | 1 of the admin keys of the owner's policy head | `policydoc.md` |
@@ -203,7 +205,7 @@ The table lists every namespace in which a tilism component signs or verifies, a
 | `tlmaccess-release` | a release's `SHA256SUMS` | the release key pinned in the binary that checks it | the release process, outside this specification |
 | `tlmaccess-agent-invite-approval` | reserved, never signed: the publish that adds an agent's key is its invite's approval | none, and a verifier refuses every signature in it | `agentdoc.md` |
 
-The texts `tlmaccess-invite-seal-v1`, the HPKE `info` of the seal, and `tlmaccess-pairing-code-v1`, the prefix of the retired v0.1 pairing code's hash, are no namespaces (`agentdoc.md`). Nor are `tlmaccess-sas-code-v1`, `tlmaccess-sas-commit-v1` and `tlmaccess-sas-confirm-v1`, the labels of the pairing code, the commitment and the confirmation code (`pairing.md`). No namespace or other label may take any of them.
+The texts `tlmaccess-invite-seal-v1`, the HPKE `info` of the seal, and `tlmaccess-pairing-code-v1`, the prefix of the retired v0.1 pairing code's hash, are no namespaces (`agentdoc.md`). Nor are `tlmaccess-sas-code-v1`, `tlmaccess-sas-commit-v1`, `tlmaccess-sas-confirm-v1` and `tlmaccess-device-anchor-v1`, the labels of the pairing code, the commitment, the confirmation code and a device token's anchor check (`pairing.md`). No namespace or other label may take any of them.
 
 A verifier of a signed document MUST pick the type of the document from the namespace the signature was verified in, and never from anything the document says. (no vector: the case in the bundle family named grants-refuse-unknown-namespace covers it, and this file's corpus is the sshsig family) A namespace that the document parser has no document type for is refused as `UnknownNamespace`, which is a refusal of the document layer and not of SSHSIG.
 
@@ -211,7 +213,7 @@ The 3 namespaces of a host's reports are of documents that the host signs with t
 
 The 2 namespaces `tlmaccess-agent-request` and `tlmaccess-cert-ask` are of a request, which goes to the coordinator and, from its storage, to the owner's tool and the delegates, and of an ask, which goes to the CA. A verifier MUST refuse a request that is presented as an ask and an ask that is presented as a request, with the namespace check above, so that a request that nobody has approved is never answered with a certificate. (no vector: the corpus holds no agent document; pkg/agentdoc's tests cover the cross row) The verifier takes the agent's key from the agent object of the policy that it has verified and never from the document, as `agentdoc.md` says.
 
-A verifier of a join MUST take the invite key from the invite that it stored and never from the join, and MUST refuse a join that has not both signatures, by 2 distinct keys, in `tlmaccess-agent-join` (agentdoc.md, "The rules of the join"). (no vector: the corpus holds no agent document; pkg/agentdoc's tests cover the rows)
+A verifier of a join MUST take the invite key from the invite that it stored and never from the join, and MUST refuse a join that has not both signatures, by 2 distinct keys, in `tlmaccess-agent-join` (agentdoc.md, "The rules of the join"), or in `tlmaccess-device-join` for a device join (pairing.md, "The device join object"). (no vector: the corpus holds no agent document; pkg/agentdoc's tests cover the rows)
 
 A key check is a check that the owner's tool runs on its own device, when it makes an admin key and when the owner asks it to check one, to learn that the key signs and that a FIDO key sets the user-presence flag. Its message is the 20 bytes `tlmaccess-key-check\n` followed by 32 random bytes that the tool chooses for each check, and the tool verifies the signature at once, under the key it asked, and discards it. No component other than the tool that made the check reads a signature in this namespace, and a verifier of any other role MUST refuse it, as the namespace rule above already does. (no vector: the check is local and the corpus has no key-check case) The random bytes keep a key check from being the same message twice, so a signer that shows the message it signs, such as the Mac app's, can name it and never show 2 checks as 1.
 
@@ -375,7 +377,7 @@ The reasons `Armor`, `Format`, `Namespace`, `HashAlgorithm`, `SignatureAlgorithm
 
 ## Evolving the format
 
-A verifier refuses every blob version other than 1, so a new SSHSIG version is a new format that verifiers learn before any signer writes it, and never a new reading of version 1. A namespace keeps 1 meaning. A change to a signed document that its readers would read differently is a new namespace, or a new field that readers accept before any writer sends it, as the file that owns the document says. A new namespace gets its row in the table above in the same change that specifies its document.
+A verifier refuses every blob version other than 1, so a new SSHSIG version is a new format that verifiers learn before any signer writes it, and never a new reading of version 1. A namespace keeps 1 meaning, with 1 exception. From v0.2 a revocation record's `clear` and `of`, which v0.1 wrote, have no effect in the record namespaces (revocation.md, "Evolving the format"). That is allowed only because the new reading keeps in force every revocation that v0.1 kept, except in the 2 ways that revocation.md names, each of which needs a record that holds a clear or an `of` copy, and because no v0.2 writer writes either field, so the exception can't grow. A change to a signed document that its readers would read differently is a new namespace, or a new field that readers accept before any writer sends it, as the file that owns the document says. A new namespace gets its row in the table above in the same change that specifies its document.
 
 ## Security considerations
 

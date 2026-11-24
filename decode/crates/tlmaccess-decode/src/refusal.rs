@@ -210,18 +210,6 @@ impl fmt::Display for TiedPolicy {
     }
 }
 
-/// Why a key list is not the key list of the policy that it is tied to (policydoc.md, "The rules of the key list"). The
-/// helper signs a list only beside the policy it signed, so a list that it cannot tie to that policy is never signed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TieFault {
-    /// This machine holds no signed policy. A reader with no head must fetch the policy that the list names and follow
-    /// the chain from it to the head before it trusts a key of the list, which the helper cannot do.
-    NoPolicy,
-    /// The list is not byte for byte the list that the policy gives, so its tenant, its version, its policy hash, or its
-    /// keys or their order are not the policy's.
-    Differs,
-}
-
 /// The fields that a grants document copies from the policy, which `internal/signer`'s `CheckBundleTie` holds to the
 /// policy's (signer.md, "The bundle tie"). A list is compared as a set.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -306,8 +294,6 @@ pub enum EntryFault {
 /// it cannot tie to that policy is never signed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BundleTieFault {
-    /// This machine holds no signed policy, so nothing can tie the document.
-    NoPolicy,
     /// The document is for another tenant than the policy's.
     Tenant,
     /// The document is for a server that the policy does not have.
@@ -423,8 +409,13 @@ pub enum Refusal {
     OwnKeyNotAdmin(OwnKeyFault),
     /// The message is not a key list that the reader accepts.
     KeyList(crate::document::Fault),
-    /// The key list is not the key list of the policy that it is tied to.
-    KeyListTie(TiedPolicy, TieFault),
+    /// This machine holds no signed policy. A reader with no head must fetch the policy that the list names and follow
+    /// the chain from it to the head before it trusts a key of the list, which the helper cannot do (policydoc.md, "The
+    /// rules of the key list"). The helper signs a list only beside the policy it signed.
+    KeyListNoPolicy,
+    /// The key list is not byte for byte the list of the policy that it is tied to, so its tenant, its version, its
+    /// policy hash, or its keys or their order are not the policy's.
+    KeyListTie(TiedPolicy),
     /// The message is not a revocation record that the reader accepts, or it is a record that the stored policy does not
     /// let its role revoke.
     Revocation(revocation::Fault),
@@ -434,6 +425,8 @@ pub enum Refusal {
     /// The message is not a grants document that the reader accepts. It is a variant of its own, because the grants fault
     /// has no conversion into a refusal that could report it as the policy's.
     Grants(grants::Fault),
+    /// This machine holds no signed policy, so nothing can tie the grants document.
+    BundleNoPolicy,
     /// The grants document is not the policy's that it is tied to.
     BundleTie(TiedPolicy, BundleTieFault),
     /// The stored grants document that the app gave for the server cannot be trusted as a baseline.
@@ -552,14 +545,21 @@ impl Refusal {
             Self::Chain(fault) => write!(f, "the policy document is refused: {fault}"),
             Self::OwnKeyNotAdmin(fault) => write!(f, "this Mac's key is refused: {fault}"),
             Self::KeyList(fault) => write!(f, "the key list is refused as {fault}"),
-            Self::KeyListTie(policy, fault) => {
-                write!(f, "the key list is refused: {}", Worded(fault, *policy))
-            }
+            Self::KeyListNoPolicy => f.write_str(
+                "the key list is refused: this machine has signed no policy, and a list is signed only beside the policy that it is built from, which this machine cannot fetch and chain",
+            ),
+            Self::KeyListTie(policy) => write!(
+                f,
+                "the key list is refused: it is not the list that {policy} gives, whose tenant, version, policy hash and keys, in order, a list must have"
+            ),
             Self::Revocation(fault) => write!(f, "the revocation record is refused as {fault}"),
             Self::RevocationEndsUnseen => f.write_str(
                 "the revocation record has a clear or a retire, and this helper holds none of the records that they name, so the owner would approve an end of revocation they can't see",
             ),
             Self::Grants(fault) => write!(f, "the grants document is refused as {fault}"),
+            Self::BundleNoPolicy => f.write_str(
+                "the grants document is refused: this machine has signed no policy, and a grants document is signed only as the compile of the policy that it signed",
+            ),
             Self::BundleTie(policy, fault) => {
                 write!(f, "the grants document is refused: {}", Worded(fault, *policy))
             }
@@ -630,16 +630,13 @@ impl fmt::Display for StoredFault {
     }
 }
 
-/// A tie fault as its text says it, for the policy that the document is tied to.
-struct Worded<'a, F>(&'a F, TiedPolicy);
+/// A bundle tie fault as its text says it, for the policy that the document is tied to.
+struct Worded<'a>(&'a BundleTieFault, TiedPolicy);
 
-impl fmt::Display for Worded<'_, BundleTieFault> {
+impl fmt::Display for Worded<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Self(fault, policy) = self;
         match fault {
-            BundleTieFault::NoPolicy => f.write_str(
-                "this machine has signed no policy, and a grants document is signed only as the compile of the policy that it signed",
-            ),
             BundleTieFault::Tenant => write!(f, "it is for another tenant than {policy}"),
             BundleTieFault::Server => {
                 write!(f, "it is for a server that {policy} does not have")
@@ -680,21 +677,6 @@ impl fmt::Display for BundleChainFault {
         f.write_str(match self {
             Self::Expired => "it expires at or before the helper's clock",
         })
-    }
-}
-
-impl fmt::Display for Worded<'_, TieFault> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Self(fault, policy) = self;
-        match fault {
-            TieFault::NoPolicy => f.write_str(
-                "this machine has signed no policy, and a list is signed only beside the policy that it is built from, which this machine cannot fetch and chain",
-            ),
-            TieFault::Differs => write!(
-                f,
-                "it is not the list that {policy} gives, whose tenant, version, policy hash and keys, in order, a list must have"
-            ),
-        }
     }
 }
 

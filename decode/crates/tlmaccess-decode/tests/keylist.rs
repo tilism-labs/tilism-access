@@ -20,8 +20,8 @@ use tlmaccess_decode::canonical::Reason as Canonical;
 use tlmaccess_decode::keylist::{KeyList, NAMESPACE};
 use tlmaccess_decode::policy::{Policy, Reason};
 use tlmaccess_decode::{
-    Context, Decoded, KeyLine, KeyRole, PolicyHead, Refusal, StoredFault, Subcommand, TieFault,
-    TiedPolicy, ToSign, decode,
+    Context, Decoded, KeyLine, KeyRole, PolicyHead, Refusal, StoredFault, Subcommand, TiedPolicy,
+    ToSign, decode,
 };
 
 /// The 73,728 bytes that a key list may have.
@@ -636,10 +636,7 @@ fn a_list_that_is_not_byte_for_byte_the_one_of_the_stored_policy_is_refused() {
                 return Some(format!("{name}: the reader refuses it, as {fault}"));
             }
             let got = describe(Some(&head), list.as_bytes());
-            let tied = matches!(
-                got,
-                Err(Refusal::KeyListTie(TiedPolicy::Stored, TieFault::Differs))
-            );
+            let tied = matches!(got, Err(Refusal::KeyListTie(TiedPolicy::Stored)));
             (!tied).then(|| format!("{name}: {got:?}"))
         })
         .collect();
@@ -649,10 +646,7 @@ fn a_list_that_is_not_byte_for_byte_the_one_of_the_stored_policy_is_refused() {
 #[test]
 fn a_list_is_refused_when_no_policy_is_stored_and_the_refusal_says_so() {
     let refusal = describe(None, list_of(&base()).as_bytes()).unwrap_err();
-    assert_eq!(
-        refusal,
-        Refusal::KeyListTie(TiedPolicy::Stored, TieFault::NoPolicy)
-    );
+    assert_eq!(refusal, Refusal::KeyListNoPolicy);
     assert!(
         refusal.to_string().contains("signed no policy"),
         "{refusal}"

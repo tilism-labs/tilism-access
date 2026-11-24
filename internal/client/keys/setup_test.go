@@ -354,15 +354,18 @@ func TestRecoveryStepRefusals(t *testing.T) {
 
 func TestOwnerSetupOverAPublishedState(t *testing.T) {
 	tests := []struct {
-		name   string
-		change func(*State)
-		want   error
+		name    string
+		change  func(*State)
+		want    error
+		keyStep bool
 	}{
-		{"a setup whose first publish landed", func(*State) {}, nil},
-		{"a recovery with no head", func(s *State) { s.Head = nil }, errRecoveryUnfinished},
-		{"a recovery whose read key waits for its publish", func(s *State) { s.ReadKeyStaged = true }, errRecoveryUnfinished},
-		{"a recovery that chose a lost device and has not revoked it", func(s *State) { s.RecoveryLost = []string{s.Keys[0].Pub} }, errRecoveryUnfinished},
-		{"a head past version 1", func(s *State) { s.Head.Version = 2 }, errRecoveryUnfinished},
+		{"a setup whose first publish landed", func(*State) {}, nil, false},
+		// No code writes this state, since Published and Head are set together, so the row plants the s.Head != nil guard.
+		{"a published state with no head", func(s *State) { s.Head = nil }, errRecoveryUnfinished, false},
+		{"a recovery whose read key waits for its publish", func(s *State) { s.ReadKeyStaged = true }, errRecoveryUnfinished, false},
+		{"a recovery that chose a lost device and has not revoked it", func(s *State) { s.RecoveryLost = []string{s.Keys[0].Pub} }, errRecoveryUnfinished, false},
+		{"a head past version 1", func(s *State) { s.Head.Version = 2 }, errRecoveryUnfinished, false},
+		{"a head past version 1, over the app's key step", func(s *State) { s.Head.Version = 2 }, errRecoveryUnfinished, true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -373,7 +376,11 @@ func TestOwnerSetupOverAPublishedState(t *testing.T) {
 				tc.change(s)
 			})
 			before := w.ownerState(t)
-			err := w.initOwner(t)
+			run := w.initOwner
+			if tc.keyStep {
+				run = func(t *testing.T) error { return w.initAppKey(t, "mac", helperPubFile(t)) }
+			}
+			err := run(t)
 			if !errors.Is(err, tc.want) || (tc.want != nil && !strings.Contains(err.Error(), "Run tilism init --recover again")) {
 				t.Fatalf("init owner = %v, want %v", err, tc.want)
 			}

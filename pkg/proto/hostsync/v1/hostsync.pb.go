@@ -426,7 +426,11 @@ type FetchRequest struct {
 	// nonce is 1 of the host's last 2 report nonces, 64 lowercase hex characters.
 	Nonce string `protobuf:"bytes,4,opt,name=nonce,proto3" json:"nonce,omitempty"`
 	// hold asks the coordinator to wait for news instead of answering with the proof at once.
-	Hold          bool `protobuf:"varint,5,opt,name=hold,proto3" json:"hold,omitempty"`
+	Hold bool `protobuf:"varint,5,opt,name=hold,proto3" json:"hold,omitempty"`
+	// audience is the audience that the host writes for its tenant and its coordination service (spec/readauth.md, "The
+	// audience"), at most 224 bytes. The sync proof is for it. It is absent for the first coordination service, which an
+	// older host sends, and present and empty is refused.
+	Audience      *string `protobuf:"bytes,6,opt,name=audience,proto3,oneof" json:"audience,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -494,6 +498,13 @@ func (x *FetchRequest) GetHold() bool {
 		return x.Hold
 	}
 	return false
+}
+
+func (x *FetchRequest) GetAudience() string {
+	if x != nil && x.Audience != nil {
+		return *x.Audience
+	}
+	return ""
 }
 
 // Proof is the sync proof and its signature: proof holds the exact canonical bytes that the sync key
@@ -1041,16 +1052,18 @@ const file_tilism_access_hostsync_v1_hostsync_proto_rawDesc = "" +
 	"\x12PostRecordsRequest\x128\n" +
 	"\aentries\x18\x01 \x03(\v2\x1e.tilism.access.common.v1.EntryR\aentries\"[\n" +
 	"\x13PostRecordsResponse\x12D\n" +
-	"\bverdicts\x18\x01 \x03(\x0e2(.tilism.access.hostsync.v1.RecordVerdictR\bverdicts\"\xc4\x01\n" +
+	"\bverdicts\x18\x01 \x03(\x0e2(.tilism.access.hostsync.v1.RecordVerdictR\bverdicts\"\xf2\x01\n" +
 	"\fFetchRequest\x12\x1f\n" +
 	"\bprevious\x18\x01 \x01(\tH\x00R\bprevious\x88\x01\x01\x12\x19\n" +
 	"\x05after\x18\x02 \x01(\tH\x01R\x05after\x88\x01\x01\x12&\n" +
 	"\fafter_record\x18\x03 \x01(\tH\x02R\vafterRecord\x88\x01\x01\x12\x14\n" +
 	"\x05nonce\x18\x04 \x01(\tR\x05nonce\x12\x12\n" +
-	"\x04hold\x18\x05 \x01(\bR\x04holdB\v\n" +
+	"\x04hold\x18\x05 \x01(\bR\x04hold\x12\x1f\n" +
+	"\baudience\x18\x06 \x01(\tH\x03R\baudience\x88\x01\x01B\v\n" +
 	"\t_previousB\b\n" +
 	"\x06_afterB\x0f\n" +
-	"\r_after_record\"/\n" +
+	"\r_after_recordB\v\n" +
+	"\t_audience\"/\n" +
 	"\x05Proof\x12\x14\n" +
 	"\x05proof\x18\x01 \x01(\fR\x05proof\x12\x10\n" +
 	"\x03sig\x18\x02 \x01(\fR\x03sig\"C\n" +

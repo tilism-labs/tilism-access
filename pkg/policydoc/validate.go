@@ -199,7 +199,7 @@ func (c *checker) keys() error {
 	return sealsOpenNoKey(d.ReadKeys, points)
 }
 
-var adminKinds = []string{"se", "sk", "software", kindRecovery, "device"}
+var adminKinds = []string{"se", "sk", "software", KindRecovery, "device"}
 
 // AdminKinds is the kinds an admin key may declare, so that a reader of a device's own state holds a kind to the list that a
 // policy is held to. It is a copy that the caller may change.
@@ -250,7 +250,7 @@ func (c *checker) adminKeys() error {
 func recoveryCap(keys List[AdminKey]) error {
 	recovery := 0
 	for i, k := range keys.All() {
-		if k.Kind != kindRecovery {
+		if k.Kind != KindRecovery {
 			continue
 		}
 		if recovery++; recovery > bundle.MaxRecoveryKeys {

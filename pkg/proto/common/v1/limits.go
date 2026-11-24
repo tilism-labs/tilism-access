@@ -19,6 +19,9 @@ const (
 	// whose signature has 1 length.
 	MaxProofSigBytes = 310
 	MaxProofWire     = (MaxProofDocBytes+2)/3*4 + (MaxProofSigBytes+2)/3*4
+	// MaxAudienceBytes is the longest audience, in bytes, and the cap of the FetchRequest audience. It copies
+	// readauth's maxAudience, because this package imports no verifier.
+	MaxAudienceBytes = 224
 
 	// MaxAppliedDocBytes, MaxLoginsDocBytes and MaxClaimsDocBytes are the payload caps of a Signed applied-state, login
 	// and claims report. They copy hostreport.MaxAppliedReport, hostreport.MaxLoginReport and
@@ -33,5 +36,9 @@ const (
 	PostRecordsWireMax = 3328 << 10
 	// GetKeyHandleWireMax is the cap of a GetKeyHandle request, which anyone can send because it takes no token.
 	GetKeyHandleWireMax = 256
-	DefaultWireMax      = 1 << 20
+	// SignUpWireMax is the cap of a SignUp request, which anyone can send because it takes no token: 136 KiB. The largest
+	// legal one is 135,020 bytes, and the 4,244 over it are the space that a writer may add after each of its 49 colons
+	// and commas.
+	SignUpWireMax  = 136 << 10
+	DefaultWireMax = 1 << 20
 )

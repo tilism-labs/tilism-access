@@ -7,7 +7,7 @@ use std::fmt;
 use crate::policy;
 use crate::policy::describe::need::Shortfall;
 use crate::refusal::{Cause, Refusal};
-use crate::sign_publish::describe::counted;
+use crate::show::counted;
 use crate::sshsig;
 
 /// What is wrong with the framing of a request, which signer.md's step 1 answers as `bad follow framing`. The variant

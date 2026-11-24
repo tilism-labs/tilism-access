@@ -39,41 +39,77 @@ func (j Join) validate() error {
 	if err := validateIDs(j.Tenant, "invite_id", j.InviteID); err != nil {
 		return err
 	}
-	if _, err := j.PublicKey(); err != nil {
-		return err
+	_, err := parseBareKey("agent_key", j.AgentKey)
+	return err
+}
+
+// parseBareKey parses line, the value of field, as exactly 1 public key with no comment. A refusal wraps
+// [bundle.ErrKey].
+func parseBareKey(field, line string) (ssh.PublicKey, error) {
+	k, err := names.KeyLine(line)
+	if err != nil {
+		return nil, err
 	}
-	// PublicKey held the line to 1 spelling, which has 1 space between the type and the key and another only before a comment.
-	if strings.Count(j.AgentKey, " ") > 1 {
-		return refuse(bundle.ErrKey, "agent_key %s has a comment, and the key of an agent has none", quote(j.AgentKey))
+	// KeyLine held the line to 1 spelling, which has 1 space between the type and the key and another only before a comment.
+	if strings.Count(line, " ") > 1 {
+		return nil, refuse(bundle.ErrKey, "%s %s has a comment, and the key of a join has none", field, quote(line))
 	}
-	return nil
+	return k, nil
 }
 
 // PublicKey parses the agent key, which the second signature of a join is verified under. It fails only for a join that
 // [DecodeJoin] did not produce, and the error wraps [bundle.ErrKey].
 func (j Join) PublicKey() (ssh.PublicKey, error) { return names.KeyLine(j.AgentKey) }
 
-// VerifyJoin checks that sigs hold a signature over payload in [NamespaceJoin] by inv's invite key, never by a key from
-// payload, and another by a distinct agent_key, since a join the token alone could sign proves nothing. A join for
-// another tenant or invite_id is refused with [bundle.ErrScope]. The invite key's signature is checked first, because
-// payload may be read only after a trusted signature covers it.
+func (j Join) scope() (tenant, inviteID string) { return j.Tenant, j.InviteID }
+
+type joinDoc interface {
+	scope() (tenant, inviteID string)
+	PublicKey() (ssh.PublicKey, error)
+}
+
+type joinKind struct {
+	flow Flow
+	doc  sigdoc.Kind
+}
+
+var (
+	agentJoin  = joinKind{FlowAgentInvite, docKind(NamespaceJoin, MaxJoin)}
+	deviceJoin = joinKind{FlowDeviceInvite, docKind(NamespaceDeviceJoin, MaxDeviceJoin)}
+)
+
+// VerifyJoin checks that sigs hold a signature over payload in [NamespaceJoin] by verified's invite key, never by a key
+// from payload, and another by a distinct agent_key, since a join the token alone could sign proves nothing. A join for
+// another tenant or invite_id, or against a device-flow [VerifiedInvite], is refused with [bundle.ErrScope]. The invite
+// key's signature is checked first, because payload may be read only after a trusted signature covers it.
 func VerifyJoin(ctx context.Context, v sigdoc.Verifier, verified VerifiedInvite, payload []byte, sigs [][]byte) (Join, error) {
-	inv := verified.invite
+	return verifyJoin(ctx, v, verified, agentJoin, DecodeJoin, payload, sigs)
+}
+
+func verifyJoin[J joinDoc](ctx context.Context, v sigdoc.Verifier, verified VerifiedInvite, kind joinKind, decode func([]byte) (J, error), payload []byte, sigs [][]byte) (J, error) {
+	var none J
+	inv := verified.core()
 	inviteKey, err := inv.PublicKey()
 	if err != nil {
-		return Join{}, err
+		return none, err
 	}
-	j, signed, err := sigdoc.Verify(ctx, v, []ssh.PublicKey{inviteKey}, 1, docKind(NamespaceJoin, MaxJoin), payload, sigs, DecodeJoin)
+	if got := verified.Flow(); got != kind.flow {
+		return none, refuse(bundle.ErrScope, "the invite is of the flow %s, and the join is for %s", quote(string(got)), quote(string(kind.flow)))
+	}
+	j, signed, err := sigdoc.Verify(ctx, v, []ssh.PublicKey{inviteKey}, 1, kind.doc, payload, sigs, decode)
 	if err != nil {
-		return Join{}, err
+		return none, err
 	}
-	if j.Tenant != inv.Tenant || j.InviteID != inv.InviteID {
-		return Join{}, refuse(bundle.ErrScope, "the join is for tenant %s and invite %s", quote(j.Tenant), quote(j.InviteID))
+	if tenant, id := j.scope(); tenant != inv.Tenant || id != inv.InviteID {
+		return none, refuse(bundle.ErrScope, "the join is for tenant %s and invite %s", quote(tenant), quote(id))
 	}
-	agentKey, err := j.PublicKey()
+	newKey, err := j.PublicKey()
 	if err != nil {
-		return Join{}, err
+		return none, err
 	}
-	j, _, err = sigdoc.Verify(ctx, v, []ssh.PublicKey{inviteKey, agentKey}, 2, docKind(NamespaceJoin, MaxJoin), signed.Message(), sigs, DecodeJoin)
-	return j, err
+	j, _, err = sigdoc.Verify(ctx, v, []ssh.PublicKey{inviteKey, newKey}, 2, kind.doc, signed.Message(), sigs, decode)
+	if err != nil {
+		return none, err
+	}
+	return j, nil
 }

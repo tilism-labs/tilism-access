@@ -257,13 +257,14 @@ func TestSetupRootLeavesPolicyYAMLAsThePublishNeedsIt(t *testing.T) {
 	tests := []struct {
 		name      string
 		prepare   func(s *setupRootWorld)
+		noBatch   bool
 		answer    string
 		want      string
 		wantIs    error
 		fileKept  bool
 		wantPairs bool
 	}{
-		{name: "the owner answers no", answer: "n\n", want: "restored", fileKept: true},
+		{name: "the owner answers no", noBatch: true, answer: "n\n", want: "restored", fileKept: true},
 		{name: "the upload fails after the pair is signed", prepare: func(s *setupRootWorld) { s.co.downPublish.Store(true) }, answer: "y\n", want: "which sends the saved pair", wantIs: ErrPairWaits, wantPairs: true},
 	}
 	for _, tc := range tests {
@@ -272,6 +273,9 @@ func TestSetupRootLeavesPolicyYAMLAsThePublishNeedsIt(t *testing.T) {
 			s := newSetupRootWorld(t, "")
 			if tc.prepare != nil {
 				tc.prepare(s)
+			}
+			if tc.noBatch {
+				s.helper.withoutBatches(t)
 			}
 			s.admin.In = strings.NewReader(tc.answer)
 			before, head := s.file(t), s.headDoc(t).Version

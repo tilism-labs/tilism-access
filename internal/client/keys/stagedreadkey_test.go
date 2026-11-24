@@ -206,9 +206,9 @@ func TestAnAdminThatSharesTokensOpensTheBackupOnceAndNeverGivesItToAnotherKey(t 
 	other := Key{Label: "other", Pub: keyLine(w.sk.PublicKey()), Storage: signer.StorageSK, Kind: signer.StorageSK, Signer: signer.Config{Kind: signer.KindSK, Path: filepath.Join(w.paths.Owner, "other")}}
 	loads := 0
 	inner := w.admin.load
-	w.admin.load = func(ctx context.Context, c signer.Config) (*gate.Gate, error) {
+	w.admin.load = func(ctx context.Context, c signer.Config, ask signer.Ask) (*gate.Gate, error) {
 		loads++
-		return inner(ctx, c)
+		return inner(ctx, c, ask)
 	}
 	tokens := func(a Admin, k Key) *ReadKey {
 		t.Helper()
