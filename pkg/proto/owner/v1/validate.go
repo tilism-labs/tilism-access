@@ -41,6 +41,9 @@ const (
 	// MaxRequestDoc is the most bytes in 1 request document. It is the format's own cap, so a stored document over it is
 	// one that no reader accepts.
 	MaxRequestDoc = agentdoc.MaxRequest
+	// MaxApnsToken is the most bytes in 1 APNs device token. Apple fixes no length, so the cap leaves room above the 100
+	// bytes of its retired binary interface and still bounds what a coordinator stores.
+	MaxApnsToken = 256
 
 	maxCursor = 128
 	maxKinds  = 16
@@ -915,6 +918,26 @@ func (x *SignUpResponse) Validate() error {
 	}
 	return nil
 }
+
+// Validate refuses an APNs token that is empty or over [MaxApnsToken] bytes, an unknown environment, and a ts that
+// [CheckTime] refuses. It does not hold ts to the clock window, which needs the coordinator's clock.
+func (x *RegisterNotificationsRequest) Validate() error {
+	if n := len(x.GetApnsToken()); n < 1 || n > MaxApnsToken {
+		return fmt.Errorf("apns_token is %d bytes, want 1 to %d", n, MaxApnsToken)
+	}
+	if err := CheckEnum("environment", int32(x.GetEnvironment()), ApnsEnvironment_name); err != nil {
+		return err
+	}
+	return CheckTime("ts", x.GetTs())
+}
+
+func (*RegisterNotificationsResponse) Validate() error { return nil }
+
+// Validate refuses a ts that [CheckTime] refuses. It does not hold ts to the clock window, which needs the
+// coordinator's clock.
+func (x *UnregisterNotificationsRequest) Validate() error { return CheckTime("ts", x.GetTs()) }
+
+func (*UnregisterNotificationsResponse) Validate() error { return nil }
 
 // CheckCert refuses a certificate that is empty or over [MaxCert] bytes. It does not look inside the certificate.
 func CheckCert(name string, cert []byte) error {

@@ -1,6 +1,9 @@
 package spec
 
 import (
+	"context"
+	"encoding/hex"
+	"encoding/json"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -10,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -24,7 +28,9 @@ import (
 	_ "github.com/tilism-labs/tilism-access/pkg/proto/ca/v1"
 	_ "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
 	_ "github.com/tilism-labs/tilism-access/pkg/proto/hostsync/v1"
-	_ "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tilism-access/pkg/proto/wire"
+	"github.com/tilism-labs/tilism-access/pkg/readauth"
 	"github.com/tilism-labs/tilism-access/testvectors"
 )
 
@@ -181,6 +187,61 @@ func TestTheExampleOfTheKeyHandleDocumentDecodesAndNamesTheCorpusKey(t *testing.
 	}
 	if want := strings.TrimSpace(string(pub)); d.Key != want {
 		t.Errorf("the example names the key %s, and the spec says it is %s", d.Key, want)
+	}
+}
+
+func TestTheNotificationExamplesAreWhatTheirTextSays(t *testing.T) {
+	_, after, ok := strings.Cut(read(t, "proto.md"), "A `RegisterNotifications` request from a phone")
+	block := regexp.MustCompile("(?s)```\n(.*?)\n```").FindStringSubmatch(after)
+	if !ok || block == nil {
+		t.Fatal("proto.md has no RegisterNotifications example")
+	}
+	req := &ownerv1.RegisterNotificationsRequest{}
+	if err := wire.Codec().UnmarshalRead(context.Background(), strings.NewReader(block[1]), req); err != nil {
+		t.Fatalf("the RegisterNotifications example does not decode: %v", err)
+	}
+	if err := req.Validate(); err != nil {
+		t.Errorf("the RegisterNotifications example fails its check: %v", err)
+	}
+	for _, want := range []string{
+		"is the " + strconv.Itoa(len(block[1])) + " bytes below",
+		"is `" + readauth.BodyHash([]byte(block[1])) + "`",
+		"at the path `/3/device/" + hex.EncodeToString(req.GetApnsToken()) + "`",
+	} {
+		if !strings.Contains(after, want) {
+			t.Errorf("proto.md's RegisterNotifications example does not say %q", want)
+		}
+	}
+
+	examples := jsonExamples(t, "notify.md")
+	if len(examples) != 1 {
+		t.Fatalf("notify.md has %d examples, want 1", len(examples))
+	}
+	var payload struct {
+		Aps struct {
+			Alert struct {
+				Body string `json:"body"`
+			} `json:"alert"`
+			MutableContent int    `json:"mutable-content"`
+			Sound          string `json:"sound"`
+		} `json:"aps"`
+		Tlmaccess struct {
+			Request string `json:"request"`
+		} `json:"tlmaccess"`
+	}
+	dec := json.NewDecoder(strings.NewReader(examples[0]))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&payload); err != nil {
+		t.Fatalf("the payload example holds a member that its table does not name: %v", err)
+	}
+	if a := payload.Aps; a.Alert.Body != "A request is waiting for you" || a.MutableContent != 1 || a.Sound != "default" {
+		t.Errorf("the payload example's aps is %+v, which is not the table's", a)
+	}
+	if err := ownerv1.CheckID(payload.Tlmaccess.Request); err != nil {
+		t.Errorf("the payload example's request: %v", err)
+	}
+	if want := "is the " + strconv.Itoa(len(examples[0])) + " bytes below"; !strings.Contains(read(t, "notify.md"), want) {
+		t.Errorf("notify.md does not say %q of its payload example", want)
 	}
 }
 

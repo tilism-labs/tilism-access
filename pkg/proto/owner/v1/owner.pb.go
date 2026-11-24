@@ -602,6 +602,59 @@ func (ReportKind) EnumDescriptor() ([]byte, []int) {
 	return file_tilism_access_owner_v1_owner_proto_rawDescGZIP(), []int{7}
 }
 
+// ApnsEnvironment is the APNs environment that issued a device's APNs token, named as the app's aps-environment
+// entitlement names it. A token of 1 environment is refused by the other.
+type ApnsEnvironment int32
+
+const (
+	ApnsEnvironment_APNS_ENVIRONMENT_UNSPECIFIED ApnsEnvironment = 0
+	// APNS_ENVIRONMENT_DEVELOPMENT is the sandbox, for a build signed for development.
+	ApnsEnvironment_APNS_ENVIRONMENT_DEVELOPMENT ApnsEnvironment = 1
+	// APNS_ENVIRONMENT_PRODUCTION is the environment of a build from the App Store or TestFlight.
+	ApnsEnvironment_APNS_ENVIRONMENT_PRODUCTION ApnsEnvironment = 2
+)
+
+// Enum value maps for ApnsEnvironment.
+var (
+	ApnsEnvironment_name = map[int32]string{
+		0: "APNS_ENVIRONMENT_UNSPECIFIED",
+		1: "APNS_ENVIRONMENT_DEVELOPMENT",
+		2: "APNS_ENVIRONMENT_PRODUCTION",
+	}
+	ApnsEnvironment_value = map[string]int32{
+		"APNS_ENVIRONMENT_UNSPECIFIED": 0,
+		"APNS_ENVIRONMENT_DEVELOPMENT": 1,
+		"APNS_ENVIRONMENT_PRODUCTION":  2,
+	}
+)
+
+func (x ApnsEnvironment) Enum() *ApnsEnvironment {
+	p := new(ApnsEnvironment)
+	*p = x
+	return p
+}
+
+func (x ApnsEnvironment) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ApnsEnvironment) Descriptor() protoreflect.EnumDescriptor {
+	return file_tilism_access_owner_v1_owner_proto_enumTypes[8].Descriptor()
+}
+
+func (ApnsEnvironment) Type() protoreflect.EnumType {
+	return &file_tilism_access_owner_v1_owner_proto_enumTypes[8]
+}
+
+func (x ApnsEnvironment) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ApnsEnvironment.Descriptor instead.
+func (ApnsEnvironment) EnumDescriptor() ([]byte, []int) {
+	return file_tilism_access_owner_v1_owner_proto_rawDescGZIP(), []int{8}
+}
+
 // AccessRequest is a stored request. It carries no id, because the request document holds it and the reader verifies
 // that document. AgentService, ApproverService and OwnerService all answer with it, so it is defined here, in the
 // package that the other 2 import.
@@ -4746,6 +4799,187 @@ func (x *SignUpResponse) GetExistingCreatedAt() uint64 {
 	return 0
 }
 
+type RegisterNotificationsRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// apns_token is the device token that APNs gave the app, as its bytes, 1 to 256 of them. Apple fixes no length.
+	ApnsToken []byte `protobuf:"bytes,1,opt,name=apns_token,json=apnsToken,proto3" json:"apns_token,omitempty"`
+	// environment is the APNs environment that issued apns_token.
+	Environment ApnsEnvironment `protobuf:"varint,2,opt,name=environment,proto3,enum=tilism.access.owner.v1.ApnsEnvironment" json:"environment,omitempty"`
+	// ts is the device's Unix time in seconds, and the call token's body hash covers it. It orders the key's calls, so a
+	// replay or a late retry of an older call changes nothing.
+	Ts            uint64 `protobuf:"varint,3,opt,name=ts,proto3" json:"ts,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RegisterNotificationsRequest) Reset() {
+	*x = RegisterNotificationsRequest{}
+	mi := &file_tilism_access_owner_v1_owner_proto_msgTypes[72]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RegisterNotificationsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RegisterNotificationsRequest) ProtoMessage() {}
+
+func (x *RegisterNotificationsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_tilism_access_owner_v1_owner_proto_msgTypes[72]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RegisterNotificationsRequest.ProtoReflect.Descriptor instead.
+func (*RegisterNotificationsRequest) Descriptor() ([]byte, []int) {
+	return file_tilism_access_owner_v1_owner_proto_rawDescGZIP(), []int{72}
+}
+
+func (x *RegisterNotificationsRequest) GetApnsToken() []byte {
+	if x != nil {
+		return x.ApnsToken
+	}
+	return nil
+}
+
+func (x *RegisterNotificationsRequest) GetEnvironment() ApnsEnvironment {
+	if x != nil {
+		return x.Environment
+	}
+	return ApnsEnvironment_APNS_ENVIRONMENT_UNSPECIFIED
+}
+
+func (x *RegisterNotificationsRequest) GetTs() uint64 {
+	if x != nil {
+		return x.Ts
+	}
+	return 0
+}
+
+type RegisterNotificationsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RegisterNotificationsResponse) Reset() {
+	*x = RegisterNotificationsResponse{}
+	mi := &file_tilism_access_owner_v1_owner_proto_msgTypes[73]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RegisterNotificationsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RegisterNotificationsResponse) ProtoMessage() {}
+
+func (x *RegisterNotificationsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_tilism_access_owner_v1_owner_proto_msgTypes[73]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RegisterNotificationsResponse.ProtoReflect.Descriptor instead.
+func (*RegisterNotificationsResponse) Descriptor() ([]byte, []int) {
+	return file_tilism_access_owner_v1_owner_proto_rawDescGZIP(), []int{73}
+}
+
+type UnregisterNotificationsRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// ts is the device's Unix time in seconds, and orders the call as RegisterNotificationsRequest.ts does.
+	Ts            uint64 `protobuf:"varint,1,opt,name=ts,proto3" json:"ts,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UnregisterNotificationsRequest) Reset() {
+	*x = UnregisterNotificationsRequest{}
+	mi := &file_tilism_access_owner_v1_owner_proto_msgTypes[74]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UnregisterNotificationsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UnregisterNotificationsRequest) ProtoMessage() {}
+
+func (x *UnregisterNotificationsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_tilism_access_owner_v1_owner_proto_msgTypes[74]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UnregisterNotificationsRequest.ProtoReflect.Descriptor instead.
+func (*UnregisterNotificationsRequest) Descriptor() ([]byte, []int) {
+	return file_tilism_access_owner_v1_owner_proto_rawDescGZIP(), []int{74}
+}
+
+func (x *UnregisterNotificationsRequest) GetTs() uint64 {
+	if x != nil {
+		return x.Ts
+	}
+	return 0
+}
+
+type UnregisterNotificationsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UnregisterNotificationsResponse) Reset() {
+	*x = UnregisterNotificationsResponse{}
+	mi := &file_tilism_access_owner_v1_owner_proto_msgTypes[75]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UnregisterNotificationsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UnregisterNotificationsResponse) ProtoMessage() {}
+
+func (x *UnregisterNotificationsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_tilism_access_owner_v1_owner_proto_msgTypes[75]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UnregisterNotificationsResponse.ProtoReflect.Descriptor instead.
+func (*UnregisterNotificationsResponse) Descriptor() ([]byte, []int) {
+	return file_tilism_access_owner_v1_owner_proto_rawDescGZIP(), []int{75}
+}
+
 var File_tilism_access_owner_v1_owner_proto protoreflect.FileDescriptor
 
 const file_tilism_access_owner_v1_owner_proto_rawDesc = "" +
@@ -5057,7 +5291,16 @@ const file_tilism_access_owner_v1_owner_proto_rawDesc = "" +
 	"\x04sigs\x18\a \x03(\fR\x04sigs\"X\n" +
 	"\x0eSignUpResponse\x12\x16\n" +
 	"\x06tenant\x18\x01 \x01(\tR\x06tenant\x12.\n" +
-	"\x13existing_created_at\x18\x02 \x01(\x04R\x11existingCreatedAt*\x84\x01\n" +
+	"\x13existing_created_at\x18\x02 \x01(\x04R\x11existingCreatedAt\"\x98\x01\n" +
+	"\x1cRegisterNotificationsRequest\x12\x1d\n" +
+	"\n" +
+	"apns_token\x18\x01 \x01(\fR\tapnsToken\x12I\n" +
+	"\venvironment\x18\x02 \x01(\x0e2'.tilism.access.owner.v1.ApnsEnvironmentR\venvironment\x12\x0e\n" +
+	"\x02ts\x18\x03 \x01(\x04R\x02ts\"\x1f\n" +
+	"\x1dRegisterNotificationsResponse\"0\n" +
+	"\x1eUnregisterNotificationsRequest\x12\x0e\n" +
+	"\x02ts\x18\x01 \x01(\x04R\x02ts\"!\n" +
+	"\x1fUnregisterNotificationsResponse*\x84\x01\n" +
 	"\rUploadVerdict\x12\x1e\n" +
 	"\x1aUPLOAD_VERDICT_UNSPECIFIED\x10\x00\x12\x19\n" +
 	"\x15UPLOAD_VERDICT_STORED\x10\x01\x12\x1c\n" +
@@ -5141,7 +5384,11 @@ const file_tilism_access_owner_v1_owner_proto_rawDesc = "" +
 	"ReportKind\x12\x1b\n" +
 	"\x17REPORT_KIND_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12REPORT_KIND_LOGINS\x10\x01\x12\x16\n" +
-	"\x12REPORT_KIND_CLAIMS\x10\x022\x84\x1b\n" +
+	"\x12REPORT_KIND_CLAIMS\x10\x02*v\n" +
+	"\x0fApnsEnvironment\x12 \n" +
+	"\x1cAPNS_ENVIRONMENT_UNSPECIFIED\x10\x00\x12 \n" +
+	"\x1cAPNS_ENVIRONMENT_DEVELOPMENT\x10\x01\x12\x1f\n" +
+	"\x1bAPNS_ENVIRONMENT_PRODUCTION\x10\x022\x9c\x1d\n" +
 	"\fOwnerService\x12u\n" +
 	"\rPublishPolicy\x12,.tilism.access.owner.v1.PublishPolicyRequest\x1a-.tilism.access.owner.v1.PublishPolicyResponse\"\a\xc8\xf3\x18\xf0\xab\xeb\x02\x12l\n" +
 	"\tGetPolicy\x12(.tilism.access.owner.v1.GetPolicyRequest\x1a).tilism.access.owner.v1.GetPolicyResponse\"\n" +
@@ -5179,7 +5426,9 @@ const file_tilism_access_owner_v1_owner_proto_rawDesc = "" +
 	"\vListChanges\x12*.tilism.access.owner.v1.ListChangesRequest\x1a+.tilism.access.owner.v1.ListChangesResponse\"\x03\x90\x02\x01\x12\x83\x01\n" +
 	"\x13ListCandidateGrants\x122.tilism.access.owner.v1.ListCandidateGrantsRequest\x1a3.tilism.access.owner.v1.ListCandidateGrantsResponse\"\x03\x90\x02\x01\x12k\n" +
 	"\fRevealInvite\x12+.tilism.access.owner.v1.RevealInviteRequest\x1a,.tilism.access.owner.v1.RevealInviteResponse\"\x00\x12_\n" +
-	"\x06SignUp\x12%.tilism.access.owner.v1.SignUpRequest\x1a&.tilism.access.owner.v1.SignUpResponse\"\x06\xc8\xf3\x18\x80\xc0\bBAZ?github.com/tilism-labs/tilism-access/pkg/proto/owner/v1;ownerv1b\x06proto3"
+	"\x06SignUp\x12%.tilism.access.owner.v1.SignUpRequest\x1a&.tilism.access.owner.v1.SignUpResponse\"\x06\xc8\xf3\x18\x80\xc0\b\x12\x86\x01\n" +
+	"\x15RegisterNotifications\x124.tilism.access.owner.v1.RegisterNotificationsRequest\x1a5.tilism.access.owner.v1.RegisterNotificationsResponse\"\x00\x12\x8c\x01\n" +
+	"\x17UnregisterNotifications\x126.tilism.access.owner.v1.UnregisterNotificationsRequest\x1a7.tilism.access.owner.v1.UnregisterNotificationsResponse\"\x00BAZ?github.com/tilism-labs/tilism-access/pkg/proto/owner/v1;ownerv1b\x06proto3"
 
 var (
 	file_tilism_access_owner_v1_owner_proto_rawDescOnce sync.Once
@@ -5193,8 +5442,8 @@ func file_tilism_access_owner_v1_owner_proto_rawDescGZIP() []byte {
 	return file_tilism_access_owner_v1_owner_proto_rawDescData
 }
 
-var file_tilism_access_owner_v1_owner_proto_enumTypes = make([]protoimpl.EnumInfo, 8)
-var file_tilism_access_owner_v1_owner_proto_msgTypes = make([]protoimpl.MessageInfo, 73)
+var file_tilism_access_owner_v1_owner_proto_enumTypes = make([]protoimpl.EnumInfo, 9)
+var file_tilism_access_owner_v1_owner_proto_msgTypes = make([]protoimpl.MessageInfo, 77)
 var file_tilism_access_owner_v1_owner_proto_goTypes = []any{
 	(UploadVerdict)(0),                       // 0: tilism.access.owner.v1.UploadVerdict
 	(Refusal)(0),                             // 1: tilism.access.owner.v1.Refusal
@@ -5204,213 +5453,223 @@ var file_tilism_access_owner_v1_owner_proto_goTypes = []any{
 	(ActivityKind)(0),                        // 5: tilism.access.owner.v1.ActivityKind
 	(CancelReason)(0),                        // 6: tilism.access.owner.v1.CancelReason
 	(ReportKind)(0),                          // 7: tilism.access.owner.v1.ReportKind
-	(*AccessRequest)(nil),                    // 8: tilism.access.owner.v1.AccessRequest
-	(*PublishPolicyRequest)(nil),             // 9: tilism.access.owner.v1.PublishPolicyRequest
-	(*PublishPolicyResponse)(nil),            // 10: tilism.access.owner.v1.PublishPolicyResponse
-	(*GetPolicyRequest)(nil),                 // 11: tilism.access.owner.v1.GetPolicyRequest
-	(*GetPolicyResponse)(nil),                // 12: tilism.access.owner.v1.GetPolicyResponse
-	(*PublishGrantsRequest)(nil),             // 13: tilism.access.owner.v1.PublishGrantsRequest
-	(*PublishGrantsResponse)(nil),            // 14: tilism.access.owner.v1.PublishGrantsResponse
-	(*GetGrantsRequest)(nil),                 // 15: tilism.access.owner.v1.GetGrantsRequest
-	(*GetGrantsResponse)(nil),                // 16: tilism.access.owner.v1.GetGrantsResponse
-	(*OwnerServicePostRecordsRequest)(nil),   // 17: tilism.access.owner.v1.OwnerServicePostRecordsRequest
-	(*RecordResult)(nil),                     // 18: tilism.access.owner.v1.RecordResult
-	(*OwnerServicePostRecordsResponse)(nil),  // 19: tilism.access.owner.v1.OwnerServicePostRecordsResponse
-	(*ListRecordsRequest)(nil),               // 20: tilism.access.owner.v1.ListRecordsRequest
-	(*ListRecordsResponse)(nil),              // 21: tilism.access.owner.v1.ListRecordsResponse
-	(*Host)(nil),                             // 22: tilism.access.owner.v1.Host
-	(*ListHostsRequest)(nil),                 // 23: tilism.access.owner.v1.ListHostsRequest
-	(*ListHostsResponse)(nil),                // 24: tilism.access.owner.v1.ListHostsResponse
-	(*GetCoordinatorKeysRequest)(nil),        // 25: tilism.access.owner.v1.GetCoordinatorKeysRequest
-	(*GetCoordinatorKeysResponse)(nil),       // 26: tilism.access.owner.v1.GetCoordinatorKeysResponse
-	(*ActivityEvent)(nil),                    // 27: tilism.access.owner.v1.ActivityEvent
-	(*ListActivityRequest)(nil),              // 28: tilism.access.owner.v1.ListActivityRequest
-	(*ListActivityResponse)(nil),             // 29: tilism.access.owner.v1.ListActivityResponse
-	(*NarrowLine)(nil),                       // 30: tilism.access.owner.v1.NarrowLine
-	(*NarrowEntry)(nil),                      // 31: tilism.access.owner.v1.NarrowEntry
-	(*NarrowRequest)(nil),                    // 32: tilism.access.owner.v1.NarrowRequest
-	(*NarrowResponse)(nil),                   // 33: tilism.access.owner.v1.NarrowResponse
-	(*GetHostReportRequest)(nil),             // 34: tilism.access.owner.v1.GetHostReportRequest
-	(*GetHostReportResponse)(nil),            // 35: tilism.access.owner.v1.GetHostReportResponse
-	(*PutHostKeyRequest)(nil),                // 36: tilism.access.owner.v1.PutHostKeyRequest
-	(*PutHostKeyResponse)(nil),               // 37: tilism.access.owner.v1.PutHostKeyResponse
-	(*GetHostKeyRequest)(nil),                // 38: tilism.access.owner.v1.GetHostKeyRequest
-	(*GetHostKeyResponse)(nil),               // 39: tilism.access.owner.v1.GetHostKeyResponse
-	(*OwnerServiceListRequestsRequest)(nil),  // 40: tilism.access.owner.v1.OwnerServiceListRequestsRequest
-	(*OwnerServiceListRequestsResponse)(nil), // 41: tilism.access.owner.v1.OwnerServiceListRequestsResponse
-	(*OwnerServiceGetRequestRequest)(nil),    // 42: tilism.access.owner.v1.OwnerServiceGetRequestRequest
-	(*OwnerServiceGetRequestResponse)(nil),   // 43: tilism.access.owner.v1.OwnerServiceGetRequestResponse
-	(*ApproveRequestRequest)(nil),            // 44: tilism.access.owner.v1.ApproveRequestRequest
-	(*ApproveRequestResponse)(nil),           // 45: tilism.access.owner.v1.ApproveRequestResponse
-	(*DenyRequestRequest)(nil),               // 46: tilism.access.owner.v1.DenyRequestRequest
-	(*DenyRequestResponse)(nil),              // 47: tilism.access.owner.v1.DenyRequestResponse
-	(*CreateInviteRequest)(nil),              // 48: tilism.access.owner.v1.CreateInviteRequest
-	(*CreateInviteResponse)(nil),             // 49: tilism.access.owner.v1.CreateInviteResponse
-	(*StoredInvite)(nil),                     // 50: tilism.access.owner.v1.StoredInvite
-	(*InviteReveal)(nil),                     // 51: tilism.access.owner.v1.InviteReveal
-	(*RevealInviteRequest)(nil),              // 52: tilism.access.owner.v1.RevealInviteRequest
-	(*RevealInviteResponse)(nil),             // 53: tilism.access.owner.v1.RevealInviteResponse
-	(*OwnerServiceGetInviteRequest)(nil),     // 54: tilism.access.owner.v1.OwnerServiceGetInviteRequest
-	(*OwnerServiceGetInviteResponse)(nil),    // 55: tilism.access.owner.v1.OwnerServiceGetInviteResponse
-	(*InviteRow)(nil),                        // 56: tilism.access.owner.v1.InviteRow
-	(*ListInvitesRequest)(nil),               // 57: tilism.access.owner.v1.ListInvitesRequest
-	(*ListInvitesResponse)(nil),              // 58: tilism.access.owner.v1.ListInvitesResponse
-	(*WaitInviteRequest)(nil),                // 59: tilism.access.owner.v1.WaitInviteRequest
-	(*WaitInviteResponse)(nil),               // 60: tilism.access.owner.v1.WaitInviteResponse
-	(*CancelInviteRequest)(nil),              // 61: tilism.access.owner.v1.CancelInviteRequest
-	(*CancelInviteResponse)(nil),             // 62: tilism.access.owner.v1.CancelInviteResponse
-	(*ListKeyListsRequest)(nil),              // 63: tilism.access.owner.v1.ListKeyListsRequest
-	(*ListKeyListsResponse)(nil),             // 64: tilism.access.owner.v1.ListKeyListsResponse
-	(*ListLoginReportsRequest)(nil),          // 65: tilism.access.owner.v1.ListLoginReportsRequest
-	(*StoredReport)(nil),                     // 66: tilism.access.owner.v1.StoredReport
-	(*ListLoginReportsResponse)(nil),         // 67: tilism.access.owner.v1.ListLoginReportsResponse
-	(*PutKeyHandleRequest)(nil),              // 68: tilism.access.owner.v1.PutKeyHandleRequest
-	(*PutKeyHandleResponse)(nil),             // 69: tilism.access.owner.v1.PutKeyHandleResponse
-	(*GetKeyHandleRequest)(nil),              // 70: tilism.access.owner.v1.GetKeyHandleRequest
-	(*GetKeyHandleResponse)(nil),             // 71: tilism.access.owner.v1.GetKeyHandleResponse
-	(*ListChangesRequest)(nil),               // 72: tilism.access.owner.v1.ListChangesRequest
-	(*CandidateChange)(nil),                  // 73: tilism.access.owner.v1.CandidateChange
-	(*ListChangesResponse)(nil),              // 74: tilism.access.owner.v1.ListChangesResponse
-	(*ListCandidateGrantsRequest)(nil),       // 75: tilism.access.owner.v1.ListCandidateGrantsRequest
-	(*CandidateGrant)(nil),                   // 76: tilism.access.owner.v1.CandidateGrant
-	(*ListCandidateGrantsResponse)(nil),      // 77: tilism.access.owner.v1.ListCandidateGrantsResponse
-	(*SignUpRequest)(nil),                    // 78: tilism.access.owner.v1.SignUpRequest
-	(*SignUpResponse)(nil),                   // 79: tilism.access.owner.v1.SignUpResponse
-	nil,                                      // 80: tilism.access.owner.v1.ActivityEvent.ClearEntry
-	(*v1.Signed)(nil),                        // 81: tilism.access.common.v1.Signed
-	(*v1.Entry)(nil),                         // 82: tilism.access.common.v1.Entry
+	(ApnsEnvironment)(0),                     // 8: tilism.access.owner.v1.ApnsEnvironment
+	(*AccessRequest)(nil),                    // 9: tilism.access.owner.v1.AccessRequest
+	(*PublishPolicyRequest)(nil),             // 10: tilism.access.owner.v1.PublishPolicyRequest
+	(*PublishPolicyResponse)(nil),            // 11: tilism.access.owner.v1.PublishPolicyResponse
+	(*GetPolicyRequest)(nil),                 // 12: tilism.access.owner.v1.GetPolicyRequest
+	(*GetPolicyResponse)(nil),                // 13: tilism.access.owner.v1.GetPolicyResponse
+	(*PublishGrantsRequest)(nil),             // 14: tilism.access.owner.v1.PublishGrantsRequest
+	(*PublishGrantsResponse)(nil),            // 15: tilism.access.owner.v1.PublishGrantsResponse
+	(*GetGrantsRequest)(nil),                 // 16: tilism.access.owner.v1.GetGrantsRequest
+	(*GetGrantsResponse)(nil),                // 17: tilism.access.owner.v1.GetGrantsResponse
+	(*OwnerServicePostRecordsRequest)(nil),   // 18: tilism.access.owner.v1.OwnerServicePostRecordsRequest
+	(*RecordResult)(nil),                     // 19: tilism.access.owner.v1.RecordResult
+	(*OwnerServicePostRecordsResponse)(nil),  // 20: tilism.access.owner.v1.OwnerServicePostRecordsResponse
+	(*ListRecordsRequest)(nil),               // 21: tilism.access.owner.v1.ListRecordsRequest
+	(*ListRecordsResponse)(nil),              // 22: tilism.access.owner.v1.ListRecordsResponse
+	(*Host)(nil),                             // 23: tilism.access.owner.v1.Host
+	(*ListHostsRequest)(nil),                 // 24: tilism.access.owner.v1.ListHostsRequest
+	(*ListHostsResponse)(nil),                // 25: tilism.access.owner.v1.ListHostsResponse
+	(*GetCoordinatorKeysRequest)(nil),        // 26: tilism.access.owner.v1.GetCoordinatorKeysRequest
+	(*GetCoordinatorKeysResponse)(nil),       // 27: tilism.access.owner.v1.GetCoordinatorKeysResponse
+	(*ActivityEvent)(nil),                    // 28: tilism.access.owner.v1.ActivityEvent
+	(*ListActivityRequest)(nil),              // 29: tilism.access.owner.v1.ListActivityRequest
+	(*ListActivityResponse)(nil),             // 30: tilism.access.owner.v1.ListActivityResponse
+	(*NarrowLine)(nil),                       // 31: tilism.access.owner.v1.NarrowLine
+	(*NarrowEntry)(nil),                      // 32: tilism.access.owner.v1.NarrowEntry
+	(*NarrowRequest)(nil),                    // 33: tilism.access.owner.v1.NarrowRequest
+	(*NarrowResponse)(nil),                   // 34: tilism.access.owner.v1.NarrowResponse
+	(*GetHostReportRequest)(nil),             // 35: tilism.access.owner.v1.GetHostReportRequest
+	(*GetHostReportResponse)(nil),            // 36: tilism.access.owner.v1.GetHostReportResponse
+	(*PutHostKeyRequest)(nil),                // 37: tilism.access.owner.v1.PutHostKeyRequest
+	(*PutHostKeyResponse)(nil),               // 38: tilism.access.owner.v1.PutHostKeyResponse
+	(*GetHostKeyRequest)(nil),                // 39: tilism.access.owner.v1.GetHostKeyRequest
+	(*GetHostKeyResponse)(nil),               // 40: tilism.access.owner.v1.GetHostKeyResponse
+	(*OwnerServiceListRequestsRequest)(nil),  // 41: tilism.access.owner.v1.OwnerServiceListRequestsRequest
+	(*OwnerServiceListRequestsResponse)(nil), // 42: tilism.access.owner.v1.OwnerServiceListRequestsResponse
+	(*OwnerServiceGetRequestRequest)(nil),    // 43: tilism.access.owner.v1.OwnerServiceGetRequestRequest
+	(*OwnerServiceGetRequestResponse)(nil),   // 44: tilism.access.owner.v1.OwnerServiceGetRequestResponse
+	(*ApproveRequestRequest)(nil),            // 45: tilism.access.owner.v1.ApproveRequestRequest
+	(*ApproveRequestResponse)(nil),           // 46: tilism.access.owner.v1.ApproveRequestResponse
+	(*DenyRequestRequest)(nil),               // 47: tilism.access.owner.v1.DenyRequestRequest
+	(*DenyRequestResponse)(nil),              // 48: tilism.access.owner.v1.DenyRequestResponse
+	(*CreateInviteRequest)(nil),              // 49: tilism.access.owner.v1.CreateInviteRequest
+	(*CreateInviteResponse)(nil),             // 50: tilism.access.owner.v1.CreateInviteResponse
+	(*StoredInvite)(nil),                     // 51: tilism.access.owner.v1.StoredInvite
+	(*InviteReveal)(nil),                     // 52: tilism.access.owner.v1.InviteReveal
+	(*RevealInviteRequest)(nil),              // 53: tilism.access.owner.v1.RevealInviteRequest
+	(*RevealInviteResponse)(nil),             // 54: tilism.access.owner.v1.RevealInviteResponse
+	(*OwnerServiceGetInviteRequest)(nil),     // 55: tilism.access.owner.v1.OwnerServiceGetInviteRequest
+	(*OwnerServiceGetInviteResponse)(nil),    // 56: tilism.access.owner.v1.OwnerServiceGetInviteResponse
+	(*InviteRow)(nil),                        // 57: tilism.access.owner.v1.InviteRow
+	(*ListInvitesRequest)(nil),               // 58: tilism.access.owner.v1.ListInvitesRequest
+	(*ListInvitesResponse)(nil),              // 59: tilism.access.owner.v1.ListInvitesResponse
+	(*WaitInviteRequest)(nil),                // 60: tilism.access.owner.v1.WaitInviteRequest
+	(*WaitInviteResponse)(nil),               // 61: tilism.access.owner.v1.WaitInviteResponse
+	(*CancelInviteRequest)(nil),              // 62: tilism.access.owner.v1.CancelInviteRequest
+	(*CancelInviteResponse)(nil),             // 63: tilism.access.owner.v1.CancelInviteResponse
+	(*ListKeyListsRequest)(nil),              // 64: tilism.access.owner.v1.ListKeyListsRequest
+	(*ListKeyListsResponse)(nil),             // 65: tilism.access.owner.v1.ListKeyListsResponse
+	(*ListLoginReportsRequest)(nil),          // 66: tilism.access.owner.v1.ListLoginReportsRequest
+	(*StoredReport)(nil),                     // 67: tilism.access.owner.v1.StoredReport
+	(*ListLoginReportsResponse)(nil),         // 68: tilism.access.owner.v1.ListLoginReportsResponse
+	(*PutKeyHandleRequest)(nil),              // 69: tilism.access.owner.v1.PutKeyHandleRequest
+	(*PutKeyHandleResponse)(nil),             // 70: tilism.access.owner.v1.PutKeyHandleResponse
+	(*GetKeyHandleRequest)(nil),              // 71: tilism.access.owner.v1.GetKeyHandleRequest
+	(*GetKeyHandleResponse)(nil),             // 72: tilism.access.owner.v1.GetKeyHandleResponse
+	(*ListChangesRequest)(nil),               // 73: tilism.access.owner.v1.ListChangesRequest
+	(*CandidateChange)(nil),                  // 74: tilism.access.owner.v1.CandidateChange
+	(*ListChangesResponse)(nil),              // 75: tilism.access.owner.v1.ListChangesResponse
+	(*ListCandidateGrantsRequest)(nil),       // 76: tilism.access.owner.v1.ListCandidateGrantsRequest
+	(*CandidateGrant)(nil),                   // 77: tilism.access.owner.v1.CandidateGrant
+	(*ListCandidateGrantsResponse)(nil),      // 78: tilism.access.owner.v1.ListCandidateGrantsResponse
+	(*SignUpRequest)(nil),                    // 79: tilism.access.owner.v1.SignUpRequest
+	(*SignUpResponse)(nil),                   // 80: tilism.access.owner.v1.SignUpResponse
+	(*RegisterNotificationsRequest)(nil),     // 81: tilism.access.owner.v1.RegisterNotificationsRequest
+	(*RegisterNotificationsResponse)(nil),    // 82: tilism.access.owner.v1.RegisterNotificationsResponse
+	(*UnregisterNotificationsRequest)(nil),   // 83: tilism.access.owner.v1.UnregisterNotificationsRequest
+	(*UnregisterNotificationsResponse)(nil),  // 84: tilism.access.owner.v1.UnregisterNotificationsResponse
+	nil,                                      // 85: tilism.access.owner.v1.ActivityEvent.ClearEntry
+	(*v1.Signed)(nil),                        // 86: tilism.access.common.v1.Signed
+	(*v1.Entry)(nil),                         // 87: tilism.access.common.v1.Entry
 }
 var file_tilism_access_owner_v1_owner_proto_depIdxs = []int32{
-	81, // 0: tilism.access.owner.v1.AccessRequest.request:type_name -> tilism.access.common.v1.Signed
+	86, // 0: tilism.access.owner.v1.AccessRequest.request:type_name -> tilism.access.common.v1.Signed
 	2,  // 1: tilism.access.owner.v1.AccessRequest.state:type_name -> tilism.access.owner.v1.RequestState
-	82, // 2: tilism.access.owner.v1.PublishPolicyRequest.policy:type_name -> tilism.access.common.v1.Entry
-	82, // 3: tilism.access.owner.v1.PublishPolicyRequest.keylist:type_name -> tilism.access.common.v1.Entry
+	87, // 2: tilism.access.owner.v1.PublishPolicyRequest.policy:type_name -> tilism.access.common.v1.Entry
+	87, // 3: tilism.access.owner.v1.PublishPolicyRequest.keylist:type_name -> tilism.access.common.v1.Entry
 	0,  // 4: tilism.access.owner.v1.PublishPolicyResponse.verdict:type_name -> tilism.access.owner.v1.UploadVerdict
 	1,  // 5: tilism.access.owner.v1.PublishPolicyResponse.refusal:type_name -> tilism.access.owner.v1.Refusal
-	82, // 6: tilism.access.owner.v1.GetPolicyResponse.policy:type_name -> tilism.access.common.v1.Entry
-	82, // 7: tilism.access.owner.v1.PublishGrantsRequest.grants:type_name -> tilism.access.common.v1.Entry
+	87, // 6: tilism.access.owner.v1.GetPolicyResponse.policy:type_name -> tilism.access.common.v1.Entry
+	87, // 7: tilism.access.owner.v1.PublishGrantsRequest.grants:type_name -> tilism.access.common.v1.Entry
 	0,  // 8: tilism.access.owner.v1.PublishGrantsResponse.verdict:type_name -> tilism.access.owner.v1.UploadVerdict
 	1,  // 9: tilism.access.owner.v1.PublishGrantsResponse.refusal:type_name -> tilism.access.owner.v1.Refusal
-	82, // 10: tilism.access.owner.v1.GetGrantsResponse.grants:type_name -> tilism.access.common.v1.Entry
-	82, // 11: tilism.access.owner.v1.OwnerServicePostRecordsRequest.entries:type_name -> tilism.access.common.v1.Entry
+	87, // 10: tilism.access.owner.v1.GetGrantsResponse.grants:type_name -> tilism.access.common.v1.Entry
+	87, // 11: tilism.access.owner.v1.OwnerServicePostRecordsRequest.entries:type_name -> tilism.access.common.v1.Entry
 	0,  // 12: tilism.access.owner.v1.RecordResult.verdict:type_name -> tilism.access.owner.v1.UploadVerdict
 	1,  // 13: tilism.access.owner.v1.RecordResult.refusal:type_name -> tilism.access.owner.v1.Refusal
-	18, // 14: tilism.access.owner.v1.OwnerServicePostRecordsResponse.results:type_name -> tilism.access.owner.v1.RecordResult
-	82, // 15: tilism.access.owner.v1.ListRecordsResponse.entries:type_name -> tilism.access.common.v1.Entry
+	19, // 14: tilism.access.owner.v1.OwnerServicePostRecordsResponse.results:type_name -> tilism.access.owner.v1.RecordResult
+	87, // 15: tilism.access.owner.v1.ListRecordsResponse.entries:type_name -> tilism.access.common.v1.Entry
 	4,  // 16: tilism.access.owner.v1.Host.state:type_name -> tilism.access.owner.v1.HostState
-	22, // 17: tilism.access.owner.v1.ListHostsResponse.hosts:type_name -> tilism.access.owner.v1.Host
+	23, // 17: tilism.access.owner.v1.ListHostsResponse.hosts:type_name -> tilism.access.owner.v1.Host
 	5,  // 18: tilism.access.owner.v1.ActivityEvent.kind:type_name -> tilism.access.owner.v1.ActivityKind
-	80, // 19: tilism.access.owner.v1.ActivityEvent.clear:type_name -> tilism.access.owner.v1.ActivityEvent.ClearEntry
+	85, // 19: tilism.access.owner.v1.ActivityEvent.clear:type_name -> tilism.access.owner.v1.ActivityEvent.ClearEntry
 	5,  // 20: tilism.access.owner.v1.ListActivityRequest.kinds:type_name -> tilism.access.owner.v1.ActivityKind
-	27, // 21: tilism.access.owner.v1.ListActivityResponse.events:type_name -> tilism.access.owner.v1.ActivityEvent
-	30, // 22: tilism.access.owner.v1.NarrowEntry.line:type_name -> tilism.access.owner.v1.NarrowLine
-	31, // 23: tilism.access.owner.v1.NarrowRequest.entries:type_name -> tilism.access.owner.v1.NarrowEntry
+	28, // 21: tilism.access.owner.v1.ListActivityResponse.events:type_name -> tilism.access.owner.v1.ActivityEvent
+	31, // 22: tilism.access.owner.v1.NarrowEntry.line:type_name -> tilism.access.owner.v1.NarrowLine
+	32, // 23: tilism.access.owner.v1.NarrowRequest.entries:type_name -> tilism.access.owner.v1.NarrowEntry
 	1,  // 24: tilism.access.owner.v1.NarrowResponse.refusal:type_name -> tilism.access.owner.v1.Refusal
-	82, // 25: tilism.access.owner.v1.NarrowResponse.records:type_name -> tilism.access.common.v1.Entry
-	81, // 26: tilism.access.owner.v1.GetHostReportResponse.report:type_name -> tilism.access.common.v1.Signed
-	81, // 27: tilism.access.owner.v1.PutHostKeyRequest.key_doc:type_name -> tilism.access.common.v1.Signed
+	87, // 25: tilism.access.owner.v1.NarrowResponse.records:type_name -> tilism.access.common.v1.Entry
+	86, // 26: tilism.access.owner.v1.GetHostReportResponse.report:type_name -> tilism.access.common.v1.Signed
+	86, // 27: tilism.access.owner.v1.PutHostKeyRequest.key_doc:type_name -> tilism.access.common.v1.Signed
 	0,  // 28: tilism.access.owner.v1.PutHostKeyResponse.verdict:type_name -> tilism.access.owner.v1.UploadVerdict
 	1,  // 29: tilism.access.owner.v1.PutHostKeyResponse.refusal:type_name -> tilism.access.owner.v1.Refusal
-	81, // 30: tilism.access.owner.v1.GetHostKeyResponse.key_doc:type_name -> tilism.access.common.v1.Signed
+	86, // 30: tilism.access.owner.v1.GetHostKeyResponse.key_doc:type_name -> tilism.access.common.v1.Signed
 	2,  // 31: tilism.access.owner.v1.OwnerServiceListRequestsRequest.state:type_name -> tilism.access.owner.v1.RequestState
-	8,  // 32: tilism.access.owner.v1.OwnerServiceListRequestsResponse.requests:type_name -> tilism.access.owner.v1.AccessRequest
-	8,  // 33: tilism.access.owner.v1.OwnerServiceGetRequestResponse.request:type_name -> tilism.access.owner.v1.AccessRequest
+	9,  // 32: tilism.access.owner.v1.OwnerServiceListRequestsResponse.requests:type_name -> tilism.access.owner.v1.AccessRequest
+	9,  // 33: tilism.access.owner.v1.OwnerServiceGetRequestResponse.request:type_name -> tilism.access.owner.v1.AccessRequest
 	0,  // 34: tilism.access.owner.v1.ApproveRequestResponse.verdict:type_name -> tilism.access.owner.v1.UploadVerdict
 	1,  // 35: tilism.access.owner.v1.ApproveRequestResponse.refusal:type_name -> tilism.access.owner.v1.Refusal
 	0,  // 36: tilism.access.owner.v1.DenyRequestResponse.verdict:type_name -> tilism.access.owner.v1.UploadVerdict
 	1,  // 37: tilism.access.owner.v1.DenyRequestResponse.refusal:type_name -> tilism.access.owner.v1.Refusal
-	81, // 38: tilism.access.owner.v1.CreateInviteRequest.invite:type_name -> tilism.access.common.v1.Signed
+	86, // 38: tilism.access.owner.v1.CreateInviteRequest.invite:type_name -> tilism.access.common.v1.Signed
 	0,  // 39: tilism.access.owner.v1.CreateInviteResponse.verdict:type_name -> tilism.access.owner.v1.UploadVerdict
 	1,  // 40: tilism.access.owner.v1.CreateInviteResponse.refusal:type_name -> tilism.access.owner.v1.Refusal
 	3,  // 41: tilism.access.owner.v1.CreateInviteResponse.state:type_name -> tilism.access.owner.v1.InviteState
-	81, // 42: tilism.access.owner.v1.StoredInvite.invite:type_name -> tilism.access.common.v1.Signed
+	86, // 42: tilism.access.owner.v1.StoredInvite.invite:type_name -> tilism.access.common.v1.Signed
 	3,  // 43: tilism.access.owner.v1.StoredInvite.state:type_name -> tilism.access.owner.v1.InviteState
-	82, // 44: tilism.access.owner.v1.StoredInvite.join:type_name -> tilism.access.common.v1.Entry
-	51, // 45: tilism.access.owner.v1.StoredInvite.reveals:type_name -> tilism.access.owner.v1.InviteReveal
+	87, // 44: tilism.access.owner.v1.StoredInvite.join:type_name -> tilism.access.common.v1.Entry
+	52, // 45: tilism.access.owner.v1.StoredInvite.reveals:type_name -> tilism.access.owner.v1.InviteReveal
 	0,  // 46: tilism.access.owner.v1.RevealInviteResponse.verdict:type_name -> tilism.access.owner.v1.UploadVerdict
 	1,  // 47: tilism.access.owner.v1.RevealInviteResponse.refusal:type_name -> tilism.access.owner.v1.Refusal
-	50, // 48: tilism.access.owner.v1.OwnerServiceGetInviteResponse.invite:type_name -> tilism.access.owner.v1.StoredInvite
+	51, // 48: tilism.access.owner.v1.OwnerServiceGetInviteResponse.invite:type_name -> tilism.access.owner.v1.StoredInvite
 	3,  // 49: tilism.access.owner.v1.InviteRow.state:type_name -> tilism.access.owner.v1.InviteState
-	56, // 50: tilism.access.owner.v1.ListInvitesResponse.invites:type_name -> tilism.access.owner.v1.InviteRow
+	57, // 50: tilism.access.owner.v1.ListInvitesResponse.invites:type_name -> tilism.access.owner.v1.InviteRow
 	3,  // 51: tilism.access.owner.v1.WaitInviteRequest.state_was:type_name -> tilism.access.owner.v1.InviteState
-	50, // 52: tilism.access.owner.v1.WaitInviteResponse.invite:type_name -> tilism.access.owner.v1.StoredInvite
+	51, // 52: tilism.access.owner.v1.WaitInviteResponse.invite:type_name -> tilism.access.owner.v1.StoredInvite
 	6,  // 53: tilism.access.owner.v1.CancelInviteRequest.reason:type_name -> tilism.access.owner.v1.CancelReason
 	3,  // 54: tilism.access.owner.v1.CancelInviteResponse.state:type_name -> tilism.access.owner.v1.InviteState
-	82, // 55: tilism.access.owner.v1.ListKeyListsResponse.keylists:type_name -> tilism.access.common.v1.Entry
+	87, // 55: tilism.access.owner.v1.ListKeyListsResponse.keylists:type_name -> tilism.access.common.v1.Entry
 	7,  // 56: tilism.access.owner.v1.ListLoginReportsRequest.kind:type_name -> tilism.access.owner.v1.ReportKind
-	81, // 57: tilism.access.owner.v1.StoredReport.report:type_name -> tilism.access.common.v1.Signed
-	66, // 58: tilism.access.owner.v1.ListLoginReportsResponse.reports:type_name -> tilism.access.owner.v1.StoredReport
-	81, // 59: tilism.access.owner.v1.PutKeyHandleRequest.handle_doc:type_name -> tilism.access.common.v1.Signed
+	86, // 57: tilism.access.owner.v1.StoredReport.report:type_name -> tilism.access.common.v1.Signed
+	67, // 58: tilism.access.owner.v1.ListLoginReportsResponse.reports:type_name -> tilism.access.owner.v1.StoredReport
+	86, // 59: tilism.access.owner.v1.PutKeyHandleRequest.handle_doc:type_name -> tilism.access.common.v1.Signed
 	0,  // 60: tilism.access.owner.v1.PutKeyHandleResponse.verdict:type_name -> tilism.access.owner.v1.UploadVerdict
 	1,  // 61: tilism.access.owner.v1.PutKeyHandleResponse.refusal:type_name -> tilism.access.owner.v1.Refusal
-	81, // 62: tilism.access.owner.v1.GetKeyHandleResponse.handle_doc:type_name -> tilism.access.common.v1.Signed
-	73, // 63: tilism.access.owner.v1.ListChangesResponse.changes:type_name -> tilism.access.owner.v1.CandidateChange
-	76, // 64: tilism.access.owner.v1.ListCandidateGrantsResponse.grants:type_name -> tilism.access.owner.v1.CandidateGrant
-	9,  // 65: tilism.access.owner.v1.OwnerService.PublishPolicy:input_type -> tilism.access.owner.v1.PublishPolicyRequest
-	11, // 66: tilism.access.owner.v1.OwnerService.GetPolicy:input_type -> tilism.access.owner.v1.GetPolicyRequest
-	13, // 67: tilism.access.owner.v1.OwnerService.PublishGrants:input_type -> tilism.access.owner.v1.PublishGrantsRequest
-	15, // 68: tilism.access.owner.v1.OwnerService.GetGrants:input_type -> tilism.access.owner.v1.GetGrantsRequest
-	17, // 69: tilism.access.owner.v1.OwnerService.PostRecords:input_type -> tilism.access.owner.v1.OwnerServicePostRecordsRequest
-	20, // 70: tilism.access.owner.v1.OwnerService.ListRecords:input_type -> tilism.access.owner.v1.ListRecordsRequest
-	23, // 71: tilism.access.owner.v1.OwnerService.ListHosts:input_type -> tilism.access.owner.v1.ListHostsRequest
-	25, // 72: tilism.access.owner.v1.OwnerService.GetCoordinatorKeys:input_type -> tilism.access.owner.v1.GetCoordinatorKeysRequest
-	28, // 73: tilism.access.owner.v1.OwnerService.ListActivity:input_type -> tilism.access.owner.v1.ListActivityRequest
-	32, // 74: tilism.access.owner.v1.OwnerService.Narrow:input_type -> tilism.access.owner.v1.NarrowRequest
-	34, // 75: tilism.access.owner.v1.OwnerService.GetHostReport:input_type -> tilism.access.owner.v1.GetHostReportRequest
-	36, // 76: tilism.access.owner.v1.OwnerService.PutHostKey:input_type -> tilism.access.owner.v1.PutHostKeyRequest
-	38, // 77: tilism.access.owner.v1.OwnerService.GetHostKey:input_type -> tilism.access.owner.v1.GetHostKeyRequest
-	40, // 78: tilism.access.owner.v1.OwnerService.ListRequests:input_type -> tilism.access.owner.v1.OwnerServiceListRequestsRequest
-	42, // 79: tilism.access.owner.v1.OwnerService.GetRequest:input_type -> tilism.access.owner.v1.OwnerServiceGetRequestRequest
-	44, // 80: tilism.access.owner.v1.OwnerService.ApproveRequest:input_type -> tilism.access.owner.v1.ApproveRequestRequest
-	46, // 81: tilism.access.owner.v1.OwnerService.DenyRequest:input_type -> tilism.access.owner.v1.DenyRequestRequest
-	48, // 82: tilism.access.owner.v1.OwnerService.CreateInvite:input_type -> tilism.access.owner.v1.CreateInviteRequest
-	54, // 83: tilism.access.owner.v1.OwnerService.GetInvite:input_type -> tilism.access.owner.v1.OwnerServiceGetInviteRequest
-	57, // 84: tilism.access.owner.v1.OwnerService.ListInvites:input_type -> tilism.access.owner.v1.ListInvitesRequest
-	59, // 85: tilism.access.owner.v1.OwnerService.WaitInvite:input_type -> tilism.access.owner.v1.WaitInviteRequest
-	61, // 86: tilism.access.owner.v1.OwnerService.CancelInvite:input_type -> tilism.access.owner.v1.CancelInviteRequest
-	63, // 87: tilism.access.owner.v1.OwnerService.ListKeyLists:input_type -> tilism.access.owner.v1.ListKeyListsRequest
-	65, // 88: tilism.access.owner.v1.OwnerService.ListLoginReports:input_type -> tilism.access.owner.v1.ListLoginReportsRequest
-	68, // 89: tilism.access.owner.v1.OwnerService.PutKeyHandle:input_type -> tilism.access.owner.v1.PutKeyHandleRequest
-	70, // 90: tilism.access.owner.v1.OwnerService.GetKeyHandle:input_type -> tilism.access.owner.v1.GetKeyHandleRequest
-	72, // 91: tilism.access.owner.v1.OwnerService.ListChanges:input_type -> tilism.access.owner.v1.ListChangesRequest
-	75, // 92: tilism.access.owner.v1.OwnerService.ListCandidateGrants:input_type -> tilism.access.owner.v1.ListCandidateGrantsRequest
-	52, // 93: tilism.access.owner.v1.OwnerService.RevealInvite:input_type -> tilism.access.owner.v1.RevealInviteRequest
-	78, // 94: tilism.access.owner.v1.OwnerService.SignUp:input_type -> tilism.access.owner.v1.SignUpRequest
-	10, // 95: tilism.access.owner.v1.OwnerService.PublishPolicy:output_type -> tilism.access.owner.v1.PublishPolicyResponse
-	12, // 96: tilism.access.owner.v1.OwnerService.GetPolicy:output_type -> tilism.access.owner.v1.GetPolicyResponse
-	14, // 97: tilism.access.owner.v1.OwnerService.PublishGrants:output_type -> tilism.access.owner.v1.PublishGrantsResponse
-	16, // 98: tilism.access.owner.v1.OwnerService.GetGrants:output_type -> tilism.access.owner.v1.GetGrantsResponse
-	19, // 99: tilism.access.owner.v1.OwnerService.PostRecords:output_type -> tilism.access.owner.v1.OwnerServicePostRecordsResponse
-	21, // 100: tilism.access.owner.v1.OwnerService.ListRecords:output_type -> tilism.access.owner.v1.ListRecordsResponse
-	24, // 101: tilism.access.owner.v1.OwnerService.ListHosts:output_type -> tilism.access.owner.v1.ListHostsResponse
-	26, // 102: tilism.access.owner.v1.OwnerService.GetCoordinatorKeys:output_type -> tilism.access.owner.v1.GetCoordinatorKeysResponse
-	29, // 103: tilism.access.owner.v1.OwnerService.ListActivity:output_type -> tilism.access.owner.v1.ListActivityResponse
-	33, // 104: tilism.access.owner.v1.OwnerService.Narrow:output_type -> tilism.access.owner.v1.NarrowResponse
-	35, // 105: tilism.access.owner.v1.OwnerService.GetHostReport:output_type -> tilism.access.owner.v1.GetHostReportResponse
-	37, // 106: tilism.access.owner.v1.OwnerService.PutHostKey:output_type -> tilism.access.owner.v1.PutHostKeyResponse
-	39, // 107: tilism.access.owner.v1.OwnerService.GetHostKey:output_type -> tilism.access.owner.v1.GetHostKeyResponse
-	41, // 108: tilism.access.owner.v1.OwnerService.ListRequests:output_type -> tilism.access.owner.v1.OwnerServiceListRequestsResponse
-	43, // 109: tilism.access.owner.v1.OwnerService.GetRequest:output_type -> tilism.access.owner.v1.OwnerServiceGetRequestResponse
-	45, // 110: tilism.access.owner.v1.OwnerService.ApproveRequest:output_type -> tilism.access.owner.v1.ApproveRequestResponse
-	47, // 111: tilism.access.owner.v1.OwnerService.DenyRequest:output_type -> tilism.access.owner.v1.DenyRequestResponse
-	49, // 112: tilism.access.owner.v1.OwnerService.CreateInvite:output_type -> tilism.access.owner.v1.CreateInviteResponse
-	55, // 113: tilism.access.owner.v1.OwnerService.GetInvite:output_type -> tilism.access.owner.v1.OwnerServiceGetInviteResponse
-	58, // 114: tilism.access.owner.v1.OwnerService.ListInvites:output_type -> tilism.access.owner.v1.ListInvitesResponse
-	60, // 115: tilism.access.owner.v1.OwnerService.WaitInvite:output_type -> tilism.access.owner.v1.WaitInviteResponse
-	62, // 116: tilism.access.owner.v1.OwnerService.CancelInvite:output_type -> tilism.access.owner.v1.CancelInviteResponse
-	64, // 117: tilism.access.owner.v1.OwnerService.ListKeyLists:output_type -> tilism.access.owner.v1.ListKeyListsResponse
-	67, // 118: tilism.access.owner.v1.OwnerService.ListLoginReports:output_type -> tilism.access.owner.v1.ListLoginReportsResponse
-	69, // 119: tilism.access.owner.v1.OwnerService.PutKeyHandle:output_type -> tilism.access.owner.v1.PutKeyHandleResponse
-	71, // 120: tilism.access.owner.v1.OwnerService.GetKeyHandle:output_type -> tilism.access.owner.v1.GetKeyHandleResponse
-	74, // 121: tilism.access.owner.v1.OwnerService.ListChanges:output_type -> tilism.access.owner.v1.ListChangesResponse
-	77, // 122: tilism.access.owner.v1.OwnerService.ListCandidateGrants:output_type -> tilism.access.owner.v1.ListCandidateGrantsResponse
-	53, // 123: tilism.access.owner.v1.OwnerService.RevealInvite:output_type -> tilism.access.owner.v1.RevealInviteResponse
-	79, // 124: tilism.access.owner.v1.OwnerService.SignUp:output_type -> tilism.access.owner.v1.SignUpResponse
-	95, // [95:125] is the sub-list for method output_type
-	65, // [65:95] is the sub-list for method input_type
-	65, // [65:65] is the sub-list for extension type_name
-	65, // [65:65] is the sub-list for extension extendee
-	0,  // [0:65] is the sub-list for field type_name
+	86, // 62: tilism.access.owner.v1.GetKeyHandleResponse.handle_doc:type_name -> tilism.access.common.v1.Signed
+	74, // 63: tilism.access.owner.v1.ListChangesResponse.changes:type_name -> tilism.access.owner.v1.CandidateChange
+	77, // 64: tilism.access.owner.v1.ListCandidateGrantsResponse.grants:type_name -> tilism.access.owner.v1.CandidateGrant
+	8,  // 65: tilism.access.owner.v1.RegisterNotificationsRequest.environment:type_name -> tilism.access.owner.v1.ApnsEnvironment
+	10, // 66: tilism.access.owner.v1.OwnerService.PublishPolicy:input_type -> tilism.access.owner.v1.PublishPolicyRequest
+	12, // 67: tilism.access.owner.v1.OwnerService.GetPolicy:input_type -> tilism.access.owner.v1.GetPolicyRequest
+	14, // 68: tilism.access.owner.v1.OwnerService.PublishGrants:input_type -> tilism.access.owner.v1.PublishGrantsRequest
+	16, // 69: tilism.access.owner.v1.OwnerService.GetGrants:input_type -> tilism.access.owner.v1.GetGrantsRequest
+	18, // 70: tilism.access.owner.v1.OwnerService.PostRecords:input_type -> tilism.access.owner.v1.OwnerServicePostRecordsRequest
+	21, // 71: tilism.access.owner.v1.OwnerService.ListRecords:input_type -> tilism.access.owner.v1.ListRecordsRequest
+	24, // 72: tilism.access.owner.v1.OwnerService.ListHosts:input_type -> tilism.access.owner.v1.ListHostsRequest
+	26, // 73: tilism.access.owner.v1.OwnerService.GetCoordinatorKeys:input_type -> tilism.access.owner.v1.GetCoordinatorKeysRequest
+	29, // 74: tilism.access.owner.v1.OwnerService.ListActivity:input_type -> tilism.access.owner.v1.ListActivityRequest
+	33, // 75: tilism.access.owner.v1.OwnerService.Narrow:input_type -> tilism.access.owner.v1.NarrowRequest
+	35, // 76: tilism.access.owner.v1.OwnerService.GetHostReport:input_type -> tilism.access.owner.v1.GetHostReportRequest
+	37, // 77: tilism.access.owner.v1.OwnerService.PutHostKey:input_type -> tilism.access.owner.v1.PutHostKeyRequest
+	39, // 78: tilism.access.owner.v1.OwnerService.GetHostKey:input_type -> tilism.access.owner.v1.GetHostKeyRequest
+	41, // 79: tilism.access.owner.v1.OwnerService.ListRequests:input_type -> tilism.access.owner.v1.OwnerServiceListRequestsRequest
+	43, // 80: tilism.access.owner.v1.OwnerService.GetRequest:input_type -> tilism.access.owner.v1.OwnerServiceGetRequestRequest
+	45, // 81: tilism.access.owner.v1.OwnerService.ApproveRequest:input_type -> tilism.access.owner.v1.ApproveRequestRequest
+	47, // 82: tilism.access.owner.v1.OwnerService.DenyRequest:input_type -> tilism.access.owner.v1.DenyRequestRequest
+	49, // 83: tilism.access.owner.v1.OwnerService.CreateInvite:input_type -> tilism.access.owner.v1.CreateInviteRequest
+	55, // 84: tilism.access.owner.v1.OwnerService.GetInvite:input_type -> tilism.access.owner.v1.OwnerServiceGetInviteRequest
+	58, // 85: tilism.access.owner.v1.OwnerService.ListInvites:input_type -> tilism.access.owner.v1.ListInvitesRequest
+	60, // 86: tilism.access.owner.v1.OwnerService.WaitInvite:input_type -> tilism.access.owner.v1.WaitInviteRequest
+	62, // 87: tilism.access.owner.v1.OwnerService.CancelInvite:input_type -> tilism.access.owner.v1.CancelInviteRequest
+	64, // 88: tilism.access.owner.v1.OwnerService.ListKeyLists:input_type -> tilism.access.owner.v1.ListKeyListsRequest
+	66, // 89: tilism.access.owner.v1.OwnerService.ListLoginReports:input_type -> tilism.access.owner.v1.ListLoginReportsRequest
+	69, // 90: tilism.access.owner.v1.OwnerService.PutKeyHandle:input_type -> tilism.access.owner.v1.PutKeyHandleRequest
+	71, // 91: tilism.access.owner.v1.OwnerService.GetKeyHandle:input_type -> tilism.access.owner.v1.GetKeyHandleRequest
+	73, // 92: tilism.access.owner.v1.OwnerService.ListChanges:input_type -> tilism.access.owner.v1.ListChangesRequest
+	76, // 93: tilism.access.owner.v1.OwnerService.ListCandidateGrants:input_type -> tilism.access.owner.v1.ListCandidateGrantsRequest
+	53, // 94: tilism.access.owner.v1.OwnerService.RevealInvite:input_type -> tilism.access.owner.v1.RevealInviteRequest
+	79, // 95: tilism.access.owner.v1.OwnerService.SignUp:input_type -> tilism.access.owner.v1.SignUpRequest
+	81, // 96: tilism.access.owner.v1.OwnerService.RegisterNotifications:input_type -> tilism.access.owner.v1.RegisterNotificationsRequest
+	83, // 97: tilism.access.owner.v1.OwnerService.UnregisterNotifications:input_type -> tilism.access.owner.v1.UnregisterNotificationsRequest
+	11, // 98: tilism.access.owner.v1.OwnerService.PublishPolicy:output_type -> tilism.access.owner.v1.PublishPolicyResponse
+	13, // 99: tilism.access.owner.v1.OwnerService.GetPolicy:output_type -> tilism.access.owner.v1.GetPolicyResponse
+	15, // 100: tilism.access.owner.v1.OwnerService.PublishGrants:output_type -> tilism.access.owner.v1.PublishGrantsResponse
+	17, // 101: tilism.access.owner.v1.OwnerService.GetGrants:output_type -> tilism.access.owner.v1.GetGrantsResponse
+	20, // 102: tilism.access.owner.v1.OwnerService.PostRecords:output_type -> tilism.access.owner.v1.OwnerServicePostRecordsResponse
+	22, // 103: tilism.access.owner.v1.OwnerService.ListRecords:output_type -> tilism.access.owner.v1.ListRecordsResponse
+	25, // 104: tilism.access.owner.v1.OwnerService.ListHosts:output_type -> tilism.access.owner.v1.ListHostsResponse
+	27, // 105: tilism.access.owner.v1.OwnerService.GetCoordinatorKeys:output_type -> tilism.access.owner.v1.GetCoordinatorKeysResponse
+	30, // 106: tilism.access.owner.v1.OwnerService.ListActivity:output_type -> tilism.access.owner.v1.ListActivityResponse
+	34, // 107: tilism.access.owner.v1.OwnerService.Narrow:output_type -> tilism.access.owner.v1.NarrowResponse
+	36, // 108: tilism.access.owner.v1.OwnerService.GetHostReport:output_type -> tilism.access.owner.v1.GetHostReportResponse
+	38, // 109: tilism.access.owner.v1.OwnerService.PutHostKey:output_type -> tilism.access.owner.v1.PutHostKeyResponse
+	40, // 110: tilism.access.owner.v1.OwnerService.GetHostKey:output_type -> tilism.access.owner.v1.GetHostKeyResponse
+	42, // 111: tilism.access.owner.v1.OwnerService.ListRequests:output_type -> tilism.access.owner.v1.OwnerServiceListRequestsResponse
+	44, // 112: tilism.access.owner.v1.OwnerService.GetRequest:output_type -> tilism.access.owner.v1.OwnerServiceGetRequestResponse
+	46, // 113: tilism.access.owner.v1.OwnerService.ApproveRequest:output_type -> tilism.access.owner.v1.ApproveRequestResponse
+	48, // 114: tilism.access.owner.v1.OwnerService.DenyRequest:output_type -> tilism.access.owner.v1.DenyRequestResponse
+	50, // 115: tilism.access.owner.v1.OwnerService.CreateInvite:output_type -> tilism.access.owner.v1.CreateInviteResponse
+	56, // 116: tilism.access.owner.v1.OwnerService.GetInvite:output_type -> tilism.access.owner.v1.OwnerServiceGetInviteResponse
+	59, // 117: tilism.access.owner.v1.OwnerService.ListInvites:output_type -> tilism.access.owner.v1.ListInvitesResponse
+	61, // 118: tilism.access.owner.v1.OwnerService.WaitInvite:output_type -> tilism.access.owner.v1.WaitInviteResponse
+	63, // 119: tilism.access.owner.v1.OwnerService.CancelInvite:output_type -> tilism.access.owner.v1.CancelInviteResponse
+	65, // 120: tilism.access.owner.v1.OwnerService.ListKeyLists:output_type -> tilism.access.owner.v1.ListKeyListsResponse
+	68, // 121: tilism.access.owner.v1.OwnerService.ListLoginReports:output_type -> tilism.access.owner.v1.ListLoginReportsResponse
+	70, // 122: tilism.access.owner.v1.OwnerService.PutKeyHandle:output_type -> tilism.access.owner.v1.PutKeyHandleResponse
+	72, // 123: tilism.access.owner.v1.OwnerService.GetKeyHandle:output_type -> tilism.access.owner.v1.GetKeyHandleResponse
+	75, // 124: tilism.access.owner.v1.OwnerService.ListChanges:output_type -> tilism.access.owner.v1.ListChangesResponse
+	78, // 125: tilism.access.owner.v1.OwnerService.ListCandidateGrants:output_type -> tilism.access.owner.v1.ListCandidateGrantsResponse
+	54, // 126: tilism.access.owner.v1.OwnerService.RevealInvite:output_type -> tilism.access.owner.v1.RevealInviteResponse
+	80, // 127: tilism.access.owner.v1.OwnerService.SignUp:output_type -> tilism.access.owner.v1.SignUpResponse
+	82, // 128: tilism.access.owner.v1.OwnerService.RegisterNotifications:output_type -> tilism.access.owner.v1.RegisterNotificationsResponse
+	84, // 129: tilism.access.owner.v1.OwnerService.UnregisterNotifications:output_type -> tilism.access.owner.v1.UnregisterNotificationsResponse
+	98, // [98:130] is the sub-list for method output_type
+	66, // [66:98] is the sub-list for method input_type
+	66, // [66:66] is the sub-list for extension type_name
+	66, // [66:66] is the sub-list for extension extendee
+	0,  // [0:66] is the sub-list for field type_name
 }
 
 func init() { file_tilism_access_owner_v1_owner_proto_init() }
@@ -5465,8 +5724,8 @@ func file_tilism_access_owner_v1_owner_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_tilism_access_owner_v1_owner_proto_rawDesc), len(file_tilism_access_owner_v1_owner_proto_rawDesc)),
-			NumEnums:      8,
-			NumMessages:   73,
+			NumEnums:      9,
+			NumMessages:   77,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

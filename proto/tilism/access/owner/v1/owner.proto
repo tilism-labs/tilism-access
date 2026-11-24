@@ -11,7 +11,8 @@ option go_package = "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1;own
 // other procedure takes a call token (readauth.md). The coordinator accepts either kind for any procedure of this
 // service when an admin key or a read key of the tenant's stored policy head signed it, expired head or not, and before
 // a head exists only when an admin key of the anchor signed it. GetKeyHandle and SignUp are the exceptions and take no
-// token. Every call is unary and the caller sends JSON.
+// token, and RegisterNotifications and UnregisterNotifications take a token of a read key of the stored head alone.
+// Every call is unary and the caller sends JSON.
 service OwnerService {
   // PublishPolicy uploads the next policy document, in the namespace tlmaccess-policy. The coordinator decides from the
   // signatures on the document. A document whose signatures name another namespace, or more than 1, fails the call
@@ -164,6 +165,14 @@ service OwnerService {
     // separators, and the cap leaves 4,244 bytes over it for the space that a writer may add.
     option (tilism.access.common.v1.max_request_bytes) = 139264;
   }
+  // RegisterNotifications stores the APNs token of the calling owner device, so that the coordinator sends it a
+  // notification for each new request (notify.md). Only a read key of the stored head may sign its call token, and the
+  // registration belongs to that key, so a call with a later ts replaces it. It writes, so it has no idempotency level.
+  rpc RegisterNotifications(RegisterNotificationsRequest) returns (RegisterNotificationsResponse) {}
+  // UnregisterNotifications ends the registration of the key that signed the call token, and answers the same whether or
+  // not the key held one. A call whose ts is not above the key's last applied call changes nothing. It writes, so it has
+  // no idempotency level.
+  rpc UnregisterNotifications(UnregisterNotificationsRequest) returns (UnregisterNotificationsResponse) {}
 }
 
 // UploadVerdict is the coordinator's decision on 1 uploaded document or record.
@@ -876,3 +885,32 @@ message SignUpResponse {
   // identity already holds, when that tenant's stored anchor is not the request's anchor. It is 0 when tenant is set.
   uint64 existing_created_at = 2;
 }
+
+// ApnsEnvironment is the APNs environment that issued a device's APNs token, named as the app's aps-environment
+// entitlement names it. A token of 1 environment is refused by the other.
+enum ApnsEnvironment {
+  APNS_ENVIRONMENT_UNSPECIFIED = 0;
+  // APNS_ENVIRONMENT_DEVELOPMENT is the sandbox, for a build signed for development.
+  APNS_ENVIRONMENT_DEVELOPMENT = 1;
+  // APNS_ENVIRONMENT_PRODUCTION is the environment of a build from the App Store or TestFlight.
+  APNS_ENVIRONMENT_PRODUCTION = 2;
+}
+
+message RegisterNotificationsRequest {
+  // apns_token is the device token that APNs gave the app, as its bytes, 1 to 256 of them. Apple fixes no length.
+  bytes apns_token = 1;
+  // environment is the APNs environment that issued apns_token.
+  ApnsEnvironment environment = 2;
+  // ts is the device's Unix time in seconds, and the call token's body hash covers it. It orders the key's calls, so a
+  // replay or a late retry of an older call changes nothing.
+  uint64 ts = 3;
+}
+
+message RegisterNotificationsResponse {}
+
+message UnregisterNotificationsRequest {
+  // ts is the device's Unix time in seconds, and orders the call as RegisterNotificationsRequest.ts does.
+  uint64 ts = 1;
+}
+
+message UnregisterNotificationsResponse {}

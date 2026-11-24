@@ -63,6 +63,10 @@ var zeroOK = map[protoreflect.FullName]string{
 	"tilism.access.agent.v1.JoinInviteResponse.verdict":            "an unspecified verdict is refused, so absent and unspecified are the same",
 	"tilism.access.agent.v1.GetInviteResponse.state":               "an unspecified state is refused, so absent and unspecified are the same",
 
+	"tilism.access.owner.v1.RegisterNotificationsRequest.environment": "an unspecified environment is refused, so absent and unspecified are the same",
+	"tilism.access.owner.v1.RegisterNotificationsRequest.ts":          "a ts of 0 is refused by CheckTime, so absent and 0 are the same",
+	"tilism.access.owner.v1.UnregisterNotificationsRequest.ts":        "a ts of 0 is refused by CheckTime, so absent and 0 are the same",
+
 	"tilism.access.hostsync.v1.HostSyncServiceGetPolicyRequest.version": "a version of 0 is refused by CheckTime, so absent and 0 are the same",
 	"tilism.access.hostsync.v1.HostSyncServiceGetPolicyResponse.head":   "a head of 0 is refused by CheckTime, so absent and 0 are the same",
 	"tilism.access.hostsync.v1.HostSyncServiceListPendingRequest.limit": "a limit of 0 is refused, so absent and 0 are the same",

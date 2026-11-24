@@ -88,6 +88,12 @@ const (
 	OwnerServiceRevealInviteProcedure = "/tilism.access.owner.v1.OwnerService/RevealInvite"
 	// OwnerServiceSignUpProcedure is the procedure name of the OwnerService's SignUp RPC.
 	OwnerServiceSignUpProcedure = "/tilism.access.owner.v1.OwnerService/SignUp"
+	// OwnerServiceRegisterNotificationsProcedure is the procedure name of the OwnerService's
+	// RegisterNotifications RPC.
+	OwnerServiceRegisterNotificationsProcedure = "/tilism.access.owner.v1.OwnerService/RegisterNotifications"
+	// OwnerServiceUnregisterNotificationsProcedure is the procedure name of the OwnerService's
+	// UnregisterNotifications RPC.
+	OwnerServiceUnregisterNotificationsProcedure = "/tilism.access.owner.v1.OwnerService/UnregisterNotifications"
 )
 
 var (
@@ -319,6 +325,20 @@ var (
 			Procedure:  OwnerServiceSignUpProcedure,
 		}
 	})
+	ownerServiceRegisterNotificationsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_tilism_access_owner_v1_owner_proto.Services().ByName("OwnerService").Methods().ByName("RegisterNotifications"),
+			Procedure:  OwnerServiceRegisterNotificationsProcedure,
+		}
+	})
+	ownerServiceUnregisterNotificationsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_tilism_access_owner_v1_owner_proto.Services().ByName("OwnerService").Methods().ByName("UnregisterNotifications"),
+			Procedure:  OwnerServiceUnregisterNotificationsProcedure,
+		}
+	})
 )
 
 // OwnerServiceClient is a client for the tilism.access.owner.v1.OwnerService service.
@@ -411,6 +431,14 @@ type OwnerServiceClient interface {
 	// token, because the call makes the tenant. It spends a code and makes a tenant, so it has no idempotency level: only
 	// reads are NO_SIDE_EFFECTS.
 	SignUp(context.Context, *v1.SignUpRequest) (*v1.SignUpResponse, error)
+	// RegisterNotifications stores the APNs token of the calling owner device, so that the coordinator sends it a
+	// notification for each new request (notify.md). Only a read key of the stored head may sign its call token, and the
+	// registration belongs to that key, so a call with a later ts replaces it. It writes, so it has no idempotency level.
+	RegisterNotifications(context.Context, *v1.RegisterNotificationsRequest) (*v1.RegisterNotificationsResponse, error)
+	// UnregisterNotifications ends the registration of the key that signed the call token, and answers the same whether or
+	// not the key held one. A call whose ts is not above the key's last applied call changes nothing. It writes, so it has
+	// no idempotency level.
+	UnregisterNotifications(context.Context, *v1.UnregisterNotificationsRequest) (*v1.UnregisterNotificationsResponse, error)
 }
 
 // NewOwnerServiceClient constructs a client for the tilism.access.owner.v1.OwnerService service.
@@ -509,6 +537,14 @@ type OwnerServiceHandler interface {
 	// token, because the call makes the tenant. It spends a code and makes a tenant, so it has no idempotency level: only
 	// reads are NO_SIDE_EFFECTS.
 	SignUp(context.Context, *v1.SignUpRequest) (*v1.SignUpResponse, error)
+	// RegisterNotifications stores the APNs token of the calling owner device, so that the coordinator sends it a
+	// notification for each new request (notify.md). Only a read key of the stored head may sign its call token, and the
+	// registration belongs to that key, so a call with a later ts replaces it. It writes, so it has no idempotency level.
+	RegisterNotifications(context.Context, *v1.RegisterNotificationsRequest) (*v1.RegisterNotificationsResponse, error)
+	// UnregisterNotifications ends the registration of the key that signed the call token, and answers the same whether or
+	// not the key held one. A call whose ts is not above the key's last applied call changes nothing. It writes, so it has
+	// no idempotency level.
+	UnregisterNotifications(context.Context, *v1.UnregisterNotificationsRequest) (*v1.UnregisterNotificationsResponse, error)
 }
 
 // RegisterOwnerServiceHandler registers svc as the tilism.access.owner.v1.OwnerService
@@ -546,6 +582,8 @@ func RegisterOwnerServiceHandler(server *connect.Server, svc OwnerServiceHandler
 		connect.Method{Spec: ownerServiceListCandidateGrantsSpec(), Handler: adapter.listCandidateGrants},
 		connect.Method{Spec: ownerServiceRevealInviteSpec(), Handler: adapter.revealInvite},
 		connect.Method{Spec: ownerServiceSignUpSpec(), Handler: adapter.signUp},
+		connect.Method{Spec: ownerServiceRegisterNotificationsSpec(), Handler: adapter.registerNotifications},
+		connect.Method{Spec: ownerServiceUnregisterNotificationsSpec(), Handler: adapter.unregisterNotifications},
 	)
 }
 
@@ -670,6 +708,14 @@ func (UnimplementedOwnerServiceHandler) RevealInvite(context.Context, *v1.Reveal
 
 func (UnimplementedOwnerServiceHandler) SignUp(context.Context, *v1.SignUpRequest) (*v1.SignUpResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "tilism.access.owner.v1.OwnerService.SignUp is not implemented")
+}
+
+func (UnimplementedOwnerServiceHandler) RegisterNotifications(context.Context, *v1.RegisterNotificationsRequest) (*v1.RegisterNotificationsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "tilism.access.owner.v1.OwnerService.RegisterNotifications is not implemented")
+}
+
+func (UnimplementedOwnerServiceHandler) UnregisterNotifications(context.Context, *v1.UnregisterNotificationsRequest) (*v1.UnregisterNotificationsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "tilism.access.owner.v1.OwnerService.UnregisterNotifications is not implemented")
 }
 
 type ownerServiceClient struct {
@@ -911,6 +957,22 @@ func (c *ownerServiceClient) RevealInvite(ctx context.Context, req *v1.RevealInv
 func (c *ownerServiceClient) SignUp(ctx context.Context, req *v1.SignUpRequest) (*v1.SignUpResponse, error) {
 	var res v1.SignUpResponse
 	if err := c.client.CallUnary(ctx, ownerServiceSignUpSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *ownerServiceClient) RegisterNotifications(ctx context.Context, req *v1.RegisterNotificationsRequest) (*v1.RegisterNotificationsResponse, error) {
+	var res v1.RegisterNotificationsResponse
+	if err := c.client.CallUnary(ctx, ownerServiceRegisterNotificationsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *ownerServiceClient) UnregisterNotifications(ctx context.Context, req *v1.UnregisterNotificationsRequest) (*v1.UnregisterNotificationsResponse, error) {
+	var res v1.UnregisterNotificationsResponse
+	if err := c.client.CallUnary(ctx, ownerServiceUnregisterNotificationsSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -1272,6 +1334,30 @@ func (h ownerServiceHandler) signUp(ctx context.Context, _ connect.Spec, stream 
 		return err
 	}
 	res, err := h.svc.SignUp(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h ownerServiceHandler) registerNotifications(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RegisterNotificationsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.RegisterNotifications(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h ownerServiceHandler) unregisterNotifications(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.UnregisterNotificationsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.UnregisterNotifications(ctx, &req)
 	if err != nil {
 		return err
 	}

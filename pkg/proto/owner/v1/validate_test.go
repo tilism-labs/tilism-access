@@ -285,6 +285,13 @@ func TestValidateRefusesWhatTheDocsLimit(t *testing.T) {
 		t.Fatalf("policydoc takes 5 read keys, which the rows below take for 1 over the most: %v", err)
 	}
 	signUp := func(edit ...func(*ownerv1.SignUpRequest)) *ownerv1.SignUpRequest { return signUpOf(k, edit...) }
+	register := func(token int, env ownerv1.ApnsEnvironment, ts uint64) *ownerv1.RegisterNotificationsRequest {
+		return &ownerv1.RegisterNotificationsRequest{ApnsToken: make([]byte, token), Environment: env, Ts: ts}
+	}
+	const (
+		development = ownerv1.ApnsEnvironment_APNS_ENVIRONMENT_DEVELOPMENT
+		production  = ownerv1.ApnsEnvironment_APNS_ENVIRONMENT_PRODUCTION
+	)
 	narrow := func(entries ...*ownerv1.NarrowEntry) *ownerv1.NarrowRequest {
 		return &ownerv1.NarrowRequest{Scope: "tenant", Ca: ed, Ts: 1700000000, Entries: entries}
 	}
@@ -664,6 +671,18 @@ func TestValidateRefusesWhatTheDocsLimit(t *testing.T) {
 		{"sign-up answer with a tenant and a creation time", &ownerv1.SignUpResponse{Tenant: handleTenant, ExistingCreatedAt: 1}, "exactly when"},
 		{"sign-up answer with neither", &ownerv1.SignUpResponse{}, "exactly when"},
 		{"sign-up answer with a tenant that is not a UUID", &ownerv1.SignUpResponse{Tenant: "home"}, "tenant is not"},
+
+		{"a registration of a 1-byte token", register(1, production, 1700000000), ""},
+		{"a registration of the largest token at the largest time", register(ownerv1.MaxApnsToken, development, canon.MaxSafeInt), ""},
+		{"a registration of no token", register(0, production, 1700000000), "apns_token is 0"},
+		{"a registration of a token 1 byte over the largest", register(ownerv1.MaxApnsToken+1, production, 1700000000), "apns_token is 257"},
+		{"a registration with no environment", register(32, ownerv1.ApnsEnvironment_APNS_ENVIRONMENT_UNSPECIFIED, 1700000000), "environment"},
+		{"a registration with an environment that is not a known value", register(32, 3, 1700000000), "environment"},
+		{"a registration with no ts", register(32, production, 0), "ts 0"},
+		{"a registration with a ts past 2^53-1", register(32, production, canon.MaxSafeInt+1), "ts"},
+		{"an unregistration at 1 second", &ownerv1.UnregisterNotificationsRequest{Ts: 1}, ""},
+		{"an unregistration with no ts", &ownerv1.UnregisterNotificationsRequest{}, "ts 0"},
+		{"an unregistration with a ts past 2^53-1", &ownerv1.UnregisterNotificationsRequest{Ts: canon.MaxSafeInt + 1}, "ts"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

@@ -30,10 +30,6 @@ import (
 	"github.com/tilism-labs/tilism-access/pkg/svc"
 )
 
-// idLife is how long an agent's ID entries last: the longest lifetime that any certificate can have
-// ([policydoc.MaxTTL]), so that an entry never revokes a later agent of the same name.
-const idLife = policydoc.MaxTTL * time.Second
-
 // errCapRefused is the coordination service's REFUSAL_CAP for a record: its stored room for the role is past 2 times the
 // cap, in entries that the count of entries in force can't see.
 var errCapRefused = errors.New("the coordination service refused the record for its cap")
@@ -294,8 +290,9 @@ func (r revocation) whyOwnerRecord(ctx context.Context, rec bundle.Parsed, now t
 	return "", nil
 }
 
-// agentRevocation builds the agent record that revokes name from doc alone, so the record names no key that is no agent's,
-// and a name that doc does not hold is refused before anything is signed.
+// agentRevocation builds the agent record that revokes name from doc alone, so it names no key that is no agent's, and a name that doc does not hold
+// is refused before anything is signed. Its ID entries end [policydoc.UnprovenCertEnd] after now, which no login certificate outlives, and no
+// earlier.
 func agentRevocation(doc policydoc.Doc, name string, now time.Time) (bundle.Revocation, error) {
 	agent, ok := doc.Agents.Get(name)
 	if !ok {
@@ -303,7 +300,7 @@ func agentRevocation(doc policydoc.Doc, name string, now time.Time) (bundle.Revo
 	}
 	add := []bundle.Target{{Key: agent.Key}}
 	for _, ca := range agentCAs(doc) {
-		add = append(add, bundle.Target{CA: ca, ID: name, NotAfter: now.Add(idLife).Unix()})
+		add = append(add, bundle.Target{CA: ca, ID: name, NotAfter: now.Unix() + policydoc.UnprovenCertEnd})
 	}
 	return bundle.Revocation{Tenant: doc.Tenant, Role: "agent", Scope: "tenant", TS: uint64(now.Unix()), Add: bundle.NewList(add...)}, nil //nolint:gosec // G115: the clock is after 1970
 }

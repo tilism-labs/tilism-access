@@ -203,8 +203,13 @@ func TestRevokingAnAgentPutsItsKeyAndNameOnTheRevocationList(t *testing.T) {
 	if want := slices.Concat(firstAsked, []string{"sign-publish"}); !slices.Equal(w.asked(t), want) {
 		t.Errorf("the helper was asked %v, want %v: the publish alone, since the record takes no touch", w.asked(t), want)
 	}
-	expires := w.now.Add(24 * time.Hour).Unix()
+	expires := w.now.Unix() + policydoc.UnprovenCertEnd
 	got := targets(w.postedRevocation(t, 0, bundle.KindRevokeAgent))
+	for _, entry := range got {
+		if entry.ID != "" && entry.NotAfter < expires {
+			t.Errorf("the ID entry %+v ends before now plus %d seconds, which would stop counting while the agent's newest certificate still logs in", entry, policydoc.UnprovenCertEnd)
+		}
+	}
 	for _, row := range []struct {
 		name  string
 		entry bundle.Target
