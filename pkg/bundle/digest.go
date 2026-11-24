@@ -158,6 +158,21 @@ func (s scope) holds(rev Revocation, items []item, signers int) bool {
 	return signers >= need
 }
 
+// counted is r as the walk of the document of s reads it: its signers are the role's keys of the document among the keys
+// that signed it. It is r itself when r holds no keys.
+func (s scope) counted(r *Record) *Record {
+	if r.keys == nil {
+		return r
+	}
+	cp := *r
+	role, _ := s.roleKeys(r.rev.Role)
+	cp.signers = countKeys(role, r.keys)
+	if cp.rev.Role == "owner" {
+		cp.refused = !s.holds(cp.rev, cp.items, cp.signers)
+	}
+	return &cp
+}
+
 // holdsToRole reports whether [holdToRole] admits c, for a walk that has no host's verdict. It drops the record that
 // holdToRole builds, which holds c.keys, so a store may still reuse 1 buffer for the signers of every record.
 func holdsToRole(s scope, c cand) bool {

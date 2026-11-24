@@ -235,9 +235,7 @@ type Kept struct {
 	Signers int
 }
 
-func (k Kept) forServer(tenant, server string) bool {
-	return k.Rev.Tenant == tenant && (k.Rev.Scope == scopeTenant || k.Rev.Scope == scopeServerPrefix+server)
-}
+func (k Kept) forServer(tenant, server string) bool { return k.Rev.appliesTo(tenant, server) }
 
 // The totals that keep a server's whole store inside what apply can walk in memory: the coordinator refuses a record past
 // serverRecords or serverBytes, and the host keeps nothing new past hostRecords or hostBytes. The owner records that meet
@@ -401,8 +399,10 @@ func CheckSafetyNet(held iter.Seq2[Kept, error], rec Kept, server string, adminT
 
 // AppliesTo reports whether the record is for the tenant and server of g. It names the tenant, so a record cannot be
 // replayed into another, and a host keeps no record for which it is false.
-func (r Revocation) AppliesTo(g Grants) bool {
-	return r.Tenant == g.Tenant && (r.Scope == scopeTenant || r.Scope == scopeServerPrefix+g.Server)
+func (r Revocation) AppliesTo(g Grants) bool { return r.appliesTo(g.Tenant, g.Server) }
+
+func (r Revocation) appliesTo(tenant, server string) bool {
+	return r.Tenant == tenant && (r.Scope == scopeTenant || r.Scope == scopeServerPrefix+server)
 }
 
 type scope struct {

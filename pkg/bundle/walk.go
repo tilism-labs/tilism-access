@@ -37,12 +37,7 @@ func (ss sliceSource) scan(want func(string) bool, fn func(*Record) bool) error 
 				sc := newScope(ss.g)
 				s = &sc
 			}
-			cp := *r
-			role, _ := s.roleKeys(r.rev.Role)
-			cp.signers, r = countKeys(role, r.keys), &cp
-			if cp.rev.Role == "owner" {
-				cp.refused = !s.holds(cp.rev, cp.items, cp.signers)
-			}
+			r = s.counted(r)
 		}
 		if !fn(r) {
 			break

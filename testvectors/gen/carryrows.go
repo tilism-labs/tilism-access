@@ -1,0 +1,349 @@
+package main
+
+import (
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/binary"
+	"maps"
+	"slices"
+	"strings"
+
+	"golang.org/x/crypto/ssh"
+
+	"github.com/tilism-labs/tilism-access/internal/signer"
+	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tilism-access/testvectors"
+)
+
+const (
+	reasonCarry    = "Carry"
+	carryRecordTS  = 1_690_000_000
+	carryPairTS    = signerNow
+	carryPrincipal = "deploy@db1"
+)
+
+var carryServers = []string{"db1", "web1"}
+
+const carryNewServer = "db2"
+
+type carryJudgement struct {
+	in    bundle.CarryInput
+	pairs []bundle.Revocation
+}
+
+type carryKit struct {
+	*signerKit
+	signers map[string]ssh.Signer
+}
+
+func newCarryKit(k *signerKit) *carryKit {
+	return &carryKit{signerKit: k, signers: map[string]ssh.Signer{}}
+}
+
+func (c *carryKit) signer(name string) ssh.Signer {
+	if s, ok := c.signers[name]; ok {
+		return s
+	}
+	seed := sha256.Sum256([]byte("tlmaccess testvectors signer carry key " + name))
+	s, err := ssh.NewSignerFromKey(ed25519.NewKeyFromSeed(seed[:]))
+	if err != nil {
+		panic(err)
+	}
+	c.signers[name] = s
+	return s
+}
+
+func (c *carryKit) line(name string) string {
+	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(c.signer(name).PublicKey())))
+}
+
+func (c *carryKit) adminKey(label string) policydoc.AdminKey {
+	line := c.admins[0]
+	if label != "laptop" {
+		line = c.line(label)
+	}
+	return policydoc.AdminKey{Key: line, Label: label, Kind: "software"}
+}
+
+func (c *carryKit) policy(version uint64, previous string, admins []string, threshold uint64, narrowing string, servers []string) policydoc.Doc {
+	keys := make([]policydoc.AdminKey, len(admins))
+	for i, label := range admins {
+		keys[i] = c.adminKey(label)
+	}
+	hosts := make([]policydoc.Entry[policydoc.Host], len(servers))
+	for i, s := range servers {
+		hosts[i] = policydoc.Entry[policydoc.Host]{Name: s}
+	}
+	return policydoc.Doc{
+		Tenant: signerTenant, Version: version, Previous: previous, Expires: signerExpires,
+		AdminKeys: policydoc.NewList(keys...), AdminThreshold: threshold,
+		RoutineCA: c.line("routine"), NarrowingKey: c.line(narrowing),
+		Hosts: ents(hosts...),
+	}
+}
+
+func (c *carryKit) grants(d policydoc.Doc, server string, version uint64, previous string) bundle.Grants {
+	var admins []string
+	for _, k := range d.AdminKeys.All() {
+		admins = append(admins, k.Key)
+	}
+	return bundle.Grants{
+		Tenant: d.Tenant, Server: server, Version: version, Previous: previous, Expires: d.Expires,
+		AdminKeys: bundle.NewList(admins...), AdminThreshold: d.AdminThreshold, RoutineCA: d.RoutineCA, NarrowingKey: d.NarrowingKey,
+		Accounts: ents(
+			bundle.Entry[bundle.Account]{Name: "deploy", Value: bundle.Account{RoutinePrincipals: bundle.NewList("deploy@" + server)}},
+			bundle.Entry[bundle.Account]{Name: "ops", Value: bundle.Account{AdminPrincipals: bundle.NewList("ops@" + server)}},
+		),
+	}
+}
+
+func (c *carryKit) grantsBytes(g bundle.Grants) []byte {
+	_, raw, err := bundle.NewGrantsDraft(g)
+	c.keep(err)
+	return raw
+}
+
+type carryScene struct {
+	head, next      policydoc.Doc
+	headRaw         []byte
+	policy, keyList signer.Document
+	bases           map[string]bundle.Grants
+	baseRaw         map[string][]byte
+	bundles         map[string]bundle.Grants
+	baseKeys        []string
+	nextServers     []string
+}
+
+func (c *carryKit) scene(admins, nextAdmins []string, threshold uint64, baseKeys ...string) *carryScene {
+	return c.sceneWith(nil, admins, nextAdmins, threshold, baseKeys...)
+}
+
+func (c *carryKit) sceneWith(onlyNext []string, admins, nextAdmins []string, threshold uint64, baseKeys ...string) *carryScene {
+	nextServers := slices.Concat(carryServers, onlyNext)
+	head := c.policy(1, "", admins, threshold, "narrowing-old", carryServers)
+	policy1, _ := c.pair(head)
+	next := c.policy(2, policydoc.Hash(policy1.Msg), nextAdmins, threshold, "narrowing-new", nextServers)
+	policy2, keyList2 := c.pair(next)
+	s := &carryScene{
+		head: head, next: next, headRaw: policy1.Msg, policy: policy2, keyList: keyList2,
+		bases: map[string]bundle.Grants{}, baseRaw: map[string][]byte{}, bundles: map[string]bundle.Grants{},
+		baseKeys: baseKeys, nextServers: nextServers,
+	}
+	for _, srv := range carryServers {
+		base := c.grants(head, srv, 1, "")
+		s.bases[srv], s.baseRaw[srv] = base, c.grantsBytes(base)
+		s.bundles[srv] = c.grants(next, srv, 2, policydoc.Hash(s.baseRaw[srv]))
+		c.keep(signer.CheckBundleTie(next, s.bundles[srv]))
+	}
+	for _, srv := range onlyNext {
+		s.bundles[srv] = c.grants(next, srv, 1, "")
+		c.keep(signer.CheckBundleTie(next, s.bundles[srv]))
+	}
+	return s
+}
+
+type carryRecord struct {
+	raw     []byte
+	ns      string
+	sigs    [][]byte
+	signers []ssh.PublicKey
+}
+
+func (c *carryKit) record(kind bundle.Kind, rev bundle.Revocation, signers ...string) carryRecord {
+	ns := bundle.NamespaceRevokeOwner
+	if kind == bundle.KindRevokeNarrowing {
+		ns = bundle.NamespaceRevokeNarrowing
+	}
+	_, raw, err := bundle.NewRevocationDraft(kind, rev)
+	c.keep(err)
+	r := carryRecord{raw: raw, ns: ns}
+	for _, name := range signers {
+		sig, err := sshsig.Sign(c.signer(name), ns, raw)
+		c.keep(err)
+		r.sigs = append(r.sigs, sig)
+		r.signers = append(r.signers, c.signer(name).PublicKey())
+	}
+	return r
+}
+
+func (r carryRecord) id() string { return bundle.RecordID(r.raw) }
+
+func (r carryRecord) stored() bundle.Stored {
+	return bundle.Stored{ID: r.id(), Namespace: r.ns, Signers: r.signers, Load: func() ([]byte, error) { return r.raw, nil }}
+}
+
+func frame(chunks ...[]byte) []byte {
+	var out []byte
+	for _, c := range chunks {
+		out = binary.BigEndian.AppendUint32(out, uint32(len(c))) //nolint:gosec // G115: a document of the corpus, far under 4 GiB
+		out = append(out, c...)
+	}
+	return out
+}
+
+func entry(raw []byte, sigs [][]byte) []byte { return slices.Concat(frame(raw), frame(frame(sigs...))) }
+
+func (r carryRecord) entry() []byte { return entry(r.raw, r.sigs) }
+
+func (c *carryKit) baseEntries(s *carryScene, servers []string) []byte {
+	var out []byte
+	for _, srv := range servers {
+		var sigs [][]byte
+		for _, name := range s.baseKeys {
+			sig, err := sshsig.Sign(c.signer(name), bundle.NamespaceGrants, s.baseRaw[srv])
+			c.keep(err)
+			sigs = append(sigs, sig)
+		}
+		out = append(out, entry(s.baseRaw[srv], sigs)...)
+	}
+	return out
+}
+
+func ownerPair(scope string, add []bundle.Target, retire []string) bundle.Revocation {
+	return bundle.Revocation{
+		Tenant: signerTenant, Role: "owner", Scope: scope, TS: carryPairTS, Add: bundle.NewList(add...), Retire: bundle.NewList(retire...),
+	}
+}
+
+func (c *carryKit) pairFrame(p bundle.Revocation) []byte {
+	_, raw, err := bundle.NewWriterDraft(bundle.KindRevokeOwner, p)
+	c.keep(err)
+	d := document(bundle.NamespaceRevokeOwner, raw)
+	return frame(d.Data, d.Msg)
+}
+
+type carryRequest struct {
+	scene       *carryScene
+	bundles     map[string]bundle.Grants
+	baseServers []string
+	entries     []carryRecord
+	pairs       []bundle.Revocation
+	order       func(entries, pairs [][]byte) [][]byte
+}
+
+func (c *carryKit) row(id, want string, r carryRequest, judged bool) signerRow {
+	publish := signer.Publish{Policy: r.scene.policy, KeyList: r.scene.keyList}
+	for _, srv := range r.scene.nextServers {
+		publish.Bundles = append(publish.Bundles, c.bundle(r.bundles[srv]))
+	}
+	var entries, pairs [][]byte
+	var stored []bundle.Stored
+	for _, e := range r.entries {
+		entries = append(entries, e.entry())
+		stored = append(stored, e.stored())
+	}
+	for _, p := range r.pairs {
+		pairs = append(pairs, c.pairFrame(p))
+	}
+	order := r.order
+	if order == nil {
+		order = func(entries, pairs [][]byte) [][]byte { return slices.Concat(entries, pairs) }
+	}
+	row := signerRow{
+		id: id, argv: []string{"sign-publish"}, want: want, baseline: r.scene.headRaw,
+		stdin: slices.Concat(publish.Stdin(), slices.Concat(order(entries, pairs)...)),
+		bases: c.baseEntries(r.scene, r.baseServers),
+	}
+	if want == testvectors.Refuse {
+		row.reason, row.answer = reasonCarry, answerPair
+	}
+	if judged {
+		row.carry = &carryJudgement{in: c.carryInput(r, stored), pairs: r.pairs}
+	}
+	return row
+}
+
+func (c *carryKit) carryInput(r carryRequest, stored []bundle.Stored) bundle.CarryInput {
+	in := bundle.CarryInput{Change: policydoc.CarryFor(r.scene.head, r.scene.next), Records: stored}
+	for _, srv := range r.scene.nextServers {
+		next := r.bundles[srv]
+		s := bundle.CarryServer{Name: srv, InHead: slices.Contains(carryServers, srv), InNext: true, Next: &next}
+		if slices.Contains(r.baseServers, srv) {
+			base := r.scene.bases[srv]
+			s.Head = &base
+		}
+		in.Servers = append(in.Servers, s)
+	}
+	return in
+}
+
+func (c *carryKit) carryRows() []signerRow {
+	owner := c.scene([]string{"laptop", "tablet", "phone"}, []string{"laptop", "phone"}, 1, "phone")
+	threshold2 := c.scene([]string{"laptop", "tablet", "phone"}, []string{"laptop", "tablet", "phone"}, 2, "tablet", "phone")
+
+	keyEntry := func(name string) bundle.Target { return bundle.Target{Key: c.line(name)} }
+	target := c.record(bundle.KindRevokeOwner, bundle.Revocation{
+		Tenant: signerTenant, Role: "owner", Scope: "tenant", TS: carryRecordTS, Add: bundle.NewList(keyEntry("stolen-target")),
+	}, "phone")
+	listedRev := bundle.Revocation{
+		Tenant: signerTenant, Role: "owner", Scope: "tenant", TS: carryRecordTS + 1,
+		Add: bundle.NewList(keyEntry("stolen-listed")), Retire: bundle.NewList(target.id()),
+	}
+	listed := c.record(bundle.KindRevokeOwner, listedRev, "tablet")
+	entryPair := ownerPair("tenant", []bundle.Target{keyEntry("stolen-listed")}, nil)
+	retirePair := ownerPair("tenant", nil, []string{target.id()})
+
+	principal := bundle.Target{CA: owner.next.RoutineCA, Principal: carryPrincipal}
+	narrowing := func(signers ...string) carryRecord {
+		return c.record(bundle.KindRevokeNarrowing, bundle.Revocation{
+			Tenant: signerTenant, Role: "narrowing", Scope: "tenant", TS: carryRecordTS, Add: bundle.NewList(principal),
+		}, signers...)
+	}
+	principalPair := ownerPair("tenant", []bundle.Target{principal}, nil)
+
+	ofEntry := keyEntry("stolen-of")
+	ofEntry.Of = bundle.Ref{Record: target.id(), Index: 0}
+	ofListed := c.record(bundle.KindRevokeOwner, bundle.Revocation{
+		Tenant: signerTenant, Role: "owner", Scope: "tenant", TS: carryRecordTS + 2, Add: bundle.NewList(ofEntry),
+	}, "tablet")
+	serverPair := ownerPair("server:db1", []bundle.Target{keyEntry("stolen-of")}, nil)
+
+	grown := c.sceneWith([]string{carryNewServer}, []string{"laptop", "tablet", "phone"}, []string{"laptop", "phone"}, 1, "phone")
+	unsigned := c.record(bundle.KindRevokeOwner, bundle.Revocation{
+		Tenant: signerTenant, Role: "owner", Scope: "server:" + carryNewServer, TS: carryRecordTS + 3, Add: bundle.NewList(keyEntry("stolen-unsigned")),
+	}, "stranger")
+	unsignedPair := ownerPair("server:"+carryNewServer, []bundle.Target{keyEntry("stolen-unsigned")}, nil)
+
+	request := func(s *carryScene, entries []carryRecord, pairs ...bundle.Revocation) carryRequest {
+		return carryRequest{scene: s, bundles: s.bundles, baseServers: carryServers, entries: entries, pairs: pairs}
+	}
+	listedAndTarget := []carryRecord{listed, target}
+	with := func(r carryRequest, edit func(*carryRequest)) carryRequest {
+		r.bundles = maps.Clone(r.bundles)
+		edit(&r)
+		return r
+	}
+
+	promoted := func(r *carryRequest) {
+		g := r.bundles["db1"]
+		g.Accounts = ents(
+			bundle.Entry[bundle.Account]{Name: "deploy", Value: bundle.Account{RoutinePrincipals: bundle.NewList(carryPrincipal), AdminPrincipals: bundle.NewList(carryPrincipal)}},
+			bundle.Entry[bundle.Account]{Name: "ops", Value: bundle.Account{AdminPrincipals: bundle.NewList("ops@db1")}},
+		)
+		r.bundles["db1"] = g
+	}
+
+	return []signerRow{
+		c.row("sign-publish-accept-carry-listed-record-entry-and-retire-pairs", testvectors.Accept, request(owner, listedAndTarget, entryPair, retirePair), true),
+		c.row("sign-publish-accept-carry-server-pair-for-listed-entry-with-of", testvectors.Accept,
+			with(request(owner, []carryRecord{ofListed}, serverPair), func(r *carryRequest) { r.baseServers = []string{"db1"} }), true),
+		c.row("sign-publish-refuse-carry-entry-no-listed-record-holds", testvectors.Refuse,
+			request(owner, listedAndTarget, ownerPair("tenant", []bundle.Target{keyEntry("stolen-unlisted")}, nil), retirePair), true),
+		c.row("sign-publish-refuse-carry-pair-holds-add-and-retire", testvectors.Refuse,
+			request(owner, listedAndTarget, ownerPair("tenant", []bundle.Target{keyEntry("stolen-listed")}, []string{target.id()})), true),
+		c.row("sign-publish-refuse-carry-record-pair-at-threshold-2", testvectors.Refuse,
+			request(threshold2, []carryRecord{narrowing("narrowing-old")}, principalPair), true),
+		c.row("sign-publish-refuse-carry-entry-after-record-pair", testvectors.Refuse,
+			with(request(owner, listedAndTarget, entryPair, retirePair), func(r *carryRequest) {
+				r.order = func(entries, pairs [][]byte) [][]byte { return [][]byte{entries[0], pairs[0], entries[1], pairs[1]} }
+			}), false),
+		c.row("sign-publish-refuse-carry-tenant-pair-base-missing", testvectors.Refuse,
+			with(request(owner, listedAndTarget, entryPair, retirePair), func(r *carryRequest) { r.baseServers = []string{"db1"} }), true),
+		c.row("sign-publish-refuse-carry-entry-on-principal-bundle-makes-admin", testvectors.Refuse,
+			with(request(owner, []carryRecord{narrowing("narrowing-old")}, principalPair), promoted), true),
+		c.row("sign-publish-refuse-carry-listed-record-no-dropped-signature", testvectors.Refuse,
+			request(grown, []carryRecord{unsigned}, unsignedPair), true),
+	}
+}

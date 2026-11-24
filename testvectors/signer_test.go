@@ -38,6 +38,7 @@ func signerFS(t *testing.T, ctx string, cases ...SignerEntry) fstest.MapFS {
 		"signer/stdin/c.bin":    {Data: []byte("stdin")},
 		"signer/context/c.json": {Data: []byte(ctx)},
 		"signer/baseline/c.bin": {Data: []byte("baseline")},
+		"signer/bases/c.bin":    {Data: []byte("bases")},
 	}
 }
 
@@ -83,6 +84,15 @@ func TestLoadSignerReadsACaseOfEachCall(t *testing.T) {
 	}
 }
 
+func TestLoadSignerReadsTheBasesBesideTheBaseline(t *testing.T) {
+	e := signerCase(t)
+	e.Files = filesOf(t, map[string]string{"stdin": "stdin/c.bin", "context": "context/c.json", "baseline": "baseline/c.bin", "bases": "bases/c.bin"})
+	cases, err := LoadSignerFS(signerFS(t, goodContext, e))
+	if err != nil || len(cases) != 1 || string(cases[0].File("bases")) != "bases" {
+		t.Fatalf("LoadSignerFS = %d cases, %v; want 1 case that holds its bases", len(cases), err)
+	}
+}
+
 func TestLoadSignerRefusesACaseThatBreaksARuleOfTheFamily(t *testing.T) {
 	files := func(roles map[string]string) func(*SignerEntry) {
 		return func(e *SignerEntry) { e.Files = filesOf(t, roles) }
@@ -118,6 +128,7 @@ func TestLoadSignerRefusesACaseThatBreaksARuleOfTheFamily(t *testing.T) {
 			e.Digest = strings.Repeat("0F", 32)
 		}, goodContext, ErrSignerCase},
 		{"a file of a role that the family lacks", files(map[string]string{"stdin": "stdin/c.bin", "context": "context/c.json", "pub": "stdin/c.bin"}), goodContext, ErrSignerCase},
+		{"bases with no baseline", files(map[string]string{"stdin": "stdin/c.bin", "context": "context/c.json", "bases": "bases/c.bin"}), goodContext, ErrSignerCase},
 		{"no stdin", files(map[string]string{"context": "context/c.json", "baseline": "baseline/c.bin"}), goodContext, ErrSignerCase},
 		{"no context", files(map[string]string{"stdin": "stdin/c.bin", "baseline": "baseline/c.bin"}), goodContext, ErrSignerCase},
 		{"a context with a field that the schema lacks", func(*SignerEntry) {}, `{"now":1700000000,"policy":"","role":"admin"}`, canon.ErrUnknownField},

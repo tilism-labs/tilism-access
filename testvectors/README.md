@@ -76,8 +76,9 @@ slot to the hex of its value, and `want`, the filled text. Hex keeps a byte from
 
 A case of `signer` is a request to a signing helper (`spec/signer.md`): the bytes on its stdin, what the helper knows
 besides them, and the verdict that a conforming helper reaches. Every case is built in Go, so there is no `source`, and
-there is no `namespace` and no `openssh`. The only signature in a case is the host certificate of
-`sign-host-certs-refuse-bundle-has-host-cert`, which a fixed-seed ed25519 key makes, so that a rerun repeats it. The
+there is no `namespace` and no `openssh`. The signatures in a case are the host certificate of
+`sign-host-certs-refuse-bundle-has-host-cert` and, in the cases that carry a dropped key's records, the signatures of
+those records and of the bases. Fixed-seed ed25519 keys make them all, so that a rerun repeats them. The
 helper's key is
 `keys/ecdsa-p256.pub`, since an exec key is P-256, and every baseline names it as an admin key, because the helper
 refuses a key that its baseline does not name. The expected `Description`, `to_sign` and agent keys of an accept are the
@@ -91,7 +92,7 @@ An entry has these fields.
 - `want` is the helper's verdict, `accept` or `refuse`.
 - `answer` is set exactly on a refusal. It is 1 answer of signer.md's "Answers" table, which the helper's stderr starts
   with, or `other` for that table's "any other failure", whose stderr starts with none of them.
-- `reason` is the Go sentinel without `Err`, such as `Shape` or `PlainSSHSIG`, set when Go refuses the request before
+- `reason` is the Go sentinel without `Err`, such as `Shape`, `PlainSSHSIG` or `Carry`, set when Go refuses the request before
   the helper runs. It is set only on a refusal, because the helper repeats each check that Go makes first, and an empty
   `reason` on a refusal is a check that only the helper makes.
 - `digest` is the 64 lower-case hex digits of the digest line, which signer.md's `sign-host-certs` defines. It is set
@@ -99,7 +100,13 @@ An entry has these fields.
 - `files` maps `stdin` (`stdin/<id>.bin`, the exact bytes on the helper's stdin, empty for `forget-first-publish`) and
   `context` (`context/<id>.json`) in every case, and `baseline` (`baseline/<id>.bin`, the signed message bytes of the
   helper's stored policy) when the helper holds one. `sign-publish`, `sign-host-certs` and `sign --message-stdin` of a
-  later policy carry a baseline, and the other calls carry one only when the case is about it.
+  later policy carry a baseline, and the other calls carry one only when the case is about it. `bases`
+  (`bases/<id>.bin`) holds the helper's bases (`spec/signer.md`, "`follow`", step 6) when it has any, which it can only
+  have under a baseline, so a case with `bases` has a `baseline`. It is the grants entries that a `follow` call would carry
+  to give the helper those bases, each a document and its armored signatures as "Notation" frames an entry, by server, with
+  each server's run oldest first. A decoder's runner loads them as it would after a `follow` that brought the baseline to
+  the head. The 9 cases of "The dropped keys' records" have bases, since the helper judges the servers of its baseline by
+  them.
 
 A case id is `<call>-<want>-<what>`. `<call>` is `sign`, `sign-message`, `sign-first-publish`, `sign-publish`,
 `sign-host-certs` or `forget-first-publish`, and `<what>` is lower-case words joined by `-`. `LoadSigner()` computes the
@@ -109,7 +116,8 @@ compare `<what>`.
 A context is canonical JSON of `now`, the helper's clock in whole Unix seconds, and `role`, `admin` or `read`. The
 version and hash of the baseline are not fields, so a context can't disagree with its baseline: a runner computes the
 hash as the SHA-256 of the baseline's bytes and reads the version from the parsed document. A field such as the tenant
-or a server's base joins in the PR that adds the first case that needs it.
+joins in the PR that adds the first case that needs it. A server's base is the `bases` file's, which holds each one with
+its signatures, so a context has no field for it.
 
 `LoadSigner()` holds every case to these rules and decodes each context with no unknown field. What Go makes of each
 case is `internal/signer`'s corpus test, and what the decoder makes of it is the runner in `decode/`.

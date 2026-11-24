@@ -25,8 +25,17 @@ var signerCorpusIDs = []string{
 	"sign-host-certs-refuse-bundle-has-host-cert",
 	"sign-message-accept-policy-next",
 	"sign-publish-accept-bundle-host-key",
+	"sign-publish-accept-carry-listed-record-entry-and-retire-pairs",
+	"sign-publish-accept-carry-server-pair-for-listed-entry-with-of",
 	"sign-publish-refuse-bundle-not-tied",
 	"sign-publish-refuse-bundle-server-twice",
+	"sign-publish-refuse-carry-entry-after-record-pair",
+	"sign-publish-refuse-carry-entry-no-listed-record-holds",
+	"sign-publish-refuse-carry-entry-on-principal-bundle-makes-admin",
+	"sign-publish-refuse-carry-listed-record-no-dropped-signature",
+	"sign-publish-refuse-carry-pair-holds-add-and-retire",
+	"sign-publish-refuse-carry-record-pair-at-threshold-2",
+	"sign-publish-refuse-carry-tenant-pair-base-missing",
 	"sign-publish-refuse-host-key-other-tenant",
 	"sign-publish-refuse-host-keys-over-servers",
 	"sign-publish-refuse-key-list-not-the-policys",
@@ -36,6 +45,20 @@ var signerCorpusIDs = []string{
 	"sign-publish-refuse-version-1",
 	"sign-publish-refuse-version-gap",
 	"sign-refuse-sshsig-preimage",
+}
+
+// carryCorpusIDs are the cases that carry a dropped key's entries and record pairs after the host-key pairs, which Publish
+// does not frame yet. A case not listed here is run, so a new carry case fails until it is listed or framed.
+var carryCorpusIDs = []string{
+	"sign-publish-accept-carry-listed-record-entry-and-retire-pairs",
+	"sign-publish-accept-carry-server-pair-for-listed-entry-with-of",
+	"sign-publish-refuse-carry-entry-after-record-pair",
+	"sign-publish-refuse-carry-entry-no-listed-record-holds",
+	"sign-publish-refuse-carry-entry-on-principal-bundle-makes-admin",
+	"sign-publish-refuse-carry-listed-record-no-dropped-signature",
+	"sign-publish-refuse-carry-pair-holds-add-and-retire",
+	"sign-publish-refuse-carry-record-pair-at-threshold-2",
+	"sign-publish-refuse-carry-tenant-pair-base-missing",
 }
 
 var corpusReasons = map[string]error{"Shape": ErrShape, "PlainSSHSIG": ErrPlainSSHSIG}
@@ -211,6 +234,9 @@ func TestTheSignerCorpusHoldsGoToTheVerdictOfEachCase(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.ID, func(t *testing.T) {
+			if slices.Contains(carryCorpusIDs, c.ID) {
+				t.Skip("the framing of entries and record pairs is not built here yet, which access#901 (F-9 lane 3) builds and which retires this skip")
+			}
 			if baseline := c.File("baseline"); baseline != nil {
 				holdBaseline(t, baseline)
 			}

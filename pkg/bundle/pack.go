@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tilism-access/internal/names"
 )
 
 // PackNarrowing splits entries into narrowing records, in request order, each filled up to the byte cap of a narrowing
@@ -11,49 +12,98 @@ import (
 // refuses an empty list, an entry that is no legal entry, an entry that holds `of`, and an entry that alone does not
 // fit a record.
 func PackNarrowing(tenant, scope string, ts uint64, entries []Target) ([]Revocation, error) {
-	if len(entries) == 0 {
-		return nil, refuse(ErrInvalid, "no entries to pack")
+	return packEntryList(KindRevokeNarrowing, tenant, scope, ts, entries)
+}
+
+func packEntryList(kind Kind, tenant, scope string, ts uint64, entries []Target) ([]Revocation, error) {
+	return packList(entryList, kind, tenant, scope, ts, entries)
+}
+
+// packRetires splits the IDs of the records that an owner retires into owner records, as [packEntryList] splits entries.
+// About 880 IDs reach the byte cap, long before the 1,000 that [maxRecordEntries] allows.
+func packRetires(tenant, scope string, ts uint64, ids []string) ([]Revocation, error) {
+	return packList(retireList, KindRevokeOwner, tenant, scope, ts, ids)
+}
+
+type itemList[T any] struct {
+	noun, plural string
+	check        func(T) error
+	size         func(T) (int, error)
+	put          func(*Revocation, List[T])
+}
+
+var entryList = itemList[Target]{
+	noun: "entry", plural: "entries",
+	check: validateTarget,
+	size:  func(t Target) (int, error) { return encodedLen(&t) },
+	put:   func(r *Revocation, l List[Target]) { r.Add = l },
+}
+
+var retireList = itemList[string]{
+	noun: "retire", plural: "retires",
+	check: func(id string) error {
+		if !names.ValidPreviousHash(id) {
+			return refuse(ErrInvalid, "%s is not sha256: and 64 hex digits", quote([]byte(id)))
+		}
+		return nil
+	},
+	// An ID that passes check is plain ASCII, which JSON writes between 2 quotes and nothing else.
+	size: func(id string) (int, error) { return len(id) + 2, nil },
+	put:  func(r *Revocation, l List[string]) { r.Retire = l },
+}
+
+// packList splits items into records of kind, in order, and fills each record up to the byte cap of its kind. It
+// refuses an empty list, an item that fails the list's check or alone does not fit a record, and a record that the
+// draft check refuses, and the error names the position.
+func packList[T any](l itemList[T], kind Kind, tenant, scope string, ts uint64, items []T) ([]Revocation, error) {
+	if len(items) == 0 {
+		return nil, refuse(ErrInvalid, "no %s to pack", l.plural)
 	}
-	maxBytes := limitsFor(KindRevokeNarrowing).MaxBytes
-	newRecord := func(add []Target) Revocation {
-		return Revocation{Tenant: tenant, Role: roleOf(KindRevokeNarrowing), Scope: scope, TS: ts, Add: NewList(add...)}
+	maxBytes := limitsFor(kind).MaxBytes
+	newRecord := func(of []T) Revocation {
+		r := Revocation{Tenant: tenant, Role: roleOf(kind), Scope: scope, TS: ts}
+		l.put(&r, NewList(of...))
+		return r
 	}
 
-	// A record's size is its fixed part plus each entry, with 1 comma between each pair. The check of each record below
+	// A record's size is its fixed part plus each item, with 1 comma between each pair. The check of each record below
 	// measures the real bytes, so a rule of the encoding that broke this sum would be an error and never a record over the
 	// cap.
-	first, err := encodedLen(&entries[0])
-	if err != nil {
-		return nil, fmt.Errorf("entry 0: %w", err)
+	if err := l.check(items[0]); err != nil {
+		return nil, fmt.Errorf("%s 0: %w", l.noun, err)
 	}
-	withFirst, err := encodedLen(newRecord(entries[:1]))
+	first, err := l.size(items[0])
+	if err != nil {
+		return nil, fmt.Errorf("%s 0: %w", l.noun, err)
+	}
+	withFirst, err := encodedLen(newRecord(items[:1]))
 	if err != nil {
 		return nil, err
 	}
 	fixed := withFirst - first
 
-	var out []Revocation
-	var cur []Target
+	out := make([]Revocation, 0, 1)
+	var cur []T
 	size := 0
 	flush := func() error {
 		r := newRecord(cur)
-		if _, _, err := NewWriterDraft(KindRevokeNarrowing, r); err != nil {
+		if _, _, err := NewWriterDraft(kind, r); err != nil {
 			return fmt.Errorf("record %d: %w", len(out), err)
 		}
 		out = append(out, r)
 		cur, size = nil, 0
 		return nil
 	}
-	for i := range entries {
-		if err := validateTarget(entries[i]); err != nil {
-			return nil, fmt.Errorf("entry %d: %w", i, err)
+	for i, item := range items {
+		if err := l.check(item); err != nil {
+			return nil, fmt.Errorf("%s %d: %w", l.noun, i, err)
 		}
-		n, err := encodedLen(&entries[i])
+		n, err := l.size(item)
 		if err != nil {
-			return nil, fmt.Errorf("entry %d: %w", i, err)
+			return nil, fmt.Errorf("%s %d: %w", l.noun, i, err)
 		}
 		if fixed+n > maxBytes {
-			return nil, refuse(ErrLimit, "entry %d is %d bytes, and a record holds %d with its other fields", i, n, maxBytes)
+			return nil, refuse(ErrLimit, "%s %d is %d bytes, and a record holds %d with its other fields", l.noun, i, n, maxBytes)
 		}
 		if len(cur) > 0 && size+1+n > maxBytes {
 			if err := flush(); err != nil {
@@ -65,7 +115,7 @@ func PackNarrowing(tenant, scope string, ts uint64, entries []Target) ([]Revocat
 		} else {
 			size += 1 + n
 		}
-		cur = append(cur, entries[i])
+		cur = append(cur, item)
 	}
 	if err := flush(); err != nil {
 		return nil, err

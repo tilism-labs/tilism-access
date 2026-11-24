@@ -40,6 +40,7 @@ const (
 	roleStdin    = "stdin"
 	roleContext  = "context"
 	roleBaseline = "baseline"
+	roleBases    = "bases"
 )
 
 const (
@@ -56,7 +57,7 @@ type SignerEntry struct {
 	// Digest is the 64 lower-case hex digits of the digest line that the helper answers. It is set exactly on a
 	// sign-host-certs accept.
 	Digest string `bundle:"digest,omitempty"`
-	// Files maps a role (stdin, context, baseline) to a path relative to the family directory.
+	// Files maps a role (stdin, context, baseline, bases) to a path relative to the family directory.
 	Files canon.Entries[string] `bundle:"files"`
 	// ID is <call>-<want>-<what>, with <call> the name that Argv gives the call, so that a failing line names its
 	// subcommand and verdict and a copied case with a stale id fails.
@@ -164,18 +165,22 @@ func (e SignerEntry) check() error {
 	return checkSignerFiles(e.Files)
 }
 
-// checkSignerFiles holds a case's files to the roles of the family: stdin and context always, and baseline when the
-// helper holds one.
+// checkSignerFiles holds a case's files to the roles of the family: stdin and context always, baseline when the helper
+// holds one, and bases only beside a baseline, because a helper drops its bases whenever its baseline moves.
 func checkSignerFiles(files canon.Entries[string]) error {
 	for f := range files.All() {
-		if f.Name != roleStdin && f.Name != roleContext && f.Name != roleBaseline {
-			return fmt.Errorf("%w: a file of the role %q, which is not stdin, context or baseline", ErrSignerCase, f.Name)
+		if f.Name != roleStdin && f.Name != roleContext && f.Name != roleBaseline && f.Name != roleBases {
+			return fmt.Errorf("%w: a file of the role %q, which is not stdin, context, baseline or bases", ErrSignerCase, f.Name)
 		}
 	}
 	for _, role := range []string{roleStdin, roleContext} {
 		if _, ok := files.Get(role); !ok {
 			return fmt.Errorf("%w: no %s file", ErrSignerCase, role)
 		}
+	}
+	_, hasBases := files.Get(roleBases)
+	if _, hasBaseline := files.Get(roleBaseline); hasBases && !hasBaseline {
+		return fmt.Errorf("%w: bases with no baseline, which they are verified under", ErrSignerCase)
 	}
 	return nil
 }

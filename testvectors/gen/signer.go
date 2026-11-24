@@ -42,6 +42,9 @@ func (g *gen) signerCases() ([]testvectors.SignerEntry, error) {
 		if row.baseline != nil {
 			g.writes[signerFamily+"/"+files["baseline"]] = row.baseline
 		}
+		if row.bases != nil {
+			g.writes[signerFamily+"/"+files["bases"]] = row.bases
+		}
 		cases = append(cases, e)
 	}
 	return cases, nil
@@ -67,6 +70,9 @@ func (r signerRow) files() map[string]string {
 	files := map[string]string{"stdin": "stdin/" + r.id + ".bin", "context": "context/" + r.id + ".json"}
 	if r.baseline != nil {
 		files["baseline"] = "baseline/" + r.id + ".bin"
+	}
+	if r.bases != nil {
+		files["bases"] = "bases/" + r.id + ".bin"
 	}
 	return files
 }
