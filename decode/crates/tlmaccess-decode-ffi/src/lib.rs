@@ -17,6 +17,7 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use tlmaccess_decode as core;
+use zeroize::Zeroize;
 
 uniffi::setup_scaffolding!();
 
@@ -431,12 +432,20 @@ pub enum DecodeError {
     /// protocol answers it `unknown command` with exit status 2, which is how its caller learns to fall back, so the app
     /// exits 2 on it and 1 on [`DecodeError::Refused`].
     UnknownCommand,
+    /// A step of [`open_seal`] that could not run, which is no verdict on the seal: the seal key's agreement failed or
+    /// answered other than 32 bytes, the app's own seal key does not parse, or the decoder read a field that its own
+    /// schema lacks, which is a bug of the decoder and no fault of the seal. `message` starts `cannot open this
+    /// seal: `. The app exits 1 on it and writes `message` to stderr, which signer.md's "Answers" makes "any other
+    /// failure". It must never read as the refusal `Seal`, because `tilism` cancels the invite after `Seal`.
+    CannotRun {
+        message: String,
+    },
 }
 
 impl fmt::Display for DecodeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Refused { message } => f.write_str(message),
+            Self::Refused { message } | Self::CannotRun { message } => f.write_str(message),
             Self::UnknownCommand => f.write_str(&core::Refusal::UnknownCommand.to_string()),
         }
     }
@@ -976,6 +985,127 @@ pub fn follow_stdin_limit() -> u64 {
     core::follow::FOLLOW_LIMIT as u64
 }
 
+/// That the seal key's agreement could not run. It is the 1 error that [`SealAgreement`] answers with, and any other
+/// error that the foreign code throws arrives as this one.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
+pub enum SealAgreementError {
+    Failed,
+}
+
+impl fmt::Display for SealAgreementError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the seal key's agreement could not run")
+    }
+}
+
+impl From<uniffi::UnexpectedUniFFICallbackError> for SealAgreementError {
+    fn from(_: uniffi::UnexpectedUniFFICallbackError) -> Self {
+        Self::Failed
+    }
+}
+
+/// The key agreement of the app's seal key, which the foreign code implements with the key in the Secure Enclave, so
+/// that its private half never leaves it (signer.md, "`seal-pub` and `open-seal`").
+#[uniffi::export(with_foreign)]
+pub trait SealAgreement: Send + Sync {
+    /// The x-coordinate, 32 bytes big-endian, of the product of the seal key's private scalar and `ephemeral`, an
+    /// uncompressed P-256 point of 65 bytes that the core checked is on the curve. This is the shared secret of ECDH
+    /// on P-256, as `SecKeyCopyKeyExchangeResult` with `ecdhKeyExchangeStandard` gives it.
+    ///
+    /// # Errors
+    ///
+    /// [`SealAgreementError::Failed`] when the agreement cannot run, which [`open_seal`] answers as
+    /// [`DecodeError::CannotRun`].
+    fn agree(&self, ephemeral: Vec<u8>) -> Result<Vec<u8>, SealAgreementError>;
+}
+
+/// The foreign agreement as the core calls it. An error, or an answer that is not 32 bytes, is the core's
+/// `AgreementFailed`.
+///
+/// This adapter wipes the `Vec` that `UniFFI` lifts the answer into, once its bytes are copied out, and the core wipes
+/// that copy. The answer's other copies are outside the wipe: the `RustBuffer` that carries it across, which `UniFFI`
+/// reads byte by byte and then frees unwiped, and every buffer on the foreign side, such as the `Data` that
+/// `SecKeyCopyKeyExchangeResult` gives. Keeping signer.md's "`seal-pub` and `open-seal`", step 4 on that side is the
+/// app's job.
+struct ForeignAgreement(Arc<dyn SealAgreement>);
+
+impl core::SealAgreement for ForeignAgreement {
+    fn agree(&self, ephemeral: &[u8; 65]) -> Result<core::Secret32, core::AgreementFailed> {
+        let mut answer = self
+            .0
+            .agree(ephemeral.to_vec())
+            .map_err(|_| core::AgreementFailed)?;
+        let mut agreed = core::Secret32::default();
+        let fits = answer.len() == agreed.len();
+        if fits {
+            agreed.copy_from_slice(&answer);
+        }
+        answer.as_mut_slice().zeroize();
+        fits.then_some(agreed).ok_or(core::AgreementFailed)
+    }
+}
+
+impl From<&core::OpenSealRefusal> for DecodeError {
+    fn from(refusal: &core::OpenSealRefusal) -> Self {
+        let message = refusal.to_string();
+        match refusal {
+            core::OpenSealRefusal::CannotRun(_) => Self::CannotRun { message },
+            core::OpenSealRefusal::Framing | core::OpenSealRefusal::Refused(_) => {
+                Self::Refused { message }
+            }
+        }
+    }
+}
+
+/// Opens the app's own entry of an invite's seal and answers its nonce E, the 32 bytes that the helper writes as
+/// `nonce`, 1 space and their standard padded base64 (signer.md, "`seal-pub` and `open-seal`"). It is the core's
+/// `open_seal` and stores nothing.
+///
+/// `seal` and `invite_key` are the 2 chunks of stdin, which the app splits, answering `bad open-seal framing` itself
+/// for a request over [`open_seal_stdin_limit`] bytes or one that is not 2 chunks. `own_seal_key` is the public half of
+/// the seal key that `agreement` holds, in the spelling of a `seal_key`. `agreement` runs at most once, and only after
+/// the seal passed every rule and its entry for `own_seal_key` has an encapsulated key on the curve.
+///
+/// The core wipes its own copy of E when the call returns. The `Vec` answered here is not wiped: `UniFFI` copies it
+/// into a `RustBuffer` and drops it, and the foreign side reads that buffer into its own `Data` and frees it, and
+/// neither copy is wiped. The app holds E for the call only, and wiping the copies on its side, as signer.md's
+/// "`seal-pub` and `open-seal`", step 4 requires, is the app's job.
+///
+/// # Errors
+///
+/// [`DecodeError::Refused`] with `refusing to open this seal: ` and the reason (`Seal` among them, after which `tilism`
+/// cancels the invite), or with `bad open-seal framing` for a `seal` over 8,192 bytes or an `invite_key` over 1,024
+/// bytes or not UTF-8.
+/// [`DecodeError::CannotRun`] for an agreement that fails or answers other than 32 bytes, for an `own_seal_key` that
+/// does not parse, and for a field that the decoder's own schema lacks.
+#[uniffi::export]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "UniFFI lowers bytes, strings and objects only as owned values"
+)]
+pub fn open_seal(
+    seal: Vec<u8>,
+    invite_key: Vec<u8>,
+    own_seal_key: String,
+    agreement: Arc<dyn SealAgreement>,
+) -> Result<Vec<u8>, DecodeError> {
+    core::open_seal(
+        &seal,
+        &invite_key,
+        &own_seal_key,
+        &ForeignAgreement(agreement),
+    )
+    .map(|nonce| nonce.to_vec())
+    .map_err(|refusal| DecodeError::from(&refusal))
+}
+
+/// The most stdin of 1 `open-seal`, 9,224 bytes, so the app reads it from here and stops at that many bytes plus 1.
+#[uniffi::export]
+#[must_use]
+pub fn open_seal_stdin_limit() -> u64 {
+    core::OPEN_SEAL_LIMIT as u64
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
@@ -983,8 +1113,9 @@ mod tests {
     use std::sync::Arc;
 
     use super::{
-        Baseline, BaselineOrigin, BundleStore, BundleStoreError, Check, DecodeError, ForeignStore,
-        ForeignVerifier, PolicyHead, SecondVerifier, SecondVerifierError, StoredBundle, Subcommand,
+        Baseline, BaselineOrigin, BundleStore, BundleStoreError, Check, DecodeError,
+        ForeignAgreement, ForeignStore, ForeignVerifier, PolicyHead, SealAgreement,
+        SealAgreementError, SecondVerifier, SecondVerifierError, StoredBundle, Subcommand,
         UNIX_EPOCH, Verdict, bounded, core, no_verdict_on_panic, unix_seconds,
     };
 
@@ -1186,6 +1317,66 @@ mod tests {
                     b"signature".to_vec(),
                     text.to_owned()
                 )]
+            );
+        }
+    }
+
+    /// An agreement that gives 1 answer.
+    struct Agrees(Result<Vec<u8>, SealAgreementError>);
+
+    impl SealAgreement for Agrees {
+        fn agree(&self, _ephemeral: Vec<u8>) -> Result<Vec<u8>, SealAgreementError> {
+            self.0.clone()
+        }
+    }
+
+    #[test]
+    fn a_foreign_agreement_that_fails_or_answers_other_than_32_bytes_cannot_run_and_32_bytes_cross_as_they_are()
+     {
+        let agree = |answer| {
+            core::SealAgreement::agree(&ForeignAgreement(Arc::new(Agrees(answer))), &[0x04; 65])
+                .map(|agreed| agreed.to_vec())
+        };
+        assert_eq!(
+            agree(Err(SealAgreementError::Failed)),
+            Err(core::AgreementFailed)
+        );
+        for length in [0, 31, 33] {
+            assert_eq!(
+                agree(Ok(vec![0x5a; length])),
+                Err(core::AgreementFailed),
+                "an answer of {length} bytes"
+            );
+        }
+        assert_eq!(agree(Ok(vec![0x5a; 32])), Ok(vec![0x5a; 32]));
+    }
+
+    #[test]
+    fn an_open_seal_step_that_cannot_run_crosses_as_cannot_run_and_never_as_a_refusal() {
+        for what in [
+            core::CannotRun::OwnSealKey,
+            core::CannotRun::Agreement,
+            core::CannotRun::Schema,
+        ] {
+            let refusal = core::OpenSealRefusal::CannotRun(what);
+            assert_eq!(
+                DecodeError::from(&refusal),
+                DecodeError::CannotRun {
+                    message: refusal.to_string()
+                },
+                "{what:?}"
+            );
+        }
+        for refusal in [
+            core::OpenSealRefusal::Framing,
+            core::OpenSealRefusal::Refused(core::SealReason::Seal),
+        ] {
+            assert_eq!(
+                DecodeError::from(&refusal),
+                DecodeError::Refused {
+                    message: refusal.to_string()
+                },
+                "{refusal:?}"
             );
         }
     }

@@ -28,6 +28,7 @@ mod key_wire;
 pub mod keylist;
 pub mod names;
 mod namespaces;
+mod open_seal;
 mod own_admin_key;
 pub mod pairing;
 mod pem;
@@ -54,6 +55,10 @@ pub use description::{Description, Detail, REASON_LIMIT};
 pub use forget_first_publish::ForgetFault;
 pub use head::{BundleHead, PolicyHead};
 pub use key_line::{Curve, KeyFault, KeyIdentity, KeyLine, KeyType};
+pub use open_seal::{
+    AgreementFailed, CannotRun, OPEN_SEAL_LIMIT, OpenSealRefusal, SealAgreement, SealReason,
+    Secret32, open_seal,
+};
 pub use refusal::{
     BundleChainFault, BundleTieFault, CertFault, CertField, ChainFault, EntryFault, Field,
     FrameFault, JoinFault, OwnKeyFault, PreimageFault, Refusal, StoredFault, TextFault, TiedEntry,

@@ -451,6 +451,52 @@ do {
     expect(false, "an anchor of a 31-byte hash is not a DecodeError.Refused: \(error)")
 }
 
+// `open-seal` opens the app's own entry of a seal through the app's key agreement, so the seal key never leaves the
+// Secure Enclave (signer.md, "`seal-pub` and `open-seal`"). The seal is agentdoc.md's open vector, sealed under the
+// `invite_key` of its invite example. The agreement answers `laptop`'s encapsulated key with x(02..02 * enc), the
+// constant that crates/tlmaccess-decode/tests/open_seal.rs asserts, and throws for any other point.
+let agentdocText = String(decoding: try! Data(contentsOf: URL(fileURLWithPath: "../spec/agentdoc.md")), as: UTF8.self)
+let sealLine = agentdocText.split(separator: "\n")
+    .first { $0.hasPrefix("{\"invite_id\":\"1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f\",\"recipients\":") }.map(String.init)!
+
+/// The value of the first string field `field` in `text`.
+func firstString(_ field: String, in text: String) -> String {
+    let start = text.range(of: "\"\(field)\":\"")!.upperBound
+    return String(text[start...].prefix { $0 != "\"" })
+}
+
+let sealInviteKey = Data(firstString("invite_key", in: agentdocText).utf8)
+let laptopSealKey = firstString("key", in: sealLine)
+let laptopEnc = Data(base64Encoded: firstString("sealed", in: sealLine))!.prefix(65)
+let phoneSealKey = firstString("key", in: String(sealLine[sealLine.range(of: "\"device\":\"phone\"")!.upperBound...]))
+
+final class VectorAgreement: SealAgreement {
+    func agree(ephemeral: Data) throws -> Data {
+        guard ephemeral == laptopEnc else { throw SealAgreementError.Failed }
+        return hex("c3a941f043cc44e2f3906bc5b02a09ce92b837c55dd37887e6d7ea7ad51fdacd")
+    }
+}
+
+expect(openSealStdinLimit() == 9_224, "the open-seal limit is \(openSealStdinLimit())")
+do {
+    let nonce = try openSeal(
+        seal: Data(sealLine.utf8), inviteKey: sealInviteKey, ownSealKey: laptopSealKey, agreement: VectorAgreement()
+    )
+    expect(nonce == Data(repeating: 0x11, count: 32), "laptop's entry opens to \(hexString(nonce))")
+} catch {
+    expect(false, "laptop's entry of the open vector did not open: \(error)")
+}
+do {
+    _ = try openSeal(
+        seal: Data(sealLine.utf8), inviteKey: sealInviteKey, ownSealKey: phoneSealKey, agreement: VectorAgreement()
+    )
+    expect(false, "phone's entry opened through an agreement that throws")
+} catch DecodeError.CannotRun(let line) {
+    expect(line.hasPrefix("cannot open this seal: "), "an agreement that throws reads \(line)")
+} catch {
+    expect(false, "an agreement that throws is not a DecodeError.CannotRun: \(error)")
+}
+
 // A device join is signed only for the tenant of the anchor that the app gives (pairing.md, "The device join object"),
 // so an anchor of another tenant must cross the boundary and reach the core. The join is pairing.md's example, and its
 // `key` is the call's own key.

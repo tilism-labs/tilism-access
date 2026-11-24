@@ -20,6 +20,8 @@ workspace = true
 [dependencies]
 tlmaccess-decode = { path = "../tlmaccess-decode" }
 uniffi = { workspace = true }
+# Wipes the foreign agreement's answer of `open_seal` once its bytes are copied out, at the core's release.
+zeroize = { version = "=1.9.2", default-features = false }
 
 [dev-dependencies]
 # The corpus reader that tests/check_signature.rs shares with the core's tests hashes with it, at the core's release.
