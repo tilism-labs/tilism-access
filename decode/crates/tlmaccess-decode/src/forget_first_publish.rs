@@ -29,6 +29,9 @@ pub enum ForgetFault {
     OtherHash,
     /// A `follow` has seen the coordinator publish the baseline, so a second version 1 would fork the account.
     Published,
+    /// The context does not say how this machine came to hold the baseline, so it may be one that `follow` took from an
+    /// anchor, whose forgetting would let `sign-first-publish` take a version 1 that `tilism` chose.
+    NoOrigin,
 }
 
 impl fmt::Display for ForgetFault {
@@ -44,24 +47,30 @@ impl fmt::Display for ForgetFault {
             Self::Published => f.write_str(
                 "the coordinator has published the policy that this machine holds, and a published version 1 is never forgotten",
             ),
+            Self::NoOrigin => f.write_str(
+                "this machine does not say how it came to hold its policy, and only a version 1 that it signed in sign-first-publish is forgotten",
+            ),
         }
     }
 }
 
-/// Whether `origin` says that the coordinator published the baseline: a version that `follow` took from the coordinator,
-/// or one that this Mac signed and a `follow` has matched since. `None` is a baseline that the app says nothing of.
-fn published(origin: Option<&Origin>) -> bool {
-    matches!(
-        origin,
-        Some(Origin::Followed | Origin::Signed { matched: true, .. })
-    )
+/// Whether `origin` lets the baseline be forgotten: only a version that this Mac signed, which no `follow` has matched
+/// since (signer.md, "`forget-first-publish`", step 1). A version that `follow` took, from the coordinator or from an
+/// anchor, and one that a `follow` matched, are published, and with no origin nothing says which it is.
+fn forgettable(origin: Option<&Origin>) -> Result<(), ForgetFault> {
+    match origin {
+        Some(Origin::Signed { matched: false, .. }) => Ok(()),
+        Some(Origin::Followed | Origin::Signed { matched: true, .. }) => {
+            Err(ForgetFault::Published)
+        }
+        None => Err(ForgetFault::NoOrigin),
+    }
 }
 
 /// Decodes `forget-first-publish` for `hash`, as the caller was given it. It opens the baseline as `sign-publish` does,
 /// with the same checks of the key, and then refuses before any prompt unless the baseline is version 1, `hash` is its
-/// hash (written as a document writes a `previous`), and no `follow` has seen it published. A baseline whose origin the
-/// context does not give is taken as unpublished, so the app must give it. It describes the approval with the spec's
-/// sentence, and signs nothing.
+/// hash (written as a document writes a `previous`), and the context's origin says that this Mac signed it and no
+/// `follow` has seen it published. It describes the approval with the spec's sentence, and signs nothing.
 ///
 /// # Errors
 ///
@@ -84,9 +93,7 @@ pub(crate) fn decode(context: &Context, hash: &str) -> Result<Decoded, Refusal> 
     if hash != stored {
         return Err(forget(ForgetFault::OtherHash));
     }
-    if published(context.baseline_origin()) {
-        return Err(forget(ForgetFault::Published));
-    }
+    forgettable(context.baseline_origin()).map_err(forget)?;
     let description = Description::new(
         Text::fixed("forget the first policy you signed"),
         Text::fixed("Forget first policy"),

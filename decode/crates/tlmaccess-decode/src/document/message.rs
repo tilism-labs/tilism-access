@@ -77,6 +77,23 @@ impl Document {
     pub(crate) fn key_line(&self, field: &str, why: &'static str) -> Result<KeyLine, Refusal> {
         KeyLine::parse(self.string(field)?).map_err(|_| self.refuse(why))
     }
+
+    /// Each object of the array in the field `field`, in the document's order, typed by `read`. A read that the schema
+    /// does not allow is a bug of the describer, as for every other accessor.
+    pub(crate) fn objects<'a, T>(
+        &'a self,
+        field: &str,
+        read: impl Fn(&'a Object) -> Result<T, canonical::Error>,
+    ) -> Result<Vec<T>, Refusal> {
+        let fault = |error: canonical::Error| fault(self.namespace, &error);
+        self.object
+            .list(field)
+            .map_err(fault)?
+            .iter()
+            .map(|value| read(value.as_object()?))
+            .collect::<Result<_, _>>()
+            .map_err(fault)
+    }
 }
 
 /// The refusal of a failed read of a message of `namespace`. A document that breaks a rule is malformed, and a read that

@@ -24,7 +24,8 @@ pub use role::Role;
 pub(crate) use keys::{Claimed, SYNC_KEY_TYPES, require_type};
 pub(crate) use message::{Document, decoded};
 pub(crate) use owner_keys::{
-    ADMIN_KEYS, READ_KEYS, check_labels, check_seal_keys, claim_keys, read_admin_key, read_read_key,
+    ADMIN_KEYS, ADMIN_KINDS, MAX_KEYS, READ_KEY_TYPES, READ_KEYS, RECOVERY_KIND, check_labels,
+    check_seal_keys, claim_keys, read_admin_key, read_read_key,
 };
 pub(crate) use role::{FIELDS as ROLE_FIELDS, read as read_role};
 pub(crate) use rules::{

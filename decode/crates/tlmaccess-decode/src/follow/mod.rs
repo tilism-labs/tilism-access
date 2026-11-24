@@ -5,7 +5,9 @@
 //! and stores what the answer says. The steps of signer.md are:
 //!
 //! 1. `frame` holds the request to its framing and its caps before anything is decoded.
-//! 2. With no baseline, an empty request answers `policy none` and any other is refused.
+//! 2. With no baseline and no anchor, an empty request answers `policy none` and any other is refused. With an anchor
+//!    ([`follow_anchor`]), an empty request answers `anchor`, and otherwise `anchor` takes the first policy entry as the
+//!    baseline when it is the policy that the anchor names.
 //! 3. `chain` walks the policy entries from the baseline, verifying each with the admin keys of the version before it.
 //!    The baseline moves to an entry only after both checks of its signatures, the decoder's own and the app's
 //!    [`SecondVerifier`], have passed.
@@ -23,6 +25,7 @@
 //! baseline, `need` and the policy describer's change report give what each crossed version needs and changed,
 //! `sshsig::accepted_quorum` verifies the signatures, and `Head` hashes and names the documents.
 
+mod anchor;
 mod bases;
 mod chain;
 mod delegated;
@@ -36,8 +39,9 @@ use crate::head::{BundleHead, PolicyHead};
 use crate::names::hash_text;
 use crate::text::Text;
 
+pub use anchor::{Anchor, AnchorFault};
 pub use frame::FOLLOW_LIMIT;
-pub use refusal::{ChainStop, FollowRefusal, FramingFault, SignatureFault};
+pub use refusal::{AnchorStop, ChainStop, FollowRefusal, FramingFault, SignatureFault};
 pub use verify::{SecondVerifier, Verdict};
 
 /// The policy that a helper holds as its baseline, and how it came to hold it.
@@ -157,10 +161,22 @@ pub struct Followed {
     crossed: Vec<Crossed>,
     replaced: Option<Replaced>,
     bases: Vec<Base>,
+    /// The anchor that the call started from, which [`follow`] never has.
+    anchor: Option<Anchor>,
     refusal: Option<FollowRefusal>,
 }
 
 impl Followed {
+    /// The anchor that [`Followed::baseline`] came from, when this call took the baseline from it (step 2). The app keeps
+    /// its 3 values with the baseline, clears the anchor that it held and clears the values when it clears the baseline
+    /// (signer.md, "Notation"). It is set after a refusal of an entry after the anchor's, because the anchor's entry was
+    /// still taken. It is `None` when the call started from a baseline, and when it started from an anchor and took no
+    /// policy, in which case the app still holds the anchor.
+    #[must_use]
+    pub fn from_anchor(&self) -> Option<&Anchor> {
+        self.baseline.as_ref().and(self.anchor.as_ref())
+    }
+
     /// The baseline after the call, which the app stores, and `None` when there is none. A refusal at version N leaves
     /// the baseline that the entries before N reached.
     #[must_use]
@@ -201,22 +217,31 @@ impl Followed {
         self.refusal.as_ref()
     }
 
-    /// The answer line of step 8, `policy <version> <hash>` or `policy none`, which the helper prints when the call
-    /// passed. It is `None` after a refusal, which exits with the refusal's text instead.
+    /// The answer line of step 8, which the helper prints when the call passed: `policy <version> <hash>` for the
+    /// baseline after the call, `anchor <version> <hash>` for an anchor that took no policy, or `policy none`. It is
+    /// `None` after a refusal, which exits with the refusal's text instead.
     #[must_use]
     pub fn answer(&self) -> Option<String> {
         if self.refusal.is_some() {
             return None;
         }
-        Some(match &self.baseline {
-            Some(baseline) => format!(
+        Some(match (&self.baseline, &self.anchor) {
+            (Some(baseline), _) => format!(
                 "policy {} {}",
                 baseline.head.version(),
                 hash_text(baseline.head.hash())
             ),
-            None => "policy none".to_owned(),
+            (None, Some(anchor)) => anchor.answer(),
+            (None, None) => "policy none".to_owned(),
         })
     }
+}
+
+/// Where a call starts: the baseline that the app holds, or none, or the anchor that it holds in place of a baseline.
+#[derive(Clone, Copy)]
+enum Start<'a> {
+    Baseline(Option<&'a Baseline>),
+    Anchor(&'a Anchor),
 }
 
 /// Follows the policy chain from `baseline` through the entries of `stdin`, and reads the grants entries after them.
@@ -233,30 +258,58 @@ pub fn follow(
     stdin: &[u8],
     verifier: &dyn SecondVerifier,
 ) -> Followed {
+    followed(Start::Baseline(baseline), stdin, verifier)
+}
+
+/// [`follow`] for an app that holds `anchor` and no baseline. An empty request answers `anchor`. Any other request is
+/// refused, naming the anchor's version, unless its first policy entry hashes to the anchor's hash and is a policy at the
+/// anchor's version for the anchor's tenant. That entry then becomes the baseline without its signatures being verified,
+/// the walk goes on from it through the rest of the request as [`follow`]'s does, and [`Followed::from_anchor`] gives
+/// the anchor back for the app to store with the baseline.
+#[must_use]
+pub fn follow_anchor(anchor: &Anchor, stdin: &[u8], verifier: &dyn SecondVerifier) -> Followed {
+    followed(Start::Anchor(anchor), stdin, verifier)
+}
+
+fn followed(start: Start<'_>, stdin: &[u8], verifier: &dyn SecondVerifier) -> Followed {
     let mut progress = Progress::default();
-    let refusal = run(&mut progress, baseline, stdin, verifier).err();
+    let refusal = run(&mut progress, start, stdin, verifier).err();
+    let (given, anchor) = match start {
+        Start::Baseline(baseline) => (baseline, None),
+        Start::Anchor(anchor) => (None, Some(anchor.clone())),
+    };
     Followed {
         // A baseline that could not be opened is still the baseline that the app holds.
         baseline: progress
             .held
             .map(Held::into_baseline)
-            .or_else(|| baseline.cloned()),
+            .or_else(|| given.cloned()),
         moved: progress.moved,
         crossed: progress.crossed,
         replaced: progress.replaced,
         bases: progress.bases,
+        anchor,
         refusal,
     }
 }
 
 fn run<'a>(
     progress: &mut Progress<'a>,
-    baseline: Option<&'a Baseline>,
+    start: Start<'a>,
     stdin: &[u8],
     verifier: &dyn SecondVerifier,
 ) -> Result<(), FollowRefusal> {
     let entries = frame::read(stdin).map_err(FollowRefusal::Framing)?;
-    progress.held = baseline.map(Held::open).transpose()?;
+    let mut policies = entries.policy.as_slice();
+    match start {
+        Start::Baseline(baseline) => progress.held = baseline.map(Held::open).transpose()?,
+        Start::Anchor(_) if entries.is_empty() => return Ok(()),
+        Start::Anchor(anchor) => {
+            anchor::take(progress, anchor, policies.first())?;
+            // The entry that the anchor names is the baseline now, so the walk starts after it.
+            policies = policies.get(1..).unwrap_or_default();
+        }
+    }
     if progress.held.is_none() {
         return if entries.is_empty() {
             Ok(())
@@ -264,7 +317,7 @@ fn run<'a>(
             Err(FollowRefusal::NoBaseline)
         };
     }
-    chain::walk(progress, &entries.policy, verifier)?;
+    chain::walk(progress, policies, verifier)?;
     if let Some(held) = &progress.held {
         progress.bases = bases::read(held.stored.doc(), &entries.grants, verifier);
     }

@@ -5,6 +5,7 @@ use std::fmt;
 
 use crate::batch::FramingFault;
 use crate::canonical;
+use crate::follow::AnchorFault;
 use crate::forget_first_publish::ForgetFault;
 use crate::grants;
 use crate::key_line::KeyFault;
@@ -178,6 +179,37 @@ pub enum ChainFault {
     /// has no rule for it, because it is the decoder's own: a first document becomes the head, and the head's tenant is
     /// the tenant of every token that the read key then signs with no prompt.
     EnrolledTenant,
+    /// No policy is stored, and this device holds an anchor (signer.md, "`read-token`"). Its first baseline comes only
+    /// from the anchor, by `follow` (signer.md, "`follow`", step 2), so a policy signed beside the anchor would be a
+    /// first baseline that `tilism` chose. `sign-first-publish` refuses it by signer.md's step 2, and a plain `sign`
+    /// of a policy for the same reason.
+    AnchorHeld,
+}
+
+/// Why a device join is refused for what this device holds, whatever the join's own fields say (pairing.md, "The device
+/// join object").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JoinFault {
+    /// This device holds a baseline. A new device signs its join before `follow` takes its anchor, and a rerun resends
+    /// the stored join and never signs a new one, so a device with a baseline has no join to sign.
+    BaselineHeld,
+    /// The join is for another tenant than the anchor that this device holds, whose tenant the owner compared with the
+    /// inviting device's (signer.md, "`read-token`"). The join's tenant is in its grammar, and so is the anchor's.
+    Tenant { join: Quoted, anchor: Quoted },
+}
+
+impl fmt::Display for JoinFault {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::BaselineHeld => f.write_str(
+                "this device holds a policy, and a device signs its join only before follow takes its first policy, because a rerun resends the stored join",
+            ),
+            Self::Tenant { join, anchor } => write!(
+                f,
+                "it joins tenant {join}, and the anchor that this device holds, which the owner compared, is tenant {anchor}"
+            ),
+        }
+    }
 }
 
 /// Which policy lacks this device's own key among its admin keys, so that a signature of the admin key could not be
@@ -416,6 +448,15 @@ pub enum Refusal {
     /// The key list is not byte for byte the list of the policy that it is tied to, so its tenant, its version, its
     /// policy hash, or its keys or their order are not the policy's.
     KeyListTie(TiedPolicy),
+    /// This machine holds no policy, and the inviting device holds a device invite to its verified head before it signs:
+    /// the invite's label is no admin key's and the head has room for 1 more device (pairing.md, "The device invite
+    /// object"). That head is also the version that the new device anchors on, which the owner is shown.
+    DeviceInviteNoPolicy,
+    /// A device join that this device's state refuses (pairing.md, "The device join object"), which answers inside a
+    /// [`Refusal::Batch`] with signer.md's `refusing to sign this join`.
+    DeviceJoin(JoinFault),
+    /// The values that the app gave as the anchor that this device holds are not an anchor that a device token spells.
+    Anchor(AnchorFault),
     /// The message is not a revocation record that the reader accepts, or it is a record that the stored policy does not
     /// let its role revoke.
     Revocation(revocation::Fault),
@@ -547,6 +588,11 @@ impl Refusal {
             Self::KeyList(fault) => write!(f, "the key list is refused as {fault}"),
             Self::KeyListNoPolicy => f.write_str(
                 "the key list is refused: this machine has signed no policy, and a list is signed only beside the policy that it is built from, which this machine cannot fetch and chain",
+            ),
+            Self::DeviceJoin(fault) => write!(f, "{fault}"),
+            Self::Anchor(fault) => write!(f, "the anchor that this device holds is refused: {fault}"),
+            Self::DeviceInviteNoPolicy => f.write_str(
+                "the device invite is refused: this machine holds no policy, and an invite is signed only against the policy whose labels and devices it is held to and whose version the new device anchors on",
             ),
             Self::KeyListTie(policy) => write!(
                 f,
@@ -706,6 +752,9 @@ impl fmt::Display for ChainFault {
             Self::Expired => "it expires at or before the helper's clock",
             Self::EnrolledTenant => {
                 "this machine has signed no policy, and it is for another tenant than the one this device is enrolled in"
+            }
+            Self::AnchorHeld => {
+                "this machine holds an anchor and no policy, and its first policy is the one that follow takes from the anchor"
             }
         })
     }

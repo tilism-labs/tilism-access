@@ -16,6 +16,7 @@ use std::fs;
 use common::{MANIFEST_LIMITS, corpus, corpus_key, manifest};
 use sha2::{Digest, Sha256};
 use tlmaccess_decode::canonical::{Field, Limits, Object, Schema, read};
+use tlmaccess_decode::follow::Origin;
 use tlmaccess_decode::policy::{NAMESPACE, Policy};
 use tlmaccess_decode::{
     Context, Decoded, KeyLine, KeyRole, PolicyHead, Refusal, Subcommand, ToSign, decode,
@@ -219,7 +220,16 @@ fn context(case: &Object) -> Result<Context, String> {
         .version;
     let head = PolicyHead::new(version, &Sha256::digest(&baseline), baseline)
         .map_err(|err| err.to_string())?;
-    Ok(context.with_policy(head))
+    let context = context.with_policy(head);
+    // A context has no origin field, and only forget-first-publish reads one. The family's version 1 is the first
+    // policy that this helper signed and no follow has matched, the only one that signer.md lets it forget.
+    if version != 1 {
+        return Ok(context);
+    }
+    Ok(context.with_baseline_origin(Origin::Signed {
+        before: None,
+        matched: false,
+    }))
 }
 
 fn hold_accept(

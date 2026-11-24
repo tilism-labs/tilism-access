@@ -174,12 +174,12 @@ fn in_full(report: &Report, why: NoBase) -> Text {
             "Nothing stored on this Mac is what it follows or replaces, so everything in it is new."
         }
     };
-    let keys = counted(
+    let keys = counted_sentence(
         " It brings in ",
         ("key", "keys"),
         report.noted(Action::Added),
     );
-    let roots = counted(
+    let roots = counted_sentence(
         " It opens ",
         (
             "way in to an account that reaches root",
@@ -196,7 +196,7 @@ fn in_full(report: &Report, why: NoBase) -> Text {
 
 /// A sentence that counts `items` and names them, with `noun` as the singular and the plural, or nothing when there are
 /// none.
-fn counted(
+fn counted_sentence(
     start: &'static str,
     noun: (&'static str, &'static str),
     items: Vec<Text>,

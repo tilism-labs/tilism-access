@@ -25,6 +25,7 @@ use publish_kit::{
 use sha2::{Digest, Sha256};
 use stdin::{preimage, string};
 use tlmaccess_decode::canonical::Limits;
+use tlmaccess_decode::follow::Anchor;
 use tlmaccess_decode::{
     BATCH_LIMIT, BundleHead, BundleTieFault, CertFault, ChainFault, Context, Decoded, FramingFault,
     KeyRole, OwnKeyFault, PolicyHead, PublishFault, Quoted, Refusal, Subcommand, TiedField,
@@ -1215,7 +1216,7 @@ fn a_first_publish_is_described_once_naming_every_key_and_signs_every_document_i
 }
 
 #[test]
-fn a_first_publish_is_refused_unless_it_is_version_1_of_a_machine_with_no_policy_and_its_own_key_list()
+fn a_first_publish_is_refused_unless_it_is_version_1_of_a_machine_with_no_policy_or_anchor_and_its_own_key_list()
  {
     let world = World::new();
     let admin = &world.admin;
@@ -1247,6 +1248,14 @@ fn a_first_publish_is_refused_unless_it_is_version_1_of_a_machine_with_no_policy
             world.context(),
             world.first_pair(),
             publish(PublishFault::BaselineHeld),
+        ),
+        (
+            "an anchor held",
+            world.first_context().with_anchor(
+                Anchor::new(TENANT, 1, &Sha256::digest(world.v1.as_bytes())).expect("an anchor"),
+            ),
+            world.first_pair(),
+            Want::Cause(Refusal::Chain(ChainFault::AnchorHeld)),
         ),
         (
             "version 2",

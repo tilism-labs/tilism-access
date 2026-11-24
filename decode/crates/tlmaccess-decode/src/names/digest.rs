@@ -12,7 +12,7 @@ const CA_PIN_PREFIX: &str = "ca-sha256:";
 const DIGEST_DIGITS: usize = 64;
 
 /// Whether `digits` is exactly the 64 lower-case hexadecimal digits of a SHA-256 digest.
-fn is_digest(digits: &str) -> bool {
+pub(crate) fn is_digest(digits: &str) -> bool {
     digits.len() == DIGEST_DIGITS && is_lower_hex(digits)
 }
 

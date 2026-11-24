@@ -105,7 +105,7 @@ let ownKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBG3c9B02GKG5KwL91+XmbQZXmD7Oi
 
 do {
     let decoded = try decode(
-        subcommand: .sign(messageStdin: true), role: .admin, ownKey: ownKey, policy: nil, baselineOrigin: nil, tenant: nil, bundles: UnreadableStore(), certificateRecord: [],
+        subcommand: .sign(messageStdin: true), role: .admin, ownKey: ownKey, policy: nil, baselineOrigin: nil, tenant: nil, anchor: nil, bundles: UnreadableStore(), certificateRecord: [],
         stdin: stdin(digest: digest)
     )
     let description = decoded.description()
@@ -171,7 +171,7 @@ for refusal in refusals {
     do {
         _ = try decode(
             subcommand: .sign(messageStdin: true), role: .admin, ownKey: refusal.ownKey, policy: refusal.policy,
-            baselineOrigin: nil, tenant: refusal.tenant, bundles: nil, certificateRecord: [], stdin: refusal.stdin
+            baselineOrigin: nil, tenant: refusal.tenant, anchor: nil, bundles: nil, certificateRecord: [], stdin: refusal.stdin
         )
         expect(false, "\(refusal.name) was described")
     } catch DecodeError.Refused(let line) {
@@ -252,7 +252,7 @@ let grantsRefusals: [(name: String, policy: PolicyHead?, bundles: BundleStore?, 
 for refusal in grantsRefusals {
     do {
         _ = try decode(
-            subcommand: .sign(messageStdin: true), role: .admin, ownKey: ownKey, policy: refusal.policy, baselineOrigin: nil, tenant: nil,
+            subcommand: .sign(messageStdin: true), role: .admin, ownKey: ownKey, policy: refusal.policy, baselineOrigin: nil, tenant: nil, anchor: nil,
             bundles: refusal.bundles, certificateRecord: [], stdin: grantsStdin
         )
         expect(false, "\(refusal.name) was described")
@@ -265,7 +265,7 @@ for refusal in grantsRefusals {
 
 do {
     let decoded = try decode(
-        subcommand: .sign(messageStdin: true), role: .admin, ownKey: ownKey, policy: policyHead, baselineOrigin: nil, tenant: nil,
+        subcommand: .sign(messageStdin: true), role: .admin, ownKey: ownKey, policy: policyHead, baselineOrigin: nil, tenant: nil, anchor: nil,
         bundles: EmptyStore(), certificateRecord: [], stdin: grantsStdin
     )
     expect(decoded.description().reason == "publish grants for s1 in full", "reason is \(decoded.description().reason)")
@@ -333,7 +333,7 @@ let publishStdin = [
 
 do {
     let decoded = try decode(
-        subcommand: .signPublish, role: .admin, ownKey: ownKey, policy: policyHead, baselineOrigin: nil, tenant: nil,
+        subcommand: .signPublish, role: .admin, ownKey: ownKey, policy: policyHead, baselineOrigin: nil, tenant: nil, anchor: nil,
         bundles: EmptyStore(), certificateRecord: [], stdin: publishStdin
     )
     expect(decoded.description().kind == "Publish", "kind is \(decoded.description().kind)")
@@ -354,7 +354,7 @@ do {
     expect(decoded.publishDigest() == sha256(framedBundles), "the publish digest holds the pair and the bundles")
     // With no bundle, the digest frames the policy pair and the key list pair as they came.
     let pairOnly = try decode(
-        subcommand: .signPublish, role: .admin, ownKey: ownKey, policy: policyHead, baselineOrigin: nil, tenant: nil,
+        subcommand: .signPublish, role: .admin, ownKey: ownKey, policy: policyHead, baselineOrigin: nil, tenant: nil, anchor: nil,
         bundles: EmptyStore(), certificateRecord: [], stdin: policyPair + keyListPair
     )
     expect(pairOnly.publishDigest() == sha256(policyPair + keyListPair), "the publish digest")
@@ -365,7 +365,7 @@ do {
 // A policy with no stored one is a tenant's first, which brings in the key of each agent for the owner to pair.
 do {
     let first = try decode(
-        subcommand: .sign(messageStdin: true), role: .admin, ownKey: ownKey, policy: nil, baselineOrigin: nil, tenant: nil,
+        subcommand: .sign(messageStdin: true), role: .admin, ownKey: ownKey, policy: nil, baselineOrigin: nil, tenant: nil, anchor: nil,
         bundles: EmptyStore(), certificateRecord: [],
         stdin: stdin(digest: sha512(policyText), namespace: "tlmaccess-policy", message: policyText)
     )
@@ -386,7 +386,7 @@ expect(
 )
 do {
     _ = try decode(
-        subcommand: .signPublish, role: .admin, ownKey: ownKey, policy: policyHead, baselineOrigin: nil, tenant: nil,
+        subcommand: .signPublish, role: .admin, ownKey: ownKey, policy: policyHead, baselineOrigin: nil, tenant: nil, anchor: nil,
         bundles: EmptyStore(), certificateRecord: [], stdin: Data(count: Int(batchStdinLimit()) + 1)
     )
     expect(false, "a publish one byte over the limit was described")
@@ -398,6 +398,83 @@ do {
     )
 } catch {
     expect(false, "a publish over the limit is not a DecodeError.Refused: \(error)")
+}
+
+// A helper that holds an anchor and no baseline takes the corpus policy as its first baseline when the policy is the one
+// that the anchor names (signer.md, "`follow`", step 2). The anchor's entry is taken by its hash, and its signature is
+// not verified, so a verifier that refuses everything shows that no signature was checked.
+final class RefusingVerifier: SecondVerifier {
+    func verify(namespace: String, message: Data, signature: Data, allowedKey: String) throws -> Verdict {
+        .refused
+    }
+}
+
+let anchor = Anchor(tenant: policyTenant, version: 1, hash: sha256(policyText))
+let policyHash = "sha256:" + hexString(sha256(policyText))
+// 1 entry: the policy as a chunk, then 1 chunk that holds its 1 signature as a chunk.
+let anchorEntry = sshString(policyText) + sshString(sshString(corpus("policydoc/sig/policy-accept-base.sig")))
+do {
+    let held = try followAnchor(anchor: anchor, stdin: Data(), verifier: RefusingVerifier())
+    expect(
+        held.answer == "anchor 1 \(policyHash)" && held.baseline == nil && held.fromAnchor == nil,
+        "an empty request to an anchor answers \(String(describing: held.answer))"
+    )
+    let taken = try followAnchor(anchor: anchor, stdin: anchorEntry, verifier: RefusingVerifier())
+    expect(taken.refusal == nil, "the anchor's policy was refused: \(String(describing: taken.refusal))")
+    expect(taken.answer == "policy 1 \(policyHash)", "the anchor's policy answers \(String(describing: taken.answer))")
+    expect(
+        taken.baseline == Baseline(head: policyHead, origin: .followed) && taken.fromAnchor == anchor && taken.moved,
+        "the anchor's policy is the baseline, from the anchor"
+    )
+    let otherVersion = Anchor(tenant: policyTenant, version: 2, hash: sha256(policyText))
+    let refused = try followAnchor(anchor: otherVersion, stdin: anchorEntry, verifier: RefusingVerifier())
+    expect(
+        refused.refusal
+            == "refusing to follow: the anchor's policy version 2 has its hash in the first policy entry, which is a policy at another version"
+            && refused.baseline == nil && refused.answer == nil,
+        "an anchor at another version reads \(String(describing: refused.refusal))"
+    )
+} catch {
+    expect(false, "follow from an anchor threw: \(error)")
+}
+do {
+    _ = try followAnchor(
+        anchor: Anchor(tenant: policyTenant, version: 1, hash: Data(count: 31)), stdin: Data(), verifier: RefusingVerifier()
+    )
+    expect(false, "an anchor whose hash is 31 bytes was taken")
+} catch DecodeError.Refused(let line) {
+    expect(
+        line == "refusing to follow: the anchor that the app holds cannot be used, its hash is not 32 bytes",
+        "an anchor of a 31-byte hash reads \(line)"
+    )
+} catch {
+    expect(false, "an anchor of a 31-byte hash is not a DecodeError.Refused: \(error)")
+}
+
+// A device join is signed only for the tenant of the anchor that the app gives (pairing.md, "The device join object"),
+// so an anchor of another tenant must cross the boundary and reach the core. The join is pairing.md's example, and its
+// `key` is the call's own key.
+let joinText = String(decoding: try! Data(contentsOf: URL(fileURLWithPath: "../spec/pairing.md")), as: UTF8.self)
+    .split(separator: "\n").first { $0.hasPrefix("{\"invite_id\":\"3f3f") }.map(String.init)!
+let joinKeyStart = joinText.range(of: "\"key\":\"")!.upperBound
+let joinKey = String(joinText[joinKeyStart...].prefix { $0 != "\"" })
+let joinMessage = Data(joinText.utf8)
+let joinTenant = "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77"
+do {
+    _ = try decode(
+        subcommand: .sign(messageStdin: true), role: .admin, ownKey: joinKey, policy: nil, baselineOrigin: nil, tenant: nil,
+        anchor: Anchor(tenant: otherTenant, version: 7, hash: Data(repeating: 0xab, count: 32)), bundles: nil,
+        certificateRecord: [], stdin: stdin(digest: sha512(joinMessage), namespace: "tlmaccess-device-join", message: joinMessage)
+    )
+    expect(false, "a device join for another tenant than the anchor's was described")
+} catch DecodeError.Refused(let line) {
+    expect(
+        line == "refusing to sign this join: it joins tenant \"\(joinTenant)\", and the anchor that "
+            + "this device holds, which the owner compared, is tenant \"\(otherTenant)\"",
+        "a device join for another tenant than the anchor's reads \(line)"
+    )
+} catch {
+    expect(false, "a device join for another tenant than the anchor's is not a DecodeError.Refused: \(error)")
 }
 
 if failures > 0 {

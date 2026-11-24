@@ -18,6 +18,7 @@ use common::{
 use sha2::{Digest, Sha256};
 use stdin::stdin;
 use tlmaccess_decode::canonical::{Limits, read};
+use tlmaccess_decode::follow::Anchor;
 use tlmaccess_decode::policy::FIELDS;
 use tlmaccess_decode::{
     ChainFault, Context, Decoded, KeyLine, KeyRole, PolicyHead, REASON_LIMIT, Refusal, StoredFault,
@@ -2053,6 +2054,33 @@ fn a_first_policy_is_for_the_enrolled_tenant_when_the_device_has_one() {
         })
         .collect();
     all_rows_hold(&failures);
+}
+
+/// A device that holds an anchor takes its first baseline only from the anchor, by `follow` (signer.md, "`follow`",
+/// step 2), so it signs no policy with nothing stored, even the one that the anchor names.
+#[test]
+fn a_policy_with_nothing_stored_is_refused_while_the_device_holds_an_anchor() {
+    let base = base();
+    let key = KeyLine::parse(&corpus_key("ed25519")).expect("a corpus key line");
+    let anchor = Anchor::new(
+        "0b1f4c9e-7a3d-4e52-9c86-3d2a1f0e5b74",
+        1,
+        &Sha256::digest(base.as_bytes()),
+    )
+    .expect("an anchor");
+    let context = Context::new(KeyRole::Admin, &key, FRESH).with_anchor(anchor);
+    let got = decode(
+        Subcommand::Sign {
+            message_stdin: true,
+        },
+        &context,
+        &stdin(NAMESPACE, base.as_bytes()),
+    );
+    assert_eq!(
+        got.err(),
+        Some(Refusal::Chain(ChainFault::AnchorHeld)),
+        "the anchor's own policy, signed with nothing stored"
+    );
 }
 
 /// A row of the stored policies that are refused: its name, the head, and what the refusal has to be.

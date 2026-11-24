@@ -39,8 +39,8 @@ pub use audience::{Audience, check_audience};
 pub use command::{
     check_cert_id, check_command, check_line_command, check_printable_text, check_sudo_command,
 };
-pub(crate) use digest::hash_text;
 pub use digest::{PinKind, check_hash, check_pin};
+pub(crate) use digest::{hash_text, is_digest};
 pub use host::{check_host_name, check_server_name, check_target};
 pub use identifier::{check_hex16, check_tenant_uuid};
 pub use procedure::check_procedure;

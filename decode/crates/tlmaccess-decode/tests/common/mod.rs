@@ -285,3 +285,18 @@ pub fn strings(items: &[&str]) -> String {
     let items: Vec<String> = items.iter().map(|item| quoted(item)).collect();
     format!("[{}]", items.join(","))
 }
+
+/// The JSON of an invite's `commits` with 1 entry for each device, each with the commitment 64 `0`s.
+pub fn commits<S: AsRef<str>>(devices: &[S]) -> String {
+    let entries: Vec<String> = devices
+        .iter()
+        .map(|device| {
+            format!(
+                r#"{{"commit":"{}","device":"{}"}}"#,
+                "0".repeat(64),
+                device.as_ref()
+            )
+        })
+        .collect();
+    format!("[{}]", entries.join(","))
+}

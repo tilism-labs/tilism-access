@@ -15,12 +15,20 @@ use tlmaccess_decode::{
 
 const FORGET: &str = "refusing to forget the first policy";
 
+/// The context of the kit's admin key holding version 1, which this Mac signed and no `follow` has matched.
+fn unpublished(world: &World) -> Context {
+    world.context().with_baseline_origin(Origin::Signed {
+        before: None,
+        matched: false,
+    })
+}
+
 #[test]
 fn forget_first_publish_is_described_for_the_stored_first_policy_and_signs_nothing() {
     let world = World::new();
     let hash = hash_text(world.v1.as_bytes());
     let subcommand = Subcommand::ForgetFirstPublish { hash: hash.clone() };
-    let decoded = decode(subcommand, &world.context(), b"").expect("version 1 with this hash");
+    let decoded = decode(subcommand, &unpublished(&world), b"").expect("version 1 with this hash");
     assert_eq!(decoded.to_sign(), []);
     assert_eq!(
         decoded.description().headline(),
@@ -94,6 +102,12 @@ fn forget_first_publish_is_refused_before_any_prompt_unless_the_admin_key_holds_
             v1_hash.clone(),
             Refusal::Forget(ForgetFault::Published),
         ),
+        (
+            "a version 1 whose origin the app does not give",
+            world.context(),
+            v1_hash.clone(),
+            Refusal::Forget(ForgetFault::NoOrigin),
+        ),
     ];
     let mut rows = Rows::default();
     for (name, context, hash, cause) in cases {
@@ -104,14 +118,15 @@ fn forget_first_publish_is_refused_before_any_prompt_unless_the_admin_key_holds_
         };
         rows.is(name, &got, &Some(want));
     }
-    let unpublished = world.context().with_baseline_origin(Origin::Signed {
-        before: None,
-        matched: false,
-    });
     let hash = v1_hash;
     rows.is(
         "a version 1 that this Mac signed and no follow has matched",
-        &decode(Subcommand::ForgetFirstPublish { hash }, &unpublished, b"").is_ok(),
+        &decode(
+            Subcommand::ForgetFirstPublish { hash },
+            &unpublished(&world),
+            b"",
+        )
+        .is_ok(),
         &true,
     );
     rows.end();

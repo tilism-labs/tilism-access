@@ -469,18 +469,26 @@ fn unix_seconds(at: SystemTime) -> Result<i64, core::Refusal> {
 /// certificate only when that key is the certificate's signature key. The core reads the time from the system clock
 /// of this call, so that the app cannot pass a time that it chose.
 ///
-/// `policy` is the policy that the app last signed, or `None` when it has signed none. The core describes a policy
-/// document as the change against it, and refuses a `policy` that is not what its hash and version say.
+/// `policy` is the app's baseline, whether this Mac signed it or [`follow`] or [`follow_anchor`] took it, or `None`
+/// when it holds none. The app passes its stored baseline whatever its origin, because `sign-first-publish` refuses
+/// only while a baseline is given. The core describes a policy document as the change against it, and refuses a
+/// `policy` that is not what its hash and version say.
 ///
 /// `baseline_origin` is how the app came to hold `policy` (the `origin` of its stored [`Baseline`]), or `None` when it
-/// says nothing of it. Only `forget-first-publish` reads it, and it refuses a baseline that the coordinator published:
-/// one that `follow` took, or one that this Mac signed and a `follow` has matched. With `None` the baseline is taken as
-/// unpublished, so the app gives the origin whenever it holds a policy.
+/// says nothing of it. Only `forget-first-publish` reads it, and it forgets only a baseline that this Mac signed and no
+/// `follow` has matched. It refuses one that `follow` took, from the coordinator or from an anchor, and it refuses
+/// `None`, so the app gives the origin whenever it holds a policy.
 ///
 /// `tenant` is the coordinator's ID of the tenant that this device is enrolled in, a UUID of 36 bytes in lower case, or
 /// `None` when the app has none. A read or call token is signed only for the tenant of the `policy` when there is one,
 /// and otherwise only for `tenant`. When both are given and differ, no token is signed, and with neither the read key
 /// signs none. A first policy is refused when `tenant` is given and the policy is for another tenant.
+///
+/// `anchor` is the anchor that the app holds in place of a baseline, which `read-token` took from the owner, or `None`
+/// when it holds none (see [`Anchor`] for what the app keeps of it). A device join is signed only for the anchor's
+/// tenant, and with `None` its tenant is shown and not compared. A device join is never signed while `policy` is
+/// given, because a rerun resends the stored join. With an anchor and no `policy`, a policy document and
+/// `sign-first-publish` are refused, because the first baseline comes only from the anchor, by [`follow_anchor`].
 ///
 /// `bundles` is where the app keeps the base of each server, or `None` when it keeps none. The core asks it for the
 /// document of the server that a grants document is for, once it has read the server, and describes the document as the
@@ -496,8 +504,9 @@ fn unix_seconds(at: SystemTime) -> Result<i64, core::Refusal> {
 ///
 /// Returns [`DecodeError::Refused`] for anything the core refuses, for an `own_key` that is not a key line, which the
 /// core refuses as `Refusal::OwnKey`, for a `policy` or a `baseline_origin` whose hash is not 32 bytes, for a `tenant`
-/// that is not a UUID, which is `Refusal::TenantId`, for a clock that holds no time since 1970, which is `Refusal::Clock`, and for a
-/// `bundles` that fails or gives a document whose hash is not 32 bytes, which is `Refusal::BundleStore` and
+/// that is not a UUID, which is `Refusal::TenantId`, for an `anchor` whose tenant is not a UUID or whose hash is not
+/// 32 bytes, which is `Refusal::Anchor`, for a clock that holds no time since 1970, which is `Refusal::Clock`, and
+/// for a `bundles` that fails or gives a document whose hash is not 32 bytes, which is `Refusal::BundleStore` and
 /// `Refusal::StoredBundle`, and for a `certificate_record` of a hash that is not 32 bytes, which is
 /// `Refusal::CertificateRecord`.
 #[uniffi::export]
@@ -516,6 +525,7 @@ pub fn decode(
     policy: Option<PolicyHead>,
     baseline_origin: Option<BaselineOrigin>,
     tenant: Option<String>,
+    anchor: Option<Anchor>,
     bundles: Option<Arc<dyn BundleStore>>,
     certificate_record: Vec<Vec<u8>>,
     stdin: Vec<u8>,
@@ -538,6 +548,11 @@ pub fn decode(
         context = context
             .with_tenant(&id)
             .map_err(|refusal| DecodeError::from(&refusal))?;
+    }
+    if let Some(anchor) = anchor {
+        let anchor = core::follow::Anchor::try_from(anchor)
+            .map_err(|fault| DecodeError::from(&core::Refusal::Anchor(fault)))?;
+        context = context.with_anchor(anchor);
     }
     if let Some(store) = bundles {
         context = context.with_bundles(Arc::new(ForeignStore(store)));
@@ -614,6 +629,38 @@ impl TryFrom<Baseline> for core::follow::Baseline {
             head: core::PolicyHead::try_from(baseline.head)?,
             origin: core::follow::Origin::try_from(baseline.origin)?,
         })
+    }
+}
+
+/// The anchor that the app holds in place of a baseline: the `TENANT`, the `VERSION` and the 32 bytes that the `HASH`
+/// of a device token spells after `sha256:`, which the owner approved (signer.md, "`read-token`"). The app gives it to
+/// [`follow_anchor`], and gets it back on [`FollowResult`] once a baseline came from it. It is the core's `Anchor`.
+///
+/// The core holds no clock between calls and no state, so 2 rules of signer.md, "`read-token`", are the app's. It drops
+/// the anchor 86,400 seconds after the owner approved it, and it never holds an anchor beside a baseline: it calls
+/// [`follow_anchor`] only while it holds no baseline, and once a baseline came from the anchor it clears the anchor.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Anchor {
+    pub tenant: String,
+    pub version: u64,
+    pub hash: Vec<u8>,
+}
+
+impl From<&core::follow::Anchor> for Anchor {
+    fn from(anchor: &core::follow::Anchor) -> Self {
+        Self {
+            tenant: anchor.tenant().to_owned(),
+            version: anchor.version(),
+            hash: anchor.hash().to_vec(),
+        }
+    }
+}
+
+impl TryFrom<Anchor> for core::follow::Anchor {
+    type Error = core::follow::AnchorFault;
+
+    fn try_from(anchor: Anchor) -> Result<Self, Self::Error> {
+        Self::new(&anchor.tenant, anchor.version, &anchor.hash)
     }
 }
 
@@ -825,7 +872,11 @@ pub struct FollowResult {
     pub replaced: Option<ReplacedVersion>,
     /// The base of each server whose run passed. `delegated` is set from the namespace of the run's last entry.
     pub bases: Vec<SignedBundle>,
-    /// The answer line, `policy <version> <hash>` or `policy none`, with no line feed.
+    /// The anchor that `baseline` came from, when this call took the baseline from it. The app stores it with the baseline
+    /// and drops the anchor that it held, whether or not `refusal` is set. It is `None` when the call started from a
+    /// baseline or took no policy.
+    pub from_anchor: Option<Anchor>,
+    /// The answer line, `policy <version> <hash>`, `anchor <version> <hash>` or `policy none`, with no line feed.
     pub answer: Option<String>,
     /// The core's refusal text, which is signer.md's.
     pub refusal: Option<String>,
@@ -853,6 +904,7 @@ impl From<&core::follow::Followed> for FollowResult {
                     bundle: StoredBundle::from(base.head()),
                 })
                 .collect(),
+            from_anchor: followed.from_anchor().map(Anchor::from),
             answer: followed.answer(),
             refusal: followed.refusal().map(ToString::to_string),
         }
@@ -883,6 +935,37 @@ pub fn follow(
         .transpose()
         .map_err(|refusal| DecodeError::from(&refusal))?;
     let followed = core::follow::follow(baseline.as_ref(), &stdin, &ForeignVerifier(verifier));
+    Ok(FollowResult::from(&followed))
+}
+
+/// [`follow`] for an app that holds `anchor` and no baseline (signer.md, "`follow`", step 2). It is the core's
+/// `follow_anchor` and stores nothing. An empty `stdin` answers `anchor <version> <hash>`. Otherwise the first policy
+/// entry becomes the baseline when it is the policy that the anchor names, or the call is refused naming the anchor's
+/// version.
+///
+/// Whenever the result's `from_anchor` is set, the anchor's entry was taken, so the app stores `baseline` with
+/// `from_anchor` and clears its anchor, even when `refusal` is also set, because a refusal of a later entry leaves the
+/// baseline at the last entry that passed (signer.md, "`follow`", step 2). Only a result with no `from_anchor`, which is
+/// an empty request or a refusal before the anchor's entry was taken, leaves the app holding its anchor.
+///
+/// # Errors
+///
+/// [`DecodeError::Refused`] with signer.md's `refusing to follow` for an `anchor` whose tenant is not a UUID or whose
+/// hash is not 32 bytes. Every other refusal is in the result.
+#[uniffi::export]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "UniFFI lowers bytes and records only as owned values"
+)]
+pub fn follow_anchor(
+    anchor: Anchor,
+    stdin: Vec<u8>,
+    verifier: Arc<dyn SecondVerifier>,
+) -> Result<FollowResult, DecodeError> {
+    let anchor = core::follow::Anchor::try_from(anchor).map_err(|fault| DecodeError::Refused {
+        message: core::follow::FollowRefusal::HeldAnchor(fault).to_string(),
+    })?;
+    let followed = core::follow::follow_anchor(&anchor, &stdin, &ForeignVerifier(verifier));
     Ok(FollowResult::from(&followed))
 }
 

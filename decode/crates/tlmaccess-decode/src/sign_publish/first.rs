@@ -30,6 +30,7 @@ fn check(context: &Context, request: &Publish<'_>) -> Result<Decoded, Refusal> {
     if context.policy.is_some() {
         return Err(Refusal::Publish(PublishFault::BaselineHeld));
     }
+    // A held anchor is refused by the policy's describer in `pair::check_first`, as for a plain `sign` of a policy.
     require_ordered(request)?;
 
     let pair = pair::check_first(context, request)?;

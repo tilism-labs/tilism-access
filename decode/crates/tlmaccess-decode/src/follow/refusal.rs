@@ -4,6 +4,7 @@
 
 use std::fmt;
 
+use super::anchor::AnchorFault;
 use crate::policy;
 use crate::policy::describe::need::Shortfall;
 use crate::refusal::{Cause, Refusal};
@@ -81,6 +82,22 @@ pub enum ChainStop {
     },
 }
 
+/// Why the first policy entry of a request is not the policy that the helper's anchor names (signer.md, "`follow`",
+/// step 2), in the order that the checks run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AnchorStop {
+    /// The request has entries and no policy entry.
+    Missing,
+    /// The first policy entry's bytes do not hash to the anchor's hash.
+    Hash,
+    /// The bytes hash to the anchor's hash and are no policy document that the reader accepts.
+    Document(policy::Fault),
+    /// The policy is at another version than the anchor's.
+    Version,
+    /// The policy is for another tenant than the anchor's.
+    Tenant,
+}
+
 /// Why `follow` refuses a request, or stops part of the way through it. What an earlier step moved stays moved
 /// (signer.md, "`follow`").
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -88,8 +105,16 @@ pub enum FollowRefusal {
     Framing(FramingFault),
     /// The helper holds no baseline, so it has no keys to verify the first entry with.
     NoBaseline,
+    /// The helper holds an anchor and no baseline, and the first policy entry is not the policy that the anchor names.
+    /// `version` is the anchor's.
+    Anchor {
+        version: u64,
+        stop: AnchorStop,
+    },
     /// The baseline that the app gave, or the one before it, is not what its head says.
     Baseline(Refusal),
+    /// The values that the app gave as its anchor are not an anchor that a device token spells.
+    HeldAnchor(AnchorFault),
     /// An entry of the chain is refused. `version` is the version that the walk expected or refused.
     Chain {
         version: u64,
@@ -152,6 +177,27 @@ impl fmt::Display for ChainStop {
     }
 }
 
+impl fmt::Display for AnchorStop {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Missing => f.write_str("is not in the request, which has no policy entry"),
+            Self::Hash => {
+                f.write_str("is not the first policy entry, whose bytes hash to another hash")
+            }
+            Self::Document(fault) => write!(
+                f,
+                "has its hash in the first policy entry, which is not a policy document that the reader accepts, {fault}"
+            ),
+            Self::Version => f.write_str(
+                "has its hash in the first policy entry, which is a policy at another version",
+            ),
+            Self::Tenant => f.write_str(
+                "has its hash in the first policy entry, which is a policy for another tenant than the anchor's",
+            ),
+        }
+    }
+}
+
 impl fmt::Display for FollowRefusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -159,11 +205,17 @@ impl fmt::Display for FollowRefusal {
             Self::NoBaseline => f.write_str(
                 "refusing to follow: this helper holds no baseline, so it has no keys to verify the first entry with",
             ),
+            Self::Anchor { version, stop } => {
+                write!(f, "refusing to follow: the anchor's policy version {version} {stop}")
+            }
             Self::Baseline(refusal) => write!(
                 f,
                 "refusing to follow: the baseline that the app holds cannot be trusted, {}",
                 Cause(refusal)
             ),
+            Self::HeldAnchor(fault) => {
+                write!(f, "refusing to follow: the anchor that the app holds cannot be used, {fault}")
+            }
             Self::Chain { version, stop } => {
                 write!(f, "refusing to follow: policy version {version} {stop}")
             }

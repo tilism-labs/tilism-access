@@ -24,7 +24,8 @@ use crate::request::Context;
 /// With nothing stored, a document is also held to the tenant that `context` is enrolled in when it has one, because
 /// the head that this document becomes picks the tenant of every token that the read key signs after it. That rule is the
 /// decoder's own, and a `context` with no enrolled tenant leaves a first document as it is. A first document must also
-/// list this device's key among its admin keys (`own_admin_key`).
+/// list this device's key among its admin keys (`own_admin_key`). With nothing stored and an anchor held, every
+/// document is refused, because the first baseline comes only from the anchor (signer.md, "`follow`", step 2).
 pub(super) fn follow(
     stored: Option<&Stored<'_>>,
     next: &Doc,
@@ -32,6 +33,9 @@ pub(super) fn follow(
 ) -> Result<Option<Step>, Refusal> {
     let standing = stored.map(|stored| standing(stored, next)).transpose()?;
     if stored.is_none() {
+        if context.anchor().is_some() {
+            return Err(Refusal::Chain(ChainFault::AnchorHeld));
+        }
         held_to_enrolled(next, context)?;
         held_to_own_key(next, context)?;
     }

@@ -7,10 +7,12 @@
 // The refusal table and the largest documents are long on purpose, as 1 table and 1 test each.
 #![allow(clippy::too_many_lines)]
 
+mod common;
 mod stdin;
 
 use std::fs;
 
+use common::commits;
 use stdin::string;
 use tlmaccess_decode::{Context, Decoded, KeyLine, KeyRole, Refusal, Subcommand, decode};
 
@@ -85,6 +87,17 @@ fn spec_example(file: &str, heading: &str) -> Vec<u8> {
         .to_vec()
 }
 
+/// The v0.2 agent invite of pairing.md's worked examples. agentdoc.md's own example is the v0.1 form, which has no
+/// `commits` and which a v0.2 reader refuses.
+fn pairing_agent_invite() -> Vec<u8> {
+    let spec = fs::read_to_string(testvectors("spec/pairing.md")).expect("pairing.md");
+    spec.lines()
+        .find(|line| line.starts_with(r#"{"agent":"agent-m","commits":"#))
+        .expect("the example")
+        .as_bytes()
+        .to_vec()
+}
+
 // The documents are built from their fields in the order that canonical JSON writes them, which is the order of the
 // spec's tables, so a row of the refusal table changes 1 field of a document that is otherwise accepted.
 
@@ -148,6 +161,7 @@ const TENANT_UUID: &str = "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77";
 fn invite_fields() -> Fields {
     vec![
         ("agent", quoted("agent-m")),
+        ("commits", commits(&["laptop", "phone"])),
         ("expires", "1700000900".to_owned()),
         ("invite_id", quoted(&"1f".repeat(16))),
         ("invite_key", quoted(&key_line("keys/ed25519-other.pub"))),
@@ -330,7 +344,7 @@ fn a_host_key_document_is_described_by_its_server_and_the_fingerprint_of_its_key
 
 #[test]
 fn an_agent_invite_is_described_by_the_fingerprint_of_its_key_and_how_long_it_lives() {
-    let document = spec_example("agentdoc.md", "## The invite");
+    let document = pairing_agent_invite();
     let decoded = decode_document(AGENT_INVITE, &document).expect("the spec's example decodes");
     let fingerprint = "SHA256:fe85JkIjo8VPe+XqXJGH5Mau1EMFdK1OdKvJUFicyA8";
     assert_eq!(
@@ -347,6 +361,10 @@ fn an_agent_invite_is_described_by_the_fingerprint_of_its_key_and_how_long_it_li
         details(&decoded),
         [
             ("agent", "agent-m"),
+            (
+                "devices of the invite's seal, as the invite says",
+                "laptop, phone"
+            ),
             ("expires", "2023-11-14 22:28:20 UTC"),
             ("invite id", "1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f"),
             ("invite key fingerprint", fingerprint),
@@ -471,18 +489,21 @@ fn a_document_that_breaks_a_rule_of_its_type_is_refused_by_that_rule() {
         ),
         (
             invite(
-                "invite, over 2,048 bytes",
-                with(
-                    with(
-                        with(invite_fields(), "agent", quoted(&a(1000))),
-                        "tenant",
-                        quoted(&a(1000)),
-                    ),
-                    "invite_id",
-                    quoted(&a(1000)),
-                ),
+                "invite, over 4,096 bytes",
+                ["agent", "invite_id", "invite_key", "tenant"]
+                    .into_iter()
+                    .fold(invite_fields(), |fields, field| {
+                        with(fields, field, quoted(&a(1000)))
+                    }),
             ),
             OVER_CAP,
+        ),
+        (
+            invite(
+                "invite, the v0.1 form, which has no commits",
+                without(invite_fields(), "commits"),
+            ),
+            MISSING_FIELD,
         ),
         (
             invite(
@@ -951,22 +972,25 @@ fn the_largest_legal_document_of_each_type_is_accepted_and_has_the_length_that_t
     ]);
     assert_eq!(host_key.len(), 1753);
 
-    // agentdoc.md: a key line of 1,024 bytes and every other text at its cap.
+    // agentdoc.md: a key line of 1,024 bytes, 16 entries in commits with each device at 32 bytes, and every other text
+    // at its cap.
     let key_of_1024 = format!(
         "{} {}",
         ed25519.rsplit_once(' ').expect("a comment").0,
         "a".repeat(943)
     );
     assert_eq!(key_of_1024.len(), 1024);
+    let devices: Vec<String> = (10..26).map(|n| format!("{}{n}", "a".repeat(30))).collect();
     let invite = object(&vec![
         ("agent", quoted(&"a".repeat(32))),
+        ("commits", commits(&devices)),
         ("expires", MAX_NUMBER.to_string()),
         ("invite_id", quoted(&"f".repeat(32))),
         ("invite_key", quoted(&key_of_1024)),
         ("tenant", quoted(TENANT_UUID)),
         ("ts", (MAX_NUMBER - 3600).to_string()),
     ]);
-    assert_eq!(invite.len(), 1228);
+    assert_eq!(invite.len(), 3192);
 
     // policydoc.md: a key line of 1,024 bytes whose comment is backslashes, a handle as long as a string may be written
     // with an encrypted section that is a multiple of 16 bytes, and a label, a tenant ID and a ts at their caps.

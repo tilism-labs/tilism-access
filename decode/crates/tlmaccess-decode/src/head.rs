@@ -10,7 +10,7 @@ use crate::names::hash_text;
 use crate::refusal::{ChainFault, Refusal, StoredFault};
 
 /// The bytes of a SHA-256 digest.
-const HASH_LEN: usize = 32;
+pub(crate) const HASH_LEN: usize = 32;
 
 mod sealed {
     pub trait Sealed {}

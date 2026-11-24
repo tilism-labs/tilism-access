@@ -6,7 +6,7 @@
 //! that rule for the decoder: the app's own list of the read key's namespaces becomes a copy of it.
 
 use crate::decoded::Decoded;
-use crate::enrolment::{agent_invite, host_key, key_handle};
+use crate::enrolment::{agent_invite, device_invite, device_join, host_key, key_handle};
 use crate::refusal::{Refusal, Undescribed};
 use crate::request::{Context, KeyRole};
 use crate::{console, grants, key_check, keylist, policy, readauth, revocation, sshsig};
@@ -48,10 +48,10 @@ const fn entry(
 /// a new owner device that sends a join request, the coordinator's audit-head key, the release key) and for
 /// `tlmaccess-agent-invite-approval`, which is reserved and never signed by anyone. `tlmaccess-signin-method` and
 /// `tlmaccess-signup` are NOBODY until the decoder describes them (signin.md, from v0.2), so no helper signs in either
-/// before then, and `tlmaccess-device-invite` and `tlmaccess-device-join` are NOBODY on the same terms (pairing.md,
-/// from v0.2). `tlmaccess-console` is the admin key's alone, because a read key signs with no prompt and signin.md
-/// forbids it there. `tlmaccess-read` and `tlmaccess-call` are signed by any key the policy trusts (readauth.md), and
-/// the read key signs the agent revocation (revocation.md).
+/// before then. `tlmaccess-device-join` is the admin key's, because a new device's admin key signs its join beside the
+/// invite key, whose secret `tilism` holds from the device token (pairing.md). `tlmaccess-console` is the admin key's
+/// alone, because a read key signs with no prompt and signin.md forbids it there. `tlmaccess-read` and `tlmaccess-call`
+/// are signed by any key the policy trusts (readauth.md), and the read key signs the agent revocation (revocation.md).
 static TABLE: &[Entry] = &[
     entry(grants::NAMESPACE, ADMIN, Some(grants::describe)),
     entry(grants::DELEGATED_NAMESPACE, NOBODY, None),
@@ -77,8 +77,12 @@ static TABLE: &[Entry] = &[
     entry(agent_invite::NAMESPACE, ADMIN, Some(agent_invite::describe)),
     entry("tlmaccess-agent-join", NOBODY, None),
     entry("tlmaccess-join-request", NOBODY, None),
-    entry("tlmaccess-device-invite", NOBODY, None),
-    entry("tlmaccess-device-join", NOBODY, None),
+    entry(
+        device_invite::NAMESPACE,
+        ADMIN,
+        Some(device_invite::describe),
+    ),
+    entry(device_join::NAMESPACE, ADMIN, Some(device_join::describe)),
     entry(policy::NAMESPACE, ADMIN, Some(policy::describe)),
     entry(keylist::NAMESPACE, ADMIN, Some(keylist::describe)),
     entry(key_handle::NAMESPACE, ADMIN, Some(key_handle::describe)),

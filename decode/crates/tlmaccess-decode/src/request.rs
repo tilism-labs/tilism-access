@@ -4,7 +4,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use crate::bundles::{BundleStore, Bundles};
-use crate::follow::Origin;
+use crate::follow::{Anchor, Origin};
 use crate::head::{BundleHead, PolicyHead};
 use crate::key_line::KeyLine;
 use crate::names::check_tenant_uuid;
@@ -51,9 +51,9 @@ pub enum Subcommand {
     /// state, so the app refuses a nonce it has seen, and spends the nonce before it shows the approval.
     SignHostCerts,
     /// `forget-first-publish <hash>`, where `hash` is the argument as the caller was given it. Stdin is not read. It
-    /// needs the admin key and the policy that this machine last signed, which must be version 1, have this hash and
-    /// not be one that a `follow` saw published ([`Context::with_baseline_origin`]), and it signs nothing: the answer
-    /// holds the approval and no document to sign.
+    /// needs the admin key and the policy that this machine last signed, which must be version 1, have this hash and be
+    /// one that this Mac signed and no `follow` saw published ([`Context::with_baseline_origin`]), and it signs
+    /// nothing: the answer holds the approval and no document to sign.
     ForgetFirstPublish { hash: String },
 }
 
@@ -93,6 +93,9 @@ pub struct Context {
     /// each certificate that this helper signed in its last 15 minutes. Private, so that the only way to set it is
     /// [`Context::with_certificate_record`].
     certificate_record: Vec<[u8; 32]>,
+    /// The anchor that this device holds in place of a baseline (signer.md, "`read-token`"), which a device join is held
+    /// to. Private, so that the only way to set it is [`Context::with_anchor`].
+    anchor: Option<Anchor>,
 }
 
 impl Context {
@@ -110,6 +113,7 @@ impl Context {
             tenant: None,
             bundles: None,
             certificate_record: Vec::new(),
+            anchor: None,
         }
     }
 
@@ -164,8 +168,9 @@ impl Context {
 
     /// The same call with `origin` as how the app came to hold the policy of [`Context::with_policy`], which is what it
     /// stores with that baseline for `follow` (see [`crate::follow::Baseline`]). `forget-first-publish` refuses a baseline
-    /// that `origin` says the coordinator published: one that `follow` took, or one that this Mac signed and a `follow`
-    /// has matched since. With no origin, the baseline is taken as unpublished, so an app that can tell gives it.
+    /// unless `origin` says that this Mac signed it and no `follow` has matched it since. With no origin it refuses,
+    /// because the baseline may be one that `follow` took from an anchor, so the app gives the origin whenever it holds
+    /// a policy.
     #[must_use]
     pub fn with_baseline_origin(mut self, origin: Origin) -> Self {
         self.baseline_origin = Some(origin);
@@ -190,6 +195,21 @@ impl Context {
         check_tenant_uuid(id).map_err(|_| Refusal::TenantId)?;
         self.tenant = Some(id.to_owned());
         Ok(self)
+    }
+
+    /// The same call with `anchor` as the anchor that this device holds in place of a baseline, which `read-token` took
+    /// from the owner (signer.md, "`read-token`", step 6). A device join is then signed only for the anchor's tenant
+    /// (pairing.md, "The device join object"), and with no anchor its tenant is shown and not compared.
+    #[must_use]
+    pub fn with_anchor(mut self, anchor: Anchor) -> Self {
+        self.anchor = Some(anchor);
+        self
+    }
+
+    /// The anchor that [`Context::with_anchor`] set, or `None` when the caller gave none.
+    #[must_use]
+    pub fn anchor(&self) -> Option<&Anchor> {
+        self.anchor.as_ref()
     }
 
     /// The tenant ID that [`Context::with_tenant`] set, or `None` when the caller gave none.

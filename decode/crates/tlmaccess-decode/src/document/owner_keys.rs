@@ -21,7 +21,7 @@ type Outcome = Result<(), Fault>;
 
 const STR: Schema = Schema::Str;
 /// The most admin keys, and the most read keys, that a policy document or a key list has.
-const MAX_KEYS: usize = 16;
+pub(crate) const MAX_KEYS: usize = 16;
 
 const ADMIN_KEY: [Field; 3] = [
     Field::required("key", STR),
@@ -41,11 +41,11 @@ pub(crate) const ADMIN_KEYS: Schema = Schema::list_at_most(&Schema::Object(&ADMI
 pub(crate) const READ_KEYS: Schema = Schema::list_at_most(&Schema::Object(&READ_KEY), MAX_KEYS);
 
 /// The kind of an admin key that the owner designated as a recovery key (policydoc.md, "Recovery keys").
-const RECOVERY_KIND: &str = "recovery";
+pub(crate) const RECOVERY_KIND: &str = "recovery";
 /// The kinds of an admin key.
-const ADMIN_KINDS: [&str; 5] = ["se", "sk", "software", RECOVERY_KIND, "device"];
+pub(crate) const ADMIN_KINDS: [&str; 5] = ["se", "sk", "software", RECOVERY_KIND, "device"];
 /// A read key signs with no touch, so it is a software or Secure Enclave key and never a FIDO key.
-const READ_KEY_TYPES: [KeyType; 2] = [KeyType::Ed25519, KeyType::EcdsaP256];
+pub(crate) const READ_KEY_TYPES: [KeyType; 2] = [KeyType::Ed25519, KeyType::EcdsaP256];
 
 /// An admin key with the owner's name for it.
 #[derive(Clone, Debug)]
