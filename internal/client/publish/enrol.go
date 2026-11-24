@@ -94,7 +94,7 @@ type enrolling struct {
 // EnrolVersion is the version that the grants document of server has in the next publish, which is the version that the host's
 // anchor carries. A server whose chain this device can't follow is [ErrUnfollowed], and the caller holds the owner lock.
 func (p Publisher) EnrolVersion(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, read coordinator.Signer, head policydoc.Doc, server string) (uint64, error) {
-	heads, stuck, _, err := p.chainHeads(ctx, paths, service, s, read, head, []string{server})
+	heads, _, stuck, _, err := p.chainHeads(ctx, paths, service, s, read, head, []string{server})
 	if err != nil {
 		return 0, err
 	}

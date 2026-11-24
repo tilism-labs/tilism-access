@@ -773,6 +773,7 @@ func TestScanCountsASourceItCannotReadAsAWayIntoRootWithADangerLine(t *testing.T
 		{"sudo that says no rules and exits with 2", tree{}, nil, "sudo -n -l -U ops", "User ops is not allowed to run sudo on host.\n", "", runnertest.Exit{Code: 2}, "exit status 2", true},
 		{"sudoers from sss", tree{files: map[string]string{"etc/nsswitch.conf": "sudoers: files sss\n"}}, nil, "", "", "", nil, `"sudoers" cannot be read`, true},
 		{"groups from sss, which may hold a group with a listed gid", tree{files: map[string]string{"etc/nsswitch.conf": "group: files sss\n"}}, nil, "", "", "", nil, `"group" cannot be read`, true},
+		{"a root group's entry that getent did not print", tree{}, nil, "getent group sudo", "", "", nil, `"group" cannot be read`, true},
 		{"a path that root runs and that cannot be examined", tree{
 			files: map[string]string{"etc/systemd/system/x.service": "[Service]\nExecStart=/opt/locked/run\n"}, modes: map[string]os.FileMode{"opt/locked": 0o000},
 		}, nil, "", "", "", nil, "cannot be examined", true},

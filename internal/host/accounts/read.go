@@ -69,8 +69,13 @@ type Current struct {
 	Aliases map[string]string
 	// AliasGap is why a listed group's gid could not be read, or nil, so a group of a role may have the gid of a listed one
 	// without Aliases showing it. plan then refuses every newly granted group, and that is intended.
-	AliasGap  error
+	AliasGap error
+	// HomeTaken says, for an account that the document names and that does not exist, whether its home directory does. It
+	// is also true when the home could not be looked at, and HomeUnread says why.
 	HomeTaken map[string]bool
+	// HomeUnread is the error of looking at the home of an account that HomeTaken counts as there for that reason. It only
+	// words the refusal: judge decides on HomeTaken alone.
+	HomeUnread map[string]error
 	// Sudoers is the content of each drop-in of this package, by account. A drop-in that is not a regular file has "".
 	Sudoers map[string]string
 	// Foreign says, for an account, that the file where its drop-in goes is a regular file that is not this package's.
@@ -104,7 +109,7 @@ func (e Env) read(ctx context.Context, w Want, rec Record) (Current, error) {
 	if _, listed := rootgroups.FamilyOf(string(w.Family)); !listed {
 		return Current{}, fmt.Errorf("%w: %q", ErrFamily, w.Family)
 	}
-	c := Current{Record: rec, Accounts: map[string]Account{}, Groups: map[string]bool{}, Aliases: map[string]string{}, HomeTaken: map[string]bool{}}
+	c := Current{Record: rec, Accounts: map[string]Account{}, Groups: map[string]bool{}, Aliases: map[string]string{}, HomeTaken: map[string]bool{}, HomeUnread: map[string]error{}}
 	var s survey
 	var err error
 	if s.first, s.last, err = e.Platform.RegularUIDs(); err != nil {
@@ -127,8 +132,11 @@ func (e Env) read(ctx context.Context, w Want, rec Record) (Current, error) {
 		case exists:
 			c.Accounts[name] = a
 		case listed:
-			if c.HomeTaken[name], err = e.taken(path.Join(homeBase, name)); err != nil {
-				return Current{}, err
+			taken, err := e.taken(path.Join(homeBase, name))
+			// a home that root cannot look at may be there, and creating the account over it is not worth the risk
+			c.HomeTaken[name] = taken || err != nil
+			if err != nil {
+				c.HomeUnread[name] = err
 			}
 		}
 	}

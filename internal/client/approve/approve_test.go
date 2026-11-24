@@ -108,6 +108,28 @@ func TestApproveSignsTheCertificateThatItShowed(t *testing.T) {
 	}
 }
 
+func TestApproveSignsWithAHelperAheadOfTheHead(t *testing.T) {
+	w := newWorld(t)
+	ahead := w.co.head
+	ahead.Version, ahead.Previous = ahead.Version+1, policydoc.Hash(w.co.policy.GetObject())
+	raw, err := policydoc.Encode(&ahead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := t.TempDir()
+	t.Setenv(signertest.StateEnv, state)
+	if err := signertest.HoldBaseline(state, raw); err != nil {
+		t.Fatal(err)
+	}
+	w.co.list(request(t, edSigner(1), nil))
+	if err := w.approve(reqID, "y\n", false); err != nil {
+		t.Fatalf("approve: %v", err)
+	}
+	if got := w.asked(); len(got) != 1 {
+		t.Errorf("the helper was asked %v, want the certificate", got)
+	}
+}
+
 func TestApproveRefusesBeforeItSigns(t *testing.T) {
 	list := func(t *testing.T, w *world) { w.co.list(request(t, edSigner(1), nil)) }
 	signedNotStored := func(t *testing.T, w *world) {

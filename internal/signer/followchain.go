@@ -1,0 +1,293 @@
+package signer
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+
+	"github.com/tilism-labs/tilism-access/internal/sigdoc"
+	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+)
+
+// Chain is what this device holds of the owner's policy chain when it brings a helper to the head that it signs on
+// ([FollowChain]).
+type Chain struct {
+	// Head and HeadHash are the version and the hash of the head that this device followed, on which it builds what it
+	// signs.
+	Head     uint64
+	HeadHash string
+	// At is the chain's document at a version from 1 to Head, as the coordination service serves it. [FollowChain] asks it
+	// for each version at most twice, so it holds no more than the documents of 1 request at a time, however far behind the
+	// helper is.
+	At func(version uint64) (Entry, error)
+	// Bases are the bases of the bundles that the publish carries, 1 run each: the owner document that the run starts
+	// from, then the delegated documents above it, oldest first, so that each run ends with its bundle's base.
+	Bases [][]Entry
+	// Admit is [policydoc.Admit] with a need of 1 under the verifier of the caller ([Admitting]), which verifies each
+	// policy that [FollowChain] sends. With a nil Admit nothing is verified, so no policy is sent.
+	Admit func(admitting []ssh.PublicKey, s policydoc.Signed) (policydoc.Parsed, error)
+}
+
+func Admitting(ctx context.Context, v sigdoc.Verifier) func(admitting []ssh.PublicKey, s policydoc.Signed) (policydoc.Parsed, error) {
+	return func(admitting []ssh.PublicKey, s policydoc.Signed) (policydoc.Parsed, error) {
+		return policydoc.Admit(ctx, v, admitting, 1, s)
+	}
+}
+
+// FollowChain brings the helper behind s to c's head before the caller signs on that head, sending the bases only after
+// the call that reached the head, since a call that moves the baseline drops them. It compares and sends only documents
+// that this device verified up to the head. Its errors stop the caller, which signs nothing, and only [ErrOffChain] is
+// terminal.
+func FollowChain(s ssh.Signer, c Chain) error {
+	held, err := Follow(s, FollowRequest{})
+	switch {
+	case errors.Is(err, ErrFollowUnsupported):
+		return nil
+	case err != nil:
+		return err
+	case held.None():
+		return nil
+	}
+	w := chainWalk{Chain: c, s: s}
+	if err := w.toHead(held); err != nil {
+		return err
+	}
+	return w.sendBases()
+}
+
+// chainWalk is 1 run of [FollowChain]. It keeps the hash of each version from the head down to the lowest that it has
+// read, and no document.
+type chainWalk struct {
+	Chain
+	s      ssh.Signer
+	hashes []string
+	below  string
+}
+
+// hash is the hash of the chain's document at version, linked down from the head that this device verified. Each version
+// it reads has to hash to what the version above names, or [ErrServedOffChain].
+func (w *chainWalk) hash(version uint64) (string, error) {
+	for uint64(len(w.hashes)) <= w.Head-version {
+		v, want := w.Head-uint64(len(w.hashes)), w.below
+		if v == w.Head {
+			want = w.HeadHash
+		}
+		e, err := w.At(v)
+		if err != nil {
+			return "", err
+		}
+		d, err := policydoc.ParseDraft(e.Doc)
+		switch {
+		case v == w.Head && policydoc.Hash(e.Doc) != want:
+			return "", fmt.Errorf("%w: it serves another document as version %d than the head that this device followed", ErrServedOffChain, v)
+		case policydoc.Hash(e.Doc) != want:
+			return "", fmt.Errorf("%w: its version %d is not the `previous` of its version %d, so it is not the version %d that this device verified", ErrServedOffChain, v, v+1, v)
+		case err != nil:
+			return "", fmt.Errorf("%w: its version %d does not decode: %w", ErrServedOffChain, v, err)
+		case d.DraftDoc().Version != v:
+			return "", fmt.Errorf("%w: it serves version %d of the chain as version %d", ErrServedOffChain, d.DraftDoc().Version, v)
+		}
+		w.hashes, w.below = append(w.hashes, want), d.DraftDoc().Previous
+	}
+	return w.hashes[w.Head-version], nil
+}
+
+// at is the chain's document at version, which has to be the one whose hash [chainWalk.hash] read on the way down.
+func (w *chainWalk) at(version uint64) (Entry, policydoc.Doc, error) {
+	want, err := w.hash(version)
+	if err != nil {
+		return Entry{}, policydoc.Doc{}, err
+	}
+	e, err := w.At(version)
+	if err != nil {
+		return Entry{}, policydoc.Doc{}, err
+	}
+	if policydoc.Hash(e.Doc) != want {
+		return Entry{}, policydoc.Doc{}, fmt.Errorf("%w: it served version %d again as another document than the one that links to the head", ErrServedOffChain, version)
+	}
+	d, err := policydoc.ParseDraft(e.Doc)
+	if err != nil {
+		return Entry{}, policydoc.Doc{}, fmt.Errorf("%w: its version %d does not decode: %w", ErrServedOffChain, version, err)
+	}
+	return e, d.DraftDoc(), nil
+}
+
+func (w *chainWalk) verified(e Entry, doc policydoc.Doc, prev *policydoc.Doc) (Entry, error) {
+	admitting := policydoc.NamespaceKeys(doc)
+	if prev != nil {
+		admitting = policydoc.NamespaceKeys(*prev)
+	}
+	sigs, err := sshsig.Merge(policydoc.Namespace, policydoc.MaySign(admitting, doc), e.Doc, e.Sigs, nil)
+	if err == nil && w.Admit == nil {
+		err = errors.New("this device has no verifier for the policies that the helper crosses")
+	}
+	var p policydoc.Parsed
+	if err == nil {
+		p, err = w.Admit(admitting, policydoc.Signed{Doc: e.Doc, Sigs: sigs})
+	}
+	if err == nil && prev != nil {
+		err = policydoc.Shortfall(*prev, p.Doc(), p.Keys())
+	}
+	if err == nil && prev == nil {
+		err = policydoc.CheckFirst(p, selfAnchor(p), time.Time{})
+	}
+	switch {
+	case errors.Is(err, sshsig.ErrCannotVerify):
+		return Entry{}, fmt.Errorf("%w: version %d, so nothing was sent, and a rerun can help: %w", ErrCannotVerifyChain, doc.Version, err)
+	case err != nil:
+		return Entry{}, fmt.Errorf("%w: its version %d carries no signatures that verify it on the chain: %w", ErrServedOffChain, doc.Version, err)
+	}
+	return Entry{Doc: e.Doc, Sigs: sigs}, nil
+}
+
+func selfAnchor(p policydoc.Parsed) policydoc.Anchor {
+	doc := p.Doc()
+	a := policydoc.Anchor{Threshold: int(doc.AdminThreshold), Version: doc.Version, Hash: p.Hash()} //nolint:gosec // G115: the threshold is at most 15
+	for _, k := range doc.AdminKeys.All() {
+		a.Keys = append(a.Keys, k.Key)
+	}
+	return a
+}
+
+func (w *chainWalk) toHead(held Held) error {
+	switch {
+	case held.Version > w.Head && held.Anchor:
+		return fmt.Errorf("%w: the device token that it read names version %d, and this device followed the chain to version %d. Run the command again once the coordination service serves version %d", ErrHelperAhead, held.Version, w.Head, held.Version)
+	case held.Version > w.Head:
+		return fmt.Errorf("%w: it holds version %d, and this device followed the chain to version %d. If another device published version %d, run the command again, which follows it first. If the helper signed version %d and nobody published it, such as when its change was cancelled, a rerun won't help: once another device's version %d is the head, tilism moves a signer that follows the chain onto it, and until then only a signer that keeps no baseline can sign a new version %d",
+			ErrHelperAhead, held.Version, w.Head, held.Version, held.Version, held.Version, held.Version)
+	}
+	hash, err := w.hash(held.Version)
+	if err != nil {
+		return err
+	}
+	onChain := hash == held.Hash
+	switch {
+	case held.Anchor && !onChain:
+		// The chain's document there links to the head whatever checks of a first document it would fail, so it is the
+		// owner's, and the anchor is not.
+		return fmt.Errorf("%w: the device token that the helper read names version %d with another hash than the chain's document at that version, which links to the head that this device verified. The owner carried the token's hash into the helper, so no rerun brings it onto this chain", ErrOffChain, held.Version)
+	case onChain && !held.Anchor && held.Version == w.Head:
+		return nil
+	}
+	// An anchor's own document is sent, for the helper to take it, and so is the chain's document at a baseline that is
+	// not on the chain, for the helper to take it in place of its own. Otherwise the walk starts after the baseline.
+	from := held.Version
+	if onChain && !held.Anchor {
+		from++
+	}
+	return w.sendPolicies(from)
+}
+
+func (w *chainWalk) sendPolicies(from uint64) error {
+	var prev *policydoc.Doc
+	if from > 1 {
+		_, doc, err := w.at(from - 1)
+		if err != nil {
+			return err
+		}
+		prev = &doc
+	}
+	var req FollowRequest
+	size, first := 0, from
+	for v := from; v <= w.Head; v++ {
+		e, doc, err := w.at(v)
+		if err == nil {
+			e, err = w.verified(e, doc, prev)
+		}
+		if err != nil {
+			return err
+		}
+		if len(req.Policies) == MaxFollowPolicies || (len(req.Policies) > 0 && size+e.framedSize() > followBytes) {
+			if err := w.send(req, first, v-1); err != nil {
+				return err
+			}
+			req, size, first = FollowRequest{}, 0, v
+		}
+		req.Policies, size, prev = append(req.Policies, e), size+e.framedSize(), &doc
+	}
+	return w.send(req, first, w.Head)
+}
+
+// send sends req, which holds the chain's documents from version first to version last, and holds the answer to naming
+// last and its hash, so that a walk always moves forward. A refusal that names a fork at a version of req is terminal,
+// because each is a document that this device verified, and any other refusal is returned as it is.
+func (w *chainWalk) send(req FollowRequest, first, last uint64) error {
+	h, err := Follow(w.s, req)
+	var fork forkError
+	switch {
+	case errors.As(err, &fork) && fork.version >= first && fork.version <= last:
+		return fmt.Errorf("%w: the helper holds another document as version %d than the one that this device verified and sent, and refused that one as a fork: %w", ErrOffChain, fork.version, err)
+	case err != nil:
+		return err
+	}
+	want, err := w.hash(last)
+	if err != nil {
+		return err
+	}
+	if h.Anchor || h.Version != last || h.Hash != want {
+		return fmt.Errorf("%w: follow was sent the chain up to version %d and answered with %s", ErrHelperOutput, last, h)
+	}
+	return nil
+}
+
+// sendBases sends each run of Bases that fits 1 request, packed into as few requests as the caps allow, and holds each
+// answer to the head.
+func (w *chainWalk) sendBases() error {
+	var req FollowRequest
+	size := 0
+	send := func() error {
+		if len(req.Grants) == 0 {
+			return nil
+		}
+		held, err := Follow(w.s, req)
+		if err == nil && (held.Anchor || held.Version != w.Head || held.Hash != w.HeadHash) {
+			err = fmt.Errorf("%w: follow was sent the bases at the head, version %d, and answered with %s", ErrHelperOutput, w.Head, held)
+		}
+		req, size = FollowRequest{}, 0
+		return err
+	}
+	for _, run := range w.Bases {
+		run, n, fits := sendable(run)
+		if !fits {
+			continue
+		}
+		if len(req.Grants)+len(run) > MaxFollowGrants || size+n > followBytes {
+			if err := send(); err != nil {
+				return err
+			}
+		}
+		req.Grants, size = append(req.Grants, run...), size+n
+	}
+	return send()
+}
+
+// followBytes is the most bytes of entries that [FollowChain] puts in 1 request, [MaxFollowBytes]; a test lowers it.
+var followBytes = MaxFollowBytes
+
+// sendable prunes each entry of run to the signatures that a helper reads in its namespace ([sshsig.Prune]), so that 1
+// extra signature never makes a helper answer `bad follow framing`. It returns false for a run that does not fit 1 request
+// or has an entry with no such signature.
+func sendable(run []Entry) ([]Entry, int, bool) {
+	if len(run) == 0 || len(run) > MaxFollowGrants {
+		return nil, 0, false
+	}
+	out, n := make([]Entry, 0, len(run)), 0
+	for i, e := range run {
+		ns := bundle.NamespaceGrantsDelegated
+		if i == 0 {
+			ns = bundle.NamespaceGrants
+		}
+		e = Entry{Doc: e.Doc, Sigs: sshsig.Prune(ns, e.Doc, e.Sigs)}
+		if e.check() != nil {
+			return nil, 0, false
+		}
+		out, n = append(out, e), n+e.framedSize()
+	}
+	return out, n, n <= followBytes
+}

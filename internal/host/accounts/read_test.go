@@ -107,9 +107,9 @@ func TestReadReportsTheAccountsGroupsHomesAndDropInsOfTheHost(t *testing.T) {
 			"nobody": {UID: "65534", Groups: []string{"nobody"}, Service: true, Locked: true},
 			"krb":    {UID: "1004", Groups: []string{"krb"}, Locked: true, WayIn: "/home/krb/.shosts"},
 		},
-		Groups:      map[string]bool{"www": true, "nope": false, "ops": true},
-		Aliases:     map[string]string{"ops": "docker"},
-		HomeTaken:   map[string]bool{"taken": true, "free": false},
+		Groups:    map[string]bool{"www": true, "nope": false, "ops": true},
+		Aliases:   map[string]string{"ops": "docker"},
+		HomeTaken: map[string]bool{"taken": true, "free": false}, HomeUnread: map[string]error{},
 		Sudoers:     map[string]string{"web": sudoersHeader + "web line\n", "link": ""},
 		Foreign:     map[string]bool{"foreign": true},
 		Replaceable: map[string]map[string]string{"web": {loose: sudoPathProblem(loose, env.Platform.SecurePath(), env.Platform.ShebangMax())}},
@@ -166,14 +166,37 @@ func TestReadFailsWhenTheFamilyHasNoRootGroupList(t *testing.T) {
 	}
 }
 
-func TestReadStillReadsAHostWhoseDirectoryServesGroupsThatTheLocalFilesLackOfTheRootListAndRecordsThatTheirGidsWereNotCompared(t *testing.T) {
-	f := installed()
-	f.Script = answers(map[string]string{"getent group www": "www:x:33:\n"})
-	env := newEnv(t, f, f, "/etc/sudoers.d")
-	env.Host = fstest.MapFS{"etc/nsswitch.conf": {Data: []byte("group: files sss\n")}}
-	got, err := env.read(context.Background(), linuxWant(map[string]Access{"web": {Groups: []string{"www"}}}, ""), Record{})
-	if err != nil || !got.Groups["www"] || len(got.Aliases) != 0 || !errors.Is(got.AliasGap, nss.ErrRead) {
-		t.Errorf("read = %+v, %v; want www found, no alias, and the gap of the listed groups that sss may have", got, err)
+func TestReadStillReadsAHostWhoseRootGroupsGidsCannotBeHadAndRecordsThatTheyWereNotCompared(t *testing.T) {
+	for _, row := range []struct {
+		name     string
+		nsswitch string
+		answers  map[string]string
+		groups   []string
+		gapIs    error
+		gapNamed string
+	}{
+		{"a directory serves groups that the local files lack of the root list", "group: files sss\n",
+			map[string]string{"getent group www": "www:x:33:\n"}, []string{"www"}, nss.ErrRead, ""},
+		{"getent exits 0 and prints nothing for sudo, on a host with local files only", "group: files\n",
+			map[string]string{"getent group sudo": "", "getent group www": "www:x:33:\n", "getent group ops": "ops:x:34:\n"}, []string{"www", "ops"}, nil, "sudo"},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			f := installed()
+			f.Script = answers(row.answers)
+			env := newEnv(t, f, f, "/etc/sudoers.d")
+			env.Host = fstest.MapFS{"etc/nsswitch.conf": {Data: []byte(row.nsswitch)}}
+			got, err := env.read(context.Background(), linuxWant(map[string]Access{"web": {Groups: row.groups}}, ""), Record{})
+			asked := strings.Count(f.Log(), `"getent" "group" "sudo"`)
+			if err != nil || len(got.Aliases) != 0 || got.AliasGap == nil || (row.gapIs != nil && !errors.Is(got.AliasGap, row.gapIs)) ||
+				!strings.Contains(got.AliasGap.Error(), row.gapNamed) || asked != 1 {
+				t.Errorf("read = %+v, %v, sudo asked %d times; want no alias, 1 lookup of sudo and a gap that holds %q", got, err, asked, row.gapNamed)
+			}
+			for _, g := range row.groups {
+				if !got.Groups[g] {
+					t.Errorf("Groups[%s] is false; want true", g)
+				}
+			}
+		})
 	}
 }
 

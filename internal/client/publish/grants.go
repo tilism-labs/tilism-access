@@ -252,42 +252,42 @@ func (p Publisher) servedHeads(ctx context.Context, paths localstate.Paths, serv
 // report says that it reverted, and then the ancestor that the host runs. A host with no fresh report follows the served head,
 // because holding the document back would keep a revocation from every host that is slow to report. The caller holds the owner
 // lock.
-func (p Publisher) chainHeads(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, read coordinator.Signer, head policydoc.Doc, servers []string) (heads map[string]policy.Head, stuck unfollowed, lines chainLines, err error) {
+func (p Publisher) chainHeads(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, read coordinator.Signer, head policydoc.Doc, servers []string) (heads map[string]policy.Head, bases baseChains, stuck unfollowed, lines chainLines, err error) {
 	if len(servers) == 0 {
-		return nil, nil, nil, nil
+		return nil, nil, nil, nil, nil
 	}
 	reader, err := p.newServedReader(ctx, paths, service, s, read, head)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	served, stuck, err := p.servedHeads(ctx, paths, service, s, read, reader, servers)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	store, err := hosts.Load(paths.Owner)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
-	heads, lines, kept := make(map[string]policy.Head, len(served)), chainLines{}, false
+	heads, bases, lines, kept := make(map[string]policy.Head, len(served)), make(baseChains, len(served)), chainLines{}, false
 	for _, server := range slices.Sorted(maps.Keys(served)) {
 		record := store[server]
 		report, doc, err := enrol.ReadApplied(ctx, enrol.KeyDocRead{
 			Service: service, Tenant: s.Tenant, Host: server, Read: read, Verifier: reader.verifier, Head: head, Kept: record.KeyDoc, Now: p.Admin.Now(),
 		})
 		if err != nil { // every refusal of ReadApplied wraps enrol.ErrNoFreshReport, so none of them aborts the publish
-			heads[server], lines[server] = served[server].head, unconfirmedLine(server, served[server].head, err)
+			heads[server], bases[server], lines[server] = served[server].head, served[server].entries(), unconfirmedLine(server, served[server].head, err)
 			continue
 		}
 		if record.KeyDoc != nil && doc != record.KeyDoc {
 			record.KeyDoc = doc
 			store[server], kept = record, true
 		}
-		base, unconfirmed, err := reader.chainBase(ctx, server, served[server], report)
+		base, chain, unconfirmed, err := reader.chainBase(ctx, server, served[server], report)
 		if err != nil {
 			stuck[server] = fmt.Sprintf("the document that the host of %q runs can't be placed on the chain that the coordination service holds: %v", server, err)
 			continue
 		}
-		heads[server] = base
+		heads[server], bases[server] = base, chain
 		switch {
 		case unconfirmed != nil:
 			lines[server] = unconfirmedLine(server, base, unconfirmed)
@@ -298,10 +298,22 @@ func (p Publisher) chainHeads(ctx context.Context, paths localstate.Paths, servi
 	}
 	if kept {
 		if err := hosts.Save(paths.Owner, store); err != nil {
-			return nil, nil, nil, fmt.Errorf("the host key documents that the coordination service holds were verified, and this device could not record them: %w", err)
+			return nil, nil, nil, nil, fmt.Errorf("the host key documents that the coordination service holds were verified, and this device could not record them: %w", err)
 		}
 	}
-	return heads, stuck, lines, nil
+	return heads, bases, stuck, lines, nil
+}
+
+type baseChains map[string][]signer.Entry
+
+func (b baseChains) of(grants []policy.HostGrants) [][]signer.Entry {
+	var runs [][]signer.Entry
+	for _, g := range grants {
+		if run, ok := b[g.Server]; ok {
+			runs = append(runs, run)
+		}
+	}
+	return runs
 }
 
 func revertedLine(server string, base policy.Head, undone uint64) string {
@@ -350,7 +362,7 @@ func (p Publisher) refuseLagging(head policydoc.Doc, heads map[string]policy.Hea
 // adopted from a saved change. The change that kept its documents is removed once the policy is adopted, so nothing else
 // says that they never went out.
 func (p Publisher) refuseLaggingServers(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, read coordinator.Signer, head policydoc.Doc) error {
-	heads, stuck, lines, err := p.chainHeads(ctx, paths, service, s, read, head, hostNames(head))
+	heads, _, stuck, lines, err := p.chainHeads(ctx, paths, service, s, read, head, hostNames(head))
 	if err != nil {
 		return err
 	}

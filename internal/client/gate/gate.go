@@ -77,11 +77,14 @@ func startsAsCertificate(tbs []byte) bool {
 // [sshsig.MessageSigner], so [sshsig.Sign] and [ssh.Certificate.SignCert] take it in place of the signer, and it never
 // gives the signer back.
 type Gate struct {
-	signer   ssh.Signer
-	baseline Baseline
-	ask      func() error
-	once     sync.Once
-	answer   error
+	signer     ssh.Signer
+	baseline   Baseline
+	ask        func() error
+	once       sync.Once
+	answer     error
+	chain      *signer.Chain
+	followOnce sync.Once
+	followErr  error
 
 	mu         sync.Mutex
 	registered map[string][]byte
@@ -118,6 +121,23 @@ func (g *Gate) WithBaseline(b Baseline) *Gate {
 func (g *Gate) WithConfirm(ask func() error) *Gate {
 	g.ask = ask
 	return g
+}
+
+// WithFollow sets the chain that the gate brings its helper to before it sends `sign-publish` or `sign-host-certs`, so a
+// helper off the owner's chain is never sent a batch. A signature of 1 document or certificate is never held to the
+// follow.
+func (g *Gate) WithFollow(c signer.Chain) *Gate {
+	g.chain = &c
+	return g
+}
+
+func (g *Gate) followed() error {
+	g.followOnce.Do(func() {
+		if g.chain != nil {
+			g.followErr = signer.FollowChain(g.signer, *g.chain)
+		}
+	})
+	return g.followErr
 }
 
 // confirmed is nil when a document may be signed on its own: there is no question, or the owner said yes to it. It asks
@@ -334,6 +354,9 @@ func (g *Gate) signPublish(batchOf func(ssh.Signer, signer.Publish) (signer.Sign
 	if err := g.checkBaseline(policydoc.Namespace, p.Policy); err != nil {
 		return Signed{}, err
 	}
+	if err := g.followed(); err != nil {
+		return Signed{}, err
+	}
 	msgs, sp := p.documents()
 	batch, batchErr := batchOf(g.signer, sp)
 	declined := errors.Is(batchErr, signer.ErrExtrasDeclined)
@@ -426,6 +449,9 @@ func (g *Gate) SignHostCerts(certs []*ssh.Certificate, p Publish) (Approval, err
 		if tbs[i], err = toBeSigned(c, pub, nonces[i]); err != nil {
 			return Approval{}, err
 		}
+	}
+	if err := g.followed(); err != nil {
+		return Approval{}, err
 	}
 	_, sp := p.documents()
 	sigs, err := signer.SignHostCerts(g.signer, sp, tbs)

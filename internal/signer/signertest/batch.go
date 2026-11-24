@@ -40,7 +40,9 @@ const (
 	approvedPublishTTL = 120 * time.Second
 	// notApproved is what stderr starts with when a sign-publish comes while a publish is approved and is not that one. It
 	// is neither decline prefix of the protocol, so a caller reads it as a plain failure and asks nothing again.
-	notApproved = "refusing a publish that is not the one approved"
+	notApproved    = "refusing a publish that is not the one approved"
+	publishRefused = "refusing to sign this publish as a pair"
+	publishCmd     = "sign-publish"
 
 	approvalsFile = "approvals"
 	approvedFile  = "approved"
@@ -200,7 +202,7 @@ func signBatch(sub, fault string, in io.Reader, out, errw io.Writer) int {
 	st := stateFromEnv()
 	var approved record
 	var covered bool
-	if sub == "sign-publish" {
+	if sub == publishCmd {
 		var err error
 		if approved, covered, err = st.claim(); err != nil {
 			_, _ = fmt.Fprintln(errw, "reading the approved publish:", err)
@@ -229,12 +231,21 @@ func signBatch(sub, fault string, in io.Reader, out, errw io.Writer) int {
 		return 1
 	}
 	if fault == FaultDecline || ((fault == FaultDeclineExtras || fault == FaultDeclineThenUnknown) && len(chunks) > 4) {
-		what := "refusing to sign this publish as a pair"
+		what := publishRefused
 		if sub == firstPublishCmd {
 			what = firstPublishRefused
 		}
 		_, _ = fmt.Fprintln(errw, what+": the fault asked for it")
 		return 1
+	}
+	held, hasBaseline, err := st.heldBaseline()
+	if err != nil {
+		return answer(errw, "reading the baseline: "+err.Error(), 1)
+	}
+	if sub == publishCmd && hasBaseline {
+		if err := pairFollows(held, chunks[1]); err != nil {
+			return answer(errw, publishRefused+": "+err.Error(), 1)
+		}
 	}
 	pairs := len(chunks) / 2
 	hostKeySeen := false
@@ -247,7 +258,7 @@ func signBatch(sub, fault string, in io.Reader, out, errw io.Writer) int {
 		case ns == hostreport.NamespaceHostKey:
 			hostKeySeen = true
 		case ns == bundle.NamespaceGrants && hostKeySeen:
-			_, _ = fmt.Fprintln(errw, "refusing to sign this publish as a pair: a bundle comes after a host key document")
+			_, _ = fmt.Fprintln(errw, publishRefused+": a bundle comes after a host key document")
 			return 1
 		}
 	}
@@ -258,10 +269,18 @@ func signBatch(sub, fault string, in io.Reader, out, errw io.Writer) int {
 		}
 	} else {
 		st.logApproval(sub)
+		if err := st.showCrossed(); err != nil {
+			return answer(errw, "showing the crossed versions: "+err.Error(), 1)
+		}
 	}
-	if sub == firstPublishCmd {
-		if err := st.storeSignedBaseline(); err != nil {
+	switch {
+	case sub == firstPublishCmd:
+		if err := st.storeSignedBaseline(chunks[1]); err != nil {
 			return answer(errw, firstPublishRefused+": "+err.Error(), 1)
+		}
+	case hasBaseline:
+		if err := st.signedPair(held, chunks[1]); err != nil {
+			return answer(errw, "storing the baseline: "+err.Error(), 1)
 		}
 	}
 	toSign := make([][]byte, 0, pairs+1)
@@ -332,7 +351,17 @@ func signHostCerts(fault string, in io.Reader, out, errw io.Writer) int {
 		return 1
 	}
 	st := stateFromEnv()
+	held, ok, err := st.heldBaseline()
+	if err == nil && ok {
+		err = pairFollows(held, publish[1])
+	}
+	if err != nil {
+		return answer(errw, "refusing to sign: "+err.Error(), 1)
+	}
 	st.logApproval("sign-host-certs")
+	if err := st.showCrossed(); err != nil {
+		return answer(errw, "showing the crossed versions: "+err.Error(), 1)
+	}
 	if err := st.writeRecord(record{sum: sha256.Sum256(framed(publish)), at: time.Now()}); err != nil {
 		_, _ = fmt.Fprintln(errw, "keeping the approved publish:", err)
 		return 1

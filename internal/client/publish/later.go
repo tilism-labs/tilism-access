@@ -53,7 +53,7 @@ func (p Publisher) laterPlan(ctx context.Context, paths localstate.Paths, servic
 	}
 	read := readKey.Read
 	was := s.Head.Hash
-	head, _, expired, err := p.followHead(ctx, paths, service, s, read)
+	head, v, expired, err := p.followHead(ctx, paths, service, s, read)
 	if err != nil {
 		return plan{}, false, err
 	}
@@ -84,7 +84,11 @@ func (p Publisher) laterPlan(ctx context.Context, paths localstate.Paths, servic
 	return plan{
 		name:    nameLater,
 		compile: func() (compiled, error) { return p.compileNext(ctx, paths, service, s, read, head, expired, vet, m) },
-		sign:    func(g *gate.Gate, c compiled) (signatures, error) { return p.signLater(ctx, g, paths, c, en) },
+		sign: func(g *gate.Gate, c compiled) (signatures, error) {
+			g.WithFollow(signerChain(ctx, v, fetcher(service, s.Tenant, read), head, c.bases.of(c.grants)))
+			sigs, err := p.signLater(ctx, g, paths, c, en)
+			return sigs, offChainAdvice(err, s.SignerLabel())
+		},
 		check: func(ctx context.Context, kept changes.Change) error {
 			return p.checkSavedNext(ctx, paths, service, kept.Pair, *s, read, head)
 		},
@@ -98,8 +102,9 @@ func (p Publisher) laterPlan(ctx context.Context, paths localstate.Paths, servic
 			return err
 		},
 		resign: func(id string) string {
-			return fmt.Sprintf("A signer app that keeps a baseline refuses to sign version %d a second time, and can forget only version 1. Run tilism change cancel %s to drop the change, and then tilism publish signs a new policy with a signer that keeps no baseline",
-				head.Doc().Version+1, id)
+			v := head.Doc().Version + 1
+			return fmt.Sprintf("A signer app that keeps a baseline won't sign version %d a second time. Run tilism change cancel %s to drop the change. Once another device's version %d is the head, tilism publish moves a signer that follows the chain onto it and signs the version after it. Until then, only a signer that keeps no baseline can sign a new version %d",
+				v, id, v, v)
 		},
 		call:         readKey.Call,
 		read:         read,
@@ -363,23 +368,23 @@ func (p Publisher) OpenVerifier(ctx context.Context, paths localstate.Paths) (si
 	return p.verifier(ctx, paths)
 }
 
-func (p Publisher) compileOverHead(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, read coordinator.Signer, followed policydoc.Parsed, move *CAMove) (out policy.Compiled, heads map[string]policy.Head, stuck unfollowed, lines chainLines, err error) {
+func (p Publisher) compileOverHead(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, read coordinator.Signer, followed policydoc.Parsed, move *CAMove) (out policy.Compiled, heads map[string]policy.Head, bases baseChains, stuck unfollowed, lines chainLines, err error) {
 	out, err = p.compileFile(paths, func(servers []string) (policy.Sources, map[string]policy.Head, error) {
 		src, err := p.nextSources(ctx, service, *s, read, followed, len(servers), move)
 		if err != nil {
 			return policy.Sources{}, nil, err
 		}
-		heads, stuck, lines, err = p.chainHeads(ctx, paths, service, s, read, followed.Doc(), servers)
+		heads, bases, stuck, lines, err = p.chainHeads(ctx, paths, service, s, read, followed.Doc(), servers)
 		return src, heads, err
 	})
-	return out, heads, stuck, lines, err
+	return out, heads, bases, stuck, lines, err
 }
 
 // compileNext refuses a delegation that a host holds and that this device can't vouch for ([Publisher.checkHostDelegations]) before it asks whether the file changes anything, so that a republish of the head is held as well.
 // It signs nothing and opens no key.
 func (p Publisher) compileNext(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, read coordinator.Signer, followed policydoc.Parsed, expired bool, vet func(compiled) error, move *CAMove) (compiled, error) {
 	head := followed.Doc()
-	out, heads, stuck, lines, err := p.compileOverHead(ctx, paths, service, s, read, followed, move)
+	out, heads, bases, stuck, lines, err := p.compileOverHead(ctx, paths, service, s, read, followed, move)
 	if err != nil {
 		return compiled{}, err
 	}
@@ -429,7 +434,7 @@ func (p Publisher) compileNext(ctx context.Context, paths localstate.Paths, serv
 	if err != nil {
 		return compiled{}, err
 	}
-	c := compiled{policy: out.Raw, keyList: keyList, doc: doc, grants: out.Grants, stuck: stuck}
+	c := compiled{policy: out.Raw, keyList: keyList, doc: doc, grants: out.Grants, bases: bases, stuck: stuck}
 	if err := vet(c); err != nil {
 		return compiled{}, err
 	}

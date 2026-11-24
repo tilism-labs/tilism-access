@@ -161,8 +161,9 @@ func (r Reader) id(ctx context.Context, flag, user string) ([]string, error) {
 	return strings.Fields(string(out)), nil
 }
 
-// GIDs is the name, of the groups given, that has each gid, for the groups that the host has. The first ErrRead is not
-// an error but the gap, which a caller treats as every group possibly having one of the gids.
+// GIDs is the name, of the groups given, that has each gid, for the groups that the host has. The first lookup that is
+// ErrRead or entry that does not parse is not an error but the gap, which a caller treats as every group possibly having
+// one of the gids. Any other getent failure is an error.
 func (r Reader) GIDs(ctx context.Context, groups []string) (gids map[string]string, gap, err error) {
 	gids = map[string]string{}
 	for _, g := range groups {
@@ -181,7 +182,10 @@ func (r Reader) GIDs(ctx context.Context, groups []string) (gids map[string]stri
 		}
 		gid, err := GroupGID(entry)
 		if err != nil {
-			return nil, nil, err
+			if gap == nil {
+				gap = fmt.Errorf("the entry of %s: %w", g, err)
+			}
+			continue
 		}
 		gids[gid] = g
 	}

@@ -13,6 +13,8 @@ import (
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 )
 
+const JoinRefused = "refusing to sign this join"
+
 // TokenEnv is the text that the owner gives the helper on its own surface in `read-token`, for a test that stands in
 // for the owner. A real helper never takes the token from its environment, an argument, a file or stdin, because
 // `tilism` names all of them.
@@ -26,7 +28,6 @@ const (
 	readTokenRefused    = "refusing to read a token"
 	firstPublishCmd     = "sign-first-publish"
 	firstPublishRefused = "refusing to sign the first publish"
-	joinRefused         = "refusing to sign this join"
 
 	anchorFile     = "anchor"
 	baselineFile   = "baseline"
@@ -103,8 +104,12 @@ func (s state) checkJoin(preimage, msg []byte) error {
 		return err
 	}
 	tenant, _, _ := strings.Cut(anchor, " ")
-	if j, err := agentdoc.DecodeDeviceJoin(msg); err != nil || j.Tenant != tenant {
-		return errors.Join(errors.New("its tenant is not the anchor's"), err)
+	j, err := agentdoc.DecodeDeviceJoin(msg)
+	if err != nil {
+		return fmt.Errorf("the device join does not decode: %w", err)
+	}
+	if j.Tenant != tenant {
+		return errors.New("its tenant is not the anchor's")
 	}
 	return nil
 }
@@ -125,12 +130,13 @@ func (s state) startFirstPublish() (release func(), err error) {
 	return release, nil
 }
 
-// storeSignedBaseline stores the baseline of a first publish, after it checks that no anchor was stored meanwhile.
-func (s state) storeSignedBaseline() error {
+// storeSignedBaseline stores policy as the baseline of a first publish, after it checks that no anchor was stored
+// meanwhile.
+func (s state) storeSignedBaseline(policy []byte) error {
 	if err := s.noAnchor(); err != nil {
 		return err
 	}
-	return s.write(baselineFile, signedBaseline)
+	return s.holdSigned(policy)
 }
 
 func (s state) noBaseline() error {
@@ -178,7 +184,8 @@ func Open(stateDir, sub string) error {
 }
 
 // TakeAnchor does to stateDir what `follow` does with an entry that is the anchor's: the anchor becomes the origin of
-// the baseline and is held no longer. It fails when the helper holds no anchor.
+// the baseline and is held no longer. It stands in for `follow` when the token's `HASH` names no document that the test
+// holds, and fails when the helper holds no anchor.
 func TakeAnchor(stateDir string) error {
 	s := state(stateDir)
 	a, err := s.read(anchorFile)

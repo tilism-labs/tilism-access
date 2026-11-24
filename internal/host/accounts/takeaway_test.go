@@ -3,6 +3,7 @@ package accounts
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -152,14 +153,17 @@ func TestApplyTakesBackAndNamesTheMembershipsOfOursOfAnAccountThatTheHostLacks(t
 	for _, row := range []struct {
 		name    string
 		members string
+		want    map[string]Access
 		denied  string
 		fail    bool
 		ran     []Step
 		lost    []string
+		refused []error
 	}{
-		{"userdel took the account out of the group", "api", "", false, []Step{removal}, []string{"gone"}},
-		{"the account's home cannot be looked at", "api", "home/gone", false, []Step{removal}, []string{"gone"}},
-		{"the group file lists the account and the removal fails", "api,gone", "", true, nil, nil},
+		{"userdel took the account out of the group", "api", nil, "", false, []Step{removal}, []string{"gone"}, nil},
+		{"the home of a listed account cannot be looked at", "api", map[string]Access{"fresh": {}}, "home/fresh", false, []Step{removal}, []string{"gone"},
+			[]error{ErrHomeExists, fs.ErrPermission}},
+		{"the group file lists the account and the removal fails", "api,gone", nil, "", true, nil, nil, nil},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			f := installed("gpasswd")
@@ -177,9 +181,17 @@ func TestApplyTakesBackAndNamesTheMembershipsOfOursOfAnAccountThatTheHostLacks(t
 				"etc/ssh/sshd_config": {},
 				"etc/group":           {Data: []byte("old:x:50:" + row.members + "\n")},
 			}, row.denied}
-			res, err := env.Apply(t.Context(), linuxWant(nil, ""), Record{Ours: []rootgroups.Pair{pair("gone", "old")}}, nil)
+			res, err := env.Apply(t.Context(), linuxWant(row.want, ""), Record{Ours: []rootgroups.Pair{pair("gone", "old")}}, nil)
 			if (err != nil) != row.fail || !slices.Equal(res.Ran, row.ran) || !slices.Equal(res.Lost, row.lost) {
 				t.Errorf("Apply = %v, ran %v, lost %v; want an error: %v, %v run and %v lost", err, res.Ran, res.Lost, row.fail, row.ran, row.lost)
+			}
+			if len(res.Refused) != min(1, len(row.refused)) {
+				t.Fatalf("Refused = %v; want %d refusal", res.Refused, min(1, len(row.refused)))
+			}
+			for _, why := range row.refused {
+				if !errors.Is(res.Refused[0], why) {
+					t.Errorf("Refused = %v; want it to wrap %v", res.Refused, why)
+				}
 			}
 		})
 	}

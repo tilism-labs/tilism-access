@@ -13,11 +13,11 @@ import (
 // The refusals of plan. A caller tests them with errors.Is; the kind of a refusal (refusalKind) is decided by judge
 // alone.
 var (
-	// ErrRootGroup is a newly granted membership of a group that reaches root. A group that cannot be shown not to reach
-	// root (Current.AliasGap) counts.
+	// ErrRootGroup is a newly granted membership of a group that reaches root. A group that cannot be shown not to
+	// reach root (Current.AliasGap) counts.
 	ErrRootGroup = errors.New("accounts: an account newly joins a group that reaches root")
-	// ErrHomeExists is an account that does not exist and whose home directory is already there. useradd and pw adopt such
-	// a home, with whatever .ssh/authorized_keys a deleted account left in it.
+	// ErrHomeExists is an account that does not exist and whose home directory is already there, or that root could not
+	// look at. useradd and pw adopt such a home, with whatever .ssh/authorized_keys a deleted account left in it.
 	ErrHomeExists = errors.New("accounts: a new account's home directory already exists")
 	// ErrNoGroup is a group of a role that the host does not have, or that its name service could not answer for. A role
 	// never creates one.
@@ -218,7 +218,11 @@ func (w Want) judge(c Current, name string) verdict {
 	have, exists := c.Accounts[name]
 	if !exists {
 		if c.HomeTaken[name] {
-			refuse(revokeAll, fmt.Errorf("%w: %s", ErrHomeExists, name))
+			err := fmt.Errorf("%w: %s", ErrHomeExists, name)
+			if why := c.HomeUnread[name]; why != nil {
+				err = fmt.Errorf("%w: %s: its home could not be looked at, so it counts as there: %w", ErrHomeExists, name, why)
+			}
+			refuse(revokeAll, err)
 		}
 		return v
 	}
@@ -264,9 +268,9 @@ func (c Current) reachesRoot(family rootgroups.Family, group string) (reaches bo
 	case c.Aliases[group] != "":
 		return true, ", which has the gid of " + c.Aliases[group]
 	case c.AliasGap != nil:
-		return true, ", and this host's group database has a source other than local files (" + c.AliasGap.Error() +
+		return true, ", and the gid of a group that reaches root could not be read here (" + c.AliasGap.Error() +
 			"), so tilism cannot tell whether the group has the gid of one that reaches root, and refuses every newly granted group here. " +
-			"Give the role sudo commands instead, or serve the host's groups from local files only"
+			"Give the role sudo commands instead, or serve the groups that reach root from local files"
 	}
 	return false, ""
 }

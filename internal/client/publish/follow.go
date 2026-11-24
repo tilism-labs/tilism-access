@@ -14,6 +14,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/followerstore"
 	"github.com/tilism-labs/tilism-access/internal/sigdoc"
+	"github.com/tilism-labs/tilism-access/internal/signer"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	"github.com/tilism-labs/tilism-access/pkg/svc"
 )
@@ -26,6 +27,32 @@ func fetcher(service *svc.Service, tenant string, read coordinator.Signer) polic
 		}
 		return policydoc.Signed{Doc: entry.GetObject(), Sigs: entry.GetSigs()}, ok, nil
 	}
+}
+
+// signerChain is the chain that a gate brings its helper to before it signs anything on head. The follower keeps only the
+// head, so each version that the helper crosses is fetched again, and [signer.FollowChain] links each one to head's hash
+// before it acts on it.
+func signerChain(ctx context.Context, v sigdoc.Verifier, fetch policydoc.Fetch, head policydoc.Parsed, bases [][]signer.Entry) signer.Chain {
+	return signer.Chain{
+		Head: head.Doc().Version, HeadHash: head.Hash(), Bases: bases, Admit: signer.Admitting(ctx, v),
+		At: func(version uint64) (signer.Entry, error) {
+			s, ok, err := fetch(ctx, version)
+			if err == nil && !ok {
+				err = fmt.Errorf("the coordination service holds no policy version %d, which the signer has to cross", version)
+			}
+			return signer.Entry{Doc: s.Doc, Sigs: s.Sigs}, err
+		},
+	}
+}
+
+// offChainAdvice is err with what the owner does about a helper off the account's chain ([signer.ErrOffChain]): no
+// rerun helps, so the keys of label are revoked and the device invited again with a new admin key. Any other err is
+// returned as it is.
+func offChainAdvice(err error, label string) error {
+	if !errors.Is(err, signer.ErrOffChain) {
+		return err
+	}
+	return fmt.Errorf("%w. A rerun won't help. Run tilism key revoke %s on another of your devices to remove this device's keys, and then a new device invite joins this device again with a new admin key, since the signer of %s keeps the baseline that it took", err, label, label)
 }
 
 // followHead brings the owner's follower to the newest head that the service serves, makes the keys of s follow it, and

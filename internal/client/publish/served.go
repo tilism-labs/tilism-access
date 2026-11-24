@@ -8,6 +8,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/enrol"
 	"github.com/tilism-labs/tilism-access/internal/client/policy"
 	"github.com/tilism-labs/tilism-access/internal/sigdoc"
+	"github.com/tilism-labs/tilism-access/internal/signer"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	"github.com/tilism-labs/tilism-access/pkg/hostreport"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
@@ -40,6 +41,7 @@ var (
 type link struct {
 	hash   string
 	grants bundle.Grants
+	entry  *commonv1.Entry
 }
 
 // servedHead is a document that the service serves for a server, verified with the chain under it. head carries the root's
@@ -57,6 +59,14 @@ func (h servedHead) runHashes() []string {
 		hashes[i] = l.hash
 	}
 	return hashes
+}
+
+func (h servedHead) entries() []signer.Entry {
+	out := make([]signer.Entry, 0, 1+len(h.run))
+	for _, l := range append([]link{h.root}, h.run...) {
+		out = append(out, signer.Entry{Doc: l.entry.GetObject(), Sigs: l.entry.GetSigs()})
+	}
+	return out
 }
 
 // parent is the document that the top of the run follows, which is the root when the run has 1 document. A chain with no run
@@ -112,7 +122,7 @@ func (r servedReader) ownerHead(ctx context.Context, server string, entry *commo
 		return servedHead{}, sshsig.Verified{}, err
 	}
 	h.Signers = verified.Keys()
-	return servedHead{head: h, tied: tied.Version, root: link{hash: h.Hash, grants: g}}, verified, nil
+	return servedHead{head: h, tied: tied.Version, root: link{hash: h.Hash, grants: g, entry: entry}}, verified, nil
 }
 
 // delegatedHead walks back from top by `previous` to the first document that no delegate signed, at most r.steps fetches,
@@ -158,7 +168,7 @@ func (r servedReader) verifiedRun(ctx context.Context, server string, root *comm
 			return servedHead{}, fmt.Errorf("the delegated document that follows %s is refused: %w", parent.Hash(), err)
 		}
 		g, _ := next.Grants()
-		served.run = append(served.run, link{hash: next.Hash(), grants: g})
+		served.run = append(served.run, link{hash: next.Hash(), grants: g, entry: entry})
 		parent = next
 	}
 	top := served.run[len(served.run)-1]
@@ -189,46 +199,54 @@ func (r servedReader) step(ctx context.Context, parent bundle.Parsed, entry *com
 // chainBase is the document that the next grants document of server follows: served, unless the host's report states a revert
 // to an ancestor of served. The ancestor is found by walking back by `previous`, at most r.steps documents, each refused
 // unless its bytes have the hash that the one above names.
-func (r servedReader) chainBase(ctx context.Context, server string, served servedHead, report hostreport.AppliedReport) (base policy.Head, unconfirmed, err error) {
+func (r servedReader) chainBase(ctx context.Context, server string, served servedHead, report hostreport.AppliedReport) (base policy.Head, chain []signer.Entry, unconfirmed, err error) {
 	head := served.head
 	if report.Hash == head.Hash {
-		return head, nil, nil
+		return head, served.entries(), nil, nil
 	}
 	if report.Version >= head.Grants.Version {
-		return policy.Head{}, nil, fmt.Errorf("the host reports a document at version %d, and the service's head is version %d, so the service withholds the document that the host runs", report.Version, head.Grants.Version)
+		return policy.Head{}, nil, nil, fmt.Errorf("the host reports a document at version %d, and the service's head is version %d, so the service withholds the document that the host runs", report.Version, head.Grants.Version)
 	}
 	revert, reverted := enrol.Reverted(report)
 	if !reverted {
-		return served.below(report)
+		return served.belowWithChain(report)
 	}
 	path, next := []string{head.Hash}, head.Grants.Previous
 	for range r.steps {
 		if next == "" {
-			return policy.Head{}, nil, fmt.Errorf("the chain that the service holds has no document at or below version %d, which the host runs", revert.Version)
+			return policy.Head{}, nil, nil, fmt.Errorf("the chain that the service holds has no document at or below version %d, which the host runs", revert.Version)
 		}
 		entry, g, err := r.documentAt(ctx, server, next)
 		if err != nil {
-			return policy.Head{}, nil, err
+			return policy.Head{}, nil, nil, err
 		}
 		if g.Version > revert.Version {
 			path, next = append(path, next), g.Previous
 			continue
 		}
 		if next != revert.Hash {
-			return policy.Head{}, nil, fmt.Errorf("the host runs a document at version %d that is not on the chain that the service holds", revert.Version)
+			return policy.Head{}, nil, nil, fmt.Errorf("the host runs a document at version %d that is not on the chain that the service holds", revert.Version)
 		}
 		if !revert.Undid(path) {
-			return served.below(report)
+			return served.belowWithChain(report)
 		}
 		ancestor, err := r.head(ctx, server, entry)
 		if err != nil {
-			return policy.Head{}, nil, fmt.Errorf("the document at version %d that the host runs can't be followed: %w", revert.Version, err)
+			return policy.Head{}, nil, nil, fmt.Errorf("the document at version %d that the host runs can't be followed: %w", revert.Version, err)
 		}
 		base = ancestor.head
 		base.Above = head.Grants.Version
-		return base, nil, nil
+		return base, ancestor.entries(), nil, nil
 	}
-	return policy.Head{}, nil, fmt.Errorf("the document that the host runs is more than %d documents behind the head, and this device reads no further back", r.steps)
+	return policy.Head{}, nil, nil, fmt.Errorf("the document that the host runs is more than %d documents behind the head, and this device reads no further back", r.steps)
+}
+
+func (h servedHead) belowWithChain(report hostreport.AppliedReport) (base policy.Head, chain []signer.Entry, unconfirmed, err error) {
+	base, unconfirmed, err = h.below(report)
+	if err != nil {
+		return policy.Head{}, nil, nil, err
+	}
+	return base, h.entries(), unconfirmed, nil
 }
 
 // below is the document that the next one follows for a host whose report names a document below the served head and not a

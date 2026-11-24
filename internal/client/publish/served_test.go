@@ -227,7 +227,7 @@ func TestAWalkBackToARevertedDocumentStopsAtItsCap(t *testing.T) {
 		want  string
 	}{{1, "no further back"}, {2, ""}} {
 		reader.steps = tc.steps
-		base, _, err := reader.chainBase(t.Context(), "web1", served, report)
+		base, _, _, err := reader.chainBase(t.Context(), "web1", served, report)
 		switch {
 		case tc.want == "" && (err != nil || base.Hash != first || base.Above != 3):
 			t.Errorf("steps %d: chainBase = %q above %d, %v, want the first document above version 3", tc.steps, base.Hash, base.Above, err)

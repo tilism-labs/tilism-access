@@ -1,0 +1,204 @@
+package signer
+
+import (
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"golang.org/x/crypto/ssh"
+
+	"github.com/tilism-labs/tilism-access/internal/names"
+)
+
+var (
+	// ErrFollowUnsupported is a signer that keeps no baseline to follow: a helper that answered `unknown command` to
+	// `follow`, or a signer that is not an exec helper. Nothing was sent, and the caller goes on to the batch.
+	ErrFollowUnsupported = errors.New("signer: the signer keeps no baseline to follow")
+	// ErrFollowRefused is a helper that refused `follow`, with `refusing to follow` and a reason. What it stored before
+	// the refusal stays stored, and the caller stops and signs nothing. The refusal can be retried once the coordination
+	// service serves what the helper asked for.
+	ErrFollowRefused = errors.New("signer: the helper refused to follow the chain")
+	// ErrOffChain is a helper whose baseline or anchor is not on the chain that this device follows, or that refused a
+	// document this device verified and sent as a fork. It is terminal: the key is removed with `tilism key revoke` and
+	// the device invited again with a new key.
+	ErrOffChain = errors.New("signer: the helper's baseline is not on your account's chain")
+	// ErrServedOffChain is a document that the coordination service served for the walk and that is not the one that this
+	// device verified. The service is at fault and not the helper, so nothing was signed, and a rerun can help.
+	ErrServedOffChain = errors.New("signer: the coordination service serves a policy that is not on the chain that this device verified")
+	// ErrCannotVerifyChain is a policy that the helper has to cross whose signatures this device could not check to a
+	// verdict ([sshsig.ErrCannotVerify], which it wraps). Nothing was sent or signed, and a rerun can help.
+	ErrCannotVerifyChain = errors.New("signer: this device could not check the signatures of a policy that the helper has to cross")
+	// ErrHelperAhead is a helper whose baseline is above the head that this device followed. Nothing was signed, and a
+	// rerun helps only when another run moved the helper there, not when the baseline is a version that nobody
+	// published.
+	ErrHelperAhead = errors.New("signer: the helper has followed the chain further than this device")
+)
+
+const (
+	followCmd     = "follow"
+	followRefused = "refusing to follow"
+	// followFork starts the 1 refusal that names a fork, which the version of the refused entry follows.
+	followFork = followRefused + ": fork at "
+	// MaxFollowPolicies and MaxFollowGrants are the most policy and grants entries that 1 `follow` request holds, and
+	// MaxFollowBytes the most bytes of entries, each chunk with its 4-byte length, that a helper must take.
+	MaxFollowPolicies = 64
+	MaxFollowGrants   = 1024
+	MaxFollowBytes    = 16_777_216
+	maxFollowSigs     = 16
+	maxFollowSig      = 16_384
+)
+
+// Entry is a signed document as `follow` carries it: the document's bytes exactly as they were signed, and its armored
+// SSHSIG signatures.
+type Entry struct {
+	Doc  []byte
+	Sigs [][]byte
+}
+
+func (e Entry) framedSize() int {
+	n := 4 + len(e.Doc) + 4
+	for _, s := range e.Sigs {
+		n += 4 + len(s)
+	}
+	return n
+}
+
+// check holds e to what a helper takes of an entry: 1 to 16 signatures of 1 to 16,384 bytes each.
+func (e Entry) check() error {
+	if len(e.Sigs) == 0 || len(e.Sigs) > maxFollowSigs {
+		return fmt.Errorf("%w: a follow entry has %d signatures, and a helper takes 1 to %d", ErrShape, len(e.Sigs), maxFollowSigs)
+	}
+	for _, s := range e.Sigs {
+		if len(s) == 0 || len(s) > maxFollowSig {
+			return fmt.Errorf("%w: a follow entry has a signature of %d bytes, and a helper takes 1 to %d", ErrShape, len(s), maxFollowSig)
+		}
+	}
+	return nil
+}
+
+// FollowRequest is the entries of 1 `follow` call: the policies, oldest first, and then the grants documents, by server,
+// with each server's oldest first.
+type FollowRequest struct {
+	Policies, Grants []Entry
+}
+
+// Stdin is the stdin that [Follow] writes to the helper for r: each entry as its document chunk and then 1 chunk that
+// holds its signatures as chunks, policies first.
+func (r FollowRequest) Stdin() []byte {
+	var chunks [][]byte
+	for _, e := range append(append([]Entry{}, r.Policies...), r.Grants...) {
+		chunks = append(chunks, e.Doc, frameChunks(e.Sigs))
+	}
+	return frameChunks(chunks)
+}
+
+// check holds r to the caps of 1 request, which [FollowChain] splits a walk by, so that a helper never answers
+// `bad follow framing` to a request that tilism should not have sent.
+func (r FollowRequest) check() error {
+	if len(r.Policies) > MaxFollowPolicies || len(r.Grants) > MaxFollowGrants {
+		return fmt.Errorf("%w: a follow request of %d policies and %d grants documents, and a helper takes %d and %d", ErrShape, len(r.Policies), len(r.Grants), MaxFollowPolicies, MaxFollowGrants)
+	}
+	size := 0
+	for _, e := range append(append([]Entry{}, r.Policies...), r.Grants...) {
+		if err := e.check(); err != nil {
+			return err
+		}
+		size += e.framedSize()
+	}
+	if size > MaxFollowBytes {
+		return fmt.Errorf("%w: a follow request of %s bytes, and a helper takes %s", ErrShape, withCommas(size), withCommas(MaxFollowBytes))
+	}
+	return nil
+}
+
+// Held is what a helper's answer to `follow` says it holds after the call: a baseline, an anchor that no baseline has
+// taken yet, or neither. Version and Hash are the baseline's or the anchor's, and empty for neither.
+type Held struct {
+	Anchor  bool
+	Version uint64
+	Hash    string
+}
+
+func (h Held) None() bool { return h.Version == 0 }
+
+func (h Held) String() string {
+	switch {
+	case h.None():
+		return "no baseline"
+	case h.Anchor:
+		return fmt.Sprintf("an anchor at version %d", h.Version)
+	}
+	return fmt.Sprintf("a baseline at version %d", h.Version)
+}
+
+// parseHeld reads the 1 line of a `follow` answer: `policy none`, or `policy` or `anchor`, a decimal version with no sign
+// and no leading zero, and a hash as policydoc writes a `previous`, with single spaces.
+func parseHeld(line string) (Held, error) {
+	if line == "policy none" {
+		return Held{}, nil
+	}
+	f := strings.Split(line, " ")
+	if len(f) != 3 || (f[0] != "policy" && f[0] != "anchor") || !names.ValidPreviousHash(f[2]) {
+		return Held{}, fmt.Errorf("%w: follow answered %s", ErrHelperOutput, strconv.Quote(line))
+	}
+	v, err := strconv.ParseUint(f[1], 10, 64)
+	if err != nil || v == 0 || strconv.FormatUint(v, 10) != f[1] {
+		return Held{}, fmt.Errorf("%w: follow answered the version %s", ErrHelperOutput, strconv.Quote(f[1]))
+	}
+	return Held{Anchor: f[0] == "anchor", Version: v, Hash: f[2]}, nil
+}
+
+// forkError is a refusal that names a fork at version, which [FollowChain] makes final only at a version that it verified
+// and sent. It wraps the [ErrFollowRefused] that every refusal is.
+type forkError struct {
+	version uint64
+	err     error
+}
+
+func (e forkError) Error() string { return e.err.Error() }
+
+func (e forkError) Unwrap() error { return e.err }
+
+func forkAt(err error) (uint64, bool) {
+	var he *helperError
+	if !errors.As(err, &he) {
+		return 0, false
+	}
+	rest, ok := strings.CutPrefix(he.stderr.text(), followFork)
+	digits := rest[:len(rest)-len(strings.TrimLeft(rest, "0123456789"))]
+	v, perr := strconv.ParseUint(digits, 10, 64)
+	if !ok || perr != nil || v == 0 || strconv.FormatUint(v, 10) != digits {
+		return 0, false
+	}
+	return v, true
+}
+
+// Follow sends r to the helper behind s and returns what the helper holds after the call. An r over a cap of 1 request,
+// or with entry signatures a helper does not take, is [ErrShape] before the helper runs. `unknown command` or a non-exec
+// signer is [ErrFollowUnsupported], a refusal is [ErrFollowRefused], and any other failure wraps [ErrHelper] or
+// [ErrHelperOutput].
+func Follow(s ssh.Signer, r FollowRequest) (Held, error) {
+	e, err := execOf(s, ErrFollowUnsupported, "follows a chain")
+	if err != nil {
+		return Held{}, err
+	}
+	if err := r.check(); err != nil {
+		return Held{}, err
+	}
+	line, err := e.run(r.Stdin(), followCmd)
+	switch helperAnswer(err, unknownCommand, followRefused) {
+	case unknownCommand:
+		return Held{}, fmt.Errorf("%w: %w", ErrFollowUnsupported, err)
+	case followRefused:
+		refused := fmt.Errorf("%w: %w", ErrFollowRefused, err)
+		if v, ok := forkAt(err); ok {
+			return Held{}, forkError{version: v, err: refused}
+		}
+		return Held{}, refused
+	}
+	if err != nil {
+		return Held{}, err
+	}
+	return parseHeld(line)
+}

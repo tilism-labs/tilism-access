@@ -133,6 +133,7 @@ type compiled struct {
 	policy, keyList []byte
 	doc             policydoc.Doc
 	grants          []policy.HostGrants
+	bases           baseChains
 	stuck           unfollowed
 	overCap         bool
 	ask             func() error

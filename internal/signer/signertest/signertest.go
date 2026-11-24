@@ -231,6 +231,8 @@ func Serve(args []string, in io.Reader, out, errw io.Writer) int {
 		}
 	case readTokenCmd:
 		return readToken(fault, out, errw)
+	case followCmd:
+		return follow(fault, in, out, errw)
 	}
 	_, _ = fmt.Fprintf(errw, "unknown command %s\n", args[0])
 	return 2
@@ -252,7 +254,7 @@ func sign(k *ecdsa.PrivateKey, flags []string, fault string, in io.Reader, out, 
 			return 1
 		}
 		if err := stateFromEnv().checkJoin(preimage, msg); err != nil {
-			return answer(errw, joinRefused+": "+err.Error(), 1)
+			return answer(errw, JoinRefused+": "+err.Error(), 1)
 		}
 		data = preimage
 	} else if bytes.HasPrefix(data, []byte("SSHSIG")) {

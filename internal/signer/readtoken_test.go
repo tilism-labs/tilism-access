@@ -132,8 +132,6 @@ func TestASignerThatIsNotAnExecHelperReadsNoToken(t *testing.T) {
 	}
 }
 
-const joinRefused = "refusing to sign this join"
-
 func deviceJoin(t *testing.T, tenant string) []byte {
 	t.Helper()
 	b, err := canon.Encode(agentdoc.DeviceJoin{
@@ -162,8 +160,8 @@ func TestADeviceJoinIsRefusedOverABaselineOrAnotherTenantsAnchor(t *testing.T) {
 			s, state := tokenHelper(t, "")
 			row.setup(t, s, state)
 			_, err := sshsig.Sign(s, agentdoc.NamespaceDeviceJoin, deviceJoin(t, row.tenant))
-			if refused := helperAnswer(err, joinRefused) == joinRefused; refused != row.refused || (!refused && err != nil) {
-				t.Fatalf("got %v, and want a refusal that starts with %q: %t", err, joinRefused, row.refused)
+			if refused := helperAnswer(err, signertest.JoinRefused) == signertest.JoinRefused; refused != row.refused || (!refused && err != nil) {
+				t.Fatalf("got %v, and want a refusal that starts with %q: %t", err, signertest.JoinRefused, row.refused)
 			}
 			if a, err := signertest.Approvals(state); err != nil || !slices.Equal(a, row.approvals) {
 				t.Errorf("the helper prompted for %q, %v, want %q", a, err, row.approvals)
