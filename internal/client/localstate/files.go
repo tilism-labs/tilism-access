@@ -1,6 +1,7 @@
 package localstate
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 )
 
 // Directories are created 0700 and files 0600.
@@ -72,6 +74,35 @@ func WriteFileMode(path string, data []byte, mode os.FileMode) (err error) {
 		return fmt.Errorf("localstate: write %s: %w", path, err)
 	}
 	return syncDir(dir)
+}
+
+// TempName is a temporary name for the file called base, which [IsTemp] knows. It is for [CreateNew] when 2 writers may race
+// for 1 file, where a fixed name would let each remove or take the other's temporary file.
+func TempName(base string) string { return "." + base + tempMark + rand.Text() }
+
+// CreateNew writes data to a new file at path through tmp, opened 0600 with O_EXCL and O_NOFOLLOW, and links tmp at path only
+// after a sync. An existing path or tmp is an error that [errors.Is] matches with [fs.ErrExist], so 2 writers never both
+// succeed and a crash never leaves half a file at path.
+func CreateNew(path, tmp string, data []byte) error {
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0o600) //nolint:gosec // G304: beside the file that the caller names
+	if err != nil {
+		return fmt.Errorf("localstate: %w", err)
+	}
+	defer func() { _ = os.Remove(tmp) }()
+	_, err = f.Write(data)
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Link(tmp, path)
+	}
+	if err != nil {
+		return fmt.Errorf("localstate: write %s: %w", path, err)
+	}
+	return syncDir(filepath.Dir(path))
 }
 
 var ErrTooLarge = errors.New("the file is over its cap")

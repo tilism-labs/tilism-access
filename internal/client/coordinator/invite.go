@@ -53,3 +53,16 @@ func CancelInvite(ctx context.Context, s *svc.Service, tenant string, sign Signe
 	}
 	return resp.GetState(), nil
 }
+
+// RevealInvite sends nonce, this device's reveal nonce E for the joined invite id, with device, its own name, and the read key
+// may sign it because the pairing code still has to match on this device. A call that got no answer is sent again once with
+// the same request, and REFUSED with REFUSAL_STALE is an invite no longer joined. No error holds the nonce, and the caller
+// clears it.
+func RevealInvite(ctx context.Context, s *svc.Service, tenant string, sign Signer, id, device string, nonce []byte) (*ownerv1.RevealInviteResponse, error) {
+	req := &ownerv1.RevealInviteRequest{InviteId: id, Device: device, Reveal: nonce}
+	resp, err := call(ctx, s, tenant, readauth.CallHeader, sign, ownerv1connect.OwnerServiceClient.RevealInvite, req)
+	if ctx.Err() == nil && NoReply(err) {
+		resp, err = call(ctx, s, tenant, readauth.CallHeader, sign, ownerv1connect.OwnerServiceClient.RevealInvite, req)
+	}
+	return resp, err
+}

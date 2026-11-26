@@ -29,6 +29,15 @@ const FollowerFile = "head.json"
 // certificate, and holds a signed certificate until the coordination service has it.
 const ApprovalJournalFile = "approvals.journal"
 
+// NotificationsFile is the record of the newest `ts` that this device sent to RegisterNotifications or UnregisterNotifications,
+// by which the coordination service orders a device's calls. It is kept apart from state.json, whose strict decode would make an
+// older binary refuse a new field.
+const NotificationsFile = "notifications.json"
+
+// InvitePinsDir is the directory of the approver's invite pins and their counts, in the owner state directory. It is not in
+// a key directory, because a pin is no key material.
+const InvitePinsDir = "invite-pins"
+
 // LoginCertFile is the owner's login certificate, below the owner state directory. It is here, and not in the package that
 // signs it, because the ssh config writer names it and that package may not import the one that signs.
 const LoginCertFile = "login/id-cert.pub"

@@ -281,32 +281,14 @@ func ReadKeyFile(f *os.File) ([]byte, error) {
 func TempKeyName(base string) string { return "." + base + ".new" }
 
 // WriteNewKeyFile writes raw, a private key, to a new file at path, which must not exist, and its directory must. The key is
-// written to a private temporary file and linked into place, so a key is never replaced and a crash never leaves half a key
-// at path.
+// written to a private temporary file and linked into place, so a key is never replaced and a crash never leaves half a key at
+// path. A temporary file that a crash left is removed first, so the fixed name is for 1 writer of the key at a time.
 func WriteNewKeyFile(path string, raw []byte) error {
 	tmpPath := filepath.Join(filepath.Dir(path), TempKeyName(filepath.Base(path)))
 	if err := os.Remove(tmpPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("keys: %w", err)
 	}
-	tmp, err := os.OpenFile(tmpPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0o600) //nolint:gosec // G304: beside the key file that the caller names
-	if err != nil {
-		return fmt.Errorf("keys: %w", err)
-	}
-	defer func() { _ = os.Remove(tmpPath) }()
-	_, err = tmp.Write(raw)
-	if err == nil {
-		err = tmp.Sync()
-	}
-	if cerr := tmp.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = os.Link(tmpPath, path)
-	}
-	if err != nil {
-		return fmt.Errorf("keys: write %s: %w", path, err)
-	}
-	return nil
+	return localstate.CreateNew(path, tmpPath, raw)
 }
 
 // newEd25519Key makes an ed25519 key, and returns it as an unencrypted OpenSSH private key in PEM form, which the caller

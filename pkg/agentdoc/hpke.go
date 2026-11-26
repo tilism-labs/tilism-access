@@ -48,23 +48,19 @@ func sealTo(r sealRecipient, aad sealAAD, nonce []byte) (string, error) {
 	return base64.StdEncoding.EncodeToString(append(enc, ct...)), nil
 }
 
-// openFrom refuses an encapsulated key that is no P-256 point and a ciphertext that does not open with [ErrSeal],
-// because only the sealer chose them. The encapsulated key is checked first so that a failure of key's own exchange,
-// such as a TPM that is busy, stays the device's fault and is not taken for an attack.
-func openFrom(sealed string, key ecdh.KeyExchanger, aad sealAAD) ([]byte, error) {
-	raw, err := decodeSealed(sealed)
-	if err != nil {
-		return nil, refuse(ErrSeal, "the entry is not the base64 of %d bytes", sealedBytes)
+// openFrom refuses bytes of another length than [sealedBytes], an encapsulated key that is no P-256 point and a
+// ciphertext that does not open with [ErrSeal], because only the sealer chose them. The encapsulated key is checked
+// first so that a failure of key's own exchange, such as a TPM that is busy, stays the device's fault and is not taken
+// for an attack.
+func openFrom(sealed []byte, key ecdh.KeyExchanger, data []byte) ([]byte, error) {
+	if len(sealed) != sealedBytes {
+		return nil, refuse(ErrSeal, "the entry is %d bytes, not %d", len(sealed), sealedBytes)
 	}
-	enc, ct := raw[:encBytes], raw[encBytes:]
+	enc, ct := sealed[:encBytes], sealed[encBytes:]
 	if _, err := ecdh.P256().NewPublicKey(enc); err != nil {
 		return nil, refuse(ErrSeal, "the encapsulated key is no P-256 point")
 	}
 	priv, err := hpke.NewDHKEMPrivateKey(key)
-	if err != nil {
-		return nil, err
-	}
-	data, err := canon.Encode(&aad)
 	if err != nil {
 		return nil, err
 	}

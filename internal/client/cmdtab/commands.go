@@ -25,6 +25,17 @@ func Commands() Table {
 		{Name: "deny", Sets: Owner, Args: "ID", Summary: "deny a request (r-...) or a change (c-...)",
 			Flags:   []Flag{{Name: "note", Kind: String, Value: "TEXT", Help: "tell the agent why, in 1 to 500 characters of printable ASCII"}},
 			Example: "tilism deny r-0123456789abcdef0123456789abcdef --note \"use the deploy account\"", InCall: true, Handler: denyHandler},
+		// Hidden because only an app holds an APNs token.
+		{Name: "notifications register", Sets: Owner, Hidden: true, Summary: "register this device's APNs token for request notifications",
+			Flags: []Flag{
+				{Name: "apns-token", Kind: String, Value: "HEX", Help: "the device token that APNs gave the app, in lower-case hex"},
+				{Name: "environment", Kind: String, Value: "development|production", Help: "the APNs environment that issued the token, which is the app's build"},
+			},
+			Output:  "notifications register --json (cmd/tilism/JSON.md)",
+			Example: "tilism notifications register --apns-token 0a1b2c --environment production --json", InCall: true, Handler: notificationsRegisterHandler},
+		{Name: "notifications unregister", Sets: Owner, Hidden: true, Summary: "end this device's registration for request notifications",
+			Output:  "notifications unregister --json (cmd/tilism/JSON.md)",
+			Example: "tilism notifications unregister --json", InCall: true, Handler: notificationsUnregisterHandler},
 		{Name: "check", Sets: Owner, Summary: "check policy.yaml before publishing: static and preflight tiers",
 			Flags: []Flag{
 				{Name: "offline", Kind: Bool, Help: "run the static tier only, with no network"},

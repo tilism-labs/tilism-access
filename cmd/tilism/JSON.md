@@ -389,6 +389,36 @@ The rules, each of which holds for version 1:
 4. It never holds a passphrase, a private key or a token.
 5. The examples in this section are real output, because a test of the CLI compares each to what `key drop --json` prints, from the build of this form on (#421).
 
+## `tilism notifications register --json` and `unregister --json`
+
+These are the answers to the app's registration of its APNs token with the coordination service, for a program that shows or
+acts on them, such as the tilism app. `tilism notifications register --apns-token HEX --environment development|production`
+and `tilism notifications unregister` are hidden commands, because only an app holds a token. Each is signed by this device's
+read key, with no touch, and sends a `ts` that is above the `ts` of its last counted call to the account, which is every call
+except one that the service refused for its authentication, its message, its clock or its environment (spec/proto.md,
+"Notifications"). The token never appears in the document, on stderr or in a file.
+
+`register` in production:
+
+```json
+{"v": 1, "environment": "production", "head_version": 13, "refused": null}
+```
+
+`unregister`, which has no environment:
+
+```json
+{"v": 1, "environment": null, "head_version": 13, "refused": null}
+```
+
+The rules, each of which holds for version 1:
+
+1. `v` is 1, any change to a key, a type or a meaning of version 1 is version 2, and a reader refuses a `v` that it doesn't know.
+2. Every key is always present. `environment` is `development` or `production` for `register`, as the flag gave it, and null for `unregister`.
+3. `head_version` is the version of the policy head that this device holds when it calls, read under the same lock, and not the coordination service's. The app compares it with the version that it verifies later (spec/notify.md, "What the app registers"), and a device whose head lags gets 1 harmless repeat registration.
+4. `refused` is null when the service took the call, and otherwise the Connect code that refused it (spec/proto.md, "Notifications"): `unimplemented` for a service that sends no notifications, `out_of_range` for a device clock more than 30 seconds ahead of the service's or 300 seconds behind it, `failed_precondition` for an environment that the service sends no notifications in (`register` only), and `aborted` for a later call of this device's read key, which the app shows the owner as a warning, because the holder of the key may be someone else. A reader treats a string that it doesn't know as refused.
+5. Exit 0 prints the document with `refused` null, and it is the same for a call that the service applied and for one that it had seen already. Exit 3 prints the document with `refused` set and 1 `tilism:` line on stderr, and means that the service answered and nothing changed. Exit 75 prints nothing on stdout and the lock's `tilism:` line on stderr, and exit 77 prints nothing on stdout and 1 `tilism:` line on stderr, as in the section of `pending --json` (its rule 9), and both mean that nothing was done. Exit 2 is a flag that is missing or not in its 1 spelling (`--apns-token` is lower-case hex, and `--environment` is `development` or `production` in lower case). Any other exit prints nothing on stdout and 1 `tilism:` line on stderr: a device that follows no published policy or whose read key is not in one yet, a record of this device's earlier calls that can't be read, and any other answer of the service.
+6. The examples in this section are real output, because a test of the CLI compares each to what the commands print.
+
 ## `tilism status --json`
 
 This is what `tilism status` decides of the owner's servers, for a program that shows it, such as the tilism app. It comes from

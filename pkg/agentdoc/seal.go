@@ -174,10 +174,21 @@ func sealInvite(inv inviteDoc, head policydoc.Doc) (canon.List[CommitEntry], []b
 	return canon.NewList(commits...), raw, nil
 }
 
-// OpenInvite opens the entry of raw that is sealed to device under key, the device's private seal key, and returns the
-// device's reveal nonce E, which the caller holds only in memory. key is opaque and must be a P-256 key. Only [ErrSeal]
-// tells of an attack or a bug, so it is the only refusal after which the caller cancels the invite.
+// OpenInvite is [OpenInviteWith] with key's public half and the entry opened by HPKE under key, so its inputs and
+// refusals are that function's. key is opaque, so a seal key held in a TPM or the Secure Enclave opens without leaving
+// it, and it must be a P-256 key.
 func OpenInvite(verified VerifiedInvite, head policydoc.Doc, device string, key ecdh.KeyExchanger, raw []byte) ([]byte, error) {
+	open := func(sealed, data []byte) ([]byte, error) { return openFrom(sealed, key, data) }
+	return OpenInviteWith(verified, head, device, key.PublicKey(), open, raw)
+}
+
+// OpenInviteWith opens device's own entry of raw through open, for a seal key that no key exchange reaches, and returns the reveal nonce E; open is never called for a seal that fails an
+// earlier check. open MUST return [ErrSeal] for an entry that does not open, and MUST wrap a fault of its own in an error that is no [ErrSeal]. Only [ErrSeal] makes the caller cancel
+// the invite.
+func OpenInviteWith(verified VerifiedInvite, head policydoc.Doc, device string, key *ecdh.PublicKey, open func(sealed, data []byte) ([]byte, error), raw []byte) ([]byte, error) {
+	if open == nil {
+		return nil, invalid("the opening of the entry is a function, and none was given")
+	}
 	inv := verified.core()
 	s, err := DecodeSeal(raw)
 	if err != nil {
@@ -193,10 +204,10 @@ func OpenInvite(verified VerifiedInvite, head policydoc.Doc, device string, key 
 	if !slices.Equal(to, recipientsOf(head)) {
 		return nil, refuse(bundle.ErrChain, "the recipients of the seal, of version %d, are not the seal keys of the head at version %d", s.Version, head.Version)
 	}
-	if key.Curve() != ecdh.P256() {
+	if key == nil || key.Curve() != ecdh.P256() {
 		return nil, refuse(bundle.ErrKey, "the seal key of an owner device is a P-256 key")
 	}
-	own := sealRecipient{Device: device, Key: base64.StdEncoding.EncodeToString(key.PublicKey().Bytes())}
+	own := sealRecipient{Device: device, Key: base64.StdEncoding.EncodeToString(key.Bytes())}
 	i := slices.Index(to, own)
 	if i < 0 {
 		return nil, refuse(bundle.ErrScope, "the seal has no entry for device %s under its seal key", quote(device))
@@ -204,7 +215,16 @@ func OpenInvite(verified VerifiedInvite, head policydoc.Doc, device string, key 
 	if _, ok := inv.commitOf(device); !ok {
 		return nil, refuse(bundle.ErrScope, "the invite has no commitment for device %s", quote(device))
 	}
-	nonce, err := openFrom(s.Recipients.At(i).Sealed, key, sealData(inv, s.Version, to, device))
+	sealed, err := decodeSealed(s.Recipients.At(i).Sealed)
+	if err != nil {
+		return nil, refuse(ErrSeal, "the entry is not the base64 of %d bytes", sealedBytes)
+	}
+	aad := sealData(inv, s.Version, to, device)
+	data, err := canon.Encode(&aad)
+	if err != nil {
+		return nil, err
+	}
+	nonce, err := open(sealed, data)
 	if err != nil {
 		return nil, err
 	}

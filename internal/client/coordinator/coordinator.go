@@ -186,6 +186,16 @@ func DenyRequest(ctx context.Context, s *svc.Service, tenant string, sign Signer
 	return call(ctx, s, tenant, readauth.CallHeader, sign, ownerv1connect.OwnerServiceClient.DenyRequest, req)
 }
 
+// RegisterNotifications registers this device for request notifications, under a call token that only a read key of the
+// stored head may make.
+func RegisterNotifications(ctx context.Context, s *svc.Service, tenant string, sign Signer, req *ownerv1.RegisterNotificationsRequest) (*ownerv1.RegisterNotificationsResponse, error) {
+	return call(ctx, s, tenant, readauth.CallHeader, sign, ownerv1connect.OwnerServiceClient.RegisterNotifications, req)
+}
+
+func UnregisterNotifications(ctx context.Context, s *svc.Service, tenant string, sign Signer, req *ownerv1.UnregisterNotificationsRequest) (*ownerv1.UnregisterNotificationsResponse, error) {
+	return call(ctx, s, tenant, readauth.CallHeader, sign, ownerv1connect.OwnerServiceClient.UnregisterNotifications, req)
+}
+
 func call[Q, R any](ctx context.Context, s *svc.Service, tenant, header string, sign Signer,
 	method func(ownerv1connect.OwnerServiceClient, context.Context, *Q) (*R, error), req *Q) (*R, error) {
 	return callOn(ctx, s, tenant, header, sign, ownerv1connect.NewOwnerServiceClient, method, req)
@@ -233,17 +243,20 @@ const maxRemoteMessage = 256
 
 // quoteRemote is the 1 owner of what an error from the service puts on the terminal: the code, and the message Go-quoted and
 // clipped to [maxRemoteMessage] bytes. It rebuilds every [connect.Error], because one made from a non-200 status line carries
-// the service's text unmarked as remote.
+// the service's text unmarked, and keeps its code and [connect.Error.IsRemote].
 func quoteRemote(err error) error {
 	var e *connect.Error
 	if !errors.As(err, &e) {
 		return err
 	}
-	msg := e.Message()
-	if msg == "" {
-		return connect.NewError(e.Code(), "")
+	quoted := connect.NewError(e.Code(), "")
+	if msg := e.Message(); msg != "" {
+		quoted = connect.NewError(e.Code(), canon.QuoteUpTo([]byte(msg), maxRemoteMessage))
 	}
-	return connect.NewError(e.Code(), canon.QuoteUpTo([]byte(msg), maxRemoteMessage))
+	if e.IsRemote() {
+		quoted = quoted.WithRemote()
+	}
+	return quoted
 }
 
 // PublishPolicyCap is the largest request that PublishPolicy takes, in bytes of its JSON encoding.

@@ -230,3 +230,64 @@ func TestSealAndOpenRefuse(t *testing.T) {
 		})
 	}
 }
+
+func TestOpenInviteWithHoldsACallersOpenToEveryOtherStep(t *testing.T) {
+	errHelper := errors.New("the helper did not answer")
+	key := sealScalar(t, 2)
+	for _, row := range []struct {
+		name    string
+		open    func(sealed, data []byte) ([]byte, error)
+		nilKey  bool
+		nilOpen bool
+		after   func(*testing.T, *sealFixture)
+		want    error
+		called  bool
+	}{
+		{name: "a callback that opens under the device's key, which gives OpenInvite's nonce", open: func(sealed, data []byte) ([]byte, error) { return openFrom(sealed, key, data) }, called: true},
+		{name: "a callback that returns another nonce, which step 6 refuses", open: func([]byte, []byte) ([]byte, error) { return nonceOf(0x33), nil }, want: ErrSeal, called: true},
+		{name: "a callback that fails, whose error is returned", open: func([]byte, []byte) ([]byte, error) { return nil, errHelper }, want: errHelper, called: true},
+		{name: "a nil seal key, which no callback is asked about", nilKey: true, want: bundle.ErrKey},
+		{name: "a nil callback, which is refused before any step", nilOpen: true, want: bundle.ErrInvalid},
+		{name: "openFrom given an entry 1 byte short, which its length guard refuses", open: func(sealed, data []byte) ([]byte, error) {
+			return openFrom(sealed[:sealedBytes-1], key, data)
+		}, want: ErrSeal, called: true},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			f := goodSeal(t)
+			var err error
+			f.inv, f.raw, err = SealInvite(baseInvite(t), f.sealer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if row.after != nil {
+				row.after(t, &f)
+			}
+			pub := key.PublicKey()
+			if row.nilKey {
+				pub = nil
+			}
+			called := false
+			open := func(sealed, data []byte) ([]byte, error) {
+				called = true
+				if row.open == nil {
+					return nil, errHelper
+				}
+				return row.open(sealed, data)
+			}
+			if row.nilOpen {
+				open = nil
+			}
+			nonce, err := OpenInviteWith(VerifiedInvite{f.inv}, f.head, f.device, pub, open, f.raw)
+			if !errors.Is(err, row.want) || called != row.called {
+				t.Fatalf("got %v with the callback called %t, want %v with it called %t", err, called, row.want, row.called)
+			}
+			if err != nil {
+				return
+			}
+			want, err := OpenInvite(VerifiedInvite{f.inv}, f.head, f.device, key, f.raw)
+			if err != nil || !bytes.Equal(nonce, want) {
+				t.Errorf("got the nonce %x, and OpenInvite gives %x and %v", nonce, want, err)
+			}
+		})
+	}
+}
