@@ -168,7 +168,26 @@ func storedInvite(t testing.TB, p *Pending, admin ssh.Signer, join *commonv1.Ent
 		Invite: &commonv1.Signed{Payload: p.Document(), Sig: sig},
 		State:  ownerv1.InviteState_INVITE_STATE_OPEN,
 		Join:   join,
+		Seal:   p.Seal(),
 	}
+}
+
+func matchedBy(t testing.TB, j *Joined, device string, agent ssh.PublicKey, at time.Time) Matched {
+	t.Helper()
+	nonce := bytes.Repeat([]byte{0x44}, agentdoc.NonceSize)
+	expected, err := j.Expect(device, nonce)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := agentdoc.InviteCode(tenantID, strings.Repeat("1f", 16), device, agent, nonce)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := expected.Match([]byte(code), at)
+	if err != nil {
+		t.Fatalf("the code that the machine computes was refused: %v", err)
+	}
+	return m
 }
 
 func joinEntry(t testing.TB, tok Token, agent ssh.Signer) *commonv1.Entry {

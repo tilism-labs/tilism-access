@@ -65,19 +65,6 @@ func (t Token) SignJoin(doc []byte, agent ssh.Signer) ([][]byte, error) {
 	return sigs, nil
 }
 
-// Code is the pairing code of agentKey for this token, which the machine shows and the owner types on their own device. It
-// is [agentdoc.PairingCode] and no other derivation.
-func (t Token) Code(agentKey ssh.PublicKey) (string, error) {
-	if agentKey == nil {
-		return "", errors.New("the pairing code needs the machine's key")
-	}
-	seed, err := t.secret.get()
-	if err != nil {
-		return "", err
-	}
-	return agentdoc.PairingCode(seed, agentKey)
-}
-
 // ErrInviteKeyProcedure is a token that the invite key was asked to sign for a procedure that it may not call. It repeats
 // nothing of the procedure.
 var ErrInviteKeyProcedure = errors.New("the invite key signs only the tokens of JoinInvite and GetInvite")

@@ -10,6 +10,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
+	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
 	agentv1 "github.com/tilism-labs/tilism-access/pkg/proto/agent/v1"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
 	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
@@ -46,16 +47,33 @@ var (
 	// approved. The join stands, so a rerun with the same token would cancel the invite.
 	ErrStateUnread = errors.New("the invite's state could not be read before the wait ended, so this run can't tell whether the owner approved this agent. Ask your owner for a new token")
 	ErrJoinRefused = errors.New("the coordination service refused this machine's join")
+	// ErrNoServedInvite is a GetInvite answer with no invite, which a coordinator always serves, so this machine has no
+	// commitment to check a reveal against and shows no code.
+	ErrNoServedInvite = errors.New("the coordination service served no invite with its answer, which it must, so this machine can't check a reveal and shows no code. Your owner's coordination service is at fault: ask your owner to check it")
+	// ErrServedInvite is an invite that [agentdoc.TokenAgentInvite] refuses: bytes that are not the token's
+	// INVITE_HASH, over the cap, or of another tenant or invite. It wraps that refusal.
+	ErrServedInvite = errors.New("the coordination service served an invite that is not the one that this token names, so this machine shows no code. Ask your owner for a new token")
+	// ErrBadReveal is a first relayed reveal that names a device the invite has no commitment for, or does not meet that
+	// device's commitment, so this machine shows no code and stops. It matches [agentdoc.ErrCommit].
+	ErrBadReveal = fmt.Errorf("%w: the first reveal that the coordination service relayed is not one that your owner's device sealed, so this machine shows no code", agentdoc.ErrCommit)
 )
 
 var errJoinInput = errors.New("join: the machine's key, the output and the clock are all needed")
 
+// revealGrace is how long past the invite's expires the wait goes on, on its own clock, to allow 30 seconds of skew.
+const revealGrace = 30 * time.Second
+
 type JoinInput struct {
 	Token string
-	Out   io.Writer
-	Now   func() time.Time
+	// Out receives the pairing code and nothing else.
+	Out io.Writer
+	Now func() time.Time
 	// Sleep waits for d or until ctx ends, and returns ctx's error then. It is time itself when it is nil.
 	Sleep func(ctx context.Context, d time.Duration) error
+	// Joined runs once [Join] knows that this machine's join stands, before the wait for a reveal begins, so that a caller
+	// records the join before anything can end the run. An error from it ends the run with no code shown. [Resume] never
+	// runs it.
+	Joined func() error
 
 	bounds bounds
 }
@@ -95,9 +113,9 @@ type Result struct {
 	AnchorHash    string
 }
 
-// Join joins this machine to the invite of in.Token, shows its pairing code and waits for the owner's approval. It signs the
-// join once and sends the same bytes on every retry, since other bytes after a stored join cancel the invite. A context that
-// ends the wait after the join was sent ends the run with [ErrWaitInterrupted].
+// Join joins this machine to the invite of in.Token, shows its pairing code once an owner device reveals, and waits for the
+// owner's approval. It signs the join once and sends the same bytes on every retry, since other bytes after a stored join
+// cancel the invite. Once this machine's own join stood, it runs in.Joined and then waits as [Resume] does.
 func Join(ctx context.Context, agent ssh.Signer, in JoinInput) (Result, error) {
 	tok, err := DecodeToken(in.Token)
 	if err != nil {
@@ -106,14 +124,32 @@ func Join(ctx context.Context, agent ssh.Signer, in JoinInput) (Result, error) {
 	return joinWith(ctx, tok, agent, in)
 }
 
+// Resume is the wait of [Join] for a machine whose join stood in an earlier run: it sends no join, because a second join of 1
+// invite would cancel it. It ends at the earlier of [InviteLife] from its start and the invite's expires plus 30 seconds, and
+// after at most [maxStateCalls] reads.
+func Resume(ctx context.Context, agentKey ssh.PublicKey, in JoinInput) (Result, error) {
+	tok, err := DecodeToken(in.Token)
+	if err != nil {
+		return Result{}, err
+	}
+	defer tok.Forget()
+	if agentKey == nil {
+		return Result{}, errJoinInput
+	}
+	j, err := newJoiner(tok, agentKey, in)
+	if err != nil {
+		return Result{}, err
+	}
+	return j.wait(ctx)
+}
+
 // joinWith is [Join] for a token that was read. It clears the token's secret on every return.
 func joinWith(ctx context.Context, tok Token, agent ssh.Signer, in JoinInput) (Result, error) {
 	defer tok.Forget()
-	if agent == nil || in.Out == nil || in.Now == nil {
+	if agent == nil {
 		return Result{}, errJoinInput
 	}
-	acct := tok.Account()
-	service, err := svc.New(acct.URL, acct.Pin, "", "")
+	j, err := newJoiner(tok, agent.PublicKey(), in)
 	if err != nil {
 		return Result{}, err
 	}
@@ -125,36 +161,55 @@ func joinWith(ctx context.Context, tok Token, agent ssh.Signer, in JoinInput) (R
 	if err != nil {
 		return Result{}, err
 	}
-	b := in.bounds.orDefault()
-	j := &joiner{
-		tok: tok, service: service, in: in, read: tok.ReadSigner(in.Now), call: tok.CallSigner(in.Now),
-		bounds: b, deadline: in.Now().Add(b.life),
-	}
 	if err := j.sendJoin(ctx, &commonv1.Entry{Object: doc, Sigs: sigs}); err != nil {
 		return Result{}, err
 	}
-	code, err := tok.Code(agent.PublicKey())
-	if err != nil {
-		return Result{}, err
+	if in.Joined != nil {
+		if err := in.Joined(); err != nil {
+			return Result{}, err
+		}
 	}
-	if _, err := io.WriteString(in.Out, PairingLine(code)); err != nil {
-		return Result{}, fmt.Errorf("the pairing code could not be shown: %w", err)
-	}
-	if err := j.awaitApproval(ctx); err != nil {
-		return Result{}, err
-	}
-	version, hash := tok.Anchor()
-	return Result{Agent: tok.Agent(), Tenant: acct.Tenant, Service: service, AnchorVersion: version, AnchorHash: hash}, nil
+	return j.wait(ctx)
 }
 
-// PairingLine is the line that shows the pairing code, with the newline. It is the 1 text of that line, for the run that
-// joins and for a run that shows the code again.
-func PairingLine(code string) string {
-	return fmt.Sprintf("Your pairing code is %s. Your owner types it on their device to approve this agent.\n", code)
+// newJoiner refuses an input with no output or no clock.
+func newJoiner(tok Token, agentKey ssh.PublicKey, in JoinInput) (*joiner, error) {
+	if in.Out == nil || in.Now == nil {
+		return nil, errJoinInput
+	}
+	acct := tok.Account()
+	service, err := svc.New(acct.URL, acct.Pin, "", "")
+	if err != nil {
+		return nil, err
+	}
+	b := in.bounds.orDefault()
+	return &joiner{
+		tok: tok, agentKey: agentKey, service: service, in: in, read: tok.ReadSigner(in.Now), call: tok.CallSigner(in.Now),
+		bounds: b, deadline: in.Now().Add(b.life),
+	}, nil
+}
+
+func (j *joiner) wait(ctx context.Context) (Result, error) {
+	if err := j.await(ctx); err != nil {
+		return Result{}, err
+	}
+	version, hash := j.tok.Anchor()
+	acct := j.tok.Account()
+	return Result{Agent: j.tok.Agent(), Tenant: acct.Tenant, Service: j.service, AnchorVersion: version, AnchorHash: hash}, nil
+}
+
+// PairingLine is the line, with its newline, that shows the pairing code to the person at the machine: the code as its first 4
+// characters, a hyphen and its last 4, and device, the owner device where the owner types it.
+func PairingLine(code, device string) string {
+	if len(code) == 8 {
+		code = code[:4] + "-" + code[4:]
+	}
+	return fmt.Sprintf("Your pairing code is %s. Type it on %s to approve this agent.\n", code, device)
 }
 
 type joiner struct {
 	tok        Token
+	agentKey   ssh.PublicKey
 	service    *svc.Service
 	in         JoinInput
 	read, call coordinator.Signer
@@ -162,6 +217,9 @@ type joiner struct {
 	deadline   time.Time
 	sends      int
 	stateCalls int
+	invite     agentdoc.TokenInvite
+	checked    bool
+	shown      bool // a reveal was taken and its code shown, and no later reveal counts
 }
 
 // sendJoin sends entry until the service says that this machine's join stands, and returns nil then. Any other answer, a
@@ -232,10 +290,11 @@ func (j *joiner) settle(ctx context.Context) error {
 	return fmt.Errorf("%w, and it says that the invite is %s", ErrJoinRefused, state)
 }
 
-// awaitApproval reads the invite's state every 5 s until the owner approves. It ends with [ErrNotDecided] at the run's
-// deadline or after [maxStateCalls] reads, with [ErrStateUnread] when the last read failed, and at once on a refused read.
-// A context that ends the wait gives [ErrWaitInterrupted], because the join was already sent.
-func (j *joiner) awaitApproval(ctx context.Context) error {
+// await reads GetInvite every 5 s, shows the code of the first reveal once it meets its commitment, and returns nil when the
+// owner approves. It ends with [ErrNotDecided] at the run's deadline or after [maxStateCalls] reads, with [ErrStateUnread]
+// when the last read failed, and at once on a refused read or reveal. A context that ends the wait gives
+// [ErrWaitInterrupted].
+func (j *joiner) await(ctx context.Context) error {
 	var lastErr error
 	for j.stateCalls < j.bounds.maxStateCalls {
 		if j.stateCalls > 0 {
@@ -246,7 +305,7 @@ func (j *joiner) awaitApproval(ctx context.Context) error {
 				break
 			}
 		}
-		state, err := j.inviteState(ctx)
+		resp, err := j.getInvite(ctx)
 		switch {
 		case ctx.Err() != nil:
 			return interrupted(ctx.Err())
@@ -259,7 +318,10 @@ func (j *joiner) awaitApproval(ctx context.Context) error {
 			continue
 		}
 		lastErr = nil
-		switch state {
+		if err := j.takeReveal(resp); err != nil {
+			return err
+		}
+		switch resp.GetState() {
 		case ownerv1.InviteState_INVITE_STATE_APPROVED:
 			return nil
 		case ownerv1.InviteState_INVITE_STATE_CANCELLED:
@@ -275,17 +337,57 @@ func (j *joiner) awaitApproval(ctx context.Context) error {
 	return ErrNotDecided
 }
 
+// takeReveal authenticates the first served invite by [agentdoc.TokenAgentInvite] and keeps it for every later answer; no
+// invite is [ErrNoServedInvite] and a refused one is [ErrServedInvite]. Until a reveal is taken, the first reveal is checked
+// against its commitment, and one that fails is [ErrBadReveal], which ends the run with no code. Every reveal after the taken
+// one is ignored.
+func (j *joiner) takeReveal(resp *agentv1.GetInviteResponse) error {
+	if !j.checked {
+		if resp.GetInvite() == nil {
+			return ErrNoServedInvite
+		}
+		acct := j.tok.Account()
+		inv, err := agentdoc.TokenAgentInvite(resp.GetInvite().GetPayload(), j.tok.InviteHash(), acct.Tenant, j.tok.InviteID())
+		if err != nil {
+			return fmt.Errorf("%w: %w", ErrServedInvite, err)
+		}
+		doc, _ := inv.Invite()
+		if end := time.Unix(int64(doc.Expires), 0).Add(revealGrace); end.Before(j.deadline) { //nolint:gosec // G115: DecodeInvite holds expires to 2^53-1
+			j.deadline = end
+		}
+		j.invite, j.checked = inv, true
+	}
+	reveals := resp.GetReveals()
+	if j.shown || len(reveals) == 0 {
+		return nil
+	}
+	first := reveals[0]
+	if err := j.invite.CheckReveal(first.GetDevice(), first.GetReveal()); err != nil {
+		return fmt.Errorf("%w: %w. Ask your owner for a new token", ErrBadReveal, err)
+	}
+	code, err := agentdoc.InviteCode(j.tok.Account().Tenant, j.tok.InviteID(), first.GetDevice(), j.agentKey, first.GetReveal())
+	if err != nil {
+		return err
+	}
+	j.shown = true
+	if _, err := io.WriteString(j.in.Out, PairingLine(code, first.GetDevice())); err != nil {
+		return fmt.Errorf("the pairing code could not be shown: %w", err)
+	}
+	return nil
+}
+
 func interrupted(err error) error { return fmt.Errorf("%w: %w", ErrWaitInterrupted, err) }
 
 func (j *joiner) inviteState(ctx context.Context) (ownerv1.InviteState, error) {
+	resp, err := j.getInvite(ctx)
+	return resp.GetState(), err
+}
+
+func (j *joiner) getInvite(ctx context.Context) (*agentv1.GetInviteResponse, error) {
 	j.stateCalls++
 	ctx, cancel := context.WithTimeout(ctx, j.bounds.readTimeout)
 	defer cancel()
-	resp, err := coordinator.GetInvite(ctx, j.service, j.tok.Account().Tenant, j.read)
-	if err != nil {
-		return ownerv1.InviteState_INVITE_STATE_UNSPECIFIED, err
-	}
-	return resp.GetState(), nil
+	return coordinator.GetInvite(ctx, j.service, j.tok.Account().Tenant, j.read)
 }
 
 func (j *joiner) sleep(ctx context.Context, d time.Duration) error {

@@ -3,6 +3,7 @@ package publish
 import (
 	"bytes"
 	"context"
+	"crypto/ecdh"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -11,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -98,6 +100,7 @@ type inviteFake struct {
 	bodies  [][]byte // each request as its protobuf encoding, so that a secret in any field is a byte string in it
 	creates []*ownerv1.CreateInviteRequest
 	cancels []cancelled
+	reveals []*ownerv1.RevealInviteRequest
 	lists   int
 	waits   int
 
@@ -107,6 +110,8 @@ type inviteFake struct {
 	waitAnswer   func(n int, stored *ownerv1.StoredInvite) (*ownerv1.StoredInvite, error)
 	getAnswer    func(stored *ownerv1.StoredInvite) (*ownerv1.StoredInvite, error)
 	cancelAnswer func(req *ownerv1.CancelInviteRequest) (*ownerv1.CancelInviteResponse, error)
+	revealAnswer func(req *ownerv1.RevealInviteRequest) *ownerv1.RevealInviteResponse
+	onReveal     func(req *ownerv1.RevealInviteRequest)
 }
 
 func (f *inviteFake) enter(proc string, msg proto.Message) {
@@ -143,7 +148,7 @@ func (f *inviteFake) create(req *ownerv1.CreateInviteRequest) (*ownerv1.CreateIn
 	if _, held := f.stored[inv.InviteID]; held {
 		verdict = ownerv1.UploadVerdict_UPLOAD_VERDICT_DUPLICATE
 	} else {
-		f.stored[inv.InviteID] = &ownerv1.StoredInvite{Invite: proto.Clone(req.GetInvite()).(*commonv1.Signed), State: ownerv1.InviteState_INVITE_STATE_OPEN} //nolint:forcetypeassert // see above
+		f.stored[inv.InviteID] = &ownerv1.StoredInvite{Invite: proto.Clone(req.GetInvite()).(*commonv1.Signed), State: ownerv1.InviteState_INVITE_STATE_OPEN, Seal: bytes.Clone(req.GetSeal())} //nolint:forcetypeassert // see above
 	}
 	if len(f.creates) <= f.createFails {
 		return nil, connect.NewError(connect.CodeUnavailable, "the answer was lost")
@@ -234,6 +239,34 @@ func (f *inviteFake) cancel(req *ownerv1.CancelInviteRequest) (*ownerv1.CancelIn
 	return nil, connect.NewError(connect.CodeNotFound, "no such invite")
 }
 
+func (f *inviteFake) reveal(req *ownerv1.RevealInviteRequest) (*ownerv1.RevealInviteResponse, error) {
+	f.enter("RevealInvite", req)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.reveals = append(f.reveals, proto.Clone(req).(*ownerv1.RevealInviteRequest)) //nolint:forcetypeassert // Clone returns the type it is given
+	if f.revealAnswer != nil {
+		return f.revealAnswer(req), nil
+	}
+	s, ok := f.stored[req.GetInviteId()]
+	if !ok {
+		return nil, connect.NewError(connect.CodeNotFound, "no such invite")
+	}
+	if s.GetState() != ownerv1.InviteState_INVITE_STATE_JOINED {
+		stale := ownerv1.Refusal_REFUSAL_STALE
+		return &ownerv1.RevealInviteResponse{Verdict: ownerv1.UploadVerdict_UPLOAD_VERDICT_REFUSED, Refusal: &stale}, nil
+	}
+	for _, held := range s.GetReveals() {
+		if held.GetDevice() == req.GetDevice() {
+			return &ownerv1.RevealInviteResponse{Verdict: ownerv1.UploadVerdict_UPLOAD_VERDICT_DUPLICATE}, nil
+		}
+	}
+	s.Reveals = append(s.Reveals, &ownerv1.InviteReveal{Device: req.GetDevice(), Reveal: bytes.Clone(req.GetReveal())})
+	if f.onReveal != nil {
+		f.onReveal(req)
+	}
+	return &ownerv1.RevealInviteResponse{Verdict: ownerv1.UploadVerdict_UPLOAD_VERDICT_STORED}, nil
+}
+
 func (f *inviteFake) edit(t *testing.T, id string, change func(*ownerv1.StoredInvite)) {
 	t.Helper()
 	f.mu.Lock()
@@ -295,6 +328,13 @@ func (f *coordinatorFake) WaitInvite(ctx context.Context, req *ownerv1.WaitInvit
 	return f.invites.wait(req)
 }
 
+func (f *coordinatorFake) RevealInvite(ctx context.Context, req *ownerv1.RevealInviteRequest) (*ownerv1.RevealInviteResponse, error) {
+	if f.invites == nil {
+		return f.UnimplementedOwnerServiceHandler.RevealInvite(ctx, req)
+	}
+	return f.invites.reveal(req)
+}
+
 func (f *coordinatorFake) CancelInvite(ctx context.Context, req *ownerv1.CancelInviteRequest) (*ownerv1.CancelInviteResponse, error) {
 	if f.invites == nil {
 		return f.UnimplementedOwnerServiceHandler.CancelInvite(ctx, req)
@@ -309,13 +349,28 @@ type inviteWorld struct {
 	in    *typed
 	agent ssh.Signer
 	name  string
+	code  string
 }
 
 const ownSeal = "own"
 
 func sealedWorld(t *testing.T) *world { return helperWorld(t, sealKeyNamed(t, ownSeal)) }
 
-func newInviteWorld(t *testing.T) *inviteWorld { return inviteWorldOn(t, sealedWorld(t)) }
+func cliSealedWorld(t *testing.T) *world {
+	t.Helper()
+	w := publishedWorld(t)
+	signWithKeyFile(t, w)
+	w.admin.In = strings.NewReader("y\n")
+	if err := w.publish(t); err != nil {
+		t.Fatalf("the seal-only publish: %v\n%s", err, w.out)
+	}
+	if w.state(t).SealKey == "" {
+		t.Fatal("the seal-only publish gave this device no seal key")
+	}
+	return w
+}
+
+func newInviteWorld(t *testing.T) *inviteWorld { return inviteWorldOn(t, cliSealedWorld(t)) }
 
 func inviteWorldOn(t *testing.T, w *world) *inviteWorld {
 	t.Helper()
@@ -344,7 +399,7 @@ func (w *inviteWorld) started(t *testing.T) *InviteRun {
 	return run
 }
 
-func (w *inviteWorld) agentJoins(t *testing.T, run *InviteRun) string {
+func (w *inviteWorld) agentJoins(t *testing.T, run *InviteRun) *commonv1.Entry {
 	t.Helper()
 	text, err := run.Token().Encode()
 	if err != nil {
@@ -354,29 +409,38 @@ func (w *inviteWorld) agentJoins(t *testing.T, run *InviteRun) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	entry, code, err := w.joinFor(tok)
+	entry, err := w.joinFor(tok)
 	if err != nil {
 		t.Fatal(err)
 	}
 	w.inv.joinWith(t, run.id, entry)
-	return code
+	return entry
 }
 
 // joinFor makes no call to the service, so a hook of the service can use it where t.Fatal may not be called.
-func (w *inviteWorld) joinFor(tok join.Token) (*commonv1.Entry, string, error) {
+func (w *inviteWorld) joinFor(tok join.Token) (*commonv1.Entry, error) {
 	doc, err := tok.NewJoin(w.agent.PublicKey(), w.clock.Now())
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	sigs, err := tok.SignJoin(doc, w.agent)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
-	code, err := tok.Code(w.agent.PublicKey())
-	if err != nil {
-		return nil, "", err
+	return &commonv1.Entry{Object: doc, Sigs: sigs}, nil
+}
+
+// typesAtTheReveal has the owner type answer(code) for each code that the agent shows from a stored reveal, and answer runs
+// with the service's lock held.
+func (w *inviteWorld) typesAtTheReveal(answer func(shown string) string) {
+	w.inv.onReveal = func(req *ownerv1.RevealInviteRequest) {
+		code, err := agentdoc.InviteCode(tenant, req.GetInviteId(), req.GetDevice(), w.agent.PublicKey(), req.GetReveal())
+		if err != nil {
+			panic(err)
+		}
+		w.code = code
+		w.in.type_(answer(code[:4] + "-" + code[4:]))
 	}
-	return &commonv1.Entry{Object: doc, Sigs: sigs}, code, nil
 }
 
 func (w *inviteWorld) signatures(t *testing.T) int { return len(w.asked(t)) }
@@ -403,18 +467,24 @@ func TestAgentInviteRefusesBeforeItSigns(t *testing.T) {
 		{name: "no published policy", want: "no published policy", prepare: func(t *testing.T) *inviteWorld {
 			return inviteWorldOn(t, newWorld(t, "", nil))
 		}},
-		{name: "a device whose read key has no seal key in the head", is: keys.ErrNoSealKey, want: "tilism publish", prepare: func(t *testing.T) *inviteWorld {
-			return inviteWorldOn(t, publishedWorld(t))
+		// The open invite and the yes show that the gate runs before the open invites are settled: a gate below them would cancel it.
+		{name: "a device whose read key has no seal key in the head", is: keys.ErrNoSealKey, answer: "y\n", want: "tilism publish", prepare: func(t *testing.T) *inviteWorld {
+			w := inviteWorldOn(t, publishedWorld(t))
+			w.inv.hold(strings.Repeat("ab", 16), inviteAgent, ownerv1.InviteState_INVITE_STATE_OPEN, w.clock.Now())
+			return w
 		}},
 		{name: "a signer helper that answers another seal key than the head's", is: keys.ErrSealKeyChanged, prepare: func(t *testing.T) *inviteWorld {
-			w := newInviteWorld(t)
+			w := inviteWorldOn(t, sealedWorld(t))
 			w.helper.set(t, signertest.SealPubEnv, sealKeyNamed(t, "moved"))
 			return w
 		}},
 		{name: "a signer helper that answers unknown command", is: keys.ErrSealKeyChanged, want: "unknown command", prepare: func(t *testing.T) *inviteWorld {
-			w := newInviteWorld(t)
+			w := inviteWorldOn(t, sealedWorld(t))
 			w.helper.set(t, signertest.SealPubEnv, "")
 			return w
+		}},
+		{name: "a device whose seal key is its signer helper's", is: keys.ErrSealOpensInHelper, want: "\"mac\"", prepare: func(t *testing.T) *inviteWorld {
+			return inviteWorldOn(t, sealedWorld(t))
 		}},
 		{name: "a head that has lapsed", is: policydoc.ErrExpired, prepare: func(t *testing.T) *inviteWorld {
 			w := newInviteWorld(t)
@@ -485,7 +555,8 @@ func TestAgentInviteRefusesBeforeItSigns(t *testing.T) {
 func (w *inviteWorld) matched(t *testing.T) (*InviteRun, join.Matched) {
 	t.Helper()
 	run := w.started(t)
-	w.in.type_(strings.ToLower(w.agentJoins(t, run)) + "\n")
+	w.agentJoins(t, run)
+	w.typesAtTheReveal(func(shown string) string { return strings.ToLower(shown) + "\n" })
 	m, err := run.AwaitJoin(t.Context())
 	if err != nil {
 		t.Fatalf("AwaitJoin: %v\n%s", err, w.out)
@@ -496,11 +567,7 @@ func (w *inviteWorld) matched(t *testing.T) (*InviteRun, join.Matched) {
 func TestAgentInviteRunsFromTheSignedInviteToTheMatchedKey(t *testing.T) {
 	t.Parallel()
 	w := newInviteWorld(t)
-	signed := w.signatures(t)
 	run, m := w.matched(t)
-	if got := w.signatures(t) - signed; got != 1 {
-		t.Errorf("the helper signed %d times, want 1 touch", got)
-	}
 	_, creates, _ := w.inv.snapshot()
 	if len(creates) != 1 {
 		t.Fatalf("the service took %d CreateInvite calls, want 1", len(creates))
@@ -537,7 +604,7 @@ func TestTheInviteCommitsToEachSealedNonce(t *testing.T) {
 	t.Parallel()
 	w := newInviteWorld(t)
 	w.phonePublishes(t, func(d *policydoc.Doc) {
-		d.ReadKeys = policydoc.NewList(append(readKeysSlice(*d), policydoc.ReadKey{Key: keyLineOf(t), Device: "phone", SealKey: sealKeyNamed(t, "phone")})...)
+		d.ReadKeys = policydoc.NewList(append(readKeysSlice(*d), otherDevice(t, *d))...)
 	})
 	run := w.started(t)
 	defer func() { _ = run.Close() }()
@@ -554,19 +621,27 @@ func TestTheInviteCommitsToEachSealedNonce(t *testing.T) {
 	if version, _ := run.Token().Anchor(); seal.Version != version || version != head.Version {
 		t.Errorf("the seal is of version %d and the token anchors version %d, want both the head's %d", seal.Version, version, head.Version)
 	}
-	devices := map[string]string{"mac": ownSeal, "phone": "phone"}
-	if inv.Commits.Len() != len(devices) || seal.Recipients.Len() != len(devices) {
-		t.Fatalf("the invite has %d commits and the seal %d recipients, want 1 of each for each of the head's %d seal keys", inv.Commits.Len(), seal.Recipients.Len(), len(devices))
+	own, err := w.state(t).InviteDevice(head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inv.Commits.Len() != 2 || seal.Recipients.Len() != 2 {
+		t.Fatalf("the invite has %d commits and the seal %d recipients, want 1 of each for each of the head's 2 seal keys", inv.Commits.Len(), seal.Recipients.Len())
 	}
 	for i, entry := range seal.Recipients.All() {
 		if got := inv.Commits.At(i).Device; got != entry.Device {
 			t.Errorf("commit %d is for %q and seal entry %d for %q, want the seal's order", i, got, i, entry.Device)
 		}
-		key, err := signertest.Key("seal key " + devices[entry.Device]).ECDH()
-		if err != nil {
-			t.Fatal(err)
+		var nonce []byte
+		if entry.Device == own {
+			nonce, err = w.admin.OpenOwnSeal(t.Context(), w.paths.Owner, w.state(t), verified, head, sent.GetSeal())
+		} else {
+			var key *ecdh.PrivateKey
+			if key, err = signertest.Key("seal key " + entry.Device).ECDH(); err != nil {
+				t.Fatal(err)
+			}
+			nonce, err = agentdoc.OpenInvite(verified, head, entry.Device, key, sent.GetSeal())
 		}
-		nonce, err := agentdoc.OpenInvite(verified, head, entry.Device, key, sent.GetSeal())
 		if err != nil {
 			t.Errorf("the entry of %s does not open under its seal key: %v", entry.Device, err)
 			continue
@@ -709,24 +784,48 @@ func TestAgentInviteWaitsForTheJoinWithoutTheOwnerLock(t *testing.T) {
 	mu.Unlock()
 }
 
-// TestAWrongCodeCancelsTheInviteWithTheReasonMismatch holds that the cancel reaches the service after the secret is gone,
-// so that no device can approve the invite whatever the cancel does.
-func TestAWrongCodeCancelsTheInviteWithTheReasonMismatch(t *testing.T) {
+func TestTheCodePromptCountsNoLineThatIsNotACode(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, typo string }{
+		{"an empty line", ""},
+		{"a line over the 64 bytes that the prompt keeps, which ends in the code", strings.Repeat("A", 70) + "ZZZZ-ZZZZ"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w := newInviteWorld(t)
+			run := w.started(t)
+			w.agentJoins(t, run)
+			w.typesAtTheReveal(func(shown string) string { return tc.typo + "\n" + shown + "\n" })
+			m, err := run.AwaitJoin(t.Context())
+			if err != nil || m.Key() == nil {
+				t.Fatalf("AwaitJoin = %v, %v, want the match after the typo", m.Key(), err)
+			}
+			if got := strings.Count(w.out.String(), codePrompt); got != 2 {
+				t.Errorf("the owner was asked %d times, want 2", got)
+			}
+			pins, err := join.OpenPins(w.paths.Owner, w.clock.Now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n, err := pins.Misses(run.id); err != nil || n != 0 {
+				t.Errorf("the store counts %d codes that differed (%v), want none", n, err)
+			}
+		})
+	}
+}
+
+func TestTheLastWrongCodeSaysWhatIsTrueWhenItsCancelFails(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name   string
-		typed  string
 		cancel func(*ownerv1.CancelInviteRequest) (*ownerv1.CancelInviteResponse, error)
 		want   []string
 	}{
-		{name: "a wrong code", typed: "ZZZZZZZZ\n", want: []string{"is cancelled. Run tilism agent add " + inviteAgent + " for a new one"}},
-		{name: "an empty line", typed: "\n"},
-		{name: "a line over the 64 bytes that an answer may have", typed: strings.Repeat("A", 65) + "\n"},
-		{name: "a cancel that fails", typed: "ZZZZZZZZ\n", want: []string{"No device can approve this invite now", "ends at"},
+		{name: "a cancel that fails", want: []string{"This device approves it no more", "ends at"},
 			cancel: func(*ownerv1.CancelInviteRequest) (*ownerv1.CancelInviteResponse, error) {
 				return nil, connect.NewError(connect.CodeUnavailable, "down")
 			}},
-		{name: "a cancel that finds the key in the policy", typed: "ZZZZZZZZ\n", want: []string{"tilism agent revoke " + inviteAgent},
+		{name: "a cancel that finds the key in the policy", want: []string{"tilism agent revoke " + inviteAgent},
 			cancel: func(*ownerv1.CancelInviteRequest) (*ownerv1.CancelInviteResponse, error) {
 				return &ownerv1.CancelInviteResponse{State: ownerv1.InviteState_INVITE_STATE_APPROVED}, nil
 			}},
@@ -737,29 +836,95 @@ func TestAWrongCodeCancelsTheInviteWithTheReasonMismatch(t *testing.T) {
 			w := newInviteWorld(t)
 			run := w.started(t)
 			w.agentJoins(t, run)
-			var secretAtCancel error
-			w.inv.cancelAnswer = func(req *ownerv1.CancelInviteRequest) (*ownerv1.CancelInviteResponse, error) {
-				_, secretAtCancel = run.token.Encode()
-				if tc.cancel != nil {
-					return tc.cancel(req)
-				}
-				return &ownerv1.CancelInviteResponse{State: ownerv1.InviteState_INVITE_STATE_CANCELLED}, nil
-			}
-			w.in.type_(tc.typed)
+			w.inv.cancelAnswer = tc.cancel
+			w.typesAtTheReveal(func(string) string { return strings.Repeat("ZZZZ-ZZZZ\n", join.MaxMisses) })
 			m, err := run.AwaitJoin(t.Context())
 			if m.Key() != nil || !errors.Is(err, join.ErrMismatch) {
 				t.Fatalf("AwaitJoin = %v, %v, want no key and %v", m.Key(), err, join.ErrMismatch)
 			}
 			for _, want := range tc.want {
-				if !strings.Contains(strings.ToLower(err.Error()), strings.ToLower(want)) {
+				if !strings.Contains(err.Error(), want) {
 					t.Errorf("the error is %q, want it to say %q", err, want)
 				}
 			}
-			_, _, cancels := w.inv.snapshot()
-			if len(cancels) != 1 || cancels[0] != (cancelled{run.id, ownerv1.CancelReason_CANCEL_REASON_MISMATCH}) || !errors.Is(secretAtCancel, join.ErrForgotten) {
-				t.Errorf("the service took cancels %v, and the secret at the cancel was %v, want 1 cancel of %s with the reason MISMATCH after the secret was cleared", cancels, secretAtCancel, run.id)
+			if _, _, cancels := w.inv.snapshot(); len(cancels) != 1 || cancels[0] != (cancelled{run.id, ownerv1.CancelReason_CANCEL_REASON_MISMATCH}) {
+				t.Errorf("the service took cancels %v, want 1 of %s with the reason MISMATCH", cancels, run.id)
 			}
 		})
+	}
+}
+
+func TestTheApproverRevealsOnlyAfterItVerifiedAndPinnedTheJoin(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		forged   bool
+		revealed bool
+	}{
+		{name: "a join that verifies", revealed: true},
+		{name: "a join that the invite key did not sign", forged: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w := newInviteWorld(t)
+			run := w.started(t)
+			entry := w.agentJoins(t, run)
+			if tc.forged {
+				sig, err := sshsig.Sign(w.phone, agentdoc.NamespaceJoin, entry.GetObject())
+				if err != nil {
+					t.Fatal(err)
+				}
+				w.inv.edit(t, run.id, func(s *ownerv1.StoredInvite) { s.Join.Sigs[0] = sig })
+			}
+			pin := filepath.Join(w.paths.Owner, localstate.InvitePinsDir, run.id)
+			var pinnedAtReveal error
+			w.typesAtTheReveal(func(shown string) string {
+				_, pinnedAtReveal = os.Lstat(pin)
+				return shown + "\n"
+			})
+			_, err := run.AwaitJoin(t.Context())
+			calls, _, _ := w.inv.snapshot()
+			revealAt, waitAt := slices.Index(calls, "RevealInvite"), slices.Index(calls, "WaitInvite")
+			if (revealAt >= 0) != tc.revealed || (err == nil) != tc.revealed {
+				t.Fatalf("the calls were %v and AwaitJoin gave %v, want a reveal = %v", calls, err, tc.revealed)
+			}
+			if tc.revealed && (waitAt < 0 || waitAt > revealAt || pinnedAtReveal != nil) {
+				t.Errorf("the calls were %v and the pin at the reveal was %v, want the join's WaitInvite before the reveal and the pin on disk", calls, pinnedAtReveal)
+			}
+			if _, statErr := os.Lstat(pin); !tc.revealed && !errors.Is(statErr, fs.ErrNotExist) {
+				t.Errorf("a join that did not verify was pinned (%v)", statErr)
+			}
+		})
+	}
+}
+
+func TestAnApproverAtThreeMissesCancelsWithoutAsking(t *testing.T) {
+	t.Parallel()
+	w := newInviteWorld(t)
+	run := w.started(t)
+	entry := w.agentJoins(t, run)
+	pins, err := join.OpenPins(w.paths.Owner, w.clock.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pins.Pin(run.id, entry.GetObject(), run.pending.Expires()); err != nil {
+		t.Fatal(err)
+	}
+	for range join.MaxMisses {
+		if _, err := pins.Miss(run.id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.in.type_("ZZZZ-ZZZZ\n")
+	if _, err := run.AwaitJoin(t.Context()); !errors.Is(err, join.ErrMismatch) {
+		t.Fatalf("AwaitJoin = %v, want %v", err, join.ErrMismatch)
+	}
+	calls, _, cancels := w.inv.snapshot()
+	if len(cancels) != 1 || cancels[0].reason != ownerv1.CancelReason_CANCEL_REASON_MISMATCH || slices.Contains(calls, "RevealInvite") {
+		t.Errorf("the service took cancels %v and the calls %v, want 1 cancel with the reason MISMATCH and no reveal", cancels, calls)
+	}
+	if strings.Contains(w.out.String(), codePrompt) || w.in.unread() == 0 {
+		t.Errorf("the owner was asked for a code:\n%s", w.out)
 	}
 }
 
@@ -913,11 +1078,10 @@ func TestTheWaitEndsOnTheStatesThatEndAnInvite(t *testing.T) {
 	}
 }
 
-func TestCreateInviteResendsTheSameBytesAndSignsOnce(t *testing.T) {
+func TestCreateInviteResendsTheSameBytesAfterALostAnswer(t *testing.T) {
 	t.Parallel()
 	w := newInviteWorld(t)
 	w.inv.createFails = 1
-	signed := w.signatures(t)
 	run := w.started(t)
 	defer func() { _ = run.Close() }()
 	_, creates, _ := w.inv.snapshot()
@@ -926,9 +1090,6 @@ func TestCreateInviteResendsTheSameBytesAndSignsOnce(t *testing.T) {
 	}
 	if !proto.Equal(creates[0], creates[1]) || len(creates[0].GetSeal()) == 0 {
 		t.Errorf("the resend is equal to the first request = %v, with a seal of %d bytes; want the same request, seal included", proto.Equal(creates[0], creates[1]), len(creates[0].GetSeal()))
-	}
-	if got := w.signatures(t) - signed; got != 1 {
-		t.Errorf("the helper signed %d times, want 1", got)
 	}
 }
 

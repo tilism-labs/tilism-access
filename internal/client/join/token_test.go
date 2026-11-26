@@ -17,7 +17,6 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
 )
 
@@ -186,14 +185,7 @@ func TestATokenAndAnInvitePrintNoSecret(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	code, err := agentdoc.PairingCode(seed[:], edSigner(t, 9).PublicKey())
-	if err != nil {
-		t.Fatal(err)
-	}
-	matched, err := joined.Match(code, frozen.Add(time.Minute))
-	if err != nil {
-		t.Fatal(err)
-	}
+	matched := matchedBy(t, joined, "mac", edSigner(t, 9).PublicKey(), frozen.Add(time.Minute))
 	type field struct {
 		tok    Token
 		p      *Pending

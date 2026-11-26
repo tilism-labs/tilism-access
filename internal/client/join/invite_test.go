@@ -160,9 +160,9 @@ func TestPendingVerifyRefusesAJoinItMustNotTrust(t *testing.T) {
 			good(t, r)
 			r.at = r.p.Expires()
 		}},
-		{name: "an invite whose secret was cleared", agent: "ed25519", want: ErrForgotten, edit: func(t *testing.T, r *run) {
+		{name: "an invite whose seal the service did not serve", agent: "ed25519", want: ErrUnsealed, edit: func(t *testing.T, r *run) {
 			good(t, r)
-			r.p.Forget()
+			r.stored.Seal = nil
 		}},
 		{name: "another invite that the same admin key signed", agent: "ed25519", want: ErrNotThisInvite, edit: func(t *testing.T, r *run) {
 			second := newPending(t, h, 2)
@@ -224,58 +224,11 @@ func TestPendingVerifyRefusesAJoinItMustNotTrust(t *testing.T) {
 			if row.want != nil {
 				return
 			}
-			text, err := tok.Encode()
-			if err != nil {
-				t.Fatal(err)
-			}
-			carried, err := DecodeToken(text)
-			if err != nil {
-				t.Fatal(err)
-			}
-			code, err := carried.Code(r.agent.PublicKey())
-			if err != nil {
-				t.Fatal(err)
-			}
-			m, err := joined.Match(code, r.at)
-			if err != nil {
-				t.Fatalf("the code that the machine shows was refused: %v", err)
-			}
-			if m.Agent() != agentName || m.InviteID() != p.inviteID || m.Key() == nil || !bytes.Equal(m.Key().Marshal(), r.agent.PublicKey().Marshal()) {
+			if m := matchedBy(t, joined, "mac", r.agent.PublicKey(), r.at); m.Agent() != agentName || m.InviteID() != p.inviteID || m.Key() == nil || !bytes.Equal(m.Key().Marshal(), r.agent.PublicKey().Marshal()) {
 				t.Errorf("the approval is for %q %q and a key that is not the agent's, want %q and the agent's key", m.Agent(), m.InviteID(), agentName)
 			}
-		})
-	}
-}
-
-func TestAWrongPairingCodeForgetsTheSecretSoNoCodeIsTriedTwice(t *testing.T) {
-	const rightCode = "7HTC2V2F"
-	exampleKey, _, _, _, err := ssh.ParseAuthorizedKey([]byte("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJBz8g7VLfCGYsRWPew5e59PHeU5aXZSom0cXvU6lR24"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	h := headOf(t, newVerifier(t), edSigner(t, 3), tenantID)
-	for _, row := range []struct {
-		name  string
-		typed []string
-		at    time.Time
-		want  []error
-	}{
-		{"the right code", []string{rightCode}, frozen, []error{nil}},
-		{"the right code in lower case", []string{"7htc2v2f"}, frozen, []error{nil}},
-		{"the right code with white space around it", []string{" 7HTC2V2F\n"}, frozen, []error{nil}},
-		{"a wrong code, then the right one", []string{"AAAAAAAA", rightCode}, frozen, []error{ErrMismatch, ErrForgotten}},
-		{"a code with a space inside", []string{"7HTC 2V2F", rightCode}, frozen, []error{ErrMismatch, ErrForgotten}},
-		{"an empty line, then the right code", []string{"", rightCode}, frozen, []error{ErrMismatch, ErrForgotten}},
-		{"the right code at expires", []string{rightCode}, frozen.Add(InviteLife), []error{ErrExpired}},
-	} {
-		t.Run(row.name, func(t *testing.T) {
-			p := newPending(t, h, 1)
-			j := &Joined{pending: p, key: exampleKey}
-			for i, typed := range row.typed {
-				m, err := j.Match(typed, row.at)
-				if !errors.Is(err, row.want[i]) || (row.want[i] == nil) != (m.Key() != nil) {
-					t.Fatalf("typed %q (#%d): got %v and %v, want %v", typed, i+1, m, err, row.want[i])
-				}
+			if !bytes.Equal(joined.Document(), r.stored.GetJoin().GetObject()) || !bytes.Equal(joined.Seal(), p.Seal()) {
+				t.Error("the join holds another document or seal than the service served")
 			}
 		})
 	}

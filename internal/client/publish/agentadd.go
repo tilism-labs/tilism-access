@@ -31,6 +31,7 @@ func (p Publisher) AddAgent(ctx context.Context, name string) (err error) {
 	return afterRemote(run.approve(ctx, tokenOut), "the invite for "+word+" was sent", "tilism agent add "+word)
 }
 
+// approve clears the invite secret once the token is printed, because the approval needs no secret.
 func (r *InviteRun) approve(ctx context.Context, tokenOut io.Writer) error {
 	token, err := r.Token().Encode()
 	if err != nil {
@@ -38,6 +39,7 @@ func (r *InviteRun) approve(ctx context.Context, tokenOut io.Writer) error {
 	}
 	word := canon.ShellWord(r.name)
 	say(tokenOut, "%s\n", token)
+	r.pending.Forget()
 	say(r.p.Admin.Err, "On the agent machine, put this token in a file and run tilism init agent --token-file FILE, or run tilism init agent --token and paste it. The token is a secret that works once.\n"+
 		"Waiting for %s to join until %s. Keep this command running, because only this run can approve the join. Ctrl-C stops the wait and leaves the invite open until %[2]s, and the next tilism agent add %[1]s offers to cancel it.\n", word, hhmm(r.pending.Expires()))
 	m, err := r.AwaitJoin(ctx)

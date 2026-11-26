@@ -82,7 +82,7 @@ func TempName(base string) string { return "." + base + tempMark + rand.Text() }
 
 // CreateNew writes data to a new file at path through tmp, opened 0600 with O_EXCL and O_NOFOLLOW, and links tmp at path only
 // after a sync. An existing path or tmp is an error that [errors.Is] matches with [fs.ErrExist], so 2 writers never both
-// succeed and a crash never leaves half a file at path.
+// succeed. A failed directory sync after the link still leaves the whole file at path.
 func CreateNew(path, tmp string, data []byte) error {
 	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0o600) //nolint:gosec // G304: beside the file that the caller names
 	if err != nil {

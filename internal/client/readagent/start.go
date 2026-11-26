@@ -108,26 +108,17 @@ func socketIn(dir, name string) (string, error) {
 	return sock, nil
 }
 
-// checkSocketDir refuses dir unless only this user may reach it, by [localstate.PrivateDirFault]. It opens dir with
-// O_NOFOLLOW, so that a link to a private directory is refused too, and a missing directory is returned as
-// [fs.ErrNotExist].
+// checkSocketDir refuses dir unless only this user may reach it, by [localstate.OpenPrivateDir], which refuses a link to a
+// private directory too. A missing directory is returned as [fs.ErrNotExist].
 func checkSocketDir(dir string) error {
-	f, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_DIRECTORY, 0) //nolint:gosec // G304: the directory of the socket that the caller names
+	d, err := localstate.OpenPrivateDir(dir)
 	switch {
-	case errors.Is(err, syscall.ELOOP), errors.Is(err, syscall.ENOTDIR), errors.Is(err, syscall.EMLINK):
-		return fmt.Errorf("%w: %s is a link or not a directory", ErrSocketDir, canon.Quote([]byte(dir)))
+	case errors.Is(err, localstate.ErrNotPrivateDir):
+		return fmt.Errorf("%w: %w", ErrSocketDir, err)
 	case err != nil:
 		return fmt.Errorf("readagent: the socket directory: %w", err)
 	}
-	defer func() { _ = f.Close() }()
-	fi, err := f.Stat()
-	if err != nil {
-		return fmt.Errorf("readagent: the socket directory: %w", err)
-	}
-	if why := localstate.PrivateDirFault(fi, os.Geteuid()); why != "" {
-		return fmt.Errorf("%w: %s %s", ErrSocketDir, canon.Quote([]byte(dir)), why)
-	}
-	return nil
+	return d.Close()
 }
 
 // Dial returns the signer of the holder of pub, or [ErrNotRunning]. It takes the socket from [SocketPath] and refuses a

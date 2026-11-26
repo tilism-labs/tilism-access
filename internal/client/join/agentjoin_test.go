@@ -90,9 +90,6 @@ func TestNewJoinRefusesWhatItCouldNotSign(t *testing.T) {
 	if _, err := tok.NewJoin(nil, frozen); err == nil {
 		t.Error("a join was made for no key")
 	}
-	if _, err := tok.Code(nil); err == nil {
-		t.Error("a pairing code was made for no key")
-	}
 	if _, err := tok.NewJoin(agent.PublicKey(), time.Unix(0, 0)); err == nil {
 		t.Error("a join was dated before 1970")
 	}
@@ -102,9 +99,6 @@ func TestNewJoinRefusesWhatItCouldNotSign(t *testing.T) {
 	}
 	if _, err := tok.SignJoin([]byte("{}"), agent); !errors.Is(err, ErrForgotten) {
 		t.Errorf("SignJoin after Forget gave %v, want %v", err, ErrForgotten)
-	}
-	if _, err := tok.Code(agent.PublicKey()); !errors.Is(err, ErrForgotten) {
-		t.Errorf("Code after Forget gave %v, want %v", err, ErrForgotten)
 	}
 }
 

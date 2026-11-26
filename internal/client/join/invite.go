@@ -27,19 +27,27 @@ import (
 // [agentdoc.MaxInviteLife].
 const InviteLife = 15 * time.Minute
 
-// The refusals of [Pending.Verify] and [Joined.Match]. None is retried by a caller, because a coordinator that can try
+// The refusals of [Pending.Verify] and [Expected.Match]. None is retried by a caller, because a coordinator that can try
 // again can grind.
 var (
 	ErrExpired       = errors.New("the invite has expired")
 	ErrNotThisInvite = errors.New("the coordination service served an invite other than the one this device just made")
 	// ErrNoJoin is a stored invite with no join, or with a join that doesn't carry exactly 2 signatures.
 	ErrNoJoin = errors.New("the invite has no join with 2 signatures yet")
-	// ErrMismatch is a pairing code that is not the one this device computes. The invite secret is cleared with it.
+	// ErrUnsealed is an invite with no commits or no seal, so no owner device holds a reveal nonce for it and none can
+	// approve it.
+	ErrUnsealed = errors.New("the invite has no sealed pairing code, as a tilism before v0.2 makes it, so no device can approve it")
+	// ErrMismatch is a well-formed pairing code that is not the one this device computes, which counts toward the 3 tries. It
+	// names no code, so that no code reaches a log.
 	ErrMismatch = errors.New("that is not the pairing code")
 )
 
+func errOtherFlow(flow agentdoc.Flow) error {
+	return fmt.Errorf("the invite is of the flow %q, and this tilism approves only agent invites", flow)
+}
+
 // Pending is an invite that this device has made and that is waiting for a join, holding the invite secret in memory only
-// until a wrong code or [Pending.Forget] clears it. The zero value holds no secret and refuses every use.
+// until [Pending.Forget] clears it once the token is printed. The zero value holds no secret and refuses every use.
 type Pending struct {
 	agent    string
 	tenant   string
@@ -119,7 +127,7 @@ func (p *Pending) Expires() time.Time { return p.expires }
 // Token is the join token of this invite for the account acct, which is where the invite is stored. It fails with
 // [ErrForgotten] once the secret is cleared, and refuses an account of another tenant or one that [keys.AccountOf] did not
 // make, because [DecodeToken] refuses a token whose account is in another spelling. The token shares the secret, so that
-// [Pending.Forget] and a wrong code end it too.
+// [Pending.Forget] ends it too.
 func (p *Pending) Token(acct keys.Account) (Token, error) {
 	if _, err := p.secret.get(); err != nil {
 		return Token{}, err
@@ -136,8 +144,8 @@ func (p *Pending) Token(acct keys.Account) (Token, error) {
 	}}, nil
 }
 
-// Forget clears the invite secret, so that the invite's token can't be written again. It is safe on a Pending that was
-// never made.
+// Forget clears the invite secret, so that the invite's token can't be written again. It is safe on a Pending that was never
+// made.
 func (p *Pending) Forget() {
 	if p != nil {
 		p.secret.forget()
@@ -153,17 +161,14 @@ func (p *Pending) Format(f fmt.State, _ rune) {
 	_, _ = io.WriteString(f, "invite "+p.inviteID+" for "+p.agent+" (secret not shown)")
 }
 
-// Verify checks the invite and join that the coordination service served against admins, the admin keys of the head that
-// this device has verified, and returns the join that the owner may be asked a code for. It refuses in this order, and the
-// first refusal returns: [ErrExpired], [ErrForgotten] before any signature is checked, [ErrNotThisInvite], an invite that
-// [agentdoc.VerifyInvite] refuses, [ErrNoJoin], and a join that [agentdoc.VerifyJoin] refuses. It makes at most 3 signature
-// checks.
+// Verify checks the invite and join that the coordination service served against admins, the admin keys of the head that this
+// device has verified, and returns the join that the approver may open its seal entry for. It refuses in this order, and the
+// first refusal returns: [ErrExpired], [ErrNotThisInvite], an invite that [agentdoc.VerifyInvite] refuses, [ErrUnsealed],
+// [ErrNoJoin], and another flow or a join that [agentdoc.VerifyJoin] refuses. The invite secret is no input, so a Pending
+// whose secret is forgotten verifies as well.
 func (p *Pending) Verify(ctx context.Context, v sigdoc.Verifier, admins []ssh.PublicKey, stored *ownerv1.StoredInvite, now time.Time) (*Joined, error) {
 	if !now.Before(p.expires) {
 		return nil, ErrExpired
-	}
-	if _, err := p.secret.get(); err != nil {
-		return nil, err
 	}
 	if !bytes.Equal(stored.GetInvite().GetPayload(), p.doc) {
 		return nil, ErrNotThisInvite
@@ -172,56 +177,106 @@ func (p *Pending) Verify(ctx context.Context, v sigdoc.Verifier, admins []ssh.Pu
 	if err != nil {
 		return nil, err
 	}
+	if len(stored.GetSeal()) == 0 {
+		return nil, ErrUnsealed
+	}
 	entry := stored.GetJoin()
 	if len(entry.GetSigs()) != 2 {
 		return nil, ErrNoJoin
 	}
-	join, err := agentdoc.VerifyJoin(ctx, v, verified, entry.GetObject(), entry.GetSigs())
-	if err != nil {
-		return nil, err
+	var key ssh.PublicKey
+	//nolint:exhaustive // D-1 (access#764) adds the device invite's branch, and every other flow is refused
+	switch flow := verified.Flow(); flow {
+	case agentdoc.FlowAgentInvite:
+		if inv, _ := verified.Invite(); inv.Commits.Len() == 0 {
+			return nil, ErrUnsealed
+		}
+		join, err := agentdoc.VerifyJoin(ctx, v, verified, entry.GetObject(), entry.GetSigs())
+		if err != nil {
+			return nil, err
+		}
+		if key, err = join.PublicKey(); err != nil {
+			return nil, err
+		}
+	default:
+		return nil, errOtherFlow(flow)
 	}
-	key, err := join.PublicKey()
-	if err != nil {
-		return nil, err
-	}
-	return &Joined{pending: p, key: key}, nil
+	return &Joined{pending: p, verified: verified, join: bytes.Clone(entry.GetObject()), key: key, seal: bytes.Clone(stored.GetSeal())}, nil
 }
 
 // Joined is a join that [Pending.Verify] accepted. The zero value refuses every use.
 type Joined struct {
-	pending *Pending
-	key     ssh.PublicKey
+	pending  *Pending
+	verified agentdoc.VerifiedInvite
+	join     []byte
+	key      ssh.PublicKey
+	seal     []byte
 }
 
-// Match compares typed, trimmed and upper-cased, in constant time with the pairing code of the key that [Pending.Verify]
-// returned. It refuses with [ErrExpired] at or after the invite's expires and [ErrForgotten] when the secret was cleared, and
-// any other text is [ErrMismatch], which clears the secret before Match returns so that no second code is ever tried. A match
-// returns the only [Matched] that exists.
-func (j *Joined) Match(typed string, now time.Time) (Matched, error) {
+func (j *Joined) Invite() agentdoc.VerifiedInvite { return j.verified }
+
+func (j *Joined) Seal() []byte { return bytes.Clone(j.seal) }
+
+func (j *Joined) Document() []byte { return bytes.Clone(j.join) }
+
+// Expect computes, by [agentdoc.InviteCode], the code that the agent shows for the reveal nonce of device, this device's own
+// label; the caller clears nonce. The code is never returned, shown or written, only compared by [Expected.Match].
+func (j *Joined) Expect(device string, nonce []byte) (*Expected, error) {
 	if j == nil || j.pending == nil || j.key == nil {
+		return nil, ErrNoJoin
+	}
+	//nolint:exhaustive // D-1 (access#764) adds the device invite's branch, and every other flow is refused
+	switch flow := j.verified.Flow(); flow {
+	case agentdoc.FlowAgentInvite:
+		code, err := agentdoc.InviteCode(j.pending.tenant, j.pending.inviteID, device, j.key, nonce)
+		if err != nil {
+			return nil, err
+		}
+		return &Expected{joined: j, code: []byte(code)}, nil
+	default:
+		return nil, errOtherFlow(flow)
+	}
+}
+
+// Expected is the code that the approver expects for a join, which only [Expected.Match] reads.
+type Expected struct {
+	joined *Joined
+	code   []byte
+}
+
+// Match compares typed, the owner's line without its line ending, with the expected code in constant time; a differing code
+// is [ErrMismatch], which counts as a miss. Input that is no code is [agentdoc.ErrTypo] and counts for nothing. It refuses
+// with [ErrExpired] at or after expires, before reading anything.
+func (e *Expected) Match(typed []byte, now time.Time) (Matched, error) {
+	if e == nil || e.joined == nil {
 		return Matched{}, ErrNoJoin
 	}
-	p := j.pending
-	if !now.Before(p.expires) {
+	j := e.joined
+	if !now.Before(j.pending.expires) {
 		return Matched{}, ErrExpired
 	}
-	seed, err := p.secret.get()
+	got, err := agentdoc.ReadCode(typed)
 	if err != nil {
 		return Matched{}, err
 	}
-	want, err := agentdoc.PairingCode(seed, j.key)
-	if err != nil {
-		return Matched{}, err
-	}
-	got := strings.ToUpper(strings.TrimSpace(typed))
-	if subtle.ConstantTimeCompare([]byte(got), []byte(want)) != 1 {
-		p.secret.forget()
+	if subtle.ConstantTimeCompare([]byte(got), e.code) != 1 {
 		return Matched{}, ErrMismatch
 	}
-	return Matched{agent: p.agent, key: j.key, inviteID: p.inviteID}, nil
+	//nolint:exhaustive // D-1 (access#764) adds the device invite's branch, and every other flow is refused
+	switch flow := j.verified.Flow(); flow {
+	case agentdoc.FlowAgentInvite:
+		return Matched{agent: j.pending.agent, key: j.key, inviteID: j.pending.inviteID}, nil
+	default:
+		return Matched{}, errOtherFlow(flow)
+	}
 }
 
-// Matched is the agent and key that the owner approved by typing the right pairing code. Only [Joined.Match] makes a
+// Format prints that a code is expected, and never the code, in every verb.
+func (e *Expected) Format(f fmt.State, _ rune) {
+	_, _ = io.WriteString(f, "the expected pairing code (not shown)")
+}
+
+// Matched is the agent and key that the owner approved by typing the right pairing code. Only [Expected.Match] makes a
 // non-zero one, so the publish that adds an agent's key from a join takes this type and refuses the zero value.
 type Matched struct {
 	agent    string

@@ -61,7 +61,7 @@ const (
 	promptCode       = "Type the pairing code that tilism shows on the agent's machine: "
 	// inviteNotice ends what `agent add` says after it prints the token, so a run that has reached it has printed the whole token.
 	inviteNotice  = "offers to cancel it.\n"
-	pairingNotice = "Your owner types it on their device to approve this agent.\n"
+	pairingNotice = " to approve this agent.\n"
 )
 
 // joinTokenText matches a line that starts with the first word of any version of the join token, so that a later version is
@@ -336,7 +336,7 @@ func (j *agentJourney) agentJoins(ctx context.Context) error {
 			return ctx.Err()
 		}
 		showCode := journey.Watch(pairingNotice, func(seen []byte) error {
-			code, err := journey.ParsePairingCode(seen)
+			code, err := journey.ParseInviteCode(seen)
 			if err != nil {
 				return err
 			}

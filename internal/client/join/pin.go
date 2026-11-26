@@ -29,6 +29,8 @@ const (
 	maxPinFile = 128
 )
 
+// ErrPinned is a join of an invite for which this device pinned another join. The approver refuses with it and cancels
+// nothing, because the pinned join may still be approved here.
 var ErrPinned = errors.New("this device pinned another join of the invite, and it reveals for and approves only that one")
 
 // Pins is the approver's store of the joins that it pinned and of the codes that differed, shared by every tilism process on
@@ -70,24 +72,16 @@ func OpenPins(owner string, now time.Time) (*Pins, error) {
 	return p, nil
 }
 
-// privateDirNames lists dir after judging it by [localstate.PrivateDirFault]. It opens dir with O_NOFOLLOW, so that a link
-// to a private directory is refused too, and judges the Fstat of the open directory.
+// privateDirNames lists dir after [localstate.OpenPrivateDir] has held it to this user alone.
 func privateDirNames(dir string) ([]string, error) {
-	d, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_DIRECTORY, 0) //nolint:gosec // G304: a fixed name in the owner state directory
+	d, err := localstate.OpenPrivateDir(dir)
 	switch {
-	case errors.Is(err, syscall.ELOOP), errors.Is(err, syscall.ENOTDIR), errors.Is(err, syscall.EMLINK):
-		return nil, fmt.Errorf("join: the invite pins %s is a link or not a directory. Move it away", dir)
+	case errors.Is(err, localstate.ErrNotPrivateDir):
+		return nil, fmt.Errorf("join: the invite pins: %w. Move it away", err)
 	case err != nil:
 		return nil, fmt.Errorf("join: the invite pins: %w", err)
 	}
 	defer func() { _ = d.Close() }()
-	fi, err := d.Stat()
-	if err != nil {
-		return nil, fmt.Errorf("join: the invite pins: %w", err)
-	}
-	if why := localstate.PrivateDirFault(fi, os.Geteuid()); why != "" {
-		return nil, fmt.Errorf("join: the invite pins %s %s", dir, why)
-	}
 	names, err := d.Readdirnames(-1)
 	if err != nil {
 		return nil, fmt.Errorf("join: the invite pins: %w", err)

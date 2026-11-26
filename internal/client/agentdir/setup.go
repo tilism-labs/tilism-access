@@ -132,17 +132,10 @@ func (s Setup) Run(ctx context.Context, in machine.SetupInput) error {
 	}
 
 	w := &waiter{sleep: s.sleep, left: approvalWait}
-	switch {
-	case in.Token != nil && rec.InviteID != tok.InviteID():
-		if err := s.joinOwner(ctx, dir, text, tok, key, w); err != nil {
+	if in.Token != nil {
+		if err := s.joinOwner(ctx, dir, text, tok, key, rec.InviteID == tok.InviteID(), w); err != nil {
 			return err
 		}
-	case in.Token != nil:
-		code, err := tok.Code(key.PublicKey())
-		if err != nil {
-			return err
-		}
-		s.say("%s", join.PairingLine(code))
 	}
 	head, name, err := s.approved(ctx, dir, key, w)
 	if err != nil {
@@ -166,21 +159,36 @@ func (s Setup) Run(ctx context.Context, in machine.SetupInput) error {
 	return nil
 }
 
-// joinOwner joins the invite of tok with the agent's key. [join.Join] shows the pairing code only after this machine's own
-// join stood, so the join is recorded in agent.json at the first write to its output, before the code reaches the person.
-func (s Setup) joinOwner(ctx context.Context, dir, text string, tok join.Token, key *keys.AgentKey, w *waiter) error {
-	shown := &codeOut{out: s.Admin.Out, first: func() error {
-		w.noMore = !s.Admin.Terminal
-		return recordJoin(dir, tok)
-	}}
-	_, err := join.Join(ctx, key, join.JoinInput{Token: text, Out: shown, Now: s.Admin.Now, Sleep: w.wait})
+// joinOwner joins the invite of tok with the agent's key, or, when recorded, waits for it again with [join.Resume], which sends
+// no join. The join is recorded in agent.json when [join.Join] says it stood, before the wait for a reveal, so a run that ends
+// during the wait still has it.
+func (s Setup) joinOwner(ctx context.Context, dir, text string, tok join.Token, key *keys.AgentKey, recorded bool, w *waiter) error {
+	joined := recorded
+	in := join.JoinInput{
+		Token: text, Now: s.Admin.Now, Sleep: w.wait,
+		Out: &codeOut{out: s.Admin.Out, first: func() { w.noMore = !s.Admin.Terminal }},
+		Joined: func() error {
+			joined = true
+			return recordJoin(dir, tok)
+		},
+	}
+	var err error
+	if recorded {
+		_, err = join.Resume(ctx, key.PublicKey(), in)
+	} else {
+		_, err = join.Join(ctx, key, in)
+	}
 	switch {
-	case errors.Is(err, errWaitEnded) && shown.done:
+	case errors.Is(err, errWaitEnded) && joined:
 		return nil
-	case shown.done && (errors.Is(err, join.ErrCancelled) || errors.Is(err, join.ErrTokenExpired)):
+	case recorded && errors.Is(err, join.ErrTokenExpired):
+		// The token stops working at the invite's expires, which an owner may have approved before, so the policy decides, as
+		// it does for a run with no token.
+		return nil
+	case joined && (errors.Is(err, join.ErrCancelled) || errors.Is(err, join.ErrTokenExpired)):
 		// The invite is over, so a run with no token would wait for ever on it. The key stays, and a new token joins again.
 		return errors.Join(err, forgetJoin(dir))
-	case shown.done && errors.Is(err, join.ErrWaitInterrupted):
+	case joined && errors.Is(err, join.ErrWaitInterrupted):
 		// agent.json holds the join here, so a rerun with the same token shows the code again and one with none follows the
 		// policy.
 		return fmt.Errorf("%w. %s", ctx.Err(), waitAgain)
@@ -289,19 +297,16 @@ func (w *waiter) wait(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// codeOut is the output that the pairing code is written to. It runs first before the first write reaches out, and a failure of
-// first stops that write, so that no code is shown for a join that was not recorded.
+// codeOut is the output that the pairing code is written to, which runs first once, as the first write reaches out.
 type codeOut struct {
 	out   io.Writer
-	first func() error
+	first func()
 	done  bool
 }
 
 func (c *codeOut) Write(p []byte) (int, error) {
 	if !c.done {
-		if err := c.first(); err != nil {
-			return 0, err
-		}
+		c.first()
 		c.done = true
 	}
 	return c.out.Write(p)

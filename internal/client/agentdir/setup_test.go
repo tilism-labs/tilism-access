@@ -31,6 +31,8 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/daemon"
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/ownerwarn"
+	"github.com/tilism-labs/tilism-access/internal/sigdoc"
+	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	agentv1 "github.com/tilism-labs/tilism-access/pkg/proto/agent/v1"
 	"github.com/tilism-labs/tilism-access/pkg/proto/agent/v1/agentv1connect"
@@ -52,13 +54,15 @@ type ownerSide struct {
 	admin ssh.Signer
 	read  policydoc.ReadKey
 
-	mu     sync.Mutex
-	docs   map[uint64]policydoc.Signed
-	reader string
-	state  ownerv1.InviteState
-	first  []byte
-	joins  [][]byte
-	gets   int
+	mu      sync.Mutex
+	docs    map[uint64]policydoc.Signed
+	reader  string
+	state   ownerv1.InviteState
+	first   []byte
+	joins   [][]byte
+	gets    int
+	invite  []byte
+	reveals []*ownerv1.InviteReveal
 
 	grants          []policydoc.Grant
 	afterJoin       ownerv1.InviteState
@@ -94,7 +98,13 @@ func (s *ownerSide) GetInvite(context.Context, *agentv1.GetInviteRequest) (*agen
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.gets++
-	return &agentv1.GetInviteResponse{State: s.state}, nil
+	return &agentv1.GetInviteResponse{State: s.state, Invite: &commonv1.Signed{Payload: s.invite, Sig: []byte("not checked")}, Reveals: s.reveals}, nil
+}
+
+func (s *ownerSide) setReveals(reveals []*ownerv1.InviteReveal) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.reveals = reveals
 }
 
 func (s *ownerSide) GetPolicy(_ context.Context, req *agentv1.AgentServiceGetPolicyRequest) (*agentv1.AgentServiceGetPolicyResponse, error) {
@@ -173,6 +183,9 @@ type setupWorld struct {
 	owner       *ownerSide
 	acct        keys.Account
 	head        policydoc.Parsed
+	v           sigdoc.Verifier
+	seal        *ecdh.PrivateKey
+	reveal      *ownerv1.InviteReveal
 	dir         string
 	base        string
 	store       *secretstoretest.Fake
@@ -231,12 +244,13 @@ func newSetupWorld(t *testing.T) *setupWorld {
 		t.Fatal(err)
 	}
 	w := &setupWorld{t: t, owner: owner, acct: acct, dir: privateScratch(t), base: t.TempDir(), store: secretstoretest.New(t, "fake-store"),
-		serveHolder: keystest.ServeLoginHolder(t, nil)}
+		serveHolder: keystest.ServeLoginHolder(t, nil), seal: seal}
 	w.ca = cleanCALayout(t, t.TempDir())
 	v, err := daemon.OpenVerifier(t.Context(), filepath.Join(privateScratch(t), "verifier"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	w.v = v
 	verified, err := v.VerifyAll(t.Context(), []ssh.PublicKey{admin.PublicKey()}, policydoc.Namespace, owner.docs[1].Doc, owner.docs[1].Sigs, 1)
 	if err != nil {
 		t.Fatal(err)
@@ -254,6 +268,22 @@ func (w *setupWorld) token(seed byte) string {
 	if err != nil {
 		w.t.Fatal(err)
 	}
+	sig, err := sshsig.Sign(w.owner.admin, agentdoc.NamespaceInvite, p.Document())
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	verified, err := agentdoc.VerifyInvite(w.t.Context(), w.v, []ssh.PublicKey{w.owner.admin.PublicKey()}, testTenant, p.Document(), sig)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	nonce, err := agentdoc.OpenInvite(verified, w.head.Doc(), w.owner.read.Device, w.seal, p.Seal())
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	w.reveal = &ownerv1.InviteReveal{Device: w.owner.read.Device, Reveal: nonce}
+	w.owner.mu.Lock()
+	w.owner.invite, w.owner.reveals = p.Document(), []*ownerv1.InviteReveal{w.reveal}
+	w.owner.mu.Unlock()
 	tok, err := p.Token(w.acct)
 	if err != nil {
 		w.t.Fatal(err)
@@ -351,11 +381,11 @@ func (w *setupWorld) code(text string) string {
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	code, err := tok.Code(pub)
+	code, err := agentdoc.InviteCode(testTenant, tok.InviteID(), w.reveal.GetDevice(), pub, w.reveal.GetReveal())
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	return code
+	return join.PairingLine(code, w.reveal.GetDevice())
 }
 
 func (w *setupWorld) agentKey() ssh.PublicKey {
@@ -435,9 +465,10 @@ func TestInitAgentSendsOneJoinPerInvite(t *testing.T) {
 	}
 }
 
-func TestInitAgentInterruptedAfterTheCodeWasShownResumesWithoutAnotherJoin(t *testing.T) {
+func TestInitAgentRecordsItsJoinBeforeItWaitsForAReveal(t *testing.T) {
 	w := newSetupWorld(t)
 	text := w.token(1)
+	w.owner.setReveals(nil)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	w.onWait = func(time.Duration) { cancel() }
@@ -448,16 +479,20 @@ func TestInitAgentInterruptedAfterTheCodeWasShownResumesWithoutAnotherJoin(t *te
 	if !strings.Contains(err.Error(), waitAgain) || strings.Contains(err.Error(), "can't be used again") {
 		t.Errorf("the interrupted run says %q, want the line to run it again and not the advice to ask for a new token", err)
 	}
-	if code := w.code(text); !strings.Contains(w.out.String(), code) || !w.record().Joined() {
-		t.Fatalf("the interrupted run showed\n%s\nand left agent.json %+v, want the code shown and the join recorded", w.out.String(), w.record())
+	if strings.Contains(w.out.String(), "pairing code") || !w.record().Joined() {
+		t.Fatalf("the interrupted run showed %q and left agent.json %+v, want no code shown and the join recorded", w.out.String(), w.record())
 	}
 
 	w.onWait = nil
-	if err := w.run(false, "", "agent"); !isWaiting(err) {
+	w.owner.setReveals([]*ownerv1.InviteReveal{w.reveal})
+	if err := w.run(false, "", "agent", "--token-file", w.tokenFile(text)); !isWaiting(err) {
 		t.Fatalf("the run after the interrupt = %v, want a wait for the owner", err)
 	}
 	if joins, state, _ := w.owner.snapshot(); len(joins) != 1 || state != ownerv1.InviteState_INVITE_STATE_JOINED {
 		t.Errorf("the service saw %d joins and holds the invite as %s, want 1 and JOINED", len(joins), state)
+	}
+	if code := w.code(text); strings.Count(w.out.String(), code) != 1 {
+		t.Errorf("the rerun showed\n%s\nwant the pairing code %q once", w.out.String(), code)
 	}
 }
 

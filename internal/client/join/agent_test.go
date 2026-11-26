@@ -16,8 +16,10 @@ import (
 	"connectrpc.com/connect/v2"
 	"golang.org/x/crypto/ssh"
 
+	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
+	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	agentv1 "github.com/tilism-labs/tilism-access/pkg/proto/agent/v1"
 	"github.com/tilism-labs/tilism-access/pkg/proto/agent/v1/agentv1connect"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
@@ -39,9 +41,12 @@ type joinStep struct {
 }
 
 type getStep struct {
-	err   error
-	hang  bool
-	state ownerv1.InviteState
+	err      error
+	hang     bool
+	state    ownerv1.InviteState
+	reveals  []*ownerv1.InviteReveal
+	payload  []byte
+	noInvite bool
 }
 
 var (
@@ -53,12 +58,39 @@ var (
 	joinDown      = joinStep{err: errDown}
 	joinAuth      = joinStep{err: errAuth}
 
-	getJoined    = getStep{state: ownerv1.InviteState_INVITE_STATE_JOINED}
-	getApproved  = getStep{state: ownerv1.InviteState_INVITE_STATE_APPROVED}
-	getCancelled = getStep{state: ownerv1.InviteState_INVITE_STATE_CANCELLED}
+	getJoined    = getStep{state: ownerv1.InviteState_INVITE_STATE_JOINED, reveals: laptopFirst}
+	getApproved  = getStep{state: ownerv1.InviteState_INVITE_STATE_APPROVED, reveals: laptopFirst}
+	getCancelled = getStep{state: ownerv1.InviteState_INVITE_STATE_CANCELLED, reveals: laptopFirst}
 	getDown      = getStep{err: errDown}
 	getAuth      = getStep{err: errAuth}
 )
+
+var (
+	laptopNonce, phoneNonce = bytes.Repeat([]byte{0x11}, agentdoc.NonceSize), bytes.Repeat([]byte{0x22}, agentdoc.NonceSize)
+
+	laptopReveal = &ownerv1.InviteReveal{Device: "laptop", Reveal: laptopNonce}
+	phoneReveal  = &ownerv1.InviteReveal{Device: "phone", Reveal: phoneNonce}
+	laptopFirst  = []*ownerv1.InviteReveal{laptopReveal}
+)
+
+func inviteFor(t *testing.T, tenant string, expires uint64) []byte {
+	t.Helper()
+	commit := func(device string, nonce []byte) agentdoc.CommitEntry {
+		c, err := agentdoc.Commitment(agentdoc.FlowAgentInvite, tenant, strings.Repeat("1f", 16), nonce, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return agentdoc.CommitEntry{Commit: c, Device: device}
+	}
+	raw, err := canon.Encode(&agentdoc.Invite{
+		Agent: agentName, Expires: expires, InviteID: strings.Repeat("1f", 16), InviteKey: keyLine(edSigner(t, inviteSeed).PublicKey()),
+		Tenant: tenant, TS: frozenTS, Commits: canon.NewList(commit("laptop", laptopNonce), commit("phone", phoneNonce)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
 
 func joinRefused(r ownerv1.Refusal) joinStep {
 	return joinStep{verdict: ownerv1.UploadVerdict_UPLOAD_VERDICT_REFUSED, refusal: r}
@@ -72,6 +104,7 @@ type agentFake struct {
 	inviteKey string
 
 	mu       sync.Mutex
+	invite   []byte
 	joins    []joinStep
 	gets     []getStep
 	bodies   []*commonv1.Entry
@@ -159,6 +192,7 @@ func (f *agentFake) GetInvite(ctx context.Context, _ *agentv1.GetInviteRequest) 
 		f.t.Errorf("call %d of GetInvite, and a run reads at most %d times", f.nGets, maxGets)
 	}
 	s := f.gets[min(f.nGets-1, len(f.gets)-1)]
+	invite := f.invite
 	f.mu.Unlock()
 	if s.hang {
 		return nil, f.hold(ctx)
@@ -166,7 +200,14 @@ func (f *agentFake) GetInvite(ctx context.Context, _ *agentv1.GetInviteRequest) 
 	if s.err != nil {
 		return nil, s.err
 	}
-	return &agentv1.GetInviteResponse{State: s.state}, nil
+	resp := &agentv1.GetInviteResponse{State: s.state, Reveals: s.reveals}
+	if s.payload != nil {
+		invite = s.payload
+	}
+	if !s.noInvite {
+		resp.Invite = &commonv1.Signed{Payload: invite, Sig: []byte("not checked")}
+	}
+	return resp, nil
 }
 
 func cloneAll(in [][]byte) [][]byte {
@@ -246,8 +287,13 @@ type agentWorld struct {
 
 func newAgentWorld(t *testing.T, agent ssh.Signer, joins []joinStep, gets []getStep) *agentWorld {
 	t.Helper()
+	return agentWorldOf(t, agent, inviteFor(t, tenantID, frozenTS+uint64(InviteLife/time.Second)), joins, gets)
+}
+
+func agentWorldOf(t *testing.T, agent ssh.Signer, invite []byte, joins []joinStep, gets []getStep) *agentWorld {
+	t.Helper()
 	fake := &agentFake{
-		t: t, joins: joins, gets: gets, inviteKey: ssh.FingerprintSHA256(edSigner(t, inviteSeed).PublicKey()), signedBy: map[string]int{},
+		t: t, invite: invite, joins: joins, gets: gets, inviteKey: ssh.FingerprintSHA256(edSigner(t, inviteSeed).PublicKey()), signedBy: map[string]int{},
 	}
 	server := wire.NewServer()
 	agentv1connect.RegisterAgentServiceHandler(server.Connect(), fake)
@@ -268,7 +314,7 @@ func newAgentWorld(t *testing.T, agent ssh.Signer, joins []joinStep, gets []getS
 		t.Fatal(err)
 	}
 	tok := Token{tokenBody{
-		name: agentName, acct: acct, inviteID: strings.Repeat("1f", 16), inviteHash: sha256.Sum256([]byte("invite")),
+		name: agentName, acct: acct, inviteID: strings.Repeat("1f", 16), inviteHash: sha256.Sum256(invite),
 		secret: newSecret(bytes.Repeat([]byte{inviteSeed}, 32)), version: headVersion, hash: "sha256:" + strings.Repeat("ab", 32),
 	}}
 	text, err := tok.Encode()
@@ -288,17 +334,16 @@ func (w *agentWorld) joinWith(ctx context.Context) (Result, error) {
 	return Join(ctx, w.agent, JoinInput{Token: w.text, Out: &w.out, Now: w.clock.Now, Sleep: w.clock.Sleep, bounds: w.bounds})
 }
 
-func (w *agentWorld) code() string {
+func (w *agentWorld) shown(device string, nonce []byte) string {
 	w.t.Helper()
-	c, err := w.tok.Code(w.agent.PublicKey())
+	c, err := agentdoc.InviteCode(tenantID, w.tok.inviteID, device, w.agent.PublicKey(), nonce)
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	if len(c) != 8 {
-		w.t.Fatalf("the pairing code is %d characters, want 8", len(c))
-	}
-	return c
+	return PairingLine(c, device)
 }
+
+func (w *agentWorld) code() string { return w.shown("laptop", laptopNonce) }
 
 func TestJoinRetriesSendTheSameSignedBytes(t *testing.T) {
 	w := newAgentWorld(t, edSigner(t, 9), []joinStep{joinDown, joinStored}, []getStep{getApproved})
@@ -376,8 +421,8 @@ func TestTheAnswerToTheJoinDecidesWhetherTheCodeIsShown(t *testing.T) {
 				t.Fatalf("got %v with the code shown %v, want %v and shown %v", err, shown, row.wantErr, row.wantErr == nil)
 			}
 			if row.wantErr == nil {
-				if want := "Your pairing code is " + w.code() + ". Your owner types it on their device to approve this agent.\n"; w.out.String() != want {
-					t.Errorf("the machine said %q, want %q", w.out.String(), want)
+				if w.out.String() != w.code() {
+					t.Errorf("the machine said %q, want %q", w.out.String(), w.code())
 				}
 				_, hash := w.tok.Anchor()
 				if res.Agent != agentName || res.Tenant != tenantID || res.Service.URL() != w.tok.acct.URL || res.AnchorVersion != headVersion || res.AnchorHash != hash {
@@ -395,6 +440,7 @@ func TestTheAgentsWaitForTheApprovalEnds(t *testing.T) {
 	refused := func(c connect.Code) getStep { return getStep{err: connect.NewError(c, "refused")} }
 	for _, row := range []struct {
 		name      string
+		invite    []byte
 		gets      []getStep
 		bounds    bounds
 		step      time.Duration
@@ -411,6 +457,8 @@ func TestTheAgentsWaitForTheApprovalEnds(t *testing.T) {
 			wantReads: maxStateCalls, wantWaits: maxStateCalls - 1},
 		{name: "joined for ever, and a clock that runs 5 minutes a wait", gets: []getStep{getJoined}, step: 5 * time.Minute, wantErr: ErrNotDecided,
 			wantReads: 3, wantWaits: 3},
+		{name: "joined for ever, and an invite that expires before the run's life ends", invite: inviteFor(t, tenantID, frozenTS+60),
+			gets: []getStep{getJoined}, wantErr: ErrNotDecided, wantReads: 18, wantWaits: 18},
 		{name: "permission denied", gets: []getStep{getJoined, refused(connect.CodePermissionDenied)}, wantCode: connect.CodePermissionDenied, wantReads: 2, wantWaits: 1},
 		{name: "invalid argument", gets: []getStep{getJoined, refused(connect.CodeInvalidArgument)}, wantCode: connect.CodeInvalidArgument, wantReads: 2, wantWaits: 1},
 		{name: "not found", gets: []getStep{getJoined, refused(connect.CodeNotFound)}, wantCode: connect.CodeNotFound, wantReads: 2, wantWaits: 1},
@@ -420,7 +468,11 @@ func TestTheAgentsWaitForTheApprovalEnds(t *testing.T) {
 			wantErr: ErrStateUnread, wantCode: connect.CodeDeadlineExceeded, wantReads: -1, wantWaits: 2},
 	} {
 		t.Run(row.name, func(t *testing.T) {
-			w := newAgentWorld(t, edSigner(t, 9), []joinStep{joinStored}, row.gets)
+			invite := row.invite
+			if invite == nil {
+				invite = inviteFor(t, tenantID, frozenTS+uint64(InviteLife/time.Second))
+			}
+			w := agentWorldOf(t, edSigner(t, 9), invite, []joinStep{joinStored}, row.gets)
 			w.bounds, w.clock.step = row.bounds, row.step
 			_, err := w.join()
 			switch {
@@ -602,6 +654,57 @@ func TestJoinForgetsTheSecretOnEveryReturn(t *testing.T) {
 			}
 			if _, err := tok.secret.get(); !errors.Is(err, ErrForgotten) {
 				t.Errorf("the token's secret is still held after the join returned (%v)", err)
+			}
+		})
+	}
+}
+
+func TestTheAgentShowsACodeOnlyForARevealThatMeetsItsCommitment(t *testing.T) {
+	joined := func(reveals ...*ownerv1.InviteReveal) getStep {
+		return getStep{state: ownerv1.InviteState_INVITE_STATE_JOINED, reveals: reveals}
+	}
+	approved := getStep{state: ownerv1.InviteState_INVITE_STATE_APPROVED}
+	missed := &ownerv1.InviteReveal{Device: "laptop", Reveal: bytes.Repeat([]byte{0x33}, agentdoc.NonceSize)}
+	tablet := &ownerv1.InviteReveal{Device: "tablet", Reveal: laptopNonce}
+	life := frozenTS + uint64(InviteLife/time.Second)
+	for _, row := range []struct {
+		name    string
+		invite  []byte
+		gets    []getStep
+		bounds  bounds
+		wantErr error
+		shows   *ownerv1.InviteReveal
+	}{
+		{name: "the invite bytes are not the token's INVITE_HASH", wantErr: bundle.ErrChain,
+			gets: []getStep{{state: ownerv1.InviteState_INVITE_STATE_JOINED, reveals: laptopFirst, payload: inviteFor(t, tenantID, life-1)}}},
+		{name: "the invite bytes are over 4,096", bounds: bounds{maxStateCalls: 2}, wantErr: ErrStateUnread,
+			gets: []getStep{{state: ownerv1.InviteState_INVITE_STATE_JOINED, reveals: laptopFirst, payload: bytes.Repeat([]byte("x"), agentdoc.MaxInvite+1)}}},
+		{name: "the invite is the token's bytes for another tenant", invite: inviteFor(t, otherTenant, life), gets: []getStep{getJoined}, wantErr: bundle.ErrScope},
+		{name: "no reveal yet, then laptop's", gets: []getStep{joined(), joined(laptopReveal), approved}, shows: laptopReveal},
+		{name: "the first reveal names a device that commits lacks", gets: []getStep{joined(tablet, laptopReveal)}, wantErr: agentdoc.ErrCommit},
+		{name: "the first reveal misses its commit, and a good one is after it", gets: []getStep{joined(missed, phoneReveal)}, wantErr: agentdoc.ErrCommit},
+		{name: "laptop's good reveal, then phone's good reveal", gets: []getStep{joined(laptopReveal, phoneReveal), approved}, shows: laptopReveal},
+		{name: "the served order changes after a reveal was taken", gets: []getStep{joined(laptopReveal), joined(phoneReveal, laptopReveal), approved}, shows: laptopReveal},
+		{name: "GetInvite serves no invite", wantErr: ErrNoServedInvite,
+			gets: []getStep{{state: ownerv1.InviteState_INVITE_STATE_JOINED, reveals: laptopFirst, noInvite: true}}},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			invite := row.invite
+			if invite == nil {
+				invite = inviteFor(t, tenantID, life)
+			}
+			w := agentWorldOf(t, edSigner(t, 9), invite, []joinStep{joinStored}, row.gets)
+			w.bounds = row.bounds
+			_, err := w.join()
+			if !errors.Is(err, row.wantErr) || (row.wantErr == nil) != (err == nil) {
+				t.Fatalf("got %v, want %v", err, row.wantErr)
+			}
+			want := ""
+			if row.shows != nil {
+				want = w.shown(row.shows.GetDevice(), row.shows.GetReveal())
+			}
+			if got := w.out.String(); got != want {
+				t.Errorf("the machine showed %q, want %q", got, want)
 			}
 		})
 	}

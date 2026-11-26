@@ -16,14 +16,15 @@ var (
 	// joinTokenLine matches a line that starts with the first word of any version of the join token, so that a build that
 	// prints another version's token fails with [join.ErrTokenVersion] and not as output with no token.
 	joinTokenLine = regexp.MustCompile(`(?m)^tlmaccess-join-v\S* [^\n]*`)
-	// pairingLine is the line of [join.PairingLine], with the code as its 1 group. The code's own form is checked by
-	// [pairingCode], so that a malformed code is told from no line.
-	pairingLine = regexp.MustCompile(`(?m)^Your pairing code is ([^\s.]*)\. Your owner types it on their device to approve this agent\.$`)
+	// pairingLine is the line of [join.PairingLine], with the code as its 1 group and the owner device after it. The
+	// code's own form is checked by [pairingCode], so that a malformed code is told from no line.
+	pairingLine = regexp.MustCompile(`(?m)^Your pairing code is ([^\s.]*)\. Type it on \S+ to approve this agent\.$`)
 	// requestLine is a line that holds a request ID alone, as `tilism request` prints it. The same ID repeated inside a
 	// sentence of its error is no line of its own.
 	requestLine = regexp.MustCompile(`(?m)^(r-\S*)$`)
-	// pairingCode is a pairing code's spelling: 8 characters of upper-case Crockford base32.
-	pairingCode = regexp.MustCompile(`^[0-9A-HJKMNP-TV-Z]{8}$`)
+	// pairingCode is a pairing code as the agent shows it: 8 characters of upper-case Crockford base32, with a hyphen
+	// after the 4th.
+	pairingCode = regexp.MustCompile(`^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$`)
 )
 
 // ParseJoinToken is the join token that `tilism agent add` printed on exactly 1 line of output, checked with
@@ -42,15 +43,15 @@ func ParseJoinToken(output []byte) (string, error) {
 	return line, nil
 }
 
-// ParsePairingCode is the pairing code that `tilism init agent` showed in output, which holds exactly 1 line of
-// [join.PairingLine]. It checks the code's spelling.
-func ParsePairingCode(output []byte) (string, error) {
+// ParseInviteCode is the pairing code that `tilism init agent` showed in output, which must hold exactly 1 line of
+// [join.PairingLine], as shown, hyphen included, which is how the owner types it. It checks the code's spelling.
+func ParseInviteCode(output []byte) (string, error) {
 	code, err := match(output, pairingLine, "pairing code line", 1)
 	if err != nil {
 		return "", err
 	}
 	if !pairingCode.MatchString(code) {
-		return "", fmt.Errorf("journey: the pairing code is %d bytes, and a code is 8 characters of Crockford's base32 in upper case", len(code))
+		return "", fmt.Errorf("journey: the pairing code is %d bytes, and a code is 4 characters of Crockford's base32 in upper case, a hyphen and 4 more", len(code))
 	}
 	return code, nil
 }
