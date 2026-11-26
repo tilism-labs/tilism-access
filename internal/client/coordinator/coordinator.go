@@ -264,6 +264,13 @@ func PublishPolicyCap() (int, error) {
 	return requestCap(ownerv1connect.OwnerServicePublishPolicyProcedure)
 }
 
+// BadAnswer reports whether err is an internal error that this client made and no service sent, chiefly its refusal of an
+// answer that breaks the schema's caps. The same call gets the same error, so a caller that polls stops on it.
+func BadAnswer(err error) bool {
+	var e *connect.Error
+	return errors.As(err, &e) && e.Code() == connect.CodeInternal && !e.IsRemote()
+}
+
 func Unauthenticated(err error) bool { return connect.CodeOf(err) == connect.CodeUnauthenticated }
 
 func Unimplemented(err error) bool { return connect.CodeOf(err) == connect.CodeUnimplemented }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/tilism-labs/tilism-access/internal/client/gate"
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 )
@@ -70,26 +71,37 @@ func (s State) SealKeyDiffers(head policydoc.Doc) bool {
 // key, or answers none, so no entry of an invite would be sealed to the key that the helper holds. Nothing was signed or sent.
 var ErrSealKeyChanged = errors.New("this device's signer helper does not hold the seal key that your policy gives this device, so it makes and approves no invite")
 
-// CheckHelperSealKey is [State.InviteDevice] with the signer helper asked again, before an invite is signed or a seal opened.
-// An answer that is not the seal key of this device's read key in the verified head, and never state.json, is
-// [ErrSealKeyChanged], `unknown command` included. A failure of the helper wraps [signer.ErrHelper] or
-// [signer.ErrHelperOutput], which is no verdict on the seal key.
+// CheckHelperSealKey is [State.InviteDevice] with the signer helper asked again, before an invite is signed or a seal opened. An
+// answer that is not the seal key of this device's read key in the verified head, and never state.json, is [ErrSealKeyChanged],
+// `unknown command` included. A failure of the helper wraps [signer.ErrHelper] or [signer.ErrHelperOutput], which is no verdict on
+// the seal key.
 func (a Admin) CheckHelperSealKey(ctx context.Context, s State, head policydoc.Doc) (string, error) {
 	device, err := s.InviteDevice(head)
 	if err != nil || !s.SealKeyByHelper() {
 		return device, err
 	}
-	sealKey, err := a.helperSealKey(ctx, s, device)
-	if err != nil {
+	if _, err := a.checkedSealHelper(ctx, s, head, device); err != nil {
 		return "", err
+	}
+	return device, nil
+}
+
+func (a Admin) checkedSealHelper(ctx context.Context, s State, head policydoc.Doc, device string) (*gate.Gate, error) {
+	g, label, err := a.sealHelper(ctx, s)
+	if err != nil {
+		return nil, err
+	}
+	sealKey, err := askSealPub(g, label, device)
+	if err != nil {
+		return nil, err
 	}
 	switch r, _ := ownReadKey(s, head); {
 	case sealKey == "":
-		return "", fmt.Errorf("%w. The helper holds no seal key, as it answers seal-pub with unknown command, so %q makes and approves no invite until its helper answers seal-pub", ErrSealKeyChanged, device)
+		return nil, fmt.Errorf("%w. The helper holds no seal key, as it answers seal-pub with unknown command, so %q makes and approves no invite until its helper answers seal-pub", ErrSealKeyChanged, device)
 	case sealKey != r.SealKey:
-		return "", fmt.Errorf("%w. %q makes and approves invites again once a publish records the helper's seal key. %s", ErrSealKeyChanged, device, helperAdvice(head.AdminThreshold))
+		return nil, fmt.Errorf("%w. %q makes and approves invites again once a publish records the helper's seal key. %s", ErrSealKeyChanged, device, helperAdvice(head.AdminThreshold))
 	}
-	return device, nil
+	return g, nil
 }
 
 // InviteDevice is the rule that a device whose own read key has no seal key in its verified head makes no invite; it answers

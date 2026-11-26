@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +15,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
 )
 
@@ -82,6 +84,7 @@ func TestMain(m *testing.M) {
 	}
 	dir, err := setUpProcess()
 	if err != nil {
+		_ = os.RemoveAll(dir) // os.Exit skips a defer, and a failed setup leaves the directory it made
 		fmt.Fprintln(os.Stderr, "publish tests:", err)
 		os.Exit(1)
 	}
@@ -161,11 +164,24 @@ func (h *signerHelper) set(t *testing.T, name, value string) {
 	} else {
 		h.settings[name] = value
 	}
-	raw, err := json.Marshal(h.settings)
+	if err := h.setLater(t, name, value)(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (h *signerHelper) setLater(t *testing.T, name, value string) func() error {
+	t.Helper()
+	settings := maps.Clone(h.settings)
+	if value == "" {
+		delete(settings, name)
+	} else {
+		settings[name] = value
+	}
+	raw, err := json.Marshal(settings)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(h.dir, helperSettingsFile), raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	path := filepath.Join(h.dir, helperSettingsFile)
+	// A rename, so that a helper child that another call starts never reads the file half written.
+	return func() error { return localstate.WriteFile(path, raw) }
 }

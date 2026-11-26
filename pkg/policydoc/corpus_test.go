@@ -38,6 +38,7 @@ var corpusIDs = []string{
 	"policy-refuse-over-a-cap",
 	"policy-refuse-revoked-host-key-fido",
 	"policy-refuse-revoked-host-key-in-2-roles",
+	"policy-refuse-root-over-cap",
 	"policy-refuse-sk-ecdsa-read-key",
 	"policy-refuse-threshold-0",
 	"policy-refuse-unknown-field",

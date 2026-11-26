@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -80,5 +81,9 @@ func TestTheWorkedInviteGivesTheSameCodeOnBothSides(t *testing.T) {
 	m, err := expected.Match([]byte("65E6-H7P0"), frozen)
 	if err != nil || !bytes.Equal(m.Key().Marshal(), agentKey.Marshal()) {
 		t.Errorf("the approver gave %v for the code that the agent shows, want the join's key", err)
+	}
+	expected.Forget()
+	if _, err := expected.Match([]byte("65E6-H7P0"), frozen); !errors.Is(err, ErrNoJoin) {
+		t.Errorf("a forgotten code gave %v for the code that the agent shows, want %v, which counts as no miss", err, ErrNoJoin)
 	}
 }

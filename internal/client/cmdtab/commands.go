@@ -18,7 +18,12 @@ func Commands() Table {
 		bind(stub("mode remove", Shared, "MODE", "remove a mode from this machine, leaving its files in place"), modeRemoveHandler),
 		tool(Entry{Name: "status", Sets: both, Args: "[HOST...]", Summary: "one line per server (owner), or the agent's own view",
 			Output: "status --json (cmd/tilism/JSON.md)", InCall: true, Handler: statusHandler}, "access_status"),
-		{Name: "pending", Sets: Owner, Summary: "what waits for you", Output: "pending --json (cmd/tilism/JSON.md)", InCall: true, Handler: pendingHandler},
+		{Name: "pending", Sets: Owner, Summary: "what waits for you", Output: "pending --json (cmd/tilism/JSON.md)",
+			Flags: []Flag{
+				{Name: "request", Kind: String, Value: "ID", Help: "with --json and --no-follow, judge only request ID, which is the push extension's read"},
+				{Name: "no-follow", Kind: Bool, Help: "with --request, judge under the head that this device stored, and fetch no policy"},
+			},
+			InCall: true, Handler: pendingHandler},
 		{Name: "approve", Sets: Owner, Args: "ID", Summary: "approve a request (r-...) or a change (c-...)",
 			Flags:   []Flag{{Name: "yes", Kind: Bool, Help: "answer the question of whether to sign, which never replaces the touch of your key"}},
 			Example: "tilism approve r-0123456789abcdef0123456789abcdef", InCall: true, Handler: approveHandler},

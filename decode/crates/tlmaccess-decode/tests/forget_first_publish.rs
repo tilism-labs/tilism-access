@@ -2,6 +2,9 @@
 //! baseline is the kit's version 1, which `sign_publish.rs` and `sign_host_certs.rs` build their pairs on, and the call's
 //! key is its admin key. The builders are written apart from the code under test on purpose.
 
+// A table of approvals is 1 list of rows, which rustfmt spreads over several lines each.
+#![allow(clippy::too_many_lines)]
+
 mod common;
 mod publish_kit;
 mod stdin;
@@ -10,7 +13,7 @@ use common::hash_text;
 use publish_kit::{Admin, NOW, Rows, World, head};
 use tlmaccess_decode::follow::Origin;
 use tlmaccess_decode::{
-    Context, ForgetFault, KeyRole, OwnKeyFault, PublishFault, Refusal, Subcommand, decode,
+    Context, Decoded, ForgetFault, KeyRole, OwnKeyFault, PublishFault, Refusal, Subcommand, decode,
 };
 
 const FORGET: &str = "refusing to forget the first policy";
@@ -129,5 +132,140 @@ fn forget_first_publish_is_refused_before_any_prompt_unless_the_admin_key_holds_
         .is_ok(),
         &true,
     );
+    rows.end();
+}
+
+/// The kit's admin key holding the kit's version 2 as a baseline of `origin`.
+fn at_version_2(world: &World, origin: Origin) -> (Context, String) {
+    let (v2, _) = world.pair(&[]);
+    let context = Context::new(KeyRole::Admin, &world.admin.key(), NOW)
+        .with_policy(head(&v2, 2))
+        .with_baseline_origin(origin);
+    (context, hash_text(v2.as_bytes()))
+}
+
+/// signer.md, "`forget-first-publish`", steps 1 and 2: a recovery baseline at any version, a move baseline included,
+/// matched or not, is forgotten with the approval of its kind and only by its own hash, and a baseline that `follow` or `sign-publish` stored in its
+/// place keeps today's refusal of a version after 1 (Conformance rows 459 and 460).
+#[test]
+fn forget_first_publish_forgets_a_recovery_baseline_by_its_hash_with_the_approval_of_its_kind() {
+    let world = World::new();
+    let approval = |decoded: Result<_, Refusal>| {
+        decoded.map(|decoded: Decoded| {
+            let description = decoded.description();
+            (
+                description.reason().to_owned(),
+                description.kind().to_owned(),
+                description.headline().to_owned(),
+                decoded.to_sign().is_empty(),
+            )
+        })
+    };
+    let refused = |fault| {
+        Err(Refusal::Batch {
+            answer: FORGET,
+            cause: Box::new(Refusal::Forget(fault)),
+        })
+    };
+    let recovery = |seen: &str, hash: &str| {
+        Ok((
+            "forget the recovery policy you signed".to_owned(),
+            "Forget recovery policy".to_owned(),
+            format!(
+                "Forget the recovery policy you signed (version 2, {hash})? {seen}, and it will take the account's policy from a new recovery or a device invite"
+            ),
+            true,
+        ))
+    };
+    let moved = |seen: &str, from: &str, hash: &str| {
+        Ok((
+            "forget the policy that moved your key here".to_owned(),
+            "Forget move policy".to_owned(),
+            format!(
+                "Forget the policy that moved your key here (version 2, {hash})? {seen}, and it will take the account's policy from {from}"
+            ),
+            true,
+        ))
+    };
+    let (unmatched, hash) = at_version_2(&world, Origin::Recovery { matched: false });
+    let (matched, _) = at_version_2(&world, Origin::Recovery { matched: true });
+    let (unmatched_move, _) = at_version_2(&world, Origin::Move { matched: false });
+    let (matched_move, _) = at_version_2(&world, Origin::Move { matched: true });
+    let (followed, _) = at_version_2(&world, Origin::Followed);
+    let (signed, _) = at_version_2(
+        &world,
+        Origin::Signed {
+            before: Some(head(&world.v1, 1)),
+            matched: false,
+        },
+    );
+    let v1_hash = hash_text(world.v1.as_bytes());
+    let cases = [
+        (
+            "an unmatched recovery baseline with its hash",
+            &unmatched,
+            hash.clone(),
+            recovery("This device has not seen it published", &hash),
+        ),
+        (
+            "a matched recovery baseline with its hash",
+            &matched,
+            hash.clone(),
+            recovery("This device was sent it as published", &hash),
+        ),
+        (
+            "a recovery baseline with the hash of another version",
+            &unmatched,
+            v1_hash.clone(),
+            refused(ForgetFault::OtherHash),
+        ),
+        (
+            "an unmatched move baseline with its hash",
+            &unmatched_move,
+            hash.clone(),
+            moved(
+                "This device has not seen it published",
+                "a new move, a recovery or a device invite",
+                &hash,
+            ),
+        ),
+        (
+            "a matched move baseline with its hash",
+            &matched_move,
+            hash.clone(),
+            moved(
+                "This device was sent it as published",
+                "a recovery or a device invite",
+                &hash,
+            ),
+        ),
+        (
+            "a move baseline with the hash of another version",
+            &matched_move,
+            v1_hash,
+            refused(ForgetFault::OtherHash),
+        ),
+        (
+            "a version 2 that follow stored in place of a recovery baseline",
+            &followed,
+            hash.clone(),
+            refused(ForgetFault::NotFirst { version: 2 }),
+        ),
+        (
+            "a version 2 that sign-publish stored in place of a recovery baseline",
+            &signed,
+            hash.clone(),
+            refused(ForgetFault::NotFirst { version: 2 }),
+        ),
+    ];
+    let mut rows = Rows::default();
+    for (name, context, hash, want) in cases {
+        let got = approval(decode(
+            Subcommand::ForgetFirstPublish { hash },
+            context,
+            b"",
+        ));
+        rows.is(name, &got, &want);
+    }
     rows.end();
 }

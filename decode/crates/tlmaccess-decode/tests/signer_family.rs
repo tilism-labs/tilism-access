@@ -12,11 +12,12 @@ mod family;
 
 use std::fmt::Write as _;
 use std::fs;
+use std::sync::Arc;
 
 use common::{MANIFEST_LIMITS, corpus, corpus_key, manifest};
 use sha2::{Digest, Sha256};
 use tlmaccess_decode::canonical::{Field, Limits, Object, Schema, read};
-use tlmaccess_decode::follow::Origin;
+use tlmaccess_decode::follow::{Origin, Verdict};
 use tlmaccess_decode::policy::{NAMESPACE, Policy};
 use tlmaccess_decode::{
     Context, Decoded, KeyLine, KeyRole, PolicyHead, Refusal, Subcommand, ToSign, decode,
@@ -60,16 +61,21 @@ const CARRY_CASES: [&str; 10] = [
     "sign-publish-refuse-carry-record-pair-at-threshold-2",
     "sign-publish-refuse-carry-tenant-pair-base-missing",
 ];
-/// The cases of `sign-recovery-publish` (signer.md, "`sign-recovery-publish`", access#1114), which `decode` does not read
-/// yet. The decoder piece of access#1114 builds that call and retires this list. A recovery case that is not listed here is
-/// run, so a new one fails until it is listed or read.
-const RECOVERY_CASES: [&str; 6] = [
-    "sign-recovery-publish-accept-recovery-key-signs",
-    "sign-recovery-publish-refuse-admin-threshold-2",
-    "sign-recovery-publish-refuse-helper-key-not-admin",
-    "sign-recovery-publish-refuse-key-list-not-the-policys",
-    "sign-recovery-publish-refuse-no-recovery-key-signer",
-    "sign-recovery-publish-refuse-version-1",
+/// The cases of `sign-move-publish` (signer.md, "`sign-move-publish`", access#1128), which `decode` does not read yet. The
+/// decoder half of access#1128 builds that call and retires this list. A move case that is not listed here is run, so a new
+/// one fails until it is listed or read.
+const MOVE_CASES: [&str; 11] = [
+    "sign-move-publish-accept-old-key-signs",
+    "sign-move-publish-refuse-admin-threshold-2",
+    "sign-move-publish-refuse-head-not-previous",
+    "sign-move-publish-refuse-head-not-version-below",
+    "sign-move-publish-refuse-head-other-tenant",
+    "sign-move-publish-refuse-helper-key-in-head",
+    "sign-move-publish-refuse-helper-key-not-admin",
+    "sign-move-publish-refuse-key-list-not-the-policys",
+    "sign-move-publish-refuse-policy-not-head-plus-helper-key",
+    "sign-move-publish-refuse-signer-not-old",
+    "sign-move-publish-refuse-version-1",
 ];
 
 #[test]
@@ -78,7 +84,7 @@ fn every_signer_case_reaches_its_verdict_and_the_decoders_own_fixture() {
     let cases = manifest.list("cases").unwrap();
     let answers = answers();
     let mut failures = family::failures(cases, |id, case| {
-        if CARRY_CASES.contains(&id) || RECOVERY_CASES.contains(&id) {
+        if CARRY_CASES.contains(&id) || MOVE_CASES.contains(&id) {
             return Ok(());
         }
         run(id, case, &answers)
@@ -202,6 +208,7 @@ fn subcommand(argv: &[&str]) -> Result<Subcommand, String> {
         ["sign-first-publish"] => Subcommand::SignFirstPublish,
         ["sign-publish"] => Subcommand::SignPublish,
         ["sign-host-certs"] => Subcommand::SignHostCerts,
+        ["sign-recovery-publish"] => Subcommand::SignRecoveryPublish,
         ["forget-first-publish", hash] => Subcommand::ForgetFirstPublish {
             hash: (*hash).to_owned(),
         },
@@ -223,8 +230,9 @@ fn file(case: &Object, role: &str) -> Result<Option<Vec<u8>>, String> {
         .map_err(|err| format!("{}: {err}", path.display()))
 }
 
-/// What the helper knows besides stdin: its key, its role and clock from the context file, and the baseline when the case
-/// holds one, whose hash is the SHA-256 of its bytes and whose version is the parsed document's.
+/// What the helper knows besides stdin: its key, its role and clock from the context file, a second check that accepts
+/// every signature, since the corpus's are its own, and the baseline when the case holds one, whose hash is the SHA-256
+/// of its bytes and whose version is the parsed document's.
 fn context(case: &Object) -> Result<Context, String> {
     let bytes = file(case, "context")?.ok_or("the case names no context")?;
     let fields =
@@ -241,7 +249,7 @@ fn context(case: &Object) -> Result<Context, String> {
     let now = fields.uint("now").map_err(|err| err.to_string())?;
     let now = i64::try_from(now).map_err(|err| format!("the context's now: {err}"))?;
     let key = KeyLine::parse(&corpus_key(HELPER_KEY)).map_err(|err| err.to_string())?;
-    let context = Context::new(role, &key, now);
+    let context = Context::new(role, &key, now).with_second_verifier(Arc::new(good));
     let Some(baseline) = file(case, "baseline")? else {
         return Ok(context);
     };
@@ -261,6 +269,10 @@ fn context(case: &Object) -> Result<Context, String> {
         before: None,
         matched: false,
     }))
+}
+
+fn good(_: &str, _: &[u8], _: &[u8], _: &KeyLine) -> Verdict {
+    Verdict::Good
 }
 
 fn hold_accept(
@@ -294,8 +306,9 @@ fn hold_accept(
 
 /// What signer.md says the helper signs for the call `argv` with `stdin`, in the order of its answer: the bytes to sign
 /// of a plain `sign`, the preimage of `sign --message-stdin` ("`sign --message-stdin`"), the preimage of each pair and
-/// the login certificate of a publish ("`sign-publish`"), and the certificates of `sign-host-certs`, which come after
-/// the request line, the 4 chunks of the pair, the n bundles and the k host-key pairs ("`sign-host-certs`").
+/// the login certificate of a publish ("`sign-publish`"), the preimages of the pair of a recovery publish and nothing of
+/// its chunk of signatures ("`sign-recovery-publish`"), and the certificates of `sign-host-certs`, which come after the
+/// request line, the 4 chunks of the pair, the n bundles and the k host-key pairs ("`sign-host-certs`").
 fn to_sign<'a>(argv: &[&str], stdin: &'a [u8]) -> Result<Vec<&'a [u8]>, String> {
     Ok(match argv {
         ["sign"] => vec![stdin],
@@ -306,6 +319,7 @@ fn to_sign<'a>(argv: &[&str], stdin: &'a [u8]) -> Result<Vec<&'a [u8]>, String> 
         // A pair's preimage is its first chunk, and a login certificate is an odd last chunk, so both are every other
         // chunk from the first.
         ["sign-first-publish" | "sign-publish"] => chunks(stdin)?.into_iter().step_by(2).collect(),
+        ["sign-recovery-publish"] => chunks(stdin)?.into_iter().take(4).step_by(2).collect(),
         ["sign-host-certs"] => {
             let chunks = chunks(stdin)?;
             let line = std::str::from_utf8(chunks.first().ok_or("no request line")?)

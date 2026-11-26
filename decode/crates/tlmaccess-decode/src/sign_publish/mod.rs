@@ -22,6 +22,10 @@
 //! `first` is `sign-first-publish`, which takes steps 1 and 4 to 7 as they are. It needs no baseline and no stored head, in
 //! place of step 2, holds the pair to being a tenant's first, and describes every bundle in full. It answers `refusing to
 //! sign the first publish`.
+//!
+//! `recovery` is `sign-recovery-publish`, which frames the pair and a chunk of the policy's signatures and nothing else,
+//! may replace only an unmatched recovery baseline, holds the pair to a policy that a recovery key signed, describes the
+//! recovery and signs the pair. It answers `refusing to sign the recovery publish`.
 
 pub(crate) mod bundles;
 pub(crate) mod describe;
@@ -31,13 +35,15 @@ pub(crate) mod host_keys;
 mod login;
 pub(crate) mod pair;
 mod record;
+mod recovery;
 
-pub use fault::PublishFault;
+pub use fault::{PublishFault, RecoveryCall};
 pub(crate) use first::decode as decode_first;
+pub(crate) use recovery::decode as decode_recovery;
 
 use self::describe::Parts;
 use self::login::Login;
-use crate::batch::{Batch, Publish, SIGN_PUBLISH, read_publish};
+use crate::batch::{Batch, FramingFault, Publish, SIGN_PUBLISH, read_publish};
 use crate::decoded::{AgentKey, Decoded, ToSign};
 use crate::description::Description;
 use crate::enrolment::host_key::{HostKey, NAMESPACE as HOST_KEY_NAMESPACE};
@@ -65,7 +71,18 @@ fn run(
     stdin: &[u8],
     check: fn(&Context, &Publish<'_>) -> Result<Decoded, Refusal>,
 ) -> Result<Decoded, Refusal> {
-    let request = read_publish(stdin).map_err(|fault| Refusal::Framing {
+    run_framed(batch, context, stdin, read_publish, check)
+}
+
+/// [`run`] for a batch whose request `read` frames, so that every batch answers a framing fault and a refusal alike.
+fn run_framed<'a, R>(
+    batch: &Batch,
+    context: &Context,
+    stdin: &'a [u8],
+    read: fn(&'a [u8]) -> Result<R, FramingFault>,
+    check: fn(&Context, &R) -> Result<Decoded, Refusal>,
+) -> Result<Decoded, Refusal> {
+    let request = read(stdin).map_err(|fault| Refusal::Framing {
         batch: batch.name,
         fault,
     })?;
@@ -92,6 +109,31 @@ pub(crate) fn open_baseline(context: &Context) -> Result<Stored<'_>, Refusal> {
     let baseline = Stored::open(head)?;
     own_admin_key::hold(baseline.doc(), context, OwnKeyFault::Stored)?;
     Ok(baseline)
+}
+
+/// Step 2 of `call` (signer.md, "`sign-recovery-publish`"): this device holds no anchor, and either no policy or an
+/// unmatched recovery baseline, which is the only one that `call` may replace. The held policy is never opened or
+/// compared, because a replacement may be at any version of 2 or above. The app keeps the open calls, and checks again
+/// in 1 step with the store that the state has not moved.
+///
+/// # Errors
+///
+/// [`PublishFault::RecoveryAnchorHeld`], [`PublishFault::RecoveryNoOrigin`] for a policy that the app gave no origin, and
+/// [`PublishFault::RecoveryBaselineHeld`] for any other.
+pub(super) fn hold_replaceable(context: &Context, call: RecoveryCall) -> Result<(), Refusal> {
+    if context.anchor().is_some() {
+        return Err(Refusal::Publish(PublishFault::RecoveryAnchorHeld { call }));
+    }
+    if context.policy.is_none() {
+        return Ok(());
+    }
+    match context.baseline_origin() {
+        None => Err(Refusal::Publish(PublishFault::RecoveryNoOrigin { call })),
+        Some(origin) if origin.is_unmatched_recovery() => Ok(()),
+        Some(_) => Err(Refusal::Publish(PublishFault::RecoveryBaselineHeld {
+            call,
+        })),
+    }
 }
 
 fn check(context: &Context, request: &Publish<'_>) -> Result<Decoded, Refusal> {

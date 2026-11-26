@@ -17,6 +17,7 @@ use publish_kit::{
 };
 use sha2::{Digest, Sha256};
 use stdin::string;
+use tlmaccess_decode::follow::Origin;
 use tlmaccess_decode::{
     BundleTieFault, CertFault, Context, Decoded, FramingFault, HostCertsFault, KeyRole,
     PublishFault, Quoted, Refusal, SealKey, Subcommand, TiedField, TiedPolicy, decode,
@@ -579,11 +580,36 @@ fn the_pair_and_the_host_keys_are_held_to_what_sign_publish_checks_of_them() {
             ok.clone(),
             Refusal::Publish(PublishFault::NoBaseline),
         ),
+        (
+            // The gate of `decode` reads only the origin, so the kit's version 1 stands in for a recovery publish.
+            "an unmatched recovery baseline",
+            world
+                .context()
+                .with_baseline_origin(Origin::Recovery { matched: false }),
+            ok.clone(),
+            Refusal::Publish(PublishFault::UnconfirmedRecovery { baseline: 1 }),
+        ),
+        (
+            "an unmatched move baseline",
+            world
+                .context()
+                .with_baseline_origin(Origin::Move { matched: false }),
+            ok.clone(),
+            Refusal::Publish(PublishFault::UnconfirmedMove { baseline: 1 }),
+        ),
     ];
     let mut rows = Rows::default();
     for (name, context, request, cause) in cases {
         rows.is(name, &run(&context, &request).err(), &Some(refused(cause)));
     }
+    let matched = world
+        .context()
+        .with_baseline_origin(Origin::Recovery { matched: true });
+    rows.is(
+        "a recovery baseline that a follow matched",
+        &run(&matched, &ok).err(),
+        &None,
+    );
     rows.end();
 }
 

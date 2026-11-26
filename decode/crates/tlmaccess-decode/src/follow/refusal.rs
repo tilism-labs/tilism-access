@@ -125,6 +125,13 @@ pub enum FollowRefusal {
     Fork {
         version: u64,
     },
+    /// The baseline is an unmatched recovery baseline, and an entry is at its version with another hash or above it
+    /// (signer.md, "`follow`", step 4). `version` is the baseline's. It names no fork, because with no baseline before
+    /// it the helper can't tell a coordinator that did not take its recovery publish from one that serves a fork, and
+    /// it can be retried.
+    UnconfirmedRecovery {
+        version: u64,
+    },
 }
 
 impl From<Shortfall> for ChainStop {
@@ -222,6 +229,9 @@ impl fmt::Display for FollowRefusal {
                 write!(f, "refusing to follow: policy version {version} {stop}")
             }
             Self::Fork { version } => write!(f, "refusing to follow: fork at {version}"),
+            Self::UnconfirmedRecovery { version } => {
+                write!(f, "refusing to follow: unconfirmed recovery at {version}")
+            }
         }
     }
 }
@@ -245,9 +255,10 @@ mod tests {
             FollowRefusal::HeldAnchor(_) => 4,
             FollowRefusal::Chain { .. } => 5,
             FollowRefusal::Fork { .. } => 6,
+            FollowRefusal::UnconfirmedRecovery { .. } => 7,
         }
     }
-    const KINDS: usize = 7;
+    const KINDS: usize = 8;
 
     /// A number for each variant of `ChainStop`, on the same terms as `kind`.
     const fn chain_kind(stop: &ChainStop) -> usize {
@@ -319,6 +330,7 @@ mod tests {
             FollowRefusal::HeldAnchor(AnchorFault::Tenant),
             FollowRefusal::HeldAnchor(AnchorFault::HashLength),
             FollowRefusal::Fork { version: 3 },
+            FollowRefusal::UnconfirmedRecovery { version: 3 },
         ];
         all.extend(framing_faults().map(FollowRefusal::Framing));
         all.extend(

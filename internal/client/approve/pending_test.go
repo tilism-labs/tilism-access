@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 
@@ -20,6 +21,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/policy"
+	"github.com/tilism-labs/tilism-access/internal/client/publish"
 	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
@@ -359,5 +361,131 @@ func TestPendingNeverCountsWhatTheVerifierCouldNotRead(t *testing.T) {
 	screen := w.out.String()
 	if !errors.Is(err, sshsig.ErrCannotVerify) || !strings.Contains(screen, held.ID()+": its signatures could not be counted, because ssh-keygen could not be run") || strings.Contains(screen, "waits for") || strings.Contains(screen, "(version") {
 		t.Errorf("pending = %v and the screen is\n%s\nwant an error that wraps %v, and the line that says that the signatures could not be counted, with no number", err, screen, sshsig.ErrCannotVerify)
+	}
+}
+
+func (w *world) pendingNoFollow(id string) (string, error) {
+	w.t.Helper()
+	w.out.Reset()
+	err := Approver{Admin: w.admin, Verifier: w.verifier}.PendingNoFollow(w.t.Context(), id)
+	return w.out.String(), err
+}
+
+func (w *world) ownerFiles() [2][]byte {
+	w.t.Helper()
+	var files [2][]byte
+	for i, name := range []string{localstate.StateFile, localstate.FollowerFile} {
+		if b, err := os.ReadFile(filepath.Join(w.paths.Owner, name)); err == nil { //nolint:gosec // G304: the world's own temporary directory
+			files[i] = b
+		}
+	}
+	return files
+}
+
+func TestPendingNoFollowJudgesUnderTheStoredHeadAndFetchesNoPolicy(t *testing.T) {
+	w := newWorld(t)
+	w.co.list(request(t, edSigner(1), nil))
+	want := w.pendingDoc().Waiting
+	w.co.downPolicy.Store(true)
+	before := w.ownerFiles()
+	out, err := w.pendingNoFollow(reqID)
+	var got listing
+	if jsonErr := json.Unmarshal([]byte(out), &got); err != nil || jsonErr != nil {
+		t.Fatalf("pending --no-follow = %v, %v and %q, want 1 JSON document", err, jsonErr, out)
+	}
+	if len(want) != 1 || !slices.Equal(got.Waiting, want) || len(got.NotShown) != 0 || got.More {
+		t.Errorf("waiting = %v, not_shown = %v and more = %v, want the 1 request of pending --json, %v", got.Waiting, got.NotShown, got.More, want)
+	}
+	if after := w.ownerFiles(); !slices.EqualFunc(before[:], after[:], bytes.Equal) {
+		t.Error("the owner state or the follower's record changed, and the no-follow read writes neither")
+	}
+}
+
+func TestPendingNoFollowEndsWithNothingOnStdoutWhenItCannotJudge(t *testing.T) {
+	tests := []struct {
+		name    string
+		skipRun bool
+		prepare func(w *world, s *keys.State)
+		is      error
+		says    string
+	}{
+		{name: "a device that stored no head", skipRun: true, is: publish.ErrNoStoredHead},
+		{name: "a state that follows a later version than the record", prepare: func(_ *world, s *keys.State) { s.Head.Version++ }, is: publish.ErrStateOffTheStoredHead},
+		{name: "a stored head that has expired", prepare: func(w *world, _ *keys.State) { w.later(7201 * time.Second) }, is: policydoc.ErrExpired},
+		{name: "a service with no GetRequest", prepare: func(w *world, _ *keys.State) { w.co.noGet.Store(true) }, says: "gives no single request"},
+		{name: "a service that is down", prepare: func(w *world, _ *keys.State) { w.co.downGet.Store(true) }, says: "the request could not be read"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld(t)
+			w.co.list(request(t, edSigner(1), nil))
+			if !tc.skipRun {
+				w.pending(true)
+			}
+			s, err := keys.Load(w.paths.Owner)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.prepare != nil {
+				tc.prepare(w, &s)
+			}
+			if err := keys.Save(w.paths.Owner, s); err != nil {
+				t.Fatal(err)
+			}
+			before, lists := w.ownerFiles(), w.co.lists
+			out, err := w.pendingNoFollow(reqID)
+			if err == nil || out != "" || w.co.lists != lists {
+				t.Fatalf("pending --no-follow = %v, stdout %q and %d listings after %d, want an error, nothing printed and no listing", err, out, w.co.lists, lists)
+			}
+			if tc.is != nil && !errors.Is(err, tc.is) || !strings.Contains(err.Error(), tc.says) {
+				t.Errorf("pending --no-follow = %v, want %v and %q", err, tc.is, tc.says)
+			}
+			if after := w.ownerFiles(); !slices.EqualFunc(before[:], after[:], bytes.Equal) {
+				t.Error("the owner state or the follower's record changed, and the no-follow read writes neither")
+			}
+		})
+	}
+}
+
+func TestPendingNoFollowShowsNothingForAnAnswerThatIsNotThePendingRequestAsked(t *testing.T) {
+	denied := request(t, edSigner(1), nil)
+	denied.State = ownerv1.RequestState_REQUEST_STATE_DENIED
+	tests := []struct {
+		name          string
+		answer        *ownerv1.AccessRequest
+		approveAgrees bool
+		notShown      []hiddenDoc
+	}{
+		{name: "an ID that the service does not hold", approveAgrees: true},
+		{name: "a request that is not pending", answer: denied},
+		{name: "a request with another ID than the one asked", answer: request(t, edSigner(1), func(r *agentdoc.Request) { r.ID = goodID }), approveAgrees: true},
+		{name: "an old request with another ID than the one asked", answer: request(t, edSigner(1), func(r *agentdoc.Request) { r.ID, r.TS = goodID, epochTS-901 }), approveAgrees: true},
+		{name: "an answer that no agent of the stored head signed", answer: request(t, edSigner(2), func(r *agentdoc.Request) { r.ID = goodID }), notShown: []hiddenDoc{{1, "no-agent"}}},
+	}
+	examples := jsondoctest.Examples(t, "`tilism pending --json`")
+	if len(examples) != 2 {
+		t.Fatalf("the pending --json section holds %d json examples, want the full one and the empty one", len(examples))
+	}
+	empty := examples[1]
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld(t)
+			w.pending(true)
+			w.co.answerEveryGetWith(tc.answer)
+			out, err := w.pendingNoFollow(reqID)
+			if tc.notShown != nil {
+				var got listing
+				if jsonErr := json.Unmarshal([]byte(out), &got); err != nil || jsonErr != nil || !slices.Equal(got.NotShown, tc.notShown) || len(got.Waiting) != 0 {
+					t.Errorf("pending --no-follow = %v, %v and %q, want 1 document with only the not_shown %v", err, jsonErr, out, tc.notShown)
+				}
+			} else if err != nil || out != empty {
+				t.Errorf("pending --no-follow = %v and %q, want the empty document %q", err, out, empty)
+			}
+			if tc.approveAgrees {
+				if err := w.approve(reqID, "y\n", false); !errors.Is(err, ErrNotFound) {
+					t.Errorf("approve of the same answer = %v, want %v", err, ErrNotFound)
+				}
+			}
+		})
 	}
 }

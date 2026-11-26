@@ -377,6 +377,45 @@ fn the_grants_entries_are_held_to_the_baseline_that_the_walk_reached() {
     assert!(old_keys.moved() && old_keys.bases().is_empty());
 }
 
+/// signer.md, "`follow`", step 6: under an unmatched recovery baseline, a move baseline included, nothing has shown that the chain holds it, so its
+/// admin keys verify no run. The policy entries come first, so 1 with the baseline's bytes matches it, and the grants
+/// entries of the same call are then read.
+#[test]
+fn grants_entries_give_no_base_under_an_unmatched_recovery_baseline_until_an_entry_matches_it() {
+    let world = World::new();
+    let unmatched = |origin| Baseline {
+        origin,
+        ..world.baseline()
+    };
+    let (recovery, moved) = (
+        unmatched(Origin::Recovery { matched: false }),
+        unmatched(Origin::Move { matched: false }),
+    );
+    let v1 = std::str::from_utf8(recovery.head.document()).expect("a policy is text");
+    let grants = signed(GRANTS, &world.owner(&[]), &[&world.a, &world.b]);
+    let matching = signed(POLICY, v1, &[&world.a, &world.b]);
+    let rows = [
+        ("no policy entry", &recovery, grants.clone(), Vec::new()),
+        (
+            "a move baseline, and no policy entry",
+            &moved,
+            grants.clone(),
+            Vec::new(),
+        ),
+        (
+            "a policy entry with the baseline's bytes first",
+            &recovery,
+            [matching, grants].concat(),
+            vec![("s2".to_owned(), 2, false)],
+        ),
+    ];
+    for (name, baseline, request, want) in rows {
+        let followed = follow(Some(baseline), &request, &accepting);
+        assert_eq!(followed.refusal(), None, "{name}");
+        assert_eq!(bases(&followed), want, "{name}");
+    }
+}
+
 #[test]
 fn a_delegated_entry_is_held_to_the_document_before_it_and_to_its_delegation() {
     /// A delegated document that follows the owner document, and the seeds of the keys that signed it.

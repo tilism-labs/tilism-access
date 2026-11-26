@@ -28,11 +28,24 @@ func approveExit(err error) error {
 	return err
 }
 
+// pendingHandler is `tilism pending`, whose --request ID and --no-follow come together and only with --json. Every other use
+// of them is a usage error, before the lock is taken.
 func pendingHandler(ctx context.Context, c *Call) error {
 	if len(c.Args) > 0 {
 		return &ExitError{ExitUsage, errors.New("pending takes no arguments. Run tilism help pending for its form")}
 	}
-	return approve.Approver{Admin: c.adminFor(), JSON: c.Has("json")}.Pending(ctx)
+	asked, noFollow := c.Values("request"), c.Has("no-follow")
+	if len(asked) == 0 && !noFollow {
+		return approve.Approver{Admin: c.adminFor(), JSON: c.Has("json")}.Pending(ctx)
+	}
+	if len(asked) == 0 || !noFollow || !c.Has("json") {
+		return &ExitError{ExitUsage, errors.New("pending takes --request ID and --no-follow together, with --json, and each only with the others. Run tilism help pending for its form")}
+	}
+	id, err := approve.ParseID(asked[0])
+	if err != nil {
+		return &ExitError{ExitUsage, err}
+	}
+	return approve.Approver{Admin: c.adminFor(), JSON: true}.PendingNoFollow(ctx, id)
 }
 
 // denyHandler is `tilism deny`. A change's ID (c-…) is `tilism change cancel`, which takes no note.

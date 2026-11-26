@@ -9,7 +9,10 @@ import (
 	"github.com/tilism-labs/tilism-access/testvectors"
 )
 
-const answerRecovery = "refusing to sign the recovery publish"
+const (
+	callRecovery   = "sign-recovery-publish"
+	answerRecovery = "refusing to sign the recovery publish"
+)
 
 func (c *carryKit) recoveryPolicy(threshold uint64) policydoc.Doc {
 	head := c.recoveryDoc(1, "", c.adminKey("phone"), c.recoveryKey())
@@ -33,25 +36,33 @@ func (c *carryKit) recoveryKey() policydoc.AdminKey {
 	return policydoc.AdminKey{Key: c.line("recovery"), Label: "recovery", Kind: policydoc.KindRecovery}
 }
 
-func (c *carryKit) recoveryRow(id string, policy, keyList signer.Document, signers ...string) signerRow {
+func (c *carryKit) signaturesRow(id, call string, policy, keyList signer.Document, signers ...string) signerRow {
+	stdin := slices.Concat(signer.Publish{Policy: policy, KeyList: keyList}.Stdin(), c.signaturesChunk(policy, signers...))
+	return accepted(id, []string{call}, stdin, nil)
+}
+
+func (c *carryKit) signaturesChunk(policy signer.Document, signers ...string) []byte {
 	var sigs [][]byte
 	for _, name := range signers {
 		sig, err := sshsig.Sign(c.signer(name), policydoc.Namespace, policy.Msg)
 		c.keep(err)
 		sigs = append(sigs, sig)
 	}
-	stdin := slices.Concat(signer.Publish{Policy: policy, KeyList: keyList}.Stdin(), frame(frame(sigs...)))
-	return accepted(id, []string{"sign-recovery-publish"}, stdin, nil)
+	return frame(frame(sigs...))
+}
+
+// refusedAs is r refused by the helper alone with answer, since Go makes none of the recovery or move publish checks
+// before the helper runs, so the refusal has no reason.
+func refusedAs(r signerRow, answer string) signerRow {
+	r.want, r.answer = testvectors.Refuse, answer
+	return r
 }
 
 func (c *carryKit) recoveryRows() []signerRow {
-	refuse := func(r signerRow) signerRow {
-		r.want, r.answer = testvectors.Refuse, answerRecovery
-		return r
-	}
+	refuse := func(r signerRow) signerRow { return refusedAs(r, answerRecovery) }
 	row := func(id string, d policydoc.Doc, signers ...string) signerRow {
 		policy, keyList := c.pair(d)
-		return c.recoveryRow(id, policy, keyList, signers...)
+		return c.signaturesRow(id, callRecovery, policy, keyList, signers...)
 	}
 	next := c.recoveryPolicy(1)
 	first := next
@@ -68,6 +79,6 @@ func (c *carryKit) recoveryRows() []signerRow {
 		refuse(row("sign-recovery-publish-refuse-admin-threshold-2", c.recoveryPolicy(2), "recovery")),
 		refuse(row("sign-recovery-publish-refuse-version-1", first, "recovery")),
 		refuse(row("sign-recovery-publish-refuse-helper-key-not-admin", notAdmin, "recovery")),
-		refuse(c.recoveryRow("sign-recovery-publish-refuse-key-list-not-the-policys", policy, c.keyList(droppedRead, policy.Msg), "recovery")),
+		refuse(c.signaturesRow("sign-recovery-publish-refuse-key-list-not-the-policys", callRecovery, policy, c.keyList(droppedRead, policy.Msg), "recovery")),
 	}
 }

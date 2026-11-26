@@ -3,8 +3,8 @@
 //! login certificate. It reads lengths and the namespace of each preimage and decodes no document, so a request that
 //! breaks it costs no more than the bytes read up to the break.
 //!
-//! `sign-publish` and `sign-first-publish` read their request here, and `sign-host-certs` takes the same chunks and the
-//! same digest.
+//! `sign-publish` and `sign-first-publish` read their request here, `sign-recovery-publish` reads the pair and a chunk
+//! of signatures after it, and `sign-host-certs` takes the same chunks and the same digest.
 
 use std::fmt;
 
@@ -12,10 +12,14 @@ use sha2::{Digest, Sha256};
 
 use crate::canonical::Limits;
 use crate::enrolment::host_key;
+use crate::follow::{RECOVERY_SIGNATURES, signatures};
 use crate::{grants, sshsig, wire};
 
 /// The pair of the largest legal policy and key list, with the 4 length prefixes (signer.md, "The batches").
 const PAIR_BYTES: usize = 4_268_265;
+/// The largest chunk of the policy's signatures that follows the pair: a length prefix of 4 bytes around 15 signatures of
+/// 16,384 bytes with a length prefix of 4 bytes each (signer.md, "The batches").
+const SIGNATURES_BYTES: usize = 245_824;
 /// The most that the chunks after the pair may total in a request that a helper must accept, the same floor for every
 /// batch that has a pair (signer.md, "The batches" and "`sign-host-certs`").
 const AFTER_PAIR_BYTES: usize = 16 << 20;
@@ -27,6 +31,11 @@ const LINE_BYTES: usize = 256;
 /// (signer.md, "The batches"), and the request line of `sign-host-certs` in front. A larger request is refused as
 /// framing, which signer.md allows. A caller that reads stdin stops at this many bytes plus 1.
 pub const BATCH_LIMIT: usize = PAIR_BYTES + AFTER_PAIR_BYTES + LINE_BYTES;
+
+/// The most stdin that a `sign-recovery-publish` request is read from: the largest pair and chunk of signatures, which
+/// is the largest request that the call takes (signer.md, "The batches"). A larger request is refused as framing. A
+/// caller that reads stdin stops at this many bytes plus 1.
+pub const RECOVERY_LIMIT: usize = PAIR_BYTES + SIGNATURES_BYTES;
 
 /// The most chunks of a request: the 4 of the pair, a bundle pair and a host-key pair for each of the most servers that a
 /// policy may have, and a login certificate. It keeps a request of empty chunks from costing 4 bytes of input for each
@@ -52,6 +61,11 @@ pub(crate) const SIGN_FIRST_PUBLISH: Batch = Batch {
     refusal: "refusing to sign the first publish",
 };
 
+pub(crate) const SIGN_RECOVERY_PUBLISH: Batch = Batch {
+    name: "sign-recovery-publish",
+    refusal: "refusing to sign the recovery publish",
+};
+
 /// `sign-host-certs` gives no words for its refusals (signer.md, "`sign-host-certs`", steps 3 to 5), only a reason that
 /// `tilism` reads as a failure.
 pub(crate) const SIGN_HOST_CERTS: Batch = Batch {
@@ -62,8 +76,8 @@ pub(crate) const SIGN_HOST_CERTS: Batch = Batch {
 /// What is wrong with the framing of a batch request, which a helper answers as `bad <batch> framing`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FramingFault {
-    /// The request is longer than [`BATCH_LIMIT`].
-    TooLarge,
+    /// The request is longer than `limit`, the limit of its call: [`BATCH_LIMIT`] or [`RECOVERY_LIMIT`].
+    TooLarge { limit: usize },
     /// A chunk length is cut short or runs past the end of stdin.
     CutShort,
     /// There are fewer than the 4 chunks of the policy pair and the key list pair.
@@ -84,13 +98,19 @@ pub enum FramingFault {
     BundleCount,
     /// A `sign-host-certs` request says that it carries more host-key pairs than the policy has servers.
     HostKeyCount,
+    /// The chunk of the policy's signatures after the pair is missing, or does not hold 1 to 15 signatures of 1 to 16,384
+    /// bytes each, which leaves room in a list of 16 for the helper's own signature (signer.md, "The batches").
+    PolicySignatures,
+    /// A chunk comes after the chunk of the policy's signatures, which is the last chunk that the call takes, so the
+    /// helper would sign or show nothing of it.
+    AfterSignatures,
 }
 
 impl fmt::Display for FramingFault {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::TooLarge => {
-                return write!(f, "the request is longer than {} bytes", grouped(BATCH_LIMIT));
+            Self::TooLarge { limit } => {
+                return write!(f, "the request is longer than {} bytes", grouped(*limit));
             }
             Self::CutShort => "a chunk length is cut short or runs past the end of stdin",
             Self::TooFewChunks => "there are fewer than the 4 chunks of the policy and its key list",
@@ -107,6 +127,12 @@ impl fmt::Display for FramingFault {
             Self::NoCertificate => "no chunk is left for a certificate",
             Self::BundleCount => "the count of bundles is above the policy's servers",
             Self::HostKeyCount => "the count of host-key pairs is above the policy's servers",
+            Self::PolicySignatures => {
+                "the chunk of the policy's signatures does not hold 1 to 15 signatures of 1 to 16,384 bytes each"
+            }
+            Self::AfterSignatures => {
+                "a chunk comes after the chunk of the policy's signatures, which is the last chunk that the call takes"
+            }
         })
     }
 }
@@ -153,6 +179,49 @@ pub(crate) fn read_publish(stdin: &[u8]) -> Result<Publish<'_>, FramingFault> {
     publish_of(&chunks(stdin)?)
 }
 
+/// The request of `sign-recovery-publish`: the pair, and the policy's signatures read out of the chunk after it.
+#[derive(Debug)]
+pub(crate) struct Recovery<'a> {
+    /// The pair, with no documents after it.
+    pub(crate) publish: Publish<'a>,
+    /// The armored signatures over the policy that `tilism` holds before the helper signs, which no check has trusted
+    /// yet, in the order they came.
+    pub(crate) signatures: Vec<&'a [u8]>,
+}
+
+/// Splits `stdin` into the 5 chunks of a recovery publish: the 4 of the pair and the chunk of signatures, which is read
+/// as an entry's (signer.md, "Notation"), with room left in a list of 16 for the helper's signature. The call takes
+/// nothing after it (signer.md, "The batches").
+///
+/// # Errors
+///
+/// [`FramingFault::PolicySignatures`] for a chunk of signatures that is missing or breaks its caps,
+/// [`FramingFault::AfterSignatures`] for any byte after it, and the faults of [`publish_of`]. It reads no chunk past the
+/// 5th.
+pub(crate) fn read_recovery(stdin: &[u8]) -> Result<Recovery<'_>, FramingFault> {
+    let mut rest = within_limit(stdin, RECOVERY_LIMIT)?;
+    let mut chunks: [&[u8]; 5] = [&[]; 5];
+    for (at, chunk) in chunks.iter_mut().enumerate() {
+        if rest.is_empty() {
+            return Err(if at < 4 {
+                FramingFault::TooFewChunks
+            } else {
+                FramingFault::PolicySignatures
+            });
+        }
+        *chunk = wire::read_string(&mut rest).ok_or(FramingFault::CutShort)?;
+    }
+    if !rest.is_empty() {
+        return Err(FramingFault::AfterSignatures);
+    }
+    let [pair @ .., chunk] = chunks;
+    Ok(Recovery {
+        publish: publish_of(&pair)?,
+        signatures: signatures(chunk, RECOVERY_SIGNATURES)
+            .map_err(|_| FramingFault::PolicySignatures)?,
+    })
+}
+
 /// Reads `chunks`, which are already split, as the chunks of a publish: the 4 of the pair, the pairs after them by the
 /// namespace of their preimage, and perhaps a last chunk that is the login certificate. Every pair is bound here, so that
 /// no pair of any kind reaches a document check with a preimage that is not the one for its message.
@@ -194,14 +263,14 @@ fn bind<'a>(preimage: &'a [u8], message: &'a [u8]) -> Result<Pair<'a>, FramingFa
 
 /// The chunks of `stdin`, each a 4-byte big-endian length and that many bytes, to the end of the input.
 fn chunks(stdin: &[u8]) -> Result<Vec<&[u8]>, FramingFault> {
-    split(within_limit(stdin)?)
+    split(within_limit(stdin, BATCH_LIMIT)?)
 }
 
-/// `stdin`, if it is no longer than [`BATCH_LIMIT`]. A caller that reads the first chunk before it splits the rest holds
-/// the whole of stdin to the limit here first.
-pub(crate) fn within_limit(stdin: &[u8]) -> Result<&[u8], FramingFault> {
-    if stdin.len() > BATCH_LIMIT {
-        return Err(FramingFault::TooLarge);
+/// `stdin`, if it is no longer than `limit`, the limit of its call. A caller that reads the first chunks before it splits
+/// the rest holds the whole of stdin to the limit here first.
+pub(crate) fn within_limit(stdin: &[u8], limit: usize) -> Result<&[u8], FramingFault> {
+    if stdin.len() > limit {
+        return Err(FramingFault::TooLarge { limit });
     }
     Ok(stdin)
 }

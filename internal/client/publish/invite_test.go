@@ -354,7 +354,16 @@ type inviteWorld struct {
 
 const ownSeal = "own"
 
-func sealedWorld(t *testing.T) *world { return helperWorld(t, sealKeyNamed(t, ownSeal)) }
+func sealedWorld(t *testing.T) *world {
+	t.Helper()
+	w := helperWorld(t, sealKeyNamed(t, ownSeal))
+	key, err := sealKeyFor(ownSeal).ECDH()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.helper.set(t, signertest.SealKeyEnv, signertest.SealKeySetting(key))
+	return w
+}
 
 func cliSealedWorld(t *testing.T) *world {
 	t.Helper()
@@ -482,9 +491,6 @@ func TestAgentInviteRefusesBeforeItSigns(t *testing.T) {
 			w := inviteWorldOn(t, sealedWorld(t))
 			w.helper.set(t, signertest.SealPubEnv, "")
 			return w
-		}},
-		{name: "a device whose seal key is its signer helper's", is: keys.ErrSealOpensInHelper, want: "\"mac\"", prepare: func(t *testing.T) *inviteWorld {
-			return inviteWorldOn(t, sealedWorld(t))
 		}},
 		{name: "a head that has lapsed", is: policydoc.ErrExpired, prepare: func(t *testing.T) *inviteWorld {
 			w := newInviteWorld(t)
@@ -916,8 +922,9 @@ func TestAnApproverAtThreeMissesCancelsWithoutAsking(t *testing.T) {
 		}
 	}
 	w.in.type_("ZZZZ-ZZZZ\n")
-	if _, err := run.AwaitJoin(t.Context()); !errors.Is(err, join.ErrMismatch) {
-		t.Fatalf("AwaitJoin = %v, want %v", err, join.ErrMismatch)
+	repaired := "that is not the pairing code. An earlier run on this device counted 3 codes that differed and asks for no more, so the invite for " + inviteAgent + " is cancelled."
+	if _, err := run.AwaitJoin(t.Context()); !errors.Is(err, join.ErrMismatch) || !strings.HasPrefix(err.Error(), repaired) {
+		t.Fatalf("AwaitJoin = %v, want %v that starts %q", err, join.ErrMismatch, repaired)
 	}
 	calls, _, cancels := w.inv.snapshot()
 	if len(cancels) != 1 || cancels[0].reason != ownerv1.CancelReason_CANCEL_REASON_MISMATCH || slices.Contains(calls, "RevealInvite") {

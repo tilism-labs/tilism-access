@@ -64,6 +64,7 @@ func TestLoadSignerReadsACaseOfEachCall(t *testing.T) {
 		{"sign --message-stdin", accept("sign-message-accept-policy-next", "sign", "--message-stdin")},
 		{"sign-first-publish", accept("sign-first-publish-accept-pair", "sign-first-publish")},
 		{"sign-recovery-publish", accept("sign-recovery-publish-accept-recovery-key-signs", "sign-recovery-publish")},
+		{"sign-move-publish", accept("sign-move-publish-accept-old-key-signs", "sign-move-publish")},
 		{"sign-host-certs, with its digest", func(e *SignerEntry) {
 			accept("sign-host-certs-accept-one-cert", "sign-host-certs")(e)
 			e.Digest = strings.Repeat("0f", 32)

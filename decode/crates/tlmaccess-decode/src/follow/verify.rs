@@ -1,9 +1,13 @@
 //! The check of an entry's signatures: sshsig.md's own rules, and then the second check for each signature that they
 //! accepted (sshsig.md, "The second check").
 //!
-//! Moving a baseline counts as acting on a signature, so `follow` owes both checks before it moves. The decoder runs the
-//! first itself. The app supplies the second as a [`SecondVerifier`], because which check it is depends on the app: on
-//! the Mac it is `ssh-keygen -Y verify`, and on the iPhone it is pkg/sshsig.
+//! Moving a baseline counts as acting on a signature, so `follow` owes both checks before it moves, and so does
+//! `sign-recovery-publish` before it takes a policy as the first baseline. The decoder runs the first itself. The app
+//! supplies the second as a [`SecondVerifier`], because which check it is depends on the app: on the Mac it is
+//! `ssh-keygen -Y verify`, and on the iPhone it is pkg/sshsig.
+
+use std::fmt;
+use std::sync::Arc;
 
 use super::refusal::SignatureFault;
 use crate::KeyLine;
@@ -51,12 +55,32 @@ where
     }
 }
 
+/// The second check that a [`Context`](crate::Context) holds, which a context prints without its contents.
+#[derive(Clone)]
+pub(crate) struct Verifier(Arc<dyn SecondVerifier>);
+
+impl Verifier {
+    pub(crate) fn new(verifier: Arc<dyn SecondVerifier>) -> Self {
+        Self(verifier)
+    }
+
+    pub(crate) fn check(&self) -> &dyn SecondVerifier {
+        &*self.0
+    }
+}
+
+impl fmt::Debug for Verifier {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Verifier")
+    }
+}
+
 /// What a caller needs to check the signatures of 1 entry: the second check, and the entry's bytes.
-pub(super) struct Signed<'a> {
-    pub(super) verifier: &'a dyn SecondVerifier,
-    pub(super) namespace: &'a str,
-    pub(super) message: &'a [u8],
-    pub(super) signatures: &'a [&'a [u8]],
+pub(crate) struct Signed<'a> {
+    pub(crate) verifier: &'a dyn SecondVerifier,
+    pub(crate) namespace: &'a str,
+    pub(crate) message: &'a [u8],
+    pub(crate) signatures: &'a [&'a [u8]],
 }
 
 impl Signed<'_> {
@@ -65,7 +89,7 @@ impl Signed<'_> {
     /// check runs over the whole list in the order of "Verifying a list of signatures", and its refusal is the reason.
     /// Only then does the second check run on each accepted signature in list order, stopping at the first that it
     /// doesn't give `Good`.
-    pub(super) fn verified<'k>(
+    pub(crate) fn verified<'k>(
         &self,
         trusted: &'k [KeyLine],
         needed: usize,

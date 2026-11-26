@@ -277,6 +277,25 @@ impl Request {
         }
         out
     }
+
+    /// The stdin of a `sign-recovery-publish` of this pair: the pair, then 1 chunk that holds `signatures` as chunks, then
+    /// the documents after the pair, which the call refuses to take.
+    pub fn recovery_bytes(&self, signatures: &[Vec<u8>]) -> Vec<u8> {
+        let mut chunk = Vec::new();
+        for signature in signatures {
+            string(&mut chunk, signature);
+        }
+        let mut out = Self {
+            documents: Vec::new(),
+            login: None,
+            ..self.clone()
+        }
+        .bytes();
+        let after = self.bytes().split_off(out.len());
+        string(&mut out, &chunk);
+        out.extend(after);
+        out
+    }
 }
 
 /// The rows that went wrong, so that a test that a broken guard turns red lists every row of that guard.

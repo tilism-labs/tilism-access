@@ -236,6 +236,8 @@ func Serve(args []string, in io.Reader, out, errw io.Writer) int {
 		}
 	case sealPubCmd:
 		return sealPub(fault, out, errw)
+	case openSealCmd:
+		return openSeal(fault, in, out, errw)
 	case readTokenCmd:
 		return readToken(fault, out, errw)
 	case followCmd:

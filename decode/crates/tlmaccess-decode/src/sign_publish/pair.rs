@@ -1,17 +1,18 @@
 //! The pair of `sign-publish` (signer.md, "The checks"): the policy that is the next version after the baseline and whose
 //! change the helper's 1 signature meets, and the key list that is its own. The pair of `sign-first-publish` is version 1
-//! and the key list that is its own.
+//! and the key list that is its own. The pair of `sign-recovery-publish` is at version 2 or later, at a threshold of 1,
+//! lists this device's key, and has the key list that is its own.
 
 use crate::batch::{Pair, Publish};
-use crate::head::Step;
+use crate::head::{PolicyHead, Step};
 use crate::key_line::KeyLine;
-use crate::keylist;
 use crate::policy::describe::{Described, FIRST_VERSION, describe_against};
-use crate::policy::{Doc, Policy, Stored};
-use crate::refusal::{ChainFault, Refusal, TiedPolicy};
+use crate::policy::{AdminKey, Doc, Policy, Stored};
+use crate::refusal::{ChainFault, OwnKeyFault, Refusal, TiedPolicy};
 use crate::request::{Context, SealRule};
 use crate::seal_key::SealKey;
-use crate::sign_publish::PublishFault;
+use crate::sign_publish::{PublishFault, RecoveryCall};
+use crate::{keylist, own_admin_key};
 
 /// A policy and key list that passed, with the policy described against the baseline.
 pub(crate) struct Checked {
@@ -58,7 +59,7 @@ pub(crate) fn check(
     }
     hold_seal_key(context, Some(baseline), policy.doc())?;
 
-    let key_list = read_key_list(&request.key_list, &policy, &described)?;
+    let key_list = read_key_list(&request.key_list, &policy, described.head.hash())?;
     Ok(Checked {
         policy,
         described,
@@ -87,7 +88,7 @@ pub(super) fn check_first(context: &Context, request: &Publish<'_>) -> Result<Ch
     }
     let described = describe_against(context, &policy, request.policy.message, None)?;
     hold_seal_key(context, None, policy.doc())?;
-    let key_list = read_key_list(&request.key_list, &policy, &described)?;
+    let key_list = read_key_list(&request.key_list, &policy, described.head.hash())?;
     Ok(Checked {
         policy,
         described,
@@ -95,16 +96,63 @@ pub(super) fn check_first(context: &Context, request: &Publish<'_>) -> Result<Ch
     })
 }
 
-/// Holds the `seal_key` that `policy` gives this device's own read key to the context's `seal-pub` answer (signer.md,
-/// "`seal-pub` and `open-seal`"): the pair of `sign-publish` keeps the baseline's or takes the answer, and a first publish,
-/// which has no `baseline`, takes the answer. Each document's own read key is found by its own label of the context's key,
-/// because a policy may relabel that key.
+/// The documents of a pair that gives this device its first baseline by `call`, before any signature over it is read.
+pub(super) struct Recovered {
+    pub(super) policy: Policy,
+    /// The head that the policy's bytes give, which the key list names.
+    pub(super) head: PolicyHead,
+    pub(super) key_list: keylist::KeyList,
+    /// The policy's admin key that this call's key is by its encoding, whose label the approval names.
+    pub(super) helper: AdminKey,
+}
+
+/// Checks the pair of `request` as the documents of `call` (signer.md, "`sign-recovery-publish`", step 3): the policy is
+/// a policy that the reader accepts, at version 2 or later, with an `admin_threshold` of 1, that lists this call's key
+/// among its admin keys by its encoding, and the key list is the list that the policy gives. Nothing is described here
+/// and no rule of a stored policy is read, because the policy follows nothing that this device holds. The caller holds
+/// the policy's signatures, its seal key and the decoder's own rules of a policy with nothing stored after this.
 ///
 /// # Errors
 ///
-/// [`PublishFault::SealKeyNotKept`], which names the baseline's version, and [`PublishFault::SealKeyNotAnswered`] for a
-/// first publish.
-fn hold_seal_key(
+/// [`PublishFault::RecoveryVersion1`], [`PublishFault::RecoveryThreshold`], [`Refusal::OwnKeyNotAdmin`] with
+/// [`OwnKeyFault::Recovery`], and the refusal of the reader of each document for a document that it does not accept.
+pub(super) fn check_recovery(
+    context: &Context,
+    request: &Publish<'_>,
+    call: RecoveryCall,
+) -> Result<Recovered, Refusal> {
+    let policy = read_policy(&request.policy)?;
+    let doc = policy.doc();
+    if doc.version <= FIRST_VERSION {
+        return Err(Refusal::Publish(PublishFault::RecoveryVersion1 { call }));
+    }
+    if doc.admin_threshold != 1 {
+        return Err(Refusal::Publish(PublishFault::RecoveryThreshold {
+            call,
+            threshold: doc.admin_threshold,
+        }));
+    }
+    let helper = own_admin_key::admin_key_of(doc, context, OwnKeyFault::Recovery(call))?.clone();
+    let head = PolicyHead::of_signed(doc.version, request.policy.message);
+    let key_list = read_key_list(&request.key_list, &policy, head.hash())?;
+    Ok(Recovered {
+        policy,
+        head,
+        key_list,
+        helper,
+    })
+}
+
+/// Holds the `seal_key` that `policy` gives this device's own read key to the context's `seal-pub` answer (signer.md,
+/// "`seal-pub` and `open-seal`"): the pair of `sign-publish` keeps the baseline's or takes the answer, and a first or
+/// recovery publish, which has no `baseline`, takes the answer. Each document's own read key is found by its own label of
+/// the context's key, because a policy may relabel that key.
+///
+/// # Errors
+///
+/// [`PublishFault::SealKeyNotKept`], which names the baseline's version, and [`PublishFault::SealKeyNotAnswered`] with no
+/// baseline.
+pub(super) fn hold_seal_key(
     context: &Context,
     baseline: Option<&Stored<'_>>,
     policy: &Doc,
@@ -141,18 +189,13 @@ fn read_policy(pair: &Pair<'_>) -> Result<Policy, Refusal> {
     Ok(Policy::parse(pair.namespace, pair.message)?)
 }
 
-/// Reads the key list pair, which must be the list of `policy`, the policy that `described` says the hash of.
+/// Reads the key list pair, which must be the list of `policy`, whose hash is `policy_hash`.
 fn read_key_list(
     pair: &Pair<'_>,
     policy: &Policy,
-    described: &Described,
+    policy_hash: &[u8; 32],
 ) -> Result<keylist::KeyList, Refusal> {
     let key_list = keylist::read(pair)?;
-    keylist::tie(
-        policy.doc(),
-        described.head.hash(),
-        pair.message,
-        TiedPolicy::Request,
-    )?;
+    keylist::tie(policy.doc(), policy_hash, pair.message, TiedPolicy::Request)?;
     Ok(key_list)
 }

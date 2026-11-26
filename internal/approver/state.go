@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"time"
 
@@ -37,7 +36,7 @@ type State struct {
 	verify   sigdoc.Verifier
 	follower *policydoc.Follower
 	follow   func(context.Context) (*policydoc.Follower, error)
-	lock     *os.File
+	lock     *daemon.Lock
 }
 
 // Open takes the directory's lock without waiting ([ErrLocked]), follows the anchor in dir/head.json, and opens the

@@ -50,6 +50,9 @@ var (
 	// ErrNoServedInvite is a GetInvite answer with no invite, which a coordinator always serves, so this machine has no
 	// commitment to check a reveal against and shows no code.
 	ErrNoServedInvite = errors.New("the coordination service served no invite with its answer, which it must, so this machine can't check a reveal and shows no code. Your owner's coordination service is at fault: ask your owner to check it")
+	// ErrBadAnswer is an answer of GetInvite that breaks the schema's caps ([coordinator.BadAnswer]), such as an invite over
+	// its 4,096 bytes. The service serves the same invite again, so the run stops at the first.
+	ErrBadAnswer = errors.New("the coordination service sent an answer that breaks the protocol's limits, so this machine shows no code. Your owner's coordination service is at fault: ask your owner to check it")
 	// ErrServedInvite is an invite that [agentdoc.TokenAgentInvite] refuses: bytes that are not the token's
 	// INVITE_HASH, over the cap, or of another tenant or invite. It wraps that refusal.
 	ErrServedInvite = errors.New("the coordination service served an invite that is not the one that this token names, so this machine shows no code. Ask your owner for a new token")
@@ -113,9 +116,9 @@ type Result struct {
 	AnchorHash    string
 }
 
-// Join joins this machine to the invite of in.Token, shows its pairing code once an owner device reveals, and waits for the
-// owner's approval. It signs the join once and sends the same bytes on every retry, since other bytes after a stored join
-// cancel the invite. Once this machine's own join stood, it runs in.Joined and then waits as [Resume] does.
+// Join joins this machine to the invite of in.Token, shows its pairing code once an owner device reveals, and waits for the owner's
+// approval. It signs the join once and sends the same bytes on every retry, since other bytes after a stored join cancel the invite. Once
+// this machine's own join stood, it runs in.Joined and then waits as [Resume] does.
 func Join(ctx context.Context, agent ssh.Signer, in JoinInput) (Result, error) {
 	tok, err := DecodeToken(in.Token)
 	if err != nil {
@@ -292,8 +295,8 @@ func (j *joiner) settle(ctx context.Context) error {
 
 // await reads GetInvite every 5 s, shows the code of the first reveal once it meets its commitment, and returns nil when the
 // owner approves. It ends with [ErrNotDecided] at the run's deadline or after [maxStateCalls] reads, with [ErrStateUnread]
-// when the last read failed, and at once on a refused read or reveal. A context that ends the wait gives
-// [ErrWaitInterrupted].
+// when the last read failed, and at once on a refused read, an [ErrBadAnswer] or a refused reveal. A context that ends the
+// wait gives [ErrWaitInterrupted].
 func (j *joiner) await(ctx context.Context) error {
 	var lastErr error
 	for j.stateCalls < j.bounds.maxStateCalls {
@@ -313,11 +316,16 @@ func (j *joiner) await(ctx context.Context) error {
 			return ErrTokenExpired
 		case coordinator.Refused(err):
 			return fmt.Errorf("the invite's state could not be read: %w", err)
+		case coordinator.BadAnswer(err):
+			return fmt.Errorf("%w: %w", ErrBadAnswer, err)
 		case err != nil:
 			lastErr = err
 			continue
 		}
 		lastErr = nil
+		if resp.GetState() == ownerv1.InviteState_INVITE_STATE_APPROVED {
+			return nil
+		}
 		if err := j.takeReveal(resp); err != nil {
 			return err
 		}

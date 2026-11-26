@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/tilism-labs/tilism-access/internal/client/gate"
 	"github.com/tilism-labs/tilism-access/internal/signer"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 )
@@ -69,28 +70,40 @@ func (a Admin) recordHelperSealKey(ctx context.Context, dir string, s *State, he
 	return sealKey != "", Save(dir, *s)
 }
 
-// helperSealKey asks the signer helper of the key that signs here for this device's seal key, after the helper's pin is
-// checked, and returns "" when the helper holds no seal key. An answer for a device other than device is refused. A key that
-// signs here and is no exec key is [errHelperDoesNotSign], and other helper failures wrap [signer.ErrHelper] or
-// [signer.ErrHelperOutput].
+// helperSealKey asks the signer helper of the key that signs here for this device's seal key and returns "" when the helper
+// holds no seal key. An answer for a device other than device is refused. A key that signs here and is no exec key is
+// [errHelperDoesNotSign], and other helper failures wrap [signer.ErrHelper] or [signer.ErrHelperOutput].
 func (a Admin) helperSealKey(ctx context.Context, s State, device string) (string, error) {
-	i := s.signerIndex()
-	if i < 0 || !s.Keys[i].Signer.CanBatch() {
-		return "", errHelperDoesNotSign
-	}
-	k := s.Keys[i]
-	g, _, err := a.open(ctx, k)
+	g, label, err := a.sealHelper(ctx, s)
 	if err != nil {
 		return "", err
 	}
+	return askSealPub(g, label, device)
+}
+
+// sealHelper opens the gate of the signer helper of the key that signs here, so the helper's pin is checked first, and
+// returns it with that key's label. A key that signs here and is no exec key is [errHelperDoesNotSign].
+func (a Admin) sealHelper(ctx context.Context, s State) (*gate.Gate, string, error) {
+	i := s.signerIndex()
+	if i < 0 || !s.Keys[i].Signer.CanBatch() {
+		return nil, "", errHelperDoesNotSign
+	}
+	g, _, err := a.open(ctx, s.Keys[i])
+	if err != nil {
+		return nil, "", err
+	}
+	return g, s.Keys[i].Label, nil
+}
+
+func askSealPub(g *gate.Gate, label, device string) (string, error) {
 	sealKey, err := g.SealPub()
 	switch {
 	case errors.Is(err, signer.ErrSealPubUnsupported):
 		return "", nil
 	case err != nil:
 		return "", err
-	case k.Label != device:
-		return "", fmt.Errorf("keys: the signer helper of %q holds the seal key of the read key whose device is %q, and your policy gives this device's read key the device %q, so tilism takes no seal key from the helper", k.Label, k.Label, device)
+	case label != device:
+		return "", fmt.Errorf("keys: the signer helper of %q holds the seal key of the read key whose device is %q, and your policy gives this device's read key the device %q, so tilism takes no seal key from the helper", label, label, device)
 	}
 	return sealKey, nil
 }

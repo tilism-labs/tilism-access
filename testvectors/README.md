@@ -78,17 +78,18 @@ A case of `signer` is a request to a signing helper (`spec/signer.md`): the byte
 besides them, and the verdict that a conforming helper reaches. Every case is built in Go, so there is no `source`, and
 there is no `namespace` and no `openssh`. The signatures in a case are the host certificate of
 `sign-host-certs-refuse-bundle-has-host-cert`, in the cases that carry a dropped key's records, the signatures of
-those records and of the bases, and in the `sign-recovery-publish` cases, the policy's signatures in the chunk after the
-pair. Fixed-seed ed25519 keys make them all, so that a rerun repeats them. The helper's key is `keys/ecdsa-p256.pub`,
-since an exec key is P-256, and every baseline names it as an admin key, because the helper refuses a key that its
-baseline does not name. A `sign-recovery-publish` case has no baseline, and its policy names the helper's key as an admin
-key for the same reason. The expected `Description`, `to_sign` and agent keys of an accept are the
+those records and of the bases, and in the `sign-recovery-publish` and `sign-move-publish` cases, the policy's
+signatures in their chunk of signatures, which in a `sign-move-publish` case follows the chunk of the head. Fixed-seed ed25519 keys make them all, so that a rerun repeats them. The
+helper's key is `keys/ecdsa-p256.pub`, since an exec key is P-256, and every baseline names it as an admin key, because
+the helper refuses a key that its baseline does not name. A `sign-recovery-publish` or `sign-move-publish` case has no
+baseline, and its policy names the helper's key as an admin key for the same reason. The expected `Description`, `to_sign` and agent keys of an accept are the
 decoder's own fixtures in `decode/`, keyed by case id, and are not part of the corpus.
 
 An entry has these fields.
 
 - `argv` is the call after `PREFIX`, without `--presence`, 1 token per element: `["sign"]`, `["sign","--message-stdin"]`,
-  `["sign-first-publish"]`, `["sign-recovery-publish"]`, `["sign-publish"]`, `["sign-host-certs"]` or
+  `["sign-first-publish"]`, `["sign-recovery-publish"]`, `["sign-move-publish"]`, `["sign-publish"]`,
+  `["sign-host-certs"]` or
   `["forget-first-publish","sha256:<64 hex>"]`.
 - `want` is the helper's verdict, `accept` or `refuse`.
 - `answer` is set exactly on a refusal. It is 1 answer of signer.md's "Answers" table, which the helper's stderr starts
@@ -110,7 +111,7 @@ An entry has these fields.
   them.
 
 A case id is `<call>-<want>-<what>`. `<call>` is `sign`, `sign-message`, `sign-first-publish`,
-`sign-recovery-publish`, `sign-publish`, `sign-host-certs` or `forget-first-publish`, and `<what>` is lower-case words
+`sign-recovery-publish`, `sign-move-publish`, `sign-publish`, `sign-host-certs` or `forget-first-publish`, and `<what>` is lower-case words
 joined by `-`. `LoadSigner()` computes the prefix from `argv` and `want` and compares it, so a copied case whose call or
 verdict is stale fails. It does not compare `<what>`.
 

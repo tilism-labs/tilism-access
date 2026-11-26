@@ -16,10 +16,12 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/policy"
+	"github.com/tilism-labs/tilism-access/internal/client/publish"
 	"github.com/tilism-labs/tilism-access/internal/sigdoc"
 	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 )
 
@@ -64,7 +66,7 @@ func (a Approver) Pending(ctx context.Context) error {
 		}
 		rows := make([]row, 0, len(resp.GetRequests()))
 		for i, listed := range resp.GetRequests() {
-			r, err := a.classify(ctx, v, head.Doc(), s.Tenant, i+1, listed.GetRequest(), journaled(j, unsent))
+			r, err := a.classify(ctx, v, head.Doc(), s.Tenant, i+1, "", listed.GetRequest(), journaled(j, unsent))
 			if err != nil {
 				return a.ended(unsent, held, err)
 			}
@@ -76,6 +78,51 @@ func (a Approver) Pending(ctx context.Context) error {
 		}
 		a.listPending(rows, unsent, held, more)
 		return nil
+	})
+}
+
+// PendingNoFollow is `tilism pending --json --request ID --no-follow`, for a process such as the app's push extension that may be
+// ended at any point. It judges request id under the head that this device stored, asks the service only with GetRequest, and
+// rewrites no file but the journal. A request that is unknown, not pending or another ID than the one asked is the empty
+// document.
+func (a Approver) PendingNoFollow(ctx context.Context, id string) error {
+	return a.Admin.LockedState(func(paths localstate.Paths, s *keys.State) error {
+		sess, err := a.openPublished(ctx, paths, s)
+		if err != nil {
+			return err
+		}
+		v, err := publish.Publisher{Admin: a.Admin, Verifier: a.Verifier}.OpenVerifier(ctx, paths)
+		if err != nil {
+			return err
+		}
+		head, err := publish.Publisher{Admin: a.Admin, Verifier: v}.StateHead(ctx, paths, *s)
+		if err != nil {
+			return err
+		}
+		j, err := approvaljournal.Open(filepath.Join(paths.Owner, localstate.ApprovalJournalFile), a.Admin.Now())
+		if err != nil {
+			return err
+		}
+		defer func() { _ = j.Close() }()
+		unsent := j.Pending(a.Admin.Now())
+		got, ok, err := coordinator.GetRequest(ctx, sess.service, s.Tenant, sess.read, id)
+		switch {
+		case coordinator.Unimplemented(err):
+			return fmt.Errorf("the coordination service gives no single request, and reading the listing is what this path avoids: %w", err)
+		case err != nil:
+			return fmt.Errorf("the request could not be read: %w", err)
+		}
+		var rows []row
+		if ok && got.GetState() == ownerv1.RequestState_REQUEST_STATE_PENDING {
+			switch r, err := a.classify(ctx, v, head.Doc(), s.Tenant, 1, id, got.GetRequest(), journaled(j, unsent)); {
+			case errors.Is(err, ErrNotFound):
+			case err != nil:
+				return err
+			default:
+				rows = append(rows, r)
+			}
+		}
+		return jsondoc.Write(a.Admin.Out, newListing(a.Admin.Now(), rows, unsent, false))
 	})
 }
 
@@ -184,16 +231,19 @@ func outsideWindow() notShown {
 	return notShown{text: "it is outside the 900-second window of a request", code: "outside-window"}
 }
 
-// classify is the one place that decides what a listed document may show. A document that no agent of d signed for tenant, or
-// whose ts is outside the stored window, has no request in its row, not even its ID, because it is the coordination service's
-// word until it verifies.
-func (a Approver) classify(ctx context.Context, v sigdoc.Verifier, d policydoc.Doc, tenant string, n int, doc *commonv1.Signed, journal func(id string) fate) (row, error) {
+// classify is the one place that decides what a listed document may show: one that no agent of d signed for tenant, or whose ts
+// is outside the stored window, has no request in its row, not even its ID. When only is set, the IDs are compared right after
+// the verification and before the window check, so that no field of a substituted request is read, and the result is
+// [ErrNotFound].
+func (a Approver) classify(ctx context.Context, v sigdoc.Verifier, d policydoc.Doc, tenant string, n int, only string, doc *commonv1.Signed, journal func(id string) fate) (row, error) {
 	req, err := agentdoc.VerifyByAnyAgent(ctx, v, d, tenant, doc.GetPayload(), doc.GetSig())
 	switch {
 	case errors.Is(err, agentdoc.ErrNoAgent):
 		return row{n: n, why: noAgent()}, nil
 	case err != nil:
 		return row{}, fmt.Errorf("a request could not be verified: %w", err)
+	case only != "" && req.ID != only:
+		return row{}, ErrNotFound
 	case agentdoc.CheckStoredWindow(req.TS, a.Admin.Now()) != nil:
 		//nolint:nilerr // the window's refusal is the row's reason, and carries the ts, which is a field
 		return row{n: n, why: outsideWindow()}, nil

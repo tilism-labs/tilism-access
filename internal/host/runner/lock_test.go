@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/tilism-labs/tilism-access/internal/flock/flocktest"
 )
 
 func TestTryLockRefusesALockFileThatIsNotARegularFileOnlyRootCanReplace(t *testing.T) {
@@ -46,4 +48,22 @@ func TestTryLockRefusesALockFileThatIsNotARegularFileOnlyRootCanReplace(t *testi
 			}
 		})
 	}
+}
+
+func TestTryLockUnlockEndsTheLockWhileAnotherDescriptorSharesTheFile(t *testing.T) {
+	var h Host
+	path := filepath.Join(dir(t), "lock")
+	unlock, err := h.TryLock(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	flocktest.ShareLock(t, path)
+	if err := unlock(); err != nil {
+		t.Fatal(err)
+	}
+	again, err := h.TryLock(path)
+	if err != nil {
+		t.Fatalf("TryLock after unlock, with a copy of the descriptor still open = %v, want the lock", err)
+	}
+	_ = again()
 }

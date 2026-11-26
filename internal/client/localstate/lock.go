@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/tilism-labs/tilism-access/internal/flock"
 )
 
 // ErrBusy is returned when another tilism command holds the lock. Its text is the whole message.
@@ -20,16 +22,8 @@ var ErrBusy = errors.New("another tilism command is changing this machine's setu
 // crash never leaves one behind.
 type lock struct{ f *os.File }
 
-// Release unlocks before it closes the file, because a close ends the lock only when no other descriptor shares the
-// open file, and a child forked at that moment holds a copy until it execs.
-func (l *lock) Release() error {
-	unlockErr := unix.Flock(int(l.f.Fd()), unix.LOCK_UN)
-	closeErr := l.f.Close()
-	if unlockErr != nil {
-		return fmt.Errorf("localstate: unlock %s: %w", l.f.Name(), unlockErr)
-	}
-	return closeErr
-}
+// Release ends the lock, then closes the file ([flock.Release]), and returns the errors of both. The lock file stays.
+func (l *lock) Release() error { return flock.Release(l.f) }
 
 // ModeLock is the lock of the mode file. A command that changes local state holds it for the whole setup.
 type ModeLock struct{ lock }

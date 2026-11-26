@@ -42,6 +42,14 @@ func TestDenyAndPendingReadTheirArguments(t *testing.T) {
 		{"pending", []string{"pending"}, ExitFailed, "this machine has no admin keys", false},
 		{"pending --json", []string{"pending", "--json"}, ExitFailed, "this machine has no admin keys", false},
 		{"pending while another command holds the lock", []string{"pending", "--json"}, ExitBusy, localstate.ErrBusy.Error(), true},
+		{"pending --request with no --no-follow", []string{"pending", "--json", "--request", id}, ExitUsage, "--request ID and --no-follow together", false},
+		{"pending --no-follow with no --request", []string{"pending", "--json", "--no-follow"}, ExitUsage, "--request ID and --no-follow together", false},
+		{"pending --request --no-follow with no --json", []string{"pending", "--request", id, "--no-follow"}, ExitUsage, "with --json", false},
+		{"pending --request of a change", []string{"pending", "--json", "--request", "c-" + strings.Repeat("ab", 16), "--no-follow"}, ExitUsage, "changes are not built yet", false},
+		{"pending --request of no ID", []string{"pending", "--json", "--request", "r-ab", "--no-follow"}, ExitUsage, "a request ID is r- and 32 lower-case hex digits", false},
+		{"pending --request with an argument", []string{"pending", "--json", "--request", id, "--no-follow", id}, ExitUsage, "pending takes no arguments", false},
+		{"pending --request --no-follow", []string{"pending", "--json", "--request", id, "--no-follow"}, ExitFailed, "this machine has no admin keys", false},
+		{"pending --request --no-follow while another command holds the lock", []string{"pending", "--json", "--request", id, "--no-follow"}, ExitBusy, localstate.ErrBusy.Error(), true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

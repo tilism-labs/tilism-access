@@ -4,13 +4,13 @@ import (
 	"context"
 	"crypto/ecdh"
 	"crypto/ecdsa"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 )
@@ -23,8 +23,8 @@ func (a Admin) OpenOwnSeal(ctx context.Context, dir string, s State, verified ag
 	if err != nil {
 		return nil, err
 	}
-	if err := s.OpensOwnSeal(device); err != nil {
-		return nil, err
+	if s.SealKeyByHelper() {
+		return a.openInHelper(ctx, s, verified, head, device, seal)
 	}
 	key, err := a.openSealKey(ctx, dir, s)
 	if err != nil {
@@ -33,22 +33,35 @@ func (a Admin) OpenOwnSeal(ctx context.Context, dir string, s State, verified ag
 	return agentdoc.OpenInvite(verified, head, device, key, seal)
 }
 
-// ErrSealOpensInHelper is a device whose seal key is its signer helper's, which never gives the private half out, so there is
-// no file here to open a seal with. Such a device makes and approves no agent invite.
-var ErrSealOpensInHelper = errors.New("this device's seal key is its signer helper's, which opens its own entry of a seal with open-seal, and this tilism does not ask it to yet (access#894), so it makes and approves no agent invite")
-
-// OpensOwnSeal is nil when this CLI can open the seal entry of device, and [ErrSealOpensInHelper] naming device when its
-// signer helper holds the seal key. The device that makes an invite runs it before it signs, so that an invite that it could
-// not approve costs no touch.
-func (s State) OpensOwnSeal(device string) error {
-	if s.SealKeyByHelper() {
-		return fmt.Errorf("%q: %w", device, ErrSealOpensInHelper)
+// openInHelper is [Admin.OpenOwnSeal] for a device whose seal key is its signer helper's. [agentdoc.OpenInviteWith] refuses
+// before the helper runs and holds the nonce that the helper answers to the invite's commitment, so a wrong one is
+// [agentdoc.ErrSeal]. Of the helper's own failures only its `Seal` is [agentdoc.ErrSeal].
+func (a Admin) openInHelper(ctx context.Context, s State, verified agentdoc.VerifiedInvite, head policydoc.Doc, device string, seal []byte) ([]byte, error) {
+	r, _ := ownReadKey(s, head)
+	key, err := names.SealKey(r.SealKey)
+	if err != nil {
+		return nil, err
 	}
-	return nil
+	open := func([]byte, []byte) ([]byte, error) {
+		g, err := a.checkedSealHelper(ctx, s, head, device)
+		if err != nil {
+			return nil, err
+		}
+		return g.OpenSeal(seal, inviteKeyOf(verified))
+	}
+	return agentdoc.OpenInviteWith(verified, head, device, key, open, seal)
+}
+
+func inviteKeyOf(verified agentdoc.VerifiedInvite) string {
+	if inv, ok := verified.Invite(); ok {
+		return inv.InviteKey
+	}
+	inv, _ := verified.DeviceInvite()
+	return inv.InviteKey
 }
 
 // openSealKey is the private half of the seal key that s records, from the sealed file in dir, as a key exchange and no
-// signer. The caller has refused a device whose seal key is its signer helper's ([State.OpensOwnSeal]).
+// signer. The caller has sent a device whose seal key is its signer helper's to [Admin.openInHelper].
 func (a Admin) openSealKey(ctx context.Context, dir string, s State) (*ecdh.PrivateKey, error) {
 	if s.SealKey == "" {
 		return nil, s.errNoSealKey(s.headThreshold())

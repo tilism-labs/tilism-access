@@ -16,6 +16,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tilism-access/internal/flock"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 )
 
@@ -141,7 +142,7 @@ func (s *Store) locked(ctx context.Context, fn func() error) (err error) {
 	if err != nil {
 		return fmt.Errorf("followerstore: %w", err)
 	}
-	defer func() { err = errors.Join(err, lock.Close()) }()
+	defer func() { err = errors.Join(err, flock.Release(lock)) }()
 	for {
 		lockErr := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB)
 		if lockErr == nil {

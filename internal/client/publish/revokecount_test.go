@@ -139,6 +139,7 @@ func TestARevocationThatTheAgentRoleCannotTakeGoesAsAnOwnerRecord(t *testing.T) 
 			w.co.endless.Store(true)
 		}, "took longer than", 1},
 		{"a list of more than 32 MiB", func(t *testing.T, w *revokeWorld) {
+			w.countLife = 10 * time.Minute
 			w.co.page = 5
 			w.junkRecords(t, 520, otherNS, func(int) []byte { return large })
 		}, "longer than 32 MiB", 1},

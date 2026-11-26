@@ -133,8 +133,8 @@ func (c *CIToken) spend(ctx context.Context, token string, now time.Time) error 
 }
 
 // lockFile takes the exclusive flock on path, waiting until ctx ends, because a blocking flock cannot be cancelled. The
-// lock ends with the returned file's close, or with the process.
-func lockFile(ctx context.Context, path string) (*os.File, error) {
+// lock ends with the returned lock's close, or with the process.
+func lockFile(ctx context.Context, path string) (*daemon.Lock, error) {
 	for {
 		f, err := daemon.TakeLock(path)
 		if !errors.Is(err, ErrLocked) {

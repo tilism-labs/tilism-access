@@ -3,7 +3,9 @@
 //! lengths, and the preimage of each pair, and decodes no document.
 
 use super::line::Line;
-use crate::batch::{FramingFault, Publish, SIGN_HOST_CERTS, publish_of, split, within_limit};
+use crate::batch::{
+    BATCH_LIMIT, FramingFault, Publish, SIGN_HOST_CERTS, publish_of, split, within_limit,
+};
 use crate::refusal::Refusal;
 use crate::wire;
 
@@ -36,7 +38,7 @@ fn framing(fault: FramingFault) -> Refusal {
 /// counts, chunks that leave no certificate, a pair whose preimage is not the one for its message, and a pair that is
 /// not a `tlmaccess-host-key` pair.
 pub(super) fn read(stdin: &[u8]) -> Result<Request<'_>, Refusal> {
-    let mut rest = within_limit(stdin).map_err(framing)?;
+    let mut rest = within_limit(stdin, BATCH_LIMIT).map_err(framing)?;
     let first = wire::read_string(&mut rest).ok_or(framing(FramingFault::CutShort))?;
     let line = Line::parse(first)?;
     let chunks = split(rest).map_err(framing)?;

@@ -451,6 +451,44 @@ do {
     expect(false, "an anchor of a 31-byte hash is not a DecodeError.Refused: \(error)")
 }
 
+// A baseline that `sign-recovery-publish` or `sign-move-publish` stored crosses both ways: `follow` answers `recovery`
+// for it until an entry with its bytes matches it, and `decode` signs nothing on it while it is unmatched (signer.md,
+// "`follow`" and "The checks"). The corpus policy stands in for the recovery or move publish, and its entry's signature
+// is never checked.
+let recoveryKinds: [(String, BaselineOrigin, BaselineOrigin)] = [
+    ("recovery", .recovery(matched: false), .recovery(matched: true)),
+    ("move", .move(matched: false), .move(matched: true)),
+]
+for (kind, unmatched, matchedOrigin) in recoveryKinds {
+    do {
+        let recovered = Baseline(head: policyHead, origin: unmatched)
+        let held = try follow(baseline: recovered, stdin: Data(), verifier: RefusingVerifier())
+        expect(held.answer == "recovery 1 \(policyHash)", "an unmatched \(kind) baseline answers \(String(describing: held.answer))")
+        let matched = try follow(baseline: recovered, stdin: anchorEntry, verifier: RefusingVerifier())
+        expect(
+            matched.answer == "policy 1 \(policyHash)"
+                && matched.baseline == Baseline(head: policyHead, origin: matchedOrigin) && !matched.moved,
+            "an entry with the \(kind) baseline's bytes answers \(String(describing: matched.answer))"
+        )
+    } catch {
+        expect(false, "follow of a \(kind) baseline threw: \(error)")
+    }
+}
+do {
+    _ = try decode(
+        subcommand: .signPublish, role: .admin, ownKey: ownKey, policy: policyHead, baselineOrigin: .recovery(matched: false),
+        tenant: nil, anchor: nil, sealPub: nil, bundles: EmptyStore(), certificateRecord: [], stdin: publishStdin
+    )
+    expect(false, "a publish on an unmatched recovery baseline was described")
+} catch DecodeError.Refused(let line) {
+    expect(
+        line == "refusing to sign this publish as a pair: the policy that this machine holds is its recovery publish at version 1, which no follow has matched to the chain yet",
+        "a publish on an unmatched recovery baseline reads \(line)"
+    )
+} catch {
+    expect(false, "a publish on an unmatched recovery baseline is not a DecodeError.Refused: \(error)")
+}
+
 // `open-seal` opens the app's own entry of a seal through the app's key agreement, so the seal key never leaves the
 // Secure Enclave (signer.md, "`seal-pub` and `open-seal`"). The seal is agentdoc.md's open vector, sealed under the
 // `invite_key` of its invite example. The agreement answers `laptop`'s encapsulated key with x(02..02 * enc), the

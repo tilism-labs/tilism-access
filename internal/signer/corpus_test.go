@@ -24,6 +24,17 @@ var signerCorpusIDs = []string{
 	"sign-host-certs-accept-one-cert",
 	"sign-host-certs-refuse-bundle-has-host-cert",
 	"sign-message-accept-policy-next",
+	"sign-move-publish-accept-old-key-signs",
+	"sign-move-publish-refuse-admin-threshold-2",
+	"sign-move-publish-refuse-head-not-previous",
+	"sign-move-publish-refuse-head-not-version-below",
+	"sign-move-publish-refuse-head-other-tenant",
+	"sign-move-publish-refuse-helper-key-in-head",
+	"sign-move-publish-refuse-helper-key-not-admin",
+	"sign-move-publish-refuse-key-list-not-the-policys",
+	"sign-move-publish-refuse-policy-not-head-plus-helper-key",
+	"sign-move-publish-refuse-signer-not-old",
+	"sign-move-publish-refuse-version-1",
 	"sign-publish-accept-bundle-host-key",
 	"sign-publish-accept-carry-listed-record-entry-and-retire-pairs",
 	"sign-publish-accept-carry-server-pair-for-listed-entry-with-of",
@@ -78,6 +89,22 @@ var recoveryCorpusIDs = []string{
 	"sign-recovery-publish-refuse-key-list-not-the-policys",
 	"sign-recovery-publish-refuse-no-recovery-key-signer",
 	"sign-recovery-publish-refuse-version-1",
+}
+
+// moveCorpusIDs are the cases of sign-move-publish, which this package does not call yet. A case that is not listed here is
+// run, so a new move case fails until it is listed or implemented.
+var moveCorpusIDs = []string{
+	"sign-move-publish-accept-old-key-signs",
+	"sign-move-publish-refuse-admin-threshold-2",
+	"sign-move-publish-refuse-head-not-previous",
+	"sign-move-publish-refuse-head-not-version-below",
+	"sign-move-publish-refuse-head-other-tenant",
+	"sign-move-publish-refuse-helper-key-in-head",
+	"sign-move-publish-refuse-helper-key-not-admin",
+	"sign-move-publish-refuse-key-list-not-the-policys",
+	"sign-move-publish-refuse-policy-not-head-plus-helper-key",
+	"sign-move-publish-refuse-signer-not-old",
+	"sign-move-publish-refuse-version-1",
 }
 
 var corpusReasons = map[string]error{"Shape": ErrShape, "PlainSSHSIG": ErrPlainSSHSIG}
@@ -258,6 +285,9 @@ func TestTheSignerCorpusHoldsGoToTheVerdictOfEachCase(t *testing.T) {
 			}
 			if slices.Contains(recoveryCorpusIDs, c.ID) {
 				t.Skip("sign-recovery-publish is not called here yet, which access#1114's implementation in internal/signer builds and which retires this skip")
+			}
+			if slices.Contains(moveCorpusIDs, c.ID) {
+				t.Skip("sign-move-publish is not called here yet, which the CLI half of access#1128 builds and which retires this skip")
 			}
 			if baseline := c.File("baseline"); baseline != nil {
 				holdBaseline(t, baseline)

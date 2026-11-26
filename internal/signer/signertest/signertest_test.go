@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	"github.com/tilism-labs/tilism-access/pkg/hostreport"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
@@ -76,6 +77,39 @@ func chunked(chunks ...[]byte) []byte {
 
 func pairOf(ns, msg string) [][]byte {
 	return [][]byte{sshsig.Preimage(ns, []byte(msg)), []byte(msg)}
+}
+
+// A request that passes the framing goes on to the seal's rules, which refuse these bytes, so its answer is a refusal and not
+// `bad open-seal framing`.
+func TestOpenSealTakesARequestOfItsCapAndNoMore(t *testing.T) {
+	key, err := Key("seal key").ECDH()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(SealKeyEnv, SealKeySetting(key))
+	sized := func(n int) []byte { return bytes.Repeat([]byte{'x'}, n) }
+	for _, row := range []struct {
+		name    string
+		stdin   []byte
+		framing bool
+	}{
+		{"a request of 9,224 bytes", chunked(sized(agentdoc.MaxSeal), sized(maxKeyLine)), false},
+		{"a request of 9,225 bytes", chunked(sized(agentdoc.MaxSeal+1), sized(maxKeyLine)), true},
+		{"a seal over its cap in a smaller request", chunked(sized(agentdoc.MaxSeal+1), sized(10)), true},
+		{"a key line over its cap in a smaller request", chunked(sized(10), sized(maxKeyLine+1)), true},
+		{"a request of 3 chunks", chunked(sized(10), sized(10), sized(10)), true},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			status, stdout, stderr := serve([]string{openSealCmd}, row.stdin)
+			framing := strings.HasPrefix(stderr, OpenSealFraming)
+			if status == 0 || stdout != "" || framing != row.framing || (!framing && !strings.HasPrefix(stderr, OpenSealRefused)) {
+				t.Errorf("a request of %d bytes: status %d, stdout %q, stderr %q; want a failure that is the framing = %v, and a refusal otherwise", len(row.stdin), status, stdout, stderr, row.framing)
+			}
+		})
+	}
+	if n := len(chunked(sized(agentdoc.MaxSeal), sized(maxKeyLine))); n != MaxOpenSeal || MaxOpenSeal != 9224 {
+		t.Errorf("the request at the caps is %d bytes and MaxOpenSeal is %d, want both 9,224", n, MaxOpenSeal)
+	}
 }
 
 func TestHelperRefusesAPlainSSHSIGOnEveryCall(t *testing.T) {

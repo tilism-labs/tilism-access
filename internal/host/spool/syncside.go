@@ -13,6 +13,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/tilism-labs/tilism-access/internal/flock"
 	"github.com/tilism-labs/tilism-access/internal/host/rootowned"
 	"github.com/tilism-labs/tilism-access/internal/host/spool/wire"
 )
@@ -121,7 +122,12 @@ func (s *SyncSide) Refresh() error {
 	return nil
 }
 
+// Close releases the sync lock and the directory descriptors. It unlocks first because a close alone leaves the lock held
+// while a forked child still has the descriptor ([flock.Unlock]).
 func (s *SyncSide) Close() {
+	if s.sync >= 0 {
+		_ = flock.Unlock(s.sync)
+	}
 	for _, fd := range []*int{&s.root, &s.outbox, &s.sync} {
 		if *fd >= 0 {
 			_ = unix.Close(*fd)

@@ -204,6 +204,12 @@ func (g *Gate) PublicKey() ssh.PublicKey { return g.signer.PublicKey() }
 // it needs no registration and no baseline.
 func (g *Gate) SealPub() (string, error) { return signer.SealPub(g.signer) }
 
+// OpenSeal is the reveal nonce that the helper behind the gate opens its own entry of seal to. It signs nothing, so it
+// needs no registration and no baseline, and the caller holds the nonce to the invite's commitment.
+func (g *Gate) OpenSeal(seal []byte, inviteKey string) ([]byte, error) {
+	return signer.OpenSeal(g.signer, seal, inviteKey)
+}
+
 // RegisterCert allows 1 signature of tbs, the to-be-signed bytes of a certificate, and refuses bytes that do not begin
 // with a certificate key type with [ErrNotCertificate]. tbs is cloned once, and the clone is both what is checked and what
 // is registered, so a caller that edits tbs meanwhile cannot register unchecked bytes.

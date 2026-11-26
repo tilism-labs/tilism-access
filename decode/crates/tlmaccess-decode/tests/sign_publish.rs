@@ -28,7 +28,7 @@ use publish_kit::{
 use sha2::{Digest, Sha256};
 use stdin::{preimage, string};
 use tlmaccess_decode::canonical::Limits;
-use tlmaccess_decode::follow::Anchor;
+use tlmaccess_decode::follow::{Anchor, Origin};
 use tlmaccess_decode::{
     BATCH_LIMIT, BundleHead, BundleTieFault, CertFault, ChainFault, Context, Decoded, FramingFault,
     KeyRole, OwnKeyFault, PolicyHead, PublishFault, Quoted, Refusal, SealKey, Subcommand,
@@ -37,6 +37,7 @@ use tlmaccess_decode::{
 
 const PAIR: &str = "refusing to sign this publish as a pair";
 const FIRST: &str = "refusing to sign the first publish";
+const UNCONFIRMED: &str = "refusing to sign: unconfirmed baseline";
 
 /// Puts the owner's login certificate last in the request.
 impl Request {
@@ -541,7 +542,7 @@ fn a_request_that_is_not_framed_as_a_publish_is_answered_bad_framing_before_anyt
         (
             "a request over the limit",
             vec![0; BATCH_LIMIT + 1],
-            FramingFault::TooLarge,
+            FramingFault::TooLarge { limit: BATCH_LIMIT },
         ),
         (
             "a last chunk that is cut short",
@@ -641,7 +642,8 @@ fn a_request_that_is_not_framed_as_a_publish_is_answered_bad_framing_before_anyt
     rows.holds(
         "the limit is written with digit grouping",
         BATCH_LIMIT == 21_045_737
-            && FramingFault::TooLarge.to_string() == "the request is longer than 21,045,737 bytes",
+            && FramingFault::TooLarge { limit: BATCH_LIMIT }.to_string()
+                == "the request is longer than 21,045,737 bytes",
     );
     rows.end();
 }
@@ -1289,6 +1291,91 @@ fn a_first_publish_is_described_once_naming_every_key_and_signs_every_document_i
         &decoded.publish_digest(),
         &None,
     );
+    rows.end();
+}
+
+/// A row of the recovery gate: its name, the subcommand and its stdin, the words that its refusals start with, and its
+/// refusal line once a `follow` matched the baseline, or `None` when it then decodes.
+type GateRow<'a> = (&'a str, Subcommand, Vec<u8>, &'a str, Option<String>);
+
+/// A kind of recovery baseline in the gate: its origin by whether a `follow` matched it, and the cause that names the
+/// publish that stored it.
+type GateKind = (fn(bool) -> Origin, &'static str);
+
+/// signer.md, "The checks" and its "Answers" row of `refusing to sign: unconfirmed baseline`: on an unmatched recovery
+/// baseline, a move baseline included, the helper signs nothing but a `sign-recovery-publish` that replaces it, so every
+/// other subcommand that signs is refused before stdin is read, with the words that signer.md gives it and 1 cause that
+/// names the baseline's version, the publish that stored it and no fork. Once a `follow` has matched the baseline, each
+/// request is held to what it is held to today. The device join is a row of `device_enrolment.rs`, `sign-host-certs` 1
+/// of `sign_host_certs.rs`, and `sign-recovery-publish`'s replacement 1 of `sign_recovery_publish.rs`.
+#[test]
+fn every_sign_is_refused_on_an_unmatched_recovery_baseline_and_held_as_today_once_a_follow_matched_it()
+ {
+    let world = World::new();
+    let (v2, _) = world.pair(&[]);
+    let v3 = next(&world.v1, &v2, 3, &[]);
+    let kinds: [GateKind; 2] = [
+        (
+            |matched| Origin::Recovery { matched },
+            "the policy that this machine holds is its recovery publish at version 2, which no follow has matched to the chain yet",
+        ),
+        (
+            |matched| Origin::Move { matched },
+            "the policy that this machine holds is its move publish at version 2, which no follow has matched to the chain yet",
+        ),
+    ];
+    let cases: [GateRow<'_>; 4] = [
+        (
+            "sign-publish of the next version",
+            Subcommand::SignPublish,
+            Request::pair(&v3, 3, &world.admin).bytes(),
+            PAIR,
+            None,
+        ),
+        (
+            "sign-first-publish",
+            Subcommand::SignFirstPublish,
+            world.first_pair().bytes(),
+            FIRST,
+            Some(format!(
+                "{FIRST}: this machine holds a policy, and a first publish has none before it"
+            )),
+        ),
+        (
+            "sign of a login certificate",
+            Subcommand::Sign {
+                message_stdin: false,
+            },
+            Login::of(&world.admin).bytes(),
+            UNCONFIRMED,
+            None,
+        ),
+        (
+            "sign --message-stdin of the next policy",
+            Subcommand::Sign {
+                message_stdin: true,
+            },
+            stdin::stdin(POLICY, v3.as_bytes()),
+            UNCONFIRMED,
+            None,
+        ),
+    ];
+    let mut rows = Rows::default();
+    for (origin, cause) in kinds {
+        for (name, subcommand, input, words, matched) in &cases {
+            let line = |matched| {
+                let context = Context::new(KeyRole::Admin, &world.admin.key(), NOW)
+                    .with_policy(head(&v2, 2))
+                    .with_baseline_origin(origin(matched));
+                decode(subcommand.clone(), &context, input)
+                    .err()
+                    .map(|refusal| refusal.to_string())
+            };
+            let name = format!("{name}, on {:?}", origin(false));
+            rows.is(&name, &line(false), &Some(format!("{words}: {cause}")));
+            rows.is(&format!("{name}, once matched"), &line(true), matched);
+        }
+    }
     rows.end();
 }
 

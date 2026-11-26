@@ -90,15 +90,17 @@ type coordinatorFake struct {
 	downApprove atomic.Bool
 	noGet       atomic.Bool
 	downPolicy  atomic.Bool
+	downGet     atomic.Bool
 
-	mu       sync.Mutex
-	policy   *commonv1.Entry
-	listed   []*ownerv1.AccessRequest
-	lists    int
-	pageSize int
-	approved map[string][]byte
-	denials  []denial
-	denyWith ownerv1.Refusal
+	mu        sync.Mutex
+	policy    *commonv1.Entry
+	listed    []*ownerv1.AccessRequest
+	getAnswer *ownerv1.AccessRequest
+	lists     int
+	pageSize  int
+	approved  map[string][]byte
+	denials   []denial
+	denyWith  ownerv1.Refusal
 }
 
 type denial struct {
@@ -153,8 +155,14 @@ func (f *coordinatorFake) GetRequest(_ context.Context, req *ownerv1.OwnerServic
 	if f.noGet.Load() {
 		return nil, connect.NewError(connect.CodeUnimplemented, "")
 	}
+	if f.downGet.Load() {
+		return nil, connect.NewError(connect.CodeUnavailable, "down")
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.getAnswer != nil {
+		return &ownerv1.OwnerServiceGetRequestResponse{Request: f.getAnswer}, nil
+	}
 	for _, listed := range f.listed {
 		if doc, err := agentdoc.DecodeRequest(listed.GetRequest().GetPayload()); err == nil && doc.ID == req.GetId() {
 			return &ownerv1.OwnerServiceGetRequestResponse{Request: listed}, nil
@@ -202,6 +210,12 @@ func (f *coordinatorFake) list(requests ...*ownerv1.AccessRequest) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.listed = requests
+}
+
+func (f *coordinatorFake) answerEveryGetWith(doc *ownerv1.AccessRequest) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.getAnswer = doc
 }
 
 func (f *coordinatorFake) paged(n int) {

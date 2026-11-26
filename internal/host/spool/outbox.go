@@ -18,6 +18,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tilism-access/internal/flock"
 	"github.com/tilism-labs/tilism-access/internal/host/spool/wire"
 )
 
@@ -96,7 +97,7 @@ func (s *Spool) LockReports(ctx context.Context) (unlock func(), err error) {
 	for {
 		err := unix.Flock(s.state, unix.LOCK_EX|unix.LOCK_NB)
 		if err == nil {
-			return func() { _ = unix.Flock(s.state, unix.LOCK_UN) }, nil
+			return func() { _ = flock.Unlock(s.state) }, nil
 		}
 		if !errors.Is(err, unix.EWOULDBLOCK) {
 			return nil, fmt.Errorf("spool: lock reports: %w", err)

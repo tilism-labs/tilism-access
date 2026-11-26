@@ -403,10 +403,10 @@ func TestTheAnswerToTheJoinDecidesWhetherTheCodeIsShown(t *testing.T) {
 		gets    []getStep
 		wantErr error
 	}{
-		{"stored, with an ed25519 key", keysByType["ed25519"], []joinStep{joinStored}, []getStep{getApproved}, nil},
-		{"stored, with an ECDSA key", keysByType["ecdsa"], []joinStep{joinStored}, []getStep{getApproved}, nil},
-		{"a duplicate of the stored join", keysByType["ed25519"], []joinStep{joinDuplicate}, []getStep{getApproved}, nil},
-		{"stale, and the invite is joined", keysByType["ed25519"], []joinStep{joinRefused(ownerv1.Refusal_REFUSAL_STALE)}, []getStep{getJoined, getApproved}, nil},
+		{"stored, with an ed25519 key", keysByType["ed25519"], []joinStep{joinStored}, []getStep{getJoined, getApproved}, nil},
+		{"stored, with an ECDSA key", keysByType["ecdsa"], []joinStep{joinStored}, []getStep{getJoined, getApproved}, nil},
+		{"a duplicate of the stored join", keysByType["ed25519"], []joinStep{joinDuplicate}, []getStep{getJoined, getApproved}, nil},
+		{"stale, and the invite is joined", keysByType["ed25519"], []joinStep{joinRefused(ownerv1.Refusal_REFUSAL_STALE)}, []getStep{getJoined, getJoined, getApproved}, nil},
 		{"stale, and the invite is approved already", keysByType["ed25519"], []joinStep{joinRefused(ownerv1.Refusal_REFUSAL_STALE)}, []getStep{getApproved}, ErrAlreadyApproved},
 		{"stale, and the invite has expired", keysByType["ed25519"], []joinStep{joinRefused(ownerv1.Refusal_REFUSAL_STALE)}, []getStep{{state: ownerv1.InviteState_INVITE_STATE_EXPIRED}}, ErrTokenExpired},
 		{"a refused token and a refused read", keysByType["ed25519"], []joinStep{joinAuth}, []getStep{getAuth}, ErrTokenExpired},
@@ -671,14 +671,15 @@ func TestTheAgentShowsACodeOnlyForARevealThatMeetsItsCommitment(t *testing.T) {
 		name    string
 		invite  []byte
 		gets    []getStep
-		bounds  bounds
 		wantErr error
 		shows   *ownerv1.InviteReveal
+		reads   int
 	}{
 		{name: "the invite bytes are not the token's INVITE_HASH", wantErr: bundle.ErrChain,
 			gets: []getStep{{state: ownerv1.InviteState_INVITE_STATE_JOINED, reveals: laptopFirst, payload: inviteFor(t, tenantID, life-1)}}},
-		{name: "the invite bytes are over 4,096", bounds: bounds{maxStateCalls: 2}, wantErr: ErrStateUnread,
+		{name: "the invite bytes are over 4,096", wantErr: ErrBadAnswer, reads: 1,
 			gets: []getStep{{state: ownerv1.InviteState_INVITE_STATE_JOINED, reveals: laptopFirst, payload: bytes.Repeat([]byte("x"), agentdoc.MaxInvite+1)}}},
+		{name: "an invite approved already when its reveal is first served", gets: []getStep{{state: ownerv1.InviteState_INVITE_STATE_APPROVED, reveals: laptopFirst}}},
 		{name: "the invite is the token's bytes for another tenant", invite: inviteFor(t, otherTenant, life), gets: []getStep{getJoined}, wantErr: bundle.ErrScope},
 		{name: "no reveal yet, then laptop's", gets: []getStep{joined(), joined(laptopReveal), approved}, shows: laptopReveal},
 		{name: "the first reveal names a device that commits lacks", gets: []getStep{joined(tablet, laptopReveal)}, wantErr: agentdoc.ErrCommit},
@@ -694,10 +695,17 @@ func TestTheAgentShowsACodeOnlyForARevealThatMeetsItsCommitment(t *testing.T) {
 				invite = inviteFor(t, tenantID, life)
 			}
 			w := agentWorldOf(t, edSigner(t, 9), invite, []joinStep{joinStored}, row.gets)
-			w.bounds = row.bounds
 			_, err := w.join()
 			if !errors.Is(err, row.wantErr) || (row.wantErr == nil) != (err == nil) {
 				t.Fatalf("got %v, want %v", err, row.wantErr)
+			}
+			if row.reads != 0 {
+				unlock := w.fake.locked()
+				reads := w.fake.nGets
+				unlock()
+				if reads != row.reads {
+					t.Errorf("the run read GetInvite %d times, want %d", reads, row.reads)
+				}
 			}
 			want := ""
 			if row.shows != nil {

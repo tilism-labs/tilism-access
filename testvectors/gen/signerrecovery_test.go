@@ -12,7 +12,13 @@ import (
 	"github.com/tilism-labs/tilism-access/testvectors"
 )
 
-func recoveryChunks(t *testing.T, stdin []byte) (chunks [][]byte, sigs [][]byte) {
+const (
+	recoveryChunkCount = 5
+	moveChunkCount     = 6
+	moveHeadChunk      = 4
+)
+
+func requestChunks(t *testing.T, stdin []byte, n int) (chunks [][]byte, sigs [][]byte) {
 	t.Helper()
 	split := func(b []byte) [][]byte {
 		var out [][]byte
@@ -25,13 +31,28 @@ func recoveryChunks(t *testing.T, stdin []byte) (chunks [][]byte, sigs [][]byte)
 		}
 		return out
 	}
-	if chunks = split(stdin); len(chunks) != 5 {
-		t.Fatalf("the request has %d chunks; want the pair's 4 and the chunk of signatures", len(chunks))
+	if chunks = split(stdin); len(chunks) != n {
+		t.Fatalf("the request has %d chunks; want %d, the last the chunk of signatures", len(chunks), n)
 	}
-	return chunks, split(chunks[4])
+	return chunks, split(chunks[n-1])
 }
 
-func TestEveryRecoveryRowIsRefusedForItsOwnGuard(t *testing.T) {
+type signaturesGuards struct {
+	threshold  uint64
+	version    uint64
+	helperKey  bool
+	policyList bool
+}
+
+type signaturesFixture struct {
+	rows   []signerRow
+	corpus map[string][]byte
+	helper string
+	kit    *carryKit
+}
+
+func newSignaturesFixture(t *testing.T) signaturesFixture {
+	t.Helper()
 	g := &gen{root: ".."}
 	rows, err := g.signerRows()
 	if err != nil {
@@ -41,7 +62,10 @@ func TestEveryRecoveryRowIsRefusedForItsOwnGuard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	helper := string(bytes.TrimSpace(helperPub))
+	k, err := g.newSignerKit()
+	if err != nil {
+		t.Fatal(err)
+	}
 	cases, err := testvectors.LoadSigner()
 	if err != nil {
 		t.Fatal(err)
@@ -50,69 +74,89 @@ func TestEveryRecoveryRowIsRefusedForItsOwnGuard(t *testing.T) {
 	for _, c := range cases {
 		corpus[c.ID] = c.File("stdin")
 	}
+	return signaturesFixture{rows: rows, corpus: corpus, helper: string(bytes.TrimSpace(helperPub)), kit: newCarryKit(k)}
+}
+
+// hold holds the checked-in stdin of row id to the row's bytes, so that a rerun repeats the signatures, and holds the row's
+// policy and key list to want.
+func (f signaturesFixture) hold(t *testing.T, id string, n int, want signaturesGuards) (policydoc.Doc, [][]byte, [][]byte) {
+	t.Helper()
+	var stdin []byte
+	for _, r := range f.rows {
+		if r.id == id {
+			stdin = r.stdin
+		}
+	}
+	if stdin == nil {
+		t.Fatal("no row has this id")
+	}
+	if !bytes.Equal(f.corpus[id], stdin) {
+		t.Error("the checked-in stdin is not the bytes that the row builds")
+	}
+	chunks, sigs := requestChunks(t, stdin, n)
+	draft, err := policydoc.ParseDraft(chunks[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := draft.DraftDoc()
+	if doc.AdminThreshold != want.threshold {
+		t.Errorf("admin_threshold = %d; want %d", doc.AdminThreshold, want.threshold)
+	}
+	if doc.Version != want.version {
+		t.Errorf("version = %d; want %d", doc.Version, want.version)
+	}
+	if got := hasAdminKey(doc, f.helper); got != want.helperKey {
+		t.Errorf("the helper's key is an admin key: %t; want %t", got, want.helperKey)
+	}
+	policyList, err := policydoc.EncodeKeyList(policydoc.NewKeyList(doc, policydoc.Hash(chunks[1])))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := bytes.Equal(policyList, chunks[3]); got != want.policyList {
+		t.Errorf("the key list is the policy's: %t; want %t", got, want.policyList)
+	}
+	return doc, chunks, sigs
+}
+
+func hasAdminKey(doc policydoc.Doc, line string) bool {
+	for _, k := range doc.AdminKeys.All() {
+		if k.Key == line {
+			return true
+		}
+	}
+	return false
+}
+
+func parseKeys(t *testing.T, lines []string) []ssh.PublicKey {
+	t.Helper()
+	keys := make([]ssh.PublicKey, 0, len(lines))
+	for _, line := range lines {
+		pk, _, _, _, err := ssh.ParseAuthorizedKey([]byte(line))
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys = append(keys, pk)
+	}
+	return keys
+}
+
+func TestEveryRecoveryRowIsRefusedForItsOwnGuard(t *testing.T) {
+	f := newSignaturesFixture(t)
 	for _, want := range []struct {
-		id         string
-		signed     bool
-		threshold  uint64
-		version    uint64
-		helperKey  bool
-		policyList bool
+		id     string
+		signed bool
+		signaturesGuards
 	}{
-		{id: "sign-recovery-publish-accept-recovery-key-signs", signed: true, threshold: 1, version: 2, helperKey: true, policyList: true},
-		{id: "sign-recovery-publish-refuse-no-recovery-key-signer", signed: false, threshold: 1, version: 2, helperKey: true, policyList: true},
-		{id: "sign-recovery-publish-refuse-admin-threshold-2", signed: true, threshold: 2, version: 2, helperKey: true, policyList: true},
-		{id: "sign-recovery-publish-refuse-version-1", signed: true, threshold: 1, version: 1, helperKey: true, policyList: true},
-		{id: "sign-recovery-publish-refuse-helper-key-not-admin", signed: true, threshold: 1, version: 2, helperKey: false, policyList: true},
-		{id: "sign-recovery-publish-refuse-key-list-not-the-policys", signed: true, threshold: 1, version: 2, helperKey: true, policyList: false},
+		{"sign-recovery-publish-accept-recovery-key-signs", true, signaturesGuards{1, 2, true, true}},
+		{"sign-recovery-publish-refuse-no-recovery-key-signer", false, signaturesGuards{1, 2, true, true}},
+		{"sign-recovery-publish-refuse-admin-threshold-2", true, signaturesGuards{2, 2, true, true}},
+		{"sign-recovery-publish-refuse-version-1", true, signaturesGuards{1, 1, true, true}},
+		{"sign-recovery-publish-refuse-helper-key-not-admin", true, signaturesGuards{1, 2, false, true}},
+		{"sign-recovery-publish-refuse-key-list-not-the-policys", true, signaturesGuards{1, 2, true, false}},
 	} {
 		t.Run(want.id, func(t *testing.T) {
-			var stdin []byte
-			for _, r := range rows {
-				if r.id == want.id {
-					stdin = r.stdin
-				}
-			}
-			if stdin == nil {
-				t.Fatal("no row has this id")
-			}
-			if !bytes.Equal(corpus[want.id], stdin) {
-				t.Error("the checked-in stdin is not the bytes that the row builds")
-			}
-			chunks, sigs := recoveryChunks(t, stdin)
-			draft, err := policydoc.ParseDraft(chunks[1])
-			if err != nil {
-				t.Fatal(err)
-			}
-			doc := draft.DraftDoc()
-			if doc.AdminThreshold != want.threshold {
-				t.Errorf("admin_threshold = %d; want %d", doc.AdminThreshold, want.threshold)
-			}
-			if doc.Version != want.version {
-				t.Errorf("version = %d; want %d", doc.Version, want.version)
-			}
-			helperKey := false
-			for _, k := range doc.AdminKeys.All() {
-				helperKey = helperKey || k.Key == helper
-			}
-			if helperKey != want.helperKey {
-				t.Errorf("the helper's key is an admin key: %t; want %t", helperKey, want.helperKey)
-			}
-			policyList, err := policydoc.EncodeKeyList(policydoc.NewKeyList(doc, policydoc.Hash(chunks[1])))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if bytes.Equal(policyList, chunks[3]) != want.policyList {
-				t.Errorf("the key list is the policy's: %t; want %t", !want.policyList, want.policyList)
-			}
-			var recovery []ssh.PublicKey
-			for _, line := range doc.RecoveryKeys() {
-				pk, _, _, _, err := ssh.ParseAuthorizedKey([]byte(line))
-				if err != nil {
-					t.Fatal(err)
-				}
-				recovery = append(recovery, pk)
-			}
-			passed, err := sshsig.CheckAll(recovery, policydoc.Namespace, chunks[1], sigs, 1)
+			doc, chunks, sigs := f.hold(t, want.id, recoveryChunkCount, want.signaturesGuards)
+			passed, err := sshsig.CheckAll(parseKeys(t, doc.RecoveryKeys()), policydoc.Namespace, chunks[1], sigs, 1)
 			if want.signed && (err != nil || passed != 1) {
 				t.Errorf("CheckAll = %d, %v; want the 1 signature of the policy's recovery key", passed, err)
 			}

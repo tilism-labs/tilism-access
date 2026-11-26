@@ -4,7 +4,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use crate::bundles::{BundleStore, Bundles};
-use crate::follow::{Anchor, Origin};
+use crate::follow::{Anchor, Origin, SecondVerifier, Verifier};
 use crate::head::{BundleHead, PolicyHead};
 use crate::key_line::KeyLine;
 use crate::names::check_tenant_uuid;
@@ -44,6 +44,17 @@ pub enum Subcommand {
     /// full (signer.md, "`sign-first-publish`"), at most [`crate::BATCH_LIMIT`] bytes. It needs the admin key and no
     /// stored policy.
     SignFirstPublish,
+    /// `sign-recovery-publish`. Stdin is the 4 chunks of the pair and 1 chunk of the policy's signatures that `tilism`
+    /// holds, and nothing after them (signer.md, "`sign-recovery-publish`"), at most [`crate::RECOVERY_LIMIT`] bytes. It
+    /// needs the admin key, no anchor, either no stored policy or an unmatched recovery or move baseline given with its
+    /// origin, and the app's second check ([`Context::with_second_verifier`]). It signs the policy and the key list.
+    ///
+    /// The app refuses the call while another `sign-recovery-publish`, a `read-token` or a `sign-first-publish` is open,
+    /// and checks again in 1 step with the store that it holds no anchor and the same baseline as when the call started,
+    /// still unmatched. It then stores the decoded head as [`Origin::Recovery`] with `matched: false`, in place of any
+    /// unmatched recovery baseline and at whatever version, which its no-downgrade rule must allow, because nothing
+    /// verified the baseline that it replaces (signer.md, "`sign-recovery-publish`").
+    SignRecoveryPublish,
     /// `sign-host-certs`. Stdin is the request line, the 4 chunks of the policy pair of the `sign-publish` that follows,
     /// its n bundles with no `host_cert`, its k host-key pairs and the bytes to sign of each host certificate, at most
     /// [`crate::BATCH_LIMIT`] bytes. It needs the admin key and the policy that this machine last signed or followed.
@@ -52,9 +63,10 @@ pub enum Subcommand {
     /// state, so the app refuses a nonce it has seen, and spends the nonce before it shows the approval.
     SignHostCerts,
     /// `forget-first-publish <hash>`, where `hash` is the argument as the caller was given it. Stdin is not read. It
-    /// needs the admin key and the policy that this machine last signed, which must be version 1, have this hash and be
-    /// one that this Mac signed and no `follow` saw published ([`Context::with_baseline_origin`]), and it signs
-    /// nothing: the answer holds the approval and no document to sign.
+    /// needs the admin key and the policy that this machine holds, which must have this hash and either be a recovery
+    /// or move baseline, matched or not, or be version 1 and one that this Mac signed and no `follow` saw published
+    /// ([`Context::with_baseline_origin`]), and it signs nothing: the answer holds the approval and no document to sign.
+    /// It and `sign-recovery-publish` are the only subcommands that run on an unmatched recovery or move baseline.
     ForgetFirstPublish { hash: String },
 }
 
@@ -78,8 +90,9 @@ pub struct Context {
     /// given and holds the head to what it can check from the head itself. A key list is signed only as the list of
     /// this policy, so with `None` a key list is refused.
     pub policy: Option<PolicyHead>,
-    /// How the app came to hold `policy`, which only `forget-first-publish` reads. Private, so that the only way to set
-    /// it is [`Context::with_baseline_origin`].
+    /// How the app came to hold `policy`, which `forget-first-publish` and `sign-recovery-publish` read, and which
+    /// refuses every other subcommand while it is an unmatched recovery or move baseline. Private, so that the only way
+    /// to set it is [`Context::with_baseline_origin`].
     baseline_origin: Option<Origin>,
     /// The coordinator's ID of the tenant that this device is enrolled in, which is also the `tenant` of every policy
     /// document (README.md, "Terms"). The stored policy's own `tenant` binds a token when there is one, and this binds
@@ -100,6 +113,9 @@ pub struct Context {
     /// The helper's `seal-pub` answer, which a document's own `seal_key` is held to. Private, so that the only way to
     /// set it is [`Context::with_seal_pub`].
     seal_pub: Option<SealKey>,
+    /// The app's second check of a signature (sshsig.md, "The second check"). Private, so that the only way to set it
+    /// is [`Context::with_second_verifier`].
+    second_verifier: Option<Verifier>,
 }
 
 /// What a document may give this device's own read key as its `seal_key`, besides the `seal-pub` answer (signer.md,
@@ -129,6 +145,7 @@ impl Context {
             certificate_record: Vec::new(),
             anchor: None,
             seal_pub: None,
+            second_verifier: None,
         }
     }
 
@@ -183,9 +200,12 @@ impl Context {
 
     /// The same call with `origin` as how the app came to hold the policy of [`Context::with_policy`], which is what it
     /// stores with that baseline for `follow` (see [`crate::follow::Baseline`]). `forget-first-publish` refuses a baseline
-    /// unless `origin` says that this Mac signed it and no `follow` has matched it since. With no origin it refuses,
-    /// because the baseline may be one that `follow` took from an anchor, so the app gives the origin whenever it holds
-    /// a policy.
+    /// unless `origin` says that `sign-recovery-publish` or `sign-move-publish` stored it, or that this Mac signed it and
+    /// no `follow` has matched it since. `sign-recovery-publish` refuses a baseline unless `origin` says that it is an
+    /// unmatched recovery or move baseline. With no origin both refuse, because the baseline may be one that `follow`
+    /// took from an anchor, so the app gives the origin whenever it holds a policy. While `origin` is an unmatched
+    /// recovery or move baseline, every other subcommand is refused before stdin is read, whatever the key (signer.md,
+    /// "The checks"). The origin is read only with a policy.
     #[must_use]
     pub fn with_baseline_origin(mut self, origin: Origin) -> Self {
         self.baseline_origin = Some(origin);
@@ -257,6 +277,21 @@ impl Context {
             _ => false,
         };
         is(Some(answer)) || matches!(rule, SealRule::AnswerOrKept(kept) if is(kept))
+    }
+
+    /// The same call with `verifier` as the app's second check of a signature (sshsig.md, "The second check"), which
+    /// `sign-recovery-publish` runs on each signature of the policy that its own check accepts, before it takes the
+    /// policy as this device's first baseline. With none, a `sign-recovery-publish` refuses with `CannotVerify`, because
+    /// a check that did not run says nothing of a signature.
+    #[must_use]
+    pub fn with_second_verifier(mut self, verifier: Arc<dyn SecondVerifier>) -> Self {
+        self.second_verifier = Some(Verifier::new(verifier));
+        self
+    }
+
+    /// The check of [`Context::with_second_verifier`], or `None` when the caller gave none.
+    pub(crate) fn second_verifier(&self) -> Option<&dyn SecondVerifier> {
+        self.second_verifier.as_ref().map(Verifier::check)
     }
 
     /// The tenant ID that [`Context::with_tenant`] set, or `None` when the caller gave none.

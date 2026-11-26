@@ -292,7 +292,7 @@ func TestAddAgentPublishesAKeyOnlyAfterItsCodeMatchedAndAnswersEachRefusalWithTh
 					return &ownerv1.RevealInviteResponse{Verdict: ownerv1.UploadVerdict_UPLOAD_VERDICT_REFUSED, Refusal: &stale}
 				}
 			}},
-		{name: "the invite was made by the previous binary, with no seal", typed: right, answer: "y\n", wantErr: join.ErrUnsealed, wantText: "answer y to cancel it",
+		{name: "the service serves the invite with no seal", typed: right, answer: "y\n", wantErr: join.ErrUnsealed, wantText: "answer y to cancel it",
 			onJoined: func(*testing.T, *inviteWorld) func(held, served *ownerv1.StoredInvite) error {
 				return func(held, served *ownerv1.StoredInvite) error {
 					held.Seal, served.Seal = nil, nil

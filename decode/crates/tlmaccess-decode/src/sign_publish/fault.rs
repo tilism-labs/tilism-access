@@ -1,12 +1,29 @@
-//! The rules of `sign-publish` and `sign-first-publish` that no 1 document breaks (signer.md, "The checks", "Bundles"
-//! and "Host-key pairs"). The rules of a document are the refusals of that document's reader, and a request refused for
+//! The rules of `sign-publish`, `sign-first-publish` and `sign-recovery-publish` that no 1 document breaks (signer.md,
+//! "The checks", "Bundles", "Host-key pairs" and "`sign-recovery-publish`"). The rules of a document are the refusals of that document's reader, and a request refused for
 //! any of them answers with the words of its subcommand in front.
 
 use std::fmt;
 
+use crate::follow::SignatureFault;
 use crate::policy::describe::need::Shortfall;
 use crate::show::counted;
 use crate::text::Quoted;
+
+/// The call that gives this device a first baseline from a publish that adds its key, which the faults that such calls
+/// share name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecoveryCall {
+    /// `sign-recovery-publish`.
+    Recovery,
+}
+
+impl fmt::Display for RecoveryCall {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Recovery => "recovery publish",
+        })
+    }
+}
 
 /// What a `sign-publish` request breaks that is a rule of the request and no fault of a document.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,8 +53,8 @@ pub enum PublishFault {
     /// The helper answers `seal-pub`, and the policy gives this device's own read key a `seal_key` that is neither the
     /// one of the baseline, which `baseline` is the version of, nor the answer. An absent one is a value.
     SealKeyNotKept { baseline: u64 },
-    /// The helper answers `seal-pub`, and the first policy gives this device's own read key no `seal_key` or another
-    /// one than the answer.
+    /// The helper answers `seal-pub`, and a first or recovery policy gives this device's own read key no `seal_key` or
+    /// another one than the answer.
     SealKeyNotAnswered,
     /// The request carries more bundles than the policy has servers.
     TooManyBundles { bundles: usize, servers: usize },
@@ -57,6 +74,30 @@ pub enum PublishFault {
     HostCertSignature { server: Quoted },
     /// A bundle's `host_cert` is in the record and verifies, and its key ID is not the bundle's server.
     HostCertServer { server: Quoted },
+    /// The policy that this machine holds is an unmatched recovery baseline, at the version `baseline`, which every sign
+    /// refuses until a `follow` matches it (signer.md, "The checks"). It is the cause of that refusal for `sign` and for
+    /// every batch, and names no fork, because nothing says that the chain holds another version there.
+    UnconfirmedRecovery { baseline: u64 },
+    /// [`PublishFault::UnconfirmedRecovery`] for a move baseline, which names the move publish that stored it (signer.md,
+    /// "Notation").
+    UnconfirmedMove { baseline: u64 },
+    /// `call` while this device holds the anchor of a device invite, which is the only first baseline that it may take
+    /// then (signer.md, "`sign-recovery-publish`", step 2).
+    RecoveryAnchorHeld { call: RecoveryCall },
+    /// `call` while this device holds a policy that is not an unmatched recovery baseline, which is the only policy that
+    /// `call` may replace.
+    RecoveryBaselineHeld { call: RecoveryCall },
+    /// `call` while this device holds a policy and the app gave no origin for it, so nothing says whether `call` may
+    /// replace it.
+    RecoveryNoOrigin { call: RecoveryCall },
+    /// The policy of `call` is at version 1, which only `sign-first-publish` signs.
+    RecoveryVersion1 { call: RecoveryCall },
+    /// The policy of `call` has an `admin_threshold` of `threshold`, and it must be 1, so that the helper's signature with
+    /// the 1 that the request carries can publish it.
+    RecoveryThreshold { call: RecoveryCall, threshold: u64 },
+    /// The policy's chunk of signatures holds no signature by a recovery key of the policy that both checks of sshsig.md
+    /// accept, for the reason `fault`.
+    RecoverySignature(SignatureFault),
 }
 
 impl From<Shortfall> for PublishFault {
@@ -145,6 +186,54 @@ impl fmt::Display for PublishFault {
                 f,
                 "the host certificate of the bundle for {server} has a key ID that is not {server}, which is the name of its server"
             ),
+            Self::UnconfirmedRecovery { baseline } => write!(
+                f,
+                "the policy that this machine holds is its recovery publish at version {baseline}, which no follow has matched to the chain yet"
+            ),
+            Self::UnconfirmedMove { baseline } => write!(
+                f,
+                "the policy that this machine holds is its move publish at version {baseline}, which no follow has matched to the chain yet"
+            ),
+            Self::RecoveryAnchorHeld { .. }
+            | Self::RecoveryBaselineHeld { .. }
+            | Self::RecoveryNoOrigin { .. }
+            | Self::RecoveryVersion1 { .. }
+            | Self::RecoveryThreshold { .. }
+            | Self::RecoverySignature(_) => self.fmt_recovery(f),
+        }
+    }
+}
+
+impl PublishFault {
+    /// The texts of the faults of a call that gives this device a first baseline, which [`fmt::Display`] hands here.
+    fn fmt_recovery(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::RecoveryAnchorHeld { call } => write!(
+                f,
+                "this device holds the anchor of a device invite, and a {call} gives no first baseline beside it"
+            ),
+            Self::RecoveryBaselineHeld { call } => write!(
+                f,
+                "this device holds a policy that is no unmatched recovery baseline, and a {call} replaces only that"
+            ),
+            Self::RecoveryNoOrigin { call } => write!(
+                f,
+                "this device holds a policy and does not say how it came to hold it, so a {call} can't tell whether it may replace it"
+            ),
+            Self::RecoveryVersion1 { call } => write!(
+                f,
+                "the {call} is at version 1, and it must be at version 2 or later"
+            ),
+            Self::RecoveryThreshold { call, threshold } => write!(
+                f,
+                "the {call} has an admin_threshold of {threshold}, and it must be 1"
+            ),
+            Self::RecoverySignature(fault) => write!(
+                f,
+                "the policy's chunk of signatures holds no signature of its recovery keys that both checks accept, {fault}"
+            ),
+            // Display writes every other fault itself.
+            _ => Ok(()),
         }
     }
 }

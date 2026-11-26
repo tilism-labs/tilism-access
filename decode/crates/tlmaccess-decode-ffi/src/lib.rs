@@ -484,9 +484,11 @@ fn unix_seconds(at: SystemTime) -> Result<i64, core::Refusal> {
 /// `policy` that is not what its hash and version say.
 ///
 /// `baseline_origin` is how the app came to hold `policy` (the `origin` of its stored [`Baseline`]), or `None` when it
-/// says nothing of it. Only `forget-first-publish` reads it, and it forgets only a baseline that this Mac signed and no
-/// `follow` has matched. It refuses one that `follow` took, from the coordinator or from an anchor, and it refuses
-/// `None`, so the app gives the origin whenever it holds a policy.
+/// says nothing of it. `forget-first-publish` forgets only a recovery or move baseline, matched or not, or a version 1
+/// that this Mac signed and no `follow` has matched. It refuses one that `follow` took, from the coordinator or from an
+/// anchor, and it refuses `None`, so the app gives the origin whenever it holds a policy. While it is
+/// [`BaselineOrigin::Recovery`] or [`BaselineOrigin::Move`] with `matched` false, every subcommand but
+/// `forget-first-publish` is refused before `stdin` is read, whatever the key.
 ///
 /// `tenant` is the coordinator's ID of the tenant that this device is enrolled in, a UUID of 36 bytes in lower case, or
 /// `None` when the app has none. A read or call token is signed only for the tenant of the `policy` when there is one,
@@ -598,6 +600,13 @@ pub enum BaselineOrigin {
         before: Option<PolicyHead>,
         matched: bool,
     },
+    /// A version that this Mac signed by `sign-recovery-publish`, which has no baseline before it. `matched` is whether
+    /// an entry of a `follow` has had its bytes since. While it is `false`, [`decode`] refuses every subcommand but
+    /// `forget-first-publish`, and [`follow`] answers `recovery` and moves only once an entry with its bytes matches it.
+    Recovery { matched: bool },
+    /// A version that this Mac signed by `sign-move-publish`, which has no baseline before it. It is held as
+    /// [`BaselineOrigin::Recovery`] is, and `forget-first-publish` and the refusals of a sign name the move publish.
+    Move { matched: bool },
 }
 
 /// The policy that the app holds as its baseline and how it came to hold it, which the app gives to [`follow`] and stores
@@ -616,6 +625,8 @@ impl From<&core::follow::Origin> for BaselineOrigin {
                 before: before.as_ref().map(PolicyHead::from),
                 matched: *matched,
             },
+            core::follow::Origin::Recovery { matched } => Self::Recovery { matched: *matched },
+            core::follow::Origin::Move { matched } => Self::Move { matched: *matched },
         }
     }
 }
@@ -630,6 +641,8 @@ impl TryFrom<BaselineOrigin> for core::follow::Origin {
                 before: before.map(core::PolicyHead::try_from).transpose()?,
                 matched,
             },
+            BaselineOrigin::Recovery { matched } => Self::Recovery { matched },
+            BaselineOrigin::Move { matched } => Self::Move { matched },
         })
     }
 }
@@ -898,7 +911,8 @@ pub struct FollowResult {
     /// and drops the anchor that it held, whether or not `refusal` is set. It is `None` when the call started from a
     /// baseline or took no policy.
     pub from_anchor: Option<Anchor>,
-    /// The answer line, `policy <version> <hash>`, `anchor <version> <hash>` or `policy none`, with no line feed.
+    /// The answer line, `policy <version> <hash>`, `recovery <version> <hash>` for an unmatched recovery baseline,
+    /// `anchor <version> <hash>` or `policy none`, with no line feed.
     pub answer: Option<String>,
     /// The core's refusal text, which is signer.md's.
     pub refusal: Option<String>,
@@ -1331,6 +1345,58 @@ mod tests {
             core::follow::Baseline::try_from(short_before),
             Err(core::Refusal::StoredPolicy(core::StoredFault::HashLength))
         );
+    }
+
+    #[test]
+    fn every_baseline_origin_crosses_the_boundary_as_the_cores_and_back() {
+        let head = PolicyHead {
+            version: 1,
+            hash: vec![0xab; 32],
+            document: b"{}".to_vec(),
+        };
+        let core_head = core::PolicyHead::try_from(head.clone()).expect("a head of a 32-byte hash");
+        // The first 2 are what the previous app binary stored, which convert as they always did.
+        let rows = [
+            (BaselineOrigin::Followed, core::follow::Origin::Followed),
+            (
+                BaselineOrigin::Signed {
+                    before: Some(head),
+                    matched: false,
+                },
+                core::follow::Origin::Signed {
+                    before: Some(core_head),
+                    matched: false,
+                },
+            ),
+            (
+                BaselineOrigin::Recovery { matched: false },
+                core::follow::Origin::Recovery { matched: false },
+            ),
+            (
+                BaselineOrigin::Recovery { matched: true },
+                core::follow::Origin::Recovery { matched: true },
+            ),
+            (
+                BaselineOrigin::Move { matched: false },
+                core::follow::Origin::Move { matched: false },
+            ),
+            (
+                BaselineOrigin::Move { matched: true },
+                core::follow::Origin::Move { matched: true },
+            ),
+        ];
+        for (given, want) in rows {
+            assert_eq!(
+                core::follow::Origin::try_from(given.clone()).as_ref(),
+                Ok(&want),
+                "{given:?} into the core"
+            );
+            assert_eq!(
+                BaselineOrigin::from(&want),
+                given,
+                "{want:?} out of the core"
+            );
+        }
     }
 
     #[test]

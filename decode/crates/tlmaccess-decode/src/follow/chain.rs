@@ -1,5 +1,5 @@
-//! Steps 3 and 4 of `follow`: the walk of the policy chain from the baseline, and the replacement of this Mac's own
-//! unpublished version (signer.md, "`follow`").
+//! Steps 3 and 4 of `follow`: the walk of the policy chain from the baseline, the replacement of this Mac's own
+//! unpublished version, and the hold on an unmatched recovery baseline (signer.md, "`follow`").
 //!
 //! An entry moves the baseline only after `advance` has admitted it under the admin keys of the baseline before it,
 //! verified it again under those and its own, in both checks, and held it to what `policydoc.md`'s "Following the chain"
@@ -49,14 +49,21 @@ impl<'a> Held<'a> {
                 before: Some(before),
                 matched: false,
             } if self.stored.head().version() >= 2 => Some(before),
+            // A recovery or move baseline has no baseline before it to check a replacement against.
             _ => None,
         }
     }
 
     /// Records that an entry has the baseline's hash, which is this helper's own version as the coordinator holds it.
     fn match_entry(&mut self) {
-        if let Origin::Signed { matched, .. } = &mut self.origin {
-            *matched = true;
+        // No catch-all, so that a new origin has to say whether a match marks it.
+        match &mut self.origin {
+            Origin::Signed { matched, .. }
+            | Origin::Recovery { matched }
+            | Origin::Move { matched } => {
+                *matched = true;
+            }
+            Origin::Followed => {}
         }
     }
 }
@@ -115,6 +122,14 @@ fn take(
     match place(held.stored.head(), entry.document) {
         Place::Held => held.match_entry(),
         Place::Below => {}
+        // Step 4: the baseline's own admin keys hold the recovery key that signed it, so no version that they verify
+        // shows that the chain holds it, and with nothing before it a fork can't be told from a publish that never
+        // landed. Only an entry with its own bytes ends the hold.
+        Place::Fork | Place::Ahead if held.origin.is_unmatched_recovery() => {
+            return Err(FollowRefusal::UnconfirmedRecovery {
+                version: held.stored.head().version(),
+            });
+        }
         Place::Fork => replace(progress, entry, verifier)?,
         Place::Ahead => {
             let version = next_version(held.stored.head());

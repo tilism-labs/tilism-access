@@ -11,9 +11,11 @@
 //! 3. `chain` walks the policy entries from the baseline, verifying each with the admin keys of the version before it.
 //!    The baseline moves to an entry only after both checks of its signatures, the decoder's own and the app's
 //!    [`SecondVerifier`], have passed.
-//! 4. `chain` also lets an entry replace this Mac's own unpublished version.
+//! 4. `chain` also lets an entry replace this Mac's own unpublished version, and holds an unmatched recovery baseline
+//!    until an entry with its own bytes matches it.
 //! 5. The answer says whether the baseline moved, and the app then drops every base it holds.
-//! 6. `bases` reads the grants entries in runs, and gives the base of each server whose run passes.
+//! 6. `bases` reads the grants entries in runs, and gives the base of each server whose run passes. Under an unmatched
+//!    recovery baseline, a move baseline included, it reads none.
 //! 7. Each version that step 3 or 4 stored comes back as a [`Crossed`], with what it changed against the version before
 //!    it, for the next approval to show.
 //! 8. [`Followed::answer`] is the answer line.
@@ -44,6 +46,9 @@ pub use frame::FOLLOW_LIMIT;
 pub use refusal::{AnchorStop, ChainStop, FollowRefusal, FramingFault, SignatureFault};
 pub use verify::{SecondVerifier, Verdict};
 
+pub(crate) use frame::{RECOVERY_SIGNATURES, signatures};
+pub(crate) use verify::{Signed, Verifier};
+
 /// The policy that a helper holds as its baseline, and how it came to hold it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Baseline {
@@ -66,6 +71,34 @@ pub enum Origin {
         /// holds the version, it is no longer unpublished.
         matched: bool,
     },
+    /// A version that this Mac signed by `sign-recovery-publish`, which has no baseline before it (signer.md,
+    /// "Notation"). While it is unmatched, step 4 refuses every entry at its version with another hash and every entry
+    /// above it, and [`crate::decode`] signs nothing on it, because nothing has shown that the chain holds it.
+    Recovery {
+        /// Whether an entry of a `follow` has had this document's bytes since this Mac signed it. Only such an entry
+        /// sets it, never a version that this baseline's own admin keys verify.
+        matched: bool,
+    },
+    /// A version that this Mac signed by `sign-move-publish`, which has no baseline before it. It is a recovery baseline
+    /// for every rule of signer.md ("Notation"), and only `forget-first-publish` and the cause of a refused sign word it
+    /// as the move publish that it is.
+    Move {
+        /// Whether an entry of a `follow` has had this document's bytes since this Mac signed it, as for
+        /// [`Origin::Recovery`].
+        matched: bool,
+    },
+}
+
+impl Origin {
+    /// Whether this is a recovery baseline, a move baseline included, that no entry of a `follow` has matched since it
+    /// was stored (signer.md, "Notation"), the 1 answer to that question for every rule that reads it. The match has no
+    /// catch-all, so that a new origin has to say whether it holds the helper.
+    pub(crate) const fn is_unmatched_recovery(&self) -> bool {
+        match self {
+            Self::Recovery { matched } | Self::Move { matched } => !*matched,
+            Self::Followed | Self::Signed { .. } => false,
+        }
+    }
 }
 
 /// A version of the policy that `follow` crossed, and what it changed against the version before it.
@@ -205,7 +238,8 @@ impl Followed {
     }
 
     /// The base of each server whose run passed (step 6). The app stores each, in place of the one it held for that
-    /// server. A refusal gives none, because step 6 runs after the policy walk.
+    /// server. A refusal gives none, because step 6 runs after the policy walk, and so does a baseline after the walk
+    /// that is an unmatched recovery baseline, a move baseline included.
     #[must_use]
     pub fn bases(&self) -> &[Base] {
         &self.bases
@@ -218,8 +252,9 @@ impl Followed {
     }
 
     /// The answer line of step 8, which the helper prints when the call passed: `policy <version> <hash>` for the
-    /// baseline after the call, `anchor <version> <hash>` for an anchor that took no policy, or `policy none`. It is
-    /// `None` after a refusal, which exits with the refusal's text instead.
+    /// baseline after the call, `recovery <version> <hash>` in its place when that baseline is an unmatched recovery
+    /// baseline, a move baseline included, `anchor <version> <hash>` for an anchor that took no policy, or `policy
+    /// none`. It is `None` after a refusal, which exits with the refusal's text instead.
     #[must_use]
     pub fn answer(&self) -> Option<String> {
         if self.refusal.is_some() {
@@ -227,7 +262,12 @@ impl Followed {
         }
         Some(match (&self.baseline, &self.anchor) {
             (Some(baseline), _) => format!(
-                "policy {} {}",
+                "{} {} {}",
+                if baseline.origin.is_unmatched_recovery() {
+                    "recovery"
+                } else {
+                    "policy"
+                },
                 baseline.head.version(),
                 hash_text(baseline.head.hash())
             ),
@@ -318,7 +358,14 @@ fn run<'a>(
         };
     }
     chain::walk(progress, policies, verifier)?;
-    if let Some(held) = &progress.held {
+    // Under an unmatched recovery baseline, a move baseline included, nothing has shown that the chain holds it, so its
+    // admin keys verify no run, and every grants entry is skipped. The walk runs first, so an entry that matched the
+    // baseline lets them be read.
+    if let Some(held) = progress
+        .held
+        .as_ref()
+        .filter(|held| !held.origin.is_unmatched_recovery())
+    {
         progress.bases = bases::read(held.stored.doc(), &entries.grants, verifier);
     }
     Ok(())

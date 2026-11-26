@@ -2,6 +2,7 @@ package publish
 
 import (
 	"cmp"
+	"crypto/ecdsa"
 	"encoding/base64"
 	"os"
 	"slices"
@@ -17,12 +18,14 @@ import (
 
 func sealKeyNamed(t *testing.T, label string) string {
 	t.Helper()
-	point, err := signertest.Key("seal key " + label).PublicKey.Bytes()
+	point, err := sealKeyFor(label).PublicKey.Bytes()
 	if err != nil {
 		t.Fatal(err)
 	}
 	return base64.StdEncoding.EncodeToString(point)
 }
+
+func sealKeyFor(label string) *ecdsa.PrivateKey { return signertest.Key("seal key " + label) }
 
 func macFirst(s *keys.State) {
 	i := slices.IndexFunc(s.Keys, func(k keys.Key) bool { return k.Label == "mac" })

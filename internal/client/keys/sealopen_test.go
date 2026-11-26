@@ -13,6 +13,7 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/signer"
+	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
 	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
@@ -91,7 +92,7 @@ func TestOpenOwnSealOpensTheOpenVectorWithTheStoredSealKey(t *testing.T) {
 	}{
 		{"the sealed seal key that the state records", false, false, ""},
 		{"a sealed file that holds another key", true, false, "is not the seal key that state.json records"},
-		{"a device whose seal key its signer helper holds, with a seal key and its sealed file recorded", false, true, "open-seal"},
+		{"a device whose seal key its signer helper holds, with no sealed file", false, true, ""},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -103,8 +104,17 @@ func TestOpenOwnSealOpensTheOpenVectorWithTheStoredSealKey(t *testing.T) {
 			if _, err := w.admin.EnsureSealKey(t.Context(), w.paths.Owner, &s, nil); err != nil {
 				t.Fatal(err)
 			}
+			logPath := filepath.Join(t.TempDir(), "helper-calls")
 			if tc.helper {
-				s.Keys[0].Signer = signer.Config{Kind: signer.KindExec}
+				t.Setenv(signertest.SealPubEnv, s.SealKey)
+				t.Setenv(signertest.SealKeyEnv, signertest.SealKeySetting(scalarKey(t, 0x02)))
+				t.Setenv(signertest.LogEnv, logPath)
+				mac := execKeyOf(t, strings.Fields(helper(t)), signer.StorageSoftware)
+				mac.Label = "laptop"
+				s.Keys = []Key{mac}
+				if err := os.Remove(filepath.Join(w.paths.Owner, SealedSealKeyFile)); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if tc.swap {
 				if err := os.Remove(filepath.Join(w.paths.Owner, SealedSealKeyFile)); err != nil {
@@ -126,6 +136,10 @@ func TestOpenOwnSealOpensTheOpenVectorWithTheStoredSealKey(t *testing.T) {
 				t.Errorf("OpenOwnSeal = %x, %v; want a refusal that says %q", nonce, err, tc.wantErr)
 			case tc.wantErr == "" && (err != nil || !bytes.Equal(nonce, bytes.Repeat([]byte{0x11}, 32))):
 				t.Errorf("OpenOwnSeal = %x, %v; want laptop's E, 32 bytes that are each 11", nonce, err)
+			}
+			calls, _ := os.ReadFile(logPath) //nolint:gosec // G304: the log of the test's own helper
+			if tc.helper && strings.Count("\n"+string(calls), "\nopen-seal") != 1 {
+				t.Errorf("the helper was asked %q, want 1 open-seal", calls)
 			}
 		})
 	}

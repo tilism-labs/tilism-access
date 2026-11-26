@@ -6,11 +6,11 @@
 //! first policy of a tenant has no stored policy to check against and is held to the same rule by the policy describer,
 //! which reads it.
 //!
-//! The comparison is [`Doc::has_admin_key`], by wire encoding, because a verifier trusts an admin key by its encoding and
+//! The comparison is [`Doc::admin_key`], by wire encoding, because a verifier trusts an admin key by its encoding and
 //! the FIDO twin of a listed key is not among the keys that count (policydoc.md, "The chain and the quorum").
 
 use crate::key_check;
-use crate::policy::{Doc, Stored};
+use crate::policy::{AdminKey, Doc, Stored};
 use crate::refusal::{OwnKeyFault, Refusal};
 use crate::request::{Context, KeyRole};
 
@@ -38,9 +38,15 @@ pub(crate) fn hold_to_stored(context: &Context, namespace: Option<&str>) -> Resu
 
 /// Refuses `context`'s key when it is not an admin key of `doc`, with the fault `which` for the policy that `doc` is.
 pub(crate) fn hold(doc: &Doc, context: &Context, which: OwnKeyFault) -> Result<(), Refusal> {
-    if doc.has_admin_key(&context.key) {
-        Ok(())
-    } else {
-        Err(Refusal::OwnKeyNotAdmin(which))
-    }
+    admin_key_of(doc, context, which).map(|_| ())
+}
+
+/// [`hold`], giving the admin key of `doc` that `context`'s key is, for a caller that names it by its label.
+pub(crate) fn admin_key_of<'d>(
+    doc: &'d Doc,
+    context: &Context,
+    which: OwnKeyFault,
+) -> Result<&'d AdminKey, Refusal> {
+    doc.admin_key(&context.key)
+        .ok_or(Refusal::OwnKeyNotAdmin(which))
 }

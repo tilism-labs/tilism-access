@@ -17,14 +17,19 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tilism-access/internal/flock"
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 )
 
 var ErrLocked = errors.New("daemon: another process holds this lock")
 
-// TakeLock opens path, creating it with mode 0600, and takes an exclusive flock on it that ends when the returned file is
+type Lock struct{ f *os.File }
+
+func (l *Lock) Close() error { return flock.Release(l.f) }
+
+// TakeLock opens path, creating it with mode 0600, and takes an exclusive flock on it that ends when the returned lock is
 // closed or the process ends, so a crash leaves no lock behind. It returns [ErrLocked] when another holder has the lock.
-func TakeLock(path string) (*os.File, error) {
+func TakeLock(path string) (*Lock, error) {
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600) //nolint:gosec // G304: callers pass a fixed lock name inside their state directory, or a path of the owner's own config with ".lock" added
 	if err != nil {
 		return nil, fmt.Errorf("daemon: %w", err)
@@ -35,7 +40,7 @@ func TakeLock(path string) (*os.File, error) {
 		}
 		return nil, errors.Join(err, f.Close())
 	}
-	return f, nil
+	return &Lock{f}, nil
 }
 
 // DecodeConfig reads the 1 JSON object that raw holds into v and refuses a key that an object names twice, because

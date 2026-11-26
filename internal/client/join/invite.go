@@ -34,9 +34,9 @@ var (
 	ErrNotThisInvite = errors.New("the coordination service served an invite other than the one this device just made")
 	// ErrNoJoin is a stored invite with no join, or with a join that doesn't carry exactly 2 signatures.
 	ErrNoJoin = errors.New("the invite has no join with 2 signatures yet")
-	// ErrUnsealed is an invite with no commits or no seal, so no owner device holds a reveal nonce for it and none can
-	// approve it.
-	ErrUnsealed = errors.New("the invite has no sealed pairing code, as a tilism before v0.2 makes it, so no device can approve it")
+	// ErrUnsealed is a stored invite that the coordination service served with no seal, or an agent invite with no commits, so
+	// that this device has no reveal nonce to open and can't approve it.
+	ErrUnsealed = errors.New("the coordination service served the invite with no seal, so this device has no part of it to open and can't approve it")
 	// ErrMismatch is a well-formed pairing code that is not the one this device computes, which counts toward the 3 tries. It
 	// names no code, so that no code reaches a log.
 	ErrMismatch = errors.New("that is not the pairing code")
@@ -246,9 +246,9 @@ type Expected struct {
 
 // Match compares typed, the owner's line without its line ending, with the expected code in constant time; a differing code
 // is [ErrMismatch], which counts as a miss. Input that is no code is [agentdoc.ErrTypo] and counts for nothing. It refuses
-// with [ErrExpired] at or after expires, before reading anything.
+// with [ErrExpired] at or after expires, before reading anything, and with [ErrNoJoin] once [Expected.Forget] has run.
 func (e *Expected) Match(typed []byte, now time.Time) (Matched, error) {
-	if e == nil || e.joined == nil {
+	if e == nil || e.joined == nil || e.code == nil {
 		return Matched{}, ErrNoJoin
 	}
 	j := e.joined
@@ -268,6 +268,15 @@ func (e *Expected) Match(typed []byte, now time.Time) (Matched, error) {
 		return Matched{agent: j.pending.agent, key: j.key, inviteID: j.pending.inviteID}, nil
 	default:
 		return Matched{}, errOtherFlow(flow)
+	}
+}
+
+// Forget clears the expected code once the prompt has ended, matched or cancelled, so the code is held no longer than needed.
+// [Expected.Match] then refuses with [ErrNoJoin], which counts as no miss.
+func (e *Expected) Forget() {
+	if e != nil {
+		clear(e.code)
+		e.code = nil
 	}
 }
 

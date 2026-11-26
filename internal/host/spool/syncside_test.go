@@ -9,6 +9,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/tilism-labs/tilism-access/internal/flock/flocktest"
 	"github.com/tilism-labs/tilism-access/internal/host/spool/wire"
 )
 
@@ -268,6 +269,18 @@ func TestOpenSyncRefusesASecondSyncWhileTheFirstHoldsTheSpool(t *testing.T) {
 	}
 	first.Close()
 	f.openSync(t)
+}
+
+func TestCloseEndsTheSyncLockWhileAnotherDescriptorSharesTheDirectory(t *testing.T) {
+	f := newFixture(t).withSyncDir(t)
+	first := f.openSync(t)
+	flocktest.ShareLock(t, f.path("sync"))
+	first.Close()
+	if s, err := OpenSync(f.base, f.l); err != nil {
+		t.Fatalf("OpenSync after Close, with a copy of the descriptor still open = %v, want the lock", err)
+	} else {
+		s.Close()
+	}
 }
 
 func TestRefreshReadsAnOutboxThatWasMadeAgain(t *testing.T) {

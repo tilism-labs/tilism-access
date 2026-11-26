@@ -16,7 +16,11 @@ pub const FOLLOW_LIMIT: usize = 16_777_216;
 /// The most policy entries in a request, which is the most that `policydoc.md` lets 1 walk of the chain cross.
 const POLICY_ENTRIES: usize = 64;
 const GRANTS_ENTRIES: usize = 1_024;
+/// The most signatures of an entry, which is the cap of a list (sshsig.md, "Verifying a list of signatures").
 const SIGNATURES: usize = 16;
+/// The most signatures over a policy that the helper is asked to sign beside, so that its own signature fits the list
+/// (signer.md, "The batches").
+pub(crate) const RECOVERY_SIGNATURES: usize = SIGNATURES - 1;
 const SIGNATURE_BYTES: usize = 16_384;
 
 /// What the namespace of an entry's signatures says its document is.
@@ -72,7 +76,7 @@ pub(super) fn read(stdin: &[u8]) -> Result<Entries<'_>, FramingFault> {
             return Err(FramingFault::NoSignatures);
         }
         let chunk = wire::read_string(&mut rest).ok_or(FramingFault::CutShort)?;
-        let signatures = signatures(chunk)?;
+        let signatures = signatures(chunk, SIGNATURES)?;
         let kind = kind(&signatures)?;
         let entry = Entry {
             kind,
@@ -84,13 +88,14 @@ pub(super) fn read(stdin: &[u8]) -> Result<Entries<'_>, FramingFault> {
     Ok(entries)
 }
 
-/// The signatures of a chunk, which holds 1 to 16 of them of 1 to 16,384 bytes each. It stops at the 17th, so the
-/// count is checked before the rest is read.
-fn signatures(mut chunk: &[u8]) -> Result<Vec<&[u8]>, FramingFault> {
+/// The signatures of a chunk, which holds 1 to `cap` of them of 1 to 16,384 bytes each. It stops at the 1 after `cap`,
+/// so the count is checked before the rest is read. It is the 1 reader of a chunk of signatures, which `follow` reads with
+/// a cap of 16 and `sign-recovery-publish` with [`RECOVERY_SIGNATURES`].
+pub(crate) fn signatures(mut chunk: &[u8], cap: usize) -> Result<Vec<&[u8]>, FramingFault> {
     let mut signatures = Vec::new();
     while !chunk.is_empty() {
         let signature = wire::read_string(&mut chunk).ok_or(FramingFault::CutShort)?;
-        if signatures.len() == SIGNATURES {
+        if signatures.len() == cap {
             return Err(FramingFault::SignatureCount);
         }
         if signature.is_empty() || signature.len() > SIGNATURE_BYTES {

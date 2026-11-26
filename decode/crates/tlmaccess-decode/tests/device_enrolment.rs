@@ -15,10 +15,10 @@ use std::fs;
 use common::{base64, commits, corpus_key, generated_key, quoted, seal_key_of};
 use sha2::{Digest, Sha256};
 use stdin::string;
-use tlmaccess_decode::follow::Anchor;
+use tlmaccess_decode::follow::{Anchor, Origin};
 use tlmaccess_decode::{
-    Context, Decoded, JoinFault, KeyLine, KeyRole, PolicyHead, Quoted, Refusal, SealKey,
-    Subcommand, decode,
+    Context, Decoded, JoinFault, KeyLine, KeyRole, PolicyHead, PublishFault, Quoted, Refusal,
+    SealKey, Subcommand, decode,
 };
 
 const DEVICE_INVITE: &str = "tlmaccess-device-invite";
@@ -625,6 +625,20 @@ fn a_device_join_that_breaks_a_rule_of_pairing_md_is_refused_by_that_rule() {
             joining(&laptop).with_policy(stored_policy(&[])),
             change("key", &quoted(&laptop)),
             join_refused(JoinFault::BaselineHeld),
+        ),
+        (
+            // `decode` refuses every sign on an unmatched recovery baseline before it reads the join.
+            "a device that holds an unmatched recovery baseline",
+            joining(&laptop)
+                .with_policy(stored_policy(&[]))
+                .with_baseline_origin(Origin::Recovery { matched: false }),
+            change("key", &quoted(&laptop)),
+            Refusal::Batch {
+                answer: "refusing to sign: unconfirmed baseline",
+                cause: Box::new(Refusal::Publish(PublishFault::UnconfirmedRecovery {
+                    baseline: 1,
+                })),
+            },
         ),
         (
             "a seal_key other than the helper's seal-pub answer",

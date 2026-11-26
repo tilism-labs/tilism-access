@@ -170,6 +170,17 @@ func policyFamily() docFamily {
 				return nil
 			})},
 
+			// A coordinator root over the 8,192 bytes that a host's anchor takes: the real root, then spaces. The decoder's
+			// cap on a string refuses it before any rule about a root runs.
+			{id: "policy-refuse-root-over-cap", signer: "ed25519", ns: ns, reason: "Limit", build: policy(func(_ *docMaterial, d *policydoc.Doc) error {
+				pemText, pin, err := rootPEM()
+				d.Services = policydoc.Services{
+					CoordinatorURL: "https://coordinator.example.test", CoordinatorPin: pin,
+					CoordinatorRoot: pemText + strings.Repeat(" ", 8193-len(pemText)),
+				}
+				return err
+			})},
+
 			{id: "policy-refuse-other-namespace", signer: "ed25519", ns: "tlmaccess-grants", reason: "Namespace", build: base},
 			{id: "policy-refuse-bad-tenant", signer: "ed25519", ns: ns, reason: "Name", build: policy(func(_ *docMaterial, d *policydoc.Doc) error { d.Tenant = "a1.example.test"; return nil })},
 			{id: "policy-refuse-admin-key-twice", signer: "ed25519", ns: ns, reason: "Key", build: policy(func(m *docMaterial, d *policydoc.Doc) error {

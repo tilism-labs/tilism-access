@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"syscall"
 
+	"github.com/tilism-labs/tilism-access/internal/flock"
 	"github.com/tilism-labs/tilism-access/internal/host/rootowned"
 )
 
@@ -36,7 +37,7 @@ func (*Host) TryLock(path string) (unlock func() error, err error) {
 	if err != nil {
 		return nil, errors.Join(err, f.Close())
 	}
-	return f.Close, nil
+	return func() error { return flock.Release(f) }, nil
 }
 
 // Mkdir makes the directory path with mode.Perm() (less the umask) and syncs the directory it is in. An existing entry

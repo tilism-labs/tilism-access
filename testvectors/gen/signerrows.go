@@ -252,5 +252,6 @@ func (g *gen) signerRows() ([]signerRow, error) {
 	carry := newCarryKit(k)
 	rows = append(rows, carry.carryRows()...)
 	rows = append(rows, carry.recoveryRows()...)
+	rows = append(rows, carry.moveRows()...)
 	return rows, k.err
 }

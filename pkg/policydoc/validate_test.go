@@ -343,6 +343,7 @@ func TestParseDraftRefusesWhatTheFormatForbids(t *testing.T) {
 		{"a service URL in 2 spellings", with(func(d *Doc) { d.Services.CAURL = "https://ca.example.test:443" }), ErrInvalid, "one spelling"},
 		{"a console URL in 2 spellings", with(func(d *Doc) { d.Services.ConsoleURL = "https://console.example.test:443" }), ErrInvalid, "one spelling"},
 		{"a CA pin without its root", with(func(d *Doc) { d.Services.CAPin = "ca-sha256:" + strings.Repeat("c", 64) }), ErrInvalid, "ca: svc"},
+		{"a coordinator root of 8,193 bytes as written", with(func(d *Doc) { d.Services.CoordinatorRoot = strings.Repeat("A", 8193) }), ErrLimit, "more than 8192 bytes"},
 
 		{"an envelope under the vendor's CA", with(func(d *Doc) { d.RoutineCAOperator = "" }), ErrInvalid, "envelope"},
 		{"a routine grant of a role with sudo under the vendor's CA", with(func(d *Doc) {

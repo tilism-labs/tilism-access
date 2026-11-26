@@ -1,7 +1,8 @@
 //! The 1 description of a `sign-publish` or `sign-first-publish` request (signer.md, "The checks", step 4): the policy
 //! change against the baseline, whether the keys that the key list confirms are unchanged or which were added and
 //! removed, every server with its bundle and whether the bundle is shown in full, each host key that is registered, and
-//! the login line. A first publish has no baseline, so its policy is shown in full and its key list names every key.
+//! the login line. A first publish has no baseline, so its policy is shown in full and its key list names every key. A
+//! recovery publish has none either, and names its recovery keys apart, each with whether it signed.
 //!
 //! The texts of the documents are the ones that their describers wrote, so a bundle is described by the code that
 //! describes a bundle alone, and this module only puts them side by side. It words only what no document says: the
@@ -14,8 +15,11 @@ use super::pair::Checked;
 use crate::description::{Description, Detail};
 use crate::enrolment::host_key::HostKey;
 use crate::grants::Described as Bundle;
-use crate::policy::Doc;
-use crate::policy::describe::{confirmed_keys, listed_keys};
+use crate::key_line::KeyLine;
+use crate::policy::describe::{
+    confirmed_keys, listed_keys, listed_keys_where, listed_recovery_keys,
+};
+use crate::policy::{AdminKey, Doc};
 use crate::refusal::Refusal;
 use crate::show::{counted, joined, key, list, number, sentence_list};
 use crate::text::{Text, escape};
@@ -189,11 +193,16 @@ pub(crate) fn registers(parts: &Parts<'_>) -> Option<Text> {
 /// The change of the policy against the baseline, what the key list confirms, and what each bundle changes against its
 /// base, which the owner reads and the details view does not repeat.
 pub(crate) fn change(parts: &Parts<'_>) -> Text {
-    let policy = parts.pair.described.description.change_text().cloned();
     let keys = parts.baseline.map_or_else(
         || listed_keys(parts.policy()),
         |baseline| confirmed_keys(baseline, parts.policy()),
     );
+    change_with(parts, [keys])
+}
+
+/// The policy's change, then `keys`, the sentences that name its keys, then what each bundle changes against its base.
+fn change_with(parts: &Parts<'_>, keys: impl IntoIterator<Item = Text>) -> Text {
+    let policy = parts.pair.described.description.change_text().cloned();
     let bundles = parts.bundles.iter().filter_map(|bundle| {
         bundle.description.change_text().map(|change| {
             Text::join([
@@ -204,7 +213,71 @@ pub(crate) fn change(parts: &Parts<'_>) -> Text {
             ])
         })
     });
-    joined(" ", policy.into_iter().chain([keys]).chain(bundles))
+    joined(" ", policy.into_iter().chain(keys).chain(bundles))
+}
+
+/// Builds the description of the pair of a recovery publish (signer.md, "`sign-recovery-publish`", step 4), in the order
+/// of that step: the recovery onto this device under `helper`, the policy's admin key of this device, then every key by
+/// its label and fingerprint, the recovery keys apart with each marked by whether `signers` holds it, the policy's tenant
+/// to check against the account that the owner recovers, and that the owner checks the recovery keys against their own
+/// record. `signers` are the recovery keys whose signatures both checks accepted.
+///
+/// # Errors
+///
+/// [`Refusal::Description`] when a text breaks the rules of a description, which is a bug of this describer.
+pub(super) fn describe_recovery(
+    pair: &Checked,
+    helper: &AdminKey,
+    signers: &[&KeyLine],
+) -> Result<Description, Refusal> {
+    let parts = Parts {
+        baseline: None,
+        pair,
+        bundles: &[],
+        host_keys: &[],
+        login: None,
+    };
+    let doc = parts.policy();
+    let first = Text::join([
+        Text::fixed("This recovers the account "),
+        escape(&doc.tenant),
+        Text::fixed(" onto this device under the label "),
+        escape(&helper.label),
+        Text::fixed(" of this device's key, with version "),
+        number(doc.version),
+        Text::fixed(" of the policy."),
+    ]);
+    let signed = |admin: &AdminKey| signers.iter().any(|key| key.wire() == admin.key.wire());
+    let keys = [
+        listed_keys_where(doc, |admin| !admin.is_recovery()),
+        listed_recovery_keys(doc, |admin| {
+            Some(if signed(admin) {
+                "signed this publish"
+            } else {
+                "did not sign it"
+            })
+        }),
+        Text::join([
+            Text::fixed("Check that "),
+            escape(&doc.tenant),
+            Text::fixed(
+                " is the account that you are recovering, because a recovery publish of another account can name your labels.",
+            ),
+        ]),
+        Text::fixed(
+            "This device can't tell whether this publish changes the account's recovery keys, so check them against your own record of them, such as each recovery key file's .pub.",
+        ),
+    ];
+    Description::new(
+        Text::join([
+            Text::fixed("recover the account onto this device with policy version "),
+            number(doc.version),
+        ]),
+        Text::fixed("Recovery"),
+        first,
+        Some(change_with(&parts, keys)),
+        details(&parts),
+    )
 }
 
 /// The rows of the policy, then the key list, then each bundle's rows with its server before the label, the host keys,

@@ -327,41 +327,71 @@ fn strong_remark(differing: &[&'static str]) -> Option<Text> {
 /// belongs to, with the fingerprint of the key and, for a read key, that of its seal key, because nothing is stored to
 /// say which keys the owner already holds and a seal key is where every later invite's secret goes.
 pub(crate) fn listed(doc: &Doc) -> Text {
+    listed_where(doc, |_| true)
+}
+
+/// [`listed`] of only the admin keys that `shown` admits, so that a describer that names some admin keys apart, such as
+/// the recovery keys, names the others here.
+pub(crate) fn listed_where(doc: &Doc, shown: impl Fn(&AdminKey) -> bool) -> Text {
     let admins = doc
         .admin_keys
         .iter()
-        .map(|admin| (&admin.label, escape(&admin.key.fingerprint())));
+        .filter(|admin| shown(admin))
+        .map(|admin| named(&admin.label, fingerprint(&admin.key)));
     let readers = doc.read_keys.iter().map(|read| {
         let seal = read.seal_key.as_ref().map_or_else(
             || Text::fixed("no seal key"),
             |seal| Text::join([Text::fixed("seal key "), escape(&seal.fingerprint())]),
         );
-        (
+        named(
             &read.device,
-            Text::join([escape(&read.key.fingerprint()), Text::fixed(", "), seal]),
+            Text::join([fingerprint(&read.key), Text::fixed(", "), seal]),
         )
     });
-    let named = |keys: Vec<(&String, Text)>| -> Text {
-        sentence_list(
-            keys.into_iter()
-                .map(|(name, held)| {
-                    Text::join([escape(name), Text::fixed(" ("), held, Text::fixed(")")])
-                })
-                .collect(),
-        )
-    };
     let mut sentence = vec![
         Text::fixed("The key list names the admin keys "),
-        named(admins.collect()),
+        sentence_list(admins.collect()),
     ];
     if !doc.read_keys.is_empty() {
         sentence.extend([
             Text::fixed(" and the read keys of the devices "),
-            named(readers.collect()),
+            sentence_list(readers.collect()),
         ]);
     }
     sentence.push(Text::fixed("."));
     Text::join(sentence)
+}
+
+/// The recovery keys of `doc`, each by its label and fingerprint as [`listed`] names a key, with `mark` of it after the
+/// fingerprint when it gives one, such as `The recovery keys are r1 (SHA256:..., signed this publish).`
+pub(crate) fn recovery_listed(doc: &Doc, mark: impl Fn(&AdminKey) -> Option<&'static str>) -> Text {
+    let keys = doc
+        .admin_keys
+        .iter()
+        .filter(|admin| admin.is_recovery())
+        .map(|admin| {
+            let marked = mark(admin).map(|mark| Text::join([Text::fixed(", "), Text::fixed(mark)]));
+            named(
+                &admin.label,
+                Text::join([fingerprint(&admin.key)].into_iter().chain(marked)),
+            )
+        });
+    Text::join([
+        Text::fixed("The recovery keys are "),
+        sentence_list(keys.collect()),
+        Text::fixed("."),
+    ])
+}
+
+/// A key as a key list names it: `name`, the key's label or its device, and then in brackets what the owner compares it
+/// by, such as its fingerprint.
+fn named(name: &str, held: Text) -> Text {
+    Text::join([escape(name), Text::fixed(" ("), held, Text::fixed(")")])
+}
+
+/// The fingerprint of `key` as `ssh-keygen -l` writes it.
+fn fingerprint(key: &KeyLine) -> Text {
+    escape(&key.fingerprint())
 }
 
 impl Shown for AdminKey {

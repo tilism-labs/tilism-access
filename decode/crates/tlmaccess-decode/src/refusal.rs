@@ -13,7 +13,7 @@ use crate::policy;
 use crate::request::KeyRole;
 use crate::revocation;
 use crate::sign_host_certs::HostCertsFault;
-use crate::sign_publish::PublishFault;
+use crate::sign_publish::{PublishFault, RecoveryCall};
 use crate::text::Quoted;
 
 /// What is wrong with the `--message-stdin` frame (spec/signer.md, "The subcommands").
@@ -226,6 +226,9 @@ pub enum OwnKeyFault {
     Stored,
     /// The first policy of a tenant, which its own admin keys check, and which nothing stored could vouch for.
     First,
+    /// The policy of `call`, which becomes this device's first baseline, and which a key that it does not list by its
+    /// encoding could never publish.
+    Recovery(RecoveryCall),
 }
 
 /// The policy that a document is tied to, which the text of a tie fault names. A plain `sign` ties its document to the
@@ -495,8 +498,9 @@ pub enum Refusal {
         batch: &'static str,
         fault: FramingFault,
     },
-    /// A document of a batch request that a helper refuses, before any prompt, with the words of the batch in front of
-    /// `cause`, which is what the document or the request is refused for.
+    /// A document of a batch request, a device join, or any `sign` on an unmatched recovery baseline, that a helper
+    /// refuses, before any prompt, with the words that signer.md gives the call in front of `cause`, which is what the
+    /// document or the request is refused for.
     Batch {
         /// The words that start the helper's stderr, such as `refusing to sign this publish as a pair`.
         answer: &'static str,
@@ -752,6 +756,12 @@ impl fmt::Display for OwnKeyFault {
             }
             Self::First => {
                 "it is not an admin key of the first policy, so every verifier would refuse the policy that it signs"
+            }
+            Self::Recovery(call) => {
+                return write!(
+                    f,
+                    "the {call} does not list it among its admin keys by its encoding, so every verifier would refuse the policy that it signs"
+                );
             }
         })
     }

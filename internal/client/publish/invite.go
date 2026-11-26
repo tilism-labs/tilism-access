@@ -151,13 +151,9 @@ func (r *InviteRun) begin(ctx context.Context, paths localstate.Paths, s *keys.S
 		return nil, err
 	}
 	// The gate comes before the open invites are settled, so that a device that can make no invite cancels none either. A
-	// device that could not open its own entry of the seal could not approve the invite, so it is refused here too, before
-	// the touch.
-	device, err := p.Admin.CheckHelperSealKey(ctx, *s, r.head.Doc())
-	if err != nil {
-		return nil, err
-	}
-	if err := s.OpensOwnSeal(device); err != nil {
+	// signer helper whose seal key has moved could not open this device's entry of the seal, so it is refused here, before the
+	// touch.
+	if _, err := p.Admin.CheckHelperSealKey(ctx, *s, r.head.Doc()); err != nil {
 		return nil, err
 	}
 	r.state = *s
@@ -344,7 +340,7 @@ func (r *InviteRun) reveal(ctx context.Context, stored *ownerv1.StoredInvite, jo
 	case err != nil:
 		return nil, nil, err
 	case misses >= join.MaxMisses:
-		return nil, nil, r.cancelAfter(ctx, fmt.Errorf("%w %d times on this device already, so nothing was asked", join.ErrMismatch, join.MaxMisses))
+		return nil, nil, r.cancelAfter(ctx, fmt.Errorf("%w. An earlier run on this device counted %d codes that differed and asks for no more", join.ErrMismatch, join.MaxMisses))
 	}
 	resp, err := coordinator.RevealInvite(ctx, r.sess.service, r.sess.tenant, r.sess.call, r.id, device, nonce)
 	switch {
@@ -437,8 +433,9 @@ func (r *InviteRun) firstRevealIs(ctx context.Context, device string) error {
 
 // askCode asks for the code until the owner types it, each time before the invite's expires. A typo asks again and is not
 // counted, while a well-formed code that differs is 1 more miss in pins, and the [join.MaxMisses]th cancels the invite. The
-// run never says which code it expects.
+// run never says which code it expects, and it forgets the code on every return.
 func (r *InviteRun) askCode(ctx context.Context, expected *join.Expected, pins *join.Pins) (join.Matched, error) {
+	defer expected.Forget()
 	for {
 		if !r.p.Admin.Now().Before(r.pending.Expires()) {
 			r.keepOpen = true

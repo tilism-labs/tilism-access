@@ -81,6 +81,23 @@ fn signed_here(version: u64, text: &str, before: Option<&str>) -> Baseline {
     }
 }
 
+/// The baseline that is `text` at `version`, which this Mac signed by `sign-recovery-publish`, that no entry has matched
+/// yet.
+fn recovered_here(version: u64, text: &str) -> Baseline {
+    Baseline {
+        head: head(version, text),
+        origin: Origin::Recovery { matched: false },
+    }
+}
+
+/// The baseline that is `text` at `version`, which this Mac signed by `sign-move-publish`, that no entry has matched yet.
+fn moved_here(version: u64, text: &str) -> Baseline {
+    Baseline {
+        head: head(version, text),
+        origin: Origin::Move { matched: false },
+    }
+}
+
 /// 5 signers and 4 policy versions: version 1 is signed by `a`, `b` or `c` (2 of 3), version 2 changes only the sync
 /// hours so that 1 of them signs it, version 3 replaces the admin keys by `d` and `e`, which 2 of `a`, `b` and `c` and 1
 /// of `d` and `e` sign, and version 4 changes the sync hours again, which `d` signs.
@@ -1053,4 +1070,192 @@ fn an_entry_with_the_hash_of_a_baseline_this_mac_signed_matches_it_so_that_a_lat
         })
     );
     assert!(!followed.moved());
+}
+
+/// A row of the recovery table: its name, the baseline, the request, the refusal line, the answer line, and the baseline
+/// that the app stores after the call.
+type RecoveryRow<'a> = (
+    &'a str,
+    &'a Baseline,
+    Vec<u8>,
+    Option<String>,
+    Option<String>,
+    Baseline,
+);
+
+/// signer.md, "`follow`", steps 3, 4 and 8, for a baseline that `sign-recovery-publish` stored, and for a move baseline,
+/// which is a recovery baseline for every rule ("Notation"): while it is unmatched, only an entry with its own bytes
+/// moves anything, and every entry at its version with another hash or above it refuses with no fork named, even 1 that
+/// its own recovery key, or the key that the move brought in, signed. Each row asserts the refusal line, the answer line
+/// and the baseline that the app stores.
+#[test]
+fn an_unmatched_recovery_baseline_answers_recovery_and_moves_only_once_an_entry_with_its_bytes_matches_it()
+ {
+    let chain = Chain::new();
+    let (a, b, c, d) = (&chain.a, &chain.b, &chain.c, &chain.d);
+    // The recovery publish at version 2, whose recovery key `c` alone meets its threshold of 1.
+    let own = policy(2, Some(&chain.v1), &[a, b, c], 1, &[RECOVERY_C]);
+    let fork = policy(2, Some(&chain.v1), &[a, b, c], 1, &[RECOVERY_C, SYNC_8]);
+    let ahead = policy(3, Some(&own), &[a, b, c], 1, &[RECOVERY_C, SYNC_12]);
+    let unmatched = recovered_here(2, &own);
+    let matched = Baseline {
+        origin: Origin::Recovery { matched: true },
+        ..recovered_here(2, &own)
+    };
+    let held = signed(POLICY, &own, &[c]);
+    let by_recovery_key = signed(POLICY, &ahead, &[c]);
+    let (own_hash, ahead_hash) = (hash_text(own.as_bytes()), hash_text(ahead.as_bytes()));
+    // The move publish at version 2, whose admin key `c`, the key that it moved here, alone meets its threshold of 1.
+    let moved = policy(2, Some(&chain.v1), &[a, b, c], 1, &[SYNC_6]);
+    let moved_fork = policy(2, Some(&chain.v1), &[a, b, c], 1, &[SYNC_8]);
+    let moved_ahead = policy(3, Some(&moved), &[a, b, c], 1, &[SYNC_12]);
+    let unmatched_move = moved_here(2, &moved);
+    let matched_move = Baseline {
+        origin: Origin::Move { matched: true },
+        ..moved_here(2, &moved)
+    };
+    let by_moved_key = signed(POLICY, &moved_ahead, &[c]);
+    let (moved_hash, moved_ahead_hash) = (
+        hash_text(moved.as_bytes()),
+        hash_text(moved_ahead.as_bytes()),
+    );
+    let unconfirmed = "refusing to follow: unconfirmed recovery at 2".to_owned();
+    let rows: Vec<RecoveryRow<'_>> = vec![
+        (
+            "no entry",
+            &unmatched,
+            Vec::new(),
+            None,
+            Some(format!("recovery 2 {own_hash}")),
+            unmatched.clone(),
+        ),
+        (
+            "an entry with its bytes",
+            &unmatched,
+            held.clone(),
+            None,
+            Some(format!("policy 2 {own_hash}")),
+            matched.clone(),
+        ),
+        (
+            "an entry at its version with another hash",
+            &unmatched,
+            signed(POLICY, &fork, &[c]),
+            Some(unconfirmed.clone()),
+            None,
+            unmatched.clone(),
+        ),
+        (
+            "the version after it, signed by its own recovery key",
+            &unmatched,
+            by_recovery_key.clone(),
+            Some(unconfirmed.clone()),
+            None,
+            unmatched.clone(),
+        ),
+        (
+            "a move baseline, and no entry",
+            &unmatched_move,
+            Vec::new(),
+            None,
+            Some(format!("recovery 2 {moved_hash}")),
+            unmatched_move.clone(),
+        ),
+        (
+            "a move baseline, and an entry with its bytes",
+            &unmatched_move,
+            signed(POLICY, &moved, &[c]),
+            None,
+            Some(format!("policy 2 {moved_hash}")),
+            matched_move.clone(),
+        ),
+        (
+            "a move baseline, and an entry at its version with another hash",
+            &unmatched_move,
+            signed(POLICY, &moved_fork, &[c]),
+            Some(unconfirmed.clone()),
+            None,
+            unmatched_move.clone(),
+        ),
+        (
+            "a move baseline, and the version after it, signed by the key that it moved here",
+            &unmatched_move,
+            by_moved_key.clone(),
+            Some(unconfirmed),
+            None,
+            unmatched_move.clone(),
+        ),
+        (
+            "a matched move baseline, and the version after it",
+            &matched_move,
+            by_moved_key,
+            None,
+            Some(format!("policy 3 {moved_ahead_hash}")),
+            followed_at(3, &moved_ahead),
+        ),
+        (
+            "an entry below its version",
+            &unmatched,
+            signed(POLICY, &chain.v1, &[a, b]),
+            None,
+            Some(format!("recovery 2 {own_hash}")),
+            unmatched.clone(),
+        ),
+        (
+            "an entry with its bytes, then the version after it",
+            &unmatched,
+            [held.clone(), by_recovery_key.clone()].concat(),
+            None,
+            Some(format!("policy 3 {ahead_hash}")),
+            followed_at(3, &ahead),
+        ),
+        (
+            "an entry with its bytes, then the version after it signed by a key that it does not trust",
+            &unmatched,
+            [held, signed(POLICY, &ahead, &[d])].concat(),
+            Some(chain_refusal(3, quorum_untrusted()).to_string()),
+            None,
+            matched.clone(),
+        ),
+        (
+            "a matched one, and no entry",
+            &matched,
+            Vec::new(),
+            None,
+            Some(format!("policy 2 {own_hash}")),
+            matched.clone(),
+        ),
+        (
+            "a matched one, and an entry at its version with another hash",
+            &matched,
+            signed(POLICY, &fork, &[c]),
+            Some("refusing to follow: fork at 2".to_owned()),
+            None,
+            matched.clone(),
+        ),
+        (
+            "a matched one, and the version after it",
+            &matched,
+            by_recovery_key,
+            None,
+            Some(format!("policy 3 {ahead_hash}")),
+            followed_at(3, &ahead),
+        ),
+    ];
+    // The baseline after the call is compared by its version and origin, so that a failure prints no document.
+    let stored = |baseline: &Baseline| (baseline.head.version(), baseline.origin.clone());
+    let mut wrong = Vec::new();
+    for (name, baseline, request, refusal, answer, after) in rows {
+        let followed = follow(Some(baseline), &request, &accepting);
+        let got = (
+            followed.refusal().map(ToString::to_string),
+            followed.answer(),
+            followed.baseline().map(stored),
+        );
+        let want = (refusal, answer, Some(stored(&after)));
+        if got != want {
+            wrong.push(format!("{name}: wanted {want:?}, got {got:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
