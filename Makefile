@@ -88,7 +88,7 @@ t0:
 # go list gives each package of this module its import path and directory, and a package counts when a _test.go file
 # in its directory has a line that starts with `func TestRoot`. That leaves out a nested module, which `./...` also
 # skips. An empty list stops the run here, before go test could fall back to the package in the working directory.
-RUNNER_MARKER := /etc/tla-ci/runner.yml
+RUNNER_MARKER := /etc/tla-ci/marker
 t2:
 	@test -f "$(RUNNER_MARKER)" || { echo "make t2 stops: $(RUNNER_MARKER) is missing, and only a tla-ci runner has it"; exit 1; }
 	@docker info --format '{{json .SecurityOptions}}' | jq -e 'index("name=rootless") != null' >/dev/null || { echo "make t2 stops: the Docker daemon at DOCKER_HOST=$${DOCKER_HOST:-(unset)} does not list name=rootless in its security options, and T2 runs only against a rootless daemon"; exit 1; }
@@ -206,9 +206,12 @@ lint: | download
 ## test: run every package's tests, except pkg/bundle's when TEST_SKIP_UNREACHED is set and ci/bundle-needed.sh finds the diff cannot reach it
 # pkg/bundle's tests are most of this target's time, so a PR's t0 sets TEST_SKIP_UNREACHED. Pushes to main and manual runs
 # leave it empty and run every package. The script prints anything but "false" when it cannot decide, and that runs them.
+# TEST_TIMEOUT is per package. internal/client/publish takes 263 to 490 s under -race on a 4-vCPU runner, close to Go's
+# default of 10m, so a slow runner fails it with no test at fault (#1024 tracks the package's run time).
 TEST_SKIP_UNREACHED ?=
+TEST_TIMEOUT ?= 20m
 test: | download
-	$(RUN) sh -c 'set -e; pkgs=./...; if [ -n "$$1" ] && [ "$$(bash ci/bundle-needed.sh)" = false ]; then echo "make test: skipping pkg/bundle, the diff cannot reach it"; pkgs=$$(go list ./... | grep -vxF "$$(go list -m)/pkg/bundle"); fi; exec go test -race -count=1 $$pkgs' sh '$(TEST_SKIP_UNREACHED)'
+	$(RUN) sh -c 'set -e; pkgs=./...; if [ -n "$$1" ] && [ "$$(bash ci/bundle-needed.sh)" = false ]; then echo "make test: skipping pkg/bundle, the diff cannot reach it"; pkgs=$$(go list ./... | grep -vxF "$$(go list -m)/pkg/bundle"); fi; exec go test -race -count=1 -timeout=$(TEST_TIMEOUT) $$pkgs' sh '$(TEST_SKIP_UNREACHED)'
 
 ## stress: run the tests matching TESTS in PKGS COUNT times under -race, in the build container
 # Repeat tests here and not with plain go test on the host: a test whose guard a plant has broken runs with the

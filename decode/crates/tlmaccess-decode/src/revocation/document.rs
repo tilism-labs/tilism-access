@@ -6,7 +6,8 @@
 //! 1 of the 5 shapes of revocation.md, so a `not_after` can only sit on the 2 shapes that may carry it, and a consumer
 //! never meets an entry that fits none. Key lines are parsed, so a consumer never parses one a second time.
 //!
-//! No type has `PartialEq`, because the spec defines the equality of keys by identity and of the rest by what a rule
+//! Only the 2 role enums, [`Role`] and [`HeldRole`], have `PartialEq`, which compares a role by what its record's `role`
+//! names. No other type has it, because the spec defines the equality of keys by identity and of the rest by what a rule
 //! compares, and a derived one would answer for neither.
 
 use crate::KeyLine;

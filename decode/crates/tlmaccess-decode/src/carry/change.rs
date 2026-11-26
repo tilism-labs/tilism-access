@@ -1,9 +1,14 @@
 //! What the carry reads of a change of policy: the keys that it drops and that sign records, and the 2 policies. It is
 //! the port of `pkg/policydoc`'s `DroppedSigningKeys` and `CarryFor` (pkg/policydoc/carry.go).
 
+use super::CarryFault;
 use crate::KeyLine;
+use crate::names::check_tenant_uuid;
 use crate::policy::Doc;
 use crate::revocation::HeldRole;
+
+/// The highest `admin_threshold` that a document holds (Go's `MaxThreshold`).
+const MAX_THRESHOLD: u64 = 15;
 
 /// A key of the policy head that the next policy drops, with the role whose records it signs: [`HeldRole::Owner`] for an
 /// admin key, [`HeldRole::Agent`] for a read key and [`HeldRole::Narrowing`] for the narrowing key. It is never
@@ -47,6 +52,32 @@ impl<'a> CarryChange<'a> {
     #[must_use]
     pub const fn threshold_above_1(&self) -> bool {
         self.head.admin_threshold > 1 || self.next.admin_threshold > 1
+    }
+
+    /// Refuses a change that no pair of policies could have made, since a caller can edit the fields of 1 that
+    /// [`CarryChange::of`] built (Go's `CarryChange.check`): a tenant that is no tenant ID (`Name`), no dropped key, a
+    /// dropped key of a delegate, a policy of another tenant (`Scope`) and a threshold that no document holds.
+    pub(super) fn check(&self) -> Result<(), CarryFault> {
+        let policy = |doc: &Doc| match doc.admin_threshold {
+            _ if doc.tenant != self.tenant => Some(CarryFault::Scope("a policy of another tenant")),
+            1..=MAX_THRESHOLD => None,
+            _ => Some(CarryFault::Invalid(
+                "an admin_threshold that no document holds",
+            )),
+        };
+        let delegate = |key: &DroppedKey| matches!(key.role, HeldRole::Delegated(_));
+        let fault = if check_tenant_uuid(self.tenant).is_err() {
+            CarryFault::Name("a tenant that is no tenant ID")
+        } else if self.dropped.is_empty() {
+            CarryFault::Invalid("the change drops no key that signs records")
+        } else if self.dropped.iter().any(delegate) {
+            CarryFault::Invalid("a dropped key of a delegate, whose records no step carries")
+        } else if let Some(fault) = [self.head, self.next].into_iter().find_map(policy) {
+            fault
+        } else {
+            return Ok(());
+        };
+        Err(fault)
     }
 }
 

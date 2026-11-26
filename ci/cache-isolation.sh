@@ -20,6 +20,16 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 : "${PROJECT:?PROJECT is the compose project name, as in the Makefile}"
+
+# The fixed project name tla-ci names volumes that survive the job, among them the writable Go build cache and cargo
+# target, so a runner that keeps its Docker daemon between jobs would hand 1 PR's files to the next job's build (#988).
+# Only a one-job VM, which is thrown away after the job, may use it, and it says so in its marker. A machine without
+# the marker fails too, because it is no tla-ci runner and has no reason to use the name.
+if [[ $PROJECT == tla-ci && $(head -n 1 /etc/tla-ci/marker 2>/dev/null || true) != kind=one-job ]]; then
+	echo "cache-isolation.sh: fails:"
+	echo "PROJECT=tla-ci is the fixed name for a one-job VM, and /etc/tla-ci/marker does not say kind=one-job here"
+	exit 1
+fi
 config=$(HOST_UID=$(id -u) HOST_GID=$(id -g) TLA_SHARED_VOLUMES=true TLA_GOMOD_VOLUME=tla-shared-check-gomod TLA_CARGO_REGISTRY_VOLUME=tla-shared-check-cargo-registry \
 	docker compose -p "$PROJECT" -f ci/compose.yaml config --format json)
 

@@ -152,8 +152,11 @@ impl<'a> Judge<'a> {
         Self {
             tenant: fields.tenant,
             server: fields.server,
-            // A document holds a threshold of 1 to 15, so it fits.
-            threshold: usize::try_from(fields.threshold).unwrap_or(usize::MAX),
+            // At least 1, as Go's `need` and `nowAdmin` read it (revoke.go:62). Go's `check` reads it raw, which
+            // differs only at 0, and no parsed document and no input of `plan` holds 0 (carry.go:302).
+            threshold: usize::try_from(fields.threshold)
+                .unwrap_or(usize::MAX)
+                .max(1),
             routine: fields.routine_ca.map(KeyLine::wire),
             admins: fields.admin_keys.iter().map(|key| key.wire()).collect(),
             narrowing: fields.narrowing_key.map(KeyLine::wire),
@@ -368,9 +371,22 @@ impl<'a> Judge<'a> {
         named > 0 && target.retire.is_empty() && named >= price
     }
 
+    /// Whether a retire in a record that the document counted as `retirer` ends `target` wherever it applies: the
+    /// record is supported, and its signatures pay the target's price (Go's `scope.retires`).
+    pub(super) fn retires(&self, retirer: Counted, target: &Record<HeldRole>) -> bool {
+        !retirer.refused && self.retired_by(target, retirer.signers)
+    }
+
+    /// The threshold that an entry on admin access needs, at least 1.
+    pub(super) const fn threshold(&self) -> usize {
+        self.threshold
+    }
+
     /// The IDs of the records of `held` that a retire ends on the document's server, as render's walk decides
     /// (Go's `retiredIDs`): each record that applies there is counted, and 1 is retired when the most signatures of a
     /// supported retire that names it pay its price. A record or a retire that does not apply there takes no part.
+    /// By a policy's judge, which has no server, only tenant records take part, so the carry asks it only of a grants
+    /// judge and judges a server with no document by [`Judge::retires`] (carryrun.go:357-362).
     #[must_use]
     pub fn retired_ids<'h>(&self, held: &'h [Held]) -> HashSet<&'h str> {
         let applying: Vec<&Held> = held
@@ -399,13 +415,18 @@ impl<'a> Judge<'a> {
             .collect()
     }
 
-    /// Whether `record` reaches the document's server: it names the tenant, and its scope is the tenant or that server
-    /// (Go's `appliesTo`).
-    fn applies(&self, record: &Record<HeldRole>) -> bool {
-        record.tenant == self.tenant
-            && match &record.scope {
-                RevocationScope::Tenant => true,
-                RevocationScope::Server(name) => Some(name.as_str()) == self.server,
-            }
+    /// Whether `record` reaches the document's server ([`applies_to`]).
+    pub(super) fn applies(&self, record: &Record<HeldRole>) -> bool {
+        applies_to(record, self.tenant, self.server)
     }
+}
+
+/// Whether `record` reaches `server` of `tenant`, or with no server the tenant's policy: it names the tenant, and its
+/// scope is the tenant or that server (Go's `appliesTo`, the 1 rule of which records reach a server).
+pub(super) fn applies_to(record: &Record<HeldRole>, tenant: &str, server: Option<&str>) -> bool {
+    record.tenant == tenant
+        && match &record.scope {
+            RevocationScope::Tenant => true,
+            RevocationScope::Server(name) => Some(name.as_str()) == server,
+        }
 }

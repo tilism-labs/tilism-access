@@ -14,12 +14,15 @@ mod common;
 use std::collections::BTreeSet;
 use std::fs;
 
-use common::{corpus, fido_twin, generated_key, hash_text, quoted};
+use common::{corpus, fido_twin, generated_key, hash_text, quoted, strings};
 use tlmaccess_decode::KeyLine;
-use tlmaccess_decode::carry::{CarryChange, Counted, Held, Judge, dropped_signing_keys};
-use tlmaccess_decode::grants::Grants;
-use tlmaccess_decode::policy::Policy;
-use tlmaccess_decode::revocation::{HeldRole, Shape};
+use tlmaccess_decode::carry::{
+    CarryCase, CarryChange, CarryFault, CarryInput, CarryReason, CarryServer, Counted,
+    DroppedRecord, Held, Judge, Verdict, check, dropped_signing_keys, plan,
+};
+use tlmaccess_decode::grants::{self, Grants};
+use tlmaccess_decode::policy::{self, Policy};
+use tlmaccess_decode::revocation::{HeldRole, Record, Shape};
 
 const NARROWING: &str = "tlmaccess-revoke-narrowing";
 const DELEGATED: &str = "tlmaccess-revoke-delegated";
@@ -70,8 +73,13 @@ fn narrowing_key() -> String {
 // The builders of records and their entries, each written in the key order of canonical form.
 
 fn serial(ca: &str, not_after: Option<u64>) -> String {
+    numbered(ca, 7, not_after)
+}
+
+/// The entry of certificate `serial` under `ca`.
+fn numbered(ca: &str, serial: u64, not_after: Option<u64>) -> String {
     let until = not_after.map_or_else(String::new, |time| format!(r#""not_after":{time},"#));
-    format!(r#"{{"ca":{},{until}"serial":"7"}}"#, quoted(ca))
+    format!(r#"{{"ca":{},{until}"serial":"{serial}"}}"#, quoted(ca))
 }
 
 /// A record of `role` with the entries `add` and the retires `retire`, for the tenant and scope given, at `ts`.
@@ -357,7 +365,7 @@ fn each_role_may_revoke_only_the_shapes_of_its_row() {
     let grants = grants();
     let judge = Judge::of_grants(grants.doc());
     let agent_m = agent_m_key();
-    let rows: [(&str, &str, &str, String, Option<usize>); 26] = [
+    let rows: [(&str, &str, &str, String, Option<usize>); 33] = [
         (
             "an owner key entry",
             OWNER,
@@ -413,6 +421,13 @@ fn each_role_may_revoke_only_the_shapes_of_its_row() {
             "owner",
             serial(&fido_twin(ROUTINE_CA), None),
             None,
+        ),
+        (
+            "an owner ID of the routine CA",
+            OWNER,
+            "owner",
+            id(ROUTINE_CA, "agent-m"),
+            Some(1),
         ),
         (
             "an owner principal of an admin principal",
@@ -478,6 +493,13 @@ fn each_role_may_revoke_only_the_shapes_of_its_row() {
             Some(1),
         ),
         (
+            "a narrowing principal of the routine CA",
+            NARROWING,
+            "narrowing",
+            principal(ROUTINE_CA, "deploy@s2"),
+            Some(1),
+        ),
+        (
             "a narrowing ID of a delegation's CA",
             NARROWING,
             "narrowing",
@@ -514,11 +536,46 @@ fn each_role_may_revoke_only_the_shapes_of_its_row() {
             None,
         ),
         (
+            "an agent serial of the routine CA",
+            AGENT,
+            "agent",
+            serial(ROUTINE_CA, None),
+            None,
+        ),
+        (
+            "an agent line of the routine CA",
+            AGENT,
+            "agent",
+            line(ROUTINE_CA, "deploy@s2"),
+            None,
+        ),
+        (
             "a delegate's serial under its own CA",
             DELEGATED,
             "delegated:ci",
             serial(CI_KEY, None),
             Some(1),
+        ),
+        (
+            "a delegate's ID under its own CA",
+            DELEGATED,
+            "delegated:ci",
+            id(CI_KEY, "agent-m"),
+            Some(1),
+        ),
+        (
+            "a delegate's key entry",
+            DELEGATED,
+            "delegated:ci",
+            key(&generated_key(20)),
+            None,
+        ),
+        (
+            "a delegate's line under its own CA",
+            DELEGATED,
+            "delegated:ci",
+            line(CI_KEY, "deploy@s2"),
+            None,
         ),
         (
             "a delegate's ID under another delegation's ID",
@@ -558,6 +615,20 @@ fn only_a_grants_document_makes_a_root_account_principal_touch_admin_access() {
             Judge::of_grants(grants.doc()).check(&role, &shape).ok()
         ),
         (Some(1), Some(2))
+    );
+}
+
+/// Go's `need` and `nowAdmin` read the threshold as at least 1 (revoke.go:62), so a projection of 0, which no parsed
+/// policy holds, prices an entry on admin access at 1 and skips it in an owner record that no admin key signed.
+#[test]
+fn a_threshold_of_0_counts_as_1() {
+    let mut doc = policy(&corpus_policy()).doc().clone();
+    doc.admin_threshold = 0;
+    let judge = Judge::of_policy(&doc);
+    let (role, shape) = shape_of(OWNER, "owner", &serial(ADMIN, None));
+    assert_eq!(
+        (judge.need(&shape), judge.now_admin(&role, 0, &shape)),
+        (1, true)
     );
 }
 
@@ -807,5 +878,1082 @@ fn a_retire_ends_its_target_only_with_supported_signatures_that_pay_its_price() 
             BTreeSet::new()
         };
         assert_eq!(retired, expected, "{name}");
+    }
+}
+
+// The plan. Each table holds the rows of pkg/bundle's carry_test.go that its comment names, on Go's fixture
+// (carry_test.go:11-15): head's admin keys are 1 and 2 and next's are 2 and 10, so key 1 is the dropped owner key, and
+// the narrowing key moves from 6 to 16. Both thresholds are 1. Each server's documents are the corpus grants document
+// of `s2` for that server with those keys, whose account `ops` holds the admin principal `ops@<server>` and `deploy` the
+// routine principal `deploy@<server>`. The key of seed N is `generated_key(N)`.
+
+const A1: u8 = 1;
+const A2: u8 = 2;
+const A10: u8 = 10;
+const N3: u8 = 3;
+const N6: u8 = 6;
+const N16: u8 = 16;
+/// A key of no document.
+const NOBODY: u8 = 9;
+
+/// A record ID that no row holds (`otherID` in `carry_test.go`).
+fn other_id() -> String {
+    format!("sha256:{}", "ab".repeat(32))
+}
+
+fn routine_serial(serial: u64) -> String {
+    numbered(ROUTINE_CA, serial, None)
+}
+
+/// An entry that the narrowing key may revoke, which holds an expiry.
+fn narrowing_serial(serial: u64) -> String {
+    numbered(ROUTINE_CA, serial, Some(2_000_000_000))
+}
+
+impl Rec<'_> {
+    /// The record read in `namespace`, signed by the keys of `seeds`.
+    fn signed(&self, namespace: &str, seeds: &[u8]) -> Held {
+        let lines: Vec<String> = seeds.iter().map(|seed| generated_key(*seed)).collect();
+        let signers: Vec<&str> = lines.iter().map(String::as_str).collect();
+        self.held_in(namespace, &signers)
+    }
+}
+
+/// An owner record at `TS + ts` of `scope` with the entries `add` and the retires of `retire`.
+fn owner_at<'a>(ts: u64, scope: &'a str, add: &[String], retire: &[&Held]) -> Rec<'a> {
+    Rec {
+        scope,
+        ts: TS + ts,
+        retire: retire.iter().map(|held| held.id.clone()).collect(),
+        ..Rec::owner(add)
+    }
+}
+
+/// The text of the corpus grants document as `server` holds it under a policy whose admin keys are `admins` and whose
+/// narrowing key is `narrowing` (`carryDoc` in `carry_test.go`).
+fn carry_grants_text(server: &str, admins: [u8; 2], narrowing: u8) -> String {
+    let text = corpus_text("bundle/msg/grants-accept-root-and-break-glass-account.json");
+    let keys = [generated_key(admins[0]), generated_key(admins[1])];
+    let text = edited(
+        &text,
+        &strings(&[ADMIN, ADMIN_P256]),
+        &strings(&[keys[0].as_str(), keys[1].as_str()]),
+    );
+    let text = edited(&text, r#""admin_threshold":2"#, r#""admin_threshold":1"#);
+    edited(&text, &narrowing_key(), &generated_key(narrowing))
+        .replace("@s2", &format!("@{server}"))
+        .replace(r#""s2""#, &format!(r#""{server}""#))
+}
+
+fn carry_grants(text: &str) -> grants::Doc {
+    Grants::parse("tlmaccess-grants", text.as_bytes())
+        .unwrap_or_else(|fault| panic!("{fault:?}"))
+        .doc()
+        .clone()
+}
+
+fn head_doc(server: &str) -> grants::Doc {
+    carry_grants(&carry_grants_text(server, [A1, A2], N6))
+}
+
+/// `server`'s document of next, with `from` written as `to`.
+fn next_doc_edited(server: &str, from: &str, to: &str) -> grants::Doc {
+    carry_grants(&edited(
+        &carry_grants_text(server, [A2, A10], N16),
+        from,
+        to,
+    ))
+}
+
+fn next_doc(server: &str) -> grants::Doc {
+    carry_grants(&carry_grants_text(server, [A2, A10], N16))
+}
+
+/// The corpus policy with the admin keys `admins` at threshold 1 and the narrowing key `narrowing`.
+fn carry_policy(admins: [u8; 2], narrowing: u8) -> policy::Doc {
+    // The read key's device names an admin key's label, so the labels stay the corpus's.
+    let entry = |seed: u8, label: &str| {
+        format!(
+            r#"{{"key":"{}","kind":"software","label":"{label}"}}"#,
+            generated_key(seed)
+        )
+    };
+    let phone = format!(r#"{{"key":"{ADMIN_P256}","kind":"software","label":"phone"}}"#);
+    let text = edited(
+        &corpus_policy(),
+        &format!("[{},{phone},{}]", laptop_entry(), backup_entry()),
+        &format!(
+            "[{},{}]",
+            entry(admins[0], "laptop"),
+            entry(admins[1], "phone")
+        ),
+    );
+    let text = edited(&text, r#""admin_threshold":2"#, r#""admin_threshold":1"#);
+    policy(&edited(&text, &narrowing_key(), &generated_key(narrowing)))
+        .doc()
+        .clone()
+}
+
+/// 1 server of a row and the documents that the caller holds of it.
+struct Srv {
+    name: &'static str,
+    in_head: bool,
+    in_next: bool,
+    head: Option<grants::Doc>,
+    next: Option<grants::Doc>,
+}
+
+/// A server of head and next whose 2 documents the caller holds (`both` in `carry_test.go`).
+fn both(name: &'static str) -> Srv {
+    Srv {
+        name,
+        in_head: true,
+        in_next: true,
+        head: Some(head_doc(name)),
+        next: Some(next_doc(name)),
+    }
+}
+
+/// A server of head and next whose document of head the caller lacks.
+fn no_base(name: &'static str) -> Srv {
+    Srv {
+        head: None,
+        ..both(name)
+    }
+}
+
+fn next_only(name: &'static str) -> Srv {
+    Srv {
+        in_head: false,
+        head: None,
+        ..both(name)
+    }
+}
+
+fn head_only(name: &'static str) -> Srv {
+    Srv {
+        in_next: false,
+        next: None,
+        ..both(name)
+    }
+}
+
+/// The 2 policies and the servers of a row.
+struct World {
+    head: policy::Doc,
+    next: policy::Doc,
+    servers: Vec<Srv>,
+}
+
+impl World {
+    fn of(servers: Vec<Srv>) -> Self {
+        Self {
+            head: carry_policy([A1, A2], N6),
+            next: carry_policy([A2, A10], N16),
+            servers,
+        }
+    }
+
+    /// The world with the threshold of head and of next, each when it is not 0, in the policy and every document
+    /// (`withThresholds` in `carry_test.go`).
+    fn at(mut self, head: u64, next: u64) -> Self {
+        if head != 0 {
+            self.head.admin_threshold = head;
+            for doc in self.servers.iter_mut().filter_map(|srv| srv.head.as_mut()) {
+                doc.admin_threshold = head;
+            }
+        }
+        if next != 0 {
+            self.next.admin_threshold = next;
+            for doc in self.servers.iter_mut().filter_map(|srv| srv.next.as_mut()) {
+                doc.admin_threshold = next;
+            }
+        }
+        self
+    }
+
+    fn input<'a>(&'a self, records: &'a [Held]) -> CarryInput<'a> {
+        CarryInput {
+            change: CarryChange::of(&self.head, &self.next),
+            records,
+            servers: self
+                .servers
+                .iter()
+                .map(|srv| CarryServer {
+                    name: srv.name,
+                    in_head: srv.in_head,
+                    in_next: srv.in_next,
+                    head: srv.head.as_ref(),
+                    next: srv.next.as_ref(),
+                })
+                .collect(),
+        }
+    }
+
+    fn plan<'a>(&'a self, records: &'a [Held]) -> Vec<DroppedRecord<'a>> {
+        plan(&self.input(records)).unwrap_or_else(|fault| panic!("{fault}"))
+    }
+}
+
+/// A verdict as the tables write it: where it acted, where it is carried, and why not.
+type Seen<'a> = (Vec<&'a str>, Vec<&'a str>, Option<CarryReason<'a>>);
+
+/// What a row changes of a valid input.
+type Edit<'a> = Box<dyn Fn(&mut CarryInput<'a>) + 'a>;
+
+/// The record of `plan` that is `held`, which the row lists.
+fn listed<'p, 'a>(plan: &'p [DroppedRecord<'a>], held: &Held) -> &'p DroppedRecord<'a> {
+    let record = plan.iter().find(|record| record.held.id == held.id);
+    record.expect("the row lists the record")
+}
+
+fn seen<'a>(verdict: &Verdict<'a>) -> Seen<'a> {
+    (
+        verdict.acted_on.clone(),
+        verdict.carry_on.clone(),
+        verdict.reason,
+    )
+}
+
+/// Which records a change lists and in which case, by rules 1 to 3 of `PlanCarry`, as positions in the row's records.
+#[test]
+fn a_change_lists_a_dropped_keys_record_in_its_case_unless_a_retire_ended_it_everywhere() {
+    let owner_r = owner_at(1, "tenant", &[routine_serial(1)], &[]).signed(OWNER, &[A1]);
+    let ops = principal(ROUTINE_CA, "ops@s1");
+    let below = owner_at(1, "server:s1", std::slice::from_ref(&ops), &[]).signed(OWNER, &[A1, A2]);
+    let no_next = Srv {
+        next: None,
+        ..both("s1")
+    };
+    let retire_by = |scope, seed| owner_at(2, scope, &[], &[&owner_r]).signed(OWNER, &[seed]);
+    let s3 = || next_only("s3");
+    let s4 = || head_only("s4");
+    let rows = vec![
+        // TestPlanCarryListsNoRecordThatAKeptKeyOfItsRoleAlsoSigned
+        (
+            "a record that a kept key of its role also signed",
+            World::of(vec![both("s1"), both("s2")]),
+            vec![
+                owner_r.clone(),
+                owner_at(2, "tenant", &[routine_serial(2)], &[]).signed(OWNER, &[A1, A2]),
+            ],
+            vec![(0, CarryCase::NoSigner)],
+        ),
+        (
+            "a narrowing record that only a dropped admin key signed",
+            World::of(vec![both("s1")]),
+            vec![Rec::new("narrowing", &[narrowing_serial(1)]).signed(NARROWING, &[A1])],
+            vec![],
+        ),
+        // TestPlanCarryNamesCase2ForAnOwnerRecordBelowNextsThreshold
+        (
+            "an owner record below next's threshold",
+            World::of(vec![both("s1")]).at(0, 2),
+            vec![below.clone()],
+            vec![(0, CarryCase::BelowNeed)],
+        ),
+        // TestPlanCarryJudgesACase2RecordOnAServerWithNoNextDocumentAtNextsThreshold
+        (
+            "an owner record on a server with no next document, priced at next's threshold",
+            World::of(vec![no_next]).at(0, 2),
+            vec![below],
+            vec![(0, CarryCase::BelowNeed)],
+        ),
+        // TestPlanCarryJudgesACase2RecordByNextsKeysWhenNoServerOfNextIsInItsScope
+        (
+            "an owner record that no server of next is in the scope of, priced by next's keys",
+            World::of(vec![both("s1")]).at(0, 2),
+            vec![
+                owner_at(1, "server:s9", &[key(&generated_key(A10))], &[]).signed(OWNER, &[A1, A2]),
+            ],
+            vec![(0, CarryCase::BelowNeed)],
+        ),
+        // TestPlanCarryListsNoRecordThatARetireEndedOnEveryJudgedServer
+        (
+            "a record that a retire ended on every judged server",
+            World::of(vec![both("s1"), both("s2")]),
+            vec![owner_r.clone(), retire_by("tenant", A2)],
+            vec![],
+        ),
+        // TestPlanCarryListsARecordThatARetireEndedOnEveryJudgedServerWhenAnotherServerIsNotJudged
+        (
+            "a record that a retire ended on every judged server, with another not judged",
+            World::of(vec![both("s1"), no_base("s2")]),
+            vec![owner_r.clone(), retire_by("server:s1", A2)],
+            vec![(0, CarryCase::NoSigner)],
+        ),
+        // TestPlanCarrySkipsARecordOnAServerOnlyNextHoldsWhenARetireOfItReachesThere
+        (
+            "a record of a server only next holds, with no retire",
+            World::of(vec![s3(), s4()]),
+            vec![owner_r.clone()],
+            vec![(0, CarryCase::NoSigner)],
+        ),
+        (
+            "a retire that acted under head on another server",
+            World::of(vec![s3(), s4()]),
+            vec![owner_r.clone(), retire_by("tenant", A2)],
+            vec![],
+        ),
+        (
+            "a retire of a listed record that next's document supports, with no server of head",
+            World::of(vec![s3()]),
+            vec![owner_r.clone(), retire_by("tenant", A1)],
+            vec![(1, CarryCase::NoSigner)],
+        ),
+        (
+            "a retire that no key of head signed and no listed record holds",
+            World::of(vec![s3(), s4()]),
+            vec![owner_r.clone(), retire_by("tenant", NOBODY)],
+            vec![(0, CarryCase::NoSigner)],
+        ),
+    ];
+    for (name, world, records, want) in rows {
+        let plan = world.plan(&records);
+        let mut listed: Vec<(usize, CarryCase)> = plan
+            .iter()
+            .map(|record| {
+                let at = records.iter().position(|held| held.id == record.held.id);
+                (at.expect("a record of the row"), record.case)
+            })
+            .collect();
+        listed.sort_by_key(|(at, _)| *at);
+        assert_eq!(listed, want, "{name}");
+    }
+}
+
+/// Where step 1 skips a listed record, and by which retire on a server that only next holds
+/// (`TestPlanCarrySkipsARecordOnAServerOnlyNextHoldsWhenARetireMayHaveActedOnAHeadServerWithNoDocument`).
+#[test]
+fn a_retire_that_may_have_acted_on_a_server_of_head_with_no_document_skips_the_record() {
+    let r = owner_at(1, "tenant", &[routine_serial(1)], &[]).signed(OWNER, &[A1]);
+    for (name, seed, skipped) in [
+        ("a retire that head's keys fully support", A2, true),
+        ("a retire that no key of head signed", NOBODY, false),
+    ] {
+        let q = owner_at(2, "tenant", &[], &[&r]).signed(OWNER, &[seed]);
+        let records = [r.clone(), q.clone()];
+        let world = World::of(vec![no_base("s1"), next_only("s3")]);
+        let plan = world.plan(&records);
+        let record = listed(&plan, &r);
+        let skips: Vec<(&str, Option<&str>)> = record
+            .skipped
+            .iter()
+            .map(|skip| (skip.server, skip.by))
+            .collect();
+        let want = if skipped {
+            vec![("s3", Some(q.id.as_str()))]
+        } else {
+            vec![]
+        };
+        assert_eq!(skips, want, "{name}");
+    }
+}
+
+/// The verdict on 1 entry of a listed record, by rules 5, 6 and 8: which judged servers it acted on under head, where
+/// it is carried, and why not. Each row names its record and entry by position.
+#[test]
+fn an_entry_is_carried_only_where_it_acted_under_head_and_would_act_under_next() {
+    let r = owner_at(1, "tenant", &[routine_serial(1)], &[]).signed(OWNER, &[A1]);
+    let ended_on_s1 = owner_at(2, "server:s1", &[], &[&r]).signed(OWNER, &[A1]);
+    let narrowing = |add: &[String]| Rec::new("narrowing", add).signed(NARROWING, &[N6]);
+    let two = narrowing(&[principal(ROUTINE_CA, "ops@s1"), narrowing_serial(2)]);
+    let kept_retire = owner_at(2, "server:s1", &[], &[&two]).signed(OWNER, &[A2]);
+    let behind = Srv {
+        head: Some(carry_grants(&carry_grants_text("s1", [A1, A2], N3))),
+        ..both("s1")
+    };
+    let promoted = Srv {
+        next: Some(next_doc_edited(
+            "s1",
+            r#""deploy":{"bounded""#,
+            r#""deploy":{"admin_principals":["deploy@s1"],"bounded""#,
+        )),
+        ..both("s1")
+    };
+    let drops_ci = Srv {
+        next: Some(next_doc_edited("s1", CI_KEY, &generated_key(30))),
+        ..both("s1")
+    };
+    let did_not_act = Some(CarryReason::DidNotAct("s1"));
+    let rows = vec![
+        // TestPlanCarrySkipsARecordOnTheServerWhereAnActingRetireEndedIt
+        (
+            "an entry of a record that a retire ended on s1",
+            World::of(vec![both("s1"), both("s2")]),
+            vec![r.clone(), ended_on_s1],
+            (0, 0),
+            (vec!["s2"], vec!["s2"], None),
+        ),
+        // TestPlanCarryDoesNotCarryANarrowingEntryUnderACAThatIsNotRoutine
+        (
+            "a narrowing entry under a delegate's CA",
+            World::of(vec![both("s1"), both("s2")]),
+            vec![narrowing(&[
+                numbered(CI_KEY, 5, Some(2_000_000_000)),
+                narrowing_serial(6),
+            ])],
+            (0, 0),
+            (vec![], vec![], did_not_act),
+        ),
+        (
+            "a narrowing entry under the routine CA beside 1 under a delegate's CA",
+            World::of(vec![both("s1"), both("s2")]),
+            vec![narrowing(&[
+                numbered(CI_KEY, 5, Some(2_000_000_000)),
+                narrowing_serial(6),
+            ])],
+            (0, 1),
+            (vec!["s1", "s2"], vec!["s1", "s2"], None),
+        ),
+        // TestPlanCarryDoesNotCarryAnEntryThatRenderSkippedUnderHead
+        (
+            "a narrowing entry on an admin principal of s1",
+            World::of(vec![both("s1"), both("s2")]),
+            vec![narrowing(&[principal(ROUTINE_CA, "ops@s1")])],
+            (0, 0),
+            (vec!["s2"], vec![], did_not_act),
+        ),
+        // TestPlanCarryDoesNotCarryAnEntryOfARecordThatTheHeadDocumentCountsAtNoSigner
+        (
+            "an entry of a record that s1's head document counts at no signer",
+            World::of(vec![behind, both("s2")]),
+            vec![narrowing(&[narrowing_serial(1)])],
+            (0, 0),
+            (vec!["s2"], vec![], did_not_act),
+        ),
+        // TestPlanCarryJudgesTheRulesOnAServerWhereARetireEndedTheRecord
+        (
+            "an entry that did not act on s1, where a kept key's retire ended its record",
+            World::of(vec![both("s1"), both("s2")]),
+            vec![two.clone(), kept_retire.clone()],
+            (0, 0),
+            (vec!["s2"], vec![], did_not_act),
+        ),
+        (
+            "the same entry without that retire",
+            World::of(vec![both("s1"), both("s2")]),
+            vec![two.clone()],
+            (0, 0),
+            (vec!["s2"], vec![], did_not_act),
+        ),
+        (
+            "an entry of that record that acted on both servers",
+            World::of(vec![both("s1"), both("s2")]),
+            vec![two, kept_retire],
+            (0, 1),
+            (vec!["s2"], vec!["s2"], None),
+        ),
+        // TestPlanCarryDoesNotCarryAnEntryOnAPrincipalThatNextMakesAdmin
+        (
+            "a narrowing entry on a principal that next makes admin",
+            World::of(vec![promoted, both("s2")]),
+            vec![narrowing(&[principal(ROUTINE_CA, "deploy@s1")])],
+            (0, 0),
+            (
+                vec!["s1", "s2"],
+                vec![],
+                Some(CarryReason::RenderSkips("s1")),
+            ),
+        ),
+        (
+            "an owner entry on an admin principal, which 1 signature carries at threshold 1",
+            World::of(vec![both("s1")]),
+            vec![
+                owner_at(1, "tenant", &[principal(ROUTINE_CA, "ops@s1")], &[]).signed(OWNER, &[A1]),
+            ],
+            (0, 0),
+            (vec!["s1"], vec!["s1"], None),
+        ),
+        // TestPlanCarryDoesNotCarryAnEntryUnderACAThatNextDoesNotHold
+        (
+            "an owner entry under a CA that next does not hold",
+            World::of(vec![drops_ci, both("s2")]),
+            vec![owner_at(1, "tenant", &[id(CI_KEY, "build-1")], &[]).signed(OWNER, &[A1])],
+            (0, 0),
+            (vec!["s1", "s2"], vec![], Some(CarryReason::OwnerRow("s1"))),
+        ),
+        // TestPlanCarryCarriesNothingWhenEitherThresholdIsAbove1
+        (
+            "an entry when head's threshold is 2",
+            World::of(vec![both("s1")]).at(2, 0),
+            vec![r.clone()],
+            (0, 0),
+            (vec!["s1"], vec![], Some(CarryReason::Threshold)),
+        ),
+        (
+            "an entry when next's threshold is 2",
+            World::of(vec![both("s1")]).at(0, 2),
+            vec![r],
+            (0, 0),
+            (vec!["s1"], vec![], Some(CarryReason::Threshold)),
+        ),
+    ];
+    for (name, world, records, (record, entry), want) in rows {
+        let plan = world.plan(&records);
+        let record = listed(&plan, &records[record]);
+        assert_eq!(seen(&record.entries[entry]), want, "{name}");
+    }
+}
+
+/// The verdict on 1 retire of a listed record, and whether its target is served, by rule 8 and the walk's price.
+#[test]
+fn a_retire_is_carried_only_where_it_acted_and_its_target_is_served() {
+    let target = owner_at(1, "tenant", &[routine_serial(9)], &[]).signed(OWNER, &[A2]);
+    let holds_retire = Rec {
+        retire: vec![other_id()],
+        ..Rec::owner(&[])
+    }
+    .signed(OWNER, &[A2]);
+    let ordinary = owner_at(2, "tenant", &[routine_serial(3)], &[]).signed(OWNER, &[A2]);
+    let r = owner_at(1, "tenant", &[routine_serial(1)], &[]).signed(OWNER, &[A1]);
+    let gate = |head, next| World::of(vec![both("s1")]).at(head, next);
+    let gated = || owner_at(2, "tenant", &[routine_serial(1)], &[&target]).signed(OWNER, &[A1]);
+    let rows = vec![
+        // TestPlanCarrySkipsARecordOnTheServerWhereAnActingRetireEndedIt
+        (
+            "a retire that acted on s1",
+            World::of(vec![both("s1"), both("s2")]),
+            vec![
+                r.clone(),
+                owner_at(2, "server:s1", &[], &[&r]).signed(OWNER, &[A1]),
+            ],
+            ((vec!["s1"], vec!["s1"], None), true),
+        ),
+        // TestPlanCarryCarriesNothingWhenEitherThresholdIsAbove1
+        (
+            "a retire when head's threshold is 2",
+            gate(2, 0),
+            vec![target.clone(), gated()],
+            ((vec!["s1"], vec![], Some(CarryReason::Threshold)), true),
+        ),
+        (
+            "a retire when next's threshold is 2",
+            gate(0, 2),
+            vec![target.clone(), gated()],
+            ((vec!["s1"], vec![], Some(CarryReason::Threshold)), true),
+        ),
+        // TestPlanCarryDoesNotCarryARetireWhoseTargetIsNotServed
+        (
+            "a retire whose target is not served",
+            World::of(vec![both("s1")]),
+            vec![
+                Rec {
+                    retire: vec![other_id()],
+                    ..Rec::owner(&[])
+                }
+                .signed(OWNER, &[A1]),
+            ],
+            ((vec![], vec![], Some(CarryReason::TargetNotServed)), false),
+        ),
+        // TestPlanCarryDoesNotCarryARetireThatTheHeadsPriceDidNotMeet
+        (
+            "a retire of a target that holds a retire",
+            World::of(vec![both("s1")]),
+            vec![
+                holds_retire.clone(),
+                owner_at(3, "tenant", &[], &[&holds_retire]).signed(OWNER, &[A1]),
+            ],
+            ((vec![], vec![], Some(CarryReason::DidNotAct("s1"))), true),
+        ),
+        (
+            "a retire in a record that its signatures do not support",
+            World::of(vec![both("s1")]),
+            vec![
+                ordinary.clone(),
+                owner_at(4, "tenant", &[key(&generated_key(A2))], &[&ordinary])
+                    .signed(OWNER, &[A1]),
+            ],
+            ((vec![], vec![], Some(CarryReason::DidNotAct("s1"))), true),
+        ),
+        // TestPlanCarryDoesNotCarryARetireWhoseTargetHoldsARetireOnAServerOnlyNextHolds
+        (
+            "a retire of a target that holds a retire, on a server only next holds",
+            World::of(vec![next_only("s3")]),
+            vec![
+                holds_retire.clone(),
+                owner_at(2, "tenant", &[], &[&holds_retire]).signed(OWNER, &[A1]),
+            ],
+            ((vec![], vec![], Some(CarryReason::DidNotAct("s3"))), true),
+        ),
+    ];
+    for (name, world, records, want) in rows {
+        let plan = world.plan(&records);
+        let retirer = records.last().expect("the retirer is last");
+        let retire = &listed(&plan, retirer).retires[0];
+        assert_eq!((seen(&retire.verdict), retire.served), want, "{name}");
+    }
+}
+
+/// Which servers judge a listed record's first entry, by rule 7: the servers of next in its scope, judged when the
+/// caller holds what that server needs, with a server that only head holds in neither list.
+#[test]
+fn a_record_is_judged_on_the_servers_of_next_that_the_caller_holds_documents_for() {
+    let r = owner_at(1, "tenant", &[routine_serial(1)], &[]).signed(OWNER, &[A1]);
+    let of_s1 = owner_at(1, "server:s1", &[routine_serial(1)], &[]).signed(OWNER, &[A1]);
+    let ended_on_s1 = owner_at(2, "server:s1", &[], &[&r]).signed(OWNER, &[A2]);
+    let rows = vec![
+        // TestPlanCarryNarrowsATenantRecordToTheJudgedServersWhenABaseIsMissing
+        (
+            "a tenant record with a server whose base is missing",
+            World::of(vec![no_base("s1"), both("s2")]),
+            vec![r.clone()],
+            (
+                vec!["s2"],
+                vec!["s1"],
+                (vec!["s2"], vec!["s2"], None),
+                false,
+            ),
+        ),
+        // TestPlanCarryCarriesToAServerOfNextOnlyByNextAlone
+        (
+            "a tenant record with a server that only next holds",
+            World::of(vec![both("s1"), next_only("s3")]),
+            vec![r.clone()],
+            (
+                vec!["s1", "s3"],
+                vec![],
+                (vec!["s1"], vec!["s1", "s3"], None),
+                true,
+            ),
+        ),
+        // TestPlanCarryKeepsTenantScopeWhenOnlyAServerOfHeadIsLeftOut
+        (
+            "a tenant record with a server that only head holds",
+            World::of(vec![both("s1"), head_only("s4")]),
+            vec![r.clone()],
+            (vec!["s1"], vec![], (vec!["s1"], vec!["s1"], None), true),
+        ),
+        // TestPlanCarryListsARecordThatARetireEndedOnEveryJudgedServerWhenAnotherServerIsNotJudged
+        (
+            "a tenant record ended on its 1 judged server",
+            World::of(vec![both("s1"), no_base("s2")]),
+            vec![r, ended_on_s1],
+            (
+                vec!["s1"],
+                vec!["s2"],
+                (vec![], vec![], Some(CarryReason::NoJudgedServer)),
+                false,
+            ),
+        ),
+        // TestPlanCarryCarriesNothingOfARecordWithNoJudgedServerLeftToCarryOn
+        (
+            "a server record whose server's base is missing",
+            World::of(vec![no_base("s1")]),
+            vec![of_s1],
+            (
+                vec![],
+                vec!["s1"],
+                (vec![], vec![], Some(CarryReason::NoJudgedServer)),
+                false,
+            ),
+        ),
+    ];
+    for (name, world, records, want) in rows {
+        let plan = world.plan(&records);
+        let record = listed(&plan, &records[0]);
+        let entry = &record.entries[0];
+        assert_eq!(
+            (
+                record.judged.clone(),
+                record.unjudged.clone(),
+                seen(entry),
+                record.covers_scope(&entry.carry_on)
+            ),
+            want,
+            "{name}"
+        );
+    }
+}
+
+/// The bounds come before the first loop, so input past them is refused at no cost, and input at them is read
+/// (`TestPlanCarryRefusesInputOverItsBounds`, `TestPlanCarryAdmitsAsManyServersAsBothPoliciesHoldAndTheirRecords`). The
+/// widest row is 2 policies' 8,192 servers.
+#[test]
+fn a_plan_refuses_input_past_its_bounds_before_it_reads_any() {
+    let world = World::of(vec![both("s1"), both("s2")]);
+    // The smallest record, since the row holds 1 server's total and 1.
+    let record = Rec {
+        retire: vec![other_id()],
+        ..Rec::owner(&[])
+    }
+    .signed(OWNER, &[]);
+    let many = vec![record; 200_001];
+    let nameless = |count| {
+        vec![
+            CarryServer {
+                name: "",
+                in_head: true,
+                in_next: false,
+                head: None,
+                next: None,
+            };
+            count
+        ]
+    };
+    let limit = CarryFault::Limit("more records than the servers' total");
+    let rows: Vec<(&str, Edit<'_>, CarryFault)> = vec![
+        (
+            "more records than 1 server's total",
+            Box::new(|input| input.servers.clear()),
+            limit,
+        ),
+        (
+            "more servers than 2 policies hold",
+            Box::new(move |input| input.servers = nameless(8_193)),
+            CarryFault::Limit("more servers than 2 policies hold"),
+        ),
+        (
+            "more dropped keys than a policy holds",
+            Box::new(|input| {
+                let first = input.change.dropped[0].clone();
+                input.change.dropped.resize(34, first);
+            }),
+            CarryFault::Limit("more dropped keys than a policy holds"),
+        ),
+        (
+            "every host replaced, past the bound",
+            Box::new(move |input| input.servers = nameless(8_192)),
+            CarryFault::Name("a server name that is no server name"),
+        ),
+        (
+            "2 servers' total, past the bound",
+            Box::new(|_| ()),
+            CarryFault::DuplicateId("a record held twice"),
+        ),
+    ];
+    for (name, edit, want) in rows {
+        let mut input = world.input(&many);
+        edit(&mut input);
+        assert_eq!(plan(&input).err(), Some(want), "{name}");
+    }
+}
+
+/// Input that no caller could build is refused (`TestPlanCarryRefusesInputThatNoCallerCouldHaveBuilt`). Its rows of a
+/// nil key and of a record that does not load or whose bytes are not its ID have no port, because a [`DroppedKey`]
+/// holds a key and [`Held::read`] reads the bytes and hashes them itself.
+#[test]
+fn a_plan_refuses_input_that_no_caller_could_build() {
+    let world = World::of(vec![both("s1")]);
+    let record = owner_at(1, "tenant", &[routine_serial(1)], &[]).signed(OWNER, &[A1]);
+    let other = Rec {
+        tenant: OTHER_TENANT,
+        ..owner_at(1, "tenant", &[routine_serial(1)], &[])
+    }
+    .signed(OWNER, &[A1]);
+    let mut zero = world.next.clone();
+    zero.admin_threshold = 0;
+    let mut elsewhere = world.head.clone();
+    elsewhere.tenant = OTHER_TENANT.to_owned();
+    let s2 = next_doc("s2");
+    let records_twice = [record.clone(), record.clone()];
+    let others = [other];
+    let records = [record];
+    let rows: Vec<(&str, Edit<'_>, CarryFault)> = vec![
+        (
+            "a tenant that is no tenant ID",
+            Box::new(|input| input.change.tenant = "tenant"),
+            CarryFault::Name("a tenant that is no tenant ID"),
+        ),
+        (
+            "a change that drops no key",
+            Box::new(|input| input.change.dropped.clear()),
+            CarryFault::Invalid("the change drops no key that signs records"),
+        ),
+        (
+            "a dropped key of a delegate's role",
+            Box::new(|input| input.change.dropped[0].role = HeldRole::Delegated("ci".to_owned())),
+            CarryFault::Invalid("a dropped key of a delegate, whose records no step carries"),
+        ),
+        (
+            "a threshold of 0 in next",
+            Box::new(|input| input.change.next = &zero),
+            CarryFault::Invalid("an admin_threshold that no document holds"),
+        ),
+        (
+            "a policy of another tenant",
+            Box::new(|input| input.change.next = &elsewhere),
+            CarryFault::Scope("a policy of another tenant"),
+        ),
+        (
+            "a server named twice",
+            Box::new(|input| input.servers.push(input.servers[0])),
+            CarryFault::Invalid("a server named twice"),
+        ),
+        (
+            "a server of neither policy",
+            Box::new(|input| {
+                let server = &mut input.servers[0];
+                (server.in_head, server.in_next, server.head, server.next) =
+                    (false, false, None, None);
+            }),
+            CarryFault::Invalid("a server of neither policy"),
+        ),
+        (
+            "a head document for a server that head does not hold",
+            Box::new(|input| input.servers[0].in_head = false),
+            CarryFault::Invalid("a document of a policy that lacks the server"),
+        ),
+        (
+            "a document for another server",
+            Box::new(|input| input.servers[0].next = Some(&s2)),
+            CarryFault::Scope("a document of another tenant or server"),
+        ),
+        (
+            "a record of another tenant",
+            Box::new(|input| input.records = &others),
+            CarryFault::Scope("a record of another tenant"),
+        ),
+        (
+            "a record held twice",
+            Box::new(|input| input.records = &records_twice),
+            CarryFault::DuplicateId("a record held twice"),
+        ),
+    ];
+    for (name, edit, want) in rows {
+        let mut input = world.input(&records);
+        edit(&mut input);
+        assert_eq!(plan(&input).err(), Some(want), "{name}");
+    }
+}
+
+// The check. Each row is a row of pkg/bundle's carrycheck_test.go, on its `listedInput`: 1 listed record, which the
+// dropped key 1 alone signed and which holds serials 1 and 2 for the whole tenant, on the servers s1 and s2.
+
+/// The record of `rec` as a request's pair holds it, read in `namespace`.
+fn pair_in(namespace: &str, rec: &Rec) -> Record {
+    Record::parse(namespace, rec.text().as_bytes()).unwrap_or_else(|fault| panic!("{fault:?}"))
+}
+
+/// An owner pair of `scope` with the entries `add`.
+fn pair(scope: &str, add: &[String]) -> Record {
+    pair_in(OWNER, &owner_at(9, scope, add, &[]))
+}
+
+/// A row of the check: its name, world, records and pairs, what it changes of the input, and what `check` answers.
+type CheckRow<'a> = (
+    &'a str,
+    World,
+    Vec<Held>,
+    Vec<Record>,
+    fn(&mut CarryInput),
+    Result<(), CarryFault>,
+);
+
+/// What `check` answers for each row: whether the helper signs the pairs, or the fault that refuses them
+/// (`TestCheckCarry*`). The row of a listed record that does not load has no port, because [`Held::read`] reads it.
+#[test]
+fn a_helper_signs_only_pairs_that_the_plan_carries_on_their_scope() {
+    let serials =
+        owner_at(1, "tenant", &[routine_serial(1), routine_serial(2)], &[]).signed(OWNER, &[A1]);
+    let two = || World::of(vec![both("s1"), both("s2")]);
+    let tenant = || vec![pair("tenant", &[routine_serial(1)])];
+    let with_of = format!(
+        r#"{{"ca":{},"of":{{"index":0,"record":"{}"}},"serial":"1"}}"#,
+        quoted(ROUTINE_CA),
+        other_id()
+    );
+    let renamed = ROUTINE_CA.replace(" k5", " routine");
+    let other = Rec {
+        tenant: OTHER_TENANT,
+        ..owner_at(9, "tenant", &[routine_serial(1)], &[])
+    };
+    let narrowing = Rec::new(
+        "narrowing",
+        &[principal(ROUTINE_CA, "ops@s1"), narrowing_serial(2)],
+    );
+    let ends_on_s1 = |target: &Held| owner_at(2, "server:s1", &[], &[target]).signed(OWNER, &[A2]);
+    let not_owners = pair_in(AGENT, &Rec::new("agent", &[routine_serial(1)]));
+    let carry_fault = |why| Err(CarryFault::Invalid(why));
+    let unheld = carry_fault("an item that no listed record holds");
+    let elsewhere = carry_fault("an item that no listed record carries there");
+    let rows: Vec<CheckRow> = vec![
+        (
+            "the tool's tenant pair",
+            two(),
+            vec![serials.clone()],
+            tenant(),
+            |_| (),
+            Ok(()),
+        ),
+        // TestCheckCarryRefusesAPairWithAnEntryThatNoListedRecordHolds
+        (
+            "an entry that no listed record holds",
+            two(),
+            vec![serials.clone()],
+            vec![pair("tenant", &[routine_serial(1), routine_serial(99)])],
+            |_| (),
+            unheld,
+        ),
+        (
+            "an entry whose CA's comment is another",
+            two(),
+            vec![serials.clone()],
+            vec![pair("tenant", &[numbered(&renamed, 1, None)])],
+            |_| (),
+            unheld,
+        ),
+        // TestCheckCarryRefusesAPairThatHoldsAddAndRetire
+        (
+            "a pair that holds add and retire",
+            two(),
+            vec![serials.clone()],
+            vec![pair_in(
+                OWNER,
+                &owner_at(9, "tenant", &[routine_serial(1)], &[&serials]),
+            )],
+            |_| (),
+            carry_fault("a record pair with add and retire, which a carry never packs"),
+        ),
+        // TestCheckCarryRefusesAPairWhenAThresholdIsAbove1
+        (
+            "head's threshold is 2",
+            two().at(2, 0),
+            vec![serials.clone()],
+            tenant(),
+            |_| (),
+            carry_fault("a record pair at an admin_threshold above 1"),
+        ),
+        (
+            "next's threshold is 2",
+            two().at(0, 2),
+            vec![serials.clone()],
+            tenant(),
+            |_| (),
+            carry_fault("a record pair at an admin_threshold above 1"),
+        ),
+        // TestCheckCarryRefusesATenantPairWhenABaseIsMissing
+        (
+            "a tenant pair with s1's base missing",
+            World::of(vec![no_base("s1"), both("s2")]),
+            vec![serials.clone()],
+            tenant(),
+            |_| (),
+            elsewhere,
+        ),
+        (
+            "a pair for s2 with s1's base missing",
+            World::of(vec![no_base("s1"), both("s2")]),
+            vec![serials.clone()],
+            vec![pair("server:s2", &[routine_serial(1)])],
+            |_| (),
+            Ok(()),
+        ),
+        // TestCheckCarryRefusesAPairWithAnOf
+        (
+            "a pair with an of",
+            two(),
+            vec![serials.clone()],
+            vec![pair("tenant", &[with_of])],
+            |_| (),
+            carry_fault("a record pair with clear or of, which no writer writes"),
+        ),
+        // TestCheckCarryRefusesAPairOrARequestThatBreaksARuleOfChecks1To4
+        (
+            "a pair of another tenant",
+            two(),
+            vec![serials.clone()],
+            vec![pair_in(OWNER, &other)],
+            |_| (),
+            Err(CarryFault::Scope("a record pair of another tenant")),
+        ),
+        (
+            "a pair of another role",
+            two(),
+            vec![serials.clone()],
+            vec![not_owners],
+            |_| (),
+            carry_fault("a record pair that is not the owner's"),
+        ),
+        (
+            "a tenant pair for an item of a record of 1 server's scope",
+            two(),
+            vec![owner_at(1, "server:s1", &[routine_serial(1)], &[]).signed(OWNER, &[A1])],
+            tenant(),
+            |_| (),
+            elsewhere,
+        ),
+        (
+            "a pair for a server that no listed record is carried on",
+            two(),
+            vec![serials.clone()],
+            vec![pair("server:s9", &[routine_serial(1)])],
+            |_| (),
+            elsewhere,
+        ),
+        (
+            "an entry that is no listed record and that no listed retire names",
+            two(),
+            vec![
+                serials.clone(),
+                owner_at(2, "tenant", &[routine_serial(3)], &[]).signed(OWNER, &[A2]),
+            ],
+            tenant(),
+            |_| (),
+            carry_fault("an entry that is not listed nor a listed retire's target"),
+        ),
+        (
+            "a change that drops no key",
+            two(),
+            vec![serials.clone()],
+            tenant(),
+            |input| input.change.dropped.clear(),
+            carry_fault("the change drops no key that signs records"),
+        ),
+        // TestCheckCarryAcceptsTheToolsPairsWhenTheHelperLacksTheOwnersRetireOfAListedRecord: the tool's plan with the
+        // owner's retire carries the serial on s2 alone, so the tool packs it for s2, and the helper is not sent that
+        // retire.
+        (
+            "the tool's pair for s2 without the owner's retire that ended the record on s1",
+            two(),
+            vec![narrowing.signed(NARROWING, &[N6])],
+            vec![pair("server:s2", &[narrowing_serial(2)])],
+            |_| (),
+            Ok(()),
+        ),
+    ];
+    let tool = [
+        narrowing.signed(NARROWING, &[N6]),
+        ends_on_s1(&narrowing.signed(NARROWING, &[N6])),
+    ];
+    let tool_world = two();
+    let tool_plan = tool_world.plan(&tool);
+    let carried_on = &listed(&tool_plan, &tool[0]).entries[1].carry_on;
+    assert_eq!(
+        carried_on,
+        &["s2"],
+        "the tool carries the serial on s2 alone"
+    );
+    for (name, world, records, pairs, edit, want) in rows {
+        let mut input = world.input(&records);
+        edit(&mut input);
+        assert_eq!(check(&input, &pairs), want, "{name}");
+    }
+}
+
+/// The pairs are bounded by the servers of the request, here 1 server's total, before the plan runs
+/// (`TestCheckCarryBoundsThePairsByTheServersOfTheRequest`), which refuses a change that drops no key.
+#[test]
+fn a_check_refuses_more_pairs_than_the_servers_total_before_it_plans() {
+    let world = World::of(vec![both("s1")]);
+    let records = [owner_at(1, "tenant", &[routine_serial(1)], &[]).signed(OWNER, &[A1])];
+    let other = Rec {
+        tenant: OTHER_TENANT,
+        retire: vec![other_id()],
+        ..Rec::owner(&[])
+    };
+    let pairs = vec![pair_in(OWNER, &other); 200_001];
+    let mut input = world.input(&records);
+    input.change.dropped.clear();
+    let unplanned = CarryFault::Invalid("the change drops no key that signs records");
+    for (name, count, want) in [
+        ("1 server's total", 200_000, unplanned),
+        (
+            "1 more",
+            200_001,
+            CarryFault::Limit("more records than the servers' total"),
+        ),
+    ] {
+        assert_eq!(check(&input, &pairs[..count]), Err(want), "{name}");
     }
 }

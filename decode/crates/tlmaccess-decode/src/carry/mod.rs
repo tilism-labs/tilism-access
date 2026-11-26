@@ -4,17 +4,25 @@
 //!
 //! The module is pure: it does no I/O, reads no clock and signs nothing. A [`Held`] is a record of any of the 4 roles
 //! with the keys that signed it, [`CarryChange`] is what a change drops, and a [`Judge`] says what a grants document or
-//! the projection of a policy lets each role revoke and what a retire costs by it.
+//! the projection of a policy lets each role revoke and what a retire costs by it. [`plan()`] decides what the change
+//! lists and carries, and [`check()`] holds a request's record pairs to that plan.
 
 mod change;
+mod check;
 mod judge;
+mod plan;
 
 use std::fmt;
 
 use sha2::{Digest, Sha256};
 
 pub use change::{CarryChange, DroppedKey, dropped_signing_keys};
+pub use check::check;
 pub use judge::{Counted, Judge};
+pub use plan::{
+    CarryCase, CarryInput, CarryReason, CarryServer, DroppedRecord, RetireVerdict, Skip, Verdict,
+    plan,
+};
 
 use crate::KeyLine;
 use crate::names::hash_text;
@@ -24,14 +32,26 @@ use crate::revocation::{Fault, HeldRole, Record};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum CarryFault {
-    /// A role may not revoke an entry by the document (Go's `ErrScope`).
+    /// Input past a bound that a policy or a coordinator sets (Go's `ErrLimit`).
+    Limit(&'static str),
+    /// A change, a server or a pair that breaks a rule of the carry (Go's `ErrInvalid`).
+    Invalid(&'static str),
+    /// An entry that a role may not revoke, or input of another tenant or server (Go's `ErrScope`).
     Scope(&'static str),
+    /// A tenant or server that is no name of its kind (Go's `ErrName`).
+    Name(&'static str),
+    /// A record held twice (Go's `ErrDuplicateID`).
+    DuplicateId(&'static str),
 }
 
 impl fmt::Display for CarryFault {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Scope(why) => f.write_str(why),
+            Self::Limit(why)
+            | Self::Invalid(why)
+            | Self::Scope(why)
+            | Self::Name(why)
+            | Self::DuplicateId(why) => f.write_str(why),
         }
     }
 }

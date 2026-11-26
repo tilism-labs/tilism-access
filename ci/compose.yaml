@@ -128,8 +128,9 @@ services:
   # Root makes files in the caches, which the caller's uid could not replace later, so it gets a cache of its own
   # (Go's build cache trusts what it reads, as the header says) and reads the module cache without writing it.
   # /scratch is root's, because the host tests' fixtures must sit in a directory that only root can write.
-  # The runner marker is mounted so that citier.Require sees it. With create_host_path off, compose fails on a host
-  # that has no marker, where the short form would make a directory there.
+  # The runner marker is mounted so that citier.Require sees it. It holds only the runner's kind and no credential,
+  # which matters because this service runs the PR's test code as uid 0 (#983). With create_host_path off, compose
+  # fails on a host that has no marker, where the short form would make a directory there.
   root:
     <<: *build
     user: "0:0"
@@ -142,8 +143,8 @@ services:
       - gomod:/cache/gomod:ro
       - gocache-root:/cache/gocache
       - type: bind
-        source: /etc/tla-ci/runner.yml
-        target: /etc/tla-ci/runner.yml
+        source: /etc/tla-ci/marker
+        target: /etc/tla-ci/marker
         read_only: true
         bind:
           create_host_path: false
