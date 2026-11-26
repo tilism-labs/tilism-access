@@ -15,12 +15,12 @@ pub(super) struct Stored<'a> {
 }
 
 impl<'a> Stored<'a> {
-    /// Opens `head` as the stored document of `next`'s server: its document must be no longer than a document may be,
-    /// hash to its hash, be a grants document that the reader accepts, be at its version, and be for the tenant and the
-    /// server of `next`, since 1 chain has 1 of each (bundle.md, "Version, chain and hash"). The app was asked for the
-    /// document of `next`'s server, so a document of another server is an app that mixed its documents up, and bytes
-    /// that are not what the app says they are would describe the wrong change.
-    pub(super) fn open(head: &'a BundleHead, next: &Doc) -> Result<Self, Refusal> {
+    /// Opens `head` as the stored document of `server` of `tenant`: its document must be no longer than a document may
+    /// be, hash to its hash, be a grants document that the reader accepts, be at its version, and be for that tenant and
+    /// server, since 1 chain has 1 of each (bundle.md, "Version, chain and hash"). The app was asked for the document of
+    /// `server`, so a document of another server is an app that mixed its documents up, and bytes that are not what the
+    /// app says they are would describe the wrong change or judge the wrong server.
+    pub(super) fn open(head: &'a BundleHead, tenant: &str, server: &str) -> Result<Self, Refusal> {
         head.check_document().map_err(Refusal::StoredBundle)?;
         let grants = Grants::read(NAMESPACE, head.document()).map_err(|fault| {
             refuse(fault, |fault| {
@@ -30,7 +30,7 @@ impl<'a> Stored<'a> {
         let doc = grants.doc();
         head.check_version(doc.version)
             .map_err(Refusal::StoredBundle)?;
-        if doc.tenant != next.tenant || doc.server != next.server {
+        if doc.tenant != tenant || doc.server != server {
             return Err(Refusal::StoredBundle(StoredFault::Subject));
         }
         Ok(Self { head, grants })
@@ -38,6 +38,10 @@ impl<'a> Stored<'a> {
 
     pub(super) fn doc(&self) -> &Doc {
         self.grants.doc()
+    }
+
+    pub(super) fn into_grants(self) -> Grants {
+        self.grants
     }
 
     /// How `next` stands against this document as its base (signer.md, "Bundles"), and the only place that decides it.

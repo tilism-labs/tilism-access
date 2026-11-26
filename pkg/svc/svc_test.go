@@ -187,6 +187,37 @@ func TestNewChecksTheRootAgainstThePin(t *testing.T) {
 	}
 }
 
+func TestFromTokenReadsALeafPinAsNewDoesAndACAPinWithNoRoot(t *testing.T) {
+	_, der := certPEM(t, true)
+	leafPin, caPin := LeafPin(der).String(), CAPin(der).String()
+	for _, tc := range []struct {
+		name, url, pin string
+		want           error
+		fromHandshake  bool
+	}{
+		{"leaf pin", "https://coord.example.com:8443", leafPin, nil, false},
+		{"CA pin", "https://coord.example.com:8443", caPin, nil, true},
+		{"URL that is not an origin", "https://coord.example.com/path", caPin, ErrURL, false},
+		{"pin that is not a pin", "https://coord.example.com", "sha256:abc", ErrPinSyntax, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, err := FromToken(tc.url, tc.pin)
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("FromToken = %v, want %v", err, tc.want)
+			}
+			if err != nil {
+				return
+			}
+			if s.RootFromHandshake() != tc.fromHandshake || s.Root() != nil || s.ServerName() != "coord.example.com" {
+				t.Errorf("RootFromHandshake %v, root %v, server name %q", s.RootFromHandshake(), s.Root(), s.ServerName())
+			}
+			if n, err := New(tc.url, tc.pin, "", ""); err == nil && (*n != *s) {
+				t.Errorf("FromToken = %+v, New = %+v", *s, *n)
+			}
+		})
+	}
+}
+
 func TestNewRefusesAServerNameThatIsNotAHostName(t *testing.T) {
 	_, err := New("https://192.0.2.1", "sha256:"+hex64('a'), "", "Coord Example")
 	if !errors.Is(err, ErrServerName) {

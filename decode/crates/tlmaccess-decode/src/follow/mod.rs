@@ -33,7 +33,6 @@ mod chain;
 mod delegated;
 mod frame;
 mod refusal;
-mod verify;
 
 use self::chain::Held;
 use crate::description::Detail;
@@ -41,13 +40,10 @@ use crate::head::{BundleHead, PolicyHead};
 use crate::names::hash_text;
 use crate::text::Text;
 
+pub use crate::signed_entry::{SecondVerifier, Verdict};
 pub use anchor::{Anchor, AnchorFault};
 pub use frame::FOLLOW_LIMIT;
 pub use refusal::{AnchorStop, ChainStop, FollowRefusal, FramingFault, SignatureFault};
-pub use verify::{SecondVerifier, Verdict};
-
-pub(crate) use frame::{RECOVERY_SIGNATURES, signatures};
-pub(crate) use verify::{Signed, Verifier};
 
 /// The policy that a helper holds as its baseline, and how it came to hold it.
 #[derive(Debug, Clone, PartialEq, Eq)]

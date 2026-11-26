@@ -105,7 +105,7 @@ let ownKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBG3c9B02GKG5KwL91+XmbQZXmD7Oi
 
 do {
     let decoded = try decode(
-        subcommand: .sign(messageStdin: true), role: .admin, ownKey: ownKey, policy: nil, baselineOrigin: nil, tenant: nil, anchor: nil, sealPub: nil, bundles: UnreadableStore(), certificateRecord: [],
+        subcommand: .sign(messageStdin: true), role: .admin, ownKey: ownKey, policy: nil, baselineOrigin: nil, tenant: nil, anchor: nil, sealPub: nil, secondVerifier: nil, bundles: UnreadableStore(), certificateRecord: [],
         stdin: stdin(digest: digest)
     )
     let description = decoded.description()
@@ -171,7 +171,7 @@ for refusal in refusals {
     do {
         _ = try decode(
             subcommand: .sign(messageStdin: true), role: .admin, ownKey: refusal.ownKey, policy: refusal.policy,
-            baselineOrigin: nil, tenant: refusal.tenant, anchor: nil, sealPub: nil, bundles: nil, certificateRecord: [], stdin: refusal.stdin
+            baselineOrigin: nil, tenant: refusal.tenant, anchor: nil, sealPub: nil, secondVerifier: nil, bundles: nil, certificateRecord: [], stdin: refusal.stdin
         )
         expect(false, "\(refusal.name) was described")
     } catch DecodeError.Refused(let line) {
@@ -252,7 +252,7 @@ let grantsRefusals: [(name: String, policy: PolicyHead?, bundles: BundleStore?, 
 for refusal in grantsRefusals {
     do {
         _ = try decode(
-            subcommand: .sign(messageStdin: true), role: .admin, ownKey: ownKey, policy: refusal.policy, baselineOrigin: nil, tenant: nil, anchor: nil, sealPub: nil,
+            subcommand: .sign(messageStdin: true), role: .admin, ownKey: ownKey, policy: refusal.policy, baselineOrigin: nil, tenant: nil, anchor: nil, sealPub: nil, secondVerifier: nil,
             bundles: refusal.bundles, certificateRecord: [], stdin: grantsStdin
         )
         expect(false, "\(refusal.name) was described")
@@ -265,7 +265,7 @@ for refusal in grantsRefusals {
 
 do {
     let decoded = try decode(
-        subcommand: .sign(messageStdin: true), role: .admin, ownKey: ownKey, policy: policyHead, baselineOrigin: nil, tenant: nil, anchor: nil, sealPub: nil,
+        subcommand: .sign(messageStdin: true), role: .admin, ownKey: ownKey, policy: policyHead, baselineOrigin: nil, tenant: nil, anchor: nil, sealPub: nil, secondVerifier: nil,
         bundles: EmptyStore(), certificateRecord: [], stdin: grantsStdin
     )
     expect(decoded.description().reason == "publish grants for s1 in full", "reason is \(decoded.description().reason)")
@@ -333,7 +333,7 @@ let publishStdin = [
 
 do {
     let decoded = try decode(
-        subcommand: .signPublish, role: .admin, ownKey: ownKey, policy: policyHead, baselineOrigin: nil, tenant: nil, anchor: nil, sealPub: nil,
+        subcommand: .signPublish, role: .admin, ownKey: ownKey, policy: policyHead, baselineOrigin: nil, tenant: nil, anchor: nil, sealPub: nil, secondVerifier: nil,
         bundles: EmptyStore(), certificateRecord: [], stdin: publishStdin
     )
     expect(decoded.description().kind == "Publish", "kind is \(decoded.description().kind)")
@@ -354,7 +354,7 @@ do {
     expect(decoded.publishDigest() == sha256(framedBundles), "the publish digest holds the pair and the bundles")
     // With no bundle, the digest frames the policy pair and the key list pair as they came.
     let pairOnly = try decode(
-        subcommand: .signPublish, role: .admin, ownKey: ownKey, policy: policyHead, baselineOrigin: nil, tenant: nil, anchor: nil, sealPub: nil,
+        subcommand: .signPublish, role: .admin, ownKey: ownKey, policy: policyHead, baselineOrigin: nil, tenant: nil, anchor: nil, sealPub: nil, secondVerifier: nil,
         bundles: EmptyStore(), certificateRecord: [], stdin: policyPair + keyListPair
     )
     expect(pairOnly.publishDigest() == sha256(policyPair + keyListPair), "the publish digest")
@@ -365,7 +365,7 @@ do {
 // A policy with no stored one is a tenant's first, which brings in the key of each agent for the owner to pair.
 do {
     let first = try decode(
-        subcommand: .sign(messageStdin: true), role: .admin, ownKey: ownKey, policy: nil, baselineOrigin: nil, tenant: nil, anchor: nil, sealPub: nil,
+        subcommand: .sign(messageStdin: true), role: .admin, ownKey: ownKey, policy: nil, baselineOrigin: nil, tenant: nil, anchor: nil, sealPub: nil, secondVerifier: nil,
         bundles: EmptyStore(), certificateRecord: [],
         stdin: stdin(digest: sha512(policyText), namespace: "tlmaccess-policy", message: policyText)
     )
@@ -386,7 +386,7 @@ expect(
 )
 do {
     _ = try decode(
-        subcommand: .signPublish, role: .admin, ownKey: ownKey, policy: policyHead, baselineOrigin: nil, tenant: nil, anchor: nil, sealPub: nil,
+        subcommand: .signPublish, role: .admin, ownKey: ownKey, policy: policyHead, baselineOrigin: nil, tenant: nil, anchor: nil, sealPub: nil, secondVerifier: nil,
         bundles: EmptyStore(), certificateRecord: [], stdin: Data(count: Int(batchStdinLimit()) + 1)
     )
     expect(false, "a publish one byte over the limit was described")
@@ -477,7 +477,7 @@ for (kind, unmatched, matchedOrigin) in recoveryKinds {
 do {
     _ = try decode(
         subcommand: .signPublish, role: .admin, ownKey: ownKey, policy: policyHead, baselineOrigin: .recovery(matched: false),
-        tenant: nil, anchor: nil, sealPub: nil, bundles: EmptyStore(), certificateRecord: [], stdin: publishStdin
+        tenant: nil, anchor: nil, sealPub: nil, secondVerifier: nil, bundles: EmptyStore(), certificateRecord: [], stdin: publishStdin
     )
     expect(false, "a publish on an unmatched recovery baseline was described")
 } catch DecodeError.Refused(let line) {
@@ -548,7 +548,7 @@ let joinTenant = "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77"
 do {
     _ = try decode(
         subcommand: .sign(messageStdin: true), role: .admin, ownKey: joinKey, policy: nil, baselineOrigin: nil, tenant: nil,
-        anchor: Anchor(tenant: otherTenant, version: 7, hash: Data(repeating: 0xab, count: 32)), sealPub: nil, bundles: nil,
+        anchor: Anchor(tenant: otherTenant, version: 7, hash: Data(repeating: 0xab, count: 32)), sealPub: nil, secondVerifier: nil, bundles: nil,
         certificateRecord: [], stdin: stdin(digest: sha512(joinMessage), namespace: "tlmaccess-device-join", message: joinMessage)
     )
     expect(false, "a device join for another tenant than the anchor's was described")
@@ -566,7 +566,7 @@ do {
 do {
     _ = try decode(
         subcommand: .signFirstPublish, role: .admin, ownKey: ownKey, policy: nil, baselineOrigin: nil, tenant: nil,
-        anchor: nil, sealPub: String(repeating: "B", count: 87), bundles: nil, certificateRecord: [], stdin: Data()
+        anchor: nil, sealPub: String(repeating: "B", count: 87), secondVerifier: nil, bundles: nil, certificateRecord: [], stdin: Data()
     )
     expect(false, "a malformed seal-pub answer was described")
 } catch DecodeError.Refused(let line) {

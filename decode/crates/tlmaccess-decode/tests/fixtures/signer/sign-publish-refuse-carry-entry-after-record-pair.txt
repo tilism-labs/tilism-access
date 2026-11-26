@@ -1,0 +1,1 @@
+refusing to sign this publish as a pair: a dropped key's record comes after a record pair, or a bundle or a host key document after a dropped key's record or a record pair

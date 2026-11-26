@@ -10,12 +10,12 @@
 use super::Base;
 use super::delegated;
 use super::frame::{Entry, Kind};
-use super::verify::{SecondVerifier, Signed};
 use crate::KeyLine;
 use crate::canonical::Object;
 use crate::grants::{self, Grants};
 use crate::head::BundleHead;
 use crate::policy;
+use crate::signed_entry::{SecondVerifier, Signed};
 
 /// A grants document of a run that passed what is asked of it so far.
 pub(super) struct Document {

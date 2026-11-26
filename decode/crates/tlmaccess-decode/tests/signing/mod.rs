@@ -25,7 +25,12 @@ pub struct Signer {
 
 impl Signer {
     pub fn new(seed: u8) -> Self {
-        let key = SigningKey::from_bytes(&[seed; 32]);
+        Self::of_secret(&[seed; 32])
+    }
+
+    /// The key whose secret is `secret`, as the corpus's generator makes its fixed-seed keys.
+    pub fn of_secret(secret: &[u8; 32]) -> Self {
+        let key = SigningKey::from_bytes(secret);
         let point = key.verifying_key().to_bytes();
         let mut wire = Vec::new();
         string(&mut wire, b"ssh-ed25519");

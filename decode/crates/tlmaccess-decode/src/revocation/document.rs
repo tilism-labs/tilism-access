@@ -81,7 +81,7 @@ impl Namespace {
         }
     }
 
-    const fn name(self) -> &'static str {
+    pub(super) const fn name(self) -> &'static str {
         match self {
             Self::Owner => "tlmaccess-revoke-owner",
             Self::Narrowing => "tlmaccess-revoke-narrowing",

@@ -8,9 +8,12 @@
 use std::fmt::Write;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use sha2::{Digest, Sha256};
 use tlmaccess_decode::canonical::{Field, Limits, Object, Reason, Schema, read};
+use tlmaccess_decode::follow::{Baseline, Origin, Verdict, follow};
+use tlmaccess_decode::{BundleHead, BundleStore, KeyLine, PolicyHead};
 
 const STR: Schema = Schema::Str;
 const UINT: Schema = Schema::Uint;
@@ -299,4 +302,35 @@ pub fn commits<S: AsRef<str>>(devices: &[S]) -> String {
         })
         .collect();
     format!("[{}]", entries.join(","))
+}
+
+/// The store of the bases that a helper holds once `follow` has read `bases`, the grants entries of a signer case's
+/// `bases` file, from the baseline `head` (testvectors/README.md, "The signer family"). The case's signatures are the
+/// corpus's own, so the second check accepts each one that the first check accepted. It panics on a request that
+/// `follow` refuses, since a case's bases pass.
+pub fn held_bases(head: PolicyHead, bases: &[u8]) -> Arc<dyn BundleStore> {
+    fn good(_: &str, _: &[u8], _: &[u8], _: &KeyLine) -> Verdict {
+        Verdict::Good
+    }
+    let baseline = Baseline {
+        head,
+        origin: Origin::Followed,
+    };
+    let followed = follow(Some(&baseline), bases, &good);
+    assert!(
+        followed.refusal().is_none(),
+        "follow refuses the bases: {:?}",
+        followed.refusal()
+    );
+    let kept: Vec<(String, BundleHead)> = followed
+        .bases()
+        .iter()
+        .map(|base| (base.server().to_owned(), base.head().clone()))
+        .collect();
+    Arc::new(move |server: &str| {
+        Ok(kept
+            .iter()
+            .find(|(name, _)| name == server)
+            .map(|(_, head)| head.clone()))
+    })
 }

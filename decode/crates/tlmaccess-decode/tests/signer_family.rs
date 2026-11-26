@@ -14,13 +14,14 @@ use std::fmt::Write as _;
 use std::fs;
 use std::sync::Arc;
 
-use common::{MANIFEST_LIMITS, corpus, corpus_key, manifest};
+use common::{MANIFEST_LIMITS, corpus, corpus_key, held_bases, manifest};
 use sha2::{Digest, Sha256};
 use tlmaccess_decode::canonical::{Field, Limits, Object, Schema, read};
 use tlmaccess_decode::follow::{Origin, Verdict};
 use tlmaccess_decode::policy::{NAMESPACE, Policy};
 use tlmaccess_decode::{
-    Context, Decoded, KeyLine, KeyRole, PolicyHead, Refusal, Subcommand, ToSign, decode,
+    Context, Decoded, KeyLine, KeyRole, PolicyHead, PublishFault, Refusal, Subcommand, ToSign,
+    decode,
 };
 
 const FAMILY: &str = "signer";
@@ -46,20 +47,12 @@ static CONTEXT: [Field; 2] = [
 const HELPER_KEY: &str = "ecdsa-p256";
 /// The answer of a refusal whose stderr starts with none of the answers of signer.md's table.
 const OTHER: &str = "other";
-/// The cases that carry a dropped key's entries and record pairs after the host-key pairs ("The dropped keys' records"),
-/// which `decode` does not read yet. F-9 lane 4 of access#901 builds that reading and retires this list. A carry case
-/// that is not listed here is run, so a new one fails until it is listed or read.
-const CARRY_CASES: [&str; 10] = [
+/// The accepts that carry a dropped key's entries and record pairs ("The dropped keys' records"), which the decoder
+/// checks and does not describe yet, so it answers them as framing. Piece 3 of access#902 describes them and retires this
+/// list. A carry case that is not listed here is run, so a new accept fails until it is listed or described.
+const CARRY_CASES: [&str; 2] = [
     "sign-publish-accept-carry-listed-record-entry-and-retire-pairs",
     "sign-publish-accept-carry-server-pair-for-listed-entry-with-of",
-    "sign-publish-refuse-carry-entry-after-record-pair",
-    "sign-publish-refuse-carry-entry-no-listed-record-holds",
-    "sign-publish-refuse-carry-entry-on-principal-bundle-makes-admin",
-    "sign-publish-refuse-carry-listed-record-no-dropped-signature",
-    "sign-publish-refuse-carry-pair-holds-add-and-retire",
-    "sign-publish-refuse-carry-record-bad-trusted-signature",
-    "sign-publish-refuse-carry-record-pair-at-threshold-2",
-    "sign-publish-refuse-carry-tenant-pair-base-missing",
 ];
 /// The cases of `sign-move-publish` (signer.md, "`sign-move-publish`", access#1128), which `decode` does not read yet. The
 /// decoder half of access#1128 builds that call and retires this list. A move case that is not listed here is run, so a new
@@ -232,7 +225,8 @@ fn file(case: &Object, role: &str) -> Result<Option<Vec<u8>>, String> {
 
 /// What the helper knows besides stdin: its key, its role and clock from the context file, a second check that accepts
 /// every signature, since the corpus's are its own, and the baseline when the case holds one, whose hash is the SHA-256
-/// of its bytes and whose version is the parsed document's.
+/// of its bytes and whose version is the parsed document's, with the bases that `follow` from it over the case's
+/// `bases` gives (testvectors/README.md, "The signer family").
 fn context(case: &Object) -> Result<Context, String> {
     let bytes = file(case, "context")?.ok_or("the case names no context")?;
     let fields =
@@ -259,7 +253,11 @@ fn context(case: &Object) -> Result<Context, String> {
         .version;
     let head = PolicyHead::new(version, &Sha256::digest(&baseline), baseline)
         .map_err(|err| err.to_string())?;
-    let context = context.with_policy(head);
+    let context = match file(case, "bases")? {
+        Some(bases) => context.with_bundles(held_bases(head.clone(), &bases)),
+        None => context,
+    }
+    .with_policy(head);
     // A context has no origin field, and only forget-first-publish reads one. The family's version 1 is the first
     // policy that this helper signed and no follow has matched, the only one that signer.md lets it forget.
     if version != 1 {
@@ -395,6 +393,8 @@ fn refused_for(reason: &str, cause: &Refusal) -> Result<bool, String> {
         "" => true,
         // An SSHSIG preimage sent as the bytes to sign of a certificate (signer.md, "`sign`").
         "PlainSSHSIG" => matches!(cause, Refusal::PlainSshsig),
+        // A request whose dropped keys' records break a check of "The dropped keys' records".
+        "Carry" => matches!(cause, Refusal::Publish(PublishFault::Carry(_))),
         // A request that is not a request of its call, which is a refusal of what the request holds and never of the
         // helper's own state or of an SSHSIG sent as a certificate.
         "Shape" => !matches!(

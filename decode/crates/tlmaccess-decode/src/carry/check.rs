@@ -1,10 +1,12 @@
 //! Checks 1, 3 and 4 of signer.md, "The dropped keys' records": the port of `pkg/bundle`'s `CheckCarry`
 //! (carrycheck.go).
 
+use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
-use super::plan::check_bounds;
-use super::{CarryFault, CarryInput, DroppedRecord, Verdict, plan};
+use super::plan::{check_bounds, in_id_order};
+use super::{CarryChange, CarryFault, CarryInput, DroppedRecord, Held, Servers, Verdict, plan};
 use crate::names::RevocationScope;
 use crate::revocation::{Record, Role, Shape};
 use crate::{KeyLine, KeyType};
@@ -18,17 +20,18 @@ use crate::{KeyLine, KeyType};
 ///
 /// # Errors
 ///
-/// [`CarryFault::Limit`] for more pairs than a coordinator stores for the request's servers, read first,
-/// [`CarryFault::Scope`] for a pair of another tenant, [`CarryFault::Invalid`] for a record or a pair that breaks a
-/// rule above, and what [`plan`] refuses. Any fault refuses, and a caller reads no reason from it.
+/// [`CarryFault::Limit`] for more pairs than a coordinator stores for the request's servers, read first, and then for
+/// the plan's limits on servers, records and dropped keys, which come before `bound` reads each record. Then what
+/// `bound` refuses, [`CarryFault::Scope`] for a pair of another tenant, [`CarryFault::Invalid`] for a record or a pair
+/// that breaks a rule above, and what [`plan`] refuses. Any fault refuses, and a caller reads no reason from it.
 pub fn check(input: &CarryInput<'_>, pairs: &[Record]) -> Result<(), CarryFault> {
     check_bounds(input.servers.len(), pairs.len())?;
+    input.limits()?;
+    bound(&input.change, input.records)?;
     let listed = plan(input)?;
-    let mut named = HashSet::new();
-    let mut carried: HashMap<Target, Vec<Item>> = HashMap::new();
+    let mut carried: HashMap<Target, Holders> = HashMap::new();
     for record in &listed {
         let (add, retire) = (&record.held.record.add, &record.held.record.retire);
-        named.extend(retire.iter().chain([&record.held.id]).map(String::as_str));
         let entries = add.iter().map(|entry| Target::of(&entry.shape));
         let retires = retire.iter().map(|id| Target::Retire(id));
         let verdicts = record
@@ -36,14 +39,14 @@ pub fn check(input: &CarryInput<'_>, pairs: &[Record]) -> Result<(), CarryFault>
             .iter()
             .chain(record.retires.iter().map(|r| &r.verdict));
         for (target, verdict) in entries.chain(retires).zip(verdicts) {
-            carried.entry(target).or_default().push((record, verdict));
+            carried
+                .entry(target)
+                .or_default()
+                .items
+                .push((record, verdict));
         }
     }
-    if input
-        .records
-        .iter()
-        .any(|held| !named.contains(held.id.as_str()))
-    {
+    if !names_every(listed.iter().map(|record| record.held), input.records) {
         return Err(CarryFault::Invalid(
             "an entry that is not listed nor a listed retire's target",
         ));
@@ -57,6 +60,52 @@ pub fn check(input: &CarryInput<'_>, pairs: &[Record]) -> Result<(), CarryFault>
     pairs
         .iter()
         .try_for_each(|pair| check_pair(&carried, tenant, pair))
+}
+
+/// Refuses `records` that check 3 refuses whatever their plan says, before the plan and without it: what the plan
+/// refuses of the change and of the records alone, and a record that no dropped key of its own role signed and that
+/// no retire of such a record names. The records that the plan lists are among the signed ones, so it refuses only
+/// what check 3 refuses, and it bounds the plan by what a dropped key signed: without it, entries that no key signed,
+/// each naming a listed record in hundreds of retires, would cost the plan a count of every such retire on each of up
+/// to 8,192 servers before check 3 refused them.
+///
+/// It reads each record's signers and retires once and checks no signature. Run on the keys that a record's
+/// signatures claim, which hold every key whose signature can verify, it refuses at least what it refuses on the
+/// verified ones, so a caller may run it before any signature is checked.
+///
+/// What it leaves is the plan's cost over records that a dropped key did sign, which only that key's holder or a
+/// store of its records can send, and which grows with the servers that judge them. In a release build on 1 thread,
+/// the plan took 13 ms for each judged server over 16 MiB of such records when every record is listed with as many
+/// entries as a record holds. A retire costs its target's entries once for each document and nothing on a server when
+/// the request lacks its target, so 225,209 retires, the most that 16 MiB holds, took at most 1.2 s on 8,192 servers
+/// (`sign_publish`'s `sign` has the table).
+///
+/// # Errors
+///
+/// What [`CarryChange`]'s check refuses, [`CarryFault::Scope`] for a record of another tenant,
+/// [`CarryFault::DuplicateId`] for a record held twice, and [`CarryFault::Invalid`] for a record that the rule above
+/// refuses.
+pub(crate) fn bound(change: &CarryChange<'_>, records: &[Held]) -> Result<(), CarryFault> {
+    change.check()?;
+    in_id_order(records, change.tenant)?;
+    let signed = records.iter().filter(|held| change.signed_by_dropped(held));
+    if names_every(signed, records) {
+        Ok(())
+    } else {
+        Err(CarryFault::Invalid(
+            "an entry that no dropped key of its role signed and that no retire of such a record names",
+        ))
+    }
+}
+
+/// Whether each of `records` is 1 of `holders` or a record that a retire of 1 of them names, which reads each holder's
+/// retires once.
+fn names_every<'h>(holders: impl Iterator<Item = &'h Held>, records: &[Held]) -> bool {
+    let named: HashSet<&str> = holders
+        .flat_map(|holder| holder.record.retire.iter().chain([&holder.id]))
+        .map(String::as_str)
+        .collect();
+    records.iter().all(|held| named.contains(held.id.as_str()))
 }
 
 /// A key line by what [`KeyLine::line`] writes, its type, wire form and comment, so it compares by text as in Go.
@@ -97,9 +146,51 @@ impl<'e> Target<'e> {
 /// An entry or a retire of a listed record, with its verdict.
 type Item<'p, 'a> = (&'p DroppedRecord<'a>, &'p Verdict<'a>);
 
+/// The listed items that 1 [`Target`] names, and where they are carried, which the first pair that names the target
+/// reads, so the pairs cost the items that they name once, however many pairs name them.
+#[derive(Default)]
+struct Holders<'p, 'a> {
+    items: Vec<Item<'p, 'a>>,
+    reach: OnceCell<Reach<'a>>,
+}
+
+/// Where the listed records carry 1 target: whether a tenant record carries it on its whole scope, and each server that
+/// 1 of them carries it on.
+struct Reach<'a> {
+    tenant: bool,
+    servers: HashSet<&'a str>,
+}
+
+impl<'a> Reach<'a> {
+    /// The reach of `items`, which reads a server list once for each run of items that share it. A record's items that
+    /// are carried on the same servers share 1 list and sit side by side, so the retires of 1 tenant target that a
+    /// record holds cost 1 read of its servers, and any other list is 1 that the plan built for that item alone.
+    fn of(items: &[Item<'_, 'a>]) -> Self {
+        let mut tenant = false;
+        let mut servers = HashSet::new();
+        let mut last: Option<&Servers<'a>> = None;
+        for (record, verdict) in items.iter().filter(|(_, verdict)| verdict.carried()) {
+            tenant |= record.held.record.scope == RevocationScope::Tenant
+                && record.covers_scope(&verdict.carry_on);
+            if !last.is_some_and(|read| Arc::ptr_eq(read, &verdict.carry_on)) {
+                servers.extend(verdict.carry_on.iter().copied());
+                last = Some(&verdict.carry_on);
+            }
+        }
+        Self { tenant, servers }
+    }
+
+    fn carries(&self, scope: &RevocationScope) -> bool {
+        match scope {
+            RevocationScope::Tenant => self.tenant,
+            RevocationScope::Server(name) => self.servers.contains(name.as_str()),
+        }
+    }
+}
+
 /// Holds 1 pair to checks 3 and 4. A retire of a target that the request lacks is never carried, so `fits` refuses it.
 fn check_pair(
-    carried: &HashMap<Target, Vec<Item>>,
+    carried: &HashMap<Target, Holders>,
     tenant: &str,
     pair: &Record,
 ) -> Result<(), CarryFault> {
@@ -121,20 +212,13 @@ fn check_pair(
 
 /// Refuses an entry or a retire that none of its listed holders carries on `scope`: a tenant pair needs a tenant
 /// record that keeps its scope, and a server pair the item carried on that server.
-fn fits(holders: Option<&Vec<Item>>, scope: &RevocationScope) -> Result<(), CarryFault> {
+fn fits(holders: Option<&Holders>, scope: &RevocationScope) -> Result<(), CarryFault> {
     let holders = holders.ok_or(CarryFault::Invalid("an item that no listed record holds"))?;
-    let fits = |(record, verdict): &Item| {
-        verdict.carried()
-            && match scope {
-                RevocationScope::Tenant => {
-                    record.held.record.scope == RevocationScope::Tenant
-                        && record.covers_scope(&verdict.carry_on)
-                }
-                RevocationScope::Server(name) => verdict.carry_on.contains(&name.as_str()),
-            }
-    };
-    let carried = holders.iter().any(fits);
-    carried.then_some(()).ok_or(CarryFault::Invalid(
-        "an item that no listed record carries there",
-    ))
+    let reach = holders.reach.get_or_init(|| Reach::of(&holders.items));
+    reach
+        .carries(scope)
+        .then_some(())
+        .ok_or(CarryFault::Invalid(
+            "an item that no listed record carries there",
+        ))
 }

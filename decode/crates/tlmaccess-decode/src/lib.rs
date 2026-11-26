@@ -44,6 +44,7 @@ mod seal_key;
 mod show;
 mod sign_host_certs;
 mod sign_publish;
+mod signed_entry;
 pub mod sshsig;
 mod text;
 mod texts;
@@ -70,7 +71,7 @@ pub use refusal::{
 pub use request::{Context, KeyRole, Subcommand};
 pub use seal_key::SealKey;
 pub use sign_host_certs::{HostCerts, HostCertsFault};
-pub use sign_publish::{PublishFault, RecoveryCall};
+pub use sign_publish::{PublishFault, RecordsFault, RecoveryCall};
 pub use text::{Quoted, Text, escape};
 
 /// The most stdin that [`decode`] reads for 1 call: the largest document the format allows, a policy or grants document

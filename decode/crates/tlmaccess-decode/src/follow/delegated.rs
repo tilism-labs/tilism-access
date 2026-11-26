@@ -8,9 +8,9 @@
 
 use super::bases::Document;
 use super::frame::Entry;
-use super::verify::{SecondVerifier, Signed};
 use crate::KeyLine;
 use crate::grants::{Account, BoundedLine, DELEGATED_NAMESPACE, Delegation, Doc, Entries};
+use crate::signed_entry::{SecondVerifier, Signed};
 
 /// The fields of a grants document that a delegate may change. `version` and `previous` are the chain rules' own.
 const DELEGATE_MAY_CHANGE: [&str; 3] = ["accounts", "version", "previous"];

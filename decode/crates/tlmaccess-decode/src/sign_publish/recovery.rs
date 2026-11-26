@@ -19,11 +19,11 @@ use super::pair::{self, Checked, Recovered};
 use super::{PublishFault, RecoveryCall, hold_replaceable, require_signers, run_framed, signed};
 use crate::batch::{Recovery, SIGN_RECOVERY_PUBLISH, read_recovery};
 use crate::decoded::Decoded;
-use crate::follow::{Signed, Verdict};
 use crate::key_line::KeyLine;
 use crate::policy::{self, describe::describe_against};
 use crate::refusal::Refusal;
 use crate::request::Context;
+use crate::signed_entry::{Signed, Verdict};
 
 const CALL: RecoveryCall = RecoveryCall::Recovery;
 
@@ -39,7 +39,7 @@ pub(crate) fn decode(context: &Context, stdin: &[u8]) -> Result<Decoded, Refusal
 
 fn check(context: &Context, request: &Recovery<'_>) -> Result<Decoded, Refusal> {
     let publish = &request.publish;
-    require_signers(context)?;
+    require_signers(context, false)?;
     hold_replaceable(context, CALL)?;
 
     let Recovered {

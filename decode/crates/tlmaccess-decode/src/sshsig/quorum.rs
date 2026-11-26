@@ -83,6 +83,21 @@ pub(crate) fn accepted_quorum<'k, S: AsRef<[u8]>>(
     Ok(signers)
 }
 
+/// The trusted keys that the blobs of `signatures` name, in the order of the list, read as [`accepted_quorum`] reads
+/// them and never checked. Each is a claim by whoever made the bytes, so it only chooses what a caller checks first,
+/// and it holds every key that [`accepted_quorum`] could accept. A signature whose armor or blob does not read names
+/// none, because that check refuses it.
+pub(crate) fn claimed_signers<'k, S: AsRef<[u8]>>(
+    signatures: &[S],
+    trusted: &'k [KeyLine],
+) -> Vec<&'k KeyLine> {
+    signatures
+        .iter()
+        .filter_map(|armored| Blob::read(armored.as_ref()).ok())
+        .filter_map(|blob| verify::trusted_key(trusted, &blob.key))
+        .collect()
+}
+
 /// The signatures of a list that has been read and not yet checked.
 struct List<'k> {
     /// The signatures by a trusted key, each with its place in the list and that key, in the order of the list.

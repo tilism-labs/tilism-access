@@ -17,11 +17,12 @@ use std::fmt;
 use sha2::{Digest, Sha256};
 
 pub use change::{CarryChange, DroppedKey, dropped_signing_keys};
+pub(crate) use check::bound;
 pub use check::check;
 pub use judge::{Counted, Judge};
 pub use plan::{
-    CarryCase, CarryInput, CarryReason, CarryServer, DroppedRecord, RetireVerdict, Skip, Verdict,
-    plan,
+    CarryCase, CarryInput, CarryReason, CarryServer, DroppedRecord, RetireVerdict, Servers, Skip,
+    Verdict, plan,
 };
 
 use crate::KeyLine;

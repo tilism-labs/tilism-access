@@ -31,6 +31,11 @@ type authority struct {
 
 func newCert(t *testing.T, parent *authority, ca bool, dns string, notBefore, notAfter time.Time) *authority {
 	t.Helper()
+	return newCertFor(t, parent, ca, dns, notBefore, notAfter, x509.ExtKeyUsageServerAuth)
+}
+
+func newCertFor(t *testing.T, parent *authority, ca bool, dns string, notBefore, notAfter time.Time, use x509.ExtKeyUsage) *authority {
+	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -43,9 +48,11 @@ func newCert(t *testing.T, parent *authority, ca bool, dns string, notBefore, no
 		SerialNumber: serial, Subject: pkix.Name{CommonName: "cert.test"},
 		NotBefore: notBefore, NotAfter: notAfter,
 		BasicConstraintsValid: true, IsCA: ca,
-		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		ExtKeyUsage: []x509.ExtKeyUsage{use},
 	}
-	if ca {
+	// A self-signed certificate carries certSign whether or not it is a CA, so that only its basic constraints refuse it
+	// as a root.
+	if ca || parent == nil {
 		tpl.KeyUsage = x509.KeyUsageCertSign
 	}
 	if dns != "" {
@@ -95,6 +102,15 @@ func leafService(t *testing.T, leaf *authority) *svc.Service {
 func caService(t *testing.T, root *authority) *svc.Service {
 	t.Helper()
 	s, err := svc.New("https://"+serviceName+":8443", svc.CAPin(root.cert.Raw).String(), pemOf(root.cert), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func tokenService(t *testing.T, root *authority) *svc.Service {
+	t.Helper()
+	s, err := svc.FromToken("https://"+serviceName+":8443", svc.CAPin(root.cert.Raw).String())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,23 +176,69 @@ func TestHandshakeAcceptsOnlyTheCertificateThePinNames(t *testing.T) {
 	selfSigned := valid(t, nil, false, "")
 	otherSelfSigned := valid(t, nil, false, "")
 
+	token := tokenService(t, root)
+	rotated := valid(t, inter, false, serviceName)
+	direct := valid(t, root, false, serviceName)
+	rootNamed := valid(t, nil, true, serviceName)
+	notCA := valid(t, nil, false, serviceName)
+	longRoot := newCert(t, nil, true, "", time.Now().Add(-time.Hour), time.Now().Add(24*time.Hour))
+	shortLeaf := newCert(t, longRoot, false, serviceName, time.Now().Add(-time.Hour), time.Now().Add(time.Hour))
+	expiredRoot := newCert(t, nil, true, "", time.Now().Add(-3*time.Hour), time.Now().Add(-time.Hour))
+	underExpiredRoot := valid(t, expiredRoot, false, serviceName)
+	clientAuth := newCertFor(t, inter, false, serviceName, time.Now().Add(-time.Hour), time.Now().Add(time.Hour), x509.ExtKeyUsageClientAuth)
+	var realClock time.Time // the zero time leaves the config's clock alone
+	namesBoth := func(err error) bool {
+		return errors.Is(err, ErrPinMismatch) &&
+			strings.Contains(err.Error(), svc.CAPin(root.cert.Raw).String()) &&
+			strings.Contains(err.Error(), svc.CAPin(otherRoot.cert.Raw).String())
+	}
+
 	for _, tc := range []struct {
 		name    string
 		service *svc.Service
 		server  tls.Certificate
 		maxVer  uint16
+		at      time.Time
 		check   func(error) bool // nil for a handshake that must succeed
 	}{
-		{"leaf pin names the certificate sent", leafService(t, selfSigned), serverCert(selfSigned), 0, nil},
-		{"leaf pin, another certificate sent", leafService(t, selfSigned), serverCert(otherSelfSigned), 0,
+		{"leaf pin names the certificate sent", leafService(t, selfSigned), serverCert(selfSigned), 0, realClock, nil},
+		{"leaf pin, another certificate sent", leafService(t, selfSigned), serverCert(otherSelfSigned), 0, realClock,
 			func(err error) bool { return errors.Is(err, ErrPinMismatch) }},
-		{"CA pin, leaf and intermediate sent and the root not", caService(t, root), serverCert(leaf, inter), 0, nil},
-		{"CA pin, chain of an unpinned root", caService(t, root), serverCert(unpinnedLeaf, otherInter), 0,
+		{"CA pin, leaf and intermediate sent and the root not", caService(t, root), serverCert(leaf, inter), 0, realClock, nil},
+		{"CA pin, chain of an unpinned root", caService(t, root), serverCert(unpinnedLeaf, otherInter), 0, realClock,
 			isX509[x509.UnknownAuthorityError]},
-		{"CA pin, leaf valid for another name", caService(t, root), serverCert(wrongName, inter), 0,
+		{"CA pin, leaf valid for another name", caService(t, root), serverCert(wrongName, inter), 0, realClock,
 			isX509[x509.HostnameError]},
-		{"service that speaks only TLS 1.2", leafService(t, selfSigned), serverCert(selfSigned), tls.VersionTLS12,
+		{"service that speaks only TLS 1.2", leafService(t, selfSigned), serverCert(selfSigned), tls.VersionTLS12, realClock,
 			func(err error) bool { return strings.Contains(err.Error(), "protocol version") }},
+		{"token CA pin, leaf, intermediate and root sent", token, serverCert(leaf, inter, root), 0, realClock, nil},
+		{"token CA pin, leaf signed by the root and the root sent", token, serverCert(direct, root), 0, realClock, nil},
+		{"token CA pin, rotated leaf under the same root", token, serverCert(rotated, inter, root), 0, realClock, nil},
+		{"token CA pin, the root as the only certificate", tokenService(t, rootNamed), serverCert(rootNamed), 0, realClock, nil},
+		{"token CA pin, root not sent", token, serverCert(leaf, inter), 0, realClock,
+			func(err error) bool { return errors.Is(err, ErrPinMismatch) }},
+		{"token CA pin, root changed", token, serverCert(unpinnedLeaf, otherInter, otherRoot), 0, realClock, namesBoth},
+		// The leaf chains to a self-signed root that the server sent, and the real root is beside it. Only the
+		// certificate that hashes to the pin is a trust anchor.
+		{"token CA pin, an attacker's root sent beside the real one", token, serverCert(unpinnedLeaf, otherInter, otherRoot, root), 0, realClock,
+			isX509[x509.UnknownAuthorityError]},
+		{"token CA pin names an intermediate", tokenService(t, inter), serverCert(leaf, inter), 0, realClock,
+			func(err error) bool { return errors.Is(err, ErrPinMismatch) && errors.Is(err, svc.ErrRootInvalid) }},
+		// The certificate hashes to the pin, is valid for the name and signed itself with certSign, and Verify would accept
+		// it as the only certificate, so only CheckRoot's CA rule refuses it.
+		{"token CA pin names a self-signed certificate that is not a CA", tokenService(t, notCA), serverCert(notCA), 0, realClock,
+			func(err error) bool { return errors.Is(err, ErrPinMismatch) && errors.Is(err, svc.ErrRootInvalid) }},
+		{"token CA pin, leaf valid for another name", token, serverCert(wrongName, inter, root), 0, realClock,
+			isX509[x509.HostnameError]},
+		{"token CA pin, leaf without server authentication", token, serverCert(clientAuth, inter, root), 0, realClock,
+			isX509[x509.CertificateInvalidError]},
+		{"token CA pin, root outside its validity period", tokenService(t, expiredRoot), serverCert(underExpiredRoot, expiredRoot), 0, realClock,
+			func(err error) bool {
+				return errors.Is(err, ErrExpired) && !isX509[x509.CertificateInvalidError](err)
+			}},
+		{"token CA pin, leaf outside its validity period at the client's clock", tokenService(t, longRoot), serverCert(shortLeaf, longRoot), 0,
+			time.Now().Add(2 * time.Hour),
+			func(err error) bool { return errors.Is(err, ErrExpired) && isX509[x509.CertificateInvalidError](err) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			scfg := &tls.Config{Certificates: []tls.Certificate{tc.server}, MaxVersion: tc.maxVer}
@@ -184,6 +246,9 @@ func TestHandshakeAcceptsOnlyTheCertificateThePinNames(t *testing.T) {
 			cfg, err := TLSConfig(tc.service)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if !tc.at.IsZero() {
+				cfg.Time = func() time.Time { return tc.at }
 			}
 			err = handshake(t, addr, cfg)
 			if tc.check == nil && err != nil {
@@ -251,6 +316,16 @@ func TestCAPinRefusesAVerifiedChainThatDoesNotEndAtThePin(t *testing.T) {
 				t.Fatalf("VerifyConnection = %v, want %v", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestTokenCAPinRefusesAHandshakeWithNoCertificate(t *testing.T) {
+	cfg, err := TLSConfig(tokenService(t, valid(t, nil, true, "")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.VerifyConnection(tls.ConnectionState{}); !errors.Is(err, ErrNoCertificate) {
+		t.Fatalf("VerifyConnection = %v, want ErrNoCertificate", err)
 	}
 }
 

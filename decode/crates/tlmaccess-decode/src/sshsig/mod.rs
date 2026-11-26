@@ -20,7 +20,8 @@ mod scheme;
 mod stdin;
 mod verify;
 
-pub(crate) use quorum::{Accepted, accepted_quorum};
+pub(crate) use armor::SHORTEST as SHORTEST_ARMOR;
+pub(crate) use quorum::{Accepted, accepted_quorum, claimed_signers};
 pub(crate) use stdin::{Request, bind, open};
 
 pub use quorum::verify_quorum;

@@ -1,0 +1,1 @@
+refusing to sign this publish as a pair: a signature of a dropped key's record by a key of its role is not accepted: BadSignature: the signature does not verify over the message

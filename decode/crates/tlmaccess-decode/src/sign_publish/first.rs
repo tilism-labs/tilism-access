@@ -26,7 +26,7 @@ pub(crate) fn decode(context: &Context, stdin: &[u8]) -> Result<Decoded, Refusal
 }
 
 fn check(context: &Context, request: &Publish<'_>) -> Result<Decoded, Refusal> {
-    require_signers(context)?;
+    require_signers(context, false)?;
     if context.policy.is_some() {
         return Err(Refusal::Publish(PublishFault::BaselineHeld));
     }

@@ -4,12 +4,13 @@ use std::fmt;
 use std::sync::Arc;
 
 use crate::bundles::{BundleStore, Bundles};
-use crate::follow::{Anchor, Origin, SecondVerifier, Verifier};
+use crate::follow::{Anchor, Origin};
 use crate::head::{BundleHead, PolicyHead};
 use crate::key_line::KeyLine;
 use crate::names::check_tenant_uuid;
 use crate::refusal::Refusal;
 use crate::seal_key::SealKey;
+use crate::signed_entry::{SecondVerifier, Verifier};
 
 /// Which of the device's keys a call uses. The admin key signs every owner document. The read key signs only the tokens
 /// and the agent revocation that `namespaces` lists for it, and never a certificate.
@@ -280,9 +281,11 @@ impl Context {
     }
 
     /// The same call with `verifier` as the app's second check of a signature (sshsig.md, "The second check"), which
-    /// `sign-recovery-publish` runs on each signature of the policy that its own check accepts, before it takes the
-    /// policy as this device's first baseline. With none, a `sign-recovery-publish` refuses with `CannotVerify`, because
-    /// a check that did not run says nothing of a signature.
+    /// `sign-publish` runs on each signature of a dropped key's record that its own check accepts, before it trusts who
+    /// signed the record, and `sign-recovery-publish` on each signature of the policy that its own check accepts, before
+    /// it takes the policy as this device's first baseline. With none, a `sign-publish` that carries such a record and
+    /// every `sign-recovery-publish` refuse with `CannotVerify`, because a check that did not run says nothing of a
+    /// signature.
     #[must_use]
     pub fn with_second_verifier(mut self, verifier: Arc<dyn SecondVerifier>) -> Self {
         self.second_verifier = Some(Verifier::new(verifier));

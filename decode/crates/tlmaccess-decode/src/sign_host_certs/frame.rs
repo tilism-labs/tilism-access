@@ -41,7 +41,7 @@ pub(super) fn read(stdin: &[u8]) -> Result<Request<'_>, Refusal> {
     let mut rest = within_limit(stdin, BATCH_LIMIT).map_err(framing)?;
     let first = wire::read_string(&mut rest).ok_or(framing(FramingFault::CutShort))?;
     let line = Line::parse(first)?;
-    let chunks = split(rest).map_err(framing)?;
+    let chunks = split(&SIGN_HOST_CERTS, rest).map_err(framing)?;
     let too_few = || framing(FramingFault::TooFewChunks);
     let (pair, chunks) = chunks.split_at_checked(4).ok_or_else(too_few)?;
     let (bundles, chunks) = chunks.split_at_checked(line.n).ok_or_else(too_few)?;
@@ -51,7 +51,7 @@ pub(super) fn read(stdin: &[u8]) -> Result<Request<'_>, Refusal> {
     if certificates.is_empty() {
         return Err(framing(FramingFault::NoCertificate));
     }
-    let publish = publish_of(&[pair, host_keys].concat()).map_err(framing)?;
+    let publish = publish_of(&SIGN_HOST_CERTS, &[pair, host_keys].concat()).map_err(framing)?;
     if !publish.bundles.is_empty() {
         return Err(framing(FramingFault::Kind));
     }

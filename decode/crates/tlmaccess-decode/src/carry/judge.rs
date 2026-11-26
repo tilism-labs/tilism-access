@@ -5,12 +5,13 @@
 //! trust a key and a CA by their encoding. A key entry is matched to an admin, break-glass or agent key by identity, as
 //! Go's `secretOf`, because a revoked key takes its FIDO twin with it.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use super::{CarryFault, Held};
 use crate::document::CERT_KIND;
 use crate::names::RevocationScope;
-use crate::revocation::{HeldRole, Record, Shape};
+use crate::revocation::{Entry, HeldRole, Record, Shape};
 use crate::{KeyIdentity, KeyLine, grants, policy};
 
 /// What a CA key is by the document (Go's `caClass`), matched by wire form. A key that the document does not hold as a CA
@@ -359,65 +360,153 @@ impl<'a> Judge<'a> {
         }
     }
 
-    /// Whether a retire with `named` signatures retires `target` (Go's `slot.retiredBy`): the target holds no retire,
-    /// and `named` is its price, the most that any of its entries needs and at least 1 (revocation.md, "Retires").
+    /// What a retire of `target` costs by the document: the most that any of its entries needs, and at least 1
+    /// (revocation.md, "Retires"; Go's `slot` price).
     #[must_use]
-    pub(crate) fn retired_by(&self, target: &Record<HeldRole>, named: usize) -> bool {
-        let price = target
-            .add
-            .iter()
-            .map(|entry| self.need(&entry.shape))
-            .fold(1, usize::max);
-        named > 0 && target.retire.is_empty() && named >= price
+    pub(super) fn price(&self, target: &Record<HeldRole>) -> usize {
+        most_needed(&target.add, |shape| self.need(shape))
     }
 
-    /// Whether a retire in a record that the document counted as `retirer` ends `target` wherever it applies: the
-    /// record is supported, and its signatures pay the target's price (Go's `scope.retires`).
-    pub(super) fn retires(&self, retirer: Counted, target: &Record<HeldRole>) -> bool {
-        !retirer.refused && self.retired_by(target, retirer.signers)
-    }
-
-    /// The threshold that an entry on admin access needs, at least 1.
+    /// The threshold that an entry on admin access needs, at least 1, which is the most that [`Judge::need`] gives.
     pub(super) const fn threshold(&self) -> usize {
         self.threshold
     }
 
     /// The IDs of the records of `held` that a retire ends on the document's server, as render's walk decides
     /// (Go's `retiredIDs`): each record that applies there is counted, and 1 is retired when the most signatures of a
-    /// supported retire that names it pay its price. A record or a retire that does not apply there takes no part.
-    /// By a policy's judge, which has no server, only tenant records take part, so the carry asks it only of a grants
-    /// judge and judges a server with no document by [`Judge::retires`] (carryrun.go:357-362).
+    /// supported retire that names it pay its price. A record or a retire that does not apply there takes no part, and
+    /// neither does a retire of a record that `held` lacks. By a policy's judge, which has no server, only tenant
+    /// records take part, so the carry asks it only of a grants judge and judges a server with no document by a retire
+    /// alone (carryrun.go:357-362).
     #[must_use]
     pub fn retired_ids<'h>(&self, held: &'h [Held]) -> HashSet<&'h str> {
-        let applying: Vec<&Held> = held
+        let by_id = held.iter().map(|held| (held.id.as_str(), held)).collect();
+        let retirers = Retirer::all(held.iter(), &by_id);
+        self.retired_among(&retirers, |target| self.price(&target.record))
+    }
+
+    /// [`Judge::retired_ids`] of the records that `retirers` name, with `price` as what a retire of each costs by the
+    /// document, so that it reads only the retires of a held record and no target's entries more than `price` does.
+    fn retired_among<'h>(
+        &self,
+        retirers: &[Retirer<'h>],
+        price: impl Fn(&'h Held) -> usize,
+    ) -> HashSet<&'h str> {
+        let mut named: HashMap<&str, (&Held, usize)> = HashMap::new();
+        let applying = retirers
             .iter()
-            .filter(|held| self.applies(&held.record))
-            .collect();
-        let mut named: HashMap<&str, usize> = HashMap::new();
-        for retirer in &applying {
-            let counted = self.counted(retirer);
+            .filter(|retirer| self.applies(&retirer.held.record));
+        for retirer in applying {
+            let counted = self.counted(retirer.held);
             if counted.refused {
                 continue;
             }
-            for id in &retirer.record.retire {
-                let most = named.entry(id.as_str()).or_default();
+            for &target in &retirer.targets {
+                let most = &mut named.entry(target.id.as_str()).or_insert((target, 0)).1;
                 *most = (*most).max(counted.signers);
             }
         }
-        applying
-            .into_iter()
-            .filter(|target| {
-                named
-                    .get(target.id.as_str())
-                    .is_some_and(|most| self.retired_by(&target.record, *most))
+        named
+            .into_values()
+            .filter(|&(target, most)| {
+                self.applies(&target.record) && pays(most, &target.record, || price(target))
             })
-            .map(|target| target.id.as_str())
+            .map(|(target, _)| target.id.as_str())
             .collect()
     }
 
     /// Whether `record` reaches the document's server ([`applies_to`]).
-    pub(super) fn applies(&self, record: &Record<HeldRole>) -> bool {
+    fn applies(&self, record: &Record<HeldRole>) -> bool {
         applies_to(record, self.tenant, self.server)
+    }
+}
+
+/// The most that any of `entries` needs by `need`, and at least 1.
+pub(super) fn most_needed(entries: &[Entry], need: impl Fn(&Shape) -> usize) -> usize {
+    entries
+        .iter()
+        .map(|entry| need(&entry.shape))
+        .fold(1, usize::max)
+}
+
+/// Whether a retire with `named` signatures retires `target` (Go's `slot.retiredBy`): the target holds no retire, and
+/// `named` pays its `price`, which is read only when the rest holds.
+fn pays(named: usize, target: &Record<HeldRole>, price: impl FnOnce() -> usize) -> bool {
+    named > 0 && target.retire.is_empty() && named >= price()
+}
+
+/// A record whose retires name records that the caller holds, with each of those once, in the order that its retires
+/// first name them.
+pub(super) struct Retirer<'h> {
+    pub(super) held: &'h Held,
+    pub(super) targets: Vec<&'h Held>,
+}
+
+impl<'h> Retirer<'h> {
+    /// Each of `records` whose retires name a record of `by_id`, in the order of `records`. A retire of a record that
+    /// `by_id` lacks is dropped here, so it costs nothing on any server, and a retire that repeats a target costs it once.
+    pub(super) fn all(
+        records: impl Iterator<Item = &'h Held>,
+        by_id: &HashMap<&str, &'h Held>,
+    ) -> Vec<Self> {
+        records
+            .filter_map(|held| {
+                let mut seen = HashSet::new();
+                let named = held
+                    .record
+                    .retire
+                    .iter()
+                    .filter(|id| seen.insert(id.as_str()));
+                let targets: Vec<&Held> = named
+                    .filter_map(|id| by_id.get(id.as_str()).copied())
+                    .collect();
+                (!targets.is_empty()).then_some(Self { held, targets })
+            })
+            .collect()
+    }
+}
+
+/// A [`Judge`] with the price of each target that it has read, by the target's ID, so that a target's entries are read
+/// once for each document however many retires and records name it.
+#[derive(Debug)]
+pub(super) struct Priced<'a> {
+    pub(super) judge: Judge<'a>,
+    prices: RefCell<HashMap<&'a str, usize>>,
+}
+
+impl<'a> Priced<'a> {
+    pub(super) fn new(judge: Judge<'a>) -> Self {
+        Self {
+            judge,
+            prices: RefCell::new(HashMap::new()),
+        }
+    }
+
+    /// [`Judge::price`] of `target`.
+    pub(super) fn price(&self, target: &'a Held) -> usize {
+        let cached = self.prices.borrow().get(target.id.as_str()).copied();
+        cached.unwrap_or_else(|| {
+            let price = self.judge.price(&target.record);
+            self.prices.borrow_mut().insert(target.id.as_str(), price);
+            price
+        })
+    }
+
+    /// Whether a retire with `named` signatures retires `target` (Go's `slot.retiredBy`).
+    pub(super) fn retired_by(&self, target: &'a Held, named: usize) -> bool {
+        pays(named, &target.record, || self.price(target))
+    }
+
+    /// Whether a retire in a record that the document counted as `retirer` ends `target` wherever it applies: the
+    /// record is supported, and its signatures pay the target's price (Go's `scope.retires`).
+    pub(super) fn retires(&self, retirer: Counted, target: &'a Held) -> bool {
+        !retirer.refused && self.retired_by(target, retirer.signers)
+    }
+
+    /// [`Judge::retired_ids`] of the targets of `retirers`, at the prices that this judge has read.
+    pub(super) fn retired_ids(&self, retirers: &[Retirer<'a>]) -> HashSet<&'a str> {
+        self.judge
+            .retired_among(retirers, |target| self.price(target))
     }
 }
 

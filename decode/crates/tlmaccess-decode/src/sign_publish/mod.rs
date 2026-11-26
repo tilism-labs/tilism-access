@@ -12,9 +12,11 @@
 //! 4. `bundles` ties each bundle to the policy of the same request and holds it to the certificate record.
 //! 5. `host_keys` holds each host key document to the policy.
 //! 6. `login` holds the login certificate to its profile for the policy.
-//! 7. `describe` words the 1 description of what passed.
+//! 7. `records` reads the dropped keys' records and who signed each by both checks. A request that carries them and
+//!    passes every check answers `bad sign-publish framing` until the decoder describes them.
+//! 8. `describe` words the 1 description of what passed.
 //!
-//! A refusal of steps 2 to 6 answers `refusing to sign this publish as a pair`, with what it refuses for after it. The
+//! A refusal of steps 2 to 7 answers `refusing to sign this publish as a pair`, with what it refuses for after it. The
 //! decoder stores nothing, and the helper's approved-publish record, its certificate record and its state are the app's:
 //! [`Decoded::publish_digest`] is what the app compares with the record of an approved publish (`record` says when it
 //! is `None`, and what the app does then), and [`Context::with_certificate_record`] is what it gives for the certificates that it signed.
@@ -35,10 +37,12 @@ pub(crate) mod host_keys;
 mod login;
 pub(crate) mod pair;
 mod record;
+mod records;
 mod recovery;
 
 pub use fault::{PublishFault, RecoveryCall};
 pub(crate) use first::decode as decode_first;
+pub use records::RecordsFault;
 pub(crate) use recovery::decode as decode_recovery;
 
 use self::describe::Parts;
@@ -52,7 +56,7 @@ use crate::head::PolicyHead;
 use crate::policy::{Doc as PolicyDoc, Stored};
 use crate::refusal::{OwnKeyFault, Refusal};
 use crate::request::Context;
-use crate::{grants, keylist, namespaces, own_admin_key, policy};
+use crate::{grants, keylist, namespaces, own_admin_key, policy, revocation};
 
 /// Decodes the request `stdin` of `sign-publish` under the context's baseline.
 ///
@@ -64,14 +68,21 @@ pub(crate) fn decode(context: &Context, stdin: &[u8]) -> Result<Decoded, Refusal
     run(&SIGN_PUBLISH, context, stdin, check)
 }
 
-/// Frames `stdin` as the request of `batch` and decodes it with `check`, which answers with the words of `batch`.
+/// Frames `stdin` as the request of `batch` and decodes it with `check`, which answers with the words of `batch`, unless
+/// it answers as framing a kind of chunk that the helper does not take.
 fn run(
     batch: &Batch,
     context: &Context,
     stdin: &[u8],
     check: fn(&Context, &Publish<'_>) -> Result<Decoded, Refusal>,
 ) -> Result<Decoded, Refusal> {
-    run_framed(batch, context, stdin, read_publish, check)
+    run_framed(
+        batch,
+        context,
+        stdin,
+        |stdin| read_publish(batch, stdin),
+        check,
+    )
 }
 
 /// [`run`] for a batch whose request `read` frames, so that every batch answers a framing fault and a refusal alike.
@@ -79,16 +90,19 @@ fn run_framed<'a, R>(
     batch: &Batch,
     context: &Context,
     stdin: &'a [u8],
-    read: fn(&'a [u8]) -> Result<R, FramingFault>,
+    read: impl FnOnce(&'a [u8]) -> Result<R, FramingFault>,
     check: fn(&Context, &R) -> Result<Decoded, Refusal>,
 ) -> Result<Decoded, Refusal> {
     let request = read(stdin).map_err(|fault| Refusal::Framing {
         batch: batch.name,
         fault,
     })?;
-    check(context, &request).map_err(|cause| Refusal::Batch {
-        answer: batch.refusal,
-        cause: Box::new(cause),
+    check(context, &request).map_err(|cause| match cause {
+        framing @ Refusal::Framing { .. } => framing,
+        cause => Refusal::Batch {
+            answer: batch.refusal,
+            cause: Box::new(cause),
+        },
     })
 }
 
@@ -101,7 +115,12 @@ fn run_framed<'a, R>(
 /// [`Refusal::NotSignedByKey`] for a namespace that the key never signs in, [`PublishFault::NoBaseline`] when the context
 /// holds no policy, the refusals of the stored policy, and [`Refusal::OwnKeyNotAdmin`].
 pub(crate) fn open_baseline(context: &Context) -> Result<Stored<'_>, Refusal> {
-    require_signers(context)?;
+    open_baseline_of(context, false)
+}
+
+/// [`open_baseline`] for a request that carries record pairs when `records` is set, which the key signs too.
+fn open_baseline_of(context: &Context, records: bool) -> Result<Stored<'_>, Refusal> {
+    require_signers(context, records)?;
     let head = context
         .policy
         .as_ref()
@@ -137,11 +156,27 @@ pub(super) fn hold_replaceable(context: &Context, call: RecoveryCall) -> Result<
 }
 
 fn check(context: &Context, request: &Publish<'_>) -> Result<Decoded, Refusal> {
-    let baseline = open_baseline(context)?;
+    let mut held = records::read(&request.entries)?;
+    let baseline = open_baseline_of(context, !request.record_pairs.is_empty())?;
     require_ordered(request)?;
 
     let pair = pair::check(context, &baseline, request)?;
     let rest = Rest::check(context, request, pair.policy.doc())?;
+    if !(request.entries.is_empty() && request.record_pairs.is_empty()) {
+        records::check(
+            context,
+            baseline.doc(),
+            pair.policy.doc(),
+            &rest.bundles,
+            &mut held,
+            &request.entries,
+            &request.record_pairs,
+        )?;
+        return Err(Refusal::Framing {
+            batch: SIGN_PUBLISH.name,
+            fault: FramingFault::RecordsUndescribed,
+        });
+    }
 
     let description = describe::describe(&Parts {
         baseline: Some(baseline.doc()),
@@ -164,8 +199,10 @@ fn check(context: &Context, request: &Publish<'_>) -> Result<Decoded, Refusal> {
     })
 }
 
-/// Refuses a key that does not sign in each namespace that a publish carries.
-fn require_signers(context: &Context) -> Result<(), Refusal> {
+/// Refuses a key that does not sign in each namespace that a publish carries, which with `records` includes the owner
+/// records of its record pairs.
+fn require_signers(context: &Context, records: bool) -> Result<(), Refusal> {
+    let record_pairs = records.then_some(revocation::Role::Owner.namespace());
     [
         policy::NAMESPACE,
         keylist::NAMESPACE,
@@ -173,15 +210,19 @@ fn require_signers(context: &Context) -> Result<(), Refusal> {
         HOST_KEY_NAMESPACE,
     ]
     .into_iter()
+    .chain(record_pairs)
     .try_for_each(|namespace| namespaces::require_signer(context, namespace))
 }
 
-/// Refuses a request that has a bundle pair after a host-key pair, which `batch` frames and leaves to the documents.
+/// Refuses a request that has a bundle pair after a host-key pair, or that breaks the order of the dropped keys' records,
+/// which `batch` frames and leaves to the documents.
 fn require_ordered(request: &Publish<'_>) -> Result<(), Refusal> {
-    if request.ordered {
-        Ok(())
-    } else {
+    if !request.ordered {
         Err(Refusal::Publish(PublishFault::BundleAfterHostKey))
+    } else if !request.records_ordered {
+        Err(records::RecordsFault::Order.into())
+    } else {
+        Ok(())
     }
 }
 

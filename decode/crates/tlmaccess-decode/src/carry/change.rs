@@ -1,7 +1,7 @@
 //! What the carry reads of a change of policy: the keys that it drops and that sign records, and the 2 policies. It is
 //! the port of `pkg/policydoc`'s `DroppedSigningKeys` and `CarryFor` (pkg/policydoc/carry.go).
 
-use super::CarryFault;
+use super::{CarryFault, Held};
 use crate::KeyLine;
 use crate::names::check_tenant_uuid;
 use crate::policy::Doc;
@@ -52,6 +52,16 @@ impl<'a> CarryChange<'a> {
     #[must_use]
     pub const fn threshold_above_1(&self) -> bool {
         self.head.admin_threshold > 1 || self.next.admin_threshold > 1
+    }
+
+    /// Whether a key that the change drops and that signs records of `held`'s own role is among its signers (Go's
+    /// `signedByDropped`), which is what makes a record one that the change may list.
+    pub(crate) fn signed_by_dropped(&self, held: &Held) -> bool {
+        self.dropped.iter().any(|dropped| {
+            let wire = dropped.key.wire();
+            dropped.role == held.record.role
+                && held.signers.iter().any(|signer| signer.wire() == wire)
+        })
     }
 
     /// Refuses a change that no pair of policies could have made, since a caller can edit the fields of 1 that

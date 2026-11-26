@@ -9,6 +9,8 @@ const FOOTER: &str = "\n-----END SSH SIGNATURE-----";
 /// The longest armored signature. A signature holds 1 key and 1 signature, which is under 5,120 bytes even for a
 /// 16,384-bit RSA key.
 const MAX_LEN: usize = 16_384;
+/// The shortest text that [`decode`] reads at all: the header and the footer, with no line between them.
+pub(crate) const SHORTEST: usize = HEADER.len() + FOOTER.len();
 
 /// The blob that `armored` holds, if `armored` is exactly 1 block in the 1 spelling that sshsig.md accepts: the header
 /// first, base64 lines that are not empty and have no carriage return, and the footer last, followed by at most 1 line

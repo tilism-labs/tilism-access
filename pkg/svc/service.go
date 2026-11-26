@@ -14,26 +14,23 @@ import (
 )
 
 // Service is the client's description of one coordination service. Its fields are private so that a Service is
-// either the zero value, which every consumer refuses, or one that [New] checked.
+// either the zero value, which every consumer refuses, or one that [New] or [FromToken] checked.
 type Service struct {
-	url        string
-	pin        Pin
-	root       *x509.Certificate
-	serverName string
+	url           string
+	pin           Pin
+	root          *x509.Certificate
+	serverName    string
+	handshakeRoot bool
 }
 
 // New checks and builds a Service. rootPEM must be empty for a "sha256:" pin, since a root beside a leaf pin would
 // never be used and would hide a mistake, and serverName defaults to the URL's host.
 func New(rawURL, pin, rootPEM, serverName string) (*Service, error) {
-	canon, host, err := canonicalURL(rawURL)
+	s, err := originAndPin(rawURL, pin)
 	if err != nil {
 		return nil, err
 	}
-	p, err := ParsePin(pin)
-	if err != nil {
-		return nil, err
-	}
-	s := &Service{url: canon, pin: p, serverName: host}
+	p := s.pin
 	if serverName != "" {
 		if !validHost(serverName) {
 			return nil, fmt.Errorf("%w: %q", ErrServerName, truncate(serverName))
@@ -54,14 +51,44 @@ func New(rawURL, pin, rootPEM, serverName string) (*Service, error) {
 	return s, nil
 }
 
+// FromToken builds the Service that a pin without a root describes, and for a "ca-sha256:" pin the dialler verifies the
+// root that the server sends at every handshake. It is for join tokens, account tokens and recovery values, never for
+// what a signed document or a host's file carries, so a document that leaves its root out is refused and never repaired
+// from the handshake.
+func FromToken(rawURL, pin string) (*Service, error) {
+	s, err := originAndPin(rawURL, pin)
+	if err != nil {
+		return nil, err
+	}
+	s.handshakeRoot = s.pin.IsCA()
+	return s, nil
+}
+
+func originAndPin(rawURL, pin string) (*Service, error) {
+	canon, host, err := canonicalURL(rawURL)
+	if err != nil {
+		return nil, err
+	}
+	p, err := ParsePin(pin)
+	if err != nil {
+		return nil, err
+	}
+	return &Service{url: canon, pin: p, serverName: host}, nil
+}
+
 // URL is the canonical origin, such as "https://coordinator.example.com:8443". Two spellings of one address give one
 // URL, so it can be compared and signed over as a string.
 func (s *Service) URL() string { return s.url }
 
 func (s *Service) Pin() Pin { return s.pin }
 
-// Root is the root certificate a CA pin names, and nil for a leaf pin. The caller must not modify it.
+// Root is the root certificate a CA pin names, and nil for a leaf pin and for a CA pin from [FromToken], whose root
+// the server sends. The caller must not modify it.
 func (s *Service) Root() *x509.Certificate { return s.root }
+
+// RootFromHandshake reports whether s has a CA pin and no root, because [FromToken] built it, so that the root is the
+// certificate the server sends that hashes to the pin.
+func (s *Service) RootFromHandshake() bool { return s.handshakeRoot }
 
 func (s *Service) ServerName() string { return s.serverName }
 
@@ -75,9 +102,7 @@ func (s *Service) HasOrigin(u *url.URL) bool {
 	return err == nil && canon == s.url
 }
 
-// parseRoot reads exactly one PEM certificate that is a self-signed CA and hashes to p. An intermediate is refused,
-// since Go treats a pinned certificate as a trust anchor whatever its position, so pinning one would trust everything
-// it signs.
+// parseRoot reads exactly one PEM certificate that [CheckRoot] accepts for p.
 func parseRoot(p Pin, rootPEM string) (*x509.Certificate, error) {
 	blk, rest := pem.Decode([]byte(rootPEM))
 	if blk == nil || blk.Type != "CERTIFICATE" || strings.TrimSpace(string(rest)) != "" {
@@ -87,15 +112,25 @@ func parseRoot(p Pin, rootPEM string) (*x509.Certificate, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrRootInvalid, err)
 	}
-	// CheckSignatureFrom refuses an intermediate and a v3 certificate that is not a CA, but accepts a CA with no key
-	// usage and a v1 or v2 certificate, so the certSign clause is what refuses those.
-	if root.KeyUsage&x509.KeyUsageCertSign == 0 || root.CheckSignatureFrom(root) != nil {
-		return nil, fmt.Errorf("%w: not a self-signed CA that may sign certificates", ErrRootInvalid)
-	}
-	if !p.Matches(root.Raw) {
-		return nil, fmt.Errorf("%w: pin %s, root %s", ErrRootMismatch, p, CAPin(root.Raw))
+	if err := CheckRoot(p, root); err != nil {
+		return nil, err
 	}
 	return root, nil
+}
+
+// CheckRoot accepts c as the root that p names: a self-signed certificate that may sign certificates and hashes to p.
+// An intermediate is refused, since Go treats a pinned certificate as a trust anchor whatever its position. The
+// failures are [ErrRootInvalid] and [ErrRootMismatch].
+func CheckRoot(p Pin, c *x509.Certificate) error {
+	// CheckSignatureFrom refuses an intermediate and a v3 certificate that is not a CA, but accepts a CA with no key
+	// usage and a v1 or v2 certificate, so the certSign clause is what refuses those.
+	if c.KeyUsage&x509.KeyUsageCertSign == 0 || c.CheckSignatureFrom(c) != nil {
+		return fmt.Errorf("%w: not a self-signed CA that may sign certificates", ErrRootInvalid)
+	}
+	if !p.Matches(c.Raw) {
+		return fmt.Errorf("%w: pin %s, root %s", ErrRootMismatch, p, CAPin(c.Raw))
+	}
+	return nil
 }
 
 // CanonicalURL is the one spelling of a service origin, for a field that names an origin with no pin, such as a policy's

@@ -27,7 +27,6 @@ use publish_kit::{
 };
 use sha2::{Digest, Sha256};
 use stdin::{preimage, string};
-use tlmaccess_decode::canonical::Limits;
 use tlmaccess_decode::follow::{Anchor, Origin};
 use tlmaccess_decode::{
     BATCH_LIMIT, BundleHead, BundleTieFault, CertFault, ChainFault, Context, Decoded, FramingFault,
@@ -523,8 +522,10 @@ fn a_request_that_is_not_framed_as_a_publish_is_answered_bad_framing_before_anyt
     let world = World::new();
     let (_, pair) = world.pair(&[]);
     let framed = pair.bytes();
+    // The most chunks are those of the pair, of the entries of 70 bytes, which is 3 length prefixes and an armor of only
+    // its header and footer, that 16,777,216 bytes hold, and of a login certificate, and 1 more is too many.
     let too_many = {
-        let chunks = 4 + 4 * Limits::GRANTS.max_entries + 1 + 1;
+        let chunks = 4 + 2 * ((16 << 20) / 70) + 1 + 1;
         vec![0_u8; 4 * chunks]
     };
     let mut cut = pair.bytes();
@@ -538,7 +539,8 @@ fn a_request_that_is_not_framed_as_a_publish_is_answered_bad_framing_before_anyt
         key_list: mismatched(KEY_LIST, &pair.key_list.message),
         ..pair.clone()
     };
-    let cases: [(&str, Vec<u8>, FramingFault); 10] = [
+    // A pair that does not start with a preimage is an entry in sign-publish, so its row is in sign_publish_records.rs.
+    let cases: [(&str, Vec<u8>, FramingFault); 9] = [
         (
             "a request over the limit",
             vec![0; BATCH_LIMIT + 1],
@@ -555,17 +557,9 @@ fn a_request_that_is_not_framed_as_a_publish_is_answered_bad_framing_before_anyt
             FramingFault::CutShort,
         ),
         (
-            "more chunks than a policy has servers for",
+            "more chunks than a request of the floor's bytes holds",
             too_many,
             FramingFault::TooManyChunks,
-        ),
-        (
-            "a pair that does not start with a preimage",
-            with(Part {
-                preimage: b"not a preimage".to_vec(),
-                message: "x".to_owned(),
-            }),
-            FramingFault::Preimage,
         ),
         (
             "a pair of a kind that a publish does not carry",
@@ -633,6 +627,17 @@ fn a_request_that_is_not_framed_as_a_publish_is_answered_bad_framing_before_anyt
             }),
         );
     }
+    // A batch that takes no records keeps the cap of what its pairs need: the 4 chunks, a bundle pair and a host-key pair
+    // for each of a policy's 4,096 servers, and a login certificate.
+    let past_pairs = vec![0_u8; 4 * (4 + 4 * 4096 + 1 + 1)];
+    rows.is(
+        "sign-first-publish: more chunks than its pairs and a login certificate",
+        &decode(Subcommand::SignFirstPublish, &world.context(), &past_pairs).err(),
+        &Some(Refusal::Framing {
+            batch: "sign-first-publish",
+            fault: FramingFault::TooManyChunks,
+        }),
+    );
     // The smallest request that a helper must accept is inside the limit: the pair of the largest documents (signer.md,
     // "The batches") and 16,777,216 bytes of chunks after it (signer.md, "`sign-host-certs`").
     rows.holds(

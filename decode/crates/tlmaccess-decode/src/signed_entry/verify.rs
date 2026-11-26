@@ -2,16 +2,17 @@
 //! accepted (sshsig.md, "The second check").
 //!
 //! Moving a baseline counts as acting on a signature, so `follow` owes both checks before it moves, and so does
-//! `sign-recovery-publish` before it takes a policy as the first baseline. The decoder runs the first itself. The app
-//! supplies the second as a [`SecondVerifier`], because which check it is depends on the app: on the Mac it is
-//! `ssh-keygen -Y verify`, and on the iPhone it is pkg/sshsig.
+//! `sign-publish` before it trusts who signed a dropped key's record, and `sign-recovery-publish` before it takes a
+//! policy as the first baseline. The decoder runs the first itself. The app supplies the second as a [`SecondVerifier`],
+//! because which check it is depends on the app: on the Mac it is `ssh-keygen -Y verify`, and on the iPhone it is
+//! pkg/sshsig.
 
 use std::fmt;
 use std::sync::Arc;
 
-use super::refusal::SignatureFault;
 use crate::KeyLine;
-use crate::sshsig::{self, Accepted};
+use crate::follow::SignatureFault;
+use crate::sshsig::{self, Accepted, Reason};
 
 /// What the second check said of 1 signature (sshsig.md, "The second check").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -100,7 +101,7 @@ impl Signed<'_> {
     /// The places in the list of the good signatures by `trusted`, when at least 1 passes both checks as
     /// [`Self::verified`] holds them. It is the admission of a document under the keys of the head alone, before any
     /// byte of it is parsed (policydoc.md, "The chain and the quorum").
-    pub(super) fn admitted(&self, trusted: &[KeyLine]) -> Result<Vec<usize>, SignatureFault> {
+    pub(crate) fn admitted(&self, trusted: &[KeyLine]) -> Result<Vec<usize>, SignatureFault> {
         Ok(self
             .checked(trusted, 1, &[])?
             .into_iter()
@@ -111,12 +112,25 @@ impl Signed<'_> {
     /// [`Self::verified`] with a need of 1, after [`Self::admitted`] gave `admitted`. The first check runs over the whole
     /// list again, under `trusted`, and the second check runs only on the signatures that it has not yet seen, so that
     /// each signature costs at most 1 second check.
-    pub(super) fn verified_again<'k>(
+    pub(crate) fn verified_again<'k>(
         &self,
         trusted: &'k [KeyLine],
         admitted: &[usize],
     ) -> Result<Vec<&'k KeyLine>, SignatureFault> {
         Ok(keys(self.checked(trusted, 1, admitted)?))
+    }
+
+    /// The trusted keys whose signatures pass both checks, held as [`Self::verified`] holds them with no need: a list
+    /// that holds no signature by a trusted key gives none, because a signature by any other key is ignored (sshsig.md,
+    /// "Verifying a list of signatures"), and every other refusal of either check stays a refusal.
+    pub(crate) fn signers<'k>(
+        &self,
+        trusted: &'k [KeyLine],
+    ) -> Result<Vec<&'k KeyLine>, SignatureFault> {
+        match self.checked(trusted, 1, &[]) {
+            Err(SignatureFault::Sshsig(Reason::Quorum { .. })) => Ok(Vec::new()),
+            checked => checked.map(keys),
+        }
     }
 
     /// The good signatures by `trusted`, when at least `needed` pass the first check and the second check accepts each

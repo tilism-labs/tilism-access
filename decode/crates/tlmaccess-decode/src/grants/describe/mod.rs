@@ -141,7 +141,7 @@ pub(crate) fn describe_under(
     let head = context.stored_bundle(&doc.server)?;
     let stored = head
         .as_ref()
-        .map(|head| Stored::open(head, doc))
+        .map(|head| Stored::open(head, &doc.tenant, &doc.server))
         .transpose()?;
     let against = stored
         .as_ref()
@@ -164,6 +164,16 @@ pub(crate) fn describe_under(
         head: signed,
         in_full,
     })
+}
+
+/// The base that the app holds as `head` for `server` of `tenant`, held to what its head says and to that tenant and
+/// server as the base of a grants document is, for a caller that judges the server by it with no document to describe.
+///
+/// # Errors
+///
+/// [`Refusal::StoredBundle`] for a base that is not what its head says, or that is of another tenant or server.
+pub(crate) fn open_base(head: &BundleHead, tenant: &str, server: &str) -> Result<Grants, Refusal> {
+    Stored::open(head, tenant, server).map(Stored::into_grants)
 }
 
 /// The refusal of a fault of the grants reader, which `wrap` says the role of. A fault of the reader's own use of its

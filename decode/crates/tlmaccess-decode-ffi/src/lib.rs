@@ -507,6 +507,11 @@ fn unix_seconds(at: SystemTime) -> Result<i64, core::Refusal> {
 /// gives it the answer, a device join is signed only with the answer as its `seal_key`, and a plain `sign` of a policy
 /// is refused. With `None`, no `seal_key` is held to anything.
 ///
+/// `second_verifier` is the app's second check of a signature (sshsig.md, "The second check"), the one that [`follow`]
+/// takes, or `None` when the app gives none. `sign-publish` runs it on each signature of a dropped key's record that the
+/// core's own check accepts, and with `None` a `sign-publish` that carries such a record refuses with `CannotVerify`. A
+/// check that throws is no verdict.
+///
 /// `bundles` is where the app keeps the base of each server, or `None` when it keeps none. The core asks it for the
 /// document of the server that a grants document is for, once it has read the server, and describes the document as the
 /// change against the answer when it follows or replaces it, and in full otherwise. A grants document is signed only as
@@ -545,6 +550,7 @@ pub fn decode(
     tenant: Option<String>,
     anchor: Option<Anchor>,
     seal_pub: Option<String>,
+    second_verifier: Option<Arc<dyn SecondVerifier>>,
     bundles: Option<Arc<dyn BundleStore>>,
     certificate_record: Vec<Vec<u8>>,
     stdin: Vec<u8>,
@@ -577,6 +583,9 @@ pub fn decode(
         let answer = core::SealKey::parse(&answer)
             .map_err(|_| DecodeError::from(&core::Refusal::OwnSealKey))?;
         context = context.with_seal_pub(answer);
+    }
+    if let Some(verifier) = second_verifier {
+        context = context.with_second_verifier(Arc::new(ForeignVerifier(verifier)));
     }
     if let Some(store) = bundles {
         context = context.with_bundles(Arc::new(ForeignStore(store)));
@@ -1611,6 +1620,7 @@ mod tests {
             None,
             None,
             Some("B".repeat(87)),
+            None,
             None,
             Vec::new(),
             Vec::new(),

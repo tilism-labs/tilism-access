@@ -4,6 +4,7 @@
 
 use std::fmt;
 
+use super::RecordsFault;
 use crate::follow::SignatureFault;
 use crate::policy::describe::need::Shortfall;
 use crate::show::counted;
@@ -74,6 +75,8 @@ pub enum PublishFault {
     HostCertSignature { server: Quoted },
     /// A bundle's `host_cert` is in the record and verifies, and its key ID is not the bundle's server.
     HostCertServer { server: Quoted },
+    /// The dropped keys' records break a check of signer.md's "The dropped keys' records".
+    Carry(RecordsFault),
     /// The policy that this machine holds is an unmatched recovery baseline, at the version `baseline`, which every sign
     /// refuses until a `follow` matches it (signer.md, "The checks"). It is the cause of that refusal for `sign` and for
     /// every batch, and names no fork, because nothing says that the chain holds another version there.
@@ -186,6 +189,7 @@ impl fmt::Display for PublishFault {
                 f,
                 "the host certificate of the bundle for {server} has a key ID that is not {server}, which is the name of its server"
             ),
+            Self::Carry(fault) => write!(f, "{fault}"),
             Self::UnconfirmedRecovery { baseline } => write!(
                 f,
                 "the policy that this machine holds is its recovery publish at version {baseline}, which no follow has matched to the chain yet"

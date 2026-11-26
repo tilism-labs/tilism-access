@@ -14,21 +14,24 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/tilism-labs/tilism-access/pkg/svc"
 )
 
-// Contract failures, which callers test with errors.Is. A CA-pinned service whose chain fails Go's own verification
-// surfaces as a *tls.CertificateVerificationError that wraps the x509 error.
+// Contract failures, which callers test with errors.Is. A CA-pinned chain that fails verification surfaces the x509
+// error, wrapped in a *tls.CertificateVerificationError only when Go verified the chain itself, so callers match the
+// x509 type with errors.As.
 var (
-	// ErrUnset is a nil or zero Service.
+	// ErrUnset is a nil or zero Service, or a CA-pinned one that has neither a root nor a root from the handshake.
 	ErrUnset = errors.New("dial: no service")
 	// ErrNoCertificate is a handshake with no peer certificate, or no verified chain.
 	ErrNoCertificate = errors.New("dial: service sent no certificate")
 	// ErrPinMismatch is a service certificate or chain that is not the one the pin names.
 	ErrPinMismatch = errors.New("dial: service does not match the pin")
-	// ErrExpired is a pinned leaf certificate outside its validity period.
+	// ErrExpired is a pinned leaf certificate, or a root taken from the handshake, or the leaf of its chain, outside
+	// its validity period.
 	ErrExpired = errors.New("dial: service certificate is outside its validity period")
 	// ErrOrigin is a request from [Client] to anything but the service's own https origin.
 	ErrOrigin = errors.New("dial: request is not for the service")
@@ -69,14 +72,25 @@ func TLSConfig(s *svc.Service, opts ...Option) (*tls.Config, error) {
 		NextProtos: []string{"h2", "http/1.1"},
 	}
 	pin := s.Pin()
-	if pin.IsCA() {
+	switch {
+	case s.RootFromHandshake():
+		// The root is not known until the server has sent it, so Go's verification is off and checkHandshakeRoot verifies
+		// the chain itself, on every handshake.
+		cfg.InsecureSkipVerify = true
+		cfg.VerifyConnection = func(cs tls.ConnectionState) error {
+			return checkHandshakeRoot(pin, s.ServerName(), cs, now(cfg))
+		}
+	case pin.IsCA() && s.Root() != nil:
 		pool := x509.NewCertPool()
 		pool.AddCert(s.Root())
 		cfg.RootCAs = pool
 		// Go's verification, against a pool of one root, is the first guard, and this check backs it up on the same
 		// property.
-		cfg.VerifyConnection = func(cs tls.ConnectionState) error { return checkChains(pin, cs) }
-	} else {
+		cfg.VerifyConnection = func(cs tls.ConnectionState) error { return checkChains(pin, cs.VerifiedChains) }
+	case pin.IsCA():
+		// A CA pin with no root that [svc.FromToken] did not build. Adding its nil root to a pool would panic.
+		return nil, ErrUnset
+	default:
 		// A leaf pin has no chain for Go to verify, so the check below is the only guard and must be set: a config that
 		// skips verification and has no VerifyConnection accepts anything.
 		cfg.InsecureSkipVerify = true
@@ -113,18 +127,68 @@ func checkLeaf(pin svc.Pin, cs tls.ConnectionState, at time.Time) error {
 	if !pin.Matches(leaf.Raw) {
 		return fmt.Errorf("%w: pin %s, service sent %s", ErrPinMismatch, pin, svc.LeafPin(leaf.Raw))
 	}
-	if at.Before(leaf.NotBefore) || at.After(leaf.NotAfter) {
-		return fmt.Errorf("%w: valid %s to %s", ErrExpired, leaf.NotBefore.UTC().Format(time.RFC3339), leaf.NotAfter.UTC().Format(time.RFC3339))
+	return checkValidity(leaf, at)
+}
+
+// checkValidity refuses a certificate that is not valid at the given time with [ErrExpired], whether it is expired or
+// not yet valid.
+func checkValidity(c *x509.Certificate, at time.Time) error {
+	if at.Before(c.NotBefore) || at.After(c.NotAfter) {
+		return fmt.Errorf("%w: valid %s to %s", ErrExpired, c.NotBefore.UTC().Format(time.RFC3339), c.NotAfter.UTC().Format(time.RFC3339))
 	}
 	return nil
 }
 
-// checkChains accepts a handshake only if Go verified a chain, and every chain it verified ends at the pinned root.
-func checkChains(pin svc.Pin, cs tls.ConnectionState) error {
-	if len(cs.VerifiedChains) == 0 {
+// checkHandshakeRoot verifies a CA pin that came with no root. The root is the first certificate the server sent that
+// hashes to the pin, and only it is a trust anchor, so another self-signed certificate in the chain is at most an
+// intermediate.
+func checkHandshakeRoot(pin svc.Pin, name string, cs tls.ConnectionState, at time.Time) error {
+	sent := cs.PeerCertificates
+	if len(sent) == 0 {
 		return ErrNoCertificate
 	}
-	for _, chain := range cs.VerifiedChains {
+	i := slices.IndexFunc(sent, func(c *x509.Certificate) bool { return pin.Matches(c.Raw) })
+	if i < 0 {
+		return fmt.Errorf("%w: pin %s, and no certificate that the service sent is that root (the last it sent hashes to %s)",
+			ErrPinMismatch, pin, svc.CAPin(sent[len(sent)-1].Raw))
+	}
+	root := sent[i]
+	if err := svc.CheckRoot(pin, root); err != nil {
+		return fmt.Errorf("%w: %w", ErrPinMismatch, err)
+	}
+	// Verify also refuses an expired root, but only as a side effect of how Go's chain builder reports an anchor, so
+	// this check decides the outcome and names it ErrExpired.
+	if err := checkValidity(root, at); err != nil {
+		return fmt.Errorf("pinned root: %w", err)
+	}
+	roots, inter := x509.NewCertPool(), x509.NewCertPool()
+	roots.AddCert(root)
+	for j, c := range sent {
+		if j != i {
+			inter.AddCert(c)
+		}
+	}
+	chains, err := sent[0].Verify(x509.VerifyOptions{
+		DNSName: name, Roots: roots, Intermediates: inter, CurrentTime: at,
+		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	})
+	if err != nil {
+		var invalid x509.CertificateInvalidError
+		if errors.As(err, &invalid) && invalid.Reason == x509.Expired {
+			return fmt.Errorf("%w: %w", ErrExpired, err)
+		}
+		return err
+	}
+	return checkChains(pin, chains)
+}
+
+// checkChains accepts a handshake only if a chain was verified, and every chain that was verified ends at the pinned
+// root.
+func checkChains(pin svc.Pin, chains [][]*x509.Certificate) error {
+	if len(chains) == 0 {
+		return ErrNoCertificate
+	}
+	for _, chain := range chains {
 		if len(chain) == 0 || !pin.Matches(chain[len(chain)-1].Raw) {
 			return fmt.Errorf("%w: a verified chain does not end at %s", ErrPinMismatch, pin)
 		}

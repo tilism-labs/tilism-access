@@ -10,13 +10,13 @@ use sha2::{Digest, Sha256};
 
 use super::frame::Entry;
 use super::refusal::{ChainStop, FollowRefusal};
-use super::verify::{SecondVerifier, Signed};
 use super::{Baseline, Crossed, Origin, Progress, Replaced};
 use crate::head::{PolicyHead, Step};
 use crate::names::hash_text;
 use crate::policy::describe::{changed, need::need};
 use crate::policy::{self, Policy, Stored};
 use crate::refusal::{ChainFault, Refusal};
+use crate::signed_entry::{SecondVerifier, Signed};
 
 /// The baseline during the walk, and what step 4 needs to know about it.
 pub(super) struct Held<'a> {

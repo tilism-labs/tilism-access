@@ -11,7 +11,7 @@
 
 mod common;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 
 use common::{corpus, fido_twin, generated_key, hash_text, quoted, strings};
@@ -21,6 +21,7 @@ use tlmaccess_decode::carry::{
     DroppedRecord, Held, Judge, Verdict, check, dropped_signing_keys, plan,
 };
 use tlmaccess_decode::grants::{self, Grants};
+use tlmaccess_decode::names::RevocationScope;
 use tlmaccess_decode::policy::{self, Policy};
 use tlmaccess_decode::revocation::{HeldRole, Record, Shape};
 
@@ -1109,8 +1110,8 @@ fn listed<'p, 'a>(plan: &'p [DroppedRecord<'a>], held: &Held) -> &'p DroppedReco
 
 fn seen<'a>(verdict: &Verdict<'a>) -> Seen<'a> {
     (
-        verdict.acted_on.clone(),
-        verdict.carry_on.clone(),
+        verdict.acted_on.to_vec(),
+        verdict.carry_on.to_vec(),
         verdict.reason,
     )
 }
@@ -1763,6 +1764,12 @@ fn a_helper_signs_only_pairs_that_the_plan_carries_on_their_scope() {
         &[principal(ROUTINE_CA, "ops@s1"), narrowing_serial(2)],
     );
     let ends_on_s1 = |target: &Held| owner_at(2, "server:s1", &[], &[target]).signed(OWNER, &[A2]);
+    // carrycheck_test.go:157's records: r is ended on s1 by q, which the dropped key also signed, and r3 is carried on
+    // every server.
+    let r = owner_at(1, "tenant", &[routine_serial(1)], &[]).signed(OWNER, &[A1]);
+    let q = owner_at(2, "server:s1", &[], &[&r]).signed(OWNER, &[A1]);
+    let r3 = owner_at(3, "tenant", &[routine_serial(3)], &[]).signed(OWNER, &[A1]);
+    let retire_r = pair_in(OWNER, &owner_at(9, "server:s1", &[], &[&r]));
     let not_owners = pair_in(AGENT, &Rec::new("agent", &[routine_serial(1)]));
     let carry_fault = |why| Err(CarryFault::Invalid(why));
     let unheld = carry_fault("an item that no listed record holds");
@@ -1881,12 +1888,26 @@ fn a_helper_signs_only_pairs_that_the_plan_carries_on_their_scope() {
             |_| (),
             elsewhere,
         ),
+        // The bound, before the plan.
         (
-            "an entry that is no listed record and that no listed retire names",
+            "an entry that no dropped key signed and that no retire names",
             two(),
             vec![
                 serials.clone(),
                 owner_at(2, "tenant", &[routine_serial(3)], &[]).signed(OWNER, &[A2]),
+            ],
+            tenant(),
+            |_| (),
+            carry_fault(
+                "an entry that no dropped key of its role signed and that no retire of such a record names",
+            ),
+        ),
+        (
+            "an entry that the dropped key signed with full support, which is not listed",
+            two(),
+            vec![
+                serials.clone(),
+                owner_at(2, "tenant", &[routine_serial(3)], &[]).signed(OWNER, &[A1, A2]),
             ],
             tenant(),
             |_| (),
@@ -1911,6 +1932,20 @@ fn a_helper_signs_only_pairs_that_the_plan_carries_on_their_scope() {
             |_| (),
             Ok(()),
         ),
+        // TestCheckCarryAcceptsWhatPackCarryBuilt, with PackCarry's 3 pairs written out: r3's entry for the tenant, r's
+        // entry for s2, and q's retire of r for s1, so a retire's verdict is the one that its pair is held to.
+        (
+            "an entry pair of each scope and a retire pair",
+            two(),
+            vec![r.clone(), q, r3],
+            vec![
+                pair("tenant", &[routine_serial(3)]),
+                pair("server:s2", &[routine_serial(1)]),
+                retire_r,
+            ],
+            |_| (),
+            Ok(()),
+        ),
     ];
     let tool = [
         narrowing.signed(NARROWING, &[N6]),
@@ -1918,7 +1953,7 @@ fn a_helper_signs_only_pairs_that_the_plan_carries_on_their_scope() {
     ];
     let tool_world = two();
     let tool_plan = tool_world.plan(&tool);
-    let carried_on = &listed(&tool_plan, &tool[0]).entries[1].carry_on;
+    let carried_on: &[&str] = &listed(&tool_plan, &tool[0]).entries[1].carry_on;
     assert_eq!(
         carried_on,
         &["s2"],
@@ -1956,4 +1991,669 @@ fn a_check_refuses_more_pairs_than_the_servers_total_before_it_plans() {
     ] {
         assert_eq!(check(&input, &pairs[..count]), Err(want), "{name}");
     }
+}
+
+/// The plan's limits on records and dropped keys come before the bound in `check`, so input past them is refused before
+/// the bound reads each record's signers and retires. Each row's records are a record that no dropped key signed, which
+/// the bound would refuse.
+#[test]
+fn a_check_refuses_input_past_the_plans_limits_before_the_bound() {
+    let world = World::of(vec![both("s1")]);
+    let unsigned = owner_at(1, "tenant", &[routine_serial(1)], &[]).signed(OWNER, &[A2]);
+    let many = vec![unsigned; 200_001];
+    let rows = [
+        (
+            "more records than 1 server's total",
+            200_001,
+            1,
+            CarryFault::Limit("more records than the servers' total"),
+        ),
+        (
+            "more dropped keys than a policy holds",
+            1,
+            34,
+            CarryFault::Limit("more dropped keys than a policy holds"),
+        ),
+    ];
+    for (name, records, dropped, want) in rows {
+        let mut input = world.input(&many[..records]);
+        let first = input.change.dropped[0].clone();
+        input.change.dropped.resize(dropped, first);
+        assert_eq!(check(&input, &[]), Err(want), "{name}");
+    }
+}
+
+/// What a pair names an item by, as `check` does: an entry by its shape and a retire by its target.
+fn item_names<R>(record: &Record<R>) -> Vec<String> {
+    let entries = record.add.iter().map(|entry| format!("{:?}", entry.shape));
+    let retires = record.retire.iter().map(|id| format!("retire {id}"));
+    entries.chain(retires).collect()
+}
+
+/// `fits` as it was before it indexed where each item is carried, kept here only as the reference: each item of `pair`
+/// scans every listed item that it names, and a server pair searches each one's servers in turn.
+fn old_fits(plan: &[DroppedRecord], pair: &Record) -> Result<(), CarryFault> {
+    for item in item_names(pair) {
+        let (mut held, mut carried) = (false, false);
+        for record in plan {
+            let retires = record.retires.iter().map(|retire| &retire.verdict);
+            let verdicts = record.entries.iter().chain(retires);
+            for (name, verdict) in item_names(&record.held.record).into_iter().zip(verdicts) {
+                if name != item {
+                    continue;
+                }
+                held = true;
+                carried |= verdict.carried()
+                    && match &pair.scope {
+                        RevocationScope::Tenant => {
+                            record.held.record.scope == RevocationScope::Tenant
+                                && record.covers_scope(&verdict.carry_on)
+                        }
+                        RevocationScope::Server(name) => verdict.carry_on.contains(&name.as_str()),
+                    };
+            }
+        }
+        if !held {
+            return Err(CarryFault::Invalid("an item that no listed record holds"));
+        }
+        if !carried {
+            return Err(CarryFault::Invalid(
+                "an item that no listed record carries there",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Indexing where each item is carried keeps every answer of the old `fits`, on the generated servers with records of
+/// each scope that the dropped key signed: entries that several records hold, some of them on 1 server's admin
+/// principal, and retirers that name a target twice and 1 that the input lacks. Each item gets 1 pair of each scope,
+/// for a server of the input or 1 that it lacks.
+#[test]
+fn a_check_that_indexes_where_items_are_carried_keeps_every_answer_of_the_old_fits() {
+    const SERVERS: usize = 8;
+    let world = generated_world(SERVERS, 1, 1);
+    let server = |n: usize| &*Box::leak(format!("server:s{n}").into_boxed_str());
+    let ops = |n: usize| principal(ROUTINE_CA, &format!("ops@s{n}"));
+    let mut records: Vec<Held> = (0..24)
+        .map(|n: usize| {
+            let at = u64::try_from(n).unwrap();
+            let mut add = vec![routine_serial(at % 4 + 1)];
+            add.extend((n % 2 == 1).then(|| ops(n % SERVERS + 1)));
+            let scope = if n.is_multiple_of(3) {
+                "tenant"
+            } else {
+                server(n % SERVERS + 1)
+            };
+            owner_at(at, scope, &add, &[]).signed(OWNER, &[A1])
+        })
+        .collect();
+    for n in 0..SERVERS {
+        let named = [&records[n], &records[n], &records[n * 3 % 24]];
+        let mut retirer = owner_at(100 + u64::try_from(n).unwrap(), "tenant", &[], &named);
+        if n % 2 == 1 {
+            retirer.scope = server(n + 1);
+        }
+        retirer.retire.push(other_id());
+        records.push(retirer.signed(OWNER, &[A1]));
+    }
+    let input = world.input(&records);
+    assert_eq!(check(&input, &[]), Ok(()), "the records pass without pairs");
+    let plan = world.plan(&records);
+    let scopes = (1..=SERVERS + 1).map(server).chain(["tenant"]);
+    let mut entries: Vec<String> = (1..=5).map(routine_serial).collect();
+    entries.extend((1..=SERVERS).map(ops));
+    let mut pairs = Vec::new();
+    for scope in scopes {
+        pairs.extend(
+            entries
+                .iter()
+                .map(|entry| pair(scope, std::slice::from_ref(entry))),
+        );
+        let retire = |id: &String| {
+            let rec = Rec {
+                retire: vec![id.clone()],
+                ..owner_at(9, scope, &[], &[])
+            };
+            pair_in(OWNER, &rec)
+        };
+        pairs.extend(records.iter().map(|held| retire(&held.id)));
+        pairs.push(retire(&other_id()));
+    }
+    let answers: Vec<_> = pairs
+        .iter()
+        .map(|pair| check(&input, std::slice::from_ref(pair)))
+        .collect();
+    let want: Vec<_> = pairs.iter().map(|pair| old_fits(&plan, pair)).collect();
+    let kinds: HashSet<String> = want.iter().map(|answer| format!("{answer:?}")).collect();
+    assert_eq!(
+        kinds.len(),
+        3,
+        "the row passes pairs and refuses each way: {kinds:?}"
+    );
+    let differs: Vec<String> = (answers.iter().zip(&want).enumerate())
+        .filter(|(_, (answer, want))| answer != want)
+        .map(|(n, _)| format!("{:?} {:?}", pairs[n].scope, item_names(&pairs[n])))
+        .collect();
+    assert_eq!(
+        differs,
+        Vec::<String>::new(),
+        "the pairs whose answer differs"
+    );
+}
+
+// The differential rows. `Old` is the plan as it was before it indexed the held targets, priced each target once by each
+// judge, read no entry of a record that has the threshold and shared its server sets: each rule reads every retire and
+// every target's entries again on each server. It is written with the public judge alone and kept here only as the
+// reference, so each row holds `plan` to it on a generated input of many servers and retires.
+
+/// A listed record as the differential rows compare it: its ID, case, servers and skips, and each verdict.
+#[derive(Debug, PartialEq)]
+struct Planned<'a> {
+    id: &'a str,
+    case: CarryCase,
+    judged: Vec<&'a str>,
+    unjudged: Vec<&'a str>,
+    skipped: Vec<(&'a str, Option<&'a str>)>,
+    entries: Vec<Seen<'a>>,
+    retires: Vec<(Seen<'a>, bool)>,
+}
+
+impl<'a> Planned<'a> {
+    fn of(record: &DroppedRecord<'a>) -> Self {
+        let held: &'a Held = record.held;
+        let retires = record.retires.iter();
+        Self {
+            id: &held.id,
+            case: record.case,
+            judged: record.judged.clone(),
+            unjudged: record.unjudged.clone(),
+            skipped: record
+                .skipped
+                .iter()
+                .map(|skip| (skip.server, skip.by))
+                .collect(),
+            entries: record.entries.iter().map(seen).collect(),
+            retires: retires
+                .map(|retire| (seen(&retire.verdict), retire.served))
+                .collect(),
+        }
+    }
+}
+
+fn old_applies(record: &Record<HeldRole>, server: Option<&str>) -> bool {
+    record.tenant == TENANT
+        && match &record.scope {
+            RevocationScope::Tenant => true,
+            RevocationScope::Server(name) => Some(name.as_str()) == server,
+        }
+}
+
+fn old_retired_by(judge: &Judge, target: &Record<HeldRole>, named: usize) -> bool {
+    let price = target
+        .add
+        .iter()
+        .map(|entry| judge.need(&entry.shape))
+        .fold(1, usize::max);
+    named > 0 && target.retire.is_empty() && named >= price
+}
+
+fn old_retires(judge: &Judge, retirer: Counted, target: &Record<HeldRole>) -> bool {
+    !retirer.refused && old_retired_by(judge, target, retirer.signers)
+}
+
+fn old_holds(judge: &Judge, record: &Record<HeldRole>, signers: usize) -> bool {
+    let need = record.add.iter().try_fold(1, |need, entry| {
+        judge
+            .check(&record.role, &entry.shape)
+            .map(|own| need.max(own))
+    });
+    need.is_ok_and(|need| signers >= need)
+}
+
+fn old_retired_ids<'h>(judge: &Judge, server: &str, held: &'h [Held]) -> HashSet<&'h str> {
+    let applying: Vec<&Held> = held
+        .iter()
+        .filter(|held| old_applies(&held.record, Some(server)))
+        .collect();
+    let mut named: HashMap<&str, usize> = HashMap::new();
+    for retirer in &applying {
+        let counted = judge.counted(retirer);
+        if counted.refused {
+            continue;
+        }
+        for id in &retirer.record.retire {
+            let most = named.entry(id.as_str()).or_default();
+            *most = (*most).max(counted.signers);
+        }
+    }
+    let retired = applying.into_iter().filter(|target| {
+        named
+            .get(target.id.as_str())
+            .is_some_and(|most| old_retired_by(judge, &target.record, *most))
+    });
+    retired.map(|target| target.id.as_str()).collect()
+}
+
+fn old_acts(judge: &Judge, role: &HeldRole, counted: Counted, shape: &Shape) -> bool {
+    counted.signers > 0
+        && judge.check(role, shape).is_ok()
+        && !judge.now_admin(role, counted.signers, shape)
+}
+
+struct OldServer<'a> {
+    at: CarryServer<'a>,
+    head: Option<Judge<'a>>,
+    next: Option<Judge<'a>>,
+}
+
+struct OldOn<'r, 'a> {
+    name: &'a str,
+    head: Option<(&'r Judge<'a>, Counted)>,
+    next: &'r Judge<'a>,
+    skipped: bool,
+}
+
+struct Old<'i, 'a> {
+    input: &'i CarryInput<'a>,
+    by_id: HashMap<&'a str, &'a Held>,
+    retires_of: HashMap<&'a str, Vec<&'a Held>>,
+    servers: Vec<OldServer<'a>>,
+    head: Judge<'a>,
+    next: Judge<'a>,
+    listed: HashSet<&'a str>,
+}
+
+/// The reference's plan of a valid `input`, in ID order.
+fn old_plan<'a>(input: &CarryInput<'a>) -> Vec<Planned<'a>> {
+    let mut records: Vec<&Held> = input.records.iter().collect();
+    records.sort_by(|a, b| a.id.cmp(&b.id));
+    let mut retires_of: HashMap<&str, Vec<&Held>> = HashMap::new();
+    for &held in &records {
+        for id in &held.record.retire {
+            retires_of.entry(id).or_default().push(held);
+        }
+    }
+    let mut servers: Vec<OldServer> = input
+        .servers
+        .iter()
+        .map(|&at| OldServer {
+            at,
+            head: at.head.map(Judge::of_grants),
+            next: at.next.map(Judge::of_grants),
+        })
+        .collect();
+    servers.sort_by(|a, b| a.at.name.cmp(b.at.name));
+    let mut old = Old {
+        input,
+        by_id: records
+            .iter()
+            .map(|&held| (held.id.as_str(), held))
+            .collect(),
+        retires_of,
+        servers,
+        head: Judge::of_policy(input.change.head),
+        next: Judge::of_policy(input.change.next),
+        listed: HashSet::new(),
+    };
+    let listed: Vec<(&Held, CarryCase)> = records
+        .iter()
+        .filter_map(|&held| old.case_of(held).map(|case| (held, case)))
+        .collect();
+    old.listed = listed.iter().map(|(held, _)| held.id.as_str()).collect();
+    let listed = listed.into_iter();
+    listed
+        .filter_map(|(held, case)| old.judge(held, case))
+        .collect()
+}
+
+impl<'a> Old<'_, 'a> {
+    fn signed_by_dropped(&self, held: &Held) -> bool {
+        self.input.change.dropped.iter().any(|dropped| {
+            dropped.role == held.record.role
+                && held
+                    .signers
+                    .iter()
+                    .any(|signer| signer.wire() == dropped.key.wire())
+        })
+    }
+
+    fn case_of(&self, held: &Held) -> Option<CarryCase> {
+        if !self.signed_by_dropped(held) {
+            return None;
+        }
+        let have = self.next.counted(held).signers;
+        if have == 0 {
+            return Some(CarryCase::NoSigner);
+        }
+        let (mut priced, mut blind) = (false, false);
+        for server in self.in_scope(held) {
+            let Some(next) = &server.next else {
+                blind = true;
+                continue;
+            };
+            priced = true;
+            if have < self.need(next, false, held) {
+                return Some(CarryCase::BelowNeed);
+            }
+        }
+        let below = (blind || !priced) && have < self.need(&self.next, blind, held);
+        below.then_some(CarryCase::BelowNeed)
+    }
+
+    fn need(&self, judge: &Judge, blind: bool, held: &Held) -> usize {
+        if held.record.role != HeldRole::Owner {
+            return 1;
+        }
+        let threshold = usize::try_from(self.input.change.next.admin_threshold).unwrap();
+        let targets = held
+            .record
+            .retire
+            .iter()
+            .filter_map(|id| self.by_id.get(id.as_str()));
+        let shapes = held
+            .record
+            .add
+            .iter()
+            .chain(targets.flat_map(|target| &target.record.add));
+        let need = |shape: &Shape| {
+            if blind && !matches!(shape, Shape::Key(_)) {
+                threshold.max(1)
+            } else {
+                judge.need(shape)
+            }
+        };
+        shapes.map(|entry| need(&entry.shape)).fold(1, usize::max)
+    }
+
+    fn in_scope<'s>(&'s self, held: &'s Held) -> impl Iterator<Item = &'s OldServer<'a>> {
+        let servers = self.servers.iter().filter(|server| server.at.in_next);
+        servers.filter(|server| old_applies(&held.record, Some(server.at.name)))
+    }
+
+    fn judge(&self, held: &'a Held, case: CarryCase) -> Option<Planned<'a>> {
+        let servers: Vec<&OldServer<'a>> = self.in_scope(held).collect();
+        let under_head = self.retires_under_head(held, &servers);
+        let (mut judged, mut unjudged, mut skipped, mut on) = (vec![], vec![], vec![], vec![]);
+        for server in servers {
+            let name = server.at.name;
+            let next = match &server.next {
+                Some(next) if !server.at.in_head || server.at.head.is_some() => next,
+                _ => {
+                    unjudged.push(name);
+                    continue;
+                }
+            };
+            judged.push(name);
+            let skip = self.ended_on(held, server, next, &under_head);
+            let base = server
+                .head
+                .as_ref()
+                .map(|judge| (judge, judge.counted(held)));
+            on.push(OldOn {
+                name,
+                head: base,
+                next,
+                skipped: skip.is_some(),
+            });
+            skipped.extend(skip);
+        }
+        if unjudged.is_empty() && !on.is_empty() && on.iter().all(|server| server.skipped) {
+            return None;
+        }
+        let entries = held.record.add.iter();
+        let entries = entries.map(|entry| self.entry_verdict(&on, held, &entry.shape));
+        let retires = held
+            .record
+            .retire
+            .iter()
+            .map(|id| self.retire_verdict(&on, id));
+        Some(Planned {
+            id: &held.id,
+            case,
+            judged,
+            unjudged,
+            skipped,
+            entries: entries.collect(),
+            retires: retires.collect(),
+        })
+    }
+
+    fn ended_on(
+        &self,
+        held: &Held,
+        server: &OldServer<'a>,
+        next: &Judge<'a>,
+        under_head: &HashSet<&str>,
+    ) -> Option<(&'a str, Option<&'a str>)> {
+        let name = server.at.name;
+        if let Some(head) = &server.head {
+            let retired = old_retired_ids(head, name, self.input.records);
+            return retired.contains(held.id.as_str()).then_some((name, None));
+        }
+        let ends = |retirer: &&&Held| {
+            let acted = under_head.contains(retirer.id.as_str());
+            old_applies(&retirer.record, Some(name))
+                && (acted || self.kept_by_next(retirer, held, next))
+        };
+        let by = self.retires_of(held).iter().find(ends);
+        by.map(|&retirer| (name, Some(retirer.id.as_str())))
+    }
+
+    fn retires_of(&self, held: &Held) -> &[&'a Held] {
+        self.retires_of
+            .get(held.id.as_str())
+            .map_or(&[][..], Vec::as_slice)
+    }
+
+    fn retires_under_head(&self, target: &Held, servers: &[&OldServer<'a>]) -> HashSet<&'a str> {
+        if servers.iter().all(|server| server.at.in_head) {
+            return HashSet::new();
+        }
+        let acted = |retirer: &&Held| {
+            self.servers.iter().any(|server| {
+                let judge = match &server.head {
+                    Some(judge) => judge,
+                    None if server.at.in_head => &self.head,
+                    None => return false,
+                };
+                let name = Some(server.at.name);
+                old_applies(&retirer.record, name)
+                    && old_applies(&target.record, name)
+                    && old_retires(judge, judge.counted(retirer), &target.record)
+            })
+        };
+        let retirers = self.retires_of(target).iter().copied().filter(acted);
+        retirers.map(|retirer| retirer.id.as_str()).collect()
+    }
+
+    fn kept_by_next(&self, retirer: &Held, target: &Held, next: &Judge<'a>) -> bool {
+        self.listed.contains(retirer.id.as_str())
+            && target.record.retire.is_empty()
+            && old_holds(next, &retirer.record, 1)
+    }
+
+    fn entry_verdict(&self, on: &[OldOn<'_, 'a>], held: &Held, shape: &Shape) -> Seen<'a> {
+        let role = &held.record.role;
+        self.decide(on.iter(), |server| {
+            let acted = server
+                .head
+                .map(|(head, counted)| old_acts(head, role, counted, shape));
+            let refusal = if acted == Some(false) {
+                Some(CarryReason::DidNotAct(server.name))
+            } else if server.next.now_admin(role, 1, shape) {
+                Some(CarryReason::RenderSkips(server.name))
+            } else if server.next.check(&HeldRole::Owner, shape).is_err() {
+                Some(CarryReason::OwnerRow(server.name))
+            } else {
+                None
+            };
+            (acted == Some(true), refusal)
+        })
+    }
+
+    fn retire_verdict(&self, on: &[OldOn<'_, 'a>], target: &str) -> (Seen<'a>, bool) {
+        let Some(&target) = self.by_id.get(target) else {
+            let reason = if self.input.change.threshold_above_1() {
+                CarryReason::Threshold
+            } else {
+                CarryReason::TargetNotServed
+            };
+            return ((vec![], vec![], Some(reason)), false);
+        };
+        let reached = on
+            .iter()
+            .filter(|server| old_applies(&target.record, Some(server.name)));
+        let verdict = self.decide(reached, |server| {
+            let passes = match server.head {
+                Some((head, counted)) => old_retires(head, counted, &target.record),
+                None => old_retired_by(server.next, &target.record, 1),
+            };
+            let refusal = (!passes).then_some(CarryReason::DidNotAct(server.name));
+            (passes && server.head.is_some(), refusal)
+        });
+        (verdict, true)
+    }
+
+    fn decide<'r>(
+        &self,
+        on: impl Iterator<Item = &'r OldOn<'r, 'a>>,
+        outcome: impl Fn(&OldOn<'r, 'a>) -> (bool, Option<CarryReason<'a>>),
+    ) -> Seen<'a>
+    where
+        'a: 'r,
+    {
+        let (mut acted_on, mut carry_on) = (Vec::new(), Vec::new());
+        let mut refusal = None;
+        for server in on {
+            let (acted, why) = outcome(server);
+            if !server.skipped {
+                acted_on.extend(acted.then_some(server.name));
+                carry_on.push(server.name);
+            }
+            refusal = refusal.or(why);
+        }
+        let reason = match refusal {
+            _ if self.input.change.threshold_above_1() => Some(CarryReason::Threshold),
+            None if carry_on.is_empty() => Some(CarryReason::NoJudgedServer),
+            refusal => refusal,
+        };
+        if reason.is_some() {
+            carry_on.clear();
+        }
+        (acted_on, carry_on, reason)
+    }
+}
+
+/// `count` servers named `s1` and up, by turns a server of both, 1 whose base the caller lacks, 1 that only next holds
+/// and 1 that only head holds, at the thresholds `head` and `next`.
+fn generated_world(count: usize, head: u64, next: u64) -> World {
+    let kinds: [fn(&'static str) -> Srv; 4] = [both, no_base, next_only, head_only];
+    let name = |n: usize| &*Box::leak(format!("s{n}").into_boxed_str());
+    let servers = (1..=count)
+        .map(|n| kinds[n % kinds.len()](name(n)))
+        .collect();
+    World::of(servers).at(head, next)
+}
+
+/// Records for `servers` servers: targets of each scope by each mix of signers, half of them with an entry on the admin
+/// principal of 1 server, which costs the threshold there, and a quarter with 1 under an admin CA, which costs it
+/// everywhere, narrowing records that act on every server but 1, and owner retirers, mostly of 1 server, that name
+/// targets twice, other retirers and records that the input lacks. The retirers' signers cycle out of step with their
+/// targets, so 1 target has retirers with different signatures.
+fn generated_records(servers: usize) -> Vec<Held> {
+    let scope = |n: usize| -> &'static str {
+        if n % 4 == 3 {
+            Box::leak(format!("server:s{}", n % servers + 1).into_boxed_str())
+        } else {
+            "tenant"
+        }
+    };
+    let ops = |n: usize| principal(ROUTINE_CA, &format!("ops@s{}", n % servers + 1));
+    let at = |n: usize| TS + u64::try_from(n).unwrap();
+    let signers: [&[u8]; 5] = [&[A1], &[A1], &[A1, A2], &[A1, A10], &[A2]];
+    let mut records: Vec<Held> = (0..16)
+        .map(|n| {
+            let mut add = vec![routine_serial(at(n))];
+            add.extend((n % 2 == 1).then(|| ops(n)));
+            add.extend((n % 4 == 2).then(|| numbered(&generated_key(A2), at(n), None)));
+            let target = Rec {
+                scope: scope(n),
+                ts: at(n),
+                ..Rec::owner(&add)
+            };
+            target.signed(OWNER, signers[n % signers.len()])
+        })
+        .collect();
+    for n in 0..4 {
+        let add = [ops(n * 3), narrowing_serial(at(n))];
+        let narrowing = Rec {
+            ts: at(n),
+            ..Rec::new("narrowing", &add)
+        };
+        records.push(narrowing.signed(NARROWING, &[N6]));
+    }
+    let targets = records.len();
+    let signers: [&[u8]; 6] = [
+        &[A1],
+        &[A1, A2],
+        &[A2],
+        &[A1, A2, A10],
+        &[A1, A10],
+        &[NOBODY],
+    ];
+    for n in 0..24 {
+        let mut retire: Vec<String> = (0..4)
+            .map(|k| match k % 2 {
+                1 => format!("sha256:{:064x}", n * 4 + k),
+                _ => records[(n * 7 + k * 13 + n * k * 3) % targets].id.clone(),
+            })
+            .collect();
+        retire.push(retire[0].clone());
+        retire.extend((n >= 12).then(|| records[targets + n - 12].id.clone()));
+        let retirer = Rec {
+            scope: scope(n * 4 + 3 * usize::from(n % 3 != 0)),
+            ts: at(100 + n),
+            retire,
+            ..Rec::owner(&[])
+        };
+        records.push(retirer.signed(OWNER, signers[(n + n / 6) % signers.len()]));
+    }
+    records
+}
+
+/// Each change that made the plan cheaper keeps every verdict of the reference on a generated input of many servers
+/// and retires. Each row names the change that its plant breaks.
+#[test]
+fn a_cheaper_plan_keeps_the_verdicts_of_the_plan_that_read_every_retire_on_every_server() {
+    let rows = [
+        (
+            "retires of held targets beside retires of records the input lacks",
+            20,
+            (1, 1),
+        ),
+        (
+            "targets whose price by head differs from server to server",
+            28,
+            (2, 1),
+        ),
+        ("records at and below next's threshold", 20, (1, 2)),
+        (
+            "targets that retirers of different signatures name",
+            16,
+            (2, 2),
+        ),
+        ("entries that act on some of the servers", 32, (1, 1)),
+    ];
+    let differs = rows.into_iter().filter(|&(name, servers, (head, next))| {
+        let world = generated_world(servers, head, next);
+        let records = generated_records(servers);
+        let input = world.input(&records);
+        let planned: Vec<Planned> = world.plan(&records).iter().map(Planned::of).collect();
+        let want = old_plan(&input);
+        assert!(!want.is_empty(), "{name}: the row lists records");
+        planned != want
+    });
+    let differs: Vec<&str> = differs.map(|(name, ..)| name).collect();
+    assert_eq!(differs, Vec::<&str>::new(), "the rows whose plan differs");
 }

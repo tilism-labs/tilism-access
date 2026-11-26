@@ -88,6 +88,12 @@ impl Record<HeldRole> {
     }
 }
 
+/// The namespace called `namespace` when it is 1 of the 4 that sign a record, and `None` otherwise, for a framing that
+/// tells a record's signatures apart before any record is read.
+pub(crate) fn record_namespace(namespace: &str) -> Option<&'static str> {
+    Namespace::of(namespace).map(Namespace::name)
+}
+
 /// Reads `message` with the canonical reader and types it as a record signed in `namespace`, which is the 1 reader of a
 /// record's rules.
 fn read_in(namespace: Namespace, message: &[u8]) -> Result<Record<HeldRole>, Fault> {
