@@ -54,7 +54,7 @@ pub use schema::{Field, Schema, check_schema};
 pub use value::{Object, Value};
 
 pub(crate) use cut::without_member;
-pub(crate) use scan::hex_digit;
+pub(crate) use scan::{MAX_SAFE_INT, decimal, hex_digit};
 pub(crate) use write::push_string;
 
 /// Reads `doc`, the exact bytes that were signed, as 1 object of the type `fields`.

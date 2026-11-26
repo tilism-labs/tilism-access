@@ -59,6 +59,17 @@ const CARRY_CASES: [&str; 9] = [
     "sign-publish-refuse-carry-record-pair-at-threshold-2",
     "sign-publish-refuse-carry-tenant-pair-base-missing",
 ];
+/// The cases of `sign-recovery-publish` (signer.md, "`sign-recovery-publish`", access#1114), which `decode` does not read
+/// yet. The decoder piece of access#1114 builds that call and retires this list. A recovery case that is not listed here is
+/// run, so a new one fails until it is listed or read.
+const RECOVERY_CASES: [&str; 6] = [
+    "sign-recovery-publish-accept-recovery-key-signs",
+    "sign-recovery-publish-refuse-admin-threshold-2",
+    "sign-recovery-publish-refuse-helper-key-not-admin",
+    "sign-recovery-publish-refuse-key-list-not-the-policys",
+    "sign-recovery-publish-refuse-no-recovery-key-signer",
+    "sign-recovery-publish-refuse-version-1",
+];
 
 #[test]
 fn every_signer_case_reaches_its_verdict_and_the_decoders_own_fixture() {
@@ -66,7 +77,7 @@ fn every_signer_case_reaches_its_verdict_and_the_decoders_own_fixture() {
     let cases = manifest.list("cases").unwrap();
     let answers = answers();
     let mut failures = family::failures(cases, |id, case| {
-        if CARRY_CASES.contains(&id) {
+        if CARRY_CASES.contains(&id) || RECOVERY_CASES.contains(&id) {
             return Ok(());
         }
         run(id, case, &answers)

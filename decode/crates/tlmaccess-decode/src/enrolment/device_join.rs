@@ -11,7 +11,7 @@ use crate::document::{ADMIN_KINDS, Document, READ_KEY_TYPES, RECOVERY_KIND, deco
 use crate::key_line::KeyLine;
 use crate::names::{check_hex16, check_tenant_uuid};
 use crate::refusal::{JoinFault, Refusal};
-use crate::request::Context;
+use crate::request::{Context, SealRule};
 use crate::seal_key::SealKey;
 use crate::sshsig::Request;
 use crate::text::{Quoted, Text, escape};
@@ -132,7 +132,8 @@ impl<'a> Join<'a> {
 /// The refusals of pairing.md's rules of the fields, each with a sentence that says which, a `key` that is not this
 /// call's key, because a signature by any other key is not the join's, and a `read_key` that is the `key`. A
 /// [`Refusal::Batch`] with signer.md's `refusing to sign this join` and a [`JoinFault`] for a device that holds a
-/// baseline, and for a join of another tenant than the anchor's ([`Context::with_anchor`]).
+/// baseline, for a join of another tenant than the anchor's ([`Context::with_anchor`]), and for a `seal_key` that is
+/// not the helper's `seal-pub` answer ([`Context::with_seal_pub`]), an absent one included.
 pub(crate) fn describe(context: &Context, request: &Request<'_>) -> Result<Decoded, Refusal> {
     let document = Document::read(NAMESPACE, request.message, &LIMITS, &FIELDS)?;
     let join = Join::read(&document, context)?;
@@ -191,18 +192,23 @@ pub(crate) fn describe(context: &Context, request: &Request<'_>) -> Result<Decod
 /// The checks of a join against what this device holds (pairing.md, "The device join object"). A device with a baseline
 /// signs no join, because a rerun resends the stored one. The owner compared the anchor's tenant with the inviting
 /// device's, so a join for another tenant would spend the owner's key on another account. With no anchor, the
-/// description shows the tenant.
+/// description shows the tenant. A helper that answers `seal-pub` signs a join only with its answer as the `seal_key`.
 fn hold_to_state(context: &Context, join: &Join<'_>) -> Result<(), JoinFault> {
     if context.policy.is_some() {
         return Err(JoinFault::BaselineHeld);
     }
-    match context.anchor() {
-        Some(anchor) if anchor.tenant() != join.tenant => Err(JoinFault::Tenant {
+    if let Some(anchor) = context.anchor()
+        && anchor.tenant() != join.tenant
+    {
+        return Err(JoinFault::Tenant {
             join: Quoted::new(join.tenant),
             anchor: Quoted::new(anchor.tenant()),
-        }),
-        _ => Ok(()),
+        });
     }
+    if !context.holds_own_seal_key(join.seal_key.as_ref(), SealRule::Answer) {
+        return Err(JoinFault::SealKeyNotAnswered);
+    }
+    Ok(())
 }
 
 /// The key line of the field `field`, which a join writes with no comment (pairing.md, "The device join object"), with

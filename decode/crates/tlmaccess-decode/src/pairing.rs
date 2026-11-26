@@ -1,5 +1,5 @@
 //! The pairing code (pairing.md): the commitment that comes before a code, the code, the confirmation code of a sign-in
-//! join, and the reading of a code that the owner typed.
+//! join, the anchor check of a device token, and the reading of a code that the owner typed.
 //!
 //! Each hash is SHA-256 over its label and its inputs, each framed as `S(x)`, the 4-byte big-endian length of x and then
 //! x ("Encoding"). The functions compute what the formulas give for the inputs that they are handed, and hold no state:
@@ -11,11 +11,15 @@ use std::fmt;
 use sha2::{Digest, Sha256};
 
 use crate::canonical::hex_digit;
+use crate::head::HASH_LEN;
+use crate::text::Text;
 
 /// The 32 characters of Crockford's base32 in upper case, each at its index (pairing.md, "The code").
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 /// The characters of a code, which hold 40 bits at 5 bits each.
 const CODE_LENGTH: usize = 8;
+/// The bytes of the hash that an anchor check keeps (pairing.md, "The device token").
+const ANCHOR_CHECK_BYTES: usize = 16;
 /// The digits of a `run_id`'s hexadecimal text, in both of its forms (pairing.md, "Encoding").
 const RUN_ID_DIGITS: usize = 32;
 
@@ -129,6 +133,14 @@ impl Hashed {
             .collect();
         Code(code)
     }
+
+    /// The first 16 bytes of the hash as 32 lower-case hexadecimal digits, which is how an anchor check is written.
+    #[must_use]
+    pub fn check_digits(&self) -> String {
+        Text::hex(&self.hash[..ANCHOR_CHECK_BYTES])
+            .as_str()
+            .to_owned()
+    }
 }
 
 /// `field` after its 4-byte big-endian length, which is `S(field)`. A length over `u32::MAX` has no encoding, and no
@@ -226,6 +238,15 @@ pub fn confirmation(inputs: &Inputs<'_>) -> Result<Hashed, RunIdFault> {
             inputs.head,
         ],
     ))
+}
+
+/// The hash of pairing.md's anchor check ("The device token"), whose [`Hashed::check_digits`] the inviting device and
+/// the new device's signer both show. `invite_hash` is the 32 bytes that the token's `INVITE_HASH` spells, and `head`
+/// the 32 bytes that its `HASH` spells after `sha256:`. A signer computes it from the token's own words and checks
+/// neither against anything else.
+#[must_use]
+pub fn anchor_check(invite_hash: &[u8; HASH_LEN], head: &[u8; HASH_LEN]) -> Hashed {
+    Hashed::of("tlmaccess-device-anchor-v1", &[invite_hash, head])
 }
 
 /// A code of 8 characters of the alphabet, without the hyphen that a joiner shows.

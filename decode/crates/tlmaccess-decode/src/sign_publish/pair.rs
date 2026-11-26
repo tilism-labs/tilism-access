@@ -4,11 +4,13 @@
 
 use crate::batch::{Pair, Publish};
 use crate::head::Step;
+use crate::key_line::KeyLine;
 use crate::keylist;
 use crate::policy::describe::{Described, FIRST_VERSION, describe_against};
-use crate::policy::{Policy, Stored};
+use crate::policy::{Doc, Policy, Stored};
 use crate::refusal::{ChainFault, Refusal, TiedPolicy};
-use crate::request::Context;
+use crate::request::{Context, SealRule};
+use crate::seal_key::SealKey;
 use crate::sign_publish::PublishFault;
 
 /// A policy and key list that passed, with the policy described against the baseline.
@@ -20,16 +22,18 @@ pub(crate) struct Checked {
 
 /// Checks the pair of `request` against `baseline`: the policy is a policy that the reader accepts, is the next version
 /// after the baseline, names it as its `previous`, is for its tenant and has not expired, and the 1 signature of the
-/// context's key meets all 3 counts of check 5 with the baseline as the head. The key list is the list that the policy
-/// gives.
+/// context's key meets all 3 counts of check 5 with the baseline as the head. When the helper answers `seal-pub`, the
+/// policy gives this device's own read key the baseline's `seal_key` or the answer. The key list is the list that the
+/// policy gives.
 ///
 /// # Errors
 ///
 /// [`PublishFault::NotNext`] for a policy more than 1 version after the baseline and [`PublishFault::NotNewer`] for one at
 /// the baseline's version or below, which both name the baseline's, and [`Refusal::Chain`] for a policy that does not
 /// follow the baseline in another way. [`PublishFault::NeedsQuorum`], [`PublishFault::NeedsRecovery`]
-/// or [`PublishFault::NeedsOwnKeys`] for a change whose counts that 1 signature does not meet, and the refusal of the
-/// reader of each document for a document that it does not accept.
+/// or [`PublishFault::NeedsOwnKeys`] for a change whose counts that 1 signature does not meet,
+/// [`PublishFault::SealKeyNotKept`] for a seal key that is neither, and the refusal of the reader of each document for a
+/// document that it does not accept.
 pub(crate) fn check(
     context: &Context,
     baseline: &Stored<'_>,
@@ -52,6 +56,7 @@ pub(crate) fn check(
         need.met_by(baseline.doc(), policy.doc(), &[&context.key])
             .map_err(|shortfall| Refusal::Publish(PublishFault::from(shortfall)))?;
     }
+    hold_seal_key(context, Some(baseline), policy.doc())?;
 
     let key_list = read_key_list(&request.key_list, &policy, &described)?;
     Ok(Checked {
@@ -65,13 +70,15 @@ pub(crate) fn check(
 /// before it, lists this call's key, is for the enrolled tenant and has not expired, and the key list is the list that the
 /// policy gives, so it names exactly the policy's admin keys and read keys. No signature count is held, because a first
 /// document has no head to take it from. A context with no enrolled tenant holds the policy to none, because signer.md
-/// does not require a Mac to be enrolled before a first publish.
+/// does not require a Mac to be enrolled before a first publish. When the helper answers `seal-pub`, the policy gives
+/// this device's own read key the answer as its `seal_key` (signer.md, "`sign-first-publish`", step 3).
 ///
 /// # Errors
 ///
 /// [`PublishFault::NotFirst`] for a policy at another version, [`Refusal::OwnKeyNotAdmin`] for one that does not list
-/// the call's key, [`Refusal::Chain`] for one for another tenant than the enrolled one or one that has expired, and the
-/// refusal of the reader of each document for a document that it does not accept.
+/// the call's key, [`Refusal::Chain`] for one for another tenant than the enrolled one or one that has expired,
+/// [`PublishFault::SealKeyNotAnswered`] for one whose own seal key is not the answer, and the refusal of the reader of
+/// each document for a document that it does not accept.
 pub(super) fn check_first(context: &Context, request: &Publish<'_>) -> Result<Checked, Refusal> {
     let policy = read_policy(&request.policy)?;
     let version = policy.doc().version;
@@ -79,12 +86,54 @@ pub(super) fn check_first(context: &Context, request: &Publish<'_>) -> Result<Ch
         return Err(Refusal::Publish(PublishFault::NotFirst { version }));
     }
     let described = describe_against(context, &policy, request.policy.message, None)?;
+    hold_seal_key(context, None, policy.doc())?;
     let key_list = read_key_list(&request.key_list, &policy, &described)?;
     Ok(Checked {
         policy,
         described,
         key_list,
     })
+}
+
+/// Holds the `seal_key` that `policy` gives this device's own read key to the context's `seal-pub` answer (signer.md,
+/// "`seal-pub` and `open-seal`"): the pair of `sign-publish` keeps the baseline's or takes the answer, and a first publish,
+/// which has no `baseline`, takes the answer. Each document's own read key is found by its own label of the context's key,
+/// because a policy may relabel that key.
+///
+/// # Errors
+///
+/// [`PublishFault::SealKeyNotKept`], which names the baseline's version, and [`PublishFault::SealKeyNotAnswered`] for a
+/// first publish.
+fn hold_seal_key(
+    context: &Context,
+    baseline: Option<&Stored<'_>>,
+    policy: &Doc,
+) -> Result<(), Refusal> {
+    let (rule, fault) = match baseline {
+        Some(baseline) => (
+            SealRule::AnswerOrKept(own_seal_key(baseline.doc(), &context.key)),
+            PublishFault::SealKeyNotKept {
+                baseline: baseline.head().version(),
+            },
+        ),
+        None => (SealRule::Answer, PublishFault::SealKeyNotAnswered),
+    };
+    if context.holds_own_seal_key(own_seal_key(policy, &context.key), rule) {
+        Ok(())
+    } else {
+        Err(Refusal::Publish(fault))
+    }
+}
+
+/// The `seal_key` of this device's own read key in `doc`: the read key whose `device` is `doc`'s label of the admin key
+/// `key`, which `check_labels` makes the only one. It is `None` when `doc` has no such read key or the key has none.
+fn own_seal_key<'a>(doc: &'a Doc, key: &KeyLine) -> Option<&'a SealKey> {
+    let label = &doc.admin_key(key)?.label;
+    doc.read_keys
+        .iter()
+        .find(|read| &read.device == label)?
+        .seal_key
+        .as_ref()
 }
 
 /// Reads the policy pair's message, which is not yet held to any baseline.

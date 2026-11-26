@@ -249,6 +249,8 @@ func (g *gen) signerRows() ([]signerRow, error) {
 		refused("sign-refuse-sshsig-preimage", []string{"sign"}, sshsig.Preimage(policydoc.Namespace, []byte("a message")), nil, reasonPlain, testvectors.AnswerOther),
 		publishRefusal("sign-publish-refuse-version-gap", variant(later, func(p *signer.Publish) { p.Policy, p.KeyList = gapPolicy, gapKeyList }), ""),
 	}
-	rows = append(rows, newCarryKit(k).carryRows()...)
+	carry := newCarryKit(k)
+	rows = append(rows, carry.carryRows()...)
+	rows = append(rows, carry.recoveryRows()...)
 	return rows, k.err
 }

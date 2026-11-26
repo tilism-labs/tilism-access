@@ -4,6 +4,8 @@ use sha2::{Digest, Sha256};
 
 use super::identifier::is_lower_hex;
 use super::{NameFault, ok_if};
+use crate::canonical::hex_digit;
+use crate::head::HASH_LEN;
 use crate::text::Text;
 
 const HASH_PREFIX: &str = "sha256:";
@@ -26,6 +28,23 @@ pub fn check_hash(hash: &str) -> Result<(), NameFault> {
         hash.strip_prefix(HASH_PREFIX).is_some_and(is_digest),
         NameFault::Hash,
     )
+}
+
+/// The 32 bytes that `digits` spells when [`is_digest`] accepts it, and `None` otherwise.
+pub(crate) fn digest_bytes(digits: &str) -> Option<[u8; HASH_LEN]> {
+    if digits.len() != DIGEST_DIGITS {
+        return None;
+    }
+    let mut digest = [0; HASH_LEN];
+    for (byte, pair) in digest.iter_mut().zip(digits.as_bytes().as_chunks::<2>().0) {
+        *byte = hex_digit(pair[0])? << 4 | hex_digit(pair[1])?;
+    }
+    Some(digest)
+}
+
+/// The 32 bytes that `hash` spells after `sha256:` when [`check_hash`] accepts it, and `None` otherwise.
+pub(crate) fn hash_digest(hash: &str) -> Option<[u8; HASH_LEN]> {
+    hash.strip_prefix(HASH_PREFIX).and_then(digest_bytes)
 }
 
 /// The hash that `digest` is written as in a document: `sha256:` and its lower-case hexadecimal digits, which is the

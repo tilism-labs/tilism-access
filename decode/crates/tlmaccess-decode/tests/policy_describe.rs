@@ -13,7 +13,7 @@ use std::fs;
 
 use common::{
     base64, corpus, corpus_key, fido_seal_key, fido_twin, generated_key, hash_text, quoted,
-    unbase64,
+    seal_key_of, unbase64,
 };
 use sha2::{Digest, Sha256};
 use stdin::stdin;
@@ -21,8 +21,8 @@ use tlmaccess_decode::canonical::{Limits, read};
 use tlmaccess_decode::follow::Anchor;
 use tlmaccess_decode::policy::FIELDS;
 use tlmaccess_decode::{
-    ChainFault, Context, Decoded, KeyLine, KeyRole, PolicyHead, REASON_LIMIT, Refusal, StoredFault,
-    Subcommand, decode,
+    ChainFault, Context, Decoded, KeyLine, KeyRole, PolicyHead, REASON_LIMIT, Refusal, SealKey,
+    StoredFault, Subcommand, decode,
 };
 
 const NAMESPACE: &str = "tlmaccess-policy";
@@ -2080,6 +2080,27 @@ fn a_policy_with_nothing_stored_is_refused_while_the_device_holds_an_anchor() {
         got.err(),
         Some(Refusal::Chain(ChainFault::AnchorHeld)),
         "the anchor's own policy, signed with nothing stored"
+    );
+}
+
+/// The batches are the only path that holds a policy to the seal key of the helper's own device (signer.md,
+/// "`seal-pub` and `open-seal`"), so a helper that answers `seal-pub` signs no policy through a plain `sign`.
+#[test]
+fn a_plain_sign_of_a_policy_is_refused_while_the_helper_answers_seal_pub() {
+    let base = base();
+    let key = KeyLine::parse(&corpus_key("ed25519")).expect("a corpus key line");
+    let answer = SealKey::parse(&seal_key_of(&corpus_key("ecdsa-p256"))).expect("a seal key");
+    let context = Context::new(KeyRole::Admin, &key, FRESH).with_seal_pub(answer);
+    let got = decode(
+        Subcommand::Sign {
+            message_stdin: true,
+        },
+        &context,
+        &stdin(NAMESPACE, base.as_bytes()),
+    );
+    assert_eq!(
+        got.err().map(|refusal| refusal.to_string()),
+        Some("refusing to sign: the policy document is refused: this helper answers seal-pub, and it signs a policy only in sign-publish, sign-host-certs or sign-first-publish, which hold this device's seal key".to_owned()),
     );
 }
 

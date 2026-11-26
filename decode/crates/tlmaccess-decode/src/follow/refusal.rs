@@ -57,8 +57,6 @@ pub enum SignatureFault {
 pub enum ChainStop {
     /// The entry is not the version after the baseline, so that version is missing.
     Missing,
-    /// The entry is at the baseline's version and is another document, and step 4 does not let it replace the baseline.
-    Fork,
     Signature(SignatureFault),
     /// The entry verified and is no policy document that the reader accepts.
     Document(policy::Fault),
@@ -120,6 +118,13 @@ pub enum FollowRefusal {
         version: u64,
         stop: ChainStop,
     },
+    /// An entry at the baseline's version is another document than the baseline, and step 4 does not take it up, so it
+    /// is a fork (signer.md, "`follow`", step 3). `version` is the entry's, which is the baseline's. This is the only
+    /// refusal that names a fork: `tilism` reads it as final, so a refusal for any other reason, including an entry
+    /// that step 4 takes up and that fails its checks, must never read as it.
+    Fork {
+        version: u64,
+    },
 }
 
 impl From<Shortfall> for ChainStop {
@@ -150,9 +155,6 @@ impl fmt::Display for ChainStop {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Missing => f.write_str("is missing"),
-            Self::Fork => {
-                f.write_str("is a fork of the baseline, which this helper does not replace with it")
-            }
             Self::Signature(fault) => write!(f, "is refused by its signatures, {fault}"),
             Self::Document(fault) => write!(
                 f,
@@ -219,8 +221,133 @@ impl fmt::Display for FollowRefusal {
             Self::Chain { version, stop } => {
                 write!(f, "refusing to follow: policy version {version} {stop}")
             }
+            Self::Fork { version } => write!(f, "refusing to follow: fork at {version}"),
         }
     }
 }
 
 impl std::error::Error for FollowRefusal {}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::*;
+
+    /// A number for each variant of `FollowRefusal`. The match has no wildcard, so a new variant does not compile until
+    /// it is numbered here, and `KINDS` then has to grow with it.
+    const fn kind(refusal: &FollowRefusal) -> usize {
+        match refusal {
+            FollowRefusal::Framing(_) => 0,
+            FollowRefusal::NoBaseline => 1,
+            FollowRefusal::Anchor { .. } => 2,
+            FollowRefusal::Baseline(_) => 3,
+            FollowRefusal::HeldAnchor(_) => 4,
+            FollowRefusal::Chain { .. } => 5,
+            FollowRefusal::Fork { .. } => 6,
+        }
+    }
+    const KINDS: usize = 7;
+
+    /// A number for each variant of `ChainStop`, on the same terms as `kind`.
+    const fn chain_kind(stop: &ChainStop) -> usize {
+        match stop {
+            ChainStop::Missing => 0,
+            ChainStop::Signature(_) => 1,
+            ChainStop::Document(_) => 2,
+            ChainStop::Tenant => 3,
+            ChainStop::Previous => 4,
+            ChainStop::Quorum { .. } => 5,
+            ChainStop::Recovery => 6,
+            ChainStop::OwnQuorum { .. } => 7,
+        }
+    }
+    const CHAIN_KINDS: usize = 8;
+
+    fn chain_stops() -> Vec<ChainStop> {
+        vec![
+            ChainStop::Missing,
+            ChainStop::Signature(SignatureFault::Sshsig(sshsig::Reason::BadSignature)),
+            ChainStop::Signature(SignatureFault::OpenSshRefused),
+            ChainStop::Signature(SignatureFault::CannotVerify),
+            ChainStop::Document(policy::Fault::invalid("a rule of the format")),
+            ChainStop::Tenant,
+            ChainStop::Previous,
+            ChainStop::Quorum {
+                signed: 1,
+                needed: 2,
+            },
+            ChainStop::Recovery,
+            ChainStop::OwnQuorum {
+                signed: 1,
+                needed: 2,
+            },
+        ]
+    }
+
+    fn anchor_stops() -> Vec<AnchorStop> {
+        vec![
+            AnchorStop::Missing,
+            AnchorStop::Hash,
+            AnchorStop::Document(policy::Fault::invalid("a rule of the format")),
+            AnchorStop::Version,
+            AnchorStop::Tenant,
+        ]
+    }
+
+    fn framing_faults() -> [FramingFault; 11] {
+        [
+            FramingFault::TooLarge,
+            FramingFault::CutShort,
+            FramingFault::NoSignatures,
+            FramingFault::SignatureCount,
+            FramingFault::SignatureSize,
+            FramingFault::Namespace,
+            FramingFault::MixedNamespaces,
+            FramingFault::PolicyAfterGrants,
+            FramingFault::DelegatedFirst,
+            FramingFault::TooManyPolicies,
+            FramingFault::TooManyGrants,
+        ]
+    }
+
+    /// Every refusal that `follow` gives, at least 1 value of each variant and of each of the variants inside it.
+    fn every_refusal() -> Vec<FollowRefusal> {
+        let mut all = vec![
+            FollowRefusal::NoBaseline,
+            FollowRefusal::Baseline(Refusal::EmptyInput),
+            FollowRefusal::HeldAnchor(AnchorFault::Tenant),
+            FollowRefusal::HeldAnchor(AnchorFault::HashLength),
+            FollowRefusal::Fork { version: 3 },
+        ];
+        all.extend(framing_faults().map(FollowRefusal::Framing));
+        all.extend(
+            anchor_stops()
+                .into_iter()
+                .map(|stop| FollowRefusal::Anchor { version: 3, stop }),
+        );
+        all.extend(
+            chain_stops()
+                .into_iter()
+                .map(|stop| FollowRefusal::Chain { version: 3, stop }),
+        );
+        all
+    }
+
+    #[test]
+    fn the_list_of_refusals_holds_every_variant() {
+        let kinds: BTreeSet<_> = every_refusal().iter().map(kind).collect();
+        assert_eq!(kinds, (0..KINDS).collect());
+        let stops: BTreeSet<_> = chain_stops().iter().map(chain_kind).collect();
+        assert_eq!(stops, (0..CHAIN_KINDS).collect());
+    }
+
+    #[test]
+    fn no_refusal_of_follow_but_the_fork_names_a_fork() {
+        let named: Vec<_> = every_refusal()
+            .into_iter()
+            .filter(|refusal| refusal.to_string().to_lowercase().contains("fork"))
+            .collect();
+        assert_eq!(named, [FollowRefusal::Fork { version: 3 }]);
+    }
+}

@@ -128,7 +128,9 @@ fn take(
 
 /// Step 4: an entry at the baseline's version that is another document replaces the baseline when this helper signed the
 /// baseline and the coordinator took another device's version at that place, which the entry shows by following the
-/// version before the baseline. Otherwise it is a fork.
+/// version before the baseline. Otherwise it is a fork. An entry that step 4 takes up and that fails its checks is a
+/// plain refusal with that check's reason and never a fork, because only the hash mismatch with a baseline that no
+/// step takes up names one.
 fn replace(
     progress: &mut Progress<'_>,
     entry: &Entry<'_>,
@@ -136,12 +138,12 @@ fn replace(
 ) -> Result<(), FollowRefusal> {
     let held = progress.held.as_ref().ok_or(FollowRefusal::NoBaseline)?;
     let version = held.stored.head().version();
-    let chain_stop = |stop| FollowRefusal::Chain { version, stop };
     let before = held
         .replaceable_from()
-        .ok_or_else(|| chain_stop(ChainStop::Fork))?;
+        .ok_or(FollowRefusal::Fork { version })?;
     let before = Stored::open(before).map_err(FollowRefusal::Baseline)?;
-    let advanced = advance(&before, entry, verifier).map_err(chain_stop)?;
+    let advanced =
+        advance(&before, entry, verifier).map_err(|stop| FollowRefusal::Chain { version, stop })?;
     progress.replace(advanced);
     Ok(())
 }

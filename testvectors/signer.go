@@ -20,9 +20,11 @@ const AnswerOther = "other"
 var signerAnswers = []string{
 	"unknown command",
 	"bad sign-first-publish framing",
+	"bad sign-recovery-publish framing",
 	"bad sign-publish framing",
 	"bad sign-host-certs framing",
 	"refusing to sign the first publish",
+	"refusing to sign the recovery publish",
 	"refusing to sign this publish as a pair",
 	"refusing a publish that is not the one approved",
 	"bad follow framing",
@@ -197,7 +199,7 @@ func signerCall(argv []string) (string, bool) {
 		if slices.Equal(args, []string{"--message-stdin"}) {
 			return "sign-message", true
 		}
-	case "sign-first-publish", "sign-publish", "sign-host-certs":
+	case "sign-first-publish", "sign-recovery-publish", "sign-publish", "sign-host-certs":
 		if len(args) == 0 {
 			return head, true
 		}

@@ -11,7 +11,7 @@ use super::error::{Error, Reason};
 pub(super) const MAX_DIGITS: usize = 16;
 
 /// The largest integer that every RFC 8785 implementation writes back digit for digit, 2^53 - 1.
-pub(super) const MAX_SAFE_INT: u64 = (1 << 53) - 1;
+pub(crate) const MAX_SAFE_INT: u64 = (1 << 53) - 1;
 
 /// Orders 2 strings by their UTF-16 code units, which is how RFC 8785 sorts keys. A code point above U+FFFF is 2 units
 /// and sorts by its high surrogate, so it sorts before U+E000 to U+FFFF, and a sort by code point or by UTF-8 byte
@@ -140,7 +140,7 @@ pub(crate) const fn hex_digit(c: u8) -> Option<u8> {
 }
 
 /// The value of a decimal string: digits only, no sign, no leading zero except for `"0"` itself, and at most 2^64 - 1.
-pub(super) fn decimal(text: &str) -> Option<u64> {
+pub(crate) fn decimal(text: &str) -> Option<u64> {
     let digits = text.as_bytes();
     if digits.first() == Some(&b'0') && digits.len() > 1 {
         return None;

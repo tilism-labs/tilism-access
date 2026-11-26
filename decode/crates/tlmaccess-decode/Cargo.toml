@@ -36,10 +36,10 @@ rsa = { version = "=0.10.0", default-features = false, features = ["pkcs1v15"] }
 # RFC 9180's HPKE open of a seal entry (agentdoc.md, "The construction"), which `open_seal` composes by hand because
 # every HPKE crate takes the recipient's private key, and a seal key in the Secure Enclave never leaves it. `hkdf` is
 # the KDF of DHKEM(P-256, HKDF-SHA256) and of the key schedule, over the `sha2` release above and the `hmac` that it
-# brings in, and has no default features. `chacha20poly1305` is the AEAD. Its defaults (`alloc`, and `getrandom` for drawing keys and nonces)
-# are off, because an open draws nothing and decrypts in place, and `zeroize` is on, so the cipher's key state is wiped
-# when it drops. Both releases share the lock's `digest`, `crypto-common`, `hybrid-array` and `cpufeatures`, which
-# `multiple-versions = "deny"` requires.
+# brings in, and has no default features. `chacha20poly1305` is the AEAD. Its defaults (`alloc`, and `getrandom` for
+# drawing keys and nonces) are off, because an open draws nothing and decrypts in place, and `zeroize` is on, so the
+# cipher's key state is wiped when it drops. Both releases share the lock's `digest`, `crypto-common`, `hybrid-array`
+# and `cpufeatures`, which `multiple-versions = "deny"` requires.
 hkdf = { version = "=0.13.0", default-features = false }
 chacha20poly1305 = { version = "=0.11.0", default-features = false, features = ["zeroize"] }
 # Wipes the ECDH output, the HPKE secrets and the opened nonce E when they drop (signer.md, "`seal-pub` and

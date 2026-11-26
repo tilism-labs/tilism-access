@@ -33,6 +33,12 @@ pub enum PublishFault {
     /// The change of the admin keys or the threshold needs `signatures` of the policy's own admin keys, by encoding, and
     /// this call's key gives `signed` of them, which is 0 when the policy does not list it.
     NeedsOwnKeys { signed: usize, signatures: u64 },
+    /// The helper answers `seal-pub`, and the policy gives this device's own read key a `seal_key` that is neither the
+    /// one of the baseline, which `baseline` is the version of, nor the answer. An absent one is a value.
+    SealKeyNotKept { baseline: u64 },
+    /// The helper answers `seal-pub`, and the first policy gives this device's own read key no `seal_key` or another
+    /// one than the answer.
+    SealKeyNotAnswered,
     /// The request carries more bundles than the policy has servers.
     TooManyBundles { bundles: usize, servers: usize },
     /// Two bundles are for the same server.
@@ -98,6 +104,13 @@ impl fmt::Display for PublishFault {
                 f,
                 "the change of the admin keys or the threshold needs {} of the policy's own admin keys, and this key gives {signed}",
                 counted(*signatures, "signature", "signatures").as_str(),
+            ),
+            Self::SealKeyNotKept { baseline } => write!(
+                f,
+                "the policy gives this device's read key a seal key that is neither the one of the version {baseline} that this machine holds nor the one that this helper holds"
+            ),
+            Self::SealKeyNotAnswered => f.write_str(
+                "the policy gives this device's read key no seal key, or one other than the one that this helper holds",
             ),
             Self::TooManyBundles { bundles, servers } => write!(
                 f,

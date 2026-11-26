@@ -105,7 +105,7 @@ let ownKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBG3c9B02GKG5KwL91+XmbQZXmD7Oi
 
 do {
     let decoded = try decode(
-        subcommand: .sign(messageStdin: true), role: .admin, ownKey: ownKey, policy: nil, baselineOrigin: nil, tenant: nil, anchor: nil, bundles: UnreadableStore(), certificateRecord: [],
+        subcommand: .sign(messageStdin: true), role: .admin, ownKey: ownKey, policy: nil, baselineOrigin: nil, tenant: nil, anchor: nil, sealPub: nil, bundles: UnreadableStore(), certificateRecord: [],
         stdin: stdin(digest: digest)
     )
     let description = decoded.description()
@@ -171,7 +171,7 @@ for refusal in refusals {
     do {
         _ = try decode(
             subcommand: .sign(messageStdin: true), role: .admin, ownKey: refusal.ownKey, policy: refusal.policy,
-            baselineOrigin: nil, tenant: refusal.tenant, anchor: nil, bundles: nil, certificateRecord: [], stdin: refusal.stdin
+            baselineOrigin: nil, tenant: refusal.tenant, anchor: nil, sealPub: nil, bundles: nil, certificateRecord: [], stdin: refusal.stdin
         )
         expect(false, "\(refusal.name) was described")
     } catch DecodeError.Refused(let line) {
@@ -252,7 +252,7 @@ let grantsRefusals: [(name: String, policy: PolicyHead?, bundles: BundleStore?, 
 for refusal in grantsRefusals {
     do {
         _ = try decode(
-            subcommand: .sign(messageStdin: true), role: .admin, ownKey: ownKey, policy: refusal.policy, baselineOrigin: nil, tenant: nil, anchor: nil,
+            subcommand: .sign(messageStdin: true), role: .admin, ownKey: ownKey, policy: refusal.policy, baselineOrigin: nil, tenant: nil, anchor: nil, sealPub: nil,
             bundles: refusal.bundles, certificateRecord: [], stdin: grantsStdin
         )
         expect(false, "\(refusal.name) was described")
@@ -265,7 +265,7 @@ for refusal in grantsRefusals {
 
 do {
     let decoded = try decode(
-        subcommand: .sign(messageStdin: true), role: .admin, ownKey: ownKey, policy: policyHead, baselineOrigin: nil, tenant: nil, anchor: nil,
+        subcommand: .sign(messageStdin: true), role: .admin, ownKey: ownKey, policy: policyHead, baselineOrigin: nil, tenant: nil, anchor: nil, sealPub: nil,
         bundles: EmptyStore(), certificateRecord: [], stdin: grantsStdin
     )
     expect(decoded.description().reason == "publish grants for s1 in full", "reason is \(decoded.description().reason)")
@@ -333,7 +333,7 @@ let publishStdin = [
 
 do {
     let decoded = try decode(
-        subcommand: .signPublish, role: .admin, ownKey: ownKey, policy: policyHead, baselineOrigin: nil, tenant: nil, anchor: nil,
+        subcommand: .signPublish, role: .admin, ownKey: ownKey, policy: policyHead, baselineOrigin: nil, tenant: nil, anchor: nil, sealPub: nil,
         bundles: EmptyStore(), certificateRecord: [], stdin: publishStdin
     )
     expect(decoded.description().kind == "Publish", "kind is \(decoded.description().kind)")
@@ -354,7 +354,7 @@ do {
     expect(decoded.publishDigest() == sha256(framedBundles), "the publish digest holds the pair and the bundles")
     // With no bundle, the digest frames the policy pair and the key list pair as they came.
     let pairOnly = try decode(
-        subcommand: .signPublish, role: .admin, ownKey: ownKey, policy: policyHead, baselineOrigin: nil, tenant: nil, anchor: nil,
+        subcommand: .signPublish, role: .admin, ownKey: ownKey, policy: policyHead, baselineOrigin: nil, tenant: nil, anchor: nil, sealPub: nil,
         bundles: EmptyStore(), certificateRecord: [], stdin: policyPair + keyListPair
     )
     expect(pairOnly.publishDigest() == sha256(policyPair + keyListPair), "the publish digest")
@@ -365,7 +365,7 @@ do {
 // A policy with no stored one is a tenant's first, which brings in the key of each agent for the owner to pair.
 do {
     let first = try decode(
-        subcommand: .sign(messageStdin: true), role: .admin, ownKey: ownKey, policy: nil, baselineOrigin: nil, tenant: nil, anchor: nil,
+        subcommand: .sign(messageStdin: true), role: .admin, ownKey: ownKey, policy: nil, baselineOrigin: nil, tenant: nil, anchor: nil, sealPub: nil,
         bundles: EmptyStore(), certificateRecord: [],
         stdin: stdin(digest: sha512(policyText), namespace: "tlmaccess-policy", message: policyText)
     )
@@ -386,7 +386,7 @@ expect(
 )
 do {
     _ = try decode(
-        subcommand: .signPublish, role: .admin, ownKey: ownKey, policy: policyHead, baselineOrigin: nil, tenant: nil, anchor: nil,
+        subcommand: .signPublish, role: .admin, ownKey: ownKey, policy: policyHead, baselineOrigin: nil, tenant: nil, anchor: nil, sealPub: nil,
         bundles: EmptyStore(), certificateRecord: [], stdin: Data(count: Int(batchStdinLimit()) + 1)
     )
     expect(false, "a publish one byte over the limit was described")
@@ -500,8 +500,9 @@ do {
 // A device join is signed only for the tenant of the anchor that the app gives (pairing.md, "The device join object"),
 // so an anchor of another tenant must cross the boundary and reach the core. The join is pairing.md's example, and its
 // `key` is the call's own key.
-let joinText = String(decoding: try! Data(contentsOf: URL(fileURLWithPath: "../spec/pairing.md")), as: UTF8.self)
-    .split(separator: "\n").first { $0.hasPrefix("{\"invite_id\":\"3f3f") }.map(String.init)!
+let pairingLines = String(decoding: try! Data(contentsOf: URL(fileURLWithPath: "../spec/pairing.md")), as: UTF8.self)
+    .split(separator: "\n")
+let joinText = pairingLines.first { $0.hasPrefix("{\"invite_id\":\"3f3f") }.map(String.init)!
 let joinKeyStart = joinText.range(of: "\"key\":\"")!.upperBound
 let joinKey = String(joinText[joinKeyStart...].prefix { $0 != "\"" })
 let joinMessage = Data(joinText.utf8)
@@ -509,7 +510,7 @@ let joinTenant = "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77"
 do {
     _ = try decode(
         subcommand: .sign(messageStdin: true), role: .admin, ownKey: joinKey, policy: nil, baselineOrigin: nil, tenant: nil,
-        anchor: Anchor(tenant: otherTenant, version: 7, hash: Data(repeating: 0xab, count: 32)), bundles: nil,
+        anchor: Anchor(tenant: otherTenant, version: 7, hash: Data(repeating: 0xab, count: 32)), sealPub: nil, bundles: nil,
         certificateRecord: [], stdin: stdin(digest: sha512(joinMessage), namespace: "tlmaccess-device-join", message: joinMessage)
     )
     expect(false, "a device join for another tenant than the anchor's was described")
@@ -521,6 +522,54 @@ do {
     )
 } catch {
     expect(false, "a device join for another tenant than the anchor's is not a DecodeError.Refused: \(error)")
+}
+
+// A seal-pub answer that is not a seal key refuses the call, so the argument crosses and is never read as no answer.
+do {
+    _ = try decode(
+        subcommand: .signFirstPublish, role: .admin, ownKey: ownKey, policy: nil, baselineOrigin: nil, tenant: nil,
+        anchor: nil, sealPub: String(repeating: "B", count: 87), bundles: nil, certificateRecord: [], stdin: Data()
+    )
+    expect(false, "a malformed seal-pub answer was described")
+} catch DecodeError.Refused(let line) {
+    expect(
+        line == "refusing to sign: the seal key that the app gives as its seal-pub answer is not a P-256 point in its 1 spelling",
+        "a malformed seal-pub answer reads \(line)"
+    )
+} catch {
+    expect(false, "a malformed seal-pub answer is not a DecodeError.Refused: \(error)")
+}
+
+// The app reads the device token that the owner gives it through the decoder (pairing.md, "The device token"). The
+// token is pairing.md's worked one, and a join token is text that is no device token.
+let deviceToken = pairingLines.first { $0.hasPrefix("tlmaccess-device-v1 desktop ") }.map(String.init)!
+do {
+    let record = try readDeviceToken(text: deviceToken)
+    expect(
+        record.label == "desktop" && record.tenant == joinTenant && record.url == "https://coordinator.example.test"
+            && record.pin == "sha256:" + String(repeating: "a", count: 64)
+            && record.inviteId == String(repeating: "3f", count: 16)
+            && record.inviteHash == hex("b4d83ef6babedd54bd584786f5929e62c4b6db3e691f54eb7271683eb46fd396")
+            && record.version == 7
+            && record.hash == hex("ab998269d4c3b58714867444408a0f3ace5b0d0cf57a02b8e729d719eb3c1658")
+            && record.line == deviceToken,
+        "the worked device token reads as label \(record.label), tenant \(record.tenant), version \(record.version)"
+    )
+    expect(record.anchorCheck == "0668b55b7b6def802a9fc267eb1304d3", "the anchor check is \(record.anchorCheck)")
+} catch {
+    expect(false, "the worked device token was refused: \(error)")
+}
+let agentdocJoinToken = agentdocText.split(separator: "\n").first { $0.hasPrefix("tlmaccess-join-v2 agent-m ") }.map(String.init)!
+do {
+    _ = try readDeviceToken(text: agentdocJoinToken)
+    expect(false, "a join token read as a device token")
+} catch DeviceTokenError.NotAToken(let message) {
+    expect(
+        message == "that is not a device token. Make a new device invite on one of your devices and give its token",
+        "a join token is refused with \(message)"
+    )
+} catch {
+    expect(false, "a join token is not a DeviceTokenError.NotAToken: \(error)")
 }
 
 if failures > 0 {

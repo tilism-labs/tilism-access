@@ -196,6 +196,9 @@ pub enum JoinFault {
     /// The join is for another tenant than the anchor that this device holds, whose tenant the owner compared with the
     /// inviting device's (signer.md, "`read-token`"). The join's tenant is in its grammar, and so is the anchor's.
     Tenant { join: Quoted, anchor: Quoted },
+    /// The helper answers `seal-pub`, and the join's `seal_key` is absent or another key, which the approver would publish
+    /// as this device's own and the pair rule would keep from then on (signer.md, "`seal-pub` and `open-seal`").
+    SealKeyNotAnswered,
 }
 
 impl fmt::Display for JoinFault {
@@ -207,6 +210,9 @@ impl fmt::Display for JoinFault {
             Self::Tenant { join, anchor } => write!(
                 f,
                 "it joins tenant {join}, and the anchor that this device holds, which the owner compared, is tenant {anchor}"
+            ),
+            Self::SealKeyNotAnswered => f.write_str(
+                "it gives this device no seal key, or one other than the one that this helper holds",
             ),
         }
     }
@@ -414,6 +420,9 @@ pub enum Refusal {
     /// The helper's own key, which the caller holds as a key line, is not a key line. Nothing is signed without a key
     /// to compare a certificate's signature key with.
     OwnKey,
+    /// The helper's `seal-pub` answer, which the caller gives as the spelling of a `seal_key`, is not 1. It never
+    /// becomes "no answer", which would hold no seal key to anything.
+    OwnSealKey,
     /// The helper's clock is before 1970 or past what a whole number of seconds in 64 bits holds, so nothing that
     /// depends on the time is signed.
     Clock,
@@ -439,6 +448,9 @@ pub enum Refusal {
     Chain(ChainFault),
     /// The admin key is this device's own, and the policy that would check its signature does not list it.
     OwnKeyNotAdmin(OwnKeyFault),
+    /// A plain `sign` of a policy by a helper that answers `seal-pub`, which signs a policy only in a batch, because
+    /// the batches are the only path that holds its own device's `seal_key` (signer.md, "`seal-pub` and `open-seal`").
+    PolicyOutsideBatch,
     /// The message is not a key list that the reader accepts.
     KeyList(crate::document::Fault),
     /// This machine holds no signed policy. A reader with no head must fetch the policy that the list names and follow
@@ -561,6 +573,9 @@ impl Refusal {
                 write!(f, "not a certificate that tilism signs: {fault}")
             }
             Self::OwnKey => f.write_str("the helper's own key is not a valid key line"),
+            Self::OwnSealKey => f.write_str(
+                "the seal key that the app gives as its seal-pub answer is not a P-256 point in its 1 spelling",
+            ),
             Self::Clock => f.write_str("the helper's clock is not a time since 1970"),
             Self::NotDescribed(Undescribed::Namespace(namespace)) => {
                 write!(
@@ -585,6 +600,9 @@ impl Refusal {
             Self::StoredPolicy(fault) => write!(f, "the stored policy is refused: {fault}"),
             Self::Chain(fault) => write!(f, "the policy document is refused: {fault}"),
             Self::OwnKeyNotAdmin(fault) => write!(f, "this Mac's key is refused: {fault}"),
+            Self::PolicyOutsideBatch => f.write_str(
+                "the policy document is refused: this helper answers seal-pub, and it signs a policy only in sign-publish, sign-host-certs or sign-first-publish, which hold this device's seal key",
+            ),
             Self::KeyList(fault) => write!(f, "the key list is refused as {fault}"),
             Self::KeyListNoPolicy => f.write_str(
                 "the key list is refused: this machine has signed no policy, and a list is signed only beside the policy that it is built from, which this machine cannot fetch and chain",

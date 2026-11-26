@@ -9,17 +9,17 @@ mod common;
 mod publish_kit;
 mod stdin;
 
-use common::{generated_key, hex, quoted};
+use common::{generated_key, hex, quoted, seal_key_of};
 use publish_kit::bundle::{Cert, Doc, bundle_part, own_key};
 use publish_kit::{
-    Admin, GRANTS, HOST_KEY, KEY_LIST, NOW, POLICY, Part, Request, Rows, TENANT, World, head,
-    host_key, mismatched, next, part,
+    Admin, GRANTS, HOST_KEY, KEY_LIST, NOW, POLICY, Part, Request, Rows, TENANT, World,
+    at_threshold_1, head, host_key, mismatched, next, part, sealed, sealed_pair,
 };
 use sha2::{Digest, Sha256};
 use stdin::string;
 use tlmaccess_decode::{
     BundleTieFault, CertFault, Context, Decoded, FramingFault, HostCertsFault, KeyRole,
-    PublishFault, Quoted, Refusal, Subcommand, TiedField, TiedPolicy, decode,
+    PublishFault, Quoted, Refusal, SealKey, Subcommand, TiedField, TiedPolicy, decode,
 };
 
 const ANSWER: &str = "refusing to sign these host certificates";
@@ -525,7 +525,31 @@ fn the_pair_and_the_host_keys_are_held_to_what_sign_publish_checks_of_them() {
     };
     let read = Context::new(KeyRole::Read, &world.admin.key(), NOW).with_policy(head(&world.v1, 1));
     let none = Context::new(KeyRole::Admin, &world.admin.key(), NOW);
+    // The helper answers seal-pub with S, its baseline gives this device B, and the policy gives it X.
+    let [answer, kept, other] = [20, 21, 22].map(|seed| seal_key_of(&Admin::new(seed).line));
+    let lone = at_threshold_1(&world.v1);
+    let sealed_baseline = sealed(&lone, Some(&kept));
+    let answering = Context::new(KeyRole::Admin, &world.admin.key(), NOW)
+        .with_policy(head(&sealed_baseline, 1))
+        .with_seal_pub(SealKey::parse(&answer).expect("a seal key"));
+    let swapped_seal = HostCerts {
+        publish: sealed_pair(
+            &next(&lone, &sealed_baseline, 2, &[]),
+            2,
+            &world.admin,
+            Some(&other),
+            &[],
+        )
+        .with([part(HOST_KEY, &host_key("s1", TENANT))]),
+        ..ok.clone()
+    };
     let cases = [
+        (
+            "a policy that gives this device a seal key that is neither the baseline's nor the answer",
+            answering,
+            swapped_seal,
+            Refusal::Publish(PublishFault::SealKeyNotKept { baseline: 1 }),
+        ),
         (
             "a policy that skips a version",
             world.context(),

@@ -74,14 +74,19 @@ pub(crate) fn changed(old: &Doc, new: &Doc) -> Changed {
     }
 }
 
-/// Describes the policy document of `request`, against the stored policy of `context` when it has one.
+/// Describes the policy document of `request`, the message of a plain `sign`, against the stored policy of `context`
+/// when it has one.
 ///
 /// # Errors
 ///
+/// [`Refusal::PolicyOutsideBatch`] for any message when the helper answers `seal-pub` ([`Context::with_seal_pub`]),
 /// [`Refusal::Policy`] for a message that is not a policy document that the reader accepts, [`Refusal::StoredPolicy`]
 /// for a stored policy that is not what its head says, and [`Refusal::Chain`] for a document that does not follow the
 /// stored policy or that has expired.
 pub(crate) fn describe(context: &Context, request: &Request<'_>) -> Result<Decoded, Refusal> {
+    if context.seal_pub().is_some() {
+        return Err(Refusal::PolicyOutsideBatch);
+    }
     let next = Policy::parse(request.namespace, request.message)?;
     let stored = context.policy.as_ref().map(Stored::open).transpose()?;
     let described = describe_against(context, &next, request.message, stored.as_ref())?;

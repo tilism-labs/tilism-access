@@ -9,6 +9,7 @@ use crate::head::{BundleHead, PolicyHead};
 use crate::key_line::KeyLine;
 use crate::names::check_tenant_uuid;
 use crate::refusal::Refusal;
+use crate::seal_key::SealKey;
 
 /// Which of the device's keys a call uses. The admin key signs every owner document. The read key signs only the tokens
 /// and the agent revocation that `namespaces` lists for it, and never a certificate.
@@ -96,6 +97,19 @@ pub struct Context {
     /// The anchor that this device holds in place of a baseline (signer.md, "`read-token`"), which a device join is held
     /// to. Private, so that the only way to set it is [`Context::with_anchor`].
     anchor: Option<Anchor>,
+    /// The helper's `seal-pub` answer, which a document's own `seal_key` is held to. Private, so that the only way to
+    /// set it is [`Context::with_seal_pub`].
+    seal_pub: Option<SealKey>,
+}
+
+/// What a document may give this device's own read key as its `seal_key`, besides the `seal-pub` answer (signer.md,
+/// "`seal-pub` and `open-seal`").
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum SealRule<'a> {
+    /// Only the answer: a first publish or a device join, which no document before it vouches for.
+    Answer,
+    /// The answer or `kept`, which is what the baseline gives this device: the pair of "The checks".
+    AnswerOrKept(Option<&'a SealKey>),
 }
 
 impl Context {
@@ -114,6 +128,7 @@ impl Context {
             bundles: None,
             certificate_record: Vec::new(),
             anchor: None,
+            seal_pub: None,
         }
     }
 
@@ -210,6 +225,38 @@ impl Context {
     #[must_use]
     pub fn anchor(&self) -> Option<&Anchor> {
         self.anchor.as_ref()
+    }
+
+    /// The same call with `answer` as the helper's own `seal-pub` answer, for a helper that answers it (signer.md,
+    /// "`seal-pub` and `open-seal`"). `sign-publish` and `sign-host-certs` then sign only a policy that gives this
+    /// device's own read key the baseline's `seal_key` or `answer`, `sign-first-publish` only one that gives it `answer`,
+    /// a device join is signed only with `answer` as its `seal_key`, and a plain `sign` of a policy is refused. With no
+    /// answer, which is a helper that answers `unknown command`, no `seal_key` is held to anything.
+    #[must_use]
+    pub fn with_seal_pub(mut self, answer: SealKey) -> Self {
+        self.seal_pub = Some(answer);
+        self
+    }
+
+    /// The answer that [`Context::with_seal_pub`] set, or `None` when the caller gave none.
+    #[must_use]
+    pub fn seal_pub(&self) -> Option<&SealKey> {
+        self.seal_pub.as_ref()
+    }
+
+    /// Whether `given`, the `seal_key` that a document gives this device's own read key, passes `rule` against the
+    /// [`Context::with_seal_pub`] answer. It is the 1 comparison of seal keys that holds a document to the answer. An
+    /// absent seal key is a value, so it passes only as an absent kept one, and with no answer every `given` passes.
+    pub(crate) fn holds_own_seal_key(&self, given: Option<&SealKey>, rule: SealRule<'_>) -> bool {
+        let Some(answer) = &self.seal_pub else {
+            return true;
+        };
+        let is = |other: Option<&SealKey>| match (given, other) {
+            (Some(given), Some(other)) => given.point() == other.point(),
+            (None, None) => true,
+            _ => false,
+        };
+        is(Some(answer)) || matches!(rule, SealRule::AnswerOrKept(kept) if is(kept))
     }
 
     /// The tenant ID that [`Context::with_tenant`] set, or `None` when the caller gave none.

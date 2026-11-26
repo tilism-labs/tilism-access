@@ -95,13 +95,18 @@ impl Doc {
         self.services.as_ref()?.console_url.as_deref()
     }
 
-    /// Whether `key` is 1 of the admin keys by wire encoding, which is how a verifier trusts them, so the FIDO twin of
-    /// an admin key is not 1 (policydoc.md, "The chain and the quorum"). It is the 1 comparison that holds this device's
-    /// own key to a policy.
-    pub(crate) fn has_admin_key(&self, key: &KeyLine) -> bool {
+    /// The admin key that is `key` by wire encoding, which is how a verifier trusts them, so the FIDO twin of an admin
+    /// key is not 1 (policydoc.md, "The chain and the quorum"). It is the 1 comparison that holds this device's own key
+    /// to a policy.
+    pub(crate) fn admin_key(&self, key: &KeyLine) -> Option<&AdminKey> {
         self.admin_keys
             .iter()
-            .any(|admin| admin.key.wire() == key.wire())
+            .find(|admin| admin.key.wire() == key.wire())
+    }
+
+    /// Whether `key` is 1 of the admin keys, by [`Doc::admin_key`].
+    pub(crate) fn has_admin_key(&self, key: &KeyLine) -> bool {
+        self.admin_key(key).is_some()
     }
 
     /// Whether 1 of `targets`, the `on` of a grant or the `hosts` of a scope, covers the server called `name`. A server

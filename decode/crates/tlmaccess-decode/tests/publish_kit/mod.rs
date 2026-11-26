@@ -147,6 +147,47 @@ pub fn next(base: &str, previous: &str, version: u64, changes: &[(&str, &str)]) 
         .fold(text, |text, (from, to)| edited(&text, from, to))
 }
 
+/// The policy `policy` at threshold 1, so that `need` is 1 for every change and only the counts of this key decide.
+pub fn at_threshold_1(policy: &str) -> String {
+    edited(policy, r#""admin_threshold":2"#, r#""admin_threshold":1"#)
+}
+
+/// A policy or key list of the kit with `seal` as the `seal_key` of its 1 read key, the device `phone`'s, and with none
+/// for `None`.
+pub fn sealed(text: &str, seal: Option<&str>) -> String {
+    seal.map_or_else(
+        || text.to_owned(),
+        |seal| {
+            edited(
+                text,
+                r#"testvectors-ed25519-other"}]"#,
+                &format!(r#"testvectors-ed25519-other","seal_key":"{seal}"}}]"#),
+            )
+        },
+    )
+}
+
+/// The pair of `policy`, which is at `version`, after [`sealed`] with `seal` and each of `changes`, which the key list
+/// takes too, so `changes` are edits that both documents spell alike, such as a label.
+pub fn sealed_pair(
+    policy: &str,
+    version: u64,
+    admin: &Admin,
+    seal: Option<&str>,
+    changes: &[(&str, &str)],
+) -> Request {
+    let edit = |text: &str| {
+        changes.iter().fold(sealed(text, seal), |text, (from, to)| {
+            edited(&text, from, to)
+        })
+    };
+    let policy = edit(policy);
+    Request {
+        key_list: part(KEY_LIST, &edit(&key_list(&policy, version, admin))),
+        ..Request::pair(&policy, version, admin)
+    }
+}
+
 /// The key list of `policy`, which is at `version`, as policydoc.md writes it for the corpus policy.
 pub fn key_list(policy: &str, version: u64, admin: &Admin) -> String {
     format!(

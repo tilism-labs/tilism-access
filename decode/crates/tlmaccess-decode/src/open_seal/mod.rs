@@ -143,7 +143,8 @@ impl fmt::Display for OpenSealRefusal {
 ///
 /// # Errors
 ///
-/// [`OpenSealRefusal::CannotRun`] for an `own_seal_key` that does not parse or an agreement that fails,
+/// [`OpenSealRefusal::CannotRun`] for an `own_seal_key` that does not parse, an agreement that fails, and a field that
+/// the reader of the seal reads and its own schema lacks ([`CannotRun::Schema`]), which is a bug of the decoder,
 /// [`OpenSealRefusal::Framing`] for a `seal` over 8,192 bytes or an `invite_key` over 1,024 bytes or not UTF-8, and
 /// [`OpenSealRefusal::Refused`] with the reason of the first step that refuses.
 pub fn open_seal(

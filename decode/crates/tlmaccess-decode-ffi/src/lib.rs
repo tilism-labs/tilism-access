@@ -499,6 +499,12 @@ fn unix_seconds(at: SystemTime) -> Result<i64, core::Refusal> {
 /// given, because a rerun resends the stored join. With an anchor and no `policy`, a policy document and
 /// `sign-first-publish` are refused, because the first baseline comes only from the anchor, by [`follow_anchor`].
 ///
+/// `seal_pub` is the app's own `seal-pub` answer, the 1 spelling of its seal key's public half, or `None` when the helper
+/// answers `seal-pub` with `unknown command`. With an answer, `sign-publish` and `sign-host-certs` sign only a policy
+/// that gives this device's own read key the baseline's `seal_key` or the answer, and `sign-first-publish` only one that
+/// gives it the answer, a device join is signed only with the answer as its `seal_key`, and a plain `sign` of a policy
+/// is refused. With `None`, no `seal_key` is held to anything.
+///
 /// `bundles` is where the app keeps the base of each server, or `None` when it keeps none. The core asks it for the
 /// document of the server that a grants document is for, once it has read the server, and describes the document as the
 /// change against the answer when it follows or replaces it, and in full otherwise. A grants document is signed only as
@@ -514,7 +520,8 @@ fn unix_seconds(at: SystemTime) -> Result<i64, core::Refusal> {
 /// Returns [`DecodeError::Refused`] for anything the core refuses, for an `own_key` that is not a key line, which the
 /// core refuses as `Refusal::OwnKey`, for a `policy` or a `baseline_origin` whose hash is not 32 bytes, for a `tenant`
 /// that is not a UUID, which is `Refusal::TenantId`, for an `anchor` whose tenant is not a UUID or whose hash is not
-/// 32 bytes, which is `Refusal::Anchor`, for a clock that holds no time since 1970, which is `Refusal::Clock`, and
+/// 32 bytes, which is `Refusal::Anchor`, for a `seal_pub` that is not the spelling of a `seal_key`, which is
+/// `Refusal::OwnSealKey` and never `None`, for a clock that holds no time since 1970, which is `Refusal::Clock`, and
 /// for a `bundles` that fails or gives a document whose hash is not 32 bytes, which is `Refusal::BundleStore` and
 /// `Refusal::StoredBundle`, and for a `certificate_record` of a hash that is not 32 bytes, which is
 /// `Refusal::CertificateRecord`.
@@ -535,6 +542,7 @@ pub fn decode(
     baseline_origin: Option<BaselineOrigin>,
     tenant: Option<String>,
     anchor: Option<Anchor>,
+    seal_pub: Option<String>,
     bundles: Option<Arc<dyn BundleStore>>,
     certificate_record: Vec<Vec<u8>>,
     stdin: Vec<u8>,
@@ -562,6 +570,11 @@ pub fn decode(
         let anchor = core::follow::Anchor::try_from(anchor)
             .map_err(|fault| DecodeError::from(&core::Refusal::Anchor(fault)))?;
         context = context.with_anchor(anchor);
+    }
+    if let Some(answer) = seal_pub {
+        let answer = core::SealKey::parse(&answer)
+            .map_err(|_| DecodeError::from(&core::Refusal::OwnSealKey))?;
+        context = context.with_seal_pub(answer);
     }
     if let Some(store) = bundles {
         context = context.with_bundles(Arc::new(ForeignStore(store)));
@@ -1106,6 +1119,106 @@ pub fn open_seal_stdin_limit() -> u64 {
     core::OPEN_SEAL_LIMIT as u64
 }
 
+/// A device token that [`read_device_token`] read (pairing.md, "The device token"), with what a signer holds of it
+/// (signer.md, "`read-token`"). It is the core's `DeviceTokenRecord`.
+///
+/// `label` is `LABEL`, which the app may show and nothing trusts. `tenant`, `version` and `anchor_check` are what the
+/// approval prompt shows for the owner to compare with the inviting device. `hash` is the 32 bytes that `HASH` spells
+/// after `sha256:` and `invite_hash` the 32 bytes of `INVITE_HASH`, so `tenant`, `version` and `hash` are the
+/// [`Anchor`] that the app holds once the owner approves, and `invite_hash` is what it holds beside it. `url` and `pin`
+/// are `URL` and `PIN` as the token spells them, which the app gives `tilism` as the account that it confirms.
+/// `invite_id` is `INVITE_ID`.
+///
+/// `line` is the token's 10 words separated by single spaces, the answer of `read-token`'s step 7. It holds the invite
+/// secret, which has no field of its own, because the line alone carries it on to `tilism`. The app writes the line
+/// nowhere but that answer, so the record has no `Debug`. The core does not wipe the
+/// copies of it, nor of the text that the app passed in: the app keeps both for the call that needs them only.
+#[derive(Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DeviceTokenRecord {
+    pub label: String,
+    pub tenant: String,
+    pub url: String,
+    pub pin: String,
+    pub invite_id: String,
+    pub invite_hash: Vec<u8>,
+    pub version: u64,
+    pub hash: Vec<u8>,
+    pub anchor_check: String,
+    pub line: String,
+}
+
+impl From<&core::DeviceTokenRecord> for DeviceTokenRecord {
+    fn from(record: &core::DeviceTokenRecord) -> Self {
+        Self {
+            label: record.label().to_owned(),
+            tenant: record.tenant().to_owned(),
+            url: record.url().to_owned(),
+            pin: record.pin().to_owned(),
+            invite_id: record.invite_id().to_owned(),
+            invite_hash: record.invite_hash().to_vec(),
+            version: record.version(),
+            hash: record.hash().to_vec(),
+            anchor_check: record.anchor_check().to_owned(),
+            line: record.line().to_owned(),
+        }
+    }
+}
+
+/// Why text is not a device token that this version reads. It is the core's `DeviceTokenError`, and its `message` is
+/// the core's fixed text, which repeats no byte of the text that the app passed, because that text may hold the invite
+/// secret.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Error)]
+#[uniffi(flat_error)]
+pub enum DeviceTokenError {
+    /// Text that is not a device token, a join token included. The app asks again.
+    NotAToken,
+    /// A device token of another version of tilism.
+    OtherVersion,
+}
+
+impl From<core::DeviceTokenError> for DeviceTokenError {
+    fn from(error: core::DeviceTokenError) -> Self {
+        match error {
+            core::DeviceTokenError::NotAToken => Self::NotAToken,
+            core::DeviceTokenError::OtherVersion => Self::OtherVersion,
+        }
+    }
+}
+
+impl From<DeviceTokenError> for core::DeviceTokenError {
+    fn from(error: DeviceTokenError) -> Self {
+        match error {
+            DeviceTokenError::NotAToken => Self::NotAToken,
+            DeviceTokenError::OtherVersion => Self::OtherVersion,
+        }
+    }
+}
+
+impl fmt::Display for DeviceTokenError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        core::DeviceTokenError::from(*self).fmt(f)
+    }
+}
+
+/// Reads `text`, which the owner gave the app on a surface of its own, as a device token (pairing.md, "The device
+/// token", and signer.md, "`read-token`", step 2). It is the core's `read_device_token` and stores nothing: holding the
+/// anchor after the owner's approval, and the 86,400 seconds of it, are the app's.
+///
+/// # Errors
+///
+/// [`DeviceTokenError::OtherVersion`] for a token of another version of the format, and [`DeviceTokenError::NotAToken`]
+/// for text over 1,024 bytes and any other text that is not a device token.
+#[uniffi::export]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "UniFFI lowers strings only as owned values"
+)]
+pub fn read_device_token(text: String) -> Result<DeviceTokenRecord, DeviceTokenError> {
+    core::read_device_token(&text)
+        .map(|record| DeviceTokenRecord::from(&record))
+        .map_err(DeviceTokenError::from)
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
@@ -1114,9 +1227,9 @@ mod tests {
 
     use super::{
         Baseline, BaselineOrigin, BundleStore, BundleStoreError, Check, DecodeError,
-        ForeignAgreement, ForeignStore, ForeignVerifier, PolicyHead, SealAgreement,
+        ForeignAgreement, ForeignStore, ForeignVerifier, KeyRole, PolicyHead, SealAgreement,
         SealAgreementError, SecondVerifier, SecondVerifierError, StoredBundle, Subcommand,
-        UNIX_EPOCH, Verdict, bounded, core, no_verdict_on_panic, unix_seconds,
+        UNIX_EPOCH, Verdict, bounded, core, decode, no_verdict_on_panic, unix_seconds,
     };
 
     /// A store that answers every server with the same thing.
@@ -1417,6 +1530,29 @@ mod tests {
         if let Some(late) = UNIX_EPOCH.checked_add(Duration::from_secs(1 << 63)) {
             assert_eq!(unix_seconds(late), Err(core::Refusal::Clock));
         }
+    }
+
+    #[test]
+    fn a_seal_pub_answer_that_is_not_a_seal_key_refuses_the_call_and_is_never_read_as_none() {
+        let own_key =
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBG3c9B02GKG5KwL91+XmbQZXmD7Oidj0C2I6UMoiCqV";
+        let got = decode(
+            Subcommand::SignFirstPublish,
+            KeyRole::Admin,
+            own_key.to_owned(),
+            None,
+            None,
+            None,
+            None,
+            Some("B".repeat(87)),
+            None,
+            Vec::new(),
+            Vec::new(),
+        );
+        assert_eq!(
+            got.err(),
+            Some(DecodeError::from(&core::Refusal::OwnSealKey))
+        );
     }
 }
 

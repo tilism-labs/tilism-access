@@ -44,6 +44,12 @@ var signerCorpusIDs = []string{
 	"sign-publish-refuse-policy-not-a-policy",
 	"sign-publish-refuse-version-1",
 	"sign-publish-refuse-version-gap",
+	"sign-recovery-publish-accept-recovery-key-signs",
+	"sign-recovery-publish-refuse-admin-threshold-2",
+	"sign-recovery-publish-refuse-helper-key-not-admin",
+	"sign-recovery-publish-refuse-key-list-not-the-policys",
+	"sign-recovery-publish-refuse-no-recovery-key-signer",
+	"sign-recovery-publish-refuse-version-1",
 	"sign-refuse-sshsig-preimage",
 }
 
@@ -59,6 +65,17 @@ var carryCorpusIDs = []string{
 	"sign-publish-refuse-carry-pair-holds-add-and-retire",
 	"sign-publish-refuse-carry-record-pair-at-threshold-2",
 	"sign-publish-refuse-carry-tenant-pair-base-missing",
+}
+
+// recoveryCorpusIDs are the cases of sign-recovery-publish, which this package does not call yet. A case that is not
+// listed here is run, so a new recovery case fails until it is listed or implemented.
+var recoveryCorpusIDs = []string{
+	"sign-recovery-publish-accept-recovery-key-signs",
+	"sign-recovery-publish-refuse-admin-threshold-2",
+	"sign-recovery-publish-refuse-helper-key-not-admin",
+	"sign-recovery-publish-refuse-key-list-not-the-policys",
+	"sign-recovery-publish-refuse-no-recovery-key-signer",
+	"sign-recovery-publish-refuse-version-1",
 }
 
 var corpusReasons = map[string]error{"Shape": ErrShape, "PlainSSHSIG": ErrPlainSSHSIG}
@@ -236,6 +253,9 @@ func TestTheSignerCorpusHoldsGoToTheVerdictOfEachCase(t *testing.T) {
 		t.Run(c.ID, func(t *testing.T) {
 			if slices.Contains(carryCorpusIDs, c.ID) {
 				t.Skip("the framing of entries and record pairs is not built here yet, which access#901 (F-9 lane 3) builds and which retires this skip")
+			}
+			if slices.Contains(recoveryCorpusIDs, c.ID) {
+				t.Skip("sign-recovery-publish is not called here yet, which access#1114's implementation in internal/signer builds and which retires this skip")
 			}
 			if baseline := c.File("baseline"); baseline != nil {
 				holdBaseline(t, baseline)

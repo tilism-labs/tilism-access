@@ -12,12 +12,13 @@ mod stdin;
 
 use std::fs;
 
-use common::{base64, commits, corpus_key, generated_key, quoted};
+use common::{base64, commits, corpus_key, generated_key, quoted, seal_key_of};
 use sha2::{Digest, Sha256};
 use stdin::string;
 use tlmaccess_decode::follow::Anchor;
 use tlmaccess_decode::{
-    Context, Decoded, JoinFault, KeyLine, KeyRole, PolicyHead, Quoted, Refusal, Subcommand, decode,
+    Context, Decoded, JoinFault, KeyLine, KeyRole, PolicyHead, Quoted, Refusal, SealKey,
+    Subcommand, decode,
 };
 
 const DEVICE_INVITE: &str = "tlmaccess-device-invite";
@@ -416,6 +417,11 @@ fn join_refused(fault: JoinFault) -> Refusal {
     }
 }
 
+/// The helper's `seal-pub` answer, spelled as a `seal_key`.
+fn seal_pub(text: &str) -> SealKey {
+    SealKey::parse(text).expect("a seal key")
+}
+
 /// `line` without its comment.
 fn bare(line: &str) -> String {
     line.rsplit_once(' ').expect("a comment").0.to_owned()
@@ -476,6 +482,16 @@ fn a_device_join_is_described_by_its_tenant_its_invite_and_the_fingerprints_of_i
     .expect("a join of the anchor's tenant decodes");
     assert_eq!(anchored.description(), decoded.description());
 
+    // A helper that answers seal-pub signs a join whose seal_key is its answer, and describes it as one that answers none.
+    let answering = decode_with(
+        &joining(&field_text(&document, "key"))
+            .with_seal_pub(seal_pub(&field_text(&document, "seal_key"))),
+        DEVICE_JOIN,
+        document.as_bytes(),
+    )
+    .expect("a join whose seal_key is the seal-pub answer decodes");
+    assert_eq!(answering.description(), decoded.description());
+
     // seal_key is optional, and a device without one makes and approves no invite, which the owner is told here.
     let unsealed = document.replace(
         &format!(r#","seal_key":"{}""#, field_text(&document, "seal_key")),
@@ -505,6 +521,12 @@ fn a_device_join_that_breaks_a_rule_of_pairing_md_is_refused_by_that_rule() {
     let own = field_text(&example, "key");
     let laptop = bare(&corpus_key("ed25519"));
     let change = |field, value: &str| with(&example, field, value);
+    let answering =
+        || joining(&own).with_seal_pub(seal_pub(&seal_key_of(&corpus_key("ecdsa-p256"))));
+    let unsealed = example.replace(
+        &format!(r#","seal_key":"{}""#, field_text(&example, "seal_key")),
+        "",
+    );
     let rows: Vec<(&str, Context, String, Refusal)> = vec![
         (
             "an agent join's agent_key in place of the key",
@@ -604,6 +626,18 @@ fn a_device_join_that_breaks_a_rule_of_pairing_md_is_refused_by_that_rule() {
             change("key", &quoted(&laptop)),
             join_refused(JoinFault::BaselineHeld),
         ),
+        (
+            "a seal_key other than the helper's seal-pub answer",
+            answering(),
+            example.clone(),
+            join_refused(JoinFault::SealKeyNotAnswered),
+        ),
+        (
+            "no seal_key while the helper answers seal-pub",
+            answering(),
+            unsealed,
+            join_refused(JoinFault::SealKeyNotAnswered),
+        ),
     ];
     let mut wrong = Vec::new();
     for (name, context, document, want) in rows {
@@ -616,6 +650,10 @@ fn a_device_join_that_breaks_a_rule_of_pairing_md_is_refused_by_that_rule() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert_eq!(
+        join_refused(JoinFault::SealKeyNotAnswered).to_string(),
+        "refusing to sign this join: it gives this device no seal key, or one other than the one that this helper holds"
+    );
 }
 
 /// The key line of an RSA key whose line is `length` bytes, the longest that a key line may be at 1,024, which only a

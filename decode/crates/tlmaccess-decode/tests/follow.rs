@@ -622,7 +622,7 @@ fn an_entry_that_the_walk_refuses_leaves_the_baseline_where_it_was() {
             "a document at the baseline's version that is not the baseline",
             followed_at(1, &chain.v1),
             signed(POLICY, &fork, &[a, b]),
-            chain_refusal(1, ChainStop::Fork),
+            FollowRefusal::Fork { version: 1 },
         ),
         row(
             "a document of another tenant",
@@ -969,13 +969,13 @@ fn an_entry_at_the_baselines_version_is_a_fork_unless_every_condition_of_the_rep
             "a baseline that this Mac did not sign",
             followed_at(2, &own),
             signed(POLICY, &chain.v2, &[a]),
-            chain_refusal(2, ChainStop::Fork),
+            FollowRefusal::Fork { version: 2 },
         ),
         (
             "a baseline that an entry has matched since",
             matched,
             signed(POLICY, &chain.v2, &[a]),
-            chain_refusal(2, ChainStop::Fork),
+            FollowRefusal::Fork { version: 2 },
         ),
         (
             "a baseline at version 1, even with a version held before it",
@@ -987,13 +987,13 @@ fn an_entry_at_the_baselines_version_is_a_fork_unless_every_condition_of_the_rep
                 },
             },
             signed(POLICY, &chain.v1, &[a]),
-            chain_refusal(1, ChainStop::Fork),
+            FollowRefusal::Fork { version: 1 },
         ),
         (
             "a baseline whose version before it is not held",
             signed_here(2, &own, None),
             signed(POLICY, &chain.v2, &[a]),
-            chain_refusal(2, ChainStop::Fork),
+            FollowRefusal::Fork { version: 2 },
         ),
         (
             "an entry that the version before the baseline's keys did not sign",
@@ -1042,7 +1042,9 @@ fn an_entry_with_the_hash_of_a_baseline_this_mac_signed_matches_it_so_that_a_lat
     ]
     .concat();
     let followed = follow(Some(&baseline), &request, &accepting);
-    assert_eq!(followed.refusal(), Some(&chain_refusal(2, ChainStop::Fork)));
+    let refusal = followed.refusal().expect("a refusal");
+    assert_eq!(refusal, &FollowRefusal::Fork { version: 2 });
+    assert_eq!(refusal.to_string(), "refusing to follow: fork at 2");
     assert_eq!(
         followed.baseline().map(|baseline| &baseline.origin),
         Some(&Origin::Signed {

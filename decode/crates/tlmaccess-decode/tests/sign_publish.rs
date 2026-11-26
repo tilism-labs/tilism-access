@@ -16,11 +16,14 @@ mod stdin;
 use std::fmt::Debug;
 use std::sync::Arc;
 
-use common::{base64, fido_seal_key, fingerprint, generated_key, hash_text, quoted, unbase64};
+use common::{
+    base64, fido_seal_key, fingerprint, generated_key, hash_text, quoted, seal_key_of, unbase64,
+};
 use publish_kit::bundle::{Cert, Doc, bundle_part};
 use publish_kit::{
     ADMIN_1, ADMIN_3, Admin, GRANTS, HOST_KEY, KEY_LIST, NOW, POLICY, Part, READ_KEY, Request,
-    TENANT, World, edited, head, host_key, key_list, mismatched, next, part,
+    TENANT, World, at_threshold_1, edited, head, host_key, key_list, mismatched, next, part,
+    sealed, sealed_pair,
 };
 use sha2::{Digest, Sha256};
 use stdin::{preimage, string};
@@ -28,8 +31,8 @@ use tlmaccess_decode::canonical::Limits;
 use tlmaccess_decode::follow::Anchor;
 use tlmaccess_decode::{
     BATCH_LIMIT, BundleHead, BundleTieFault, CertFault, ChainFault, Context, Decoded, FramingFault,
-    KeyRole, OwnKeyFault, PolicyHead, PublishFault, Quoted, Refusal, Subcommand, TiedField,
-    TiedPolicy, decode,
+    KeyRole, OwnKeyFault, PolicyHead, PublishFault, Quoted, Refusal, SealKey, Subcommand,
+    TiedField, TiedPolicy, decode,
 };
 
 const PAIR: &str = "refusing to sign this publish as a pair";
@@ -795,6 +798,80 @@ fn the_pair_is_refused_unless_its_1_signature_meets_the_next_policy_and_the_key_
                 .contains("version 1 that this machine holds")
         }),
     );
+    rows.end();
+}
+
+#[test]
+fn the_pair_keeps_or_takes_the_helpers_own_seal_key_when_it_answers_seal_pub() {
+    let world = World::new();
+    let admin = &world.admin;
+    let [answer, kept, other] = [20, 21, 22].map(|seed| seal_key_of(&Admin::new(seed).line));
+    let (s, b, x) = (
+        Some(answer.as_str()),
+        Some(kept.as_str()),
+        Some(other.as_str()),
+    );
+    let lone = at_threshold_1(&world.v1);
+    let answering = |context: Context, seal: Option<&str>| match seal {
+        Some(seal) => context.with_seal_pub(SealKey::parse(seal).expect("a seal key")),
+        None => context,
+    };
+    // A sign-publish whose baseline gives this device `held` and whose policy gives it `given` after `changes`.
+    let publish = |seal_pub, held: Option<&str>, given, changes: &[(&str, &str)]| {
+        let baseline = sealed(&lone, held);
+        let context =
+            Context::new(KeyRole::Admin, &admin.key(), NOW).with_policy(head(&baseline, 1));
+        let policy = next(&lone, &baseline, 2, &[]);
+        (
+            Subcommand::SignPublish,
+            answering(context, seal_pub),
+            sealed_pair(&policy, 2, admin, given, changes),
+        )
+    };
+    let first = |seal_pub, given| {
+        (
+            Subcommand::SignFirstPublish,
+            answering(world.first_context(), seal_pub),
+            sealed_pair(&world.v1, 1, admin, given, &[]),
+        )
+    };
+    let not_kept = format!(
+        "{PAIR}: the policy gives this device's read key a seal key that is neither the one of the version 1 that this machine holds nor the one that this helper holds"
+    );
+    let not_answered = format!(
+        "{FIRST}: the policy gives this device's read key no seal key, or one other than the one that this helper holds"
+    );
+    // The policy relabels this key phone2 and laptop's key phone, so the read key of device phone, which carries the
+    // answer, is now laptop's, and this device has none.
+    let relabel = [
+        (r#""label":"phone""#, r#""label":"phone2""#),
+        (r#""label":"laptop""#, r#""label":"phone""#),
+    ];
+    let cases = [
+        ("no answer: B to X", publish(None, b, x, &[]), None),
+        ("S: B kept", publish(s, b, b, &[]), None),
+        ("S: B to S", publish(s, b, s, &[]), None),
+        ("S: absent kept", publish(s, None, None, &[]), None),
+        ("S: absent to S", publish(s, None, s, &[]), None),
+        ("S: B to X", publish(s, b, x, &[]), Some(&not_kept)),
+        ("S: B removed", publish(s, b, None, &[]), Some(&not_kept)),
+        ("S: absent to X", publish(s, None, x, &[]), Some(&not_kept)),
+        ("S: first with S", first(s, s), None),
+        ("S: first with none", first(s, None), Some(&not_answered)),
+        ("S: first with X", first(s, x), Some(&not_answered)),
+        (
+            "S: B, and the policy relabels this key and gives S to another device's read key",
+            publish(s, b, s, &relabel),
+            Some(&not_kept),
+        ),
+    ];
+    let mut rows = Rows::default();
+    for (name, (subcommand, context, request), want) in cases {
+        let got = decode(subcommand, &context, &request.bytes())
+            .map(|_| ())
+            .map_err(|refusal| refusal.to_string());
+        rows.is(name, &got, &want.map_or(Ok(()), |line| Err(line.clone())));
+    }
     rows.end();
 }
 
