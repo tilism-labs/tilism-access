@@ -80,9 +80,10 @@ type inviteSession struct {
 	call    coordinator.Signer
 }
 
-// InviteAgent makes the invite of the agent called name and sends it to the coordination service. Every refusal, such as a name
-// that is no agent's ([UsageError]) or a run with no terminal ([ErrNeedsTerminal]), comes before an admin key signs the invite,
-// the 1 touch of the run. After a transport error it sends the same bytes again, with no second signature.
+// InviteAgent makes the invite of the agent called name, seals it and sends it to the coordination service. Every refusal, such
+// as a name that is no agent's ([UsageError]) or a run with no terminal ([ErrNeedsTerminal]), comes before an admin key signs
+// the invite, the 1 touch of the run. After a transport error it sends the same request again, with no second signature and no
+// second seal.
 func (p Publisher) InviteAgent(ctx context.Context, name string) (*InviteRun, error) {
 	if !policydoc.ValidAgentName(name) {
 		return nil, &UsageError{fmt.Errorf("%s is not an agent name", canon.Quote([]byte(name)))}
@@ -113,8 +114,9 @@ func (p Publisher) InviteAgent(ctx context.Context, name string) (*InviteRun, er
 	return r, nil
 }
 
-// begin is the part of [Publisher.InviteAgent] that holds the owner lock: it follows the head, settles the open invites for
-// the name, makes the invite and has an admin key sign it.
+// begin is the part of [Publisher.InviteAgent] that holds the owner lock: it follows the head, checks this device's seal key
+// in it ([keys.Admin.CheckHelperSealKey]), settles the open invites for the name, makes and seals the invite over that head,
+// and has an admin key sign it.
 func (r *InviteRun) begin(ctx context.Context, paths localstate.Paths, s *keys.State) (*commonv1.Signed, error) {
 	p := r.p
 	service, err := s.Service()
@@ -141,6 +143,10 @@ func (r *InviteRun) begin(ctx context.Context, paths localstate.Paths, s *keys.S
 	}
 	r.head, r.v, err = p.FollowHead(ctx, paths, service, s, read.Read)
 	if err != nil {
+		return nil, err
+	}
+	// The gate comes before the open invites are settled, so that a device that can make no invite cancels none either.
+	if _, err := p.Admin.CheckHelperSealKey(ctx, *s, r.head.Doc()); err != nil {
 		return nil, err
 	}
 	r.sess = inviteSession{service: service, tenant: s.Tenant, read: read.Read, call: read.Call}
@@ -216,10 +222,11 @@ func (r *InviteRun) settleOpenInvites(ctx context.Context) error {
 	return nil
 }
 
-// create sends the invite, and the same bytes again once after a transport error, so that a lost answer costs no second
-// signature. lost is that the service may hold the invite although the run has no answer that says so.
+// create sends the invite and its seal, and the same request again once after a transport error, so that a lost answer costs
+// no second signature and no second seal. lost is that the service may hold the invite although the run has no answer that
+// says so.
 func (r *InviteRun) create(ctx context.Context, signed *commonv1.Signed) (lost bool, err error) {
-	req := &ownerv1.CreateInviteRequest{Invite: signed}
+	req := &ownerv1.CreateInviteRequest{Invite: signed, Seal: r.pending.Seal()}
 	resp, err := coordinator.CreateInvite(ctx, r.sess.service, r.sess.tenant, r.sess.call, req)
 	// A call that got no answer is sent again once with the same bytes, while this run's own context is still good.
 	if ctx.Err() == nil && coordinator.NoReply(err) {

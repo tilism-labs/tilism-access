@@ -48,7 +48,7 @@ const OTHER: &str = "other";
 /// The cases that carry a dropped key's entries and record pairs after the host-key pairs ("The dropped keys' records"),
 /// which `decode` does not read yet. F-9 lane 4 of access#901 builds that reading and retires this list. A carry case
 /// that is not listed here is run, so a new one fails until it is listed or read.
-const CARRY_CASES: [&str; 9] = [
+const CARRY_CASES: [&str; 10] = [
     "sign-publish-accept-carry-listed-record-entry-and-retire-pairs",
     "sign-publish-accept-carry-server-pair-for-listed-entry-with-of",
     "sign-publish-refuse-carry-entry-after-record-pair",
@@ -56,6 +56,7 @@ const CARRY_CASES: [&str; 9] = [
     "sign-publish-refuse-carry-entry-on-principal-bundle-makes-admin",
     "sign-publish-refuse-carry-listed-record-no-dropped-signature",
     "sign-publish-refuse-carry-pair-holds-add-and-retire",
+    "sign-publish-refuse-carry-record-bad-trusted-signature",
     "sign-publish-refuse-carry-record-pair-at-threshold-2",
     "sign-publish-refuse-carry-tenant-pair-base-missing",
 ];

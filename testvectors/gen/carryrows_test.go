@@ -30,7 +30,7 @@ func carryRowsJudged(t *testing.T) []signerRow {
 func TestEveryCarryRowGetsTheVerdictOfCheckCarry(t *testing.T) {
 	judged := carryRowsJudged(t)
 	if len(judged) != 8 {
-		t.Fatalf("%d rows are judged by CheckCarry; want the 2 accepts and 6 of the 7 refusals", len(judged))
+		t.Fatalf("%d rows are judged by CheckCarry; want the 2 accepts and 6 of the 8 refusals", len(judged))
 	}
 	for _, row := range judged {
 		t.Run(row.id, func(t *testing.T) {
@@ -54,7 +54,7 @@ func TestEveryCarryRefusalIsRefusedForItsOwnGuard(t *testing.T) {
 		{id: "sign-publish-refuse-carry-entry-no-listed-record-holds", want: "no listed record holds it"},
 		{id: "sign-publish-refuse-carry-pair-holds-add-and-retire", want: "add and retire"},
 		{id: "sign-publish-refuse-carry-record-pair-at-threshold-2", want: "admin_threshold above 1"},
-		{id: "sign-publish-refuse-carry-listed-record-no-dropped-signature", want: "no listed record holds it", plan: func(t *testing.T, p bundle.Plan) {
+		{id: "sign-publish-refuse-carry-listed-record-no-dropped-signature", want: "is no listed record", plan: func(t *testing.T, p bundle.Plan) {
 			if len(p.Records) != 0 {
 				t.Errorf("the plan lists %d records; want none, since no dropped key signed the only record", len(p.Records))
 			}
@@ -127,8 +127,8 @@ func TestTheCheckedInCarryCasesAreWhatTheRowsBuild(t *testing.T) {
 			t.Errorf("the verdict of %s is %s/%s/%s; its row says %s/%s/%s", row.id, c.Want, c.Reason, c.Answer, row.want, row.reason, row.answer)
 		}
 	}
-	if carried != 9 {
-		t.Errorf("%d rows hold bases; want the 2 accepts and the 7 refusals", carried)
+	if carried != 10 {
+		t.Errorf("%d rows hold bases; want the 2 accepts and the 8 refusals", carried)
 	}
 }
 

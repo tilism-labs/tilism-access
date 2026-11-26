@@ -46,8 +46,8 @@ type State struct {
 	// an admin key sign this device's tokens, because the coordination service takes a token only from a key of the head.
 	ReadKeyStaged bool `json:"read_key_staged,omitempty"`
 	// SealKey is the public half of the device's seal key, whose private half is sealed by the read key's store
-	// ([SealedSealKeyFile]). It is empty on a device that has no seal key yet and on one whose seal key the tilism app or a
-	// signer helper makes.
+	// ([SealedSealKeyFile]). On a device whose seal key is its signer helper's it is the helper's last answer to `seal-pub`,
+	// which nothing trusts: the invite check asks the helper again ([Admin.CheckHelperSealKey]).
 	SealKey string `json:"seal_key,omitempty"`
 	// Published is whether a policy has been published. Until then a key added waits for the first publish; after it,
 	// the keys change through a signed policy.
@@ -180,6 +180,15 @@ func (s State) SignerLabel() string {
 		return s.Keys[i].Label
 	}
 	return ""
+}
+
+// FirstPolicyDevice is the label that the account's first policy gives this device's read key, or "" when s has no key.
+// The state does not say which key is this device's, so the first key's label stands for it.
+func (s State) FirstPolicyDevice() string {
+	if len(s.Keys) == 0 {
+		return ""
+	}
+	return s.Keys[0].Label
 }
 
 var ErrNewerState = errors.New("the owner state was written by a newer tilism. Upgrade this tilism")

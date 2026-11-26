@@ -91,20 +91,20 @@ func TestOpenOwnSealOpensTheOpenVectorWithTheStoredSealKey(t *testing.T) {
 	}{
 		{"the sealed seal key that the state records", false, false, ""},
 		{"a sealed file that holds another key", true, false, "is not the seal key that state.json records"},
-		{"a device whose seal key its signer helper holds", false, true, errSealKeyByHelper.Error()},
+		{"a device whose seal key its signer helper holds, with a seal key and its sealed file recorded", false, true, "open-seal"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newWorld(t, "", presence)
 			w.saveWithReadKey(t, []Key{skKey(w)})
-			if tc.helper {
-				w.setState(t, func(s *State) { s.Keys[0].Signer = signer.Config{Kind: signer.KindExec} })
-			}
 			var draws int
 			w.admin.SealKeys = drawsOf(&draws, scalarKey(t, 0x02))
 			s := w.ownerState(t)
 			if _, err := w.admin.EnsureSealKey(t.Context(), w.paths.Owner, &s, nil); err != nil {
 				t.Fatal(err)
+			}
+			if tc.helper {
+				s.Keys[0].Signer = signer.Config{Kind: signer.KindExec}
 			}
 			if tc.swap {
 				if err := os.Remove(filepath.Join(w.paths.Owner, SealedSealKeyFile)); err != nil {

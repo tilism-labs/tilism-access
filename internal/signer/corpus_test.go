@@ -34,6 +34,7 @@ var signerCorpusIDs = []string{
 	"sign-publish-refuse-carry-entry-on-principal-bundle-makes-admin",
 	"sign-publish-refuse-carry-listed-record-no-dropped-signature",
 	"sign-publish-refuse-carry-pair-holds-add-and-retire",
+	"sign-publish-refuse-carry-record-bad-trusted-signature",
 	"sign-publish-refuse-carry-record-pair-at-threshold-2",
 	"sign-publish-refuse-carry-tenant-pair-base-missing",
 	"sign-publish-refuse-host-key-other-tenant",
@@ -63,6 +64,7 @@ var carryCorpusIDs = []string{
 	"sign-publish-refuse-carry-entry-on-principal-bundle-makes-admin",
 	"sign-publish-refuse-carry-listed-record-no-dropped-signature",
 	"sign-publish-refuse-carry-pair-holds-add-and-retire",
+	"sign-publish-refuse-carry-record-bad-trusted-signature",
 	"sign-publish-refuse-carry-record-pair-at-threshold-2",
 	"sign-publish-refuse-carry-tenant-pair-base-missing",
 }

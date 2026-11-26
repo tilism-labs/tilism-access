@@ -37,7 +37,11 @@ func (w *world) keptChange(t *testing.T) changes.Change {
 
 func thresholdTwoWorld(t *testing.T) *world {
 	t.Helper()
-	w := publishedWorld(t)
+	return publishedWorld(t).raisedToTwo(t)
+}
+
+func (w *world) raisedToTwo(t *testing.T) *world {
+	t.Helper()
 	w.phonePublishes(t, func(d *policydoc.Doc) { d.AdminThreshold = 2; withoutAdmin(d, "backup-2") })
 	w.follow(t)
 	w.admin.In = strings.NewReader("y\n")

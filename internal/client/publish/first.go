@@ -98,8 +98,8 @@ const (
 type plan struct {
 	name string
 	// compile reads policy.yaml, shows what it changes, asks the owner to confirm it and returns what is signed. It signs
-	// nothing and opens no admin key, though a later policy's compile may open the read key first to make a seal key
-	// ([Publisher.gainSealKey]).
+	// nothing, and opens an admin key only to ask its signer helper for the seal key with `seal-pub`, which signs nothing
+	// either.
 	compile func() (compiled, error)
 	sign    func(g *gate.Gate, c compiled) (signatures, error)
 	// announces is that sign says its own touch notice, because it asks other keys before the gate's, and a notice that came
@@ -174,8 +174,9 @@ func (p Publisher) PublishWithHashes(ctx context.Context) (hashes map[string]str
 		if err != nil {
 			return err
 		}
-		// A first publish gains no seal key: it joins in the next publish as its only change ([Publisher.gainSealKey]), which
-		// keeps 1 path that adds a seal key and an approval that shows it alone.
+		// A first publish makes no seal key that this CLI holds; that joins in the next publish as its only change
+		// ([Publisher.gainSealKey]). A signer helper's seal key is written in the first policy, because the helper refuses a
+		// first publish without it.
 		var pl plan
 		if later {
 			if err = p.postUnposted(ctx, paths, service, s); err != nil {
@@ -188,7 +189,7 @@ func (p Publisher) PublishWithHashes(ctx context.Context) (hashes map[string]str
 			if err = p.sendHeld(ctx, service, paths, s, pl.read, pl.call); err != nil {
 				return err
 			}
-		} else if pl, err = p.firstPlan(ctx, paths, *s); err != nil {
+		} else if pl, err = p.firstPlan(ctx, paths, s); err != nil {
 			return err
 		}
 		file := filepath.Join(paths.Owner, localstate.PendingPublishFile)
@@ -632,10 +633,11 @@ func (p Publisher) askToSign() error {
 func say(w io.Writer, format string, args ...any) { _, _ = fmt.Fprintf(w, format, args...) }
 
 // firstPlan is the plan of the account's first policy: policy.yaml as it compiles with no server, and the pair in the 1
-// approval of `sign-first-publish`. A state with no read key that opens is refused, because the call token has no other
-// signer.
-func (p Publisher) firstPlan(ctx context.Context, paths localstate.Paths, s keys.State) (plan, error) {
-	readKey, err := p.Admin.OpenReadKey(ctx, paths.Owner, s)
+// approval of `sign-first-publish`, and it refuses a state with no read key that opens. On a device whose seal key is its
+// signer helper's, the helper's answer is recorded in s, the caller's state and no copy, and in state.json before anything
+// is shown or signed ([keys.Admin.EnsureSealKey]).
+func (p Publisher) firstPlan(ctx context.Context, paths localstate.Paths, s *keys.State) (plan, error) {
+	readKey, err := p.Admin.OpenReadKey(ctx, paths.Owner, *s)
 	if err != nil {
 		return plan{}, err
 	}
@@ -645,21 +647,28 @@ func (p Publisher) firstPlan(ctx context.Context, paths localstate.Paths, s keys
 	}
 	file := filepath.Join(paths.Owner, localstate.PendingPublishFile)
 	return plan{
-		name:      nameFirst,
-		compile:   func() (compiled, error) { return p.compileFirst(paths, s) },
-		sign:      func(g *gate.Gate, c compiled) (signatures, error) { return p.signFirst(ctx, s, g, c) },
+		name: nameFirst,
+		compile: func() (compiled, error) {
+			if s.SealKeyByHelper() {
+				if _, err := p.Admin.EnsureSealKey(ctx, paths.Owner, s, nil); err != nil {
+					return compiled{}, fmt.Errorf("nothing was signed, because %w", err)
+				}
+			}
+			return p.compileFirst(paths, *s)
+		},
+		sign:      func(g *gate.Gate, c compiled) (signatures, error) { return p.signFirst(ctx, *s, g, c) },
 		announces: true,
 		trusted:   signers,
 		complete: func(ctx context.Context, at string, kept changes.Change) (changes.Change, error) {
-			return p.completeFirst(ctx, at, s, signers, kept)
+			return p.completeFirst(ctx, at, *s, signers, kept)
 		},
-		check:   func(_ context.Context, kept changes.Change) error { return p.checkSavedFirst(kept.Pair, s) },
+		check:   func(_ context.Context, kept changes.Change) error { return p.checkSavedFirst(kept.Pair, *s) },
 		missing: func(policydoc.Doc, int, []ssh.PublicKey) (int, []string, string) { return 0, nil, "" },
 		resign: func(id string) string {
 			return "A signer app that keeps a baseline refuses to sign version 1 a second time. Ask it to forget the refused version 1 with its forget-first-publish command, or make a new device key if it has none. Then run tilism change cancel " + id + " to drop the saved pair, and run tilism publish again to sign a new first policy"
 		},
 		call:         readKey.Call,
-		tokenRefused: firstTokenRefused(s, file),
+		tokenRefused: firstTokenRefused(*s, file),
 	}, nil
 }
 

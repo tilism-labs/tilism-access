@@ -39,6 +39,7 @@ pub(super) struct Judged<'a> {
 }
 
 /// The keys and names of the stored policy that a record is judged against.
+/// Unlike [`crate::carry::Judge`], which ports Go's account-free projection, it reads the policy's root accounts.
 pub(super) struct Authority<'a> {
     doc: &'a Doc,
     admin_keys: HashSet<&'a KeyIdentity>,

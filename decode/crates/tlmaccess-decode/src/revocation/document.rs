@@ -1,7 +1,8 @@
 //! The typed revocation record: what the object tables of revocation.md hold, once the reader has read it.
 //!
 //! The fields are public so that a consumer reads them directly, and every type is `#[non_exhaustive]`, so code outside
-//! the crate can read a record and never build one. The only way to get a [`Record`] is [`Record::parse`]. An entry is
+//! the crate can read a record and never build one. The only ways to get a [`Record`] are [`Record::parse`], and for a
+//! record of any of the 4 namespaces [`Held::read`](crate::carry::Held::read). An entry is
 //! 1 of the 5 shapes of revocation.md, so a `not_after` can only sit on the 2 shapes that may carry it, and a consumer
 //! never meets an entry that fits none. Key lines are parsed, so a consumer never parses one a second time.
 //!
@@ -27,19 +28,13 @@ impl Role {
     /// The `role` that a record of this kind writes.
     #[must_use]
     pub const fn name(self) -> &'static str {
-        match self {
-            Self::Owner => "owner",
-            Self::Agent => "agent",
-        }
+        Namespace::of_role(self).role_name()
     }
 
     /// The SSHSIG namespace that a record of this kind is signed in (sshsig.md), which names the signer's role.
     #[must_use]
     pub const fn namespace(self) -> &'static str {
-        match self {
-            Self::Owner => "tlmaccess-revoke-owner",
-            Self::Agent => "tlmaccess-revoke-agent",
-        }
+        Namespace::of_role(self).name()
     }
 
     /// The role whose records are signed in `namespace`, or `None` for a namespace that the helper never signs a
@@ -51,12 +46,73 @@ impl Role {
     }
 }
 
-/// A revocation record.
+/// The role of a record of any of the 4 namespaces, which the carry holds when a change drops a key that signs records
+/// (revocation.md, "Removing a key that signs records"). The helper signs only the 2 of [`Role`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HeldRole {
+    /// The admin keys sign it.
+    Owner,
+    /// The narrowing key signs it.
+    Narrowing,
+    /// 1 of the owner's read keys signs it.
+    Agent,
+    /// 1 of the keys of the delegation with this ID signs it, which the record names as `delegated:<id>`.
+    Delegated(String),
+}
+
+/// The 4 namespaces of a record, each of which fixes the role of its signers before the record is read
+/// (revocation.md:11).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Namespace {
+    Owner,
+    Narrowing,
+    Agent,
+    Delegated,
+}
+
+impl Namespace {
+    const ALL: [Self; 4] = [Self::Owner, Self::Narrowing, Self::Agent, Self::Delegated];
+
+    pub(super) const fn of_role(role: Role) -> Self {
+        match role {
+            Role::Owner => Self::Owner,
+            Role::Agent => Self::Agent,
+        }
+    }
+
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Owner => "tlmaccess-revoke-owner",
+            Self::Narrowing => "tlmaccess-revoke-narrowing",
+            Self::Agent => "tlmaccess-revoke-agent",
+            Self::Delegated => "tlmaccess-revoke-delegated",
+        }
+    }
+
+    /// The `role` that a record signed in this namespace writes, which for the delegated namespace is what starts it,
+    /// before the delegation's ID.
+    pub(super) const fn role_name(self) -> &'static str {
+        match self {
+            Self::Owner => "owner",
+            Self::Narrowing => "narrowing",
+            Self::Agent => "agent",
+            Self::Delegated => "delegated:",
+        }
+    }
+
+    /// The namespace called `namespace`, or `None` for one that signs no record.
+    pub(super) fn of(namespace: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|ns| ns.name() == namespace)
+    }
+}
+
+/// A revocation record, whose role is a [`Role`] when the helper reads it to sign and a [`HeldRole`] when the carry
+/// holds it.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
-pub struct Record {
+pub struct Record<R = Role> {
     /// The role that the namespace names, which the record's own `role` has been checked to match.
-    pub role: Role,
+    pub role: R,
     /// The tenant the record is for.
     pub tenant: String,
     /// Where the record applies.
@@ -69,6 +125,21 @@ pub struct Record {
     pub clear: Vec<Reference>,
     /// The IDs of the records that the host drops, entries and all. Only an owner record has any.
     pub retire: Vec<String>,
+}
+
+impl<R> Record<R> {
+    /// The record with `role` in place of its own, for a reader that has checked that the 2 name 1 role.
+    pub(super) fn with_role<S>(self, role: S) -> Record<S> {
+        Record {
+            role,
+            tenant: self.tenant,
+            scope: self.scope,
+            ts: self.ts,
+            add: self.add,
+            clear: self.clear,
+            retire: self.retire,
+        }
+    }
 }
 
 /// 1 entry of `add`: what it revokes, and where it was first added when it consolidates an earlier entry.

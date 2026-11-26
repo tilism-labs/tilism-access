@@ -17,6 +17,9 @@ func CheckCarry(in CarryInput, pairs []Revocation) error {
 	if err != nil {
 		return err
 	}
+	if err := checkEntries(plan, in.Records); err != nil {
+		return err
+	}
 	if len(pairs) == 0 {
 		return nil
 	}
@@ -27,6 +30,24 @@ func CheckCarry(in CarryInput, pairs []Revocation) error {
 	for i, p := range pairs {
 		if err := carried.checkPair(in.Change.Tenant, p); err != nil {
 			return fmt.Errorf("pair %d: %w", i, err)
+		}
+	}
+	return nil
+}
+
+// checkEntries refuses a record of the request that is neither a listed record of plan nor a record that a retire of a
+// listed record names.
+func checkEntries(plan Plan, records []Stored) error {
+	held := make(map[string]bool, len(plan.Records))
+	for _, d := range plan.Records {
+		held[d.ID] = true
+		for _, r := range d.Retires {
+			held[r.Target] = true
+		}
+	}
+	for i, r := range records {
+		if !held[r.ID] {
+			return refuse(ErrInvalid, "entry %d is no listed record and no record that a listed retire names", i)
 		}
 	}
 	return nil

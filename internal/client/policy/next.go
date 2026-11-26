@@ -62,13 +62,13 @@ func nextReadKeys(s keys.State, head policydoc.List[policydoc.ReadKey], removed 
 	return policydoc.NewList(next...)
 }
 
-// WithOwnSealKey is reads with the owner state's seal key as the seal_key of this device's read key, where that read key has
-// none. A publish adds it alone, because beside any other change the owner would approve a key change while reading about
-// something else.
+// WithOwnSealKey is reads with the owner state's seal key as the seal_key of this device's read key, where
+// [keys.State.SetsSealKeyOf] allows, and it never removes a seal key. A publish makes this change alone, because beside any
+// other change the owner would approve a key change while reading about something else.
 func WithOwnSealKey(reads policydoc.List[policydoc.ReadKey], s keys.State) policydoc.List[policydoc.ReadKey] {
 	out := make([]policydoc.ReadKey, 0, reads.Len())
 	for _, r := range reads.All() {
-		if r.SealKey == "" && names.SameKey(r.Key, s.ReadKey) {
+		if s.SealKey != "" && names.SameKey(r.Key, s.ReadKey) && s.SetsSealKeyOf(r) {
 			r.SealKey = s.SealKey
 		}
 		out = append(out, r)

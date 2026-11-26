@@ -2,11 +2,13 @@ package join
 
 import (
 	"bytes"
+	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
+	"encoding/base64"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -106,10 +108,21 @@ func newVerifier(t testing.TB) sigdoc.Verifier {
 
 func headOf(t testing.TB, v sigdoc.Verifier, admin ssh.Signer, tenant string) policydoc.Parsed {
 	t.Helper()
+	seal, err := ecdh.P256().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return headWith(t, v, admin, tenant, policydoc.ReadKey{
+		Key: keyLine(edSigner(t, 0x52).PublicKey()), Device: "mac", SealKey: base64.StdEncoding.EncodeToString(seal.PublicKey().Bytes()),
+	})
+}
+
+func headWith(t testing.TB, v sigdoc.Verifier, admin ssh.Signer, tenant string, reads ...policydoc.ReadKey) policydoc.Parsed {
+	t.Helper()
 	doc := policydoc.Doc{
 		Tenant: tenant, Version: headVersion, Previous: "sha256:" + strings.Repeat("ab", 32), Expires: frozen.Unix() + 7200,
 		AdminKeys:      policydoc.NewList(policydoc.AdminKey{Key: keyLine(admin.PublicKey()), Label: "mac", Kind: "software"}),
-		AdminThreshold: 1,
+		AdminThreshold: 1, ReadKeys: policydoc.NewList(reads...),
 	}
 	raw, err := policydoc.Encode(&doc)
 	if err != nil {

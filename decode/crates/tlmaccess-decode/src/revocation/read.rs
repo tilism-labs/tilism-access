@@ -5,30 +5,27 @@
 //! A fault that a name grammar or the key-line reader gives becomes a [`Fault`] through the constructors of `document`,
 //! so no rule picks a reason of its own for it.
 
-use super::document::{Entry, Record, Reference, Role, Shape};
+use super::document::{Entry, HeldRole, Namespace, Record, Reference, Shape};
 use super::schema::MOST_ENTRIES;
 use crate::canonical::{self, Object};
 use crate::document::{Fault, Reason, Typed, check_tenant, key_line, objects, strings};
 use crate::names::{
-    check_cert_id, check_hash, check_line_command, check_principal, check_revocation_scope,
+    check_cert_id, check_delegated_role_id, check_hash, check_line_command, check_principal,
+    check_revocation_scope,
 };
 
-/// Types the record object that was read for a `role`.
-pub(super) fn record(object: &Object, role: Role) -> Typed<Record> {
+/// Types the record object that was read for a signature in `namespace`.
+pub(super) fn record(object: &Object, namespace: Namespace) -> Typed<Record<HeldRole>> {
     let tenant = object.string("tenant")?;
     check_tenant(tenant)?;
-    if object.string("role")? != role.name() {
-        return Err(Fault::invalid(
-            "the role is not the role of the namespace that signs the record",
-        ));
-    }
+    let role = role(namespace, object.string("role")?)?;
     let scope = check_revocation_scope(object.string("scope")?)
         .map_err(|fault| Fault::name("the scope", fault))?;
     let add = object.list("add")?;
     let clear = object.list("clear")?;
     let retire = object.list("retire")?;
     check_counts(add.len() + clear.len() + retire.len())?;
-    if role != Role::Owner && !(clear.is_empty() && retire.is_empty()) {
+    if role != HeldRole::Owner && !(clear.is_empty() && retire.is_empty()) {
         return Err(Fault::invalid(
             "only an owner record may clear an entry or retire a record",
         ));
@@ -50,6 +47,34 @@ pub(super) fn record(object: &Object, role: Role) -> Typed<Record> {
         clear,
         retire,
     })
+}
+
+/// The role that a record signed in `namespace` writes as `written` (revocation.md:22): the namespace's own role, or for
+/// the delegated namespace `delegated:` and an ID, which is not compared with any delegation here.
+fn role(namespace: Namespace, written: &str) -> Typed<HeldRole> {
+    let fixed = match namespace {
+        Namespace::Owner => HeldRole::Owner,
+        Namespace::Narrowing => HeldRole::Narrowing,
+        Namespace::Agent => HeldRole::Agent,
+        Namespace::Delegated => {
+            let id = written.strip_prefix(namespace.role_name()).ok_or_else(|| {
+                Fault::new(
+                    Reason::Name,
+                    "a delegated record's role is not delegated:<id>",
+                )
+            })?;
+            check_delegated_role_id(id)
+                .map_err(|fault| Fault::name("a delegated role's ID", fault))?;
+            return Ok(HeldRole::Delegated(id.to_owned()));
+        }
+    };
+    if written == namespace.role_name() {
+        Ok(fixed)
+    } else {
+        Err(Fault::invalid(
+            "the role is not the role of the namespace that signs the record",
+        ))
+    }
 }
 
 /// The 3 lists hold at least 1 element between them and at most [`MOST_ENTRIES`], which each list's own cap cannot

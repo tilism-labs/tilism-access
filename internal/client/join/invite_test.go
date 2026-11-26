@@ -15,6 +15,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
 	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
@@ -30,6 +31,10 @@ func TestNewInviteMakesOnlyAnInviteThatAReaderAccepts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if inv.Commits.Len() != 1 || inv.Commits.At(0).Device != "mac" {
+		t.Errorf("the invite commits to %+v, want 1 commit, to the head's 1 read key with a seal key", inv.Commits)
+	}
+	inv.Commits = canon.List[agentdoc.CommitEntry]{}
 	wantInvite := agentdoc.Invite{
 		Agent: agentName, Expires: frozenTS + uint64(InviteLife/time.Second), InviteID: strings.Repeat("1f", 16),
 		InviteKey: keyLine(edSigner(t, 1).PublicKey()), Tenant: tenantID, TS: frozenTS,
@@ -79,25 +84,23 @@ func TestNewInviteMakesOnlyAnInviteThatAReaderAccepts(t *testing.T) {
 		t.Errorf("a token that shares the secret encoded after Forget: %v, want %v", err, ErrForgotten)
 	}
 
+	other, noSealKey := headOf(t, v, admin, otherTenant), headWith(t, v, admin, tenantID)
 	for _, row := range []struct {
 		name   string
 		rand   *bytes.Reader
 		now    time.Time
 		agent  string
-		head   int
+		head   policydoc.Parsed
 		wantIn string
 	}{
-		{"a head of another tenant", randomOf(1), frozen, agentName, 1, "another tenant"},
-		{"a clock before 1970", randomOf(1), time.Unix(0, 0), agentName, 0, "before 1970"},
-		{"a source of randomness that runs out", bytes.NewReader(make([]byte, 20)), frozen, agentName, 0, "invite key"},
-		{"an agent that is no account name", randomOf(1), frozen, "Agent M", 0, "agent"},
+		{"a head of another tenant", randomOf(1), frozen, agentName, other, "another tenant"},
+		{"a head with no seal key, which no device could open the invite under", randomOf(1), frozen, agentName, noSealKey, "seal keys of your policy"},
+		{"a clock before 1970", randomOf(1), time.Unix(0, 0), agentName, h, "before 1970"},
+		{"a source of randomness that runs out", bytes.NewReader(make([]byte, 20)), frozen, agentName, h, "invite key"},
+		{"an agent that is no account name", randomOf(1), frozen, "Agent M", h, "agent"},
 	} {
 		t.Run(row.name, func(t *testing.T) {
-			head := h
-			if row.head == 1 {
-				head = headOf(t, v, admin, otherTenant)
-			}
-			got, err := NewInvite(row.rand, row.now, tenantID, row.agent, head)
+			got, err := NewInvite(row.rand, row.now, tenantID, row.agent, row.head)
 			if err == nil || got != nil || !strings.Contains(err.Error(), row.wantIn) {
 				t.Errorf("got %v and %v, want a refusal that says %q", got, err, row.wantIn)
 			}

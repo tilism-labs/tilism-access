@@ -3,6 +3,7 @@ package publish
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
@@ -23,6 +24,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/policy"
+	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
 	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
@@ -309,7 +311,11 @@ type inviteWorld struct {
 	name  string
 }
 
-func newInviteWorld(t *testing.T) *inviteWorld { return inviteWorldOn(t, publishedWorld(t)) }
+const ownSeal = "own"
+
+func sealedWorld(t *testing.T) *world { return helperWorld(t, sealKeyNamed(t, ownSeal)) }
+
+func newInviteWorld(t *testing.T) *inviteWorld { return inviteWorldOn(t, sealedWorld(t)) }
 
 func inviteWorldOn(t *testing.T, w *world) *inviteWorld {
 	t.Helper()
@@ -396,6 +402,19 @@ func TestAgentInviteRefusesBeforeItSigns(t *testing.T) {
 		}},
 		{name: "no published policy", want: "no published policy", prepare: func(t *testing.T) *inviteWorld {
 			return inviteWorldOn(t, newWorld(t, "", nil))
+		}},
+		{name: "a device whose read key has no seal key in the head", is: keys.ErrNoSealKey, want: "tilism publish", prepare: func(t *testing.T) *inviteWorld {
+			return inviteWorldOn(t, publishedWorld(t))
+		}},
+		{name: "a signer helper that answers another seal key than the head's", is: keys.ErrSealKeyChanged, prepare: func(t *testing.T) *inviteWorld {
+			w := newInviteWorld(t)
+			w.helper.set(t, signertest.SealPubEnv, sealKeyNamed(t, "moved"))
+			return w
+		}},
+		{name: "a signer helper that answers unknown command", is: keys.ErrSealKeyChanged, want: "unknown command", prepare: func(t *testing.T) *inviteWorld {
+			w := newInviteWorld(t)
+			w.helper.set(t, signertest.SealPubEnv, "")
+			return w
 		}},
 		{name: "a head that has lapsed", is: policydoc.ErrExpired, prepare: func(t *testing.T) *inviteWorld {
 			w := newInviteWorld(t)
@@ -502,6 +521,77 @@ func TestAgentInviteRunsFromTheSignedInviteToTheMatchedKey(t *testing.T) {
 	}
 	if _, _, cancels := w.inv.snapshot(); len(cancels) != 0 {
 		t.Errorf("the run sent %d cancels after the publish, want none", len(cancels))
+	}
+}
+
+func (w *inviteWorld) sentInvite(t *testing.T) *ownerv1.CreateInviteRequest {
+	t.Helper()
+	_, creates, _ := w.inv.snapshot()
+	if len(creates) != 1 {
+		t.Fatalf("the service took %d CreateInvite calls, want 1", len(creates))
+	}
+	return creates[0]
+}
+
+func TestTheInviteCommitsToEachSealedNonce(t *testing.T) {
+	t.Parallel()
+	w := newInviteWorld(t)
+	w.phonePublishes(t, func(d *policydoc.Doc) {
+		d.ReadKeys = policydoc.NewList(append(readKeysSlice(*d), policydoc.ReadKey{Key: keyLineOf(t), Device: "phone", SealKey: sealKeyNamed(t, "phone")})...)
+	})
+	run := w.started(t)
+	defer func() { _ = run.Close() }()
+	sent, head := w.sentInvite(t), w.headDoc(t)
+	verified, err := agentdoc.VerifyInvite(t.Context(), w.verifier, policydoc.NamespaceKeys(head), tenant, sent.GetInvite().GetPayload(), sent.GetInvite().GetSig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv, _ := verified.Invite()
+	seal, err := agentdoc.DecodeSeal(sent.GetSeal())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if version, _ := run.Token().Anchor(); seal.Version != version || version != head.Version {
+		t.Errorf("the seal is of version %d and the token anchors version %d, want both the head's %d", seal.Version, version, head.Version)
+	}
+	devices := map[string]string{"mac": ownSeal, "phone": "phone"}
+	if inv.Commits.Len() != len(devices) || seal.Recipients.Len() != len(devices) {
+		t.Fatalf("the invite has %d commits and the seal %d recipients, want 1 of each for each of the head's %d seal keys", inv.Commits.Len(), seal.Recipients.Len(), len(devices))
+	}
+	for i, entry := range seal.Recipients.All() {
+		if got := inv.Commits.At(i).Device; got != entry.Device {
+			t.Errorf("commit %d is for %q and seal entry %d for %q, want the seal's order", i, got, i, entry.Device)
+		}
+		key, err := signertest.Key("seal key " + devices[entry.Device]).ECDH()
+		if err != nil {
+			t.Fatal(err)
+		}
+		nonce, err := agentdoc.OpenInvite(verified, head, entry.Device, key, sent.GetSeal())
+		if err != nil {
+			t.Errorf("the entry of %s does not open under its seal key: %v", entry.Device, err)
+			continue
+		}
+		if err := verified.CheckReveal(entry.Device, nonce); err != nil {
+			t.Errorf("the nonce of %s misses its commit: %v", entry.Device, err)
+		}
+	}
+}
+
+func TestTheTokenHashesTheInviteThatWasSent(t *testing.T) {
+	t.Parallel()
+	w := newInviteWorld(t)
+	run := w.started(t)
+	defer func() { _ = run.Close() }()
+	text, err := run.Token().Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok, err := join.DecodeToken(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := tok.InviteHash(), sha256.Sum256(w.sentInvite(t).GetInvite().GetPayload()); got != want {
+		t.Errorf("the token's INVITE_HASH is %x, want %x, the SHA-256 of the invite that the service took", got, want)
 	}
 }
 
@@ -831,8 +921,11 @@ func TestCreateInviteResendsTheSameBytesAndSignsOnce(t *testing.T) {
 	run := w.started(t)
 	defer func() { _ = run.Close() }()
 	_, creates, _ := w.inv.snapshot()
-	if len(creates) != 2 || !proto.Equal(creates[0], creates[1]) {
-		t.Fatalf("the service took %d creates, want 2 with equal bodies", len(creates))
+	if len(creates) != 2 {
+		t.Fatalf("the service took %d creates, want 2", len(creates))
+	}
+	if !proto.Equal(creates[0], creates[1]) || len(creates[0].GetSeal()) == 0 {
+		t.Errorf("the resend is equal to the first request = %v, with a seal of %d bytes; want the same request, seal included", proto.Equal(creates[0], creates[1]), len(creates[0].GetSeal()))
 	}
 	if got := w.signatures(t) - signed; got != 1 {
 		t.Errorf("the helper signed %d times, want 1", got)

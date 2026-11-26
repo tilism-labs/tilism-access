@@ -180,10 +180,8 @@ func ownedSources(s keys.State) Sources {
 		admin[i] = policydoc.AdminKey{Key: k.Pub, Label: k.Label, Kind: k.Kind}
 	}
 	out := Sources{Version: 1, AdminKeys: policydoc.NewList(admin...), AdminThreshold: keys.FirstThreshold}
-	// A read key names its device by the label of an admin key, and the state does not say which key is this device's, so the
-	// first label stands for it.
 	if s.ReadKey != "" && len(s.Keys) > 0 {
-		out.ReadKeys = policydoc.NewList(policydoc.ReadKey{Key: s.ReadKey, Device: s.Keys[0].Label, SealKey: s.SealKey})
+		out.ReadKeys = policydoc.NewList(policydoc.ReadKey{Key: s.ReadKey, Device: s.FirstPolicyDevice(), SealKey: s.SealKey})
 	}
 	return out
 }

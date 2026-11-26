@@ -91,6 +91,10 @@ func (s State) sealKeyMaker() sealKeyMaker {
 
 func (s State) makesSealKey() bool { return s.sealKeyMaker() == sealByCLI }
 
+// SealKeyByHelper reports whether the device's seal key is its signer helper's, which tilism asks for with `seal-pub` and
+// never makes or opens itself.
+func (s State) SealKeyByHelper() bool { return s.sealKeyMaker() == sealByHelper }
+
 func (a Admin) drawSealKey(taken func(sealKey string) bool) (*ecdh.PrivateKey, error) {
 	draw := a.SealKeys
 	if draw == nil {

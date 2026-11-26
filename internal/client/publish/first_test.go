@@ -1064,7 +1064,7 @@ func fidoPair(t *testing.T) (sk, plain string) {
 }
 
 // TestFirstPublishRefusals is the table of everything that stops the first publish. A refusal before the owner has
-// confirmed anything must not have started the helper, which is what asks for a key file's passphrase.
+// confirmed anything must have had the helper answer only `pub` and `seal-pub`, which prompt for nothing.
 func TestFirstPublishRefusals(t *testing.T) {
 	t.Parallel()
 	sk, plain := fidoPair(t)
@@ -1141,10 +1141,10 @@ func TestFirstPublishRefusals(t *testing.T) {
 				}
 			}
 			_, statErr := os.Stat(filepath.Join(w.paths.Owner, localstate.PendingPublishFile))
-			_, logErr := os.Stat(w.helper.logPath)
+			ran := slices.ContainsFunc(w.helperCalls(t), func(sub string) bool { return sub != "pub" && sub != "seal-pub" })
 			switch {
-			case (logErr == nil) != tc.helperRan:
-				t.Errorf("the helper was started = %v, want %v", logErr == nil, tc.helperRan)
+			case ran != tc.helperRan:
+				t.Errorf("the helper was asked %q, which is more than pub and seal-pub = %v, want %v", w.helperCalls(t), ran, tc.helperRan)
 			case !slices.Equal(w.asked(t), tc.asked) || len(w.co.requests) != tc.requests:
 				t.Errorf("the helper was asked %v and the coordinator took %d requests, want %v and %d", w.asked(t), len(w.co.requests), tc.asked, tc.requests)
 			case (statErr == nil) != tc.saved:

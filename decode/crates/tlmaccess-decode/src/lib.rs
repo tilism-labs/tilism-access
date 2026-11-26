@@ -8,6 +8,7 @@ mod base64;
 mod batch;
 mod bundles;
 pub mod canonical;
+pub mod carry;
 mod certificate;
 mod certificate_describe;
 mod certificate_rules;

@@ -200,6 +200,10 @@ func (g *Gate) spend(regs map[string][]byte, data, msg []byte) error {
 
 func (g *Gate) PublicKey() ssh.PublicKey { return g.signer.PublicKey() }
 
+// SealPub is the seal key that the helper behind the gate answers to `seal-pub`, with its errors. It signs nothing, so
+// it needs no registration and no baseline.
+func (g *Gate) SealPub() (string, error) { return signer.SealPub(g.signer) }
+
 // RegisterCert allows 1 signature of tbs, the to-be-signed bytes of a certificate, and refuses bytes that do not begin
 // with a certificate key type with [ErrNotCertificate]. tbs is cloned once, and the clone is both what is checked and what
 // is registered, so a caller that edits tbs meanwhile cannot register unchecked bytes.

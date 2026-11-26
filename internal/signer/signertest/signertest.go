@@ -40,6 +40,8 @@ const (
 	// StorageEnv is the storage that `pub` declares after the key. Empty means it declares none, as a helper that
 	// predates the declaration does.
 	StorageEnv = "TILISM_SIGNERTEST_STORAGE"
+	// SealPubEnv is what `seal-pub` answers, verbatim. Empty means the helper holds no seal key and answers `unknown command`.
+	SealPubEnv = "TILISM_SIGNERTEST_SEAL_PUB"
 	// StateEnv is a directory where the helper keeps its record of an approved publish and the log of its approvals. Empty
 	// means it keeps no record and never skips an approval.
 	StateEnv = "TILISM_SIGNERTEST_STATE"
@@ -48,8 +50,8 @@ const (
 )
 
 const (
-	// FaultFail makes `sign` and the batch subcommands exit with status 1 and a long stderr that starts with a control
-	// character.
+	// FaultFail makes `sign`, `seal-pub` and the batch subcommands exit with status 1 and a long stderr that starts with a
+	// control character.
 	FaultFail    = "fail"
 	FaultGarbage = "garbage"
 	// FaultTwoLines makes `sign` print a correct signature wrapped over 2 lines, as the base64 tool does.
@@ -232,6 +234,8 @@ func Serve(args []string, in io.Reader, out, errw io.Writer) int {
 		if fault != FaultNoBatch {
 			return batch(args[0], fault, in, out, errw)
 		}
+	case sealPubCmd:
+		return sealPub(fault, out, errw)
 	case readTokenCmd:
 		return readToken(fault, out, errw)
 	case followCmd:
@@ -239,6 +243,22 @@ func Serve(args []string, in io.Reader, out, errw io.Writer) int {
 	}
 	_, _ = fmt.Fprintf(errw, "unknown command %s\n", args[0])
 	return 2
+}
+
+const sealPubCmd = "seal-pub"
+
+// sealPub is `seal-pub`: the line of [SealPubEnv] as it is, which it checks nothing of, `unknown command` when that is empty,
+// and [FaultFail]'s failure.
+func sealPub(fault string, out, errw io.Writer) int {
+	key := os.Getenv(SealPubEnv)
+	switch {
+	case fault == FaultFail:
+		return failAfterPrompt(errw)
+	case key == "":
+		return answer(errw, "unknown command "+sealPubCmd, 2)
+	}
+	_, _ = fmt.Fprintln(out, key)
+	return 0
 }
 
 func sign(k *ecdsa.PrivateKey, flags []string, fault string, in io.Reader, out, errw io.Writer) int {

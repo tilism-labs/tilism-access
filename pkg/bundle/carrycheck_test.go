@@ -92,6 +92,9 @@ func TestCheckCarryRefusesAPairOrARequestThatBreaksARuleOfChecks1To4(t *testing.
 		{"a pair for a server that no listed record is carried on", func(_ *CarryInput, p *[]Revocation) {
 			*p = []Revocation{pairOf("server:s9", routineSerial(1))}
 		}, ErrInvalid},
+		{"an entry that is no listed record and that no listed retire names", func(in *CarryInput, _ *[]Revocation) {
+			in.Records = append(in.Records, carryStored(t, carryRev("owner", "tenant", 2, routineSerial(3)), 2))
+		}, ErrInvalid},
 		{"a change that drops no key", func(in *CarryInput, _ *[]Revocation) { in.Change.Dropped = nil }, ErrInvalid},
 		{"a listed record that does not load", func(in *CarryInput, _ *[]Revocation) {
 			in.Records[0].Load = func() ([]byte, error) { return []byte("{}"), nil }

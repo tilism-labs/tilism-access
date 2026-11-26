@@ -19,9 +19,10 @@ import (
 
 type agentWorld struct{ *world }
 
-func newAgentWorld(t *testing.T) *agentWorld {
+func newAgentWorld(t *testing.T) *agentWorld { return agentWorldOn(t, publishedWorld(t)) }
+
+func agentWorldOn(t *testing.T, w *world) *agentWorld {
 	t.Helper()
-	w := publishedWorld(t)
 	narrowing, sync := keyLineOf(t), keyLineOf(t)
 	w.co.coordKeys.Store(&ownerv1.GetCoordinatorKeysResponse{SyncKeys: []string{sync}, NarrowingKey: &narrowing})
 	w.saveStore(t, enrolledHosts(t, "web1", "web2"))
@@ -105,7 +106,7 @@ func TestAnAgentPublishCarriesTheGrantsWrittenForIt(t *testing.T) {
 
 func newAgentAddWorld(t *testing.T) (*inviteWorld, *agentWorld) {
 	t.Helper()
-	aw := newAgentWorld(t)
+	aw := agentWorldOn(t, sealedWorld(t))
 	return inviteWorldOn(t, aw.world), aw
 }
 

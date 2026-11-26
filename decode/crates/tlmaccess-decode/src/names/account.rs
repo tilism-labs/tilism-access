@@ -78,18 +78,31 @@ pub fn check_agent_name(name: &str) -> Result<(), NameFault> {
 
 /// Checks a delegation ID as grants and policy documents hold it: an account name that does not start with `_` and is
 /// not `routine`. It does not refuse a reserved name; a grants reader calls [`check_unreserved_delegation_id`]. The
-/// role of a delegated revocation record has the weaker grammar
-/// of revocation.md:20, which Go's `ValidDelegationID` applies and which accepts `delegated:routine`, so a reader of
-/// revocation records does not call this check.
+/// role of a delegated revocation record has the weaker grammar of [`check_delegated_role_id`].
 ///
 /// # Errors
 ///
 /// [`NameFault::DelegationId`].
 pub fn check_delegation_id(id: &str) -> Result<(), NameFault> {
     ok_if(
-        is_account_name(id) && !id.starts_with('_') && id != ROUTINE,
+        is_delegated_role_id(id) && id != ROUTINE,
         NameFault::DelegationId,
     )
+}
+
+/// Checks the ID in the role `delegated:<id>` of a delegated revocation record: an account name that does not start
+/// with `_`. It is the grammar of revocation.md:22, which Go's `ValidDelegationID` applies, so it accepts `routine`,
+/// which no delegation of a document may be called.
+///
+/// # Errors
+///
+/// [`NameFault::DelegationId`].
+pub(crate) fn check_delegated_role_id(id: &str) -> Result<(), NameFault> {
+    ok_if(is_delegated_role_id(id), NameFault::DelegationId)
+}
+
+fn is_delegated_role_id(id: &str) -> bool {
+    is_account_name(id) && !id.starts_with('_')
 }
 
 /// Checks an account name in a place of a grants document where no reserved name may stand, as Go's bundle reader

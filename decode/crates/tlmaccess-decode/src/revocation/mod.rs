@@ -1,7 +1,8 @@
 //! The revocation records that the helper signs (revocation.md): the owner's, which the admin key signs in the namespace
 //! `tlmaccess-revoke-owner` after the owner approves it, and the agent's, which the read key signs in
 //! `tlmaccess-revoke-agent` with no prompt. The narrowing key and the delegates sign in the other 2 namespaces, which the
-//! helper never signs in, so a message of those is refused here as another namespace.
+//! helper never signs in, so [`Record::parse`] refuses a message of those as another namespace. The carry, which holds
+//! the records of a key that a change drops (`crate::carry`), reads all 4 by the same rules, as a [`HeldRole`] record.
 //!
 //! [`Record::parse`] reads the bytes with the canonical reader, with the schema of [`FIELDS`] and the caps of
 //! [`Limits::REVOCATION`](crate::canonical::Limits::REVOCATION), and holds them to every rule of revocation.md that a
@@ -29,7 +30,7 @@ mod document;
 mod read;
 mod schema;
 
-pub use document::{Entry, Record, Reference, Role, Shape};
+pub use document::{Entry, HeldRole, Record, Reference, Role, Shape};
 pub use schema::FIELDS;
 
 pub use crate::document::{Fault, Reason};
@@ -37,6 +38,7 @@ pub use crate::document::{Fault, Reason};
 pub(crate) use describe::{describe_agent, describe_owner};
 
 use crate::canonical::{self, Limits};
+use document::Namespace;
 
 impl Record {
     /// Reads `message`, the exact bytes that were signed in `namespace`, as a revocation record.
@@ -63,7 +65,32 @@ impl Record {
 
     /// Reads `message` as a record of `role`, which is signed in `role`'s namespace.
     pub(crate) fn read(role: Role, message: &[u8]) -> Result<Self, Fault> {
-        let object = canonical::read(message, &Limits::REVOCATION, &FIELDS)?;
-        read::record(&object, role)
+        read_in(Namespace::of_role(role), message).map(|record| record.with_role(role))
     }
+}
+
+impl Record<HeldRole> {
+    /// Reads `message`, the exact bytes that were signed in `namespace`, as a record of any of the 4 namespaces, with
+    /// every rule that [`Record::parse`] holds. It is the carry's reader, which holds records that it never signs, so
+    /// no signing path calls it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Record::parse`], with [`Reason::Namespace`] for a namespace that signs no record.
+    pub(crate) fn read_any(namespace: &str, message: &[u8]) -> Result<Self, Fault> {
+        let namespace = Namespace::of(namespace).ok_or_else(|| {
+            Fault::new(
+                Reason::Namespace,
+                "a record is read in 1 of the 4 namespaces tlmaccess-revoke-owner, -narrowing, -agent and -delegated",
+            )
+        })?;
+        read_in(namespace, message)
+    }
+}
+
+/// Reads `message` with the canonical reader and types it as a record signed in `namespace`, which is the 1 reader of a
+/// record's rules.
+fn read_in(namespace: Namespace, message: &[u8]) -> Result<Record<HeldRole>, Fault> {
+    let object = canonical::read(message, &Limits::REVOCATION, &FIELDS)?;
+    read::record(&object, namespace)
 }

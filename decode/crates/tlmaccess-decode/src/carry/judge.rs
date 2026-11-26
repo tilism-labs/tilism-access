@@ -1,0 +1,411 @@
+//! What a grants document, or the projection of a policy, lets each role revoke and what a retire costs by it: the port
+//! of `pkg/bundle`'s `scope` (admit.go:510-802, revoke.go:45-88, digest.go:163-224, walk.go:76-155).
+//!
+//! A CA, a role's signer and a key of a delegation are matched by wire form, as Go's `blob`, because a verifier and sshd
+//! trust a key and a CA by their encoding. A key entry is matched to an admin, break-glass or agent key by identity, as
+//! Go's `secretOf`, because a revoked key takes its FIDO twin with it.
+
+use std::collections::{HashMap, HashSet};
+
+use super::{CarryFault, Held};
+use crate::document::CERT_KIND;
+use crate::names::RevocationScope;
+use crate::revocation::{HeldRole, Record, Shape};
+use crate::{KeyIdentity, KeyLine, grants, policy};
+
+/// What a CA key is by the document (Go's `caClass`), matched by wire form. A key that the document does not hold as a CA
+/// has no class.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CaClass<'a> {
+    Routine,
+    /// An admin key, which signs admin certificates.
+    Admin,
+    /// A key of the delegation with this ID, which signs certificates.
+    Delegate(&'a str),
+}
+
+/// How [`Judge::counted`] reads a held record by 1 document.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Counted {
+    /// The distinct keys of the record's role in the document among the keys that signed it.
+    pub signers: usize,
+    /// Whether it is an owner record that those signatures do not support, whose retires never act.
+    pub refused: bool,
+}
+
+/// The sets of 1 document that the rules of "What each role may revoke" and "Retires" read (revocation.md), built once
+/// so that each entry is judged by lookup, as Go's `newScope` builds them.
+///
+/// [`Judge::of_policy`] is Go's projection of a policy (`roleKeys`, pkg/policydoc/tenantrecord.go), which holds no
+/// account, so no principal touches admin access by it (revocation.md, "Admission by the policy"). The describer of
+/// `sign --message-stdin` judges a record by the stored policy in `revocation/authority.rs` instead, which reads the
+/// policy's root accounts, because it tells the owner what a host on that policy needs. The 2 stay apart because the
+/// carry has to reach `pkg/bundle`'s verdicts on the same input.
+#[derive(Debug)]
+pub struct Judge<'a> {
+    tenant: &'a str,
+    /// The server of a grants document, and `None` for a policy, whose walk reaches only records of tenant scope.
+    server: Option<&'a str>,
+    threshold: usize,
+    routine: Option<&'a [u8]>,
+    admins: HashSet<&'a [u8]>,
+    narrowing: Option<&'a [u8]>,
+    read_keys: HashSet<&'a [u8]>,
+    admin_ids: HashSet<&'a KeyIdentity>,
+    break_glass_ids: HashSet<&'a KeyIdentity>,
+    agent_ids: HashSet<&'a KeyIdentity>,
+    agent_names: HashSet<&'a str>,
+    /// The delegations that sign certificates, which alone may revoke, by ID.
+    delegations: HashMap<&'a str, HashSet<&'a [u8]>>,
+    /// The ID of the delegation that holds each key of the delegations that sign certificates.
+    delegate_cas: HashMap<&'a [u8], &'a str>,
+    admin_principals: HashSet<&'a str>,
+    root_account: Option<&'a str>,
+    break_glass_account: Option<&'a str>,
+}
+
+/// The fields that a policy and a grants document both hold, as [`Judge::new`] reads them.
+struct Fields<'a> {
+    tenant: &'a str,
+    server: Option<&'a str>,
+    threshold: u64,
+    admin_keys: Vec<&'a KeyLine>,
+    read_keys: Vec<&'a KeyLine>,
+    routine_ca: Option<&'a KeyLine>,
+    narrowing_key: Option<&'a KeyLine>,
+    break_glass: &'a [KeyLine],
+    /// Each agent's name and keys.
+    agents: Vec<(&'a str, &'a [KeyLine])>,
+    /// Each delegation's ID, keys and kinds.
+    delegations: Vec<(&'a str, &'a [KeyLine], &'a [String])>,
+}
+
+impl<'a> Judge<'a> {
+    /// The judge of the projection of `doc` that `pkg/policydoc`'s `roleKeys` builds: the tenant, the admin keys and
+    /// threshold, the read keys, the routine CA, the narrowing key, the break-glass keys, each agent's key and each
+    /// delegation's keys and kinds. It reads no host, so no root account and no admin principal.
+    #[must_use]
+    pub fn of_policy(doc: &'a policy::Doc) -> Self {
+        Self::new(&Fields {
+            tenant: &doc.tenant,
+            server: None,
+            threshold: doc.admin_threshold,
+            admin_keys: doc.admin_keys.iter().map(|admin| &admin.key).collect(),
+            read_keys: doc.read_keys.iter().map(|read| &read.key).collect(),
+            routine_ca: doc.routine_ca.as_ref(),
+            narrowing_key: doc.narrowing_key.as_ref(),
+            break_glass: &doc.break_glass,
+            agents: doc
+                .agents
+                .members()
+                .map(|(name, agent)| (name, std::slice::from_ref(&agent.key)))
+                .collect(),
+            delegations: doc
+                .delegations
+                .members()
+                .map(|(id, delegation)| (id, &*delegation.keys, &*delegation.scope.kinds))
+                .collect(),
+        })
+    }
+
+    /// The judge of a grants document, which also reads its accounts' admin principals, its root account and its
+    /// break-glass account, so a principal entry on any of them touches admin access.
+    #[must_use]
+    pub fn of_grants(doc: &'a grants::Doc) -> Self {
+        let mut judge = Self::new(&Fields {
+            tenant: &doc.tenant,
+            server: Some(&doc.server),
+            threshold: doc.admin_threshold,
+            admin_keys: doc.admin_keys.iter().collect(),
+            read_keys: doc.read_keys.iter().collect(),
+            routine_ca: doc.routine_ca.as_ref(),
+            narrowing_key: doc.narrowing_key.as_ref(),
+            break_glass: &doc.break_glass,
+            agents: doc
+                .agents
+                .members()
+                .map(|(name, agent)| (name, &*agent.keys))
+                .collect(),
+            delegations: doc
+                .delegations
+                .members()
+                .map(|(id, delegation)| (id, &*delegation.keys, &*delegation.scope.kinds))
+                .collect(),
+        });
+        judge.admin_principals = doc
+            .accounts
+            .members()
+            .flat_map(|(_, account)| account.admin_principals.iter().map(String::as_str))
+            .collect();
+        judge.root_account = doc.root_account.as_deref();
+        judge.break_glass_account = doc.break_glass_account.as_deref();
+        judge
+    }
+
+    fn new(fields: &Fields<'a>) -> Self {
+        let certifying: Vec<(&str, &[KeyLine])> = fields
+            .delegations
+            .iter()
+            .filter(|(_, _, kinds)| kinds.iter().any(|kind| kind == CERT_KIND))
+            .map(|(id, lines, _)| (*id, *lines))
+            .collect();
+        Self {
+            tenant: fields.tenant,
+            server: fields.server,
+            // A document holds a threshold of 1 to 15, so it fits.
+            threshold: usize::try_from(fields.threshold).unwrap_or(usize::MAX),
+            routine: fields.routine_ca.map(KeyLine::wire),
+            admins: fields.admin_keys.iter().map(|key| key.wire()).collect(),
+            narrowing: fields.narrowing_key.map(KeyLine::wire),
+            read_keys: fields.read_keys.iter().map(|key| key.wire()).collect(),
+            admin_ids: fields.admin_keys.iter().map(|key| key.identity()).collect(),
+            break_glass_ids: fields.break_glass.iter().map(KeyLine::identity).collect(),
+            agent_ids: fields
+                .agents
+                .iter()
+                .flat_map(|(_, lines)| lines.iter().map(KeyLine::identity))
+                .collect(),
+            agent_names: fields.agents.iter().map(|(name, _)| *name).collect(),
+            // In document order, so that a key of 2 delegations is the later one's, as in Go's map.
+            delegate_cas: certifying
+                .iter()
+                .flat_map(|(id, lines)| lines.iter().map(|line| (line.wire(), *id)))
+                .collect(),
+            delegations: certifying
+                .iter()
+                .map(|(id, lines)| (*id, lines.iter().map(KeyLine::wire).collect()))
+                .collect(),
+            admin_principals: HashSet::new(),
+            root_account: None,
+            break_glass_account: None,
+        }
+    }
+
+    /// Whether `key` may sign a record of `role` by the document: an admin key, the narrowing key, a read key, or a key
+    /// of the delegation, which has to sign certificates (Go's `roleKeys`).
+    fn is_role_key(&self, role: &HeldRole, key: &[u8]) -> bool {
+        match role {
+            HeldRole::Owner => self.admins.contains(key),
+            HeldRole::Narrowing => self.narrowing == Some(key),
+            HeldRole::Agent => self.read_keys.contains(key),
+            HeldRole::Delegated(id) => self
+                .delegations
+                .get(id.as_str())
+                .is_some_and(|keys| keys.contains(key)),
+        }
+    }
+
+    /// The class of the CA of a certificate entry, by the first of the routine CA, an admin key and a delegation's key.
+    fn class(&self, shape: &Shape) -> Option<CaClass<'a>> {
+        let wire = shape.ca()?.wire();
+        if self.routine == Some(wire) {
+            Some(CaClass::Routine)
+        } else if self.admins.contains(wire) {
+            Some(CaClass::Admin)
+        } else {
+            self.delegate_cas.get(wire).copied().map(CaClass::Delegate)
+        }
+    }
+
+    /// Whether a key entry names an admin or a break-glass key, which only a grants document under quorum removes.
+    fn names_admin_key(&self, shape: &Shape) -> bool {
+        matches!(shape, Shape::Key(key)
+            if self.admin_ids.contains(key.identity()) || self.break_glass_ids.contains(key.identity()))
+    }
+
+    /// Whether a certificate entry reaches admin access: its CA is an admin key, or its principal is an admin principal,
+    /// or one of the root account or the break-glass account (Go's `touchesAdmin`).
+    fn touches_admin(&self, shape: &Shape) -> bool {
+        if self.class(shape) == Some(CaClass::Admin) {
+            return true;
+        }
+        shape.principal().is_some_and(|principal| {
+            let account = principal
+                .split_once('@')
+                .map_or(principal, |(account, _)| account);
+            self.admin_principals.contains(principal)
+                || [self.root_account, self.break_glass_account].contains(&Some(account))
+        })
+    }
+
+    /// Holds 1 entry to what `role` may revoke by the document (revocation.md, "What each role may revoke"), and gives
+    /// how many admin keys it needs: the threshold for an owner entry that touches admin access, and 1 otherwise.
+    ///
+    /// # Errors
+    ///
+    /// [`CarryFault::Scope`] for an entry that the role may not revoke.
+    pub fn check(&self, role: &HeldRole, shape: &Shape) -> Result<usize, CarryFault> {
+        let class = self.class(shape);
+        match role {
+            HeldRole::Owner => self.check_owner(shape, class),
+            HeldRole::Narrowing => match shape {
+                _ if class != Some(CaClass::Routine) => Err(CarryFault::Scope(
+                    "the narrowing key revokes certificates and lines of the routine CA only",
+                )),
+                Shape::Serial {
+                    not_after: None, ..
+                } => Err(CarryFault::Scope(
+                    "a narrowing serial entry carries its certificate's expiry",
+                )),
+                _ => Ok(1),
+            },
+            HeldRole::Agent if self.agent_may(shape, class) => Ok(1),
+            HeldRole::Agent => Err(CarryFault::Scope(
+                "a read key revokes an agent's own key and the certificate IDs of that agent only",
+            )),
+            HeldRole::Delegated(id) => match shape {
+                Shape::Serial { .. } | Shape::Id { .. }
+                    if class == Some(CaClass::Delegate(id.as_str())) =>
+                {
+                    Ok(1)
+                }
+                _ => Err(CarryFault::Scope(
+                    "a delegate revokes serials and IDs under its own CA only",
+                )),
+            },
+        }
+    }
+
+    fn check_owner(&self, shape: &Shape, class: Option<CaClass<'a>>) -> Result<usize, CarryFault> {
+        match shape {
+            Shape::Key(_) if self.names_admin_key(shape) => Err(CarryFault::Scope(
+                "an admin or break-glass key, which only a grants document under quorum removes",
+            )),
+            Shape::Key(_) => Ok(1),
+            _ if class.is_none() => Err(CarryFault::Scope(
+                "a CA that the grants document does not hold",
+            )),
+            // A bounded line names the routine CA or a delegation, never an admin key, so the entry would revoke nothing.
+            Shape::Line { .. } if class == Some(CaClass::Admin) => Err(CarryFault::Scope(
+                "a line of an admin CA, which has no bounded line",
+            )),
+            _ if self.touches_admin(shape) => Ok(self.threshold),
+            _ => Ok(1),
+        }
+    }
+
+    /// The rule of the entries that a read key may revoke: the key of an agent of the document, or an ID that is an
+    /// agent's name under the routine CA or a delegation's CA, so a read key never reaches an admin CA.
+    fn agent_may(&self, shape: &Shape, class: Option<CaClass<'a>>) -> bool {
+        match shape {
+            Shape::Key(key) => self.agent_ids.contains(key.identity()),
+            Shape::Id { id, .. } => {
+                self.agent_names.contains(id.as_str())
+                    && matches!(class, Some(CaClass::Routine | CaClass::Delegate(_)))
+            }
+            _ => false,
+        }
+    }
+
+    /// How many admin keys an entry needs by the document, whatever its role: the threshold for an admin or break-glass
+    /// key and for a certificate entry that touches admin access, and 1 for the rest. A retire of the entry's record
+    /// pays the most of these (Go's `scope.need`).
+    #[must_use]
+    pub fn need(&self, shape: &Shape) -> usize {
+        let admin = match shape {
+            Shape::Key(_) => self.names_admin_key(shape),
+            _ => self.touches_admin(shape),
+        };
+        if admin { self.threshold } else { 1 }
+    }
+
+    /// Whether render skips an entry of a record of `role` with `signers` signatures for revoking admin access that it
+    /// has no quorum for (Go's `nowAdmin`): a key that is an admin or break-glass key, which no record revokes, or a
+    /// certificate entry that touches admin access, unless an owner record has the threshold.
+    #[must_use]
+    pub fn now_admin(&self, role: &HeldRole, signers: usize, shape: &Shape) -> bool {
+        match shape {
+            Shape::Key(_) => self.names_admin_key(shape),
+            _ => {
+                self.touches_admin(shape)
+                    && !(*role == HeldRole::Owner && signers >= self.threshold)
+            }
+        }
+    }
+
+    /// Whether `signers` signatures support a record: its role may revoke every entry, and it has the signatures that
+    /// its most demanding entry needs (Go's `scope.holds`). Only an owner record's verdict reads it, since another
+    /// role's entries each need 1.
+    #[must_use]
+    pub(crate) fn holds(&self, record: &Record<HeldRole>, signers: usize) -> bool {
+        record
+            .add
+            .iter()
+            .try_fold(1, |need, entry| {
+                self.check(&record.role, &entry.shape)
+                    .map(|own| need.max(own))
+            })
+            .is_ok_and(|need| signers >= need)
+    }
+
+    /// `held` as a walk of the document reads it: its signers are the distinct keys of its role in the document, and an
+    /// owner record that they do not support is refused (Go's `scope.counted`).
+    #[must_use]
+    pub fn counted(&self, held: &Held) -> Counted {
+        let role = &held.record.role;
+        let signers = held
+            .signers
+            .iter()
+            .map(KeyLine::wire)
+            .filter(|wire| self.is_role_key(role, wire))
+            .collect::<HashSet<_>>()
+            .len();
+        Counted {
+            signers,
+            refused: *role == HeldRole::Owner && !self.holds(&held.record, signers),
+        }
+    }
+
+    /// Whether a retire with `named` signatures retires `target` (Go's `slot.retiredBy`): the target holds no retire,
+    /// and `named` is its price, the most that any of its entries needs and at least 1 (revocation.md, "Retires").
+    #[must_use]
+    pub(crate) fn retired_by(&self, target: &Record<HeldRole>, named: usize) -> bool {
+        let price = target
+            .add
+            .iter()
+            .map(|entry| self.need(&entry.shape))
+            .fold(1, usize::max);
+        named > 0 && target.retire.is_empty() && named >= price
+    }
+
+    /// The IDs of the records of `held` that a retire ends on the document's server, as render's walk decides
+    /// (Go's `retiredIDs`): each record that applies there is counted, and 1 is retired when the most signatures of a
+    /// supported retire that names it pay its price. A record or a retire that does not apply there takes no part.
+    #[must_use]
+    pub fn retired_ids<'h>(&self, held: &'h [Held]) -> HashSet<&'h str> {
+        let applying: Vec<&Held> = held
+            .iter()
+            .filter(|held| self.applies(&held.record))
+            .collect();
+        let mut named: HashMap<&str, usize> = HashMap::new();
+        for retirer in &applying {
+            let counted = self.counted(retirer);
+            if counted.refused {
+                continue;
+            }
+            for id in &retirer.record.retire {
+                let most = named.entry(id.as_str()).or_default();
+                *most = (*most).max(counted.signers);
+            }
+        }
+        applying
+            .into_iter()
+            .filter(|target| {
+                named
+                    .get(target.id.as_str())
+                    .is_some_and(|most| self.retired_by(&target.record, *most))
+            })
+            .map(|target| target.id.as_str())
+            .collect()
+    }
+
+    /// Whether `record` reaches the document's server: it names the tenant, and its scope is the tenant or that server
+    /// (Go's `appliesTo`).
+    fn applies(&self, record: &Record<HeldRole>) -> bool {
+        record.tenant == self.tenant
+            && match &record.scope {
+                RevocationScope::Tenant => true,
+                RevocationScope::Server(name) => Some(name.as_str()) == self.server,
+            }
+    }
+}

@@ -18,6 +18,7 @@ use common::{
 };
 use sha2::{Digest, Sha256};
 use stdin::{preimage, stdin};
+use tlmaccess_decode::carry::Held;
 use tlmaccess_decode::revocation::{Record, Shape};
 use tlmaccess_decode::{
     Context, Decoded, Detail, KeyLine, KeyRole, PolicyHead, Refusal, StoredFault, Subcommand,
@@ -101,6 +102,48 @@ fn every_owner_and_agent_case_of_the_corpus_gets_its_verdict() {
     }
     let listed: BTreeSet<String> = RUN.iter().map(|id| (*id).to_owned()).collect();
     assert_eq!(run, listed, "a case of these namespaces is not in RUN");
+}
+
+/// The carry reads a record of every namespace, so every revocation case of the bundle family, the narrowing and
+/// delegated ones included, gets its corpus verdict through its reader.
+#[test]
+fn every_revocation_case_of_the_corpus_gets_its_verdict_through_the_carrys_reader() {
+    let cases = manifest("bundle", &CASES);
+    let mut namespaces = BTreeSet::new();
+    for case in cases.list("cases").unwrap() {
+        let case = case.as_object().unwrap();
+        let (id, namespace, want, reason) = (
+            case.string("id").unwrap(),
+            case.string("namespace").unwrap(),
+            case.string("want").unwrap(),
+            case.string("reason").unwrap(),
+        );
+        if !namespace.starts_with("tlmaccess-revoke-") {
+            continue;
+        }
+        let got = Held::read(namespace, &corpus_message(id), Vec::new()).map(|_| ());
+        let agrees = match (&got, want) {
+            (Ok(()), "accept") => true,
+            (Err(fault), "refuse") => fault.reason().name() == reason,
+            _ => false,
+        };
+        assert!(
+            agrees,
+            "{id}: the corpus wants {want} {reason}, and the carry's reader gave {got:?}"
+        );
+        namespaces.insert(namespace.to_owned());
+    }
+    let all = [
+        AGENT,
+        "tlmaccess-revoke-delegated",
+        "tlmaccess-revoke-narrowing",
+        OWNER,
+    ];
+    assert_eq!(
+        namespaces,
+        all.map(str::to_owned).into(),
+        "a namespace has no case"
+    );
 }
 
 // The builders of records.

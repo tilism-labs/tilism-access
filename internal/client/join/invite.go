@@ -45,6 +45,7 @@ type Pending struct {
 	tenant   string
 	inviteID string
 	doc      []byte
+	seal     []byte
 	expires  time.Time
 	version  uint64
 	hash     string
@@ -52,7 +53,7 @@ type Pending struct {
 }
 
 // NewInvite makes the invite of 1 run for agent in tenant, expiring [InviteLife] after now, and keeps the seed in memory
-// only. The token carries the version and hash of head, the head that this device has verified, so that the joining machine
+// only. The invite is sealed to the read keys of head and the token carries its version and hash, so that the joining machine
 // has an anchor that the coordination service never chose. head must be a [policydoc.Parsed] that [policydoc.Parse] made.
 func NewInvite(rand io.Reader, now time.Time, tenant, agent string, head policydoc.Parsed) (*Pending, error) {
 	headDoc := head.Doc()
@@ -80,21 +81,38 @@ func NewInvite(rand io.Reader, now time.Time, tenant, agent string, head policyd
 		Agent: agent, Expires: ts + uint64(InviteLife/time.Second), InviteID: hex.EncodeToString(id[:]),
 		InviteKey: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub))), Tenant: tenant, TS: ts,
 	}
-	doc, err := canon.Encode(inv)
+	doc, seal, err := sealed(inv, headDoc, agentdoc.SealInvite, agentdoc.DecodeInvite)
 	if err != nil {
-		return nil, fmt.Errorf("write the invite: %w", err)
-	}
-	if _, err := agentdoc.DecodeInvite(doc); err != nil {
-		return nil, fmt.Errorf("the invite that was made is not one that a reader accepts: %w", err)
+		return nil, err
 	}
 	return &Pending{
-		agent: agent, tenant: tenant, inviteID: inv.InviteID, doc: doc, expires: now.Truncate(time.Second).Add(InviteLife),
+		agent: agent, tenant: tenant, inviteID: inv.InviteID, doc: doc, seal: seal, expires: now.Truncate(time.Second).Add(InviteLife),
 		version: headDoc.Version, hash: head.Hash(), secret: newSecret(seed[:]),
 	}, nil
 }
 
+// sealed seals inv to the read keys of head with seal and returns the canonical bytes of the invite with the commits that seal
+// set, which are what an admin key signs, and the seal's bytes. No reveal nonce outlives seal.
+func sealed[T any](inv T, head policydoc.Doc, seal func(T, policydoc.Doc) (T, []byte, error), decode func([]byte) (T, error)) (doc, sealBytes []byte, err error) {
+	inv, sealBytes, err = seal(inv, head)
+	if err != nil {
+		return nil, nil, fmt.Errorf("seal the invite to the seal keys of your policy: %w", err)
+	}
+	if doc, err = canon.Encode(inv); err != nil {
+		return nil, nil, fmt.Errorf("write the invite: %w", err)
+	}
+	if _, err := decode(doc); err != nil {
+		return nil, nil, fmt.Errorf("the invite that was made is not one that a reader accepts: %w", err)
+	}
+	return doc, sealBytes, nil
+}
+
 // Document is a copy of the invite's canonical bytes, which the device signs.
 func (p *Pending) Document() []byte { return bytes.Clone(p.doc) }
+
+// Seal is a copy of the seal of the invite's nonces, which every CreateInvite of the run sends. It holds no nonce in the
+// clear.
+func (p *Pending) Seal() []byte { return bytes.Clone(p.seal) }
 
 func (p *Pending) Expires() time.Time { return p.expires }
 

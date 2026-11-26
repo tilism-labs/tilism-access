@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/tilism-labs/tilism-access/internal/signer"
@@ -19,7 +20,9 @@ func TestADeviceThatThisCLIDoesNotSignForGainsNoSealKey(t *testing.T) {
 		name   string
 		change func(*testing.T, *State)
 	}{
-		{"a --signer-cmd state that an earlier version saved", signerOf(signer.KindExec)},
+		{"a --signer-cmd state that an earlier version saved", func(t *testing.T, s *State) {
+			s.Keys[0] = execKeyOf(t, strings.Fields(helper(t)), signer.StorageSoftware)
+		}},
 		{"a signer of a kind that is not recorded", signerOf("")},
 		{"a read key that the app holds", func(_ *testing.T, s *State) { s.ReadKeyStore = appReadKeyStore }},
 		{"a --signer-cmd state whose exec key is marked for removal", func(t *testing.T, s *State) {

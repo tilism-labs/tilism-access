@@ -4,6 +4,8 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/binary"
+	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -306,6 +308,20 @@ func (c *carryKit) carryRows() []signerRow {
 	}, "stranger")
 	unsignedPair := ownerPair("server:"+carryNewServer, []bundle.Target{keyEntry("stolen-unsigned")}, nil)
 
+	badSignature := c.record(bundle.KindRevokeOwner, bundle.Revocation{
+		Tenant: signerTenant, Role: "owner", Scope: "tenant", TS: carryRecordTS + 4, Add: bundle.NewList(keyEntry("stolen-bad-signature")),
+	}, "tablet")
+	wrong, err := sshsig.Sign(c.signer("phone"), bundle.NamespaceRevokeOwner, listed.raw)
+	c.keep(err)
+	badSignature.sigs = append(badSignature.sigs, wrong)
+	phone := []ssh.PublicKey{c.signer("phone").PublicKey()}
+	if _, err := sshsig.Verify(phone, bundle.NamespaceRevokeOwner, badSignature.raw, wrong); err == nil {
+		c.keep(errors.New("the bad trusted signature of the carry row verifies over its record, so the row would pass"))
+	}
+	if _, err := sshsig.Verify(phone, bundle.NamespaceRevokeOwner, listed.raw, wrong); err != nil {
+		c.keep(fmt.Errorf("the bad trusted signature of the carry row does not verify over the bytes that it signed: %w", err))
+	}
+
 	request := func(s *carryScene, entries []carryRecord, pairs ...bundle.Revocation) carryRequest {
 		return carryRequest{scene: s, bundles: s.bundles, baseServers: carryServers, entries: entries, pairs: pairs}
 	}
@@ -333,6 +349,8 @@ func (c *carryKit) carryRows() []signerRow {
 			request(owner, listedAndTarget, ownerPair("tenant", []bundle.Target{keyEntry("stolen-unlisted")}, nil), retirePair), true),
 		c.row("sign-publish-refuse-carry-pair-holds-add-and-retire", testvectors.Refuse,
 			request(owner, listedAndTarget, ownerPair("tenant", []bundle.Target{keyEntry("stolen-listed")}, []string{target.id()})), true),
+		c.row("sign-publish-refuse-carry-record-bad-trusted-signature", testvectors.Refuse,
+			request(owner, []carryRecord{listed, badSignature, target}, entryPair, retirePair), false),
 		c.row("sign-publish-refuse-carry-record-pair-at-threshold-2", testvectors.Refuse,
 			request(threshold2, []carryRecord{narrowing("narrowing-old")}, principalPair), true),
 		c.row("sign-publish-refuse-carry-entry-after-record-pair", testvectors.Refuse,

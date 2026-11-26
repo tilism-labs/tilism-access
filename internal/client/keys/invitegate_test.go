@@ -3,9 +3,11 @@ package keys
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/tilism-labs/tilism-access/internal/signer"
+	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 )
 
@@ -39,6 +41,7 @@ func TestInviteDeviceRefusesADeviceWhoseReadKeyHasNoSealKeyInItsHead(t *testing.
 		{"a head that gives it none at a threshold of 2", s, thresholdTwo, "", errSealKeyByQuorum},
 		{"a head that gives none to a device whose read key the app holds", inApp, sealHead(t, s), "", ErrSealKeyInApp},
 		{"a head that gives none to a device that a signer helper signs for", helper, sealHead(t, s), "", errSealKeyByHelper},
+		{"a head that gives none to a device that a signer helper signs for at a threshold of 2", helper, thresholdTwo, "", errSealKeyByHelperQuorum},
 		{"a head that gives none to a device with no admin key of its own", noOwnKey, sealHead(t, s), "", errSealKeyNoOwnKey},
 	}
 	for _, tc := range tests {
@@ -46,6 +49,50 @@ func TestInviteDeviceRefusesADeviceWhoseReadKeyHasNoSealKeyInItsHead(t *testing.
 			device, err := tc.s.InviteDevice(tc.head)
 			if device != tc.device || !errors.Is(err, tc.want) || (tc.want != nil && !errors.Is(err, ErrNoSealKey)) {
 				t.Errorf("InviteDevice = %q, %v; want %q, %v, which is ErrNoSealKey", device, err, tc.device, tc.want)
+			}
+		})
+	}
+}
+
+func TestCheckHelperSealKeyStopsWhenTheHelperAnswersAnotherSealKey(t *testing.T) {
+	sealKey, other := sealKeyOf(scalarKey(t, 0x31).PublicKey()), sealKeyOf(scalarKey(t, 0x32).PublicKey())
+	_, readKey := newReadKeyPair(t)
+	mac := execKeyOf(t, strings.Fields(helper(t)), signer.StorageSoftware)
+	tests := []struct {
+		name   string
+		key    func(w *world) Key
+		answer string
+		fault  string
+		device string
+		want   error
+		says   string
+	}{
+		{name: "a helper that answers the head's seal key", answer: sealKey, device: "mac"},
+		{name: "a helper that answers another seal key than the head's and state.json's", answer: other, want: ErrSealKeyChanged,
+			says: `"mac" makes and approves invites again once a publish records the helper's seal key. Run tilism publish`},
+		{name: "a helper that answers unknown command", want: ErrSealKeyChanged,
+			says: `holds no seal key, as it answers seal-pub with unknown command, so "mac" makes and approves no invite until its helper answers seal-pub`},
+		{name: "a helper that fails", answer: sealKey, fault: signertest.FaultFail, want: signer.ErrHelper},
+		{name: "a device whose seal key this CLI holds", key: skKey, device: "laptop"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(signertest.SealPubEnv, tc.answer)
+			t.Setenv(signertest.FaultEnv, tc.fault)
+			w := newWorld(t, "", presence)
+			own := mac
+			if tc.key != nil {
+				own = tc.key(w)
+			}
+			s := State{Keys: []Key{own}, ReadKey: keyLine(readKey), ReadKeyStore: w.stores.Name(), SealKey: sealKey}
+			head := sealHead(t, s)
+			head.ReadKeys = withOwnSealKey(head.ReadKeys, s, sealKey)
+			device, err := w.admin.CheckHelperSealKey(t.Context(), s, head)
+			if device != tc.device || !errors.Is(err, tc.want) || (err != nil && !strings.Contains(err.Error(), tc.says)) {
+				t.Errorf("CheckHelperSealKey = %q, %v; want %q, %v, saying %q", device, err, tc.device, tc.want, tc.says)
+			}
+			if !errors.Is(tc.want, ErrSealKeyChanged) && errors.Is(err, ErrSealKeyChanged) {
+				t.Errorf("CheckHelperSealKey = %v, a verdict on the seal key from a helper that gave none", err)
 			}
 		})
 	}

@@ -3,7 +3,9 @@ package agentdir
 import (
 	"bytes"
 	"context"
+	"crypto/ecdh"
 	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"io"
 	"net/http"
@@ -48,6 +50,7 @@ const (
 type ownerSide struct {
 	agentv1connect.UnimplementedAgentServiceHandler
 	admin ssh.Signer
+	read  policydoc.ReadKey
 
 	mu     sync.Mutex
 	docs   map[uint64]policydoc.Signed
@@ -147,8 +150,8 @@ func (s *ownerSide) baseDoc(t *testing.T, version uint64) *policydoc.Doc {
 	return &policydoc.Doc{
 		Tenant: testTenant, Version: version, Expires: time.Now().Add(24 * time.Hour).Unix(),
 		AdminKeys:      policydoc.NewList(policydoc.AdminKey{Key: keyLine(s.admin.PublicKey()), Label: "mac", Kind: "software"}),
-		AdminThreshold: 1,
-		Hosts:          mustEntries(t, policydoc.Entry[policydoc.Host]{Name: "s1", Value: policydoc.Host{Target: "aaraj@s1.example.test"}}),
+		AdminThreshold: 1, ReadKeys: policydoc.NewList(s.read),
+		Hosts: mustEntries(t, policydoc.Entry[policydoc.Host]{Name: "s1", Value: policydoc.Host{Target: "aaraj@s1.example.test"}}),
 	}
 }
 
@@ -201,7 +204,13 @@ func newSetupWorld(t *testing.T) *setupWorld {
 	if err != nil {
 		t.Fatal(err)
 	}
-	owner := &ownerSide{admin: admin, docs: map[uint64]policydoc.Signed{}, state: ownerv1.InviteState_INVITE_STATE_OPEN}
+	_, readPub := freshKey(t)
+	seal, err := ecdh.P256().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := policydoc.ReadKey{Key: keyLine(readPub), Device: "mac", SealKey: base64.StdEncoding.EncodeToString(seal.PublicKey().Bytes())}
+	owner := &ownerSide{admin: admin, read: read, docs: map[uint64]policydoc.Signed{}, state: ownerv1.InviteState_INVITE_STATE_OPEN}
 	owner.docs[1] = owner.sign(t, owner.baseDoc(t, 1))
 	server := wire.NewServer()
 	agentv1connect.RegisterAgentServiceHandler(server.Connect(), owner)

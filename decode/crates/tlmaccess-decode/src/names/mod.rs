@@ -28,12 +28,12 @@ mod service;
 
 use std::fmt;
 
-pub(crate) use account::OWNER;
 pub use account::{
     BSD_ROOT_ACCOUNT, ROOT_ACCOUNT, ROUTINE, check_account_name, check_agent_name,
     check_delegation_id, check_not_reserved, check_principal, check_unreserved_account_name,
     check_unreserved_delegation_id,
 };
+pub(crate) use account::{OWNER, check_delegated_role_id};
 pub use address::{check_address, check_from_list, check_line_from};
 pub use audience::{Audience, check_audience};
 pub use command::{
