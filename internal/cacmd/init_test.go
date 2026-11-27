@@ -77,7 +77,8 @@ func TestInitNeverSwapsAFileKeyForATPMKey(t *testing.T) {
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			s := emptySetup(t, row.made)
-			if _, err := Init(t.Context(), s.cfg, newAnchor(t), Options{Chip: chip}); err != nil {
+			anchor := newAnchor(t)
+			if _, err := Init(t.Context(), s.cfg, anchor, Options{Chip: chip}); err != nil {
 				t.Fatal(err)
 			}
 			before := read(t, s.cfg.CAKeyFile)
@@ -85,7 +86,7 @@ func TestInitNeverSwapsAFileKeyForATPMKey(t *testing.T) {
 			if row.samePth {
 				s.cfg.RelayKeyFile = s.cfg.CAKeyFile
 			}
-			keys, err := Init(t.Context(), s.cfg, newAnchor(t), Options{Chip: chip})
+			keys, err := Init(t.Context(), s.cfg, anchor, Options{Chip: chip})
 			if err == nil || (row.want != nil && !errors.Is(err, row.want)) || keys != (Keys{}) {
 				t.Errorf("Init = %q, %v; want a refusal that returns no key", keys, err)
 			}

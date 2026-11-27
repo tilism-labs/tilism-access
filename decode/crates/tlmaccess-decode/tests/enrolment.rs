@@ -354,7 +354,7 @@ fn an_agent_invite_is_described_by_the_fingerprint_of_its_key_and_how_long_it_li
     assert_eq!(decoded.description().kind(), "Agent invite");
     assert_eq!(
         decoded.description().headline(),
-        "Whoever holds the join token can bring 1 new agent key named agent-m to the coordinator from 2023-11-14 22:13:20 UTC until 2023-11-14 22:28:20 UTC, and the agent exists only once you publish a policy that adds its key."
+        "Whoever holds the join token can bring 1 new agent key named agent-m to the coordinator from 2023-11-14 22:13:20 UTC until 2023-11-14 22:28:20 UTC, and the agent exists only once you apply a policy that adds its key."
     );
     assert_eq!(decoded.description().change(), None);
     assert_eq!(

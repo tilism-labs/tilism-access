@@ -55,6 +55,7 @@ fn refusal_under(
         None,
         None,
         None,
+        Vec::new(),
         None,
         verifier,
         None,

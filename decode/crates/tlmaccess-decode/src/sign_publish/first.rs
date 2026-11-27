@@ -45,7 +45,7 @@ fn check(context: &Context, request: &Publish<'_>) -> Result<Decoded, Refusal> {
     Ok(signed(
         description,
         request,
-        pair.described.head,
+        (pair.described.head, &pair.policy.doc().tenant),
         pair.described.agent_keys,
         rest.bundles,
     ))

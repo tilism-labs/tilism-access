@@ -696,7 +696,7 @@ fn check_kind(row: &Row, base: &str) -> Result<(), String> {
         headline.ends_with(&format!(", and it needs {of_stored} to sign it.")),
         || format!("{}: {headline}", row.name),
     )?;
-    let reason = format!("publish policy version 2, which changes {}", row.noun);
+    let reason = format!("apply policy version 2, which changes {}", row.noun);
     ensure(decoded.description().reason() == reason, || {
         format!("{}: {}", row.name, decoded.description().reason())
     })?;
@@ -747,7 +747,7 @@ fn a_rewriting_that_keeps_every_identity_is_no_change_and_needs_1_signature() {
         .filter_map(|(name, edit_of)| {
             let next = next_of(&edits(&base, &[edit_of]), &base);
             let decoded = describe(Some(&stored), FRESH, &next).unwrap();
-            let reason = "publish policy version 2, which changes nothing";
+            let reason = "apply policy version 2, which changes nothing";
             ensure(
                 change_of(&decoded) == nothing && decoded.description().reason() == reason,
                 || format!("{name}: {}", change_of(&decoded)),
@@ -1044,7 +1044,7 @@ fn a_policy_with_nothing_stored_is_described_in_full_and_gives_its_head() {
     let base = base();
     let decoded = describe(None, FRESH, &base).unwrap();
     let description = decoded.description();
-    assert_eq!(description.reason(), "publish policy version 1 in full");
+    assert_eq!(description.reason(), "apply policy version 1 in full");
     assert_eq!(description.kind(), "Policy");
     assert!(
         description
@@ -1148,7 +1148,7 @@ fn only_a_first_document_with_nothing_stored_is_said_to_need_its_own_keys() {
         (
             "a later version",
             later,
-            "the signatures it needs are set by a head that this machine has not seen",
+            "the signatures it needs are set by a version that this device has not seen",
             false,
         ),
     ];
@@ -1928,7 +1928,7 @@ fn a_role_that_reaches_root_is_flagged_and_is_no_change_when_the_stored_policy_h
     let decoded = describe(Some(&head(1, &stored)), FRESH, &next_of(&stored, &stored)).unwrap();
     assert_eq!(
         decoded.description().reason(),
-        "publish policy version 2, which changes nothing"
+        "apply policy version 2, which changes nothing"
     );
     assert_eq!(
         change_of(&decoded),

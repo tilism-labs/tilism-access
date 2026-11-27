@@ -3,6 +3,8 @@ package apply
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -43,20 +45,33 @@ func (r *rig) oneShotWith(t Trigger, call func(context.Context, *Pipeline) error
 }
 
 func TestAnOwnersConfirmAcceptsAndListsEveryDocumentOfItsWindow(t *testing.T) {
-	for _, c := range []struct{ name, crash string }{
-		{"the confirm lists every document of the window", ""},
-		{"a confirm cut after its copy is finished by the next run", "confirm-copied"},
+	for _, c := range []struct {
+		name, crash string
+		damagedKeys bool
+	}{
+		{"the confirm lists every document of the window", "", false},
+		{"a confirm cut after its copy is finished by the next run", "confirm-copied", false},
+		{"a confirm answers when delegate-keys.json is damaged, and the report says the keys are not pruned", "", true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t)
 			d := r.window(t)
 			r.crash = c.crash
+			if c.damagedKeys {
+				must(t, os.WriteFile(filepath.Join(r.stateDir, "delegate-keys.json"), []byte("not a key set"), 0o600))
+			}
 			var got Confirmation
-			_, err := r.oneShot(func(ctx context.Context, p *Pipeline) (err error) {
+			rep, err := r.oneShot(func(ctx context.Context, p *Pipeline) (err error) {
 				got, err = p.Confirm(ctx)
 				return err
 			})
 			r.crash = ""
+			said := slices.ContainsFunc(rep.Dangers, func(line string) bool {
+				return strings.Contains(line, "delegate keys that no document names are not pruned")
+			})
+			if said != c.damagedKeys {
+				t.Errorf("the report holds the dangers %q; want the prune's danger line exactly when the key file is damaged (%v)", rep.Dangers, c.damagedKeys)
+			}
 			if c.crash != "" && !errors.As(err, &errKilled{}) {
 				t.Fatalf("the confirm: %v; want it killed at %s", err, c.crash)
 			}

@@ -87,3 +87,15 @@ func Unchanged(head, next policydoc.Doc) (bool, error) {
 	b, err := policydoc.Encode(&next)
 	return bytes.Equal(a, b), err
 }
+
+// EditsBeyondKeys reports whether next differs from head in a field other than the version, the chain link, the expiry, the
+// admin keys, the admin threshold and the read keys. It stays apart from [Unchanged], which decides whether a publish has
+// anything to sign.
+func EditsBeyondKeys(head, next policydoc.Doc) (bool, error) {
+	next.AdminKeys, next.AdminThreshold, next.ReadKeys = head.AdminKeys, head.AdminThreshold, head.ReadKeys
+	same, err := Unchanged(head, next)
+	if err != nil {
+		return false, err
+	}
+	return !same, nil
+}

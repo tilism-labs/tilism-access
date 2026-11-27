@@ -57,7 +57,7 @@ pub(crate) fn describe(_context: &Context, request: &Request<'_>) -> Result<Deco
             moment(invite.signed_at),
             Text::fixed(" until "),
             moment(invite.expires),
-            Text::fixed(", and the agent exists only once you publish a policy that adds its key."),
+            Text::fixed(", and the agent exists only once you apply a policy that adds its key."),
         ]),
         None,
         [Detail::labelled("agent", agent), commits]

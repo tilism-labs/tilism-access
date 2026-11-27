@@ -38,9 +38,14 @@ const ReceiveStdinMax = 8<<20 + 512<<10 + 16
 // delegate.json. internal/host/cmd holds it equal to delegatecheck.MaxConfig.
 const DelegateConfigStdinMax = 64 << 10
 
+// PolicyAnchorStdinMax is the most standard input that an anchor-policy one-shot is given, the size of the largest policy anchor.
+// internal/host/cmd holds it equal to hostanchor.MaxPolicyAnchor.
+const PolicyAnchorStdinMax = 33 << 10
+
 // oneShotStdinMax is the most standard input that a confined one-shot of each verb is given; the verbs that read none are
 // not in it.
-var oneShotStdinMax = map[string]int{"enroll": OneShotStdinMax, "receive": ReceiveStdinMax, "write-delegate-config": DelegateConfigStdinMax}
+var oneShotStdinMax = map[string]int{"enroll": OneShotStdinMax, "receive": ReceiveStdinMax, "write-delegate-config": DelegateConfigStdinMax,
+	"anchor-policy": PolicyAnchorStdinMax}
 
 func OneShotReadsStdin(verb string) bool {
 	_, ok := oneShotStdinMax[verb]
@@ -54,7 +59,7 @@ func oneShotStdin(args []string, in io.Reader) (io.Reader, error) {
 	// (oneShotProp).
 	sep := slices.Index(args, "--")
 	if sep < 0 || sep+2 >= len(args) || !OneShotReadsStdin(args[sep+2]) {
-		return nil, fmt.Errorf("%w: only a one-shot of a verb that takes input (enroll, receive, write-delegate-config) reads standard input", ErrBadStdin)
+		return nil, fmt.Errorf("%w: only a one-shot of a verb that takes input (enroll, receive, write-delegate-config, anchor-policy) reads standard input", ErrBadStdin)
 	}
 	verb := args[sep+2]
 	limit := oneShotStdinMax[verb]

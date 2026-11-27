@@ -55,6 +55,8 @@ func TestCommandGivesAProgramOnlyTheStandardInputItIsPinnedTo(t *testing.T) {
 		{"systemd-run", oneShot("receive"), strings.NewReader(strings.Repeat("a", ReceiveStdinMax+1)), ErrBadStdin},
 		{"systemd-run", oneShot("write-delegate-config"), strings.NewReader(strings.Repeat("a", DelegateConfigStdinMax)), nil},
 		{"systemd-run", oneShot("write-delegate-config"), strings.NewReader(strings.Repeat("a", DelegateConfigStdinMax+1)), ErrBadStdin},
+		{"systemd-run", oneShot("anchor-policy"), strings.NewReader(strings.Repeat("a", PolicyAnchorStdinMax)), nil},
+		{"systemd-run", oneShot("anchor-policy"), strings.NewReader(strings.Repeat("a", PolicyAnchorStdinMax+1)), ErrBadStdin},
 		{"systemd-run", oneShot("confirm"), strings.NewReader("anchor"), ErrBadStdin},
 	} {
 		e, err := h.command(Cmd{Name: c.name, Args: c.args, Stdin: c.stdin})

@@ -573,7 +573,7 @@ fn an_owner_record_is_described_by_what_each_entry_takes_away_and_what_it_needs(
 
     assert_eq!(
         description.reason(),
-        "publish a revocation record of 3 entries"
+        "send a revocation record of 3 entries"
     );
     assert_eq!(description.kind(), "Revocation");
     assert_eq!(

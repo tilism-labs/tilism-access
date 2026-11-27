@@ -109,7 +109,11 @@ func enroll(ctx context.Context, e Env, args []string) error {
 	case err != nil:
 		return fmt.Errorf("the server is enrolled, and its first applied report was not written: %w", err)
 	}
-	b, err := hostanchor.EncodeEnrolled(hostanchor.Enrolled{HostPub: hostPub, ReportPub: key.PublicKey(), DelegatePub: delegatePub, EKIssuer: issuer})
+	return answerEnrolled(e, hostanchor.Enrolled{HostPub: hostPub, ReportPub: key.PublicKey(), DelegatePub: delegatePub, EKIssuer: issuer})
+}
+
+func answerEnrolled(e Env, en hostanchor.Enrolled) error {
+	b, err := hostanchor.EncodeEnrolled(en)
 	if err != nil {
 		return err
 	}
@@ -182,9 +186,10 @@ func sameEnrolment(a, b verify.Enrolment) (bool, error) {
 	return bytes.Equal(x, y), err
 }
 
-// forgetOtherTenant forgets the outbox and delegate keys held for the tenant that etc/sync.json names when that is not
-// tenant, or the file names none or does not read, since a key that the old tenant's policy names must never be offered
-// to the new one. The delegate keys go last, so that a forget that fails leaves them and the next enrol forgets again.
+// forgetOtherTenant forgets the outbox, policy anchor and delegate keys held for the tenant that etc/sync.json names when
+// that is not tenant, or the file names none or does not read, since a key that the old tenant's policy names must never be
+// offered to the new one. The delegate keys go last, so that a forget that fails leaves them and the next enrol forgets
+// again.
 func (h *host) forgetOtherTenant(ctx context.Context, tenant string) error {
 	if en, err := h.store.Enrolment(ctx); err == nil && en.Tenant == tenant {
 		return nil
@@ -197,6 +202,9 @@ func (h *host) forgetOtherTenant(ctx context.Context, tenant string) error {
 		note(h.e, "removed %d login and claim reports and record copies of the tenant that sync.json named, which sync may not all have posted", n)
 	}
 	if err != nil {
+		return err
+	}
+	if err := h.store.DropFollower(ctx); err != nil {
 		return err
 	}
 	return h.store.DropDelegateKeys(ctx)

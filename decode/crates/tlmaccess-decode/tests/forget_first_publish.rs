@@ -13,7 +13,8 @@ use common::hash_text;
 use publish_kit::{Admin, NOW, Rows, World, head};
 use tlmaccess_decode::follow::Origin;
 use tlmaccess_decode::{
-    Context, Decoded, ForgetFault, KeyRole, OwnKeyFault, PublishFault, Refusal, Subcommand, decode,
+    Context, Decoded, ForgetFault, KeyRole, OwnKeyFault, PolicyHead, PublishFault, Refusal,
+    StoredFault, Subcommand, decode,
 };
 
 const FORGET: &str = "refusing to forget the first policy";
@@ -104,6 +105,24 @@ fn forget_first_publish_is_refused_before_any_prompt_unless_the_admin_key_holds_
             world.context().with_baseline_origin(Origin::Followed),
             v1_hash.clone(),
             Refusal::Forget(ForgetFault::Published),
+        ),
+        (
+            "a version 1 held with a baseline before it, whose tenant is held",
+            world.context().with_baseline_origin(Origin::Signed {
+                before: Some(head(&world.v1, 1)),
+                matched: false,
+            }),
+            v1_hash.clone(),
+            Refusal::Forget(ForgetFault::NotFirstPublish),
+        ),
+        (
+            "a baseline that does not open",
+            Context::new(KeyRole::Admin, &key, NOW).with_policy(
+                PolicyHead::new(1, &[0; 32], world.v1.as_bytes().to_vec())
+                    .expect("a hash of 32 bytes"),
+            ),
+            v1_hash.clone(),
+            Refusal::StoredPolicy(StoredFault::HashMismatch),
         ),
         (
             "a version 1 whose origin the app does not give",
@@ -205,13 +224,13 @@ fn forget_first_publish_forgets_a_recovery_baseline_by_its_hash_with_the_approva
             "an unmatched recovery baseline with its hash",
             &unmatched,
             hash.clone(),
-            recovery("This device has not seen it published", &hash),
+            recovery("This device has not seen it accepted", &hash),
         ),
         (
             "a matched recovery baseline with its hash",
             &matched,
             hash.clone(),
-            recovery("This device was sent it as published", &hash),
+            recovery("This device was sent it as accepted", &hash),
         ),
         (
             "a recovery baseline with the hash of another version",
@@ -224,7 +243,7 @@ fn forget_first_publish_forgets_a_recovery_baseline_by_its_hash_with_the_approva
             &unmatched_move,
             hash.clone(),
             moved(
-                "This device has not seen it published",
+                "This device has not seen it accepted",
                 "a new move, a recovery or a device invite",
                 &hash,
             ),
@@ -234,7 +253,7 @@ fn forget_first_publish_forgets_a_recovery_baseline_by_its_hash_with_the_approva
             &matched_move,
             hash.clone(),
             moved(
-                "This device was sent it as published",
+                "This device was sent it as accepted",
                 "a recovery or a device invite",
                 &hash,
             ),

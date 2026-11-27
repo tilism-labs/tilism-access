@@ -196,7 +196,7 @@ fn check(context: &Context, request: &Publish<'_>) -> Result<Decoded, Refusal> {
     let decoded = signed(
         description,
         request,
-        pair.described.head,
+        (pair.described.head, &pair.policy.doc().tenant),
         pair.described.agent_keys,
         rest.bundles,
     );
@@ -260,12 +260,12 @@ impl Rest {
 }
 
 /// The decoded request: `description` of what passed, every document of `request` to sign in the order of its chunks, and
-/// the heads that the app stores once they are signed, which are `policy`'s and each bundle's, and the agent keys that
-/// the policy brings in.
+/// the heads that the app stores once they are signed, which are `policy`'s, with the `tenant` of its document, and each
+/// bundle's, and the agent keys that the policy brings in.
 fn signed(
     description: Description,
     request: &Publish<'_>,
-    policy: PolicyHead,
+    (policy, tenant): (PolicyHead, &str),
     agent_keys: Vec<AgentKey>,
     bundles: Vec<Bundle>,
 ) -> Decoded {
@@ -299,6 +299,6 @@ fn signed(
             let server = bundle.grants.doc().server.clone();
             decoded.with_bundle_head(&server, bundle.head)
         })
-        .with_policy_head(policy)
+        .with_policy_head(policy, tenant)
         .with_agent_keys(agent_keys)
 }

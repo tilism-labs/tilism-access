@@ -270,13 +270,13 @@ fn a_publish_is_described_once_and_signs_every_document_in_the_order_of_the_answ
     rows.is(
         "the reason",
         &description.reason(),
-        &"publish policy version 2 with 2 bundles, 1 host key and a login certificate",
+        &"apply policy version 2 with 2 bundles, 1 host key and a login certificate",
     );
-    rows.is("the kind", &description.kind(), &"Publish");
+    rows.is("the kind", &description.kind(), &"Apply");
     for (name, phrase) in [
         (
             "the policy and what it follows",
-            "This publishes version 2 of the policy for 0b1f4c9e-7a3d-4e52-9c86-3d2a1f0e5b74, which follows the stored version 1.",
+            "This applies version 2 of the policy for 0b1f4c9e-7a3d-4e52-9c86-3d2a1f0e5b74, which follows the stored version 1.",
         ),
         ("every server", "It signs the grants of 2 servers: s1, s2."),
         (
@@ -1226,12 +1226,12 @@ fn a_first_publish_is_described_once_naming_every_key_and_signs_every_document_i
     rows.is(
         "the reason",
         &description.reason(),
-        &"publish the first policy, version 1 with 2 bundles, 1 host key and a login certificate",
+        &"apply the first policy, version 1 with 2 bundles, 1 host key and a login certificate",
     );
     for (name, phrase) in [
         (
             "the first policy",
-            "This publishes version 1 of the policy for 0b1f4c9e-7a3d-4e52-9c86-3d2a1f0e5b74, which is the first, with no policy stored here before it.",
+            "This applies version 1 of the policy for 0b1f4c9e-7a3d-4e52-9c86-3d2a1f0e5b74, which is the first, with no policy stored here before it.",
         ),
         ("every server", "It signs the grants of 2 servers: s1, s2."),
         (
@@ -1419,6 +1419,15 @@ fn a_first_publish_is_refused_unless_it_is_version_1_of_a_machine_with_no_policy
             publish(PublishFault::BaselineHeld),
         ),
         (
+            "a stored head that does not open, which the refusal does not read",
+            Context::new(KeyRole::Admin, &admin.key(), NOW).with_policy(
+                PolicyHead::new(1, &[0; 32], world.v1.as_bytes().to_vec())
+                    .expect("a hash of 32 bytes"),
+            ),
+            world.first_pair(),
+            publish(PublishFault::BaselineHeld),
+        ),
+        (
             "an anchor held",
             world.first_context().with_anchor(
                 Anchor::new(TENANT, 1, &Sha256::digest(world.v1.as_bytes())).expect("an anchor"),
@@ -1490,6 +1499,86 @@ fn a_first_publish_is_refused_unless_it_is_version_1_of_a_machine_with_no_policy
     let mut rows = Rows::default();
     for (name, context, request, want) in cases {
         rows.refused_with(FIRST, name, run_first(&context, &request), want);
+    }
+    rows.end();
+}
+
+/// A tenant that is not the one of the test policies.
+const OTHER_TENANT: &str = "fedcba98-7654-3210-fedc-ba9876543210";
+
+#[test]
+fn a_first_publish_is_refused_for_a_held_tenant_and_signs_for_another_tenants_credential() {
+    let world = World::new();
+    let held = |tenants: &[&str]| {
+        world
+            .first_context()
+            .with_held_tenants(tenants)
+            .expect("held tenants")
+    };
+    let cases: Vec<(&str, Context, Option<Want>)> = vec![
+        (
+            "the policy's tenant among others, listed twice",
+            held(&[TENANT, OTHER_TENANT, TENANT]),
+            Some(publish(PublishFault::HeldTenant {
+                tenant: Quoted::new(TENANT),
+            })),
+        ),
+        ("another tenant only", held(&[OTHER_TENANT]), None),
+    ];
+    let mut rows = Rows::default();
+    for (name, context, want) in cases {
+        let got = run_first(&context, &world.first_pair());
+        match want {
+            Some(want) => rows.refused_with(FIRST, name, got, want),
+            None => rows.holds(
+                &format!("{name}: signs, and reads {:?}", got.as_ref().err()),
+                got.is_ok(),
+            ),
+        }
+    }
+    rows.end();
+}
+
+#[test]
+fn a_plain_sign_of_a_version_1_policy_is_refused_for_a_held_tenant_and_described_for_another() {
+    let world = World::new();
+    let message = stdin::stdin(POLICY, world.v1.as_bytes());
+    let sign = |held: &[&str]| {
+        let context = world
+            .first_context()
+            .with_held_tenants(held)
+            .expect("held tenants");
+        decode(
+            Subcommand::Sign {
+                message_stdin: true,
+            },
+            &context,
+            &message,
+        )
+    };
+    let held = Refusal::Publish(PublishFault::HeldTenant {
+        tenant: Quoted::new(TENANT),
+    });
+    let mut rows = Rows::default();
+    rows.is("the policy's tenant", &sign(&[TENANT]).err(), &Some(held));
+    rows.holds("another tenant", sign(&[OTHER_TENANT]).is_ok());
+    rows.end();
+}
+
+#[test]
+fn a_held_tenant_that_is_not_a_lower_case_uuid_refuses_the_whole_list() {
+    let world = World::new();
+    let bad = [
+        ("in upper case", TENANT.to_uppercase()),
+        ("1 byte short", TENANT[..TENANT.len() - 1].to_owned()),
+    ];
+    let mut rows = Rows::default();
+    for (name, tenant) in &bad {
+        let got = world
+            .first_context()
+            .with_held_tenants([OTHER_TENANT, tenant.as_str()])
+            .err();
+        rows.is(name, &got, &Some(Refusal::HeldTenantId));
     }
     rows.end();
 }

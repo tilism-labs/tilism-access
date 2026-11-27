@@ -1,13 +1,12 @@
-package delegatecheck
+package delegatecheck_test
 
 import (
 	"errors"
-	"slices"
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tilism-access/internal/delegatecheck"
+	"github.com/tilism-labs/tilism-access/internal/delegatecheck/delegatechecktest"
 )
 
 const (
@@ -41,12 +40,12 @@ func TestDecodeReadsOnlyACanonicalConfigThatItsChecksAccept(t *testing.T) {
 		{"a field that the type lacks", `{"ci_tokens_file":"/x","rules":[` + oneRule + `]}`, 0},
 		{"a space that is not canonical", `{"rules": [` + oneRule + `]}`, 0},
 		{"a line end after the object", rules + "\n", 0},
-		{"a canonical file 1 byte over the cap", string(canonicalOfSize(t, MaxConfig+1)), 0},
+		{"a canonical file 1 byte over the cap", string(delegatechecktest.ConfigOfSize(t, delegatecheck.MaxConfig+1)), 0},
 		{"not JSON", "rules", 0},
 	} {
 		t.Run(row.name, func(t *testing.T) {
-			c, err := Decode([]byte(row.raw))
-			if (err == nil) != (row.checks > 0) || (err != nil && !errors.Is(err, ErrConfig)) {
+			c, err := delegatecheck.Decode([]byte(row.raw))
+			if (err == nil) != (row.checks > 0) || (err != nil && !errors.Is(err, delegatecheck.ErrConfig)) {
 				t.Fatalf("Decode = %v; want ok = %v and an ErrConfig otherwise", err, row.checks > 0)
 			}
 			if err != nil {
@@ -55,44 +54,18 @@ func TestDecodeReadsOnlyACanonicalConfigThatItsChecksAccept(t *testing.T) {
 				}
 				return
 			}
-			if checks, err := Checks(c); err != nil || len(checks) != row.checks {
+			if checks, err := delegatecheck.Checks(c); err != nil || len(checks) != row.checks {
 				t.Errorf("Checks = %d checks, %v; want %d", len(checks), err, row.checks)
 			}
-			if b, err := Encode(c); err != nil || string(b) != row.raw {
+			if b, err := delegatecheck.Encode(c); err != nil || string(b) != row.raw {
 				t.Errorf("Encode = %q, %v; want the file's own bytes", b, err)
 			}
 		})
 	}
 }
 
-func canonicalOfSize(t *testing.T, size int) []byte {
-	t.Helper()
-	dense := RuleConfig{Agent: "a", Host: "h", Account: "b", MaxTTL: "1m", Commands: strings.Split(strings.Repeat("c,", maxCommands), ",")[:maxCommands]}
-	encode := func(c Config) []byte {
-		b, err := canon.Encode(&c)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return b
-	}
-	var c Config
-	for len(encode(Config{Rules: append(slices.Clone(c.Rules), dense)})) <= size {
-		c.Rules = append(slices.Clone(c.Rules), dense)
-	}
-	c.Rules[0].Commands = slices.Clone(c.Rules[0].Commands)
-	for i, left := 0, size-len(encode(c)); left > 0; i++ {
-		grow := min(left, policydoc.MaxCommand-len(c.Rules[0].Commands[i]))
-		c.Rules[0].Commands[i] += strings.Repeat("c", grow)
-		left -= grow
-	}
-	if b := encode(c); len(b) != size {
-		t.Fatalf("the config is %d bytes, want %d", len(b), size)
-	}
-	return encode(c)
-}
-
 func TestEncodeRefusesAConfigThatDecodeWouldRefuse(t *testing.T) {
-	if b, err := Encode(Config{}); !errors.Is(err, ErrConfig) || b != nil {
+	if b, err := delegatecheck.Encode(delegatecheck.Config{}); !errors.Is(err, delegatecheck.ErrConfig) || b != nil {
 		t.Errorf("Encode of a config with no rules = %q, %v; want an ErrConfig and no bytes", b, err)
 	}
 }

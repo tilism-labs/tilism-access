@@ -5,6 +5,7 @@ package cmd
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 
 	"golang.org/x/crypto/ssh"
@@ -42,6 +43,70 @@ func (h *host) delegateKey(ctx context.Context) (key ssh.PublicKey, issuer strin
 	}
 	issuer, err = h.ekIssuer()
 	return key, issuer, err
+}
+
+var errRolledBackRotation = errors.New("this server is rolled back, so it makes no delegate key until enroll runs again")
+
+// newDelegateKey writes the key set once, before it answers, so that the answer never names a key that was not written.
+// Each refusal leaves the set as it was.
+func newDelegateKey(ctx context.Context, e Env, args []string) error {
+	if err := flags(flag.NewFlagSet("new-delegate-key", flag.ContinueOnError), args); err != nil {
+		return err
+	}
+	h, err := openHost(ctx, e)
+	if err != nil {
+		return err
+	}
+	defer h.close()
+	unlock, err := h.store.Lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = unlock() }()
+	if _, err := h.store.Enrolment(ctx); err != nil {
+		return err
+	}
+	switch off, err := h.store.RolledBack(ctx); {
+	case err != nil:
+		return err
+	case off:
+		return errRolledBackRotation
+	}
+	facts, err := e.Facts()
+	if err != nil {
+		return err
+	}
+	hostPub, err := sshdHostKey(facts.HostPub)
+	if err != nil {
+		return err
+	}
+	reportSigner, err := loadReportKey(e.Paths.Etc)
+	if err != nil {
+		return fmt.Errorf("the report key: %w", err)
+	}
+	held, _, err := h.store.DelegateKeys(ctx)
+	if err != nil {
+		return err
+	}
+	named, err := h.store.NamedDelegateKeys(ctx, held)
+	if err != nil {
+		return err
+	}
+	set, key, err := delegatekey.Rotate(ctx, h.e.TPM, held, named, h.e.Clock())
+	switch {
+	case errors.Is(err, tpmkey.ErrNoTPM):
+		return fmt.Errorf("this server has no TPM, so it can't hold a delegate key: %w", err)
+	case err != nil:
+		return fmt.Errorf("the TPM failed, or the server holds no room for a delegate key: %w", err)
+	}
+	issuer, err := h.ekIssuer()
+	if err != nil {
+		return err
+	}
+	if err := h.store.SetDelegateKeys(ctx, set); err != nil {
+		return err
+	}
+	return answerEnrolled(e, hostanchor.Enrolled{HostPub: hostPub, ReportPub: reportSigner.PublicKey(), DelegatePub: key, EKIssuer: issuer})
 }
 
 // ekIssuer is "" with a note when the TPM holds no certificate or its issuer fails [hostanchor.ValidIssuer], so that an

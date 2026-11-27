@@ -36,7 +36,7 @@ func TestNewRulesRefusesAConfigThatWouldMatchMoreThanTheOwnerWrote(t *testing.T)
 		{name: "a max_ttl over the longest certificate", cfg: with(func(c *RuleConfig) { c.MaxTTL = "24h1s" })},
 		{name: "a command that no document can name", cfg: with(func(c *RuleConfig) { c.Commands = []string{"id", ""} })},
 		{name: "257 rules", cfg: slices.Repeat([]RuleConfig{matching}, maxRules+1)},
-		{name: "a rule of 65 commands", cfg: with(func(c *RuleConfig) { c.Commands = slices.Repeat([]string{"id"}, maxCommands+1) })},
+		{name: "a rule of 65 commands", cfg: with(func(c *RuleConfig) { c.Commands = slices.Repeat([]string{"id"}, MaxCommands+1) })},
 		{name: "a bad rule after a good one", cfg: []RuleConfig{matching, {Agent: "agent-m"}}},
 	} {
 		t.Run(row.name, func(t *testing.T) {

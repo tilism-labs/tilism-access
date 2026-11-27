@@ -10,11 +10,11 @@ import (
 const MaxConfig = 64 << 10
 
 const (
-	// maxRules and maxCommands are the max of Config.Rules's and RuleConfig.Commands's tags, since a tag takes no constant.
-	// [NewRules] enforces both for both readers of a config.
+	// maxRules and MaxCommands are the max of Config.Rules's and RuleConfig.Commands's tags, since a tag takes no constant.
+	// [NewRules] enforces both, and the tags bound what the canonical decoder holds.
 	maxRules      = 256
-	maxCommands   = 64
-	valuesPerRule = 1 + 4 + 1 + maxCommands
+	MaxCommands   = 64
+	valuesPerRule = 1 + 4 + 1 + MaxCommands
 )
 
 // limits are canon's caps for a config: a command is written in at most twice its 200 bytes when each byte needs an

@@ -9,10 +9,10 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
 
 	"github.com/tilism-labs/tilism-access/internal/delegatecheck"
+	"github.com/tilism-labs/tilism-access/internal/delegatecheck/delegatechecktest"
 	"github.com/tilism-labs/tilism-access/internal/host/rootowned"
 	"github.com/tilism-labs/tilism-access/internal/host/rootowned/rootownedtest"
 	"github.com/tilism-labs/tilism-access/internal/host/runner/runnertest"
@@ -38,25 +38,6 @@ func encoded(t *testing.T, c delegatecheck.Config) []byte {
 		t.Fatal(err)
 	}
 	return b
-}
-
-func fullConfig(t *testing.T, size int) []byte {
-	t.Helper()
-	dense := delegatecheck.RuleConfig{Agent: "a", Host: "h", Account: "b", MaxTTL: "1m", Commands: strings.Split(strings.Repeat("c,", 64), ",")[:64]}
-	of := func(n int) delegatecheck.Config {
-		c := delegatecheck.Config{}
-		for range n {
-			c.Rules = append(c.Rules, dense)
-		}
-		return c
-	}
-	one, two := len(encoded(t, of(1))), len(encoded(t, of(2)))
-	c := of(1 + (size-one)/(two-one))
-	c.Rules[0].Agent += strings.Repeat("a", size-len(encoded(t, c)))
-	if b := encoded(t, c); len(b) != size {
-		t.Fatalf("the config is %d bytes, want %d", len(b), size)
-	}
-	return encoded(t, c)
 }
 
 func put(t *testing.T, raw []byte, mode os.FileMode) string {
@@ -86,7 +67,9 @@ func TestLoadTellsAMissingFileFromOneThatCannotBeUsed(t *testing.T) {
 		ok      bool
 	}{
 		{name: "a file that someone root trusts wrote", etc: func(t *testing.T) string { return put(t, good, 0o600) }, ok: true},
-		{name: "a file of exactly the cap", etc: func(t *testing.T) string { return put(t, fullConfig(t, delegatecheck.MaxConfig), 0o600) }, ok: true},
+		{name: "a file of exactly the cap", etc: func(t *testing.T) string {
+			return put(t, delegatechecktest.ConfigOfSize(t, delegatecheck.MaxConfig), 0o600)
+		}, ok: true},
 		{name: "no file", etc: func(t *testing.T) string { return put(t, nil, 0) }, missing: true},
 		{name: "a file that the group may write", etc: func(t *testing.T) string { return put(t, good, 0o664) }},
 		{name: "a file that is not a config", etc: func(t *testing.T) string { return put(t, []byte(`{"rules":[]}`), 0o600) }},

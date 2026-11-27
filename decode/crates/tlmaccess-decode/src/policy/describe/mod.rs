@@ -21,7 +21,7 @@
 //!
 //! A document with no stored policy is described in full whatever its version, unless the context holds the tenant ID that
 //! this device is enrolled in and the document is for another tenant, which is refused before any prompt. Only version 1
-//! is held to the rule of a first document, and a later version is said to be set by a head that this machine has not
+//! is held to the rule of a first document, and a later version is said to be set by a version that this device has not
 //! seen.
 
 mod agents;
@@ -83,18 +83,22 @@ pub(crate) fn changed(old: &Doc, new: &Doc) -> Changed {
 /// # Errors
 ///
 /// [`Refusal::PolicyOutsideBatch`] for any message when the helper answers `seal-pub` ([`Context::with_seal_pub`]),
-/// [`Refusal::Policy`] for a message that is not a policy document that the reader accepts, [`Refusal::StoredPolicy`]
-/// for a stored policy that is not what its head says, and [`Refusal::Chain`] for a document that does not follow the
-/// stored policy or that has expired.
+/// [`Refusal::Policy`] for a message that is not a policy document that the reader accepts,
+/// [`PublishFault::HeldTenant`](crate::PublishFault::HeldTenant) for a version 1 of a held tenant (signer.md, "`sign
+/// --message-stdin`"), [`Refusal::StoredPolicy`] for a stored policy that is not what its head says, and
+/// [`Refusal::Chain`] for a document that does not follow the stored policy or that has expired.
 pub(crate) fn describe(context: &Context, request: &Request<'_>) -> Result<Decoded, Refusal> {
     if context.seal_pub().is_some() {
         return Err(Refusal::PolicyOutsideBatch);
     }
     let next = Policy::parse(request.namespace, request.message)?;
+    if next.doc().version == FIRST_VERSION {
+        context.refuse_held_tenant(&next.doc().tenant)?;
+    }
     let stored = context.policy.as_ref().map(Stored::open).transpose()?;
     let described = describe_against(context, &next, request.message, stored.as_ref())?;
     Ok(decoded(NAMESPACE, request, described.description)
-        .with_policy_head(described.head)
+        .with_policy_head(described.head, &next.doc().tenant)
         .with_agent_keys(described.agent_keys))
 }
 

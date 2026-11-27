@@ -58,6 +58,34 @@ func TestNextSourcesCarriesTheStagedReadKeyOfARecoveredDevice(t *testing.T) {
 	}
 }
 
+func TestEditsBeyondKeysIgnoresTheFieldsThatTheHeadAndTheStateFill(t *testing.T) {
+	_, head := compileFile(t, "hosts: {}\n", nil)
+	tests := []struct {
+		name string
+		edit func(*policydoc.Doc)
+		want bool
+	}{
+		{"the 6 filled fields differ", func(d *policydoc.Doc) {
+			d.Version, d.Previous, d.Expires = head.Version+1, "sha256:"+strings.Repeat("ee", 32), head.Expires+3600
+			d.AdminKeys = policydoc.NewList(policydoc.AdminKey{Key: keyN(t, 60), Label: "tablet", Kind: "software"})
+			d.AdminThreshold = 1
+			d.ReadKeys = policydoc.NewList(policydoc.ReadKey{Key: keyN(t, 61), Device: "tablet"})
+		}, false},
+		{"the routine CA moved", func(d *policydoc.Doc) { d.RoutineCA = keyN(t, 62) }, true},
+		{"the narrowing key has another value", func(d *policydoc.Doc) { d.NarrowingKey = keyN(t, 63) }, true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			next := head
+			tc.edit(&next)
+			got, err := EditsBeyondKeys(head, next)
+			if err != nil || got != tc.want {
+				t.Errorf("EditsBeyondKeys = %v, %v, want %v", got, err, tc.want)
+			}
+		})
+	}
+}
+
 func TestThePolicyAfterAHeadCarriesWhatThisVersionNeverWrites(t *testing.T) {
 	revoked := []string{keyN(t, 41) + " old-web1", keyN(t, 40)}
 	const console = "https://console.example.test"

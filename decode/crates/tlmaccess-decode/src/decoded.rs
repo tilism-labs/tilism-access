@@ -74,7 +74,7 @@ impl AgentKey {
 pub struct Decoded {
     description: Description,
     to_sign: Vec<ToSign>,
-    policy_head: Option<PolicyHead>,
+    policy: Option<(PolicyHead, String)>,
     bundles: Vec<(String, BundleHead)>,
     publish_digest: Option<[u8; 32]>,
     host_certs: Option<HostCerts>,
@@ -87,7 +87,7 @@ impl Decoded {
         Self {
             description,
             to_sign: vec![to_sign],
-            policy_head: None,
+            policy: None,
             agent_keys: Vec::new(),
             bundles: Vec::new(),
             publish_digest: None,
@@ -95,10 +95,12 @@ impl Decoded {
         }
     }
 
-    /// The same request, which also tells the app what to store as the policy once the signature is made. Only the
-    /// describer of policy documents and the describer of a publish call it.
-    pub(crate) fn with_policy_head(mut self, head: PolicyHead) -> Self {
-        self.policy_head = Some(head);
+    /// The same request, which also tells the app what to store as the policy once the signature is made, and the
+    /// `tenant` of the document that the head holds, which the caller read from that document. Only the describer of
+    /// policy documents and the describer of a publish call it. The head and its tenant are 1 field, so that
+    /// [`Decoded::policy_tenant`] is `Some` exactly when [`Decoded::policy_head`] is.
+    pub(crate) fn with_policy_head(mut self, head: PolicyHead, tenant: &str) -> Self {
+        self.policy = Some((head, tenant.to_owned()));
         self
     }
 
@@ -122,7 +124,7 @@ impl Decoded {
         Self {
             description,
             to_sign,
-            policy_head: None,
+            policy: None,
             agent_keys: Vec::new(),
             bundles: Vec::new(),
             publish_digest: None,
@@ -154,7 +156,17 @@ impl Decoded {
     /// request. The app checks it against the head it holds before it signs (no policy goes back to a lower version).
     #[must_use]
     pub fn policy_head(&self) -> Option<&PolicyHead> {
-        self.policy_head.as_ref()
+        self.policy.as_ref().map(|(head, _)| head)
+    }
+
+    /// The `tenant` of the document that [`Decoded::policy_head`] holds, so that the app parses no policy to add the
+    /// tenant to its held tenants ([`crate::Context::with_held_tenants`]). It is `Some` exactly when the head is. The
+    /// app adds it with the store of the head, except for a version 1 that the helper signed with no baseline before
+    /// it, which is the 1 baseline that the held tenants leave out. The rule is on `Decoded::policy_tenant` of the
+    /// `tlmaccess-decode-ffi` crate, which is the type that the app reads.
+    #[must_use]
+    pub fn policy_tenant(&self) -> Option<&str> {
+        self.policy.as_ref().map(|(_, tenant)| tenant.as_str())
     }
 
     /// For a policy that the request signs or approves, each agent whose key the policy adds or replaces against the

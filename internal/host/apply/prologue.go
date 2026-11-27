@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/tilism-labs/tilism-access/internal/host/generation"
 	"github.com/tilism-labs/tilism-access/internal/host/render"
@@ -53,7 +54,8 @@ func (p *Pipeline) prologue(ctx context.Context, t Trigger) error {
 
 // epilogue probes a change armed with no window that this run could not confirm, then checks the deadline and the confirm
 // again. A probe step that fails ends the epilogue, since the deadline check would revert a change that the probe may have
-// passed.
+// passed. The delegate keys are pruned last, against the documents that stay, and a prune that fails is danger and never
+// the run's error.
 func (p *Pipeline) epilogue(ctx context.Context) error {
 	if err := p.probeArmed(ctx); err != nil {
 		return err
@@ -61,7 +63,23 @@ func (p *Pipeline) epilogue(ctx context.Context) error {
 	if err := p.revertDue(ctx, Trigger{}); err != nil {
 		return err
 	}
-	return p.finishConfirm(ctx)
+	if err := p.finishConfirm(ctx); err != nil {
+		return err
+	}
+	p.pruneDelegateKeys(ctx)
+	return nil
+}
+
+// pruneDelegateKeys destroys the delegate keys that no document names and that do not wait, and says which by fingerprint,
+// never by key, so that a key that went wrongly is traced from the status.
+func (p *Pipeline) pruneDelegateKeys(ctx context.Context) {
+	gone, err := p.cfg.Store.PruneDelegateKeys(ctx)
+	if err != nil {
+		p.danger("the delegate keys that no document names are not pruned, so every key stays until a run can read the state: " + err.Error())
+	}
+	if len(gone) > 0 {
+		p.danger(fmt.Sprintf("the run destroyed %d delegate keys that no document names, by fingerprint: %s", len(gone), strings.Join(gone, ", ")))
+	}
 }
 
 // settle resolves the document that applying.json stages: one that went live is recorded, or probed when it is a first

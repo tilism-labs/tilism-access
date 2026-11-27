@@ -111,6 +111,9 @@ pub enum PublishFault {
     /// admin key `label` of kind `recovery` (signer.md, "`sign-first-publish`", step 2). A recovery key is the owner's
     /// offline key, and a device key listed as one would let this device alone meet a recovery count.
     HelperKeyRecovery { label: Quoted },
+    /// The policy of `sign-first-publish` is for the held tenant `tenant`, whose chain may hold this device's key
+    /// (signer.md, "`sign-first-publish`", step 2). Its first baseline comes by a device invite, a recovery or a move.
+    HeldTenant { tenant: Quoted },
 }
 
 impl From<Shortfall> for PublishFault {
@@ -216,6 +219,10 @@ impl fmt::Display for PublishFault {
             Self::HelperKeyRecovery { label } => write!(
                 f,
                 "the policy lists this device's key as the recovery key {label}, and a recovery key is the owner's offline key, so this device alone would meet a recovery count"
+            ),
+            Self::HeldTenant { tenant } => write!(
+                f,
+                "this device has held the account {tenant}, whose chain may hold this device's key, and a device whose key an account already holds takes its first baseline by a device invite, a recovery or a move"
             ),
             Self::RecoveryAnchorHeld { call } => write!(
                 f,

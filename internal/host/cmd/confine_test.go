@@ -50,6 +50,8 @@ func TestARootVerbRunsUnderSystemdRunOnlyWhereItMust(t *testing.T) {
 			cgroup: session, have: both, code: exitUsage, inErr: "Usage: tlmaccess-apply receive"},
 		{name: "write-delegate-config with an argument is refused before the confining parent reads the config", args: []string{"write-delegate-config", "extra"},
 			stdin: oneRuleFile, systemd: true, cgroup: session, have: both, code: exitUsage, inErr: "Usage: tlmaccess-apply write-delegate-config"},
+		{name: "anchor-policy with an argument is refused before the confining parent reads the anchor", args: []string{"anchor-policy", "extra"},
+			stdin: "an anchor", systemd: true, cgroup: session, have: both, code: exitUsage, inErr: "Usage: tlmaccess-apply anchor-policy"},
 		{name: "verify-release keeps the host's /tmp", args: []string{"verify-release", "/srv/release"}, systemd: true, cgroup: session, have: both,
 			code: 7, shot: true, inLog: []string{`"-p" "ProtectSystem=strict"`}, notInLog: []string{"PrivateTmp"}},
 		{name: "install-units is never confined", args: []string{"install-units"}, systemd: true, cgroup: session, have: both, here: true},
@@ -151,6 +153,7 @@ func TestTheOneShotStdinCapsAreWhatTheirVerbsRead(t *testing.T) {
 		{"enroll", runner.OneShotStdinMax, hostanchor.MaxSize, "hostanchor.MaxSize"},
 		{"receive", runner.ReceiveStdinMax, wire.MaxPush, "wire.MaxPush"},
 		{"write-delegate-config", runner.DelegateConfigStdinMax, delegatecheck.MaxConfig, "delegatecheck.MaxConfig"},
+		{"anchor-policy", runner.PolicyAnchorStdinMax, hostanchor.MaxPolicyAnchor, "hostanchor.MaxPolicyAnchor"},
 	} {
 		if c.runnerCap != c.decoderCap {
 			t.Errorf("the runner's cap for %s is %d, and %s is %d; want them equal", c.verb, c.runnerCap, c.decoderOwner, c.decoderCap)

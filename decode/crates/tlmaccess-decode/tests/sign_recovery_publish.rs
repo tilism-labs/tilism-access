@@ -174,8 +174,11 @@ fn a_recovery_publish_is_described_once_and_signs_the_pair_alone() {
     let kit = Kit::new();
     let request = kit.v2();
     let counted = Counted::new(Verdict::Good);
-    let context =
-        Context::new(KeyRole::Admin, &kit.admin().key(), NOW).with_second_verifier(counted.clone());
+    // The policy's tenant is held, because a recovery publish of a held tenant is the remedy for it and still signs.
+    let context = Context::new(KeyRole::Admin, &kit.admin().key(), NOW)
+        .with_second_verifier(counted.clone())
+        .with_held_tenants([TENANT])
+        .expect("held tenants");
     // A signature by a key that the policy does not trust is ignored, and costs no second check.
     let stdin = signed_by(&request, &[&kit.outsider, &kit.recovery]);
 
@@ -223,9 +226,9 @@ fn a_recovery_publish_is_described_once_and_signs_the_pair_alone() {
     let keys = format!(
         concat!(
             "The key list names the admin keys laptop ({laptop}) and phone ({phone}) and the read keys of the devices ",
-            "phone ({read}, no seal key). It also names the recovery keys backup-1 ({recovery}, signed this publish). Check that ",
-            "{tenant} is the account that you are recovering, because a recovery publish of another account can name ",
-            "your labels. This device can't tell whether this publish changes the account's recovery keys, so check ",
+            "phone ({read}, no seal key). It also names the recovery keys backup-1 ({recovery}, signed this policy). Check that ",
+            "{tenant} is the account that you are recovering, because a recovery policy of another account can name ",
+            "your labels. This device can't tell whether this policy changes the account's recovery keys, so check ",
             "them against your own record of them, such as each recovery key file's .pub."
         ),
         laptop = fingerprint(ADMIN_1),
@@ -558,7 +561,7 @@ fn the_approval_marks_each_recovery_key_by_whether_its_signature_was_accepted() 
         .expect("a recovery publish that 1 of its 2 recovery keys signed");
     let change = decoded.description().change().unwrap_or_default();
     let marks = format!(
-        "It also names the recovery keys laptop ({}, did not sign it) and backup-1 ({}, signed this publish).",
+        "It also names the recovery keys laptop ({}, did not sign it) and backup-1 ({}, signed this policy).",
         fingerprint(&spare),
         fingerprint(&kit.recovery.line())
     );

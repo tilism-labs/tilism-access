@@ -1,5 +1,6 @@
-// Package hostanswer is what tlmaccess-apply's one-shot verbs print on standard output and the owner's tool reads back, so that a format has 1 owner and the 2 sides cannot drift. It links
-// only canon, because the owner's tool may not link the host's packages.
+// Package hostanswer is what tlmaccess-apply's one-shot verbs print on standard output and the owner's tool reads back, so
+// that a format has 1 owner and the 2 sides cannot drift. It links only canon and names, because the owner's tool may not
+// link the host's packages.
 package hostanswer
 
 import (
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tilism-access/internal/names"
 )
 
 const (
@@ -64,13 +66,27 @@ type DelegateConfig struct {
 	V     uint64 `bundle:"v"`
 }
 
+// PolicyAnchored is the answer of `tlmaccess-apply anchor-policy`: the version and hash of the anchor that the host
+// read back after writing it, which `host add` holds to what it sent.
+type PolicyAnchored struct {
+	Hash    string `bundle:"hash"`
+	V       uint64 `bundle:"v"`
+	Version uint64 `bundle:"version"`
+}
+
 var limits = canon.Limits{MaxBytes: MaxAnswer - 1, MaxDepth: 1, MaxKey: len("rolled_back"), MaxString: maxVersion,
 	MaxEntries: 4, MaxValues: 5, MaxHeld: 4 << 10}
+
+var policyAnchoredLimits = func() canon.Limits {
+	l := limits
+	l.MaxString = len("sha256:") + 64
+	return l
+}()
 
 // DecodeRolledBack reads what a host printed as the answer of rollback, strictly: canonical JSON and 1 line end, at most
 // MaxAnswer with the line end, the 3 fields and no others, v 1, and exactly 1 of pending and rolled_back true.
 func DecodeRolledBack(stdout []byte) (RolledBack, error) {
-	return decode(stdout, func(a RolledBack) error {
+	return decode(stdout, limits, func(a RolledBack) error {
 		switch {
 		case a.V != 1:
 			return errors.New("v is not 1")
@@ -85,7 +101,7 @@ func DecodeRolledBack(stdout []byte) (RolledBack, error) {
 // version is 1 to 64 bytes of printable ASCII with no space, so that a caller prints it without quoting, and started is not
 // negative.
 func DecodeLiveness(stdout []byte) (Liveness, error) {
-	return decode(stdout, func(a Liveness) error {
+	return decode(stdout, limits, func(a Liveness) error {
 		switch {
 		case a.V != 1:
 			return errors.New("v is not 1")
@@ -101,7 +117,7 @@ func DecodeLiveness(stdout []byte) (Liveness, error) {
 // DecodeDelegateConfig reads the answer of write-delegate-config with the rules of [DecodeRolledBack]. A file with no
 // rules is never one that the host wrote.
 func DecodeDelegateConfig(stdout []byte) (DelegateConfig, error) {
-	return decode(stdout, func(a DelegateConfig) error {
+	return decode(stdout, limits, func(a DelegateConfig) error {
 		switch {
 		case a.V != 1:
 			return errors.New("v is not 1")
@@ -112,13 +128,29 @@ func DecodeDelegateConfig(stdout []byte) (DelegateConfig, error) {
 	})
 }
 
-func decode[T any](stdout []byte, check func(T) error) (T, error) {
+// DecodePolicyAnchored reads the answer of anchor-policy with the rules of [DecodeRolledBack]. The version is not 0 and
+// the hash is a document hash, since the host never stores an anchor that names no document.
+func DecodePolicyAnchored(stdout []byte) (PolicyAnchored, error) {
+	return decode(stdout, policyAnchoredLimits, func(a PolicyAnchored) error {
+		switch {
+		case a.V != 1:
+			return errors.New("v is not 1")
+		case a.Version == 0:
+			return errors.New("the anchor names no version")
+		case !names.ValidPreviousHash(a.Hash):
+			return errors.New("hash is not sha256: and 64 lower-case hex digits")
+		}
+		return nil
+	})
+}
+
+func decode[T any](stdout []byte, lim canon.Limits, check func(T) error) (T, error) {
 	var zero T
 	line, ok := bytes.CutSuffix(stdout, []byte("\n"))
 	if !ok || len(stdout) > MaxAnswer {
 		return zero, fmt.Errorf("%w: it is not 1 line of at most %d bytes", ErrNotAnswer, MaxAnswer)
 	}
-	a, err := canon.DecodeChecked(line, limits, check)
+	a, err := canon.DecodeChecked(line, lim, check)
 	if err != nil {
 		return zero, fmt.Errorf("%w: %w", ErrNotAnswer, err)
 	}

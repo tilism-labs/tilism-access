@@ -73,20 +73,24 @@ pub(crate) fn check(
 /// policy gives, so it names exactly the policy's admin keys and read keys. No signature count is held, because a first
 /// document has no head to take it from. A context with no enrolled tenant holds the policy to none, because signer.md
 /// does not require a Mac to be enrolled before a first publish. When the helper answers `seal-pub`, the policy gives
-/// this device's own read key the answer as its `seal_key` (signer.md, "`sign-first-publish`", step 3).
+/// this device's own read key the answer as its `seal_key` (signer.md, "`sign-first-publish`", step 3). A policy of a
+/// held tenant is refused before its keys are read (signer.md, step 2), because the chain of that tenant may hold this
+/// device's key, and a first baseline would let the host key documents of this request count there.
 ///
 /// # Errors
 ///
-/// [`PublishFault::NotFirst`] for a policy at another version, [`PublishFault::HelperKeyRecovery`] for one that lists
-/// the call's key as a recovery key, [`Refusal::OwnKeyNotAdmin`] for one that does not list the call's key, [`Refusal::Chain`] for one for another tenant than the enrolled one or one that has expired,
-/// [`PublishFault::SealKeyNotAnswered`] for one whose own seal key is not the answer, and the refusal of the reader of
-/// each document for a document that it does not accept.
+/// [`PublishFault::NotFirst`] for a policy at another version, [`PublishFault::HeldTenant`] for one of a held tenant,
+/// [`PublishFault::HelperKeyRecovery`] for one that lists the call's key as a recovery key, [`Refusal::OwnKeyNotAdmin`]
+/// for one that does not list the call's key, [`Refusal::Chain`] for one for another tenant than the enrolled one or
+/// one that has expired, [`PublishFault::SealKeyNotAnswered`] for one whose own seal key is not the answer, and the
+/// refusal of the reader of each document for a document that it does not accept.
 pub(super) fn check_first(context: &Context, request: &Publish<'_>) -> Result<Checked, Refusal> {
     let policy = read_policy(&request.policy)?;
     let version = policy.doc().version;
     if version != FIRST_VERSION {
         return Err(Refusal::Publish(PublishFault::NotFirst { version }));
     }
+    context.refuse_held_tenant(&policy.doc().tenant)?;
     hold_not_recovery_key(context, policy.doc())?;
     let described = describe_against(context, &policy, request.policy.message, None)?;
     hold_seal_key(context, None, policy.doc())?;

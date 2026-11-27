@@ -55,8 +55,8 @@ func NewRules(cfg []RuleConfig) (*Rules, error) {
 			return nil, fmt.Errorf("%w: rules[%d] needs an agent, a host and an account", ErrConfig, i)
 		case ttl < policydoc.MinTTL*time.Second || ttl > policydoc.MaxTTL*time.Second:
 			return nil, fmt.Errorf("%w: rules[%d].max_ttl is not a duration from %ds to %ds", ErrConfig, i, policydoc.MinTTL, policydoc.MaxTTL)
-		case len(c.Commands) > maxCommands:
-			return nil, fmt.Errorf("%w: rules[%d].commands holds more than %d commands", ErrConfig, i, maxCommands)
+		case len(c.Commands) > MaxCommands:
+			return nil, fmt.Errorf("%w: rules[%d].commands holds more than %d commands", ErrConfig, i, MaxCommands)
 		case slices.ContainsFunc(c.Commands, func(s string) bool { return !policydoc.ValidCommand(s) }):
 			return nil, fmt.Errorf("%w: rules[%d].commands holds a command that no document can name", ErrConfig, i)
 		}

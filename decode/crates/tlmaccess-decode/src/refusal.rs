@@ -443,6 +443,9 @@ pub enum Refusal {
     /// The tenant ID that the caller gave as this device's own is not a UUID of 36 bytes in lower case, so no token
     /// can be held to it.
     TenantId,
+    /// A held tenant that the caller gave is not a UUID of 36 bytes in lower case, so the list of held tenants cannot
+    /// be trusted. It echoes no input, and it never becomes a shorter list.
+    HeldTenantId,
     /// The message is not a policy document that the reader accepts.
     Policy(policy::Fault),
     /// The stored policy that the message would be described against cannot be trusted as a baseline.
@@ -549,6 +552,10 @@ impl fmt::Display for Cause<'_> {
 }
 
 impl Refusal {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "1 arm per refusal and no catch-all, so that a new refusal has to choose its text"
+    )]
     fn write_cause(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::EmptyInput => f.write_str("stdin is empty"),
@@ -599,6 +606,9 @@ impl Refusal {
             }
             Self::TenantId => {
                 f.write_str("the tenant ID of this device is not a UUID of 36 bytes in lower case")
+            }
+            Self::HeldTenantId => {
+                f.write_str("a held tenant of this device is not a UUID of 36 bytes in lower case")
             }
             Self::Policy(fault) => write!(f, "the policy document is refused as {fault}"),
             Self::StoredPolicy(fault) => write!(f, "the stored policy is refused: {fault}"),

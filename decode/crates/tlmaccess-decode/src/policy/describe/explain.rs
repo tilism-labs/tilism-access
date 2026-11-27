@@ -64,7 +64,7 @@ fn reason(facts: &Facts<'_>) -> Text {
         }
     };
     Text::join([
-        Text::fixed("publish policy version "),
+        Text::fixed("apply policy version "),
         number(facts.doc.version),
         ending,
     ])
@@ -73,7 +73,7 @@ fn reason(facts: &Facts<'_>) -> Text {
 fn headline(facts: &Facts<'_>) -> Text {
     let doc = facts.doc;
     let start = [
-        Text::fixed("This publishes version "),
+        Text::fixed("This applies version "),
         number(doc.version),
         Text::fixed(" of the policy for "),
         escape(&doc.tenant),
@@ -93,7 +93,7 @@ fn headline(facts: &Facts<'_>) -> Text {
         // Only a first document is checked by its own keys. A later one is checked by the head before it, so what it
         // needs is not in the document, and no count is claimed.
         None => vec![Text::fixed(
-            " in full, because no policy is stored here to compare it with, and the signatures it needs are set by a head that this machine has not seen.",
+            " in full, because no policy is stored here to compare it with, and the signatures it needs are set by a version that this device has not seen.",
         )],
         Some(against) => vec![
             Text::fixed(", "),

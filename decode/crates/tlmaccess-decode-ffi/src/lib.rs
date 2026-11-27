@@ -275,6 +275,7 @@ pub struct Decoded {
     description: Description,
     to_sign: Vec<Arc<ToSign>>,
     policy_head: Option<PolicyHead>,
+    policy_tenant: Option<String>,
     agent_keys: Vec<AgentKey>,
     bundle_heads: Vec<SignedBundle>,
     publish_digest: Option<Vec<u8>>,
@@ -300,6 +301,22 @@ impl Decoded {
     #[must_use]
     pub fn policy_head(&self) -> Option<PolicyHead> {
         self.policy_head.clone()
+    }
+
+    /// The `tenant` of the document that [`Decoded::policy_head`] holds, and `Some` exactly when that is, so that the
+    /// app parses no policy to add a held tenant (see `held_tenants` of [`decode`]).
+    ///
+    /// This is the 1 statement of which stores add a held tenant. The app adds the tenant in the same step as every
+    /// store of a baseline or an anchor: of the head of a `sign-recovery-publish`, a `sign-move-publish` or a
+    /// `sign-publish`, of a version that [`follow`] or [`follow_anchor`] took, and of an anchor. It adds none for a
+    /// version 1 that the helper signed with no baseline before it, because that is the 1 baseline that the held
+    /// tenants leave out (signer.md, "Notation"), and it is stored as [`BaselineOrigin::Signed`] with `before: None`. A
+    /// `sign-first-publish` signs one, and so does a plain `sign --message-stdin` of a version 1 when nothing is
+    /// stored, which signer.md allows because it is the helper's own signed version 1. The Mac app always gives
+    /// `seal_pub`, with which a plain `sign` of a policy is refused, so it stores only the first of the 2.
+    #[must_use]
+    pub fn policy_tenant(&self) -> Option<String> {
+        self.policy_tenant.clone()
     }
 
     /// For a policy that the request signs or approves, each agent whose key the policy adds or replaces against the
@@ -352,6 +369,7 @@ impl From<&core::Decoded> for Decoded {
                 .map(|to_sign| Arc::new(ToSign::from(to_sign)))
                 .collect(),
             policy_head: decoded.policy_head().map(PolicyHead::from),
+            policy_tenant: decoded.policy_tenant().map(str::to_owned),
             agent_keys: decoded.agent_keys().iter().map(AgentKey::from).collect(),
             bundle_heads: decoded
                 .bundle_heads()
@@ -392,7 +410,14 @@ pub enum Subcommand {
     /// `sign-publish`: the chunks of a publish after the first. Its stdin is read to [`batch_stdin_limit`] bytes.
     SignPublish,
     /// `sign-first-publish`: the same chunks, for a tenant's first publish, which no stored policy precedes. Its stdin is
-    /// read to [`batch_stdin_limit`] bytes.
+    /// read to [`batch_stdin_limit`] bytes. A policy of a held tenant (`held_tenants` of [`decode`]) is refused before any
+    /// prompt.
+    ///
+    /// In 1 step with the store of the baseline, and before it answers any signature line, the app checks again that the
+    /// policy's tenant is still none of its held tenants and that it still holds no anchor and no baseline, and
+    /// otherwise refuses and stores nothing. It stores the answer's policy head as [`BaselineOrigin::Signed`] with
+    /// `before: None` and `matched: false`, and does not add the tenant to its held tenants, because that baseline is
+    /// the 1 that they leave out (signer.md, "Notation").
     SignFirstPublish,
     /// `sign-recovery-publish`: the 4 chunks of `sign-first-publish` and the chunk of the policy's signatures, and nothing
     /// after it. Its stdin is read to [`recovery_stdin_limit`] bytes. It needs the admin key, no anchor, no `policy` or an
@@ -406,7 +431,8 @@ pub enum Subcommand {
     /// stores the decoded head as [`BaselineOrigin::Recovery`] with `matched: false`, in place of any unmatched recovery
     /// baseline and at whatever version, which its no-downgrade rule must allow because nothing verified the baseline
     /// that it replaces. In that same step it drops every grants base that it holds, because each was verified under the
-    /// keys of the baseline that this one replaces (signer.md, "Notation").
+    /// keys of the baseline that this one replaces (signer.md, "Notation"), and adds the answer's
+    /// [`Decoded::policy_tenant`] to its held tenants.
     SignRecoveryPublish,
     /// `sign-host-certs`: the request line, the chunks of the publish that follows and the host certificates. Its stdin is
     /// read to [`batch_stdin_limit`] bytes. A request of another version is [`DecodeError::UnknownCommand`].
@@ -422,12 +448,15 @@ pub enum Subcommand {
     /// anchor and the same baseline as when the call started, still unmatched, and otherwise refuses and stores nothing.
     /// It then stores the answer's policy head as [`BaselineOrigin::Move`] with `matched: false`, in place of what it
     /// held and at whatever version, which its no-downgrade rule must allow, and drops every grants base that it holds,
-    /// because each was verified under the keys of the baseline that the store replaces (signer.md, "Notation"). It
-    /// answers no signature line unless the store succeeded.
+    /// because each was verified under the keys of the baseline that the store replaces (signer.md, "Notation"), and
+    /// adds the answer's [`Decoded::policy_tenant`] to its held tenants in that same step. It answers no signature line
+    /// unless the store succeeded.
     SignMovePublish,
     /// `forget-first-publish <hash>`: `hash` is the argument as the app was given it, and stdin is not read. The answer has
-    /// nothing to sign. When the app clears its baseline on yes, it drops every grants base that it holds in the same
-    /// step, because each was verified under the keys of the baseline that it clears (signer.md, "Notation").
+    /// nothing to sign. Only a version 1 held as [`BaselineOrigin::Signed`] with `before: None` is forgotten, and a
+    /// version 1 held with a `before` is refused, because its tenant is held. When the app clears its baseline on yes, it
+    /// drops every grants base that it holds in the same step, because each was verified under the keys of the baseline
+    /// that it clears (signer.md, "Notation"), and removes no held tenant.
     ForgetFirstPublish {
         hash: String,
     },
@@ -509,9 +538,10 @@ impl From<&core::Refusal> for DecodeError {
 ///
 /// `baseline_origin` is how the app came to hold `policy` (the `origin` of its stored [`Baseline`]). It is given exactly
 /// when `policy` is, and a call with only 1 of them is refused before anything is decoded. `forget-first-publish`
-/// forgets only a recovery or move baseline, matched or not, or a version 1 that this Mac signed and no `follow` has
-/// matched, and refuses one that `follow` took, from the coordinator or from an anchor. While it is
-/// [`BaselineOrigin::Recovery`] or [`BaselineOrigin::Move`] with `matched` false, every subcommand but
+/// forgets only a recovery or move baseline, matched or not, or a version 1 held as [`BaselineOrigin::Signed`] with no
+/// `before` that no `follow` has matched, which is the baseline that `sign-first-publish` stores. It refuses one that
+/// `follow` took, from the coordinator or from an anchor, and a version 1 held with a `before`, whose tenant is held.
+/// While it is [`BaselineOrigin::Recovery`] or [`BaselineOrigin::Move`] with `matched` false, every subcommand but
 /// `forget-first-publish`, [`Subcommand::SignRecoveryPublish`] and [`Subcommand::SignMovePublish`] is refused before
 /// `stdin` is read, whatever the key.
 ///
@@ -525,6 +555,18 @@ impl From<&core::Refusal> for DecodeError {
 /// tenant, and with `None` its tenant is shown and not compared. A device join is never signed while `policy` is
 /// given, because a rerun resends the stored join. With an anchor and no `policy`, a policy document and
 /// `sign-first-publish` are refused, because the first baseline comes only from the anchor, by [`follow_anchor`].
+///
+/// `held_tenants` is the tenant of every anchor that the app has held and of every baseline that it has stored, except a
+/// version 1 that the helper signed with no baseline before it (signer.md, "Notation"; [`Decoded::policy_tenant`] has
+/// the rule), in any order, or empty when it has held none. `sign-first-publish` refuses a policy of a held tenant
+/// before any prompt, because the chain of that tenant may hold this device's key, and so does a plain
+/// `sign --message-stdin` of a version 1 policy of one. The app adds a tenant in the same step as the store that holds
+/// it, and never removes one, whether an anchor lapses, `forget-first-publish` clears a baseline or a later baseline
+/// replaces it. At its migration it adds the tenant of every anchor and baseline that it has stored, except a
+/// [`BaselineOrigin::Signed`] baseline with no `before`, reading a baseline's tenant with [`policy_tenant`]. The app
+/// keeps the held tenants, like its baseline and its anchor, where no other process of the owner's session can write
+/// them (signer.md, "Notation"), because a process that could write them could empty the list and let the helper sign a
+/// second version 1 of a held tenant.
 ///
 /// `seal_pub` is the app's own `seal-pub` answer, the 1 spelling of its seal key's public half, or `None` when the helper
 /// answers `seal-pub` with `unknown command`. With an answer, `sign-publish` and `sign-host-certs` sign only a policy
@@ -553,8 +595,9 @@ impl From<&core::Refusal> for DecodeError {
 /// Returns [`DecodeError::Refused`] for anything the core refuses, for an `own_key` that is not a key line, which the
 /// core refuses as `Refusal::OwnKey`, for a `policy` or a `baseline_origin` whose hash is not 32 bytes, for a `tenant`
 /// that is not a UUID, which is `Refusal::TenantId`, for an `anchor` whose tenant is not a UUID or whose hash is not
-/// 32 bytes, which is `Refusal::Anchor`, for a `seal_pub` that is not the spelling of a `seal_key`, which is
-/// `Refusal::OwnSealKey` and never `None`, for a `now` before 1970, which is `Refusal::Clock`, and
+/// 32 bytes, which is `Refusal::Anchor`, for a `held_tenants` entry that is not a UUID of 36 bytes in lower case, which
+/// is `Refusal::HeldTenantId` and never a shorter list, for a `seal_pub` that is not the spelling of a `seal_key`, which
+/// is `Refusal::OwnSealKey` and never `None`, for a `now` before 1970, which is `Refusal::Clock`, and
 /// for a `bundles` that fails or gives a document whose hash is not 32 bytes, which is `Refusal::BundleStore` and
 /// `Refusal::StoredBundle`, and for a `certificate_record` of a hash that is not 32 bytes, which is
 /// `Refusal::CertificateRecord`.
@@ -575,6 +618,7 @@ pub fn decode(
     baseline_origin: Option<BaselineOrigin>,
     tenant: Option<String>,
     anchor: Option<Anchor>,
+    held_tenants: Vec<String>,
     seal_pub: Option<String>,
     second_verifier: Option<Arc<dyn SecondVerifier>>,
     bundles: Option<Arc<dyn BundleStore>>,
@@ -609,6 +653,9 @@ pub fn decode(
             .map_err(|fault| DecodeError::from(&core::Refusal::Anchor(fault)))?;
         context = context.with_anchor(anchor);
     }
+    context = context
+        .with_held_tenants(held_tenants)
+        .map_err(|refusal| DecodeError::from(&refusal))?;
     if let Some(answer) = seal_pub {
         let answer = core::SealKey::parse(&answer)
             .map_err(|_| DecodeError::from(&core::Refusal::OwnSealKey))?;
@@ -655,7 +702,9 @@ pub enum BaselineOrigin {
     /// A version that `follow` verified.
     Followed,
     /// A version that this Mac signed. `before` is the baseline before it, or `None` for a first policy, and `matched`
-    /// is whether an entry of a `follow` has had its hash since.
+    /// is whether an entry of a `follow` has had its hash since. `before: None` says that it is a version 1 that the
+    /// helper signed with nothing stored before it, because `sign-publish` always stores a `before`. Its tenant is the
+    /// 1 that the held tenants leave out, by the rule of [`Decoded::policy_tenant`].
     Signed {
         before: Option<PolicyHead>,
         matched: bool,
@@ -734,6 +783,9 @@ impl TryFrom<Baseline> for core::follow::Baseline {
 /// The core holds no clock between calls and no state, so 2 rules of signer.md, "`read-token`", are the app's. It drops
 /// the anchor 86,400 seconds after the owner approved it, and it never holds an anchor beside a baseline: it calls
 /// [`follow_anchor`] only while it holds no baseline, and once a baseline came from the anchor it clears the anchor.
+///
+/// The app adds the anchor's `tenant` to its held tenants in 1 step with storing the anchor, and never removes it when
+/// the anchor lapses or a baseline replaces it, because the chain of that tenant may hold this device's key.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct Anchor {
     pub tenant: String,
@@ -962,6 +1014,11 @@ pub struct ReplacedVersion {
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FollowResult {
     pub baseline: Option<Baseline>,
+    /// The `tenant` of the document that `baseline` holds, or `None` when the call never opened the baseline, which is a
+    /// request that fails framing and a baseline that does not open, and then `baseline` is the one that the app gave.
+    /// When the app stores `baseline`, it adds this tenant to its held tenants in the same step, unless the origin is
+    /// [`BaselineOrigin::Signed`] with no `before`, which `sign-first-publish` stored (signer.md, "Notation").
+    pub baseline_tenant: Option<String>,
     pub moved: bool,
     pub crossed: Vec<CrossedVersion>,
     pub replaced: Option<ReplacedVersion>,
@@ -982,6 +1039,7 @@ impl From<&core::follow::Followed> for FollowResult {
     fn from(followed: &core::follow::Followed) -> Self {
         Self {
             baseline: followed.baseline().map(Baseline::from),
+            baseline_tenant: followed.baseline_tenant().map(str::to_owned),
             moved: followed.moved(),
             crossed: followed
                 .crossed()
@@ -1012,6 +1070,10 @@ impl From<&core::follow::Followed> for FollowResult {
 ///
 /// `baseline` is the policy that the app holds, with how it came to hold it, or `None` when it holds none. `stdin` is the
 /// helper's whole input, at most [`follow_stdin_limit`] bytes. `verifier` runs the second check.
+///
+/// When the app stores the result's `baseline`, it adds [`FollowResult::baseline_tenant`] to its held tenants in the
+/// same step, unless the baseline's origin is [`BaselineOrigin::Signed`] with no `before`, which `sign-first-publish`
+/// stored.
 ///
 /// # Errors
 ///
@@ -1044,6 +1106,9 @@ pub fn follow(
 /// baseline at the last entry that passed (signer.md, "`follow`", step 2). Only a result with no `from_anchor`, which is
 /// an empty request or a refusal before the anchor's entry was taken, leaves the app holding its anchor.
 ///
+/// The baseline's origin is [`BaselineOrigin::Followed`], so when the app stores the result's `baseline` it adds
+/// [`FollowResult::baseline_tenant`] to its held tenants in the same step.
+///
 /// # Errors
 ///
 /// [`DecodeError::Refused`] with signer.md's `refusing to follow` for an `anchor` whose tenant is not a UUID or whose
@@ -1063,6 +1128,30 @@ pub fn follow_anchor(
     })?;
     let followed = core::follow::follow_anchor(&anchor, &stdin, &ForeignVerifier(verifier));
     Ok(FollowResult::from(&followed))
+}
+
+/// The `tenant` of the policy that `policy` holds, which the app reads to add the tenant of a baseline that it has
+/// stored to its held tenants, so that it parses no policy. At its migration the app adds the tenant of every anchor and
+/// baseline that it has stored, except a baseline held as [`BaselineOrigin::Signed`] with no `before` (the rule is on
+/// [`Decoded::policy_tenant`]), and reads a baseline's tenant here.
+///
+/// `policy` is opened as a baseline is: its document must be no longer than a document may be, hash to its hash, be a
+/// policy that the reader accepts and be at its version.
+///
+/// A baseline that does not open fails closed. The migration keeps that baseline, adds no tenant for it and does not
+/// finish, and it does not drop the baseline as unusable, because that would lose the tenant. While the app holds it,
+/// `sign-first-publish` refuses whatever the policy (it refuses while any baseline is given, without opening it), and
+/// `forget-first-publish` opens it and refuses with the stored policy's refusal as its cause, so both stay refused for
+/// as long as the app keeps it.
+///
+/// # Errors
+///
+/// [`DecodeError::Refused`] with the text of the stored policy's refusal for a `policy` that does not open, and for one
+/// whose hash is not 32 bytes. It is never an empty tenant.
+#[uniffi::export]
+pub fn policy_tenant(policy: PolicyHead) -> Result<String, DecodeError> {
+    let head = core::PolicyHead::try_from(policy).map_err(|refusal| DecodeError::from(&refusal))?;
+    core::policy::tenant_of(&head).map_err(|refusal| DecodeError::from(&refusal))
 }
 
 /// The most stdin that [`follow`] reads for 1 call, so the app reads it from here and stops at that many bytes plus 1.
@@ -1661,6 +1750,7 @@ mod tests {
             None,
             None,
             None,
+            Vec::new(),
             None,
             None,
             None,
@@ -1683,6 +1773,7 @@ mod tests {
             None,
             None,
             None,
+            Vec::new(),
             Some("B".repeat(87)),
             None,
             None,

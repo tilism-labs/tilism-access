@@ -962,6 +962,37 @@ fn an_entry_at_the_version_of_a_baseline_this_mac_signed_replaces_it_when_it_fol
 }
 
 #[test]
+fn follow_answers_the_tenant_of_the_baseline_that_it_opened_and_none_for_one_it_never_opened() {
+    let chain = Chain::new();
+    let baseline = followed_at(1, &chain.v1);
+    let rows = [
+        (
+            "a walk from the baseline",
+            signed(POLICY, &chain.v2, &[&chain.a]),
+            (Some(TENANT), 2),
+        ),
+        (
+            "a request that fails framing, which leaves the baseline as given",
+            vec![0; FOLLOW_LIMIT + 1],
+            (None, 1),
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (name, request, want) in rows {
+        let followed = follow(Some(&baseline), &request, &accepting);
+        let got = (followed.baseline_tenant(), reached(&followed));
+        if got != want {
+            wrong.push(format!("{name}: got {got:?}, want {want:?}"));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "rows that are wrong:\n{}",
+        wrong.join("\n")
+    );
+}
+
+#[test]
 fn an_entry_at_the_baselines_version_is_a_fork_unless_every_condition_of_the_replacement_holds() {
     let chain = Chain::new();
     let own = policy(

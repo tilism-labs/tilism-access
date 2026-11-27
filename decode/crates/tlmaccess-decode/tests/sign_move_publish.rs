@@ -322,8 +322,11 @@ fn a_move_publish_is_described_once_as_the_move_onto_this_key_and_signs_the_pair
     let policy = kit.moved(&head);
     let request = Kit::request(&policy);
     let counted = Counted::new(Verdict::Good);
-    let context =
-        Context::new(KeyRole::Admin, &kit.helper.key(), NOW).with_second_verifier(counted.clone());
+    // The policy's tenant is held, because a move publish of a held tenant is the remedy for it and still signs.
+    let context = Context::new(KeyRole::Admin, &kit.helper.key(), NOW)
+        .with_second_verifier(counted.clone())
+        .with_held_tenants([TENANT])
+        .expect("held tenants");
     // A signature by a key that the move does not trust is ignored, and costs no second check.
     let stdin = signed_by(&head, &request, &[&kit.outsider, &kit.old]);
 
@@ -371,8 +374,8 @@ fn a_move_publish_is_described_once_as_the_move_onto_this_key_and_signs_the_pair
     let mac = fingerprint(&kit.helper.line);
     let keys = format!(
         concat!(
-            "The move adds this device's key as mac ({mac}) and moves the read key {read} from phone to it. A policy that ",
-            "lands follows exactly this head. The key list names the admin keys laptop ({laptop}), phone ({old}), ",
+            "The move adds this device's key as mac ({mac}) and moves the read key {read} from phone to it. This change takes ",
+            "effect only on top of version 1. The key list names the admin keys laptop ({laptop}), phone ({old}), ",
             "backup-1 ({backup}) and mac ({mac}) and the read keys of the devices mac ({read}, no seal key) and laptop ",
             "({other}, no seal key)."
         ),
@@ -820,7 +823,8 @@ fn the_policy_is_held_to_its_expiry_and_the_enrolled_tenant_and_its_seal_key_onl
         kit.context()
             .with_seal_pub(SealKey::parse(seal).expect("a seal key"))
     };
-    let unsealed = "This device makes and approves no invite until a publish records its seal key.";
+    let unsealed =
+        "This device makes and approves no invite until a later policy records its seal key.";
     for (name, context, says) in [
         (
             "a seal-pub answer that is not the moved read key's seal key",

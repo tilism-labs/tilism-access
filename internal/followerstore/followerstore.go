@@ -17,6 +17,7 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/flock"
+	"github.com/tilism-labs/tilism-access/internal/followerstore/anchororder"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 )
 
@@ -69,23 +70,19 @@ func (s *Store) Load(context.Context) (saved policydoc.Saved, ok bool, err error
 func (s *Store) Save(ctx context.Context, held uint64, next policydoc.Saved) error {
 	return s.locked(ctx, func() error {
 		cur, ok, err := s.Load(ctx)
-		switch {
-		case err != nil:
+		if err != nil {
 			return err
-		case !ok:
-			return fmt.Errorf("followerstore: there is no record to replace: %w", policydoc.ErrChain)
-		case cur.Anchor.Version != next.Anchor.Version || cur.Anchor.Hash != next.Anchor.Hash:
-			return fmt.Errorf("followerstore: the record's anchor is version %d, not the %d that this reader follows: %w", cur.Anchor.Version, next.Anchor.Version, policydoc.ErrChain)
-		case cur.Version != held:
-			return fmt.Errorf("followerstore: the record's head is version %d, not the %d that this reader holds: %w", cur.Version, held, policydoc.ErrChain)
+		}
+		if err := anchororder.MaySave(cur, ok, held, next); err != nil {
+			return err
 		}
 		return s.write(next)
 	})
 }
 
 // WriteAnchor replaces the record with one of anchor a and no head, which makes every reader that holds an older record refuse
-// its next [Store.Save]. Under the lock it refuses with [policydoc.ErrChain] an anchor below the version of the record's
-// anchor or head, or one at either version that names another document, and refuses a damaged record with [ErrDamaged].
+// its next [Store.Save]. Under the lock it refuses with [policydoc.ErrChain] what [anchororder.MayReplace] refuses, and a
+// damaged record with [ErrDamaged].
 func (s *Store) WriteAnchor(ctx context.Context, a policydoc.Anchor) error {
 	return s.locked(ctx, func() error {
 		cur, ok, err := s.Load(ctx)
@@ -93,31 +90,12 @@ func (s *Store) WriteAnchor(ctx context.Context, a policydoc.Anchor) error {
 			return err
 		}
 		if ok {
-			if err := refuseOlder(cur, a); err != nil {
+			if err := anchororder.MayReplace(cur, a); err != nil {
 				return err
 			}
 		}
 		return s.write(policydoc.Saved{Anchor: a})
 	})
-}
-
-// refuseOlder is the compare of [Store.WriteAnchor]: a may replace cur only when it is not behind cur's anchor or its head and
-// agrees with the document of each that it is level with.
-func refuseOlder(cur policydoc.Saved, a policydoc.Anchor) error {
-	var why string
-	switch {
-	case a.Version < cur.Anchor.Version:
-		why = fmt.Sprintf("below the record's anchor, which is version %d", cur.Anchor.Version)
-	case a.Version < cur.Version:
-		why = fmt.Sprintf("below the record's head, which is version %d", cur.Version)
-	case a.Version == cur.Anchor.Version && a.Hash != cur.Anchor.Hash:
-		why = "at the record's anchor's version, with another hash"
-	case a.Version == cur.Version && a.Hash != policydoc.Hash(cur.Signed.Doc):
-		why = "at the record's head's version, with another hash"
-	default:
-		return nil
-	}
-	return fmt.Errorf("followerstore: the anchor is version %d, %s: %w", a.Version, why, policydoc.ErrChain)
 }
 
 func (s *Store) write(saved policydoc.Saved) error {

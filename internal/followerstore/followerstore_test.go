@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tilism-labs/tilism-access/internal/followerstore/anchororder/anchorordertest"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 )
 
@@ -56,96 +57,42 @@ func TestSaveWritesTheNextHeadAndTheOwnersAnchorReplacesTheRecord(t *testing.T) 
 	}
 }
 
-func TestSaveRefusesARecordThatIsNotTheOneTheReaderFollows(t *testing.T) {
-	damage := func(t *testing.T, s *Store, path string) {
-		if err := os.WriteFile(path, []byte(`{"Anchor":`), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	anchored := func(t *testing.T, s *Store, _ string) {
-		if err := s.WriteAnchor(t.Context(), anchorA); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, row := range []struct {
-		name    string
-		prepare func(*testing.T, *Store, string)
-		held    uint64
-		next    policydoc.Saved
-		want    error
-	}{
-		{"a store that holds no record", func(*testing.T, *Store, string) {}, 0, policydoc.Saved{}, policydoc.ErrChain},
-		{"an anchor of another version and the same hash", anchored, 0, headAt(policydoc.Anchor{Keys: anchorA.Keys, Threshold: 1, Version: 4, Hash: anchorA.Hash}, 4, "v4"), policydoc.ErrChain},
-		{"an anchor of the same version and another hash", anchored, 0, headAt(policydoc.Anchor{Keys: anchorA.Keys, Threshold: 1, Version: 3, Hash: "sha256:cccc"}, 3, "v3"), policydoc.ErrChain},
-		{"a head that another reader has moved", func(t *testing.T, s *Store, p string) {
-			anchored(t, s, p)
-			if err := s.Save(t.Context(), 0, headAt(anchorA, 3, "v3")); err != nil {
-				t.Fatal(err)
-			}
-		}, 0, headAt(anchorA, 3, "v3 again"), policydoc.ErrChain},
-		{"a record that is damaged", damage, 0, headAt(anchorA, 3, "v3"), ErrDamaged},
-	} {
-		t.Run(row.name, func(t *testing.T) {
-			s, path := storeIn(t)
-			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-				t.Fatal(err)
-			}
-			row.prepare(t, s, path)
-			before, _ := os.ReadFile(path) //nolint:gosec // G304: a file of the test's own temp directory
-			if err := s.Save(t.Context(), row.held, row.next); !errors.Is(err, row.want) {
-				t.Errorf("Save error = %v; want %v", err, row.want)
-			}
-			if after, _ := os.ReadFile(path); !bytes.Equal(before, after) { //nolint:gosec // G304: a file of the test's own temp directory
-				t.Errorf("a refused save changed the record from %q to %q", before, after)
-			}
-		})
-	}
+func TestTheRecordSavesOnlyForTheReaderThatHoldsIt(t *testing.T) {
+	anchorordertest.SavesOnlyForTheReaderThatHoldsTheRecord(t, func(t *testing.T) anchorordertest.Store {
+		s, _ := storeIn(t)
+		return s
+	})
 }
 
-func TestWriteAnchorRefusesAnAnchorThatIsBehindTheRecord(t *testing.T) {
-	at := func(version uint64, hash string) policydoc.Anchor {
-		return policydoc.Anchor{Keys: anchorA.Keys, Threshold: 1, Version: version, Hash: hash}
-	}
-	anchored := func(t *testing.T, s *Store, _ string) {
-		if err := s.WriteAnchor(t.Context(), anchorA); err != nil {
-			t.Fatal(err)
-		}
-	}
-	headed := func(t *testing.T, s *Store, p string) {
-		anchored(t, s, p)
-		if err := s.Save(t.Context(), 0, headAt(anchorA, 5, "v5")); err != nil {
-			t.Fatal(err)
-		}
-	}
-	damaged := func(t *testing.T, _ *Store, p string) {
-		if err := os.WriteFile(p, []byte(`{"Anchor":`), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
+func TestWriteAnchorRefusesAnAnchorThatDoesNotFollowTheRecord(t *testing.T) {
+	anchorordertest.RefusesAnAnchorThatDoesNotFollowTheRecord(t, func(t *testing.T) anchorordertest.Store {
+		s, _ := storeIn(t)
+		return s
+	})
+}
+
+func TestASaveAndAnAnchorRefuseADamagedRecordAndLeaveIt(t *testing.T) {
 	for _, row := range []struct {
-		name    string
-		prepare func(*testing.T, *Store, string)
-		next    policydoc.Anchor
-		want    error
+		name string
+		do   func(*Store) error
 	}{
-		{"an anchor below the record's anchor", anchored, at(2, anchorA.Hash), policydoc.ErrChain},
-		{"an anchor below the record's head", headed, at(4, "sha256:dddd"), policydoc.ErrChain},
-		{"an anchor at the record's anchor's version with another hash", anchored, at(3, "sha256:dddd"), policydoc.ErrChain},
-		{"an anchor at the record's head's version with another hash", headed, at(5, "sha256:dddd"), policydoc.ErrChain},
-		{"a record that is damaged", damaged, anchorB, ErrDamaged},
+		{"a save", func(s *Store) error { return s.Save(t.Context(), 0, headAt(anchorA, 3, "v3")) }},
+		{"an anchor", func(s *Store) error { return s.WriteAnchor(t.Context(), anchorB) }},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			s, path := storeIn(t)
 			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 				t.Fatal(err)
 			}
-			row.prepare(t, s, path)
+			if err := os.WriteFile(path, []byte(`{"Anchor":`), 0o600); err != nil {
+				t.Fatal(err)
+			}
 			before, _ := os.ReadFile(path) //nolint:gosec // G304: a file of the test's own temp directory
-			if err := s.WriteAnchor(t.Context(), row.next); !errors.Is(err, row.want) {
-				t.Errorf("WriteAnchor error = %v; want %v", err, row.want)
+			if err := row.do(s); !errors.Is(err, ErrDamaged) {
+				t.Errorf("error = %v; want %v", err, ErrDamaged)
 			}
 			if after, _ := os.ReadFile(path); !bytes.Equal(before, after) { //nolint:gosec // G304: a file of the test's own temp directory
-				t.Errorf("a refused anchor changed the record from %q to %q", before, after)
+				t.Errorf("a refused write changed the record from %q to %q", before, after)
 			}
 		})
 	}

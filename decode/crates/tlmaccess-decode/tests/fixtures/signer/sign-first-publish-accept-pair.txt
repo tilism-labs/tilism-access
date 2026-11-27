@@ -1,6 +1,6 @@
-reason: publish the first policy, version 1
-kind: Publish
-headline: This publishes version 1 of the policy for 0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77, which is the first, with no policy stored here before it.
+reason: apply the first policy, version 1
+kind: Apply
+headline: This applies version 1 of the policy for 0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77, which is the first, with no policy stored here before it.
 change: Nothing is stored on this Mac to compare it with, so everything in it is new. It brings in 3 keys: admin key SHA256:aBjoQVgYpvDotFmrBMh2yYwfQItikhlVj1SWpUIaXrs, admin key SHA256:+/EazwYsgzww+aM3eqXOWB0UqN1bRHirpLRmkPscrFE and read key SHA256:4b2cAwP0clQuXI7N55Mbj/gM25/u5l1swIa/MZC00hs. The key list names the admin keys laptop (SHA256:aBjoQVgYpvDotFmrBMh2yYwfQItikhlVj1SWpUIaXrs) and tablet (SHA256:+/EazwYsgzww+aM3eqXOWB0UqN1bRHirpLRmkPscrFE) and the read keys of the devices tablet (SHA256:4b2cAwP0clQuXI7N55Mbj/gM25/u5l1swIa/MZC00hs, no seal key).
 detail: tenant = 0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77
 detail: version = 1

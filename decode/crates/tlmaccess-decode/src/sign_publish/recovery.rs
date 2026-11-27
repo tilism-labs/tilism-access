@@ -69,7 +69,7 @@ fn check(context: &Context, request: &Recovery<'_>) -> Result<Decoded, Refusal> 
     Ok(signed(
         description,
         publish,
-        head,
+        (head, &pair.policy.doc().tenant),
         pair.described.agent_keys,
         Vec::new(),
     ))

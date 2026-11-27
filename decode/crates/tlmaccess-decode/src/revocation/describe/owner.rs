@@ -77,7 +77,7 @@ pub(super) fn describe(
     }));
     Description::new(
         Text::join([
-            Text::fixed("publish a revocation record of "),
+            Text::fixed("send a revocation record of "),
             counted(record.add.len(), "entry", "entries"),
         ]),
         Text::fixed("Revocation"),

@@ -1,5 +1,6 @@
 //! What the caller tells the decoder about 1 helper invocation, besides the bytes on stdin.
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::Arc;
 
@@ -10,7 +11,9 @@ use crate::key_line::KeyLine;
 use crate::names::check_tenant_uuid;
 use crate::refusal::Refusal;
 use crate::seal_key::SealKey;
+use crate::sign_publish::PublishFault;
 use crate::signed_entry::{SecondVerifier, Verifier};
+use crate::text::Quoted;
 
 /// Which of the device's keys a call uses. The admin key signs every owner document. The read key signs only the tokens
 /// and the agent revocation that `namespaces` lists for it, and never a certificate.
@@ -36,14 +39,21 @@ impl fmt::Display for KeyRole {
 #[non_exhaustive]
 pub enum Subcommand {
     /// `sign`. With `message_stdin`, stdin is the 4-byte big-endian length of an SSHSIG preimage, the preimage, then
-    /// the message to the end of input. Without it, stdin is certificate bytes.
+    /// the message to the end of input. Without it, stdin is certificate bytes. A policy at version 1 of a held tenant
+    /// ([`Context::with_held_tenants`]) is refused before any prompt, as `sign-first-publish` refuses it.
     Sign { message_stdin: bool },
     /// `sign-publish`. Stdin is the chunks of a publish after the first (signer.md, "`sign-publish`"), at most
     /// [`crate::BATCH_LIMIT`] bytes. It needs the admin key and the policy that this machine last signed or followed.
     SignPublish,
     /// `sign-first-publish`. Stdin is the chunks of `sign-publish`, which the first publish of a tenant may carry in
-    /// full (signer.md, "`sign-first-publish`"), at most [`crate::BATCH_LIMIT`] bytes. It needs the admin key and no
-    /// stored policy.
+    /// full (signer.md, "`sign-first-publish`"), at most [`crate::BATCH_LIMIT`] bytes. It needs the admin key, no stored
+    /// policy, and a policy whose tenant is none of the held tenants ([`Context::with_held_tenants`]).
+    ///
+    /// In 1 step with the store of the baseline, and before it answers any signature line, the app checks again that the
+    /// tenant is still none of its held tenants and that it still holds no anchor and no baseline, and otherwise refuses
+    /// and stores nothing. It stores the decoded head as [`Origin::Signed`] with `before: None` and `matched: false`,
+    /// and adds no tenant to its held tenants, because a version 1 that this call signed is the 1 baseline that they
+    /// leave out (signer.md, "Notation").
     SignFirstPublish,
     /// `sign-recovery-publish`. Stdin is the 4 chunks of the pair and 1 chunk of the policy's signatures that `tilism`
     /// holds, and nothing after them (signer.md, "`sign-recovery-publish`"), at most [`crate::RECOVERY_LIMIT`] bytes. It
@@ -56,7 +66,7 @@ pub enum Subcommand {
     /// `matched: false`, in place of any unmatched recovery baseline and at whatever version, which its no-downgrade rule
     /// must allow, because nothing verified the baseline that it replaces (signer.md, "`sign-recovery-publish`"). In the
     /// same step it drops every grants base that it holds, because each was verified under the keys of the baseline
-    /// that the store replaces (signer.md, "Notation").
+    /// that the store replaces (signer.md, "Notation"), and adds [`crate::Decoded::policy_tenant`] to its held tenants.
     SignRecoveryPublish,
     /// `sign-move-publish`. Stdin is the 4 chunks of the pair, 1 chunk of the bytes of the head that the policy follows,
     /// and 1 chunk of the policy's signatures that `tilism` holds, which in a move is OLD's, and nothing after them
@@ -69,7 +79,8 @@ pub enum Subcommand {
     /// 1 step with the store that it holds no anchor and the same baseline as when the call started, still unmatched.
     /// It then stores the decoded head as [`Origin::Move`] with `matched: false`, in place of any unmatched recovery
     /// baseline and at whatever version, which its no-downgrade rule must allow, and drops every grants base that it
-    /// holds in the same step, as for `sign-recovery-publish`. It answers no signature line unless the store succeeded.
+    /// holds in the same step, as for `sign-recovery-publish`. In that step it also adds [`crate::Decoded::policy_tenant`]
+    /// to its held tenants. It answers no signature line unless the store succeeded.
     SignMovePublish,
     /// `sign-host-certs`. Stdin is the request line, the 4 chunks of the policy pair of the `sign-publish` that follows,
     /// its n bundles with no `host_cert`, its k host-key pairs and the bytes to sign of each host certificate, at most
@@ -80,12 +91,12 @@ pub enum Subcommand {
     SignHostCerts,
     /// `forget-first-publish <hash>`, where `hash` is the argument as the caller was given it. Stdin is not read. It
     /// needs the admin key and the policy that this machine holds, which must have this hash and either be a recovery
-    /// or move baseline, matched or not, or be version 1 and one that this Mac signed and no `follow` saw published
-    /// ([`Context::with_baseline_origin`]), and it signs nothing: the answer holds the approval and no document to sign.
-    /// It, `sign-recovery-publish` and `sign-move-publish` are the only subcommands that run on an unmatched recovery or
-    /// move baseline. When
-    /// the app clears the baseline on yes, it drops every grants base that it holds in the same step (signer.md,
-    /// "Notation").
+    /// or move baseline, matched or not, or be version 1 and held as [`Origin::Signed`] with `before: None` and
+    /// `matched: false`, the baseline that `sign-first-publish` stores ([`Context::with_baseline_origin`]), and it signs
+    /// nothing: the answer holds the approval and no document to sign. A version 1 held with a `before` is refused,
+    /// because its tenant is held. It, `sign-recovery-publish` and `sign-move-publish` are the only subcommands that
+    /// run on an unmatched recovery or move baseline. When the app clears the baseline on yes, it drops every grants
+    /// base that it holds in the same step (signer.md, "Notation"), and removes no held tenant.
     ForgetFirstPublish { hash: String },
 }
 
@@ -129,6 +140,9 @@ pub struct Context {
     /// The anchor that this device holds in place of a baseline (signer.md, "`read-token`"), which a device join is held
     /// to. Private, so that the only way to set it is [`Context::with_anchor`].
     anchor: Option<Anchor>,
+    /// The tenants whose chain may hold this device's key (signer.md, "Notation"), which `sign-first-publish` refuses.
+    /// Private, so that the only way to set it is [`Context::with_held_tenants`], which holds each to its grammar.
+    held_tenants: BTreeSet<String>,
     /// The helper's `seal-pub` answer, which a document's own `seal_key` is held to. Private, so that the only way to
     /// set it is [`Context::with_seal_pub`].
     seal_pub: Option<SealKey>,
@@ -163,6 +177,7 @@ impl Context {
             bundles: None,
             certificate_record: Vec::new(),
             anchor: None,
+            held_tenants: BTreeSet::new(),
             seal_pub: None,
             second_verifier: None,
         }
@@ -218,13 +233,15 @@ impl Context {
     }
 
     /// The same call with `origin` as how the app came to hold the policy of [`Context::with_policy`], which is what it
-    /// stores with that baseline for `follow` (see [`crate::follow::Baseline`]). `forget-first-publish` refuses a baseline
-    /// unless `origin` says that `sign-recovery-publish` or `sign-move-publish` stored it, or that this Mac signed it and
-    /// no `follow` has matched it since. `sign-recovery-publish` and `sign-move-publish` refuse a baseline unless
-    /// `origin` says that it is an unmatched recovery or move baseline. With no origin all 3 refuse, because the baseline may be one that `follow`
-    /// took from an anchor, so the app gives the origin whenever it holds a policy. While `origin` is an unmatched
-    /// recovery or move baseline, every other subcommand is refused before stdin is read, whatever the key (signer.md,
-    /// "The checks"). The origin is read only with a policy.
+    /// stores with that baseline for `follow` (see [`crate::follow::Baseline`]). `forget-first-publish` refuses a
+    /// baseline unless `origin` says that `sign-recovery-publish` or `sign-move-publish` stored it, or that
+    /// `sign-first-publish` did, which is [`Origin::Signed`] with `before: None`, and no `follow` has matched it since.
+    /// A version 1 that this Mac signed with a `before` is refused, because its tenant is held. `sign-recovery-publish`
+    /// and `sign-move-publish` refuse a baseline unless `origin` says that it is an unmatched recovery or move
+    /// baseline. With no origin all 3 refuse, because the baseline may be one that `follow` took from an anchor, so the
+    /// app gives the origin whenever it holds a policy. While `origin` is an unmatched recovery or move baseline, every
+    /// other subcommand is refused before stdin is read, whatever the key (signer.md, "The checks"). The origin is read
+    /// only with a policy.
     #[must_use]
     pub fn with_baseline_origin(mut self, origin: Origin) -> Self {
         self.baseline_origin = Some(origin);
@@ -264,6 +281,53 @@ impl Context {
     #[must_use]
     pub fn anchor(&self) -> Option<&Anchor> {
         self.anchor.as_ref()
+    }
+
+    /// The same call with `ids` as the held tenants: the tenant of every anchor that this device has held and of every
+    /// baseline that it has stored, except a version 1 that the helper signed with no baseline before it (signer.md,
+    /// "Notation"; `Decoded::policy_tenant` of the `tlmaccess-decode-ffi` crate has the rule). The chain of such a
+    /// tenant may hold this device's key, so `sign-first-publish` refuses a policy of one, before any prompt. Order and
+    /// repeats do not matter, and an empty list is a device that has held none.
+    ///
+    /// The app keeps the list. It adds a tenant in the same step as the store that holds it, and never removes one,
+    /// whether the anchor lapses, `forget-first-publish` clears the baseline or a later baseline replaces it. It keeps
+    /// the list, like its baseline and its anchor, where no other process of the owner's session can write it
+    /// (signer.md, "Notation"), because a process that could write it could empty it and let the helper sign a second
+    /// version 1 of a held tenant.
+    ///
+    /// # Errors
+    ///
+    /// [`Refusal::HeldTenantId`] when an entry is not a UUID of 36 bytes in lower case. It never becomes a shorter list,
+    /// which would let a held tenant sign a second first publish.
+    pub fn with_held_tenants(
+        mut self,
+        ids: impl IntoIterator<Item = impl AsRef<str>>,
+    ) -> Result<Self, Refusal> {
+        self.held_tenants = ids
+            .into_iter()
+            .map(|id| {
+                let id = id.as_ref();
+                check_tenant_uuid(id).map_err(|_| Refusal::HeldTenantId)?;
+                Ok::<_, Refusal>(id.to_owned())
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(self)
+    }
+
+    /// The 1 check of the held tenants ([`Context::with_held_tenants`]), which `sign-first-publish` and a plain
+    /// `sign --message-stdin` of a version 1 policy both make (signer.md, "`sign-first-publish`", step 2, and "`sign
+    /// --message-stdin`").
+    ///
+    /// # Errors
+    ///
+    /// [`PublishFault::HeldTenant`], which names `tenant`, when it is held.
+    pub(crate) fn refuse_held_tenant(&self, tenant: &str) -> Result<(), Refusal> {
+        if self.held_tenants.contains(tenant) {
+            return Err(Refusal::Publish(PublishFault::HeldTenant {
+                tenant: Quoted::new(tenant),
+            }));
+        }
+        Ok(())
     }
 
     /// The same call with `answer` as the helper's own `seal-pub` answer, for a helper that answers it (signer.md,

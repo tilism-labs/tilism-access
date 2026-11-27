@@ -78,7 +78,7 @@ impl<'a> Parts<'a> {
 pub(super) fn describe(parts: &Parts<'_>) -> Result<Description, Refusal> {
     Description::new(
         reason(parts),
-        Text::fixed("Publish"),
+        Text::fixed("Apply"),
         headline(parts),
         Some(change(parts)),
         details(parts),
@@ -99,8 +99,8 @@ fn reason(parts: &Parts<'_>) -> Text {
     let with =
         (!clauses.is_empty()).then(|| Text::join([Text::fixed(" with "), sentence_list(clauses)]));
     let start = match parts.baseline {
-        Some(_) => Text::fixed("publish policy version "),
-        None => Text::fixed("publish the first policy, version "),
+        Some(_) => Text::fixed("apply policy version "),
+        None => Text::fixed("apply the first policy, version "),
     };
     Text::join(
         [start, number(parts.policy().version)]
@@ -131,7 +131,7 @@ fn headline(parts: &Parts<'_>) -> Text {
         None => Text::fixed("which is the first, with no policy stored here before it"),
     };
     let mut sentences = vec![Text::join([
-        Text::fixed("This publishes version "),
+        Text::fixed("This applies version "),
         number(doc.version),
         Text::fixed(" of the policy for "),
         escape(&doc.tenant),
@@ -256,7 +256,7 @@ pub(super) fn describe_recovery(
         listed_keys_where(doc, |admin| !admin.is_recovery()),
         listed_recovery_keys(doc, |admin| {
             Some(if signed(admin) {
-                "signed this publish"
+                "signed this policy"
             } else {
                 "did not sign it"
             })
@@ -265,11 +265,11 @@ pub(super) fn describe_recovery(
             Text::fixed("Check that "),
             escape(&doc.tenant),
             Text::fixed(
-                " is the account that you are recovering, because a recovery publish of another account can name your labels.",
+                " is the account that you are recovering, because a recovery policy of another account can name your labels.",
             ),
         ]),
         Text::fixed(
-            "This device can't tell whether this publish changes the account's recovery keys, so check them against your own record of them, such as each recovery key file's .pub.",
+            "This device can't tell whether this policy changes the account's recovery keys, so check them against your own record of them, such as each recovery key file's .pub.",
         ),
     ];
     Description::new(
@@ -287,9 +287,11 @@ pub(super) fn describe_recovery(
 /// Builds the description of the pair of a move publish (signer.md, "`sign-move-publish`", step 4), in the order of that
 /// step: that the move adds this device's key under `added`'s label and this device then signs with it, and that OLD,
 /// by its label and fingerprint, stays an admin key until the owner removes it; then the policy's tenant and version,
-/// its change from `head`, the added key and the read key that moves to it, that a policy that lands follows exactly
-/// this head, every key by its label and fingerprint with the recovery keys apart, and, when the policy's seal key of
-/// this device is not the `seal-pub` answer, that this device makes and approves no invite until a publish records it.
+/// its change from `head`, the added key and the read key that moves to it, that the change takes effect only on top
+/// of the version of `head` (a promise about this document, since the helper does not verify that nothing came after
+/// that version), every key by its label and fingerprint with the recovery keys
+/// apart, and, when the policy's seal key of this device is not the `seal-pub` answer, that this device makes and
+/// approves no invite until a later policy records it.
 /// The details are the rows of the change from `head` and of the key list.
 ///
 /// # Errors
@@ -337,14 +339,18 @@ pub(super) fn describe_move(
     let sentences = [
         change.sentence,
         what_moves,
-        Text::fixed("A policy that lands follows exactly this head."),
+        Text::join([
+            Text::fixed("This change takes effect only on top of version "),
+            number(head.version),
+            Text::fixed("."),
+        ]),
         listed_keys_where(doc, |admin| !admin.is_recovery()),
     ]
     .into_iter()
     .chain(recovery)
     .chain(unsealed.then(|| {
         Text::fixed(
-            "This device makes and approves no invite until a publish records its seal key.",
+            "This device makes and approves no invite until a later policy records its seal key.",
         )
     }));
     Description::new(

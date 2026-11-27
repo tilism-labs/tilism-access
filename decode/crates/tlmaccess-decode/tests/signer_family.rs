@@ -20,8 +20,8 @@ use tlmaccess_decode::canonical::{Field, Limits, Object, Schema, read};
 use tlmaccess_decode::follow::{Origin, Verdict};
 use tlmaccess_decode::policy::{NAMESPACE, Policy};
 use tlmaccess_decode::{
-    Context, Decoded, KeyLine, KeyRole, PolicyHead, PublishFault, Refusal, Subcommand, ToSign,
-    decode,
+    Context, Decoded, Description, KeyLine, KeyRole, PolicyHead, PublishFault, Refusal, Subcommand,
+    ToSign, decode,
 };
 
 const FAMILY: &str = "signer";
@@ -39,7 +39,8 @@ static CASES: [Field; 1] = [Field::required(
     "cases",
     Schema::list(&Schema::Object(&CASE)),
 )];
-static CONTEXT: [Field; 2] = [
+static CONTEXT: [Field; 3] = [
+    Field::optional("held_tenants", Schema::list(&STR)),
     Field::required("now", Schema::Uint),
     Field::required("role", STR),
 ];
@@ -55,6 +56,11 @@ const CARRY_CASES: [&str; 2] = [
     "sign-publish-accept-carry-server-pair-for-listed-entry-with-of",
 ];
 
+/// The accept of a later policy, which the rows of the corpus describe against the stored version before it. Run again
+/// with nothing stored, a `sign --message-stdin` of the same policy reaches the one headline that no accept of the
+/// corpus does, which says the signatures it needs are set by a version that this device has not seen.
+const UNSTORED_POLICY: &str = "sign-message-accept-policy-next";
+
 #[test]
 fn every_signer_case_reaches_its_verdict_and_the_decoders_own_fixture() {
     let manifest = manifest(FAMILY, &CASES);
@@ -66,6 +72,13 @@ fn every_signer_case_reaches_its_verdict_and_the_decoders_own_fixture() {
         }
         run(id, case, &answers)
     });
+    failures.extend(family::failures(cases, |id, case| {
+        if id == UNSTORED_POLICY {
+            hold_unstored_policy(case)
+        } else {
+            Ok(())
+        }
+    }));
     failures.extend(family::fixtures_without_a_case(FAMILY, cases));
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
@@ -208,11 +221,16 @@ fn file(case: &Object, role: &str) -> Result<Option<Vec<u8>>, String> {
         .map_err(|err| format!("{}: {err}", path.display()))
 }
 
-/// What the helper knows besides stdin: its key, its role and clock from the context file, a second check that accepts
-/// every signature, since the corpus's are its own, and the baseline when the case holds one, whose hash is the SHA-256
-/// of its bytes and whose version is the parsed document's, with the bases that `follow` from it over the case's
-/// `bases` gives (testvectors/README.md, "The signer family").
+/// What the helper knows besides stdin: its key, its role, clock and held tenants from the context file, a second check
+/// that accepts every signature, since the corpus's are its own, and the baseline when the case holds one, whose hash
+/// is the SHA-256 of its bytes and whose version is the parsed document's, with the bases that `follow` from it over
+/// the case's `bases` gives (testvectors/README.md, "The signer family").
 fn context(case: &Object) -> Result<Context, String> {
+    with_baseline(context_without_baseline(case)?, case)
+}
+
+/// The key, role, clock and held tenants of the case's context file, and the second check, with no policy stored.
+fn context_without_baseline(case: &Object) -> Result<Context, String> {
     let bytes = file(case, "context")?.ok_or("the case names no context")?;
     let fields =
         read(&bytes, &Limits::GRANTS, &CONTEXT).map_err(|err| format!("the context: {err}"))?;
@@ -228,7 +246,20 @@ fn context(case: &Object) -> Result<Context, String> {
     let now = fields.uint("now").map_err(|err| err.to_string())?;
     let now = i64::try_from(now).map_err(|err| format!("the context's now: {err}"))?;
     let key = KeyLine::parse(&corpus_key(HELPER_KEY)).map_err(|err| err.to_string())?;
-    let context = Context::new(role, &key, now).with_second_verifier(Arc::new(good));
+    let tenants = fields
+        .list("held_tenants")
+        .map_err(|err| err.to_string())?
+        .iter()
+        .map(|tenant| tenant.as_str().map_err(|err| err.to_string()))
+        .collect::<Result<Vec<_>, _>>()?;
+    Context::new(role, &key, now)
+        .with_second_verifier(Arc::new(good))
+        .with_held_tenants(tenants)
+        .map_err(|err| err.to_string())
+}
+
+/// The case's baseline, the bases over it and the origin that go on `context`, when the case holds a baseline.
+fn with_baseline(context: Context, case: &Object) -> Result<Context, String> {
     let Some(baseline) = file(case, "baseline")? else {
         return Ok(context);
     };
@@ -264,6 +295,7 @@ fn hold_accept(
     stdin: &[u8],
     decoded: &Decoded,
 ) -> Result<(), String> {
+    hold_plain_words(decoded.description())?;
     let signed: Vec<&[u8]> = decoded.to_sign().iter().map(ToSign::bytes).collect();
     let framed = to_sign(argv, stdin)?;
     if signed != framed {
@@ -271,6 +303,20 @@ fn hold_accept(
             "it signs {} items that are not the {} that signer.md frames for the call",
             signed.len(),
             framed.len()
+        ));
+    }
+    // The tenant that the app adds to its held tenants is the head's own, whichever call answered the head.
+    let head_tenant = decoded
+        .policy_head()
+        .map(|head| {
+            Policy::parse(NAMESPACE, head.document()).map(|policy| policy.doc().tenant.clone())
+        })
+        .transpose()
+        .map_err(|err| err.to_string())?;
+    if decoded.policy_tenant() != head_tenant.as_deref() {
+        return Err(format!(
+            "it answers the tenant {:?} for a head whose tenant is {head_tenant:?}",
+            decoded.policy_tenant()
         ));
     }
     let digest = case.string("digest").map_err(|err| err.to_string())?;
@@ -285,6 +331,62 @@ fn hold_accept(
             "it answers the digest line {answered:?}, and Go's is {wanted:?}"
         ))
     }
+}
+
+/// Whether the case's policy, signed with nothing stored, is described in plain words. It also holds that the headline
+/// is the one of a policy described in full, so that the row cannot stop reaching that branch unnoticed.
+fn hold_unstored_policy(case: &Object) -> Result<(), String> {
+    let stdin = file(case, "stdin")?.ok_or("the case names no stdin")?;
+    let context = context_without_baseline(case)?;
+    let message_stdin = Subcommand::Sign {
+        message_stdin: true,
+    };
+    let decoded = decode(message_stdin, &context, &stdin).map_err(|refusal| refusal.to_string())?;
+    let headline = decoded.description().headline();
+    if !headline.contains("no policy is stored here") {
+        return Err(format!("the policy is not described in full: {headline}"));
+    }
+    hold_plain_words(decoded.description())
+}
+
+/// Whether `word`, lower case, is one that no approval says, because the apps show the decoder's text unchanged and
+/// keep them off every screen: a policy is applied and never published, and the owner is never told of a head. A
+/// "publish" is banned at the start of a word, such as "published", and a "head" only as a whole word, so that
+/// "headline" passes.
+fn is_banned(word: &str) -> bool {
+    word.starts_with("publish") || word == "head"
+}
+
+/// Whether the reason, kind, headline, change and every detail of `description` are free of the banned words (see
+/// [`is_banned`]), whatever their case.
+///
+/// It scans the whole text, escaped document values included, since it can't tell them from the decoder's fixed text.
+/// So the names of the corpus hold neither word: no tenant, server, label or key comment of its documents is
+/// "publish..." or "head", and a corpus case that adds one fails here for the document's words.
+fn hold_plain_words(description: &Description) -> Result<(), String> {
+    let texts = [
+        description.reason(),
+        description.kind(),
+        description.headline(),
+    ]
+    .into_iter()
+    .chain(description.change())
+    .chain(
+        description
+            .details()
+            .iter()
+            .flat_map(|detail| [detail.label(), detail.value()]),
+    );
+    for text in texts {
+        let lowered = text.to_lowercase();
+        let found = lowered
+            .split(|c: char| !c.is_alphanumeric())
+            .find(|word| is_banned(word));
+        if let Some(word) = found {
+            return Err(format!("an approval says {word:?}: {text}"));
+        }
+    }
+    Ok(())
 }
 
 /// What signer.md says the helper signs for the call `argv` with `stdin`, in the order of its answer: the bytes to sign
@@ -391,6 +493,7 @@ fn refused_for(reason: &str, cause: &Refusal) -> Result<bool, String> {
                 | Refusal::OwnKey
                 | Refusal::Clock
                 | Refusal::TenantId
+                | Refusal::HeldTenantId
                 | Refusal::StoredPolicy(_)
                 | Refusal::StoredBundle(_)
                 | Refusal::BundleStore

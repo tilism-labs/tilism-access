@@ -1,7 +1,7 @@
 //go:build unix
 
-// Package cmd is the verbs of tlmaccess-apply, each answering in versioned JSON. Each verb takes a fixed set of typed flags and no path, command text or
-// bytes to pass through, so the caller decides nothing that root then acts on, except verify-release, which only reads its 1 path.
+// Package cmd is the verbs of tlmaccess-apply, each answering in versioned JSON. Each verb takes a fixed set of typed flags and no path, command text or bytes to pass through, so the
+// caller decides nothing that root then acts on, except verify-release, which only reads its 1 path.
 package cmd
 
 import (
@@ -132,6 +132,10 @@ var verbs = map[string]verb{
 		"Run by tilism host remove or by hand.", true, confined, rollback},
 	"write-delegate-config": {"write-delegate-config < CONFIG", "Write the owner's checks on what this server's delegate key signs, from standard input, to " +
 		"delegate.json. Run by tilism host add.", true, confined, writeDelegateConfig},
+	"anchor-policy": {"anchor-policy < ANCHOR", "Store the policy anchor on standard input as the record that this server's policy follower starts from, and print the " +
+		"version and hash that it read back. Run by tilism host add.", true, confined, anchorPolicy},
+	"new-delegate-key": {"new-delegate-key", "Make this server's next delegate key in its TPM, and print it as enroll does. The keys that no delegation names " +
+		"and that do not wait go in the same write, and a key that a later document stops naming goes at the end of a run. Run by tilism when it rotates the key.", true, confined, newDelegateKey},
 	"install-units": {"install-units", "Write this binary's systemd units, reload systemd, and start tlmaccess-apply's path, timer and one run. Run by install.sh.", true,
 		neverConfined, installUnits},
 	"verify-release": {"verify-release DIR", "Check a release directory against the release key in this binary, before an upgrade replaces it. " +
@@ -150,7 +154,7 @@ var errUsage = errors.New("usage")
 
 // takesNoArgument is the verbs that read standard input and take no flag. Main refuses an argument to one before it
 // confines the verb, since the confining process reads the input for its child before the child could refuse it.
-var takesNoArgument = map[string]bool{"receive": true, "write-delegate-config": true}
+var takesNoArgument = map[string]bool{"receive": true, "write-delegate-config": true, "anchor-policy": true}
 
 func Main(ctx context.Context, args []string, e Env) int {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {

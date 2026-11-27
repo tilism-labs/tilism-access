@@ -111,20 +111,69 @@ func (s Set) validate() error {
 	return nil
 }
 
-// Named reports whether the key line names a key of a delegation, in any of grants, that signs certificates. It matches
-// by key and not by text, so a document's key line with a comment names the same key as the host's bare line.
-func Named(line string, grants ...bundle.Grants) bool {
+// Named reports whether the key line names a key of a delegation, in any of grants, that signs certificates, matching by
+// key and not by text. A line that does not parse as 1 key is an error and never false, because a caller that drops what
+// no document names would otherwise destroy a key that it could not read.
+func Named(line string, grants ...bundle.Grants) (bool, error) {
 	held, err := names.KeyLine(line)
 	if err != nil {
-		return false
+		return false, fmt.Errorf("a key line that does not parse: %w", err)
 	}
 	for _, g := range grants {
 		keys, _ := bundle.NamespaceKeys(g, bundle.NamespaceRevokeDelegated)
 		if slices.ContainsFunc(keys, func(k ssh.PublicKey) bool { return bytes.Equal(k.Marshal(), held.Marshal()) }) {
-			return true
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
+}
+
+// NamedOf stops at the first error and returns none of the lines, so that a caller never keeps or drops by a part of
+// the answer.
+func NamedOf(lines []string, grants ...bundle.Grants) ([]string, error) {
+	var named []string
+	for _, l := range lines {
+		ok, err := Named(l, grants...)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			named = append(named, l)
+		}
+	}
+	return named, nil
+}
+
+func (s Set) Pubs() []string {
+	pubs := make([]string, len(s.Keys))
+	for i, k := range s.Keys {
+		pubs[i] = k.Pub
+	}
+	return pubs
+}
+
+// Keep is s without the keys that no delegation names and that do not wait: a key stays when its line is in named or
+// when it is the pending key. A pending key is kept whether or not a document names it yet, because a key that is
+// destroyed cannot be named later.
+func Keep(s Set, named []string) Set {
+	s.Keys = slices.DeleteFunc(slices.Clone(s.Keys), func(k Kept) bool { return k.Pub != s.Pending && !slices.Contains(named, k.Pub) })
+	return s
+}
+
+// Fingerprint is the SHA256 fingerprint of the key that line holds, for a log that must name a key and never hold it.
+func Fingerprint(line string) string {
+	pub, err := names.KeyLine(line)
+	if err != nil {
+		return "an unreadable key"
+	}
+	return ssh.FingerprintSHA256(pub)
+}
+
+// Rotate is the set that holds a new pending key and the keys that named lists, and that key's public key. The key that was pending is
+// dropped unless named lists it, so that a key which the owner never saw is replaced by the next rotation.
+func Rotate(ctx context.Context, chip tpmkey.Chip, s Set, named []string, now time.Time) (Set, ssh.PublicKey, error) {
+	s.Pending = ""
+	return appendKey(ctx, chip, Keep(s, named), now)
 }
 
 // Ensure is the key that the host prints in its enrol answer, and the set that holds it. A pending key that the chip
@@ -144,22 +193,30 @@ func Ensure(ctx context.Context, chip tpmkey.Chip, s Set, now time.Time) (_ Set,
 		s.Pending = ""
 		replaced = true
 	}
+	s, pub, err := appendKey(ctx, chip, s, now)
+	if err != nil {
+		return Set{}, nil, false, err
+	}
+	return s, pub, replaced, nil
+}
+
+func appendKey(ctx context.Context, chip tpmkey.Chip, s Set, now time.Time) (Set, ssh.PublicKey, error) {
 	if len(s.Keys) >= MaxKeys {
-		return Set{}, nil, false, fmt.Errorf("the host holds %d delegate keys already, and the most is %d", len(s.Keys), MaxKeys)
+		return Set{}, nil, fmt.Errorf("the host holds %d delegate keys already, and the most is %d", len(s.Keys), MaxKeys)
 	}
 	k, blob, err := tpmkey.Create(ctx, chip)
 	if err != nil {
-		return Set{}, nil, false, err
+		return Set{}, nil, err
 	}
 	defer func() { _ = k.Close() }()
 	raw, err := blob.Marshal()
 	if err != nil {
-		return Set{}, nil, false, err
+		return Set{}, nil, err
 	}
 	pub := line(k.PublicKey())
 	s.Keys = append(slices.Clip(s.Keys), Kept{Blob: base64.StdEncoding.EncodeToString(raw), Made: now.Unix(), Pub: pub})
 	s.Pending = pub
-	return s, k.PublicKey(), replaced, nil
+	return s, k.PublicKey(), nil
 }
 
 func loadPending(ctx context.Context, chip tpmkey.Chip, s Set) (ssh.PublicKey, error) {

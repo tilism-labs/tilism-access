@@ -95,6 +95,16 @@ impl Origin {
             Self::Followed | Self::Signed { .. } => false,
         }
     }
+
+    /// Whether this baseline is a version 1 that the helper signed with no baseline before it, which is the only
+    /// baseline that the held tenants leave out and the only version 1 that `forget-first-publish` clears (signer.md,
+    /// "Notation"). `sign-first-publish` stores it, and so does a plain `sign --message-stdin` of a version 1 when
+    /// nothing is stored. `sign-publish` always stores a `before`, and recovery and move baselines have origins of
+    /// their own, so `before: None` says it, and so does a baseline that an earlier binary stored. The rule for the
+    /// app's held tenants is on `Decoded::policy_tenant` of the `tlmaccess-decode-ffi` crate.
+    pub(crate) const fn is_own_first_publish(&self) -> bool {
+        matches!(self, Self::Signed { before: None, .. })
+    }
 }
 
 /// A version of the policy that `follow` crossed, and what it changed against the version before it.
@@ -186,6 +196,8 @@ struct Progress<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Followed {
     baseline: Option<Baseline>,
+    /// The `tenant` of the document that `baseline` holds, when the call opened it.
+    baseline_tenant: Option<String>,
     moved: bool,
     crossed: Vec<Crossed>,
     replaced: Option<Replaced>,
@@ -211,6 +223,17 @@ impl Followed {
     #[must_use]
     pub fn baseline(&self) -> Option<&Baseline> {
         self.baseline.as_ref()
+    }
+
+    /// The `tenant` of the document that [`Followed::baseline`] holds, so that the app parses no policy to add it to its
+    /// held tenants ([`crate::Context::with_held_tenants`]). When it stores the baseline, the app adds this tenant in the
+    /// same step, unless the origin is [`Origin::Signed`] with `before: None`, which `sign-first-publish` stored and the
+    /// held tenants leave out (signer.md, "Notation"). It is `None` when the call never opened the baseline, which is a
+    /// request that fails framing and a baseline that does not open, and then `baseline` is the one that the app gave,
+    /// whose tenant the app holds already.
+    #[must_use]
+    pub fn baseline_tenant(&self) -> Option<&str> {
+        self.baseline_tenant.as_deref()
     }
 
     /// Whether the baseline moved, in which case the app drops every base that it holds (step 5) and then stores
@@ -314,12 +337,17 @@ fn followed(start: Start<'_>, stdin: &[u8], verifier: &dyn SecondVerifier) -> Fo
         Start::Baseline(baseline) => (baseline, None),
         Start::Anchor(anchor) => (None, Some(anchor.clone())),
     };
+    let baseline_tenant = progress
+        .held
+        .as_ref()
+        .map(|held| held.stored.doc().tenant.clone());
     Followed {
         // A baseline that could not be opened is still the baseline that the app holds.
         baseline: progress
             .held
             .map(Held::into_baseline)
             .or_else(|| given.cloned()),
+        baseline_tenant,
         moved: progress.moved,
         crossed: progress.crossed,
         replaced: progress.replaced,

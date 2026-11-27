@@ -23,7 +23,10 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/tpmkey/tpmtest"
 )
 
-const delegateKeysFile = "delegate-keys.json"
+const (
+	delegateKeysFile = "delegate-keys.json"
+	followerFile     = "follower.json"
+)
 
 func ecdsaLine(t *testing.T) string {
 	t.Helper()
@@ -211,6 +214,7 @@ func TestEnrolForgetsWhatTheOldTenantWasNotSentOnlyWhenTheTenantChanges(t *testi
 			r.mkdir(r.path("outbox", spool.RecordsDir), spool.OutboxMode)
 			r.write(r.path("outbox", spool.RecordsDir, "2.json"), "a record copy")
 			r.write(r.path("sync", spool.PostedRecordsName), "1")
+			r.write(r.path("state", followerFile), "the policy record of the old tenant")
 			if code := r.run(anchor(t, c.tenant), c.args...); code != 0 {
 				t.Fatalf("%v exited %d: %s", c.args, code, r.errOut.String())
 			}
@@ -227,6 +231,9 @@ func TestEnrolForgetsWhatTheOldTenantWasNotSentOnlyWhenTheTenantChanges(t *testi
 			}
 			if !strings.Contains(r.read(r.path("etc", "sync.json")), `"tenant":"`+c.tenant+`"`) {
 				t.Errorf("sync.json is %q, want tenant %s", r.read(r.path("etc", "sync.json")), c.tenant)
+			}
+			if kept := r.read(r.path("state", followerFile)) != ""; kept != c.kept {
+				t.Errorf("the old tenant's follower.json is still there: %v; want %v", kept, c.kept)
 			}
 		})
 	}

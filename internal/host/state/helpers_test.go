@@ -137,10 +137,18 @@ func (e *env) doc(threshold uint64, by ...keyPair) (verify.Signed, bundle.Parsed
 
 func (e *env) docAfter(version uint64, previous string, threshold uint64, by ...keyPair) (verify.Signed, bundle.Parsed) {
 	e.t.Helper()
-	g := bundle.Grants{
+	return e.signed(e.grants(version, previous, threshold), by...)
+}
+
+func (e *env) grants(version uint64, previous string, threshold uint64) bundle.Grants {
+	return bundle.Grants{
 		Tenant: testTenant, Server: "s1", Version: version, Previous: previous, Expires: 2_000_000_000,
 		AdminKeys: bundle.NewList(e.a.line, e.b.line), AdminThreshold: threshold,
 	}
+}
+
+func (e *env) signed(g bundle.Grants, by ...keyPair) (verify.Signed, bundle.Parsed) {
+	e.t.Helper()
 	_, raw, err := bundle.NewGrantsDraft(g)
 	e.must(err)
 	var sigs [][]byte

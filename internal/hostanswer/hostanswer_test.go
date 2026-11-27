@@ -27,6 +27,7 @@ func TestDecodeReadsTheHostsLinesAndCanonWritesThemBack(t *testing.T) {
 		{"a run that is going", &Liveness{Running: true, Started: 1900000000, V: 1, Version: "v-test"}, livenessLine, decodeLiveness},
 		{"a host that has not run", &Liveness{V: 1, Version: "(devel)"}, `{"v":1,"version":"(devel)"}` + "\n", decodeLiveness},
 		{"a delegate config of 2 rules", &DelegateConfig{Rules: 2, V: 1}, `{"rules":2,"v":1}` + "\n", decodeDelegateConfig},
+		{"a policy anchor", &PolicyAnchored{Hash: policyHash, V: 1, Version: 3}, `{"hash":"` + policyHash + `","v":1,"version":3}` + "\n", decodePolicyAnchored},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			b, err := canon.Encode(c.answer)
@@ -55,6 +56,13 @@ func decodeDelegateConfig(b []byte) (any, error) {
 	return &a, err
 }
 
+func decodePolicyAnchored(b []byte) (any, error) {
+	a, err := DecodePolicyAnchored(b)
+	return &a, err
+}
+
+var policyHash = "sha256:" + strings.Repeat("a", 64)
+
 func TestDecodeRefusesWhatTheHostNeverWrites(t *testing.T) {
 	for _, c := range []struct {
 		name   string
@@ -80,6 +88,11 @@ func TestDecodeRefusesWhatTheHostNeverWrites(t *testing.T) {
 		{"a version of 65 bytes", `{"v":1,"version":"` + strings.Repeat("a", 65) + `"}` + "\n", canon.ErrLimit, "", decodeLiveness},
 		{"v 2 of a delegate config", `{"rules":1,"v":2}` + "\n", nil, "v is not 1", decodeDelegateConfig},
 		{"a delegate config of no rules", `{"rules":0,"v":1}` + "\n", nil, "no rules", decodeDelegateConfig},
+		{"v 2 of a policy anchor", `{"hash":"` + policyHash + `","v":2,"version":3}` + "\n", nil, "v is not 1", decodePolicyAnchored},
+		{"a policy anchor of version 0", `{"hash":"` + policyHash + `","v":1,"version":0}` + "\n", nil, "no version", decodePolicyAnchored},
+		{"a policy anchor with no hash", `{"hash":"","v":1,"version":3}` + "\n", nil, "hash is not", decodePolicyAnchored},
+		{"a policy anchor with a hash in upper case", `{"hash":"sha256:` + strings.Repeat("A", 64) + `","v":1,"version":3}` + "\n", nil, "hash is not", decodePolicyAnchored},
+		{"a policy anchor with a hash of 72 bytes", `{"hash":"` + policyHash + `a","v":1,"version":3}` + "\n", canon.ErrLimit, "", decodePolicyAnchored},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			a, err := c.decode([]byte(c.raw))

@@ -363,7 +363,7 @@ pub(crate) fn listed_where(doc: &Doc, shown: impl Fn(&AdminKey) -> bool) -> Text
 }
 
 /// The recovery keys of `doc`, each by its label and fingerprint as [`listed`] names a key, with `mark` of it after the
-/// fingerprint when it gives one, such as `It also names the recovery keys r1 (SHA256:..., signed this publish).` It
+/// fingerprint when it gives one, such as `It also names the recovery keys r1 (SHA256:..., signed this policy).` It
 /// follows the sentence of [`listed_where`] that names the other keys of the key list.
 pub(crate) fn recovery_listed(doc: &Doc, mark: impl Fn(&AdminKey) -> Option<&'static str>) -> Text {
     let keys = doc

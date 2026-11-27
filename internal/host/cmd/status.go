@@ -8,7 +8,6 @@ import (
 	"flag"
 	"fmt"
 	"io/fs"
-	"slices"
 
 	"github.com/tilism-labs/tilism-access/internal/host/delegateconf"
 	"github.com/tilism-labs/tilism-access/internal/host/delegatekey"
@@ -85,8 +84,11 @@ func noteDelegateConfig(ctx context.Context, e Env) error {
 		return err
 	}
 	g, ok := doc.Grants()
-	if !ok || !slices.ContainsFunc(held, func(k string) bool { return delegatekey.Named(k, g) }) {
+	if !ok {
 		return nil
+	}
+	if named, err := delegatekey.NamedOf(held, g); err != nil || len(named) == 0 {
+		return err
 	}
 	_, loadErr := delegateconf.Load(e.Paths.Etc)
 	if loadErr == nil {
@@ -115,11 +117,7 @@ func heldDelegateKeys(ctx context.Context, e Env) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	held := make([]string, 0, len(set.Keys))
-	for _, k := range set.Keys {
-		held = append(held, k.Pub)
-	}
-	return held, nil
+	return set.Pubs(), nil
 }
 
 // noteRollBack notes the rollback of a server that is rolled back, without the state lock and with no verifier, since

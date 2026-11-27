@@ -92,6 +92,7 @@ type rig struct {
 	failRemove                      string
 	failWrite                       string
 	tpm                             *rigChip
+	lostWrite                       string
 	units                           fs.FS
 	unitDir                         string
 	releaseKey                      string
@@ -120,6 +121,9 @@ func (f faultingRunner) Remove(path string) error {
 func (f faultingRunner) WriteFile(path string, data []byte, mode os.FileMode) error {
 	if f.r.failWrite != "" && path == f.r.failWrite {
 		return errors.New("the rig fails this write")
+	}
+	if f.r.lostWrite != "" && path == f.r.lostWrite {
+		return nil
 	}
 	return f.Fake.WriteFile(path, data, mode)
 }

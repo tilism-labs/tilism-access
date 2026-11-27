@@ -7,6 +7,20 @@ use super::{Doc, NAMESPACE, Policy};
 use crate::head::PolicyHead;
 use crate::refusal::{Refusal, StoredFault};
 
+/// The `tenant` of the policy that `head` holds, which the app reads to add the tenant of a baseline that it has stored
+/// to its held tenants (signer.md, "Notation") and parses no policy for.
+///
+/// The head is opened as a baseline is ([`Stored::open`]): its document is no longer than a document may be, hashes to
+/// its hash, is a policy that the reader accepts and is at its version. The tenant of a document that is none of those
+/// is not the tenant of the baseline that the app holds.
+///
+/// # Errors
+///
+/// [`Refusal::StoredPolicy`], which is never an empty tenant.
+pub fn tenant_of(head: &PolicyHead) -> Result<String, Refusal> {
+    Ok(Stored::open(head)?.doc().tenant.clone())
+}
+
 /// A stored policy that has been held to what the head says it is. It borrows the head the app gave, or owns the head of
 /// a policy that the decoder verified itself (see [`Stored::verified`]).
 pub(crate) struct Stored<'a> {

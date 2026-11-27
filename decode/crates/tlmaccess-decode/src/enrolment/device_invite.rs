@@ -82,7 +82,7 @@ pub(crate) fn describe(context: &Context, request: &Request<'_>) -> Result<Decod
             Text::fixed(", against policy version "),
             version.clone(),
             Text::fixed(
-                ", which this device holds, and the device is added only once you type its code on a device that can approve it and publish a policy that adds its keys.",
+                ", which this device holds, and the device is added only once you type its code on a device that can approve it and apply a policy that adds its keys.",
             ),
         ]),
         None,

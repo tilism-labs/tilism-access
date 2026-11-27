@@ -64,7 +64,7 @@ fn headline(parts: &Parts<'_>, stored: u64, certificates: &Checked) -> Text {
             &key_ids(&certificates.certificates),
         ),
         Text::join([
-            Text::fixed("It also approves the publish of version "),
+            Text::fixed("It also approves applying version "),
             number(doc.version),
             Text::fixed(" of the policy for "),
             escape(&doc.tenant),

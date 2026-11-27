@@ -95,7 +95,7 @@ fn reason(facts: &Facts<'_>) -> Text {
         }
     };
     Text::join([
-        Text::fixed("publish grants for "),
+        Text::fixed("apply grants for "),
         escape(&facts.doc.server),
         ending,
     ])
@@ -104,7 +104,7 @@ fn reason(facts: &Facts<'_>) -> Text {
 fn headline(facts: &Facts<'_>) -> Text {
     let doc = facts.doc;
     let start = [
-        Text::fixed("This publishes version "),
+        Text::fixed("This applies version "),
         number(doc.version),
         Text::fixed(" of the grants for server "),
         escape(&doc.server),

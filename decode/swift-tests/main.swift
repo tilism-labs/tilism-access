@@ -109,7 +109,7 @@ let ownKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBG3c9B02GKG5KwL91+XmbQZXmD7Oi
 
 do {
     let decoded = try decode(
-        subcommand: .sign(messageStdin: true), role: .admin, ownKey: ownKey, policy: nil, baselineOrigin: nil, tenant: nil, anchor: nil, sealPub: nil, secondVerifier: nil, bundles: UnreadableStore(), certificateRecord: [], now: corpusClock,
+        subcommand: .sign(messageStdin: true), role: .admin, ownKey: ownKey, policy: nil, baselineOrigin: nil, tenant: nil, anchor: nil, heldTenants: [], sealPub: nil, secondVerifier: nil, bundles: UnreadableStore(), certificateRecord: [], now: corpusClock,
         stdin: stdin(digest: digest)
     )
     let description = decoded.description()
@@ -175,7 +175,7 @@ for refusal in refusals {
     do {
         _ = try decode(
             subcommand: .sign(messageStdin: true), role: .admin, ownKey: refusal.ownKey, policy: refusal.policy,
-            baselineOrigin: refusal.policy.map { _ in .followed }, tenant: refusal.tenant, anchor: nil, sealPub: nil, secondVerifier: nil, bundles: nil, certificateRecord: [], now: corpusClock, stdin: refusal.stdin
+            baselineOrigin: refusal.policy.map { _ in .followed }, tenant: refusal.tenant, anchor: nil, heldTenants: [], sealPub: nil, secondVerifier: nil, bundles: nil, certificateRecord: [], now: corpusClock, stdin: refusal.stdin
         )
         expect(false, "\(refusal.name) was described")
     } catch DecodeError.Refused(let line) {
@@ -206,7 +206,7 @@ let grantsKeys = [
 ]
 let grantsReadKey =
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOd9kMuRnmyQb1xZx+5oIm58d+oQrtI5kHgM+Uy/vkLP testvectors-ed25519-other"
-let policyTenant = "0b1f4c9e-7a3d-4e52-9c86-3d2a1f0e5b74"
+let corpusPolicyTenant = "0b1f4c9e-7a3d-4e52-9c86-3d2a1f0e5b74"
 let grantsMembers: [String] = [
     "\"admin_keys\":[" + grantsKeys.map { "\"\($0)\"" }.joined(separator: ",") + "]",
     "\"admin_threshold\":2",
@@ -219,7 +219,7 @@ let grantsMembers: [String] = [
     "\"routine_sync_hours\":24",
     "\"server\":\"s1\"",
     "\"sync_keys\":[\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJqDN7Q8+funwFiPVrYld/RuA5BBg11e7EXnP07oKYK5 k8\"]",
-    "\"tenant\":\"\(policyTenant)\"",
+    "\"tenant\":\"\(corpusPolicyTenant)\"",
     "\"version\":1",
 ]
 let grantsDocument = Data(("{" + grantsMembers.joined(separator: ",") + "}").utf8)
@@ -256,7 +256,7 @@ let grantsRefusals: [(name: String, policy: PolicyHead?, bundles: BundleStore?, 
 for refusal in grantsRefusals {
     do {
         _ = try decode(
-            subcommand: .sign(messageStdin: true), role: .admin, ownKey: ownKey, policy: refusal.policy, baselineOrigin: refusal.policy.map { _ in .followed }, tenant: nil, anchor: nil, sealPub: nil, secondVerifier: nil,
+            subcommand: .sign(messageStdin: true), role: .admin, ownKey: ownKey, policy: refusal.policy, baselineOrigin: refusal.policy.map { _ in .followed }, tenant: nil, anchor: nil, heldTenants: [], sealPub: nil, secondVerifier: nil,
             bundles: refusal.bundles, certificateRecord: [], now: corpusClock, stdin: grantsStdin
         )
         expect(false, "\(refusal.name) was described")
@@ -269,10 +269,10 @@ for refusal in grantsRefusals {
 
 do {
     let decoded = try decode(
-        subcommand: .sign(messageStdin: true), role: .admin, ownKey: ownKey, policy: policyHead, baselineOrigin: .followed, tenant: nil, anchor: nil, sealPub: nil, secondVerifier: nil,
+        subcommand: .sign(messageStdin: true), role: .admin, ownKey: ownKey, policy: policyHead, baselineOrigin: .followed, tenant: nil, anchor: nil, heldTenants: [], sealPub: nil, secondVerifier: nil,
         bundles: EmptyStore(), certificateRecord: [], now: corpusClock, stdin: grantsStdin
     )
-    expect(decoded.description().reason == "publish grants for s1 in full", "reason is \(decoded.description().reason)")
+    expect(decoded.description().reason == "apply grants for s1 in full", "reason is \(decoded.description().reason)")
     expect(decoded.toSign().first?.namespace() == "tlmaccess-grants", "the signature is in the grants namespace")
     let signed = decoded.bundleHeads().first
     expect(signed?.server == "s1", "the bundle head is for the server of the document")
@@ -324,7 +324,7 @@ let nextKeyListParts: [String] = [
     "{\"key\":\"\(grantsKeys[2])\",\"kind\":\"sk\",\"label\":\"backup-1\"}],",
     "\"policy\":\"sha256:\(hexString(sha256(nextPolicy)))\",",
     "\"read_keys\":[{\"device\":\"phone\",\"key\":\"\(grantsReadKey)\"}],",
-    "\"tenant\":\"\(policyTenant)\",\"version\":2}",
+    "\"tenant\":\"\(corpusPolicyTenant)\",\"version\":2}",
 ]
 let nextKeyList = Data(nextKeyListParts.joined().utf8)
 let s1Grants = nextGrants(server: "s1")
@@ -337,10 +337,10 @@ let publishStdin = [
 
 do {
     let decoded = try decode(
-        subcommand: .signPublish, role: .admin, ownKey: ownKey, policy: policyHead, baselineOrigin: .followed, tenant: nil, anchor: nil, sealPub: nil, secondVerifier: nil,
+        subcommand: .signPublish, role: .admin, ownKey: ownKey, policy: policyHead, baselineOrigin: .followed, tenant: nil, anchor: nil, heldTenants: [], sealPub: nil, secondVerifier: nil,
         bundles: EmptyStore(), certificateRecord: [], now: corpusClock, stdin: publishStdin
     )
-    expect(decoded.description().kind == "Publish", "kind is \(decoded.description().kind)")
+    expect(decoded.description().kind == "Apply", "kind is \(decoded.description().kind)")
     let signed = decoded.toSign().map { $0.namespace() }
     expect(
         signed == ["tlmaccess-policy", "tlmaccess-keylist", "tlmaccess-grants", "tlmaccess-grants"],
@@ -358,7 +358,7 @@ do {
     expect(decoded.publishDigest() == sha256(framedBundles), "the publish digest holds the pair and the bundles")
     // With no bundle, the digest frames the policy pair and the key list pair as they came.
     let pairOnly = try decode(
-        subcommand: .signPublish, role: .admin, ownKey: ownKey, policy: policyHead, baselineOrigin: .followed, tenant: nil, anchor: nil, sealPub: nil, secondVerifier: nil,
+        subcommand: .signPublish, role: .admin, ownKey: ownKey, policy: policyHead, baselineOrigin: .followed, tenant: nil, anchor: nil, heldTenants: [], sealPub: nil, secondVerifier: nil,
         bundles: EmptyStore(), certificateRecord: [], now: corpusClock, stdin: policyPair + keyListPair
     )
     expect(pairOnly.publishDigest() == sha256(policyPair + keyListPair), "the publish digest")
@@ -369,7 +369,7 @@ do {
 // A policy with no stored one is a tenant's first, which brings in the key of each agent for the owner to pair.
 do {
     let first = try decode(
-        subcommand: .sign(messageStdin: true), role: .admin, ownKey: ownKey, policy: nil, baselineOrigin: nil, tenant: nil, anchor: nil, sealPub: nil, secondVerifier: nil,
+        subcommand: .sign(messageStdin: true), role: .admin, ownKey: ownKey, policy: nil, baselineOrigin: nil, tenant: nil, anchor: nil, heldTenants: [], sealPub: nil, secondVerifier: nil,
         bundles: EmptyStore(), certificateRecord: [], now: corpusClock,
         stdin: stdin(digest: sha512(policyText), namespace: "tlmaccess-policy", message: policyText)
     )
@@ -390,7 +390,7 @@ expect(
 )
 do {
     _ = try decode(
-        subcommand: .signPublish, role: .admin, ownKey: ownKey, policy: policyHead, baselineOrigin: .followed, tenant: nil, anchor: nil, sealPub: nil, secondVerifier: nil,
+        subcommand: .signPublish, role: .admin, ownKey: ownKey, policy: policyHead, baselineOrigin: .followed, tenant: nil, anchor: nil, heldTenants: [], sealPub: nil, secondVerifier: nil,
         bundles: EmptyStore(), certificateRecord: [], now: corpusClock, stdin: Data(count: Int(batchStdinLimit()) + 1)
     )
     expect(false, "a publish one byte over the limit was described")
@@ -406,7 +406,7 @@ do {
 
 do {
     _ = try decode(
-        subcommand: .signRecoveryPublish, role: .admin, ownKey: ownKey, policy: nil, baselineOrigin: nil, tenant: nil, anchor: nil, sealPub: nil, secondVerifier: nil,
+        subcommand: .signRecoveryPublish, role: .admin, ownKey: ownKey, policy: nil, baselineOrigin: nil, tenant: nil, anchor: nil, heldTenants: [], sealPub: nil, secondVerifier: nil,
         bundles: EmptyStore(), certificateRecord: [], now: corpusClock, stdin: Data(count: Int(recoveryStdinLimit()) + 1)
     )
     expect(false, "a recovery publish one byte over the limit was described")
@@ -425,7 +425,7 @@ do {
 expect(moveStdinLimit() == 8_708_397, "the move limit is \(moveStdinLimit())")
 do {
     _ = try decode(
-        subcommand: .signMovePublish, role: .admin, ownKey: ownKey, policy: nil, baselineOrigin: nil, tenant: nil, anchor: nil, sealPub: nil,
+        subcommand: .signMovePublish, role: .admin, ownKey: ownKey, policy: nil, baselineOrigin: nil, tenant: nil, anchor: nil, heldTenants: [], sealPub: nil,
         secondVerifier: nil, bundles: nil, certificateRecord: [], now: corpusClock, stdin: Data(count: Int(moveStdinLimit()) + 1)
     )
     expect(false, "a move publish one byte over the limit was described")
@@ -447,7 +447,7 @@ final class RefusingVerifier: SecondVerifier {
     }
 }
 
-let anchor = Anchor(tenant: policyTenant, version: 1, hash: sha256(policyText))
+let anchor = Anchor(tenant: corpusPolicyTenant, version: 1, hash: sha256(policyText))
 let policyHash = "sha256:" + hexString(sha256(policyText))
 // 1 entry: the policy as a chunk, then 1 chunk that holds its 1 signature as a chunk.
 let anchorEntry = sshString(policyText) + sshString(sshString(corpus("policydoc/sig/policy-accept-base.sig")))
@@ -464,7 +464,7 @@ do {
         taken.baseline == Baseline(head: policyHead, origin: .followed) && taken.fromAnchor == anchor && taken.moved,
         "the anchor's policy is the baseline, from the anchor"
     )
-    let otherVersion = Anchor(tenant: policyTenant, version: 2, hash: sha256(policyText))
+    let otherVersion = Anchor(tenant: corpusPolicyTenant, version: 2, hash: sha256(policyText))
     let refused = try followAnchor(anchor: otherVersion, stdin: anchorEntry, verifier: RefusingVerifier())
     expect(
         refused.refusal
@@ -477,7 +477,7 @@ do {
 }
 do {
     _ = try followAnchor(
-        anchor: Anchor(tenant: policyTenant, version: 1, hash: Data(count: 31)), stdin: Data(), verifier: RefusingVerifier()
+        anchor: Anchor(tenant: corpusPolicyTenant, version: 1, hash: Data(count: 31)), stdin: Data(), verifier: RefusingVerifier()
     )
     expect(false, "an anchor whose hash is 31 bytes was taken")
 } catch DecodeError.Refused(let line) {
@@ -514,7 +514,7 @@ for (kind, unmatched, matchedOrigin) in recoveryKinds {
     do {
         _ = try decode(
             subcommand: .signPublish, role: .admin, ownKey: ownKey, policy: policyHead, baselineOrigin: unmatched,
-            tenant: nil, anchor: nil, sealPub: nil, secondVerifier: nil, bundles: EmptyStore(), certificateRecord: [], now: corpusClock, stdin: publishStdin
+            tenant: nil, anchor: nil, heldTenants: [], sealPub: nil, secondVerifier: nil, bundles: EmptyStore(), certificateRecord: [], now: corpusClock, stdin: publishStdin
         )
         expect(false, "a publish on an unmatched \(kind) baseline was described")
     } catch DecodeError.Refused(let line) {
@@ -586,7 +586,7 @@ let joinTenant = "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77"
 do {
     _ = try decode(
         subcommand: .sign(messageStdin: true), role: .admin, ownKey: joinKey, policy: nil, baselineOrigin: nil, tenant: nil,
-        anchor: Anchor(tenant: otherTenant, version: 7, hash: Data(repeating: 0xab, count: 32)), sealPub: nil, secondVerifier: nil, bundles: nil,
+        anchor: Anchor(tenant: otherTenant, version: 7, hash: Data(repeating: 0xab, count: 32)), heldTenants: [], sealPub: nil, secondVerifier: nil, bundles: nil,
         certificateRecord: [], now: corpusClock, stdin: stdin(digest: sha512(joinMessage), namespace: "tlmaccess-device-join", message: joinMessage)
     )
     expect(false, "a device join for another tenant than the anchor's was described")
@@ -604,7 +604,7 @@ do {
 do {
     _ = try decode(
         subcommand: .signFirstPublish, role: .admin, ownKey: ownKey, policy: nil, baselineOrigin: nil, tenant: nil,
-        anchor: nil, sealPub: String(repeating: "B", count: 87), secondVerifier: nil, bundles: nil, certificateRecord: [], now: corpusClock, stdin: Data()
+        anchor: nil, heldTenants: [], sealPub: String(repeating: "B", count: 87), secondVerifier: nil, bundles: nil, certificateRecord: [], now: corpusClock, stdin: Data()
     )
     expect(false, "a malformed seal-pub answer was described")
 } catch DecodeError.Refused(let line) {
@@ -614,6 +614,43 @@ do {
     )
 } catch {
     expect(false, "a malformed seal-pub answer is not a DecodeError.Refused: \(error)")
+}
+
+// The held tenants cross the boundary and refuse a first publish of a held tenant before any prompt, and the library
+// reads the tenant of a stored policy, so the app parses no policy. The first publish is the corpus's policy at version 1
+// with its own key list.
+let firstKeyListParts: [String] = [
+    "{\"admin_keys\":[{\"key\":\"\(grantsKeys[0])\",\"kind\":\"se\",\"label\":\"laptop\"},",
+    "{\"key\":\"\(grantsKeys[1])\",\"kind\":\"software\",\"label\":\"phone\"},",
+    "{\"key\":\"\(grantsKeys[2])\",\"kind\":\"sk\",\"label\":\"backup-1\"}],",
+    "\"policy\":\"sha256:\(hexString(sha256(policyText)))\",",
+    "\"read_keys\":[{\"device\":\"phone\",\"key\":\"\(grantsReadKey)\"}],",
+    "\"tenant\":\"\(corpusPolicyTenant)\",\"version\":1}",
+]
+let firstPublishStdin =
+    publishPair("tlmaccess-policy", policyText) + publishPair("tlmaccess-keylist", Data(firstKeyListParts.joined().utf8))
+do {
+    _ = try decode(
+        subcommand: .signFirstPublish, role: .admin, ownKey: ownKey, policy: nil, baselineOrigin: nil, tenant: nil,
+        anchor: nil, heldTenants: [otherTenant, corpusPolicyTenant], sealPub: nil, secondVerifier: nil, bundles: nil,
+        certificateRecord: [], now: corpusClock, stdin: firstPublishStdin
+    )
+    expect(false, "a first publish of a held tenant was described")
+} catch DecodeError.Refused(let line) {
+    expect(
+        line == "refusing to sign the first publish: this device has held the account \"\(corpusPolicyTenant)\", whose chain "
+            + "may hold this device's key, and a device whose key an account already holds takes its first baseline by a "
+            + "device invite, a recovery or a move",
+        "a first publish of a held tenant reads \(line)"
+    )
+} catch {
+    expect(false, "a first publish of a held tenant is not a DecodeError.Refused: \(error)")
+}
+do {
+    let tenant = try policyTenant(policy: policyHead)
+    expect(tenant == corpusPolicyTenant, "the tenant of the corpus policy reads \(tenant)")
+} catch {
+    expect(false, "the tenant of the corpus policy was refused: \(error)")
 }
 
 // The app reads the device token that the owner gives it through the decoder (pairing.md, "The device token"). The
