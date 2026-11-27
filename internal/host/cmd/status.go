@@ -8,7 +8,10 @@ import (
 	"flag"
 	"fmt"
 	"io/fs"
+	"slices"
 
+	"github.com/tilism-labs/tilism-access/internal/host/delegateconf"
+	"github.com/tilism-labs/tilism-access/internal/host/delegatekey"
 	"github.com/tilism-labs/tilism-access/internal/host/spool"
 	"github.com/tilism-labs/tilism-access/internal/host/spool/wire"
 	"github.com/tilism-labs/tilism-access/internal/host/state"
@@ -33,6 +36,9 @@ func status(ctx context.Context, e Env, args []string) error {
 	if err := noteRollBack(ctx, e); err != nil {
 		return err
 	}
+	if err := noteDelegateConfig(ctx, e); err != nil {
+		note(e, "could not tell whether delegate.json is usable: %v", err)
+	}
 	l, err := e.Layout()
 	if err != nil {
 		return err
@@ -55,6 +61,65 @@ func status(ctx context.Context, e Env, args []string) error {
 	}
 	_, err = fmt.Fprintf(e.Stdout, "%s\n", b)
 	return err
+}
+
+// noteDelegateConfig says, on standard error, when this server cannot sign for the delegate that the applied grants document
+// names, because delegate.json is missing or cannot be used. A failure to tell is the caller's to report, and never stops
+// status.
+func noteDelegateConfig(ctx context.Context, e Env) error {
+	held, err := heldDelegateKeys(ctx, e)
+	if err != nil || len(held) == 0 {
+		return err
+	}
+	v, done, err := e.Verifier(ctx)
+	if err != nil {
+		return err
+	}
+	defer done()
+	st, err := state.Open(e.Paths.State(), e.Run, v)
+	if err != nil {
+		return err
+	}
+	doc, applied, err := st.Applied(ctx)
+	if err != nil || !applied {
+		return err
+	}
+	g, ok := doc.Grants()
+	if !ok || !slices.ContainsFunc(held, func(k string) bool { return delegatekey.Named(k, g) }) {
+		return nil
+	}
+	_, loadErr := delegateconf.Load(e.Paths.Etc)
+	if loadErr == nil {
+		return nil
+	}
+	en, err := st.Enrolment(ctx)
+	if err != nil {
+		return err
+	}
+	if errors.Is(loadErr, fs.ErrNotExist) {
+		note(e, "%s is missing on %s, so %s signs no agent certificates. Run tilism host add %s to write it.", delegateconf.Name, en.Server, en.Server, en.Server)
+	} else {
+		note(e, "%s on %s cannot be used (%v), so %s signs no agent certificates.", delegateconf.Name, en.Server, loadErr, en.Server)
+	}
+	return nil
+}
+
+// heldDelegateKeys is the public keys of the delegate keys that this server holds, as authorized_keys lines. It opens a
+// store with no verifier, since delegate-keys.json holds no signature.
+func heldDelegateKeys(ctx context.Context, e Env) ([]string, error) {
+	st, err := state.Open(e.Paths.State(), e.Run, nil)
+	if err != nil {
+		return nil, err
+	}
+	set, _, err := st.DelegateKeys(ctx)
+	if err != nil {
+		return nil, err
+	}
+	held := make([]string, 0, len(set.Keys))
+	for _, k := range set.Keys {
+		held = append(held, k.Pub)
+	}
+	return held, nil
 }
 
 // noteRollBack notes the rollback of a server that is rolled back, without the state lock and with no verifier, since

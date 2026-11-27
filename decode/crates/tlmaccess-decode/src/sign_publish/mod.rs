@@ -28,6 +28,10 @@
 //! `recovery` is `sign-recovery-publish`, which frames the pair and a chunk of the policy's signatures and nothing else,
 //! may replace only an unmatched recovery baseline, holds the pair to a policy that a recovery key signed, describes the
 //! recovery and signs the pair. It answers `refusing to sign the recovery publish`.
+//!
+//! `move_publish` is `sign-move-publish`, which frames the pair, the chunk of its head and a chunk of the policy's
+//! signatures, replaces what `recovery` replaces, holds the pair to the head with only the move's change and to OLD's
+//! signature, describes the move and signs the pair. It answers `refusing to sign the move publish`.
 
 pub(crate) mod bundles;
 pub(crate) mod describe;
@@ -35,6 +39,7 @@ mod fault;
 mod first;
 pub(crate) mod host_keys;
 mod login;
+mod move_publish;
 pub(crate) mod pair;
 mod record;
 mod records;
@@ -42,6 +47,8 @@ mod recovery;
 
 pub use fault::{PublishFault, RecoveryCall};
 pub(crate) use first::decode as decode_first;
+pub use move_publish::MoveFault;
+pub(crate) use move_publish::decode as decode_move;
 pub use records::RecordsFault;
 pub(crate) use recovery::decode as decode_recovery;
 

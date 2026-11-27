@@ -4,7 +4,8 @@
 //! breaks it costs no more than the bytes read up to the break.
 //!
 //! `sign-publish` and `sign-first-publish` read their request here, `sign-recovery-publish` reads the pair and a chunk
-//! of signatures after it, and `sign-host-certs` takes the same chunks and the same digest. Only `sign-publish` takes
+//! of signatures after it, `sign-move-publish` the pair, the chunk of its head and a chunk of signatures, and
+//! `sign-host-certs` takes the same chunks and the same digest. Only `sign-publish` takes
 //! the dropped keys' records (signer.md, "The dropped keys' records"), whose entries are told apart from pairs by their
 //! first chunk and whose signatures are read for their namespace alone.
 
@@ -20,8 +21,8 @@ use crate::{grants, sshsig, wire};
 
 /// The pair of the largest legal policy and key list, with the 4 length prefixes (signer.md, "The batches").
 const PAIR_BYTES: usize = 4_268_265;
-/// The largest chunk of the policy's signatures that follows the pair: a length prefix of 4 bytes around 15 signatures of
-/// 16,384 bytes with a length prefix of 4 bytes each (signer.md, "The batches").
+/// The largest chunk of the policy's signatures: a length prefix of 4 bytes around 15 signatures of 16,384 bytes with a
+/// length prefix of 4 bytes each (signer.md, "The batches").
 const SIGNATURES_BYTES: usize = 245_824;
 /// The most that the chunks after the pair may total in a request that a helper must accept, the same floor for every
 /// batch that has a pair (signer.md, "The batches" and "`sign-host-certs`").
@@ -39,6 +40,15 @@ pub const BATCH_LIMIT: usize = PAIR_BYTES + AFTER_PAIR_BYTES + LINE_BYTES;
 /// is the largest request that the call takes (signer.md, "The batches"). A larger request is refused as framing. A
 /// caller that reads stdin stops at this many bytes plus 1.
 pub const RECOVERY_LIMIT: usize = PAIR_BYTES + SIGNATURES_BYTES;
+
+/// The largest chunk of the head that a move publish follows: a length prefix of 4 bytes around the largest policy of
+/// 4,194,304 bytes (signer.md, "The batches").
+const HEAD_BYTES: usize = 4_194_308;
+
+/// The most stdin that a `sign-move-publish` request is read from: the largest pair, chunk of the head and chunk of
+/// signatures, 8,708,397 bytes, which is the largest request that the call takes (signer.md, "The batches"). A larger
+/// request is refused as framing. A caller that reads stdin stops at this many bytes plus 1.
+pub const MOVE_LIMIT: usize = PAIR_BYTES + HEAD_BYTES + SIGNATURES_BYTES;
 
 /// The fewest bytes that an entry that frames takes: the length prefixes of its record and of its chunk of signatures, an
 /// empty record, and 1 signature with its length prefix and nothing but its armor's header and footer. Every pair takes
@@ -96,6 +106,12 @@ pub(crate) const SIGN_RECOVERY_PUBLISH: Batch = Batch {
     records: false,
 };
 
+pub(crate) const SIGN_MOVE_PUBLISH: Batch = Batch {
+    name: "sign-move-publish",
+    refusal: "refusing to sign the move publish",
+    records: false,
+};
+
 /// `sign-host-certs` gives no words for its refusals (signer.md, "`sign-host-certs`", steps 3 to 5), only a reason that
 /// `tilism` reads as a failure.
 pub(crate) const SIGN_HOST_CERTS: Batch = Batch {
@@ -107,7 +123,8 @@ pub(crate) const SIGN_HOST_CERTS: Batch = Batch {
 /// What is wrong with the framing of a batch request, which a helper answers as `bad <batch> framing`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FramingFault {
-    /// The request is longer than `limit`, the limit of its call: [`BATCH_LIMIT`] or [`RECOVERY_LIMIT`].
+    /// The request is longer than `limit`, the limit of its call: [`BATCH_LIMIT`], [`RECOVERY_LIMIT`] or
+    /// [`MOVE_LIMIT`].
     TooLarge { limit: usize },
     /// A chunk length is cut short or runs past the end of stdin.
     CutShort,
@@ -140,8 +157,8 @@ pub enum FramingFault {
     BundleCount,
     /// A `sign-host-certs` request says that it carries more host-key pairs than the policy has servers.
     HostKeyCount,
-    /// The chunk of the policy's signatures after the pair is missing, or does not hold 1 to 15 signatures of 1 to 16,384
-    /// bytes each, which leaves room in a list of 16 for the helper's own signature (signer.md, "The batches").
+    /// The chunk of the policy's signatures is missing, or does not hold 1 to 15 signatures of 1 to 16,384 bytes each,
+    /// which leaves room in a list of 16 for the helper's own signature (signer.md, "The batches").
     PolicySignatures,
     /// A chunk comes after the chunk of the policy's signatures, which is the last chunk that the call takes, so the
     /// helper would sign or show nothing of it.
@@ -276,12 +293,55 @@ pub(crate) struct Recovery<'a> {
 ///
 /// # Errors
 ///
-/// [`FramingFault::PolicySignatures`] for a chunk of signatures that is missing or breaks its caps,
-/// [`FramingFault::AfterSignatures`] for any byte after it, and the faults of [`publish_of`]. It reads no chunk past the
-/// 5th.
+/// The faults of [`signed_chunks`] and [`publish_of`].
 pub(crate) fn read_recovery(stdin: &[u8]) -> Result<Recovery<'_>, FramingFault> {
-    let mut rest = within_limit(stdin, RECOVERY_LIMIT)?;
-    let mut chunks: [&[u8]; 5] = [&[]; 5];
+    let [pair @ .., signatures] = signed_chunks::<5>(stdin, RECOVERY_LIMIT)?;
+    Ok(Recovery {
+        publish: publish_of(&SIGN_RECOVERY_PUBLISH, &pair)?,
+        signatures: policy_signatures(signatures)?,
+    })
+}
+
+/// The request of `sign-move-publish`: the pair, the bytes of the head that the policy follows, and the policy's
+/// signatures read out of the last chunk.
+#[derive(Debug)]
+pub(crate) struct Move<'a> {
+    /// The pair, with no documents after it.
+    pub(crate) publish: Publish<'a>,
+    /// The head as it was signed, which nothing has read yet.
+    pub(crate) head: &'a [u8],
+    /// The armored signatures over the policy that `tilism` holds before the helper signs, which no check has trusted
+    /// yet, in the order they came.
+    pub(crate) signatures: Vec<&'a [u8]>,
+}
+
+/// Splits `stdin` into the 6 chunks of a move publish: the 4 of the pair, the chunk of the head, and the chunk of
+/// signatures, read as [`read_recovery`] reads it. The call takes nothing after it (signer.md, "The batches").
+///
+/// # Errors
+///
+/// The faults of [`signed_chunks`] and [`publish_of`].
+pub(crate) fn read_move(stdin: &[u8]) -> Result<Move<'_>, FramingFault> {
+    let [pair @ .., head, signatures] = signed_chunks::<6>(stdin, MOVE_LIMIT)?;
+    Ok(Move {
+        publish: publish_of(&SIGN_MOVE_PUBLISH, &pair)?,
+        head,
+        signatures: policy_signatures(signatures)?,
+    })
+}
+
+/// The `N` chunks of a call whose request is the 4 chunks of the pair, then a fixed number of chunks with the chunk of
+/// the policy's signatures last, and nothing after it, in at most `limit` bytes. It reads no chunk past the `N`th, so a
+/// request that carries more costs no more than the bytes of the `N` that it holds.
+///
+/// # Errors
+///
+/// [`FramingFault::TooLarge`], [`FramingFault::CutShort`], [`FramingFault::TooFewChunks`] for fewer than the 4 chunks of
+/// the pair, [`FramingFault::PolicySignatures`] for a request that ends before its last chunk, and
+/// [`FramingFault::AfterSignatures`] for any byte after it.
+fn signed_chunks<const N: usize>(stdin: &[u8], limit: usize) -> Result<[&[u8]; N], FramingFault> {
+    let mut rest = within_limit(stdin, limit)?;
+    let mut chunks: [&[u8]; N] = [&[]; N];
     for (at, chunk) in chunks.iter_mut().enumerate() {
         if rest.is_empty() {
             return Err(if at < 4 {
@@ -295,12 +355,13 @@ pub(crate) fn read_recovery(stdin: &[u8]) -> Result<Recovery<'_>, FramingFault> 
     if !rest.is_empty() {
         return Err(FramingFault::AfterSignatures);
     }
-    let [pair @ .., chunk] = chunks;
-    Ok(Recovery {
-        publish: publish_of(&SIGN_RECOVERY_PUBLISH, &pair)?,
-        signatures: signed_entry::signatures(chunk, signed_entry::RECOVERY_SIGNATURES)
-            .map_err(|_| FramingFault::PolicySignatures)?,
-    })
+    Ok(chunks)
+}
+
+/// The signatures of the chunk of the policy's signatures, 1 to [`signed_entry::POLICY_SIGNATURES`] of them.
+fn policy_signatures(chunk: &[u8]) -> Result<Vec<&[u8]>, FramingFault> {
+    signed_entry::signatures(chunk, signed_entry::POLICY_SIGNATURES)
+        .map_err(|_| FramingFault::PolicySignatures)
 }
 
 /// Reads `chunks`, which are already split, as the chunks of a publish of `batch`: the 4 of the pair, the pairs after

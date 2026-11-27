@@ -1,0 +1,1 @@
+refusing to sign the move publish: the chunk of signatures holds no signature that both checks accept by the admin key of the head whose read key the move hands to this key, Quorum: too few distinct trusted signers made a good signature

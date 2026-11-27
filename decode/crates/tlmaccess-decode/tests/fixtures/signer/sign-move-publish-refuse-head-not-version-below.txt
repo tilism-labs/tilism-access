@@ -1,0 +1,1 @@
+refusing to sign the move publish: the head that the request carries is at version 2, which is not the version below the move publish's

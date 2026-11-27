@@ -124,18 +124,29 @@ func (w *walk) read() error {
 }
 
 func newSlot(s scope, r *Record) slot {
-	sl := slot{id: idKey(r.id), signers: sig8(r.signers), items: 1}
+	sl := slot{id: idKey(r.id), signers: sig8(r.signers), items: retirePrice(s, r)}
 	if r.rev.Retire.Len() > 0 {
 		sl.flags |= fRetire
-	}
-	for _, it := range r.items {
-		sl.items = max(sl.items, sig8(s.need(it)))
 	}
 	return sl
 }
 
+func retirePrice(s scope, r *Record) uint8 {
+	price := uint8(1)
+	for _, it := range r.items {
+		price = max(price, sig8(s.need(it)))
+	}
+	return price
+}
+
 func (sl slot) retiredBy(named uint8) bool {
-	return named > 0 && sl.flags&fRetire == 0 && named >= sl.items
+	return pays(named, sl.items, sl.flags&fRetire != 0)
+}
+
+// pays reports whether a retire of named signatures retires a record whose retire costs price: the record holds no
+// retire, and the retire has the signatures that the record's most demanding entry needs.
+func pays(named, price uint8, holdsRetire bool) bool {
+	return named > 0 && !holdsRetire && named >= price
 }
 
 func (w *walk) find(k [32]byte) (lo, hi int) {

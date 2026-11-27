@@ -145,8 +145,8 @@ fn at_version_2(world: &World, origin: Origin) -> (Context, String) {
 }
 
 /// signer.md, "`forget-first-publish`", steps 1 and 2: a recovery baseline at any version, a move baseline included,
-/// matched or not, is forgotten with the approval of its kind and only by its own hash, and a baseline that `follow` or `sign-publish` stored in its
-/// place keeps today's refusal of a version after 1 (Conformance rows 459 and 460).
+/// matched or not, is forgotten with the approval of its kind and only by its own hash, and a baseline that `follow` or
+/// `sign-publish` stored in its place keeps today's refusal of a version after 1 (Conformance rows 459 and 460).
 #[test]
 fn forget_first_publish_forgets_a_recovery_baseline_by_its_hash_with_the_approval_of_its_kind() {
     let world = World::new();

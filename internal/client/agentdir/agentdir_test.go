@@ -10,6 +10,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"syscall"
 	"testing"
@@ -443,6 +444,58 @@ func TestAgentJSONRefusesWhatThisVersionDidNotWrite(t *testing.T) {
 				t.Errorf("a key was made beside a record that could not be read: Present = %v, %v", present, err)
 			}
 		})
+	}
+}
+
+func TestAnAgentJSONDialsAsTheServiceItsPinNames(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("testdata", "agent-leaf-pin.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var withCA Record
+	if err := json.Unmarshal(raw, &withCA); err != nil {
+		t.Fatal(err)
+	}
+	withCA.Service.Pin = svc.CAPin([]byte("a root")).String()
+	caRaw, err := json.Marshal(withCA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		raw  []byte
+		ca   bool
+	}{
+		{"a leaf pin", raw, false},
+		{"a CA pin", caRaw, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t)
+			if err := os.WriteFile(r.path(RecordFile), tc.raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			rec := r.load(t)
+			got, err := rec.CoordinatorService()
+			if err != nil {
+				t.Fatalf("CoordinatorService of the record: %v", err)
+			}
+			if tc.ca {
+				if !got.RootFromHandshake() || got.Root() != nil || got.URL() != rec.Service.URL || got.Pin().String() != rec.Service.Pin {
+					t.Errorf("CoordinatorService = %+v, want the record's URL and CA pin with its root left to the handshake", got)
+				}
+				return
+			}
+			want, err := svc.New(rec.Service.URL, rec.Service.Pin, "", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("CoordinatorService = %+v, want %+v", got, want)
+			}
+		})
+	}
+	if _, err := (Record{}).CoordinatorService(); !errors.Is(err, errNoService) {
+		t.Errorf("CoordinatorService of a record with no service = %v, want %v", err, errNoService)
 	}
 }
 

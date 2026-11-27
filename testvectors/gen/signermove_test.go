@@ -24,17 +24,18 @@ func TestEveryMoveRowIsRefusedForItsOwnGuard(t *testing.T) {
 		signaturesGuards
 		moveGuards
 	}{
-		{"sign-move-publish-accept-old-key-signs", signaturesGuards{1, 2, true, true}, moveGuards{true, true, true, false, true, true}},
-		{"sign-move-publish-refuse-admin-threshold-2", signaturesGuards{2, 2, true, true}, moveGuards{true, true, true, false, true, true}},
-		{"sign-move-publish-refuse-version-1", signaturesGuards{1, 1, true, true}, moveGuards{true, false, false, false, true, true}},
-		{"sign-move-publish-refuse-helper-key-not-admin", signaturesGuards{1, 2, false, true}, moveGuards{true, true, true, false, true, true}},
-		{"sign-move-publish-refuse-key-list-not-the-policys", signaturesGuards{1, 2, true, false}, moveGuards{true, true, true, false, true, true}},
-		{"sign-move-publish-refuse-head-other-tenant", signaturesGuards{1, 2, true, true}, moveGuards{false, true, true, false, true, true}},
-		{"sign-move-publish-refuse-head-not-version-below", signaturesGuards{1, 2, true, true}, moveGuards{true, false, true, false, true, true}},
-		{"sign-move-publish-refuse-head-not-previous", signaturesGuards{1, 2, true, true}, moveGuards{true, true, false, false, true, true}},
-		{"sign-move-publish-refuse-helper-key-in-head", signaturesGuards{1, 2, true, true}, moveGuards{true, true, true, true, true, true}},
-		{"sign-move-publish-refuse-policy-not-head-plus-helper-key", signaturesGuards{1, 2, true, true}, moveGuards{true, true, true, false, false, true}},
-		{"sign-move-publish-refuse-signer-not-old", signaturesGuards{1, 2, true, true}, moveGuards{true, true, true, false, true, false}},
+		{"sign-move-publish-accept-old-key-signs", signaturesGuards{1, 2, true, true, false}, moveGuards{true, true, true, false, true, true}},
+		{"sign-move-publish-refuse-admin-threshold-2", signaturesGuards{2, 2, true, true, false}, moveGuards{true, true, true, false, true, true}},
+		{"sign-move-publish-refuse-version-1", signaturesGuards{1, 1, true, true, false}, moveGuards{true, false, false, false, true, true}},
+		{"sign-move-publish-refuse-helper-key-not-admin", signaturesGuards{1, 2, false, true, false}, moveGuards{true, true, true, false, true, true}},
+		{"sign-move-publish-refuse-helper-key-recovery", signaturesGuards{1, 2, true, true, true}, moveGuards{true, true, true, false, true, true}},
+		{"sign-move-publish-refuse-key-list-not-the-policys", signaturesGuards{1, 2, true, false, false}, moveGuards{true, true, true, false, true, true}},
+		{"sign-move-publish-refuse-head-other-tenant", signaturesGuards{1, 2, true, true, false}, moveGuards{false, true, true, false, true, true}},
+		{"sign-move-publish-refuse-head-not-version-below", signaturesGuards{1, 2, true, true, false}, moveGuards{true, false, true, false, true, true}},
+		{"sign-move-publish-refuse-head-not-previous", signaturesGuards{1, 2, true, true, false}, moveGuards{true, true, false, false, true, true}},
+		{"sign-move-publish-refuse-helper-key-in-head", signaturesGuards{1, 2, true, true, false}, moveGuards{true, true, true, true, true, true}},
+		{"sign-move-publish-refuse-policy-not-head-plus-helper-key", signaturesGuards{1, 2, true, true, false}, moveGuards{true, true, true, false, false, true}},
+		{"sign-move-publish-refuse-signer-not-old", signaturesGuards{1, 2, true, true, false}, moveGuards{true, true, true, false, true, false}},
 	} {
 		t.Run(want.id, func(t *testing.T) {
 			doc, chunks, sigs := f.hold(t, want.id, moveChunkCount, want.signaturesGuards)

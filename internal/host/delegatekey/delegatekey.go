@@ -4,6 +4,7 @@
 package delegatekey
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -17,6 +18,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/tpmkey"
+	"github.com/tilism-labs/tilism-access/pkg/bundle"
 )
 
 const (
@@ -107,6 +109,22 @@ func (s Set) validate() error {
 		return errors.New("pending names a key that no entry holds")
 	}
 	return nil
+}
+
+// Named reports whether the key line names a key of a delegation, in any of grants, that signs certificates. It matches
+// by key and not by text, so a document's key line with a comment names the same key as the host's bare line.
+func Named(line string, grants ...bundle.Grants) bool {
+	held, err := names.KeyLine(line)
+	if err != nil {
+		return false
+	}
+	for _, g := range grants {
+		keys, _ := bundle.NamespaceKeys(g, bundle.NamespaceRevokeDelegated)
+		if slices.ContainsFunc(keys, func(k ssh.PublicKey) bool { return bytes.Equal(k.Marshal(), held.Marshal()) }) {
+			return true
+		}
+	}
+	return false
 }
 
 // Ensure is the key that the host prints in its enrol answer, and the set that holds it. A pending key that the chip

@@ -1,0 +1,1 @@
+refusing to sign the move publish: the move publish's previous is not the hash of the head that the request carries

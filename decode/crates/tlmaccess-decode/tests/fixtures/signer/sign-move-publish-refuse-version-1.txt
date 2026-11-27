@@ -1,0 +1,1 @@
+refusing to sign the move publish: the move publish is at version 1, and it must be at version 2 or later

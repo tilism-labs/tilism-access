@@ -125,7 +125,7 @@ The rules, each of which holds for version 1:
 1. `v` is 1, any change to a key, a type or a meaning of version 1 is version 2, and a reader refuses a `v` that it doesn't know.
 2. Every key is always present. `account` is null when the state names no account, which is a device that waits for its account token, `read_key` is null when the state records none, `admin_threshold` is null when the state stores no head, which is a device that has published no policy and follows none, `last_check` is null for a key that was never checked, `handle_uploaded` is null for every kind but `sk`, and `admin_keys` is `[]` only when `set_up` is false.
 3. `set_up` is false exactly when the text form of `tilism key list` says "this machine has no admin keys", and the command then exits 0 with the document above.
-4. Every text field is a plain JSON string that holds the text that the text form prints, and neither form quotes it, because each is in a grammar with no character to escape: `label` is an account name (spec/policydoc.md, "Grammars"), `kind` is one of `software`, `sk`, `se`, `recovery` and `device`, `tenant` is a lower-case UUID, `service` is a service URL (spec/policydoc.md, "The services object") and `pin` is `sha256:` and 64 lower-case hex digits. A state that holds anything else is exit 1, so that a reader never sees it.
+4. Every text field is a plain JSON string that holds the text that the text form prints, and neither form quotes it, because each is in a grammar with no character to escape: `label` is an account name (spec/policydoc.md, "Grammars"), `kind` is one of `software`, `sk`, `se`, `recovery` and `device`, `tenant` is a lower-case UUID, `service` is a service URL (spec/policydoc.md, "The services object") and `pin` is `sha256:` or `ca-sha256:` and 64 lower-case hex digits. A state that holds anything else is exit 1, so that a reader never sees it.
 5. `kind` `device` is another owner device's key, `recovery` is the offline recovery key, and the other kinds are held on this device. `fingerprint` is the SHA256 form that `ssh-keygen -l` prints. `last_check` is RFC 3339 in UTC to the second. `published` is true when a published policy holds the key, and false for a key that waits for the next publish. `admin_threshold` is the `admin_threshold` of the head that this device stored, as a JSON integer, and a staged `tilism key require N` does not change it until a publish carries it. `handle_uploaded`, for a key of kind `sk`, is true when this device recorded that the coordination service holds the key's handle document, which is a `tilism key upload-handle LABEL` that ended at exit 0, and false otherwise, a document that an earlier run signed and could not send included.
 6. The command reads this device's owner state and nothing else. It takes no lock, makes no network call and runs no signer or helper, so what it prints is what this device last recorded and not what the coordination service holds now.
 7. Exit 0 prints the document, and any other exit prints nothing on stdout and 1 `tilism:` line on stderr.
@@ -137,16 +137,18 @@ The rules, each of which holds for version 1:
 These are the 2 forms by which the tilism app adds an admin key to a device that has its owner state, for a program that
 shows what was added. Neither form signs a policy or publishes. A key that the head does not hold is staged, and the next
 `tilism publish` carries it into the policy, as it carries every key that `tilism key add` stages, the account's first
-publish included. Every key that the app adds is kind `sk` for a security key, and the kind that the exec signer declares
-for the Mac's own key. `--json` is required, because the forms are the app's, and the terminal's form stays
-`tilism key add LABEL [--pub FILE]`. Both forms take the owner lock and call no service. While a signed change waits, for
-the coordination service or for more of the head's admin keys, where `tilism key add` and `tilism key require` refuse,
-each form adds nothing and ends at exit 3 with the document of `pending-change` (rule 3), and the app tells the owner to
-finish that change with `tilism publish` or to cancel it with `tilism change cancel`, and then runs the form again. That
-wait comes after LABEL's label rule and before the run reads anything else, the files of the flags and the key that the
-state holds under LABEL included, rerun or not. v0.2 takes no `--replace`: from the build of #1128 on, a run of `tilism
-key add` that passes it is a usage error at exit 2, and its 1 `tilism:` line says that `tilism key add LABEL --signer-cmd
-CMD --pub FILE` moves this device's signing with no flag and that `tilism key remove OLD` then removes the old key.
+publish included. The app publishes it with `tilism publish --json --change ID`, where ID is the document's `change_id`,
+and the account's first publish with `tilism publish --json` (that section). Every key that the app adds is kind `sk` for
+a security key, and the kind that the exec signer declares for the Mac's own key. `--json` is required, because the forms
+are the app's, and the terminal's form stays `tilism key add LABEL [--pub FILE]`. Both forms take the owner lock and call
+no service. While a signed change waits, for the coordination service or for more of the head's admin keys, where `tilism
+key add` and `tilism key require` refuse, each form adds nothing and ends at exit 3 with the document of `pending-change`
+(rule 3), and the app tells the owner to finish that change with `tilism publish` or to cancel it with `tilism change
+cancel`, and then runs the form again. That wait comes after LABEL's label rule and before the run reads anything else,
+the files of the flags and the key that the state holds under LABEL included, rerun or not. v0.2 takes no `--replace`:
+from the build of #1128 on, a run of `tilism key add` that passes it is a usage error at exit 2, and its 1 `tilism:`
+line says that `tilism key add LABEL --signer-cmd CMD --pub FILE` moves this device's signing with no flag and that
+`tilism key remove OLD` then removes the old key.
 
 The security key form stages a security key that the app enrolled. `--pub FILE` holds its public line and `--handle FILE`
 the key file that ssh-keygen wrote for it, which is its handle. `--handle` comes with `--pub`, and never with
@@ -182,9 +184,10 @@ The app runs it on the CLI's own owner state, because a CLI that signs through t
 app's device (spec/pairing.md, "The pin") and the 2 keep 1 state. The run is a move when this device signs with another
 admin key, OLD, which is the `device` of this device's read key in the head that this device stored, and that head lacks
 the helper's key. The state then records LABEL as taking over this device's signing from OLD, which is the staged move of
-spec/signer.md's "`sign-move-publish`", and the next `tilism publish` carries it as the move (below). Otherwise the run is
-a plain add, which records no OLD, and the next publish carries LABEL as it carries any staged key, through `sign-publish`
-once a policy is published. It goes in these steps, and a step that refuses ends the run with nothing written.
+spec/signer.md's "`sign-move-publish`", and the next `tilism publish`, or in the app `tilism publish --json`, carries it
+as the move (below). Otherwise the run is a plain add, which records no OLD, and the next publish carries LABEL as it
+carries any staged key, through `sign-publish` once a policy is published. It goes in these steps, and a step that
+refuses ends the run with nothing written.
 
 1. It holds the flags to their rules before any key is opened: LABEL to the label rule of every admin key, and the file
    of `--pub` to 1 `ecdsa-sha2-nistp256` key line, which is what an app's signer holds. A key that the state holds
@@ -246,6 +249,9 @@ its version has another hash, or the one at the version below has a hash other t
 refused it, and when, while the verified head is below its version, `follow` answers `policy none`, `anchor`, `recovery`
 with another version or hash, or `policy` at a version below its version. The run then says that the move is dead.
 
+In the app, `tilism publish --json` carries the move, alone and in a run of its own, by `tilism`'s steps 1 to 6 above, from
+the build of `tilism publish --json` (#1188), and that section's step 3 says what the run does and prints.
+
 Step 6 posts the move's grants documents, and it reads no move record. Any run of any command takes it while state.json
 records LABEL as taking over this device's signing from OLD and the verified head holds OLD and LABEL's key as admin keys,
 after it has followed the chain and before it signs anything else, `follow` included. For each server whose grants head
@@ -274,13 +280,13 @@ label beside LABEL, and that `tilism key remove OLD` removes it once every serve
 "Removing the old key", and it names each server that doesn't meet it yet. Every later command prints that notice again
 on stderr while its state records the move from OLD and its verified head holds OLD as an admin key. The app never reads that
 notice. It learns which servers wait from `hosts` in the exit 3 document of `tilism key remove OLD --json` (the section after
-`key drop`), which it runs while `old_key` names OLD: while a server waits, that run stops at exit 3 and signs nothing beyond
+`publish --json`), which it runs while `old_key` names OLD: while a server waits, that run stops at exit 3 and signs nothing beyond
 step 6, and once every server meets the test, the helper's 1 approval of the removal's publish is the owner's prompt. The
 move removes nothing itself. OLD stays in state.json, under the storage that it had before the move, until `tilism key remove
 OLD` drops it, and that command removes it from state.json once a verified head lacks it (spec/signer.md, "Removing the old
 key").
 
-The document of the security key form:
+The document of the security key form, on a device whose account has published its first policy:
 
 ```json
 {
@@ -293,6 +299,7 @@ The document of the security key form:
   "replaces": null,
   "old_key": null,
   "published": false,
+  "change_id": "k-f25aaa477c7bab897cdcead8169a739d",
   "waiting_for": []
 }
 ```
@@ -311,6 +318,7 @@ Secure Enclave:
   "replaces": null,
   "old_key": "laptop",
   "published": false,
+  "change_id": "k-1da702ad51c162363053bd5cfe9fcfc9",
   "waiting_for": []
 }
 ```
@@ -318,19 +326,19 @@ Secure Enclave:
 The document of either form while a signed change waits:
 
 ```json
-{"v": 1, "key": null, "replaces": null, "old_key": null, "published": false, "waiting_for": ["pending-change"]}
+{"v": 1, "key": null, "replaces": null, "old_key": null, "published": false, "change_id": null, "waiting_for": ["pending-change"]}
 ```
 
 The rules, each of which holds for version 1:
 
 1. `v` is 1, any change to a key, a type or a meaning of version 1 is version 2, and a reader refuses a `v` that it doesn't know.
-2. Every key is always present, and `waiting_for` is `[]` when nothing is waited for. `key` is the key that the state holds under LABEL, as the key step's document spells it: `pub` is the key line in its 1 spelling, and `storage` is `sk` in the security key form and what the helper declared in the exec form, `software`, `sk` or `se`. The kind that the policy gets is `storage` in both forms. At `pending-change`, `key`, `replaces` and `old_key` are null and `published` is false, because the run reads no file and no key of the state then.
-3. `replaces` is always null, because v0.2 takes no `--replace`, and it stays in the document so that a reader that decodes its exact keys reads every document of both forms. `old_key` is where this document records a move: it names OLD while the verified head holds OLD, and `replaces` never does. `old_key` is OLD, the label of the admin key that this device signed with before the move, while the state records LABEL as taking over this device's signing from OLD and the head that this device verified last holds OLD as an admin key, and null otherwise, which is the security key form, a plain add of the exec form, the `pending-change` wait and a run once a verified head lacks OLD, as after `tilism key remove OLD` lands. `published` is false while the key waits for a publish, and true once a published policy holds it, as in `key list --json`. `label`, `replaces` and `old_key` are account names (spec/policydoc.md, "Grammars"), so each is a plain JSON string. `waiting_for` holds at most 1 value, `pending-change`, which is a signed change that waits, for the coordination service or for more of the head's admin keys, so the run added nothing, and a reader treats a value that it doesn't know as still waiting.
+2. Every key is always present, and `waiting_for` is `[]` when nothing is waited for. `key` is the key that the state holds under LABEL, as the key step's document spells it: `pub` is the key line in its 1 spelling, and `storage` is `sk` in the security key form and what the helper declared in the exec form, `software`, `sk` or `se`. The kind that the policy gets is `storage` in both forms. At `pending-change`, `key`, `replaces`, `old_key` and `change_id` are null and `published` is false, because the run reads no file and no key of the state then. `change_id` is the `change_id` of the staged change that carries `key`, kind `key-add` or, in a move, `key-move` (the section of `publish --json`), which is `k-` and the first 32 lower-case hexadecimal digits of the SHA-256 of the key's wire bytes, and which `publish --json --change` takes. It is the same on every rerun while the key is staged, and null when the run staged nothing: at `pending-change`, for a key that the state holds before the account's first publish, which stages nothing because the first policy carries every key that the state holds, and once a published policy holds the key, `published` true. It is from the build of `tilism publish --json` (#1188), or of these forms when that comes first (rule 8).
+3. `replaces` is always null, because v0.2 takes no `--replace`, and it stays in the document so that a reader that decodes its exact keys reads every document of both forms. `old_key` is where this document records a move, and `replaces` never does. `old_key` is OLD, the label of the admin key that this device signed with before the move, while the state records LABEL as taking over this device's signing from OLD and the head that this device verified last holds OLD as an admin key, and null otherwise, which is the security key form, a plain add of the exec form, the `pending-change` wait and a run once a verified head lacks OLD, as after `tilism key remove OLD` lands. `published` is false while the key waits for a publish, and true once a published policy holds it, as in `key list --json`. `label`, `replaces` and `old_key` are account names (spec/policydoc.md, "Grammars"), so each is a plain JSON string. `waiting_for` holds at most 1 value, `pending-change`, which is a signed change that waits, for the coordination service or for more of the head's admin keys, so the run added nothing, and a reader treats a value that it doesn't know as still waiting.
 4. Exit 0 prints the document of a key that the state holds, and exit 3 prints the document of `pending-change`. Exit 75 prints nothing on stdout and the lock's `tilism:` line on stderr, and means that another tilism command holds the lock and that nothing was done, so the app tries again. Exit 2 is a flag that breaks its rule, `--replace` in either form included. Any other exit prints nothing on stdout and 1 `tilism:` line on stderr, and nothing was saved. A move at a head whose `admin_threshold` is above 1 is such an exit 1, which the app avoids by reading `admin_threshold` from `key list --json`. Beside the document of exit 0, stderr can hold the notice of `tilism key remove OLD` (the move, above), and the app reads `old_key`, and `hosts` of `key remove --json`, and never that line.
 5. A rerun whose LABEL the state holds with the line of `--pub`, and with the same handle in the security key form, prints the document from the state, runs no helper, asks nothing and writes nothing. The wait while a signed change waits comes first, so a rerun then is exit 3 at `pending-change` too, and the app has the owner finish or cancel that change before it runs the form again. Once the move publish has landed, a rerun prints the document with `published` true and `old_key` OLD, and with `old_key` null once a verified head lacks OLD. A LABEL that the state holds with another key, handle or signer is refused.
 6. It never holds a passphrase, a private key, a token or the handle. `pub` is the public line of the key.
 7. The examples in this section are real output, because a test of the CLI compares each to what `key add --json` prints, from the build of these forms on (#421, #1128).
-8. `old_key` is in version 1, and `replaces` keeps its key and its type, which holds because no build prints this document before the build of these forms (#421, #1128), so no reader has read a document without `old_key` or with `replaces` set.
+8. `old_key` and `change_id` are in version 1, and `replaces` keeps its key and its type, which holds because no build prints this document before the build of these forms (#421, #1128), so no reader has read a document without `old_key` or with `replaces` set. That build prints `change_id` by rule 2 whether or not `tilism publish --json` (#1188) is built yet, because rule 2 needs nothing but the state.
 
 ## `tilism key upload-handle LABEL --json`
 
@@ -437,23 +445,252 @@ The document of a run that dropped the security key `backup-2`:
     "label": "backup-2",
     "pub": "sk-ecdsa-sha2-nistp256@openssh.com AAAAInNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBM4Urfytbcm9dT1MOPSmAgiJenLKQa4HhrXioKquatNBxZjNFv0Af2cdUY8WXFD6F35mow0Ho0+djWNAHRdCSV4AAAAEc3NoOg==",
     "storage": "sk"
-  }
+  },
+  "change_id": "k-f25aaa477c7bab897cdcead8169a739d"
 }
 ```
 
 The document of a run that found no key under LABEL:
 
 ```json
-{"v": 1, "key": null}
+{"v": 1, "key": null, "change_id": null}
 ```
 
 The rules, each of which holds for version 1:
 
 1. `v` is 1, any change to a key, a type or a meaning of version 1 is version 2, and a reader refuses a `v` that it doesn't know.
-2. Every key is always present. `key` is the key that the run dropped, as in `key add --json`, rule 2, and null when the state holds no key under LABEL, which is what a rerun after a drop finds.
+2. Every key is always present. `key` is the key that the run dropped, as in `key add --json`, rule 2, and null when the state holds no key under LABEL, which is what a rerun after a drop finds. `change_id` is the `change_id` that the dropped key's staged change had, as `key add --json` gave it (its rule 2), so that the app ends the change whose approval the owner declined, and null when `key` is null and for a key that the run dropped before the account's first publish, which no change named. It is from the build of `tilism publish --json` (#1188), or of this form when that comes first, and it is in version 1 because no build prints this document before the build of this form (#421).
 3. Exit 0 prints the document. Exit 75 is as for `key add --json`. Any other exit prints nothing on stdout and 1 `tilism:` line on stderr. It means that nothing was dropped, except an exit 1 whose line names `keys/LABEL` or `keys/LABEL.pub`, which comes after the key was dropped and left that file behind. The app reruns the form to tell the 2 apart, because a rerun prints `key` null once the key is dropped.
 4. It never holds a passphrase, a private key or a token.
 5. The examples in this section are real output, because a test of the CLI compares each to what `key drop --json` prints, from the build of this form on (#421).
+
+## `tilism publish --json [--change ID]`
+
+This is what a publish did, for the tilism app, which publishes each change that the owner makes in it alone, behind that
+change's 1 approval, and publishes everything that is staged only as its Force publish, which takes an approval too. Every
+approval is the signer helper's: `sign-first-publish` at version 1, and above it `sign-publish`, the 1 approval of
+`sign-host-certs` and the `sign-publish` after it for a publish that reissues host certificates, or `sign-move-publish` for
+a move. The helper renders its prompt from the decoder's diff of what it signs, which is where the owner reads the change,
+so the form asks no y/N and needs no terminal, at version 1 and above it. The run takes the owner lock, follows the head
+and compiles policy.yaml as `tilism publish` does, and it signs and sends nothing that `tilism publish` would not. `--change
+ID` comes only with `--json`, `--republish` beside `--json` is the renewal of the head (below) and never comes with
+`--change`, and `--policy-life` is the terminal's, so a run that gives it beside `--json`, or `--republish` with `--change`,
+is exit 2. The terminal's forms stay `tilism publish` and `tilism publish --republish`. Everything in this section is from
+the build of `tilism publish --json` (#1188).
+
+A staged change is 1 of the following, each of which waits for the next publish, and the run finds them in the owner
+state, policy.yaml and the verified head before it signs anything of this publish. Its `change_id` is computed from what the state
+records, so that it stays the same across reruns while the change is staged, and the documents of `key add --json` and
+`key drop --json` name it under the same key.
+
+- `key-add` is an admin key that state.json records as staged, which `key add --json` in either form and `tilism key add
+  LABEL [--pub FILE]` stage once a policy is published. Its `change_id` is `k-` and the first 32 lower-case hexadecimal
+  digits of the SHA-256 of the key's wire bytes, which is the hash that the key's SHA256 fingerprint spells in base64.
+- `key-move` is a staged key that the state records as taking over this device's signing from OLD, which the exec form of
+  `key add --json` stages (#1128). Its `change_id` is the key's, as for `key-add`.
+- `read-key` is this device's read key while the state records it as staged, as after `init --recover`. Its `change_id` is
+  `k-` and the same digits of the read key's wire bytes.
+- `key-remove` is a key that `tilism key revoke` marked for the next publish to leave out, an admin key or a read key,
+  with the read keys that leave with an admin key. Its `change_id` is `d-` and the same digits of the marked key's wire
+  bytes.
+- `threshold` is the admin threshold that `tilism key require N` saved, while it is not the head's. Its `change_id` is `t-`
+  and N in decimal.
+- `policy-edit` is a policy that the run would send, compiled from policy.yaml or kept by an earlier run, that differs from
+  the head in a field other than `version`, `previous`, `expires`, `admin_keys`, `admin_threshold` and `read_keys`, which
+  the head and the state fill. That is an edit of policy.yaml, or a move of the routine CA that `tilism ca host` kept. Its
+  `change_id` is `policy-edit`, because a run sends 1 policy, which holds 1 such change.
+- `seal-key` is this device's seal key when a publish would add it to this device's read key or replace it there
+  (`policy.WithOwnSealKey`), whatever else is staged, as after a move whose helper answers `seal-pub` with a key that the
+  head does not hold. Its `change_id` is `seal-key`. It is staged only while the head's `admin_threshold` is 1, for a
+  seal key that this CLI holds and for a helper's, because `gainSealKey` refuses it above 1 and a helper signs only a
+  pair whose `need` is 1 (spec/signer.md, "`seal-pub` and `open-seal`"). Above 1 no document lists it and no form
+  publishes it, so a Force publish never stops on it. The device's seal key then stays unrecorded, the device makes no
+  invite, and the run says why on stderr: for a helper's seal key it gives spec/signer.md's advice, that the device
+  can't record it until a helper can co-sign a publish that needs more than 1 admin key (access#801) and that a device
+  invite of a new key brings that key's seal key in with its join, and for a seal key that this CLI holds, that its
+  publish needs the head's threshold of admin keys and waits on co-signing (access#801). A staged `seal-key`, which the
+  owner can't drop and which a Force publish takes before every change but a `key-move`, holds back every other staged
+  change while the owner declines its approval, because a Force publish asks for that approval again and a run with
+  `--change` or `--republish` ends at `other-changes` beside it (step 3), and that is no loop, because the wait ends once
+  the owner approves the seal-key publish.
+
+Before the first publish nothing is staged, because the first policy carries every key that the state holds. The account's
+first publish is therefore a run with no `--change`, and any `--change` then names no staged change.
+
+`tilism publish --json --republish` renews the head, which is how the app renews a head that has lapsed (`status --json`,
+rule 9), and it is the app's form of `tilism publish --republish`. It needs no staged change. It signs the head's policy
+again as the next version with a new `expires` and nothing else changed, with the servers' grants documents, as `tilism
+publish --republish` signs them when policy.yaml compiles to the head's own policy. It does so behind the helper's 1
+approval, as any publish above version 1 does, and the prompt, from the decoder's diff, says "Nothing differs from the
+stored version N.", where N is the head's version. It takes steps 2 and 4 to 7, and in place of step 3, while anything is staged, it ends at
+exit 3 with `waiting_for` `["other-changes"]` and every staged change in `changes` before anything of this publish is
+signed, as a run with `--change` does. The app then has the owner publish or drop those changes, and any publish of them
+renews the head as well, because every publish sets a new `expires`. Before the account's first publish there is no head
+to renew, so this form refuses at exit 1, although `tilism publish --republish` there ignores the flag today and makes
+the first policy. `head-moved`, `co-signers`, `posted_to`, `refused` and the other rules of this section
+hold for it, and at exit 0 `policy` is the new version and `changes` is `[]`. A rerun after exit 0 renews the head again
+at the next version, so the app runs the form once for each yes of the owner's. This form is from the build of `tilism
+publish --json` (#1188).
+
+The run goes in these steps, and a step that refuses ends the run with nothing on stdout and 1 `tilism:` line on stderr.
+
+1. It holds the flags to their rules before it opens anything: `--json` is given, `--change` at most once and only with
+   it, `--republish` never with `--change`, and no `--policy-life`.
+2. Under the owner lock, above version 1, it does what `tilism publish` does before it plans. It posts the revocations
+   that the coordination service has no verdict on, follows the head with read tokens that this device's read key signs,
+   and takes the move's step 6 while the state records a move (the section of `key add --json`). While this device's read
+   key is staged, as after `init --recover`, no policy holds it, so the admin key that signs for this device signs the
+   run's read tokens and call tokens in its place, the call token of step 6 below included (`keys.Admin.OpenReadKey`): through the
+   helper's `sign --message-stdin` when the helper holds that key, through `tilism`'s own signer when `tilism` holds it,
+   and in a call through the callback with `--key admin`. That key
+   signs only tokens there, in the namespaces `tlmaccess-read` and `tlmaccess-call`, and so nothing of the policy, though
+   the helper runs before the stop of step 3. A pair that an earlier run kept and that the head already is, which is a
+   publish whose answer was lost, is recorded as the head, as `tilism publish` records it, and the run ends at exit 0 with
+   that policy and `changes` `[]`. Otherwise, while no pair that an earlier run kept is in the pending file, it sends the
+   grants documents that this device holds above each server's floor and that the service never took, as `tilism publish`
+   sends them (`sendHeld`). A held document that the coordinator refuses is said on stderr and stays held, and the run
+   goes on, and an upload that fails with no verdict ends the run at exit 1 before anything of this publish is signed.
+   Then it finds the staged changes.
+3. With `--change ID`, an ID that names no staged change is exit 1, and when the staged changes are anything but exactly
+   that 1 change, the run ends at exit 3 with `waiting_for` `["other-changes"]` and every staged change in `changes`, the
+   named one included, before anything of this publish is signed. As on every command, step 2 may first take an earlier
+   move's step 6, which posts grants documents that OLD signs (spec/signer.md, step 6 of "`sign-move-publish`"), and
+   nothing else is signed before that stop. 2 kinds of change always publish alone, each in a run of its own: a
+   `key-move`, because spec/signer.md's "`sign-move-publish`" allows no other edit in a move publish, and `seal-key`,
+   whose publish carries only that `seal_key` (spec/signer.md, "`seal-pub` and `open-seal`"). `--change` names either
+   only when nothing else is staged, as for any change. With neither `--change` nor `--republish`, which is the app's
+   Force publish, the run publishes 1 of these per run, in this order: a staged `key-move`, else a staged `seal-key`, else
+   every staged change together, except that a move's run also publishes its own seal key when nothing else is staged
+   (below). When changes are still staged after the one that it published, it ends at exit 3 with `waiting_for`
+   `["other-changes"]`, `policy` the one that it published and the changes still staged in `changes`, so each run makes
+   progress and the app's loop of Force publish ends. A Force publish with nothing staged publishes nothing and exits 0
+   after step 2.
+
+   A run that publishes a `key-move` takes `tilism`'s steps 1 to 6 of the section of `key add --json` in place of steps 4
+   to 7. A move publish that is dead because the head moved since the run built it ends at exit 3 with `waiting_for`
+   `["head-moved"]`, signs nothing more and lets go of the move record, and the move stays staged, so the rerun builds it
+   anew on the new head and the helper's approval asks again. `posted_to` names the servers whose grants documents the
+   move's step 6 posted, because the move publish itself carries none. Once the move publish lands, the change of its
+   seal key, which the helper answers to `seal-pub`, is a staged `seal-key` of its own with its own `change_id`. The
+   move's run publishes it right after the grants documents, by steps 4 to 7 as a run with `--change seal-key`, only
+   when nothing else is staged, so its `head-moved` ends the run at exit 3 with `policy` the move's and `seal-key` in
+   `changes`. Otherwise it stays staged, and the run ends at exit 3 with `waiting_for` `["other-changes"]` and lists it
+   in `changes` with the rest.
+4. A pair that an earlier run of this device signed and kept, because its upload failed, is sent again with no new
+   approval when step 3 lets the run publish, because a kept pair is held to the state's staged changes before it is sent,
+   as `tilism publish` holds it. A kept pair is held to the head-moved test of step 6 first. A kept change that needs more
+   of the head's admin keys, or that another admin key signed, sends nothing, and the run ends at exit 3 with
+   `waiting_for` `["co-signers"]`, which is the exit 4 of `tilism publish`.
+5. Otherwise it compiles policy.yaml with the staged changes, over the head above version 1, and the helper's 1 approval
+   signs the policy, its key list and the servers' grants documents. A run that publishes `seal-key`, whether a move's
+   run makes it or a Force publish does, builds the policy from the verified head with only that `seal_key`
+   (`policy.WithOwnSealKey`), as spec/signer.md's "`seal-pub` and `open-seal`" builds it, so the publish carries that 1
+   change, and every other staged change stays staged and is left out of the compile of that publish. A publish that
+   needs more of the head's admin keys than this device signs with is signed once under that approval and kept with its
+   grants documents, as `tilism publish` keeps it (`newChange`). It sends nothing and ends at exit 3 with `waiting_for`
+   `["co-signers"]` and `policy` null, so the approval is spent on the kept pair, and a rerun goes to the wait of step 4
+   and asks nothing. At version 1 the helper signs first, through `sign-first-publish`, whose prompt is the owner's
+   approval, so that no other key signs the first publish before the owner approves it, as the terminal form asks its y/N
+   before any key opens. The run then keeps the pair, and the recovery keys sign the first key list, each asked its
+   passphrase through the `SSH_ASKPASS` program as the section of `init owner --signer-cmd` says. A recovery key that does
+   not sign ends the run at exit 1 with the pair kept, and the rerun has only the keys that have not signed sign the key
+   list and never asks the helper again, as `tilism publish` completes a kept first pair (`completeFirst`). That order is
+   from the build of `tilism publish --json` (#1188), because `tilism publish` has the recovery keys sign before the
+   device's key (`signFirst`). In a call from the iPhone app (`TilismCall`) every key signs through the call's callback in
+   the same order, the admin key with `--key admin` and the recovery keys with `--key recovery-1` and `--key recovery-2`,
+   as in the call form of `init owner`, so no passphrase is asked. A key that would sign the policy and shows the owner
+   nothing, which is every such key but an exec helper that takes the batch, and a helper that answers `unknown command`
+   to the batch, are exit 1 with the policy unsigned, because the form has no terminal to ask on. The recovery keys of
+   version 1 are the exception, because they sign only the key list, after the helper's approval and through `SSH_ASKPASS`
+   or the call's callback as above. A refusal of the helper is exit 1 with the helper's reason.
+6. It sends the policy under a call token that this device's read key signs. Above version 1, a head that moved between
+   the build and the coordinator's answer is exit 3 with `waiting_for` `["head-moved"]`. On any answer but that the
+   coordinator holds the policy, a refusal or a call that failed, the run follows the chain to the head again before it
+   signs anything else. A verified head that is the pair's policy is recorded as the head, and the run goes on at step 7.
+   The head moved when the verified head is neither that policy nor the one that the pair names as `previous`. The pair
+   can then never land, so the run removes the pending file that holds it, drops the grants documents that it kept for it
+   and signs nothing more. That removal is from the build of `tilism publish --json` (#1188): `tilism publish` keeps a
+   pair that no longer chains and refuses it with the way to drop it, `tilism change cancel` (`keptChange`), and this
+   form also removes a kept pair that another admin key signed, which the terminal form leaves for `tilism change
+   cancel`, because no pair on a moved head can land. The staged changes stay staged, and the rerun builds on the new
+   head, so the helper's prompt, rendered from the decoder's diff, asks again. A refusal on a head that did not move is
+   exit 1, and the run keeps the pair in the pending file and drops the grants documents that it kept for it, as `tilism
+   publish` does (`sendPolicy`). A call that failed and a run that can't follow the chain again are exit 1 too, and keep
+   the pair and its grants documents, so a rerun sends the pair again.
+7. Once the coordinator holds the policy, the run records it as the head and posts each server's grants document, as
+   `tilism publish` does, which stops at the first document that the coordinator refuses or that a call fails to send. It
+   then exits 0 with the document, whatever the grants documents did.
+
+The document of a run with `--change k-f25aaa477c7bab897cdcead8169a739d` that published the security key `backup-2` as
+version 14 of a policy whose servers are `app1`, `db1` and `web1`:
+
+```json
+{
+  "v": 1,
+  "changes": [{"change_id": "k-f25aaa477c7bab897cdcead8169a739d", "kind": "key-add", "label": "backup-2", "threshold": null}],
+  "policy": {"version": 14, "hash": "sha256:187c698c306756806c09c7fb8241db4d7b60ddbb9c7a718946ab1e9d55f31526"},
+  "posted_to": ["app1", "db1", "web1"],
+  "refused": [],
+  "waiting_for": []
+}
+```
+
+The document of the same run while the key `phone` that `tilism key add --pub` staged and a threshold of 2 that `tilism key
+require 2` saved are staged as well:
+
+```json
+{
+  "v": 1,
+  "changes": [
+    {"change_id": "k-f25aaa477c7bab897cdcead8169a739d", "kind": "key-add", "label": "backup-2", "threshold": null},
+    {"change_id": "k-99d5b900d0abe2713dd4e786b21befa5", "kind": "key-add", "label": "phone", "threshold": null},
+    {"change_id": "t-2", "kind": "threshold", "label": null, "threshold": 2}
+  ],
+  "policy": null,
+  "posted_to": [],
+  "refused": [],
+  "waiting_for": ["other-changes"]
+}
+```
+
+The document of the same run when another device published version 14 after this run followed version 13:
+
+```json
+{
+  "v": 1,
+  "changes": [{"change_id": "k-f25aaa477c7bab897cdcead8169a739d", "kind": "key-add", "label": "backup-2", "threshold": null}],
+  "policy": null,
+  "posted_to": [],
+  "refused": [],
+  "waiting_for": ["head-moved"]
+}
+```
+
+The document of the account's first publish, a run with no `--change`:
+
+```json
+{
+  "v": 1,
+  "changes": [],
+  "policy": {"version": 1, "hash": "sha256:bb2959bd3ddce640f5fbfa76b01132d7e0b0f50f95c7bfef24ec17fdc3614e7e"},
+  "posted_to": [],
+  "refused": [],
+  "waiting_for": []
+}
+```
+
+The rules, each of which holds for version 1:
+
+1. `v` is 1, any change to a key, a type or a meaning of version 1 is version 2, and a reader refuses a `v` that it doesn't know.
+2. Every key is always present, and every list is `[]` when empty. `policy` is the version and hash of the policy that the run published, the last one that the coordinator holds in a move's run, or that it recorded as the head from a pair that an earlier run kept (step 2), with the hash spelled as in `status --json`, and null when it published none, which is every exit 3 but an exit 3 after a `key-move` or a `seal-key` that the run published (step 3), and a run that found nothing staged.
+3. `changes` list staged changes, in this order: the staged admin keys in the order that state.json holds them, this device's read key, the marked keys in the order that they were marked, the threshold, `policy-edit` and `seal-key`. Each is `{"change_id", "kind", "label", "threshold"}`. `kind` is 1 of the 7 words above, and a reader shows a `kind` that it doesn't know as a change that it can't name. `label` is the label of the admin key, or for a read key its `device`, which is an account name (spec/policydoc.md, "Grammars") and so a plain JSON string, and null for the other kinds. `threshold` is N as a JSON integer for `threshold`, and null for the other kinds. At exit 0 `changes` are what the publish carried, which is `[]` at the first publish, in a run that found nothing staged, in a run with `--republish` and in a run that recorded a kept pair as the head (step 2), and `key-move` followed by `seal-key` when a move's run published its seal key (step 3). At every exit 3, `head-moved` included, they are every change still staged when the run ends, each with its `change_id`, so after a `key-move` that the run published they are the changes left, its `seal-key` included, and the app never reruns with an ID of an earlier document.
+4. `change_id` is a JSON string of 1 of the spellings above, which a reader compares whole and never reads anything out of. It is the same in every document that names the change, here, in `key add --json` and in `key drop --json`, and it is what `--change` takes.
+5. `posted_to` are the servers whose grants document this run posted and the coordinator took, as stored or as one that it held already, the documents of step 2, of the move's step 6 and of its seal-key publish included. `refused` are the servers whose document the coordinator refused: a document of step 7, which the run drops as `tilism publish` drops it, and 1 `tilism:` line on stderr gives the refusal and what to do, such as `tilism host add NAME` for `REFUSAL_SCOPE`, or a held document of step 2, which stays held. Each list names a server at most once, and 1 server may be in both when the coordinator took 1 of its documents and refused another, such as its held document of step 2 and its new document of step 7, in either order. The app treats a server in both as a server of `refused`: it never waits for it to reach `current`, and shows it by its `status --json` state. Both are in the policy's order, and each is a server name, which is a host name and so a plain JSON string. The app follows each server of `posted_to` that is not in `refused` through `status --json` until its `state` is `current` or `needs-look`, the 2 states of that section's rule 4 in which the host runs the document that the head expects, the second with a look for the owner. A server of the policy in neither list got no document from this run, because a call failed, the run stopped posting before it, or this device could not follow its chain, which a `tilism:` line on stderr says. `status --json` shows it as `waiting` unless a state before `waiting` in that rule holds, such as `no-report` or `stale`, and the next run of this form or of `tilism publish` sends the document that this device holds for it (step 2).
+6. `waiting_for` holds at most 1 value, and a reader treats a value that it doesn't know as still waiting. `other-changes` is the stop of step 3, or of a run with `--republish` while anything is staged. With `policy` null the app answers it by having the owner drop the other changes (`key drop --json` for a staged key) or by its Force publish, and with `policy` set, which is after a `key-move` or a `seal-key` that the run published, by its Force publish again for the rest. `head-moved` is the stop of step 6, or of a move or its seal key in step 3, which the app answers by running the form again, with `--change` and a `change_id` of this document's `changes`, which are what is staged now (rule 3), or with no `--change`, and never with an ID that only an earlier document named. `co-signers` is a signed change that is kept and waits for more of the head's admin keys, or that another admin key signed (steps 4 and 5), which the app shows, and reruns when the owner asks, and the rerun then sends the pair if it is complete (step 4). It is the word that `device add --json` gives the same wait (its rule 6), and `pending-change` in `key add --json` is that form's refusal to stage while any signed change waits, this one included.
+7. Exit 0, which is a run whose policy the coordinator holds, whatever its grants documents did, or a run that found nothing to publish, and exit 3, which is a wait of rule 6, print the document. Exit 75 and 77 are as for `pending --json`. Exit 2 is a flag that breaks its rule (step 1). Any other exit prints nothing on stdout and 1 `tilism:` line on stderr: an ID that names no staged change, a `--republish` before the account's first publish, a first publish that waits for its recovery keys or has no account, a recovery key that did not sign the first key list, a signing key that can't sign with no terminal (step 5), a held document whose upload fails with no verdict (step 2), a move that `tilism`'s step 2 of spec/signer.md's "`sign-move-publish`" refuses, a refusal of the helper, and a refusal of the coordinator or a call that failed on a head that did not move (step 6), the seal-key publish of a move that landed in the same run included (step 3). That last exit 1 comes after the move and its `posted_to`, which no document reports, so the app reads `key list --json`, where the helper's key is `published` once the move landed. With `--json` stdout holds the document alone, and the sentences of the terminal's form are not printed.
+8. A rerun after `head-moved` builds on the new head, and the helper asks again. A rerun after a call that failed sends the kept pair again with no new approval, and a rerun after a refusal on a head that did not move is refused the same way, as for `tilism publish`. A rerun with the same `--change` after exit 0 finds the change no longer staged and is exit 1, so the app reads `published` in `key list --json` to tell a change that landed from one that was never staged.
+9. It never holds a passphrase, a private key or a token.
+10. The examples in this section are real output, because a test of the CLI compares each to what `publish --json` prints, from the build of this form on (#1188).
 
 ## `tilism key remove LABEL --json`
 
@@ -479,12 +716,12 @@ The run goes in these steps, and a step that refuses ends the run with nothing o
    after the earlier one's `ts`. A report whose `time_mark` is more than 600 seconds past its `ts` counts for nothing, and
    is never kept as the earlier report. The state keeps, for each server, the earliest report that counts for the document
    that the server's host has applied, and replaces it when a verified report names another document, so the wait starts
-   again after each document that the host applies. When a server does not meet the test, the run signs nothing,
-   publishes nothing and ends at exit 3 with `waiting_for` `["hosts"]` and each such server in `hosts`. Its `tilism:` line
-   on stderr says that the removal waits for those hosts, is not a failure, and is taken by a later run, and names
-   `tilism host remove`, which takes a server out of the policy, for a server whose host never reports. A host that
-   reverted a grants document of the move's step 6 waits in the same way, and its way out is `tilism host remove NAME` and
-   then `tilism host add NAME`.
+   again after each document that the host applies. When a server does not meet the test, the run signs nothing beyond the
+   move's step 6 that step 1 takes, publishes nothing and ends at exit 3 with `waiting_for` `["hosts"]` and each such server in
+   `hosts`. Its `tilism:` line on stderr says that the removal waits for those hosts, is not a failure, and is taken by a
+   later run, and names `tilism host remove`, which takes a server out of the policy, for a server whose host never
+   reports. A host that reverted a grants document of the move's step 6 waits in the same way, and its way out is `tilism
+   host remove NAME` and then `tilism host add NAME`.
 3. Once every server meets the test, it publishes the head without OLD through `sign-publish`, under the helper's matched
    baseline, with OLD's records carried as spec/signer.md's "The dropped keys' records" says, and its bundles drop OLD from
    each server's admin keys. The publish also carries a `tlmaccess-host-key` pair, which the helper signs, for each server
@@ -497,6 +734,14 @@ The run goes in these steps, and a step that refuses ends the run with nothing o
 4. It follows the chain to the head again. Once a verified head lacks OLD, it removes OLD from state.json, and from then on
    no run takes the move's step 6 or gives the move's notice. The run then exits 0 with the document.
 
+The removal publishes in its own run and keeps this form, and the head-moved wait and `posted_to` of `publish --json` (its
+step 6 and rule 5) hold for its publish, from the build of `tilism publish --json` (#1188). A head that moved between the
+build of step 3 and the coordinator's answer, by that step's test, ends the run at exit 3 with `waiting_for`
+`["head-moved"]`: the run drops the removal's policy, signs nothing more, and the rerun takes the steps again on the new
+head, so the helper's approval asks again. `posted_to` names the servers whose grants document this run posted and the
+coordinator took, the documents of the move's step 6 that step 1 takes included, and `refused` the servers whose grants document the coordinator
+refused, as that form's rule 5 says.
+
 The document of a removal of `laptop`, a key that the move to `mac` left, that landed:
 
 ```json
@@ -505,6 +750,8 @@ The document of a removal of `laptop`, a key that the move to `mac` left, that l
   "key": {"label": "laptop", "pub": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMynH80US6lFPl3Rc9AsdzJCh7Wy9VbgwEccjRiYgT/C", "storage": "software"},
   "hosts": [],
   "not_enrolled": [],
+  "posted_to": ["db1", "web1"],
+  "refused": [],
   "waiting_for": []
 }
 ```
@@ -517,6 +764,8 @@ The document of the same removal while the host of `db1` has not shown 2 reports
   "key": {"label": "laptop", "pub": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMynH80US6lFPl3Rc9AsdzJCh7Wy9VbgwEccjRiYgT/C", "storage": "software"},
   "hosts": ["db1"],
   "not_enrolled": [],
+  "posted_to": [],
+  "refused": [],
   "waiting_for": ["hosts"]
 }
 ```
@@ -529,6 +778,8 @@ The document of the same removal, landed, whose host-key pair for `web1` the coo
   "key": {"label": "laptop", "pub": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMynH80US6lFPl3Rc9AsdzJCh7Wy9VbgwEccjRiYgT/C", "storage": "software"},
   "hosts": [],
   "not_enrolled": ["web1"],
+  "posted_to": ["db1", "web1"],
+  "refused": [],
   "waiting_for": []
 }
 ```
@@ -536,13 +787,14 @@ The document of the same removal, landed, whose host-key pair for `web1` the coo
 The rules, each of which holds for version 1:
 
 1. `v` is 1, any change to a key, a type or a meaning of version 1 is version 2, and a reader refuses a `v` that it doesn't know.
-2. Every key is always present, and `hosts`, `not_enrolled` and `waiting_for` are `[]` when empty. `key` is OLD, as in `key add --json`, rule 2, with the `storage` that the state holds it under, and it is never null, because the run refuses a LABEL that its state does not record as a move's OLD.
-3. `hosts` are the servers of the verified head that do not meet the test of step 2, in the head's order, and it is `[]` unless `waiting_for` holds `hosts`. `not_enrolled` are the servers whose host-key pair the coordinator refused and whose host key document does not verify under the policy without OLD (step 3), in the head's order. `tilism status --json` then shows each in the state `unverifiable` and not `not-enrolled`, because the coordinator still holds a host key document for it, which does not verify under a head without OLD, and `not-enrolled` is a service that holds none. Each is a server name, which is a host name, so a plain JSON string.
-4. `waiting_for` holds at most 1 value, `hosts`, which is the stop of step 2, and a reader treats a value that it doesn't know as still waiting.
-5. Exit 0, which is a removal whose verified head lacks OLD, and exit 3, which is the stop of step 2, print the document. Exit 75 and 77 are as for `pending --json`. Exit 2 is a flag that breaks its rule. Any other exit prints nothing on stdout and 1 `tilism:` line on stderr: a LABEL that is not a move's OLD or no admin key of the verified head, a refusal of the helper or the coordinator, and a run that published the removal and could not follow the chain to a head that lacks OLD. A pair that the run could not post, other than one that the coordinator refused, is no failure: the run says so on stderr, keeps the pair and goes on, so a run whose verified head then lacks OLD exits 0, and that pair's server is in neither `hosts` nor `not_enrolled`. The next run of any command posts a kept pair before it signs anything else, and a run that can't reach the coordinator skips posting, says so, goes on, and keeps the pair (spec/signer.md, "Removing the old key").
+2. Every key is always present, and `hosts`, `not_enrolled`, `posted_to`, `refused` and `waiting_for` are `[]` when empty. `key` is OLD, as in `key add --json`, rule 2, with the `storage` that the state holds it under, and it is never null, because the run refuses a LABEL that its state does not record as a move's OLD.
+3. `hosts` are the servers of the verified head that do not meet the test of step 2, in the head's order, and it is `[]` unless `waiting_for` holds `hosts`. `not_enrolled` are the servers whose host-key pair the coordinator refused and whose host key document does not verify under the policy without OLD (step 3), in the head's order. `tilism status --json` then shows each in the state `unverifiable` and not `not-enrolled`, because the coordinator still holds a host key document for it, which does not verify under a head without OLD, and `not-enrolled` is a service that holds none. `posted_to` and `refused` are as in `publish --json`, rule 5, and the app follows each server of `posted_to` through `status --json` in the same way. Each is a server name, which is a host name, so a plain JSON string.
+4. `waiting_for` holds at most 1 value, `hosts`, which is the stop of step 2, or `head-moved`, which is a head that moved before the removal's publish landed (above), and a reader treats a value that it doesn't know as still waiting.
+5. Exit 0, which is a removal whose verified head lacks OLD, and exit 3, which is the stop of step 2 or `head-moved`, print the document. Exit 75 and 77 are as for `pending --json`. Exit 2 is a flag that breaks its rule. Any other exit prints nothing on stdout and 1 `tilism:` line on stderr: a LABEL that is not a move's OLD or no admin key of the verified head, a refusal of the helper, a refusal of the coordinator on a head that did not move, and a run that published the removal and could not follow the chain to a head that lacks OLD. A pair that the run could not post, other than one that the coordinator refused, is no failure: the run says so on stderr, keeps the pair and goes on, so a run whose verified head then lacks OLD exits 0, and that pair's server is in neither `hosts` nor `not_enrolled`. The app sees that server in `tilism status --json`, which shows it in the state `unverifiable` until a later run posts the pair, as for a server of `not_enrolled` (rule 3), because the coordinator still holds the host key document that OLD signed, which does not verify under a head without OLD. The next run of any command posts a kept pair before it signs anything else, and a run that can't reach the coordinator skips posting, says so, goes on, and keeps the pair (spec/signer.md, "Removing the old key").
 6. A rerun after exit 3 takes the test again with the reports that the state keeps, so it goes on from the wait. A rerun after a removal that landed is refused at exit 1, because its state no longer holds OLD once a verified head lacks it, so the app reads `key list --json`, where OLD is gone, to tell a removal that landed from one that did not.
 7. It never holds a passphrase, a private key or a token. `pub` is the public line of OLD.
 8. The examples in this section are real output, because a test of the CLI compares each to what `key remove --json` prints, from the build of this form on (#1128).
+9. `posted_to`, `refused` and `head-moved` are from the build of `tilism publish --json` (#1188), and are in version 1 because no build prints this document before them: the CLI half of #1128, which builds this form, comes after #1188.
 
 ## `tilism notifications register --json` and `unregister --json`
 
@@ -649,7 +901,7 @@ The rules, each of which holds for version 1:
 6. `looks` and `info` are the findings of the host's report, split by the rule of `enrol.Findings` (spec/hostreport.md, "The kinds in use"): a notice of the kind `network-denial-residual` is information, and any other finding is a look, a kind that the CLI doesn't know included. Each is `{"kind", "subject", "text"}`, and they come with any `state` that has a report. A finding that has no kind or no subject has `""` for it. `kind` is the notice's kind as the report holds it, which the decoder holds to 32 printable ASCII bytes, and `""` for the findings that the CLI words itself, which are a refused or undone document, an expired grants document and a dropped routine CA line.
 7. Every host-supplied word of a finding is escaped exactly once, by the CLI, so a reader shows `subject` and `text` as they are and never unquotes or escapes them again. The CLI's own words are the `text` of the 3 findings that have no kind, 1 sentence each, and the sentence of a refused or undone document has the host's reason quoted inside it. Every other `subject` and `text` is the host's own word, whatever its kind, because the CLI writes no text for a known kind either. Each is a Go-quoted string, clipped, as the human line prints it: `canon.Quote`, which is `canon.QuoteUpTo` with a 32-byte clip that notes the full length, so that printable non-ASCII is not escaped. It is the rule of `pending --json`, and the 2 change together to the decoder's rule in #968 (v0.2).
 8. `checked_at` is this device's clock when it judged, and `reported_at` is the report's signed `ts`, both in RFC 3339 and UTC to the second. The app computes relative times itself.
-9. Exit 0 prints the document whatever the servers' states are, unlike the human command's exit 3 for anything that needs a look. A device that isn't a complete owner setup (the owner mode is not finished, or its account or its recovery keys are missing) exits 0 with `"set_up": false`, `policy` null and every list empty, as `key list --json` does, and reads nothing from the service. Exit 75 and 77 are as for `pending --json`. A head that has lapsed is exit 3, as the human command exits for it, with nothing on stdout and its republish advice in 1 `tilism:` line on stderr, because a document judged against a lapsed head would show ticks that nothing can vouch for. A HOST that is no host name is exit 2. Any other exit, a mode file that can't be read included, prints nothing on stdout and 1 `tilism:` line on stderr.
+9. Exit 0 prints the document whatever the servers' states are, unlike the human command's exit 3 for anything that needs a look. A device that isn't a complete owner setup (the owner mode is not finished, or its account or its recovery keys are missing) exits 0 with `"set_up": false`, `policy` null and every list empty, as `key list --json` does, and reads nothing from the service. Exit 75 and 77 are as for `pending --json`. A head that has lapsed is exit 3, as the human command exits for it, with nothing on stdout and its republish advice in 1 `tilism:` line on stderr, because a document judged against a lapsed head would show ticks that nothing can vouch for. That line names the terminal's `tilism publish --republish`, and the app renews the head with `tilism publish --json --republish` (that section) in its place, from the build of `tilism publish --json` (#1188). A HOST that is no host name is exit 2. Any other exit, a mode file that can't be read included, prints nothing on stdout and 1 `tilism:` line on stderr.
 10. The examples in this section are real output, because a test of the CLI compares each to what `status --json` prints.
 
 ## `tilism init owner --signer-cmd CMD --label LABEL --pub FILE --recovery-pub FILE --recovery-pub FILE --json`
@@ -816,7 +1068,7 @@ The rules, each of which holds for version 1:
 
 1. `v` is 1, any change to a key, a type or a meaning of version 1 is version 2, and a reader refuses a `v` that it doesn't know.
 2. Every key is always present, and `waiting_for` is `[]` when nothing is waited for.
-3. `tenant`, `url` and `pin` are the account that the device recorded, in the 1 spelling that state.json holds and that the token's audience has: a lower-case UUID, a service URL (spec/policydoc.md, "The services object") and `sha256:` with 64 lower-case hex digits. `recovery` holds the same 3 values as the key document's `recovery` (the section above) spells them, and is never null here. It was added within version 1.
+3. `tenant`, `url` and `pin` are the account that the device recorded, in the 1 spelling that state.json holds and that the token's audience has: a lower-case UUID, a service URL (spec/policydoc.md, "The services object") and a pin, `sha256:` or `ca-sha256:` with 64 lower-case hex digits. `recovery` holds the same 3 values as the key document's `recovery` (the section above) spells them, and is never null here. It was added within version 1.
 4. `waiting_for` holds values from `device-key`, `account-token` and `backup-key`, in that order, and a reader treats a value that it doesn't know as still waiting. This command records the account and needs the device key, so it holds at most `backup-key`, which is the 2 recovery keys.
 5. Exit 3, which is a setup that waits for its recovery keys, and exit 0, which is a setup that is done, print the document. Exit 75 prints nothing on stdout and the lock's `tilism:` line on stderr, and means that another tilism command holds the lock and that nothing was done, so the app tries again. Any other non-zero exit prints nothing on stdout and 1 `tilism:` line on stderr, and no account was recorded by it. The same account again, while the recovery keys are still to make, is exit 3 with the same document. A token of another tenant, URL or pin than the flags confirm, another account than the device has, and a setup that is done are refused.
 6. It never holds the token or its bytes other than these 3 fields, a passphrase or a private key.

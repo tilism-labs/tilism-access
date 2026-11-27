@@ -36,6 +36,14 @@ func (c *carryKit) recoveryKey() policydoc.AdminKey {
 	return policydoc.AdminKey{Key: c.line("recovery"), Label: "recovery", Kind: policydoc.KindRecovery}
 }
 
+// helperRecoveryKey is the helper's key under its label "laptop" as an admin key of kind recovery, which every call that
+// gives the helper a first baseline refuses.
+func (c *carryKit) helperRecoveryKey() policydoc.AdminKey {
+	k := c.adminKey("laptop")
+	k.Kind = policydoc.KindRecovery
+	return k
+}
+
 func (c *carryKit) signaturesRow(id, call string, policy, keyList signer.Document, signers ...string) signerRow {
 	stdin := slices.Concat(signer.Publish{Policy: policy, KeyList: keyList}.Stdin(), c.signaturesChunk(policy, signers...))
 	return accepted(id, []string{call}, stdin, nil)
@@ -70,6 +78,8 @@ func (c *carryKit) recoveryRows() []signerRow {
 	notAdmin := next
 	notAdmin.AdminKeys = policydoc.NewList(
 		policydoc.AdminKey{Key: c.line("laptop"), Label: "laptop", Kind: "software"}, c.adminKey("phone"), c.recoveryKey())
+	helperRecovery := next
+	helperRecovery.AdminKeys = policydoc.NewList(c.helperRecoveryKey(), c.adminKey("phone"), c.recoveryKey())
 	policy, _ := c.pair(next)
 	droppedRead := next
 	droppedRead.ReadKeys = policydoc.List[policydoc.ReadKey]{}
@@ -79,6 +89,7 @@ func (c *carryKit) recoveryRows() []signerRow {
 		refuse(row("sign-recovery-publish-refuse-admin-threshold-2", c.recoveryPolicy(2), "recovery")),
 		refuse(row("sign-recovery-publish-refuse-version-1", first, "recovery")),
 		refuse(row("sign-recovery-publish-refuse-helper-key-not-admin", notAdmin, "recovery")),
+		refuse(row("sign-recovery-publish-refuse-helper-key-recovery", helperRecovery, "recovery")),
 		refuse(c.signaturesRow("sign-recovery-publish-refuse-key-list-not-the-policys", callRecovery, policy, c.keyList(droppedRead, policy.Msg), "recovery")),
 	}
 }

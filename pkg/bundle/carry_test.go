@@ -509,3 +509,27 @@ func TestPlanCarryRefusesInputThatNoCallerCouldHaveBuilt(t *testing.T) {
 		})
 	}
 }
+
+func TestPlanCarryGivesACallerThatExtendsAVerdictsServersAListOfItsOwn(t *testing.T) {
+	// Each caller that appends to one of the shared lists must get its own, or the second append writes over the first.
+	rec := carryStored(t, carryRev("owner", "tenant", 1, routineSerial(1), routineSerial(2)), 1)
+	d := listedRecord(t, mustPlan(t, carryInput([]Stored{rec}, both("s1"), both("s2"), both("s3"))), rec.ID)
+	first, second := d.Entries[0], d.Entries[1]
+	for _, lists := range []struct {
+		name          string
+		first, second []string
+	}{
+		{"CarryOn", first.CarryOn, second.CarryOn},
+		{"ActedOn", first.ActedOn, second.ActedOn},
+	} {
+		if !slices.Equal(lists.first, serverNames("s1", "s2", "s3")) {
+			t.Fatalf("the first entry's %s is %v; want s1, s2 and s3", lists.name, lists.first)
+		}
+		// Insert at the end writes into the list's own array when it has room, as append does.
+		mine := slices.Insert(lists.first, len(lists.first), "mine")
+		_ = slices.Insert(lists.second, len(lists.second), "theirs")
+		if mine[3] != "mine" {
+			t.Errorf("an append to the first entry's %s reads %q after an append to the second's; want its own %q", lists.name, mine[3], "mine")
+		}
+	}
+}

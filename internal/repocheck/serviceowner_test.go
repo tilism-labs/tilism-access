@@ -1,0 +1,54 @@
+package repocheck
+
+import (
+	"fmt"
+	"slices"
+	"testing"
+)
+
+const svcPkg = "github.com/tilism-labs/tilism-access/pkg/svc"
+
+// serviceFences keep the client's Service in 1 owner. Only the pin of a join token, a device token or an account takes
+// its root from the handshake ([svc.FromToken]), and any other CA pin keeps the root of a signed document or a file
+// that a root wrote.
+var serviceFences = fenceTable{
+	"svc.FromToken": {pkg: svcPkg, sites: map[string]string{
+		"internal/client/keys/account.go AccountOf":       "reads the pin of an account's words, which may be a CA pin",
+		"internal/client/keys/account.go Account.Service": "the 1 owner of the client's Service",
+	}},
+	"svc.New": {pkg: svcPkg, under: "internal/client/", sites: map[string]string{
+		"internal/client/coordinator/agenttest/agenttest.go New": "a fake coordinator, whose pin is its test certificate's leaf pin",
+	}},
+}
+
+func TestTheClientMakesItsServiceThroughAccountService(t *testing.T) {
+	checkFences(t, serviceFences, func(u processUse, site string) string {
+		return fmt.Sprintf("%s: keys.Account.Service is the 1 owner of the client's coordination Service, so a client file does not use %s. Call Account.Service (agentdir.Record.CoordinatorService for agent.json), or add %q to the fence's sites with the reason that it can't", u, u.Name, site)
+	})
+}
+
+func TestTheServiceRuleCatchesWhatItNames(t *testing.T) {
+	rows := []struct {
+		rel, src string
+		want     []string
+	}{
+		{"internal/client/x/x.go", `package p; import "github.com/tilism-labs/tilism-access/pkg/svc"; func f() { _, _ = svc.New("", "", "", "") }`, []string{"internal/client/x/x.go:1: svc.New in f"}},
+		{"cmd/x/x.go", `package p; import s "github.com/tilism-labs/tilism-access/pkg/svc"; var f = s.FromToken`, []string{"cmd/x/x.go:1: svc.FromToken in package scope"}},
+		{"internal/host/x/x.go", `package p; import "github.com/tilism-labs/tilism-access/pkg/svc"; func f() { _, _ = svc.New("", "", "", "") }`, nil},
+	}
+	for _, r := range rows {
+		t.Run(r.rel+" "+r.src, func(t *testing.T) {
+			uses, err := fencedUsesOf(serviceFences, r.rel, []byte(r.src))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, u := range uses {
+				got = append(got, u.String())
+			}
+			if !slices.Equal(got, r.want) {
+				t.Errorf("got %q, want %q", got, r.want)
+			}
+		})
+	}
+}

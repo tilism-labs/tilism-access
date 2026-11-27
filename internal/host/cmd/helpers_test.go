@@ -38,6 +38,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/tpmkey"
 	"github.com/tilism-labs/tilism-access/internal/tpmkey/tpmtest"
 	"github.com/tilism-labs/tilism-access/packaging"
+	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	"github.com/tilism-labs/tilism-access/pkg/hostreport"
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 	"github.com/tilism-labs/tilism-access/pkg/svc"
@@ -94,6 +95,7 @@ type rig struct {
 	units                           fs.FS
 	unitDir                         string
 	releaseKey                      string
+	grants                          func(*bundle.Grants)
 	exit                            func(code int)
 	hardBound                       time.Duration
 	noExit                          bool

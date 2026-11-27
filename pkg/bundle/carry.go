@@ -101,8 +101,8 @@ const (
 	ReasonOwnerRow
 )
 
-// Verdict is what the carry decides of 1 entry or 1 retire of a listed record, in the facts that the description and the
-// headlines read.
+// Verdict is what the carry decides of 1 entry or 1 retire of a listed record. ActedOn and CarryOn may be the very list
+// that another verdict holds, so a caller that writes to an element copies the list first.
 type Verdict struct {
 	// ActedOn are the judged servers, in name order, where it acted under head and step 1 leaves its record in. A server
 	// that step 1 skips is still judged for Carried, so it can refuse the item, but it is never named here.

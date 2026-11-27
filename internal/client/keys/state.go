@@ -53,8 +53,9 @@ type State struct {
 	// the keys change through a signed policy.
 	Published bool `json:"published,omitempty"`
 
-	// Tenant, CoordinatorURL and CoordinatorPin name the account and the coordination service that `init owner` was given
-	// in its token. The pin is a leaf pin: a CA pin needs its root, which the token does not carry.
+	// Tenant, CoordinatorURL and CoordinatorPin name the account and the coordination service that `init owner` was given in
+	// its token. The pin is a leaf pin or a CA pin, and since state.json holds no root for a CA pin, every dial takes the
+	// root from the handshake ([Account.Service]).
 	Tenant         string `json:"tenant,omitempty"`
 	CoordinatorURL string `json:"coordinator_url,omitempty"`
 	CoordinatorPin string `json:"coordinator_pin,omitempty"`

@@ -34,9 +34,13 @@ const OneShotStdinMax = 64 << 10
 // internal/host/cmd holds it equal to wire.MaxPush, which this package cannot import.
 const ReceiveStdinMax = 8<<20 + 512<<10 + 16
 
+// DelegateConfigStdinMax is the most standard input that a write-delegate-config one-shot is given, the size of the largest
+// delegate.json. internal/host/cmd holds it equal to delegatecheck.MaxConfig.
+const DelegateConfigStdinMax = 64 << 10
+
 // oneShotStdinMax is the most standard input that a confined one-shot of each verb is given; the verbs that read none are
 // not in it.
-var oneShotStdinMax = map[string]int{"enroll": OneShotStdinMax, "receive": ReceiveStdinMax}
+var oneShotStdinMax = map[string]int{"enroll": OneShotStdinMax, "receive": ReceiveStdinMax, "write-delegate-config": DelegateConfigStdinMax}
 
 func OneShotReadsStdin(verb string) bool {
 	_, ok := oneShotStdinMax[verb]
@@ -50,7 +54,7 @@ func oneShotStdin(args []string, in io.Reader) (io.Reader, error) {
 	// (oneShotProp).
 	sep := slices.Index(args, "--")
 	if sep < 0 || sep+2 >= len(args) || !OneShotReadsStdin(args[sep+2]) {
-		return nil, fmt.Errorf("%w: only a one-shot of a verb that takes input (enroll, receive) reads standard input", ErrBadStdin)
+		return nil, fmt.Errorf("%w: only a one-shot of a verb that takes input (enroll, receive, write-delegate-config) reads standard input", ErrBadStdin)
 	}
 	verb := args[sep+2]
 	limit := oneShotStdinMax[verb]

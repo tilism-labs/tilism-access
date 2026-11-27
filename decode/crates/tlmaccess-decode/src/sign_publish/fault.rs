@@ -1,10 +1,10 @@
 //! The rules of `sign-publish`, `sign-first-publish` and `sign-recovery-publish` that no 1 document breaks (signer.md,
-//! "The checks", "Bundles", "Host-key pairs" and "`sign-recovery-publish`"). The rules of a document are the refusals of that document's reader, and a request refused for
-//! any of them answers with the words of its subcommand in front.
+//! "The checks", "Bundles", "Host-key pairs" and "`sign-recovery-publish`"). The rules of a document are the refusals of
+//! that document's reader, and a request refused for any of them answers with the words of its subcommand in front.
 
 use std::fmt;
 
-use super::RecordsFault;
+use super::{MoveFault, RecordsFault};
 use crate::follow::SignatureFault;
 use crate::policy::describe::need::Shortfall;
 use crate::show::counted;
@@ -16,12 +16,15 @@ use crate::text::Quoted;
 pub enum RecoveryCall {
     /// `sign-recovery-publish`.
     Recovery,
+    /// `sign-move-publish`.
+    Move,
 }
 
 impl fmt::Display for RecoveryCall {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Recovery => "recovery publish",
+            Self::Move => "move publish",
         })
     }
 }
@@ -77,6 +80,9 @@ pub enum PublishFault {
     HostCertServer { server: Quoted },
     /// The dropped keys' records break a check of signer.md's "The dropped keys' records".
     Carry(RecordsFault),
+    /// The move publish breaks a check of its head, its change from the head or its signatures (signer.md,
+    /// "`sign-move-publish`", step 3).
+    Move(MoveFault),
     /// The policy that this machine holds is an unmatched recovery baseline, at the version `baseline`, which every sign
     /// refuses until a `follow` matches it (signer.md, "The checks"). It is the cause of that refusal for `sign` and for
     /// every batch, and names no fork, because nothing says that the chain holds another version there.
@@ -101,6 +107,10 @@ pub enum PublishFault {
     /// The policy's chunk of signatures holds no signature by a recovery key of the policy that both checks of sshsig.md
     /// accept, for the reason `fault`.
     RecoverySignature(SignatureFault),
+    /// The policy of a call that gives this device its first baseline lists this device's key, or its FIDO twin, as the
+    /// admin key `label` of kind `recovery` (signer.md, "`sign-first-publish`", step 2). A recovery key is the owner's
+    /// offline key, and a device key listed as one would let this device alone meet a recovery count.
+    HelperKeyRecovery { label: Quoted },
 }
 
 impl From<Shortfall> for PublishFault {
@@ -117,6 +127,10 @@ impl From<Shortfall> for PublishFault {
 }
 
 impl fmt::Display for PublishFault {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "1 arm per fault and no catch-all, so that a new fault has to choose its text"
+    )]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NoBaseline => f.write_str(
@@ -190,6 +204,7 @@ impl fmt::Display for PublishFault {
                 "the host certificate of the bundle for {server} has a key ID that is not {server}, which is the name of its server"
             ),
             Self::Carry(fault) => write!(f, "{fault}"),
+            Self::Move(fault) => write!(f, "{fault}"),
             Self::UnconfirmedRecovery { baseline } => write!(
                 f,
                 "the policy that this machine holds is its recovery publish at version {baseline}, which no follow has matched to the chain yet"
@@ -198,20 +213,10 @@ impl fmt::Display for PublishFault {
                 f,
                 "the policy that this machine holds is its move publish at version {baseline}, which no follow has matched to the chain yet"
             ),
-            Self::RecoveryAnchorHeld { .. }
-            | Self::RecoveryBaselineHeld { .. }
-            | Self::RecoveryNoOrigin { .. }
-            | Self::RecoveryVersion1 { .. }
-            | Self::RecoveryThreshold { .. }
-            | Self::RecoverySignature(_) => self.fmt_recovery(f),
-        }
-    }
-}
-
-impl PublishFault {
-    /// The texts of the faults of a call that gives this device a first baseline, which [`fmt::Display`] hands here.
-    fn fmt_recovery(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
+            Self::HelperKeyRecovery { label } => write!(
+                f,
+                "the policy lists this device's key as the recovery key {label}, and a recovery key is the owner's offline key, so this device alone would meet a recovery count"
+            ),
             Self::RecoveryAnchorHeld { call } => write!(
                 f,
                 "this device holds the anchor of a device invite, and a {call} gives no first baseline beside it"
@@ -236,8 +241,6 @@ impl PublishFault {
                 f,
                 "the policy's chunk of signatures holds no signature of its recovery keys that both checks accept, {fault}"
             ),
-            // Display writes every other fault itself.
-            _ => Ok(()),
         }
     }
 }

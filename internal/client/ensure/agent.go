@@ -147,7 +147,7 @@ func (r *agentRun) renew(ctx context.Context, rec agentdir.Record) error {
 	if err != nil {
 		return r.fail(plainf("ensure can't sign the ask for %s: %s", alias.Name, err))
 	}
-	service, err := svc.New(rec.Service.URL, rec.Service.Pin, "", "")
+	service, err := rec.CoordinatorService()
 	if err != nil {
 		return r.fail(plainf("ensure can't use the coordination service that agent.json names: %s", err))
 	}

@@ -15,7 +15,7 @@ var (
 	// ErrNoCA is a "ca-sha256:" pin given without the root certificate it names.
 	ErrNoCA = errors.New("svc: a CA pin needs its root certificate")
 	// ErrRootInvalid is a root that is not exactly one PEM certificate, or not a self-signed CA that may sign
-	// certificates.
+	// certificates. It is also a root that a server sent in its handshake whose PEM is over 8,192 bytes as written.
 	ErrRootInvalid = errors.New("svc: bad root certificate")
 	// ErrRootMismatch is a root whose hash is not the one the pin names, or a root given with a leaf pin.
 	ErrRootMismatch = errors.New("svc: root certificate does not match the pin")

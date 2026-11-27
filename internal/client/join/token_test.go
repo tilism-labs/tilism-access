@@ -106,7 +106,7 @@ func TestDecodeTokenRefusesATokenItDoesNotKnow(t *testing.T) {
 		{"an agent that is no account name", edit(1, "Agent_M"), ErrMalformedToken},
 		{"a tenant in upper case", edit(2, strings.ToUpper(tenantID)), ErrMalformedToken},
 		{"a URL with a trailing slash", edit(3, serviceURL+"/"), ErrMalformedToken},
-		{"a CA pin", edit(4, "ca-sha256:"+strings.Repeat("0", 64)), ErrMalformedToken},
+		{"a CA pin, whose root the handshake gives", edit(4, "ca-sha256:"+strings.Repeat("0", 64)), nil},
 		{"an invite ID of 31 digits", edit(5, strings.Repeat("1", 31)), ErrMalformedToken},
 		{"an invite ID in upper case", edit(5, strings.Repeat("1F", 16)), ErrMalformedToken},
 		{"an invite hash of 63 digits", edit(6, strings.Repeat("c", 63)), ErrMalformedToken},
@@ -127,7 +127,10 @@ func TestDecodeTokenRefusesATokenItDoesNotKnow(t *testing.T) {
 				if err != nil {
 					t.Fatalf("got %v, want the token to decode", err)
 				}
-				tok.Forget()
+				defer tok.Forget()
+				if enc, err := tok.Encode(); err != nil || enc != strings.Join(strings.Fields(text), " ") {
+					t.Errorf("the token encodes as another text (%d bytes), %v", len(enc), err)
+				}
 				return
 			}
 			if !errors.Is(err, row.want) {

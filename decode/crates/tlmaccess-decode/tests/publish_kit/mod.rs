@@ -73,6 +73,25 @@ impl Admin {
         KeyLine::parse(&self.line).expect("a key line")
     }
 
+    /// The key line of the key's FIDO twin: the same point as an `sk-ecdsa-sha2-nistp256@openssh.com` key, which a
+    /// verifier does not count as this key.
+    pub fn twin_line(&self) -> String {
+        let point = &self.wire[self.wire.len() - 65..];
+        let mut wire = Vec::new();
+        for field in [
+            b"sk-ecdsa-sha2-nistp256@openssh.com".as_slice(),
+            b"nistp256",
+            point,
+            b"ssh:",
+        ] {
+            string(&mut wire, field);
+        }
+        format!(
+            "sk-ecdsa-sha2-nistp256@openssh.com {} signer",
+            base64(&wire)
+        )
+    }
+
     /// The signature field of a certificate over `data`: the format and the blob of 2 mpints.
     pub fn sign_field(&self, data: &[u8]) -> Vec<u8> {
         let signature: Signature = self.signing.sign(data);
@@ -281,10 +300,17 @@ impl Request {
     /// The stdin of a `sign-recovery-publish` of this pair: the pair, then 1 chunk that holds `signatures` as chunks, then
     /// the documents after the pair, which the call refuses to take.
     pub fn recovery_bytes(&self, signatures: &[Vec<u8>]) -> Vec<u8> {
-        let mut chunk = Vec::new();
-        for signature in signatures {
-            string(&mut chunk, signature);
-        }
+        self.bytes_with(&[signatures_chunk(signatures)])
+    }
+
+    /// The stdin of a `sign-move-publish` of this pair: the pair, then the chunk of `head`, then 1 chunk that holds
+    /// `signatures` as chunks, then the documents after the pair, which the call refuses to take.
+    pub fn move_bytes(&self, head: &str, signatures: &[Vec<u8>]) -> Vec<u8> {
+        self.bytes_with(&[head.as_bytes().to_vec(), signatures_chunk(signatures)])
+    }
+
+    /// The pair, then each of `chunks`, then the documents after the pair.
+    fn bytes_with(&self, chunks: &[Vec<u8>]) -> Vec<u8> {
         let mut out = Self {
             documents: Vec::new(),
             login: None,
@@ -292,10 +318,21 @@ impl Request {
         }
         .bytes();
         let after = self.bytes().split_off(out.len());
-        string(&mut out, &chunk);
+        for chunk in chunks {
+            string(&mut out, chunk);
+        }
         out.extend(after);
         out
     }
+}
+
+/// The chunk of a policy's signatures, which holds each of `signatures` as a chunk.
+fn signatures_chunk(signatures: &[Vec<u8>]) -> Vec<u8> {
+    let mut chunk = Vec::new();
+    for signature in signatures {
+        string(&mut chunk, signature);
+    }
+    chunk
 }
 
 /// The rows that went wrong, so that a test that a broken guard turns red lists every row of that guard.

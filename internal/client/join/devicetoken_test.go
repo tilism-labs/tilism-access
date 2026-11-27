@@ -82,6 +82,7 @@ func TestDecodeDeviceTokenHoldsEachRuleOfTheTokenLine(t *testing.T) {
 		{"a label that is no account name", edit(1, "Desk_Top"), ErrMalformedDeviceToken},
 		{"a tenant in upper case", edit(2, strings.ToUpper(tenantID)), ErrMalformedDeviceToken},
 		{"a URL with a trailing slash", edit(3, serviceURL+"/"), ErrMalformedDeviceToken},
+		{"a CA pin, whose root the handshake gives", edit(4, "ca-sha256:"+strings.Repeat("0", 64)), nil},
 		{"a pin of 63 digits", edit(4, "sha256:"+strings.Repeat("a", 63)), ErrMalformedDeviceToken},
 		{"an invite ID of 31 digits", edit(5, strings.Repeat("3", 31)), ErrMalformedDeviceToken},
 		{"an invite hash of 66 digits", edit(6, strings.Repeat("b4", 33)), ErrMalformedDeviceToken},
@@ -99,7 +100,10 @@ func TestDecodeDeviceTokenHoldsEachRuleOfTheTokenLine(t *testing.T) {
 				if err != nil {
 					t.Fatalf("got %v, want the token to decode", err)
 				}
-				tok.Forget()
+				defer tok.Forget()
+				if enc, err := tok.Encode(); err != nil || enc != strings.Join(strings.Fields(text), " ") {
+					t.Errorf("the token encodes as another text (%d bytes), %v", len(enc), err)
+				}
 				return
 			}
 			if !errors.Is(err, row.want) {

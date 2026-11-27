@@ -137,7 +137,7 @@ func recordService(dir string) (Record, *svc.Service, error) {
 	case rec.Tenant == "" || rec.Service == nil:
 		return Record{}, nil, errNoService
 	}
-	service, err := svc.New(rec.Service.URL, rec.Service.Pin, "", "")
+	service, err := rec.CoordinatorService()
 	if err != nil {
 		return Record{}, nil, fmt.Errorf("agentdir: the service that %s records: %w", RecordFile, err)
 	}

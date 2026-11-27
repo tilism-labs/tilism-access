@@ -33,6 +33,7 @@ import (
 	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tilism-access/pkg/svc/dial"
 )
 
 const (
@@ -189,7 +190,7 @@ func (p Publisher) PublishWithHashes(ctx context.Context) (hashes map[string]str
 			if err = p.sendHeld(ctx, service, paths, s, pl.read, pl.call); err != nil {
 				return err
 			}
-		} else if pl, err = p.firstPlan(ctx, paths, s); err != nil {
+		} else if pl, err = p.firstPlan(ctx, paths, service, s); err != nil {
 			return err
 		}
 		file := filepath.Join(paths.Owner, localstate.PendingPublishFile)
@@ -635,8 +636,16 @@ func say(w io.Writer, format string, args ...any) { _, _ = fmt.Fprintf(w, format
 // firstPlan is the plan of the account's first policy: policy.yaml as it compiles with no server, and the pair in the 1
 // approval of `sign-first-publish`, and it refuses a state with no read key that opens. On a device whose seal key is its
 // signer helper's, the helper's answer is recorded in s, the caller's state and no copy, and in state.json before anything
-// is shown or signed ([keys.Admin.EnsureSealKey]).
-func (p Publisher) firstPlan(ctx context.Context, paths localstate.Paths, s *keys.State) (plan, error) {
+// is shown or signed ([keys.Admin.EnsureSealKey]). A CA pin's root comes from 1 handshake before the read key is opened, on
+// the kept-pair path too, so that a kept pair is held to this run's root.
+func (p Publisher) firstPlan(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State) (plan, error) {
+	var root dial.VerifiedRoot
+	if service.RootFromHandshake() {
+		var err error
+		if root, err = dial.HandshakeRoot(ctx, service); err != nil {
+			return plan{}, fmt.Errorf("nothing was signed or sent, and a pair kept from an earlier run is still kept, because the coordination service's root could not be read from its handshake: %w", err)
+		}
+	}
 	readKey, err := p.Admin.OpenReadKey(ctx, paths.Owner, *s)
 	if err != nil {
 		return plan{}, err
@@ -654,7 +663,7 @@ func (p Publisher) firstPlan(ctx context.Context, paths localstate.Paths, s *key
 					return compiled{}, fmt.Errorf("nothing was signed, because %w", err)
 				}
 			}
-			return p.compileFirst(paths, *s)
+			return p.compileFirst(paths, *s, root)
 		},
 		sign:      func(g *gate.Gate, c compiled) (signatures, error) { return p.signFirst(ctx, *s, g, c) },
 		announces: true,
@@ -662,7 +671,7 @@ func (p Publisher) firstPlan(ctx context.Context, paths localstate.Paths, s *key
 		complete: func(ctx context.Context, at string, kept changes.Change) (changes.Change, error) {
 			return p.completeFirst(ctx, at, *s, signers, kept)
 		},
-		check:   func(_ context.Context, kept changes.Change) error { return p.checkSavedFirst(kept.Pair, *s) },
+		check:   func(_ context.Context, kept changes.Change) error { return p.checkSavedFirst(kept.Pair, *s, root) },
 		missing: func(policydoc.Doc, int, []ssh.PublicKey) (int, []string, string) { return 0, nil, "" },
 		resign: func(id string) string {
 			return "A signer app that keeps a baseline refuses to sign version 1 a second time. Ask it to forget the refused version 1 with its forget-first-publish command, or make a new device key if it has none. Then run tilism change cancel " + id + " to drop the saved pair, and run tilism publish again to sign a new first policy"
@@ -683,8 +692,9 @@ func firstTokenRefused(s keys.State, file string) string {
 }
 
 // checkSavedFirst holds a pair that an earlier run saved to s to being the first policy that s makes ([policy.CheckFirst])
-// and not expired. Its signatures are held by [changes.Classify], which [Publisher.keptChange] runs first.
-func (p Publisher) checkSavedFirst(req *ownerv1.PublishPolicyRequest, s keys.State) error {
+// and not expired. root is this run's and the pair's root is never read back out of it, so a pair signed with another root is
+// not current.
+func (p Publisher) checkSavedFirst(req *ownerv1.PublishPolicyRequest, s keys.State, root dial.VerifiedRoot) error {
 	object := req.GetPolicy().GetObject()
 	draft, err := policydoc.ParseDraft(object)
 	if err != nil {
@@ -692,7 +702,7 @@ func (p Publisher) checkSavedFirst(req *ownerv1.PublishPolicyRequest, s keys.Sta
 	}
 	doc, now := draft.DraftDoc(), p.Admin.Now()
 	// FirstSources sets the expiry from its life, and CheckFirst leaves the expiry out, which is checked here.
-	if err := policy.CheckFirst(doc, object, policy.FirstSources(s, now, 0)); err != nil {
+	if err := policy.CheckFirst(doc, object, policy.FirstSources(s, root, now, 0)); err != nil {
 		return err
 	}
 	if doc.Expires <= now.Unix() {
@@ -718,8 +728,8 @@ func (p Publisher) signFirst(ctx context.Context, s keys.State, g *gate.Gate, c 
 // or names a server, and has the owner confirm the policy and its key list shown in full. No key is opened before it
 // returns. A first publish is always asked here, because its recovery keys sign the key list with a plain `sign`, which
 // shows nothing.
-func (p Publisher) compileFirst(paths localstate.Paths, s keys.State) (compiled, error) {
-	sources := policy.FirstSources(s, p.Admin.Now(), p.Life)
+func (p Publisher) compileFirst(paths localstate.Paths, s keys.State, root dial.VerifiedRoot) (compiled, error) {
+	sources := policy.FirstSources(s, root, p.Admin.Now(), p.Life)
 	out, err := p.compileFile(paths, func([]string) (policy.Sources, map[string]policy.Head, error) { return sources, nil, nil })
 	if err != nil {
 		return compiled{}, err

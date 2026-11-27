@@ -19,7 +19,7 @@ mod stdin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use common::{base64, fingerprint, seal_key_of};
+use common::{fingerprint, seal_key_of};
 use publish_kit::{
     ADMIN_1, ADMIN_3, Admin, KEY_LIST, NOW, POLICY, Request, Rows, TENANT, World, head, next, part,
     sealed_pair,
@@ -31,7 +31,7 @@ use tlmaccess_decode::follow::{Anchor, Origin, SecondVerifier, SignatureFault, V
 use tlmaccess_decode::sshsig::Reason;
 use tlmaccess_decode::{
     ChainFault, Context, Decoded, FramingFault, KeyLine, KeyRole, OwnKeyFault, PublishFault,
-    RECOVERY_LIMIT, RecoveryCall, Refusal, SealKey, Subcommand, decode,
+    Quoted, RECOVERY_LIMIT, RecoveryCall, Refusal, SealKey, Subcommand, decode,
 };
 
 const REFUSAL: &str = "refusing to sign the recovery publish";
@@ -45,6 +45,9 @@ const SK_BACKUP: &str = r#""kind":"sk","label":"backup-1""#;
 const RECOVERY_BACKUP: &str = r#""kind":"recovery","label":"backup-1""#;
 const SE_LAPTOP: &str = r#""kind":"se","label":"laptop""#;
 const RECOVERY_LAPTOP: &str = r#""kind":"recovery","label":"laptop""#;
+/// This device's admin key `phone` as both documents write it, and as a recovery key.
+const SOFTWARE_PHONE: &str = r#""kind":"software","label":"phone""#;
+const RECOVERY_PHONE: &str = r#""kind":"recovery","label":"phone""#;
 
 /// The keys of a recovery: this device's key, the recovery key `backup-1` that signs the policy, and 2 keys that the
 /// rows sign with in its place.
@@ -220,7 +223,7 @@ fn a_recovery_publish_is_described_once_and_signs_the_pair_alone() {
     let keys = format!(
         concat!(
             "The key list names the admin keys laptop ({laptop}) and phone ({phone}) and the read keys of the devices ",
-            "phone ({read}, no seal key). The recovery keys are backup-1 ({recovery}, signed this publish). Check that ",
+            "phone ({read}, no seal key). It also names the recovery keys backup-1 ({recovery}, signed this publish). Check that ",
             "{tenant} is the account that you are recovering, because a recovery publish of another account can name ",
             "your labels. This device can't tell whether this publish changes the account's recovery keys, so check ",
             "them against your own record of them, such as each recovery key file's .pub."
@@ -381,6 +384,11 @@ fn every_state_but_no_baseline_or_an_unmatched_recovery_baseline_is_refused_befo
             publish(PublishFault::RecoveryBaselineHeld { call: CALL }),
         ),
         (
+            "a move baseline that a follow matched",
+            holding(Some(Origin::Move { matched: true })),
+            publish(PublishFault::RecoveryBaselineHeld { call: CALL }),
+        ),
+        (
             "a policy with no origin",
             holding(None),
             publish(PublishFault::RecoveryNoOrigin { call: CALL }),
@@ -394,23 +402,28 @@ fn every_state_but_no_baseline_or_an_unmatched_recovery_baseline_is_refused_befo
 }
 
 #[test]
-fn an_unmatched_recovery_baseline_at_any_version_is_replaced_by_a_new_recovery_publish() {
+fn an_unmatched_recovery_or_move_baseline_at_any_version_is_replaced_by_a_new_recovery_publish() {
     let kit = Kit::new();
     let request = kit.pair(3, &[], &[]);
     let stdin = kit.signed(&request);
     let mut rows = Rows::default();
     rows.is("no baseline", &run(&kit.context(), &stdin).err(), &None);
     // The baseline is never opened, so its bytes need not be a policy at its version.
-    for version in [2, 3, 5] {
-        let context = kit
-            .context()
-            .with_policy(head(&kit.world.v1, version))
-            .with_baseline_origin(Origin::Recovery { matched: false });
-        rows.is(
-            &format!("an unmatched recovery baseline at version {version}"),
-            &run(&context, &stdin).err(),
-            &None,
-        );
+    for (kind, origin) in [
+        ("recovery", Origin::Recovery { matched: false }),
+        ("move", Origin::Move { matched: false }),
+    ] {
+        for version in [2, 3, 5] {
+            let context = kit
+                .context()
+                .with_policy(head(&kit.world.v1, version))
+                .with_baseline_origin(origin.clone());
+            rows.is(
+                &format!("an unmatched {kind} baseline at version {version}"),
+                &run(&context, &stdin).err(),
+                &None,
+            );
+        }
     }
     rows.end();
 }
@@ -465,11 +478,20 @@ fn the_policys_signatures_count_only_by_a_recovery_key_of_the_policy_that_both_c
 }
 
 #[test]
-fn the_policy_is_held_to_this_devices_key_by_encoding_its_enrolled_tenant_its_expiry_and_its_seal_key()
+fn the_policy_is_held_to_this_devices_key_by_encoding_and_not_as_a_recovery_key_its_tenant_expiry_and_seal_key()
  {
     let kit = Kit::new();
-    let twin = p256_twin(kit.admin());
+    let twin = kit.admin().twin_line();
     let as_twin = kit.pair(2, &[], &[(kit.admin().line.as_str(), twin.as_str())]);
+    // The twin is this device's key by identity, so a check by encoding would miss it.
+    let twin_as_recovery = kit.pair(
+        2,
+        &[],
+        &[
+            (kit.admin().line.as_str(), twin.as_str()),
+            (SOFTWARE_PHONE, RECOVERY_PHONE),
+        ],
+    );
     let expired = kit.pair(
         2,
         &[(r#""expires":2000000000"#, r#""expires":1600000000"#)],
@@ -482,6 +504,14 @@ fn the_policy_is_held_to_this_devices_key_by_encoding_its_enrolled_tenant_its_ex
             kit.context(),
             as_twin,
             refused(Refusal::OwnKeyNotAdmin(OwnKeyFault::Recovery(CALL))),
+        ),
+        (
+            "a policy that lists this device's key as its FIDO twin of kind recovery",
+            kit.context(),
+            twin_as_recovery,
+            publish(PublishFault::HelperKeyRecovery {
+                label: Quoted::new("phone"),
+            }),
         ),
         (
             "a policy of another tenant than the enrolled one",
@@ -528,7 +558,7 @@ fn the_approval_marks_each_recovery_key_by_whether_its_signature_was_accepted() 
         .expect("a recovery publish that 1 of its 2 recovery keys signed");
     let change = decoded.description().change().unwrap_or_default();
     let marks = format!(
-        "The recovery keys are laptop ({}, did not sign it) and backup-1 ({}, signed this publish).",
+        "It also names the recovery keys laptop ({}, did not sign it) and backup-1 ({}, signed this publish).",
         fingerprint(&spare),
         fingerprint(&kit.recovery.line())
     );
@@ -540,23 +570,4 @@ fn the_approval_marks_each_recovery_key_by_whether_its_signature_was_accepted() 
         )),
         "the change names the recovery keys apart from the other admin keys: {change}"
     );
-}
-
-/// The key line of the FIDO twin of `admin`'s key: the same point as an `sk-ecdsa-sha2-nistp256@openssh.com` key, which
-/// a verifier does not count as `admin`'s key.
-fn p256_twin(admin: &Admin) -> String {
-    let point = &admin.wire[admin.wire.len() - 65..];
-    let mut wire = Vec::new();
-    for field in [
-        b"sk-ecdsa-sha2-nistp256@openssh.com".as_slice(),
-        b"nistp256",
-        point,
-        b"ssh:",
-    ] {
-        string(&mut wire, field);
-    }
-    format!(
-        "sk-ecdsa-sha2-nistp256@openssh.com {} signer",
-        base64(&wire)
-    )
 }

@@ -1,4 +1,4 @@
-package approver
+package delegatecheck
 
 import (
 	"context"
@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-var ErrTimeWindow = errors.New("approver: outside the hours of the time window")
+var ErrTimeWindow = errors.New("delegatecheck: outside the hours of the time window")
 
 // TimeWindow is the owner's optional check that approves only in the UTC hours [from, to), which wrap past midnight when
 // from is after to ("22-06").
@@ -16,7 +16,7 @@ type TimeWindow struct{ from, to int }
 // NewTimeWindow reads "HH-HH" as 2 digits each, from 00 to 23 and from 00 to 24, and refuses anything else, and from equal to
 // to, with [ErrConfig]. An equal pair is empty or the whole day, and the owner who wants the whole day omits the check.
 func NewTimeWindow(s string) (*TimeWindow, error) {
-	from, to, _ := strings.Cut(s, "-") // a text with no dash has no end, which hour refuses
+	from, to, _ := strings.Cut(s, "-")
 	f, errF := hour(from)
 	t, errT := hour(to)
 	if errF != nil || errT != nil || f > 23 || f == t {

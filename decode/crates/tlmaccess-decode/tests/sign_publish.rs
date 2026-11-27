@@ -1469,6 +1469,23 @@ fn a_first_publish_is_refused_unless_it_is_version_1_of_a_machine_with_no_policy
             world.first_pair(),
             Want::Cause(Refusal::OwnKeyNotAdmin(OwnKeyFault::First)),
         ),
+        (
+            "a policy that lists this device's key as a recovery key",
+            world.first_context(),
+            sealed_pair(
+                &world.v1,
+                1,
+                admin,
+                None,
+                &[(
+                    r#""kind":"software","label":"phone""#,
+                    r#""kind":"recovery","label":"phone""#,
+                )],
+            ),
+            publish(PublishFault::HelperKeyRecovery {
+                label: Quoted::new("phone"),
+            }),
+        ),
     ];
     let mut rows = Rows::default();
     for (name, context, request, want) in cases {

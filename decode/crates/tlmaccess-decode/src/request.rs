@@ -50,12 +50,27 @@ pub enum Subcommand {
     /// needs the admin key, no anchor, either no stored policy or an unmatched recovery or move baseline given with its
     /// origin, and the app's second check ([`Context::with_second_verifier`]). It signs the policy and the key list.
     ///
-    /// The app refuses the call while another `sign-recovery-publish`, a `read-token` or a `sign-first-publish` is open,
-    /// and checks again in 1 step with the store that it holds no anchor and the same baseline as when the call started,
-    /// still unmatched. It then stores the decoded head as [`Origin::Recovery`] with `matched: false`, in place of any
-    /// unmatched recovery baseline and at whatever version, which its no-downgrade rule must allow, because nothing
-    /// verified the baseline that it replaces (signer.md, "`sign-recovery-publish`").
+    /// The app refuses the call while another `sign-recovery-publish`, a `sign-move-publish`, a `read-token` or a
+    /// `sign-first-publish` is open, and checks again in 1 step with the store that it holds no anchor and the same
+    /// baseline as when the call started, still unmatched. It then stores the decoded head as [`Origin::Recovery`] with
+    /// `matched: false`, in place of any unmatched recovery baseline and at whatever version, which its no-downgrade rule
+    /// must allow, because nothing verified the baseline that it replaces (signer.md, "`sign-recovery-publish`"). In the
+    /// same step it drops every grants base that it holds, because each was verified under the keys of the baseline
+    /// that the store replaces (signer.md, "Notation").
     SignRecoveryPublish,
+    /// `sign-move-publish`. Stdin is the 4 chunks of the pair, 1 chunk of the bytes of the head that the policy follows,
+    /// and 1 chunk of the policy's signatures that `tilism` holds, which in a move is OLD's, and nothing after them
+    /// (signer.md, "`sign-move-publish`"), at most [`crate::MOVE_LIMIT`] bytes. It needs what `sign-recovery-publish`
+    /// needs: the admin key, no anchor, either no stored policy or an unmatched recovery or move baseline given with its
+    /// origin, and the app's second check. It signs the policy and the key list.
+    ///
+    /// The app refuses the call while another `sign-move-publish`, a `sign-recovery-publish`, a `read-token` or a
+    /// `sign-first-publish` is open, and refuses each of those 4 while a `sign-move-publish` is open. It checks again in
+    /// 1 step with the store that it holds no anchor and the same baseline as when the call started, still unmatched.
+    /// It then stores the decoded head as [`Origin::Move`] with `matched: false`, in place of any unmatched recovery
+    /// baseline and at whatever version, which its no-downgrade rule must allow, and drops every grants base that it
+    /// holds in the same step, as for `sign-recovery-publish`. It answers no signature line unless the store succeeded.
+    SignMovePublish,
     /// `sign-host-certs`. Stdin is the request line, the 4 chunks of the policy pair of the `sign-publish` that follows,
     /// its n bundles with no `host_cert`, its k host-key pairs and the bytes to sign of each host certificate, at most
     /// [`crate::BATCH_LIMIT`] bytes. It needs the admin key and the policy that this machine last signed or followed.
@@ -67,7 +82,10 @@ pub enum Subcommand {
     /// needs the admin key and the policy that this machine holds, which must have this hash and either be a recovery
     /// or move baseline, matched or not, or be version 1 and one that this Mac signed and no `follow` saw published
     /// ([`Context::with_baseline_origin`]), and it signs nothing: the answer holds the approval and no document to sign.
-    /// It and `sign-recovery-publish` are the only subcommands that run on an unmatched recovery or move baseline.
+    /// It, `sign-recovery-publish` and `sign-move-publish` are the only subcommands that run on an unmatched recovery or
+    /// move baseline. When
+    /// the app clears the baseline on yes, it drops every grants base that it holds in the same step (signer.md,
+    /// "Notation").
     ForgetFirstPublish { hash: String },
 }
 
@@ -91,9 +109,9 @@ pub struct Context {
     /// given and holds the head to what it can check from the head itself. A key list is signed only as the list of
     /// this policy, so with `None` a key list is refused.
     pub policy: Option<PolicyHead>,
-    /// How the app came to hold `policy`, which `forget-first-publish` and `sign-recovery-publish` read, and which
-    /// refuses every other subcommand while it is an unmatched recovery or move baseline. Private, so that the only way
-    /// to set it is [`Context::with_baseline_origin`].
+    /// How the app came to hold `policy`, which `forget-first-publish`, `sign-recovery-publish` and `sign-move-publish`
+    /// read, and which refuses every other subcommand while it is an unmatched recovery or move baseline. Private, so
+    /// that the only way to set it is [`Context::with_baseline_origin`].
     baseline_origin: Option<Origin>,
     /// The coordinator's ID of the tenant that this device is enrolled in, which is also the `tenant` of every policy
     /// document (README.md, "Terms"). The stored policy's own `tenant` binds a token when there is one, and this binds
@@ -202,8 +220,8 @@ impl Context {
     /// The same call with `origin` as how the app came to hold the policy of [`Context::with_policy`], which is what it
     /// stores with that baseline for `follow` (see [`crate::follow::Baseline`]). `forget-first-publish` refuses a baseline
     /// unless `origin` says that `sign-recovery-publish` or `sign-move-publish` stored it, or that this Mac signed it and
-    /// no `follow` has matched it since. `sign-recovery-publish` refuses a baseline unless `origin` says that it is an
-    /// unmatched recovery or move baseline. With no origin both refuse, because the baseline may be one that `follow`
+    /// no `follow` has matched it since. `sign-recovery-publish` and `sign-move-publish` refuse a baseline unless
+    /// `origin` says that it is an unmatched recovery or move baseline. With no origin all 3 refuse, because the baseline may be one that `follow`
     /// took from an anchor, so the app gives the origin whenever it holds a policy. While `origin` is an unmatched
     /// recovery or move baseline, every other subcommand is refused before stdin is read, whatever the key (signer.md,
     /// "The checks"). The origin is read only with a policy.
@@ -282,10 +300,10 @@ impl Context {
 
     /// The same call with `verifier` as the app's second check of a signature (sshsig.md, "The second check"), which
     /// `sign-publish` runs on each signature of a dropped key's record that its own check accepts, before it trusts who
-    /// signed the record, and `sign-recovery-publish` on each signature of the policy that its own check accepts, before
-    /// it takes the policy as this device's first baseline. With none, a `sign-publish` that carries such a record and
-    /// every `sign-recovery-publish` refuse with `CannotVerify`, because a check that did not run says nothing of a
-    /// signature.
+    /// signed the record, and `sign-recovery-publish` and `sign-move-publish` on each signature of the policy that its own
+    /// check accepts, before they take the policy as this device's first baseline. With none, a `sign-publish` that
+    /// carries such a record and every `sign-recovery-publish` and `sign-move-publish` whose signatures the first check
+    /// accepts refuse with `CannotVerify`, because a check that did not run says nothing of a signature.
     #[must_use]
     pub fn with_second_verifier(mut self, verifier: Arc<dyn SecondVerifier>) -> Self {
         self.second_verifier = Some(Verifier::new(verifier));

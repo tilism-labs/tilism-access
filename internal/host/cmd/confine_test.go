@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tilism-labs/tilism-access/internal/delegatecheck"
 	"github.com/tilism-labs/tilism-access/internal/host/runner"
 	"github.com/tilism-labs/tilism-access/internal/host/runner/runnertest"
 	"github.com/tilism-labs/tilism-access/internal/host/spool/wire"
@@ -47,6 +48,8 @@ func TestARootVerbRunsUnderSystemdRunOnlyWhereItMust(t *testing.T) {
 			shot: true, childStdin: "a push"},
 		{name: "receive with an argument is refused before the confining parent reads the push", args: []string{"receive", "extra"}, stdin: "a push", systemd: true,
 			cgroup: session, have: both, code: exitUsage, inErr: "Usage: tlmaccess-apply receive"},
+		{name: "write-delegate-config with an argument is refused before the confining parent reads the config", args: []string{"write-delegate-config", "extra"},
+			stdin: oneRuleFile, systemd: true, cgroup: session, have: both, code: exitUsage, inErr: "Usage: tlmaccess-apply write-delegate-config"},
 		{name: "verify-release keeps the host's /tmp", args: []string{"verify-release", "/srv/release"}, systemd: true, cgroup: session, have: both,
 			code: 7, shot: true, inLog: []string{`"-p" "ProtectSystem=strict"`}, notInLog: []string{"PrivateTmp"}},
 		{name: "install-units is never confined", args: []string{"install-units"}, systemd: true, cgroup: session, have: both, here: true},
@@ -139,10 +142,18 @@ func TestOnlyApplysOwnUnitsCountAsConfined(t *testing.T) {
 }
 
 func TestTheOneShotStdinCapsAreWhatTheirVerbsRead(t *testing.T) {
-	if runner.OneShotStdinMax != hostanchor.MaxSize {
-		t.Errorf("runner.OneShotStdinMax is %d, and hostanchor.MaxSize is %d; want them equal", runner.OneShotStdinMax, hostanchor.MaxSize)
-	}
-	if runner.ReceiveStdinMax != wire.MaxPush {
-		t.Errorf("runner.ReceiveStdinMax is %d, and wire.MaxPush is %d; want them equal", runner.ReceiveStdinMax, wire.MaxPush)
+	for _, c := range []struct {
+		verb         string
+		runnerCap    int
+		decoderCap   int
+		decoderOwner string
+	}{
+		{"enroll", runner.OneShotStdinMax, hostanchor.MaxSize, "hostanchor.MaxSize"},
+		{"receive", runner.ReceiveStdinMax, wire.MaxPush, "wire.MaxPush"},
+		{"write-delegate-config", runner.DelegateConfigStdinMax, delegatecheck.MaxConfig, "delegatecheck.MaxConfig"},
+	} {
+		if c.runnerCap != c.decoderCap {
+			t.Errorf("the runner's cap for %s is %d, and %s is %d; want them equal", c.verb, c.runnerCap, c.decoderOwner, c.decoderCap)
+		}
 	}
 }

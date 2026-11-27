@@ -15,6 +15,7 @@ import (
 	coordclient "github.com/tilism-labs/tilism-access/internal/client/coordinator"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/daemon"
+	"github.com/tilism-labs/tilism-access/internal/delegatecheck"
 	"github.com/tilism-labs/tilism-access/internal/signer"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	approverv1 "github.com/tilism-labs/tilism-access/pkg/proto/approver/v1"
@@ -116,17 +117,9 @@ func loadJudgedKey(ctx context.Context, f *os.File) (ssh.Signer, error) {
 
 // buildChecks makes the owner's checks from cfg. The CI token is not a [Check], so it is returned apart.
 func buildChecks(ctx context.Context, cfg Config) ([]Check, *CIToken, error) {
-	rules, err := NewRules(cfg.Rules)
+	checks, err := delegatecheck.Checks(delegatecheck.Config{Rules: cfg.Rules, WindowHours: cfg.WindowHours})
 	if err != nil {
 		return nil, nil, err
-	}
-	checks := []Check{rules}
-	if cfg.WindowHours != "" {
-		w, err := NewTimeWindow(cfg.WindowHours)
-		if err != nil {
-			return nil, nil, err
-		}
-		checks = append(checks, w)
 	}
 	if cfg.CITokensFile == "" {
 		return checks, nil, nil

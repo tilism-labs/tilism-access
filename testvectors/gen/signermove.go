@@ -90,6 +90,7 @@ func (c *carryKit) moveRows() []signerRow {
 		refuse(row("sign-move-publish-refuse-admin-threshold-2", c.movePolicy(atTwo), atTwo, "old")),
 		refuse(row("sign-move-publish-refuse-version-1", first, head, "old")),
 		refuse(row("sign-move-publish-refuse-helper-key-not-admin", c.moveOnto(head, wrongLaptop), head, "old")),
+		refuse(row("sign-move-publish-refuse-helper-key-recovery", c.moveOnto(head, c.helperRecoveryKey()), head, "old")),
 		refuse(c.moveRow("sign-move-publish-refuse-key-list-not-the-policys", policy, c.keyList(droppedRead, policy.Msg), c.encodeHead(head), "old")),
 		refuse(row("sign-move-publish-refuse-helper-key-in-head", c.moveOnto(inHead, wrongLaptop), inHead, "old")),
 		refuse(row("sign-move-publish-refuse-policy-not-head-plus-helper-key", dropsOld, head, "old")),

@@ -225,6 +225,13 @@ func (g *gen) signerRows() ([]signerRow, error) {
 	untied.AdminThreshold = 2
 	gap := k.policyDoc(3, policydoc.Hash(baseline))
 	gapPolicy, gapKeyList := k.pair(gap)
+	// helperRecovery is version 1 with the helper's admin key "laptop" of kind recovery, which only the helper refuses.
+	helperRecovery := k.policyDoc(1, "")
+	helperRecovery.AdminKeys = policydoc.NewList(
+		policydoc.AdminKey{Key: k.admins[0], Label: "laptop", Kind: policydoc.KindRecovery},
+		policydoc.AdminKey{Key: k.admins[1], Label: "tablet", Kind: "software"},
+	)
+	helperRecoveryPolicy, helperRecoveryKeyList := k.pair(helperRecovery)
 
 	rows := []signerRow{
 		accepted("sign-accept-host-cert", []string{"sign"}, tbs[0], nil),
@@ -238,6 +245,8 @@ func (g *gen) signerRows() ([]signerRow, error) {
 		publishRefusal("sign-publish-refuse-policy-not-a-policy", notAPolicy, reasonShape),
 		publishRefusal("sign-publish-refuse-version-1", policyOne, reasonShape),
 		refused("sign-first-publish-refuse-version-2", []string{"sign-first-publish"}, signer.Publish{Policy: policy2, KeyList: keyList2}.Stdin(), nil, reasonShape, answerFirst),
+		refused("sign-first-publish-refuse-helper-key-recovery", []string{"sign-first-publish"},
+			signer.Publish{Policy: helperRecoveryPolicy, KeyList: helperRecoveryKeyList}.Stdin(), nil, "", answerFirst),
 		publishRefusal("sign-publish-refuse-key-list-not-the-policys", variant(later, func(p *signer.Publish) { p.KeyList = k.keyList(droppedRead, p.Policy.Msg) }), reasonShape),
 		publishRefusal("sign-publish-refuse-bundle-not-tied", variant(later, func(p *signer.Publish) { p.Bundles[0] = k.bundle(untied) }), reasonShape),
 		publishRefusal("sign-publish-refuse-bundle-server-twice", variant(later, func(p *signer.Publish) { p.Bundles = append(p.Bundles, p.Bundles[0]) }), reasonShape),

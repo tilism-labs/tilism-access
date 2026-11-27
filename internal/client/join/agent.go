@@ -180,8 +180,7 @@ func newJoiner(tok Token, agentKey ssh.PublicKey, in JoinInput) (*joiner, error)
 	if in.Out == nil || in.Now == nil {
 		return nil, errJoinInput
 	}
-	acct := tok.Account()
-	service, err := svc.New(acct.URL, acct.Pin, "", "")
+	service, err := tok.Account().Service()
 	if err != nil {
 		return nil, err
 	}

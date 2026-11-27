@@ -1,4 +1,4 @@
-package approver
+package delegatecheck
 
 import (
 	"context"
@@ -15,7 +15,7 @@ type Check interface {
 }
 
 // Query is what the verified request and the verified policy say, and the clock that the decision is made at. It holds no
-// reason and no token: only the [CIToken], which is no Check, needs the token, and no check reads the agent's words.
+// reason and no token, so no check reads the agent's words.
 type Query struct {
 	ID, Agent, Host, Account, Command string
 	TTL                               time.Duration
@@ -24,11 +24,11 @@ type Query struct {
 }
 
 // errCheckPanicked is what a check that panicked is read as. The panic value is dropped, because it may hold the request.
-var errCheckPanicked = errors.New("approver: a check panicked")
+var errCheckPanicked = errors.New("delegatecheck: a check panicked")
 
-// runChecks runs every check in order and stops at the first that refuses. A panic is a refusal, so that 1 check cannot take the approver down or approve by not
-// returning.
-func runChecks(ctx context.Context, checks []Check, q Query) error {
+// RunChecks runs every check in order and stops at the first that refuses. A panic is a refusal, so that 1 check cannot take
+// its caller down or approve by not returning.
+func RunChecks(ctx context.Context, checks []Check, q Query) error {
 	for _, c := range checks {
 		if err := runCheck(ctx, c, q); err != nil {
 			return err

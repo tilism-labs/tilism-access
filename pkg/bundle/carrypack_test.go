@@ -128,12 +128,12 @@ func TestPackCarryRefusesAnItemThatThePlanDoesNotCarry(t *testing.T) {
 	}
 }
 
-func ownerRecordSize(t *testing.T, add []Target, retire []string) int {
+func ownerRecordSize(t testing.TB, add []Target, retire []string) int {
 	t.Helper()
 	return len(revocationBytes(t, Revocation{Tenant: tenantA, Role: "owner", Scope: "tenant", TS: carryTS, Add: NewList(add...), Retire: NewList(retire...)}))
 }
 
-func retiresFit(t *testing.T, limit int) int {
+func retiresFit(t testing.TB, limit int) int {
 	t.Helper()
 	var ids []string
 	for ownerRecordSize(t, nil, append(slices.Clone(ids), retireID(len(ids)))) <= limit {

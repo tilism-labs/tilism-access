@@ -77,6 +77,6 @@ fn check(context: &Context, request: &Recovery<'_>) -> Result<Decoded, Refusal> 
 
 /// The second check of a context that holds none: it never ran, so it gives no verdict, and the first check's reason
 /// still comes first.
-fn no_verdict(_: &str, _: &[u8], _: &[u8], _: &KeyLine) -> Verdict {
+pub(super) fn no_verdict(_: &str, _: &[u8], _: &[u8], _: &KeyLine) -> Verdict {
     Verdict::NoVerdict
 }

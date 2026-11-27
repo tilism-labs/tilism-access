@@ -1,6 +1,5 @@
-// Package hostanswer is what tlmaccess-apply's one-shot verbs print on standard output and the owner's tool reads back, so
-// that a format has 1 owner and the 2 sides cannot drift. It links only canon, because the owner's tool may not link the
-// host's packages.
+// Package hostanswer is what tlmaccess-apply's one-shot verbs print on standard output and the owner's tool reads back, so that a format has 1 owner and the 2 sides cannot drift. It links
+// only canon, because the owner's tool may not link the host's packages.
 package hostanswer
 
 import (
@@ -58,6 +57,13 @@ type Liveness struct {
 	Version string `bundle:"version"`
 }
 
+// DelegateConfig is the answer of `tlmaccess-apply write-delegate-config`: how many rules the file holds, as the host read
+// it back after writing it.
+type DelegateConfig struct {
+	Rules uint64 `bundle:"rules"`
+	V     uint64 `bundle:"v"`
+}
+
 var limits = canon.Limits{MaxBytes: MaxAnswer - 1, MaxDepth: 1, MaxKey: len("rolled_back"), MaxString: maxVersion,
 	MaxEntries: 4, MaxValues: 5, MaxHeld: 4 << 10}
 
@@ -87,6 +93,20 @@ func DecodeLiveness(stdout []byte) (Liveness, error) {
 			return errors.New("started is before the epoch")
 		case !validVersion(a.Version):
 			return fmt.Errorf("version is not 1 to %d bytes of printable ASCII with no space", maxVersion)
+		}
+		return nil
+	})
+}
+
+// DecodeDelegateConfig reads the answer of write-delegate-config with the rules of [DecodeRolledBack]. A file with no
+// rules is never one that the host wrote.
+func DecodeDelegateConfig(stdout []byte) (DelegateConfig, error) {
+	return decode(stdout, func(a DelegateConfig) error {
+		switch {
+		case a.V != 1:
+			return errors.New("v is not 1")
+		case a.Rules == 0:
+			return errors.New("the file holds no rules")
 		}
 		return nil
 	})

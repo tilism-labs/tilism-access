@@ -201,7 +201,7 @@ func TestPassApprovesWithTheCertificateThatThePolicyAndTheRequestGive(t *testing
 }
 
 func TestPassRefusesWhatTheScopeTheClockTheKeysAndTheChecksDoNotAllow(t *testing.T) {
-	refuse := checkFunc(func(Query) error { return errCheckPanicked })
+	refuse := checkFunc(func(Query) error { return errors.New("refused") })
 	for _, row := range []struct {
 		name   string
 		policy func(*policydoc.Doc)

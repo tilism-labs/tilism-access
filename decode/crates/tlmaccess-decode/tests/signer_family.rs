@@ -54,22 +54,6 @@ const CARRY_CASES: [&str; 2] = [
     "sign-publish-accept-carry-listed-record-entry-and-retire-pairs",
     "sign-publish-accept-carry-server-pair-for-listed-entry-with-of",
 ];
-/// The cases of `sign-move-publish` (signer.md, "`sign-move-publish`", access#1128), which `decode` does not read yet. The
-/// decoder half of access#1128 builds that call and retires this list. A move case that is not listed here is run, so a new
-/// one fails until it is listed or read.
-const MOVE_CASES: [&str; 11] = [
-    "sign-move-publish-accept-old-key-signs",
-    "sign-move-publish-refuse-admin-threshold-2",
-    "sign-move-publish-refuse-head-not-previous",
-    "sign-move-publish-refuse-head-not-version-below",
-    "sign-move-publish-refuse-head-other-tenant",
-    "sign-move-publish-refuse-helper-key-in-head",
-    "sign-move-publish-refuse-helper-key-not-admin",
-    "sign-move-publish-refuse-key-list-not-the-policys",
-    "sign-move-publish-refuse-policy-not-head-plus-helper-key",
-    "sign-move-publish-refuse-signer-not-old",
-    "sign-move-publish-refuse-version-1",
-];
 
 #[test]
 fn every_signer_case_reaches_its_verdict_and_the_decoders_own_fixture() {
@@ -77,7 +61,7 @@ fn every_signer_case_reaches_its_verdict_and_the_decoders_own_fixture() {
     let cases = manifest.list("cases").unwrap();
     let answers = answers();
     let mut failures = family::failures(cases, |id, case| {
-        if CARRY_CASES.contains(&id) || MOVE_CASES.contains(&id) {
+        if CARRY_CASES.contains(&id) {
             return Ok(());
         }
         run(id, case, &answers)
@@ -202,6 +186,7 @@ fn subcommand(argv: &[&str]) -> Result<Subcommand, String> {
         ["sign-publish"] => Subcommand::SignPublish,
         ["sign-host-certs"] => Subcommand::SignHostCerts,
         ["sign-recovery-publish"] => Subcommand::SignRecoveryPublish,
+        ["sign-move-publish"] => Subcommand::SignMovePublish,
         ["forget-first-publish", hash] => Subcommand::ForgetFirstPublish {
             hash: (*hash).to_owned(),
         },
@@ -304,9 +289,10 @@ fn hold_accept(
 
 /// What signer.md says the helper signs for the call `argv` with `stdin`, in the order of its answer: the bytes to sign
 /// of a plain `sign`, the preimage of `sign --message-stdin` ("`sign --message-stdin`"), the preimage of each pair and
-/// the login certificate of a publish ("`sign-publish`"), the preimages of the pair of a recovery publish and nothing of
-/// its chunk of signatures ("`sign-recovery-publish`"), and the certificates of `sign-host-certs`, which come after the
-/// request line, the 4 chunks of the pair, the n bundles and the k host-key pairs ("`sign-host-certs`").
+/// the login certificate of a publish ("`sign-publish`"), the preimages of the pair of a recovery or move publish and
+/// nothing of the chunks after it ("`sign-recovery-publish`" and "`sign-move-publish`"), and the certificates of
+/// `sign-host-certs`, which come after the request line, the 4 chunks of the pair, the n bundles and the k host-key pairs
+/// ("`sign-host-certs`").
 fn to_sign<'a>(argv: &[&str], stdin: &'a [u8]) -> Result<Vec<&'a [u8]>, String> {
     Ok(match argv {
         ["sign"] => vec![stdin],
@@ -317,7 +303,9 @@ fn to_sign<'a>(argv: &[&str], stdin: &'a [u8]) -> Result<Vec<&'a [u8]>, String> 
         // A pair's preimage is its first chunk, and a login certificate is an odd last chunk, so both are every other
         // chunk from the first.
         ["sign-first-publish" | "sign-publish"] => chunks(stdin)?.into_iter().step_by(2).collect(),
-        ["sign-recovery-publish"] => chunks(stdin)?.into_iter().take(4).step_by(2).collect(),
+        ["sign-recovery-publish" | "sign-move-publish"] => {
+            chunks(stdin)?.into_iter().take(4).step_by(2).collect()
+        }
         ["sign-host-certs"] => {
             let chunks = chunks(stdin)?;
             let line = std::str::from_utf8(chunks.first().ok_or("no request line")?)

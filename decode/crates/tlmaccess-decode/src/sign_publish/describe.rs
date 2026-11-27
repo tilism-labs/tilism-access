@@ -2,7 +2,8 @@
 //! change against the baseline, whether the keys that the key list confirms are unchanged or which were added and
 //! removed, every server with its bundle and whether the bundle is shown in full, each host key that is registered, and
 //! the login line. A first publish has no baseline, so its policy is shown in full and its key list names every key. A
-//! recovery publish has none either, and names its recovery keys apart, each with whether it signed.
+//! recovery publish has none either, and names its recovery keys apart, each with whether it signed. A move publish is
+//! described as its change from the head that it follows, with its recovery keys apart.
 //!
 //! The texts of the documents are the ones that their describers wrote, so a bundle is described by the code that
 //! describes a bundle alone, and this module only puts them side by side. It words only what no document says: the
@@ -11,16 +12,19 @@
 use std::collections::BTreeSet;
 
 use super::login::Login;
-use super::pair::Checked;
+use super::move_publish::Moved;
+use super::pair::{Checked, own_seal_key};
 use crate::description::{Description, Detail};
 use crate::enrolment::host_key::HostKey;
 use crate::grants::Described as Bundle;
 use crate::key_line::KeyLine;
+use crate::keylist::KeyList;
 use crate::policy::describe::{
-    confirmed_keys, listed_keys, listed_keys_where, listed_recovery_keys,
+    changed, confirmed_keys, listed_keys, listed_keys_where, listed_recovery_keys,
 };
 use crate::policy::{AdminKey, Doc};
 use crate::refusal::Refusal;
+use crate::request::{Context, SealRule};
 use crate::show::{counted, joined, key, list, number, sentence_list};
 use crate::text::{Text, escape};
 use crate::utc;
@@ -280,20 +284,104 @@ pub(super) fn describe_recovery(
     )
 }
 
+/// Builds the description of the pair of a move publish (signer.md, "`sign-move-publish`", step 4), in the order of that
+/// step: that the move adds this device's key under `added`'s label and this device then signs with it, and that OLD,
+/// by its label and fingerprint, stays an admin key until the owner removes it; then the policy's tenant and version,
+/// its change from `head`, the added key and the read key that moves to it, that a policy that lands follows exactly
+/// this head, every key by its label and fingerprint with the recovery keys apart, and, when the policy's seal key of
+/// this device is not the `seal-pub` answer, that this device makes and approves no invite until a publish records it.
+/// The details are the rows of the change from `head` and of the key list.
+///
+/// # Errors
+///
+/// [`Refusal::Description`] when a text breaks the rules of a description, which is a bug of this describer.
+pub(super) fn describe_move(
+    context: &Context,
+    pair: &Checked,
+    head: &Doc,
+    added: &AdminKey,
+    moved: &Moved<'_>,
+) -> Result<Description, Refusal> {
+    let doc = pair.policy.doc();
+    let old = moved.old;
+    let first = Text::join([
+        Text::fixed("This moves this device's signing onto its own key, which the move adds as "),
+        escape(&added.label),
+        Text::fixed(" in version "),
+        number(doc.version),
+        Text::fixed(" of the policy for "),
+        escape(&doc.tenant),
+        Text::fixed(". The old key "),
+        escape(&old.label),
+        Text::fixed(" ("),
+        escape(&old.key.fingerprint()),
+        Text::fixed(") stays an admin key of the account until you remove it."),
+    ]);
+    let change = changed(head, doc);
+    let recovery = doc
+        .recovery_keys()
+        .next()
+        .map(|_| listed_recovery_keys(doc, |_| None));
+    let unsealed = !context.holds_own_seal_key(own_seal_key(doc, &context.key), SealRule::Answer);
+    let what_moves = Text::join([
+        Text::fixed("The move adds this device's key as "),
+        escape(&added.label),
+        Text::fixed(" ("),
+        escape(&added.key.fingerprint()),
+        Text::fixed(") and moves the read key "),
+        escape(&moved.read.key.fingerprint()),
+        Text::fixed(" from "),
+        escape(&old.label),
+        Text::fixed(" to it."),
+    ]);
+    let sentences = [
+        change.sentence,
+        what_moves,
+        Text::fixed("A policy that lands follows exactly this head."),
+        listed_keys_where(doc, |admin| !admin.is_recovery()),
+    ]
+    .into_iter()
+    .chain(recovery)
+    .chain(unsealed.then(|| {
+        Text::fixed(
+            "This device makes and approves no invite until a publish records its seal key.",
+        )
+    }));
+    Description::new(
+        Text::join([
+            Text::fixed("move this device's signing to this key in policy version "),
+            number(doc.version),
+        ]),
+        Text::fixed("Move"),
+        first,
+        Some(joined(" ", sentences)),
+        change
+            .details
+            .into_iter()
+            .chain(key_list_rows(&pair.key_list))
+            .collect(),
+    )
+}
+
+/// The rows that count the keys of the key list.
+fn key_list_rows(key_list: &KeyList) -> [Detail; 2] {
+    [
+        Detail::labelled(
+            "admin keys in the key list",
+            number(key_list.admin_keys.len()),
+        ),
+        Detail::labelled(
+            "read keys in the key list",
+            number(key_list.read_keys.len()),
+        ),
+    ]
+}
+
 /// The rows of the policy, then the key list, then each bundle's rows with its server before the label, the host keys,
 /// and the login certificate.
 pub(crate) fn details(parts: &Parts<'_>) -> Vec<Detail> {
     let mut details = parts.pair.described.description.details().to_vec();
-    details.extend([
-        Detail::labelled(
-            "admin keys in the key list",
-            number(parts.pair.key_list.admin_keys.len()),
-        ),
-        Detail::labelled(
-            "read keys in the key list",
-            number(parts.pair.key_list.read_keys.len()),
-        ),
-    ]);
+    details.extend(key_list_rows(&parts.pair.key_list));
     for bundle in parts.bundles {
         let owner = Text::join([escape(&bundle.grants.doc().server), Text::fixed(" grants")]);
         details.extend(

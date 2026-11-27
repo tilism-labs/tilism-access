@@ -66,6 +66,9 @@ func (r *rig) firstDoc() (bundle.Grants, verify.Signed, bundle.Parsed, *state.St
 	r.enrolled(testTenant)
 	g := bundle.Grants{Tenant: testTenant, Server: testServer, Version: 1, Expires: 2_000_000_000,
 		AdminKeys: bundle.NewList(keyLine(pubKey(t, "admin"))), AdminThreshold: 1}
+	if r.grants != nil {
+		r.grants(&g)
+	}
 	_, raw, err := bundle.NewGrantsDraft(g)
 	must(t, err)
 	sig, err := sshsig.Sign(signer(t, "admin"), bundle.NamespaceGrants, raw)

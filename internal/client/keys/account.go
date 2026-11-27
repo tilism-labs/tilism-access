@@ -28,8 +28,9 @@ var errAccountSet = errors.New("this device already belongs to an account, and a
 
 var ErrNoAccount = errors.New("this device has no account. Run tilism init owner --token-file FILE with the token from the page that made your account")
 
-// parseAccountToken reads a new-account token in the 1 spelling that [readauth.Audience] writes. A token whose service
-// needs a root certificate (a CA pin) is refused, because the token carries none.
+// parseAccountToken reads a new-account token in the 1 spelling that [readauth.Audience] writes. A CA pin is taken, its
+// root coming from the service's handshake, and a token has 3 words and no more, so a root written after them is refused
+// and never read.
 func parseAccountToken(token string) (Account, error) {
 	f := strings.Fields(token)
 	if len(f) != 3 {
@@ -52,9 +53,10 @@ var errNotAnAccount = errors.New("the tenant is not a lower-case UUID, or the au
 
 // AccountOf is the account that tenant, url and pin name, in the 1 spelling that [readauth.Audience] writes. It is the
 // only code that makes an account from words, so that they are compared as accounts and never as the text they were typed
-// as. A CA pin is refused, and a refusal repeats no word of its input that the service's own parse did not already repeat.
+// as. The pin may be a CA pin, whose root the service sends in its handshake, and a refusal repeats no word of its input
+// that the service's own parse did not already repeat.
 func AccountOf(tenant, url, pin string) (Account, error) {
-	s, err := svc.New(url, pin, "", "")
+	s, err := svc.FromToken(url, pin)
 	if err != nil {
 		return Account{}, fmt.Errorf("the service can't be used: %w", err)
 	}
@@ -64,12 +66,16 @@ func AccountOf(tenant, url, pin string) (Account, error) {
 	return Account{tenant, s.URL(), s.Pin().String()}, nil
 }
 
+// Service is the coordination service that a is on. It is the 1 place in the client that makes a [svc.Service] from an
+// account, so that every dial of a CA pin takes its root from the handshake in the same way.
+func (a Account) Service() (*svc.Service, error) { return svc.FromToken(a.URL, a.Pin) }
+
 // Service is the coordination service that this device's account is on, and [ErrNoAccount] when it has none.
 func (s State) Service() (*svc.Service, error) {
 	if s.Tenant == "" {
 		return nil, ErrNoAccount
 	}
-	return svc.New(s.CoordinatorURL, s.CoordinatorPin, "", "")
+	return Account{s.Tenant, s.CoordinatorURL, s.CoordinatorPin}.Service()
 }
 
 // readAccount reads the token that init was given and has the person confirm the account it names, before any key is made

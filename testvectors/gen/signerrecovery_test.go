@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/binary"
+	"slices"
 	"testing"
 
 	"golang.org/x/crypto/ssh"
@@ -42,6 +43,7 @@ type signaturesGuards struct {
 	version    uint64
 	helperKey  bool
 	policyList bool
+	recovery   bool
 }
 
 type signaturesFixture struct {
@@ -108,6 +110,9 @@ func (f signaturesFixture) hold(t *testing.T, id string, n int, want signaturesG
 	if got := hasAdminKey(doc, f.helper); got != want.helperKey {
 		t.Errorf("the helper's key is an admin key: %t; want %t", got, want.helperKey)
 	}
+	if got := slices.Contains(doc.RecoveryKeys(), f.helper); got != want.recovery {
+		t.Errorf("the helper's key is a recovery key: %t; want %t", got, want.recovery)
+	}
 	policyList, err := policydoc.EncodeKeyList(policydoc.NewKeyList(doc, policydoc.Hash(chunks[1])))
 	if err != nil {
 		t.Fatal(err)
@@ -147,12 +152,13 @@ func TestEveryRecoveryRowIsRefusedForItsOwnGuard(t *testing.T) {
 		signed bool
 		signaturesGuards
 	}{
-		{"sign-recovery-publish-accept-recovery-key-signs", true, signaturesGuards{1, 2, true, true}},
-		{"sign-recovery-publish-refuse-no-recovery-key-signer", false, signaturesGuards{1, 2, true, true}},
-		{"sign-recovery-publish-refuse-admin-threshold-2", true, signaturesGuards{2, 2, true, true}},
-		{"sign-recovery-publish-refuse-version-1", true, signaturesGuards{1, 1, true, true}},
-		{"sign-recovery-publish-refuse-helper-key-not-admin", true, signaturesGuards{1, 2, false, true}},
-		{"sign-recovery-publish-refuse-key-list-not-the-policys", true, signaturesGuards{1, 2, true, false}},
+		{"sign-recovery-publish-accept-recovery-key-signs", true, signaturesGuards{1, 2, true, true, false}},
+		{"sign-recovery-publish-refuse-no-recovery-key-signer", false, signaturesGuards{1, 2, true, true, false}},
+		{"sign-recovery-publish-refuse-admin-threshold-2", true, signaturesGuards{2, 2, true, true, false}},
+		{"sign-recovery-publish-refuse-version-1", true, signaturesGuards{1, 1, true, true, false}},
+		{"sign-recovery-publish-refuse-helper-key-not-admin", true, signaturesGuards{1, 2, false, true, false}},
+		{"sign-recovery-publish-refuse-helper-key-recovery", true, signaturesGuards{1, 2, true, true, true}},
+		{"sign-recovery-publish-refuse-key-list-not-the-policys", true, signaturesGuards{1, 2, true, false, false}},
 	} {
 		t.Run(want.id, func(t *testing.T) {
 			doc, chunks, sigs := f.hold(t, want.id, recoveryChunkCount, want.signaturesGuards)

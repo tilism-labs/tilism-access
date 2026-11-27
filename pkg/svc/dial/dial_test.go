@@ -9,6 +9,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"math/big"
@@ -36,6 +37,11 @@ func newCert(t *testing.T, parent *authority, ca bool, dns string, notBefore, no
 
 func newCertFor(t *testing.T, parent *authority, ca bool, dns string, notBefore, notAfter time.Time, use x509.ExtKeyUsage) *authority {
 	t.Helper()
+	return newCertPadded(t, parent, ca, dns, notBefore, notAfter, use, "")
+}
+
+func newCertPadded(t *testing.T, parent *authority, ca bool, dns string, notBefore, notAfter time.Time, use x509.ExtKeyUsage, padding string) *authority {
+	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -55,7 +61,12 @@ func newCertFor(t *testing.T, parent *authority, ca bool, dns string, notBefore,
 	if ca || parent == nil {
 		tpl.KeyUsage = x509.KeyUsageCertSign
 	}
-	if dns != "" {
+	if padding != "" {
+		tpl.Subject.OrganizationalUnit = []string{padding}
+	}
+	if ip := net.ParseIP(dns); ip != nil {
+		tpl.IPAddresses = []net.IP{ip}
+	} else if dns != "" {
 		tpl.DNSNames = []string{dns}
 	}
 	signer, signKey := tpl, key
@@ -80,6 +91,41 @@ func valid(t *testing.T, parent *authority, ca bool, dns string) *authority {
 
 func pemOf(c *x509.Certificate) string {
 	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.Raw}))
+}
+
+func writtenSize(t *testing.T, c *x509.Certificate) int {
+	t.Helper()
+	b, err := json.Marshal(pemOf(c))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(b) - 2
+}
+
+// rootWritten makes a self-signed CA whose PEM is between lo and hi bytes as written, by padding its subject. The
+// written size steps by 4 or 6, so the range must be 6 wide to hold one.
+func rootWritten(t *testing.T, lo, hi int) *authority {
+	t.Helper()
+	const bound = 60
+	const perPad = 2.75
+	pad := max(1, int(float64(lo-610)/perPad))
+	for range bound {
+		root := newCertPadded(t, nil, true, "", time.Now().Add(-time.Hour), time.Now().Add(time.Hour), x509.ExtKeyUsageServerAuth, strings.Repeat("a", pad))
+		size := writtenSize(t, root.cert)
+		if size >= lo && size <= hi {
+			return root
+		}
+		step := int(float64((lo+hi)/2-size) / perPad)
+		if step == 0 {
+			step = 1
+			if size > hi {
+				step = -1
+			}
+		}
+		pad = max(1, pad+step)
+	}
+	t.Fatalf("no root of %d to %d bytes as written in %d tries", lo, hi, bound)
+	return nil
 }
 
 func serverCert(leaf *authority, rest ...*authority) tls.Certificate {
@@ -186,6 +232,12 @@ func TestHandshakeAcceptsOnlyTheCertificateThePinNames(t *testing.T) {
 	expiredRoot := newCert(t, nil, true, "", time.Now().Add(-3*time.Hour), time.Now().Add(-time.Hour))
 	underExpiredRoot := valid(t, expiredRoot, false, serviceName)
 	clientAuth := newCertFor(t, inter, false, serviceName, time.Now().Add(-time.Hour), time.Now().Add(time.Hour), x509.ExtKeyUsageClientAuth)
+	// The 2 roots are the nearest to the cap on each side, as written: a line break of the PEM counts 2 bytes, so a
+	// count of the PEM's own length would let the second through.
+	fitRoot := rootWritten(t, 8187, 8192)
+	fitLeaf := valid(t, fitRoot, false, serviceName)
+	bigRoot := rootWritten(t, 8193, 8198)
+	bigLeaf := valid(t, bigRoot, false, serviceName)
 	var realClock time.Time // the zero time leaves the config's clock alone
 	namesBoth := func(err error) bool {
 		return errors.Is(err, ErrPinMismatch) &&
@@ -236,6 +288,9 @@ func TestHandshakeAcceptsOnlyTheCertificateThePinNames(t *testing.T) {
 			func(err error) bool {
 				return errors.Is(err, ErrExpired) && !isX509[x509.CertificateInvalidError](err)
 			}},
+		{"token CA pin, a root of 8,187 to 8,192 bytes as written", tokenService(t, fitRoot), serverCert(fitLeaf, fitRoot), 0, realClock, nil},
+		{"token CA pin, a root of 8,193 to 8,198 bytes as written", tokenService(t, bigRoot), serverCert(bigLeaf, bigRoot), 0, realClock,
+			func(err error) bool { return errors.Is(err, svc.ErrRootInvalid) && !errors.Is(err, ErrPinMismatch) }},
 		{"token CA pin, leaf outside its validity period at the client's clock", tokenService(t, longRoot), serverCert(shortLeaf, longRoot), 0,
 			time.Now().Add(2 * time.Hour),
 			func(err error) bool { return errors.Is(err, ErrExpired) && isX509[x509.CertificateInvalidError](err) }},
@@ -256,6 +311,56 @@ func TestHandshakeAcceptsOnlyTheCertificateThePinNames(t *testing.T) {
 			}
 			if tc.check != nil && (err == nil || !tc.check(err)) {
 				t.Fatalf("handshake error = %v, want the refusal this row names", err)
+			}
+		})
+	}
+}
+
+func TestHandshakeRootIsTheRootThatStepThreeVerified(t *testing.T) {
+	const loopback = "127.0.0.1"
+	root := valid(t, nil, true, "")
+	inter := valid(t, root, true, "")
+	leaf := valid(t, inter, false, loopback)
+	otherRoot := valid(t, nil, true, "")
+	otherInter := valid(t, otherRoot, true, "")
+	unpinnedLeaf := valid(t, otherInter, false, loopback)
+
+	for _, tc := range []struct {
+		name   string
+		server []*authority // the first is the leaf; nil makes no listener
+		want   *authority   // the root that must come back, nil for none
+		check  func(error) bool
+	}{
+		{"base", []*authority{leaf, inter, root}, root, nil},
+		{"a stray self-signed CA after the root", []*authority{leaf, inter, root, otherRoot}, root, nil},
+		{"an attacker's chain with the real root beside it", []*authority{unpinnedLeaf, otherInter, otherRoot, root}, nil,
+			isX509[x509.UnknownAuthorityError]},
+		{"a leaf-pinned Service", nil, nil, func(err error) bool { return errors.Is(err, ErrUnset) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var service *svc.Service
+			if tc.server == nil {
+				service = leafService(t, leaf)
+			} else {
+				addr, _ := listen(t, &tls.Config{Certificates: []tls.Certificate{serverCert(tc.server[0], tc.server[1:]...)}})
+				var err error
+				if service, err = svc.FromToken("https://"+addr, svc.CAPin(root.cert.Raw).String()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := HandshakeRoot(t.Context(), service)
+			if tc.check == nil && err != nil {
+				t.Fatalf("HandshakeRoot refused: %v", err)
+			}
+			if tc.check != nil && (err == nil || !tc.check(err)) {
+				t.Fatalf("HandshakeRoot error = %v, want the refusal this row names", err)
+			}
+			want := ""
+			if tc.want != nil {
+				want = pemOf(tc.want.cert)
+			}
+			if got.PEM() != want {
+				t.Fatalf("root = %q, want %q", got.PEM(), want)
 			}
 		})
 	}

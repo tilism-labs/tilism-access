@@ -128,7 +128,7 @@ func signRequest(ctx context.Context, admin keys.Admin, paths localstate.Paths, 
 	if !rec.SetUp() {
 		return signedRequest{}, agentdir.ErrAgentNotSetUp
 	}
-	service, err := svc.New(rec.Service.URL, rec.Service.Pin, "", "")
+	service, err := rec.CoordinatorService()
 	if err != nil {
 		return signedRequest{}, fmt.Errorf("the coordination service that agent.json names is not one this tilism can call: %w", err)
 	}
@@ -347,7 +347,7 @@ func openKept(ctx context.Context, admin keys.Admin, paths localstate.Paths, id 
 	if err != nil {
 		return keptRequest{}, fmt.Errorf("the kept request is not valid: %w", err)
 	}
-	service, err := svc.New(rec.Service.URL, rec.Service.Pin, "", "")
+	service, err := rec.CoordinatorService()
 	if err != nil {
 		return keptRequest{}, fmt.Errorf("the coordination service that agent.json names is not one this tilism can call: %w", err)
 	}

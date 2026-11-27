@@ -1,6 +1,8 @@
 package delegatekey
 
 import (
+	"bytes"
+	"crypto/ed25519"
 	"errors"
 	"slices"
 	"strings"
@@ -8,8 +10,11 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/crypto/ssh"
+
 	"github.com/tilism-labs/tilism-access/internal/tpmkey"
 	"github.com/tilism-labs/tilism-access/internal/tpmkey/tpmtest"
+	"github.com/tilism-labs/tilism-access/pkg/bundle"
 )
 
 var testNow = time.Unix(1_900_000_000, 0)
@@ -115,6 +120,53 @@ func TestDecodeRefusesWhatIsNotAKeySetTheHostWrote(t *testing.T) {
 	} {
 		if _, err := Decode([]byte(raw)); !errors.Is(err, ErrSet) {
 			t.Errorf("Decode of %s = %v, want ErrSet", name, err)
+		}
+	}
+}
+
+func keyLineOf(t *testing.T, seed byte, comment string) string {
+	t.Helper()
+	pub, err := ssh.NewPublicKey(ed25519.NewKeyFromSeed(bytes.Repeat([]byte{seed}, ed25519.SeedSize)).Public())
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub)))
+	if comment != "" {
+		l += " " + comment
+	}
+	return l
+}
+
+func delegating(t *testing.T, key string, expires int64, kinds ...string) bundle.Grants {
+	t.Helper()
+	d := bundle.Delegation{Keys: bundle.NewList(key), Quorum: 1, Expires: expires,
+		Scope: bundle.DelegationScope{Hosts: bundle.NewList("s1"), Kinds: bundle.NewList(kinds...)}}
+	ents, err := bundle.NewEntries(bundle.Entry[bundle.Delegation]{Name: "ci", Value: d})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return bundle.Grants{Delegations: ents}
+}
+
+func TestNamedMatchesTheHeldKeyByKeyInADelegationThatSignsCertificates(t *testing.T) {
+	held := keyLineOf(t, 1, "")
+	const long, lapsed = 2_000_000_000, 1
+	for _, c := range []struct {
+		name string
+		in   []bundle.Grants
+		want bool
+	}{
+		{"no document", nil, false},
+		{"a document with no delegation", []bundle.Grants{{}}, false},
+		{"a delegation that names the key", []bundle.Grants{delegating(t, held, long, "cert")}, true},
+		{"a delegation that names another key", []bundle.Grants{delegating(t, keyLineOf(t, 2, ""), long, "cert")}, false},
+		{"a key line with a comment", []bundle.Grants{delegating(t, held+" web1", long, "cert")}, true},
+		{"a delegation that signs documents and no certificates", []bundle.Grants{delegating(t, held, long, "policy")}, false},
+		{"a delegation that has lapsed", []bundle.Grants{delegating(t, held, lapsed, "cert")}, true},
+		{"the second of 2 documents", []bundle.Grants{{}, delegating(t, held, long, "cert")}, true},
+	} {
+		if got := Named(held, c.in...); got != c.want {
+			t.Errorf("%s: Named = %v, want %v", c.name, got, c.want)
 		}
 	}
 }

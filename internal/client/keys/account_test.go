@@ -15,7 +15,6 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/jsondoc/jsondoctest"
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
 )
 
 const (
@@ -199,7 +198,9 @@ func TestInitOwnerWithATokenMakesThisDeviceTheOneThatMadeTheAccount(t *testing.T
 		{"a token on stdin, where the y/N is read too", onStdin, "SECRET-JUNK\ny", false, nil, errAccountTokenOnStdin},
 		{"words that are no token", "SECRET-JUNK", "y", false, nil, errBadToken},
 		{"a service in another spelling than the audience's", accountTenant + " https://coordinator.example.com:443 " + accountPin, "y", false, nil, errBadToken},
-		{"a pin that needs a root the token does not carry", accountTenant + " https://coordinator.example.com ca-sha256:" + strings.Repeat("0", 64), "y", false, nil, svc.ErrNoCA},
+		{"a token whose pin is a CA pin", accountTenant + " https://coordinator.example.com ca-sha256:" + strings.Repeat("0", 64), "y", false,
+			func(t *testing.T, w *world) { w.withSetupKeys(t) }, nil},
+		{"a token that carries a root beside its pin", good + " -----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n", "y", false, nil, errBadToken},
 		{"a device of another account", good, "y", false, func(t *testing.T, w *world) {
 			w.withSetupKeys(t)
 			s := w.ownerState(t)
@@ -230,10 +231,11 @@ func TestInitOwnerWithATokenMakesThisDeviceTheOneThatMadeTheAccount(t *testing.T
 			}
 			s := w.ownerState(t)
 			if err == nil {
-				if s.Tenant != accountTenant || s.CoordinatorURL != accountURL || s.CoordinatorPin != accountPin || !s.NewAccount {
-					t.Errorf("the state holds %+v, want the account of the token and NewAccount", s)
+				words := strings.Fields(tc.token)
+				if s.Tenant != words[0] || s.CoordinatorURL != words[1] || s.CoordinatorPin != words[2] || !s.NewAccount {
+					t.Errorf("the state holds %+v, want the account of the token %q and NewAccount", s, words)
 				}
-				for _, shown := range []string{accountTenant, accountURL, accountPin} {
+				for _, shown := range words {
 					if !strings.Contains(w.prompt.String(), shown) {
 						t.Errorf("the question %q does not show %s", w.prompt, shown)
 					}

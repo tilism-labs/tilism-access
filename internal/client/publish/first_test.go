@@ -55,6 +55,7 @@ import (
 	"github.com/tilism-labs/tilism-access/pkg/readauth"
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tilism-access/pkg/svc/dial"
 )
 
 const (
@@ -135,14 +136,21 @@ type coordinatorFake struct {
 
 func startCoordinator(t *testing.T, anchor []ssh.PublicKey, readKey ssh.PublicKey, verifier *sshsig.OpenSSHVerifier) *coordinatorFake {
 	t.Helper()
+	cert, err := coordinatorCert()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return startCoordinatorWith(t, anchor, readKey, verifier, cert, func(url string) (*svc.Service, error) {
+		return svc.New(url, svc.LeafPin(cert.Certificate[0]).String(), "", "")
+	})
+}
+
+func startCoordinatorWith(t *testing.T, anchor []ssh.PublicKey, readKey ssh.PublicKey, verifier *sshsig.OpenSSHVerifier, cert tls.Certificate, service func(url string) (*svc.Service, error)) *coordinatorFake {
+	t.Helper()
 	f := &coordinatorFake{anchor: anchor, anchorRead: []ssh.PublicKey{readKey}, verifier: verifier, now: time.Now}
 	server := wire.NewServer()
 	ownerv1connect.RegisterOwnerServiceHandler(server.Connect(), f)
 	next, err := wire.Handler(server)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cert, err := coordinatorCert()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +178,7 @@ func startCoordinator(t *testing.T, anchor []ssh.PublicKey, readKey ssh.PublicKe
 	ts.TLS = &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}}
 	ts.StartTLS()
 	t.Cleanup(ts.Close)
-	if f.service, err = svc.New(ts.URL, svc.LeafPin(ts.Certificate().Raw).String(), "", ""); err != nil {
+	if f.service, err = service(ts.URL); err != nil {
 		t.Fatal(err)
 	}
 	return f
@@ -670,7 +678,8 @@ type world struct {
 type worldOption func(*worldOptions)
 
 type worldOptions struct {
-	ownBackup bool
+	ownBackup   bool
+	coordinator func(t *testing.T, anchor []ssh.PublicKey, readKey ssh.PublicKey, verifier *sshsig.OpenSSHVerifier) *coordinatorFake
 }
 
 func passphraseBackup(o *worldOptions) { o.ownBackup = true }
@@ -841,8 +850,12 @@ func newWorld(t *testing.T, fault string, mutate func(*keys.State), opts ...worl
 	if err != nil {
 		t.Fatal(err)
 	}
+	start := startCoordinator
+	if o.coordinator != nil {
+		start = o.coordinator
+	}
 	w := &world{out: &bytes.Buffer{}, helper: helper, life: DefaultLife, verifier: verifier, phone: phoneSigner, read: readSigner,
-		co: startCoordinator(t, []ssh.PublicKey{phoneKey, signertest.PublicKey()}, readLine, verifier)}
+		co: start(t, []ssh.PublicKey{phoneKey, signertest.PublicKey()}, readLine, verifier)}
 	w.co.admin = phoneSigner
 	w.backupFile = filepath.Join(dir, "keys", "backup-1")
 	recoveryFile := filepath.Join(dir, "keys", "backup-2")
@@ -1083,6 +1096,8 @@ func TestFirstPublishRefusals(t *testing.T) {
 		{name: "a policy is published with no head", mutate: func(s *keys.State) { s.Published = true }, want: []string{"no head"}},
 		{name: "a head is recorded with no published policy", mutate: func(s *keys.State) { s.Head = &keys.Head{Version: 1} }, want: []string{"no head"}},
 		{name: "a device that did not make the account", mutate: func(s *keys.State) { s.NewAccount = false }, wantErr: keys.ErrNoAccount},
+		{name: "a CA pin that the coordinator's chain does not meet", wantErr: dial.ErrPinMismatch, want: []string{"nothing was signed"},
+			mutate: func(s *keys.State) { s.CoordinatorPin = "ca-sha256:" + strings.Repeat("0", 64) }},
 		{name: "a device that has 1 recovery key of 2", want: []string{"tilism init owner"}, wantErr: keys.ErrBackupWaiting, mutate: func(s *keys.State) {
 			s.Keys = slices.DeleteFunc(s.Keys, func(k keys.Key) bool { return k.Label == "backup-1" })
 		}},

@@ -1,9 +1,6 @@
 package bundle
 
-import (
-	"fmt"
-	"slices"
-)
+import "fmt"
 
 // CheckCarry checks pairs, the owner records that a `sign-publish` request asks the helper to sign: each must be an owner
 // record of the tenant that holds only entries and retires that [PlanCarry] carries on the pair's scope. Refusals are
@@ -58,34 +55,70 @@ type carriedItem struct {
 	v   Verdict
 }
 
-func (c carriedItem) fits(scope string) bool {
-	if !c.v.Carried {
-		return false
+type holders struct {
+	items []carriedItem
+	reach *reach
+}
+
+type reach struct {
+	tenant  bool
+	servers map[string]bool
+}
+
+func reachOf(items []carriedItem) *reach {
+	r := &reach{servers: map[string]bool{}}
+	var last []string
+	for _, c := range items {
+		if !c.v.Carried {
+			continue
+		}
+		r.tenant = r.tenant || (c.rec.Scope == scopeTenant && c.rec.CoversScope(c.v.CarryOn))
+		if !sameList(last, c.v.CarryOn) {
+			for _, s := range c.v.CarryOn {
+				r.servers[s] = true
+			}
+			last = c.v.CarryOn
+		}
 	}
+	return r
+}
+
+func sameList(a, b []string) bool { return len(a) == len(b) && len(a) > 0 && &a[0] == &b[0] }
+
+func (r *reach) carries(scope string) bool {
 	if scope == scopeTenant {
-		return c.rec.Scope == scopeTenant && c.rec.CoversScope(c.v.CarryOn)
+		return r.tenant
 	}
-	return slices.Contains(c.v.CarryOn, scope[len(scopeServerPrefix):])
+	return r.servers[scope[len(scopeServerPrefix):]]
 }
 
 type carriedItems struct {
-	entries map[Target][]carriedItem
-	retires map[string][]carriedItem
+	entries map[Target]*holders
+	retires map[string]*holders
 }
 
 func indexCarried(p Plan) carriedItems {
-	c := carriedItems{entries: map[Target][]carriedItem{}, retires: map[string][]carriedItem{}}
+	c := carriedItems{entries: map[Target]*holders{}, retires: map[string]*holders{}}
 	for i := range p.Records {
 		d := &p.Records[i]
 		for _, e := range d.Entries {
 			e.Target.Of = Ref{}
-			c.entries[e.Target] = append(c.entries[e.Target], carriedItem{d, e.Verdict})
+			addHolder(c.entries, e.Target, carriedItem{d, e.Verdict})
 		}
 		for _, r := range d.Retires {
-			c.retires[r.Target] = append(c.retires[r.Target], carriedItem{d, r.Verdict})
+			addHolder(c.retires, r.Target, carriedItem{d, r.Verdict})
 		}
 	}
 	return c
+}
+
+func addHolder[K comparable](by map[K]*holders, name K, it carriedItem) {
+	h := by[name]
+	if h == nil {
+		h = &holders{}
+		by[name] = h
+	}
+	h.items = append(h.items, it)
 }
 
 // checkPair holds 1 pair to checks 3 and 4. A retire of a record that the request does not hold is no carried retire
@@ -115,11 +148,14 @@ func (c carriedItems) checkPair(tenant string, p Revocation) error {
 	return nil
 }
 
-func checkItem(holders []carriedItem, scope string) error {
-	if len(holders) == 0 {
+func checkItem(h *holders, scope string) error {
+	if h == nil {
 		return refuse(ErrInvalid, "no listed record holds it")
 	}
-	if !slices.ContainsFunc(holders, func(h carriedItem) bool { return h.fits(scope) }) {
+	if h.reach == nil {
+		h.reach = reachOf(h.items)
+	}
+	if !h.reach.carries(scope) {
 		return refuse(ErrInvalid, "no listed record carries it on scope %s", quote([]byte(scope)))
 	}
 	return nil

@@ -51,7 +51,7 @@ mod texts;
 mod utc;
 mod wire;
 
-pub use batch::{BATCH_LIMIT, FramingFault, RECOVERY_LIMIT};
+pub use batch::{BATCH_LIMIT, FramingFault, MOVE_LIMIT, RECOVERY_LIMIT};
 pub use bundles::BundleStore;
 pub use decoded::{AgentKey, Decoded, ToSign};
 pub use description::{Description, Detail, REASON_LIMIT};
@@ -71,7 +71,7 @@ pub use refusal::{
 pub use request::{Context, KeyRole, Subcommand};
 pub use seal_key::SealKey;
 pub use sign_host_certs::{HostCerts, HostCertsFault};
-pub use sign_publish::{PublishFault, RecordsFault, RecoveryCall};
+pub use sign_publish::{MoveFault, PublishFault, RecordsFault, RecoveryCall};
 pub use text::{Quoted, Text, escape};
 
 /// The most stdin that [`decode`] reads for 1 call: the largest document the format allows, a policy or grants document
@@ -107,9 +107,16 @@ pub const STDIN_LIMIT: usize = (4 << 20) + (64 << 10);
 /// recovery key of the policy, and describes the recovery once, with the bytes to sign of the policy and the key list
 /// and nothing of the chunk of signatures.
 ///
-/// Before any of that, every subcommand but `forget-first-publish` and `sign-recovery-publish` is refused while the
-/// context's policy is an unmatched recovery baseline, a move baseline included ([`Context::with_baseline_origin`]),
-/// before stdin is read.
+/// For `sign-move-publish` it reads the pair, the chunk of the head that the policy follows and the chunk of the
+/// policy's signatures (at most [`MOVE_LIMIT`] bytes), holds the context as `sign-recovery-publish` does, holds the pair
+/// to signer.md's "`sign-move-publish`" steps 3 and 4: the checks of a recovery publish before its signatures, the head
+/// as the policy's head that lacks this device's key, the policy as that head with only the move's change, and both
+/// checks of the signatures by OLD alone, the head's admin key whose read key moves. It describes the move once, with the
+/// bytes to sign of the policy and the key list and nothing of the other 2 chunks.
+///
+/// Before any of that, every subcommand but `forget-first-publish`, `sign-recovery-publish` and `sign-move-publish` is
+/// refused while the context's policy is an unmatched recovery baseline, a move baseline included
+/// ([`Context::with_baseline_origin`]), before stdin is read.
 ///
 /// # Errors
 ///
@@ -121,6 +128,7 @@ pub fn decode(subcommand: Subcommand, context: &Context, stdin: &[u8]) -> Result
         Subcommand::SignPublish => sign_publish::decode(context, stdin),
         Subcommand::SignFirstPublish => sign_publish::decode_first(context, stdin),
         Subcommand::SignRecoveryPublish => sign_publish::decode_recovery(context, stdin),
+        Subcommand::SignMovePublish => sign_publish::decode_move(context, stdin),
         Subcommand::SignHostCerts => sign_host_certs::decode(context, stdin),
         Subcommand::ForgetFirstPublish { hash } => forget_first_publish::decode(context, &hash),
         Subcommand::Sign { message_stdin } => {
@@ -150,8 +158,8 @@ const UNCONFIRMED_BASELINE: &str = "refusing to sign: unconfirmed baseline";
 /// The 1 refusal of a sign on an unmatched recovery baseline (signer.md, "The checks"): nothing has shown that the
 /// chain holds that baseline, so the helper signs nothing on it, whatever the key or the message, until a `follow`
 /// matches it. `forget-first-publish` signs nothing and still runs, so that the owner can clear it, and
-/// `sign-recovery-publish` runs, because it signs only a policy that replaces it under a new approval and a recovery
-/// key's signature. A batch refuses with its own words in front of the cause, and both forms of `sign` with
+/// `sign-recovery-publish` and `sign-move-publish` run, because each signs only a policy that replaces it under a new
+/// approval and a signature that ties it to the account (signer.md, "The checks"). A batch refuses with its own words in front of the cause, and both forms of `sign` with
 /// [`UNCONFIRMED_BASELINE`] in front of it. A move baseline is held the same way, and its cause names the move publish
 /// in place of the recovery publish.
 ///
@@ -164,13 +172,18 @@ fn hold_unmatched_recovery(subcommand: &Subcommand, context: &Context) -> Result
         return Ok(());
     }
     let baseline = head.version();
+    // No catch-all, so that a new origin has to choose the words of its cause.
     let cause = Refusal::Publish(match origin {
         follow::Origin::Move { .. } => PublishFault::UnconfirmedMove { baseline },
-        _ => PublishFault::UnconfirmedRecovery { baseline },
+        follow::Origin::Recovery { .. }
+        | follow::Origin::Followed
+        | follow::Origin::Signed { .. } => PublishFault::UnconfirmedRecovery { baseline },
     });
     let answer = match subcommand {
-        // A recovery publish may replace the baseline, and its own step 2 refuses every other state.
-        Subcommand::ForgetFirstPublish { .. } | Subcommand::SignRecoveryPublish => return Ok(()),
+        // A recovery or move publish may replace the baseline, and its own step 2 refuses every other state.
+        Subcommand::ForgetFirstPublish { .. }
+        | Subcommand::SignRecoveryPublish
+        | Subcommand::SignMovePublish => return Ok(()),
         Subcommand::Sign { .. } => UNCONFIRMED_BASELINE,
         Subcommand::SignPublish => batch::SIGN_PUBLISH.refusal,
         Subcommand::SignFirstPublish => batch::SIGN_FIRST_PUBLISH.refusal,

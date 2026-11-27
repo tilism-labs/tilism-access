@@ -55,7 +55,7 @@ The owner's CLI sends the anchor to the host on the standard input of `tlmaccess
 | Field | Type | Required | Limits | Meaning, and what absent means |
 |---|---|---|---|---|
 | `admin_keys` | array of strings | required | 1 to 16, each a key line | The admin keys that sign the first document. |
-| `coordinator_ca` | string | optional | 1 PEM certificate, at most 8,192 bytes as written | The root certificate that a `ca-sha256` pin names, which is self-signed and may sign certificates. Absent means the pin is a leaf pin, and it is present only with a `ca-sha256` pin. |
+| `coordinator_ca` | string | optional | 1 PEM certificate, at most 8,192 bytes as written | The root certificate that a `ca-sha256` pin names, which is signed by its own key and may sign certificates. Absent means the pin is a leaf pin, and it is present only with a `ca-sha256` pin. |
 | `coordinator_pin` | string | required | a pin | The coordinator's TLS pin, of its leaf certificate or of its root. |
 | `coordinator_url` | string | required | an `https` origin | Where the host's sync process reaches the coordinator. |
 | `server` | string | required | server name | The server, as the first document names it. |

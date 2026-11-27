@@ -4,17 +4,21 @@
 package dial
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"math/big"
 	"net"
 	"net/http"
+	"net/url"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/tilism-labs/tilism-access/pkg/svc"
@@ -46,6 +50,11 @@ const (
 	clientCertSkew = 10 * time.Minute
 )
 
+const (
+	dialTimeout      = 10 * time.Second
+	handshakeTimeout = 10 * time.Second
+)
+
 type Option func(*options)
 
 type options struct{ clientKey ed25519.PrivateKey }
@@ -57,6 +66,13 @@ func WithClientKey(key ed25519.PrivateKey) Option { return func(o *options) { o.
 // TLSConfig is the one way to get a configuration for s. It returns a new config each call and never one that accepts
 // an unpinned certificate.
 func TLSConfig(s *svc.Service, opts ...Option) (*tls.Config, error) {
+	return tlsConfig(s, nil, opts...)
+}
+
+// tlsConfig calls onRoot, when not nil, with the root a CA pin from a token verified, from VerifyConnection, before the
+// server's CertificateVerify has proven it holds the leaf's key. A caller may use the root only after the dial returned
+// a nil error, and must drop it on any error.
+func tlsConfig(s *svc.Service, onRoot func(*x509.Certificate), opts ...Option) (*tls.Config, error) {
 	if s == nil || s.URL() == "" {
 		return nil, ErrUnset
 	}
@@ -78,7 +94,11 @@ func TLSConfig(s *svc.Service, opts ...Option) (*tls.Config, error) {
 		// the chain itself, on every handshake.
 		cfg.InsecureSkipVerify = true
 		cfg.VerifyConnection = func(cs tls.ConnectionState) error {
-			return checkHandshakeRoot(pin, s.ServerName(), cs, now(cfg))
+			root, err := checkHandshakeRoot(pin, s.ServerName(), cs, now(cfg))
+			if err == nil && onRoot != nil {
+				onRoot(root)
+			}
+			return err
 		}
 	case pin.IsCA() && s.Root() != nil:
 		pool := x509.NewCertPool()
@@ -139,27 +159,34 @@ func checkValidity(c *x509.Certificate, at time.Time) error {
 	return nil
 }
 
-// checkHandshakeRoot verifies a CA pin that came with no root. The root is the first certificate the server sent that
-// hashes to the pin, and only it is a trust anchor, so another self-signed certificate in the chain is at most an
-// intermediate.
-func checkHandshakeRoot(pin svc.Pin, name string, cs tls.ConnectionState, at time.Time) error {
+// checkHandshakeRoot verifies a CA pin that came with no root and returns that root, or nil with every error. The root
+// is the first certificate the server sent that hashes to the pin, and only it is a trust anchor, so another
+// self-signed certificate in the chain is at most an intermediate.
+func checkHandshakeRoot(pin svc.Pin, name string, cs tls.ConnectionState, at time.Time) (*x509.Certificate, error) {
 	sent := cs.PeerCertificates
 	if len(sent) == 0 {
-		return ErrNoCertificate
+		return nil, ErrNoCertificate
 	}
 	i := slices.IndexFunc(sent, func(c *x509.Certificate) bool { return pin.Matches(c.Raw) })
 	if i < 0 {
-		return fmt.Errorf("%w: pin %s, and no certificate that the service sent is that root (the last it sent hashes to %s)",
+		return nil, fmt.Errorf("%w: pin %s, and no certificate that the service sent is that root (the last it sent hashes to %s)",
 			ErrPinMismatch, pin, svc.CAPin(sent[len(sent)-1].Raw))
 	}
 	root := sent[i]
 	if err := svc.CheckRoot(pin, root); err != nil {
-		return fmt.Errorf("%w: %w", ErrPinMismatch, err)
+		return nil, fmt.Errorf("%w: %w", ErrPinMismatch, err)
+	}
+	// This refuses a root that a policy or a host's anchor could not hold, and the cap is theirs and not the pin's, so
+	// this is not a pin mismatch. JSON writes each line break of a PEM as the 2 bytes \n and escapes no other byte of
+	// it.
+	if p := rootPEM(root); len(p)+strings.Count(p, "\n") > maxRootWritten {
+		return nil, fmt.Errorf("pinned root: %w: %d bytes as written, over the %d that a policy's coordinator_root may hold",
+			svc.ErrRootInvalid, len(p)+strings.Count(p, "\n"), maxRootWritten)
 	}
 	// Verify also refuses an expired root, but only as a side effect of how Go's chain builder reports an anchor, so
 	// this check decides the outcome and names it ErrExpired.
 	if err := checkValidity(root, at); err != nil {
-		return fmt.Errorf("pinned root: %w", err)
+		return nil, fmt.Errorf("pinned root: %w", err)
 	}
 	roots, inter := x509.NewCertPool(), x509.NewCertPool()
 	roots.AddCert(root)
@@ -175,11 +202,14 @@ func checkHandshakeRoot(pin svc.Pin, name string, cs tls.ConnectionState, at tim
 	if err != nil {
 		var invalid x509.CertificateInvalidError
 		if errors.As(err, &invalid) && invalid.Reason == x509.Expired {
-			return fmt.Errorf("%w: %w", ErrExpired, err)
+			return nil, fmt.Errorf("%w: %w", ErrExpired, err)
 		}
-		return err
+		return nil, err
 	}
-	return checkChains(pin, chains)
+	if err := checkChains(pin, chains); err != nil {
+		return nil, err
+	}
+	return root, nil
 }
 
 // checkChains accepts a handshake only if a chain was verified, and every chain that was verified ends at the pinned
@@ -194,6 +224,62 @@ func checkChains(pin svc.Pin, chains [][]*x509.Certificate) error {
 		}
 	}
 	return nil
+}
+
+// maxRootWritten is the most bytes that a policy's coordinator_root and a host anchor's coordinator_ca may hold as
+// written, which is the decoder's string cap.
+const maxRootWritten = 8 << 10
+
+// rootPEM is the 1 spelling of a root that a policy carries: 1 CERTIFICATE block, ending in 1 newline.
+func rootPEM(c *x509.Certificate) string {
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.Raw}))
+}
+
+// VerifiedRoot is the root that 1 handshake verified. It has no exported field and only [HandshakeRoot] makes one that
+// is not zero, so a root that a caller writes into a signed document can come from nowhere else.
+type VerifiedRoot struct{ cert *x509.Certificate }
+
+// PEM is the root in the 1 spelling that a policy's coordinator_root takes, and "" for the zero value.
+func (r VerifiedRoot) PEM() string {
+	if r.cert == nil {
+		return ""
+	}
+	return rootPEM(r.cert)
+}
+
+// HandshakeRoot dials s once, runs the checks that every dial runs, and returns the root they verified, sending nothing
+// after the handshake. It returns [ErrUnset] without dialling for a nil Service and for one that has a root or a leaf
+// pin. The root is safe to use on another connection only because the pin names its exact bytes.
+func HandshakeRoot(ctx context.Context, s *svc.Service) (VerifiedRoot, error) {
+	if s == nil || !s.RootFromHandshake() {
+		return VerifiedRoot{}, ErrUnset
+	}
+	// got is set before the server proves its key (see tlsConfig), so it is read only after DialContext returns nil.
+	var got *x509.Certificate
+	cfg, err := tlsConfig(s, func(c *x509.Certificate) { got = c })
+	if err != nil {
+		return VerifiedRoot{}, err
+	}
+	u, err := url.Parse(s.URL())
+	if err != nil {
+		return VerifiedRoot{}, fmt.Errorf("dial: %w", err)
+	}
+	port := u.Port()
+	if port == "" {
+		port = "443"
+	}
+	ctx, cancel := context.WithTimeout(ctx, dialTimeout+handshakeTimeout)
+	defer cancel()
+	d := tls.Dialer{NetDialer: &net.Dialer{Timeout: dialTimeout}, Config: cfg}
+	conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort(u.Hostname(), port))
+	if err != nil {
+		return VerifiedRoot{}, err
+	}
+	_ = conn.Close() // nothing was sent, so a failed close loses nothing
+	if got == nil {
+		return VerifiedRoot{}, ErrNoCertificate
+	}
+	return VerifiedRoot{cert: got}, nil
 }
 
 // ClientCertificate is the self-signed certificate of key that a sync daemon presents, valid for 24 hours from 10
@@ -244,8 +330,8 @@ func Client(s *svc.Service, opts ...Option) (*http.Client, error) {
 			TLSClientConfig:     cfg,
 			Proxy:               nil,
 			ForceAttemptHTTP2:   true,
-			DialContext:         (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
-			TLSHandshakeTimeout: 10 * time.Second,
+			DialContext:         (&net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second}).DialContext,
+			TLSHandshakeTimeout: handshakeTimeout,
 			IdleConnTimeout:     90 * time.Second,
 		}},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },

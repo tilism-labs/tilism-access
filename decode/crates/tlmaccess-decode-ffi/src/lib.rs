@@ -14,7 +14,6 @@
 use std::fmt;
 use std::panic::UnwindSafe;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use tlmaccess_decode as core;
 use zeroize::Zeroize;
@@ -395,11 +394,40 @@ pub enum Subcommand {
     /// `sign-first-publish`: the same chunks, for a tenant's first publish, which no stored policy precedes. Its stdin is
     /// read to [`batch_stdin_limit`] bytes.
     SignFirstPublish,
+    /// `sign-recovery-publish`: the 4 chunks of `sign-first-publish` and the chunk of the policy's signatures, and nothing
+    /// after it. Its stdin is read to [`recovery_stdin_limit`] bytes. It needs the admin key, no anchor, no `policy` or an
+    /// unmatched [`BaselineOrigin::Recovery`] or [`BaselineOrigin::Move`] with its origin, and a `second_verifier` of
+    /// [`decode`], because without one it refuses with `CannotVerify`.
+    ///
+    /// The app keeps these parts of signer.md's step 2 of "`sign-recovery-publish`", which [`decode`] cannot see. It
+    /// refuses the call while another `sign-recovery-publish`, a `sign-move-publish`, a `read-token` or a
+    /// `sign-first-publish` is open. It checks again, in 1 step with the store of the baseline and before it answers any
+    /// signature line, that it holds no anchor and the baseline it held when the call started, still unmatched. It then
+    /// stores the decoded head as [`BaselineOrigin::Recovery`] with `matched: false`, in place of any unmatched recovery
+    /// baseline and at whatever version, which its no-downgrade rule must allow because nothing verified the baseline
+    /// that it replaces. In that same step it drops every grants base that it holds, because each was verified under the
+    /// keys of the baseline that this one replaces (signer.md, "Notation").
+    SignRecoveryPublish,
     /// `sign-host-certs`: the request line, the chunks of the publish that follows and the host certificates. Its stdin is
     /// read to [`batch_stdin_limit`] bytes. A request of another version is [`DecodeError::UnknownCommand`].
     SignHostCerts,
+    /// `sign-move-publish`: the 4 chunks of the pair, the chunk of the head that the policy follows and the chunk of OLD's
+    /// signatures over the policy. Its stdin is read to [`move_stdin_limit`] bytes. It needs the admin key, a
+    /// `second_verifier`, no anchor, and either no `policy` or one whose `baseline_origin` is an unmatched
+    /// [`BaselineOrigin::Recovery`] or [`BaselineOrigin::Move`]. The answer signs the policy and the key list.
+    ///
+    /// The rest is the app's (signer.md, "`sign-move-publish`", step 2). It refuses the call while another
+    /// `sign-move-publish`, a `sign-recovery-publish`, a `read-token` or a `sign-first-publish` is open, and refuses each
+    /// of those 4 while a `sign-move-publish` is open. On yes it checks again, in 1 step with the store, that it holds no
+    /// anchor and the same baseline as when the call started, still unmatched, and otherwise refuses and stores nothing.
+    /// It then stores the answer's policy head as [`BaselineOrigin::Move`] with `matched: false`, in place of what it
+    /// held and at whatever version, which its no-downgrade rule must allow, and drops every grants base that it holds,
+    /// because each was verified under the keys of the baseline that the store replaces (signer.md, "Notation"). It
+    /// answers no signature line unless the store succeeded.
+    SignMovePublish,
     /// `forget-first-publish <hash>`: `hash` is the argument as the app was given it, and stdin is not read. The answer has
-    /// nothing to sign.
+    /// nothing to sign. When the app clears its baseline on yes, it drops every grants base that it holds in the same
+    /// step, because each was verified under the keys of the baseline that it clears (signer.md, "Notation").
     ForgetFirstPublish {
         hash: String,
     },
@@ -411,7 +439,9 @@ impl From<Subcommand> for core::Subcommand {
             Subcommand::Sign { message_stdin } => Self::Sign { message_stdin },
             Subcommand::SignPublish => Self::SignPublish,
             Subcommand::SignFirstPublish => Self::SignFirstPublish,
+            Subcommand::SignRecoveryPublish => Self::SignRecoveryPublish,
             Subcommand::SignHostCerts => Self::SignHostCerts,
+            Subcommand::SignMovePublish => Self::SignMovePublish,
             Subcommand::ForgetFirstPublish { hash } => Self::ForgetFirstPublish { hash },
         }
     }
@@ -462,33 +492,28 @@ impl From<&core::Refusal> for DecodeError {
     }
 }
 
-/// The time `at` in whole Unix seconds, with the fraction dropped, as the core's `Context::new` takes it. A time before
-/// 1970, or one that `i64` seconds do not hold, is the core's `Refusal::Clock`.
-fn unix_seconds(at: SystemTime) -> Result<i64, core::Refusal> {
-    at.duration_since(UNIX_EPOCH)
-        .ok()
-        .and_then(|since| i64::try_from(since.as_secs()).ok())
-        .ok_or(core::Refusal::Clock)
-}
-
 /// Decodes what a helper call is asked to sign, from the raw bytes of its stdin. It is the core's `decode`, with the
 /// own key parsed by the core's `KeyLine::parse` first: see there for what it refuses.
 ///
 /// `own_key` is the OpenSSH key line of the key this call signs with, the line the app holds for it. The core signs a
-/// certificate only when that key is the certificate's signature key. The core reads the time from the system clock
-/// of this call, so that the app cannot pass a time that it chose.
+/// certificate only when that key is the certificate's signature key.
+///
+/// `now` is the clock of this call in whole Unix seconds, which the core reads as the time. This library reads no clock
+/// of its own, so the app passes its system clock in production, and a test passes the clock of the case that it runs.
+/// A `now` before 1970 is refused as `Refusal::Clock` before anything else runs.
 ///
 /// `policy` is the app's baseline, whether this Mac signed it or [`follow`] or [`follow_anchor`] took it, or `None`
 /// when it holds none. The app passes its stored baseline whatever its origin, because `sign-first-publish` refuses
 /// only while a baseline is given. The core describes a policy document as the change against it, and refuses a
 /// `policy` that is not what its hash and version say.
 ///
-/// `baseline_origin` is how the app came to hold `policy` (the `origin` of its stored [`Baseline`]), or `None` when it
-/// says nothing of it. `forget-first-publish` forgets only a recovery or move baseline, matched or not, or a version 1
-/// that this Mac signed and no `follow` has matched. It refuses one that `follow` took, from the coordinator or from an
-/// anchor, and it refuses `None`, so the app gives the origin whenever it holds a policy. While it is
+/// `baseline_origin` is how the app came to hold `policy` (the `origin` of its stored [`Baseline`]). It is given exactly
+/// when `policy` is, and a call with only 1 of them is refused before anything is decoded. `forget-first-publish`
+/// forgets only a recovery or move baseline, matched or not, or a version 1 that this Mac signed and no `follow` has
+/// matched, and refuses one that `follow` took, from the coordinator or from an anchor. While it is
 /// [`BaselineOrigin::Recovery`] or [`BaselineOrigin::Move`] with `matched` false, every subcommand but
-/// `forget-first-publish` is refused before `stdin` is read, whatever the key.
+/// `forget-first-publish`, [`Subcommand::SignRecoveryPublish`] and [`Subcommand::SignMovePublish`] is refused before
+/// `stdin` is read, whatever the key.
 ///
 /// `tenant` is the coordinator's ID of the tenant that this device is enrolled in, a UUID of 36 bytes in lower case, or
 /// `None` when the app has none. A read or call token is signed only for the tenant of the `policy` when there is one,
@@ -509,8 +534,9 @@ fn unix_seconds(at: SystemTime) -> Result<i64, core::Refusal> {
 ///
 /// `second_verifier` is the app's second check of a signature (sshsig.md, "The second check"), the one that [`follow`]
 /// takes, or `None` when the app gives none. `sign-publish` runs it on each signature of a dropped key's record that the
-/// core's own check accepts, and with `None` a `sign-publish` that carries such a record refuses with `CannotVerify`. A
-/// check that throws is no verdict.
+/// core's own check accepts, `sign-recovery-publish` on each signature of a recovery key over the policy, and
+/// `sign-move-publish` on each signature of OLD over the policy that the core's own check accepts. With `None` each
+/// refuses with `CannotVerify` once the core's own check has accepted a signature. A check that throws is no verdict.
 ///
 /// `bundles` is where the app keeps the base of each server, or `None` when it keeps none. The core asks it for the
 /// document of the server that a grants document is for, once it has read the server, and describes the document as the
@@ -528,7 +554,7 @@ fn unix_seconds(at: SystemTime) -> Result<i64, core::Refusal> {
 /// core refuses as `Refusal::OwnKey`, for a `policy` or a `baseline_origin` whose hash is not 32 bytes, for a `tenant`
 /// that is not a UUID, which is `Refusal::TenantId`, for an `anchor` whose tenant is not a UUID or whose hash is not
 /// 32 bytes, which is `Refusal::Anchor`, for a `seal_pub` that is not the spelling of a `seal_key`, which is
-/// `Refusal::OwnSealKey` and never `None`, for a clock that holds no time since 1970, which is `Refusal::Clock`, and
+/// `Refusal::OwnSealKey` and never `None`, for a `now` before 1970, which is `Refusal::Clock`, and
 /// for a `bundles` that fails or gives a document whose hash is not 32 bytes, which is `Refusal::BundleStore` and
 /// `Refusal::StoredBundle`, and for a `certificate_record` of a hash that is not 32 bytes, which is
 /// `Refusal::CertificateRecord`.
@@ -553,11 +579,15 @@ pub fn decode(
     second_verifier: Option<Arc<dyn SecondVerifier>>,
     bundles: Option<Arc<dyn BundleStore>>,
     certificate_record: Vec<Vec<u8>>,
+    now: i64,
     stdin: Vec<u8>,
 ) -> Result<Arc<Decoded>, DecodeError> {
+    if now < 0 {
+        return Err(DecodeError::from(&core::Refusal::Clock));
+    }
+    hold_origin_beside_policy(policy.is_some(), baseline_origin.is_some())?;
     let key =
         core::KeyLine::parse(&own_key).map_err(|_| DecodeError::from(&core::Refusal::OwnKey))?;
-    let now = unix_seconds(SystemTime::now()).map_err(|refusal| DecodeError::from(&refusal))?;
     let mut context = core::Context::new(role.into(), &key, now);
     if let Some(head) = policy {
         let head =
@@ -596,6 +626,27 @@ pub fn decode(
     core::decode(subcommand.into(), &context, &stdin)
         .map(|decoded| Arc::new(Decoded::from(&decoded)))
         .map_err(|refusal| DecodeError::from(&refusal))
+}
+
+/// Refuses a `policy` that [`decode`] is given with no `baseline_origin`, and a `baseline_origin` with no `policy`. A
+/// policy with no origin would pass the gate of an unmatched recovery or move baseline, which the app stores as the
+/// answer of `sign-recovery-publish` and `sign-move-publish`, and an origin with no policy says nothing of any baseline.
+/// Either is a fault of the app, so nothing is decoded.
+///
+/// # Errors
+///
+/// [`DecodeError::Refused`], whose message names what the app left out.
+fn hold_origin_beside_policy(policy: bool, origin: bool) -> Result<(), DecodeError> {
+    let missing = match (policy, origin) {
+        (true, false) => {
+            "the app gives a policy with no baseline origin, so nothing says how this device came to hold it"
+        }
+        (false, true) => "the app gives a baseline origin with no policy that it is the origin of",
+        (true, true) | (false, false) => return Ok(()),
+    };
+    Err(DecodeError::Refused {
+        message: missing.to_owned(),
+    })
 }
 
 /// How the app came to hold its baseline, which `follow`'s step 4 reads. It is the core's `Origin`.
@@ -1244,15 +1295,13 @@ pub fn read_device_token(text: String) -> Result<DeviceTokenRecord, DeviceTokenE
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use std::sync::Arc;
 
     use super::{
         Baseline, BaselineOrigin, BundleStore, BundleStoreError, Check, DecodeError,
         ForeignAgreement, ForeignStore, ForeignVerifier, KeyRole, PolicyHead, SealAgreement,
-        SealAgreementError, SecondVerifier, SecondVerifierError, StoredBundle, Subcommand,
-        UNIX_EPOCH, Verdict, bounded, core, decode, no_verdict_on_panic, unix_seconds,
+        SealAgreementError, SecondVerifier, SecondVerifierError, StoredBundle, Subcommand, Verdict,
+        bounded, core, decode, no_verdict_on_panic,
     };
 
     /// A store that answers every server with the same thing.
@@ -1586,6 +1635,10 @@ mod tests {
             core::Subcommand::from(Subcommand::SignHostCerts),
             core::Subcommand::SignHostCerts
         );
+        assert_eq!(
+            core::Subcommand::from(Subcommand::SignRecoveryPublish),
+            core::Subcommand::SignRecoveryPublish
+        );
         let hash = "sha256:00".to_owned();
         assert_eq!(
             core::Subcommand::from(Subcommand::ForgetFirstPublish { hash: hash.clone() }),
@@ -1594,17 +1647,28 @@ mod tests {
     }
 
     #[test]
-    fn the_clock_is_whole_seconds_since_1970_and_refuses_what_that_does_not_hold() {
-        let fractional = UNIX_EPOCH + Duration::new(1_700_000_000, 999_000_000);
-        assert_eq!(unix_seconds(fractional), Ok(1_700_000_000));
-        assert_eq!(
-            unix_seconds(UNIX_EPOCH - Duration::from_secs(1)),
-            Err(core::Refusal::Clock)
+    fn a_clock_before_1970_is_the_clock_refusal_before_any_other_argument_is_read() {
+        // The own key is no key line and the policy has no origin, so any check that ran first would refuse otherwise.
+        let got = decode(
+            Subcommand::SignFirstPublish,
+            KeyRole::Admin,
+            "not a key line".to_owned(),
+            Some(PolicyHead {
+                version: 1,
+                hash: Vec::new(),
+                document: Vec::new(),
+            }),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Vec::new(),
+            -1,
+            Vec::new(),
         );
-        // 2^63 seconds is 1 more than `i64` holds. A platform whose `SystemTime` cannot reach it has no such clock.
-        if let Some(late) = UNIX_EPOCH.checked_add(Duration::from_secs(1 << 63)) {
-            assert_eq!(unix_seconds(late), Err(core::Refusal::Clock));
-        }
+        assert_eq!(got.err(), Some(DecodeError::from(&core::Refusal::Clock)));
     }
 
     #[test]
@@ -1623,6 +1687,7 @@ mod tests {
             None,
             None,
             Vec::new(),
+            0,
             Vec::new(),
         );
         assert_eq!(
@@ -1645,4 +1710,20 @@ pub fn stdin_limit() -> u64 {
 #[must_use]
 pub fn batch_stdin_limit() -> u64 {
     core::BATCH_LIMIT as u64
+}
+
+/// The most stdin that [`decode`] reads for `sign-recovery-publish`, so the app reads it from here and keeps no copy of
+/// its own.
+#[uniffi::export]
+#[must_use]
+pub fn recovery_stdin_limit() -> u64 {
+    core::RECOVERY_LIMIT as u64
+}
+
+/// The most stdin that [`decode`] reads for `sign-move-publish`, 8,708,397 bytes, so the app reads it from here and keeps
+/// no copy of its own.
+#[uniffi::export]
+#[must_use]
+pub fn move_stdin_limit() -> u64 {
+    core::MOVE_LIMIT as u64
 }

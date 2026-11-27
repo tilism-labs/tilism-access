@@ -12,6 +12,7 @@ use crate::refusal::{ChainFault, OwnKeyFault, Refusal, TiedPolicy};
 use crate::request::{Context, SealRule};
 use crate::seal_key::SealKey;
 use crate::sign_publish::{PublishFault, RecoveryCall};
+use crate::text::Quoted;
 use crate::{keylist, own_admin_key};
 
 /// A policy and key list that passed, with the policy described against the baseline.
@@ -76,8 +77,8 @@ pub(crate) fn check(
 ///
 /// # Errors
 ///
-/// [`PublishFault::NotFirst`] for a policy at another version, [`Refusal::OwnKeyNotAdmin`] for one that does not list
-/// the call's key, [`Refusal::Chain`] for one for another tenant than the enrolled one or one that has expired,
+/// [`PublishFault::NotFirst`] for a policy at another version, [`PublishFault::HelperKeyRecovery`] for one that lists
+/// the call's key as a recovery key, [`Refusal::OwnKeyNotAdmin`] for one that does not list the call's key, [`Refusal::Chain`] for one for another tenant than the enrolled one or one that has expired,
 /// [`PublishFault::SealKeyNotAnswered`] for one whose own seal key is not the answer, and the refusal of the reader of
 /// each document for a document that it does not accept.
 pub(super) fn check_first(context: &Context, request: &Publish<'_>) -> Result<Checked, Refusal> {
@@ -86,6 +87,7 @@ pub(super) fn check_first(context: &Context, request: &Publish<'_>) -> Result<Ch
     if version != FIRST_VERSION {
         return Err(Refusal::Publish(PublishFault::NotFirst { version }));
     }
+    hold_not_recovery_key(context, policy.doc())?;
     let described = describe_against(context, &policy, request.policy.message, None)?;
     hold_seal_key(context, None, policy.doc())?;
     let key_list = read_key_list(&request.key_list, &policy, described.head.hash())?;
@@ -108,14 +110,16 @@ pub(super) struct Recovered {
 
 /// Checks the pair of `request` as the documents of `call` (signer.md, "`sign-recovery-publish`", step 3): the policy is
 /// a policy that the reader accepts, at version 2 or later, with an `admin_threshold` of 1, that lists this call's key
-/// among its admin keys by its encoding, and the key list is the list that the policy gives. Nothing is described here
-/// and no rule of a stored policy is read, because the policy follows nothing that this device holds. The caller holds
-/// the policy's signatures, its seal key and the decoder's own rules of a policy with nothing stored after this.
+/// among its admin keys by its encoding and not as a recovery key, and the key list is the list that the policy gives.
+/// Nothing is described here and no rule of a stored policy is read, because the policy follows nothing that this device
+/// holds. The caller holds the policy's signatures, its seal key and the decoder's own rules of a policy with nothing
+/// stored after this.
 ///
 /// # Errors
 ///
-/// [`PublishFault::RecoveryVersion1`], [`PublishFault::RecoveryThreshold`], [`Refusal::OwnKeyNotAdmin`] with
-/// [`OwnKeyFault::Recovery`], and the refusal of the reader of each document for a document that it does not accept.
+/// [`PublishFault::RecoveryVersion1`], [`PublishFault::RecoveryThreshold`], [`PublishFault::HelperKeyRecovery`],
+/// [`Refusal::OwnKeyNotAdmin`] with [`OwnKeyFault::Recovery`], and the refusal of the reader of each document for a
+/// document that it does not accept.
 pub(super) fn check_recovery(
     context: &Context,
     request: &Publish<'_>,
@@ -132,6 +136,7 @@ pub(super) fn check_recovery(
             threshold: doc.admin_threshold,
         }));
     }
+    hold_not_recovery_key(context, doc)?;
     let helper = own_admin_key::admin_key_of(doc, context, OwnKeyFault::Recovery(call))?.clone();
     let head = PolicyHead::of_signed(doc.version, request.policy.message);
     let key_list = read_key_list(&request.key_list, &policy, head.hash())?;
@@ -141,6 +146,28 @@ pub(super) fn check_recovery(
         key_list,
         helper,
     })
+}
+
+/// Refuses a policy that would give this device its first baseline with this device's key among its recovery keys,
+/// compared by identity, so that its FIDO twin counts too (signer.md, "`sign-first-publish`", step 2). A recovery key is
+/// the owner's offline key, and a device key listed as one would let this device alone meet a recovery count. A policy
+/// holds a key in at most 1 role, so at most 1 admin key has this identity.
+///
+/// # Errors
+///
+/// [`PublishFault::HelperKeyRecovery`], which names that admin key's label.
+fn hold_not_recovery_key(context: &Context, doc: &Doc) -> Result<(), Refusal> {
+    let own = context.key.identity();
+    match doc
+        .admin_keys
+        .iter()
+        .find(|admin| admin.is_recovery() && admin.key.identity() == own)
+    {
+        Some(admin) => Err(Refusal::Publish(PublishFault::HelperKeyRecovery {
+            label: Quoted::new(&admin.label),
+        })),
+        None => Ok(()),
+    }
 }
 
 /// Holds the `seal_key` that `policy` gives this device's own read key to the context's `seal-pub` answer (signer.md,
@@ -175,7 +202,7 @@ pub(super) fn hold_seal_key(
 
 /// The `seal_key` of this device's own read key in `doc`: the read key whose `device` is `doc`'s label of the admin key
 /// `key`, which `check_labels` makes the only one. It is `None` when `doc` has no such read key or the key has none.
-fn own_seal_key<'a>(doc: &'a Doc, key: &KeyLine) -> Option<&'a SealKey> {
+pub(super) fn own_seal_key<'a>(doc: &'a Doc, key: &KeyLine) -> Option<&'a SealKey> {
     let label = &doc.admin_key(key)?.label;
     doc.read_keys
         .iter()

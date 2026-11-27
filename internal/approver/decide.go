@@ -12,6 +12,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/internal/approvaljournal"
+	"github.com/tilism-labs/tilism-access/internal/delegatecheck"
 	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
 	"github.com/tilism-labs/tilism-access/pkg/approval"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
@@ -147,7 +148,7 @@ func (a *Approver) refusal(ctx context.Context, p Pass, req agentdoc.Request, no
 	case policydoc.DelegateAllows(doc, p.Delegation, req.Agent, req.Host, req.Account, req.Command, ttl, now) != nil:
 		return reasonScope
 	}
-	if err := runChecks(ctx, a.checks, q); err != nil {
+	if err := delegatecheck.RunChecks(ctx, a.checks, q); err != nil {
 		return checkReason(err)
 	}
 	return ""

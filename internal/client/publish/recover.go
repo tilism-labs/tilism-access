@@ -51,7 +51,7 @@ func (p Publisher) Recover(ctx context.Context, in machine.SetupInput) error {
 	if err != nil {
 		return fmt.Errorf("the account to recover: %w", err)
 	}
-	service, err := svc.New(acct.URL, acct.Pin, "", "")
+	service, err := acct.Service()
 	if err != nil {
 		return fmt.Errorf("the account to recover: %w", err)
 	}

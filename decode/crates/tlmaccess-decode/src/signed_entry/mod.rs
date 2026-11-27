@@ -17,7 +17,7 @@ use crate::{sshsig, wire};
 pub(crate) const SIGNATURES: usize = 16;
 /// The most signatures over a policy that the helper is asked to sign beside, so that its own signature fits the list
 /// (signer.md, "The batches").
-pub(crate) const RECOVERY_SIGNATURES: usize = SIGNATURES - 1;
+pub(crate) const POLICY_SIGNATURES: usize = SIGNATURES - 1;
 /// The longest signature of an entry, which is what a reader that follows the chain fetches (signer.md, "`follow`").
 const SIGNATURE_BYTES: usize = 16_384;
 
@@ -38,7 +38,7 @@ pub(crate) enum ChunkFault {
 
 /// The signatures of `chunk`, which holds 1 to `cap` of them of 1 to 16,384 bytes each. It stops at the 1 after `cap`,
 /// so the count is checked before the rest is read. An entry's chunk takes a cap of [`SIGNATURES`], and the chunk of a
-/// policy's signatures in `sign-recovery-publish` one of [`RECOVERY_SIGNATURES`].
+/// policy's signatures that the helper signs beside takes one of [`POLICY_SIGNATURES`].
 pub(crate) fn signatures(mut chunk: &[u8], cap: usize) -> Result<Vec<&[u8]>, ChunkFault> {
     let mut signatures = Vec::new();
     while !chunk.is_empty() {

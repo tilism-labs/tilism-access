@@ -1,4 +1,4 @@
-package approver
+package delegatecheck
 
 import (
 	"context"
@@ -11,21 +11,21 @@ import (
 )
 
 var (
-	// ErrConfig is a check section of the approver's config that the approver refuses to start with, such as a rule that
-	// misses a field, a duration or hour that does not parse or is out of range, an empty window, or a token file that others
-	// may write.
-	ErrConfig = errors.New("approver: bad configuration")
-	ErrNoRule = errors.New("approver: no rule matches the request")
+	// ErrConfig is a check section of a config that its reader refuses to start with, such as a rule that misses a field or
+	// a window that is empty. The approver wraps its own refusals in it as well.
+	ErrConfig = errors.New("delegatecheck: bad configuration")
+	ErrNoRule = errors.New("delegatecheck: no rule matches the request")
 )
 
-// RuleConfig is 1 entry of the config's rules. Every field but Commands is required, because an empty field would read as
-// "any" and match more than the owner wrote; an empty Commands allows any command.
+// RuleConfig is 1 entry of the config's rules, read as JSON by the approver and as a canonical file by the host. Every
+// field but Commands is required, because an empty field would read as "any" and match more than the owner wrote, and an
+// empty Commands allows any command.
 type RuleConfig struct {
-	Agent    string   `json:"agent"`
-	Host     string   `json:"host"` // a host name, "tag:<tag>" or "*", as [policydoc.MatchHost] reads it
-	Account  string   `json:"account"`
-	MaxTTL   string   `json:"max_ttl"` // a Go duration, from [policydoc.MinTTL] to [policydoc.MaxTTL] seconds
-	Commands []string `json:"commands,omitempty"`
+	Agent    string   `json:"agent" bundle:"agent"`
+	Host     string   `json:"host" bundle:"host"`
+	Account  string   `json:"account" bundle:"account"`
+	MaxTTL   string   `json:"max_ttl" bundle:"max_ttl"`
+	Commands []string `json:"commands,omitempty" bundle:"commands,omitempty,max=64"`
 }
 
 type rule struct {
@@ -38,10 +38,14 @@ type rule struct {
 // time window only add to it, so a request that no rule matches is refused whatever else it carries.
 type Rules struct{ list []rule }
 
-// NewRules refuses an empty list and any rule with a missing, unparseable or out-of-range field with [ErrConfig].
+// NewRules refuses an empty list, a list of more than 256 rules, and any rule with a missing, unparseable or
+// out-of-range field or with more than 64 commands, with [ErrConfig].
 func NewRules(cfg []RuleConfig) (*Rules, error) {
-	if len(cfg) == 0 {
+	switch {
+	case len(cfg) == 0:
 		return nil, fmt.Errorf("%w: rules is empty", ErrConfig)
+	case len(cfg) > maxRules:
+		return nil, fmt.Errorf("%w: rules holds more than %d rules", ErrConfig, maxRules)
 	}
 	out := &Rules{list: make([]rule, 0, len(cfg))}
 	for i, c := range cfg {
@@ -51,6 +55,8 @@ func NewRules(cfg []RuleConfig) (*Rules, error) {
 			return nil, fmt.Errorf("%w: rules[%d] needs an agent, a host and an account", ErrConfig, i)
 		case ttl < policydoc.MinTTL*time.Second || ttl > policydoc.MaxTTL*time.Second:
 			return nil, fmt.Errorf("%w: rules[%d].max_ttl is not a duration from %ds to %ds", ErrConfig, i, policydoc.MinTTL, policydoc.MaxTTL)
+		case len(c.Commands) > maxCommands:
+			return nil, fmt.Errorf("%w: rules[%d].commands holds more than %d commands", ErrConfig, i, maxCommands)
 		case slices.ContainsFunc(c.Commands, func(s string) bool { return !policydoc.ValidCommand(s) }):
 			return nil, fmt.Errorf("%w: rules[%d].commands holds a command that no document can name", ErrConfig, i)
 		}
@@ -59,8 +65,8 @@ func NewRules(cfg []RuleConfig) (*Rules, error) {
 	return out, nil
 }
 
-// Check passes a request that 1 rule matches, with the host's tags taken from the verified policy and not the request. A host
-// that the policy does not hold is refused, whatever the rule's host.
+// Check passes a request that 1 rule matches. The host is resolved in the verified policy that the query carries, so a tag is
+// the policy's and not the request's, and a host that the policy does not hold is refused.
 func (r *Rules) Check(_ context.Context, q Query) error {
 	h, held := q.Doc.Hosts.Get(q.Host)
 	for _, x := range r.list {

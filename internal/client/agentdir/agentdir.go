@@ -19,6 +19,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tilism-access/pkg/svc"
 )
 
 const (
@@ -56,6 +57,15 @@ var ErrAgentNotSetUp = errors.New("this machine's agent isn't set up yet. Run ti
 // join. It is the 1 answer to that question, so no 2 commands disagree.
 func (r Record) SetUp() bool { return r.Name != "" && r.Tenant != "" && r.Service != nil }
 
+// CoordinatorService is the coordination service that the record names, made as every account's is ([keys.Account.Service]),
+// and [errNoService] for a record that names none.
+func (r Record) CoordinatorService() (*svc.Service, error) {
+	if r.Service == nil {
+		return nil, errNoService
+	}
+	return keys.Account{Tenant: r.Tenant, URL: r.Service.URL, Pin: r.Service.Pin}.Service()
+}
+
 // Check refuses a record that no version of this package writes. The join's 4 fields come together, so that a record is never
 // half a join that a later run would take for a whole one.
 func (r Record) Check() error {
@@ -88,7 +98,8 @@ type Anchor struct {
 	Version uint64 `json:"version"`
 }
 
-// Service is the coordination service that the agent calls, as keys.State spells it: the URL and the leaf pin.
+// Service is the coordination service that the agent calls, as [keys.Account] spells it: the URL and the pin, a leaf pin or
+// the CA pin that the join token carried.
 type Service struct {
 	Pin string `json:"pin"`
 	URL string `json:"url"`
