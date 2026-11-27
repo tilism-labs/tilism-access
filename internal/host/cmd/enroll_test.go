@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -26,6 +27,7 @@ import (
 const (
 	delegateKeysFile = "delegate-keys.json"
 	followerFile     = "follower.json"
+	policyMarkerFile = "policy-marker.json"
 )
 
 func ecdsaLine(t *testing.T) string {
@@ -215,6 +217,8 @@ func TestEnrolForgetsWhatTheOldTenantWasNotSentOnlyWhenTheTenantChanges(t *testi
 			r.write(r.path("outbox", spool.RecordsDir, "2.json"), "a record copy")
 			r.write(r.path("sync", spool.PostedRecordsName), "1")
 			r.write(r.path("state", followerFile), "the policy record of the old tenant")
+			r.write(r.path("state", policyMarkerFile), "the policy marker of the old tenant")
+			r.write(r.path("outbox", spool.PolicyName), "the policy.json of the old tenant")
 			if code := r.run(anchor(t, c.tenant), c.args...); code != 0 {
 				t.Fatalf("%v exited %d: %s", c.args, code, r.errOut.String())
 			}
@@ -232,8 +236,10 @@ func TestEnrolForgetsWhatTheOldTenantWasNotSentOnlyWhenTheTenantChanges(t *testi
 			if !strings.Contains(r.read(r.path("etc", "sync.json")), `"tenant":"`+c.tenant+`"`) {
 				t.Errorf("sync.json is %q, want tenant %s", r.read(r.path("etc", "sync.json")), c.tenant)
 			}
-			if kept := r.read(r.path("state", followerFile)) != ""; kept != c.kept {
-				t.Errorf("the old tenant's follower.json is still there: %v; want %v", kept, c.kept)
+			for _, p := range []string{r.path("state", followerFile), r.path("state", policyMarkerFile), r.path("outbox", spool.PolicyName)} {
+				if kept := r.read(p) != ""; kept != c.kept {
+					t.Errorf("the old tenant's %s is still there: %v; want %v", filepath.Base(p), kept, c.kept)
+				}
 			}
 		})
 	}

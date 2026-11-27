@@ -16,8 +16,8 @@ import (
 var errRolledBackAnchor = errors.New("this server is rolled back, so it takes no policy anchor until enroll runs again")
 
 // anchorPolicy stores the policy anchor on standard input as state/follower.json and answers with the record it reads back, so
-// a write that did not land is a failure. A longer input than the anchor's cap is refused, never cut. The input is read before
-// the state lock, so a stalled pipe cannot hold it.
+// a write that did not land is a failure. A longer input than the anchor's cap is refused, never cut. It also removes the
+// policy files and marker that sync staged, so the host signs nothing until sync answers for the new anchor.
 func anchorPolicy(ctx context.Context, e Env, args []string) error {
 	if err := flags(flag.NewFlagSet("anchor-policy", flag.ContinueOnError), args); err != nil {
 		return err
@@ -48,6 +48,18 @@ func anchorPolicy(ctx context.Context, e Env, args []string) error {
 		return err
 	case off:
 		return errRolledBackAnchor
+	}
+	// The outbox's policy.json goes first, then the staged files, then the marker, then the record, so that every stop leaves a host that either
+	// follows nothing yet or has policy.json written again from its record by the next run. The other order would leave a policy.json that
+	// describes the replaced head.
+	if err := h.spool.RemovePolicyHeld(); err != nil {
+		return err
+	}
+	if err := h.spool.DropPolicyInbox(); err != nil {
+		return err
+	}
+	if err := h.store.DropPolicyMarker(ctx); err != nil {
+		return err
 	}
 	if err := h.store.WriteAnchor(ctx, a); err != nil {
 		return err

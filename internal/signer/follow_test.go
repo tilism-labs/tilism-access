@@ -179,3 +179,35 @@ func TestFollowAnswersAsTheConformanceRowsSay(t *testing.T) {
 		})
 	}
 }
+
+func TestKeepsBaselineIsTheHelpersOwnAnswerToFollow(t *testing.T) {
+	signertest.NeedVerifier(t)
+	chain := testChain(t, 4)
+	for _, row := range []struct {
+		name    string
+		fault   string
+		notExec bool
+		setup   func(t *testing.T, s ssh.Signer)
+		want    bool
+	}{
+		{name: "a helper with no baseline and no anchor", want: false},
+		{name: "a signer that is not an exec helper", notExec: true, want: false},
+		{name: "a helper that answers follow with unknown command", fault: signertest.FaultNoFollow, want: true},
+		{name: "a helper whose answer cannot be read", fault: signertest.FaultFollowGarbage, want: true},
+		{name: "a helper that holds an anchor", setup: func(t *testing.T, s ssh.Signer) { heldAnchor(t, s) }, want: true},
+		{name: "a helper that holds a baseline", setup: func(t *testing.T, s ssh.Signer) { signedUpTo(t, s, chain, 1) }, want: true},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			s, _, _ := followHelper(t, row.fault, 2, policydoc.Hash(chain[1].Doc))
+			if row.notExec {
+				s = chainSigner(t, 1)
+			}
+			if row.setup != nil {
+				row.setup(t, s)
+			}
+			if got := KeepsBaseline(s); got != row.want {
+				t.Errorf("KeepsBaseline = %v, want %v", got, row.want)
+			}
+		})
+	}
+}

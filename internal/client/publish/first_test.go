@@ -78,6 +78,7 @@ type coordinatorFake struct {
 	down                         atomic.Bool
 	deny                         atomic.Bool
 	refuse                       atomic.Bool
+	refusal                      atomic.Int32
 	version                      atomic.Uint64
 	downPublish                  atomic.Bool
 	policyLimited, grantsLimited atomic.Int64
@@ -317,7 +318,7 @@ func (f *coordinatorFake) PublishPolicy(_ context.Context, req *ownerv1.PublishP
 		return nil, errLimit
 	}
 	if f.refuse.Load() {
-		why := ownerv1.Refusal_REFUSAL_QUORUM
+		why := cmp.Or(ownerv1.Refusal(f.refusal.Load()), ownerv1.Refusal_REFUSAL_QUORUM)
 		return &ownerv1.PublishPolicyResponse{Verdict: ownerv1.UploadVerdict_UPLOAD_VERDICT_REFUSED, Refusal: &why, KeylistRefused: true}, nil
 	}
 	draft, err := policydoc.ParseDraft(req.GetPolicy().GetObject())

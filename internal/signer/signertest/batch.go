@@ -191,6 +191,8 @@ func batch(sub, fault string, in io.Reader, out, errw io.Writer) int {
 		return 1
 	case sub == "sign-host-certs":
 		return signHostCerts(fault, in, out, errw)
+	case sub == recordCmd:
+		return signRecord(fault, in, out, errw)
 	}
 	return signBatch(sub, fault, in, out, errw)
 }

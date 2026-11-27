@@ -74,10 +74,13 @@ func (p *Pipeline) epilogue(ctx context.Context) error {
 // never by key, so that a key that went wrongly is traced from the status.
 func (p *Pipeline) pruneDelegateKeys(ctx context.Context) {
 	gone, err := p.cfg.Store.PruneDelegateKeys(ctx)
-	if err != nil {
+	switch {
+	case err != nil && len(gone) > 0:
+		p.danger(fmt.Sprintf("the prune of %d delegate keys that no document names failed while it wrote the keys that remain, so these may be destroyed already, by fingerprint: %s: %v",
+			len(gone), strings.Join(gone, ", "), err))
+	case err != nil:
 		p.danger("the delegate keys that no document names are not pruned, so every key stays until a run can read the state: " + err.Error())
-	}
-	if len(gone) > 0 {
+	case len(gone) > 0:
 		p.danger(fmt.Sprintf("the run destroyed %d delegate keys that no document names, by fingerprint: %s", len(gone), strings.Join(gone, ", ")))
 	}
 }

@@ -1,4 +1,4 @@
-package signer
+package bundletie
 
 import (
 	"errors"
@@ -71,7 +71,7 @@ func TestTheBundleTieHoldsEachFieldOfTheGrantsToThePolicys(t *testing.T) {
 			if row.change != nil {
 				row.change(t, &g)
 			}
-			err := CheckBundleTie(tiePolicy(t), g)
+			err := Check(tiePolicy(t), g)
 			if row.field == "" {
 				if err != nil {
 					t.Fatal(err)

@@ -195,29 +195,6 @@ func TestAHeldUploadStopsThePublishOnlyWhenTheServiceGaveNoVerdict(t *testing.T)
 	}
 }
 
-func TestAKeptPolicyThatTheServiceRefusedKeepsNoDocumentsOnTheNextRun(t *testing.T) {
-	t.Parallel()
-	w, _ := serverWorld(t, "")
-	if _, err := w.publisher().PublishWithHashes(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	w.co.refuse.Store(true)
-	if _, err := w.publishFile(t, serversChanged); err == nil || !strings.Contains(err.Error(), "refused") {
-		t.Fatalf("the publish that the service refuses = %v, want the refusal", err)
-	}
-	w.co.refuse.Store(false)
-	w.co.downPublish.Store(true)
-	w.admin.In = strings.NewReader("y\n")
-	if _, err := w.publisher().PublishWithHashes(t.Context()); err == nil || !strings.Contains(err.Error(), "could not be sent") {
-		t.Fatalf("the run that sends the kept change = %v, want an upload with no verdict", err)
-	}
-	for _, server := range []string{"web1", "web2"} {
-		if c, _, err := held.Load(w.paths.Owner, tenant, server); err != nil || len(c.Grants) != 1 {
-			t.Errorf("%s holds %d documents (%v), want only the version 1 that the service took", server, len(c.Grants), err)
-		}
-	}
-}
-
 func TestAChangeThatWaitsForMoreKeysKeepsItsDocumentsWhereItSignsThem(t *testing.T) {
 	t.Parallel()
 	w, _ := serverWorld(t, "")

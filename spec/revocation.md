@@ -427,6 +427,10 @@ A describer that shows the owner a record before a key signs it MUST name what e
 
 The describer takes each record that a retire names from its caller, which is the request of `sign-record` or `sign-publish` for a helper (signer.md), and holds it only when the SHA-256 of its bytes is the named ID ("The record ID"), so the caller can't swap in another record. When it doesn't hold a named record, the describer MUST refuse to show an approval for the record, because the owner would approve an end of revocation they can't see. (no vector: what a describer shows, which no corpus case holds)
 
+A describer MUST refuse to show an approval for a record whose retire names a record of another tenant or a record that holds a retire, because such a retire never acts ("Retires"), and a description that showed what it ends would warn of access given back that is not. (no vector: what a describer shows, which no corpus case holds)
+
+When the entries that a record's retires end pass 16, the description leads with 1 count headline on a line of its own, "<N> revocations stop when this record takes effect, giving back access to <M> principals, certificates or keys on <servers>", before the line of each entry, so that a long retire shows its size first. <N> counts the entries, <M> counts the principals, certificates and keys that they name, each once, and <servers> names where each retire's scope and its target's scope meet, which is every server of the tenant when both are of tenant scope and the 1 server otherwise, by forms 1, 2 and 4 of the describer paragraph of "What the owner's tool does", because nothing judges a server here. (no vector: what a describer shows, which no corpus case holds)
+
 A describer MUST refuse to show an approval for a record that holds `clear` or an entry with `of`, so that no owner device signs a field that has no effect from v0.2 ("Evolving the format"). (no vector: what a describer shows, which no corpus case holds)
 
 ## Evolving the format

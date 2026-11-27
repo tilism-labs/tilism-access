@@ -32,7 +32,7 @@ func TestPublishJSONMatchesTheExamplesOfJSONMd(t *testing.T) {
 	}{
 		{"a published change", publish.AppResult{Changes: []keys.StagedChange{backup2}, Policy: v14, PostedTo: []string{"app1", "db1", "web1"}, Refused: []string{}}, 0, 0, nil},
 		{"other changes staged", publish.AppResult{Changes: []keys.StagedChange{backup2, phone, threshold}, Waiting: publish.WaitOtherChanges}, 1, ExitLook, nil},
-		{"a head that moved", publish.AppResult{Changes: []keys.StagedChange{backup2}, Waiting: "head-moved"}, 2, ExitLook, nil},
+		{"a head that moved", publish.AppResult{Changes: []keys.StagedChange{backup2}, Waiting: publish.WaitHeadMoved}, 2, ExitLook, nil},
 		{"the first publish", publish.AppResult{Policy: v1}, 3, 0, nil},
 		{"a run that fails", publish.AppResult{Policy: v1}, -1, ExitFailed, errors.New("the helper refused")},
 	}

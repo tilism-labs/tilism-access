@@ -12,6 +12,7 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/client/changes"
+	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/policy"
@@ -22,6 +23,7 @@ import (
 const (
 	WaitOtherChanges = "other-changes"
 	WaitCoSigners    = "co-signers"
+	WaitHeadMoved    = "head-moved"
 )
 
 var ErrNotStaged = errors.New("no staged change has that ID, so nothing was signed")
@@ -34,7 +36,7 @@ func notStaged(change string) error {
 
 var errOtherChanges = errors.New("publish: other changes are staged beside the named one")
 
-var errMoveRun = errors.New("a staged move of this device's key is published by tilism key add --json's own run, which this build does not have yet (#1128), so nothing was signed")
+var errMoveRun = errors.New("a staged move of this device's key is published by publish --json's own move run, which this build does not have yet (#1128), so nothing was signed")
 
 // AppResult is what [Publisher.PublishApp] found, which `tilism publish --json` prints as its document. Policy is nil when the
 // run published none, and PostedTo and Refused are in the policy's order, each server once, and never nil.
@@ -120,7 +122,6 @@ func isSealKey(pick []keys.StagedChange) bool {
 type classified struct {
 	staged []keys.StagedChange
 	over   overCompiled
-	kept   *changes.Change
 }
 
 func (p Publisher) classify(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, pl plan) (classified, error) {
@@ -129,43 +130,56 @@ func (p Publisher) classify(ctx context.Context, paths localstate.Paths, service
 	if err != nil {
 		return classified{}, err
 	}
-	c := classified{}
-	var edit, seal bool
-	switch kept, err := changes.Read(ctx, filepath.Join(paths.Owner, localstate.PendingPublishFile)); {
-	case err == nil:
-		c.kept = &kept
-		pair, err := kept.Doc()
-		if err != nil {
-			return classified{}, err
-		}
-		if edit, err = policy.EditsBeyondKeys(head, pair); err != nil {
-			return classified{}, err
-		}
-		seal = s.SealKeyStaged(head)
-	case !errors.Is(err, fs.ErrNotExist):
+	over, err := p.overHead(ctx, paths, service, s, pl.read, pl.head, nil, false)
+	if err != nil {
 		return classified{}, err
-	default:
-		if c.over, err = p.overHead(ctx, paths, service, s, pl.read, pl.head, nil, false); err != nil {
-			return classified{}, err
-		}
-		if edit, err = policy.EditsBeyondKeys(head, c.over.out.Doc); err != nil {
-			return classified{}, err
-		}
-		seal = p.gainSealKey(ctx, paths, s, head)
+	}
+	edit, err := policy.EditsBeyondKeys(head, over.out.Doc)
+	if err != nil {
+		return classified{}, err
 	}
 	if edit {
-		staged = append(staged, keys.StagedChange{ID: keys.PolicyEditID, Kind: keys.KindPolicyEdit})
+		staged = append(staged, policyEdit)
 	}
-	if seal {
-		staged = append(staged, keys.StagedChange{ID: keys.SealKeyID, Kind: keys.KindSealKey})
+	if p.gainSealKey(ctx, paths, s, head) {
+		staged = append(staged, sealKey)
 	}
-	c.staged = staged
-	return c, nil
+	return classified{staged: staged, over: over}, nil
+}
+
+var (
+	policyEdit = keys.StagedChange{ID: keys.PolicyEditID, Kind: keys.KindPolicyEdit}
+	sealKey    = keys.StagedChange{ID: keys.SealKeyID, Kind: keys.KindSealKey}
+)
+
+// keptChanges are the staged changes that a run lists around the pair that an earlier run kept, and the ones that the pair
+// carries. The pair is not compiled again, so its `policy-edit` is its own and its `seal-key` is what the state records, which
+// asks no helper.
+func keptChanges(s keys.State, head, pair policydoc.Doc) (staged, carried []keys.StagedChange, err error) {
+	if staged, err = s.StagedChanges(head); err != nil {
+		return nil, nil, err
+	}
+	if sealOnly(s, head, pair) {
+		return append(staged, sealKey), []keys.StagedChange{sealKey}, nil
+	}
+	edit, err := policy.EditsBeyondKeys(head, pair)
+	if err != nil {
+		return nil, nil, err
+	}
+	if edit {
+		staged = append(staged, policyEdit)
+	}
+	carried = slices.Clone(staged)
+	if s.SealKeyStaged(head) {
+		staged = append(staged, sealKey)
+	}
+	return staged, carried, nil
 }
 
 // PublishApp is `tilism publish --json [--change ID]`: it publishes exactly the staged changes that [choose] names, behind the
-// helper's 1 approval, and never asks a question. Nothing is signed before [choose] has returned. A signing key that shows the
-// owner nothing refuses at the gate ([Publisher.confirm]), so nothing is signed.
+// helper's 1 approval, and never asks a question. A pair that an earlier run kept is sent first, before anything is classified
+// or chosen, and nothing new is signed. Otherwise nothing is signed before [choose] has returned, and a key that shows the owner
+// nothing refuses at the gate.
 func (p Publisher) PublishApp(ctx context.Context, change string) (AppResult, error) {
 	if err := checkLife(p.Life); err != nil {
 		return AppResult{}, err
@@ -180,6 +194,8 @@ func (p Publisher) PublishApp(ctx context.Context, change string) (AppResult, er
 	})
 	return res, err
 }
+
+func (p Publisher) appForm() bool { return p.report != nil }
 
 // publishApp is [Publisher.PublishApp] under the owner lock.
 func (p Publisher) publishApp(ctx context.Context, paths localstate.Paths, s *keys.State, change string) (AppResult, error) {
@@ -201,15 +217,23 @@ func (p Publisher) publishApp(ctx context.Context, paths localstate.Paths, s *ke
 	if adopted {
 		return p.published(s, policydoc.Doc{}, nil, nil), nil
 	}
-	var cl classified
-	var pick []keys.StagedChange
+	file := filepath.Join(paths.Owner, localstate.PendingPublishFile)
+	var staged, pick []keys.StagedChange
 	if later {
-		if cl, err = p.classify(ctx, paths, service, s, pl); err != nil {
+		switch kept, err := changes.Read(ctx, file); {
+		case err == nil:
+			return p.publishKept(ctx, paths, service, s, pl, file, kept)
+		case !errors.Is(err, fs.ErrNotExist):
 			return AppResult{}, err
 		}
-		switch pick, err = choose(cl.staged, change); {
+		cl, err := p.classify(ctx, paths, service, s, pl)
+		if err != nil {
+			return AppResult{}, err
+		}
+		staged = cl.staged
+		switch pick, err = choose(staged, change); {
 		case errors.Is(err, errOtherChanges):
-			return p.report.result(AppResult{Changes: cl.staged, Waiting: WaitOtherChanges}, pl.head.Doc()), nil
+			return p.report.result(AppResult{Changes: staged, Waiting: WaitOtherChanges}, pl.head.Doc()), nil
 		case err != nil:
 			return AppResult{}, err
 		case len(pick) == 0:
@@ -218,50 +242,135 @@ func (p Publisher) publishApp(ctx context.Context, paths localstate.Paths, s *ke
 		if err = runnable(pick); err != nil {
 			return AppResult{}, err
 		}
-		if err = p.holdsKept(*s, pl, cl, pick); err != nil {
-			return AppResult{}, err
-		}
 		if p.afterClassifyOverride != nil {
 			p.afterClassifyOverride()
 		}
 		pl.compile = p.compilePick(ctx, paths, service, s, pl, cl, pick)
 	}
-	file := filepath.Join(paths.Owner, localstate.PendingPublishFile)
 	pub, err := p.pair(ctx, paths, file, *s, pl)
 	switch {
 	case errors.Is(err, ErrChangeWaits):
-		return p.report.result(AppResult{Changes: cl.staged, Waiting: WaitCoSigners}, pl.head.Doc()), nil
+		return p.report.result(AppResult{Changes: staged, Waiting: WaitCoSigners}, pl.head.Doc()), nil
 	case errors.Is(err, errNothing):
 		return AppResult{}, errors.New("the staged changes compile to the head's own policy, so nothing was signed")
 	case err != nil:
 		return AppResult{}, err
 	}
-	doc, err := p.sendPolicy(ctx, service, paths, s, file, pub, pl)
+	return p.sendApp(ctx, paths, service, s, file, pub, pl, staged, pick, unpicked(staged, pick))
+}
+
+// publishKept sends the pair that an earlier run kept first, whatever is staged and whatever `--change` names, so nothing is
+// classified, chosen or signed. A pair that the head moved away from can never land, so it is removed with its documents before
+// anything asks the owner.
+func (p Publisher) publishKept(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, pl plan, file string, kept changes.Change) (AppResult, error) {
+	moved, err := pairHeadMoved(pl.head, kept.Pair)
 	if err != nil {
 		return AppResult{}, err
 	}
-	// The coordinator holds the policy, so a grants document that did not go is told on Err and is no failure of the
-	// run: the next run of either form sends what this device holds.
+	if moved {
+		grants, err := keptGrants(kept)
+		if err != nil {
+			return AppResult{}, err
+		}
+		if err := p.dropDeadPair(paths, file, grants); err != nil {
+			return AppResult{}, err
+		}
+		return p.headMoved(ctx, paths, service, s, pl.read, pl.head, nil)
+	}
+	pair, err := kept.Doc()
+	if err != nil {
+		return AppResult{}, err
+	}
+	staged, carried, err := keptChanges(*s, pl.head.Doc(), pair)
+	if err != nil {
+		return AppResult{}, err
+	}
+	pub, err := p.keptChange(ctx, file, *s, pl, kept)
+	switch {
+	case errors.Is(err, ErrChangeWaits):
+		return p.report.result(AppResult{Changes: staged, Waiting: WaitCoSigners}, pl.head.Doc()), nil
+	case err != nil:
+		return AppResult{}, err
+	}
+	return p.sendApp(ctx, paths, service, s, file, pub, pl, staged, carried, p.leftAfterKept(paths, service, s, pl, staged, carried))
+}
+
+type leftFunc func(ctx context.Context) []keys.StagedChange
+
+func unpicked(staged, pick []keys.StagedChange) leftFunc {
+	return func(context.Context) []keys.StagedChange {
+		return slices.DeleteFunc(slices.Clone(staged), func(c keys.StagedChange) bool {
+			return slices.ContainsFunc(pick, func(d keys.StagedChange) bool { return d.ID == c.ID })
+		})
+	}
+}
+
+func (p Publisher) leftAfterKept(paths localstate.Paths, service *svc.Service, s *keys.State, pl plan, staged, carried []keys.StagedChange) leftFunc {
+	before := unpicked(staged, carried)
+	return func(ctx context.Context) []keys.StagedChange {
+		head, _, _, err := p.followHead(ctx, paths, service, s, pl.read)
+		var left []keys.StagedChange
+		if err == nil {
+			left, err = p.stagedOn(ctx, paths, service, s, pl.read, head, before(ctx))
+		}
+		if err != nil {
+			say(p.Admin.Err, "tilism: the changes that are still staged could not be looked up after the publish, so only those that were staged before it are listed: %v\n", err)
+			return before(ctx)
+		}
+		return left
+	}
+}
+
+// sendApp sends the policy and then the grants documents. Once the coordinator holds the policy, an error of its grants
+// documents is 1 line on Err and the result is a success, because the next run sends what this device holds.
+func (p Publisher) sendApp(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, file string, pub publication, pl plan, staged, pick []keys.StagedChange, left leftFunc) (AppResult, error) {
+	doc, err := p.sendPolicy(ctx, service, paths, s, file, pub, pl)
+	var dead *deadPair
+	switch {
+	case errors.As(err, &dead):
+		return p.headMoved(ctx, paths, service, s, pl.read, dead.head, staged)
+	case err != nil:
+		return AppResult{}, err
+	}
 	if _, err := p.sendGrants(ctx, service, paths, s, doc, pub, pl.call); err != nil {
 		say(p.Admin.Err, "tilism: %v\n", err)
 	}
-	return p.published(s, doc, cl.staged, pick), nil
+	return p.published(s, doc, left(ctx), pick), nil
 }
 
-// holdsKept refuses a pick that is not the publish of the pair that an earlier run kept: a seal pair is sent for a `seal-key`
-// and any other pair for everything else.
-func (p Publisher) holdsKept(s keys.State, pl plan, cl classified, pick []keys.StagedChange) error {
-	if cl.kept == nil {
-		return nil
-	}
-	pair, err := cl.kept.Doc()
+func (p Publisher) headMoved(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, read coordinator.Signer, head policydoc.Parsed, before []keys.StagedChange) (AppResult, error) {
+	staged, err := p.stagedOn(ctx, paths, service, s, read, head, before)
 	if err != nil {
-		return err
+		return AppResult{}, err
 	}
-	if sealOnly(s, pl.head.Doc(), pair) == isSealKey(pick) {
-		return nil
+	return p.report.result(AppResult{Changes: staged, Waiting: WaitHeadMoved}, head.Doc()), nil
+}
+
+// stagedOn finds the staged changes on head again. `policy-edit` is policy.yaml compiled over head, because another device may
+// have published the same edit.
+func (p Publisher) stagedOn(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, read coordinator.Signer, head policydoc.Parsed, before []keys.StagedChange) ([]keys.StagedChange, error) {
+	staged, err := s.StagedChanges(head.Doc())
+	if err != nil {
+		return nil, err
 	}
-	return fmt.Errorf("the policy that you signed earlier is kept, and it is not the publish of the change that this run would make, so nothing was sent. Run tilism change cancel %s to drop it", cl.kept.ID())
+	edit := slices.ContainsFunc(before, func(c keys.StagedChange) bool { return c.ID == keys.PolicyEditID })
+	over, err := p.overHead(ctx, paths, service, s, read, head, nil, false)
+	if err == nil {
+		var beyond bool
+		if beyond, err = policy.EditsBeyondKeys(head.Doc(), over.out.Doc); err == nil {
+			edit = beyond
+		}
+	}
+	if err != nil {
+		say(p.Admin.Err, "tilism: policy.yaml could not be compiled over the new head, so its edit is listed as the run found it before: %v\n", err)
+	}
+	if edit {
+		staged = append(staged, policyEdit)
+	}
+	if s.SealKeyStaged(head.Doc()) {
+		staged = append(staged, sealKey)
+	}
+	return staged, nil
 }
 
 // compilePick reuses the compile that classified the staged changes and does not compile policy.yaml again, because what is signed
@@ -280,11 +389,9 @@ func (p Publisher) compilePick(ctx context.Context, paths localstate.Paths, serv
 	}
 }
 
-func (p Publisher) published(s *keys.State, doc policydoc.Doc, staged, pick []keys.StagedChange) AppResult {
+func (p Publisher) published(s *keys.State, doc policydoc.Doc, left, pick []keys.StagedChange) AppResult {
 	res := AppResult{Changes: pick}
-	if left := slices.DeleteFunc(slices.Clone(staged), func(c keys.StagedChange) bool {
-		return slices.ContainsFunc(pick, func(d keys.StagedChange) bool { return d.ID == c.ID })
-	}); len(left) > 0 {
+	if len(left) > 0 {
 		res.Changes, res.Waiting = left, WaitOtherChanges
 	}
 	if s.Head != nil {

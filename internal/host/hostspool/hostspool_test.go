@@ -119,6 +119,11 @@ type fake struct {
 	run         func(context.Context)
 	checked     []int
 	reported    time.Time
+
+	policyIn  []PolicyIn
+	policyOut PolicyOut
+	policyErr error
+	policyAt  int
 }
 
 func (c *fake) Grants(_ context.Context, raw []byte, _ [][]byte, _ time.Time) (verify.GrantsVerdict, error) {
@@ -186,6 +191,11 @@ func (s *sink) Expect(context.Context) (verify.Expect, error) {
 func (s *sink) Sync(_ context.Context, _ bundle.SyncProof, err error) error {
 	s.proofs = append(s.proofs, err)
 	return nil
+}
+
+func (s *sink) Policy(_ context.Context, in PolicyIn) (PolicyOut, error) {
+	s.policyIn, s.policyAt = append(s.policyIn, in), len(s.applied)
+	return s.policyOut, s.policyErr
 }
 
 func TestPullAppliesGrantsInChainOrderAndCountsWhatStaysDeferred(t *testing.T) {

@@ -224,6 +224,8 @@ const (
 
 func refusedAt(loc string) string { return "refused under InProcess at " + loc }
 
+func refusedInEveryMode(loc string) string { return "refused in every mode at " + loc }
+
 func appCheckAt(loc string) string {
 	return "the app's check in place of ssh-keygen under InProcess at " + loc
 }
@@ -264,17 +266,19 @@ var callUsesAllowed = allowUses(map[string][]string{
 		"internal/client/keys/keygen.go Admin.runKeygen os/exec.CommandContext", "internal/client/keys/keygen.go Admin.runKeygen os.Environ",
 		"internal/client/keys/setup.go Admin.execConfig os/exec.LookPath", "internal/client/keys/setup.go Admin.execConfig path/filepath.Abs",
 		"internal/client/keys/recoverysetup.go Admin.appRecoveryKeys path/filepath.Abs",
-		"internal/client/secretstore/systemdcreds.go systemdCreds.present os/exec.LookPath",
 		"internal/ownerwarn/ownerwarn.go CanWrite os.UserHomeDir", "internal/ownerwarn/ownerwarn.go canWrite path/filepath.Abs",
 	},
-	appCheckAt("internal/client/publish/later.go:400") + ", or not reached through daemon.OpenVerifier": {
+	appCheckAt("internal/client/publish/later.go:430") + ", or not reached through daemon.OpenVerifier": {
 		"pkg/sshsig/openssh.go keygen.check os/exec.CommandContext",
+	},
+	refusedInEveryMode("internal/client/keys/readkey.go:269") + ", for a state with a read key and no store": {
+		"internal/client/secretstore/systemdcreds.go systemdCreds.present os/exec.LookPath",
 	},
 	execTransport: {"internal/signer/transport.go execTransport.run os/exec.CommandContext"},
 	refusedAt("internal/client/cmdtab/cmdtab.go:264") + ", after the skip of Stored under InProcess at cmd/tilism/main.go:42": {
 		"internal/client/localstate/paths.go Resolve path/filepath.Abs",
 	},
-	appCheckAt("internal/client/publish/later.go:400"): {
+	appCheckAt("internal/client/publish/later.go:430"): {
 		"internal/client/publish/later.go Publisher.verifier os/exec.LookPath",
 		"internal/client/publish/later.go Publisher.verifier path/filepath.Abs",
 	},

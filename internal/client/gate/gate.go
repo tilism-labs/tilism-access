@@ -151,11 +151,15 @@ func (g *Gate) confirmed() error {
 	return g.answer
 }
 
-// Register allows 1 signature of msg in namespace; a second signature needs a second registration. A policy, a host key
-// document or a bundle object is refused with [ErrNoBaseline] unless the baseline allows it.
+// Register allows 1 signature of msg in namespace. A policy, a host key document or a bundle object is refused with
+// [ErrNoBaseline] unless the baseline allows it. An owner record that holds a retire is refused with [ErrUseSignRecord],
+// so that no retire is signed without the owner seeing what it ends.
 func (g *Gate) Register(namespace string, msg []byte) error {
 	if err := g.checkBaseline(namespace, msg); err != nil {
 		return err
+	}
+	if holdsRetire(namespace, msg) {
+		return ErrUseSignRecord
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -199,6 +203,10 @@ func (g *Gate) spend(regs map[string][]byte, data, msg []byte) error {
 }
 
 func (g *Gate) PublicKey() ssh.PublicKey { return g.signer.PublicKey() }
+
+// KeepsBaseline is whether the helper behind the gate keeps a baseline, which tells whether a policy that it signed can be
+// signed again. It signs nothing, so it needs no registration.
+func (g *Gate) KeepsBaseline() bool { return signer.KeepsBaseline(g.signer) }
 
 // SealPub is the seal key that the helper behind the gate answers to `seal-pub`, with its errors. It signs nothing, so
 // it needs no registration and no baseline.

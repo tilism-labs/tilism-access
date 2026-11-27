@@ -65,13 +65,22 @@ func (b *inbox) left() []string {
 	return out
 }
 
-func (r *rig) walk(b *inbox) (hostspool.Pulled, Report, error) {
+func (r *rig) walk(b *inbox) (pulled hostspool.Pulled, rep Report, err error) {
 	r.t.Helper()
 	p := r.pipeline()
 	tr, err := hostspool.Open(b.base, b.l, build, verify.New(r.verifier, p.cfg.Store))
 	must(r.t, err)
 	defer tr.Close()
-	rep, err := p.Run(r.t.Context(), Trigger{Inbox: &Inbox{From: tr, Sync: syncConfig, Want: verify.Expect{Host: server}}, Begin: r.begin}, nil)
+	defer func() {
+		switch v := recover().(type) {
+		case nil:
+		case killed:
+			err = errKilled(v)
+		default:
+			panic(v)
+		}
+	}()
+	rep, err = p.Run(r.t.Context(), Trigger{Inbox: &Inbox{From: tr, Sync: syncConfig, Want: verify.Expect{Host: server}}, Begin: r.begin}, nil)
 	return rep.Pulled, rep, err
 }
 

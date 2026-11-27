@@ -12,6 +12,7 @@
 
 use crate::KeyLine;
 use crate::names::RevocationScope;
+use crate::text::{Text, escape};
 
 /// The role of the key that signs a record, which the namespace of its signature selects. The helper signs only these 2,
 /// since the narrowing key and the delegates sign in the other 2 namespaces.
@@ -59,6 +60,20 @@ pub enum HeldRole {
     Agent,
     /// 1 of the keys of the delegation with this ID signs it, which the record names as `delegated:<id>`.
     Delegated(String),
+}
+
+impl HeldRole {
+    /// The role as a record's `role` field writes it: `owner`, `narrowing`, `agent` or `delegated:<id>`.
+    pub(crate) fn written(&self) -> Text {
+        match self {
+            Self::Owner => Text::fixed(Namespace::Owner.role_name()),
+            Self::Narrowing => Text::fixed(Namespace::Narrowing.role_name()),
+            Self::Agent => Text::fixed(Namespace::Agent.role_name()),
+            Self::Delegated(id) => {
+                Text::join([Text::fixed(Namespace::Delegated.role_name()), escape(id)])
+            }
+        }
+    }
 }
 
 /// The 4 namespaces of a record, each of which fixes the role of its signers before the record is read

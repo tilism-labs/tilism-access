@@ -7,10 +7,13 @@ import (
 	"strings"
 	"testing"
 
+	"golang.org/x/crypto/ssh"
+
 	"github.com/tilism-labs/tilism-access/internal/host/delegatekey"
 	"github.com/tilism-labs/tilism-access/internal/host/verify"
 	"github.com/tilism-labs/tilism-access/internal/tpmkey/tpmtest"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 )
 
 func delegateKeys(t *testing.T, n, pending int) delegatekey.Set {
@@ -91,18 +94,25 @@ func TestPruneKeepsTheKeysThatADocumentNamesOrThatWait(t *testing.T) {
 			set := delegateKeys(t, c.keys, c.pending)
 			e.keysHeld(set, c.applied, c.confirmed, c.staged)
 			e.run.Reset()
-			_, err := e.store.PruneDelegateKeys(t.Context())
+			gone, err := e.store.PruneDelegateKeys(t.Context())
 			e.must(err)
 			got, _, err := e.store.DelegateKeys(t.Context())
 			e.must(err)
-			var want []string
-			for _, i := range c.want {
-				want = append(want, set.Keys[i].Pub)
+			var want, wantGone []string
+			for i, k := range set.Keys {
+				if slices.Contains(c.want, i) {
+					want = append(want, k.Pub)
+				} else {
+					wantGone = append(wantGone, delegatekey.Fingerprint(k.Pub))
+				}
 			}
 			wrote := strings.Count(e.run.Log(), "write "+e.path(delegateKeysName))
 			if wantWrites := min(1, c.keys-len(c.want)); !slices.Equal(got.Pubs(), want) || got.Pending != set.Pending || wrote != wantWrites {
 				t.Errorf("after the prune the host holds %d keys, with its pending key kept: %v, after %d writes; want the keys at %v of %d after %d",
 					len(got.Keys), got.Pending == set.Pending, wrote, c.want, c.keys, wantWrites)
+			}
+			if !slices.Equal(gone, wantGone) {
+				t.Errorf("the prune says that %v went, want %v", gone, wantGone)
 			}
 		})
 	}
@@ -130,5 +140,36 @@ func TestPruneKeepsEveryKeyWhenItCannotReadWhatNamesThem(t *testing.T) {
 				t.Errorf("delegate-keys.json changed from %d to %d bytes, want it as it was", len(before), len(after))
 			}
 		})
+	}
+}
+
+func TestAFailedPruneNamesTheKeysItMayHaveDestroyed(t *testing.T) {
+	e := newEnv(t)
+	set := delegateKeys(t, 2, 1)
+	e.keysHeld(set, []int{1}, nil, nil)
+	e.store.run = &faultRunner{Runner: e.run, failAt: 1}
+	gone, err := e.store.PruneDelegateKeys(t.Context())
+	if want := []string{delegatekey.Fingerprint(set.Keys[0].Pub)}; !errors.Is(err, errBoom) || !slices.Equal(gone, want) {
+		t.Errorf("PruneDelegateKeys = %v, %v; want the error of the write and the fingerprints %v", gone, err, want)
+	}
+}
+
+func TestNamingDelegateKeysRefusesADocumentThatIsNoGrantsDocument(t *testing.T) {
+	e := newEnv(t)
+	_, raw, err := bundle.NewRevocationDraft(bundle.KindRevokeOwner, bundle.Revocation{
+		Tenant: testTenant, Role: "owner", Scope: "server:s1", TS: 1, Add: bundle.NewList(bundle.Target{Key: e.b.line})})
+	e.must(err)
+	sig, err := sshsig.Sign(e.a.signer, bundle.NamespaceRevokeOwner, raw)
+	e.must(err)
+	v, err := e.verifier.VerifyAll(t.Context(), []ssh.PublicKey{e.a.pub()}, bundle.NamespaceRevokeOwner, raw, [][]byte{sig}, 1)
+	e.must(err)
+	doc, err := bundle.Parse(v)
+	e.must(err)
+	if _, err := grantsOf(doc, appliedName); !errors.Is(err, ErrDamaged) {
+		t.Errorf("grantsOf a revocation record = %v, want ErrDamaged", err)
+	}
+	_, applied := e.doc(1, e.a)
+	if g, err := grantsOf(applied, appliedName); err != nil || g.Version != 1 {
+		t.Errorf("grantsOf a grants document = version %d, %v; want version 1 and no error", g.Version, err)
 	}
 }

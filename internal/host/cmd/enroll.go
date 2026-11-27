@@ -187,9 +187,9 @@ func sameEnrolment(a, b verify.Enrolment) (bool, error) {
 }
 
 // forgetOtherTenant forgets the outbox, policy anchor and delegate keys held for the tenant that etc/sync.json names when
-// that is not tenant, or the file names none or does not read, since a key that the old tenant's policy names must never be
-// offered to the new one. The delegate keys go last, so that a forget that fails leaves them and the next enrol forgets
-// again.
+// that is not tenant, or the file names none or does not read. policy.json goes first, so that sync stops asking for the old
+// chain before the record is gone. The delegate keys go last, so that a forget that fails leaves them and the next enrol
+// forgets again.
 func (h *host) forgetOtherTenant(ctx context.Context, tenant string) error {
 	if en, err := h.store.Enrolment(ctx); err == nil && en.Tenant == tenant {
 		return nil
@@ -205,6 +205,9 @@ func (h *host) forgetOtherTenant(ctx context.Context, tenant string) error {
 		return err
 	}
 	if err := h.store.DropFollower(ctx); err != nil {
+		return err
+	}
+	if err := h.store.DropPolicyMarker(ctx); err != nil {
 		return err
 	}
 	return h.store.DropDelegateKeys(ctx)

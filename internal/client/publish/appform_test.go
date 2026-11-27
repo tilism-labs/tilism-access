@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
@@ -248,20 +247,49 @@ func TestPublishAppSendsAKeptSealPairBesideOtherChanges(t *testing.T) {
 	}
 }
 
-func TestPublishAppRefusesAKeptPairThatIsNotThePublishOfItsPick(t *testing.T) {
+func TestPublishAppSendsAKeptPairBeforeItChoosesAnything(t *testing.T) {
 	t.Parallel()
-	w := helperWorld(t, sealKeyNamed(t, "A"))
-	w.stageKey(t, "tablet")
+	stale, err := keys.KeyChangeID(lineOf(p256Key(t)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range []string{"", stale} {
+		t.Run("change "+change, func(t *testing.T) {
+			t.Parallel()
+			w := helperWorld(t, sealKeyNamed(t, "A"))
+			w.stageKey(t, "tablet")
+			w.co.downPublish.Store(true)
+			if err := w.publish(t); err == nil || !w.pending(t) {
+				t.Fatalf("the terminal's publish against a coordinator that takes no policy = %v and keeps a pair: %v, want an error and a kept pair", err, w.pending(t))
+			}
+			w.co.downPublish.Store(false)
+			w.setState(t, func(s *keys.State) { s.SealKey = sealKeyNamed(t, "B") })
+			signed := len(w.asked(t))
+			res, err := w.publishApp(t, change)
+			if want := []keys.StagedChange{sealKey}; err != nil || res.Waiting != WaitOtherChanges || res.Policy == nil || res.Policy.Version != 2 || !slices.Equal(res.Changes, want) {
+				t.Errorf("publishApp = %+v, %v, want the pair published as version 2 and %v left", res, err, want)
+			}
+			if got := w.signedSince(t, signed); len(got) != 0 || w.pending(t) || w.headSealKey(t) == sealKeyNamed(t, "B") {
+				t.Errorf("the helper was asked %v, a pair is kept: %v and the head's seal key is %q, want no approval, no pair and the seal key still staged", got, w.pending(t), w.headSealKey(t))
+			}
+		})
+	}
+}
+
+func TestPublishAppSendsAKeptRepublishPair(t *testing.T) {
+	t.Parallel()
+	w := publishedWorld(t)
+	w.republish = true
 	w.co.downPublish.Store(true)
 	if err := w.publish(t); err == nil || !w.pending(t) {
-		t.Fatalf("the terminal's publish against a coordinator that takes no policy = %v and keeps a pair: %v, want an error and a kept pair", err, w.pending(t))
+		t.Fatalf("the republish against a coordinator that takes no policy = %v and keeps a pair: %v, want an error and a kept pair", err, w.pending(t))
 	}
+	w.republish = false
 	w.co.downPublish.Store(false)
-	w.setState(t, func(s *keys.State) { s.SealKey = sealKeyNamed(t, "B") })
 	signed := len(w.asked(t))
 	res, err := w.publishApp(t, "")
-	if err == nil || !strings.Contains(err.Error(), "tilism change cancel c-") || res.Policy != nil || w.state(t).Head.Version != 1 || len(w.signedSince(t, signed)) != 0 {
-		t.Errorf("publishApp = %+v, %v, want an error that names tilism change cancel, with the head at version 1 and nothing signed", res, err)
+	if err != nil || res.Waiting != "" || res.Policy == nil || res.Policy.Version != 2 || len(res.Changes) != 0 || w.pending(t) || len(w.signedSince(t, signed)) != 0 {
+		t.Errorf("publishApp = %+v, %v, a pair is kept: %v, want the republish sent as version 2 with nothing carried and no approval", res, err, w.pending(t))
 	}
 }
 
@@ -353,7 +381,6 @@ func TestPublishAppSendsAPairThatTheTerminalFormKept(t *testing.T) {
 	t.Parallel()
 	w := failedLaterWorld(t)
 	before := w.headDoc(t)
-	w.writePolicy(t, "hosts: {}\n")
 	signed := len(w.asked(t))
 	res, err := w.publishApp(t, "")
 	if err != nil {

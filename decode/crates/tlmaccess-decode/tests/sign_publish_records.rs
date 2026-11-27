@@ -821,7 +821,8 @@ fn an_entry_past_its_grace_by_the_clock_of_the_call_is_listed_only_when_a_pair_k
     }
 }
 
-/// A retire is named by the entries of its target when the request holds the target, and by the target's ID otherwise.
+/// A retire is named by the role, the scope and the entries of its target when the request holds the target, and by the
+/// target's ID otherwise.
 #[test]
 fn a_retire_is_named_by_what_it_ends_when_its_target_is_held() {
     let case = Case::load();
@@ -831,7 +832,7 @@ fn a_retire_is_named_by_what_it_ends_when_its_target_is_held() {
             "a held target",
             case.chunks.clone(),
             format!(
-                "A retire ends the record {target}, which holds the key {} ",
+                "A retire ends the record {target} of the role owner, which applies on every server of the tenant and holds the key {} (ssh-ed25519), wherever a host uses it.",
                 fingerprint(TARGET_KEY)
             ),
         ),

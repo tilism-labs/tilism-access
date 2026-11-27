@@ -169,7 +169,7 @@ func (r revocation) revokeKey(ctx context.Context, label string) (dropped, error
 	}
 	now := r.p.Admin.Now()
 	rev := bundle.Revocation{Tenant: doc.Tenant, Role: "owner", Scope: "tenant", TS: uint64(now.Unix()), Add: bundle.NewList(targets...)} //nolint:gosec // G115: the clock is after 1970
-	rec, err := r.signed(ctx, bundle.KindRevokeOwner, bundle.NamespaceRevokeOwner, rev, r.signAsOwner(ctx))
+	rec, err := r.signed(ctx, bundle.KindRevokeOwner, bundle.NamespaceRevokeOwner, rev, r.signAsOwner(ctx, nil))
 	if err != nil {
 		return dropped{}, err
 	}

@@ -2,6 +2,7 @@ package state
 
 import (
 	"context"
+	"fmt"
 	"slices"
 
 	"github.com/tilism-labs/tilism-access/internal/host/delegatekey"
@@ -35,7 +36,10 @@ func (s *Store) NamedDelegateKeys(ctx context.Context, held delegatekey.Set) ([]
 		return nil, err
 	}
 	if ok {
-		g, _ := doc.Grants()
+		g, err := grantsOf(doc, appliedName)
+		if err != nil {
+			return nil, err
+		}
 		docs = append(docs, g)
 	}
 	staged, ok, err := s.Staged(ctx)
@@ -43,7 +47,10 @@ func (s *Store) NamedDelegateKeys(ctx context.Context, held delegatekey.Set) ([]
 		return nil, err
 	}
 	if ok {
-		g, _ := staged.Doc.Grants()
+		g, err := grantsOf(staged.Doc, applyingName)
+		if err != nil {
+			return nil, err
+		}
 		docs = append(docs, g)
 	}
 	hash, ok, err := s.ConfirmedHash(ctx)
@@ -60,9 +67,20 @@ func (s *Store) NamedDelegateKeys(ctx context.Context, held delegatekey.Set) ([]
 	return delegatekey.NamedOf(held.Pubs(), docs...)
 }
 
+// grantsOf returns an error and never an empty document for a document of another kind, because the keys it names would
+// read as unnamed and [delegatekey.Keep] would destroy them for good.
+func grantsOf(doc bundle.Parsed, file string) (bundle.Grants, error) {
+	g, ok := doc.Grants()
+	if !ok {
+		return bundle.Grants{}, damaged(file, fmt.Errorf("the document is a %s, not a grants document", doc.Kind()))
+	}
+	return g, nil
+}
+
 // PruneDelegateKeys destroys the delegate keys that no document names and that do not wait ([delegatekey.Keep]), and
-// returns their SHA256 fingerprints. A document that cannot be read keeps every key. The caller holds the lock and calls it
-// once a run has finished or reverted its change.
+// returns their SHA256 fingerprints. A failed write still returns the fingerprints, since the keys may be gone after the
+// rename, and an error with none destroyed nothing. The caller holds the lock and calls it once a run has finished or
+// reverted its change.
 func (s *Store) PruneDelegateKeys(ctx context.Context) ([]string, error) {
 	held, ok, err := s.DelegateKeys(ctx)
 	if err != nil || !ok || len(held.Keys) == 0 {
@@ -76,14 +94,11 @@ func (s *Store) PruneDelegateKeys(ctx context.Context) ([]string, error) {
 	if len(kept.Keys) == len(held.Keys) {
 		return nil, nil
 	}
-	if err := s.SetDelegateKeys(ctx, kept); err != nil {
-		return nil, err
-	}
 	var gone []string
 	for _, k := range held.Keys {
 		if !slices.Contains(kept.Pubs(), k.Pub) {
 			gone = append(gone, delegatekey.Fingerprint(k.Pub))
 		}
 	}
-	return gone, nil
+	return gone, s.SetDelegateKeys(ctx, kept)
 }

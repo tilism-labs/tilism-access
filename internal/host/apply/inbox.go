@@ -85,9 +85,12 @@ func (s inboxSink) Grants(ctx context.Context, v verify.GrantsVerdict, in verify
 	return out.Verdict, err
 }
 
-// rolledBackSink is the pipeline as a run of a rolled-back host walks the inbox (whileRolledBack): it keeps revocation
-// records and sync proofs as an apply run does, and applies no grants document, so an accepted one stands Deferred.
+// rolledBackSink is the pipeline as a run of a rolled-back host walks the inbox: it keeps revocation records and sync
+// proofs as an apply run does, and applies no grants document, so an accepted one stands Deferred. It follows the
+// policy too, so that a host that comes back has a current head.
 type rolledBackSink struct{ inboxSink }
+
+var _ hostspool.Sink = rolledBackSink{}
 
 func (rolledBackSink) Grants(_ context.Context, v verify.GrantsVerdict, _ verify.Signed) (verify.Verdict, error) {
 	if v.Outcome == verify.Accepted {

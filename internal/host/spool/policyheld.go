@@ -19,8 +19,9 @@ const (
 	policyHashLen  = len("sha256:") + 64
 )
 
-// PolicyHeld is the content of outbox/policy.json, which describes the policy document that apply's follower holds. Sync
-// takes it only as a hint, since apply's follower checks every document that it is given.
+// PolicyHeld is the content of outbox/policy.json, which describes the policy document that apply's follower holds; sync
+// takes it only as a hint. While Forked is set, sync asks for the held version with no if_not, so that apply can tell
+// whether the coordinator's bytes are the held ones.
 type PolicyHeld struct {
 	Forked  bool
 	Gone    bool

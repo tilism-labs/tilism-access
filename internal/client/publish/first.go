@@ -15,6 +15,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -241,9 +242,9 @@ func (p Publisher) send(ctx context.Context, service *svc.Service, paths localst
 	return p.sendGrants(ctx, service, paths, s, doc, pub, pl.call)
 }
 
-// sendPolicy records the policy as the head ([keys.State.Accepted]) only once the coordination service has it, as stored or as
-// the one it already held. A policy that the service refuses takes out the grants documents that were kept where they were
-// signed ([Publisher.dropGrants]).
+// sendPolicy records the policy as the head ([keys.State.Accepted]) only once the coordination service has it, and any other
+// answer is [Publisher.notHeld]'s. A refused policy takes out the grants documents that were kept where they were signed
+// ([Publisher.dropGrants]).
 func (p Publisher) sendPolicy(ctx context.Context, service *svc.Service, paths localstate.Paths, s *keys.State, file string, pub publication, pl plan) (policydoc.Doc, error) {
 	object := pub.pair.GetPolicy().GetObject()
 	draft, err := policydoc.ParseDraft(object)
@@ -255,16 +256,15 @@ func (p Publisher) sendPolicy(ctx context.Context, service *svc.Service, paths l
 	switch {
 	case coordinator.Unauthenticated(err):
 		return doc, coordinator.RefusedToken("the policy's upload", pl.tokenRefused, err)
-	case err != nil:
-		return doc, fmt.Errorf("the policy could not be sent to the coordination service. It is kept in %s, and tilism publish sends it again: %w", file, err)
-	case resp.GetVerdict() == ownerv1.UploadVerdict_UPLOAD_VERDICT_REFUSED:
-		p.dropGrants(paths, pub.grants)
-		return doc, refused(resp, doc.Version, file, pl.resign(changes.ID(object)))
-	case resp.GetVersion() != doc.Version:
-		return doc, fmt.Errorf("the coordination service answered version %d to a policy of version %d, and nothing is recorded. The signed pair is kept in %s", resp.GetVersion(), doc.Version, file)
+	case err == nil && resp.GetVerdict() != ownerv1.UploadVerdict_UPLOAD_VERDICT_REFUSED && resp.GetVersion() == doc.Version:
+		return doc, p.landed(ctx, paths, s, file, doc, pub)
 	}
+	return doc, p.notHeld(ctx, service, paths, s, file, pub, pl, doc, resp, err)
+}
+
+func (p Publisher) landed(ctx context.Context, paths localstate.Paths, s *keys.State, file string, doc policydoc.Doc, pub publication) error {
 	if err := p.record(ctx, paths, s, file, doc, pub.pair.GetPolicy()); err != nil {
-		return doc, err
+		return err
 	}
 	say(p.Admin.Out, "Published version %d of your policy.\n", doc.Version)
 	if doc.Version == 1 {
@@ -272,7 +272,51 @@ func (p Publisher) sendPolicy(ctx context.Context, service *svc.Service, paths l
 			say(p.Admin.Out, "%s\n", notice)
 		}
 	}
-	return doc, nil
+	return nil
+}
+
+// notHeld keeps a pair whose refusal is not final for its bytes ([finalRefusal]) for the next run, and removes a finally
+// refused one only when the owner's signer can sign it again ([publication.signsAgain]). A signer that keeps a baseline signs
+// that version no second time, so its pair is kept and the owner is told the way on ([plan.resign]).
+func (p Publisher) notHeld(ctx context.Context, service *svc.Service, paths localstate.Paths, s *keys.State, file string, pub publication, pl plan, doc policydoc.Doc, resp *ownerv1.PublishPolicyResponse, callErr error) error {
+	var followErr error
+	if p.appForm() && doc.Version > 1 {
+		fate, head, err := p.fateAfterFollow(ctx, service, paths, s, pl.read, pub.pair)
+		switch {
+		case err != nil:
+			followErr = err
+		case fate == pairLanded:
+			return p.landed(ctx, paths, s, file, doc, pub)
+		case fate == pairMoved:
+			if err := p.dropDeadPair(paths, file, pub.grants); err != nil {
+				return err
+			}
+			return &deadPair{head: head}
+		}
+	}
+	var failure error
+	switch {
+	case callErr != nil:
+		failure = fmt.Errorf("the policy could not be sent to the coordination service. It is kept in %s, and tilism publish sends it again: %w", file, callErr)
+	case resp.GetVerdict() != ownerv1.UploadVerdict_UPLOAD_VERDICT_REFUSED:
+		failure = fmt.Errorf("the coordination service answered version %d to a policy of version %d, and nothing is recorded. The signed pair is kept in %s", resp.GetVersion(), doc.Version, file)
+	case followErr != nil:
+		failure = fmt.Errorf("%s. The signed pair is kept in %s", refusedPolicy(resp, doc.Version), file)
+	case !finalRefusal(resp.GetRefusal()):
+		failure = fmt.Errorf("%s. The signed pair is kept in %s, and tilism publish sends it again, which a coordination service that takes it will accept. If this coordination service keeps refusing it, run tilism change cancel %s to drop it", refusedPolicy(resp, doc.Version), file, changes.ID(pub.pair.GetPolicy().GetObject()))
+	case doc.Version > 1 && pub.signsAgain():
+		if err := p.dropDeadPair(paths, file, pub.grants); err != nil {
+			return err
+		}
+		return fmt.Errorf("%s. The signed pair is dropped, because sending it again is refused the same way and your signer keeps no baseline, so the rerun asks it again", refusedPolicy(resp, doc.Version))
+	default:
+		p.dropGrants(paths, pub.grants)
+		return fmt.Errorf("%s. The signed pair is kept in %s, and sending it again is refused the same way. %s", refusedPolicy(resp, doc.Version), file, pl.resign(changes.ID(pub.pair.GetPolicy().GetObject())))
+	}
+	if followErr != nil {
+		return fmt.Errorf("%w. The head could not be followed again, so nothing was dropped: %w", failure, followErr)
+	}
+	return failure
 }
 
 // record makes signed the head that this device follows and drops the saved pair in file. The coordination service holds the
@@ -292,22 +336,48 @@ func (p Publisher) record(ctx context.Context, paths localstate.Paths, s *keys.S
 	return nil
 }
 
-// refused is the error for a policy or key list that the coordination service refused. The pair stays in file, because the
-// owner may have no other way to get it signed again.
-func refused(resp *ownerv1.PublishPolicyResponse, version uint64, file, resign string) error {
+// finalRefusal is whether every coordination service would refuse the same bytes again for r: the chain, the signatures and
+// the shape of the pair's own bytes. A refusal that depends on the service, or a value that this build does not know, is not
+// final.
+func finalRefusal(r ownerv1.Refusal) bool { return slices.Contains(finalRefusals, r) }
+
+var finalRefusals = []ownerv1.Refusal{
+	ownerv1.Refusal_REFUSAL_NOT_CANONICAL, ownerv1.Refusal_REFUSAL_DUPLICATE_KEY, ownerv1.Refusal_REFUSAL_MISSING_FIELD,
+	ownerv1.Refusal_REFUSAL_FIELD_TYPE, ownerv1.Refusal_REFUSAL_NAME, ownerv1.Refusal_REFUSAL_KEY, ownerv1.Refusal_REFUSAL_INVALID,
+	ownerv1.Refusal_REFUSAL_SCOPE, ownerv1.Refusal_REFUSAL_QUORUM, ownerv1.Refusal_REFUSAL_CHAIN, ownerv1.Refusal_REFUSAL_STEP,
+	ownerv1.Refusal_REFUSAL_EXPIRED, ownerv1.Refusal_REFUSAL_UNTRUSTED_KEY, ownerv1.Refusal_REFUSAL_BAD_SIGNATURE,
+}
+
+func refusedPolicy(resp *ownerv1.PublishPolicyResponse, version uint64) string {
 	what := "policy"
 	if resp.GetKeylistRefused() {
 		what = "key list"
 	}
-	return fmt.Errorf("the coordination service refused the version %d %s: %s. The signed pair is kept in %s, and sending it again is refused the same way. %s", version, what, resp.GetRefusal(), file, resign)
+	return fmt.Sprintf("the coordination service refused the version %d %s: %s", version, what, resp.GetRefusal())
 }
 
 type publication struct {
-	pair     *ownerv1.PublishPolicyRequest
-	grants   []signedGrants
-	hostKeys []signedKeyDoc
-	declined bool
-	stuck    unfollowed
+	pair          *ownerv1.PublishPolicyRequest
+	grants        []signedGrants
+	hostKeys      []signedKeyDoc
+	declined      bool
+	stuck         unfollowed
+	keepsBaseline func() bool
+	own           ssh.PublicKey
+}
+
+// signsAgain is whether a rerun asks for the pair's version again: no other key signed the pair, and this device's signer
+// keeps no baseline. A signature that doesn't verify under this device's key counts as another key's, which keeps the pair.
+func (pub publication) signsAgain() bool {
+	return !coSigned(pub.pair, pub.own) && !pub.keepsBaseline()
+}
+
+func coSigned(pair *ownerv1.PublishPolicyRequest, own ssh.PublicKey) bool {
+	object := pair.GetPolicy().GetObject()
+	return slices.ContainsFunc(pair.GetPolicy().GetSigs(), func(sig []byte) bool {
+		_, err := sshsig.Verify([]ssh.PublicKey{own}, policydoc.Namespace, object, sig)
+		return err != nil
+	})
 }
 
 // pair returns the signed change to send. A new change is compiled, shown and confirmed before the key is opened to sign it,
@@ -368,7 +438,7 @@ func (p Publisher) keptChange(ctx context.Context, file string, s keys.State, pl
 		return publication{}, err
 	}
 	say(p.Admin.Out, "Sending the policy that you signed earlier, which the coordination service has not accepted.\n")
-	return publication{pair: kept.Pair, grants: grants, stuck: unkept(doc, grants)}, nil
+	return publication{pair: kept.Pair, grants: grants, stuck: unkept(doc, grants), keepsBaseline: g.KeepsBaseline, own: g.PublicKey()}, nil
 }
 
 // completeFirst asks the keys that have not signed a kept first pair's key list, and writes the pair back before anything is
@@ -469,7 +539,7 @@ func (p Publisher) newChange(ctx context.Context, paths localstate.Paths, file s
 	if err := p.incomplete(pl, changes.ID(c.policy), c.doc, len(sigs.grants), []ssh.PublicKey{g.PublicKey()}); err != nil {
 		return publication{}, err
 	}
-	return publication{pair: req, grants: sigs.grants, hostKeys: sigs.hostKeys, declined: sigs.declined, stuck: c.stuck}, nil
+	return publication{pair: req, grants: sigs.grants, hostKeys: sigs.hostKeys, declined: sigs.declined, stuck: c.stuck, keepsBaseline: g.KeepsBaseline, own: g.PublicKey()}, nil
 }
 
 // holdToCap is c held to the cap of a file that keeps a change, with the sentence that tells the owner what that does, or ""

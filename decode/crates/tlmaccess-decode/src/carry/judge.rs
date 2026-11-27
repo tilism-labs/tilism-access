@@ -1,9 +1,9 @@
 //! What a grants document, or the projection of a policy, lets each role revoke and what a retire costs by it: the port
-//! of `pkg/bundle`'s `scope` (admit.go:510-802, revoke.go:45-88, digest.go:163-224, walk.go:76-155).
+//! of the rules of `pkg/bundle` (admit.go:510-802, revoke.go:45-88, digest.go:163-224, walk.go:76-155).
 //!
-//! A CA, a role's signer and a key of a delegation are matched by wire form, as Go's `blob`, because a verifier and sshd
-//! trust a key and a CA by their encoding. A key entry is matched to an admin, break-glass or agent key by identity, as
-//! Go's `secretOf`, because a revoked key takes its FIDO twin with it.
+//! A CA, a role's signer and a key of a delegation are matched by wire form, because a verifier and sshd trust
+//! a key and a CA by their encoding. A key entry is matched to an admin, break-glass or agent key by identity, because
+//! a revoked key takes its FIDO twin with it.
 
 use std::collections::{HashMap, HashSet};
 
@@ -14,7 +14,7 @@ use crate::names::RevocationScope;
 use crate::revocation::{Entry, HeldRole, Record, Shape};
 use crate::{KeyIdentity, KeyLine, grants, policy};
 
-/// What a CA key is by the document (Go's `caClass`), matched by wire form. A key that the document does not hold as a CA
+/// What a CA key is by the document, matched by wire form. A key that the document does not hold as a CA
 /// has no class.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CaClass<'a> {
@@ -35,9 +35,9 @@ pub struct Counted {
 }
 
 /// The sets of 1 document that the rules of "What each role may revoke" and "Retires" read (revocation.md), built once
-/// so that each entry is judged by lookup, as Go's `newScope` builds them.
+/// so that each entry is judged by lookup.
 ///
-/// [`Judge::of_policy`] is Go's projection of a policy (`roleKeys`, pkg/policydoc/tenantrecord.go), which holds no
+/// [`Judge::of_policy`] is the projection of a policy of pkg/policydoc/tenantrecord.go, which holds no
 /// account, so no principal touches admin access by it (revocation.md, "Admission by the policy"). The describer of
 /// `sign --message-stdin` judges a record by the stored policy in `revocation/authority.rs` instead, which reads the
 /// policy's root accounts, because it tells the owner what a host on that policy needs. The 2 stay apart because the
@@ -153,8 +153,9 @@ impl<'a> Judge<'a> {
         Self {
             tenant: fields.tenant,
             server: fields.server,
-            // At least 1, as Go's `need` and `nowAdmin` read it (revoke.go:62). Go's `check` reads it raw, which
-            // differs only at 0, and no parsed document and no input of `plan` holds 0 (carry.go:302).
+            // At least 1, as the price and the quorum read it (revoke.go:62), where the check of a record's signers
+            // reads it raw, which differs only at 0, and no parsed document and no input of `plan` holds 0
+            // (carry.go:302).
             threshold: usize::try_from(fields.threshold)
                 .unwrap_or(usize::MAX)
                 .max(1),
@@ -170,7 +171,8 @@ impl<'a> Judge<'a> {
                 .flat_map(|(_, lines)| lines.iter().map(KeyLine::identity))
                 .collect(),
             agent_names: fields.agents.iter().map(|(name, _)| *name).collect(),
-            // In document order, so that a key of 2 delegations is the later one's, as in Go's map.
+            // In document order, so that a key of 2 delegations is the later one's, as a map filled in that order
+            // gives.
             delegate_cas: certifying
                 .iter()
                 .flat_map(|(id, lines)| lines.iter().map(|line| (line.wire(), *id)))
@@ -186,7 +188,7 @@ impl<'a> Judge<'a> {
     }
 
     /// Whether `key` may sign a record of `role` by the document: an admin key, the narrowing key, a read key, or a key
-    /// of the delegation, which has to sign certificates (Go's `roleKeys`).
+    /// of the delegation, which has to sign certificates.
     fn is_role_key(&self, role: &HeldRole, key: &[u8]) -> bool {
         match role {
             HeldRole::Owner => self.admins.contains(key),
@@ -218,7 +220,7 @@ impl<'a> Judge<'a> {
     }
 
     /// Whether a certificate entry reaches admin access: its CA is an admin key, or its principal is an admin principal,
-    /// or one of the root account or the break-glass account (Go's `touchesAdmin`).
+    /// or one of the root account or the break-glass account.
     fn touches_admin(&self, shape: &Shape) -> bool {
         if self.class(shape) == Some(CaClass::Admin) {
             return true;
@@ -303,7 +305,7 @@ impl<'a> Judge<'a> {
 
     /// How many admin keys an entry needs by the document, whatever its role: the threshold for an admin or break-glass
     /// key and for a certificate entry that touches admin access, and 1 for the rest. A retire of the entry's record
-    /// pays the most of these (Go's `scope.need`).
+    /// pays the most of these.
     #[must_use]
     pub fn need(&self, shape: &Shape) -> usize {
         let admin = match shape {
@@ -314,7 +316,7 @@ impl<'a> Judge<'a> {
     }
 
     /// Whether render skips an entry of a record of `role` with `signers` signatures for revoking admin access that it
-    /// has no quorum for (Go's `nowAdmin`): a key that is an admin or break-glass key, which no record revokes, or a
+    /// has no quorum for: a key that is an admin or break-glass key, which no record revokes, or a
     /// certificate entry that touches admin access, unless an owner record has the threshold.
     #[must_use]
     pub fn now_admin(&self, role: &HeldRole, signers: usize, shape: &Shape) -> bool {
@@ -328,7 +330,7 @@ impl<'a> Judge<'a> {
     }
 
     /// Whether `signers` signatures support `held`'s record, whose entries have `classes`: its role may revoke every
-    /// entry, and it has the signatures that its most demanding entry needs (Go's `scope.holds`). Only an owner
+    /// entry, and it has the signatures that its most demanding entry needs. Only an owner
     /// record's verdict reads it, since another role's entries each need 1.
     pub(super) fn holds_in(&self, held: &Held, classes: &Classes<'_>, signers: usize) -> bool {
         self.holds_shapes(&held.record.role, classes.shapes.iter().copied(), signers)
@@ -350,7 +352,7 @@ impl<'a> Judge<'a> {
     }
 
     /// `held` as a walk of the document reads it: its signers are the distinct keys of its role in the document, and an
-    /// owner record that they do not support is refused (Go's `scope.counted`).
+    /// owner record that they do not support is refused.
     #[must_use]
     pub fn counted(&self, held: &Held) -> Counted {
         self.counted_shapes(held, shapes(&held.record.add))
@@ -381,7 +383,7 @@ impl<'a> Judge<'a> {
     }
 
     /// What a retire of `target` costs by the document: the most that any of its entries needs, and at least 1
-    /// (revocation.md, "Retires"; Go's `slot` price).
+    /// (revocation.md, "Retires").
     #[must_use]
     pub(super) fn price(&self, target: &Record<HeldRole>) -> usize {
         most_needed(shapes(&target.add), |shape| self.need(shape))
@@ -392,19 +394,18 @@ impl<'a> Judge<'a> {
         most_needed(classes.shapes.iter().copied(), |shape| self.need(shape))
     }
 
-    /// Whether a retire with `named` signatures retires `target`, whose entries have `classes` (Go's
-    /// `slot.retiredBy`).
+    /// Whether a retire with `named` signatures retires `target`, whose entries have `classes`.
     pub(super) fn retired_by(&self, target: &Held, classes: &Classes<'_>, named: usize) -> bool {
         self.pays(named, &target.record, || self.price_in(classes))
     }
 
     /// Whether a retire in a record that the document counted as `retirer` ends `target` wherever it applies: the
-    /// record is supported, and its signatures pay the target's price (Go's `scope.retires`).
+    /// record is supported, and its signatures pay the target's price.
     pub(super) fn retires(&self, retirer: Counted, target: &Held, classes: &Classes<'_>) -> bool {
         !retirer.refused && self.retired_by(target, classes, retirer.signers)
     }
 
-    /// Whether a retire with `named` signatures retires `target` (Go's `slot.retiredBy`): the target holds no retire,
+    /// Whether a retire with `named` signatures retires `target`: the target holds no retire,
     /// and `named` pays its `price`. No price is above the threshold, so `price` is read only when `named` is below it.
     fn pays(&self, named: usize, target: &Record<HeldRole>, price: impl FnOnce() -> usize) -> bool {
         named > 0 && target.retire.is_empty() && (named >= self.threshold || named >= price())
@@ -430,9 +431,9 @@ impl<'a> Judge<'a> {
         self.threshold
     }
 
-    /// The IDs of the records of `held` that a retire ends on the document's server, as render's walk decides
-    /// (Go's `retiredIDs`): each record that applies there is counted, and 1 is retired when the most signatures of a
-    /// supported retire that names it pay its price. A record or a retire that does not apply there takes no part, and
+    /// The IDs of the records of `held` that a retire ends on the document's server, as render's walk decides:
+    /// each record that applies there is counted, and 1 is retired when the most signatures of a supported retire that
+    /// names it pay its price. A record or a retire that does not apply there takes no part, and
     /// neither does a retire of a record that `held` lacks. By a policy's judge, which has no server, only tenant
     /// records take part, so the carry asks it only of a grants judge and judges a server with no document by a retire
     /// alone (carryrun.go:357-362).
@@ -570,7 +571,7 @@ impl<'h> Retirer<'h> {
 }
 
 /// Whether `record` reaches `server` of `tenant`, or with no server the tenant's policy: it names the tenant, and its
-/// scope is the tenant or that server (Go's `appliesTo`, the 1 rule of which records reach a server).
+/// scope is the tenant or that server (the 1 rule of which records reach a server).
 pub(super) fn applies_to(record: &Record<HeldRole>, tenant: &str, server: Option<&str>) -> bool {
     record.tenant == tenant
         && match &record.scope {

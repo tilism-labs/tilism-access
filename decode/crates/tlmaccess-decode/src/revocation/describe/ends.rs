@@ -1,0 +1,490 @@
+//! The words for the servers that a line names and for what a retire ends, which the carry's description of a
+//! `sign-publish` (`sign_publish::carried`) uses.
+//!
+//! The owner approves a record by these words, so each is written once. A line names its servers by [`Reach`], which
+//! takes the first of the 4 forms of revocation.md ("What the owner's tool does", the describer paragraph) that fits,
+//! so that the text of 1 line stays within a constant of its entry's size at any number of servers. A headline names
+//! what it gives back as [`who_and_what`] writes it, and [`Headlines`] counts the headlines, and the principals and
+//! servers that they name, for the count headline that leads them past 16. A retire is named by [`retire_sentence`],
+//! which gives the role and scope of its target beside the entries (revocation.md, "Describing a record").
+
+use std::collections::HashSet;
+
+use super::{named_entry, scope_text};
+use crate::KeyLine;
+use crate::carry::Held;
+use crate::revocation::Shape;
+use crate::show::{forced_command, joined, list, number};
+use crate::text::{Text, escape};
+
+/// The headlines past which a count headline leads them (revocation.md, the describer paragraph).
+const GROUPED: usize = 16;
+
+/// The most servers that a line names one by one, and the most that it leaves out of "every server ... but"
+/// (revocation.md, "What the owner's tool does", the describer paragraph).
+const NAMED: usize = 8;
+
+/// The servers of a record's scope that a line tells its servers against: those that the carry judged, and those that
+/// it did not.
+pub(crate) struct Scope<'s, 'a> {
+    pub(crate) judged: &'s [&'a str],
+    pub(crate) unjudged: &'s [&'a str],
+}
+
+/// The servers that 1 line names, which `items` words by the first of the 4 forms of revocation.md that fits, so that
+/// the text of a line stays within a constant of its entry's size at any number of servers. Every line that names
+/// a list of servers goes through it, and each kind of line has its constructor, since only some may take form 3. The
+/// reason that an item is not carried names 1 server, which is within a constant already.
+pub(crate) struct Reach<'s, 'a> {
+    /// The line's servers in name order, each one of the scope's servers or, when the revocation stops on every server
+    /// enrolled later, of the tenant's.
+    named: &'s [&'a str],
+    /// Whether the revocation also stops on every server enrolled later.
+    later: bool,
+    /// What forms 1 and 3 are told against. A line whose servers lie outside it, as the servers that the carry did not
+    /// judge do, has none.
+    scope: Option<Scope<'s, 'a>>,
+    /// Whether form 3 may name the servers that the line leaves out. Only a "may regain" headline, whose servers the
+    /// carry did not judge, and the count headline, which joins the servers of many records, are denied it
+    /// (revocation.md, "What the owner's tool does").
+    complement: bool,
+}
+
+impl<'s, 'a> Reach<'s, 'a> {
+    /// The servers of a "regains" headline or a "loses ... again" line of 1 record, where its revocation stops.
+    pub(crate) fn regains(named: &'s [&'a str], later: bool, scope: Scope<'s, 'a>) -> Self {
+        Self {
+            named,
+            later,
+            scope: Some(scope),
+            complement: true,
+        }
+    }
+
+    /// The servers of any other line, which stop nowhere later and take all 4 forms.
+    pub(crate) fn servers(named: &'s [&'a str], scope: Scope<'s, 'a>) -> Self {
+        Self::regains(named, false, scope)
+    }
+
+    /// The servers of a "may regain" headline, which the carry did not judge and so lie outside every scope.
+    pub(crate) fn may_regain(named: &'s [&'a str]) -> Self {
+        Self {
+            named,
+            later: false,
+            scope: None,
+            complement: false,
+        }
+    }
+
+    /// The servers of the count headline, a union across records of judged and unjudged servers, so that it takes
+    /// forms 1, 2 and 4, in that order.
+    fn count(named: &'s [&'a str], later: bool, scope: Scope<'s, 'a>) -> Self {
+        Self {
+            complement: false,
+            ..Self::regains(named, later, scope)
+        }
+    }
+
+    pub(crate) fn line(&self) -> Text {
+        joined(", ", self.items())
+    }
+
+    /// The items of the list that names the servers, which are 1 phrase for the forms 1, 3 and 4.
+    fn items(&self) -> Vec<Text> {
+        let (named, later) = (self.named, self.later);
+        let enrolled_later = || Text::fixed("every server enrolled later");
+        let every = self.scope.as_ref().is_some_and(|scope| {
+            later && scope.unjudged.is_empty() && named.len() == scope.judged.len()
+        });
+        if every {
+            return vec![Text::fixed("every server of the tenant")];
+        }
+        if named.len() <= NAMED {
+            let servers = named.iter().map(|server| escape(server));
+            return servers.chain(later.then(enrolled_later)).collect();
+        }
+        if let Some(all_but) = self.all_but() {
+            return vec![all_but];
+        }
+        let suffix = later.then_some(Text::fixed(" and every server enrolled later"));
+        vec![Text::join(
+            [number(named.len()), Text::fixed(" servers")]
+                .into_iter()
+                .chain(suffix),
+        )]
+    }
+
+    /// Form 3: every server of the tenant, or every judged server of the scope, but the servers that the line does not
+    /// name, when those are at most [`NAMED`].
+    fn all_but(&self) -> Option<Text> {
+        let scope = self.scope.as_ref().filter(|_| self.complement)?;
+        let unjudged = if self.later { scope.unjudged } else { &[] };
+        let left = (scope.judged.len() + unjudged.len()).checked_sub(self.named.len())?;
+        if left > NAMED {
+            return None;
+        }
+        let all = Text::fixed(if self.later {
+            "every server of the tenant"
+        } else {
+            "every judged server of its scope"
+        });
+        let named: HashSet<&str> = self.named.iter().copied().collect();
+        let mut out: Vec<&str> = (scope.judged.iter().chain(unjudged).copied())
+            .filter(|server| !named.contains(server))
+            .collect();
+        // A line whose servers are not all in its scope leaves out another number than the count above, and has no
+        // form 3.
+        if out.len() != left {
+            return None;
+        }
+        if left == 0 {
+            return Some(all);
+        }
+        out.sort_unstable();
+        Some(Text::join([all, Text::fixed(" but "), list(out)]))
+    }
+}
+
+/// The `<who>` and `<what>` of an entry's headline.
+pub(crate) fn who_and_what(shape: &Shape) -> (Text, Text) {
+    let ca = |ca: &KeyLine| escape(&ca.fingerprint());
+    match shape {
+        Shape::Key(key) => (
+            Text::join([Text::fixed("the key "), escape(&key.fingerprint())]),
+            Text::fixed("every login it gives"),
+        ),
+        Shape::Serial { ca: of, serial, .. } => (
+            Text::join([
+                Text::fixed("the certificate of serial "),
+                number(serial),
+                Text::fixed(" under "),
+                ca(of),
+            ]),
+            Text::fixed("its logins"),
+        ),
+        Shape::Id { ca: of, id, .. } => (
+            Text::join([
+                Text::fixed("the certificates of ID "),
+                escape(id),
+                Text::fixed(" under "),
+                ca(of),
+            ]),
+            Text::fixed("their logins"),
+        ),
+        Shape::Principal { ca: of, principal } => (
+            escape(principal),
+            Text::join([Text::fixed("every line of "), ca(of)]),
+        ),
+        Shape::Line {
+            ca: of,
+            principal,
+            command,
+        } => (
+            escape(principal),
+            Text::join([
+                Text::fixed("the line of "),
+                ca(of),
+                Text::fixed(" that runs "),
+                forced_command(command),
+            ]),
+        ),
+    }
+}
+
+/// What the count headline reads of the headlines, taken as each is written, so that it grows with the servers that
+/// they name and the principals, and not with the number of headlines.
+#[derive(Default)]
+pub(crate) struct Headlines<'a> {
+    /// The headlines, those of the form "may regain" included.
+    count: usize,
+    /// The principals, certificates and keys that they name, each once.
+    who: HashSet<String>,
+    /// The servers that they name, and whether any stops on every server enrolled later.
+    servers: HashSet<&'a str>,
+    later: bool,
+}
+
+impl<'a> Headlines<'a> {
+    /// Takes in 1 headline, which names `who` on `named` and, when `later`, on every server enrolled later.
+    pub(crate) fn note(&mut self, who: &Text, named: &[&'a str], later: bool) {
+        self.count += 1;
+        if !self.who.contains(who.as_str()) {
+            self.who.insert(who.as_str().to_owned());
+        }
+        self.servers.extend(named);
+        self.later |= later;
+    }
+
+    /// The number of headlines taken in.
+    pub(crate) const fn count(&self) -> usize {
+        self.count
+    }
+
+    /// Whether a count headline leads the headlines (revocation.md, the describer paragraph).
+    pub(crate) const fn is_grouped(&self) -> bool {
+        self.count > GROUPED
+    }
+
+    /// The tail of a count headline, which each describer leads with its own words: what the headlines give back and
+    /// where, with `scope` as the servers that they are told against.
+    pub(crate) fn giving_back(&self, scope: Scope<'_, 'a>) -> Text {
+        let mut named: Vec<&str> = self.servers.iter().copied().collect();
+        named.sort_unstable();
+        Text::join([
+            Text::fixed(", giving back access to "),
+            number(self.who.len()),
+            Text::fixed(" principals, certificates or keys on "),
+            Reach::count(&named, self.later, scope).line(),
+            Text::fixed("."),
+        ])
+    }
+}
+
+/// The words that open every sentence naming a retire, [`retire_sentence`]'s and the one a caller with no target writes.
+pub(crate) const RETIRE_LEAD: &str = "A retire ends the record ";
+
+/// The sentence that names a retire's target, 1 for each ID that the retire names: the record's role and scope and each
+/// of its entries. It takes the target as held, because a describer of a record to sign refuses a retire whose target
+/// it lacks (revocation.md, "Describing a record"); a caller with no target decides for itself how to word that case.
+pub(crate) fn retire_sentence(id: &str, target: &Held) -> Text {
+    let record = &target.record;
+    Text::join([
+        Text::fixed(RETIRE_LEAD),
+        escape(id),
+        Text::fixed(" of the role "),
+        record.role.written(),
+        Text::fixed(", which applies on "),
+        scope_text(&record.scope),
+        Text::fixed(" and holds "),
+        joined("; ", record.add.iter().map(named_entry)),
+        Text::fixed("."),
+    ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The names `s01` to `s20`, which are the judged servers of every row below, and `u1`, the unjudged one.
+    fn judged() -> Vec<String> {
+        (1..=20).map(|at| format!("s{at:02}")).collect()
+    }
+
+    /// The kinds of line that name servers, each built as the describer builds it.
+    enum Kind {
+        /// A "regains" headline or a "loses ... again" line.
+        Regains,
+        MayRegain,
+        Count,
+    }
+
+    /// A row of a line's servers: how many of the judged servers it names, from the first, how many servers the carry
+    /// judged and left unjudged, whether it also stops on every server enrolled later, the kind of line, and the words
+    /// that name them.
+    struct Row {
+        name: &'static str,
+        named: usize,
+        judged: usize,
+        unjudged: usize,
+        later: bool,
+        kind: Kind,
+        want: &'static str,
+    }
+
+    const ROWS: [Row; 13] = [
+        Row {
+            name: "form 1",
+            named: 20,
+            judged: 20,
+            unjudged: 0,
+            later: true,
+            kind: Kind::Regains,
+            want: "every server of the tenant",
+        },
+        Row {
+            name: "form 2 at 8 servers",
+            named: 8,
+            judged: 20,
+            unjudged: 0,
+            later: false,
+            kind: Kind::Regains,
+            want: "s01, s02, s03, s04, s05, s06, s07, s08",
+        },
+        Row {
+            name: "form 2 at 8 servers and later",
+            named: 8,
+            judged: 20,
+            unjudged: 0,
+            later: true,
+            kind: Kind::Regains,
+            want: "s01, s02, s03, s04, s05, s06, s07, s08, every server enrolled later",
+        },
+        Row {
+            name: "form 2 at no server and later",
+            named: 0,
+            judged: 20,
+            unjudged: 0,
+            later: true,
+            kind: Kind::Regains,
+            want: "every server enrolled later",
+        },
+        Row {
+            name: "form 3 at 9 servers, 8 left out",
+            named: 9,
+            judged: 17,
+            unjudged: 0,
+            later: false,
+            kind: Kind::Regains,
+            want: "every judged server of its scope but s10, s11, s12, s13, s14, s15, s16, s17",
+        },
+        Row {
+            name: "form 3 with an unjudged server and later",
+            named: 20,
+            judged: 20,
+            unjudged: 1,
+            later: true,
+            kind: Kind::Regains,
+            want: "every server of the tenant but u1",
+        },
+        Row {
+            name: "form 3 with nothing left out",
+            named: 20,
+            judged: 20,
+            unjudged: 0,
+            later: false,
+            kind: Kind::Regains,
+            want: "every judged server of its scope",
+        },
+        Row {
+            name: "form 4 at 9 servers, 9 left out",
+            named: 9,
+            judged: 18,
+            unjudged: 0,
+            later: false,
+            kind: Kind::Regains,
+            want: "9 servers",
+        },
+        Row {
+            name: "form 4 and later",
+            named: 9,
+            judged: 20,
+            unjudged: 1,
+            later: true,
+            kind: Kind::Regains,
+            want: "9 servers and every server enrolled later",
+        },
+        Row {
+            name: "form 4 for a may-regain line that form 3 would fit",
+            named: 9,
+            judged: 17,
+            unjudged: 0,
+            later: false,
+            kind: Kind::MayRegain,
+            want: "9 servers",
+        },
+        Row {
+            name: "form 1 for the count headline",
+            named: 20,
+            judged: 20,
+            unjudged: 0,
+            later: true,
+            kind: Kind::Count,
+            want: "every server of the tenant",
+        },
+        Row {
+            name: "form 4 for a count headline that form 3 would fit",
+            named: 9,
+            judged: 17,
+            unjudged: 0,
+            later: false,
+            kind: Kind::Count,
+            want: "9 servers",
+        },
+        Row {
+            name: "form 4 for a count headline that names the unjudged server",
+            named: 20,
+            judged: 20,
+            unjudged: 1,
+            later: true,
+            kind: Kind::Count,
+            want: "20 servers and every server enrolled later",
+        },
+    ];
+
+    /// The 4 forms of revocation.md, in the order that the first that fits is taken, at the boundaries of 8 and 9.
+    #[test]
+    fn a_line_names_its_servers_by_the_first_of_4_forms_that_fits() {
+        let all = judged();
+        for row in ROWS {
+            let judged: Vec<&str> = all.iter().take(row.judged).map(String::as_str).collect();
+            let unjudged = &["u1"][..row.unjudged];
+            let (named, scope) = (
+                &judged[..row.named],
+                Scope {
+                    judged: &judged,
+                    unjudged,
+                },
+            );
+            let reach = match row.kind {
+                Kind::Regains => Reach::regains(named, row.later, scope),
+                Kind::MayRegain => Reach::may_regain(named),
+                Kind::Count => Reach::count(named, row.later, scope),
+            };
+            assert_eq!(reach.line().as_str(), row.want, "{}", row.name);
+        }
+    }
+
+    /// A line that names a server outside its scope has no form 3, even when it names as many servers as the scope
+    /// holds, because form 3 would then say that it names every judged server. No line that may take form 3 names a
+    /// server outside its scope today: the "may regain" headline does, but it has no scope and so no form 3. The
+    /// owner room names only full servers, and every full server is judged, since a server pair is carried only on a
+    /// judged server and a tenant pair needs a tenant record that covers its whole scope. The guard keeps form 3 from
+    /// claiming "every judged server" for a caller that does.
+    #[test]
+    fn a_line_that_names_a_server_outside_its_scope_has_no_form_3() {
+        let all = judged();
+        let judged: Vec<&str> = all.iter().take(9).map(String::as_str).collect();
+        let named: Vec<&str> = judged[..8].iter().copied().chain(["u1"]).collect();
+        let scope = Scope {
+            judged: &judged,
+            unjudged: &["u1"],
+        };
+        let reach = Reach::servers(&named, scope);
+        assert_eq!(reach.line().as_str(), "9 servers");
+    }
+
+    /// A retire names the role of a held target as the target's `role` field writes it, with the delegation's ID for a
+    /// delegated record, and the scope that it applies on, for a target of each of the 4 roles at each kind of scope.
+    #[test]
+    fn a_retire_names_its_target_by_the_role_field_and_the_scope() {
+        const KEY: &str =
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICI+OYalsDd3TYHdxzNL/0fFGVr43RSulSl7xv1WDC+L";
+        const TENANT: &str = "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77";
+        let roles = [
+            ("tlmaccess-revoke-owner", "owner"),
+            ("tlmaccess-revoke-narrowing", "narrowing"),
+            ("tlmaccess-revoke-agent", "agent"),
+            ("tlmaccess-revoke-delegated", "delegated:ops"),
+        ];
+        let scopes = [
+            ("tenant", "every server of the tenant"),
+            ("server:web1", "the server web1"),
+        ];
+        for (namespace, role) in roles {
+            for (scope, words) in scopes {
+                let message = format!(
+                    r#"{{"add":[{{"key":"{KEY}"}}],"role":"{role}","scope":"{scope}","tenant":"{TENANT}","ts":1690000007}}"#
+                );
+                let held = Held::read(namespace, message.as_bytes(), Vec::new()).expect("a record");
+                let entry = named_entry(&held.record.add[0]);
+                let id = &held.id;
+                let want = format!(
+                    "A retire ends the record {id} of the role {role}, which applies on {words} and holds {}.",
+                    entry.as_str()
+                );
+                let got = retire_sentence(id, &held);
+                assert_eq!(got.as_str(), want, "{role} at {scope}");
+            }
+        }
+    }
+}

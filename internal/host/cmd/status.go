@@ -38,6 +38,9 @@ func status(ctx context.Context, e Env, args []string) error {
 	if err := noteDelegateConfig(ctx, e); err != nil {
 		note(e, "could not tell whether delegate.json is usable: %v", err)
 	}
+	if err := noteForked(ctx, e); err != nil {
+		note(e, "could not tell whether this server's policy follower is forked: %v", err)
+	}
 	l, err := e.Layout()
 	if err != nil {
 		return err
@@ -103,6 +106,26 @@ func noteDelegateConfig(ctx context.Context, e Env) error {
 	} else {
 		note(e, "%s on %s cannot be used (%v), so %s signs no agent certificates.", delegateconf.Name, en.Server, loadErr, en.Server)
 	}
+	return nil
+}
+
+// noteForked says, on standard error, when the coordinator serves another document as the policy version that this server's
+// follower holds, since the server then signs no agent certificates. A failure to tell is the caller's to report, and never
+// stops status.
+func noteForked(ctx context.Context, e Env) error {
+	st, err := state.Open(e.Paths.State(), e.Run, nil)
+	if err != nil {
+		return err
+	}
+	m, ok, err := st.PolicyMarker(ctx)
+	if err != nil || !ok || !m.Forked {
+		return err
+	}
+	en, err := st.Enrolment(ctx)
+	if err != nil {
+		return err
+	}
+	note(e, "the coordinator serves another document as the policy version that %s follows, so %s signs no agent certificates until it serves the same document again.", en.Server, en.Server)
 	return nil
 }
 

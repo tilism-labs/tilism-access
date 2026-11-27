@@ -88,11 +88,6 @@ func TestThePolicyPassRefusesMoreThanItsBudget(t *testing.T) {
 			write(t, f.path("inbox", PolicyPrefix+"b"), markerFile(t, 2))
 			write(t, f.path("inbox", PolicyPrefix+"c"), policyFile(t, 1))
 		}, 1, map[Reason]int{RefusedKind: 2}, 0},
-		{"a 4th file is removed unread", func(t *testing.T, f *fixture) {
-			for i, n := range []string{"a", "b", "c", "d"} {
-				write(t, f.path("inbox", PolicyPrefix+n), policyFile(t, uint64(i+1)))
-			}
-		}, 0, map[Reason]int{RefusedKind: 3}, 1},
 		{"2 policy files and 2 markers past the cap are all refused", func(t *testing.T, f *fixture) {
 			write(t, f.path("inbox", PolicyPrefix+"a"), policyFile(t, 1))
 			write(t, f.path("inbox", PolicyPrefix+"b"), policyFile(t, 2))
@@ -117,5 +112,15 @@ func TestThePolicyPassRefusesMoreThanItsBudget(t *testing.T) {
 					len(r.Items), r.Refused, r.Unread, err, len(f.names(t, "inbox")), c.items, c.refused, c.unread)
 			}
 		})
+	}
+}
+
+func TestThePolicyPassRefusesEveryItemWhenTheListingWasCut(t *testing.T) {
+	r := Result{Refused: map[Reason]int{}, More: true, Items: []wire.Envelope{
+		{Kind: wire.KindPolicy, Version: 1}, {Kind: wire.KindMarker, Head: 1},
+	}}
+	refuseExcessPolicy(&r)
+	if want := map[Reason]int{RefusedKind: 2}; len(r.Items) != 0 || !maps.Equal(r.Refused, want) {
+		t.Errorf("a cut listing kept %d items and refused %v, want none kept and %v", len(r.Items), r.Refused, want)
 	}
 }

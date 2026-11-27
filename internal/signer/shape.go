@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 
+	"github.com/tilism-labs/tilism-access/internal/signer/bundletie"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	"github.com/tilism-labs/tilism-access/pkg/hostreport"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
@@ -104,22 +105,10 @@ func checkHostKey(doc policydoc.Doc, k Document, seen map[string]bool) error {
 	if err != nil {
 		return fmt.Errorf("%w: a host key document: %w", ErrShape, err)
 	}
-	if err := checkOfPolicy(doc, "a host key document", kd.Tenant, kd.Host); err != nil {
+	if err := bundletie.CheckOfPolicy(doc, "a host key document", kd.Tenant, kd.Host); err != nil {
 		return err
 	}
 	return claimServer(seen, "host key document", kd.Host)
-}
-
-// checkOfPolicy holds a document, named what in the error, to be of the policy's tenant and for one of the policy's
-// servers. It is the 1 place that asks it of a bundle and of a host key document.
-func checkOfPolicy(doc policydoc.Doc, what, tenant, server string) error {
-	if tenant != doc.Tenant {
-		return fmt.Errorf("%w: %s is of tenant %q, and the policy is of %q", ErrShape, what, tenant, doc.Tenant)
-	}
-	if _, ok := doc.Hosts.Get(server); !ok {
-		return fmt.Errorf("%w: %s is for %q, which is not a server of the policy", ErrShape, what, server)
-	}
-	return nil
 }
 
 // claimServer records server in seen, and refuses it when an earlier document of the same kind is for it: a batch signs 1
@@ -132,39 +121,6 @@ func claimServer(seen map[string]bool, kind, server string) error {
 	return nil
 }
 
-// CheckBundleTie holds the grants document g to be the policy's: its tenant, its server and every field that the compile copies
-// from the policy, all but `version`, `previous`, `host_cert` and `host_cert_keep`. A host takes a bundle as its quorum, keys
-// and CA, so a value that the policy does not name is one that the owner never approved.
-func CheckBundleTie(doc policydoc.Doc, g bundle.Grants) error {
-	if err := checkOfPolicy(doc, "a bundle", g.Tenant, g.Server); err != nil {
-		return err
-	}
-	host, _ := doc.Hosts.Get(g.Server)
-	if name, bad := firstUntied([]tieField{
-		{"admin_keys", sameSet(values(g.AdminKeys), mapValues(doc.AdminKeys, func(k policydoc.AdminKey) string { return k.Key }))},
-		{"admin_threshold", g.AdminThreshold == doc.AdminThreshold},
-		{"recovery_keys", sameKeys(values(g.RecoveryKeys), doc.RecoveryKeys())},
-		{"read_keys", sameSet(values(g.ReadKeys), mapValues(doc.ReadKeys, func(k policydoc.ReadKey) string { return k.Key }))},
-		{"routine_ca", g.RoutineCA == doc.RoutineCA},
-		{"routine_ca_operator", g.RoutineCAOperator == doc.RoutineCAOperator},
-		{"narrowing_key", g.NarrowingKey == doc.NarrowingKey},
-		{"sync_keys", sameSet(values(g.SyncKeys), values(doc.SyncKeys))},
-		{"routine_sync_hours", g.RoutineSyncHours == doc.RoutineSyncHours},
-		{"break_glass", sameSet(values(g.BreakGlass), values(doc.BreakGlass))},
-		{"expires", g.Expires == doc.Expires},
-		{"root_account", g.RootAccount == host.RootAccount},
-		{"break_glass_account", g.BreakGlassAccount == wantBreakGlassAccount(doc, host)},
-	}); bad {
-		return fmt.Errorf("%w: a bundle's %s is not the policy's", ErrShape, name)
-	}
-	if err := tieDelegations(doc, g); err != nil {
-		return err
-	}
-	if err := tieRoles(doc, host, g); err != nil {
-		return err
-	}
-	if err := tieAgents(doc, g); err != nil {
-		return err
-	}
-	return tieLines(doc, g)
-}
+// CheckBundleTie holds the grants document g to be the policy's. The rule is [bundletie.Check], which the host links without this
+// package, and the error is [ErrShape].
+func CheckBundleTie(doc policydoc.Doc, g bundle.Grants) error { return bundletie.Check(doc, g) }

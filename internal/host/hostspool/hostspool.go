@@ -1,14 +1,14 @@
 //go:build unix
 
-// Package hostspool is the transport of tlmaccess-apply: what the inbox holds goes to verify, and what apply reports
-// goes to the outbox. It decides nothing about an object, which is verify's and the [Sink]'s, and opens no network
-// socket.
+// Package hostspool is the transport of tlmaccess-apply: what the inbox holds goes to verify, and what apply reports goes to
+// the outbox. It decides nothing about an object, which is verify's and the [Sink]'s, and opens no network socket.
 package hostspool
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"time"
 
 	"github.com/tilism-labs/tilism-access/internal/host/report"
@@ -46,6 +46,24 @@ type Sink interface {
 	// Sync is called for each decided proof: err is nil for a sync, [verify.ErrWithheld] for one that names another
 	// head, and [verify.ErrNotSync] for one not for this host, including a host that has applied no grants document.
 	Sync(ctx context.Context, proof bundle.SyncProof, err error) error
+	// Policy is called once for the second pass with what that pass read and what outbox/policy.json says, and says what
+	// policy.json is to say now. An error leaves policy.json as it is, so that sync asks again.
+	Policy(ctx context.Context, in PolicyIn) (PolicyOut, error)
+}
+
+// PolicyIn is what the second pass gives the sink. The version and head of Items are sync's labels, which nothing signs, and
+// HeldOK is false when the host has no outbox/policy.json or it does not decode.
+type PolicyIn struct {
+	Items  []wire.Envelope
+	Held   spool.PolicyHeld
+	HeldOK bool
+}
+
+// PolicyOut is what outbox/policy.json is to say. With Keep false the host follows no policy, and the transport removes the
+// file.
+type PolicyOut struct {
+	Held spool.PolicyHeld
+	Keep bool
 }
 
 // Tally counts objects by the outcome of their verdict, and by [Failed] for those that have none or whose verdict the
@@ -100,20 +118,63 @@ func newPulled(res spool.Result) Pulled {
 	return Pulled{Inbox: res, Grants: Tally{}, Records: Tally{}, Syncs: Tally{}}
 }
 
-// Pull writes sync's config, drains the inbox and delivers what it held ([Transport.Deliver]). The caller holds apply's
-// state lock for the whole run, since Pull writes etc/sync.json outside the reports lock and [Transport.Tidy]'s sweep
-// would otherwise remove its temporary file.
+func addCounts(into *spool.Result, from spool.Result) {
+	if into.Refused == nil {
+		into.Refused = map[spool.Reason]int{}
+	}
+	for why, n := range from.Refused {
+		into.Refused[why] += n
+	}
+	into.Unread += from.Unread
+	into.Left += from.Left
+	into.More = into.More || from.More
+}
+
+// Pull writes sync's config, drains the inbox, delivers what it held ([Transport.Deliver]) and then runs the second pass
+// over the policy files and the marker, so that no policy file stays in the inbox and holds sync's later batches off. The
+// caller holds apply's state lock for the whole run, since Pull writes etc/sync.json outside the reports lock and
+// [Transport.Tidy]'s sweep would otherwise remove its temporary file.
 func (t *Transport) Pull(ctx context.Context, now time.Time, cfg spool.SyncConfig, sink Sink) (Pulled, error) {
 	var errs []error
 	if err := t.sp.WriteSyncConfig(cfg); err != nil {
 		errs = append(errs, err)
 	}
+	p, err := t.firstPass(ctx, now, sink)
+	counted, perr := t.policyPass(ctx, sink)
+	addCounts(&p.Inbox, counted)
+	return p, errors.Join(append(errs, err, perr)...)
+}
+
+// firstPass is the first drain and its delivery, and returns only what is counted, so that nothing the pass read is live
+// once it returns.
+func (t *Transport) firstPass(ctx context.Context, now time.Time, sink Sink) (Pulled, error) {
 	res, err := t.sp.Drain(t.build)
 	if err != nil {
-		return newPulled(res), errors.Join(append(errs, err)...)
+		return newPulled(res), err
 	}
-	p, err := t.Deliver(ctx, now, res, sink)
-	return p, errors.Join(append(errs, err)...)
+	return t.Deliver(ctx, now, res, sink)
+}
+
+// policyPass writes outbox/policy.json last, after everything that the sink did, and only when it differs from the file. A
+// sink that fails leaves it as it was, which sync reads as not yet kept and asks for again.
+func (t *Transport) policyPass(ctx context.Context, sink Sink) (spool.Result, error) {
+	res, err := t.sp.DrainPolicy(t.build)
+	items := res.Items
+	res.Items = nil
+	if err != nil {
+		return res, err
+	}
+	held, herr := t.sp.PolicyHeld()
+	out, err := sink.Policy(ctx, PolicyIn{Items: items, Held: held, HeldOK: herr == nil})
+	switch {
+	case err != nil:
+		return res, err
+	case out.Keep && (herr != nil || out.Held != held):
+		return res, t.sp.WritePolicyHeld(out.Held)
+	case !out.Keep && !errors.Is(herr, fs.ErrNotExist):
+		return res, t.sp.RemovePolicyHeld()
+	}
+	return res, nil
 }
 
 // Deliver gives the objects of res to the sink in 3 stages: grants documents, then revocation records, then sync proofs,

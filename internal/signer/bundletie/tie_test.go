@@ -1,4 +1,4 @@
-package signer
+package bundletie
 
 import (
 	"errors"
@@ -90,9 +90,9 @@ func tieRulesGrants(t *testing.T) bundle.Grants {
 	return g
 }
 
-// tiedErr is what CheckBundleTie says of g once g is read back from the bytes that the rules of the format accept. A
-// document that the format refuses fails the test, except for a row that tests the tie's own guard for a caller that
-// skipped the format.
+// tiedErr is what Check says of g once g is read back from bytes that the rules of the format accept. A document that the
+// format refuses fails the test, unless the row is for a caller that skipped the format, because it would prove nothing
+// about the tie.
 func tiedErr(t *testing.T, doc policydoc.Doc, g bundle.Grants, skipFormat bool) error {
 	t.Helper()
 	if !skipFormat {
@@ -102,11 +102,9 @@ func tiedErr(t *testing.T, doc policydoc.Doc, g bundle.Grants, skipFormat bool) 
 		}
 		g, _ = draft.DraftGrants()
 	}
-	return CheckBundleTie(doc, g)
+	return Check(doc, g)
 }
 
-// Each row changes 1 thing of a document that the compile writes, as a `tilism` that an attacker controls would, and the
-// row's error text names the guard that refuses it.
 func TestTheBundleTieHoldsTheDelegationsRolesAgentsAndAccountsToThePolicys(t *testing.T) {
 	deploy := func(g bundle.Grants) bundle.Delegation { d, _ := g.Delegations.Get("deploy"); return d }
 	otherDelegation := func(hosts string, accounts ...string) bundle.Delegation {
@@ -243,8 +241,8 @@ func TestTheBundleTieHoldsTheDelegationsRolesAgentsAndAccountsToThePolicys(t *te
 	}
 }
 
-// This fails until the author of a new bundle.Grants field says whether CheckBundleTie holds it, because a field that no
-// one classified is one that a compromised `tilism` can set without the owner's approval showing it.
+// A field that no one classified is one that a compromised `tilism` can set without the owner's approval showing it. So
+// this fails until the field's author says whether the compile copies it from the policy.
 func TestEveryFieldOfAGrantsDocumentIsTiedOrNamedAsNotTied(t *testing.T) {
 	tied := []string{"tenant", "server", "expires", "admin_keys", "admin_threshold", "recovery_keys", "read_keys", "routine_ca", "routine_ca_operator",
 		"narrowing_key", "sync_keys", "routine_sync_hours", "break_glass", "root_account", "break_glass_account", "agents", "delegations", "roles"}

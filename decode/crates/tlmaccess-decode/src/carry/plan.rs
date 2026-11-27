@@ -1,6 +1,6 @@
 //! What a change that drops a key that signs records lists, and what of it the owner's records sign again: the port of
-//! `pkg/bundle`'s `PlanCarry` (carry.go, carryrun.go) with its `Clock` zero, as a helper leaves it (revocation.md,
-//! "What the owner's tool does", step 2), so no record is spent and every entry counts.
+//! the carry planner of `pkg/bundle` (carry.go, carryrun.go) with its clock at zero, as a helper leaves it
+//! (revocation.md, "What the owner's tool does", step 2), so no record is spent and every entry counts.
 
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
@@ -21,7 +21,7 @@ const SERVER_RECORDS: usize = 200_000;
 /// The most keys that a change drops: 16 admin keys, 16 read keys and the narrowing key.
 const MAX_DROPPED: usize = 2 * 16 + 1;
 
-/// 1 server of the tenant, as the carry knows it (Go's `CarryServer`).
+/// 1 server of the tenant, as the carry knows it.
 #[derive(Clone, Copy, Debug)]
 pub struct CarryServer<'a> {
     pub name: &'a str,
@@ -33,7 +33,7 @@ pub struct CarryServer<'a> {
     pub next: Option<&'a grants::Doc>,
 }
 
-/// Everything that [`plan`] reads (Go's `CarryInput` with no clock).
+/// Everything that [`plan`] reads, with no clock.
 #[derive(Debug)]
 pub struct CarryInput<'a> {
     pub change: CarryChange<'a>,
@@ -73,9 +73,9 @@ pub enum CarryReason<'a> {
 /// servers hold 1 list between them, and a plan's size grows with its records and items, not with items times servers.
 pub type Servers<'a> = Arc<[&'a str]>;
 
-/// What the carry decides of 1 entry or 1 retire of a listed record (Go's `Verdict`). It has no default, because an
-/// empty one would read as carried, where Go's zero `Verdict` reads as not carried: every verdict is built with its
-/// reason.
+/// What the carry decides of 1 entry or 1 retire of a listed record. It has no default, because an empty
+/// one would read as carried, where the zero verdict of the Go code reads as not carried: every verdict is built with
+/// its reason.
 ///
 /// Its server sets are shared. Every verdict of a record that is carried, or acted on every server that it could
 /// have, holds its record's list, and only 1 that acted on some of those servers holds a list of its own.
@@ -138,8 +138,8 @@ impl DroppedRecord<'_> {
 }
 
 /// The records that the change of `input` lists, in ascending ID order, with their case and whether each entry and
-/// retire is carried and where, by the rules of Go's `PlanCarry` (carry.go:200-237) with no clock, so the owner's tool
-/// and a helper's check 4 agree. The bounds are read first, and input that shows nothing to carry lists none.
+/// retire is carried and where, by the rules of the Go carry planner (carry.go:200-237) with no clock, so the owner's
+/// tool and a helper's check 4 agree. The bounds are read first, and input that shows nothing to carry lists none.
 ///
 /// # Errors
 ///
@@ -152,7 +152,7 @@ pub fn plan<'a>(input: &CarryInput<'a>) -> Result<Vec<DroppedRecord<'a>>, CarryF
 }
 
 /// Refuses more servers than 2 policies hold, and more records, or pairs, than a coordinator stores for that many
-/// servers and at least 1 (Go's `checkCarryBounds`), since the spec caps only each server's total.
+/// servers and at least 1, since the spec caps only each server's total.
 pub(super) fn check_bounds(servers: usize, records: usize) -> Result<(), CarryFault> {
     if servers > MAX_CARRY_SERVERS {
         Err(CarryFault::Limit("more servers than 2 policies hold"))
@@ -246,7 +246,7 @@ impl<'a> Server<'a> {
     }
 }
 
-/// A judged server of a listed record's scope (Go's `judgedServer`): its judges, the record as head's document counts
+/// A judged server of a listed record's scope: its judges, the record as head's document counts
 /// it, which is `None` on a server that only next holds, and whether step 1 skips the record there. A skipped server is
 /// still judged, because a helper is never sent the owner's own retire of a listed record.
 struct OnServer<'r, 'a> {
@@ -265,7 +265,7 @@ struct Ended<'a> {
     under_head: HashSet<&'a str>,
 }
 
-/// 1 run of [`plan`] (Go's `carryRun`).
+/// 1 run of [`plan`].
 struct Run<'i, 'a> {
     input: &'i CarryInput<'a>,
     tenant: &'a str,
@@ -387,7 +387,7 @@ impl<'i, 'a> Run<'i, 'a> {
     /// The case of a record that a dropped key of its own role signed, by next, or `None` for any other record and one
     /// that keeps full support (revocation.md, "The 2 cases"). It is priced by next's document of each server of next
     /// in its scope, by next's projection once, blind, for the servers that lack one, and by next's projection alone
-    /// when no server of next is in its scope (Go's `nextPricers`).
+    /// when no server of next is in its scope.
     fn case_of(&self, held: &Held) -> Option<CarryCase> {
         if !self.input.change.signed_by_dropped(held) {
             return None;
@@ -771,7 +771,7 @@ impl<'a> Group<'a> {
     }
 }
 
-/// Whether an entry of a record that `judge` counted acted by its document (Go's `scope.acts`): a key of its role signed
+/// Whether an entry of a record that `judge` counted acted by its document: a key of its role signed
 /// it, since a host keeps no copy of a record that none signed, its role may revoke the entry there, and render does
 /// not skip it. It judges the entry alone, since a host never demotes a record that it admitted.
 fn acts(judge: &Judge<'_>, role: &HeldRole, counted: Counted, shape: &Shape) -> bool {

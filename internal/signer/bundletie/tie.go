@@ -1,4 +1,4 @@
-package signer
+package bundletie
 
 import (
 	"fmt"
@@ -46,9 +46,9 @@ func wantBreakGlassAccount(doc policydoc.Doc, host policydoc.Host) string {
 	return host.OwnerAccount()
 }
 
-// tieDelegations holds each delegation of g to be one that the policy gave for g's server alone. Without this check a
-// delegation that the policy never gave, or gave for another server, would be signed under the owner's approval of this
-// server's name.
+// tieDelegations holds each delegation of g to be a delegation of the policy that covers g's server, written for that
+// server alone. Without it a delegation that the policy never gave, or gave for another server, would be signed under the
+// owner's approval of this server's name.
 func tieDelegations(doc policydoc.Doc, g bundle.Grants) error {
 	for e := range g.Delegations.All() {
 		want, ok := doc.Delegations.Get(e.Name)
@@ -73,9 +73,8 @@ func tieDelegations(doc policydoc.Doc, g bundle.Grants) error {
 	return nil
 }
 
-// tieRoles holds each role of g to be a role of the policy, in the version that host uses: its own where its host object
-// has one and the global role otherwise. A role that the host's object alone names is no role of the policy, so it is
-// refused.
+// tieRoles holds each role of g to be a role of the policy in the version that host uses, its own where its host object
+// has one and the global role otherwise. A role that the host's object alone names is refused.
 func tieRoles(doc policydoc.Doc, host policydoc.Host, g bundle.Grants) error {
 	version := map[string]policydoc.Role{}
 	for r := range doc.RolesOn(host) {
@@ -126,7 +125,8 @@ func tieAgents(doc policydoc.Doc, g bundle.Grants) error {
 }
 
 // tieLines holds each bounded line of g that a delegation's CA signs for to a command that the policy's delegation allows,
-// since sshd cannot see a certificate's commands. A line of a CA that is no delegation of the policy is refused.
+// since the host holds the delegate to those commands only through its lines. A line of a CA that is no delegation of the
+// policy is refused.
 func tieLines(doc policydoc.Doc, g bundle.Grants) error {
 	for a := range g.Accounts.All() {
 		for _, l := range a.Value.Bounded.All() {
@@ -150,8 +150,9 @@ func sameSet(a, b []string) bool {
 	return slices.Equal(slices.Compact(slices.Sorted(slices.Values(a))), slices.Compact(slices.Sorted(slices.Values(b))))
 }
 
-// sameKeys reports whether the key lines a and b hold the same keys as sets, each by its wire form, so a comment does
-// not tell 2 lines apart. A line that is not exactly 1 key ties with nothing.
+// sameKeys reports whether key lines a and b hold the same keys as sets, by wire form, so a comment does not tell them
+// apart. A line that is not exactly 1 key ties with nothing, so a bundle that skipped [bundle.ParseDraft]'s check of
+// its lines is refused here.
 func sameKeys(a, b []string) bool {
 	ea, okA := wireForms(a)
 	eb, okB := wireForms(b)

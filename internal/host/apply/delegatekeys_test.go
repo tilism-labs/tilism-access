@@ -2,7 +2,9 @@ package apply
 
 import (
 	"context"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -74,19 +76,53 @@ func TestTheRunThatEndsAChangeDropsTheDelegateKeysOnlyTheDocumentItLeftNamed(t *
 			if c.window {
 				o.ConfirmWithin = time.Hour
 			}
-			_, _, err = r.apply(o, r.doc(2, hash(first), delegatingTo(t, keys.Keys[1].Pub), "ops", "dev"))
+			_, rep, err := r.apply(o, r.doc(2, hash(first), delegatingTo(t, keys.Keys[1].Pub), "ops", "dev"))
 			must(t, err)
 			if h := r.held(); h.record != c.window {
 				t.Fatalf("a change waits: %v, want %v", h.record, c.window)
 			}
+			before := []int{0, 1, 2}[:c.keys]
 			if c.window {
 				r.keysAre(keys, "while the change waits:", c.whileWaiting)
+				before = c.whileWaiting
 			}
 			if c.then != nil {
-				_, err = r.oneShotWith(c.trigger, c.then)
+				rep, err = r.oneShotWith(c.trigger, c.then)
 				must(t, err)
 			}
 			r.keysAre(keys, "at the end:", c.want)
+			var want []string
+			for _, i := range before {
+				if !slices.Contains(c.want, i) {
+					want = append(want, delegatekey.Fingerprint(keys.Keys[i].Pub))
+				}
+			}
+			if line := "the run destroyed 1 delegate keys that no document names, by fingerprint: " + strings.Join(want, ", "); !slices.Contains(rep.Dangers, line) {
+				t.Errorf("the run's dangers are %q, want the line %q", rep.Dangers, line)
+			}
 		})
+	}
+}
+
+func TestAPruneThatFailsToWriteSaysWhichKeysItMayHaveDestroyed(t *testing.T) {
+	r := newRig(t)
+	r.enrol()
+	keys := madeKeys(t, 2)
+	first := r.doc(1, "", delegatingTo(t, keys.Keys[0].Pub), "ops")
+	_, _, err := r.apply(Options{}, first)
+	must(t, err)
+	must(t, r.store().SetDelegateKeys(t.Context(), keys))
+	r.writeFail = func(path string) error {
+		if filepath.Base(path) == "delegate-keys.json" {
+			return errFailed
+		}
+		return nil
+	}
+	_, rep, err := r.apply(Options{}, r.doc(2, hash(first), delegatingTo(t, keys.Keys[1].Pub), "ops", "dev"))
+	must(t, err)
+	want := "the prune of 1 delegate keys that no document names failed while it wrote the keys that remain, so these may be destroyed already, by fingerprint: " +
+		delegatekey.Fingerprint(keys.Keys[0].Pub)
+	if !slices.ContainsFunc(rep.Dangers, func(d string) bool { return strings.HasPrefix(d, want) }) {
+		t.Errorf("the run's dangers are %q, want a line that starts %q", rep.Dangers, want)
 	}
 }

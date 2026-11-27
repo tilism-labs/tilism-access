@@ -90,6 +90,15 @@ func grantsFor(t testing.TB, tenant, server string) bundle.Grants {
 	}
 }
 
+func entriesOf[V any](t testing.TB, pairs ...canon.Entry[V]) canon.Entries[V] {
+	t.Helper()
+	e, err := canon.NewEntries(pairs...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
 func bundleOf(t testing.TB, g bundle.Grants) Document {
 	t.Helper()
 	_, raw, err := bundle.NewGrantsDraft(g)

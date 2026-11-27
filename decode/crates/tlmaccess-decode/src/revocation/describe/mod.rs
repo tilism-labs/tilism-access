@@ -19,9 +19,11 @@
 //! conversion here goes through [`refuse`] and the functions that judge return a [`Fault`].
 
 mod agent;
+mod ends;
 mod entry;
 mod owner;
 
+pub(crate) use ends::{Headlines, RETIRE_LEAD, Reach, Scope, retire_sentence, who_and_what};
 pub(crate) use entry::named as named_entry;
 
 use super::authority::Authority;

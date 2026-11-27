@@ -173,7 +173,8 @@ func (s *Spool) Drain(build string) (Result, error) {
 
 // DrainPolicy is the second pass, by [Spool.Drain]'s rules over the entries that start with [PolicyPrefix], with its
 // own budget of 2 policy files, 1 marker and [wire.PolicyRunBytes]. Over that budget it refuses every file of the
-// overfull kind, so nothing is chosen by directory order. When it removed a file unread, it refuses every file it read.
+// overfull kind, so nothing is chosen by directory order. When it removed a file unread or the listing was cut at its
+// cap, it refuses every file it read.
 func (s *Spool) DrainPolicy(build string) (Result, error) {
 	r, err := s.drain(policyPass, build, limits{wire.PolicyFiles + wire.MaxMarkers, wire.PolicyRunBytes, maxEntries, maxWalk})
 	if err != nil {
@@ -183,11 +184,34 @@ func (s *Spool) DrainPolicy(build string) (Result, error) {
 	return r, nil
 }
 
-// refuseExcessPolicy drops every item of r when the pass removed a file unread, and otherwise every policy file when
-// there are more than [wire.PolicyFiles] or 2 share a version, and every marker when there is more than 1. Each is
-// counted as a kind refusal.
+// DropPolicyInbox removes, unread, every inbox entry that starts with [PolicyPrefix] and makes the removal durable. It is
+// an error when an entry could not be removed or the listing was cut, since a marker that stays would be taken as an answer
+// to a policy that the host no longer follows.
+func (s *Spool) DropPolicyInbox() error {
+	names, more, err := listNames(s.inbox, maxEntries)
+	if err != nil {
+		return err
+	}
+	walk, left := maxWalk, 0
+	for _, name := range names {
+		if strings.HasPrefix(name, PolicyPrefix) && !removeTree(s.inbox, name, s.inboxDev, 0, &walk) {
+			left++
+		}
+	}
+	switch {
+	case left > 0:
+		return fmt.Errorf("spool: %d policy entries of the inbox could not be removed", left)
+	case more:
+		return errors.New("spool: the inbox holds more entries than 1 listing, so its policy entries may not all be removed")
+	}
+	return syncDirFD(s.inbox, "inbox")
+}
+
+// refuseExcessPolicy drops every item of r when the pass removed a file unread or the listing was cut (r.More), and
+// otherwise every policy file when there are more than [wire.PolicyFiles] or 2 share a version, and every marker when
+// there is more than 1. Each is counted as a kind refusal.
 func refuseExcessPolicy(r *Result) {
-	if r.Unread > 0 {
+	if r.Unread > 0 || r.More {
 		for range r.Items {
 			r.Refused[RefusedKind]++
 		}

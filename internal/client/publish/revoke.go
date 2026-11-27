@@ -194,7 +194,7 @@ func (r revocation) revokeAgent(ctx context.Context, name string) error {
 	}
 	say(r.p.Admin.Out, "%s The same entries go as an owner record, which has no cap and takes 1 touch.\n", why)
 	rev.Role = "owner"
-	rec, err := r.signed(ctx, bundle.KindRevokeOwner, bundle.NamespaceRevokeOwner, rev, r.signAsOwner(ctx))
+	rec, err := r.signed(ctx, bundle.KindRevokeOwner, bundle.NamespaceRevokeOwner, rev, r.signAsOwner(ctx, nil))
 	if err != nil {
 		return err
 	}
@@ -360,11 +360,18 @@ func (r revocation) signed(ctx context.Context, kind bundle.Kind, namespace stri
 	return record{entry: &commonv1.Entry{Object: msg, Sigs: [][]byte{sig}}, parsed: parsed, kept: kept}, nil
 }
 
-func (r revocation) signAsOwner(ctx context.Context) func(msg []byte) ([]byte, error) {
+// signAsOwner signs a record of the owner namespace through the gate. named are the canonical bytes of the records that msg
+// retires, which [gate.Gate.SignRecord] has the owner see. A caller that leaves named out of a record that holds a retire
+// gets [gate.ErrUseSignRecord] and nothing is signed.
+func (r revocation) signAsOwner(ctx context.Context, named [][]byte) func(msg []byte) ([]byte, error) {
 	return func(msg []byte) ([]byte, error) {
 		g, err := r.p.Admin.SigningGate(ctx, *r.s)
 		if err != nil {
 			return nil, err
+		}
+		if len(named) > 0 {
+			say(r.p.Admin.Err, "Touch your key to sign the revocation.\n")
+			return g.SignRecord(msg, named)
 		}
 		if err := g.Register(bundle.NamespaceRevokeOwner, msg); err != nil {
 			return nil, err
@@ -530,7 +537,7 @@ func (p Publisher) RevokeCert(ctx context.Context, serial uint64) error {
 		}
 		doc := r.head.Doc()
 		rev := bundle.Revocation{Tenant: doc.Tenant, Role: "owner", Scope: "tenant", TS: uint64(now.Unix()), Add: bundle.NewList(targets...)} //nolint:gosec // G115: the clock is after 1970
-		rec, err := r.signed(ctx, bundle.KindRevokeOwner, bundle.NamespaceRevokeOwner, rev, r.signAsOwner(ctx))
+		rec, err := r.signed(ctx, bundle.KindRevokeOwner, bundle.NamespaceRevokeOwner, rev, r.signAsOwner(ctx, nil))
 		if err != nil {
 			return err
 		}
