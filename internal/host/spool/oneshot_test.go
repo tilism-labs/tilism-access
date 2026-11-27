@@ -27,6 +27,9 @@ func TestForgetPostedRemovesTheReportsAndSyncsCursorsAndNothingElse(t *testing.T
 	for _, name := range []string{PostedLoginsName, PostedClaimsName} {
 		write(t, f.path("sync", name), []byte("3"))
 	}
+	if err := sp.WritePolicyHeld(PolicyHeld{Version: 2}); err != nil {
+		t.Fatal(err)
+	}
 	write(t, f.path("outbox", LoginsDir, "notes"), []byte("not a report"))
 	for _, release := range []bool{true, false} {
 		if err := sp.WriteRecord(record(t, "a record")); err != nil {
@@ -46,6 +49,9 @@ func TestForgetPostedRemovesTheReportsAndSyncsCursorsAndNothingElse(t *testing.T
 		if got := f.names(t, dir); !slices.Equal(got, want) {
 			t.Errorf("%s holds %q, want %q", dir, got, want)
 		}
+	}
+	if _, err := os.Stat(f.path("outbox", PolicyName)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("outbox/%s is still there: %v", PolicyName, err)
 	}
 	if _, err := os.Stat(f.path("state", noncesName)); err != nil {
 		t.Errorf("the nonce file went too: %v", err)

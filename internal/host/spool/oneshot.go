@@ -27,12 +27,11 @@ func (s *Spool) LastApplied() (wire.Sealed, error) {
 	return readSealed(s.outbox, AppliedName, s.l.RootUID)
 }
 
-// ForgetPosted removes the outbox's reports and sync's posted cursors for a host whose reports go to another tenant from now on, and returns
-// how many login, claim and record files it removed. The caller holds the state lock and changes etc/sync.json only after this returns, so
-// sync never posts what is left under the new tenant. Each directory is synced after its removals, so a crash never brings a removed report
-// back.
+// ForgetPosted removes the outbox's reports, policy.json and sync's posted cursors for a host whose reports go to another tenant from now on, and returns
+// how many login, claim and record files it removed. The caller holds the state lock and changes etc/sync.json only after this returns, so sync never
+// posts what is left under the new tenant. Each directory is synced after its removals, so a crash never brings a removed report back.
 func (s *Spool) ForgetPosted() (int, error) {
-	errs := []error{unlinkFile(s.outbox, AppliedName), syncDirFD(s.outbox, "outbox")}
+	errs := []error{unlinkFile(s.outbox, AppliedName), unlinkFile(s.outbox, PolicyName), syncDirFD(s.outbox, "outbox")}
 	removed := 0
 	for _, dir := range []string{LoginsDir, ClaimsDir, RecordsDir} {
 		n, err := s.forgetReports(dir, maxListing)

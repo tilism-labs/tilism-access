@@ -1,6 +1,11 @@
 package policydoc
 
-import "github.com/tilism-labs/tilism-access/pkg/bundle"
+import (
+	"iter"
+	"time"
+
+	"github.com/tilism-labs/tilism-access/pkg/bundle"
+)
 
 // DroppedSigningKeys are the keys that head lists in admin_keys, read_keys or narrowing_key and that next does not list in
 // the same field in the same encoding, with the roles "owner", "agent" and "narrowing", in that order. The comparison is by
@@ -10,6 +15,34 @@ func DroppedSigningKeys(head, next Doc) []bundle.DroppedKey {
 	out := droppedFrom("owner", adminLines(head), adminLines(next))
 	out = append(out, droppedFrom("agent", readLines(head), readLines(next))...)
 	return append(out, droppedFrom("narrowing", narrowingLines(head), narrowingLines(next))...)
+}
+
+// DroppedDelegateKeys are the keys of head's delegations that the delegation of that ID in next does not list in the same
+// encoding, each with the role "delegated:<id>". The comparison is [DroppedSigningKeys]'s, so a key rewritten as its FIDO
+// twin is dropped, and [bundle.PlanCarry] refuses a change that drops one with [bundle.ErrInvalid].
+func DroppedDelegateKeys(head, next Doc) []bundle.DroppedKey {
+	var out []bundle.DroppedKey
+	for e := range head.Delegations.All() {
+		kept, _ := next.Delegations.Get(e.Name)
+		out = append(out, droppedFrom(bundle.DelegatedRole(e.Name), delegateLines(e.Value), delegateLines(kept))...)
+	}
+	return out
+}
+
+func delegateLines(d Delegation) []string {
+	lines := make([]string, 0, d.Keys.Len())
+	for _, k := range d.Keys.All() {
+		lines = append(lines, k)
+	}
+	return lines
+}
+
+// ListDroppedRecords is [bundle.ListDroppedRecords] under next's keys, by the projection that [CheckPolicyRecord] judges
+// with. The caller MUST verify each record of recs again under next's keys of its role and the keys of dropped and give
+// those as its Signers, because the coordinator's stored Signers lack a key that joined the role later, so listing by
+// them retires a record that next's keys also signed.
+func ListDroppedRecords(next Doc, dropped []bundle.DroppedKey, recs iter.Seq2[bundle.Stored, error], clock time.Time, fn func(bundle.ListedRecord) bool, skip func(bundle.SkippedRecord)) error {
+	return bundle.ListDroppedRecords(roleKeys(next), dropped, recs, clock, fn, skip)
 }
 
 // CarryFor is what the carry reads of the change from head to next: the tenant, the keys that the change drops

@@ -12,13 +12,18 @@ import (
 // Kind is an envelope's kind. Routing comes only from this field of a decoded envelope, never from a file name.
 type Kind string
 
-// The 3 kinds of a spool file. A sync proof's payload and signature are carried as the 1 object and 1 signature of a
-// signed object, so every kind has the same shape after Parse.
+// The 5 kinds of a spool file. A sync proof's payload and signature are carried as the 1 object and 1 signature of a
+// signed object, so every kind that has an object has the same shape after Parse.
 const (
 	KindGrants     Kind = "grants"
 	KindRevocation Kind = "revocation"
 	KindSync       Kind = "sync"
+	KindPolicy     Kind = "policy"
+	KindMarker     Kind = "marker"
 )
+
+// InPolicyPass is whether only the second drain pass reads files of kind k. A push carries neither of the 2 kinds.
+func (k Kind) InPolicyPass() bool { return k == KindPolicy || k == KindMarker }
 
 // The formats' own numbers, which the caps below are built from. pkg/proto/common/v1 holds the same ones but cannot be
 // imported here (it brings protobuf into apply), so a test holds each to it.
@@ -50,6 +55,16 @@ const (
 	GrantsCap = (maxGrantsObject+2)/3*4 + MaxSigs*((maxSig+2)/3*4+sigFrame) + frame
 	RecordCap = (maxRecordObject+2)/3*4 + MaxSigs*((maxSig+2)/3*4+sigFrame) + frame
 	SyncCap   = (maxProofObject+2)/3*4 + (maxProofSig+2)/3*4 + sigFrame + frame
+	PolicyCap = GrantsCap + len(`,"version":`) + len("9007199254740991")
+	MarkerCap = 512
+)
+
+// The second drain pass's limits, outside the first pass's MaxFiles and MaxRunBytes: at most PolicyFiles policy files
+// and MaxMarkers marker, which are PolicyRunBytes together when every file is at its cap.
+const (
+	PolicyFiles    = 2
+	MaxMarkers     = 1
+	PolicyRunBytes = PolicyFiles*PolicyCap + MaxMarkers*MarkerCap
 )
 
 // Cap is the most bytes a file of kind k may have, and 0 for a kind that does not exist.
@@ -61,17 +76,24 @@ func Cap(k Kind) int {
 		return RecordCap
 	case KindSync:
 		return SyncCap
+	case KindPolicy:
+		return PolicyCap
+	case KindMarker:
+		return MarkerCap
 	}
 	return 0
 }
 
 // Envelope is a decoded v1 spool file: Object is the signed bytes, exactly as they were signed, and Sigs are the
-// armored signatures over them.
+// armored signatures over them. Version, which only a policy file carries, is a label that nothing signs.
 type Envelope struct {
-	Build  string
-	Kind   Kind
-	Object []byte
-	Sigs   [][]byte
+	Build   string
+	Kind    Kind
+	Object  []byte
+	Sigs    [][]byte
+	Version uint64
+	Head    uint64
+	Gone    bool
 }
 
 // ErrEnvelope wraps every reason a file is not a v1 envelope. When canon refused the bytes, its sentinel is wrapped too.
@@ -81,7 +103,8 @@ func bad(format string, a ...any) error {
 	return fmt.Errorf("%w: %s", ErrEnvelope, fmt.Sprintf(format, a...))
 }
 
-// The kinds share 1 body type, because canon has no union, and Parse holds each kind to the fields it needs.
+// The kinds share 1 body type, because canon has no union, and Parse holds each kind to the fields it needs. canon refuses
+// a gone of false, and a head or version of 0, since each is left out when empty.
 type wireEnvelope struct {
 	Body  wireBody `bundle:"body"`
 	Build string   `bundle:"build"`
@@ -90,19 +113,49 @@ type wireEnvelope struct {
 }
 
 type wireBody struct {
-	Object string   `bundle:"object,omitempty"`
-	Proof  string   `bundle:"proof,omitempty"`
-	Sig    string   `bundle:"sig,omitempty"`
-	Sigs   []string `bundle:"sigs,omitempty"`
+	Gone    bool     `bundle:"gone,omitempty"`
+	Head    uint64   `bundle:"head,omitempty"`
+	Object  string   `bundle:"object,omitempty"`
+	Proof   string   `bundle:"proof,omitempty"`
+	Sig     string   `bundle:"sig,omitempty"`
+	Sigs    []string `bundle:"sigs,omitempty"`
+	Version uint64   `bundle:"version,omitempty"`
 }
 
-// envelopeLimits are canon's caps for an envelope of any kind. The depth is the schema's own (the envelope, its body
-// and the signature list), so a document nested deeper is refused whatever it says.
-var envelopeLimits = canon.Limits{MaxBytes: GrantsCap, MaxDepth: 3, MaxKey: 6, MaxString: GrantsCap, MaxEntries: MaxSigs,
-	MaxValues: 8 + MaxSigs, MaxHeld: GrantsCap + 128<<10}
+// envelopeLimits are canon's caps for an envelope of any kind, which are those of the largest, a policy file. The depth
+// is the schema's own (the envelope, its body and the signature list), so a document nested deeper is refused whatever
+// it says.
+var envelopeLimits = canon.Limits{MaxBytes: PolicyCap, MaxDepth: 3, MaxKey: 7, MaxString: PolicyCap, MaxEntries: MaxSigs,
+	MaxValues: 8 + MaxSigs, MaxHeld: PolicyCap + 128<<10}
+
+// checkBody holds the body b of a file of kind k to the fields of that kind and no others.
+func checkBody(k Kind, b wireBody) error {
+	switch k {
+	case KindSync:
+		if b.Proof == "" || b.Sig == "" || b.Object != "" || len(b.Sigs) != 0 || b.Version != 0 || b.Head != 0 || b.Gone {
+			return bad("a sync body is exactly proof and sig")
+		}
+	case KindMarker:
+		if b.Object != "" || b.Proof != "" || b.Sig != "" || len(b.Sigs) != 0 || b.Version != 0 || (b.Head != 0) == b.Gone {
+			return bad("a marker body is exactly 1 of head and gone")
+		}
+	case KindPolicy:
+		if b.Object == "" || b.Proof != "" || b.Sig != "" || b.Version == 0 || b.Head != 0 || b.Gone {
+			return bad("a policy body is an object, a version and optional sigs")
+		}
+	case KindGrants, KindRevocation:
+		if b.Object == "" || b.Proof != "" || b.Sig != "" || b.Version != 0 || b.Head != 0 || b.Gone {
+			return bad("a %s body is an object and optional sigs", k)
+		}
+	default:
+		return bad("unknown kind")
+	}
+	return nil
+}
 
 // Parse decodes a spool file, accepting only canon's canonical form (what Encode writes), the fields of its kind and no
-// others, and the file cap of its kind. It does not look at the object.
+// others, and the file cap of its kind. It does not look at the object, and it takes a policy file's version and a
+// marker's head as labels that nothing signs.
 func Parse(raw []byte) (Envelope, error) {
 	var w wireEnvelope
 	if _, err := canon.Decode(raw, envelopeLimits, &w); err != nil {
@@ -119,16 +172,17 @@ func Parse(raw []byte) (Envelope, error) {
 	case w.Build == "" || len(w.Build) > MaxBuild:
 		return Envelope{}, bad("a build ID of %d bytes, not 1 to %d", len(w.Build), MaxBuild)
 	}
+	if err := checkBody(k, w.Body); err != nil {
+		return Envelope{}, err
+	}
+	e := Envelope{Build: w.Build, Kind: k, Version: w.Body.Version, Head: w.Body.Head, Gone: w.Body.Gone}
+	if k == KindMarker {
+		return e, nil
+	}
 	object, sigs := w.Body.Object, w.Body.Sigs
 	if k == KindSync {
-		if w.Body.Proof == "" || w.Body.Sig == "" || object != "" || len(sigs) != 0 {
-			return Envelope{}, bad("a sync body is exactly proof and sig")
-		}
 		object, sigs = w.Body.Proof, []string{w.Body.Sig}
-	} else if object == "" || w.Body.Proof != "" || w.Body.Sig != "" {
-		return Envelope{}, bad("a %s body is an object and optional sigs", k)
 	}
-	e := Envelope{Build: w.Build, Kind: k}
 	var err error
 	if e.Object, err = unbase64(object); err != nil {
 		return Envelope{}, fmt.Errorf("%w: %w", ErrEnvelope, err)
@@ -161,16 +215,17 @@ func unbase64(s string) ([]byte, error) {
 func Encode(e Envelope) ([]byte, error) {
 	w := wireEnvelope{Build: e.Build, Kind: string(e.Kind), V: 1}
 	enc := base64.StdEncoding.EncodeToString
+	w.Body = wireBody{Gone: e.Gone, Head: e.Head, Version: e.Version}
 	switch {
 	case e.Kind == KindSync && len(e.Sigs) == 1:
-		w.Body = wireBody{Proof: enc(e.Object), Sig: enc(e.Sigs[0])}
-	case e.Kind == KindGrants || e.Kind == KindRevocation:
+		w.Body.Proof, w.Body.Sig = enc(e.Object), enc(e.Sigs[0])
+	case e.Kind == KindSync:
+		return nil, bad("%d signatures cannot make a %q file", len(e.Sigs), e.Kind)
+	default:
 		w.Body.Object = enc(e.Object)
 		for _, s := range e.Sigs {
 			w.Body.Sigs = append(w.Body.Sigs, enc(s))
 		}
-	default:
-		return nil, bad("%d signatures cannot make a %q file", len(e.Sigs), e.Kind)
 	}
 	raw, err := canon.Encode(&w)
 	if err != nil {

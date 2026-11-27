@@ -83,7 +83,7 @@ func TestCheckStoredStopsAServerAtItsTotalWhateverTheRole(t *testing.T) {
 	}
 }
 
-func TestCheckStoredHoldsEveryRoomToHalfTheHosts(t *testing.T) {
+func TestCheckStoredAndTallyCheckHoldEachRoomToItsStoredLimits(t *testing.T) {
 	const s2 = "server:s2"
 	of := func(role string, signers, records, entries, clears, size int) []Kept {
 		out := make([]Kept, records)
@@ -105,15 +105,23 @@ func TestCheckStoredHoldsEveryRoomToHalfTheHosts(t *testing.T) {
 		{"a narrowing record that takes the key to exactly 40,000 records", of("narrowing", 0, 39_999, 0, 0, 0), next("narrowing", 0), nil},
 		{"a narrowing record that takes the key past 40,000 records", of("narrowing", 0, 40_000, 0, 0, 0), next("narrowing", 0), ErrCap},
 		{"a narrowing record that takes the key past 32 MiB", of("narrowing", 0, 1, 0, 0, 32<<20), next("narrowing", 0), ErrCap},
+		{"an agent record that takes the read keys to exactly 10,000 records", of("agent", 0, 9_999, 0, 0, 0), next("agent", 0), nil},
 		{"an agent record that takes the read keys past 10,000 records", of("agent", 0, 10_000, 0, 0, 0), next("agent", 0), ErrCap},
+		{"an agent record that takes the read keys to exactly 5,000 entries, 1 times their cap", of("agent", 0, 1, 4_999, 0, 0), next("agent", 0), nil},
+		{"an agent record that takes the read keys past 5,000 entries", of("agent", 0, 1, 5_000, 0, 0), next("agent", 0), ErrCap},
+		{"a delegated record that takes its delegation past 5,000 entries", of("delegated:ci", 0, 1, 5_000, 0, 0), next("delegated:ci", 0), ErrCap},
+		{"an agent record that takes the read keys to exactly 32 MiB", of("agent", 0, 1, 0, 0, 32<<20-1), next("agent", 0), nil},
 		{"a non-quorum owner record that takes the owner past the narrowing key's 40,000 entries", of("owner", 1, 1, 40_000, 0, 0), next("owner", 1), ErrCap},
 		{"a quorum owner record when the non-quorum room is full", of("owner", 1, 40_000, 0, 0, 0), next("owner", 2), nil},
 		{"a non-quorum owner record when the quorum room is full", of("owner", 2, 40_000, 0, 0, 0), next("owner", 1), nil},
 		{"a quorum owner record that takes the quorum room past 40,000 records", of("owner", 2, 40_000, 0, 0, 0), next("owner", 2), ErrCap},
 	} {
 		t.Run(row.name, func(t *testing.T) {
-			if err := CheckStored(keptSeq(row.held), row.rec, "s2", 2, 2, nil); !errors.Is(err, row.want) {
-				t.Errorf("CheckStored = %v; want %v", err, row.want)
+			tl := NewTally(tenantA, "s2")
+			fill(tl, row.held...)
+			gotWalk, gotTally := CheckStored(keptSeq(row.held), row.rec, "s2", 2, 2, nil), tl.Check(row.rec, 2, 2)
+			if !errors.Is(gotWalk, row.want) || !errors.Is(gotTally, row.want) {
+				t.Errorf("CheckStored = %v, Tally.Check = %v; want %v from both", gotWalk, gotTally, row.want)
 			}
 		})
 	}

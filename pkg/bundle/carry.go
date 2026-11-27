@@ -21,8 +21,9 @@ const (
 	maxDropped = 2*MaxAdminKeys + 1
 )
 
-// DroppedKey is a key of the policy head that the next policy drops, with the role whose records it signs: "owner" for an
-// admin key, "agent" for a read key and "narrowing" for the narrowing key.
+// DroppedKey is a key of the policy head that the next policy drops, with the role whose records it signs: "owner",
+// "agent", "narrowing" or "delegated:<id>" for a key of a delegation. A delegate's records are never carried, and only
+// [ListDroppedRecords] takes its key.
 type DroppedKey struct {
 	Role string
 	Key  ssh.PublicKey

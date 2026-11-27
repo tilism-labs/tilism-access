@@ -41,7 +41,7 @@ type listing struct {
 
 type carryRun struct {
 	in      CarryInput
-	dropped map[string]map[string]bool
+	dropped droppedSet
 	recs    []Record
 	byID    map[string]*Record
 	// classes are the classes of each record's entries by every scope of the run, keyed by the record, which is 1 of recs,
@@ -66,14 +66,8 @@ type carryRun struct {
 
 func newCarryRun(in CarryInput) (*carryRun, error) {
 	run := &carryRun{
-		in: in, dropped: map[string]map[string]bool{}, listedAt: map[string]int{},
+		in: in, dropped: newDroppedSet(in.Change.Dropped), listedAt: map[string]int{},
 		head: scopeOf(&in.Change.HeadKeys), next: scopeOf(&in.Change.NextKeys),
-	}
-	for _, d := range in.Change.Dropped {
-		if run.dropped[d.Role] == nil {
-			run.dropped[d.Role] = map[string]bool{}
-		}
-		run.dropped[d.Role][blob(d.Key)] = true
 	}
 	if err := run.load(); err != nil {
 		return nil, err
@@ -236,8 +230,7 @@ func (run *carryRun) indexListedRetirers() {
 }
 
 func (run *carryRun) signedByDropped(r *Record) bool {
-	blobs := run.dropped[r.rev.Role]
-	return slices.ContainsFunc(r.keys, func(k ssh.PublicKey) bool { return blobs[blob(k)] })
+	return run.dropped.signed(r.rev.Role, r.keys)
 }
 
 func (run *carryRun) spent(r *Record) bool {

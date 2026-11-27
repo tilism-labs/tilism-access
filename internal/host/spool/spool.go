@@ -5,6 +5,7 @@ package spool
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -157,16 +158,78 @@ const (
 	readmeInodeName = "readme-inode"
 )
 
-// Drain reads every inbox entry, removes every entry it listed whatever the verdict, and drops each envelope
-// whose build is not build; signatures are the verifier's. A file is unlinked before anything parses it, so that
-// a file that crashes apply is read at most once. A file that could not be unlinked is not parsed at all.
+// PolicyPrefix starts the name of each inbox file that only the policy pass reads, which is a policy file or a marker;
+// only [SyncSide.Deliver] writes it. The policy pass has its own budget, so that the policy document that follows a
+// grants document never takes a slot of the 16 that a run reads.
+const PolicyPrefix = "policy-"
+
+// Drain is the first pass: it reads every entry that does not start with [PolicyPrefix], removes every entry it read
+// whatever the verdict, and drops each envelope whose build is not build or whose kind only the policy pass takes. A
+// file is unlinked before anything parses it, so that a file that crashes apply is read at most once. A file that could
+// not be unlinked is not parsed at all.
 func (s *Spool) Drain(build string) (Result, error) {
-	return s.drain(build, limits{wire.MaxFiles, wire.MaxRunBytes, maxEntries, maxWalk})
+	return s.drain(firstPass, build, limits{wire.MaxFiles, wire.MaxRunBytes, maxEntries, maxWalk})
+}
+
+// DrainPolicy is the second pass, by [Spool.Drain]'s rules over the entries that start with [PolicyPrefix], with its
+// own budget of 2 policy files, 1 marker and [wire.PolicyRunBytes]. Over that budget it refuses every file of the
+// overfull kind, so nothing is chosen by directory order. When it removed a file unread, it refuses every file it read.
+func (s *Spool) DrainPolicy(build string) (Result, error) {
+	r, err := s.drain(policyPass, build, limits{wire.PolicyFiles + wire.MaxMarkers, wire.PolicyRunBytes, maxEntries, maxWalk})
+	if err != nil {
+		return r, err
+	}
+	refuseExcessPolicy(&r)
+	return r, nil
+}
+
+// refuseExcessPolicy drops every item of r when the pass removed a file unread, and otherwise every policy file when
+// there are more than [wire.PolicyFiles] or 2 share a version, and every marker when there is more than 1. Each is
+// counted as a kind refusal.
+func refuseExcessPolicy(r *Result) {
+	if r.Unread > 0 {
+		for range r.Items {
+			r.Refused[RefusedKind]++
+		}
+		r.Items = nil
+		return
+	}
+	var policies, markers int
+	versions := map[uint64]bool{}
+	repeated := false
+	for _, e := range r.Items {
+		if e.Kind == wire.KindMarker {
+			markers++
+		} else {
+			policies++
+			repeated = repeated || versions[e.Version]
+			versions[e.Version] = true
+		}
+	}
+	r.Items = slices.DeleteFunc(r.Items, func(e wire.Envelope) bool {
+		drop := (e.Kind == wire.KindPolicy && (policies > wire.PolicyFiles || repeated)) || (e.Kind == wire.KindMarker && markers > wire.MaxMarkers)
+		if drop {
+			r.Refused[RefusedKind]++
+		}
+		return drop
+	})
 }
 
 type limits struct{ files, bytes, entries, walk int }
 
-func (s *Spool) drain(build string, lim limits) (Result, error) {
+// pass is what 1 drain reads: the names that start with [PolicyPrefix] when policy is set and only the others when it
+// is not, and it never stats, reads or removes the other kind of name.
+type pass struct {
+	policy bool
+	cap    int
+}
+
+var (
+	firstPass  = pass{policy: false, cap: wire.GrantsCap}
+	policyPass = pass{policy: true, cap: wire.PolicyCap}
+)
+
+func (s *Spool) drain(p pass, build string, lim limits) (Result, error) {
 	r := Result{Refused: map[Reason]int{}}
 	if build == "" || len(build) > wire.MaxBuild {
 		return r, fmt.Errorf("spool: apply's build ID is %d bytes, not 1 to %d", len(build), wire.MaxBuild)
@@ -180,6 +243,9 @@ func (s *Spool) drain(build string, lim limits) (Result, error) {
 	var raws [][]byte
 	budget, nread := lim.bytes, 0
 	for _, name := range names {
+		if strings.HasPrefix(name, PolicyPrefix) != p.policy {
+			continue
+		}
 		var st unix.Stat_t
 		if err := unix.Fstatat(s.inbox, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 			if !errors.Is(err, unix.ENOENT) {
@@ -204,14 +270,14 @@ func (s *Spool) drain(build string, lim limits) (Result, error) {
 			r.Refused[RefusedSymlink]++
 		case typ != unix.S_IFREG:
 			r.Refused[RefusedType]++
-		case st.Size > int64(wire.GrantsCap):
+		case st.Size > int64(p.cap):
 			r.Refused[RefusedSize]++
 		case nread >= lim.files || st.Size > int64(budget):
 			r.Unread++
 		default:
 			var err error
 			var why Reason
-			switch b, err = readRegular(s.inbox, name, s.l.SyncUID, int64(min(wire.GrantsCap, budget))); {
+			switch b, err = readRegular(s.inbox, name, s.l.SyncUID, int64(min(p.cap, budget))); {
 			case errors.As(err, &why):
 				r.Refused[why]++
 			case err != nil:
@@ -234,6 +300,8 @@ func (s *Spool) drain(build string, lim limits) (Result, error) {
 		switch {
 		case err != nil:
 			r.Refused[RefusedEnvelope]++
+		case e.Kind.InPolicyPass() != p.policy:
+			r.Refused[RefusedKind]++
 		case e.Build != build:
 			r.Refused[RefusedBuild]++
 		default:

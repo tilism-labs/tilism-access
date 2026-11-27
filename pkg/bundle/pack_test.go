@@ -137,3 +137,90 @@ func TestPackNarrowingRefuses(t *testing.T) {
 		})
 	}
 }
+
+func retireTarget(i, size int) RetireTarget {
+	return RetireTarget{ID: fmt.Sprintf("sha256:%064x", i), Bytes: size}
+}
+
+func retireTargets(n, size int) []RetireTarget {
+	out := make([]RetireTarget, n)
+	for i := range out {
+		out[n-1-i] = retireTarget(i, size)
+	}
+	return out
+}
+
+func TestPackRetiresGroupsByTheLimitsOfSignRecord(t *testing.T) {
+	const recordCap = 64 << 10
+	longest := Revocation{Tenant: tenantA, Role: "owner", Scope: "server:" + strings.Repeat("a", 31) + "." + strings.Repeat("b", 32), TS: 1<<53 - 1}
+	for _, row := range []struct {
+		name    string
+		targets []RetireTarget
+		groups  []int
+	}{
+		{"exactly 256 targets, the most that 1 sign-record names", retireTargets(256, 300), []int{256}},
+		{"257 targets, 1 past it", retireTargets(257, 300), []int{256, 1}},
+		{"256 records of 65,536 bytes, the 16,777,216 bytes of 1 sign-record exactly", retireTargets(256, recordCap), []int{256}},
+		{"1,000 targets, the elements of 1 record", retireTargets(1000, 300), []int{256, 256, 256, 232}},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			got, err := PackRetires(row.targets)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var lens []int
+			var flat []string
+			for i, g := range got {
+				lens = append(lens, len(g))
+				flat = append(flat, g...)
+				r := longest
+				r.Retire = NewList(g...)
+				if _, raw, err := NewWriterDraft(KindRevokeOwner, r); err != nil || len(raw) > recordCap {
+					t.Errorf("group %d as the longest owner record: %d bytes, %v", i, len(raw), err)
+				}
+			}
+			if !slices.Equal(lens, row.groups) {
+				t.Fatalf("groups of %v, want %v", lens, row.groups)
+			}
+			want := make([]string, len(row.targets))
+			for i, tg := range row.targets {
+				want[len(want)-1-i] = tg.ID
+			}
+			if !slices.Equal(flat, want) {
+				t.Error("the groups do not hold every target once, in ascending ID order")
+			}
+			ascending := slices.Clone(row.targets)
+			slices.Reverse(ascending)
+			again, err := PackRetires(ascending)
+			if err != nil || !slices.EqualFunc(again, got, slices.Equal) {
+				t.Errorf("the targets in another order give other groups: %v", err)
+			}
+		})
+	}
+}
+
+func TestPackRetiresRefuses(t *testing.T) {
+	a, b := retireTarget(1, 300), retireTarget(2, 300)
+	for _, row := range []struct {
+		name    string
+		targets []RetireTarget
+		want    error
+		text    string
+	}{
+		{"an empty list", nil, ErrInvalid, "no retires"},
+		{"an ID that is not a hash", []RetireTarget{a, {ID: "sha256:ab", Bytes: 300}}, ErrInvalid, "retire 1"},
+		{"a target of 0 bytes", []RetireTarget{a, retireTarget(3, 0)}, ErrInvalid, "retire 1"},
+		{"a target past the 65,536 bytes of a record", []RetireTarget{a, retireTarget(3, 64<<10+1)}, ErrInvalid, "retire 1"},
+		{"a target given twice", []RetireTarget{a, b, a}, ErrDuplicateID, "twice"},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			got, err := PackRetires(row.targets)
+			if !errors.Is(err, row.want) || !strings.Contains(fmt.Sprint(err), row.text) {
+				t.Fatalf("got %v, want %v mentioning %q", err, row.want, row.text)
+			}
+			if got != nil {
+				t.Errorf("a refusal returned %d groups", len(got))
+			}
+		})
+	}
+}

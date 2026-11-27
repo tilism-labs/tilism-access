@@ -93,6 +93,25 @@ func envelope(t *testing.T, build string) []byte {
 	return raw
 }
 
+func encoded(t *testing.T, e wire.Envelope) []byte {
+	t.Helper()
+	raw, err := wire.Encode(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func policyFile(t *testing.T, version uint64) []byte {
+	t.Helper()
+	return encoded(t, wire.Envelope{Build: build, Kind: wire.KindPolicy, Object: []byte("a policy document"), Sigs: [][]byte{[]byte("sig")}, Version: version})
+}
+
+func markerFile(t *testing.T, head uint64) []byte {
+	t.Helper()
+	return encoded(t, wire.Envelope{Build: build, Kind: wire.KindMarker, Head: head})
+}
+
 func (f *fixture) puts(t *testing.T, n int) {
 	t.Helper()
 	for i := range n {
@@ -227,7 +246,7 @@ func TestDrainHoldsAnInboxToItsRunLimits(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFixture(t)
 			lim := c.setup(t, f)
-			r, err := f.open(t).drain(build, lim)
+			r, err := f.open(t).drain(firstPass, build, lim)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -303,7 +322,7 @@ func TestDrainRefusesAFileOverItsCapWhateverTheByteBudgetHas(t *testing.T) {
 	if err := os.Truncate(f.path("inbox", "x"), int64(wire.GrantsCap)+1); err != nil {
 		t.Fatal(err)
 	}
-	r, err := f.open(t).drain(build, limits{files: 1, bytes: 10, entries: 10, walk: 10})
+	r, err := f.open(t).drain(firstPass, build, limits{files: 1, bytes: 10, entries: 10, walk: 10})
 	if err != nil || r.Refused[RefusedSize] != 1 || r.Unread != 0 {
 		t.Errorf("refused %v, %d unread, %v; want 1 refused as size and none unread", r.Refused, r.Unread, err)
 	}
@@ -323,7 +342,7 @@ func TestDrainChargesAWalkForEveryNameItLists(t *testing.T) {
 		}
 		write(t, f.path("inbox", p), nil)
 	}
-	r, err := f.open(t).drain(build, limits{files: 1, bytes: 1 << 20, entries: 10, walk: 20})
+	r, err := f.open(t).drain(firstPass, build, limits{files: 1, bytes: 1 << 20, entries: 10, walk: 20})
 	if err != nil || r.Left != 1 || len(f.names(t, "inbox/T")) != 1 || len(f.names(t, "inbox/T/A")) != 16 {
 		t.Errorf("%v, %d left, T holds %v and A %d files; want 1 left, only A, with 16 files", err, r.Left, f.names(t, "inbox/T"), len(f.names(t, "inbox/T/A")))
 	}

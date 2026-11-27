@@ -517,6 +517,7 @@ func TestCheckSafetyNetStopsARoleAt4TimesItsCapInEntriesRecordsAndBytes(t *testi
 	}{
 		{"a narrowing record that takes the key to exactly 80,000 entries", of("narrowing", 1, 79_999, 0, 0), next("narrowing", s2), nil},
 		{"a narrowing record that takes the key past 80,000 entries", of("narrowing", 1, 80_000, 0, 0), next("narrowing", s2), ErrCap},
+		{"an agent record that takes the read keys to exactly 20,000 entries", of("agent", 1, 19_999, 0, 0), next("agent", s2), nil},
 		{"an agent record that takes the read keys past 20,000 entries", of("agent", 1, 20_000, 0, 0), next("agent", s2), ErrCap},
 		{"an owner record that takes the owner to exactly the narrowing key's 80,000 entries", of("owner", 1, 79_999, 0, 0), next("owner", s2), nil},
 		{"an owner record that takes the owner past the narrowing key's 80,000 entries", of("owner", 1, 80_000, 0, 0), next("owner", s2), ErrCap},

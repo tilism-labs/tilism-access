@@ -75,8 +75,8 @@ func LoadTally(b []byte, tenant, server string, held iter.Seq2[Kept, error]) (*T
 // server. Each record is added once, and removed once, in any order.
 func (t *Tally) Add(k Kept) { t.apply(k, 1) }
 
-// Remove undoes [Tally.Add] of k. A Kept other than the one that Add was given makes the Tally wrong: a better copy of a
-// record is a Remove of the old copy and an Add of the new one.
+// Remove undoes [Tally.Add] of k. A Kept other than the one that Add was given makes the Tally wrong: a better copy of a record
+// is a Remove of the old copy and an Add of the new one.
 func (t *Tally) Remove(k Kept) { t.apply(k, -1) }
 
 func (t *Tally) apply(k Kept, sign int) {

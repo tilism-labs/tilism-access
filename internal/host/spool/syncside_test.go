@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/tilism-labs/tilism-access/internal/flock/flocktest"
@@ -220,6 +221,49 @@ func TestDeliverHandsApplyEachStagedEnvelopeWhole(t *testing.T) {
 	}
 	if left := f.names(t, "sync"); !slices.Equal(left, []string{deliveredName}) {
 		t.Errorf("sync/ holds %v, want only the record of the batch", left)
+	}
+}
+
+func TestInboxDrainedSeesADeliveredPolicyFile(t *testing.T) {
+	f := newFixture(t).withSyncDir(t)
+	s := f.openSync(t)
+	var staged []Staged
+	for i := range wire.MaxFiles + wire.PolicyFiles + wire.MaxMarkers {
+		e := wire.Envelope{Build: build, Kind: wire.KindGrants, Object: []byte("a grants document")}
+		if i >= wire.MaxFiles {
+			e = wire.Envelope{Build: build, Kind: wire.KindPolicy, Object: []byte("a policy document"), Version: uint64(i)}
+		}
+		st, err := s.Stage(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		staged = append(staged, st)
+	}
+	if n, err := s.Deliver(staged); n != len(staged) || err != nil {
+		t.Fatalf("Deliver gave %d, %v", n, err)
+	}
+	record, err := s.ReadOwn(deliveredName, deliveredLimit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := strings.Split(string(record), "\n")
+	last := names[len(names)-1]
+	if len(names) != len(staged) || !strings.HasPrefix(last, PolicyPrefix) {
+		t.Fatalf("the record names %d files, the last %q; want %d, the last starting with %q", len(names), last, len(staged), PolicyPrefix)
+	}
+	for _, name := range names[:len(names)-1] {
+		if err := os.Remove(f.path("inbox", name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if drained, err := s.InboxDrained(); drained || err != nil {
+		t.Errorf("InboxDrained = %v, %v while %s is in the inbox; want false", drained, err, last)
+	}
+	if err := os.Remove(f.path("inbox", last)); err != nil {
+		t.Fatal(err)
+	}
+	if drained, err := s.InboxDrained(); !drained || err != nil {
+		t.Errorf("InboxDrained = %v, %v with the inbox empty; want true", drained, err)
 	}
 }
 

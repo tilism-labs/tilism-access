@@ -3,9 +3,11 @@ package policydoc
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 )
 
@@ -67,6 +69,85 @@ func TestDroppedSigningKeysNamesTheRoleOfTheFieldThatLostTheKey(t *testing.T) {
 				t.Errorf("the keys that drop are %q; want %q", got, []string{row.want})
 			}
 		})
+	}
+}
+
+func TestDroppedDelegateKeysComparesEachDelegationByEncoding(t *testing.T) {
+	ops := func(d *Doc) *Delegation { del, _ := d.Delegations.Get("ops"); return &del }
+	withOps := func(d *Doc, del Delegation, more ...Entry[Delegation]) {
+		d.Delegations = ents(append([]Entry[Delegation]{{Name: "ops", Value: del}}, more...)...)
+	}
+	dropped13 := "delegated:ops " + authorized(signerN(13).PublicKey())
+	for _, row := range []struct {
+		name string
+		edit func(*Doc)
+		want []string
+	}{
+		{"a key removed from a delegation", func(d *Doc) {
+			del := *ops(d)
+			del.Keys, del.Quorum = NewList(keyN(12)), 1
+			withOps(d, del)
+		}, []string{dropped13}},
+		{"a delegation that next removes", func(d *Doc) { d.Delegations = ents[Delegation]() },
+			[]string{"delegated:ops " + authorized(signerN(12).PublicKey()), dropped13}},
+		{"a key rewritten as its FIDO twin", func(d *Doc) {
+			del := *ops(d)
+			del.Keys = NewList(keyN(12), authorized(fidoTwinOf(t, signerN(13).PublicKey())))
+			withOps(d, del)
+		}, []string{dropped13}},
+		{"a key line whose comment changes, which drops nothing", func(d *Doc) {
+			del := *ops(d)
+			del.Keys = NewList(keyN(12), keyN(13)+" desk")
+			withOps(d, del)
+		}, nil},
+		{"a key that moves to another delegation", func(d *Doc) {
+			del := *ops(d)
+			moved := del
+			del.Keys, del.Quorum = NewList(keyN(12)), 1
+			moved.Keys, moved.Quorum = NewList(keyN(13)), 1
+			withOps(d, del, Entry[Delegation]{Name: "web", Value: moved})
+		}, []string{dropped13}},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			next := baseDoc()
+			row.edit(&next)
+			if got := droppedLines(DroppedDelegateKeys(baseDoc(), next)); !slices.Equal(got, row.want) {
+				t.Errorf("the keys that drop are %q; want %q", got, row.want)
+			}
+		})
+	}
+}
+
+func TestListDroppedRecordsLeavesARecordThatAReadKeyOfNextAlsoSigned(t *testing.T) {
+	head, next := baseDoc(), baseDoc()
+	next.ReadKeys = NewList(ReadKey{Key: keyN(5), Device: "tablet", SealKey: sealKeyN(3)})
+	var dropped []bundle.DroppedKey
+	for _, d := range DroppedSigningKeys(head, next) {
+		if d.Role == "agent" {
+			dropped = append(dropped, d)
+		}
+	}
+	signedBy := func(key int, signers ...int) bundle.Stored {
+		rev := bundle.Revocation{Tenant: tenantA, Role: "agent", Scope: "tenant", TS: 1, Add: bundle.NewList(bundle.Target{Key: keyN(key)})}
+		raw, err := canon.Encode(&rev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var keys []ssh.PublicKey
+		for _, n := range signers {
+			keys = append(keys, signerN(n).PublicKey())
+		}
+		return bundle.Stored{ID: bundle.RecordID(raw), Namespace: bundle.NamespaceRevokeAgent, Signers: keys, Load: func() ([]byte, error) { return raw, nil }}
+	}
+	alone, cosigned := signedBy(10, 4), signedBy(11, 4, 5)
+	var listed, skipped []string
+	recs := func(yield func(bundle.Stored, error) bool) { _ = yield(alone, nil) && yield(cosigned, nil) }
+	err := ListDroppedRecords(next, dropped, recs, time.Unix(1_700_000_000, 0), func(l bundle.ListedRecord) bool {
+		listed = append(listed, l.ID)
+		return true
+	}, func(s bundle.SkippedRecord) { skipped = append(skipped, s.ID) })
+	if err != nil || !slices.Equal(listed, []string{alone.ID}) || skipped != nil {
+		t.Errorf("listed %v, skipped %v, %v; want only the record that the dropped read key alone signed, %s", listed, skipped, err, alone.ID)
 	}
 }
 

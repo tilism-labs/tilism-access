@@ -1,7 +1,9 @@
 package bundle
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/names"
@@ -23,6 +25,56 @@ func packEntryList(kind Kind, tenant, scope string, ts uint64, entries []Target)
 // About 880 IDs reach the byte cap, long before the 1,000 that [maxRecordEntries] allows.
 func packRetires(tenant, scope string, ts uint64, ids []string) ([]Revocation, error) {
 	return packList(retireList, KindRevokeOwner, tenant, scope, ts, ids)
+}
+
+const (
+	maxNamedRecords = 256
+	maxNamedBytes   = 16 << 20
+)
+
+// maxGroupIDs is the most IDs of 1 group of [PackRetires]: the named records of 1 `sign-record`, and never more than a
+// record's lists hold.
+const maxGroupIDs = min(maxNamedRecords, maxRecordEntries)
+
+// RetireTarget is a record that a retire is to name: its ID, and Bytes, the length of its canonical bytes, which
+// `sign-record` sends whole.
+type RetireTarget struct {
+	ID    string
+	Bytes int
+}
+
+// PackRetires splits the records that an owner retires into groups that 1 call of `sign-record` can sign: at most 256 IDs
+// and 16,777,216 bytes of the records they name. Targets are taken in ascending ID order, so every device packs the same
+// groups. It refuses an empty list, a bad ID or size ([ErrInvalid]), and an ID given twice ([ErrDuplicateID]).
+func PackRetires(targets []RetireTarget) ([][]string, error) {
+	if len(targets) == 0 {
+		return nil, refuse(ErrInvalid, "no retires to pack")
+	}
+	maxBytes := limitsFor(KindRevokeOwner).MaxBytes
+	for i, t := range targets {
+		if err := retireList.check(t.ID); err != nil {
+			return nil, fmt.Errorf("retire %d: %w", i, err)
+		}
+		if t.Bytes < 1 || t.Bytes > maxBytes {
+			return nil, refuse(ErrInvalid, "retire %d names a record of %d bytes, and a record is 1 to %d", i, t.Bytes, maxBytes)
+		}
+	}
+	sorted := slices.SortedFunc(slices.Values(targets), func(a, b RetireTarget) int { return cmp.Compare(a.ID, b.ID) })
+	var out [][]string
+	var group []string
+	size := 0
+	for i, t := range sorted {
+		if i > 0 && t.ID == sorted[i-1].ID {
+			return nil, refuse(ErrDuplicateID, "record %s is retired twice", quote([]byte(t.ID)))
+		}
+		if len(group) == maxGroupIDs || size+t.Bytes > maxNamedBytes {
+			out = append(out, group)
+			group, size = nil, 0
+		}
+		group = append(group, t.ID)
+		size += t.Bytes
+	}
+	return append(out, group), nil
 }
 
 type itemList[T any] struct {

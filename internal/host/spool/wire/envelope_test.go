@@ -17,13 +17,18 @@ func TestParseReadsWhatEncodeWritesForEachKind(t *testing.T) {
 		{Build: "v1-abc", Kind: KindGrants, Object: []byte("unsigned")},
 		{Build: "v1-abc", Kind: KindRevocation, Object: []byte("record"), Sigs: [][]byte{[]byte("s1")}},
 		{Build: "v1-abc", Kind: KindSync, Object: []byte(`{"proof":1}`), Sigs: [][]byte{[]byte("armored")}},
+		{Build: "v1-abc", Kind: KindPolicy, Object: []byte("policy"), Sigs: [][]byte{[]byte("s1")}, Version: 7},
+		{Build: "v1-abc", Kind: KindPolicy, Object: []byte("unsigned policy"), Version: canon.MaxSafeInt},
+		{Build: "v1-abc", Kind: KindMarker, Head: 5},
+		{Build: "v1-abc", Kind: KindMarker, Gone: true},
 	} {
 		raw, err := Encode(e)
 		if err != nil {
 			t.Fatalf("%s: encode: %v", e.Kind, err)
 		}
 		got, err := Parse(raw)
-		if err != nil || got.Build != e.Build || got.Kind != e.Kind || !bytes.Equal(got.Object, e.Object) || !slices.EqualFunc(got.Sigs, e.Sigs, bytes.Equal) {
+		if err != nil || got.Build != e.Build || got.Kind != e.Kind || !bytes.Equal(got.Object, e.Object) || !slices.EqualFunc(got.Sigs, e.Sigs, bytes.Equal) ||
+			got.Version != e.Version || got.Head != e.Head || got.Gone != e.Gone {
 			t.Errorf("%s: parsed %+v, %v from %s", e.Kind, got, err, raw)
 		}
 	}
@@ -42,9 +47,11 @@ func TestEncodeRefusesAnEnvelopeSyncMayNotWrite(t *testing.T) {
 }
 
 const (
-	okBody = `"body":{"object":"AA=="}`
-	okTail = `"build":"b","kind":"grants","v":1}`
-	okLine = `{` + okBody + `,` + okTail
+	okBody     = `"body":{"object":"AA=="}`
+	okTail     = `"build":"b","kind":"grants","v":1}`
+	okLine     = `{` + okBody + `,` + okTail
+	policyTail = `"build":"b","kind":"policy","v":1}`
+	markerTail = `"build":"b","kind":"marker","v":1}`
 )
 
 // canon owns its own refusals (a repeated key, trailing bytes, bad UTF-8, whitespace, null), so the table holds only
@@ -73,6 +80,20 @@ func TestParseRefusesEveryNonEnvelope(t *testing.T) {
 		{"base64 with a line break", strings.Replace(okLine, `AA==`, `AA\n==`, 1), nil, "line break"},
 		{"base64 with stray bits", strings.Replace(okLine, `AA==`, `AB==`, 1), nil, "not base64"},
 		{"a revocation file over its cap", `{"body":{"object":"` + strings.Repeat("A", RecordCap) + `"},"build":"b","kind":"revocation","v":1}`, nil, "over the"},
+		{"a grants file over its own cap and under the policy cap", `{"body":{"object":"` + strings.Repeat("A", GrantsCap+1-len(`{"body":{"object":""},`+okTail)) + `"},` + okTail, nil, "over the"},
+		{"a marker over its cap", `{"body":{"object":"` + strings.Repeat("A", MarkerCap) + `"},` + markerTail, nil, "over the 512"},
+		{"a grants file with a version", `{"body":{"object":"AA==","version":1},` + okTail, nil, "a grants body is an object"},
+		{"a sync file with a version", `{"body":{"proof":"AA==","sig":"AA==","version":1},"build":"b","kind":"sync","v":1}`, nil, "exactly proof and sig"},
+		{"a policy file with no version", `{` + okBody + `,` + policyTail, nil, "a policy body is"},
+		{"a policy file with version 0 written", `{"body":{"object":"AA==","version":0},` + policyTail, canon.ErrNotCanonical, ""},
+		{"a policy file with version 2^53", `{"body":{"object":"AA==","version":9007199254740992},` + policyTail, canon.ErrNotCanonical, ""},
+		{"a policy file with a head", `{"body":{"head":1,"object":"AA==","version":1},` + policyTail, nil, "a policy body is"},
+		{"a policy file with a proof", `{"body":{"object":"AA==","proof":"AA==","version":1},` + policyTail, nil, "a policy body is"},
+		{"a marker with a head and gone", `{"body":{"gone":true,"head":1},` + markerTail, nil, "exactly 1 of head and gone"},
+		{"a marker with neither", `{"body":{},` + markerTail, nil, "exactly 1 of head and gone"},
+		{"a marker with an object", `{"body":{"head":1,"object":"AA=="},` + markerTail, nil, "exactly 1 of head and gone"},
+		{"a marker with a version", `{"body":{"head":1,"version":1},` + markerTail, nil, "exactly 1 of head and gone"},
+		{"a marker with a head over 2^53-1", `{"body":{"head":9007199254740992},` + markerTail, canon.ErrNotCanonical, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			_, err := Parse([]byte(c.raw))
@@ -103,6 +124,7 @@ func TestCapsHoldTheLargestLegalEnvelopeOfEachKind(t *testing.T) {
 		{Build: build, Kind: KindGrants, Object: bytes.Repeat([]byte{0xff}, commonv1.MaxGrantsObject), Sigs: sigs},
 		{Build: build, Kind: KindRevocation, Object: bytes.Repeat([]byte{0xff}, commonv1.MaxRecordObject), Sigs: sigs},
 		{Build: build, Kind: KindSync, Object: bytes.Repeat([]byte{0xff}, commonv1.MaxProofDocBytes), Sigs: [][]byte{bytes.Repeat([]byte{0xff}, commonv1.MaxProofSigBytes)}},
+		{Build: build, Kind: KindPolicy, Object: bytes.Repeat([]byte{0xff}, commonv1.MaxGrantsObject), Sigs: sigs, Version: canon.MaxSafeInt},
 	} {
 		raw, err := Encode(e)
 		if err != nil {
@@ -115,6 +137,16 @@ func TestCapsHoldTheLargestLegalEnvelopeOfEachKind(t *testing.T) {
 			t.Errorf("%s: its cap is %d and the largest legal file %d, a gap of %d", e.Kind, Cap(e.Kind), len(raw), slack)
 		}
 	}
+	if got, want := PolicyCap-GrantsCap, len(`,"version":9007199254740991`); got != want {
+		t.Errorf("a policy file has %d bytes more than a grants file, want the %d of a version", got, want)
+	}
+	if PolicyRunBytes != 11_360_720 {
+		t.Errorf("the policy pass reads %d bytes, want 11360720", PolicyRunBytes)
+	}
+	marker, err := Encode(Envelope{Build: build, Kind: KindMarker, Head: canon.MaxSafeInt})
+	if err != nil || len(marker) > MarkerCap {
+		t.Errorf("the largest marker is %d bytes with %v, over the cap of %d", len(marker), err, MarkerCap)
+	}
 }
 
 func FuzzParse(f *testing.F) {
@@ -122,6 +154,9 @@ func FuzzParse(f *testing.F) {
 		{Build: "b", Kind: KindGrants, Object: []byte("o"), Sigs: [][]byte{[]byte("s")}},
 		{Build: "b", Kind: KindRevocation, Object: []byte("o")},
 		{Build: "b", Kind: KindSync, Object: []byte("p"), Sigs: [][]byte{[]byte("s")}},
+		{Build: "b", Kind: KindPolicy, Object: []byte("o"), Sigs: [][]byte{[]byte("s")}, Version: 3},
+		{Build: "b", Kind: KindMarker, Head: 3},
+		{Build: "b", Kind: KindMarker, Gone: true},
 	} {
 		raw, err := Encode(e)
 		if err != nil {

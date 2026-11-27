@@ -33,7 +33,7 @@ type Stored struct {
 // newStoredSource reads the records that the host kept as render reads them: a record that the host refused for its cap
 // is left out, and a record that does not load stops the walk.
 func newStoredSource(s scope, recs iter.Seq2[Stored, error]) *storedSource {
-	return &storedSource{s: s, recs: recs, roles: map[string]map[string]bool{}}
+	return &storedSource{s: s, recs: recs, roles: newRoleKeyCounter(s)}
 }
 
 // newAdmitSource reads the records that the host kept for the caps that admit a record. A stored record that does not
@@ -55,7 +55,7 @@ type storedSource struct {
 	// host's verdict ([RevokeFromAdmitted]).
 	roleRules               bool
 	mark                    time.Time
-	roles                   map[string]map[string]bool
+	roles                   *roleKeyCounter
 	spent                   [][32]byte
 	quarantined, unparsable []string
 }
@@ -131,7 +131,7 @@ func (ss *storedSource) read(st Stored) (*Record, error) {
 	case ss.roleRules && !owner && !holdsToRole(ss.s, cand{rev: rev, id: st.ID, keys: st.Signers}):
 		return nil, nil
 	}
-	signers := ss.role(rev.Role, st.Signers)
+	signers := ss.roles.count(rev.Role, st.Signers)
 	switch {
 	case !ss.digest:
 	case Spent(rev, ss.mark):
@@ -184,13 +184,22 @@ func holdsToRole(s scope, c cand) bool {
 	return err == nil
 }
 
-// role counts the keys of signers that are the keys of role by the document. It keeps nothing of the slice, since a
+type roleKeyCounter struct {
+	s    scope
+	sets map[string]map[string]bool
+}
+
+func newRoleKeyCounter(s scope) *roleKeyCounter {
+	return &roleKeyCounter{s: s, sets: map[string]map[string]bool{}}
+}
+
+// count is how many distinct keys of signers are keys of role by the document. It keeps nothing of the slice, since a
 // store may reuse 1 buffer for the signers of every record.
-func (ss *storedSource) role(role string, signers []ssh.PublicKey) int {
-	keys, ok := ss.roles[role]
+func (c *roleKeyCounter) count(role string, signers []ssh.PublicKey) int {
+	keys, ok := c.sets[role]
 	if !ok {
-		keys, _ = ss.s.roleKeys(role)
-		ss.roles[role] = keys
+		keys, _ = c.s.roleKeys(role)
+		c.sets[role] = keys
 	}
 	return countKeys(keys, signers)
 }
@@ -366,7 +375,8 @@ func (s Set) Unparsable() iter.Seq[string] { return slices.Values(s.unparsable) 
 // host, so the coordinator computes the same value, and recs must give the same records each time it is read. A duplicate ID is [ErrDuplicateID], and
 // records that do not load or do not parse are listed by [Set.Quarantined] and [Set.Unparsable].
 func DigestOf(g Grants, recs iter.Seq2[Stored, error], mark time.Time) (Set, error) {
-	src := &storedSource{s: newScope(g), recs: recs, digest: true, mark: mark, roles: map[string]map[string]bool{}}
+	s := newScope(g)
+	src := &storedSource{s: s, recs: recs, digest: true, mark: mark, roles: newRoleKeyCounter(s)}
 	w, err := newWalk(src.s, src)
 	if err != nil {
 		return Set{}, err

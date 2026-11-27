@@ -308,23 +308,26 @@ func roomCounts(held iter.Seq2[Kept, error], rec Kept, inRoom func(Kept) bool) (
 	return records, size, entries, nil
 }
 
-// roomVerdict refuses with [ErrCap] a room of role that holds more than limit entries, more than limit records, or more than
-// byteLimit bytes.
-func roomVerdict(role string, records, size, entries, limit, byteLimit int, verb, base string) error {
+type roomLimits struct {
+	entries, records, bytes int
+}
+
+// roomVerdict refuses with [ErrCap] a room of role that holds more than its limits allow.
+func roomVerdict(role string, records, size, entries int, limit roomLimits, verb, base string) error {
 	role = quote([]byte(role))
 	switch {
-	case entries > limit:
-		return refuse(ErrCap, "%d entries %s for the role %s, over the %d it may %s", entries, verb, role, limit, base)
-	case records > limit:
-		return refuse(ErrCap, "%d records %s for the role %s, over the %d it may %s", records, verb, role, limit, base)
-	case size > byteLimit:
-		return refuse(ErrCap, "%d bytes of records %s for the role %s, over the %d it may %s", size, verb, role, byteLimit, base)
+	case entries > limit.entries:
+		return refuse(ErrCap, "%d entries %s for the role %s, over the %d it may %s", entries, verb, role, limit.entries, base)
+	case records > limit.records:
+		return refuse(ErrCap, "%d records %s for the role %s, over the %d it may %s", records, verb, role, limit.records, base)
+	case size > limit.bytes:
+		return refuse(ErrCap, "%d bytes of records %s for the role %s, over the %d it may %s", size, verb, role, limit.bytes, base)
 	}
 	return nil
 }
 
 // CheckStored refuses with [ErrCap] a record rec that would take its room past its stored limit on server, or the server's
-// records past 200,000 or their bytes past 192 MiB. With times of 2, every room is half the host's safety net
+// records past 200,000 or their bytes past 192 MiB. With times of 2, every room is at most half the host's safety net
 // ([CheckSafetyNet]), so a host never refuses what the coordinator accepted. A record whose scope does not take in server
 // is refused with [ErrScope].
 func CheckStored(held iter.Seq2[Kept, error], rec Kept, server string, adminThreshold, times int, live func(id string) bool) error {
@@ -354,8 +357,16 @@ func CheckStored(held iter.Seq2[Kept, error], rec Kept, server string, adminThre
 	return nil
 }
 
+// storedRoomVerdict holds a room of the agent or a delegated role to 1 times the role's cap in entries, so that the
+// coordinator's raw entries of the role on a server are never fewer than a host's entries in force. [CheckStored] and
+// [Tally.Check] both call it, so the room limits have 1 owner.
 func storedRoomVerdict(role string, records, size, entries, times int) error {
-	return roomVerdict(role, records, size, entries, times*cmp.Or(roleCap(role), capNarrowing), times*netBytes/netTimes, "stored", "store")
+	limit := roomLimits{records: times * cmp.Or(roleCap(role), capNarrowing), bytes: times * netBytes / netTimes}
+	limit.entries = limit.records
+	if role == "agent" || strings.HasPrefix(role, delegatedPrefix) {
+		limit.entries = roleCap(role)
+	}
+	return roomVerdict(role, records, size, entries, limit, "stored", "store")
 }
 
 // The host's safety net against a hostile coordinator or a stolen key: per role, the host keeps at most this many times
@@ -366,7 +377,8 @@ const (
 )
 
 func safetyNetRoomVerdict(role string, records, size, entries int) error {
-	return roomVerdict(role, records, size, entries, netTimes*cmp.Or(roleCap(role), capNarrowing), netBytes, "kept", "keep")
+	n := netTimes * cmp.Or(roleCap(role), capNarrowing)
+	return roomVerdict(role, records, size, entries, roomLimits{entries: n, records: n, bytes: netBytes}, "kept", "keep")
 }
 
 // CheckSafetyNet refuses with [ErrCap] a record rec whose room on server would hold more than 4 times its cap in entries or

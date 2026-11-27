@@ -73,6 +73,10 @@ func roleOf(kind Kind) string {
 
 const delegatedPrefix = "delegated:"
 
+// DelegatedRole is the role of the records that the delegation with the ID signs, "delegated:<id>". It checks nothing of
+// the ID, which [Parse] holds to its grammar in a record.
+func DelegatedRole(id string) string { return delegatedPrefix + id }
+
 const scopeTenant, scopeServerPrefix = names.ScopeTenant, names.ScopeServerPrefix
 
 func isRevocation(kind Kind) bool { return roleOf(kind) != "" }

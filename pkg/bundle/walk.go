@@ -170,7 +170,7 @@ func (w *walk) slotOf(id string) *slot {
 // retire that cut something else.
 func (w *walk) retire() error {
 	named := false
-	err := w.src.scan(func(id string) bool { sl := w.slotOf(id); return sl != nil && sl.flags&fRetire != 0 }, func(r *Record) bool {
+	err := w.src.scan(w.holdsRetire, func(r *Record) bool {
 		if r.refused {
 			return true
 		}
@@ -205,6 +205,27 @@ func (w *walk) active(now time.Time, fn func(activeItem) bool) error {
 		for i, it := range r.items {
 			if !it.expired(now) && !fn(activeItem{r, i}) {
 				return false
+			}
+		}
+		return true
+	})
+}
+
+func (w *walk) holdsRetire(id string) bool {
+	sl := w.slotOf(id)
+	return sl != nil && sl.flags&fRetire != 0
+}
+
+// actingRetires calls fn with the ID of each retired record and of each record whose retire acts on it, by the rule that
+// [walk.retire] retires by. A record that names 1 target twice is given twice.
+func (w *walk) actingRetires(fn func(target, by string)) error {
+	return w.src.scan(w.holdsRetire, func(r *Record) bool {
+		if r.refused {
+			return true
+		}
+		for _, id := range r.rev.Retire.All() {
+			if sl := w.slotOf(id); sl != nil && sl.retiredBy(sig8(r.signers)) {
+				fn(id, r.id)
 			}
 		}
 		return true

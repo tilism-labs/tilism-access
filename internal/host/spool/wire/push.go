@@ -21,8 +21,12 @@ var ErrPush = errors.New("push refused whole")
 
 var ErrSyncProof = errors.New("a push carries no sync proof")
 
+// ErrInboxKind is why a line of kind policy or marker is refused: those are kinds of the inbox that only sync writes.
+var ErrInboxKind = errors.New("a push carries no policy file or marker")
+
 // LineRefusal is a line of a push that failed the envelope rules, by its number from 1. Why wraps ErrEnvelope when
-// [Parse] refused the line, and is ErrSyncProof when the line was a sync proof.
+// [Parse] refused the line, is ErrSyncProof when the line was a sync proof, and is ErrInboxKind when it was a policy file
+// or a marker.
 type LineRefusal struct {
 	Line int
 	Why  error
@@ -37,7 +41,7 @@ type Push struct {
 
 // ParsePush reads a push: 1 to MaxFiles lines, each 1 envelope and an LF. A push over MaxPush, empty, cut short of its
 // last LF or longer than MaxFiles lines is refused whole with ErrPush. Otherwise each line is judged alone, refused when
-// [Parse] refuses it or when it is a sync proof, and holds back no other.
+// [Parse] refuses it or when it is a sync proof, a policy file or a marker, and holds back no other.
 func ParsePush(raw []byte) (Push, error) {
 	switch lines := bytes.Count(raw, []byte{'\n'}); {
 	case len(raw) > MaxPush:
@@ -58,6 +62,8 @@ func ParsePush(raw []byte) (Push, error) {
 		case err != nil:
 		case e.Kind == KindSync:
 			err = ErrSyncProof
+		case e.Kind.InPolicyPass():
+			err = ErrInboxKind
 		default:
 			p.Items = append(p.Items, e)
 			continue

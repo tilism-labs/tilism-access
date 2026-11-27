@@ -133,6 +133,7 @@ func (t *Transport) Deliver(ctx context.Context, now time.Time, res spool.Result
 			records = append(records, s)
 		case wire.KindSync:
 			syncs = append(syncs, s)
+		case wire.KindPolicy, wire.KindMarker:
 		}
 	}
 	var ran bool
