@@ -27,16 +27,19 @@ import (
 // [agentdoc.MaxInviteLife].
 const InviteLife = 15 * time.Minute
 
-// The refusals of [Pending.Verify] and [Expected.Match]. None is retried by a caller, because a coordinator that can try
+// The refusals of [Want.Verify] and [Expected.Match]. None is retried by a caller, because a coordinator that can try
 // again can grind.
 var (
 	ErrExpired       = errors.New("the invite has expired")
-	ErrNotThisInvite = errors.New("the coordination service served an invite other than the one this device just made")
+	ErrNotThisInvite = errors.New("the coordination service served another invite than the one that this run approves")
 	// ErrNoJoin is a stored invite with no join, or with a join that doesn't carry exactly 2 signatures.
 	ErrNoJoin = errors.New("the invite has no join with 2 signatures yet")
+	// ErrBadJoin is a served join that does not verify against its verified invite, and it wraps the refusal of
+	// [agentdoc.VerifyJoin]. Only an attack or a bug makes one, so after it the approver cancels the invite.
+	ErrBadJoin = errors.New("the join that the coordination service served does not verify against its invite")
 	// ErrUnsealed is a stored invite that the coordination service served with no seal, or an agent invite with no commits, so
 	// that this device has no reveal nonce to open and can't approve it.
-	ErrUnsealed = errors.New("the coordination service served the invite with no seal, so this device has no part of it to open and can't approve it")
+	ErrUnsealed = errors.New("the invite has no seal, because a tilism before v0.2 made it or the coordination service dropped it, so this device has no part of it to open and can't approve it")
 	// ErrMismatch is a well-formed pairing code that is not the one this device computes, which counts toward the 3 tries. It
 	// names no code, so that no code reaches a log.
 	ErrMismatch = errors.New("that is not the pairing code")
@@ -161,57 +164,73 @@ func (p *Pending) Format(f fmt.State, _ rune) {
 	_, _ = io.WriteString(f, "invite "+p.inviteID+" for "+p.agent+" (secret not shown)")
 }
 
-// Verify checks the invite and join that the coordination service served against admins, the admin keys of the head that this
-// device has verified, and returns the join that the approver may open its seal entry for. It refuses in this order, and the
-// first refusal returns: [ErrExpired], [ErrNotThisInvite], an invite that [agentdoc.VerifyInvite] refuses, [ErrUnsealed],
-// [ErrNoJoin], and another flow or a join that [agentdoc.VerifyJoin] refuses. The invite secret is no input, so a Pending
-// whose secret is forgotten verifies as well.
-func (p *Pending) Verify(ctx context.Context, v sigdoc.Verifier, admins []ssh.PublicKey, stored *ownerv1.StoredInvite, now time.Time) (*Joined, error) {
-	if !now.Before(p.expires) {
-		return nil, ErrExpired
-	}
-	if !bytes.Equal(stored.GetInvite().GetPayload(), p.doc) {
+// Want is the invite that an approver approves: the tenant of this device's head, and the invite_id and the agent name that
+// the owner's command named. Doc is the invite's bytes on the device whose run made it ([Pending.Want]), and nil on any other
+// run.
+type Want struct {
+	Tenant, InviteID, Agent string
+	Doc                     []byte
+}
+
+func (p *Pending) Want() Want {
+	return Want{Tenant: p.tenant, InviteID: p.inviteID, Agent: p.agent, Doc: p.doc}
+}
+
+// Verify checks the invite and join that the coordination service served for w under admins and returns the join the approver
+// may open its seal entry for. Refusals come in order: an invite that fails verification, one that is not w's
+// ([ErrNotThisInvite]), then [ErrExpired], [ErrUnsealed], and a bad or absent join ([ErrBadJoin]).
+func (w Want) Verify(ctx context.Context, v sigdoc.Verifier, admins []ssh.PublicKey, stored *ownerv1.StoredInvite, now time.Time) (*Joined, error) {
+	payload := stored.GetInvite().GetPayload()
+	if w.Doc != nil && !bytes.Equal(payload, w.Doc) {
 		return nil, ErrNotThisInvite
 	}
-	verified, err := agentdoc.VerifyInvite(ctx, v, admins, p.tenant, p.doc, stored.GetInvite().GetSig())
+	verified, err := agentdoc.VerifyInvite(ctx, v, admins, w.Tenant, payload, stored.GetInvite().GetSig())
 	if err != nil {
 		return nil, err
 	}
-	if len(stored.GetSeal()) == 0 {
+	if flow := verified.Flow(); flow != agentdoc.FlowAgentInvite {
+		return nil, errOtherFlow(flow)
+	}
+	inv, _ := verified.Invite()
+	if inv.InviteID != w.InviteID || inv.Agent != w.Agent {
+		return nil, ErrNotThisInvite
+	}
+	expires := time.Unix(int64(inv.Expires), 0) //nolint:gosec // G115: DecodeInvite holds expires to 2^53-1
+	if !now.Before(expires) {
+		return nil, ErrExpired
+	}
+	if len(stored.GetSeal()) == 0 || inv.Commits.Len() == 0 {
 		return nil, ErrUnsealed
 	}
 	entry := stored.GetJoin()
 	if len(entry.GetSigs()) != 2 {
-		return nil, ErrNoJoin
+		return nil, fmt.Errorf("%w: %w", ErrBadJoin, ErrNoJoin)
 	}
-	var key ssh.PublicKey
-	//nolint:exhaustive // D-1 (access#764) adds the device invite's branch, and every other flow is refused
-	switch flow := verified.Flow(); flow {
-	case agentdoc.FlowAgentInvite:
-		if inv, _ := verified.Invite(); inv.Commits.Len() == 0 {
-			return nil, ErrUnsealed
-		}
-		join, err := agentdoc.VerifyJoin(ctx, v, verified, entry.GetObject(), entry.GetSigs())
-		if err != nil {
-			return nil, err
-		}
-		if key, err = join.PublicKey(); err != nil {
-			return nil, err
-		}
-	default:
-		return nil, errOtherFlow(flow)
+	join, err := agentdoc.VerifyJoin(ctx, v, verified, entry.GetObject(), entry.GetSigs())
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrBadJoin, err)
 	}
-	return &Joined{pending: p, verified: verified, join: bytes.Clone(entry.GetObject()), key: key, seal: bytes.Clone(stored.GetSeal())}, nil
+	key, err := join.PublicKey()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrBadJoin, err)
+	}
+	return &Joined{
+		tenant: inv.Tenant, inviteID: inv.InviteID, agent: inv.Agent, expires: expires,
+		verified: verified, join: bytes.Clone(entry.GetObject()), key: key, seal: bytes.Clone(stored.GetSeal()),
+	}, nil
 }
 
-// Joined is a join that [Pending.Verify] accepted. The zero value refuses every use.
+// Joined is a join that [Want.Verify] accepted. The zero value refuses every use.
 type Joined struct {
-	pending  *Pending
-	verified agentdoc.VerifiedInvite
-	join     []byte
-	key      ssh.PublicKey
-	seal     []byte
+	tenant, inviteID, agent string
+	expires                 time.Time
+	verified                agentdoc.VerifiedInvite
+	join                    []byte
+	key                     ssh.PublicKey
+	seal                    []byte
 }
+
+func (j *Joined) Expires() time.Time { return j.expires }
 
 func (j *Joined) Invite() agentdoc.VerifiedInvite { return j.verified }
 
@@ -222,13 +241,13 @@ func (j *Joined) Document() []byte { return bytes.Clone(j.join) }
 // Expect computes, by [agentdoc.InviteCode], the code that the agent shows for the reveal nonce of device, this device's own
 // label; the caller clears nonce. The code is never returned, shown or written, only compared by [Expected.Match].
 func (j *Joined) Expect(device string, nonce []byte) (*Expected, error) {
-	if j == nil || j.pending == nil || j.key == nil {
+	if j == nil || j.key == nil {
 		return nil, ErrNoJoin
 	}
 	//nolint:exhaustive // D-1 (access#764) adds the device invite's branch, and every other flow is refused
 	switch flow := j.verified.Flow(); flow {
 	case agentdoc.FlowAgentInvite:
-		code, err := agentdoc.InviteCode(j.pending.tenant, j.pending.inviteID, device, j.key, nonce)
+		code, err := agentdoc.InviteCode(j.tenant, j.inviteID, device, j.key, nonce)
 		if err != nil {
 			return nil, err
 		}
@@ -252,7 +271,7 @@ func (e *Expected) Match(typed []byte, now time.Time) (Matched, error) {
 		return Matched{}, ErrNoJoin
 	}
 	j := e.joined
-	if !now.Before(j.pending.expires) {
+	if !now.Before(j.expires) {
 		return Matched{}, ErrExpired
 	}
 	got, err := agentdoc.ReadCode(typed)
@@ -265,7 +284,7 @@ func (e *Expected) Match(typed []byte, now time.Time) (Matched, error) {
 	//nolint:exhaustive // D-1 (access#764) adds the device invite's branch, and every other flow is refused
 	switch flow := j.verified.Flow(); flow {
 	case agentdoc.FlowAgentInvite:
-		return Matched{agent: j.pending.agent, key: j.key, inviteID: j.pending.inviteID}, nil
+		return Matched{agent: j.agent, key: j.key, inviteID: j.inviteID}, nil
 	default:
 		return Matched{}, errOtherFlow(flow)
 	}

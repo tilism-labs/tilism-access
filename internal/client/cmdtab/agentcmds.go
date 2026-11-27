@@ -16,9 +16,19 @@ func agentAddHandler(ctx context.Context, c *Call) error {
 	return agentAddExit(publish.Publisher{Admin: c.adminFor(), Life: publish.DefaultLife}.AddAgent(ctx, c.Args[0]))
 }
 
-// agentAddExit gives the outcomes of AddAgent their codes. A name that is no agent's and a run with no terminal are exit 2,
-// and a look, a kept change and a key left from a cancelled invite are exit 3, because the invite is made. A busy lock and a
-// locked read key before the invite stay 75 and 77, and any other refusal is exit 1.
+// agentApproveHandler is `tilism agent approve NAME`. [publish.Publisher.ApproveAgent] decides everything, and its
+// outcomes have agent add's exit codes.
+func agentApproveHandler(ctx context.Context, c *Call) error {
+	if len(c.Args) != 1 {
+		return &ExitError{ExitUsage, errors.New("agent approve takes 1 agent name. Run tilism help agent approve for its form")}
+	}
+	return agentAddExit(publish.Publisher{Admin: c.adminFor(), Life: publish.DefaultLife}.ApproveAgent(ctx, c.Args[0]))
+}
+
+// agentAddExit gives the outcomes of AddAgent and ApproveAgent their codes. A name that is no agent's and a run with no
+// terminal are exit 2, and a look, a kept change and a key left from a cancelled invite are exit 3. A busy lock and a locked
+// read key before the invite was sent or read stay 75 and 77, and any other refusal, an approval that belongs on another
+// device included, is exit 1.
 func agentAddExit(err error) error {
 	var usage *publish.UsageError
 	var look *publish.LookError

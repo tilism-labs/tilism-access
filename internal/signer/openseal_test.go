@@ -115,3 +115,32 @@ func TestOpenSealTellsTheCallerWhatTheHelperAnswered(t *testing.T) {
 		})
 	}
 }
+
+func TestOpenSealClearsTheHelpersAnswer(t *testing.T) {
+	key, err := signertest.Key("seal key").ECDH()
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv, seal := sealedToHelper(t, key)
+	t.Setenv(signertest.SealKeyEnv, signertest.SealKeySetting(key))
+	t.Setenv(signertest.FaultEnv, "")
+	s, err := Load(WithCallbacks(t.Context(), serveCallback, nil), callbackConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, ok := s.(*execSigner)
+	if !ok {
+		t.Fatalf("Load gave a %T, want the exec helper", s)
+	}
+	out := secretCapture()
+	nonce, err := e.openSeal(out, seal, inv.InviteKey)
+	if err != nil || len(nonce) != agentdoc.NonceSize {
+		t.Fatalf("openSeal = %d bytes, %v; want the nonce", len(nonce), err)
+	}
+	if len(out.b) <= len(nonceAnswer) {
+		t.Fatalf("the capture holds %d bytes, so it never held the answer", len(out.b))
+	}
+	if left := len(out.b[:cap(out.b)]) - bytes.Count(out.b[:cap(out.b)], []byte{0}); left != 0 {
+		t.Errorf("the capture still holds %d bytes of the helper's answer after OpenSeal", left)
+	}
+}

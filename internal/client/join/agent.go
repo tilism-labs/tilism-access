@@ -328,14 +328,12 @@ func (j *joiner) await(ctx context.Context) error {
 		if err := j.takeReveal(resp); err != nil {
 			return err
 		}
+		//nolint:exhaustive // APPROVED has returned above, and every other state is an owner who has not decided yet
 		switch resp.GetState() {
-		case ownerv1.InviteState_INVITE_STATE_APPROVED:
-			return nil
 		case ownerv1.InviteState_INVITE_STATE_CANCELLED:
 			return ErrCancelled
 		case ownerv1.InviteState_INVITE_STATE_EXPIRED:
 			return ErrTokenExpired
-		case ownerv1.InviteState_INVITE_STATE_UNSPECIFIED, ownerv1.InviteState_INVITE_STATE_OPEN, ownerv1.InviteState_INVITE_STATE_JOINED:
 		}
 	}
 	if lastErr != nil {

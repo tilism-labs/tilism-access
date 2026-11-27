@@ -28,7 +28,26 @@ func (p Publisher) AddAgent(ctx context.Context, name string) (err error) {
 		}
 	}()
 	word := canon.ShellWord(name)
-	return afterRemote(run.approve(ctx, tokenOut), "the invite for "+word+" was sent", "tilism agent add "+word)
+	return afterRemote(run.approve(ctx, tokenOut), "the invite for "+word+" was sent", "tilism agent approve "+word)
+}
+
+// ApproveAgent is `tilism agent approve NAME`: the approval, on this device, of the 1 open invite for the agent called name, by
+// the same steps as [Publisher.AddAgent]'s. It refuses what [Publisher.openApproval] refuses before anything is opened, pinned or
+// revealed. A busy lock and a locked read key after the invite was read are a [LookError].
+func (p Publisher) ApproveAgent(ctx context.Context, name string) (err error) {
+	p.Admin.Out = p.Admin.Err
+	a, err := p.openApproval(ctx, name)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if closeErr := a.Close(); closeErr != nil {
+			err = errors.Join(err, closeErr)
+		}
+	}()
+	word := canon.ShellWord(name)
+	say(p.Admin.Err, "Waiting for %s to join the open invite until %s.\n", word, hhmm(a.expires))
+	return afterRemote(a.finish(ctx), "the invite for "+word+" is open", "tilism agent approve "+word)
 }
 
 // approve clears the invite secret once the token is printed, because the approval needs no secret.
@@ -41,7 +60,12 @@ func (r *InviteRun) approve(ctx context.Context, tokenOut io.Writer) error {
 	say(tokenOut, "%s\n", token)
 	r.pending.Forget()
 	say(r.p.Admin.Err, "On the agent machine, put this token in a file and run tilism init agent --token-file FILE, or run tilism init agent --token and paste it. The token is a secret that works once.\n"+
-		"Waiting for %s to join until %s. Keep this command running, because only this run can approve the join. Ctrl-C stops the wait and leaves the invite open until %[2]s, and the next tilism agent add %[1]s offers to cancel it.\n", word, hhmm(r.pending.Expires()))
+		"Waiting for %s to join until %s. Ctrl-C stops the wait and leaves the invite open until %[2]s: tilism agent approve %[1]s on any of your devices approves it until then, and the next tilism agent add %[1]s offers to cancel it.\n", word, hhmm(r.expires))
+	return r.finish(ctx)
+}
+
+func (r *Approval) finish(ctx context.Context) (err error) {
+	defer func() { err = r.leftOpen(err) }()
 	m, err := r.AwaitJoin(ctx)
 	if err != nil {
 		return err
@@ -52,12 +76,19 @@ func (r *InviteRun) approve(ctx context.Context, tokenOut io.Writer) error {
 	if err := r.AfterPublish(ctx); err != nil {
 		return err
 	}
-	say(r.p.Admin.Err, "%s is in your policy. On the agent machine, tilism init agent finishes the setup.\n", word)
+	say(r.p.Admin.Err, "%s is in your policy. On the agent machine, tilism init agent finishes the setup.\n", canon.ShellWord(r.name))
 	return nil
 }
 
+func (r *Approval) leftOpen(err error) error {
+	if err == nil || r.ended || r.cancelOnClose || errors.Is(err, join.ErrExpired) || errors.Is(err, ErrOtherOpenInvite) || errors.Is(err, errOtherDeviceFirst) {
+		return err
+	}
+	return fmt.Errorf("%w. The invite stays open until %s, and tilism agent approve %s can approve it until then", err, hhmm(r.expires), canon.ShellWord(r.name))
+}
+
 // publishAgent is unexported because the publish that adds an agent's key is the approval of the agent's join, allowed only
-// after the pairing code matched. [InviteRun.PublishAgent] is the exported entry, and it takes the [join.Matched] that only a
+// after the pairing code matched. [Approval.PublishAgent] is the exported entry, and it takes the [join.Matched] that only a
 // matched code makes.
 func (p Publisher) publishAgent(ctx context.Context, paths localstate.Paths, name, keyLine string) error {
 	add := func(old []byte) ([]byte, error) { return policy.AddAgent(old, name, keyLine) }
@@ -69,9 +100,10 @@ func (p Publisher) publishAgent(ctx context.Context, paths localstate.Paths, nam
 var errNotThisMatch = errors.New("the key was not approved by the code of this run's invite, so it is not published")
 
 // PublishAgent publishes the agent's key that the owner's code approved, which is the approval of the join. It takes the
-// [join.Matched] of [InviteRun.AwaitJoin], the only value that a matched code makes, and refuses one that another invite made
-// ([errNotThisMatch]). A publish that does not happen restores policy.yaml, and the invite is cancelled when the run closes.
-func (r *InviteRun) PublishAgent(ctx context.Context, m join.Matched) error {
+// [join.Matched] of [Approval.AwaitJoin], the only value that a matched code makes, and refuses one that another invite made
+// ([errNotThisMatch]). A publish that does not happen restores policy.yaml, and only the owner's no ([errNotConfirmed])
+// cancels the invite; any other failure leaves it open.
+func (r *Approval) PublishAgent(ctx context.Context, m join.Matched) error {
 	if m.InviteID() != r.id {
 		return errNotThisMatch
 	}
@@ -81,7 +113,9 @@ func (r *InviteRun) PublishAgent(ctx context.Context, m join.Matched) error {
 		return nil
 	case errors.Is(err, ErrChangeWaits), errors.Is(err, ErrPairWaits):
 		r.ended = true
-		return err
+	case errors.Is(err, errNotConfirmed):
+		r.cancelOnClose = true
+		return fmt.Errorf("%w. The invite for %[2]s is cancelled when this command ends, so run tilism agent add %[2]s again and give the agent the new token", err, canon.ShellWord(m.Agent()))
 	}
-	return fmt.Errorf("%w. The invite for %[2]s is cancelled when this command ends, so run tilism agent add %[2]s again and give the agent the new token", err, canon.ShellWord(m.Agent()))
+	return err
 }

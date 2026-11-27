@@ -82,21 +82,24 @@ func TestThePinStoreKeepsOneJoinPerInviteAndRefusesWhatItCannotTrust(t *testing.
 			_, err := OpenPins(owner, frozen)
 			return err
 		}},
-		{name: "a pin past its expires and the 30 seconds is dropped with its count when the store opens", run: func(t *testing.T, owner string) error {
-			const edge = "fedcba9876543210fedcba9876543210"
-			ended := pinned(t, owner, pinID, frozen.Add(-31*time.Second))
-			if _, err := ended.Miss(pinID); err != nil {
+		{name: "a clock that steps past the end and back keeps the pin and its count", wantErr: true, is: ErrPinned, run: func(t *testing.T, owner string) error {
+			p := pinned(t, owner, pinID, pinEnd)
+			if _, err := p.Miss(pinID); err != nil {
 				t.Fatal(err)
 			}
-			pinned(t, owner, edge, frozen.Add(-30*time.Second))
-			p := openPins(t, owner, frozen)
-			if n, err := p.Misses(pinID); n != 0 || err != nil {
-				t.Errorf("the ended pin's count = %d, %v; want 0", n, err)
+			tmp := filepath.Join(owner, localstate.InvitePinsDir, localstate.TempName(missName(pinID, 2)))
+			if err := os.WriteFile(tmp, nil, 0o600); err != nil {
+				t.Fatal(err)
 			}
-			if err := p.Pin(edge, pinOther, pinEnd); !errors.Is(err, ErrPinned) {
-				t.Errorf("the pin at its last second was dropped: Pin = %v, want %v", err, ErrPinned)
+			openPins(t, owner, pinEnd.Add(pinSkew+time.Second))
+			if _, err := os.Lstat(tmp); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("the ended invite's temporary file is still there: %v", err)
 			}
-			return p.Pin(pinID, pinOther, pinEnd)
+			back := openPins(t, owner, frozen)
+			if n, err := back.Misses(pinID); n != 1 || err != nil {
+				t.Errorf("the count after the clock stepped back = %d, %v; want 1", n, err)
+			}
+			return back.Pin(pinID, pinOther, pinEnd)
 		}},
 		{name: "a code that differs counts only with its invite's pin", wantErr: true, run: func(t *testing.T, owner string) error {
 			_, err := openPins(t, owner, frozen).Miss(pinID)

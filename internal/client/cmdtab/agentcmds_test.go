@@ -11,7 +11,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/publish"
 )
 
-func TestAgentAddRefusesBeforeItTouchesAnything(t *testing.T) {
+func TestAgentAddAndApproveRefuseBeforeTheyTouchAnything(t *testing.T) {
 	tests := []struct {
 		name     string
 		args     []string
@@ -25,6 +25,8 @@ func TestAgentAddRefusesBeforeItTouchesAnything(t *testing.T) {
 		{name: "a name that is no agent's", args: []string{"agent", "add", "owner-login"}, terminal: true, code: ExitUsage, want: "is not an agent name"},
 		{name: "no terminal", args: []string{"agent", "add", "bot"}, code: ExitUsage, want: "needs a terminal"},
 		{name: "a lock held by another command", args: []string{"agent", "add", "bot"}, terminal: true, locked: true, code: ExitBusy, want: "another tilism command"},
+		{name: "approve with 2 names", args: []string{"agent", "approve", "a", "b"}, code: ExitUsage, want: "agent approve takes 1 agent name"},
+		{name: "approve with no terminal", args: []string{"agent", "approve", "bot"}, code: ExitUsage, want: "needs a terminal"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

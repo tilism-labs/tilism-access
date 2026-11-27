@@ -705,10 +705,14 @@ func (p Publisher) askToSign() error {
 	case err != nil:
 		return err
 	case !yes:
-		return errors.New("not confirmed, so nothing was signed")
+		return errNotConfirmed
 	}
 	return nil
 }
+
+// errNotConfirmed is the owner's no to `tilism`'s own question before a publish signs, after which nothing is signed. It is
+// the 1 failure of a publish that [Approval.PublishAgent] reads as the owner's decision.
+var errNotConfirmed = errors.New("not confirmed, so nothing was signed")
 
 func say(w io.Writer, format string, args ...any) { _, _ = fmt.Fprintf(w, format, args...) }
 

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 
 	"connectrpc.com/connect/v2"
 
@@ -214,6 +215,9 @@ func callOn[C, Q, R any](ctx context.Context, s *svc.Service, tenant, header str
 	ctx, cancel := context.WithTimeout(ctx, readauth.Life)
 	defer cancel()
 	resp, err := method(newClient(cc), ctx, req)
+	if capRefused(err) {
+		return resp, capRefusal{quoteRemote(err)}
+	}
 	return resp, quoteRemote(err)
 }
 
@@ -264,12 +268,30 @@ func PublishPolicyCap() (int, error) {
 	return requestCap(ownerv1connect.OwnerServicePublishPolicyProcedure)
 }
 
-// BadAnswer reports whether err is an internal error that this client made and no service sent, chiefly its refusal of an
-// answer that breaks the schema's caps. The same call gets the same error, so a caller that polls stops on it.
+// BadAnswer reports whether err is this client's refusal of an answer that breaks the schema's caps. The same call gets the
+// same error, so a caller that polls stops on it; any other error, such as one made of a proxy's 400, is no such refusal and
+// may pass.
 func BadAnswer(err error) bool {
-	var e *connect.Error
-	return errors.As(err, &e) && e.Code() == connect.CodeInternal && !e.IsRemote()
+	_, ok := errors.AsType[capRefusal](err)
+	return ok
 }
+
+// capRefusalPrefix starts the message of the interceptor's refusal of an answer, the 1 refusal that [BadAnswer] reports.
+// pkg/proto/wire has no sentinel for it, so its message is what tells it apart.
+const capRefusalPrefix = "wire: invalid response: "
+
+// capRefused reports whether err is the interceptor's refusal of an answer: an internal error that this client made and no
+// service sent, whose message starts with [capRefusalPrefix].
+func capRefused(err error) bool {
+	var e *connect.Error
+	return errors.As(err, &e) && e.Code() == connect.CodeInternal && !e.IsRemote() && strings.HasPrefix(e.Message(), capRefusalPrefix)
+}
+
+// capRefusal marks the error of a call whose answer the interceptor refused, so that [BadAnswer] reads it after
+// [quoteRemote] has rebuilt it.
+type capRefusal struct{ error }
+
+func (e capRefusal) Unwrap() error { return e.error }
 
 func Unauthenticated(err error) bool { return connect.CodeOf(err) == connect.CodeUnauthenticated }
 

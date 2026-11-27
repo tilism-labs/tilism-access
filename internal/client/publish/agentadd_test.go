@@ -20,6 +20,8 @@ import (
 	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
 )
 
+const leftOpenText = "can approve it until then"
+
 type agentWorld struct{ *world }
 
 func newAgentWorld(t *testing.T) *agentWorld { return agentWorldOn(t, publishedWorld(t)) }
@@ -159,6 +161,28 @@ func servesSeal(make func(inv agentdoc.Invite) ([]byte, error)) func(held, serve
 	}
 }
 
+func (w *inviteWorld) othersRevealFirst(t *testing.T, other policydoc.ReadKey) {
+	t.Helper()
+	ctx, head := t.Context(), w.headDoc(t)
+	key, err := sealKeyFor(other.Device).ECDH()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.inv.getAnswer = func(s *ownerv1.StoredInvite) (*ownerv1.StoredInvite, error) {
+		inv := s.GetInvite()
+		verified, err := agentdoc.VerifyInvite(ctx, w.verifier, policydoc.NamespaceKeys(head), tenant, inv.GetPayload(), inv.GetSig())
+		if err != nil {
+			return nil, err
+		}
+		nonce, err := agentdoc.OpenInvite(verified, head, other.Device, key, s.GetSeal())
+		if err != nil {
+			return nil, err
+		}
+		s.Reveals = append([]*ownerv1.InviteReveal{{Device: other.Device, Reveal: nonce}}, s.GetReveals()...)
+		return s, nil
+	}
+}
+
 func sealFor(inv agentdoc.Invite, head policydoc.Doc) ([]byte, error) {
 	_, seal, err := agentdoc.SealInvite(inv, head)
 	return seal, err
@@ -217,10 +241,12 @@ func TestAddAgentPublishesAKeyOnlyAfterItsCodeMatchedAndAnswersEachRefusalWithTh
 		followed  bool
 		misses    int
 		cancelled ownerv1.CancelReason
+		recorded  bool
 		told      []string
+		untold    string
 	}{
 		{name: "the code matches on the 1st well-formed try", typed: right, answer: "y\n", published: true, kept: true, revealed: true,
-			told: []string{"Ctrl-C stops the wait and leaves the invite open until ", "the next tilism agent add " + inviteAgent + " offers to cancel it"}},
+			told: []string{"Ctrl-C stops the wait and leaves the invite open until ", "tilism agent approve " + inviteAgent + " on any of your devices approves it", "the next tilism agent add " + inviteAgent + " offers to cancel it"}},
 		{name: "a typo with an en dash, then the code", answer: "y\n", published: true, kept: true, revealed: true,
 			typed: func(shown string) string { return strings.Replace(shown, "-", "–", 1) + "\n" + shown },
 			told:  []string{"It is not counted"}},
@@ -229,12 +255,12 @@ func TestAddAgentPublishesAKeyOnlyAfterItsCodeMatchedAndAnswersEachRefusalWithTh
 		{name: "3 wrong codes", typed: wrong(3), answer: "y\n", wantErr: join.ErrMismatch, wantText: "Run tilism agent add " + inviteAgent + " for a new one",
 			revealed: true, misses: 3, cancelled: ownerv1.CancelReason_CANCEL_REASON_MISMATCH},
 		{name: "the seal's entry opens to a nonce that misses its commit", typed: right, answer: "y\n", wantErr: agentdoc.ErrSeal,
-			cancelled: ownerv1.CancelReason_CANCEL_REASON_MISMATCH,
+			cancelled: ownerv1.CancelReason_CANCEL_REASON_MISMATCH, recorded: true,
 			onJoined: func(t *testing.T, w *inviteWorld) func(held, served *ownerv1.StoredInvite) error {
 				head := w.headDoc(t)
 				return servesSeal(func(inv agentdoc.Invite) ([]byte, error) { return sealFor(inv, head) })
 			}},
-		{name: "the seal leaves out a recipient of the head", typed: right, answer: "y\n", wantErr: bundle.ErrChain, wantText: "Run tilism agent add " + inviteAgent + " again",
+		{name: "the seal leaves out a recipient of the head", typed: right, answer: "y\n", wantErr: bundle.ErrChain, wantText: "Approve it on a device that the seal names, or run tilism agent add " + inviteAgent + " again",
 			prepare: func(t *testing.T, w *inviteWorld, _ *agentWorld) {
 				other := otherDevice(t, w.headDoc(t))
 				w.phonePublishes(t, func(d *policydoc.Doc) { d.ReadKeys = policydoc.NewList(append(readKeysSlice(*d), other)...) })
@@ -263,7 +289,7 @@ func TestAddAgentPublishesAKeyOnlyAfterItsCodeMatchedAndAnswersEachRefusalWithTh
 				own.SealKey = sealKeyNamed(t, "not this device's")
 				w.phonePublishes(t, func(d *policydoc.Doc) { d.ReadKeys = policydoc.NewList(append(others, own)...) })
 			}},
-		{name: "a pin of this invite holds another join's hash", typed: right, answer: "y\n", wantErr: join.ErrPinned,
+		{name: "a pin of this invite holds another join's hash", typed: right, answer: "y\n", wantErr: join.ErrPinned, recorded: true,
 			onJoined: func(t *testing.T, w *inviteWorld) func(held, served *ownerv1.StoredInvite) error {
 				owner := w.paths.Owner
 				return func(held, _ *ownerv1.StoredInvite) error {
@@ -278,11 +304,40 @@ func TestAddAgentPublishesAKeyOnlyAfterItsCodeMatchedAndAnswersEachRefusalWithTh
 					return pins.Pin(inv.InviteID, []byte("another join"), time.Unix(int64(inv.Expires), 0)) //nolint:gosec // see above
 				}
 			}},
-		{name: "the first stored reveal is another device's", typed: right, answer: "y\n", wantText: `approve the agent on "tablet"`, revealed: true,
+		{name: "the first stored reveal is another device's", typed: right, answer: "y\n", wantErr: errOtherDeviceFirst, wantText: `tilism agent approve ` + inviteAgent + ` on "mac" until `, revealed: true, untold: leftOpenText,
+			prepare: func(t *testing.T, w *inviteWorld, _ *agentWorld) {
+				other := otherDevice(t, w.headDoc(t))
+				w.phonePublishes(t, func(d *policydoc.Doc) { d.ReadKeys = policydoc.NewList(append(readKeysSlice(*d), other)...) })
+				w.othersRevealFirst(t, other)
+			}},
+		{name: "the tenant lists a 2nd open invite for the name when the code is due", typed: right, answer: "y\n", wantErr: ErrOtherOpenInvite, untold: leftOpenText,
+			prepare: func(_ *testing.T, w *inviteWorld, _ *agentWorld) {
+				w.inv.listAnswer = func(n int, rows []*ownerv1.InviteRow) *ownerv1.ListInvitesResponse {
+					if n == 2 {
+						rows = append(rows, &ownerv1.InviteRow{InviteId: strings.Repeat("ee", 16), Agent: inviteAgent, State: ownerv1.InviteState_INVITE_STATE_OPEN, Expires: rows[0].GetExpires()})
+					}
+					return &ownerv1.ListInvitesResponse{Invites: rows}
+				}
+			}},
+		{name: "the first stored reveal is one that no device of the head sealed", typed: right, answer: "y\n", wantText: "no device of yours sealed", revealed: true, recorded: true,
 			prepare: func(_ *testing.T, w *inviteWorld, _ *agentWorld) {
 				w.inv.getAnswer = func(s *ownerv1.StoredInvite) (*ownerv1.StoredInvite, error) {
 					s.Reveals = append([]*ownerv1.InviteReveal{{Device: "tablet", Reveal: bytes.Repeat([]byte{0x22}, agentdoc.NonceSize)}}, s.GetReveals()...)
 					return s, nil
+				}
+			}},
+		{name: "a join that the invite key did not sign", typed: right, answer: "y\n", wantErr: join.ErrBadJoin, cancelled: ownerv1.CancelReason_CANCEL_REASON_OWNER, recorded: true,
+			onJoined: func(*testing.T, *inviteWorld) func(held, served *ownerv1.StoredInvite) error {
+				return func(held, _ *ownerv1.StoredInvite) error {
+					held.Join.Sigs[0] = held.Join.Sigs[1]
+					return nil
+				}
+			}},
+		{name: "the service serves a seal that does not decode", typed: right, answer: "y\n", wantText: "a seal that no tilism makes", cancelled: ownerv1.CancelReason_CANCEL_REASON_OWNER, recorded: true,
+			onJoined: func(*testing.T, *inviteWorld) func(held, served *ownerv1.StoredInvite) error {
+				return func(held, served *ownerv1.StoredInvite) error {
+					held.Seal, served.Seal = []byte("not a seal"), []byte("not a seal")
+					return nil
 				}
 			}},
 		{name: "RevealInvite answers REFUSAL_STALE", typed: right, answer: "y\n", wantText: "no longer joined", revealed: true,
@@ -333,6 +388,9 @@ func TestAddAgentPublishesAKeyOnlyAfterItsCodeMatchedAndAnswersEachRefusalWithTh
 			if (tc.wantErr == nil && tc.wantText == "") != (err == nil) || (tc.wantErr != nil && !errors.Is(err, tc.wantErr)) || (err != nil && !strings.Contains(err.Error(), tc.wantText)) {
 				t.Fatalf("AddAgent = %v, want an error that is %v and says %q\n%s", err, tc.wantErr, tc.wantText, w.out)
 			}
+			if tc.untold != "" && err != nil && strings.Contains(err.Error(), tc.untold) {
+				t.Errorf("AddAgent = %v, want no %q, which is false for this end", err, tc.untold)
+			}
 			agent, held := w.headDoc(t).Agents.Get(w.name)
 			if held != tc.published || (held && agent.Key != keyLine(w.agent.PublicKey())) {
 				t.Errorf("the head holds the agent = %v with the key %q, want held = %v and the key of its join", held, agent.Key, tc.published)
@@ -360,6 +418,10 @@ func TestAddAgentPublishesAKeyOnlyAfterItsCodeMatchedAndAnswersEachRefusalWithTh
 			}
 			if n, missErr := pins.Misses(sent.InviteID); missErr != nil || n != tc.misses {
 				t.Errorf("the pin store counts %d codes that differed (%v), want %d", n, missErr, tc.misses)
+			}
+			record := filepath.Join(w.paths.Owner, localstate.InvitePinsDir, sent.InviteID+".record")
+			if _, statErr := os.Lstat(record); (statErr == nil) != tc.recorded || (tc.recorded && !strings.Contains(err.Error(), record)) {
+				t.Errorf("the invite's record is there = %v and the error names it = %v, want both %v", statErr == nil, err != nil && strings.Contains(err.Error(), record), tc.recorded)
 			}
 			wantCancels := 0
 			if tc.cancelled != ownerv1.CancelReason_CANCEL_REASON_UNSPECIFIED {
@@ -415,8 +477,11 @@ func TestAddAgentThatMeetsABusyLockAfterTheInviteWasSentIsALook(t *testing.T) {
 	}
 	err := w.publisher().AddAgent(t.Context(), w.name)
 	var look *LookError
-	if !errors.As(err, &look) || errors.Is(err, localstate.ErrBusy) || !strings.Contains(err.Error(), "tilism agent add "+inviteAgent) {
-		t.Errorf("AddAgent = %v, want a look that names tilism agent add %s and wraps no busy lock", err, inviteAgent)
+	if !errors.As(err, &look) || errors.Is(err, localstate.ErrBusy) || !strings.Contains(err.Error(), "tilism agent approve "+inviteAgent) {
+		t.Errorf("AddAgent = %v, want a look that names tilism agent approve %s and wraps no busy lock", err, inviteAgent)
+	}
+	if _, _, cancels := w.inv.snapshot(); len(cancels) != 0 || err == nil || !strings.Contains(err.Error(), leftOpenText) {
+		t.Errorf("the service took cancels %v and AddAgent = %v, want the invite left open and the look to say that agent approve can approve it", cancels, err)
 	}
 }
 

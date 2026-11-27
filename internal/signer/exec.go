@@ -174,14 +174,21 @@ func parseSignature(line string) (*ssh.Signature, error) {
 }
 
 func (s *execSigner) run(stdin []byte, sub string, extra ...string) (string, error) {
-	out, err := s.output(stdin, sub, extra...)
-	if err != nil {
-		return "", err
+	line, err := s.line(&capture{limit: stdoutCap}, stdin, sub, extra...)
+	return string(line), err
+}
+
+// line calls the helper with its standard output in stdout and returns the 1 line it wrote, trimmed, as a slice of
+// stdout's bytes, so that a caller whose answer is a secret clears it where it lies ([OpenSeal]).
+func (s *execSigner) line(stdout *capture, stdin []byte, sub string, extra ...string) ([]byte, error) {
+	if err := s.call(stdout, stdin, sub, extra...); err != nil {
+		return nil, err
 	}
-	if strings.ContainsAny(out, "\r\n") {
-		return "", fmt.Errorf("%w: %s wrote more than one line", ErrHelperOutput, sub)
+	line := bytes.TrimSpace(stdout.b)
+	if bytes.ContainsAny(line, "\r\n") {
+		return nil, fmt.Errorf("%w: %s wrote more than one line", ErrHelperOutput, sub)
 	}
-	return out, nil
+	return line, nil
 }
 
 // helperError is a helper that ran and exited non-zero. It keeps what the helper said, so that a caller can read the
@@ -225,23 +232,30 @@ func execOf(s ssh.Signer, unsupported error, does string) (*execSigner, error) {
 }
 
 func (s *execSigner) output(stdin []byte, sub string, extra ...string) (string, error) {
+	stdout := &capture{limit: stdoutCap}
+	if err := s.call(stdout, stdin, sub, extra...); err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(stdout.b)), nil
+}
+
+func (s *execSigner) call(stdout *capture, stdin []byte, sub string, extra ...string) error {
 	args := []string{sub}
 	if s.presence {
 		args = append(args, "--presence")
 	}
 	args = append(args, extra...)
-	stdout := &capture{limit: stdoutCap}
 	stderr := &capture{limit: stderrCap}
 	err := s.via.run(s.ctx, args, stdin, stdout, stderr)
 	switch {
 	case s.ctx.Err() != nil:
-		return "", fmt.Errorf("%w: %s: %w", ErrHelper, sub, s.ctx.Err())
+		return fmt.Errorf("%w: %s: %w", ErrHelper, sub, s.ctx.Err())
 	case stdout.over:
-		return "", fmt.Errorf("%w: %s wrote more than %d bytes", ErrHelperOutput, sub, stdoutCap)
+		return fmt.Errorf("%w: %s wrote more than %d bytes", ErrHelperOutput, sub, stdoutCap)
 	case err != nil:
-		return "", &helperError{sub: sub, err: err, stderr: stderr}
+		return &helperError{sub: sub, err: err, stderr: stderr}
 	}
-	return strings.TrimSpace(string(stdout.b)), nil
+	return nil
 }
 
 // capture keeps the first limit bytes written to it, sets over when there was more, and never fails a write, so that a
@@ -258,6 +272,14 @@ func (c *capture) Write(p []byte) (int, error) {
 	c.b = append(c.b, p[:min(max(room, 0), len(p))]...)
 	return len(p), nil
 }
+
+// secretCapture is a capture for an answer that is a secret, whose bytes take all of [stdoutCap] at once so that no write
+// moves them to a larger array and leaves a copy behind. The caller clears it with [capture.wipe].
+func secretCapture() *capture { return &capture{limit: stdoutCap, b: make([]byte, 0, stdoutCap)} }
+
+// wipe clears every byte that c has held, which is c's array and no other copy: os/exec's own copy buffer is out of its
+// reach.
+func (c *capture) wipe() { clear(c.b[:cap(c.b)]) }
 
 func (c *capture) text() string { return strings.TrimSpace(string(c.b)) }
 

@@ -24,7 +24,8 @@ import (
 const MaxMisses = 3
 
 const (
-	// pinSkew is how long past an invite's expires its pin and count are kept before an approver may drop them.
+	// pinSkew is how long past an invite's expires no write of its pin or count can be under way, after which [OpenPins]
+	// sweeps the temporary files that a crash left for the invite.
 	pinSkew    = 30 * time.Second
 	maxPinFile = 128
 )
@@ -33,14 +34,15 @@ const (
 // nothing, because the pinned join may still be approved here.
 var ErrPinned = errors.New("this device pinned another join of the invite, and it reveals for and approves only that one")
 
-// Pins is the approver's store of the joins that it pinned and of the codes that differed, shared by every tilism process on
-// this device. Every file is made by create-if-absent, so 2 approvers on 1 device take distinct tries and the store takes no
-// lock.
+// Pins is the approver's store of the joins that it pinned and of the codes that differed. Every file is made by
+// create-if-absent, so 2 approvers on 1 device take distinct tries without a lock, and a pin is kept after its invite ended
+// so a clock that steps back cannot let a run pin another join.
 type Pins struct{ dir string }
 
 // OpenPins opens the pin store of the owner state directory owner and makes its directory 0700 when it is missing. It
 // refuses a directory or pin file that is a link or that someone else may reach, so that nothing planted there decides a
-// pin. It drops every pin whose invite's expires plus 30 seconds is before now.
+// pin. It removes the temporary files of every pin whose invite's expires plus 30 seconds is before now, and keeps the
+// pin and its count.
 func OpenPins(owner string, now time.Time) (*Pins, error) {
 	dir := filepath.Join(owner, localstate.InvitePinsDir)
 	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
@@ -64,7 +66,7 @@ func OpenPins(owner string, now time.Time) (*Pins, error) {
 			return nil, fmt.Errorf("join: the invite pin %s: %w", filepath.Join(dir, name), err)
 		}
 		if now.After(expires.Add(pinSkew)) {
-			if err := p.drop(name, names); err != nil {
+			if err := p.sweep(name, names); err != nil {
 				return nil, err
 			}
 		}
@@ -184,21 +186,15 @@ func (p *Pins) read(name string) ([]byte, error) {
 	return raw, nil
 }
 
-// drop removes the pin id with its count and their temporary files. The pin goes last, so that a crash part way leaves a pin
-// that the next [OpenPins] drops again.
-func (p *Pins) drop(id string, names []string) error {
-	var gone []string
-	for i := MaxMisses; i >= 1; i-- {
-		gone = append(gone, missName(id, i))
-	}
+// sweep removes the temporary files of the ended invite id that names, the store's listing, holds. It keeps the pin and
+// its count.
+func (p *Pins) sweep(id string, names []string) error {
 	for _, name := range names {
-		if localstate.IsTemp(name) && strings.HasPrefix(name, "."+id) {
-			gone = append(gone, name)
+		if !localstate.IsTemp(name) || !strings.HasPrefix(name, "."+id) {
+			continue
 		}
-	}
-	for _, name := range append(gone, id) {
 		if err := os.Remove(filepath.Join(p.dir, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("join: drop the ended invite pin: %w", err)
+			return fmt.Errorf("join: sweep the ended invite's temporary file: %w", err)
 		}
 	}
 	return nil

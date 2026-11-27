@@ -822,16 +822,18 @@ func TestTheCodePromptCountsNoLineThatIsNotACode(t *testing.T) {
 
 func TestTheLastWrongCodeSaysWhatIsTrueWhenItsCancelFails(t *testing.T) {
 	t.Parallel()
+	mismatch, owner := ownerv1.CancelReason_CANCEL_REASON_MISMATCH, ownerv1.CancelReason_CANCEL_REASON_OWNER
 	tests := []struct {
-		name   string
-		cancel func(*ownerv1.CancelInviteRequest) (*ownerv1.CancelInviteResponse, error)
-		want   []string
+		name    string
+		cancel  func(*ownerv1.CancelInviteRequest) (*ownerv1.CancelInviteResponse, error)
+		want    []string
+		reasons []ownerv1.CancelReason
 	}{
-		{name: "a cancel that fails", want: []string{"This device approves it no more", "ends at"},
+		{name: "a cancel that fails", want: []string{"This device approves it no more", "tries the cancel again when this command ends", "ends at"}, reasons: []ownerv1.CancelReason{mismatch, owner},
 			cancel: func(*ownerv1.CancelInviteRequest) (*ownerv1.CancelInviteResponse, error) {
 				return nil, connect.NewError(connect.CodeUnavailable, "down")
 			}},
-		{name: "a cancel that finds the key in the policy", want: []string{"tilism agent revoke " + inviteAgent},
+		{name: "a cancel that finds the key in the policy", want: []string{"tilism agent revoke " + inviteAgent}, reasons: []ownerv1.CancelReason{mismatch},
 			cancel: func(*ownerv1.CancelInviteRequest) (*ownerv1.CancelInviteResponse, error) {
 				return &ownerv1.CancelInviteResponse{State: ownerv1.InviteState_INVITE_STATE_APPROVED}, nil
 			}},
@@ -853,8 +855,13 @@ func TestTheLastWrongCodeSaysWhatIsTrueWhenItsCancelFails(t *testing.T) {
 					t.Errorf("the error is %q, want it to say %q", err, want)
 				}
 			}
-			if _, _, cancels := w.inv.snapshot(); len(cancels) != 1 || cancels[0] != (cancelled{run.id, ownerv1.CancelReason_CANCEL_REASON_MISMATCH}) {
-				t.Errorf("the service took cancels %v, want 1 of %s with the reason MISMATCH", cancels, run.id)
+			_ = run.Close()
+			var want []cancelled
+			for _, reason := range tc.reasons {
+				want = append(want, cancelled{run.id, reason})
+			}
+			if _, _, cancels := w.inv.snapshot(); !slices.Equal(cancels, want) {
+				t.Errorf("the service took cancels %v, want %v", cancels, want)
 			}
 		})
 	}
@@ -1065,7 +1072,7 @@ func TestTheWaitEndsOnTheStatesThatEndAnInvite(t *testing.T) {
 		{name: "cancelled, by a second use of the token or by the owner", serve: state(ownerv1.InviteState_INVITE_STATE_CANCELLED),
 			want: "Either its token was used twice, or you cancelled it, for example by running tilism agent add " + inviteAgent + " in another terminal"},
 		{name: "expired", serve: state(ownerv1.InviteState_INVITE_STATE_EXPIRED), is: join.ErrExpired},
-		{name: "approved before this device approved it", serve: state(ownerv1.InviteState_INVITE_STATE_APPROVED), want: "tilism agent revoke " + inviteAgent},
+		{name: "approved before this device approved it", serve: state(ownerv1.InviteState_INVITE_STATE_APPROVED), want: "Another of your devices may have"},
 		{name: "a service that is down", want: "could not be asked", serve: func(int, *ownerv1.StoredInvite) (*ownerv1.StoredInvite, error) {
 			return nil, connect.NewError(connect.CodeUnavailable, "down")
 		}},
@@ -1228,8 +1235,21 @@ func TestAKeyFromACancelledInviteSaysToRevokeIt(t *testing.T) {
 	}
 }
 
-func TestCloseCancelsOnlyAnInviteThatNeverReachedThePublish(t *testing.T) {
+func TestCloseCancelsOnlyOnTheEndsAfterWhichNoDeviceMayApprove(t *testing.T) {
 	t.Parallel()
+	declined := func(t *testing.T, w *inviteWorld) *InviteRun {
+		run := w.started(t)
+		w.agentJoins(t, run)
+		w.typesAtTheReveal(func(shown string) string { return strings.ToLower(shown) + "\nn\n" })
+		m, err := run.AwaitJoin(t.Context())
+		if err != nil {
+			t.Fatalf("AwaitJoin: %v\n%s", err, w.out)
+		}
+		if err := run.PublishAgent(t.Context(), m); !errors.Is(err, errNotConfirmed) {
+			t.Fatalf("PublishAgent = %v, want %v", err, errNotConfirmed)
+		}
+		return run
+	}
 	tests := []struct {
 		name    string
 		prepare func(t *testing.T, w *inviteWorld) *InviteRun
@@ -1237,13 +1257,19 @@ func TestCloseCancelsOnlyAnInviteThatNeverReachedThePublish(t *testing.T) {
 		cancels int
 		wantErr string
 	}{
-		{name: "an invite that no agent joined", close: 1, cancels: 1, prepare: func(t *testing.T, w *inviteWorld) *InviteRun { return w.started(t) }},
-		{name: "a join that matched and was not published", close: 1, cancels: 1, prepare: func(t *testing.T, w *inviteWorld) *InviteRun {
-			run, _ := w.matched(t)
+		{name: "a join that the invite key did not sign", close: 1, cancels: 1, prepare: func(t *testing.T, w *inviteWorld) *InviteRun {
+			run := w.started(t)
+			w.agentJoins(t, run)
+			w.inv.edit(t, run.id, func(s *ownerv1.StoredInvite) { s.Join.Sigs[0] = s.Join.Sigs[1] })
+			if _, err := run.AwaitJoin(t.Context()); !errors.Is(err, join.ErrBadJoin) {
+				t.Fatalf("AwaitJoin = %v, want %v", err, join.ErrBadJoin)
+			}
 			return run
 		}},
-		{name: "a second Close", close: 2, cancels: 1, prepare: func(t *testing.T, w *inviteWorld) *InviteRun { return w.started(t) }},
-		{name: "after the publish", close: 1, cancels: 0, prepare: func(t *testing.T, w *inviteWorld) *InviteRun {
+		{name: "a join that matched and whose publish the owner declined", close: 1, cancels: 1, prepare: declined},
+		{name: "a second Close", close: 2, cancels: 1, prepare: declined},
+		{name: "an invite that no agent joined yet, which another run may approve", close: 1, prepare: func(t *testing.T, w *inviteWorld) *InviteRun { return w.started(t) }},
+		{name: "after the publish", close: 1, prepare: func(t *testing.T, w *inviteWorld) *InviteRun {
 			run, _ := w.matched(t)
 			w.inv.setState(t, run.id, ownerv1.InviteState_INVITE_STATE_APPROVED)
 			if err := run.AfterPublish(t.Context()); err != nil {
@@ -1252,7 +1278,7 @@ func TestCloseCancelsOnlyAnInviteThatNeverReachedThePublish(t *testing.T) {
 			return run
 		}},
 		{name: "a cancel that fails", close: 1, cancels: 1, wantErr: "ends at", prepare: func(t *testing.T, w *inviteWorld) *InviteRun {
-			run := w.started(t)
+			run := declined(t, w)
 			w.inv.cancelAnswer = func(*ownerv1.CancelInviteRequest) (*ownerv1.CancelInviteResponse, error) {
 				return nil, connect.NewError(connect.CodeUnavailable, "down")
 			}
@@ -1262,7 +1288,7 @@ func TestCloseCancelsOnlyAnInviteThatNeverReachedThePublish(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			w := newInviteWorld(t)
+			w, _ := newAgentAddWorld(t)
 			run := tc.prepare(t, w)
 			var err error
 			for range tc.close {

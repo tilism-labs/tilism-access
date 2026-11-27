@@ -496,6 +496,24 @@ func TestInitAgentRecordsItsJoinBeforeItWaitsForAReveal(t *testing.T) {
 	}
 }
 
+func TestInitAgentKeepsARevealThatNoOwnerDeviceSealed(t *testing.T) {
+	w := newSetupWorld(t)
+	text := w.token(1)
+	w.owner.setReveals([]*ownerv1.InviteReveal{{Device: w.reveal.GetDevice(), Reveal: bytes.Repeat([]byte{0x22}, agentdoc.NonceSize)}})
+	err := w.run(false, "", "agent", "--token-file", w.tokenFile(text))
+	tok, decodeErr := join.DecodeToken(text)
+	if decodeErr != nil {
+		t.Fatal(decodeErr)
+	}
+	record := filepath.Join(w.dir, tok.InviteID()+".record")
+	if err == nil || !errors.Is(err, join.ErrBadReveal) || !strings.Contains(err.Error(), record) {
+		t.Fatalf("init agent = %v, want %v that names the record %s", err, join.ErrBadReveal, record)
+	}
+	if _, statErr := os.Lstat(record); statErr != nil || strings.Contains(w.out.String(), "pairing code") {
+		t.Errorf("the record is %v and the run showed %q, want the record and no code", statErr, w.out.String())
+	}
+}
+
 func TestInitAgentIsDoneOnlyWhenItsOwnersPolicyHoldsItsKey(t *testing.T) {
 	tests := []struct {
 		name      string

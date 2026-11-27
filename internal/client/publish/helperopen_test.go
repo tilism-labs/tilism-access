@@ -97,15 +97,24 @@ func TestAHelperDeviceApprovesThroughOpenSealAndCancelsOnlyOnSeal(t *testing.T) 
 			prepare: func(t *testing.T, w *inviteWorld) {
 				w.helper.set(t, signertest.FaultEnv, signertest.FaultOpenSealOtherNonce)
 			}},
-		{name: "the helper answers open-seal with unknown command", wantErr: signer.ErrHelper, cancelled: ownerv1.CancelReason_CANCEL_REASON_OWNER, after: opened,
+		{name: "the helper answers open-seal with unknown command", wantErr: signer.ErrHelper, after: opened,
 			prepare: func(t *testing.T, w *inviteWorld) { w.helper.set(t, signertest.SealKeyEnv, "") }},
-		{name: "the helper fails for a reason of its own", wantErr: signer.ErrHelper, cancelled: ownerv1.CancelReason_CANCEL_REASON_OWNER, after: opened,
+		{name: "the helper fails for a reason of its own", wantErr: signer.ErrHelper, after: opened,
 			prepare: func(t *testing.T, w *inviteWorld) { w.helper.set(t, signertest.FaultEnv, signertest.FaultOpenSealFail) }},
-		{name: "the helper answers a line that is not the nonce", wantErr: signer.ErrHelperOutput, cancelled: ownerv1.CancelReason_CANCEL_REASON_OWNER, after: opened,
+		{name: "the helper refuses the entry as Scope", wantErr: signer.ErrHelper, after: opened,
+			prepare: func(t *testing.T, w *inviteWorld) {
+				other, err := sealKeyFor("another").ECDH()
+				if err != nil {
+					t.Fatal(err)
+				}
+				w.helper.set(t, signertest.SealPubEnv, sealKeyNamed(t, ownSeal))
+				w.helper.set(t, signertest.SealKeyEnv, signertest.SealKeySetting(other))
+			}},
+		{name: "the helper answers a line that is not the nonce", wantErr: signer.ErrHelperOutput, after: opened,
 			prepare: func(t *testing.T, w *inviteWorld) {
 				w.helper.set(t, signertest.FaultEnv, signertest.FaultOpenSealGarbage)
 			}},
-		{name: "the helper's seal key moved after the invite was signed", wantErr: keys.ErrSealKeyChanged, cancelled: ownerv1.CancelReason_CANCEL_REASON_OWNER, after: opened[:2],
+		{name: "the helper's seal key moved after the invite was signed", wantErr: keys.ErrSealKeyChanged, after: opened[:2],
 			onJoined: func(t *testing.T, w *inviteWorld) func(held, served *ownerv1.StoredInvite) error {
 				moved := w.helper.setLater(t, signertest.SealPubEnv, sealKeyNamed(t, "moved"))
 				return func(*ownerv1.StoredInvite, *ownerv1.StoredInvite) error { return moved() }

@@ -108,7 +108,7 @@ func TestNewInviteMakesOnlyAnInviteThatAReaderAccepts(t *testing.T) {
 	}
 }
 
-func TestPendingVerifyRefusesAJoinItMustNotTrust(t *testing.T) {
+func TestWantVerifyRefusesAJoinItMustNotTrust(t *testing.T) {
 	v := newVerifier(t)
 	admin, other, coordinator := edSigner(t, 3), edSigner(t, 4), edSigner(t, 5)
 	h := headOf(t, v, admin, tenantID)
@@ -120,6 +120,7 @@ func TestPendingVerifyRefusesAJoinItMustNotTrust(t *testing.T) {
 		agent  ssh.Signer
 		at     time.Time
 		stored *ownerv1.StoredInvite
+		want   *Want
 	}
 	handJoin := func(t *testing.T, r *run, edit func(*agentdoc.Join)) *commonv1.Entry {
 		j := agentdoc.Join{AgentKey: keyLine(r.agent.PublicKey()), InviteID: r.tok.InviteID(), Tenant: tenantID, TS: frozenTS}
@@ -172,6 +173,10 @@ func TestPendingVerifyRefusesAJoinItMustNotTrust(t *testing.T) {
 			}
 			r.stored = storedInvite(t, second, admin, joinEntry(t, secondToken, r.agent))
 		}},
+		{name: "an invite that an admin key signed, served for another ID that the run asked for", agent: "ed25519", want: ErrNotThisInvite, edit: func(t *testing.T, r *run) {
+			good(t, r)
+			r.want = &Want{Tenant: tenantID, InviteID: strings.Repeat("2f", 16), Agent: agentName}
+		}},
 		{name: "this invite signed by a key outside the admins", agent: "ed25519", want: sshsig.ErrUntrustedKey, edit: func(t *testing.T, r *run) {
 			r.stored = storedInvite(t, r.p, other, joinEntry(t, r.tok, r.agent))
 		}},
@@ -217,7 +222,11 @@ func TestPendingVerifyRefusesAJoinItMustNotTrust(t *testing.T) {
 			}
 			r := &run{p: p, tok: tok, agent: agents[row.agent], at: frozen.Add(time.Minute)}
 			row.edit(t, r)
-			joined, err := p.Verify(t.Context(), v, []ssh.PublicKey{admin.PublicKey()}, r.stored, r.at)
+			want := p.Want()
+			if r.want != nil {
+				want = *r.want
+			}
+			joined, err := want.Verify(t.Context(), v, []ssh.PublicKey{admin.PublicKey()}, r.stored, r.at)
 			if !errors.Is(err, row.want) || (row.want == nil) != (joined != nil) {
 				t.Fatalf("got %v and %v, want %v", joined, err, row.want)
 			}

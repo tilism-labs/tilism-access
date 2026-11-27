@@ -192,6 +192,14 @@ func (s Setup) joinOwner(ctx context.Context, dir, text string, tok join.Token, 
 		// agent.json holds the join here, so a rerun with the same token shows the code again and one with none follows the
 		// policy.
 		return fmt.Errorf("%w. %s", ctx.Err(), waitAgain)
+	case errors.Is(err, join.ErrBadReveal):
+		// A reveal that no owner device sealed means the service served what the owner's devices did not make, so it is
+		// kept beside agent.json, where the owner can find it later.
+		path, recErr := join.Record(dir, tok.InviteID(), s.Admin.Now(), err)
+		if recErr != nil {
+			return errors.Join(err, recErr)
+		}
+		return fmt.Errorf("%w. The invite's record is %s", err, path)
 	}
 	return err
 }

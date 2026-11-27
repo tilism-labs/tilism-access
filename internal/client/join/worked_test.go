@@ -73,7 +73,7 @@ func TestTheWorkedInviteGivesTheSameCodeOnBothSides(t *testing.T) {
 		t.Errorf("the agent showed %q, want %q", shown.String(), want)
 	}
 
-	joined := &Joined{pending: &Pending{agent: agentName, tenant: tenantID, inviteID: strings.Repeat("1f", 16), expires: time.Unix(1_700_000_900, 0)}, verified: verified, key: agentKey}
+	joined := &Joined{agent: agentName, tenant: tenantID, inviteID: strings.Repeat("1f", 16), expires: time.Unix(1_700_000_900, 0), verified: verified, key: agentKey}
 	expected, err := joined.Expect("laptop", nonce)
 	if err != nil {
 		t.Fatal(err)

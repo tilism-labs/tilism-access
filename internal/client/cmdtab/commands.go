@@ -84,6 +84,8 @@ func Commands() Table {
 		stub("local version", Server, "", "print the server components' versions"),
 		{Name: "agent add", Sets: Owner, Args: "NAME", Summary: "add an agent: print its join token, wait for the agent to join, and publish its key once you type the code it shows",
 			Example: "tilism agent add build-agent", Handler: agentAddHandler},
+		{Name: "agent approve", Sets: Owner, Args: "NAME", Summary: "approve the agent's open invite on this device: wait for it to join, and publish its key once you type the code it shows",
+			Example: "tilism agent approve build-agent", Handler: agentApproveHandler},
 		stub("agent list", Owner, "", "list the agents"),
 		stub("agent show", Owner, "", "show one agent"),
 		{Name: "agent revoke", Sets: Owner, Args: "NAME", Summary: "revoke an agent at once, then take it out of policy.yaml and publish",
