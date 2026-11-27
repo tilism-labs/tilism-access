@@ -9,11 +9,12 @@ mod common;
 mod publish_kit;
 mod stdin;
 
-use common::{generated_key, hex, quoted, seal_key_of};
+use common::{generated_key, hex, quoted, seal_key_of, strings};
 use publish_kit::bundle::{Cert, Doc, bundle_part, own_key};
 use publish_kit::{
-    Admin, GRANTS, HOST_KEY, KEY_LIST, NOW, POLICY, Part, Request, Rows, TENANT, World,
-    at_threshold_1, head, host_key, mismatched, next, part, sealed, sealed_pair,
+    ADMIN_1, ADMIN_3, Admin, GRANTS, HOST_KEY, KEY_LIST, NOW, POLICY, Part, Request, Rows, TENANT,
+    World, at_threshold_1, edited, head, host_key, key_list, mismatched, next, part, sealed,
+    sealed_pair,
 };
 use sha2::{Digest, Sha256};
 use stdin::string;
@@ -214,7 +215,7 @@ fn a_request_is_described_once_and_signs_the_certificates_in_the_order_of_the_ch
         &true,
     );
 
-    let headline = decoded.description().headline();
+    let headline = decoded.description().headlines()[0];
     rows.is(
         "the headline names the grants of every bundle",
         &headline.contains("It signs the grants of 2 servers: s1, s2."),
@@ -913,4 +914,44 @@ fn the_agent_keys_that_the_pair_adds_are_named_as_sign_publish_names_them() {
         .map(|agent| (agent.name(), agent.line()))
         .collect();
     assert_eq!(named, [("agent-a", key.as_str())]);
+}
+
+/// A publish that drops an admin key and carries no record says in the approval of its host certificates what that does
+/// to the key's revocations, as `sign-publish` does (revocation.md, the describer paragraph's last sentence).
+#[test]
+fn a_publish_that_drops_an_admin_key_says_so_in_the_approval_of_its_certificates() {
+    let world = World::new();
+    let lone = at_threshold_1(&world.v1);
+    let backup = format!(
+        r#",{{"key":{},"kind":"sk","label":"backup-1"}}"#,
+        quoted(ADMIN_3)
+    );
+    let v2 = next(&lone, &lone, 2, &[(&backup, "")]);
+    let kept = [ADMIN_1, world.admin.line.as_str()];
+    let compiled = |doc: Doc| {
+        doc.with("admin_keys", strings(&kept))
+            .with("admin_threshold", "1")
+    };
+    let request = HostCerts {
+        publish: Request {
+            key_list: part(
+                KEY_LIST,
+                &edited(&key_list(&v2, 2, &world.admin), &backup, ""),
+            ),
+            ..Request::pair(&v2, 2, &world.admin)
+        }
+        .with([part(HOST_KEY, &host_key("s1", TENANT))]),
+        ..HostCerts::of(&world)
+    }
+    .with_bundles(&[
+        compiled(Doc::of(&world.admin)),
+        compiled(Doc::s2(&world.admin)),
+    ]);
+    let context = Context::new(KeyRole::Admin, &world.admin.key(), NOW).with_policy(head(&lone, 1));
+    let decoded = run(&context, &request).expect("a request that decodes");
+    let change = decoded.description().change().unwrap_or_default();
+    assert!(
+        change.ends_with("This drops a key that signs records and carries none of its records, so its revocations, if it signed any, can stop reaching servers enrolled after this change and stop acting on admin access and in their retires."),
+        "{change}"
+    );
 }

@@ -22,6 +22,8 @@ mod agent;
 mod entry;
 mod owner;
 
+pub(crate) use entry::named as named_entry;
+
 use super::authority::Authority;
 use super::document::{Record, Role};
 use crate::canonical;

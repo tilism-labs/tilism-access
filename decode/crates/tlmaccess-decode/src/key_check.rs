@@ -39,9 +39,9 @@ pub(crate) fn describe(_context: &Context, request: &Request<'_>) -> Result<Deco
             Text::fixed(")"),
         ]),
         Text::fixed("Key check"),
-        Text::fixed(
+        vec![Text::fixed(
             "This signs a test message, to check that this key works. Nothing else reads the signature.",
-        ),
+        )],
         None,
         vec![
             Detail::new(Text::fixed("namespace"), Text::fixed(NAMESPACE)),

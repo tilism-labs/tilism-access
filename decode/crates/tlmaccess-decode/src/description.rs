@@ -54,7 +54,7 @@ impl Detail {
 pub struct Description {
     reason: Text,
     kind: Text,
-    headline: Text,
+    headlines: Vec<Text>,
     change: Option<Text>,
     details: Vec<Detail>,
 }
@@ -65,30 +65,39 @@ impl Description {
     /// - `reason`, the phrase after "tilism access is trying to" in the OS prompt, such as "give agent-m root on s2
     ///   for 10 min": a lowercase verb phrase of at most [`REASON_LIMIT`] characters, with no final period.
     /// - `kind`, the short label above the headline that names the kind of request, such as "Root request".
-    /// - `headline`, what this approval lets happen, in 1 plain sentence for the top of the screen.
+    /// - `headlines`, what this approval lets happen, as lines for the top of the screen in the order shown, each 1
+    ///   line with no line separator, which is printable ASCII, and at least 1 line. A describer gives 1, and a
+    ///   description of a change that drops a key that signs records gives its headlines first (revocation.md, "What
+    ///   the owner's tool does").
     /// - `change`, what differs from the stored baseline, when there is one.
     /// - `details`, the raw fields in the order the details view lists them.
     ///
-    /// Only the reason has a length cap here, because only the reason has one in the spec. `kind`, `headline`,
+    /// Only the reason has a length cap here, because only the reason has one in the spec. `kind`, the headlines,
     /// `change` and the details are not clipped: each describer bounds the text it puts in them by the caps of its own
     /// document.
     ///
     /// # Errors
     ///
-    /// Returns [`Refusal::Description`] for the first text that is empty or not printable ASCII, and for a reason that
-    /// does not start with a lowercase letter, ends with a period or is longer than [`REASON_LIMIT`]. A describer that
-    /// is refused here has a bug, and the request is refused rather than shown with the text corrected.
+    /// Returns [`Refusal::Description`] for the first text that is empty or not printable ASCII, for no headline at all,
+    /// and for a reason that does not start with a lowercase letter, ends with a period or is longer than
+    /// [`REASON_LIMIT`]. A describer that is refused here has a bug, and the request is refused rather than shown with
+    /// the text corrected.
     pub fn new(
         reason: Text,
         kind: Text,
-        headline: Text,
+        headlines: Vec<Text>,
         change: Option<Text>,
         details: Vec<Detail>,
     ) -> Result<Self, Refusal> {
         check(Field::Reason, &reason)?;
         check_reason(reason.as_str())?;
         check(Field::Kind, &kind)?;
-        check(Field::Headline, &headline)?;
+        if headlines.is_empty() {
+            return Err(refuse(Field::Headline, TextFault::Empty));
+        }
+        for headline in &headlines {
+            check(Field::Headline, headline)?;
+        }
         if let Some(change) = &change {
             check(Field::Change, change)?;
         }
@@ -99,7 +108,7 @@ impl Description {
         Ok(Self {
             reason,
             kind,
-            headline,
+            headlines,
             change,
             details,
         })
@@ -117,10 +126,10 @@ impl Description {
         self.kind.as_str()
     }
 
-    /// What this approval lets happen.
+    /// What this approval lets happen, as lines in the order shown.
     #[must_use]
-    pub fn headline(&self) -> &str {
-        self.headline.as_str()
+    pub fn headlines(&self) -> Vec<&str> {
+        self.headlines.iter().map(Text::as_str).collect()
     }
 
     /// What differs from the stored baseline, when there is one.
@@ -197,7 +206,7 @@ mod tests {
         Description::new(
             Text::fixed(reason),
             Text::fixed(kind),
-            Text::fixed(headline),
+            vec![Text::fixed(headline)],
             change.map(Text::fixed),
             vec![Detail::new(Text::fixed(detail.0), Text::fixed(detail.1))],
         )
@@ -211,7 +220,7 @@ mod tests {
         let at_limit = Description::new(
             escape(&"a".repeat(REASON_LIMIT)),
             Text::fixed(ok.1),
-            Text::fixed(ok.2),
+            vec![Text::fixed(ok.2)],
             None,
             Vec::new(),
         );
@@ -220,7 +229,7 @@ mod tests {
         let too_long = Description::new(
             escape(&long),
             Text::fixed(ok.1),
-            Text::fixed(ok.2),
+            vec![Text::fixed(ok.2)],
             None,
             Vec::new(),
         );
@@ -271,6 +280,17 @@ mod tests {
                 build(ok.0, "k\u{7f}", ok.2, ok.3, ok.4),
                 Field::Kind,
                 TextFault::NotPrintableAscii,
+            ),
+            (
+                Description::new(
+                    Text::fixed(ok.0),
+                    Text::fixed(ok.1),
+                    Vec::new(),
+                    None,
+                    Vec::new(),
+                ),
+                Field::Headline,
+                TextFault::Empty,
             ),
             (
                 build(ok.0, ok.1, ok.2, Some(""), ok.4),

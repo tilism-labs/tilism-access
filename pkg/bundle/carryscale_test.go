@@ -4,7 +4,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"os"
 	"slices"
+	"sort"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -79,10 +82,83 @@ func generatedRecords(t testing.TB, servers int) []Stored {
 	return recs
 }
 
-// planVerdicts names each field that it reads, so that a field that Plan gains leaves the text as it was.
-func planVerdicts(t testing.TB, servers int, head, next uint64) string {
+const (
+	classRootAccount       = "sysop"
+	classBreakGlassAccount = "rescue"
+)
+
+func classRecords(t testing.TB, servers int) []Stored {
 	t.Helper()
-	in := withThresholds(CarryInput{Change: carryChange(), Records: generatedRecords(t, servers), Servers: generatedServers(servers)}, head, next)
+	on := func(account string, server int) Target {
+		return Target{CA: testKey(5), Principal: fmt.Sprintf("%s@s%d", account, server)}
+	}
+	owner := []Target{
+		routineSerial(1), routineSerial(2), routineSerial(3), opsOn(1), opsOn(2), opsOn(servers), on("guest", 1), on("guest", 2),
+		on(classRootAccount, 1), on(classBreakGlassAccount, 2),
+		{Key: testKey(2)}, {Key: testKey(4)}, {Key: testKey(10)}, {Key: testKey(11)}, {Key: testKey(12)},
+		{CA: testKey(5), ID: "agent-m"}, {CA: testKey(5), ID: "build-1"}, {CA: testKey(5), ID: "build-2"},
+		{CA: testKey(1), Serial: 7}, {CA: testKey(8), Serial: 8}, {CA: testKey(13), Serial: 9}, {CA: testKey(14), Serial: 9},
+	}
+	narrowing := []Target{
+		narrowingSerial(1), narrowingSerial(2), routineSerial(4), routineSerial(5), opsOn(1), opsOn(3), on("guest", 1), on("guest", 3),
+		on(classRootAccount, 3), on(classBreakGlassAccount, 1), {CA: testKey(13), Serial: 2},
+	}
+	agent := []Target{{Key: testKey(4)}, {Key: testKey(11)}, {CA: testKey(5), ID: "agent-m"}, {CA: testKey(5), ID: "build-1"}}
+	recs := []Stored{
+		carryStored(t, carryRev("owner", "tenant", 1, owner...), 1),
+		carryStored(t, carryRev("owner", "server:s2", 2, owner...), 1),
+		carryStored(t, carryRev("owner", "tenant", 3, owner[:10]...), 1, 2),
+		carryStored(t, carryRev("narrowing", "tenant", 4, narrowing...), 6),
+		carryStored(t, carryRev("agent", "tenant", 5, agent...), 3),
+	}
+	ids := make([]string, len(recs))
+	for i, r := range recs {
+		ids[i] = r.ID
+	}
+	return append(recs,
+		carryStored(t, retiring(carryRev("owner", "tenant", 10), ids...), 1, 2),
+		carryStored(t, retiring(carryRev("owner", "server:s3", 11), ids...), 1),
+	)
+}
+
+func classVerdicts(t testing.TB) string {
+	t.Helper()
+	at := func(head, next uint64) string { return verdictsOf(t, withThresholds(classInput(t, 20), head, next)) }
+	return at(1, 1) + at(2, 1) + at(1, 2)
+}
+
+func classInput(t testing.TB, servers int) CarryInput {
+	t.Helper()
+	in := generatedInput(t, classRecords, servers)
+	in.Change.Dropped = append(in.Change.Dropped, DroppedKey{Role: "agent", Key: pub(3)})
+	in.Change.NextKeys.ReadKeys = NewList(testKey(15))
+	for _, s := range in.Servers {
+		for _, g := range []*Grants{s.Head, s.Next} {
+			if g != nil {
+				g.RootAccount, g.BreakGlassAccount = classRootAccount, classBreakGlassAccount
+			}
+		}
+		if s.Next != nil {
+			s.Next.ReadKeys = NewList(testKey(15))
+		}
+	}
+	return in
+}
+
+func generatedInput(t testing.TB, records func(testing.TB, int) []Stored, servers int) CarryInput {
+	t.Helper()
+	return CarryInput{Change: carryChange(), Records: records(t, servers), Servers: generatedServers(servers)}
+}
+
+func planVerdicts(t testing.TB, records func(testing.TB, int) []Stored, servers int, head, next uint64) string {
+	t.Helper()
+	return verdictsOf(t, withThresholds(generatedInput(t, records, servers), head, next))
+}
+
+// verdictsOf are the verdicts of the plan of in, as text. It names each field it reads, so that a field that Plan gains
+// leaves the text as it was.
+func verdictsOf(t testing.TB, in CarryInput) string {
+	t.Helper()
 	p, err := PlanCarry(in)
 	if err != nil {
 		t.Fatalf("PlanCarry: %v", err)
@@ -171,27 +247,27 @@ func TestCarryKeepsTheVerdictsOfEe53bbb1OnGeneratedInputs(t *testing.T) {
 		verdicts func(testing.TB) string
 		want     string
 	}{
-		{"retires of held targets beside retires of records the input lacks", func(t testing.TB) string { return planVerdicts(t, 20, 1, 1) }, "67a5fb7da0fdff9e5ab0e81b9788f035df39653d324ffa885a8276c49f7f80c8"},
-		{"targets whose price by head differs from server to server", func(t testing.TB) string { return planVerdicts(t, 28, 2, 1) }, "7334225a0c2b1c1b64cbe57275b420e93fa81746973a48f0277f96decc02de80"},
-		{"records at and below next's threshold", func(t testing.TB) string { return planVerdicts(t, 20, 1, 2) }, "e5fcbde54f74366aef808a75865476a2d60ba0f83412d96b693bccf7e2dd5d5a"},
-		{"targets that retirers of different signatures name", func(t testing.TB) string { return planVerdicts(t, 16, 2, 2) }, "734df25c916612eb7a76e676600a6acefba8a5f594539f3be5e1409adacac42f"},
-		{"entries that act on some of the servers", func(t testing.TB) string { return planVerdicts(t, 32, 1, 1) }, "02686807661db3f7216000d2e122192fbb9d65e054531b1781488b9456f0f256"},
+		{"retires of held targets beside retires of records the input lacks", func(t testing.TB) string { return planVerdicts(t, generatedRecords, 20, 1, 1) }, "67a5fb7da0fdff9e5ab0e81b9788f035df39653d324ffa885a8276c49f7f80c8"},
+		{"targets whose price by head differs from server to server", func(t testing.TB) string { return planVerdicts(t, generatedRecords, 28, 2, 1) }, "7334225a0c2b1c1b64cbe57275b420e93fa81746973a48f0277f96decc02de80"},
+		{"records at and below next's threshold", func(t testing.TB) string { return planVerdicts(t, generatedRecords, 20, 1, 2) }, "e5fcbde54f74366aef808a75865476a2d60ba0f83412d96b693bccf7e2dd5d5a"},
+		{"targets that retirers of different signatures name", func(t testing.TB) string { return planVerdicts(t, generatedRecords, 16, 2, 2) }, "734df25c916612eb7a76e676600a6acefba8a5f594539f3be5e1409adacac42f"},
+		{"entries that act on some of the servers", func(t testing.TB) string { return planVerdicts(t, generatedRecords, 32, 1, 1) }, "02686807661db3f7216000d2e122192fbb9d65e054531b1781488b9456f0f256"},
 		{"pairs of each scope for items carried on some servers", pairAnswers, "0b5d08d22018a37cd33954bae1f74dd8acf4ef0b9fe6e46d0d18f54c35b783a4"},
+		{"entries of 1 class beside entries that some document tells apart", classVerdicts, "20e8e5408c7c9758a60749564de658369a51f873ad2af3fcb53968077f249f31"},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			sum := sha256.Sum256([]byte(row.verdicts(t)))
 			if got := hex.EncodeToString(sum[:]); got != row.want {
-				t.Errorf("the verdicts hash to %s; want %s, the hash of ee53bbb1's", got, row.want)
+				t.Errorf("the verdicts hash to %s; want %s, the hash of the verdicts before the change that the row names", got, row.want)
 			}
 		})
 	}
 }
 
 const (
-	scaleRetires    = 225_209
-	targetEntries   = 606
-	distinctServed  = 10_000
-	distinctServers = 2_048
+	scaleRetires   = 225_209
+	targetEntries  = 606
+	distinctServed = 10_000
 )
 
 var (
@@ -260,7 +336,7 @@ func BenchmarkPlanCarry(b *testing.B) {
 		{"225,209 retires of unserved targets, unlisted", scaleRetires, oneServedTarget, false, unlistedSigners, maxCarryServers},
 		{"225,209 retires of unserved targets, listed", scaleRetires, oneServedTarget, false, listedSigners, maxCarryServers},
 		{"225,209 retires of 1 served target, listed", scaleRetires, oneServedTarget, true, listedSigners, maxCarryServers},
-		{"10,000 retires of 10,000 served targets on 2,048 servers, listed", distinctServed, distinctServedTargets, true, listedSigners, distinctServers},
+		{"10,000 retires of 10,000 served targets, listed", distinctServed, distinctServedTargets, true, listedSigners, maxCarryServers},
 	} {
 		b.Run(shape.name, func(b *testing.B) {
 			targets := shape.targets(b)
@@ -320,5 +396,87 @@ func BenchmarkCheckCarry(b *testing.B) {
 				}
 			}
 		})
+	}
+}
+
+const listedBytes = 16 << 20
+
+func listedSerials(t testing.TB) []Stored {
+	t.Helper()
+	serials := func(first, n int) []Target {
+		out := make([]Target, n)
+		for i := range out {
+			out[i] = routineSerial(uint64(1_000_000 + first + i)) //nolint:gosec // both are not negative
+		}
+		return out
+	}
+	limit := limitsFor(KindRevokeOwner).MaxBytes
+	perRecord := sort.Search(limitsFor(KindRevokeOwner).MaxEntries, func(n int) bool {
+		return ownerRecordSize(t, serials(0, n+1), nil) > limit
+	})
+	records := listedBytes / ownerRecordSize(t, serials(0, perRecord), nil)
+	recs := make([]Stored, records)
+	for k := range recs {
+		recs[k] = carryStored(t, carryRev("owner", "tenant", uint64(k+1), serials(k*perRecord, perRecord)...), listedSigners...)
+	}
+	return recs
+}
+
+func listedTargets(t testing.TB) []Stored {
+	t.Helper()
+	targets := make([]Stored, distinctServed)
+	for i := range targets {
+		targets[i] = carryStored(t, carryRev("owner", "tenant", uint64(i+1), routineSerial(uint64(i+1))), listedSigners...)
+	}
+	id := func(i int) string { return targets[i].ID }
+	return append(retirers(t, distinctServed, id, tenantScope, listedSigners), targets...)
+}
+
+// BenchmarkCarryListed reports the process's peak resident memory as peak-MiB. A process's peak covers every benchmark that
+// it ran, so run 1 to a process.
+func BenchmarkCarryListed(b *testing.B) {
+	for _, shape := range []struct {
+		name    string
+		records func(testing.TB) []Stored
+	}{
+		{"16 MiB of serial entries", listedSerials},
+		{"10,000 served targets that 12 retirers name once", listedTargets},
+	} {
+		for _, step := range []struct {
+			name string
+			run  func(CarryInput) error
+		}{
+			{"plan", func(in CarryInput) error { _, err := PlanCarry(in); return err }},
+			{"check", func(in CarryInput) error { return CheckCarry(in, nil) }},
+		} {
+			b.Run(step.name+"/"+shape.name, func(b *testing.B) {
+				in := carryInput(shape.records(b), scaleServers(maxCarryServers)...)
+				for b.Loop() {
+					if err := step.run(in); err != nil {
+						b.Fatal(err)
+					}
+				}
+				reportPeak(b)
+			})
+		}
+	}
+}
+
+func reportPeak(b *testing.B) {
+	status, err := os.ReadFile("/proc/self/status")
+	if err != nil {
+		b.Logf("no peak memory: %v", err)
+		return
+	}
+	for line := range strings.Lines(string(status)) {
+		field, ok := strings.CutPrefix(line, "VmHWM:")
+		if !ok {
+			continue
+		}
+		kib, err := strconv.Atoi(strings.TrimSuffix(strings.TrimSpace(field), " kB"))
+		if err != nil {
+			b.Fatalf("VmHWM %q: %v", field, err)
+		}
+		b.ReportMetric(float64(kib)/1024, "peak-MiB")
 	}
 }

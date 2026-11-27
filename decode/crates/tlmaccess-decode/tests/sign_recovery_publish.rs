@@ -217,7 +217,7 @@ fn a_recovery_publish_is_described_once_and_signs_the_pair_alone() {
     rows.is("the kind", &description.kind(), &"Recovery");
     rows.is(
         "the headline",
-        &description.headline().to_owned(),
+        &description.headlines()[0].to_owned(),
         &format!(
             "This recovers the account {TENANT} onto this device under the label phone of this device's key, with version 2 of the policy."
         ),

@@ -25,6 +25,18 @@ use crate::{KeyLine, KeyType};
 /// `bound` refuses, [`CarryFault::Scope`] for a pair of another tenant, [`CarryFault::Invalid`] for a record or a pair
 /// that breaks a rule above, and what [`plan`] refuses. Any fault refuses, and a caller reads no reason from it.
 pub fn check(input: &CarryInput<'_>, pairs: &[Record]) -> Result<(), CarryFault> {
+    checked(input, pairs).map(drop)
+}
+
+/// [`check()`], which gives the plan that it held the pairs to, so that a caller that describes the plan reads it once.
+///
+/// # Errors
+///
+/// What [`check()`] refuses.
+pub(crate) fn checked<'a>(
+    input: &CarryInput<'a>,
+    pairs: &[Record],
+) -> Result<Vec<DroppedRecord<'a>>, CarryFault> {
     check_bounds(input.servers.len(), pairs.len())?;
     input.limits()?;
     bound(&input.change, input.records)?;
@@ -59,7 +71,9 @@ pub fn check(input: &CarryInput<'_>, pairs: &[Record]) -> Result<(), CarryFault>
     let tenant = input.change.tenant;
     pairs
         .iter()
-        .try_for_each(|pair| check_pair(&carried, tenant, pair))
+        .try_for_each(|pair| check_pair(&carried, tenant, pair))?;
+    drop(carried);
+    Ok(listed)
 }
 
 /// Refuses `records` that check 3 refuses whatever their plan says, before the plan and without it: what the plan
@@ -74,11 +88,10 @@ pub fn check(input: &CarryInput<'_>, pairs: &[Record]) -> Result<(), CarryFault>
 /// verified ones, so a caller may run it before any signature is checked.
 ///
 /// What it leaves is the plan's cost over records that a dropped key did sign, which only that key's holder or a
-/// store of its records can send, and which grows with the servers that judge them. In a release build on 1 thread,
-/// the plan took 13 ms for each judged server over 16 MiB of such records when every record is listed with as many
-/// entries as a record holds. A retire costs its target's entries once for each document and nothing on a server when
-/// the request lacks its target, so 225,209 retires, the most that 16 MiB holds, took at most 1.2 s on 8,192 servers
-/// (`sign_publish`'s `sign` has the table).
+/// store of its records can send, and which grows with the servers that judge them. The plan judges a record's entries
+/// by class, so 16 MiB of listed records with as many entries as a record holds took 1.2 s on 8,192 servers in a
+/// release build on 1 thread, and a retire costs its target's classes once for each document and nothing on a server
+/// when the request lacks its target (`sign_publish`'s `sign` has the table).
 ///
 /// # Errors
 ///
@@ -111,9 +124,10 @@ fn names_every<'h>(holders: impl Iterator<Item = &'h Held>, records: &[Held]) ->
 /// A key line by what [`KeyLine::line`] writes, its type, wire form and comment, so it compares by text as in Go.
 type Line<'e> = (KeyType, &'e [u8], Option<&'e str>);
 
-/// What a pair names an item by: an entry by every field but `of`, as Go's `Target`, and a retire by its target.
+/// What a pair names an item by: an entry by every field but `of`, as Go's `Target`, and a retire by its target. A
+/// describer that tells which items the pairs keep matches them by it, as the check does.
 #[derive(PartialEq, Eq, Hash)]
-enum Target<'e> {
+pub(crate) enum Target<'e> {
     Key(Line<'e>),
     Serial(Line<'e>, u64, Option<u64>),
     Id(Line<'e>, &'e str, Option<u64>),
@@ -123,7 +137,7 @@ enum Target<'e> {
 }
 
 impl<'e> Target<'e> {
-    fn of(shape: &'e Shape) -> Self {
+    pub(crate) fn of(shape: &'e Shape) -> Self {
         let line = |key: &'e KeyLine| (key.key_type(), key.wire(), key.comment());
         match shape {
             Shape::Key(key) => Self::Key(line(key)),

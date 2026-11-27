@@ -691,7 +691,7 @@ fn check_kind(row: &Row, base: &str) -> Result<(), String> {
     let of_stored = row
         .need
         .replacen(" admin keys", " admin keys of the stored policy", 1);
-    let headline = decoded.description().headline();
+    let headline = decoded.description().headlines()[0];
     ensure(
         headline.ends_with(&format!(", and it needs {of_stored} to sign it.")),
         || format!("{}: {headline}", row.name),
@@ -1047,11 +1047,10 @@ fn a_policy_with_nothing_stored_is_described_in_full_and_gives_its_head() {
     assert_eq!(description.reason(), "apply policy version 1 in full");
     assert_eq!(description.kind(), "Policy");
     assert!(
-        description
-            .headline()
+        description.headlines()[0]
             .contains("in full, because no policy is stored here to compare it with"),
         "{}",
-        description.headline()
+        description.headlines()[0]
     );
     for label in [
         "admin key",
@@ -1156,7 +1155,7 @@ fn only_a_first_document_with_nothing_stored_is_said_to_need_its_own_keys() {
         .into_iter()
         .filter_map(|(name, text, said, claims_own_keys)| {
             let decoded = describe(None, FRESH, &text).unwrap();
-            let headline = decoded.description().headline();
+            let headline = decoded.description().headlines()[0];
             ensure(
                 headline.contains(said) && headline.contains("at least") == claims_own_keys,
                 || format!("{name}: {headline}"),
@@ -2201,9 +2200,10 @@ fn a_document_that_is_not_ahead_of_the_stored_one_is_described_for_the_app_to_re
             "Nothing differs from the stored version {}. It needs {ONE}.",
             stored.version()
         );
-        ensure(decoded.description().headline().contains(position), || {
-            format!("{name}: {}", decoded.description().headline())
-        })?;
+        ensure(
+            decoded.description().headlines()[0].contains(position),
+            || format!("{name}: {}", decoded.description().headlines()[0]),
+        )?;
         ensure(change_of(&decoded) == nothing, || {
             format!("{name}: {}", change_of(&decoded))
         })

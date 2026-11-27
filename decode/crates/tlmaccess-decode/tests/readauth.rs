@@ -159,7 +159,7 @@ fn a_read_token_is_described_by_its_procedure_service_and_window_for_either_key(
     assert_eq!(description.reason(), "read from your coordination service");
     assert_eq!(description.kind(), "Read token");
     assert_eq!(
-        description.headline(),
+        description.headlines()[0],
         format!(
             "This signs a token that lets whoever holds it call {LIST_RECORDS} at the coordination service \
              below, as a read, until 2023-11-14 22:18:20 UTC."
@@ -198,7 +198,7 @@ fn a_call_token_is_described_by_its_procedure_service_and_body_hash() {
     );
     assert_eq!(description.kind(), "Call token");
     assert_eq!(
-        description.headline(),
+        description.headlines()[0],
         format!(
             "This signs a token that lets whoever holds it call {LIST_RECORDS} at the coordination service \
              below, with 1 request body only, until 2023-11-14 22:18:20 UTC."
@@ -256,7 +256,7 @@ fn a_denial_is_described_as_a_call_of_deny_request_with_the_hash_of_its_body() {
         )
     );
     assert_eq!(details(&decoded)[0], ("procedure", DENY_REQUEST));
-    assert!(description.headline().contains(DENY_REQUEST));
+    assert!(description.headlines()[0].contains(DENY_REQUEST));
 }
 
 #[test]
@@ -509,7 +509,7 @@ fn the_edges_of_the_lifetime_and_the_calendar_decode() {
             .iter()
             .find(|(label, _)| *label == "expires")
             .expect("every token has an end");
-        let headline = decoded.description().headline();
+        let headline = decoded.description().headlines()[0];
         assert!(
             headline.ends_with(&format!("until {expires}.")),
             "{name}: {headline}"

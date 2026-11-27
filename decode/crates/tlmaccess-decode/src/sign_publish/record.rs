@@ -18,7 +18,7 @@ const HOST_CERT: &str = "host_cert";
 /// unprompted. With a fresh record the app refuses such a request as not the one approved, and with none step 4's
 /// approval runs (`Decoded::publish_digest` has the contract). That is a request that:
 ///
-/// - carries a login certificate, which step 3 never signs without a prompt;
+/// - carries a login certificate or the dropped keys' records, which step 3 never signs without a prompt;
 /// - leaves out a certificate that the context's record holds, because the bundle of each server that the record holds a
 ///   certificate for must carry it, and the record of bundles cannot tell, since it cuts `host_cert`;
 /// - holds a bundle that is not canonical in a way that the cut cannot read, which no bundle that decoded does.
@@ -27,7 +27,8 @@ pub(super) fn digest(
     request: &Publish<'_>,
     bundles: &[Described],
 ) -> Option<[u8; 32]> {
-    if request.login.is_some() || !carries_every_certificate(context, bundles) {
+    let records = !(request.entries.is_empty() && request.record_pairs.is_empty());
+    if request.login.is_some() || records || !carries_every_certificate(context, bundles) {
         return None;
     }
     let cut: Option<Vec<_>> = request

@@ -4,12 +4,14 @@
 
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
+use std::ptr;
 use std::sync::Arc;
 
-use super::judge::{Priced, Retirer, applies_to, most_needed};
+use super::class::{Classes, Universe};
+use super::judge::{Named, Retirer, Walk, applies_to, most_needed};
 use super::{CarryChange, CarryFault, Counted, Held, Judge};
 use crate::grants;
-use crate::names::check_server_name;
+use crate::names::{RevocationScope, check_server_name};
 use crate::revocation::{HeldRole, Shape};
 
 /// The most servers that a change names: head's and next's 4,096 each, when it replaces every host.
@@ -221,23 +223,25 @@ impl CarryInput<'_> {
     }
 }
 
-/// A [`CarryServer`] with what every record judged on it shares: the judges of its documents, built when a rule first
-/// reads them so that a document costs 1 judge (Go's `docScope`), and what head's walk retires there.
+/// A [`CarryServer`] with what every record judged on it shares: the judges of its documents, built once so that a
+/// document costs 1 judge however many records are judged on it, and which listed records head's walk retires there,
+/// as 1 bit for each listed record by its position, so that a server keeps no ID and no other record however many its
+/// walk retires.
 struct Server<'a> {
     at: CarryServer<'a>,
-    head: OnceCell<Priced<'a>>,
-    next: OnceCell<Priced<'a>>,
-    retired: OnceCell<HashSet<&'a str>>,
+    head: OnceCell<Judge<'a>>,
+    next: OnceCell<Judge<'a>>,
+    retired: OnceCell<Vec<u64>>,
 }
 
 impl<'a> Server<'a> {
-    fn head(&self) -> Option<&Priced<'a>> {
-        let judge = |doc| Priced::new(Judge::of_grants(doc));
+    fn head(&self) -> Option<&Judge<'a>> {
+        let judge = |doc| Judge::of_grants(doc);
         self.at.head.map(|doc| self.head.get_or_init(|| judge(doc)))
     }
 
-    fn next(&self) -> Option<&Priced<'a>> {
-        let judge = |doc| Priced::new(Judge::of_grants(doc));
+    fn next(&self) -> Option<&Judge<'a>> {
+        let judge = |doc| Judge::of_grants(doc);
         self.at.next.map(|doc| self.next.get_or_init(|| judge(doc)))
     }
 }
@@ -247,9 +251,18 @@ impl<'a> Server<'a> {
 /// still judged, because a helper is never sent the owner's own retire of a listed record.
 struct OnServer<'r, 'a> {
     name: &'a str,
-    head: Option<(&'r Priced<'a>, Counted)>,
-    next: &'r Priced<'a>,
+    head: Option<(&'r Judge<'a>, Counted)>,
+    next: &'r Judge<'a>,
     skipped: bool,
+}
+
+/// What step 1 reads of a listed record on every server, read once for the record: its position among the listed
+/// records, whether any record retires it, and which of its retirers acted under head ([`Run::retires_under_head`]).
+struct Ended<'a> {
+    held: &'a Held,
+    listed_at: Option<usize>,
+    retired: bool,
+    under_head: HashSet<&'a str>,
 }
 
 /// 1 run of [`plan`] (Go's `carryRun`).
@@ -269,10 +282,16 @@ struct Run<'i, 'a> {
     servers: Vec<Server<'a>>,
     /// The judges of the policies' projections, which hold no admin principal: head's judges a retire on a server of
     /// head with no document, and next's a record's case where no document of next prices it.
-    head: Priced<'a>,
-    next: Priced<'a>,
-    /// The records that the change lists, before step 1's skip.
-    listed: HashSet<&'a str>,
+    head: Judge<'a>,
+    next: Judge<'a>,
+    /// The classes of each record's entries by every judge above, by the record's address, since every record that a
+    /// run reads is 1 element of its input. Every rule reads a record's entries through them, so it reads 1 entry of
+    /// each class.
+    classes: HashMap<*const Held, Classes<'a>>,
+    /// The records that the change lists, before step 1's skip, each with its position among them, and the retirers
+    /// that name a listed record, each with only those.
+    listed: HashMap<&'a str, usize>,
+    named: Vec<Named<'a>>,
 }
 
 impl<'i, 'a> Run<'i, 'a> {
@@ -302,7 +321,7 @@ impl<'i, 'a> Run<'i, 'a> {
         };
         let mut servers: Vec<Server<'a>> = input.servers.iter().map(server).collect();
         servers.sort_unstable_by(|a, b| a.at.name.cmp(b.at.name));
-        Ok(Self {
+        let mut run = Self {
             input,
             tenant,
             by_id,
@@ -311,10 +330,30 @@ impl<'i, 'a> Run<'i, 'a> {
             targets,
             retires_of,
             servers,
-            head: Priced::new(Judge::of_policy(input.change.head)),
-            next: Priced::new(Judge::of_policy(input.change.next)),
-            listed: HashSet::new(),
-        })
+            head: Judge::of_policy(input.change.head),
+            next: Judge::of_policy(input.change.next),
+            classes: HashMap::new(),
+            listed: HashMap::new(),
+            named: Vec::new(),
+        };
+        let documents = run
+            .servers
+            .iter()
+            .flat_map(|server| server.head().into_iter().chain(server.next()));
+        let universe = Universe::of(documents.chain([&run.head, &run.next]));
+        let classes = run
+            .records
+            .iter()
+            .map(|&held| (ptr::from_ref(held), universe.classes(&held.record.add)));
+        run.classes = classes.collect();
+        Ok(run)
+    }
+
+    /// The classes of `held`'s entries, which the run holds for every record of its input.
+    fn classes(&self, held: &Held) -> &Classes<'a> {
+        self.classes
+            .get(&ptr::from_ref(held))
+            .expect("every record of the input has its classes")
     }
 
     /// The records of the input that `held`'s retires name, each once.
@@ -332,7 +371,13 @@ impl<'i, 'a> Run<'i, 'a> {
                 listed.push((held, case));
             }
         }
-        self.listed = listed.iter().map(|(held, _)| held.id.as_str()).collect();
+        let positions = listed.iter().enumerate();
+        self.listed = positions
+            .map(|(at, (held, _))| (held.id.as_str(), at))
+            .collect();
+        let at = |target: &Held| self.listed.get(target.id.as_str()).copied();
+        let named = self.retirers.iter().map(|retirer| Named::of(retirer, at));
+        self.named = named.filter(|named| !named.targets.is_empty()).collect();
         let records = listed.into_iter();
         records
             .filter_map(|(held, case)| self.judge(held, case))
@@ -347,7 +392,7 @@ impl<'i, 'a> Run<'i, 'a> {
         if !self.input.change.signed_by_dropped(held) {
             return None;
         }
-        let have = self.next.judge.counted(held).signers;
+        let have = self.next.counted_in(held, self.classes(held)).signers;
         if have == 0 {
             return Some(CarryCase::NoSigner);
         }
@@ -368,33 +413,27 @@ impl<'i, 'a> Run<'i, 'a> {
 
     /// Whether `have` signatures are fewer than the record needs by `judge`. A record that has the judge's threshold
     /// reads none of its entries, because no need is above the threshold.
-    fn below_need(&self, judge: &Priced<'a>, blind: bool, held: &Held, have: usize) -> bool {
-        have < judge.judge.threshold() && have < self.need(judge, blind, held)
+    fn below_need(&self, judge: &Judge<'a>, blind: bool, held: &Held, have: usize) -> bool {
+        have < judge.threshold() && have < self.need(judge, blind, held)
     }
 
     /// The signatures that the record needs by `judge`: for an owner record the most that an entry of it or of a held
     /// target of its retires needs, and 1 for any other role. A `blind` judge asks the threshold for every entry that
-    /// is not a key, which may be on an admin principal of the document that it lacks. A judge that is not blind reads
-    /// each target's price once.
-    fn need(&self, judge: &Priced<'a>, blind: bool, held: &Held) -> usize {
+    /// is not a key, which may be on an admin principal of the document that it lacks.
+    fn need(&self, judge: &Judge<'a>, blind: bool, held: &Held) -> usize {
         if held.record.role != HeldRole::Owner {
             return 1;
         }
         let need = |shape: &Shape| {
             if blind && !matches!(shape, Shape::Key(_)) {
-                judge.judge.threshold()
+                judge.threshold()
             } else {
-                judge.judge.need(shape)
+                judge.need(shape)
             }
         };
-        let price = |target: &&'a Held| {
-            if blind {
-                most_needed(&target.record.add, need)
-            } else {
-                judge.price(target)
-            }
-        };
-        let own = most_needed(&held.record.add, need);
+        let shapes = |held: &Held| self.classes(held).shapes.iter().copied();
+        let price = |target: &&'a Held| most_needed(shapes(target), need);
+        let own = most_needed(shapes(held), need);
         self.targets_of(held)
             .iter()
             .map(price)
@@ -405,48 +444,69 @@ impl<'i, 'a> Run<'i, 'a> {
         applies_to(&held.record, self.tenant, Some(server))
     }
 
-    /// The servers of next that the record's scope reaches, in name order.
+    /// The servers of next that the record's scope reaches, in name order: every server for a record of the tenant, and
+    /// the 1 server of its name, found by its name in the sorted servers, for a record of 1 server ([`applies_to`]).
     fn in_scope<'s>(&'s self, held: &Held) -> impl Iterator<Item = &'s Server<'a>> {
-        let reaches = move |server: &&Server| self.reaches(held, server.at.name);
-        self.servers
-            .iter()
-            .filter(|server| server.at.in_next)
-            .filter(reaches)
+        let servers = match &held.record.scope {
+            _ if held.record.tenant != self.tenant => &[][..],
+            RevocationScope::Tenant => &self.servers[..],
+            RevocationScope::Server(name) => {
+                let at = self
+                    .servers
+                    .binary_search_by(|server| server.at.name.cmp(name));
+                at.map_or(&[][..], |at| &self.servers[at..=at])
+            }
+        };
+        servers.iter().filter(|server| server.at.in_next)
     }
 
     /// The listed record's verdicts, or `None` when step 1 skips it on every judged server of its scope and every
-    /// server of its scope is judged.
+    /// server of its scope is judged, which is known before head's documents count the record. Its entries are judged
+    /// by class, 1 entry of each, so a record costs its classes times its servers and not its entries times them.
     fn judge(&self, held: &'a Held, case: CarryCase) -> Option<DroppedRecord<'a>> {
         let servers: Vec<&Server<'a>> = self.in_scope(held).collect();
         let under_head = self.retires_under_head(held, &servers);
-        let (mut judged, mut unjudged, mut skipped, mut on) = (vec![], vec![], vec![], vec![]);
+        let ended = Ended {
+            held,
+            listed_at: self.listed.get(held.id.as_str()).copied(),
+            retired: !self.retires_of(held).is_empty(),
+            under_head,
+        };
+        let (mut unjudged, mut ends) = (Vec::new(), Vec::with_capacity(servers.len()));
         for server in servers {
-            let name = server.at.name;
-            let next = match server.next() {
-                Some(next) if !server.at.in_head || server.at.head.is_some() => next,
-                _ => {
-                    unjudged.push(name);
-                    continue;
+            match server.next() {
+                Some(next) if !server.at.in_head || server.at.head.is_some() => {
+                    ends.push((server, next, self.ended_on(&ended, server, next)));
                 }
-            };
-            judged.push(name);
-            let skip = self.ended_on(held, server, next, &under_head);
-            let base = server.head().map(|head| (head, head.judge.counted(held)));
-            let skipped_here = skip.is_some();
-            on.push(OnServer {
-                name,
-                head: base,
-                next,
-                skipped: skipped_here,
-            });
-            skipped.extend(skip);
+                _ => unjudged.push(server.at.name),
+            }
         }
-        if unjudged.is_empty() && !on.is_empty() && on.iter().all(|server| server.skipped) {
+        if unjudged.is_empty() && !ends.is_empty() && ends.iter().all(|(.., skip)| skip.is_some()) {
             return None;
         }
+        let judged = ends.iter().map(|(server, ..)| server.at.name).collect();
+        let skipped = ends.iter().filter_map(|&(.., skip)| skip).collect();
+        let classes = self.classes(held);
+        let on: Vec<OnServer> = ends
+            .into_iter()
+            .map(|(server, next, skip)| OnServer {
+                name: server.at.name,
+                head: server
+                    .head()
+                    .map(|head| (head, head.counted_in(held, classes))),
+                next,
+                skipped: skip.is_some(),
+            })
+            .collect();
         let group = Group::of(&on);
-        let entries = held.record.add.iter();
-        let entries = entries.map(|entry| self.entry_verdict(&on, &group, held, &entry.shape));
+        let shapes = classes.shapes.iter();
+        let by_class: Vec<Verdict<'a>> = shapes
+            .map(|shape| self.entry_verdict(&on, &group, held, shape))
+            .collect();
+        let entries = classes
+            .of_entry
+            .iter()
+            .map(|&class| by_class[class].clone());
         // A retire's verdict reads only its target, so a record that repeats a target is judged once for it.
         let mut of_target: HashMap<&str, RetireVerdict<'a>> = HashMap::new();
         let retires = held.record.retire.iter().map(|id| {
@@ -472,30 +532,47 @@ impl<'i, 'a> Run<'i, 'a> {
     /// acted under head, or may have, or is of a listed record and would act there by next's document.
     fn ended_on(
         &self,
-        held: &Held,
+        ended: &Ended<'a>,
         server: &Server<'a>,
-        next: &Priced<'a>,
-        under_head: &HashSet<&str>,
+        next: &Judge<'a>,
     ) -> Option<Skip<'a>> {
         let name = server.at.name;
+        if !ended.retired {
+            return None;
+        }
         if let Some(head) = server.head() {
-            let retired = server
-                .retired
-                .get_or_init(|| head.retired_ids(&self.retirers));
-            return retired.contains(held.id.as_str()).then_some(Skip {
+            let retired = server.retired.get_or_init(|| self.retired_listed(head));
+            let at = ended.listed_at;
+            let ends = at.is_some_and(|at| retired[at / 64] >> (at % 64) & 1 == 1);
+            return ends.then_some(Skip {
                 server: name,
                 by: None,
             });
         }
         let ends = |retirer: &&&Held| {
-            let acted = under_head.contains(retirer.id.as_str());
-            self.reaches(retirer, name) && (acted || self.kept_by_next(retirer, held, next))
+            let acted = ended.under_head.contains(retirer.id.as_str());
+            self.reaches(retirer, name) && (acted || self.kept_by_next(retirer, ended.held, next))
         };
-        let by = self.retires_of(held).iter().find(ends);
+        let by = self.retires_of(ended.held).iter().find(ends);
         by.map(|&retirer| Skip {
             server: name,
             by: Some(retirer.id.as_str()),
         })
+    }
+
+    /// Which listed records head's walk retires on the server of `head` ([`Judge::retired_ids`]), as 1 bit for each by
+    /// its position among the listed records. It reads each retirer and each listed target once, and no target that is
+    /// not listed, since only a listed record is ever asked about.
+    fn retired_listed(&self, head: &Judge<'a>) -> Vec<u64> {
+        let walk = Walk {
+            counted: &|held| head.counted_in(held, self.classes(held)),
+            price: &|target| head.price_in(self.classes(target)),
+        };
+        let mut bits = vec![0; self.listed.len().div_ceil(64)];
+        for at in head.retired_among(&self.named, self.listed.len(), &walk) {
+            bits[at / 64] |= 1 << (at % 64);
+        }
+        bits
     }
 
     fn retires_of(&self, held: &Held) -> &[&'a Held] {
@@ -511,6 +588,7 @@ impl<'i, 'a> Run<'i, 'a> {
         if servers.iter().all(|server| server.at.in_head) {
             return HashSet::new();
         }
+        let classes = self.classes(target);
         let acted = |retirer: &&Held| {
             self.servers.iter().any(|server| {
                 let judge = match server.head() {
@@ -518,9 +596,10 @@ impl<'i, 'a> Run<'i, 'a> {
                     None if server.at.in_head => &self.head,
                     None => return false,
                 };
+                let counted = || judge.counted_in(retirer, self.classes(retirer));
                 self.reaches(retirer, server.at.name)
                     && self.reaches(target, server.at.name)
-                    && judge.retires(judge.judge.counted(retirer), target)
+                    && judge.retires(counted(), target, classes)
             })
         };
         let retirers = self.retires_of(target).iter().copied().filter(acted);
@@ -529,10 +608,10 @@ impl<'i, 'a> Run<'i, 'a> {
 
     /// Whether a retire of a listed record would end `target` on a server that only next holds if it were carried:
     /// conditions 1 and 3 of "Retires" by next's document, with its 1 carried signature.
-    fn kept_by_next(&self, retirer: &Held, target: &Held, next: &Priced<'a>) -> bool {
-        self.listed.contains(retirer.id.as_str())
+    fn kept_by_next(&self, retirer: &Held, target: &Held, next: &Judge<'a>) -> bool {
+        self.listed.contains_key(retirer.id.as_str())
             && target.record.retire.is_empty()
-            && next.judge.holds(&retirer.record, 1)
+            && next.holds_in(retirer, self.classes(retirer), 1)
     }
 
     /// The verdict on 1 entry (rules 5, 6 and 8): it acted under head on each judged server of both, and on each judged
@@ -549,8 +628,8 @@ impl<'i, 'a> Run<'i, 'a> {
         self.decide(on.iter(), group, |server| {
             let acted = server
                 .head
-                .map(|(head, counted)| acts(&head.judge, role, counted, shape));
-            let next = &server.next.judge;
+                .map(|(head, counted)| acts(head, role, counted, shape));
+            let next = server.next;
             let refusal = if acted == Some(false) {
                 Some(CarryReason::DidNotAct(server.name))
             } else if next.now_admin(role, 1, shape) {
@@ -602,10 +681,11 @@ impl<'i, 'a> Run<'i, 'a> {
             narrowed = Group::of(reached.iter().copied());
             &narrowed
         };
+        let classes = self.classes(target);
         let verdict = self.decide(reached.into_iter(), group, |server| {
             let passes = match server.head {
-                Some((head, counted)) => head.retires(counted, target),
-                None => server.next.retired_by(target, 1),
+                Some((head, counted)) => head.retires(counted, target, classes),
+                None => server.next.retired_by(target, classes, 1),
             };
             let refusal = (!passes).then_some(CarryReason::DidNotAct(server.name));
             (passes && server.head.is_some(), refusal)

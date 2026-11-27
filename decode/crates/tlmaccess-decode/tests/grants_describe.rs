@@ -928,7 +928,7 @@ fn a_document_is_described_against_the_base_that_it_follows_or_replaces_and_in_f
     let headline = |decoded: Result<Decoded, Refusal>| {
         decoded.map_or_else(
             |refusal| refusal.to_string(),
-            |decoded| decoded.description().headline().to_owned(),
+            |decoded| decoded.description().headlines()[0].to_owned(),
         )
     };
     let follows = |version: u64| format!("which follows the stored version {version}.");
@@ -1478,7 +1478,7 @@ fn a_grants_document_with_no_stored_one_is_described_in_full_and_its_head_is_giv
         );
         rows.is(
             &format!("{name}: the headline"),
-            description.headline(),
+            description.headlines()[0],
             "This applies version 1 of the grants for server s1 of tenant 0b1f4c9e-7a3d-4e52-9c86-3d2a1f0e5b74, in full, because no grants document for this server is stored here to compare it with.",
         );
         let change = change_of(&decoded);

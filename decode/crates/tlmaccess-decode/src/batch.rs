@@ -145,10 +145,6 @@ pub enum FramingFault {
     EntryNamespace,
     /// The bytes of an entry are no revocation record of the role of its signatures' namespace, for the reader's reason.
     EntryRecord(Reason),
-    /// The request carries the dropped keys' records and passes every check of them, and this helper does not yet
-    /// describe them, so it takes no such chunk and `tilism` falls back as for a helper without it (signer.md,
-    /// "Answers").
-    RecordsUndescribed,
     /// The request line of `sign-host-certs` is not `tlmaccess-host-certs 3 <nonce> <expiry> <n> <k>` in its exact form.
     RequestLine,
     /// The chunks of a `sign-host-certs` request leave no certificate.
@@ -194,9 +190,6 @@ impl fmt::Display for FramingFault {
                     "an entry is no revocation record of its signatures' namespace ({})",
                     reason.name()
                 );
-            }
-            Self::RecordsUndescribed => {
-                "this helper does not yet describe the dropped keys' records, so it takes no such chunk"
             }
             Self::RequestLine => {
                 "the request line is not tlmaccess-host-certs 3, a nonce of 64 hexadecimal digits, an expiry and 2 counts"

@@ -366,18 +366,19 @@ fn a_move_publish_is_described_once_as_the_move_onto_this_key_and_signs_the_pair
     let old = fingerprint(&kit.old.line());
     rows.is(
         "the headline",
-        &description.headline().to_owned(),
+        &description.headlines()[0].to_owned(),
         &format!(
             "This moves this device's signing onto its own key, which the move adds as mac in version 2 of the policy for {TENANT}. The old key phone ({old}) stays an admin key of the account until you remove it."
         ),
     );
     let mac = fingerprint(&kit.helper.line);
-    let keys = format!(
+    // signer.md's step 4: every key, then the added key as the only change, then the version that it follows.
+    let change = format!(
         concat!(
-            "The move adds this device's key as mac ({mac}) and moves the read key {read} from phone to it. This change takes ",
-            "effect only on top of version 1. The key list names the admin keys laptop ({laptop}), phone ({old}), ",
-            "backup-1 ({backup}) and mac ({mac}) and the read keys of the devices mac ({read}, no seal key) and laptop ",
-            "({other}, no seal key)."
+            "The key list names the admin keys laptop ({laptop}), phone ({old}), backup-1 ({backup}) and mac ({mac}) ",
+            "and the read keys of the devices mac ({read}, no seal key) and laptop ({other}, no seal key). The move adds ",
+            "this device's key as mac ({mac}) and moves the read key {read} from phone to it. This change takes effect ",
+            "only on top of version 1."
         ),
         mac = mac,
         read = fingerprint(READ_KEY),
@@ -386,11 +387,10 @@ fn a_move_publish_is_described_once_as_the_move_onto_this_key_and_signs_the_pair
         backup = fingerprint(ADMIN_3),
         other = fingerprint(&generated_key(60)),
     );
-    let change = description.change().unwrap_or_default();
     rows.is(
-        &format!("the change names the move and every key after the change from the head, and reads {change}"),
-        &(change.starts_with("Compared with version 1, ") && change.ends_with(&format!(" {keys}"))),
-        &true,
+        "the change, in the order of the step",
+        &description.change().map(str::to_owned),
+        &Some(change),
     );
     rows.end();
 }
@@ -646,6 +646,10 @@ fn the_policy_is_its_head_with_only_this_key_added_and_1_read_key_moved_to_it_wi
         (
             "a policy that relabels an admin key of the head",
             changed(|policy| policy.admin("backup-1").label = "backup-2"),
+        ),
+        (
+            "a policy that turns backup-1 into a recovery key",
+            changed(|policy| policy.admin("backup-1").kind = "recovery"),
         ),
         (
             "a policy whose moved read key gets a seal key",

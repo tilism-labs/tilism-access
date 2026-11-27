@@ -325,7 +325,7 @@ fn a_host_key_document_is_described_by_its_server_and_the_fingerprint_of_its_key
     );
     assert_eq!(description.kind(), "Host key");
     assert_eq!(
-        description.headline(),
+        description.headlines()[0],
         "The coordinator will accept reports from s2 only when they are signed by this key."
     );
     assert_eq!(description.change(), None);
@@ -353,7 +353,7 @@ fn an_agent_invite_is_described_by_the_fingerprint_of_its_key_and_how_long_it_li
     );
     assert_eq!(decoded.description().kind(), "Agent invite");
     assert_eq!(
-        decoded.description().headline(),
+        decoded.description().headlines()[0],
         "Whoever holds the join token can bring 1 new agent key named agent-m to the coordinator from 2023-11-14 22:13:20 UTC until 2023-11-14 22:28:20 UTC, and the agent exists only once you apply a policy that adds its key."
     );
     assert_eq!(decoded.description().change(), None);
@@ -937,11 +937,11 @@ fn a_time_past_the_year_9999_is_shown_as_seconds_and_the_document_is_still_accep
     ));
     let decoded = decode_document(AGENT_INVITE, &invite).expect("an invite");
     assert!(
-        decoded.description().headline().contains(
+        decoded.description().headlines()[0].contains(
             "from 9007199254737391 s after 1970, past the year 9999 until 9007199254740991 s after"
         ),
         "{}",
-        decoded.description().headline()
+        decoded.description().headlines()[0]
     );
     assert!(
         decoded

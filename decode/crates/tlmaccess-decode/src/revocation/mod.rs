@@ -35,7 +35,7 @@ pub use schema::FIELDS;
 
 pub use crate::document::{Fault, Reason};
 
-pub(crate) use describe::{describe_agent, describe_owner};
+pub(crate) use describe::{describe_agent, describe_owner, named_entry};
 
 use crate::canonical::{self, Limits};
 use document::Namespace;

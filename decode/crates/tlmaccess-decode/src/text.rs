@@ -35,7 +35,7 @@ pub(crate) fn is_printable_ascii(text: &str) -> bool {
 /// use tlmaccess_decode::Description;
 ///
 /// let raw = "s1.example.org".to_owned();
-/// let _ = Description::new(raw.clone(), raw.clone(), raw, None, Vec::new());
+/// let _ = Description::new(raw.clone(), raw.clone(), vec![raw], None, Vec::new());
 /// ```
 ///
 /// Escaped text is accepted:
@@ -46,7 +46,7 @@ pub(crate) fn is_printable_ascii(text: &str) -> bool {
 /// let description = Description::new(
 ///     escape("give a key to s1"),
 ///     escape("Key request"),
-///     escape("A key is added."),
+///     vec![escape("A key is added.")],
 ///     None,
 ///     Vec::new(),
 /// )

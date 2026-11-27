@@ -24,15 +24,15 @@ func (g *gen) signerCases() ([]testvectors.SignerEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-	ctx, err := canon.Encode(testvectors.SignerContext{Now: signerNow, Role: testvectors.RoleAdmin})
-	if err != nil {
-		return nil, err
-	}
 	for _, row := range rows {
 		if have[row.id] {
 			continue
 		}
 		e, err := row.entry()
+		if err != nil {
+			return nil, err
+		}
+		ctx, err := row.context()
 		if err != nil {
 			return nil, err
 		}
@@ -75,6 +75,12 @@ func (r signerRow) files() map[string]string {
 		files["bases"] = "bases/" + r.id + ".bin"
 	}
 	return files
+}
+
+// context returns the context file of r. A row without held tenants leaves the field out, so that its file is the one
+// every case had before the field.
+func (r signerRow) context() ([]byte, error) {
+	return canon.Encode(testvectors.SignerContext{HeldTenants: canon.NewList(r.held...), Now: signerNow, Role: testvectors.RoleAdmin})
 }
 
 func (r signerRow) entry() (testvectors.SignerEntry, error) {

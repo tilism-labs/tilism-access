@@ -329,7 +329,7 @@ func roomVerdict(role string, records, size, entries, limit, byteLimit int, verb
 // is refused with [ErrScope].
 func CheckStored(held iter.Seq2[Kept, error], rec Kept, server string, adminThreshold, times int, live func(id string) bool) error {
 	rev := rec.Rev
-	if rev.Scope != scopeTenant && rev.Scope != scopeServerPrefix+server {
+	if !rev.appliesTo(rev.Tenant, server) {
 		return refuse(ErrScope, "the record is for %s, not for server %s", quote([]byte(rev.Scope)), quote([]byte(server)))
 	}
 	counted := func(k Kept) bool { return k.forServer(rev.Tenant, server) && (live == nil || live(k.ID)) }
@@ -373,7 +373,7 @@ func safetyNetRoomVerdict(role string, records, size, entries int) error {
 // in records or more than 64 MiB, or that would take the host past 250,000 records or 256 MiB. It never evicts, so what the
 // host keeps does not depend on arrival order. A record whose scope does not take in server is refused with [ErrScope].
 func CheckSafetyNet(held iter.Seq2[Kept, error], rec Kept, server string, adminThreshold int) error {
-	if rec.Rev.Scope != scopeTenant && rec.Rev.Scope != scopeServerPrefix+server {
+	if !rec.Rev.appliesTo(rec.Rev.Tenant, server) {
 		return refuse(ErrScope, "the record is for %s, not for server %s", quote([]byte(rec.Rev.Scope)), quote([]byte(server)))
 	}
 	quorum := rec.meetsQuorum(adminThreshold)
@@ -402,7 +402,21 @@ func CheckSafetyNet(held iter.Seq2[Kept, error], rec Kept, server string, adminT
 func (r Revocation) AppliesTo(g Grants) bool { return r.appliesTo(g.Tenant, g.Server) }
 
 func (r Revocation) appliesTo(tenant, server string) bool {
-	return r.Tenant == tenant && (r.Scope == scopeTenant || r.Scope == scopeServerPrefix+server)
+	one, all, ok := r.reach(tenant)
+	return ok && (all || one == server)
+}
+
+// reach is the 1 rule of which servers of tenant a record reaches: every one when all is set, and otherwise the 1
+// called server. ok is false for a record of another tenant, and for a scope that reaches no server.
+func (r Revocation) reach(tenant string) (server string, all, ok bool) {
+	switch {
+	case r.Tenant != tenant:
+		return "", false, false
+	case r.Scope == scopeTenant:
+		return "", true, true
+	}
+	server, ok = strings.CutPrefix(r.Scope, scopeServerPrefix)
+	return server, false, ok
 }
 
 type scope struct {

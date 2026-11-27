@@ -91,11 +91,11 @@ pub(crate) fn describe(_context: &Context, request: &Request<'_>) -> Result<Deco
             Text::fixed(" for a server"),
         ]),
         Text::fixed("Host key"),
-        Text::join([
+        vec![Text::join([
             Text::fixed("The coordinator will accept reports from "),
             server.clone(),
             Text::fixed(" only when they are signed by this key."),
-        ]),
+        ])],
         None,
         vec![
             Detail::labelled("server", server),

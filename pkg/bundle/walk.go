@@ -124,16 +124,18 @@ func (w *walk) read() error {
 }
 
 func newSlot(s scope, r *Record) slot {
-	sl := slot{id: idKey(r.id), signers: sig8(r.signers), items: retirePrice(s, r)}
+	sl := slot{id: idKey(r.id), signers: sig8(r.signers), items: retirePrice(s, r.items)}
 	if r.rev.Retire.Len() > 0 {
 		sl.flags |= fRetire
 	}
 	return sl
 }
 
-func retirePrice(s scope, r *Record) uint8 {
+// retirePrice is the price of a retire of a record whose entries are items: the most that any of them needs, and at
+// least 1. It is never above the document's threshold.
+func retirePrice(s scope, items []item) uint8 {
 	price := uint8(1)
-	for _, it := range r.items {
+	for _, it := range items {
 		price = max(price, sig8(s.need(it)))
 	}
 	return price

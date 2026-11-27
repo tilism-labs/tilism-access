@@ -119,6 +119,10 @@ pub(super) struct Recovered {
 /// holds. The caller holds the policy's signatures, its seal key and the decoder's own rules of a policy with nothing
 /// stored after this.
 ///
+/// The recovery-key check runs before the check by encoding and the key list, where signer.md's step 3 lists it after
+/// them, so that a policy that lists this device's key as a recovery key is refused with a reason that names its label.
+/// The order changes no verdict, because a policy that fails any of the 3 checks is refused.
+///
 /// # Errors
 ///
 /// [`PublishFault::RecoveryVersion1`], [`PublishFault::RecoveryThreshold`], [`PublishFault::HelperKeyRecovery`],

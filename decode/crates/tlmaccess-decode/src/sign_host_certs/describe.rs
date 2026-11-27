@@ -28,7 +28,7 @@ pub(super) fn describe(
     Description::new(
         reason(parts, certificates),
         Text::fixed("Host certificates"),
-        headline(parts, stored, certificates),
+        vec![headline(parts, stored, certificates)],
         Some(publish::change(parts)),
         details(parts, certificates),
     )

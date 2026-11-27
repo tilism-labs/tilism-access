@@ -1,0 +1,1 @@
+refusing to sign the first publish: the grants for server "db1" have a previous, and a server's first grants document has none

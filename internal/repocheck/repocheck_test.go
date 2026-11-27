@@ -111,6 +111,8 @@ var testOnlyPackages = []struct{ path, why string }{
 	{"github.com/tilism-labs/tilism-access/internal/tpmkey/tpmtest", "the fake TPM is for _test.go files only"},
 	// The pseudo-terminal helper opens /dev/ptmx and imports testing, which no program of ours may link.
 	{"github.com/tilism-labs/tilism-access/internal/tty/ttytest", "the pseudo-terminal helper is for _test.go files only"},
+	// The largest legal document imports testing, which no program of ours may link.
+	{"github.com/tilism-labs/tilism-access/pkg/policydoc/policydoctest", "the test document builder is for _test.go files only"},
 }
 
 func TestTestOnlyPackagesAreImportedOnlyByTests(t *testing.T) {

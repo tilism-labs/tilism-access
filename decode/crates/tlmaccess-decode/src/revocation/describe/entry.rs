@@ -73,6 +73,12 @@ pub(super) fn text(entry: &Entry, judged: Option<&Judged<'_>>) -> Text {
     Text::join(parts)
 }
 
+/// The entry as [`text`] names it with no stored policy to class its keys, for a describer outside this module that
+/// names an entry, so that every description names an entry 1 way (revocation.md, "Describing a record").
+pub(crate) fn named(entry: &Entry) -> Text {
+    text(entry, None)
+}
+
 fn what(shape: &Shape, class: Option<CaClass<'_>>) -> Text {
     match shape {
         Shape::Key(line) => Text::join([

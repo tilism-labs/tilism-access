@@ -163,7 +163,7 @@ fn a_device_invite_is_described_by_its_label_the_policy_version_it_is_made_again
     );
     assert_eq!(description.kind(), "Device invite");
     assert_eq!(
-        description.headline(),
+        description.headlines()[0],
         "Invite a new device desktop: whoever holds the device token can bring 1 new owner device to the coordinator from 2023-11-14 22:13:20 UTC until 2023-11-14 22:28:20 UTC, against policy version 1, which this device holds, and the device is added only once you type its code on a device that can approve it and apply a policy that adds its keys."
     );
     assert_eq!(description.change(), None);
@@ -443,7 +443,7 @@ fn a_device_join_is_described_by_its_tenant_its_invite_and_the_fingerprints_of_i
     );
     assert_eq!(description.kind(), "Device join");
     assert_eq!(
-        description.headline(),
+        description.headlines()[0],
         format!(
             "Join {TENANT} as a new device: this device's admin key, its read key and its seal key go to the coordinator for invite 3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f, and they enter the policy only once you type the code that this device shows on the device that approves it and that device adds them under the invite's label."
         )
@@ -504,9 +504,7 @@ fn a_device_join_is_described_by_its_tenant_its_invite_and_the_fingerprints_of_i
     )
     .expect("a join without a seal key decodes");
     assert!(
-        decoded
-            .description()
-            .headline()
+        decoded.description().headlines()[0]
             .contains(": this device's admin key and its read key go to the coordinator")
     );
     assert!(details(&decoded).contains(&(

@@ -81,7 +81,7 @@ pub(super) fn describe(
             counted(record.add.len(), "entry", "entries"),
         ]),
         Text::fixed("Revocation"),
-        headline(record, authority.is_some()),
+        vec![headline(record, authority.is_some())],
         Some(change(&rows, need, authority)),
         details,
     )

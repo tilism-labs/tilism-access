@@ -50,7 +50,7 @@ pub(crate) fn describe(_context: &Context, request: &Request<'_>) -> Result<Deco
             Text::fixed(")"),
         ]),
         Text::fixed("Agent invite"),
-        Text::join([
+        vec![Text::join([
             Text::fixed("Whoever holds the join token can bring 1 new agent key named "),
             agent.clone(),
             Text::fixed(" to the coordinator from "),
@@ -58,7 +58,7 @@ pub(crate) fn describe(_context: &Context, request: &Request<'_>) -> Result<Deco
             Text::fixed(" until "),
             moment(invite.expires),
             Text::fixed(", and the agent exists only once you apply a policy that adds its key."),
-        ]),
+        ])],
         None,
         [Detail::labelled("agent", agent), commits]
             .into_iter()

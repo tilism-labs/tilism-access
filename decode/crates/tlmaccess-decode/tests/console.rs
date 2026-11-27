@@ -142,7 +142,7 @@ fn the_example_of_signin_md_is_described_as_1_browser_signed_in_to_the_console_o
     assert_eq!(description.reason(), "sign a browser in to your console");
     assert_eq!(description.kind(), "Console sign-in");
     assert_eq!(
-        description.headline(),
+        description.headlines()[0],
         "This signs 1 browser in to the console at https://console.example.com, opening /servers, with a token \
          that works once, until 2027-01-15 08:05:00 UTC."
     );

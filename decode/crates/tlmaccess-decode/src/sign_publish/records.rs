@@ -10,8 +10,9 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
 
 use super::PublishFault;
+use super::carried::{self, Bytes, Carried};
 use crate::KeyLine;
-use crate::batch::{Entry, FramingFault, Pair, SIGN_PUBLISH};
+use crate::batch::{Entry, FramingFault, Pair, Publish, SIGN_PUBLISH};
 use crate::carry::{self, CarryChange, CarryFault, CarryInput, CarryServer, Held};
 use crate::document::CERT_KIND;
 use crate::follow::SignatureFault;
@@ -92,24 +93,20 @@ pub(super) fn read(entries: &[Entry<'_>]) -> Result<Vec<Held>, Refusal> {
 /// most [`crate::BATCH_LIMIT`] bytes, 21,045,737, holds at most 339,447 signatures, at 62 bytes for each signature's
 /// length prefix and the shortest armor, and costs at most that many of each check.
 ///
-/// Then the carry plans on the checked signers. Its cost grows with the retires and the servers, and was measured in a
-/// release build on 1 thread in the build container, at 8,192 servers of head and next, with 1 target of 606 entries
-/// and records that name it in up to 884 retires each, or with retires of records that the request lacks. A listed
-/// retirer is 1 that only the dropped key signed, and the others a key of next also signed. Before is the plan that
-/// read every retire again on each server.
+/// Then the carry plans on the checked signers. Its cost grows with the classes of each listed record's entries times
+/// the servers that judge it, and with the retires that name a listed record times the servers (`carry::plan`). It was
+/// measured in a release build on 1 thread in the build container, at 8,192 servers of head and next, on records that
+/// only the dropped admin key signed, so that every one is listed, each shape about 16 MiB of records:
 ///
-/// | Retires | Their targets | Retirers | Plan before | Check before | Plan | Check |
-/// |---|---|---|---|---|---|---|
-/// | 0 | none | none | 1.02 s | 1.09 s | 0.76 s | 0.72 s |
-/// | 300 | 1, served | not listed | 8.58 s | 8.64 s | 0.12 s | 0.11 s |
-/// | 800 | 1, served | not listed | 25.0 s | 21.8 s | 0.12 s | 0.12 s |
-/// | 800 | 1, served | listed | 22.9 s | 24.4 s | 0.11 s | 0.11 s |
-/// | 225,209 | unserved | not listed | 54.6 s | 41.8 s | 0.06 s | 0.07 s |
-/// | 225,209 | unserved | listed | 193.7 s | 195.3 s | 0.49 s | 0.65 s |
-/// | 225,209 | 1, served | not listed | | | 0.40 s | 0.42 s |
-/// | 225,209 | 1, served | listed | | | 1.22 s | 1.18 s |
+/// | Records | Retires | Plan | Check |
+/// |---|---|---|---|
+/// | 266 of 530 serial entries each, under the routine CA | 0 | 1.11 s | 1.19 s |
+/// | 235 of 599 entries each, of keys that no document holds | 0 | 1.22 s | 1.28 s |
+/// | 10,000 targets of 1 entry, and 12 retirers that name each once | 10,000 | 2.55 s | 2.67 s |
+/// | 1 target of 606 entries, and 255 retirers that name it 883 or 884 times | 225,209 | | 0.51 s |
 ///
-/// The served rows at 225,209 retires hold the target beside them, 1 record past what 16 MiB holds.
+/// The first 3 peaked under 340 MiB. The last holds the target beside the retirers, 1 record past what 16 MiB holds,
+/// and its check with 8,192 retire pairs of the target, 1 for each server, took 0.57 s.
 ///
 /// # Errors
 ///
@@ -210,12 +207,13 @@ impl From<RecordsFault> for Refusal {
     }
 }
 
-/// Holds the dropped keys' records to checks 1, 3 and 4 of signer.md's "The dropped keys' records" by the carry
-/// (`carry::check`), with the baseline as head and the policy of the request as next, once [`sign`] has given `held`,
-/// read from `entries` in the same order, its signers. A server of the baseline is judged under head by the base that
-/// the app holds for it, and a server of the policy under next by the request's bundle for it, or by its base when it
-/// is a server of both that the request carries no bundle for, and otherwise by none (check 4). The store is asked
-/// only for the servers of the baseline, and only once every signature has passed.
+/// Holds the dropped keys' records of `request` to checks 1, 3 and 4 of signer.md's "The dropped keys' records" by the
+/// carry (`carry::checked`), with the baseline as head and the policy of the request as next, once [`sign`] has given
+/// `held`, read from the request's entries in the same order, its signers, and describes them by the plan that the
+/// pairs passed. A server of the baseline is judged under head by the base that the app holds for it, and a server of
+/// the policy under next by the request's bundle for it, or by its base when it is a server of both that the request
+/// carries no bundle for, and otherwise by none (check 4). The store is asked only for the servers of the baseline, and
+/// only once every signature has passed.
 ///
 /// # Errors
 ///
@@ -228,23 +226,44 @@ pub(super) fn check(
     policy: &PolicyDoc,
     bundles: &[Described],
     held: &mut [Held],
-    entries: &[Entry<'_>],
-    record_pairs: &[Pair<'_>],
-) -> Result<(), Refusal> {
-    let pairs = record_pairs
+    request: &Publish<'_>,
+) -> Result<Carried, Refusal> {
+    let pairs = request
+        .record_pairs
         .iter()
         .map(|pair| Record::parse(pair.namespace, pair.message))
         .collect::<Result<Vec<_>, _>>()
         .map_err(RecordsFault::Pair)?;
     let change = CarryChange::of(baseline, policy);
-    sign(context, &change, held, entries)?;
+    sign(context, &change, held, &request.entries)?;
     let bases = bases(context, baseline)?;
     let input = CarryInput {
         servers: servers(baseline, policy, &bases, bundles),
         change,
         records: held,
     };
-    carry::check(&input, &pairs).map_err(|fault| RecordsFault::Check(fault).into())
+    let plan = carry::checked(&input, &pairs).map_err(RecordsFault::Check)?;
+    Ok(carried::describe(&carried::Request {
+        input: &input,
+        plan: &plan,
+        pairs: &pairs,
+        now: context.now,
+        bytes: bytes(request),
+    }))
+}
+
+/// The bytes of `request`'s chunks after the pair, each with its length prefix, as the floor of signer.md, "The
+/// batches", counts them.
+fn bytes(request: &Publish<'_>) -> Bytes {
+    let framed = |chunks: &[&[u8]]| chunks.iter().map(|chunk| 4 + chunk.len()).sum::<usize>();
+    let pair = |pair: &Pair<'_>| framed(&[pair.preimage, pair.message]);
+    let entry = |entry: &Entry<'_>| 4 + entry.record.len() + 4 + framed(&entry.signatures);
+    let documents = request.bundles.iter().chain(&request.host_keys).map(pair);
+    Bytes {
+        rest: documents.sum::<usize>() + request.login.map_or(0, |login| framed(&[login])),
+        entries: request.entries.iter().map(entry).collect(),
+        pairs: request.record_pairs.iter().map(pair).collect(),
+    }
 }
 
 /// The base that the app holds for each server of the baseline, by name, each held to its head and to that server of

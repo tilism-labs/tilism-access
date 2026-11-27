@@ -1,6 +1,6 @@
 //! `decode` of a `sign-publish` that carries the dropped keys' records (signer.md, "The dropped keys' records"), through
-//! its public entry point: the framing of its entries and record pairs, who signed each entry by both checks, and the
-//! interim answer of a request that passes, which is `bad sign-publish framing` until the decoder describes the records.
+//! its public entry point: the framing of its entries and record pairs, who signed each entry by both checks, and that a
+//! request that passes them is approved.
 //!
 //! Every request starts from the corpus's accepting carry case, whose baseline drops the admin key `tablet`. Its stdin is
 //! the pair, the bundles of `db1` and `web1`, the entry of the record that `tablet` signed and the entry of the record
@@ -12,14 +12,16 @@ mod common;
 mod signing;
 mod stdin;
 
+use std::collections::HashMap;
 use std::fs;
 use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
-use common::{corpus, corpus_key, hash_text, held_bases};
+use common::{corpus, corpus_key, fingerprint, hash_text, held_bases, hold_plain_words};
 use sha2::{Digest, Sha256};
-use signing::{Listed, Signer, unsigned};
+use signing::{Listed, Signer, edit, edits, unsigned};
 use stdin::{preimage, string};
 use tlmaccess_decode::carry::CarryFault;
 use tlmaccess_decode::follow::{SecondVerifier, SignatureFault, Verdict};
@@ -264,7 +266,7 @@ fn a_bundle_after_an_entry_is_refused_as_check_2() {
 }
 
 /// A signature by a key of the record's role in the baseline or the policy holds the whole request to both checks, with
-/// no record pair that could refuse it otherwise: a request that passes answers the interim framing, a signature by a key
+/// no record pair that could refuse it otherwise: a request that passes is approved, a signature by a key
 /// of another role is ignored, and a signature that a check refuses, or that no second check could judge, refuses the
 /// request and never leaves the record unsigned.
 #[test]
@@ -287,13 +289,13 @@ fn a_trusted_signature_that_a_check_does_not_accept_refuses_the_whole_request() 
             "every signature passes",
             case.context(),
             stdin.clone(),
-            Err(framing("sign-publish", FramingFault::RecordsUndescribed)),
+            Ok(()),
         ),
         (
             "a bad signature by the narrowing key, which signs no owner record",
             case.context(),
             case.listed_signed(signatures(&[good.clone(), other_role])),
-            Err(framing("sign-publish", FramingFault::RecordsUndescribed)),
+            Ok(()),
         ),
         (
             "a signature of the dropped key over other bytes",
@@ -547,20 +549,6 @@ fn a_bad_signature_by_another_delegations_key_refuses_a_delegated_entry() {
     );
 }
 
-/// A request that passes every check of the dropped keys' records answers the interim framing, which is what both
-/// accepts of the corpus answer until the decoder describes the records, and never an approval.
-#[test]
-fn the_corpus_accepts_pass_every_check_and_answer_the_interim_framing() {
-    for id in [CASE, SERVER_CASE] {
-        let case = Case::of(id);
-        assert_eq!(
-            sign_publish(&case.context(), &framed(&case.chunks)),
-            Err(framing("sign-publish", FramingFault::RecordsUndescribed)),
-            "{id}"
-        );
-    }
-}
-
 /// 2 entries of 1 record are 1 record held twice, which the carry refuses.
 #[test]
 fn a_record_sent_twice_is_refused() {
@@ -620,11 +608,7 @@ fn the_carry_judges_a_server_of_the_baseline_only_by_a_base_that_is_what_its_hea
         })
     };
     let rows: [StoreRow; 5] = [
-        (
-            "the case's bases",
-            Arc::clone(&case.bases),
-            Err(framing("sign-publish", FramingFault::RecordsUndescribed)),
-        ),
+        ("the case's bases", Arc::clone(&case.bases), Ok(())),
         (
             "a base of another server",
             store(|_, bases| Ok(Some(base_of("web1", bases)))),
@@ -646,7 +630,7 @@ fn the_carry_judges_a_server_of_the_baseline_only_by_a_base_that_is_what_its_hea
         (
             "a delegated base",
             store(|server, bases| Ok(Some(base_of(server, bases).with_delegated(true)))),
-            Err(framing("sign-publish", FramingFault::RecordsUndescribed)),
+            Ok(()),
         ),
     ];
     for (name, store, want) in rows {
@@ -655,4 +639,624 @@ fn the_carry_judges_a_server_of_the_baseline_only_by_a_base_that_is_what_its_hea
             .with_second_verifier(Arc::new(signing::accepting));
         assert_eq!(sign_publish(&context, &stdin), want, "{name}");
     }
+}
+
+// The description of the dropped keys' records (revocation.md, "What the owner's tool does", its describer paragraph).
+
+/// The approval of `stdin` with the case's context, which every row of a description expects.
+fn described(case: &Case, stdin: &[u8]) -> tlmaccess_decode::Decoded {
+    decode(Subcommand::SignPublish, &case.context(), stdin).expect("an approval")
+}
+
+fn headlines(decoded: &tlmaccess_decode::Decoded) -> Vec<String> {
+    let headlines = decoded.description().headlines();
+    headlines.into_iter().map(str::to_owned).collect()
+}
+
+fn change(decoded: &tlmaccess_decode::Decoded) -> String {
+    decoded
+        .description()
+        .change()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// The key that the case's listed record revokes, and the key that its retire's target revokes.
+const LISTED_KEY: &str =
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIH9t9DOO5Ww8em/OC4ZS9q7E9ZughTx5uwVH0MozpCfR";
+const TARGET_KEY: &str =
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICI+OYalsDd3TYHdxzNL/0fFGVr43RSulSl7xv1WDC+L";
+/// The record pair that keeps the listed record's entry, and the one that keeps its retire.
+const ENTRY_PAIR: Range<usize> = 12..14;
+const RETIRE_PAIR: Range<usize> = 14..16;
+
+impl Case {
+    /// The case's tenant and the routine CA of its bundles.
+    fn tenant_and_routine_ca(&self) -> (String, String) {
+        let bundle =
+            tlmaccess_decode::grants::Grants::parse("tlmaccess-grants", &self.chunks[DB1.end - 1])
+                .expect("the case's bundle");
+        let doc = bundle.doc();
+        let routine = doc.routine_ca.as_ref().expect("a routine CA");
+        (doc.tenant.clone(), routine.line())
+    }
+
+    /// The chunks of an entry of the owner record at `ts` with `add`, which only the dropped key `tablet` signed.
+    fn dropped_entry(&self, ts: u64, add: &[String]) -> Vec<Vec<u8>> {
+        let (tenant, _) = self.tenant_and_routine_ca();
+        let record = format!(
+            r#"{{"add":[{}],"role":"owner","scope":"tenant","tenant":"{tenant}","ts":{ts}}}"#,
+            add.join(",")
+        );
+        Self::entry_of(record, "tablet")
+    }
+
+    /// The chunks of an entry of `record`, which only the key `signer` signed.
+    fn entry_of(record: String, signer: &str) -> Vec<Vec<u8>> {
+        let signature = carry_signer(signer).sign(OWNER, record.as_bytes());
+        vec![record.into_bytes(), signatures(&[signature])]
+    }
+}
+
+/// An entry of a serial under `ca`.
+fn serial_entry(ca: &str, serial: u64, not_after: Option<i64>) -> String {
+    let until = not_after.map_or_else(String::new, |time| format!(r#""not_after":{time},"#));
+    format!(r#"{{"ca":"{ca}",{until}"serial":"{serial}"}}"#)
+}
+
+/// An entry that acted under head and that no pair keeps leads every line of the approval.
+#[test]
+fn an_entry_that_acted_and_that_no_pair_keeps_leads_the_headlines() {
+    let case = Case::load();
+    let stdin = framed(&case.take(&[POLICY_PAIR, DB1, WEB1, LISTED, TARGET, RETIRE_PAIR]));
+    let headlines = headlines(&described(&case, &stdin));
+    let lead = format!(
+        "the key {} regains every login it gives on every server of the tenant when this takes effect.",
+        fingerprint(LISTED_KEY)
+    );
+    assert_eq!(headlines.first(), Some(&lead), "{headlines:?}");
+}
+
+/// What gives no access back is listed and never headlined: an entry that never acted, a retire that stops acting, a
+/// retire whose target the request does not hold, and an entry that a pair keeps.
+#[test]
+fn an_item_that_gives_no_access_back_is_never_headlined() {
+    let case = Case::load();
+    let nobody = Signer::new(9).line();
+    let never_acted = case.dropped_entry(1_690_000_002, &[serial_entry(&nobody, 7, None)]);
+    let mut never = case.take(&[POLICY_PAIR, DB1, WEB1]);
+    never.extend(never_acted);
+    let rows = [
+        (
+            "an entry that never acted",
+            never,
+            "it never acted under the stored policy",
+        ),
+        (
+            "a retire that stops acting",
+            case.take(&[POLICY_PAIR, DB1, WEB1, LISTED, TARGET, ENTRY_PAIR]),
+            " loses every login it gives again on every server of the tenant.",
+        ),
+        (
+            "a retire whose target is not held",
+            case.take(&[POLICY_PAIR, DB1, WEB1, LISTED, ENTRY_PAIR]),
+            "which the coordinator does not serve",
+        ),
+        (
+            "an entry that a pair keeps",
+            case.chunks.clone(),
+            "It is kept at tenant scope",
+        ),
+    ];
+    for (name, chunks, listed) in rows {
+        let decoded = described(&case, &framed(&chunks));
+        let headlined = headlines(&decoded)
+            .into_iter()
+            .filter(|line| line.contains(" regains ") || line.contains(" may regain "))
+            .collect::<Vec<_>>();
+        assert_eq!(headlined, Vec::<String>::new(), "{name}");
+        assert!(
+            change(&decoded).contains(listed),
+            "{name}: {}",
+            change(&decoded)
+        );
+    }
+}
+
+/// A tenant record that the pairs narrow to the servers that the carry judges regains on every server enrolled later,
+/// and may regain on the server that the carry does not judge, where nothing is offered as kept.
+#[test]
+fn a_narrowed_tenant_record_headlines_every_later_server_and_may_regain_where_unjudged() {
+    let case = Case::of(SERVER_CASE);
+    let decoded = described(&case, &framed(&case.chunks));
+    let listed = String::from_utf8_lossy(case.listed()).into_owned();
+    let line = listed
+        .split(r#""key":""#)
+        .nth(1)
+        .and_then(|rest| rest.split('"').next());
+    let key = fingerprint(line.expect("the listed record's key entry"));
+    assert_eq!(
+        headlines(&decoded).first(),
+        Some(&format!(
+            "the key {key} regains every login it gives on every server enrolled later when this takes effect; the key {key} may regain every login it gives on web1."
+        ))
+    );
+    assert!(
+        change(&decoded).contains("It is kept on db1, and"),
+        "{}",
+        change(&decoded)
+    );
+}
+
+/// An entry past its `not_after` and the 7 days of grace by the context's clock is not listed, and 1 at the end of the
+/// grace still is. A pair may hold an entry past its grace, because the helper does not judge expiry, and the entry is
+/// then listed as kept and past its expiry, so that no pair signs an entry that the description did not name.
+#[test]
+fn an_entry_past_its_grace_by_the_clock_of_the_call_is_listed_only_when_a_pair_keeps_it() {
+    let case = Case::load();
+    let (_, routine) = case.tenant_and_routine_ca();
+    let grace = 604_800;
+    let add = [
+        serial_entry(&routine, 1, Some(NOW - grace - 1)),
+        serial_entry(&routine, 2, Some(NOW - grace)),
+    ];
+    let mut unkept = case.take(&[POLICY_PAIR, DB1, WEB1]);
+    unkept.extend(case.dropped_entry(1_690_000_003, &add));
+    let mut kept = unkept.clone();
+    kept.extend(case.record_pair("tenant", &add[..1]));
+    let rows = [("no pair", unkept, false), ("a pair keeps it", kept, true)];
+    for (name, chunks, listed) in rows {
+        let change = change(&described(&case, &framed(&chunks)));
+        assert!(
+            change.contains("the certificate with serial 2 "),
+            "{name}: {change}"
+        );
+        let past = "the certificate with serial 1 ";
+        assert_eq!(change.contains(past), listed, "{name}: {change}");
+        assert_eq!(
+            change.contains(", and it is past its expiry"),
+            listed,
+            "{name}: {change}"
+        );
+    }
+}
+
+/// A retire is named by the entries of its target when the request holds the target, and by the target's ID otherwise.
+#[test]
+fn a_retire_is_named_by_what_it_ends_when_its_target_is_held() {
+    let case = Case::load();
+    let target = hash_text(&case.chunks[TARGET.start]);
+    let rows = [
+        (
+            "a held target",
+            case.chunks.clone(),
+            format!(
+                "A retire ends the record {target}, which holds the key {} ",
+                fingerprint(TARGET_KEY)
+            ),
+        ),
+        (
+            "a target that is not held",
+            case.take(&[POLICY_PAIR, DB1, WEB1, LISTED, ENTRY_PAIR]),
+            format!("A retire ends the record {target}, which the coordinator does not serve."),
+        ),
+    ];
+    for (name, chunks, named) in rows {
+        let change = change(&described(&case, &framed(&chunks)));
+        assert!(
+            change.contains(&named),
+            "{name}: {named} is not in {change}"
+        );
+    }
+}
+
+/// A retire that stops acting gives back each entry of its target in a line of its own, and an entry that is past its
+/// grace by the clock of the call is not among them, because the listing does not name it either.
+#[test]
+fn a_retire_does_not_give_back_an_entry_of_its_target_that_is_past_its_grace() {
+    let case = Case::load();
+    let (tenant, routine) = case.tenant_and_routine_ca();
+    let past = serial_entry(&routine, 5, Some(NOW - 604_800 - 1));
+    let target = format!(
+        r#"{{"add":[{past},{{"key":"{TARGET_KEY}"}}],"role":"owner","scope":"tenant","tenant":"{tenant}","ts":1690000007}}"#
+    );
+    let retirer = format!(
+        r#"{{"retire":["{}"],"role":"owner","scope":"tenant","tenant":"{tenant}","ts":1690000008}}"#,
+        hash_text(target.as_bytes())
+    );
+    let mut chunks = case.take(&[POLICY_PAIR, DB1, WEB1]);
+    chunks.extend(Case::entry_of(retirer, "tablet"));
+    chunks.extend(Case::entry_of(target, "phone"));
+    let change = change(&described(&case, &framed(&chunks)));
+    let current = format!(
+        "the key {} loses every login it gives again",
+        fingerprint(TARGET_KEY)
+    );
+    assert!(change.contains(&current), "{change}");
+    assert!(!change.contains(" loses its logins again"), "{change}");
+}
+
+/// A publish that drops a key that signs records and carries none of its records says what that does to them.
+#[test]
+fn a_publish_that_drops_a_signing_key_and_carries_no_record_says_so() {
+    let case = Case::load();
+    let change = change(&described(
+        &case,
+        &framed(&case.take(&[POLICY_PAIR, DB1, WEB1])),
+    ));
+    assert!(change.ends_with(NO_RECORD), "{change}");
+}
+
+/// The last sentence of revocation.md's describer paragraph, as the decoder words it.
+const NO_RECORD: &str = "This drops a key that signs records and carries none of its records, so its revocations, if it signed any, can stop reaching servers enrolled after this change and stop acting on admin access and in their retires.";
+
+/// A request that carries the dropped keys' records is never let through by an approved publish's record.
+#[test]
+fn a_request_with_an_entry_has_no_publish_digest() {
+    let case = Case::load();
+    let decoded = described(
+        &case,
+        &framed(&case.take(&[POLICY_PAIR, DB1, WEB1, LISTED, TARGET])),
+    );
+    assert_eq!(decoded.publish_digest(), None);
+}
+
+/// More than 16 headlines of entries that regain lead with 1 count headline, before the line that joins them.
+#[test]
+fn more_than_16_regaining_entries_lead_with_a_count_headline() {
+    let case = Case::load();
+    let keys: Vec<String> = (40..57).map(|seed| Signer::new(seed).line()).collect();
+    let add: Vec<String> = keys
+        .iter()
+        .map(|key| format!(r#"{{"key":"{key}"}}"#))
+        .collect();
+    let mut chunks = case.take(&[POLICY_PAIR, DB1, WEB1]);
+    chunks.extend(case.dropped_entry(1_690_000_004, &add));
+    let headlines = headlines(&described(&case, &framed(&chunks)));
+    let tablet = carry_signer("tablet").key_line().fingerprint();
+    assert_eq!(
+        headlines.first(),
+        Some(&format!(
+            "17 revocations that only {tablet} signed stop when this takes effect, giving back access to 17 principals, certificates or keys on every server of the tenant."
+        ))
+    );
+    let joined = headlines.get(1).expect("the joined headlines");
+    assert_eq!(joined.matches(" regains ").count(), 17, "{joined}");
+}
+
+/// A request past the floor after the pair, without the narrowing key's records, headlines that a dropped key may have
+/// flooded its records, before any other line, and says no word that the apps keep off every screen. No corpus case
+/// reaches this headline, so the guard of the signer family runs on it here.
+#[test]
+fn a_request_past_the_floor_leads_with_the_floods_headline() {
+    let case = Case::load();
+    let add = vec![format!(r#"{{"key":"{}"}}"#, Signer::new(9).line()); 650];
+    let mut chunks = case.take(&[POLICY_PAIR, DB1, WEB1]);
+    let mut after_pair: usize = chunks[4..].iter().map(|chunk| 4 + chunk.len()).sum();
+    let mut ts = 1_690_000_100;
+    while after_pair <= 16 << 20 {
+        let entry = case.dropped_entry(ts, &add);
+        after_pair += entry.iter().map(|chunk| 4 + chunk.len()).sum::<usize>();
+        chunks.extend(entry);
+        ts += 1;
+    }
+    let stdin = framed(&chunks);
+    let decoded = described(&case, &stdin);
+    let headlines = headlines(&decoded);
+    assert!(
+        headlines[0].starts_with("This change carries more than 16,777,216 bytes after the policy"),
+        "{}",
+        headlines[0]
+    );
+    assert_eq!(hold_plain_words(decoded.description()), Ok(()));
+    let shown: usize = headlines.iter().map(String::len).sum::<usize>() + change(&decoded).len();
+    assert!(
+        shown < 5 * stdin.len(),
+        "{shown} bytes shown for {} of stdin",
+        stdin.len()
+    );
+}
+
+/// The count after the headlines holds what the pairs keep and what they leave out of the listed records' entries and
+/// retires, by the dropped key that signed them, and it counts an item with a headline as lapsing, so that it never says
+/// less than the headlines: the server pair of the second case keeps its entry on 1 server, and the entry still regains
+/// on every server enrolled later. A retire is counted the same way: a server pair that keeps it on 1 server leaves it
+/// losing its target again on the other.
+#[test]
+fn the_count_holds_what_the_pairs_keep_and_what_lapses() {
+    let case = Case::load();
+    let server_pair = Case::of(SERVER_CASE);
+    let mut retire_on_one = case.take(&[POLICY_PAIR, DB1, WEB1, LISTED, TARGET, ENTRY_PAIR]);
+    retire_on_one.extend(case.retire_pair("server:db1", &case.chunks[TARGET.start]));
+    let rows = [
+        (
+            "both pairs",
+            &case,
+            case.chunks.clone(),
+            "It keeps 2 revocations of tablet, 0 lapse.",
+        ),
+        (
+            "the entry's pair alone",
+            &case,
+            case.take(&[POLICY_PAIR, DB1, WEB1, LISTED, TARGET, ENTRY_PAIR]),
+            "It keeps 1 revocation of tablet, 1 lapses.",
+        ),
+        (
+            "no pair",
+            &case,
+            case.take(&[POLICY_PAIR, DB1, WEB1, LISTED, TARGET]),
+            "It keeps 0 revocations of tablet, 2 lapse.",
+        ),
+        (
+            "a server pair of an entry that regains elsewhere",
+            &server_pair,
+            server_pair.chunks.clone(),
+            "It keeps 0 revocations of tablet, 1 lapses.",
+        ),
+        (
+            "a server pair of a retire that stops on another server",
+            &case,
+            retire_on_one,
+            "It keeps 1 revocation of tablet, 1 lapses.",
+        ),
+    ];
+    for (name, case, chunks, count) in rows {
+        let headlines = headlines(&described(case, &framed(&chunks)));
+        assert!(
+            headlines.iter().any(|line| line == count),
+            "{name}: {headlines:?}"
+        );
+    }
+}
+
+// The cost of the description at the widest tenant that a policy holds.
+
+/// The hosts of the case's policy and baseline, which the wide case replaces.
+const HOSTS: &str = r#""hosts":{"db1":{},"web1":{}}"#;
+const KEY_LIST: &str = "tlmaccess-keylist";
+/// The most hosts that a policy holds, so the most servers that a record of tenant scope is judged on.
+const WIDEST: usize = 4096;
+/// The entries of the record that the wide rows list.
+const WIDE_ENTRIES: usize = 500;
+/// What a description at the widest tenant may take. The rows run in a debug build, and a cost that grows with the
+/// servers takes about a third of this on the build container, where the square of the servers takes over twice it.
+const WIDE_LIMIT: Duration = Duration::from_secs(12);
+
+impl Case {
+    /// The case with `baseline` applied to the stored baseline and `policy` to the request's policy, each as `from` and
+    /// `to` pairs. The policy's `previous`, its pair's preimage and the key list that confirms it follow the new texts.
+    fn reissued(&self, baseline: &[(&str, &str)], policy: &[(&str, &str)]) -> Self {
+        let text = |bytes: &[u8]| String::from_utf8(bytes.to_vec()).expect("a JSON document");
+        let (old_baseline, old_policy) = (text(&self.baseline), text(&self.chunks[1]));
+        let new_baseline = edits(&old_baseline, baseline);
+        let linked = edit(
+            &old_policy,
+            &hash_text(old_baseline.as_bytes()),
+            &hash_text(new_baseline.as_bytes()),
+        );
+        let new_policy = edits(&linked, policy);
+        let key_list = edit(
+            &text(&self.chunks[3]),
+            &hash_text(old_policy.as_bytes()),
+            &hash_text(new_policy.as_bytes()),
+        );
+        let mut chunks = self.chunks.clone();
+        chunks[0] = preimage(signing::POLICY, new_policy.as_bytes());
+        chunks[1] = new_policy.into_bytes();
+        chunks[2] = preimage(KEY_LIST, key_list.as_bytes());
+        chunks[3] = key_list.into_bytes();
+        Self {
+            chunks,
+            baseline: new_baseline.into_bytes(),
+            bases: Arc::clone(&self.bases),
+        }
+    }
+
+    /// The case with [`WIDEST`] hosts in the baseline and the policy, and a base for each, so that every one is judged.
+    fn wide(&self) -> Self {
+        self.hosts(WIDEST, &[])
+    }
+
+    /// The case with `count` hosts in the baseline and the policy, and a base for each but the hosts `unstored`, which
+    /// the carry cannot judge. The bases of `db1` and `web1` are the case's, and each other is `db1`'s with its own
+    /// server name, which is `h` and 4 digits.
+    fn hosts(&self, count: usize, unstored: &[&str]) -> Self {
+        let mut names: Vec<String> = (0..count - 2).map(|at| format!("h{at:04}")).collect();
+        names.extend(["db1".to_owned(), "web1".to_owned()]);
+        names.sort();
+        let members: Vec<String> = names
+            .iter()
+            .map(|name| format!(r#""{name}":{{}}"#))
+            .collect();
+        let hosts = format!(r#""hosts":{{{}}}"#, members.join(","));
+        let wide = self.reissued(&[(HOSTS, &hosts)], &[(HOSTS, &hosts)]);
+        let template = self.base("db1");
+        let document = String::from_utf8(template.document().to_vec()).expect("a grants document");
+        let mut made: HashMap<String, BundleHead> = names
+            .iter()
+            .filter(|name| !unstored.contains(&name.as_str()))
+            .map(|name| {
+                let doc = document
+                    .replace(r#""server":"db1""#, &format!(r#""server":"{name}""#))
+                    .replace("@db1", &format!("@{name}"))
+                    .into_bytes();
+                let base = BundleHead::new(template.version(), &Sha256::digest(&doc), doc)
+                    .expect("a base of the template's version");
+                (name.clone(), base)
+            })
+            .collect();
+        made.insert("db1".to_owned(), template);
+        made.insert("web1".to_owned(), self.base("web1"));
+        Self {
+            bases: Arc::new(move |server: &str| Ok(made.get(server).cloned())),
+            ..wide
+        }
+    }
+
+    /// The chunks of a record pair of `scope` that holds `add`.
+    fn record_pair(&self, scope: &str, add: &[String]) -> Vec<Vec<u8>> {
+        self.owner_pair(scope, &format!(r#""add":[{}]"#, add.join(",")))
+    }
+
+    /// The chunks of a record pair of `scope` that retires the record whose bytes are `target`.
+    fn retire_pair(&self, scope: &str, target: &[u8]) -> Vec<Vec<u8>> {
+        self.owner_pair(scope, &format!(r#""retire":["{}"]"#, hash_text(target)))
+    }
+
+    /// The chunks of a record pair of `scope` whose first field is `field`, in the order that the canonical form has.
+    fn owner_pair(&self, scope: &str, field: &str) -> Vec<Vec<u8>> {
+        let (tenant, _) = self.tenant_and_routine_ca();
+        let record = format!(
+            r#"{{{field},"role":"owner","scope":"{scope}","tenant":"{tenant}","ts":{NOW}}}"#
+        );
+        vec![preimage(OWNER, record.as_bytes()), record.into_bytes()]
+    }
+}
+
+/// `WIDE_ENTRIES` entries of distinct keys.
+fn wide_entries() -> Vec<String> {
+    (0..WIDE_ENTRIES)
+        .map(|at| {
+            let secret: [u8; 32] = Sha256::digest(format!("wide entry {at}")).into();
+            format!(r#"{{"key":"{}"}}"#, Signer::of_secret(&secret).line())
+        })
+        .collect()
+}
+
+/// The request of the wide case that lists a record of `WIDE_ENTRIES` entries and carries a pair of `scope` that holds
+/// them all, and what the description of it says and takes.
+fn wide_description(scope: &str) -> Wide {
+    let case = Case::load().wide();
+    let add = wide_entries();
+    let mut chunks = case.take(&[POLICY_PAIR, DB1, WEB1]);
+    chunks.extend(case.dropped_entry(1_690_000_005, &add));
+    chunks.extend(case.record_pair(scope, &add));
+    timed(&case, &chunks)
+}
+
+/// The request of the wide case with 1 server that has no base, which lists a record of 1 entry and a retire of it, and
+/// what the description of it says and takes. The retire ends the record on every other server.
+fn skipped_description() -> Wide {
+    let case = Case::load().hosts(WIDEST, &["h0001"]);
+    let add = [format!(r#"{{"key":"{}"}}"#, Signer::new(9).line())];
+    let listed = case.dropped_entry(1_690_000_005, &add);
+    let (tenant, _) = case.tenant_and_routine_ca();
+    let retire = format!(
+        r#"{{"retire":["{}"],"role":"owner","scope":"tenant","tenant":"{tenant}","ts":1690000006}}"#,
+        hash_text(&listed[0])
+    );
+    let mut chunks = case.take(&[POLICY_PAIR, DB1, WEB1]);
+    chunks.extend(listed);
+    chunks.extend(Case::entry_of(retire, "tablet"));
+    timed(&case, &chunks)
+}
+
+/// The description of `chunks` under `case`, the time that it took, and the bytes of the request.
+fn timed(case: &Case, chunks: &[Vec<u8>]) -> Wide {
+    let stdin = framed(chunks);
+    let started = Instant::now();
+    let decoded = described(case, &stdin);
+    Wide {
+        decoded,
+        took: started.elapsed(),
+        stdin: stdin.len(),
+    }
+}
+
+/// A description at the widest tenant, the time that it took, and the bytes of the request.
+struct Wide {
+    decoded: tlmaccess_decode::Decoded,
+    took: Duration,
+    stdin: usize,
+}
+
+/// A tenant pair that keeps every entry of a record at 4,096 judged servers costs the servers of each entry, and not
+/// their square, which a lapse that is searched among the servers where the entry is kept costs.
+#[test]
+fn a_tenant_pair_that_keeps_entries_at_4096_servers_is_described_in_linear_time() {
+    let Wide { decoded, took, .. } = wide_description("tenant");
+    assert!(
+        change(&decoded).contains("It is kept at tenant scope, and it acted under the stored policy on every judged server of its scope."),
+        "{}",
+        change(&decoded)
+    );
+    assert!(
+        took < WIDE_LIMIT,
+        "the description of {WIDE_ENTRIES} entries at {WIDEST} servers took {took:?}, past {WIDE_LIMIT:?}"
+    );
+}
+
+/// A server pair that keeps every entry of a record on 1 of 4,096 judged servers leaves each entry regaining on all
+/// the others and on every server enrolled later, and the text of each headline names them as the tenant but that 1,
+/// so that all the headlines are no longer than the request that carries their entries. The count headline joins the
+/// servers of many records, so it takes no form 3 and counts them.
+#[test]
+fn a_headline_at_4096_servers_stays_within_its_entry_s_size() {
+    let Wide { decoded, stdin, .. } = wide_description("server:h0001");
+    let headlines = headlines(&decoded);
+    let counted = format!("on {} servers and every server enrolled later.", WIDEST - 1);
+    assert!(
+        headlines[0].ends_with(&counted),
+        "the count headline: {}",
+        headlines[0]
+    );
+    let but = "on every server of the tenant but h0001";
+    assert_eq!(
+        headlines[1].matches(but).count(),
+        WIDE_ENTRIES,
+        "the joined headlines"
+    );
+    let shown: usize = headlines.iter().map(String::len).sum();
+    assert!(
+        shown < stdin,
+        "{shown} bytes of headlines for {stdin} bytes of request"
+    );
+}
+
+/// A record that a retire ends on 4,095 of 4,096 servers, with the last server unjudged, is skipped on them in 1 line
+/// that names them by form 3, and not in 1 line for each server, so that the listing stays within its entry's size.
+#[test]
+fn a_skip_at_4096_servers_is_1_line_within_its_entry_s_size() {
+    let Wide { decoded, stdin, .. } = skipped_description();
+    let change = change(&decoded);
+    let lines = change.matches("It is skipped on").count();
+    assert_eq!(lines, 1, "{lines} skip lines");
+    let skip = "It is skipped on every judged server of its scope, where a retire that acted under the stored policy ended it.";
+    assert!(
+        change.contains(skip),
+        "no skip line in {} bytes",
+        change.len()
+    );
+    assert!(
+        change.len() < stdin,
+        "{} bytes of listing for {stdin} bytes of request",
+        change.len()
+    );
+}
+
+/// The sentence of the owner room names its servers by the 4 forms like every other line:
+/// 40,000 carried entries at tenant scope fill the room of all 12 servers, which it says as 1 phrase and not
+/// as 12 names.
+#[test]
+fn the_owner_room_sentence_names_the_servers_that_it_fills_by_the_forms() {
+    const ENTRIES_OF_A_RECORD: usize = 600;
+    let case = Case::load().hosts(12, &[]);
+    let (_, routine) = case.tenant_and_routine_ca();
+    let entries: Vec<String> = (1..=40_000)
+        .map(|serial| serial_entry(&routine, serial, None))
+        .collect();
+    let mut chunks = case.take(&[POLICY_PAIR, DB1, WEB1]);
+    let mut pairs = Vec::new();
+    for (ts, add) in (1_690_000_100..).zip(entries.chunks(ENTRIES_OF_A_RECORD)) {
+        chunks.extend(case.dropped_entry(ts, add));
+        pairs.extend(case.record_pair("tenant", add));
+    }
+    chunks.extend(pairs);
+    let change = change(&described(&case, &framed(&chunks)));
+    let room = "The carried entries for every judged server of its scope reach 40,000, which fills the owner room there";
+    assert!(
+        change.contains(room),
+        "no owner room sentence in {} bytes",
+        change.len()
+    );
 }

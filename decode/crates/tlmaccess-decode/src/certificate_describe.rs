@@ -108,7 +108,7 @@ pub(crate) fn describe(context: &Context, tbs: &[u8]) -> Result<Decoded, Refusal
             escape(&utc::duration(certificate.lifetime())),
         ]),
         Text::fixed(kind.label()),
-        headline(kind, &certificate),
+        vec![headline(kind, &certificate)],
         None,
         details(&certificate),
     )?;

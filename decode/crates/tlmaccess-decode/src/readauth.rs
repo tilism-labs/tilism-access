@@ -227,13 +227,13 @@ fn describe(kind: &Kind, context: &Context, request: &Request<'_>) -> Result<Dec
     let description = Description::new(
         Text::fixed(kind.reason),
         Text::fixed(kind.label),
-        Text::join([
+        vec![Text::join([
             Text::fixed("This signs a token that lets whoever holds it call "),
             escape(claims.procedure),
             Text::fixed(kind.scope),
             checked.window.expires(),
             Text::fixed("."),
-        ]),
+        ])],
         claims.body.map(|body| {
             Text::join([
                 Text::fixed("Calls "),

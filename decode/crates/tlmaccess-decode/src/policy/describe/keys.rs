@@ -323,16 +323,27 @@ fn strong_remark(differing: &[&'static str]) -> Option<Text> {
     })
 }
 
-/// What the key list of a first publish names: each admin key by its label and each read key by the device that it
-/// belongs to, with the fingerprint of the key and, for a read key, that of its seal key, because nothing is stored to
-/// say which keys the owner already holds and a seal key is where every later invite's secret goes.
-pub(crate) fn listed(doc: &Doc) -> Text {
-    listed_where(doc, |_| true)
+/// What the key list of a policy that gives this device its first baseline names (signer.md, step 3 of
+/// "`sign-first-publish`" and step 4 of "`sign-recovery-publish`" and "`sign-move-publish`"): the sentence of
+/// [`listed_where`] over every admin key that is not a recovery key, and then, when the policy has a recovery key, the
+/// sentence of [`recovery_listed`] with `mark`. The owner compares each key with the device that holds it, and each
+/// recovery key with its own record, so the 2 are apart.
+pub(crate) fn listed_apart(
+    doc: &Doc,
+    mark: impl Fn(&AdminKey) -> Option<&'static str>,
+) -> Vec<Text> {
+    let keys = listed_where(doc, |admin| !admin.is_recovery());
+    let recovery = doc
+        .recovery_keys()
+        .next()
+        .map(|_| recovery_listed(doc, mark));
+    [keys].into_iter().chain(recovery).collect()
 }
 
-/// [`listed`] of only the admin keys that `shown` admits, so that a describer that names some admin keys apart, such as
-/// the recovery keys, names the others here.
-pub(crate) fn listed_where(doc: &Doc, shown: impl Fn(&AdminKey) -> bool) -> Text {
+/// What a key list names of `doc`: each admin key that `shown` admits by its label and each read key by the device
+/// that it belongs to, with the fingerprint of the key and, for a read key, that of its seal key, because nothing is
+/// stored to say which keys the owner already holds and a seal key is where every later invite's secret goes.
+fn listed_where(doc: &Doc, shown: impl Fn(&AdminKey) -> bool) -> Text {
     let admins = doc
         .admin_keys
         .iter()
@@ -362,10 +373,10 @@ pub(crate) fn listed_where(doc: &Doc, shown: impl Fn(&AdminKey) -> bool) -> Text
     Text::join(sentence)
 }
 
-/// The recovery keys of `doc`, each by its label and fingerprint as [`listed`] names a key, with `mark` of it after the
-/// fingerprint when it gives one, such as `It also names the recovery keys r1 (SHA256:..., signed this policy).` It
-/// follows the sentence of [`listed_where`] that names the other keys of the key list.
-pub(crate) fn recovery_listed(doc: &Doc, mark: impl Fn(&AdminKey) -> Option<&'static str>) -> Text {
+/// The recovery keys of `doc`, each by its label and fingerprint as [`listed_where`] names a key, with `mark` of it
+/// after the fingerprint when it gives one, such as `It also names the recovery keys r1 (SHA256:..., signed this
+/// policy).` It follows the sentence of [`listed_where`] that names the other keys of the key list.
+fn recovery_listed(doc: &Doc, mark: impl Fn(&AdminKey) -> Option<&'static str>) -> Text {
     let keys = doc
         .admin_keys
         .iter()

@@ -79,7 +79,8 @@ func TestLoadSignerReadsACaseOfEachCall(t *testing.T) {
 				t.Fatalf("LoadSignerFS = %d cases, %v", len(cases), err)
 			}
 			c := cases[0]
-			if c.Context != (SignerContext{Now: 1700000000, Role: RoleAdmin}) || string(c.File("stdin")) != "stdin" || string(c.File("baseline")) != "baseline" {
+			ctx := c.Context
+			if ctx.Now != 1700000000 || ctx.Role != RoleAdmin || ctx.HeldTenants.Len() != 0 || string(c.File("stdin")) != "stdin" || string(c.File("baseline")) != "baseline" {
 				t.Errorf("case %s: context %+v, stdin %q, baseline %q", c.ID, c.Context, c.File("stdin"), c.File("baseline"))
 			}
 		})
@@ -92,6 +93,18 @@ func TestLoadSignerReadsTheBasesBesideTheBaseline(t *testing.T) {
 	cases, err := LoadSignerFS(signerFS(t, goodContext, e))
 	if err != nil || len(cases) != 1 || string(cases[0].File("bases")) != "bases" {
 		t.Fatalf("LoadSignerFS = %d cases, %v; want 1 case that holds its bases", len(cases), err)
+	}
+}
+
+func TestLoadSignerReadsTheHeldTenantsOfAContext(t *testing.T) {
+	const tenant = "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77"
+	ctx := `{"held_tenants":["` + tenant + `"],"now":1700000000,"role":"admin"}`
+	cases, err := LoadSignerFS(signerFS(t, ctx, signerCase(t)))
+	if err != nil || len(cases) != 1 {
+		t.Fatalf("LoadSignerFS = %d cases, %v", len(cases), err)
+	}
+	if held := cases[0].Context.HeldTenants; held.Len() != 1 || held.At(0) != tenant {
+		t.Errorf("the held tenants are %d, want only %s", held.Len(), tenant)
 	}
 }
 
@@ -136,6 +149,7 @@ func TestLoadSignerRefusesACaseThatBreaksARuleOfTheFamily(t *testing.T) {
 		{"a context with a field that the schema lacks", func(*SignerEntry) {}, `{"now":1700000000,"policy":"","role":"admin"}`, canon.ErrUnknownField},
 		{"a context with a clock of 0", func(*SignerEntry) {}, `{"now":0,"role":"admin"}`, ErrSignerCase},
 		{"a context with a role that is not admin or read", func(*SignerEntry) {}, `{"now":1700000000,"role":"owner"}`, ErrSignerCase},
+		{"a context with a held tenant that is no tenant ID", func(*SignerEntry) {}, `{"held_tenants":["db1"],"now":1700000000,"role":"admin"}`, ErrSignerCase},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			e := signerCase(t)

@@ -1,6 +1,8 @@
 //! `sign-recovery-publish` through the library's public entry point with the corpus's accepting request: the app's
 //! second check crosses to the core, and a check that throws is no verdict (signer.md, "`sign-recovery-publish`", step 3).
 
+mod answering;
+
 // The corpus reader of the core's tests, so that this file reads the corpus with the decoder's own reader and not a
 // second one.
 #[path = "../../tlmaccess-decode/tests/common/mod.rs"]
@@ -9,6 +11,7 @@ mod common;
 use std::fs;
 use std::sync::Arc;
 
+use answering::Answering;
 use common::{corpus, corpus_key};
 use tlmaccess_decode::follow::SignatureFault;
 use tlmaccess_decode::{ChainFault, PublishFault, Refusal};
@@ -19,21 +22,6 @@ use tlmaccess_decode_ffi::{
 /// The corpus's accepting request, which the recovery key signs, and the key that it is signed for.
 const ACCEPT: &str = "signer/stdin/sign-recovery-publish-accept-recovery-key-signs.bin";
 const OWN_KEY: &str = "ecdsa-p256";
-
-/// A second check that gives 1 answer to every signature.
-struct Answers(Result<Verdict, SecondVerifierError>);
-
-impl SecondVerifier for Answers {
-    fn verify(
-        &self,
-        _namespace: String,
-        _message: Vec<u8>,
-        _signature: Vec<u8>,
-        _allowed_key: String,
-    ) -> Result<Verdict, SecondVerifierError> {
-        self.0.clone()
-    }
-}
 
 /// The clock of the accepting request's context file, in Unix seconds, and the second after the corpus policy's expiry.
 const CORPUS_CLOCK: i64 = 1_700_000_000;
@@ -46,7 +34,7 @@ fn refusal_under(
 ) -> Option<DecodeError> {
     let path = corpus().join(ACCEPT);
     let stdin = fs::read(&path).unwrap_or_else(|err| panic!("{}: {err}", path.display()));
-    let verifier = verifier.map(|answer| Arc::new(Answers(answer)) as Arc<dyn SecondVerifier>);
+    let verifier = verifier.map(|answer| Arc::new(Answering(answer)) as Arc<dyn SecondVerifier>);
     decode(
         Subcommand::SignRecoveryPublish,
         KeyRole::Admin,

@@ -116,9 +116,9 @@ do {
     expect(description.reason == "check that this key can sign (check abababab)", "reason is \(description.reason)")
     expect(description.kind == "Key check", "kind is \(description.kind)")
     expect(
-        description.headline
-            == "This signs a test message, to check that this key works. Nothing else reads the signature.",
-        "headline is \(description.headline)"
+        description.headlines
+            == ["This signs a test message, to check that this key works. Nothing else reads the signature."],
+        "headlines are \(description.headlines)"
     )
     expect(description.change == nil, "a key check has no change line")
     let details = description.details.map { [$0.label, $0.value] }

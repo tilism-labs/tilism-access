@@ -51,6 +51,7 @@ type signerRow struct {
 	// reason is the Go sentinel that refuses the request before the helper runs, and answer the helper's answer to a
 	// refusal.
 	reason, answer, digest string
+	held                   []string
 	// carry is what pkg/bundle's CheckCarry judges of the request, for the row's test to hold to want. It is nil for a
 	// row that CheckCarry does not judge, and it is no part of the case.
 	carry *carryJudgement
@@ -258,6 +259,7 @@ func (g *gen) signerRows() ([]signerRow, error) {
 		refused("sign-refuse-sshsig-preimage", []string{"sign"}, sshsig.Preimage(policydoc.Namespace, []byte("a message")), nil, reasonPlain, testvectors.AnswerOther),
 		publishRefusal("sign-publish-refuse-version-gap", variant(later, func(p *signer.Publish) { p.Policy, p.KeyList = gapPolicy, gapKeyList }), ""),
 	}
+	rows = append(rows, k.heldRows(first, k.policyDoc(1, ""))...)
 	carry := newCarryKit(k)
 	rows = append(rows, carry.carryRows()...)
 	rows = append(rows, carry.recoveryRows()...)

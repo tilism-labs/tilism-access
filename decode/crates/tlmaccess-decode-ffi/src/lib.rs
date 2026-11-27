@@ -37,11 +37,13 @@ impl From<&core::Detail> for DetailField {
 }
 
 /// What the owner reads before approving. Every text in it is non-empty printable ASCII, which the core checked.
+/// `headlines` are the lines at the top of the screen in the order to show them, at least 1, each 1 line with no line
+/// separator.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct Description {
     pub reason: String,
     pub kind: String,
-    pub headline: String,
+    pub headlines: Vec<String>,
     pub change: Option<String>,
     pub details: Vec<DetailField>,
 }
@@ -51,7 +53,11 @@ impl From<&core::Description> for Description {
         Self {
             reason: description.reason().to_owned(),
             kind: description.kind().to_owned(),
-            headline: description.headline().to_owned(),
+            headlines: description
+                .headlines()
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
             change: description.change().map(str::to_owned),
             details: description
                 .details()
@@ -1138,11 +1144,13 @@ pub fn follow_anchor(
 /// `policy` is opened as a baseline is: its document must be no longer than a document may be, hash to its hash, be a
 /// policy that the reader accepts and be at its version.
 ///
-/// A baseline that does not open fails closed. The migration keeps that baseline, adds no tenant for it and does not
-/// finish, and it does not drop the baseline as unusable, because that would lose the tenant. While the app holds it,
-/// `sign-first-publish` refuses whatever the policy (it refuses while any baseline is given, without opening it), and
-/// `forget-first-publish` opens it and refuses with the stored policy's refusal as its cause, so both stay refused for
-/// as long as the app keeps it.
+/// A baseline that does not open is damaged state, and it fails closed. The migration keeps that baseline, adds no
+/// tenant for it and does not finish, and it does not drop the baseline as unusable, because that would lose the
+/// tenant. While the app holds one, it refuses every signing call. It does not send `sign-recovery-publish` or
+/// `sign-move-publish` to replace the baseline, although the core's `hold_replaceable` would replace an unmatched
+/// [`BaselineOrigin::Recovery`] or [`BaselineOrigin::Move`] baseline without opening it, because that replacement
+/// would drop a tenant that the app never learned. The owner's way out is a new device key, as signer.md gives for a
+/// helper that cannot forget its baseline.
 ///
 /// # Errors
 ///
@@ -1387,7 +1395,7 @@ mod tests {
     use std::sync::Arc;
 
     use super::{
-        Baseline, BaselineOrigin, BundleStore, BundleStoreError, Check, DecodeError,
+        Baseline, BaselineOrigin, BundleStore, BundleStoreError, Check, DecodeError, Description,
         ForeignAgreement, ForeignStore, ForeignVerifier, KeyRole, PolicyHead, SealAgreement,
         SealAgreementError, SecondVerifier, SecondVerifierError, StoredBundle, Subcommand, Verdict,
         bounded, core, decode, no_verdict_on_panic,
@@ -1406,6 +1414,20 @@ mod tests {
         answer: Result<Option<StoredBundle>, BundleStoreError>,
     ) -> Result<Option<core::BundleHead>, core::Refusal> {
         core::BundleStore::stored(&ForeignStore(Arc::new(Fixed(answer))), "s1")
+    }
+
+    #[test]
+    fn a_description_of_3_headlines_crosses_the_boundary_as_3_lines_in_their_order() {
+        let lines = ["the first line", "the second line", "the third line"];
+        let description = core::Description::new(
+            core::escape("check the lines"),
+            core::escape("Lines"),
+            lines.iter().map(|line| core::escape(line)).collect(),
+            None,
+            Vec::new(),
+        )
+        .expect("a description of printable lines");
+        assert_eq!(Description::from(&description).headlines, lines);
     }
 
     #[test]

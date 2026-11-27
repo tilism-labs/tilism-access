@@ -141,7 +141,7 @@ pub(crate) fn describe(context: &Context, request: &Request<'_>) -> Result<Decod
     let description = Description::new(
         Text::fixed("sign a browser in to your console"),
         Text::fixed("Console sign-in"),
-        Text::join([
+        vec![Text::join([
             Text::fixed("This signs 1 browser in to the console at "),
             escape(claims.site),
             Text::fixed(", opening "),
@@ -149,7 +149,7 @@ pub(crate) fn describe(context: &Context, request: &Request<'_>) -> Result<Decod
             Text::fixed(", with a token that works once, until "),
             window.expires(),
             Text::fixed("."),
-        ]),
+        ])],
         None,
         details(&claims, audience, window),
     )?;

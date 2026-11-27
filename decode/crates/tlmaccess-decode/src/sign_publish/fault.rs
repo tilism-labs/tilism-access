@@ -39,6 +39,10 @@ pub enum PublishFault {
     BaselineHeld,
     /// `sign-first-publish` of a policy that is not version 1, which `version` is the version of.
     NotFirst { version: u64 },
+    /// `sign-first-publish` of a bundle for `server` that has a `previous`, and a server's first grants document has
+    /// none (signer.md, "`sign-first-publish`", step 2), so the bundle can only follow a grants document of an account
+    /// that exists already.
+    FirstBundlePrevious { server: Quoted },
     /// The policy is more than 1 version after the baseline, which `baseline` is the version of, so that the owner sees
     /// which versions this machine has not followed.
     NotNext { baseline: u64 },
@@ -145,6 +149,10 @@ impl fmt::Display for PublishFault {
             Self::NotFirst { version } => write!(
                 f,
                 "the policy is version {version}, and a first publish is version 1"
+            ),
+            Self::FirstBundlePrevious { server } => write!(
+                f,
+                "the grants for server {server} have a previous, and a server's first grants document has none"
             ),
             Self::NotNext { baseline } => write!(
                 f,

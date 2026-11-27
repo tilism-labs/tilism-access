@@ -86,9 +86,9 @@ fn description(list: &KeyList) -> Result<Description, Refusal> {
             version.clone(),
         ]),
         Text::fixed("Key list"),
-        Text::fixed(
+        vec![Text::fixed(
             "A device that you add or recover later learns from this list which keys you hold. It lists the keys of the policy that you already approved, and no others.",
-        ),
+        )],
         None,
         vec![
             Detail::labelled("policy version", version),

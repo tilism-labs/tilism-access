@@ -36,9 +36,10 @@ pub enum ForgetFault {
     /// The context does not say how this machine came to hold the baseline, so it may be one that `follow` took from an
     /// anchor, whose forgetting would let `sign-first-publish` take a version 1 that `tilism` chose.
     NoOrigin,
-    /// The baseline is a version 1 that this machine signed with a baseline before it, which `sign-first-publish` never
-    /// stores, so its tenant is held (signer.md, "Notation") and forgetting it would let a second first publish of an
-    /// account whose chain may hold this device's key through.
+    /// The baseline is a version 1 that this machine signed with a baseline before it, which neither
+    /// `sign-first-publish` nor a plain `sign --message-stdin` with nothing stored ever stores, so its tenant is held
+    /// (signer.md, "Notation") and forgetting it would let a second first publish of an account whose chain may hold
+    /// this device's key through.
     NotFirstPublish,
 }
 
@@ -56,10 +57,10 @@ impl fmt::Display for ForgetFault {
                 "the coordinator has published the policy that this machine holds, and a published version 1 is never forgotten",
             ),
             Self::NoOrigin => f.write_str(
-                "this machine does not say how it came to hold its policy, and only a version 1 that it signed in sign-first-publish is forgotten",
+                "this machine does not say how it came to hold its policy, and only a version 1 that it signed with nothing stored before it is forgotten",
             ),
             Self::NotFirstPublish => f.write_str(
-                "this machine did not sign the policy that it holds in sign-first-publish, and only a version 1 that it signed there is forgotten",
+                "this machine signed the policy that it holds with a policy stored before it, and only a version 1 that it signed with nothing stored before it is forgotten",
             ),
         }
     }
@@ -104,12 +105,13 @@ enum Kind {
         matched: bool,
         words: &'static RecoveryWords,
     },
-    /// Any other baseline, which is forgotten only at version 1, and whether its origin lets it be: only the version
-    /// that `sign-first-publish` signed ([`Origin::is_own_first_publish`]), which no `follow` has matched since. A version
-    /// that `follow` took, from the coordinator or from an anchor, and one that a `follow` matched, are published, and
-    /// with no origin nothing says which it is. A version that this Mac signed with a baseline before it is none of
-    /// those, and its tenant is held. The fault is refused only after the version and the hash, in the order that
-    /// [`decode`] gives.
+    /// Any other baseline, which is forgotten only at version 1, and whether its origin lets it be: only a version 1
+    /// that the helper signed with no baseline or anchor stored, by `sign-first-publish` or by a plain
+    /// `sign --message-stdin` ([`Origin::is_own_first_publish`]), which no `follow` has matched since (signer.md,
+    /// "`forget-first-publish`", step 1). A version that `follow` took, from the coordinator or from an anchor, and one
+    /// that a `follow` matched, are published, and with no origin nothing says which it is. A version that this Mac
+    /// signed with a baseline before it is none of those, and its tenant is held. The fault is refused only after the
+    /// version and the hash, in the order that [`decode`] gives.
     First(Result<(), ForgetFault>),
 }
 
@@ -145,9 +147,9 @@ impl Kind {
 ///
 /// - a recovery baseline, a move baseline included, matched or not, by the context's origin, at any version, whose
 ///   approval names the call that stored it and says whether a `follow` has matched it;
-/// - otherwise a version 1 that the context's origin says `sign-first-publish` signed, which is `Signed` with no
-///   baseline before it, and no `follow` has seen published, which is checked for its version first, then its hash, then
-///   its origin.
+/// - otherwise a version 1 that the context's origin says the helper signed with nothing stored before it, by
+///   `sign-first-publish` or by a plain `sign --message-stdin`, which is `Signed` with no baseline before it, and no
+///   `follow` has seen published, which is checked for its version first, then its hash, then its origin.
 ///
 /// It describes the approval of the baseline's kind with the spec's sentence (step 2), and signs nothing.
 ///
@@ -175,9 +177,15 @@ pub(crate) fn decode(context: &Context, hash: &str) -> Result<Decoded, Refusal> 
         Kind::Recovery { matched, words } => {
             hold_hash()?;
             let (seen, from) = if matched {
-                ("This device was sent it as accepted", words.from_matched)
+                (
+                    "This device was told that the coordinator accepted it",
+                    words.from_matched,
+                )
             } else {
-                ("This device has not seen it accepted", words.from_unmatched)
+                (
+                    "This device has not seen the coordinator accept it",
+                    words.from_unmatched,
+                )
             };
             approval(
                 [words.reason, words.kind],
@@ -231,7 +239,7 @@ fn approval(
     Description::new(
         Text::fixed(reason),
         Text::fixed(kind),
-        headline,
+        vec![headline],
         None,
         vec![
             Detail::labelled("version", number(head.version())),

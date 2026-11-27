@@ -2143,8 +2143,8 @@ fn a_check_that_indexes_where_items_are_carried_keeps_every_answer_of_the_old_fi
 }
 
 // The differential rows. `Old` is the plan as it was before it indexed the held targets, priced each target once by each
-// judge, read no entry of a record that has the threshold and shared its server sets: each rule reads every retire and
-// every target's entries again on each server. It is written with the public judge alone and kept here only as the
+// judge, read no entry of a record that has the threshold, shared its server sets and judged entries by class: each rule
+// reads every retire and every entry again on each server. It is written with the public judge alone and kept here only as the
 // reference, so each row holds `plan` to it on a generated input of many servers and retires.
 
 /// A listed record as the differential rows compare it: its ID, case, servers and skips, and each verdict.
@@ -2622,38 +2622,112 @@ fn generated_records(servers: usize) -> Vec<Held> {
     records
 }
 
+/// [`generated_records`] with a listed owner record and a listed narrowing record whose entries are of every value that
+/// some document reads, each beside 1 that differs only in what no document reads, and an owner target of them that
+/// listed retirers name. The plan judges an entry by its class, and the reference judges each entry.
+fn classed_records(servers: usize) -> Vec<Held> {
+    let mut records = generated_records(servers);
+    let routine = |serial| numbered(ROUTINE_CA, serial, None);
+    let owner = [
+        routine(7001),
+        routine(7002),
+        numbered(ROUTINE_CA, 7003, Some(2_000_000_000)),
+        numbered(&generated_key(A2), 7004, None),
+        numbered(&generated_key(A1), 7005, None),
+        numbered(&generated_key(NOBODY), 7006, None),
+        numbered(CI_KEY, 7007, None),
+        key(&generated_key(A1)),
+        key(&generated_key(NOBODY)),
+        key(&generated_key(N16)),
+        key(&agent_m_key()),
+        principal(ROUTINE_CA, "ops@s4"),
+        principal(ROUTINE_CA, "ops@s2"),
+        principal(ROUTINE_CA, "tlmroot@x"),
+        principal(ROUTINE_CA, "owner@y"),
+        principal(ROUTINE_CA, "nobody@s4"),
+        principal(ROUTINE_CA, "other@s4"),
+        line(ROUTINE_CA, "ops@s8"),
+        line(ROUTINE_CA, "deploy@s2"),
+        id(ROUTINE_CA, "agent-m"),
+        id(ROUTINE_CA, "someone"),
+        id(CI_KEY, "agent-m"),
+    ];
+    let fat = owner_at(7000, "tenant", &owner, &[]).signed(OWNER, &[A1]);
+    let narrowing = [
+        narrowing_serial(7101),
+        narrowing_serial(7102),
+        routine(7103),
+        principal(ROUTINE_CA, "ops@s4"),
+        principal(ROUTINE_CA, "nobody@s4"),
+        line(ROUTINE_CA, "root@s2"),
+        line(ROUTINE_CA, "deploy@s2"),
+        numbered(&generated_key(A2), 7104, Some(2_000_000_000)),
+    ];
+    let narrowing = Rec {
+        ts: TS + 7100,
+        ..Rec::new("narrowing", &narrowing)
+    };
+    let narrowing = narrowing.signed(NARROWING, &[N6]);
+    let retirer = owner_at(7200, "tenant", &[], &[&fat]).signed(OWNER, &[A1]);
+    let server_retirer = owner_at(7201, "server:s4", &[], &[&fat]).signed(OWNER, &[A1, A2]);
+    records.extend([fat, narrowing, retirer, server_retirer]);
+    records
+}
+
 /// Each change that made the plan cheaper keeps every verdict of the reference on a generated input of many servers
 /// and retires. Each row names the change that its plant breaks.
 #[test]
 fn a_cheaper_plan_keeps_the_verdicts_of_the_plan_that_read_every_retire_on_every_server() {
+    let generated: fn(usize) -> Vec<Held> = generated_records;
     let rows = [
         (
             "retires of held targets beside retires of records the input lacks",
             20,
             (1, 1),
+            generated,
         ),
         (
             "targets whose price by head differs from server to server",
             28,
             (2, 1),
+            generated,
         ),
-        ("records at and below next's threshold", 20, (1, 2)),
+        (
+            "records at and below next's threshold",
+            20,
+            (1, 2),
+            generated,
+        ),
         (
             "targets that retirers of different signatures name",
             16,
             (2, 2),
+            generated,
         ),
-        ("entries that act on some of the servers", 32, (1, 1)),
+        (
+            "entries that act on some of the servers",
+            32,
+            (1, 1),
+            generated,
+        ),
+        (
+            "entries of 1 class beside entries that some document tells apart",
+            12,
+            (2, 2),
+            classed_records,
+        ),
     ];
-    let differs = rows.into_iter().filter(|&(name, servers, (head, next))| {
-        let world = generated_world(servers, head, next);
-        let records = generated_records(servers);
-        let input = world.input(&records);
-        let planned: Vec<Planned> = world.plan(&records).iter().map(Planned::of).collect();
-        let want = old_plan(&input);
-        assert!(!want.is_empty(), "{name}: the row lists records");
-        planned != want
-    });
+    let differs = rows
+        .into_iter()
+        .filter(|&(name, servers, (head, next), records)| {
+            let world = generated_world(servers, head, next);
+            let records = records(servers);
+            let input = world.input(&records);
+            let planned: Vec<Planned> = world.plan(&records).iter().map(Planned::of).collect();
+            let want = old_plan(&input);
+            assert!(!want.is_empty(), "{name}: the row lists records");
+            planned != want
+        });
     let differs: Vec<&str> = differs.map(|(name, ..)| name).collect();
     assert_eq!(differs, Vec::<&str>::new(), "the rows whose plan differs");
 }

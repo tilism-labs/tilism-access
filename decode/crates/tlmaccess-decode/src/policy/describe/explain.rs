@@ -49,7 +49,7 @@ pub(super) fn description(facts: &Facts<'_>) -> Result<Description, Refusal> {
     Description::new(
         reason(facts),
         Text::fixed("Policy"),
-        headline(facts),
+        vec![headline(facts)],
         change(facts),
         details(facts),
     )

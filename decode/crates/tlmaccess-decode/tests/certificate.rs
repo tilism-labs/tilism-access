@@ -229,7 +229,7 @@ fn an_agents_request_certificate_is_described_field_by_field_and_signs_the_bytes
     );
     assert_eq!(description.kind(), "Agent certificate");
     assert_eq!(
-        description.headline(),
+        description.headlines()[0],
         format!(
             "This signs a certificate that lets the key {certified} log in as the 1 principal \
              listed below until 2023-11-14 22:24:20 UTC. It has the extensions permit-pty."
@@ -270,7 +270,7 @@ fn the_owners_login_certificate_is_described_by_its_principals_and_its_window() 
     );
     assert_eq!(description.kind(), "Login certificate");
     assert_eq!(
-        description.headline(),
+        description.headlines()[0],
         format!(
             "This signs a certificate that lets the key {certified} log in as any of the 2 \
              principals listed below until 2023-11-15 10:13:20 UTC. It has the extensions \
@@ -308,7 +308,7 @@ fn a_host_certificate_is_described_by_its_names_and_says_when_it_has_no_option_o
     );
     assert_eq!(description.kind(), "Host certificate");
     assert_eq!(
-        description.headline(),
+        description.headlines()[0],
         format!(
             "This signs a certificate that vouches that the key {certified} is the host under any \
              of the 3 principals listed below until 2026-11-13 22:13:20 UTC."
@@ -389,7 +389,7 @@ fn a_user_certificates_headline_names_its_extensions_and_says_when_no_command_is
             ..Cert::agent_request()
         };
         let decoded = run(KeyRole::Admin, &cert.bytes()).expect("a user certificate decodes");
-        let headline = decoded.description().headline();
+        let headline = decoded.description().headlines()[0];
         assert!(headline.ends_with(&format!(" UTC. {tail}")), "{headline}");
         assert!(!headline.contains("Sign everything"), "{headline}");
     }

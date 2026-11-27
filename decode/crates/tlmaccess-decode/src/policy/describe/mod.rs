@@ -40,10 +40,7 @@ mod services;
 pub(crate) use self::explain::FIRST_VERSION;
 use self::explain::{Against, Facts, changes, description};
 use self::follow::follow;
-pub(crate) use self::keys::{
-    confirmed as confirmed_keys, listed as listed_keys, listed_where as listed_keys_where,
-    recovery_listed as listed_recovery_keys,
-};
+pub(crate) use self::keys::{confirmed as confirmed_keys, listed_apart};
 use self::need::{Need, need};
 use self::report::Report;
 use crate::decoded::{AgentKey, Decoded};

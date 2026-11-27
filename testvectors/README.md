@@ -115,11 +115,13 @@ A case id is `<call>-<want>-<what>`. `<call>` is `sign`, `sign-message`, `sign-f
 joined by `-`. `LoadSigner()` computes the prefix from `argv` and `want` and compares it, so a copied case whose call or
 verdict is stale fails. It does not compare `<what>`.
 
-A context is canonical JSON of `now`, the helper's clock in whole Unix seconds, and `role`, `admin` or `read`. The
-version and hash of the baseline are not fields, so a context can't disagree with its baseline: a runner computes the
-hash as the SHA-256 of the baseline's bytes and reads the version from the parsed document. A field such as the tenant
-joins in the PR that adds the first case that needs it. A server's base is the `bases` file's, which holds each one with
-its signatures, so a context has no field for it.
+A context is canonical JSON of `now`, the helper's clock in whole Unix seconds, `role`, `admin` or `read`, and
+`held_tenants`, the helper's held tenants (`spec/signer.md`, "Notation"), a list of up to 4 tenant IDs that is absent
+when the helper holds none. A held tenant is only a tenant, because the context does not say how the helper came to
+hold it, so a case names that in its `<what>`. The version and hash of the baseline are not fields, so a context can't
+disagree with its baseline: a runner computes the hash as the SHA-256 of the baseline's bytes and reads the version from
+the parsed document. A field such as the tenant joins in the PR that adds the first case that needs it. A server's base
+is the `bases` file's, which holds each one with its signatures, so a context has no field for it.
 
 `LoadSigner()` holds every case to these rules and decodes each context with no unknown field. What Go makes of each
 case is `internal/signer`'s corpus test, and what the decoder makes of it is the runner in `decode/`.

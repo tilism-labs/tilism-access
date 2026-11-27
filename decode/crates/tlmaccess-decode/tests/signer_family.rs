@@ -14,14 +14,14 @@ use std::fmt::Write as _;
 use std::fs;
 use std::sync::Arc;
 
-use common::{MANIFEST_LIMITS, corpus, corpus_key, held_bases, manifest};
+use common::{MANIFEST_LIMITS, corpus, corpus_key, held_bases, hold_plain_words, manifest};
 use sha2::{Digest, Sha256};
-use tlmaccess_decode::canonical::{Field, Limits, Object, Schema, read};
+use tlmaccess_decode::canonical::{Field, Limits, Object, Schema, Value, read};
 use tlmaccess_decode::follow::{Origin, Verdict};
 use tlmaccess_decode::policy::{NAMESPACE, Policy};
 use tlmaccess_decode::{
-    Context, Decoded, Description, KeyLine, KeyRole, PolicyHead, PublishFault, Refusal, Subcommand,
-    ToSign, decode,
+    Context, Decoded, KeyLine, KeyRole, PolicyHead, PublishFault, Refusal, Subcommand, ToSign,
+    decode,
 };
 
 const FAMILY: &str = "signer";
@@ -48,13 +48,6 @@ static CONTEXT: [Field; 3] = [
 const HELPER_KEY: &str = "ecdsa-p256";
 /// The answer of a refusal whose stderr starts with none of the answers of signer.md's table.
 const OTHER: &str = "other";
-/// The accepts that carry a dropped key's entries and record pairs ("The dropped keys' records"), which the decoder
-/// checks and does not describe yet, so it answers them as framing. Piece 3 of access#902 describes them and retires this
-/// list. A carry case that is not listed here is run, so a new accept fails until it is listed or described.
-const CARRY_CASES: [&str; 2] = [
-    "sign-publish-accept-carry-listed-record-entry-and-retire-pairs",
-    "sign-publish-accept-carry-server-pair-for-listed-entry-with-of",
-];
 
 /// The accept of a later policy, which the rows of the corpus describe against the stored version before it. Run again
 /// with nothing stored, a `sign --message-stdin` of the same policy reaches the one headline that no accept of the
@@ -66,19 +59,8 @@ fn every_signer_case_reaches_its_verdict_and_the_decoders_own_fixture() {
     let manifest = manifest(FAMILY, &CASES);
     let cases = manifest.list("cases").unwrap();
     let answers = answers();
-    let mut failures = family::failures(cases, |id, case| {
-        if CARRY_CASES.contains(&id) {
-            return Ok(());
-        }
-        run(id, case, &answers)
-    });
-    failures.extend(family::failures(cases, |id, case| {
-        if id == UNSTORED_POLICY {
-            hold_unstored_policy(case)
-        } else {
-            Ok(())
-        }
-    }));
+    let mut failures = family::failures(cases, |id, case| run(id, case, &answers));
+    failures.extend(unstored_policy_row(cases));
     failures.extend(family::fixtures_without_a_case(FAMILY, cases));
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
@@ -333,8 +315,23 @@ fn hold_accept(
     }
 }
 
+/// The failure of the [`UNSTORED_POLICY`] row, if any. The case is looked up by its id, so the row fails when the case
+/// leaves the corpus.
+fn unstored_policy_row(cases: &[Value]) -> Option<String> {
+    let case = cases.iter().find_map(|case| {
+        let case = case.as_object().ok()?;
+        (case.string("id").ok()? == UNSTORED_POLICY).then_some(case)
+    });
+    let held = case.map_or_else(
+        || Err("the case is not in the corpus".to_owned()),
+        hold_unstored_policy,
+    );
+    held.err().map(|why| format!("{UNSTORED_POLICY}: {why}"))
+}
+
 /// Whether the case's policy, signed with nothing stored, is described in plain words. It also holds that the headline
-/// is the one of a policy described in full, so that the row cannot stop reaching that branch unnoticed.
+/// says what only the branch of a later version with nothing stored says, so that the row cannot stop reaching that
+/// branch unnoticed.
 fn hold_unstored_policy(case: &Object) -> Result<(), String> {
     let stdin = file(case, "stdin")?.ok_or("the case names no stdin")?;
     let context = context_without_baseline(case)?;
@@ -342,59 +339,21 @@ fn hold_unstored_policy(case: &Object) -> Result<(), String> {
         message_stdin: true,
     };
     let decoded = decode(message_stdin, &context, &stdin).map_err(|refusal| refusal.to_string())?;
-    let headline = decoded.description().headline();
-    if !headline.contains("no policy is stored here") {
-        return Err(format!("the policy is not described in full: {headline}"));
+    let headline = decoded.description().headlines().join("\n");
+    if !headline.contains("set by a version that this device has not seen") {
+        return Err(format!(
+            "the headline is not the one of a later version with nothing stored: {headline}"
+        ));
     }
     hold_plain_words(decoded.description())
 }
 
-/// Whether `word`, lower case, is one that no approval says, because the apps show the decoder's text unchanged and
-/// keep them off every screen: a policy is applied and never published, and the owner is never told of a head. A
-/// "publish" is banned at the start of a word, such as "published", and a "head" only as a whole word, so that
-/// "headline" passes.
-fn is_banned(word: &str) -> bool {
-    word.starts_with("publish") || word == "head"
-}
-
-/// Whether the reason, kind, headline, change and every detail of `description` are free of the banned words (see
-/// [`is_banned`]), whatever their case.
-///
-/// It scans the whole text, escaped document values included, since it can't tell them from the decoder's fixed text.
-/// So the names of the corpus hold neither word: no tenant, server, label or key comment of its documents is
-/// "publish..." or "head", and a corpus case that adds one fails here for the document's words.
-fn hold_plain_words(description: &Description) -> Result<(), String> {
-    let texts = [
-        description.reason(),
-        description.kind(),
-        description.headline(),
-    ]
-    .into_iter()
-    .chain(description.change())
-    .chain(
-        description
-            .details()
-            .iter()
-            .flat_map(|detail| [detail.label(), detail.value()]),
-    );
-    for text in texts {
-        let lowered = text.to_lowercase();
-        let found = lowered
-            .split(|c: char| !c.is_alphanumeric())
-            .find(|word| is_banned(word));
-        if let Some(word) = found {
-            return Err(format!("an approval says {word:?}: {text}"));
-        }
-    }
-    Ok(())
-}
-
 /// What signer.md says the helper signs for the call `argv` with `stdin`, in the order of its answer: the bytes to sign
 /// of a plain `sign`, the preimage of `sign --message-stdin` ("`sign --message-stdin`"), the preimage of each pair and
-/// the login certificate of a publish ("`sign-publish`"), the preimages of the pair of a recovery or move publish and
-/// nothing of the chunks after it ("`sign-recovery-publish`" and "`sign-move-publish`"), and the certificates of
-/// `sign-host-certs`, which come after the request line, the 4 chunks of the pair, the n bundles and the k host-key pairs
-/// ("`sign-host-certs`").
+/// the login certificate of a publish and nothing of an entry, which is read and never signed ("`sign-publish`"), the
+/// preimages of the pair of a recovery or move publish and nothing of the chunks after it ("`sign-recovery-publish`"
+/// and "`sign-move-publish`"), and the certificates of `sign-host-certs`, which come after the request line, the 4
+/// chunks of the pair, the n bundles and the k host-key pairs ("`sign-host-certs`").
 fn to_sign<'a>(argv: &[&str], stdin: &'a [u8]) -> Result<Vec<&'a [u8]>, String> {
     Ok(match argv {
         ["sign"] => vec![stdin],
@@ -402,9 +361,13 @@ fn to_sign<'a>(argv: &[&str], stdin: &'a [u8]) -> Result<Vec<&'a [u8]>, String> 
             let (length, rest) = length(stdin)?;
             vec![rest.get(..length).ok_or("the preimage runs past stdin")?]
         }
-        // A pair's preimage is its first chunk, and a login certificate is an odd last chunk, so both are every other
-        // chunk from the first.
-        ["sign-first-publish" | "sign-publish"] => chunks(stdin)?.into_iter().step_by(2).collect(),
+        // A pair's preimage is its first chunk and starts with SSHSIG, an entry's first chunk is a record, which starts
+        // with {, and a login certificate is an odd last chunk (signer.md, "The batches").
+        ["sign-first-publish" | "sign-publish"] => chunks(stdin)?
+            .chunks(2)
+            .filter(|two| two.len() == 1 || two[0].starts_with(b"SSHSIG"))
+            .map(|two| two[0])
+            .collect(),
         ["sign-recovery-publish" | "sign-move-publish"] => {
             chunks(stdin)?.into_iter().take(4).step_by(2).collect()
         }
@@ -507,17 +470,20 @@ fn refused_for(reason: &str, cause: &Refusal) -> Result<bool, String> {
     })
 }
 
-/// An accept as its fixture writes it: the description, then the namespace of each item that it signs (`certificate`
-/// for the bytes to sign of a certificate), then each agent key.
+/// An accept as its fixture writes it: the description with 1 row for each headline, then the namespace of each item
+/// that it signs (`certificate` for the bytes to sign of a certificate), then each agent key.
 fn render(decoded: &Decoded) -> String {
     let description = decoded.description();
     let mut out = String::new();
-    for (label, text) in [
+    let headlines = description.headlines().into_iter();
+    let rows = [
         ("reason", description.reason()),
         ("kind", description.kind()),
-        ("headline", description.headline()),
-        ("change", description.change().unwrap_or("(none)")),
-    ] {
+    ]
+    .into_iter()
+    .chain(headlines.map(|headline| ("headline", headline)))
+    .chain([("change", description.change().unwrap_or("(none)"))]);
+    for (label, text) in rows {
         writeln!(out, "{label}: {text}").expect("a write to a string");
     }
     for detail in description.details() {

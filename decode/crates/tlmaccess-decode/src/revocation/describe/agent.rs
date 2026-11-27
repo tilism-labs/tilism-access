@@ -58,7 +58,7 @@ pub(super) fn describe(
     Description::new(
         reason(named.len()),
         Text::fixed("Agent revocation"),
-        headline(&named, &kinds),
+        vec![headline(&named, &kinds)],
         None,
         details,
     )

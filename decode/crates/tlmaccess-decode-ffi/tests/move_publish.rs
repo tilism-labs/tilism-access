@@ -2,6 +2,8 @@
 //! (testvectors/signer, `sign-move-publish-accept-old-key-signs`) and the app's second check, and the rule that the app
 //! gives its policy and that policy's origin only together.
 
+mod answering;
+
 // The corpus reader of the core's tests, so that this file reads the corpus as the core's tests do.
 #[path = "../../tlmaccess-decode/tests/common/mod.rs"]
 mod common;
@@ -9,6 +11,7 @@ mod common;
 use std::fs;
 use std::sync::Arc;
 
+use answering::Answering;
 use common::{corpus, corpus_key};
 use tlmaccess_decode::follow::SignatureFault;
 use tlmaccess_decode::{MoveFault, PublishFault, Refusal};
@@ -19,21 +22,6 @@ use tlmaccess_decode_ffi::{
 
 /// The second check that the app gives, if any.
 type Verifier = Option<Arc<dyn SecondVerifier>>;
-
-/// A second check that answers each signature with its answer.
-struct Answering(Result<Verdict, SecondVerifierError>);
-
-impl SecondVerifier for Answering {
-    fn verify(
-        &self,
-        _: String,
-        _: Vec<u8>,
-        _: Vec<u8>,
-        _: String,
-    ) -> Result<Verdict, SecondVerifierError> {
-        self.0.clone()
-    }
-}
 
 /// The refusal line of a move publish for `cause`, as the core writes it.
 fn refused(cause: Refusal) -> DecodeError {

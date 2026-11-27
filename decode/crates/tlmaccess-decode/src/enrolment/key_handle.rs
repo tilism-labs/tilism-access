@@ -70,9 +70,9 @@ pub(crate) fn describe(_context: &Context, request: &Request<'_>) -> Result<Deco
             fingerprint.clone(),
         ]),
         Text::fixed("Key handle"),
-        Text::fixed(
+        vec![Text::fixed(
             "The coordinator will keep this encrypted key file, so that a device you recover can fetch it. It opens only with your security key and passphrase.",
-        ),
+        )],
         None,
         vec![
             Detail::labelled("label", escape(label)),

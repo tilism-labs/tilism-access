@@ -577,7 +577,7 @@ fn an_owner_record_is_described_by_what_each_entry_takes_away_and_what_it_needs(
     );
     assert_eq!(description.kind(), "Revocation");
     assert_eq!(
-        description.headline(),
+        description.headlines()[0],
         format!(
             "This signs a revocation record for the tenant {TENANT}, which applies on every server of the tenant."
         )
@@ -807,11 +807,11 @@ fn an_owner_record_with_no_stored_policy_is_described_with_its_tenant_and_nothin
     let decoded = owner(None, &record).expect("an owner record is described with no stored policy");
     let description = decoded.description();
     assert!(
-        description.headline().ends_with(
+        description.headlines()[0].ends_with(
             "No policy is stored on this Mac, so the tenant is not checked against one."
         ),
         "{}",
-        description.headline()
+        description.headlines()[0]
     );
     assert!(
         description.change().is_some_and(|change| change.ends_with(
@@ -1087,7 +1087,7 @@ fn an_agent_record_is_described_by_the_agents_it_revokes_and_signs_only_the_prei
     assert_eq!(description.reason(), "revoke the access of 2 agents");
     assert_eq!(description.kind(), "Agent revocation");
     assert_eq!(
-        description.headline(),
+        description.headlines()[0],
         "This revokes the keys and certificate IDs of the agents agent-n and agent-m, which the read key signs without asking you."
     );
     assert_eq!(description.change(), None);
@@ -1147,7 +1147,7 @@ fn the_headline_of_an_agent_record_names_only_the_kinds_that_the_record_holds() 
         let decoded = agent(Some(&stored()), &agent_record(&[entry])).expect("an agent record");
         let want =
             format!("This revokes the {names}, which the read key signs without asking you.");
-        (name, decoded.description().headline().to_owned(), want)
+        (name, decoded.description().headlines()[0].to_owned(), want)
     }));
 }
 

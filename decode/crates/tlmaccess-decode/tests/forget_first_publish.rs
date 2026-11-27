@@ -35,7 +35,7 @@ fn forget_first_publish_is_described_for_the_stored_first_policy_and_signs_nothi
     let decoded = decode(subcommand, &unpublished(&world), b"").expect("version 1 with this hash");
     assert_eq!(decoded.to_sign(), []);
     assert_eq!(
-        decoded.description().headline(),
+        decoded.description().headlines()[0],
         format!(
             "Forget the first policy you signed (version 1, {hash})? The coordinator refused it, and you will sign a new one"
         )
@@ -175,7 +175,7 @@ fn forget_first_publish_forgets_a_recovery_baseline_by_its_hash_with_the_approva
             (
                 description.reason().to_owned(),
                 description.kind().to_owned(),
-                description.headline().to_owned(),
+                description.headlines()[0].to_owned(),
                 decoded.to_sign().is_empty(),
             )
         })
@@ -224,13 +224,16 @@ fn forget_first_publish_forgets_a_recovery_baseline_by_its_hash_with_the_approva
             "an unmatched recovery baseline with its hash",
             &unmatched,
             hash.clone(),
-            recovery("This device has not seen it accepted", &hash),
+            recovery("This device has not seen the coordinator accept it", &hash),
         ),
         (
             "a matched recovery baseline with its hash",
             &matched,
             hash.clone(),
-            recovery("This device was sent it as accepted", &hash),
+            recovery(
+                "This device was told that the coordinator accepted it",
+                &hash,
+            ),
         ),
         (
             "a recovery baseline with the hash of another version",
@@ -243,7 +246,7 @@ fn forget_first_publish_forgets_a_recovery_baseline_by_its_hash_with_the_approva
             &unmatched_move,
             hash.clone(),
             moved(
-                "This device has not seen it accepted",
+                "This device has not seen the coordinator accept it",
                 "a new move, a recovery or a device invite",
                 &hash,
             ),
@@ -253,7 +256,7 @@ fn forget_first_publish_forgets_a_recovery_baseline_by_its_hash_with_the_approva
             &matched_move,
             hash.clone(),
             moved(
-                "This device was sent it as accepted",
+                "This device was told that the coordinator accepted it",
                 "a recovery or a device invite",
                 &hash,
             ),

@@ -12,9 +12,9 @@
 //! 4. `bundles` ties each bundle to the policy of the same request and holds it to the certificate record.
 //! 5. `host_keys` holds each host key document to the policy.
 //! 6. `login` holds the login certificate to its profile for the policy.
-//! 7. `records` reads the dropped keys' records and who signed each by both checks. A request that carries them and
-//!    passes every check answers `bad sign-publish framing` until the decoder describes them.
-//! 8. `describe` words the 1 description of what passed.
+//! 7. `records` reads the dropped keys' records and who signed each by both checks, holds them to the carry, and
+//!    `carried` words them, headlines first.
+//! 8. `describe` words the 1 description of what passed, and the record pairs are signed under it.
 //!
 //! A refusal of steps 2 to 7 answers `refusing to sign this publish as a pair`, with what it refuses for after it. The
 //! decoder stores nothing, and the helper's approved-publish record, its certificate record and its state are the app's:
@@ -34,6 +34,7 @@
 //! signature, describes the move and signs the pair. It answers `refusing to sign the move publish`.
 
 pub(crate) mod bundles;
+mod carried;
 pub(crate) mod describe;
 mod fault;
 mod first;
@@ -169,21 +170,19 @@ fn check(context: &Context, request: &Publish<'_>) -> Result<Decoded, Refusal> {
 
     let pair = pair::check(context, &baseline, request)?;
     let rest = Rest::check(context, request, pair.policy.doc())?;
-    if !(request.entries.is_empty() && request.record_pairs.is_empty()) {
-        records::check(
+    let carried = if request.entries.is_empty() && request.record_pairs.is_empty() {
+        None
+    } else {
+        let (baseline, policy) = (baseline.doc(), pair.policy.doc());
+        Some(records::check(
             context,
-            baseline.doc(),
-            pair.policy.doc(),
+            baseline,
+            policy,
             &rest.bundles,
             &mut held,
-            &request.entries,
-            &request.record_pairs,
-        )?;
-        return Err(Refusal::Framing {
-            batch: SIGN_PUBLISH.name,
-            fault: FramingFault::RecordsUndescribed,
-        });
-    }
+            request,
+        )?)
+    };
 
     let description = describe::describe(&Parts {
         baseline: Some(baseline.doc()),
@@ -191,6 +190,7 @@ fn check(context: &Context, request: &Publish<'_>) -> Result<Decoded, Refusal> {
         bundles: &rest.bundles,
         host_keys: &rest.host_keys,
         login: rest.login.as_ref(),
+        carried: carried.as_ref(),
     })?;
     let digest = record::digest(context, request, &rest.bundles);
     let decoded = signed(
@@ -259,9 +259,10 @@ impl Rest {
     }
 }
 
-/// The decoded request: `description` of what passed, every document of `request` to sign in the order of its chunks, and
-/// the heads that the app stores once they are signed, which are `policy`'s, with the `tenant` of its document, and each
-/// bundle's, and the agent keys that the policy brings in.
+/// The decoded request: `description` of what passed, every document of `request` to sign in the order of its chunks,
+/// which signs the record pairs and never an entry (signer.md, "`sign-publish`"), and the heads that the app stores once
+/// they are signed, which are `policy`'s, with the `tenant` of its document, and each bundle's, and the agent keys that
+/// the policy brings in.
 fn signed(
     description: Description,
     request: &Publish<'_>,
@@ -286,6 +287,12 @@ fn signed(
             .host_keys
             .iter()
             .map(|pair| sign(HOST_KEY_NAMESPACE, pair.preimage)),
+    )
+    .chain(
+        request
+            .record_pairs
+            .iter()
+            .map(|pair| sign(revocation::Role::Owner.namespace(), pair.preimage)),
     )
     .chain(
         request

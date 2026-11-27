@@ -17,7 +17,8 @@ use std::fmt::Debug;
 use std::sync::Arc;
 
 use common::{
-    base64, fido_seal_key, fingerprint, generated_key, hash_text, quoted, seal_key_of, unbase64,
+    base64, fido_seal_key, fingerprint, generated_key, hash_text, quoted, seal_key_of, strings,
+    unbase64,
 };
 use publish_kit::bundle::{Cert, Doc, bundle_part};
 use publish_kit::{
@@ -291,7 +292,7 @@ fn a_publish_is_described_once_and_signs_every_document_in_the_order_of_the_answ
     ] {
         rows.holds(
             &format!("the headline has {name}"),
-            description.headline().contains(phrase),
+            description.headlines()[0].contains(phrase),
         );
     }
     let change = description.change().expect("a change sentence");
@@ -1178,33 +1179,27 @@ fn a_login_certificate_is_refused_unless_it_is_the_owners_for_the_policy_of_its_
 }
 
 #[test]
-fn a_first_publish_is_described_once_naming_every_key_and_signs_every_document_in_the_order_of_the_answer()
+fn a_first_publish_is_described_once_as_a_new_account_with_its_recovery_keys_apart_and_signs_every_document_in_order()
  {
-    let world = World::new();
+    // backup-1 is a recovery key, which the key list names apart from the other keys.
+    let mut world = World::new();
+    world.v1 = designated(&world.v1);
     let admin = &world.admin;
-    let s1_stored = first_bundle(Doc::of(admin)).text();
-    let s1 = first_bundle(Doc::of(admin).after(&s1_stored, 2)).text();
-    let s2 = first_bundle(Doc::s2(admin)).text();
+    let compiled = |doc: Doc| first_bundle(doc).with("recovery_keys", strings(&[ADMIN_3]));
+    let s1 = compiled(Doc::of(admin)).text();
+    let s2 = compiled(Doc::s2(admin)).text();
     let hk = host_key("s1", TENANT);
     let login = Login::of(admin);
-    let request = world
-        .first_pair()
-        .with([part(GRANTS, &s1), part(GRANTS, &s2), part(HOST_KEY, &hk)])
-        .login(&login);
-    // A base that the app holds for s1 follows nothing of a first publish, so no bundle is described against it.
-    let stored = BundleHead::new(
-        1,
-        &Sha256::digest(s1_stored.as_bytes()),
-        s1_stored.into_bytes(),
-    )
-    .expect("a hash of 32 bytes");
-    let context = world.first_context().with_bundles(Arc::new(
-        move |server: &str| -> Result<Option<BundleHead>, Refusal> {
-            Ok((server == "s1").then(|| stored.clone()))
-        },
-    ));
+    let pair = world.first_pair();
+    let request = Request {
+        key_list: part(KEY_LIST, &designated(&pair.key_list.message)),
+        ..pair
+    }
+    .with([part(GRANTS, &s1), part(GRANTS, &s2), part(HOST_KEY, &hk)])
+    .login(&login);
 
-    let decoded = run_first(&context, &request).expect("a first publish that passes every check");
+    let decoded = run_first(&world.first_context(), &request)
+        .expect("a first publish that passes every check");
 
     let mut rows = Rows::default();
     let signed: Vec<(Option<&str>, Vec<u8>)> = decoded
@@ -1230,8 +1225,8 @@ fn a_first_publish_is_described_once_naming_every_key_and_signs_every_document_i
     );
     for (name, phrase) in [
         (
-            "the first policy",
-            "This applies version 1 of the policy for 0b1f4c9e-7a3d-4e52-9c86-3d2a1f0e5b74, which is the first, with no policy stored here before it.",
+            "the new account",
+            "This starts a new account, 0b1f4c9e-7a3d-4e52-9c86-3d2a1f0e5b74, with version 1 of its policy, and no policy is stored here before it.",
         ),
         ("every server", "It signs the grants of 2 servers: s1, s2."),
         (
@@ -1246,25 +1241,28 @@ fn a_first_publish_is_described_once_naming_every_key_and_signs_every_document_i
     ] {
         rows.holds(
             &format!("the headline has {name}"),
-            description.headline().contains(phrase),
+            description.headlines()[0].contains(phrase),
         );
     }
     let change = description.change().expect("a change sentence");
     let keys = format!(
-        "The key list names the admin keys laptop ({}), phone ({}) and backup-1 ({}) and the read keys of the devices phone ({}, no seal key).",
+        "The key list names the admin keys laptop ({}) and phone ({}) and the read keys of the devices phone ({}, no seal key). It also names the recovery keys backup-1 ({}).",
         fingerprint(ADMIN_1),
         fingerprint(&admin.line),
-        fingerprint(ADMIN_3),
         fingerprint(READ_KEY),
+        fingerprint(ADMIN_3),
     );
     for (name, phrase) in [
         (
             "the policy in full",
             "Nothing is stored on this Mac to compare it with, so everything in it is new.",
         ),
-        ("every key by its label", keys.as_str()),
         (
-            "a bundle that the store has a base for, in full",
+            "every key by its label, the recovery keys apart",
+            keys.as_str(),
+        ),
+        (
+            "a bundle in full",
             "Grants for server s1: Nothing is stored on this Mac to compare it with",
         ),
     ] {
@@ -1287,7 +1285,7 @@ fn a_first_publish_is_described_once_naming_every_key_and_signs_every_document_i
         "1 bundle head for each server, in the order of the request",
         &heads,
         &vec![
-            ("s1", 2, Sha256::digest(s1.as_bytes()).to_vec()),
+            ("s1", 1, Sha256::digest(s1.as_bytes()).to_vec()),
             ("s2", 1, Sha256::digest(s2.as_bytes()).to_vec()),
         ],
     );
@@ -1644,13 +1642,23 @@ fn a_first_publish_is_held_to_the_enrolled_tenant_only_when_the_device_has_one()
 }
 
 #[test]
-fn a_first_publish_holds_each_other_document_to_what_sign_publish_checks_of_its_kind() {
+fn a_first_publish_holds_each_other_document_to_what_sign_publish_checks_of_its_kind_and_refuses_a_previous()
+ {
     let world = World::new();
     let admin = &world.admin;
     let pair = world.first_pair();
     let (line, _) = host_cert(admin, admin, "s1");
     let hk = |host: &str| part(HOST_KEY, &host_key(host, TENANT));
+    let first = first_bundle(Doc::of(admin));
     let cases: Vec<(&str, Request, Want)> = vec![
+        (
+            "a bundle that has a previous",
+            pair.clone()
+                .with([bundle_part(&first.clone().after(&first.text(), 2))]),
+            publish(PublishFault::FirstBundlePrevious {
+                server: Quoted::new("s1"),
+            }),
+        ),
         (
             "a bundle that is tied to another policy",
             pair.clone().with([bundle_part(&Doc::of(admin))]),
@@ -1696,5 +1704,20 @@ fn a_first_publish_holds_each_other_document_to_what_sign_publish_checks_of_its_
             want,
         );
     }
+    // A first publish has nothing before it, so the store is never asked: a stored base that would not open must not
+    // refuse a document that follows none.
+    let unreadable =
+        BundleHead::new(1, &[0; 32], first.text().into_bytes()).expect("a hash of 32 bytes");
+    let store = Arc::new(move |server: &str| -> Result<Option<BundleHead>, Refusal> {
+        Ok((server == "s1").then(|| unreadable.clone()))
+    });
+    rows.holds(
+        "a stored base for s1 that does not open, which a first publish never reads",
+        run_first(
+            &world.first_context().with_bundles(store),
+            &pair.with([bundle_part(&first)]),
+        )
+        .is_ok(),
+    );
     rows.end();
 }

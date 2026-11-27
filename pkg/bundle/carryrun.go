@@ -8,80 +8,66 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-// pricedScope is a [scope] that caches the price of a retire of each held record, 1 byte rather than the walk's 36-byte
-// slot, since a run keeps a cache for each of up to 8,192 documents. The cache is keyed by the record, whose array in
-// carryRun.recs does not move after load.
-type pricedScope struct {
-	scope
-	prices map[*Record]uint8
-}
-
-func newPricedScope(g Grants) *pricedScope {
-	return &pricedScope{scope: newScope(g), prices: map[*Record]uint8{}}
-}
-
-func (p *pricedScope) price(t *Record) uint8 {
-	price, ok := p.prices[t]
-	if !ok {
-		price = retirePrice(p.scope, t)
-		p.prices[t] = price
-	}
-	return price
-}
-
-func (p *pricedScope) retiredBy(t *Record, named uint8) bool {
-	return pays(named, p.price(t), t.rev.Retire.Len() > 0)
-}
-
-// docScope is a grants document and its [pricedScope], built when a rule first reads it and then kept, so that a document
-// costs 1 scope however many records it judges.
-type docScope struct {
-	g *Grants
-	s *pricedScope
-}
-
-func (d *docScope) scope() *pricedScope {
-	if d.s == nil {
-		d.s = newPricedScope(*d.g)
-	}
-	return d.s
-}
-
 type carryServer struct {
 	CarryServer
-	head, next docScope
-	retired    map[string]bool
+	// head and next are the scopes of its documents, or nil for a document that the caller lacks. Each is built once, as
+	// the run starts, since every document's sets go into the run's [classUniverse].
+	head, next *scope
+	retired    bitSet
 }
 
-func (s *carryServer) headScope() *pricedScope { return s.head.scope() }
-func (s *carryServer) nextScope() *pricedScope { return s.next.scope() }
+type bitSet []uint64
+
+func newBitSet(n int) bitSet { return make(bitSet, (n+63)/64) }
+
+func (b bitSet) add(i int) { b[i/64] |= 1 << (i % 64) }
+
+func (b bitSet) has(i int) bool { return b[i/64]&(1<<(i%64)) != 0 }
 
 type retirer struct {
 	rec     *Record
 	targets []*Record
 }
 
+type listedRetirer struct {
+	rec     *Record
+	targets []int
+}
+
+type listing struct {
+	rec  *Record
+	kase CarryCase
+}
+
 type carryRun struct {
-	in          CarryInput
-	dropped     map[string]map[string]bool
-	recs        []Record
-	byID        map[string]*Record
-	retirers    []retirer
-	targetsOf   map[string][]*Record
-	retiresOf   map[string][]*Record
-	servers     []*carryServer
+	in      CarryInput
+	dropped map[string]map[string]bool
+	recs    []Record
+	byID    map[string]*Record
+	// classes are the classes of each record's entries by every scope of the run, keyed by the record, which is 1 of recs,
+	// whose array does not move after load.
+	classes   map[*Record]entryClasses
+	retirers  []retirer
+	targetsOf map[string][]*Record
+	retiresOf map[string][]*Record
+	servers   []*carryServer
+	// nextServers are the servers of next, in name order. Its capacity is its length, so an append through a record's
+	// share of it copies the list.
+	nextServers []*carryServer
 	headServers []*carryServer
 	blindHead   []*carryServer
 	// head and next are the scopes of the policies' keys, which hold no admin principal. head judges a retire on a server of
 	// blindHead, and next judges a case on a server that has no next document.
-	head, next *pricedScope
-	listed     map[string]bool
+	head, next     *scope
+	listed         []listing
+	listedAt       map[string]int
+	listedRetirers []listedRetirer
 }
 
 func newCarryRun(in CarryInput) (*carryRun, error) {
 	run := &carryRun{
-		in: in, dropped: map[string]map[string]bool{}, listed: map[string]bool{},
-		head: newPricedScope(in.Change.HeadKeys), next: newPricedScope(in.Change.NextKeys),
+		in: in, dropped: map[string]map[string]bool{}, listedAt: map[string]int{},
+		head: scopeOf(&in.Change.HeadKeys), next: scopeOf(&in.Change.NextKeys),
 	}
 	for _, d := range in.Change.Dropped {
 		if run.dropped[d.Role] == nil {
@@ -93,11 +79,14 @@ func newCarryRun(in CarryInput) (*carryRun, error) {
 		return nil, err
 	}
 	for i := range in.Servers {
-		srv := &carryServer{CarryServer: in.Servers[i], head: docScope{g: in.Servers[i].Head}, next: docScope{g: in.Servers[i].Next}}
-		run.servers = append(run.servers, srv)
+		s := in.Servers[i]
+		run.servers = append(run.servers, &carryServer{CarryServer: s, head: scopeOf(s.Head), next: scopeOf(s.Next)})
 	}
 	slices.SortFunc(run.servers, func(a, b *carryServer) int { return cmp.Compare(a.Name, b.Name) })
 	for _, srv := range run.servers {
+		if srv.InNext {
+			run.nextServers = append(run.nextServers, srv)
+		}
 		switch {
 		case srv.Head != nil:
 			run.headServers = append(run.headServers, srv)
@@ -105,7 +94,17 @@ func newCarryRun(in CarryInput) (*carryRun, error) {
 			run.blindHead = append(run.blindHead, srv)
 		}
 	}
+	run.nextServers = slices.Clip(run.nextServers)
+	run.classify()
 	return run, nil
+}
+
+func scopeOf(g *Grants) *scope {
+	if g == nil {
+		return nil
+	}
+	s := newScope(*g)
+	return &s
 }
 
 // load reads every record as a walk reads one, in ascending ID order. A record that does not load, or whose bytes do not
@@ -170,29 +169,70 @@ func (run *carryRun) indexRetires() {
 	}
 }
 
-func (run *carryRun) plan() Plan {
-	type listing struct {
-		rec  *Record
-		kase CarryCase
+func (run *carryRun) classify() {
+	u := newClassUniverse()
+	u.widen(run.head)
+	u.widen(run.next)
+	for _, srv := range run.servers {
+		for _, s := range []*scope{srv.head, srv.next} {
+			if s != nil {
+				u.widen(s)
+			}
+		}
 	}
-	var cands []listing
+	run.classes = make(map[*Record]entryClasses, len(run.recs))
+	for i := range run.recs {
+		run.classes[&run.recs[i]] = u.classes(run.recs[i].items)
+	}
+}
+
+// classesOf are the classes of r's entries ([entryClasses]). r must be 1 of the run's records; any other is a fault of
+// the package, which panics.
+func (run *carryRun) classesOf(r *Record) entryClasses {
+	c, ok := run.classes[r]
+	if !ok {
+		panic("bundle: the carry read a record that is not of its input")
+	}
+	return c
+}
+
+func (run *carryRun) reps(r *Record) []item { return run.classesOf(r).reps }
+
+func (run *carryRun) counted(s *scope, r *Record) *Record { return s.countedBy(r, run.reps(r)) }
+
+func (run *carryRun) plan() Plan {
 	for i := range run.recs {
 		r := &run.recs[i]
 		if !run.signedByDropped(r) || run.spent(r) {
 			continue
 		}
 		if kase := run.caseOf(r); kase != 0 {
-			cands = append(cands, listing{r, kase})
-			run.listed[r.id] = true
+			run.listedAt[r.id] = len(run.listed)
+			run.listed = append(run.listed, listing{r, kase})
 		}
 	}
+	run.indexListedRetirers()
 	var out Plan
-	for _, c := range cands {
-		if dr, ok := run.judge(c.rec, c.kase); ok {
+	for at := range run.listed {
+		if dr, ok := run.judge(at); ok {
 			out.Records = append(out.Records, dr)
 		}
 	}
 	return out
+}
+
+func (run *carryRun) indexListedRetirers() {
+	for _, q := range run.retirers {
+		var targets []int
+		for _, t := range q.targets {
+			if at, ok := run.listedAt[t.id]; ok {
+				targets = append(targets, at)
+			}
+		}
+		if len(targets) > 0 {
+			run.listedRetirers = append(run.listedRetirers, listedRetirer{q.rec, targets})
+		}
+	}
 }
 
 func (run *carryRun) signedByDropped(r *Record) bool {
@@ -229,7 +269,7 @@ func (run *carryRun) belowNeed(p pricer, r *Record, have int) bool {
 // pricer prices an entry by a scope. blind is set for the scope of next's policy keys on a server whose document the caller
 // lacks, which holds no admin principal and so cannot tell which entries touch admin access there.
 type pricer struct {
-	s     *pricedScope
+	s     *scope
 	blind bool
 }
 
@@ -250,13 +290,6 @@ func (p pricer) mostNeeded(items []item) int {
 	return need
 }
 
-func (p pricer) price(t *Record) int {
-	if p.blind {
-		return p.mostNeeded(t.items)
-	}
-	return int(p.s.price(t))
-}
-
 // nextPricers are the pricers that judge r's case: the next document of each server of next in its scope, next's policy
 // keys once for the servers that have none, and next's policy keys alone when no server of next is in its scope.
 func (run *carryRun) nextPricers(r *Record) []pricer {
@@ -267,11 +300,11 @@ func (run *carryRun) nextPricers(r *Record) []pricer {
 	var out []pricer
 	blind := false
 	for _, srv := range servers {
-		if srv.Next == nil {
+		if srv.next == nil {
 			blind = true
 			continue
 		}
-		out = append(out, pricer{s: srv.nextScope()})
+		out = append(out, pricer{s: srv.next})
 	}
 	if blind {
 		out = append(out, pricer{s: run.next, blind: true})
@@ -286,22 +319,29 @@ func (run *carryRun) need(p pricer, r *Record) int {
 	if r.rev.Role != "owner" {
 		return 1
 	}
-	need := p.mostNeeded(r.items)
+	need := p.mostNeeded(run.reps(r))
 	for _, t := range run.targetsOf[r.id] {
-		need = max(need, p.price(t))
+		need = max(need, p.mostNeeded(run.reps(t)))
 	}
 	return need
 }
 
-// inScope are the servers of next that r's scope reaches, in name order.
+// inScope are the servers of next that r's scope reaches, in name order. Callers only read the list, which the records
+// of the tenant share, and each list's capacity is its length, so an append copies it rather than writing into the
+// shared array.
 func (run *carryRun) inScope(r *Record) []*carryServer {
-	var out []*carryServer
-	for _, srv := range run.servers {
-		if srv.InNext && r.rev.appliesTo(run.in.Change.Tenant, srv.Name) {
-			out = append(out, srv)
-		}
+	name, all, ok := r.rev.reach(run.in.Change.Tenant)
+	switch {
+	case !ok:
+		return nil
+	case all:
+		return run.nextServers
 	}
-	return out
+	i, found := slices.BinarySearchFunc(run.nextServers, name, func(srv *carryServer, name string) int { return cmp.Compare(srv.Name, name) })
+	if !found {
+		return nil
+	}
+	return run.nextServers[i : i+1 : i+1]
 }
 
 // judgedServer is a judged server of a listed record's scope, and skipped is set where step 1 leaves the record out. The
@@ -311,45 +351,49 @@ type judgedServer struct {
 	srv     *carryServer
 	head    *Record
 	skipped bool
+	by      string
 }
 
-// judge builds the verdicts of the listed record r, which is in kase, and reports false when step 1 skips it on every judged
+// judge builds the verdicts of the listed record at position at, and reports false when step 1 skips it on every judged
 // server of its scope.
-func (run *carryRun) judge(r *Record, kase CarryCase) (DroppedRecord, bool) {
+func (run *carryRun) judge(at int) (DroppedRecord, bool) {
+	r, kase := run.listed[at].rec, run.listed[at].kase
 	dr := DroppedRecord{ID: r.id, Role: r.rev.Role, Scope: r.rev.Scope, Case: kase}
-	var judged []judgedServer
-	kept := 0
 	servers := run.inScope(r)
-	underHead := run.retiresUnderHead(r, servers)
+	judged := make([]judgedServer, 0, len(servers))
+	kept := 0
+	end := ending{rec: r, at: at, retiredBy: run.retiresOf[r.id]}
+	end.underHead = run.retiresUnderHead(end, servers)
 	for _, srv := range servers {
 		if !srv.judged() {
 			dr.Unjudged = append(dr.Unjudged, srv.Name)
 			continue
 		}
-		dr.Judged = append(dr.Judged, srv.Name)
 		js := judgedServer{srv: srv}
-		if by, ended := run.endedOn(r, srv, underHead); ended {
-			dr.Skipped = append(dr.Skipped, Skip{srv.Name, by})
-			js.skipped = true
-		} else {
+		js.by, js.skipped = run.endedOn(end, srv)
+		if !js.skipped {
 			kept++
-		}
-		if srv.InHead {
-			js.head = srv.headScope().counted(r)
 		}
 		judged = append(judged, js)
 	}
 	// A record is left out only when it was ended on every server of its scope, and a server that is not judged may still
 	// hold it in force.
-	if len(dr.Judged) > 0 && kept == 0 && len(dr.Unjudged) == 0 {
+	if len(judged) > 0 && kept == 0 && len(dr.Unjudged) == 0 {
 		return DroppedRecord{}, false
 	}
-	gated := run.in.Change.ThresholdAbove1()
-	asOne := &Record{rev: Revocation{Role: r.rev.Role}, signers: 1}
-	sets := serverSetsOf(judged)
-	for i, it := range r.items {
-		dr.Entries = append(dr.Entries, run.entryVerdict(gated, judged, sets, r, asOne, i, it))
+	for i := range judged {
+		js := &judged[i]
+		dr.Judged = append(dr.Judged, js.srv.Name)
+		if js.skipped {
+			dr.Skipped = append(dr.Skipped, Skip{js.srv.Name, js.by})
+		}
+		if js.srv.InHead {
+			js.head = run.counted(js.srv.head, r)
+		}
 	}
+	gated := run.in.Change.ThresholdAbove1()
+	sets := serverSetsOf(judged)
+	dr.Entries = run.entryVerdicts(gated, judged, sets, r)
 	byTarget := map[string]RetireVerdict{}
 	for _, id := range r.rev.Retire.All() {
 		v, ok := byTarget[id]
@@ -362,72 +406,93 @@ func (run *carryRun) judge(r *Record, kase CarryCase) (DroppedRecord, bool) {
 	return dr, true
 }
 
-// endedOn reports whether a retire ended r on the judged server and, for a server that only next holds, the record that
-// holds the retire. underHead is [carryRun.retiresUnderHead] of r.
-func (run *carryRun) endedOn(r *Record, srv *carryServer, underHead map[string]bool) (by string, ended bool) {
-	if srv.InHead {
-		return "", srv.retiredUnderHead(run.retirers)[r.id]
+type ending struct {
+	rec       *Record
+	at        int
+	retiredBy []*Record
+	underHead map[string]bool
+}
+
+// endedOn reports whether a retire ended the listed record of end on the judged server, and for a server that only next
+// holds, the record that holds the retire.
+func (run *carryRun) endedOn(end ending, srv *carryServer) (by string, ended bool) {
+	if len(end.retiredBy) == 0 {
+		return "", false
 	}
-	for _, q := range run.retiresOf[r.id] {
-		if q.rev.appliesTo(srv.Next.Tenant, srv.Name) && (underHead[q.id] || run.keptByNext(q, r, srv)) {
+	if srv.InHead {
+		return "", run.retiredUnderHead(srv).has(end.at)
+	}
+	for _, q := range end.retiredBy {
+		if q.rev.appliesTo(srv.Next.Tenant, srv.Name) && (end.underHead[q.id] || run.keptByNext(q, end.rec, srv)) {
 			return q.id, true
 		}
 	}
 	return "", false
 }
 
-// retiredUnderHead are the records that the walk of head's document retires, by the rule that render and the digest run
-// ([retiredIDs]).
-func (s *carryServer) retiredUnderHead(retirers []retirer) map[string]bool {
-	if s.retired == nil {
-		s.retired = s.headScope().retiredAmong(retirers)
+// retiredUnderHead are the listed records that the walk of the server's head document retires, by their positions, by the
+// rule that render and the digest run, read once for the server from the listed retirers alone.
+func (run *carryRun) retiredUnderHead(srv *carryServer) bitSet {
+	if srv.retired == nil {
+		srv.retired = run.retiredListed(srv.head)
 	}
-	return s.retired
+	return srv.retired
 }
 
-// retiredAmong are the IDs of the targets of retirers that the walk of the document retires, as [retiredIDs] decides over
-// every held record. No record that no retirer names can be retired, so it reads only the retirers and the prices of
-// their held targets.
-func (p *pricedScope) retiredAmong(retirers []retirer) map[string]bool {
-	named := map[*Record]uint8{}
-	for _, q := range retirers {
-		if !q.rec.rev.appliesTo(p.g.Tenant, p.g.Server) {
+// retiredListed are the listed records that the walk of the document of s retires, by their positions. A record's verdict
+// reads only the retires that name it, and step 1 asks only about listed records, so it reads only the listed retirers
+// and their listed targets.
+func (run *carryRun) retiredListed(s *scope) bitSet {
+	named := make([]uint8, len(run.listed))
+	for _, q := range run.listedRetirers {
+		if !q.rec.rev.appliesTo(s.g.Tenant, s.g.Server) {
 			continue
 		}
-		counted := p.counted(q.rec)
+		counted := run.counted(s, q.rec)
 		if counted.refused {
 			continue
 		}
-		for _, t := range q.targets {
-			named[t] = max(named[t], sig8(counted.signers))
+		for _, at := range q.targets {
+			named[at] = max(named[at], sig8(counted.signers))
 		}
 	}
-	out := map[string]bool{}
-	for t, most := range named {
-		if t.rev.appliesTo(p.g.Tenant, p.g.Server) && p.retiredBy(t, most) {
-			out[t.id] = true
+	out := newBitSet(len(run.listed))
+	for at, most := range named {
+		if t := run.listed[at].rec; most > 0 && t.rev.appliesTo(s.g.Tenant, s.g.Server) && run.retiredBy(s, t, most) {
+			out.add(at)
 		}
 	}
 	return out
 }
 
-// retiresUnderHead are the IDs of the records whose retire of r acted under head, or may have, for a server that only next
-// holds to skip r by. It is nil when no server of servers is one that only next holds.
-func (run *carryRun) retiresUnderHead(r *Record, servers []*carryServer) map[string]bool {
+// retiredBy reports whether a retire of named signatures retires the held record t by the document of s, by the walk's own
+// rule at t's price. No entry needs more than the threshold, so a retire that has the threshold pays any price, and t's
+// entries are read only below it.
+func (run *carryRun) retiredBy(s *scope, t *Record, named uint8) bool {
+	price := uint8(1)
+	if int(named) < s.threshold() {
+		price = retirePrice(*s, run.reps(t))
+	}
+	return pays(named, price, t.rev.Retire.Len() > 0)
+}
+
+// retiresUnderHead are the IDs of the records whose retire of the record of end acted under head, or may have, for a server
+// that only next holds to skip it by. It is nil when no server of servers is one that only next holds.
+func (run *carryRun) retiresUnderHead(end ending, servers []*carryServer) map[string]bool {
 	if !slices.ContainsFunc(servers, func(srv *carryServer) bool { return !srv.InHead }) {
 		return nil
 	}
-	out := make(map[string]bool, len(run.retiresOf[r.id]))
-	for _, q := range run.retiresOf[r.id] {
-		out[q.id] = run.actedUnderHead(q, r) || run.mayHaveActedUnderHead(q, r)
+	out := make(map[string]bool, len(end.retiredBy))
+	for _, q := range end.retiredBy {
+		out[q.id] = run.actedUnderHead(q, end.rec) || run.mayHaveActedUnderHead(q, end.rec)
 	}
 	return out
 }
 
 func (run *carryRun) actedUnderHead(q, target *Record) bool {
 	return slices.ContainsFunc(run.headServers, func(srv *carryServer) bool {
-		s := srv.headScope()
-		return q.rev.appliesTo(s.g.Tenant, s.g.Server) && s.retireActs(s.counted(q), target)
+		s := srv.head
+		return q.rev.appliesTo(s.g.Tenant, s.g.Server) && run.retireActs(s, run.counted(s, q), target)
 	})
 }
 
@@ -437,22 +502,21 @@ func (run *carryRun) actedUnderHead(q, target *Record) bool {
 func (run *carryRun) mayHaveActedUnderHead(q, target *Record) bool {
 	return slices.ContainsFunc(run.blindHead, func(srv *carryServer) bool {
 		return q.rev.appliesTo(run.in.Change.Tenant, srv.Name) && target.rev.appliesTo(run.in.Change.Tenant, srv.Name) &&
-			run.head.retires(run.head.counted(q), target)
+			run.retires(run.head, run.counted(run.head, q), target)
 	})
 }
 
 func (run *carryRun) keptByNext(q, target *Record, srv *carryServer) bool {
-	return run.listed[q.id] && target.rev.Retire.Len() == 0 && srv.nextScope().holds(q.rev, q.items, 1)
+	_, listed := run.listedAt[q.id]
+	return listed && target.rev.Retire.Len() == 0 && srv.next.holds(q.rev, run.reps(q), 1)
 }
 
-func (p *pricedScope) retireActs(q, target *Record) bool {
-	return target.rev.appliesTo(p.g.Tenant, p.g.Server) && p.retires(q, target)
+func (run *carryRun) retireActs(s *scope, q, target *Record) bool {
+	return target.rev.appliesTo(s.g.Tenant, s.g.Server) && run.retires(s, q, target)
 }
 
-// retires reports whether a retire in q, which p has counted, ends target wherever it applies: q is supported and q's
-// signatures are the price of the target.
-func (p *pricedScope) retires(q, target *Record) bool {
-	return !q.refused && p.retiredBy(target, sig8(q.signers))
+func (run *carryRun) retires(s *scope, q, target *Record) bool {
+	return !q.refused && run.retiredBy(s, target, sig8(q.signers))
 }
 
 func (s scope) acts(r *Record, it item) bool {
@@ -463,21 +527,40 @@ func (s scope) acts(r *Record, it item) bool {
 	return err == nil && s.nowAdmin(r, it) == ""
 }
 
-func (run *carryRun) entryVerdict(gated bool, judged []judgedServer, sets serverSets, r, asOne *Record, i int, it item) EntryVerdict {
-	v := EntryVerdict{Target: r.rev.Add.At(i), Counts: run.in.Clock.IsZero() || !it.expired(run.in.Clock)}
-	if !v.Counts {
-		v.Verdict = refused(gated, ReasonExpired)
-		return v
+// entryVerdicts judges each entry class once, when an entry of the class first counts, since every scope of the run reads
+// the entries of 1 class alike ([entryClasses]) and no rule of acting reads an entry's expiry.
+func (run *carryRun) entryVerdicts(gated bool, judged []judgedServer, sets serverSets, r *Record) []EntryVerdict {
+	classes := run.classesOf(r)
+	byClass := make([]*Verdict, len(classes.reps))
+	asOne := &Record{rev: Revocation{Role: r.rev.Role}, signers: 1}
+	out := make([]EntryVerdict, len(r.items))
+	for i, it := range r.items {
+		v := EntryVerdict{Target: r.rev.Add.At(i), Counts: run.in.Clock.IsZero() || !it.expired(run.in.Clock)}
+		if !v.Counts {
+			v.Verdict = refused(gated, ReasonExpired)
+		} else {
+			c := classes.of[i]
+			if byClass[c] == nil {
+				cv := run.entryVerdict(gated, judged, sets, asOne, classes.reps[c])
+				byClass[c] = &cv
+			}
+			v.Verdict = *byClass[c]
+		}
+		out[i] = v
 	}
-	v.Verdict = decide(gated, judged, sets, func(ls judgedServer) serverResult {
+	return out
+}
+
+func (run *carryRun) entryVerdict(gated bool, judged []judgedServer, sets serverSets, asOne *Record, it item) Verdict {
+	return decide(gated, judged, sets, func(ls judgedServer) serverResult {
 		var o serverResult
 		if ls.head != nil {
-			if o.acted = ls.srv.headScope().acts(ls.head, it); !o.acted {
+			if o.acted = ls.srv.head.acts(ls.head, it); !o.acted {
 				o.refusal = ReasonDidNotAct
 				return o
 			}
 		}
-		next := ls.srv.nextScope()
+		next := ls.srv.next
 		if next.nowAdmin(asOne, it) != "" {
 			o.refusal = ReasonRenderSkips
 		} else if _, err := next.check("owner", it); err != nil {
@@ -485,7 +568,6 @@ func (run *carryRun) entryVerdict(gated bool, judged []judgedServer, sets server
 		}
 		return o
 	})
-	return v
 }
 
 func (run *carryRun) retireVerdict(gated bool, judged []judgedServer, sets serverSets, target string) RetireVerdict {
@@ -505,12 +587,12 @@ func (run *carryRun) retireVerdict(gated bool, judged []judgedServer, sets serve
 		if ls.head == nil {
 			// Nothing acted here under head, so the carried retire, which has 1 signature, must meet the price of its target
 			// by next's document, and a target that holds a retire has none.
-			if !ls.srv.nextScope().retiredBy(t, 1) {
+			if !run.retiredBy(ls.srv.next, t, 1) {
 				return serverResult{refusal: ReasonDidNotAct}
 			}
 			return serverResult{}
 		}
-		if acted := ls.srv.headScope().retireActs(ls.head, t); !acted {
+		if acted := run.retireActs(ls.srv.head, ls.head, t); !acted {
 			return serverResult{refusal: ReasonDidNotAct}
 		}
 		return serverResult{acted: true}

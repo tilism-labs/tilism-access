@@ -161,7 +161,7 @@ pub(crate) fn describe(context: &Context, request: &Request<'_>) -> Result<Decod
             Text::fixed(" as a new device"),
         ]),
         Text::fixed("Device join"),
-        Text::join([
+        vec![Text::join([
             Text::fixed("Join "),
             tenant.clone(),
             Text::fixed(" as a new device: "),
@@ -171,7 +171,7 @@ pub(crate) fn describe(context: &Context, request: &Request<'_>) -> Result<Decod
             Text::fixed(
                 ", and they enter the policy only once you type the code that this device shows on the device that approves it and that device adds them under the invite's label.",
             ),
-        ]),
+        ])],
         None,
         vec![
             Detail::labelled("tenant", tenant),

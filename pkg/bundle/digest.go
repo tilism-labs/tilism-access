@@ -160,7 +160,11 @@ func (s scope) holds(rev Revocation, items []item, signers int) bool {
 
 // counted is r as the walk of the document of s reads it: its signers are the role's keys of the document among the keys
 // that signed it. It is r itself when r holds no keys.
-func (s scope) counted(r *Record) *Record {
+func (s scope) counted(r *Record) *Record { return s.countedBy(r, r.items) }
+
+// countedBy is [scope.counted] with an owner record's support read from items, which are r's entries or 1 entry of each
+// class of them ([entryClasses]), since [scope.holds] answers alike for both.
+func (s scope) countedBy(r *Record, items []item) *Record {
 	if r.keys == nil {
 		return r
 	}
@@ -168,7 +172,7 @@ func (s scope) counted(r *Record) *Record {
 	role, _ := s.roleKeys(r.rev.Role)
 	cp.signers = countKeys(role, r.keys)
 	if cp.rev.Role == "owner" {
-		cp.refused = !s.holds(cp.rev, cp.items, cp.signers)
+		cp.refused = !s.holds(cp.rev, items, cp.signers)
 	}
 	return &cp
 }

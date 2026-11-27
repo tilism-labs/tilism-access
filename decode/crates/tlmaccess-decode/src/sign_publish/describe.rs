@@ -1,9 +1,10 @@
 //! The 1 description of a `sign-publish` or `sign-first-publish` request (signer.md, "The checks", step 4): the policy
 //! change against the baseline, whether the keys that the key list confirms are unchanged or which were added and
 //! removed, every server with its bundle and whether the bundle is shown in full, each host key that is registered, and
-//! the login line. A first publish has no baseline, so its policy is shown in full and its key list names every key. A
-//! recovery publish has none either, and names its recovery keys apart, each with whether it signed. A move publish is
-//! described as its change from the head that it follows, with its recovery keys apart.
+//! the login line. A first publish has no baseline, so it says that it starts a new account, its policy is shown in
+//! full and its key list names every key, with the recovery keys apart. A recovery publish has none either, and names
+//! its recovery keys apart, each with whether it signed. A move publish is described as the move from the head that it
+//! follows, with its recovery keys apart.
 //!
 //! The texts of the documents are the ones that their describers wrote, so a bundle is described by the code that
 //! describes a bundle alone, and this module only puts them side by side. It words only what no document says: the
@@ -11,17 +12,17 @@
 
 use std::collections::BTreeSet;
 
+use super::carried::Carried;
 use super::login::Login;
 use super::move_publish::Moved;
 use super::pair::{Checked, own_seal_key};
+use crate::carry::dropped_signing_keys;
 use crate::description::{Description, Detail};
 use crate::enrolment::host_key::HostKey;
 use crate::grants::Described as Bundle;
 use crate::key_line::KeyLine;
 use crate::keylist::KeyList;
-use crate::policy::describe::{
-    changed, confirmed_keys, listed_keys, listed_keys_where, listed_recovery_keys,
-};
+use crate::policy::describe::{changed, confirmed_keys, listed_apart};
 use crate::policy::{AdminKey, Doc};
 use crate::refusal::Refusal;
 use crate::request::{Context, SealRule};
@@ -37,6 +38,8 @@ pub(crate) struct Parts<'a> {
     pub(super) bundles: &'a [Bundle],
     pub(super) host_keys: &'a [HostKey],
     pub(super) login: Option<&'a Login>,
+    /// What the dropped keys' records add, when the request carries them.
+    pub(super) carried: Option<&'a Carried>,
 }
 
 impl<'a> Parts<'a> {
@@ -54,6 +57,7 @@ impl<'a> Parts<'a> {
             bundles,
             host_keys,
             login: None,
+            carried: None,
         }
     }
 
@@ -76,12 +80,22 @@ impl<'a> Parts<'a> {
 ///
 /// [`Refusal::Description`] when a text breaks the rules of a description, which is a bug of this describer.
 pub(super) fn describe(parts: &Parts<'_>) -> Result<Description, Refusal> {
+    let carried = parts.carried.map(|carried| &carried.headlines[..]);
+    let mut headlines = carried.unwrap_or_default().to_vec();
+    headlines.push(headline(parts));
+    let mut details = details(parts);
+    details.extend(
+        parts
+            .carried
+            .iter()
+            .flat_map(|carried| carried.details.iter().cloned()),
+    );
     Description::new(
         reason(parts),
         Text::fixed("Apply"),
-        headline(parts),
+        headlines,
         Some(change(parts)),
-        details(parts),
+        details,
     )
 }
 
@@ -120,25 +134,30 @@ pub(crate) fn naming(start: &'static str, names: &[&str]) -> Text {
     ])
 }
 
-/// What the request does, 1 sentence for each kind of document that it holds.
+/// What the request does, 1 sentence for each kind of document that it holds. With no baseline it is a first publish,
+/// whose first sentence says that it starts a new account and names the tenant (signer.md, "`sign-first-publish`",
+/// step 3).
 fn headline(parts: &Parts<'_>) -> Text {
     let doc = parts.policy();
-    let position = match parts.baseline {
+    let opening = match parts.baseline {
         Some(baseline) => Text::join([
-            Text::fixed("which follows the stored version "),
+            Text::fixed("This applies version "),
+            number(doc.version),
+            Text::fixed(" of the policy for "),
+            escape(&doc.tenant),
+            Text::fixed(", which follows the stored version "),
             number(baseline.version),
+            Text::fixed("."),
         ]),
-        None => Text::fixed("which is the first, with no policy stored here before it"),
+        None => Text::join([
+            Text::fixed("This starts a new account, "),
+            escape(&doc.tenant),
+            Text::fixed(", with version "),
+            number(doc.version),
+            Text::fixed(" of its policy, and no policy is stored here before it."),
+        ]),
     };
-    let mut sentences = vec![Text::join([
-        Text::fixed("This applies version "),
-        number(doc.version),
-        Text::fixed(" of the policy for "),
-        escape(&doc.tenant),
-        Text::fixed(", "),
-        position,
-        Text::fixed("."),
-    ])];
+    let mut sentences = vec![opening];
     sentences.extend(grants(parts));
     sentences.extend(registers(parts));
     if let Some(login) = parts.login {
@@ -195,13 +214,29 @@ pub(crate) fn registers(parts: &Parts<'_>) -> Option<Text> {
 }
 
 /// The change of the policy against the baseline, what the key list confirms, and what each bundle changes against its
-/// base, which the owner reads and the details view does not repeat.
+/// base, which the owner reads and the details view does not repeat. A first publish has no baseline, so its key list
+/// names every key, with the recovery keys apart.
 pub(crate) fn change(parts: &Parts<'_>) -> Text {
-    let keys = parts.baseline.map_or_else(
-        || listed_keys(parts.policy()),
-        |baseline| confirmed_keys(baseline, parts.policy()),
+    match parts.baseline {
+        Some(baseline) => change_with(parts, [confirmed_keys(baseline, parts.policy())]),
+        None => change_with(parts, listed_apart(parts.policy(), |_| None)),
+    }
+}
+
+/// What the change says of the dropped keys' records: the records' listing when the request carries them, and when
+/// it carries none and the policy drops a key that signs records, what that does to the key's revocations
+/// (revocation.md, the describer paragraph's last sentence).
+fn records(parts: &Parts<'_>) -> Vec<Text> {
+    if let Some(carried) = parts.carried {
+        return carried.change.clone();
+    }
+    let drops = parts
+        .baseline
+        .is_some_and(|baseline| !dropped_signing_keys(baseline, parts.policy()).is_empty());
+    let sentence = Text::fixed(
+        "This drops a key that signs records and carries none of its records, so its revocations, if it signed any, can stop reaching servers enrolled after this change and stop acting on admin access and in their retires.",
     );
-    change_with(parts, [keys])
+    drops.then_some(sentence).into_iter().collect()
 }
 
 /// The policy's change, then `keys`, the sentences that name its keys, then what each bundle changes against its base.
@@ -217,7 +252,14 @@ fn change_with(parts: &Parts<'_>, keys: impl IntoIterator<Item = Text>) -> Text 
             ])
         })
     });
-    joined(" ", policy.into_iter().chain(keys).chain(bundles))
+    joined(
+        " ",
+        policy
+            .into_iter()
+            .chain(keys)
+            .chain(bundles)
+            .chain(records(parts)),
+    )
 }
 
 /// Builds the description of the pair of a recovery publish (signer.md, "`sign-recovery-publish`", step 4), in the order
@@ -240,6 +282,7 @@ pub(super) fn describe_recovery(
         bundles: &[],
         host_keys: &[],
         login: None,
+        carried: None,
     };
     let doc = parts.policy();
     let first = Text::join([
@@ -252,15 +295,14 @@ pub(super) fn describe_recovery(
         Text::fixed(" of the policy."),
     ]);
     let signed = |admin: &AdminKey| signers.iter().any(|key| key.wire() == admin.key.wire());
-    let keys = [
-        listed_keys_where(doc, |admin| !admin.is_recovery()),
-        listed_recovery_keys(doc, |admin| {
-            Some(if signed(admin) {
-                "signed this policy"
-            } else {
-                "did not sign it"
-            })
-        }),
+    let listed = listed_apart(doc, |admin| {
+        Some(if signed(admin) {
+            "signed this policy"
+        } else {
+            "did not sign it"
+        })
+    });
+    let checks = [
         Text::join([
             Text::fixed("Check that "),
             escape(&doc.tenant),
@@ -278,21 +320,22 @@ pub(super) fn describe_recovery(
             number(doc.version),
         ]),
         Text::fixed("Recovery"),
-        first,
-        Some(change_with(&parts, keys)),
+        vec![first],
+        Some(change_with(&parts, listed.into_iter().chain(checks))),
         details(&parts),
     )
 }
 
 /// Builds the description of the pair of a move publish (signer.md, "`sign-move-publish`", step 4), in the order of that
-/// step: that the move adds this device's key under `added`'s label and this device then signs with it, and that OLD,
-/// by its label and fingerprint, stays an admin key until the owner removes it; then the policy's tenant and version,
-/// its change from `head`, the added key and the read key that moves to it, that the change takes effect only on top
-/// of the version of `head` (a promise about this document, since the helper does not verify that nothing came after
-/// that version), every key by its label and fingerprint with the recovery keys
-/// apart, and, when the policy's seal key of this device is not the `seal-pub` answer, that this device makes and
-/// approves no invite until a later policy records it.
-/// The details are the rows of the change from `head` and of the key list.
+/// step. The headline says that the move adds this device's key under `added`'s label in the policy's version for its
+/// tenant and this device then signs with it, and that OLD, by its label and fingerprint, stays an admin key until the
+/// owner removes it. The change names every key by its label and fingerprint with the recovery keys apart, then the
+/// added key and the read key that moves to it as the only change from `head`, then that the change takes effect only
+/// on top of the version of `head` (a promise about this document, since the helper does not verify that nothing came
+/// after that version), and, when the policy's seal key of this device is not the `seal-pub` answer, that this device
+/// makes and approves no invite until a later policy records it. The move is the whole change, because [`Moved`] holds
+/// the policy to its head with only the move, so no other sentence of the change from `head` is shown. The details are
+/// the rows of the change from `head` and of the key list.
 ///
 /// # Errors
 ///
@@ -319,11 +362,6 @@ pub(super) fn describe_move(
         escape(&old.key.fingerprint()),
         Text::fixed(") stays an admin key of the account until you remove it."),
     ]);
-    let change = changed(head, doc);
-    let recovery = doc
-        .recovery_keys()
-        .next()
-        .map(|_| listed_recovery_keys(doc, |_| None));
     let unsealed = !context.holds_own_seal_key(own_seal_key(doc, &context.key), SealRule::Answer);
     let what_moves = Text::join([
         Text::fixed("The move adds this device's key as "),
@@ -336,32 +374,28 @@ pub(super) fn describe_move(
         escape(&old.label),
         Text::fixed(" to it."),
     ]);
-    let sentences = [
-        change.sentence,
-        what_moves,
-        Text::join([
-            Text::fixed("This change takes effect only on top of version "),
-            number(head.version),
-            Text::fixed("."),
-        ]),
-        listed_keys_where(doc, |admin| !admin.is_recovery()),
-    ]
-    .into_iter()
-    .chain(recovery)
-    .chain(unsealed.then(|| {
-        Text::fixed(
-            "This device makes and approves no invite until a later policy records its seal key.",
-        )
-    }));
+    let follows = Text::join([
+        Text::fixed("This change takes effect only on top of version "),
+        number(head.version),
+        Text::fixed("."),
+    ]);
+    let sentences = listed_apart(doc, |_| None)
+        .into_iter()
+        .chain([what_moves, follows])
+        .chain(unsealed.then(|| {
+            Text::fixed(
+                "This device makes and approves no invite until a later policy records its seal key.",
+            )
+        }));
     Description::new(
         Text::join([
             Text::fixed("move this device's signing to this key in policy version "),
             number(doc.version),
         ]),
         Text::fixed("Move"),
-        first,
+        vec![first],
         Some(joined(" ", sentences)),
-        change
+        changed(head, doc)
             .details
             .into_iter()
             .chain(key_list_rows(&pair.key_list))

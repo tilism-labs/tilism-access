@@ -163,7 +163,7 @@ func (t *Tally) pastTotal(c Kept, adminThreshold int, cleanups bool, records, by
 // checkScope refuses with [ErrScope] a record c that is for another tenant, or for the scope of another server.
 func (t *Tally) checkScope(c Kept) error {
 	rev := c.Rev
-	if rev.Tenant != t.tenant || (rev.Scope != scopeTenant && rev.Scope != scopeServerPrefix+t.server) {
+	if !rev.appliesTo(t.tenant, t.server) {
 		return refuse(ErrScope, "the record is for %s, not for server %s", quote([]byte(rev.Scope)), quote([]byte(t.server)))
 	}
 	return nil

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tilism-access/internal/names"
 )
 
 var ErrSignerCase = errors.New("testvectors: a signer case breaks a rule of its family")
@@ -77,6 +78,8 @@ type SignerManifest = manifestOf[SignerEntry]
 
 // SignerContext is a case's context file: what the helper knows beyond its stdin, its key and its baseline.
 type SignerContext struct {
+	// HeldTenants are the helper's held tenants, each a tenant ID, and absent when it holds none.
+	HeldTenants canon.List[string] `bundle:"held_tenants,omitempty"`
 	// Now is the helper's clock in whole Unix seconds.
 	Now int64 `bundle:"now"`
 	// Role is the kind of key that the helper holds, admin or read.
@@ -92,11 +95,12 @@ type SignerCase struct {
 // File returns the bytes of the file the case names for role, or nil when it names none.
 func (c SignerCase) File(role string) []byte { return c.files[role] }
 
-var contextLimits = canon.Limits{MaxBytes: 256, MaxDepth: 1, MaxKey: 8, MaxString: 16, MaxEntries: 2, MaxValues: 3, MaxHeld: 1 << 10}
+var contextLimits = canon.Limits{MaxBytes: 512, MaxDepth: 2, MaxKey: 12, MaxString: 36, MaxEntries: 4, MaxValues: 8, MaxHeld: 1 << 10}
 
 // LoadSigner returns the cases of the signer family from the embedded corpus, in manifest order. It fails as [Load]
-// does, with [ErrSignerCase] when a case breaks a rule of the family, and when a context file is not canonical, has a
-// field the schema does not, or holds a clock that is not positive or a role that is not admin or read.
+// does, with [ErrSignerCase] when a case breaks a rule of the family, and when a context file is
+// not canonical, has a field the schema does not, or holds a clock that is not positive, a role that is not admin or
+// read, or a held tenant that is not a tenant ID.
 func LoadSigner() ([]SignerCase, error) { return LoadSignerFS(corpus) }
 
 // LoadSignerFS is [LoadSigner] over any file system whose root holds the families.
@@ -123,6 +127,13 @@ func checkContext(c SignerContext) error {
 	}
 	if c.Role != RoleAdmin && c.Role != RoleRead {
 		return fmt.Errorf("%w: the role %q is not admin or read", ErrSignerCase, c.Role)
+	}
+	// The decoder refuses a held tenant that is no tenant ID before it reads the request, so a case with one would test
+	// that refusal and not the case's own.
+	for _, tenant := range c.HeldTenants.All() {
+		if !names.ValidTenant(tenant) {
+			return fmt.Errorf("%w: the held tenant %q is not a tenant ID", ErrSignerCase, tenant)
+		}
 	}
 	return nil
 }

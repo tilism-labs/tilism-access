@@ -5,9 +5,9 @@
 //! trust a key and a CA by their encoding. A key entry is matched to an admin, break-glass or agent key by identity, as
 //! Go's `secretOf`, because a revoked key takes its FIDO twin with it.
 
-use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
+use super::class::{Classes, Universe};
 use super::{CarryFault, Held};
 use crate::document::CERT_KIND;
 use crate::names::RevocationScope;
@@ -327,17 +327,24 @@ impl<'a> Judge<'a> {
         }
     }
 
-    /// Whether `signers` signatures support a record: its role may revoke every entry, and it has the signatures that
-    /// its most demanding entry needs (Go's `scope.holds`). Only an owner record's verdict reads it, since another
-    /// role's entries each need 1.
-    #[must_use]
-    pub(crate) fn holds(&self, record: &Record<HeldRole>, signers: usize) -> bool {
-        record
-            .add
-            .iter()
-            .try_fold(1, |need, entry| {
-                self.check(&record.role, &entry.shape)
-                    .map(|own| need.max(own))
+    /// Whether `signers` signatures support `held`'s record, whose entries have `classes`: its role may revoke every
+    /// entry, and it has the signatures that its most demanding entry needs (Go's `scope.holds`). Only an owner
+    /// record's verdict reads it, since another role's entries each need 1.
+    pub(super) fn holds_in(&self, held: &Held, classes: &Classes<'_>, signers: usize) -> bool {
+        self.holds_shapes(&held.record.role, classes.shapes.iter().copied(), signers)
+    }
+
+    /// [`Judge::holds_in`] of a record of `role` whose entries are `shapes`, 1 of each class or all of them.
+    fn holds_shapes<'s>(
+        &self,
+        role: &HeldRole,
+        shapes: impl IntoIterator<Item = &'s Shape>,
+        signers: usize,
+    ) -> bool {
+        shapes
+            .into_iter()
+            .try_fold(1, |need, shape| {
+                self.check(role, shape).map(|own| need.max(own))
             })
             .is_ok_and(|need| signers >= need)
     }
@@ -346,6 +353,19 @@ impl<'a> Judge<'a> {
     /// owner record that they do not support is refused (Go's `scope.counted`).
     #[must_use]
     pub fn counted(&self, held: &Held) -> Counted {
+        self.counted_shapes(held, shapes(&held.record.add))
+    }
+
+    /// [`Judge::counted`] of `held` by 1 entry of each class of its entries.
+    pub(super) fn counted_in(&self, held: &Held, classes: &Classes<'_>) -> Counted {
+        self.counted_shapes(held, classes.shapes.iter().copied())
+    }
+
+    fn counted_shapes<'s>(
+        &self,
+        held: &Held,
+        shapes: impl IntoIterator<Item = &'s Shape>,
+    ) -> Counted {
         let role = &held.record.role;
         let signers = held
             .signers
@@ -356,7 +376,7 @@ impl<'a> Judge<'a> {
             .len();
         Counted {
             signers,
-            refused: *role == HeldRole::Owner && !self.holds(&held.record, signers),
+            refused: *role == HeldRole::Owner && !self.holds_shapes(role, shapes, signers),
         }
     }
 
@@ -364,7 +384,45 @@ impl<'a> Judge<'a> {
     /// (revocation.md, "Retires"; Go's `slot` price).
     #[must_use]
     pub(super) fn price(&self, target: &Record<HeldRole>) -> usize {
-        most_needed(&target.add, |shape| self.need(shape))
+        most_needed(shapes(&target.add), |shape| self.need(shape))
+    }
+
+    /// [`Judge::price`] of a target whose entries have `classes`.
+    pub(super) fn price_in(&self, classes: &Classes<'_>) -> usize {
+        most_needed(classes.shapes.iter().copied(), |shape| self.need(shape))
+    }
+
+    /// Whether a retire with `named` signatures retires `target`, whose entries have `classes` (Go's
+    /// `slot.retiredBy`).
+    pub(super) fn retired_by(&self, target: &Held, classes: &Classes<'_>, named: usize) -> bool {
+        self.pays(named, &target.record, || self.price_in(classes))
+    }
+
+    /// Whether a retire in a record that the document counted as `retirer` ends `target` wherever it applies: the
+    /// record is supported, and its signatures pay the target's price (Go's `scope.retires`).
+    pub(super) fn retires(&self, retirer: Counted, target: &Held, classes: &Classes<'_>) -> bool {
+        !retirer.refused && self.retired_by(target, classes, retirer.signers)
+    }
+
+    /// Whether a retire with `named` signatures retires `target` (Go's `slot.retiredBy`): the target holds no retire,
+    /// and `named` pays its `price`. No price is above the threshold, so `price` is read only when `named` is below it.
+    fn pays(&self, named: usize, target: &Record<HeldRole>, price: impl FnOnce() -> usize) -> bool {
+        named > 0 && target.retire.is_empty() && (named >= self.threshold || named >= price())
+    }
+
+    /// Adds to `universe` every value of an entry that this judge reads in a set, so that [`Classes`] built by the
+    /// universe of a run's judges are what this judge reads alike.
+    pub(super) fn widen(&self, universe: &mut Universe<'a>) {
+        let cas = self.admins.iter().chain(self.delegate_cas.keys());
+        universe.cas.extend(self.routine.iter().chain(cas).copied());
+        let keys = self.admin_ids.iter().chain(&self.break_glass_ids);
+        universe.keys.extend(keys.chain(&self.agent_ids).copied());
+        universe
+            .principals
+            .extend(self.admin_principals.iter().copied());
+        let accounts = self.root_account.iter().chain(&self.break_glass_account);
+        universe.accounts.extend(accounts.copied());
+        universe.ids.extend(self.agent_names.iter().copied());
     }
 
     /// The threshold that an entry on admin access needs, at least 1, which is the most that [`Judge::need`] gives.
@@ -380,38 +438,59 @@ impl<'a> Judge<'a> {
     /// alone (carryrun.go:357-362).
     #[must_use]
     pub fn retired_ids<'h>(&self, held: &'h [Held]) -> HashSet<&'h str> {
-        let by_id = held.iter().map(|held| (held.id.as_str(), held)).collect();
-        let retirers = Retirer::all(held.iter(), &by_id);
-        self.retired_among(&retirers, |target| self.price(&target.record))
+        let by_id: HashMap<&str, &Held> =
+            held.iter().map(|held| (held.id.as_str(), held)).collect();
+        let at: HashMap<&str, usize> = held
+            .iter()
+            .enumerate()
+            .map(|(at, held)| (held.id.as_str(), at))
+            .collect();
+        let named = Retirer::all(held.iter(), &by_id)
+            .into_iter()
+            .map(|retirer| Named::of(&retirer, |target| at.get(target.id.as_str()).copied()))
+            .collect::<Vec<_>>();
+        let walk = Walk {
+            counted: &|held| self.counted(held),
+            price: &|target| self.price(&target.record),
+        };
+        let retired = self.retired_among(&named, held.len(), &walk);
+        retired.into_iter().map(|at| held[at].id.as_str()).collect()
     }
 
-    /// [`Judge::retired_ids`] of the records that `retirers` name, with `price` as what a retire of each costs by the
-    /// document, so that it reads only the retires of a held record and no target's entries more than `price` does.
-    fn retired_among<'h>(
+    /// The positions, among `count`, of the targets of `named` that [`Judge::retired_ids`] holds, each record read by
+    /// `walk`. It reads each retirer and each target once, keeps nothing by ID, and keeps no target that the caller
+    /// left out of `named`.
+    pub(super) fn retired_among<'h>(
         &self,
-        retirers: &[Retirer<'h>],
-        price: impl Fn(&'h Held) -> usize,
-    ) -> HashSet<&'h str> {
-        let mut named: HashMap<&str, (&Held, usize)> = HashMap::new();
-        let applying = retirers
+        named: &[Named<'h>],
+        count: usize,
+        walk: &Walk<'_, 'h>,
+    ) -> Vec<usize> {
+        let mut most = vec![0; count];
+        let mut reached = Vec::new();
+        let applying = named
             .iter()
-            .filter(|retirer| self.applies(&retirer.held.record));
+            .filter(|retirer| !retirer.targets.is_empty() && self.applies(&retirer.held.record));
         for retirer in applying {
-            let counted = self.counted(retirer.held);
-            if counted.refused {
+            let counted = (walk.counted)(retirer.held);
+            // A retire with no signature retires nothing, so it is as if it named nothing.
+            if counted.refused || counted.signers == 0 {
                 continue;
             }
-            for &target in &retirer.targets {
-                let most = &mut named.entry(target.id.as_str()).or_insert((target, 0)).1;
-                *most = (*most).max(counted.signers);
+            for &(at, target) in &retirer.targets {
+                if most[at] == 0 {
+                    reached.push((at, target));
+                }
+                most[at] = most[at].max(counted.signers);
             }
         }
-        named
-            .into_values()
-            .filter(|&(target, most)| {
-                self.applies(&target.record) && pays(most, &target.record, || price(target))
+        reached
+            .into_iter()
+            .filter(|&(at, target)| {
+                self.applies(&target.record)
+                    && self.pays(most[at], &target.record, || (walk.price)(target))
             })
-            .map(|(target, _)| target.id.as_str())
+            .map(|(at, _)| at)
             .collect()
     }
 
@@ -421,18 +500,42 @@ impl<'a> Judge<'a> {
     }
 }
 
-/// The most that any of `entries` needs by `need`, and at least 1.
-pub(super) fn most_needed(entries: &[Entry], need: impl Fn(&Shape) -> usize) -> usize {
-    entries
-        .iter()
-        .map(|entry| need(&entry.shape))
-        .fold(1, usize::max)
+/// The shapes of `entries`.
+fn shapes(entries: &[Entry]) -> impl Iterator<Item = &Shape> {
+    entries.iter().map(|entry| &entry.shape)
 }
 
-/// Whether a retire with `named` signatures retires `target` (Go's `slot.retiredBy`): the target holds no retire, and
-/// `named` pays its `price`, which is read only when the rest holds.
-fn pays(named: usize, target: &Record<HeldRole>, price: impl FnOnce() -> usize) -> bool {
-    named > 0 && target.retire.is_empty() && named >= price()
+/// The most that any of `shapes` needs by `need`, and at least 1.
+pub(super) fn most_needed<'s>(
+    shapes: impl IntoIterator<Item = &'s Shape>,
+    need: impl Fn(&Shape) -> usize,
+) -> usize {
+    shapes.into_iter().map(need).fold(1, usize::max)
+}
+
+/// How [`Judge::retired_among`] reads a record: what a retirer's signatures count for, and what a target costs.
+pub(super) struct Walk<'w, 'h> {
+    pub(super) counted: &'w dyn Fn(&'h Held) -> Counted,
+    pub(super) price: &'w dyn Fn(&'h Held) -> usize,
+}
+
+/// A [`Retirer`] with only the targets that a caller asks about, each with its position in the caller's numbering.
+pub(super) struct Named<'h> {
+    pub(super) held: &'h Held,
+    pub(super) targets: Vec<(usize, &'h Held)>,
+}
+
+impl<'h> Named<'h> {
+    /// `retirer` with each target that `at` numbers.
+    pub(super) fn of(retirer: &Retirer<'h>, at: impl Fn(&Held) -> Option<usize>) -> Self {
+        let targets = retirer.targets.iter();
+        Self {
+            held: retirer.held,
+            targets: targets
+                .filter_map(|&target| Some((at(target)?, target)))
+                .collect(),
+        }
+    }
 }
 
 /// A record whose retires name records that the caller holds, with each of those once, in the order that its retires
@@ -463,50 +566,6 @@ impl<'h> Retirer<'h> {
                 (!targets.is_empty()).then_some(Self { held, targets })
             })
             .collect()
-    }
-}
-
-/// A [`Judge`] with the price of each target that it has read, by the target's ID, so that a target's entries are read
-/// once for each document however many retires and records name it.
-#[derive(Debug)]
-pub(super) struct Priced<'a> {
-    pub(super) judge: Judge<'a>,
-    prices: RefCell<HashMap<&'a str, usize>>,
-}
-
-impl<'a> Priced<'a> {
-    pub(super) fn new(judge: Judge<'a>) -> Self {
-        Self {
-            judge,
-            prices: RefCell::new(HashMap::new()),
-        }
-    }
-
-    /// [`Judge::price`] of `target`.
-    pub(super) fn price(&self, target: &'a Held) -> usize {
-        let cached = self.prices.borrow().get(target.id.as_str()).copied();
-        cached.unwrap_or_else(|| {
-            let price = self.judge.price(&target.record);
-            self.prices.borrow_mut().insert(target.id.as_str(), price);
-            price
-        })
-    }
-
-    /// Whether a retire with `named` signatures retires `target` (Go's `slot.retiredBy`).
-    pub(super) fn retired_by(&self, target: &'a Held, named: usize) -> bool {
-        pays(named, &target.record, || self.price(target))
-    }
-
-    /// Whether a retire in a record that the document counted as `retirer` ends `target` wherever it applies: the
-    /// record is supported, and its signatures pay the target's price (Go's `scope.retires`).
-    pub(super) fn retires(&self, retirer: Counted, target: &'a Held) -> bool {
-        !retirer.refused && self.retired_by(target, retirer.signers)
-    }
-
-    /// [`Judge::retired_ids`] of the targets of `retirers`, at the prices that this judge has read.
-    pub(super) fn retired_ids(&self, retirers: &[Retirer<'a>]) -> HashSet<&'a str> {
-        self.judge
-            .retired_among(retirers, |target| self.price(target))
     }
 }
 

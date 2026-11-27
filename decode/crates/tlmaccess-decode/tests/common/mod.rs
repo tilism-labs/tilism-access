@@ -13,7 +13,7 @@ use std::sync::Arc;
 use sha2::{Digest, Sha256};
 use tlmaccess_decode::canonical::{Field, Limits, Object, Reason, Schema, read};
 use tlmaccess_decode::follow::{Baseline, Origin, Verdict, follow};
-use tlmaccess_decode::{BundleHead, BundleStore, KeyLine, PolicyHead};
+use tlmaccess_decode::{BundleHead, BundleStore, Description, KeyLine, PolicyHead};
 
 const STR: Schema = Schema::Str;
 const UINT: Schema = Schema::Uint;
@@ -333,4 +333,44 @@ pub fn held_bases(head: PolicyHead, bases: &[u8]) -> Arc<dyn BundleStore> {
             .find(|(name, _)| name == server)
             .map(|(_, head)| head.clone()))
     })
+}
+
+/// Whether `word`, lower case, is one that no approval says, because the apps show the decoder's text unchanged and
+/// keep them off every screen: a policy is applied and never published, and the owner is never told of a head. A
+/// "publish" is banned at the start of a word, such as "published", and a "head" only as a whole word or its plural,
+/// so that "headline" passes.
+pub fn is_banned(word: &str) -> bool {
+    word.starts_with("publish") || word == "head" || word == "heads"
+}
+
+/// Whether the reason, kind, every headline, change and every detail of `description` are free of the banned words (see
+/// [`is_banned`]), whatever their case.
+///
+/// It scans the whole text, escaped document values included, since it can't tell them from the decoder's fixed text.
+/// So the names of the corpus hold neither word: no tenant, server, label or key comment of its documents is
+/// "publish...", "head" or "heads", and a corpus case that adds one fails here for the document's words.
+///
+/// No corpus case reaches the floor's headline (revocation.md, "What the owner's tool does"), so the test of
+/// `sign_publish_records.rs` that builds a request past the floor holds it here.
+pub fn hold_plain_words(description: &Description) -> Result<(), String> {
+    let texts = [description.reason(), description.kind()]
+        .into_iter()
+        .chain(description.headlines())
+        .chain(description.change())
+        .chain(
+            description
+                .details()
+                .iter()
+                .flat_map(|detail| [detail.label(), detail.value()]),
+        );
+    for text in texts {
+        let lowered = text.to_lowercase();
+        let found = lowered
+            .split(|c: char| !c.is_alphanumeric())
+            .find(|word| is_banned(word));
+        if let Some(word) = found {
+            return Err(format!("an approval says {word:?}: {text}"));
+        }
+    }
+    Ok(())
 }
