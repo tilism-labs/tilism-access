@@ -83,6 +83,10 @@ type Publisher struct {
 	maxChangeOverride  int64
 	reportWaitOverride time.Duration
 	sleepOverride      func(context.Context, time.Duration) error
+	// report collects the servers that the grants documents of a [Publisher.PublishApp] run reached or were refused by, and is
+	// nil for every other publish. It is a pointer so that every copy of the Publisher shares it.
+	report                *appReport
+	afterClassifyOverride func()
 }
 
 func (p Publisher) waiter() coordinator.Waiter {
@@ -127,6 +131,8 @@ type plan struct {
 	read         coordinator.Signer
 	tokenRefused string
 	enrolling    *enrolling
+	head         policydoc.Parsed
+	expired      bool
 }
 
 // compiled is what a plan has the owner confirm and the gate sign. The grants have no host certificate yet, because a
@@ -175,22 +181,8 @@ func (p Publisher) PublishWithHashes(ctx context.Context) (hashes map[string]str
 		if err != nil {
 			return err
 		}
-		// A first publish makes no seal key that this CLI holds; that joins in the next publish as its only change
-		// ([Publisher.gainSealKey]). A signer helper's seal key is written in the first policy, because the helper refuses a
-		// first publish without it.
-		var pl plan
-		if later {
-			if err = p.postUnposted(ctx, paths, service, s); err != nil {
-				return err
-			}
-			var adopted bool
-			if pl, adopted, err = p.laterPlan(ctx, paths, service, s, nil, nil); err != nil || adopted {
-				return err
-			}
-			if err = p.sendHeld(ctx, service, paths, s, pl.read, pl.call); err != nil {
-				return err
-			}
-		} else if pl, err = p.firstPlan(ctx, paths, service, s); err != nil {
+		pl, adopted, err := p.readyPlan(ctx, paths, service, s, later)
+		if err != nil || adopted {
 			return err
 		}
 		file := filepath.Join(paths.Owner, localstate.PendingPublishFile)
@@ -219,6 +211,23 @@ func laterState(s keys.State) (later bool, err error) {
 		return false, keys.ErrBackupWaiting
 	}
 	return false, s.CheckRecoveryKeys()
+}
+
+// readyPlan runs before anything is compiled: a later publish posts the revocations that the service has no verdict on,
+// follows the head and sends the held documents, and a first publish makes its plan. adopted is a kept pair that was the head,
+// which is recorded, and the publish is over.
+func (p Publisher) readyPlan(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, later bool) (pl plan, adopted bool, err error) {
+	if !later {
+		pl, err = p.firstPlan(ctx, paths, service, s)
+		return pl, false, err
+	}
+	if err = p.postUnposted(ctx, paths, service, s); err != nil {
+		return plan{}, false, err
+	}
+	if pl, adopted, err = p.laterPlan(ctx, paths, service, s, nil, nil); err != nil || adopted {
+		return plan{}, adopted, err
+	}
+	return pl, false, p.sendHeld(ctx, service, paths, s, pl.read, pl.call)
 }
 
 // send uploads pub's policy and then its grants documents, and returns the hash that the service took each document as.

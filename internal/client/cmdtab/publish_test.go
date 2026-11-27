@@ -19,6 +19,11 @@ func TestPublishRefusesWhatItCannotUseBeforeItReadsTheOwnerState(t *testing.T) {
 		{"an operand", []string{"publish", "policy.yaml"}, "takes no arguments"},
 		{"a life that is no duration", []string{"publish", "--policy-life", "soon"}, "--policy-life takes a duration of at least 24h"},
 		{"a life below the floor", []string{"publish", "--policy-life", "23h"}, "--policy-life takes a duration of at least 24h"},
+		{"--change without --json", []string{"publish", "--change", "k-1"}, "--change comes only with --json"},
+		{"2 --change", []string{"publish", "--json", "--change", "k-1", "--change", "k-2"}, "--change comes at most once"},
+		{"an empty --change", []string{"publish", "--json", "--change", ""}, "an empty one names none"},
+		{"--json with --policy-life", []string{"publish", "--json", "--policy-life", "48h"}, "--policy-life is the terminal's"},
+		{"--json with --republish", []string{"publish", "--json", "--republish"}, "--republish with --json is not built yet"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

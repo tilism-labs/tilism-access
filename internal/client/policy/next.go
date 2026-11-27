@@ -28,15 +28,30 @@ func NextSources(s keys.State, head policydoc.Doc, headHash string, now time.Tim
 			admin = append(admin, policydoc.AdminKey{Key: k.Pub, Label: k.Label, Kind: k.Kind})
 		}
 	}
+	src := followingHead(s, head, headHash, now, life)
+	src.AdminKeys, src.AdminThreshold, src.ReadKeys = policydoc.NewList(admin...), cmp.Or(s.Require, head.AdminThreshold), nextReadKeys(s, head.ReadKeys, removed)
+	return src
+}
+
+func followingHead(s keys.State, head policydoc.Doc, headHash string, now time.Time, life time.Duration) Sources {
 	// The console URL is [Carried]'s alone, so that [Sources.Services] holds no second copy of it for [Sources.setOn] to overwrite.
 	services := head.Services
 	services.ConsoleURL = ""
 	return Sources{
 		Tenant: s.Tenant, Version: head.Version + 1, Previous: headHash, Expires: now.Add(life).Unix(),
-		AdminKeys: policydoc.NewList(admin...), AdminThreshold: cmp.Or(s.Require, head.AdminThreshold), ReadKeys: nextReadKeys(s, head.ReadKeys, removed),
 		RoutineCA: head.RoutineCA, RoutineCAOperator: head.RoutineCAOperator, CAHost: head.CAHost, Services: services,
 		Carried: carriedFrom(head),
 	}
+}
+
+// SealOnlySources are the sources of the policy that follows head and only adds this device's seal key ([WithOwnSealKey]).
+// Nothing that the owner state stages, marks or requires reaches it, because the publish of a seal key carries that 1 change
+// alone.
+func SealOnlySources(s keys.State, head policydoc.Doc, headHash string, now time.Time, life time.Duration) Sources {
+	src := followingHead(s, head, headHash, now, life)
+	src.AdminKeys, src.AdminThreshold, src.ReadKeys = head.AdminKeys, head.AdminThreshold, WithOwnSealKey(head.ReadKeys, s)
+	src.NarrowingKey, src.SyncKeys = head.NarrowingKey, head.SyncKeys
+	return src
 }
 
 func nextReadKeys(s keys.State, head policydoc.List[policydoc.ReadKey], removed map[string]bool) policydoc.List[policydoc.ReadKey] {

@@ -29,5 +29,5 @@ func (p Publisher) gainSealKey(ctx context.Context, paths localstate.Paths, s *k
 		say(p.Admin.Err, "Warning: this device could not get its seal key, so this publish has nothing to send, and the next publish tries again. Until a publish carries it, this device makes no invite: %v\n", err)
 		return false
 	}
-	return s.SealKeyDiffers(head)
+	return s.SealKeyStaged(head)
 }

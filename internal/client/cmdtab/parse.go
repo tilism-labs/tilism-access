@@ -190,6 +190,9 @@ func (p *parsed) set(f Flag, vals []string) {
 	case "quiet":
 		p.call.Quiet = true
 	default:
+		if _, again := p.call.flags[f.Name]; again {
+			p.call.repeated = append(p.call.repeated, f.Name)
+		}
 		p.call.flags[f.Name] = vals
 	}
 }

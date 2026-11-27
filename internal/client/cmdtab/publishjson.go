@@ -1,0 +1,110 @@
+package cmdtab
+
+import (
+	"context"
+	"errors"
+
+	"github.com/tilism-labs/tilism-access/internal/client/jsondoc"
+	"github.com/tilism-labs/tilism-access/internal/client/keys"
+	"github.com/tilism-labs/tilism-access/internal/client/publish"
+)
+
+// publishVersion is the `v` of `publish --json`. A change to a key, a type or a meaning of it is the next version.
+const publishVersion = 1
+
+// publishDoc is the document that `publish --json` prints. Every key is always present and every list is `[]` and never null.
+type publishDoc struct {
+	V          int             `json:"v"`
+	Changes    []publishChange `json:"changes"`
+	Policy     *statusPolicy   `json:"policy"`
+	PostedTo   []string        `json:"posted_to"`
+	Refused    []string        `json:"refused"`
+	WaitingFor []string        `json:"waiting_for"`
+}
+
+type publishChange struct {
+	ChangeID  string  `json:"change_id"`
+	Kind      string  `json:"kind"`
+	Label     *string `json:"label"`
+	Threshold *uint64 `json:"threshold"`
+}
+
+func newPublishDoc(r publish.AppResult) publishDoc {
+	doc := publishDoc{V: publishVersion, Changes: make([]publishChange, 0, len(r.Changes)), PostedTo: nonNil(r.PostedTo), Refused: nonNil(r.Refused), WaitingFor: []string{}}
+	for _, c := range r.Changes {
+		doc.Changes = append(doc.Changes, newPublishChange(c))
+	}
+	if r.Policy != nil {
+		doc.Policy = &statusPolicy{Version: r.Policy.Version, Hash: r.Policy.Hash}
+	}
+	if r.Waiting != "" {
+		doc.WaitingFor = []string{r.Waiting}
+	}
+	return doc
+}
+
+func newPublishChange(c keys.StagedChange) publishChange {
+	out := publishChange{ChangeID: c.ID, Kind: c.Kind}
+	if c.Label != "" {
+		out.Label = &c.Label
+	}
+	if c.Threshold != 0 {
+		out.Threshold = &c.Threshold
+	}
+	return out
+}
+
+func nonNil(list []string) []string {
+	if list == nil {
+		return []string{}
+	}
+	return list
+}
+
+// publishJSON refuses the flags that its form can't take as a usage error before it opens anything, and prints the document in 1
+// write after the run has finished, so that an error leaves stdout empty. A run that ends at a wait that the app answers is exit
+// 3.
+func publishJSON(ctx context.Context, c *Call) error {
+	return publishJSONWith(ctx, c, func(ctx context.Context, change string) (publish.AppResult, error) {
+		return publish.Publisher{Admin: c.adminFor(), Life: publish.DefaultLife}.PublishApp(ctx, change)
+	})
+}
+
+func publishJSONWith(ctx context.Context, c *Call, run func(ctx context.Context, change string) (publish.AppResult, error)) error {
+	change, err := c.publishJSONFlags()
+	if err != nil {
+		return &ExitError{ExitUsage, err}
+	}
+	res, err := run(ctx, change)
+	if err != nil {
+		return err
+	}
+	if err := jsondoc.Write(c.Stdout, newPublishDoc(res)); err != nil {
+		return err
+	}
+	if res.Waiting != "" {
+		return &ExitError{Code: ExitLook}
+	}
+	return nil
+}
+
+// publishJSONFlags takes `--change` at most once and never `--policy-life` or `--republish`. It returns the ID, or "" for a
+// Force publish.
+func (c *Call) publishJSONFlags() (string, error) {
+	switch {
+	case c.Has("policy-life"):
+		return "", errors.New("--policy-life is the terminal's, so publish --json takes none")
+	case c.Has("republish"):
+		return "", errors.New("--republish with --json is not built yet")
+	case c.Repeated("change"):
+		return "", errors.New("--change comes at most once")
+	}
+	if !c.Has("change") {
+		return "", nil
+	}
+	// An empty ID is no ID, and it must not fall through to the Force publish of every staged change.
+	if given := c.Values("change"); len(given) > 0 && given[0] != "" {
+		return given[0], nil
+	}
+	return "", errors.New("--change takes the ID of a staged change, and an empty one names none")
+}

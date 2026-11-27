@@ -98,24 +98,29 @@ type Entry struct {
 type Table []Entry
 
 type Call struct {
-	Entry       *Entry
-	Table       Table
-	Modes       Set
-	Args        []string
-	Raw         []string
-	Machine     machine.Machine
-	Admin       keys.Admin
-	State       string
-	AgentDir    string
-	Quiet       bool
-	Stdin       io.Reader
-	Stdout      io.Writer
-	Stderr      io.Writer
-	flags       map[string][]string
+	Entry    *Entry
+	Table    Table
+	Modes    Set
+	Args     []string
+	Raw      []string
+	Machine  machine.Machine
+	Admin    keys.Admin
+	State    string
+	AgentDir string
+	Quiet    bool
+	Stdin    io.Reader
+	Stdout   io.Writer
+	Stderr   io.Writer
+	flags    map[string][]string
+	// repeated names each flag that was given again after its first time. [Call.Values] holds the last of a flag's values, so
+	// this is the only trace of the others.
+	repeated    []string
 	controlling func() bool
 }
 
 func (c *Call) Has(name string) bool { _, ok := c.flags[name]; return ok }
+
+func (c *Call) Repeated(name string) bool { return slices.Contains(c.repeated, name) }
 
 func (c *Call) Values(name string) []string { return c.flags[name] }
 

@@ -1,0 +1,95 @@
+package cmdtab
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/tilism-labs/tilism-access/internal/client/jsondoc/jsondoctest"
+	"github.com/tilism-labs/tilism-access/internal/client/keys"
+	"github.com/tilism-labs/tilism-access/internal/client/machine"
+	"github.com/tilism-labs/tilism-access/internal/client/publish"
+	"github.com/tilism-labs/tilism-access/internal/signer"
+)
+
+func TestPublishJSONMatchesTheExamplesOfJSONMd(t *testing.T) {
+	examples := jsondoctest.Examples(t, "`tilism publish --json [--change ID]`")
+	if len(examples) != 4 {
+		t.Fatalf("the publish --json section holds %d json examples, want the 4 of its steps", len(examples))
+	}
+	backup2 := keys.StagedChange{ID: "k-f25aaa477c7bab897cdcead8169a739d", Kind: keys.KindKeyAdd, Label: "backup-2"}
+	phone := keys.StagedChange{ID: "k-99d5b900d0abe2713dd4e786b21befa5", Kind: keys.KindKeyAdd, Label: "phone"}
+	threshold := keys.StagedChange{ID: "t-2", Kind: keys.KindThreshold, Threshold: 2}
+	v14 := &keys.Head{Version: 14, Hash: "sha256:187c698c306756806c09c7fb8241db4d7b60ddbb9c7a718946ab1e9d55f31526"}
+	v1 := &keys.Head{Version: 1, Hash: "sha256:bb2959bd3ddce640f5fbfa76b01132d7e0b0f50f95c7bfef24ec17fdc3614e7e"}
+	tests := []struct {
+		name    string
+		result  publish.AppResult
+		example int
+		code    int
+		err     error
+	}{
+		{"a published change", publish.AppResult{Changes: []keys.StagedChange{backup2}, Policy: v14, PostedTo: []string{"app1", "db1", "web1"}, Refused: []string{}}, 0, 0, nil},
+		{"other changes staged", publish.AppResult{Changes: []keys.StagedChange{backup2, phone, threshold}, Waiting: publish.WaitOtherChanges}, 1, ExitLook, nil},
+		{"a head that moved", publish.AppResult{Changes: []keys.StagedChange{backup2}, Waiting: "head-moved"}, 2, ExitLook, nil},
+		{"the first publish", publish.AppResult{Policy: v1}, 3, 0, nil},
+		{"a run that fails", publish.AppResult{Policy: v1}, -1, ExitFailed, errors.New("the helper refused")},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var out bytes.Buffer
+			c := &Call{Stdout: &out, flags: map[string][]string{"json": nil}}
+			err := publishJSONWith(t.Context(), c, func(context.Context, string) (publish.AppResult, error) { return tc.result, tc.err })
+			code := 0
+			var exit *ExitError
+			switch {
+			case errors.As(err, &exit):
+				code = exit.Code
+			case err != nil:
+				code = ExitFailed
+			}
+			want := ""
+			if tc.example >= 0 {
+				want = examples[tc.example]
+			}
+			if code != tc.code || out.String() != want {
+				t.Errorf("publish --json exited %d (%v) and printed\n%s\nwant exit %d and\n%s", code, err, out.String(), tc.code, want)
+			}
+		})
+	}
+}
+
+func TestPublishJSONGivesTheRunItsChange(t *testing.T) {
+	tests := []struct {
+		name  string
+		flags map[string][]string
+		want  string
+	}{
+		{"no --change", map[string][]string{"json": nil}, ""},
+		{"an ID", map[string][]string{"json": nil, "change": {"k-ab cd"}}, "k-ab cd"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var got string
+			c := &Call{Stdout: &bytes.Buffer{}, flags: tc.flags}
+			err := publishJSONWith(t.Context(), c, func(_ context.Context, change string) (publish.AppResult, error) {
+				got = change
+				return publish.AppResult{}, nil
+			})
+			if err != nil || got != tc.want {
+				t.Errorf("the run got the change %q (%v), want %q", got, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestPublishWithNoJSONIsRefusedInACall(t *testing.T) {
+	call := signer.WithCallbacks(t.Context(), func([]string, []byte) ([]byte, []byte, int, error) { return nil, nil, 1, nil }, nil)
+	var out, errOut bytes.Buffer
+	env := Env{Machine: machine.New(func(string) string { return "" }), Stdout: &out, Stderr: &errOut}
+	code := Dispatch(call, Commands(), env, []string{"publish"})
+	if code != ExitUsage || out.Len() != 0 || !bytes.Contains(errOut.Bytes(), []byte("needs a terminal")) {
+		t.Errorf("publish in a call exited %d with stdout %q and stderr %q, want a usage error that says it needs a terminal", code, out.String(), errOut.String())
+	}
+}

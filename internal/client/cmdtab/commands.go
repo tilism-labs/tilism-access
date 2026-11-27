@@ -52,8 +52,10 @@ func Commands() Table {
 			Flags: []Flag{
 				{Name: "policy-life", Kind: String, Value: "D", Help: "how long the policy lives, at least 24h, such as 8760h, which is the default (365 days)"},
 				{Name: "republish", Kind: Bool, Help: "sign a policy that changes nothing as a new version, for a new expiry"},
+				{Name: "change", Kind: String, Value: "ID", Help: "with --json, publish only the staged change with this change_id"},
 			},
-			Example: "tilism publish", Handler: publishHandler},
+			Output:  "publish --json (cmd/tilism/JSON.md)",
+			Example: "tilism publish", InCall: true, Handler: publishHandler},
 		{Name: "login", Sets: Owner, Summary: "get the owner certificate and write the ssh config",
 			Flags:   []Flag{{Name: "hours", Kind: Int, Value: "N", Help: "how long the login lasts, 1 to 12 hours, 12 by default"}},
 			Example: "tilism login", Handler: loginHandler},

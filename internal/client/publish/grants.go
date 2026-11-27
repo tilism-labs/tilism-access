@@ -419,6 +419,7 @@ func (p Publisher) sendGrants(ctx context.Context, service *svc.Service, paths l
 		hash, err := p.sendOne(ctx, service, paths, s, g, doc.Version, advice, sign)
 		var refusal *refusedUpload
 		if errors.As(err, &refusal) {
+			p.report.refuse(g.server)
 			p.dropGrants(paths, []signedGrants{g})
 			err = refusedGrants(g, refusal.why, advice)
 		}
@@ -493,6 +494,7 @@ func (p Publisher) sendHeld(ctx context.Context, service *svc.Service, paths loc
 			_, err = p.sendOne(ctx, service, paths, s, g, head.Version, "Run tilism publish again to send it", sign)
 			var refusal *refusedUpload
 			if errors.As(err, &refusal) {
+				p.report.refuse(server)
 				say(p.Admin.Err, "the coordination service refused version %d of the grants document of %s, which this device holds and may have pushed: %s. The host may be on a document the service lacks; tilism status shows it.\n", g.version, server, refusal.why)
 				break
 			}
@@ -582,9 +584,10 @@ func (p Publisher) behind(notes []string) error {
 	return fmt.Errorf("the policy is published, and %d of its servers got no grants document with it. %s", len(notes), resendAdvice)
 }
 
-// sendOne uploads 1 grants document and records it as the floor of its server's chain once the service has it; only STORED
-// and DUPLICATE count, and the answered hash must be the document's own. A refusal is returned as a [*refusedUpload] and the
-// held copy is left, because whether to drop it depends on whose document it is.
+// sendOne uploads 1 grants document and records it as the floor of its server's chain once the service has it; only STORED and
+// DUPLICATE count, and the answered hash must be the document's own. A refusal is returned as a [*refusedUpload] and the held
+// copy is left, because whether to drop it depends on whose document it is. It is the 1 place where a grants document lands, so
+// it is where the app form's `posted_to` is collected ([appReport]).
 func (p Publisher) sendOne(ctx context.Context, service *svc.Service, paths localstate.Paths, s *keys.State, g signedGrants, policyVersion uint64, advice string, sign coordinator.Signer) (string, error) {
 	resp, err := coordinator.PublishGrants(ctx, p.waiter(), service, s.Tenant, sign, g.req)
 	switch {
@@ -601,6 +604,7 @@ func (p Publisher) sendOne(ctx context.Context, service *svc.Service, paths loca
 	if resp.GetHash() != g.hash {
 		return "", fmt.Errorf("the coordination service answered another hash than the document's for the grants document of %s, and nothing is recorded. %s", g.server, advice)
 	}
+	p.report.post(g.server)
 	s.AcceptedGrants(g.server, keys.GrantsFloor{Version: g.version, Hash: g.hash, Policy: policyVersion}, nil)
 	if err := keys.Save(paths.Owner, *s); err != nil {
 		return "", fmt.Errorf("the coordination service holds the grants document of %s, and this device could not record it: %w", g.server, err)

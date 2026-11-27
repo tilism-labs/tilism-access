@@ -2,6 +2,7 @@ package policy
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/tilism-labs/tilism-access/internal/rootgroups"
@@ -81,6 +82,28 @@ func Compile(f File, s Sources) (policydoc.Doc, []byte, error) {
 		return policydoc.Doc{}, nil, err
 	}
 	return doc, raw, nil
+}
+
+// ErrHeadRefused is a head that the compile of its own file refuses, as a head that an older build made may be when a rule
+// has tightened since. No policy is made from the head.
+var ErrHeadRefused = errors.New("policy: the head policy's own file has errors")
+
+// CompileHead is [CompileData] for a policy made from head and not from policy.yaml, so a publish that carries only what src
+// changes is made from the head the owner verified. The 1 error finding of the grants is [ErrHeadRefused]; warnings never
+// stop it, since the head was signed with them.
+func CompileHead(head policydoc.Doc, src Sources, heads map[string]Head) (Compiled, error) {
+	f := fileOf(head)
+	doc, raw, err := Compile(f, src)
+	if err != nil {
+		return Compiled{}, err
+	}
+	grants, found := CompileGrants(f, doc, heads)
+	for _, finding := range found {
+		if !finding.Warning {
+			return Compiled{}, fmt.Errorf("%w: %s", ErrHeadRefused, finding.Message)
+		}
+	}
+	return Compiled{Doc: doc, Raw: raw, Grants: grants}, nil
 }
 
 var reasons = []struct {

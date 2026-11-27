@@ -8,6 +8,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/policy"
 	"github.com/tilism-labs/tilism-access/internal/client/publish"
+	"github.com/tilism-labs/tilism-access/internal/signer"
 )
 
 // checkHandler runs only the static tier, which --offline asks for, and --dismiss ROLE CMD runs no check. The exit code is 1
@@ -66,11 +67,20 @@ func checkHandler(_ context.Context, c *Call) error {
 	return nil
 }
 
-// publishHandler exits 4 for a change that waits for more admin keys and prints nothing more, because publish has told the
-// owner what it waits for.
+// publishHandler runs only its --json form ([publishJSON]) in a call into the app, because the terminal form asks a question.
+// A change that waits for more admin keys is exit 4 and prints nothing more, because publish has told the owner what it waits
+// for.
 func publishHandler(ctx context.Context, c *Call) error {
 	if len(c.Args) > 0 {
 		return &ExitError{ExitUsage, errors.New("publish takes no arguments. Run tilism help publish for its form")}
+	}
+	switch {
+	case c.Has("json"):
+		return publishJSON(ctx, c)
+	case signer.InProcess(ctx):
+		return &ExitError{ExitUsage, errors.New("publish asks you to confirm what it signs, which needs a terminal, and a call into the app has none. Run it with --json")}
+	case c.Has("change"):
+		return &ExitError{ExitUsage, errors.New("--change comes only with --json")}
 	}
 	life := publish.DefaultLife
 	if v := c.Values("policy-life"); len(v) == 1 {

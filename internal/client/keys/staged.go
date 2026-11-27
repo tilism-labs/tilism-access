@@ -65,8 +65,8 @@ func prefixed(prefix, line string) (string, error) {
 
 func ThresholdChangeID(n uint64) string { return "t-" + strconv.FormatUint(n, 10) }
 
-// ErrDuplicateChange is a state that names 1 change twice, such as 2 entries with 1 ID or 2 marks of 1 key under 2 spellings
-// that hash to 2 IDs. A run could not tell which it signs.
+// ErrDuplicateChange is a state that names 1 change twice, such as 2 entries with 1 ID, 2 staged twins of 1 security key, or a
+// staged sk admin key beside the plain read key on the same point. A run could not tell which it signs.
 var ErrDuplicateChange = errors.New("the owner state stages 1 change twice")
 
 var errNoReadKeyDevice = errors.New("keys: the staged read key has no admin key on this device to name its device")

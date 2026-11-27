@@ -2,6 +2,9 @@ package policy
 
 import (
 	"bytes"
+	"crypto/ecdh"
+	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"slices"
 	"strings"
@@ -56,6 +59,46 @@ func TestNextSourcesCarriesTheStagedReadKeyOfARecoveredDevice(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestTheSealOnlyPolicyIsTheHeadWithTheSealKeyWhateverTheStateStages(t *testing.T) {
+	file, head := compileFile(t, "hosts: {web1: {}}\n", nil)
+	point, err := ecdh.P256().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seal := base64.StdEncoding.EncodeToString(point.PublicKey().Bytes())
+	s := keys.State{
+		Tenant: tenantA, ReadKey: keyN(t, 3), SealKey: seal, Require: 3,
+		Keys: []keys.Key{{Label: "tablet", Pub: keyN(t, 50), Kind: "software", Staged: true}},
+	}
+	now, previous := time.Unix(1_700_000_000, 0), "sha256:"+strings.Repeat("cd", 32)
+	sealed := head
+	sealed.ReadKeys = WithOwnSealKey(head.ReadKeys, s)
+	got, err := CompileHead(head, SealOnlySources(s, head, previous, now, time.Hour), nil)
+	if err != nil {
+		t.Fatalf("CompileHead: %v", err)
+	}
+	reads := readsOf(got.Doc.ReadKeys)
+	if only, err := Unchanged(sealed, got.Doc); err != nil || !only || got.Doc.Version != head.Version+1 || got.Doc.Previous != previous || len(got.Grants) != 1 || len(reads) == 0 || reads[0].SealKey != seal {
+		t.Errorf("the seal-only policy is the head with the seal key = %v (%v), version %d, previous %q, %d grants documents, want only the seal key added", only, err, got.Doc.Version, got.Doc.Previous, len(got.Grants))
+	}
+	_, next, err := Compile(file, NextSources(s, head, previous, now, time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if nextDoc := mustDraft(t, next); nextDoc.AdminKeys.Len() == head.AdminKeys.Len() {
+		t.Errorf("the next policy of the same state has %d admin keys, want the staged key beyond the head's %d", nextDoc.AdminKeys.Len(), head.AdminKeys.Len())
+	}
+}
+
+func mustDraft(t *testing.T, raw []byte) policydoc.Doc {
+	t.Helper()
+	draft, err := policydoc.ParseDraft(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return draft.DraftDoc()
 }
 
 func TestEditsBeyondKeysIgnoresTheFieldsThatTheHeadAndTheStateFill(t *testing.T) {
