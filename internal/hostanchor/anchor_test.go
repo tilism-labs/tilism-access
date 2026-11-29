@@ -44,7 +44,7 @@ func good(t *testing.T) Anchor {
 	return Anchor{Tenant: testTenant, Server: "web1", AdminKeys: []ssh.PublicKey{key(t, "a"), key(t, "b")}, Threshold: 2, Version: 7, Coordinator: coord}
 }
 
-func bigRoot(t *testing.T) (string, string) {
+func rootAtLeast(t *testing.T, size int) (string, string) {
 	t.Helper()
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -53,18 +53,33 @@ func bigRoot(t *testing.T) (string, string) {
 	now := time.Unix(1_900_000_000, 0)
 	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "test root"}, NotBefore: now,
 		NotAfter: now.Add(time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
-	for i := range 200 {
-		tmpl.DNSNames = append(tmpl.DNSNames, fmt.Sprintf("name-%03d.coordinator.example.com", i))
+	for i := 0; ; i++ {
+		der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, pub, priv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		root := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+		if len(root) < size {
+			tmpl.DNSNames = append(tmpl.DNSNames, fmt.Sprintf("name-%03d.coordinator.example.com", i))
+			continue
+		}
+		pin := svc.CAPin(der).String()
+		if _, err := svc.New("https://coordinator.example.com", pin, root, ""); err != nil || len(root) >= size+50 {
+			t.Fatalf("the root is %d bytes and svc says %v; want one of %d to %d that svc takes", len(root), err, size, size+49)
+		}
+		return root, pin
 	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, pub, priv)
-	if err != nil {
-		t.Fatal(err)
+}
+
+func withRoot(t *testing.T, size int) func(string) string {
+	return func(s string) string {
+		pem, pin := rootAtLeast(t, size)
+		quoted, err := json.Marshal(pem)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Replace(s, `"coordinator_pin":"`+testPin+`"`, `"coordinator_ca":`+string(quoted)+`,"coordinator_pin":"`+pin+`"`, 1)
 	}
-	root := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
-	if _, err := svc.New("https://coordinator.example.com", svc.CAPin(der).String(), root, ""); err != nil || len(root) <= MaxCA {
-		t.Fatalf("the root is %d bytes and svc says %v; want one over %d that svc takes", len(root), err, MaxCA)
-	}
-	return root, svc.CAPin(der).String()
 }
 
 func TestAnAnchorReadsBackAsItWasWritten(t *testing.T) {
@@ -105,14 +120,8 @@ func TestDecodeRefusesAnAnchorThatCannotEnrolAHost(t *testing.T) {
 			return strings.Replace(s, "https://coordinator.example.com", "http://coordinator.example.com", 1)
 		}},
 		{"a field that the format does not have", func(s string) string { return strings.Replace(s, `{`, `{"a":1,`, 1) }},
-		{"a coordinator root over 8 KiB that its pin names", func(s string) string {
-			pem, pin := bigRoot(t)
-			quoted, err := json.Marshal(pem)
-			if err != nil {
-				t.Fatal(err)
-			}
-			return strings.Replace(s, `"coordinator_pin":"`+testPin+`"`, `"coordinator_ca":`+string(quoted)+`,"coordinator_pin":"`+pin+`"`, 1)
-		}},
+		{"a coordinator root over 8 KiB that its pin names", withRoot(t, MaxCA+1)},
+		{"a coordinator root of 8,192 bytes or fewer that is over them as written", withRoot(t, MaxCA-100)},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			raw := c.change(encoded(t))

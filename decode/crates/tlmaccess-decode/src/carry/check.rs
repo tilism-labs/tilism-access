@@ -13,8 +13,8 @@ use crate::{KeyLine, KeyType};
 
 /// Holds `pairs`, the owner records that a `sign-publish` request asks the helper to sign, to the [`plan`] of `input`:
 /// the change drops a key that signs records, every record of `input` is a listed record or one that a listed retire
-/// names, both thresholds are 1 when there is a pair, and each pair is an owner record of the tenant with no `clear`
-/// and no `of`, with `add` or `retire` and not both, whose every entry and retire a listed record carries on the pair's
+/// names, both thresholds are 1 when there is a pair, and each pair is an owner record of the tenant
+/// with `add` or `retire` and not both, whose every entry and retire a listed record carries on the pair's
 /// scope. A tenant pair takes only an item of a tenant record that is carried at tenant scope, and a server pair an
 /// item carried on that server (revocation.md, "What the owner's tool does", step 5). No pairs is a pass.
 ///
@@ -124,7 +124,7 @@ fn names_every<'h>(holders: impl Iterator<Item = &'h Held>, records: &[Held]) ->
 /// A key line by what [`KeyLine::line`] writes, its type, wire form and comment, so it compares by text as in Go.
 type Line<'e> = (KeyType, &'e [u8], Option<&'e str>);
 
-/// What a pair names an item by: an entry by every field but `of`, as Go's `Target`, and a retire by its target. A
+/// What a pair names an item by: an entry by every field, as Go's `Target`, and a retire by its target. A
 /// describer that tells which items the pairs keep matches them by it, as the check does.
 #[derive(PartialEq, Eq, Hash)]
 pub(crate) enum Target<'e> {
@@ -202,7 +202,6 @@ impl<'a> Reach<'a> {
     }
 }
 
-const CLEAR_OR_OF: &str = "a record pair with clear or of, which no writer writes";
 const ADD_AND_RETIRE: &str = "a record pair with add and retire, which a carry never packs";
 
 /// Holds 1 pair to checks 3 and 4. A retire of a target that the request lacks is never carried, so `fits` refuses it.
@@ -217,7 +216,6 @@ fn check_pair(
         CarryFault::Invalid("a record pair that is not the owner's")
     } else if let Some(unsigned) = pair.unsigned() {
         CarryFault::Invalid(match unsigned {
-            Unsigned::Clear | Unsigned::Of => CLEAR_OR_OF,
             Unsigned::AddWithRetire => ADD_AND_RETIRE,
         })
     } else {

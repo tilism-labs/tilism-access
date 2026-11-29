@@ -18,9 +18,9 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"strings"
 	"time"
 
+	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/pkg/svc"
 )
 
@@ -176,12 +176,15 @@ func checkHandshakeRoot(pin svc.Pin, name string, cs tls.ConnectionState, at tim
 	if err := svc.CheckRoot(pin, root); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrPinMismatch, err)
 	}
-	// This refuses a root that a policy or a host's anchor could not hold, and the cap is theirs and not the pin's, so
-	// this is not a pin mismatch. JSON writes each line break of a PEM as the 2 bytes \n and escapes no other byte of
-	// it.
-	if p := rootPEM(root); len(p)+strings.Count(p, "\n") > maxRootWritten {
+	// This refuses a root that a policy or a host's anchor could not hold, measured as [rootPEM] written as JSON. The
+	// cap is theirs and not the pin's, so this is not a pin mismatch.
+	size, err := canon.WrittenLen(rootPEM(root))
+	if err != nil {
+		return nil, fmt.Errorf("pinned root: %w: %w", svc.ErrRootInvalid, err)
+	}
+	if size > maxRootWritten {
 		return nil, fmt.Errorf("pinned root: %w: %d bytes as written, over the %d that a policy's coordinator_root may hold",
-			svc.ErrRootInvalid, len(p)+strings.Count(p, "\n"), maxRootWritten)
+			svc.ErrRootInvalid, size, maxRootWritten)
 	}
 	// Verify also refuses an expired root, but only as a side effect of how Go's chain builder reports an anchor, so
 	// this check decides the outcome and names it ErrExpired.

@@ -59,13 +59,18 @@ func WouldKeep(ctx context.Context, trust KeptTrust, kept *hosts.KeptKeyDoc, doc
 	return nil
 }
 
-// keep is the record for next when resp says that the service holds it, and an error otherwise. The refusal in an error is
-// the schema's enum, so no text of the service reaches the owner through the verdict.
+// keep is the record for next when resp says that the service holds it, and an error otherwise. The refusal in an error is the
+// schema's enum, so no text of the service reaches the owner through the verdict. A refusal as not newer matches
+// [hostreport.ErrNotNewer].
 func keep(resp *ownerv1.PutHostKeyResponse, next hostreport.KeyDoc, doc, sig []byte) (*hosts.KeptKeyDoc, error) {
 	verdict := resp.GetVerdict()
 	switch {
 	case verdict == ownerv1.UploadVerdict_UPLOAD_VERDICT_REFUSED:
-		return nil, fmt.Errorf("the coordination service refused the host key document of %s with %s, and nothing is kept for it", next.Host, resp.GetRefusal())
+		refused := fmt.Errorf("the coordination service refused the host key document of %s with %s, and nothing is kept for it", next.Host, resp.GetRefusal())
+		if resp.GetRefusal() == ownerv1.Refusal_REFUSAL_NOT_NEWER {
+			return nil, &plainError{refused.Error(), hostreport.ErrNotNewer}
+		}
+		return nil, refused
 	case verdict != ownerv1.UploadVerdict_UPLOAD_VERDICT_STORED && verdict != ownerv1.UploadVerdict_UPLOAD_VERDICT_DUPLICATE:
 		return nil, fmt.Errorf("the coordination service answered the host key document of %s with the verdict %s, which is no answer that this device takes, and nothing is kept for it", next.Host, verdict)
 	}

@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 
-use super::{Doc, NAMESPACE, Policy};
+use super::{Doc, NAMESPACE, Policy, Service};
 use crate::head::PolicyHead;
 use crate::refusal::{Refusal, StoredFault};
 
@@ -19,6 +19,53 @@ use crate::refusal::{Refusal, StoredFault};
 /// [`Refusal::StoredPolicy`], which is never an empty tenant.
 pub fn tenant_of(head: &PolicyHead) -> Result<String, Refusal> {
     Ok(Stored::open(head)?.doc().tenant.clone())
+}
+
+/// What a policy says about the account that it is the policy of: its tenant, and the coordinator that holds its chain.
+/// Two policies with the same `Account` are of the same account at the same coordinator.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Account {
+    /// The policy's `tenant`.
+    pub tenant: String,
+    /// The policy's `services.coordinator_url`, in the spelling that rule 14 holds it to.
+    pub coordinator_url: String,
+    /// The policy's `services.coordinator_pin`.
+    pub coordinator_pin: String,
+}
+
+/// The [`Account`] of the policy that `document` is, which the app reads from its own stored copy of a policy so that
+/// it parses no policy.
+///
+/// This reads no signature and no hash, and so the caller must trust where `document` came from. It is meant for the
+/// app's data-protection keychain item, which only the app's signed binary can write, and it is no check of a document
+/// that anyone else gave.
+///
+/// # Errors
+///
+/// [`Refusal::Policy`] for bytes that the policy reader refuses, and [`Refusal::NoCoordinator`] for a policy that
+/// writes no services object or no coordinator in it. It is never an `Account` with an empty field, because rule 14
+/// gives a coordinator a URL and a pin.
+pub fn account_of(document: &[u8]) -> Result<Account, Refusal> {
+    let policy = Policy::parse(NAMESPACE, document)?;
+    let doc = policy.doc();
+    let coordinator = doc
+        .services
+        .as_ref()
+        .and_then(|services| services.coordinator.as_ref());
+    let Some(Service {
+        url: Some(url),
+        pin: Some(pin),
+        ..
+    }) = coordinator
+    else {
+        return Err(Refusal::NoCoordinator);
+    };
+    Ok(Account {
+        tenant: doc.tenant.clone(),
+        coordinator_url: url.clone(),
+        coordinator_pin: pin.clone(),
+    })
 }
 
 /// A stored policy that has been held to what the head says it is. It borrows the head the app gave, or owns the head of

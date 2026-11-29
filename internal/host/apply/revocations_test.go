@@ -10,7 +10,7 @@ import (
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 )
 
-func TestAfterARevertAClearBelowTheFloorLeavesAnAdminRevocationInForce(t *testing.T) {
+func TestAfterARevertARetireBelowTheFloorLeavesAnAdminRevocationInForce(t *testing.T) {
 	for _, site := range []string{"the revert's render", "a later render", "sessions.Enforce"} {
 		t.Run(site, func(t *testing.T) {
 			r := newRig(t)
@@ -27,7 +27,7 @@ func TestAfterARevertAClearBelowTheFloorLeavesAnAdminRevocationInForce(t *testin
 				ValidBefore: ssh.CertTimeInfinity}
 			must(t, cert.SignCert(rand.Reader, r.admin))
 			id := r.keep(bundle.Revocation{TS: 1, Add: bundle.NewList(bundle.Target{CA: line(r.admin.PublicKey()), Serial: 5})}, r.admin, second)
-			r.keep(bundle.Revocation{TS: 2, Clear: bundle.NewList(bundle.Ref{Record: id})}, r.admin)
+			r.keep(bundle.Revocation{TS: 2, Retire: bundle.NewList(id)}, r.admin)
 			rec, _, err := r.pipeline().guard.Read(t.Context())
 			must(t, err)
 			r.login = cert
@@ -48,7 +48,7 @@ func TestAfterARevertAClearBelowTheFloorLeavesAnAdminRevocationInForce(t *testin
 				inForce = rep.Ended == 1
 			}
 			if !inForce {
-				t.Error("a clear that 1 admin key signed lifted the revocation of a certificate of an admin CA under a floor of 2")
+				t.Error("a retire that 1 admin key signed lifted the revocation of a certificate of an admin CA under a floor of 2")
 			}
 		})
 	}

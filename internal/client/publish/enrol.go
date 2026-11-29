@@ -36,9 +36,9 @@ var (
 	// ErrEnrolNeedsKeys is an enrolling publish that needs more admin keys than this device signs with, because the host's key
 	// document rides in this run's approval alone.
 	ErrEnrolNeedsKeys = errors.New("publish: this publish needs more of your admin keys than this device signs with, and a change that waits for the others can't carry the host's key document, so no host is enrolled by it")
-	// ErrHeadMoved is a head that is not the one that host add began from. The host verifies its first document under the keys
-	// of its anchor, so a publish that follows another head is not the one that was asked for.
-	ErrHeadMoved = errors.New("publish: the policy moved since host add began from it. Run host add again")
+	// ErrHeadMoved is a head that is not the one that a publish began from, such as the head that the host's anchor came from.
+	// The text names no command, because the way out differs, so each caller wraps it with its own.
+	ErrHeadMoved = errors.New("publish: the policy moved since this command began from it, so nothing was signed")
 	// ErrRecordMoved is a record for the host that pins another key than the one found, with no --fingerprint, the only
 	// pin that accepts a changed key.
 	ErrRecordMoved = errors.New("publish: this device holds a record for the host that pins another key")
@@ -135,7 +135,7 @@ func (p Publisher) publishEnrolment(ctx context.Context, paths localstate.Paths,
 	if err := checkRecord(store, e); err != nil {
 		return Enrolled{}, err
 	}
-	pl, adopted, err := p.laterPlan(ctx, paths, service, s, &e, nil)
+	pl, adopted, err := p.laterPlan(ctx, paths, service, s, &e, nil, nil)
 	switch {
 	case err != nil:
 		return Enrolled{}, err
@@ -252,7 +252,7 @@ func (p Publisher) enrollingOf(ctx context.Context, paths localstate.Paths, tena
 		return nil, nil
 	}
 	if head.Hash() != e.Head {
-		return nil, fmt.Errorf("%w: host %s", ErrHeadMoved, canon.Quote([]byte(e.Name)))
+		return nil, fmt.Errorf("%w: host %s. Run host add again", ErrHeadMoved, canon.Quote([]byte(e.Name)))
 	}
 	v, err := p.verifier(ctx, paths)
 	if err != nil {

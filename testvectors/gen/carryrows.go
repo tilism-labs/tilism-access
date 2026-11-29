@@ -210,7 +210,7 @@ func ownerPair(scope string, add []bundle.Target, retire []string) bundle.Revoca
 }
 
 func (c *carryKit) pairFrame(p bundle.Revocation) []byte {
-	_, raw, err := bundle.NewWriterDraft(bundle.KindRevokeOwner, p)
+	_, raw, err := bundle.NewRevocationDraft(bundle.KindRevokeOwner, p)
 	c.keep(err)
 	d := document(bundle.NamespaceRevokeOwner, raw)
 	return frame(d.Data, d.Msg)
@@ -295,12 +295,10 @@ func (c *carryKit) carryRows() []signerRow {
 	}
 	principalPair := ownerPair("tenant", []bundle.Target{principal}, nil)
 
-	ofEntry := keyEntry("stolen-of")
-	ofEntry.Of = bundle.Ref{Record: target.id(), Index: 0}
-	ofListed := c.record(bundle.KindRevokeOwner, bundle.Revocation{
-		Tenant: signerTenant, Role: "owner", Scope: "tenant", TS: carryRecordTS + 2, Add: bundle.NewList(ofEntry),
+	db1Listed := c.record(bundle.KindRevokeOwner, bundle.Revocation{
+		Tenant: signerTenant, Role: "owner", Scope: "tenant", TS: carryRecordTS + 2, Add: bundle.NewList(keyEntry("stolen-db1")),
 	}, "tablet")
-	serverPair := ownerPair("server:db1", []bundle.Target{keyEntry("stolen-of")}, nil)
+	serverPair := ownerPair("server:db1", []bundle.Target{keyEntry("stolen-db1")}, nil)
 
 	grown := c.sceneWith([]string{carryNewServer}, []string{"laptop", "tablet", "phone"}, []string{"laptop", "phone"}, 1, "phone")
 	unsigned := c.record(bundle.KindRevokeOwner, bundle.Revocation{
@@ -343,8 +341,8 @@ func (c *carryKit) carryRows() []signerRow {
 
 	return []signerRow{
 		c.row("sign-publish-accept-carry-listed-record-entry-and-retire-pairs", testvectors.Accept, request(owner, listedAndTarget, entryPair, retirePair), true),
-		c.row("sign-publish-accept-carry-server-pair-for-listed-entry-with-of", testvectors.Accept,
-			with(request(owner, []carryRecord{ofListed}, serverPair), func(r *carryRequest) { r.baseServers = []string{"db1"} }), true),
+		c.row("sign-publish-accept-carry-server-pair-for-listed-entry", testvectors.Accept,
+			with(request(owner, []carryRecord{db1Listed}, serverPair), func(r *carryRequest) { r.baseServers = []string{"db1"} }), true),
 		c.row("sign-publish-refuse-carry-entry-no-listed-record-holds", testvectors.Refuse,
 			request(owner, listedAndTarget, ownerPair("tenant", []bundle.Target{keyEntry("stolen-unlisted")}, nil), retirePair), true),
 		c.row("sign-publish-refuse-carry-pair-holds-add-and-retire", testvectors.Refuse,

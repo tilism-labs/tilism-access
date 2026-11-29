@@ -10,7 +10,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/names"
 )
 
-// maxRecordEntries is the most entries a record holds, adds and clears together.
+// maxRecordEntries is the most entries a record holds, adds and retires together.
 const maxRecordEntries = 1000
 
 // Revocation is a revocation record: one role's statement that some access is revoked, and for the owner that some records
@@ -21,32 +21,22 @@ type Revocation struct {
 	Scope  string       `bundle:"scope"`
 	TS     uint64       `bundle:"ts"`
 	Add    List[Target] `bundle:"add,omitempty,max=1000"`
-	// Clear is a field of v0.1 that named entries of earlier records. It ends nothing and no writer writes it, but a reader
-	// accepts it. Only an owner record has it.
-	Clear List[Ref] `bundle:"clear,omitempty,max=1000"`
 	// Retire names records, by ID, that the host drops, entries and all. Only an owner record has it. A retire needs the
 	// signatures its target needed, and the retire record itself is never dropped.
 	Retire List[string] `bundle:"retire,omitempty,max=1000"`
 }
 
 // Target is one entry of a record's add list, in exactly 1 shape: Key alone, CA and Serial or CA and ID, which alone may
-// carry NotAfter, CA and Principal, or CA, Principal and Command. Of is a v0.1 field that changes nothing and that no
-// writer writes, but a reader accepts it.
+// carry NotAfter, CA and Principal, or CA, Principal and Command. CA and Key are key lines, and Serial is written as a
+// decimal string.
 type Target struct {
 	CA        string `bundle:"ca,omitempty"`
 	Command   string `bundle:"command,omitempty"`
 	ID        string `bundle:"id,omitempty"`
 	Key       string `bundle:"key,omitempty"`
 	NotAfter  int64  `bundle:"not_after,omitempty"`
-	Of        Ref    `bundle:"of,omitempty"`
 	Principal string `bundle:"principal,omitempty"`
 	Serial    uint64 `bundle:"serial,omitempty,decimal"`
-}
-
-// Ref names 1 entry of 1 record: the record by its ID, and the position of the entry in that record's add list.
-type Ref struct {
-	Record string `bundle:"record"`
-	Index  uint64 `bundle:"index"`
 }
 
 // RecordID is the ID of a record: "sha256:" and the 64 lower-case hex digits of the SHA-256 of its canonical bytes, the
@@ -107,23 +97,18 @@ func validateRevocation(kind Kind, r *Revocation) error {
 	if !names.ValidScope(r.Scope) {
 		return refuse(ErrName, "scope %s is neither tenant nor server:<name>", quote([]byte(r.Scope)))
 	}
-	switch n := r.Add.Len() + r.Clear.Len() + r.Retire.Len(); {
+	switch n := r.Add.Len() + r.Retire.Len(); {
 	case n == 0:
 		return refuse(ErrInvalid, "a record with no entries")
 	case n > maxRecordEntries:
 		return refuse(ErrLimit, "%d entries, over the %d a record may hold", n, maxRecordEntries)
 	}
-	if (r.Clear.Len() > 0 || r.Retire.Len() > 0) && kind != KindRevokeOwner {
-		return refuse(ErrInvalid, "a %v record has clear or retire, which only the owner's has", kind)
+	if r.Retire.Len() > 0 && kind != KindRevokeOwner {
+		return refuse(ErrInvalid, "a %v record has retire, which only the owner's has", kind)
 	}
 	for i, t := range r.Add.All() {
 		if err := validateTarget(t); err != nil {
 			return fmt.Errorf("add[%d]: %w", i, err)
-		}
-	}
-	for i, c := range r.Clear.All() {
-		if err := checkRef(c); err != nil {
-			return fmt.Errorf("clear[%d]: %w", i, err)
 		}
 	}
 	for i, id := range r.Retire.All() {
@@ -151,16 +136,6 @@ func checkRole(kind Kind, role string) error {
 	return nil
 }
 
-func checkRef(r Ref) error {
-	switch {
-	case !names.ValidPreviousHash(r.Record):
-		return refuse(ErrInvalid, "record %s is not sha256: and 64 hex digits", quote([]byte(r.Record)))
-	case r.Index >= maxRecordEntries:
-		return refuse(ErrInvalid, "index %d is past the %d entries a record may hold", r.Index, maxRecordEntries)
-	}
-	return nil
-}
-
 type targetKind uint8
 
 const (
@@ -181,7 +156,7 @@ func (t Target) shape() (targetKind, error) {
 	switch {
 	case t.Key != "":
 		if t.CA != "" || named > 0 || t.Command != "" || t.NotAfter != 0 {
-			return 0, refuse(ErrInvalid, "an entry with a key holds nothing else, except of")
+			return 0, refuse(ErrInvalid, "an entry with a key holds nothing else")
 		}
 		return tKey, nil
 	case t.CA == "":
@@ -231,32 +206,15 @@ func validateTarget(t Target) error {
 	if kind == tLine && !names.ValidLineCommand(t.Command) {
 		return refuse(ErrName, "command %s", quote([]byte(t.Command)))
 	}
-	if t.Of != (Ref{}) {
-		return checkRef(t.Of)
-	}
 	return nil
 }
 
-// NewRevocationDraft returns the canonical bytes of r, which a signer signs in the namespace of kind, and the draft that
-// [ParseDraft] reads from them. It holds r to the rules of [Parse], so a record that it returns is one that Parse accepts
-// once it is signed. It takes `clear` and `of` as they are; a writer builds its records with [NewWriterDraft].
+// NewRevocationDraft returns the canonical bytes of r, which a signer signs in the namespace of kind, and the draft
+// that [ParseDraft] reads from them. It holds r to the rules of [Parse], so a record that it returns is one that Parse
+// accepts once it is signed.
 func NewRevocationDraft(kind Kind, r Revocation) (Draft, []byte, error) {
 	if !isRevocation(kind) {
 		return Draft{}, nil, refuse(ErrUnsupported, "%v is not a revocation", kind)
 	}
 	return newDraft(kind, &r)
-}
-
-// NewWriterDraft is [NewRevocationDraft] for a writer of records: it refuses with [ErrInvalid] a record that holds `clear`
-// or an entry that holds `of`. A writer builds every record through it, so the rule has 1 owner.
-func NewWriterDraft(kind Kind, r Revocation) (Draft, []byte, error) {
-	if r.Clear.Len() > 0 {
-		return Draft{}, nil, refuse(ErrInvalid, "a record that a writer writes holds no clear")
-	}
-	for i, t := range r.Add.All() {
-		if t.Of != (Ref{}) {
-			return Draft{}, nil, refuse(ErrInvalid, "add[%d]: an entry that a writer writes holds no of", i)
-		}
-	}
-	return NewRevocationDraft(kind, r)
 }

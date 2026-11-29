@@ -54,19 +54,11 @@ impl Kind {
     }
 }
 
-/// The entry as the owner reads it: what it revokes, where it was first added when it consolidates another, and what the
-/// stored policy says of it when there is a stored policy.
+/// The entry as the owner reads it: what it revokes, and what the stored policy says of it when there is a stored
+/// policy.
 pub(super) fn text(entry: &Entry, judged: Option<&Judged<'_>>) -> Text {
     let class = judged.and_then(|judged| judged.class);
     let mut parts = vec![what(&entry.shape, class)];
-    if let Some(of) = &entry.of {
-        parts.extend([
-            Text::fixed(", copied from entry "),
-            number(of.index),
-            Text::fixed(" of the record "),
-            escape(&of.record),
-        ]);
-    }
     if judged.is_some_and(|judged| judged.admin) {
         parts.push(Text::fixed(", which touches admin access"));
     }

@@ -34,6 +34,8 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/host/state"
 	"github.com/tilism-labs/tilism-access/internal/host/verify"
 	"github.com/tilism-labs/tilism-access/internal/rootgroups"
+	"github.com/tilism-labs/tilism-access/internal/tpmkey"
+	"github.com/tilism-labs/tilism-access/internal/tpmkey/tpmtest"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	"github.com/tilism-labs/tilism-access/pkg/hostreport"
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
@@ -95,6 +97,7 @@ type rig struct {
 	scan                       rootreach.Result
 	scanErr, timer             error
 	scanHangs                  bool
+	onScan                     func()
 	scanTimeout                time.Duration
 	enforceTimeout             time.Duration
 	begin                      func(context.Context)
@@ -109,6 +112,7 @@ type rig struct {
 	accts                      *fakeAccounts
 	privsepRuns                int
 	last                       func() (hostreport.AppliedReport, bool, error)
+	tpm                        tpmkey.Chip
 }
 
 // lastIs is a reader of the newest applied report that answers a, or that there is none for nil. The value that comes with
@@ -138,7 +142,7 @@ func newRig(t *testing.T) *rig {
 		t.Skip("no ssh-keygen")
 	}
 	r := &rig{t: t, stateDir: dir(t, 0o700), storeDir: dir(t, 0o755), etcDir: dir(t, 0o755), verifier: newVerifier(t), admin: signer(t, "admin"),
-		hostKey: signer(t, "host"), clock: time.Unix(nowUnix, 0), accts: newFakeAccounts()}
+		hostKey: signer(t, "host"), clock: time.Unix(nowUnix, 0), accts: newFakeAccounts(), tpm: tpmtest.New()}
 	r.admins = []ssh.Signer{r.admin}
 	must(t, os.Mkdir(filepath.Join(r.etcDir, "sshd_config.d"), 0o755))                                                       //nolint:gosec // G301: sshd's include directory
 	must(t, os.WriteFile(r.sshdConfig(), []byte("Include "+filepath.Join(r.etcDir, "sshd_config.d", "*.conf")+"\n"), 0o644)) //nolint:gosec // G306: sshd's main config
@@ -257,7 +261,7 @@ func (r *rig) sshdReload(context.Context) error {
 
 func (r *rig) config() Config {
 	r.t.Helper()
-	gens := r.gens()
+	gens, krl := r.gens(), r.t.TempDir()
 	pub, err := generation.NewPublisher(gens, r.fake, r.sshdReload, os.DirFS("/"),
 		platform.Profile{SSHDConfig: r.sshdConfig(), DropIn: r.dropIn()})
 	must(r.t, err)
@@ -265,7 +269,10 @@ func (r *rig) config() Config {
 		StateDir: r.stateDir, Store: r.store(), Generations: gens, Publisher: pub, Runner: r.fake, Platform: systemd(r.t),
 		Verifier: r.verifier, Probe: r.answerProbe, PrivsepDir: r.makePrivsepDir, Floor: func(context.Context) error { return r.floor }, HostKey: r.hostKey.PublicKey(),
 		RootReach: scanner{r}, Processes: session{r}, Logins: session{r}, Killer: r.fake, Clock: func() time.Time { return r.clock },
-		Family: rootgroups.Linux, Accounts: r.accts,
+		Family: rootgroups.Linux, Accounts: r.accts, TPM: r.tpm, Etc: r.etcDir,
+		LiveKRL: func(ctx context.Context, keys [][]byte) ([]bool, error) {
+			return gens.QueryLiveKRL(ctx, r.fake, krl, keys)
+		},
 	}
 }
 

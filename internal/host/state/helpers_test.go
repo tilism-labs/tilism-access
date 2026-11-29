@@ -209,7 +209,8 @@ func (e *env) populate() {
 		e.must(e.store.KeepRecord(ctx, in, v))
 	}
 	e.must(e.store.SetTimeMark(ctx, nowUnix))
-	e.must(e.store.RecordSync(ctx, now, nowUnix-5))
+	e.must(e.store.RecordSync(ctx, nowUnix-5))
+	e.must(e.store.SetFirstSyncApply(ctx, now))
 	e.must(e.store.SetAccounts(ctx, accountsRecord))
 }
 

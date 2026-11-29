@@ -189,7 +189,6 @@ func TestARefusedLaterPairIsDroppedOnlyWhenTheRefusalIsFinalAndTheSignerKeepsNoB
 		name     string
 		keyFile  bool
 		baseline bool
-		fault    string
 		refusal  ownerv1.Refusal
 		kept     bool
 		docsKept bool
@@ -198,7 +197,6 @@ func TestARefusedLaterPairIsDroppedOnlyWhenTheRefusalIsFinalAndTheSignerKeepsNoB
 	}{
 		{name: "a final refusal and a signer that keeps no baseline", keyFile: true, wantErr: "The signed pair is dropped"},
 		{name: "a final refusal and a signer that keeps a baseline", baseline: true, kept: true, refused: changes.RefusedFinal, wantErr: "won't sign version 2 a second time"},
-		{name: "a final refusal and a helper that answers unknown command to follow", baseline: true, fault: signertest.FaultNoFollow, kept: true, refused: changes.RefusedFinal, wantErr: "won't sign version 2 a second time"},
 		{name: "a refusal that is not final", refusal: ownerv1.Refusal_REFUSAL_UNKNOWN_FIELD, kept: true, docsKept: true, refused: changes.RefusedRetrying, wantErr: "tilism change cancel"},
 	}
 	for _, tc := range tests {
@@ -208,7 +206,7 @@ func TestARefusedLaterPairIsDroppedOnlyWhenTheRefusalIsFinalAndTheSignerKeepsNoB
 			}
 			t.Run(tc.name+", "+form.name, func(t *testing.T) {
 				t.Parallel()
-				w, _ := serverWorld(t, tc.fault)
+				w, _ := serverWorld(t, "")
 				if tc.keyFile {
 					signWithKeyFile(t, w)
 				}

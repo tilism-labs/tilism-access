@@ -449,6 +449,9 @@ pub enum Refusal {
     HeldTenantId,
     /// The message is not a policy document that the reader accepts.
     Policy(policy::Fault),
+    /// The policy whose account was asked for writes no services object or no coordinator in it, so it names no
+    /// account.
+    NoCoordinator,
     /// The stored policy that the message would be described against cannot be trusted as a baseline.
     StoredPolicy(StoredFault),
     /// The policy document does not follow the stored policy, or has expired.
@@ -615,6 +618,9 @@ impl Refusal {
                 f.write_str("a held tenant of this device is not a UUID of 36 bytes in lower case")
             }
             Self::Policy(fault) => write!(f, "the policy document is refused as {fault}"),
+            Self::NoCoordinator => f.write_str(
+                "the policy document writes no coordinator, so it names no account",
+            ),
             Self::StoredPolicy(fault) => write!(f, "the stored policy is refused: {fault}"),
             Self::Chain(fault) => write!(f, "the policy document is refused: {fault}"),
             Self::OwnKeyNotAdmin(fault) => write!(f, "this Mac's key is refused: {fault}"),

@@ -11,12 +11,16 @@ import (
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 )
 
-// record makes the staged document the applied one, marks the readmission of the records refused with Scope or Quorum,
-// and removes the stage. It walks nothing, so no readmission sits between a document's swap and the revert that may be
-// due for it.
+// record makes the staged document the applied one, marks the readmission of the records refused with Scope or Quorum, and
+// removes the stage. It walks nothing, so no readmission sits between a document's swap and the revert that may be due for
+// it. A document that sets routine_sync_hours starts the first sync window before it is recorded, so the window starts no
+// later than the record.
 func (p *Pipeline) record(ctx context.Context, a verify.Applying) error {
 	next := a.Doc.Hash()
 	if err := p.supersedeReadmission(ctx, next); err != nil {
+		return err
+	}
+	if err := p.startSyncWindow(ctx, a.Doc); err != nil {
 		return err
 	}
 	if err := p.cfg.Store.RecordApplied(ctx, a.Signed, a.Doc, a.Step); err != nil {
@@ -29,6 +33,16 @@ func (p *Pipeline) record(ctx context.Context, a verify.Applying) error {
 		return err
 	}
 	return p.cfg.Store.Unstage(ctx)
+}
+
+// startSyncWindow stores the run's clock as the host's first_sync_apply when doc sets routine_sync_hours, which the state
+// keeps only while it holds none. It reads mark.json only for such a document.
+func (p *Pipeline) startSyncWindow(ctx context.Context, doc bundle.Parsed) error {
+	g, err := grantsOf(doc)
+	if err != nil || g.RoutineSyncHours == 0 {
+		return err
+	}
+	return p.cfg.Store.SetFirstSyncApply(ctx, p.cfg.Clock())
 }
 
 // finishReadmission ends the readmission that the marker names before publish stages next, since once next is recorded a

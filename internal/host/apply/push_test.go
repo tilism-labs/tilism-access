@@ -137,9 +137,6 @@ func TestAPushIsJudgedByTheInboxStagesAndCountsAsNoSync(t *testing.T) {
 			if _, synced, err := r.store().LastVerifiedSync(t.Context()); err != nil || synced {
 				t.Errorf("the push counted as a sync (%v, %v); want no last verified sync", synced, err)
 			}
-			if _, proved, err := r.store().SyncProofTS(t.Context()); err != nil || proved {
-				t.Errorf("the push left a proof ts (%v, %v); want none", proved, err)
-			}
 		})
 	}
 }

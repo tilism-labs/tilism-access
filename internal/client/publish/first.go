@@ -221,7 +221,7 @@ func (p Publisher) readyPlan(ctx context.Context, paths localstate.Paths, servic
 	if err = p.postUnposted(ctx, paths, service, s); err != nil {
 		return plan{}, false, err
 	}
-	if pl, adopted, err = p.laterPlan(ctx, paths, service, s, nil, nil); err != nil || adopted {
+	if pl, adopted, err = p.laterPlan(ctx, paths, service, s, nil, nil, nil); err != nil || adopted {
 		return plan{}, adopted, err
 	}
 	return pl, false, p.sendHeld(ctx, service, paths, s, pl.read, pl.call)

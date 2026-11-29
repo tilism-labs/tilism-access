@@ -154,7 +154,7 @@ func TestTheAcceptRowsPairsAreWhatPackCarryBuilds(t *testing.T) {
 		bytesOf := func(recs []bundle.Revocation) [][]byte {
 			var out [][]byte
 			for _, r := range recs {
-				_, raw, err := bundle.NewWriterDraft(bundle.KindRevokeOwner, r)
+				_, raw, err := bundle.NewRevocationDraft(bundle.KindRevokeOwner, r)
 				if err != nil {
 					t.Fatal(err)
 				}

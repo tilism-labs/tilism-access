@@ -122,14 +122,17 @@ type Held struct {
 
 func (h Held) None() bool { return h.Version == 0 }
 
-// KeepsBaseline is whether the signer s keeps a baseline, by the helper's own answer to an empty `follow`. A helper that
-// answers `unknown command`, fails or answers what cannot be read counts as keeping one, because the caller drops a signed
-// pair on the strength of a no, and a pair that a baseline helper signed cannot be signed again.
+// KeepsBaseline is whether the signer s keeps a baseline, by the helper's own answer to an empty `follow`, and a helper that
+// answers `unknown command` keeps none. A helper that fails or answers what cannot be read counts as keeping one, because the
+// caller drops a signed pair on the strength of a no, and a pair that a baseline helper signed cannot be signed again.
 func KeepsBaseline(s ssh.Signer) bool {
 	if _, ok := s.(*execSigner); !ok {
 		return false
 	}
 	held, err := Follow(s, FollowRequest{})
+	if errors.Is(err, ErrFollowUnsupported) {
+		return false
+	}
 	if err != nil {
 		return true
 	}

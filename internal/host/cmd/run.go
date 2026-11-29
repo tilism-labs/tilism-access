@@ -161,6 +161,9 @@ func (h *host) pipelineRun(ctx context.Context, t apply.Trigger, asked bool, bod
 	for _, d := range rep.Dangers {
 		noteDanger(h.e, "%s", d)
 	}
+	for _, s := range rep.Signings {
+		note(h.e, "%s", s)
+	}
 	return rep, err
 }
 

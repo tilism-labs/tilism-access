@@ -14,9 +14,13 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/host/rootowned"
 	"github.com/tilism-labs/tilism-access/internal/host/rootowned/rootownedtest"
+	"github.com/tilism-labs/tilism-access/internal/rootgroups"
+	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 )
@@ -57,6 +61,7 @@ type fixture struct {
 	verifier            *sshsig.OpenSSHVerifier
 	a, b, f, s, n, r, h keyPair
 	rk1, rk2            keyPair
+	ag                  keyPair
 }
 
 func newFixture(t testing.TB) fixture {
@@ -64,7 +69,7 @@ func newFixture(t testing.TB) fixture {
 	return fixture{
 		t: t, verifier: newVerifier(t),
 		a: newKey(t, "a"), b: newKey(t, "b"), f: newKey(t, "f"), s: newKey(t, "s"), n: newKey(t, "n"), r: newKey(t, "r"), h: newKey(t, "h"),
-		rk1: newKey(t, "rk1"), rk2: newKey(t, "rk2"),
+		rk1: newKey(t, "rk1"), rk2: newKey(t, "rk2"), ag: newKey(t, "ag"),
 	}
 }
 
@@ -204,4 +209,101 @@ func (s *fakeState) Records(context.Context) iter.Seq2[bundle.Stored, error] {
 			}
 		}
 	}
+}
+
+const (
+	hostDelegation = "host-s1"
+	agentName      = "agent-m"
+)
+
+func (x fixture) policyOf(edit func(*policydoc.Doc)) policydoc.Parsed {
+	x.t.Helper()
+	host := func(name string) policydoc.Entry[policydoc.Host] { return policydoc.Entry[policydoc.Host]{Name: name} }
+	d := policydoc.Doc{
+		Tenant: testTenant, Version: 1, Expires: 2_000_000_000,
+		AdminKeys: policydoc.NewList(
+			policydoc.AdminKey{Key: x.a.line, Label: "laptop-a", Kind: "software"}, policydoc.AdminKey{Key: x.b.line, Label: "laptop-b", Kind: "software"}),
+		AdminThreshold: 1, SyncKeys: policydoc.NewList(x.s.line), NarrowingKey: x.n.line, RoutineCA: x.r.line,
+		Hosts:  mustEntries(x.t, host("s1"), host("s2")),
+		Agents: mustEntries(x.t, policydoc.Entry[policydoc.Agent]{Name: agentName, Value: policydoc.Agent{Key: x.ag.line}}),
+		Roles: mustEntries(x.t, policydoc.Entry[policydoc.Role]{Name: "ops", Value: policydoc.Role{
+			Account: "deploy2", Groups: policydoc.NewList("docker")}}),
+		Delegations: mustEntries(x.t, policydoc.Entry[policydoc.Delegation]{Name: hostDelegation, Value: policydoc.Delegation{
+			Keys: policydoc.NewList(x.h.line), Quorum: 1, Expires: 1_950_000_000, Host: "s1",
+			Scope: policydoc.Scope{Hosts: policydoc.NewList("s1"), Kinds: policydoc.NewList("cert"), Accounts: policydoc.NewList("deploy"), MaxTTL: 3600},
+		}}),
+	}
+	if edit != nil {
+		edit(&d)
+	}
+	raw, err := policydoc.Encode(&d)
+	if err != nil {
+		x.t.Fatal(err)
+	}
+	v, err := x.verifier.VerifyAll(x.t.Context(), []ssh.PublicKey{x.a.pub()}, policydoc.Namespace, raw, x.sign(policydoc.Namespace, raw, x.a), 1)
+	if err != nil {
+		x.t.Fatal(err)
+	}
+	p, err := policydoc.Parse(v)
+	if err != nil {
+		x.t.Fatal(err)
+	}
+	return p
+}
+
+func (x fixture) grantsOf(edit func(*bundle.Grants)) bundle.Parsed {
+	x.t.Helper()
+	g := x.base()
+	g.Agents = mustEntries(x.t, bundle.Entry[bundle.Agent]{Name: agentName, Value: bundle.Agent{Keys: bundle.NewList(x.ag.line)}})
+	g.Roles = mustEntries(x.t, bundle.Entry[bundle.AccessRole]{Name: "ops", Value: bundle.AccessRole{
+		Account: "deploy2", Groups: bundle.NewList("docker")}})
+	g.Delegations = mustEntries(x.t, bundle.Entry[bundle.Delegation]{Name: hostDelegation, Value: bundle.Delegation{
+		Keys: bundle.NewList(x.h.line), Quorum: 1, Expires: 1_950_000_000,
+		Scope: bundle.DelegationScope{Hosts: bundle.NewList("s1"), Kinds: bundle.NewList("cert"), Accounts: bundle.NewList("deploy")},
+	}})
+	if edit != nil {
+		edit(&g)
+	}
+	return x.applied(x.encode(g))
+}
+
+func (x fixture) delegateFacts(policy func(*policydoc.Doc), grants func(*bundle.Grants)) DelegateFacts {
+	x.t.Helper()
+	applied := x.grantsOf(grants)
+	return DelegateFacts{
+		Clock: now, Mark: now, Tenant: testTenant, Server: "s1",
+		Head: x.policyOf(policy), HeadOK: true, MarkerAllows: true,
+		Applied: applied, AppliedOK: true, Held: []string{x.h.line},
+		Live:   LiveRender{Document: applied.Hash(), TakenOK: true},
+		Family: rootgroups.Linux,
+	}
+}
+
+func (x fixture) signedRequest(signer keyPair, edit func(*agentdoc.Request)) (payload, sig []byte) {
+	x.t.Helper()
+	req := agentdoc.Request{
+		Account: "deploy", Agent: agentName, Host: "s1", ID: "0123456789abcdef0123456789abcdef", Reason: "rotate the logs",
+		Tenant: testTenant, TS: uint64(now.Unix()), TTL: 1800, //nolint:gosec // a fixed positive time
+	}
+	if edit != nil {
+		edit(&req)
+	}
+	payload, err := canon.Encode(req)
+	if err != nil {
+		x.t.Fatal(err)
+	}
+	sig, err = sshsig.Sign(signer.signer, agentdoc.NamespaceRequest, payload)
+	if err != nil {
+		x.t.Fatal(err)
+	}
+	return payload, sig
+}
+
+func mustEntries[V any](t testing.TB, pairs ...canon.Entry[V]) canon.Entries[V] {
+	t.Helper()
+	e, err := canon.NewEntries(pairs...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e
 }

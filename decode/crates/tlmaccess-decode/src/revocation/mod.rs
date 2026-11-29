@@ -30,7 +30,7 @@ mod document;
 mod read;
 mod schema;
 
-pub use document::{Entry, HeldRole, Record, Reference, Role, Shape};
+pub use document::{Entry, HeldRole, Record, Role, Shape};
 pub use schema::FIELDS;
 
 pub use crate::document::{Fault, Reason};

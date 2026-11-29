@@ -34,7 +34,7 @@ use tlmaccess_decode::{
 
 const CASE: &str = "sign-publish-accept-carry-listed-record-entry-and-retire-pairs";
 /// The other accept of the corpus, whose 1 pair is of 1 server's scope.
-const SERVER_CASE: &str = "sign-publish-accept-carry-server-pair-for-listed-entry-with-of";
+const SERVER_CASE: &str = "sign-publish-accept-carry-server-pair-for-listed-entry";
 const NOW: i64 = 1_700_000_000;
 const OWNER: &str = "tlmaccess-revoke-owner";
 const AGENT: &str = "tlmaccess-revoke-agent";

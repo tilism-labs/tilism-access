@@ -377,7 +377,7 @@ The reasons `Armor`, `Format`, `Namespace`, `HashAlgorithm`, `SignatureAlgorithm
 
 ## Evolving the format
 
-A verifier refuses every blob version other than 1, so a new SSHSIG version is a new format that verifiers learn before any signer writes it, and never a new reading of version 1. A namespace keeps 1 meaning, with 1 exception. From v0.2 a revocation record's `clear` and `of`, which v0.1 wrote, have no effect in the record namespaces (revocation.md, "Evolving the format"). That is allowed only because the new reading keeps in force every revocation that v0.1 kept, except in the 2 ways that revocation.md names, each of which needs a record that holds a clear or an `of` copy, and because no v0.2 writer writes either field, so the exception can't grow. A change to a signed document that its readers would read differently is a new namespace, or a new field that readers accept before any writer sends it, as the file that owns the document says. A new namespace gets its row in the table above in the same change that specifies its document.
+A verifier refuses every blob version other than 1, so a new SSHSIG version is a new format that verifiers learn before any signer writes it, and never a new reading of version 1. A namespace keeps 1 meaning. A change to a signed document that its readers would read differently is a new namespace, or a new field that readers accept before any writer sends it, as the file that owns the document says. A new namespace gets its row in the table above in the same change that specifies its document.
 
 ## Security considerations
 

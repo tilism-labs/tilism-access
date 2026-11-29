@@ -36,7 +36,7 @@ func activeValues(t *testing.T, got []yielded) []ActiveEntry {
 }
 
 func activeAt(rec Stored, i uint64, tg Target) ActiveEntry {
-	return ActiveEntry{Record: rec.ID, Index: i, Target: tg, Origin: Ref{rec.ID, i}}
+	return ActiveEntry{Record: rec.ID, Index: i, Target: tg}
 }
 
 func activeSorted(es ...ActiveEntry) []ActiveEntry {
@@ -46,28 +46,19 @@ func activeSorted(es ...ActiveEntry) []ActiveEntry {
 	return es
 }
 
-func TestActiveEntriesAdmittedYieldsWhatIsInForceWhereItWasFirstAdded(t *testing.T) {
+func TestActiveEntriesAdmittedYieldsWhatIsInForce(t *testing.T) {
 	const week = 7 * 24 * 3600
 	g := revGrants()
 	serial := func(n uint64) Target { return Target{CA: testKey(5), Serial: n} }
 	expiring := func(n uint64, notAfter int64) Target { return Target{CA: testKey(5), Serial: n, NotAfter: notAfter} }
 	owner := func(add ...Target) Stored { return stored(t, record("owner", add...), 1) }
-	ownerClear := func(rev Revocation) Stored {
-		rev.Tenant, rev.Role, rev.Scope, rev.TS = tenantA, "owner", "server:s2", 1
-		return stored(t, rev, 1)
-	}
-
-	routine := owner(serial(1), serial(2), serial(3))
-	cleared := ownerClear(Revocation{Clear: NewList(Ref{routine.ID, 1})})
 
 	retired := owner(serial(4))
-	retire := ownerClear(Revocation{Retire: NewList(retired.ID)})
+	retire := stored(t, Revocation{Tenant: tenantA, Role: "owner", Scope: "server:s2", TS: 1, Retire: NewList(retired.ID)}, 1)
 
 	aged := stored(t, record("narrowing", expiring(5, hostNow.Unix()-week-1), expiring(6, hostNow.Unix()-week), expiring(7, 2_000_000_000)), 6)
 
 	original := owner(expiring(8, 2_000_000_000))
-	copyTarget := Target{CA: testKey(5), Serial: 8, NotAfter: 2_000_000_000, Of: Ref{original.ID, 0}}
-	consolidated := stored(t, record("narrowing", copyTarget), 6)
 
 	outside := stored(t, record("delegated:ci", Target{CA: testKey(5), ID: "bot2"}), 8)
 	inside := Target{CA: testKey(8), ID: "bot3"}
@@ -85,13 +76,9 @@ func TestActiveEntriesAdmittedYieldsWhatIsInForceWhereItWasFirstAdded(t *testing
 	}{
 		{"a record signed only by a rotated narrowing key gives nothing under the document that names the new key", rotated,
 			[]Stored{signed, original}, []ActiveEntry{activeAt(original, 0, expiring(8, 2_000_000_000))}},
-		{"an entry that a clear names is yielded, since a clear ends nothing", g, []Stored{routine, cleared},
-			activeSorted(activeAt(routine, 0, serial(1)), activeAt(routine, 1, serial(2)), activeAt(routine, 2, serial(3)))},
 		{"an entry more than 7 days past its not_after is not yielded, and one just inside the week is", g, []Stored{aged},
 			activeSorted(activeAt(aged, 1, expiring(6, hostNow.Unix()-week)), activeAt(aged, 2, expiring(7, 2_000_000_000)))},
 		{"the entries of a retired record are not yielded", g, []Stored{retired, retire}, nil},
-		{"an original names itself and a consolidated entry names its `of`", g, []Stored{original, consolidated},
-			activeSorted(activeAt(original, 0, expiring(8, 2_000_000_000)), ActiveEntry{consolidated.ID, 0, copyTarget, copyTarget.Of})},
 		{"a delegate's entry outside its delegation is not yielded, and one inside it is", g, []Stored{outside, within},
 			[]ActiveEntry{activeAt(within, 0, inside)}},
 	} {
@@ -147,12 +134,11 @@ func TestActiveEntriesAdmittedStopsOnARecordThatDoesNotLoad(t *testing.T) {
 func TestActiveEntriesAdmittedAgreesWithRevokeFromAdmitted(t *testing.T) {
 	g := revGrants()
 	routine := stored(t, record("owner", Target{CA: testKey(5), Serial: 1}, Target{CA: testKey(5), Serial: 2}), 1)
-	clearOne := stored(t, Revocation{Tenant: tenantA, Role: "owner", Scope: "server:s2", TS: 1, Clear: NewList(Ref{routine.ID, 0})}, 1)
 	admin := stored(t, record("owner", Target{CA: testKey(1), Serial: 7}, Target{CA: testKey(5), Serial: 51}), 1)
 	outside := stored(t, record("delegated:ci", Target{CA: testKey(5), ID: "bot2"}), 8)
 	within := stored(t, record("delegated:ci", Target{CA: testKey(8), ID: "bot3"}), 8)
 	agent := stored(t, record("agent", Target{CA: testKey(5), ID: "agent-m"}), 3)
-	recs := []Stored{routine, clearOne, admin, outside, within, agent}
+	recs := []Stored{routine, admin, outside, within, agent}
 
 	revoked, err := RevokeFromAdmitted(g, seq(recs...), hostNow)
 	if err != nil {
@@ -171,14 +157,18 @@ func TestActiveEntriesAdmittedAgreesWithRevokeFromAdmitted(t *testing.T) {
 	for _, s := range revoked.IDs() {
 		want[named(string(s.CA.Marshal()), 0, s.ID)] = true
 	}
-	skipped := map[Ref]bool{}
-	for _, s := range revoked.Skipped() {
-		skipped[Ref{s.Record, uint64(s.Index)}] = true //nolint:gosec // an index is not negative
+	type position struct {
+		record string
+		index  uint64
 	}
-	got, seen := map[string]bool{}, map[Ref]bool{}
+	skipped := map[position]bool{}
+	for _, s := range revoked.Skipped() {
+		skipped[position{s.Record, uint64(s.Index)}] = true //nolint:gosec // an index is not negative
+	}
+	got, seen := map[string]bool{}, map[position]bool{}
 	for _, e := range activeValues(t, runActiveEntries(g, recs)) {
-		seen[Ref{e.Record, e.Index}] = true
-		if skipped[Ref{e.Record, e.Index}] {
+		seen[position{e.Record, e.Index}] = true
+		if skipped[position{e.Record, e.Index}] {
 			continue
 		}
 		ca, err := names.KeyLine(e.Target.CA)

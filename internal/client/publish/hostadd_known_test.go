@@ -78,6 +78,7 @@ func (a *addWorld) serveKeyDocFor(t *testing.T, key ssh.PublicKey, by ssh.Signer
 func TestHostAddOnAKnownHost(t *testing.T) {
 	t.Parallel()
 	signed := []string{"sign-host-certs", "sign-publish"}
+	const removeThenAdd = "tilism host remove web1 and then tilism host add web1"
 	noKnownHosts := func(t *testing.T, a *addWorld, _ *HostAdd) { enroltest.Write(t, a.owner.KnownHosts, "") }
 	tests := []struct {
 		name               string
@@ -85,6 +86,7 @@ func TestHostAddOnAKnownHost(t *testing.T) {
 		prepare            func(t *testing.T, a *addWorld, h *HostAdd)
 		in                 string
 		wantErr            error
+		advises            string
 		failText           string
 		pin                hosts.Pin
 		cert               bool
@@ -105,17 +107,11 @@ func TestHostAddOnAKnownHost(t *testing.T) {
 		{name: "a record with no key document, and the service's document for the record's report key", first: hosts.PinKnownHosts,
 			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) { a.editRecord(t, func(r *hosts.Host) { r.KeyDoc = nil }) },
 			pin:     hosts.PinKnownHosts, cert: true},
-		{name: "a record with no key document, and the service's document for another key, which is replaced by 1 signed alone", first: hosts.PinKnownHosts,
+		{name: "a record with no key document, and the service's document for another key, which is refused before anything is signed",
+			first: hosts.PinKnownHosts, wantErr: ErrOtherReportKey, advises: removeThenAdd, noKeyDoc: true, untouched: true,
 			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) {
 				a.editRecord(t, func(r *hosts.Host) { r.KeyDoc = nil })
 				a.serveKeyDocFor(t, enroltest.NewSigner(t).PublicKey(), a.phone, -time.Hour)
-			},
-			pin: hosts.PinKnownHosts, cert: true, asked: []string{"sign"}, puts: 1},
-		{name: "a record with no key document, and the service's document for another key that is newer than the record, which is refused and never overwritten",
-			first: hosts.PinKnownHosts, wantErr: ErrRecordStale, noKeyDoc: true, untouched: true,
-			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) {
-				a.editRecord(t, func(r *hosts.Host) { r.KeyDoc = nil })
-				a.serveKeyDocFor(t, enroltest.NewSigner(t).PublicKey(), a.phone, time.Minute)
 			},
 			pin: hosts.PinKnownHosts, cert: true},
 		{name: "a record with no key document, and no document at the service, which is sent again as 1 signed alone", first: hosts.PinKnownHosts,
@@ -132,11 +128,11 @@ func TestHostAddOnAKnownHost(t *testing.T) {
 				a.serveKeyDocFor(t, a.report.PublicKey(), enroltest.NewSigner(t), time.Hour)
 			},
 			pin: hosts.PinKnownHosts, cert: true, asked: []string{"sign"}, puts: 1},
-		{name: "a record with no key document, and a service that refuses the key document that replaces another, which leaves hosts.json as it was", first: hosts.PinKnownHosts,
-			failText: "refused", noKeyDoc: true, untouched: true,
+		{name: "a record with no key document, and a service that refuses the document signed over one no admin key signed as not newer, which names the way out and leaves hosts.json as it was",
+			first: hosts.PinKnownHosts, failText: removeThenAdd, noKeyDoc: true, untouched: true,
 			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) {
 				a.editRecord(t, func(r *hosts.Host) { r.KeyDoc = nil })
-				a.serveKeyDocFor(t, enroltest.NewSigner(t).PublicKey(), a.phone, -time.Hour)
+				a.serveKeyDocFor(t, a.report.PublicKey(), enroltest.NewSigner(t), time.Hour)
 				refuse := func(*ownerv1.PutHostKeyRequest) (*ownerv1.PutHostKeyResponse, error) {
 					why := ownerv1.Refusal_REFUSAL_NOT_NEWER
 					return &ownerv1.PutHostKeyResponse{Verdict: ownerv1.UploadVerdict_UPLOAD_VERDICT_REFUSED, Refusal: &why}, nil
@@ -171,7 +167,7 @@ func TestHostAddOnAKnownHost(t *testing.T) {
 			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) {
 				a.vouch(t)
 				a.editRecord(t, func(r *hosts.Host) { r.KeyDoc = nil })
-				a.serveKeyDocFor(t, enroltest.NewSigner(t).PublicKey(), a.phone, -time.Hour)
+				a.serveKeyDocFor(t, a.report.PublicKey(), enroltest.NewSigner(t), time.Hour)
 				moves := func() {
 					if _, err := a.tryNextPolicy(func(d *policydoc.Doc) { d.Expires++ }, nil); err != nil {
 						t.Error(err)
@@ -237,6 +233,8 @@ func TestHostAddOnAKnownHost(t *testing.T) {
 				}
 			case !errors.Is(err, tc.wantErr):
 				t.Fatalf("AddHost = %v, want %v\n%s", err, tc.wantErr, a.out)
+			case tc.advises != "" && !strings.Contains(err.Error(), tc.advises):
+				t.Fatalf("the refusal %q does not say %q", err, tc.advises)
 			case tc.namesBoth:
 				for _, fingerprint := range []string{a.fingerprint(), h.Fingerprint} {
 					if !strings.Contains(err.Error(), fingerprint) {

@@ -392,26 +392,26 @@ An error that the handler sends reaches the caller of a client with its own code
 
 The examples below have been decoded with the reference codec and run through the checks of the validation section. The bytes of every signed object are short stand-ins, because the wire layer does not look inside them, so none of them is a valid grants document or record. They show only the encoding and the checks. A signature is armored SSHSIG text in a real call, and it is a few characters here.
 
-A `Fetch` call from a host that has applied no document is the following request, with 64 hexadecimal digits for the nonce. It is the smallest request that passes the check.
+A `Fetch` call from a host that has applied no document is the following request, with 64 hexadecimal digits for the nonce and the audience of its coordination service (`readauth.md`, "The audience"). It is the smallest request that passes the check, because a request without an `audience` is refused.
 
 ```
 POST /tilism.access.hostsync.v1.HostSyncService/Fetch
 Content-Type: application/json
 Connect-Protocol-Version: 1
 
-{"nonce":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
+{"nonce":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","audience":"0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77 https://coordinator.example.com:8443 sha256:abababababababababababababababababababababababababababababababab"}
 ```
 
 A host that has applied a document, is in the middle of a round and asks the coordinator to wait writes every field. `afterRecord` is the JSON name of `after_record`.
 
 ```
-{"previous":"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","after":"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","afterRecord":"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","nonce":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","hold":true}
+{"previous":"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","after":"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","afterRecord":"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","nonce":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","hold":true,"audience":"0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77 https://coordinator.example.com:8443 sha256:abababababababababababababababababababababababababababababababab"}
 ```
 
 A `previous` that is present and empty is refused with `invalid_argument`, and the reference check reports `previous is not sha256: and 64 lowercase hex characters`. The same message without `previous` passes.
 
 ```
-{"previous":"","nonce":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
+{"previous":"","nonce":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","audience":"0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77 https://coordinator.example.com:8443 sha256:abababababababababababababababababababababababababababababababab"}
 ```
 
 A `nonce` that is not a hash gives the error body below, with HTTP status 400.

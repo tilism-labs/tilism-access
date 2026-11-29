@@ -72,14 +72,12 @@ func revocationSeeds(f *testing.F) {
 		{{CA: testKey(5), Principal: "deploy@s2", Command: "/usr/local/bin/deploy"}},
 		{{Key: testKey(2)}},
 		{{Key: testFIDOTwin(testKey(2))}},
-		{{Key: testKey(3), Of: validRef}},
+		{{Key: testKey(3)}},
 	} {
 		owner.Add = NewList(add...)
 		f.Add(append([]byte{0, 1}, revocationBytes(f, owner)...))
 	}
-	owner.Add, owner.Clear = List[Target]{}, NewList(validRef)
-	f.Add(append([]byte{0, 0}, revocationBytes(f, owner)...))
-	owner.Clear, owner.Retire = List[Ref]{}, NewList(validRef.Record)
+	owner.Add, owner.Retire = List[Target]{}, NewList(validID)
 	f.Add(append([]byte{0, 1}, revocationBytes(f, owner)...))
 	f.Add([]byte{0, 0, '{', '}'})
 	f.Add([]byte{3, 0, '{', '"', 'a', 'd', 'd', '"', ':', '[', ']', '}'})

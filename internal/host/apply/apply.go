@@ -10,6 +10,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"time"
 
@@ -28,6 +29,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/host/verify"
 	"github.com/tilism-labs/tilism-access/internal/rootgroups"
 	"github.com/tilism-labs/tilism-access/internal/sigdoc"
+	"github.com/tilism-labs/tilism-access/internal/tpmkey"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	"github.com/tilism-labs/tilism-access/pkg/hostreport"
 )
@@ -77,6 +79,9 @@ type Config struct {
 	// role gives.
 	Family   rootgroups.Family
 	Accounts Accounts
+	TPM      tpmkey.Chip
+	Etc      string
+	LiveKRL  func(ctx context.Context, keys [][]byte) ([]bool, error)
 }
 
 type Scanner interface {
@@ -103,13 +108,17 @@ type Pipeline struct {
 	budget     runBudget
 	scanCut    bool
 	superseded string
+	requests   []verify.Signed
 }
 
 func New(c Config) (*Pipeline, error) {
 	if c.Store == nil || c.Generations == nil || c.Publisher == nil || c.Runner == nil || c.Platform == nil || c.Verifier == nil ||
 		c.Probe == nil || c.PrivsepDir == nil || c.Floor == nil || c.HostKey == nil || c.RootReach == nil || c.Processes == nil || c.Logins == nil || c.Killer == nil ||
-		c.Clock == nil || c.Accounts == nil {
+		c.Clock == nil || c.Accounts == nil || c.TPM == nil || c.LiveKRL == nil {
 		return nil, fmt.Errorf("%w: a field of the config is missing", ErrBadConfig)
+	}
+	if !filepath.IsAbs(c.Etc) || filepath.Clean(c.Etc) != c.Etc {
+		return nil, fmt.Errorf("%w: the etc directory %q is not an absolute, clean path", ErrBadConfig, c.Etc)
 	}
 	if err := accounts.CheckFamily(c.Family); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrBadConfig, err)
@@ -158,18 +167,22 @@ type Report struct {
 	// RollBackPending is that the host is rolled back and sshd may still serve tilism's drop-in, and RolledBack that the
 	// run found the rollback done. A run that failed before it could tell has neither.
 	RollBackPending, RolledBack bool
+	// Signings are the signer step's lines for the host's log, 1 for each request that it signed or refused. None holds
+	// text of a request that no agent's key verified.
+	Signings []string
 }
 
-// Run takes the state lock, runs the prologue, the inbox step when t has an inbox, then body, and ends the sessions that the
-// applied state no longer admits. A prologue that fails skips the inbox, body and epilogue, since a publish over a state that
-// cannot be believed could widen access, but those sessions are still ended. The Report is the run's whatever the error.
+// Run takes the state lock, runs the prologue, the inbox step when t has an inbox, then body, ends the sessions that the
+// applied state no longer admits, and last judges the requests that the inbox held. A prologue that fails skips the
+// inbox, body and epilogue, since a publish over a state that cannot be believed could widen access, but those sessions
+// are still ended. The Report is the run's whatever the error.
 func (p *Pipeline) Run(ctx context.Context, t Trigger, body func(context.Context) error) (rep Report, err error) {
 	unlock, err := p.cfg.Store.Lock(ctx)
 	if err != nil {
 		return Report{}, err
 	}
 	p.running, p.report, p.waited, p.ahead, p.last = true, Report{}, 0, nil, t.Last
-	p.budget, p.scanCut, p.superseded = runBudget{start: p.cfg.Clock()}, false, ""
+	p.budget, p.scanCut, p.superseded, p.requests = runBudget{start: p.cfg.Clock()}, false, "", nil
 	defer func() {
 		p.running = false
 		err = errors.Join(err, unlock())
@@ -222,7 +235,8 @@ func (p *Pipeline) run(ctx context.Context, t Trigger, body func(context.Context
 		// wider than the host until a render lands
 		ierr = p.Revoke(ctx)
 	}
-	return errors.Join(lerr, ierr, berr, p.waitLine(ctx), p.enforce(ctx), p.epilogue(ctx))
+	// The signer comes last, so that a slow TPM holds off no step that publishes, reverts or confirms.
+	return errors.Join(lerr, ierr, berr, p.waitLine(ctx), p.enforce(ctx), p.epilogue(ctx), p.signStep(ctx, t.Inbox, ierr != nil))
 }
 
 func (p *Pipeline) waitLine(ctx context.Context) error {

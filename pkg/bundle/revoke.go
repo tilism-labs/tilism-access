@@ -63,23 +63,11 @@ func active(s scope, recs []Record, now time.Time) []activeItem {
 	return out
 }
 
-func retiredIDs(s scope, recs []Record) map[string]bool {
-	w, _ := newWalk(s, sliceSource{s.g, recs})
-	out := map[string]bool{}
-	for _, r := range recs {
-		if w.retired(r.id) {
-			out[r.id] = true
-		}
-	}
-	return out
-}
-
 // Spent reports whether rec has left storage and the digest by expiry: it has an add entry, every one carries
 // `not_after`, and each is more than 7 days past hwm. A record that holds a retire is never spent, since dropping it
-// would bring back what it ended, nor is one that holds a clear, so that a v0.1 host and a later one keep the same
-// records digest.
+// would bring back what it ended.
 func Spent(rec Revocation, hwm time.Time) bool {
-	if rec.Add.Len() == 0 || rec.Clear.Len() > 0 || rec.Retire.Len() > 0 {
+	if rec.Add.Len() == 0 || rec.Retire.Len() > 0 {
 		return false
 	}
 	for _, t := range rec.Add.All() {
@@ -106,7 +94,7 @@ func Retirable(g Grants, recs []Record, now time.Time) []string {
 	_ = w.active(now, func(a activeItem) bool { live[a.rec.id] = true; return true })
 	var out []string
 	for _, r := range mine {
-		if !live[r.id] && !w.retired(r.id) && r.rev.Clear.Len() == 0 && r.rev.Retire.Len() == 0 {
+		if !live[r.id] && !w.retired(r.id) && r.rev.Retire.Len() == 0 {
 			out = append(out, r.id)
 		}
 	}

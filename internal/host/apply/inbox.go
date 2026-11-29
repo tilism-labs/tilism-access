@@ -9,6 +9,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/host/generation"
 	"github.com/tilism-labs/tilism-access/internal/host/hostspool"
 	"github.com/tilism-labs/tilism-access/internal/host/spool"
+	"github.com/tilism-labs/tilism-access/internal/host/spool/wire"
 	"github.com/tilism-labs/tilism-access/internal/host/verify"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 )
@@ -99,6 +100,16 @@ func (rolledBackSink) Grants(_ context.Context, v verify.GrantsVerdict, _ verify
 	return v.Verdict, nil
 }
 
+// Requests drops the requests, which the drain has already removed from the inbox, since a rolled-back host signs nothing.
+// It is written out because the embedded inboxSink would otherwise keep them for a signer step.
+func (rolledBackSink) Requests([]wire.Envelope) {}
+
+func (s inboxSink) Requests(items []wire.Envelope) {
+	for _, e := range items {
+		s.p.requests = append(s.p.requests, verify.Signed{Raw: e.Object, Sigs: e.Sigs})
+	}
+}
+
 // Records keeps each record that a verdict keeps, goes on past one that fails, and returns each failure at the record's
 // index. A pushed run writes the copy for sync before it keeps the record, so a crash never leaves a kept record that no
 // copy follows, and a failed copy still keeps the record, since a refusal never blocks a revocation.
@@ -135,11 +146,12 @@ func (s inboxSink) keep(ctx context.Context, r verify.Signed, v verify.RecordVer
 	return err
 }
 
-// Expect is what a proof must say of this host: the caller's aud and host, and the digest of the records that the host
-// keeps under the applied document at the time mark. The transport calls it after Records so that this run's records
-// count.
+// Expect is what a proof must say of this host: the caller's aud and host, the digest of the records that the host keeps
+// under the applied document at the time mark, and the clock that the proof's ts is held to. The transport calls it
+// after Records so that this run's records count.
 func (s inboxSink) Expect(ctx context.Context) (verify.Expect, error) {
 	want := s.want
+	want.Now = s.p.cfg.Clock()
 	doc, ok, err := s.p.cfg.Store.Applied(ctx)
 	if err != nil || !ok {
 		return want, err
@@ -156,11 +168,11 @@ func (s inboxSink) Expect(ctx context.Context) (verify.Expect, error) {
 	return want, nil
 }
 
-// Sync records a proof that verified as the host's last verified sync, at the time mark. A withheld proof or no sync
-// changes nothing.
+// Sync records a proof that verified as the host's last verified sync, by the proof's ts and not the time mark, which
+// is bounded by that ts. A withheld proof or no sync changes nothing.
 func (s inboxSink) Sync(ctx context.Context, proof bundle.SyncProof, verdict error) error {
 	if verdict == nil {
-		return s.p.cfg.Store.RecordSync(ctx, s.p.mark, proof.TS)
+		return s.p.cfg.Store.RecordSync(ctx, proof.TS)
 	}
 	return nil
 }

@@ -5,17 +5,14 @@ import (
 	"slices"
 )
 
-// CarriedOriginals are the IDs, in ascending order, of the records of served that a later retire of the carried record must
-// also name, so 1 retire ends both on a host that holds the original. A served record that does not load or hash to its ID
-// is [ErrUnloadable], never left out, since an original left out stays in force. Counts past [checkCarryBounds] are an
-// [ErrLimit], read first.
+// CarriedOriginals are the IDs, in ascending order, of the records of served that a later retire of the carried record must also name, so 1 retire ends both on a host that holds the original. A served record
+// that does not load or hash to its ID is [ErrUnloadable], never left out, since an original left out stays in force. Counts past [checkCarryBounds] are an [ErrLimit], read first.
 func CarriedOriginals(carried Revocation, served []Stored, current Grants, servers int) ([]string, error) {
 	if err := checkCarryBounds(servers, len(served)); err != nil {
 		return nil, err
 	}
 	entries := make(map[Target]bool, carried.Add.Len())
 	for _, t := range carried.Add.All() {
-		t.Of = Ref{}
 		entries[t] = true
 	}
 	s := newScope(current)
@@ -50,7 +47,6 @@ func isOriginal(rev, carried Revocation, entries map[Target]bool) bool {
 		return false
 	}
 	for _, t := range rev.Add.All() {
-		t.Of = Ref{}
 		if entries[t] {
 			return true
 		}

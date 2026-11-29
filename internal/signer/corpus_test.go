@@ -44,7 +44,7 @@ var signerCorpusIDs = []string{
 	"sign-move-publish-refuse-version-1",
 	"sign-publish-accept-bundle-host-key",
 	"sign-publish-accept-carry-listed-record-entry-and-retire-pairs",
-	"sign-publish-accept-carry-server-pair-for-listed-entry-with-of",
+	"sign-publish-accept-carry-server-pair-for-listed-entry",
 	"sign-publish-refuse-bundle-not-tied",
 	"sign-publish-refuse-bundle-server-twice",
 	"sign-publish-refuse-carry-entry-after-record-pair",
@@ -94,7 +94,7 @@ var signerCorpusIDs = []string{
 // does not frame yet. A case not listed here is run, so a new carry case fails until it is listed or framed.
 var carryCorpusIDs = []string{
 	"sign-publish-accept-carry-listed-record-entry-and-retire-pairs",
-	"sign-publish-accept-carry-server-pair-for-listed-entry-with-of",
+	"sign-publish-accept-carry-server-pair-for-listed-entry",
 	"sign-publish-refuse-carry-entry-after-record-pair",
 	"sign-publish-refuse-carry-entry-no-listed-record-holds",
 	"sign-publish-refuse-carry-entry-on-principal-bundle-makes-admin",

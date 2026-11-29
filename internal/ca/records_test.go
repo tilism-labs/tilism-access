@@ -97,7 +97,6 @@ func TestJudgeRefusesARevokedAgentUntilAnOwnerRetireReachesThePass(t *testing.T)
 	d := recordDoc(readKey)
 	byID := entryOf(t, revocation("agent", bundle.Target{CA: keyLine(caKey), ID: "agent-m"}), readKey)
 	id := bundle.RecordID(byID.GetObject())
-	clear := bundle.Revocation{Tenant: tenant, Role: "owner", Scope: "tenant", TS: 2, Clear: bundle.NewList(bundle.Ref{Record: id})}
 	retire := bundle.Revocation{Tenant: tenant, Role: "owner", Scope: "tenant", TS: 3, Retire: bundle.NewList(id)}
 	pages := &pagedRecords{}
 	records := NewRecords(pages, v, quiet)
@@ -115,7 +114,6 @@ func TestJudgeRefusesARevokedAgentUntilAnOwnerRetireReachesThePass(t *testing.T)
 		want    Outcome
 	}{
 		{"a read key's record of the agent's ID", []*commonv1.Entry{byID}, epoch, Refused},
-		{"that record and the owner's clear of it, which ends nothing", []*commonv1.Entry{byID, entryOf(t, clear, adminKey)}, epoch.Add(31 * time.Second), Refused},
 		{"that record and the owner's retire of it", []*commonv1.Entry{byID, entryOf(t, retire, adminKey)}, epoch.Add(62 * time.Second), Issued},
 	} {
 		t.Run(row.name, func(t *testing.T) {

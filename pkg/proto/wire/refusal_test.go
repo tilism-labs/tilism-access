@@ -20,7 +20,7 @@ import (
 	"github.com/tilism-labs/tilism-access/pkg/proto/wire"
 )
 
-const okFetch = `{"previous":"sha256:` + hash64 + `","nonce":"` + hash64 + `"}`
+const okFetch = `{"previous":"sha256:` + hash64 + `","nonce":"` + hash64 + `","audience":"an audience"}`
 
 const hash64 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 

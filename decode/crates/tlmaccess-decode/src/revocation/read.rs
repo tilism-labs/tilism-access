@@ -1,11 +1,11 @@
 //! Types a record that the canonical reader has read and holds it to every rule of revocation.md that reads the record
 //! alone, in the order of `pkg/bundle`'s `validateRevocation`: the tenant, the role, the scope, the counts, who may
-//! clear and retire, each entry, each reference and each retire.
+//! retire, each entry and each retire.
 //!
 //! A fault that a name grammar or the key-line reader gives becomes a [`Fault`] through the constructors of `document`,
 //! so no rule picks a reason of its own for it.
 
-use super::document::{Entry, HeldRole, Namespace, Record, Reference, Shape};
+use super::document::{Entry, HeldRole, Namespace, Record, Shape};
 use super::schema::MOST_ENTRIES;
 use crate::canonical::{self, Object};
 use crate::document::{Fault, Reason, Typed, check_tenant, key_line, objects, strings};
@@ -22,16 +22,12 @@ pub(super) fn record(object: &Object, namespace: Namespace) -> Typed<Record<Held
     let scope = check_revocation_scope(object.string("scope")?)
         .map_err(|fault| Fault::name("the scope", fault))?;
     let add = object.list("add")?;
-    let clear = object.list("clear")?;
     let retire = object.list("retire")?;
-    check_counts(add.len() + clear.len() + retire.len())?;
-    if role != HeldRole::Owner && !(clear.is_empty() && retire.is_empty()) {
-        return Err(Fault::invalid(
-            "only an owner record may clear an entry or retire a record",
-        ));
+    check_counts(add.len() + retire.len())?;
+    if role != HeldRole::Owner && !retire.is_empty() {
+        return Err(Fault::invalid("only an owner record may retire a record"));
     }
     let add = objects(add, entry)?;
-    let clear = objects(clear, reference)?;
     let retire = strings(retire)?;
     if retire.iter().any(|id| check_hash(id).is_err()) {
         return Err(Fault::invalid(
@@ -44,7 +40,6 @@ pub(super) fn record(object: &Object, namespace: Namespace) -> Typed<Record<Held
         scope,
         ts: object.uint("ts")?,
         add,
-        clear,
         retire,
     })
 }
@@ -77,37 +72,19 @@ fn role(namespace: Namespace, written: &str) -> Typed<HeldRole> {
     }
 }
 
-/// The 3 lists hold at least 1 element between them and at most [`MOST_ENTRIES`], which each list's own cap cannot
+/// The 2 lists hold at least 1 element between them and at most [`MOST_ENTRIES`], which each list's own cap cannot
 /// say, since each may hold that many.
 fn check_counts(total: usize) -> Typed<()> {
     match total {
         0 => Err(Fault::invalid(
-            "a record with no entry to add, no clear and no retire",
+            "a record with no entry to add and no retire",
         )),
         count if count > MOST_ENTRIES => Err(Fault::new(
             Reason::Document(canonical::Reason::Limit),
-            "the lists add, clear and retire hold more than 1,000 elements in all",
+            "the lists add and retire hold more than 1,000 elements in all",
         )),
         _ => Ok(()),
     }
-}
-
-/// A reference holds a record ID and a position that an entry can have. It is not checked against any record.
-fn reference(object: &Object) -> Typed<Reference> {
-    let record = object.string("record")?;
-    let index = object.uint("index")?;
-    if check_hash(record).is_err() {
-        return Err(Fault::invalid("a reference's record is not a record ID"));
-    }
-    if !usize::try_from(index).is_ok_and(|index| index < MOST_ENTRIES) {
-        return Err(Fault::invalid(
-            "a reference's index is past the 1,000 entries that a record may hold",
-        ));
-    }
-    Ok(Reference {
-        record: record.to_owned(),
-        index,
-    })
 }
 
 /// The fields of 1 entry as the canonical reader gives them, where `""` and 0 are an absent field.
@@ -136,8 +113,7 @@ fn entry(object: &Object) -> Typed<Entry> {
     } else {
         parts.key_shape()?
     };
-    let of = object.optional_object("of")?.map(reference).transpose()?;
-    Ok(Entry { shape, of })
+    Ok(Entry { shape })
 }
 
 impl Parts<'_> {
@@ -153,7 +129,7 @@ impl Parts<'_> {
         .count()
     }
 
-    /// The key shape: a key and nothing else but `of`.
+    /// The key shape: a key and nothing else.
     fn key_shape(&self) -> Typed<Shape> {
         let others = [
             !self.ca.is_empty(),
@@ -162,9 +138,7 @@ impl Parts<'_> {
             self.not_after != 0,
         ];
         if others.into_iter().any(|present| present) {
-            return Err(Fault::invalid(
-                "an entry with a key holds nothing else, except of",
-            ));
+            return Err(Fault::invalid("an entry with a key holds nothing else"));
         }
         Ok(Shape::Key(key_line(self.key, "an entry's key")?))
     }
@@ -229,11 +203,11 @@ impl Parts<'_> {
 mod tests {
     use super::*;
 
-    /// The smallest element of the 3 lists is a retire of 74 bytes with its quotes and comma, so no record under the 64 KiB
+    /// The smallest element of the 2 lists is a retire of 74 bytes with its quotes and comma, so no record under the 64 KiB
     /// cap holds the 1,001 that this refuses, and a record cannot reach it. The count is the backup of that cap, as
     /// revocation.md asks of the sum, and it is tested on the counts.
     #[test]
-    fn the_3_lists_hold_from_1_to_1000_elements_in_all() {
+    fn the_2_lists_hold_from_1_to_1000_elements_in_all() {
         assert!(check_counts(1).is_ok());
         assert!(check_counts(MOST_ENTRIES).is_ok());
         assert_eq!(check_counts(0).unwrap_err().reason(), Reason::Invalid);

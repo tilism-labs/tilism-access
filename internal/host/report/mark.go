@@ -15,11 +15,11 @@ import (
 type Mark struct {
 	// Time is the time high-water mark, which [AdvanceMark] moves up and nothing moves down.
 	Time uint64 `bundle:"time,omitempty"`
-	// LastVerifiedSync is when apply last verified a sync proof, or took an owner's one-shot, which the stopped-sync drop
-	// counts from.
+	// LastVerifiedSync is the ts of the latest sync proof that verified. It bounds how far the mark may rise.
 	LastVerifiedSync uint64 `bundle:"last_verified_sync,omitempty"`
-	// ProofTS is the ts of the latest sync proof that verified, which bounds how far the mark may rise.
-	ProofTS uint64 `bundle:"proof_ts,omitempty"`
+	// FirstSyncApply is the host's clock when it first applied a grants document that sets routine_sync_hours. Nothing
+	// moves it once it is set.
+	FirstSyncApply uint64 `bundle:"first_sync_apply,omitempty"`
 	// RejectedHash and RejectedVersion name the newest grants document that the host reverted or refused, which every
 	// applied report names while the host is rolled back. They are both set or both empty, and the version is of at least
 	// 1.
@@ -56,8 +56,8 @@ type MarkState interface {
 	TimeMark(ctx context.Context) (uint64, error)
 	// SetTimeMark stores mark durably before it returns, and it is called only with a mark above the stored one.
 	SetTimeMark(ctx context.Context, mark uint64) error
-	// SyncProofTS is the ts of the latest sync proof that verified, and false for a host that has verified none.
-	SyncProofTS(ctx context.Context) (ts uint64, ok bool, err error)
+	// LastVerifiedSync is the ts of the latest sync proof that verified, and false for a host that has verified none.
+	LastVerifiedSync(ctx context.Context) (ts uint64, ok bool, err error)
 }
 
 // AdvanceMark raises the host's time high-water mark toward now, and the mark never decreases, so a clock turned back
@@ -70,9 +70,9 @@ func AdvanceMark(ctx context.Context, st MarkState, now time.Time, g bundle.Gran
 	}
 	want := uint64(max(now.Unix(), 0))
 	if g.SyncKeys.Len() > 0 {
-		ts, ok, err := st.SyncProofTS(ctx)
+		ts, ok, err := st.LastVerifiedSync(ctx)
 		if err != nil {
-			return 0, fmt.Errorf("report: sync proof ts: %w", err)
+			return 0, fmt.Errorf("report: last verified sync: %w", err)
 		}
 		if !ok {
 			return mark, nil

@@ -77,7 +77,6 @@ func TestAdmitAcceptsWhatEachRoleMayRevoke(t *testing.T) {
 			record("owner", Target{CA: testKey(5), Serial: 1}, Target{CA: testKey(5), Principal: "deploy@s2"}), []int{1}, []int{1, 1}},
 		{"an owner entry under a delegate's CA", nil, record("owner", Target{CA: testKey(8), ID: "x"}), []int{2}, []int{1}},
 		{"an owner entry under an admin CA, by the quorum", nil, record("owner", Target{CA: testKey(1), Serial: 1}), []int{1, 2}, []int{2}},
-		{"an owner clear, by 1 admin key", nil, Revocation{Tenant: tenantA, Role: "owner", Scope: "tenant", TS: 1, Clear: NewList(validRef)}, []int{1}, nil},
 		{"a narrowing serial that carries its expiry, a principal and a line", nil,
 			record("narrowing", Target{CA: testKey(5), Serial: 1, NotAfter: 2}, Target{CA: testKey(5), Principal: "a@s2"},
 				Target{CA: testKey(5), Principal: "a@s2", Command: "/a"}), []int{6}, []int{1, 1, 1}},
@@ -316,11 +315,6 @@ func TestAdmitCapsTheEntriesOfEachRolePerServer(t *testing.T) {
 		elsewhere[i].rev.Scope = "server:s3"
 	}
 	owner := func(rev Revocation, signers ...int) heldRev { return heldRev{rev, signers} }
-	clearOne := func(h []heldRev) heldRev {
-		rev := record("owner")
-		rev.Clear = NewList(Ref{stored2ID(t, h[0]), 0})
-		return owner(rev, 1, 2)
-	}
 	retireAll := func(h []heldRev) heldRev {
 		ids := make([]string, len(h))
 		for i, r := range h {
@@ -358,8 +352,6 @@ func TestAdmitCapsTheEntriesOfEachRolePerServer(t *testing.T) {
 		{"an agent record with an entry in force, when 1,001 held records have none", idle("agent", 1_001), agentEntry, 3, nil},
 		{"an agent record when 5,000 held entries are of a record that the owner retired", more(room("agent", 5_000), retireAll(room("agent", 5_000))), agentEntry, 3, nil},
 		{"an agent record when the 5,000 held entries are for another server", elsewhere, agentEntry, 3, nil},
-		{"a record when an owner cleared 1 of the 20,000, which ends nothing", more(narrowingFull, clearOne(narrowingFull)),
-			record("narrowing", Target{CA: testKey(5), Serial: 99_999, NotAfter: long}), 6, ErrCap},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			slice, stream := admitBoth(t, row.held, row.rev, row.signer)
@@ -368,36 +360,6 @@ func TestAdmitCapsTheEntriesOfEachRolePerServer(t *testing.T) {
 			}
 			if !errors.Is(stream, row.want) {
 				t.Errorf("admit over a stream = %v; want %v", stream, row.want)
-			}
-		})
-	}
-}
-
-func TestAnEntryThatHoldsOfCountsTowardTheCapAsAnyEntry(t *testing.T) {
-	const long = 2_000_000_000
-	room := func(n int) []heldRev { return heldRecords("narrowing", n, 1, 400, long) }
-	full, nearlyFull := room(20_000), room(19_999)
-	entry := func(serial uint64, of Ref) Target {
-		return Target{CA: testKey(5), Serial: serial, NotAfter: long, Of: of}
-	}
-	named := Ref{stored2ID(t, full[0]), 0}
-	for _, row := range []struct {
-		name string
-		held []heldRev
-		rev  Revocation
-		want error
-	}{
-		{"an entry that says what the held entry it names says, at the cap", full, record("narrowing", entry(1, named)), ErrCap},
-		{"an entry that says something else than the held entry it names, at the cap", full, record("narrowing", entry(99_999, named)), ErrCap},
-		{"an entry whose of names a record that is not held, at the cap", full, record("narrowing", entry(99_999, Ref{kid(7), 0})), ErrCap},
-		{"an entry that holds an of, when 1 place is left", nearlyFull, record("narrowing", entry(1, named)), nil},
-		{"2 entries that name the same held entry, when 1 place is left", nearlyFull,
-			record("narrowing", entry(1, named), entry(1, named)), ErrCap},
-	} {
-		t.Run(row.name, func(t *testing.T) {
-			slice, stream := admitBoth(t, row.held, row.rev, 6)
-			if !errors.Is(slice, row.want) || !errors.Is(stream, row.want) {
-				t.Errorf("admit over a slice = %v, over a stream = %v; want %v from both", slice, stream, row.want)
 			}
 		})
 	}
@@ -426,8 +388,6 @@ func TestCheckStoredCapsEveryEntryARoleHoldsOnAServerWhateverItsVerdict(t *testi
 			stored("narrowing", tenantA, s2, 1), 2, nil},
 		{"a narrowing record that takes the key past twice its cap", []Revocation{stored("narrowing", tenantA, s2, 40_000)},
 			stored("narrowing", tenantA, s2, 1), 2, ErrCap},
-		{"a record whose entry holds an of, which counts as any entry, past twice the cap", []Revocation{stored("narrowing", tenantA, s2, 40_000)},
-			Revocation{Tenant: tenantA, Role: "narrowing", Scope: s2, Add: NewList(Target{Of: Ref{"r0", 0}})}, 2, ErrCap},
 		{"the same record at 4 times the cap", []Revocation{stored("narrowing", tenantA, s2, 40_000)}, stored("narrowing", tenantA, s2, 1), 4, nil},
 		{"an agent record past twice the read keys' cap", []Revocation{stored("agent", tenantA, s2, 10_000)}, stored("agent", tenantA, s2, 1), 2, ErrCap},
 		{"a delegate record past twice the delegate's cap", []Revocation{stored("delegated:ci", tenantA, s2, 10_000)},
@@ -485,12 +445,12 @@ func TestCheckStoredCountsOnlyTheRecordsThatAreStillInTheDigestSet(t *testing.T)
 
 func TestCheckSafetyNetStopsARoleAt4TimesItsCapInEntriesRecordsAndBytes(t *testing.T) {
 	const s2 = "server:s2"
-	of := func(role string, records, entries, clears, bytes int) []Kept {
+	of := func(role string, records, entries, bytes int) []Kept {
 		out := make([]Kept, records)
 		for i := range out {
 			out[i] = Kept{ID: fmt.Sprintf("r%d", i), Rev: Revocation{Tenant: tenantA, Role: role, Scope: s2}}
 		}
-		out[0].Rev.Add, out[0].Rev.Clear, out[0].Bytes = NewList(make([]Target, entries)...), NewList(make([]Ref, clears)...), bytes
+		out[0].Rev.Add, out[0].Bytes = NewList(make([]Target, entries)...), bytes
 		return out
 	}
 	signed := func(k Kept, n int) Kept {
@@ -501,7 +461,6 @@ func TestCheckSafetyNetStopsARoleAt4TimesItsCapInEntriesRecordsAndBytes(t *testi
 		ks[0].Signers = n
 		return ks
 	}
-	withOf := Kept{ID: "new", Bytes: 1, Rev: Revocation{Tenant: tenantA, Role: "narrowing", Scope: s2, Add: NewList(Target{Of: Ref{"r0", 0}})}}
 	scoped := func(ks []Kept, scope string) []Kept {
 		ks[0].Rev.Scope = scope
 		return ks
@@ -515,32 +474,30 @@ func TestCheckSafetyNetStopsARoleAt4TimesItsCapInEntriesRecordsAndBytes(t *testi
 		rec  Kept
 		want error
 	}{
-		{"a narrowing record that takes the key to exactly 80,000 entries", of("narrowing", 1, 79_999, 0, 0), next("narrowing", s2), nil},
-		{"a narrowing record that takes the key past 80,000 entries", of("narrowing", 1, 80_000, 0, 0), next("narrowing", s2), ErrCap},
-		{"an agent record that takes the read keys to exactly 20,000 entries", of("agent", 1, 19_999, 0, 0), next("agent", s2), nil},
-		{"an agent record that takes the read keys past 20,000 entries", of("agent", 1, 20_000, 0, 0), next("agent", s2), ErrCap},
-		{"an owner record that takes the owner to exactly the narrowing key's 80,000 entries", of("owner", 1, 79_999, 0, 0), next("owner", s2), nil},
-		{"an owner record that takes the owner past the narrowing key's 80,000 entries", of("owner", 1, 80_000, 0, 0), next("owner", s2), ErrCap},
-		{"a record that takes the role past 80,000 entries by clears", of("owner", 1, 0, 80_000, 0), next("owner", s2), ErrCap},
-		{"a narrowing record that takes the key to exactly 80,000 records", of("narrowing", 79_999, 0, 0, 0), next("narrowing", s2), nil},
-		{"a narrowing record that takes the key past 80,000 records", of("narrowing", 80_000, 0, 0, 0), next("narrowing", s2), ErrCap},
-		{"a narrowing record that takes the key to exactly 64 MiB", of("narrowing", 1, 0, 0, 64<<20-1), next("narrowing", s2), nil},
-		{"a narrowing record that takes the key past 64 MiB", of("narrowing", 1, 0, 0, 64<<20), next("narrowing", s2), ErrCap},
-		{"an agent record when the narrowing key holds 80,000 entries", of("narrowing", 1, 80_000, 0, 0), next("agent", s2), nil},
-		{"a narrowing record when the 80,000 held entries are for another server", scoped(of("narrowing", 1, 80_000, 0, 0), "server:s3"), next("narrowing", s2), nil},
-		{"a narrowing record when the 80,000 held entries are for the whole tenant", scoped(of("narrowing", 1, 80_000, 0, 0), "tenant"), next("narrowing", s2), ErrCap},
+		{"a narrowing record that takes the key to exactly 80,000 entries", of("narrowing", 1, 79_999, 0), next("narrowing", s2), nil},
+		{"a narrowing record that takes the key past 80,000 entries", of("narrowing", 1, 80_000, 0), next("narrowing", s2), ErrCap},
+		{"an agent record that takes the read keys to exactly 20,000 entries", of("agent", 1, 19_999, 0), next("agent", s2), nil},
+		{"an agent record that takes the read keys past 20,000 entries", of("agent", 1, 20_000, 0), next("agent", s2), ErrCap},
+		{"an owner record that takes the owner to exactly the narrowing key's 80,000 entries", of("owner", 1, 79_999, 0), next("owner", s2), nil},
+		{"an owner record that takes the owner past the narrowing key's 80,000 entries", of("owner", 1, 80_000, 0), next("owner", s2), ErrCap},
+		{"a narrowing record that takes the key to exactly 80,000 records", of("narrowing", 79_999, 0, 0), next("narrowing", s2), nil},
+		{"a narrowing record that takes the key past 80,000 records", of("narrowing", 80_000, 0, 0), next("narrowing", s2), ErrCap},
+		{"a narrowing record that takes the key to exactly 64 MiB", of("narrowing", 1, 0, 64<<20-1), next("narrowing", s2), nil},
+		{"a narrowing record that takes the key past 64 MiB", of("narrowing", 1, 0, 64<<20), next("narrowing", s2), ErrCap},
+		{"an agent record when the narrowing key holds 80,000 entries", of("narrowing", 1, 80_000, 0), next("agent", s2), nil},
+		{"a narrowing record when the 80,000 held entries are for another server", scoped(of("narrowing", 1, 80_000, 0), "server:s3"), next("narrowing", s2), nil},
+		{"a narrowing record when the 80,000 held entries are for the whole tenant", scoped(of("narrowing", 1, 80_000, 0), "tenant"), next("narrowing", s2), ErrCap},
 		{"a record for another server than the one asked about", nil, next("narrowing", "server:s3"), ErrScope},
-		{"an owner record that meets admin_threshold when the owner's room is full", of("owner", 1, 80_000, 0, 0), signed(next("owner", s2), 2), nil},
+		{"an owner record that meets admin_threshold when the owner's room is full", of("owner", 1, 80_000, 0), signed(next("owner", s2), 2), nil},
 		{"an owner record that meets admin_threshold, when the quorum's records hold exactly the narrowing key's 80,000 entries",
-			signedHeld(of("owner", 1, 79_999, 0, 0), 2), signed(next("owner", s2), 2), nil},
+			signedHeld(of("owner", 1, 79_999, 0), 2), signed(next("owner", s2), 2), nil},
 		{"an owner record that meets admin_threshold, when the quorum's records hold more than the narrowing key's entries",
-			signedHeld(of("owner", 1, 80_000, 0, 0), 2), signed(next("owner", s2), 2), ErrCap},
-		{"an owner record that meets admin_threshold, when the quorum's records hold 64 MiB", signedHeld(of("owner", 1, 0, 0, 64<<20), 2), signed(next("owner", s2), 2), ErrCap},
-		{"an owner record with 1 signature, under admin_threshold of 2, when the room is full", of("owner", 1, 80_000, 0, 0), signed(next("owner", s2), 1), ErrCap},
-		{"an owner record with 1 signature when the 80,000 held entries meet admin_threshold", signedHeld(of("owner", 1, 80_000, 0, 0), 2),
+			signedHeld(of("owner", 1, 80_000, 0), 2), signed(next("owner", s2), 2), ErrCap},
+		{"an owner record that meets admin_threshold, when the quorum's records hold 64 MiB", signedHeld(of("owner", 1, 0, 64<<20), 2), signed(next("owner", s2), 2), ErrCap},
+		{"an owner record with 1 signature, under admin_threshold of 2, when the room is full", of("owner", 1, 80_000, 0), signed(next("owner", s2), 1), ErrCap},
+		{"an owner record with 1 signature when the 80,000 held entries meet admin_threshold", signedHeld(of("owner", 1, 80_000, 0), 2),
 			signed(next("owner", s2), 1), nil},
-		{"a narrowing record with 2 signatures when the key's room is full", of("narrowing", 1, 80_000, 0, 0), signed(next("narrowing", s2), 2), ErrCap},
-		{"a narrowing record whose entry holds an of, which counts as any entry, past 80,000 entries", of("narrowing", 1, 80_000, 0, 0), withOf, ErrCap},
+		{"a narrowing record with 2 signatures when the key's room is full", of("narrowing", 1, 80_000, 0), signed(next("narrowing", s2), 2), ErrCap},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			if err := CheckSafetyNet(keptSeq(row.held), row.rec, "s2", 2); !errors.Is(err, row.want) {

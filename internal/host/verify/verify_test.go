@@ -94,7 +94,7 @@ func TestAVerifierThatCannotRunGivesAnErrorAndNeverAVerdict(t *testing.T) {
 			return len(got) > 0, err
 		}},
 		{"a sync proof", func() (bool, error) {
-			_, err := c.SyncProof(t.Context(), []byte("{}"), []byte("sig"), Expect{}, now)
+			_, err := c.SyncProof(t.Context(), []byte("{}"), []byte("sig"), Expect{})
 			return false, err
 		}},
 	} {
@@ -115,7 +115,7 @@ func TestARecordOrAProofBeforeAnyDocumentAppliedWaits(t *testing.T) {
 	if err != nil || got[0].Outcome != Deferred || !errors.Is(got[0].Reason, ErrNoApplied) || got[0].Kept {
 		t.Errorf("record: %+v, %v; want Deferred with ErrNoApplied, not kept", got, err)
 	}
-	if _, err := c.SyncProof(t.Context(), []byte("{}"), []byte("sig"), Expect{}, now); !errors.Is(err, ErrNoApplied) {
+	if _, err := c.SyncProof(t.Context(), []byte("{}"), []byte("sig"), Expect{}); !errors.Is(err, ErrNoApplied) {
 		t.Errorf("sync proof: error %v, want ErrNoApplied", err)
 	}
 }

@@ -388,13 +388,11 @@ fn host_roles() -> Vec<u8> {
     .into_bytes()
 }
 
-/// A revocation record at the cap of 1,000 on each list, whose targets each hold the costliest optional object.
+/// A revocation record at the cap of 1,000 on each list, whose targets are empty objects, the shortest an entry is
+/// written.
 fn revocation() -> Vec<u8> {
-    let reference = object(&[("index", "0".to_owned()), ("record", text("a"))]);
-    let target = object(&[("of", reference.clone())]);
     object(&[
-        ("add", list((0..1000).map(|_| target.clone()))),
-        ("clear", list((0..1000).map(|_| reference.clone()))),
+        ("add", list((0..1000).map(|_| object(&[])))),
         ("retire", texts(1000, "a")),
         ("role", text("owner")),
         ("scope", text("s")),
@@ -558,7 +556,7 @@ fn the_largest_legal_documents_pass_their_memory_bound_with_room_to_spare() {
         Row {
             name: "revocation",
             doc: revocation(),
-            bytes: 61_077,
+            bytes: 7_067,
             fields: &REVOCATION,
             limits: Limits::REVOCATION,
         },

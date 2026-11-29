@@ -11,8 +11,9 @@ import (
 )
 
 const (
-	nonce = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-	hash  = "sha256:" + nonce
+	nonce    = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	hash     = "sha256:" + nonce
+	audience = "an audience"
 )
 
 func ptr(s string) *string { return &s }
@@ -34,8 +35,9 @@ func TestValidateRefusesWhatTheDocsLimit(t *testing.T) {
 		msg  validator
 		want string // empty means the message is valid
 	}{
-		{"fetch is valid", &hostsyncv1.FetchRequest{Previous: ptr(hash), Nonce: nonce, After: ptr(hash), AfterRecord: ptr(hash)}, ""},
-		{"fetch with nothing applied is valid", &hostsyncv1.FetchRequest{Nonce: nonce}, ""},
+		{"fetch is valid", &hostsyncv1.FetchRequest{Previous: ptr(hash), Nonce: nonce, After: ptr(hash), AfterRecord: ptr(hash), Audience: ptr(audience)}, ""},
+		{"fetch with nothing applied is valid", &hostsyncv1.FetchRequest{Nonce: nonce, Audience: ptr(audience)}, ""},
+		{"audience is absent", &hostsyncv1.FetchRequest{Nonce: nonce}, "audience is 0 bytes"},
 		{"previous is present and empty", &hostsyncv1.FetchRequest{Previous: ptr(""), Nonce: nonce}, "previous"},
 		{"previous is in upper case", &hostsyncv1.FetchRequest{Previous: ptr("sha256:" + strings.ToUpper(nonce)), Nonce: nonce}, "previous"},
 		{"previous is bare hex", &hostsyncv1.FetchRequest{Previous: ptr(nonce), Nonce: nonce}, "previous"},

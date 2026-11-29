@@ -2,11 +2,18 @@ package enrol
 
 import (
 	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
 	"errors"
 	"fmt"
+	"math/big"
 	"os/exec"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 
@@ -14,6 +21,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/enroltest"
 	"github.com/tilism-labs/tilism-access/internal/hostanchor"
 	"github.com/tilism-labs/tilism-access/internal/hostanswer"
+	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	"github.com/tilism-labs/tilism-access/pkg/svc"
 )
 
@@ -223,6 +231,81 @@ func TestRollbackTakesOnlyARolledBackAnswer(t *testing.T) {
 				t.Errorf("the host saw %+v, want 1 connection that ran %q", conns, rollbackCommand)
 			}
 		})
+	}
+}
+
+const coordinatorURL = "https://coordinator.example.com"
+
+func caRoot(t *testing.T) (string, string) {
+	t.Helper()
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "test root"}, NotBefore: now.Add(-time.Hour),
+		NotAfter: now.Add(time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, pub, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})), svc.CAPin(der).String()
+}
+
+func caServices(url, pin, root string) policydoc.Services {
+	return policydoc.Services{CoordinatorURL: url, CoordinatorPin: pin, CoordinatorRoot: root}
+}
+
+func TestCoordinatorRootIsTheHeadsForThisDevicesPin(t *testing.T) {
+	root, pin := caRoot(t)
+	_, otherPin := caRoot(t)
+	for _, c := range []struct {
+		name      string
+		devicePin string
+		head      policydoc.Services
+		want      string
+		wantErr   error
+	}{
+		{"a leaf pin needs no root", coordinatorPin, policydoc.Services{}, "", nil},
+		{"a head that names this coordinator and pin", pin, caServices(coordinatorURL, pin, root), root, nil},
+		{"a head that names another pin", pin, caServices(coordinatorURL, otherPin, root), "", ErrNoCoordinatorRoot},
+		{"a head that names another coordinator", pin, caServices("https://other.example.com", pin, root), "", ErrNoCoordinatorRoot},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			service, err := svc.FromToken(coordinatorURL, c.devicePin)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := CoordinatorRoot(policydoc.Doc{Services: c.head}, service)
+			if !errors.Is(err, c.wantErr) || got != c.want {
+				t.Errorf("CoordinatorRoot = %q, %v; want %q, %v", got, err, c.want, c.wantErr)
+			}
+		})
+	}
+}
+
+func TestAnAnchorOfACAPinCarriesTheHeadsRoot(t *testing.T) {
+	root, pin := caRoot(t)
+	head := headOf(signerOf(t, 1), signerOf(t, 2))
+	head.Tenant, head.AdminThreshold, head.Services = tenant, 2, caServices(coordinatorURL, pin, root)
+	service, err := svc.FromToken(coordinatorURL, pin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := NewAnchor(head, service, host, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := hostanchor.Encode(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := hostanchor.Decode(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.CoordinatorCA != root || got.Coordinator.Root() == nil || got.Coordinator.Pin().String() != pin {
+		t.Errorf("the host read root %q and pin %s, want the head's root and %s", got.CoordinatorCA, got.Coordinator.Pin(), pin)
 	}
 }
 

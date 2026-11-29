@@ -17,6 +17,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/internal/host/delegatekey"
+	"github.com/tilism-labs/tilism-access/internal/host/report"
 	"github.com/tilism-labs/tilism-access/internal/host/spool"
 	"github.com/tilism-labs/tilism-access/internal/host/state"
 	"github.com/tilism-labs/tilism-access/internal/hostanchor"
@@ -29,6 +30,7 @@ const (
 	followerFile     = "follower.json"
 	policyMarkerFile = "policy-marker.json"
 	signedFile       = "delegate-signed.json"
+	markFile         = "mark.json"
 )
 
 func ecdsaLine(t *testing.T) string {
@@ -221,6 +223,12 @@ func TestEnrolForgetsWhatTheOldTenantWasNotSentOnlyWhenTheTenantChanges(t *testi
 			r.write(r.path("state", followerFile), "the policy record of the old tenant")
 			r.write(r.path("state", policyMarkerFile), "the policy marker of the old tenant")
 			r.write(r.path("state", signedFile), "the signed-request journal of the old tenant")
+			before := report.Mark{Time: 1_900_000_200, LastVerifiedSync: 1_900_000_100, FirstSyncApply: 1_900_000_050}
+			markBytes, err := report.EncodeMark(before)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.write(r.path("state", markFile), string(markBytes))
 			r.write(r.path("outbox", spool.PolicyName), "the policy.json of the old tenant")
 			r.write(r.path("inbox", staged), "a policy file that sync staged for the old tenant")
 			if code := r.run(anchor(t, c.tenant), c.args...); code != 0 {
@@ -245,6 +253,13 @@ func TestEnrolForgetsWhatTheOldTenantWasNotSentOnlyWhenTheTenantChanges(t *testi
 				if kept := r.read(p) != ""; kept != c.kept {
 					t.Errorf("the old tenant's %s is still there: %v; want %v", filepath.Base(p), kept, c.kept)
 				}
+			}
+			want := before
+			if !c.kept {
+				want = report.Mark{Time: before.Time}
+			}
+			if got, err := report.DecodeMark([]byte(r.read(r.path("state", markFile)))); err != nil || got != want {
+				t.Errorf("mark.json = %+v (%v); want %+v", got, err, want)
 			}
 		})
 	}

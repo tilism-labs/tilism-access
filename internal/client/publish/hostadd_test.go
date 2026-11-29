@@ -44,9 +44,9 @@ type addWorld struct {
 	ca      ssh.PublicKey
 }
 
-func newAddWorld(t *testing.T) *addWorld {
+func newAddWorld(t *testing.T, opts ...worldOption) *addWorld {
 	t.Helper()
-	w := enrolWorld(t)
+	w := enrolWorld(t, opts...)
 	w.writePolicy(t, addPolicy)
 	host := enroltest.NewServer(t, false)
 	report, _ := ed25519Signer(t)

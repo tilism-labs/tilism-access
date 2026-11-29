@@ -124,6 +124,8 @@ type fake struct {
 	policyOut PolicyOut
 	policyErr error
 	policyAt  int
+
+	requests []wire.Envelope
 }
 
 func (c *fake) Grants(_ context.Context, raw []byte, _ [][]byte, _ time.Time) (verify.GrantsVerdict, error) {
@@ -150,7 +152,7 @@ func (c *fake) Records(_ context.Context, round []verify.Signed, _, reported tim
 	return verdicts, nil
 }
 
-func (c *fake) SyncProof(_ context.Context, _, _ []byte, want verify.Expect, _ time.Time) (bundle.SyncProof, error) {
+func (c *fake) SyncProof(_ context.Context, _, _ []byte, want verify.Expect) (bundle.SyncProof, error) {
 	c.wantNonces = want.Nonces
 	if c.syncErr != nil {
 		return bundle.SyncProof{}, c.syncErr
@@ -198,6 +200,8 @@ func (s *sink) Policy(_ context.Context, in PolicyIn) (PolicyOut, error) {
 	return s.policyOut, s.policyErr
 }
 
+func (s *sink) Requests(items []wire.Envelope) { s.requests = append(s.requests, items...) }
+
 func TestPullAppliesGrantsInChainOrderAndCountsWhatStaysDeferred(t *testing.T) {
 	f := newFixture(t)
 	c := &fake{needs: map[string]string{"g1": "g0", "g2": "g1", "g3": "g2", "g4": "g3", "g5": "g4", "orphan": "never"}}
@@ -223,7 +227,7 @@ func TestPullAppliesGrantsInChainOrderAndCountsWhatStaysDeferred(t *testing.T) {
 	}
 }
 
-func TestPullChecksRecordsAndProofsWhateverTheGrantsStageDid(t *testing.T) {
+func TestPullChecksRecordsProofsAndRequestsWhateverAnEarlierStageDid(t *testing.T) {
 	for _, c := range []struct {
 		name    string
 		cfg     spool.SyncConfig
@@ -235,18 +239,22 @@ func TestPullChecksRecordsAndProofsWhateverTheGrantsStageDid(t *testing.T) {
 		{"every document is refused", goodConfig, fake{refuseAll: true}, false},
 		{"the sync config is not usable", spool.SyncConfig{}, fake{}, true},
 		{"the host has applied no grants document", goodConfig, fake{syncErr: verify.ErrNoApplied}, false},
+		{"the sink fails on the policy pass", goodConfig, fake{policyErr: errors.New("the follower's record is damaged")}, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFixture(t)
 			f.put(t, wire.KindGrants, "g")
 			f.put(t, wire.KindRevocation, "r")
 			f.put(t, wire.KindSync, "s")
+			f.put(t, wire.KindRequest, "q")
 			_, err := f.open(t, &c.fake).Pull(t.Context(), now, c.cfg, c.fake.Sink())
 			if (err != nil) != c.wantErr {
 				t.Errorf("Pull gave %v, want an error: %t", err, c.wantErr)
 			}
-			if len(c.fake.records) != 1 || len(c.fake.verdicts) != 1 || len(c.fake.proofs) != 1 {
-				t.Errorf("the sink got %d records, %d verdicts and %d proofs, want 1 of each", len(c.fake.records), len(c.fake.verdicts), len(c.fake.proofs))
+			if len(c.fake.records) != 1 || len(c.fake.verdicts) != 1 || len(c.fake.proofs) != 1 ||
+				len(c.fake.requests) != 1 || string(c.fake.requests[0].Object) != "q" {
+				t.Errorf("the sink got %d records, %d verdicts, %d proofs and the requests %v, want 1 of each and the request q",
+					len(c.fake.records), len(c.fake.verdicts), len(c.fake.proofs), c.fake.requests)
 			}
 		})
 	}

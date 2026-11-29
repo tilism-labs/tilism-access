@@ -104,7 +104,8 @@ func (p Publisher) HostCA(ctx context.Context, a HostCAArgs) error {
 	if err != nil {
 		return err
 	}
-	spec := enrol.CASpec{CoordinatorURL: setup.CoordinatorURL, CoordinatorPin: setup.CoordinatorPin, Tenant: setup.Tenant, Custody: custody, Anchor: setup.Anchor}
+	spec := enrol.CASpec{CoordinatorURL: setup.CoordinatorURL, CoordinatorPin: setup.CoordinatorPin, CoordinatorRoot: setup.CoordinatorRoot,
+		Tenant: setup.Tenant, Custody: custody, Anchor: setup.Anchor}
 	installed, err := installCA(ctx, session, a.Server, spec)
 	switch {
 	case errors.Is(err, enrol.ErrCARefused):

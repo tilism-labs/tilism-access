@@ -66,8 +66,8 @@ pub(crate) fn describe_agent(context: &Context, request: &Request<'_>) -> Result
 }
 
 /// Reads the message of `request` as a record of `role`, which is signed in the namespace of `role`, and holds it to
-/// what an owner device signs: no `clear`, no entry with `of`, and no `add` beside a `retire` (`Record::unsigned`),
-/// whatever the role, so that the read key signs none of them either.
+/// what an owner device signs: no `add` beside a `retire` (`Record::unsigned`), whatever the role, so that the read key
+/// signs none either.
 fn read(role: Role, request: &Request<'_>) -> Result<Record, Refusal> {
     let record = Record::read(role, request.message).map_err(refuse(role))?;
     record

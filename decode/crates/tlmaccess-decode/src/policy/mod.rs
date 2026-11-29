@@ -52,7 +52,7 @@ pub use schema::FIELDS;
 pub(crate) use describe::describe;
 pub(crate) use roles::RootNames;
 pub(crate) use stored::Stored;
-pub use stored::tenant_of;
+pub use stored::{Account, account_of, tenant_of};
 
 pub use crate::document::{Fault, Reason};
 

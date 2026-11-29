@@ -47,8 +47,8 @@ var readers = []reader{
 	{"ThresholdFloor", plain(func(ctx context.Context, s *Store) error { _, err := s.ThresholdFloor(ctx); return err })},
 	{"Replaced", plain(func(ctx context.Context, s *Store) error { _, err := s.Replaced(ctx); return err })},
 	{"TimeMark", plain(func(ctx context.Context, s *Store) error { _, err := s.TimeMark(ctx); return err })},
-	{"SyncProofTS", plain(func(ctx context.Context, s *Store) error { _, _, err := s.SyncProofTS(ctx); return err })},
 	{"LastVerifiedSync", plain(func(ctx context.Context, s *Store) error { _, _, err := s.LastVerifiedSync(ctx); return err })},
+	{"FirstSyncApply", plain(func(ctx context.Context, s *Store) error { _, err := s.FirstSyncApply(ctx); return err })},
 	{"Accounts", plain(func(ctx context.Context, s *Store) error { _, err := s.Accounts(ctx); return err })},
 	{"DelegateKeys", plain(func(ctx context.Context, s *Store) error { _, _, err := s.DelegateKeys(ctx); return err })},
 	{"Follower", plain(func(ctx context.Context, s *Store) error { _, _, err := s.Follower().Load(ctx); return err })},
@@ -144,6 +144,7 @@ func TestAFileThatCannotBeBelievedIsDamageAndNeverADefault(t *testing.T) {
 		{"replaced.json does not decode", garbage("replaced.json"), reading("Replaced")},
 		{"replaced.json holds a string that is no document hash", rewrite("replaced.json", `{"hashes":["x"]}`), reading("Replaced")},
 		{"mark.json does not decode", garbage("mark.json"), reading("TimeMark")},
+		{"mark.json holds proof_ts", rewrite("mark.json", `{"proof_ts":1900000000,"time":1900000000}`), reading("LastVerifiedSync")},
 		{"accounts.json does not decode", garbage("accounts.json"), reading("Accounts")},
 		{"delegate-keys.json does not decode", garbage("delegate-keys.json"), reading("DelegateKeys")},
 		{"follower.json does not decode", garbage("follower.json"), reading("Follower")},
@@ -224,11 +225,11 @@ func TestWhatApplyRecordsIsWhatTheNextRunReads(t *testing.T) {
 	if m, err := s.TimeMark(ctx); err != nil || m != nowUnix {
 		t.Errorf("TimeMark = %d, %v", m, err)
 	}
-	if ts, ok, err := s.SyncProofTS(ctx); err != nil || !ok || ts != nowUnix-5 {
-		t.Errorf("SyncProofTS = %d, %v, %v", ts, ok, err)
+	if ts, ok, err := s.LastVerifiedSync(ctx); err != nil || !ok || ts != nowUnix-5 {
+		t.Errorf("LastVerifiedSync = %d, %v, %v", ts, ok, err)
 	}
-	if at, ok, err := s.LastVerifiedSync(ctx); err != nil || !ok || !at.Equal(now) {
-		t.Errorf("LastVerifiedSync = %v, %v, %v", at, ok, err)
+	if at, err := s.FirstSyncApply(ctx); err != nil || at != nowUnix {
+		t.Errorf("FirstSyncApply = %d, %v", at, err)
 	}
 	if r, err := s.Accounts(ctx); err != nil || !reflect.DeepEqual(r, accountsRecord) {
 		t.Errorf("Accounts = %+v, %v", r, err)

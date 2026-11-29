@@ -90,8 +90,8 @@ func TestAFetchedDocumentAndAForgedProofReachApplyAsSent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := verify.Expect{Aud: fmt.Sprintf("a1.example.test %s %s", k.url, k.pin), Host: "s1", Nonces: []string{nonce}, Records: "sha256:" + strings.Repeat("0", 64)}
-	_, err = verify.New(v, appliedState{applied}).SyncProof(t.Context(), got.Items[0].Object, got.Items[0].Sigs[0], want, time.Now())
+	want := verify.Expect{Aud: fmt.Sprintf("a1.example.test %s %s", k.url, k.pin), Host: "s1", Nonces: []string{nonce}, Records: "sha256:" + strings.Repeat("0", 64), Now: time.Now()}
+	_, err = verify.New(v, appliedState{applied}).SyncProof(t.Context(), got.Items[0].Object, got.Items[0].Sigs[0], want)
 	if !errors.Is(err, verify.ErrNotSync) {
 		t.Errorf("verify gave %v for the forged proof, want ErrNotSync", err)
 	}

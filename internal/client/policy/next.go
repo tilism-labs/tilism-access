@@ -54,6 +54,39 @@ func SealOnlySources(s keys.State, head policydoc.Doc, headHash string, now time
 	return src
 }
 
+// Device is the admin key and the read key that a publish adds for a new owner device as 1 unit. The caller makes it from the
+// keys of the join that an approved code matched, and from nothing else.
+type Device struct {
+	Admin policydoc.AdminKey
+	Read  policydoc.ReadKey
+}
+
+// AddedTo is head with the device's 2 keys after the keys that it holds. It is the policy that [DeviceSources] makes, which
+// a compile of those sources is held to.
+func (d Device) AddedTo(head policydoc.Doc) policydoc.Doc {
+	head.AdminKeys = withItem(head.AdminKeys, d.Admin)
+	head.ReadKeys = withItem(head.ReadKeys, d.Read)
+	return head
+}
+
+func withItem[T any](l policydoc.List[T], x T) policydoc.List[T] {
+	items := make([]T, 0, l.Len()+1)
+	for _, v := range l.All() {
+		items = append(items, v)
+	}
+	return policydoc.NewList(append(items, x)...)
+}
+
+// DeviceSources are the sources of the policy that follows head and only adds the device d. Nothing that the owner state
+// stages, marks or requires reaches it, because the publish that approves a device carries that device's keys alone.
+func DeviceSources(s keys.State, head policydoc.Doc, headHash string, now time.Time, life time.Duration, d Device) Sources {
+	src := followingHead(s, head, headHash, now, life)
+	with := d.AddedTo(head)
+	src.AdminKeys, src.AdminThreshold, src.ReadKeys = with.AdminKeys, head.AdminThreshold, with.ReadKeys
+	src.NarrowingKey, src.SyncKeys = head.NarrowingKey, head.SyncKeys
+	return src
+}
+
 func nextReadKeys(s keys.State, head policydoc.List[policydoc.ReadKey], removed map[string]bool) policydoc.List[policydoc.ReadKey] {
 	if len(s.Removing) == 0 && !s.ReadKeyStaged {
 		return head

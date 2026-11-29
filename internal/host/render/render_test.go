@@ -273,6 +273,8 @@ func TestALineThatItsAccountOrItsCAMayNotHaveIsLeftOutAndListed(t *testing.T) {
 		{"a line with a command on a seeded account", fixture(t), seeded, "deploy", nil, []string{"adm@s2", "db@s2", "rb@s2"},
 			[]string{"policy delegation may not name"}},
 		{"a line with no command on an account that is not seeded", fixture(t, noCommand), func(*Input) {}, "deploy", nil, []string{"adm@s2", "dg@s2"}, nil},
+		{"a line with no command on an account that tilism did not create", fixture(t, noCommand), func(in *Input) { in.RoutineAccounts = nil }, "deploy", []string{"db@s2"}, []string{"adm@s2"},
+			[]string{"forces no command and tilism did not create the account"}},
 		{"the vendor's routine CA on a seeded account", fixture(t, vendor), seeded, "deploy", []string{"rt@s2", "rb@s2", "dg@s2"}, []string{"adm@s2", "db@s2"},
 			[]string{"no routine principals, since the vendor", "no line of the routine CA for rb@s2, since the vendor"}},
 		{"the vendor's routine CA on a seeded account with no routine grant", fixture(t, vendor, adminOnly), seeded, "deploy", nil, []string{"adm@s2"}, nil},

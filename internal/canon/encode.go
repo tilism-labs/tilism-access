@@ -42,6 +42,16 @@ type encoder struct {
 	limit int
 }
 
+// WrittenLen is the size of s as canonical JSON writes it, with its escapes counted and its 2 quotes not, which is how
+// a string counts against MaxString. It refuses a string that is not valid UTF-8 with [ErrNotCanonical].
+func WrittenLen(s string) (int, error) {
+	var e encoder
+	if err := e.str(s); err != nil {
+		return 0, err
+	}
+	return len(e.buf) - 2, nil
+}
+
 func (e *encoder) value(n *node, v reflect.Value) error {
 	if e.limit > 0 && len(e.buf) > e.limit {
 		return Refuse(ErrNotCanonical, "the encoding is longer than the input")

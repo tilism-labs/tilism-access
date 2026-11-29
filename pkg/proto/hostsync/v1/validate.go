@@ -34,9 +34,9 @@ func (x *PostRecordsRequest) Validate() error {
 }
 
 // Validate refuses a previous, after or after_record that is not "sha256:" and 64 lowercase hex characters, and a nonce
-// that is not 64 lowercase hex characters. previous, after, after_record and an audience may be absent, but not empty,
-// and an audience is at most commonv1.MaxAudienceBytes. Its grammar and its equality with an audience that the
-// coordinator writes are the coordinator's checks.
+// that is not 64 lowercase hex characters. previous, after and after_record may be absent, but not empty, and an audience
+// may be neither absent nor empty and is at most commonv1.MaxAudienceBytes. Its grammar and its equality with an audience
+// that the coordinator writes are the coordinator's checks.
 func (x *FetchRequest) Validate() error {
 	if x.Previous != nil && !names.ValidPreviousHash(x.GetPrevious()) {
 		return errors.New("previous is not sha256: and 64 lowercase hex characters")
@@ -50,10 +50,8 @@ func (x *FetchRequest) Validate() error {
 	if x.AfterRecord != nil && !names.ValidPreviousHash(x.GetAfterRecord()) {
 		return errors.New("after_record is not sha256: and 64 lowercase hex characters")
 	}
-	if x.Audience != nil {
-		if n := len(x.GetAudience()); n == 0 || n > commonv1.MaxAudienceBytes {
-			return fmt.Errorf("audience is %d bytes, want 1 to %d", n, commonv1.MaxAudienceBytes)
-		}
+	if n := len(x.GetAudience()); n == 0 || n > commonv1.MaxAudienceBytes {
+		return fmt.Errorf("audience is %d bytes, want 1 to %d", n, commonv1.MaxAudienceBytes)
 	}
 	return nil
 }

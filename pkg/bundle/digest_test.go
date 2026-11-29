@@ -108,11 +108,6 @@ func TestDigestOfCoversTheRecordsTheDocumentTrusts(t *testing.T) {
 		return stored(t, rev, []int{1, 2}[:signers]...)
 	}
 	rotated := func(g *Grants) { g.AdminKeys = NewList(testKey(2), testKey(20)) }
-	adminEntry := stored(t, record("owner", Target{CA: testKey(1), Serial: 11}), 1, 2)
-	clearsAdminEntry := stored(t, Revocation{Tenant: tenantA, Role: "owner", Scope: "server:s2", TS: 1, Clear: NewList(Ref{adminEntry.ID, 0})}, 1, 2)
-	flagged := stored(t, record("owner", serial(13, 0)), 1)
-	flagged.Refused = true
-	clearsFlagged := stored(t, Revocation{Tenant: tenantA, Role: "owner", Scope: "server:s2", TS: 4, Clear: NewList(Ref{flagged.ID, 0})}, 1)
 	lying, failing := owner, owner
 	lying.Load = func() ([]byte, error) { return []byte(`{}`), nil }
 	failing.Load = func() ([]byte, error) { return nil, errors.New("disk") }
@@ -153,9 +148,6 @@ func TestDigestOfCoversTheRecordsTheDocumentTrusts(t *testing.T) {
 		{name: "a record that is spent and whose only signer has left the document", edit: narrowingRotated, recs: []Stored{spentByARotatedKey}, spent: []Stored{spentByARotatedKey}},
 		{name: "a record whose bytes do not hash to its ID", recs: []Stored{lying, narrowing}, want: []Stored{narrowing}, quarantined: []Stored{lying}},
 		{name: "a record that does not load", recs: []Stored{failing, narrowing}, want: []Stored{narrowing}, quarantined: []Stored{failing}},
-		{name: "a retire by 1 key of a clear of a record that the host flagged, which the digest does not read",
-			recs: []Stored{flagged, clearsFlagged, retires(1, clearsFlagged.ID)}, want: []Stored{flagged, retires(1, clearsFlagged.ID)},
-			retired: []Stored{clearsFlagged}},
 		{name: "a narrowing record that the host refused for its cap", recs: []Stored{narrowingFlagged}, want: []Stored{narrowingFlagged}},
 		{name: "a record that does not parse", recs: []Stored{unreadable, owner}, want: []Stored{owner}, unparsable: []Stored{unreadable}},
 		{name: "a retire of a record that 1 key may retire", recs: []Stored{owner, retireOfOwner}, want: []Stored{retireOfOwner}, retired: []Stored{owner}},
@@ -164,9 +156,6 @@ func TestDigestOfCoversTheRecordsTheDocumentTrusts(t *testing.T) {
 		{name: "a retire by a record that the host flagged and its signatures support", recs: []Stored{owner, flaggedRetire}, want: []Stored{flaggedRetire},
 			retired: []Stored{owner}},
 		{name: "a retire of a record that needs the quorum, signed by 1 key", recs: []Stored{quorumEntry, retireOfQuorum}, want: []Stored{quorumEntry, retireOfQuorum}},
-		{name: "a retire by 1 key of a record that holds a clear, which acts at the price of the record's entries",
-			recs: []Stored{adminEntry, clearsAdminEntry, retires(1, clearsAdminEntry.ID)}, want: []Stored{adminEntry, retires(1, clearsAdminEntry.ID)},
-			retired: []Stored{clearsAdminEntry}},
 		{name: "a retire whose signer has left the document", edit: rotated, recs: []Stored{ownerBy2, retireOfOwnerBy2}, want: []Stored{ownerBy2}},
 		{name: "a retire of a record that retires", recs: []Stored{owner, retireOfOwner, retireOfRetire}, want: []Stored{retireOfOwner, retireOfRetire}, retired: []Stored{owner}},
 	} {
@@ -230,19 +219,13 @@ func TestTheStreamAndTheSliceAgreeOnWhatIsInForce(t *testing.T) {
 	both := func(rev Revocation, signers ...int) (Record, Stored) {
 		return mustAdmit(t, g, nil, rev, signers...), stored(t, rev, signers...)
 	}
-	clear := func(target Record, i int) Revocation {
-		return Revocation{Tenant: tenantA, Role: "owner", Scope: "server:s2", TS: 1, Clear: NewList(refTo(target, i))}
-	}
 	retire := func(id string) Revocation {
 		return Revocation{Tenant: tenantA, Role: "owner", Scope: "server:s2", TS: 1, Retire: NewList(id)}
 	}
 	routine, routineS := both(record("owner", Target{CA: testKey(5), Serial: 1}, Target{CA: testKey(5), Serial: 2}), 1)
 	admin, adminS := both(record("owner", Target{CA: testKey(1), Serial: 7}), 1, 2)
-	clearOne, clearOneS := both(clear(routine, 0), 1)
-	clearAdminByTwo, clearAdminByTwoS := both(clear(admin, 0), 1, 2)
 	retireRoutine, retireRoutineS := both(retire(routine.ID()), 1)
 	retireAdminByOne, retireAdminByOneS := both(retire(admin.ID()), 1)
-	retireClearByOne, retireClearByOneS := both(retire(clearAdminByTwo.ID()), 1)
 	flaggedRoutineS := routineS
 	flaggedRoutineS.Refused = true
 	refusedCopy := stored(t, record("narrowing", Target{CA: testKey(5), Serial: 21, NotAfter: 2_000_000_000}), 6)
@@ -250,8 +233,6 @@ func TestTheStreamAndTheSliceAgreeOnWhatIsInForce(t *testing.T) {
 	unsupported, unsupportedS := both(record("owner", Target{CA: testKey(1), Serial: 31}), 1, 2)
 	oneAdminLeft := revGrants()
 	oneAdminLeft.AdminKeys = NewList(testKey(1), testKey(20))
-	unsupportedClear, unsupportedClearS := both(Revocation{Tenant: tenantA, Role: "owner", Scope: "server:s2", TS: 7,
-		Add: NewList(Target{CA: testKey(1), Serial: 42}), Clear: NewList(refTo(routine, 0))}, 1, 2)
 	for _, row := range []struct {
 		name string
 		now  *Grants
@@ -262,15 +243,8 @@ func TestTheStreamAndTheSliceAgreeOnWhatIsInForce(t *testing.T) {
 		{"a record that the host refused for its cap, which renders nothing", nil, nil, []Stored{refusedCopy}, nil},
 		{"an owner record that the host flagged, whose signatures support it", nil, []Record{routine}, []Stored{flaggedRoutineS}, []uint64{1, 2}},
 		{"an admin record that its signatures no longer support", &oneAdminLeft, []Record{unsupported}, []Stored{unsupportedS}, nil},
-		{"an admin entry in a record that its signatures no longer support, which holds a clear", &oneAdminLeft, []Record{routine, unsupportedClear},
-			[]Stored{routineS, unsupportedClearS}, []uint64{1, 2}},
-		{"the same record while its signatures support it, whose clear ends nothing", nil, []Record{routine, unsupportedClear}, []Stored{routineS, unsupportedClearS}, []uint64{1, 2, 42}},
-		{"a clear by 1 key of a routine entry, which ends nothing", nil, []Record{routine, clearOne}, []Stored{routineS, clearOneS}, []uint64{1, 2}},
-		{"a clear of an admin entry by the quorum, which ends nothing", nil, []Record{admin, clearAdminByTwo}, []Stored{adminS, clearAdminByTwoS}, []uint64{7}},
 		{"a retire of a record", nil, []Record{routine, retireRoutine}, []Stored{routineS, retireRoutineS}, nil},
 		{"a retire of an admin record by 1 key", nil, []Record{admin, retireAdminByOne}, []Stored{adminS, retireAdminByOneS}, []uint64{7}},
-		{"a retire by 1 key of a record that holds a clear, which acts at the price of its entries", nil, []Record{admin, clearAdminByTwo, retireClearByOne},
-			[]Stored{adminS, clearAdminByTwoS, retireClearByOneS}, []uint64{7}},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			at := g

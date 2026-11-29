@@ -428,8 +428,8 @@ type FetchRequest struct {
 	// hold asks the coordinator to wait for news instead of answering with the proof at once.
 	Hold bool `protobuf:"varint,5,opt,name=hold,proto3" json:"hold,omitempty"`
 	// audience is the audience that the host writes for its tenant and its coordination service (spec/readauth.md, "The
-	// audience"), at most 224 bytes. The sync proof is for it. It is absent for the first coordination service, which an
-	// older host sends, and present and empty is refused.
+	// audience"), at most 224 bytes. The sync proof is for it. Absent is refused, and so is present and empty, because every
+	// host names the audience of its proof.
 	Audience      *string `protobuf:"bytes,6,opt,name=audience,proto3,oneof" json:"audience,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

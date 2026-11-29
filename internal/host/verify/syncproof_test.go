@@ -18,7 +18,7 @@ func TestSyncProofIsCheckedAgainstTheHostsOwnState(t *testing.T) {
 		nonce2  = strings.Repeat("b", 64)
 		records = "sha256:" + strings.Repeat("c", 64)
 		head    = bundle.RecordID(applied)
-		want    = Expect{Aud: "a1 https://coordinator.example.test sha256:" + strings.Repeat("d", 64), Host: "s1", Nonces: []string{nonce1, nonce2}, Records: records}
+		want    = Expect{Aud: "a1 https://coordinator.example.test sha256:" + strings.Repeat("d", 64), Host: "s1", Nonces: []string{nonce1, nonce2}, Records: records, Now: now}
 	)
 	type fields struct {
 		aud, hash, host, nonce, records string
@@ -54,7 +54,7 @@ func TestSyncProofIsCheckedAgainstTheHostsOwnState(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			c := New(x.verifier, &fakeState{applied: &p})
 			sig := x.sign(bundle.NamespaceSync, tc.raw, tc.by)[0]
-			_, err := c.SyncProof(t.Context(), tc.raw, sig, want, now)
+			_, err := c.SyncProof(t.Context(), tc.raw, sig, want)
 			if tc.err == nil && err != nil {
 				t.Fatal(err)
 			}

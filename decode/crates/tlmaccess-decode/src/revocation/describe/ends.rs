@@ -17,7 +17,7 @@ use crate::carry::Held;
 use crate::description::Detail;
 use crate::names::RevocationScope;
 use crate::revocation::{HeldRole, Record, Shape};
-use crate::show::{counted, forced_command, joined, list, number, sentence_list};
+use crate::show::{counted, forced_command, joined, list, number};
 use crate::text::{Text, escape};
 
 /// The headlines past which a count headline leads them (revocation.md, the describer paragraph).
@@ -460,23 +460,17 @@ impl<'a> Ends<'a> {
     }
 }
 
-/// What a record holds: its entries, or for a record with none, its clears and retires, because a record of only
-/// `clear` or only `retire` is legal (revocation.md, "The revocation record object") and a sentence that named
-/// nothing would read as a record that holds nothing.
+/// What a record holds: its entries, or for a record with none, its retires, because a record of only `retire` is
+/// legal (revocation.md, "The revocation record object") and a sentence that named nothing would read as a record that
+/// holds nothing. The reader refuses a record with neither, so one with no entry holds at least 1 retire.
 fn holdings(record: &Record<HeldRole>) -> Text {
     if !record.add.is_empty() {
         return joined("; ", record.add.iter().map(named_entry));
     }
-    let lists = [
-        (record.clear.len(), "clear", "clears"),
-        (record.retire.len(), "retire", "retires"),
-    ];
-    let held = lists
-        .into_iter()
-        .filter(|&(count, ..)| count > 0)
-        .map(|(count, one, many)| counted(count, one, many))
-        .collect();
-    Text::join([Text::fixed("no entry, only "), sentence_list(held)])
+    Text::join([
+        Text::fixed("no entry, only "),
+        counted(record.retire.len(), "retire", "retires"),
+    ])
 }
 
 #[cfg(test)]
@@ -736,20 +730,22 @@ mod tests {
         }
     }
 
-    /// A target with no entry, which only `clear` and `retire` make, is named by what it holds instead of by nothing.
+    /// A target with no entry, which only `retire` makes, is named by what it holds instead of by nothing.
     #[test]
     fn a_retire_names_what_a_target_with_no_entry_holds() {
         const TENANT: &str = "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77";
         let id = format!("sha256:{}", "ab".repeat(32));
-        let clear = format!(r#""clear":[{{"index":0,"record":"{id}"}}],"#);
-        let retires = format!(r#""retire":["{id}","sha256:{}"],"#, "cd".repeat(32));
+        let other = format!("sha256:{}", "cd".repeat(32));
         let rows = [
-            ("a clear", clear.clone(), "no entry, only 1 clear"),
-            ("2 retires", retires.clone(), "no entry, only 2 retires"),
             (
-                "both",
-                clear + &retires,
-                "no entry, only 1 clear and 2 retires",
+                "1 retire",
+                format!(r#""retire":["{id}"],"#),
+                "no entry, only 1 retire",
+            ),
+            (
+                "2 retires",
+                format!(r#""retire":["{id}","{other}"],"#),
+                "no entry, only 2 retires",
             ),
         ];
         for (name, lists, holds) in rows {

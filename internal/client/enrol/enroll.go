@@ -55,13 +55,36 @@ var ErrHostPubNotPin = errors.New("enrol: the host answered with another host ke
 // has no key to be checked against. It is refused before anything runs on the host.
 var ErrNotPinned = errors.New("enrol: an enrolment runs only over a session that is pinned to the host's key")
 
+// ErrNoCoordinatorRoot is a ca-sha256 pin of this device that the followed head carries no root for. Nothing was sent.
+var ErrNoCoordinatorRoot = errors.New("enrol: the published policy names no root for the coordinator pin this device holds")
+
+// CoordinatorRoot is the PEM root that an anchor carries for service: "" for a leaf pin, else the root in head's services
+// object. A head that names another URL or pin is [ErrNoCoordinatorRoot], so the root never comes from a document about
+// another service.
+func CoordinatorRoot(head policydoc.Doc, service *svc.Service) (string, error) {
+	pin := service.Pin()
+	if !pin.IsCA() {
+		return "", nil
+	}
+	s := head.Services
+	if s.CoordinatorURL != service.URL() || s.CoordinatorPin != pin.String() {
+		return "", fmt.Errorf("%w: this device uses %s with pin %s, and the policy names %s with pin %s",
+			ErrNoCoordinatorRoot, service.URL(), pin, canon.Quote([]byte(s.CoordinatorURL)), canon.Quote([]byte(s.CoordinatorPin)))
+	}
+	return s.CoordinatorRoot, nil
+}
+
 // NewAnchor is the anchor that [Enroll] sends, built from head's tenant, admin keys and threshold, the coordinator service
 // this device uses and the server. Whoever head names signs the host's first document, and the service's word is never
 // asked.
 func NewAnchor(head policydoc.Doc, service *svc.Service, server string, version uint64) (hostanchor.Anchor, error) {
+	root, err := CoordinatorRoot(head, service)
+	if err != nil {
+		return hostanchor.Anchor{}, err
+	}
 	threshold := int(head.AdminThreshold) //nolint:gosec // G115: a followed head's threshold is at most 15, and Encode refuses a negative one
 	a := hostanchor.Anchor{Tenant: head.Tenant, Server: server, AdminKeys: policydoc.NamespaceKeys(head), Threshold: threshold,
-		Version: version, Coordinator: service}
+		Version: version, Coordinator: service, CoordinatorCA: root}
 	if _, err := hostanchor.Encode(a); err != nil {
 		return hostanchor.Anchor{}, err
 	}

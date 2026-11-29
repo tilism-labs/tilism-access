@@ -60,16 +60,9 @@ func rdCI(t testing.TB, ts uint64, ids ...string) Stored {
 	return stored(t, rev, 8)
 }
 
-func rdCopy(t testing.TB, ts uint64, id string, orig Stored) Stored {
+func rdOwner(t testing.TB, retire ...string) Stored {
 	t.Helper()
-	rev := record("delegated:ci", Target{CA: testKey(8), ID: id, Of: Ref{Record: orig.ID}})
-	rev.TS = ts
-	return stored(t, rev, 8)
-}
-
-func rdOwner(t testing.TB, clear []Ref, retire ...string) Stored {
-	t.Helper()
-	return stored(t, Revocation{Tenant: tenantA, Role: "owner", Scope: "server:s2", TS: 1, Clear: NewList(clear...), Retire: NewList(retire...)}, 1)
+	return stored(t, Revocation{Tenant: tenantA, Role: "owner", Scope: "server:s2", TS: 1, Retire: NewList(retire...)}, 1)
 }
 
 func sameVerdicts(a, b []Admission) string {
@@ -89,10 +82,8 @@ func TestAReadmitterGivesEveryBatchTheVerdictsOfAWalkPerBatch(t *testing.T) {
 	tgt := rdCI(t, 1, "t")
 	orig := rdCI(t, 1, "z")
 	retired := rdCI(t, 1, "r")
-	clearsT := rdOwner(t, []Ref{{Record: tgt.ID}})
-	retiresT := rdOwner(t, nil, tgt.ID)
-	retiresR := rdOwner(t, nil, retired.ID)
-	retiresClearer := rdOwner(t, nil, clearsT.ID)
+	retiresT := rdOwner(t, tgt.ID)
+	retiresR := rdOwner(t, retired.ID)
 	for _, row := range []struct {
 		name    string
 		held    []Stored
@@ -103,27 +94,19 @@ func TestAReadmitterGivesEveryBatchTheVerdictsOfAWalkPerBatch(t *testing.T) {
 			rdRoom(t, "delegated:ci", 8, 8, "x", 4_998),
 			[][]Stored{{rdCI(t, 1, "a1", "a2")}, {rdCI(t, 1, "b1")}},
 			[][]error{{nil}, {ErrCap}}},
-		{"2. an entry that holds an of for a held entry, and the entry that a later batch admits, count each",
-			append(rdRoom(t, "delegated:ci", 8, 8, "x", 4_998), rdCopy(t, 1, "z", orig)),
+		{"2. a held entry and its repeat that a later batch admits count each",
+			append(rdRoom(t, "delegated:ci", 8, 8, "x", 4_998), rdCI(t, 2, "z")),
 			[][]Stored{{orig}, {rdCI(t, 1, "d")}},
 			[][]error{{nil}, {ErrCap}}},
-		{"3. entries that hold an of for a retired record count, in different batches",
+		{"3. repeats of the entry of a retired record count, in different batches",
 			append(append(rdRoom(t, "delegated:ci", 8, 8, "x", 4_999), retired), retiresR),
-			[][]Stored{{rdCopy(t, 1, "r", retired)}, {rdCopy(t, 2, "r", retired)}},
+			[][]Stored{{rdCI(t, 2, "r")}, {rdCI(t, 3, "r")}},
 			[][]error{{nil}, {ErrCap}}},
-		{"4. a clear that a held owner record made before its target arrived ends nothing",
-			append(rdRoom(t, "delegated:ci", 8, 8, "x", 4_999), clearsT),
-			[][]Stored{{tgt}, {rdCI(t, 1, "u")}},
-			[][]error{{nil}, {ErrCap}}},
-		{"5. a retire that a held owner record made before its target arrived",
+		{"4. a retire that a held owner record made before its target arrived",
 			append(rdRoom(t, "delegated:ci", 8, 8, "x", 4_999), retiresT),
 			[][]Stored{{tgt}, {rdCI(t, 1, "u")}},
 			[][]error{{nil}, {nil}}},
-		{"6. a retire of an owner record that holds a clear, which acts at the price of the record's entries",
-			append(rdRoom(t, "delegated:ci", 8, 8, "x", 4_998), clearsT, retiresClearer),
-			[][]Stored{{tgt}, {rdCI(t, 1, "u1", "u2")}},
-			[][]error{{nil}, {ErrCap}}},
-		{"7. a role that first appears in a second batch, at its cap from the held records",
+		{"5. a role that first appears in a second batch, at its cap from the held records",
 			rdRoom(t, "delegated:dev", 11, 11, "v", 5_000),
 			[][]Stored{{rdCI(t, 1, "a")}, {stored(t, record("delegated:dev", Target{CA: testKey(11), ID: "w"}), 11)}},
 			[][]error{{nil}, {ErrCap}}},
@@ -177,9 +160,9 @@ func TestAReadmissionWalksTheStoreABoundedNumberOfTimes(t *testing.T) {
 		}
 		return out
 	}
-	rev := record("narrowing", Target{CA: testKey(5), Serial: 1 << 30, NotAfter: 2_000_000_000, Of: Ref{Record: held.ID}})
+	rev := record("narrowing", Target{CA: testKey(5), Serial: 1 << 30, NotAfter: 2_000_000_000})
 	rev.TS = 2
-	copies := stored(t, rev, 6)
+	repeat := stored(t, rev, 6)
 	notHeld := stored(t, record("narrowing", Target{CA: testKey(8), ID: "outside"}), 6)
 	one := -1
 	for _, row := range []struct {
@@ -189,8 +172,8 @@ func TestAReadmissionWalksTheStoreABoundedNumberOfTimes(t *testing.T) {
 		want    error
 	}{
 		{name: "a flood in 1 batch", batches: [][]Stored{flood(0, 6)}},
-		{name: "the same flood in 3 batches that include an entry that holds an of",
-			batches: [][]Stored{flood(0, 2), append(flood(2, 1), copies), flood(3, 3)}},
+		{name: "the same flood in 3 batches that include a repeat of the held entry",
+			batches: [][]Stored{flood(0, 2), append(flood(2, 1), repeat), flood(3, 3)}},
 		{name: "candidates that fail check 3 again, which never need the store", batches: [][]Stored{{notHeld}, {notHeld}}, none: true, want: ErrScope},
 	} {
 		t.Run(row.name, func(t *testing.T) {
@@ -226,7 +209,7 @@ func TestAReadmissionWalksTheStoreABoundedNumberOfTimes(t *testing.T) {
 
 func TestAReadmitterRefusesAnOwnerRecord(t *testing.T) {
 	sub := newRdStore(nil, nil)
-	out, err := NewReadmitter(revGrants(), sub.seq(), hostNow).Readmit([]Stored{rdOwner(t, nil, rdCI(t, 1, "t").ID)})
+	out, err := NewReadmitter(revGrants(), sub.seq(), hostNow).Readmit([]Stored{rdOwner(t, rdCI(t, 1, "t").ID)})
 	if !errors.Is(err, ErrInvalid) || out != nil {
 		t.Errorf("Readmit = %v, %v; want no verdicts and %v", out, err, ErrInvalid)
 	}

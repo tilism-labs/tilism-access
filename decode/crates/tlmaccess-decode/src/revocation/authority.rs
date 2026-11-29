@@ -226,7 +226,7 @@ impl<'a> Authority<'a> {
         )
     }
 
-    /// The admin threshold of the stored policy, which a clear or a retire may need.
+    /// The admin threshold of the stored policy, which a retire may need.
     pub(super) fn threshold(&self) -> u64 {
         self.doc.admin_threshold
     }

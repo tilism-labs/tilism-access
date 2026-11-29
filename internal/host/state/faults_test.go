@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/tilism-labs/tilism-access/internal/host/accounts"
 	"github.com/tilism-labs/tilism-access/internal/host/verify"
@@ -167,7 +166,7 @@ var writers = []writer{
 	{"Admit", false, false, 0, keepRefused, func(e *env) error { return e.store.Admit(e.t.Context(), bundle.RecordID([]byte("record 3"))) }},
 	{"Refuse", true, false, 0, keepRefused, func(e *env) error { return e.store.Refuse(e.t.Context(), bundle.RecordID([]byte("record 3")), "") }},
 	{"SetTimeMark", true, false, 0, nil, func(e *env) error { return e.store.SetTimeMark(e.t.Context(), nowUnix+60) }},
-	{"RecordSync", true, false, 0, nil, func(e *env) error { return e.store.RecordSync(e.t.Context(), now.Add(time.Minute), nowUnix) }},
+	{"RecordSync", true, false, 0, nil, func(e *env) error { return e.store.RecordSync(e.t.Context(), nowUnix+60) }},
 	{"SetAccounts", true, false, 0, nil, func(e *env) error { return e.store.SetAccounts(e.t.Context(), accountsRecord) }},
 	{"KeepConfirmed", true, false, 0, applyThresholdTwo, func(e *env) error {
 		_, doc := e.doc(2, e.a, e.b)

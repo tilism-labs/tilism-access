@@ -34,16 +34,17 @@ const NEVER_SIGNED: &str = "a namespace that this helper never signs";
 /// Every case of the bundle family that is not in the namespace `tlmaccess-grants`, by case ID, and why this reader
 /// does not run it. The test below fails for a case that is neither run nor listed, and for a listed case that is not
 /// in the manifest or is a grants case.
-const NOT_RUN: [(&str, &str); 25] = [
+const NOT_RUN: [(&str, &str); 27] = [
     ("grants-delegated-accept-base", NEVER_SIGNED),
     ("grants-refuse-unknown-namespace", NEVER_SIGNED),
     ("revoke-agent-accept", READ_BY_REVOCATION),
     ("revoke-delegated-accept", NEVER_SIGNED),
     ("revoke-narrowing-accept", NEVER_SIGNED),
-    ("revoke-narrowing-refuse-clear", NEVER_SIGNED),
+    ("revoke-narrowing-refuse-retire", NEVER_SIGNED),
     ("revoke-owner-accept-every-entry-shape", READ_BY_REVOCATION),
     ("revoke-owner-accept-tenant-scope", READ_BY_REVOCATION),
     ("revoke-owner-refuse-bad-scope", READ_BY_REVOCATION),
+    ("revoke-owner-refuse-clear", READ_BY_REVOCATION),
     (
         "revoke-owner-refuse-entry-that-is-a-key-and-a-ca",
         READ_BY_REVOCATION,
@@ -53,6 +54,7 @@ const NOT_RUN: [(&str, &str); 25] = [
         READ_BY_REVOCATION,
     ),
     ("revoke-owner-refuse-no-entries", READ_BY_REVOCATION),
+    ("revoke-owner-refuse-of", READ_BY_REVOCATION),
     (
         "revoke-owner-refuse-role-of-another-namespace",
         READ_BY_REVOCATION,

@@ -21,7 +21,7 @@ import (
 type Checker interface {
 	Grants(ctx context.Context, raw []byte, sigs [][]byte, now time.Time) (verify.GrantsVerdict, error)
 	Records(ctx context.Context, round []verify.Signed, now, reported time.Time) ([]verify.RecordVerdict, error)
-	SyncProof(ctx context.Context, proof, sig []byte, want verify.Expect, now time.Time) (bundle.SyncProof, error)
+	SyncProof(ctx context.Context, proof, sig []byte, want verify.Expect) (bundle.SyncProof, error)
 }
 
 var _ Checker = (*verify.Checker)(nil)
@@ -41,7 +41,8 @@ type Sink interface {
 	// counts those records as failed.
 	Records(ctx context.Context, round []verify.Signed, verdicts []verify.RecordVerdict) []error
 	// Expect is what the host knows about a sync proof; it is called after Records, only when the inbox held a proof.
-	// The transport sets Expect.Nonces itself, from the spool.
+	// The sink sets Expect.Now to the host's clock, never to the run's time mark, because the proof's ts is held within
+	// [verify.SyncSkew] of that clock.
 	Expect(ctx context.Context) (verify.Expect, error)
 	// Sync is called for each decided proof: err is nil for a sync, [verify.ErrWithheld] for one that names another
 	// head, and [verify.ErrNotSync] for one not for this host, including a host that has applied no grants document.
@@ -49,6 +50,9 @@ type Sink interface {
 	// Policy is called once for the second pass with what that pass read and what outbox/policy.json says, and says what
 	// policy.json is to say now. An error leaves policy.json as it is, so that sync asks again.
 	Policy(ctx context.Context, in PolicyIn) (PolicyOut, error)
+	// Requests is called once for the third pass, after the second, with the request files that it read, on which no
+	// signature has been checked yet. A sink that signs nothing drops them.
+	Requests(items []wire.Envelope)
 }
 
 // PolicyIn is what the second pass gives the sink. The version and head of Items are sync's labels, which nothing signs, and
@@ -113,6 +117,10 @@ func Open(base string, l spool.Layout, build string, c Checker) (*Transport, err
 
 func (t *Transport) Close() { t.sp.Close() }
 
+func (t *Transport) Approvals() (spool.Approvals, error) { return t.sp.Approvals() }
+
+func (t *Transport) WriteApprovals(a spool.Approvals) error { return t.sp.WriteApprovals(a) }
+
 func (t *Transport) FetcherKey() ([]byte, error) { return t.sp.FetcherKey() }
 
 func newPulled(res spool.Result) Pulled {
@@ -132,10 +140,10 @@ func addCounts(into *spool.Result, from spool.Result) {
 	into.More = into.More || from.More
 }
 
-// Pull writes sync's config, drains the inbox, delivers what it held ([Transport.Deliver]) and then runs the second pass
-// over the policy files and the marker, so that no policy file stays in the inbox and holds sync's later batches off. The
-// caller holds apply's state lock for the whole run, since Pull writes etc/sync.json outside the reports lock and
-// [Transport.Tidy]'s sweep would otherwise remove its temporary file.
+// Pull writes sync's config, drains the inbox, delivers what it held ([Transport.Deliver]), then runs the second pass
+// over the policy files and the marker and the third over the request files, so that no policy or request file stays in
+// the inbox and holds sync's later batches off. The caller holds apply's state lock for the whole run, since Pull writes
+// etc/sync.json outside the reports lock and [Transport.Tidy]'s sweep would otherwise remove its temporary file.
 func (t *Transport) Pull(ctx context.Context, now time.Time, cfg spool.SyncConfig, sink Sink) (Pulled, error) {
 	var errs []error
 	if err := t.sp.WriteSyncConfig(cfg); err != nil {
@@ -144,7 +152,21 @@ func (t *Transport) Pull(ctx context.Context, now time.Time, cfg spool.SyncConfi
 	p, err := t.firstPass(ctx, now, sink)
 	counted, perr := t.policyPass(ctx, sink)
 	addCounts(&p.Inbox, counted)
-	return p, errors.Join(append(errs, err, perr)...)
+	counted, rerr := t.requestPass(sink)
+	addCounts(&p.Inbox, counted)
+	return p, errors.Join(append(errs, err, perr, rerr)...)
+}
+
+// requestPass is the third drain, whose items go to the sink. A drain that fails hands the sink nothing.
+func (t *Transport) requestPass(sink Sink) (spool.Result, error) {
+	res, err := t.sp.DrainRequests(t.build)
+	items := res.Items
+	res.Items = nil
+	if err != nil {
+		return res, err
+	}
+	sink.Requests(items)
+	return res, nil
 }
 
 // firstPass is the first drain and its delivery, and returns only what is counted, so that nothing the pass read is live
@@ -212,7 +234,7 @@ func (t *Transport) Deliver(ctx context.Context, now time.Time, res spool.Result
 	sink.Ahead(run)
 	errs = append(errs, t.grants(ctx, now, grants, sink, &p))
 	run(ctx)
-	errs = append(errs, rerr, t.syncs(ctx, now, syncs, sink, &p))
+	errs = append(errs, rerr, t.syncs(ctx, syncs, sink, &p))
 	return p, errors.Join(errs...)
 }
 
@@ -290,7 +312,7 @@ func (t *Transport) reportedMark() time.Time {
 	return time.Time{}
 }
 
-func (t *Transport) syncs(ctx context.Context, now time.Time, proofs []verify.Signed, sink Sink, p *Pulled) error {
+func (t *Transport) syncs(ctx context.Context, proofs []verify.Signed, sink Sink, p *Pulled) error {
 	if len(proofs) == 0 {
 		return nil
 	}
@@ -304,7 +326,7 @@ func (t *Transport) syncs(ctx context.Context, now time.Time, proofs []verify.Si
 	}
 	var errs []error
 	for _, s := range proofs {
-		proof, err := t.check.SyncProof(ctx, s.Raw, s.Sigs[0], want, now)
+		proof, err := t.check.SyncProof(ctx, s.Raw, s.Sigs[0], want)
 		switch {
 		case err == nil:
 			p.Syncs[verify.Accepted]++

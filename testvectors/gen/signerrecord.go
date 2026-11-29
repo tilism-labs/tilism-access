@@ -33,7 +33,7 @@ func (c *carryKit) ownerRecord(scope string, add []bundle.Target, named ...[]byt
 	for i, n := range named {
 		ids[i] = bundle.RecordID(n)
 	}
-	_, raw, err := bundle.NewWriterDraft(bundle.KindRevokeOwner, ownerPair(scope, add, ids))
+	_, raw, err := bundle.NewRevocationDraft(bundle.KindRevokeOwner, ownerPair(scope, add, ids))
 	c.keep(err)
 	return raw
 }

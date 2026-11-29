@@ -107,6 +107,9 @@ func (f *fakeAccounts) Gone(_ context.Context, rec accounts.Record) (gone, unrea
 type scanner struct{ r *rig }
 
 func (s scanner) Scan(ctx context.Context, users []string, _ rootreach.RoleSudo) (rootreach.Result, error) {
+	if s.r.onScan != nil {
+		s.r.onScan()
+	}
 	if s.r.scanHangs {
 		<-ctx.Done()
 		res := rootreach.Result{Cut: true}

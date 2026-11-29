@@ -51,16 +51,6 @@ func TestPackCarryNeverPutsAnEntryAndARetireInOneRecord(t *testing.T) {
 	}
 }
 
-func TestPackCarryZeroesOf(t *testing.T) {
-	withOf := routineSerial(1)
-	withOf.Of = Ref{Record: otherID, Index: 3}
-	d := DroppedRecord{ID: otherID, Role: "owner", Scope: "tenant", Judged: serverNames("s1"), Entries: []EntryVerdict{entryOf(withOf, carriedOn("s1"))}}
-	got := mustPack(t, Plan{Records: []DroppedRecord{d}}, keepEverything, noneTaken)
-	if len(got) != 1 || got[0].Add.Len() != 1 || got[0].Add.At(0) != routineSerial(1) {
-		t.Errorf("the record is %+v; want the entry with every field but of", got)
-	}
-}
-
 func TestPackCarryGroupsByScopeTenantFirstThenServersInByteOrder(t *testing.T) {
 	a, b, c := routineSerial(1), routineSerial(2), routineSerial(3)
 	plan := Plan{Records: []DroppedRecord{
@@ -89,7 +79,7 @@ func TestPackCarryMovesTSPastAListedRecordsID(t *testing.T) {
 	d := DroppedRecord{ID: otherID, Role: "owner", Scope: "tenant", Judged: serverNames("s1"), Entries: []EntryVerdict{entryOf(routineSerial(1), carriedOn("s1"))}}
 	plan := Plan{Records: []DroppedRecord{d}}
 	first := mustPack(t, plan, keepEverything, noneTaken)
-	_, raw, err := NewWriterDraft(KindRevokeOwner, first[0])
+	_, raw, err := NewRevocationDraft(KindRevokeOwner, first[0])
 	if err != nil {
 		t.Fatal(err)
 	}

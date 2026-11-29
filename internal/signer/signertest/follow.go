@@ -39,7 +39,6 @@ func NeedVerifier(t testing.TB) {
 }
 
 const (
-	FaultNoFollow        = "no-follow"
 	FaultFollowGarbage   = "follow-garbage"
 	FaultFollowStill     = "follow-still"
 	FaultFollowBasesNone = "follow-bases-none"
@@ -87,11 +86,11 @@ func refuse(format string, args ...any) error {
 }
 
 // follow is `follow`, with its baseline, its anchor and its bases in the state directory. A helper with none answers
-// `unknown command`, and so does [FaultNoFollow].
+// `unknown command`.
 func follow(fault string, in io.Reader, out, errw io.Writer) int {
 	st := stateFromEnv()
 	switch {
-	case st == "" || fault == FaultNoFollow:
+	case st == "":
 		return answer(errw, "unknown command follow", 2)
 	case fault == FaultFollowGarbage:
 		_, _ = fmt.Fprintln(out, "policy 7 seven")

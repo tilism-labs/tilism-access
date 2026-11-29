@@ -37,9 +37,9 @@ var (
 
 const maxHostPub = 16 << 10
 
-// enroll checks everything that can refuse before it writes anything. A tenant change first drops what was written for the
-// old tenant, then makes sync.json, the report key and the delegate key, and writes the enrolment last as the commit point.
-// On a rolled-back host the rollback mark is removed last, so that a crash leaves it rolled back.
+// enroll checks everything that can refuse before it writes anything. A tenant change first drops what was written for
+// the old tenant, then makes sync.json, the report key and the delegate key, and writes the enrolment last as the
+// commit point. On a rolled-back host the rollback mark is removed last, so that a crash leaves it rolled back.
 func enroll(ctx context.Context, e Env, args []string) error {
 	fs := flag.NewFlagSet("enroll", flag.ContinueOnError)
 	again := fs.Bool("again", false, "replace the enrolment that this server has")
@@ -186,10 +186,9 @@ func sameEnrolment(a, b verify.Enrolment) (bool, error) {
 	return bytes.Equal(x, y), err
 }
 
-// forgetOtherTenant forgets the outbox, policy anchor and delegate keys held for the tenant that etc/sync.json names when that
-// is not tenant, or the file names none or does not read. policy.json goes first, so that sync stops asking for the old chain
-// before the record is gone. The delegate keys go last, so that a forget that fails leaves them and the next enrol forgets
-// again.
+// forgetOtherTenant forgets the outbox, policy anchor and delegate keys held for the tenant that etc/sync.json names when that is
+// not tenant, or the file names none or does not read. policy.json goes first, so that sync stops asking for the old chain before
+// the record is gone. The delegate keys go last, so that a forget that fails leaves them and the next enrol forgets again.
 func (h *host) forgetOtherTenant(ctx context.Context, tenant string) error {
 	if en, err := h.store.Enrolment(ctx); err == nil && en.Tenant == tenant {
 		return nil
@@ -214,6 +213,9 @@ func (h *host) forgetOtherTenant(ctx context.Context, tenant string) error {
 		return err
 	}
 	if err := h.store.DropSigned(ctx); err != nil {
+		return err
+	}
+	if err := h.store.DropSyncMarks(ctx); err != nil {
 		return err
 	}
 	return h.store.DropDelegateKeys(ctx)

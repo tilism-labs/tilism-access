@@ -54,7 +54,7 @@ type fullStore struct {
 	keys      map[string][]ssh.PublicKey
 	roomEnds  []int
 	roles     []string
-	cleared   []int
+	retired   []int
 }
 
 func newFullStore(tb testing.TB, g Grants, full bool) *fullStore {
@@ -96,7 +96,7 @@ func newFullStore(tb testing.TB, g Grants, full bool) *fullStore {
 		}
 		for j := range size {
 			if j >= r.inForce {
-				f.cleared = append(f.cleared, owners+others+j)
+				f.retired = append(f.retired, owners+others+j)
 			}
 		}
 		others += size
@@ -119,11 +119,11 @@ func (f *fullStore) record(i int) (Revocation, []ssh.PublicKey) {
 			signers = f.one
 		}
 		switch {
-		case f.full && i < len(f.cleared):
-			rev.Clear = NewList(Ref{Record: f.id(f.cleared[i])})
+		case f.full && i < len(f.retired):
+			rev.Retire = NewList(f.id(f.retired[i]))
 		case f.full || i%10 == 0:
 			target := sha256.Sum256([]byte(strconv.Itoa(i)))
-			rev.Clear = NewList(Ref{Record: "sha256:" + hex.EncodeToString(target[:])})
+			rev.Retire = NewList("sha256:" + hex.EncodeToString(target[:]))
 		default:
 			rev.Add = NewList(Target{CA: f.g.RoutineCA, Serial: uint64(i) + 1}) //nolint:gosec // not negative
 		}
@@ -265,8 +265,8 @@ func (d *diskStore) stream(tb testing.TB, onLoad func(i int)) iter.Seq2[Stored, 
 	}
 }
 
-// BenchmarkFullStoreBesideTwoGrantsDocuments measures the heap of apply's walks over a full host store beside 2 of the largest legal grants documents, under GOMEMLIMIT of
-// 80 MiB.
+// BenchmarkFullStoreBesideTwoGrantsDocuments measures the heap of apply's walks over a full host store beside 2 of the largest legal grants documents, under GOMEMLIMIT
+// of 80 MiB.
 func BenchmarkFullStoreBesideTwoGrantsDocuments(b *testing.B) {
 	const mib = 1 << 20
 	for _, mix := range []struct {

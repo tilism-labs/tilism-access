@@ -44,9 +44,9 @@ const republishAdvice = "Run tilism publish --republish to sign it again with a 
 func expiryOf(doc policydoc.Doc) string { return time.Unix(doc.Expires, 0).UTC().Format(time.RFC3339) }
 
 // laterPlan plans the policy after the first over the head that this device last recorded, signed in the 1 approval of
-// `sign-publish`. It reports adopted when the head was the saved pair's own policy and there is nothing to sign, and e and m
-// are never both set.
-func (p Publisher) laterPlan(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, e *Enrolment, m *CAMove) (pl plan, adopted bool, err error) {
+// `sign-publish`. It reports adopted when the head was the saved pair's own policy and there is nothing to sign, and at most 1
+// of e, m and d is set.
+func (p Publisher) laterPlan(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, e *Enrolment, m *CAMove, d *policy.Device) (pl plan, adopted bool, err error) {
 	readKey, err := p.Admin.OpenReadKey(ctx, paths.Owner, *s)
 	if err != nil {
 		return plan{}, false, err
@@ -61,7 +61,7 @@ func (p Publisher) laterPlan(ctx context.Context, paths localstate.Paths, servic
 		return plan{}, false, errHeadExpired(head.Doc())
 	}
 	if p.onlyHead != "" && head.Hash() != p.onlyHead {
-		return plan{}, false, fmt.Errorf("%w: the head is not the one that policy.yaml was held to, so nothing was signed", ErrHeadMoved)
+		return plan{}, false, fmt.Errorf("%w: the head is not the one that policy.yaml was held to. Run host add again", ErrHeadMoved)
 	}
 	en, err := p.enrollingOf(ctx, paths, s.Tenant, e, head)
 	if err != nil {
@@ -79,12 +79,12 @@ func (p Publisher) laterPlan(ctx context.Context, paths localstate.Paths, servic
 	case err != nil:
 		return plan{}, false, err
 	case adopted:
-		return plan{}, true, p.refuseLaggingServers(ctx, paths, service, s, read, head.Doc())
+		return plan{head: head}, true, p.refuseLaggingServers(ctx, paths, service, s, read, head.Doc())
 	}
 	return plan{
 		name: nameLater,
 		compile: func() (compiled, error) {
-			return p.compileNext(ctx, paths, service, s, read, head, expired, vet, m, e == nil && m == nil)
+			return p.compileNext(ctx, paths, service, s, read, head, expired, vet, m, d, e == nil && m == nil && d == nil)
 		},
 		sign: func(g *gate.Gate, c compiled) (signatures, error) {
 			g.WithFollow(signerChain(ctx, v, fetcher(service, s.Tenant, read), head, c.bases.of(c.grants)))
@@ -92,7 +92,7 @@ func (p Publisher) laterPlan(ctx context.Context, paths localstate.Paths, servic
 			return sigs, offChainAdvice(err, s.SignerLabel())
 		},
 		check: func(ctx context.Context, kept changes.Change) error {
-			return p.checkSavedNext(ctx, paths, service, kept.Pair, *s, read, head)
+			return p.checkSavedNext(ctx, paths, service, kept.Pair, *s, read, head, d)
 		},
 		missing: func(doc policydoc.Doc, grants int, signers []ssh.PublicKey) (int, []string, string) {
 			missing, short := changes.Lacking(head.Doc(), doc, grants, signers, signers)
@@ -284,8 +284,9 @@ func (p Publisher) adopt(ctx context.Context, paths localstate.Paths, head polic
 
 // checkSavedNext holds a pair that an earlier run saved to head with the rules that the coordination service and the hosts
 // hold it to, as the owner state and hosts.json are now, so that nothing changed since the signing is slipped into an old
-// approval.
-func (p Publisher) checkSavedNext(ctx context.Context, paths localstate.Paths, service *svc.Service, req *ownerv1.PublishPolicyRequest, s keys.State, read coordinator.Signer, head policydoc.Parsed) error {
+// approval. A pair that adds the device d is held to [policy.DeviceSources], and [keptDevicePair] comes first, because only
+// it knows the pair to be the device's.
+func (p Publisher) checkSavedNext(ctx context.Context, paths localstate.Paths, service *svc.Service, req *ownerv1.PublishPolicyRequest, s keys.State, read coordinator.Signer, head policydoc.Parsed, d *policy.Device) error {
 	saved, err := p.chained(ctx, paths, req, head)
 	if err != nil {
 		return err
@@ -298,7 +299,9 @@ func (p Publisher) checkSavedNext(ctx context.Context, paths localstate.Paths, s
 	// other pair is held to sources that add no seal key, so that one that carries the seal key beside another change is
 	// refused.
 	var src policy.Sources
-	if sealOnly(s, head.Doc(), saved.Doc()) {
+	if d != nil {
+		src = policy.DeviceSources(s, head.Doc(), head.Hash(), p.Admin.Now(), p.Life, *d)
+	} else if sealOnly(s, head.Doc(), saved.Doc()) {
 		src = policy.SealOnlySources(s, head.Doc(), head.Hash(), p.Admin.Now(), p.Life)
 	} else if src, err = p.nextSources(ctx, service, s, read, head, saved.Doc().Hosts.Len(), move, false); err != nil {
 		return err
@@ -411,6 +414,9 @@ type overCompiled struct {
 	lines   chainLines
 	removes bool
 	same    bool
+	// lead is the line that the owner reads before the change's difference from the head, for a publish whose approval names
+	// more than that difference does. It is "" for any other.
+	lead string
 }
 
 // overHead is [Publisher.compileOverHead] with the server that no chain takes left out, held to the service's keys, the host
@@ -428,21 +434,45 @@ func (p Publisher) overHead(ctx context.Context, paths localstate.Paths, service
 // with the seal key, so a field that the sources fail to carry is refused before the owner's approval.
 func (p Publisher) sealOverHead(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, read coordinator.Signer, followed policydoc.Parsed) (overCompiled, error) {
 	head := followed.Doc()
+	sealed := head
+	sealed.ReadKeys = policy.WithOwnSealKey(sealed.ReadKeys, *s)
+	src := policy.SealOnlySources(*s, head, followed.Hash(), p.Admin.Now(), p.Life)
+	return p.overHeadAlone(ctx, paths, service, s, read, followed, src, sealed, "the seal key")
+}
+
+// deviceOverHead is [Publisher.overHead] for the publish that adds the device d's admin key and read key as 1 unit and nothing
+// else, compiled from the head alone as [Publisher.sealOverHead] is.
+func (p Publisher) deviceOverHead(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, read coordinator.Signer, followed policydoc.Parsed, d policy.Device) (overCompiled, error) {
+	head := followed.Doc()
+	src := policy.DeviceSources(*s, head, followed.Hash(), p.Admin.Now(), p.Life, d)
+	r, err := p.overHeadAlone(ctx, paths, service, s, read, followed, src, d.AddedTo(head), "the device's keys")
+	if err != nil {
+		return overCompiled{}, err
+	}
+	if r.lead, err = deviceWords(d); err != nil {
+		return overCompiled{}, err
+	}
+	return r, nil
+}
+
+// overHeadAlone compiles a publish that makes 1 change to the head from src over the head's own file, so that nothing in
+// policy.yaml or the staged changes reaches it. The result is held to [policy.Unchanged] against only before it is returned, so
+// a field that src fails to carry is refused before the owner's approval.
+func (p Publisher) overHeadAlone(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, read coordinator.Signer, followed policydoc.Parsed, src policy.Sources, only policydoc.Doc, change string) (overCompiled, error) {
+	head := followed.Doc()
 	heads, bases, stuck, lines, err := p.chainHeads(ctx, paths, service, s, read, head, hostNames(head))
 	if err != nil {
 		return overCompiled{}, fmt.Errorf("nothing was signed, because %w", err)
 	}
-	out, err := policy.CompileHead(head, policy.SealOnlySources(*s, head, followed.Hash(), p.Admin.Now(), p.Life), heads)
+	out, err := policy.CompileHead(head, src, heads)
 	if err != nil {
-		return overCompiled{}, fmt.Errorf("nothing was signed, because the head policy could not be made again with the seal key: %w", err)
+		return overCompiled{}, fmt.Errorf("nothing was signed, because the head policy could not be made again with %s: %w", change, err)
 	}
-	sealed := head
-	sealed.ReadKeys = policy.WithOwnSealKey(sealed.ReadKeys, *s)
-	switch only, err := policy.Unchanged(sealed, out.Doc); {
+	switch same, err := policy.Unchanged(only, out.Doc); {
 	case err != nil:
 		return overCompiled{}, err
-	case !only:
-		return overCompiled{}, errors.New("nothing was signed, because the policy with the seal key would change more than the seal key")
+	case !same:
+		return overCompiled{}, fmt.Errorf("nothing was signed, because the policy with %[1]s would change more than %[1]s", change)
 	}
 	return p.holdOver(paths, head, overCompiled{out: out, heads: heads, bases: bases, stuck: stuck, lines: lines})
 }
@@ -471,8 +501,14 @@ func (p Publisher) holdOver(paths localstate.Paths, head policydoc.Doc, r overCo
 
 // compileNext refuses a delegation that a host holds and that this device can't vouch for ([Publisher.checkHostDelegations]) before it asks whether the file
 // changes anything, so that a republish of the head is held as well. It signs nothing and opens no admin key.
-func (p Publisher) compileNext(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, read coordinator.Signer, followed policydoc.Parsed, expired bool, vet func(compiled) error, move *CAMove, gain bool) (compiled, error) {
-	r, err := p.overHead(ctx, paths, service, s, read, followed, move, false)
+func (p Publisher) compileNext(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, read coordinator.Signer, followed policydoc.Parsed, expired bool, vet func(compiled) error, move *CAMove, add *policy.Device, gain bool) (compiled, error) {
+	var r overCompiled
+	var err error
+	if add != nil {
+		r, err = p.deviceOverHead(ctx, paths, service, s, read, followed, *add)
+	} else {
+		r, err = p.overHead(ctx, paths, service, s, read, followed, move, false)
+	}
 	if err == nil && gain && r.same && p.gainSealKey(ctx, paths, s, followed.Doc()) {
 		quiet := p
 		quiet.Admin.Out = io.Discard
@@ -530,6 +566,9 @@ func (p Publisher) compileOver(ctx context.Context, paths localstate.Paths, serv
 		return compiled{}, fmt.Errorf("nothing was signed, because %w", err)
 	}
 	c.ask, err = p.confirm(nameLater, s.HelperSignsAlone(), func(w io.Writer) error {
+		if r.lead != "" {
+			say(w, "%s\n", r.lead)
+		}
 		showChange(w, head, doc, diff, same, need)
 		if capNote != "" {
 			say(w, "%s\n", capNote)

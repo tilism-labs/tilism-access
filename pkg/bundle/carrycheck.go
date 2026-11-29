@@ -102,7 +102,6 @@ func indexCarried(p Plan) carriedItems {
 	for i := range p.Records {
 		d := &p.Records[i]
 		for _, e := range d.Entries {
-			e.Target.Of = Ref{}
 			addHolder(c.entries, e.Target, carriedItem{d, e.Verdict})
 		}
 		for _, r := range d.Retires {
@@ -127,9 +126,9 @@ func (c carriedItems) checkPair(tenant string, p Revocation) error {
 	if p.Tenant != tenant {
 		return refuse(ErrScope, "a record of tenant %s, and the change is for tenant %s", quote([]byte(p.Tenant)), quote([]byte(tenant)))
 	}
-	// This refuses a role other than the owner, a scope that is no scope, `clear`, an entry that holds `of`, an entry that
-	// is no entry, a retire that is no ID, and a record with neither list.
-	if _, _, err := NewWriterDraft(KindRevokeOwner, p); err != nil {
+	// This refuses a role other than the owner, a scope that is no scope, an entry that is no entry, a retire that is no
+	// ID, and a record with neither list.
+	if _, _, err := NewRevocationDraft(KindRevokeOwner, p); err != nil {
 		return err
 	}
 	if p.Add.Len() > 0 && p.Retire.Len() > 0 {

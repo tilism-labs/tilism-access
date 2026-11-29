@@ -24,16 +24,20 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/host/state"
 	"github.com/tilism-labs/tilism-access/internal/rootgroups"
 	"github.com/tilism-labs/tilism-access/internal/sigdoc"
+	"github.com/tilism-labs/tilism-access/internal/tpmkey"
 )
 
 // Parts are what the production pipeline is built of besides the state: Run, which runs every program and every file
-// change outside tilism's own trees, the Tools, the OS Family, StoreDir and StateDir.
+// change outside tilism's own trees, the Tools, the OS Family, StoreDir, StateDir, TPM, the chip that holds the host's
+// delegate key, and Etc, the directory of delegate.json.
 type Parts struct {
 	Run                *runner.Host
 	Tools              *runner.Tools
 	Platform           platform.Platform
 	Family             rootgroups.Family
 	StoreDir, StateDir string
+	TPM                tpmkey.Chip
+	Etc                string
 }
 
 func NewPipeline(p Parts, store *state.Store, v sigdoc.Verifier) (*apply.Pipeline, error) {
@@ -63,7 +67,20 @@ func NewPipeline(p Parts, store *state.Store, v sigdoc.Verifier) (*apply.Pipelin
 		RootReach:  rootreach.Env{Runner: p.Run, Root: "/", Family: p.Family, Sources: p.Platform.RootSources()},
 		Processes:  p.Platform.Processes(), Logins: report.Reader{Log: p.Platform.LoginLog(), Run: p.Run}, Killer: p.Run,
 		Clock: time.Now, Family: p.Family, Accounts: host,
+		TPM: p.TPM, Etc: p.Etc,
+		LiveKRL: func(ctx context.Context, keys [][]byte) ([]bool, error) {
+			return queryLiveKRL(ctx, gens, p.Run, p.StateDir, keys)
+		},
 	})
+}
+
+func queryLiveKRL(ctx context.Context, gens *generation.Store, run *runner.Host, stateDir string, keys [][]byte) (_ []bool, err error) {
+	dir, err := scratch.Dir(stateDir, "krl-")
+	if err != nil {
+		return nil, fmt.Errorf("query the live KRL: %w", err)
+	}
+	defer func() { err = errors.Join(err, scratch.RemoveDir(stateDir, dir)) }()
+	return gens.QueryLiveKRL(ctx, run, dir, keys)
 }
 
 // accountsEnv is the host as the account step sees it. KeysDir makes the key file that render writes for an account count

@@ -142,7 +142,6 @@ func TestFollowAnswersAsTheConformanceRowsSay(t *testing.T) {
 	}{
 		{name: "a helper with no baseline and no anchor answers policy none to no entries"},
 		{name: "a helper with no baseline and no anchor refuses an entry", req: FollowRequest{Policies: chain[:1]}, want: ErrFollowRefused},
-		{name: "a helper that answers follow with unknown command sends the caller on to the batch", fault: signertest.FaultNoFollow, want: ErrFollowUnsupported},
 		{name: "an answer that is none of the 3 forms is the helper's fault", fault: signertest.FaultFollowGarbage, want: ErrHelperOutput},
 		{
 			name: "entries with a version missing after the baseline are refused, and the refusal names it", setup: func(t *testing.T, s ssh.Signer) { signedUpTo(t, s, chain, 1) },
@@ -192,7 +191,7 @@ func TestKeepsBaselineIsTheHelpersOwnAnswerToFollow(t *testing.T) {
 	}{
 		{name: "a helper with no baseline and no anchor", want: false},
 		{name: "a signer that is not an exec helper", notExec: true, want: false},
-		{name: "a helper that answers follow with unknown command", fault: signertest.FaultNoFollow, want: true},
+		{name: "a helper with no state directory answers follow with unknown command", setup: func(t *testing.T, _ ssh.Signer) { t.Setenv(signertest.StateEnv, "") }, want: false},
 		{name: "a helper whose answer cannot be read", fault: signertest.FaultFollowGarbage, want: true},
 		{name: "a helper that holds an anchor", setup: func(t *testing.T, s ssh.Signer) { heldAnchor(t, s) }, want: true},
 		{name: "a helper that holds a baseline", setup: func(t *testing.T, s ssh.Signer) { signedUpTo(t, s, chain, 1) }, want: true},

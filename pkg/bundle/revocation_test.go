@@ -1,7 +1,6 @@
 package bundle
 
 import (
-	"bytes"
 	"errors"
 	"reflect"
 	"slices"
@@ -12,7 +11,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/names"
 )
 
-var validRef = Ref{Record: "sha256:" + strings.Repeat("ab", 32), Index: 3}
+var validID = "sha256:" + strings.Repeat("ab", 32)
 
 func baseRevocation(kind Kind) Revocation {
 	r := Revocation{Tenant: tenantA, Scope: "server:s2", TS: 1_700_000_000}
@@ -69,12 +68,7 @@ func TestParseAcceptsALegalRevocation(t *testing.T) {
 				Target{CA: testKey(5), Principal: "deploy@s2", Command: "/usr/local/bin/deploy"},
 			)
 		}},
-		{"an entry that consolidates another", KindRevokeNarrowing, func(r *Revocation) {
-			r.Add = NewList(Target{CA: testKey(5), Serial: 1201, NotAfter: 1, Of: validRef}, Target{Key: testKey(20), Of: validRef})
-		}},
-		{"a clear", KindRevokeOwner, func(r *Revocation) { r.Add, r.Clear = List[Target]{}, NewList(validRef) }},
-		{"an add and a clear", KindRevokeOwner, func(r *Revocation) { r.Clear = NewList(validRef, Ref{validRef.Record, 999}) }},
-		{"a retire", KindRevokeOwner, func(r *Revocation) { r.Add, r.Retire = List[Target]{}, NewList(validRef.Record) }},
+		{"a retire", KindRevokeOwner, func(r *Revocation) { r.Add, r.Retire = List[Target]{}, NewList(validID) }},
 		{"a delegate whose ID has a hyphen", KindRevokeDelegated, func(r *Revocation) { r.Role = "delegated:ci-2" }},
 	} {
 		t.Run(row.name, func(t *testing.T) {
@@ -95,13 +89,6 @@ func TestParseRefusesARevocationThatBreaksARule(t *testing.T) {
 		}
 		return NewList(out...)
 	}
-	repeatRef := func(n int) List[Ref] {
-		out := make([]Ref, n)
-		for i := range out {
-			out[i] = validRef
-		}
-		return NewList(out...)
-	}
 	for _, row := range []struct {
 		name string
 		kind Kind
@@ -117,11 +104,10 @@ func TestParseRefusesARevocationThatBreaksARule(t *testing.T) {
 		{"a scope that is neither tenant nor a server", 0, func(r *Revocation) { r.Scope = "everything" }, ErrName, "scope"},
 		{"a scope that names a server that is not a host name", 0, func(r *Revocation) { r.Scope = "server:.." }, ErrName, "scope"},
 		{"no entries", 0, func(r *Revocation) { r.Add = List[Target]{} }, ErrInvalid, "no entries"},
-		{"more entries than a record holds, adds, clears and retires together", 0, func(r *Revocation) {
-			r.Add, r.Clear, r.Retire = many(600), repeatRef(300), NewList(slices.Repeat([]string{validRef.Record}, 101)...)
+		{"more entries than a record holds, adds and retires together", 0, func(r *Revocation) {
+			r.Add, r.Retire = many(600), NewList(slices.Repeat([]string{validID}, 401)...)
 		}, ErrLimit, "1001 entries"},
-		{"a clear in a record that is not the owner's", KindRevokeNarrowing, func(r *Revocation) { r.Clear = NewList(validRef) }, ErrInvalid, "only the owner"},
-		{"a retire in a record that is not the owner's", KindRevokeNarrowing, func(r *Revocation) { r.Retire = NewList(validRef.Record) }, ErrInvalid, "only the owner"},
+		{"a retire in a record that is not the owner's", KindRevokeNarrowing, func(r *Revocation) { r.Retire = NewList(validID) }, ErrInvalid, "only the owner"},
 		{"a retire that is not a record ID", 0, func(r *Revocation) { r.Retire = NewList("sha256:00") }, ErrInvalid, "retire[0]|is not sha256:"},
 
 		{"a key entry that has a CA", 0, func(r *Revocation) { r.Add = NewList(Target{Key: testKey(20), CA: testKey(5)}) }, ErrInvalid, "holds nothing else"},
@@ -148,12 +134,6 @@ func TestParseRefusesARevocationThatBreaksARule(t *testing.T) {
 		{"a forced command with a quote", 0, func(r *Revocation) {
 			r.Add = NewList(Target{CA: testKey(5), Principal: "deploy@s2", Command: `/a "b"`})
 		}, ErrName, "command"},
-		{"an of that names no record ID", 0, func(r *Revocation) {
-			r.Add = NewList(Target{Key: testKey(20), Of: Ref{Record: "sha256:00", Index: 0}})
-		}, ErrInvalid, "add[0]|is not sha256:"},
-		{"a clear of an entry past the 1,000 a record holds", 0, func(r *Revocation) {
-			r.Clear = NewList(Ref{validRef.Record, 1000})
-		}, ErrInvalid, "clear[0]|past the 1000"},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			kind := cmpOr(row.kind, KindRevokeOwner)
@@ -186,7 +166,7 @@ func TestParseRefusesARecordPastTheCapsOfItsKind(t *testing.T) {
 	}
 	for _, row := range []struct{ name, raw, via string }{
 		{"an add list of 1,001 entries", list("add", "{}"), "an array with more than 1000 entries"},
-		{"a clear list of 1,001 entries", list("clear", `{"index":0,"record":"x"}`), "an array with more than 1000 entries"},
+		{"a retire list of 1,001 entries", list("retire", `"x"`), "an array with more than 1000 entries"},
 		{"a record of 64 KiB and 1 byte", strings.Repeat(" ", 64<<10+1), "over the 65536"},
 		{"a key of 65 bytes", `{"` + strings.Repeat("k", 65) + `":1}`, "a string or key of more than 64 bytes"},
 	} {
@@ -208,37 +188,19 @@ func TestRecordIDIsTheSHA256OfTheBytes(t *testing.T) {
 	}
 }
 
-func TestNewWriterDraftRefusesAClearAndAnOf(t *testing.T) {
-	plain := baseRevocation(KindRevokeNarrowing)
-	plain.Add = NewList(Target{CA: testKey(5), Serial: 1201, NotAfter: 1})
-	withOf := plain
-	withOf.Add = NewList(Target{CA: testKey(5), Serial: 1202, NotAfter: 1}, Target{CA: testKey(5), Serial: 1201, NotAfter: 1, Of: validRef})
-	owner := baseRevocation(KindRevokeOwner)
-	owner.Add = NewList(Target{CA: testKey(5), Serial: 1201})
-	withClear := owner
-	withClear.Clear = NewList(validRef)
-	for _, row := range []struct {
-		name string
-		kind Kind
-		in   Revocation
-		want error
-	}{
-		{"a record with neither", KindRevokeNarrowing, plain, nil},
-		{"an entry that holds an of", KindRevokeNarrowing, withOf, ErrInvalid},
-		{"an owner record that holds a clear", KindRevokeOwner, withClear, ErrInvalid},
+func TestParseRefusesAClearAndAnOfAsUnknownFields(t *testing.T) {
+	base := revocationDoc(t, KindRevokeOwner)
+	for _, row := range []struct{ name, old, new string }{
+		{"a record that holds clear", `],"role"`, `],"clear":[{"index":0,"record":"` + validID + `"}],"role"`},
+		{"an entry that holds of", `"}],"role"`, `","of":{"index":0,"record":"` + validID + `"}}],"role"`},
 	} {
 		t.Run(row.name, func(t *testing.T) {
-			_, raw, err := NewWriterDraft(row.kind, row.in)
-			if !errors.Is(err, row.want) {
-				t.Fatalf("NewWriterDraft = %v; want %v", err, row.want)
+			raw := strings.Replace(base, row.old, row.new, 1)
+			if raw == base {
+				t.Fatalf("the base record has no %q to edit", row.old)
 			}
-			if row.want != nil && raw != nil {
-				t.Errorf("NewWriterDraft refused the record and still returned %d bytes", len(raw))
-			}
-			if row.want == nil {
-				if _, want, _ := NewRevocationDraft(row.kind, row.in); !bytes.Equal(raw, want) {
-					t.Errorf("NewWriterDraft gave other bytes than NewRevocationDraft")
-				}
+			if _, err := ParseDraft(KindRevokeOwner, []byte(raw)); !errors.Is(err, ErrUnknownField) {
+				t.Errorf("ParseDraft = %v; want ErrUnknownField", err)
 			}
 		})
 	}
@@ -246,7 +208,6 @@ func TestNewWriterDraftRefusesAClearAndAnOf(t *testing.T) {
 
 func TestNewRevocationDraftReturnsTheBytesParseDraftReads(t *testing.T) {
 	good := baseRevocation(KindRevokeNarrowing)
-	good.Add = NewList(Target{CA: testKey(5), Serial: 1201, NotAfter: 1, Of: validRef})
 	bad := baseRevocation(KindRevokeNarrowing)
 	bad.Scope = "everything"
 	for _, row := range []struct {
@@ -255,7 +216,7 @@ func TestNewRevocationDraftReturnsTheBytesParseDraftReads(t *testing.T) {
 		in   Revocation
 		want error
 	}{
-		{"a record with an entry that consolidates another", KindRevokeNarrowing, good, nil},
+		{"a narrowing record", KindRevokeNarrowing, good, nil},
 		{"a kind that is not a revocation", KindGrants, good, ErrUnsupported},
 		{"a record that Parse would refuse", KindRevokeNarrowing, bad, ErrName},
 	} {

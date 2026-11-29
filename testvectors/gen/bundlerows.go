@@ -172,7 +172,7 @@ func grants(edit func(*docMaterial, *bundle.Grants) error) func(*docMaterial) ([
 	}
 }
 
-var ref = bundle.Ref{Record: "sha256:" + strings.Repeat("ab", 32), Index: 3}
+var aRecordID = "sha256:" + strings.Repeat("ab", 32)
 
 func baseRevocation(m *docMaterial, role string) bundle.Revocation {
 	r := bundle.Revocation{Tenant: tenantID, Scope: "server:s2", TS: 1_700_000_000}
@@ -259,13 +259,13 @@ func bundleFamily() docFamily {
 
 			{id: "revoke-owner-accept-every-entry-shape", signer: "ed25519", ns: ro, build: revocation("owner", func(_ *docMaterial, r *bundle.Revocation) {
 				r.Add = bundle.NewList(
-					bundle.Target{Key: seedKey(20), Of: ref},
+					bundle.Target{Key: seedKey(20)},
 					bundle.Target{CA: seedKey(5), Serial: 1201},
 					bundle.Target{CA: seedKey(5), ID: "agent-m", NotAfter: 2_000_000_000},
 					bundle.Target{CA: seedKey(5), Principal: "deploy@s2"},
 					bundle.Target{CA: seedKey(5), Principal: "deploy@s2", Command: "/usr/local/bin/deploy"},
 				)
-				r.Clear, r.Retire = bundle.NewList(ref), bundle.NewList(ref.Record)
+				r.Retire = bundle.NewList(aRecordID)
 			})},
 			{id: "revoke-owner-accept-tenant-scope", signer: "ed25519", ns: ro, build: revocation("owner", func(_ *docMaterial, r *bundle.Revocation) { r.Scope = "tenant" })},
 			{id: "revoke-narrowing-accept", signer: "ecdsa-p521", ns: rn, build: revocation("narrowing", nil)},
@@ -344,7 +344,13 @@ func bundleFamily() docFamily {
 
 			{id: "revoke-owner-refuse-no-entries", signer: "ed25519", ns: ro, reason: "Invalid", build: revocation("owner", func(_ *docMaterial, r *bundle.Revocation) { r.Add = bundle.List[bundle.Target]{} })},
 			{id: "revoke-owner-refuse-role-of-another-namespace", signer: "ed25519", ns: ro, reason: "Invalid", build: revocation("owner", func(_ *docMaterial, r *bundle.Revocation) { r.Role = "narrowing" })},
-			{id: "revoke-narrowing-refuse-clear", signer: "ecdsa-p521", ns: rn, reason: "Invalid", build: revocation("narrowing", func(_ *docMaterial, r *bundle.Revocation) { r.Clear = bundle.NewList(ref) })},
+			{id: "revoke-narrowing-refuse-retire", signer: "ecdsa-p521", ns: rn, reason: "Invalid", build: revocation("narrowing", func(_ *docMaterial, r *bundle.Revocation) { r.Retire = bundle.NewList(aRecordID) })},
+			{id: "revoke-owner-refuse-clear", signer: "ed25519", ns: ro, reason: "UnknownField", build: mutate(revocation("owner", nil), func(s string) string {
+				return strings.Replace(s, `],"role"`, `],"clear":[{"index":0,"record":"`+aRecordID+`"}],"role"`, 1)
+			})},
+			{id: "revoke-owner-refuse-of", signer: "ed25519", ns: ro, reason: "UnknownField", build: mutate(revocation("owner", nil), func(s string) string {
+				return strings.Replace(s, `"}],"role"`, `","of":{"index":0,"record":"`+aRecordID+`"}}],"role"`, 1)
+			})},
 			{id: "revoke-owner-refuse-bad-scope", signer: "ed25519", ns: ro, reason: "Name", build: revocation("owner", func(_ *docMaterial, r *bundle.Revocation) { r.Scope = "everything" })},
 			{id: "revoke-owner-refuse-entry-that-is-a-key-and-a-ca", signer: "ed25519", ns: ro, reason: "Invalid", build: revocation("owner", func(_ *docMaterial, r *bundle.Revocation) {
 				r.Add = bundle.NewList(bundle.Target{Key: seedKey(20), CA: seedKey(5)})

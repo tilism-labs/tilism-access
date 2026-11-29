@@ -63,13 +63,14 @@ func exists(path string) bool {
 func env() cmd.Env {
 	run := runner.New()
 	paths := cmd.Paths{Etc: "/etc/tilism-access", Base: spoolBase}
+	chip := tpmkey.Hardware{}
 	return cmd.Env{
 		Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr,
 		Root:     os.Geteuid() == 0,
 		Paths:    paths,
 		Layout:   layout,
 		Run:      run,
-		TPM:      tpmkey.Hardware{},
+		TPM:      chip,
 		Verifier: func(ctx context.Context) (sigdoc.Verifier, func(), error) { return verifier(ctx, run, paths.State()) },
 		Facts:    func() (cmd.Facts, error) { return facts(run) },
 		Systemd:  func() (bool, error) { return systemdRuns(run) },
@@ -83,7 +84,8 @@ func env() cmd.Env {
 			if err != nil {
 				return nil, err
 			}
-			return cmd.NewPipeline(cmd.Parts{Run: run, Tools: tools, Platform: sel.Platform, Family: family, StoreDir: paths.Etc, StateDir: paths.State()}, st, v)
+			return cmd.NewPipeline(cmd.Parts{Run: run, Tools: tools, Platform: sel.Platform, Family: family, StoreDir: paths.Etc, StateDir: paths.State(),
+				TPM: chip, Etc: paths.Etc}, st, v)
 		},
 		Clock:      time.Now,
 		ReleaseKey: packaging.ReleasePub(),

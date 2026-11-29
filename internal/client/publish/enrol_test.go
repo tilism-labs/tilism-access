@@ -30,9 +30,9 @@ import (
 
 const enrolFile = "hosts: {web1: {}}\nroutine_sync_hours: 24\n"
 
-func enrolWorld(t *testing.T) *world {
+func enrolWorld(t *testing.T, opts ...worldOption) *world {
 	t.Helper()
-	w := newWorld(t, "", nil)
+	w := newWorld(t, "", nil, opts...)
 	if err := w.publish(t); err != nil {
 		t.Fatalf("the first publish: %v", err)
 	}

@@ -336,20 +336,10 @@ func TestDecodeOfTheLargestRevocationRecordsStaysInsideTheirBudgets(t *testing.T
 			}
 		}
 	}
-	clears := func() []byte {
-		var refs []Ref
-		for {
-			refs = append(refs, Ref{validRef.Record, uint64(len(refs) % maxRecordEntries)})
-			raw := revocationBytes(t, Revocation{Tenant: tenantA, Role: "owner", Scope: "tenant", TS: 1, Clear: NewList(refs...)})
-			if len(raw) > lim.MaxBytes {
-				return revocationBytes(t, Revocation{Tenant: tenantA, Role: "owner", Scope: "tenant", TS: 1, Clear: NewList(refs[:len(refs)-1]...)})
-			}
-		}
-	}
 	retires := func() []byte {
 		var ids []string
 		for {
-			ids = append(ids, validRef.Record)
+			ids = append(ids, validID)
 			raw := revocationBytes(t, Revocation{Tenant: tenantA, Role: "owner", Scope: "tenant", TS: 1, Retire: NewList(ids...)})
 			if len(raw) > lim.MaxBytes {
 				return revocationBytes(t, Revocation{Tenant: tenantA, Role: "owner", Scope: "tenant", TS: 1, Retire: NewList(ids[:len(ids)-1]...)})
@@ -362,13 +352,12 @@ func TestDecodeOfTheLargestRevocationRecordsStaysInsideTheirBudgets(t *testing.T
 		rules bool
 	}{
 		{"keys", fill(func(i int) Target { return Target{Key: testKey(1000 + i)} }), true},
-		{"serials with an expiry that consolidate another entry", fill(func(i int) Target {
-			return Target{CA: testKey(5), Serial: uint64(i + 1), NotAfter: 2_000_000_000, Of: validRef} //nolint:gosec // i is not negative
+		{"serials with an expiry", fill(func(i int) Target {
+			return Target{CA: testKey(5), Serial: uint64(i + 1), NotAfter: 2_000_000_000} //nolint:gosec // i is not negative
 		}), true},
 		{"lines, which hold the most strings", fill(func(i int) Target {
 			return Target{CA: testKey(5), Principal: fmt.Sprintf("a@s%d", i), Command: "/a"}
 		}), true},
-		{"clears", clears(), true},
 		{"retires", retires(), true},
 		{"1,000 empty entries", []byte(`{"add":` + repeat("[", "{}", "]", 1000) + `,"role":"owner","scope":"tenant","tenant":"` + tenantA + `","ts":1}`), false},
 	} {
@@ -398,7 +387,7 @@ func TestDecodeOfTheLargestRevocationRecordsStaysInsideTheirBudgets(t *testing.T
 			runtime.KeepAlive(dst)
 			runtime.KeepAlive(row.raw)
 			t.Logf("%d bytes, %d entries, charged %d KiB of %d, holding %d KiB, allocating %d KiB in the decode and %d KiB in the rules (race detector: %v)",
-				len(row.raw), dst.Add.Len()+dst.Clear.Len()+dst.Retire.Len(), charged>>10, lim.MaxHeld>>10, held>>10, allocated>>10, rules>>10, raceDetector)
+				len(row.raw), dst.Add.Len()+dst.Retire.Len(), charged>>10, lim.MaxHeld>>10, held>>10, allocated>>10, rules>>10, raceDetector)
 			// What the decode allocates is at most what it charged, and the re-encoding adds 1 buffer of the input's size.
 			if limit := uint64(charged) + uint64(len(row.raw)) + 64<<10; allocated > limit { //nolint:gosec // charged is not negative
 				t.Errorf("decode allocated %d bytes, over the %d that its charge and the re-encoding allow", allocated, limit)

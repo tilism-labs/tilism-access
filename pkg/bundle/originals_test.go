@@ -10,10 +10,8 @@ func originalsCurrent() Grants { return carryChange().NextKeys }
 
 func TestCarriedOriginalsFindsARecordByOneSharedEntryInTheCarriedRecordsScopeOrTheTenant(t *testing.T) {
 	shared, other, third := routineSerial(1), routineSerial(2), routineSerial(3)
-	withOf := shared
-	withOf.Of = Ref{Record: otherID, Index: 0}
 	carried := carryRev("owner", "server:s1", 9, shared, third)
-	inScope := carryStored(t, carryRev("owner", "server:s1", 1, other, withOf), 1)
+	inScope := carryStored(t, carryRev("owner", "server:s1", 1, other, shared), 1)
 	atTenant := carryStored(t, carryRev("narrowing", "tenant", 2, Target{CA: testKey(5), Serial: 1, NotAfter: 2_000_000_000}, shared), 6)
 	elsewhere := carryStored(t, carryRev("owner", "server:s2", 3, shared), 1)
 	unrelated := carryStored(t, carryRev("owner", "server:s1", 4, other), 1)

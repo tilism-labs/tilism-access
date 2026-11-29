@@ -18,8 +18,8 @@ func keptRoom(n int, mk func(i int) Kept) iter.Seq2[Kept, error] {
 	}
 }
 
-func withClear(k Kept) Kept {
-	k.Rev.Clear = NewList(Ref{Record: "sha256:" + strings.Repeat("0", 64)})
+func withRetire(k Kept) Kept {
+	k.Rev.Retire = NewList("sha256:" + strings.Repeat("0", 64))
 	return k
 }
 
@@ -61,7 +61,7 @@ func TestCheckStoredStopsAServerAtItsTotalWhateverTheRole(t *testing.T) {
 		{"a non-quorum owner record, which counts like the rest, with the total past and the owner's room not", records, rooms(160_001, spreadRoom, nonQuorumOwner),
 			addsOne(bare("new", "owner", 1, 1)), nil, ErrCap},
 		{"a quorum owner record when the server is at the total, which is exempt", records, spreadRoom, bare("new", "owner", 2, 1), nil, nil},
-		{"an owner record with no add when the server is at the total, so that 1 key can clean up", records, spreadRoom, withClear(bare("new", "owner", 1, 1)), nil, nil},
+		{"an owner record with no add when the server is at the total, so that 1 key can clean up", records, spreadRoom, withRetire(bare("new", "owner", 1, 1)), nil, nil},
 		{"records of the owner with no add, which are not counted", records, cleanups, bare("new", "delegated:d0", 0, 1), nil, nil},
 		{"an agent record when the server is at the total, which is exempt", records, spreadRoom, bare("new", "agent", 0, 1), nil, nil},
 		{"records of another server, which are not counted", records, func(i int) Kept {
@@ -85,12 +85,12 @@ func TestCheckStoredStopsAServerAtItsTotalWhateverTheRole(t *testing.T) {
 
 func TestCheckStoredAndTallyCheckHoldEachRoomToItsStoredLimits(t *testing.T) {
 	const s2 = "server:s2"
-	of := func(role string, signers, records, entries, clears, size int) []Kept {
+	of := func(role string, signers, records, entries, size int) []Kept {
 		out := make([]Kept, records)
 		for i := range out {
 			out[i] = Kept{ID: strconv.Itoa(i), Signers: signers, Rev: Revocation{Tenant: tenantA, Role: role, Scope: s2}}
 		}
-		out[0].Rev.Add, out[0].Rev.Clear, out[0].Bytes = NewList(make([]Target, entries)...), NewList(make([]Ref, clears)...), size
+		out[0].Rev.Add, out[0].Bytes = NewList(make([]Target, entries)...), size
 		return out
 	}
 	next := func(role string, signers int) Kept {
@@ -102,19 +102,19 @@ func TestCheckStoredAndTallyCheckHoldEachRoomToItsStoredLimits(t *testing.T) {
 		rec  Kept
 		want error
 	}{
-		{"a narrowing record that takes the key to exactly 40,000 records", of("narrowing", 0, 39_999, 0, 0, 0), next("narrowing", 0), nil},
-		{"a narrowing record that takes the key past 40,000 records", of("narrowing", 0, 40_000, 0, 0, 0), next("narrowing", 0), ErrCap},
-		{"a narrowing record that takes the key past 32 MiB", of("narrowing", 0, 1, 0, 0, 32<<20), next("narrowing", 0), ErrCap},
-		{"an agent record that takes the read keys to exactly 10,000 records", of("agent", 0, 9_999, 0, 0, 0), next("agent", 0), nil},
-		{"an agent record that takes the read keys past 10,000 records", of("agent", 0, 10_000, 0, 0, 0), next("agent", 0), ErrCap},
-		{"an agent record that takes the read keys to exactly 5,000 entries, 1 times their cap", of("agent", 0, 1, 4_999, 0, 0), next("agent", 0), nil},
-		{"an agent record that takes the read keys past 5,000 entries", of("agent", 0, 1, 5_000, 0, 0), next("agent", 0), ErrCap},
-		{"a delegated record that takes its delegation past 5,000 entries", of("delegated:ci", 0, 1, 5_000, 0, 0), next("delegated:ci", 0), ErrCap},
-		{"an agent record that takes the read keys to exactly 32 MiB", of("agent", 0, 1, 0, 0, 32<<20-1), next("agent", 0), nil},
-		{"a non-quorum owner record that takes the owner past the narrowing key's 40,000 entries", of("owner", 1, 1, 40_000, 0, 0), next("owner", 1), ErrCap},
-		{"a quorum owner record when the non-quorum room is full", of("owner", 1, 40_000, 0, 0, 0), next("owner", 2), nil},
-		{"a non-quorum owner record when the quorum room is full", of("owner", 2, 40_000, 0, 0, 0), next("owner", 1), nil},
-		{"a quorum owner record that takes the quorum room past 40,000 records", of("owner", 2, 40_000, 0, 0, 0), next("owner", 2), ErrCap},
+		{"a narrowing record that takes the key to exactly 40,000 records", of("narrowing", 0, 39_999, 0, 0), next("narrowing", 0), nil},
+		{"a narrowing record that takes the key past 40,000 records", of("narrowing", 0, 40_000, 0, 0), next("narrowing", 0), ErrCap},
+		{"a narrowing record that takes the key past 32 MiB", of("narrowing", 0, 1, 0, 32<<20), next("narrowing", 0), ErrCap},
+		{"an agent record that takes the read keys to exactly 10,000 records", of("agent", 0, 9_999, 0, 0), next("agent", 0), nil},
+		{"an agent record that takes the read keys past 10,000 records", of("agent", 0, 10_000, 0, 0), next("agent", 0), ErrCap},
+		{"an agent record that takes the read keys to exactly 5,000 entries, 1 times their cap", of("agent", 0, 1, 4_999, 0), next("agent", 0), nil},
+		{"an agent record that takes the read keys past 5,000 entries", of("agent", 0, 1, 5_000, 0), next("agent", 0), ErrCap},
+		{"a delegated record that takes its delegation past 5,000 entries", of("delegated:ci", 0, 1, 5_000, 0), next("delegated:ci", 0), ErrCap},
+		{"an agent record that takes the read keys to exactly 32 MiB", of("agent", 0, 1, 0, 32<<20-1), next("agent", 0), nil},
+		{"a non-quorum owner record that takes the owner past the narrowing key's 40,000 entries", of("owner", 1, 1, 40_000, 0), next("owner", 1), ErrCap},
+		{"a quorum owner record when the non-quorum room is full", of("owner", 1, 40_000, 0, 0), next("owner", 2), nil},
+		{"a non-quorum owner record when the quorum room is full", of("owner", 2, 40_000, 0, 0), next("owner", 1), nil},
+		{"a quorum owner record that takes the quorum room past 40,000 records", of("owner", 2, 40_000, 0, 0), next("owner", 2), ErrCap},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			tl := NewTally(tenantA, "s2")

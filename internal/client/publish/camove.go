@@ -93,21 +93,23 @@ func caMoveOf(head, saved policydoc.Doc) (*CAMove, error) {
 	return &CAMove{CA: ca, Relay: relay, Name: saved.CAHost.Name}, nil
 }
 
-// CAInstall is what the install of a customer's routine CA on 1 server needs from this device, anchored on the head that
-// this device verified. Held is the machine that the head already names as the CA's, or "" when it names none.
+// CAInstall is what the install of a customer's routine CA on 1 server needs from this device; its anchor and its ca-sha256
+// pin root come from the head that this device verified. Held is the machine that the head already names as the CA's, or ""
+// when it names none.
 type CAInstall struct {
-	Tenant         string
-	CoordinatorURL string
-	CoordinatorPin string
-	Anchor         policydoc.Anchor
-	Owner          enrol.OwnerConfig
-	Held           string
+	Tenant          string
+	CoordinatorURL  string
+	CoordinatorPin  string
+	CoordinatorRoot string
+	Anchor          policydoc.Anchor
+	Owner           enrol.OwnerConfig
+	Held            string
 }
 
 // CASetup follows the head under the owner lock and returns what the CA's install on server needs; it signs nothing, sends
-// nothing and runs no ssh. It refuses in this order: [ErrCANoHead], [ErrCAPairFirst], [policydoc.ErrExpired],
-// [ErrNotHeadHost], [ErrCANotAdded], [ErrCAPinUnconfirmed] and [enrol.ErrNoOwnerBlock]. The anchor is the verified head's
-// version, hash, admin keys and threshold, which no staged key is in.
+// nothing and runs no ssh. It refuses in this order: [ErrCANoHead], [ErrCAPairFirst], [policydoc.ErrExpired], [ErrNotHeadHost],
+// [enrol.ErrNoCoordinatorRoot], [ErrCANotAdded], [ErrCAPinUnconfirmed] and [enrol.ErrNoOwnerBlock]. The anchor is the verified
+// head's version, hash, admin keys and threshold, which no staged key is in.
 func (p Publisher) CASetup(ctx context.Context, server string) (CAInstall, error) {
 	var out CAInstall
 	err := p.Admin.LockedState(func(paths localstate.Paths, s *keys.State) (err error) {
@@ -137,6 +139,10 @@ func (p Publisher) caSetup(ctx context.Context, paths localstate.Paths, s *keys.
 	if _, named := doc.Hosts.Get(server); !named {
 		return CAInstall{}, fmt.Errorf("%w: %s", ErrNotHeadHost, canon.Quote([]byte(server)))
 	}
+	root, err := enrol.CoordinatorRoot(doc, service)
+	if err != nil {
+		return CAInstall{}, err
+	}
 	if err := checkCAServer(paths, server, true); err != nil {
 		return CAInstall{}, err
 	}
@@ -151,7 +157,8 @@ func (p Publisher) caSetup(ctx context.Context, paths localstate.Paths, s *keys.
 	if err := policydoc.CheckAnchor(anchor); err != nil {
 		return CAInstall{}, fmt.Errorf("the anchor of the head policy: %w", err)
 	}
-	return CAInstall{Tenant: s.Tenant, CoordinatorURL: s.CoordinatorURL, CoordinatorPin: s.CoordinatorPin, Anchor: anchor, Owner: owner, Held: doc.CAHost.Name}, nil
+	return CAInstall{Tenant: s.Tenant, CoordinatorURL: s.CoordinatorURL, CoordinatorPin: s.CoordinatorPin, CoordinatorRoot: root, Anchor: anchor,
+		Owner: owner, Held: doc.CAHost.Name}, nil
 }
 
 func anchorOf(head policydoc.Parsed) policydoc.Anchor {
@@ -185,7 +192,7 @@ func (p Publisher) publishCAMove(ctx context.Context, paths localstate.Paths, s 
 	if err := checkLaterWithNoPair(paths, *s, ErrCANoHead, ErrCAPairFirst); err != nil {
 		return err
 	}
-	pl, adopted, err := p.laterPlan(ctx, paths, service, s, nil, &m)
+	pl, adopted, err := p.laterPlan(ctx, paths, service, s, nil, &m, nil)
 	switch {
 	case err != nil:
 		return err

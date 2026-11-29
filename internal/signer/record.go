@@ -18,8 +18,8 @@ var (
 	// ErrRecordFraming is a helper that answered `bad sign-record framing`, before any prompt, so nothing was signed. The
 	// caller stops and signs nothing on its own.
 	ErrRecordFraming = errors.New("signer: the helper could not read this record")
-	// ErrRecordRefused is a helper that answered `refusing to sign this record`. Nothing was signed, and the caller stops
-	// and shows the reason.
+	// ErrRecordRefused is a helper that answered `refusing to sign this record`. Nothing was signed, and the caller
+	// stops and shows the reason.
 	ErrRecordRefused = errors.New("signer: the helper refused to sign this record")
 	// ErrUnconfirmedBaseline is a helper that holds a recovery or move baseline that no follow has matched to the
 	// chain. Nothing was signed, and the caller calls `follow` with no entries and tries again.

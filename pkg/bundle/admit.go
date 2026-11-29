@@ -289,7 +289,7 @@ func hostTotalError() error {
 	return refuse(ErrCap, "the host would keep more than %d records or %d bytes", hostRecords, hostBytes)
 }
 
-func storedEntries(rev Revocation) int { return rev.Add.Len() + rev.Clear.Len() }
+func storedEntries(rev Revocation) int { return rev.Add.Len() }
 
 // roomCounts is the records, bytes and entries that the room of rec would hold with rec: the records that inRoom accepts,
 // and their [storedEntries]. held is read once.

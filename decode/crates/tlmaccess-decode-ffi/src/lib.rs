@@ -1176,6 +1176,48 @@ pub fn policy_tenant(policy: PolicyHead) -> Result<String, DecodeError> {
     core::policy::tenant_of(&head).map_err(|refusal| DecodeError::from(&refusal))
 }
 
+/// The account of a stored policy: its `tenant`, `services.coordinator_url` and `services.coordinator_pin`. It is the
+/// core's `Account`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PolicyAccount {
+    pub tenant: String,
+    pub coordinator_url: String,
+    pub coordinator_pin: String,
+}
+
+impl From<core::policy::Account> for PolicyAccount {
+    fn from(account: core::policy::Account) -> Self {
+        Self {
+            tenant: account.tenant,
+            coordinator_url: account.coordinator_url,
+            coordinator_pin: account.coordinator_pin,
+        }
+    }
+}
+
+/// The [`PolicyAccount`] of the policy whose canonical bytes are `document`, so that the app compares a device's account
+/// with the account of the version 1 that its helper holds and parses no policy. The app gives it the `document` of the
+/// `PolicyHead` in its data-protection keychain item.
+///
+/// This reads no signature and no hash, because that item is the app's own copy, which only its signed binary can
+/// write. It is no check of a document that any other source gave, and the app gives it nothing else.
+///
+/// # Errors
+///
+/// [`DecodeError::Refused`] with the text of the policy reader's refusal for bytes that are no policy document, and
+/// with `the policy document writes no coordinator` for a policy that has no services object or no coordinator in it.
+/// It is never a [`PolicyAccount`] with an empty field.
+#[uniffi::export]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "UniFFI lowers bytes only as owned values"
+)]
+pub fn policy_account(document: Vec<u8>) -> Result<PolicyAccount, DecodeError> {
+    core::policy::account_of(&document)
+        .map(PolicyAccount::from)
+        .map_err(|refusal| DecodeError::from(&refusal))
+}
+
 /// The most stdin that [`follow`] reads for 1 call, so the app reads it from here and stops at that many bytes plus 1.
 #[uniffi::export]
 #[must_use]

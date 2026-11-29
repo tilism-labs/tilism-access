@@ -3,6 +3,7 @@ package publish
 import (
 	"bytes"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"os"
@@ -31,7 +32,12 @@ const caMarker = "tlmaccess-ca --install"
 
 func addedWorld(t *testing.T) *addWorld {
 	t.Helper()
-	a := newAddWorld(t)
+	return addedWorldWith(t)
+}
+
+func addedWorldWith(t *testing.T, opts ...worldOption) *addWorld {
+	t.Helper()
+	a := newAddWorld(t, opts...)
 	a.vouch(t)
 	if err := a.addNamed(t); err != nil {
 		t.Fatalf("host add: %v\n%s", err, a.out)
@@ -235,14 +241,22 @@ func TestTheCASpecIsTheVerifiedHeadsAndOneCahostReads(t *testing.T) {
 		name    string
 		noTPM   bool
 		custody string
+		caPin   bool
 	}{
-		{"the TPM by default", false, cacmd.CustodyTPM},
-		{"a file with --no-tpm", true, cacmd.CustodyFile},
+		{"the TPM by default", false, cacmd.CustodyTPM, false},
+		{"a file with --no-tpm", true, cacmd.CustodyFile, false},
+		{"a ca-sha256 pin, with the head's root", false, cacmd.CustodyTPM, true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			a := addedWorld(t)
+			var opts []worldOption
+			wantRoot := ""
+			if tc.caPin {
+				opt, root := caCoordinator(t)
+				opts, wantRoot = []worldOption{opt}, string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: root.Raw}))
+			}
+			a := addedWorldWith(t, opts...)
 			_, _, reply := newCAKeys(t, tc.custody)
 			a.host.ScriptContaining(caMarker, reply)
 			want, err := a.publisher().CASetup(t.Context(), "web1")
@@ -258,8 +272,8 @@ func TestTheCASpecIsTheVerifiedHeadsAndOneCahostReads(t *testing.T) {
 			if spec.Custody != tc.custody {
 				t.Errorf("the custody is %q, want %q", spec.Custody, tc.custody)
 			}
-			if spec.Tenant != tenant || spec.CoordinatorURL != a.co.service.URL() || spec.CoordinatorPin != a.co.service.Pin().String() || spec.CoordinatorRoot != "" {
-				t.Errorf("the spec names the tenant %q at %q pinned %q with the root %q, want this device's, %q at %q and no root", spec.Tenant, spec.CoordinatorURL, spec.CoordinatorPin, spec.CoordinatorRoot, tenant, a.co.service.URL())
+			if spec.Tenant != tenant || spec.CoordinatorURL != a.co.service.URL() || spec.CoordinatorPin != a.co.service.Pin().String() || spec.CoordinatorRoot != wantRoot {
+				t.Errorf("the spec names the tenant %q at %q pinned %q with the root %q, want this device's, %q at %q and the root %q", spec.Tenant, spec.CoordinatorURL, spec.CoordinatorPin, spec.CoordinatorRoot, tenant, a.co.service.URL(), wantRoot)
 			}
 			if !reflect.DeepEqual(spec.Anchor, want.Anchor) {
 				t.Errorf("the anchor is %+v, want the head's, %+v", spec.Anchor, want.Anchor)
@@ -292,8 +306,8 @@ func readSpec(t *testing.T, conn enroltest.Conn) cahost.Spec {
 	if err != nil {
 		t.Fatalf("cahost refuses the spec that the host was sent: %v\n%s", err, conn.Stdin)
 	}
-	cfg := cacmd.Config{CoordinatorURL: spec.CoordinatorURL, CoordinatorPin: spec.CoordinatorPin, Tenant: spec.Tenant, KeyCustody: spec.Custody,
-		CAKeyFile: "/ca.key", RelayKeyFile: "/relay.key", StateDir: "/state"}
+	cfg := cacmd.Config{CoordinatorURL: spec.CoordinatorURL, CoordinatorPin: spec.CoordinatorPin, CoordinatorRoot: spec.CoordinatorRoot,
+		Tenant: spec.Tenant, KeyCustody: spec.Custody, CAKeyFile: "/ca.key", RelayKeyFile: "/relay.key", StateDir: "/state"}
 	if err := cfg.Validate(); err != nil {
 		t.Errorf("cacmd refuses the config that the spec makes: %v", err)
 	}

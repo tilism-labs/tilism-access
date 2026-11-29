@@ -38,10 +38,9 @@ func compareScopes(a, b string) int {
 	return cmp.Compare(a, b)
 }
 
-// PackCarry builds the records that sign again what keep accepts of a plan: in the listed record's scope when an item is
-// carried on every server that scope reaches, and otherwise in 1 `server:<name>` scope for each server it is carried on, so
-// a carried record never reaches a server no one judged. Entries and retires go into separate records, because a record that
-// holds a retire can't be retired. Keeping an item that the plan does not carry is [ErrInvalid].
+// PackCarry builds the records that sign again what keep accepts of a plan: in the listed record's scope when an item is carried on every server that scope reaches, and otherwise in 1
+// `server:<name>` scope for each server it is carried on, so a carried record never reaches a server no one judged. Entries and retires go into separate records, because a record that holds a
+// retire can't be retired. Keeping an item that the plan does not carry is [ErrInvalid].
 func PackCarry(tenant string, plan Plan, keep func(id string, retire bool, index int) bool, ts uint64, taken func(id string) bool) ([]Revocation, error) {
 	if keep == nil || taken == nil || ts == 0 {
 		return nil, refuse(ErrInvalid, "a carry needs the owner's choice, the IDs that it may not take and a timestamp")
@@ -76,7 +75,6 @@ func groupCarried(plan Plan, keep func(string, bool, int) bool) (carryGroups, er
 			if !e.Carried {
 				return carryGroups{}, notCarried(d.ID, "entry", i)
 			}
-			e.Target.Of = Ref{}
 			for _, scope := range d.carryScopes(e.CarryOn) {
 				g.entries[scope] = append(g.entries[scope], e.Target)
 			}
@@ -136,7 +134,7 @@ func (g carryGroups) pack(tenant string, ts uint64) ([]Revocation, error) {
 
 func anyTaken(recs []Revocation, taken func(string) bool) (bool, error) {
 	for i, r := range recs {
-		_, raw, err := NewWriterDraft(KindRevokeOwner, r)
+		_, raw, err := NewRevocationDraft(KindRevokeOwner, r)
 		if err != nil {
 			return false, fmt.Errorf("record %d: %w", i, err)
 		}

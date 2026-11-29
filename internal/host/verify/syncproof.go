@@ -32,12 +32,15 @@ type Expect struct {
 	Nonces []string
 	// Records is the digest of the host's own verified records ([bundle.Set.Digest]).
 	Records string
+	// Now is the host's clock, which the proof's ts must be within [SyncSkew] of, and never the time mark, which a host
+	// with sync keys raises no further than the last proof's ts plus 10 minutes. The zero value refuses every proof.
+	Now time.Time
 }
 
 // SyncProof checks a sync proof and its armored signature against the sync keys of the applied grants document, and
 // parses the proof only from the verified bytes. An error wraps [ErrNotSync] or [ErrWithheld] when the proof does not
 // count as a sync, and [sshsig.ErrCannotVerify] alone when the signature could not be checked at all.
-func (c *Checker) SyncProof(ctx context.Context, proof, sig []byte, want Expect, now time.Time) (bundle.SyncProof, error) {
+func (c *Checker) SyncProof(ctx context.Context, proof, sig []byte, want Expect) (bundle.SyncProof, error) {
 	if len(proof) > bundle.MaxSyncProof {
 		return bundle.SyncProof{}, fmt.Errorf("%w: %d bytes, over the %d that a proof may have", ErrNotSync, len(proof), bundle.MaxSyncProof)
 	}
@@ -72,7 +75,7 @@ func (c *Checker) SyncProof(ctx context.Context, proof, sig []byte, want Expect,
 		return notSync("host is not this server")
 	case !slices.Contains(want.Nonces, p.Nonce):
 		return notSync("nonce is not 1 of the last 2 reports")
-	case now.Sub(ts) > SyncSkew || ts.Sub(now) > SyncSkew:
+	case want.Now.Sub(ts) > SyncSkew || ts.Sub(want.Now) > SyncSkew:
 		return notSync(fmt.Sprintf("ts is more than %v from this host's clock", SyncSkew))
 	case p.HeadHash != applied.Hash() || p.HeadVersion != g.Version:
 		return p, ErrWithheld

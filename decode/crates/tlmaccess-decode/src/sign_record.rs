@@ -27,20 +27,15 @@ use crate::revocation::{self, Fault, Record, Unsigned};
 use crate::{hold_unmatched_recovery, namespaces, own_admin_key};
 
 /// Why a record is refused: what it holds, or what the request holds beside it. Each is a refusal of step 4 of
-/// `sign-record`, and the first 3 are also those of `sign --message-stdin` and of an agent record, which refuse the
-/// same shapes of a record before they show it.
+/// `sign-record`, and the first is also one of `sign --message-stdin` and of an agent record, which refuse the same
+/// shape of a record before they show it.
 ///
 /// The position `at` of a named record is its place among the chunks after the record, counting from 0, and a message
 /// writes it from 1.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RecordFault {
-    /// The record has a `clear`, which has no effect from v0.2, so no owner device signs one (revocation.md,
-    /// "Describing a record").
-    Clear,
-    /// An entry of the record has an `of`, which has no effect from v0.2 either.
-    Of,
-    /// The record has an `add` entry beside a `retire`. A record that holds a retire can't be retired ("Retires"), so
-    /// no later record could end its entries.
+    /// The record has an `add` entry beside a `retire`. A record that holds a retire can't be retired (revocation.md,
+    /// "Retires"), so no later record could end its entries.
     AddWithRetire,
     /// The request has fewer named records than the retire names IDs, and `id` is the first that has none. An ID of a
     /// retire is a record ID, which its reader has held to the grammar of 7 and 64 printable characters.
@@ -62,8 +57,6 @@ pub enum RecordFault {
 impl From<Unsigned> for RecordFault {
     fn from(unsigned: Unsigned) -> Self {
         match unsigned {
-            Unsigned::Clear => Self::Clear,
-            Unsigned::Of => Self::Of,
             Unsigned::AddWithRetire => Self::AddWithRetire,
         }
     }
@@ -72,12 +65,6 @@ impl From<Unsigned> for RecordFault {
 impl fmt::Display for RecordFault {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Clear => f.write_str(
-                "the record has a clear, which has no effect from v0.2, so no owner device signs one",
-            ),
-            Self::Of => f.write_str(
-                "an entry of the record has an of, which has no effect from v0.2, so no owner device signs one",
-            ),
             Self::AddWithRetire => f.write_str(
                 "the record adds an entry beside a retire, and a record that holds a retire can't be retired",
             ),

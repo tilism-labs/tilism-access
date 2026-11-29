@@ -23,8 +23,8 @@ use tlmaccess_decode::carry::Held;
 use tlmaccess_decode::follow::Origin;
 use tlmaccess_decode::revocation::{Record, Shape};
 use tlmaccess_decode::{
-    Context, Decoded, Detail, KeyLine, KeyRole, PolicyHead, RECORD_LIMIT, RecordFault, Refusal,
-    StoredFault, Subcommand, decode,
+    Context, Decoded, Detail, KeyLine, KeyRole, PolicyHead, RECORD_LIMIT, Refusal, StoredFault,
+    Subcommand, decode,
 };
 
 const OWNER: &str = "tlmaccess-revoke-owner";
@@ -64,14 +64,16 @@ fn corpus_message(id: &str) -> Vec<u8> {
 // The corpus.
 
 /// Every case of the bundle family in the 2 namespaces that the helper signs records in, by case ID.
-const RUN: [&str; 8] = [
+const RUN: [&str; 10] = [
     "revoke-agent-accept",
     "revoke-owner-accept-every-entry-shape",
     "revoke-owner-accept-tenant-scope",
     "revoke-owner-refuse-bad-scope",
+    "revoke-owner-refuse-clear",
     "revoke-owner-refuse-entry-that-is-a-key-and-a-ca",
     "revoke-owner-refuse-key-that-is-not-a-key",
     "revoke-owner-refuse-no-entries",
+    "revoke-owner-refuse-of",
     "revoke-owner-refuse-role-of-another-namespace",
 ];
 
@@ -238,7 +240,6 @@ fn parse_reason(namespace: &str, record: &str) -> Option<&'static str> {
 
 #[test]
 fn an_entry_is_refused_with_the_reason_of_the_rule_that_it_breaks() {
-    let hash = "sha256:cd".to_owned() + &"cd".repeat(31);
     let rows = [
         (
             "a key with a not_after",
@@ -320,16 +321,6 @@ fn an_entry_is_refused_with_the_reason_of_the_rule_that_it_breaks() {
             r#"{"ca":"<k1>","command":"say \"hi\"","principal":"deploy@s2"}"#.to_owned(),
             "Name",
         ),
-        (
-            "an of that is not a record ID",
-            r#"{"key":"<k1>","of":{"index":0,"record":"sha256:ab"}}"#.to_owned(),
-            "Invalid",
-        ),
-        (
-            "an of at the position 1000",
-            format!(r#"{{"key":"<k1>","of":{{"index":1000,"record":"{hash}"}}}}"#),
-            "Invalid",
-        ),
     ];
     assert_rows(rows.map(|(name, entry, reason)| {
         let record = record_of("owner", TENANT, "tenant", &format!(r#""add":[{entry}],"#));
@@ -367,19 +358,6 @@ fn a_record_is_refused_with_the_reason_of_the_rule_that_it_breaks() {
             "Name",
         ),
         (
-            "a clear in an agent record",
-            AGENT,
-            record_of(
-                "agent",
-                TENANT,
-                "tenant",
-                &format!(
-                    r#""add":[{{"key":"<k1>"}}],"clear":[{{"index":0,"record":"sha256:{hash}"}}],"#
-                ),
-            ),
-            "Invalid",
-        ),
-        (
             "a retire in an agent record",
             AGENT,
             record_of(
@@ -394,28 +372,6 @@ fn a_record_is_refused_with_the_reason_of_the_rule_that_it_breaks() {
             "a retire that is not a record ID",
             OWNER,
             record_of("owner", TENANT, "tenant", r#""retire":["sha256:ab"],"#),
-            "Invalid",
-        ),
-        (
-            "a clear whose record is not an ID",
-            OWNER,
-            record_of(
-                "owner",
-                TENANT,
-                "tenant",
-                r#""clear":[{"index":0,"record":"sha256:ab"}],"#,
-            ),
-            "Invalid",
-        ),
-        (
-            "a clear at the position 1000",
-            OWNER,
-            record_of(
-                "owner",
-                TENANT,
-                "tenant",
-                &format!(r#""clear":[{{"index":1000,"record":"sha256:{hash}"}}],"#),
-            ),
             "Invalid",
         ),
         (
@@ -458,9 +414,8 @@ fn a_record_reads_into_the_shape_of_each_entry() {
         })
         .collect();
     assert_eq!(shapes, ["key", "serial", "id", "principal", "line"]);
-    assert_eq!(record.add[0].of.as_ref().map(|of| of.index), Some(3));
     assert_eq!(record.add[2].shape.not_after(), Some(2_000_000_000));
-    assert_eq!((record.clear.len(), record.retire.len()), (1, 1));
+    assert_eq!(record.retire.len(), 1);
 }
 
 // The describers.
@@ -619,44 +574,16 @@ fn an_owner_record_is_described_by_what_each_entry_takes_away_and_what_it_needs(
     assert_eq!(to_sign.bytes(), preimage(OWNER, record.as_bytes()));
 }
 
-/// A key entry that consolidates the entry 2 of `A_RECORD`, which has no effect from v0.2.
-fn copied_key(line: &str) -> String {
-    format!(
-        r#"{},"of":{{"index":2,"record":"{A_RECORD}"}}}}"#,
-        key_entry(line).trim_end_matches('}')
-    )
-}
-
 #[test]
-fn sign_message_stdin_refuses_a_clear_and_an_of_as_fields_without_effect_and_a_retire_as_unseen() {
-    // Each record adds an entry that the stored policy lets the owner revoke, so that only the field under test
-    // refuses, except the record of the retire, whose add would refuse it as an add beside a retire.
-    let refusal = |fields: String| {
-        owner(
-            Some(&stored()),
-            &record_of("owner", TENANT, "tenant", &fields),
-        )
-        .err()
-    };
-    let add = |entry: String| format!(r#""add":[{entry}],"#);
-    let clear = format!(r#""clear":[{{"index":0,"record":"{A_RECORD}"}}],"#);
-    assert_rows([
-        (
-            "a clear",
-            refusal(add(key_entry(&generated_key(2))) + &clear),
-            Some(Refusal::Record(RecordFault::Clear)),
-        ),
-        (
-            "an entry with of",
-            refusal(add(copied_key(&generated_key(2)))),
-            Some(Refusal::Record(RecordFault::Of)),
-        ),
-        (
-            "a retire",
-            refusal(format!(r#""retire":["{A_RECORD}"],"#)),
-            Some(Refusal::RevocationEndsUnseen),
-        ),
-    ]);
+fn sign_message_stdin_refuses_a_retire_as_unseen() {
+    // The record holds only the retire, because an add beside it would refuse it as an add beside a retire.
+    let retire = format!(r#""retire":["{A_RECORD}"],"#);
+    let got = owner(
+        Some(&stored()),
+        &record_of("owner", TENANT, "tenant", &retire),
+    )
+    .err();
+    assert_eq!(got, Some(Refusal::RevocationEndsUnseen));
 }
 
 #[test]
@@ -1061,12 +988,6 @@ fn an_agent_record_is_held_to_the_agent_row_of_the_table() {
             want.to_owned(),
         )
     }));
-}
-
-#[test]
-fn an_agent_record_with_an_of_is_refused_as_a_field_without_effect_like_an_owner_record() {
-    let record = agent_record(&[copied_key(AGENT_N)]);
-    assert_eq!(reason_of(agent(Some(&stored()), &record)), "Record(Of)");
 }
 
 #[test]
@@ -1725,10 +1646,6 @@ fn only_the_admin_key_of_the_stored_policy_signs_a_record() {
 fn a_message_that_is_no_acceptable_owner_record_is_refused_as_a_record() {
     let key = generated_key(2);
     let refused = "refusing to sign this record: ";
-    let clear = format!(
-        r#""add":[{}],"clear":[{{"index":0,"record":"{A_RECORD}"}}],"#,
-        key_entry(&key)
-    );
     let other_tenant = record_of(
         "owner",
         OTHER_TENANT,
@@ -1746,16 +1663,6 @@ fn a_message_that_is_no_acceptable_owner_record_is_refused_as_a_record() {
             "an agent record",
             agent_record(&[key_entry(AGENT_N)]),
             "the revocation record is refused as Invalid: the role is not the role of the namespace that signs the record",
-        ),
-        (
-            "a clear",
-            record_of("owner", TENANT, "tenant", &clear),
-            "the record has a clear, which has no effect from v0.2, so no owner device signs one",
-        ),
-        (
-            "an entry with an of",
-            owner_record(&[copied_key(&key)]),
-            "an entry of the record has an of, which has no effect from v0.2, so no owner device signs one",
         ),
         (
             "an add beside a retire",

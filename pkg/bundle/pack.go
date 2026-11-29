@@ -9,10 +9,9 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/names"
 )
 
-// PackNarrowing splits entries into narrowing records, in request order, each filled up to the byte cap of a narrowing
-// record. The coordinator and the CLI both call it, so a retried request builds the same records with the same IDs. It
-// refuses an empty list, an entry that is no legal entry, an entry that holds `of`, and an entry that alone does not
-// fit a record.
+// PackNarrowing splits entries into narrowing records, in request order, each filled up to the byte cap of a narrowing record. The coordinator and the CLI both call it,
+// so a retried request builds the same records with the same IDs. It refuses an empty list, an entry that is no legal entry, and an entry that alone does not fit a
+// record.
 func PackNarrowing(tenant, scope string, ts uint64, entries []Target) ([]Revocation, error) {
 	return packEntryList(KindRevokeNarrowing, tenant, scope, ts, entries)
 }
@@ -104,9 +103,9 @@ var retireList = itemList[string]{
 	put:  func(r *Revocation, l List[string]) { r.Retire = l },
 }
 
-// packList splits items into records of kind, in order, and fills each record up to the byte cap of its kind. It
-// refuses an empty list, an item that fails the list's check or alone does not fit a record, and a record that the
-// draft check refuses, and the error names the position.
+// packList splits items into records of kind, in order, and fills each record up to the byte cap of its kind. It refuses an
+// empty list, an item that fails the list's check or alone does not fit a record, and a record that the draft check
+// refuses, and the error names the position.
 func packList[T any](l itemList[T], kind Kind, tenant, scope string, ts uint64, items []T) ([]Revocation, error) {
 	if len(items) == 0 {
 		return nil, refuse(ErrInvalid, "no %s to pack", l.plural)
@@ -139,7 +138,7 @@ func packList[T any](l itemList[T], kind Kind, tenant, scope string, ts uint64, 
 	size := 0
 	flush := func() error {
 		r := newRecord(cur)
-		if _, _, err := NewWriterDraft(kind, r); err != nil {
+		if _, _, err := NewRevocationDraft(kind, r); err != nil {
 			return fmt.Errorf("record %d: %w", len(out), err)
 		}
 		out = append(out, r)

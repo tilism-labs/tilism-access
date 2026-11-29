@@ -1749,11 +1749,6 @@ fn a_helper_signs_only_pairs_that_the_plan_carries_on_their_scope() {
         owner_at(1, "tenant", &[routine_serial(1), routine_serial(2)], &[]).signed(OWNER, &[A1]);
     let two = || World::of(vec![both("s1"), both("s2")]);
     let tenant = || vec![pair("tenant", &[routine_serial(1)])];
-    let with_of = format!(
-        r#"{{"ca":{},"of":{{"index":0,"record":"{}"}},"serial":"1"}}"#,
-        quoted(ROUTINE_CA),
-        other_id()
-    );
     let renamed = ROUTINE_CA.replace(" k5", " routine");
     let other = Rec {
         tenant: OTHER_TENANT,
@@ -1845,15 +1840,6 @@ fn a_helper_signs_only_pairs_that_the_plan_carries_on_their_scope() {
             vec![pair("server:s2", &[routine_serial(1)])],
             |_| (),
             Ok(()),
-        ),
-        // TestCheckCarryRefusesAPairWithAnOf
-        (
-            "a pair with an of",
-            two(),
-            vec![serials.clone()],
-            vec![pair("tenant", &[with_of])],
-            |_| (),
-            carry_fault("a record pair with clear or of, which no writer writes"),
         ),
         // TestCheckCarryRefusesAPairOrARequestThatBreaksARuleOfChecks1To4
         (

@@ -64,14 +64,9 @@ func TestARecordIsKeptOnlyWithinTheHostsSafetyNet(t *testing.T) {
 		raw := x.revocation(bundle.KindRevokeOwner, bundle.Revocation{Tenant: g.Tenant, Role: "owner", Scope: "tenant", TS: 1, Retire: bundle.NewList(target)})
 		return x.held(bundle.NamespaceRevokeOwner, raw, x.a)
 	}
-	copiesOf := func(orig bundle.Stored, add []bundle.Target) []bundle.Stored {
-		copies := make([]bundle.Target, len(add))
-		for i, e := range add {
-			e.Of = bundle.Ref{Record: orig.ID, Index: uint64(i)}
-			copies[i] = e
-		}
-		half := len(copies) / 2
-		return []bundle.Stored{held(copies[:half], x.rk1), held(copies[half:], x.rk1)}
+	copiesOf := func(add []bundle.Target) []bundle.Stored {
+		half := len(add) / 2
+		return []bundle.Stored{held(add[:half], x.rk1), held(add[half:], x.rk1)}
 	}
 
 	original := record(revokeAgentKey)
@@ -124,8 +119,8 @@ func TestARecordIsKeptOnlyWithinTheHostsSafetyNet(t *testing.T) {
 		kept  []bool
 	}{
 		{"an agent record that takes its room past 20,000 entries", fill(50), []Signed{candidate(x.rk1)}, []bool{false}},
-		{"an agent record whose room is full, whose entries that hold an of count as any entry",
-			append(append([]bundle.Stored{}, freeing...), copiesOf(freeing[0], originals[0])...), []Signed{candidate(x.rk1)}, []bool{false}},
+		{"an agent record whose room is full, whose repeated entries count as any entry",
+			append(append([]bundle.Stored{}, freeing...), copiesOf(originals[0])...), []Signed{candidate(x.rk1)}, []bool{false}},
 		{"2 agent records of 1 round when the room has space for 1",
 			append(fill(49), held(entries(perRecord-1, expired), x.rk1)), pair, []bool{false, true}},
 		{"a room that its spent and retired records would fill",

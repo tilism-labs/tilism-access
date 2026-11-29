@@ -2,8 +2,8 @@
 //! sentence and not the details, which the prompt collapses, so the sentence counts what the record revokes by kind and
 //! names the strongest entries first, and says how many admin keys it needs. The details hold every entry.
 //!
-//! A record with a `clear`, an entry with `of`, or an `add` beside a `retire` is refused before it gets here
-//! (`Record::unsigned`), because no owner device signs one (revocation.md, "Describing a record"). A record with a
+//! A record with an `add` beside a `retire` is refused before it gets here (`Record::unsigned`), because no owner device
+//! signs one (revocation.md, "Describing a record"). A record with a
 //! `retire` gives back what an earlier record took away, and "Describing a record" has the describer name each entry
 //! that it ends from the named record, which the caller must send. `sign --message-stdin` carries no named record, so
 //! it holds none and refuses a retire.

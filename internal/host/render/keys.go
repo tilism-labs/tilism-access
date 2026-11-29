@@ -86,8 +86,8 @@ func (r *renderer) caOptions(principals []string, end int64, command, from strin
 	return o, nil
 }
 
-// MaxKeysFile is the most bytes of 1 account's keys file that the host signer reads. A reader refuses a larger file and
-// never cuts it, and [HasBoundedLine] is false for one.
+// MaxKeysFile is the most bytes of 1 account's keys file that the host signer reads, which bounds the signer's memory. A
+// reader refuses a larger file and never cuts it, and [HasBoundedLine] is false for one.
 const MaxKeysFile = 8 << 20
 
 // HasBoundedLine reports whether keysFile holds the line that [caOptions] writes for ca as the CA of 1 principal that
@@ -263,8 +263,9 @@ func (r *renderer) routineAllowed(name string, line bool, what string) bool {
 }
 
 // boundedLines trust a CA for 1 principal with options that hold even if the CA is compromised. A delegation's line on
-// an account that reaches root has to force a command, so that 1 stolen delegate key cannot open a root shell. Such
-// a line is left out and listed, and never refuses the render, because a revocation must still reach sshd.
+// an account that reaches root, and any line on an account that tilism did not create, has to force a command, so that
+// 1 stolen key cannot open a root shell. Such a line is left out and listed, and never refuses the render, because a
+// revocation must still reach sshd.
 func (r *renderer) boundedLines(name string, b *strings.Builder) error {
 	a, _ := r.g.Accounts.Get(name)
 	for _, l := range items(a.Bounded) {
@@ -279,9 +280,15 @@ func (r *renderer) boundedLines(name string, b *strings.Builder) error {
 			if r.expired {
 				continue
 			}
-			if why, reaches := r.reach[name]; reaches && l.Command == "" {
-				r.danger("account %s: no line of delegation %s for %s, since it forces no command and the account reaches root (%s)", name, l.CA, l.Principal, why)
-				continue
+			if l.Command == "" {
+				if why, reaches := r.reach[name]; reaches {
+					r.danger("account %s: no line of delegation %s for %s, since it forces no command and the account reaches root (%s)", name, l.CA, l.Principal, why)
+					continue
+				}
+				if !r.in.RoutineAccounts[name] {
+					r.danger("account %s: no line of delegation %s for %s, since it forces no command and tilism did not create the account, whose root reach the scan may not see", name, l.CA, l.Principal)
+					continue
+				}
 			}
 		}
 		if r.in.Now.Unix() >= end {

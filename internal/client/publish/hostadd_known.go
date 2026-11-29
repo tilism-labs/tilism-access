@@ -19,9 +19,9 @@ import (
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 )
 
-// ErrRecordStale is a record of a host that the coordination service has a newer key document for, which names another report
-// key: another device added the host again after this record was made.
-var ErrRecordStale = errors.New("publish: this device's record of the host is older than the service's key document of it")
+// ErrOtherReportKey is a record of a host whose report key is not the one that the coordination service's key document
+// names. The service refuses any change of the key of a listed host, so no document is signed for the record's key.
+var ErrOtherReportKey = errors.New("publish: the service's key document of the host names another report key than this device's record")
 
 // ErrFileBehindHead is a republish that policy.yaml would turn into a change of the policy: the file is not the published
 // policy, and a republish signs the file as it stands.
@@ -95,26 +95,33 @@ func (ad *addition) keyDocRead(f followed, kept *hosts.KeptKeyDoc) enrol.KeyDocR
 	return enrol.KeyDocRead{Service: f.service, Tenant: f.s.Tenant, Host: ad.a.Name, Read: f.read.Read, Verifier: f.verifier, Head: f.head.Doc(), Kept: kept, Now: ad.p.Admin.Now()}
 }
 
-// keepKeyDoc keeps the service's key document when it verifies under the head and names the record's report key, and
-// replaces an unvouched one, one for another host, or none with a fresh one that the owner signs alone. A verified document
-// for another report key is [ErrRecordStale] when newer than the record, and is replaced when older. Any other read failure
-// is returned.
+// keepKeyDoc keeps the service's key document when it verifies under the head and names the record's report key, and replaces
+// an unvouched one, one for another host, or none with a fresh one that the owner signs alone. A verified document for another
+// report key is [ErrOtherReportKey], newer or older, because the service would refuse a document for the record's key. Any
+// other read failure is returned.
 func (ad *addition) keepKeyDoc(ctx context.Context, f followed, record hosts.Host) (*hosts.KeptKeyDoc, error) {
 	doc, kept, err := enrol.ReadKeyDoc(ctx, ad.keyDocRead(f, nil))
 	switch {
 	case err == nil && names.SameKey(doc.Key, record.ReportKey):
 		return kept, nil
-	case err == nil && doc.TS > uint64(max(record.EnrolledAt, 0)):
-		return nil, fmt.Errorf("%w: the key document of host %s is newer than this device's record of it, and names another report key, so nothing was signed. Another device added the host after this record was made, and this device cannot replace its record yet (tilism/access#791), so run host commands for %s from the device that added it",
-			ErrRecordStale, canon.Quote([]byte(ad.a.Name)), canon.Quote([]byte(ad.a.Name)))
-	case err == nil || errors.Is(err, enrol.ErrNoKeyDoc) || errors.Is(err, enrol.ErrKeyDocUnverified) || errors.Is(err, enrol.ErrKeyDocScope):
+	case err == nil:
+		return nil, fmt.Errorf("%w: host %s, so nothing was signed. %s", ErrOtherReportKey, canon.Quote([]byte(ad.a.Name)), ad.otherKeyWayOut())
+	case errors.Is(err, enrol.ErrNoKeyDoc) || errors.Is(err, enrol.ErrKeyDocUnverified) || errors.Is(err, enrol.ErrKeyDocScope):
 		return ad.signKeyDoc(ctx, f, record)
 	}
 	return nil, err
 }
 
+func (ad *addition) otherKeyWayOut() string {
+	name := canon.ShellWord(ad.a.Name)
+	return fmt.Sprintf("The service's document may be one that a lost key uploaded, and not another device's. To enrol the host under another key, run tilism host remove %s and then tilism host add %s. If the service then refuses the document as not newer, the server's report key is that of a retired document, which only a reinstall of the server replaces, or the service's floor for the host is at most %.0f minutes past the service's clock, which clears by waiting",
+		name, name, hostreport.ClockWindow.Minutes())
+}
+
 // signKeyDoc has the owner sign a new key document for the record's report key, alone and in 1 approval, and uploads it. The
-// document is kept only when [enrol.UploadKeyDoc] returns a record for it, so a refused upload leaves hosts.json as it was.
+// document is kept only when [enrol.UploadKeyDoc] returns a record for it, so a refused upload leaves hosts.json as it was. A
+// refusal as not newer ([hostreport.ErrNotNewer]) or for another key of a listed host names the way out
+// ([addition.otherKeyWayOut]).
 func (ad *addition) signKeyDoc(ctx context.Context, f followed, record hosts.Host) (*hosts.KeptKeyDoc, error) {
 	reportKey, err := names.KeyLine(record.ReportKey)
 	if err != nil {
@@ -134,7 +141,11 @@ func (ad *addition) signKeyDoc(ctx context.Context, f followed, record hosts.Hos
 	if err != nil {
 		return nil, fmt.Errorf("signing the key document of host %s: %w", canon.Quote([]byte(ad.a.Name)), err)
 	}
-	return enrol.UploadKeyDoc(ctx, f.read.Call, f.service, f.s.Tenant, enrol.KeptTrust{Verifier: f.verifier, Head: f.head.Doc()}, nil, doc, sig, now)
+	kept, err := enrol.UploadKeyDoc(ctx, f.read.Call, f.service, f.s.Tenant, enrol.KeptTrust{Verifier: f.verifier, Head: f.head.Doc()}, nil, doc, sig, now)
+	if errors.Is(err, hostreport.ErrNotNewer) {
+		return nil, fmt.Errorf("%w. %s", err, ad.otherKeyWayOut())
+	}
+	return kept, err
 }
 
 // signKeyDocAlone signs a host key document that no publish carries through [gate.Gate.Register], which holds it to the

@@ -64,15 +64,6 @@ func TestCheckCarryRefusesATenantPairWhenABaseIsMissing(t *testing.T) {
 	}
 }
 
-func TestCheckCarryRefusesAPairWithAnOf(t *testing.T) {
-	in, _ := listedInput(t)
-	withOf := routineSerial(1)
-	withOf.Of = Ref{Record: otherID, Index: 0}
-	if err := CheckCarry(in, []Revocation{pairOf("tenant", withOf)}); !errors.Is(err, ErrInvalid) {
-		t.Errorf("CheckCarry = %v; want ErrInvalid", err)
-	}
-}
-
 func TestCheckCarryRefusesAPairOrARequestThatBreaksARuleOfChecks1To4(t *testing.T) {
 	other := pairOf("tenant", routineSerial(1))
 	other.Tenant = tenantB

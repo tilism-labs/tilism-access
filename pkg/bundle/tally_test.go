@@ -19,20 +19,6 @@ func kid(n int) string { return fmt.Sprintf("sha256:%064x", n) }
 
 func tgt(serial uint64) Target { return Target{CA: testKey(5), Serial: serial} }
 
-func copyEntry(t Target, id int, index uint64) Target {
-	t.Of = Ref{kid(id), index}
-	return t
-}
-
-func withClears(k Kept, n int) Kept {
-	refs := make([]Ref, n)
-	for i := range refs {
-		refs[i] = Ref{kid(1000 + i), 0}
-	}
-	k.Rev.Clear = NewList(refs...)
-	return k
-}
-
 func fill(tl *Tally, ks ...Kept) {
 	for _, k := range ks {
 		tl.Add(k)
@@ -80,9 +66,7 @@ func TestTallyChecksARecordAgainstWhatItHolds(t *testing.T) {
 		want int
 	}{
 		{"another entry", kp(2, "narrowing", 1, 10, tgt(7)), 2},
-		{"an entry that holds an of for the held entry, which counts as any entry", kp(2, "narrowing", 1, 10, copyEntry(tgt(1), 1, 0)), 2},
-		{"2 entries that hold the same of", kp(2, "narrowing", 1, 10, copyEntry(tgt(1), 1, 0), copyEntry(tgt(1), 1, 0)), 3},
-		{"a clear, which is an entry", withClears(kp(2, "narrowing", 1, 10), 3), 4},
+		{"a repeat of the held entry, which counts as any entry", kp(2, "narrowing", 1, 10, tgt(1)), 2},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			if _, _, got := tl.room(row.c, 2); got != row.want {
@@ -147,7 +131,7 @@ func TestTallyChecksARecordAgainstWhatItHolds(t *testing.T) {
 func TestTallyCountsTheOwnerByTheThresholdItIsAskedWith(t *testing.T) {
 	tl := NewTally(tenantA, "s2")
 	fill(tl, kp(1, "owner", 1, 100, tgt(1)), kp(2, "owner", 2, 200, tgt(2)), kp(3, "owner", 3, 400, tgt(3)), kp(4, "narrowing", 1, 1000),
-		kp(6, "agent", 1, 7), withClears(kp(8, "owner", 1, 30), 1))
+		kp(6, "agent", 1, 7), kp(8, "owner", 1, 30))
 	other := kp(5, "owner", 1, 5)
 	other.Rev.Scope = "server:s3"
 	fill(tl, other)
@@ -186,8 +170,8 @@ func TestTallyCountsTheOwnerByTheThresholdItIsAskedWith(t *testing.T) {
 func tallyForm(t *testing.T) (*Tally, []Kept, []byte) {
 	t.Helper()
 	held := []Kept{
-		kp(1, "narrowing", 1, 10, tgt(1)), kp(2, "narrowing", 1, 10, copyEntry(tgt(1), 1, 0)),
-		kp(3, "owner", 2, 5, tgt(1)), kp(4, "owner", 1, 5, copyEntry(tgt(1), 3, 0)),
+		kp(1, "narrowing", 1, 10, tgt(1)), kp(2, "narrowing", 1, 10, tgt(1)),
+		kp(3, "owner", 2, 5, tgt(1)), kp(4, "owner", 1, 5, tgt(1)),
 	}
 	tl := NewTally(tenantA, "s2")
 	fill(tl, held...)
@@ -400,7 +384,6 @@ func tallyPool(rng *prng, n int) []Kept {
 							e = o
 						}
 					}
-					e.Of = Ref{from.ID, uint64(idx)} //nolint:gosec // not negative
 					if rng.intn(4) == 0 {
 						e.Serial += 100
 					}
@@ -412,9 +395,6 @@ func tallyPool(rng *prng, n int) []Kept {
 			add = nil
 		}
 		k := kp(i+1, role, rng.intn(4), 1+rng.intn(100), add...)
-		if rng.intn(4) == 0 {
-			k = withClears(k, 1+rng.intn(3))
-		}
 		switch rng.intn(8) {
 		case 0:
 			k.Rev.Scope = "server:s3"
@@ -454,12 +434,12 @@ func TestTallyKeptByAddAndRemoveIsTheTallyOfTheSet(t *testing.T) {
 				inRoom := func(h Kept) bool {
 					return h.forServer(tenantA, "s2") && h.Rev.Role == c.Rev.Role && h.meetsQuorum(threshold) == c.meetsQuorum(threshold)
 				}
-				wantRecords, wantSize, wantEntries := 1, c.Bytes, c.Rev.Add.Len()+c.Rev.Clear.Len()
+				wantRecords, wantSize, wantEntries := 1, c.Bytes, c.Rev.Add.Len()
 				for _, h := range held {
 					if inRoom(h) {
 						wantRecords++
 						wantSize += h.Bytes
-						wantEntries += h.Rev.Add.Len() + h.Rev.Clear.Len()
+						wantEntries += h.Rev.Add.Len()
 					}
 				}
 				if r, s, e := tl.room(c, threshold); r != wantRecords || s != wantSize || e != wantEntries {

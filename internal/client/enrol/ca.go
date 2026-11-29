@@ -54,13 +54,14 @@ var (
 )
 
 // CASpec is what the owner's device hands `tlmaccess-ca --install` on its standard input, as the JSON that cahost.Spec reads.
-// The coordinator's root is left out, because the owner's service pin is a leaf pin.
+// CoordinatorRoot is the root that the pin names, as [CoordinatorRoot] gives it, and is left out for a leaf pin.
 type CASpec struct {
-	CoordinatorURL string           `json:"coordinator_url"`
-	CoordinatorPin string           `json:"coordinator_pin"`
-	Tenant         string           `json:"tenant"`
-	Custody        string           `json:"custody"`
-	Anchor         policydoc.Anchor `json:"anchor"`
+	CoordinatorURL  string           `json:"coordinator_url"`
+	CoordinatorPin  string           `json:"coordinator_pin"`
+	CoordinatorRoot string           `json:"coordinator_root,omitempty"`
+	Tenant          string           `json:"tenant"`
+	Custody         string           `json:"custody"`
+	Anchor          policydoc.Anchor `json:"anchor"`
 }
 
 // CAKeys is the public half of the CA's 2 keys, as the install on the server reported them: the routine CA's key and the

@@ -146,8 +146,6 @@ pub struct Record<R = Role> {
     pub ts: u64,
     /// The entries that revoke access, in the order of the record.
     pub add: Vec<Entry>,
-    /// The entries of earlier records that stop counting. Only an owner record has any.
-    pub clear: Vec<Reference>,
     /// The IDs of the records that the host drops, entries and all. Only an owner record has any.
     pub retire: Vec<String>,
 }
@@ -155,10 +153,6 @@ pub struct Record<R = Role> {
 /// What a record holds that no owner device signs (revocation.md, "Describing a record").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Unsigned {
-    /// A `clear`, which has no effect from v0.2 ("Evolving the format").
-    Clear,
-    /// An entry with `of`, which has no effect from v0.2 either.
-    Of,
     /// An `add` entry beside a `retire`. A record that holds a retire can't be retired ("Retires"), so its entries
     /// would stay in force for good.
     AddWithRetire,
@@ -168,15 +162,7 @@ impl<R> Record<R> {
     /// The first thing in the record that no owner device signs, which is the 1 rule that every path that shows a
     /// record before a key signs it, or holds one to the carry's pairs, applies, whatever the record's role.
     pub(crate) fn unsigned(&self) -> Option<Unsigned> {
-        if !self.clear.is_empty() {
-            Some(Unsigned::Clear)
-        } else if self.add.iter().any(|entry| entry.of.is_some()) {
-            Some(Unsigned::Of)
-        } else if !self.add.is_empty() && !self.retire.is_empty() {
-            Some(Unsigned::AddWithRetire)
-        } else {
-            None
-        }
+        (!self.add.is_empty() && !self.retire.is_empty()).then_some(Unsigned::AddWithRetire)
     }
 
     /// The record with `role` in place of its own, for a reader that has checked that the 2 name 1 role.
@@ -187,20 +173,17 @@ impl<R> Record<R> {
             scope: self.scope,
             ts: self.ts,
             add: self.add,
-            clear: self.clear,
             retire: self.retire,
         }
     }
 }
 
-/// 1 entry of `add`: what it revokes, and where it was first added when it consolidates an earlier entry.
+/// 1 entry of `add`: what it revokes.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct Entry {
     /// What the entry revokes.
     pub shape: Shape,
-    /// The earlier entry that this one consolidates under a new key, or `None` for an original.
-    pub of: Option<Reference>,
 }
 
 /// The 5 shapes of an entry (revocation.md, "The revocation entry object").
@@ -214,7 +197,7 @@ pub enum Shape {
         ca: KeyLine,
         serial: u64,
         /// The certificate's own expiry as a Unix time in seconds, or `None` for an entry that stays until an owner
-        /// clears it.
+        /// retires its record.
         not_after: Option<u64>,
     },
     /// Every certificate of 1 key ID under a CA.
@@ -264,15 +247,4 @@ impl Shape {
             Self::Key(_) | Self::Principal { .. } | Self::Line { .. } => None,
         }
     }
-}
-
-/// The position of 1 entry in 1 record, which `of` and `clear` name. It is checked for its form and not for whether the
-/// record or the entry exists, because the target of a clear may arrive after the clear.
-#[derive(Clone, Debug)]
-#[non_exhaustive]
-pub struct Reference {
-    /// The ID of the record that holds the entry: `sha256:` and 64 lower-case hexadecimal digits.
-    pub record: String,
-    /// The position of the entry in that record's `add`, counting from 0, below 1,000.
-    pub index: u64,
 }

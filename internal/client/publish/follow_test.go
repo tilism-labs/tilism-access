@@ -215,7 +215,7 @@ func TestASavedPairSignedByAKeyOutsideTheChainIsRefused(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		err = Publisher{Admin: w.admin, Verifier: w.verifier}.checkSavedNext(t.Context(), w.paths, w.co.service, req, w.state(t), read.Read, head)
+		err = Publisher{Admin: w.admin, Verifier: w.verifier}.checkSavedNext(t.Context(), w.paths, w.co.service, req, w.state(t), read.Read, head, nil)
 		if !errors.Is(err, sshsig.ErrUntrustedKey) {
 			t.Errorf("checkSavedNext = %v, want a refusal wrapping %v", err, sshsig.ErrUntrustedKey)
 		}

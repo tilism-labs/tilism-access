@@ -18,7 +18,7 @@ type markStore struct {
 }
 
 func (s *markStore) TimeMark(context.Context) (uint64, error) { return s.mark, nil }
-func (s *markStore) SyncProofTS(context.Context) (uint64, bool, error) {
+func (s *markStore) LastVerifiedSync(context.Context) (uint64, bool, error) {
 	return s.proof, s.haveProof, nil
 }
 

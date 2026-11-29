@@ -72,6 +72,10 @@ func Decode(b []byte) (Anchor, error) {
 }
 
 func (f file) anchor() (Anchor, error) {
+	caSize, err := canon.WrittenLen(f.CoordinatorCA)
+	if err != nil {
+		return Anchor{}, fmt.Errorf("coordinator_ca: %w", err)
+	}
 	switch {
 	case f.V != FormatVersion:
 		return Anchor{}, fmt.Errorf("format version %d, and this host reads %d", f.V, FormatVersion)
@@ -79,8 +83,8 @@ func (f file) anchor() (Anchor, error) {
 		return Anchor{}, fmt.Errorf("tenant %s is not a lower-case UUID", canon.Quote([]byte(f.Tenant)))
 	case f.Threshold > bundle.MaxAdminKeys: // backs up NewAnchor's own check, which the int conversion below must not wrap past
 		return Anchor{}, fmt.Errorf("threshold %d is above the %d keys that an anchor may hold", f.Threshold, bundle.MaxAdminKeys)
-	case len(f.CoordinatorCA) > MaxCA:
-		return Anchor{}, fmt.Errorf("coordinator_ca is %d bytes, over the %d that an anchor may carry", len(f.CoordinatorCA), MaxCA)
+	case caSize > MaxCA:
+		return Anchor{}, fmt.Errorf("coordinator_ca is %d bytes as written, over the %d that an anchor may carry", caSize, MaxCA)
 	}
 	a := Anchor{Tenant: f.Tenant, Server: f.Server, Threshold: int(f.Threshold), Version: f.Version, CoordinatorCA: f.CoordinatorCA}
 	for i, line := range f.AdminKeys {

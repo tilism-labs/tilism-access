@@ -95,7 +95,7 @@ func TestFollowChainBringsTheHelperToTheHeadOrStops(t *testing.T) {
 		{name: "an anchor whose version holds another document that links to the head and fails its own first checks is a fork", setup: func(t *testing.T, s ssh.Signer) { heldAnchor(t, s) }, chain: unsigned, want: ErrOffChain, says: "so no rerun brings it onto this chain", follows: 1},
 		{name: "an anchor above the head stops the caller, which names the token", setup: func(t *testing.T, s ssh.Signer) { heldAnchor(t, s) }, chain: chain[:1], want: ErrHelperAhead, says: "the device token that it read names version 2", follows: 1},
 		{name: "an anchor whose version holds a self-signed document that does not link to the head is the coordinator's fault", setup: func(t *testing.T, s ssh.Signer) { heldAnchor(t, s) }, chain: servedWith(chain, 2, other[1]), want: ErrServedOffChain, not: ErrOffChain, follows: 1},
-		{name: "a helper with no follow sends the caller on to the batch", fault: signertest.FaultNoFollow, setup: func(t *testing.T, s ssh.Signer) { signedUpTo(t, s, chain, 2) }, chain: chain, follows: 1, baseline: 2},
+		{name: "a helper with no state directory answers follow with unknown command and the caller goes on", setup: func(t *testing.T, _ ssh.Signer) { t.Setenv(signertest.StateEnv, "") }, chain: chain, follows: 1},
 		{name: "a helper above the head stops the caller", setup: func(t *testing.T, s ssh.Signer) { signedUpTo(t, s, chain, 4) }, chain: chain[:3], want: ErrHelperAhead, follows: 1, baseline: 4},
 		{name: "a helper whose answer does not name the last version sent is at fault", fault: signertest.FaultFollowStill, setup: func(t *testing.T, s ssh.Signer) { signedUpTo(t, s, chain, 2) }, chain: chain, want: ErrHelperOutput, follows: 2, baseline: 4},
 	} {
