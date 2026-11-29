@@ -89,7 +89,7 @@ func largestApplied(t testing.TB) AppliedReport {
 	r.RefusedPlain = repeat(largestPlain(), 16)
 	r.Rejected = Rejection{Hash: hash, Text: quotes(MaxRejectedText), Version: canon.MaxSafeInt}
 	r.RoutineAccounts = repeat(strings.Repeat("a", 32), 64)
-	r.Expired, r.RoutineDropped = true, true
+	r.Expired, r.RoutineDropped, r.Unconfirmed = true, true, true
 	return r
 }
 
@@ -140,8 +140,8 @@ func TestTheLargestReportOfEachKindFitsItsCap(t *testing.T) {
 		decode func([]byte) error
 		size   int
 	}{
-		{"applied", encode(t, largestApplied(t)), MaxAppliedReport, func(b []byte) error { _, err := DecodeApplied(b); return err }, 16_882},
-		{"applied with login_seq", encode(t, largestAppliedWithLoginSeq(t)), MaxAppliedReport, func(b []byte) error { _, err := DecodeApplied(b); return err }, 16_858},
+		{"applied", encode(t, largestApplied(t)), MaxAppliedReport, func(b []byte) error { _, err := DecodeApplied(b); return err }, 16_901},
+		{"applied with login_seq", encode(t, largestAppliedWithLoginSeq(t)), MaxAppliedReport, func(b []byte) error { _, err := DecodeApplied(b); return err }, 16_877},
 		{"logins", encode(t, largestLogins(t)), MaxLoginReport, func(b []byte) error { _, err := DecodeLogins(b); return err }, 0},
 		{"claims", encode(t, largestClaims()), MaxClaimReport, func(b []byte) error { _, err := DecodeClaims(b); return err }, 0},
 		{"key document", encode(t, largestKeyDoc(t)), MaxKeyDoc, func(b []byte) error { _, err := DecodeKeyDoc(b); return err }, 0},

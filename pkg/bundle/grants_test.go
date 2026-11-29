@@ -249,6 +249,7 @@ func TestParseRefusesAGrantsDocumentThatBreaksARule(t *testing.T) {
 		{"a server that is not a host name", func(g *Grants) { g.Server = "-o" }, ErrName, "server"},
 		{"a server with an upper-case letter", func(g *Grants) { g.Server = "Web1" }, ErrName, "server"},
 		{"an expiry before 1970", func(g *Grants) { g.Expires = -1 }, ErrInvalid, "expires"},
+		{"a confirm_by before 1970", func(g *Grants) { g.ConfirmBy = -1 }, ErrInvalid, "confirm_by"},
 		{"a previous that is not a sha256 hash", func(g *Grants) { g.Previous = "sha256:00" }, ErrInvalid, "previous"},
 
 		{"an admin key that is not a key", func(g *Grants) { g.AdminKeys = NewList("junk", testKey(2)) }, ErrKey, "not a public key"},

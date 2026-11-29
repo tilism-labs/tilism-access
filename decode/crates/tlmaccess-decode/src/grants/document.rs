@@ -30,6 +30,9 @@ pub struct Doc {
     pub previous: Option<String>,
     /// The Unix time after which a host drops the routine and delegated access that this document grants.
     pub expires: i64,
+    /// The Unix time by which the owner confirms the change on each host that arms it, or the host reverts it (bundle.md,
+    /// "The confirm window"), or `None` for a document with no owner's window. Only an owner document has it.
+    pub confirm_by: Option<i64>,
     /// The keys that sign owner grants documents.
     pub admin_keys: Vec<KeyLine>,
     /// How many distinct admin keys must sign an owner document.

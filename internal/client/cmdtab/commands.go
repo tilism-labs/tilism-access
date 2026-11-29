@@ -12,7 +12,7 @@ import (
 func Commands() Table {
 	const both = Owner | Agent
 	return Table{
-		inCall(raw(bind(stub("init", Shared, "[--token | --token-file FILE | --recover --key FILE --confirm-tenant T --confirm-url U --confirm-pin P | owner|agent|server | owner --signer-cmd CMD --label LABEL --pub FILE --recovery-pub FILE --recovery-pub FILE [--json] | owner --token-file FILE --confirm-tenant T --confirm-url U --confirm-pin P [--json] | owner --label LABEL [--json], in a call from the app]", "set up this machine; asks what it does if none is given"), initHandler), RawGrammar)),
+		inCall(raw(bind(stub("init", Shared, "[--token | --token-file FILE | --recover --key FILE --confirm-tenant T --confirm-url U --confirm-pin P | --recover --key FILE --signer-cmd CMD --read-signer-cmd CMD2 --label LABEL --pub FILE --confirm-tenant T --confirm-url U --confirm-pin P [--lost LABEL] [--confirm-drops HASH] --json | owner|agent|server | owner --signer-cmd CMD --label LABEL --pub FILE --recovery-pub FILE --recovery-pub FILE [--json] | owner --token-file FILE --confirm-tenant T --confirm-url U --confirm-pin P [--json] | owner --label LABEL [--json], in a call from the app]", "set up this machine; asks what it does if none is given"), initHandler), RawGrammar)),
 		bind(stub("mode", Shared, "", "show this machine's modes"), modeHandler),
 		bind(stub("mode add", Shared, "MODE", "add a mode to this machine and run its setup"), modeAddHandler),
 		bind(stub("mode remove", Shared, "MODE", "remove a mode from this machine, leaving its files in place"), modeRemoveHandler),
@@ -91,7 +91,9 @@ func Commands() Table {
 		{Name: "agent revoke", Sets: Owner, Args: "NAME", Summary: "revoke an agent at once, then take it out of policy.yaml and publish",
 			Flags:   []Flag{{Name: "offline", Kind: Bool, Help: "sign the revocation on this device without the coordination service and hold it for tilism host push"}},
 			Example: "tilism agent revoke build-agent", Handler: agentRevokeHandler},
-		stub("device add", Owner, "LABEL", "add an owner device"),
+		{Name: "device add", Sets: Owner, Args: "LABEL", Summary: "add an owner device: make its invite, write the device token to a file, and cancel the invite on request",
+			Flags: deviceAddFlags, Output: "device add --json (cmd/tilism/JSON.md)",
+			Example: "tilism device add desktop --token-out /home/me/.app/desktop.token --json", InCall: true, Handler: deviceAddHandler},
 		{Name: "key list", Sets: Owner, Summary: "show this device's account and list its keys", Output: "key list --json (cmd/tilism/JSON.md)",
 			Example: "tilism key list --json", InCall: true, Handler: keyListHandler},
 		{Name: "key add", Sets: Owner, Args: "LABEL", Summary: "add an admin key, which waits for your next publish",

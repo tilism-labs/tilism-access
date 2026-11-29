@@ -92,22 +92,12 @@ var signerCorpusIDs = []string{
 	"sign-refuse-sshsig-preimage",
 }
 
-// carryCorpusIDs are the cases that carry a dropped key's entries and record pairs after the host-key pairs, which Publish
-// does not frame yet. A case not listed here is run, so a new carry case fails until it is listed or framed.
-var carryCorpusIDs = []string{
-	"sign-publish-accept-carry-headline-dropped-carried-entry",
-	"sign-publish-accept-carry-headline-kept-narrowed-tenant-entry",
-	"sign-publish-accept-carry-listed-record-entry-and-retire-pairs",
-	"sign-publish-accept-carry-server-pair-for-listed-entry",
-	"sign-publish-refuse-carry-entry-after-record-pair",
-	"sign-publish-refuse-carry-entry-no-listed-record-holds",
-	"sign-publish-refuse-carry-entry-on-principal-bundle-makes-admin",
-	"sign-publish-refuse-carry-listed-record-no-dropped-signature",
-	"sign-publish-refuse-carry-pair-holds-add-and-retire",
-	"sign-publish-refuse-carry-record-bad-trusted-signature",
-	"sign-publish-refuse-carry-record-pair-at-threshold-2",
-	"sign-publish-refuse-carry-tenant-pair-base-missing",
-}
+// reasonCarry is the reason of the cases that the owner's tool refuses before the gate is reached. Only the order of the
+// chunks is this package's check, so such a case passes [checkPublish] unless its stdin is in an order that [Publish.Stdin]
+// never writes ([errCarryOrder]).
+const reasonCarry = "Carry"
+
+var errCarryOrder = errors.New("the dropped keys' records are in an order that Publish never frames")
 
 // moveCorpusIDs are the cases of sign-move-publish, which this package does not call yet. A case that is not listed here is
 // run, so a new move case fails until it is listed or implemented.
@@ -157,7 +147,9 @@ func pairsOf(t *testing.T, chunks [][]byte) []Document {
 	return docs
 }
 
-func publishOfStdin(t *testing.T, stdin []byte) Publish {
+// publishOfStdin rebuilds the Publish of a sign-first-publish or sign-publish request. An entry after a record pair is
+// [errCarryOrder], since a Publish can't hold that order.
+func publishOfStdin(t *testing.T, stdin []byte) (Publish, error) {
 	t.Helper()
 	chunks := chunksOf(t, stdin)
 	if len(chunks) < pairChunks {
@@ -170,13 +162,21 @@ func publishOfStdin(t *testing.T, stdin []byte) Publish {
 		p.LoginCert, rest = rest[len(rest)-1], rest[:len(rest)-1]
 	}
 	for _, d := range pairsOf(t, rest) {
-		if bytes.Equal(d.Data, sshsig.Preimage(bundle.NamespaceGrants, d.Msg)) {
+		ns, preimage := sshsig.PreimageNamespace(d.Data)
+		switch {
+		case !preimage && len(p.Records) > 0:
+			return Publish{}, errCarryOrder
+		case !preimage:
+			p.Entries = append(p.Entries, Entry{Doc: d.Data, Sigs: chunksOf(t, d.Msg)})
+		case ns == bundle.NamespaceGrants:
 			p.Bundles = append(p.Bundles, d)
-		} else {
+		case ns == bundle.NamespaceRevokeOwner:
+			p.Records = append(p.Records, d)
+		default:
 			p.HostKeys = append(p.HostKeys, d)
 		}
 	}
-	return p
+	return p, nil
 }
 
 func recoveryOfStdin(t *testing.T, stdin []byte) (p Publish, sigs [][]byte) {
@@ -249,7 +249,10 @@ func goVerdict(t *testing.T, c testvectors.SignerCase) error {
 		holdFraming(t, stdin, MessageStdin(data, msg))
 		return nil
 	case argv[0] == firstPublishCmd || argv[0] == publishCmd:
-		p := publishOfStdin(t, stdin)
+		p, err := publishOfStdin(t, stdin)
+		if err != nil {
+			return err
+		}
 		holdFraming(t, stdin, p.Stdin())
 		return checkPublish(p, argv[0] == firstPublishCmd)
 	case argv[0] == recoveryPublishCmd:
@@ -321,14 +324,18 @@ func TestTheSignerCorpusHoldsGoToTheVerdictOfEachCase(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.ID, func(t *testing.T) {
-			if slices.Contains(carryCorpusIDs, c.ID) {
-				t.Skip("the framing of entries and record pairs is not built here yet, which access#901 (F-9 lane 3) builds and which retires this skip")
-			}
 			if slices.Contains(moveCorpusIDs, c.ID) {
 				t.Skip("sign-move-publish is not called here yet, which the CLI half of access#1128 builds and which retires this skip")
 			}
 			if baseline := c.File("baseline"); baseline != nil {
 				holdBaseline(t, baseline)
+			}
+			got := goVerdict(t, c)
+			if c.Reason == reasonCarry {
+				if got != nil && !errors.Is(got, errCarryOrder) {
+					t.Errorf("Go says %v, and a case of the reason %q passes the signer's check or is out of the order that Publish frames", got, c.Reason)
+				}
+				return
 			}
 			var want error
 			if c.Reason != "" {
@@ -337,7 +344,7 @@ func TestTheSignerCorpusHoldsGoToTheVerdictOfEachCase(t *testing.T) {
 					t.Fatalf("the reason %q has no sentinel in this test", c.Reason)
 				}
 			}
-			if got := goVerdict(t, c); !errors.Is(got, want) {
+			if !errors.Is(got, want) {
 				t.Errorf("Go says %v, and the case's reason %q wants %v", got, c.Reason, want)
 			}
 		})

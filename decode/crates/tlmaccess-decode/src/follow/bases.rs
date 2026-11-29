@@ -30,6 +30,9 @@ impl Document {
     /// the namespace `tlmaccess-grants-delegated`.
     pub(super) fn read(bytes: &[u8], delegated: bool) -> Option<Self> {
         let (grants, object) = Grants::read_verified(bytes).ok()?;
+        if delegated {
+            grants::check_delegated(grants.doc()).ok()?;
+        }
         let head = BundleHead::of_signed(grants.doc().version, bytes).with_delegated(delegated);
         Some(Self {
             grants,

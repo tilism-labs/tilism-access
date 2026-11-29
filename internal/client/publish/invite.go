@@ -345,16 +345,24 @@ func (r *InviteRun) begin(ctx context.Context, paths localstate.Paths, s *keys.S
 		return nil, err
 	}
 	r.id, r.want, r.expires = r.token.InviteID(), r.pending.Want(), r.pending.Expires()
-	g, err := p.Admin.SigningGate(ctx, *s)
+	return p.signInvite(ctx, *s, agentdoc.NamespaceInvite, r.pending.Document(), fmt.Sprintf("Touch your key to sign the invite for %s.\n", r.name))
+}
+
+// signInvite has an admin key sign doc, an invite of the flow whose SSHSIG namespace is namespace, through the gate. touch is
+// what the owner is told once the gate has allowed the signature and before it is made, and is empty for a run that says
+// nothing.
+func (p Publisher) signInvite(ctx context.Context, s keys.State, namespace string, doc []byte, touch string) (*commonv1.Signed, error) {
+	g, err := p.Admin.SigningGate(ctx, s)
 	if err != nil {
 		return nil, err
 	}
-	doc := r.pending.Document()
-	if err := g.Register(agentdoc.NamespaceInvite, doc); err != nil {
+	if err := g.Register(namespace, doc); err != nil {
 		return nil, err
 	}
-	say(p.Admin.Err, "Touch your key to sign the invite for %s.\n", r.name)
-	sig, err := sshsig.Sign(g, agentdoc.NamespaceInvite, doc)
+	if touch != "" {
+		say(p.Admin.Err, "%s", touch)
+	}
+	sig, err := sshsig.Sign(g, namespace, doc)
 	if err != nil {
 		return nil, fmt.Errorf("signing the invite: %w", err)
 	}
@@ -434,36 +442,53 @@ func (r *InviteRun) settleOpenInvites(ctx context.Context) error {
 // no second signature and no second seal. lost is that the service may hold the invite although the run has no answer that
 // says so.
 func (r *InviteRun) create(ctx context.Context, signed *commonv1.Signed) (lost bool, err error) {
-	req := &ownerv1.CreateInviteRequest{Invite: signed, Seal: r.pending.Seal()}
-	resp, err := coordinator.CreateInvite(ctx, r.sess.service, r.sess.tenant, r.sess.call, req)
+	return r.sess.createInvite(ctx, signed, r.pending.Seal(), r.id, "The invite is not kept", r.rules.words)
+}
+
+// createInvite is the 1 send of an invite of either kind, and sends the same request again once after a call that got no answer.
+// A refusal that the service gave is [errInviteRefused] in words's flow, and lost is as for [InviteRun.create].
+func (s inviteSession) createInvite(ctx context.Context, signed *commonv1.Signed, seal []byte, id, kept string, words flowWords) (lost bool, err error) {
+	req := &ownerv1.CreateInviteRequest{Invite: signed, Seal: seal}
+	resp, err := coordinator.CreateInvite(ctx, s.service, s.tenant, s.call, req)
 	// A call that got no answer is sent again once with the same bytes, while this run's own context is still good.
 	if ctx.Err() == nil && coordinator.NoReply(err) {
-		resp, err = coordinator.CreateInvite(ctx, r.sess.service, r.sess.tenant, r.sess.call, req)
+		resp, err = coordinator.CreateInvite(ctx, s.service, s.tenant, s.call, req)
 	}
 	switch {
 	case coordinator.Unauthenticated(err):
-		return false, coordinator.RefusedToken("the invite's upload", "The invite is not kept", err)
+		return false, coordinator.RefusedToken("the invite's upload", kept, err)
 	case err != nil:
 		return true, fmt.Errorf("the invite could not be sent: %w", err)
 	case resp.GetVerdict() == ownerv1.UploadVerdict_UPLOAD_VERDICT_REFUSED:
-		return false, refusedInvite(resp.GetRefusal())
-	case resp.GetInviteId() != r.id:
+		return false, refusedInvite(resp.GetRefusal(), words)
+	case resp.GetInviteId() != id:
 		return false, errors.New("the coordination service stored the invite under another ID than this device made")
 	}
 	return false, nil
 }
 
-var refusalAdvice = map[ownerv1.Refusal]string{
-	ownerv1.Refusal_REFUSAL_WINDOW:        "its time is too far from the time on this device. Check this device's clock",
-	ownerv1.Refusal_REFUSAL_CAP:           "it holds 16 invites, which is all that it keeps, and the oldest ends within the hour. Try again later",
-	ownerv1.Refusal_REFUSAL_UNTRUSTED_KEY: "the key that signed the invite is not an admin key of the policy that it holds. Run tilism publish, and then tilism agent add again",
+func refusalAdvice(why ownerv1.Refusal, words flowWords) (advice string, ok bool) {
+	//nolint:exhaustive // the other refusals have no next step, and the caller names them
+	switch why {
+	case ownerv1.Refusal_REFUSAL_WINDOW:
+		return "its time is too far from the time on this device. Check this device's clock", true
+	case ownerv1.Refusal_REFUSAL_CAP:
+		return "it holds 16 invites, which is all that it keeps, and the oldest ends within the hour. Try again later", true
+	case ownerv1.Refusal_REFUSAL_UNTRUSTED_KEY:
+		return "the key that signed the invite is not an admin key of the policy that it holds. Run tilism publish, and then " + words.add + " again", true
+	}
+	return "", false
 }
 
-func refusedInvite(why ownerv1.Refusal) error {
-	if advice, ok := refusalAdvice[why]; ok {
-		return fmt.Errorf("the coordination service refused the invite because %s", advice)
+// errInviteRefused is what every refusal of CreateInvite wraps, so a caller can tell the service's verdict, after which no invite
+// exists, from a failed call, after which one may.
+var errInviteRefused = errors.New("the coordination service refused the invite")
+
+func refusedInvite(why ownerv1.Refusal, words flowWords) error {
+	if advice, ok := refusalAdvice(why, words); ok {
+		return fmt.Errorf("%w because %s", errInviteRefused, advice)
 	}
-	return fmt.Errorf("the coordination service refused the invite: %s", why)
+	return fmt.Errorf("%w: %s", errInviteRefused, why)
 }
 
 // Token is the join token for the owner to carry to the agent's machine, once. It holds the invite secret, so

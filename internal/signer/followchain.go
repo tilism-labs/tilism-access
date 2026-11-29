@@ -39,16 +39,14 @@ func Admitting(ctx context.Context, v sigdoc.Verifier) func(admitting []ssh.Publ
 	}
 }
 
-// FollowChain brings the helper behind s to c's head before the caller signs on that head, sending the bases only after
-// the call that reached the head, since a call that moves the baseline drops them. It compares and sends only documents
-// that this device verified up to the head. Its errors stop the caller, which signs nothing, and a stop that the helper's
-// `forget-first-publish` may clear is a [*HeldError].
+// FollowChain brings the helper behind s to c's head before the caller signs on that head, sending the bases only after the
+// call that reached the head, since a call that moves the baseline drops them. A helper that keeps no baseline is
+// [ErrFollowUnsupported], which the caller goes on from, and only documents that this device verified are compared or sent.
+// Other errors stop the caller, which signs nothing, and a stop that the helper's `forget-first-publish` may clear is a
+// [*HeldError].
 func FollowChain(s ssh.Signer, c Chain) error {
 	held, err := Follow(s, FollowRequest{})
-	switch {
-	case errors.Is(err, ErrFollowUnsupported):
-		return nil
-	case err != nil:
+	if err != nil {
 		return err
 	}
 	return FollowFrom(s, c, held)

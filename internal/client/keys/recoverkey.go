@@ -31,34 +31,54 @@ const recoveringLabel = "backup"
 // public file and its header name.
 func (a Admin) RecoveryKey(ctx context.Context, file string) (Key, error) {
 	a.command = recoverCommand
-	raw, err := localstate.ReadRegularFile(file, MaxKeyFile)
-	if err != nil {
-		return Key{}, fmt.Errorf("the key file: %w. Run %s again with the file of your recovery key", err, a.command)
-	}
-	defer clear(raw)
-	pubRaw, pub, err := readPublicFile(file + ".pub")
-	if err != nil {
-		return Key{}, fmt.Errorf("%w. Run %s again with the file of your recovery key, which has its public file beside it", err, a.command)
-	}
-	kind, err := a.checkBackupFile(file, raw, pubRaw, pub)
+	found, err := ReadRecoveryFile(file)
 	if err != nil {
 		return Key{}, err
 	}
-	k, err := a.checked(ctx, recoveringLabel, signer.Config{Kind: kind, Path: file}, recoverykey.Types())
+	k, err := a.checked(ctx, recoveringLabel, signer.Config{Kind: found.Kind, Path: file}, recoverykey.Types())
 	if err != nil {
 		return Key{}, err
 	}
-	if k.Pub != keyLine(pub) {
+	if k.Pub != keyLine(found.Pub) {
 		return Key{}, fmt.Errorf("%s.pub holds another key than %s does. Run %s again with the public file that was made with the key", file, file, a.command)
 	}
 	return k, nil
+}
+
+// RecoveryFile is what [ReadRecoveryFile] found in a recovery key's files: the key that its public file holds, and the kind
+// of the signer that opens the key file.
+type RecoveryFile struct {
+	Pub  ssh.PublicKey
+	Kind string
+}
+
+// ReadRecoveryFile reads file and file+".pub" once and returns the key and the kind of signer that they hold, so a caller
+// decides the kind it refuses and the signer from the same read. The public file is read first, and an error after it still
+// returns its key and kind.
+func ReadRecoveryFile(file string) (RecoveryFile, error) {
+	a := Admin{command: recoverCommand}
+	pubRaw, pub, err := readPublicFile(file + ".pub")
+	if err != nil {
+		return RecoveryFile{}, fmt.Errorf("%w. Run %s again with the file of your recovery key, which has its public file beside it", err, a.command)
+	}
+	named := RecoveryFile{Pub: pub, Kind: kindNamedBy(pub)}
+	raw, err := localstate.ReadRegularFile(file, MaxKeyFile)
+	if err != nil {
+		return named, fmt.Errorf("the key file: %w. Run %s again with the file of your recovery key", err, a.command)
+	}
+	defer clear(raw)
+	kind, err := a.checkBackupFile(file, raw, pubRaw, pub)
+	if err != nil {
+		return named, err
+	}
+	return RecoveryFile{Pub: pub, Kind: kind}, nil
 }
 
 // checkBackupFile holds raw and pubRaw, the bytes of the recovery key's file and its public file, to what a recovery key's file
 // is, before anything asks for its passphrase, and returns the kind of the signer that opens it. It is the 1 rule of both reads
 // of the files.
 func (a Admin) checkBackupFile(file string, raw, pubRaw []byte, pub ssh.PublicKey) (string, error) {
-	if strings.HasPrefix(pub.Type(), "sk-") {
+	if kindNamedBy(pub) == signer.KindSK {
 		if err := requireEncryptedBytes(raw); err != nil {
 			return "", fmt.Errorf("the key file %s is not encrypted: %w. A recovery key is kept under a passphrase, and a plain file is never taken as an admin key. Run %s again with the file of your recovery key", file, err, a.command)
 		}
@@ -68,6 +88,13 @@ func (a Admin) checkBackupFile(file string, raw, pubRaw []byte, pub ssh.PublicKe
 		return "", fmt.Errorf("the key file %s is not a recovery key file that tilism reads: %w. Run %s again with the file of your recovery key and its public file", file, err, a.command)
 	}
 	return signer.KindFile, nil
+}
+
+func kindNamedBy(pub ssh.PublicKey) string {
+	if strings.HasPrefix(pub.Type(), "sk-") {
+		return signer.KindSK
+	}
+	return signer.KindFile
 }
 
 // readPublicFile reads path, a regular file that is no link, and returns its bytes and its 1 public key.

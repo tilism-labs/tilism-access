@@ -10,6 +10,8 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/internal/client/changes"
+	"github.com/tilism-labs/tilism-access/internal/client/hosts"
+	"github.com/tilism-labs/tilism-access/internal/signer"
 	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
@@ -161,6 +163,66 @@ func TestADroppedItemIsNotSigned(t *testing.T) {
 	}
 	if got := recordKeys(t, raws); !slices.Equal(got, added[:1]) {
 		t.Errorf("the signed records add %v, want only the first item's %v and not the dropped %v", got, added[:1], added[1:])
+	}
+}
+
+func TestWhileTheKeepIsOffTheRequestCarriesNoEntryAndTheBundlesGoOut(t *testing.T) {
+	t.Parallel()
+	w := newCarryWorldDropping(t, true, "lost")
+	w.keepsCarry = false
+	x := w.ownerRecord(t, nil, w.lost)
+	junk, err := sshsig.Sign(w.phone, bundle.NamespaceRevokeOwner, []byte("not the record"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	x.Sigs = append(x.Sigs, junk)
+	w.ownerRecord(t, []string{bundle.RecordID(x.GetObject())}, w.lost)
+	w.helper.set(t, signertest.StateEnv, t.TempDir())
+	w.helper.set(t, signertest.FaultEnv, signertest.FaultRefuseEntries)
+	before, grants := len(w.asked(t)), len(w.co.grants)
+	w.admin.In = strings.NewReader("y\n")
+	if err := w.publish(t); err != nil {
+		t.Fatalf("the publish: %v", err)
+	}
+	if asked := w.asked(t); len(asked) != before+1 || asked[before] != "sign-publish" {
+		t.Errorf("the helper was asked %v, of which the publish's are those after the first %d, want 1 sign-publish that it signs whole", asked, before)
+	}
+	if got := len(w.co.grants) - grants; got == 0 {
+		t.Error("the publish sent no grants document, want the removal's bundles out with the policy")
+	}
+}
+
+func TestARecordThatFailsAfterTheFollowOnLeavesThePairForTheRerun(t *testing.T) {
+	t.Parallel()
+	w := newCarryWorldDropping(t, true, "lost")
+	w.ownerRecordsBy(t, w.lost, 1)
+	_, hostKey := ed25519Signer(t)
+	if err := hosts.Save(w.paths.Owner, hosts.Hosts{"web1": {Key: hostKey, ReportKey: keyLineOf(t), Pin: hosts.PinKnownHosts, EnrolledAt: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	w.helper.set(t, signertest.FaultEnv, signertest.FaultNoRecord)
+	before, head := len(w.asked(t)), w.state(t).Head.Version
+	if err := w.publish(t); !errors.Is(err, signer.ErrRecordUnsupported) {
+		t.Fatalf("the publish = %v, want %v", err, signer.ErrRecordUnsupported)
+	}
+	want := []string{"sign-host-certs", "sign-publish", "sign-record"}
+	if asked := w.asked(t); len(asked) != before+len(want) || !slices.Equal(asked[before:], want) {
+		t.Errorf("the helper was asked %v, of which the publish's are those after the first %d, want %v", asked, before, want)
+	}
+	if kept := w.keptChange(t); kept.Pair.GetPolicy() == nil || len(kept.Records) != 0 {
+		t.Fatalf("the kept change holds a policy: %v, and %d records, want the signed pair and none", kept.Pair.GetPolicy() != nil, len(kept.Records))
+	}
+	before = len(w.asked(t))
+	if err := w.publish(t); err != nil {
+		t.Fatalf("the rerun: %v", err)
+	}
+	for i, call := range w.asked(t) {
+		if i >= before && (call == "sign-publish" || call == "sign-host-certs") {
+			t.Errorf("the rerun asked the helper for %s, want no policy signed again", call)
+		}
+	}
+	if v := w.state(t).Head.Version; v != head+1 {
+		t.Errorf("the head is version %d, want the kept pair's %d", v, head+1)
 	}
 }
 

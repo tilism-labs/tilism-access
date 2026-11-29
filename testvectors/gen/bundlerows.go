@@ -172,6 +172,11 @@ func grants(edit func(*docMaterial, *bundle.Grants) error) func(*docMaterial) ([
 	}
 }
 
+func confirmBy(_ *docMaterial, g *bundle.Grants) error {
+	g.ConfirmBy = 1_900_000_000
+	return nil
+}
+
 var aRecordID = "sha256:" + strings.Repeat("ab", 32)
 
 func baseRevocation(m *docMaterial, role string) bundle.Revocation {
@@ -256,6 +261,8 @@ func bundleFamily() docFamily {
 				return nil
 			})},
 			{id: "grants-delegated-accept-base", signer: "ecdsa-p384", ns: gd, build: base},
+			{id: "grants-accept-confirm-by", signer: "ed25519", ns: g, build: grants(confirmBy)},
+			{id: "grants-delegated-refuse-confirm-by", signer: "ecdsa-p384", ns: gd, reason: "Invalid", build: grants(confirmBy)},
 
 			{id: "revoke-owner-accept-every-entry-shape", signer: "ed25519", ns: ro, build: revocation("owner", func(_ *docMaterial, r *bundle.Revocation) {
 				r.Add = bundle.NewList(

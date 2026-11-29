@@ -752,7 +752,11 @@ fn an_item_that_gives_no_access_back_is_never_headlined() {
         let decoded = described(&case, &framed(&chunks));
         let headlined = headlines(&decoded)
             .into_iter()
-            .filter(|line| line.contains(" regains ") || line.contains(" may regain "))
+            .filter(|line| {
+                [" regains ", " may regain ", " loses "]
+                    .iter()
+                    .any(|words| line.contains(*words))
+            })
             .collect::<Vec<_>>();
         assert_eq!(headlined, Vec::<String>::new(), "{name}");
         assert!(
@@ -760,6 +764,54 @@ fn an_item_that_gives_no_access_back_is_never_headlined() {
             "{name}: {}",
             change(&decoded)
         );
+    }
+}
+
+/// A retire that acted under head and stops acting, and whose target is a record of the agent role or of a delegation,
+/// is headlined after the headline of the entry that regains, with 1 line for each entry of the target that still
+/// counts, since the owner has to sign it again to free the dropped key's room. The case's listed record holds both, at
+/// `admin_threshold` 1, with the owner record that its retire names rewritten as a record of the role under test, and
+/// given a second entry so that a line joined from the 2 would fail.
+#[test]
+fn a_retire_of_a_room_record_that_stops_acting_is_headlined_after_the_entries() {
+    let case = Case::load();
+    let owned = String::from_utf8(case.chunks[TARGET.start].clone()).expect("a record");
+    let first = format!(r#"{{"key":"{TARGET_KEY}"}}"#);
+    let second_key = Signer::new(9).line();
+    let second = format!(r#"{first},{{"key":"{second_key}"}}"#);
+    let two_entries = owned.replacen(&first, &second, 1);
+    let want = [
+        format!(
+            "the key {} regains every login it gives on every server of the tenant when this takes effect.",
+            fingerprint(LISTED_KEY)
+        ),
+        format!(
+            "the key {} loses every login it gives again on every server of the tenant.",
+            fingerprint(TARGET_KEY)
+        ),
+        format!(
+            "the key {} loses every login it gives again on every server of the tenant.",
+            fingerprint(&second_key)
+        ),
+    ];
+    for (namespace, role) in [(AGENT, "agent"), (DELEGATED, "delegated:a")] {
+        let target = two_entries.replacen(r#""role":"owner""#, &format!(r#""role":"{role}""#), 1);
+        let listed = String::from_utf8(case.listed().to_vec())
+            .expect("a record")
+            .replacen(
+                &hash_text(owned.as_bytes()),
+                &hash_text(target.as_bytes()),
+                1,
+            );
+        let mut chunks = case.take(&[POLICY_PAIR, DB1, WEB1]);
+        chunks.extend([
+            listed.clone().into_bytes(),
+            signatures(&[carry_signer("tablet").sign(OWNER, listed.as_bytes())]),
+            target.clone().into_bytes(),
+            signatures(&[carry_signer("phone").sign(namespace, target.as_bytes())]),
+        ]);
+        let headlines = headlines(&described(&case, &framed(&chunks)));
+        assert_eq!(headlines.get(..3), Some(&want[..]), "{role}: {headlines:?}");
     }
 }
 

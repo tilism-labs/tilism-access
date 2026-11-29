@@ -19,6 +19,7 @@ pub(super) fn document(object: &Object) -> Typed<Doc> {
         version: object.uint("version")?,
         previous: optional(object.string("previous")?),
         expires: object.int("expires")?,
+        confirm_by: Some(object.int("confirm_by")?).filter(|at| *at != 0),
         admin_keys: key_lines(object.list("admin_keys")?, "an admin key")?,
         admin_threshold: object.uint("admin_threshold")?,
         recovery_keys: key_lines(object.list("recovery_keys")?, "a recovery key")?,

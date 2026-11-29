@@ -36,6 +36,10 @@ const (
 // read that log, so that a reader never takes a broken reader for a quiet host.
 const CapLoginProof = "login-proof"
 
+// CapConfirmState is the cap that says that the host takes confirm_by and sets Unconfirmed in every report while it holds an armed
+// change. A report without it has an armed state that is unknown, so that a binary older than the field never reads as confirmed.
+const CapConfirmState = "confirm-state"
+
 // limits returns the caps of a document of at most max bytes and values values, set just over the largest legal report
 // of each kind, so a hostile report costs a coordinator no more than a legal one.
 func limits(max, values int) canon.Limits {
@@ -74,7 +78,11 @@ type AppliedReport struct {
 	// TimeMark is the host's high-water mark of the time it has seen, in Unix seconds.
 	TimeMark uint64 `bundle:"time_mark"`
 	TS       uint64 `bundle:"ts"`
-	Version  uint64 `bundle:"version,omitempty"`
+	// Unconfirmed says that the host holds an armed change that is neither confirmed nor reverted, so a revert may still
+	// undo the document that the report names. Absent means confirmed only for a host whose Caps hold [CapConfirmState],
+	// so a reader asks for the cap before it reads absence as confirmed.
+	Unconfirmed bool   `bundle:"unconfirmed,omitempty"`
+	Version     uint64 `bundle:"version,omitempty"`
 }
 
 type Rejection struct {

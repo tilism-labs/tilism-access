@@ -119,6 +119,9 @@ func decodeGrants(kind Kind, raw []byte) (*Grants, int, error) {
 	if err == nil {
 		err = validateGrants(g)
 	}
+	if err == nil {
+		err = checkDelegatedNoWindow(kind, g)
+	}
 	if err != nil {
 		return nil, charged, err
 	}

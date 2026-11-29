@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/signer"
 )
 
@@ -20,6 +21,9 @@ type usageError string
 
 func (e usageError) Error() string      { return string(e) }
 func (usageError) Is(target error) bool { return target == ErrUsage }
+
+// Usage is a refusal of the command line that exits 2 ([ErrUsage]). msg repeats no value that was typed.
+func Usage(msg string) error { return usageError(msg) }
 
 // ErrNoTerminal is what init says when it has to ask and stdin is not a terminal. It is the whole message and already
 // starts with the program's name, so the caller prints it as it is.
@@ -134,11 +138,14 @@ func (t tokenSource) stdin() bool { return t.file == "-" }
 // OwnerKey is the flags that make an owner's first keys from keys that an app made, with no terminal. The parser refuses
 // some of them without the rest, so a setup that gets a SignerCmd gets the others as well, though it checks them anyway.
 type OwnerKey struct {
-	SignerCmd, Label, Pub string
+	SignerCmd, ReadSignerCmd, Label, Pub string
 	// RecoveryPubs are the 2 --recovery-pub files, in the order given, as an array so that the flags stay comparable.
 	RecoveryPubs [2]string
 	App          bool
 }
+
+// errRepeatedConfirmDrops is a second --confirm-drops; the owner gives 1 yes to 1 policy.
+var errRepeatedConfirmDrops = usageError("--confirm-drops comes once, with the hash of the 1 policy that the owner agrees to. Run tilism help init for the forms")
 
 var errThirdRecoveryPub = usageError("--recovery-pub comes exactly twice, once for each of the 2 recovery keys. Run tilism help init for the forms")
 
@@ -148,6 +155,8 @@ func (k *OwnerKey) flag(name string) *string {
 	switch name {
 	case "signer-cmd":
 		return &k.SignerCmd
+	case "read-signer-cmd":
+		return &k.ReadSignerCmd
 	case "label":
 		return &k.Label
 	case "pub":
@@ -195,6 +204,8 @@ func countGiven(values ...string) int {
 	return n
 }
 
+// app is a pointer so that initFlags stays comparable, which [callFormRefusal] relies on to refuse any flag that it does
+// not know.
 type initFlags struct {
 	tok        tokenSource
 	key        OwnerKey
@@ -202,6 +213,20 @@ type initFlags struct {
 	json       bool
 	recover    bool
 	recoverKey string
+	app        *RecoverAppFlags
+}
+
+func (f *initFlags) appFlags() *RecoverAppFlags {
+	if f.app == nil {
+		f.app = &RecoverAppFlags{}
+	}
+	return f.app
+}
+
+// appRecover is whether the words ask for the app's form of --recover, which is a --recover with any flag that only that
+// form takes. A --recover with none of them is the terminal's form, which [recoverRefusal] refuses with --json.
+func (f initFlags) appRecover() bool {
+	return f.recover && (f.key.set() > 0 || f.key.ReadSignerCmd != "" || f.app != nil)
 }
 
 func (f *initFlags) valueFlag(name string) *string {
@@ -258,6 +283,19 @@ func parseInit(args []string, inCall bool) (modes []Mode, fl initFlags, err erro
 			}
 		case name == "recovery-pub" && fl.key.RecoveryPubs[1] != "":
 			return nil, initFlags{}, errThirdRecoveryPub
+		case name == "confirm-drops" && fl.app != nil && fl.app.ConfirmDrops != "":
+			return nil, initFlags{}, errRepeatedConfirmDrops
+		case name == "lost" || name == "confirm-drops":
+			var v string
+			missing := usageError("--" + name + " needs a value. Run tilism help init for the forms")
+			if v, i, err = flagValue(args, i, value, hasValue, missing); err != nil {
+				return nil, initFlags{}, err
+			}
+			if name == "lost" {
+				fl.appFlags().Lost = append(fl.appFlags().Lost, v)
+			} else {
+				fl.appFlags().ConfirmDrops = v
+			}
 		case valueFlag != nil:
 			missing := usageError("--" + name + " needs a value. Run tilism help init for the forms")
 			if *valueFlag, i, err = flagValue(args, i, value, hasValue, missing); err != nil {
@@ -273,10 +311,16 @@ func parseInit(args []string, inCall bool) (modes []Mode, fl initFlags, err erro
 	case fl.recover && tokens > 0:
 		return nil, initFlags{}, usageError("--recover takes no token. A token makes an account, and a recovering device joins one")
 	}
-	refusals := []error{keyFlagsRefusal(modes, fl, tokens), confirmFlagsRefusal(modes, fl, tokens), recoverRefusal(modes, fl), jsonRefusal(fl)}
-	if inCall {
+	refusals := []error{keyFlagsRefusal(modes, fl, tokens), confirmFlagsRefusal(modes, fl, tokens), recoverRefusal(modes, fl), jsonRefusal(fl), appOnlyRefusal(fl)}
+	switch {
+	case inCall:
 		refusals = []error{callFormRefusal(modes, fl)}
 		fl.key.App = true
+	case fl.appRecover():
+		// SetupInput.RecoverApp carries the form's flags to its setup, so the form has them even with no --lost and no
+		// --confirm-drops.
+		fl.app = fl.appFlags()
+		refusals = []error{appRecoverRefusal(modes, fl, *fl.app)}
 	}
 	for _, refusal := range refusals {
 		if refusal != nil {
@@ -341,7 +385,39 @@ func recoverRefusal(modes []Mode, fl initFlags) error {
 	case fl.recoverKey == "" || fl.confirm.set() < 3:
 		return usageError("--recover needs --key FILE, the backup key's file, and --confirm-tenant, --confirm-url and --confirm-pin, the account to recover. Run tilism help init for the forms")
 	case fl.json:
-		return usageError("--recover prints no document, so --json is refused. Run tilism help init for the forms")
+		return usageError("--recover prints no document without the app's flags, so --json is refused. Run tilism help init for the forms")
+	}
+	return nil
+}
+
+var errAppRecoverForm = usageError("the app's form of --recover takes --key, --signer-cmd, --read-signer-cmd, --label, --pub, --confirm-tenant, --confirm-url, --confirm-pin and --json together, and --lost and --confirm-drops beside them. Run tilism help init for the forms")
+
+// appRecoverRefusal is the rule for the app's form of --recover ([initFlags.appRecover]): it sets up an owner alone and takes
+// no --recovery-pub, because the account has its recovery keys already. The rules of the files and of LABEL need the files,
+// so the setup holds them.
+func appRecoverRefusal(modes []Mode, fl initFlags, app RecoverAppFlags) error {
+	switch {
+	case !slices.Equal(modes, []Mode{Owner}):
+		return usageError("--recover sets up an owner alone, with no other mode. Run tilism help init for the forms")
+	case fl.key.RecoveryPubs != [2]string{}:
+		return usageError("the app's form of --recover takes no --recovery-pub, because the account has its recovery keys already. Run tilism help init for the forms")
+	case countGiven(fl.recoverKey, fl.key.SignerCmd, fl.key.ReadSignerCmd, fl.key.Label, fl.key.Pub) < 5 || fl.confirm.set() < 3 || !fl.json:
+		return errAppRecoverForm
+	case slices.ContainsFunc(app.Lost, func(label string) bool { return !names.ValidAccount(label) }):
+		return usageError("--lost names a device by its label, which starts with a lower-case letter or _ and has up to 32 letters, digits, - and _. Run tilism help init for the forms")
+	case len(slices.Compact(slices.Sorted(slices.Values(app.Lost)))) < len(app.Lost):
+		return usageError("--lost names each device once. Run tilism help init for the forms")
+	case app.ConfirmDrops != "" && !names.ValidPreviousHash(app.ConfirmDrops):
+		return usageError("--confirm-drops takes the hash of the drops' policy, which is sha256: and 64 lower-case hexadecimal digits. Run tilism help init for the forms")
+	}
+	return nil
+}
+
+// appOnlyRefusal is the rule for the flags that only the app's form of --recover takes, on any other form. It repeats
+// no value.
+func appOnlyRefusal(fl initFlags) error {
+	if fl.key.ReadSignerCmd != "" || fl.app != nil {
+		return usageError("--read-signer-cmd, --lost and --confirm-drops belong to the app's form of --recover alone. Run tilism help init for the forms")
 	}
 	return nil
 }

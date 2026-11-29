@@ -109,9 +109,23 @@ func checkDelegatedStep(applied, next Grants, id string) error {
 // every key that the check could accept.
 func (d Delegation) signsDocuments() bool { return d.Scope.hasKind("policy") }
 
+// checkDelegatedNoWindow refuses a delegated grants document that has confirm_by: only the owner confirms a change, so
+// a delegate could otherwise arm a revert that the owner never asked for.
+func checkDelegatedNoWindow(kind Kind, g *Grants) error {
+	if kind == KindGrantsDelegated && g.ConfirmBy != 0 {
+		return refuse(ErrInvalid, "a delegated document has no confirm_by, since only the owner confirms a change")
+	}
+	return nil
+}
+
 // delegateMayChange are the fields of a grants document that a delegate may change. Version and previous are here
 // because the chain check holds them to their step.
 var delegateMayChange = map[string]bool{"Accounts": true, "Version": true, "Previous": true}
+
+// notCompared are the fields that [fixedFieldChanged] leaves out although a delegate may not change them. A delegated
+// document never has confirm_by and the applied one may, so comparing the field would refuse every delegated step after
+// an owner document with a window.
+var notCompared = map[string]bool{"ConfirmBy": true}
 
 // fixedFieldChanged walks the fields of the type, so that one added later is compared without a change here. It reads
 // the 2 documents in place, since encoding them to compare bytes would allocate 2 copies of up to 4 MiB while apply
@@ -120,7 +134,7 @@ func fixedFieldChanged(applied, next Grants) string {
 	was, now := reflect.ValueOf(applied), reflect.ValueOf(next)
 	for i := range was.NumField() {
 		f := was.Type().Field(i)
-		if !delegateMayChange[f.Name] && !same(was.Field(i), now.Field(i)) {
+		if !delegateMayChange[f.Name] && !notCompared[f.Name] && !same(was.Field(i), now.Field(i)) {
 			name, _, _ := strings.Cut(f.Tag.Get("bundle"), ",")
 			return name
 		}

@@ -127,6 +127,11 @@ func (p Publisher) signLater(ctx context.Context, g *gate.Gate, paths localstate
 		return signatures{}, err
 	}
 	pub := gate.Publish{Policy: c.policy, KeyList: c.keyList, Records: c.records}
+	if p.keepsCarry {
+		// Off, the request is the one made before entries were framed, because a helper that refused an entry would hold
+		// back the bundles of a removal.
+		pub.Entries = c.carry.requestEntries()
+	}
 	if en != nil {
 		doc, err := en.keyDoc(ctx, store, p.Admin.Now())
 		if err != nil {
@@ -155,11 +160,12 @@ func (p Publisher) signLater(ctx context.Context, g *gate.Gate, paths localstate
 	}
 	switch {
 	case errors.Is(err, signer.ErrExtrasDeclined):
-		return signatures{policy: signed.Policy, keyList: signed.KeyList, declined: true}, nil
-	case err != nil:
+		return signatures{policy: signed.Policy, keyList: signed.KeyList, records: signed.Records, declined: true}, nil
+	case err != nil && signed.Policy == nil:
 		return signatures{}, err
 	}
-	return signatures{policy: signed.Policy, keyList: signed.KeyList, grants: signedGrantsOf(docs, signed.Grants), hostKeys: signedKeyDocs(pub.HostKeys, signed.HostKeys), records: signed.Records}, nil
+	// An error with the pair is a record that failed after the batch signed the documents, which the caller keeps.
+	return signatures{policy: signed.Policy, keyList: signed.KeyList, grants: signedGrantsOf(docs, signed.Grants), hostKeys: signedKeyDocs(pub.HostKeys, signed.HostKeys), records: signed.Records}, err
 }
 
 // requestGrants are the documents grants as the request of `sign-host-certs` carries them, with `host_cert_keep` for a host that

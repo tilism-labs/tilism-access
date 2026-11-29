@@ -10,6 +10,10 @@ type Grants struct {
 	Version  uint64 `bundle:"version"`
 	Previous string `bundle:"previous,omitempty"`
 	Expires  int64  `bundle:"expires"`
+	// ConfirmBy is the Unix time in seconds by which the owner confirms the change on each host that arms it, or the host
+	// reverts it. Only an owner document has it, and a delegated document that does is refused
+	// ([checkDelegatedNoWindow]).
+	ConfirmBy int64 `bundle:"confirm_by,omitempty"`
 
 	// AdminKeys sign grants documents, AdminThreshold of them to a quorum. The threshold is from 1 to the number of
 	// admin keys, and at most 15, because a signed object carries at most 16 signatures.

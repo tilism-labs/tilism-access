@@ -42,6 +42,15 @@ type SetupInput struct {
 	// backup key that --key named. Confirmed then names the account to recover, and no token is given.
 	Recover    bool
 	RecoverKey string
+	// RecoverApp is set, with Recover, for the app's form of `init --recover` ([Machine.RecoverApp]), and nil for every other
+	// run. The parser has held its flags to the flags' own rules, which need no file.
+	RecoverApp *RecoverAppFlags
+}
+
+// RecoverAppFlags are the flags that only the app's form of `init --recover` takes, which answer its waits.
+type RecoverAppFlags struct {
+	Lost         []string
+	ConfirmDrops string
 }
 
 // Machine is what the mode commands work on. A command copies the Machine that New returns and fills in its own fields.
@@ -51,8 +60,9 @@ type Machine struct {
 	StdoutTerminal bool
 
 	// Setups holds the setup of each built mode; a mode with none is refused before anything is written.
-	Setups  map[Mode]Setup
-	Recover Setup
+	Setups     map[Mode]Setup
+	Recover    Setup
+	RecoverApp Setup
 
 	State, AgentDir string
 	In              io.Reader
@@ -155,7 +165,7 @@ func (m Machine) add(ctx context.Context, args []string, modes []Mode, fl initFl
 				" (tilism --state DIR) to set it up again")
 		}
 		for _, mode := range asked {
-			input := SetupInput{Lock: l, Paths: p, Args: args, Owner: fl.key, Confirmed: fl.confirm, JSON: fl.json, Recover: fl.recover, RecoverKey: fl.recoverKey}
+			input := SetupInput{Lock: l, Paths: p, Args: args, Owner: fl.key, Confirmed: fl.confirm, JSON: fl.json, Recover: fl.recover, RecoverKey: fl.recoverKey, RecoverApp: fl.app}
 			if mode == forToken {
 				input.Token, input.TokenStdin = m.tokenReader(fl.tok, mode), fl.tok.stdin()
 			}
@@ -169,10 +179,13 @@ func (m Machine) add(ctx context.Context, args []string, modes []Mode, fl initFl
 	})
 }
 
-// setupOf gives `--recover` the setup [Machine.Recover], so that it never reaches the key step of the owner setup that
-// makes a new account's keys.
+// setupOf gives `--recover` the setup [Machine.Recover], or [Machine.RecoverApp] for the app's form, so that it never
+// reaches the key step of the owner setup that makes a new account's keys.
 func (m Machine) setupOf(mode Mode, fl initFlags) Setup {
-	if fl.recover {
+	switch {
+	case fl.appRecover():
+		return m.RecoverApp
+	case fl.recover:
 		return m.Recover
 	}
 	return m.Setups[mode]

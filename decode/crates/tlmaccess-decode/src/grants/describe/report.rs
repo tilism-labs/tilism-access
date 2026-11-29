@@ -136,6 +136,7 @@ fn nothing() -> Doc {
         version: 0,
         previous: None,
         expires: 0,
+        confirm_by: None,
         admin_keys: Vec::new(),
         admin_threshold: 0,
         recovery_keys: Vec::new(),

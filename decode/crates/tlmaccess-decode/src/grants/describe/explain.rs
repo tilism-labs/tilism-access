@@ -268,6 +268,11 @@ fn details(facts: &Facts<'_>) -> Vec<Detail> {
     }
     details.extend([
         Detail::labelled("expires", signed_moment(doc.expires)),
+        Detail::labelled(
+            "confirm by",
+            doc.confirm_by
+                .map_or_else(|| Text::fixed("none"), signed_moment),
+        ),
         Detail::labelled("routine CA run by", operator_name(doc.vendor_operated())),
         Detail::labelled("host certificate", host_certificate(doc)),
         Detail::labelled("document hash", escape(&facts.hash)),

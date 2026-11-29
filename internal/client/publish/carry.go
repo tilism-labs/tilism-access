@@ -560,8 +560,20 @@ func (c *carry) requested() []bundle.Stored {
 	return records
 }
 
-// keptRecords pairs each record with the 1 signature that the gate made of it. The gate signs each record once, so signatures
-// holds 1 for each record, in order.
+func (c *carry) requestEntries() []signer.Entry {
+	if c == nil {
+		return nil
+	}
+	ids := c.requestedIDs()
+	entries := make([]signer.Entry, len(ids))
+	for i, id := range ids {
+		entries[i] = signer.Entry{Doc: c.entries[id].GetObject(), Sigs: c.entries[id].GetSigs()}
+	}
+	return entries
+}
+
+// keptRecords pairs each record with the 1 signature that the gate made of it. The gate signs each record once, so
+// signatures holds 1 for each record, in order.
 func keptRecords(records, signatures [][]byte) []changes.Record {
 	kept := make([]changes.Record, len(records))
 	for i, raw := range records {

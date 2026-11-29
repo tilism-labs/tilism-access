@@ -194,7 +194,7 @@ func TestDelegateCheckLeavesEveryFieldButTheAccountsAndTheChainsToTheOwner(t *te
 	d.Scope.Hosts = NewList("s2", "s9")
 	applied.Delegations = put(applied.Delegations, "ci", d)
 	other := Grants{
-		Tenant: tenantB, Server: "s9", Version: 9, Previous: "sha256:" + strings.Repeat("1", 64), Expires: 1_000_000_000,
+		Tenant: tenantB, Server: "s9", Version: 9, Previous: "sha256:" + strings.Repeat("1", 64), Expires: 1_000_000_000, ConfirmBy: 900_000_000,
 		AdminKeys: NewList(testKey(21)), AdminThreshold: 1, RecoveryKeys: NewList(testKey(21)), ReadKeys: NewList(testKey(22)),
 		Agents:    ents(Entry[Agent]{Name: "x", Value: Agent{Keys: NewList(testKey(23))}}),
 		RoutineCA: testKey(24), RoutineCAOperator: names.OperatorCustomer, NarrowingKey: testKey(25),
@@ -216,7 +216,7 @@ func TestDelegateCheckLeavesEveryFieldButTheAccountsAndTheChainsToTheOwner(t *te
 			to.Set(from)
 			err := checkDelegated(applied, next, "ci", delegatedNow)
 			changed := err != nil && strings.Contains(err.Error(), "not the delegation's to change")
-			switch mayChange := name == "Accounts" || name == "Version" || name == "Previous"; {
+			switch mayChange := name == "Accounts" || name == "Version" || name == "Previous" || name == "ConfirmBy"; {
 			case mayChange && changed:
 				t.Errorf("a delegate may change %s, and checkDelegated says it cannot: %v", name, err)
 			case !mayChange && !changed:

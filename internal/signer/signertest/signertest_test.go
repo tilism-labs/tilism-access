@@ -49,6 +49,7 @@ func TestSignPublishRefusesABundlePairAfterAHostKeyPair(t *testing.T) {
 	}{
 		{"a host key pair after a bundle pair", []string{policydoc.Namespace, policydoc.KeyListNamespace, bundle.NamespaceGrants, hostreport.NamespaceHostKey}, 0, 4},
 		{"a bundle pair after a host key pair", []string{policydoc.Namespace, policydoc.KeyListNamespace, hostreport.NamespaceHostKey, bundle.NamespaceGrants}, 1, 0},
+		{"a host key pair after a record pair", []string{policydoc.Namespace, policydoc.KeyListNamespace, bundle.NamespaceRevokeOwner, hostreport.NamespaceHostKey}, 1, 0},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			status, stdout, stderr := serve([]string{"sign-publish"}, frame(row.namespaces...))

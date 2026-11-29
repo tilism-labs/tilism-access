@@ -90,8 +90,8 @@ type Publisher struct {
 	report                *appReport
 	retireRecordsOverride int
 	afterClassifyOverride func()
-	// keepsCarry is whether a publish that drops a key that signs records offers the owner to keep what it carries, and signs
-	// the kept items again with the pair. Only a test sets it; off, the owner is asked nothing and nothing is signed again.
+	// keepsCarry is whether a publish that drops a key that signs records offers the owner to keep what it carries, and signs the
+	// kept items again with the pair. Only a test sets it; off, nothing is signed again and the request carries no entry.
 	keepsCarry bool
 }
 
@@ -558,15 +558,18 @@ func (p Publisher) newChange(ctx context.Context, paths localstate.Paths, file s
 			return nil
 		})
 	}
-	sigs, err := pl.sign(g, c)
-	if err != nil {
-		return publication{}, fmt.Errorf("signing %s: %w", pl.name, err)
+	sigs, signErr := pl.sign(g, c)
+	if signErr != nil && sigs.policy == nil {
+		return publication{}, fmt.Errorf("signing %s: %w", pl.name, signErr)
 	}
 	req := &ownerv1.PublishPolicyRequest{
 		Policy:  &commonv1.Entry{Object: c.policy, Sigs: [][]byte{sigs.policy}},
 		Keylist: &commonv1.Entry{Object: c.keyList, Sigs: [][]byte{sigs.keyList}},
 	}
-	kept := changes.Change{Pair: req, Records: keptRecords(c.records, sigs.records)}
+	kept := changes.Change{Pair: req}
+	if signErr == nil {
+		kept.Records = keptRecords(c.records, sigs.records)
+	}
 	if !c.overCap {
 		kept.Grants = keptOf(sigs.grants)
 	}
@@ -574,6 +577,11 @@ func (p Publisher) newChange(ctx context.Context, paths localstate.Paths, file s
 		return publication{}, err
 	}
 	p.keepGrants(paths, c.doc, sigs.grants)
+	if signErr != nil {
+		// A pair that a baseline helper signed can't be signed again, so it is kept even though a record failed after it, and
+		// the rerun sends it and signs nothing new.
+		return publication{}, fmt.Errorf("signing %s: %w, and the signed policy is kept in %s, which tilism publish sends without the revocations that it would sign again, so those lapse", pl.name, signErr, file)
+	}
 	if err := p.incomplete(pl, changes.ID(c.policy), c.doc, len(sigs.grants), []ssh.PublicKey{g.PublicKey()}); err != nil {
 		return publication{}, err
 	}

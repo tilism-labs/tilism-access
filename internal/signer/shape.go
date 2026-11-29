@@ -15,9 +15,9 @@ import (
 // The helper is given both so that it can describe the message to the owner before it signs.
 type Document struct{ Data, Msg []byte }
 
-// checkPublish holds the documents of 1 publish to the owner's batch shape: a policy, exactly its key list, a tied
-// bundle and a host key document for each distinct server, and the certificate bytes. That a later policy continues an
-// earlier one, and that the owner meant to sign, are the caller's checks.
+// checkPublish holds the documents of 1 publish to the owner's batch shape: a policy, exactly its key list, a tied bundle and a host key document for each distinct
+// server, the dropped keys' records ([checkCarried]), and the certificate bytes. That a later policy continues an earlier one, and that the owner meant to sign, are the
+// caller's checks.
 func checkPublish(p Publish, first bool) error {
 	_, err := checkPublishGrants(p, first)
 	return err
@@ -65,7 +65,33 @@ func checkPublishGrants(p Publish, first bool) ([]bundle.Grants, error) {
 			return nil, err
 		}
 	}
+	if err := checkCarried(p); err != nil {
+		return nil, err
+	}
 	return grants, refusePlain(p.LoginCert)
+}
+
+// checkCarried holds each dropped key's record pair of p to [bundle.NamespaceRevokeOwner], and no entry may start as an
+// SSHSIG preimage, which the helper would read as a pair and sign ([ErrPlainSSHSIG]). Pairs with no entry, and a carry
+// beside a login certificate, are [ErrShape].
+func checkCarried(p Publish) error {
+	switch {
+	case len(p.Records) > 0 && len(p.Entries) == 0:
+		return fmt.Errorf("%w: %d record pairs and no entry of a record that they sign again", ErrShape, len(p.Records))
+	case p.carries() && len(p.LoginCert) > 0:
+		return fmt.Errorf("%w: the dropped keys' records beside a login certificate", ErrShape)
+	}
+	for _, e := range p.Entries {
+		if err := refusePlain(e.Doc); err != nil {
+			return err
+		}
+	}
+	for _, r := range p.Records {
+		if err := checkDocument("a record", r, bundle.NamespaceRevokeOwner); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // checkDocument holds d to be the preimage of its own message in ns. That 1 comparison covers the namespace, the

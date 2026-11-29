@@ -38,19 +38,38 @@ pub(super) fn apply(doc: &Doc) -> Outcome {
     rules.iter().try_for_each(|rule| rule())
 }
 
-/// The header. The tenant is a tenant ID, the server is a server name, the version is at least 1, the expiry is after
-/// 1970, and a `previous` that is there is a hash.
+/// The header. The tenant is a tenant ID, the server is a server name, the version is at least 1, the expiry and a
+/// `confirm_by` that is there are after 1970, and a `previous` that is there is a hash, in the order of pkg/bundle's
+/// `checkHeader`, so that both readers give a document that breaks 2 of them the same reason.
 fn header(doc: &Doc) -> Outcome {
     check_tenant(&doc.tenant)?;
     check_server_name(&doc.server).map_err(|fault| Fault::name("the server", fault))?;
     check_version(doc.version)?;
     check_expiry(doc.expires, "the expiry")?;
+    check_confirm_by(doc.confirm_by)?;
     if doc
         .previous
         .as_deref()
         .is_some_and(|previous| check_hash(previous).is_err())
     {
         return Err(Fault::invalid("previous is not a hash"));
+    }
+    Ok(())
+}
+
+/// `confirm_by`, when there is 1, is a Unix time after 1970. A 0 on the wire is not canonical and never gets here.
+fn check_confirm_by(confirm_by: Option<i64>) -> Outcome {
+    confirm_by.map_or(Ok(()), |at| check_expiry(at, "confirm_by"))
+}
+
+/// A delegated document has no `confirm_by`, because only the owner confirms a change and a delegate could otherwise arm
+/// a revert that the owner never asked for (bundle.md, "Delegated documents"). It is a rule of the namespace and not of
+/// the document, so [`apply`] does not run it and a reader of a delegated document does.
+pub(crate) fn check_delegated(doc: &Doc) -> Outcome {
+    if doc.confirm_by.is_some() {
+        return Err(Fault::invalid(
+            "a delegated document has no confirm_by, since only the owner confirms a change",
+        ));
     }
     Ok(())
 }

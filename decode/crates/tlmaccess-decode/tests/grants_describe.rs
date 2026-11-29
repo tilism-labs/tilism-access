@@ -1240,6 +1240,13 @@ fn each_kind_of_change_is_named_against_the_stored_grants_document() {
         )
         .lists("expiry", "changed 2033-05-18 03:16:40 UTC to 2033-05-18 03:33:20 UTC"),
         row(
+            "confirm_by, shown as a time, beside an expiry change so that the description has a change",
+            base.clone().with("expires", "1999999000"),
+            base.clone().with("confirm_by", "1999999000"),
+            "apply grants for s1, changing the expiry",
+        )
+        .lists("confirm by", "2033-05-18 03:16:40 UTC"),
+        row(
             "a way into root",
             base.clone(),
             base.clone()

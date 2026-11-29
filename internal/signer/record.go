@@ -106,6 +106,28 @@ func checkRecord(record Document, named [][]byte) error {
 	return nil
 }
 
+// NamedRecords are the documents of entries that the retires of the owner record msg name, each once in the order of first
+// naming, as [SignRecord] takes them. A retire whose record is missing names nothing, so [SignRecord] refuses with
+// [ErrShape] and a record is never signed past a target that its request left out.
+func NamedRecords(msg []byte, entries []Entry) [][]byte {
+	draft, err := bundle.ParseDraft(bundle.KindRevokeOwner, msg)
+	if err != nil {
+		return nil
+	}
+	rev, _ := draft.DraftRevocation()
+	byID := make(map[string][]byte, len(entries))
+	for _, e := range entries {
+		byID[bundle.RecordID(e.Doc)] = e.Doc
+	}
+	var named [][]byte
+	for _, id := range firstNamings(rev.Retire) {
+		if doc, ok := byID[id]; ok {
+			named = append(named, doc)
+		}
+	}
+	return named
+}
+
 // firstNamings is the IDs of retire, each once, in the order that it first names them, which is the order of the named
 // records in the request.
 func firstNamings(retire bundle.List[string]) []string {

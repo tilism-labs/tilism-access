@@ -1,13 +1,12 @@
 package gate
 
 import (
-	"context"
+	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
 	"io"
-	"os"
-	"path/filepath"
+	"slices"
 	"testing"
 
 	"golang.org/x/crypto/ssh"
@@ -38,6 +37,10 @@ func publishRecords(t *testing.T) [][]byte {
 	}
 }
 
+func publishEntries() []signer.Entry {
+	return []signer.Entry{{Doc: []byte("a record"), Sigs: [][]byte{[]byte("armored signature")}}}
+}
+
 func TestEachRecordOfAPublishTakesOneSignatureOfItsOwn(t *testing.T) {
 	_, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -55,11 +58,11 @@ func TestEachRecordOfAPublishTakesOneSignatureOfItsOwn(t *testing.T) {
 		pair int
 	}{
 		{"SignPublish", func(g *Gate) (Signed, error) {
-			return g.SignPublish(Publish{Policy: policy, KeyList: keyList, Grants: [][]byte{grantsFor(t, policy, "a")}, Records: records})
+			return g.SignPublish(Publish{Policy: policy, KeyList: keyList, Grants: [][]byte{grantsFor(t, policy, "a")}, Entries: publishEntries(), Records: records})
 		}, 3},
 		{"SignHostCerts then SignApproved", func(g *Gate) (Signed, error) {
 			cert := newHostCert(t, "a")
-			approval, err := g.SignHostCerts([]*ssh.Certificate{cert}, Publish{Policy: policy, KeyList: keyList, Grants: [][]byte{grantsFor(t, policy, "a")}, Records: records})
+			approval, err := g.SignHostCerts([]*ssh.Certificate{cert}, Publish{Policy: policy, KeyList: keyList, Grants: [][]byte{grantsFor(t, policy, "a")}, Entries: publishEntries(), Records: records})
 			if err != nil {
 				return Signed{}, err
 			}
@@ -89,38 +92,77 @@ func TestEachRecordOfAPublishTakesOneSignatureOfItsOwn(t *testing.T) {
 	}
 }
 
-func TestAHelperIsRefusedARecordBeforeItRuns(t *testing.T) {
-	policy, keyList := policyWithHosts(t)
+func TestAHelperSignsTheRecordsInTheBatchOrEachOnItsOwnBeforeTheRequestWithoutThem(t *testing.T) {
+	policy, keyList := policyWithHosts(t, "a")
 	records := publishRecords(t)
+	eachRecord := slices.Repeat([]string{"sign-record"}, len(records))
+	pastTheFloor := append(publishEntries(), signer.Entry{Doc: bytes.Repeat([]byte{'{'}, 16_777_216), Sigs: [][]byte{[]byte("armored signature")}})
+	publish := func(entries []signer.Entry, grants ...[]byte) func(g *Gate) (Signed, error) {
+		return func(g *Gate) (Signed, error) {
+			return g.SignPublish(Publish{Policy: policy, KeyList: keyList, Grants: grants, Entries: entries, Records: records})
+		}
+	}
+	followOn := func(g *Gate) (Signed, error) {
+		cert := newHostCert(t, "a")
+		approval, err := g.SignHostCerts([]*ssh.Certificate{cert}, Publish{Policy: policy, KeyList: keyList, Grants: [][]byte{grantsFor(t, policy, "a")}, Entries: publishEntries(), Records: records})
+		if err != nil {
+			return Signed{}, err
+		}
+		return g.SignApproved(approval, [][]byte{grantsOf(t, policy, "a", cert, nil)})
+	}
 	tests := []struct {
-		name string
-		sign func(g *Gate) error
+		name    string
+		fault   string
+		noState bool
+		sign    func(g *Gate) (Signed, error)
+		asked   []string
+		want    error
+		pair    bool
+		records bool
 	}{
-		{"SignPublish", func(g *Gate) error {
-			_, err := g.SignPublish(Publish{Policy: policy, KeyList: keyList, Records: records})
-			return err
-		}},
-		{"SignHostCerts", func(g *Gate) error {
-			_, err := g.SignHostCerts(nil, Publish{Policy: policy, KeyList: keyList, Records: records})
-			return err
-		}},
+		{"a request that carries the records", "", false, publish(publishEntries()), []string{"sign-publish"}, nil, true, true},
+		{"a request past the floor", "", false, publish(pastTheFloor), slices.Concat(eachRecord, []string{"sign-publish"}), nil, true, true},
+		{"a helper that answers the framing of the records stops the publish", signertest.FaultPairOnly, false, publish(publishEntries()), []string{"sign-publish"}, signer.ErrFramingRefused, false, false},
+		{"a request past the floor to a helper with no batch", signertest.FaultNoBatch, false, publish(pastTheFloor), slices.Concat(eachRecord, []string{"sign-publish", "sign", "sign"}), nil, true, true},
+		{"a helper that keeps no bases", "", true, publish(publishEntries()), slices.Concat(eachRecord, []string{"sign-publish"}), nil, true, true},
+		{"the follow-on of sign-host-certs", "", false, followOn, slices.Concat([]string{"sign-host-certs", "sign-publish"}, eachRecord), nil, true, true},
+		{"a request past the floor whose bundle is then declined", signertest.FaultDeclineExtras, false, publish(pastTheFloor, grantsFor(t, policy, "a")),
+			slices.Concat(eachRecord, []string{"sign-publish", "sign-publish"}), signer.ErrExtrasDeclined, true, true},
+		{"a record that fails past the floor", signertest.FaultNoRecord, false, publish(pastTheFloor), []string{"sign-record"}, signer.ErrRecordUnsupported, false, false},
+		{"a record that fails after the follow-on", signertest.FaultNoRecord, false, followOn, []string{"sign-host-certs", "sign-publish", "sign-record"}, signer.ErrRecordUnsupported, true, false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			logPath := filepath.Join(t.TempDir(), "calls")
-			t.Setenv(helperEnv, "1")
-			t.Setenv("GORACE", "atexit_sleep_ms=0")
-			t.Setenv(signertest.FaultEnv, "")
-			t.Setenv(signertest.LogEnv, logPath)
-			s, err := signer.Load(context.Background(), signer.Config{Kind: signer.KindExec, Cmd: []string{os.Args[0], "--"}, Pub: signertest.Pub()})
-			if err != nil {
-				t.Fatal(err)
+			state := t.TempDir()
+			if tc.noState {
+				state = ""
 			}
-			if err := tc.sign(New(s).WithBaseline(Baseline{Published: true})); !errors.Is(err, signer.ErrShape) {
-				t.Fatalf("%s = %v, want %v", tc.name, err, signer.ErrShape)
+			t.Setenv(signertest.StateEnv, state)
+			g, logPath := helperGate(t, tc.fault, Baseline{Published: true})
+			g.WithFollow(signer.Chain{})
+			signed, err := tc.sign(g)
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("got %v, want %v", err, tc.want)
 			}
-			if got, err := signertest.Signing(logPath); err != nil || len(got) != 0 {
-				t.Errorf("the helper was asked %v, %v, want no call", got, err)
+			if got, err := signertest.Signing(logPath); err != nil || !slices.Equal(got, tc.asked) {
+				t.Errorf("the helper was asked %v, %v, want %v", got, err, tc.asked)
+			}
+			if (signed.Policy != nil) != tc.pair {
+				t.Errorf("the pair's signatures came back: %v, want %v", signed.Policy != nil, tc.pair)
+			}
+			if !tc.records {
+				if len(signed.Records) != 0 {
+					t.Errorf("%d record signatures came back, want none", len(signed.Records))
+				}
+				return
+			}
+			if len(signed.Records) != len(records) {
+				t.Fatalf("%d record signatures for %d records", len(signed.Records), len(records))
+			}
+			for i, rec := range records {
+				if _, err := sshsig.Verify([]ssh.PublicKey{g.PublicKey()}, bundle.NamespaceRevokeOwner, rec, signed.Records[i]); err != nil {
+					t.Errorf("the signature of record %d does not verify in the owner record namespace: %v", i, err)
+				}
 			}
 		})
 	}

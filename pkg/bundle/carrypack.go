@@ -121,8 +121,11 @@ func (g carryGroups) pack(tenant string, ts uint64) ([]Revocation, error) {
 			}
 			out = append(out, recs...)
 		}
-		if retires := g.retires[scope]; len(retires) > 0 {
-			recs, err := packRetires(tenant, scope, ts, retires)
+		// A record of retires holds at most the 256 that 1 `sign-record` names, so that the batch and the `sign-record`
+		// fallback sign the same records. 256 records of at most 65,536 bytes each also fit that call's 16,777,216
+		// bytes.
+		for chunk := range slices.Chunk(g.retires[scope], maxGroupIDs) {
+			recs, err := packRetires(tenant, scope, ts, chunk)
 			if err != nil {
 				return nil, fmt.Errorf("scope %s: %w", scope, err)
 			}

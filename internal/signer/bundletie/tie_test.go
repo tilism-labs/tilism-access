@@ -246,7 +246,7 @@ func TestTheBundleTieHoldsTheDelegationsRolesAgentsAndAccountsToThePolicys(t *te
 func TestEveryFieldOfAGrantsDocumentIsTiedOrNamedAsNotTied(t *testing.T) {
 	tied := []string{"tenant", "server", "expires", "admin_keys", "admin_threshold", "recovery_keys", "read_keys", "routine_ca", "routine_ca_operator",
 		"narrowing_key", "sync_keys", "routine_sync_hours", "break_glass", "root_account", "break_glass_account", "agents", "delegations", "roles"}
-	notTied := []string{"version", "previous", "host_cert", "host_cert_keep", "accounts"}
+	notTied := []string{"version", "previous", "confirm_by", "host_cert", "host_cert_keep", "accounts"}
 	typ := reflect.TypeFor[bundle.Grants]()
 	for i := range typ.NumField() {
 		name, _, _ := strings.Cut(typ.Field(i).Tag.Get("bundle"), ",")

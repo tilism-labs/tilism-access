@@ -53,6 +53,8 @@ func checkHeader(g *Grants) error {
 		return refuse(ErrInvalid, "version 0")
 	case g.Expires <= 0:
 		return refuse(ErrInvalid, "expires %d is not a Unix time after 1970", g.Expires)
+	case g.ConfirmBy < 0:
+		return refuse(ErrInvalid, "confirm_by %d is not a Unix time after 1970", g.ConfirmBy)
 	case g.Previous != "" && !names.ValidPreviousHash(g.Previous):
 		return refuse(ErrInvalid, "previous %s is not sha256: and 64 hex digits", quote([]byte(g.Previous)))
 	}

@@ -10,7 +10,6 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
 	"github.com/tilism-labs/tilism-access/pkg/readauth"
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
@@ -631,8 +630,8 @@ func (r *InviteRow) validate() error {
 	if err := CheckID(r.GetInviteId()); err != nil {
 		return err
 	}
-	if !policydoc.ValidAgentName(r.GetAgent()) {
-		return errors.New("agent is not an agent name")
+	if !names.ValidAccount(r.GetAgent()) {
+		return errors.New("agent is not in the account name grammar")
 	}
 	if err := CheckEnum("state", int32(r.GetState()), InviteState_name); err != nil {
 		return err

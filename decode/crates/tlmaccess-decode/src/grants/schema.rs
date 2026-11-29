@@ -46,7 +46,7 @@ const DELEGATION: [Field; 4] = [
 ];
 
 /// The grants object, read with [`Limits::GRANTS`](crate::canonical::Limits::GRANTS).
-pub static FIELDS: [Field; 23] = [
+pub static FIELDS: [Field; 24] = [
     Field::optional(
         "accounts",
         Schema::map_at_most(&Schema::Object(&ACCOUNT), 256),
@@ -56,6 +56,7 @@ pub static FIELDS: [Field; 23] = [
     Field::optional("agents", Schema::map_at_most(&Schema::Object(&AGENT), 256)),
     Field::optional("break_glass", S16),
     Field::optional("break_glass_account", STR),
+    Field::optional("confirm_by", INT),
     Field::optional(
         "delegations",
         Schema::map_at_most(&Schema::Object(&DELEGATION), 64),

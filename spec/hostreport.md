@@ -26,7 +26,7 @@ Each report is a JSON object with at most the sizes in this table. The caps hold
 
 | Report | Bytes | Largest legal report | Elements |
 |---|---|---|---|
-| applied-state | 17,408 | 16,882 | at most 16 caps, 8 refusals, 16 refused plain keys and 64 routine accounts |
+| applied-state | 17,408 | 16,901 | at most 16 caps, 8 refusals, 16 refused plain keys and 64 routine accounts |
 | login | 458,752 | 452,233 | at most 500 logins, 500 plain logins, 500 accounts of `static_keys` and 500 fingerprints in all of them |
 | claim | 327,680 | 319,135 | at most 500 claims |
 
@@ -34,7 +34,7 @@ The keys are at most 32 bytes and the strings at most 1,600 bytes as written, wh
 
 The largest legal report of each kind has every text at its cap, written with every character escaped, and every number at 2^53-1. The comment of the `fetcher_key` is backslashes, which a key line allows and which are written as 2 bytes each, up to the 1,600 bytes of a string. The payload cap of the `Signed` message of each call is the byte cap above, and a report in its largest size, as base64 with the largest signature, fits the default message cap of 1,048,576 bytes (proto.md).
 
-The largest applied-state report has no `login_seq`. The field needs the cap `login-proof`, which takes the place of 1 of the 16 longest caps and is 53 bytes shorter, so a report with the field is at most 16,858 bytes, which is 24 less than the largest.
+The largest applied-state report has no `login_seq`. The field needs the cap `login-proof`, which takes the place of 1 of the 16 longest caps and is 53 bytes shorter, so a report with the field is at most 16,877 bytes, which is 24 less than the largest.
 
 Apply writes a login report only for a batch that holds a login, and a host with more than 500 logins to report sends more than 1 report, though a reader does not refuse an empty one. A host whose login log can be written by any local process never sends a login report, because the log proves nothing, and sends a claim report instead. Both reports are v0.2 ("The login report" and "The claim report").
 
@@ -66,9 +66,12 @@ Every key is written in the order of the table, which is ascending, as canonical
 | `routine_dropped` | boolean | optional | `true` | The host has dropped the routine CA line because it no longer counts as synced (syncproof.md, "When a host counts as synced"). A v0.1 host never sets it, because it does not drop (syncproof.md, "What a host checks"). |
 | `time_mark` | unsigned integer | required | an integer from 0 to 2^53-1 | The host's high-water mark of the time it has seen, in Unix seconds. The coordinator judges which records are spent by it (revocation.md). |
 | `ts` | unsigned integer | required | an integer from 0 to 2^53-1 | The Unix time in seconds at which the host built the report. |
+| `unconfirmed` | boolean | optional | `true` | The host holds an armed change that is neither confirmed nor reverted, whatever armed it, so a revert may still undo the document that the report names (bundle.md, "The confirm window", rule 6). A host that cannot read whether it holds one writes it too. For a host whose `caps` hold `confirm-state`, absent means that the host has confirmed the document that it names, if any, and for another host it means unknown. |
 | `version` | unsigned integer | optional | an integer from 1 to 2^53-1, and given with `hash` | The version of the grants document that the host has applied. |
 
 The cap `login-proof` says that the host's login log proves a login and that the run which built the report read that log. A host that sends claim reports never has it, and a host whose read of its log failed in that run leaves it out of that report, so that a reader never takes a broken reader for a quiet host.
+
+The cap `confirm-state` says that the host keeps the rules of bundle.md, "The confirm window": it takes `confirm_by`, and it sets `unconfirmed` in every report while it holds an armed change. A host MUST NOT write the cap unless it keeps them. A reader MUST take a report without the cap as one whose armed state is unknown, so that a report from a binary older than the field, which arms changes too and never sets `unconfirmed`, never reads as confirmed. (no vector: the corpus holds no report)
 
 The cap `network-denied` says that the kernel denied apply all network access for the run that built the report, as the host's service unit sets it up. A host MUST NOT write the cap when that denial is not in force, which includes every platform where the kernel cannot deny it, and such a host says why with a notice of 1 of the 3 `network-denial-` kinds below. A reader MUST take a report without the cap as one whose denial is not in force or not known, so that a report from a binary older than the cap never reads as denial in force. (no vector: the corpus holds no report)
 

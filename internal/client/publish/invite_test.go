@@ -140,21 +140,29 @@ func (f *inviteFake) create(req *ownerv1.CreateInviteRequest) (*ownerv1.CreateIn
 	if f.createAnswer != nil {
 		return f.createAnswer(req)
 	}
-	inv, err := agentdoc.DecodeInvite(req.GetInvite().GetPayload())
+	id, err := inviteIDOf(req.GetInvite().GetPayload())
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
 	}
 	verdict := ownerv1.UploadVerdict_UPLOAD_VERDICT_STORED
-	if _, held := f.stored[inv.InviteID]; held {
+	if _, held := f.stored[id]; held {
 		verdict = ownerv1.UploadVerdict_UPLOAD_VERDICT_DUPLICATE
 	} else {
-		f.stored[inv.InviteID] = &ownerv1.StoredInvite{Invite: proto.Clone(req.GetInvite()).(*commonv1.Signed), State: ownerv1.InviteState_INVITE_STATE_OPEN, Seal: bytes.Clone(req.GetSeal())} //nolint:forcetypeassert // see above
+		f.stored[id] = &ownerv1.StoredInvite{Invite: proto.Clone(req.GetInvite()).(*commonv1.Signed), State: ownerv1.InviteState_INVITE_STATE_OPEN, Seal: bytes.Clone(req.GetSeal())} //nolint:forcetypeassert // see above
 	}
 	if len(f.creates) <= f.createFails {
 		return nil, connect.NewError(connect.CodeUnavailable, "the answer was lost")
 	}
 	f.created = true
-	return &ownerv1.CreateInviteResponse{Verdict: verdict, InviteId: &inv.InviteID, State: &f.stored[inv.InviteID].State}, nil
+	return &ownerv1.CreateInviteResponse{Verdict: verdict, InviteId: &id, State: &f.stored[id].State}, nil
+}
+
+func inviteIDOf(payload []byte) (string, error) {
+	if inv, err := agentdoc.DecodeInvite(payload); err == nil {
+		return inv.InviteID, nil
+	}
+	dev, err := agentdoc.DecodeDeviceInvite(payload)
+	return dev.InviteID, err
 }
 
 func listingRow(payload []byte) (name string, expires uint64, err error) {

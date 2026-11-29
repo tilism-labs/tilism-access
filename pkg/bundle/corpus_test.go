@@ -14,12 +14,14 @@ import (
 
 var corpusIDs = []string{
 	"grants-accept-base",
+	"grants-accept-confirm-by",
 	"grants-accept-customer-run-routine-ca",
 	"grants-accept-host-cert",
 	"grants-accept-host-cert-keep",
 	"grants-accept-recovery-keys",
 	"grants-accept-root-and-break-glass-account",
 	"grants-delegated-accept-base",
+	"grants-delegated-refuse-confirm-by",
 	"grants-refuse-admin-key-twice",
 	"grants-refuse-bad-tenant",
 	"grants-refuse-duplicate-key",

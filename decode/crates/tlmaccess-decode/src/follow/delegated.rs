@@ -15,6 +15,10 @@ use crate::signed_entry::{SecondVerifier, Signed};
 /// The fields of a grants document that a delegate may change. `version` and `previous` are the chain rules' own.
 const DELEGATE_MAY_CHANGE: [&str; 3] = ["accounts", "version", "previous"];
 
+/// The fields that the comparison with the applied document leaves out although a delegate may not change them. A
+/// delegated document never has `confirm_by` (`grants::check_delegated`), and the applied document that it follows may.
+const NOT_COMPARED: [&str; 1] = ["confirm_by"];
+
 /// The account that a document without that account is compared with.
 static NO_ACCOUNT: Account = Account {
     admin_principals: Vec::new(),
@@ -98,7 +102,8 @@ fn follows(was: &Document, next: &Document) -> Option<()> {
 fn held_to_scope(was: &Document, next: &Document, id: &str, delegation: &Delegation) -> Option<()> {
     let (applied, doc) = (was.doc(), next.doc());
     ensure(delegation.scope.hosts.contains(&doc.server))?;
-    ensure(next.object.equals_but(&was.object, &DELEGATE_MAY_CHANGE))?;
+    let except = [DELEGATE_MAY_CHANGE.as_slice(), NOT_COMPARED.as_slice()].concat();
+    ensure(next.object.equals_but(&was.object, &except))?;
     accounts_changed(applied, doc, id, &delegation.scope.accounts)
 }
 

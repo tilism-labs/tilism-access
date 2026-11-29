@@ -15,6 +15,7 @@ detail: db1 grants tenant = 0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77
 detail: db1 grants server = db1
 detail: db1 grants version = 1
 detail: db1 grants expires = 2025-06-15 15:06:40 UTC
+detail: db1 grants confirm by = none
 detail: db1 grants routine CA run by = the vendor
 detail: db1 grants host certificate = none
 detail: db1 grants document hash = sha256:fb38ff2b93ef7c1f47f96d3fad3c39bc52440df7d98833cbc1a299fe11bb7166

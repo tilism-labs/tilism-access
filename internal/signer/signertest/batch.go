@@ -26,6 +26,7 @@ const (
 	FaultDecline            = "decline"
 	FaultPairOnly           = "pair-only"
 	FaultDeclineExtras      = "decline-extras"
+	FaultRefuseEntries      = "refuse-entries"
 	FaultDeclineThenUnknown = "decline-then-unknown"
 	FaultBadFraming         = "bad-framing"
 	FaultExtraSignature     = "extra-signature"
@@ -251,19 +252,31 @@ func signBatch(sub, fault string, in io.Reader, out, errw io.Writer) int {
 			return answer(errw, publishRefused+": "+err.Error(), 1)
 		}
 	}
-	pairs := len(chunks) / 2
-	hostKeySeen := false
-	for i := range pairs {
-		if err := checkMessage(chunks[2*i], chunks[2*i+1]); err != nil {
+	var toSign [][]byte
+	last := 0
+	for i := range len(chunks) / 2 {
+		first, second := chunks[2*i], chunks[2*i+1]
+		entry := i >= 2 && !bytes.HasPrefix(first, []byte("SSHSIG"))
+		if entry {
+			if fault == FaultRefuseEntries {
+				return answer(errw, publishRefused+": the fault refuses every entry", 1)
+			}
+			if _, err := unframe(second); err != nil {
+				_, _ = fmt.Fprintf(errw, "bad %s framing: the signatures of an entry: %v\n", sub, err)
+				return 1
+			}
+		} else if err := checkMessage(first, second); err != nil {
 			_, _ = fmt.Fprintf(errw, "bad %s framing: %v\n", sub, err)
 			return 1
 		}
-		switch ns, _ := sshsig.PreimageNamespace(chunks[2*i]); {
-		case ns == hostreport.NamespaceHostKey:
-			hostKeySeen = true
-		case ns == bundle.NamespaceGrants && hostKeySeen:
-			_, _ = fmt.Fprintln(errw, publishRefused+": a bundle comes after a host key document")
+		place := unitPlace(first, entry, last)
+		if place < last {
+			_, _ = fmt.Fprintln(errw, publishRefused+": the chunks are not in the order of bundles, host key documents, entries and record pairs")
 			return 1
+		}
+		last = place
+		if !entry {
+			toSign = append(toSign, first)
 		}
 	}
 	if covered {
@@ -287,10 +300,6 @@ func signBatch(sub, fault string, in io.Reader, out, errw io.Writer) int {
 			return answer(errw, "storing the baseline: "+err.Error(), 1)
 		}
 	}
-	toSign := make([][]byte, 0, pairs+1)
-	for i := range pairs {
-		toSign = append(toSign, chunks[2*i])
-	}
 	if len(chunks)%2 == 1 {
 		toSign = append(toSign, chunks[len(chunks)-1])
 	}
@@ -298,6 +307,23 @@ func signBatch(sub, fault string, in io.Reader, out, errw io.Writer) int {
 		toSign = append(toSign, []byte("a third document"))
 	}
 	return printSignatures(toSign, fault, out, errw)
+}
+
+// unitPlace is the place of a pair or an entry of sign-publish: the bundles, then the host key pairs, then the entries,
+// then the record pairs. A unit of an earlier place after one of a later place is refused as a pair.
+func unitPlace(preimage []byte, entry bool, last int) int {
+	if entry {
+		return 3
+	}
+	switch ns, _ := sshsig.PreimageNamespace(preimage); ns {
+	case bundle.NamespaceGrants:
+		return 1
+	case hostreport.NamespaceHostKey:
+		return 2
+	case bundle.NamespaceRevokeOwner:
+		return 4
+	}
+	return last
 }
 
 func printSignatures(docs [][]byte, fault string, out, errw io.Writer) int {

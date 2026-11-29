@@ -2094,7 +2094,11 @@ refused or expired, so the app keeps no clock of its own for the invite.
 A run with `--cancel`, after step 2, cancels the invite that the record holds with `CancelInvite` and the reason `OWNER`, under
 a call token of the read key, which needs no approval (spec/proto.md, "Who may call OwnerService"), records the end
 `cancelled`, and prints its document at exit 3. An invite that answers `INVITE_STATE_APPROVED` is not undone, and the run goes
-on at step 13. A run with `--cancel` and no record for LABEL that names this FILE is refused.
+on at step 13. A run with `--cancel` and no record for LABEL that names this FILE is refused. When the record is marked that
+FILE was written and not that the invite stood, the run first sends the recorded bytes, as a rerun does, and then cancels,
+because the service answers the same bytes as a duplicate, while a `not_found` would prove nothing about a request still in flight.
+A refusal of that send is exit 1 and records no end, for the same reason. A rerun with `--cancel` tries again, and a run with
+the same FILE and no `--cancel` records the end `refused`, after which a new FILE makes a new invite at once.
 
 A run that stops goes on from where it stopped when the app runs it again with the same LABEL, FILE and N, because each step
 reads what the last one recorded, and the done check of step 2 comes first, so an invite that has ended prints its document

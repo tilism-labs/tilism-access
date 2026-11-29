@@ -123,6 +123,19 @@ func publishOf(t testing.TB, v uint64, servers ...string) Publish {
 	return p
 }
 
+func withCarry(p Publish) Publish {
+	p.LoginCert = nil
+	p.Entries = []Entry{
+		{Doc: []byte(`{"listed":"record"}`), Sigs: [][]byte{[]byte("armored signature")}},
+		{Doc: []byte(`{"named":"record"}`), Sigs: [][]byte{[]byte("armored signature"), []byte("another")}},
+	}
+	p.Records = []Document{
+		document(bundle.NamespaceRevokeOwner, []byte(`{"kept":"entries"}`)),
+		document(bundle.NamespaceRevokeOwner, []byte(`{"kept":"retires"}`)),
+	}
+	return p
+}
+
 func hostKeyFor(t testing.TB, tenant, host string) Document {
 	t.Helper()
 	key, _, _, _, err := ssh.ParseAuthorizedKey([]byte(keyLine(t, 2)))
@@ -167,6 +180,7 @@ func TestAPublishIsSignedInOneHelperCallAndEverySignatureVerifies(t *testing.T) 
 		first   bool
 		servers []string
 		hostKey []string
+		carry   bool
 		noCert  bool
 		wantCmd string
 	}{
@@ -174,6 +188,7 @@ func TestAPublishIsSignedInOneHelperCallAndEverySignatureVerifies(t *testing.T) 
 		{name: "a later publish signs the pair, 2 bundles and the login certificate", servers: []string{"s2", "s1"}, wantCmd: "sign-publish"},
 		{name: "a later publish with nothing beside it signs the pair", noCert: true, wantCmd: "sign-publish"},
 		{name: "a later publish signs a bundle, a host key document and the login certificate", servers: []string{"s1"}, hostKey: []string{"s2"}, wantCmd: "sign-publish"},
+		{name: "a later publish signs its record pairs after the host key document, and none of its entries", servers: []string{"s1"}, hostKey: []string{"s2"}, carry: true, noCert: true, wantCmd: "sign-publish"},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			s, logPath := loadHelper(t, "")
@@ -187,6 +202,9 @@ func TestAPublishIsSignedInOneHelperCallAndEverySignatureVerifies(t *testing.T) 
 			}
 			for _, h := range row.hostKey {
 				p.HostKeys = append(p.HostKeys, hostKeyFor(t, tenantA, h))
+			}
+			if row.carry {
+				p = withCarry(p)
 			}
 			var got Signatures
 			var err error
@@ -211,6 +229,12 @@ func TestAPublishIsSignedInOneHelperCallAndEverySignatureVerifies(t *testing.T) 
 			}
 			for i, k := range p.HostKeys {
 				verifyDoc(t, s, hostreport.NamespaceHostKey, k, got.HostKeys[i])
+			}
+			if len(got.Records) != len(p.Records) {
+				t.Fatalf("%d record signatures for %d records", len(got.Records), len(p.Records))
+			}
+			for i, r := range p.Records {
+				verifyDoc(t, s, bundle.NamespaceRevokeOwner, r, got.Records[i])
 			}
 			if row.noCert != (got.LoginCert == nil) {
 				t.Fatalf("login certificate signature is %v, and the certificate was given: %v", got.LoginCert, !row.noCert)
@@ -249,6 +273,23 @@ func TestABatchRefusesDocumentsThatAreNotWhatItsOperationSigns(t *testing.T) {
 		{name: "a key list of another policy", change: func(t *testing.T, p *Publish) { _, p.KeyList = policyOf(t, policyDoc(t, tenantB, 2)) }, want: ErrShape},
 		{name: "2 bundles for the same server", change: func(t *testing.T, p *Publish) { p.Bundles[1] = bundleFor(t, tenantA, "s1") }, want: ErrShape},
 		{name: "a login certificate that is an SSHSIG preimage", change: func(_ *testing.T, p *Publish) { p.LoginCert = sshsig.Preimage("tlmaccess-policy", []byte("m")) }, want: ErrPlainSSHSIG},
+		{name: "a record pair that carries the agent records' namespace", change: func(_ *testing.T, p *Publish) {
+			*p = withCarry(*p)
+			p.Records[1] = foreign(bundle.NamespaceRevokeAgent, p.Records[1])
+		}, want: ErrShape},
+		// The helper reads a unit that starts as a preimage as a pair, and would sign it.
+		{name: "an entry that is an SSHSIG preimage", change: func(_ *testing.T, p *Publish) {
+			*p = withCarry(*p)
+			p.Entries[0].Doc = sshsig.Preimage(bundle.NamespaceRevokeOwner, []byte("m"))
+		}, want: ErrPlainSSHSIG},
+		{name: "record pairs with no entry", text: "no entry", change: func(_ *testing.T, p *Publish) {
+			*p = withCarry(*p)
+			p.Entries = nil
+		}, want: ErrShape},
+		{name: "the dropped keys' records beside a login certificate", text: "beside a login certificate", change: func(_ *testing.T, p *Publish) {
+			*p = withCarry(*p)
+			p.LoginCert = []byte("login certificate bytes")
+		}, want: ErrShape},
 		{name: "a host key document for a server that the policy does not name", change: func(t *testing.T, p *Publish) {
 			p.HostKeys = []Document{hostKeyFor(t, tenantA, "nothere")}
 		}, want: ErrShape},
@@ -611,7 +652,7 @@ func publishAfterPair(t *testing.T, n int) Publish {
 
 func TestAPublishThatAHelperCannotReadStopsAtEverySizeAndNamesTheLimitOverIt(t *testing.T) {
 	const over = "16,777,217 bytes after the pair"
-	stops := []string{"Nothing was signed or approved", "tilism/access#561"}
+	stops := []string{"The helper refused the framing", "nothing was signed or approved", "a helper must take every kind of chunk"}
 	for _, row := range []struct {
 		name      string
 		first     bool
@@ -691,10 +732,19 @@ func TestAHelperThatDeclinesIsNeverFollowedByASingleSignature(t *testing.T) {
 		name      string
 		fault     string
 		first     bool
+		carry     func(Publish) Publish
 		want      error
 		wantCalls []string
 		wantPair  bool
 	}{
+		// The pair alone would let lapse what the owner kept, so the decline stops the publish.
+		{name: "a publish with record pairs whose extras are declined is not asked for the pair alone", fault: signertest.FaultDeclineExtras, carry: withCarry, want: ErrDeclined, wantCalls: []string{"sign-publish"}},
+		// A change whose owner keeps nothing carries only entries, and the pair alone keeps nothing from lapsing.
+		{name: "a publish with entries and no record pair whose extras are declined has its pair signed", fault: signertest.FaultDeclineExtras, carry: func(p Publish) Publish {
+			p = withCarry(p)
+			p.Records = nil
+			return p
+		}, want: ErrExtrasDeclined, wantCalls: []string{"sign-publish", "sign-publish"}, wantPair: true},
 		{name: "a first publish that the helper declines", fault: signertest.FaultDecline, first: true, want: ErrDeclined, wantCalls: []string{"sign-first-publish"}},
 		{name: "a publish with extras that is declined, and so is the pair alone", fault: signertest.FaultDecline, want: ErrDeclined, wantCalls: []string{"sign-publish", "sign-publish"}},
 		{name: "a publish whose extras are declined and whose pair is signed", fault: signertest.FaultDeclineExtras, want: ErrExtrasDeclined, wantCalls: []string{"sign-publish", "sign-publish"}, wantPair: true},
@@ -704,6 +754,9 @@ func TestAHelperThatDeclinesIsNeverFollowedByASingleSignature(t *testing.T) {
 		t.Run(row.name, func(t *testing.T) {
 			s, logPath := loadHelper(t, row.fault)
 			p := publishOf(t, 2, "s1", "s2")
+			if row.carry != nil {
+				p = row.carry(p)
+			}
 			var got Signatures
 			var err error
 			if row.first {
@@ -716,7 +769,7 @@ func TestAHelperThatDeclinesIsNeverFollowedByASingleSignature(t *testing.T) {
 			if c := batchCalls(t, logPath); !slices.Equal(c, row.wantCalls) {
 				t.Errorf("the helper was asked %q, want %q", c, row.wantCalls)
 			}
-			if (got.Policy != nil) != row.wantPair || len(got.Bundles) != 0 || got.LoginCert != nil {
+			if (got.Policy != nil) != row.wantPair || len(got.Bundles) != 0 || len(got.Records) != 0 || got.LoginCert != nil {
 				t.Errorf("got the signatures %+v, and only the pair's are wanted: %v", got, row.wantPair)
 			}
 			if row.wantPair {

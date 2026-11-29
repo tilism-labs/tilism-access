@@ -74,7 +74,7 @@ func maxGrantsOfKeys(t testing.TB, spread bool, percent, pad int, newKey func(n 
 	g := Grants{
 		Tenant: tenantA, Server: "s", Version: 2, Previous: "sha256:" + strings.Repeat("0", 64), Expires: 2_000_000_000,
 		AdminKeys: keys(".admin_keys"), ReadKeys: keys(".read_keys"), SyncKeys: keys(".sync_keys"), BreakGlass: keys(".break_glass"),
-		RoutineCA: key(), NarrowingKey: key(), RoutineCAOperator: names.OperatorCustomer, RoutineSyncHours: 1,
+		RoutineCA: key(), NarrowingKey: key(), RoutineCAOperator: names.OperatorCustomer, RoutineSyncHours: 1, ConfirmBy: 2_000_000_000,
 		AdminThreshold: 15,
 	}
 	var agents []Entry[Agent]

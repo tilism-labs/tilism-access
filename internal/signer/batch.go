@@ -38,8 +38,9 @@ var (
 	// helper's checks of the documents are what a single signature skips.
 	ErrDeclined = errors.New("signer: the helper declined the request")
 	// ErrExtrasDeclined is a publish whose pair the helper signed and whose bundles, host key documents or certificate it
-	// declined, and only the pair's signatures are returned. The helper's baseline is now the pair's version, so the
-	// caller publishes the pair and the refused documents go with the next publish.
+	// declined, and only the pair's signatures, and the records' from `sign-record`, are returned. The helper's baseline is
+	// now the pair's version, so the caller publishes the pair and the refused documents go with the next publish. A
+	// request that carried record pairs never ends in this error.
 	ErrExtrasDeclined = errors.New("signer: the helper signed the pair of a publish and declined what comes with it")
 )
 
@@ -61,8 +62,8 @@ const (
 )
 
 // Publish is what 1 owner approval covers in a publish after the first: the policy and its key list, the bundles
-// compiled from it, the host key documents it registers, and optionally the owner's login certificate. Nothing but
-// these documents is ever signed.
+// compiled from it, the host key documents it registers, the dropped keys' records, and optionally the owner's login
+// certificate. Nothing but these documents is ever signed.
 type Publish struct {
 	Policy, KeyList Document
 	// Bundles are for distinct servers of the policy, in the order the signatures come back in.
@@ -70,16 +71,25 @@ type Publish struct {
 	// HostKeys are host key documents ([hostreport.KeyDoc]) for distinct servers of the policy, in the order the
 	// signatures come back in. They go to the helper after the bundles.
 	HostKeys []Document
+	// Entries are the dropped keys' records as the coordination service served them, which the helper reads and never
+	// signs. Records are the owner records in [bundle.NamespaceRevokeOwner] that sign again what the owner keeps of them,
+	// in the order the signatures come back in.
+	Entries []Entry
+	Records []Document
+	// RecordsAlone is that the helper is sent none of the dropped keys' records, because it answered `follow` with `unknown
+	// command`, so [SignPublish] has each record signed through `sign-record` before it asks for the rest.
+	RecordsAlone bool
 	// LoginCert is the to-be-signed bytes of a certificate, which are not an SSHSIG preimage. Empty means none.
 	LoginCert []byte
 }
 
 // Signatures are what a helper signed for a batch, 1 for each document that was asked, none for any other. The
-// signatures are not verified here.
+// signatures are not verified here, and Records come from the batch or from `sign-record`.
 type Signatures struct {
 	Policy, KeyList *ssh.Signature
 	Bundles         []*ssh.Signature
 	HostKeys        []*ssh.Signature
+	Records         []*ssh.Signature
 	LoginCert       *ssh.Signature
 }
 
@@ -94,10 +104,10 @@ func SignFirstPublish(s ssh.Signer, policy, keyList Document) (Signatures, error
 	return signPublish(s, firstPublishCmd, p)
 }
 
-// SignPublish has the helper sign, under 1 approval, the policy, its key list, each bundle, each host key document and
-// the certificate of a publish after the first. [ErrExtrasDeclined] returns the pair's signatures, which the caller
-// publishes; with [ErrDeclined] or [ErrFramingRefused] nothing is signed, and with [ErrBatchUnsupported] each document
-// is signed on its own.
+// SignPublish has the helper sign, under 1 approval, the policy, its key list, each bundle, each host key document, each
+// record and the certificate of a publish after the first. [ErrExtrasDeclined] returns the pair's signatures, which the
+// caller publishes; with [ErrDeclined] or [ErrFramingRefused] nothing is signed, and with [ErrBatchUnsupported] each
+// document is signed on its own.
 func SignPublish(s ssh.Signer, p Publish) (Signatures, error) {
 	if err := checkPublish(p, false); err != nil {
 		return Signatures{}, err
@@ -106,15 +116,19 @@ func SignPublish(s ssh.Signer, p Publish) (Signatures, error) {
 }
 
 // signPublish returns the pair with [ErrExtrasDeclined] and does not drop it, because the helper's baseline has moved
-// to its version by then and the version could never be signed again.
+// to its version by then and the version could never be signed again. A request that carried record pairs stops at the
+// decline instead, because a pair published alone lets lapse what the owner kept.
 func signPublish(s ssh.Signer, sub string, p Publish) (Signatures, error) {
 	e, err := execOf(s, ErrBatchUnsupported, "signs a batch")
 	if err != nil {
 		return Signatures{}, err
 	}
-	sigs, err := e.askPublish(sub, p)
-	if !errors.Is(err, ErrDeclined) || !p.hasExtras() {
+	sent, alone, sigs, err := e.askCarrying(sub, p)
+	if !errors.Is(err, ErrDeclined) || !sent.hasExtras() {
 		return sigs, err
+	}
+	if len(sent.Records) > 0 {
+		return Signatures{}, fmt.Errorf("%w. The request carried the revocations that this change signs again, and the policy alone would let them lapse, so it was not asked for alone. Fix what the signer names and run it again, or answer n to keeping the revocations, which publishes with all of them dropped and lets them lapse", err)
 	}
 	pair, pairErr := e.askPublish(sub, Publish{Policy: p.Policy, KeyList: p.KeyList})
 	switch {
@@ -125,17 +139,33 @@ func signPublish(s ssh.Signer, sub string, p Publish) (Signatures, error) {
 	case pairErr != nil:
 		return Signatures{}, pairErr
 	}
+	pair.Records = alone
 	return pair, fmt.Errorf("%w: %s", ErrExtrasDeclined, err) //nolint:errorlint // the reason is text here: the pair was signed, so the error must not be [ErrDeclined]
 }
 
 func (p Publish) hasExtras() bool {
-	return len(p.Bundles) > 0 || len(p.HostKeys) > 0 || len(p.LoginCert) > 0
+	return len(p.Bundles) > 0 || len(p.HostKeys) > 0 || p.carries() || len(p.LoginCert) > 0
+}
+
+// carries reports whether p carries the dropped keys' records, which is 1 kind of chunk however many entries and record
+// pairs it holds.
+func (p Publish) carries() bool { return len(p.Entries) > 0 || len(p.Records) > 0 }
+
+func (p Publish) withoutCarry() Publish {
+	p.Entries, p.Records = nil, nil
+	return p
 }
 
 func (p Publish) chunks() [][]byte {
 	chunks := [][]byte{p.Policy.Data, p.Policy.Msg, p.KeyList.Data, p.KeyList.Msg}
 	for _, d := range slices.Concat(p.Bundles, p.HostKeys) {
 		chunks = append(chunks, d.Data, d.Msg)
+	}
+	for _, e := range p.Entries {
+		chunks = append(chunks, e.Doc, frameChunks(e.Sigs))
+	}
+	for _, r := range p.Records {
+		chunks = append(chunks, r.Data, r.Msg)
 	}
 	if len(p.LoginCert) > 0 {
 		chunks = append(chunks, p.LoginCert)
@@ -156,8 +186,37 @@ func (p Publish) HostCertsStdin(nonce []byte, expiry int64, tbs [][]byte) []byte
 	return frameChunks(slices.Concat([][]byte{[]byte(line)}, p.hostCertChunks(), tbs))
 }
 
+// askCarrying has each record signed through `sign-record` before it asks without the records, because a record that
+// fails then leaves the pair unsigned, and a pair that a baseline helper signed can't be signed again.
+func (s *execSigner) askCarrying(sub string, p Publish) (sent Publish, alone []*ssh.Signature, sigs Signatures, err error) {
+	if !p.carries() || (!p.RecordsAlone && afterPair(p.chunks()) <= maxAfterPair) {
+		sigs, err = s.askPublish(sub, p)
+		return p, nil, sigs, err
+	}
+	if alone, err = signEachRecord(s, p); err != nil {
+		return Publish{}, nil, Signatures{}, err
+	}
+	sent = p.withoutCarry()
+	sigs, err = s.askPublish(sub, sent)
+	sigs.Records = alone
+	return sent, alone, sigs, err
+}
+
+// signEachRecord has each record pair of p signed through [SignRecord], with the entries that its retires name as its
+// named records ([NamedRecords]). The error names the record by its place.
+func signEachRecord(s ssh.Signer, p Publish) ([]*ssh.Signature, error) {
+	sigs := make([]*ssh.Signature, len(p.Records))
+	for i, r := range p.Records {
+		var err error
+		if sigs[i], err = SignRecord(s, r, NamedRecords(r.Msg, p.Entries)); err != nil {
+			return nil, fmt.Errorf("record %d: %w", i, err)
+		}
+	}
+	return sigs, nil
+}
+
 func (s *execSigner) askPublish(sub string, p Publish) (Signatures, error) {
-	want := 2 + len(p.Bundles) + len(p.HostKeys)
+	want := 2 + len(p.Bundles) + len(p.HostKeys) + len(p.Records)
 	if len(p.LoginCert) > 0 {
 		want++
 	}
@@ -174,10 +233,12 @@ func (s *execSigner) askPublish(sub string, p Publish) (Signatures, error) {
 		return Signatures{}, err
 	}
 	firstHostKey := 2 + len(p.Bundles)
+	firstRecord := firstHostKey + len(p.HostKeys)
 	r := Signatures{
 		Policy: sigs[0], KeyList: sigs[1],
 		Bundles:  sigs[2:firstHostKey],
-		HostKeys: sigs[firstHostKey : firstHostKey+len(p.HostKeys)],
+		HostKeys: sigs[firstHostKey:firstRecord],
+		Records:  sigs[firstRecord : firstRecord+len(p.Records)],
 	}
 	if len(p.LoginCert) > 0 {
 		r.LoginCert = sigs[want-1]
@@ -198,8 +259,8 @@ func (p Publish) hostCertChunks() [][]byte {
 	return chunks
 }
 
-// maxAfterPair is how many bytes of chunks a helper takes after the pair of a `sign-host-certs` request, and after the pair
-// of the `sign-publish` that follows it, counting each chunk with its 4-byte length.
+// maxAfterPair is how many bytes of chunks a helper takes after the pair of a `sign-publish` or a `sign-host-certs`
+// request, counting each chunk with its 4-byte length.
 const maxAfterPair = 16_777_216
 
 const pairChunks = 4
@@ -342,7 +403,7 @@ func (s *execSigner) ask(sub, declined string, extras int, stdin []byte) (string
 			return "", fmt.Errorf("%w: nothing was signed or approved, and the recovery stops, because the request carries only the chunks that the call takes: %w",
 				ErrFramingRefused, err)
 		}
-		return "", fmt.Errorf("%w: %sNothing was signed or approved. From v0.2 (tilism/access#561) tilism asks again with fewer kinds of chunk: %w",
+		return "", fmt.Errorf("%w: %sThe helper refused the framing of this request, so nothing was signed or approved, and the publish stops, because a helper must take every kind of chunk of the batch: %w",
 			ErrFramingRefused, sizeNote(extras), err)
 	}
 	return "", err

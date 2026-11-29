@@ -4,8 +4,9 @@
 //!
 //! The headlines come in revocation.md's order. The floor's headline comes first when the request passes the floor
 //! after the pair, then the count headline when more than 16 entries regain or may regain, then 1 line that joins the
-//! headline of each such entry with `; `, then the count of what the pairs keep. Each is 1 line, because every text of
-//! a description is printable ASCII.
+//! headline of each such entry with `; `, then each "loses ... again" line of a retire of an agent or delegated record
+//! on a line of its own, which the count headline does not count, then the count of what the pairs keep. Each is 1
+//! line, because every text of a description is printable ASCII.
 //!
 //! An item lapses where it acted under head and no pair keeps it, matched as `carry::check` matches a pair's item. The
 //! describer judges what acted by the plan of `carry::checked`, and expiry by the context's clock, which only filters
@@ -141,6 +142,7 @@ pub(super) fn describe(request: &Request<'_, '_>) -> Carried {
     let describer = Describer::new(request);
     let records = describer.in_request_order();
     let mut headlines = Vec::new();
+    let mut freed = Vec::new();
     let mut tally = Tally::default();
     let mut change = Vec::new();
     let mut details = Vec::new();
@@ -174,6 +176,8 @@ pub(super) fn describe(request: &Request<'_, '_>) -> Carried {
             }
         }
         headlines.extend(regains.into_iter().flatten());
+        let freeing = retires.iter().filter(|retire| retire.ends_a_room_record());
+        freed.extend(freeing.flat_map(|retire| loses_again(retire, request.now)));
         change.push(listing(record, &entries, &retires, request.now));
         details.push(detail(record, entries.len(), retires.len()));
     }
@@ -184,6 +188,11 @@ pub(super) fn describe(request: &Request<'_, '_>) -> Carried {
     if !headlines.is_empty() {
         lines.push(Text::join([joined("; ", headlines), Text::fixed(".")]));
     }
+    lines.extend(
+        freed
+            .into_iter()
+            .map(|line| Text::join([line, Text::fixed(".")])),
+    );
     lines.extend(describer.count_sentence(&counts));
     change.extend(describer.dropped_roles());
     change.extend(describer.owner_room());
@@ -671,19 +680,8 @@ fn listing<'a>(
             status(item),
             Text::fixed("."),
         ]));
-        let ended = retire.target.filter(|_| item.gives_back());
-        let given_back = ended.iter().flat_map(|target| &target.record.add);
-        let on = item.reach().line();
-        for entry in given_back.filter(|entry| counts(now, &entry.shape)) {
-            let (who, what) = who_and_what(&entry.shape);
-            sentences.push(Text::join([
-                who,
-                Text::fixed(" loses "),
-                what,
-                Text::fixed(" again on "),
-                on.clone(),
-                Text::fixed("."),
-            ]));
+        for line in loses_again(retire, now) {
+            sentences.push(Text::join([line, Text::fixed(".")]));
         }
     }
     for (by, servers) in skipped_by(&record.skipped) {
@@ -706,6 +704,27 @@ fn listing<'a>(
         ]));
     }
     joined(" ", sentences)
+}
+
+/// The "<who> loses <what> again on <servers>" line, with no full stop, of each entry of `retire`'s target that it gives
+/// back and that still counts at the clock `now`. A retire gives nothing back unless it acted under head and stops.
+fn loses_again(retire: &Retire<'_, '_>, now: i64) -> Vec<Text> {
+    let ended = retire.target.filter(|_| retire.item.gives_back());
+    let given_back = ended.iter().flat_map(|target| &target.record.add);
+    let on = retire.item.reach().line();
+    given_back
+        .filter(|entry| counts(now, &entry.shape))
+        .map(|entry| {
+            let (who, what) = who_and_what(&entry.shape);
+            Text::join([
+                who,
+                Text::fixed(" loses "),
+                what,
+                Text::fixed(" again on "),
+                on.clone(),
+            ])
+        })
+        .collect()
 }
 
 /// The servers where step 1 skips a record, for each retire that ends it there (`None` where head's walk does), in the
@@ -746,6 +765,17 @@ struct Retire<'r, 'a> {
     id: &'a str,
     target: Option<&'a Held>,
     item: Item<'r, 'a>,
+}
+
+impl Retire<'_, '_> {
+    /// Whether its target is a record of an agent or a delegation. A retire of one frees the room of a dropped key's
+    /// records at the coordinator (revocation.md, "The agent and delegated rooms"), so when it lapses the owner has to
+    /// see it among the headlines and sign it again, which a retire of any other record does not need.
+    fn ends_a_room_record(&self) -> bool {
+        self.target.is_some_and(|target| {
+            matches!(target.record.role, HeldRole::Agent | HeldRole::Delegated(_))
+        })
+    }
 }
 
 /// How next's document of 1 server counts a record of case 2: its judge, and the signatures by keys of next that it

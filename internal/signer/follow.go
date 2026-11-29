@@ -55,8 +55,8 @@ const (
 	maxFollowSig      = 16_384
 )
 
-// Entry is a signed document as `follow` carries it: the document's bytes exactly as they were signed, and its armored
-// SSHSIG signatures.
+// Entry is a signed document as `follow` and `sign-publish` carry it: the document's bytes exactly as they were signed, and
+// its armored SSHSIG signatures.
 type Entry struct {
 	Doc  []byte
 	Sigs [][]byte

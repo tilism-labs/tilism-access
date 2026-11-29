@@ -142,7 +142,7 @@ func entriesAtTheCap(t *testing.T, limit int) []Target {
 	return append(es, packEntry(len(es)))
 }
 
-func TestPackCarryFillsEachRecordToTheByteCap(t *testing.T) {
+func TestPackCarryFillsEachEntryRecordToTheByteCapAndEachRetireRecordTo256(t *testing.T) {
 	limit := limitsFor(KindRevokeOwner).MaxBytes
 	perRecord := retiresFit(t, limit)
 	retires := func(n int) []RetireVerdict {
@@ -168,9 +168,8 @@ func TestPackCarryFillsEachRecordToTheByteCap(t *testing.T) {
 	}{
 		{"entries that fit 1 record", packEntries(3), 0, 1, 3},
 		{"entries whose first record ends at the cap to the byte", entriesAtTheCap(t, limit), 0, 2, len(entriesAtTheCap(t, limit)) - 1},
-		{"retires that fill 1 record exactly", nil, perRecord, 1, perRecord},
-		{"retires that pass the cap by 1", nil, perRecord + 1, 2, perRecord},
-		{"retires past 880, long before the 1,000 that a record may hold", nil, 2*perRecord + 1, 3, perRecord},
+		{"the 256 retires that 1 sign-record names", nil, maxGroupIDs, 1, maxGroupIDs},
+		{"retires past 256, which the byte cap would still take in 1 record", nil, maxGroupIDs + 1, 2, maxGroupIDs},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			d := DroppedRecord{ID: otherID, Role: "owner", Scope: "tenant", Judged: serverNames("s1"), Entries: entries(row.entries), Retires: retires(row.retires)}
@@ -188,7 +187,7 @@ func TestPackCarryFillsEachRecordToTheByteCap(t *testing.T) {
 			}
 		})
 	}
-	if perRecord >= maxRecordEntries {
-		t.Errorf("%d retires fit a record, so the byte cap does not bind before the cap of %d entries", perRecord, maxRecordEntries)
+	if perRecord <= maxGroupIDs {
+		t.Errorf("%d retires fit a record, so the byte cap and not the 256 of sign-record binds the retire rows", perRecord)
 	}
 }

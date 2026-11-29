@@ -472,12 +472,27 @@ func (a Admin) askSignerKind(in *bufio.Reader, m menu) (string, error) {
 // for a recovery key.
 func (a Admin) checkLabel(label string) error {
 	switch {
-	case slices.Contains(recoveryLabels[:], label):
+	case LabelAllowed(label):
+		return nil
+	case isRecoveryLabel(label):
 		return fmt.Errorf("%s is the name of one of your recovery keys, and this key needs another. Run %s again", label, a.command)
-	case !names.ValidAccount(label):
-		return fmt.Errorf("a key name starts with a lower-case letter or _ and has up to 32 letters, digits, - and _, and %q is not one. Run %s again", label, a.command)
 	}
-	return nil
+	return fmt.Errorf("a key name starts with a lower-case letter or _ and has up to 32 letters, digits, - and _, and %q is not one. Run %s again", label, a.command)
+}
+
+// LabelAllowed reports whether label is a name that the person may give a key, the 1 rule of every command that takes
+// one.
+func LabelAllowed(label string) bool {
+	return !isRecoveryLabel(label) && names.ValidAccount(label)
+}
+
+func isRecoveryLabel(label string) bool { return slices.Contains(recoveryLabels[:], label) }
+
+// ReadPublicKeyFile reads the 1 public key that file holds: a regular file that is no link, with exactly 1 key line that a
+// policy can hold. Its error names the path.
+func ReadPublicKeyFile(file string) (ssh.PublicKey, error) {
+	_, pub, err := readPublicFile(file)
+	return pub, err
 }
 
 func (a Admin) askLabel(in *bufio.Reader) (string, error) {

@@ -34,8 +34,9 @@ const NEVER_SIGNED: &str = "a namespace that this helper never signs";
 /// Every case of the bundle family that is not in the namespace `tlmaccess-grants`, by case ID, and why this reader
 /// does not run it. The test below fails for a case that is neither run nor listed, and for a listed case that is not
 /// in the manifest or is a grants case.
-const NOT_RUN: [(&str, &str); 27] = [
+const NOT_RUN: [(&str, &str); 28] = [
     ("grants-delegated-accept-base", NEVER_SIGNED),
+    ("grants-delegated-refuse-confirm-by", NEVER_SIGNED),
     ("grants-refuse-unknown-namespace", NEVER_SIGNED),
     ("revoke-agent-accept", READ_BY_REVOCATION),
     ("revoke-delegated-accept", NEVER_SIGNED),
@@ -253,10 +254,10 @@ impl Draft {
         ]))
     }
 
-    /// A document that writes every field but `routine_ca_operator` and `host_cert_keep`, whose routine CA the vendor
-    /// holds. The accounts and the delegations are laid out so that each rule of the table below has its own cause: the
-    /// delegation `bot` signs documents and has the delegated principals, `ci` signs certificates and has the bounded
-    /// line, and no role gives `deploy`, `logs` or the 2 accounts that the document names root.
+    /// A document that writes every field but `confirm_by`, `routine_ca_operator` and `host_cert_keep`, whose routine
+    /// CA the vendor holds. The accounts and the delegations are laid out so that each rule of the table below has its
+    /// own cause: the delegation `bot` signs documents and has the delegated principals, `ci` signs certificates and
+    /// has the bounded line, and no role gives `deploy`, `logs` or the 2 accounts that the document names root.
     fn full() -> Self {
         let fields = [
             ("accounts", ACCOUNTS.to_owned()),
@@ -503,6 +504,7 @@ fn refusals() -> Vec<Refusal> {
         ("server", "a server with an upper-case letter", full().with("server", quoted("S2")), Name),
         ("previous", "a previous that is not a hash", full().with("previous", quoted("sha256:ABC")), Invalid),
         ("expires", "an expiry of 0", full().with("expires", "0"), Invalid),
+        ("confirm_by", "a confirm_by before 1970", full().with("confirm_by", "-1"), Invalid),
         // The keys.
         ("read_keys", "a read key that is an admin key", full().edit("read_keys", "<k3>", "<k1>"), Key),
         ("agents.keys", "an agent's key that is an admin key", full().edit("agents", "<k4>", "<k1>"), Key),
@@ -980,7 +982,8 @@ const CORPUS_REFUSALS: [(&str, &str); 5] = [
 ];
 
 /// The cases of the corpus that accept a field, which no row of the table writes.
-const CORPUS_ACCEPTS: [&str; 2] = [
+const CORPUS_ACCEPTS: [&str; 3] = [
+    "grants-accept-confirm-by",
     "grants-accept-customer-run-routine-ca",
     "grants-accept-host-cert-keep",
 ];

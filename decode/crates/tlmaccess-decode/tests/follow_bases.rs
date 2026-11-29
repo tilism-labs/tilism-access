@@ -642,6 +642,37 @@ fn a_delegated_entry_is_held_to_the_document_before_it_and_to_its_delegation() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// An edit that gives a document the owner's `confirm_by`, which the owner document before the delegated one has.
+const CONFIRM_BY: (&str, &str) = (
+    r#""delegations":"#,
+    r#""confirm_by":1900000000,"delegations":"#,
+);
+
+#[test]
+fn a_delegated_entry_may_lack_the_confirm_by_of_the_owner_document_but_not_have_one() {
+    let world = World::new();
+    let baseline = world.baseline();
+    let g1 = world.owner(&[CONFIRM_BY]);
+    for (name, changes, passes) in [
+        ("a document with none", &[][..], true),
+        ("a document with the owner's own", &[CONFIRM_BY][..], false),
+    ] {
+        let d2 = world.delegated(&g1, 3, changes);
+        let request = [
+            signed(GRANTS, &g1, &[&world.a, &world.b]),
+            signed(DELEGATED, &d2, &[&world.c1, &world.c2]),
+        ]
+        .concat();
+        let followed = follow(Some(&baseline), &request, &accepting);
+        let want = if passes {
+            vec![("s2".to_owned(), 3, true)]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(bases(&followed), want, "{name}");
+    }
+}
+
 #[test]
 fn a_delegated_signature_that_ssh_keygen_refuses_or_cannot_judge_gives_no_base() {
     let world = World::new();

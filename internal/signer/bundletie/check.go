@@ -27,7 +27,8 @@ func CheckOfPolicy(doc policydoc.Doc, what, tenant, server string) error {
 }
 
 // Check holds the grants document g to be the policy's: its tenant, its server and every field that the compile writes into it
-// from the policy, so a value that the owner never approved is [ErrShape].
+// from the policy, so a value that the owner never approved is [ErrShape]. `confirm_by` is not tied, since one that a
+// compromised `tilism` sets can only make a host revert a widening that nobody confirms.
 func Check(doc policydoc.Doc, g bundle.Grants) error {
 	if err := CheckOfPolicy(doc, "a bundle", g.Tenant, g.Server); err != nil {
 		return err
