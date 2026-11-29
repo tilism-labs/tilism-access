@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"log/slog"
 	"os"
 
 	"connectrpc.com/connect/v2"
@@ -19,21 +18,24 @@ import (
 	"github.com/tilism-labs/tilism-access/pkg/proto/hostsync/v1/hostsyncv1connect"
 )
 
+// heldPolicy is the record in outbox/policy.json, and false when there is none, so that a host with no delegation makes
+// no call about one. A record that does not read is logged, and asks for nothing either.
+func (s *syncd) heldPolicy() (spool.PolicyHeld, bool) {
+	h, err := s.side.PolicyHeld()
+	if errors.Is(err, os.ErrNotExist) {
+		return spool.PolicyHeld{}, false
+	}
+	if err != nil {
+		s.Log.Warn("outbox/policy.json does not read, so sync asks for no policy and lists no pending requests", "err", logText(err))
+		return spool.PolicyHeld{}, false
+	}
+	return h, true
+}
+
 // policy asks the coordinator for what apply's follower needs next and stages the answer in b, outside the grants
 // files' caps. Nothing here is verified, since apply's follower checks every document, and a failing coordinator backs
 // this step off and never fails the round.
-func (s *syncd) policy(ctx context.Context, api hostsyncv1connect.HostSyncServiceClient, b *batch) {
-	if ctx.Err() != nil {
-		return
-	}
-	h, err := s.side.PolicyHeld()
-	if errors.Is(err, os.ErrNotExist) {
-		return
-	}
-	if err != nil {
-		s.Log.Warn("outbox/policy.json does not read, so sync asks for no policy", "err", logText(err))
-		return
-	}
+func (s *syncd) policy(ctx context.Context, api hostsyncv1connect.HostSyncServiceClient, b *batch, h spool.PolicyHeld) {
 	s.retry("policy", func() error { return s.askPolicy(ctx, api, b, h) })
 }
 
@@ -52,10 +54,6 @@ func (s *syncd) askPolicy(ctx context.Context, api hostsyncv1connect.HostSyncSer
 		if coordinatorSaid(err, connect.CodeNotFound) {
 			marker = wire.Envelope{Gone: true}
 			break
-		}
-		if coordinatorSaid(err, connect.CodeUnimplemented) {
-			s.noDelegation(ctx)
-			return nil
 		}
 		if err != nil {
 			return err
@@ -92,14 +90,6 @@ func (s *syncd) getPolicy(ctx context.Context, api hostsyncv1connect.HostSyncSer
 	return api.GetPolicy(cctx, req)
 }
 
-func (s *syncd) noDelegation(ctx context.Context) {
-	level := slog.LevelDebug
-	if !s.noDelegationSeen {
-		level, s.noDelegationSeen = slog.LevelInfo, true
-	}
-	s.Log.Log(ctx, level, "the coordinator serves no host delegation")
-}
-
 // addPolicyFile stages the policy file e, and reports false with nothing staged for a document that sync delivered since
 // the applied report last changed or resendAfter ago. The ID holds forked, so that the bytes that apply read as a fork's
 // evidence are sent again once it asks for them as the held version's file.
@@ -128,9 +118,9 @@ func (s *syncd) addMarker(b *batch, h spool.PolicyHeld, m wire.Envelope) error {
 	return err
 }
 
-// stagePolicy stages e through addPolicy, and says why not when the batch has no room.
+// stagePolicy stages e through addOutside, and says why not when the batch has no room.
 func (s *syncd) stagePolicy(b *batch, e wire.Envelope, id string) (bool, error) {
-	ok, err := b.addPolicy(e, id)
+	ok, err := b.addOutside(e, id)
 	if err == nil && !ok {
 		err = fmt.Errorf("syncd: the round already holds the most %s files that apply's second pass reads", e.Kind)
 	}

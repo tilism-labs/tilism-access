@@ -33,6 +33,11 @@ func TestCheckChainHoldsADocumentToTheAppliedHeadAndItsOwnerSigners(t *testing.T
 	head := applied.Head()
 	asDelegated := head
 	asDelegated.Delegated, asDelegated.Version, asDelegated.Previous, asDelegated.Hash = true, 3, head.Hash, "sha256:"+zeros(63)+"d"
+	inRun := func(version uint64) Head {
+		h := asDelegated
+		h.Version = version
+		return h
+	}
 	next := func(version uint64, previous string, edit func(*Grants)) Grants {
 		g := baseGrants()
 		g.Version, g.Previous = version, previous
@@ -60,15 +65,16 @@ func TestCheckChainHoldsADocumentToTheAppliedHeadAndItsOwnerSigners(t *testing.T
 	const owner, delegated = NamespaceGrants, NamespaceGrantsDelegated
 	const recoverySigns, noneSigns = 1, 2
 	for _, row := range []struct {
-		name      string
-		head      Head
-		namespace string
-		doc       Grants
-		signers   []int
-		replaced  bool
-		want      error
-		count2    int
-		replaces  bool
+		name                    string
+		head                    Head
+		namespace               string
+		doc                     Grants
+		signers                 []int
+		replaced                bool
+		want                    error
+		count2                  int
+		replaces                bool
+		ownerVersion, wantOwner uint64
 	}{
 		{name: "an owner document that follows", head: head, namespace: owner, doc: next(3, head.Hash, nil), signers: []int{1, 2}},
 		{name: "an owner step of 1,000", head: head, namespace: owner, doc: next(1002, head.Hash, nil), signers: []int{1, 2}},
@@ -103,10 +109,21 @@ func TestCheckChainHoldsADocumentToTheAppliedHeadAndItsOwnerSigners(t *testing.T
 		{name: "a document that an owner replaced", head: head, namespace: delegated, doc: next(3, head.Hash, nil), signers: []int{8, 9}, replaced: true, want: ErrReplaced},
 		{name: "an owner document at the version of an applied owner one", head: head, namespace: owner, doc: next(2, head.Previous, nil), signers: []int{1, 2}, want: ErrStale},
 		{name: "an owner document with the previous and version of an applied delegated one", head: asDelegated, namespace: owner,
-			doc: next(3, head.Hash, nil), signers: []int{1, 2}, replaces: true},
+			doc: next(3, head.Hash, nil), signers: []int{1, 2}, replaces: true, wantOwner: 3},
 		{name: "the same, with 1 signer", head: asDelegated, namespace: owner, doc: next(3, head.Hash, nil), signers: []int{1}, want: ErrQuorum},
 		{name: "a delegated document at the version of an applied delegated one", head: asDelegated, namespace: delegated,
 			doc: next(3, head.Hash, nil), signers: []int{8, 9}, want: ErrStale},
+
+		{name: "a delegated document that is the 64th of its run", head: inRun(66), namespace: delegated,
+			doc: next(67, inRun(66).Hash, nil), signers: []int{8, 9}, ownerVersion: 3, wantOwner: 3},
+		{name: "a delegated document that would be the 65th of its run", head: inRun(67), namespace: delegated,
+			doc: next(68, inRun(67).Hash, nil), signers: []int{8, 9}, ownerVersion: 3, want: ErrStep},
+		{name: "a delegated document after a delegated head with no owner version", head: asDelegated, namespace: delegated,
+			doc: next(4, asDelegated.Hash, nil), signers: []int{8, 9}, want: ErrInvalid},
+		{name: "a delegated document after a delegated head with an owner version at its own", head: asDelegated, namespace: delegated,
+			doc: next(4, asDelegated.Hash, nil), signers: []int{8, 9}, ownerVersion: 3, want: ErrInvalid},
+		{name: "an owner document after a run of 64, which ends it", head: inRun(67), namespace: owner,
+			doc: next(68, inRun(67).Hash, nil), signers: []int{1, 2}, ownerVersion: 3, wantOwner: 68},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			p := signedGrants(t, row.namespace, row.doc, row.signers...)
@@ -114,7 +131,7 @@ func TestCheckChainHoldsADocumentToTheAppliedHeadAndItsOwnerSigners(t *testing.T
 			if row.replaced {
 				replaced = []string{p.Hash()}
 			}
-			step, err := checkChain(row.head, p, replaced)
+			step, err := checkChain(Current{Head: row.head, OwnerVersion: row.ownerVersion}, p, replaced)
 			if !errors.Is(err, row.want) {
 				t.Fatalf("checkChain = %v; want %v", err, row.want)
 			}
@@ -128,6 +145,9 @@ func TestCheckChainHoldsADocumentToTheAppliedHeadAndItsOwnerSigners(t *testing.T
 			if want := map[bool]string{true: row.head.Hash}[row.replaces]; err == nil && step.Replaces != want {
 				t.Errorf("Step.Replaces = %q; want %q", step.Replaces, want)
 			}
+			if err == nil && row.wantOwner != 0 && step.OwnerVersion != row.wantOwner {
+				t.Errorf("Step.OwnerVersion = %d; want %d", step.OwnerVersion, row.wantOwner)
+			}
 		})
 	}
 	t.Run("a revocation record", func(t *testing.T) {
@@ -136,7 +156,7 @@ func TestCheckChainHoldsADocumentToTheAppliedHeadAndItsOwnerSigners(t *testing.T
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := checkChain(head, p, nil); !errors.Is(err, ErrInvalid) {
+		if _, err := checkChain(Current{Head: head}, p, nil); !errors.Is(err, ErrInvalid) {
 			t.Errorf("checkChain = %v; want ErrInvalid", err)
 		}
 	})

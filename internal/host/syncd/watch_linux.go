@@ -5,14 +5,13 @@ import (
 	"encoding/binary"
 	"log/slog"
 	"os"
+	"slices"
 	"time"
 
 	"golang.org/x/sys/unix"
-
-	"github.com/tilism-labs/tilism-access/internal/host/spool"
 )
 
-// watchMask is a rename into the outbox, which is how apply puts applied.json in place, and the outbox itself moving
+// watchMask is a rename into the outbox, which is how apply puts applied.json and approvals.json in place, and the outbox itself moving
 // or going, after which the round's Refresh finds the new one and rearm watches it.
 const watchMask = unix.IN_MOVED_TO | unix.IN_MOVE_SELF | unix.IN_DELETE_SELF
 
@@ -54,7 +53,7 @@ func newWatch(dir string, interval time.Duration, log *slog.Logger) *watch {
 	return w
 }
 
-// wakes says whether a read of inotify events holds one that sync wakes for: applied.json renamed in, or an event about
+// wakes says whether a read of inotify events holds one that sync wakes for: a watched file renamed in, or an event about
 // the outbox itself, IN_IGNORED included.
 func wakes(b []byte) bool {
 	for len(b) >= unix.SizeofInotifyEvent {
@@ -68,7 +67,7 @@ func wakes(b []byte) bool {
 			name = name[:i]
 		}
 		if mask&(unix.IN_MOVE_SELF|unix.IN_DELETE_SELF|unix.IN_IGNORED|unix.IN_Q_OVERFLOW) != 0 ||
-			(mask&unix.IN_MOVED_TO != 0 && string(name) == spool.AppliedName) {
+			(mask&unix.IN_MOVED_TO != 0 && slices.Contains(watched[:], string(name))) {
 			return true
 		}
 		b = b[unix.SizeofInotifyEvent+n:]

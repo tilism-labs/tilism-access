@@ -12,8 +12,8 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/host/spool"
 )
 
-// watch wakes sync when apply may have put a new outbox/applied.json in place. c holds at most 1 wake, because a round
-// reads the report again whatever woke it.
+// watch wakes sync when apply may have put a new outbox file of [watched] in place. c holds at most 1 wake, because a
+// round reads them again whatever woke it.
 type watch struct {
 	c     chan struct{}
 	stop  chan struct{}
@@ -40,8 +40,12 @@ func (w *watch) close() {
 	w.done()
 }
 
-// newPoll is the watch where the kernel gives none: it wakes on any change of the inode, size or mtime of applied.json.
-// Apply replaces the file by rename, so every new report has a new inode.
+// watched are the outbox files that wake sync when apply puts a new one in place: the applied report, which starts a round
+// of Fetch, and approvals.json, whose certificates an agent is waiting for.
+var watched = [...]string{spool.AppliedName, spool.ApprovalsName}
+
+// newPoll is the watch where the kernel gives none: it wakes on any change of the inode, size or mtime of a watched file.
+// Apply replaces each by rename, so every new file has a new inode.
 func newPoll(dir string, interval time.Duration) *watch {
 	w := &watch{c: make(chan struct{}, 1), stop: make(chan struct{}), done: func() {}}
 	w.poll(dir, interval)
@@ -50,8 +54,13 @@ func newPoll(dir string, interval time.Duration) *watch {
 
 func (w *watch) poll(dir string, interval time.Duration) {
 	w.rearm = func() {}
-	name := filepath.Join(dir, spool.AppliedName)
-	last := statOf(name) // before poll returns, so a report written after it always wakes
+	statAll := func() (all [len(watched)]fileStat) {
+		for i, name := range watched {
+			all[i] = statOf(filepath.Join(dir, name))
+		}
+		return all
+	}
+	last := statAll() // before poll returns, so a file written after it always wakes
 	go func() {
 		t := time.NewTicker(interval)
 		defer t.Stop()
@@ -61,7 +70,7 @@ func (w *watch) poll(dir string, interval time.Duration) {
 				return
 			case <-t.C:
 			}
-			if now := statOf(name); now != last {
+			if now := statAll(); now != last {
 				last = now
 				w.wake()
 			}

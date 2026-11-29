@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -33,6 +34,7 @@ import (
 	"github.com/tilism-labs/tilism-access/pkg/hostreport"
 	hostsyncv1 "github.com/tilism-labs/tilism-access/pkg/proto/hostsync/v1"
 	"github.com/tilism-labs/tilism-access/pkg/proto/hostsync/v1/hostsyncv1connect"
+	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
 	"github.com/tilism-labs/tilism-access/pkg/proto/wire"
 	"github.com/tilism-labs/tilism-access/pkg/svc"
 )
@@ -146,6 +148,7 @@ func (f *fixture) drainAlways() {
 			case <-time.After(5 * time.Millisecond):
 			}
 			_, _ = f.apply.Drain(build)
+			_, _ = f.apply.DrainRequests(build)
 		}
 	}()
 	f.t.Cleanup(func() {
@@ -234,18 +237,21 @@ type coordinator struct {
 	hostsyncv1connect.UnimplementedHostSyncServiceHandler
 	url, pin string
 
-	mu        sync.Mutex
-	fetches   []*hostsyncv1.FetchRequest
-	starts    []time.Time
-	posts     []string
-	keys      []ed25519.PublicKey
-	tenants   []string
-	fetch     func(ctx context.Context, req *hostsyncv1.FetchRequest) (*hostsyncv1.FetchResponse, error)
-	post      func(what string) error
-	verdicts  func(what string) []hostsyncv1.RecordVerdict
-	policies  []*hostsyncv1.HostSyncServiceGetPolicyRequest
-	getPolicy func(ctx context.Context, req *hostsyncv1.HostSyncServiceGetPolicyRequest) (*hostsyncv1.HostSyncServiceGetPolicyResponse, error)
-	garble    bool
+	mu          sync.Mutex
+	fetches     []*hostsyncv1.FetchRequest
+	starts      []time.Time
+	posts       []string
+	keys        []ed25519.PublicKey
+	tenants     []string
+	fetch       func(ctx context.Context, req *hostsyncv1.FetchRequest) (*hostsyncv1.FetchResponse, error)
+	post        func(what string) error
+	verdicts    func(what string) []hostsyncv1.RecordVerdict
+	policies    []*hostsyncv1.HostSyncServiceGetPolicyRequest
+	getPolicy   func(ctx context.Context, req *hostsyncv1.HostSyncServiceGetPolicyRequest) (*hostsyncv1.HostSyncServiceGetPolicyResponse, error)
+	listings    []*hostsyncv1.HostSyncServiceListPendingRequest
+	listPending func(ctx context.Context, req *hostsyncv1.HostSyncServiceListPendingRequest) (*hostsyncv1.HostSyncServiceListPendingResponse, error)
+	approve     func(ctx context.Context, req *hostsyncv1.HostSyncServiceApproveRequest) (*hostsyncv1.HostSyncServiceApproveResponse, error)
+	garble      bool
 }
 
 var errUndecodable = errors.New("answer with bytes that do not decode")
@@ -337,6 +343,41 @@ func (c *coordinator) policyRequests() []*hostsyncv1.HostSyncServiceGetPolicyReq
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return append([]*hostsyncv1.HostSyncServiceGetPolicyRequest(nil), c.policies...)
+}
+
+func (c *coordinator) ListPending(ctx context.Context, req *hostsyncv1.HostSyncServiceListPendingRequest) (*hostsyncv1.HostSyncServiceListPendingResponse, error) {
+	c.mu.Lock()
+	c.listings = append(c.listings, proto.Clone(req).(*hostsyncv1.HostSyncServiceListPendingRequest)) //nolint:forcetypeassert // Clone keeps the type
+	answer := c.listPending
+	c.mu.Unlock()
+	if answer == nil {
+		return &hostsyncv1.HostSyncServiceListPendingResponse{}, nil
+	}
+	return answer(ctx, req)
+}
+
+func (c *coordinator) Approve(ctx context.Context, req *hostsyncv1.HostSyncServiceApproveRequest) (*hostsyncv1.HostSyncServiceApproveResponse, error) {
+	c.mu.Lock()
+	answer := c.approve
+	c.mu.Unlock()
+	if err := c.posted("approval " + req.GetId()); err != nil {
+		return nil, err
+	}
+	if answer == nil {
+		return &hostsyncv1.HostSyncServiceApproveResponse{Verdict: ownerv1.UploadVerdict_UPLOAD_VERDICT_STORED}, nil
+	}
+	return answer(ctx, req)
+}
+
+func (c *coordinator) listingRequests() []*hostsyncv1.HostSyncServiceListPendingRequest {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]*hostsyncv1.HostSyncServiceListPendingRequest(nil), c.listings...)
+}
+
+func (c *coordinator) approvals() int {
+	_, _, posts := c.seen()
+	return len(slices.DeleteFunc(posts, func(p string) bool { return !strings.HasPrefix(p, "approval ") }))
 }
 
 func (c *coordinator) Report(_ context.Context, req *hostsyncv1.ReportRequest) (*hostsyncv1.ReportResponse, error) {

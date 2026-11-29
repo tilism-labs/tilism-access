@@ -65,6 +65,20 @@ func TestCheckRunPassesARunWhoseDelegationHasLapsed(t *testing.T) {
 	}
 }
 
+func TestCheckRunHoldsEachDelegatedDocumentToTheOwnerDocumentThatStartedTheRun(t *testing.T) {
+	owner, first := runDocs(t, nil)
+	g, _ := first.Grants()
+	g.Version, g.Previous = g.Version+1, first.Hash()
+	second := signedGrants(t, NamespaceGrantsDelegated, g, 8, 9)
+	base, err := CheckRun(tenantA, pubs(1, 2), 2, []Parsed{owner, first, second})
+	if err != nil {
+		t.Fatalf("CheckRun = %v; want a pass for a second delegated document, whose check needs the owner version of the run", err)
+	}
+	if base.Version != g.Version {
+		t.Errorf("the base is version %d; want the run's last document, version %d", base.Version, g.Version)
+	}
+}
+
 func TestCheckRunRefusesInputThatIsNoRun(t *testing.T) {
 	owner, _ := runDocs(t, nil)
 	later, _ := runDocs(t, nil)

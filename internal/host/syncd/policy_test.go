@@ -64,7 +64,11 @@ func (f *fixture) drained() []wire.Envelope {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	return append(first.Items, second.Items...)
+	third, err := f.apply.DrainRequests(build)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return slices.Concat(first.Items, second.Items, third.Items)
 }
 
 func (f *fixture) delivered() []string {
@@ -98,21 +102,6 @@ func describeAsks(reqs []*hostsyncv1.HostSyncServiceGetPolicyRequest) []string {
 		}
 	}
 	return out
-}
-
-func TestARoundWithNoPolicyJSONAsksNoGetPolicy(t *testing.T) {
-	f := newFixture(t)
-	k := newCoordinator(t)
-	k.getPolicy = policyChain{head: 8, versions: []uint64{7, 8}}.answer
-	f.point(k)
-	f.report("")
-	s, w := f.start()
-	if _, err := s.round(t.Context(), w); err != nil {
-		t.Fatal(err)
-	}
-	if n := len(k.policyRequests()); n != 0 {
-		t.Errorf("GetPolicy was called %d times; want 0", n)
-	}
 }
 
 func TestTheRoundAsksGetPolicyForWhatApplyHolds(t *testing.T) {
@@ -198,6 +187,7 @@ func TestPolicyFilesStageOutsideTheGrantsBudget(t *testing.T) {
 				return c.answer(calls, req), nil
 			}
 			k.getPolicy = policyChain{8, []uint64{7, 8}}.answer
+			k.listPending = listing(1)
 			f.point(k)
 			f.report("")
 			f.held(spool.PolicyHeld{Version: 7})
@@ -207,7 +197,7 @@ func TestPolicyFilesStageOutsideTheGrantsBudget(t *testing.T) {
 			}
 			got := f.delivered()
 			rest := slices.DeleteFunc(slices.Clone(got), func(l string) bool { return l == "grants" || l == "revocation" })
-			if want := []string{"marker 8", "policy 7", "policy 8"}; len(got)-len(rest) != c.grants || !slices.Equal(rest, want) {
+			if want := []string{"marker 8", "policy 7", "policy 8", "request"}; len(got)-len(rest) != c.grants || !slices.Equal(rest, want) {
 				t.Errorf("staged %d grants and %q; want %d and %q", len(got)-len(rest), rest, c.grants, want)
 			}
 		})
@@ -219,22 +209,18 @@ func TestAGetPolicyFailureStagesNoPolicyAndKeepsTheGrants(t *testing.T) {
 		name   string
 		answer func(context.Context, *hostsyncv1.HostSyncServiceGetPolicyRequest) (*hostsyncv1.HostSyncServiceGetPolicyResponse, error)
 		call   time.Duration
-		calls  int
-		said   string
-		times  int
 	}{
-		{"unimplemented", nil, 0, 2, "serves no host delegation", 1},
 		{"internal", func(context.Context, *hostsyncv1.HostSyncServiceGetPolicyRequest) (*hostsyncv1.HostSyncServiceGetPolicyResponse, error) {
 			return nil, failWith(connect.CodeInternal)
-		}, 0, 1, "", 0},
+		}, 0},
 		{"a call timeout", func(ctx context.Context, _ *hostsyncv1.HostSyncServiceGetPolicyRequest) (*hostsyncv1.HostSyncServiceGetPolicyResponse, error) {
 			<-ctx.Done()
 			return nil, ctx.Err()
-		}, 300 * time.Millisecond, 1, "", 0},
+		}, 300 * time.Millisecond},
 		{"a document over the cap", func(context.Context, *hostsyncv1.HostSyncServiceGetPolicyRequest) (*hostsyncv1.HostSyncServiceGetPolicyResponse, error) {
 			doc := &commonv1.Entry{Object: make([]byte, commonv1.MaxGrantsObject+1)}
 			return &hostsyncv1.HostSyncServiceGetPolicyResponse{Head: 7, Policy: doc}, nil
-		}, 0, 1, "", 0},
+		}, 0},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -251,8 +237,6 @@ func TestAGetPolicyFailureStagesNoPolicyAndKeepsTheGrants(t *testing.T) {
 			f.report("")
 			f.held(spool.PolicyHeld{Version: 7, Hash: policyHash(policyDoc(7))})
 			s, w := f.start()
-			var logs bytes.Buffer
-			s.Log = slog.New(slog.NewTextHandler(&logs, nil))
 			s.t.backoff, s.t.maxBackoff = time.Minute, time.Minute
 			if c.call > 0 {
 				s.t.call = c.call
@@ -266,13 +250,8 @@ func TestAGetPolicyFailureStagesNoPolicyAndKeepsTheGrants(t *testing.T) {
 			if _, err := s.round(t.Context(), w); err != nil {
 				t.Fatalf("round failed: %v", err)
 			}
-			if n := len(k.policyRequests()); n != c.calls {
-				t.Errorf("GetPolicy was called %d times in 2 rounds; want %d", n, c.calls)
-			}
-			if c.said != "" {
-				if n := strings.Count(logs.String(), c.said); n != c.times {
-					t.Errorf("%d log lines held %q in 2 rounds; want %d", n, c.said, c.times)
-				}
+			if n := len(k.policyRequests()); n != 1 {
+				t.Errorf("GetPolicy was called %d times in 2 rounds; want 1", n)
 			}
 		})
 	}
@@ -397,8 +376,8 @@ func TestABatchTakesNoMorePolicyFilesThanTheSecondPassReads(t *testing.T) {
 		e  wire.Envelope
 		ok bool
 	}{{policy(7), true}, {policy(8), true}, {policy(9), false}, {marker, true}, {marker, false}} {
-		if ok, err := b.addPolicy(c.e, ""); ok != c.ok || err != nil {
-			t.Errorf("addPolicy of a %s file gave %v, %v; want %v after %d files", c.e.Kind, ok, err, c.ok, len(b.staged))
+		if ok, err := b.addOutside(c.e, ""); ok != c.ok || err != nil {
+			t.Errorf("addOutside of a %s file gave %v, %v; want %v after %d files", c.e.Kind, ok, err, c.ok, len(b.staged))
 		}
 	}
 }

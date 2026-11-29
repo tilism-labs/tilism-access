@@ -11,8 +11,12 @@ import (
 )
 
 // maxOwnerStep is the most that an owner document may move the version of the applied document. A delegated document
-// moves it by exactly 1.
+// moves it by exactly 1, and [MaxDelegatedRun] caps the run that it is in.
 const maxOwnerStep = 1000
+
+// MaxDelegatedRun is the most that the version of a delegated document may be above that of the last owner document before
+// it. It bounds the owner's tool's walk back through a served chain to its last owner document.
+const MaxDelegatedRun = 64
 
 // Head is what apply keeps of the grants document it runs, which is all that the chain check reads. [Parsed.Head] makes
 // it.
@@ -225,6 +229,18 @@ type Step struct {
 	// Replaces is the hash of the delegated document that the owner document replaces, which apply records so that it
 	// never applies that document again. It is "" for a document that follows the applied one.
 	Replaces string
+	// OwnerVersion is the version of the last owner document at or before the document, which apply keeps for
+	// [MaxDelegatedRun]: the document's own version for an owner document, and the applied document's [Current.OwnerVersion]
+	// for a delegated one.
+	OwnerVersion uint64
+}
+
+// Applied is next, the document that passed the check that made s, as the document that the host runs, with the owner
+// version that s keeps.
+func (s Step) Applied(next Parsed) Current {
+	c := next.Current()
+	c.OwnerVersion = s.OwnerVersion
+	return c
 }
 
 // Current is the grants document that the host runs, as [CheckNext] reads it. A delegated next document is compared
@@ -233,9 +249,27 @@ type Current struct {
 	Head Head
 	// Doc is the applied document. It is needed when the next document is delegated, and is checked against Head.
 	Doc *Parsed
+	// OwnerVersion is the version of the last owner document at or before Head, read only when Head is delegated. A
+	// delegated next document refuses with [ErrInvalid] a delegated Head whose OwnerVersion is 0 or at or above its
+	// Version, so that a caller that forgot it cannot pass.
+	OwnerVersion uint64
 }
 
+// Current is p as the document that the host runs. For a delegated p the caller sets [Current.OwnerVersion], or makes
+// the value with [Step.Applied].
 func (p Parsed) Current() Current { return Current{Head: p.Head(), Doc: &p} }
+
+// lastOwnerVersion refuses a delegated Head whose OwnerVersion no document could have: 0, or at or above the Head's own
+// Version, since a delegated document is at least 1 above the owner document before it.
+func (c Current) lastOwnerVersion() (uint64, error) {
+	switch {
+	case !c.Head.Delegated:
+		return c.Head.Version, nil
+	case c.OwnerVersion == 0 || c.OwnerVersion >= c.Head.Version:
+		return 0, refuse(ErrInvalid, "the owner version %d of a delegated head at version %d", c.OwnerVersion, c.Head.Version)
+	}
+	return c.OwnerVersion, nil
+}
 
 // check refuses a Current whose Doc is no grants document, on which [Parsed.Hash] panics. Every exported function that
 // takes a Current runs it first, before anything reads Doc, and a nil Doc passes.
@@ -296,7 +330,7 @@ func checkStep(applied Current, next Parsed, replaced []string) (Step, stepSigne
 	if err := applied.check(); err != nil {
 		return Step{}, stepSigner{}, err
 	}
-	step, err := checkChain(applied.Head, next, replaced)
+	step, err := checkChain(applied, next, replaced)
 	if err != nil || next.Kind() != KindGrantsDelegated {
 		return step, stepSigner{}, err
 	}
@@ -317,21 +351,22 @@ func checkStep(applied Current, next Parsed, replaced []string) (Step, stepSigne
 }
 
 // checkChain refuses a document at or below the applied version with [ErrStale], a different `previous` at a higher
-// version with [ErrChain], which apply defers, and a step out of range with [ErrStep]. A replaced hash is [ErrReplaced]
-// whatever else holds, so that no sync brings back a replaced document.
-func checkChain(head Head, next Parsed, replaced []string) (Step, error) {
+// version with [ErrChain], which apply defers, and a step out of range or a delegated run past [MaxDelegatedRun] with
+// [ErrStep]. A replaced hash is [ErrReplaced] whatever else holds, so that no sync brings back a replaced document.
+func checkChain(applied Current, next Parsed, replaced []string) (Step, error) {
 	if k := next.Kind(); k != KindGrants && k != KindGrantsDelegated {
 		return Step{}, refuse(ErrInvalid, "%v is not a grants document", k)
 	}
+	head := applied.Head
+	owner := next.Kind() == KindGrants
 	to, _ := next.Grants()
+	step := Step{OwnerVersion: to.Version}
 	if to.Tenant != head.Tenant || to.Server != head.Server {
 		return Step{}, refuse(ErrScope, "the document is for server %s of tenant %s", quote([]byte(to.Server)), quote([]byte(to.Tenant)))
 	}
 	if slices.Contains(replaced, next.Hash()) {
 		return Step{}, refuse(ErrReplaced, "an owner document took its place")
 	}
-	owner := next.Kind() == KindGrants
-	var step Step
 	if owner && head.Delegated && to.Previous == head.Previous && to.Version == head.Version {
 		step.Replaces = head.Hash
 	} else {
@@ -346,6 +381,17 @@ func checkChain(head Head, next Parsed, replaced []string) (Step, error) {
 			return Step{}, refuse(ErrChain, "previous is %s", quote([]byte(to.Previous)))
 		case to.Version-head.Version > maxStep:
 			return Step{}, refuse(ErrStep, "version %d after %d, and the most is %d", to.Version, head.Version, maxStep)
+		}
+		if !owner {
+			ownerVersion, err := applied.lastOwnerVersion()
+			if err != nil {
+				return Step{}, err
+			}
+			if to.Version-ownerVersion > MaxDelegatedRun {
+				return Step{}, refuse(ErrStep, "version %d is %d above the last owner document's %d, and a run of delegated documents may reach %d",
+					to.Version, to.Version-ownerVersion, ownerVersion, MaxDelegatedRun)
+			}
+			step.OwnerVersion = ownerVersion
 		}
 	}
 	if owner {

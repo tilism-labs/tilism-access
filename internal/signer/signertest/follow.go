@@ -578,8 +578,9 @@ func baseOf(ctx context.Context, v sigdoc.Verifier, b baseline, run []followEntr
 	if g, _ := parent.Grants(); g.Tenant != b.doc.Tenant {
 		return bundle.Parsed{}, false
 	}
+	applied := parent.Current()
 	for _, e := range run[1:] {
-		was, _ := parent.Grants()
+		was, _ := applied.Doc.Grants()
 		keys, _ := bundle.NamespaceKeys(was, bundle.NamespaceGrantsDelegated)
 		_, verified, err := sigdoc.Verify(ctx, v, keys, 1, delegatedGrants, e.doc, e.sigs, unchanged) // the quorum is CheckStep's
 		if err != nil {
@@ -589,12 +590,13 @@ func baseOf(ctx context.Context, v sigdoc.Verifier, b baseline, run []followEntr
 		if err != nil {
 			return bundle.Parsed{}, false
 		}
-		if _, err := bundle.CheckStep(parent.Current(), next, nil); err != nil {
+		step, err := bundle.CheckStep(applied, next, nil)
+		if err != nil {
 			return bundle.Parsed{}, false
 		}
-		parent = next
+		applied = step.Applied(next)
 	}
-	return parent, true
+	return *applied.Doc, true
 }
 
 func (s state) bases() (map[string]string, error) {

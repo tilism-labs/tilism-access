@@ -5,6 +5,7 @@ package syncd
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"connectrpc.com/connect/v2"
 
@@ -170,14 +171,16 @@ type batch struct {
 	// after is the hash of the last grants document staged, or the one that the round resumed after while it has
 	// staged none. A document that did not fit is never in it.
 	after *string
-	// policyFiles and markers count the staged files that belong to apply's second pass and so stay out of full and
-	// bytes.
-	policyFiles, markers int
+	// policyFiles, markers and requests count the staged files that belong to apply's second and third passes and so
+	// stay out of full and bytes.
+	policyFiles, markers, requests int
 }
 
 func newBatch(side *spool.SyncSide) *batch { return &batch{side: side, ids: map[string]bool{}} }
 
-func (b *batch) full() bool { return len(b.staged)-b.policyFiles-b.markers >= wire.MaxFiles }
+func (b *batch) full() bool {
+	return len(b.staged)-b.policyFiles-b.markers-b.requests >= wire.MaxFiles
+}
 
 // add reports false with nothing staged when e would take the round past wire.MaxFiles files or wire.MaxRunBytes bytes.
 // A file's size is known only once it is encoded, so one that does not fit is written and then removed.
@@ -198,14 +201,13 @@ func (b *batch) add(e wire.Envelope, id string) (bool, error) {
 	return true, nil
 }
 
-// addPolicy reports false with nothing staged when the round already holds wire.PolicyFiles policy files or
-// wire.MaxMarkers marker. It checks no byte total, because every file is held to its own cap by Stage and those caps
-// add up to wire.PolicyRunBytes.
-func (b *batch) addPolicy(e wire.Envelope, id string) (bool, error) {
-	count := &b.policyFiles
-	limit := wire.PolicyFiles
-	if e.Kind == wire.KindMarker {
-		count, limit = &b.markers, wire.MaxMarkers
+// addOutside reports false with nothing staged when the round already holds wire.PolicyFiles policy files,
+// wire.MaxMarkers marker or wire.RequestFiles requests. Any other kind is an error, because a grants document, a
+// revocation or a sync file counts against the caps that add holds.
+func (b *batch) addOutside(e wire.Envelope, id string) (bool, error) {
+	count, limit, err := b.outsideCap(e.Kind)
+	if err != nil {
+		return false, err
 	}
 	if *count >= limit {
 		return false, nil
@@ -217,6 +219,19 @@ func (b *batch) addPolicy(e wire.Envelope, id string) (bool, error) {
 	*count++
 	b.keep(st, id)
 	return true, nil
+}
+
+func (b *batch) outsideCap(k wire.Kind) (*int, int, error) {
+	switch k {
+	case wire.KindPolicy:
+		return &b.policyFiles, wire.PolicyFiles, nil
+	case wire.KindMarker:
+		return &b.markers, wire.MaxMarkers, nil
+	case wire.KindRequest:
+		return &b.requests, wire.RequestFiles, nil
+	case wire.KindGrants, wire.KindRevocation, wire.KindSync:
+	}
+	return nil, 0, fmt.Errorf("a %s file belongs to no pass outside the caps", k)
 }
 
 func (b *batch) keep(st spool.Staged, id string) {

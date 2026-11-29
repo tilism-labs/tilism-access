@@ -42,13 +42,16 @@ func CheckRun(tenant string, adminKeys []ssh.PublicKey, threshold int, run []Par
 	if err := AdminQuorum(first.Keys(), adminKeys, threshold); err != nil {
 		return Grants{}, fmt.Errorf("document 0: %w", err)
 	}
+	applied := first.Current()
 	for i := 1; i < len(run); i++ {
 		if run[i].Kind() != KindGrantsDelegated {
 			return Grants{}, refuse(ErrInvalid, "document %d is an owner document, which starts a run of its own", i)
 		}
-		if _, err := CheckStep(run[i-1].Current(), run[i], nil); err != nil {
+		step, err := CheckStep(applied, run[i], nil)
+		if err != nil {
 			return Grants{}, fmt.Errorf("document %d: %w", i, err)
 		}
+		applied = step.Applied(run[i])
 	}
 	base, _ := run[len(run)-1].Grants()
 	return base, nil

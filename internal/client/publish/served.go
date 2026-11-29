@@ -29,8 +29,8 @@ type servedReader struct {
 }
 
 // maxRevertSteps is how many documents back from the served head each walk of [servedReader.chainBase] and
-// [servedReader.delegatedHead] fetches. A delegate that signs more than this many without an owner document between blocks
-// the owner's publish to that server until the service's head changes.
+// [servedReader.delegatedHead] fetches. It must be at least [bundle.MaxDelegatedRun], or a run that a host takes would not
+// be walkable.
 const maxRevertSteps = 64
 
 var (
@@ -157,43 +157,45 @@ func (r servedReader) verifiedRun(ctx context.Context, server string, root *comm
 	if err != nil {
 		return servedHead{}, fmt.Errorf("the owner document that the delegated documents follow can't be followed: %w", err)
 	}
-	parent, err := bundle.Parse(verified)
+	ownerDoc, err := bundle.Parse(verified)
 	if err != nil {
 		return servedHead{}, err
 	}
+	applied := ownerDoc.Current()
 	served.run = make([]link, 0, len(run))
 	for _, entry := range slices.Backward(run) {
-		next, err := r.step(ctx, parent, entry)
+		next, err := r.step(ctx, applied, entry)
 		if err != nil {
-			return servedHead{}, fmt.Errorf("the delegated document that follows %s is refused: %w", parent.Hash(), err)
+			return servedHead{}, fmt.Errorf("the delegated document that follows %s is refused: %w", applied.Head.Hash, err)
 		}
-		g, _ := next.Grants()
-		served.run = append(served.run, link{hash: next.Hash(), grants: g, entry: entry})
-		parent = next
+		g, _ := next.Doc.Grants()
+		served.run = append(served.run, link{hash: next.Head.Hash, grants: g, entry: entry})
+		applied = next
 	}
 	top := served.run[len(served.run)-1]
 	served.head = policy.Head{Hash: top.hash, Grants: top.grants, Signers: served.head.Signers, Delegated: true}
 	return served, nil
 }
 
-// step verifies entry as the delegated document after parent, signed by keys of a delegation of parent that has the `policy`
-// kind. [bundle.CheckStep] applies every rule that a host applies except that the delegation has not lapsed, because a grants
-// document carries no signing time.
-func (r servedReader) step(ctx context.Context, parent bundle.Parsed, entry *commonv1.Entry) (bundle.Parsed, error) {
-	was, _ := parent.Grants()
+// step verifies entry as the delegated document after applied, signed by keys of a delegation of applied that has the
+// `policy` kind. [bundle.CheckStep] applies every rule that a host applies, the cap on a run of delegated documents among
+// them, except that the delegation has not lapsed, because a grants document carries no signing time.
+func (r servedReader) step(ctx context.Context, applied bundle.Current, entry *commonv1.Entry) (bundle.Current, error) {
+	was, _ := applied.Doc.Grants()
 	signing, _ := bundle.NamespaceKeys(was, bundle.NamespaceGrantsDelegated)
 	_, verified, err := sigdoc.Verify(ctx, r.verifier, signing, 1, delegatedKind, entry.GetObject(), entry.GetSigs(), unchanged) // the quorum is CheckStep's
 	if err != nil {
-		return bundle.Parsed{}, err
+		return bundle.Current{}, err
 	}
 	next, err := bundle.Parse(verified)
 	if err != nil {
-		return bundle.Parsed{}, err
+		return bundle.Current{}, err
 	}
-	if _, err := bundle.CheckStep(parent.Current(), next, nil); err != nil {
-		return bundle.Parsed{}, err
+	step, err := bundle.CheckStep(applied, next, nil)
+	if err != nil {
+		return bundle.Current{}, err
 	}
-	return next, nil
+	return step.Applied(next), nil
 }
 
 // chainBase is the document that the next grants document of server follows: served, unless the host's report states a revert

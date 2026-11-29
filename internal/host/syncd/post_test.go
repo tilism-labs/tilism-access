@@ -292,36 +292,48 @@ func TestAFailingReportHoldsBackOnlyItsOwnKind(t *testing.T) {
 }
 
 func TestARoundPostsAtMostItsShareOfAQueueBeforeItFetches(t *testing.T) {
-	const logins = maxPostsPerRound + 6
-	f := newFixture(t)
-	k := newCoordinator(t)
-	postsAtFetch := make(chan int, 1)
-	k.fetch = func(context.Context, *hostsyncv1.FetchRequest) (*hostsyncv1.FetchResponse, error) {
-		_, _, posts := k.seen()
-		select {
-		case postsAtFetch <- len(posts):
-		default:
-		}
-		return &hostsyncv1.FetchResponse{}, nil
-	}
-	f.point(k)
-	f.report("")
-	for seq := range uint64(logins) {
-		f.login(seq + 1)
-	}
-	f.loop()
-	if got, want := <-postsAtFetch, 1+maxPostsPerRound; got != want {
-		t.Errorf("the first Fetch came after %d posts, want the applied report and %d logins", got, maxPostsPerRound)
-	}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		if _, _, posts := k.seen(); len(posts) >= 1+logins {
-			return
-		}
-		if time.Now().After(deadline) {
-			_, _, posts := k.seen()
-			t.Fatalf("the coordinator had %d posts in 5 s, want %d", len(posts), 1+logins)
-		}
-		time.Sleep(5 * time.Millisecond)
+	const backlog = maxPostsPerRound + 6
+	for _, c := range []struct {
+		name  string
+		write func(f *fixture)
+	}{
+		{"logins", func(f *fixture) {
+			for seq := range uint64(backlog) {
+				f.login(seq + 1)
+			}
+		}},
+		{"approvals", func(f *fixture) { f.writeApprovals(backlog) }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t)
+			k := newCoordinator(t)
+			postsAtFetch := make(chan int, 1)
+			k.fetch = func(context.Context, *hostsyncv1.FetchRequest) (*hostsyncv1.FetchResponse, error) {
+				_, _, posts := k.seen()
+				select {
+				case postsAtFetch <- len(posts):
+				default:
+				}
+				return &hostsyncv1.FetchResponse{}, nil
+			}
+			f.point(k)
+			f.report("")
+			c.write(f)
+			f.loop()
+			if got, want := <-postsAtFetch, 1+maxPostsPerRound; got != want {
+				t.Errorf("%s: the first Fetch came after %d posts, want the applied report and %d", c.name, got, maxPostsPerRound)
+			}
+			deadline := time.Now().Add(5 * time.Second)
+			for {
+				if _, _, posts := k.seen(); len(posts) >= 1+backlog {
+					return
+				}
+				if time.Now().After(deadline) {
+					_, _, posts := k.seen()
+					t.Fatalf("%s: the coordinator had %d posts in 5 s, want %d", c.name, len(posts), 1+backlog)
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+		})
 	}
 }

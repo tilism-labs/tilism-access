@@ -99,10 +99,10 @@ const maxCursor = 20
 // coordinator cannot hold Fetch back. The rest is posted by the rounds that follow (syncd.backlog).
 const maxPostsPerRound = 64
 
-// post sends the applied report when it is not the one last posted, then the login and the claim reports and the record
-// copies above their cursors, oldest first. A failure starts or doubles only its kind's backoff, so it never stops the
-// round's Fetch. The record copies wait until the coordinator has accepted a report that names the document of applied
-// (s.accepted).
+// post sends the applied report when it is not the one last posted, then the certificates of approvals.json that the
+// coordinator has not answered (postApprovals), then the login and the claim reports and the record copies above their
+// cursors, oldest first. A failure starts or doubles only its kind's backoff, so it never stops the round's Fetch. The
+// record copies wait until the coordinator has accepted a report that names the document of applied (s.accepted).
 func (s *syncd) post(ctx context.Context, api hostsyncv1connect.HostSyncServiceClient, applied wire.Sealed, sum [32]byte) {
 	hash := appliedHash(applied)
 	if sum != s.posted {
@@ -120,6 +120,8 @@ func (s *syncd) post(ctx context.Context, api hostsyncv1connect.HostSyncServiceC
 			return err
 		})
 	}
+	// The certificates go before the queues, because an agent waits on one and no reader waits on a queue's report.
+	s.retry(approvalsKind, func() error { return s.postApprovals(ctx, api) })
 	for _, q := range queues {
 		if q.judged && (hash == "" || hash != s.accepted) {
 			s.Log.Debug("sync holds back the posts of a queue until the coordinator has accepted a report that names the applied document", "dir", q.dir)

@@ -52,23 +52,27 @@ type syncd struct {
 	posted [32]byte
 	// accepted is the grants hash that the last applied report named when the coordinator accepted it, and "" before it
 	// has accepted one. The record copies wait for it, since the coordinator judges a posted record under it.
-	accepted    string
-	waits       map[string]backoff
-	proved      string
-	report      [32]byte
-	sent        map[string]bool
-	clearedAt   time.Time
+	accepted  string
+	waits     map[string]backoff
+	proved    string
+	report    [32]byte
+	sent      map[string]bool
+	clearedAt time.Time
+	// rotated holds the IDs of the requests that a listing has staged since it last emptied. Requests that apply keeps
+	// refusing fill a round's wire.RequestFiles while they stay listed, so this is what lets the older ones through.
+	rotated     map[string]bool
 	afterRecord *string
 	after       *string
 	afterOf     string
 	skipped     int
 	backlog     bool
 	waiting     bool
-	// noDelegationSeen says that sync has logged, for the current coordinator, that it serves no host delegation, so
-	// that a v0.1 coordinator's answer to every GetPolicy is logged at Info once.
-	noDelegationSeen bool
-	afterReport      func()
-	roundStarted     func(time.Time)
+	// approved holds the IDs of the entries of outbox/approvals.json that the current coordinator answered, so that each
+	// certificate is posted until then. A restart loses it and posts the file again, which the coordinator answers DUPLICATE,
+	// STALE or WINDOW.
+	approved     map[string]bool
+	afterReport  func()
+	roundStarted func(time.Time)
 }
 
 // Run is sync until ctx ends, which is a clean exit. It returns an error only when it cannot start: the spool is not as
@@ -101,7 +105,7 @@ func start(c Config, t timing) (*syncd, *watch, error) {
 		side.Close()
 		return nil, nil, err
 	}
-	s := &syncd{Config: c, t: t, side: side, key: key, waits: map[string]backoff{}, sent: map[string]bool{}}
+	s := &syncd{Config: c, t: t, side: side, key: key, waits: map[string]backoff{}, sent: map[string]bool{}, approved: map[string]bool{}}
 	if _, err := s.client(); err != nil && !errors.Is(err, os.ErrNotExist) {
 		s.dropConn()
 		side.Close()
@@ -255,7 +259,10 @@ func (s *syncd) round(ctx context.Context, w *watch) (end, error) {
 	b.after = s.resume(a)
 	e, ferr := s.fetch(fctx, api, a, hold, b)
 	wasWoken := woken()
-	s.policy(ctx, api, b)
+	if h, ok := s.heldPolicy(); ok && ctx.Err() == nil {
+		s.policy(ctx, api, b, h)
+		s.pending(ctx, api, b, h)
+	}
 	n, err := s.deliver(ctx, b)
 	s.settle(b, n, a.nonce)
 	s.keepAfter(a, b, e == endCap && ferr == nil && err == nil)
