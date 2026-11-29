@@ -101,7 +101,7 @@ func (a Admin) readAccount(in *bufio.Reader, read func() (string, error), tokenS
 		return Account{}, false, err
 	}
 	if want.Given() {
-		if err := checkConfirmed(acct, want); err != nil {
+		if err := CheckConfirmed(acct, want, askOperator); err != nil {
 			return Account{}, false, err
 		}
 		return acct, true, nil
@@ -117,10 +117,10 @@ func (a Admin) readAccount(in *bufio.Reader, read func() (string, error), tokenS
 	return acct, true, nil
 }
 
-// checkConfirmed is nil when acct is the account that the app confirmed, compared as the accounts that [AccountOf]
-// makes of them, so a different tenant, URL or pin never matches. A mismatch repeats no value of the token or of the
-// flags.
-func checkConfirmed(acct Account, want machine.ConfirmedAccount) error {
+// CheckConfirmed is nil when acct, the account that a token names, is the account that the app confirmed, compared as the
+// accounts that [AccountOf] makes of them, so a different tenant, URL or pin never matches. A mismatch repeats no value of
+// the token or of the flags and ends with next, the form's own next step.
+func CheckConfirmed(acct Account, want machine.ConfirmedAccount, next string) error {
 	confirmed, err := AccountOf(want.Tenant, want.URL, want.Pin)
 	switch {
 	case errors.Is(err, errNotAnAccount):
@@ -128,7 +128,7 @@ func checkConfirmed(acct Account, want machine.ConfirmedAccount) error {
 	case err != nil:
 		return fmt.Errorf("the confirmed account: %w", err)
 	case confirmed != acct:
-		return errAccountMismatch
+		return fmt.Errorf("%w. %s", errAccountMismatch, next)
 	}
 	return nil
 }
@@ -136,7 +136,7 @@ func checkConfirmed(acct Account, want machine.ConfirmedAccount) error {
 // errConfirmedNotAnAccount names both flags because [errNotAnAccount] does not say which of the 2 is at fault.
 var errConfirmedNotAnAccount = errors.New("--confirm-tenant is not a lower-case UUID, or --confirm-url makes an audience that is too long, so they can't be an account's")
 
-var errAccountMismatch = errors.New("the token names another account than the one that was confirmed, so nothing was written. " + askOperator)
+var errAccountMismatch = errors.New("the token names another account than the one that was confirmed, so nothing was written")
 
 var errAccountNoTerminal = errors.New("an account token asks you to confirm its account, which needs a terminal")
 
@@ -219,10 +219,18 @@ var ErrBackupWaiting = errors.New(machine.BackupWaiting)
 // tenant designates recovery keys only in its first document or under a recovery key's signature.
 func (s State) WaitsForBackup() bool { return s.waitsFor(waitBackup) }
 
-// recordAccount makes this device the one that made the account a names, which lets its first policy be signed with no
-// policy before it. The caller holds the owner lock, and a device with a policy or another account is refused while the
-// same account again is not, so that a stopped setup can run again.
-func recordAccount(dir string, a Account) error {
+// recordAccount makes this device the one that made the account a names, which is what lets its first policy be signed
+// with no policy before it. The caller holds the owner lock.
+func recordAccount(dir string, a Account) error { return saveAccount(dir, a, true) }
+
+// RecordJoinAccount records a, the account of a device token, as the account of a device that joins it. It never sets
+// [State.NewAccount], because a device that joins signs no first policy, and the caller holds the owner lock.
+func RecordJoinAccount(dir string, a Account) error { return saveAccount(dir, a, false) }
+
+// saveAccount records a in the owner state in dir, and newAccount marks the device as the one that made it. A device that
+// has a policy, or another account, is refused, and the same account again is not, so that a setup that stopped after this
+// step can run again.
+func saveAccount(dir string, a Account, newAccount bool) error {
 	s, err := Load(dir)
 	if err != nil {
 		return err
@@ -230,6 +238,7 @@ func recordAccount(dir string, a Account) error {
 	if have := (Account{s.Tenant, s.CoordinatorURL, s.CoordinatorPin}); s.Published || (have != Account{} && have != a) {
 		return errAccountSet
 	}
-	s.Tenant, s.CoordinatorURL, s.CoordinatorPin, s.NewAccount = a.Tenant, a.URL, a.Pin, true
+	s.Tenant, s.CoordinatorURL, s.CoordinatorPin = a.Tenant, a.URL, a.Pin
+	s.NewAccount = s.NewAccount || newAccount
 	return Save(dir, s)
 }

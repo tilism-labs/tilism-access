@@ -35,6 +35,7 @@ mod limits;
 mod logins;
 mod lookups;
 mod read;
+mod requests;
 mod roles;
 mod rules;
 mod schema;

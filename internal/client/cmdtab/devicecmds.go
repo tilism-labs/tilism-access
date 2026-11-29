@@ -10,17 +10,17 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/client/jsondoc"
+	"github.com/tilism-labs/tilism-access/internal/client/machine"
 	"github.com/tilism-labs/tilism-access/internal/client/publish"
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/signer"
 )
 
-// The bounds of --wait-s, in seconds, and its default. A call into the app lasts at most 300 seconds, so 270 leaves it the time
-// to print its document.
+// The bounds of --wait-s and its default are machine's, which init's device-token form takes too.
 const (
-	minWaitS     = 1
-	maxWaitS     = 270
-	defaultWaitS = 60
+	minWaitS     = machine.MinWaitS
+	maxWaitS     = machine.MaxWaitS
+	defaultWaitS = machine.DefaultWaitS
 )
 
 var deviceRunFlags = []Flag{

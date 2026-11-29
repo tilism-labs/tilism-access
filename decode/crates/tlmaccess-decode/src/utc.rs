@@ -11,10 +11,29 @@ const SECONDS_PER_DAY: u64 = 86_400;
 /// `seconds` since 1970 as `YYYY-MM-DD HH:MM:SS UTC`. Past [`MAX_SECONDS`] the year has more than 4 digits, and the
 /// callers refuse such a time before they write it.
 pub(crate) fn format(seconds: u64) -> String {
+    format!("{}:{:02} UTC", format_to_minute(seconds), seconds % 60)
+}
+
+/// `seconds` since 1970 as `YYYY-MM-DD HH:MM` in UTC, with no zone, which [`format`] and [`end_time`] each complete,
+/// with the same limit as [`format`].
+fn format_to_minute(seconds: u64) -> String {
     let (year, month, day) = civil(seconds / SECONDS_PER_DAY);
     let in_day = seconds % SECONDS_PER_DAY;
-    let (hour, minute, second) = (in_day / 3600, in_day % 3600 / 60, in_day % 60);
-    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02} UTC")
+    let (hour, minute) = (in_day / 3600, in_day % 3600 / 60);
+    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}")
+}
+
+/// An end time of a document as the client strings' `expires` slot holds it, `YYYY-MM-DD HH:MM UTC` (pkg/texts/doc.go),
+/// or as [`signed_moment`] writes a time that [`format`] cannot, such as a delegation's expiry in a grants document,
+/// which the format does not hold to the year 9999. The zone is in the value because an app shows the sentence as the
+/// decoder writes it, and an owner in another zone would otherwise read the end hours off.
+pub(crate) fn end_time(seconds: i64) -> Text {
+    match u64::try_from(seconds) {
+        Ok(seconds) if seconds <= MAX_SECONDS => {
+            escape(&format!("{} UTC", format_to_minute(seconds)))
+        }
+        _ => signed_moment(seconds),
+    }
 }
 
 /// The year, month and day of the day number `days` since 1970-01-01, in the proleptic Gregorian calendar. It is

@@ -227,6 +227,14 @@ func (g *Gate) PublicKey() ssh.PublicKey { return g.signer.PublicKey() }
 // signed again. It signs nothing, so it needs no registration.
 func (g *Gate) KeepsBaseline() bool { return signer.KeepsBaseline(g.signer) }
 
+// Held is what the helper behind the gate holds, by its answer to a `follow` with no entries. It signs nothing and moves
+// nothing the helper holds, so it needs no registration and no baseline.
+func (g *Gate) Held() (signer.Held, error) { return signer.Follow(g.signer, signer.FollowRequest{}) }
+
+// ReadToken is the device token that the helper behind the gate reads from the owner on its own surface. It signs nothing, so
+// it needs no registration and no baseline.
+func (g *Gate) ReadToken() (string, error) { return signer.ReadToken(g.signer) }
+
 // SealPub is the seal key that the helper behind the gate answers to `seal-pub`, with its errors. It signs nothing, so
 // it needs no registration and no baseline.
 func (g *Gate) SealPub() (string, error) { return signer.SealPub(g.signer) }

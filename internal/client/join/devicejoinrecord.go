@@ -33,11 +33,14 @@ type DeviceJoinRecord struct {
 	AnchorVersion uint64 `json:"anchor_version"`
 	AnchorHash    string `json:"anchor_hash"`
 	SignerFollows bool   `json:"signer_follows"`
-	// Join is the join's bytes, which step 5 records before it signs them. Stood is the mark that the service holds the join.
+	// Join is the join's bytes, which step 5 records before it signs them. Stood is the mark that the service holds the join,
+	// and Stale the mark that the service answered a send of it with REFUSAL_STALE before it stood, which shows that the service
+	// holds other bytes or none.
 	Join      []byte `json:"join"`
 	InviteSig []byte `json:"invite_sig"`
 	AdminSig  []byte `json:"admin_sig"`
 	Stood     bool   `json:"stood"`
+	Stale     bool   `json:"stale"`
 	// Approver is the device of the reveal that was taken, and Nonce is that reveal, which is public. Each is empty until a
 	// reveal is taken.
 	Approver string `json:"approver"`

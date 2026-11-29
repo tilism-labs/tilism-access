@@ -28,7 +28,7 @@ const (
 	unavailable
 )
 
-// reuseSentence is the text of pkg/texts' templates for detection, with until in UTC (HH:MM). The app reads the same
+// reuseSentence is the text of pkg/texts' templates for detection, with until in UTC (HH:MM UTC). The app reads the same
 // templates, so the CLI and the app say the same thing.
 func reuseSentence(d detection, until time.Time, host string) (string, error) {
 	id := cmp.Or(map[detection]string{live: "reuse-live", unavailable: "reuse-unavailable"}[d], "reuse-unchecked")
@@ -40,7 +40,7 @@ func reuseSentence(d detection, until time.Time, host string) (string, error) {
 	if !ok {
 		return "", fmt.Errorf("the strings manifest has no text %q, so nothing was signed", id)
 	}
-	return strings.NewReplacer(texts.PlaceholderUntil, until.UTC().Format("15:04"), texts.PlaceholderHost, policy.Verbatim(host)).Replace(text), nil
+	return strings.NewReplacer(texts.PlaceholderUntil, until.UTC().Format("15:04")+" UTC", texts.PlaceholderHost, policy.Verbatim(host)).Replace(text), nil
 }
 
 // show writes what the owner is about to sign, with every value that a document or an agent holds quoted by

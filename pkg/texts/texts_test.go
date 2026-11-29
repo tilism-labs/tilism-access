@@ -22,6 +22,10 @@ func TestTemplatesHoldEveryTextThatAClientShows(t *testing.T) {
 		"login-principal":   "Log in as {principal} on {host} until {until}.",
 		"login-principals":  "Log in as any of the {count} principals listed below on {host} until {until}.",
 		"agent-adds":        "It adds agent {agent}, key {key}, to role {role} on {targets}.",
+		"logins-owner":      "The owner can log in as {account}.",
+		"logins-agent":      "Agent {agent} can log in as {account}.",
+		"logins-delegate":   "Delegate {delegation} can log in as {account} until {expires}.",
+		"logins-none-held":  "This device cannot show yet who can log in to {host}.",
 	}
 	got, err := Templates()
 	if err != nil {

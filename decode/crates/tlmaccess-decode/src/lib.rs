@@ -50,6 +50,7 @@ pub mod sshsig;
 mod text;
 mod texts;
 mod utc;
+mod who_can_log_in;
 mod wire;
 
 pub use batch::{BATCH_LIMIT, FramingFault, MOVE_LIMIT, RECORD_LIMIT, RECOVERY_LIMIT};
@@ -75,6 +76,7 @@ pub use sign_host_certs::{HostCerts, HostCertsFault};
 pub use sign_publish::{MoveFault, PublishFault, RecordsFault, RecoveryCall};
 pub use sign_record::RecordFault;
 pub use text::{Quoted, Text, escape};
+pub use who_can_log_in::{LoginLine, LoginSource, Logins, who_can_log_in};
 
 /// The most stdin that [`decode`] reads for 1 call: the largest document the format allows, a policy or grants document
 /// of 4 MiB (spec/canonical-form.md "Limits"), plus 64 KiB for the length frame and the SSHSIG preimage. The decoder

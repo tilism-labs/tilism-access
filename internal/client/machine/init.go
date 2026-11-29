@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/tilism-labs/tilism-access/internal/names"
@@ -58,6 +59,8 @@ func (m Machine) Init(ctx context.Context, args []string) error {
 		return err
 	}
 	switch {
+	case fl.device != nil:
+		return m.add(ctx, args, []Mode{Owner}, fl)
 	case len(modes) > 0:
 		return m.add(ctx, args, modes, fl)
 	case fl.tok.given():
@@ -204,8 +207,8 @@ func countGiven(values ...string) int {
 	return n
 }
 
-// app is a pointer so that initFlags stays comparable, which [callFormRefusal] relies on to refuse any flag that it does
-// not know.
+// app and device are pointers so that initFlags stays comparable, which [callFormRefusal] and [deviceFormRefusal] rely on to
+// refuse any flag that they do not know.
 type initFlags struct {
 	tok        tokenSource
 	key        OwnerKey
@@ -214,6 +217,46 @@ type initFlags struct {
 	recover    bool
 	recoverKey string
 	app        *RecoverAppFlags
+	device     *DeviceJoinFlags
+}
+
+func (f *initFlags) deviceFlags() *DeviceJoinFlags {
+	if f.device == nil {
+		f.device = &DeviceJoinFlags{}
+	}
+	return f.device
+}
+
+var (
+	errRepeatedDeviceFlag = usageError("--device-token-file and --wait-s each come once. Run tilism help init for the forms")
+	errWaitS              = usageError(fmt.Sprintf("--wait-s takes a whole number of seconds from %d to %d. Run tilism help init for the forms", MinWaitS, MaxWaitS))
+)
+
+// deviceFlag reads --device-token-file or --wait-s at args[i] and returns the index of the last word that it used. Its
+// refusals repeat no value.
+func (f *initFlags) deviceFlag(args []string, i int, name, value string, hasValue bool) (int, error) {
+	value, i, err := flagValue(args, i, value, hasValue, usageError("--"+name+" needs a value. Run tilism help init for the forms"))
+	if err != nil {
+		return i, err
+	}
+	device := f.deviceFlags()
+	if name == "device-token-file" {
+		if device.File != "" {
+			return i, errRepeatedDeviceFlag
+		}
+		device.File = value
+		return i, nil
+	}
+	if device.WaitS != 0 {
+		return i, errRepeatedDeviceFlag
+	}
+	// ParseUint takes digits alone, so a sign, a fraction and a unit are refused along with numbers out of range.
+	n, err := strconv.ParseUint(value, 10, 16)
+	if err != nil || n < MinWaitS || n > MaxWaitS {
+		return i, errWaitS
+	}
+	device.WaitS = int(n)
+	return i, nil
 }
 
 func (f *initFlags) appFlags() *RecoverAppFlags {
@@ -296,6 +339,10 @@ func parseInit(args []string, inCall bool) (modes []Mode, fl initFlags, err erro
 			} else {
 				fl.appFlags().ConfirmDrops = v
 			}
+		case name == "device-token-file" || name == "wait-s":
+			if i, err = fl.deviceFlag(args, i, name, value, hasValue); err != nil {
+				return nil, initFlags{}, err
+			}
 		case valueFlag != nil:
 			missing := usageError("--" + name + " needs a value. Run tilism help init for the forms")
 			if *valueFlag, i, err = flagValue(args, i, value, hasValue, missing); err != nil {
@@ -316,6 +363,8 @@ func parseInit(args []string, inCall bool) (modes []Mode, fl initFlags, err erro
 	case inCall:
 		refusals = []error{callFormRefusal(modes, fl)}
 		fl.key.App = true
+	case fl.device != nil:
+		refusals = []error{deviceFormRefusal(modes, fl, false)}
 	case fl.appRecover():
 		// SetupInput.RecoverApp carries the form's flags to its setup, so the form has them even with no --lost and no
 		// --confirm-drops.
@@ -327,17 +376,47 @@ func parseInit(args []string, inCall bool) (modes []Mode, fl initFlags, err erro
 			return nil, initFlags{}, refusal
 		}
 	}
+	if fl.device != nil && fl.device.WaitS == 0 {
+		fl.device.WaitS = DefaultWaitS
+	}
 	return modes, fl, nil
 }
 
-var errCallForm = usageError("a call into the app runs init only as tilism init owner --label LABEL [--json], whose keys the app holds. Run the other forms of init in a terminal")
+var errCallForm = usageError("a call into the app runs init only as tilism init owner --label LABEL [--json], or as tilism init --device-token-file FILE" +
+	" --confirm-tenant T --confirm-url U --confirm-pin P --json [--wait-s N], whose keys the app holds. Run the other forms of init in a terminal")
 
-// callFormRefusal is the rule for init in a call into the app ([signer.InProcess]): its 1 form is `init owner --label LABEL
-// [--json]`. Everything else is refused before anything is read or written, because each reads a file that the app did not
-// choose, or the process's terminal, PATH or executable. Its message repeats no value.
+// callFormRefusal is the rule for init in a call into the app ([signer.InProcess]): its 2 forms are `init owner --label
+// LABEL [--json]` and the device-token form without its key flags ([deviceFormRefusal]). Everything else is refused before
+// anything is read or written, because each reads a file that the app did not choose, or the process's terminal, PATH or
+// executable. Its message repeats no value.
 func callFormRefusal(modes []Mode, fl initFlags) error {
+	if fl.device != nil {
+		return deviceFormRefusal(modes, fl, true)
+	}
 	if !slices.Equal(modes, []Mode{Owner}) || fl.key.Label == "" || fl != (initFlags{key: OwnerKey{Label: fl.key.Label}, json: fl.json}) {
 		return errCallForm
+	}
+	return nil
+}
+
+// deviceFormRefusal is the rule for the device-token form: FILE, the 3 confirm flags and --json, and outside a call the 3
+// key flags with them. In a call the app's signer holds every key, so any key flag is refused, and everything else is
+// refused because the form sets up an owner from the token alone. Its messages repeat no value.
+func deviceFormRefusal(modes []Mode, fl initFlags, inCall bool) error {
+	keys := OwnerKey{SignerCmd: fl.key.SignerCmd, ReadSignerCmd: fl.key.ReadSignerCmd, Pub: fl.key.Pub}
+	switch {
+	case fl.device.File == "":
+		return usageError("--wait-s goes with --device-token-file alone. Run tilism help init for the forms")
+	case inCall && keys.set() > 0:
+		return errCallForm
+	case len(modes) > 0 || fl != (initFlags{key: keys, confirm: fl.confirm, json: fl.json, device: fl.device}):
+		return usageError("--device-token-file takes no mode, no --token or --token-file, no --recover, --label or --recovery-pub, and no flag of another form. Run tilism help init for the forms")
+	case fl.confirm.set() < 3:
+		return usageError("--device-token-file needs --confirm-tenant, --confirm-url and --confirm-pin together. Run tilism help init for the forms")
+	case !fl.json:
+		return usageError("--device-token-file needs --json, because only the app runs this form. Run tilism help init for the forms")
+	case !inCall && keys.set() < 3:
+		return usageError("--device-token-file needs --signer-cmd, --read-signer-cmd and --pub together outside a call. Run tilism help init for the forms")
 	}
 	return nil
 }

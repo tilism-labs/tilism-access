@@ -502,6 +502,9 @@ pub enum Refusal {
     /// The app could not read the grants document it stored for the server, so the decoder cannot tell a first document
     /// from a change, and describing it in full would hide the change.
     BundleStore,
+    /// The server that [`crate::who_can_log_in`] was asked about is not one that the policy lists, so no one is said to
+    /// log in to it.
+    UnlistedServer(Quoted),
     /// A batch request that a helper answers `bad <batch> framing`, before any prompt.
     Framing {
         /// The subcommand that was called.
@@ -658,6 +661,10 @@ impl Refusal {
             Self::BundleChain(fault) => write!(f, "the grants document is refused: {fault}"),
             Self::BundleStore => f.write_str(
                 "the app could not read the grants document that it stored for this server",
+            ),
+            Self::UnlistedServer(server) => write!(
+                f,
+                "the policy lists no server {server}, so it says nothing of who logs in to it"
             ),
             Self::Framing { batch, fault } => write!(f, "bad {batch} framing: {fault}"),
             Self::Batch { answer, cause } => write!(f, "{answer}: {}", Cause(cause)),

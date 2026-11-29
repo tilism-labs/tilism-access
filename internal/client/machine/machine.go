@@ -45,6 +45,24 @@ type SetupInput struct {
 	// RecoverApp is set, with Recover, for the app's form of `init --recover` ([Machine.RecoverApp]), and nil for every other
 	// run. The parser has held its flags to the flags' own rules, which need no file.
 	RecoverApp *RecoverAppFlags
+	// DeviceJoin is set for the device-token form (`init --device-token-file`), which runs in place of the owner setup, and
+	// nil for every other run.
+	DeviceJoin *DeviceJoinFlags
+}
+
+// The bounds of --wait-s, in seconds, and its value when it is not given. A call into the app lasts at most 300 seconds, so
+// 270 leaves it the time to print its document.
+const (
+	MinWaitS     = 1
+	DefaultWaitS = 60
+	MaxWaitS     = 270
+)
+
+// DeviceJoinFlags are the 2 flags that only the device-token form of init takes: File, the unopened path that
+// --device-token-file names, and WaitS, from 1 to [MaxWaitS] and [DefaultWaitS] when it was not given.
+type DeviceJoinFlags struct {
+	File  string
+	WaitS int
 }
 
 // RecoverAppFlags are the flags that only the app's form of `init --recover` takes, which answer its waits.
@@ -63,6 +81,7 @@ type Machine struct {
 	Setups     map[Mode]Setup
 	Recover    Setup
 	RecoverApp Setup
+	DeviceJoin Setup
 
 	State, AgentDir string
 	In              io.Reader
@@ -143,9 +162,9 @@ func (m Machine) Add(ctx context.Context, modes ...Mode) error {
 	return m.add(ctx, nil, modes, initFlags{})
 }
 
-// add never reruns a done mode, so a second `init owner` cannot make a second admin key. A token for a done mode is refused
-// before any setup runs. A mode with no setup built is refused before the lock is taken, because taking it creates the
-// config directory.
+// add never reruns a done mode, so a second `init owner` cannot make a second admin key, but the device-token form's setup
+// runs over a done owner, because it owns what a done owner is. A token for a done mode is refused before any setup runs. A
+// mode with no setup built is refused before the lock is taken, which creates the config directory.
 func (m Machine) add(ctx context.Context, args []string, modes []Mode, fl initFlags) error {
 	asked := slices.DeleteFunc([]Mode{Owner, Server, Agent}, func(mode Mode) bool { return !slices.Contains(modes, mode) })
 	for _, mode := range asked {
@@ -154,22 +173,23 @@ func (m Machine) add(ctx context.Context, args []string, modes []Mode, fl initFl
 		}
 	}
 	forToken := tokenMode(asked, fl.tok)
+	stopsAtDone := fl.device == nil
 	return m.changing(func(l *localstate.ModeLock, p localstate.Paths, stored Stored) error {
 		if stored[forToken] == Done {
 			return usageError(fmt.Sprintf("this machine is already set up as %s, so its token was not used. Use another state directory"+
 				" (tilism --state DIR) to set it up again from a token", forToken))
 		}
 		// The key flags ask for a document with --json, and the line that a done mode prints is not one.
-		if fl.key.set() > 0 && stored[Owner] == Done {
+		if stopsAtDone && fl.key.set() > 0 && stored[Owner] == Done {
 			return usageError("this machine is already set up as owner, so its key flags were not used. Use another state directory" +
 				" (tilism --state DIR) to set it up again")
 		}
 		for _, mode := range asked {
-			input := SetupInput{Lock: l, Paths: p, Args: args, Owner: fl.key, Confirmed: fl.confirm, JSON: fl.json, Recover: fl.recover, RecoverKey: fl.recoverKey, RecoverApp: fl.app}
+			input := SetupInput{Lock: l, Paths: p, Args: args, Owner: fl.key, Confirmed: fl.confirm, JSON: fl.json, Recover: fl.recover, RecoverKey: fl.recoverKey, RecoverApp: fl.app, DeviceJoin: fl.device}
 			if mode == forToken {
 				input.Token, input.TokenStdin = m.tokenReader(fl.tok, mode), fl.tok.stdin()
 			}
-			if stored[mode] == Done {
+			if stopsAtDone && stored[mode] == Done {
 				m.say("This machine is already set up as %s.\n", mode)
 			} else if err := m.setupOf(mode, fl)(ctx, input); err != nil {
 				return err
@@ -180,9 +200,12 @@ func (m Machine) add(ctx context.Context, args []string, modes []Mode, fl initFl
 }
 
 // setupOf gives `--recover` the setup [Machine.Recover], or [Machine.RecoverApp] for the app's form, so that it never
-// reaches the key step of the owner setup that makes a new account's keys.
+// reaches the key step of the owner setup that makes a new account's keys. The device-token form's is
+// [Machine.DeviceJoin] for the same reason.
 func (m Machine) setupOf(mode Mode, fl initFlags) Setup {
 	switch {
+	case fl.device != nil:
+		return m.DeviceJoin
 	case fl.appRecover():
 		return m.RecoverApp
 	case fl.recover:

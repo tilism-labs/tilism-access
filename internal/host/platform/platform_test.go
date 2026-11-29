@@ -217,6 +217,17 @@ func TestPlatformRootSourcesListEveryDirectoryThatRootRunsFilesFrom(t *testing.T
 	}
 }
 
+// The order of the Linux unit directories is precedence, highest first, which rootreach's drop-in judgement reads.
+func TestLinuxUnitDirectoriesAreInSystemdsPrecedenceOrder(t *testing.T) {
+	want := []string{"/etc/systemd/system.control", "/run/systemd/system.control", "/run/systemd/transient",
+		"/run/systemd/generator.early", "/etc/systemd/system", "/etc/systemd/system.attached", "/run/systemd/system",
+		"/run/systemd/system.attached", "/run/systemd/generator", "/usr/local/lib/systemd/system", "/usr/lib/systemd/system",
+		"/lib/systemd/system", "/run/systemd/generator.late"}
+	if got := (&linux.Linux{}).RootSources().UnitDirs; !slices.Equal(got, want) {
+		t.Errorf("UnitDirs = %v; want %v", got, want)
+	}
+}
+
 // The scan reads each root source through the host's fs.FS, which refuses anything but a clean path.
 func TestEveryRootSourceIsAnAbsoluteCleanPath(t *testing.T) {
 	for name, s := range map[string]platform.RootSources{"linux": (&linux.Linux{}).RootSources(), "freebsd": (&freebsd.FreeBSD{}).RootSources()} {

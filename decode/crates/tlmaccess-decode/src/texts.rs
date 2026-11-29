@@ -15,6 +15,18 @@ const STRINGS: &str = include_str!("../../../../pkg/texts/strings.json");
 /// adds with 1 role, and its key, for the owner to pair (signer.md, "An agent's key").
 pub(crate) const AGENT_ADDS: &str = template("agent-adds");
 
+/// "The owner can log in as {account}.", a line of who can log in to a server.
+pub(crate) const LOGINS_OWNER: &str = template("logins-owner");
+
+/// "Agent {agent} can log in as {account}.", a line of who can log in to a server.
+pub(crate) const LOGINS_AGENT: &str = template("logins-agent");
+
+/// "Delegate {delegation} can log in as {account} until {expires}.", a line of who can log in to a server.
+pub(crate) const LOGINS_DELEGATE: &str = template("logins-delegate");
+
+/// "This device cannot show yet who can log in to {host}.", the answer for a server with no base that `follow` verified.
+pub(crate) const LOGINS_NONE_HELD: &str = template("logins-none-held");
+
 /// Whether `bytes` holds `part` at `at`.
 const fn holds_at(bytes: &[u8], at: usize, part: &[u8]) -> bool {
     if at + part.len() > bytes.len() {

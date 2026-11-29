@@ -172,9 +172,9 @@ func (*Linux) SecurePath() []string { return []string{"/usr/sbin", "/usr/bin", "
 // RootSources are the places of systemd's units, cron, anacron, the init.d scripts and the container and VM runtimes on a
 // Debian-family host, and of doas.conf.
 func (*Linux) RootSources() platform.RootSources {
-	// systemd reads units and their drop-ins from these directories, including the generators' output under /run that PID 1
-	// loads as root. The order is precedence, highest first, which a same-named drop-in follows. The placement of the 2
-	// attached directories and of /lib is not confirmed against systemd.
+	// systemd reads units and their drop-ins from these directories, including the generators' output under /run that PID
+	// 1 loads as root. The order is precedence, highest first, which a same-named drop-in follows. The placement of /lib,
+	// after /usr/lib, is not confirmed against systemd.
 	systemd := []string{"/etc/systemd/system.control", "/run/systemd/system.control", "/run/systemd/transient",
 		"/run/systemd/generator.early", "/etc/systemd/system", "/etc/systemd/system.attached", "/run/systemd/system",
 		"/run/systemd/system.attached", "/run/systemd/generator", "/usr/local/lib/systemd/system", "/usr/lib/systemd/system",

@@ -88,6 +88,7 @@ func TestInit(t *testing.T) {
 			says: "Type one or more numbers from 1 to 3, separated by spaces.\n> "},
 		{name: "plain init on a machine with modes prints them", stored: Stored{Owner: Done, Agent: Started}, says: "This machine: owner, agent\nTo add a mode, run: tilism mode add MODE\n"},
 		{name: "a done mode is not run again", args: []string{"owner"}, stored: Stored{Owner: Done}, says: "already set up as owner"},
+		{name: "a done owner refuses the owner's token, which the device-token form's skip of done modes does not reach", args: []string{"owner", "--token-file", "F"}, stored: Stored{Owner: Done}, err: ErrUsage},
 		{name: "a mode whose setup started runs again", args: []string{"owner"}, stored: Stored{Owner: Started}, calls: []Mode{Owner}},
 		{name: "a token alone waits for the part that reads it", args: []string{"--token"}, errSays: "init can't tell which mode this token is for"},
 		{name: "without a terminal init refuses to ask", err: ErrNoTerminal},

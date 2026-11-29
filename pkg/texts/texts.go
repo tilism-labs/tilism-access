@@ -33,6 +33,9 @@ var slots = map[string]bool{
 	"agent":          false,
 	"key":            false,
 	"role":           false,
+	"account":        false,
+	"delegation":     false,
+	"expires":        false,
 	"targets":        true,
 }
 

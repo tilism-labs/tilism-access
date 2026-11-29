@@ -177,15 +177,19 @@ func newJoiner(tok Token, agentKey ssh.PublicKey, in JoinInput) (*joiner, error)
 	if in.Out == nil || in.Now == nil {
 		return nil, errJoinInput
 	}
-	service, err := tok.Account().Service()
+	s, err := newSender(tok.tokenBody, in.Now, in.Sleep, in.bounds)
 	if err != nil {
 		return nil, err
 	}
-	b := in.bounds.orDefault()
-	return &joiner{
-		tok: tok, agentKey: agentKey, service: service, in: in, read: tok.ReadSigner(in.Now), call: tok.CallSigner(in.Now),
-		bounds: b, deadline: in.Now().Add(b.life),
-	}, nil
+	return &joiner{sender: s, tok: tok, agentKey: agentKey, in: in, deadline: in.Now().Add(s.bounds.life)}, nil
+}
+
+func newSender(t tokenBody, now func() time.Time, pause func(ctx context.Context, d time.Duration) error, b bounds) (sender, error) {
+	service, err := t.acct.Service()
+	if err != nil {
+		return sender{}, err
+	}
+	return sender{service: service, tenant: t.acct.Tenant, read: t.ReadSigner(now), call: t.CallSigner(now), bounds: b.orDefault(), pause: pause}, nil
 }
 
 func (j *joiner) wait(ctx context.Context) (Result, error) {
@@ -207,73 +211,152 @@ func PairingLine(code, device string) string {
 }
 
 type joiner struct {
-	tok        Token
-	agentKey   ssh.PublicKey
+	sender
+	tok      Token
+	agentKey ssh.PublicKey
+	in       JoinInput
+	deadline time.Time
+	invite   agentdoc.TokenInvite
+	checked  bool
+	shown    bool // a reveal was taken and its code shown, and no later reveal counts
+}
+
+// sender is 1 run's calls to the AgentService under a token's invite key, shared by the agent's and the new device's join.
+// It signs only as the invite key.
+type sender struct {
 	service    *svc.Service
-	in         JoinInput
+	tenant     string
 	read, call coordinator.Signer
 	bounds     bounds
-	deadline   time.Time
+	pause      func(ctx context.Context, d time.Duration) error
 	sends      int
 	stateCalls int
-	invite     agentdoc.TokenInvite
-	checked    bool
-	shown      bool // a reveal was taken and its code shown, and no later reveal counts
+}
+
+// JoinEnd is how the sends of 1 join ended. State is INVITE_STATE_JOINED only when the join stands, unless Settled is
+// REFUSAL_WINDOW: the service refuses a join's window before it compares bytes, so JOINED then shows only that some join
+// stands. Refused is the last send's refusal when no read followed it.
+type JoinEnd struct {
+	Refused ownerv1.Refusal
+	State   ownerv1.InviteState
+	Settled ownerv1.Refusal
 }
 
 // sendJoin sends entry until the service says that this machine's join stands, and returns nil then. Any other answer, a
 // refused token included, is settled by reading the invite's state.
 func (j *joiner) sendJoin(ctx context.Context, entry *commonv1.Entry) error {
-	resp, err := j.sendWithRetries(ctx, entry)
+	end, err := j.stand(ctx, entry, func(r ownerv1.Refusal) bool { return r == ownerv1.Refusal_REFUSAL_STALE })
+	switch {
+	case err != nil:
+		return err
+	case end.Refused != ownerv1.Refusal_REFUSAL_UNSPECIFIED:
+		return refusal(end.Refused, j.sends > 1)
+	}
+	return settled(end.State)
+}
+
+// stand sends entry and, after every answer that does not say that the join stands, reads the invite's state, which tells
+// whether an earlier send of the same bytes stood. A refusal that settles does not take ends the sends with no read.
+func (s *sender) stand(ctx context.Context, entry *commonv1.Entry, settles func(ownerv1.Refusal) bool) (JoinEnd, error) {
+	resp, err := s.sendWithRetries(ctx, entry)
 	switch {
 	case coordinator.Unauthenticated(err):
-		return j.settle(ctx)
 	case err != nil:
-		return fmt.Errorf("the join could not be sent: %w", err)
+		return JoinEnd{}, fmt.Errorf("the join could not be sent: %w", err)
+	default:
+		verdict := resp.GetVerdict()
+		stored := verdict == ownerv1.UploadVerdict_UPLOAD_VERDICT_STORED || verdict == ownerv1.UploadVerdict_UPLOAD_VERDICT_DUPLICATE
+		switch {
+		case stored && resp.GetState() == ownerv1.InviteState_INVITE_STATE_JOINED:
+			return JoinEnd{State: ownerv1.InviteState_INVITE_STATE_JOINED}, nil
+		case verdict == ownerv1.UploadVerdict_UPLOAD_VERDICT_REFUSED && !settles(resp.GetRefusal()):
+			return JoinEnd{Refused: resp.GetRefusal()}, nil
+		}
 	}
-	verdict := resp.GetVerdict()
-	stored := verdict == ownerv1.UploadVerdict_UPLOAD_VERDICT_STORED || verdict == ownerv1.UploadVerdict_UPLOAD_VERDICT_DUPLICATE
+	settled := resp.GetRefusal()
+	state, err := s.inviteState(ctx)
 	switch {
-	case stored && resp.GetState() == ownerv1.InviteState_INVITE_STATE_JOINED:
-		return nil
-	case verdict == ownerv1.UploadVerdict_UPLOAD_VERDICT_REFUSED && resp.GetRefusal() != ownerv1.Refusal_REFUSAL_STALE:
-		return refusal(resp.GetRefusal(), j.sends > 1)
+	case coordinator.Unauthenticated(err):
+		return JoinEnd{State: ownerv1.InviteState_INVITE_STATE_EXPIRED, Settled: settled}, nil
+	case err != nil:
+		return JoinEnd{Settled: settled}, fmt.Errorf("the invite's state could not be read: %w", err)
 	}
-	return j.settle(ctx)
+	return JoinEnd{State: state, Settled: settled}, nil
 }
 
 // sendWithRetries sends the same bytes on every retry, up to [maxJoinCalls] calls 2 s apart, because other bytes after a
 // stored join cancel the invite. Each send is held to [callTimeout], so the last starts well inside the coordinator's
 // window for the join's ts.
-func (j *joiner) sendWithRetries(ctx context.Context, entry *commonv1.Entry) (*agentv1.JoinInviteResponse, error) {
+func (s *sender) sendWithRetries(ctx context.Context, entry *commonv1.Entry) (*agentv1.JoinInviteResponse, error) {
 	for call := 1; ; call++ {
-		j.sends++
-		resp, err := j.joinInvite(ctx, entry)
+		s.sends++
+		resp, err := s.joinInvite(ctx, entry)
 		if err == nil || ctx.Err() != nil || !coordinator.NoReply(err) || call == maxJoinCalls {
 			return resp, err
 		}
-		if err := j.sleep(ctx, retryEvery); err != nil {
+		if err := s.sleep(ctx, retryEvery); err != nil {
 			return nil, err
 		}
 	}
 }
 
-func (j *joiner) joinInvite(ctx context.Context, entry *commonv1.Entry) (*agentv1.JoinInviteResponse, error) {
-	ctx, cancel := context.WithTimeout(ctx, j.bounds.sendTimeout)
+func (s *sender) joinInvite(ctx context.Context, entry *commonv1.Entry) (*agentv1.JoinInviteResponse, error) {
+	ctx, cancel := context.WithTimeout(ctx, s.bounds.sendTimeout)
 	defer cancel()
-	return coordinator.JoinInvite(ctx, j.service, j.tok.Account().Tenant, j.call, entry)
+	return coordinator.JoinInvite(ctx, s.service, s.tenant, s.call, entry)
 }
 
-// settle reads the invite's state after an answer that did not say the join stood, and returns nil only when the invite is
-// joined, which means this machine's own join stood.
-func (j *joiner) settle(ctx context.Context) error {
-	state, err := j.inviteState(ctx)
+// ErrServedDeviceInvite is an invite that [DeviceToken.ServedInvite] refuses: bytes that are not the token's
+// INVITE_HASH, over the cap, or of another tenant or invite. It wraps that refusal.
+var ErrServedDeviceInvite = errors.New("the coordination service served another invite than the one that this device token names, so nothing was joined. The coordination service is at fault: run the join again later, or make a new device invite on the inviting device")
+
+// DeviceCalls is the new device's calls to the AgentService under its device token's invite key, with the agent's retries
+// and bounds. It never signs or makes a join, which the caller records first so that every run sends the same bytes.
+type DeviceCalls struct {
+	sender
+	tok DeviceToken
+}
+
+// NewDeviceCalls returns the calls of tok's invite key at tok's account, dated by now. It keeps a copy of tok, so the
+// caller's [DeviceToken.Forget] clears its secret too.
+func NewDeviceCalls(tok DeviceToken, now func() time.Time) (*DeviceCalls, error) {
+	s, err := newSender(tok.tokenBody, now, nil, bounds{})
+	if err != nil {
+		return nil, err
+	}
+	return &DeviceCalls{sender: s, tok: tok}, nil
+}
+
+// ReadInvite is 1 read of GetInvite: the served invite, held to the token by [DeviceToken.ServedInvite] before anything of
+// it is read, and its state. A refused invite key is INVITE_STATE_EXPIRED with no invite, and an invite that the token
+// refuses is [ErrServedDeviceInvite].
+func (c *DeviceCalls) ReadInvite(ctx context.Context) (agentdoc.DeviceInvite, ownerv1.InviteState, error) {
+	resp, err := c.getInvite(ctx)
 	switch {
 	case coordinator.Unauthenticated(err):
-		return ErrTokenExpired
+		return agentdoc.DeviceInvite{}, ownerv1.InviteState_INVITE_STATE_EXPIRED, nil
 	case err != nil:
-		return fmt.Errorf("the invite's state could not be read: %w", err)
+		return agentdoc.DeviceInvite{}, 0, fmt.Errorf("the invite could not be read, so nothing was joined: %w", err)
 	}
+	inv, err := c.tok.ServedInvite(resp.GetInvite().GetPayload())
+	if err != nil {
+		return agentdoc.DeviceInvite{}, 0, fmt.Errorf("%w: %w", ErrServedDeviceInvite, err)
+	}
+	doc, _ := inv.DeviceInvite()
+	return doc, resp.GetState(), nil
+}
+
+// SendJoin sends entry, the join that the caller recorded, until it stands. A REFUSAL_WINDOW is settled by a read of the
+// invite as REFUSAL_STALE is, because a rerun sends bytes whose `ts` an earlier run fixed.
+func (c *DeviceCalls) SendJoin(ctx context.Context, entry *commonv1.Entry) (JoinEnd, error) {
+	return c.stand(ctx, entry, func(r ownerv1.Refusal) bool {
+		return r == ownerv1.Refusal_REFUSAL_STALE || r == ownerv1.Refusal_REFUSAL_WINDOW
+	})
+}
+
+// settled is the agent's end of a join by the invite's state after the sends: nil only when the invite is joined, which
+// means this machine's own join stood.
+func settled(state ownerv1.InviteState) error {
 	switch state {
 	case ownerv1.InviteState_INVITE_STATE_JOINED:
 		return nil
@@ -375,21 +458,21 @@ func (j *joiner) takeReveal(resp *agentv1.GetInviteResponse) error {
 
 func interrupted(err error) error { return fmt.Errorf("%w: %w", ErrWaitInterrupted, err) }
 
-func (j *joiner) inviteState(ctx context.Context) (ownerv1.InviteState, error) {
-	resp, err := j.getInvite(ctx)
+func (s *sender) inviteState(ctx context.Context) (ownerv1.InviteState, error) {
+	resp, err := s.getInvite(ctx)
 	return resp.GetState(), err
 }
 
-func (j *joiner) getInvite(ctx context.Context) (*agentv1.GetInviteResponse, error) {
-	j.stateCalls++
-	ctx, cancel := context.WithTimeout(ctx, j.bounds.readTimeout)
+func (s *sender) getInvite(ctx context.Context) (*agentv1.GetInviteResponse, error) {
+	s.stateCalls++
+	ctx, cancel := context.WithTimeout(ctx, s.bounds.readTimeout)
 	defer cancel()
-	return coordinator.GetInvite(ctx, j.service, j.tok.Account().Tenant, j.read)
+	return coordinator.GetInvite(ctx, s.service, s.tenant, s.read)
 }
 
-func (j *joiner) sleep(ctx context.Context, d time.Duration) error {
-	if j.in.Sleep != nil {
-		return j.in.Sleep(ctx, d)
+func (s *sender) sleep(ctx context.Context, d time.Duration) error {
+	if s.pause != nil {
+		return s.pause(ctx, d)
 	}
 	t := time.NewTimer(d)
 	defer t.Stop()

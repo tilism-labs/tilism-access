@@ -14,7 +14,7 @@ use super::targets::Target;
 use crate::KeyLine;
 use crate::document::vendor_operated;
 pub use crate::document::{AdminKey, Entries, ReadKey, Role};
-use crate::names::OWNER;
+use crate::names::{OWNER, ROOT_ACCOUNT};
 
 /// The only value of an approval grant's `approval`.
 pub(super) const APPROVAL_REQUIRED: &str = "required";
@@ -172,6 +172,12 @@ impl Host {
     /// emergency keys. A host that lets root log in has none.
     pub(crate) fn owner_account(&self) -> Option<&str> {
         self.root_account.as_ref().and(self.target_user())
+    }
+
+    /// Whether nobody can log in to this server as `account`: root cannot where the host has a `root_account`, so a grant
+    /// for root there opens no line, and root access goes through the `root_account` instead.
+    pub(crate) fn bars_login_as(&self, account: &str) -> bool {
+        account == ROOT_ACCOUNT && self.root_account.is_some()
     }
 }
 

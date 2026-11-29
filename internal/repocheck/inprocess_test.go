@@ -258,9 +258,10 @@ var callUsesAllowed = allowUses(map[string][]string{
 		"internal/daemon/daemon.go OpenVerifier os/exec.LookPath",
 		"internal/daemon/daemon.go OpenVerifier path/filepath.Abs",
 	},
-	// init runs in a call only as `init owner --label LABEL [--json]`, which parseInit holds it to before any setup runs.
-	// Only init's other forms reach these, and the commands that a call does not run.
-	refusedAt("internal/client/machine/init.go:319") + ", init's 1 form in a call": {
+	// init runs in a call only as `init owner --label LABEL [--json]` or `init --device-token-file FILE ... --json`, which
+	// parseInit holds it to before any setup runs. Only init's other forms reach these, and the commands that a call does not
+	// run.
+	refusedAt("internal/client/machine/init.go:454") + ", init's 2 forms in a call": {
 		"cmd/tilism/main.go passwdHome os/user.Current",
 		"internal/client/agentdir/setup.go Setup.readyForSSH os.Executable",
 		"internal/client/keys/keygen.go Admin.runKeygen os/exec.CommandContext", "internal/client/keys/keygen.go Admin.runKeygen os.Environ",
@@ -287,7 +288,7 @@ var callUsesAllowed = allowUses(map[string][]string{
 		"internal/client/secretstore/systemdcreds.go systemdCreds.run os/exec.CommandContext",
 		"internal/client/secretstore/systemdcreds.go systemdCreds.run os.Environ",
 	},
-	refusedAt("internal/signer/file.go:103") + ", or through machine.ReadSecret " + refusedAt("internal/client/machine/init.go:319"): {
+	refusedAt("internal/signer/file.go:103") + ", or through machine.ReadSecret " + refusedAt("internal/client/machine/init.go:454"): {
 		"internal/signer/file.go PromptPassphrase os.Stdin", "internal/signer/file.go PromptPassphrase os.Stderr",
 	},
 	refusedAt("internal/signer/file.go:103"): {

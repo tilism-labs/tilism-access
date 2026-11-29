@@ -392,7 +392,7 @@ func TestReuseSentenceIsTheManifestsText(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			want := strings.NewReplacer("{until}", "15:04", "{host}", `"s2"`).Replace(templates[tc.id])
+			want := strings.NewReplacer("{until}", "15:04 UTC", "{host}", `"s2"`).Replace(templates[tc.id])
 			if got, err := reuseSentence(tc.state, until, "s2"); err != nil || got != want {
 				t.Errorf("reuseSentence = %q, %v, want %q", got, err, want)
 			}

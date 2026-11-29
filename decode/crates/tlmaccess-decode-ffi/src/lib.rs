@@ -1218,6 +1218,94 @@ pub fn policy_account(document: Vec<u8>) -> Result<PolicyAccount, DecodeError> {
         .map_err(|refusal| DecodeError::from(&refusal))
 }
 
+/// Whose grant a login is. It is the core's `LoginSource`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum LoginSource {
+    Owner,
+    Agent,
+    Delegated,
+}
+
+impl From<core::LoginSource> for LoginSource {
+    fn from(source: core::LoginSource) -> Self {
+        match source {
+            core::LoginSource::Owner => Self::Owner,
+            core::LoginSource::Agent => Self::Agent,
+            core::LoginSource::Delegated => Self::Delegated,
+        }
+    }
+}
+
+/// 1 way to log in to a server. It is the core's `LoginLine`, with `sentence` as the escaped text that the owner reads.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct LoginLine {
+    pub principal: String,
+    pub who: String,
+    pub source: LoginSource,
+    pub until: Option<i64>,
+    pub sentence: String,
+}
+
+impl From<&core::LoginLine> for LoginLine {
+    fn from(line: &core::LoginLine) -> Self {
+        Self {
+            principal: line.principal.clone(),
+            who: line.who.clone(),
+            source: line.source.into(),
+            until: line.until,
+            sentence: line.sentence.as_str().to_owned(),
+        }
+    }
+}
+
+/// Who can log in to 1 server. It is the core's `Logins`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Logins {
+    pub lines: Vec<LoginLine>,
+    pub none_held: Option<String>,
+}
+
+impl From<&core::Logins> for Logins {
+    fn from(logins: &core::Logins) -> Self {
+        Self {
+            lines: logins.lines.iter().map(LoginLine::from).collect(),
+            none_held: logins
+                .none_held
+                .as_ref()
+                .map(|sentence| sentence.as_str().to_owned()),
+        }
+    }
+}
+
+/// Who can log in to `server`, from `policy`, which is the app's stored baseline whatever its origin, and the base that
+/// `bundles` holds for the server, for the Servers tab. It is the core's `who_can_log_in`, and the app gives it no
+/// grants bytes of its own.
+///
+/// The lines are the owner's, then the agents', then the delegates', each by account. A server that `bundles` holds no
+/// base for has no lines and a `none_held` sentence. A delegated line's `until` is the Unix time at which its delegation
+/// ends, and the app reads it against its own clock.
+///
+/// # Errors
+///
+/// [`DecodeError::Refused`] with the core's line for a `policy` that does not open or whose hash is not 32 bytes, for a
+/// `server` that the policy does not list, for a `bundles` that fails, and for a base that is not what its head says or
+/// is of another tenant or server than the policy's and `server`. The app shows each as the 1 fact it cannot show.
+#[uniffi::export]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "UniFFI lowers strings only as owned values"
+)]
+pub fn who_can_log_in(
+    policy: PolicyHead,
+    server: String,
+    bundles: Arc<dyn BundleStore>,
+) -> Result<Logins, DecodeError> {
+    let head = core::PolicyHead::try_from(policy).map_err(|refusal| DecodeError::from(&refusal))?;
+    core::who_can_log_in(&head, &server, &ForeignStore(bundles))
+        .map(|logins| Logins::from(&logins))
+        .map_err(|refusal| DecodeError::from(&refusal))
+}
+
 /// The most stdin that [`follow`] reads for 1 call, so the app reads it from here and stops at that many bytes plus 1.
 #[uniffi::export]
 #[must_use]

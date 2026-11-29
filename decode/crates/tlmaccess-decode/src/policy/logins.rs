@@ -19,13 +19,38 @@ impl Doc {
         {
             let target = Target::of(&grant.on);
             for (server, host) in self.hosts.members() {
-                let barred = grant.as_name == "root" && host.root_account.is_some();
-                if !barred && target.covers(server, host) {
+                if !host.bars_login_as(&grant.as_name) && target.covers(server, host) {
                     logins.insert((grant.as_name.as_str(), server));
                 }
             }
         }
         logins
+    }
+
+    /// The logins of the agents on `server` as (account, agent) pairs, which are those that [`Doc::agent_covered`] holds
+    /// for an account that a grant of the agent names, except as `root` on a server whose `root_account` bars it, as it
+    /// does for the owner. A `server` that the document does not have gives none.
+    pub(crate) fn agent_logins(&self, server: &str) -> BTreeSet<(&str, &str)> {
+        let Some(host) = self.hosts.get(server) else {
+            return BTreeSet::new();
+        };
+        self.grants
+            .iter()
+            .flat_map(|grant| {
+                // A routine grant's `as` names a role and the other kinds' name an account, so the grant offers both and
+                // the lookup keeps the ones that it gives.
+                let role_account = self
+                    .role_on(host, &grant.as_name)
+                    .map(|role| role.account.as_str());
+                [Some(grant.as_name.as_str()), role_account]
+                    .into_iter()
+                    .flatten()
+                    .map(move |account| (account, grant.who.as_str()))
+            })
+            .filter(|&(account, agent)| {
+                !host.bars_login_as(account) && self.agent_covered(server, host, agent, account)
+            })
+            .collect()
     }
 
     /// The principals of the owner's login certificate, `account@server` for each of [`Doc::owner_logins`], as a set

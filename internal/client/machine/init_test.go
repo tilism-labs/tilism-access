@@ -3,9 +3,12 @@ package machine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/tilism-labs/tilism-access/internal/signer"
 )
 
 const recoverAppCall Mode = "recover-app"
@@ -98,6 +101,153 @@ func TestTheAppsFormOfRecover(t *testing.T) {
 				t.Errorf("the setup was given %+v, want %+v", got, tc.call)
 			}
 		})
+	}
+}
+
+var (
+	deviceFormFlags = [][]string{
+		{"--device-token-file", "VAL-FILE"}, {"--confirm-tenant", "VAL-TENANT"}, {"--confirm-url", "VAL-URL"}, {"--confirm-pin", "VAL-PIN"}, {"--json"},
+	}
+	deviceKeyFlags = [][]string{{"--signer-cmd", "VAL-SIGNER"}, {"--read-signer-cmd", "VAL-READ"}, {"--pub", "VAL-PUB"}}
+)
+
+func deviceArgs(inCall bool, without string, extra ...string) []string {
+	flags := deviceFormFlags
+	if !inCall {
+		flags = append(slices.Clone(deviceFormFlags), deviceKeyFlags...)
+	}
+	var args []string
+	for _, flag := range flags {
+		if flag[0] != without {
+			args = append(args, flag...)
+		}
+	}
+	return append(args, extra...)
+}
+
+func deviceRig(t *testing.T, inCall bool, stored Stored) (*rig, context.Context) {
+	t.Helper()
+	r := newRig(t, false, "", stored)
+	r.m.DeviceJoin = func(_ context.Context, in SetupInput) error {
+		r.calls = append(r.calls, deviceJoinCall)
+		r.inputs = append(r.inputs, in)
+		return nil
+	}
+	ctx := t.Context()
+	if inCall {
+		ctx = signer.WithCallbacks(ctx, nil, nil)
+	}
+	return r, ctx
+}
+
+const deviceJoinCall Mode = "device-join"
+
+func TestTheDeviceTokenFormRefusesEveryFlagOutsideIt(t *testing.T) {
+	tests := []struct {
+		name         string
+		without      string
+		extra        []string
+		terminalOnly bool
+	}{
+		{"a mode word", "", []string{"owner"}, false},
+		{"--token-file", "", []string{"--token-file", "VAL-TOKEN"}, false},
+		{"--token", "", []string{"--token"}, false},
+		{"--recover", "", []string{"--recover"}, false},
+		{"--key", "", []string{"--key", "VAL-KEY"}, false},
+		{"--label", "", []string{"--label", "VAL-LABEL"}, false},
+		{"--recovery-pub", "", []string{"--recovery-pub", "VAL-RPUB"}, false},
+		{"--lost", "", []string{"--lost", "mac"}, false},
+		{"--confirm-drops", "", []string{"--confirm-drops", dropsHash}, false},
+		{"no --json", "--json", nil, false},
+		{"2 of the 3 confirm flags", "--confirm-pin", nil, false},
+		{"--wait-s with no file", "--device-token-file", []string{"--wait-s", "30"}, false},
+		{"--device-token-file twice", "", []string{"--device-token-file", "VAL-FILE"}, false},
+		{"--wait-s twice", "", []string{"--wait-s", "30", "--wait-s", "30"}, false},
+		{"--signer-cmd and --read-signer-cmd with no --pub", "--pub", nil, true},
+	}
+	for _, tc := range tests {
+		for _, inCall := range []bool{false, true} {
+			if tc.terminalOnly && inCall {
+				continue
+			}
+			t.Run(fmt.Sprintf("%s, call %t", tc.name, inCall), func(t *testing.T) {
+				r, ctx := deviceRig(t, inCall, nil)
+				err := r.m.Init(ctx, deviceArgs(inCall, tc.without, tc.extra...))
+				if !errors.Is(err, ErrUsage) || len(r.calls) != 0 {
+					t.Fatalf("Init = %v and the setups ran %v, want a usage error and none run", err, r.calls)
+				}
+				if strings.Contains(err.Error(), "VAL-") {
+					t.Errorf("the refusal repeats a value: %v", err)
+				}
+			})
+		}
+	}
+}
+
+func TestTheDeviceTokenFormReachesItsSetupWithItsFlags(t *testing.T) {
+	for _, inCall := range []bool{false, true} {
+		t.Run(fmt.Sprintf("call %t", inCall), func(t *testing.T) {
+			r, ctx := deviceRig(t, inCall, nil)
+			if err := r.m.Init(ctx, deviceArgs(inCall, "")); err != nil || !slices.Equal(r.calls, []Mode{deviceJoinCall}) {
+				t.Fatalf("Init = %v and the setups ran %v, want only the device's", err, r.calls)
+			}
+			in := r.inputs[0]
+			wantKey := OwnerKey{SignerCmd: "VAL-SIGNER", ReadSignerCmd: "VAL-READ", Pub: "VAL-PUB"}
+			if inCall {
+				wantKey = OwnerKey{App: true}
+			}
+			if in.Owner != wantKey || !in.JSON || in.Token != nil || in.Confirmed != (ConfirmedAccount{Tenant: "VAL-TENANT", URL: "VAL-URL", Pin: "VAL-PIN"}) ||
+				in.DeviceJoin == nil || *in.DeviceJoin != (DeviceJoinFlags{File: "VAL-FILE", WaitS: DefaultWaitS}) {
+				t.Errorf("the setup was given %+v and %+v, want the flags of the form, no token and --wait-s %d", in, in.DeviceJoin, DefaultWaitS)
+			}
+		})
+	}
+}
+
+func TestWaitSIsAnIntegerFrom1To270(t *testing.T) {
+	tests := []struct {
+		value string
+		want  int
+	}{
+		{"1", 1}, {"270", 270}, {"0", 0}, {"271", 0}, {"-1", 0}, {"1.5", 0}, {"60s", 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.value, func(t *testing.T) {
+			r, ctx := deviceRig(t, false, nil)
+			err := r.m.Init(ctx, deviceArgs(false, "", "--wait-s", tc.value))
+			switch {
+			case tc.want == 0 && (!errors.Is(err, ErrUsage) || len(r.calls) != 0):
+				t.Errorf("Init = %v and the setups ran %v, want a usage error and none run", err, r.calls)
+			case tc.want != 0 && (err != nil || len(r.inputs) != 1 || r.inputs[0].DeviceJoin.WaitS != tc.want):
+				t.Errorf("Init = %v and the setups were given %+v, want --wait-s %d", err, r.inputs, tc.want)
+			}
+		})
+	}
+}
+
+func TestACallRefusesTheKeyFlagsOfTheDeviceForm(t *testing.T) {
+	for _, flag := range deviceKeyFlags {
+		t.Run(flag[0], func(t *testing.T) {
+			r, ctx := deviceRig(t, true, nil)
+			if err := r.m.Init(ctx, deviceArgs(true, "", flag...)); !errors.Is(err, errCallForm) || len(r.calls) != 0 {
+				t.Errorf("Init = %v and the setups ran %v, want errCallForm and none run", err, r.calls)
+			}
+		})
+	}
+}
+
+func TestTheDeviceTokenFormIsNotBuiltUntilItsSetupIsBound(t *testing.T) {
+	r := newRig(t, false, "", nil)
+	err := r.m.Init(t.Context(), deviceArgs(false, ""))
+	if err == nil || errors.Is(err, ErrUsage) || len(r.calls) != 0 {
+		t.Errorf("Init = %v and the setups ran %v, want an error that is no usage error and none run", err, r.calls)
+	}
+}
+
+func TestADoneOwnerReachesTheDeviceFormsSetup(t *testing.T) {
+	r, ctx := deviceRig(t, false, Stored{Owner: Done})
+	if err := r.m.Init(ctx, deviceArgs(false, "")); err != nil || !slices.Equal(r.calls, []Mode{deviceJoinCall}) || r.out.Len() != 0 {
+		t.Errorf("Init = %v, the setups ran %v and the output was %q, want only the device's setup", err, r.calls, r.out.String())
 	}
 }
 

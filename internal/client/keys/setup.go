@@ -274,15 +274,12 @@ func (a Admin) keyStepDone(ctx context.Context, in machine.SetupInput, s State, 
 	return a.waitForToken(ctx, in.Paths.Owner)
 }
 
-// saveAppKey pins the exec signer of flags.SignerCmd to pub before the helper is first run, so that a helper that answers
-// another key is refused by [signer.Load]. Nothing is saved before [Admin.checked] has the key sign a check.
+// saveAppKey saves the device's first state only after [Admin.checked] has the key sign a check. It makes no read key file
+// and no seal key, because the helpers hold the keys.
 func (a Admin) saveAppKey(ctx context.Context, dir string, flags machine.OwnerKey, pub ssh.PublicKey, read ReadHelper, recovery []Key) (State, Key, error) {
-	cfg, err := a.execConfig(flags.SignerCmd)
+	cfg, err := a.pinSignerCmd(flags.SignerCmd, pub)
 	if err != nil {
 		return State{}, Key{}, err
-	}
-	if cfg.Pub, err = signer.Pin(pub); err != nil {
-		return State{}, Key{}, fmt.Errorf("--pub must hold an ECDSA P-256 key, which is what an app's signer holds: %w", err)
 	}
 	k, err := a.checked(ctx, flags.Label, cfg, keyFileTypes)
 	if err != nil {
@@ -293,6 +290,19 @@ func (a Admin) saveAppKey(ctx context.Context, dir string, flags machine.OwnerKe
 		err = errSetupKeyHeld(err)
 	}
 	return s, k, err
+}
+
+// pinSignerCmd pins the exec signer of cmd to pub before the helper is first run, so that a helper that answers another key is
+// refused by [signer.Load] and an owner key can't be a key that the app did not make. It runs nothing.
+func (a Admin) pinSignerCmd(cmd string, pub ssh.PublicKey) (signer.Config, error) {
+	cfg, err := a.execConfig(cmd)
+	if err != nil {
+		return signer.Config{}, err
+	}
+	if cfg.Pub, err = signer.Pin(pub); err != nil {
+		return signer.Config{}, fmt.Errorf("--pub must hold an ECDSA P-256 key, which is what an app's signer holds: %w", err)
+	}
+	return cfg, nil
 }
 
 // completeKeys runs the key step and then the recovery step that s has not finished, each saving its keys before the next

@@ -673,6 +673,19 @@ do {
     expect(false, "the tenant of the corpus policy was refused: \(error)")
 }
 
+// Who can log in to a server is read from the stored policy and the base that the app's store holds, so the app parses
+// neither. A store with no base for the server gives no lines and the sentence that says so.
+do {
+    let logins = try whoCanLogIn(policy: policyHead, server: "s1", bundles: EmptyStore())
+    expect(logins.lines.isEmpty, "a server with no base lists \(logins.lines.count) logins")
+    expect(
+        logins.noneHeld == "This device cannot show yet who can log in to s1.",
+        "a server with no base says \(String(describing: logins.noneHeld))"
+    )
+} catch {
+    expect(false, "who can log in to a server with no base was refused: \(error)")
+}
+
 // The app reads the device token that the owner gives it through the decoder (pairing.md, "The device token"). The
 // token is pairing.md's worked one, and a join token is text that is no device token.
 let deviceToken = pairingLines.first { $0.hasPrefix("tlmaccess-device-v1 desktop ") }.map(String.init)!

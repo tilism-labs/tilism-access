@@ -160,7 +160,7 @@ func TestTheDeviceJoinRecordHoldsNoWordOfTheTokenButItsAccountAndID(t *testing.T
 	}
 	slices.Sort(got)
 	want := []string{"admin_sig", "anchor_hash", "anchor_version", "approver", "done_hash", "done_version", "end", "expires", "fork_at",
-		"invite_id", "invite_sig", "join", "label", "nonce", "pin", "signer_follows", "stood", "tenant", "url", "v"}
+		"invite_id", "invite_sig", "join", "label", "nonce", "pin", "signer_follows", "stale", "stood", "tenant", "url", "v"}
 	if !slices.Equal(got, want) {
 		t.Errorf("the keys are %v, want %v", got, want)
 	}

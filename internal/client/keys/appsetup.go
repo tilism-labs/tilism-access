@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/tilism-labs/tilism-access/internal/client/gate"
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
 	"github.com/tilism-labs/tilism-access/internal/signer"
 )
@@ -59,15 +61,24 @@ func (a Admin) appPublicKey(ctx context.Context, role string) (ssh.PublicKey, er
 	return g.PublicKey(), nil
 }
 
-// appKeyChecked is the app's key of role, with public key pub, once it has passed its key check under label. Its signer is
-// pinned to pub, so a callback that then answers another key is refused.
+// appKeyChecked is the app's key of role, whose public key is pub, once it has passed its key check ([Admin.checked]) under
+// label. Its signer is [pinnedAppKey].
 func (a Admin) appKeyChecked(ctx context.Context, role, label string, pub ssh.PublicKey) (Key, error) {
-	cfg := appKeyConfig(role)
-	var err error
-	if cfg.Pub, err = signer.Pin(pub); err != nil {
+	cfg, err := pinnedAppKey(role, pub)
+	if err != nil {
 		return Key{}, err
 	}
 	return a.checked(ctx, label, cfg, keyFileTypes)
+}
+
+// pinnedAppKey pins the app's key of role to pub before it signs, so that a callback that answers another key then is refused.
+func pinnedAppKey(role string, pub ssh.PublicKey) (signer.Config, error) {
+	cfg := appKeyConfig(role)
+	var err error
+	if cfg.Pub, err = signer.Pin(pub); err != nil {
+		return signer.Config{}, err
+	}
+	return cfg, nil
 }
 
 // saveAppKeys saves the keys by the same [Save], so state.json exists only once it holds them all, and saves each signing key
@@ -86,4 +97,110 @@ func (a Admin) saveAppKeys(ctx context.Context, dir, label string, admin, read s
 	}
 	s, err := saveWithReadKey(dir, readKeyInStore(keyLine(read), appReadKeyStore), nil, append([]Key{k}, more...)...)
 	return s, k, err
+}
+
+const joinCommand = "tilism init --device-token-file"
+
+// JoinKeys are the 2 keys of a device that joins its owner's account by a device token, pinned before anything is saved.
+// Admin is pinned to AdminPub, and Read is the helper of --read-signer-cmd on the Mac and the zero value in a call, where
+// the app holds the read key.
+type JoinKeys struct {
+	Admin    signer.Config
+	AdminPub ssh.PublicKey
+	ReadPub  ssh.PublicKey
+	Read     ReadHelper
+}
+
+// PinJoinKeys returns the keys pinned for a device joining acct and the gate over the admin key's signer, which the caller
+// asks `follow` before anything else. A state the form could not have written, with another account, another holder's read
+// key or another admin key, is refused before the helper that would show it runs. It signs nothing.
+func (a Admin) PinJoinKeys(ctx context.Context, flags machine.OwnerKey, acct Account, s State) (JoinKeys, *gate.Gate, error) {
+	a.command = joinCommand
+	readStore := helperReadKeyStore
+	if flags.App {
+		readStore = appReadKeyStore
+	}
+	switch {
+	case s.Tenant != "" && (Account{s.Tenant, s.CoordinatorURL, s.CoordinatorPin}) != acct:
+		return JoinKeys{}, nil, errAccountSet
+	case s.ReadKey != "" && s.ReadKeyStore != readStore:
+		return JoinKeys{}, nil, errOtherReadKey
+	}
+	admin, err := a.joinAdminKey(ctx, flags)
+	if err != nil {
+		return JoinKeys{}, nil, err
+	}
+	if slices.ContainsFunc(s.Keys, func(k Key) bool { return !sameKey(k.Pub, admin) }) {
+		return JoinKeys{}, nil, errOtherKey
+	}
+	k, err := a.pinJoinKeys(ctx, flags, admin)
+	if err != nil {
+		return JoinKeys{}, nil, err
+	}
+	if err := distinctAppKeys(appKeyRoles[:2], []ssh.PublicKey{k.AdminPub, k.ReadPub}); err != nil {
+		return JoinKeys{}, nil, err
+	}
+	if s.ReadKey != "" && !sameKey(s.ReadKey, k.ReadPub) {
+		return JoinKeys{}, nil, errOtherReadKey
+	}
+	g, err := a.load(ctx, k.Admin, nil)
+	if err != nil {
+		return JoinKeys{}, nil, fmt.Errorf("the admin key's signer: %w", err)
+	}
+	return k, g, nil
+}
+
+func (a Admin) joinAdminKey(ctx context.Context, flags machine.OwnerKey) (ssh.PublicKey, error) {
+	if flags.App {
+		return a.appPublicKey(ctx, appAdminKeyRole)
+	}
+	return readKeyLine(flags.Pub)
+}
+
+func (a Admin) pinJoinKeys(ctx context.Context, flags machine.OwnerKey, admin ssh.PublicKey) (JoinKeys, error) {
+	if flags.App {
+		cfg, err := pinnedAppKey(appAdminKeyRole, admin)
+		if err != nil {
+			return JoinKeys{}, err
+		}
+		read, err := a.appPublicKey(ctx, appReadKeyRole)
+		if err != nil {
+			return JoinKeys{}, err
+		}
+		return JoinKeys{Admin: cfg, AdminPub: admin, ReadPub: read}, nil
+	}
+	cfg, err := a.pinSignerCmd(flags.SignerCmd, admin)
+	if err != nil {
+		return JoinKeys{}, err
+	}
+	read, err := a.PinReadHelper(ctx, flags.ReadSignerCmd)
+	if err != nil {
+		return JoinKeys{}, err
+	}
+	return JoinKeys{Admin: cfg, AdminPub: admin, ReadPub: read.Pub(), Read: read}, nil
+}
+
+// JoinKey is the admin key of k as state.json records it for the device-token form, called label and held as its signer
+// declares. It signs nothing, because the join's own signature is the key's check.
+func (a Admin) JoinKey(ctx context.Context, label string, k JoinKeys, g *gate.Gate) (Key, error) {
+	return a.describe(ctx, label, k.Admin, g, keyFileTypes)
+}
+
+// SaveJoinKeys saves the admin key and the read key of the device-token form in the owner state in dir, in 1 write. The
+// read key is not staged, because the device signs its first read token only once the head holds it. The caller holds
+// the owner lock and has had [Admin.PinJoinKeys] refuse a state that holds other keys.
+func SaveJoinKeys(dir string, key Key, k JoinKeys) error {
+	s, err := Load(dir)
+	if err != nil {
+		return err
+	}
+	if _, held := s.keyOf(key.Label, k.AdminPub); held && s.ReadKey != "" {
+		return nil
+	}
+	record := readKeyInStore(keyLine(k.ReadPub), appReadKeyStore)
+	if k.Read.Pub() != nil {
+		record = func(s *State) { s.SetReadHelper(k.Read) }
+	}
+	_, err = saveWithReadKey(dir, record, nil, key)
+	return err
 }
