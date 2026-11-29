@@ -11,7 +11,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/signer"
 )
 
-var errAppKeysOutsideCall = errors.New("the app's keys are recorded only in a call from the tilism app, so nothing was saved. Run tilism init owner with --signer-cmd, --label and --pub, or in a terminal")
+var errAppKeysOutsideCall = errors.New("the app's keys are recorded only in a call from the tilism app, so nothing was saved. Run tilism init owner with --signer-cmd, --read-signer-cmd, --label and --pub, or in a terminal")
 
 // appKeysStep is the key step of the owner setup in a call into the app, and records the keys that the app's callback answers
 // to `pub`, so the key that is recorded is the key that signs. Every `pub` is asked before any key signs, and nothing is saved
@@ -84,6 +84,6 @@ func (a Admin) saveAppKeys(ctx context.Context, dir, label string, admin, read s
 		}
 		more[i].Kind = kindRecovery
 	}
-	s, err := saveWithReadKey(dir, keyLine(read), appReadKeyStore, nil, append([]Key{k}, more...)...)
+	s, err := saveWithReadKey(dir, readKeyInStore(keyLine(read), appReadKeyStore), nil, append([]Key{k}, more...)...)
 	return s, k, err
 }

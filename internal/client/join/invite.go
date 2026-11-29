@@ -297,25 +297,11 @@ func verifyJoinOf(ctx context.Context, v sigdoc.Verifier, verified agentdoc.Veri
 // returns the join the approver may open its seal entry for. Refusals come in order: an invite that fails verification, one
 // that is not w's ([ErrNotThisInvite]), then [ErrExpired], [ErrUnsealed], and a bad or absent join ([ErrBadJoin]).
 func (w Want) Verify(ctx context.Context, v sigdoc.Verifier, admins []ssh.PublicKey, stored *ownerv1.StoredInvite, now time.Time) (*Joined, error) {
-	flow, name, err := w.flow()
+	verified, err := w.VerifyInvite(ctx, v, admins, stored)
 	if err != nil {
 		return nil, err
-	}
-	payload := stored.GetInvite().GetPayload()
-	if w.Doc != nil && !bytes.Equal(payload, w.Doc) {
-		return nil, ErrNotThisInvite
-	}
-	verified, err := verifyInviteOf(flow)(ctx, v, admins, w.Tenant, payload, stored.GetInvite().GetSig())
-	if err != nil {
-		return nil, err
-	}
-	if got := verified.Flow(); got != flow {
-		return nil, errOtherFlow(got)
 	}
 	inv := factsOf(verified)
-	if inv.inviteID != w.InviteID || inv.name != name {
-		return nil, ErrNotThisInvite
-	}
 	expires := time.Unix(int64(inv.expires), 0) //nolint:gosec // G115: the decoders hold expires to 2^53-1
 	if !now.Before(expires) {
 		return nil, ErrExpired
@@ -335,12 +321,37 @@ func (w Want) Verify(ctx context.Context, v sigdoc.Verifier, admins []ssh.Public
 		tenant: inv.tenant, inviteID: inv.inviteID, expires: expires, verified: verified,
 		join: bytes.Clone(entry.GetObject()), key: join.key, deviceKeys: join.deviceKeys, seal: bytes.Clone(stored.GetSeal()),
 	}
-	if flow == agentdoc.FlowDeviceInvite {
+	if verified.Flow() == agentdoc.FlowDeviceInvite {
 		j.label = inv.name
 	} else {
 		j.agent = inv.name
 	}
 	return j, nil
+}
+
+// VerifyInvite is the invite half of [Want.Verify], for a caller that reads an invite before any device has joined it. It
+// returns the invite verified under admins and w.Tenant as w's flow, whose invite_id and name are w's, and refuses as Verify's
+// first steps do.
+func (w Want) VerifyInvite(ctx context.Context, v sigdoc.Verifier, admins []ssh.PublicKey, stored *ownerv1.StoredInvite) (agentdoc.VerifiedInvite, error) {
+	flow, name, err := w.flow()
+	if err != nil {
+		return agentdoc.VerifiedInvite{}, err
+	}
+	payload := stored.GetInvite().GetPayload()
+	if w.Doc != nil && !bytes.Equal(payload, w.Doc) {
+		return agentdoc.VerifiedInvite{}, ErrNotThisInvite
+	}
+	verified, err := verifyInviteOf(flow)(ctx, v, admins, w.Tenant, payload, stored.GetInvite().GetSig())
+	if err != nil {
+		return agentdoc.VerifiedInvite{}, err
+	}
+	if got := verified.Flow(); got != flow {
+		return agentdoc.VerifiedInvite{}, errOtherFlow(got)
+	}
+	if inv := factsOf(verified); inv.inviteID != w.InviteID || inv.name != name {
+		return agentdoc.VerifiedInvite{}, ErrNotThisInvite
+	}
+	return verified, nil
 }
 
 type deviceKeys struct {

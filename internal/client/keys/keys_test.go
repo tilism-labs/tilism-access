@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -33,8 +34,16 @@ import (
 
 const helperEnv = "TILISM_SIGNERTEST_HELPER"
 
-// TestMain makes the test binary the exec helper: a signer command of "TESTBINARY --" runs signertest. It is also the login
-// holder's process, when [readagent.StartAt] runs it as `tilism login-agent --socket PATH`.
+const (
+	readHelperWord   = "read"
+	readHelperLogEnv = "TILISM_KEYSTEST_READ_HELPER_LOG"
+	readHelperKeyEnv = "TILISM_KEYSTEST_READ_HELPER_KEY"
+	touchHelperWord  = "touch"
+)
+
+// TestMain makes the test binary the exec helper for "TESTBINARY --" (signertest), "TESTBINARY -- read" ([readHelper]) and
+// "TESTBINARY -- touch", a read key helper whose key asks for presence. It is also the login holder's process, when
+// [readagent.StartAt] runs it as `tilism login-agent --socket PATH`.
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == loginAgentCommand {
 		os.Exit(runTestLoginAgent(os.Args))
@@ -44,9 +53,48 @@ func TestMain(m *testing.M) {
 		if i := slices.Index(args, "--"); i >= 0 {
 			args = args[i+1:]
 		}
+		switch {
+		case len(args) > 0 && args[0] == readHelperWord:
+			os.Exit(serveReadHelper(args[1:]))
+		case len(args) > 0 && args[0] == touchHelperWord:
+			os.Exit(serveTouchHelper(args[1:]))
+		}
 		os.Exit(signertest.Serve(args, os.Stdin, os.Stdout, os.Stderr))
 	}
 	os.Exit(m.Run())
+}
+
+// serveReadHelper is the read key helper's 1 call, which logs its arguments for [readHelperCalls]. A log that can't be
+// written makes it exit 1 and answer nothing, because a test that asks what the helper was asked would otherwise pass on
+// no evidence.
+func serveReadHelper(args []string) int {
+	if path := os.Getenv(readHelperLogEnv); path != "" {
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) //nolint:gosec // G304: the path is the test's own environment
+		if err != nil {
+			_, _ = fmt.Fprintf(os.Stderr, "read helper: the log can't be opened: %v\n", err)
+			return 1
+		}
+		_, werr := fmt.Fprintln(f, strings.Join(args, " "))
+		if cerr := f.Close(); werr != nil || cerr != nil {
+			_, _ = fmt.Fprintf(os.Stderr, "read helper: the log can't be written: %v\n", errors.Join(werr, cerr))
+			return 1
+		}
+	}
+	serve := signertest.ServeOther
+	if label := os.Getenv(readHelperKeyEnv); label != "" {
+		serve = signertest.ServeKey(signertest.Key(label))
+	}
+	return serve(args, os.Stdin, os.Stdout, os.Stderr)
+}
+
+// serveTouchHelper is a read key helper whose key asks the owner for a touch on `sign`, so its `pub` without `--presence`
+// fails with a reason that says so.
+func serveTouchHelper(args []string) int {
+	if len(args) > 0 && args[0] == "pub" && !slices.Contains(args, "--presence") {
+		_, _ = fmt.Fprintln(os.Stderr, "touch helper: the key needs presence")
+		return 1
+	}
+	return signertest.ServeOther(args, os.Stdin, os.Stdout, os.Stderr)
 }
 
 const (
@@ -235,6 +283,29 @@ func helper(t *testing.T) string {
 	return os.Args[0] + " --"
 }
 
+func readHelperCmd(t *testing.T) string {
+	t.Helper()
+	return helper(t) + " " + readHelperWord
+}
+
+// readHelper is [readHelperCmd] with a func that returns the calls that the helper has had so far, in order. It logs every
+// run of the helper for the rest of the test, whoever starts it.
+func readHelper(t *testing.T) (cmd string, calls func() []string) {
+	t.Helper()
+	log := filepath.Join(t.TempDir(), "read-helper.log")
+	t.Setenv(readHelperLogEnv, log)
+	return readHelperCmd(t), func() []string {
+		raw, err := os.ReadFile(log) //nolint:gosec // G304: the log of the test's own helper
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+		if len(raw) == 0 {
+			return nil
+		}
+		return strings.Split(strings.TrimSpace(string(raw)), "\n")
+	}
+}
+
 func (w *world) initOwner(t *testing.T) error {
 	t.Helper()
 	m := machine.New(w.admin.Getenv)
@@ -311,6 +382,21 @@ func (w *world) withKey(t *testing.T) Key {
 	k.Checked = 0
 	w.saveWithReadKey(t, []Key{k})
 	return k
+}
+
+func (w *world) withOtherDevicesKey(t *testing.T, readKey bool) Key {
+	t.Helper()
+	other, err := sshsigtest.NewSK(ssh.KeyAlgoSKECDSA256, presence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	phone := Key{Label: "phone", Pub: keyLine(other.PublicKey()), Storage: kindDevice, Kind: kindDevice}
+	if readKey {
+		w.saveWithReadKey(t, []Key{phone})
+	} else if err := Save(w.paths.Owner, State{Keys: []Key{phone}}); err != nil {
+		t.Fatal(err)
+	}
+	return phone
 }
 
 func (w *world) saveWithReadKey(t *testing.T, keys []Key) {

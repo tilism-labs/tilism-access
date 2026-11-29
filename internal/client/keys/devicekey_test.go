@@ -6,33 +6,26 @@ import (
 	"slices"
 	"testing"
 
-	"golang.org/x/crypto/ssh"
-
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/sshsigtest"
 )
 
 func TestOwnerSetupMakesTheDeviceKeyOfAStateThatOnlyHoldsAnotherDevicesKey(t *testing.T) {
 	tests := []struct {
-		name  string
-		input string
-		run   func(t *testing.T, w *world) error
-		want  []string
+		name    string
+		input   string
+		readKey bool
+		run     func(t *testing.T, w *world) error
+		want    []string
 	}{
-		{"the key step of an app's key", "", func(t *testing.T, w *world) error { return w.initAppKey(t, "mac", helperPubFile(t), "--json") },
+		{"the key step of an app's key", "", false, func(t *testing.T, w *world) error { return w.initAppKey(t, "mac", helperPubFile(t), "--json") },
 			append([]string{"phone", "mac"}, recoveryLabels[:]...)},
-		{"the key step in a terminal", "1\nlaptop\n" + pressEnter, func(t *testing.T, w *world) error { return w.initOwner(t) },
+		{"the key step in a terminal", "1\nlaptop\n" + pressEnter, true, func(t *testing.T, w *world) error { return w.initOwner(t) },
 			append([]string{"phone", "laptop"}, recoveryLabels[:]...)},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newWorld(t, tc.input, presence)
-			other, err := sshsigtest.NewSK(ssh.KeyAlgoSKECDSA256, presence)
-			if err != nil {
-				t.Fatal(err)
-			}
-			phone := Key{Label: "phone", Pub: keyLine(other.PublicKey()), Storage: kindDevice, Kind: kindDevice}
-			w.saveWithReadKey(t, []Key{phone})
+			phone := w.withOtherDevicesKey(t, tc.readKey)
 			if err := tc.run(t, w); !errors.Is(err, machine.ErrSetupWaiting) {
 				t.Fatalf("init owner = %v, want it to wait for the account token", err)
 			}

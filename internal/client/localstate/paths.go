@@ -51,6 +51,10 @@ const InvitePinsDir = "invite-pins"
 // keeps the pin and the count of the same invites. It is not in a key directory, because a record holds no key material.
 const DeviceInvitesDir = "device-invites"
 
+// DeviceJoinFile is the record of the join of this device to the owner's account by a device token. It is 1 file apart from
+// state.json, because keys.Load refuses a field that it does not know and a device joins once.
+const DeviceJoinFile = "device-join.json"
+
 // LoginCertFile is the owner's login certificate, below the owner state directory. It is here, and not in the package that
 // signs it, because the ssh config writer names it and that package may not import the one that signs.
 const LoginCertFile = "login/id-cert.pub"

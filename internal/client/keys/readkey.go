@@ -218,11 +218,14 @@ var ErrNoAgentKeyAsk = errors.New("keys: this machine has no desktop keyring (Se
 
 // readKeyStore decides which store holds this device's read key: the one that s records. A state that records a read key
 // and no store predates the sealed key and is refused, and only a state with neither is a setup with no key yet. A read key
-// that the app holds is [errAppReadKeyOutsideCall] before any store, holder or passphrase is reached.
+// that the app holds is [errAppReadKeyOutsideCall], and one that a signer helper holds is [errReadKeyHeldByHelper], before
+// any store, holder or passphrase is reached.
 func (a Admin) readKeyStore(ctx context.Context, dir string, s State) (secretstore.Store, error) {
 	switch {
 	case s.ReadKeyStore == appReadKeyStore:
 		return nil, errAppReadKeyOutsideCall
+	case s.ReadKeyStore == helperReadKeyStore:
+		return nil, errReadKeyHeldByHelper
 	case s.ReadKeyStore == "" && s.ReadKey != "":
 		return nil, fmt.Errorf("keys: state.json records a read key and no store that sealed it, so the key is in a plain file. %s", plainReadKeyAdvice)
 	}
@@ -264,7 +267,7 @@ func (a Admin) sealingStore(ctx context.Context, recorded string, passphrase *pa
 // OpenReadKey opens the sealed read key in dir through the store that s records and refuses a file that is not the recorded
 // key, so a file swapped in later never signs. While the read key is staged ([State.ReadKeyStaged]), the admin key signs this
 // device's tokens through [adminTokens] instead. In a call into the app ([signer.InProcess]) every key signs through the app's
-// callback.
+// callback, and outside a call a read key that a signer helper holds signs through that helper.
 func (a Admin) OpenReadKey(ctx context.Context, dir string, s State) (*ReadKey, error) {
 	if s.ReadKeyStaged {
 		i := s.signerIndex()
@@ -275,6 +278,9 @@ func (a Admin) OpenReadKey(ctx context.Context, dir string, s State) (*ReadKey, 
 	}
 	if signer.InProcess(ctx) {
 		return a.appReadKey(ctx, s)
+	}
+	if s.ReadKeyStore == helperReadKeyStore {
+		return a.helperReadKey(ctx, s)
 	}
 	recorded, store, err := a.readKeyTarget(ctx, dir, s)
 	if err != nil {
@@ -291,13 +297,17 @@ func (a Admin) appReadKey(ctx context.Context, s State) (*ReadKey, error) {
 	if s.ReadKeyStore != appReadKeyStore {
 		return nil, errReadKeyInCall
 	}
-	held := Key{Label: "the read key", Pub: s.ReadKey, Signer: appKeyConfig(appReadKeyRole)}
+	return a.heldReadKey(ctx, s, appKeyConfig(appReadKeyRole), "the app's read key")
+}
+
+// heldReadKey is the read key of s that the signer of cfg holds. Its baseline is published because a read key is opened
+// only once a policy holds it, and it keeps no [tokenCache] because both such keys sign with no prompt.
+func (a Admin) heldReadKey(ctx context.Context, s State, cfg signer.Config, what string) (*ReadKey, error) {
+	held := Key{Label: "the read key", Pub: s.ReadKey, Signer: cfg}
 	g, _, err := a.open(ctx, held)
 	if err != nil {
-		return nil, fmt.Errorf("keys: the app's read key, so nothing was signed: %w", err)
+		return nil, fmt.Errorf("keys: %s, so nothing was signed: %w", what, err)
 	}
-	// A read key is opened here only once a policy holds it, so the baseline is published. The app's read key signs with no
-	// prompt, so the ReadKey keeps no [tokenCache].
 	return &ReadKey{signer: appTokens(g.WithBaseline(gate.Baseline{Published: s.Published})), now: a.Now}, nil
 }
 

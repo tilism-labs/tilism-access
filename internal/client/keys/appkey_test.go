@@ -26,7 +26,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
 )
 
-const appKeyHeading = "`tilism init owner --signer-cmd CMD --label LABEL --pub FILE --recovery-pub FILE --recovery-pub FILE --json`"
+const appKeyHeading = "`tilism init owner --signer-cmd CMD --read-signer-cmd CMD2 --label LABEL --pub FILE --recovery-pub FILE --recovery-pub FILE --json`"
 
 func (w *world) initAppKey(t *testing.T, label, pubFile string, extra ...string) error {
 	t.Helper()
@@ -39,7 +39,7 @@ func (w *world) initAppKeys(t *testing.T, label, pubFile string, recoveryPubs [2
 	m := machine.New(w.admin.Getenv)
 	m.Out = w.out
 	m.Setups[machine.Owner] = w.admin.OwnerSetup
-	args := []string{"owner", "--signer-cmd", helper(t), "--label", label, "--pub", pubFile}
+	args := []string{"owner", "--signer-cmd", helper(t), "--read-signer-cmd", readHelperCmd(t), "--label", label, "--pub", pubFile}
 	for _, f := range recoveryPubs {
 		args = append(args, "--recovery-pub", f)
 	}
@@ -209,6 +209,22 @@ func answeringPub(line string) serveFunc {
 	}
 }
 
+func withReadSigner(cmd func(t *testing.T) string) func(t *testing.T, w *world, label string) error {
+	return func(t *testing.T, w *world, label string) error {
+		return w.initAppKey(t, label, helperPubFile(t), "--json", "--read-signer-cmd", cmd(t))
+	}
+}
+
+func firstRunThen(change func(t *testing.T, w *world)) func(t *testing.T, w *world) {
+	return func(t *testing.T, w *world) {
+		if err := w.initAppKey(t, "mac", helperPubFile(t), "--json"); !errors.Is(err, machine.ErrSetupWaiting) {
+			t.Fatalf("the first run = %v, want the setup to wait for the account token", err)
+		}
+		w.out.Reset()
+		change(t, w)
+	}
+}
+
 func TestInitOwnerWithTheAppsKeyRefusals(t *testing.T) {
 	ed25519Pin := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, ed25519.PublicKeySize))
 	tests := []struct {
@@ -219,6 +235,7 @@ func TestInitOwnerWithTheAppsKeyRefusals(t *testing.T) {
 		run     func(t *testing.T, w *world, label string) error
 		is      error
 		text    string
+		noSign  bool
 	}{
 		{name: "the app's read key answers a key that is not P-256", label: "phone", run: inCall(appKeys{appReadKeyRole: answeringPub(ed25519Pin)}), is: signer.ErrHelperOutput, text: "not an uncompressed P-256 point"},
 		{name: "the app's recovery key answers a line that is no key", label: "phone", run: inCall(appKeys{recoveryLabels[1]: answeringPub("not a key")}), is: signer.ErrHelperOutput, text: "the app's recovery-2 key"},
@@ -247,6 +264,8 @@ func TestInitOwnerWithTheAppsKeyRefusals(t *testing.T) {
 			prepare: func(t *testing.T, _ *world) { t.Setenv(signertest.FaultEnv, signertest.FaultGarbage) }},
 		{name: "a device that has another key", label: "mac", is: errOtherKey, prepare: func(t *testing.T, w *world) { w.withKey(t) }},
 		{name: "a device whose key of this name is another key", label: "laptop", is: errOtherKey, prepare: func(t *testing.T, w *world) { w.withKey(t) }},
+		{name: "a device that has a read key and no key of its own", label: "mac", is: errOtherReadKey, noSign: true,
+			prepare: func(t *testing.T, w *world) { w.withOtherDevicesKey(t, true) }},
 		{name: "a device whose policy is published", label: "mac", is: errPublished, prepare: func(t *testing.T, w *world) {
 			w.withBothKeys(t)
 			w.setState(t, func(s *State) { s.Published, s.Head = true, &Head{Version: 1, Hash: "sha256:00", Threshold: 1} })
@@ -272,13 +291,33 @@ func TestInitOwnerWithTheAppsKeyRefusals(t *testing.T) {
 				return [2]string{pubs[0], pubs[0]}
 			})},
 		{name: "a second run with other recovery key files", label: "mac", is: errOtherRecoveryKeys,
+			prepare: firstRunThen(func(*testing.T, *world) {}),
+			run:     withRecoveryPubs(func(t *testing.T, w *world) [2]string { return w.appRecoveryPubs(t, "other", "another ") })},
+
+		{name: "a recovery key that is another device's key on this device", label: "mac", is: errKeyHeld, text: "is one of this device's keys already",
 			prepare: func(t *testing.T, w *world) {
-				if err := w.initAppKey(t, "mac", helperPubFile(t), "--json"); !errors.Is(err, machine.ErrSetupWaiting) {
-					t.Fatalf("the first run = %v, want the setup to wait for the account token", err)
+				pub, err := ssh.NewPublicKey(&appRecoveryKey(recoveryLabels[0]).PublicKey)
+				if err != nil {
+					t.Fatal(err)
 				}
-				w.out.Reset()
-			},
-			run: withRecoveryPubs(func(t *testing.T, w *world) [2]string { return w.appRecoveryPubs(t, "other", "another ") })},
+				phone := Key{Label: "phone", Pub: keyLine(pub), Storage: kindDevice, Kind: kindDevice}
+				if err := Save(w.paths.Owner, State{Keys: []Key{phone}}); err != nil {
+					t.Fatal(err)
+				}
+			}},
+
+		{name: "a read signer whose key asks for presence", label: "mac", is: signer.ErrHelper, text: "needs presence", noSign: true,
+			run: withReadSigner(func(t *testing.T) string { return helper(t) + " " + touchHelperWord })},
+		{name: "a read signer that does not exist", label: "mac", text: "can't be found or used", noSign: true,
+			run: withReadSigner(func(t *testing.T) string { return filepath.Join(t.TempDir(), "no-such-helper") })},
+		{name: "a read signer that holds the admin key's key", label: "mac", is: errAppKeysAreOne, text: "as its admin key and as its read key", noSign: true,
+			run: withReadSigner(helper)},
+		{name: "a second run whose read signer answers another key", label: "mac", is: errOtherReadKey, noSign: true,
+			prepare: firstRunThen(func(t *testing.T, _ *world) { t.Setenv(readHelperKeyEnv, "another read key") })},
+		{name: "a second run over a read key that a file holds", label: "mac", is: errOtherReadKey, noSign: true,
+			prepare: firstRunThen(func(t *testing.T, w *world) {
+				w.setState(t, func(s *State) { s.ReadKeyStore, s.ReadKeySigner = passphraseStoreName, nil })
+			})},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -294,6 +333,8 @@ func TestInitOwnerWithTheAppsKeyRefusals(t *testing.T) {
 			if tc.run != nil {
 				run = tc.run
 			}
+			signLog := filepath.Join(t.TempDir(), "signer.log")
+			t.Setenv(signertest.LogEnv, signLog)
 			before := w.stateBytes(t)
 			err := run(t, w, tc.label)
 			if err == nil || (tc.is != nil && !errors.Is(err, tc.is)) || !strings.Contains(err.Error(), tc.text) {
@@ -302,21 +343,18 @@ func TestInitOwnerWithTheAppsKeyRefusals(t *testing.T) {
 			if after := w.stateBytes(t); !bytes.Equal(before, after) {
 				t.Errorf("a refusal changed state.json from %q to %q", before, after)
 			}
+			if signed, err := signertest.Signing(signLog); tc.noSign && (err != nil || len(signed) != 0) {
+				t.Errorf("the admin key's helper signed %v (%v) before the refusal, want nothing", signed, err)
+			}
+			for _, file := range []string{SealedReadKeyFile, SealedSealKeyFile} {
+				if _, err := os.Lstat(filepath.Join(w.paths.Owner, file)); before == nil && !errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("a refusal on a new device left %s (%v)", file, err)
+				}
+			}
 			if w.out.Len() != 0 {
 				t.Errorf("a refusal printed %q on stdout", w.out)
 			}
 		})
-	}
-}
-
-func (w *world) noReadKey(t *testing.T, stream string, out *bytes.Buffer) {
-	t.Helper()
-	leaked := strings.Contains(out.String(), "PRIVATE KEY")
-	for _, line := range w.readKeyLines(t) {
-		leaked = leaked || strings.Contains(out.String(), line)
-	}
-	if leaked {
-		t.Errorf("%s holds the read key", stream)
 	}
 }
 
@@ -343,11 +381,12 @@ func TestInitOwnerWithTheAppsKeyMatchesJSONMd(t *testing.T) {
 		if err := w.initAppKey(t, "mac", pubFile, "--json"); !errors.Is(err, machine.ErrSetupWaiting) {
 			t.Fatalf("%s = %v, want the setup to wait for the account token", run, err)
 		}
-		if got := w.asExample(t, w.out.String()); got != examples[0] {
+		if got := w.out.String(); got != examples[0] {
 			t.Errorf("%s printed\n%s\nand the example of cmd/tilism/JSON.md is\n%s", run, got, examples[0])
 		}
-		w.noReadKey(t, "stdout", w.out)
-		w.noReadKey(t, "stderr", w.prompt)
+		if strings.Contains(w.out.String(), "PRIVATE KEY") || strings.Contains(w.prompt.String(), "PRIVATE KEY") {
+			t.Errorf("%s printed a private key", run)
+		}
 		if first == nil {
 			first = w.stateBytes(t)
 		} else if !bytes.Equal(first, w.stateBytes(t)) {
@@ -366,20 +405,19 @@ func TestInitOwnerWithTheAppsKeyMatchesJSONMd(t *testing.T) {
 		want = append(want, Key{Label: recoveryLabels[i], Pub: keyLine(pub), Storage: signer.StorageSoftware, Kind: kindRecovery,
 			Signer: signer.Config{Kind: signer.KindFile, Path: strings.TrimSuffix(pubFile, ".pub")}})
 	}
-	if got := w.ownerState(t).Keys[1:]; !reflect.DeepEqual(got, want) {
-		t.Errorf("the state holds the recovery keys %+v, want the app's 2 key files %+v", got, want)
+	s := w.ownerState(t)
+	if !reflect.DeepEqual(s.Keys[1:], want) {
+		t.Errorf("the state holds the recovery keys %+v, want the app's 2 key files %+v", s.Keys[1:], want)
+	}
+	readPin, err := signer.Pin(signertest.OtherPublicKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.ReadKey != keyLine(signertest.OtherPublicKey()) || s.ReadKeyStore != helperReadKeyStore || s.ReadKeySigner == nil || s.ReadKeySigner.Pub != readPin {
+		t.Errorf("the state holds the read key %q in %q with the signer %+v, want CMD2's key, held by a helper that is pinned to it", s.ReadKey, s.ReadKeyStore, s.ReadKeySigner)
 	}
 	w.out.Reset()
-	if err := w.initAppKey(t, "mac", pubFile); !errors.Is(err, machine.ErrSetupWaiting) || !strings.Contains(w.asExample(t, w.out.String()), example.AnchorFlags+"\n") {
+	if err := w.initAppKey(t, "mac", pubFile); !errors.Is(err, machine.ErrSetupWaiting) || !strings.Contains(w.out.String(), example.AnchorFlags+"\n") {
 		t.Errorf("the prose form = %v and printed %q, want the anchor flags %q", err, w.out.String(), example.AnchorFlags)
 	}
-}
-
-func (w *world) asExample(t *testing.T, out string) string {
-	t.Helper()
-	readKey := w.ownerState(t).ReadKey
-	if n := strings.Count(out, readKey); readKey == "" || n != 1 {
-		t.Fatalf("the output holds the read key %d times, want 1: %s", n, out)
-	}
-	return strings.Replace(out, readKey, exampleReadKey, 1)
 }

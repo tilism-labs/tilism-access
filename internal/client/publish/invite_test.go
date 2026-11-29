@@ -2,6 +2,7 @@ package publish
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/ecdh"
 	"crypto/sha256"
@@ -155,7 +156,11 @@ func (f *inviteFake) create(req *ownerv1.CreateInviteRequest) (*ownerv1.CreateIn
 		return nil, connect.NewError(connect.CodeUnavailable, "the answer was lost")
 	}
 	f.created = true
-	return &ownerv1.CreateInviteResponse{Verdict: verdict, InviteId: &id, State: &f.stored[id].State}, nil
+	held, ok := f.stored[id]
+	if !ok {
+		return nil, connect.NewError(connect.CodeInternal, "the fake holds no invite "+id+" after storing it")
+	}
+	return &ownerv1.CreateInviteResponse{Verdict: verdict, InviteId: &id, State: &held.State}, nil
 }
 
 func inviteIDOf(payload []byte) (string, error) {
@@ -183,6 +188,7 @@ func (f *inviteFake) rows() []*ownerv1.InviteRow {
 		}
 		rows = append(rows, &ownerv1.InviteRow{InviteId: id, Agent: name, State: s.GetState(), Expires: expires})
 	}
+	slices.SortStableFunc(rows, func(a, b *ownerv1.InviteRow) int { return cmp.Compare(b.GetExpires(), a.GetExpires()) })
 	return rows
 }
 
@@ -322,6 +328,13 @@ func (f *inviteFake) joinWith(t *testing.T, id string, entry *commonv1.Entry) {
 func (f *inviteFake) setState(t *testing.T, id string, state ownerv1.InviteState) {
 	t.Helper()
 	f.edit(t, id, func(s *ownerv1.StoredInvite) { s.State = state })
+}
+
+func (f *inviteFake) reopen(t *testing.T, id string) {
+	t.Helper()
+	f.edit(t, id, func(s *ownerv1.StoredInvite) {
+		s.State, s.Join, s.JoinedFrom = ownerv1.InviteState_INVITE_STATE_OPEN, nil, nil
+	})
 }
 
 func (f *inviteFake) hold(id, name string, state ownerv1.InviteState, now time.Time) {

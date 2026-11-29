@@ -155,7 +155,8 @@ func (a Admin) confirmSaved(in *bufio.Reader) error {
 // key can't replace each other.
 var errAppKeysAreOne = errors.New("a key has 1 role, so nothing was saved. The app makes a key of its own for each")
 
-// appKeyRoles are the roles of the app's keys in the order that a call asks their `pub`.
+// appKeyRoles are the roles of the app's keys in the order that [distinctAppKeys] names them, which is the order that a call
+// asks their `pub`.
 var appKeyRoles = append([]string{appAdminKeyRole, appReadKeyRole}, recoveryLabels[:]...)
 
 // distinctAppKeys refuses pubs with [errAppKeysAreOne] when 2 of them are 1 key by [sshsig.SecretID]. It runs before any key

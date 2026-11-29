@@ -22,13 +22,13 @@ type deviceDoc struct {
 }
 
 // deviceInviteDoc is the `invite` of a document. It holds no word of the device token but the invite's ID, its tenant and its
-// version.
+// version, and its anchor_check is null in `device approve`, whose device does not know the token's head.
 type deviceInviteDoc struct {
-	ID          string `json:"id"`
-	Expires     string `json:"expires"`
-	Tenant      string `json:"tenant"`
-	Version     uint64 `json:"version"`
-	AnchorCheck string `json:"anchor_check"`
+	ID          string  `json:"id"`
+	Expires     string  `json:"expires"`
+	Tenant      string  `json:"tenant"`
+	Version     uint64  `json:"version"`
+	AnchorCheck *string `json:"anchor_check"`
 }
 
 // newDeviceDoc sets tries_left only while the run waits for a code and at the end of the 3rd code that differed, so it is
@@ -36,7 +36,7 @@ type deviceInviteDoc struct {
 func newDeviceDoc(r publish.DeviceResult) deviceDoc {
 	doc := deviceDoc{
 		V: deviceVersion, Label: r.Label, WaitingFor: []string{},
-		Invite:   deviceInviteDoc{ID: r.Invite.ID, Expires: jsondoc.Time(r.Invite.Expires), Tenant: r.Invite.Tenant, Version: r.Invite.Version, AnchorCheck: r.Invite.AnchorCheck},
+		Invite:   deviceInviteDoc{ID: r.Invite.ID, Expires: jsondoc.Time(r.Invite.Expires), Tenant: r.Invite.Tenant, Version: r.Invite.Version, AnchorCheck: orNull(r.Invite.AnchorCheck)},
 		Approver: orNull(r.Approver), CodeResult: orNull(r.CodeResult), Retry: orNull(r.Retry), End: orNull(r.End),
 	}
 	if r.Waiting != "" {

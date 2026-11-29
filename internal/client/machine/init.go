@@ -171,7 +171,7 @@ func (k *OwnerKey) flag(name string) *string {
 }
 
 func (k OwnerKey) set() int {
-	return countGiven(k.SignerCmd, k.Label, k.Pub, k.RecoveryPubs[0], k.RecoveryPubs[1])
+	return countGiven(k.SignerCmd, k.ReadSignerCmd, k.Label, k.Pub, k.RecoveryPubs[0], k.RecoveryPubs[1])
 }
 
 // ConfirmedAccount is the account that the owner confirmed in the app, passed by the 3 --confirm-* flags in place of the
@@ -226,7 +226,7 @@ func (f *initFlags) appFlags() *RecoverAppFlags {
 // appRecover is whether the words ask for the app's form of --recover, which is a --recover with any flag that only that
 // form takes. A --recover with none of them is the terminal's form, which [recoverRefusal] refuses with --json.
 func (f initFlags) appRecover() bool {
-	return f.recover && (f.key.set() > 0 || f.key.ReadSignerCmd != "" || f.app != nil)
+	return f.recover && (f.key.set() > 0 || f.app != nil)
 }
 
 func (f *initFlags) valueFlag(name string) *string {
@@ -342,16 +342,16 @@ func callFormRefusal(modes []Mode, fl initFlags) error {
 	return nil
 }
 
-// keyFlagsRefusal is the rule for the flags of an app's key: the 3 key flags and the 2 --recovery-pub come together, and they
+// keyFlagsRefusal is the rule for the flags of an app's key: the 4 key flags and the 2 --recovery-pub come together, and they
 // set up an owner alone, with no token, no --recover and no other mode. Its messages repeat no value.
 func keyFlagsRefusal(modes []Mode, fl initFlags, tokens int) error {
 	switch set := fl.key.set(); {
 	case set == 0:
 		return nil
-	case set < 5:
-		return usageError("--signer-cmd, --label, --pub and --recovery-pub twice come together. Run tilism help init for the forms")
+	case set < 6:
+		return usageError("--signer-cmd, --read-signer-cmd, --label, --pub and --recovery-pub twice come together. Run tilism help init for the forms")
 	case tokens > 0 || fl.recover || !slices.Equal(modes, []Mode{Owner}):
-		return usageError("--signer-cmd, --label, --pub and --recovery-pub set up an owner alone, with no token, no --recover and no other mode. Run tilism help init for the forms")
+		return usageError("--signer-cmd, --read-signer-cmd, --label, --pub and --recovery-pub set up an owner alone, with no token, no --recover and no other mode. Run tilism help init for the forms")
 	}
 	return nil
 }
@@ -413,18 +413,18 @@ func appRecoverRefusal(modes []Mode, fl initFlags, app RecoverAppFlags) error {
 	return nil
 }
 
-// appOnlyRefusal is the rule for the flags that only the app's form of --recover takes, on any other form. It repeats
-// no value.
+// appOnlyRefusal is the rule for the flags that only the app's form of --recover takes, on any other form. It repeats no
+// value.
 func appOnlyRefusal(fl initFlags) error {
-	if fl.key.ReadSignerCmd != "" || fl.app != nil {
-		return usageError("--read-signer-cmd, --lost and --confirm-drops belong to the app's form of --recover alone. Run tilism help init for the forms")
+	if fl.app != nil {
+		return usageError("--lost and --confirm-drops belong to the app's form of --recover alone. Run tilism help init for the forms")
 	}
 	return nil
 }
 
 func jsonRefusal(fl initFlags) error {
 	if fl.json && fl.key.set() == 0 && fl.confirm.set() == 0 {
-		return usageError("--json goes with --signer-cmd, --label, --pub and --recovery-pub, or with --confirm-tenant, --confirm-url and --confirm-pin, because init prints no document without them. Run tilism help init for the forms")
+		return usageError("--json goes with --signer-cmd, --read-signer-cmd, --label, --pub and --recovery-pub, or with --confirm-tenant, --confirm-url and --confirm-pin, because init prints no document without them. Run tilism help init for the forms")
 	}
 	return nil
 }

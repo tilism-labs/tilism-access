@@ -40,9 +40,12 @@ type State struct {
 	// ([SealedReadKeyFile]). It is kept apart from the admin keys.
 	ReadKey string `json:"read_key,omitempty"`
 	// ReadKeyStore is the name of the [secretstore.Store] that sealed the read key, the only store that opens it again, or
-	// [appReadKeyStore] for a read key that the tilism app holds. A state with a ReadKey and no ReadKeyStore is from before
-	// the read key was sealed, and [Admin.readKeyStore] refuses it.
+	// [appReadKeyStore] or [helperReadKeyStore] for a read key that the tilism app or a signer helper holds. A state with a
+	// ReadKey and no ReadKeyStore is from before the read key was sealed, and [Admin.readKeyStore] refuses it.
 	ReadKeyStore string `json:"read_key_store,omitempty"`
+	// ReadKeySigner is the pinned config of the helper that holds the read key, and is set exactly when ReadKeyStore is
+	// [helperReadKeyStore].
+	ReadKeySigner *signer.Config `json:"read_key_signer,omitempty"`
 	// ReadKeyStaged is that no accepted policy holds ReadKey yet, as on a device that recovered. [Admin.OpenReadKey] then has
 	// an admin key sign this device's tokens, because the coordination service takes a token only from a key of the head.
 	ReadKeyStaged bool `json:"read_key_staged,omitempty"`
@@ -236,11 +239,14 @@ func Load(dir string) (State, error) {
 	return s, nil
 }
 
-// validate holds s to the rules of a state that this tilism reads and writes. [Load] runs it on what it reads and [Save] on
-// what it writes, so that no state is saved that no load reads.
+// validate holds s to the rules of a state that this tilism reads and writes. [Load] runs it on what it reads and [Save]
+// on what it writes, so that no state is saved that no load reads.
 func (s State) validate() error {
 	if s.Head != nil && s.Head.Threshold == 0 {
 		return errors.New("it holds a head with no threshold")
+	}
+	if err := s.validateReadHelper(); err != nil {
+		return err
 	}
 	if err := s.validateRecovery(); err != nil {
 		return fmt.Errorf("it holds a recovery record that this tilism does not read: %w", err)

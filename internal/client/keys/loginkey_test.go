@@ -23,6 +23,8 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/readagent"
 	"github.com/tilism-labs/tilism-access/internal/client/secretstore/secretstoretest"
+	"github.com/tilism-labs/tilism-access/internal/signer"
+	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
 )
 
 const (
@@ -105,6 +107,20 @@ func (r *loginRig) path(name string) string { return filepath.Join(r.dir, name) 
 func (r *loginRig) call(t *testing.T, start bool) (ssh.PublicKey, error) {
 	t.Helper()
 	return r.admin.LoginKey(t.Context(), r.dir, r.state, start)
+}
+
+func (r *loginRig) recordReadHelper(t *testing.T) {
+	t.Helper()
+	pub := signertest.OtherPublicKey()
+	pin, err := signer.Pin(pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.state = State{}
+	r.state.SetReadHelper(ReadHelper{pub: pub, config: signer.Config{Kind: signer.KindExec, Cmd: []string{"/usr/bin/h", "--key", "read"}, Pub: pin}})
+	if err := r.state.validate(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func (r *loginRig) seal(t *testing.T) {
@@ -240,6 +256,10 @@ func TestLoginKeyCoversEveryStoreAndHolder(t *testing.T) {
 		{
 			name: "a passphrase tier with no holder: a fresh key is held and nothing is sealed", tiers: []string{passphraseStoreName},
 			setup: func(*testing.T, *loginRig) {}, started: 1,
+		},
+		{
+			name: "a read key that a helper holds: a fresh key is held and no store is asked", tiers: []string{helperReadKeyStore},
+			setup: func(t *testing.T, r *loginRig) { r.recordReadHelper(t) }, started: 1,
 		},
 		{
 			name: "a passphrase tier with the holder of the key that login/id.pub names: nothing is made", tiers: []string{passphraseStoreName},
@@ -397,7 +417,7 @@ func (r *loginRig) checkHeld(t *testing.T, tier string, got ssh.PublicKey, want 
 		t.Error("LoginKey returned the key of a holder that nothing certified")
 	}
 	_, sealedErr := os.Lstat(r.path(SealedLoginKeyFile))
-	if (sealedErr == nil) != (tier != passphraseStoreName) {
+	if (sealedErr == nil) != (tier != passphraseStoreName && tier != helperReadKeyStore) {
 		t.Errorf("login/id.sealed exists = %v on the %s tier", sealedErr == nil, tier)
 	}
 }

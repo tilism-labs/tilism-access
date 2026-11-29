@@ -219,8 +219,8 @@ func (t Token) Format(f fmt.State, _ rune) {
 	_, _ = io.WriteString(f, tokenWord+" "+t.name+" "+t.acct.Tenant+" (secret not shown)")
 }
 
-// inviteSigner is the invite key, made from the secret for 1 use, so that a cleared secret signs nothing.
-func (t Token) inviteSigner() (ssh.Signer, error) {
+// inviteSigner is the invite key of either token, made from the secret for 1 use, so that a cleared secret signs nothing.
+func (t tokenBody) inviteSigner() (ssh.Signer, error) {
 	seed, err := t.secret.get()
 	if err != nil {
 		return nil, err

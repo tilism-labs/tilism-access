@@ -17,7 +17,6 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
 	"github.com/tilism-labs/tilism-access/internal/client/readagent"
 	"github.com/tilism-labs/tilism-access/internal/client/secretstore"
 )
@@ -180,12 +179,10 @@ func TestPassphraseTierWritesNoPassphraseAndNoPlainKey(t *testing.T) {
 	const canary = "canary-passphrase-4c1d"
 	program, runs := countingAskpass(t, canary)
 	w := newPassphraseWorld(t, program)
-	if err := w.initAppKey(t, "mac", helperPubFile(t)); !errors.Is(err, machine.ErrSetupWaiting) {
-		t.Fatalf("init owner = %v, want the setup to wait for the account token", err)
-	}
-	s, err := Load(w.paths.Owner)
+	w.admin.Terminal = false
+	s, err := w.admin.saveFirstKey(t.Context(), w.paths.Owner, &passphraseStore{a: w.admin, dir: w.paths.Owner}, skKey(w))
 	if err != nil || s.ReadKeyStore != passphraseStoreName {
-		t.Fatalf("read_key_store = %q, %v, want %q", s.ReadKeyStore, err, passphraseStoreName)
+		t.Fatalf("saveFirstKey = %q, %v, want the read key in %q", s.ReadKeyStore, err, passphraseStoreName)
 	}
 	var sawSealed bool
 	for _, root := range []string{w.paths.Owner, w.admin.Getenv("XDG_RUNTIME_DIR")} {

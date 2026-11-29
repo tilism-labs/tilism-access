@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -18,7 +19,6 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/client/secretstore"
 	"github.com/tilism-labs/tilism-access/internal/client/sshconfig"
 	"github.com/tilism-labs/tilism-access/internal/signer"
 	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
@@ -398,42 +398,38 @@ func TestOwnerSetupOverAPublishedState(t *testing.T) {
 	}
 }
 
-func TestOwnerSetupWithAFailingStoreMakesNoKey(t *testing.T) {
-	locked := errors.New("the keyring is locked")
-	tests := []struct {
-		name     string
-		appKey   bool
-		detect   error
-		wantText string
-	}{
-		{"the key step, a store that fails", false, locked, "the keyring is locked"},
-		{"the app's key step, a store that fails", true, locked, "the keyring is locked"},
-		{"the app's key step, no store and no SSH_ASKPASS", true, secretstore.ErrNoStore, "SSH_ASKPASS"},
+func TestAnAppsKeyStepOnADeviceWithNoStoreAsksNothingAndSealsNothing(t *testing.T) {
+	w := newPassphraseWorld(t, "")
+	var asked int
+	w.admin.Passphrase = func(string) ([]byte, error) { asked++; return nil, io.EOF }
+	if err := w.initAppKey(t, "mac", helperPubFile(t), "--json"); !errors.Is(err, machine.ErrSetupWaiting) {
+		t.Fatalf("init owner = %v, want the setup to wait for the account token", err)
 	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			w := newWorld(t, "1\nlaptop\n"+pressEnter, presence)
-			signLog := filepath.Join(t.TempDir(), "signer.log")
-			t.Setenv(signertest.LogEnv, signLog)
-			w.stores.DetectErr = tc.detect
-			var err error
-			if tc.appKey {
-				err = w.initAppKey(t, "mac", helperPubFile(t))
-			} else {
-				err = w.initOwner(t)
-			}
-			if err == nil || !strings.Contains(err.Error(), tc.wantText) {
-				t.Fatalf("init owner = %v, want an error saying %q", err, tc.wantText)
-			}
-			if len(w.keygens) != 0 || w.prompt.Len() != 0 {
-				t.Errorf("keygens %v and prompt %q, want no key made and nothing asked", w.keygens, w.prompt)
-			}
-			for _, path := range []string{signLog, filepath.Join(w.paths.Owner, keysDir), filepath.Join(w.paths.Owner, localstate.StateFile)} {
-				if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
-					t.Errorf("%s exists after a refused setup: %v", path, err)
-				}
-			}
-		})
+	if asked != 0 || w.stores.Opens() != 0 {
+		t.Errorf("the setup asked for a passphrase %d times and opened %d sealed files, want neither", asked, w.stores.Opens())
+	}
+	for _, file := range []string{SealedReadKeyFile, SealedSealKeyFile} {
+		if _, err := os.Lstat(filepath.Join(w.paths.Owner, file)); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("the setup left %s (%v)", file, err)
+		}
+	}
+}
+
+func TestOwnerSetupWithAFailingStoreMakesNoKey(t *testing.T) {
+	w := newWorld(t, "1\nlaptop\n"+pressEnter, presence)
+	signLog := filepath.Join(t.TempDir(), "signer.log")
+	t.Setenv(signertest.LogEnv, signLog)
+	w.stores.DetectErr = errors.New("the keyring is locked")
+	if err := w.initOwner(t); err == nil || !strings.Contains(err.Error(), "the keyring is locked") {
+		t.Fatalf("init owner = %v, want an error saying that the keyring is locked", err)
+	}
+	if len(w.keygens) != 0 || w.prompt.Len() != 0 {
+		t.Errorf("keygens %v and prompt %q, want no key made and nothing asked", w.keygens, w.prompt)
+	}
+	for _, path := range []string{signLog, filepath.Join(w.paths.Owner, keysDir), filepath.Join(w.paths.Owner, localstate.StateFile)} {
+		if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s exists after a refused setup: %v", path, err)
+		}
 	}
 }
 

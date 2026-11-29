@@ -1,16 +1,21 @@
 package join
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"encoding/hex"
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
+	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
+	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 )
 
 func workedDeviceToken() []string {
@@ -124,5 +129,60 @@ func TestAJoinTokenReaderRefusesADeviceTokenAndTheDeviceReaderRefusesAJoinToken(
 	}
 	if _, err := DecodeDeviceToken(workedJoinToken); !errors.Is(err, ErrMalformedDeviceToken) {
 		t.Errorf("DecodeDeviceToken of a join token: got %v, want %v", err, ErrMalformedDeviceToken)
+	}
+}
+
+func TestDeviceTokenNewJoinMakesTheWorkedJoinAndRefusesWhatTheServiceWould(t *testing.T) {
+	tok, _ := workedToken(t)
+	device := newDeviceOf(t)
+	invite := edSigner(t, 1).PublicKey()
+	worked := DeviceKeys{Key: device.admin.PublicKey(), ReadKey: edSigner(t, 7).PublicKey(), Kind: "software", SealKey: device.sealKey}
+	workedAt := time.Unix(1_700_000_100, 0)
+	for _, row := range []struct {
+		name    string
+		edit    func(*DeviceKeys)
+		now     time.Time
+		refused bool
+		is      error
+	}{
+		{"the sign-in example's device", func(*DeviceKeys) {}, workedAt, false, nil},
+		{"an admin key that is the invite key", func(k *DeviceKeys) { k.Key = invite }, workedAt, true, ErrDeviceKeyIsInviteKey},
+		{"a read key that is the invite key", func(k *DeviceKeys) { k.ReadKey = invite }, workedAt, true, ErrDeviceKeyIsInviteKey},
+		{"an admin key that is also the read key", func(k *DeviceKeys) { k.ReadKey = k.Key }, workedAt, true, ErrDeviceKeysAreOneKey},
+		{"a recovery kind", func(k *DeviceKeys) { k.Kind = "recovery" }, workedAt, true, bundle.ErrInvalid},
+		{"no read key", func(k *DeviceKeys) { k.ReadKey = nil }, workedAt, true, nil},
+		{"a clock before 1970", func(*DeviceKeys) {}, time.Unix(0, 0), true, nil},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			dk := worked
+			row.edit(&dk)
+			doc, err := tok.NewJoin(dk, row.now)
+			switch {
+			case !row.refused && (err != nil || string(doc) != workedDeviceJoin):
+				t.Errorf("got %q and %v, want pairing.md's device join", doc, err)
+			case row.refused && (err == nil || doc != nil || (row.is != nil && !errors.Is(err, row.is))):
+				t.Errorf("got %d bytes and %v, want no join and %v", len(doc), err, row.is)
+			}
+		})
+	}
+	tok.Forget()
+	if _, err := tok.NewJoin(worked, workedAt); !errors.Is(err, ErrForgotten) {
+		t.Errorf("NewJoin after Forget gave %v, want %v", err, ErrForgotten)
+	}
+}
+
+func TestDeviceTokenInviteSigIsTheInviteKeysSignatureInTheDeviceJoinNamespace(t *testing.T) {
+	tok, _ := workedToken(t)
+	doc := []byte(workedDeviceJoin)
+	got, err := tok.InviteSig(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := sshsig.Sign(edSigner(t, 1), agentdoc.NamespaceDeviceJoin, doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Errorf("the invite key's signature is %d bytes that differ from the SSHSIG of %s", len(got), agentdoc.NamespaceDeviceJoin)
 	}
 }

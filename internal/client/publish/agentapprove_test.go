@@ -25,14 +25,11 @@ import (
 
 var approveCalls = []string{"GetInvite", "WaitInvite", "RevealInvite", "CancelInvite"}
 
-func (w *inviteWorld) refusedBeforeTheInvite(t *testing.T) {
+func (w *inviteWorld) refusedBeforeTheInvite(t *testing.T, since int) {
 	t.Helper()
 	calls, _, _ := w.inv.snapshot()
-	for _, c := range approveCalls {
-		if slices.Contains(calls, c) {
-			t.Errorf("the service took %v, want none of %v", calls, approveCalls)
-			break
-		}
+	if later := calls[since:]; slices.ContainsFunc(later, func(c string) bool { return slices.Contains(approveCalls, c) }) {
+		t.Errorf("the service took %v, want none of %v", later, approveCalls)
 	}
 	if _, err := os.Lstat(filepath.Join(w.paths.Owner, localstate.InvitePinsDir)); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("the pin store is there (%v), want it never opened", err)
@@ -59,7 +56,7 @@ func TestAgentApproveOpensNothingUnlessTheNameHasExactly1OpenInvite(t *testing.T
 			if err := w.publisher().ApproveAgent(t.Context(), w.name); err == nil || !errors.Is(err, tc.is) || !strings.Contains(err.Error(), "tilism agent add "+inviteAgent) {
 				t.Fatalf("ApproveAgent = %v, want %v that names tilism agent add %s", err, tc.is, inviteAgent)
 			}
-			w.refusedBeforeTheInvite(t)
+			w.refusedBeforeTheInvite(t, 0)
 		})
 	}
 }

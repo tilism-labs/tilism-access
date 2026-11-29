@@ -46,20 +46,27 @@ const (
 	DeviceCodeDiffers = "differs"
 )
 
-// DeviceArgs is what `device add` is asked, with at most 1 of the owner's answers: the yes to the warning that the head moved,
-// the code that the owner typed, or the cancel of the invite.
+// DeviceArgs is what `device add` and `device approve` are asked, with at most 1 of the owner's answers: the yes to the warning
+// that the head moved, the code that the owner typed, or the cancel of the invite.
 type DeviceArgs struct {
 	Label     string
 	File      string
+	InviteID  string
 	Wait      time.Duration
 	Continue  bool
 	CodeStdin bool
 	CodeFile  string
 	Cancel    bool
+
+	// askCode is the terminal's question for the code, put just before the line is read from stdin, so that a run that stops
+	// earlier has not left the owner typing a code that the shell would take.
+	askCode func()
 }
 
 func (a DeviceArgs) hasCode() bool { return a.CodeStdin || a.CodeFile != "" }
 
+// DeviceInvite is what a document of `device add` says of the invite that it is about. Its anchor check is "" in `device
+// approve`, because only the device that made the invite knows the head that its token names.
 type DeviceInvite struct {
 	ID          string
 	Expires     time.Time
@@ -90,6 +97,7 @@ const (
 	deviceSend
 	deviceCancel
 	deviceResume
+	deviceAwait
 )
 
 // deviceMakerRules is [deviceRules] with the 2 refusals that only a run which makes an invite is held to, because a rerun whose
@@ -112,15 +120,116 @@ func refuseNoRoomForLabel(head policydoc.Parsed, label string) error {
 // repairs: the record, FILE, and the record's mark that FILE was written. A rerun sends the recorded bytes again with no second
 // signature and no second seal.
 func (p Publisher) AddDevice(ctx context.Context, args DeviceArgs) (DeviceResult, error) {
+	p.Admin.Out, p.Admin.Terminal = io.Discard, false
+	return p.addDevice(ctx, args, tokenFile(args.File))
+}
+
+// AddDeviceInTerminal is `tilism device add LABEL` in a terminal, with the token on Admin.Out in place of FILE. Admin.Out holds
+// the token's 1 line and nothing else, because the token is the invite's bearer secret, and the line is printed only once the
+// service holds the invite.
+func (p Publisher) AddDeviceInTerminal(ctx context.Context, label string, wait time.Duration) error {
+	if err := p.needDeviceTerminal(deviceFlowWords.add, label, "--token-out FILE "); err != nil {
+		return err
+	}
+	out := &tokenStdout{w: p.Admin.Out}
+	p, in := p.atTerminal()
+	res, err := p.addDevice(ctx, DeviceArgs{Label: label, Wait: wait}, out)
+	if out.discard() {
+		err, res.Refusal = withNoToken(err), withNoToken(res.Refusal)
+	}
+	if err != nil {
+		return err
+	}
+	if res.End == "" {
+		say(p.Admin.Err, "On the new device, run tilism init --token and paste this token, or put it in a file and run tilism init --token-file FILE. The token is a secret that works once.\n"+
+			"The new device asks you to check that it shows the tenant %s, the version %d and the anchor check %s.\n", res.Invite.Tenant, res.Invite.Version, res.Invite.AnchorCheck)
+	}
+	return p.inTerminal(ctx, in, res, wait)
+}
+
+// withNoToken is err with the word that the terminal printed no token and what the owner does next, and nil for nil. The
+// advice holds whether the send failed before or after the service took the invite, which the run can't tell.
+func withNoToken(err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("%w. No token was printed, so no device can join this invite. The same command makes a new invite, or says how to cancel this one if the service holds it", err)
+}
+
+func (p Publisher) addDevice(ctx context.Context, args DeviceArgs, out tokenOut) (DeviceResult, error) {
 	if err := validDeviceLabel(args.Label); err != nil {
 		return DeviceResult{}, err
 	}
-	p.Admin.Out, p.Admin.Terminal = io.Discard, false
-	run := &deviceRun{p: p, args: args, deadline: p.Admin.Now().Add(args.Wait)}
+	run := &deviceRun{p: p, args: args, deadline: p.Admin.Now().Add(args.Wait), book: addBook{}, token: out}
 	if err := p.Admin.LockedState(func(paths localstate.Paths, s *keys.State) error { return run.begin(ctx, paths, s) }); err != nil {
 		return DeviceResult{}, err
 	}
 	return run.finish(ctx)
+}
+
+// tokenOut is where the run that makes an invite puts its token, which leaves the run by no other way. A place that a rerun
+// can't repair, because the token leaves with the process, takes the token only once the invite is sent ([tokenOut.sent]).
+type tokenOut interface {
+	// ready refuses, before anything is signed, a place that can't take the token, because a refusal after the signature
+	// would have spent a touch.
+	ready() error
+	// put takes the token at FILE's place, and its errors hold no byte of the token.
+	put(token join.DeviceToken) error
+	// sent is the run's word that the service holds the invite, after which a place that held the token back gives it out.
+	sent() error
+	kept() string
+}
+
+// tokenFile is the absolute path of --token-out FILE, which [join.WriteTokenFile] creates once, before the invite is sent, so
+// that a rerun sends the invite whose token is already in FILE.
+type tokenFile string
+
+func (f tokenFile) ready() error { return refuseExistingFile(string(f)) }
+
+func (f tokenFile) put(token join.DeviceToken) error { return join.WriteTokenFile(string(f), token) }
+
+func (tokenFile) sent() error { return nil }
+
+func (tokenFile) kept() string { return keptInRecord }
+
+const keptInRecord = "The invite is kept in this device's record, and the same command sends it again"
+
+// tokenStdout prints the token only once the service holds the invite, because the terminal's run has no rerun of its send: a
+// token printed before the send could name an invite that never exists.
+type tokenStdout struct {
+	w    io.Writer
+	line []byte
+}
+
+func (*tokenStdout) ready() error { return nil }
+
+func (s *tokenStdout) put(token join.DeviceToken) error {
+	text, err := token.Encode()
+	if err != nil {
+		return err
+	}
+	s.line = []byte(text + "\n")
+	return nil
+}
+
+func (s *tokenStdout) sent() error {
+	if len(s.line) == 0 {
+		return nil
+	}
+	defer s.discard()
+	if _, err := s.w.Write(s.line); err != nil {
+		return fmt.Errorf("the device token could not be printed: %w", err)
+	}
+	return nil
+}
+
+func (*tokenStdout) kept() string { return "The invite is not kept" }
+
+func (s *tokenStdout) discard() bool {
+	held := len(s.line) > 0
+	clear(s.line)
+	s.line = nil
+	return held
 }
 
 type deviceRun struct {
@@ -128,9 +237,52 @@ type deviceRun struct {
 	args     DeviceArgs
 	deadline time.Time
 	step     deviceStep
+	book     deviceBook
 	rec      join.AddRecord
 	sess     inviteSession
+	a        *Approval
+	token    tokenOut
+	// base is the head of the run's step 3, against which [deviceRun.refuseHeldDevice] tells a device that another device
+	// published since then. It holds no key on a --cancel of `device add`.
+	base policydoc.Doc
 }
+
+type deviceBook interface {
+	// held is the record of held's invite as the store under owner holds it now. A store that holds no record of that invite
+	// under held's key is an error, so that a run never writes over another invite.
+	held(owner string, held join.AddRecord) (join.AddRecord, error)
+	write(owner string, rec join.AddRecord) error
+	invite(rec join.AddRecord) (DeviceInvite, error)
+}
+
+// addBook is the [deviceBook] of `device add`: the add record for the label, which must still name held's FILE and invite,
+// because a FILE can be reused for a later invite.
+type addBook struct{}
+
+func (addBook) held(owner string, held join.AddRecord) (join.AddRecord, error) {
+	store, err := join.OpenDeviceInvites(owner)
+	if err != nil {
+		return join.AddRecord{}, err
+	}
+	rec, found, err := store.ReadAdd(held.Label)
+	switch {
+	case err != nil:
+		return join.AddRecord{}, err
+	case !found || rec.File != held.File || !bytes.Equal(rec.Invite, held.Invite):
+		return join.AddRecord{}, errRecordChanged
+	}
+	return rec, nil
+}
+
+func (addBook) write(owner string, rec join.AddRecord) error {
+	store, err := join.OpenDeviceInvites(owner)
+	if err != nil {
+		return err
+	}
+	return store.WriteAdd(rec)
+}
+
+func (addBook) invite(rec join.AddRecord) (DeviceInvite, error) { return deviceInviteOf(rec) }
 
 func (r *deviceRun) begin(ctx context.Context, paths localstate.Paths, s *keys.State) (err error) {
 	store, err := join.OpenDeviceInvites(paths.Owner)
@@ -155,11 +307,15 @@ func (r *deviceRun) begin(ctx context.Context, paths localstate.Paths, s *keys.S
 	return err
 }
 
+// settle decides what the run does with rec, the record for the label. A run in a terminal names no FILE and no record is ever
+// its own, because its token went to an earlier process's stdout, so its invite goes on only through `device approve`.
 func (r *deviceRun) settle(rec join.AddRecord, found bool) (deviceStep, error) {
 	label, file := canon.ShellWord(r.args.Label), canon.ShellWord(r.args.File)
-	ours := found && rec.File == r.args.File
+	ours := found && r.args.File != "" && rec.File == r.args.File
+	// A cancel may replace the end that the record holds ([supersedes]), so the run goes on to cancel and does not print the end.
+	cancelReplacesEnd := supersedes(rec.End, DeviceEndCancelled, r.args.Cancel)
 	switch {
-	case ours && rec.End != "":
+	case ours && rec.End != "" && !cancelReplacesEnd:
 		return deviceShow, nil
 	case ours && !rec.FileWritten:
 		return 0, fmt.Errorf("the invite for %s that this device recorded was never sent, because %s may not have been written, so its token may be lost. Run the command again with a new --token-out path", label, file)
@@ -177,10 +333,11 @@ func (r *deviceRun) settle(rec join.AddRecord, found bool) (deviceStep, error) {
 	return r.replace(rec)
 }
 
-// replace is [deviceMake] for rec, a record that names another FILE, once its invite is over: it has an end, it was never sent, or
-// this device's clock is at its expires plus [waitGrace]. Before then it is a refusal that names the FILE whose run cancels it.
+// replace is [deviceMake] for rec, a record that names another FILE, once its invite is over: it has an end, it was never sent, it
+// is a terminal's and never stood, or this device's clock is at its expires plus [waitGrace]. Before then it is a refusal that
+// names the FILE whose run cancels it, or, for a terminal's invite, the `device approve` that approves or cancels it.
 func (r *deviceRun) replace(rec join.AddRecord) (deviceStep, error) {
-	if rec.End != "" || !rec.FileWritten {
+	if rec.End != "" || !rec.FileWritten || (rec.File == "" && !rec.Stood) {
 		return deviceMake, nil
 	}
 	inv, err := deviceInviteOf(rec)
@@ -190,7 +347,11 @@ func (r *deviceRun) replace(rec join.AddRecord) (deviceStep, error) {
 	if !r.p.Admin.Now().Before(inv.Expires.Add(waitGrace)) {
 		return deviceMake, nil
 	}
-	return 0, fmt.Errorf("this device made an invite for %s whose token is in %s, and it ends at %s. Run this command with --token-out %s and --cancel to cancel it", canon.ShellWord(r.args.Label), canon.ShellWord(rec.File), hhmm(inv.Expires), canon.ShellWord(rec.File))
+	label := canon.ShellWord(r.args.Label)
+	if rec.File == "" {
+		return 0, fmt.Errorf("this device made an invite for %s in a terminal, and it ends at %s. Run %s %[1]s to approve it, or %s to cancel it", label, hhmm(inv.Expires), deviceFlowWords.approve, deviceFlowWords.cancel(label))
+	}
+	return 0, fmt.Errorf("this device made an invite for %s whose token is in %s, and it ends at %s. Run %s %s --token-out %s --json --cancel to cancel it", label, canon.ShellWord(rec.File), hhmm(inv.Expires), deviceFlowWords.add, label, canon.ShellWord(rec.File))
 }
 
 // makeInvite makes a new invite up to the mark that FILE was written. Every refusal comes before the signature, so no unusable
@@ -207,7 +368,7 @@ func (r *deviceRun) makeInvite(ctx context.Context, paths localstate.Paths, s *k
 	if err := r.refuseOpenInvite(ctx); err != nil {
 		return err
 	}
-	if err := refuseExistingFile(r.args.File); err != nil {
+	if err := r.token.ready(); err != nil {
 		return err
 	}
 	acct, err := keys.AccountOf(s.Tenant, s.CoordinatorURL, s.CoordinatorPin)
@@ -233,7 +394,7 @@ func (r *deviceRun) makeInvite(ctx context.Context, paths localstate.Paths, s *k
 	if err := store.WriteAdd(rec); err != nil {
 		return err
 	}
-	if err := join.WriteTokenFile(r.args.File, token); err != nil {
+	if err := r.token.put(token); err != nil {
 		return err
 	}
 	rec.FileWritten = true
@@ -293,35 +454,44 @@ func (r *deviceRun) finish(ctx context.Context) (DeviceResult, error) {
 		return r.cancel(ctx)
 	case deviceResume:
 		return r.resume(ctx)
+	case deviceAwait:
+		return r.await(ctx, r.a)
 	}
-	return deviceResultOf(r.rec)
+	return r.result()
 }
 
-// post sends the recorded invite and its seal to the service. It returns a refusal of the service as it is, wrapping
-// [errInviteRefused], and records nothing.
-func (r *deviceRun) post(ctx context.Context) error {
+// post sends the recorded invite and its seal to the service. It returns a refusal as it is, wrapping [errInviteRefused], and records
+// nothing; kept is what the run says stays on this device when the call token is refused.
+func (r *deviceRun) post(ctx context.Context, kept string) error {
 	inv, err := deviceInviteOf(r.rec)
 	if err != nil {
 		return err
 	}
 	signed := &commonv1.Signed{Payload: r.rec.Invite, Sig: r.rec.Sig}
-	_, err = r.sess.createInvite(ctx, signed, r.rec.Seal, inv.ID, "The invite is kept in this device's record, and the same command sends it again", deviceFlowWords)
+	_, err = r.sess.createInvite(ctx, signed, r.rec.Seal, inv.ID, kept, deviceFlowWords)
 	return err
 }
 
-// send posts the invite and marks that it stood. A refusal by the service is the end [DeviceEndRefused], recorded because no
-// invite exists to cancel, and any other failure is returned with the record as it is, which the rerun sends again.
+// send posts the invite, marks that it stood, and only then releases the token, for an invite that has no end. A refusal by the
+// service is the end [DeviceEndRefused], recorded because no invite exists to cancel. Any other failure is returned with the
+// record as it is, which the rerun with FILE sends again.
 func (r *deviceRun) send(ctx context.Context) (DeviceResult, error) {
-	err := r.post(ctx)
+	err := r.post(ctx, r.token.kept())
 	switch {
 	case errors.Is(err, errInviteRefused):
-		res, markErr := r.mark(ctx, func(rec *join.AddRecord) { rec.End = DeviceEndRefused })
-		res.Refusal = err
-		return res, markErr
+		return r.end(ctx, DeviceEndRefused, err)
 	case err != nil:
 		return DeviceResult{}, err
 	}
-	return r.mark(ctx, func(rec *join.AddRecord) { rec.Stood = true })
+	res, err := r.mark(ctx, func(rec *join.AddRecord) { rec.Stood = true })
+	if err != nil {
+		return DeviceResult{}, err
+	}
+	// A run that ended the invite meanwhile ([markHeld] keeps its end) tells the owner so, and a token for an ended invite is none.
+	if res.End != "" {
+		return res, nil
+	}
+	return res, r.token.sent()
 }
 
 // cancel is `--cancel`. An invite never confirmed as sent is sent first, because the service answers the same bytes as a
@@ -329,11 +499,11 @@ func (r *deviceRun) send(ctx context.Context) (DeviceResult, error) {
 // of that send records no end, for the same reason.
 func (r *deviceRun) cancel(ctx context.Context) (DeviceResult, error) {
 	if !r.rec.Stood {
-		err := r.post(ctx)
+		err := r.post(ctx, keptInRecord)
 		switch {
 		case errors.Is(err, errInviteRefused):
 			label := canon.ShellWord(r.args.Label)
-			return DeviceResult{}, fmt.Errorf("the invite for %s was not cancelled, and nothing was recorded, because the service refused to take it first: %w. Run --cancel again, or run %s %s with the same FILE and no --cancel, which records the refusal so that a new FILE makes a new invite at once", label, err, deviceFlowWords.add, label)
+			return DeviceResult{}, fmt.Errorf("the invite for %s was not cancelled, and nothing was recorded, because the service refused to take it first: %w. Run the same command with --cancel again, or run it with the same FILE and no --cancel, which records the refusal so that a new FILE makes a new invite at once", label, err)
 		case err != nil:
 			return DeviceResult{}, err
 		}
@@ -341,7 +511,7 @@ func (r *deviceRun) cancel(ctx context.Context) (DeviceResult, error) {
 			return DeviceResult{}, err
 		}
 	}
-	inv, err := deviceInviteOf(r.rec)
+	inv, err := r.book.invite(r.rec)
 	if err != nil {
 		return DeviceResult{}, err
 	}
@@ -361,26 +531,86 @@ func (r *deviceRun) cancel(ctx context.Context) (DeviceResult, error) {
 	default:
 		return DeviceResult{}, fmt.Errorf("the coordination service says that the invite for %s is %s, so it is not cancelled and nothing was recorded", canon.ShellWord(r.args.Label), state)
 	}
-	return r.mark(ctx, func(rec *join.AddRecord) { rec.End = end })
+	return r.end(ctx, end, nil)
 }
 
 func (r *deviceRun) mark(ctx context.Context, change func(*join.AddRecord)) (DeviceResult, error) {
-	rec, err := r.p.markAdd(ctx, r.rec, change)
+	err := r.p.Admin.LockedState(func(paths localstate.Paths, _ *keys.State) error { return r.markHeld(ctx, paths.Owner, change) })
 	if err != nil {
 		return DeviceResult{}, err
 	}
+	return r.result()
+}
+
+func (r *deviceRun) markHeld(ctx context.Context, owner string, change func(*join.AddRecord)) error {
+	rec, err := markHeld(ctx, r.book, owner, r.rec, r.args.Cancel, change)
+	if err != nil {
+		return err
+	}
 	r.rec = rec
-	return deviceResultOf(rec)
+	return nil
+}
+
+func (r *deviceRun) result() (DeviceResult, error) {
+	inv, err := r.book.invite(r.rec)
+	if err != nil {
+		return DeviceResult{}, err
+	}
+	return deviceResultOf(r.rec, inv), nil
 }
 
 func (r *deviceRun) end(ctx context.Context, word string, cause error) (DeviceResult, error) {
-	res, err := r.mark(ctx, func(rec *join.AddRecord) { rec.End = word })
+	err := r.p.Admin.LockedState(func(paths localstate.Paths, s *keys.State) error { return r.endHeld(ctx, paths, s, word) })
+	if err != nil {
+		return DeviceResult{}, err
+	}
+	res, err := r.result()
 	res.Refusal = cause
 	return res, err
 }
 
+// endHeld records word, [DeviceEndCancelled] or [DeviceEndExpired], for a caller that holds the owner lock, only if the head
+// this device follows now passes [deviceRun.refuseHeldDevice]. The change kept for the device is dropped before the guard
+// decides, and a refused end repeats on every rerun.
+func (r *deviceRun) endHeld(ctx context.Context, paths localstate.Paths, s *keys.State, word string) error {
+	if word == DeviceEndCancelled || word == DeviceEndExpired {
+		rec, err := r.book.held(paths.Owner, r.rec)
+		if err != nil {
+			return err
+		}
+		if supersedes(rec.End, word, r.args.Cancel) {
+			if err := dropKeptForEnd(ctx, paths.Owner, rec, word); err != nil {
+				return err
+			}
+			if err := r.refuseHeldDevice(ctx, paths, s, rec, word); err != nil {
+				return err
+			}
+		}
+	}
+	return r.markHeld(ctx, paths.Owner, func(rec *join.AddRecord) { rec.End = word })
+}
+
+// refuseHeldDevice refuses word, an end that says nothing was added, when the head this device follows now gives the label to a
+// key that may be the invite's device. A refusal records no end and repeats on every rerun.
+func (r *deviceRun) refuseHeldDevice(ctx context.Context, paths localstate.Paths, s *keys.State, rec join.AddRecord, word string) error {
+	a, err := r.p.followDevice(ctx, paths, s, r.args.Label)
+	if err != nil {
+		return err
+	}
+	fromBase := func(key string) bool {
+		return listAny(r.base.AdminKeys, func(k policydoc.AdminKey) bool { return k.Key == key && k.Label == rec.Label })
+	}
+	mayBeTheDevice := func(k policydoc.AdminKey) bool {
+		return k.Label == rec.Label && (rec.JoinKey == "" || k.Key == rec.JoinKey || !fromBase(k.Key))
+	}
+	if !listAny(a.head.Doc().AdminKeys, mayBeTheDevice) {
+		return nil
+	}
+	return fmt.Errorf("the invite for %s reads %s, and the policy that this device follows holds a device called %[1]s that may be the one that it invites, so no end was recorded. Run tilism status to check", canon.ShellWord(rec.Label), word)
+}
+
 func (r *deviceRun) at(waiting string) (DeviceResult, error) {
-	res, err := deviceResultOf(r.rec)
+	res, err := r.result()
 	res.Waiting = waiting
 	return res, err
 }
@@ -392,9 +622,14 @@ func (r *deviceRun) resume(ctx context.Context) (DeviceResult, error) {
 	if err != nil {
 		return DeviceResult{}, err
 	}
-	if holdsJoin(a.head.Doc(), r.rec) {
+	r.base = a.head.Doc()
+	if holdsJoin(r.base, r.rec) {
 		return r.end(ctx, DeviceEndJoined, nil)
 	}
+	return r.await(ctx, a)
+}
+
+func (r *deviceRun) await(ctx context.Context, a *Approval) (DeviceResult, error) {
 	stored, err := a.WaitJoined(ctx, r.deadline)
 	switch {
 	case errors.Is(err, ErrStillWaiting):
@@ -412,7 +647,7 @@ func (r *deviceRun) resume(ctx context.Context) (DeviceResult, error) {
 }
 
 func (r *deviceRun) approval(ctx context.Context) (*Approval, error) {
-	inv, err := deviceInviteOf(r.rec)
+	inv, err := r.book.invite(r.rec)
 	if err != nil {
 		return nil, err
 	}
@@ -420,14 +655,17 @@ func (r *deviceRun) approval(ctx context.Context) (*Approval, error) {
 }
 
 // approve runs [Approval.Admit], [Approval.Open], [Approval.Reveal] and [Approval.Check] in order on every run, a rerun included,
-// because each holds the checks of its step.
+// because each holds the checks of its step. A join that the head refuses at step 7 has its keys recorded before the refusal's
+// cancel, because the service may answer that cancel with the invite approved.
 func (r *deviceRun) approve(ctx context.Context, a *Approval, stored *ownerv1.StoredInvite) (DeviceResult, error) {
 	joined, err := a.Admit(ctx, stored)
+	if joined != nil {
+		if recErr := r.recordJoin(ctx, joined); recErr != nil {
+			return DeviceResult{}, oneLine(err, recErr)
+		}
+	}
 	if err != nil {
 		return r.refused(ctx, a, err)
-	}
-	if err := r.recordJoin(ctx, joined); err != nil {
-		return DeviceResult{}, err
 	}
 	opened, err := a.Open(ctx, stored, joined)
 	if err != nil {
@@ -502,10 +740,13 @@ func (r *deviceRun) takeCode(ctx context.Context, a *Approval, expected *join.Ex
 	return r.publish(ctx, a, m)
 }
 
-// typedCode reads the line that the owner typed, from stdin or from PATH, which [localstate.OpenPrivateFile] opens and
-// refuses unless it is a private regular file of this user's. No error repeats a byte of what was read.
+// typedCode reads the line that the owner typed, from stdin or from PATH, which [localstate.OpenPrivateFile] opens and refuses
+// unless it is a private regular file of this user's. No error repeats a byte of what was read.
 func (r *deviceRun) typedCode() ([]byte, error) {
 	if r.args.CodeStdin {
+		if r.args.askCode != nil {
+			r.args.askCode()
+		}
 		return join.ReadCodeInput(r.p.Admin.In)
 	}
 	f, err := localstate.OpenPrivateFile(r.args.CodeFile)
@@ -536,9 +777,9 @@ func (r *deviceRun) publish(ctx context.Context, a *Approval, m join.Matched) (D
 	_, err := a.publishDeviceFor(ctx, m, r)
 	switch {
 	case err == nil, errors.Is(err, errDeviceEnded):
-		return deviceResultOf(r.rec)
+		return r.result()
 	case r.rec.End == DeviceEndJoined:
-		res, resErr := deviceResultOf(r.rec)
+		res, resErr := r.result()
 		res.Refusal = err
 		return res, resErr
 	}
@@ -551,7 +792,7 @@ var errDeviceEnded = errors.New("the invite has an end that another run recorded
 // between this run's check and its publish has recorded its end by then, and a publish after it would add a device that the
 // end told the owner was not added.
 func (r *deviceRun) admit(owner string) error {
-	_, rec, err := heldAdd(owner, r.rec)
+	rec, err := r.book.held(owner, r.rec)
 	switch {
 	case err != nil:
 		return err
@@ -565,13 +806,13 @@ func (r *deviceRun) admit(owner string) error {
 // kept adds id, the change kept for the device, to the run's record as the store holds it now, so that every end but
 // [DeviceEndJoined] drops it by that ID ([dropKeptDevice]).
 func (r *deviceRun) kept(owner, id string) error {
-	store, rec, err := heldAdd(owner, r.rec)
+	rec, err := r.book.held(owner, r.rec)
 	if err != nil {
 		return err
 	}
 	if rec.KeptChange != id {
 		rec.KeptChange = id
-		if err := store.WriteAdd(rec); err != nil {
+		if err := r.book.write(owner, rec); err != nil {
 			return err
 		}
 	}
@@ -580,12 +821,7 @@ func (r *deviceRun) kept(owner, id string) error {
 }
 
 func (r *deviceRun) published(ctx context.Context, owner string) error {
-	rec, err := markHeld(ctx, owner, r.rec, func(rec *join.AddRecord) { rec.End = DeviceEndJoined })
-	if err != nil {
-		return err
-	}
-	r.rec = rec
-	return nil
+	return r.markHeld(ctx, owner, func(rec *join.AddRecord) { rec.End = DeviceEndJoined })
 }
 
 // joined is step 13 for an invite that the service shows approved: the head that this device follows now must hold the join
@@ -605,9 +841,15 @@ func (r *deviceRun) joined(ctx context.Context) (DeviceResult, error) {
 		return res, resErr
 	}
 	if !holdsJoin(a.head.Doc(), r.rec) {
-		return DeviceResult{}, fmt.Errorf("the coordination service shows the invite for %s approved, and the policy that this device follows holds no such device. Run tilism status to check", canon.ShellWord(r.args.Label))
+		return DeviceResult{}, r.approvedNotHeld()
 	}
 	return r.end(ctx, DeviceEndJoined, nil)
+}
+
+// approvedNotHeld refuses an invite that the service shows approved while the head that this device verified does not hold
+// the recorded join, because the service's word is not the head's.
+func (r *deviceRun) approvedNotHeld() error {
+	return fmt.Errorf("the coordination service shows the invite for %s approved, and the policy that this device follows holds no such device. Run tilism status to check", canon.ShellWord(r.args.Label))
 }
 
 // refused records the end of a refusal that cancels the invite only once the cancel took, so a failed cancel is an error with no
@@ -674,52 +916,46 @@ func revealedBy(stored *ownerv1.StoredInvite, joined *join.Joined, device string
 	})
 }
 
-func (p Publisher) markAdd(ctx context.Context, held join.AddRecord, change func(*join.AddRecord)) (join.AddRecord, error) {
-	var out join.AddRecord
-	err := p.Admin.LockedState(func(paths localstate.Paths, _ *keys.State) error {
-		var err error
-		out, err = markHeld(ctx, paths.Owner, held, change)
-		return err
-	})
-	return out, err
-}
-
-// markHeld applies change to the add record for held.Label as the store holds it now, for a caller that holds the owner
-// lock, so a run never writes over another run's record. A record that has an end keeps it, because the app may have acted
-// on it. Every end but [DeviceEndJoined] first drops the kept change ([dropKeptDevice]), and a failed drop records nothing.
-func markHeld(ctx context.Context, owner string, held join.AddRecord, change func(*join.AddRecord)) (join.AddRecord, error) {
-	store, rec, err := heldAdd(owner, held)
+// markHeld applies change to the record of held's invite in book as the store holds it now, for a caller that holds the owner
+// lock, so a run never writes over another run's record. A record that has an end keeps it, because the app may have acted on
+// it, unless the new end replaces it ([supersedes]). Every end but [DeviceEndJoined] first drops the kept change
+// ([dropKeptDevice]), and a failed drop records nothing.
+func markHeld(ctx context.Context, book deviceBook, owner string, held join.AddRecord, cancels bool, change func(*join.AddRecord)) (join.AddRecord, error) {
+	rec, err := book.held(owner, held)
 	if err != nil {
 		return join.AddRecord{}, err
 	}
-	if rec.End != "" {
+	next := rec
+	change(&next)
+	if rec.End != "" && !supersedes(rec.End, next.End, cancels) {
 		return rec, nil
 	}
-	change(&rec)
+	rec = next
 	if rec.End != "" && rec.End != DeviceEndJoined {
-		if err := dropKeptDevice(ctx, owner, rec.KeptChange); err != nil {
-			return join.AddRecord{}, fmt.Errorf("the publish of %s that this device kept could not be dropped, so the end %s was not recorded. Run the command again: %w", canon.ShellWord(rec.Label), rec.End, err)
+		if err := dropKeptForEnd(ctx, owner, rec, rec.End); err != nil {
+			return join.AddRecord{}, err
 		}
 	}
-	return rec, store.WriteAdd(rec)
+	return rec, book.write(owner, rec)
 }
 
-// heldAdd is the add record for held.Label as the store under owner holds it now, for a caller that holds the owner lock. The
-// record must still be held's invite, because a FILE can be reused for a later invite.
-func heldAdd(owner string, held join.AddRecord) (*join.DeviceInvites, join.AddRecord, error) {
-	store, err := join.OpenDeviceInvites(owner)
-	if err != nil {
-		return nil, join.AddRecord{}, err
-	}
-	rec, found, err := store.ReadAdd(held.Label)
-	switch {
-	case err != nil:
-		return nil, join.AddRecord{}, err
-	case !found || rec.File != held.File || !bytes.Equal(rec.Invite, held.Invite):
-		return nil, join.AddRecord{}, errors.New("the record of the invite changed while this run called the service, so nothing more was recorded. Run the command again")
-	}
-	return store, rec, nil
+// supersedes is whether the end word may be recorded over the end held, "" for none. Only a run that cancels may replace
+// [DeviceEndApproveElsewhere] when the service answers CANCELLED, because that end leaves the invite open at the service; no
+// other end replaces another, because the app may have acted on the first.
+func supersedes(held, word string, cancels bool) bool {
+	return held == "" || (cancels && held == DeviceEndApproveElsewhere && word == DeviceEndCancelled)
 }
+
+// dropKeptForEnd drops the change that rec kept for its device, for the end word about to be recorded. A drop that
+// fails is the error, so that the rerun meets the same end and drops again.
+func dropKeptForEnd(ctx context.Context, owner string, rec join.AddRecord, word string) error {
+	if err := dropKeptDevice(ctx, owner, rec.KeptChange); err != nil {
+		return fmt.Errorf("the publish of %s that this device kept could not be dropped, so the end %s was not recorded. Run the command again: %w", canon.ShellWord(rec.Label), word, err)
+	}
+	return nil
+}
+
+var errRecordChanged = errors.New("the record of the invite changed while this run called the service, so nothing more was recorded. Run the command again")
 
 // dropKeptDevice cancels the change id that step 12 kept for the device under owner, so that an end which says nothing was
 // added leaves no change that a later `tilism publish` sends. It drops that ID and no other, because another kept change that
@@ -742,26 +978,25 @@ func dropKeptDevice(ctx context.Context, owner, id string) error {
 // deviceInviteOf reads the invite's document from rec, so that the document of a run that made the invite and of a rerun are the
 // same bytes.
 func deviceInviteOf(rec join.AddRecord) (DeviceInvite, error) {
+	inv, err := recordedInvite(rec)
+	if err != nil {
+		return DeviceInvite{}, err
+	}
+	if inv.AnchorCheck, err = agentdoc.AnchorCheck(sha256.Sum256(rec.Invite), rec.HeadHash); err != nil {
+		return DeviceInvite{}, fmt.Errorf("the record of the invite for %s holds no head to anchor it to: %w", canon.ShellWord(rec.Label), err)
+	}
+	return inv, nil
+}
+
+func recordedInvite(rec join.AddRecord) (DeviceInvite, error) {
 	inv, err := agentdoc.DecodeDeviceInvite(rec.Invite)
 	if err != nil {
 		return DeviceInvite{}, fmt.Errorf("the record of the invite for %s holds no invite that a reader accepts: %w", canon.ShellWord(rec.Label), err)
 	}
-	check, err := agentdoc.AnchorCheck(sha256.Sum256(rec.Invite), rec.HeadHash)
-	if err != nil {
-		return DeviceInvite{}, fmt.Errorf("the record of the invite for %s holds no head to anchor it to: %w", canon.ShellWord(rec.Label), err)
-	}
-	return DeviceInvite{
-		ID: inv.InviteID, Expires: time.Unix(int64(inv.Expires), 0), Tenant: inv.Tenant, Version: rec.HeadVersion, AnchorCheck: check, //nolint:gosec // G115: DecodeDeviceInvite holds expires to 2^53-1
-	}, nil
+	return DeviceInvite{ID: inv.InviteID, Expires: time.Unix(int64(inv.Expires), 0), Tenant: inv.Tenant, Version: rec.HeadVersion}, nil //nolint:gosec // G115: DecodeDeviceInvite holds expires to 2^53-1
 }
 
-// deviceResultOf is the result of a run that stops at rec. The end [DeviceEndMismatch] is the 3rd code that differed, so its
-// document says so whichever run prints it.
-func deviceResultOf(rec join.AddRecord) (DeviceResult, error) {
-	inv, err := deviceInviteOf(rec)
-	if err != nil {
-		return DeviceResult{}, err
-	}
+func deviceResultOf(rec join.AddRecord, inv DeviceInvite) DeviceResult {
 	res := DeviceResult{Label: rec.Label, Invite: inv, Approver: rec.Approver, End: rec.End}
 	switch rec.End {
 	case "":
@@ -769,7 +1004,7 @@ func deviceResultOf(rec join.AddRecord) (DeviceResult, error) {
 	case DeviceEndMismatch:
 		res.CodeResult = DeviceCodeDiffers
 	}
-	return res, nil
+	return res
 }
 
 // ErrOtherChangeWaits is a device's publish that found another change kept on this device. The run publishes nothing until the

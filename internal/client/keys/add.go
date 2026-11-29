@@ -75,7 +75,7 @@ func deviceKey(label, file string) (Key, error) {
 		return Key{}, err
 	}
 	if !slices.Contains(deviceKeyTypes, pub.Type()) {
-		return Key{}, fmt.Errorf("%s holds a %s key, and --pub takes one of %s. A device with a software key enrols itself, where its own key step checks that the key is encrypted: run tilism init owner on it, or tilism device add once that is built",
+		return Key{}, fmt.Errorf("%s holds a %s key, and --pub takes one of %s. A device with a software key enrols itself, where its own key step checks that the key is encrypted: run tilism init owner on it, or run tilism device add LABEL on one of your devices and give the new device its token",
 			file, pub.Type(), strings.Join(deviceKeyTypes, ", "))
 	}
 	return Key{Label: label, Pub: keyLine(pub), Storage: kindDevice, Kind: kindDevice}, nil

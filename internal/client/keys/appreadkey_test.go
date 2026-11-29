@@ -52,7 +52,8 @@ func appCallback(t *testing.T, keys appKeys, asked *[]string) signer.Callback {
 	}
 }
 
-func TestOpenReadKeyInACallSignsOnlyWithTheReadKeyThatTheAppHolds(t *testing.T) {
+func readAudience(t *testing.T) string {
+	t.Helper()
 	service, err := svc.New("https://coordinator.example", svc.LeafPin([]byte("leaf")).String(), "", "")
 	if err != nil {
 		t.Fatal(err)
@@ -61,6 +62,11 @@ func TestOpenReadKeyInACallSignsOnlyWithTheReadKeyThatTheAppHolds(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
+	return aud
+}
+
+func TestOpenReadKeyInACallSignsOnlyWithTheReadKeyThatTheAppHolds(t *testing.T) {
+	aud := readAudience(t)
 	adminKey, readKey := signertest.PublicKey(), signertest.OtherPublicKey()
 	rows := []struct {
 		name   string

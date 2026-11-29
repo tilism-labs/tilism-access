@@ -5,9 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 
+	"golang.org/x/crypto/ssh"
+
+	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
+	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 )
 
 // deviceTokenWord opens every device token and names the version of its format.
@@ -75,6 +80,71 @@ func (t DeviceToken) Anchor() (version uint64, hash string) { return t.version, 
 // invite waits, computed from the token's own INVITE_HASH and HASH and checked against nothing else. It fails only for a
 // zero DeviceToken.
 func (t DeviceToken) AnchorCheck() (string, error) { return agentdoc.AnchorCheck(t.inviteHash, t.hash) }
+
+// ErrDeviceKeyIsInviteKey is a new device whose admin key or read key is the invite's key, which [DeviceToken.NewJoin]
+// refuses before anything is signed.
+var ErrDeviceKeyIsInviteKey = errors.New("a key of the new device is the invite's key, so the join would prove nothing about the device")
+
+// ErrDeviceKeysAreOneKey is a new device whose admin key and read key are 1 key, which [DeviceToken.NewJoin] refuses before
+// signing, because the approver would refuse the join and cancel the invite.
+var ErrDeviceKeysAreOneKey = errors.New("the new device's admin key and read key are 1 key, which a device join may not name")
+
+// DeviceKeys is the new device's admin key and read key, how it says that it holds the admin key, and its seal key, which
+// is empty for a device that has no place to hold one.
+type DeviceKeys struct {
+	Key, ReadKey  ssh.PublicKey
+	Kind, SealKey string
+}
+
+// NewJoin is the device join of the new device that holds k for the token's invite, read back with
+// [agentdoc.DecodeDeviceJoin] so that bytes the service would refuse are never signed. It first refuses an admin key or a
+// read key that is the invite key or its FIDO twin, because the token's holders hold that secret. It refuses an admin key
+// and a read key that are 1 key with [ErrDeviceKeysAreOneKey].
+func (t DeviceToken) NewJoin(k DeviceKeys, now time.Time) ([]byte, error) {
+	if k.Key == nil || k.ReadKey == nil {
+		return nil, errors.New("the join needs the device's admin key and read key")
+	}
+	if sshsig.SecretID(k.Key) == sshsig.SecretID(k.ReadKey) {
+		return nil, ErrDeviceKeysAreOneKey
+	}
+	if err := t.checkJoinInputs(now, ErrDeviceKeyIsInviteKey, k.Key, k.ReadKey); err != nil {
+		return nil, err
+	}
+	doc, err := canon.Encode(agentdoc.DeviceJoin{
+		InviteID: t.inviteID, Key: authorizedLine(k.Key), Kind: k.Kind, ReadKey: authorizedLine(k.ReadKey), SealKey: k.SealKey,
+		Tenant: t.acct.Tenant, TS: uint64(now.Unix()), //nolint:gosec // G115: checkJoinInputs holds the clock after 1970
+	})
+	if err != nil {
+		return nil, err
+	}
+	if _, err := agentdoc.DecodeDeviceJoin(doc); err != nil {
+		return nil, err
+	}
+	return doc, nil
+}
+
+// InviteSig is the invite key's signature of doc, made by [DeviceToken.NewJoin], in [agentdoc.NamespaceDeviceJoin]. It
+// shows that the new device holds the token.
+func (t DeviceToken) InviteSig(doc []byte) ([]byte, error) {
+	inviteKey, err := t.inviteSigner()
+	if err != nil {
+		return nil, err
+	}
+	return sshsig.Sign(inviteKey, agentdoc.NamespaceDeviceJoin, doc)
+}
+
+// ServedInvite holds the invite that the service served, raw, to the token: its size, its hash, its decoder as a device
+// invite, and the token's own tenant and invite ID. Nothing of the invite is trusted before it passes.
+func (t DeviceToken) ServedInvite(raw []byte) (agentdoc.TokenInvite, error) {
+	return agentdoc.TokenDeviceInvite(raw, t.inviteHash, t.acct.Tenant, t.inviteID)
+}
+
+// Code is the pairing code that the new device shows for the reveal of device, whose nonce the caller has checked with
+// [agentdoc.TokenInvite.CheckReveal]. The head that the code binds is the token's own HASH and nothing that the service
+// served, so that an approver on another head computes another code.
+func (t DeviceToken) Code(device string, adminKey ssh.PublicKey, nonce []byte) (string, error) {
+	return agentdoc.DeviceInviteCode(t.acct.Tenant, t.inviteID, device, adminKey, nonce, t.hash)
+}
 
 // Forget clears the secret of the token and of every copy of it.
 func (t DeviceToken) Forget() { t.secret.forget() }

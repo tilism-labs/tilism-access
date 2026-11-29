@@ -49,7 +49,10 @@ func fullAddRecord() AddRecord {
 }
 
 func fullApproveRecord() ApproveRecord {
-	return ApproveRecord{Label: recordLabel, InviteID: recordInviteID, JoinKey: recordKeyLine, JoinReadKey: recordReadLine, End: "joined"}
+	return ApproveRecord{
+		Label: recordLabel, InviteID: recordInviteID, Invite: []byte(workedDeviceInvite), Version: recordHeadVersion,
+		JoinKey: recordKeyLine, JoinReadKey: recordReadLine, Approver: "laptop", KeptChange: recordKeptChange, End: "joined",
+	}
 }
 
 func TestTheStoreReadsBackWhatItWroteAndNothingBeforeIt(t *testing.T) {
@@ -79,7 +82,7 @@ func TestTheStoreReadsBackWhatItWroteAndNothingBeforeIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	approve.V = recordVersion
-	if got, found, err := d.ReadApprove(recordLabel, recordInviteID); err != nil || !found || got != approve {
+	if got, found, err := d.ReadApprove(recordLabel, recordInviteID); err != nil || !found || !bytes.Equal(mustJSON(t, got), mustJSON(t, approve)) {
 		t.Fatalf("ReadApprove = %+v, %v, %v, want %+v", got, found, err, approve)
 	}
 }
@@ -190,7 +193,7 @@ func TestTheRecordsHoldNoTokenWordNonceOrCode(t *testing.T) {
 		{"the approve record",
 			func(d *DeviceInvites) error { return d.WriteApprove(fullApproveRecord()) },
 			func(d *DeviceInvites) (string, error) { return d.approvePath(recordInviteID) },
-			[]string{"end", "invite_id", "join_key", "join_read_key", "label", "v"}},
+			[]string{"approver", "end", "invite", "invite_id", "join_key", "join_read_key", "kept_change", "label", "v", "version"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -322,9 +325,53 @@ func TestAnApproveRecordThatNamesAnotherLabelIsNoRecordOfThisRun(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rec, found, err := d.ReadApprove(tc.label, tc.id)
-			if err != nil || found != tc.found || (!found && rec != ApproveRecord{}) {
+			if err != nil || found != tc.found || (!found && !bytes.Equal(mustJSON(t, rec), mustJSON(t, ApproveRecord{}))) {
 				t.Errorf("ReadApprove(%q, %s) = %+v, %v, %v, want found %v and an empty record when not", tc.label, tc.id, rec, found, err, tc.found)
 			}
 		})
+	}
+}
+
+func TestAnApproveRecordThatBreaksItsChecksIsNotWritten(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		edit func(rec *ApproveRecord)
+		want string
+	}{
+		{"an approver that is no account name", func(rec *ApproveRecord) { rec.Approver = "Not A Label" }, "approver that is not an account name"},
+		{"a kept change that is no change ID", func(rec *ApproveRecord) { rec.KeptChange = "c-../pending" }, "kept change that is not a change's ID"},
+		{"an invite of another invite_id", func(rec *ApproveRecord) { rec.InviteID = recordOtherID }, "invite_id is the record's"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			d, _ := openRecords(t)
+			rec := fullApproveRecord()
+			tc.edit(&rec)
+			if err := d.WriteApprove(rec); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("WriteApprove = %v, want the refusal that says %q", err, tc.want)
+			}
+			if _, found, err := d.ReadApprove(recordLabel, rec.InviteID); found || err != nil {
+				t.Errorf("ReadApprove = found %v, %v, want no record", found, err)
+			}
+		})
+	}
+}
+
+func TestAnApproveRecordWhoseInviteIsAnotherIsNotRead(t *testing.T) {
+	t.Parallel()
+	d, _ := openRecords(t)
+	rec := fullApproveRecord()
+	rec.V, rec.InviteID = recordVersion, recordOtherID
+	path, err := d.approvePath(recordOtherID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := localstate.WriteFile(path, mustJSON(t, rec)); err != nil {
+		t.Fatal(err)
+	}
+	const want = "invite_id is the record's"
+	if _, found, err := d.ReadApprove(recordLabel, recordOtherID); found || err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("ReadApprove = found %v, %v, want a refusal that says %q", found, err, want)
 	}
 }

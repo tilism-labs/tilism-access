@@ -103,8 +103,13 @@ func TestNewJoinRefusesWhatItCouldNotSign(t *testing.T) {
 }
 
 func TestTheTokenSignersSignAsTheInviteKeyForTheirOwnProcedureOnly(t *testing.T) {
-	p := newPending(t, headOf(t, newVerifier(t), edSigner(t, 3), tenantID), 1)
+	h := headOf(t, newVerifier(t), edSigner(t, 3), tenantID)
+	p := newPending(t, h, 1)
 	tok, err := p.Token(testAccount)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dtok, err := newDevicePending(t, h, 1).DeviceToken(testAccount)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,6 +139,17 @@ func TestTheTokenSignersSignAsTheInviteKeyForTheirOwnProcedureOnly(t *testing.T)
 	if c := callToken.Claims(); c.Key != wantKey || c.Aud != aud || c.Proc != joinInvite {
 		t.Errorf("the call token is for %+v, want the invite key %s, %s and %s", c, wantKey, aud, joinInvite)
 	}
+	deviceRead, err := dtok.ReadSigner(clock)(aud, getInvite, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deviceReadToken, err := readauth.Parse(deviceRead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := deviceReadToken.Claims(); c.Key != wantKey || c.Aud != aud || c.Proc != getInvite {
+		t.Errorf("the device token's read token is for %+v, want the invite key %s, %s and %s", c, wantKey, aud, getInvite)
+	}
 	for _, row := range []struct {
 		name string
 		sign coordinator.Signer
@@ -145,6 +161,8 @@ func TestTheTokenSignersSignAsTheInviteKeyForTheirOwnProcedureOnly(t *testing.T)
 		{"the call signer for a procedure that agents call", tok.CallSigner(clock), agentv1connect.AgentServiceCreateRequestProcedure},
 		{"the call signer for an owner procedure", tok.CallSigner(clock), ownerv1connect.OwnerServicePublishPolicyProcedure},
 		{"the read signer for no procedure", tok.ReadSigner(clock), ""},
+		{"the device token's read signer for an owner procedure", dtok.ReadSigner(clock), ownerv1connect.OwnerServiceGetPolicyProcedure},
+		{"the device token's call signer for GetInvite", dtok.CallSigner(clock), getInvite},
 	} {
 		if got, err := row.sign(aud, row.proc, []byte("{}")); !errors.Is(err, ErrInviteKeyProcedure) || got != "" {
 			t.Errorf("%s gave a token of %d bytes and %v, want no token and %v", row.name, len(got), err, ErrInviteKeyProcedure)

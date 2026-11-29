@@ -1,6 +1,7 @@
 package publish
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/ed25519"
 	"encoding/hex"
@@ -440,11 +441,16 @@ func (w *inviteWorld) deviceJoins(t *testing.T, file, read string) joiningDevice
 	if err != nil {
 		t.Fatal(err)
 	}
-	token, err := join.DecodeDeviceToken(string(raw))
+	return w.deviceJoinsWith(t, string(raw), read)
+}
+
+func (w *inviteWorld) deviceJoinsWith(t *testing.T, raw, read string) joiningDevice {
+	t.Helper()
+	token, err := join.DecodeDeviceToken(raw)
 	if err != nil {
 		t.Fatal(err)
 	}
-	seed, err := hex.DecodeString(strings.Fields(string(raw))[7])
+	seed, err := hex.DecodeString(strings.Fields(raw)[7])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -519,6 +525,129 @@ func TestDeviceAddJoinsTheDeviceOnceItsCodeMatches(t *testing.T) {
 	again, err := w.addDevice(t, args)
 	if after, _, _ := w.inv.snapshot(); err != nil || again != res || len(after) != len(calls) {
 		t.Errorf("the rerun returned %+v, %v with %d calls, want the same document and no call", again, err, len(after)-len(calls))
+	}
+}
+
+func TestDeviceAddInATerminalPrintsTheTokenOnceOnStdout(t *testing.T) {
+	t.Parallel()
+	w := inviteWorldOn(t, sealedWorld(t))
+	joined := make(chan struct{})
+	w.inv.probe = func(proc string) {
+		if proc == "WaitInvite" {
+			select {
+			case <-joined:
+			case <-t.Context().Done():
+			}
+		}
+	}
+	stdout, printed := io.Pipe()
+	p := w.publisher()
+	p.Admin.Out = printed
+	done := make(chan error, 1)
+	go func() {
+		err := p.AddDeviceInTerminal(t.Context(), newDevice, time.Minute)
+		_ = printed.Close()
+		done <- err
+	}()
+	out := bufio.NewReader(stdout)
+	line, err := out.ReadString('\n')
+	if err != nil {
+		close(joined)
+		t.Fatalf("stdout holds no line: %v, and the run returned %v\n%s", err, <-done, w.out)
+	}
+	d := w.deviceJoinsWith(t, line, "")
+	w.typesTheCodeOf(d)
+	close(joined)
+	rest, err := io.ReadAll(out)
+	if runErr := <-done; err != nil || runErr != nil {
+		t.Fatalf("the run returned %v with stdout read to %v, want the device joined\n%s", runErr, err, w.out)
+	}
+	if len(rest) != 0 {
+		t.Errorf("stdout holds %d bytes after the token's line, want none", len(rest))
+	}
+	token, err := join.DecodeDeviceToken(line)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check, err := token.AnchorCheck()
+	if err != nil {
+		t.Fatal(err)
+	}
+	said, words := w.out.String(), strings.Fields(line)
+	if !strings.Contains(said, check) {
+		t.Errorf("stderr does not say the anchor check that the new device asks the owner to compare\n%s", said)
+	}
+	for _, i := range []int{0, 6, 7} {
+		if strings.Contains(said, words[i]) {
+			t.Errorf("stderr holds word %d of the token, which only stdout holds", i)
+		}
+	}
+	if got := adminLine(w.headDoc(t), newDevice); got != keyLine(d.key) {
+		t.Errorf("the head gives %s the admin key %q, want the join's", newDevice, got)
+	}
+}
+
+func TestDeviceAddAfterATerminalSendThatFailedMakesANewInvite(t *testing.T) {
+	t.Parallel()
+	w := inviteWorldOn(t, sealedWorld(t))
+	w.inv.createAnswer = func(*ownerv1.CreateInviteRequest) (*ownerv1.CreateInviteResponse, error) {
+		return nil, connect.NewError(connect.CodeUnauthenticated, "the call token is refused")
+	}
+	var stdout bytes.Buffer
+	p := w.publisher()
+	p.Admin.Out = &stdout
+	err := p.AddDeviceInTerminal(t.Context(), newDevice, time.Minute)
+	if err == nil || !strings.Contains(err.Error(), "No token was printed") || strings.Contains(err.Error(), "sends it again") || stdout.Len() != 0 {
+		t.Fatalf("the terminal run returned %v with %d bytes on stdout, want the error that says no token was printed and not that the command sends it again, and none\n%s", err, stdout.Len(), w.out)
+	}
+	w.inv.createAnswer = nil
+	res, file := w.madeDevice(t)
+	if rec, _ := w.addRecord(t, newDevice); res.Waiting != DeviceWaitJoin || rec.File != file || !rec.Stood {
+		t.Errorf("the run after it returned %+v and the record is %+v, want a new invite for %s that stood", res, rec, file)
+	}
+}
+
+func TestTheTerminalPrintsNoTokenForAnInviteThatAConcurrentRunEnded(t *testing.T) {
+	t.Parallel()
+	w := inviteWorldOn(t, sealedWorld(t))
+	w.inv.createAnswer = func(req *ownerv1.CreateInviteRequest) (*ownerv1.CreateInviteResponse, error) {
+		id, err := inviteIDOf(req.GetInvite().GetPayload())
+		if err != nil {
+			return nil, err
+		}
+		store, err := join.OpenDeviceInvites(w.paths.Owner)
+		if err != nil {
+			return nil, err
+		}
+		rec, _, err := store.ReadAdd(newDevice)
+		if err != nil {
+			return nil, err
+		}
+		rec.End = DeviceEndCancelled
+		if err := store.WriteAdd(rec); err != nil {
+			return nil, err
+		}
+		open := ownerv1.InviteState_INVITE_STATE_OPEN
+		return &ownerv1.CreateInviteResponse{Verdict: ownerv1.UploadVerdict_UPLOAD_VERDICT_STORED, InviteId: &id, State: &open}, nil
+	}
+	var stdout bytes.Buffer
+	p := w.publisher()
+	p.Admin.Out = &stdout
+	err := p.AddDeviceInTerminal(t.Context(), newDevice, time.Minute)
+	if err == nil || !strings.Contains(err.Error(), "ended "+DeviceEndCancelled) || stdout.Len() != 0 {
+		t.Errorf("the terminal run returned %v with %d bytes on stdout, want the end %q and none\n%s", err, stdout.Len(), DeviceEndCancelled, w.out)
+	}
+}
+
+func TestTheTerminalStopsRetryingAFollowOnceTheInvitesWaitIsOver(t *testing.T) {
+	t.Parallel()
+	w := newInviteWorld(t)
+	refusal := errors.New("the coordination service is not there")
+	over := DeviceInvite{ID: strings.Repeat("ab", 16), Expires: w.clock.Now().Add(-time.Hour)}
+	res := DeviceResult{Label: newDevice, Invite: over, Waiting: DeviceWaitFollow, Retry: RetryService, Refusal: refusal}
+	err := w.publisher().inTerminal(t.Context(), bufio.NewReader(strings.NewReader("")), res, time.Minute)
+	if calls, _, _ := w.inv.snapshot(); !errors.Is(err, refusal) || len(calls) != 0 {
+		t.Errorf("the loop returned %v after %d calls to the service, want the follow's refusal and none", err, len(calls))
 	}
 }
 
@@ -721,6 +850,51 @@ func TestDeviceAddRecordsTheEndsThatTheServiceGivesAndPrintsThemAgain(t *testing
 	}
 }
 
+func TestACancelOverAFirstRevealOfAnotherDeviceRecordsCancelled(t *testing.T) {
+	t.Parallel()
+	w := newInviteWorld(t)
+	other := otherDevice(t, w.headDoc(t))
+	w.phonePublishes(t, func(d *policydoc.Doc) { d.ReadKeys = policydoc.NewList(append(readKeysSlice(*d), other)...) })
+	w.othersDeviceRevealFirst(t, other)
+	_, file := w.madeDevice(t)
+	w.deviceJoins(t, file, "")
+	if res, err := w.addDevice(t, joinedArgs(file)); err != nil || res.End != DeviceEndApproveElsewhere {
+		t.Fatalf("the first run returned %+v, %v, want the end %q\n%s", res, err, DeviceEndApproveElsewhere, w.out)
+	}
+	res, err := w.addDevice(t, DeviceArgs{Label: newDevice, File: file, Cancel: true})
+	rec, _ := w.addRecord(t, newDevice)
+	if _, _, cancels := w.inv.snapshot(); err != nil || res.End != DeviceEndCancelled || rec.End != DeviceEndCancelled || len(cancels) != 1 {
+		t.Errorf("the --cancel returned %+v, %v with %d cancels and the record holds the end %q, want the end %q after 1 cancel", res, err, len(cancels), rec.End, DeviceEndCancelled)
+	}
+}
+
+func TestAWaitingRunThatReadsCancelledKeepsApproveElsewhere(t *testing.T) {
+	t.Parallel()
+	w := newInviteWorld(t)
+	_, file := w.madeDevice(t)
+	w.deviceJoins(t, file, "")
+	w.inv.waitAnswer = func(_ int, s *ownerv1.StoredInvite) (*ownerv1.StoredInvite, error) {
+		store, err := join.OpenDeviceInvites(w.paths.Owner)
+		if err != nil {
+			return nil, err
+		}
+		rec, _, err := store.ReadAdd(newDevice)
+		if err != nil {
+			return nil, err
+		}
+		rec.Approver, rec.End = "phone", DeviceEndApproveElsewhere
+		if err := store.WriteAdd(rec); err != nil {
+			return nil, err
+		}
+		s.State = ownerv1.InviteState_INVITE_STATE_CANCELLED
+		return s, nil
+	}
+	res, err := w.addDevice(t, joinedArgs(file))
+	if rec, _ := w.addRecord(t, newDevice); err != nil || res.End != DeviceEndApproveElsewhere || rec.End != DeviceEndApproveElsewhere {
+		t.Errorf("the waiting run returned %+v, %v and the record holds the end %q, want the end %q in both\n%s", res, err, rec.End, DeviceEndApproveElsewhere, w.out)
+	}
+}
+
 func TestApprovedWithoutTheKeysInTheHeadIsRefused(t *testing.T) {
 	t.Parallel()
 	approvesTheCancel := func(w *inviteWorld) {
@@ -866,9 +1040,15 @@ func TestAnEndThatAddsNoDeviceDropsOnlyThePublishThatItRecorded(t *testing.T) {
 		{name: "a first reveal of another device leaves a publish that the record does not name", after: unnamed, elsewhere: true, end: DeviceEndApproveElsewhere, kept: true},
 		{name: "a cancel leaves a publish that the record does not name", after: unnamed, end: DeviceEndCancelled, kept: true},
 		{name: "a cancel leaves a publish that is not the change that the record names", after: keepsAnotherChange, end: DeviceEndCancelled, kept: true},
-		{name: "a drop that fails records no end", after: func(t *testing.T, w *inviteWorld, _ joiningDevice, _ DeviceArgs) {
+		{name: "a drop that fails records no end", kept: true, after: func(t *testing.T, w *inviteWorld, _ joiningDevice, _ DeviceArgs) {
 			if err := os.WriteFile(filepath.Join(w.paths.Owner, localstate.PendingPublishFile), []byte("not a change"), 0o600); err != nil {
 				t.Fatal(err)
+			}
+		}},
+		{name: "a cancel whose head cannot be followed drops the publish and records no end", after: func(_ *testing.T, w *inviteWorld, _ joiningDevice, _ DeviceArgs) {
+			w.inv.cancelAnswer = func(*ownerv1.CancelInviteRequest) (*ownerv1.CancelInviteResponse, error) {
+				w.co.down.Store(true)
+				return &ownerv1.CancelInviteResponse{State: ownerv1.InviteState_INVITE_STATE_CANCELLED}, nil
 			}
 		}},
 	}
@@ -895,16 +1075,14 @@ func TestAnEndThatAddsNoDeviceDropsOnlyThePublishThatItRecorded(t *testing.T) {
 				args = DeviceArgs{Label: newDevice, File: args.File, Cancel: true}
 			}
 			res, err := w.addDevice(t, args)
+			w.co.down.Store(false)
 			if rec, _ := w.addRecord(t, newDevice); (err == nil) != (tc.end != "") || res.End != tc.end || rec.End != tc.end {
 				t.Fatalf("the run returned %+v, %v and the record holds the end %q, want the end %q\n%s", res, err, rec.End, tc.end, w.out)
-			}
-			if tc.end == "" {
-				return
 			}
 			if w.pending(t) != tc.kept {
 				t.Fatalf("this device keeps a publish: %v, want %v", w.pending(t), tc.kept)
 			}
-			if !tc.kept {
+			if tc.end != "" && !tc.kept {
 				_ = w.publish(t)
 				if got := adminLine(w.headDoc(t), newDevice); got != "" {
 					t.Errorf("after tilism publish the head gives %s the admin key %q, want none", newDevice, got)
@@ -1079,6 +1257,148 @@ func TestAListedRevealOfThisDeviceCountsOnlyWhenItMeetsItsCommit(t *testing.T) {
 			res, err := w.addDevice(t, joinedArgs(file))
 			if (err == nil) != (tc.line == "") || (err != nil && !strings.Contains(err.Error(), tc.line)) || res.Waiting != tc.waiting {
 				t.Errorf("the run returned %+v, %v, want the wait %q or the refusal that says %q", res, err, tc.waiting, tc.line)
+			}
+		})
+	}
+}
+
+func labelTaken(label, line, read string) func(*policydoc.Doc) {
+	return func(d *policydoc.Doc) {
+		admin := slices.DeleteFunc(adminKeys(*d), func(k policydoc.AdminKey) bool { return k.Label == label })
+		d.AdminKeys = policydoc.NewList(append(admin, policydoc.AdminKey{Key: line, Label: label, Kind: "software"})...)
+		if read != "" {
+			d.ReadKeys = policydoc.NewList(append(readKeysSlice(*d), policydoc.ReadKey{Key: read, Device: label})...)
+		}
+	}
+}
+
+func TestAJoinRefusedAtStep7WhoseCancelReadsApprovedIsJoinedFromTheHead(t *testing.T) {
+	t.Parallel()
+	w := newInviteWorld(t)
+	_, file := w.madeDevice(t)
+	w.phonePublishes(t, labelTaken(newDevice, keyLineOf(t), ""))
+	_, read := ed25519Signer(t)
+	d := w.deviceJoins(t, file, read)
+	w.inv.cancelAnswer = func(*ownerv1.CancelInviteRequest) (*ownerv1.CancelInviteResponse, error) {
+		if _, err := w.tryNextPolicy(labelTaken(newDevice, keyLine(d.key), read), nil); err != nil {
+			return nil, err
+		}
+		return &ownerv1.CancelInviteResponse{State: ownerv1.InviteState_INVITE_STATE_APPROVED}, nil
+	}
+	res, err := w.addDevice(t, joinedArgs(file))
+	if err != nil || res.End != DeviceEndJoined || !errors.Is(res.Refusal, ErrDeviceRefused) {
+		t.Errorf("the run returned %+v, %v, want the end %q with the refusal of the join as its line\n%s", res, err, DeviceEndJoined, w.out)
+	}
+}
+
+func TestAnEndThatSaysNothingWasAddedIsRefusedWhileTheHeadHoldsTheDevice(t *testing.T) {
+	t.Parallel()
+	serves := func(w *inviteWorld, label, line string, state ownerv1.InviteState) func(*ownerv1.StoredInvite) (*ownerv1.StoredInvite, error) {
+		return func(s *ownerv1.StoredInvite) (*ownerv1.StoredInvite, error) {
+			if _, err := w.tryNextPolicy(labelTaken(label, line, ""), nil); err != nil {
+				return nil, err
+			}
+			s.State = state
+			return s, nil
+		}
+	}
+	cancels := func(w *inviteWorld, label, line string, state ownerv1.InviteState) func(*ownerv1.CancelInviteRequest) (*ownerv1.CancelInviteResponse, error) {
+		serve := serves(w, label, line, state)
+		return func(*ownerv1.CancelInviteRequest) (*ownerv1.CancelInviteResponse, error) {
+			s, err := serve(&ownerv1.StoredInvite{})
+			if err != nil {
+				return nil, err
+			}
+			return &ownerv1.CancelInviteResponse{State: s.GetState()}, nil
+		}
+	}
+	addEnd := func(t *testing.T, w *inviteWorld) string {
+		rec, _ := w.addRecord(t, newDevice)
+		return rec.End
+	}
+	waitsAfterTheJoin := func(t *testing.T, w *inviteWorld, published func(d joiningDevice) string) (string, error) {
+		_, file := w.madeDevice(t)
+		d := w.deviceJoins(t, file, "")
+		if res, err := w.addDevice(t, joinedArgs(file)); err != nil || res.Waiting != DeviceWaitCode {
+			t.Fatalf("the run that records the join returned %+v, %v, want the wait for the code\n%s", res, err, w.out)
+		}
+		hook := serves(w, newDevice, published(d), ownerv1.InviteState_INVITE_STATE_EXPIRED)
+		w.inv.waitAnswer = func(_ int, s *ownerv1.StoredInvite) (*ownerv1.StoredInvite, error) { return hook(s) }
+		_, err := w.addDevice(t, joinedArgs(file))
+		return addEnd(t, w), err
+	}
+	tests := []struct {
+		name  string
+		label string
+		run   func(t *testing.T, w *inviteWorld) (string, error)
+	}{
+		{"the wait reads cancelled, with no join recorded", newDevice, func(t *testing.T, w *inviteWorld) (string, error) {
+			_, file := w.madeDevice(t)
+			d := w.deviceJoins(t, file, "")
+			hook := serves(w, newDevice, keyLine(d.key), ownerv1.InviteState_INVITE_STATE_CANCELLED)
+			w.inv.waitAnswer = func(_ int, s *ownerv1.StoredInvite) (*ownerv1.StoredInvite, error) { return hook(s) }
+			_, err := w.addDevice(t, joinedArgs(file))
+			return addEnd(t, w), err
+		}},
+		{"the wait reads expired, with the join recorded", newDevice, func(t *testing.T, w *inviteWorld) (string, error) {
+			return waitsAfterTheJoin(t, w, func(d joiningDevice) string { return keyLine(d.key) })
+		}},
+		{"the wait reads expired, with the join recorded and another key published under the label", newDevice, func(t *testing.T, w *inviteWorld) (string, error) {
+			return waitsAfterTheJoin(t, w, func(joiningDevice) string { return keyLineOf(t) })
+		}},
+		{"device approve's listing shows the invite cancelled", deviceLabel, func(t *testing.T, w *inviteWorld) (string, error) {
+			d := w.holdDeviceInvite(t, w.followed(t), "", "")
+			w.inv.reopen(t, d.id)
+			if res, err := w.approveDevice(t, "", nil); err != nil || res.Waiting != DeviceWaitJoin {
+				t.Fatalf("the first run returned %+v, %v, want the wait for the join\n%s", res, err, w.out)
+			}
+			w.inv.setState(t, d.id, ownerv1.InviteState_INVITE_STATE_CANCELLED)
+			w.inv.getAnswer = serves(w, deviceLabel, keyLineOf(t), ownerv1.InviteState_INVITE_STATE_CANCELLED)
+			_, err := w.approveDevice(t, d.id, nil)
+			rec, _ := w.approveRecord(t, deviceLabel, d.id)
+			return rec.End, err
+		}},
+		{"device approve's --cancel reads cancelled", deviceLabel, func(t *testing.T, w *inviteWorld) (string, error) {
+			d := w.holdDeviceInvite(t, w.followed(t), "", "")
+			w.inv.reopen(t, d.id)
+			w.inv.cancelAnswer = cancels(w, deviceLabel, keyLineOf(t), ownerv1.InviteState_INVITE_STATE_CANCELLED)
+			_, err := w.approveDevice(t, "", func(a *DeviceArgs) { a.Cancel = true })
+			rec, _ := w.approveRecord(t, deviceLabel, d.id)
+			return rec.End, err
+		}},
+		{"device add's --cancel reads expired", newDevice, func(t *testing.T, w *inviteWorld) (string, error) {
+			_, file := w.madeDevice(t)
+			w.inv.cancelAnswer = cancels(w, newDevice, keyLineOf(t), ownerv1.InviteState_INVITE_STATE_EXPIRED)
+			_, err := w.addDevice(t, DeviceArgs{Label: newDevice, File: file, Cancel: true})
+			return addEnd(t, w), err
+		}},
+		{"device add's --cancel reads cancelled over approve-elsewhere, with the join's key published", newDevice, func(t *testing.T, w *inviteWorld) (string, error) {
+			other := otherDevice(t, w.headDoc(t))
+			w.phonePublishes(t, func(d *policydoc.Doc) { d.ReadKeys = policydoc.NewList(append(readKeysSlice(*d), other)...) })
+			w.othersDeviceRevealFirst(t, other)
+			_, file := w.madeDevice(t)
+			d := w.deviceJoins(t, file, "")
+			if res, err := w.addDevice(t, joinedArgs(file)); err != nil || res.End != DeviceEndApproveElsewhere {
+				t.Fatalf("the first run returned %+v, %v, want the end %q\n%s", res, err, DeviceEndApproveElsewhere, w.out)
+			}
+			w.inv.cancelAnswer = cancels(w, newDevice, keyLine(d.key), ownerv1.InviteState_INVITE_STATE_CANCELLED)
+			_, err := w.addDevice(t, DeviceArgs{Label: newDevice, File: file, Cancel: true})
+			if end := addEnd(t, w); end != DeviceEndApproveElsewhere {
+				return end, err
+			}
+			return "", err
+		}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w := newInviteWorld(t)
+			end, err := tc.run(t, w)
+			if err == nil || !strings.Contains(err.Error(), "holds a device called "+tc.label) {
+				t.Errorf("the run returned %v, want the refusal that the head holds the device", err)
+			}
+			if end != "" {
+				t.Errorf("the record holds the end %q, want none", end)
 			}
 		})
 	}

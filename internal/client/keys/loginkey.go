@@ -46,10 +46,10 @@ var (
 	errNoReadKey       = errors.New("keys: this device has no read key, so it has no login key. Run tilism init owner first")
 )
 
-// LoginKey is the public half of the owner's login key, held by the login holder at [readagent.LoginSocketPath] of dir.
-// Without start, any holder but one of the key that LoginPubFile names is [ErrLoginKeyNotHeld], and nothing is opened or
-// started. With start, the sealed file, the holder and LoginPubFile are made durable in that order, and the next run repairs
-// a failure between them.
+// LoginKey is the public half of the owner's login key, held by the login holder at [readagent.LoginSocketPath] of dir. Without
+// start, any holder but one of the key that LoginPubFile names is [ErrLoginKeyNotHeld], and nothing is opened or started. With
+// start, the sealed file, the holder and LoginPubFile are made durable in that order, and the next run repairs a failure between
+// them.
 func (a Admin) LoginKey(ctx context.Context, dir string, s State, start bool) (ssh.PublicKey, error) {
 	if err := refuseLegacyKey(filepath.Join(dir, loginDir), legacyLoginKeyFile, loginKeyKind()); err != nil {
 		return nil, err
@@ -58,6 +58,9 @@ func (a Admin) LoginKey(ctx context.Context, dir string, s State, start bool) (s
 		return nil, errNoReadKey
 	}
 	store, err := a.readKeyStore(ctx, dir, s)
+	if errors.Is(err, errReadKeyHeldByHelper) {
+		store, err = nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -102,10 +105,14 @@ func isLoginPub(held ssh.PublicKey, pubPath string) bool {
 	return bytes.Equal(named.Marshal(), held.Marshal())
 }
 
+// loginKeyInMemory is whether the login key has no sealed file and is new each time its holder starts: when the read key sits
+// under a passphrase or a signer helper holds it.
+func loginKeyInMemory(store secretstore.Store) bool { return store == nil || usesHolder(store) }
+
 // loginKeyToHold is the private key that the login holder is started with, and its public half: new where no login key is
 // sealed, else the key of SealedLoginKeyFile, which must belong to euid. The caller clears the key.
 func (a Admin) loginKeyToHold(ctx context.Context, dir string, euid int, store secretstore.Store) ([]byte, ssh.PublicKey, error) {
-	if usesHolder(store) {
+	if loginKeyInMemory(store) {
 		return newEd25519Key()
 	}
 	key, s, err := sealedKey(ctx, filepath.Join(dir, SealedLoginKeyFile), loginKeyKind(), euid, store, true)

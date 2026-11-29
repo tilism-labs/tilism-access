@@ -87,3 +87,26 @@ func TestTheWorkedInviteGivesTheSameCodeOnBothSides(t *testing.T) {
 		t.Errorf("a forgotten code gave %v for the code that the agent shows, want %v, which counts as no miss", err, ErrNoJoin)
 	}
 }
+
+func TestTheWorkedDeviceInviteGivesTheSameCodeOnBothSides(t *testing.T) {
+	tok, _ := workedToken(t)
+	nonce := bytes.Repeat([]byte{0x11}, agentdoc.NonceSize)
+	served, err := tok.ServedInvite([]byte(workedDeviceInvite))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := served.CheckReveal("laptop", nonce); err != nil {
+		t.Fatal(err)
+	}
+	code, err := tok.Code("laptop", edSigner(t, 6).PublicKey(), nonce)
+	if err != nil || code != "4143E0PF" {
+		t.Fatalf("the device's code is %q (%v), want pairing.md's 4143E0PF", code, err)
+	}
+	expected, err := workedDeviceJoined(t).ExpectDevice("laptop", nonce, workedHead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := expected.Match([]byte(code), frozen.Add(time.Minute)); err != nil {
+		t.Errorf("the approver at the token's head refused the device's code: %v", err)
+	}
+}

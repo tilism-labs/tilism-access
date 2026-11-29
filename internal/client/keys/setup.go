@@ -152,7 +152,7 @@ func (a Admin) waitForToken(ctx context.Context, dir string) error {
 	return machine.ErrSetupWaiting
 }
 
-var errNoDeviceKey = errors.New("this device has no owner key yet, and an account is recorded after the key that makes it. Run tilism init owner --signer-cmd CMD --label LABEL --pub FILE, or tilism init owner in a terminal, first")
+var errNoDeviceKey = errors.New("this device has no owner key yet, and an account is recorded after the key that makes it. Run tilism init owner --signer-cmd CMD --read-signer-cmd CMD2 --label LABEL --pub FILE, or tilism init owner in a terminal, first")
 
 // importAccount records an account that the app confirmed and makes no key, leaving the recovery step for a terminal. It
 // marks the setup done only when [State.SetupWaits] has nothing left, and otherwise stops with [machine.ErrSetupWaiting].
@@ -203,13 +203,12 @@ var errOtherKey = errors.New("this device already has an owner key, and it is no
 // tenant designates its recovery keys in its first document, so a key step never adds them or puts others in their place.
 var errOtherRecoveryKeys = errors.New("this device already has its owner key with other recovery keys, or with none, and recovery keys can't be added or replaced. Give the recovery key files that this device was set up with, or use another state directory (tilism --state DIR) to set up with these")
 
-// macKeyRoles are in the order that [distinctAppKeys] names them: the admin key and the 2 recovery keys.
-var macKeyRoles = append([]string{appAdminKeyRole}, recoveryLabels[:]...)
+var errOtherReadKey = errors.New("this device already has a read key, and it is not the one that this read signer holds, so a setup never replaces it. Use another state directory (tilism --state DIR) to set up with this helper")
 
-// deviceKeyStep makes the device's first admin key the exec-signer key of the app's helper, pinned to the --pub key, and
-// its recovery keys the app's 2 key files, with no terminal. The 3 are held to be 3 keys ([distinctAppKeys]) before the
-// helper signs anything and are saved together once the key check passes. Any other key on the device, or a published
-// policy, is refused.
+// deviceKeyStep makes the device's first admin key the exec-signer key of the app's helper, pinned to the --pub key, its
+// read key the key that CMD2 holds, and its recovery keys the app's 2 key files. The 4 are held to be 4 keys
+// ([distinctAppKeys]) before the helper signs anything and are saved together once the key check passes. Any other key on
+// the device, or a published policy, is refused.
 func (a Admin) deviceKeyStep(ctx context.Context, in machine.SetupInput, s State) error {
 	flags := in.Owner
 	if err := a.checkLabel(flags.Label); err != nil {
@@ -230,22 +229,38 @@ func (a Admin) deviceKeyStep(ctx context.Context, in machine.SetupInput, s State
 	if err != nil {
 		return err
 	}
-	if err := distinctAppKeys(macKeyRoles, append([]ssh.PublicKey{pub}, recoveryPubs...)); err != nil {
+	read, err := a.PinReadHelper(ctx, flags.ReadSignerCmd)
+	if err != nil {
+		return err
+	}
+	if err := distinctAppKeys(appKeyRoles, append([]ssh.PublicKey{pub, read.Pub()}, recoveryPubs...)); err != nil {
 		return err
 	}
 	k, resumed := s.keyOf(flags.Label, pub)
 	switch {
-	case resumed && s.holdsAppRecoveryKeys(recoveryPubs):
-	case resumed:
+	case resumed && s.holdsAppRecoveryKeys(recoveryPubs) && s.holdsReadHelper(read):
+	case resumed && !s.holdsAppRecoveryKeys(recoveryPubs):
 		return errOtherRecoveryKeys
+	case resumed:
+		return errOtherReadKey
 	case !s.waitsFor(waitDeviceKey):
 		return errOtherKey
+	case s.ReadKey != "" && !s.holdsReadHelper(read):
+		// A state can hold a read key before any admin key of this device. Saving would replace it and orphan its
+		// sealed file.
+		return errOtherReadKey
 	default:
-		if s, k, err = a.saveAppKey(ctx, in.Paths.Owner, s, flags, pub, recovery); err != nil {
+		if s, k, err = a.saveAppKey(ctx, in.Paths.Owner, flags, pub, read, recovery); err != nil {
 			return err
 		}
 	}
 	return a.keyStepDone(ctx, in, s, k)
+}
+
+// holdsReadHelper reports whether s records the key of h as its read key, held by a signer helper. A read key in a sealed
+// file, or the app's, is never h's.
+func (s State) holdsReadHelper(h ReadHelper) bool {
+	return s.ReadKeyStore == helperReadKeyStore && sameKey(s.ReadKey, h.Pub())
 }
 
 func (a Admin) keyStepDone(ctx context.Context, in machine.SetupInput, s State, k Key) error {
@@ -261,11 +276,7 @@ func (a Admin) keyStepDone(ctx context.Context, in machine.SetupInput, s State, 
 
 // saveAppKey pins the exec signer of flags.SignerCmd to pub before the helper is first run, so that a helper that answers
 // another key is refused by [signer.Load]. Nothing is saved before [Admin.checked] has the key sign a check.
-func (a Admin) saveAppKey(ctx context.Context, dir string, found State, flags machine.OwnerKey, pub ssh.PublicKey, recovery []Key) (State, Key, error) {
-	store, err := a.readKeyStore(ctx, dir, found)
-	if err != nil {
-		return State{}, Key{}, err
-	}
+func (a Admin) saveAppKey(ctx context.Context, dir string, flags machine.OwnerKey, pub ssh.PublicKey, read ReadHelper, recovery []Key) (State, Key, error) {
 	cfg, err := a.execConfig(flags.SignerCmd)
 	if err != nil {
 		return State{}, Key{}, err
@@ -277,7 +288,10 @@ func (a Admin) saveAppKey(ctx context.Context, dir string, found State, flags ma
 	if err != nil {
 		return State{}, Key{}, err
 	}
-	s, err := a.saveFirstKey(ctx, dir, store, append([]Key{k}, recovery...)...)
+	s, err := saveWithReadKey(dir, func(s *State) { s.SetReadHelper(read) }, nil, append([]Key{k}, recovery...)...)
+	if errors.Is(err, errKeyHeld) {
+		err = errSetupKeyHeld(err)
+	}
 	return s, k, err
 }
 
@@ -334,8 +348,8 @@ func (a Admin) firstKey(ctx context.Context, in *bufio.Reader, dir string, found
 	return a.saveFirstKey(ctx, dir, store, k)
 }
 
-// saveFirstKey never probes for a store, because both callers settled store before they made any key. The read key and the
-// store that sealed it are saved by the same [Save], after the sealed file has opened back to the key that was made.
+// saveFirstKey never probes for a store, because the caller settled store before it made any key. The read key and the store
+// that sealed it are saved by the same [Save], after the sealed file has opened back to the key that was made.
 func (a Admin) saveFirstKey(ctx context.Context, dir string, store secretstore.Store, keys ...Key) (State, error) {
 	// The passphrase is forgotten after a failure between the seal and the open-back too, which never reaches the store's Open.
 	defer keepPassphrase(store)()
@@ -346,7 +360,7 @@ func (a Admin) saveFirstKey(ctx context.Context, dir string, store secretstore.S
 	seal := func(s State) (string, error) {
 		return a.ensureSealKey(ctx, dir, os.Geteuid(), store, sealKeyTaken(s, nil))
 	}
-	s, err := saveWithReadKey(dir, readKey, store.Name(), seal, keys...)
+	s, err := saveWithReadKey(dir, readKeyInStore(readKey, store.Name()), seal, keys...)
 	if !errors.Is(err, errKeyHeld) {
 		return s, err
 	}
@@ -361,22 +375,32 @@ func (a Admin) saveFirstKey(ctx context.Context, dir string, store secretstore.S
 		return State{}, fmt.Errorf("the key %s is the device's read key, which signs without a touch and never becomes an admin key. Move %s away, and run %s again to make a new key",
 			k.Label, file, a.command)
 	}
-	return State{}, fmt.Errorf("a key of this setup is one of this device's keys already, and a policy holds each key once: %w. Use another state directory (tilism --state DIR)", err)
+	return State{}, errSetupKeyHeld(err)
+}
+
+func errSetupKeyHeld(err error) error {
+	return fmt.Errorf("a key of this setup is one of this device's keys already, and a policy holds each key once: %w. Use another state directory (tilism --state DIR)", err)
 }
 
 // sealer makes the device's seal key for the state about to be saved, whose keys it must not be the point of, and returns
 // its public half.
 type sealer func(s State) (string, error)
 
+type readKeyRecorder func(s *State)
+
+func readKeyInStore(readKey, storeName string) readKeyRecorder {
+	return func(s *State) { s.ReadKey, s.ReadKeyStore = readKey, storeName }
+}
+
 // saveWithReadKey saves the read key, keys and the seal key by the same [Save]. It returns [errKeyHeld] unwrapped, before
 // any seal key is made, and the state it could not save with the error of [Save]. The empty State comes with every other
 // error.
-func saveWithReadKey(dir, readKey, storeName string, seal sealer, keys ...Key) (State, error) {
+func saveWithReadKey(dir string, record readKeyRecorder, seal sealer, keys ...Key) (State, error) {
 	s, err := Load(dir)
 	if err != nil {
 		return State{}, err
 	}
-	s.ReadKey, s.ReadKeyStore = readKey, storeName
+	record(&s)
 	for _, k := range keys {
 		if err := s.add(k); err != nil {
 			return State{}, err

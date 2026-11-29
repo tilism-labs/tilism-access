@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
 )
 
 func TestSetupWaitsListsWhatOwnerSetupLacksInFixedOrder(t *testing.T) {
@@ -71,6 +72,10 @@ func recoveryIndex(dropsVersion, publishVersion int) string {
 		dropsVersion, h("a"), h("b"), publishVersion, h("c"), h("d"))
 }
 
+func readHelperState(store, signerJSON string) string {
+	return `{"version":1,"read_key":"` + keyLine(signertest.PublicKey()) + `","read_key_store":"` + store + `","read_key_signer":` + signerJSON + `}`
+}
+
 func TestLoadRefusesAStateThatThisTilismDoesNotRead(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -85,6 +90,18 @@ func TestLoadRefusesAStateThatThisTilismDoesNotRead(t *testing.T) {
 		{"a policy that is not named by a hash", strings.Replace(recoveryIndex(3, 4), strings.Repeat("a", 64), "zz", 1), "not named by a hash"},
 		{"a grants server that is not a host name", strings.Replace(recoveryIndex(3, 4), `"signed":true`,
 			`"grants":[{"server":"not a host","hash":"sha256:`+strings.Repeat("e", 64)+`"}],"signed":true`, 1), "not a host name"},
+		{"a read key helper that is pinned", readHelperState(helperReadKeyStore, `{"kind":"exec","cmd":["/usr/bin/h","--key","read"],"pub":"`+signertest.Pub()+`"}`), ""},
+		{"a read key that is not the key the signer pins", strings.Replace(
+			readHelperState(helperReadKeyStore, `{"kind":"exec","cmd":["/usr/bin/h"],"pub":"`+signertest.Pub()+`"}`),
+			keyLine(signertest.PublicKey()), keyLine(signertest.OtherPublicKey()), 1), "is not the key that its read key signer pins"},
+		{"a pinned signer and no read key", `{"version":1,"read_key_store":"helper","read_key_signer":{"kind":"exec","cmd":["/usr/bin/h"],"pub":"` +
+			signertest.Pub() + `"}}`, "and no read key"},
+		{"the helper's store and no signer", `{"version":1,"read_key_store":"helper"}`, "no read key signer"},
+		{"a signer and another store", readHelperState(appReadKeyStore, `{"kind":"exec","cmd":["/usr/bin/h"],"pub":"`+signertest.Pub()+`"}`), "not a helper"},
+		{"a signer that pins no key", readHelperState(helperReadKeyStore, `{"kind":"exec","cmd":["/usr/bin/h"]}`), "pins no key"},
+		{"a signer that asks for presence", readHelperState(helperReadKeyStore, `{"kind":"exec","cmd":["/usr/bin/h"],"presence":true,"pub":"`+signertest.Pub()+`"}`), "asks for presence"},
+		{"the app's options-only config", readHelperState(helperReadKeyStore, `{"kind":"exec","cmd":["--key","read"],"pub":"`+signertest.Pub()+`"}`), "path of a program"},
+		{"a signer that is no exec helper", readHelperState(helperReadKeyStore, `{"kind":"file","path":"/k","pub":"`+signertest.Pub()+`"}`), "is of kind"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

@@ -60,7 +60,7 @@ func newRig(t *testing.T, terminal bool, input string, stored Stored) *rig {
 	return r
 }
 
-var appKeyFlags = []string{"--signer-cmd", "S", "--label", "mac", "--pub", "F", "--recovery-pub", "R1.pub", "--recovery-pub", "R2.pub"}
+var appKeyFlags = []string{"--signer-cmd", "S", "--read-signer-cmd", "R", "--label", "mac", "--pub", "F", "--recovery-pub", "R1.pub", "--recovery-pub", "R2.pub"}
 
 var confirmFlags = []string{"--confirm-tenant", "T", "--confirm-url", "U", "--confirm-pin", "P"}
 
@@ -100,8 +100,12 @@ func TestInit(t *testing.T) {
 		{name: "--token-file needs a file", args: []string{"agent", "--token-file"}, err: ErrUsage},
 		{name: "an app's key and --json set up an owner", args: append([]string{"owner", "--json"}, appKeyFlags...), calls: []Mode{Owner}},
 		{name: "the app's key flags come together", args: []string{"owner", "--signer-cmd", "S", "--label", "mac"}, err: ErrUsage},
-		{name: "the app's key flags need the recovery keys, which an app built before them leaves out", args: append([]string{"owner", "--json"}, appKeyFlags[:6]...),
+		{name: "the app's key flags need the recovery keys, which an app built before them leaves out", args: append([]string{"owner", "--json"}, appKeyFlags[:8]...),
 			err: ErrUsage, errSays: "--recovery-pub twice come together"},
+		{name: "--signer-cmd needs --read-signer-cmd, which an app built before it leaves out",
+			args: []string{"owner", "--json", "--signer-cmd", "S", "--label", "mac", "--pub", "F", "--recovery-pub", "R1.pub", "--recovery-pub", "R2.pub"},
+			err:  ErrUsage, errSays: "--read-signer-cmd"},
+		{name: "--read-signer-cmd on the account token's form", args: append([]string{"owner", "--token-file", "F", "--read-signer-cmd", "R"}, confirmFlags...), err: ErrUsage},
 		{name: "a third --recovery-pub", args: append([]string{"owner"}, append(appKeyFlags, "--recovery-pub", "R3.pub")...), err: errThirdRecoveryPub},
 		{name: "a key flag needs a value", args: []string{"owner", "--signer-cmd", "S", "--label", "mac", "--pub"}, err: ErrUsage},
 		{name: "the app's key flags take no token", args: append([]string{"owner", "--token-file", "F"}, appKeyFlags...), err: ErrUsage},
@@ -301,7 +305,7 @@ func TestInitWithATokenAloneRunsTheSetupOfItsKind(t *testing.T) {
 }
 
 func TestTheOwnerSetupIsGivenTheFlagsOfTheAppWrittenEitherWay(t *testing.T) {
-	key := OwnerKey{SignerCmd: "S -x", Label: "mac", Pub: "F", RecoveryPubs: [2]string{"R1.pub", "R2.pub"}}
+	key := OwnerKey{SignerCmd: "S -x", ReadSignerCmd: "R --key read", Label: "mac", Pub: "F", RecoveryPubs: [2]string{"R1.pub", "R2.pub"}}
 	confirmed := ConfirmedAccount{Tenant: "T", URL: "https://u.example.com", Pin: "sha256:P"}
 	tests := []struct {
 		name          string
@@ -309,8 +313,8 @@ func TestTheOwnerSetupIsGivenTheFlagsOfTheAppWrittenEitherWay(t *testing.T) {
 		wantKey       OwnerKey
 		wantConfirmed ConfirmedAccount
 	}{
-		{"a key value after the flag", []string{"owner", "--signer-cmd", "S -x", "--label", "mac", "--pub", "F", "--recovery-pub", "R1.pub", "--recovery-pub", "R2.pub", "--json"}, key, ConfirmedAccount{}},
-		{"a key value joined with =", []string{"owner", "--signer-cmd=S -x", "--label=mac", "--pub=F", "--recovery-pub=R1.pub", "--recovery-pub=R2.pub", "--json"}, key, ConfirmedAccount{}},
+		{"a key value after the flag", []string{"owner", "--signer-cmd", "S -x", "--read-signer-cmd", "R --key read", "--label", "mac", "--pub", "F", "--recovery-pub", "R1.pub", "--recovery-pub", "R2.pub", "--json"}, key, ConfirmedAccount{}},
+		{"a key value joined with =", []string{"owner", "--signer-cmd=S -x", "--read-signer-cmd=R --key read", "--label=mac", "--pub=F", "--recovery-pub=R1.pub", "--recovery-pub=R2.pub", "--json"}, key, ConfirmedAccount{}},
 		{"a confirmed value after the flag", []string{"owner", "--token-file", "F", "--confirm-tenant", "T", "--confirm-url", "https://u.example.com",
 			"--confirm-pin", "sha256:P", "--json"}, OwnerKey{}, confirmed},
 		{"a confirmed value joined with =", []string{"owner", "--token-file", "F", "--confirm-tenant=T", "--confirm-url=https://u.example.com",

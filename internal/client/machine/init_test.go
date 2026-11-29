@@ -52,7 +52,6 @@ func TestTheAppsFormOfRecover(t *testing.T) {
 		{"with a token", appRecoverArgs("", "--token-file", "VAL-TOKEN"), nil},
 		{"with another mode", appRecoverArgs("", "agent"), nil},
 
-		{"--read-signer-cmd on the key step's form", append([]string{"owner", "--json", "--read-signer-cmd", "VAL-READ"}, appKeyFlags...), nil},
 		{"--lost on the key step's form", append([]string{"owner", "--json", lost, "mac"}, appKeyFlags...), nil},
 		{"--lost on the account token's form", append([]string{"owner", "--token-file", "VAL-TOKEN", lost, "mac"}, confirmFlags...), nil},
 		{"--confirm-drops on no recovery", []string{"owner", "--confirm-drops", dropsHash}, nil},

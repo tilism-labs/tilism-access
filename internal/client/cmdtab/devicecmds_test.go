@@ -65,7 +65,7 @@ func TestDeviceAddHoldsItsFlagsToStepOne(t *testing.T) {
 	}{
 		{"no label", false, []string{"device", "add", "--token-out", "/app/device.token", "--json"}, "takes 1 device label"},
 		{"a label that is no account name", false, []string{"device", "add", "Bad Label", "--token-out", "/app/device.token", "--json"}, "is not an account name"},
-		{"no --json", false, []string{"device", "add", "desktop", "--token-out", "/app/device.token"}, "runs with --json"},
+		{"a flag with no --json", false, []string{"device", "add", "desktop", "--token-out", "/app/device.token"}, "takes its flags only with --json"},
 		{"no --token-out", false, []string{"device", "add", "desktop", "--json"}, "--token-out FILE is required"},
 		{"a relative --token-out", false, []string{"device", "add", "desktop", "--token-out", "device.token", "--json"}, "--token-out takes an absolute path"},
 		{"--wait-s 0", false, append(append([]string(nil), deviceAddArgv...), "--wait-s", "0"), "from 1 to 270"},
@@ -77,6 +77,24 @@ func TestDeviceAddHoldsItsFlagsToStepOne(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			code, out, errOut := dispatchDevice(t, tc.call, tc.args)
+			if code != ExitUsage || out != "" || !strings.Contains(errOut, tc.want) {
+				t.Errorf("exit %d with stdout %q and stderr %q, want exit %d, no stdout and %q", code, out, errOut, ExitUsage, tc.want)
+			}
+		})
+	}
+}
+
+func TestDeviceAddWithoutATerminalOrJSONIsExit2(t *testing.T) {
+	tests := []struct {
+		command string
+		want    string
+	}{
+		{"add", "a program runs tilism device add desktop --token-out FILE --json"},
+		{"approve", "a program runs tilism device approve desktop --json"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.command, func(t *testing.T) {
+			code, out, errOut := dispatchDevice(t, false, []string{"device", tc.command, "desktop"})
 			if code != ExitUsage || out != "" || !strings.Contains(errOut, tc.want) {
 				t.Errorf("exit %d with stdout %q and stderr %q, want exit %d, no stdout and %q", code, out, errOut, ExitUsage, tc.want)
 			}
@@ -123,6 +141,43 @@ func TestDeviceAddJSONMatchesTheExamplesOfJSONMd(t *testing.T) {
 				t.Errorf("device add --json returned %v and printed\n%s\nwant exit %d, the line %q and\n%s", err, out.String(), tc.exit, tc.line, examples[i])
 			}
 		})
+	}
+}
+
+func TestDeviceApproveJSONMatchesTheExamplesOfJSONMd(t *testing.T) {
+	examples := jsondoctest.Examples(t, "`tilism device approve LABEL --json [--wait-s N] [--invite-id ID] [--continue | --code-stdin | --code-file PATH | --cancel]`")
+	invite := publish.DeviceInvite{
+		ID: "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f", Expires: time.Date(2023, 11, 14, 22, 28, 20, 0, time.UTC),
+		Tenant: "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77", Version: 7,
+	}
+	tests := []struct {
+		name   string
+		result publish.DeviceResult
+	}{
+		{"a reveal of this device that waits for the code", publish.DeviceResult{Approver: "phone", TriesLeft: 3, Waiting: publish.DeviceWaitCode}},
+		{"a first reveal of another device", publish.DeviceResult{Approver: "laptop", End: publish.DeviceEndApproveElsewhere}},
+	}
+	if len(examples) != len(tests) {
+		t.Fatalf("the device approve --json section holds %d json examples, want %d", len(examples), len(tests))
+	}
+	for i, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.result.Label, tc.result.Invite = "desktop", invite
+			var out bytes.Buffer
+			c := &Call{Args: []string{"desktop"}, Stdout: &out, flags: map[string][]string{"json": nil}}
+			err := deviceApproveJSONWith(t.Context(), c, func(context.Context, publish.DeviceArgs) (publish.DeviceResult, error) { return tc.result, nil })
+			if exitCode(err, false) != ExitLook || out.String() != examples[i] {
+				t.Errorf("device approve --json returned %v and printed\n%s\nwant exit %d and\n%s", err, out.String(), ExitLook, examples[i])
+			}
+		})
+	}
+}
+
+func TestDeviceApproveRefusesAnInviteIDInAnotherSpelling(t *testing.T) {
+	t.Parallel()
+	code, out, errOut := dispatchDevice(t, false, []string{"device", "approve", "desktop", "--json", "--invite-id", strings.Repeat("3F", 16)})
+	if code != ExitUsage || out != "" || !strings.Contains(errOut, "--invite-id takes the id") {
+		t.Errorf("exit %d with stdout %q and stderr %q, want exit %d, no stdout and the refusal of the ID", code, out, errOut, ExitUsage)
 	}
 }
 
