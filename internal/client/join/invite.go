@@ -20,6 +20,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/sigdoc"
 	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
 	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
 )
 
@@ -43,14 +44,23 @@ var (
 	ErrMismatch = errors.New("that is not the pairing code")
 )
 
+// errOtherFlow is a verified invite, or a join of one, of a pairing flow other than the one that the call approves. Each
+// call names its flow, so no value of one flow reaches the other flow's publish.
 func errOtherFlow(flow agentdoc.Flow) error {
-	return fmt.Errorf("the invite is of the flow %q, and this tilism approves only agent invites", flow)
+	return fmt.Errorf("%w: it is of the flow %q", errNotThisFlow, flow)
 }
+
+var errNotThisFlow = errors.New("the invite is of another flow than the one this call approves")
+
+var errWantNames = errors.New("a Want names exactly 1 of an agent and a label, and this one names none or both")
+
+var errTokenKind = errors.New("this invite is of the other kind than the token asked for")
 
 // Pending is an invite that this device has made and that is waiting for a join, holding the invite secret in memory only
 // until [Pending.Forget] clears it once the token is printed. The zero value holds no secret and refuses every use.
 type Pending struct {
-	agent    string
+	flow     agentdoc.Flow
+	name     string
 	tenant   string
 	inviteID string
 	doc      []byte
@@ -61,10 +71,33 @@ type Pending struct {
 	secret   *secret
 }
 
+type inviteFields struct {
+	id, key     string
+	ts, expires uint64
+}
+
 // NewInvite makes the invite of 1 run for agent in tenant, expiring [InviteLife] after now, and keeps the seed in memory
 // only. The invite is sealed to the read keys of head and the token carries its version and hash, so that the joining machine
 // has an anchor that the coordination service never chose. head must be a [policydoc.Parsed] that [policydoc.Parse] made.
 func NewInvite(rand io.Reader, now time.Time, tenant, agent string, head policydoc.Parsed) (*Pending, error) {
+	return makePending(rand, now, tenant, agentdoc.FlowAgentInvite, agent, head, func(f inviteFields, headDoc policydoc.Doc) ([]byte, []byte, error) {
+		inv := agentdoc.Invite{Agent: agent, Expires: f.expires, InviteID: f.id, InviteKey: f.key, Tenant: tenant, TS: f.ts}
+		return sealed(inv, headDoc, agentdoc.SealInvite, agentdoc.DecodeInvite)
+	})
+}
+
+// NewDeviceInvite is [NewInvite] for a device invite, for the new owner device that the owner calls label. It refuses what
+// NewInvite refuses, and a label that is no account name.
+func NewDeviceInvite(rand io.Reader, now time.Time, tenant, label string, head policydoc.Parsed) (*Pending, error) {
+	return makePending(rand, now, tenant, agentdoc.FlowDeviceInvite, label, head, func(f inviteFields, headDoc policydoc.Doc) ([]byte, []byte, error) {
+		inv := agentdoc.DeviceInvite{Label: label, Expires: f.expires, InviteID: f.id, InviteKey: f.key, Tenant: tenant, TS: f.ts}
+		return sealed(inv, headDoc, agentdoc.SealDeviceInvite, agentdoc.DecodeDeviceInvite)
+	})
+}
+
+// makePending is the 1 builder of both constructors, so that the ID, the seed, the invite key and the times of the 2 kinds
+// can't drift.
+func makePending(rand io.Reader, now time.Time, tenant string, flow agentdoc.Flow, name string, head policydoc.Parsed, build func(inviteFields, policydoc.Doc) (doc, seal []byte, err error)) (*Pending, error) {
 	headDoc := head.Doc()
 	if headDoc.Tenant != tenant {
 		return nil, errors.New("the head that was verified is another tenant's, so its version can't anchor this invite")
@@ -86,16 +119,15 @@ func NewInvite(rand io.Reader, now time.Time, tenant, agent string, head policyd
 		return nil, fmt.Errorf("make the invite key: %w", err)
 	}
 	ts := uint64(now.Unix()) //nolint:gosec // G115: the check above holds the clock after 1970
-	inv := agentdoc.Invite{
-		Agent: agent, Expires: ts + uint64(InviteLife/time.Second), InviteID: hex.EncodeToString(id[:]),
-		InviteKey: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub))), Tenant: tenant, TS: ts,
+	fields := inviteFields{
+		id: hex.EncodeToString(id[:]), key: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub))), ts: ts, expires: ts + uint64(InviteLife/time.Second),
 	}
-	doc, seal, err := sealed(inv, headDoc, agentdoc.SealInvite, agentdoc.DecodeInvite)
+	doc, seal, err := build(fields, headDoc)
 	if err != nil {
 		return nil, err
 	}
 	return &Pending{
-		agent: agent, tenant: tenant, inviteID: inv.InviteID, doc: doc, seal: seal, expires: now.Truncate(time.Second).Add(InviteLife),
+		flow: flow, name: name, tenant: tenant, inviteID: fields.id, doc: doc, seal: seal, expires: now.Truncate(time.Second).Add(InviteLife),
 		version: headDoc.Version, hash: head.Hash(), secret: newSecret(seed[:]),
 	}, nil
 }
@@ -125,24 +157,47 @@ func (p *Pending) Seal() []byte { return bytes.Clone(p.seal) }
 
 func (p *Pending) Expires() time.Time { return p.expires }
 
-// Token is the join token of this invite for the account acct, which is where the invite is stored. It fails with
-// [ErrForgotten] once the secret is cleared, and refuses an account of another tenant or one that [keys.AccountOf] did not
-// make, because [DecodeToken] refuses a token whose account is in another spelling. The token shares the secret, so that
-// [Pending.Forget] ends it too.
+// Token is the join token of this agent invite for the account acct; a device invite has only [Pending.DeviceToken]. It
+// fails with [ErrForgotten] once the secret is cleared, and refuses an account of another tenant or one that
+// [keys.AccountOf] did not make, because [DecodeToken] refuses a token whose account is in another spelling. The token
+// shares the secret, so that [Pending.Forget] ends it too.
 func (p *Pending) Token(acct keys.Account) (Token, error) {
-	if _, err := p.secret.get(); err != nil {
+	body, err := p.tokenBody(acct, agentdoc.FlowAgentInvite)
+	if err != nil {
 		return Token{}, err
 	}
+	return Token{body}, nil
+}
+
+// DeviceToken is the device token of this device invite, by the checks of [Pending.Token], with the invite's label and the
+// version and hash of the head that the invite is sealed to. It refuses an agent invite.
+func (p *Pending) DeviceToken(acct keys.Account) (DeviceToken, error) {
+	body, err := p.tokenBody(acct, agentdoc.FlowDeviceInvite)
+	if err != nil {
+		return DeviceToken{}, err
+	}
+	return DeviceToken{body}, nil
+}
+
+// tokenBody is the 9 words after the first of the token of flow, shared by [Pending.Token] and [Pending.DeviceToken] so that
+// both hold to 1 set of checks. A Pending of the other flow is refused here and nowhere else.
+func (p *Pending) tokenBody(acct keys.Account, flow agentdoc.Flow) (tokenBody, error) {
+	if _, err := p.secret.get(); err != nil {
+		return tokenBody{}, err
+	}
+	if p.flow != flow {
+		return tokenBody{}, errTokenKind
+	}
 	if acct.Tenant != p.tenant {
-		return Token{}, errors.New("the account is another tenant's than the invite's")
+		return tokenBody{}, errors.New("the account is another tenant's than the invite's")
 	}
 	if made, err := keys.AccountOf(acct.Tenant, acct.URL, acct.Pin); err != nil || made != acct {
-		return Token{}, errors.New("the account is not in the spelling that an account token has, so the machine that joins could not read a token for it")
+		return tokenBody{}, errors.New("the account is not in the spelling that an account token has, so the machine that joins could not read a token for it")
 	}
-	return Token{tokenBody{
-		name: p.agent, acct: acct, inviteID: p.inviteID, inviteHash: sha256.Sum256(p.doc), secret: p.secret, version: p.version,
+	return tokenBody{
+		name: p.name, acct: acct, inviteID: p.inviteID, inviteHash: sha256.Sum256(p.doc), secret: p.secret, version: p.version,
 		hash: p.hash,
-	}}, nil
+	}, nil
 }
 
 // Forget clears the invite secret, so that the invite's token can't be written again. It is safe on a Pending that was never
@@ -159,41 +214,109 @@ func (p *Pending) Format(f fmt.State, _ rune) {
 		_, _ = io.WriteString(f, "no invite")
 		return
 	}
-	_, _ = io.WriteString(f, "invite "+p.inviteID+" for "+p.agent+" (secret not shown)")
+	kind := "invite"
+	if p.flow == agentdoc.FlowDeviceInvite {
+		kind = "device invite"
+	}
+	_, _ = io.WriteString(f, kind+" "+p.inviteID+" for "+p.name+" (secret not shown)")
 }
 
-// Want is the invite that an approver approves: the tenant of this device's head, and the invite_id and the agent name that
-// the owner's command named. Doc is the invite's bytes on the device whose run made it ([Pending.Want]), and nil on any other
-// run.
+// Want is the invite that an approver approves: the tenant of this device's head, and the invite_id and the name that the
+// owner's command named. Exactly 1 of Agent and Label is set, and [Want.Verify] refuses a Want with both or neither, so that
+// no Want has a default flow. Doc is the invite's bytes on the device whose run made it ([Pending.Want]), and nil on any
+// other run.
 type Want struct {
-	Tenant, InviteID, Agent string
-	Doc                     []byte
+	Tenant, InviteID, Agent, Label string
+	Doc                            []byte
 }
 
 func (p *Pending) Want() Want {
-	return Want{Tenant: p.tenant, InviteID: p.inviteID, Agent: p.agent, Doc: p.doc}
+	w := Want{Tenant: p.tenant, InviteID: p.inviteID, Doc: p.doc}
+	if p.flow == agentdoc.FlowDeviceInvite {
+		w.Label = p.name
+	} else {
+		w.Agent = p.name
+	}
+	return w
 }
 
-// Verify checks the invite and join that the coordination service served for w under admins and returns the join the approver
-// may open its seal entry for. Refusals come in order: an invite that fails verification, one that is not w's
-// ([ErrNotThisInvite]), then [ErrExpired], [ErrUnsealed], and a bad or absent join ([ErrBadJoin]).
+func (w Want) flow() (agentdoc.Flow, string, error) {
+	switch {
+	case w.Agent != "" && w.Label == "":
+		return agentdoc.FlowAgentInvite, w.Agent, nil
+	case w.Label != "" && w.Agent == "":
+		return agentdoc.FlowDeviceInvite, w.Label, nil
+	}
+	return "", "", errWantNames
+}
+
+type inviteFacts struct {
+	tenant, inviteID, name string
+	expires                uint64
+}
+
+func factsOf(v agentdoc.VerifiedInvite) inviteFacts {
+	if inv, ok := v.Invite(); ok {
+		return inviteFacts{tenant: inv.Tenant, inviteID: inv.InviteID, name: inv.Agent, expires: inv.Expires}
+	}
+	inv, _ := v.DeviceInvite()
+	return inviteFacts{tenant: inv.Tenant, inviteID: inv.InviteID, name: inv.Label, expires: inv.Expires}
+}
+
+// verifyInviteOf is the 1 place where a flow picks the namespace that an invite must be signed in.
+func verifyInviteOf(flow agentdoc.Flow) func(context.Context, sigdoc.Verifier, []ssh.PublicKey, string, []byte, []byte) (agentdoc.VerifiedInvite, error) {
+	if flow == agentdoc.FlowDeviceInvite {
+		return agentdoc.VerifyDeviceInvite
+	}
+	return agentdoc.VerifyInvite
+}
+
+type joinFacts struct {
+	key ssh.PublicKey
+	deviceKeys
+}
+
+func verifyJoinOf(ctx context.Context, v sigdoc.Verifier, verified agentdoc.VerifiedInvite, entry *commonv1.Entry) (joinFacts, error) {
+	if verified.Flow() == agentdoc.FlowDeviceInvite {
+		join, err := agentdoc.VerifyDeviceJoin(ctx, v, verified, entry.GetObject(), entry.GetSigs())
+		if err != nil {
+			return joinFacts{}, err
+		}
+		key, err := join.PublicKey()
+		return joinFacts{key: key, deviceKeys: deviceKeys{kind: join.Kind, readKey: join.ReadKey, sealKey: join.SealKey}}, err
+	}
+	join, err := agentdoc.VerifyJoin(ctx, v, verified, entry.GetObject(), entry.GetSigs())
+	if err != nil {
+		return joinFacts{}, err
+	}
+	key, err := join.PublicKey()
+	return joinFacts{key: key}, err
+}
+
+// Verify checks the invite and join that the coordination service served for w, of the flow that w names, under admins and
+// returns the join the approver may open its seal entry for. Refusals come in order: an invite that fails verification, one
+// that is not w's ([ErrNotThisInvite]), then [ErrExpired], [ErrUnsealed], and a bad or absent join ([ErrBadJoin]).
 func (w Want) Verify(ctx context.Context, v sigdoc.Verifier, admins []ssh.PublicKey, stored *ownerv1.StoredInvite, now time.Time) (*Joined, error) {
+	flow, name, err := w.flow()
+	if err != nil {
+		return nil, err
+	}
 	payload := stored.GetInvite().GetPayload()
 	if w.Doc != nil && !bytes.Equal(payload, w.Doc) {
 		return nil, ErrNotThisInvite
 	}
-	verified, err := agentdoc.VerifyInvite(ctx, v, admins, w.Tenant, payload, stored.GetInvite().GetSig())
+	verified, err := verifyInviteOf(flow)(ctx, v, admins, w.Tenant, payload, stored.GetInvite().GetSig())
 	if err != nil {
 		return nil, err
 	}
-	if flow := verified.Flow(); flow != agentdoc.FlowAgentInvite {
-		return nil, errOtherFlow(flow)
+	if got := verified.Flow(); got != flow {
+		return nil, errOtherFlow(got)
 	}
-	inv, _ := verified.Invite()
-	if inv.InviteID != w.InviteID || inv.Agent != w.Agent {
+	inv := factsOf(verified)
+	if inv.inviteID != w.InviteID || inv.name != name {
 		return nil, ErrNotThisInvite
 	}
-	expires := time.Unix(int64(inv.Expires), 0) //nolint:gosec // G115: DecodeInvite holds expires to 2^53-1
+	expires := time.Unix(int64(inv.expires), 0) //nolint:gosec // G115: the decoders hold expires to 2^53-1
 	if !now.Before(expires) {
 		return nil, ErrExpired
 	}
@@ -204,29 +327,45 @@ func (w Want) Verify(ctx context.Context, v sigdoc.Verifier, admins []ssh.Public
 	if len(entry.GetSigs()) != 2 {
 		return nil, fmt.Errorf("%w: %w", ErrBadJoin, ErrNoJoin)
 	}
-	join, err := agentdoc.VerifyJoin(ctx, v, verified, entry.GetObject(), entry.GetSigs())
+	join, err := verifyJoinOf(ctx, v, verified, entry)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrBadJoin, err)
 	}
-	key, err := join.PublicKey()
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrBadJoin, err)
+	j := &Joined{
+		tenant: inv.tenant, inviteID: inv.inviteID, expires: expires, verified: verified,
+		join: bytes.Clone(entry.GetObject()), key: join.key, deviceKeys: join.deviceKeys, seal: bytes.Clone(stored.GetSeal()),
 	}
-	return &Joined{
-		tenant: inv.Tenant, inviteID: inv.InviteID, agent: inv.Agent, expires: expires,
-		verified: verified, join: bytes.Clone(entry.GetObject()), key: key, seal: bytes.Clone(stored.GetSeal()),
-	}, nil
+	if flow == agentdoc.FlowDeviceInvite {
+		j.label = inv.name
+	} else {
+		j.agent = inv.name
+	}
+	return j, nil
 }
+
+type deviceKeys struct {
+	kind, readKey, sealKey string
+}
+
+func (d deviceKeys) Kind() string { return d.kind }
+
+func (d deviceKeys) ReadKey() string { return d.readKey }
+
+func (d deviceKeys) SealKey() string { return d.sealKey }
 
 // Joined is a join that [Want.Verify] accepted. The zero value refuses every use.
 type Joined struct {
-	tenant, inviteID, agent string
-	expires                 time.Time
-	verified                agentdoc.VerifiedInvite
-	join                    []byte
-	key                     ssh.PublicKey
-	seal                    []byte
+	tenant, inviteID string
+	agent, label     string
+	expires          time.Time
+	verified         agentdoc.VerifiedInvite
+	join             []byte
+	key              ssh.PublicKey
+	deviceKeys
+	seal []byte
 }
+
+func (j *Joined) Label() string { return j.label }
 
 func (j *Joined) Expires() time.Time { return j.expires }
 
@@ -237,22 +376,43 @@ func (j *Joined) Seal() []byte { return bytes.Clone(j.seal) }
 func (j *Joined) Document() []byte { return bytes.Clone(j.join) }
 
 // Expect computes, by [agentdoc.InviteCode], the code that the agent shows for the reveal nonce of device, this device's own
-// label; the caller clears nonce. The code is never returned, shown or written, only compared by [Expected.Match].
+// label; the caller clears nonce. The code is never returned, shown or written, only compared by [Expected.Match], and a join
+// of a device invite is refused with [errOtherFlow].
 func (j *Joined) Expect(device string, nonce []byte) (*Expected, error) {
+	if err := j.readyFor(agentdoc.FlowAgentInvite); err != nil {
+		return nil, err
+	}
+	code, err := agentdoc.InviteCode(j.tenant, j.inviteID, device, j.key, nonce)
+	if err != nil {
+		return nil, err
+	}
+	return &Expected{joined: j, code: []byte(code)}, nil
+}
+
+// ExpectDevice is [Joined.Expect] for a device invite, whose code also binds head, this approver's verified head hash. The
+// caller passes its own verified head's hash and no field of the stored invite or token, so an approver on another head
+// shows a mismatching code. It refuses an agent invite's join with [errOtherFlow].
+func (j *Joined) ExpectDevice(device string, nonce []byte, head string) (*Expected, error) {
+	if err := j.readyFor(agentdoc.FlowDeviceInvite); err != nil {
+		return nil, err
+	}
+	code, err := agentdoc.DeviceInviteCode(j.tenant, j.inviteID, device, j.key, nonce, head)
+	if err != nil {
+		return nil, err
+	}
+	return &Expected{joined: j, code: []byte(code)}, nil
+}
+
+// readyFor is [ErrNoJoin] for a Joined that holds no verified join, and [errOtherFlow] for one of another flow, which
+// keeps each flow's code from being computed over the other's join.
+func (j *Joined) readyFor(flow agentdoc.Flow) error {
 	if j == nil || j.key == nil {
-		return nil, ErrNoJoin
+		return ErrNoJoin
 	}
-	//nolint:exhaustive // D-1 (access#764) adds the device invite's branch, and every other flow is refused
-	switch flow := j.verified.Flow(); flow {
-	case agentdoc.FlowAgentInvite:
-		code, err := agentdoc.InviteCode(j.tenant, j.inviteID, device, j.key, nonce)
-		if err != nil {
-			return nil, err
-		}
-		return &Expected{joined: j, code: []byte(code)}, nil
-	default:
-		return nil, errOtherFlow(flow)
+	if got := j.verified.Flow(); got != flow {
+		return errOtherFlow(got)
 	}
+	return nil
 }
 
 // Expected is the code that the approver expects for a join, which only [Expected.Match] reads.
@@ -279,13 +439,9 @@ func (e *Expected) Match(typed []byte, now time.Time) (Matched, error) {
 	if subtle.ConstantTimeCompare([]byte(got), e.code) != 1 {
 		return Matched{}, ErrMismatch
 	}
-	//nolint:exhaustive // D-1 (access#764) adds the device invite's branch, and every other flow is refused
-	switch flow := j.verified.Flow(); flow {
-	case agentdoc.FlowAgentInvite:
-		return Matched{agent: j.agent, key: j.key, inviteID: j.inviteID}, nil
-	default:
-		return Matched{}, errOtherFlow(flow)
-	}
+	return Matched{
+		flow: j.verified.Flow(), agent: j.agent, label: j.label, key: j.key, inviteID: j.inviteID, deviceKeys: j.deviceKeys,
+	}, nil
 }
 
 // Forget clears the expected code once the prompt has ended, matched or cancelled, so the code is held no longer than needed.
@@ -302,15 +458,23 @@ func (e *Expected) Format(f fmt.State, _ rune) {
 	_, _ = io.WriteString(f, "the expected pairing code (not shown)")
 }
 
-// Matched is the agent and key that the owner approved by typing the right pairing code. Only [Expected.Match] makes a
-// non-zero one, so the publish that adds an agent's key from a join takes this type and refuses the zero value.
+// Matched is the agent or device and its key that the owner approved by typing the right pairing code. Only [Expected.Match]
+// makes a non-zero one, so a publish that adds a key from a join takes this type, refuses the zero value and refuses the other
+// flow by [Matched.Flow].
 type Matched struct {
+	flow     agentdoc.Flow
 	agent    string
+	label    string
 	key      ssh.PublicKey
 	inviteID string
+	deviceKeys
 }
 
+func (m Matched) Flow() agentdoc.Flow { return m.flow }
+
 func (m Matched) Agent() string { return m.agent }
+
+func (m Matched) Label() string { return m.label }
 
 func (m Matched) Key() ssh.PublicKey { return m.key }
 

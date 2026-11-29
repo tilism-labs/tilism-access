@@ -2,6 +2,8 @@ package publish
 
 import (
 	"bytes"
+	"crypto/ed25519"
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
@@ -10,6 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/crypto/ssh"
+
+	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/client/join"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/policy"
@@ -17,7 +22,9 @@ import (
 	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
 	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 )
 
 const leftOpenText = "can approve it until then"
@@ -485,6 +492,63 @@ func TestAddAgentThatMeetsABusyLockAfterTheInviteWasSentIsALook(t *testing.T) {
 	}
 }
 
+func deviceMatchOfInvite(t *testing.T, w *world, head policydoc.Parsed, id string) join.Matched {
+	t.Helper()
+	raw, err := hex.DecodeString(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inviteSeed := bytes.Repeat([]byte{1}, ed25519.SeedSize)
+	now := time.Now()
+	p, err := join.NewDeviceInvite(bytes.NewReader(append(raw, inviteSeed...)), now, tenant, "tablet", head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin, _ := ed25519Signer(t)
+	deviceKey, deviceLine := ed25519Signer(t)
+	_, readLine := ed25519Signer(t)
+	inviteKey, err := ssh.NewSignerFromKey(ed25519.NewKeyFromSeed(inviteSeed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sign := func(by ssh.Signer, namespace string, doc []byte) []byte {
+		sig, err := sshsig.Sign(by, namespace, doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sig
+	}
+	joinDoc, err := canon.Encode(agentdoc.DeviceJoin{InviteID: id, Key: deviceLine, Kind: "software", ReadKey: readLine, Tenant: tenant, TS: uint64(now.Unix())}) //nolint:gosec // G115: the clock is after 1970
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored := &ownerv1.StoredInvite{
+		Invite: &commonv1.Signed{Payload: p.Document(), Sig: sign(admin, agentdoc.NamespaceDeviceInvite, p.Document())},
+		Join: &commonv1.Entry{Object: joinDoc, Sigs: [][]byte{
+			sign(inviteKey, agentdoc.NamespaceDeviceJoin, joinDoc), sign(deviceKey, agentdoc.NamespaceDeviceJoin, joinDoc),
+		}},
+		Seal: p.Seal(),
+	}
+	joined, err := p.Want().Verify(t.Context(), w.verifier, []ssh.PublicKey{admin.PublicKey()}, stored, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nonce := bytes.Repeat([]byte{0x44}, agentdoc.NonceSize)
+	expected, err := joined.ExpectDevice("mac", nonce, head.Hash())
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := agentdoc.DeviceInviteCode(tenant, id, "mac", deviceKey.PublicKey(), nonce, head.Hash())
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := expected.Match([]byte(code), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
 func TestPublishAgentRefusesAKeyThatThisRunsInviteDidNotApprove(t *testing.T) {
 	t.Parallel()
 	w, aw := newAgentAddWorld(t)
@@ -494,7 +558,10 @@ func TestPublishAgentRefusesAKeyThatThisRunsInviteDidNotApprove(t *testing.T) {
 	run := w.started(t)
 	defer func() { _ = run.Close() }()
 	before, version := aw.file(t), w.headDoc(t).Version
-	for name, m := range map[string]join.Matched{"the match of another run's invite": otherMatch, "the zero match": {}} {
+	deviceMatch := deviceMatchOfInvite(t, w.world, run.head, run.id)
+	for name, m := range map[string]join.Matched{
+		"the match of another run's invite": otherMatch, "the zero match": {}, "the match of a device invite with this run's ID": deviceMatch,
+	} {
 		t.Run(name, func(t *testing.T) {
 			if err := run.PublishAgent(t.Context(), m); !errors.Is(err, errNotThisMatch) {
 				t.Errorf("PublishAgent = %v, want %v", err, errNotThisMatch)

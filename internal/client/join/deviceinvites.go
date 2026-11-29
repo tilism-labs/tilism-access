@@ -1,0 +1,205 @@
+package join
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+
+	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
+	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+)
+
+const (
+	// recordVersion is the `v` of the records. A reader refuses any other, so that a record of a later binary is never read
+	// as this one's.
+	recordVersion = 1
+	// maxRecordPath is PATH_MAX on Linux. FILE's path has its own term in [maxRecordFile], because without it a long path
+	// beside a maximal invite and seal would eat the 4 KiB left for the other fields and every write would be refused.
+	maxRecordPath = 4 << 10
+	// maxRecordFile caps the read and the write of a record: the invite and the seal in base64, 4 KiB for the other
+	// fields, and [maxRecordPath] for FILE's path.
+	maxRecordFile = (agentdoc.MaxDeviceInvite+agentdoc.MaxSeal)/3*4 + 4<<10 + maxRecordPath
+
+	addPrefix     = "add-"
+	approvePrefix = "approve-"
+	jsonSuffix    = ".json"
+)
+
+// AddRecord is what `device add --json` keeps of 1 device invite for LABEL, so that a rerun sends the invite, its signature
+// and the seal again unchanged. It holds no pairing code and nothing that opens the seal.
+type AddRecord struct {
+	V           int    `json:"v"`
+	Label       string `json:"label"`
+	File        string `json:"file"`
+	Invite      []byte `json:"invite"`
+	Sig         []byte `json:"sig"`
+	Seal        []byte `json:"seal"`
+	HeadVersion uint64 `json:"head_version"`
+	HeadHash    string `json:"head_hash"`
+	// FileWritten marks that File was written, and Stood that the service holds the invite. Each is set after the step that
+	// it marks, so a rerun repairs the step that a stop left.
+	FileWritten bool   `json:"file_written"`
+	Stood       bool   `json:"stood"`
+	JoinKey     string `json:"join_key"`
+	JoinReadKey string `json:"join_read_key"`
+	End         string `json:"end"`
+}
+
+// ApproveRecord is what `device approve --json` keeps of 1 invite, which the invite's ID names, and it names LABEL because a
+// record of another label is not this run's.
+type ApproveRecord struct {
+	V           int    `json:"v"`
+	Label       string `json:"label"`
+	InviteID    string `json:"invite_id"`
+	JoinKey     string `json:"join_key"`
+	JoinReadKey string `json:"join_read_key"`
+	End         string `json:"end"`
+}
+
+// DeviceInvites is the store of the records of device invites and their approvals, each a small JSON file written whole so
+// that a reader never sees half. The records decide where a rerun resumes, so a reader trusts only a private regular file.
+type DeviceInvites struct{ dir string }
+
+// OpenDeviceInvites opens the record store of the owner state directory owner, an absolute path, and makes its
+// directory 0700 when missing. It refuses a directory that is a link or that someone else may reach.
+func OpenDeviceInvites(owner string) (*DeviceInvites, error) {
+	dir := filepath.Join(owner, localstate.DeviceInvitesDir)
+	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return nil, fmt.Errorf("join: the device invite records: %w", err)
+	}
+	d, err := localstate.OpenPrivateDir(dir)
+	if err != nil {
+		return nil, fmt.Errorf("join: the device invite records: %w. Move it away", err)
+	}
+	_ = d.Close()
+	return &DeviceInvites{dir: dir}, nil
+}
+
+// ReadAdd returns the add record for label, and false when there is none. A label outside the account name grammar is refused
+// before it becomes a path.
+func (d *DeviceInvites) ReadAdd(label string) (AddRecord, bool, error) {
+	path, err := d.addPath(label)
+	if err != nil {
+		return AddRecord{}, false, err
+	}
+	var rec AddRecord
+	found, err := d.read(path, &rec)
+	return rec, found, err
+}
+
+// WriteAdd replaces the add record for rec.Label with rec, whose V it sets. A label outside the account name grammar is
+// refused before it becomes a path, and a record over [maxRecordFile] bytes is refused, because it could not be read.
+func (d *DeviceInvites) WriteAdd(rec AddRecord) error {
+	path, err := d.addPath(rec.Label)
+	if err != nil {
+		return err
+	}
+	rec.V = recordVersion
+	return d.write(path, rec)
+}
+
+// ReadApprove returns the approve record of the invite inviteID for label, and false when there is none or it names another
+// label. An inviteID that is not 32 lower-case hexadecimal digits is refused before it becomes a path.
+func (d *DeviceInvites) ReadApprove(label, inviteID string) (ApproveRecord, bool, error) {
+	path, err := d.approvePath(inviteID)
+	if err != nil {
+		return ApproveRecord{}, false, err
+	}
+	var rec ApproveRecord
+	found, err := d.read(path, &rec)
+	if err != nil || !found || rec.Label != label {
+		return ApproveRecord{}, false, err
+	}
+	return rec, true, nil
+}
+
+// WriteApprove replaces the approve record of rec.InviteID with rec, whose V it sets. It refuses an invite_id outside its
+// grammar.
+func (d *DeviceInvites) WriteApprove(rec ApproveRecord) error {
+	path, err := d.approvePath(rec.InviteID)
+	if err != nil {
+		return err
+	}
+	rec.V = recordVersion
+	return d.write(path, rec)
+}
+
+// addPath is the file of label's add record. The account name grammar has no separator or dot, so a label can't name a
+// path out of the store.
+func (d *DeviceInvites) addPath(label string) (string, error) {
+	if !names.ValidAccount(label) {
+		return "", errors.New("join: a device invite's label is not an account name")
+	}
+	return filepath.Join(d.dir, addPrefix+label+jsonSuffix), nil
+}
+
+// approvePath is the file of inviteID's approve record, which is held to [ownerv1.CheckID] before it becomes a path.
+func (d *DeviceInvites) approvePath(inviteID string) (string, error) {
+	if err := ownerv1.CheckID(inviteID); err != nil {
+		return "", fmt.Errorf("join: the device invite record: %w", err)
+	}
+	return filepath.Join(d.dir, approvePrefix+inviteID+jsonSuffix), nil
+}
+
+func (d *DeviceInvites) write(path string, rec any) error {
+	raw, err := json.Marshal(rec)
+	switch {
+	case err != nil:
+		return fmt.Errorf("join: the device invite record: %w", err)
+	case len(raw) > maxRecordFile:
+		return fmt.Errorf("join: the device invite record is over %d bytes: %w", maxRecordFile, localstate.ErrTooLarge)
+	}
+	return localstate.WriteFile(path, raw)
+}
+
+// read opens path by [localstate.OpenPrivateFile], so that a link or a file that someone else may reach decides nothing, and
+// reads at most [maxRecordFile] bytes. A missing file is false, and any other error repeats none of the file's bytes.
+func (d *DeviceInvites) read(path string, rec any) (bool, error) {
+	f, err := localstate.OpenPrivateFile(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return false, nil
+	case err != nil:
+		return false, fmt.Errorf("join: the device invite record can't be read, and a link there is refused. Move it away: %w", err)
+	}
+	defer func() { _ = f.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(f, maxRecordFile+1))
+	switch {
+	case err != nil:
+		return false, fmt.Errorf("join: the device invite record %s: %w", path, err)
+	case len(raw) > maxRecordFile:
+		return false, fmt.Errorf("join: the device invite record %s is over %d bytes: %w", path, maxRecordFile, localstate.ErrTooLarge)
+	}
+	if err := decodeRecord(path, raw, rec); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// decodeRecord reads the version first and alone, so that a record of a later version is refused by that and not by a field
+// that changed with it. The first read refuses text that is not exactly 1 JSON value, so the second can't leave a record
+// behind another.
+func decodeRecord(path string, raw []byte, rec any) error {
+	var head struct {
+		V int `json:"v"`
+	}
+	if err := json.Unmarshal(raw, &head); err != nil {
+		return fmt.Errorf("join: the device invite record %s is not a record: %w", path, err)
+	}
+	if head.V != recordVersion {
+		return fmt.Errorf("join: the device invite record %s is version %d, and this tilism reads version %d only. Move it away", path, head.V, recordVersion)
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(rec); err != nil {
+		return fmt.Errorf("join: the device invite record %s is not a version %d record: %w", path, recordVersion, err)
+	}
+	return nil
+}

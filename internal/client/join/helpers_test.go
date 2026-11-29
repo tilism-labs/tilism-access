@@ -160,7 +160,11 @@ func newPending(t testing.TB, h policydoc.Parsed, seed byte) *Pending {
 
 func storedInvite(t testing.TB, p *Pending, admin ssh.Signer, join *commonv1.Entry) *ownerv1.StoredInvite {
 	t.Helper()
-	sig, err := sshsig.Sign(admin, agentdoc.NamespaceInvite, p.Document())
+	namespace := agentdoc.NamespaceInvite
+	if p.flow == agentdoc.FlowDeviceInvite {
+		namespace = agentdoc.NamespaceDeviceInvite
+	}
+	sig, err := sshsig.Sign(admin, namespace, p.Document())
 	if err != nil {
 		t.Fatal(err)
 	}

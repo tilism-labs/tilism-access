@@ -2,7 +2,6 @@ package publish
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -36,9 +35,6 @@ const (
 	// closeLife is the longest that [Approval.Close] spends on the cancel, so that a service that does not answer can't hold
 	// the end of a command.
 	closeLife = 30 * time.Second
-	// maxCodeLine is the most bytes of the owner's answer to the pairing code's question that are kept. The code is 8
-	// characters, or 9 with its hyphen, so a longer line is a typo, which is not counted.
-	maxCodeLine = 64
 	// inviteRowsMax is the most invite rows that the service keeps for a tenant, so 1 page of [ownerv1.MaxPage] holds all of
 	// them, and a page with a next is a service that is not one.
 	inviteRowsMax = 16
@@ -65,7 +61,6 @@ var (
 	errOtherDeviceFirst = errors.New("another device of yours revealed first")
 
 	errNoInvitePolicy = errors.New("this device follows no published policy, and an invite names an agent that your policy will hold. Run tilism publish first")
-	errNoCode         = errors.New("no pairing code was typed, so nothing was approved")
 )
 
 // Approval is the owner's approval of 1 open invite for an agent, from the wait for its join to the publish that adds the
@@ -545,7 +540,7 @@ func (r *Approval) askCode(ctx context.Context, expected *join.Expected, pins *j
 			return join.Matched{}, join.ErrExpired
 		}
 		say(r.p.Admin.Err, "Type the pairing code that tilism shows on the agent's machine: ")
-		typed, err := readCodeLine(r.in)
+		typed, err := join.ReadCodeInput(r.in)
 		if err != nil {
 			return join.Matched{}, err
 		}
@@ -618,36 +613,6 @@ func pause(ctx context.Context, d time.Duration) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-}
-
-// readCodeLine reads the owner's 1 line and keeps at most [maxCodeLine] bytes of it. A longer line is read to its end and
-// returned empty, which [agentdoc.ReadCode] takes as a typo, so its rest is never read as the next answer. The end of input
-// before any text is [errNoCode].
-func readCodeLine(in *bufio.Reader) ([]byte, error) {
-	var line []byte
-	read, long := 0, false
-	for {
-		b, err := in.ReadByte()
-		if err != nil {
-			if read == 0 {
-				return nil, errNoCode
-			}
-			break
-		}
-		read++
-		if b == '\n' {
-			break
-		}
-		if len(line) == maxCodeLine {
-			long = true
-			continue
-		}
-		line = append(line, b)
-	}
-	if long {
-		return nil, nil
-	}
-	return bytes.TrimSuffix(line, []byte{'\r'}), nil
 }
 
 // cancelAfter cancels the invite with the reason MISMATCH. A cancel that fails is joined to cause and sent again by

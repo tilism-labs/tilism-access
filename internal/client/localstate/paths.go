@@ -38,6 +38,10 @@ const NotificationsFile = "notifications.json"
 // a key directory, because a pin is no key material.
 const InvitePinsDir = "invite-pins"
 
+// DeviceInvitesDir is the directory of the records of a device invite and of its approvals, beside [InvitePinsDir], which
+// keeps the pin and the count of the same invites. It is not in a key directory, because a record holds no key material.
+const DeviceInvitesDir = "device-invites"
+
 // LoginCertFile is the owner's login certificate, below the owner state directory. It is here, and not in the package that
 // signs it, because the ssh config writer names it and that package may not import the one that signs.
 const LoginCertFile = "login/id-cert.pub"

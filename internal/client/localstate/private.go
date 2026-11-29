@@ -46,6 +46,35 @@ func OpenPrivateDir(dir string) (*os.File, error) {
 	return d, nil
 }
 
+// ErrNotPrivateFile is a file that [OpenPrivateFile] refuses: a link, or a file that is not a regular file of this user's
+// that the group and others cannot reach.
+var ErrNotPrivateFile = errors.New("is not a private file of yours")
+
+// OpenPrivateFile opens the absolute path for reading with O_NOFOLLOW and O_NONBLOCK and holds the open file's Fstat to
+// [PrivateFileFault], so a link is refused, a FIFO can't hang the open and no rename comes between the judgement and the
+// use. A refusal is [ErrNotPrivateFile], and a missing file is [fs.ErrNotExist]. The caller caps the read and closes the
+// file.
+func OpenPrivateFile(path string) (*os.File, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0) //nolint:gosec // G304: a path that the caller names
+	switch {
+	case errors.Is(err, syscall.ELOOP), errors.Is(err, syscall.EMLINK):
+		return nil, fmt.Errorf("%s is a link, so it %w", strconv.Quote(path), ErrNotPrivateFile)
+	case err != nil:
+		return nil, err
+	}
+	fi, err := f.Stat()
+	if err == nil {
+		if why := PrivateFileFault(fi, os.Geteuid()); why != "" {
+			err = fmt.Errorf("%s %s, so it %w", strconv.Quote(path), why, ErrNotPrivateFile)
+		}
+	}
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
 func privateFault(fi os.FileInfo, uid int, dir bool) string {
 	st, ok := fi.Sys().(*syscall.Stat_t)
 	switch {

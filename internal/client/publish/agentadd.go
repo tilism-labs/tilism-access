@@ -10,6 +10,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/join"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/policy"
+	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
 )
 
 // AddAgent is `tilism agent add NAME`. Admin.Out holds the join token and nothing else, because the token is a secret that the
@@ -101,10 +102,10 @@ var errNotThisMatch = errors.New("the key was not approved by the code of this r
 
 // PublishAgent publishes the agent's key that the owner's code approved, which is the approval of the join. It takes the
 // [join.Matched] of [Approval.AwaitJoin], the only value that a matched code makes, and refuses one that another invite made
-// ([errNotThisMatch]). A publish that does not happen restores policy.yaml, and only the owner's no ([errNotConfirmed])
-// cancels the invite; any other failure leaves it open.
+// or one of a device invite ([errNotThisMatch]). A publish that does not happen restores policy.yaml, and only the owner's no
+// ([errNotConfirmed]) cancels the invite; any other failure leaves it open.
 func (r *Approval) PublishAgent(ctx context.Context, m join.Matched) error {
-	if m.InviteID() != r.id {
+	if m.Flow() != agentdoc.FlowAgentInvite || m.InviteID() != r.id {
 		return errNotThisMatch
 	}
 	err := r.p.publishAgent(ctx, r.paths, m.Agent(), keyLine(m.Key()))
