@@ -16,18 +16,40 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/signer"
 	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 )
 
 type carryWorld struct {
 	*dropWorld
-	mac ssh.Signer
+	mac  ssh.Signer
+	lost ssh.Signer
 }
 
 func newCarryWorld(t *testing.T, withDocuments bool) *carryWorld {
 	t.Helper()
+	return newCarryWorldDropping(t, withDocuments, "")
+}
+
+func newKeptSignerCarryWorld(t *testing.T) *carryWorld {
+	t.Helper()
+	w := newCarryWorldDropping(t, true, "lost")
+	signWithKeyFile(t, w.world)
+	return w
+}
+
+func newCarryWorldDropping(t *testing.T, withDocuments bool, drop string) *carryWorld {
+	t.Helper()
 	dw := newDropWorldAt1(t)
+	var lost ssh.Signer
+	if drop != "" {
+		lost = p256Signer(t)
+		dw.phonePublishes(t, func(d *policydoc.Doc) {
+			d.AdminKeys = policydoc.NewList(append(adminKeys(*d), policydoc.AdminKey{Key: lineOf(lost.PublicKey()), Label: drop, Kind: "software"})...)
+		})
+		dw.follow(t)
+	}
 	if withDocuments {
 		p := dw.publisher()
 		p.Republish = true
@@ -37,9 +59,9 @@ func newCarryWorld(t *testing.T, withDocuments bool) *carryWorld {
 		}
 	}
 	head := dw.headDoc(t)
-	var device string
+	device := drop
 	for _, r := range readKeysSlice(head) {
-		if r.Key == dw.kLine {
+		if r.Key == dw.kLine && drop == "" {
 			device = r.Device
 		}
 	}
@@ -52,11 +74,18 @@ func newCarryWorld(t *testing.T, withDocuments bool) *carryWorld {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dw.admin.In = strings.NewReader("y\n")
-	return &carryWorld{dropWorld: dw, mac: mac}
+	dw.admin.In = strings.NewReader("y\ny\n")
+	dw.keepsCarry = true
+	return &carryWorld{dropWorld: dw, mac: mac, lost: lost}
 }
 
 func (w *world) carried(t *testing.T, change ...func(*Publisher)) (*carry, error) {
+	t.Helper()
+	c, err := w.compiled(t, change...)
+	return c.carry, err
+}
+
+func (w *world) compiled(t *testing.T, change ...func(*Publisher)) (compiled, error) {
 	t.Helper()
 	p := w.publisher()
 	for _, c := range change {
@@ -75,7 +104,7 @@ func (w *world) carried(t *testing.T, change ...func(*Publisher)) (*carry, error
 		c, err = pl.compile()
 		return err
 	})
-	return c.carry, err
+	return c, err
 }
 
 func listedIDs(plan bundle.Plan) []string {
@@ -231,7 +260,7 @@ func TestTheConfirmTextOpensWithTheCarryHeadlines(t *testing.T) {
 	w.recordOf(t, "agent", names.ScopeTenant, bundle.Target{Key: w.botLine}, "", w.k)
 	var shown strings.Builder
 	w.admin.Err = &shown
-	c, err := w.carried(t)
+	c, err := w.carried(t, func(p *Publisher) { p.keepsCarry = false })
 	if err != nil {
 		t.Fatal(err)
 	}

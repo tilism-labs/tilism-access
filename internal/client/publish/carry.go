@@ -1,17 +1,23 @@
 package publish
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"iter"
 	"maps"
 	"slices"
+	"strings"
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tilism-access/internal/client/changes"
 	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/sigdoc"
 	"github.com/tilism-labs/tilism-access/internal/signer"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
@@ -32,6 +38,9 @@ type carry struct {
 	unjudged error
 	skipped  int
 	skipWhy  error
+	offered  []carriedItem
+	why      string
+	keep     keepFunc
 }
 
 // recordKinds follows the rule of bundle.kindOf, which pkg/bundle does not export, so a 5th record namespace is added
@@ -75,15 +84,44 @@ func (p Publisher) carryOf(ctx context.Context, paths localstate.Paths, service 
 		return nil, fmt.Errorf("nothing was signed, because the servers of the carry could not be judged: %w", err)
 	}
 	out := &carry{change: change, servers: servers, unjudged: listErr, skipped: pass.skipped, skipWhy: pass.skipWhy}
-	if pastHostTotal {
-		return out, nil
+	if !pastHostTotal {
+		out.plan, out.unjudged, err = planCarry(bundle.CarryInput{Change: change, Records: pass.records, Servers: servers, Clock: p.Admin.Now()})
+		if err != nil {
+			return nil, fmt.Errorf("nothing was signed, because the carry could not be planned: %w", err)
+		}
+		out.records, out.entries = pass.records, pass.entries
 	}
-	out.plan, out.unjudged, err = planCarry(bundle.CarryInput{Change: change, Records: pass.records, Servers: servers, Clock: p.Admin.Now()})
-	if err != nil {
-		return nil, fmt.Errorf("nothing was signed, because the carry could not be planned: %w", err)
+	if err := p.offer(out, c); err != nil {
+		return nil, err
 	}
-	out.records, out.entries = pass.records, pass.entries
 	return out, nil
+}
+
+// offer sets what the owner may keep of cr ([carry.offered]). When the records that keep every carried item do not fit beside c
+// in the file that keeps the change, nothing is offered and cr.why says so, because a cap never blocks a removal: the drop goes
+// out and the carried items lapse.
+func (p Publisher) offer(cr *carry, c compiled) error {
+	cr.keep = keepEvery(nil)
+	items := cr.carriedItems()
+	if !p.keepsCarry || len(items) == 0 {
+		return nil
+	}
+	cr.keep = keepEvery(items)
+	records, err := p.packCarry(cr, bundle.PackCarry)
+	if err != nil {
+		return err
+	}
+	sizes := c.keptSizes()
+	for _, r := range records {
+		sizes = append(sizes, len(r))
+	}
+	if p.fits(sizes...) == nil {
+		cr.offered = items
+		return nil
+	}
+	cr.keep = keepEvery(nil)
+	cr.why = fmt.Sprintf("This change signs none of the %s that it carries again, because the records that would are too large to keep with it, so they lapse as the lines above say.", revocationCount(len(items)))
+	return nil
 }
 
 // planCarry is [bundle.PlanCarry] over in, except that a refusal of its bounds ([bundle.ErrLimit]) is returned as unjudged
@@ -289,6 +327,247 @@ func carryServers(ctx context.Context, v sigdoc.Verifier, head policydoc.Doc, c 
 		servers = append(servers, server)
 	}
 	return servers, nil
+}
+
+type carriedItem struct {
+	id     string
+	retire bool
+	index  int
+}
+
+// carriedItems are the entries and retires that the plan carries, in plan order. The owner can keep only these.
+func (c *carry) carriedItems() []carriedItem {
+	var items []carriedItem
+	for _, d := range c.plan.Records {
+		for i, e := range d.Entries {
+			if e.Carried {
+				items = append(items, carriedItem{d.ID, false, i})
+			}
+		}
+		for i, r := range d.Retires {
+			if r.Carried {
+				items = append(items, carriedItem{d.ID, true, i})
+			}
+		}
+	}
+	return items
+}
+
+func (c *carry) words(it carriedItem) (string, error) {
+	d := c.plan.Find(it.id)
+	if d == nil {
+		return "", fmt.Errorf("the record %s is not one of the plan's", it.id)
+	}
+	if it.retire {
+		return "the retire of the record " + d.Retires[it.index].Target, nil
+	}
+	who, what, err := entryWords(d.Entries[it.index].Target)
+	return fmt.Sprintf("the revocation of %s (%s)", who, what), err
+}
+
+// carryChoice asks the owner, after the description, to keep every offered item, drop them all, or choose 1 by 1, and sets
+// c.keep. With no terminal nobody is asked and every item is kept, because such a run is an app's, whose helper shows the owner
+// every item. Any other answer is an error, because a guess would sign or drop what the owner did not choose.
+func (p Publisher) carryChoice(c *carry) error {
+	if c.why != "" {
+		say(p.Admin.Err, "%s\n", c.why)
+	}
+	items := c.offered
+	if len(items) == 0 || !p.Admin.Terminal {
+		return nil
+	}
+	// A byte at a time, so that the answers leave the owner's next question where it is.
+	in := bufio.NewReader(byteReader{p.Admin.In})
+	switch answer, err := p.readAnswer(in, fmt.Sprintf("Keep the %s that this change signs again? Answer y to keep them all, n to drop them all, or c to choose.", revocationCount(len(items))), "Y/n/c"); {
+	case err != nil:
+		return err
+	case answer == "" || answer == "y" || answer == "yes":
+		return nil
+	case answer == "n" || answer == "no":
+		c.keep = keepEvery(nil)
+		return nil
+	case answer != "c" && answer != "choose":
+		return notAnAnswer(answer, "y, n or c")
+	}
+	var kept []carriedItem
+	for _, it := range items {
+		words, err := c.words(it)
+		if err != nil {
+			return fmt.Errorf("nothing was signed, because an item of the carry can't be described: %w", err)
+		}
+		switch answer, err := p.readAnswer(in, "Keep "+words+"?", "Y/n"); {
+		case err != nil:
+			return err
+		case answer == "n" || answer == "no":
+		case answer != "" && answer != "y" && answer != "yes":
+			return notAnAnswer(answer, "y or n")
+		default:
+			kept = append(kept, it)
+		}
+	}
+	c.keep = keepEvery(kept)
+	return nil
+}
+
+func revocationCount(n int) string {
+	if n == 1 {
+		return "1 revocation"
+	}
+	return fmt.Sprintf("%d revocations", n)
+}
+
+func keepEvery(items []carriedItem) keepFunc {
+	kept := make(map[carriedItem]bool, len(items))
+	for _, it := range items {
+		kept[it] = true
+	}
+	return func(id string, retire bool, index int) bool { return kept[carriedItem{id, retire, index}] }
+}
+
+// readAnswer returns the 1 line that the owner answers, in lower case and trimmed. The end of input is an empty answer,
+// which the questions read as their default.
+func (p Publisher) readAnswer(in *bufio.Reader, question, options string) (string, error) {
+	say(p.Admin.Err, "%s [%s] ", question, options)
+	line, err := in.ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return "", err
+	}
+	return strings.ToLower(strings.TrimSpace(line)), nil
+}
+
+func notAnAnswer(answer, options string) error {
+	return fmt.Errorf("%s is not an answer: say %s or nothing, so nothing was signed", canon.Quote([]byte(answer)), options)
+}
+
+type keptScopes struct {
+	tenant  bool
+	servers map[string]bool
+}
+
+func (k *keptScopes) add(scope string) {
+	if k.servers == nil {
+		k.servers = map[string]bool{}
+	}
+	if server, ok := strings.CutPrefix(scope, names.ScopeServerPrefix); ok {
+		k.servers[server] = true
+		return
+	}
+	k.tenant = true
+}
+
+func scopesOf[K comparable](m map[K]*keptScopes, k K) *keptScopes {
+	if m[k] == nil {
+		m[k] = &keptScopes{}
+	}
+	return m[k]
+}
+
+// targetKeep is c.keep as the headlines read it, decided per target over every listed record. An item is kept only when the
+// records that c.keep packs sign its target again on every server of its verdict's CarryOn, because a headline answers for a
+// target and c.keep for a copy.
+func (c *carry) targetKeep() (keepFunc, error) {
+	revocations, err := bundle.PackCarry(c.change.Tenant, c.plan, c.keep, 1, func(string) bool { return false })
+	if err != nil {
+		return nil, fmt.Errorf("nothing was signed, because the carry could not be packed: %w", err)
+	}
+	entries, retires := map[bundle.Target]*keptScopes{}, map[string]*keptScopes{}
+	for _, r := range revocations {
+		for _, t := range r.Add.All() {
+			scopesOf(entries, t).add(r.Scope)
+		}
+		for _, id := range r.Retire.All() {
+			scopesOf(retires, id).add(r.Scope)
+		}
+	}
+	return func(id string, retire bool, index int) bool {
+		d := c.plan.Find(id)
+		if d == nil {
+			return false
+		}
+		var verdict bundle.Verdict
+		var scopes *keptScopes
+		if retire {
+			verdict, scopes = d.Retires[index].Verdict, retires[d.Retires[index].Target]
+		} else {
+			verdict, scopes = d.Entries[index].Verdict, entries[d.Entries[index].Target]
+		}
+		switch {
+		case scopes == nil || !verdict.Carried:
+			return false
+		case d.Scope == names.ScopeTenant && scopes.tenant && d.CoversScope(verdict.CarryOn):
+			return true
+		}
+		return !slices.ContainsFunc(verdict.CarryOn, func(server string) bool { return !scopes.servers[server] })
+	}, nil
+}
+
+type carryPacker func(tenant string, plan bundle.Plan, keep keepFunc, ts uint64, taken func(id string) bool) ([]bundle.Revocation, error)
+
+// packCarry is the canonical bytes of the owner records that sign again what c.keep keeps of the plan, none when the owner kept
+// nothing. Each is held to [bundle.CheckCarry], the check that a helper makes, before anything is signed, and a refusal is a bug
+// of the tool that ends the publish.
+func (p Publisher) packCarry(c *carry, pack carryPacker) ([][]byte, error) {
+	taken := func(id string) bool { return c.entries[id] != nil }
+	revocations, err := pack(c.change.Tenant, c.plan, c.keep, uint64(p.Admin.Now().Unix()), taken) //nolint:gosec // G115: the clock is after 1970
+	if err != nil {
+		return nil, fmt.Errorf("nothing was signed, because the carry could not be packed: %w", err)
+	}
+	if len(revocations) == 0 {
+		return nil, nil
+	}
+	if err := bundle.CheckCarry(bundle.CarryInput{Change: c.change, Records: c.requested(), Servers: c.servers}, revocations); err != nil {
+		return nil, fmt.Errorf("nothing was signed, because the records of the carry fail the helper's check: %w", err)
+	}
+	records := make([][]byte, len(revocations))
+	for i, r := range revocations {
+		if _, records[i], err = bundle.NewRevocationDraft(bundle.KindRevokeOwner, r); err != nil {
+			return nil, fmt.Errorf("nothing was signed, because record %d of the carry could not be encoded: %w", i, err)
+		}
+	}
+	return records, nil
+}
+
+func (c *carry) requestedIDs() []string {
+	var ids []string
+	seen := map[string]bool{}
+	add := func(id string) {
+		if !seen[id] && c.entries[id] != nil {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	for _, d := range c.plan.Records {
+		add(d.ID)
+	}
+	for _, d := range c.plan.Records {
+		for _, r := range d.Retires {
+			add(r.Target)
+		}
+	}
+	return ids
+}
+
+func (c *carry) requested() []bundle.Stored {
+	byID := make(map[string]bundle.Stored, len(c.records))
+	for _, r := range c.records {
+		byID[r.ID] = r
+	}
+	ids := c.requestedIDs()
+	records := make([]bundle.Stored, len(ids))
+	for i, id := range ids {
+		records[i] = byID[id]
+	}
+	return records
+}
+
+// keptRecords pairs each record with the 1 signature that the gate made of it. The gate signs each record once, so signatures
+// holds 1 for each record, in order.
+func keptRecords(records, signatures [][]byte) []changes.Record {
+	kept := make([]changes.Record, len(records))
+	for i, raw := range records {
+		kept[i] = changes.Record{Entry: &commonv1.Entry{Object: raw, Sigs: [][]byte{signatures[i]}}}
+	}
+	return kept
 }
 
 // carryBase is the last document of run when each document verifies under the keys that may sign it and the run passes

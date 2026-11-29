@@ -23,11 +23,11 @@ func (w *world) keptPair(t *testing.T) changes.Change {
 func TestStatusNamesTheKeptPairFromThisDevicesFilesAlone(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, "", nil)
-	w.co.down.Store(true)
+	w.co.downPublish.Store(true)
 	if err := w.publish(t); err == nil {
 		t.Fatal("a publish to a coordination service that is down succeeded")
 	}
-	w.co.down.Store(false)
+	w.co.downPublish.Store(false)
 	pair := w.keptPair(t)
 	st, err := w.publisher().Status(t.Context(), StatusAsk{Kept: true})
 	want := KeptChange{ID: pair.ID(), Version: 1, Hash: policydoc.Hash(pair.Pair.GetPolicy().GetObject()), Refused: changes.NotRefused}

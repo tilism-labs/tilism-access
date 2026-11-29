@@ -328,11 +328,15 @@ func (g *Gate) SignFirstPublish(policy, keyList []byte) (policySig, keyListSig [
 	return signed.Policy, signed.KeyList, err
 }
 
-// Publish is the documents of 1 publish after the first, as the bytes of the messages that are signed: the policy, its
-// key list, the grants documents of its servers and the host key documents ([hostreport.KeyDoc]) that it registers.
+// Publish is the documents of 1 publish after the first, as the bytes of the messages that are signed: the policy, its key
+// list, the grants documents of its servers and the host key documents ([hostreport.KeyDoc]) that it registers.
+//
+// Records are the owner records that sign again what the owner keeps of the records of a key that the policy drops. A publish
+// with records is refused for an exec helper ([signer.ErrShape]).
 type Publish struct {
 	Policy, KeyList  []byte
 	Grants, HostKeys [][]byte
+	Records          [][]byte
 }
 
 // Signed is the armored signatures of a [Publish], 1 for each document and in its order. A signature is of the namespace
@@ -340,11 +344,12 @@ type Publish struct {
 type Signed struct {
 	Policy, KeyList  []byte
 	Grants, HostKeys [][]byte
+	Records          [][]byte
 }
 
 // SignPublish is [Gate.SignFirstPublish] for a policy of version 2 or above, signed only once the baseline holds a
-// published policy, with its grants and host key documents in the same approval. A decline gives [signer.ErrDeclined],
-// and nothing is then signed 1 document at a time. A helper that signs the pair and declines the rest gives
+// published policy, with its grants and host key documents in the same approval. A decline gives [signer.ErrDeclined], and
+// nothing is then signed 1 document at a time. A helper that signs the pair and declines the rest gives
 // [signer.ErrExtrasDeclined] with the pair's signatures.
 func (g *Gate) SignPublish(p Publish) (Signed, error) {
 	return g.signPublish(signer.SignPublish, p)
@@ -384,6 +389,9 @@ func (g *Gate) signPublish(batchOf func(ssh.Signer, signer.Publish) (signer.Sign
 	if err := g.checkBaseline(policydoc.Namespace, p.Policy); err != nil {
 		return Signed{}, err
 	}
+	if err := g.refuseRecordsForHelper(p); err != nil {
+		return Signed{}, err
+	}
 	if err := g.followed(); err != nil {
 		return Signed{}, err
 	}
@@ -418,8 +426,40 @@ func (g *Gate) signPublish(batchOf func(ssh.Signer, signer.Publish) (signer.Sign
 	if declined {
 		return Signed{Policy: sigs[0], KeyList: sigs[1]}, batchErr
 	}
+	records, err := g.signRecords(p.Records)
+	if err != nil {
+		return Signed{}, err
+	}
 	firstHostKey := 2 + len(p.Grants)
-	return Signed{Policy: sigs[0], KeyList: sigs[1], Grants: sigs[2:firstHostKey], HostKeys: sigs[firstHostKey:]}, nil
+	return Signed{Policy: sigs[0], KeyList: sigs[1], Grants: sigs[2:firstHostKey], HostKeys: sigs[firstHostKey:], Records: records}, nil
+}
+
+// refuseRecordsForHelper is [signer.ErrShape] for a publish with records when the gate's signer is an exec helper, before
+// any helper runs, since the helper would sign records it was never shown.
+func (g *Gate) refuseRecordsForHelper(p Publish) error {
+	if _, helper := g.signer.(sshsig.MessageSigner); !helper || len(p.Records) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%w: a signer helper does not take the records of a dropped key in a publish yet, so nothing was signed", signer.ErrShape)
+}
+
+// signRecords signs each owner record in [bundle.NamespaceRevokeOwner] with a signature of its own, through [Gate.register],
+// which skips [Gate.Register]'s refusal of a retire. The caller owes that a carried retire reaches here only after the owner
+// saw a line naming what it ends.
+func (g *Gate) signRecords(records [][]byte) ([][]byte, error) {
+	sigs := make([][]byte, len(records))
+	for i, rec := range records {
+		if err := g.checkBaseline(bundle.NamespaceRevokeOwner, rec); err != nil {
+			return nil, err
+		}
+		g.register(bundle.NamespaceRevokeOwner, rec)
+		sig, err := sshsig.Sign(g, bundle.NamespaceRevokeOwner, rec)
+		if err != nil {
+			return nil, fmt.Errorf("record %d: %w", i, err)
+		}
+		sigs[i] = sig
+	}
+	return sigs, nil
 }
 
 // ErrNoApproval is a request to [Gate.SignApproved] with an [Approval] that [Gate.SignHostCerts] did not make, which is
@@ -440,7 +480,7 @@ type Approval struct {
 
 // clone is p with every byte slice copied, so that a caller that edits its slices later changes nothing of it.
 func (p Publish) clone() Publish {
-	return Publish{Policy: bytes.Clone(p.Policy), KeyList: bytes.Clone(p.KeyList), Grants: cloneAll(p.Grants), HostKeys: cloneAll(p.HostKeys)}
+	return Publish{Policy: bytes.Clone(p.Policy), KeyList: bytes.Clone(p.KeyList), Grants: cloneAll(p.Grants), HostKeys: cloneAll(p.HostKeys), Records: cloneAll(p.Records)}
 }
 
 func cloneAll(docs [][]byte) [][]byte {
@@ -451,12 +491,14 @@ func cloneAll(docs [][]byte) [][]byte {
 	return out
 }
 
-// SignHostCerts signs certs under 1 approval that also covers the `sign-publish` that follows, which [Gate.SignApproved]
-// then signs with no second prompt. Only [signer.ErrBatchUnsupported] leads to signing each certificate on its own. Every
-// signature is verified under the gate's key before any certificate is changed, so an error leaves every certificate as it
-// was.
+// SignHostCerts signs certs under 1 approval that also covers the `sign-publish` that follows, which [Gate.SignApproved] then
+// signs with no second prompt. Only [signer.ErrBatchUnsupported] leads to signing each certificate on its own. Every signature
+// is verified under the gate's key before any certificate is changed, so an error leaves every certificate as it was.
 func (g *Gate) SignHostCerts(certs []*ssh.Certificate, p Publish) (Approval, error) {
 	if err := g.checkBaseline(policydoc.Namespace, p.Policy); err != nil {
+		return Approval{}, err
+	}
+	if err := g.refuseRecordsForHelper(p); err != nil {
 		return Approval{}, err
 	}
 	if len(certs) == 0 {

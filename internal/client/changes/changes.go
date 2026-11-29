@@ -1,6 +1,6 @@
-// Package changes is the 1 change that this device keeps while it waits to be sent: a policy, its key list and the grants document of
-// each server, each with the signatures that it has so far. A file that this package does not understand is refused, so that it is
-// never sent or half read.
+// Package changes is the 1 change that this device keeps while it waits to be sent: a policy, its key list and the grants document
+// of each server, each with the signatures that it has so far. A file that this package does not understand is refused, so that it
+// is never sent or half read.
 package changes
 
 import (
@@ -60,11 +60,20 @@ func grantsOf(server string, object []byte) (bundle.Grants, error) {
 	return doc, nil
 }
 
+// Record is an owner record that this device signed to sign again what the owner keeps of a dropped key's records, as
+// the entry that PostRecords sends.
+type Record struct {
+	Entry *commonv1.Entry
+}
+
 // Change is the signed policy and key list, as the request that sends them, and the signed grants document of each server
 // that the policy names and that this device could follow.
 type Change struct {
-	Pair    *ownerv1.PublishPolicyRequest
-	Grants  []Grants
+	Pair   *ownerv1.PublishPolicyRequest
+	Grants []Grants
+	// Records are the owner records that were signed with the pair, in the order that they were packed. They are kept with
+	// the pair so that a retry posts the records that were signed and signs no others.
+	Records []Record
 	Refused Refusal
 }
 

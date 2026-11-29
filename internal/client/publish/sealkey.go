@@ -25,7 +25,8 @@ func (p Publisher) gainSealKey(ctx context.Context, paths localstate.Paths, s *k
 		say(p.Admin.Err, "This device can't add its seal key to your policy yet, because that change needs %d of your admin keys, in a publish of its own that they sign, which waits on co-signing (access#801). Until then this device makes no invite.\n", head.AdminThreshold)
 		return false
 	}
-	if _, err := p.Admin.EnsureSealKey(ctx, paths.Owner, s, &head); err != nil {
+	_, err := p.Admin.EnsureSealKey(ctx, paths.Owner, s, &head)
+	if err := keys.Saved(p.Admin.Err, err); err != nil {
 		say(p.Admin.Err, "Warning: this device could not get its seal key, so this publish has nothing to send, and the next publish tries again. Until a publish carries it, this device makes no invite: %v\n", err)
 		return false
 	}

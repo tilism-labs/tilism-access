@@ -249,7 +249,7 @@ func TestInitOwnerWithTheAppsKeyRefusals(t *testing.T) {
 		{name: "a device whose key of this name is another key", label: "laptop", is: errOtherKey, prepare: func(t *testing.T, w *world) { w.withKey(t) }},
 		{name: "a device whose policy is published", label: "mac", is: errPublished, prepare: func(t *testing.T, w *world) {
 			w.withBothKeys(t)
-			w.setState(t, func(s *State) { s.Published, s.Head = true, &Head{Version: 1, Hash: "sha256:00"} })
+			w.setState(t, func(s *State) { s.Published, s.Head = true, &Head{Version: 1, Hash: "sha256:00", Threshold: 1} })
 		}},
 		{name: "a --recovery-pub that is no public file's name", label: "mac", text: "--recovery-pub names the public file of a recovery key file",
 			run: withRecoveryPubs(func(t *testing.T, w *world) [2]string {

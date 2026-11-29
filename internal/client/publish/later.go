@@ -28,6 +28,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/sigdoc"
 	"github.com/tilism-labs/tilism-access/internal/signer"
+	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
 	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
@@ -125,7 +126,7 @@ func (p Publisher) signLater(ctx context.Context, g *gate.Gate, paths localstate
 	if err != nil {
 		return signatures{}, err
 	}
-	pub := gate.Publish{Policy: c.policy, KeyList: c.keyList}
+	pub := gate.Publish{Policy: c.policy, KeyList: c.keyList, Records: c.records}
 	if en != nil {
 		doc, err := en.keyDoc(ctx, store, p.Admin.Now())
 		if err != nil {
@@ -158,7 +159,7 @@ func (p Publisher) signLater(ctx context.Context, g *gate.Gate, paths localstate
 	case err != nil:
 		return signatures{}, err
 	}
-	return signatures{policy: signed.Policy, keyList: signed.KeyList, grants: signedGrantsOf(docs, signed.Grants), hostKeys: signedKeyDocs(pub.HostKeys, signed.HostKeys)}, nil
+	return signatures{policy: signed.Policy, keyList: signed.KeyList, grants: signedGrantsOf(docs, signed.Grants), hostKeys: signedKeyDocs(pub.HostKeys, signed.HostKeys), records: signed.Records}, nil
 }
 
 // requestGrants are the documents grants as the request of `sign-host-certs` carries them, with `host_cert_keep` for a host that
@@ -580,8 +581,15 @@ func (p Publisher) compileOver(ctx context.Context, paths localstate.Paths, serv
 		if danger != "" {
 			say(w, "%s\n", danger)
 		}
-		return nil
+		if c.carry == nil {
+			return nil
+		}
+		return p.carryChoice(c.carry)
 	})
+	if err != nil || c.carry == nil {
+		return c, err
+	}
+	c.records, err = p.packCarry(c.carry, bundle.PackCarry)
 	return c, err
 }
 

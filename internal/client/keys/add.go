@@ -40,7 +40,7 @@ func (a Admin) Add(ctx context.Context, label, pubFile string) error {
 		case err != nil:
 			return err
 		}
-		if err := Save(p.Owner, *s); err != nil {
+		if err := Saved(a.Err, Save(p.Owner, *s)); err != nil {
 			return err
 		}
 		a.say(a.Out, "Key %s is saved on this device and waits for your next publish.\n", label)

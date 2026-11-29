@@ -106,7 +106,7 @@ func (h *harness) setHead(head policydoc.Doc) {
 	h.mu.Lock()
 	h.head = head
 	h.mu.Unlock()
-	if err := keys.Save(h.state, keys.State{Head: &keys.Head{Version: head.Version, Hash: storedHash(head.Version)}}); err != nil {
+	if err := keys.Save(h.state, keys.State{Head: &keys.Head{Version: head.Version, Hash: storedHash(head.Version), Threshold: 1}}); err != nil {
 		h.t.Fatal(err)
 	}
 }

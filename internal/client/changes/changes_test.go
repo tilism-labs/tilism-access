@@ -93,8 +93,8 @@ func TestARefusalIsKeptWithTheChangeItBelongsTo(t *testing.T) {
 	}
 }
 
-// The entries of the too-many-entries row would each fail their validation, so the row holds that the count is refused
-// before the first entry is validated.
+// The entries of the too-many-entries row would each fail their validation, so the row holds that the count is refused before the first
+// entry is validated.
 func TestReadRefusesWhatItDoesNotRead(t *testing.T) {
 	pair := wireJSON(t, changeOf().Pair)
 	good := wireJSON(t, changeOf("web1").Grants[0].Request)
@@ -118,6 +118,7 @@ func TestReadRefusesWhatItDoesNotRead(t *testing.T) {
 		{"a server twice", file("1", "", `[{"server":"web1","request":`+good+`},{"server":"web1","request":`+good+`}]`), ErrFormat},
 		{"a server that is no host name", file("1", "", `[{"server":"Web 1","request":`+good+`}]`), ErrFormat},
 		{"an entry that fails its validation", file("1", "", "["+empty+"]"), ErrFormat},
+		{"a record that fails its validation", file("1", `"records":[{"entry":{}}],`, "[]"), ErrFormat},
 		{"more entries than a policy has servers", file("1", "", "["+strings.Repeat(empty+",", MaxGrants)+empty+"]"), ErrTooManyGrants},
 	}
 	for _, tc := range tests {
@@ -148,6 +149,11 @@ func TestEncodeRefusesWhatReadWouldRefuse(t *testing.T) {
 		{"a pair that fails its validation", func() Change {
 			c := changeOf()
 			c.Pair.Keylist = nil
+			return c
+		}},
+		{"a record that fails its validation", func() Change {
+			c := changeOf()
+			c.Records = []Record{{Entry: &commonv1.Entry{}}}
 			return c
 		}},
 	}

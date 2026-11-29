@@ -804,7 +804,7 @@ func (r *Approval) WaitJoined(ctx context.Context, until time.Time) (*ownerv1.St
 		stored, err := coordinator.WaitInvite(ctx, r.sess.service, r.sess.tenant, r.sess.read, r.id, &was)
 		switch {
 		case coordinator.Unauthenticated(err):
-			return nil, coordinator.RefusedToken("the wait for the join", "The invite stays open until it ends", err)
+			return nil, coordinator.RefusedReadToken("the wait for the join", "The invite stays open until it ends", err)
 		case err != nil:
 			return nil, fmt.Errorf("the coordination service could not be asked whether the %s has joined: %w", w.party, err)
 		}
@@ -884,7 +884,7 @@ func (s inviteSession) openRows(ctx context.Context, name string) ([]*ownerv1.In
 	resp, err := coordinator.ListInvites(ctx, s.service, s.tenant, s.read, nil)
 	switch {
 	case coordinator.Unauthenticated(err):
-		return nil, coordinator.RefusedToken("the read of the invites", "Nothing was signed", err)
+		return nil, coordinator.RefusedReadToken("the read of the invites", "Nothing was signed", err)
 	case err != nil:
 		return nil, fmt.Errorf("the invites could not be listed: %w", err)
 	case resp.GetNext() != "" || len(resp.GetInvites()) > inviteRowsMax:

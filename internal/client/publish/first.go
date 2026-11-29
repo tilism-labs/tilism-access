@@ -90,6 +90,9 @@ type Publisher struct {
 	report                *appReport
 	retireRecordsOverride int
 	afterClassifyOverride func()
+	// keepsCarry is whether a publish that drops a key that signs records offers the owner to keep what it carries, and signs
+	// the kept items again with the pair. Only a test sets it; off, the owner is asked nothing and nothing is signed again.
+	keepsCarry bool
 }
 
 func (p Publisher) waiter() coordinator.Waiter {
@@ -153,12 +156,14 @@ type compiled struct {
 	overCap         bool
 	ask             func() error
 	carry           *carry
+	records         [][]byte
 }
 
 type signatures struct {
 	policy, keyList []byte
 	grants          []signedGrants
 	hostKeys        []signedKeyDoc
+	records         [][]byte
 	declined        bool
 }
 
@@ -228,13 +233,12 @@ func laterState(s keys.State) (later bool, err error) {
 	return false, s.CheckRecoveryKeys()
 }
 
-// readyPlan runs before anything is compiled: a later publish posts the revocations that the service has no verdict on,
-// follows the head and sends the held documents, and a first publish makes its plan. adopted is a kept pair that was the head,
-// which is recorded, and the publish is over.
+// readyPlan runs before anything is compiled: a later publish posts the revocations that the service has no verdict on, follows
+// the head and sends the held documents, and a first publish makes its plan. adopted is a policy that was the head, which is
+// recorded, and the publish is over.
 func (p Publisher) readyPlan(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, later bool) (pl plan, adopted bool, err error) {
 	if !later {
-		pl, err = p.firstPlan(ctx, paths, service, s)
-		return pl, false, err
+		return p.readyFirst(ctx, paths, service, s)
 	}
 	if err = p.postUnposted(ctx, paths, service, s); err != nil {
 		return plan{}, false, err
@@ -336,20 +340,25 @@ func (p Publisher) notHeld(ctx context.Context, service *svc.Service, paths loca
 	return failure
 }
 
-// record makes signed the head that this device follows and drops the saved pair in file, and a failed save leaves the pair for
-// the next run's follow. The retire owed to the keys that doc drops ([recordDrops]) is written before the state is saved, so
-// that a run that stops between the 2 leaves the drop to the follow that records it.
+// record makes signed the head that this device follows and drops the saved pair in file, and a failed save leaves the pair
+// for the next run's follow. The retire owed to the keys that doc drops ([recordDrops]) is written before the state is saved,
+// so that a run that stops between the 2 leaves the drop to the follow that records it.
 func (p Publisher) record(ctx context.Context, paths localstate.Paths, s *keys.State, file string, doc policydoc.Doc, signed *commonv1.Entry, from policydoc.Doc) error {
 	s.Accepted(doc, signed.GetObject())
 	err := recordDrops(paths.Owner, from, doc, doc.AdminThreshold)
 	if err == nil {
-		err = keys.Save(paths.Owner, *s)
+		err = keys.Saved(p.Admin.Err, keys.Save(paths.Owner, *s))
 	}
-	if err != nil {
+	switch {
+	case err != nil && file == "":
+		return fmt.Errorf("the coordination service holds version %d of your policy, and this device could not record it. Nothing was recorded, and tilism publish reads the service again: %w", doc.Version, err)
+	case err != nil:
 		return fmt.Errorf("the coordination service holds the policy, and this device could not record it. The signed pair is kept in %s, and tilism publish records it from there: %w", file, err)
 	}
-	if err := os.Remove(file); err != nil {
-		say(p.Admin.Err, "The policy is published, and %s could not be removed: %v\n", file, err)
+	if file != "" {
+		if err := os.Remove(file); err != nil {
+			say(p.Admin.Err, "The policy is published, and %s could not be removed: %v\n", file, err)
+		}
 	}
 	if err := p.storeOwnHead(ctx, paths, *s, policydoc.Signed{Doc: signed.GetObject(), Sigs: signed.GetSigs()}); err != nil {
 		say(p.Admin.Err, "This device could not store version %d as its verified head (%v), so signing without the coordination service refuses until a command that reads it runs, such as tilism login.\n", doc.Version, err)
@@ -524,9 +533,8 @@ func unkept(doc policydoc.Doc, kept []signedGrants) unfollowed {
 	return out
 }
 
-// newChange compiles policy.yaml, has the owner confirm it, signs it and keeps the signed change in file before anything is
-// sent. It is the 1 place that keeps the grants documents that it signed ([Publisher.keepGrants]), so that no later run keeps
-// again a document that the service refused.
+// newChange compiles policy.yaml, has the owner confirm it, signs it and keeps the signed change in file before anything is sent. The owner records ([compiled.records]) are signed in the same approval and kept
+// in the same write as the pair, so that a retry posts the records that were signed and signs no others. It is the 1 place that keeps the grants documents that it signed ([Publisher.keepGrants]).
 func (p Publisher) newChange(ctx context.Context, paths localstate.Paths, file string, s keys.State, pl plan) (publication, error) {
 	c, err := pl.compile()
 	if err != nil {
@@ -558,7 +566,7 @@ func (p Publisher) newChange(ctx context.Context, paths localstate.Paths, file s
 		Policy:  &commonv1.Entry{Object: c.policy, Sigs: [][]byte{sigs.policy}},
 		Keylist: &commonv1.Entry{Object: c.keyList, Sigs: [][]byte{sigs.keyList}},
 	}
-	kept := changes.Change{Pair: req}
+	kept := changes.Change{Pair: req, Records: keptRecords(c.records, sigs.records)}
 	if !c.overCap {
 		kept.Grants = keptOf(sigs.grants)
 	}
@@ -585,11 +593,7 @@ func (p Publisher) newChange(ctx context.Context, paths localstate.Paths, file s
 // when c fits. The cap never blocks a change, so it takes the grants documents out of what is kept. It runs before the owner
 // is shown how many keys the change needs, because the count of a change without its documents is the one that holds.
 func (p Publisher) holdToCap(head policydoc.Doc, c compiled) (compiled, string) {
-	sizes := []int{len(c.policy), len(c.keyList)}
-	for _, g := range c.grants {
-		sizes = append(sizes, len(g.Raw))
-	}
-	if changes.Fits(cmp.Or(p.maxChangeOverride, changes.MaxBytes), sizes...) == nil {
+	if p.fits(c.keptSizes()...) == nil {
 		return c, ""
 	}
 	c.overCap = true
@@ -612,6 +616,21 @@ func (p Publisher) holdToCap(head policydoc.Doc, c compiled) (compiled, string) 
 // ErrChangeWaits is a publish that kept a change and sent nothing, because the change needs more of the head's admin keys
 // than this device signs with, or because another key signed the kept change. `tilism publish` exits 4 for it.
 var ErrChangeWaits = errors.New("the change waits for more of your admin keys, and nothing was sent")
+
+func (p Publisher) fits(objects ...int) error {
+	return changes.Fits(cmp.Or(p.maxChangeOverride, changes.MaxBytes), objects...)
+}
+
+func (c compiled) keptSizes() []int {
+	sizes := []int{len(c.policy), len(c.keyList)}
+	if c.overCap {
+		return sizes
+	}
+	for _, g := range c.grants {
+		sizes = append(sizes, len(g.Raw))
+	}
+	return sizes
+}
 
 func (p Publisher) waits(id string, doc policydoc.Doc, missing int, unsigned []string, then string) error {
 	return p.keptFor(id, doc, fmt.Sprintf("needs %d more of your admin keys. Admin keys that have not signed it: %s", missing, strings.Join(unsigned, ", ")),
@@ -755,33 +774,70 @@ var errNotConfirmed = errors.New("not confirmed, so nothing was signed")
 
 func say(w io.Writer, format string, args ...any) { _, _ = fmt.Fprintf(w, format, args...) }
 
-// firstPlan is the plan of the account's first policy: policy.yaml as it compiles with no server, and the pair in the 1
-// approval of `sign-first-publish`, and it refuses a state with no read key that opens. On a device whose seal key is its
-// signer helper's, the helper's answer is recorded in s, the caller's state and no copy, and in state.json before anything
-// is shown or signed ([keys.Admin.EnsureSealKey]). A CA pin's root comes from 1 handshake before the read key is opened, on
-// the kept-pair path too, so that a kept pair is held to this run's root.
-func (p Publisher) firstPlan(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State) (plan, error) {
+// readyFirst is [Publisher.readyPlan] for the account's first publish. A kept pair goes first and nothing is asked before it,
+// because a pair that the service refused must stay on record until the owner cancels it. A CA pin's root comes from 1
+// handshake before the read key is opened, and a service that cannot be reached or whose chain the pin refuses ends the run
+// before a key is opened.
+func (p Publisher) readyFirst(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State) (pl plan, adopted bool, err error) {
 	var root dial.VerifiedRoot
 	if service.RootFromHandshake() {
-		var err error
 		if root, err = dial.HandshakeRoot(ctx, service); err != nil {
-			return plan{}, fmt.Errorf("nothing was signed or sent, and a pair kept from an earlier run is still kept, because the coordination service's root could not be read from its handshake: %w", err)
+			return plan{}, false, fmt.Errorf("nothing was signed or sent, and a pair kept from an earlier run is still kept, because the coordination service's root could not be read from its handshake: %w", err)
 		}
 	}
 	readKey, err := p.Admin.OpenReadKey(ctx, paths.Owner, *s)
 	if err != nil {
-		return plan{}, err
+		return plan{}, false, err
 	}
+	file := filepath.Join(paths.Owner, localstate.PendingPublishFile)
+	if _, kept := changes.Read(ctx, file); errors.Is(kept, fs.ErrNotExist) {
+		if adopted, err = p.recordServedFirst(ctx, paths, service, s, readKey); err != nil || adopted {
+			return plan{}, adopted, err
+		}
+	}
+	pl, err = p.firstPlan(ctx, paths, s, file, root, readKey)
+	return pl, false, err
+}
+
+// recordServedFirst records the version 1 that the coordination service holds as the head of a device that has recorded none
+// and keeps no pair, and signs and sends nothing. It is false with a nil error only for a service that holds no version 1, and
+// any other answer that is not an unexpired version 1 of this device's keys is an error that records nothing.
+func (p Publisher) recordServedFirst(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, readKey *keys.ReadKey) (bool, error) {
+	first, err := p.firstOnService(ctx, paths, service, *s, readKey.Read)
+	switch {
+	case err != nil:
+		return false, err
+	case coordinator.Unauthenticated(first.callErr):
+		return false, coordinator.RefusedReadToken("the read of version 1", anchorAdvice(*s)+". Nothing was signed", first.callErr)
+	case first.unlearned != nil:
+		return false, errors.New(first.unlearned.Reason)
+	case first.entry == nil:
+		return false, nil
+	}
+	if err := p.record(ctx, paths, s, "", first.head.Doc(), first.entry, policydoc.Doc{}); err != nil {
+		return false, err
+	}
+	say(p.Admin.Out, "The coordination service already holds version 1 of your policy (%s), which this device had not recorded. It is recorded as the head, and nothing was signed or sent. Run tilism publish again to publish a change of policy.yaml.\n", first.head.Hash())
+	for _, notice := range keys.FirstPublishNotices(*s) {
+		say(p.Admin.Out, "%s\n", notice)
+	}
+	return true, nil
+}
+
+// firstPlan is the plan of the account's first policy: policy.yaml as it compiles with no server, and the pair in the 1
+// approval of `sign-first-publish`. On a device whose seal key is its signer helper's, the helper's answer is recorded in s,
+// the caller's state and no copy, and in state.json before anything is shown or signed ([keys.Admin.EnsureSealKey]).
+func (p Publisher) firstPlan(ctx context.Context, paths localstate.Paths, s *keys.State, file string, root dial.VerifiedRoot, readKey *keys.ReadKey) (plan, error) {
 	signers, err := s.KeyListSigners()
 	if err != nil {
 		return plan{}, err
 	}
-	file := filepath.Join(paths.Owner, localstate.PendingPublishFile)
 	return plan{
 		name: nameFirst,
 		compile: func() (compiled, error) {
 			if s.SealKeyByHelper() {
-				if _, err := p.Admin.EnsureSealKey(ctx, paths.Owner, s, nil); err != nil {
+				_, err := p.Admin.EnsureSealKey(ctx, paths.Owner, s, nil)
+				if err := keys.Saved(p.Admin.Err, err); err != nil {
 					return compiled{}, fmt.Errorf("nothing was signed, because %w", err)
 				}
 			}
@@ -807,14 +863,18 @@ func firstResign(id string) string {
 	return "A signer app that keeps a baseline refuses to sign version 1 a second time. Ask it to forget the refused version 1 with its forget-first-publish command, or make a new device key if it has none. Then run tilism change cancel " + id + " to drop the saved pair, and run tilism publish again to sign a new first policy"
 }
 
-// firstTokenRefused is what the owner is told when the coordinator refuses the first publish's call token: the anchor lacks
-// this device's read key, so it gives the flags of a tenant whose anchor names it ([keys.AnchorFlags]).
 func firstTokenRefused(s keys.State, file string) string {
+	return fmt.Sprintf("%s. The signed pair is kept in %s", anchorAdvice(s), file)
+}
+
+// anchorAdvice is what the owner does when the coordinator refuses a token of this device's read key before any policy is
+// published: the anchor lacks the read key, so it gives the flags of a tenant whose anchor names it ([keys.AnchorFlags]).
+func anchorAdvice(s keys.State) string {
 	flags, err := keys.AnchorFlags(s)
 	if err != nil {
 		flags = "(none can be made: " + err.Error() + ")"
 	}
-	return fmt.Sprintf("The coordinator refused this device's read key, so the tenant's anchor must name it. Ask your operator to run tlmaccess-coordinator tenant create again with these flags: %s. The signed pair is kept in %s", flags, file)
+	return fmt.Sprintf("The coordinator refused this device's read key, so the tenant's anchor must name it. Ask your operator to run tlmaccess-coordinator tenant create again with these flags: %s", flags)
 }
 
 // checkSavedFirst holds a pair that an earlier run saved to s to being the first policy that s makes ([policy.CheckFirst])

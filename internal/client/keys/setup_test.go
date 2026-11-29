@@ -372,7 +372,7 @@ func TestOwnerSetupOverAPublishedState(t *testing.T) {
 			w := newWorld(t, "", presence)
 			w.recordedAccount(t)
 			w.setState(t, func(s *State) {
-				s.Published, s.NewAccount, s.Head = true, false, &Head{Version: 1, Hash: "sha256:00"}
+				s.Published, s.NewAccount, s.Head = true, false, &Head{Version: 1, Hash: "sha256:00", Threshold: 1}
 				tc.change(s)
 			})
 			before := w.ownerState(t)

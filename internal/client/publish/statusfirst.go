@@ -13,7 +13,9 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/followerstore/anchororder"
 	"github.com/tilism-labs/tilism-access/internal/sigdoc"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tilism-access/pkg/svc"
 )
 
 // Unlearned is a device that stored no head and could not learn what the coordination service holds for version 1 of its
@@ -38,33 +40,57 @@ func (p Publisher) statusFirst(ctx context.Context, paths localstate.Paths, s *k
 	if err != nil {
 		return err
 	}
-	entry, ok, err := coordinator.GetPolicy(ctx, service, s.Tenant, readKey.Read, 1)
+	first, err := p.firstOnService(ctx, paths, service, *s, readKey.Read)
 	switch {
 	case err != nil:
-		st.unlearn(Unlearned{Reason: "The coordination service could not be asked for version 1 of your policy: " + quoteCause(err)})
+		return err
+	case first.unlearned != nil:
+		st.unlearn(*first.unlearned)
 		return nil
-	case !ok:
+	case first.entry == nil:
 		st.Info = []string{noPolicyYet}
 		return nil
 	}
+	if st.Head, err = newHead(first.head.Doc(), first.head.Hash()); err != nil {
+		return err
+	}
+	st.Notes = []string{fmt.Sprintf("The coordination service holds version 1 of your policy (%s), which this device has not recorded. Run tilism publish to record it.", first.head.Hash())}
+	return nil
+}
+
+// serviceFirst is the service's version 1 for a device with no head, and the zero value when it holds none. unlearned is set
+// for an answer that this device could not trust, with callErr set when the call itself failed.
+type serviceFirst struct {
+	entry     *commonv1.Entry
+	head      policydoc.Parsed
+	unlearned *Unlearned
+	callErr   error
+}
+
+// firstOnService is the 1 read of version 1 for a device with no head, which `status` and `publish` both call, so that no second
+// walk trusts a document that the first refuses. Only the service's answer that it holds no version 1 means no policy; a failed
+// call, a refused token and a refused version 1 are all [Unlearned].
+func (p Publisher) firstOnService(ctx context.Context, paths localstate.Paths, service *svc.Service, s keys.State, read coordinator.Signer) (serviceFirst, error) {
+	entry, ok, err := coordinator.GetPolicy(ctx, service, s.Tenant, read, 1)
+	switch {
+	case err != nil:
+		return serviceFirst{unlearned: &Unlearned{Reason: "The coordination service could not be asked for version 1 of your policy: " + quoteCause(err)}, callErr: err}, nil
+	case !ok:
+		return serviceFirst{}, nil
+	}
 	v, err := p.verifier(ctx, paths)
 	if err != nil {
-		return err
+		return serviceFirst{}, err
 	}
 	served := policydoc.Signed{Doc: entry.GetObject(), Sigs: entry.GetSigs()}
-	head, doc, err := firstHead(ctx, v, *s, served, p.Admin.Now())
+	head, doc, err := firstHead(ctx, v, s, served, p.Admin.Now())
 	switch {
 	case errors.Is(err, policydoc.ErrExpired):
-		return fmt.Errorf("the coordination service holds version 1 of your policy, which expired at %s, and this device has recorded no head to renew it from", expiryOf(doc))
+		return serviceFirst{}, fmt.Errorf("the coordination service holds version 1 of your policy, which expired at %s, and this device has recorded no head to renew it from", expiryOf(doc))
 	case err != nil:
-		st.unlearn(Unlearned{CannotVerify: errors.Is(err, sshsig.ErrCannotVerify), Reason: "Version 1 of your policy, as the coordination service serves it, could not be checked: " + quoteCause(err)})
-		return nil
+		return serviceFirst{unlearned: &Unlearned{CannotVerify: errors.Is(err, sshsig.ErrCannotVerify), Reason: "Version 1 of your policy, as the coordination service serves it, could not be checked: " + quoteCause(err)}}, nil
 	}
-	if st.Head, err = newHead(head.Doc(), head.Hash()); err != nil {
-		return err
-	}
-	st.Notes = []string{fmt.Sprintf("The coordination service holds version 1 of your policy (%s), which this device has not recorded.", head.Hash())}
-	return nil
+	return serviceFirst{entry: entry, head: head}, nil
 }
 
 // firstHead is the served version 1 as a device with no stored head trusts it: anchored on this device's keys at its hash and

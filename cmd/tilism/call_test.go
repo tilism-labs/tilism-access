@@ -393,7 +393,7 @@ func ownerState(t *testing.T, signerCfg signer.Config, ownReadKey bool) map[stri
 }
 
 func publishedAccount(s *keys.State) {
-	s.Published, s.Head = true, &keys.Head{Version: 1, Hash: "sha256:" + strings.Repeat("ab", 32)}
+	s.Published, s.Head = true, &keys.Head{Version: 1, Hash: "sha256:" + strings.Repeat("ab", 32), Threshold: 1}
 	s.Tenant, s.CoordinatorURL = "123e4567-e89b-42d3-a456-426614174000", "https://127.0.0.1:1"
 	s.CoordinatorPin = "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
 }

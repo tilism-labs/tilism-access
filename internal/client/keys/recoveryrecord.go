@@ -1,0 +1,521 @@
+package keys
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"google.golang.org/protobuf/encoding/protojson"
+
+	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+)
+
+// The recovery record keeps the publishes that the recovery key signed, so that a rerun resends the same bytes and never signs a
+// second document at one version. The index in state.json is the commit point, and [Save] deletes every record file it does not
+// name, so no caller holds a [State] value across a writer call. The directory is never reached through a link.
+
+// ErrRecordHeld is returned when a writer is asked to record a publish in place of one that the recovery key signed. The
+// record holds those bytes until the caller lets go of them, because a document built again would be a second one signed at
+// that version.
+var ErrRecordHeld = errors.New("the recovery record holds a publish that the recovery key signed, which is let go of before another is recorded")
+
+// Recovery is the index of the recovery record: the drops, which drop the keys of the lost devices, and the recovery publish,
+// which adds this device's keys. Either may be absent, and a state that holds neither has no Recovery.
+type Recovery struct {
+	Drops   *RecordedDrops   `json:"drops,omitempty"`
+	Publish *RecordedPublish `json:"publish,omitempty"`
+}
+
+// RecordedDrops are the drops, unsigned until [State.SaveSignedDrops] makes them [RecordedDrops.Signed], and only signed drops
+// are sent again by a rerun. The head they were built on is version Version-1, so no head is kept beside them.
+type RecordedDrops struct {
+	Version uint64           `json:"version"`
+	Hash    string           `json:"hash"`
+	KeyList string           `json:"keylist"`
+	Records []string         `json:"records,omitempty"`
+	Grants  []RecordedGrants `json:"grants,omitempty"`
+	Signed  bool             `json:"signed,omitempty"`
+}
+
+// RecordedPublish is the recovery publish: the policy and the key list with every signature over them, and the grants
+// documents that the recovery key signed.
+type RecordedPublish struct {
+	Version uint64           `json:"version"`
+	Hash    string           `json:"hash"`
+	KeyList string           `json:"keylist"`
+	Grants  []RecordedGrants `json:"grants,omitempty"`
+	// EachAlone is that the helper signed the pair each on its own and not by `sign-recovery-publish`, so that it stored
+	// nothing of the publish.
+	EachAlone bool `json:"each_alone,omitempty"`
+}
+
+type RecordedGrants struct {
+	Server string `json:"server"`
+	Hash   string `json:"hash"`
+}
+
+// DropsSignatures are the recovery key's signatures over the drops, 1 per document, which [State.SaveSignedDrops] puts into
+// their files. Records are the signatures of the waiting drops' records in their order.
+type DropsSignatures struct {
+	Policy, KeyList []byte
+	Records         [][]byte
+}
+
+// EntryKind is the kind of document that a recovery file holds, which sets the cap that the file is read under.
+type EntryKind int
+
+const (
+	PolicyEntry EntryKind = iota
+	KeyListEntry
+	GrantsEntry
+	RecordEntry
+)
+
+func (k EntryKind) limits() (object int, file int64) {
+	switch k {
+	case PolicyEntry:
+		return policydoc.MaxDocument, commonv1.GrantsEntryWireMax
+	case KeyListEntry:
+		return policydoc.MaxKeyList, commonv1.GrantsEntryWireMax
+	case GrantsEntry:
+		return commonv1.MaxGrantsObject, commonv1.GrantsEntryWireMax
+	case RecordEntry:
+		return commonv1.MaxRecordObject, commonv1.RecordEntryWireMax
+	}
+	panic("keys: unknown kind of recovery file")
+}
+
+const fileSuffix = ".json"
+
+// fileName is the name of the recovery file of the document whose hash is hash, the hash's hex digits. hash is a valid
+// hash, so the name holds no path separator.
+func fileName(hash string) string { return strings.TrimPrefix(hash, "sha256:") + fileSuffix }
+
+// writtenByThisFile reports whether name is a [fileName] or a temporary file of [localstate.WriteFile] that a crash left. The
+// sweep removes no other name.
+func writtenByThisFile(name string) bool {
+	hex, ok := strings.CutSuffix(name, fileSuffix)
+	return localstate.IsTemp(name) || (ok && names.ValidPreviousHash("sha256:"+hex))
+}
+
+func hashOf(object []byte) string { return bundle.RecordID(object) }
+
+var errRootNotDir = errors.New("is a link or a file")
+
+// recoveryRoot is the path of the recovery directory of dir, refused with [errRootNotDir] when it is a link or not a
+// directory. Every use of the directory starts here, so a link planted for it is never followed out of the owner state.
+func recoveryRoot(dir string) (string, error) {
+	root := filepath.Join(dir, localstate.RecoveryDir)
+	fi, err := os.Lstat(root)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return root, nil
+	case err != nil:
+		return "", err
+	case !fi.IsDir():
+		return "", fmt.Errorf("%s %w, and the recovery record is never read, written or deleted through one. Move it away, and run the command again", root, errRootNotDir)
+	}
+	return root, nil
+}
+
+// RecoveryEntry reads the file of the document whose hash is hash, under the cap of its kind. It refuses a file that is not
+// there or is not a regular file (a link included), one over the cap, one that is not a wire entry within its kind's limits,
+// and one whose object does not hash to its name. A file is trusted by its hash alone.
+func RecoveryEntry(dir, hash string, kind EntryKind) (*commonv1.Entry, error) {
+	if !names.ValidPreviousHash(hash) {
+		return nil, fmt.Errorf("keys: %q is not the hash of a recovery document", hash)
+	}
+	name := fileName(hash)
+	objectMax, fileMax := kind.limits()
+	raw, err := readRecoveryFile(dir, name, fileMax)
+	if err != nil {
+		return nil, fmt.Errorf("keys: the recovery record's file %s: %w", name, err)
+	}
+	e := new(commonv1.Entry)
+	if err := protojson.Unmarshal(raw, e); err != nil {
+		return nil, fmt.Errorf("keys: the recovery record's file %s is not an entry: %w", name, err)
+	}
+	if err := commonv1.ValidateEntry(e, objectMax); err != nil {
+		return nil, fmt.Errorf("keys: the recovery record's file %s: %w", name, err)
+	}
+	if hashOf(e.GetObject()) != hash {
+		return nil, fmt.Errorf("keys: the recovery record's file %s holds an object that is not the document it is named for", name)
+	}
+	return e, nil
+}
+
+// readRecoveryFile reads the file called name of the recovery directory, which is a regular file that no link was followed to,
+// in a directory that is not a link ([recoveryRoot]).
+func readRecoveryFile(dir, name string, limit int64) ([]byte, error) {
+	root, err := recoveryRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	return localstate.ReadRegularFile(filepath.Join(root, name), limit)
+}
+
+// RecoveryPolicy is [RecoveryEntry] for a policy at version, and returns the parsed policy beside its entry. It refuses a
+// policy that does not parse and one of another version, so that an index and its file never disagree.
+func RecoveryPolicy(dir string, version uint64, hash string) (*commonv1.Entry, policydoc.Doc, error) {
+	e, err := RecoveryEntry(dir, hash, PolicyEntry)
+	if err != nil {
+		return nil, policydoc.Doc{}, err
+	}
+	doc, err := parsePolicy(e.GetObject())
+	if err != nil {
+		return nil, policydoc.Doc{}, fmt.Errorf("keys: the recovery record's file %s: %w", fileName(hash), err)
+	}
+	if doc.Version != version {
+		return nil, policydoc.Doc{}, fmt.Errorf("keys: the recovery record's file %s holds a policy of version %d, and the record holds version %d", fileName(hash), doc.Version, version)
+	}
+	return e, doc, nil
+}
+
+func parsePolicy(object []byte) (policydoc.Doc, error) {
+	draft, err := policydoc.ParseDraft(object)
+	if err != nil {
+		return policydoc.Doc{}, err
+	}
+	return draft.DraftDoc(), nil
+}
+
+// storeEntry holds e to the limits of kind and writes it to the file named for the hash of its object. A file that exists is
+// replaced whole, which is how [State.SaveSignedDrops] adds signatures to a document that it recorded unsigned.
+func storeEntry(dir string, kind EntryKind, e *commonv1.Entry) error {
+	objectMax, _ := kind.limits()
+	if err := commonv1.ValidateEntry(e, objectMax); err != nil {
+		return fmt.Errorf("keys: a document of the recovery record: %w", err)
+	}
+	raw, err := protojson.Marshal(e)
+	if err != nil {
+		return fmt.Errorf("keys: %w", err)
+	}
+	root, err := recoveryRoot(dir)
+	if err != nil {
+		return fmt.Errorf("keys: %w", err)
+	}
+	if err := localstate.WriteFile(filepath.Join(root, fileName(hashOf(e.GetObject()))), raw); err != nil {
+		return fmt.Errorf("keys: %w", err)
+	}
+	return nil
+}
+
+// indexGrants is the index of the grants documents of reqs: for each, its server and its hash. It writes nothing, so that
+// a writer can check its index before it writes a file.
+func indexGrants(reqs []*ownerv1.PublishGrantsRequest) ([]RecordedGrants, error) {
+	out := make([]RecordedGrants, 0, len(reqs))
+	for _, req := range reqs {
+		draft, err := bundle.ParseDraft(bundle.KindGrants, req.GetGrants().GetObject())
+		if err != nil {
+			return nil, fmt.Errorf("keys: a grants document of the recovery record: %w", err)
+		}
+		doc, _ := draft.DraftGrants()
+		out = append(out, RecordedGrants{Server: doc.Server, Hash: hashOf(req.GetGrants().GetObject())})
+	}
+	return out, nil
+}
+
+func storeGrants(dir string, reqs []*ownerv1.PublishGrantsRequest) error {
+	for _, req := range reqs {
+		if err := storeEntry(dir, GrantsEntry, req.GetGrants()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkNext refuses next, the index that a writer is about to save, when [Save] would refuse it. A writer calls it before
+// its first file, so that a refusal leaves no file and no change to s.
+func (s State) checkNext(next *Recovery) error {
+	s.Recovery = next
+	return s.validateToSave()
+}
+
+// SaveWaitingDrops records the unsigned drops that the owner has yet to say yes to, in place of any waiting drops that the
+// record holds. It refuses with [ErrRecordHeld] when the record holds signed drops or a recovery publish.
+func (s *State) SaveWaitingDrops(dir string, policy, keyList []byte, records [][]byte) error {
+	if s.Recovery != nil && s.waitingDrops() == nil {
+		return ErrRecordHeld
+	}
+	doc, err := parsePolicy(policy)
+	if err != nil {
+		return fmt.Errorf("keys: the drops' policy: %w", err)
+	}
+	drops := &RecordedDrops{Version: doc.Version, Hash: hashOf(policy), KeyList: hashOf(keyList)}
+	for _, r := range records {
+		drops.Records = append(drops.Records, hashOf(r))
+	}
+	next := &Recovery{Drops: drops}
+	if err := s.checkNext(next); err != nil {
+		return err
+	}
+	if err := storeEntry(dir, PolicyEntry, &commonv1.Entry{Object: policy}); err != nil {
+		return err
+	}
+	if err := storeEntry(dir, KeyListEntry, &commonv1.Entry{Object: keyList}); err != nil {
+		return err
+	}
+	for _, r := range records {
+		if err := storeEntry(dir, RecordEntry, &commonv1.Entry{Object: r}); err != nil {
+			return err
+		}
+	}
+	s.Recovery = next
+	return Save(dir, *s)
+}
+
+// SaveSignedDrops is the owner's yes: in 1 write it puts the recovery key's signatures into the files of the waiting drops,
+// records the signed grants documents, marks the drops signed and adds their records' IDs to [State.RecoveryKept]. It replaces
+// the signatures and never adds to them, so a run that crashed and signs again leaves the same files. It refuses when the
+// record holds no waiting drops or sigs lacks 1 signature for each record.
+func (s *State) SaveSignedDrops(dir string, sigs DropsSignatures, grants []*ownerv1.PublishGrantsRequest) error {
+	waiting := s.waitingDrops()
+	if waiting == nil {
+		return errors.New("keys: the recovery record holds no waiting drops to sign")
+	}
+	if len(sigs.Records) != len(waiting.Records) {
+		return fmt.Errorf("keys: %d signatures for the %d records of the drops", len(sigs.Records), len(waiting.Records))
+	}
+	recorded, err := indexGrants(grants)
+	if err != nil {
+		return err
+	}
+	signed := *waiting
+	signed.Grants, signed.Signed = recorded, true
+	next := &Recovery{Drops: &signed}
+	if err := s.checkNext(next); err != nil {
+		return err
+	}
+	if err := signFile(dir, PolicyEntry, waiting.Hash, sigs.Policy); err != nil {
+		return err
+	}
+	if err := signFile(dir, KeyListEntry, waiting.KeyList, sigs.KeyList); err != nil {
+		return err
+	}
+	for i, id := range waiting.Records {
+		if err := signFile(dir, RecordEntry, id, sigs.Records[i]); err != nil {
+			return err
+		}
+	}
+	if err := storeGrants(dir, grants); err != nil {
+		return err
+	}
+	s.Recovery = next
+	for _, id := range signed.Records {
+		if !slices.Contains(s.RecoveryKept, id) {
+			s.RecoveryKept = append(s.RecoveryKept, id)
+		}
+	}
+	return Save(dir, *s)
+}
+
+func (s *State) waitingDrops() *RecordedDrops {
+	if s.Recovery == nil || s.Recovery.Drops == nil || s.Recovery.Drops.Signed {
+		return nil
+	}
+	return s.Recovery.Drops
+}
+
+// signFile makes sig the only signature of the file of the document whose hash is hash. It reads the file through
+// [RecoveryEntry] first, so that signatures are never added to a file that is not the recorded document.
+func signFile(dir string, kind EntryKind, hash string, sig []byte) error {
+	e, err := RecoveryEntry(dir, hash, kind)
+	if err != nil {
+		return err
+	}
+	e.Sigs = [][]byte{sig}
+	return storeEntry(dir, kind, e)
+}
+
+// SaveRecoveryPublish records the recovery publish: the pair as the request that sends it, the grants documents that the
+// recovery key signed, and whether the helper signed the pair each on its own. It refuses with [ErrRecordHeld] when the
+// record holds a recovery publish.
+func (s *State) SaveRecoveryPublish(dir string, pair *ownerv1.PublishPolicyRequest, grants []*ownerv1.PublishGrantsRequest, eachAlone bool) error {
+	if s.Recovery != nil && s.Recovery.Publish != nil {
+		return ErrRecordHeld
+	}
+	doc, err := parsePolicy(pair.GetPolicy().GetObject())
+	if err != nil {
+		return fmt.Errorf("keys: the recovery publish's policy: %w", err)
+	}
+	recorded, err := indexGrants(grants)
+	if err != nil {
+		return err
+	}
+	next := &Recovery{Publish: &RecordedPublish{
+		Version: doc.Version, Hash: hashOf(pair.GetPolicy().GetObject()), KeyList: hashOf(pair.GetKeylist().GetObject()),
+		Grants: recorded, EachAlone: eachAlone,
+	}}
+	if s.Recovery != nil {
+		next.Drops = s.Recovery.Drops
+	}
+	if err := s.checkNext(next); err != nil {
+		return err
+	}
+	if err := storeEntry(dir, PolicyEntry, pair.GetPolicy()); err != nil {
+		return err
+	}
+	if err := storeEntry(dir, KeyListEntry, pair.GetKeylist()); err != nil {
+		return err
+	}
+	if err := storeGrants(dir, grants); err != nil {
+		return err
+	}
+	s.Recovery = next
+	return Save(dir, *s)
+}
+
+// LetGoDrops lets go of the drops and of the recovery publish built on them, but not the kept IDs, which outlive the record.
+// The caller saves.
+func (s *State) LetGoDrops() {
+	s.Recovery = nil
+}
+
+// LetGoPublish lets go of the recovery publish and keeps the drops. The caller saves.
+func (s *State) LetGoPublish() {
+	if s.Recovery == nil || s.Recovery.Drops == nil {
+		s.Recovery = nil
+		return
+	}
+	s.Recovery = &Recovery{Drops: s.Recovery.Drops}
+}
+
+// ClearRecovery lets go of the whole record. The kept IDs stay ([State.ClearRecoveryKept]), and the caller saves.
+func (s *State) ClearRecovery() { s.Recovery = nil }
+
+// LetGoKept lets go of the kept IDs ids. An ID that is not kept is ignored, and the caller saves.
+func (s *State) LetGoKept(ids ...string) {
+	s.RecoveryKept = slices.DeleteFunc(s.RecoveryKept, func(id string) bool { return slices.Contains(ids, id) })
+	if len(s.RecoveryKept) == 0 {
+		s.RecoveryKept = nil
+	}
+}
+
+func (s *State) ClearRecoveryKept() { s.RecoveryKept = nil }
+
+func (r *Recovery) hashes() []string {
+	var out []string
+	if d := r.Drops; d != nil {
+		out = append(out, d.Hash, d.KeyList)
+		out = append(out, d.Records...)
+		out = appendGrants(out, d.Grants)
+	}
+	if p := r.Publish; p != nil {
+		out = append(out, p.Hash, p.KeyList)
+		out = appendGrants(out, p.Grants)
+	}
+	return out
+}
+
+func appendGrants(dst []string, grants []RecordedGrants) []string {
+	for _, g := range grants {
+		dst = append(dst, g.Hash)
+	}
+	return dst
+}
+
+// validateRecovery holds the index of s to its own rules and not to its files, which [RecoveryEntry] checks as it reads them.
+func (s State) validateRecovery() error {
+	for _, id := range s.RecoveryKept {
+		if !names.ValidPreviousHash(id) {
+			return fmt.Errorf("the kept ID %q is not a hash", id)
+		}
+	}
+	r := s.Recovery
+	if r == nil {
+		return nil
+	}
+	if r.Drops == nil && r.Publish == nil {
+		return errors.New("the record holds neither drops nor a recovery publish")
+	}
+	if d := r.Drops; d != nil {
+		if err := checkPublish("the drops", d.Version, d.Hash, d.KeyList, d.Grants); err != nil {
+			return err
+		}
+		if !d.Signed && len(d.Grants) > 0 {
+			return errors.New("the drops hold grants documents before the recovery key signed them")
+		}
+		for _, id := range d.Records {
+			if !names.ValidPreviousHash(id) {
+				return fmt.Errorf("the drops' record ID %q is not a hash", id)
+			}
+		}
+	}
+	if p := r.Publish; p != nil {
+		if err := checkPublish("the recovery publish", p.Version, p.Hash, p.KeyList, p.Grants); err != nil {
+			return err
+		}
+		if d := r.Drops; d != nil {
+			switch {
+			case !d.Signed:
+				return fmt.Errorf("the recovery publish at version %d is recorded over drops that the recovery key has not signed", p.Version)
+			case p.Version <= d.Version:
+				return fmt.Errorf("the recovery publish at version %d is not above the signed drops at version %d", p.Version, d.Version)
+			}
+		}
+	}
+	return nil
+}
+
+func checkPublish(what string, version uint64, hash, keyList string, grants []RecordedGrants) error {
+	if version < 2 {
+		return fmt.Errorf("in %s, the version is %d, and a recovery publishes above version 1", what, version)
+	}
+	if !names.ValidPreviousHash(hash) || !names.ValidPreviousHash(keyList) {
+		return fmt.Errorf("in %s, the policy or the key list is not named by a hash", what)
+	}
+	seen := map[string]bool{}
+	for _, g := range grants {
+		switch {
+		case !names.ValidHost(g.Server):
+			return fmt.Errorf("in %s, a grants document is for %q, which is not a host name", what, g.Server)
+		case seen[g.Server]:
+			return fmt.Errorf("in %s, 2 grants documents are for server %s", what, g.Server)
+		case !names.ValidPreviousHash(g.Hash):
+			return fmt.Errorf("in %s, the grants document for server %s is not named by a hash", what, g.Server)
+		}
+		seen[g.Server] = true
+	}
+	return nil
+}
+
+// sweepRecovery deletes the files under the recovery directory of dir that s does not name and [writtenByThisFile] knows, and
+// leaves any other entry. A link or file at the directory is refused with nothing deleted, and an entry is removed itself, so a
+// link's target stays.
+func sweepRecovery(dir string, s State) error {
+	root, err := recoveryRoot(dir)
+	if errors.Is(err, errRootNotDir) && s.Recovery == nil {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(root)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	named := map[string]bool{}
+	if s.Recovery != nil {
+		for _, h := range s.Recovery.hashes() {
+			named[fileName(h)] = true
+		}
+	}
+	var errs []error
+	for _, e := range entries {
+		if !e.IsDir() && !named[e.Name()] && writtenByThisFile(e.Name()) {
+			errs = append(errs, os.Remove(filepath.Join(root, e.Name())))
+		}
+	}
+	return errors.Join(errs...)
+}

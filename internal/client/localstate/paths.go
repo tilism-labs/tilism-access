@@ -22,6 +22,10 @@ const StateFile = "state.json"
 // rules refuses while it exists, because the change was signed for those keys.
 const PendingPublishFile = "pending-publish.json"
 
+// RecoveryDir is the directory beside state.json that holds the documents of the recovery record, 1 file for each, named by
+// the hash of its object. The keys package owns it and deletes every file there that the saved index does not name.
+const RecoveryDir = "recovery"
+
 // FollowerFile is the record of the policy chain that the owner's device follows, in the owner state directory.
 const FollowerFile = "head.json"
 

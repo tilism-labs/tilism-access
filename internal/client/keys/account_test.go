@@ -212,7 +212,7 @@ func TestInitOwnerWithATokenMakesThisDeviceTheOneThatMadeTheAccount(t *testing.T
 		{"a device whose policy is published", good, "y", false, func(t *testing.T, w *world) {
 			w.withSetupKeys(t)
 			s := w.ownerState(t)
-			s.Published, s.Head = true, &Head{Version: 1, Hash: "sha256:00"}
+			s.Published, s.Head = true, &Head{Version: 1, Hash: "sha256:00", Threshold: 1}
 			if err := Save(w.paths.Owner, s); err != nil {
 				t.Fatal(err)
 			}

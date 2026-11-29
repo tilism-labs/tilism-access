@@ -55,9 +55,9 @@ var ErrNotPrivateFile = errors.New("is not a private file of yours")
 // use. A refusal is [ErrNotPrivateFile], and a missing file is [fs.ErrNotExist]. The caller caps the read and closes the
 // file.
 func OpenPrivateFile(path string) (*os.File, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0) //nolint:gosec // G304: a path that the caller names
+	f, err := openNoFollow(path)
 	switch {
-	case errors.Is(err, syscall.ELOOP), errors.Is(err, syscall.EMLINK):
+	case errors.Is(err, errLink):
 		return nil, fmt.Errorf("%s is a link, so it %w", strconv.Quote(path), ErrNotPrivateFile)
 	case err != nil:
 		return nil, err

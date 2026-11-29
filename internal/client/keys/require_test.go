@@ -16,7 +16,7 @@ func publishedWithBothKeys(t *testing.T) *world {
 	t.Helper()
 	w := newWorld(t, "", presence)
 	w.withBothKeys(t)
-	w.setState(t, func(s *State) { s.Published, s.Head = true, &Head{Version: 1, Hash: "sha256:head"} })
+	w.setState(t, func(s *State) { s.Published, s.Head = true, &Head{Version: 1, Hash: "sha256:head", Threshold: 1} })
 	return w
 }
 
@@ -102,7 +102,7 @@ func TestKeyRequireCountsTheStagedKeysAndChangesNothingElse(t *testing.T) {
 func TestKeyRequireSaysBeforeItSavesThatAChangeOfTheThresholdWaitsForTheRecoveryKey(t *testing.T) {
 	w := newWorld(t, "", presence)
 	w.saveWithReadKey(t, []Key{skKey(w), recoveryKeyOf(w)})
-	w.setState(t, func(s *State) { s.Published, s.Head = true, &Head{Version: 1, Hash: "sha256:head"} })
+	w.setState(t, func(s *State) { s.Published, s.Head = true, &Head{Version: 1, Hash: "sha256:head", Threshold: 1} })
 	file, _ := newPubFile(t)
 	if err := w.admin.Add(t.Context(), "phone", file); err != nil {
 		t.Fatal(err)

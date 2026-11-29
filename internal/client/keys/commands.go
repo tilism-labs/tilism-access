@@ -249,7 +249,7 @@ func (a Admin) Check(ctx context.Context, label string) error {
 				continue
 			}
 			k.Checked = a.Now().Unix()
-			if err := Save(p.Owner, *s); err != nil {
+			if err := Saved(a.Err, Save(p.Owner, *s)); err != nil {
 				return err
 			}
 			a.say(a.Out, "%s passed.\n", k.Label)

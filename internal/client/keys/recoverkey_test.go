@@ -286,7 +286,7 @@ func TestCheckRecoverableFinishesARunThatWasCutShortAndRefusesAnyOtherState(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
-	own := State{Keys: []Key{k}, ReadKey: "ssh-ed25519 x", Tenant: recoveredAccount.Tenant, CoordinatorURL: recoveredAccount.URL, CoordinatorPin: recoveredAccount.Pin, Published: true, Head: &Head{Version: 1}}
+	own := State{Keys: []Key{k}, ReadKey: "ssh-ed25519 x", Tenant: recoveredAccount.Tenant, CoordinatorURL: recoveredAccount.URL, CoordinatorPin: recoveredAccount.Pin, Published: true, Head: &Head{Version: 1, Threshold: 1}}
 	cutShort := own
 	cutShort.Published, cutShort.NewAccount, cutShort.Head = false, true, nil
 	otherAccount := own

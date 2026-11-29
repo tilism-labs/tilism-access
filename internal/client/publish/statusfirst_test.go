@@ -48,6 +48,9 @@ func unrecordedWorld(t *testing.T) *world {
 func (w *world) serveFirst(entry *commonv1.Entry) {
 	w.co.mu.Lock()
 	defer w.co.mu.Unlock()
+	if w.co.stored == nil {
+		w.co.stored = map[uint64]*commonv1.Entry{}
+	}
 	w.co.stored[1] = entry
 }
 
@@ -249,6 +252,12 @@ func TestAVersionOneThatTheStateDoesNotHoldIsRefusedByEveryWalkOfTheFirstPublish
 		err = w.publisher().storeOwnHead(t.Context(), w.paths, s, policydoc.Signed{Doc: entry.GetObject(), Sigs: entry.GetSigs()})
 		if !errors.Is(err, policydoc.ErrInvalid) {
 			t.Errorf("storeOwnHead = %v, want a refusal of the version 1 that names a key that the state lacks", err)
+		}
+	})
+	t.Run("tilism publish", func(t *testing.T) {
+		files, uploads := ownerFiles(t, w), len(w.co.requests)
+		if err := w.publish(t); err == nil || ownerFiles(t, w) != files || len(w.co.requests) != uploads {
+			t.Errorf("publish = %v, want a refusal of the version 1 that names a key that the state lacks, with no file changed and no policy sent", err)
 		}
 	})
 }

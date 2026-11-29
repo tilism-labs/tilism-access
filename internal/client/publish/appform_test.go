@@ -445,6 +445,20 @@ func TestPublishAppSendsAPairThatTheTerminalFormKept(t *testing.T) {
 	}
 }
 
+func TestPublishAppRecordsTheVersionOneThatTheServiceHolds(t *testing.T) {
+	t.Parallel()
+	w := unrecordedWorld(t)
+	asked, uploads := w.asked(t), len(w.co.requests)
+	res, err := w.publishApp(t, "")
+	head := keys.Head{Version: 1, Hash: policydoc.Hash(w.co.stored[1].GetObject()), Threshold: 1}
+	if err != nil || res.Policy == nil || *res.Policy != head || len(res.Changes) != 0 || res.Waiting != "" || len(res.PostedTo) != 0 || len(res.Refused) != 0 {
+		t.Errorf("publishApp = %+v, %v, want the head %+v and nothing else", res, err, head)
+	}
+	if !slices.Equal(w.asked(t), asked) || len(w.co.requests) != uploads {
+		t.Errorf("the helper was asked %v and the service took %d policies, want %v and none", w.asked(t), len(w.co.requests)-uploads, asked)
+	}
+}
+
 func TestAFirstPublishOfTheAppFormNeedsATerminalOnlyWhenNoHelperShowsIt(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -540,7 +554,7 @@ func TestAFirstPublishInACallAsksTheAdminKeyBeforeTheRecoveryKeys(t *testing.T) 
 	if err != nil || res.Policy == nil || res.Policy.Version != 1 {
 		t.Fatalf("publishApp in a call = %+v, %v, want version 1 published", res, err)
 	}
-	if want := []string{"admin sign-first-publish", "recovery-1 sign", "recovery-2 sign", "read sign"}; !slices.Equal(app.signed(), want) {
+	if want := []string{"read sign", "admin sign-first-publish", "recovery-1 sign", "recovery-2 sign", "read sign"}; !slices.Equal(app.signed(), want) {
 		t.Errorf("the app was asked to sign %v, want %v", app.signed(), want)
 	}
 }

@@ -241,7 +241,7 @@ func (p Publisher) servedHeads(ctx context.Context, paths localstate.Paths, serv
 		}
 	}
 	if rose {
-		if err := keys.Save(paths.Owner, *s); err != nil {
+		if err := keys.Saved(p.Admin.Err, keys.Save(paths.Owner, *s)); err != nil {
 			return nil, nil, fmt.Errorf("the grants documents that the coordination service holds were verified, and this device could not record them: %w", err)
 		}
 	}
@@ -606,7 +606,7 @@ func (p Publisher) sendOne(ctx context.Context, service *svc.Service, paths loca
 	}
 	p.report.post(g.server)
 	s.AcceptedGrants(g.server, keys.GrantsFloor{Version: g.version, Hash: g.hash, Policy: policyVersion}, nil)
-	if err := keys.Save(paths.Owner, *s); err != nil {
+	if err := keys.Saved(p.Admin.Err, keys.Save(paths.Owner, *s)); err != nil {
 		return "", fmt.Errorf("the coordination service holds the grants document of %s, and this device could not record it: %w", g.server, err)
 	}
 	return g.hash, nil

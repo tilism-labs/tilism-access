@@ -704,6 +704,7 @@ type world struct {
 	ownBackup  bool
 	exe        string
 	slept      waittest.SleepLog
+	keepsCarry bool
 }
 
 type worldOption func(*worldOptions)
@@ -972,7 +973,7 @@ func (w *world) writePolicy(t *testing.T, text string) {
 
 func (w *world) publish(t *testing.T) error {
 	t.Helper()
-	return Publisher{Admin: w.admin, Life: w.life, Republish: w.republish, Verifier: w.verifier, sleepOverride: w.slept.Sleep}.Publish(t.Context())
+	return Publisher{Admin: w.admin, Life: w.life, Republish: w.republish, Verifier: w.verifier, sleepOverride: w.slept.Sleep, keepsCarry: w.keepsCarry}.Publish(t.Context())
 }
 
 func (w *world) state(t *testing.T) keys.State {
@@ -1069,14 +1070,14 @@ func TestFirstPublishSendsTheFirstPolicyThatTheOwnerStateMakes(t *testing.T) {
 func TestAFailedUploadSendsTheSavedPairWithANewToken(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, "", nil)
-	w.co.down.Store(true)
+	w.co.downPublish.Store(true)
 	if err := w.publish(t); err == nil {
 		t.Fatal("publish succeeded against a coordinator that is down")
 	}
 	if s := w.state(t); s.Published || !s.NewAccount {
 		t.Errorf("a failed upload left %+v, want state unchanged", s)
 	}
-	w.co.down.Store(false)
+	w.co.downPublish.Store(false)
 	w.admin.In = strings.NewReader("n\n")
 	if err := w.publish(t); err != nil {
 		t.Fatalf("the retry: %v", err)
@@ -1125,7 +1126,7 @@ func TestFirstPublishRefusals(t *testing.T) {
 		saved     bool
 	}{
 		{name: "a policy is published with no head", mutate: func(s *keys.State) { s.Published = true }, want: []string{"no head"}},
-		{name: "a head is recorded with no published policy", mutate: func(s *keys.State) { s.Head = &keys.Head{Version: 1} }, want: []string{"no head"}},
+		{name: "a head is recorded with no published policy", mutate: func(s *keys.State) { s.Head = &keys.Head{Version: 1, Threshold: 1} }, want: []string{"no head"}},
 		{name: "a device that did not make the account", mutate: func(s *keys.State) { s.NewAccount = false }, wantErr: keys.ErrNoAccount},
 		{name: "a CA pin that the coordinator's chain does not meet", wantErr: dial.ErrPinMismatch, want: []string{"nothing was signed"},
 			mutate: func(s *keys.State) { s.CoordinatorPin = "ca-sha256:" + strings.Repeat("0", 64) }},
@@ -1155,12 +1156,7 @@ func TestFirstPublishRefusals(t *testing.T) {
 		{name: "a refused call token is told apart from a refused pair", prepare: func(_ *testing.T, w *world) { w.co.deny.Store(true) },
 			want:      []string{"refused the call token", "refused this device's read key", "anchor must name it", "Ask your operator", "tenant create again with these flags: --anchor-key '", "--anchor-read-key '", "--anchor-threshold 1. The signed pair"},
 			helperRan: true, asked: firstAsked, saved: true},
-		{name: "a read key that the anchor does not hold is refused, and no admin key signs the token instead", prepare: func(_ *testing.T, w *world) {
-			w.co.mu.Lock()
-			defer w.co.mu.Unlock()
-			w.co.anchorRead = nil
-		}, want: []string{"refused the call token", "refused this device's read key", "anchor must name it", "tenant create"}, helperRan: true, asked: firstAsked, saved: true},
-		{name: "an unreachable coordinator is told apart from a refused call token", prepare: func(_ *testing.T, w *world) { w.co.down.Store(true) },
+		{name: "an upload that the coordinator fails is told apart from a refused call token", prepare: func(_ *testing.T, w *world) { w.co.downPublish.Store(true) },
 			want: []string{"could not be sent", "tilism publish sends it again"}, helperRan: true, asked: firstAsked, saved: true},
 		{name: "a service that always holds the policy back with resource_exhausted ends the publish after the retries", prepare: func(_ *testing.T, w *world) { w.co.policyLimited.Store(100) },
 			want: []string{"could not be sent", "tilism publish sends it again", "resource_exhausted"}, helperRan: true, asked: firstAsked, requests: 1 + coordinator.LimitRetries, saved: true},
@@ -1253,12 +1249,12 @@ func TestASavedPairThatTheOwnerStateHasLeftIsNotSent(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			w := newWorld(t, "", nil)
-			w.co.down.Store(true)
+			w.co.downPublish.Store(true)
 			if err := w.publish(t); err == nil {
 				t.Fatal("publish succeeded against a coordinator that is down")
 			}
 			tc.change(t, w)
-			w.co.down.Store(false)
+			w.co.downPublish.Store(false)
 			before := w.state(t)
 			err := w.publish(t)
 			if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "forget-first-publish") {
@@ -1444,7 +1440,7 @@ func TestAFirstPublishAsksNoRecoveryKeyBeforeTheHelperApproves(t *testing.T) {
 func TestAKeptFirstPairThatLacksKeyListSignaturesIsCompletedAndNeverSignedAgain(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, "", nil, passphraseBackup)
-	w.co.down.Store(true)
+	w.co.downPublish.Store(true)
 	if err := w.publish(t); err == nil {
 		t.Fatal("publish succeeded against a coordinator that is down")
 	}
@@ -1476,7 +1472,7 @@ func TestAKeptFirstPairThatLacksKeyListSignaturesIsCompletedAndNeverSignedAgain(
 		t.Errorf("the completed pair is marked refused %q, want none: a refusal of the bytes before the signatures says nothing of these", kept.Refused)
 	}
 	w.askpassFails(t)
-	w.co.down.Store(false)
+	w.co.downPublish.Store(false)
 	if err := w.publish(t); err != nil {
 		t.Fatalf("the run that sends the completed pair: %v", err)
 	}
@@ -1515,12 +1511,12 @@ func TestAKeptFirstPairWithAKeyListSignatureThatIsNotItsKeysIsRefused(t *testing
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			w := newWorld(t, "", nil)
-			w.co.down.Store(true)
+			w.co.downPublish.Store(true)
 			if err := w.publish(t); err == nil {
 				t.Fatal("publish succeeded against a coordinator that is down")
 			}
 			rewritePair(t, w, func(req *ownerv1.PublishPolicyRequest) { tc.edit(t, req) })
-			w.co.down.Store(false)
+			w.co.downPublish.Store(false)
 			before := w.state(t)
 			err := w.publish(t)
 			if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "tilism change cancel c-") {

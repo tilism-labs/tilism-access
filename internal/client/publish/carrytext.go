@@ -35,17 +35,21 @@ func carryHeadlines(change bundle.CarryChange, plan bundle.Plan, signers map[str
 	return h.lines(), nil
 }
 
-// headlines are the [carryHeadlines] of the carry, and none for a nil carry. Nothing is kept here, because nothing signs the
-// carry again yet, and a keep that said yes would hide the lapse from the owner.
+// headlines are the [carryHeadlines] of the carry, and none for a nil carry. An item is headlined unless a signed record
+// carries its target, and while the keep is off ([Publisher.keepsCarry]) every lapse is headlined.
 func (c *carry) headlines() ([]string, error) {
 	if c == nil {
 		return nil, nil
+	}
+	keep, err := c.targetKeep()
+	if err != nil {
+		return nil, err
 	}
 	signers := make(map[string][]ssh.PublicKey, len(c.records))
 	for _, rec := range c.records {
 		signers[rec.ID] = rec.Signers
 	}
-	return carryHeadlines(c.change, c.plan, signers, func(string, bool, int) bool { return false })
+	return carryHeadlines(c.change, c.plan, signers, keep)
 }
 
 type headliner struct {

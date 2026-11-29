@@ -1,6 +1,7 @@
 package keys
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -59,6 +60,44 @@ func TestLoadReadsOneJSONValueAndNothingAfterIt(t *testing.T) {
 				t.Errorf("Load = %v, want the state", err)
 			case tc.wantText != "" && (err == nil || !strings.Contains(err.Error(), tc.wantText)):
 				t.Errorf("Load = %v, want an error saying %q", err, tc.wantText)
+			}
+		})
+	}
+}
+
+func recoveryIndex(dropsVersion, publishVersion int) string {
+	h := func(c string) string { return `"sha256:` + strings.Repeat(c, 64) + `"` }
+	return fmt.Sprintf(`{"version":1,"recovery":{"drops":{"version":%d,"hash":%s,"keylist":%s,"signed":true},"publish":{"version":%d,"hash":%s,"keylist":%s}}}`,
+		dropsVersion, h("a"), h("b"), publishVersion, h("c"), h("d"))
+}
+
+func TestLoadRefusesAStateThatThisTilismDoesNotRead(t *testing.T) {
+	tests := []struct {
+		name     string
+		content  string
+		wantText string
+	}{
+		{"a head with a threshold", `{"version":1,"head":{"version":1,"hash":"sha256:00","threshold":1}}`, ""},
+		{"a head with no threshold", `{"version":1,"head":{"version":1,"hash":"sha256:00"}}`, "a head with no threshold"},
+		{"signed drops and a publish above them", recoveryIndex(3, 4), ""},
+		{"a recovery publish at its drops' version", recoveryIndex(3, 3), "not above the signed drops"},
+		{"drops at version 1", recoveryIndex(1, 4), "the version is 1"},
+		{"a policy that is not named by a hash", strings.Replace(recoveryIndex(3, 4), strings.Repeat("a", 64), "zz", 1), "not named by a hash"},
+		{"a grants server that is not a host name", strings.Replace(recoveryIndex(3, 4), `"signed":true`,
+			`"grants":[{"server":"not a host","hash":"sha256:`+strings.Repeat("e", 64)+`"}],"signed":true`, 1), "not a host name"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, localstate.StateFile), []byte(tc.content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := Load(dir)
+			switch {
+			case tc.wantText == "" && err != nil:
+				t.Errorf("Load = %v, want the state", err)
+			case tc.wantText != "" && (err == nil || !strings.Contains(err.Error(), tc.wantText)):
+				t.Errorf("Load = %v, want %s", err, tc.wantText)
 			}
 		})
 	}

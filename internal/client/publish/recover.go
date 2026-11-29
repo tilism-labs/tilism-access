@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -110,7 +111,7 @@ func (p Publisher) Recover(ctx context.Context, in machine.SetupInput) error {
 func (p Publisher) askAgain(err error) error {
 	clearErr := p.Admin.LockedState(func(paths localstate.Paths, s *keys.State) error {
 		s.ClearRecoveryLost()
-		return keys.Save(paths.Owner, *s)
+		return keys.Saved(p.Admin.Err, keys.Save(paths.Owner, *s))
 	})
 	if clearErr != nil {
 		return fmt.Errorf("%w. The recovery is not finished, and the device that you chose as lost could not be forgotten, so the rerun of tilism init --recover with the same flags holds to it: %w", err, clearErr)
@@ -143,7 +144,7 @@ func (p Publisher) recoverUnderLock(ctx context.Context, in machine.SetupInput, 
 	if err != nil {
 		return recoveryPlan{}, err
 	}
-	if err := forgetStaleRecord(in.Paths, have); err != nil {
+	if err := forgetStaleRecord(p.Admin.Err, in.Paths, have); err != nil {
 		return recoveryPlan{}, err
 	}
 	// The mode is marked only now, so that a refusal above leaves the mode as it was.
@@ -161,7 +162,7 @@ func (p Publisher) recoverUnderLock(ctx context.Context, in machine.SetupInput, 
 // forgetStaleRecord clears the lost-key record of have unless the owner mode is started, because only a recovery that is still
 // running owns a record. The clear is saved before the mode is marked started, so that no crash leaves a started mode with a
 // stale record.
-func forgetStaleRecord(paths localstate.Paths, have keys.State) error {
+func forgetStaleRecord(w io.Writer, paths localstate.Paths, have keys.State) error {
 	if len(have.RecoveryLost) == 0 {
 		return nil
 	}
@@ -173,7 +174,7 @@ func forgetStaleRecord(paths localstate.Paths, have keys.State) error {
 		return nil
 	}
 	have.ClearRecoveryLost()
-	return keys.Save(paths.Owner, have)
+	return keys.Saved(w, keys.Save(paths.Owner, have))
 }
 
 // setUpFromBackup is the first part of a recovery. The state is written in an order that a rerun repairs, and the mode is
@@ -202,7 +203,7 @@ func (p Publisher) setUpFromBackup(ctx context.Context, paths localstate.Paths, 
 	if err := s.Follow(head.Doc(), head.Bytes()); err != nil {
 		return err
 	}
-	if err := keys.Save(paths.Owner, s); err != nil {
+	if err := keys.Saved(p.Admin.Err, keys.Save(paths.Owner, s)); err != nil {
 		return err
 	}
 	say(a.Out, "This device is set up from your backup key %s, at policy version %d.\n", admin.Label, head.Doc().Version)
@@ -256,7 +257,7 @@ func (p Publisher) surveyHead(ctx context.Context, paths localstate.Paths, backu
 	if err := s.MarkRemoving(stale...); err != nil {
 		return recoveryPlan{}, err
 	}
-	if err := keys.Save(paths.Owner, s); err != nil {
+	if err := keys.Saved(p.Admin.Err, keys.Save(paths.Owner, s)); err != nil {
 		return recoveryPlan{}, err
 	}
 	plan := recoveryPlan{publish: s.ReadKeyStaged || len(stale) > 0}
@@ -421,7 +422,7 @@ func (p Publisher) recovered(ctx context.Context, in machine.SetupInput) error {
 		return err
 	}
 	s.ClearRecoveryLost()
-	if err := keys.Save(in.Paths.Owner, s); err != nil {
+	if err := keys.Saved(p.Admin.Err, keys.Save(in.Paths.Owner, s)); err != nil {
 		return err
 	}
 	out := p.Admin.Out

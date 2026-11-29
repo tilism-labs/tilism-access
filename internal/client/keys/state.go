@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -75,7 +76,11 @@ type State struct {
 	Removing []string `json:"removing,omitempty"`
 	// RecoveryLost is the key lines of the admin keys that the owner chose as lost in `init --recover`, kept until that recovery
 	// is done. A rerun whose head no longer holds the chosen key knows its revoke landed and asks nothing more.
-	RecoveryLost []string `json:"recovery_lost,omitempty"`
+	RecoveryLost []string  `json:"recovery_lost,omitempty"`
+	Recovery     *Recovery `json:"recovery,omitempty"`
+	// RecoveryKept is the IDs of the drops' records, which are written in the same write as the signed drops and outlive the
+	// record. A record whose ID is kept is never signed or carried again.
+	RecoveryKept []string `json:"recovery_kept,omitempty"`
 }
 
 // Head is a document that the coordination service accepted, a policy or a server's grants document: its version and its
@@ -83,13 +88,13 @@ type State struct {
 type Head struct {
 	Version uint64 `json:"version"`
 	Hash    string `json:"hash"`
-	// Threshold is the policy's admin threshold, or 0 for a head that was recorded before the threshold could change.
-	Threshold uint64 `json:"threshold,omitempty"`
+	// Threshold is the policy's admin threshold, which is at least 1 in every policy; [Load] refuses a head without one.
+	Threshold uint64 `json:"threshold"`
 }
 
-// headThreshold is the admin threshold of the head policy. A head recorded without one is a first threshold.
+// headThreshold is the admin threshold of the head policy, or the first threshold when there is no head yet.
 func (s *State) headThreshold() uint64 {
-	if s.Head == nil || s.Head.Threshold == 0 {
+	if s.Head == nil {
 		return FirstThreshold
 	}
 	return s.Head.Threshold
@@ -211,17 +216,65 @@ func Load(dir string) (State, error) {
 	if s.Version > stateVersion {
 		return State{}, ErrNewerState
 	}
+	if err := s.validate(); err != nil {
+		return State{}, fmt.Errorf("keys: %s is not a state this tilism reads: %w", localstate.StateFile, err)
+	}
 	return s, nil
 }
 
-// Save writes s to the owner state in dir, atomically. The caller holds the owner lock.
+// validate holds s to the rules of a state that this tilism reads and writes. [Load] runs it on what it reads and [Save] on
+// what it writes, so that no state is saved that no load reads.
+func (s State) validate() error {
+	if s.Head != nil && s.Head.Threshold == 0 {
+		return errors.New("it holds a head with no threshold")
+	}
+	if err := s.validateRecovery(); err != nil {
+		return fmt.Errorf("it holds a recovery record that this tilism does not read: %w", err)
+	}
+	return nil
+}
+
+func (s State) validateToSave() error {
+	if err := s.validate(); err != nil {
+		return fmt.Errorf("keys: the state breaks its own rules, so nothing was saved: %w", err)
+	}
+	return nil
+}
+
+// ErrNotSwept is wrapped by the error of a [Save] that committed the state but could not delete every file of the recovery
+// record that the state no longer names. The state holds everything saved, so a caller goes on as after a nil and says the
+// error after the step's own outcome ([Saved]).
+var ErrNotSwept = errors.New("keys: the state was saved, and some files of the recovery record that it no longer names are still on disk")
+
+// Saved is the error of a [Save] for a step that goes on once the state is on disk. An error that wraps [ErrNotSwept] is said on
+// w and Saved returns nil; any other error is returned.
+func Saved(w io.Writer, err error) error {
+	if errors.Is(err, ErrNotSwept) {
+		_, _ = fmt.Fprintf(w, "%v\nThe next command that saves the owner state tries to delete them again.\n", err)
+		return nil
+	}
+	return err
+}
+
+// Save writes s to the owner state in dir, atomically, and then deletes the files of the recovery record that s does not name.
+// The caller holds the owner lock. It refuses an s that [State.validate] refuses before it writes, and a sweep that fails
+// leaves the state saved with an error that wraps [ErrNotSwept].
 func Save(dir string, s State) error {
+	if err := s.validateToSave(); err != nil {
+		return err
+	}
 	s.Version = stateVersion
 	raw, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
 		return fmt.Errorf("keys: %w", err)
 	}
-	return localstate.WriteFile(filepath.Join(dir, localstate.StateFile), append(raw, '\n'))
+	if err := localstate.WriteFile(filepath.Join(dir, localstate.StateFile), append(raw, '\n')); err != nil {
+		return err
+	}
+	if err := sweepRecovery(dir, s); err != nil {
+		return fmt.Errorf("%w: %w", ErrNotSwept, err)
+	}
+	return nil
 }
 
 // Accepted records that the coordination service took doc, whose canonical bytes are raw, as the policy head. What it

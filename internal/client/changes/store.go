@@ -13,6 +13,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
 	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
 	"github.com/tilism-labs/tilism-access/pkg/proto/wire"
 )
@@ -36,12 +37,17 @@ type envelope struct {
 	V       int             `json:"v"`
 	Pair    json.RawMessage `json:"pair"`
 	Grants  json.RawMessage `json:"grants"`
+	Records json.RawMessage `json:"records,omitempty"`
 	Refused Refusal         `json:"refused,omitempty"`
 }
 
 type entry struct {
 	Server  string          `json:"server"`
 	Request json.RawMessage `json:"request"`
+}
+
+type recordEntry struct {
+	Entry json.RawMessage `json:"entry"`
 }
 
 // Read reads the change that file keeps, and a missing file is [fs.ErrNotExist]. It reads at most [MaxBytes] and refuses
@@ -144,7 +150,7 @@ func checkKeys(raw []byte, allowed ...string) error {
 // decodeEnvelope reads the file of version 1 in raw. The entries are counted as they are split, so that more than
 // [MaxGrants] of them end the read before the first is decoded.
 func decodeEnvelope(ctx context.Context, raw []byte) (Change, error) {
-	if err := checkKeys(raw, "v", "pair", "grants", "refused"); err != nil {
+	if err := checkKeys(raw, "v", "pair", "grants", "records", "refused"); err != nil {
 		return Change{}, err
 	}
 	var env envelope
@@ -178,7 +184,40 @@ func decodeEnvelope(ctx context.Context, raw []byte) (Change, error) {
 		seen[g.Server] = true
 		grants = append(grants, g)
 	}
-	return Change{Pair: pair, Grants: grants, Refused: env.Refused}, nil
+	records, err := decodeRecords(ctx, env.Records)
+	if err != nil {
+		return Change{}, err
+	}
+	return Change{Pair: pair, Grants: grants, Records: records, Refused: env.Refused}, nil
+}
+
+func decodeRecords(ctx context.Context, array json.RawMessage) ([]Record, error) {
+	if len(array) == 0 || string(array) == "null" {
+		return nil, nil
+	}
+	var texts []json.RawMessage
+	if err := json.Unmarshal(array, &texts); err != nil {
+		return nil, fmt.Errorf("%w: records is not a list: %w", ErrFormat, err)
+	}
+	records := make([]Record, len(texts))
+	for i, text := range texts {
+		if err := checkKeys(text, "entry"); err != nil {
+			return nil, err
+		}
+		var r recordEntry
+		if err := json.Unmarshal(text, &r); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrFormat, err)
+		}
+		e := &commonv1.Entry{}
+		if err := wire.Codec().UnmarshalRead(ctx, bytes.NewReader(r.Entry), e); err != nil {
+			return nil, fmt.Errorf("%w: record %d: %w", ErrFormat, i, err)
+		}
+		if err := commonv1.ValidateEntry(e, commonv1.MaxRecordObject); err != nil {
+			return nil, fmt.Errorf("%w: record %d: %w", ErrFormat, i, err)
+		}
+		records[i] = Record{Entry: e}
+	}
+	return records, nil
 }
 
 // splitEntries splits the array of entries without decoding any of them, and stops at the entry after the [MaxGrants]th.
@@ -247,7 +286,11 @@ func encode(ctx context.Context, c Change, limit int64) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("changes: %w", err)
 	}
-	raw, err := json.Marshal(envelope{V: version, Pair: pair.Bytes(), Grants: grants, Refused: c.Refused})
+	records, err := encodeRecords(ctx, c.Records)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := json.Marshal(envelope{V: version, Pair: pair.Bytes(), Grants: grants, Records: records, Refused: c.Refused})
 	if err != nil {
 		return nil, fmt.Errorf("changes: %w", err)
 	}
@@ -258,6 +301,25 @@ func encode(ctx context.Context, c Change, limit int64) ([]byte, error) {
 		return nil, fmt.Errorf("the change would not be read back: %w", err)
 	}
 	return raw, nil
+}
+
+func encodeRecords(ctx context.Context, records []Record) (json.RawMessage, error) {
+	if len(records) == 0 {
+		return nil, nil
+	}
+	texts := make([]recordEntry, len(records))
+	for i, r := range records {
+		var buf bytes.Buffer
+		if err := wire.Codec().MarshalWrite(ctx, &buf, r.Entry); err != nil {
+			return nil, err
+		}
+		texts[i] = recordEntry{Entry: buf.Bytes()}
+	}
+	array, err := json.Marshal(texts)
+	if err != nil {
+		return nil, fmt.Errorf("changes: %w", err)
+	}
+	return array, nil
 }
 
 // Cancel removes the change that file keeps when its ID is id, the 32 digits that [ParseID] returns, and returns it. It

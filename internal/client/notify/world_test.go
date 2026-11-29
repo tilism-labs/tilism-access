@@ -148,7 +148,7 @@ func newWorld(t *testing.T, app bool, change func(*keys.State)) *world {
 		Keys: []keys.Key{{Label: "phone", Pub: keyLine(signertest.PublicKey()), Storage: signer.StorageSE, Kind: signer.StorageSE,
 			Signer: signer.Config{Kind: signer.KindExec, Cmd: []string{"--key", "admin"}, Pub: signertest.Pub()}}},
 		Tenant: tenant, CoordinatorURL: service.URL(), CoordinatorPin: service.Pin().String(),
-		Published: true, Head: &keys.Head{Version: headVersion, Hash: "sha256:" + strings.Repeat("ab", 32)},
+		Published: true, Head: &keys.Head{Version: headVersion, Hash: "sha256:" + strings.Repeat("ab", 32), Threshold: 1},
 	}
 	if app {
 		w.readPub = signertest.OtherPublicKey()

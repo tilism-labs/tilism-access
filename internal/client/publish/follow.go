@@ -105,7 +105,7 @@ func (p Publisher) followHead(ctx context.Context, paths localstate.Paths, servi
 	if err := s.Follow(head.Doc(), head.Bytes()); err != nil {
 		return policydoc.Parsed{}, nil, false, err
 	}
-	if err := keys.Save(paths.Owner, *s); err != nil {
+	if err := keys.Saved(p.Admin.Err, keys.Save(paths.Owner, *s)); err != nil {
 		return policydoc.Parsed{}, nil, false, fmt.Errorf("the owner state could not follow version %d, so nothing was signed: %w", head.Doc().Version, err)
 	}
 	return head, v, expired, nil

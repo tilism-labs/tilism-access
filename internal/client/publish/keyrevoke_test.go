@@ -498,6 +498,26 @@ func TestKeyRevokeWhoseMarkCannotBeSavedIsAnErrorAfterTheRecordAndPublishesNothi
 	}
 }
 
+func TestKeyRevokeWhoseSweepCannotDeleteAStaleRecordFileMarksTheKeyAndPublishes(t *testing.T) {
+	t.Parallel()
+	w := newKeyWorld(t, false)
+	w.setState(t, func(s *keys.State) {
+		s.Recovery = &keys.Recovery{Publish: &keys.RecordedPublish{Version: 2, Hash: "sha256:" + strings.Repeat("ab", 32), KeyList: "sha256:" + strings.Repeat("cd", 32)}}
+	})
+	if err := os.WriteFile(filepath.Join(w.paths.Owner, localstate.RecoveryDir), []byte("a file where the directory goes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.publisher().RevokeKey(t.Context(), "phone"); err != nil {
+		t.Fatalf("RevokeKey: %v", err)
+	}
+	if got, want := labelsOf(w.headDoc(t)), []string{"backup-1", "backup-2", "laptop"}; !slices.Equal(got, want) {
+		t.Errorf("the head holds the admin keys %v, want %v, the policy without the key", got, want)
+	}
+	if told := w.out.String(); !strings.Contains(told, "still on disk") {
+		t.Errorf("the owner was told %q, want that a file of the recovery record is still on disk", told)
+	}
+}
+
 func (w *world) serveKeyLists(t *testing.T, helper, phone bool) {
 	t.Helper()
 	first := w.co.requests[0].GetKeylist()

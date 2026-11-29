@@ -299,8 +299,15 @@ func Unimplemented(err error) bool { return connect.CodeOf(err) == connect.CodeU
 
 // RefusedToken is err, the service's refusal of the call token that signs what, with what the owner can do about it. kept
 // says what stays on this device and how to send it again.
-func RefusedToken(what, kept string, err error) error {
-	return fmt.Errorf("the coordination service refused the call token that signs %s. Check that this device's clock is right and that this device's account token is the one from your account's page. %s: %w", what, kept, err)
+func RefusedToken(what, kept string, err error) error { return refusedToken("call", what, kept, err) }
+
+// RefusedReadToken is [RefusedToken] for a read token, so that the line names the token that the service refused.
+func RefusedReadToken(what, kept string, err error) error {
+	return refusedToken("read", what, kept, err)
+}
+
+func refusedToken(kind, what, kept string, err error) error {
+	return fmt.Errorf("the coordination service refused the %s token that signs %s. Check that this device's clock is right and that this device's account token is the one from your account's page. %s: %w", kind, what, kept, err)
 }
 
 // tokenClient signs each request it sends. The unary JSON protocol sends the marshalled message as the whole body,

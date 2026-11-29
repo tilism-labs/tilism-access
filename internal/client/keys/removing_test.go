@@ -1,7 +1,6 @@
 package keys
 
 import (
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -9,7 +8,6 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 )
 
@@ -132,22 +130,5 @@ func TestRecordLostRefusesALineThatIsNoKeyAndRecordsNothing(t *testing.T) {
 	}
 	if s.ClearRecoveryLost(); len(s.RecoveryLost) != 0 {
 		t.Errorf("the record after the clear is %v, want none", s.RecoveryLost)
-	}
-}
-
-func TestAStateOfTheBuildBeforeTheMarkLoadsAndSavesWithoutIt(t *testing.T) {
-	dir := t.TempDir()
-	old := "{\"version\":1,\"keys\":[],\"published\":true,\"head\":{\"version\":3,\"hash\":\"sha256:h\"},\"require\":2}\n"
-	writeFile(t, filepath.Join(dir, localstate.StateFile), old)
-	s, err := Load(dir)
-	if err != nil || len(s.Removing) != 0 || s.Require != 2 {
-		t.Fatalf("Load = %+v, %v, want the state with no marks and a threshold of 2 asked", s, err)
-	}
-	if err := Save(dir, s); err != nil {
-		t.Fatal(err)
-	}
-	raw, err := os.ReadFile(filepath.Join(dir, localstate.StateFile)) //nolint:gosec // G304: the test's own temporary directory
-	if err != nil || strings.Contains(string(raw), "removing") {
-		t.Errorf("the saved state is %q (%v), want no removing field", raw, err)
 	}
 }

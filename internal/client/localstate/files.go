@@ -114,6 +114,46 @@ func ReadFile(path string, limit int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	return readLimited(f, path, limit)
+}
+
+var ErrNotRegular = errors.New("the file is a link or not a regular file")
+
+// ReadRegularFile is [ReadFile] for a regular file that no link was followed to, opened with O_NOFOLLOW so a swapped-in link is
+// never read through and O_NONBLOCK so a planted pipe is refused, not waited on. It refuses a link or a file that is not a
+// regular file with [ErrNotRegular].
+func ReadRegularFile(path string, limit int64) ([]byte, error) {
+	f, err := openNoFollow(path)
+	if errors.Is(err, errLink) {
+		return nil, fmt.Errorf("localstate: %s: %w", path, ErrNotRegular)
+	}
+	if err != nil {
+		return nil, err
+	}
+	fi, err := f.Stat()
+	if err == nil && !fi.Mode().IsRegular() {
+		err = fmt.Errorf("localstate: %s: %w", path, ErrNotRegular)
+	}
+	if err != nil {
+		return nil, errors.Join(err, f.Close())
+	}
+	return readLimited(f, path, limit)
+}
+
+var errLink = errors.New("the file is a link")
+
+// openNoFollow opens path for reading, refusing a link with [errLink], with O_NONBLOCK so that a planted pipe can't hang the
+// open. Its callers judge the open file.
+func openNoFollow(path string) (*os.File, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0) //nolint:gosec // G304: the caller names the path
+	// O_NOFOLLOW on a link fails with ELOOP, or with EMLINK on FreeBSD.
+	if errors.Is(err, syscall.ELOOP) || errors.Is(err, syscall.EMLINK) {
+		return nil, errLink
+	}
+	return f, err
+}
+
+func readLimited(f *os.File, path string, limit int64) ([]byte, error) {
 	raw, err := io.ReadAll(io.LimitReader(f, limit+1))
 	if err = errors.Join(err, f.Close()); err != nil {
 		return nil, fmt.Errorf("localstate: read %s: %w", path, err)

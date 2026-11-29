@@ -21,8 +21,8 @@ func TestPublishJSONMatchesTheExamplesOfJSONMd(t *testing.T) {
 	backup2 := keys.StagedChange{ID: "k-f25aaa477c7bab897cdcead8169a739d", Kind: keys.KindKeyAdd, Label: "backup-2"}
 	phone := keys.StagedChange{ID: "k-99d5b900d0abe2713dd4e786b21befa5", Kind: keys.KindKeyAdd, Label: "phone"}
 	threshold := keys.StagedChange{ID: "t-2", Kind: keys.KindThreshold, Threshold: 2}
-	v14 := &keys.Head{Version: 14, Hash: "sha256:187c698c306756806c09c7fb8241db4d7b60ddbb9c7a718946ab1e9d55f31526"}
-	v1 := &keys.Head{Version: 1, Hash: "sha256:bb2959bd3ddce640f5fbfa76b01132d7e0b0f50f95c7bfef24ec17fdc3614e7e"}
+	v14 := &keys.Head{Version: 14, Hash: "sha256:187c698c306756806c09c7fb8241db4d7b60ddbb9c7a718946ab1e9d55f31526", Threshold: 1}
+	v1 := &keys.Head{Version: 1, Hash: "sha256:bb2959bd3ddce640f5fbfa76b01132d7e0b0f50f95c7bfef24ec17fdc3614e7e", Threshold: 1}
 	tests := []struct {
 		name    string
 		result  publish.AppResult

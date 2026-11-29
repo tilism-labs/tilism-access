@@ -10,6 +10,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/recoverykey"
 	"github.com/tilism-labs/tilism-access/internal/signer"
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
@@ -83,9 +84,9 @@ func (a Admin) recoveryKeys(ctx context.Context, in *bufio.Reader, dir string, s
 // ([recoverykey.Check]) before the key is designated, and returns the key that both hold. Otherwise a file could sign the key
 // list and then be refused on the day that it is needed.
 func (a Admin) checkRecoveryFile(path string) (ssh.PublicKey, error) {
-	raw, err := readRegular(path, MaxKeyFile)
+	raw, err := localstate.ReadRegularFile(path, MaxKeyFile)
 	if err != nil {
-		return nil, fmt.Errorf("the recovery key file %s: %w. Move it away, and run %s again to make a new one", path, err, a.command)
+		return nil, fmt.Errorf("the recovery key file: %w. Move it away, and run %s again to make a new one", err, a.command)
 	}
 	defer clear(raw)
 	pubRaw, _, err := readPublicFile(path + ".pub")

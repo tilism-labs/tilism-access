@@ -5,13 +5,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 
 	"golang.org/x/crypto/ssh"
 
@@ -28,42 +26,14 @@ const recoverCommand = "tilism init --recover"
 
 const recoveringLabel = "backup"
 
-var errNotRegular = errors.New("it is not a regular file")
-
-// readRegular reads the regular file at path, of at most limit bytes, and refuses a link or any other kind of file with
-// [errNotRegular] and a larger one with [localstate.ErrTooLarge]. The file is opened without following a link and judged on
-// the open handle, so that no swap can come between the judgement and the read.
-func readRegular(path string, limit int64) ([]byte, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) //nolint:gosec // G304: the file the person named, and the file in the owner state directory that a copy of it is kept as
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = f.Close() }()
-	fi, err := f.Stat()
-	if err != nil {
-		return nil, fmt.Errorf("keys: %w", err)
-	}
-	if !fi.Mode().IsRegular() {
-		return nil, errNotRegular
-	}
-	raw, err := io.ReadAll(io.LimitReader(f, limit+1))
-	switch {
-	case err != nil:
-		return nil, fmt.Errorf("keys: %w", err)
-	case int64(len(raw)) > limit:
-		return nil, localstate.ErrTooLarge
-	}
-	return raw, nil
-}
-
 // RecoveryKey is the recovery key that file and file+".pub" hold, which a device with no state recovers an account from. A plain
 // file is never accepted as an admin key, and the key signs a check that proves what the file opens to is the key that its
 // public file and its header name.
 func (a Admin) RecoveryKey(ctx context.Context, file string) (Key, error) {
 	a.command = recoverCommand
-	raw, err := readRegular(file, MaxKeyFile)
+	raw, err := localstate.ReadRegularFile(file, MaxKeyFile)
 	if err != nil {
-		return Key{}, fmt.Errorf("the key file %s: %w. Run %s again with the file of your recovery key", file, err, a.command)
+		return Key{}, fmt.Errorf("the key file: %w. Run %s again with the file of your recovery key", err, a.command)
 	}
 	defer clear(raw)
 	pubRaw, pub, err := readPublicFile(file + ".pub")
@@ -102,9 +72,9 @@ func (a Admin) checkBackupFile(file string, raw, pubRaw []byte, pub ssh.PublicKe
 
 // readPublicFile reads path, a regular file that is no link, and returns its bytes and its 1 public key.
 func readPublicFile(path string) ([]byte, ssh.PublicKey, error) {
-	raw, err := readRegular(path, names.MaxKeyLine+2)
+	raw, err := localstate.ReadRegularFile(path, names.MaxKeyLine+2)
 	if err != nil {
-		return nil, nil, fmt.Errorf("the public key file %s: %w", path, err)
+		return nil, nil, fmt.Errorf("the public key file: %w", err)
 	}
 	pub, err := parseKeyLine(raw, path)
 	return raw, pub, err
@@ -173,8 +143,8 @@ func backupKindOf(k Key) string {
 // so a file swapped since the check is refused and never copied. The caller clears priv.
 func (a Admin) recoveryFiles(k Key) (priv, pub []byte, err error) {
 	file := k.Signer.Path
-	if priv, err = readRegular(file, MaxKeyFile); err != nil {
-		return nil, nil, fmt.Errorf("the recovery key's file %s: %w", file, err)
+	if priv, err = localstate.ReadRegularFile(file, MaxKeyFile); err != nil {
+		return nil, nil, fmt.Errorf("the recovery key's file: %w", err)
 	}
 	pub, got, err := readPublicFile(file + ".pub")
 	switch {
@@ -195,12 +165,12 @@ func (a Admin) recoveryFiles(k Key) (priv, pub []byte, err error) {
 // keepCopy makes dst hold raw, which is at most limit bytes, and leaves a dst that already holds raw. Any other dst is
 // refused and never replaced, because it is a key that this device holds.
 func keepCopy(dst string, raw []byte, limit int64) error {
-	have, err := readRegular(dst, limit)
+	have, err := localstate.ReadRegularFile(dst, limit)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return localstate.WriteFile(dst, raw)
 	case err != nil:
-		return fmt.Errorf("%s is there and can't be used: %w. Move it away and run %s again", dst, err, recoverCommand)
+		return fmt.Errorf("a key file that is already there can't be used: %w. Move it away and run %s again", err, recoverCommand)
 	case !bytes.Equal(have, raw):
 		clear(have)
 		return fmt.Errorf("%s is there, and it is not the key of the file that you gave. Move it away, or use another state directory (tilism --state DIR), and run %s again", dst, recoverCommand)

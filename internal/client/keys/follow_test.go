@@ -25,7 +25,7 @@ func TestFollowKeepsTheKeyWhoseFIDOTwinTheHeadHolds(t *testing.T) {
 		t.Fatal(err)
 	}
 	own := Key{Label: "laptop", Pub: keyLine(plain), Storage: "software", Kind: "software", Signer: signer.Config{Kind: signer.KindExec, Cmd: []string{"helper"}}}
-	s := State{Keys: []Key{own}, Published: true, Head: &Head{Version: 1}}
+	s := State{Keys: []Key{own}, Published: true, Head: &Head{Version: 1, Threshold: 1}}
 	head := policydoc.Doc{Version: 2, AdminThreshold: 1, AdminKeys: policydoc.NewList(policydoc.AdminKey{Key: keyLine(sk.PublicKey()), Label: "laptop", Kind: "software"})}
 	if err := s.Follow(head, []byte("the head")); err != nil {
 		t.Fatal(err)
