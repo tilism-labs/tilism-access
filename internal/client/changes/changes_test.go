@@ -71,6 +71,26 @@ func TestAChangeIsKeptAndReadBack(t *testing.T) {
 	if err != nil || !proto.Equal(legacy.Pair, want.Pair) || len(legacy.Grants) != 0 {
 		t.Errorf("Read of a bare pair = %+v, %v, want the pair and no grants document", legacy, err)
 	}
+	if got.Refused != NotRefused || strings.Contains(string(raw), "refused") || legacy.Refused != NotRefused {
+		t.Errorf("a change that no refusal reached reads as refused %q, and its file says %s, want no refusal and no key for one, so that a file of an earlier build reads the same", got.Refused, raw)
+	}
+}
+
+func TestARefusalIsKeptWithTheChangeItBelongsTo(t *testing.T) {
+	for _, refused := range []Refusal{RefusedFinal, RefusedRetrying} {
+		t.Run(string(refused), func(t *testing.T) {
+			want := changeOf("web1")
+			want.Refused = refused
+			raw, err := Encode(t.Context(), want)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := Read(t.Context(), writeFile(t, string(raw)))
+			if err != nil || got.Refused != refused {
+				t.Fatalf("Read = %q, %v, want the refusal %q", got.Refused, err, refused)
+			}
+		})
+	}
 }
 
 // The entries of the too-many-entries row would each fail their validation, so the row holds that the count is refused
@@ -91,6 +111,7 @@ func TestReadRefusesWhatItDoesNotRead(t *testing.T) {
 		{"a key that the layout does not name", file("1", `"extra":1,`, "[]"), ErrFormat},
 		{"a key of the layout in another case", `{"v":1,"Pair":` + pair + `,"grants":[]}`, ErrFormat},
 		{"a key of the layout twice", file("1", `"v":1,`, "[]"), ErrFormat},
+		{"a word for a refusal that it does not write", file("1", `"refused":"maybe",`, "[]"), ErrFormat},
 		{"a key of an entry in another case", file("1", "", `[{"Server":"web1","request":`+good+`}]`), ErrFormat},
 		{"no JSON", `{"v":1`, ErrFormat},
 		{"no pair", `{"v":1,"grants":[]}`, ErrFormat},

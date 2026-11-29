@@ -96,3 +96,19 @@ func TestTheHostsRecordSavesOnlyForTheReaderThatHoldsIt(t *testing.T) {
 		return recordStore{s.Follower(), s}
 	})
 }
+
+func TestASaveComparesTheFileThatIsThereAndNotTheOneTheStoreLastSaw(t *testing.T) {
+	e := newEnv(t)
+	head := policydoc.Signed{Doc: []byte("document"), Sigs: [][]byte{[]byte("signature")}}
+	saved := policydoc.Saved{Anchor: recordAnchor, Version: 5, Signed: head, Signers: []string{"ssh-ed25519 CCCC"}}
+	e.must(e.store.putFollower(t.Context(), saved))
+	other := policydoc.Anchor{Keys: recordAnchor.Keys, Threshold: recordAnchor.Threshold, Version: recordAnchor.Version + 1, Hash: "sha256:" + strings.Repeat("b", 64)}
+	e.must(e.open().putFollower(t.Context(), policydoc.Saved{Anchor: other}))
+	before := string(e.read(followerName))
+	next := saved
+	next.Version, next.Signed.Doc = 6, []byte("next document")
+	if err := e.store.Follower().Save(t.Context(), 5, next); !errors.Is(err, policydoc.ErrChain) || string(e.read(followerName)) != before {
+		t.Errorf("Save over a record that another process replaced = %v, and the file is as it was: %v; want ErrChain and the file as it was",
+			err, string(e.read(followerName)) == before)
+	}
+}

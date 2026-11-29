@@ -45,6 +45,15 @@ func ListDroppedRecords(next Doc, dropped []bundle.DroppedKey, recs iter.Seq2[bu
 	return bundle.ListDroppedRecords(roleKeys(next), dropped, recs, clock, fn, skip)
 }
 
+// RetirementsFrom is [bundle.RetirementsFrom] under d's keys, by the projection that [CheckPolicyRecord] judges with. A
+// server of "" judges only the records of tenant scope, and a server's name judges the records of that server and of
+// tenant scope.
+func RetirementsFrom(d Doc, server string, recs iter.Seq2[bundle.Stored, error]) ([]bundle.Retirement, error) {
+	g := roleKeys(d)
+	g.Server = server
+	return bundle.RetirementsFrom(g, recs)
+}
+
 // CarryFor is what the carry reads of the change from head to next: the tenant, the keys that the change drops
 // ([DroppedSigningKeys]), and the projection of each policy that [CheckPolicyRecord] judges records with, which also holds
 // its admin_threshold.

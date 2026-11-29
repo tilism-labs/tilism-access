@@ -64,7 +64,11 @@ type syncd struct {
 	skipped     int
 	backlog     bool
 	waiting     bool
-	afterReport func()
+	// noDelegationSeen says that sync has logged, for the current coordinator, that it serves no host delegation, so
+	// that a v0.1 coordinator's answer to every GetPolicy is logged at Info once.
+	noDelegationSeen bool
+	afterReport      func()
+	roundStarted     func(time.Time)
 }
 
 // Run is sync until ctx ends, which is a clean exit. It returns an error only when it cannot start: the spool is not as
@@ -123,6 +127,9 @@ func (s *syncd) loop(ctx context.Context, w *watch) {
 			return
 		}
 		last = time.Now()
+		if s.roundStarted != nil {
+			s.roundStarted(last)
+		}
 		e, err := s.round(ctx, w)
 		if ctx.Err() != nil {
 			return
@@ -248,6 +255,7 @@ func (s *syncd) round(ctx context.Context, w *watch) (end, error) {
 	b.after = s.resume(a)
 	e, ferr := s.fetch(fctx, api, a, hold, b)
 	wasWoken := woken()
+	s.policy(ctx, api, b)
 	n, err := s.deliver(ctx, b)
 	s.settle(b, n, a.nonce)
 	s.keepAfter(a, b, e == endCap && ferr == nil && err == nil)

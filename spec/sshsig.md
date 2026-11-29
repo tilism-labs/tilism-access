@@ -205,7 +205,7 @@ The table lists every namespace in which a tilism component signs or verifies, a
 | `tlmaccess-release` | a release's `SHA256SUMS` | the release key pinned in the binary that checks it | the release process, outside this specification |
 | `tlmaccess-agent-invite-approval` | reserved, never signed: the publish that adds an agent's key is its invite's approval | none, and a verifier refuses every signature in it | `agentdoc.md` |
 
-The texts `tlmaccess-invite-seal-v1`, the HPKE `info` of the seal, and `tlmaccess-pairing-code-v1`, the prefix of the retired v0.1 pairing code's hash, are no namespaces (`agentdoc.md`). Nor are `tlmaccess-sas-code-v1`, `tlmaccess-sas-commit-v1`, `tlmaccess-sas-confirm-v1` and `tlmaccess-device-anchor-v1`, the labels of the pairing code, the commitment, the confirmation code and a device token's anchor check (`pairing.md`). No namespace or other label may take any of them.
+The text `tlmaccess-invite-seal-v1`, the HPKE `info` of the seal, is no namespace (`agentdoc.md`). Nor are `tlmaccess-sas-code-v1`, `tlmaccess-sas-commit-v1`, `tlmaccess-sas-confirm-v1` and `tlmaccess-device-anchor-v1`, the labels of the pairing code, the commitment, the confirmation code and a device token's anchor check (`pairing.md`). No namespace or other label may take any of them.
 
 A verifier of a signed document MUST pick the type of the document from the namespace the signature was verified in, and never from anything the document says. (no vector: the case in the bundle family named grants-refuse-unknown-namespace covers it, and this file's corpus is the sshsig family) A namespace that the document parser has no document type for is refused as `UnknownNamespace`, which is a refusal of the document layer and not of SSHSIG.
 

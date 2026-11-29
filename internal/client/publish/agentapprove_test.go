@@ -112,9 +112,15 @@ func TestAgentApproveVerifiesTheInviteUnderItsOwnHead(t *testing.T) {
 		{name: "an invite of another tenant that an admin key of the head signed", is: bundle.ErrScope, serve: func(t *testing.T, w *inviteWorld) {
 			inviteKey, _ := ed25519Signer(t)
 			now := uint64(w.clock.Now().Unix()) //nolint:gosec // G115: the test clock is after 1970
+			inviteID := strings.Repeat("ab", 16)
+			commit, err := agentdoc.Commitment(agentdoc.FlowAgentInvite, otherTenant, inviteID, bytes.Repeat([]byte{1}, agentdoc.NonceSize), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
 			inv := agentdoc.Invite{
-				Agent: inviteAgent, Expires: now + uint64(join.InviteLife/time.Second), InviteID: strings.Repeat("ab", 16),
+				Agent: inviteAgent, Expires: now + uint64(join.InviteLife/time.Second), InviteID: inviteID,
 				InviteKey: keyLine(inviteKey.PublicKey()), Tenant: otherTenant, TS: now,
+				Commits: canon.NewList(agentdoc.CommitEntry{Commit: commit, Device: "phone"}),
 			}
 			doc, err := canon.Encode(inv)
 			if err != nil {

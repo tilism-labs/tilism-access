@@ -1,20 +1,29 @@
 package publish
 
 import (
+	"bytes"
+	"crypto/ecdsa"
 	"errors"
 	"io"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
+	"time"
+
+	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/policy"
+	"github.com/tilism-labs/tilism-access/internal/signer"
 	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 )
 
 func (w *world) publishApp(t *testing.T, change string) (AppResult, error) {
@@ -118,18 +127,23 @@ func TestPublishAppSignsNothingBeforeItEndsAtOtherChangesOrAnUnknownID(t *testin
 		change func(w *world, t *testing.T) string
 		wait   string
 		err    error
+		renew  bool
 	}{
-		{"a key beside a raised threshold", stagedKeyAndThreshold, func(w *world, t *testing.T) string { return w.changeIDOf(t, "tablet") }, WaitOtherChanges, nil},
-		{"a c- ID", stagedKeyAndThreshold, func(*world, *testing.T) string { return "c-0123456789abcdef0123456789abcdef" }, "", ErrNotStaged},
-		{"the k- ID of a key that is no longer staged", stagedKeyAndThreshold, func(*world, *testing.T) string { return stale }, "", ErrNotStaged},
-		{"any ID before the first publish, when nothing is staged", func(t *testing.T) *world { return newWorld(t, "", nil) }, func(*world, *testing.T) string { return stale }, "", ErrNotStaged},
+		{"a key beside a raised threshold", stagedKeyAndThreshold, func(w *world, t *testing.T) string { return w.changeIDOf(t, "tablet") }, WaitOtherChanges, nil, false},
+		{"a c- ID", stagedKeyAndThreshold, func(*world, *testing.T) string { return "c-0123456789abcdef0123456789abcdef" }, "", ErrNotStaged, false},
+		{"the k- ID of a key that is no longer staged", stagedKeyAndThreshold, func(*world, *testing.T) string { return stale }, "", ErrNotStaged, false},
+		{"any ID before the first publish, when nothing is staged", func(t *testing.T) *world { return newWorld(t, "", nil) }, func(*world, *testing.T) string { return stale }, "", ErrNotStaged, false},
+		{"a renewal while changes are staged", stagedKeyAndThreshold, func(*world, *testing.T) string { return "" }, WaitOtherChanges, nil, true},
+		{"a renewal before the first publish", func(t *testing.T) *world { return newWorld(t, "", nil) }, func(*world, *testing.T) string { return "" }, "", ErrNoHeadToRenew, true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			w := tc.world(t)
 			signed, held, state := len(w.asked(t)), files(t, filepath.Join(w.paths.Owner, "held")), files(t, w.paths.Owner)[localstate.StateFile]
-			res, err := w.publishApp(t, tc.change(w, t))
+			app := w.publisher()
+			app.Republish = tc.renew
+			res, err := app.PublishApp(t.Context(), tc.change(w, t))
 			if !errors.Is(err, tc.err) || res.Waiting != tc.wait || res.Policy != nil {
 				t.Errorf("publishApp = %+v, %v, want waiting %q, no policy and %v", res, err, tc.wait, tc.err)
 			}
@@ -169,6 +183,40 @@ func TestPublishAppPublishesTheOneNamedChange(t *testing.T) {
 	}
 	if got := w.signedSince(t, signed); !slices.Equal(got, []string{"sign-publish"}) {
 		t.Errorf("the helper was asked to sign %v, want 1 sign-publish", got)
+	}
+}
+
+func TestPublishAppRenewsTheHeadWithNothingElseChanged(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name  string
+		later time.Duration
+	}{
+		{"a head that is current", time.Hour},
+		{"a head that has lapsed", 2 * DefaultLife},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w := publishedWorld(t)
+			head := w.headDoc(t)
+			w.admin.Now = func() time.Time { return time.Now().Add(tc.later) }
+			w.co.now = w.admin.Now
+			signed := len(w.asked(t))
+			app := w.publisher()
+			app.Republish = true
+			res, err := app.PublishApp(t.Context(), "")
+			got, state := w.headDoc(t), w.state(t).Head
+			if err != nil || res.Waiting != "" || len(res.Changes) != 0 || res.Policy == nil || *res.Policy != *state || state.Version != head.Version+1 {
+				t.Fatalf("the renewal = %+v, %v with the head %+v, want version %d with no change and nothing awaited", res, err, state, head.Version+1)
+			}
+			if same, err := policy.Unchanged(head, got); err != nil || !same || got.Expires <= head.Expires {
+				t.Errorf("the renewed policy is unchanged from the head = %v (%v) and expires at %d against the head's %d, want nothing but a later expiry", same, err, got.Expires, head.Expires)
+			}
+			if asked := w.signedSince(t, signed); !slices.Equal(asked, []string{"sign-publish"}) || w.pending(t) {
+				t.Errorf("the helper was asked to sign %v and a pair is kept: %v, want 1 sign-publish and no pair", asked, w.pending(t))
+			}
+		})
 	}
 }
 
@@ -397,10 +445,102 @@ func TestPublishAppSendsAPairThatTheTerminalFormKept(t *testing.T) {
 	}
 }
 
-func TestAFirstPublishOfTheAppFormNeedsATerminalToday(t *testing.T) {
+func TestAFirstPublishOfTheAppFormNeedsATerminalOnlyWhenNoHelperShowsIt(t *testing.T) {
 	t.Parallel()
-	w := newWorld(t, "", nil)
-	if res, err := w.publishApp(t, ""); !errors.Is(err, ErrNeedsTerminal) || res.Policy != nil || w.pending(t) || len(w.asked(t)) != 0 {
-		t.Errorf("publishApp = %+v, %v, want %v with nothing signed or kept", res, err, ErrNeedsTerminal)
+	tests := []struct {
+		name    string
+		prepare func(t *testing.T, w *world)
+		wantErr error
+	}{
+		{name: "an exec helper that batches, which approves the pair before the recovery keys sign"},
+		{name: "a software key, which shows the owner nothing", prepare: withKeyOf(signer.KindFile), wantErr: ErrNeedsTerminal},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t, "", nil)
+			if tc.prepare != nil {
+				tc.prepare(t, w)
+			}
+			res, err := w.publishApp(t, "")
+			if tc.wantErr != nil {
+				if !errors.Is(err, tc.wantErr) || res.Policy != nil || w.pending(t) || len(w.asked(t)) != 0 || len(w.co.requests) != 0 {
+					t.Errorf("publishApp = %+v, %v, want %v with nothing signed, kept or sent", res, err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil || res.Policy == nil || res.Policy.Version != 1 || !slices.Equal(w.asked(t), firstAsked) || w.pending(t) {
+				t.Errorf("publishApp = %+v, %v, want version 1 published after %v and nothing kept", res, err, firstAsked)
+			}
+		})
+	}
+}
+
+// callOfTheApp is the iPhone app's side of a call: `--key admin` answers as the signertest helper, `--key read` as its other
+// key, and `--key recovery-1` and `--key recovery-2` as 2 keys of their own. It logs each request as its role and subcommand,
+// in order.
+type callOfTheApp struct {
+	mu     sync.Mutex
+	asked  []string
+	secret map[string]*ecdsa.PrivateKey
+}
+
+func (a *callOfTheApp) sign(argv []string, stdin []byte) (stdout, stderr []byte, status int, err error) {
+	role, args := argv[1], argv[2:]
+	a.mu.Lock()
+	a.asked = append(a.asked, role+" "+args[0])
+	a.mu.Unlock()
+	serve := signertest.Serve
+	switch role {
+	case "read":
+		serve = signertest.ServeOther
+	case "recovery-1", "recovery-2":
+		serve = signertest.ServeKey(a.secret[role])
+	}
+	var out, errOut bytes.Buffer
+	status = serve(args, bytes.NewReader(stdin), &out, &errOut)
+	return out.Bytes(), errOut.Bytes(), status, nil
+}
+
+func (a *callOfTheApp) signed() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.DeleteFunc(slices.Clone(a.asked), func(r string) bool {
+		return !strings.HasSuffix(r, " sign") && !strings.HasSuffix(r, " sign-first-publish")
+	})
+}
+
+func TestAFirstPublishInACallAsksTheAdminKeyBeforeTheRecoveryKeys(t *testing.T) {
+	t.Parallel()
+	app := &callOfTheApp{secret: map[string]*ecdsa.PrivateKey{"recovery-1": signertest.Key("the app's recovery-1"), "recovery-2": signertest.Key("the app's recovery-2")}}
+	line := func(k ssh.PublicKey) string { return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(k))) }
+	w := newWorld(t, "", func(s *keys.State) {
+		i := slices.IndexFunc(s.Keys, func(k keys.Key) bool { return k.Label == "mac" })
+		s.Keys[i].Signer = signer.Config{Kind: signer.KindExec, Cmd: []string{"--key", "admin"}, Pub: signertest.Pub()}
+		for j, role := range []string{"recovery-1", "recovery-2"} {
+			pub, err := ssh.NewPublicKey(&app.secret[role].PublicKey)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pin, err := signer.Pin(pub)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.Keys[2+j].Pub = line(pub)
+			s.Keys[2+j].Signer = signer.Config{Kind: signer.KindExec, Cmd: []string{"--key", role}, Pub: pin}
+		}
+		s.ReadKey, s.ReadKeyStore = line(signertest.OtherPublicKey()), "app"
+	}, func(o *worldOptions) {
+		o.coordinator = func(t *testing.T, anchor []ssh.PublicKey, _ ssh.PublicKey, verifier *sshsig.OpenSSHVerifier) *coordinatorFake {
+			return startCoordinator(t, anchor, signertest.OtherPublicKey(), verifier)
+		}
+	})
+	ctx := signer.WithCallbacks(t.Context(), app.sign, signertest.Check)
+	res, err := w.publisher().PublishApp(ctx, "")
+	if err != nil || res.Policy == nil || res.Policy.Version != 1 {
+		t.Fatalf("publishApp in a call = %+v, %v, want version 1 published", res, err)
+	}
+	if want := []string{"admin sign-first-publish", "recovery-1 sign", "recovery-2 sign", "read sign"}; !slices.Equal(app.signed(), want) {
+		t.Errorf("the app was asked to sign %v, want %v", app.signed(), want)
 	}
 }

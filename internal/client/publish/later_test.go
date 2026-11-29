@@ -220,6 +220,16 @@ func TestTheTerminalAsksBeforeASignatureOnlyWhenNoExecHelperShowsIt(t *testing.T
 			return w
 		}
 	}
+	firstWorld := func(prepares ...func(t *testing.T, w *world)) func(t *testing.T) *world {
+		return func(t *testing.T) *world {
+			t.Helper()
+			w := newWorld(t, "", nil)
+			for _, prepare := range prepares {
+				prepare(t, w)
+			}
+			return w
+		}
+	}
 	noBatch := func(t *testing.T, w *world) { w.helper.withoutBatches(t) }
 	noTerminal := func(_ *testing.T, w *world) { w.admin.Terminal = false }
 	const (
@@ -238,7 +248,10 @@ func TestTheTerminalAsksBeforeASignatureOnlyWhenNoExecHelperShowsIt(t *testing.T
 	}{
 		{"an exec helper that batches, for a later publish", later(), "", next, false, "", []string{"sign-publish"}},
 		{"an exec helper that batches, with no terminal", later(noTerminal), "y\n", next, false, "", []string{"sign-publish"}},
-		{"an exec helper that batches, for a first publish, whose recovery keys sign the key list", func(t *testing.T) *world { return newWorld(t, "", nil) }, "n\n", first, true, "not confirmed", nil},
+		{"an exec helper that batches, for a first publish, which it approves before any recovery key signs", firstWorld(), "", first, false, "", []string{"sign-first-publish"}},
+		{"an exec helper that answered unknown command to the first publish's batch, and a no", firstWorld(noBatch), "n\n", first, true, "not confirmed", []string{"sign-first-publish"}},
+		{"an exec helper that answered unknown command to the first publish's batch, with no terminal", firstWorld(noBatch, noTerminal), "y\n", first, false, "needs a terminal", []string{"sign-first-publish"}},
+		{"a file key, for a first publish", firstWorld(withKeyOf(signer.KindFile)), "n\n", first, true, "not confirmed", nil},
 		{"an exec helper that answered unknown command to the batch, and a yes", later(noBatch), "y\n", next, true, "", []string{"sign-publish", "sign", "sign"}},
 		{"an exec helper that answered unknown command to the batch, with no terminal", later(noBatch, noTerminal), "y\n", next, false, "needs a terminal", []string{"sign-publish"}},
 		{"a file key", later(withKeyOf(signer.KindFile)), "n\n", next, true, "not confirmed", nil},

@@ -1,0 +1,1 @@
+bad sign-record framing: a pair does not start with an SSHSIG preimage of sha512 that holds the SHA-512 of its message

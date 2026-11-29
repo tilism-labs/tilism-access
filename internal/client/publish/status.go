@@ -25,10 +25,12 @@ import (
 )
 
 // StatusAsk is what `tilism status` asks of an owner device: the servers to show, or every server of the head when it names
-// none. StopAtLapse ends the call at a lapsed head before any server's report is read.
+// none. StopAtLapse ends the call at a lapsed head before any server's report is read, and with Kept a kept pair that can't be
+// read fails the call.
 type StatusAsk struct {
 	Hosts       []string
 	StopAtLapse bool
+	Kept        bool
 }
 
 const noPolicyYet = "No policy is published yet, so there is no server to show."
@@ -49,6 +51,7 @@ type Status struct {
 	Servers []ServerLine
 	At      time.Time
 	Head    *Head
+	Kept    *KeptChange
 }
 
 // Clean reports whether nothing in s needs a look, which is the only status that exits 0.
@@ -115,6 +118,12 @@ func (p Publisher) Status(ctx context.Context, ask StatusAsk) (Status, error) {
 	var st Status
 	var f statusRead
 	err = p.Admin.LockedState(func(paths localstate.Paths, s *keys.State) error {
+		if ask.Kept {
+			var err error
+			if st.Kept, err = keptChange(ctx, paths); err != nil {
+				return err
+			}
+		}
 		switch later, err := laterState(*s); {
 		case err != nil:
 			return err
@@ -129,7 +138,7 @@ func (p Publisher) Status(ctx context.Context, ask StatusAsk) (Status, error) {
 	case err != nil:
 		return Status{}, err
 	case f.service == nil:
-		return Status{Info: []string{noPolicyYet}, At: now}, nil
+		return Status{Info: []string{noPolicyYet}, At: now, Kept: st.Kept}, nil
 	}
 	st.At, st.Expired = now, f.expired
 	if ask.StopAtLapse && f.expired != "" {

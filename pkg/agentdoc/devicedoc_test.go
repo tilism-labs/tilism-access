@@ -100,7 +100,7 @@ func TestDecodeDeviceInviteRefusesALabelOutsideItsGrammarAndAnAgentInvite(t *tes
 	refusals(t, exampleDeviceInvite(t), func(b []byte) error { _, err := DecodeDeviceInvite(b); return err }, []refusalRow[DeviceInvite]{
 		{name: "1 byte over the cap", raw: pad(MaxDeviceInvite + 1), want: bundle.ErrLimit},
 		{name: "a label that is no account name", edit: func(i *DeviceInvite) { i.Label = "A" }, want: bundle.ErrName},
-		{name: "no commits", edit: func(i *DeviceInvite) { i.Commits = canon.List[CommitEntry]{} }, want: bundle.ErrMissingField},
+		{name: "no commits", edit: func(i *DeviceInvite) { i.Commits = canon.List[CommitEntry]{} }, want: bundle.ErrMissingField, raw: withoutCommits},
 		{name: "an expires equal to ts", edit: func(i *DeviceInvite) { i.Expires = i.TS }, want: bundle.ErrInvalid},
 	})
 	agent := encode(t, exampleInvite(t))
@@ -188,7 +188,7 @@ func TestVerifyDeviceInviteAcceptsOnlyAnAdminsSignatureInTheDeviceNamespace(t *t
 func TestVerifyDeviceJoinNeedsBothSignaturesInTheDeviceNamespaceFromADeviceInvite(t *testing.T) {
 	v := newVerifier(t)
 	invite, device := seededSigner(t, seedInvite), seededSigner(t, seedDeviceKey)
-	agentVerified, deviceVerified := verifiedInvite(t, v, baseInvite(t)), verifiedDeviceInvite(t, v, exampleDeviceInvite(t))
+	agentVerified, deviceVerified := verifiedInvite(t, v, exampleInvite(t)), verifiedDeviceInvite(t, v, exampleDeviceInvite(t))
 	for _, row := range []struct {
 		name      string
 		edit      func(*DeviceJoin)
@@ -258,7 +258,7 @@ func TestVerifyJoinRefusesADeviceJoinAndAnAgentInvitesJoinInTheDeviceNamespace(t
 		verified  VerifiedInvite
 		want      error
 	}{
-		{"both signatures in the device's join namespace", NamespaceDeviceJoin, verifiedInvite(t, v, baseInvite(t)), sshsig.ErrNamespace},
+		{"both signatures in the device's join namespace", NamespaceDeviceJoin, verifiedInvite(t, v, exampleInvite(t)), sshsig.ErrNamespace},
 		{"a device invite", NamespaceJoin, verifiedDeviceInvite(t, v, exampleDeviceInvite(t)), bundle.ErrScope},
 	} {
 		t.Run(row.name, func(t *testing.T) {

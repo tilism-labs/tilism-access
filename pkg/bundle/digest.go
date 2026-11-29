@@ -232,6 +232,13 @@ func RoleSigners(g Grants, role string, keys []ssh.PublicKey) int {
 	return countKeys(set, keys)
 }
 
+// RoleKeys are the keys of role by g, the keys that [RoleSigners] counts, and a role that g lacks has none. A key line
+// that does not parse is left out, and the keys are in ascending order of key blob.
+func RoleKeys(g Grants, role string) []ssh.PublicKey {
+	set, _ := newScope(g).roleKeys(role)
+	return keysOfBlobs(set)
+}
+
 // BetterCopy reports whether a copy signed by candidate should replace the held copy, which is when more of its keys
 // are the role's by g, so that a 1-signature copy of a quorum record does not shadow the quorum copy. A tie keeps the
 // held copy.
@@ -375,14 +382,33 @@ func (s Set) Unparsable() iter.Seq[string] { return slices.Values(s.unparsable) 
 // host, so the coordinator computes the same value, and recs must give the same records each time it is read. A duplicate ID is [ErrDuplicateID], and
 // records that do not load or do not parse are listed by [Set.Quarantined] and [Set.Unparsable].
 func DigestOf(g Grants, recs iter.Seq2[Stored, error], mark time.Time) (Set, error) {
+	set, _, err := digestOf(g, recs, mark, false)
+	return set, err
+}
+
+// DigestWithRetirementsOf is [DigestOf] for the coordinator, which also needs the retires that act. It returns the same
+// [Set] as [DigestOf] and 1 [Retirement] for each record of [Set.Retired], in ascending order of Target. It fails as
+// [DigestOf] does, and also with [ErrInvalid] if the retires that act do not name exactly the records that the walk
+// retired.
+func DigestWithRetirementsOf(g Grants, recs iter.Seq2[Stored, error], mark time.Time) (Set, []Retirement, error) {
+	return digestOf(g, recs, mark, true)
+}
+
+// digestOf is the walk that [DigestOf] and [DigestWithRetirementsOf] share. It keeps and returns the retires that act
+// only when withRetirements is set.
+func digestOf(g Grants, recs iter.Seq2[Stored, error], mark time.Time, withRetirements bool) (Set, []Retirement, error) {
 	s := newScope(g)
 	src := &storedSource{s: s, recs: recs, digest: true, mark: mark, roles: newRoleKeyCounter(s)}
-	w, err := newWalk(src.s, src)
+	newWalkFor := newWalk
+	if withRetirements {
+		newWalkFor = newTrackingWalk
+	}
+	w, err := newWalkFor(src.s, src)
 	if err != nil {
-		return Set{}, err
+		return Set{}, nil, err
 	}
 	if w.dup {
-		return Set{}, refuse(ErrDuplicateID, "a record is held twice")
+		return Set{}, nil, refuse(ErrDuplicateID, "a record is held twice")
 	}
 	out := Set{spent: src.spent, quarantined: src.quarantined, unparsable: src.unparsable}
 	h := sha256.New()
@@ -398,7 +424,14 @@ func DigestOf(g Grants, recs iter.Seq2[Stored, error], mark time.Time) (Set, err
 	binary.BigEndian.PutUint64(count[:], uint64(out.n)) //nolint:gosec // a count is not negative
 	h.Write(count[:])
 	out.digest = "sha256:" + hex.EncodeToString(h.Sum(nil))
-	return out, nil
+	if !withRetirements {
+		return out, nil, nil
+	}
+	rets, err := w.retirements(out.retired)
+	if err != nil {
+		return Set{}, nil, err
+	}
+	return out, rets, nil
 }
 
 // RevokeFrom is [Revoke] over a stream of kept records. A record that does not load or does not hash to its ID is an

@@ -596,19 +596,21 @@ The run goes in these steps, and a step that refuses ends the run with nothing o
    grants documents, as `tilism publish` keeps it (`newChange`). It sends nothing and ends at exit 3 with `waiting_for`
    `["co-signers"]` and `policy` null, so the approval is spent on the kept pair, and a rerun goes to the wait of step 4
    and asks nothing. At version 1 the helper signs first, through `sign-first-publish`, whose prompt is the owner's
-   approval, so that no other key signs the first publish before the owner approves it, as the terminal form asks its y/N
-   before any key opens. The run then keeps the pair, and the recovery keys sign the first key list, each asked its
-   passphrase through the `SSH_ASKPASS` program as the section of `init owner --signer-cmd` says. A recovery key that does
-   not sign ends the run at exit 1 with the pair kept, and the rerun has only the keys that have not signed sign the key
-   list and never asks the helper again, as `tilism publish` completes a kept first pair (`completeFirst`). That order is
-   from the build of `tilism publish --json` (#1188), because `tilism publish` has the recovery keys sign before the
-   device's key (`signFirst`). In a call from the iPhone app (`TilismCall`) every key signs through the call's callback in
-   the same order, the admin key with `--key admin` and the recovery keys with `--key recovery-1` and `--key recovery-2`,
-   as in the call form of `init owner`, so no passphrase is asked. A key that would sign the policy and shows the owner
-   nothing, which is every such key but an exec helper that takes the batch, and a helper that answers `unknown command`
-   to the batch, are exit 1 with the policy unsigned, because the form has no terminal to ask on. The recovery keys of
-   version 1 are the exception, because they sign only the key list, after the helper's approval and through `SSH_ASKPASS`
-   or the call's callback as above. A refusal of the helper is exit 1 with the helper's reason.
+   approval, so that no other key signs the first publish before the owner approves it. The terminal form signs in the
+   same order, and asks its y/N before any key opens only when no batch helper shows the publish. The run then keeps the
+   pair, and the recovery keys sign the first key list, each asked its passphrase through the `SSH_ASKPASS` program as
+   the section of `init owner --signer-cmd` says. A recovery key that does not sign ends the run at exit 1 with the pair
+   kept, and the rerun has only the keys that have not signed sign the key list and never asks the helper again, as
+   `tilism publish` completes a kept first pair (`completeFirst`). That order is from the build of `tilism publish
+   --json` (#1188), for both forms and `tilism publish` included (`signFirst`), because the kept pair removes the old
+   reason to have the recovery keys sign first. In a call from the iPhone app (`TilismCall`) every key signs through the
+   call's callback in the same order, the admin key with `--key admin` and the recovery keys with `--key recovery-1` and
+   `--key recovery-2`, as in the call form of `init owner`, so no passphrase is asked. A key that would sign the policy
+   and shows the owner nothing, which is every such key but an exec helper that takes the batch, and a helper that
+   answers `unknown command` to the batch, are exit 1 with the policy unsigned, because the form has no terminal to ask
+   on. The recovery keys of version 1 are the exception, because they sign only the key list, after the helper's
+   approval and through `SSH_ASKPASS` or the call's callback as above. A refusal of the helper is exit 1 with the
+   helper's reason.
 6. It sends the policy under a call token that this device's read key signs. Above version 1, a head that moved between
    the build and the coordinator's answer is exit 3 with `waiting_for` `["head-moved"]`. On any answer but that the
    coordinator holds the policy, a refusal or a call that failed, the run follows the chain to the head again before it
@@ -706,7 +708,7 @@ The rules, each of which holds for version 1:
 5. `posted_to` are the servers whose grants document this run posted and the coordinator took, as stored or as one that it held already, the documents of step 2, of the move's step 6 and of its seal-key publish included. `refused` are the servers whose document the coordinator refused: a document of step 7, which the run drops as `tilism publish` drops it, and 1 `tilism:` line on stderr gives the refusal and what to do, such as `tilism host add NAME` for `REFUSAL_SCOPE`, or a held document of step 2, which stays held. Each list names a server at most once, and 1 server may be in both when the coordinator took 1 of its documents and refused another, such as its held document of step 2 and its new document of step 7, in either order. The app treats a server in both as a server of `refused`: it never waits for it to reach `current`, and shows it by its `status --json` state. Both are in the policy's order, and each is a server name, which is a host name and so a plain JSON string. The app follows each server of `posted_to` that is not in `refused` through `status --json` until its `state` is `current` or `needs-look`, the 2 states of that section's rule 4 in which the host runs the document that the head expects, the second with a look for the owner. A server of the policy in neither list got no document from this run, because a call failed, the run stopped posting before it, or this device could not follow its chain, which a `tilism:` line on stderr says. `status --json` shows it as `waiting` unless a state before `waiting` in that rule holds, such as `no-report` or `stale`, and the next run of this form or of `tilism publish` sends the document that this device holds for it (step 2).
 6. `waiting_for` holds at most 1 value, and a reader treats a value that it doesn't know as still waiting. `other-changes` is the stop of step 3, or of a run with `--republish` while anything is staged, or of step 4 after the kept pair that it sent, for what is staged on the head that the pair became. With `policy` null the app answers it by having the owner drop the other changes (`key drop --json` for a staged key) or by its Force publish, and with `policy` set, which is after a `key-move` or a `seal-key` that the run published or after a kept pair that it sent, by its Force publish again for the rest. `head-moved` is the stop of step 6, or of a move or its seal key in step 3, which the app answers by running the form again, with `--change` and a `change_id` of this document's `changes`, which are what is staged now (rule 3), or with no `--change`, and never with an ID that only an earlier document named. `co-signers` is a signed change that is kept and waits for more of the head's admin keys, or that another admin key signed (steps 4 and 5), which the app shows, and reruns when the owner asks, and the rerun then sends the pair if it is complete (step 4). It is the word that `device add --json` gives the same wait (its rule 6), and `pending-change` in `key add --json` is that form's refusal to stage while any signed change waits, this one included.
 7. Exit 0, which is a run whose policy the coordinator holds, whatever its grants documents did, or a run that found nothing to publish, and exit 3, which is a wait of rule 6, print the document. Exit 75 and 77 are as for `pending --json`. Exit 2 is a flag that breaks its rule (step 1). Any other exit prints nothing on stdout and 1 `tilism:` line on stderr: an ID that names no staged change, a `--republish` before the account's first publish, a first publish that waits for its recovery keys or has no account, a recovery key that did not sign the first key list, a signing key that can't sign with no terminal (step 5), a held document whose upload fails with no verdict (step 2), a move that `tilism`'s step 2 of spec/signer.md's "`sign-move-publish`" refuses, a refusal of the helper, and a refusal of the coordinator or a call that failed on a head that did not move (step 6), the seal-key publish of a move that landed in the same run included (step 3). That last exit 1 comes after the move and its `posted_to`, which no document reports, so the app reads `key list --json`, where the helper's key is `published` once the move landed. With `--json` stdout holds the document alone, and the sentences of the terminal's form are not printed.
-8. A rerun after `head-moved` builds on the new head, and the helper asks again. A rerun after a call that failed sends the kept pair again with no new approval. A rerun after a final refusal on a head that did not move (step 6) finds no pair above version 1 when the signer keeps no baseline and no other key signed the pair, because the run removed it, and the helper asks again, as for `tilism publish`. A signer that keeps a baseline (a v0.1 helper included), a pair that another key signed too, and every refused version 1, keep the pair, so the rerun sends it and is refused the same way until `tilism change cancel` drops it or another device publishes the next version, which the signer moves onto. A refusal that is not final keeps the pair for the rerun too. A rerun with the same `--change` after exit 0 finds the change no longer staged and is exit 1, so the app reads `published` in `key list --json` to tell a change that landed from one that was never staged.
+8. A rerun after `head-moved` builds on the new head, and the helper asks again. A rerun after a call that failed sends the kept pair again with no new approval. A rerun after a final refusal on a head that did not move (step 6) finds no pair above version 1 when the signer keeps no baseline and no other key signed the pair, because the run removed it, and the helper asks again, as for `tilism publish`. A signer that keeps a baseline (a v0.1 helper included), a pair that another key signed too, and every refused version 1, keep the pair, so the rerun sends it and is refused the same way until `tilism change cancel` drops it or another device publishes the next version, which the signer moves onto. From the build of `kept_change` (#1188), `status --json` names the kept pair and whether its refusal is final (its rule 11), and `tilism change cancel` drops a kept version 1 even on a device that has published no head. A refusal that is not final keeps the pair for the rerun too. A rerun with the same `--change` after exit 0 finds the change no longer staged and is exit 1, so the app reads `published` in `key list --json` to tell a change that landed from one that was never staged.
 9. It never holds a passphrase, a private key or a token.
 10. The examples in this section are real output, because a test of the CLI compares each to what `publish --json` prints, from the build of this form on (#1188).
 
@@ -814,6 +816,25 @@ The rules, each of which holds for version 1:
 8. The examples in this section are real output, because a test of the CLI compares each to what `key remove --json` prints, from the build of this form on (#1128).
 9. `posted_to`, `refused` and `head-moved` are from the build of `tilism publish --json` (#1188), and are in version 1 because no build prints this document before them: the CLI half of #1128, which builds this form, comes after #1188.
 
+## `tilism change cancel ID`
+
+This drops the change that this device keeps and that the service does not hold, for a program such as the tilism app,
+which takes ID from `kept_change.id` of `status --json` (its rule 11). The section is from the build of `kept_change`
+(#1188), and so are rule 5's drop at no published head and the ID that the app reads. It has no `--json` form, because
+it has no document to print: the app reads the outcome from its exit and then from `status --json`, whose `kept_change`
+is null once the change is gone. It needs no network and no key, and a call from the iPhone app (`TilismCall`) runs it.
+
+1. Exit 0 is a change that was dropped. Its 2 lines on stdout are for a terminal, and the app ignores them.
+2. Exit 2 is a form that breaks its rule: an ID that is not `c-` and 32 lower-case hexadecimal digits, a count of
+   arguments other than 1, or a flag such as `--json`.
+3. Exit 75 is as for `pending --json`: another tilism command holds the lock, nothing was done, and the app tries again.
+4. Any other exit prints nothing on stdout and 1 `tilism:` line on stderr, and nothing was dropped. Among its causes are
+   a device that keeps no change or keeps one under another ID, a device with no admin key, and a change file that can't
+   be read or removed, so the app reads `status --json` again and acts on its `kept_change`, and never on that line.
+5. Dropping a kept version 1 works on a device that has published no head (`publish --json`, rule 8). It does not undo
+   what a signer that keeps a baseline holds, which is why the start-over of `status --json` rule 11 has the helper
+   forget that first publish afterwards.
+
 ## `tilism notifications register --json` and `unregister --json`
 
 These are the answers to the app's registration of its APNs token with the coordination service, for a program that shows or
@@ -884,14 +905,16 @@ server that has made no report, and a server that is current and carries informa
       "looks": [],
       "info": [{"kind": "network-denial-residual", "subject": "", "text": "\"the kernel cannot deny it\""}]
     }
-  ]
+  ],
+  "kept_change": null,
+  "waiting_for": []
 }
 ```
 
 The document of a device that is not a complete owner setup:
 
 ```json
-{"v": 1, "set_up": false, "checked_at": "2027-01-15T08:00:00Z", "policy": null, "devices": [], "servers": []}
+{"v": 1, "set_up": false, "checked_at": "2027-01-15T08:00:00Z", "policy": null, "devices": [], "servers": [], "kept_change": null, "waiting_for": []}
 ```
 
 The rules, each of which holds for version 1:
@@ -919,8 +942,10 @@ The rules, each of which holds for version 1:
 6. `looks` and `info` are the findings of the host's report, split by the rule of `enrol.Findings` (spec/hostreport.md, "The kinds in use"): a notice of the kind `network-denial-residual` is information, and any other finding is a look, a kind that the CLI doesn't know included. Each is `{"kind", "subject", "text"}`, and they come with any `state` that has a report. A finding that has no kind or no subject has `""` for it. `kind` is the notice's kind as the report holds it, which the decoder holds to 32 printable ASCII bytes, and `""` for the findings that the CLI words itself, which are a refused or undone document, an expired grants document and a dropped routine CA line.
 7. Every host-supplied word of a finding is escaped exactly once, by the CLI, so a reader shows `subject` and `text` as they are and never unquotes or escapes them again. The CLI's own words are the `text` of the 3 findings that have no kind, 1 sentence each, and the sentence of a refused or undone document has the host's reason quoted inside it. Every other `subject` and `text` is the host's own word, whatever its kind, because the CLI writes no text for a known kind either. Each is a Go-quoted string, clipped, as the human line prints it: `canon.Quote`, which is `canon.QuoteUpTo` with a 32-byte clip that notes the full length, so that printable non-ASCII is not escaped. It is the rule of `pending --json`, and the 2 change together to the decoder's rule in #968 (v0.2).
 8. `checked_at` is this device's clock when it judged, and `reported_at` is the report's signed `ts`, both in RFC 3339 and UTC to the second. The app computes relative times itself.
-9. Exit 0 prints the document whatever the servers' states are, unlike the human command's exit 3 for anything that needs a look. A device that isn't a complete owner setup (the owner mode is not finished, or its account or its recovery keys are missing) exits 0 with `"set_up": false`, `policy` null and every list empty, as `key list --json` does, and reads nothing from the service. Exit 75 and 77 are as for `pending --json`. A head that has lapsed is exit 3, as the human command exits for it, with nothing on stdout and its republish advice in 1 `tilism:` line on stderr, because a document judged against a lapsed head would show ticks that nothing can vouch for. That line names the terminal's `tilism publish --republish`, and the app renews the head with `tilism publish --json --republish` (that section) in its place, from the build of `tilism publish --json` (#1188). A HOST that is no host name is exit 2. Any other exit, a mode file that can't be read included, prints nothing on stdout and 1 `tilism:` line on stderr.
+9. Exit 0 prints the document whatever the servers' states are, unlike the human command's exit 3 for anything that needs a look. A device that isn't a complete owner setup (the owner mode is not finished, or its account or its recovery keys are missing) exits 0 with `"set_up": false`, `policy` null and every list empty, as `key list --json` does, and reads nothing from the service. Exit 75 and 77 are as for `pending --json`. A head that has lapsed is exit 3, as the human command exits for it, with its republish advice in 1 `tilism:` line on stderr. Until the build of rule 12 it prints nothing on stdout, because a document judged against a lapsed head would show ticks that nothing can vouch for, and from that build it prints the document of rule 12, whose lists are empty for the same reason. That line names the terminal's `tilism publish --republish`, and the app renews the head with `tilism publish --json --republish` (that section) in its place, from the build of `tilism publish --json` (#1188). A HOST that is no host name is exit 2. Any other exit, a mode file that can't be read included, prints nothing on stdout and 1 `tilism:` line on stderr.
 10. The examples in this section are real output, because a test of the CLI compares each to what `status --json` prints.
+11. From the build of `kept_change` (#1188), the document has 2 more keys, `kept_change` and `waiting_for`, and the examples gain them in that build. They are in version 1 because no release prints this document before them: v0.1.0 has no `status --json`, and the apps that read it ship with that build. A reader of version 1 may therefore require both keys. `kept_change` is the signed pair that this device keeps for its next publish (`tilism publish --json`, rule 8), and null when it keeps none. Otherwise it is `{"id": I, "version": N, "hash": H, "refused": R}`, where I is the kept change's ID, `c-` and 32 lower-case hexadecimal digits, which `tilism change cancel` takes, N is the version of the kept policy, H is its hash in the form of `policy.hash`, and R is 1 of 3 values. An R of null means that no refusal has come for the pair, as when it waits for more of the head's admin keys. `"final"` means that the service refused the pair for good, so no rerun on this device can publish it. `"retrying"` means that the refusal was not final, and the next publish sends the pair again with no new approval. A reader treats an R that it doesn't know as `"final"`, so that a new word fails closed. The CLI stores R beside the pair when the refusal comes in, and drops both with the pair, so status reads it from this device's state and makes no call for it. At `refused` `"final"`, the app says that this device can't publish the change and that the way out is another device or recovery onto a new device key. At `version` 1, a first publish with no account behind it, the way out is to start over instead: `tilism change cancel I` (its section) drops the kept version 1 (`publish --json` rule 8), the app's helper forgets that first publish with `forget-first-publish` and H, which the app reads from `kept_change` before it cancels, since nothing holds H once the pair is dropped, and setup runs again. `waiting_for` is `["republish"]` at a lapsed head (rule 12) and `[]` on exit 0, and a reader treats a value that it doesn't know as still waiting.
+12. From the same build, a head that has lapsed is still exit 3, but it prints the document in place of nothing: `set_up` true, `policy` null, every list empty, `kept_change` as this device keeps it, and `waiting_for` `["republish"]`. No server can show a tick then, because `servers` is empty, and `kept_change` is this device's own state, which no head vouches for. This is how the app learns that a renewal can't succeed: after `tilism publish --json --republish` ends at exit 1, it reads `kept_change` here, as rule 11 says. The stderr line is as rule 9 says.
 
 ## `tilism init owner --signer-cmd CMD --label LABEL --pub FILE --recovery-pub FILE --recovery-pub FILE --json`
 
@@ -1388,7 +1413,7 @@ before them, and a step that refuses ends the run with nothing on stdout.
    ended, before this device sent a join ends the run at exit 3 with that `end` and `join_sent` false.
 5. The join (step 3). The device join's `key` is the pinned admin key, its `kind` is the storage that the signer declared, its
    `read_key` is this device's read key, and its `seal_key` is the admin key's signer's answer to `seal-pub`, and it has none
-   when the signer answers `unknown command`, as the iPhone app does in a call (pairing.md, "The device join object"). The
+   when the signer answers `unknown command` (pairing.md, "The device join object"). The
    run writes the state in the order that a rerun repairs: the owner mode's mark that a setup started, the keys, the account,
    the anchor and the invite, then the join's bytes, and then its 2 signatures, by the invite key and by the admin key, whose
    signer signs it through `sign --message-stdin` in `tlmaccess-device-join` and takes the app's approval for it. It sends the
@@ -1977,16 +2002,16 @@ The rules, each of which holds for version 1:
 9. It never holds the device token or a word of it other than its label, its tenant, its `INVITE_ID` and its version, a passphrase, a private key or a nonce E, and no pairing code. The approver never shows the code that it computes (spec/pairing.md, "The rules of every flow"), and the code that the owner typed reaches the run by stdin or PATH and is not echoed. The app keeps that code and the token out of every push and every log, and so logs no stdin, no PATH and no FILE of a run.
 10. The examples in this section are real output, because a test of the CLI compares each to what `device add --json` prints, from the build of this form on (#764).
 
-## `tilism device approve LABEL --json [--wait-s N] [--continue | --code-stdin | --code-file PATH | --cancel [--invite-id ID]]`
+## `tilism device approve LABEL --json [--wait-s N] [--invite-id ID] [--continue | --code-stdin | --code-file PATH | --cancel]`
 
 This approves, on this device, the open device invite for LABEL, for a program that runs it, such as the tilism app. Every
 owner device with an entry in the invite's seal can approve, the device that made the invite included (spec/pairing.md, "The
 approver's steps for a device invite"), so the iPhone app approves an invite that the Mac app made with this form, and a device
 whose terminal `device add` stopped finishes its own invite with it. The app goes on with an invite that its own `device add
 --json` made by running that form again with its FILE. It takes `device add`'s
-flags but `--token-out`, by the same rules, and prints `device add`'s document, with its rules, exits and reruns, except where
-this section says otherwise. `invite` comes from the invite that this device verified, and `anchor_check` is null (that
-section, rule 3).
+flags but `--token-out`, by the same rules, and also `--invite-id ID` (below), and prints `device add`'s document, with
+its rules, exits and reruns, except where this section says otherwise. `invite` comes from the invite that this device
+verified, and `anchor_check` is null (that section, rule 3).
 
 The run goes in these steps, and a step that refuses ends the run with nothing on stdout and 1 `tilism:` line on stderr.
 
@@ -1994,33 +2019,39 @@ The run goes in these steps, and a step that refuses ends the run with nothing o
 2. The record. This device's owner state keeps 1 record of an approval for each invite that step 4 verified, keyed by the
    invite's `invite_id`, which names LABEL and holds what the run recorded, the join's `key` and `read_key` and an end among
    them. LABEL alone does not name an invite, because a new invite for LABEL can follow one that joined, as after `tilism key
-   revoke LABEL`, so the run finds its record at step 4 from the invite that the service lists. A new invite therefore has no
-   record and starts from nothing, and a record that holds an end prints that end's document again at step 4, with no signer,
-   no seal and no signature.
+   revoke LABEL`, so the run finds its record at step 4 from the invite that the service lists, and a record that names
+   another LABEL is not this run's record. A new invite therefore has no record and starts from nothing, and a record
+   that holds an end prints that end's document again at step 4, with no signer, no seal and no signature.
 3. The head. Under the owner lock it follows its head as step 3 of `device add` does, with its refusals of a device with no
    published policy, a read key that is locked and a head that can't be followed or has lapsed, and with none of the refusals
    that step holds a new invite to. It calls no signer here, because signer.md asks for `seal-pub` before an invite is made and
    before each `open-seal`, and step 8 of `device add` calls it before its `open-seal`.
-4. The invite (steps 1 and 2). It lists the tenant's invites with `ListInvites`, whose rows come newest first, and takes the
-   rows of either kind under the name LABEL. More than 1 that is open or joined is refused, because this device can't tell
-   which invite the owner means, and nothing is opened or revealed. The invite is the 1 open or joined row, or the newest row
-   when none is open or joined, and its `invite_id` names its record. A record that holds an end prints that end's document
-   again, with exit 0 for `joined` and exit 3 for every other end, unless the run has `--cancel` and the invite is open or
-   joined. A record that holds no end, and whose join's `key` and `read_key` the head of step 3 holds as `device add`'s step 3
-   holds them, goes on at step 13 of `device add`. A record that holds no end, of an invite that is not open or joined, reads
-   the invite with `OwnerGetInvite`, and its state gives the end `cancelled` or `expired`. With no open or joined row and no
-   record of the newest row, the run is refused, and the line says that no device invite for LABEL is open. Otherwise the run
-   reads the invite with `OwnerGetInvite`, and it is a device invite whose `label` is LABEL and that verifies under the admin
-   keys of this device's own verified head and its tenant. An invite that an admin key of that head did not sign is refused
-   with `UntrustedKey`, and an invite of another tenant with `Scope`. An agent's invite, which has no `label`, is refused, and
-   the line says that `tilism agent approve NAME` (#894) approves it. None of them reveals or cancels anything, and they
-   repeat, as those of `device add`'s step 6 do, until the service's invites or this device's head change. A verified invite
-   with no record gets one. The run then holds the invite's seal to steps 1 to 4 of agentdoc.md's "Opening a seal" against
-   its own verified head, and fetches the newer head first when the seal's `version` is above its head's, as step 8 of `device
-   add` does, so that a device that the seal leaves out never waits for the join. A seal with no entry for this device's
-   `device` under its seal key, which is every seal on a device whose read key has no `seal_key` in its head, or an invite
-   whose `commits` has none for it, is refused with `Scope`, and its line says that the owner approves on a device that the
-   seal names. Recipients that are not its head's are refused with `Chain`. Neither reveals or cancels anything.
+4. The invite (steps 1 and 2). It lists the tenant's invites with `ListInvites`, whose rows come newest first, and takes
+   the rows of either kind under the name LABEL. With `--invite-id ID`, the row is the one that the paragraph on
+   `--invite-id` names, and the 2 sentences after this one are for a run without it. More than 1 that is open or joined
+   is refused, because this device can't tell which invite the owner means, and nothing is opened or revealed. The
+   invite is the 1 open or joined row, or the newest row when none is open or joined, and its `invite_id` names its
+   record. A record that holds an end prints that end's document again, with exit 0 for `joined` and exit 3 for every
+   other end, unless the run has `--cancel` and the invite is open or joined. A record that holds no end, and whose
+   join's `key` and `read_key` the head of step 3 holds as `device add`'s step 3 holds them, goes on at step 13 of
+   `device add`. A record that holds no end, of an invite that is not open or joined, reads the invite with
+   `OwnerGetInvite`, and its state gives the end `cancelled` or `expired`, at exit 3, while `INVITE_STATE_APPROVED` on a
+   head of step 3 that does not hold the join's keys goes to step 13's head check. With no open or joined row and no
+   record of the newest row, the run is refused, and the line says that no device invite for LABEL is open. Otherwise
+   the run reads the invite with `OwnerGetInvite`, and it is a device invite whose `label` is LABEL and that verifies
+   under the admin keys of this device's own verified head and its tenant. Every invite that step 4 reads with
+   `OwnerGetInvite` is refused unless its own `invite_id` is the row's, because a listing row is advisory and the
+   invite's own bytes decide. An invite that an admin key of that head did not sign is refused with `UntrustedKey`, and
+   an invite of another tenant with `Scope`. An agent's invite, which has no `label`, is refused, and the line says that
+   `tilism agent approve NAME` (#894) approves it. None of them reveals or cancels anything, and they repeat, as those
+   of `device add`'s step 6 do, until the service's invites or this device's head change. A verified invite with no
+   record gets one. The run then holds the invite's seal to steps 1 to 4 of agentdoc.md's "Opening a seal" against its
+   own verified head, and fetches the newer head first when the seal's `version` is above its head's, as step 8 of
+   `device add` does, so that a device that the seal leaves out never waits for the join. A seal with no entry for this
+   device's `device` under its seal key, which is every seal on a device whose read key has no `seal_key` in its head,
+   or an invite whose `commits` has none for it, is refused with `Scope`, and its line says that the owner approves on a
+   device that the seal names. Recipients that are not its head's are refused with `Chain`. Neither reveals or cancels
+   anything.
 5. It then runs steps 5 to 13 of `device add` with that invite, with these changes. Step 6 verifies nothing again, because
    step 4 did, and its count is the one of step 4. Step 8 holds the seal to steps 1 to 4 again after the join, in the order
    of "Opening a seal", before it opens. A rerun that finds the change of step 12 kept goes from step 4 to that step's wait.
@@ -2032,24 +2063,41 @@ so that a device that the seal leaves out, which step 4 otherwise refuses with `
 step 4 has verified the 1 open invite for LABEL, it cancels it with `CancelInvite` and the reason `OWNER`, records the end
 `cancelled`, and prints its document at exit 3. With no open invite for LABEL it is step 4's.
 
-From the build of #894 on, `--cancel` takes `--invite-id ID`, which is the `id` of the `invite` of the document that the
-app showed the owner, in 32 lower-case hexadecimal digits, because a view that the app showed before a newer invite for
-LABEL was made would otherwise cancel an invite that the owner never saw. `--invite-id` comes only with `--cancel`, and an
-ID in another spelling or the flag without `--cancel` is exit 2. The run takes step 4 under the owner lock as a run with
-`--cancel` does, and cancels the invite only when the 1 open invite for LABEL that step 4 verified has the `invite_id`
-ID, which then ends as above, at exit 3 with the document of the end `cancelled`. When that invite has another
-`invite_id`, the run cancels nothing and ends at exit 1 with 1 `tilism:` line that names the open invite's ID, and the app
-shows the owner that invite before it offers to cancel again. With no open invite for LABEL it is step 4's refusal, as
-without the flag, and exit 75 is the lock's, as for `device add`. A run with `--cancel` and no `--invite-id` cancels as
-the paragraph above says.
+From the build of this form (#764) on, `--invite-id ID` names the invite that a run acts on. ID is the `id` of the
+`invite` of a document that this form printed, in 32 lower-case hexadecimal digits, and it comes from nothing else, a
+`tilism:` line included. An ID in another spelling is exit 2. The app passes it on every run after the first document,
+the plain rerun with no act flag included, because an invite can end between 2 runs and another open for LABEL, and a
+run without it would then reveal on the newer invite, at step 10 of `device add`, with no act of the owner's, or spend 1
+of that invite's tries on a code that was typed for the older one. With ID, step 4 takes the row whose `invite_id` is ID
+in place of the 1 open or joined row, and it takes it under the owner lock, where exit 75 is the lock's, as for `device
+add`. The run ends at exit 1, with nothing on stdout and 1 `tilism:` line, in 4 cases, each decided from the listing and
+this device's records alone. The first is a listing that holds ID twice under LABEL, a fault of the listing, and the
+line says so. The second is a listing with an open or joined row of LABEL other than ID, whether ID is itself open,
+joined, ended or not listed, and the line gives the ID of the newest such row, except for `--cancel` with an ID that is
+open or joined, which goes on because a cancel only narrows. The third is a listing with no such row in which no row of
+LABEL has the `invite_id` ID, and the line says so. The fourth is a listed ID, open, joined or ended, with no record for
+LABEL, because only an ID from a document that this form printed has one. Each refusal comes before step 4 writes a
+record, holds the seal to any check, calls a signer, pins, reveals, reads a code, cancels or reads an invite with
+`OwnerGetInvite`, and it repeats until the service's invites change. After one the app ends that approval, as for a
+document with `end` set, and passes no ID from the line. Its next act is a new approval, a run with no `--invite-id` and
+no act flag, which acts on nothing that a first run does not, and whose document names the invite that it found, which
+the app shows the owner before it acts on that invite with that document's ID.
 
-A run that stops goes on from where it stopped when the app runs it again with the same LABEL and N, as for `device add`. The
-pin and the count are in `invite-pins/`, so a device that approves with this form after its own `device add` stopped keeps
-the tries that it had. Once an invite has ended, a later run with the same flags approves the next open invite for LABEL, if
-the service lists exactly 1, so the app stops calling once a document has `end` set and runs the form again only when the
-owner asks to approve a new invite. That invite has its own `invite_id` and so no record, so it starts from nothing, and no
-end of an earlier invite for LABEL is printed for it, the `joined` of a device that `tilism key revoke LABEL` has since
-removed included.
+When no case applies, a row ID that is open or joined goes on as step 4 says. A row ID that has ended goes through step
+4 as the newest row does when none is open or joined: it prints its end from its record, or from the state that
+`OwnerGetInvite` gives, as step 4 says. It prints `joined`, with exit 0, only from a head
+that this device verified and that holds the device, as rule 7 of `device add` says, and never from that state alone.
+With `--cancel`, a run with ID cancels only the invite ID, so an ended ID prints its end and cancels nothing. A run
+without `--invite-id` takes step 4 as it is, which is the first run of an approval and the form that a terminal user
+runs.
+
+A run that stops goes on from where it stopped when the app runs it again with the same LABEL, N and `--invite-id`, as
+for `device add`. The pin and the count are in `invite-pins/`, so a device that approves with this form after its own
+`device add` stopped keeps the tries that it had. Once an invite has ended, a later run with the same flags but no
+`--invite-id` approves the next open invite for LABEL, if the service lists exactly 1, so the app stops calling once a
+document has `end` set and runs the form again, with no `--invite-id`, only when the owner asks to approve a new invite.
+That invite has its own `invite_id` and so no record, so it starts from nothing, and no end of an earlier invite for
+LABEL is printed for it, the `joined` of a device that `tilism key revoke LABEL` has since removed included.
 
 In a terminal, the form is `tilism device approve LABEL`, with no `--json` and none of these flags, which waits for the join
 until it ends, asks `y/N` at the warning, and asks for the code on the terminal.

@@ -224,46 +224,60 @@ func TestDeliverHandsApplyEachStagedEnvelopeWhole(t *testing.T) {
 	}
 }
 
-func TestInboxDrainedSeesADeliveredPolicyFile(t *testing.T) {
-	f := newFixture(t).withSyncDir(t)
-	s := f.openSync(t)
-	var staged []Staged
-	for i := range wire.MaxFiles + wire.PolicyFiles + wire.MaxMarkers {
-		e := wire.Envelope{Build: build, Kind: wire.KindGrants, Object: []byte("a grants document")}
-		if i >= wire.MaxFiles {
-			e = wire.Envelope{Build: build, Kind: wire.KindPolicy, Object: []byte("a policy document"), Version: uint64(i)}
-		}
-		st, err := s.Stage(e)
-		if err != nil {
-			t.Fatal(err)
-		}
-		staged = append(staged, st)
-	}
-	if n, err := s.Deliver(staged); n != len(staged) || err != nil {
-		t.Fatalf("Deliver gave %d, %v", n, err)
-	}
-	record, err := s.ReadOwn(deliveredName, deliveredLimit)
-	if err != nil {
-		t.Fatal(err)
-	}
-	names := strings.Split(string(record), "\n")
-	last := names[len(names)-1]
-	if len(names) != len(staged) || !strings.HasPrefix(last, PolicyPrefix) {
-		t.Fatalf("the record names %d files, the last %q; want %d, the last starting with %q", len(names), last, len(staged), PolicyPrefix)
-	}
-	for _, name := range names[:len(names)-1] {
-		if err := os.Remove(f.path("inbox", name)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if drained, err := s.InboxDrained(); drained || err != nil {
-		t.Errorf("InboxDrained = %v, %v while %s is in the inbox; want false", drained, err, last)
-	}
-	if err := os.Remove(f.path("inbox", last)); err != nil {
-		t.Fatal(err)
-	}
-	if drained, err := s.InboxDrained(); !drained || err != nil {
-		t.Errorf("InboxDrained = %v, %v with the inbox empty; want true", drained, err)
+func TestInboxDrainedSeesADeliveredPolicyOrRequestFile(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		requests int
+		prefix   string
+	}{
+		{"a policy file", 0, PolicyPrefix},
+		{"a request file", wire.RequestFiles, RequestPrefix},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t).withSyncDir(t)
+			s := f.openSync(t)
+			var staged []Staged
+			for i := range wire.MaxFiles + wire.PolicyFiles + wire.MaxMarkers + c.requests {
+				e := wire.Envelope{Build: build, Kind: wire.KindGrants, Object: []byte("a grants document")}
+				switch {
+				case i >= wire.MaxFiles+wire.PolicyFiles+wire.MaxMarkers:
+					e = wire.Envelope{Build: build, Kind: wire.KindRequest, Object: []byte("a request document"), Sigs: [][]byte{[]byte("s")}}
+				case i >= wire.MaxFiles:
+					e = wire.Envelope{Build: build, Kind: wire.KindPolicy, Object: []byte("a policy document"), Version: uint64(i)}
+				}
+				st, err := s.Stage(e)
+				if err != nil {
+					t.Fatal(err)
+				}
+				staged = append(staged, st)
+			}
+			if n, err := s.Deliver(staged); n != len(staged) || err != nil {
+				t.Fatalf("Deliver gave %d, %v", n, err)
+			}
+			record, err := s.ReadOwn(deliveredName, deliveredLimit)
+			if err != nil {
+				t.Fatal(err)
+			}
+			names := strings.Split(string(record), "\n")
+			last := names[len(names)-1]
+			if len(names) != len(staged) || !strings.HasPrefix(last, c.prefix) {
+				t.Fatalf("the record names %d files, the last %q; want %d, the last starting with %q", len(names), last, len(staged), c.prefix)
+			}
+			for _, name := range names[:len(names)-1] {
+				if err := os.Remove(f.path("inbox", name)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if drained, err := s.InboxDrained(); drained || err != nil {
+				t.Errorf("InboxDrained = %v, %v while %s is in the inbox; want false", drained, err, last)
+			}
+			if err := os.Remove(f.path("inbox", last)); err != nil {
+				t.Fatal(err)
+			}
+			if drained, err := s.InboxDrained(); !drained || err != nil {
+				t.Errorf("InboxDrained = %v, %v with the inbox empty; want true", drained, err)
+			}
+		})
 	}
 }
 

@@ -38,11 +38,15 @@ func (p *Pipeline) follow(ctx context.Context, in hostspool.PolicyIn) (hostspool
 	if err != nil || !ok {
 		return hostspool.PolicyOut{}, err
 	}
+	was, wasHash := headOf(saved)
+	refused := 0
+	if marker != nil && (marker.Version != was || marker.Hash != wasHash) {
+		marker, refused = nil, 1
+	}
 	kept, err := p.keepMarker(ctx, saved, files, marker)
 	if err != nil {
 		return hostspool.PolicyOut{}, err
 	}
-	was, wasHash := headOf(saved)
 	version, hash := was, wasHash
 	if len(files) > 0 {
 		version, hash = p.advance(ctx, saved, files, store)
@@ -56,7 +60,7 @@ func (p *Pipeline) follow(ctx context.Context, in hostspool.PolicyIn) (hostspool
 			return hostspool.PolicyOut{}, err
 		}
 	}
-	return hostspool.PolicyOut{Keep: true, Held: spool.PolicyHeld{Forked: kept.Forked, Gone: kept.Gone, Hash: hash, Head: kept.Head, Version: version}}, nil
+	return hostspool.PolicyOut{Keep: true, Refused: refused, Held: spool.PolicyHeld{Forked: kept.Forked, Gone: kept.Gone, Hash: hash, Head: kept.Head, Version: version}}, nil
 }
 
 func echoes(h spool.PolicyHeld, m state.PolicyMarker) bool {

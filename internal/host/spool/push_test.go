@@ -11,13 +11,13 @@ import (
 
 func TestResultOfPushCountsEachRefusedLineByItsReason(t *testing.T) {
 	lines := "not an envelope\n\n" + string(mustEncode(t, wire.KindSync)) + "\n" + string(mustEncode(t, wire.KindGrants)) + "\n" +
-		string(policyFile(t, 1)) + "\n" + string(markerFile(t, 1)) + "\n"
+		string(policyFile(t, 1)) + "\n" + string(markerFile(t, 1)) + "\n" + string(requestFile(t)) + "\n"
 	p, err := wire.ParsePush([]byte(lines))
 	if err != nil {
 		t.Fatal(err)
 	}
 	got := ResultOfPush(p)
-	if want := map[Reason]int{RefusedEnvelope: 2, RefusedKind: 3}; !maps.Equal(got.Refused, want) || len(got.Items) != 1 {
+	if want := map[Reason]int{RefusedEnvelope: 2, RefusedKind: 4}; !maps.Equal(got.Refused, want) || len(got.Items) != 1 {
 		t.Errorf("ResultOfPush gave %d items and %v; want 1 and %v", len(got.Items), got.Refused, want)
 	}
 }

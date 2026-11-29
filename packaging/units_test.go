@@ -56,7 +56,7 @@ func TestUnitsCarryEveryDirectiveTheHostDesignNames(t *testing.T) {
 		{apply, "Service", "IPAddressDeny", "any"},
 		{apply, "Service", "RestrictAddressFamilies", "AF_UNIX"},
 		{apply, "Service", "MemoryMax", "256M"},
-		{apply, "Service", "Environment", "GOMEMLIMIT=48MiB"},
+		{apply, "Service", "Environment", "GOMEMLIMIT=80MiB"},
 		{apply, "Service", "ProtectSystem", "strict"},
 		{apply, "Service", "ProtectHome", "no"},
 		{apply, "Service", "NoNewPrivileges", "yes"},

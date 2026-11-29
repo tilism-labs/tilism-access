@@ -29,6 +29,7 @@ pub(crate) use entry::named as named_entry;
 use super::authority::Authority;
 use super::document::{Record, Role};
 use crate::canonical;
+use crate::carry::Held;
 use crate::decoded::Decoded;
 use crate::description::Detail;
 use crate::document::{Fault, Reason, decoded};
@@ -40,23 +41,60 @@ use crate::sshsig::Request;
 use crate::text::{Text, escape};
 use crate::utc::moment;
 
+/// Describes the owner record of `sign --message-stdin`, which holds none of the records that a retire names and so
+/// refuses a record with a retire.
 pub(crate) fn describe_owner(context: &Context, request: &Request<'_>) -> Result<Decoded, Refusal> {
-    describe(Role::Owner, context, request)
+    let record = read_owner(request)?;
+    describe(Role::Owner, context, request, &record, None)
+}
+
+/// Describes `record`, the owner record that [`read_owner`] read from `request`, with what each retire in it ends.
+/// `targets` are the records that the retire names, 1 for each distinct ID in the order of first naming, which the
+/// caller has held to their IDs by their hash.
+pub(crate) fn describe_owner_ending(
+    context: &Context,
+    request: &Request<'_>,
+    record: &Record,
+    targets: &[Held],
+) -> Result<Decoded, Refusal> {
+    describe(Role::Owner, context, request, record, Some(targets))
 }
 
 pub(crate) fn describe_agent(context: &Context, request: &Request<'_>) -> Result<Decoded, Refusal> {
-    describe(Role::Agent, context, request)
+    let record = read(Role::Agent, request)?;
+    describe(Role::Agent, context, request, &record, None)
 }
 
-/// Describes the record of `request`, which is signed in the namespace of `role`, against the stored policy of `context`
-/// when it has one. It signs exactly the preimage of the message that it read.
-fn describe(role: Role, context: &Context, request: &Request<'_>) -> Result<Decoded, Refusal> {
+/// Reads the message of `request` as a record of `role`, which is signed in the namespace of `role`, and holds it to
+/// what an owner device signs: no `clear`, no entry with `of`, and no `add` beside a `retire` (`Record::unsigned`),
+/// whatever the role, so that the read key signs none of them either.
+fn read(role: Role, request: &Request<'_>) -> Result<Record, Refusal> {
     let record = Record::read(role, request.message).map_err(refuse(role))?;
+    record
+        .unsigned()
+        .map_or(Ok(record), |unsigned| Err(Refusal::Record(unsigned.into())))
+}
+
+/// Reads the message of `request` as an owner record that an owner device signs.
+pub(crate) fn read_owner(request: &Request<'_>) -> Result<Record, Refusal> {
+    read(Role::Owner, request)
+}
+
+/// Describes `record`, which is the message of `request` read as a record of `role`, against the stored policy of
+/// `context` when it has one. It signs exactly the preimage of the message that it read. `targets` are the records that
+/// an owner record's retire names, which only an owner record has.
+fn describe(
+    role: Role,
+    context: &Context,
+    request: &Request<'_>,
+    record: &Record,
+    targets: Option<&[Held]>,
+) -> Result<Decoded, Refusal> {
     let stored = context.policy.as_ref().map(Stored::open).transpose()?;
     let authority = stored.as_ref().map(|stored| Authority::of(stored.doc()));
     let description = match role {
-        Role::Owner => owner::describe(&record, authority.as_ref())?,
-        Role::Agent => agent::describe(&record, authority.as_ref())?,
+        Role::Owner => owner::describe(record, authority.as_ref(), targets)?,
+        Role::Agent => agent::describe(record, authority.as_ref())?,
     };
     Ok(decoded(role.namespace(), request, description))
 }

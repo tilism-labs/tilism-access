@@ -36,9 +36,10 @@ pub use schema::FIELDS;
 pub use crate::document::{Fault, Reason};
 
 pub(crate) use describe::{
-    Headlines, RETIRE_LEAD, Reach, Scope, describe_agent, describe_owner, named_entry,
-    retire_sentence, who_and_what,
+    Headlines, RETIRE_LEAD, Reach, Scope, describe_agent, describe_owner, describe_owner_ending,
+    named_entry, read_owner, retire_sentence, who_and_what,
 };
+pub(crate) use document::Unsigned;
 
 use crate::canonical::{self, Limits};
 use document::Namespace;
@@ -89,6 +90,22 @@ impl Record<HeldRole> {
         })?;
         read_in(namespace, message)
     }
+
+    /// Reads `message`, the canonical bytes of a record that a retire names by its ID, with every rule that
+    /// [`Record::parse`] holds. A named record comes with no namespace, so its namespace is the one that its own `role`
+    /// names, and the reader then holds the `role` to that namespace as for any record. Nothing is trusted: the caller
+    /// has held the bytes to the ID, and nobody has verified that anyone signed them.
+    ///
+    /// # Errors
+    ///
+    /// As [`Record::read_any`], with [`Reason::Invalid`] for a `role` that is none of the 4.
+    pub(crate) fn read_named(message: &[u8]) -> Result<Self, Fault> {
+        let object = read_object(message)?;
+        let namespace = Namespace::of_written_role(object.string("role")?).ok_or_else(|| {
+            Fault::invalid("the role is none of owner, narrowing, agent and delegated:<id>")
+        })?;
+        read::record(&object, namespace)
+    }
 }
 
 /// The namespace called `namespace` when it is 1 of the 4 that sign a record, and `None` otherwise, for a framing that
@@ -100,6 +117,10 @@ pub(crate) fn record_namespace(namespace: &str) -> Option<&'static str> {
 /// Reads `message` with the canonical reader and types it as a record signed in `namespace`, which is the 1 reader of a
 /// record's rules.
 fn read_in(namespace: Namespace, message: &[u8]) -> Result<Record<HeldRole>, Fault> {
-    let object = canonical::read(message, &Limits::REVOCATION, &FIELDS)?;
-    read::record(&object, namespace)
+    read::record(&read_object(message)?, namespace)
+}
+
+/// Reads `message` with the canonical reader, the schema of [`FIELDS`] and the caps of [`Limits::REVOCATION`].
+fn read_object(message: &[u8]) -> Result<canonical::Object, Fault> {
+    Ok(canonical::read(message, &Limits::REVOCATION, &FIELDS)?)
 }

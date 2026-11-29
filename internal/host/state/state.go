@@ -72,6 +72,10 @@ type Store struct {
 	// lock. Keeping it is safe only because the lock holder is the only writer of state/, and the cache ends with the lock.
 	locked  bool
 	applied *appliedDoc
+
+	// seen is what this store last read or wrote of follower.json, which [followerStore.Save] compares the file with by hash so
+	// that an unchanged file is not decoded again.
+	seen *followerSeen
 }
 
 // appliedDoc is the answer of [Store.Applied], kept for the run: ok is false for a host that has applied none.

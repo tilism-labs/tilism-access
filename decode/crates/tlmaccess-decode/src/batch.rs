@@ -7,7 +7,9 @@
 //! of signatures after it, `sign-move-publish` the pair, the chunk of its head and a chunk of signatures, and
 //! `sign-host-certs` takes the same chunks and the same digest. Only `sign-publish` takes
 //! the dropped keys' records (signer.md, "The dropped keys' records"), whose entries are told apart from pairs by their
-//! first chunk and whose signatures are read for their namespace alone.
+//! first chunk and whose signatures are read for their namespace alone. `sign-record` reads a pair of the owner's
+//! preimage and record, and then the chunks of the records that the record's retire names, which it leaves to its own
+//! decoder to hash and read.
 
 use std::fmt;
 
@@ -65,6 +67,27 @@ const CHUNK_LIMIT: usize = 4 + 2 * 2 * Limits::GRANTS.max_entries + 1;
 /// request that a helper must accept never holds more.
 const RECORDS_CHUNK_LIMIT: usize = 4 + 2 * (AFTER_PAIR_BYTES / SMALLEST_ENTRY) + 1;
 
+/// The most records that a `sign-record` request names after the record that it signs (signer.md, "`sign-record`").
+const NAMED_RECORDS: usize = 256;
+
+/// The most chunks of a `sign-record` request: the preimage, the record, and [`NAMED_RECORDS`] named records, which is
+/// 258.
+const RECORD_CHUNK_LIMIT: usize = 2 + NAMED_RECORDS;
+
+/// The length of the preimage that a record of the owner is signed under, which is the 114 bytes of `SSHSIG`, the
+/// namespace `tlmaccess-revoke-owner`, the reserved field, `sha512` and a hash of 64 bytes, each field behind a
+/// length of 4 bytes (sshsig.md, "What a signature commits to").
+const OWNER_PREIMAGE_BYTES: usize = 114;
+
+/// The most stdin that a `sign-record` request is read from, 16,843,898 bytes: the chunk of the preimage, which is 4
+/// and [`OWNER_PREIMAGE_BYTES`], then the chunk of the record and the chunks of [`NAMED_RECORDS`] named records, each
+/// of 4 bytes and the 64 KiB of a record (revocation.md, "The record"). A request that fits is never refused as too
+/// large, and 256 named records at the cap are exactly the 16,777,216 bytes that signer.md says a helper must accept,
+/// however the caller counts the length prefixes. A larger request is refused as framing. A caller that reads stdin
+/// stops at this many bytes plus 1.
+pub const RECORD_LIMIT: usize =
+    4 + OWNER_PREIMAGE_BYTES + (1 + NAMED_RECORDS) * (4 + Limits::REVOCATION.max_bytes);
+
 /// How a batch speaks in its answers (signer.md, "Answers").
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Batch {
@@ -75,41 +98,36 @@ pub(crate) struct Batch {
     /// Whether the batch takes the dropped keys' records. In a batch that does not, an entry is a pair that does not start
     /// with a preimage, and a record pair is a pair of a kind that the batch does not carry.
     pub(crate) records: bool,
-}
-
-impl Batch {
-    /// The most chunks of a request of the batch, which only a batch that takes records raises past what its pairs need.
-    const fn chunk_limit(&self) -> usize {
-        if self.records {
-            RECORDS_CHUNK_LIMIT
-        } else {
-            CHUNK_LIMIT
-        }
-    }
+    /// The most chunks of a request of the batch that a helper must accept, which [`split`] holds the request to.
+    pub(crate) chunks: usize,
 }
 
 pub(crate) const SIGN_PUBLISH: Batch = Batch {
     name: "sign-publish",
     refusal: "refusing to sign this publish as a pair",
     records: true,
+    chunks: RECORDS_CHUNK_LIMIT,
 };
 
 pub(crate) const SIGN_FIRST_PUBLISH: Batch = Batch {
     name: "sign-first-publish",
     refusal: "refusing to sign the first publish",
     records: false,
+    chunks: CHUNK_LIMIT,
 };
 
 pub(crate) const SIGN_RECOVERY_PUBLISH: Batch = Batch {
     name: "sign-recovery-publish",
     refusal: "refusing to sign the recovery publish",
     records: false,
+    chunks: CHUNK_LIMIT,
 };
 
 pub(crate) const SIGN_MOVE_PUBLISH: Batch = Batch {
     name: "sign-move-publish",
     refusal: "refusing to sign the move publish",
     records: false,
+    chunks: CHUNK_LIMIT,
 };
 
 /// `sign-host-certs` gives no words for its refusals (signer.md, "`sign-host-certs`", steps 3 to 5), only a reason that
@@ -118,13 +136,23 @@ pub(crate) const SIGN_HOST_CERTS: Batch = Batch {
     name: "sign-host-certs",
     refusal: "refusing to sign these host certificates",
     records: false,
+    chunks: CHUNK_LIMIT,
+};
+
+/// `sign-record` takes a pair and the records that the pair's retire names, which are no dropped keys' records, so it
+/// takes none of the entries of [`SIGN_PUBLISH`].
+pub(crate) const SIGN_RECORD: Batch = Batch {
+    name: "sign-record",
+    refusal: "refusing to sign this record",
+    records: false,
+    chunks: RECORD_CHUNK_LIMIT,
 };
 
 /// What is wrong with the framing of a batch request, which a helper answers as `bad <batch> framing`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FramingFault {
-    /// The request is longer than `limit`, the limit of its call: [`BATCH_LIMIT`], [`RECOVERY_LIMIT`] or
-    /// [`MOVE_LIMIT`].
+    /// The request is longer than `limit`, the limit of its call: [`BATCH_LIMIT`], [`RECOVERY_LIMIT`], [`MOVE_LIMIT`]
+    /// or [`RECORD_LIMIT`].
     TooLarge { limit: usize },
     /// A chunk length is cut short or runs past the end of stdin.
     CutShort,
@@ -159,6 +187,10 @@ pub enum FramingFault {
     /// A chunk comes after the chunk of the policy's signatures, which is the last chunk that the call takes, so the
     /// helper would sign or show nothing of it.
     AfterSignatures,
+    /// A `sign-record` request has fewer than the 2 chunks of the preimage and the record.
+    RecordChunks,
+    /// The preimage of a `sign-record` request is of another namespace than `tlmaccess-revoke-owner`.
+    RecordNamespace,
 }
 
 impl fmt::Display for FramingFault {
@@ -203,6 +235,8 @@ impl fmt::Display for FramingFault {
             Self::AfterSignatures => {
                 "a chunk comes after the chunk of the policy's signatures, which is the last chunk that the call takes"
             }
+            Self::RecordChunks => "there are fewer than the 2 chunks of the preimage and the record",
+            Self::RecordNamespace => "the preimage is not of the namespace tlmaccess-revoke-owner",
         })
     }
 }
@@ -268,6 +302,40 @@ pub(crate) fn read_publish<'a>(
     stdin: &'a [u8],
 ) -> Result<Publish<'a>, FramingFault> {
     publish_of(batch, &chunks(batch, stdin)?)
+}
+
+/// The request of `sign-record`: the owner's preimage and record as a bound pair, then each record that the record's
+/// retire names, which nothing has read or hashed yet.
+#[derive(Debug)]
+pub(crate) struct RecordRequest<'a> {
+    pub(crate) pair: Pair<'a>,
+    /// The chunks after the record, in the order they came.
+    pub(crate) named: Vec<&'a [u8]>,
+}
+
+/// Splits `stdin` into the chunks of a `sign-record` request and binds the first 2 (signer.md, "`sign-record`", steps 1
+/// and 2). A preimage that is both of another namespace and no hash of its record is a [`FramingFault::Preimage`],
+/// because the 1 reader of a preimage ([`bind`]) gives its namespace only for one that binds. Both answer
+/// `bad sign-record framing`.
+///
+/// # Errors
+///
+/// [`FramingFault::TooLarge`] past [`RECORD_LIMIT`], [`FramingFault::CutShort`], [`FramingFault::TooManyChunks`] past
+/// 258 chunks, [`FramingFault::RecordChunks`] for fewer than 2, [`FramingFault::Preimage`] and
+/// [`FramingFault::RecordNamespace`].
+pub(crate) fn read_record(stdin: &[u8]) -> Result<RecordRequest<'_>, FramingFault> {
+    let chunks = split(&SIGN_RECORD, within_limit(stdin, RECORD_LIMIT)?)?;
+    let [preimage, message, named @ ..] = chunks.as_slice() else {
+        return Err(FramingFault::RecordChunks);
+    };
+    let pair = bind(preimage, message)?;
+    if pair.namespace != Role::Owner.namespace() {
+        return Err(FramingFault::RecordNamespace);
+    }
+    Ok(RecordRequest {
+        pair,
+        named: named.to_vec(),
+    })
 }
 
 /// The request of `sign-recovery-publish`: the pair, and the policy's signatures read out of the chunk after it.
@@ -455,7 +523,7 @@ pub(crate) fn within_limit(stdin: &[u8], limit: usize) -> Result<&[u8], FramingF
 pub(crate) fn split<'a>(batch: &Batch, mut rest: &'a [u8]) -> Result<Vec<&'a [u8]>, FramingFault> {
     let mut chunks = Vec::new();
     while !rest.is_empty() {
-        if chunks.len() == batch.chunk_limit() {
+        if chunks.len() == batch.chunks {
             return Err(FramingFault::TooManyChunks);
         }
         chunks.push(wire::read_string(&mut rest).ok_or(FramingFault::CutShort)?);

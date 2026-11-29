@@ -41,12 +41,11 @@ type joinStep struct {
 }
 
 type getStep struct {
-	err      error
-	hang     bool
-	state    ownerv1.InviteState
-	reveals  []*ownerv1.InviteReveal
-	payload  []byte
-	noInvite bool
+	err     error
+	hang    bool
+	state   ownerv1.InviteState
+	reveals []*ownerv1.InviteReveal
+	payload []byte
 }
 
 var (
@@ -204,9 +203,7 @@ func (f *agentFake) GetInvite(ctx context.Context, _ *agentv1.GetInviteRequest) 
 	if s.payload != nil {
 		invite = s.payload
 	}
-	if !s.noInvite {
-		resp.Invite = &commonv1.Signed{Payload: invite, Sig: []byte("not checked")}
-	}
+	resp.Invite = &commonv1.Signed{Payload: invite, Sig: []byte("not checked")}
 	return resp, nil
 }
 
@@ -686,8 +683,6 @@ func TestTheAgentShowsACodeOnlyForARevealThatMeetsItsCommitment(t *testing.T) {
 		{name: "the first reveal misses its commit, and a good one is after it", gets: []getStep{joined(missed, phoneReveal)}, wantErr: agentdoc.ErrCommit},
 		{name: "laptop's good reveal, then phone's good reveal", gets: []getStep{joined(laptopReveal, phoneReveal), approved}, shows: laptopReveal},
 		{name: "the served order changes after a reveal was taken", gets: []getStep{joined(laptopReveal), joined(phoneReveal, laptopReveal), approved}, shows: laptopReveal},
-		{name: "GetInvite serves no invite", wantErr: ErrNoServedInvite,
-			gets: []getStep{{state: ownerv1.InviteState_INVITE_STATE_JOINED, reveals: laptopFirst, noInvite: true}}},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			invite := row.invite

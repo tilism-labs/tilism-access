@@ -1,11 +1,18 @@
 package publish
 
 import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"path/filepath"
 	"slices"
 	"time"
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/tilism-labs/tilism-access/internal/client/changes"
+	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 )
@@ -53,6 +60,32 @@ type Head struct {
 	Version uint64
 	Hash    string
 	Admins  []Admin
+}
+
+// KeptChange is the pair that this device keeps for its next publish: its ID, which `tilism change cancel` takes, its
+// policy's version and hash, and how the service's last refusal of it ended ([changes.NotRefused] when none came).
+type KeptChange struct {
+	ID      string
+	Version uint64
+	Hash    string
+	Refused changes.Refusal
+}
+
+// keptChange is the pair that paths keeps, read from its file alone. It is nil when no file is there, and a file that can't be
+// read is the error, because a pair that status hid would be taken for none.
+func keptChange(ctx context.Context, paths localstate.Paths) (*KeptChange, error) {
+	kept, err := changes.Read(ctx, filepath.Join(paths.Owner, localstate.PendingPublishFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	doc, err := kept.Doc()
+	if err != nil {
+		return nil, fmt.Errorf("the change that this device keeps has no policy that can be read: %w", err)
+	}
+	return &KeptChange{ID: kept.ID(), Version: doc.Version, Hash: kept.Hash(), Refused: kept.Refused}, nil
 }
 
 type Admin struct {

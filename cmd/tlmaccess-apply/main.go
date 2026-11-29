@@ -28,7 +28,7 @@ import (
 
 // memoryLimit is the GOMEMLIMIT of apply's unit, kept well under its MemoryMax. A run that cron starts has no such
 // variable, so main sets it.
-const memoryLimit = 48 << 20
+const memoryLimit = 80 << 20
 
 func main() {
 	if _, set := os.LookupEnv("GOMEMLIMIT"); !set {

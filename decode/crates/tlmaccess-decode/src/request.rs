@@ -89,6 +89,16 @@ pub enum Subcommand {
     /// The answer holds the nonce of the request, which the app keeps (see [`crate::HostCerts`]). The decoder holds no
     /// state, so the app refuses a nonce it has seen, and spends the nonce before it shows the approval.
     SignHostCerts,
+    /// `sign-record`. Stdin is the chunks of an owner revocation record: the `tlmaccess-revoke-owner` preimage, the
+    /// record, and 1 chunk for each distinct ID of the record's `retire`, in the order of first naming, each the
+    /// canonical bytes of the record that hashes to that ID (signer.md, "`sign-record`"), at most
+    /// [`crate::RECORD_LIMIT`] bytes. It needs the admin key and, to judge the record, the policy that this machine
+    /// last signed. It reads no bundles, second check or certificate record. It signs the preimage.
+    ///
+    /// It reads its framing before the gate of an unmatched recovery or move baseline, which every other subcommand
+    /// that the gate refuses meets before its stdin is read, because signer.md orders the steps so: a badly framed
+    /// request answers `bad sign-record framing` and a framed one `refusing to sign: unconfirmed baseline`.
+    SignRecord,
     /// `forget-first-publish <hash>`, where `hash` is the argument as the caller was given it. Stdin is not read. It
     /// needs the admin key and the policy that this machine holds, which must have this hash and either be a recovery
     /// or move baseline, matched or not, or be version 1 and held as [`Origin::Signed`] with `before: None` and

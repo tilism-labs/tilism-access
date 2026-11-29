@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -11,8 +12,10 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/tilism-labs/tilism-access/internal/client/changes"
 	"github.com/tilism-labs/tilism-access/internal/client/held"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
+	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
@@ -190,12 +193,13 @@ func TestARefusedLaterPairIsDroppedOnlyWhenTheRefusalIsFinalAndTheSignerKeepsNoB
 		refusal  ownerv1.Refusal
 		kept     bool
 		docsKept bool
+		refused  changes.Refusal
 		wantErr  string
 	}{
 		{name: "a final refusal and a signer that keeps no baseline", keyFile: true, wantErr: "The signed pair is dropped"},
-		{name: "a final refusal and a signer that keeps a baseline", baseline: true, kept: true, wantErr: "won't sign version 2 a second time"},
-		{name: "a final refusal and a helper that answers unknown command to follow", baseline: true, fault: signertest.FaultNoFollow, kept: true, wantErr: "won't sign version 2 a second time"},
-		{name: "a refusal that is not final", refusal: ownerv1.Refusal_REFUSAL_UNKNOWN_FIELD, kept: true, docsKept: true, wantErr: "tilism change cancel"},
+		{name: "a final refusal and a signer that keeps a baseline", baseline: true, kept: true, refused: changes.RefusedFinal, wantErr: "won't sign version 2 a second time"},
+		{name: "a final refusal and a helper that answers unknown command to follow", baseline: true, fault: signertest.FaultNoFollow, kept: true, refused: changes.RefusedFinal, wantErr: "won't sign version 2 a second time"},
+		{name: "a refusal that is not final", refusal: ownerv1.Refusal_REFUSAL_UNKNOWN_FIELD, kept: true, docsKept: true, refused: changes.RefusedRetrying, wantErr: "tilism change cancel"},
 	}
 	for _, tc := range tests {
 		for _, form := range forms {
@@ -225,6 +229,11 @@ func TestARefusedLaterPairIsDroppedOnlyWhenTheRefusalIsFinalAndTheSignerKeepsNoB
 				}
 				if kept := !maps.Equal(w.heldCounts(t), before); w.pending(t) != tc.kept || kept != tc.docsKept {
 					t.Errorf("the pair is kept: %v, and the documents held are %v (%v before), want the pair kept: %v, and documents kept for it: %v", w.pending(t), w.heldCounts(t), before, tc.kept, tc.docsKept)
+				}
+				if tc.kept {
+					if got, err := changes.Read(t.Context(), filepath.Join(w.paths.Owner, localstate.PendingPublishFile)); err != nil || got.Refused != tc.refused {
+						t.Errorf("the kept pair says that its refusal ended as %q (%v), want %q", got.Refused, err, tc.refused)
+					}
 				}
 				if v, _, err := signertest.Baseline(state); tc.baseline && (err != nil || v != 2) {
 					t.Errorf("the helper holds version %d (%v), want the version 2 that it signed, so that it can't sign it again", v, err)
@@ -266,20 +275,18 @@ func TestAPairThatAnotherKeySignedIsNeverDroppedForASignerThatKeepsNoBaseline(t 
 		return &ownerv1.PublishPolicyRequest{Policy: entry}
 	}
 	tests := []struct {
-		name     string
-		pair     *ownerv1.PublishPolicyRequest
-		baseline bool
-		want     bool
+		name string
+		pair *ownerv1.PublishPolicyRequest
+		want bool
 	}{
-		{"only this device signed and its signer keeps no baseline", signed(own), false, true},
-		{"only this device signed and its signer keeps a baseline", signed(own), true, false},
-		{"another key co-signed and this device's signer keeps no baseline", signed(own, other), false, false},
-		{"another key signed alone and this device's signer keeps no baseline", signed(other), false, false},
+		{"only this device signed", signed(own), true},
+		{"another key co-signed", signed(own, other), false},
+		{"another key signed alone", signed(other), false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			pub := publication{pair: tc.pair, own: own.PublicKey(), keepsBaseline: func() bool { return tc.baseline }}
+			pub := publication{pair: tc.pair, own: own.PublicKey(), keepsBaseline: func() bool { return false }}
 			if got := pub.signsAgain(); got != tc.want {
 				t.Errorf("signsAgain = %v, want %v", got, tc.want)
 			}

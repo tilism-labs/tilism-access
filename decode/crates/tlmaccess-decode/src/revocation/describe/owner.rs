@@ -2,16 +2,20 @@
 //! sentence and not the details, which the prompt collapses, so the sentence counts what the record revokes by kind and
 //! names the strongest entries first, and says how many admin keys it needs. The details hold every entry.
 //!
-//! A record with a `clear` or a `retire` is refused. Each gives back what an earlier record took away, and revocation.md's
-//! "Describing a record" has the describer name each entry that it ends from the named record, which the caller must
-//! send. This decoder is reached by `sign --message-stdin`, which carries no named record, so it holds none.
+//! A record with a `clear`, an entry with `of`, or an `add` beside a `retire` is refused before it gets here
+//! (`Record::unsigned`), because no owner device signs one (revocation.md, "Describing a record"). A record with a
+//! `retire` gives back what an earlier record took away, and "Describing a record" has the describer name each entry
+//! that it ends from the named record, which the caller must send. `sign --message-stdin` carries no named record, so
+//! it holds none and refuses a retire.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashSet};
 
+use super::ends::Ends;
 use super::entry::{self, Kind};
 use super::{record_details, refuse};
 use crate::KeyLine;
+use crate::carry::Held;
 use crate::description::{Description, Detail};
 use crate::document::Fault;
 use crate::policy::describe::need::Need;
@@ -54,37 +58,81 @@ impl Row<'_> {
     }
 }
 
-/// Describes an owner record. It refuses a record with a `clear` or a `retire` before anything else, one for another
-/// tenant than the stored policy's, and one that holds an entry that a host on the stored policy does not act on (see
+/// Describes an owner record that [`read_owner`](super::read_owner) accepted. It refuses a record for another tenant
+/// than the stored policy's, and one that holds an entry that a host on the stored policy does not act on (see
 /// `Authority::judge_owner`).
+///
+/// `targets` are the records that the record's `retire` names, held by the caller to its IDs: 1 for each distinct ID,
+/// in the order of the retire's first naming. They are `None` for a caller that holds none, which refuses a record
+/// with a `retire`, because it cannot show what the retire gives back. A record that holds a retire is also refused
+/// with no target, so that no description leaves a retire unsaid.
 ///
 /// With no stored policy nothing is judged and the description says so, since the owner reads the record and approves
 /// it: its tenant is shown and not checked.
 pub(super) fn describe(
     record: &Record,
     authority: Option<&Authority<'_>>,
+    targets: Option<&[Held]>,
 ) -> Result<Description, Refusal> {
-    if !record.clear.is_empty() || !record.retire.is_empty() {
+    if !record.retire.is_empty() && targets.is_none_or(<[Held]>::is_empty) {
         return Err(Refusal::RevocationEndsUnseen);
     }
     let rows = judge(record, authority).map_err(refuse(Role::Owner))?;
+    let ends = targets
+        .filter(|targets| !targets.is_empty())
+        .map(|targets| Ends::of(&record.scope, targets));
     let need = authority.map(|authority| authority.need(rows.iter().any(Row::touches_admin)));
+    let floor = is_floor(authority, ends.is_some());
     let mut details = record_details(record);
-    details.extend(need.map(|need| Detail::labelled("signatures needed", need.text())));
+    details.extend(need.map(|need| Detail::labelled("signatures needed", signatures(need, floor))));
     details.extend(rows.iter().enumerate().map(|(position, row)| {
         let text = entry::text(row.entry, row.judged.as_ref());
         Detail::new(Text::join([Text::fixed("add "), number(position)]), text)
     }));
+    details.extend(ends.iter().flat_map(Ends::details));
     Description::new(
-        Text::join([
-            Text::fixed("send a revocation record of "),
-            counted(record.add.len(), "entry", "entries"),
-        ]),
+        reason(record, ends.as_ref()),
         Text::fixed("Revocation"),
-        vec![headline(record, authority.is_some())],
-        Some(change(&rows, need, authority)),
+        headlines(record, authority.is_some(), ends.as_ref()),
+        Some(change(&rows, need, authority, floor, ends.as_ref())),
         details,
     )
+}
+
+/// The reason: what the record adds, and the records that its retire ends.
+fn reason(record: &Record, ends: Option<&Ends<'_>>) -> Text {
+    let adds = (!record.add.is_empty()).then(|| {
+        Text::join([
+            Text::fixed(" of "),
+            counted(record.add.len(), "entry", "entries"),
+        ])
+    });
+    let retires = ends.map(|ends| {
+        let only_on = ends
+            .only_on()
+            .map(|on| Text::join([Text::fixed(" on "), on]));
+        Text::join(
+            [
+                Text::fixed(" that ends "),
+                counted(ends.len(), "record", "records"),
+            ]
+            .into_iter()
+            .chain(only_on),
+        )
+    });
+    Text::join(
+        [Text::fixed("send a revocation record")]
+            .into_iter()
+            .chain(adds)
+            .chain(retires),
+    )
+}
+
+/// The headlines, in order: those of what the retires end, and the record's own.
+fn headlines(record: &Record, stored: bool, ends: Option<&Ends<'_>>) -> Vec<Text> {
+    let mut lines = ends.map_or_default(Ends::headlines);
+    lines.push(headline(record, stored));
+    lines
 }
 
 /// Holds the record to the stored policy's tenant and judges each of its entries, or reads them as they are when there is
@@ -121,9 +169,18 @@ fn headline(record: &Record, stored: bool) -> Text {
     Text::join(parts)
 }
 
-/// The change sentence: what the record revokes, and what it needs.
-fn change(rows: &[Row<'_>], need: Option<Need>, authority: Option<&Authority<'_>>) -> Text {
-    joined(" ", [revokes(rows), needs(rows, need, authority)])
+/// The change sentence: what the record revokes when it adds an entry, what each retire ends, and what it needs.
+fn change(
+    rows: &[Row<'_>],
+    need: Option<Need>,
+    authority: Option<&Authority<'_>>,
+    floor: bool,
+    ends: Option<&Ends<'_>>,
+) -> Text {
+    let revoked = (!rows.is_empty()).then(|| revokes(rows));
+    let retires = ends.into_iter().flat_map(Ends::sentences);
+    let needed = needs(rows, need, authority, floor);
+    joined(" ", revoked.into_iter().chain(retires).chain([needed]))
 }
 
 /// The rows that the change sentence names, strongest first: every CA key, and the `NAMED` strongest of the other rows,
@@ -152,8 +209,8 @@ fn named_rows<'r, 'a>(rows: &'r [Row<'a>]) -> Vec<&'r Row<'a>> {
 }
 
 /// What the entries revoke, counted by kind, and the strongest of them by name: those that touch admin access and the
-/// keys of CAs first, and then keys, principals, lines, IDs and serials. `rows` is never empty, because a record with
-/// no `clear` and no `retire` has at least 1 entry (revocation.md, "The revocation record object").
+/// keys of CAs first, and then keys, principals, lines, IDs and serials. `rows` must not be empty, so a caller says
+/// nothing of a record that adds no entry, which only a record of a retire is.
 fn revokes(rows: &[Row<'_>]) -> Text {
     let mut kinds: BTreeMap<Kind, usize> = BTreeMap::new();
     for row in rows {
@@ -186,11 +243,36 @@ fn revokes(rows: &[Row<'_>]) -> Text {
     ])
 }
 
+/// Whether the record's need is a floor and not the whole of what its retires need. A retire acts at the price of its
+/// target, which is the most that any entry of the target needs and at least 1 (revocation.md, "Retires"), and which
+/// is the threshold for a target that touches admin access. This describer judges no entry of a target, so where the
+/// threshold is above 1 the record's need is the need of a record with no entries, which `Record::unsigned` makes of
+/// any record that retires, so the description says what a retire costs.
+fn is_floor(authority: Option<&Authority<'_>>, retires: bool) -> bool {
+    retires && authority.is_some_and(|authority| authority.threshold() > 1)
+}
+
+/// The signatures that the record needs, as `at least` that many when [`is_floor`].
+fn signatures(need: Need, floor: bool) -> Text {
+    if floor {
+        Text::join([Text::fixed("at least "), need.text()])
+    } else {
+        need.text()
+    }
+}
+
 /// How many admin keys the record needs, or that nothing can be said without a stored policy.
 ///
 /// The stored policy says nothing of the admin principals of a server's accounts, so a
-/// principal entry may need the threshold at a host that treats the principal as an admin principal.
-fn needs(rows: &[Row<'_>], need: Option<Need>, authority: Option<&Authority<'_>>) -> Text {
+/// principal entry may need the threshold at a host that treats the principal as an admin principal. A record that
+/// `retires` needs at least its own need when `floor` (see [`is_floor`]), and says that a retire of a record that touches
+/// admin access acts only once the threshold signs.
+fn needs(
+    rows: &[Row<'_>],
+    need: Option<Need>,
+    authority: Option<&Authority<'_>>,
+    floor: bool,
+) -> Text {
     let (Some(need), Some(authority)) = (need, authority) else {
         return Text::fixed(
             "No policy is stored on this Mac, so this cannot say how many admin keys the record needs, or whether it names an admin key or a break-glass key.",
@@ -198,7 +280,7 @@ fn needs(rows: &[Row<'_>], need: Option<Need>, authority: Option<&Authority<'_>>
     };
     let mut parts = vec![
         Text::fixed("It needs "),
-        need.text(),
+        signatures(need, floor),
         Text::fixed(" of the stored policy to sign it."),
     ];
     let names_principal = rows.iter().any(|row| row.entry.shape.principal().is_some());
@@ -206,6 +288,14 @@ fn needs(rows: &[Row<'_>], need: Option<Need>, authority: Option<&Authority<'_>>
         parts.push(Text::fixed(
             " A host may need more for a principal that it treats as an admin principal, which the stored policy does not say.",
         ));
+    }
+    if floor {
+        parts.extend([
+            Text::fixed(" A retire acts at the price of its target, so a retire of a record"),
+            Text::fixed(" that touches admin access acts only once "),
+            authority.need(true).text(),
+            Text::fixed(" of the stored policy sign this record."),
+        ]);
     }
     Text::join(parts)
 }

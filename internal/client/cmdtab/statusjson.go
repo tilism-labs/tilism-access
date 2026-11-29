@@ -3,7 +3,9 @@ package cmdtab
 import (
 	"context"
 	"errors"
+	"time"
 
+	"github.com/tilism-labs/tilism-access/internal/client/changes"
 	"github.com/tilism-labs/tilism-access/internal/client/enrol"
 	"github.com/tilism-labs/tilism-access/internal/client/hosts"
 	"github.com/tilism-labs/tilism-access/internal/client/jsondoc"
@@ -15,13 +17,26 @@ const statusVersion = 1
 
 // statusDoc is the document that `status --json` prints. Its lists are never nil, so that an empty one is `[]`.
 type statusDoc struct {
-	V         int            `json:"v"`
-	SetUp     bool           `json:"set_up"`
-	CheckedAt string         `json:"checked_at"`
-	Policy    *statusPolicy  `json:"policy"`
-	Devices   []statusDevice `json:"devices"`
-	Servers   []statusServer `json:"servers"`
+	V          int            `json:"v"`
+	SetUp      bool           `json:"set_up"`
+	CheckedAt  string         `json:"checked_at"`
+	Policy     *statusPolicy  `json:"policy"`
+	Devices    []statusDevice `json:"devices"`
+	Servers    []statusServer `json:"servers"`
+	KeptChange *statusKept    `json:"kept_change"`
+	// WaitingFor is what the app must do before the document shows more, and is never nil: "republish" at a lapsed head.
+	WaitingFor []string `json:"waiting_for"`
 }
+
+// statusKept: ID is what `tilism change cancel` takes. Refused is nil for a pair that no refusal has reached.
+type statusKept struct {
+	ID      string  `json:"id"`
+	Version uint64  `json:"version"`
+	Hash    string  `json:"hash"`
+	Refused *string `json:"refused"`
+}
+
+const waitRepublish = "republish"
 
 type statusPolicy struct {
 	Version uint64 `json:"version"`
@@ -56,28 +71,47 @@ type statusFinding struct {
 	Text    string `json:"text"`
 }
 
-// statusJSON prints the document in 1 write after [publish.Publisher.Status] has finished, so that any error leaves stdout
-// empty. A machine that is not set up (setUp false) prints the document of no account and reads nothing. A lapsed head is
-// [ExitLook], because a document judged against it would show a tick that nothing vouches for.
+// statusJSON prints the document in 1 write after [publish.Publisher.Status] has finished, so that a failure of Status leaves stdout
+// empty. A machine that is not set up (setUp false) prints the document of no account and reads nothing. A lapsed head is [ExitLook]
+// with its advice on stderr, because a document judged against it would show a tick that nothing vouches for.
 func (c *Call) statusJSON(ctx context.Context, setUp bool, readOwner func(context.Context, *Call) (publish.Status, error)) error {
-	doc := statusDoc{V: statusVersion, CheckedAt: jsondoc.Time(c.adminFor().Now()), Devices: []statusDevice{}, Servers: []statusServer{}}
-	if setUp {
-		owner, err := c.readOwner(ctx, readOwner)
-		if err != nil {
-			return err
-		}
-		if owner.Expired != "" {
-			return &ExitError{ExitLook, errors.New(owner.Expired)}
-		}
-		doc = newStatusDoc(owner)
+	if !setUp {
+		return jsondoc.Write(c.Stdout, emptyStatusDoc(c.adminFor().Now()))
 	}
-	return jsondoc.Write(c.Stdout, doc)
+	status, err := c.readOwner(ctx, readOwner)
+	if err != nil {
+		return err
+	}
+	if err := jsondoc.Write(c.Stdout, newStatusDoc(status)); err != nil {
+		return err
+	}
+	if status.Expired != "" {
+		return &ExitError{ExitLook, errors.New(status.Expired)}
+	}
+	return nil
 }
 
-// newStatusDoc is the document of an owner whose setup is complete. When s has no head, because no policy is published,
-// the document has no policy, no device and no server.
+// emptyStatusDoc is the document of a machine that is not set up, with every list empty and not nil.
+func emptyStatusDoc(at time.Time) statusDoc {
+	return statusDoc{V: statusVersion, CheckedAt: jsondoc.Time(at), Devices: []statusDevice{}, Servers: []statusServer{}, WaitingFor: []string{}}
+}
+
+// newStatusDoc is the document of an owner whose setup is complete. When s has no head or a lapsed one
+// ([publish.Status.Expired]), the document has no policy, no device and no server.
 func newStatusDoc(s publish.Status) statusDoc {
-	doc := statusDoc{V: statusVersion, SetUp: true, CheckedAt: jsondoc.Time(s.At), Devices: []statusDevice{}, Servers: []statusServer{}}
+	doc := emptyStatusDoc(s.At)
+	doc.SetUp = true
+	if s.Kept != nil {
+		doc.KeptChange = &statusKept{ID: s.Kept.ID, Version: s.Kept.Version, Hash: s.Kept.Hash}
+		if s.Kept.Refused != changes.NotRefused {
+			word := string(s.Kept.Refused)
+			doc.KeptChange.Refused = &word
+		}
+	}
+	if s.Expired != "" {
+		doc.WaitingFor = []string{waitRepublish}
+		return doc
+	}
 	if s.Head == nil {
 		return doc
 	}

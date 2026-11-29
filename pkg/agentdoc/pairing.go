@@ -2,13 +2,11 @@ package agentdoc
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base32"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 
@@ -18,9 +16,6 @@ import (
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 )
-
-// pairingTag separates the retired v0.1 code's hash from every other use of SHA-256 on the same bytes.
-const pairingTag = "tlmaccess-pairing-code-v1"
 
 const (
 	commitLabel = "tlmaccess-sas-commit-v1"
@@ -186,17 +181,4 @@ func ReadCode(typed []byte) (string, error) {
 		return "", ErrTypo
 	}
 	return string(code), nil
-}
-
-// PairingCode is the retired v0.1 code: the first 40 bits of SHA-256 over "tlmaccess-pairing-code-v1", the 32 bytes of
-// inviteSeed and the SSH wire form of agentKey, with no framing.
-func PairingCode(inviteSeed []byte, agentKey ssh.PublicKey) (string, error) {
-	if len(inviteSeed) != ed25519.SeedSize {
-		return "", fmt.Errorf("agentdoc: the invite seed is %d bytes, and an ed25519 seed is %d", len(inviteSeed), ed25519.SeedSize)
-	}
-	h := sha256.New()
-	h.Write([]byte(pairingTag))
-	h.Write(inviteSeed)
-	h.Write(agentKey.Marshal())
-	return pairingAlphabet.EncodeToString(h.Sum(nil)[:5]), nil
 }

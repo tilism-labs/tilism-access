@@ -80,10 +80,10 @@ func ownerStatus(ctx context.Context, c *Call) (publish.Status, error) {
 	return publish.Publisher{Admin: c.adminFor(), Life: publish.DefaultLife}.Status(ctx, statusAsk(c))
 }
 
-// statusAsk stops at a lapsed head with --json, because the document has no use for that head's servers, whose reports would be
-// read and thrown away.
+// statusAsk stops at a lapsed head with --json, because the document has no use for that head's servers, whose reports would
+// be read and thrown away.
 func statusAsk(c *Call) publish.StatusAsk {
-	return publish.StatusAsk{Hosts: c.Args, StopAtLapse: c.Has("json")}
+	return publish.StatusAsk{Hosts: c.Args, StopAtLapse: c.Has("json"), Kept: c.Has("json")}
 }
 
 // printOwner prints the owner section of status, whose information-only lines do not change the exit code

@@ -213,7 +213,7 @@ func signerCall(argv []string) (string, bool) {
 		if slices.Equal(args, []string{"--message-stdin"}) {
 			return "sign-message", true
 		}
-	case "sign-first-publish", "sign-recovery-publish", "sign-move-publish", "sign-publish", "sign-host-certs":
+	case "sign-first-publish", "sign-recovery-publish", "sign-move-publish", "sign-publish", "sign-host-certs", "sign-record":
 		if len(args) == 0 {
 			return head, true
 		}

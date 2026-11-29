@@ -63,6 +63,23 @@ var signerCorpusIDs = []string{
 	"sign-publish-refuse-policy-not-a-policy",
 	"sign-publish-refuse-version-1",
 	"sign-publish-refuse-version-gap",
+	"sign-record-accept-256-named-records",
+	"sign-record-accept-server-record-ends-other-server-target-nowhere",
+	"sign-record-accept-server-record-ends-same-server-target",
+	"sign-record-accept-server-record-ends-tenant-target-on-its-server",
+	"sign-record-accept-tenant-record-ends-server-target-on-its-server",
+	"sign-record-accept-tenant-record-ends-tenant-target-everywhere",
+	"sign-record-refuse-259-chunks",
+	"sign-record-refuse-add-beside-retire",
+	"sign-record-refuse-named-record-extra",
+	"sign-record-refuse-named-record-missing",
+	"sign-record-refuse-named-record-wrong-hash",
+	"sign-record-refuse-named-records-out-of-order",
+	"sign-record-refuse-preimage-namespace",
+	"sign-record-refuse-preimage-of-another-message",
+	"sign-record-refuse-request-over-size-limit",
+	"sign-record-refuse-retire-names-other-tenant-record",
+	"sign-record-refuse-retire-names-record-that-retires",
 	"sign-recovery-publish-accept-recovery-key-signs",
 	"sign-recovery-publish-refuse-admin-threshold-2",
 	"sign-recovery-publish-refuse-helper-key-not-admin",
@@ -240,6 +257,14 @@ func goVerdict(t *testing.T, c testvectors.SignerCase) error {
 			t.Errorf("the case's digest is %s, and the certificates' is %s", c.Digest, HostCertDigest(tbs))
 		}
 		return checkHostCerts(p, tbs)
+	case argv[0] == recordCmd:
+		chunks := chunksOf(t, stdin)
+		if len(chunks) < 2 {
+			t.Fatalf("%d chunks, and a sign-record request has at least the record's preimage and message", len(chunks))
+		}
+		record, named := Document{Data: chunks[0], Msg: chunks[1]}, chunks[2:]
+		holdFraming(t, stdin, frameChunks(recordChunks(record, named)))
+		return checkRecord(record, named)
 	case argv[0] == "forget-first-publish":
 		if len(stdin) != 0 {
 			t.Errorf("stdin is %d bytes, and forget-first-publish reads none", len(stdin))

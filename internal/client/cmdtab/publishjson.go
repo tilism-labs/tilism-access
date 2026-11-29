@@ -66,8 +66,13 @@ func nonNil(list []string) []string {
 // 3.
 func publishJSON(ctx context.Context, c *Call) error {
 	return publishJSONWith(ctx, c, func(ctx context.Context, change string) (publish.AppResult, error) {
-		return publish.Publisher{Admin: c.adminFor(), Life: publish.DefaultLife}.PublishApp(ctx, change)
+		return c.appPublisher().PublishApp(ctx, change)
 	})
+}
+
+// appPublisher is the publisher of `publish --json`, whose `--republish` is the one flag that makes it renew the head.
+func (c *Call) appPublisher() publish.Publisher {
+	return publish.Publisher{Admin: c.adminFor(), Life: publish.DefaultLife, Republish: c.Has("republish")}
 }
 
 func publishJSONWith(ctx context.Context, c *Call, run func(ctx context.Context, change string) (publish.AppResult, error)) error {
@@ -88,14 +93,14 @@ func publishJSONWith(ctx context.Context, c *Call, run func(ctx context.Context,
 	return nil
 }
 
-// publishJSONFlags takes `--change` at most once and never `--policy-life` or `--republish`. It returns the ID, or "" for a
-// Force publish.
+// publishJSONFlags takes `--change` at most once, never `--policy-life`, and never `--republish` beside `--change`, because a
+// renewal publishes no staged change. It returns the ID, or "" for a Force publish and for a renewal.
 func (c *Call) publishJSONFlags() (string, error) {
 	switch {
 	case c.Has("policy-life"):
 		return "", errors.New("--policy-life is the terminal's, so publish --json takes none")
-	case c.Has("republish"):
-		return "", errors.New("--republish with --json is not built yet")
+	case c.Has("republish") && c.Has("change"):
+		return "", errors.New("--republish renews the head and publishes no staged change, so it takes no --change")
 	case c.Repeated("change"):
 		return "", errors.New("--change comes at most once")
 	}

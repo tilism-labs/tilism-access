@@ -88,7 +88,7 @@ The top-level object of a grants document has the fields below. The grants docum
 | `routine_ca_operator` | string | optional | the value `customer` | Who holds the private half of the routine CA. Absent means the vendor holds it, and `customer` means the owner does. No other value is written, so that the vendor has 1 spelling. |
 | `narrowing_key` | string | optional | key line | The key that signs the coordinator's narrowing revocations. Absent means there is none. |
 | `sync_keys` | array of strings | optional | at most 4, each an `ssh-ed25519` key line | The coordinator's keys for the sync proof. Absent means none. |
-| `routine_sync_hours` | unsigned integer | optional | 1 to 8,784 (366 days), and only with at least 1 sync key | How many hours a host keeps routine access without a verified sync. Absent means never drop it. A v0.1 host keeps routine access whatever it says (syncproof.md, "What a host checks"). |
+| `routine_sync_hours` | unsigned integer | optional | 1 to 8,784 (366 days), and only with at least 1 sync key | How many hours a host keeps routine access without a verified sync. Absent means never drop it. |
 | `delegations` | map of delegation objects, by delegation ID | optional | at most 64 entries | The delegates. Absent means none. |
 | `accounts` | map of account objects, by account name | optional | at most 256 entries | The accounts on the server and who may log in to each. Absent means none. |
 | `roles` | map of role objects, by role name | optional | at most 128 entries | The access roles. Absent means none. |
@@ -222,7 +222,7 @@ Each rule below reads the document alone. None depends on the host, the time, a 
 
 **The recovery keys.** Each of `recovery_keys` MUST be 1 of `admin_keys` in the same encoding, which is the wire form and never the comment, or it is `Invalid`, and none MAY appear twice, which is `Key`. A FIDO twin of an admin key is not that admin key here, because verifiers trust exact encodings. [vector: bundle/grants-accept-recovery-keys] [vector: bundle/grants-refuse-recovery-key-not-admin]
 
-From v0.2 the owner's tool writes `recovery_keys` in every grants document whose policy has a recovery key, first documents included. This breaks the rule that a new field is written only once every reader reads it, because a v0.1 host refuses the field as unknown. The exception holds only because no host outside the vendor's own labs runs v0.1 when v0.2 ships, and a later field MUST NOT take it as a precedent. (no vector: a rule about releases)
+From v0.2 the owner's tool writes `recovery_keys` in every grants document whose policy has a recovery key, first documents included. (no vector: a rule of the owner's tool, which the client's tests are to cover)
 
 **The sync fields.** `routine_sync_hours` MUST be at most 8,784, and a document that sets it MUST list at least 1 sync key. Without a sync key no host could verify a sync, and from v0.2 (#658) routine access would always drop. (no vector: the corpus has no case that breaks this; pkg/bundle's tests cover it)
 
@@ -293,7 +293,7 @@ A document that is applied moves the host's applied version and hash. A host kee
 
 ## Delegated documents
 
-No v0.1 tool signs or uploads a delegated grants document, because the delegated approver and `Cosign` are v0.2 ("The ApproverService schema" in proto.md). A v0.1 host checks one by the rules below when it is handed one.
+No tool signs or uploads a delegated grants document before v0.3, because the delegated approver and `Cosign` are v0.3 (access-coordinator#45, "The ApproverService schema" in proto.md).
 
 A delegate signs a delegated grants document in the namespace `tlmaccess-grants-delegated`. A host that is given one checks it against the applied document, which may be an owner's or an earlier delegated one, because a delegate's document may follow another delegate's and the delegations do not change between them. The host holds the document to the chain rules above, and to the rules below.
 

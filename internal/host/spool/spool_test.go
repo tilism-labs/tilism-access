@@ -112,6 +112,11 @@ func markerFile(t *testing.T, head uint64) []byte {
 	return encoded(t, wire.Envelope{Build: build, Kind: wire.KindMarker, Head: head})
 }
 
+func requestFile(t *testing.T) []byte {
+	t.Helper()
+	return encoded(t, wire.Envelope{Build: build, Kind: wire.KindRequest, Object: []byte("a request document"), Sigs: [][]byte{[]byte("sig")}})
+}
+
 func (f *fixture) puts(t *testing.T, n int) {
 	t.Helper()
 	for i := range n {

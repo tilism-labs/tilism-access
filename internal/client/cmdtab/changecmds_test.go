@@ -21,7 +21,7 @@ func TestChangeCancelTakesOnlyItsOwnID(t *testing.T) {
 	entry := func(object string) *commonv1.Entry {
 		return &commonv1.Entry{Object: []byte(object), Sigs: [][]byte{[]byte("a signature")}}
 	}
-	kept := changes.Change{Pair: &ownerv1.PublishPolicyRequest{Policy: entry("a policy"), Keylist: entry("its key list")}}
+	kept := changes.Change{Pair: &ownerv1.PublishPolicyRequest{Policy: entry("a policy"), Keylist: entry("its key list")}, Refused: changes.RefusedFinal}
 	id := kept.ID()
 	other := "c-" + strings.Repeat("ab", 16)
 	tests := []struct {
@@ -32,7 +32,7 @@ func TestChangeCancelTakesOnlyItsOwnID(t *testing.T) {
 		says string
 		gone bool
 	}{
-		{"change cancel of the kept change", []string{"change", "cancel", id}, true, ExitDone, "Cancelled change " + id, true},
+		{"change cancel of the kept pair of a device that has published no head", []string{"change", "cancel", id}, true, ExitDone, "Cancelled change " + id, true},
 		{"deny of the kept change", []string{"deny", id}, true, ExitDone, "Cancelled change " + id, true},
 		{"change cancel of another change's ID", []string{"change", "cancel", other}, true, ExitFailed, "another change waits on this device, and its ID is " + id, false},
 		{"deny of another change's ID", []string{"deny", other}, true, ExitFailed, "another change waits on this device", false},

@@ -120,6 +120,15 @@ impl Namespace {
     pub(super) fn of(namespace: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|ns| ns.name() == namespace)
     }
+
+    /// The namespace of a record that writes `role` as its `role`, or `None` for a role that no record writes. A
+    /// delegated record writes `delegated:` and the delegation's ID, which the reader checks.
+    pub(super) fn of_written_role(role: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|ns| match ns {
+            Self::Delegated => role.starts_with(ns.role_name()),
+            Self::Owner | Self::Narrowing | Self::Agent => role == ns.role_name(),
+        })
+    }
 }
 
 /// A revocation record, whose role is a [`Role`] when the helper reads it to sign and a [`HeldRole`] when the carry
@@ -143,7 +152,33 @@ pub struct Record<R = Role> {
     pub retire: Vec<String>,
 }
 
+/// What a record holds that no owner device signs (revocation.md, "Describing a record").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Unsigned {
+    /// A `clear`, which has no effect from v0.2 ("Evolving the format").
+    Clear,
+    /// An entry with `of`, which has no effect from v0.2 either.
+    Of,
+    /// An `add` entry beside a `retire`. A record that holds a retire can't be retired ("Retires"), so its entries
+    /// would stay in force for good.
+    AddWithRetire,
+}
+
 impl<R> Record<R> {
+    /// The first thing in the record that no owner device signs, which is the 1 rule that every path that shows a
+    /// record before a key signs it, or holds one to the carry's pairs, applies, whatever the record's role.
+    pub(crate) fn unsigned(&self) -> Option<Unsigned> {
+        if !self.clear.is_empty() {
+            Some(Unsigned::Clear)
+        } else if self.add.iter().any(|entry| entry.of.is_some()) {
+            Some(Unsigned::Of)
+        } else if !self.add.is_empty() && !self.retire.is_empty() {
+            Some(Unsigned::AddWithRetire)
+        } else {
+            None
+        }
+    }
+
     /// The record with `role` in place of its own, for a reader that has checked that the 2 name 1 role.
     pub(super) fn with_role<S>(self, role: S) -> Record<S> {
         Record {

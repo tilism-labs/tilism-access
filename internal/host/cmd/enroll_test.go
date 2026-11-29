@@ -28,6 +28,7 @@ const (
 	delegateKeysFile = "delegate-keys.json"
 	followerFile     = "follower.json"
 	policyMarkerFile = "policy-marker.json"
+	signedFile       = "delegate-signed.json"
 )
 
 func ecdsaLine(t *testing.T) string {
@@ -191,6 +192,7 @@ func TestARolledBackHostWithNothingAppliedEnrolsAfresh(t *testing.T) {
 }
 
 func TestEnrolForgetsWhatTheOldTenantWasNotSentOnlyWhenTheTenantChanges(t *testing.T) {
+	staged := spool.PolicyPrefix + "00112233445566778899aabbccddeeff"
 	for _, c := range []struct {
 		name     string
 		tenant   string
@@ -218,7 +220,9 @@ func TestEnrolForgetsWhatTheOldTenantWasNotSentOnlyWhenTheTenantChanges(t *testi
 			r.write(r.path("sync", spool.PostedRecordsName), "1")
 			r.write(r.path("state", followerFile), "the policy record of the old tenant")
 			r.write(r.path("state", policyMarkerFile), "the policy marker of the old tenant")
+			r.write(r.path("state", signedFile), "the signed-request journal of the old tenant")
 			r.write(r.path("outbox", spool.PolicyName), "the policy.json of the old tenant")
+			r.write(r.path("inbox", staged), "a policy file that sync staged for the old tenant")
 			if code := r.run(anchor(t, c.tenant), c.args...); code != 0 {
 				t.Fatalf("%v exited %d: %s", c.args, code, r.errOut.String())
 			}
@@ -236,7 +240,8 @@ func TestEnrolForgetsWhatTheOldTenantWasNotSentOnlyWhenTheTenantChanges(t *testi
 			if !strings.Contains(r.read(r.path("etc", "sync.json")), `"tenant":"`+c.tenant+`"`) {
 				t.Errorf("sync.json is %q, want tenant %s", r.read(r.path("etc", "sync.json")), c.tenant)
 			}
-			for _, p := range []string{r.path("state", followerFile), r.path("state", policyMarkerFile), r.path("outbox", spool.PolicyName)} {
+			for _, p := range []string{r.path("state", followerFile), r.path("state", policyMarkerFile), r.path("state", signedFile),
+				r.path("outbox", spool.PolicyName), r.path("inbox", staged)} {
 				if kept := r.read(p) != ""; kept != c.kept {
 					t.Errorf("the old tenant's %s is still there: %v; want %v", filepath.Base(p), kept, c.kept)
 				}

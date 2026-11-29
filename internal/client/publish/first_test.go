@@ -1119,8 +1119,6 @@ func TestFirstPublishRefusals(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, want: []string{"hosts: {}"}},
-		{name: "no terminal to confirm on", prepare: func(_ *testing.T, w *world) { w.admin.Terminal = false }, want: []string{"needs a terminal"}},
-		{name: "an answer of no", prepare: func(_ *testing.T, w *world) { w.admin.In = strings.NewReader("n\n") }, want: []string{"nothing was signed"}},
 		{name: "a helper that declines the pair is never asked for the token", fault: signertest.FaultDecline, wantErr: signer.ErrDeclined, helperRan: true, asked: []string{"sign-first-publish"}},
 		{name: "a refused key list is kept, and the way to a new pair is a reset baseline", prepare: func(_ *testing.T, w *world) { w.co.refuse.Store(true) },
 			want: []string{"refused the version 1 key list", "forget-first-publish"}, helperRan: true, asked: firstAsked, requests: 1, saved: true},
@@ -1297,60 +1295,119 @@ func TestFirstPublishHasEveryAdminKeySignTheKeyListOnItsOwn(t *testing.T) {
 	}
 }
 
-// TestAFirstPublishThatABackupKeyRefusesEndsBeforeTheDeviceSigns holds that every key is asked to sign the first key list
-// before the device's one signature of version 1, which a signer app that keeps a baseline would not give again.
-func TestAFirstPublishThatABackupKeyRefusesEndsBeforeTheDeviceSigns(t *testing.T) {
+func removeKeyFile(t *testing.T, path string) (restore func()) {
+	t.Helper()
+	raw, err := os.ReadFile(path) //nolint:gosec // G304: the key file of a world, in the test's own directory
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		if err := os.WriteFile(path, raw, 0o600); err != nil { //nolint:gosec // G703: the key file of a world, in the test's own directory
+			t.Fatal(err)
+		}
+	}
+}
+
+// TestAFirstPublishThatARecoveryKeyDoesNotSignKeepsThePairAndAsksOnlyTheKeysThatHaveNotSigned holds that the helper signs the
+// pair before any recovery key is asked, and that the rerun never asks the helper, which keeps a baseline and would refuse
+// version 1 a second time.
+func TestAFirstPublishThatARecoveryKeyDoesNotSignKeepsThePairAndAsksOnlyTheKeysThatHaveNotSigned(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		name    string
-		mutate  func(*keys.State)
-		prepare func(t *testing.T, w *world)
-		want    []string
+		name       string
+		mutate     func(*keys.State)
+		prepare    func(t *testing.T, w *world) (fix func())
+		keptBy     []string
+		backupAsks int
+		want       []string
 	}{
-		{name: "a passphrase program that fails", prepare: func(t *testing.T, w *world) { w.askpassFails(t) },
-			want: []string{"backup-1 did not sign the key list", "nothing was signed or published"}},
-		{name: "a recovery key whose file was moved offline", prepare: func(t *testing.T, w *world) {
-			if err := os.Remove(w.backupFile); err != nil {
-				t.Fatal(err)
-			}
-		}, want: []string{"backup-1 did not sign the key list", "its key file ", "keys/backup-1 is not there", "Put the file back"}},
-		{name: "a recovery key in a security key that is not plugged in", mutate: func(s *keys.State) {
-			i := slices.IndexFunc(s.Keys, func(k keys.Key) bool { return k.Label == "backup-2" })
-			s.Keys[i].Storage = signer.StorageSK
-			s.Keys[i].Signer = signer.Config{Kind: signer.KindSK, Path: "/nonexistent/backup-2"}
-		}, want: []string{"backup-2 did not sign the key list", "nothing was signed or published"}},
+		{name: "a passphrase program that fails",
+			prepare: func(t *testing.T, w *world) func() {
+				w.askpassFails(t)
+				return func() { giveAnswer(t, w.backupPub, backupPassphrase) }
+			},
+			keptBy: []string{"mac"}, want: []string{"backup-1 did not sign the key list", "Nothing was published", "kept with the pair", "asks only the keys that have not signed"}},
+		{name: "a recovery key whose file was moved offline",
+			prepare: func(t *testing.T, w *world) func() { return removeKeyFile(t, w.backupFile) },
+			keptBy:  []string{"mac"}, want: []string{"backup-1 did not sign the key list", "its key file ", "keys/backup-1 is not there", "Put the file back", "forget-first-publish", "tilism change cancel c-"}},
+		{name: "the second recovery key's file moved offline, after the first signed",
+			prepare: func(t *testing.T, w *world) func() {
+				return removeKeyFile(t, filepath.Join(filepath.Dir(w.backupFile), "backup-2"))
+			},
+			keptBy: []string{"mac", "backup-1"}, backupAsks: 1, want: []string{"backup-2 did not sign the key list", "keys/backup-2 is not there"}},
+		{name: "a recovery key in a security key that is not plugged in",
+			mutate: func(s *keys.State) {
+				i := slices.IndexFunc(s.Keys, func(k keys.Key) bool { return k.Label == "backup-2" })
+				s.Keys[i].Storage = signer.StorageSK
+				s.Keys[i].Signer = signer.Config{Kind: signer.KindSK, Path: "/nonexistent/backup-2"}
+			},
+			prepare: func(t *testing.T, w *world) func() {
+				path := filepath.Join(filepath.Dir(w.backupFile), "backup-2")
+				return func() {
+					w.setState(t, func(s *keys.State) {
+						i := slices.IndexFunc(s.Keys, func(k keys.Key) bool { return k.Label == "backup-2" })
+						s.Keys[i].Storage = signer.StorageSoftware
+						s.Keys[i].Signer = signer.Config{Kind: signer.KindFile, Path: path}
+					})
+				}
+			},
+			keptBy: []string{"mac", "backup-1"}, want: []string{"backup-2 did not sign the key list", "Nothing was published", "kept with the pair"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			w := newWorld(t, "", tc.mutate, passphraseBackup)
-			if tc.prepare != nil {
-				tc.prepare(t, w)
-			}
+			fix := tc.prepare(t, w)
 			before := w.state(t)
 			err := w.publish(t)
 			if err == nil {
-				t.Fatal("publish succeeded with a backup key that can't sign")
+				t.Fatal("publish succeeded with a recovery key that can't sign")
 			}
 			for _, s := range tc.want {
 				if !strings.Contains(err.Error(), s) {
 					t.Errorf("the error is %q, want it to say %q", err, s)
 				}
 			}
-			if _, statErr := os.Stat(filepath.Join(w.paths.Owner, localstate.PendingPublishFile)); !errors.Is(statErr, os.ErrNotExist) {
-				t.Errorf("a pair is kept (%v), want nothing kept", statErr)
+			kept, readErr := changes.Read(t.Context(), filepath.Join(w.paths.Owner, localstate.PendingPublishFile))
+			if readErr != nil {
+				t.Fatalf("the pair is not kept: %v", readErr)
 			}
 			switch {
-			case len(w.asked(t)) != 0:
-				t.Errorf("the helper was asked %v, want nothing: the device signs after the others", w.asked(t))
-			case len(w.co.requests) != 0:
-				t.Errorf("the coordinator took %d requests, want none", len(w.co.requests))
-			case strings.Contains(w.out.String(), "Touch your key to sign the first policy"):
-				t.Errorf("the owner was asked to touch the device's key before the backup signed: %q", w.out.String())
+			case len(kept.Pair.GetPolicy().GetSigs()) != 1 || !slices.Equal(w.listSigners(t, kept.Pair), tc.keptBy):
+				t.Errorf("the kept pair has %d signatures of the policy, and its key list is signed by %v, want 1 and %v", len(kept.Pair.GetPolicy().GetSigs()), w.listSigners(t, kept.Pair), tc.keptBy)
+			case !slices.Equal(w.asked(t), firstAsked) || len(w.co.requests) != 0:
+				t.Errorf("the helper was asked %v and the coordinator took %d requests, want %v and none", w.asked(t), len(w.co.requests), firstAsked)
 			case !reflect.DeepEqual(w.state(t), before):
 				t.Errorf("a refusal changed the state: %+v, was %+v", w.state(t), before)
 			}
+			fix()
+			w.admin.In = strings.NewReader("n\n")
+			if err := w.publish(t); err != nil {
+				t.Fatalf("the rerun: %v", err)
+			}
+			switch {
+			case !slices.Equal(w.asked(t), firstAsked) || len(w.co.requests) != 1:
+				t.Errorf("after the rerun the helper was asked %v and the coordinator took %d requests, want %v and 1: the helper is never asked again", w.asked(t), len(w.co.requests), firstAsked)
+			case !slices.Equal(w.listSigners(t, w.co.requests[0]), []string{"mac", "backup-1", "backup-2"}):
+				t.Errorf("the key list that was sent is signed by %v, want every admin key but the other device's", w.listSigners(t, w.co.requests[0]))
+			case tc.backupAsks != 0 && w.askpassAsked(t) != tc.backupAsks:
+				t.Errorf("backup-1's passphrase was asked %d times over both runs, want %d: the rerun asks only the keys that have not signed", w.askpassAsked(t), tc.backupAsks)
+			}
 		})
+	}
+}
+
+func TestAFirstPublishAsksNoRecoveryKeyBeforeTheHelperApproves(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, signertest.FaultDecline, nil, passphraseBackup)
+	if err := w.publish(t); !errors.Is(err, signer.ErrDeclined) {
+		t.Fatalf("publish = %v, want an error wrapping %v", err, signer.ErrDeclined)
+	}
+	if got := w.asked(t); !slices.Equal(got, firstAsked) || w.askpassAsked(t) != 0 {
+		t.Errorf("the helper was asked %v and backup-1's passphrase %d times, want %v and no passphrase before the helper's answer", got, w.askpassAsked(t), firstAsked)
 	}
 }
 
@@ -1366,16 +1423,27 @@ func TestAKeptFirstPairThatLacksKeyListSignaturesIsCompletedAndNeverSignedAgain(
 	rewritePair(t, w, func(req *ownerv1.PublishPolicyRequest) {
 		policySig, req.Keylist.Sigs = req.Policy.Sigs[0], req.Keylist.Sigs[:1]
 	})
+	kept, err := changes.Read(t.Context(), file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept.Refused = changes.RefusedFinal
+	if err := writeChange(t.Context(), file, kept); err != nil {
+		t.Fatal(err)
+	}
 	w.admin.In = strings.NewReader("n\n")
 	if err := w.publish(t); err == nil {
 		t.Fatal("the retry succeeded against a coordinator that is down")
 	}
-	kept, err := changes.Read(t.Context(), file)
+	kept, err = changes.Read(t.Context(), file)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if n := len(kept.Pair.GetKeylist().GetSigs()); n != 3 {
 		t.Errorf("the kept pair has %d key list signatures after the retry that could not send it, want 3: it is written back before anything is sent", n)
+	}
+	if kept.Refused != changes.NotRefused {
+		t.Errorf("the completed pair is marked refused %q, want none: a refusal of the bytes before the signatures says nothing of these", kept.Refused)
 	}
 	w.askpassFails(t)
 	w.co.down.Store(false)

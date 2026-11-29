@@ -8,7 +8,7 @@ use std::sync::Arc;
 use super::plan::{check_bounds, in_id_order};
 use super::{CarryChange, CarryFault, CarryInput, DroppedRecord, Held, Servers, Verdict, plan};
 use crate::names::RevocationScope;
-use crate::revocation::{Record, Role, Shape};
+use crate::revocation::{Record, Role, Shape, Unsigned};
 use crate::{KeyLine, KeyType};
 
 /// Holds `pairs`, the owner records that a `sign-publish` request asks the helper to sign, to the [`plan`] of `input`:
@@ -202,6 +202,9 @@ impl<'a> Reach<'a> {
     }
 }
 
+const CLEAR_OR_OF: &str = "a record pair with clear or of, which no writer writes";
+const ADD_AND_RETIRE: &str = "a record pair with add and retire, which a carry never packs";
+
 /// Holds 1 pair to checks 3 and 4. A retire of a target that the request lacks is never carried, so `fits` refuses it.
 fn check_pair(
     carried: &HashMap<Target, Holders>,
@@ -212,10 +215,11 @@ fn check_pair(
         CarryFault::Scope("a record pair of another tenant")
     } else if pair.role != Role::Owner {
         CarryFault::Invalid("a record pair that is not the owner's")
-    } else if !pair.clear.is_empty() || pair.add.iter().any(|entry| entry.of.is_some()) {
-        CarryFault::Invalid("a record pair with clear or of, which no writer writes")
-    } else if !pair.add.is_empty() && !pair.retire.is_empty() {
-        CarryFault::Invalid("a record pair with add and retire, which a carry never packs")
+    } else if let Some(unsigned) = pair.unsigned() {
+        CarryFault::Invalid(match unsigned {
+            Unsigned::Clear | Unsigned::Of => CLEAR_OR_OF,
+            Unsigned::AddWithRetire => ADD_AND_RETIRE,
+        })
     } else {
         let entries = pair.add.iter().map(|entry| Target::of(&entry.shape));
         let mut items = entries.chain(pair.retire.iter().map(|id| Target::Retire(id)));

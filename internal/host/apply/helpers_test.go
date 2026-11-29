@@ -80,6 +80,7 @@ type killed struct{ point string }
 
 type rig struct {
 	writeFail                  func(path string) error
+	unlogged                   bool
 	t                          *testing.T
 	stateDir, storeDir, etcDir string
 	fake                       *runnertest.Fake
@@ -300,6 +301,9 @@ func (w writes) WriteFile(path string, data []byte, mode os.FileMode) error {
 		if err := w.r.writeFail(path); err != nil {
 			return err
 		}
+	}
+	if w.r.unlogged {
+		return (&runner.Host{}).WriteFile(path, data, mode)
 	}
 	return w.r.fake.WriteFile(path, data, mode)
 }

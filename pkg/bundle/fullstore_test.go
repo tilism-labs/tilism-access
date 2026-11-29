@@ -266,7 +266,7 @@ func (d *diskStore) stream(tb testing.TB, onLoad func(i int)) iter.Seq2[Stored, 
 }
 
 // BenchmarkFullStoreBesideTwoGrantsDocuments measures the heap of apply's walks over a full host store beside 2 of the largest legal grants documents, under GOMEMLIMIT of
-// 48 MiB.
+// 80 MiB.
 func BenchmarkFullStoreBesideTwoGrantsDocuments(b *testing.B) {
 	const mib = 1 << 20
 	for _, mix := range []struct {

@@ -458,6 +458,18 @@ pub enum Subcommand {
     /// adds the answer's [`Decoded::policy_tenant`] to its held tenants in that same step. It answers no signature line
     /// unless the store succeeded.
     SignMovePublish,
+    /// `sign-record`: the `tlmaccess-revoke-owner` preimage, the owner's record, and 1 chunk for each distinct ID of
+    /// the record's `retire`, in the order of first naming, each the canonical bytes of the record that hashes to that
+    /// ID. Its stdin is read to [`sign_record_stdin_limit`] bytes, and the app sends at most 256 named records. It
+    /// needs the admin key and the `policy` that this Mac last signed, and reads no `bundles`, `second_verifier` or
+    /// `certificate_record`. The answer is 1 [`ToSign`] of the preimage, in `tlmaccess-revoke-owner`, after a
+    /// description that headlines every entry that a retire in the record ends.
+    ///
+    /// Unlike the other subcommands that the baseline refuses, it reads its framing before it holds the baseline, so a
+    /// badly framed request is refused as `bad sign-record framing` and a framed one on an unmatched recovery or move
+    /// baseline as `refusing to sign: unconfirmed baseline` (signer.md, "`sign-record`", steps 1 to 3). Every later
+    /// refusal starts `refusing to sign this record`.
+    SignRecord,
     /// `forget-first-publish <hash>`: `hash` is the argument as the app was given it, and stdin is not read. The answer has
     /// nothing to sign. Only a version 1 held as [`BaselineOrigin::Signed`] with `before: None` is forgotten, and a
     /// version 1 held with a `before` is refused, because its tenant is held. When the app clears its baseline on yes, it
@@ -477,6 +489,7 @@ impl From<Subcommand> for core::Subcommand {
             Subcommand::SignRecoveryPublish => Self::SignRecoveryPublish,
             Subcommand::SignHostCerts => Self::SignHostCerts,
             Subcommand::SignMovePublish => Self::SignMovePublish,
+            Subcommand::SignRecord => Self::SignRecord,
             Subcommand::ForgetFirstPublish { hash } => Self::ForgetFirstPublish { hash },
         }
     }
@@ -548,8 +561,9 @@ impl From<&core::Refusal> for DecodeError {
 /// `before` that no `follow` has matched, which is the baseline that `sign-first-publish` stores. It refuses one that
 /// `follow` took, from the coordinator or from an anchor, and a version 1 held with a `before`, whose tenant is held.
 /// While it is [`BaselineOrigin::Recovery`] or [`BaselineOrigin::Move`] with `matched` false, every subcommand but
-/// `forget-first-publish`, [`Subcommand::SignRecoveryPublish`] and [`Subcommand::SignMovePublish`] is refused before
-/// `stdin` is read, whatever the key.
+/// `forget-first-publish`, [`Subcommand::SignRecoveryPublish`], [`Subcommand::SignMovePublish`] and
+/// [`Subcommand::SignRecord`] is refused before `stdin` is read, whatever the key. [`Subcommand::SignRecord`] reads its
+/// framing before the baseline, as signer.md orders its steps, and is refused after it.
 ///
 /// `tenant` is the coordinator's ID of the tenant that this device is enrolled in, a UUID of 36 bytes in lower case, or
 /// `None` when the app has none. A read or call token is signed only for the tenant of the `policy` when there is one,
@@ -1750,6 +1764,10 @@ mod tests {
             core::Subcommand::from(Subcommand::SignRecoveryPublish),
             core::Subcommand::SignRecoveryPublish
         );
+        assert_eq!(
+            core::Subcommand::from(Subcommand::SignRecord),
+            core::Subcommand::SignRecord
+        );
         let hash = "sha256:00".to_owned();
         assert_eq!(
             core::Subcommand::from(Subcommand::ForgetFirstPublish { hash: hash.clone() }),
@@ -1839,4 +1857,13 @@ pub fn recovery_stdin_limit() -> u64 {
 #[must_use]
 pub fn move_stdin_limit() -> u64 {
     core::MOVE_LIMIT as u64
+}
+
+/// The most stdin that [`decode`] reads for `sign-record`, 16,843,898 bytes, so the app reads it from here and keeps
+/// no copy of its own. It is the preimage's chunk, the record's chunk and 256 named records of 64 KiB, each chunk
+/// behind its length of 4 bytes, so a request of at most 256 named records is never refused as too large.
+#[uniffi::export]
+#[must_use]
+pub fn sign_record_stdin_limit() -> u64 {
+    core::RECORD_LIMIT as u64
 }

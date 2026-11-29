@@ -182,6 +182,7 @@ fn subcommand(argv: &[&str]) -> Result<Subcommand, String> {
         ["sign-host-certs"] => Subcommand::SignHostCerts,
         ["sign-recovery-publish"] => Subcommand::SignRecoveryPublish,
         ["sign-move-publish"] => Subcommand::SignMovePublish,
+        ["sign-record"] => Subcommand::SignRecord,
         ["forget-first-publish", hash] => Subcommand::ForgetFirstPublish {
             hash: (*hash).to_owned(),
         },
@@ -352,7 +353,8 @@ fn hold_unstored_policy(case: &Object) -> Result<(), String> {
 /// of a plain `sign`, the preimage of `sign --message-stdin` ("`sign --message-stdin`"), the preimage of each pair and
 /// the login certificate of a publish and nothing of an entry, which is read and never signed ("`sign-publish`"), the
 /// preimages of the pair of a recovery or move publish and nothing of the chunks after it ("`sign-recovery-publish`"
-/// and "`sign-move-publish`"), and the certificates of `sign-host-certs`, which come after the request line, the 4
+/// and "`sign-move-publish`"), the preimage of `sign-record` and nothing of its record or the records after it
+/// ("`sign-record`"), and the certificates of `sign-host-certs`, which come after the request line, the 4
 /// chunks of the pair, the n bundles and the k host-key pairs ("`sign-host-certs`").
 fn to_sign<'a>(argv: &[&str], stdin: &'a [u8]) -> Result<Vec<&'a [u8]>, String> {
     Ok(match argv {
@@ -371,6 +373,8 @@ fn to_sign<'a>(argv: &[&str], stdin: &'a [u8]) -> Result<Vec<&'a [u8]>, String> 
         ["sign-recovery-publish" | "sign-move-publish"] => {
             chunks(stdin)?.into_iter().take(4).step_by(2).collect()
         }
+        // The preimage is the first chunk, and the record and the named records after it are read and never signed.
+        ["sign-record"] => chunks(stdin)?.into_iter().take(1).collect(),
         ["sign-host-certs"] => {
             let chunks = chunks(stdin)?;
             let line = std::str::from_utf8(chunks.first().ok_or("no request line")?)

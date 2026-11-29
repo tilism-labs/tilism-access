@@ -49,9 +49,9 @@ func anchorPolicy(ctx context.Context, e Env, args []string) error {
 	case off:
 		return errRolledBackAnchor
 	}
-	// The outbox's policy.json goes first, then the staged files, then the marker, then the record, so that every stop leaves a host that either
-	// follows nothing yet or has policy.json written again from its record by the next run. The other order would leave a policy.json that
-	// describes the replaced head.
+	// The outbox's policy.json goes first, then the staged files, then the marker, then the record, so that every stop
+	// leaves a host that either follows nothing yet or has policy.json written again from its record by the next run. The
+	// other order would leave a policy.json that describes the replaced head.
 	if err := h.spool.RemovePolicyHeld(); err != nil {
 		return err
 	}

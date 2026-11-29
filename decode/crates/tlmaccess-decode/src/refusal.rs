@@ -14,6 +14,7 @@ use crate::request::KeyRole;
 use crate::revocation;
 use crate::sign_host_certs::HostCertsFault;
 use crate::sign_publish::{PublishFault, RecoveryCall};
+use crate::sign_record::RecordFault;
 use crate::text::Quoted;
 
 /// What is wrong with the `--message-stdin` frame (spec/signer.md, "The subcommands").
@@ -478,9 +479,12 @@ pub enum Refusal {
     /// The message is not a revocation record that the reader accepts, or it is a record that the stored policy does not
     /// let its role revoke.
     Revocation(revocation::Fault),
-    /// An owner revocation record has a `clear` or a `retire`, and the decoder holds none of the records that they name,
-    /// so it cannot show whose access they give back (revocation.md, "Describing a record").
+    /// An owner revocation record has a `retire`, and the decoder holds none of the records that it names, so it cannot
+    /// show whose access it gives back (revocation.md, "Describing a record").
     RevocationEndsUnseen,
+    /// An owner revocation record that no owner device signs, or a request of `sign-record` whose named records are not
+    /// the ones that its retire names.
+    Record(RecordFault),
     /// The message is not a grants document that the reader accepts. It is a variant of its own, because the grants fault
     /// has no conversion into a refusal that could report it as the policy's.
     Grants(grants::Fault),
@@ -632,8 +636,9 @@ impl Refusal {
             ),
             Self::Revocation(fault) => write!(f, "the revocation record is refused as {fault}"),
             Self::RevocationEndsUnseen => f.write_str(
-                "the revocation record has a clear or a retire, and this helper holds none of the records that they name, so the owner would approve an end of revocation they can't see",
+                "the revocation record has a retire, and this helper holds none of the records that it names, so the owner would approve an end of revocation they can't see",
             ),
+            Self::Record(fault) => write!(f, "{fault}"),
             Self::Grants(fault) => write!(f, "the grants document is refused as {fault}"),
             Self::BundleNoPolicy => f.write_str(
                 "the grants document is refused: this machine has signed no policy, and a grants document is signed only as the compile of the policy that it signed",

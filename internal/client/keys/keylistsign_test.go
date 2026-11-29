@@ -95,43 +95,52 @@ func TestSignKeyListHasEachKeyButAnotherDevicesAndTheExceptedSignItOnItsOwn(t *t
 	}
 }
 
-func TestSignKeyListSignsNothingWhenAnyKeyCannot(t *testing.T) {
+func TestSignKeyListReturnsWhatItSignedBeforeAKeyThatCannotSign(t *testing.T) {
 	tests := []struct {
-		name  string
-		flags byte
-		keys  func(w *world) (keys []Key, list []Key)
-		want  []string
+		name   string
+		flags  byte
+		keys   func(w *world) (keys []Key, list []Key)
+		signed int
+		want   []string
+		gone   bool
 	}{
 		{"a list that does not name the key", presence, func(w *world) ([]Key, []Key) {
 			return []Key{skKey(w), backupKeyOf(w)}, []Key{skKey(w)}
-		}, []string{"does not name backup-1"}},
+		}, 0, []string{"does not name backup-1"}, false},
 		{"a security key that signs with no touch", untouched, func(w *world) ([]Key, []Key) {
 			ks := []Key{skKey(w), backupKeyOf(w)}
 			return ks, ks
-		}, []string{"backup-1 did not sign the key list", "nothing was signed or published"}},
+		}, 0, []string{"backup-1 did not sign the key list", "Nothing was published", "kept with the pair", "asks only the keys that have not signed"}, false},
 		{"a recovery key whose file is not there", presence, func(w *world) ([]Key, []Key) {
 			ks := []Key{skKey(w), recoveryKeyOf(w)}
 			return ks, ks
-		}, []string{"recovery-1 did not sign", "Put the file back", filepath.Join("keys", recoveryLabels[0])}},
+		}, 0, []string{"recovery-1 did not sign", "Put the file back", filepath.Join("keys", recoveryLabels[0])}, true},
+		{"a recovery key whose file is not there, after the backup key signed", presence, func(w *world) ([]Key, []Key) {
+			ks := []Key{skKey(w), backupKeyOf(w), recoveryKeyOf(w)}
+			return ks, ks
+		}, 1, []string{"recovery-1 did not sign", "Put the file back"}, true},
 		{"a signer that holds another key than the one recorded", presence, func(w *world) ([]Key, []Key) {
 			wrong := backupKeyOf(w)
 			wrong.Pub = keyLine(softSigner(t).PublicKey())
 			ks := []Key{skKey(w), wrong}
 			return ks, ks
-		}, []string{"backup-1 did not sign", "not the key recorded"}},
+		}, 0, []string{"backup-1 did not sign", "not the key recorded"}, false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newWorld(t, "", tc.flags)
 			ks, named := tc.keys(w)
 			sigs, err := w.admin.SignKeyList(t.Context(), State{Keys: ks}, listOf(t, named...), pubOf(t, ks[0]))
-			if err == nil || sigs != nil {
-				t.Fatalf("SignKeyList = %d signatures, %v, want an error and none", len(sigs), err)
+			if err == nil || len(sigs) != tc.signed {
+				t.Fatalf("SignKeyList = %d signatures, %v, want an error and %d signatures", len(sigs), err, tc.signed)
 			}
 			for _, s := range tc.want {
 				if !strings.Contains(err.Error(), s) {
 					t.Errorf("the error is %q, want it to say %q", err, s)
 				}
+			}
+			if got := KeyListKeyGone(err); got != tc.gone {
+				t.Errorf("KeyListKeyGone(%q) = %v, want %v", err, got, tc.gone)
 			}
 		})
 	}
@@ -206,7 +215,7 @@ func TestSignKeyListAsksEachRecoveryKeyFileByItsNumberUpTo3Times(t *testing.T) {
 		{"an empty answer, which is asked again as a wrong one", []string{"", appRecoveryPassphrase, appRecoveryPassphrase},
 			[]prompt{{1, false}, {1, true}, {2, false}}, ""},
 		{"3 wrong passphrases", []string{wrong, wrong, wrong, appRecoveryPassphrase}, []prompt{{1, false}, {1, true}, {1, true}},
-			"recovery-1 did not sign the key list, and nothing was signed or published: the passphrase was wrong 3 times for its key file "},
+			"recovery-1 did not sign the key list: the passphrase was wrong 3 times for its key file "},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -224,8 +233,8 @@ func TestSignKeyListAsksEachRecoveryKeyFileByItsNumberUpTo3Times(t *testing.T) {
 			}
 			sigs, err := w.admin.SignKeyList(t.Context(), State{Keys: ks}, list, pubOf(t, ks[0]))
 			if tc.wantErr != "" {
-				if err == nil || sigs != nil || !strings.Contains(err.Error(), tc.wantErr) || !strings.Contains(err.Error(), "run tilism publish again") || len(w.typed) != 1 {
-					t.Fatalf("SignKeyList = %d signatures, %v, with %d answers left; want none, an error saying %q and to run the publish again, and 1 answer left", len(sigs), err, len(w.typed), tc.wantErr)
+				if err == nil || sigs != nil || !strings.Contains(err.Error(), tc.wantErr) || !strings.Contains(err.Error(), "run tilism publish again") || !KeyListKeyGone(err) || len(w.typed) != 1 {
+					t.Fatalf("SignKeyList = %d signatures, %v, with %d answers left; want none, a KeyListKeyGone error saying %q and to run the publish again, and 1 answer left", len(sigs), err, len(w.typed), tc.wantErr)
 				}
 			} else {
 				if err != nil || len(sigs) != len(recovery) {

@@ -39,7 +39,8 @@ func (s State) KeyListSigners() ([]ssh.PublicKey, error) {
 }
 
 // SignKeyList has each admin key of s that [State.KeyListSigners] names, other than the keys in except, sign list and returns the armored signatures in the order
-// of s.Keys. list must name the key that signs it. Any failure is the error of the whole call and returns no signature.
+// of s.Keys. list must name the key that signs it. A key that can't sign ends the call with its error, and the signatures of the keys before it are returned
+// beside the error.
 func (a Admin) SignKeyList(ctx context.Context, s State, list []byte, except ...ssh.PublicKey) ([][]byte, error) {
 	kl, err := policydoc.DecodeKeyList(list)
 	if err != nil {
@@ -65,7 +66,7 @@ func (a Admin) SignKeyList(ctx context.Context, s State, list []byte, except ...
 		}
 		sig, err := a.signKeyList(ctx, k, name, kl, list)
 		if err != nil {
-			return nil, err
+			return sigs, err
 		}
 		sigs = append(sigs, sig)
 	}
@@ -133,12 +134,26 @@ func (a Admin) openKeyListSigner(ctx context.Context, k Key, name string) (*gate
 	return nil, nil, errRecoveryPassphraseWrong
 }
 
+// keyListRefusal is the error for a key that did not sign the first key list. A recovery key whose file is gone or whose
+// passphrase was wrong is a [KeyListKeyGone], because the owner may never get the file or the passphrase back.
 func (a Admin) keyListRefusal(k Key, err error) error {
+	const kept = "Nothing was published, and the signatures made so far are kept with the pair, so that a rerun of tilism publish asks only the keys that have not signed."
 	switch {
 	case k.Kind == kindRecovery && errors.Is(err, fs.ErrNotExist):
-		return fmt.Errorf("%s did not sign the key list, and nothing was signed or published: its key file %s is not there. Put the file back for this publish, and move it offline again afterwards: %w", k.Label, k.Signer.Path, err)
+		return keyListKeyGone{fmt.Errorf("%s did not sign the key list: its key file %s is not there. %s Put the file back for this publish, and move it offline again afterwards: %w", k.Label, k.Signer.Path, kept, err)}
 	case errors.Is(err, errRecoveryPassphraseWrong):
-		return fmt.Errorf("%s did not sign the key list, and nothing was signed or published: %w for its key file %s. Find the passphrase that you saved for it, and run tilism publish again", k.Label, err, k.Signer.Path)
+		return keyListKeyGone{fmt.Errorf("%s did not sign the key list: %w for its key file %s. %s Find the passphrase that you saved for it, and run tilism publish again", k.Label, err, k.Signer.Path, kept)}
 	}
-	return fmt.Errorf("%s did not sign the key list, and nothing was signed or published. Plug it in or fix what the error says, and run tilism publish again: %w", k.Label, err)
+	return fmt.Errorf("%s did not sign the key list. %s Plug it in or fix what the error says, and run tilism publish again: %w", k.Label, kept, err)
+}
+
+type keyListKeyGone struct{ error }
+
+func (e keyListKeyGone) Unwrap() error { return e.error }
+
+// KeyListKeyGone is whether err, from [Admin.SignKeyList], is a recovery key whose file is not there or whose passphrase was
+// wrong.
+func KeyListKeyGone(err error) bool {
+	var gone keyListKeyGone
+	return errors.As(err, &gone)
 }

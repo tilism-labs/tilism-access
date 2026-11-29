@@ -144,27 +144,31 @@ func TestASavedFirstPairKeepsTheSealKeyItWasSignedWith(t *testing.T) {
 	before, after := sealKeyNamed(t, "A"), sealKeyNamed(t, "B")
 	tests := []struct {
 		name    string
-		fail    func(w *world)
-		resume  func(w *world)
+		fail    func(t *testing.T, w *world)
+		resume  func(t *testing.T, w *world)
 		want    string
 		resends bool
 	}{
 		{"a pair that could not be sent is sent again as it was signed",
-			func(w *world) { w.co.downPublish.Store(true) }, func(w *world) { w.co.downPublish.Store(false) }, before, true},
+			func(_ *testing.T, w *world) { w.co.downPublish.Store(true) }, func(_ *testing.T, w *world) { w.co.downPublish.Store(false) }, before, true},
 		{"a first policy that the owner declined asks the helper again",
-			func(w *world) { w.admin.In = strings.NewReader("n\n") }, func(w *world) { w.admin.In = strings.NewReader("y\n") }, after, false},
+			func(t *testing.T, w *world) { w.helper.withoutBatches(t); w.admin.In = strings.NewReader("n\n") },
+			func(t *testing.T, w *world) {
+				w.helper.set(t, signertest.FaultEnv, "")
+				w.admin.In = strings.NewReader("y\n")
+			}, after, false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			w := newWorld(t, "", macFirst)
 			w.helper.set(t, signertest.SealPubEnv, before)
-			tc.fail(w)
+			tc.fail(t, w)
 			if err := w.publish(t); err == nil {
 				t.Fatal("the first run succeeded, want it to end before the policy is accepted")
 			}
 			w.helper.set(t, signertest.SealPubEnv, after)
-			tc.resume(w)
+			tc.resume(t, w)
 			asked := w.sealPubs(t)
 			if err := w.publish(t); err != nil {
 				t.Fatalf("the second run: %v", err)

@@ -57,6 +57,7 @@ func (s *syncd) client() (hostsyncv1connect.HostSyncServiceClient, error) {
 	api := hostsyncv1connect.NewHostSyncServiceClient(wire.NewClient(tenantClient{next: hc, tenant: cfg.Tenant}, coord.URL()))
 	s.conn = &conn{cfg: cfg, http: hc, api: api, aud: aud}
 	s.posted, s.accepted = [32]byte{}, ""
+	s.noDelegationSeen = false
 	s.Log.Info("coordinator", "url", coord.URL(), "server", cfg.Server, "tenant", cfg.Tenant)
 	return s.conn.api, nil
 }

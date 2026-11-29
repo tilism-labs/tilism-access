@@ -37,11 +37,11 @@ type SyncSide struct {
 }
 
 // Staged is an envelope written whole to a temporary file in sync/, waiting for [SyncSide.Deliver]. Size is the file's
-// length, which counts toward the first pass's run limits unless the file is a policy file or a marker.
+// length, which counts toward the first pass's run limits unless the file is a policy file, a marker or a request.
 type Staged struct {
 	tmp    string
 	Size   int
-	policy bool
+	prefix string
 }
 
 // OpenSync opens base as sync sees it, checking it as [Open] does, with sync/ owned by l.SyncUID at mode 0700 on the
@@ -283,19 +283,19 @@ func (s *SyncSide) Stage(e wire.Envelope) (Staged, error) {
 	if err != nil {
 		return Staged{}, err
 	}
-	return Staged{tmp: tmp, Size: len(raw), policy: e.Kind.InPolicyPass()}, nil
+	return Staged{tmp: tmp, Size: len(raw), prefix: prefixOf(e.Kind)}, nil
 }
 
-// Deliver renames each staged file into the inbox under a fresh random name, in order, a policy file or a marker with
-// [PolicyPrefix] before it, and returns how many it delivered. Before the first rename it records the batch's names in
-// sync/ for [SyncSide.InboxDrained], and on a failure it removes the files not yet delivered from sync/. A crash may lose
-// a delivered file, which the next round fetches again.
+// Deliver renames each staged file into the inbox under a fresh random name, in order, a policy file or a marker with [PolicyPrefix] and a request with
+// [RequestPrefix] before it, and returns how many it delivered. Before the first rename it records the batch's names in sync/ for
+// [SyncSide.InboxDrained], and on a failure it removes the files not yet delivered from sync/. A crash may lose a delivered file, which the next round
+// fetches again.
 func (s *SyncSide) Deliver(staged []Staged) (int, error) {
 	names := make([]string, 0, len(staged))
 	var err error
 	for _, st := range staged {
 		var name string
-		if name, err = inboxName(st.policy); err != nil {
+		if name, err = inboxName(st.prefix); err != nil {
 			break
 		}
 		names = append(names, name)
@@ -324,10 +324,12 @@ func (s *SyncSide) Discard(staged []Staged) {
 }
 
 // deliveredName is sync/delivered, the inbox names of the last batch that Deliver renamed in, 1 per line: at most
-// [wire.MaxFiles] names of the first pass and 2 policy files and a marker, whose names are longer by [PolicyPrefix].
+// [wire.MaxFiles] first-pass names, 2 policy files and a marker longer by [PolicyPrefix], and [wire.RequestFiles]
+// requests longer by [RequestPrefix].
 const (
 	deliveredName  = "delivered"
-	deliveredLimit = wire.MaxFiles*(2*inboxNameLen+1) + (wire.PolicyFiles+wire.MaxMarkers)*(len(PolicyPrefix)+2*inboxNameLen+1)
+	deliveredLimit = wire.MaxFiles*(2*inboxNameLen+1) + (wire.PolicyFiles+wire.MaxMarkers)*(len(PolicyPrefix)+2*inboxNameLen+1) +
+		wire.RequestFiles*(len(RequestPrefix)+2*inboxNameLen+1)
 )
 
 // InboxDrained reports whether apply has removed every file of the last batch that Deliver renamed into the inbox, which
@@ -339,7 +341,7 @@ func (s *SyncSide) InboxDrained() (bool, error) {
 		b = nil
 	}
 	for name := range strings.SplitSeq(string(b), "\n") {
-		random := strings.TrimPrefix(name, PolicyPrefix)
+		random := strings.TrimPrefix(name, namePrefix(name))
 		if _, herr := hex.DecodeString(random); herr != nil || len(random) != 2*inboxNameLen {
 			continue
 		}
@@ -355,15 +357,12 @@ func (s *SyncSide) InboxDrained() (bool, error) {
 	return true, nil
 }
 
-func inboxName(policy bool) (string, error) {
+func inboxName(prefix string) (string, error) {
 	var r [inboxNameLen]byte
 	if _, err := rand.Read(r[:]); err != nil {
 		return "", err
 	}
-	if policy {
-		return PolicyPrefix + hex.EncodeToString(r[:]), nil
-	}
-	return hex.EncodeToString(r[:]), nil
+	return prefix + hex.EncodeToString(r[:]), nil
 }
 
 // SweepOwn removes the temporary files that a crash of sync left in sync/. Call it at start, before anything is staged,

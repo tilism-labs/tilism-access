@@ -47,9 +47,9 @@ const MaxInviteLife = 3600
 type Invite struct {
 	Agent string `bundle:"agent"`
 	// Commits are the commitments to the reveal nonces of the owner devices that the invite's seal goes to, 1 for each
-	// entry of the seal in the seal's order. A reader that meets an invite without it refuses every reveal with
-	// [bundle.ErrScope].
-	Commits  canon.List[CommitEntry] `bundle:"commits,omitempty,max=16"`
+	// entry of the seal in the seal's order. It is required, because an invite without it has no commitment for a
+	// reveal to meet.
+	Commits  canon.List[CommitEntry] `bundle:"commits,max=16"`
 	Expires  uint64                  `bundle:"expires"`
 	InviteID string                  `bundle:"invite_id"`
 	// InviteKey is the key line of the public half of a fresh ssh-ed25519 key. [VerifyJoin] takes the key that must have
@@ -62,12 +62,12 @@ type Invite struct {
 }
 
 // DeviceInvite is the inviting device's statement that the holder of a device token may bring 1 new owner device, an
-// [Invite] with Label in place of Agent, signed in [NamespaceDeviceInvite] and with required Commits. Nothing in it is
-// trusted until [VerifyDeviceInvite] has checked its signature and its tenant.
+// [Invite] with Label in place of Agent, signed in [NamespaceDeviceInvite]. Nothing in it is trusted until
+// [VerifyDeviceInvite] has checked its signature and its tenant.
 type DeviceInvite struct {
 	// Commits are the commitments to the reveal nonces of the owner devices that the invite's seal goes to, as
 	// [Invite.Commits] are, with the flow [FlowDeviceInvite].
-	Commits  canon.List[CommitEntry] `bundle:"commits,omitempty,max=16"`
+	Commits  canon.List[CommitEntry] `bundle:"commits,max=16"`
 	Expires  uint64                  `bundle:"expires"`
 	InviteID string                  `bundle:"invite_id"`
 	// InviteKey is the key line of the public half of a fresh ssh-ed25519 key. [VerifyDeviceJoin] takes the key that must
@@ -137,11 +137,6 @@ func (i DeviceInvite) validate() error {
 	if !names.ValidAccount(i.Label) {
 		return refuse(bundle.ErrName, "label %s", quote(i.Label))
 	}
-	// commits is required in a device invite, which has no earlier form to stay readable for, while the agent invite
-	// keeps it optional.
-	if i.Commits.Len() == 0 {
-		return refuse(bundle.ErrMissingField, "commits")
-	}
 	return nil
 }
 
@@ -166,6 +161,9 @@ func (c inviteCore) validate() error {
 }
 
 func (c inviteCore) validateCommits() error {
+	if c.Commits.Len() == 0 {
+		return invalid("commits is empty, and an invite commits to the reveal of at least 1 owner device")
+	}
 	for n, e := range c.Commits.All() {
 		switch {
 		case !names.ValidAccount(e.Device):

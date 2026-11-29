@@ -59,11 +59,13 @@ type PolicyIn struct {
 	HeldOK bool
 }
 
-// PolicyOut is what outbox/policy.json is to say. With Keep false the host follows no policy, and the transport removes the
-// file.
+// PolicyOut is what outbox/policy.json is to say; with Keep false the host follows no policy and the transport removes the
+// file. Refused counts the items that the sink refused as a kind, which [Transport.policyPass] adds to the drain's count of
+// [spool.RefusedKind].
 type PolicyOut struct {
-	Held spool.PolicyHeld
-	Keep bool
+	Held    spool.PolicyHeld
+	Keep    bool
+	Refused int
 }
 
 // Tally counts objects by the outcome of their verdict, and by [Failed] for those that have none or whose verdict the
@@ -166,6 +168,9 @@ func (t *Transport) policyPass(ctx context.Context, sink Sink) (spool.Result, er
 	}
 	held, herr := t.sp.PolicyHeld()
 	out, err := sink.Policy(ctx, PolicyIn{Items: items, Held: held, HeldOK: herr == nil})
+	if out.Refused > 0 {
+		res.Refused[spool.RefusedKind] += out.Refused
+	}
 	switch {
 	case err != nil:
 		return res, err
@@ -194,7 +199,7 @@ func (t *Transport) Deliver(ctx context.Context, now time.Time, res spool.Result
 			records = append(records, s)
 		case wire.KindSync:
 			syncs = append(syncs, s)
-		case wire.KindPolicy, wire.KindMarker:
+		case wire.KindPolicy, wire.KindMarker, wire.KindRequest:
 		}
 	}
 	var ran bool

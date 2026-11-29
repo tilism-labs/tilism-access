@@ -1,20 +1,23 @@
 //! The words for the servers that a line names and for what a retire ends, which the carry's description of a
-//! `sign-publish` (`sign_publish::carried`) uses.
+//! `sign-publish` (`sign_publish::carried`) and the description of a `sign-record` (`owner`) use.
 //!
 //! The owner approves a record by these words, so each is written once. A line names its servers by [`Reach`], which
 //! takes the first of the 4 forms of revocation.md ("What the owner's tool does", the describer paragraph) that fits,
 //! so that the text of 1 line stays within a constant of its entry's size at any number of servers. A headline names
 //! what it gives back as [`who_and_what`] writes it, and [`Headlines`] counts the headlines, and the principals and
 //! servers that they name, for the count headline that leads them past 16. A retire is named by [`retire_sentence`],
-//! which gives the role and scope of its target beside the entries (revocation.md, "Describing a record").
+//! which gives the role and scope of its target beside the entries (revocation.md, "Describing a record"). [`Ends`] is
+//! what a record to sign says of all its retires, with no judged server, so its lines take forms 1, 2 and 4.
 
 use std::collections::HashSet;
 
 use super::{named_entry, scope_text};
 use crate::KeyLine;
 use crate::carry::Held;
-use crate::revocation::Shape;
-use crate::show::{forced_command, joined, list, number};
+use crate::description::Detail;
+use crate::names::RevocationScope;
+use crate::revocation::{HeldRole, Record, Shape};
+use crate::show::{counted, forced_command, joined, list, number, sentence_list};
 use crate::text::{Text, escape};
 
 /// The headlines past which a count headline leads them (revocation.md, the describer paragraph).
@@ -82,6 +85,23 @@ impl<'s, 'a> Reach<'s, 'a> {
         Self {
             complement: false,
             ..Self::regains(named, later, scope)
+        }
+    }
+
+    /// The servers of a line of a record to sign, where its retire ends a target, which is where both records apply.
+    /// `sign-record` judges no server, so the line's servers are the whole scope that it tells them against: a line of
+    /// `servers` names them by form 2 up to 8 and by form 4 past it, and a line that is `tenant_wide` takes form 1.
+    /// None takes form 3, which has no judged server to leave out. The count headline takes the same forms over the
+    /// union of its headlines' servers, tenant-wide when any headline is.
+    pub(crate) fn ended(servers: &'s [&'a str], tenant_wide: bool) -> Self {
+        Self {
+            named: servers,
+            later: tenant_wide,
+            scope: Some(Scope {
+                judged: servers,
+                unjudged: &[],
+            }),
+            complement: false,
         }
     }
 
@@ -228,13 +248,30 @@ impl<'a> Headlines<'a> {
     /// The tail of a count headline, which each describer leads with its own words: what the headlines give back and
     /// where, with `scope` as the servers that they are told against.
     pub(crate) fn giving_back(&self, scope: Scope<'_, 'a>) -> Text {
+        let named = self.sorted_servers();
+        self.tail(&Reach::count(&named, self.later, scope))
+    }
+
+    /// The tail of the count headline of a describer that judges no server, which tells the servers that the headlines
+    /// name against themselves ([`Reach::ended`]).
+    pub(crate) fn giving_back_ended(&self) -> Text {
+        let named = self.sorted_servers();
+        self.tail(&Reach::ended(&named, self.later))
+    }
+
+    /// The servers that the headlines name, in name order.
+    fn sorted_servers(&self) -> Vec<&'a str> {
         let mut named: Vec<&str> = self.servers.iter().copied().collect();
         named.sort_unstable();
+        named
+    }
+
+    fn tail(&self, servers: &Reach<'_, '_>) -> Text {
         Text::join([
             Text::fixed(", giving back access to "),
             number(self.who.len()),
             Text::fixed(" principals, certificates or keys on "),
-            Reach::count(&named, self.later, scope).line(),
+            servers.line(),
             Text::fixed("."),
         ])
     }
@@ -256,9 +293,190 @@ pub(crate) fn retire_sentence(id: &str, target: &Held) -> Text {
         Text::fixed(", which applies on "),
         scope_text(&record.scope),
         Text::fixed(" and holds "),
-        joined("; ", record.add.iter().map(named_entry)),
+        holdings(record),
         Text::fixed("."),
     ])
+}
+
+/// Where a retire of a record of 1 scope ends a target of another: a retire acts on a host whose set holds its own
+/// record, so it ends a target where both records apply (revocation.md, "Retires").
+enum Meet<'s> {
+    /// Every server of the tenant: both records are of tenant scope.
+    Tenant,
+    /// The 1 server where both apply, because 1 of the records is of that server and the other is of the tenant or of
+    /// the same server.
+    Server(&'s str),
+    /// No server: the records are of 2 different servers.
+    Nowhere,
+}
+
+impl<'s> Meet<'s> {
+    fn of(by: &'s RevocationScope, target: &'s RevocationScope) -> Self {
+        match (by, target) {
+            (RevocationScope::Tenant, RevocationScope::Tenant) => Self::Tenant,
+            (RevocationScope::Server(server), RevocationScope::Tenant)
+            | (RevocationScope::Tenant, RevocationScope::Server(server)) => Self::Server(server),
+            (RevocationScope::Server(by), RevocationScope::Server(target)) if by == target => {
+                Self::Server(by)
+            }
+            (RevocationScope::Server(_), RevocationScope::Server(_)) => Self::Nowhere,
+        }
+    }
+}
+
+/// What the retires of an owner record that `sign-record` describes end (revocation.md, "Describing a record"): the
+/// headline of each entry of each target, the sentence that names each target, and the rows that hold it. It is built
+/// once from the targets in the order of the retire's first naming, which the caller has held to the retire's IDs by
+/// their hash, so that every line of the description comes from the same reading of the same targets.
+///
+/// No clock filters an entry: "Describing a record" names every entry of each target and gives the describer no clock,
+/// and a helper whose clock is skewed must never drop a headline. The carry's filter is the carry's own.
+pub(crate) struct Ends<'a> {
+    /// The scope of the record that retires.
+    by: &'a RevocationScope,
+    targets: &'a [Held],
+    /// The headline of each entry that a retire ends, in the order of the targets and of their entries.
+    lines: Vec<Text>,
+    tally: Headlines<'a>,
+}
+
+impl<'a> Ends<'a> {
+    /// Reads each target once, for the headlines of the entries that the retire of a record of scope `by` ends in it.
+    pub(crate) fn of(by: &'a RevocationScope, targets: &'a [Held]) -> Self {
+        let mut tally = Headlines::default();
+        let mut lines = Vec::new();
+        for target in targets {
+            let (servers, tenant_wide) = match Meet::of(by, &target.record.scope) {
+                Meet::Tenant => (Vec::new(), true),
+                Meet::Server(server) => (vec![server], false),
+                Meet::Nowhere => continue,
+            };
+            let on = Reach::ended(&servers, tenant_wide).line();
+            for entry in &target.record.add {
+                let (who, what) = who_and_what(&entry.shape);
+                tally.note(&who, &servers, tenant_wide);
+                lines.push(Text::join([
+                    who,
+                    Text::fixed(" regains "),
+                    what,
+                    Text::fixed(" on "),
+                    on.clone(),
+                ]));
+            }
+        }
+        Self {
+            by,
+            targets,
+            lines,
+            tally,
+        }
+    }
+
+    /// The lines that lead the description's headlines, in their order: the count headline when more than 16 headlines
+    /// follow, and then 1 line that joins the headline of each entry with `; `.
+    pub(crate) fn headlines(&self) -> Vec<Text> {
+        let mut lines = Vec::new();
+        if self.tally.is_grouped() {
+            lines.push(Text::join([
+                number(self.tally.count()),
+                Text::fixed(" revocations stop when this record takes effect"),
+                self.tally.giving_back_ended(),
+            ]));
+        }
+        if !self.lines.is_empty() {
+            let all = joined("; ", self.lines.iter().cloned());
+            lines.push(Text::join([all, Text::fixed(".")]));
+        }
+        lines
+    }
+
+    /// The sentence of each target, in the order of the retire's first naming: [`retire_sentence`], and for a target
+    /// that a record of 1 server ends on fewer servers than the target applies on, a sentence that names where. That is
+    /// a target of another server, which it ends nowhere, and a target of the tenant, which it ends on 1 server alone.
+    pub(crate) fn sentences(&self) -> Vec<Text> {
+        self.targets
+            .iter()
+            .map(|target| {
+                let sentence = retire_sentence(&target.id, target);
+                let reach = match (self.meets(target), &target.record.scope) {
+                    (Meet::Nowhere, _) => Text::fixed("none of its entries"),
+                    (Meet::Server(server), RevocationScope::Tenant) => Text::join([
+                        Text::fixed("its entries only on "),
+                        Reach::ended(&[server], false).line(),
+                    ]),
+                    _ => return sentence,
+                };
+                Text::join([
+                    sentence,
+                    Text::fixed(" This record applies only on "),
+                    scope_text(self.by),
+                    Text::fixed(", so the retire ends "),
+                    reach,
+                    Text::fixed("."),
+                ])
+            })
+            .collect()
+    }
+
+    /// The row of each target: its ID, role and scope, and how many entries it holds.
+    pub(crate) fn details(&self) -> Vec<Detail> {
+        let rows = self.targets.iter().enumerate();
+        rows.map(|(at, target)| {
+            let record = &target.record;
+            Detail::new(
+                Text::join([Text::fixed("retire "), number(at)]),
+                Text::join([
+                    escape(&target.id),
+                    Text::fixed(", a record of the role "),
+                    record.role.written(),
+                    Text::fixed(" that applies on "),
+                    scope_text(&record.scope),
+                    Text::fixed(", with "),
+                    counted(record.add.len(), "entry", "entries"),
+                ]),
+            )
+        })
+        .collect()
+    }
+
+    /// How many records the retires end, which leaves out a target that applies on no server where the record does.
+    pub(crate) fn len(&self) -> usize {
+        let ends = |target: &&Held| !matches!(self.meets(target), Meet::Nowhere);
+        self.targets.iter().filter(ends).count()
+    }
+
+    /// Where the record's retire and `target` both apply.
+    fn meets<'s>(&'s self, target: &'s Held) -> Meet<'s> {
+        Meet::of(self.by, &target.record.scope)
+    }
+
+    /// Where the retires end their targets when the record is of 1 server, which is on that server alone whatever
+    /// the target's scope, and `None` for a record of the tenant, which ends each target wherever the target applies.
+    pub(crate) fn only_on(&self) -> Option<Text> {
+        let RevocationScope::Server(server) = self.by else {
+            return None;
+        };
+        Some(Reach::ended(&[server.as_str()], false).line())
+    }
+}
+
+/// What a record holds: its entries, or for a record with none, its clears and retires, because a record of only
+/// `clear` or only `retire` is legal (revocation.md, "The revocation record object") and a sentence that named
+/// nothing would read as a record that holds nothing.
+fn holdings(record: &Record<HeldRole>) -> Text {
+    if !record.add.is_empty() {
+        return joined("; ", record.add.iter().map(named_entry));
+    }
+    let lists = [
+        (record.clear.len(), "clear", "clears"),
+        (record.retire.len(), "retire", "retires"),
+    ];
+    let held = lists
+        .into_iter()
+        .filter(|&(count, ..)| count > 0)
+        .map(|(count, one, many)| counted(count, one, many))
+        .collect();
+    Text::join([Text::fixed("no entry, only "), sentence_list(held)])
 }
 
 #[cfg(test)]
@@ -276,6 +494,8 @@ mod tests {
         Regains,
         MayRegain,
         Count,
+        /// A line of a record to sign, which judges no server.
+        Ended,
     }
 
     /// A row of a line's servers: how many of the judged servers it names, from the first, how many servers the carry
@@ -291,7 +511,7 @@ mod tests {
         want: &'static str,
     }
 
-    const ROWS: [Row; 13] = [
+    const ROWS: [Row; 16] = [
         Row {
             name: "form 1",
             named: 20,
@@ -409,6 +629,33 @@ mod tests {
             kind: Kind::Count,
             want: "20 servers and every server enrolled later",
         },
+        Row {
+            name: "form 1 for a line of a record to sign that ends a tenant-wide target",
+            named: 0,
+            judged: 20,
+            unjudged: 0,
+            later: true,
+            kind: Kind::Ended,
+            want: "every server of the tenant",
+        },
+        Row {
+            name: "form 2 for a line of a record to sign at 8 servers",
+            named: 8,
+            judged: 20,
+            unjudged: 0,
+            later: false,
+            kind: Kind::Ended,
+            want: "s01, s02, s03, s04, s05, s06, s07, s08",
+        },
+        Row {
+            name: "form 4 for a line of a record to sign at 9 servers, which has no form 3",
+            named: 9,
+            judged: 9,
+            unjudged: 0,
+            later: false,
+            kind: Kind::Ended,
+            want: "9 servers",
+        },
     ];
 
     /// The 4 forms of revocation.md, in the order that the first that fits is taken, at the boundaries of 8 and 9.
@@ -429,6 +676,7 @@ mod tests {
                 Kind::Regains => Reach::regains(named, row.later, scope),
                 Kind::MayRegain => Reach::may_regain(named),
                 Kind::Count => Reach::count(named, row.later, scope),
+                Kind::Ended => Reach::ended(named, row.later),
             };
             assert_eq!(reach.line().as_str(), row.want, "{}", row.name);
         }
@@ -485,6 +733,36 @@ mod tests {
                 let got = retire_sentence(id, &held);
                 assert_eq!(got.as_str(), want, "{role} at {scope}");
             }
+        }
+    }
+
+    /// A target with no entry, which only `clear` and `retire` make, is named by what it holds instead of by nothing.
+    #[test]
+    fn a_retire_names_what_a_target_with_no_entry_holds() {
+        const TENANT: &str = "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77";
+        let id = format!("sha256:{}", "ab".repeat(32));
+        let clear = format!(r#""clear":[{{"index":0,"record":"{id}"}}],"#);
+        let retires = format!(r#""retire":["{id}","sha256:{}"],"#, "cd".repeat(32));
+        let rows = [
+            ("a clear", clear.clone(), "no entry, only 1 clear"),
+            ("2 retires", retires.clone(), "no entry, only 2 retires"),
+            (
+                "both",
+                clear + &retires,
+                "no entry, only 1 clear and 2 retires",
+            ),
+        ];
+        for (name, lists, holds) in rows {
+            let message = format!(
+                r#"{{{lists}"role":"owner","scope":"tenant","tenant":"{TENANT}","ts":1690000007}}"#
+            );
+            let held = Held::read("tlmaccess-revoke-owner", message.as_bytes(), Vec::new())
+                .expect("a record");
+            let want = format!(
+                "A retire ends the record {} of the role owner, which applies on every server of the tenant and holds {holds}.",
+                held.id
+            );
+            assert_eq!(retire_sentence(&held.id, &held).as_str(), want, "{name}");
         }
     }
 }

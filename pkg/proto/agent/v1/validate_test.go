@@ -129,10 +129,10 @@ func TestValidateRefusesWhatTheDocsLimit(t *testing.T) {
 		{"joined invite with a state that is not a known value", &agentv1.JoinInviteResponse{Verdict: stored, State: ptr(ownerv1.InviteState(9))}, "state is 9"},
 		{"invite request", &agentv1.GetInviteRequest{}, ""},
 		{"invite with a state that is not a known value", &agentv1.GetInviteResponse{State: 9}, "state"},
-		{"invite answer with no invite, which a coordinator that does not serve it yet gives", &agentv1.GetInviteResponse{State: joined}, ""},
+		{"invite answer with no invite", &agentv1.GetInviteResponse{State: joined}, "invite: payload is empty"},
 		{"invite answer with the invite at the format cap and 16 reveals", &agentv1.GetInviteResponse{State: joined, Invite: signed(agentdoc.MaxInvite), Reveals: reveals(16)}, ""},
 		{"invite answer with the invite past the format cap", &agentv1.GetInviteResponse{State: joined, Invite: signed(agentdoc.MaxInvite + 1)}, "payload"},
-		{"invite answer with 17 reveals, which shows that it runs the reveal rules", &agentv1.GetInviteResponse{State: joined, Reveals: reveals(17)}, "17 reveals"},
+		{"invite answer with 17 reveals, which shows that it runs the reveal rules", &agentv1.GetInviteResponse{State: joined, Invite: signed(1), Reveals: reveals(17)}, "17 reveals"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

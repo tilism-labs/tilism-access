@@ -56,12 +56,13 @@ var testTiming = timing{gap: 150 * time.Millisecond, backoff: 50 * time.Millisec
 	resend: resendAfter}
 
 type fixture struct {
-	t      *testing.T
-	base   string
-	l      spool.Layout
-	apply  *spool.Spool
-	seq    int64
-	timing timing
+	t            *testing.T
+	base         string
+	l            spool.Layout
+	apply        *spool.Spool
+	seq          int64
+	timing       timing
+	roundStarted func(time.Time)
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -111,6 +112,7 @@ func (f *fixture) start() (*syncd, *watch) {
 func (f *fixture) loop() {
 	f.t.Helper()
 	s, w := f.start()
+	s.roundStarted = f.roundStarted
 	ctx, cancel := context.WithCancel(f.t.Context())
 	done := make(chan struct{})
 	go func() {
@@ -232,16 +234,18 @@ type coordinator struct {
 	hostsyncv1connect.UnimplementedHostSyncServiceHandler
 	url, pin string
 
-	mu       sync.Mutex
-	fetches  []*hostsyncv1.FetchRequest
-	starts   []time.Time
-	posts    []string
-	keys     []ed25519.PublicKey
-	tenants  []string
-	fetch    func(ctx context.Context, req *hostsyncv1.FetchRequest) (*hostsyncv1.FetchResponse, error)
-	post     func(what string) error
-	verdicts func(what string) []hostsyncv1.RecordVerdict
-	garble   bool
+	mu        sync.Mutex
+	fetches   []*hostsyncv1.FetchRequest
+	starts    []time.Time
+	posts     []string
+	keys      []ed25519.PublicKey
+	tenants   []string
+	fetch     func(ctx context.Context, req *hostsyncv1.FetchRequest) (*hostsyncv1.FetchResponse, error)
+	post      func(what string) error
+	verdicts  func(what string) []hostsyncv1.RecordVerdict
+	policies  []*hostsyncv1.HostSyncServiceGetPolicyRequest
+	getPolicy func(ctx context.Context, req *hostsyncv1.HostSyncServiceGetPolicyRequest) (*hostsyncv1.HostSyncServiceGetPolicyResponse, error)
+	garble    bool
 }
 
 var errUndecodable = errors.New("answer with bytes that do not decode")
@@ -316,6 +320,23 @@ func (c *coordinator) Fetch(ctx context.Context, req *hostsyncv1.FetchRequest) (
 	answer := c.fetch
 	c.mu.Unlock()
 	return answer(ctx, req)
+}
+
+func (c *coordinator) GetPolicy(ctx context.Context, req *hostsyncv1.HostSyncServiceGetPolicyRequest) (*hostsyncv1.HostSyncServiceGetPolicyResponse, error) {
+	c.mu.Lock()
+	c.policies = append(c.policies, proto.Clone(req).(*hostsyncv1.HostSyncServiceGetPolicyRequest)) //nolint:forcetypeassert // Clone keeps the type
+	answer := c.getPolicy
+	c.mu.Unlock()
+	if answer == nil {
+		return nil, failWith(connect.CodeUnimplemented)
+	}
+	return answer(ctx, req)
+}
+
+func (c *coordinator) policyRequests() []*hostsyncv1.HostSyncServiceGetPolicyRequest {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]*hostsyncv1.HostSyncServiceGetPolicyRequest(nil), c.policies...)
 }
 
 func (c *coordinator) Report(_ context.Context, req *hostsyncv1.ReportRequest) (*hostsyncv1.ReportResponse, error) {

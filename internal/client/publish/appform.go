@@ -34,6 +34,10 @@ func notStaged(change string) error {
 	return fmt.Errorf("%w: %s", ErrNotStaged, canon.Quote([]byte(change)))
 }
 
+// ErrNoHeadToRenew is a renewal in the app form before the account's first publish, when there is no head to sign again. The
+// terminal's `tilism publish --republish` makes the first policy there.
+var ErrNoHeadToRenew = errors.New("no policy is published yet, so there is no head to renew and nothing was signed")
+
 var errOtherChanges = errors.New("publish: other changes are staged beside the named one")
 
 var errMoveRun = errors.New("a staged move of this device's key is published by publish --json's own move run, which this build does not have yet (#1128), so nothing was signed")
@@ -108,6 +112,20 @@ func choose(staged []keys.StagedChange, change string) ([]keys.StagedChange, err
 	return staged, nil
 }
 
+// pickFor returns what the run publishes and whether the run ends there with the head as it is. A renewal is [errOtherChanges]
+// while anything is staged, so nothing is signed beside an undecided change; otherwise its empty pick goes on, because it signs
+// the head's own policy again.
+func (p Publisher) pickFor(staged []keys.StagedChange, change string) (pick []keys.StagedChange, end bool, err error) {
+	if p.Republish {
+		if len(staged) > 0 {
+			return nil, false, errOtherChanges
+		}
+		return nil, false, nil
+	}
+	pick, err = choose(staged, change)
+	return pick, err == nil && len(pick) == 0, err
+}
+
 func runnable(pick []keys.StagedChange) error {
 	if slices.ContainsFunc(pick, func(c keys.StagedChange) bool { return c.Kind == keys.KindKeyMove }) {
 		return errMoveRun
@@ -176,16 +194,16 @@ func keptChanges(s keys.State, head, pair policydoc.Doc) (staged, carried []keys
 	return staged, carried, nil
 }
 
-// PublishApp is `tilism publish --json [--change ID]`: it publishes exactly the staged changes that [choose] names, behind the
-// helper's 1 approval, and never asks a question. A pair that an earlier run kept is sent first, before anything is classified
-// or chosen, and nothing new is signed. Otherwise nothing is signed before [choose] has returned, and a key that shows the owner
-// nothing refuses at the gate.
+// PublishApp is `tilism publish --json [--change ID | --republish]`: it publishes exactly the staged changes that [choose] names,
+// or with p.Republish renews the head, behind the helper's 1 approval, and never asks a question. A pair that an earlier run kept
+// is sent first, before anything is classified or chosen, and nothing new is signed. Otherwise nothing is signed before [choose]
+// has returned, and a key that shows the owner nothing refuses at the gate.
 func (p Publisher) PublishApp(ctx context.Context, change string) (AppResult, error) {
 	if err := checkLife(p.Life); err != nil {
 		return AppResult{}, err
 	}
 	app := p
-	app.Admin.Out, app.Admin.Terminal, app.Republish, app.report = io.Discard, false, false, newAppReport()
+	app.Admin.Out, app.Admin.Terminal, app.report = io.Discard, false, newAppReport()
 	var res AppResult
 	err := app.Admin.LockedState(func(paths localstate.Paths, s *keys.State) error {
 		var err error
@@ -207,7 +225,10 @@ func (p Publisher) publishApp(ctx context.Context, paths localstate.Paths, s *ke
 	if err != nil {
 		return AppResult{}, err
 	}
-	if !later && change != "" {
+	switch {
+	case !later && p.Republish:
+		return AppResult{}, ErrNoHeadToRenew
+	case !later && change != "":
 		return AppResult{}, notStaged(change)
 	}
 	pl, adopted, err := p.readyPlan(ctx, paths, service, s, later)
@@ -231,12 +252,14 @@ func (p Publisher) publishApp(ctx context.Context, paths localstate.Paths, s *ke
 			return AppResult{}, err
 		}
 		staged = cl.staged
-		switch pick, err = choose(staged, change); {
+		var end bool
+		pick, end, err = p.pickFor(staged, change)
+		switch {
 		case errors.Is(err, errOtherChanges):
 			return p.report.result(AppResult{Changes: staged, Waiting: WaitOtherChanges}, pl.head.Doc()), nil
 		case err != nil:
 			return AppResult{}, err
-		case len(pick) == 0:
+		case end:
 			return p.report.result(AppResult{}, pl.head.Doc()), nil
 		}
 		if err = runnable(pick); err != nil {

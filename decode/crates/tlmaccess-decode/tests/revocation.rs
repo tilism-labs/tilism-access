@@ -14,15 +14,17 @@ use std::collections::BTreeSet;
 use std::fs;
 
 use common::{
-    CASES, base64, corpus, corpus_key, generated_key, manifest, quoted, unbase64, with_keys,
+    CASES, base64, corpus, corpus_key, fingerprint, generated_key, hash_text, manifest, quoted,
+    unbase64, with_keys,
 };
 use sha2::{Digest, Sha256};
-use stdin::{preimage, stdin};
+use stdin::{preimage, stdin, string};
 use tlmaccess_decode::carry::Held;
+use tlmaccess_decode::follow::Origin;
 use tlmaccess_decode::revocation::{Record, Shape};
 use tlmaccess_decode::{
-    Context, Decoded, Detail, KeyLine, KeyRole, PolicyHead, Refusal, StoredFault, Subcommand,
-    decode,
+    Context, Decoded, Detail, KeyLine, KeyRole, PolicyHead, RECORD_LIMIT, RecordFault, Refusal,
+    StoredFault, Subcommand, decode,
 };
 
 const OWNER: &str = "tlmaccess-revoke-owner";
@@ -558,13 +560,9 @@ fn shown(line: &str) -> String {
 fn an_owner_record_is_described_by_what_each_entry_takes_away_and_what_it_needs() {
     let admin_ca = corpus_key("ed25519");
     let key = generated_key(2);
-    let copied_key = format!(
-        r#"{},"of":{{"index":2,"record":"{A_RECORD}"}}}}"#,
-        key_entry(&key).trim_end_matches('}')
-    );
     let record = owner_record(&[
         serial_entry(ROUTINE_CA, 1201, Some(TS + 3_600)),
-        copied_key,
+        key_entry(&key),
         id_entry(&admin_ca, "agent-m", Some(TS + 86_400)),
     ]);
     let decoded = owner(Some(&stored()), &record)
@@ -586,10 +584,7 @@ fn an_owner_record_is_described_by_what_each_entry_takes_away_and_what_it_needs(
         "every certificate with the key ID \"agent-m\" under the CA {} [an admin key], the certificate ending 2023-11-15 22:13:20 UTC, which touches admin access",
         shown(&admin_ca)
     );
-    let key_text = format!(
-        "the key {}, wherever a host uses it, copied from entry 2 of the record {A_RECORD}",
-        shown(&key)
-    );
+    let key_text = format!("the key {}, wherever a host uses it", shown(&key));
     let serial_text = format!(
         "the certificate with serial 1201 under the CA {} [the routine CA], the certificate ending 2023-11-14 23:13:20 UTC",
         shown(ROUTINE_CA)
@@ -624,29 +619,42 @@ fn an_owner_record_is_described_by_what_each_entry_takes_away_and_what_it_needs(
     assert_eq!(to_sign.bytes(), preimage(OWNER, record.as_bytes()));
 }
 
+/// A key entry that consolidates the entry 2 of `A_RECORD`, which has no effect from v0.2.
+fn copied_key(line: &str) -> String {
+    format!(
+        r#"{},"of":{{"index":2,"record":"{A_RECORD}"}}}}"#,
+        key_entry(line).trim_end_matches('}')
+    )
+}
+
 #[test]
-fn an_owner_record_with_a_clear_or_a_retire_is_refused_because_this_helper_holds_none_of_the_records_they_name()
- {
-    // Each record also adds an entry that the stored policy lets the owner revoke, so only the clear or the retire refuses.
-    let refusal = |ends: String| {
-        let add = format!(r#""add":[{}],"#, key_entry(&generated_key(2)));
+fn sign_message_stdin_refuses_a_clear_and_an_of_as_fields_without_effect_and_a_retire_as_unseen() {
+    // Each record adds an entry that the stored policy lets the owner revoke, so that only the field under test
+    // refuses, except the record of the retire, whose add would refuse it as an add beside a retire.
+    let refusal = |fields: String| {
         owner(
             Some(&stored()),
-            &record_of("owner", TENANT, "tenant", &(add + &ends)),
+            &record_of("owner", TENANT, "tenant", &fields),
         )
         .err()
     };
-    let unseen = Some(Refusal::RevocationEndsUnseen);
+    let add = |entry: String| format!(r#""add":[{entry}],"#);
+    let clear = format!(r#""clear":[{{"index":0,"record":"{A_RECORD}"}}],"#);
     assert_rows([
         (
             "a clear",
-            refusal(format!(r#""clear":[{{"index":0,"record":"{A_RECORD}"}}],"#)),
-            unseen.clone(),
+            refusal(add(key_entry(&generated_key(2))) + &clear),
+            Some(Refusal::Record(RecordFault::Clear)),
+        ),
+        (
+            "an entry with of",
+            refusal(add(copied_key(&generated_key(2)))),
+            Some(Refusal::Record(RecordFault::Of)),
         ),
         (
             "a retire",
             refusal(format!(r#""retire":["{A_RECORD}"],"#)),
-            unseen,
+            Some(Refusal::RevocationEndsUnseen),
         ),
     ]);
 }
@@ -1056,6 +1064,12 @@ fn an_agent_record_is_held_to_the_agent_row_of_the_table() {
 }
 
 #[test]
+fn an_agent_record_with_an_of_is_refused_as_a_field_without_effect_like_an_owner_record() {
+    let record = agent_record(&[copied_key(AGENT_N)]);
+    assert_eq!(reason_of(agent(Some(&stored()), &record)), "Record(Of)");
+}
+
+#[test]
 fn an_agent_record_is_refused_with_no_stored_policy_because_the_read_key_signs_without_asking() {
     assert_eq!(
         reason_of(agent(None, &agent_record(&[key_entry(AGENT_N)]))),
@@ -1185,4 +1199,712 @@ fn a_record_near_the_cap_is_described_in_full_with_every_entry() {
     assert!(record.len() < 64 << 10, "{} bytes", record.len());
     let decoded = agent(Some(&stored()), &record).expect("640 entries");
     assert_eq!(decoded.description().details().len(), 3 + 640);
+}
+
+// `sign-record`.
+
+/// The stdin of `sign-record`: each of `chunks` behind its length.
+fn chunked(chunks: &[&[u8]]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for chunk in chunks {
+        string(&mut out, chunk);
+    }
+    out
+}
+
+/// The stdin of a request that is `record` under `commit`, which a test may have broken.
+fn framed(commit: &[u8], record: &str) -> Vec<u8> {
+    chunked(&[commit, record.as_bytes()])
+}
+
+/// The request that signs `record`, with the records `named` after it, under a preimage that commits to `record`.
+fn record_request(record: &str, named: &[&str]) -> Vec<u8> {
+    let commit = preimage(OWNER, record.as_bytes());
+    let mut chunks: Vec<&[u8]> = vec![commit.as_slice(), record.as_bytes()];
+    chunks.extend(named.iter().map(|chunk| chunk.as_bytes()));
+    chunked(&chunks)
+}
+
+/// The context of a `sign-record` call that the corpus's admin key makes, against the stored policy `stored`.
+fn admin_context(stored: Option<&PolicyHead>) -> Context {
+    let key = KeyLine::parse(&corpus_key("ed25519")).expect("a corpus key line");
+    let context = Context::new(KeyRole::Admin, &key, NOW);
+    match stored {
+        Some(stored) => context.with_policy(stored.clone()),
+        None => context,
+    }
+}
+
+/// What the admin key does with `stdin` against the stored policy.
+fn sign_record(stored: Option<&PolicyHead>, stdin: &[u8]) -> Result<Decoded, Refusal> {
+    decode(Subcommand::SignRecord, &admin_context(stored), stdin)
+}
+
+/// The whole stderr of a refusal, or `accepted`.
+fn answer(result: Result<Decoded, Refusal>) -> String {
+    result.map_or_else(|refusal| refusal.to_string(), |_| "accepted".to_owned())
+}
+
+/// A record of `role` and `scope` for the tenant that adds `entries`, which a retire of the owner may name.
+fn target(role: &str, scope: &str, entries: &[String]) -> String {
+    let add = format!(r#""add":[{}],"#, entries.join(","));
+    record_of(role, TENANT, scope, &add)
+}
+
+/// An owner record of `scope` whose retire names each of `targets` by its ID, in order.
+fn retire_of(scope: &str, targets: &[&str]) -> String {
+    let ids: Vec<String> = targets
+        .iter()
+        .map(|target| quoted(&hash_text(target.as_bytes())))
+        .collect();
+    let retire = format!(r#""retire":[{}],"#, ids.join(","));
+    record_of("owner", TENANT, scope, &retire)
+}
+
+/// What the owner is told of a record: the parts of a description.
+#[derive(Debug, PartialEq)]
+struct Described {
+    reason: String,
+    headlines: Vec<String>,
+    change: String,
+    details: Vec<(String, String)>,
+}
+
+impl Described {
+    /// The parts of what `decoded` shows, which is a revocation.
+    fn of(decoded: &Decoded) -> Self {
+        let shown = decoded.description();
+        assert_eq!(shown.kind(), "Revocation", "the kind");
+        Self {
+            reason: shown.reason().to_owned(),
+            headlines: shown
+                .headlines()
+                .iter()
+                .copied()
+                .map(str::to_owned)
+                .collect(),
+            change: shown.change().expect("a change").to_owned(),
+            details: shown
+                .details()
+                .iter()
+                .map(|row| (row.label().to_owned(), row.value().to_owned()))
+                .collect(),
+        }
+    }
+}
+
+fn assert_described(name: &str, decoded: &Decoded, want: &Described) {
+    let got = Described::of(decoded);
+    assert_eq!(got.reason, want.reason, "{name}: the reason");
+    assert_eq!(got.headlines, want.headlines, "{name}: the headlines");
+    assert_eq!(got.change, want.change, "{name}: the change");
+    assert_eq!(got.details, want.details, "{name}: the details");
+}
+
+/// The words for where a record applies, from its `scope` field.
+fn scope_words(scope: &str) -> String {
+    scope.strip_prefix("server:").map_or_else(
+        || "every server of the tenant".to_owned(),
+        |server| format!("the server {server}"),
+    )
+}
+
+/// The headline of a key entry that a retire ends, as `who_and_what` writes it, without its final period.
+fn regains_key(key: &str, on: &str) -> String {
+    format!(
+        "the key {} regains every login it gives on {on}",
+        fingerprint(key)
+    )
+}
+
+/// The line that headlines every record that signs, which comes after the lines of what a retire ends.
+fn signs_headline(scope: &str) -> String {
+    format!(
+        "This signs a revocation record for the tenant {TENANT}, which applies on {}.",
+        scope_words(scope)
+    )
+}
+
+/// The rows that every record of the tests below starts with, then `rest`. The stored policy needs 1 of 3 admin keys
+/// for a record that adds nothing that touches admin access, and its threshold is 2, so a retire's record needs at
+/// least that 1.
+fn record_rows(scope: &str, rest: Vec<(String, String)>) -> Vec<(String, String)> {
+    let first = [
+        ("tenant", TENANT.to_owned()),
+        ("scope", scope_words(scope)),
+        ("written at", "2023-11-14 22:13:20 UTC".to_owned()),
+        ("signatures needed", "at least 1 of 3 admin keys".to_owned()),
+    ];
+    let first = first.map(|(label, value)| (label.to_owned(), value));
+    first.into_iter().chain(rest).collect()
+}
+
+/// The row of a held target of the record, for the retire at position `at`.
+fn retire_row(at: usize, id: &str, role: &str, scope: &str, entries: &str) -> (String, String) {
+    (
+        format!("retire {at}"),
+        format!(
+            "{id}, a record of the role {role} that applies on {}, with {entries}",
+            scope_words(scope)
+        ),
+    )
+}
+
+/// The sentence that names a target that holds `entry`.
+fn retire_sentence_of(id: &str, role: &str, scope: &str, entry: &str) -> String {
+    format!(
+        "A retire ends the record {id} of the role {role}, which applies on {} and holds {entry}.",
+        scope_words(scope)
+    )
+}
+
+/// What the owner reads of the need of a record that adds no entry that touches admin access, at a threshold of 1.
+const NEEDS_1: &str = "It needs 1 of 3 admin keys of the stored policy to sign it.";
+/// The same at the stored policy's threshold of 2, where each retire acts at the price of its target.
+const NEEDS_AT_LEAST_1: &str =
+    "It needs at least 1 of 3 admin keys of the stored policy to sign it.";
+/// What a retire of such a record costs at the stored policy's threshold of 2.
+const PRICE: &str = "A retire acts at the price of its target, so a retire of a record that touches admin access acts only once 2 of 3 admin keys of the stored policy sign this record.";
+
+#[test]
+fn sign_record_headlines_every_entry_that_a_retire_ends_and_signs_the_preimage() {
+    let (key, ops) = (generated_key(2), id_entry(DELEGATE_K13, "agent-n", None));
+    let agent_target = target("agent", "tenant", &[key_entry(&key)]);
+    let delegated = target("delegated:ops", "tenant", &[ops]);
+    let record = retire_of("tenant", &[&agent_target, &delegated]);
+    let request = record_request(&record, &[&agent_target, &delegated]);
+    let decoded =
+        sign_record(Some(&stored()), &request).expect("a record that retires 2 held records");
+
+    let (agent_id, delegated_id) = (
+        hash_text(agent_target.as_bytes()),
+        hash_text(delegated.as_bytes()),
+    );
+    let all = "every server of the tenant";
+    let headlines = format!(
+        "{}; the certificates of ID agent-n under {} regains their logins on {all}.",
+        regains_key(&key, all),
+        fingerprint(DELEGATE_K13)
+    );
+    let entry = format!("the key {}, wherever a host uses it", shown(&key));
+    let ops_entry = format!(
+        "every certificate with the key ID \"agent-n\" under the CA {}",
+        shown(DELEGATE_K13)
+    );
+    let change = format!(
+        "{} {} {NEEDS_AT_LEAST_1} {PRICE}",
+        retire_sentence_of(&agent_id, "agent", "tenant", &entry),
+        retire_sentence_of(&delegated_id, "delegated:ops", "tenant", &ops_entry),
+    );
+    let want = Described {
+        reason: "send a revocation record that ends 2 records".to_owned(),
+        headlines: vec![headlines, signs_headline("tenant")],
+        change,
+        details: record_rows(
+            "tenant",
+            vec![
+                retire_row(0, &agent_id, "agent", "tenant", "1 entry"),
+                retire_row(1, &delegated_id, "delegated:ops", "tenant", "1 entry"),
+            ],
+        ),
+    };
+    assert_described("2 targets", &decoded, &want);
+    let [to_sign] = decoded.to_sign() else {
+        panic!("1 signature: {:?}", decoded.to_sign());
+    };
+    assert_eq!(to_sign.namespace(), Some(OWNER));
+    assert_eq!(to_sign.bytes(), preimage(OWNER, record.as_bytes()));
+}
+
+#[test]
+fn a_retire_ends_a_target_where_both_records_apply() {
+    let key = generated_key(2);
+    let all = "every server of the tenant";
+    // The scope of the record, the scope of its target, where the retire ends the target, if anywhere, and the words
+    // that the change adds when that is fewer servers than the target applies on.
+    let rows = [
+        ("tenant and tenant", "tenant", "tenant", Some(all), ""),
+        (
+            "tenant and a server",
+            "tenant",
+            "server:db1",
+            Some("db1"),
+            "",
+        ),
+        (
+            "a server and tenant",
+            "server:web1",
+            "tenant",
+            Some("web1"),
+            " This record applies only on the server web1, so the retire ends its entries only on web1.",
+        ),
+        (
+            "the same server",
+            "server:web1",
+            "server:web1",
+            Some("web1"),
+            "",
+        ),
+        (
+            "2 servers",
+            "server:web1",
+            "server:db1",
+            None,
+            " This record applies only on the server web1, so the retire ends none of its entries.",
+        ),
+    ];
+    assert_rows(rows.map(|(name, scope, target_scope, on, reach)| {
+        let held = target("agent", target_scope, &[key_entry(&key)]);
+        let record = retire_of(scope, &[&held]);
+        let decoded = sign_record(Some(&stored()), &record_request(&record, &[&held]))
+            .unwrap_or_else(|refusal| panic!("{name}: {refusal}"));
+        let id = hash_text(held.as_bytes());
+        let entry = format!("the key {}, wherever a host uses it", shown(&key));
+        // A record of a server names it, and a target that it ends nowhere is not counted.
+        let ended = if on.is_some() {
+            "1 record"
+        } else {
+            "0 records"
+        };
+        let place = scope
+            .strip_prefix("server:")
+            .map_or_else(String::new, |server| format!(" on {server}"));
+        let want = Described {
+            reason: format!("send a revocation record that ends {ended}{place}"),
+            headlines: on
+                .map(|on| format!("{}.", regains_key(&key, on)))
+                .into_iter()
+                .chain([signs_headline(scope)])
+                .collect(),
+            change: format!(
+                "{}{reach} {NEEDS_AT_LEAST_1} {PRICE}",
+                retire_sentence_of(&id, "agent", target_scope, &entry)
+            ),
+            details: record_rows(
+                scope,
+                vec![retire_row(0, &id, "agent", target_scope, "1 entry")],
+            ),
+        };
+        (name, Described::of(&decoded), want)
+    }));
+}
+
+#[test]
+fn the_count_headline_leads_past_16_headlines_and_names_the_servers_that_they_name() {
+    // Each target is a scope and the seeds of the keys that it holds, 1 key for each entry.
+    type Spec = (&'static str, std::ops::RangeInclusive<u8>);
+    // The name of the row, its targets, the entries and principals of the count headline if it leads, and its servers.
+    type Row = (
+        &'static str,
+        [Spec; 2],
+        Option<(usize, usize)>,
+        &'static str,
+    );
+    let rows: [Row; 4] = [
+        (
+            "16 headlines",
+            [("server:web1", 10..=17), ("server:db1", 20..=27)],
+            None,
+            "",
+        ),
+        (
+            "17 headlines on 2 servers",
+            [("server:web1", 10..=18), ("server:db1", 20..=27)],
+            Some((17, 17)),
+            "db1, web1",
+        ),
+        (
+            "17 headlines, a key twice, 1 target of the tenant",
+            [("tenant", 10..=17), ("server:web1", 17..=25)],
+            Some((17, 16)),
+            "every server of the tenant",
+        ),
+        (
+            "17 headlines of the tenant",
+            [("tenant", 10..=17), ("tenant", 20..=28)],
+            Some((17, 17)),
+            "every server of the tenant",
+        ),
+    ];
+    for (name, specs, count, servers) in rows {
+        let targets: Vec<String> = specs
+            .iter()
+            .map(|(scope, seeds)| {
+                let entries: Vec<String> = seeds
+                    .clone()
+                    .map(|seed| key_entry(&generated_key(seed)))
+                    .collect();
+                target("agent", scope, &entries)
+            })
+            .collect();
+        let held: Vec<&str> = targets.iter().map(String::as_str).collect();
+        let record = retire_of("tenant", &held);
+        let decoded = sign_record(Some(&stored()), &record_request(&record, &held))
+            .unwrap_or_else(|refusal| panic!("{name}: {refusal}"));
+        let lines: Vec<String> = specs
+            .iter()
+            .flat_map(|(scope, seeds)| {
+                let on = scope
+                    .strip_prefix("server:")
+                    .unwrap_or("every server of the tenant");
+                seeds
+                    .clone()
+                    .map(move |seed| regains_key(&generated_key(seed), on))
+            })
+            .collect();
+        let mut headlines = Vec::new();
+        if let Some((entries, principals)) = count {
+            headlines.push(format!(
+                "{entries} revocations stop when this record takes effect, giving back access to {principals} principals, certificates or keys on {servers}."
+            ));
+        }
+        headlines.push(format!("{}.", lines.join("; ")));
+        headlines.push(signs_headline("tenant"));
+        assert_eq!(
+            decoded.description().headlines(),
+            headlines,
+            "{name}: the headlines"
+        );
+    }
+}
+
+#[test]
+fn an_entry_of_a_target_past_its_not_after_is_still_headlined_because_the_describer_has_no_clock() {
+    let stale = serial_entry(ROUTINE_CA, 7, Some(NOW - GRACE - 1));
+    let held = target("agent", "tenant", &[stale]);
+    let record = retire_of("tenant", &[&held]);
+    let decoded = sign_record(Some(&stored()), &record_request(&record, &[&held]))
+        .expect("a retire of a target with an expired entry");
+    assert_eq!(
+        decoded.description().headlines()[0],
+        format!(
+            "the certificate of serial 7 under {} regains its logins on every server of the tenant.",
+            fingerprint(ROUTINE_CA)
+        )
+    );
+}
+
+#[test]
+fn a_retire_is_priced_in_the_change_only_where_the_threshold_is_above_1() {
+    let key = generated_key(2);
+    let held = target("agent", "tenant", &[key_entry(&key)]);
+    let record = retire_of("tenant", &[&held]);
+    let request = record_request(&record, &[&held]);
+    let entry = format!("the key {}, wherever a host uses it", shown(&key));
+    let sentence = retire_sentence_of(&hash_text(held.as_bytes()), "agent", "tenant", &entry);
+    let one = policy_text().replace(r#""admin_threshold":2"#, r#""admin_threshold":1"#);
+    let at_1 = stored_head(&one, &Sha256::digest(one.as_bytes()));
+    // The change and the row of the signatures needed, which say the same of a retire's price.
+    let rows = [
+        (
+            "at 2",
+            stored(),
+            (
+                format!("{sentence} {NEEDS_AT_LEAST_1} {PRICE}"),
+                "at least 1 of 3 admin keys",
+            ),
+        ),
+        (
+            "at 1",
+            at_1,
+            (format!("{sentence} {NEEDS_1}"), "1 of 3 admin keys"),
+        ),
+    ];
+    assert_rows(rows.map(|(name, policy, (change, needed))| {
+        let decoded = sign_record(Some(&policy), &request).expect("a retire");
+        let got = (
+            decoded.description().change().expect("a change").to_owned(),
+            detail(&decoded, "signatures needed").to_owned(),
+        );
+        (name, got, (change, needed.to_owned()))
+    }));
+}
+
+#[test]
+fn a_request_that_is_not_framed_is_refused_as_framing_before_anything_is_read() {
+    let record = owner_record(&[key_entry(&generated_key(2))]);
+    let too_many =
+        "there are more chunks than a request of the batch that a helper must accept holds";
+    let no_pair = "there are fewer than the 2 chunks of the preimage and the record";
+    let unbound = "a pair does not start with an SSHSIG preimage of sha512 that holds the SHA-512 of its message";
+    let rows = [
+        (
+            "over the limit",
+            vec![0; RECORD_LIMIT + 1],
+            "the request is longer than 16,843,898 bytes",
+        ),
+        (
+            "at the limit, in empty chunks",
+            vec![0; RECORD_LIMIT],
+            too_many,
+        ),
+        ("259 chunks", vec![0; 4 * 259], too_many),
+        (
+            "a cut length",
+            vec![0, 0, 0, 9, 1],
+            "a chunk length is cut short or runs past the end of stdin",
+        ),
+        (
+            "the preimage alone",
+            chunked(&[&preimage(OWNER, record.as_bytes())]),
+            no_pair,
+        ),
+        (
+            "a preimage of another namespace",
+            framed(&preimage(AGENT, record.as_bytes()), &record),
+            "the preimage is not of the namespace tlmaccess-revoke-owner",
+        ),
+        (
+            "a preimage of another message",
+            framed(&preimage(OWNER, b"another message"), &record),
+            unbound,
+        ),
+    ];
+    assert_rows(rows.map(|(name, stdin, cause)| {
+        let got = answer(sign_record(Some(&stored()), &stdin));
+        (name, got, format!("bad sign-record framing: {cause}"))
+    }));
+}
+
+#[test]
+fn an_unmatched_baseline_refuses_a_framed_request_and_leaves_a_badly_framed_one_to_its_framing() {
+    let record = owner_record(&[key_entry(&generated_key(2))]);
+    let held = |origin| admin_context(Some(&stored())).with_baseline_origin(origin);
+    let unmatched = held(Origin::Move { matched: false });
+    let matched = held(Origin::Move { matched: true });
+    let good = record_request(&record, &[]);
+    let one_chunk = chunked(&[&preimage(OWNER, record.as_bytes())]);
+    let rows = [
+        (
+            "an unmatched move baseline and a good request",
+            decode(Subcommand::SignRecord, &unmatched, &good),
+            "refusing to sign: unconfirmed baseline: the policy that this machine holds is its move publish at version 1, which no follow has matched to the chain yet",
+        ),
+        (
+            "the same baseline and 1 chunk",
+            decode(Subcommand::SignRecord, &unmatched, &one_chunk),
+            "bad sign-record framing: there are fewer than the 2 chunks of the preimage and the record",
+        ),
+        (
+            "a matched move baseline and a good request",
+            decode(Subcommand::SignRecord, &matched, &good),
+            "accepted",
+        ),
+    ];
+    assert_rows(rows.map(|(name, result, want)| (name, answer(result), want.to_owned())));
+}
+
+#[test]
+fn only_the_admin_key_of_the_stored_policy_signs_a_record() {
+    let request = record_request(&owner_record(&[key_entry(&generated_key(2))]), &[]);
+    let as_key = |role, key: &str| {
+        let key = KeyLine::parse(key).expect("a key line");
+        let context = Context::new(role, &key, NOW).with_policy(stored());
+        answer(decode(Subcommand::SignRecord, &context, &request))
+    };
+    assert_rows([
+        (
+            "the read key",
+            as_key(KeyRole::Read, &corpus_key("ed25519")),
+            "refusing to sign this record: the read key never signs in the namespace \"tlmaccess-revoke-owner\"".to_owned(),
+        ),
+        (
+            "an admin key that the policy lacks",
+            as_key(KeyRole::Admin, &generated_key(7)),
+            "refusing to sign this record: this Mac's key is refused: it is not an admin key of the policy that this Mac last signed, so every verifier would refuse what it signs".to_owned(),
+        ),
+        (
+            "an admin key that the policy lists",
+            as_key(KeyRole::Admin, &corpus_key("ed25519")),
+            "accepted".to_owned(),
+        ),
+    ]);
+}
+
+#[test]
+fn a_message_that_is_no_acceptable_owner_record_is_refused_as_a_record() {
+    let key = generated_key(2);
+    let refused = "refusing to sign this record: ";
+    let clear = format!(
+        r#""add":[{}],"clear":[{{"index":0,"record":"{A_RECORD}"}}],"#,
+        key_entry(&key)
+    );
+    let other_tenant = record_of(
+        "owner",
+        OTHER_TENANT,
+        "tenant",
+        &format!(r#""add":[{}],"#, key_entry(&key)),
+    );
+    let add_and_retire = record_of(
+        "owner",
+        TENANT,
+        "tenant",
+        &format!(r#""add":[{}],"retire":["{A_RECORD}"],"#, key_entry(&key)),
+    );
+    let rows = [
+        (
+            "an agent record",
+            agent_record(&[key_entry(AGENT_N)]),
+            "the revocation record is refused as Invalid: the role is not the role of the namespace that signs the record",
+        ),
+        (
+            "a clear",
+            record_of("owner", TENANT, "tenant", &clear),
+            "the record has a clear, which has no effect from v0.2, so no owner device signs one",
+        ),
+        (
+            "an entry with an of",
+            owner_record(&[copied_key(&key)]),
+            "an entry of the record has an of, which has no effect from v0.2, so no owner device signs one",
+        ),
+        (
+            "an add beside a retire",
+            add_and_retire,
+            "the record adds an entry beside a retire, and a record that holds a retire can't be retired",
+        ),
+        (
+            "another tenant than the stored policy's",
+            other_tenant,
+            "the revocation record is refused as Scope: the record is for another tenant than the stored policy",
+        ),
+        (
+            "an added admin key",
+            owner_record(&[key_entry(ADMIN_K3)]),
+            "the revocation record is refused as Scope: an owner record may not revoke an admin key or a break-glass key, which only a grants document under quorum removes",
+        ),
+    ];
+    assert_rows(rows.map(|(name, record, cause)| {
+        let got = answer(sign_record(Some(&stored()), &record_request(&record, &[])));
+        (name, got, format!("{refused}{cause}"))
+    }));
+}
+
+#[test]
+fn the_named_records_are_exactly_the_distinct_ids_of_the_retire_in_the_order_of_first_naming() {
+    let a = target("agent", "tenant", &[key_entry(&generated_key(2))]);
+    let b = target("agent", "tenant", &[key_entry(&generated_key(3))]);
+    let id_b = hash_text(b.as_bytes());
+    let (a_b_a, only_a) = (
+        retire_of("tenant", &[&a, &b, &a]),
+        retire_of("tenant", &[&a]),
+    );
+    let refused = "refusing to sign this record: ";
+    let missing = |id: &str| {
+        format!(
+            "{refused}the request holds no record for the ID {id} that the retire names, so the owner would approve an end of revocation they can't see"
+        )
+    };
+    let extra =
+        format!("{refused}the request holds more records than the retire names, each ID once");
+    let order = format!(
+        "{refused}named record 1 is out of order: the request lists the records in the order that the retire first names their IDs"
+    );
+    let hash = format!(
+        "{refused}named record 1 is no record that the retire names: its SHA-256 is no ID of the retire"
+    );
+    let (ra, rb) = (a.as_str(), b.as_str());
+    let rows = [
+        (
+            "A, B, A with A, B",
+            &a_b_a,
+            vec![ra, rb],
+            "accepted".to_owned(),
+        ),
+        ("A, B, A with A, B, A", &a_b_a, vec![ra, rb, ra], extra),
+        ("A, B, A with A alone", &a_b_a, vec![ra], missing(&id_b)),
+        ("A, B, A with B, A", &a_b_a, vec![rb, ra], order),
+        ("A with the record B", &only_a, vec![rb], hash),
+    ];
+    assert_rows(rows.map(|(name, record, named, want)| {
+        let got = answer(sign_record(
+            Some(&stored()),
+            &record_request(record, &named),
+        ));
+        (name, got, want)
+    }));
+}
+
+#[test]
+fn a_named_record_is_held_only_when_it_is_a_record_that_a_retire_acts_on() {
+    let plain = "not a record";
+    let no_record = Record::parse(AGENT, plain.as_bytes()).expect_err("bytes that are no record");
+    let other_tenant = record_of(
+        "agent",
+        OTHER_TENANT,
+        "tenant",
+        &format!(r#""add":[{}],"#, key_entry(&generated_key(2))),
+    );
+    let with_retire = record_of(
+        "owner",
+        TENANT,
+        "tenant",
+        &format!(r#""retire":["{A_RECORD}"],"#),
+    );
+    let names_no_record = record_of(
+        "owner",
+        TENANT,
+        "tenant",
+        &format!(r#""retire":["{}"],"#, hash_text(plain.as_bytes())),
+    );
+    let refused = "refusing to sign this record: named record 1 ";
+    let rows = [
+        (
+            "bytes that hash to the ID and are no record",
+            names_no_record,
+            plain,
+            format!("{refused}is refused as {no_record}"),
+        ),
+        (
+            "a record of another tenant",
+            retire_of("tenant", &[&other_tenant]),
+            other_tenant.as_str(),
+            format!("{refused}is of another tenant than the record, so a retire of it never acts"),
+        ),
+        (
+            "a record that holds a retire",
+            retire_of("tenant", &[&with_retire]),
+            with_retire.as_str(),
+            format!("{refused}holds a retire, so a retire of it never acts"),
+        ),
+    ];
+    assert_rows(rows.map(|(name, record, named, want)| {
+        let got = answer(sign_record(
+            Some(&stored()),
+            &record_request(&record, &[named]),
+        ));
+        (name, got, want)
+    }));
+}
+
+#[test]
+fn the_largest_request_of_256_named_records_near_64_kib_is_accepted() {
+    // 560 serial entries of about 110 bytes each are near the 64 KiB of a record, and a serial that no other target has
+    // keeps each target's ID its own, so that the retire names 256 distinct IDs. A serial of 0 is an empty value, which
+    // canonical form refuses, so the serials start at 1.
+    let targets: Vec<String> = (0..256_u64)
+        .map(|at| {
+            let entries: Vec<String> = (0..560)
+                .map(|serial| serial_entry(ROUTINE_CA, at * 1000 + serial + 1, None))
+                .collect();
+            target("agent", "tenant", &entries)
+        })
+        .collect();
+    assert!(
+        targets
+            .iter()
+            .all(|held| held.len() <= 64 << 10 && held.len() > 55 << 10)
+    );
+    let held: Vec<&str> = targets.iter().map(String::as_str).collect();
+    let record = retire_of("tenant", &held);
+    let request = record_request(&record, &held);
+    assert!(request.len() <= RECORD_LIMIT, "{} bytes", request.len());
+    let decoded = sign_record(Some(&stored()), &request).expect("256 named records of 64 KiB");
+    let entries = 256 * 560;
+    assert_eq!(
+        decoded.description().headlines()[0],
+        format!(
+            "{entries} revocations stop when this record takes effect, giving back access to {entries} principals, certificates or keys on every server of the tenant."
+        )
+    );
+    assert_eq!(decoded.description().details().len(), 4 + 256);
 }

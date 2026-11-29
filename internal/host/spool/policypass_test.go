@@ -3,6 +3,7 @@
 package spool
 
 import (
+	"fmt"
 	"maps"
 	"os"
 	"slices"
@@ -28,8 +29,42 @@ func TestTheFirstPassLeavesPolicyFilesForTheSecond(t *testing.T) {
 	}
 }
 
+func TestOnlyTheRequestPassReadsRequestFiles(t *testing.T) {
+	f := newFixture(t)
+	request := RequestPrefix + "0123"
+	f.puts(t, 1)
+	write(t, f.path("inbox", PolicyPrefix+"0123"), policyFile(t, 3))
+	write(t, f.path("inbox", request), requestFile(t))
+	s := f.open(t)
+	for _, c := range []struct {
+		name string
+		pass func(string) (Result, error)
+	}{{"Drain", s.Drain}, {"DrainPolicy", s.DrainPolicy}} {
+		if r, err := c.pass(build); err != nil || len(r.Refused) != 0 || !slices.Contains(f.names(t, "inbox"), request) {
+			t.Fatalf("%s read the request file in the first 2 passes: refused %v with %v, leaving %v; want it left in place", c.name, r.Refused, err, f.names(t, "inbox"))
+		}
+	}
+	r, err := s.DrainRequests(build)
+	if err != nil || len(r.Items) != 1 || r.Items[0].Kind != wire.KindRequest || len(r.Refused) != 0 || len(f.names(t, "inbox")) != 0 {
+		t.Errorf("DrainRequests read %d items and refused %v with %v, leaving %v; want the request file only, removed", len(r.Items), r.Refused, err, f.names(t, "inbox"))
+	}
+}
+
+func TestTheRequestPassReadsAtMost32Files(t *testing.T) {
+	f := newFixture(t)
+	for i := range 33 {
+		write(t, f.path("inbox", fmt.Sprintf("%s%02d", RequestPrefix, i)), requestFile(t))
+	}
+	r, err := f.open(t).DrainRequests(build)
+	if err != nil || len(r.Items) != 32 || r.Unread != 1 || len(r.Refused) != 0 || len(f.names(t, "inbox")) != 0 {
+		t.Errorf("DrainRequests read %d request files with %v, %d unread and %v refused, leaving %v; want 32, 1 unread and the inbox empty",
+			len(r.Items), err, r.Unread, r.Refused, f.names(t, "inbox"))
+	}
+}
+
 func TestEachPassRefusesTheKindsOfTheOther(t *testing.T) {
 	grants := wire.Envelope{Build: build, Kind: wire.KindGrants, Object: []byte("o"), Sigs: [][]byte{[]byte("s")}}
+	request := wire.Envelope{Build: build, Kind: wire.KindRequest, Object: []byte("o"), Sigs: [][]byte{[]byte("s")}}
 	for _, c := range []struct {
 		name string
 		file string
@@ -41,6 +76,9 @@ func TestEachPassRefusesTheKindsOfTheOther(t *testing.T) {
 		{"a sync file under the policy prefix", PolicyPrefix + "x", wire.Envelope{Build: build, Kind: wire.KindSync, Object: []byte("p"), Sigs: [][]byte{[]byte("s")}}, (*Spool).DrainPolicy},
 		{"a policy file under a plain name", "x", wire.Envelope{Build: build, Kind: wire.KindPolicy, Object: []byte("o"), Version: 1}, (*Spool).Drain},
 		{"a marker under a plain name", "x", wire.Envelope{Build: build, Kind: wire.KindMarker, Head: 1}, (*Spool).Drain},
+		{"a grants file under the request prefix", RequestPrefix + "x", grants, (*Spool).DrainRequests},
+		{"a request file under a plain name", "x", request, (*Spool).Drain},
+		{"a request file under the policy prefix", PolicyPrefix + "x", request, (*Spool).DrainPolicy},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFixture(t)

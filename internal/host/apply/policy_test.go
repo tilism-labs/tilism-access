@@ -93,7 +93,16 @@ func (b *inbox) putPolicy(v uint64, s policydoc.Signed) {
 
 func (b *inbox) putMarker(head uint64) {
 	b.t.Helper()
-	b.putPolicyEnvelope(wire.Envelope{Kind: wire.KindMarker, Head: head, Gone: head == 0})
+	version, hash := uint64(firstPolicy), ""
+	if held, ok := b.policyJSON(); ok {
+		version, hash = held.Version, held.Hash
+	}
+	b.putMarkerFor(head, version, hash)
+}
+
+func (b *inbox) putMarkerFor(head, version uint64, hash string) {
+	b.t.Helper()
+	b.putPolicyEnvelope(wire.Envelope{Kind: wire.KindMarker, Head: head, Gone: head == 0, Version: version, Hash: hash})
 }
 
 func (b *inbox) putPolicyEnvelope(e wire.Envelope) {

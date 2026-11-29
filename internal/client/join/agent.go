@@ -47,12 +47,9 @@ var (
 	// approved. The join stands, so a rerun with the same token would cancel the invite.
 	ErrStateUnread = errors.New("the invite's state could not be read before the wait ended, so this run can't tell whether the owner approved this agent. Ask your owner for a new token")
 	ErrJoinRefused = errors.New("the coordination service refused this machine's join")
-	// ErrNoServedInvite is a GetInvite answer with no invite, which a coordinator always serves, so this machine has no
-	// commitment to check a reveal against and shows no code.
-	ErrNoServedInvite = errors.New("the coordination service served no invite with its answer, which it must, so this machine can't check a reveal and shows no code. Your owner's coordination service is at fault: ask your owner to check it")
-	// ErrBadAnswer is an answer of GetInvite that breaks the schema's caps ([coordinator.BadAnswer]), such as an invite over
-	// its 4,096 bytes. The service serves the same invite again, so the run stops at the first.
-	ErrBadAnswer = errors.New("the coordination service sent an answer that breaks the protocol's limits, so this machine shows no code. Your owner's coordination service is at fault: ask your owner to check it")
+	// ErrBadAnswer is an answer of GetInvite that breaks the schema's rules ([coordinator.BadAnswer]), such as an invite over
+	// its 4,096 bytes or an answer with no invite. The service serves the same answer again, so the run stops at the first.
+	ErrBadAnswer = errors.New("the coordination service sent an answer that breaks the protocol, so this machine shows no code. Your owner's coordination service is at fault: ask your owner to check it")
 	// ErrServedInvite is an invite that [agentdoc.TokenAgentInvite] refuses: bytes that are not the token's
 	// INVITE_HASH, over the cap, or of another tenant or invite. It wraps that refusal.
 	ErrServedInvite = errors.New("the coordination service served an invite that is not the one that this token names, so this machine shows no code. Ask your owner for a new token")
@@ -342,15 +339,10 @@ func (j *joiner) await(ctx context.Context) error {
 	return ErrNotDecided
 }
 
-// takeReveal authenticates the first served invite by [agentdoc.TokenAgentInvite] and keeps it for every later answer; no
-// invite is [ErrNoServedInvite] and a refused one is [ErrServedInvite]. Until a reveal is taken, the first reveal is checked
-// against its commitment, and one that fails is [ErrBadReveal], which ends the run with no code. Every reveal after the taken
-// one is ignored.
+// takeReveal authenticates the first served invite by [agentdoc.TokenAgentInvite] and keeps it for every later answer; a refused one is [ErrServedInvite]. Until a reveal is taken, the first reveal is
+// checked against its commitment, and one that fails is [ErrBadReveal], which ends the run with no code. Every reveal after the taken one is ignored.
 func (j *joiner) takeReveal(resp *agentv1.GetInviteResponse) error {
 	if !j.checked {
-		if resp.GetInvite() == nil {
-			return ErrNoServedInvite
-		}
 		acct := j.tok.Account()
 		inv, err := agentdoc.TokenAgentInvite(resp.GetInvite().GetPayload(), j.tok.InviteHash(), acct.Tenant, j.tok.InviteID())
 		if err != nil {

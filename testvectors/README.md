@@ -89,7 +89,7 @@ An entry has these fields.
 
 - `argv` is the call after `PREFIX`, without `--presence`, 1 token per element: `["sign"]`, `["sign","--message-stdin"]`,
   `["sign-first-publish"]`, `["sign-recovery-publish"]`, `["sign-move-publish"]`, `["sign-publish"]`,
-  `["sign-host-certs"]` or
+  `["sign-host-certs"]`, `["sign-record"]` or
   `["forget-first-publish","sha256:<64 hex>"]`.
 - `want` is the helper's verdict, `accept` or `refuse`.
 - `answer` is set exactly on a refusal. It is 1 answer of signer.md's "Answers" table, which the helper's stderr starts
@@ -101,17 +101,20 @@ An entry has these fields.
   exactly on a `sign-host-certs` accept.
 - `files` maps `stdin` (`stdin/<id>.bin`, the exact bytes on the helper's stdin, empty for `forget-first-publish`) and
   `context` (`context/<id>.json`) in every case, and `baseline` (`baseline/<id>.bin`, the signed message bytes of the
-  helper's stored policy) when the helper holds one. `sign-publish`, `sign-host-certs` and `sign --message-stdin` of a
-  later policy carry a baseline, and the other calls carry one only when the case is about it. `bases`
+  helper's stored policy) when the helper holds one. `sign-publish`, `sign-host-certs`, `sign-record` and
+  `sign --message-stdin` of a later policy carry a baseline, and the other calls carry one only when the case is about
+  it. A `sign-record` baseline holds the 2 servers that its records' scopes name. `bases`
   (`bases/<id>.bin`) holds the helper's bases (`spec/signer.md`, "`follow`", step 6) when it has any, which it can only
   have under a baseline, so a case with `bases` has a `baseline`. It is the grants entries that a `follow` call would carry
   to give the helper those bases, each a document and its armored signatures as "Notation" frames an entry, by server, with
   each server's run oldest first. A decoder's runner loads them as it would after a `follow` that brought the baseline to
   the head. The 9 cases of "The dropped keys' records" have bases, since the helper judges the servers of its baseline by
-  them.
+  them. The `sign-record` cases that refuse a request over the size limit or of 259 chunks hold the decoder's limits,
+  16,843,898 bytes and 258 chunks, which are the preimage, the record and the 256 named records of 64 KiB that
+  signer.md has a helper accept.
 
 A case id is `<call>-<want>-<what>`. `<call>` is `sign`, `sign-message`, `sign-first-publish`,
-`sign-recovery-publish`, `sign-move-publish`, `sign-publish`, `sign-host-certs` or `forget-first-publish`, and `<what>` is lower-case words
+`sign-recovery-publish`, `sign-move-publish`, `sign-publish`, `sign-host-certs`, `sign-record` or `forget-first-publish`, and `<what>` is lower-case words
 joined by `-`. `LoadSigner()` computes the prefix from `argv` and `want` and compares it, so a copied case whose call or
 verdict is stale fails. It does not compare `<what>`.
 

@@ -19,7 +19,9 @@ const (
 	DropInFile   = "10-tlmaccess.conf"
 	KeysDir      = "keys"
 	HostCertFile = "host-cert.pub"
-	KRLFile      = "revoked.krl"
+	// TakenFile lists the agents that the records take, for the host signer. sshd never reads it.
+	TakenFile = "taken"
+	KRLFile   = "revoked.krl"
 
 	// FileMode is the mode of every rendered file. sshd's StrictModes wants a file that nobody but its owner or root can
 	// write.
@@ -60,8 +62,9 @@ type File struct {
 }
 
 type Output struct {
-	// Files are by path relative to the generation: [DropInFile], [KeysDir]/<account> for each account of the document,
-	// and [HostCertFile] when the document has a host certificate. The KRL is not here, since only ssh-keygen builds it.
+	// Files are by path relative to the generation: [DropInFile], [TakenFile], [KeysDir]/<account> for each account of the
+	// document, and [HostCertFile] when the document has a host certificate. The KRL is not here, since only ssh-keygen
+	// builds it.
 	Files map[string]File
 	KRL   KRL
 	// Dangers say what the render left out because of what the document says now. A render that leaves something out
@@ -112,6 +115,7 @@ func Render(in Input) (Output, error) {
 		return Output{}, err
 	}
 	r.add(DropInFile, r.dropIn())
+	r.add(TakenFile, takenFile(in.Grants, in.Revoked))
 	return r.out, nil
 }
 

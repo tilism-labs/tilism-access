@@ -158,15 +158,41 @@ const (
 	readmeInodeName = "readme-inode"
 )
 
-// PolicyPrefix starts the name of each inbox file that only the policy pass reads, which is a policy file or a marker;
-// only [SyncSide.Deliver] writes it. The policy pass has its own budget, so that the policy document that follows a
-// grants document never takes a slot of the 16 that a run reads.
-const PolicyPrefix = "policy-"
+// PolicyPrefix starts the name of each inbox file that only the policy pass reads, and RequestPrefix each that only the
+// request pass reads; only [SyncSide.Deliver] writes a prefix. Each pass has its own budget, so no file of 1 pass spends
+// another's, while the 3 passes share the listing's cap of entries.
+const (
+	PolicyPrefix  = "policy-"
+	RequestPrefix = "request-"
+)
 
-// Drain is the first pass: it reads every entry that does not start with [PolicyPrefix], removes every entry it read
-// whatever the verdict, and drops each envelope whose build is not build or whose kind only the policy pass takes. A
-// file is unlinked before anything parses it, so that a file that crashes apply is read at most once. A file that could
-// not be unlinked is not parsed at all.
+// prefixOf is the name prefix of the pass that reads files of kind k, and "" for the first pass's kinds. It is the 1 place
+// that maps a kind to its pass.
+func prefixOf(k wire.Kind) string {
+	switch {
+	case k.InPolicyPass():
+		return PolicyPrefix
+	case k.InRequestPass():
+		return RequestPrefix
+	}
+	return ""
+}
+
+// namePrefix picks the pass that reads an inbox name, and gives "" for a name that no prefix starts, which is the first
+// pass's.
+func namePrefix(name string) string {
+	for _, p := range []string{PolicyPrefix, RequestPrefix} {
+		if strings.HasPrefix(name, p) {
+			return p
+		}
+	}
+	return ""
+}
+
+// Drain is the first pass: it reads every entry that starts with neither prefix, removes every entry it read whatever
+// the verdict, and drops each envelope whose build is not build or whose kind only another pass takes. A file is
+// unlinked before anything parses it, so that a file that crashes apply is read at most once. A file that could not be
+// unlinked is not parsed at all.
 func (s *Spool) Drain(build string) (Result, error) {
 	return s.drain(firstPass, build, limits{wire.MaxFiles, wire.MaxRunBytes, maxEntries, maxWalk})
 }
@@ -182,6 +208,14 @@ func (s *Spool) DrainPolicy(build string) (Result, error) {
 	}
 	refuseExcessPolicy(&r)
 	return r, nil
+}
+
+// DrainRequests is the third pass, by [Spool.Drain]'s rules over the entries that start with [RequestPrefix], with its
+// own budget of [wire.RequestFiles] files and [wire.RequestRunBytes], each read to at most [wire.RequestCap]. Over either
+// limit the rest are removed unread and counted as Unread, and no item is refused, because each request is judged on its
+// own.
+func (s *Spool) DrainRequests(build string) (Result, error) {
+	return s.drain(requestPass, build, limits{wire.RequestFiles, wire.RequestRunBytes, maxEntries, maxWalk})
 }
 
 // DropPolicyInbox removes, unread, every inbox entry that starts with [PolicyPrefix] and makes the removal durable. It is
@@ -241,16 +275,17 @@ func refuseExcessPolicy(r *Result) {
 
 type limits struct{ files, bytes, entries, walk int }
 
-// pass is what 1 drain reads: the names that start with [PolicyPrefix] when policy is set and only the others when it
-// is not, and it never stats, reads or removes the other kind of name.
+// pass is what 1 drain reads: the names that start with prefix ("" for the names that start with no prefix), and it never
+// stats, reads or removes any other name.
 type pass struct {
-	policy bool
+	prefix string
 	cap    int
 }
 
 var (
-	firstPass  = pass{policy: false, cap: wire.GrantsCap}
-	policyPass = pass{policy: true, cap: wire.PolicyCap}
+	firstPass   = pass{prefix: "", cap: wire.GrantsCap}
+	policyPass  = pass{prefix: PolicyPrefix, cap: wire.PolicyCap}
+	requestPass = pass{prefix: RequestPrefix, cap: wire.RequestCap}
 )
 
 func (s *Spool) drain(p pass, build string, lim limits) (Result, error) {
@@ -267,7 +302,7 @@ func (s *Spool) drain(p pass, build string, lim limits) (Result, error) {
 	var raws [][]byte
 	budget, nread := lim.bytes, 0
 	for _, name := range names {
-		if strings.HasPrefix(name, PolicyPrefix) != p.policy {
+		if namePrefix(name) != p.prefix {
 			continue
 		}
 		var st unix.Stat_t
@@ -324,7 +359,7 @@ func (s *Spool) drain(p pass, build string, lim limits) (Result, error) {
 		switch {
 		case err != nil:
 			r.Refused[RefusedEnvelope]++
-		case e.Kind.InPolicyPass() != p.policy:
+		case prefixOf(e.Kind) != p.prefix:
 			r.Refused[RefusedKind]++
 		case e.Build != build:
 			r.Refused[RefusedBuild]++

@@ -170,11 +170,14 @@ type batch struct {
 	// after is the hash of the last grants document staged, or the one that the round resumed after while it has
 	// staged none. A document that did not fit is never in it.
 	after *string
+	// policyFiles and markers count the staged files that belong to apply's second pass and so stay out of full and
+	// bytes.
+	policyFiles, markers int
 }
 
 func newBatch(side *spool.SyncSide) *batch { return &batch{side: side, ids: map[string]bool{}} }
 
-func (b *batch) full() bool { return len(b.staged) >= wire.MaxFiles }
+func (b *batch) full() bool { return len(b.staged)-b.policyFiles-b.markers >= wire.MaxFiles }
 
 // add reports false with nothing staged when e would take the round past wire.MaxFiles files or wire.MaxRunBytes bytes.
 // A file's size is known only once it is encoded, so one that does not fit is written and then removed.
@@ -190,11 +193,36 @@ func (b *batch) add(e wire.Envelope, id string) (bool, error) {
 		b.side.Discard([]spool.Staged{st})
 		return false, nil
 	}
+	b.bytes += st.Size
+	b.keep(st, id)
+	return true, nil
+}
+
+// addPolicy reports false with nothing staged when the round already holds wire.PolicyFiles policy files or
+// wire.MaxMarkers marker. It checks no byte total, because every file is held to its own cap by Stage and those caps
+// add up to wire.PolicyRunBytes.
+func (b *batch) addPolicy(e wire.Envelope, id string) (bool, error) {
+	count := &b.policyFiles
+	limit := wire.PolicyFiles
+	if e.Kind == wire.KindMarker {
+		count, limit = &b.markers, wire.MaxMarkers
+	}
+	if *count >= limit {
+		return false, nil
+	}
+	st, err := b.side.Stage(e)
+	if err != nil {
+		return false, err
+	}
+	*count++
+	b.keep(st, id)
+	return true, nil
+}
+
+func (b *batch) keep(st spool.Staged, id string) {
 	b.staged = append(b.staged, st)
 	b.order = append(b.order, id)
 	if id != "" {
 		b.ids[id] = true
 	}
-	b.bytes += st.Size
-	return true, nil
 }

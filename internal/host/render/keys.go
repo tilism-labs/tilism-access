@@ -1,6 +1,7 @@
 package render
 
 import (
+	"bytes"
 	"cmp"
 	"fmt"
 	"slices"
@@ -83,6 +84,52 @@ func (r *renderer) caOptions(principals []string, end int64, command, from strin
 		o += `,from="` + from + `"`
 	}
 	return o, nil
+}
+
+// MaxKeysFile is the most bytes of 1 account's keys file that the host signer reads. A reader refuses a larger file and
+// never cuts it, and [HasBoundedLine] is false for one.
+const MaxKeysFile = 8 << 20
+
+// HasBoundedLine reports whether keysFile holds the line that [caOptions] writes for ca as the CA of 1 principal that
+// forces command. A line that names other principals or another command, or a line of another CA, is not it.
+func HasBoundedLine(keysFile []byte, ca ssh.PublicKey, principal, command string) bool {
+	if len(keysFile) > MaxKeysFile {
+		return false
+	}
+	for {
+		// ParseAuthorizedKey skips a line that it cannot read, and fails only when no line is left.
+		key, _, options, rest, err := ssh.ParseAuthorizedKey(keysFile)
+		if err != nil {
+			return false
+		}
+		if bytes.Equal(key.Marshal(), ca.Marshal()) && boundedOptions(options, principal, command) {
+			return true
+		}
+		keysFile = rest
+	}
+}
+
+func boundedOptions(options []string, principal, command string) bool {
+	head := []string{"restrict", "pty", "cert-authority", `principals="` + principal + `"`}
+	if len(options) < len(head) || !slices.Equal(options[:len(head)], head) {
+		return false
+	}
+	rest := options[len(head):]
+	// boundedLines skips a line that has ended, so every line that render writes has an expiry-time.
+	if len(rest) == 0 || !strings.HasPrefix(rest[0], `expiry-time="`) {
+		return false
+	}
+	rest = rest[1:]
+	if command != "" {
+		if len(rest) == 0 || rest[0] != `command="`+command+`"` {
+			return false
+		}
+		rest = rest[1:]
+	}
+	if len(rest) > 0 && strings.HasPrefix(rest[0], `from="`) {
+		rest = rest[1:]
+	}
+	return len(rest) == 0
 }
 
 func (r *renderer) keysFiles() error {

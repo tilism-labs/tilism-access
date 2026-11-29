@@ -226,6 +226,12 @@ func TestImportKeepsAChangeOnlyWhenEverySignatureVerifies(t *testing.T) {
 			w := thresholdTwoWorld(t)
 			return w, alsoSignedBy(t, w.keptElsewhere(t), w.phone)
 		}, nil, "", "It has every signature that it needs"},
+		{"a change whose file carries the refusal that another device recorded", func(t *testing.T) (*world, changes.Change) {
+			w := thresholdTwoWorld(t)
+			c := w.foreignChange(t, needsTwo(t), w.phone)
+			c.Refused = changes.RefusedFinal
+			return w, c
+		}, nil, "", "needs 1 more of your admin keys"},
 		{"a change that adds a key, which signs its policy and its key list beside the phone", func(t *testing.T) (*world, changes.Change) {
 			w := thresholdTwoWorld(t)
 			tablet := p256Signer(t)
@@ -307,10 +313,12 @@ func TestImportKeepsAChangeOnlyWhenEverySignatureVerifies(t *testing.T) {
 				if err != nil || statErr != nil {
 					t.Fatalf("import = %v, and the store is %v, want the change kept", err, statErr)
 				}
+				// The refusal of the file's maker is not this device's, so the store holds the change with none.
+				c.Refused = changes.NotRefused
 				want, encErr := changes.Encode(t.Context(), c)
 				got, readErr := os.ReadFile(w.storeFile())
 				if encErr != nil || readErr != nil || !bytes.Equal(got, want) {
-					t.Errorf("the store holds %d bytes (%v), want the %d that the change encodes to (%v)", len(got), readErr, len(want), encErr)
+					t.Errorf("the store holds %d bytes (%v), want the %d that the change encodes to with no refusal (%v)", len(got), readErr, len(want), encErr)
 				}
 				for _, s := range []string{c.ID(), tc.keptNeeds, "Nothing was signed or sent"} {
 					if !strings.Contains(w.out.String(), s) {

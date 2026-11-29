@@ -58,11 +58,11 @@ func ParseSealed(raw []byte) (Sealed, error) {
 	if _, err := canon.Decode(raw, sealedLimits, &w); err != nil {
 		return Sealed{}, fmt.Errorf("%w: %w", ErrSealed, err)
 	}
-	payload, err := unbase64(w.Payload)
+	payload, err := Unbase64(w.Payload)
 	if err != nil {
 		return Sealed{}, fmt.Errorf("%w: payload: %w", ErrSealed, err)
 	}
-	sig, err := unbase64(w.Sig)
+	sig, err := Unbase64(w.Sig)
 	if err != nil {
 		return Sealed{}, fmt.Errorf("%w: sig: %w", ErrSealed, err)
 	}

@@ -1,7 +1,9 @@
 package state
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -52,14 +54,38 @@ func encodeFollower(s policydoc.Saved) ([]byte, error) {
 		return nil, fmt.Errorf("a threshold of %d is not a threshold", s.Anchor.Threshold)
 	}
 	f := followerFile{Anchor: followerAnchor{Hash: s.Anchor.Hash, Keys: s.Anchor.Keys, Threshold: uint64(s.Anchor.Threshold), Version: s.Anchor.Version}}
-	if headed {
-		head := followerHead{Doc: base64.StdEncoding.EncodeToString(s.Signed.Doc)}
-		for _, sig := range s.Signed.Sigs {
-			head.Sigs = append(head.Sigs, base64.StdEncoding.EncodeToString(sig))
-		}
-		f.Signed, f.Signers, f.Version = &head, s.Signers, s.Version
+	if !headed {
+		return canon.Encode(&f)
 	}
-	return canon.Encode(&f)
+	head := followerHead{Doc: docMark}
+	for _, sig := range s.Signed.Sigs {
+		head.Sigs = append(head.Sigs, base64.StdEncoding.EncodeToString(sig))
+	}
+	f.Signed, f.Signers, f.Version = &head, s.Signers, s.Version
+	out, err := canon.Encode(&f)
+	if err != nil {
+		return nil, err
+	}
+	return spliceDoc(out, s.Signed.Doc), nil
+}
+
+// docMark stands for the head's bytes while the rest of the record is encoded, and is then spliced out for their base64.
+// Encoding the head of up to 4 MiB through canon would hold 2 to 3 copies of it.
+const docMark = "="
+
+// spliceDoc replaces [docMark] in out with the base64 of doc. The mark's field, `"doc":"=","sigs"`, is in the record once,
+// since key lines and signatures are base64 or quoted key lines, and base64 never needs an escape.
+func spliceDoc(out, doc []byte) []byte {
+	const field = `"doc":"` + docMark + `"`
+	at := bytes.Index(out, []byte(field))
+	if at < 0 {
+		panic("state: the record's encoding has no head field")
+	}
+	at += len(`"doc":"`)
+	spliced := make([]byte, 0, len(out)-len(docMark)+base64.StdEncoding.EncodedLen(len(doc)))
+	spliced = append(spliced, out[:at]...)
+	spliced = base64.StdEncoding.AppendEncode(spliced, doc)
+	return append(spliced, out[at+len(docMark):]...)
 }
 
 // decodeFollower checks only the shape and [policydoc.MaxDocument]; [policydoc.NewFollower] verifies the keys and
@@ -108,15 +134,56 @@ var _ policydoc.Store = followerStore{}
 // because a host that read it as none would take any anchor. The caller holds the state lock.
 func (s *Store) Follower() policydoc.Store { return followerStore{s} }
 
+// followerSeen is the anchor and head version of follower.json with the SHA-256 of its file, so that a Save decodes the file,
+// at the cost of several copies of a 4 MiB head, only when its hash is not the one this store last read or wrote.
+type followerSeen struct {
+	sum     [sha256.Size]byte
+	anchor  policydoc.Anchor
+	version uint64
+}
+
+// remember keeps what the store holds of follower.json after it read or wrote b. The anchor's Keys slice is shared with saved, which
+// is safe because only head reads seen back and MaySave reads no keys.
+func (s *Store) remember(b []byte, saved policydoc.Saved) {
+	s.seen = &followerSeen{sum: sha256.Sum256(b), anchor: saved.Anchor, version: saved.Version}
+}
+
 func (f followerStore) Load(ctx context.Context) (policydoc.Saved, bool, error) {
-	return read(ctx, f.s, followerName, decodeFollower)
+	b, ok, err := f.s.load(ctx, followerName)
+	if err != nil || !ok {
+		return policydoc.Saved{}, false, err
+	}
+	saved, err := decodeFollower(b)
+	if err != nil {
+		return policydoc.Saved{}, false, damaged(followerName, err)
+	}
+	f.s.remember(b, saved)
+	return saved, true, nil
+}
+
+// head is [followerStore.Load] for the anchor and the head's version only, taken from the cached record when the file's
+// hash is the one that this store saw last.
+func (f followerStore) head(ctx context.Context) (policydoc.Saved, bool, error) {
+	b, ok, err := f.s.load(ctx, followerName)
+	if err != nil || !ok {
+		return policydoc.Saved{}, false, err
+	}
+	if seen := f.s.seen; seen != nil && seen.sum == sha256.Sum256(b) {
+		return policydoc.Saved{Anchor: seen.anchor, Version: seen.version}, true, nil
+	}
+	saved, err := decodeFollower(b)
+	if err != nil {
+		return policydoc.Saved{}, false, damaged(followerName, err)
+	}
+	f.s.remember(b, saved)
+	return saved, true, nil
 }
 
 // Save is the compare-and-save of [policydoc.Store], whose compare is [anchororder.MaySave]. A record that does not pass is
 // [policydoc.ErrChain] and a damaged one is [ErrDamaged], and both are left as they were. The state lock makes the compare and
 // the write 1 step.
 func (f followerStore) Save(ctx context.Context, held uint64, next policydoc.Saved) error {
-	cur, ok, err := f.Load(ctx)
+	cur, ok, err := f.head(ctx)
 	if err != nil {
 		return err
 	}
@@ -143,7 +210,11 @@ func (s *Store) WriteAnchor(ctx context.Context, a policydoc.Anchor) error {
 
 func (s *Store) putFollower(ctx context.Context, saved policydoc.Saved) error {
 	b, err := encodeFollower(saved)
-	return s.put(ctx, followerName, b, err)
+	s.seen = nil // a write that fails part way leaves a file that nothing here knows
+	if err = s.put(ctx, followerName, b, err); err == nil {
+		s.remember(b, saved)
+	}
+	return err
 }
 
 func (s *Store) DropFollower(ctx context.Context) error { return s.remove(ctx, followerName) }

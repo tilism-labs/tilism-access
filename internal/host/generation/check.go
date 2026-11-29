@@ -169,12 +169,12 @@ func (c *checker) probes(ctx context.Context, dir, krl string) error {
 	return nil
 }
 
-// answers holds the output of 1 `ssh-keygen -Q -f <KRL> <file>...` to what the render wants of each key. ssh-keygen exits
+// verdicts is what 1 `ssh-keygen -Q -f <KRL> <file>...` said of each file, `ok` or `REVOKED`, by the file's path. It exits
 // 1 when it printed a REVOKED, and any other exit is a list it could not read. The store's paths hold no space, so the
 // first " (" ends the file's name.
-func answers(batch []render.KRLCheck, paths []string, out []byte, err error) error {
+func verdicts(out []byte, err error) (map[string]string, error) {
 	if code, exited := runner.ExitCode(err); err != nil && (!exited || code != 1) {
-		return failure(ErrKRL, "ask the list about its keys", out, err)
+		return nil, failure(ErrKRL, "ask the list about its keys", out, err)
 	}
 	said := map[string]string{}
 	for line := range strings.SplitSeq(string(out), "\n") {
@@ -184,6 +184,15 @@ func answers(batch []render.KRLCheck, paths []string, out []byte, err error) err
 				said[file] = verdict
 			}
 		}
+	}
+	return said, nil
+}
+
+// answers holds the output of 1 `ssh-keygen -Q -f <KRL> <file>...` to what the render wants of each key.
+func answers(batch []render.KRLCheck, paths []string, out []byte, err error) error {
+	said, err := verdicts(out, err)
+	if err != nil {
+		return err
 	}
 	for i, k := range batch {
 		want := "ok"

@@ -1,0 +1,1 @@
+refusing to sign this record: the record adds an entry beside a retire, and a record that holds a retire can't be retired

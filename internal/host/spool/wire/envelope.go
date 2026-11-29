@@ -12,7 +12,7 @@ import (
 // Kind is an envelope's kind. Routing comes only from this field of a decoded envelope, never from a file name.
 type Kind string
 
-// The 5 kinds of a spool file. A sync proof's payload and signature are carried as the 1 object and 1 signature of a
+// The 6 kinds of a spool file. A sync proof's payload and signature are carried as the 1 object and 1 signature of a
 // signed object, so every kind that has an object has the same shape after Parse.
 const (
 	KindGrants     Kind = "grants"
@@ -20,19 +20,24 @@ const (
 	KindSync       Kind = "sync"
 	KindPolicy     Kind = "policy"
 	KindMarker     Kind = "marker"
+	KindRequest    Kind = "request"
 )
 
 // InPolicyPass is whether only the second drain pass reads files of kind k. A push carries neither of the 2 kinds.
 func (k Kind) InPolicyPass() bool { return k == KindPolicy || k == KindMarker }
 
-// The formats' own numbers, which the caps below are built from. pkg/proto/common/v1 holds the same ones but cannot be
-// imported here (it brings protobuf into apply), so a test holds each to it.
+// InRequestPass is whether only the third drain pass reads files of kind k. A push carries none.
+func (k Kind) InRequestPass() bool { return k == KindRequest }
+
+// The formats' own numbers, which the caps below are built from. Their owners, pkg/proto/common/v1 and pkg/agentdoc,
+// cannot be imported here (common/v1 brings protobuf into apply), so a test holds each to its owner.
 const (
-	maxGrantsObject = 4 << 20
-	maxRecordObject = 64 << 10
-	maxProofObject  = 1024
-	maxProofSig     = 310
-	maxSig          = 4096
+	maxGrantsObject  = 4 << 20
+	maxRecordObject  = 64 << 10
+	maxProofObject   = 1024
+	maxProofSig      = 310
+	maxRequestObject = 2 << 10
+	maxSig           = 4096
 )
 
 // MaxSigs is the most signatures an envelope may carry. MaxBuild is the longest build ID, which is sync's
@@ -52,11 +57,12 @@ const (
 // A file cap is the object cap in base64, plus room for MaxSigs signatures of the longest length, plus the frame, so
 // that every object that Parse accepts fits in its file.
 const (
-	GrantsCap = (maxGrantsObject+2)/3*4 + MaxSigs*((maxSig+2)/3*4+sigFrame) + frame
-	RecordCap = (maxRecordObject+2)/3*4 + MaxSigs*((maxSig+2)/3*4+sigFrame) + frame
-	SyncCap   = (maxProofObject+2)/3*4 + (maxProofSig+2)/3*4 + sigFrame + frame
-	PolicyCap = GrantsCap + len(`,"version":`) + len("9007199254740991")
-	MarkerCap = 512
+	GrantsCap  = (maxGrantsObject+2)/3*4 + MaxSigs*((maxSig+2)/3*4+sigFrame) + frame
+	RecordCap  = (maxRecordObject+2)/3*4 + MaxSigs*((maxSig+2)/3*4+sigFrame) + frame
+	SyncCap    = (maxProofObject+2)/3*4 + (maxProofSig+2)/3*4 + sigFrame + frame
+	PolicyCap  = GrantsCap + len(`,"version":`) + len("9007199254740991")
+	MarkerCap  = 512
+	RequestCap = (maxRequestObject+2)/3*4 + (maxSig+2)/3*4 + sigFrame + frame
 )
 
 // The second drain pass's limits, outside the first pass's MaxFiles and MaxRunBytes: at most PolicyFiles policy files
@@ -65,6 +71,13 @@ const (
 	PolicyFiles    = 2
 	MaxMarkers     = 1
 	PolicyRunBytes = PolicyFiles*PolicyCap + MaxMarkers*MarkerCap
+)
+
+// The third drain pass's limits, outside the other two's: at most RequestFiles request files, which are RequestRunBytes
+// together when every file is at its cap.
+const (
+	RequestFiles    = 32
+	RequestRunBytes = RequestFiles * RequestCap
 )
 
 // Cap is the most bytes a file of kind k may have, and 0 for a kind that does not exist.
@@ -80,18 +93,21 @@ func Cap(k Kind) int {
 		return PolicyCap
 	case KindMarker:
 		return MarkerCap
+	case KindRequest:
+		return RequestCap
 	}
 	return 0
 }
 
-// Envelope is a decoded v1 spool file: Object is the signed bytes, exactly as they were signed, and Sigs are the
-// armored signatures over them. Version, which only a policy file carries, is a label that nothing signs.
+// Envelope is a decoded v1 spool file: Object is the signed bytes, exactly as they were signed, and Sigs are the armored signatures
+// over them. A policy file's Version and a marker's Head, Version and Hash are labels that nothing signs.
 type Envelope struct {
 	Build   string
 	Kind    Kind
 	Object  []byte
 	Sigs    [][]byte
 	Version uint64
+	Hash    string
 	Head    uint64
 	Gone    bool
 }
@@ -103,8 +119,8 @@ func bad(format string, a ...any) error {
 	return fmt.Errorf("%w: %s", ErrEnvelope, fmt.Sprintf(format, a...))
 }
 
-// The kinds share 1 body type, because canon has no union, and Parse holds each kind to the fields it needs. canon refuses
-// a gone of false, and a head or version of 0, since each is left out when empty.
+// The kinds share 1 body type, because canon has no union, and Parse holds each kind to the fields it needs. canon refuses a
+// gone of false, and a head or version of 0, since each is left out when empty.
 type wireEnvelope struct {
 	Body  wireBody `bundle:"body"`
 	Build string   `bundle:"build"`
@@ -114,6 +130,7 @@ type wireEnvelope struct {
 
 type wireBody struct {
 	Gone    bool     `bundle:"gone,omitempty"`
+	Hash    string   `bundle:"hash,omitempty"`
 	Head    uint64   `bundle:"head,omitempty"`
 	Object  string   `bundle:"object,omitempty"`
 	Proof   string   `bundle:"proof,omitempty"`
@@ -130,18 +147,28 @@ var envelopeLimits = canon.Limits{MaxBytes: PolicyCap, MaxDepth: 3, MaxKey: 7, M
 
 // checkBody holds the body b of a file of kind k to the fields of that kind and no others.
 func checkBody(k Kind, b wireBody) error {
+	if b.Hash != "" && k != KindMarker {
+		return bad("only a marker has a hash")
+	}
 	switch k {
 	case KindSync:
 		if b.Proof == "" || b.Sig == "" || b.Object != "" || len(b.Sigs) != 0 || b.Version != 0 || b.Head != 0 || b.Gone {
 			return bad("a sync body is exactly proof and sig")
 		}
 	case KindMarker:
-		if b.Object != "" || b.Proof != "" || b.Sig != "" || len(b.Sigs) != 0 || b.Version != 0 || (b.Head != 0) == b.Gone {
+		if b.Object != "" || b.Proof != "" || b.Sig != "" || len(b.Sigs) != 0 || (b.Head != 0) == b.Gone {
 			return bad("a marker body is exactly 1 of head and gone")
+		}
+		if b.Hash != "" && b.Version == 0 {
+			return bad("a marker's hash names the record of its version")
 		}
 	case KindPolicy:
 		if b.Object == "" || b.Proof != "" || b.Sig != "" || b.Version == 0 || b.Head != 0 || b.Gone {
 			return bad("a policy body is an object, a version and optional sigs")
+		}
+	case KindRequest:
+		if b.Object == "" || len(b.Sigs) != 1 || b.Proof != "" || b.Sig != "" || b.Version != 0 || b.Head != 0 || b.Gone {
+			return bad("a request body is an object and exactly 1 sig")
 		}
 	case KindGrants, KindRevocation:
 		if b.Object == "" || b.Proof != "" || b.Sig != "" || b.Version != 0 || b.Head != 0 || b.Gone {
@@ -155,7 +182,7 @@ func checkBody(k Kind, b wireBody) error {
 
 // Parse decodes a spool file, accepting only canon's canonical form (what Encode writes), the fields of its kind and no
 // others, and the file cap of its kind. It does not look at the object, and it takes a policy file's version and a
-// marker's head as labels that nothing signs.
+// marker's head, version and hash as labels that nothing signs, so it does not check a hash's spelling.
 func Parse(raw []byte) (Envelope, error) {
 	var w wireEnvelope
 	if _, err := canon.Decode(raw, envelopeLimits, &w); err != nil {
@@ -175,7 +202,7 @@ func Parse(raw []byte) (Envelope, error) {
 	if err := checkBody(k, w.Body); err != nil {
 		return Envelope{}, err
 	}
-	e := Envelope{Build: w.Build, Kind: k, Version: w.Body.Version, Head: w.Body.Head, Gone: w.Body.Gone}
+	e := Envelope{Build: w.Build, Kind: k, Version: w.Body.Version, Hash: w.Body.Hash, Head: w.Body.Head, Gone: w.Body.Gone}
 	if k == KindMarker {
 		return e, nil
 	}
@@ -184,11 +211,11 @@ func Parse(raw []byte) (Envelope, error) {
 		object, sigs = w.Body.Proof, []string{w.Body.Sig}
 	}
 	var err error
-	if e.Object, err = unbase64(object); err != nil {
+	if e.Object, err = Unbase64(object); err != nil {
 		return Envelope{}, fmt.Errorf("%w: %w", ErrEnvelope, err)
 	}
 	for _, s := range sigs {
-		b, err := unbase64(s)
+		b, err := Unbase64(s)
 		if err != nil || len(b) == 0 {
 			return Envelope{}, bad("a signature is empty or not base64")
 		}
@@ -197,9 +224,9 @@ func Parse(raw []byte) (Envelope, error) {
 	return e, nil
 }
 
-// unbase64 is standard base64 with padding and no line breaks, so that 1 byte string has 1 spelling. The envelope and
+// Unbase64 is standard base64 with padding and no line breaks, so that 1 byte string has 1 spelling. The envelope and
 // the sealed report share it, and each caller wraps its error in its own sentinel.
-func unbase64(s string) ([]byte, error) {
+func Unbase64(s string) ([]byte, error) {
 	if strings.ContainsAny(s, "\r\n") {
 		return nil, errors.New("base64 holds a line break")
 	}
@@ -215,7 +242,7 @@ func unbase64(s string) ([]byte, error) {
 func Encode(e Envelope) ([]byte, error) {
 	w := wireEnvelope{Build: e.Build, Kind: string(e.Kind), V: 1}
 	enc := base64.StdEncoding.EncodeToString
-	w.Body = wireBody{Gone: e.Gone, Head: e.Head, Version: e.Version}
+	w.Body = wireBody{Gone: e.Gone, Hash: e.Hash, Head: e.Head, Version: e.Version}
 	switch {
 	case e.Kind == KindSync && len(e.Sigs) == 1:
 		w.Body.Proof, w.Body.Sig = enc(e.Object), enc(e.Sigs[0])

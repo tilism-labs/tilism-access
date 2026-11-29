@@ -15,7 +15,7 @@ import (
 
 func TestVerifyInviteAcceptsOnlyAnAdminsSignatureInItsNamespaceForItsTenant(t *testing.T) {
 	v := newVerifier(t)
-	inv := baseInvite(t)
+	inv := exampleInvite(t)
 	raw := encode(t, inv)
 	for _, row := range []struct {
 		name      string
@@ -61,7 +61,7 @@ func verifiedInvite(t testing.TB, v sigdoc.Verifier, inv Invite) VerifiedInvite 
 
 func TestVerifyJoinNeedsTheStoredInvitesKeyAndTheAgentKeysSignatureOverTheStoredInvitesTenantAndID(t *testing.T) {
 	v := newVerifier(t)
-	inv := baseInvite(t)
+	inv := exampleInvite(t)
 	verified := verifiedInvite(t, v, inv)
 	invite, agent, other := seededSigner(t, seedInvite), agentSigner(t), seededSigner(t, seedOther)
 	for _, row := range []struct {

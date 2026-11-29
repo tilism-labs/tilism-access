@@ -1,6 +1,6 @@
-// Package changes is the 1 change that this device keeps while it waits to be sent: a policy, its key list and the grants
-// document of each server, each with the signatures that it has so far. A file that this package does not understand is
-// refused, so that it is never sent or half read.
+// Package changes is the 1 change that this device keeps while it waits to be sent: a policy, its key list and the grants document of
+// each server, each with the signatures that it has so far. A file that this package does not understand is refused, so that it is
+// never sent or half read.
 package changes
 
 import (
@@ -63,9 +63,24 @@ func grantsOf(server string, object []byte) (bundle.Grants, error) {
 // Change is the signed policy and key list, as the request that sends them, and the signed grants document of each server
 // that the policy names and that this device could follow.
 type Change struct {
-	Pair   *ownerv1.PublishPolicyRequest
-	Grants []Grants
+	Pair    *ownerv1.PublishPolicyRequest
+	Grants  []Grants
+	Refused Refusal
 }
+
+// Refusal is what became of the coordination service's refusal of a kept pair, in the words that `tilism status --json` gives
+// the app.
+type Refusal string
+
+const (
+	NotRefused Refusal = ""
+	// RefusedFinal is a refusal that the service gives again for the same bytes, so no rerun can publish the pair.
+	RefusedFinal Refusal = "final"
+	// RefusedRetrying is a refusal that another service, or a later one, may not give, so the next publish sends the pair again.
+	RefusedRetrying Refusal = "retrying"
+)
+
+func (r Refusal) valid() bool { return r == NotRefused || r == RefusedFinal || r == RefusedRetrying }
 
 // ErrForeign is a change with a signature by a key other than the ones that [Classify] was asked about, which another
 // device signed.
@@ -93,6 +108,8 @@ func ParseID(arg string) (string, error) {
 }
 
 func (c Change) ID() string { return ID(c.policy()) }
+
+func (c Change) Hash() string { return policydoc.Hash(c.policy()) }
 
 // Doc is the policy of c as a document. It reads no signature, so it says only what the file claims.
 func (c Change) Doc() (policydoc.Doc, error) {

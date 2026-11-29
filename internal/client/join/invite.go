@@ -36,10 +36,8 @@ var (
 	ErrNoJoin = errors.New("the invite has no join with 2 signatures yet")
 	// ErrBadJoin is a served join that does not verify against its verified invite, and it wraps the refusal of
 	// [agentdoc.VerifyJoin]. Only an attack or a bug makes one, so after it the approver cancels the invite.
-	ErrBadJoin = errors.New("the join that the coordination service served does not verify against its invite")
-	// ErrUnsealed is a stored invite that the coordination service served with no seal, or an agent invite with no commits, so
-	// that this device has no reveal nonce to open and can't approve it.
-	ErrUnsealed = errors.New("the invite has no seal, because a tilism before v0.2 made it or the coordination service dropped it, so this device has no part of it to open and can't approve it")
+	ErrBadJoin  = errors.New("the join that the coordination service served does not verify against its invite")
+	ErrUnsealed = errors.New("the invite has no seal, because the coordination service dropped it, so this device has no part of it to open and can't approve it")
 	// ErrMismatch is a well-formed pairing code that is not the one this device computes, which counts toward the 3 tries. It
 	// names no code, so that no code reaches a log.
 	ErrMismatch = errors.New("that is not the pairing code")
@@ -199,7 +197,7 @@ func (w Want) Verify(ctx context.Context, v sigdoc.Verifier, admins []ssh.Public
 	if !now.Before(expires) {
 		return nil, ErrExpired
 	}
-	if len(stored.GetSeal()) == 0 || inv.Commits.Len() == 0 {
+	if len(stored.GetSeal()) == 0 {
 		return nil, ErrUnsealed
 	}
 	entry := stored.GetJoin()

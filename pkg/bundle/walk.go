@@ -93,10 +93,21 @@ type walk struct {
 	dup   bool
 	// strays is set before the walk reads, by a caller that admits records the walk does not hold (see [strays]).
 	strays *strays
+	// track is set before the walk reads, by a caller that wants [walk.retirements]. It costs memory in proportion to the
+	// retires and not to the records.
+	track  bool
+	acting []actingRetire
 }
+
+type actingRetire struct{ target, by string }
 
 func newWalk(s scope, src source) (*walk, error) {
 	w := &walk{s: s, src: src}
+	return w, w.read()
+}
+
+func newTrackingWalk(s scope, src source) (*walk, error) {
+	w := &walk{s: s, src: src, track: true}
 	return w, w.read()
 }
 
@@ -183,6 +194,9 @@ func (w *walk) retire() error {
 			for i := lo; i < hi; i++ {
 				w.slots[i].named = max(w.slots[i].named, sig8(r.signers))
 				named = true
+				if w.track && w.slots[i].retiredBy(sig8(r.signers)) {
+					w.acting = append(w.acting, actingRetire{target: id, by: r.id})
+				}
 			}
 		}
 		return true
@@ -214,22 +228,6 @@ func (w *walk) active(now time.Time, fn func(activeItem) bool) error {
 func (w *walk) holdsRetire(id string) bool {
 	sl := w.slotOf(id)
 	return sl != nil && sl.flags&fRetire != 0
-}
-
-// actingRetires calls fn with the ID of each retired record and of each record whose retire acts on it, by the rule that
-// [walk.retire] retires by. A record that names 1 target twice is given twice.
-func (w *walk) actingRetires(fn func(target, by string)) error {
-	return w.src.scan(w.holdsRetire, func(r *Record) bool {
-		if r.refused {
-			return true
-		}
-		for _, id := range r.rev.Retire.All() {
-			if sl := w.slotOf(id); sl != nil && sl.retiredBy(sig8(r.signers)) {
-				fn(id, r.id)
-			}
-		}
-		return true
-	})
 }
 
 func (w *walk) retired(id string) bool {

@@ -51,6 +51,9 @@ func (p Publisher) ImportChange(ctx context.Context, file string) error {
 		if err != nil {
 			return fmt.Errorf("nothing was kept, because %w", err)
 		}
+		// A refusal is this device's own record of the service's answer to the pair, so the one that another device's file
+		// carries is never kept.
+		imported.Refused = changes.NotRefused
 		raw, err := changes.Encode(ctx, imported)
 		if err != nil {
 			return fmt.Errorf("nothing was kept, because %w", err)

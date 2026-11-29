@@ -438,6 +438,26 @@ do {
     expect(false, "a move publish over the limit is not a DecodeError.Refused: \(error)")
 }
 
+// `sign-record` has its own limit, the preimage, the record and 256 named records of 64 KiB (signer.md,
+// "`sign-record`"), which the app reads from the library. A request over it is a framing refusal, as for the other
+// batches.
+expect(signRecordStdinLimit() == 16_843_898, "the sign-record limit is \(signRecordStdinLimit())")
+do {
+    _ = try decode(
+        subcommand: .signRecord, role: .admin, ownKey: ownKey, policy: nil, baselineOrigin: nil, tenant: nil,
+        anchor: nil, heldTenants: [], sealPub: nil, secondVerifier: nil, bundles: nil, certificateRecord: [],
+        now: corpusClock, stdin: Data(count: Int(signRecordStdinLimit()) + 1)
+    )
+    expect(false, "a sign-record request one byte over the limit was described")
+} catch DecodeError.Refused(let line) {
+    expect(
+        line == "bad sign-record framing: the request is longer than 16,843,898 bytes",
+        "a sign-record request one byte over the limit reads \(line)"
+    )
+} catch {
+    expect(false, "a sign-record request over the limit is not a DecodeError.Refused: \(error)")
+}
+
 // A helper that holds an anchor and no baseline takes the corpus policy as its first baseline when the policy is the one
 // that the anchor names (signer.md, "`follow`", step 2). The anchor's entry is taken by its hash, and its signature is
 // not verified, so a verifier that refuses everything shows that no signature was checked.

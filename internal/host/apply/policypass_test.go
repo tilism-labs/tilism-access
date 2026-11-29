@@ -19,13 +19,16 @@ func TestThePolicyPassAdvancesTheHeadFromTheSpooledFiles(t *testing.T) {
 		head   uint64
 		json   uint64
 		marker uint64
+		names  string
 	}{
-		{"an anchor and a round with no file", [][]uint64{{}}, 0, 7, 0},
-		{"an anchor at 7 and files 7 and 8", [][]uint64{{7, 8}}, 8, 8, 0},
-		{"a head at 7 and a round with file 8 only", [][]uint64{{7}, {8}}, 8, 8, 0},
-		{"a head at 8 and a round with no file", [][]uint64{{7, 8}, {}}, 8, 8, 0},
-		{"a head at 7 and a round with file 9 only", [][]uint64{{7}, {9}}, 7, 7, 0},
-		{"an anchor and a marker with no file", [][]uint64{{}}, 0, 7, 8},
+		{"an anchor and a round with no file", [][]uint64{{}}, 0, 7, 0, ""},
+		{"an anchor at 7 and files 7 and 8", [][]uint64{{7, 8}}, 8, 8, 0, ""},
+		{"a head at 7 and a round with file 8 only", [][]uint64{{7}, {8}}, 8, 8, 0, ""},
+		{"a head at 8 and a round with no file", [][]uint64{{7, 8}, {}}, 8, 8, 0, ""},
+		{"a head at 7 and a round with file 9 only", [][]uint64{{7}, {9}}, 7, 7, 0, ""},
+		{"an anchor and a marker with no file", [][]uint64{{}}, 0, 7, 8, ""},
+		{"an anchor and a marker that names no version", [][]uint64{{}}, 0, 7, 8, "version"},
+		{"an anchor and a marker that answers the version with another hash", [][]uint64{{}}, 0, 7, 8, "hash"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t)
@@ -33,25 +36,42 @@ func TestThePolicyPassAdvancesTheHeadFromTheSpooledFiles(t *testing.T) {
 			chain := newPolicyChain(t, 9)
 			r.anchored(chain.anchor(t, firstPolicy))
 			b := newInbox(t)
+			wantRefused := 0
+			if c.names != "" {
+				wantRefused = 1
+			}
 			for _, round := range c.rounds {
 				for _, v := range round {
 					b.putPolicy(v, chain[v])
 				}
-				if c.marker != 0 {
+				switch {
+				case c.marker == 0:
+				case c.names == "version":
+					b.putMarkerFor(c.marker, 0, "")
+				case c.names == "hash":
+					b.putMarkerFor(c.marker, firstPolicy, "sha256:another record")
+				default:
 					b.putMarker(c.marker)
 				}
-				_, rep, err := r.walk(b)
+				pulled, rep, err := r.walk(b)
 				must(t, err)
 				if len(policyDangers(rep)) != 0 {
 					t.Fatalf("a round of files %v was refused: %q", round, rep.Dangers)
 				}
+				if got := pulled.Inbox.Refused[spool.RefusedKind]; got != wantRefused {
+					t.Errorf("a round of files %v counts %d kind refusals; want %d", round, got, wantRefused)
+				}
+			}
+			kept := c.marker
+			if c.names != "" {
+				kept = 0
 			}
 			wantHash := ""
 			if c.head != 0 {
 				wantHash = policydoc.Hash(chain[c.head].Doc)
 			}
 			held, ok := b.policyJSON()
-			if want := (spool.PolicyHeld{Version: c.json, Hash: wantHash, Head: c.marker}); r.followed().Version != c.head || !ok || held != want {
+			if want := (spool.PolicyHeld{Version: c.json, Hash: wantHash, Head: kept}); r.followed().Version != c.head || !ok || held != want {
 				t.Errorf("the record is at version %d and policy.json is %+v, %v; want version %d and %+v", r.followed().Version, held, ok, c.head, want)
 			}
 		})
@@ -211,15 +231,17 @@ func TestARunWithNothingNewRepairsAPolicyJSONThatMissesTheStoredFork(t *testing.
 
 func TestThePolicyPassConvergesFromEachCrashPoint(t *testing.T) {
 	for _, c := range []struct {
-		name  string
-		crash string
-		prior []uint64
-		files []uint64
-		next  []uint64
+		name   string
+		crash  string
+		prior  []uint64
+		forked bool
+		files  []uint64
+		next   []uint64
 	}{
-		{"a crash after the marker", "policy-marked", nil, []uint64{7, 8}, []uint64{7, 8}},
-		{"a crash after the follow, with no policy.json yet", "policy-followed", nil, []uint64{7, 8}, nil},
-		{"a crash after the follow, with a policy.json of the old version", "policy-followed", []uint64{7}, []uint64{8}, []uint64{8}},
+		{"a crash after the marker", "policy-marked", nil, false, []uint64{7, 8}, []uint64{7, 8}},
+		{"a crash after the follow, with no policy.json yet", "policy-followed", nil, false, []uint64{7, 8}, nil},
+		{"a crash after the follow, with a policy.json of the old version", "policy-followed", []uint64{7}, false, []uint64{8}, []uint64{8}},
+		{"a crash after the follow, from a fork at 7", "policy-followed", []uint64{7}, true, []uint64{8}, []uint64{8}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			chain := newPolicyChain(t, 8)
@@ -242,6 +264,14 @@ func TestThePolicyPassConvergesFromEachCrashPoint(t *testing.T) {
 					}
 					_, _, err := r.walk(b)
 					must(t, err)
+				}
+				if c.forked {
+					b.putPolicy(7, policyDoc(t, 7, policydoc.Hash([]byte("a policy before the anchor's")), 1, policyAdmin(t)))
+					_, _, err := r.walk(b)
+					must(t, err)
+					if m, _ := r.marker(); !m.Forked {
+						t.Fatalf("the setup left the marker %+v; want a fork at 7", m)
+					}
 				}
 				deliver(c.files)
 				r.crash = crash

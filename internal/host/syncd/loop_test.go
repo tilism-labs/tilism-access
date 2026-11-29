@@ -4,6 +4,7 @@ package syncd
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -19,15 +20,26 @@ func TestRoundStartsAreAtLeastTheGapApart(t *testing.T) {
 	k.fetch = func(context.Context, *hostsyncv1.FetchRequest) (*hostsyncv1.FetchResponse, error) {
 		return proofAnswer("p"), nil
 	}
+	var mu sync.Mutex
+	var starts []time.Time
+	f.roundStarted = func(at time.Time) {
+		mu.Lock()
+		defer mu.Unlock()
+		starts = append(starts, at)
+	}
 	f.point(k)
 	f.report("")
 	f.drainAlways()
 	f.loop()
 	k.waitFetches(t, 4)
-	_, starts, _ := k.seen()
-	for i := 2; i < 4; i++ {
-		if d := starts[i].Sub(starts[i-1]); d < testTiming.gap*4/5 {
-			t.Errorf("calls %d and %d came %v apart, under the %v gap", i, i+1, d, testTiming.gap)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(starts) < 4 {
+		t.Fatalf("the loop took %d round starts for 4 calls", len(starts))
+	}
+	for i := 1; i < 4; i++ {
+		if d := starts[i].Sub(starts[i-1]); d < testTiming.gap {
+			t.Errorf("rounds %d and %d started %v apart, under the %v gap", i, i+1, d, testTiming.gap)
 		}
 	}
 }

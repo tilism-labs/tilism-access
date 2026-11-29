@@ -87,9 +87,29 @@ impl Held {
     /// [`Record::parse`](crate::revocation::Record::parse) gives them.
     pub fn read(namespace: &str, message: &[u8], signers: Vec<KeyLine>) -> Result<Self, Fault> {
         Ok(Self {
-            id: hash_text(&Sha256::digest(message)),
+            id: Self::id_of(message),
             record: Record::read_any(namespace, message)?,
             signers,
         })
+    }
+
+    /// Reads `message`, the bytes of a record that a retire names, which no key is known to have signed, so it holds
+    /// no signers. `id` is `message`'s [`Held::id_of`], which the caller has taken to match the retire's ID before
+    /// it reads anything.
+    ///
+    /// # Errors
+    ///
+    /// As [`Record::read_named`].
+    pub(crate) fn named(id: String, message: &[u8]) -> Result<Self, Fault> {
+        Ok(Self {
+            id,
+            record: Record::read_named(message)?,
+            signers: Vec::new(),
+        })
+    }
+
+    /// The ID of the record whose bytes are `message`: their SHA-256 (revocation.md, "The record ID").
+    pub(crate) fn id_of(message: &[u8]) -> String {
+        hash_text(&Sha256::digest(message))
     }
 }

@@ -23,7 +23,7 @@ func TestPublishRefusesWhatItCannotUseBeforeItReadsTheOwnerState(t *testing.T) {
 		{"2 --change", []string{"publish", "--json", "--change", "k-1", "--change", "k-2"}, "--change comes at most once"},
 		{"an empty --change", []string{"publish", "--json", "--change", ""}, "an empty one names none"},
 		{"--json with --policy-life", []string{"publish", "--json", "--policy-life", "48h"}, "--policy-life is the terminal's"},
-		{"--json with --republish", []string{"publish", "--json", "--republish"}, "--republish with --json is not built yet"},
+		{"--json with --republish and --change", []string{"publish", "--json", "--republish", "--change", "k-1"}, "--republish renews the head and publishes no staged change"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

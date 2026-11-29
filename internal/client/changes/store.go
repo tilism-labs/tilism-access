@@ -33,9 +33,10 @@ var (
 // envelope is the file as it is written. Pair and the request of each entry are kept raw so that the file's own keys are
 // checked before any message is decoded.
 type envelope struct {
-	V      int             `json:"v"`
-	Pair   json.RawMessage `json:"pair"`
-	Grants json.RawMessage `json:"grants"`
+	V       int             `json:"v"`
+	Pair    json.RawMessage `json:"pair"`
+	Grants  json.RawMessage `json:"grants"`
+	Refused Refusal         `json:"refused,omitempty"`
 }
 
 type entry struct {
@@ -143,7 +144,7 @@ func checkKeys(raw []byte, allowed ...string) error {
 // decodeEnvelope reads the file of version 1 in raw. The entries are counted as they are split, so that more than
 // [MaxGrants] of them end the read before the first is decoded.
 func decodeEnvelope(ctx context.Context, raw []byte) (Change, error) {
-	if err := checkKeys(raw, "v", "pair", "grants"); err != nil {
+	if err := checkKeys(raw, "v", "pair", "grants", "refused"); err != nil {
 		return Change{}, err
 	}
 	var env envelope
@@ -152,6 +153,9 @@ func decodeEnvelope(ctx context.Context, raw []byte) (Change, error) {
 	}
 	if env.V != version {
 		return Change{}, fmt.Errorf("%w: it is layout %d, and this version of tilism reads layout %d", ErrFormat, env.V, version)
+	}
+	if !env.Refused.valid() {
+		return Change{}, fmt.Errorf("%w: %q is not how a refusal ends", ErrFormat, string(env.Refused))
 	}
 	pair, err := decodePair(ctx, env.Pair)
 	if err != nil {
@@ -174,7 +178,7 @@ func decodeEnvelope(ctx context.Context, raw []byte) (Change, error) {
 		seen[g.Server] = true
 		grants = append(grants, g)
 	}
-	return Change{Pair: pair, Grants: grants}, nil
+	return Change{Pair: pair, Grants: grants, Refused: env.Refused}, nil
 }
 
 // splitEntries splits the array of entries without decoding any of them, and stops at the entry after the [MaxGrants]th.
@@ -243,7 +247,7 @@ func encode(ctx context.Context, c Change, limit int64) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("changes: %w", err)
 	}
-	raw, err := json.Marshal(envelope{V: version, Pair: pair.Bytes(), Grants: grants})
+	raw, err := json.Marshal(envelope{V: version, Pair: pair.Bytes(), Grants: grants, Refused: c.Refused})
 	if err != nil {
 		return nil, fmt.Errorf("changes: %w", err)
 	}

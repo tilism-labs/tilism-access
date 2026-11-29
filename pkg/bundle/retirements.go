@@ -13,21 +13,28 @@ type Retirement struct {
 }
 
 // RetirementsFrom is each record of recs that a retire ends for the server of g, with the records whose retires act on
-// it, in ascending order of Target. recs is read up to 4 times and must give the same records each time. A record that
+// it, in ascending order of Target. recs is read up to 3 times and must give the same records each time. A record that
 // does not load, or whose bytes do not hash to its ID, wraps [ErrUnloadable], and a store that gives 1 ID twice is
 // [ErrDuplicateID].
 func RetirementsFrom(g Grants, recs iter.Seq2[Stored, error]) ([]Retirement, error) {
 	src := newStoredSource(newScope(g), recs)
-	w, err := newWalk(src.s, src)
+	w, err := newTrackingWalk(src.s, src)
 	if err != nil {
 		return nil, err
 	}
 	if w.dup {
 		return nil, refuse(ErrDuplicateID, "a record is held twice")
 	}
+	return w.retirements(w.retiredIDs())
+}
+
+// retirements is each target that the walk retires, with the records whose retires act on it, and needs a tracking
+// walk. The targets must be exactly retired, or it fails with [ErrInvalid] and gives no result, so that a disagreement
+// is an error and not a wrong held mark.
+func (w *walk) retirements(retired [][32]byte) ([]Retirement, error) {
 	by := map[string][]string{}
-	if err := w.actingRetires(func(target, retire string) { by[target] = append(by[target], retire) }); err != nil {
-		return nil, err
+	for _, a := range w.acting {
+		by[a.target] = append(by[a.target], a.by)
 	}
 	out := make([]Retirement, 0, len(by))
 	for _, target := range slices.Sorted(maps.Keys(by)) {
@@ -35,5 +42,33 @@ func RetirementsFrom(g Grants, recs iter.Seq2[Stored, error]) ([]Retirement, err
 		slices.Sort(ids)
 		out = append(out, Retirement{Target: target, By: slices.Compact(ids)})
 	}
+	if err := checkTargets(retired, out); err != nil {
+		return nil, err
+	}
 	return out, nil
+}
+
+func (w *walk) retiredIDs() [][32]byte {
+	var ids [][32]byte
+	for i := range w.slots {
+		if w.slots[i].flags&fRetired != 0 {
+			ids = append(ids, w.slots[i].id)
+		}
+	}
+	return ids
+}
+
+// checkTargets fails with [ErrInvalid] unless the targets of rets are exactly retired. The walk's 2 judgments of a retire
+// agree only because the price test is monotone in the signatures, and this check holds them together should a later
+// change break that.
+func checkTargets(retired [][32]byte, rets []Retirement) error {
+	if len(retired) != len(rets) {
+		return refuse(ErrInvalid, "the walk retired %d records and %d have a retire that acts", len(retired), len(rets))
+	}
+	for i, id := range retired {
+		if rets[i].Target != idString(id) {
+			return refuse(ErrInvalid, "the walk retired %s and the retire that acts is of %s", idString(id), rets[i].Target)
+		}
+	}
+	return nil
 }

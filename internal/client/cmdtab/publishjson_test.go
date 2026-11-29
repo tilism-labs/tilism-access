@@ -84,6 +84,25 @@ func TestPublishJSONGivesTheRunItsChange(t *testing.T) {
 	}
 }
 
+func TestPublishJSONRenewsOnlyWithRepublish(t *testing.T) {
+	tests := []struct {
+		name  string
+		flags map[string][]string
+		want  bool
+	}{
+		{"with --republish", map[string][]string{"json": nil, "republish": nil}, true},
+		{"without --republish", map[string][]string{"json": nil}, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &Call{Stdout: &bytes.Buffer{}, flags: tc.flags}
+			if got := c.appPublisher().Republish; got != tc.want {
+				t.Errorf("the publisher of %v has Republish %v, want %v", tc.flags, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestPublishWithNoJSONIsRefusedInACall(t *testing.T) {
 	call := signer.WithCallbacks(t.Context(), func([]string, []byte) ([]byte, []byte, int, error) { return nil, nil, 1, nil }, nil)
 	var out, errOut bytes.Buffer

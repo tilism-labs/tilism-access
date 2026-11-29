@@ -108,13 +108,10 @@ type plan struct {
 	// either.
 	compile func() (compiled, error)
 	sign    func(g *gate.Gate, c compiled) (signatures, error)
-	// announces is that sign says its own touch notice, because it asks other keys before the gate's, and a notice that came
-	// first would send the owner's touch to the wrong key.
-	announces bool
 	// trusted are the keys whose signatures a kept change may carry and still be this device's, and nil means g's key alone.
 	trusted []ssh.PublicKey
-	// complete gives a kept change the signatures it lacks, by asking the keys that have not signed, and writes it back to
-	// file before anything is sent. It never signs the policy again.
+	// complete gives a change the signatures it lacks, by asking the keys that have not signed, keeps what they signed before
+	// one that fails, and writes it back to file before anything is sent. It never signs the policy again.
 	complete func(ctx context.Context, file string, kept changes.Change) (changes.Change, error)
 	check    func(ctx context.Context, kept changes.Change) error
 	// missing is how many more of the head's admin keys the change to doc needs once signers signed all of it, and the
@@ -150,7 +147,6 @@ type compiled struct {
 
 type signatures struct {
 	policy, keyList []byte
-	otherKeyLists   [][]byte
 	grants          []signedGrants
 	hostKeys        []signedKeyDoc
 	declined        bool
@@ -311,7 +307,10 @@ func (p Publisher) notHeld(ctx context.Context, service *svc.Service, paths loca
 		return fmt.Errorf("%s. The signed pair is dropped, because sending it again is refused the same way and your signer keeps no baseline, so the rerun asks it again", refusedPolicy(resp, doc.Version))
 	default:
 		p.dropGrants(paths, pub.grants)
-		return fmt.Errorf("%s. The signed pair is kept in %s, and sending it again is refused the same way. %s", refusedPolicy(resp, doc.Version), file, pl.resign(changes.ID(pub.pair.GetPolicy().GetObject())))
+		failure = fmt.Errorf("%s. The signed pair is kept in %s, and sending it again is refused the same way. %s", refusedPolicy(resp, doc.Version), file, pl.resign(changes.ID(pub.pair.GetPolicy().GetObject())))
+	}
+	if callErr == nil && resp.GetVerdict() == ownerv1.UploadVerdict_UPLOAD_VERDICT_REFUSED {
+		failure = recordRefusal(ctx, file, resp.GetRefusal(), failure)
 	}
 	if followErr != nil {
 		return fmt.Errorf("%w. The head could not be followed again, so nothing was dropped: %w", failure, followErr)
@@ -441,8 +440,9 @@ func (p Publisher) keptChange(ctx context.Context, file string, s keys.State, pl
 	return publication{pair: kept.Pair, grants: grants, stuck: unkept(doc, grants), keepsBaseline: g.KeepsBaseline, own: g.PublicKey()}, nil
 }
 
-// completeFirst asks the keys that have not signed a kept first pair's key list, and writes the pair back before anything is
-// sent. The policy is not signed again, because a signer app that keeps a baseline would refuse version 1 a second time.
+// completeFirst asks the recovery keys that have not signed a first pair's key list and writes their signatures back before
+// anything is sent, even when a later key fails, so that a rerun asks only the rest. The policy is not signed again, because a
+// signer app that keeps a baseline would refuse version 1 a second time.
 func (p Publisher) completeFirst(ctx context.Context, file string, s keys.State, signers []ssh.PublicKey, kept changes.Change) (changes.Change, error) {
 	list := kept.Pair.GetKeylist()
 	if list == nil {
@@ -459,17 +459,33 @@ func (p Publisher) completeFirst(ctx context.Context, file string, s keys.State,
 	if len(have) >= len(signers) {
 		return kept, nil
 	}
-	say(p.Admin.Out, "The policy that you signed earlier has a key list that not every admin key has signed, which a recovery needs. The keys that have not are asked now, and the policy is not signed again.\n")
-	more, err := p.Admin.SignKeyList(ctx, s, list.GetObject(), have...)
-	if err != nil {
-		return changes.Change{}, err
+	say(p.Admin.Out, "The key list of the first policy is not signed by every admin key yet, which a recovery needs. The keys that have not are asked now, and the policy is not signed again.\n")
+	more, signErr := p.Admin.SignKeyList(ctx, s, list.GetObject(), have...)
+	if len(more) > 0 {
+		list.Sigs = append(list.Sigs, more...)
+		// The bytes of the pair changed, so a refusal of the old bytes says nothing of these.
+		kept.Refused = changes.NotRefused
+		if err := writeChange(ctx, file, kept); err != nil {
+			// 1 sentence, because the owner's line after "tilism:" is 1, and the refusal of signErr says that the pair keeps the
+			// signatures, which the new ones are not.
+			return changes.Change{}, fmt.Errorf("the key list signatures just made were not kept, because %s could not be written: %w", file, err)
+		}
 	}
-	list.Sigs = append(list.Sigs, more...)
-	raw, err := changes.Encode(ctx, kept)
-	if err != nil {
-		return changes.Change{}, err
+	switch {
+	case keys.KeyListKeyGone(signErr):
+		return changes.Change{}, fmt.Errorf("%w. If you can't get it back, this pair can't be finished. %s", signErr, firstResign(kept.ID()))
+	case signErr != nil:
+		return changes.Change{}, signErr
 	}
-	return kept, localstate.WriteFile(file, raw)
+	return kept, nil
+}
+
+func writeChange(ctx context.Context, file string, c changes.Change) error {
+	raw, err := changes.Encode(ctx, c)
+	if err != nil {
+		return err
+	}
+	return localstate.WriteFile(file, raw)
 }
 
 func unkept(doc policydoc.Doc, kept []signedGrants) unfollowed {
@@ -498,11 +514,7 @@ func (p Publisher) newChange(ctx context.Context, paths localstate.Paths, file s
 	if err != nil {
 		return publication{}, err
 	}
-	touch := func() {
-		if !pl.announces {
-			say(p.Admin.Err, "Touch your key to sign %s.\n", pl.name)
-		}
-	}
+	touch := func() { say(p.Admin.Err, "Touch your key to sign %s.\n", pl.name) }
 	if c.ask == nil {
 		touch()
 	} else {
@@ -522,22 +534,27 @@ func (p Publisher) newChange(ctx context.Context, paths localstate.Paths, file s
 	}
 	req := &ownerv1.PublishPolicyRequest{
 		Policy:  &commonv1.Entry{Object: c.policy, Sigs: [][]byte{sigs.policy}},
-		Keylist: &commonv1.Entry{Object: c.keyList, Sigs: append([][]byte{sigs.keyList}, sigs.otherKeyLists...)},
+		Keylist: &commonv1.Entry{Object: c.keyList, Sigs: [][]byte{sigs.keyList}},
 	}
 	kept := changes.Change{Pair: req}
 	if !c.overCap {
 		kept.Grants = keptOf(sigs.grants)
 	}
-	raw, err := changes.Encode(ctx, kept)
-	if err != nil {
-		return publication{}, err
-	}
-	if err := localstate.WriteFile(file, raw); err != nil {
+	if err := writeChange(ctx, file, kept); err != nil {
 		return publication{}, err
 	}
 	p.keepGrants(paths, c.doc, sigs.grants)
 	if err := p.incomplete(pl, changes.ID(c.policy), c.doc, len(sigs.grants), []ssh.PublicKey{g.PublicKey()}); err != nil {
 		return publication{}, err
+	}
+	// The pair is kept before the other keys are asked, so that a key that does not sign leaves the device's signature, which a
+	// signer that keeps a baseline can't give again, in the file.
+	if pl.complete != nil {
+		done, err := pl.complete(ctx, file, kept)
+		if err != nil {
+			return publication{}, err
+		}
+		req = done.Pair
 	}
 	return publication{pair: req, grants: sigs.grants, hostKeys: sigs.hostKeys, declined: sigs.declined, stuck: c.stuck, keepsBaseline: g.KeepsBaseline, own: g.PublicKey()}, nil
 }
@@ -748,20 +765,24 @@ func (p Publisher) firstPlan(ctx context.Context, paths localstate.Paths, servic
 			}
 			return p.compileFirst(paths, *s, root)
 		},
-		sign:      func(g *gate.Gate, c compiled) (signatures, error) { return p.signFirst(ctx, *s, g, c) },
-		announces: true,
-		trusted:   signers,
+		sign:    signFirst,
+		trusted: signers,
 		complete: func(ctx context.Context, at string, kept changes.Change) (changes.Change, error) {
 			return p.completeFirst(ctx, at, *s, signers, kept)
 		},
-		check:   func(_ context.Context, kept changes.Change) error { return p.checkSavedFirst(kept.Pair, *s, root) },
-		missing: func(policydoc.Doc, int, []ssh.PublicKey) (int, []string, string) { return 0, nil, "" },
-		resign: func(id string) string {
-			return "A signer app that keeps a baseline refuses to sign version 1 a second time. Ask it to forget the refused version 1 with its forget-first-publish command, or make a new device key if it has none. Then run tilism change cancel " + id + " to drop the saved pair, and run tilism publish again to sign a new first policy"
-		},
+		check:        func(_ context.Context, kept changes.Change) error { return p.checkSavedFirst(kept.Pair, *s, root) },
+		missing:      func(policydoc.Doc, int, []ssh.PublicKey) (int, []string, string) { return 0, nil, "" },
+		resign:       firstResign,
 		call:         readKey.Call,
 		tokenRefused: firstTokenRefused(*s, file),
 	}, nil
+}
+
+// firstResign is the way to a new first pair when the saved pair id can't be sent or waits for a recovery key that is gone for
+// good. The pair is dropped and the signer app forgets the refused version, because its baseline refuses version 1 a second
+// time.
+func firstResign(id string) string {
+	return "A signer app that keeps a baseline refuses to sign version 1 a second time. Ask it to forget the refused version 1 with its forget-first-publish command, or make a new device key if it has none. Then run tilism change cancel " + id + " to drop the saved pair, and run tilism publish again to sign a new first policy"
 }
 
 // firstTokenRefused is what the owner is told when the coordinator refuses the first publish's call token: the anchor lacks
@@ -794,23 +815,19 @@ func (p Publisher) checkSavedFirst(req *ownerv1.PublishPolicyRequest, s keys.Sta
 	return nil
 }
 
-// signFirst has every admin key of s that this device can reach sign the first key list, and then has the gate sign the first
-// policy and its key list. The other keys come first, because a signer app that keeps a baseline refuses version 1 a second
-// time, so a missing backup key or a wrong passphrase must end the run before the device's one signature is spent.
-func (p Publisher) signFirst(ctx context.Context, s keys.State, g *gate.Gate, c compiled) (signatures, error) {
-	others, err := p.Admin.SignKeyList(ctx, s, c.keyList, g.PublicKey())
-	if err != nil {
-		return signatures{}, err
-	}
-	say(p.Admin.Err, "Touch your key to sign %s.\n", nameFirst)
+// signFirst has the gate sign the first policy and its key list under 1 approval and opens no other key, so that the owner
+// approves the first policy before a recovery key is asked for a passphrase. The keys that sign the key list after it
+// ([Publisher.completeFirst]) then have the device's signature in the kept pair, which a signer app that keeps a baseline could
+// not give a second time.
+func signFirst(g *gate.Gate, c compiled) (signatures, error) {
 	policySig, keyListSig, err := g.SignFirstPublish(c.policy, c.keyList)
-	return signatures{policy: policySig, keyList: keyListSig, otherKeyLists: others}, err
+	return signatures{policy: policySig, keyList: keyListSig}, err
 }
 
-// compileFirst reads policy.yaml with the owner state's sources alone ([policy.FirstSources]), refuses it if it has errors
-// or names a server, and has the owner confirm the policy and its key list shown in full. No key is opened before it
-// returns. A first publish is always asked here, because its recovery keys sign the key list with a plain `sign`, which
-// shows nothing.
+// compileFirst reads policy.yaml with the owner state's sources alone ([policy.FirstSources]), refuses it if it has errors or
+// names a server, and shows the policy and its key list in full. An exec helper that has the batch shows the pair in its own
+// window before any recovery key signs, so no question is put here. With any other signer the owner is asked here, or the run is
+// refused for want of a terminal, before any key opens.
 func (p Publisher) compileFirst(paths localstate.Paths, s keys.State, root dial.VerifiedRoot) (compiled, error) {
 	sources := policy.FirstSources(s, root, p.Admin.Now(), p.Life)
 	out, err := p.compileFile(paths, func([]string) (policy.Sources, map[string]policy.Head, error) { return sources, nil, nil })
@@ -824,7 +841,7 @@ func (p Publisher) compileFirst(paths localstate.Paths, s keys.State, root dial.
 	if err != nil {
 		return compiled{}, err
 	}
-	ask, err := p.confirm(nameFirst, false, func(w io.Writer) error { return showFirst(w, out.Raw, keyList) })
+	ask, err := p.confirm(nameFirst, s.HelperSignsAlone(), func(w io.Writer) error { return showFirst(w, out.Raw, keyList) })
 	return compiled{policy: out.Raw, keyList: keyList, ask: ask}, err
 }
 

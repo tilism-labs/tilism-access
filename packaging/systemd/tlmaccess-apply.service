@@ -14,7 +14,7 @@ ExecStart=/usr/sbin/tlmaccess-apply run
 TimeoutStartSec=40min
 # One-shots of this binary run under these same properties (systemd-run), so the runner's one-shot allowlist must accept
 # every line below that is not named in TestOneShotAcceptsTheApplyUnitSandbox. GOMEMLIMIT keeps the heap well under MemoryMax.
-Environment=GOMEMLIMIT=48MiB
+Environment=GOMEMLIMIT=80MiB
 NoNewPrivileges=yes
 PrivateTmp=yes
 # sshd's privilege separation directory. A host whose sshd starts on the first connection (Ubuntu's ssh.socket) has no

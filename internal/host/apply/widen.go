@@ -10,8 +10,9 @@ import (
 // widenLive is the live path that both renders of widens use, so that the drop-in, which names it, compares as equal.
 const widenLive = "/live"
 
-// widens is whether publishing next in place of prev gives anything that prev does not. It compares what sshd reads and
-// not the documents, so that a change it does not know of counts as a widening.
+// widens is whether publishing next in place of prev gives anything that prev does not, comparing what sshd reads so that
+// a change it does not know of counts as a widening. [render.TakenFile] is read inverted like the KRL: an agent that prev
+// took and next does not widens.
 func widens(prev, next render.Input) (bool, error) {
 	prev.Live, next.Live = widenLive, widenLive
 	was, err := render.Render(prev)
@@ -23,10 +24,16 @@ func widens(prev, next render.Input) (bool, error) {
 		return false, err
 	}
 	for path, f := range now.Files {
+		if path == render.TakenFile {
+			continue
+		}
 		old, ok := was.Files[path]
 		if !ok || !within(f.Data, old.Data) {
 			return true, nil
 		}
+	}
+	if !within(was.Files[render.TakenFile].Data, now.Files[render.TakenFile].Data) {
+		return true, nil
 	}
 	for _, pass := range was.KRL.Passes {
 		i := slices.IndexFunc(now.KRL.Passes, func(p render.KRLPass) bool { return bytes.Equal(p.CA, pass.CA) })

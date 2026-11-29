@@ -105,16 +105,15 @@ func (x *JoinInviteResponse) Validate() error {
 
 func (*GetInviteRequest) Validate() error { return nil }
 
-// Validate refuses a state that is not a known value, an invite that is present and fails the signed check with the
-// invite's cap, and reveals that [ownerv1.CheckReveals] refuses. An absent invite passes.
+// Validate refuses a state that is not a known value, an invite that is absent or fails the signed check with the
+// invite's cap, and reveals that [ownerv1.CheckReveals] refuses. The invite is required because the agent authenticates
+// it by its token's invite_hash and takes the commitments it checks a reveal against from nowhere else.
 func (x *GetInviteResponse) Validate() error {
 	if err := ownerv1.CheckEnum("state", int32(x.GetState()), ownerv1.InviteState_name); err != nil {
 		return err
 	}
-	if x.Invite != nil {
-		if err := commonv1.ValidateSigned(x.GetInvite(), agentdoc.MaxInvite); err != nil {
-			return fmt.Errorf("invite: %w", err)
-		}
+	if err := commonv1.ValidateSigned(x.GetInvite(), agentdoc.MaxInvite); err != nil {
+		return fmt.Errorf("invite: %w", err)
 	}
 	return ownerv1.CheckReveals(x.GetReveals())
 }

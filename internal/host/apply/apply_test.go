@@ -43,8 +43,8 @@ func hash(s verify.Signed) string { return bundle.RecordID(s.Raw) }
 
 func TestAPublishWidensUnlessEveryLineWasLiveAndNoRevocationLifted(t *testing.T) {
 	r := newRig(t)
-	revoked := signer(t, "revoked").PublicKey()
-	in := func(revoke bool, accounts ...string) render.Input {
+	revoked, bot, rekeyed := signer(t, "revoked").PublicKey(), signer(t, "bot").PublicKey(), signer(t, "rekeyed").PublicKey()
+	inFor := func(agent, revoke ssh.PublicKey, accounts ...string) render.Input {
 		entries := make([]bundle.Entry[bundle.Account], len(accounts))
 		for i, a := range accounts {
 			name, list, _ := strings.Cut(a, ":")
@@ -52,11 +52,13 @@ func TestAPublishWidensUnlessEveryLineWasLiveAndNoRevocationLifted(t *testing.T)
 		}
 		acc, err := bundle.NewEntries(entries...)
 		must(t, err)
-		g := bundle.Grants{Tenant: tenant, Server: server, Version: 1, Expires: nowUnix + 86400, AdminKeys: bundle.NewList(line(r.admin.PublicKey())), AdminThreshold: 1, Accounts: acc}
+		agents, err := bundle.NewEntries(bundle.Entry[bundle.Agent]{Name: "bot", Value: bundle.Agent{Keys: bundle.NewList(line(agent))}})
+		must(t, err)
+		g := bundle.Grants{Tenant: tenant, Server: server, Version: 1, Expires: nowUnix + 86400, AdminKeys: bundle.NewList(line(r.admin.PublicKey())), AdminThreshold: 1, Accounts: acc, Agents: agents}
 		var recs []bundle.Stored
-		if revoke {
+		if revoke != nil {
 			_, raw, err := bundle.NewRevocationDraft(bundle.KindRevokeOwner, bundle.Revocation{Tenant: tenant, Role: "owner", Scope: "server:" + server, TS: 1,
-				Add: bundle.NewList(bundle.Target{Key: line(revoked)})})
+				Add: bundle.NewList(bundle.Target{Key: line(revoke)})})
 			must(t, err)
 			recs = []bundle.Stored{{ID: bundle.RecordID(raw), Namespace: bundle.NamespaceRevokeOwner, Signers: []ssh.PublicKey{r.admin.PublicKey()},
 				Load: func() ([]byte, error) { return raw, nil }}}
@@ -72,17 +74,20 @@ func TestAPublishWidensUnlessEveryLineWasLiveAndNoRevocationLifted(t *testing.T)
 		must(t, err)
 		return render.Input{Grants: g, Revoked: rev, Now: time.Unix(nowUnix, 0), Zone: time.UTC}
 	}
+	in := func(revoke ssh.PublicKey, accounts ...string) render.Input { return inFor(bot, revoke, accounts...) }
 	for _, c := range []struct {
 		name       string
 		prev, next render.Input
 		want       bool
 	}{
-		{"the same document", in(false, "deploy:ops,dev"), in(false, "deploy:ops,dev"), false},
-		{"a principal more", in(false, "deploy:ops"), in(false, "deploy:ops,dev"), true},
-		{"a principal fewer", in(false, "deploy:ops,dev"), in(false, "deploy:ops"), false},
-		{"an account more", in(false, "deploy:ops"), in(false, "deploy:ops", "web:ops"), true},
-		{"a revocation added", in(false, "deploy:ops"), in(true, "deploy:ops"), false},
-		{"a revocation lifted", in(true, "deploy:ops"), in(false, "deploy:ops"), true},
+		{"the same document", in(nil, "deploy:ops,dev"), in(nil, "deploy:ops,dev"), false},
+		{"a principal more", in(nil, "deploy:ops"), in(nil, "deploy:ops,dev"), true},
+		{"a principal fewer", in(nil, "deploy:ops,dev"), in(nil, "deploy:ops"), false},
+		{"an account more", in(nil, "deploy:ops"), in(nil, "deploy:ops", "web:ops"), true},
+		{"a revocation added", in(nil, "deploy:ops"), in(revoked, "deploy:ops"), false},
+		{"a revocation lifted", in(revoked, "deploy:ops"), in(nil, "deploy:ops"), true},
+		{"a revocation that takes an agent added", in(nil, "deploy:ops"), in(bot, "deploy:ops"), false},
+		{"an agent that the record took gets a key that it does not name", in(bot, "deploy:ops"), inFor(rekeyed, bot, "deploy:ops"), true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if got, err := widens(c.prev, c.next); err != nil || got != c.want {

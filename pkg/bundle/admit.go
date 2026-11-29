@@ -568,14 +568,19 @@ func NamespaceKeys(g Grants, namespace string) (keys []ssh.PublicKey, ok bool) {
 			blobs[b] = true
 		}
 	}
+	return keysOfBlobs(blobs), true
+}
+
+// keysOfBlobs returns the keys of a set of blobs, in ascending order of blob. A blob that does not parse is left out,
+// since admission never counts it either.
+func keysOfBlobs(blobs map[string]bool) []ssh.PublicKey {
+	var keys []ssh.PublicKey
 	for _, b := range slices.Sorted(maps.Keys(blobs)) {
-		// A blob that does not parse, such as the "" that blobOf gives a bad line, matches no signer's blob, so
-		// admission never counts it either.
 		if k, err := ssh.ParsePublicKey([]byte(b)); err == nil {
 			keys = append(keys, k)
 		}
 	}
-	return keys, true
+	return keys
 }
 
 type caClass uint8

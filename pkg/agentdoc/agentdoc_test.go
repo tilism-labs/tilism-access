@@ -224,6 +224,8 @@ func refusals[T any](t *testing.T, base T, decode func([]byte) error, rows []ref
 	}
 }
 
+func withoutCommits(raw []byte) []byte { return bytes.Replace(raw, []byte(`"commits":[],`), nil, 1) }
+
 func unknownKey(raw []byte) []byte { return append(raw[:len(raw)-1], `,"zz":"x"}`...) }
 
 func pad(to int) func([]byte) []byte {
@@ -307,13 +309,9 @@ func TestDecodeInviteRefusesAFieldThatBreaksItsGrammar(t *testing.T) {
 		{name: "an expires at the longest life", edit: func(i *Invite) { i.Expires = i.TS + MaxInviteLife }},
 		{name: "an invite_key that is no key", edit: func(i *Invite) { i.InviteKey = "ssh-ed25519 AAAA" }, want: bundle.ErrKey},
 		{name: "an invite_key that is not ed25519", edit: func(i *Invite) { i.InviteKey = ecdsaLine(t) }, want: bundle.ErrKey},
-		{name: "no commits, the form of v0.1", edit: func(i *Invite) { i.Commits = canon.List[CommitEntry]{} }},
+		{name: "no commits, the form of v0.1", edit: func(i *Invite) { i.Commits = canon.List[CommitEntry]{} }, want: bundle.ErrMissingField, raw: withoutCommits},
 		{name: "16 commits, the most", edit: func(i *Invite) { i.Commits = commitsOf(t, devicesOf(MaxCommits)...) }},
-		{name: "an empty commits array", edit: func(i *Invite) { i.Commits = canon.List[CommitEntry]{} }, want: canon.ErrNotCanonical, raw: func(raw []byte) []byte {
-			// An encoder that wrote the empty array itself must not write it a second time, which would fail on the key and not on the rule.
-			raw = bytes.Replace(raw, []byte(`"commits":[],`), nil, 1)
-			return bytes.Replace(raw, []byte(`"expires"`), []byte(`"commits":[],"expires"`), 1)
-		}},
+		{name: "an empty commits array", edit: func(i *Invite) { i.Commits = canon.List[CommitEntry]{} }, want: bundle.ErrInvalid},
 		{name: "commits out of order", edit: func(i *Invite) { commits(i, func(e []CommitEntry) []CommitEntry { slices.Reverse(e); return e }) }, want: bundle.ErrInvalid},
 		{name: "a device twice", edit: func(i *Invite) {
 			commits(i, func(e []CommitEntry) []CommitEntry { e[1].Device = e[0].Device; return e })

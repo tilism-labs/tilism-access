@@ -220,11 +220,9 @@ After its join is stored, the agent waits for a reveal by the steps below, which
 
 The code that the agent shows and the owner types is pairing.md's, with the flow `agent-invite`. pairing.md's worked example of an agent invite uses the invite and the join examples of this file.
 
-The v0.1 code is retired. It was the first 5 bytes of SHA-256 over the 25 bytes of `tlmaccess-pairing-code-v1`, the invite secret and the wire encoding of `agent_key`, with no framing, in the same base32. A v0.2 device MUST NOT compute or accept it, because a holder of a leaked join token who learns the agent's code can grind a key with the same code offline (access#884). (no vector: needs the owner's device) Its label stays reserved (sshsig.md).
-
 ## The seal
 
-Sealing and opening are v0.2 (access#265). The format, its checks and the coordinator's storage of a seal are built, and no v0.1 device seals anything or opens a seal.
+Sealing and opening are v0.2 (access#265). The format, its checks and the coordinator's storage of a seal are built.
 
 Every owner device of the policy head can approve a join, so each needs its own reveal nonce, E, whose commitment is in the invite's `commits` (pairing.md, "The invite flows"). The device that makes the invite draws 1 E for each device of its head and seals it to that device: the seal has 1 entry for each read key of the head that has a `seal_key` (policydoc.md), and each entry is that device's E encrypted to that key with HPKE (RFC 9180). The coordinator stores the seal with the invite and serves it with the invite (proto.md), and it can open no entry. The seal is canonical JSON with a closed field set, carried beside the invite and not inside it. It is not signed, because every opener checks the E that it opens against its device's `commit` in the invite that an admin key signed, so a signature would cost a touch and stop nothing more.
 
@@ -307,7 +305,7 @@ A reader of a token MUST read it by these steps and no others, and MUST NOT repe
 
 1. Text over 1,024 bytes is refused before it is split.
 2. The text is split at runs of white space, which is every character with Unicode's White_Space property, and leading and trailing white space is dropped.
-3. A first word that starts with `tlmaccess-join-` and is not `tlmaccess-join-v2` is a token of another version, which the reader refuses by saying so. `tlmaccess-join-v1`, the v0.1 token that has no `INVITE_HASH`, is refused this way.
+3. A first word that starts with `tlmaccess-join-` and is not `tlmaccess-join-v2` is a token of another version, which the reader refuses by saying so.
 4. Any other text that is not 10 words, each in its spelling above, is not a join token. A word in another spelling of the same value, such as an upper-case digit of `SECRET`, a `VERSION` with a leading zero or a `URL` with a trailing `/`, is refused.
 
 The token's life is the invite's, at most 3,600 seconds.
@@ -351,8 +349,6 @@ The names are those of the refusals of the other documents, and `Window` and `Se
 ## Evolving the documents
 
 A reader refuses a field that its table lacks (canonical-form.md), so a new field of any document of this file reaches readers before any writer sends it. A change that an older reader would read differently is a new namespace for a signed document, or a new label for a hash or the seal, or a new version word for the join token, and never a new reading of the old bytes. The labels carry their version for that reason.
-
-v0.2 makes `commits` a required field of the invite, retires the v0.1 pairing code and replaces the token `tlmaccess-join-v1` with `tlmaccess-join-v2`. A v0.1 reader refuses a v0.2 invite with `UnknownField`, and a v0.2 reader refuses a v0.1 invite with `MissingField` and a v1 token by its version, so no bytes are read 2 ways. The coordinator and the owner's devices read `commits` before any device writes it. No invite is migrated, because an invite lives at most 3,600 seconds and no v0.1 device seals anything. The seal keeps its label `tlmaccess-invite-seal-v1`, because the opener's check of step 6 refuses every entry that a v0.1 rule would have read, and no v0.1 seal exists.
 
 ## Security considerations
 

@@ -129,15 +129,7 @@ func TestListDroppedRecordsLeavesARecordThatAReadKeyOfNextAlsoSigned(t *testing.
 	}
 	signedBy := func(key int, signers ...int) bundle.Stored {
 		rev := bundle.Revocation{Tenant: tenantA, Role: "agent", Scope: "tenant", TS: 1, Add: bundle.NewList(bundle.Target{Key: keyN(key)})}
-		raw, err := canon.Encode(&rev)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var keys []ssh.PublicKey
-		for _, n := range signers {
-			keys = append(keys, signerN(n).PublicKey())
-		}
-		return bundle.Stored{ID: bundle.RecordID(raw), Namespace: bundle.NamespaceRevokeAgent, Signers: keys, Load: func() ([]byte, error) { return raw, nil }}
+		return storedRecord(t, bundle.NamespaceRevokeAgent, rev, signers...)
 	}
 	alone, cosigned := signedBy(10, 4), signedBy(11, 4, 5)
 	var listed, skipped []string
@@ -151,6 +143,43 @@ func TestListDroppedRecordsLeavesARecordThatAReadKeyOfNextAlsoSigned(t *testing.
 	}
 }
 
+func TestRetirementsFromJudgesEachTargetForTheServerItIsGiven(t *testing.T) {
+	target := func(scope string, key int) bundle.Stored {
+		return storedRecord(t, bundle.NamespaceRevokeAgent, bundle.Revocation{Tenant: tenantA, Role: "agent", Scope: scope, TS: 1, Add: bundle.NewList(bundle.Target{Key: keyN(key)})}, 4)
+	}
+	retire := func(scope string, of bundle.Stored) bundle.Stored {
+		return storedRecord(t, bundle.NamespaceRevokeOwner, bundle.Revocation{Tenant: tenantA, Role: "owner", Scope: scope, TS: 2, Retire: bundle.NewList(of.ID)}, 1, 2)
+	}
+	tenantTarget, serverTarget := target("tenant", 10), target("server:s1", 11)
+	tenantRetire, serverRetire := retire("tenant", tenantTarget), retire("server:s1", serverTarget)
+	recs := func(yield func(bundle.Stored, error) bool) {
+		for _, st := range []bundle.Stored{tenantTarget, serverTarget, tenantRetire, serverRetire} {
+			if !yield(st, nil) {
+				return
+			}
+		}
+	}
+	for _, row := range []struct {
+		name, server string
+		want         []string
+	}{
+		{"no server judges the records of tenant scope alone", "", []string{tenantTarget.ID}},
+		{"a server judges its own records and those of tenant scope", "s1", []string{tenantTarget.ID, serverTarget.ID}},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			got, err := RetirementsFrom(baseDoc(), row.server, recs)
+			var targets []string
+			for _, r := range got {
+				targets = append(targets, r.Target)
+			}
+			slices.Sort(row.want)
+			if err != nil || !slices.Equal(targets, row.want) {
+				t.Errorf("RetirementsFrom(%q) retired %v, %v; want %v", row.server, targets, err, row.want)
+			}
+		})
+	}
+}
+
 func TestCarryForReadsTheTenantAndEachPoliciesThreshold(t *testing.T) {
 	head, next := baseDoc(), baseDoc()
 	next.AdminKeys, next.AdminThreshold = NewList(head.AdminKeys.At(0)), 1
@@ -159,4 +188,17 @@ func TestCarryForReadsTheTenantAndEachPoliciesThreshold(t *testing.T) {
 		t.Errorf("CarryFor = tenant %q, thresholds %d and %d, %d dropped keys; want tenant %q, 2 and 1, 2 dropped keys",
 			got.Tenant, got.HeadKeys.AdminThreshold, got.NextKeys.AdminThreshold, len(got.Dropped), tenantA)
 	}
+}
+
+func storedRecord(t *testing.T, ns string, rev bundle.Revocation, signers ...int) bundle.Stored {
+	t.Helper()
+	raw, err := canon.Encode(&rev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var keys []ssh.PublicKey
+	for _, n := range signers {
+		keys = append(keys, signerN(n).PublicKey())
+	}
+	return bundle.Stored{ID: bundle.RecordID(raw), Namespace: ns, Signers: keys, Load: func() ([]byte, error) { return raw, nil }}
 }

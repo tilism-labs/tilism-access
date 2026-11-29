@@ -40,7 +40,7 @@ func TestARootVerbRunsUnderSystemdRunOnlyWhereItMust(t *testing.T) {
 	}{
 		{name: "a session's confirm runs under the apply sandbox and exits with the child's code", args: []string{"confirm"}, systemd: true, cgroup: session, have: both,
 			code: 7, shot: true, inLog: []string{`"-p" "IPAddressDeny=any"`, `"-p" "RestrictAddressFamilies=AF_UNIX"`, `"-p" "PrivateTmp=yes"`,
-				`"-p" "RuntimeDirectory=sshd"`, `"-p" "RuntimeDirectoryMode=0755"`, `"-p" "RuntimeDirectoryPreserve=yes"`, `"-p" "RuntimeMaxSec=2400"`, `"--setenv=GOMEMLIMIT=48MiB"`, "  deadline true\n"}},
+				`"-p" "RuntimeDirectory=sshd"`, `"-p" "RuntimeDirectoryMode=0755"`, `"-p" "RuntimeDirectoryPreserve=yes"`, `"-p" "RuntimeMaxSec=2400"`, `"--setenv=GOMEMLIMIT=80MiB"`, "  deadline true\n"}},
 		{name: "a process in a one-shot's unit runs the verb as it is", args: []string{"confirm"}, systemd: true, cgroup: inUnit, have: both, here: true},
 		{name: "enroll's anchor reaches the child's standard input", args: []string{"enroll"}, stdin: anch, systemd: true, cgroup: session, have: both,
 			shot: true, childStdin: anch},
