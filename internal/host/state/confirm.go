@@ -30,17 +30,17 @@ func (s *Store) KeepConfirmed(ctx context.Context, hash string) error {
 	case cur.Head.Hash != hash:
 		return fmt.Errorf("state: applied.json is the document %s and not %s, so a change already waits", cur.Head.Hash, hash)
 	}
-	return s.put(ctx, confirmedName, b, nil)
+	return s.put(ctx, ConfirmedName, b, nil)
 }
 
 // DropConfirmed removes confirmed.json durably, and is the same when it is not there. Call it only after the unconfirmed
 // record is gone, since a record whose confirmed document is gone cannot revert.
-func (s *Store) DropConfirmed(ctx context.Context) error { return s.remove(ctx, confirmedName) }
+func (s *Store) DropConfirmed(ctx context.Context) error { return s.remove(ctx, ConfirmedName) }
 
 // ConfirmedHash is the hash of the document that confirmed.json holds, verified as applied.json is, and false when there
 // is no confirmed.json.
 func (s *Store) ConfirmedHash(ctx context.Context) (string, bool, error) {
-	cur, ok, err := read(ctx, s, confirmedName, func(b []byte) (bundle.Current, error) { return verify.DecodeApplied(ctx, s.verifier, b) })
+	cur, ok, err := read(ctx, s, ConfirmedName, func(b []byte) (bundle.Current, error) { return verify.DecodeApplied(ctx, s.verifier, b) })
 	if err != nil || !ok {
 		return "", false, err
 	}
@@ -74,19 +74,19 @@ func (s *Store) Unstage(ctx context.Context) error { return s.remove(ctx, applyi
 // confirmed is the bytes and grants of confirmed.json, which hash must name, verified as applied.json is. A missing file
 // is damage here, unlike applied.json, because an unconfirmed record says the document is kept.
 func (s *Store) confirmed(ctx context.Context, hash string) ([]byte, bundle.Grants, error) {
-	b, ok, err := s.load(ctx, confirmedName)
+	b, ok, err := s.load(ctx, ConfirmedName)
 	switch {
 	case err != nil:
 		return nil, bundle.Grants{}, err
 	case !ok:
-		return nil, bundle.Grants{}, damaged(confirmedName, errors.New("the file is gone"))
+		return nil, bundle.Grants{}, damaged(ConfirmedName, errors.New("the file is gone"))
 	}
 	cur, err := verify.DecodeApplied(ctx, s.verifier, b)
 	switch {
 	case err != nil:
-		return nil, bundle.Grants{}, damaged(confirmedName, err)
+		return nil, bundle.Grants{}, damaged(ConfirmedName, err)
 	case cur.Head.Hash != hash:
-		return nil, bundle.Grants{}, damaged(confirmedName, errors.New("the file holds another document than the one that was asked for"))
+		return nil, bundle.Grants{}, damaged(ConfirmedName, errors.New("the file holds another document than the one that was asked for"))
 	}
 	g, _ := cur.Doc.Grants()
 	return b, g, nil

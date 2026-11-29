@@ -48,6 +48,7 @@ type Runner interface {
 	Combined(runner.Cmd) ([]byte, error)
 	Start(runner.Cmd) (runner.Proc, error)
 	WriteFile(path string, data []byte, mode os.FileMode) error
+	Rename(oldpath, newpath string) error
 	Remove(path string) error
 }
 
@@ -74,6 +75,8 @@ type Guard struct {
 	pub   *generation.Publisher
 	state State
 	facts Facts
+	// absent is a record that Believe could not set aside, which the guard takes as no record until it writes one.
+	absent bool
 }
 
 // New returns a Guard that keeps its record in dir, an absolute, clean path. facts must be the ones the pipeline renders
@@ -88,49 +91,36 @@ func New(dir string, run Runner, plat platform.Platform, pub *generation.Publish
 	return &Guard{dir: dir, run: run, plat: plat, pub: pub, state: state, facts: facts}, nil
 }
 
-// Arm records a change before it goes live and arms the timer that reverts it at now plus within, and a join keeps the later
-// deadline. It refuses a window over an hour or under a second with ErrWindow, and a held change past its deadline with
-// ErrExpired. When it fails, the caller does not apply the change.
-func (g *Guard) Arm(ctx context.Context, now time.Time, within time.Duration, applied, unconfirmed string) (Record, error) {
+// Arm records a change before it goes live and arms the timer that reverts it, and a join keeps the waiting change's span
+// and timer, so no chain of joins holds a narrowing back past the first Arm's span. It refuses a window over an hour or
+// under a second with ErrWindow, and a held change due at now with ErrExpired. When it fails, the caller does not apply the
+// change.
+func (g *Guard) Arm(ctx context.Context, now platform.Boot, within time.Duration, applied, unconfirmed string) (Record, error) {
 	old, held, err := g.Read(ctx)
 	if err != nil {
 		return Record{}, err
 	}
-	confirmed := applied
+	rec := Record{BootAt: int64(now.Since / time.Second), BootID: now.ID, Confirmed: applied, ID: rand.Text(), Window: int64(within / time.Second)}
 	if held {
-		confirmed = old.Confirmed
+		rec = old
 	}
-	waiting := slices.Clip(old.Unconfirmed) // the append below never writes into old's array
+	rec.Unconfirmed = append(slices.Clip(old.Unconfirmed), unconfirmed) // the append never writes into old's array
 	switch {
 	case within < 0 || (within > 0 && within < time.Second) || within > maxWindow:
 		return Record{}, fmt.Errorf("%w: %v", ErrWindow, within)
 	case held && old.Expired(now):
 		return Record{}, ErrExpired
-	case !names.ValidPreviousHash(confirmed):
+	case !names.ValidPreviousHash(rec.Confirmed):
 		return Record{}, ErrNoConfirmed
 	case !names.ValidPreviousHash(unconfirmed):
 		return Record{}, fmt.Errorf("revert: the document to arm is not named by a document hash: %q", unconfirmed)
 	}
-	deadline := now.Add(within).Unix()
-	rec := Record{Confirmed: confirmed, Deadline: deadline, ID: rand.Text(), Unconfirmed: append(waiting, unconfirmed), Window: deadline - now.Unix()}
-	keep := held && old.Deadline >= deadline
-	switch {
-	case keep:
-		rec.Deadline, rec.ID, rec.Window = old.Deadline, old.ID, old.Window
-	case held:
-		rec.Before = old.armed()
-	}
 	if err := g.write(rec); err != nil {
 		return Record{}, err
 	}
-	if within > 0 && !keep {
+	if !held && within > 0 {
 		if err := g.startTimer(ctx, rec.ID, within); err != nil {
-			if held {
-				err = errors.Join(err, g.write(old))
-			} else {
-				err = errors.Join(err, g.drop())
-			}
-			return Record{}, err
+			return Record{}, errors.Join(err, g.drop())
 		}
 	}
 	return rec, nil
@@ -148,15 +138,11 @@ func (g *Guard) Disarm(ctx context.Context, hash string) (held bool, err error) 
 		return false, g.drop()
 	}
 	rec.Unconfirmed = rec.Unconfirmed[:len(rec.Unconfirmed)-1]
-	if rec.Before != (Armed{}) {
-		rec.Deadline, rec.ID, rec.Window, rec.Before = rec.Before.Deadline, rec.Before.ID, rec.Before.Window, Armed{}
-	}
 	return true, g.write(rec)
 }
 
 // startTimer arms the platform's timer, or starts the watchdog where it has none. The watchdog gets no context, since it
-// must outlive this run, and must never exit before its deadline on finding a record with another ID, because Disarm relies
-// on it still being armed.
+// must outlive this run.
 func (g *Guard) startTimer(ctx context.Context, id string, within time.Duration) error {
 	if a, ok := g.plat.RevertTimer(id, within); ok {
 		ctx, cancel := context.WithTimeout(ctx, execTimeout)
@@ -184,9 +170,9 @@ type Result struct {
 	Dangers     []string
 }
 
-// RevertIfExpired reverts the change that waits when the record says it is expired at now, which includes the clock having
-// been set back past the time the change was armed.
-func (g *Guard) RevertIfExpired(ctx context.Context, now time.Time) (Result, error) {
+// RevertIfExpired reverts the change that waits when the record says it is expired at now, the boot clock's reading.
+// Every apply run calls it at its start and its end, as does the timer's run.
+func (g *Guard) RevertIfExpired(ctx context.Context, now platform.Boot) (Result, error) {
 	rec, held, err := g.Read(ctx)
 	if err != nil || !held || !rec.Expired(now) {
 		return Result{}, err

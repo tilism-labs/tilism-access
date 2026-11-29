@@ -15,9 +15,9 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/host/verify"
 )
 
-// prologue finishes or undoes what an earlier run left, in order: Recover, FinishReload, settle, a confirm that a crash cut short, the probe of an armed change, the due revert,
-// RetryRoles and Heal. The probes follow FinishReload, since a probe before sshd's reload judges what sshd does not serve, and precede the revert, which must not undo a document
-// that no probe refused. The first step after FinishReload that fails ends the prologue.
+// prologue finishes or undoes what an earlier run left, in order: Recover, FinishReload, the first read of the record (believeRecord), settle, a confirm that a crash cut short, the
+// probe of an armed change, the due revert, RetryRoles and Heal. The probes follow FinishReload, since a probe before sshd's reload judges what sshd does not serve, and precede the
+// revert, which must not undo a document that no probe refused. The first step after FinishReload that fails ends the prologue.
 func (p *Pipeline) prologue(ctx context.Context, t Trigger) error {
 	// A broken live link is damage that Heal mends below.
 	if _, err := p.cfg.Generations.Recover(); err != nil && !errors.Is(err, generation.ErrBrokenLink) {
@@ -28,7 +28,7 @@ func (p *Pipeline) prologue(ctx context.Context, t Trigger) error {
 	if err != nil {
 		p.danger(generation.DangerNotReloaded + ", and the reload waits for the next run: " + err.Error())
 	}
-	steps := []func(context.Context) error{p.settle, p.finishConfirm}
+	steps := []func(context.Context) error{p.believeRecord, p.settle, p.finishConfirm}
 	if t.Revert {
 		steps = append(steps, p.guard.MarkReverting)
 	}
@@ -83,6 +83,46 @@ func (p *Pipeline) pruneDelegateKeys(ctx context.Context) {
 	case len(gone) > 0:
 		p.danger(fmt.Sprintf("the run destroyed %d delegate keys that no document names, by fingerprint: %s", len(gone), strings.Join(gone, ", ")))
 	}
+}
+
+// believeRecord is the first read of the record in a run, before every step that reads it. A record that cannot be
+// believed is set aside with its confirmed.json, because a cap or refusal never blocks a revocation or a removal, and a
+// failed move leaves it absent for this run.
+func (p *Pipeline) believeRecord(ctx context.Context) error {
+	const what = "the record of the change that waits cannot be believed, so "
+	const after = ", the change that it named stays applied with no window, and a narrowing published now applies as usual: "
+	aside, err := p.guard.Believe(ctx, p.runningHash, state.ConfirmedName)
+	switch {
+	case aside.Why == nil:
+		return err
+	case err != nil:
+		p.unmoved = true
+		moved := ""
+		if len(aside.To) > 0 {
+			moved = " after it set aside " + strings.Join(aside.To, " and ")
+		}
+		p.danger(what + "this run takes it as absent and the next run sets it aside again, since setting its files aside failed" + moved + after + aside.Why.Error() + ": " + err.Error())
+	default:
+		p.danger(what + "its files are set aside as " + strings.Join(aside.To, " and ") + after + aside.Why.Error())
+	}
+	return nil
+}
+
+// runningHash is the hash of the staged document when it went live, else of the applied one, and "" when neither names one.
+// Believe judges the record by it, since a run that stopped between a staged swap and its record leaves applied.json naming
+// the document before it.
+func (p *Pipeline) runningHash(ctx context.Context) (string, error) {
+	switch a, _, live, err := p.liveStage(ctx); {
+	case err != nil:
+		return "", err
+	case live:
+		return a.Doc.Hash(), nil
+	}
+	doc, ok, err := p.cfg.Store.Applied(ctx)
+	if err != nil || !ok {
+		return "", err
+	}
+	return doc.Hash(), nil
 }
 
 // settle resolves the document that applying.json stages: one that went live is recorded, or probed when it is a first
@@ -142,7 +182,8 @@ func (p *Pipeline) probeArmed(ctx context.Context) error {
 
 // revertDue reverts the change that waits when it is expired, or whatever the deadline when the run is its watchdog or a
 // revert of it stopped after its swap. It waits while a document is staged, and leaves a change that is the probe's or
-// whose claim is unknown. Either wait ends at probeBound after the swap (overdue), when the change is reverted as refused.
+// whose claim is unknown. Either wait ends at probeBound after the swap on the boot clock (overdue), when the change is
+// reverted as refused.
 func (p *Pipeline) revertDue(ctx context.Context, t Trigger) error {
 	rec, held, err := p.guard.Read(ctx)
 	if err != nil || !held {
@@ -151,15 +192,18 @@ func (p *Pipeline) revertDue(ctx context.Context, t Trigger) error {
 	if _, staged, err := p.cfg.Store.Staged(ctx); err != nil || staged {
 		return err
 	}
+	// now is read once, so that a deadline that passes between the decision to keep and RevertIfExpired's own check cannot
+	// revert a document that was never kept.
+	now := p.boot()
 	c, err := p.probes(ctx, rec)
 	switch {
 	case err != nil:
 		return err
-	case c != claimRevert && p.overdue(rec):
+	case c != claimRevert && overdue(rec, now):
 		p.danger("the change to " + lastOf(rec) + " is reverted as refused, since the login probe had not judged it " + probeBound.String() + " after its swap")
 		return p.refuse(ctx)
 	case c == claimUnknown:
-		p.danger("the change to " + lastOf(rec) + " is left for Heal until " + bound(rec) + ", since the manifest of the live generation cannot be read")
+		p.danger("the change to " + lastOf(rec) + " is left for Heal for " + bound + ", since the manifest of the live generation cannot be read")
 		return nil
 	case c == claimProbe:
 		return nil
@@ -168,9 +212,6 @@ func (p *Pipeline) revertDue(ctx context.Context, t Trigger) error {
 	if err != nil {
 		return err
 	}
-	// now is read once, so that a deadline that passes between the decision to keep and RevertIfExpired's own check cannot
-	// revert a document that was never kept.
-	now := p.cfg.Clock()
 	forced := cut || (t.RevertID != "" && rec.ID == t.RevertID)
 	var version uint64
 	if forced || rec.Expired(now) {
@@ -183,7 +224,9 @@ func (p *Pipeline) revertDue(ctx context.Context, t Trigger) error {
 		res, err = p.guard.RevertIfExpired(ctx, now)
 	}
 	p.reverted(ctx, res, err, version)
-	return err
+	// The revert leaves confirmed.json, which names the document that is applied again. A document that lands later would
+	// make it name one that is not applied, which finishConfirm takes for damage, so it goes now.
+	return errors.Join(err, p.finishConfirm(ctx))
 }
 
 // revertCut is whether rec's revert swapped and stopped before its record went: the live generation renders rec's confirmed
@@ -202,7 +245,8 @@ func (p *Pipeline) revertCut(rec revert.Record) (bool, error) {
 
 // finishConfirm leaves confirmed.json only where a change waits for it. With a record, a confirmed.json of the applied
 // document that is not the record's own is a confirm that a crash cut after its first step, which it finishes; any other
-// confirmed.json is damage.
+// confirmed.json is damage. The 1 exception is a run that could not set aside a record that it could not believe (unmoved),
+// whose confirmed.json stays for the next run to move.
 func (p *Pipeline) finishConfirm(ctx context.Context) error {
 	kept, there, err := p.cfg.Store.ConfirmedHash(ctx)
 	if err != nil || !there {
@@ -227,6 +271,8 @@ func (p *Pipeline) finishConfirm(ctx context.Context) error {
 		return p.cfg.Store.DropConfirmed(ctx)
 	case !held && applied:
 		return p.cfg.Store.DropConfirmed(ctx)
+	case !held && p.unmoved:
+		return nil
 	}
 	return fmt.Errorf("%w: confirmed.json holds the document %s, which no change that waits names and which is not the applied one", state.ErrDamaged, kept)
 }

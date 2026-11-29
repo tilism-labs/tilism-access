@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/tilism-labs/tilism-access/internal/host/generation"
+	"github.com/tilism-labs/tilism-access/internal/host/platform"
 	"github.com/tilism-labs/tilism-access/internal/host/revert"
 )
 
@@ -39,13 +40,13 @@ func (p *Pipeline) waits(ctx context.Context) (string, error) {
 		if rec.Window != 0 {
 			return change + " with the owner's window waits for sshd's reload, since " + why, nil
 		}
-		return change + " waits for the login probe until " + bound(rec) + ", since " + why, nil
+		return change + " waits for the login probe for " + bound + ", since " + why, nil
 	}
 	switch c, err := p.probes(ctx, rec); {
 	case err != nil:
 		return "", err
 	case c == claimUnknown:
-		return change + " waits until " + bound(rec) + ", since the manifest of the live generation cannot be read, so whether it is the login probe's cannot be told", nil
+		return change + " waits for " + bound + ", since the manifest of the live generation cannot be read, so whether it is the login probe's cannot be told", nil
 	case c == claimProbe:
 		return change + " has not been confirmed or reverted after its login probe", nil
 	}
@@ -93,7 +94,7 @@ const (
 // live generation renders, matched by document and not by generation name. A record that the owner's revert marked is the
 // revert's whatever else holds, so that a revert cut short never ends as a confirm.
 func (p *Pipeline) probes(ctx context.Context, rec revert.Record) (claim, error) {
-	if rec.Window != 0 || rec.Reverting {
+	if rec.Window != 0 || rec.Due {
 		return claimRevert, nil
 	}
 	last := lastOf(rec)
@@ -114,16 +115,10 @@ func (p *Pipeline) probes(ctx context.Context, rec revert.Record) (claim, error)
 	return claimRevert, nil
 }
 
-// overdue is whether probeBound has passed since rec's swap, or the clock was set back past the time rec was made, so
-// that a clock set back never stretches the bound. A clock that jumps forward refuses the change early, which never
-// widens access.
-func (p *Pipeline) overdue(rec revert.Record) bool {
-	now := p.cfg.Clock()
-	return !now.Before(time.Unix(rec.Deadline, 0).Add(probeBound)) || rec.SetBack(now)
-}
+// overdue is whether probeBound has passed since rec's swap by the boot clock, so that no setting of the wall clock
+// stretches the bound. A reboot, or a boot that cannot be read, refuses the change at once, which never widens access.
+func overdue(rec revert.Record, now platform.Boot) bool { return rec.Past(now, probeBound) }
 
-func bound(rec revert.Record) string {
-	return time.Unix(rec.Deadline, 0).Add(probeBound).UTC().Format(time.RFC3339)
-}
+var bound = "at most " + probeBound.String() + " after its swap"
 
 func lastOf(rec revert.Record) string { return rec.Unconfirmed[len(rec.Unconfirmed)-1] }

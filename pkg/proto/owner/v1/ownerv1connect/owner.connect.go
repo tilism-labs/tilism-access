@@ -94,6 +94,8 @@ const (
 	// OwnerServiceUnregisterNotificationsProcedure is the procedure name of the OwnerService's
 	// UnregisterNotifications RPC.
 	OwnerServiceUnregisterNotificationsProcedure = "/tilism.access.owner.v1.OwnerService/UnregisterNotifications"
+	// OwnerServiceListAuditRowsProcedure is the procedure name of the OwnerService's ListAuditRows RPC.
+	OwnerServiceListAuditRowsProcedure = "/tilism.access.owner.v1.OwnerService/ListAuditRows"
 )
 
 var (
@@ -339,6 +341,14 @@ var (
 			Procedure:  OwnerServiceUnregisterNotificationsProcedure,
 		}
 	})
+	ownerServiceListAuditRowsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_tilism_access_owner_v1_owner_proto.Services().ByName("OwnerService").Methods().ByName("ListAuditRows"),
+			Procedure:        OwnerServiceListAuditRowsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
 )
 
 // OwnerServiceClient is a client for the tilism.access.owner.v1.OwnerService service.
@@ -439,6 +449,11 @@ type OwnerServiceClient interface {
 	// not the key held one. A call whose ts is not above the key's last applied call changes nothing. It writes, so it has
 	// no idempotency level.
 	UnregisterNotifications(context.Context, *v1.UnregisterNotificationsRequest) (*v1.UnregisterNotificationsResponse, error)
+	// ListAuditRows pages through the rows of the tenant's activity log by seq, each as its canonical bytes, with the
+	// signed head of the newest row that committed before the call (auditlog.md). An owner's device checks the log from
+	// them, so the coordinator's word on a row is advisory until the device has checked it. A tenant whose log has no row
+	// is not_found, because a head needs a row.
+	ListAuditRows(context.Context, *v1.ListAuditRowsRequest) (*v1.ListAuditRowsResponse, error)
 }
 
 // NewOwnerServiceClient constructs a client for the tilism.access.owner.v1.OwnerService service.
@@ -545,6 +560,11 @@ type OwnerServiceHandler interface {
 	// not the key held one. A call whose ts is not above the key's last applied call changes nothing. It writes, so it has
 	// no idempotency level.
 	UnregisterNotifications(context.Context, *v1.UnregisterNotificationsRequest) (*v1.UnregisterNotificationsResponse, error)
+	// ListAuditRows pages through the rows of the tenant's activity log by seq, each as its canonical bytes, with the
+	// signed head of the newest row that committed before the call (auditlog.md). An owner's device checks the log from
+	// them, so the coordinator's word on a row is advisory until the device has checked it. A tenant whose log has no row
+	// is not_found, because a head needs a row.
+	ListAuditRows(context.Context, *v1.ListAuditRowsRequest) (*v1.ListAuditRowsResponse, error)
 }
 
 // RegisterOwnerServiceHandler registers svc as the tilism.access.owner.v1.OwnerService
@@ -584,6 +604,7 @@ func RegisterOwnerServiceHandler(server *connect.Server, svc OwnerServiceHandler
 		connect.Method{Spec: ownerServiceSignUpSpec(), Handler: adapter.signUp},
 		connect.Method{Spec: ownerServiceRegisterNotificationsSpec(), Handler: adapter.registerNotifications},
 		connect.Method{Spec: ownerServiceUnregisterNotificationsSpec(), Handler: adapter.unregisterNotifications},
+		connect.Method{Spec: ownerServiceListAuditRowsSpec(), Handler: adapter.listAuditRows},
 	)
 }
 
@@ -716,6 +737,10 @@ func (UnimplementedOwnerServiceHandler) RegisterNotifications(context.Context, *
 
 func (UnimplementedOwnerServiceHandler) UnregisterNotifications(context.Context, *v1.UnregisterNotificationsRequest) (*v1.UnregisterNotificationsResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "tilism.access.owner.v1.OwnerService.UnregisterNotifications is not implemented")
+}
+
+func (UnimplementedOwnerServiceHandler) ListAuditRows(context.Context, *v1.ListAuditRowsRequest) (*v1.ListAuditRowsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "tilism.access.owner.v1.OwnerService.ListAuditRows is not implemented")
 }
 
 type ownerServiceClient struct {
@@ -973,6 +998,14 @@ func (c *ownerServiceClient) RegisterNotifications(ctx context.Context, req *v1.
 func (c *ownerServiceClient) UnregisterNotifications(ctx context.Context, req *v1.UnregisterNotificationsRequest) (*v1.UnregisterNotificationsResponse, error) {
 	var res v1.UnregisterNotificationsResponse
 	if err := c.client.CallUnary(ctx, ownerServiceUnregisterNotificationsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *ownerServiceClient) ListAuditRows(ctx context.Context, req *v1.ListAuditRowsRequest) (*v1.ListAuditRowsResponse, error) {
+	var res v1.ListAuditRowsResponse
+	if err := c.client.CallUnary(ctx, ownerServiceListAuditRowsSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -1358,6 +1391,18 @@ func (h ownerServiceHandler) unregisterNotifications(ctx context.Context, _ conn
 		return err
 	}
 	res, err := h.svc.UnregisterNotifications(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h ownerServiceHandler) listAuditRows(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListAuditRowsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListAuditRows(ctx, &req)
 	if err != nil {
 		return err
 	}

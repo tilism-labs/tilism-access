@@ -113,6 +113,9 @@ type rig struct {
 	privsepRuns                int
 	last                       func() (hostreport.AppliedReport, bool, error)
 	tpm                        tpmkey.Chip
+	bootSkew                   time.Duration
+	bootErr                    error
+	renameFail                 string
 }
 
 // lastIs is a reader of the newest applied report that answers a, or that there is none for nil. The value that comes with
@@ -266,14 +269,29 @@ func (r *rig) config() Config {
 		platform.Profile{SSHDConfig: r.sshdConfig(), DropIn: r.dropIn()})
 	must(r.t, err)
 	return Config{
-		StateDir: r.stateDir, Store: r.store(), Generations: gens, Publisher: pub, Runner: r.fake, Platform: systemd(r.t),
+		StateDir: r.stateDir, Store: r.store(), Generations: gens, Publisher: pub, Runner: renames{r.fake, r}, Platform: systemd(r.t),
 		Verifier: r.verifier, Probe: r.answerProbe, PrivsepDir: r.makePrivsepDir, Floor: func(context.Context) error { return r.floor }, HostKey: r.hostKey.PublicKey(),
 		RootReach: scanner{r}, Processes: session{r}, Logins: session{r}, Killer: r.fake, Clock: func() time.Time { return r.clock },
-		Family: rootgroups.Linux, Accounts: r.accts, TPM: r.tpm, Etc: r.etcDir,
+		Boot: r.bootReading, Family: rootgroups.Linux, Accounts: r.accts, TPM: r.tpm, Etc: r.etcDir,
 		LiveKRL: func(ctx context.Context, keys [][]byte) ([]bool, error) {
 			return gens.QueryLiveKRL(ctx, r.fake, krl, keys)
 		},
 	}
+}
+
+const bootID = "3f2e1d0c-4b5a-4968-8776-655443322110"
+
+var bootedAt = time.Unix(nowUnix-86400, 0)
+
+func (r *rig) bootReading() (platform.Boot, error) {
+	if r.bootErr != nil {
+		return platform.Boot{}, r.bootErr
+	}
+	return platform.Boot{ID: bootID, Since: r.clock.Sub(bootedAt) + r.bootSkew}, nil
+}
+
+func (r *rig) shift(wall, boot time.Duration) {
+	r.clock, r.bootSkew = r.clock.Add(wall), r.bootSkew+boot-wall
 }
 
 func (r *rig) pipeline() *Pipeline {
@@ -318,6 +336,18 @@ func (w writes) WriteFile(path string, data []byte, mode os.FileMode) error {
 func (w writes) Mkdir(path string, mode os.FileMode) error            { return w.r.fake.Mkdir(path, mode) }
 func (w writes) Remove(path string) error                             { return w.r.fake.Remove(path) }
 func (w writes) TryLock(path string) (unlock func() error, err error) { return w.r.fake.TryLock(path) }
+
+type renames struct {
+	*runnertest.Fake
+	r *rig
+}
+
+func (n renames) Rename(oldpath, newpath string) error {
+	if n.r.renameFail != "" && oldpath == filepath.Join(n.r.stateDir, n.r.renameFail) {
+		return errFailed
+	}
+	return n.Fake.Rename(oldpath, newpath)
+}
 
 func (r *rig) store() *state.Store {
 	r.t.Helper()
@@ -521,7 +551,7 @@ func (r *rig) held() held {
 		_, err := os.Stat(filepath.Join(r.stateDir, name))
 		return err == nil
 	}
-	h.staged, h.record, h.confirmed = exists("applying.json"), exists(revert.RecordName), exists("confirmed.json")
+	h.staged, h.record, h.confirmed = exists("applying.json"), exists(revert.RecordName), exists(state.ConfirmedName)
 	gens := r.gens()
 	must(r.t, gens.Integrity())
 	b, _, err := gens.LiveFile("keys/deploy", 1<<20)

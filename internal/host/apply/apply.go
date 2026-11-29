@@ -72,9 +72,12 @@ type Config struct {
 	Processes platform.Processes
 	Logins    sessions.Logins
 	Killer    sessions.Killer
-	// Clock is the wall clock, which a revert's deadline and the end of a session are read against. The other rules of a run
-	// read the time mark instead.
+	// Clock is the wall clock, which the end of a session is read against. The other rules of a run read the time mark
+	// instead, and a change that waits reads Boot.
 	Clock func() time.Time
+	// Boot is the platform's boot clock and boot ID, which the deadline of a change that waits and the login probe's bound
+	// run on, so that no setting of the wall clock moves either.
+	Boot func() (platform.Boot, error)
 	// Family is the OS family of the host, which the build fixes and no document can change. It judges the groups that a
 	// role gives.
 	Family   rootgroups.Family
@@ -109,12 +112,13 @@ type Pipeline struct {
 	scanCut    bool
 	superseded string
 	requests   []verify.Signed
+	unmoved    bool
 }
 
 func New(c Config) (*Pipeline, error) {
 	if c.Store == nil || c.Generations == nil || c.Publisher == nil || c.Runner == nil || c.Platform == nil || c.Verifier == nil ||
 		c.Probe == nil || c.PrivsepDir == nil || c.Floor == nil || c.HostKey == nil || c.RootReach == nil || c.Processes == nil || c.Logins == nil || c.Killer == nil ||
-		c.Clock == nil || c.Accounts == nil || c.TPM == nil || c.LiveKRL == nil {
+		c.Clock == nil || c.Boot == nil || c.Accounts == nil || c.TPM == nil || c.LiveKRL == nil {
 		return nil, fmt.Errorf("%w: a field of the config is missing", ErrBadConfig)
 	}
 	if !filepath.IsAbs(c.Etc) || filepath.Clean(c.Etc) != c.Etc {
@@ -182,7 +186,7 @@ func (p *Pipeline) Run(ctx context.Context, t Trigger, body func(context.Context
 		return Report{}, err
 	}
 	p.running, p.report, p.waited, p.ahead, p.last = true, Report{}, 0, nil, t.Last
-	p.budget, p.scanCut, p.superseded, p.requests = runBudget{start: p.cfg.Clock()}, false, "", nil
+	p.budget, p.scanCut, p.superseded, p.requests, p.unmoved = runBudget{start: p.cfg.Clock()}, false, "", nil, false
 	defer func() {
 		p.running = false
 		err = errors.Join(err, unlock())
@@ -455,10 +459,10 @@ func (p *Pipeline) rolesAdd(prev, next bundle.Grants) (bool, error) {
 }
 
 // arm keeps the running document in confirmed.json before it records the change, so that a crash between the 2 never
-// leaves a record with nothing to revert to. A change that arrives while another waits joins its window, since Arm keeps
-// the later deadline, so a document with no window never confirms one the owner asked to confirm by hand.
+// leaves a record with nothing to revert to. A change that arrives while another waits joins its window and keeps its
+// deadline, so a document with no window never confirms one the owner asked to confirm by hand.
 func (p *Pipeline) arm(ctx context.Context, applied string, next verify.Applying, within time.Duration) (revert.Record, error) {
-	now := p.cfg.Clock()
+	now := p.boot()
 	_, waits, err := p.guard.Read(ctx)
 	if err != nil {
 		return revert.Record{}, err
@@ -476,6 +480,17 @@ func (p *Pipeline) arm(ctx context.Context, applied string, next verify.Applying
 		return revert.Record{}, err
 	}
 	return rec, p.at("armed")
+}
+
+// boot is the boot clock's reading that the decision and the guard's check both take, so that they cannot disagree. A
+// reading that fails is danger and the zero reading, so every change that waits is due and none is held past its span.
+func (p *Pipeline) boot() platform.Boot {
+	b, err := p.cfg.Boot()
+	if err != nil {
+		p.danger("the boot clock cannot be read, so a change that waits is due for its revert: " + err.Error())
+		return platform.Boot{}
+	}
+	return b
 }
 
 // judge acts on the login probe's verdict on a swap. A refusal reverts an armed change, made due first so that a revert

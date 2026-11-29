@@ -72,7 +72,10 @@ var (
 	confirmedHash   = bundle.RecordID([]byte("the confirmed document"))
 	unconfirmedHash = bundle.RecordID([]byte("the unconfirmed document"))
 	t0              = time.Unix(1_800_000_000, 0)
+	b0              = platform.Boot{ID: "3f2e1d0c-4b5a-4968-8776-655443322110", Since: 1000 * time.Second}
 )
+
+func at(d time.Duration) platform.Boot { return platform.Boot{ID: b0.ID, Since: b0.Since + d} }
 
 func input(t *testing.T, version uint64, admins ...byte) render.Input {
 	t.Helper()
@@ -222,9 +225,9 @@ func newRig(t *testing.T, plat platform.Platform) *rig {
 	return r
 }
 
-func (r *rig) goBad() Record {
+func (r *rig) goBad(within time.Duration) Record {
 	r.t.Helper()
-	rec, err := r.guard.Arm(r.t.Context(), t0, time.Minute, confirmedHash, unconfirmedHash)
+	rec, err := r.guard.Arm(r.t.Context(), b0, within, confirmedHash, unconfirmedHash)
 	must(r.t, err)
 	bad := input(r.t, 8, adminKey, unconfirmedAdminKey)
 	bad.Revoked, err = bundle.RevokeFrom(bad.Grants, r.state.Records(r.t.Context()), bad.Now)
@@ -276,7 +279,7 @@ func TestEveryFailedStepOfARevertLeavesTheRevocationsInForceAndTheNextRunFinishe
 			if c.signer != 0 {
 				r.signer = c.signer
 			}
-			r.goBad()
+			r.goBad(time.Minute)
 			r.broken = c.broken
 			if res, err := r.guard.Revert(t.Context()); err == nil || res.Reverted {
 				t.Fatalf("Revert = %+v, %v; want a failure", res, err)
@@ -295,28 +298,53 @@ func TestEveryFailedStepOfARevertLeavesTheRevocationsInForceAndTheNextRunFinishe
 	}
 }
 
-func TestARevertRunsOnceAtTheDeadlineAndNeverAfterConfirm(t *testing.T) {
+func TestAChangeIsDueOnceItsSpanPassesOnTheBootClockOrTheBootCannotBeCompared(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		now    platform.Boot
+		marked bool
+		due600 bool
+	}{
+		{"the same boot 599 s on", at(599 * time.Second), false, false},
+		{"the same boot 600 s on", at(600 * time.Second), false, true},
+		{"another boot", platform.Boot{ID: "a1b2c3d4-e5f6-4789-8abc-def012345678", Since: b0.Since + time.Second}, false, true},
+		{"a boot that cannot be read", platform.Boot{}, false, true},
+		{"a boot clock below its reading at the arm", at(-time.Second), false, true},
+		{"a change that the owner's revert marked", at(time.Second), true, true},
+	} {
+		for _, window := range []time.Duration{0, 600 * time.Second} {
+			t.Run(fmt.Sprintf("%s, window %d", c.name, window/time.Second), func(t *testing.T) {
+				r := newRig(t, systemd(t))
+				r.goBad(window)
+				if c.marked {
+					must(t, r.guard.MarkReverting(t.Context()))
+				}
+				want := window == 0 || c.due600
+				if res, err := r.guard.RevertIfExpired(t.Context(), c.now); err != nil || res.Reverted != want || (r.live() != "bad") != want {
+					t.Errorf("RevertIfExpired = %+v, %v, live %q; want Reverted %v", res, err, r.live(), want)
+				}
+			})
+		}
+	}
+}
+
+func TestARevertRunsOnceAndNeverAfterConfirm(t *testing.T) {
 	for _, c := range []struct {
 		name    string
 		confirm bool
-		now     time.Duration
-		again   bool
 		want    []bool
 	}{
-		{"before the deadline", false, 59 * time.Second, false, []bool{false}},
-		{"at the deadline, and a second call", false, 60 * time.Second, true, []bool{true, false}},
-		{"at the deadline of a change that was confirmed", true, time.Hour, false, []bool{false}},
-		{"a wall clock set back by the skew allowance", false, -300 * time.Second, false, []bool{false}},
-		{"a wall clock set back by more than the skew allowance", false, -301 * time.Second, false, []bool{true}},
+		{"a revert, and a second call", false, []bool{true, false}},
+		{"a change that was confirmed", true, []bool{false}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, systemd(t))
-			r.goBad()
+			r.goBad(time.Minute)
 			if c.confirm {
 				must(t, r.guard.Confirm(t.Context()))
 			}
 			for i, want := range c.want {
-				res, err := r.guard.RevertIfExpired(t.Context(), t0.Add(c.now))
+				res, err := r.guard.RevertIfExpired(t.Context(), at(time.Minute))
 				if err != nil || res.Reverted != want || !slices.Equal(res.Unconfirmed, map[bool][]string{true: {unconfirmedHash}}[want]) {
 					t.Fatalf("call %d: RevertIfExpired = %+v, %v; want Reverted %v and the reverted document's hash %v", i+1, res, err, want, want)
 				}
@@ -346,18 +374,17 @@ func TestArmRefusesWhatCannotBeArmed(t *testing.T) {
 		{"a document to arm that is not named by a hash", time.Minute, confirmedHash, "the next one", false, 0, nil},
 		{"a document that the record of the change that waits already names", time.Minute, confirmedHash, unconfirmedHash, true, time.Second, nil},
 		{"a change that waits and is past its deadline", time.Minute, confirmedHash, unconfirmedHash, true, time.Minute, ErrExpired},
-		{"a change that waits and a wall clock set back by more than the skew allowance", time.Minute, confirmedHash, unconfirmedHash, true, -301 * time.Second, ErrExpired},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, systemd(t))
 			var before Record
 			if c.waiting {
 				var err error
-				before, err = r.guard.Arm(t.Context(), t0, time.Minute, confirmedHash, unconfirmedHash)
+				before, err = r.guard.Arm(t.Context(), b0, time.Minute, confirmedHash, unconfirmedHash)
 				must(t, err)
 			}
 			ran := r.fake.Log()
-			_, err := r.guard.Arm(t.Context(), t0.Add(c.at), c.within, c.applied, c.unconfirmed)
+			_, err := r.guard.Arm(t.Context(), at(c.at), c.within, c.applied, c.unconfirmed)
 			got, held, rerr := r.guard.Read(t.Context())
 			if err == nil || (c.want != nil && !errors.Is(err, c.want)) || rerr != nil || held != c.waiting || !reflect.DeepEqual(got, before) || r.fake.Log() != ran {
 				t.Errorf("Arm = %v, record %+v (held %v, %v), ran %q; want %v with the record as it was (%+v) and nothing done", err, got, held, rerr, r.fake.Log(), c.want, before)
@@ -368,48 +395,37 @@ func TestArmRefusesWhatCannotBeArmed(t *testing.T) {
 
 func TestArmKeepsTheConfirmedDocumentAndEveryUnconfirmedOneOfAChangeThatAlreadyWaits(t *testing.T) {
 	r := newRig(t, systemd(t))
-	first, err := r.guard.Arm(t.Context(), t0, time.Minute, confirmedHash, unconfirmedHash)
+	first, err := r.guard.Arm(t.Context(), b0, time.Minute, confirmedHash, unconfirmedHash)
 	must(t, err)
 	next := bundle.RecordID([]byte("the second change"))
-	second, err := r.guard.Arm(t.Context(), t0.Add(30*time.Second), time.Minute, unconfirmedHash, next)
+	second, err := r.guard.Arm(t.Context(), at(30*time.Second), time.Minute, unconfirmedHash, next)
 	must(t, err)
 	got, held, err := r.guard.Read(t.Context())
 	both := []string{unconfirmedHash, next}
-	if err != nil || !held || !reflect.DeepEqual(got, second) || second.Confirmed != first.Confirmed || !slices.Equal(second.Unconfirmed, both) || second.Deadline != first.Deadline+30 {
-		t.Errorf("record %+v, held %v, %v; want the second %+v, back to %s, naming %v, and 30 seconds later than the first", got, held, err, second, first.Confirmed, both)
+	if err != nil || !held || !reflect.DeepEqual(got, second) || second.Confirmed != first.Confirmed || !slices.Equal(second.Unconfirmed, both) {
+		t.Errorf("record %+v, held %v, %v; want the second %+v, back to %s, naming %v", got, held, err, second, first.Confirmed, both)
 	}
 	if res, err := r.guard.Revert(t.Context()); err != nil || !slices.Equal(res.Unconfirmed, both) || !slices.Equal(r.state.undone[0], both) {
 		t.Errorf("Revert = %+v, %v, Land told %v; want both documents, oldest first", res, err, r.state.undone)
 	}
 }
 
-// A change that joins a held window keeps the later deadline, so a sync's window of 0 never makes the owner's window revert
-// early.
-func TestAChangeThatJoinsAWindowKeepsTheLaterDeadline(t *testing.T) {
+func TestAChangeThatJoinsAWindowKeepsItsDeadline(t *testing.T) {
 	next := bundle.RecordID([]byte("the second change"))
-	for _, c := range []struct {
-		name          string
-		first, second time.Duration
-		replaced      bool
-		timers        int
-	}{
-		{"a window of 0 joins the owner's hour", time.Hour, 0, false, 1},
-		{"an hour joins a minute", time.Minute, time.Hour, true, 2},
-	} {
-		t.Run(c.name, func(t *testing.T) {
+	for _, second := range []time.Duration{time.Hour, 0} {
+		t.Run(fmt.Sprintf("a join that asks for %v", second), func(t *testing.T) {
 			r := newRig(t, systemd(t))
-			first, err := r.guard.Arm(t.Context(), t0, c.first, confirmedHash, unconfirmedHash)
+			first, err := r.guard.Arm(t.Context(), b0, time.Hour, confirmedHash, unconfirmedHash)
 			must(t, err)
-			second, err := r.guard.Arm(t.Context(), t0, c.second, unconfirmedHash, next)
+			joined, err := r.guard.Arm(t.Context(), at(3000*time.Second), second, unconfirmedHash, next)
 			must(t, err)
-			want := first.armed()
-			var before Armed
-			if c.replaced {
-				want, before = Armed{Deadline: t0.Add(c.second).Unix(), ID: second.ID, Window: int64(c.second / time.Second)}, first.armed()
+			kept := first
+			kept.Unconfirmed = []string{unconfirmedHash, next}
+			if timers := strings.Count(r.fake.Log(), "systemd-run"); !reflect.DeepEqual(joined, kept) || timers != 1 {
+				t.Errorf("the join holds %+v after %d timers; want the first's window, %+v, and its 1 timer", joined, timers, kept)
 			}
-			timers := strings.Count(r.fake.Log(), "systemd-run")
-			if second.armed() != want || second.Before != before || timers != c.timers {
-				t.Errorf("the second arm holds %+v before %+v, after %d timers; want %+v before %+v", second.armed(), second.Before, timers, want, before)
+			if res, err := r.guard.RevertIfExpired(t.Context(), at(time.Hour)); err != nil || !res.Reverted {
+				t.Errorf("RevertIfExpired at the first's hour = %+v, %v; want the change reverted", res, err)
 			}
 		})
 	}
@@ -429,7 +445,6 @@ func TestDisarmTakesBackOnlyTheLastArmedDocument(t *testing.T) {
 	}{
 		{"the only change, and the timer's run after it", []arm{{unconfirmedHash, time.Minute}}, unconfirmedHash, -1},
 		{"a window of 0 armed over the owner's hour", []arm{{unconfirmedHash, time.Hour}, {next, 0}}, next, 0},
-		{"an hour armed over a minute", []arm{{unconfirmedHash, time.Minute}, {next, time.Hour}}, next, 0},
 		{"a document that is not the last armed", []arm{{unconfirmedHash, time.Minute}, {next, time.Minute}}, unconfirmedHash, 1},
 		{"no change waits", nil, unconfirmedHash, -1},
 	} {
@@ -439,7 +454,7 @@ func TestDisarmTakesBackOnlyTheLastArmedDocument(t *testing.T) {
 			recs := make([]Record, len(c.arms))
 			for i, a := range c.arms {
 				var err error
-				recs[i], err = r.guard.Arm(t.Context(), t0, a.within, prev, a.hash)
+				recs[i], err = r.guard.Arm(t.Context(), b0, a.within, prev, a.hash)
 				must(t, err)
 				prev = a.hash
 			}
@@ -455,7 +470,7 @@ func TestDisarmTakesBackOnlyTheLastArmedDocument(t *testing.T) {
 			if held && !strings.Contains(r.fake.Log(), "--unit=tlmaccess-revert-"+got.ID) {
 				t.Errorf("no timer was armed for the record that is left, %s:\n%s", got.ID, r.fake.Log())
 			}
-			if res, err := r.guard.RevertIfExpired(t.Context(), t0.Add(time.Hour)); err != nil || res.Reverted != held {
+			if res, err := r.guard.RevertIfExpired(t.Context(), at(time.Hour)); err != nil || res.Reverted != held {
 				t.Errorf("the timer's run = %+v, %v; want a revert only of a change that is left", res, err)
 			}
 		})
@@ -466,17 +481,16 @@ func TestDisarmTakesBackOnlyTheLastArmedDocument(t *testing.T) {
 // deadline of the change that waits unenforced.
 func TestARecordAtTheUnconfirmedCapReadsBack(t *testing.T) {
 	r := newRig(t, systemd(t))
-	var rec Record
 	prev := confirmedHash
 	for i := range maxUnconfirmed {
 		next := bundle.RecordID(fmt.Appendf(nil, "change %d", i))
-		var err error
-		rec, err = r.guard.Arm(t.Context(), t0.Add(time.Duration(i)*time.Second), time.Minute, prev, next)
+		_, err := r.guard.Arm(t.Context(), at(time.Duration(i)*time.Second), time.Hour, prev, next)
 		must(t, err)
 		prev = next
 	}
+	must(t, r.guard.MarkReverting(t.Context()))
 	got, held, err := r.guard.Read(t.Context())
-	if err != nil || !held || len(got.Unconfirmed) != maxUnconfirmed || got.Before == (Armed{}) || !reflect.DeepEqual(got, rec) {
+	if err != nil || !held || len(got.Unconfirmed) != maxUnconfirmed || !got.Due || got.Window != int64(maxWindow/time.Second) {
 		t.Errorf("Read = %d hashes, held %v, %v; want the record Arm wrote, with all %d", len(got.Unconfirmed), held, err, maxUnconfirmed)
 	}
 }
@@ -497,14 +511,14 @@ func TestArmArmsTheTimerOrTheWatchdogThatThePlatformHas(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, c.plat(t))
-			rec, err := r.guard.Arm(t.Context(), t0, c.within, confirmedHash, unconfirmedHash)
+			rec, err := r.guard.Arm(t.Context(), b0, c.within, confirmedHash, unconfirmedHash)
 			must(t, err)
 			for _, want := range c.want {
 				if want = strings.Replace(want, "%s", rec.ID, 1); !strings.Contains(r.fake.Log(), want) {
 					t.Errorf("the log lacks %q:\n%s", want, r.fake.Log())
 				}
 			}
-			if c.want == nil && (strings.Contains(r.fake.Log(), "systemd-run") || strings.Contains(r.fake.Log(), "watchdog")) || rec.Window != int64(c.within/time.Second) || (c.within == 0) != rec.Expired(t0) {
+			if c.want == nil && (strings.Contains(r.fake.Log(), "systemd-run") || strings.Contains(r.fake.Log(), "watchdog")) || rec.Window != int64(c.within/time.Second) || (c.within == 0) != rec.Expired(b0) {
 				t.Errorf("record %+v, ran %q; want a window of %v, and with no window no command and a record that is expired the moment it is armed", rec, r.fake.Log(), c.within)
 			}
 		})
@@ -513,24 +527,14 @@ func TestArmArmsTheTimerOrTheWatchdogThatThePlatformHas(t *testing.T) {
 
 // A change that is not armed is not applied, so the record that Arm wrote for it must not stay to revert a change that
 // never happened.
-func TestAnArmThatCannotArmItsTimerLeavesTheRecordAsItWas(t *testing.T) {
-	for _, earlier := range []bool{false, true} {
-		t.Run(fmt.Sprintf("an earlier change that waits: %v", earlier), func(t *testing.T) {
-			r := newRig(t, systemd(t))
-			var before Record
-			if earlier {
-				var err error
-				before, err = r.guard.Arm(t.Context(), t0, time.Minute, confirmedHash, unconfirmedHash)
-				must(t, err)
-			}
-			r.broken = "timer"
-			if _, err := r.guard.Arm(t.Context(), t0.Add(time.Second), time.Minute, confirmedHash, unconfirmedHash); err == nil {
-				t.Fatal("Arm succeeded with no timer")
-			}
-			if got, held, err := r.guard.Read(t.Context()); err != nil || held != earlier || !reflect.DeepEqual(got, before) {
-				t.Errorf("record %+v, held %v, %v; want %+v, held %v", got, held, err, before, earlier)
-			}
-		})
+func TestAnArmThatCannotArmItsTimerLeavesNoRecord(t *testing.T) {
+	r := newRig(t, systemd(t))
+	r.broken = "timer"
+	if _, err := r.guard.Arm(t.Context(), b0, time.Minute, confirmedHash, unconfirmedHash); err == nil {
+		t.Fatal("Arm succeeded with no timer")
+	}
+	if r.held() {
+		t.Error("a record is left for a change that was not armed")
 	}
 }
 

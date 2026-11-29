@@ -4,6 +4,7 @@ package freebsd
 
 import (
 	_ "embed"
+	"errors"
 	"io/fs"
 	"time"
 
@@ -127,3 +128,9 @@ func (*FreeBSD) ReloadSshd() (platform.Reload, error) {
 func (*FreeBSD) RevertTimer(string, time.Duration) (platform.Argv, bool) {
 	return platform.Argv{}, false
 }
+
+// errNoBoot is FreeBSD's Boot: kern.boottime moves when the wall clock is set, so it cannot tell a reboot from a clock
+// set. Every window is then due at its first run, which reverts a widening and never holds a narrowing back.
+var errNoBoot = errors.New("FreeBSD gives no boot identity that a setting of the clock leaves alone")
+
+func (*FreeBSD) Boot() (platform.Boot, error) { return platform.Boot{}, errNoBoot }

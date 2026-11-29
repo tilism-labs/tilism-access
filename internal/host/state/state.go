@@ -23,10 +23,12 @@ import (
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 )
 
+// ConfirmedName is the file of the state directory that holds the confirmed document while a change waits.
+const ConfirmedName = "confirmed.json"
+
 const (
 	appliedName   = "applied.json"
 	applyingName  = "applying.json"
-	confirmedName = "confirmed.json"
 	enrolmentName = "enrolment.json"
 	floorName     = "floor.json"
 	replacedName  = "replaced.json"

@@ -54,6 +54,22 @@ func storedReport(payload int) *ownerv1.StoredReport {
 	return &ownerv1.StoredReport{Report: signed(payload), ReceivedAt: 1700000000}
 }
 
+func auditHead(key string, edit ...func(*ownerv1.AuditHead)) *ownerv1.AuditHead {
+	h := &ownerv1.AuditHead{Payload: make([]byte, 256), Sig: make([]byte, commonv1.MaxSigBytes), Key: key}
+	for _, e := range edit {
+		e(h)
+	}
+	return h
+}
+
+func auditPage(key string, rows [][]byte, edit ...func(*ownerv1.ListAuditRowsResponse)) *ownerv1.ListAuditRowsResponse {
+	r := &ownerv1.ListAuditRowsResponse{Head: auditHead(key), FirstSeq: 1, Rows: rows}
+	for _, e := range edit {
+		e(r)
+	}
+	return r
+}
+
 func tagMax(t *testing.T, v any, field string) int {
 	t.Helper()
 	f, ok := reflect.TypeOf(v).FieldByName(field)
@@ -684,6 +700,28 @@ func TestValidateRefusesWhatTheDocsLimit(t *testing.T) {
 		{"an unregistration at 1 second", &ownerv1.UnregisterNotificationsRequest{Ts: 1}, ""},
 		{"an unregistration with no ts", &ownerv1.UnregisterNotificationsRequest{}, "ts 0"},
 		{"an unregistration with a ts past 2^53-1", &ownerv1.UnregisterNotificationsRequest{Ts: canon.MaxSafeInt + 1}, "ts"},
+
+		{"audit rows from the largest seq", &ownerv1.ListAuditRowsRequest{FromSeq: canon.MaxSafeInt, Limit: ownerv1.MaxLimit}, ""},
+		{"audit rows since 1 with no from_seq", &ownerv1.ListAuditRowsRequest{SinceTs: ptr(uint64(1)), Limit: 1}, ""},
+		{"audit rows from a seq past 2^53-1", &ownerv1.ListAuditRowsRequest{FromSeq: canon.MaxSafeInt + 1, Limit: 1}, "from_seq"},
+		{"audit rows since 0", &ownerv1.ListAuditRowsRequest{SinceTs: ptr(uint64(0)), Limit: 1}, "since_ts"},
+		{"audit rows since a time past 2^53-1", &ownerv1.ListAuditRowsRequest{SinceTs: ptr(uint64(canon.MaxSafeInt + 1)), Limit: 1}, "since_ts"},
+		{"audit rows since a time and from a seq", &ownerv1.ListAuditRowsRequest{FromSeq: 1, SinceTs: ptr(uint64(1)), Limit: 1}, "both set"},
+		{"audit rows with no limit", &ownerv1.ListAuditRowsRequest{}, "limit"},
+		{"audit head at its caps", auditHead(ed), ""},
+		{"audit head with a payload of 257 bytes", auditHead(ed, func(h *ownerv1.AuditHead) { h.Payload = make([]byte, 257) }), "payload is 257"},
+		{"audit head with a key that is no key line", auditHead(ed, func(h *ownerv1.AuditHead) { h.Key = "junk" }), "key:"},
+		{"audit page with no rows", auditPage(ed, nil), ""},
+		{"audit page of 1,000 rows at the largest seq", auditPage(ed, repeat([]byte{1}, ownerv1.MaxLimit), func(r *ownerv1.ListAuditRowsResponse) { r.FirstSeq = canon.MaxSafeInt }), ""},
+		{"audit page of 4 rows of 131,072 bytes", auditPage(ed, repeat(make([]byte, 128<<10), 4)), ""},
+		{"audit page with no head", auditPage(ed, nil, func(r *ownerv1.ListAuditRowsResponse) { r.Head = nil }), "head: payload is empty"},
+		{"audit page with a head that fails its check", auditPage(ed, nil, func(r *ownerv1.ListAuditRowsResponse) { r.Head.Key = "junk" }), "head: key"},
+		{"audit page with a first_seq of 0", auditPage(ed, nil, func(r *ownerv1.ListAuditRowsResponse) { r.FirstSeq = 0 }), "first_seq"},
+		{"audit page with a first_seq past 2^53-1", auditPage(ed, nil, func(r *ownerv1.ListAuditRowsResponse) { r.FirstSeq = canon.MaxSafeInt + 1 }), "first_seq"},
+		{"audit page of 1,001 rows", auditPage(ed, repeat([]byte{1}, ownerv1.MaxLimit+1)), "1001 rows"},
+		{"audit page with an empty row", auditPage(ed, [][]byte{{1}, {}}), "row 1 is empty"},
+		{"audit page with a row of 131,073 bytes", auditPage(ed, [][]byte{make([]byte, 128<<10+1)}), "row 0 is 131073"},
+		{"audit page of 5 rows of 131,072 bytes", auditPage(ed, repeat(make([]byte, 128<<10), 5)), "rows count"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

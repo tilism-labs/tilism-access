@@ -72,37 +72,79 @@ func LimitFor(d Doc, agent, host, account, command string) (RequestLimit, bool) 
 	if agent == OwnerWho || !ok {
 		return RequestLimit{}, false
 	}
+	if m, found := d.approvalMax(agent, host, h, account); found {
+		return RequestLimit{Max: m}, true
+	}
 	var l RequestLimit
 	found := false
-	for _, g := range d.Grants.All() {
-		if g.Who == agent && g.Kind() == ApprovalGrant && g.As == account && MatchHost(g.On, host, h) {
-			if m := seconds(g.Max); m > l.Max {
-				l.Max, found = m, true
-			}
-		}
-	}
-	if found {
-		return l, true
-	}
-	for _, g := range d.Grants.All() {
-		if g.Who != agent || g.Kind() != RoutineGrant || g.Command != command || !MatchHost(g.On, host, h) {
+	for g := range d.routineGrants(agent, host, h, account) {
+		if g.Command != command {
 			continue
 		}
-		// The global role's account is the one that every host has, since a host's own version of a role may replace it
-		// only with the same account.
-		if r, ok := d.Roles.Get(g.As); !ok || r.Account != account {
-			continue
-		}
-		ttl := g.TTL
-		if ttl == 0 {
-			ttl = DefaultTTL
-		}
-		if m := seconds(ttl); m > l.Max {
+		if m := seconds(routineTTL(g)); m > l.Max {
 			l = RequestLimit{Max: m, Command: g.Command, Role: true}
 			found = true
 		}
 	}
 	return l, found
+}
+
+// approvalMax is the longest max_s of agent's approval grants for account that cover host. A grant that counts here
+// hides the routine grants of its account in [LimitFor] and in [RoutineCovers].
+func (d Doc) approvalMax(agent, host string, h Host, account string) (time.Duration, bool) {
+	var longest time.Duration
+	for _, g := range d.Grants.All() {
+		if g.Who == agent && g.Kind() == ApprovalGrant && g.As == account && MatchHost(g.On, host, h) {
+			longest = max(longest, seconds(g.Max))
+		}
+	}
+	return longest, longest > 0
+}
+
+func (d Doc) routineGrants(agent, host string, h Host, account string) iter.Seq[Grant] {
+	return func(yield func(Grant) bool) {
+		for _, g := range d.Grants.All() {
+			if g.Who != agent || g.Kind() != RoutineGrant || !MatchHost(g.On, host, h) {
+				continue
+			}
+			// The global role's account is the one that every host has, since a host's own version of a role may replace
+			// it only with the same account.
+			if r, ok := d.Roles.Get(g.As); !ok || r.Account != account {
+				continue
+			}
+			if !yield(g) {
+				return
+			}
+		}
+	}
+}
+
+func routineTTL(g Grant) uint64 {
+	if g.TTL == 0 {
+		return DefaultTTL
+	}
+	return g.TTL
+}
+
+// RoutineCovers reports whether the routine CA may issue for agent, on host, as account with some command, the empty
+// one included. An approval grant of the account hides its routine grants as in [LimitFor], and never an envelope
+// grant.
+func RoutineCovers(d Doc, agent, host, account string) bool {
+	h, ok := d.Hosts.Get(host)
+	if !ok {
+		return false
+	}
+	if _, hidden := d.approvalMax(agent, host, h, account); !hidden {
+		for range d.routineGrants(agent, host, h, account) {
+			return true
+		}
+	}
+	for g := range d.envelopeGrants(agent, host, account) {
+		if g.Commands.Len() > 0 && g.TTL > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // RoutineAllows reports whether the routine CA may sign agent's ask for account, with command, on host, for ttl: a
@@ -131,17 +173,28 @@ func RoutineAllows(d Doc, agent, host, account, command string, ttl time.Duratio
 // command. A host with a root_account gives none: root can't log in there, so a certificate signed for it would open no
 // line.
 func (d Doc) envelopeFor(agent, host, account, command string) (time.Duration, bool) {
-	h, ok := d.Hosts.Get(host)
-	if !ok || !h.RootLogsIn() {
-		return 0, false
-	}
 	var longest time.Duration
-	for _, g := range d.Grants.All() {
-		if g.Who == agent && g.Kind() == EnvelopeGrant && g.As == account && MatchHost(g.On, host, h) && canon.ListHas(g.Commands, command) {
+	for g := range d.envelopeGrants(agent, host, account) {
+		if canon.ListHas(g.Commands, command) {
 			longest = max(longest, seconds(g.TTL))
 		}
 	}
 	return longest, longest > 0
+}
+
+// envelopeGrants yields none for a host that the document lacks or that has a root_account, where root can't log in.
+func (d Doc) envelopeGrants(agent, host, account string) iter.Seq[Grant] {
+	return func(yield func(Grant) bool) {
+		h, ok := d.Hosts.Get(host)
+		if !ok || !h.RootLogsIn() {
+			return
+		}
+		for _, g := range d.Grants.All() {
+			if g.Who == agent && g.Kind() == EnvelopeGrant && g.As == account && MatchHost(g.On, host, h) && !yield(g) {
+				return
+			}
+		}
+	}
 }
 
 // DelegationOf returns the ID of the delegation that lists key, and false when none does. Keys are compared by wire form,

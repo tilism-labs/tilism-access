@@ -1,17 +1,32 @@
-// Package platform is what host code asks of an operating system, as one versioned interface. A platform answers questions about the
-// host and turns an action that core decided on into argv, but it never decides whether access changes and never runs anything.
+// Package platform is what host code asks of an operating system, as one versioned interface. A platform answers
+// questions about the host and turns an action that core decided on into argv, but it never decides whether access
+// changes and never runs anything.
 package platform
 
 import (
 	"context"
 	"errors"
 	"io/fs"
+	"regexp"
 	"strings"
 	"time"
 )
 
 // Version is the interface version this core speaks. Select refuses a platform that reports any other.
-const Version = 5
+const Version = 6
+
+type Boot struct {
+	// ID names the boot, and a host that boots again has another. "" is the reading of a host that gave none, and no
+	// boot that a window was armed in matches it.
+	ID string
+	// Since is the time since the boot, which keeps counting through a suspend and which no setting of the wall clock
+	// moves.
+	Since time.Duration
+}
+
+var bootIDGrammar = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+func ValidBootID(id string) bool { return bootIDGrammar.MatchString(id) }
 
 type Init string
 
@@ -79,6 +94,10 @@ type Platform interface {
 	// the revert runs inside apply's confined unit. ok is false where the host has no such timer, and core then runs its own
 	// watchdog.
 	RevertTimer(id string, within time.Duration) (a Argv, ok bool)
+	// Boot reads the boot clock and the boot's ID, which a confirm window runs on, so that no setting of the wall clock
+	// holds a revert off and no reboot starts a window over. It errors where the host gives no such reading, and every
+	// window is then due.
+	Boot() (Boot, error)
 	// LoginLog is where sshd's login lines are, and who can write them.
 	LoginLog() LoginLog
 	Processes() Processes

@@ -188,7 +188,7 @@ func (p *Pipeline) stopReadmitting(ctx context.Context) error {
 		return ErrRunBudget
 	}
 	rec, held, err := p.guard.Read(ctx)
-	if err != nil || !held || !rec.Expired(p.cfg.Clock()) {
+	if err != nil || !held || !rec.Expired(p.boot()) {
 		return err
 	}
 	return fmt.Errorf("%w: the change to %s is due for its revert", ErrRunBudget, lastOf(rec))

@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	// MaxLimit is the largest page that ListHosts, ListActivity and ListLoginReports may ask for.
+	// MaxLimit is the largest page that ListHosts, ListActivity, ListLoginReports and ListAuditRows may ask for.
 	MaxLimit = 1000
 	// MaxPage is the most requests or invites in 1 page, and the largest limit of a list of them. AgentService's,
 	// ApproverService's and HostSyncService's lists take it too.
@@ -31,6 +31,10 @@ const (
 	// the default response cap, so the cursor and the envelope fit beside a full page, and over the largest report,
 	// 617,264, so a page always holds a report.
 	MaxReportPage = 768 << 10
+	// MaxAuditPage is the most that the rows of 1 ListAuditRows answer count in all, by [AuditRowLen]. It is 3/4 of the
+	// default response cap, so the head and the envelope fit beside a full page, and it is over the largest row that
+	// [AuditRowLen] counts, 174,828, so a page always holds a row.
+	MaxAuditPage = 768 << 10
 	// MaxNarrowEntries is the most entries in 1 Narrow request, which is the most that a narrowing record holds and the cap
 	// of the add field of bundle.Revocation.
 	MaxNarrowEntries = 1000
@@ -85,6 +89,10 @@ const (
 	maxRecoveryKeys = 4
 	// maxAnchorReadKeys mirrors the 4 of policydoc.CheckAnchorReadKeys, the most read keys that an anchor may hold.
 	maxAnchorReadKeys = 4
+	// maxAuditRow is the audit row cap, which has no package for this one to import.
+	maxAuditRow = 128 << 10
+	// maxAuditHeadPayload is the payload cap of a signed head. The largest head is 168 bytes.
+	maxAuditHeadPayload = 256
 
 	// codeBytes is the size of a sign-up code before its base64, which is 43 characters.
 	codeBytes   = 32
@@ -770,6 +778,67 @@ func (r *StoredReport) validate() error {
 		return err
 	}
 	return CheckTime("received_at", r.GetReceivedAt())
+}
+
+// AuditRowLen is an upper bound on the JSON encoding of a row of ListAuditRows, which the coordinator pages by and a
+// client refuses a page past. It counts the row as the object of an entry with no signature.
+func AuditRowLen(row []byte) int { return commonv1.EncodedLen(&commonv1.Entry{Object: row}) }
+
+// Validate refuses a from_seq over 2^53-1, a since_ts that is outside 1 to 2^53-1 or comes with a from_seq above 0, and
+// a limit outside 1 to [MaxLimit]. A from_seq of 0 is the oldest row held, so it passes beside a since_ts.
+func (x *ListAuditRowsRequest) Validate() error {
+	if x.GetFromSeq() > canon.MaxSafeInt {
+		return fmt.Errorf("from_seq %d is over %d", x.GetFromSeq(), uint64(canon.MaxSafeInt))
+	}
+	if x.SinceTs != nil {
+		if err := CheckTime("since_ts", x.GetSinceTs()); err != nil {
+			return err
+		}
+		if x.GetFromSeq() > 0 {
+			return errors.New("since_ts and from_seq are both set")
+		}
+	}
+	return checkLimit(x.GetLimit(), MaxLimit)
+}
+
+// Validate checks the sizes and key line of a head but does not look inside the payload or the signature, which a
+// reader verifies under the key.
+func (x *AuditHead) Validate() error {
+	if err := commonv1.ValidateSigned(&commonv1.Signed{Payload: x.GetPayload(), Sig: x.GetSig()}, maxAuditHeadPayload); err != nil {
+		return err
+	}
+	if err := checkKey(x.GetKey(), false); err != nil {
+		return fmt.Errorf("key: %w", err)
+	}
+	return nil
+}
+
+// Validate refuses an absent head or one that [AuditHead.Validate] refuses, a first_seq outside 1 to 2^53-1, more than
+// [MaxLimit] rows, a row that is empty or over 131,072 bytes, and rows that count over [MaxAuditPage] by [AuditRowLen].
+// An empty page is legal.
+func (x *ListAuditRowsResponse) Validate() error {
+	if err := x.GetHead().Validate(); err != nil {
+		return fmt.Errorf("head: %w", err)
+	}
+	if err := CheckTime("first_seq", x.GetFirstSeq()); err != nil {
+		return err
+	}
+	if n := len(x.GetRows()); n > MaxLimit {
+		return fmt.Errorf("%d rows, over the %d limit", n, MaxLimit)
+	}
+	total := 0
+	for i, row := range x.GetRows() {
+		if n := len(row); n == 0 {
+			return fmt.Errorf("row %d is empty", i)
+		} else if n > maxAuditRow {
+			return fmt.Errorf("row %d is %d bytes, over the %d limit", i, n, maxAuditRow)
+		}
+		total += AuditRowLen(row)
+	}
+	if total > MaxAuditPage {
+		return fmt.Errorf("%d rows count %d bytes, over the %d limit", len(x.GetRows()), total, MaxAuditPage)
+	}
+	return nil
 }
 
 // Validate refuses a request document that fails the signed check, an unknown state, a certificate unless the state is

@@ -46,7 +46,7 @@ func (p *Pipeline) Confirm(ctx context.Context) (Confirmation, error) {
 		return Confirmation{}, err
 	case rec.Window == 0:
 		return Confirmation{}, ErrProbeOwns
-	case rec.Expired(p.cfg.Clock()):
+	case rec.Expired(p.boot()):
 		return Confirmation{}, ErrConfirmLate
 	}
 	switch judged, verdict := p.probe(ctx); {
@@ -54,7 +54,7 @@ func (p *Pipeline) Confirm(ctx context.Context) (Confirmation, error) {
 		return Confirmation{}, ErrUnprobed
 	case verdict != nil:
 		return Confirmation{}, fmt.Errorf("%w: %w", ErrUnprobed, verdict)
-	case rec.Expired(p.cfg.Clock()):
+	case rec.Expired(p.boot()):
 		return Confirmation{}, ErrConfirmLate
 	}
 	if err := p.confirm(ctx); err != nil {
@@ -85,7 +85,7 @@ func (p *Pipeline) Revert(ctx context.Context) ([]string, error) {
 // refuse reverts the change that waits as one that the login probe refused. It is made due first, so that a revert that
 // fails is retried by the next run and never waits for the owner's deadline.
 func (p *Pipeline) refuse(ctx context.Context) error {
-	if err := p.guard.Expire(ctx, p.cfg.Clock()); err != nil {
+	if err := p.guard.Expire(ctx); err != nil {
 		return err
 	}
 	return p.revertNow(ctx)

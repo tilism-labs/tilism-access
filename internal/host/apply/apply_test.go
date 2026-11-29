@@ -1,6 +1,7 @@
 package apply
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
@@ -17,8 +18,10 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/host/lockout"
 	"github.com/tilism-labs/tilism-access/internal/host/loginprobe"
 	"github.com/tilism-labs/tilism-access/internal/host/render"
+	"github.com/tilism-labs/tilism-access/internal/host/revert"
 	"github.com/tilism-labs/tilism-access/internal/host/rootreach"
 	"github.com/tilism-labs/tilism-access/internal/host/runner"
+	"github.com/tilism-labs/tilism-access/internal/host/state"
 	"github.com/tilism-labs/tilism-access/internal/host/verify"
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/rootgroups"
@@ -296,6 +299,127 @@ func TestTheWatchdogRunRevertsItsChangeBeforeTheDeadlineUnlessConfirmed(t *testi
 				t.Errorf("refused %v, applied %s; want a revert %v", rep.Refused, r.held().applied, c.reverted)
 			}
 		})
+	}
+}
+
+func TestAWindowWhoseWallClockPassedItsSpanWhileItsBootClockDidNotIsKept(t *testing.T) {
+	r := newRig(t)
+	d := r.armed(time.Hour)
+	r.shift(time.Hour+time.Second, 10*time.Second)
+	_, rep, err := r.apply(Options{})
+	if h := r.held(); err != nil || h.applied != hash(d.wider) || !h.record || len(rep.Refused) != 0 {
+		t.Errorf("the run: %v, host %+v, refused %v; want the window kept", err, h, rep.Refused)
+	}
+}
+
+func TestAnArmWhoseBootCannotBeReadIsRevertedInItsOwnRun(t *testing.T) {
+	r := newRig(t)
+	r.enrol()
+	d := r.docs()
+	_, _, err := r.apply(Options{}, d.first)
+	must(t, err)
+	r.bootErr = errors.New("the boot ID cannot be read")
+	_, rep, err := r.apply(Options{ConfirmWithin: time.Hour}, d.wider)
+	if h := r.held(); err != nil || h.applied != hash(d.first) || h.record || !slices.Equal(rep.Refused, []string{hash(d.wider)}) {
+		t.Errorf("the arming run: %v, host %+v, refused %v; want the window reverted before the run ends", err, h, rep.Refused)
+	}
+}
+
+func TestAWindowThatCannotBeReadOrTimedHoldsOffNoNarrowing(t *testing.T) {
+	record := func(r *rig) string { return filepath.Join(r.stateDir, revert.RecordName) }
+	confirmed := func(r *rig) string { return filepath.Join(r.stateDir, state.ConfirmedName) }
+	garbage := func(r *rig) { must(r.t, os.WriteFile(record(r), []byte("not a record"), 0o600)) }
+	crashed := func(r *rig) { must(r.t, os.Rename(confirmed(r), confirmed(r)+".set-aside-CRASHED")) }
+	directory := func(r *rig) {
+		must(r.t, os.Remove(record(r)))
+		must(r.t, os.Mkdir(record(r), 0o700))
+	}
+	writable := func(r *rig) { must(r.t, os.Chmod(record(r), 0o622)) } //nolint:gosec // G302: a record that someone other than root can change
+	readable := func(r *rig) {
+		files, err := filepath.Glob(record(r) + "*")
+		must(r.t, err)
+		for _, f := range files {
+			must(r.t, os.Chmod(f, 0o600))
+		}
+	}
+	afterWider := func(r *rig, d docs) verify.Signed { return r.doc(3, hash(d.wider), nil, "ops") }
+	setAside := func(r *rig) string { return "its files are set aside as " + confirmed(r) }
+	recordAside := func(r *rig) string { return "its files are set aside as " + record(r) }
+	unmoved := func(*rig) string { return "setting its files aside failed" }
+	for _, c := range []struct {
+		name       string
+		fault      func(*rig)
+		renameFail string
+		stop       string
+		repair     func(*rig)
+		next       func(*rig, docs) verify.Signed
+		danger     func(*rig) string
+	}{
+		{"a record that does not decode", garbage, "", "", nil, afterWider, setAside},
+		{"a record whose read fails", directory, "", "", nil, afterWider, setAside},
+		{"a record that reads again once set aside", writable, "", "", readable, afterWider, setAside},
+		{"a record whose confirmed.json does not move", garbage, state.ConfirmedName, "", nil, afterWider, unmoved},
+		{"a record whose confirmed.json moved before a crash", crashed, "", "", nil, afterWider, recordAside},
+		{"a record left by a failed move that reads again after a narrowing", writable, state.ConfirmedName, "", readable, afterWider, unmoved},
+		{"a record left by a failed move that reads again after a narrowing went live unrecorded", writable, state.ConfirmedName, "published", readable, afterWider, unmoved},
+		{"a boot clock that cannot be read", func(r *rig) { r.bootErr = errors.New("the boot ID cannot be read") }, "", "", nil,
+			func(_ *rig, d docs) verify.Signed { return d.narrower }, func(*rig) string { return "the boot clock cannot be read" }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t)
+			d := r.armed(time.Hour)
+			revoked := signer(t, "revoked").PublicKey()
+			r.keep(bundle.Revocation{TS: 1, Add: bundle.NewList(bundle.Target{Key: line(revoked)})}, r.admin)
+			next := c.next(r, d)
+			c.fault(r)
+			r.renameFail, r.fail = c.renameFail, c.stop
+			p := r.pipeline()
+			rep, err := p.Run(t.Context(), Trigger{}, func(ctx context.Context) error {
+				_, aerr := p.Apply(ctx, next, Options{})
+				return errors.Join(aerr, p.Revoke(ctx))
+			})
+			named := slices.ContainsFunc(rep.Dangers, func(l string) bool { return strings.Contains(l, c.danger(r)) })
+			h := r.held()
+			landed := err == nil && h.applied == hash(next) && !h.staged && r.listed(revoked)
+			if c.stop != "" {
+				landed = errors.Is(err, errFailed) && h.applied == hash(d.wider) && h.staged
+			}
+			if !landed || !named {
+				t.Fatalf("the run: %v, host %+v, revoked listed %v, dangers %q; want %s applied with nothing staged and the revocation live, or staged over %s when the run stops at %q, and a line naming %q",
+					err, h, r.listed(revoked), rep.Dangers, hash(next), hash(d.wider), c.stop, c.danger(r))
+			}
+			r.renameFail, r.fail = "", ""
+			if c.repair != nil {
+				c.repair(r)
+			}
+			r.shift(time.Hour+time.Second, time.Hour+time.Second)
+			_, rep, err = r.apply(Options{})
+			if h := r.held(); err != nil || h.applied != hash(next) || h.record || h.confirmed || len(rep.Refused) != 0 {
+				t.Errorf("the run past the window: %v, host %+v, refused %v; want %s kept with no record and nothing reverted", err, h, rep.Refused, hash(next))
+			}
+		})
+	}
+}
+
+func TestAWideningInARunThatCouldNotSetItsRecordAsideHoldsOffTheNarrowingAfterIt(t *testing.T) {
+	r := newRig(t)
+	d := r.armed(time.Hour)
+	must(t, os.WriteFile(filepath.Join(r.stateDir, revert.RecordName), []byte("not a record"), 0o600))
+	r.renameFail = state.ConfirmedName
+	narrowing := r.doc(4, hash(d.wider2), nil, "ops")
+	p := r.pipeline()
+	var out Outcome
+	_, err := p.Run(t.Context(), Trigger{}, func(ctx context.Context) error {
+		if _, err := p.Apply(ctx, d.wider2, Options{ConfirmWithin: time.Hour}); err != nil {
+			return err
+		}
+		var err error
+		out, err = p.Apply(ctx, narrowing, Options{})
+		return err
+	})
+	if h := r.held(); err != nil || h.applied != hash(d.wider2) || !h.record || !errors.Is(out.Verdict.Reason, ErrConfirmWaits) {
+		t.Errorf("the run: %v, host %+v, narrowing %+v; want %s applied under its own record and the narrowing Deferred with ErrConfirmWaits",
+			err, h, out.Verdict, hash(d.wider2))
 	}
 }
 

@@ -89,6 +89,7 @@ func TestOwnerCapsAreTheFormatCapsAndTheLargestLegalMessagesFit(t *testing.T) {
 		{"SignUp", commonv1.SignUpWireMax, 0, worstSignUp(t), false},
 		{"RegisterNotifications", 0, 0, nil, false},
 		{"UnregisterNotifications", 0, 0, nil, false},
+		{"ListAuditRows", 0, 0, worstAuditPage(t), true},
 	}
 	if want := svc.Methods().Len(); len(tests) != want {
 		t.Fatalf("the table has %d methods and OwnerService has %d", len(tests), want)
@@ -170,6 +171,19 @@ func TestEventLenBoundsTheJSON(t *testing.T) {
 	}
 }
 
+func TestAuditRowLenBoundsTheJSON(t *testing.T) {
+	for _, n := range []int{1, 128 << 10} {
+		row := make([]byte, n)
+		b, err := protojson.Marshal(&ownerv1.ListAuditRowsResponse{Rows: [][]byte{row}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := ownerv1.AuditRowLen(row); got < len(b) {
+			t.Errorf("AuditRowLen of %d bytes is %d, below the %d bytes of its JSON", n, got, len(b))
+		}
+	}
+}
+
 func TestReportLenBoundsTheJSON(t *testing.T) {
 	r := worstStoredReport(commonv1.MaxLoginsDocBytes)
 	b, err := protojson.Marshal(r)
@@ -235,16 +249,7 @@ func worstSignUp(t testing.TB) *ownerv1.SignUpRequest {
 	t.Helper()
 	lines := make([]string, 24)
 	for i := range lines {
-		pub, _, err := ed25519.GenerateKey(rand.Reader)
-		if err != nil {
-			t.Fatal(err)
-		}
-		k, err := ssh.NewPublicKey(pub)
-		if err != nil {
-			t.Fatal(err)
-		}
-		line := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(k))) + " "
-		lines[i] = line + strings.Repeat(`\`, names.MaxKeyLine-len(line))
+		lines[i] = worstKeyLine(t)
 	}
 	return &ownerv1.SignUpRequest{
 		Code:         strings.Repeat("A", 43),
@@ -254,6 +259,33 @@ func worstSignUp(t testing.TB) *ownerv1.SignUpRequest {
 		ReadKeys:     lines[16:20],
 		RecoveryKeys: lines[20:],
 		Sigs:         slices.Repeat([][]byte{make([]byte, commonv1.MaxSigBytes)}, 16),
+	}
+}
+
+func worstKeyLine(t testing.TB) string {
+	t.Helper()
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k, err := ssh.NewPublicKey(pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(k))) + " "
+	return line + strings.Repeat(`\`, names.MaxKeyLine-len(line))
+}
+
+func worstAuditPage(t testing.TB) *ownerv1.ListAuditRowsResponse {
+	t.Helper()
+	const maxRow = 128 << 10
+	rows := slices.Repeat([][]byte{make([]byte, maxRow)}, 4)
+	left := ownerv1.MaxAuditPage - 4*ownerv1.AuditRowLen(rows[0]) - ownerv1.AuditRowLen(nil)
+	rows = append(rows, make([]byte, left/4*3))
+	return &ownerv1.ListAuditRowsResponse{
+		Head:     &ownerv1.AuditHead{Payload: make([]byte, 256), Sig: make([]byte, commonv1.MaxSigBytes), Key: worstKeyLine(t)},
+		FirstSeq: canon.MaxSafeInt,
+		Rows:     rows,
 	}
 }
 

@@ -423,7 +423,7 @@ A head may have expired, because the walk does not read a version's expiry and a
 
 ## Lookups
 
-Five lookups answer the questions that the coordinator, the CA, the signers and, from v0.2, the approver ask of a parsed document. Every consumer MUST apply them as written here, so that no 2 consumers disagree about a request. They read the document and the arguments and nothing else. (no vector: lookups over a parsed document, which the corpus does not hold; pkg/policydoc's lookup tests cover them)
+Six lookups answer the questions that the coordinator, the CA, the signers and, from v0.2, the approver and the owner's device ask of a parsed document. Every consumer MUST apply them as written here, so that no 2 consumers disagree about a request. They read the document and the arguments and nothing else. (no vector: lookups over a parsed document, which the corpus does not hold; pkg/policydoc's lookup tests cover them)
 
 ### Which servers a target covers
 
@@ -449,6 +449,10 @@ An ask names an agent, a server, an account, a command that is empty when there 
 3. The document satisfies rule 15 of "Rules a document satisfies on its own". A reader has applied it already, and the CA applies it again because a vendor-held CA that signed root would undo the rule, whatever that reader missed.
 
 (no vector: a lookup over a parsed document, which the corpus does not hold; pkg/policydoc's lookup tests cover each check)
+
+### Which accounts the routine CA may issue for
+
+An agent, a server and an account are covered when some command, the empty one included, makes rule 1 of "What the routine CA may issue" hold for an ask with that agent, server, account and command. An owner's device reads this from v0.2 to judge a login, whose login object names no command (`auditlog.md`, step 4 of "The login check"). (no vector: a lookup over a parsed document, which the corpus does not hold)
 
 ### What a delegate may sign
 

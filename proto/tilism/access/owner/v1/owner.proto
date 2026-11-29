@@ -173,6 +173,13 @@ service OwnerService {
   // not the key held one. A call whose ts is not above the key's last applied call changes nothing. It writes, so it has
   // no idempotency level.
   rpc UnregisterNotifications(UnregisterNotificationsRequest) returns (UnregisterNotificationsResponse) {}
+  // ListAuditRows pages through the rows of the tenant's activity log by seq, each as its canonical bytes, with the
+  // signed head of the newest row that committed before the call (auditlog.md). An owner's device checks the log from
+  // them, so the coordinator's word on a row is advisory until the device has checked it. A tenant whose log has no row
+  // is not_found, because a head needs a row.
+  rpc ListAuditRows(ListAuditRowsRequest) returns (ListAuditRowsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
 }
 
 // UploadVerdict is the coordinator's decision on 1 uploaded document or record.
@@ -914,3 +921,36 @@ message UnregisterNotificationsRequest {
 }
 
 message UnregisterNotificationsResponse {}
+
+message ListAuditRowsRequest {
+  // from_seq is the seq of the first row of the page, from 0 to 2^53-1. 0 means the oldest row that the coordinator
+  // holds. A request that sets since_ts sets no from_seq.
+  uint64 from_seq = 1;
+  // since_ts starts the page at the first row whose ts is at least this, in UTC microseconds, from 1 to 2^53-1. It is
+  // absent when from_seq says where the page starts.
+  optional uint64 since_ts = 2;
+  // limit is the most rows in the page, 1 to 1,000.
+  uint32 limit = 3;
+}
+
+// AuditHead is a signed head of auditlog.md and the key line that signed it, which the head names beside its payload,
+// outside the signed bytes ("The signed head" there).
+message AuditHead {
+  // payload is the head's payload exactly as signed, 1 to 256 bytes. The largest head is 168 bytes.
+  bytes payload = 1;
+  // sig is the armored SSHSIG over payload in the namespace tlmaccess-audit-head, 1 to 4,096 bytes.
+  bytes sig = 2;
+  // key is the key line of the audit-head key that made sig, 1 of GetCoordinatorKeysResponse.audit_head_keys.
+  string key = 3;
+}
+
+message ListAuditRowsResponse {
+  // head is the head of the newest row that committed before the request.
+  AuditHead head = 1;
+  // first_seq is the seq of the oldest row that the coordinator holds, from 1 to 2^53-1.
+  uint64 first_seq = 2;
+  // rows are the rows of the page, each its canonical bytes, in ascending seq, at most 1,000. Each is 1 to 131,072
+  // bytes, and their lengths by ownerv1.AuditRowLen total at most 786,432, which the coordinator stops before. The
+  // list may be empty.
+  repeated bytes rows = 3;
+}

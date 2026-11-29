@@ -183,7 +183,6 @@ func TestAnOwnersRevertMarksTheRecordThatTheSettleLeft(t *testing.T) {
 	must(t, err)
 	window, _, err := r.pipeline().guard.Read(t.Context())
 	must(t, err)
-	r.clock = r.clock.Add(10 * time.Minute)
 	r.crash = "armed"
 	if _, _, err := r.apply(Options{ConfirmWithin: time.Hour}, d.wider2); !errors.As(err, &errKilled{}) {
 		t.Fatalf("the second widening: %v; want it killed after its arm", err)
@@ -194,8 +193,8 @@ func TestAnOwnersRevertMarksTheRecordThatTheSettleLeft(t *testing.T) {
 	}
 	r.crash = ""
 	rec, held, err := r.pipeline().guard.Read(t.Context())
-	if err != nil || !held || rec.ID != window.ID || !rec.Reverting || !slices.Equal(rec.Unconfirmed, window.Unconfirmed) {
-		t.Errorf("the record after the cut revert: %+v, held %v, %v; want the window's %s, marked as reverting, over %v", rec, held, err, window.ID, window.Unconfirmed)
+	if err != nil || !held || rec.ID != window.ID || !rec.Due || !slices.Equal(rec.Unconfirmed, window.Unconfirmed) {
+		t.Errorf("the record after the cut revert: %+v, held %v, %v; want the window's %s, marked Due, over %v", rec, held, err, window.ID, window.Unconfirmed)
 	}
 }
 

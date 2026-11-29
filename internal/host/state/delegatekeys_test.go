@@ -124,7 +124,7 @@ func TestPruneKeepsEveryKeyWhenItCannotReadWhatNamesThem(t *testing.T) {
 		damage func(e *env)
 	}{
 		{"an applied.json that does not verify", func(e *env) { e.write(appliedName, []byte("not a document")) }},
-		{"a confirmed.json that does not verify", func(e *env) { e.write(confirmedName, []byte("not a document")) }},
+		{"a confirmed.json that does not verify", func(e *env) { e.write(ConfirmedName, []byte("not a document")) }},
 		{"a delegate-keys.json that is not a key set", func(e *env) { e.write(delegateKeysName, []byte("not a key set")) }},
 	} {
 		t.Run(c.name, func(t *testing.T) {

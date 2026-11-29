@@ -66,7 +66,7 @@ func NewPipeline(p Parts, store *state.Store, v sigdoc.Verifier) (*apply.Pipelin
 		HostKey:    hostKey,
 		RootReach:  rootreach.Env{Runner: p.Run, Root: "/", Family: p.Family, Sources: p.Platform.RootSources()},
 		Processes:  p.Platform.Processes(), Logins: report.Reader{Log: p.Platform.LoginLog(), Run: p.Run}, Killer: p.Run,
-		Clock: time.Now, Family: p.Family, Accounts: host,
+		Clock: time.Now, Boot: p.Platform.Boot, Family: p.Family, Accounts: host,
 		TPM: p.TPM, Etc: p.Etc,
 		LiveKRL: func(ctx context.Context, keys [][]byte) ([]bool, error) {
 			return queryLiveKRL(ctx, gens, p.Run, p.StateDir, keys)

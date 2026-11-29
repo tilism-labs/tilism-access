@@ -19,7 +19,7 @@ The specification covers the grants document that a server applies, the revocati
 | `policydoc.md` | The policy document, its chain and quorum, and the lookups every reader of it shares. |
 | `readauth.md` | The read token and the call token: their header, document, checks, namespaces and replay rules. |
 | `signin.md` | The 3 things an owner's device signs for sign-in: the console sign-in token with its challenge, the sign-in method change document and the sign-up claims, and the checks the coordinator makes of each. |
-| `auditlog.md` | The rows of a tenant's activity log, their hash chain, and the cleartext members that a reader can check. |
+| `auditlog.md` | The rows of a tenant's activity log, their hash chain, the signed head, the cleartext members that a reader can check, and what an owner's device checks of them. |
 | `proto.md` | The open protobuf schema, its size caps and validation, and what the Connect wire layer enforces. |
 | `push.md` | The owner's push of grants documents and revocation records to a host over ssh, the envelope of each line, what the host does with it, and its answer. |
 | `notify.md` | The notifications that tell an owner's phone through APNs that a request is waiting: the registration of the device's APNs token, when it ends, when and how the coordinator sends, the payload, and what the device does with it. |

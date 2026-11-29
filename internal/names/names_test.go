@@ -23,6 +23,7 @@ func TestNameGrammarsRefuseWhatSshdOrSudoReadAsSyntax(t *testing.T) {
 		{"a host name whose last label is all digits", ValidHost, "10.0.0.01", false},
 		{"a host name of digits only", ValidHost, "167772161", false},
 		{"a host name whose last label starts with 0X", ValidHost, "0X0A000001", false},
+		{"a host name whose last label is digits and then a letter", ValidHost, "web.1a", true},
 		{"a host name whose first label starts with 0x", ValidHost, "0xa.example", true},
 		{"a lower-case host name", ValidLowerHost, "s2.example.com", true},
 		{"a host name with an upper-case letter", ValidLowerHost, "S2", false},

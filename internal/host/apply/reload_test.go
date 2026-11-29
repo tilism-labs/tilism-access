@@ -176,12 +176,13 @@ func TestAWideningThatHealRendersAgainWhileItsProbeWaitsIsProbed(t *testing.T) {
 
 func TestAChangeThatWaitsForItsProbeHoldsNoRevocationAndEndsAtItsBound(t *testing.T) {
 	for _, c := range []struct {
-		name  string
-		shift time.Duration
+		name       string
+		wall, boot time.Duration
+		reverted   bool
 	}{
-		{"a revocation record while the widening waits", 0},
-		{"a run at the bound", probeBound},
-		{"a run whose clock was set back past the swap", -probeBound},
+		{"a revocation record while the widening waits", 0, 0, false},
+		{"a run at the bound", probeBound, probeBound, true},
+		{"a wall clock set back while the boot clock passed the bound", -299 * time.Second, probeBound + time.Second, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t)
@@ -195,14 +196,14 @@ func TestAChangeThatWaitsForItsProbeHoldsNoRevocationAndEndsAtItsBound(t *testin
 			revoked := signer(t, "revoked").PublicKey()
 			r.keep(bundle.Revocation{TS: 1, Add: bundle.NewList(bundle.Target{Key: line(revoked)})}, r.admin)
 			narrower := r.doc(3, hash(d.wider), nil, "ops")
-			r.clock = r.clock.Add(c.shift)
+			r.shift(c.wall, c.boot)
 			p := r.pipeline()
 			rep, err := p.Run(t.Context(), Trigger{}, func(ctx context.Context) error {
 				_, aerr := p.Apply(ctx, narrower, Options{})
 				return errors.Join(aerr, p.Revoke(ctx))
 			})
 			h := r.held()
-			if c.shift != 0 {
+			if c.reverted {
 				if err != nil || h.applied != hash(d.first) || h.record || !slices.Equal(rep.Refused, []string{hash(d.wider)}) || !slices.Contains(h.replaced, hash(d.wider)) ||
 					strings.Contains(h.keys, "qa@s1") || !r.listed(revoked) {
 					t.Errorf("the run at the bound: %v, host %+v, refused %v, revoked listed %v; want the widening reverted as refused and the revocation live", err, h, rep.Refused, r.listed(revoked))

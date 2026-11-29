@@ -208,6 +208,46 @@ func TestRoutineAllowsHoldsAnAskToARoutineOrEnvelopeGrant(t *testing.T) {
 	}
 }
 
+func TestRoutineCoversAsksRule1WithAnyCommand(t *testing.T) {
+	for _, row := range []struct {
+		name                 string
+		edit                 func(d *Doc)
+		agent, host, account string
+		want                 bool
+	}{
+		{"a routine grant that names a command", nil, "agent-m", "s1", "logs", true},
+		{"a routine grant on a host with a root account", func(d *Doc) {
+			h, _ := d.Hosts.Get("s2")
+			h.RootAccount = "admin"
+			d.Hosts = put(d.Hosts, "s2", h)
+		}, "agent-m", "s2", "logs", true},
+		{"an envelope grant of root beside an approval grant of root", nil, "agent-m", "s2", "root", true},
+		{"an envelope grant on a host with a root account", func(d *Doc) {
+			h, _ := d.Hosts.Get("s2")
+			h.RootAccount = "admin"
+			d.Hosts = put(d.Hosts, "s2", h)
+		}, "agent-m", "s2", "root", false},
+		{"an approval grant of the account that hides the routine grant", func(d *Doc) {
+			d.Grants = withItem(d.Grants, Grant{Who: "agent-m", As: "logs", On: "tag:web", Approval: "required", Max: 1800})
+		}, "agent-m", "s1", "logs", false},
+		{"an account that no grant of the agent names", nil, "agent-m", "s1", "deploy", false},
+		{"a host that the document lacks", nil, "agent-m", "s9", "logs", false},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			d := baseDoc()
+			h, _ := d.Hosts.Get("s2")
+			h.RootAccount = ""
+			d.Hosts = put(d.Hosts, "s2", h)
+			if row.edit != nil {
+				row.edit(&d)
+			}
+			if got := RoutineCovers(d, row.agent, row.host, row.account); got != row.want {
+				t.Errorf("RoutineCovers = %v; want %v", got, row.want)
+			}
+		})
+	}
+}
+
 func TestDelegateAllowsHoldsACertificateToTheScope(t *testing.T) {
 	for _, row := range []struct {
 		name    string
