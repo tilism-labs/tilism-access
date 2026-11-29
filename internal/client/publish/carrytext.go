@@ -67,8 +67,7 @@ type carryText struct {
 }
 
 // text is the [carryText] of the carry, and none for a nil carry; an error ends the publish before any line is shown. An item
-// is headlined unless a signed record carries its target, and while the keep is off ([Publisher.keepsCarry]) every lapse is
-// headlined.
+// is headlined unless a signed record carries its target, and until the owner answers, every offered item is kept.
 func (c *carry) text(head policydoc.Doc) (carryText, error) {
 	if c == nil {
 		return carryText{}, nil

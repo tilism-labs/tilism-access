@@ -475,8 +475,9 @@ so the form asks no y/N and needs no terminal, at version 1 and above it. The ru
 and compiles policy.yaml as `tilism publish` does, and it signs and sends nothing that `tilism publish` would not. `--change
 ID` comes only with `--json`, `--republish` beside `--json` is the renewal of the head (below) and never comes with
 `--change`, and `--policy-life` is the terminal's, and so is `--drop-refused-records`, which asks the owner to confirm, so a
-run that gives either beside `--json`, or `--republish` with `--change`, is exit 2. The terminal's forms stay `tilism publish` and `tilism publish --republish`. Everything in this section is from
-the build of `tilism publish --json` (#1188).
+run that gives either beside `--json`, or `--republish` with `--change`, is exit 2. The terminal's forms stay
+`tilism publish` and `tilism publish --republish`. Everything in this section is from the build of `tilism publish --json`
+(#1188).
 
 A staged change is 1 of the following, each of which waits for the next publish, and the run finds them in the owner
 state, policy.yaml and the verified head before it signs anything of this publish. Its `change_id` is computed from what the state

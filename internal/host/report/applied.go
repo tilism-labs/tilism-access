@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/names"
@@ -13,11 +14,12 @@ import (
 )
 
 const (
-	kindRender   = "render"
-	kindInbox    = "inbox"
-	kindLogin    = "login"
-	kindMore     = "more"
-	kindRejected = "rejected"
+	kindRender      = "render"
+	kindInbox       = "inbox"
+	kindLogin       = "login"
+	kindLoginBehind = "login-behind"
+	kindMore        = "more"
+	kindRejected    = "rejected"
 
 	kindDenialOff     = "network-denial-off"
 	kindDenialUnknown = "network-denial-unknown"
@@ -26,6 +28,13 @@ const (
 // capNetworkDenied is the cap that says that the kernel denied apply the network for the run that built the report. A
 // report has it or a notice of a `network-denial-` kind, never both and never neither.
 const capNetworkDenied = "network-denied"
+
+const (
+	// maxLoginNotices is the most notices that a login step gives a report. Every report keeps room for them, so that a
+	// reissue can put its own in place of the ones that it copies.
+	maxLoginNotices = 2
+	loginBehindSecs = uint64(time.Hour / time.Second)
+)
 
 // Denial is what a run's probe found of the kernel's network denial for apply. The zero value is DenialUnknown, so that a
 // caller that sets nothing gets the notice and never the cap.
@@ -82,7 +91,7 @@ type Applied struct {
 	// InboxLeft and InboxUnread are the counts of the last [spool.Result]: entries that could not be removed, and files
 	// removed unread over the run's caps.
 	InboxLeft, InboxUnread int
-	LoginsLost             int
+	Logins                 LoginRun
 	Denial                 Denial
 	DenialErr              error
 }
@@ -91,6 +100,11 @@ type Applied struct {
 // decoder, so that apply never signs a report that the coordinator would refuse for its form. A key.pub that the format
 // refuses gives [ErrFetcherKey].
 func BuildApplied(in Applied, nonce string, ts uint64) ([]byte, error) {
+	r := withLogins(in.report(nonce, ts), in.Logins)
+	return encodeApplied(&r)
+}
+
+func (in Applied) report(nonce string, ts uint64) hostreport.AppliedReport {
 	r := hostreport.AppliedReport{
 		Build:           in.Build,
 		Caps:            bundle.NewList(in.caps()...),
@@ -112,7 +126,7 @@ func BuildApplied(in Applied, nonce string, ts uint64) ([]byte, error) {
 	if j := in.named(); j != nil {
 		r.Rejected = hostreport.Rejection{Hash: j.Hash, Text: names.Plain(errText(j.Why), hostreport.MaxRejectedText), Version: j.Version}
 	}
-	return encodeApplied(&r)
+	return r
 }
 
 // caps are the host's caps, with network-denied added only when the probe proved the denial.
@@ -121,6 +135,61 @@ func (in Applied) caps() []string {
 		return in.Caps
 	}
 	return append(slices.Clone(in.Caps), capNetworkDenied)
+}
+
+// withLogins is r with the cap login-proof, login_seq and the login notices of run, in place of any that r had, and is
+// the 1 place that gives the cap. The cap and login_seq go together, and only when run proves the log, so that every
+// unknown is the cap's absence.
+func withLogins(r hostreport.AppliedReport, run LoginRun) hostreport.AppliedReport {
+	caps := without(r.Caps, func(c string) bool { return c == hostreport.CapLoginProof })
+	refused := without(r.Refused, func(f hostreport.Refusal) bool { return f.Kind == kindLogin || f.Kind == kindLoginBehind })
+	r.LoginSeq = 0
+	if run.proves(r.TS) {
+		caps, r.LoginSeq = append(caps, hostreport.CapLoginProof), run.Seq
+	}
+	r.Caps, r.Refused = bundle.NewList(caps...), bundle.NewList(append(refused, run.notices(r.TS)...)...)
+	return r
+}
+
+func without[T any](l bundle.List[T], drop func(T) bool) []T {
+	var out []T
+	for _, v := range l.All() {
+		if !drop(v) {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// proves is whether a report at ts may have the cap login-proof: the step read a log that proves a login, with no
+// failure, and its reader is not behind. A loss does not take the cap away, because the login reports count it in their
+// lost.
+func (run LoginRun) proves(ts uint64) bool {
+	return run.Err == nil && run.Read && run.Proof && !run.behind(ts)
+}
+
+// behind is whether the reader stopped with more to read at a line more than 1 hour before ts, so that the login
+// reports may lack lines. A full batch with no line that could be dated is behind.
+func (run LoginRun) behind(ts uint64) bool {
+	return run.Full && uint64(max(run.Last, 0))/1e6+loginBehindSecs < ts
+}
+
+// notices are the notices of the login step at ts, at most maxLoginNotices. A failure is told whatever the source,
+// since a reader that fails is not a quiet host.
+func (run LoginRun) notices(ts uint64) []hostreport.Refusal {
+	var out []hostreport.Refusal
+	if run.Unshown > 0 {
+		out = append(out, hostreport.Refusal{Kind: kindLogin, Text: fmt.Sprintf(
+			"the login log lost %d lines or spans that no report carries (a user name or key ID outside the format, a certificate login that sshd cut short, a time that cannot be read, a line over 1 MiB, or a log or a cursor that was rotated, truncated, replaced or lost, which counts as 1)", run.Unshown)})
+	}
+	switch {
+	case run.Err != nil:
+		out = append(out, hostreport.Refusal{Kind: kindLogin, Text: names.Plain(fmt.Sprintf(
+			"the login log was not read to its end by this run, so the login reports may lack its newest lines: %s", errText(run.Err)), hostreport.MaxRefusedText)})
+	case run.behind(ts):
+		out = append(out, hostreport.Refusal{Kind: kindLoginBehind, Text: "the reader of the login log is more than 1 hour behind this report, so the login reports may lack lines that the log holds"})
+	}
+	return out
 }
 
 func (in Applied) named() *Rejected {
@@ -175,8 +244,8 @@ func errText(err error) string {
 	return err.Error()
 }
 
-// counted are the notices of what a run lost or could not clean up, and of a denial that is not proven, which the owner
-// has to hear of. Each is a line of its own, and there are at most 4.
+// counted are the notices of what a run could not clean up, and of a denial that is not proven, which the owner has to
+// hear of. Each is a line of its own, and there are at most 3.
 func (in Applied) counted() []hostreport.Refusal {
 	var out []hostreport.Refusal
 	if in.InboxLeft > 0 {
@@ -186,10 +255,6 @@ func (in Applied) counted() []hostreport.Refusal {
 	if in.InboxUnread > 0 {
 		out = append(out, hostreport.Refusal{Kind: kindInbox, Text: fmt.Sprintf(
 			"%d inbox files were removed unread, over the files or bytes that one run reads", in.InboxUnread)})
-	}
-	if in.LoginsLost > 0 {
-		out = append(out, hostreport.Refusal{Kind: kindLogin, Text: fmt.Sprintf(
-			"%d login log lines are not in a report (a user name or key ID outside the format, a time that cannot be read, a line over 1 MiB, or a log that was rotated or truncated, which counts as 1)", in.LoginsLost)})
 	}
 	if n, ok := in.denialNotice(); ok {
 		out = append(out, n)
@@ -215,10 +280,11 @@ func (in Applied) denialNotice() (hostreport.Refusal, bool) {
 		"tlmaccess-apply on %s could not tell whether kernel network denial is in force (%s); code guards only", in.Host, errText(in.DenialErr)), hostreport.MaxRefusedText)}, true
 }
 
-// notices are the refusal lines of the report. The first lines and the counted lines always have their place, and what
-// the render left out fills the rest, with a last line that says how many did not fit.
+// notices are the refusal lines of the report but the login step's. The first lines, the counted lines and room for
+// maxLoginNotices always have their place, and what the render left out fills the rest, with a last line that says how
+// many did not fit.
 func notices(first []hostreport.Refusal, dangers []string, counted []hostreport.Refusal) []hostreport.Refusal {
-	room := hostreport.MaxRefusals - len(first) - len(counted)
+	room := hostreport.MaxRefusals - len(first) - len(counted) - maxLoginNotices
 	out := make([]hostreport.Refusal, 0, hostreport.MaxRefusals)
 	out = append(out, first...)
 	for i, d := range dangers {

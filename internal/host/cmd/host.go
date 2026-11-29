@@ -134,21 +134,28 @@ func (h *host) report(ctx context.Context, key ssh.Signer, now time.Time) error 
 	if err != nil {
 		return err
 	}
-	if applied {
-		if !had || last.Host != en.Server || last.Hash != doc.Hash() {
-			return errNoReissue
+	if applied && (!had || last.Host != en.Server || last.Hash != doc.Hash()) {
+		return errNoReissue
+	}
+	return h.publish(ctx, seal(key), now, func(pub report.Publisher, logins report.LoginRun) error {
+		if applied {
+			if err := pub.Reissue(last, logins, fetcher, now); err != nil {
+				return err
+			}
+			h.reported(ctx, logins)
+			return nil
 		}
-		return h.publish(ctx, key, func(pub report.Publisher) error { return pub.Reissue(last, fetcher, now) })
-	}
-	mark, err := report.AdvanceMark(ctx, h.store, now, bundle.Grants{})
-	if err != nil {
-		return err
-	}
-	return h.fresh(ctx, key, apply.Report{}, mark, now)
+		mark, err := report.AdvanceMark(ctx, h.store, now, bundle.Grants{})
+		if err != nil {
+			return err
+		}
+		return h.fresh(ctx, pub, apply.Report{}, logins, mark, now)
+	})
 }
 
-// fresh writes the applied report that state/ and rep describe at the time mark mark. The caller holds the state lock.
-func (h *host) fresh(ctx context.Context, key ssh.Signer, rep apply.Report, mark uint64, now time.Time) error {
+// fresh writes with pub the applied report that state/, rep and logins describe at the time mark mark. The caller holds
+// the state lock and is inside publish.
+func (h *host) fresh(ctx context.Context, pub report.Publisher, rep apply.Report, logins report.LoginRun, mark uint64, now time.Time) error {
 	en, err := h.store.Enrolment(ctx)
 	if err != nil {
 		return err
@@ -162,7 +169,7 @@ func (h *host) fresh(ctx context.Context, key ssh.Signer, rep apply.Report, mark
 		return err
 	}
 	in := report.Applied{Host: en.Server, Build: h.e.Build, Mark: mark, FetcherKey: fetcher, Rejected: rep.Rejected,
-		Dangers: rep.Dangers, InboxLeft: rep.Pulled.Inbox.Left, InboxUnread: rep.Pulled.Inbox.Unread,
+		Dangers: rep.Dangers, InboxLeft: rep.Pulled.Inbox.Left, InboxUnread: rep.Pulled.Inbox.Unread, Logins: logins,
 		Denial: h.denial, DenialErr: h.denialErr}
 	var g bundle.Grants
 	// A record that arrives before a document applies is Deferred and never kept, so a host that has applied none has a
@@ -189,12 +196,19 @@ func (h *host) fresh(ctx context.Context, key ssh.Signer, rep apply.Report, mark
 	}
 	// The record copies that a push left pending are released only once a report that covers them is sealed, since a copy
 	// that went out before the report of the document that admitted its signer would be refused for good.
-	return h.publish(ctx, key, func(pub report.Publisher) error {
-		if err := pub.Applied(in, now); err != nil {
-			return err
-		}
-		return h.spool.ReleaseRecords()
-	})
+	if err := pub.Applied(in, now); err != nil {
+		return err
+	}
+	h.reported(ctx, in.Logins)
+	return h.spool.ReleaseRecords()
+}
+
+// reported spends the losses that the login notice of logins showed, once an applied report with that notice is durable
+// ([report.Reported]). A failure is only told: the losses stay counted, and the next report shows them again.
+func (h *host) reported(ctx context.Context, logins report.LoginRun) {
+	if err := report.Reported(ctx, h.store, logins); err != nil {
+		note(h.e, "the login state still counts %d login log losses that this report showed, so the next report shows them again: %v", logins.Unshown, err)
+	}
 }
 
 // kept is the rejection that every report names while the host is rolled back, or nil when none was kept or the applied
@@ -207,13 +221,34 @@ func (h *host) kept(ctx context.Context, applied uint64) (*report.Rejected, erro
 	return report.KeptRejection(hash, version), nil
 }
 
-func (h *host) publish(ctx context.Context, key ssh.Signer, write func(report.Publisher) error) error {
+// publish runs the login step and then write under the outbox's report lock, so that every applied report follows a
+// read of the login log and no other writer takes a login report's number. A failed login step does not stop write,
+// because a failed read never blocks narrowing.
+func (h *host) publish(ctx context.Context, sealer report.Seal, now time.Time, write func(report.Publisher, report.LoginRun) error) error {
 	unlock, err := h.spool.LockReports(ctx)
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	return write(report.Publisher{Out: h.spool, Seal: seal(key)})
+	pub := report.Publisher{Out: h.spool, Seal: sealer}
+	logins := h.logins(ctx, pub, now)
+	if logins.Err != nil {
+		noteDanger(h.e, "the login log is not reported by this run, and the next report tries again: %v", logins.Err)
+	}
+	return write(pub, logins)
+}
+
+func (h *host) logins(ctx context.Context, pub report.Publisher, now time.Time) report.LoginRun {
+	en, err := h.store.Enrolment(ctx)
+	if err != nil {
+		return report.LoginRun{Err: err}
+	}
+	facts, err := h.e.Facts()
+	if err != nil {
+		return report.LoginRun{Err: err}
+	}
+	step := report.LoginStep{State: h.store, Outbox: h.spool, Pub: pub, Log: facts.Logins, Clock: h.e.Clock}
+	return step.Run(ctx, en.Server, now)
 }
 
 // last is the newest applied report in the outbox, and false when there is none. A report that does not decode is none,

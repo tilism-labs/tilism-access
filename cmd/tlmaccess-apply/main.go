@@ -142,5 +142,5 @@ func facts(run *runner.Host) (cmd.Facts, error) {
 		return cmd.Facts{}, err
 	}
 	p := sel.Platform
-	return cmd.Facts{HostPub: p.Profile().HostPub, Systemd: p.Init() == platform.InitSystemd}, nil
+	return cmd.Facts{HostPub: p.Profile().HostPub, Systemd: p.Init() == platform.InitSystemd, Logins: cmd.LoginReader(p, run)}, nil
 }

@@ -3,11 +3,13 @@
 package report
 
 import (
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/pkg/hostreport"
 )
 
@@ -52,7 +54,7 @@ func TestReissueKeepsTheMarkAndDigestAndRenewsOnlyTheNonceTsAndFetcherKey(t *tes
 		t.Fatal(err)
 	}
 	out := &fakeOutbox{nextTS: 1_700_000_201}
-	if err := (Publisher{out, sealer}).Reissue(last, []byte(newKey), time.Unix(1_700_000_200, 0)); err != nil {
+	if err := (Publisher{out, sealer}).Reissue(last, LoginRun{}, []byte(newKey), time.Unix(1_700_000_200, 0)); err != nil {
 		t.Fatal(err)
 	}
 	payload, ok := cutNamespace(out.applied, hostreport.NamespaceApplied)
@@ -67,5 +69,30 @@ func TestReissueKeepsTheMarkAndDigestAndRenewsOnlyTheNonceTsAndFetcherKey(t *tes
 	want.FetcherKey, want.Nonce, want.TS = strings.TrimSuffix(newKey, "\n"), out.nonce, 1_700_000_201
 	if got.Nonce == last.Nonce || !reflect.DeepEqual(got, want) {
 		t.Errorf("reissued report = %+v\nwant %+v, with a nonce other than %q", got, want, last.Nonce)
+	}
+}
+
+// A reissue carries its own login step, here a read that failed, and never the login-proof cap of the run that it
+// copies.
+func TestAReissueCarriesItsOwnLoginStepAndNotTheOneItCopies(t *testing.T) {
+	in := baseApplied(t)
+	in.Logins = LoginRun{Seq: 3, Read: true, Proof: true}
+	raw, err := BuildApplied(in, testNonce, 1_700_000_100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last, err := hostreport.DecodeApplied(raw)
+	if err != nil || !canon.ListHas(last.Caps, hostreport.CapLoginProof) {
+		t.Fatalf("the report to reissue has caps %v (%v); want login-proof among them", last.Caps, err)
+	}
+	out := &fakeOutbox{nextTS: 1_700_000_201}
+	if err := (Publisher{out, sealer}).Reissue(last, LoginRun{Err: errors.New("exit status 1")}, []byte(testSyncKey), time.Unix(1_700_000_200, 0)); err != nil {
+		t.Fatal(err)
+	}
+	payload, _ := cutNamespace(out.applied, hostreport.NamespaceApplied)
+	got, err := hostreport.DecodeApplied(payload)
+	if err != nil || canon.ListHas(got.Caps, hostreport.CapLoginProof) || got.LoginSeq != 0 || loginNotice(got) != kindLogin {
+		t.Errorf("the reissue has caps %v, login_seq %d and the login notice %q (%v); want no cap, no login_seq and the failed read told",
+			got.Caps, got.LoginSeq, loginNotice(got), err)
 	}
 }

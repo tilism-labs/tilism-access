@@ -91,9 +91,6 @@ type Publisher struct {
 	report                *appReport
 	retireRecordsOverride int
 	afterClassifyOverride func()
-	// keepsCarry is whether a publish that drops a key that signs records offers the owner to keep what it carries, and signs
-	// the kept items again with the pair. Only a test sets it; off, nothing is signed again and the request carries no entry.
-	keepsCarry bool
 }
 
 func (p Publisher) waiter() coordinator.Waiter {
@@ -614,7 +611,7 @@ func (p Publisher) holdToCap(head policydoc.Doc, c compiled) (compiled, string) 
 	}
 	c.overCap = true
 	if changes.Need(head, c.doc, len(c.grants)) <= 1 {
-		return c, "The grants documents of this policy are too large to keep, so only the policy is kept. If the upload fails, tilism publish sends the policy again, and tilism publish --republish sends the documents after it."
+		return c, grantsNotKept
 	}
 	stuck := unfollowed{}
 	for _, server := range hostNames(c.doc) {
@@ -628,6 +625,10 @@ func (p Publisher) holdToCap(head policydoc.Doc, c compiled) (compiled, string) 
 	}
 	return c, note + " The policy is kept on this device until the others have signed it."
 }
+
+const grantsNotKept = "The grants documents of this policy are too large to keep, so only the policy is kept. If the upload fails, tilism publish sends the policy again, and tilism publish --republish sends the documents after it."
+
+const grantsNotKeptBeside = "The grants documents of this policy are too large to keep beside every revocation offered below. If you keep them all, only the policy is kept, and if the upload fails, tilism publish sends the policy again and tilism publish --republish sends the documents after it."
 
 // ErrChangeWaits is a publish that kept a change and sent nothing, because the change needs more of the head's admin keys
 // than this device signs with, or because another key signed the kept change. `tilism publish` exits 4 for it.

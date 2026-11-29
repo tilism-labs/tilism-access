@@ -81,14 +81,17 @@ func TestBuildAppliedRefusesWhatTheFormatsDecoderRefuses(t *testing.T) {
 }
 
 func TestAppliedReportKeepsToTheDecodersCaps(t *testing.T) {
+	const ts = 1_700_000_100
 	in := baseApplied(t)
 	long := strings.Repeat("\x00é", 1000)
 	for range 20 {
 		in.Dangers = append(in.Dangers, long)
 	}
-	in.InboxLeft, in.InboxUnread, in.LoginsLost, in.Denial = 2, 3, 4, DenialOff
-	in.Rejected = &Rejected{Hash: testHash, Version: 3, Why: errors.New(long)}
-	raw, err := BuildApplied(in, testNonce, 1_700_000_100)
+	in.InboxLeft, in.InboxUnread, in.Denial = 2, 3, DenialOff
+	in.Logins = LoginRun{Read: true, Proof: true, Unshown: 4, Full: true, Last: (ts - 2*3600) * 1e6}
+	in.Rejected = &Rejected{Hash: testHash, Why: errors.New(long)}
+	in.Kept = &Rejected{Hash: testHash, Version: 3, Why: errors.New(long)}
+	raw, err := BuildApplied(in, testNonce, ts)
 	if err != nil {
 		t.Fatalf("BuildApplied: %v", err)
 	}
@@ -100,12 +103,56 @@ func TestAppliedReportKeepsToTheDecodersCaps(t *testing.T) {
 	for _, f := range r.Refused.All() {
 		kinds = append(kinds, f.Kind)
 	}
-	if want := []string{kindRender, kindRender, kindRender, kindMore, kindInbox, kindInbox, kindLogin, kindDenialOff}; !reflect.DeepEqual(kinds, want) {
-		t.Errorf("refusal kinds = %v; want %v, the 4 counted notices kept and 1 line for the dangers that did not fit", kinds, want)
+	if want := []string{kindRejected, kindRender, kindMore, kindInbox, kindInbox, kindDenialOff, kindLogin, kindLoginBehind}; !reflect.DeepEqual(kinds, want) {
+		t.Errorf("refusal kinds = %v; want %v, the first, 3 counted and 2 login notices kept and 1 line for the dangers that did not fit", kinds, want)
 	}
-	if text := r.Refused.At(3).Text; !strings.HasPrefix(text, "17 more") {
-		t.Errorf("the overflow notice says %q; want it to count the 17 dangers that were cut", text)
+	if text := r.Refused.At(2).Text; !strings.HasPrefix(text, "19 more") {
+		t.Errorf("the overflow notice says %q; want it to count the 19 dangers that were cut", text)
 	}
+}
+
+func TestTheLoginCapIsGivenOnlyWhenTheRunReadAProvingLogToWithinAnHour(t *testing.T) {
+	const ts = 1_700_000_100
+	read := LoginRun{Seq: 7, Read: true, Proof: true}
+	for _, c := range []struct {
+		name   string
+		edit   func(*LoginRun)
+		proof  bool
+		notice string
+	}{
+		{"a full read of a proving log that reached a line within the hour gives the cap", func(r *LoginRun) { r.Full, r.Last = true, (ts-3600)*1e6 }, true, ""},
+		{"a read that failed gives a notice", func(r *LoginRun) { r.Err = errors.New("exit status 1") }, false, kindLogin},
+		{"a reader that stopped more than 1 hour behind gives login-behind", func(r *LoginRun) { r.Full, r.Last = true, (ts-3601)*1e6 }, false, kindLoginBehind},
+		{"a lost line gives a notice and keeps the cap", func(r *LoginRun) { r.Unshown = 1 }, true, kindLogin},
+		{"a log that any process can write gives neither", func(r *LoginRun) { r.Proof = false }, false, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			in := baseApplied(t)
+			in.Logins = read
+			c.edit(&in.Logins)
+			raw, err := BuildApplied(in, testNonce, ts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r, err := hostreport.DecodeApplied(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantSeq := map[bool]uint64{true: read.Seq}[c.proof]
+			if got := canon.ListHas(r.Caps, hostreport.CapLoginProof); got != c.proof || r.LoginSeq != wantSeq || loginNotice(r) != c.notice {
+				t.Errorf("the cap is %v with login_seq %d and the login notice %q; want %v, %d and %q", got, r.LoginSeq, loginNotice(r), c.proof, wantSeq, c.notice)
+			}
+		})
+	}
+}
+
+func loginNotice(r hostreport.AppliedReport) string {
+	for _, f := range r.Refused.All() {
+		if f.Kind == kindLogin || f.Kind == kindLoginBehind {
+			return f.Kind
+		}
+	}
+	return ""
 }
 
 func TestAReportHasTheDenialCapOrAnInForceNoticeNeverBothNorNeither(t *testing.T) {

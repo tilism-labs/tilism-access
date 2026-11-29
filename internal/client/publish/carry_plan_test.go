@@ -15,6 +15,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/signer"
 	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
+	"github.com/tilism-labs/tilism-access/internal/sshsigtest"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
@@ -75,7 +76,6 @@ func newCarryWorldDropping(t *testing.T, withDocuments bool, drop string) *carry
 		t.Fatal(err)
 	}
 	dw.admin.In = strings.NewReader("y\ny\n")
-	dw.keepsCarry = true
 	return &carryWorld{dropWorld: dw, mac: mac, lost: lost}
 }
 
@@ -186,6 +186,79 @@ func TestTheCarryPassListsOnlyWhatADroppedKeySigned(t *testing.T) {
 	}
 }
 
+func TestACarryEntryHoldsOnlyTheSignaturesThatVerify(t *testing.T) {
+	t.Parallel()
+	junk := func(t *testing.T, s ssh.Signer) []byte {
+		t.Helper()
+		sig, err := sshsig.Sign(s, bundle.NamespaceRevokeOwner, []byte("not the record"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sig
+	}
+	entry := func(e *commonv1.Entry, sigs ...[]byte) signer.Entry {
+		return signer.Entry{Doc: e.GetObject(), Sigs: sigs}
+	}
+	tests := []struct {
+		name    string
+		records func(t *testing.T, w *carryWorld) []signer.Entry
+	}{
+		{"a listed record with a junk signature that names a kept admin key", func(t *testing.T, w *carryWorld) []signer.Entry {
+			listed := w.ownerRecord(t, nil, w.mac)
+			dropped := listed.Sigs[0]
+			listed.Sigs = append(listed.Sigs, junk(t, w.phone))
+			return []signer.Entry{entry(listed, dropped)}
+		}},
+		{"a listed record that the dropped key's FIDO twin signed before the key itself", func(t *testing.T, w *carryWorld) []signer.Entry {
+			twin, err := sshsigtest.TwinOf(signertest.PrivateKey(), 0x01)
+			if err != nil {
+				t.Fatal(err)
+			}
+			listed := w.ownerRecord(t, nil, twin, w.mac)
+			return []signer.Entry{entry(listed, listed.Sigs[1])}
+		}},
+		{"a retire's target that only keys outside both documents signed", func(t *testing.T, w *carryWorld) []signer.Entry {
+			ed, _ := ed25519Signer(t)
+			target := w.ownerRecord(t, nil, p256Signer(t), ed)
+			if len(target.Sigs[1]) >= len(target.Sigs[0]) {
+				t.Fatalf("the Ed25519 signature has %d bytes and the P-256 one %d, want it shorter", len(target.Sigs[1]), len(target.Sigs[0]))
+			}
+			listed := w.ownerRecord(t, []string{bundle.RecordID(target.GetObject())}, w.mac)
+			return []signer.Entry{entry(listed, listed.Sigs...), entry(target, target.Sigs[1])}
+		}},
+		{"a retire's target with no signature that verifies", func(t *testing.T, w *carryWorld) []signer.Entry {
+			target := w.ownerRecord(t, nil, w.phone)
+			target.Sigs = [][]byte{junk(t, p256Signer(t))}
+			listed := w.ownerRecord(t, []string{bundle.RecordID(target.GetObject())}, w.mac)
+			return []signer.Entry{entry(listed, listed.Sigs...)}
+		}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w := newCarryWorld(t, false)
+			want := tc.records(t, w)
+			c, err := w.carried(t)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := c.requestEntries(); !reflect.DeepEqual(got, want) {
+				t.Errorf("the request holds %d entries whose signatures have %v bytes, want %d with %v", len(got), sigSizes(got), len(want), sigSizes(want))
+			}
+		})
+	}
+}
+
+func sigSizes(entries []signer.Entry) [][]int {
+	sizes := make([][]int, len(entries))
+	for i, e := range entries {
+		for _, sig := range e.Sigs {
+			sizes[i] = append(sizes[i], len(sig))
+		}
+	}
+	return sizes
+}
+
 func TestTheCarryPassFilterGivesThePlanOfTheWholeList(t *testing.T) {
 	t.Parallel()
 	w := newCarryWorld(t, true)
@@ -260,7 +333,7 @@ func TestTheConfirmTextOpensWithTheCarryHeadlines(t *testing.T) {
 	w.recordOf(t, "agent", names.ScopeTenant, bundle.Target{Key: w.botLine}, "", w.k)
 	var shown strings.Builder
 	w.admin.Err = &shown
-	c, err := w.carried(t, func(p *Publisher) { p.keepsCarry = false })
+	c, err := w.carried(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -268,10 +341,10 @@ func TestTheConfirmTextOpensWithTheCarryHeadlines(t *testing.T) {
 		t.Fatalf("the plan is %+v, want 1 record with 1 entry that it carries", c.plan)
 	}
 	lines := strings.Split(shown.String(), "\n")
-	if want := regains(t, w.botLine, "every server of the tenant") + "."; lines[0] != want || !strings.HasPrefix(lines[1], "It keeps 0 revocations of ") || !strings.HasPrefix(lines[2], "Signing this policy, which is version") {
-		t.Errorf("the owner reads\n%s\nwant the headline %q, the count of what is kept and then the version line", shown.String(), want)
+	if !strings.HasPrefix(lines[0], "It keeps 1 revocation of ") || !strings.HasPrefix(lines[1], "Signing this policy, which is version") {
+		t.Errorf("the owner reads\n%s\nwant the count of what is kept and then the version line", shown.String())
 	}
-	if at := slices.IndexFunc(lines, func(line string) bool { return strings.HasPrefix(line, "The dropped key's record ") }); at < 3 {
+	if at := slices.IndexFunc(lines, func(line string) bool { return strings.HasPrefix(line, "The dropped key's record ") }); at < 2 {
 		t.Errorf("the owner reads the record's listing at line %d of\n%s\nwant it after the version line", at, shown.String())
 	}
 }

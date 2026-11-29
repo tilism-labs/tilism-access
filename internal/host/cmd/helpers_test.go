@@ -27,6 +27,8 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/host/netdenial"
+	"github.com/tilism-labs/tilism-access/internal/host/platform"
+	"github.com/tilism-labs/tilism-access/internal/host/report"
 	"github.com/tilism-labs/tilism-access/internal/host/rootowned"
 	"github.com/tilism-labs/tilism-access/internal/host/rootowned/rootownedtest"
 	"github.com/tilism-labs/tilism-access/internal/host/runner/runnertest"
@@ -104,6 +106,7 @@ type rig struct {
 	systemdErr, cgroupErr, factsErr error
 	notSelf, noBus                  bool
 	probe                           func() (netdenial.State, error)
+	loginLog                        platform.LoginLog
 }
 
 type faultingRunner struct {
@@ -170,7 +173,8 @@ func newRig(t *testing.T) *rig {
 	r := &rig{t: t, paths: Paths{Etc: filepath.Join(dir, "etc"), Base: filepath.Join(dir, "var")}, hostPub: filepath.Join(dir, "ssh_host_ed25519_key.pub"),
 		fake: &runnertest.Fake{}, verifier: refusing{}, root: true, pull: PullTimes{Wait: 300 * time.Millisecond, StartAfter: time.Hour, Poll: 5 * time.Millisecond},
 		now: testNow, units: packaging.Units(), unitDir: filepath.Join(dir, "units"), cgroup: "0::/system.slice/" + applyService + "\n",
-		probe: func() (netdenial.State, error) { return netdenial.Denied, nil }}
+		probe: func() (netdenial.State, error) { return netdenial.Denied, nil }, loginLog: platform.LoginLog{File: filepath.Join(dir, "auth.log")}}
+	r.write(r.loginLog.File, "")
 	r.tpm = &rigChip{Chip: tpmtest.New()}
 	r.tpm.EK = ekCertificate(t, ekIssuer)
 	r.mkdir(r.unitDir, 0o755)
@@ -236,7 +240,7 @@ func (r *rig) env(stdin string) Env {
 		Run:      faultingRunner{r.fake, r},
 		TPM:      r.tpm,
 		Verifier: func(context.Context) (sigdoc.Verifier, func(), error) { return r.verifier, func() {}, nil },
-		Facts:    func() (Facts, error) { return Facts{HostPub: r.hostPub, Systemd: r.systemd}, r.factsErr },
+		Facts:    func() (Facts, error) { return r.facts(), r.factsErr },
 		Systemd:  func() (bool, error) { return r.systemd, r.systemdErr },
 		Cgroup:   func() ([]byte, error) { return []byte(r.cgroup), r.cgroupErr },
 		IsSelf:   func(string) (bool, error) { return !r.notSelf, nil },
@@ -252,6 +256,10 @@ func (r *rig) env(stdin string) Env {
 		Clock: func() time.Time { return r.now }, ReleaseKey: r.releaseKey,
 		Build: "v-test@0123abcd", Version: "v-test", Pull: r.pull, Units: r.units, UnitDir: r.unitDir,
 	}
+}
+
+func (r *rig) facts() Facts {
+	return Facts{HostPub: r.hostPub, Systemd: r.systemd, Logins: report.Reader{Log: r.loginLog, Run: faultingRunner{r.fake, r}}}
 }
 
 func (r *rig) run(stdin string, args ...string) int {

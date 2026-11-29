@@ -96,6 +96,7 @@ func TestAHelperSignsTheRecordsInTheBatchOrEachOnItsOwnBeforeTheRequestWithoutTh
 	policy, keyList := policyWithHosts(t, "a")
 	records := publishRecords(t)
 	eachRecord := slices.Repeat([]string{"sign-record"}, len(records))
+	signedAlone := slices.Concat([]string{"sign-record", "sign", "sign"}, slices.Repeat([]string{"sign-record", "sign"}, len(records)))
 	pastTheFloor := append(publishEntries(), signer.Entry{Doc: bytes.Repeat([]byte{'{'}, 16_777_216), Sigs: [][]byte{[]byte("armored signature")}})
 	publish := func(entries []signer.Entry, grants ...[]byte) func(g *Gate) (Signed, error) {
 		return func(g *Gate) (Signed, error) {
@@ -109,6 +110,12 @@ func TestAHelperSignsTheRecordsInTheBatchOrEachOnItsOwnBeforeTheRequestWithoutTh
 			return Signed{}, err
 		}
 		return g.SignApproved(approval, [][]byte{grantsOf(t, policy, "a", cert, nil)})
+	}
+	answered := func(answer error) func(g *Gate) (Signed, error) {
+		return func(g *Gate) (Signed, error) {
+			g.WithConfirm(func() error { return answer })
+			return publish(publishEntries())(g)
+		}
 	}
 	tests := []struct {
 		name    string
@@ -130,6 +137,11 @@ func TestAHelperSignsTheRecordsInTheBatchOrEachOnItsOwnBeforeTheRequestWithoutTh
 			slices.Concat(eachRecord, []string{"sign-publish", "sign-publish"}), signer.ErrExtrasDeclined, true, true},
 		{"a record that fails past the floor", signertest.FaultNoRecord, false, publish(pastTheFloor), []string{"sign-record"}, signer.ErrRecordUnsupported, false, false},
 		{"a record that fails after the follow-on", signertest.FaultNoRecord, false, followOn, []string{"sign-host-certs", "sign-publish", "sign-record"}, signer.ErrRecordUnsupported, true, false},
+		{"a helper with only pub and sign signs each record by sign after the owner's yes", signertest.FaultSignOnly, false, answered(nil), signedAlone, nil, true, true},
+		{"a helper with only pub and sign signs nothing after the owner's no", signertest.FaultSignOnly, false, answered(errNo), []string{"sign-record"}, errNo, false, false},
+		{"a helper with only pub and sign signs no record when the gate has no question", signertest.FaultSignOnly, false, publish(publishEntries()),
+			[]string{"sign-record", "sign", "sign", "sign-record"}, signer.ErrRecordUnsupported, false, false},
+		{"a helper with a batch and neither follow nor sign-record is sent no batch", signertest.FaultNoRecord, true, answered(nil), signedAlone, nil, true, true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

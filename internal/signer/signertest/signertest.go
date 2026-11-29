@@ -76,6 +76,9 @@ const (
 	FaultTerminalOnly = "terminal-only"
 	// FaultEmptyToken makes `read-token` exit 0 with nothing on standard output, a helper at fault and no token.
 	FaultEmptyToken = "empty-token"
+	// FaultSignOnly makes the batch subcommands, `sign-record` and `follow` answer `unknown command`, as a helper that
+	// implements only `pub` and `sign` does.
+	FaultSignOnly = "sign-only"
 )
 
 // Pub is the standard base64 of the fixed key's uncompressed P-256 point: what `pub` answers, and what a config pins.
@@ -230,11 +233,11 @@ func Serve(args []string, in io.Reader, out, errw io.Writer) int {
 	case "sign":
 		return sign(fixedKey, args[1:], fault, in, out, errw)
 	case "sign-first-publish", "sign-publish", "sign-host-certs", recoveryCmd:
-		if fault != FaultNoBatch {
+		if fault != FaultNoBatch && fault != FaultSignOnly {
 			return batch(args[0], fault, in, out, errw)
 		}
 	case recordCmd:
-		if fault != FaultNoRecord {
+		if fault != FaultNoRecord && fault != FaultSignOnly {
 			return batch(args[0], fault, in, out, errw)
 		}
 	case sealPubCmd:
@@ -244,7 +247,9 @@ func Serve(args []string, in io.Reader, out, errw io.Writer) int {
 	case readTokenCmd:
 		return readToken(fault, out, errw)
 	case followCmd:
-		return follow(fault, in, out, errw)
+		if fault != FaultSignOnly {
+			return follow(fault, in, out, errw)
+		}
 	}
 	_, _ = fmt.Fprintf(errw, "unknown command %s\n", args[0])
 	return 2

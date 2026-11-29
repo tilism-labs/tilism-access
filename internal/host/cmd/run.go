@@ -10,6 +10,7 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/host/apply"
 	"github.com/tilism-labs/tilism-access/internal/host/hostspool"
+	"github.com/tilism-labs/tilism-access/internal/host/report"
 	"github.com/tilism-labs/tilism-access/internal/host/spool"
 	"github.com/tilism-labs/tilism-access/internal/host/state"
 	"github.com/tilism-labs/tilism-access/internal/host/verify"
@@ -168,35 +169,44 @@ func (h *host) pipelineRun(ctx context.Context, t apply.Trigger, asked bool, bod
 }
 
 // reportRun writes the applied report when asked or when it is due. A rolled-back host writes none, since one that
-// named the applied document would say that tilism's access is in force.
+// named the applied document would say that tilism's access is in force. Every run reads the login log first all the
+// same, so that a rolled-back host's logins are still reported and every report follows a read.
 func (h *host) reportRun(ctx context.Context, rep apply.Report, asked bool) error {
-	switch off, err := h.store.RolledBack(ctx); {
-	case err != nil:
-		return err
-	case off:
-		return nil
-	}
 	now := h.e.Clock()
-	if !asked {
-		due, err := h.reportDue(ctx, rep, now)
-		if err != nil || !due {
+	// A key that cannot be loaded fails the login step that needs it to seal, and fails the run only when a report is
+	// due, since a run that writes no report needs no key.
+	key, keyErr := loadReportKey(h.e.Paths.Etc)
+	sealer := report.Seal(func(string, []byte) ([]byte, error) { return nil, keyErr })
+	if keyErr == nil {
+		sealer = seal(key)
+	}
+	return h.publish(ctx, sealer, now, func(pub report.Publisher, logins report.LoginRun) error {
+		switch off, err := h.store.RolledBack(ctx); {
+		case err != nil:
+			return err
+		case off:
+			return nil
+		}
+		if !asked {
+			due, err := h.reportDue(ctx, rep, now)
+			if err != nil || !due {
+				return err
+			}
+		}
+		if keyErr != nil {
+			return keyErr
+		}
+		mark, err := h.store.TimeMark(ctx)
+		if err != nil {
 			return err
 		}
-	}
-	key, err := loadReportKey(h.e.Paths.Etc)
-	if err != nil {
+		err = h.fresh(ctx, pub, rep, logins, mark, now)
+		if errors.Is(err, spool.ErrNoFetcherKey) {
+			note(h.e, "the applied report waits for tlmaccess-syncd to make its key")
+			return nil
+		}
 		return err
-	}
-	mark, err := h.store.TimeMark(ctx)
-	if err != nil {
-		return err
-	}
-	err = h.fresh(ctx, key, rep, mark, now)
-	if errors.Is(err, spool.ErrNoFetcherKey) {
-		note(h.e, "the applied report waits for tlmaccess-syncd to make its key")
-		return nil
-	}
-	return err
+	})
 }
 
 // reportDue is whether a run that did rep writes the applied report. Only a due run writes one, since each new report

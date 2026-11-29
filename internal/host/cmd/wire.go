@@ -65,13 +65,19 @@ func NewPipeline(p Parts, store *state.Store, v sigdoc.Verifier) (*apply.Pipelin
 		Floor:      func(ctx context.Context) error { return requireKRLListing(ctx, p.Run, p.StateDir) },
 		HostKey:    hostKey,
 		RootReach:  rootreach.Env{Runner: p.Run, Root: "/", Family: p.Family, Sources: p.Platform.RootSources()},
-		Processes:  p.Platform.Processes(), Logins: report.Reader{Log: p.Platform.LoginLog(), Run: p.Run}, Killer: p.Run,
+		Processes:  p.Platform.Processes(), Logins: LoginReader(p.Platform, p.Run), Killer: p.Run,
 		Clock: time.Now, Boot: p.Platform.Boot, Family: p.Family, Accounts: host,
 		TPM: p.TPM, Etc: p.Etc,
 		LiveKRL: func(ctx context.Context, keys [][]byte) ([]bool, error) {
 			return queryLiveKRL(ctx, gens, p.Run, p.StateDir, keys)
 		},
 	})
+}
+
+// LoginReader is the 1 reader of plat's login log, which the sessions of the pipeline and the login step of a report
+// ([Facts.Logins]) both read, so that 1 source decides whether a line proves a login.
+func LoginReader(plat platform.Platform, run *runner.Host) report.Reader {
+	return report.Reader{Log: plat.LoginLog(), Run: run}
 }
 
 func queryLiveKRL(ctx context.Context, gens *generation.Store, run *runner.Host, stateDir string, keys [][]byte) (_ []bool, err error) {

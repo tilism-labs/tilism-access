@@ -29,41 +29,46 @@ type SK struct {
 
 // NewSK returns a signer with a new key of typ, ssh.KeyAlgoSKED25519 or ssh.KeyAlgoSKECDSA256. Its counter is 7.
 func NewSK(typ string, flags byte) (*SK, error) {
-	s := &SK{typ: typ, Flags: flags, Counter: 7}
-	var wire []byte
 	switch typ {
 	case ssh.KeyAlgoSKED25519:
 		pk, sk, err := ed25519.GenerateKey(rand.Reader)
 		if err != nil {
 			return nil, fmt.Errorf("sshsigtest: %w", err)
 		}
-		wire = append(LenPrefixed([]byte(typ)), LenPrefixed(pk)...)
-		s.sign = func(in []byte) ([]byte, error) { return ed25519.Sign(sk, in), nil }
+		sign := func(in []byte) ([]byte, error) { return ed25519.Sign(sk, in), nil }
+		return newSK(typ, flags, append(LenPrefixed([]byte(typ)), LenPrefixed(pk)...), sign)
 	case ssh.KeyAlgoSKECDSA256:
 		k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 		if err != nil {
 			return nil, fmt.Errorf("sshsigtest: %w", err)
 		}
-		point := elliptic.Marshal(elliptic.P256(), k.X, k.Y) //nolint:staticcheck // SA1019: the SSH wire form of the point is the uncompressed encoding
-		wire = append(append(LenPrefixed([]byte(typ)), LenPrefixed([]byte("nistp256"))...), LenPrefixed(point)...)
-		s.sign = func(in []byte) ([]byte, error) {
-			h := sha256.Sum256(in)
-			r, ss, err := ecdsa.Sign(rand.Reader, k, h[:])
-			if err != nil {
-				return nil, err
-			}
-			return ssh.Marshal(struct{ R, S *big.Int }{r, ss}), nil
-		}
-	default:
-		return nil, fmt.Errorf("sshsigtest: unsupported sk type %q", typ)
+		return TwinOf(k, flags)
 	}
-	wire = append(wire, LenPrefixed([]byte(Application))...)
-	pub, err := ssh.ParsePublicKey(wire)
+	return nil, fmt.Errorf("sshsigtest: unsupported sk type %q", typ)
+}
+
+// TwinOf returns an SK whose key is the FIDO twin of the P-256 key k: the sk-ecdsa key on k's point, which a list of
+// signatures counts as k itself and a verifier that trusts exact encodings does not. Its counter is 7.
+func TwinOf(k *ecdsa.PrivateKey, flags byte) (*SK, error) {
+	typ := ssh.KeyAlgoSKECDSA256
+	point := elliptic.Marshal(elliptic.P256(), k.X, k.Y) //nolint:staticcheck // SA1019: the SSH wire form of the point is the uncompressed encoding
+	sign := func(in []byte) ([]byte, error) {
+		h := sha256.Sum256(in)
+		r, ss, err := ecdsa.Sign(rand.Reader, k, h[:])
+		if err != nil {
+			return nil, err
+		}
+		return ssh.Marshal(struct{ R, S *big.Int }{r, ss}), nil
+	}
+	return newSK(typ, flags, append(append(LenPrefixed([]byte(typ)), LenPrefixed([]byte("nistp256"))...), LenPrefixed(point)...), sign)
+}
+
+func newSK(typ string, flags byte, wire []byte, sign func([]byte) ([]byte, error)) (*SK, error) {
+	pub, err := ssh.ParsePublicKey(append(wire, LenPrefixed([]byte(Application))...))
 	if err != nil {
 		return nil, fmt.Errorf("sshsigtest: %w", err)
 	}
-	s.pub = pub
-	return s, nil
+	return &SK{Flags: flags, Counter: 7, pub: pub, typ: typ, sign: sign}, nil
 }
 
 func (s *SK) PublicKey() ssh.PublicKey { return s.pub }

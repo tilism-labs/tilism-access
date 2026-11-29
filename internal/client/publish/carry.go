@@ -2,6 +2,7 @@ package publish
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -29,23 +30,24 @@ import (
 	"github.com/tilism-labs/tilism-access/pkg/svc"
 )
 
-// carry is what a publish that drops a key that signs records knows of those records before it asks the owner. unjudged is
-// why the plan is empty when the records could not be judged, which never blocks a removal.
+// carry is what a publish that drops a key that signs records knows of those records before it asks the owner. unjudged is why
+// the plan is empty when the records could not be judged, which never blocks a removal.
 type carry struct {
-	change   bundle.CarryChange
-	plan     bundle.Plan
-	records  []bundle.Stored
-	entries  map[string]*commonv1.Entry
-	servers  []bundle.CarryServer
-	unjudged error
-	skipped  int
-	skipWhy  error
-	offered  []carriedItem
-	why      string
-	keep     keepFunc
-	pairs    [][]byte
-	now      time.Time
-	rest     int
+	change        bundle.CarryChange
+	plan          bundle.Plan
+	records       []bundle.Stored
+	entries       map[string]*commonv1.Entry
+	servers       []bundle.CarryServer
+	unjudged      error
+	skipped       int
+	skipWhy       error
+	offered       []carriedItem
+	why           string
+	keep          keepFunc
+	withoutGrants bool
+	pairs         [][]byte
+	now           time.Time
+	rest          int
 }
 
 // recordKinds follows the rule of bundle.kindOf, which pkg/bundle does not export, so a 5th record namespace is added
@@ -106,13 +108,13 @@ func (p Publisher) carryOf(ctx context.Context, paths localstate.Paths, service 
 	return out, nil
 }
 
-// offer sets what the owner may keep of cr ([carry.offered]). When the records that keep every carried item do not fit beside c
-// in the file that keeps the change, nothing is offered and cr.why says so, because a cap never blocks a removal: the drop goes
-// out and the carried items lapse.
+// offer sets what the owner may keep of cr ([carry.offered]). When the records that keep every carried item do not fit beside
+// c in the file that keeps the change, nothing is offered and cr.why says so, because a cap never blocks a removal: the drop
+// goes out and the carried items lapse.
 func (p Publisher) offer(cr *carry, c compiled) error {
 	cr.keep = keepEvery(nil)
 	items := cr.carriedItems()
-	if !p.keepsCarry || len(items) == 0 {
+	if len(items) == 0 {
 		return nil
 	}
 	cr.keep = keepEvery(items)
@@ -120,17 +122,36 @@ func (p Publisher) offer(cr *carry, c compiled) error {
 	if err != nil {
 		return err
 	}
+	fits, withoutGrants := p.carryFits(c, records)
+	if !fits {
+		cr.keep = keepEvery(nil)
+		cr.why = fmt.Sprintf("This change signs none of the %s that it carries again, because the records that would are too large to keep with it, so they lapse as the lines above say.", revocationCount(len(items)))
+		return nil
+	}
+	cr.offered, cr.pairs, cr.withoutGrants = items, records, withoutGrants
+	return nil
+}
+
+// carryFits reports whether records fit the file that keeps the change, and withoutGrants whether they fit it only when
+// the file leaves out grants documents.
+func (p Publisher) carryFits(c compiled, records [][]byte) (fits, withoutGrants bool) {
+	if p.fitsWith(c, records) {
+		return true, false
+	}
+	policyOnly := c
+	policyOnly.overCap = true
+	if !c.overCap && p.fitsWith(policyOnly, records) {
+		return true, true
+	}
+	return false, false
+}
+
+func (p Publisher) fitsWith(c compiled, records [][]byte) bool {
 	sizes := c.keptSizes()
 	for _, r := range records {
 		sizes = append(sizes, len(r))
 	}
-	if p.fits(sizes...) == nil {
-		cr.offered, cr.pairs = items, records
-		return nil
-	}
-	cr.keep = keepEvery(nil)
-	cr.why = fmt.Sprintf("This change signs none of the %s that it carries again, because the records that would are too large to keep with it, so they lapse as the lines above say.", revocationCount(len(items)))
-	return nil
+	return p.fits(sizes...) == nil
 }
 
 // planCarry is [bundle.PlanCarry] over in, except that a refusal of its bounds ([bundle.ErrLimit]) is returned as unjudged
@@ -245,24 +266,60 @@ func (c *carryPass) take(ctx context.Context, e *commonv1.Entry) error {
 }
 
 // keep adds e to the records of the plan with the keys of head and next that signed it in ns, and reports whether it did. A
-// record whose signatures do not verify is kept with no signer, so that no key counts as having signed it and a retire that
-// names it still finds it served.
+// record signed by no key of head or next is kept with no signer, so that no key counts as having signed it, and one with no
+// signature that verifies is left out as one the service does not serve.
 func (c *carryPass) keep(ctx context.Context, e *commonv1.Entry, ns, id string) (bool, error) {
-	if err := c.unreadable(ns, e.GetObject()); err != nil {
+	raw := e.GetObject()
+	if err := c.unreadable(ns, raw); err != nil {
 		c.skipped++
 		if c.skipWhy == nil {
 			c.skipWhy = fmt.Errorf("record %s: %w", id, err)
 		}
 		return false, nil
 	}
+	sigs := entrySigs(ns, raw, e.GetSigs(), c.keys[ns])
+	if len(sigs) == 0 {
+		return false, nil
+	}
+	e = &commonv1.Entry{Object: raw, Sigs: sigs}
 	signers, err := verifiedSigners(ctx, c.v, e, ns, c.keys[ns])
 	if err != nil {
 		return false, fmt.Errorf("a signature on a record of the list could not be checked: %w", err)
 	}
-	raw := e.GetObject()
 	c.records = append(c.records, bundle.Stored{ID: id, Namespace: ns, Signers: signers, Load: func() ([]byte, error) { return raw, nil }})
 	c.entries[id], c.kept[id] = e, true
 	return true, nil
+}
+
+// entrySigs are the signatures of sigs that are by a key of trusted and verify over raw in ns. A failing signature is left out
+// so that a coordinator that adds one can't make the helper refuse the request, and the keys are filtered first because
+// [sshsig.Prune] keeps 1 signature for a key and its FIDO twin.
+func entrySigs(ns string, raw []byte, sigs [][]byte, trusted []ssh.PublicKey) [][]byte {
+	byRole := slices.DeleteFunc(slices.Clone(sigs), func(sig []byte) bool { return !signedByOneOf(sig, trusted) })
+	if byRole = sshsig.Prune(ns, raw, byRole); len(byRole) > 0 {
+		return byRole
+	}
+	verified := sshsig.Prune(ns, raw, sigs)
+	if len(verified) == 0 {
+		return nil
+	}
+	shortest := verified[0]
+	for _, sig := range verified[1:] {
+		if len(sig) < len(shortest) {
+			shortest = sig
+		}
+	}
+	return [][]byte{shortest}
+}
+
+// signedByOneOf reports whether the signature sig names a key of keys, by exact encoding. It verifies nothing.
+func signedByOneOf(sig []byte, keys []ssh.PublicKey) bool {
+	k, err := sshsig.Signer(sig)
+	if err != nil {
+		return false
+	}
+	blob := k.Marshal()
+	return slices.ContainsFunc(keys, func(key ssh.PublicKey) bool { return bytes.Equal(key.Marshal(), blob) })
 }
 
 // unreadable is why the plan could not read raw as a record of namespace ns of the tenant of the change, nil when it can.
@@ -415,6 +472,27 @@ func (p Publisher) carryChoice(c *carry) error {
 		}
 	}
 	c.keep = keepEvery(kept)
+	return nil
+}
+
+// showAnswer writes the lead of c to w again when the owner's answer dropped an item that c offered, so that the headlines the
+// owner reads last before "Sign and publish this?" are those of what is signed. The records are packed again for the answer
+// first, because the floor's headline counts them.
+func (p Publisher) showAnswer(w io.Writer, head policydoc.Doc, c *carry) error {
+	if !slices.ContainsFunc(c.offered, func(it carriedItem) bool { return !c.keep(it.id, it.retire, it.index) }) {
+		return nil
+	}
+	var err error
+	if c.pairs, err = p.packCarry(c, bundle.PackCarry); err != nil {
+		return err
+	}
+	answered, err := c.text(head)
+	if err != nil {
+		return err
+	}
+	for _, line := range answered.lead {
+		say(w, "%s\n", line)
+	}
 	return nil
 }
 

@@ -28,12 +28,13 @@ func RolledBack(last hostreport.AppliedReport, ok bool, hash string, version uin
 }
 
 // Reissue seals last again with a fresh nonce, the next ts and sync's key as it is now, and replaces outbox/applied.json
-// with it. Every other fact, time_mark included, stays that of the run that built last, since the coordinator recomputes
-// the records digest from the reported mark. The caller holds [spool.Spool.LockReports].
-func (p Publisher) Reissue(last hostreport.AppliedReport, fetcherKey []byte, now time.Time) error {
+// with it. Every other fact, time_mark included, stays that of the run that built last, but the login facts are those of
+// logins, the one-shot's own login step. The caller holds [spool.Spool.LockReports].
+func (p Publisher) Reissue(last hostreport.AppliedReport, logins LoginRun, fetcherKey []byte, now time.Time) error {
 	return p.writeApplied(now, func(nonce string, ts uint64) ([]byte, error) {
 		r := last
 		r.FetcherKey, r.Nonce, r.TS = fetcherLine(fetcherKey), nonce, ts
+		r = withLogins(r, logins)
 		return encodeApplied(&r)
 	})
 }

@@ -335,11 +335,11 @@ func (g *Gate) SignFirstPublish(policy, keyList []byte) (policySig, keyListSig [
 	return signed.Policy, signed.KeyList, err
 }
 
-// Publish is the documents of 1 publish after the first, as the bytes of the messages that are signed: the policy, its key
-// list, the grants documents of its servers and the host key documents ([hostreport.KeyDoc]) that it registers.
+// Publish is the documents of 1 publish after the first, as the bytes of the messages that are signed: the policy, its key list, the grants
+// documents of its servers and the host key documents ([hostreport.KeyDoc]) that it registers.
 //
-// Records are the owner records that sign again what the owner keeps of the records of a key that the policy drops, and
-// Entries are the dropped keys' records, each with its signatures.
+// Records are the owner records that sign again what the owner keeps of the records of a key that the policy drops, and Entries are the dropped
+// keys' records, each with its signatures.
 type Publish struct {
 	Policy, KeyList  []byte
 	Grants, HostKeys [][]byte
@@ -363,7 +363,14 @@ func (g *Gate) SignPublish(p Publish) (Signed, error) {
 	return g.signPublish(func(s ssh.Signer, sp signer.Publish) (signer.Signatures, error) {
 		sp.Entries, sp.Records = p.carried()
 		sp.RecordsAlone = g.noBases
-		return signer.SignPublish(s, sp)
+		sigs, err := signer.SignPublish(s, sp)
+		if sp.RecordsAlone && errors.Is(err, signer.ErrRecordUnsupported) {
+			// A batch without the records would move the helper's baseline under an approval that held none of them, and the
+			// records could then never be signed. Signed each on its own, the pair waits for the owner's yes to a description
+			// that names every record.
+			return signer.Signatures{}, fmt.Errorf("%w: %w", signer.ErrBatchUnsupported, err)
+		}
+		return sigs, err
 	}, p)
 }
 
@@ -447,7 +454,7 @@ func (g *Gate) signPublish(batchOf func(ssh.Signer, signer.Publish) (signer.Sign
 		out.Grants, out.HostKeys = sigs[2:firstHostKey], sigs[firstHostKey:]
 	}
 	var err error
-	if out.Records, err = g.signCarried(p, batch.Records); err != nil {
+	if out.Records, err = g.signCarried(p, batch.Records, !batched && g.ask != nil); err != nil {
 		if !batched {
 			return Signed{}, err
 		}
@@ -463,8 +470,9 @@ func (g *Gate) signPublish(batchOf func(ssh.Signer, signer.Publish) (signer.Sign
 
 // signCarried is the armored signatures of p's records, 1 for each and in order, taken from batched when the helper signed 1
 // for each and otherwise signed each on its own. A helper signs through [Gate.SignRecord], which shows the owner the record
-// and what its retires end, because a helper that took no records in the batch showed none of them.
-func (g *Gate) signCarried(p Publish, batched []*ssh.Signature) ([][]byte, error) {
+// and what its retires end, because a helper that took no records in the batch showed none of them. confirmed is that the
+// helper had no batch and the owner said yes to the gate's own question ([Gate.WithConfirm]).
+func (g *Gate) signCarried(p Publish, batched []*ssh.Signature, confirmed bool) ([][]byte, error) {
 	_, helper := g.signer.(sshsig.MessageSigner)
 	switch {
 	case len(p.Records) == 0:
@@ -479,19 +487,25 @@ func (g *Gate) signCarried(p Publish, batched []*ssh.Signature) ([][]byte, error
 		}
 		return sigs, nil
 	case helper:
-		return g.signEachRecord(p)
+		return g.signEachRecord(p, confirmed)
 	}
 	return g.signRecords(p.Records)
 }
 
 // signEachRecord signs each record of p through [Gate.SignRecord], with the entries that its retires name as the named
-// records. A helper without `sign-record` gives [signer.ErrRecordUnsupported] and the publish stops, since the gate has no
-// description of a carried record to show.
-func (g *Gate) signEachRecord(p Publish) ([][]byte, error) {
+// records. A helper without `sign-record` signs a record by `sign --message-stdin` when confirmed, and otherwise gives
+// [signer.ErrRecordUnsupported], which stops the publish, because neither its own approval nor the gate showed the owner the
+// records.
+func (g *Gate) signEachRecord(p Publish, confirmed bool) ([][]byte, error) {
+	var shown ConfirmRetire
+	if confirmed {
+		// The yes to the publish, after a description that names what each retire ends, is the yes to each of its records.
+		shown = func([]byte, [][]byte) error { return nil }
+	}
 	sigs := make([][]byte, len(p.Records))
 	for i, rec := range p.Records {
 		var err error
-		if sigs[i], err = g.SignRecord(rec, signer.NamedRecords(rec, p.Entries), nil); err != nil {
+		if sigs[i], err = g.SignRecord(rec, signer.NamedRecords(rec, p.Entries), shown); err != nil {
 			return nil, fmt.Errorf("record %d: %w", i, err)
 		}
 	}

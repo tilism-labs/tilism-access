@@ -405,11 +405,13 @@ func TestReportAndTidyWaitForTheReportsLock(t *testing.T) {
 func TestTidyRemovesACrashedWritersTempFileAndAnOldLoginAndClaimsReport(t *testing.T) {
 	f := newFixture(t)
 	tr := f.open(t, &fake{})
-	if err := tr.sp.WriteLogins(1, []byte("old")); err != nil {
-		t.Fatal(err)
-	}
-	if err := tr.sp.WriteClaims(1, []byte("old")); err != nil {
-		t.Fatal(err)
+	for seq := range uint64(2) {
+		if err := tr.sp.WriteLogins(seq+1, []byte("report")); err != nil {
+			t.Fatal(err)
+		}
+		if err := tr.sp.WriteClaims(seq+1, []byte("report")); err != nil {
+			t.Fatal(err)
+		}
 	}
 	old := now.Add(-8 * 24 * time.Hour)
 	login := filepath.Join(f.base, "outbox", spool.LoginsDir, "1.json")

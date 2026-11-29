@@ -18,6 +18,7 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/host/netdenial"
+	"github.com/tilism-labs/tilism-access/internal/host/report"
 	"github.com/tilism-labs/tilism-access/internal/host/runner"
 	"github.com/tilism-labs/tilism-access/internal/host/spool"
 	"github.com/tilism-labs/tilism-access/internal/host/state"
@@ -69,6 +70,7 @@ func (p Paths) State() string { return p.Base + "/state" }
 type Facts struct {
 	HostPub string
 	Systemd bool
+	Logins  report.Reader
 }
 
 // Env is everything a verb reads of the process and the host, so that a test runs a verb without being root.

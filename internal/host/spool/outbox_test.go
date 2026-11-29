@@ -270,22 +270,25 @@ func TestPruneClaimsAppliesTheRetentionToClaimsAndLeavesLoginsAlone(t *testing.T
 	f := newFixture(t)
 	s := f.open(t)
 	now := time.Now()
-	for _, w := range []func(uint64, []byte) error{s.WriteLogins, s.WriteClaims} {
-		if err := w(1, nil); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, d := range []string{LoginsDir, ClaimsDir} {
-		old := now.Add(-8 * 24 * time.Hour)
-		if err := os.Chtimes(f.path("outbox", d, "1.json"), old, old); err != nil {
-			t.Fatal(err)
+	old := now.Add(-8 * 24 * time.Hour)
+	for _, w := range []struct {
+		dir   string
+		write func(uint64, []byte) error
+	}{{LoginsDir, s.WriteLogins}, {ClaimsDir, s.WriteClaims}} {
+		for _, seq := range []uint64{1, 2} {
+			if err := w.write(seq, nil); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chtimes(f.path("outbox", w.dir, seqName(seq)), old, old); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	if err := s.PruneClaims(now); err != nil {
 		t.Fatal(err)
 	}
-	if c, l := f.names(t, "outbox/"+ClaimsDir), f.names(t, "outbox/"+LoginsDir); len(c) != 0 || !slices.Equal(l, []string{"1.json"}) {
-		t.Errorf("after PruneClaims claims hold %v and logins hold %v; want the old claim gone and the old login left to PruneLogins", c, l)
+	if c, l := f.names(t, "outbox/"+ClaimsDir), f.names(t, "outbox/"+LoginsDir); !slices.Equal(c, []string{"2.json"}) || !slices.Equal(l, []string{"1.json", "2.json"}) {
+		t.Errorf("after PruneClaims claims hold %v and logins hold %v; want the old claim gone and the old logins left to PruneLogins", c, l)
 	}
 }
 
@@ -298,6 +301,7 @@ func TestPruneLoginsRemovesWhatIsOldThenTheOldestBeyondTheCount(t *testing.T) {
 		want     []string
 	}{
 		{"a report over 7 days old goes and one of 6 days stays", map[string]time.Duration{"1.json": 8 * 24 * time.Hour, "2.json": 6 * 24 * time.Hour}, 256, []string{"2.json"}},
+		{"the highest number stays whatever its age", map[string]time.Duration{"1.json": 9 * 24 * time.Hour, "2.json": 8 * 24 * time.Hour}, 256, []string{"2.json"}},
 		{"the lowest sequence numbers go past the count", map[string]time.Duration{"9.json": 0, "10.json": 0, "11.json": 0, "100.json": 0}, 2, []string{"100.json", "11.json"}},
 		{"only files named SEQ.json count", map[string]time.Duration{"1.json": 0, "01.json": 100 * 24 * time.Hour, "x.json": 100 * 24 * time.Hour, ".5.json.0": 100 * 24 * time.Hour}, 1, []string{".5.json.0", "01.json", "1.json", "x.json"}},
 	} {

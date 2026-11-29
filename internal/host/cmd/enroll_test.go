@@ -229,6 +229,10 @@ func TestEnrolForgetsWhatTheOldTenantWasNotSentOnlyWhenTheTenantChanges(t *testi
 				t.Fatal(err)
 			}
 			r.write(r.path("state", markFile), string(markBytes))
+			oldLogins := report.LoginState{Cursor: report.Cursor{Inode: 1}, Seq: 5, LastTS: 1_900_000_100}
+			loginBytes, err := report.EncodeLoginState(oldLogins)
+			must(t, err)
+			r.write(r.path("state", "logins.json"), string(loginBytes))
 			r.write(r.path("outbox", spool.PolicyName), "the policy.json of the old tenant")
 			r.write(r.path("inbox", staged), "a policy file that sync staged for the old tenant")
 			if code := r.run(anchor(t, c.tenant), c.args...); code != 0 {
@@ -260,6 +264,10 @@ func TestEnrolForgetsWhatTheOldTenantWasNotSentOnlyWhenTheTenantChanges(t *testi
 			}
 			if got, err := report.DecodeMark([]byte(r.read(r.path("state", markFile)))); err != nil || got != want {
 				t.Errorf("mark.json = %+v (%v); want %+v", got, err, want)
+			}
+			wantSeq := map[bool]uint64{true: oldLogins.Seq, false: 0}[c.kept]
+			if got, err := report.DecodeLoginState([]byte(r.read(r.path("state", "logins.json")))); err != nil || got.Seq != wantSeq || (got.LastTS == 0) == c.kept {
+				t.Errorf("logins.json = %+v (%v); want seq %d, and the old ts kept: %v", got, err, wantSeq, c.kept)
 			}
 		})
 	}

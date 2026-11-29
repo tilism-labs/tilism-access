@@ -108,7 +108,7 @@ func newRevokeWorld(t *testing.T, edit ...func(*policydoc.Doc)) *revokeWorld {
 }
 
 func (w *world) publisher() Publisher {
-	return Publisher{Admin: w.admin, Life: w.life, Verifier: w.verifier, Exe: w.exe, countLifeOverride: w.countLife, sleepOverride: w.slept.Sleep, keepsCarry: w.keepsCarry}
+	return Publisher{Admin: w.admin, Life: w.life, Verifier: w.verifier, Exe: w.exe, countLifeOverride: w.countLife, sleepOverride: w.slept.Sleep}
 }
 
 func (w *world) postedNamespace(t *testing.T, i int) string {

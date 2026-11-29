@@ -2,6 +2,7 @@ package publish
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"sort"
 	"strings"
@@ -78,7 +79,31 @@ func TestTheCarryChoice(t *testing.T) {
 		w := newKeptSignerCarryWorld(t)
 		return w, w.ownerRecordsBy(t, w.lost, 2)
 	}
-	var documentsCap int64
+	capOf := func(sizes ...int) int64 {
+		return int64(sort.Search(1<<22, func(n int) bool { return changes.Fits(int64(n), sizes...) == nil }))
+	}
+	capped := func(t *testing.T) (w *carryWorld, added []string, documents, records []int) {
+		w, added = lost(t)
+		c, err := w.compiled(t)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range c.carry.pairs {
+			records = append(records, len(r))
+		}
+		return w, added, c.keptSizes(), records
+	}
+	grantsOut := func(capOut *int64) func(t *testing.T) (*carryWorld, []string) {
+		return func(t *testing.T) (*carryWorld, []string) {
+			w, added, documents, records := capped(t)
+			*capOut = capOf(documents...)
+			if changes.Fits(*capOut, slices.Concat(documents[:2], records)...) != nil || changes.Fits(*capOut, slices.Concat(documents, records)...) == nil {
+				t.Fatalf("the records of %v bytes fit a cap of %d beside the documents of %v bytes, or don't fit it beside the policy and the key list", records, *capOut, documents)
+			}
+			return w, added
+		}
+	}
+	var keptCap, droppedCap, policyCap int64
 	tests := []struct {
 		name       string
 		world      func(t *testing.T) (*carryWorld, []string)
@@ -87,37 +112,33 @@ func TestTheCarryChoice(t *testing.T) {
 		noTerminal bool
 		asks       int
 		keeps      bool
+		noGrants   bool
 		wantErr    string
 		says       string
 	}{
-		{"y keeps every item", lost, "y\ny\n", nil, false, 1, true, "", ""},
-		{"no answer keeps every item", lost, "\ny\n", nil, false, 1, true, "", ""},
-		{"n drops every item in 1 answer", lost, "n\ny\n", nil, false, 1, false, "", ""},
-		{"an answer that is none of the 3 is no guess", lost, "maybe\ny\n", nil, false, 1, false, "is not an answer", ""},
+		{"y keeps every item", lost, "y\ny\n", nil, false, 1, true, false, "", ""},
+		{"no answer keeps every item", lost, "\ny\n", nil, false, 1, true, false, "", ""},
+		{"n drops every item in 1 answer", lost, "n\ny\n", nil, false, 1, false, false, "", ""},
+		{"an answer that is none of the 3 is no guess", lost, "maybe\ny\n", nil, false, 1, false, false, "is not an answer", ""},
 		{"no terminal keeps every item and asks nothing", func(t *testing.T) (*carryWorld, []string) {
 			w := newCarryWorldDropping(t, true, "lost")
 			return w, w.ownerRecordsBy(t, w.lost, 2)
-		}, "y\n", nil, true, 0, true, "", ""},
+		}, "y\n", nil, true, 0, true, false, "", ""},
 		{"a threshold above 1 carries nothing and asks nothing", func(t *testing.T) (*carryWorld, []string) {
 			w, added := lost(t)
 			w.requireTwo(t)
 			return w, added
-		}, "y\n", nil, false, 0, false, "", ""},
-		{"a list that could not be judged carries nothing and asks nothing", lost, "y\n", func(p *Publisher) { p.listCapOverride = 1 }, false, 0, false, "", ""},
-		{"the keep that production has off asks nothing and signs nothing again", lost, "y\n", func(p *Publisher) { p.keepsCarry = false }, false, 0, false, "", ""},
-		{"records that the file of the change can't keep ask nothing and say so", func(t *testing.T) (*carryWorld, []string) {
-			w, added := lost(t)
-			c, err := w.compiled(t, func(p *Publisher) { p.keepsCarry = false })
-			if err != nil {
-				t.Fatal(err)
-			}
-			sizes := c.keptSizes()
-			documentsCap = int64(sort.Search(1<<22, func(n int) bool { return changes.Fits(int64(n), sizes...) == nil }))
-			if err := changes.Fits(documentsCap, sizes...); err != nil {
-				t.Fatalf("no cap up to 4 MiB holds the documents: %v", err)
-			}
+		}, "y\n", nil, false, 0, false, false, "", ""},
+		{"a list that could not be judged carries nothing and asks nothing", lost, "y\n", func(p *Publisher) { p.listCapOverride = 1 }, false, 0, false, false, "", ""},
+		{"records that fit the file of the change only without the grants documents are kept, and the documents are not", grantsOut(&keptCap),
+			"y\ny\n", func(p *Publisher) { p.maxChangeOverride = keptCap }, false, 1, true, true, "", grantsNotKeptBeside},
+		{"an answer that keeps no record keeps the grants documents that then fit", grantsOut(&droppedCap),
+			"n\ny\n", func(p *Publisher) { p.maxChangeOverride = droppedCap }, false, 1, false, false, "", ""},
+		{"records that the file of the change can't keep beside the policy alone ask nothing and say so", func(t *testing.T) (*carryWorld, []string) {
+			w, added, documents, _ := capped(t)
+			policyCap = capOf(documents[:2]...)
 			return w, added
-		}, "y\n", func(p *Publisher) { p.maxChangeOverride = documentsCap }, false, 0, false, "",
+		}, "y\n", func(p *Publisher) { p.maxChangeOverride = policyCap }, false, 0, false, true, "",
 			"This change signs none of the 2 revocations that it carries again, because the records that would are too large to keep with it"},
 	}
 	for _, tc := range tests {
@@ -140,6 +161,9 @@ func TestTheCarryChoice(t *testing.T) {
 			}
 			if !strings.Contains(w.out.String(), tc.says) {
 				t.Errorf("the owner read\n%s\nwant a line that says %q", w.out, tc.says)
+			}
+			if c.overCap != tc.noGrants {
+				t.Errorf("the file of the change leaves out the grants documents: %v, want %v", c.overCap, tc.noGrants)
 			}
 			var want []string
 			if tc.keeps {
@@ -166,29 +190,65 @@ func TestADroppedItemIsNotSigned(t *testing.T) {
 	}
 }
 
-func TestWhileTheKeepIsOffTheRequestCarriesNoEntryAndTheBundlesGoOut(t *testing.T) {
+func TestAnAnswerThatDropsItemsShowsWhatNowLapses(t *testing.T) {
+	t.Parallel()
+	const question = "Keep the 2 revocations that this change signs again?"
+	tests := []struct {
+		name    string
+		answers string
+		kept    int
+	}{
+		{"n drops both", "n\ny\n", 0},
+		{"c drops the second", "c\ny\nn\ny\n", 1},
+		{"y keeps both and adds nothing", "y\ny\n", -1},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w := newKeptSignerCarryWorld(t)
+			w.ownerRecordsBy(t, w.lost, 2)
+			w.admin.In = strings.NewReader(tc.answers)
+			w.out.Reset()
+			if _, err := w.compiled(t); err != nil {
+				t.Fatal(err)
+			}
+			_, after, ok := strings.Cut(w.out.String(), question)
+			if !ok {
+				t.Fatalf("the owner read\n%s\nwant the question %q", w.out, question)
+			}
+			regains, count := strings.Count(after, " regains "), strings.Contains(after, "It keeps ")
+			if tc.kept < 0 {
+				if regains > 0 || count {
+					t.Errorf("after the answer the owner read\n%s\nwant no headline and no count", after)
+				}
+				return
+			}
+			if want := fmt.Sprintf("It keeps %d revocation", tc.kept); regains != 2-tc.kept || !strings.Contains(after, want) {
+				t.Errorf("after the answer the owner read\n%s\nwant %d headlines of what regains access and a count that starts %q", after, 2-tc.kept, want)
+			}
+		})
+	}
+}
+
+func TestAProductionPublisherOffersToKeepTheCarriedRevocations(t *testing.T) {
 	t.Parallel()
 	w := newCarryWorldDropping(t, true, "lost")
-	w.keepsCarry = false
-	x := w.ownerRecord(t, nil, w.lost)
-	junk, err := sshsig.Sign(w.phone, bundle.NamespaceRevokeOwner, []byte("not the record"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	x.Sigs = append(x.Sigs, junk)
-	w.ownerRecord(t, []string{bundle.RecordID(x.GetObject())}, w.lost)
+	w.ownerRecordsBy(t, w.lost, 1)
 	w.helper.set(t, signertest.StateEnv, t.TempDir())
-	w.helper.set(t, signertest.FaultEnv, signertest.FaultRefuseEntries)
-	before, grants := len(w.asked(t)), len(w.co.grants)
 	w.admin.In = strings.NewReader("y\n")
-	if err := w.publish(t); err != nil {
-		t.Fatalf("the publish: %v", err)
+	w.out.Reset()
+	before, posted := len(w.asked(t)), len(w.co.posted)
+	if err := (Publisher{Admin: w.admin, Life: w.life, Verifier: w.verifier}).Publish(t.Context()); err != nil {
+		t.Fatalf("the publish: %v\n%s", err, w.out)
+	}
+	if !strings.Contains(w.out.String(), "Keep the 1 revocation that this change signs again?") {
+		t.Errorf("the owner read\n%s\nwant the question of what the carry keeps", w.out)
 	}
 	if asked := w.asked(t); len(asked) != before+1 || asked[before] != "sign-publish" {
-		t.Errorf("the helper was asked %v, of which the publish's are those after the first %d, want 1 sign-publish that it signs whole", asked, before)
+		t.Errorf("the helper was asked %v, of which the publish's are those after the first %d, want 1 sign-publish that signs the record with the pair", asked, before)
 	}
-	if got := len(w.co.grants) - grants; got == 0 {
-		t.Error("the publish sent no grants document, want the removal's bundles out with the policy")
+	if got := len(w.co.posted) - posted; got != 1 {
+		t.Errorf("the publish posted %d records, want the 1 that keeps the carried revocation", got)
 	}
 }
 

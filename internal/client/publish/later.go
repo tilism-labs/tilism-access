@@ -28,7 +28,6 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/sigdoc"
 	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
 	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
@@ -126,12 +125,7 @@ func (p Publisher) signLater(ctx context.Context, g *gate.Gate, paths localstate
 	if err != nil {
 		return signatures{}, err
 	}
-	pub := gate.Publish{Policy: c.policy, KeyList: c.keyList, Records: c.records}
-	if p.keepsCarry {
-		// Off, the request is the one made before entries were framed, because a helper that refused an entry would hold
-		// back the bundles of a removal.
-		pub.Entries = c.carry.requestEntries()
-	}
+	pub := gate.Publish{Policy: c.policy, KeyList: c.keyList, Entries: c.carry.requestEntries(), Records: c.records}
 	if en != nil {
 		doc, err := en.keyDoc(ctx, store, p.Admin.Now())
 		if err != nil {
@@ -613,6 +607,9 @@ func (p Publisher) compileOver(ctx context.Context, paths localstate.Paths, serv
 	if c.carry, err = p.carryOf(ctx, paths, service, s, read, followed, c); err != nil {
 		return compiled{}, err
 	}
+	if c.carry != nil && c.carry.withoutGrants {
+		capNote = grantsNotKeptBeside
+	}
 	carried, err := c.carry.text(head)
 	if err != nil {
 		return compiled{}, err
@@ -636,13 +633,20 @@ func (p Publisher) compileOver(ctx context.Context, paths localstate.Paths, serv
 		for _, line := range carried.listing {
 			say(w, "%s\n", line)
 		}
-		return p.carryChoice(c.carry)
+		if err := p.carryChoice(c.carry); err != nil {
+			return err
+		}
+		return p.showAnswer(w, head, c.carry)
 	})
 	if err != nil || c.carry == nil {
 		return c, err
 	}
-	c.records, err = p.packCarry(c.carry, bundle.PackCarry)
-	return c, err
+	// The answer can keep fewer records than the note before the question was decided for, and those may fit beside the
+	// grants documents after all.
+	c.records = c.carry.pairs
+	_, withoutGrants := p.carryFits(c, c.records)
+	c.overCap = c.overCap || withoutGrants
+	return c, nil
 }
 
 // ErrDropsHost is a policy that lacks a host of the head that has not confirmed a rollback, which no publish signs except

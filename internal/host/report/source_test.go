@@ -39,6 +39,8 @@ func journalReader(out string, err error, args *[]string) Reader {
 
 func TestReadJournalMatchesOnlyWhatJournaldStampsAndFollowsItsCursor(t *testing.T) {
 	const entry = "1700000020.123456 s2 sshd-session[4]: one\n"
+	capped := strings.Repeat(entry, hostreport.MaxBatch) + "    a continuation line\n-- cursor: " + cursor2 + "\n"
+	cappedLines := slices.Repeat([]Line{{1_700_000_020_123_456, "s2 sshd-session[4]: one"}}, hostreport.MaxBatch)
 	for _, c := range []struct {
 		name    string
 		out     string
@@ -55,6 +57,8 @@ func TestReadJournalMatchesOnlyWhatJournaldStampsAndFollowsItsCursor(t *testing.
 		{"a cursor that holds what no cursor holds", entry + "-- cursor: s=aa --file=/x\n", nil, Lines{}, true},
 		{"an output that hit the runner's cap, whose cursor was lost", entry, runner.ErrOutputTooLong, Lines{}, true},
 		{"a command that failed", "", errors.New("exit status 1"), Lines{}, true},
+		{"a batch of entries that printed more lines than that is a full read", capped, nil,
+			Lines{proof: true, Lines: cappedLines, End: Cursor{Journal: cursor2}, skipped: 1, full: true}, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			var args []string

@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"slices"
 	"strconv"
@@ -37,8 +38,11 @@ const (
 	// its directory, oldest first.
 	reportKeepAge   = 7 * 24 * time.Hour
 	reportKeepFiles = 256
-	maxListing      = 1 << 16
-	lockPoll        = 20 * time.Millisecond
+	// KeptReports is reportKeepFiles for apply's login step, which writes no more reports than that in 1 run, so that the
+	// prune removes none of a run's reports before sync can post it.
+	KeptReports = reportKeepFiles
+	maxListing  = 1 << 16
+	lockPoll    = 20 * time.Millisecond
 )
 
 type nonceFile struct {
@@ -110,12 +114,21 @@ func (s *Spool) LockReports(ctx context.Context) (unlock func(), err error) {
 	}
 }
 
-// NextTS is the ts for the next report: now, or 1 past the last one written when that is not earlier, so each report's
-// ts is strictly greater than the one before. A last ts more than maxAhead past now came from a clock that ran fast, so
-// now wins then.
+// NextTS is the ts for the next applied report, [TSAfter] the ts of the last one written.
 func (s *Spool) NextTS(now int64) int64 {
-	if f, err := s.readNonceFile(); err == nil && f.TS >= now && f.TS-now <= maxAhead {
-		return f.TS + 1
+	f, err := s.readNonceFile()
+	if err != nil {
+		return now
+	}
+	return TSAfter(now, f.TS)
+}
+
+// TSAfter is the ts for a report written at now after one at last: now, or 1 past last when that is not earlier, so each
+// report's ts is strictly greater than the one before. A last ts more than maxAhead past now came from a clock that ran
+// fast and would keep every report outside the coordinator's window, so now wins then.
+func TSAfter(now, last int64) int64 {
+	if last >= now && last-now <= maxAhead {
+		return last + 1
 	}
 	return now
 }
@@ -244,6 +257,51 @@ func seqOf(name string) (uint64, bool) {
 	return seq, err == nil && seqName(seq) == name
 }
 
+// LastSeq is the highest number in outbox/logins or outbox/claims (dir is [LoginsDir] or [ClaimsDir]), and 0 while the
+// directory holds none. A directory with more names than this lists is an error, since its highest number is not known.
+func (s *Spool) LastSeq(dir string) (uint64, error) {
+	fd, err := s.openReports(dir)
+	if fd < 0 || err != nil {
+		return 0, err
+	}
+	defer func() { _ = unix.Close(fd) }()
+	names, more, err := listNames(fd, maxListing)
+	if err != nil {
+		return 0, err
+	}
+	if more {
+		return 0, fmt.Errorf("%w: outbox/%s holds more than %d names, so its last report is not known", ErrLayout, dir, maxListing)
+	}
+	var highest uint64
+	for _, n := range names {
+		if seq, ok := seqOf(n); ok {
+			highest = max(highest, seq)
+		}
+	}
+	return highest, nil
+}
+
+// Report is the report numbered seq in outbox/logins or outbox/claims (dir is [LoginsDir] or [ClaimsDir]).
+func (s *Spool) Report(dir string, seq uint64) (wire.Sealed, error) {
+	fd, err := s.openReports(dir)
+	if err != nil {
+		return wire.Sealed{}, err
+	}
+	if fd < 0 {
+		return wire.Sealed{}, fmt.Errorf("spool: outbox/%s/%s: %w", dir, seqName(seq), fs.ErrNotExist)
+	}
+	defer func() { _ = unix.Close(fd) }()
+	return readSealed(fd, seqName(seq), s.l.RootUID)
+}
+
+// openReports opens outbox/logins or outbox/claims, and gives -1 while it is not there.
+func (s *Spool) openReports(dir string) (int, error) {
+	if dir != LoginsDir && dir != ClaimsDir {
+		return -1, fmt.Errorf("spool: %q is not a directory of login or claim reports", dir)
+	}
+	return s.openOptional(s.outbox, dir, s.l.SyncGID, OutboxMode)
+}
+
 // pendingName is the file name of the record copy numbered seq before [Spool.ReleaseRecords] makes it seqName(seq).
 // Every reader of a numbered directory goes by seqOf, which refuses it, so no sync reader or prune sees a pending copy.
 func pendingName(seq uint64) string { return strconv.FormatUint(seq, 10) + ".pending" }
@@ -272,7 +330,8 @@ func (s *Spool) PruneRecords() (int, error) {
 }
 
 // pruneReports removes the files of dir that are more than maxAge old at now, unless maxAge is 0, and then the oldest
-// while more than maxFiles remain. It returns how many files it removed.
+// while more than maxFiles remain. The highest number stays whatever its age, because apply's login step numbers on from
+// it ([Spool.LastSeq]) and would otherwise write that number again with other bytes.
 func (s *Spool) pruneReports(dir string, now time.Time, maxAge time.Duration, maxFiles int) (int, error) {
 	fd, err := s.openOptional(s.outbox, dir, s.l.SyncGID, OutboxMode)
 	if fd < 0 || err != nil {
@@ -308,8 +367,8 @@ func (s *Spool) pruneReports(dir string, now time.Time, maxAge time.Duration, ma
 		}
 	}
 	var live []report
-	for _, l := range reports {
-		if maxAge > 0 && now.Sub(l.at) > maxAge {
+	for i, l := range reports {
+		if maxAge > 0 && i < len(reports)-1 && now.Sub(l.at) > maxAge {
 			remove(l)
 		} else {
 			live = append(live, l)

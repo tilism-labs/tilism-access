@@ -707,7 +707,6 @@ type world struct {
 	ownBackup  bool
 	exe        string
 	slept      waittest.SleepLog
-	keepsCarry bool
 }
 
 type worldOption func(*worldOptions)
@@ -976,7 +975,7 @@ func (w *world) writePolicy(t *testing.T, text string) {
 
 func (w *world) publish(t *testing.T) error {
 	t.Helper()
-	return Publisher{Admin: w.admin, Life: w.life, Republish: w.republish, Verifier: w.verifier, sleepOverride: w.slept.Sleep, keepsCarry: w.keepsCarry}.Publish(t.Context())
+	return Publisher{Admin: w.admin, Life: w.life, Republish: w.republish, Verifier: w.verifier, sleepOverride: w.slept.Sleep}.Publish(t.Context())
 }
 
 func (w *world) state(t *testing.T) keys.State {

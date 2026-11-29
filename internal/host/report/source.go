@@ -79,6 +79,15 @@ func (r Reader) Read(ctx context.Context, from Cursor, now time.Time) (Lines, er
 	return r.file(from, now)
 }
 
+// owns is whether c is a cursor of r's source. [LoginStep] takes a cursor of the other source for none, which Read would
+// refuse in every run.
+func (r Reader) owns(c Cursor) bool {
+	if len(r.Log.JournalExes) > 0 {
+		return c.Journal != ""
+	}
+	return c.Inode != 0
+}
+
 func (r Reader) journal(ctx context.Context, from Cursor) (Lines, error) {
 	if !journalCursor.MatchString(from.Journal) {
 		return Lines{}, errors.New("report: the cursor is not one of the journal's")
@@ -91,7 +100,7 @@ func (r Reader) journal(ctx context.Context, from Cursor) (Lines, error) {
 	if cursor == "" {
 		cursor = from.Journal
 	}
-	ls := Lines{proof: true, End: Cursor{Journal: cursor}}
+	ls := Lines{proof: true, End: Cursor{Journal: cursor}, full: len(entries) >= hostreport.MaxBatch}
 	for _, l := range entries {
 		if line, ok := journalLine(l); ok {
 			ls.Lines = append(ls.Lines, line)
