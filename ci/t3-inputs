@@ -59,6 +59,7 @@ internal/version/
 packaging/
 pkg/agentdoc/
 pkg/approval/
+pkg/auditlog/
 pkg/bundle/
 pkg/hostreport/
 pkg/policydoc/

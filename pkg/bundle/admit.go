@@ -375,15 +375,15 @@ func storedRoomVerdict(role string, records, size, entries, times int) error {
 func storedRoomLimits(role string, times int) roomLimits {
 	limit := roomLimits{records: times * cmp.Or(roleCap(role), capNarrowing), bytes: times * netBytes / netTimes}
 	limit.entries = limit.records
-	if sharedRoom(role) {
+	if SharedRoom(role) {
 		limit.entries = roleCap(role)
 	}
 	return limit
 }
 
-// sharedRoom reports whether role is the agent's or a delegation's, whose stored rooms hold 1 times the role's cap in
+// SharedRoom reports whether role is the agent's or a delegation's, whose stored rooms hold 1 times the role's cap in
 // entries, a share of half the room for each key, and a retired record until the server's host holds its retire.
-func sharedRoom(role string) bool { return role == "agent" || strings.HasPrefix(role, delegatedPrefix) }
+func SharedRoom(role string) bool { return role == "agent" || strings.HasPrefix(role, delegatedPrefix) }
 
 // shareVerdict holds the records of role whose only signer in the policy head was key, with the record that would join
 // them, to half of the stored room in entries and in bytes, so that 1 stolen key always leaves the other half of the

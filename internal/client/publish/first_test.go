@@ -111,6 +111,7 @@ type coordinatorFake struct {
 	// posted are the records that PostRecords took, listed the records that ListRecords serves page entries at a time (all
 	// at once when page is 0), and approved the requests that ListRequests serves.
 	posted, listed []*commonv1.Entry
+	order          []string
 	page           int
 	listedIDs      map[*commonv1.Entry]string
 	approved       []*ownerv1.AccessRequest
@@ -319,6 +320,7 @@ func (f *coordinatorFake) PublishPolicy(_ context.Context, req *ownerv1.PublishP
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.requests = append(f.requests, req)
+	f.order = append(f.order, "policy")
 	if limitHolds(&f.policyLimited) {
 		return nil, errLimit
 	}
@@ -376,6 +378,7 @@ func (f *coordinatorFake) PostRecords(_ context.Context, req *ownerv1.OwnerServi
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.posted = append(f.posted, req.GetEntries()...)
+	f.order = append(f.order, "records "+strconv.Itoa(len(req.GetEntries())))
 	if answer := f.answerRecords.Load(); answer != nil {
 		return (*answer)(req.GetEntries())
 	}

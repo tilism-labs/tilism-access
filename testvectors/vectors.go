@@ -17,13 +17,15 @@ import (
 
 // The private halves of keys/ are not embedded; a test never needs one.
 //
-//go:embed README.md keys/*.pub sshsig bundle policydoc strings signer recoverykey pairing push
+//go:embed README.md keys/*.pub sshsig bundle policydoc strings signer recoverykey pairing push auditlog
 var corpus embed.FS
 
 // Entry is 1 case of a manifest. Its fields are in the order RFC 8785 writes them.
 type Entry struct {
-	// Files maps a role (pub, msg, sig, doc, cert, key) to a path relative to the family directory.
+	// Files maps a role (pub, msg, sig, doc, cert, key, keys, row-1 and on) to a path relative to the family directory.
 	Files canon.Entries[string] `bundle:"files"`
+	// Hashes is the hash of each row of an accepted auditlog run, in order, as 64 lower-case hex digits.
+	Hashes canon.List[string] `bundle:"hashes,omitempty"`
 	// ID is unique in the family.
 	ID        string `bundle:"id"`
 	Namespace string `bundle:"namespace,omitempty"`

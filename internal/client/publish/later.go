@@ -143,11 +143,6 @@ func (p Publisher) signLater(ctx context.Context, g *gate.Gate, paths localstate
 	if err != nil {
 		return signatures{}, err
 	}
-	if !reissued {
-		if docs, err = withHostCerts(store, c.doc, c.grants); err != nil {
-			return signatures{}, err
-		}
-	}
 	pub.Grants = rawOf(docs)
 	var signed gate.Signed
 	if reissued {
@@ -166,6 +161,45 @@ func (p Publisher) signLater(ctx context.Context, g *gate.Gate, paths localstate
 	}
 	// An error with the pair is a record that failed after the batch signed the documents, which the caller keeps.
 	return signatures{policy: signed.Policy, keyList: signed.KeyList, grants: signedGrantsOf(docs, signed.Grants), hostKeys: signedKeyDocs(pub.HostKeys, signed.HostKeys), records: signed.Records}, err
+}
+
+// sentRest is the bytes of the `sign-publish` request of c besides the pair and the dropped keys' records, measured before
+// anything is signed. It takes the documents and certificates from [requestDocs], as [Publisher.reissueCerts] does, so that
+// the floor measures what signLater sends.
+func (p Publisher) sentRest(paths localstate.Paths, s *keys.State, c compiled) (int, error) {
+	store, err := hosts.Load(paths.Owner)
+	if err != nil {
+		return 0, err
+	}
+	built, err := p.buildCerts(store, c.doc, p.Admin.Now())
+	if err != nil {
+		return 0, err
+	}
+	docs, certs, err := requestDocs(store, c.doc, c.grants, built)
+	if err != nil {
+		return 0, err
+	}
+	if len(certs) == 0 {
+		return requestRest(docs, nil, nil)
+	}
+	ca, err := s.SignerKey()
+	if err != nil {
+		return 0, err
+	}
+	return requestRest(docs, slices.Collect(maps.Values(certs)), ca)
+}
+
+// requestDocs are the grants documents that a publish of grants sends and the certificates of built that it asks the gate
+// to sign. With certificates to sign, the documents are those of `sign-host-certs`; with none, they are those of
+// `sign-publish` and certs is empty.
+func requestDocs(store hosts.Hosts, doc policydoc.Doc, grants []policy.HostGrants, built map[string]*ssh.Certificate) (docs []policy.HostGrants, certs map[string]*ssh.Certificate, err error) {
+	certs = carriedCerts(built, grants)
+	if len(certs) == 0 {
+		docs, err = withHostCerts(store, doc, grants)
+		return docs, nil, err
+	}
+	docs, err = requestGrants(doc, grants, certs)
+	return docs, certs, err
 }
 
 // requestGrants are the documents grants as the request of `sign-host-certs` carries them, with `host_cert_keep` for a host that
@@ -191,11 +225,7 @@ func requestGrants(doc policydoc.Doc, grants []policy.HostGrants, certified map[
 // certificates that passed, and the caller does not save it.
 func (p Publisher) reissueCerts(g *gate.Gate, store hosts.Hosts, doc policydoc.Doc, pub gate.Publish, grants []policy.HostGrants) (approval gate.Approval, followOn []policy.HostGrants, reissued bool, err error) {
 	now := p.Admin.Now()
-	build := hosts.BuildCerts
-	if p.buildCertsOverride != nil {
-		build = p.buildCertsOverride
-	}
-	built, err := build(store, doc, now)
+	built, err := p.buildCerts(store, doc, now)
 	if err != nil {
 		return gate.Approval{}, nil, false, err
 	}
@@ -205,27 +235,21 @@ func (p Publisher) reissueCerts(g *gate.Gate, store hosts.Hosts, doc policydoc.D
 			say(p.Admin.Out, "%s keeps its host certificate, which this device can't renew because it hasn't confirmed %s's key. Run tilism host add %s on this device to confirm it.\n", host, host, host)
 		}
 	}
-	built = maps.Clone(built)
-	for host := range built {
-		if !slices.ContainsFunc(grants, func(d policy.HostGrants) bool { return d.Server == host }) {
-			delete(built, host)
-		}
+	request, carried, err := requestDocs(store, doc, grants, built)
+	if err != nil {
+		return gate.Approval{}, nil, false, err
 	}
-	if len(built) == 0 {
-		return gate.Approval{}, nil, false, nil
+	if len(carried) == 0 {
+		return gate.Approval{}, request, false, nil
 	}
-	order := slices.Sorted(maps.Keys(built))
+	order := slices.Sorted(maps.Keys(carried))
 	certs := make([]*ssh.Certificate, 0, len(order))
 	for _, host := range order {
-		cert := built[host]
+		cert := carried[host]
 		if cert == nil {
 			return gate.Approval{}, nil, false, fmt.Errorf("no certificate was built for host %s", host)
 		}
 		certs = append(certs, cert)
-	}
-	request, err := requestGrants(doc, grants, built)
-	if err != nil {
-		return gate.Approval{}, nil, false, err
 	}
 	pub.Grants = rawOf(request)
 	if approval, err = g.SignHostCerts(certs, pub); err != nil {
@@ -247,7 +271,7 @@ func (p Publisher) reissueCerts(g *gate.Gate, store hosts.Hosts, doc policydoc.D
 	}
 	followOn = slices.Clone(request)
 	for i, d := range request {
-		if built[d.Server] == nil {
+		if carried[d.Server] == nil {
 			continue
 		}
 		if followOn[i], err = d.WithHostCert(doc, store.HostCert(d.Server)); err != nil {
@@ -255,6 +279,25 @@ func (p Publisher) reissueCerts(g *gate.Gate, store hosts.Hosts, doc policydoc.D
 		}
 	}
 	return approval, followOn, true, nil
+}
+
+func (p Publisher) buildCerts(store hosts.Hosts, doc policydoc.Doc, now time.Time) (map[string]*ssh.Certificate, error) {
+	if p.buildCertsOverride != nil {
+		return p.buildCertsOverride(store, doc, now)
+	}
+	return hosts.BuildCerts(store, doc, now)
+}
+
+// carriedCerts are the certificates of built whose server has a document in grants. The helper holds each certificate's
+// key ID to the servers of the bundles it is shown, and a certificate that no document carries reaches no host.
+func carriedCerts(built map[string]*ssh.Certificate, grants []policy.HostGrants) map[string]*ssh.Certificate {
+	carried := maps.Clone(built)
+	for host := range carried {
+		if !slices.ContainsFunc(grants, func(d policy.HostGrants) bool { return d.Server == host }) {
+			delete(carried, host)
+		}
+	}
+	return carried
 }
 
 // adopt decides what a kept change that holds the same policy as head, the head that this device follows, means. The change is
@@ -567,10 +610,10 @@ func (p Publisher) compileOver(ctx context.Context, paths localstate.Paths, serv
 		return compiled{}, err
 	}
 	c, capNote := p.holdToCap(head, c)
-	if c.carry, err = p.carryOf(ctx, paths, service, s.Tenant, read, followed, c); err != nil {
+	if c.carry, err = p.carryOf(ctx, paths, service, s, read, followed, c); err != nil {
 		return compiled{}, err
 	}
-	headlines, err := c.carry.headlines()
+	carried, err := c.carry.text(head)
 	if err != nil {
 		return compiled{}, err
 	}
@@ -580,7 +623,7 @@ func (p Publisher) compileOver(ctx context.Context, paths localstate.Paths, serv
 		return compiled{}, fmt.Errorf("nothing was signed, because %w", err)
 	}
 	c.ask, err = p.confirm(nameLater, s.HelperSignsAlone(), func(w io.Writer) error {
-		showChange(w, head, doc, diff, same, need, headlines, r.device)
+		showChange(w, head, doc, diff, same, need, carried.lead, r.device)
 		if capNote != "" {
 			say(w, "%s\n", capNote)
 		}
@@ -589,6 +632,9 @@ func (p Publisher) compileOver(ctx context.Context, paths localstate.Paths, serv
 		}
 		if c.carry == nil {
 			return nil
+		}
+		for _, line := range carried.listing {
+			say(w, "%s\n", line)
 		}
 		return p.carryChoice(c.carry)
 	})
@@ -663,9 +709,9 @@ func (p Publisher) nextSources(ctx context.Context, service *svc.Service, s keys
 	return src, nil
 }
 
-// showChange marks and then counts what widens access, so that a mark that scrolled away is still told. When need is more
-// than the 1 key that this device signs with, the owner is told first that the change is kept until the others sign it.
-// headlines ([carry.headlines]) come before every other line, because each is access that a key's revocation held back.
+// showChange marks and then counts what widens access, so that a mark that scrolled away is still told. When need is more than
+// the 1 key that this device signs with, the owner is told first that the change is kept until the others sign it. headlines
+// ([carryText.lead]) come before every other line, because each is access that a key's revocation held back.
 func showChange(w io.Writer, head, next policydoc.Doc, diff []policy.Change, same bool, need int, headlines []string, device string) {
 	for _, line := range headlines {
 		say(w, "%s\n", line)

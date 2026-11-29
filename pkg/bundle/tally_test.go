@@ -470,7 +470,7 @@ func TestTallyKeptByAddAndRemoveIsTheTallyOfTheSet(t *testing.T) {
 			case in:
 				tl.Remove(k)
 				delete(set, k.ID)
-			case sharedRoom(k.Rev.Role) && rng.intn(3) == 0:
+			case SharedRoom(k.Rev.Role) && rng.intn(3) == 0:
 				tl.AddRetired(k)
 				set[k.ID] = true
 			default:
@@ -513,7 +513,7 @@ func TestTallyKeptByAddAndRemoveIsTheTallyOfTheSet(t *testing.T) {
 						shareEntries += h.Rev.Add.Len()
 					}
 				}
-				if c.Share != "" && sharedRoom(c.Rev.Role) {
+				if c.Share != "" && SharedRoom(c.Rev.Role) {
 					got := cmp.Or(tl.shares[share{c.Rev.Role, c.Share}], &roleTally{})
 					if got.bytes != shareSize || got.entries != shareEntries {
 						t.Fatalf("seed %d step %d: share %s of %s = %d bytes, %d entries; the walk counts %d, %d",

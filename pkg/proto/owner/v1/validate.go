@@ -10,6 +10,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
+	"github.com/tilism-labs/tilism-access/pkg/auditlog"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
 	"github.com/tilism-labs/tilism-access/pkg/readauth"
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
@@ -89,10 +90,6 @@ const (
 	maxRecoveryKeys = 4
 	// maxAnchorReadKeys mirrors the 4 of policydoc.CheckAnchorReadKeys, the most read keys that an anchor may hold.
 	maxAnchorReadKeys = 4
-	// maxAuditRow is the audit row cap, which has no package for this one to import.
-	maxAuditRow = 128 << 10
-	// maxAuditHeadPayload is the payload cap of a signed head. The largest head is 168 bytes.
-	maxAuditHeadPayload = 256
 
 	// codeBytes is the size of a sign-up code before its base64, which is 43 characters.
 	codeBytes   = 32
@@ -804,7 +801,7 @@ func (x *ListAuditRowsRequest) Validate() error {
 // Validate checks the sizes and key line of a head but does not look inside the payload or the signature, which a
 // reader verifies under the key.
 func (x *AuditHead) Validate() error {
-	if err := commonv1.ValidateSigned(&commonv1.Signed{Payload: x.GetPayload(), Sig: x.GetSig()}, maxAuditHeadPayload); err != nil {
+	if err := commonv1.ValidateSigned(&commonv1.Signed{Payload: x.GetPayload(), Sig: x.GetSig()}, auditlog.MaxHeadPayload); err != nil {
 		return err
 	}
 	if err := checkKey(x.GetKey(), false); err != nil {
@@ -830,8 +827,8 @@ func (x *ListAuditRowsResponse) Validate() error {
 	for i, row := range x.GetRows() {
 		if n := len(row); n == 0 {
 			return fmt.Errorf("row %d is empty", i)
-		} else if n > maxAuditRow {
-			return fmt.Errorf("row %d is %d bytes, over the %d limit", i, n, maxAuditRow)
+		} else if n > auditlog.MaxRow {
+			return fmt.Errorf("row %d is %d bytes, over the %d limit", i, n, auditlog.MaxRow)
 		}
 		total += AuditRowLen(row)
 	}

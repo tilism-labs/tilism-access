@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/binary"
@@ -154,11 +155,13 @@ type carryRecord struct {
 	signers []ssh.PublicKey
 }
 
+var recordNamespaces = map[bundle.Kind]string{
+	bundle.KindRevokeNarrowing: bundle.NamespaceRevokeNarrowing,
+	bundle.KindRevokeAgent:     bundle.NamespaceRevokeAgent,
+}
+
 func (c *carryKit) record(kind bundle.Kind, rev bundle.Revocation, signers ...string) carryRecord {
-	ns := bundle.NamespaceRevokeOwner
-	if kind == bundle.KindRevokeNarrowing {
-		ns = bundle.NamespaceRevokeNarrowing
-	}
+	ns := cmp.Or(recordNamespaces[kind], bundle.NamespaceRevokeOwner)
 	_, raw, err := bundle.NewRevocationDraft(kind, rev)
 	c.keep(err)
 	r := carryRecord{raw: raw, ns: ns}
@@ -353,6 +356,15 @@ func (c *carryKit) carryRows() []signerRow {
 		ownerPair("server:web1", nil, []string{narrowed.id()}),
 	}
 
+	readRecord := c.record(bundle.KindRevokeAgent, bundle.Revocation{
+		Tenant: signerTenant, Role: "agent", Scope: "tenant", TS: carryRecordTS + 7, Add: bundle.NewList(keyEntry("stolen-read")),
+	}, "read-old")
+	freeing := c.record(bundle.KindRevokeOwner, bundle.Revocation{
+		Tenant: signerTenant, Role: "owner", Scope: "tenant", TS: carryRecordTS + 8,
+		Add: bundle.NewList(keyEntry("stolen-freeing")), Retire: bundle.NewList(readRecord.id()),
+	}, "tablet")
+	dropsFreeing := func(id string, _ bool, _ int) bool { return id == freeing.id() }
+
 	return []signerRow{
 		c.row("sign-publish-accept-carry-listed-record-entry-and-retire-pairs", testvectors.Accept, request(owner, listedAndTarget, entryPair, retirePair), true),
 		c.row("sign-publish-accept-carry-server-pair-for-listed-entry", testvectors.Accept,
@@ -361,6 +373,8 @@ func (c *carryKit) carryRows() []signerRow {
 			with(request(owner, listedAndTarget, retirePair), func(r *carryRequest) { r.drops = dropsEntry }), true),
 		c.row("sign-publish-accept-carry-headline-kept-narrowed-tenant-entry", testvectors.Accept,
 			request(owner, []carryRecord{narrowed, endsOnWeb1}, narrowedPairs...), true),
+		c.row("sign-publish-accept-carry-headline-lapsing-retire", testvectors.Accept,
+			with(request(owner, []carryRecord{freeing, readRecord}), func(r *carryRequest) { r.drops = dropsFreeing }), true),
 		c.row("sign-publish-refuse-carry-entry-no-listed-record-holds", testvectors.Refuse,
 			request(owner, listedAndTarget, ownerPair("tenant", []bundle.Target{keyEntry("stolen-unlisted")}, nil), retirePair), true),
 		c.row("sign-publish-refuse-carry-pair-holds-add-and-retire", testvectors.Refuse,

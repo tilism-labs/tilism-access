@@ -188,6 +188,20 @@ func (s State) SignerLabel() string {
 	return ""
 }
 
+// SignerKey is the public key that state.json records for the key that signs for this device, which is the CA key of each
+// host certificate that a publish signs. It is errNoSigner when none can sign.
+func (s State) SignerKey() (ssh.PublicKey, error) {
+	i := s.signerIndex()
+	if i < 0 {
+		return nil, errNoSigner
+	}
+	pub, err := names.KeyLine(s.Keys[i].Pub)
+	if err != nil {
+		return nil, fmt.Errorf("the public key recorded for %s: %w", s.Keys[i].Label, err)
+	}
+	return pub, nil
+}
+
 // FirstPolicyDevice is the label that the account's first policy gives this device's read key, or "" when s has no key.
 // The state does not say which key is this device's, so the first key's label stands for it.
 func (s State) FirstPolicyDevice() string {

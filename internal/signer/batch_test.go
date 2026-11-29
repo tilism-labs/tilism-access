@@ -478,9 +478,9 @@ func TestTheRequestOfSignHostCertsCarriesTheBundlesTheFollowOnSigns(t *testing.T
 func certChunksFor(t *testing.T, p Publish, want int) [][]byte {
 	t.Helper()
 	for k := 1; k <= 4; k++ {
-		rest := want - followOnBytes(p, nil) - (k-1)*hostCertMember(1)
-		n := sort.Search(rest, func(n int) bool { return hostCertMember(n) > rest }) - 1
-		if n < 0 || hostCertMember(n) != rest {
+		rest := want - followOnBytes(p, nil) - (k-1)*HostCertMember(1+maxCertSignature)
+		n := sort.Search(rest, func(n int) bool { return HostCertMember(n+maxCertSignature) > rest }) - 1
+		if n < 0 || HostCertMember(n+maxCertSignature) != rest {
 			continue
 		}
 		tbs := slices.Repeat([][]byte{{'x'}}, k-1)
@@ -502,12 +502,12 @@ func TestAPublishOverTheFloorIsNotSentAsASignHostCertsRequest(t *testing.T) {
 		want     error
 		calls    []string
 	}{
-		{name: "the follow-on comes to the floor", followOn: maxAfterPair, calls: []string{"sign-host-certs"}},
-		{name: "the follow-on comes to 1 byte over the floor", followOn: maxAfterPair + 1, want: ErrBatchUnsupported},
+		{name: "the follow-on comes to the floor", followOn: MaxAfterPair, calls: []string{"sign-host-certs"}},
+		{name: "the follow-on comes to 1 byte over the floor", followOn: MaxAfterPair + 1, want: ErrBatchUnsupported},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			tbs := certChunksFor(t, p, row.followOn)
-			if request := afterPair(slices.Concat(p.hostCertChunks(), tbs)); request > maxAfterPair {
+			if request := afterPair(slices.Concat(p.hostCertChunks(), tbs)); request > MaxAfterPair {
 				t.Fatalf("the request is %d bytes after the pair, which is over the floor and tests nothing of the follow-on", request)
 			}
 			s, logPath := loadHelper(t, "")
@@ -664,11 +664,11 @@ func TestAPublishThatAHelperCannotReadStopsAtEverySizeAndNamesTheLimitOverIt(t *
 		{name: "a helper that takes the pair of sign-publish alone", fault: signertest.FaultPairOnly, wantNot: "bytes after the pair"},
 		{name: "a helper that refuses every sign-publish framing", fault: signertest.FaultBadFraming, wantNot: "bytes after the pair"},
 		{name: "a helper that refuses sign-first-publish framing", first: true, fault: signertest.FaultBadFraming, wantNot: "bytes after the pair"},
-		{name: "a helper that takes the pair alone, at the floor", fault: signertest.FaultPairOnly, afterPair: maxAfterPair, wantNot: "bytes after the pair"},
-		{name: "a helper that refuses every framing, at the floor", fault: signertest.FaultBadFraming, afterPair: maxAfterPair, wantNot: "bytes after the pair"},
-		{name: "a helper that takes the pair alone, 1 byte over", fault: signertest.FaultPairOnly, afterPair: maxAfterPair + 1, wantText: []string{over, "16,777,216"}},
-		{name: "a helper that refuses every framing, 1 byte over", fault: signertest.FaultBadFraming, afterPair: maxAfterPair + 1, wantText: []string{over, "16,777,216"}},
-		{name: "a helper that takes the request, 1 byte over", afterPair: maxAfterPair + 1},
+		{name: "a helper that takes the pair alone, at the floor", fault: signertest.FaultPairOnly, afterPair: MaxAfterPair, wantNot: "bytes after the pair"},
+		{name: "a helper that refuses every framing, at the floor", fault: signertest.FaultBadFraming, afterPair: MaxAfterPair, wantNot: "bytes after the pair"},
+		{name: "a helper that takes the pair alone, 1 byte over", fault: signertest.FaultPairOnly, afterPair: MaxAfterPair + 1, wantText: []string{over, "16,777,216"}},
+		{name: "a helper that refuses every framing, 1 byte over", fault: signertest.FaultBadFraming, afterPair: MaxAfterPair + 1, wantText: []string{over, "16,777,216"}},
+		{name: "a helper that takes the request, 1 byte over", afterPair: MaxAfterPair + 1},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			state := t.TempDir()

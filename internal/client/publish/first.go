@@ -60,13 +60,14 @@ func checkLife(d time.Duration) error {
 	return nil
 }
 
-// Publisher is `tilism publish`. Life must be at least [MinLife], Republish signs an unchanged policy as a new version
-// for a new expiry, and a nil Verifier means the one [sshsig.NewOpenSSHVerifier] makes from ssh-keygen on the PATH.
+// Publisher is `tilism publish`. Life must be at least [MinLife], Republish signs an unchanged policy as a new version for
+// a new expiry, and a nil Verifier means the one [sshsig.NewOpenSSHVerifier] makes from ssh-keygen on the PATH.
 type Publisher struct {
-	Admin     keys.Admin
-	Life      time.Duration
-	Republish bool
-	Verifier  sigdoc.Verifier
+	Admin       keys.Admin
+	Life        time.Duration
+	Republish   bool
+	DropRefused bool
+	Verifier    sigdoc.Verifier
 	// Exe is the tilism program that the owner's ssh config runs as `ensure`. Only the commands that run ssh to an enrolled
 	// server as the owner need it.
 	Exe string
@@ -90,8 +91,8 @@ type Publisher struct {
 	report                *appReport
 	retireRecordsOverride int
 	afterClassifyOverride func()
-	// keepsCarry is whether a publish that drops a key that signs records offers the owner to keep what it carries, and signs the
-	// kept items again with the pair. Only a test sets it; off, nothing is signed again and the request carries no entry.
+	// keepsCarry is whether a publish that drops a key that signs records offers the owner to keep what it carries, and signs
+	// the kept items again with the pair. Only a test sets it; off, nothing is signed again and the request carries no entry.
 	keepsCarry bool
 }
 
@@ -260,9 +261,10 @@ func (p Publisher) send(ctx context.Context, service *svc.Service, paths localst
 	return p.sendGrants(ctx, service, paths, s, doc, pub, pl.call)
 }
 
-// sendPolicy records the policy as the head ([keys.State.Accepted]) only once the coordination service has it, and any other
-// answer is [Publisher.notHeld]'s. A refused policy takes out the grants documents that were kept where they were signed
-// ([Publisher.dropGrants]).
+// sendPolicy records the policy as the head ([keys.State.Accepted]) only once the coordination service has it. The records that
+// the pair signs again are posted first ([Publisher.postCarried]), so that no server enrolled under the policy misses them, and
+// the policy is not sent until each has a verdict of stored or duplicate or the owner chose to publish without the refused
+// ones.
 func (p Publisher) sendPolicy(ctx context.Context, service *svc.Service, paths localstate.Paths, s *keys.State, file string, pub publication, pl plan) (policydoc.Doc, error) {
 	object := pub.pair.GetPolicy().GetObject()
 	draft, err := policydoc.ParseDraft(object)
@@ -270,6 +272,9 @@ func (p Publisher) sendPolicy(ctx context.Context, service *svc.Service, paths l
 		return policydoc.Doc{}, err
 	}
 	doc := draft.DraftDoc()
+	if err := p.postCarried(ctx, service, paths, s, file, pub, pl); err != nil {
+		return doc, err
+	}
 	resp, err := coordinator.PublishPolicy(ctx, p.waiter(), service, s.Tenant, pl.call, pub.pair)
 	switch {
 	case coordinator.Unauthenticated(err):
@@ -387,11 +392,14 @@ func refusedPolicy(resp *ownerv1.PublishPolicyResponse, version uint64) string {
 }
 
 type publication struct {
-	pair          *ownerv1.PublishPolicyRequest
-	grants        []signedGrants
-	hostKeys      []signedKeyDoc
-	declined      bool
-	stuck         unfollowed
+	pair     *ownerv1.PublishPolicyRequest
+	grants   []signedGrants
+	hostKeys []signedKeyDoc
+	declined bool
+	stuck    unfollowed
+	// records are the owner records that the pair's change signs again for the keys that it drops. [Publisher.sendPolicy] posts
+	// them before the policy, and a kept change holds them, so that a retry signs none.
+	records       []changes.Record
 	keepsBaseline func() bool
 	own           ssh.PublicKey
 }
@@ -468,7 +476,7 @@ func (p Publisher) keptChange(ctx context.Context, file string, s keys.State, pl
 		return publication{}, err
 	}
 	say(p.Admin.Out, "Sending the policy that you signed earlier, which the coordination service has not accepted.\n")
-	return publication{pair: kept.Pair, grants: grants, stuck: unkept(doc, grants), keepsBaseline: g.KeepsBaseline, own: g.PublicKey()}, nil
+	return publication{pair: kept.Pair, grants: grants, records: kept.Records, stuck: unkept(doc, grants), keepsBaseline: g.KeepsBaseline, own: g.PublicKey()}, nil
 }
 
 // completeFirst asks the recovery keys that have not signed a first pair's key list and writes their signatures back before
@@ -594,7 +602,7 @@ func (p Publisher) newChange(ctx context.Context, paths localstate.Paths, file s
 		}
 		req = done.Pair
 	}
-	return publication{pair: req, grants: sigs.grants, hostKeys: sigs.hostKeys, declined: sigs.declined, stuck: c.stuck, keepsBaseline: g.KeepsBaseline, own: g.PublicKey()}, nil
+	return publication{pair: req, grants: sigs.grants, records: kept.Records, hostKeys: sigs.hostKeys, declined: sigs.declined, stuck: c.stuck, keepsBaseline: g.KeepsBaseline, own: g.PublicKey()}, nil
 }
 
 // holdToCap is c held to the cap of a file that keeps a change, with the sentence that tells the owner what that does, or ""

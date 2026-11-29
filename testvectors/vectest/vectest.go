@@ -1,6 +1,6 @@
-// Package vectest holds a package to its family of the corpus, for the tests of pkg/bundle and pkg/policydoc. The family
-// has exactly the ids the test lists, and every exported refusal sentinel has a case or is named as one that only a
-// stateful check returns.
+// Package vectest holds a package to its family of the corpus, for the tests of pkg/bundle, pkg/policydoc and
+// pkg/auditlog. The family has exactly the ids the test lists, and every exported refusal sentinel has a case or is
+// named as one that only a stateful check returns.
 package vectest
 
 import (

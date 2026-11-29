@@ -122,14 +122,19 @@ type Login struct {
 	User   string `bundle:"user"`
 }
 
-// LoginReport is a batch of the certificate logins that sshd logged since the last one. Apply writes it only for a log
-// that proves a login.
+// LoginReport holds at most 500 certificate logins that sshd logged since the last report. Apply writes it only for a
+// log that proves a login.
 type LoginReport struct {
-	Host        string                  `bundle:"host"`
-	Logins      bundle.List[Login]      `bundle:"logins,omitempty"`
+	Host   string             `bundle:"host"`
+	Logins bundle.List[Login] `bundle:"logins,omitempty"`
+	// Lost is the size of the batch's loss: text of the login log that may hold a login and that no report carries.
+	// Only the first report of a batch has it, and a batch with a loss and no login still writes a report, so that the
+	// loss surfaces.
+	Lost        uint64                  `bundle:"lost,omitempty"`
 	PlainLogins bundle.List[PlainLogin] `bundle:"plain_logins,omitempty"`
-	// PrevNonEmpty is the Seq of the last earlier report that held a login, and PrevNonEmptyTS its TS. A reader that
-	// holds this report but not that one knows a report was dropped.
+	// PrevNonEmpty is the Seq of the last earlier report that held a login or had a Lost, and PrevNonEmptyTS its TS, so
+	// that the chain runs through every loss. A reader that holds this report but not that one knows a report was
+	// dropped.
 	PrevNonEmpty   uint64                              `bundle:"prev_nonempty,omitempty"`
 	PrevNonEmptyTS uint64                              `bundle:"prev_nonempty_ts,omitempty"`
 	Seq            uint64                              `bundle:"seq"`

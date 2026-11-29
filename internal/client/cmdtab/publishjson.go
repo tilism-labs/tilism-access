@@ -93,12 +93,15 @@ func publishJSONWith(ctx context.Context, c *Call, run func(ctx context.Context,
 	return nil
 }
 
-// publishJSONFlags takes `--change` at most once, never `--policy-life`, and never `--republish` beside `--change`, because a
-// renewal publishes no staged change. It returns the ID, or "" for a Force publish and for a renewal.
+// publishJSONFlags takes `--change` at most once, never `--policy-life` or `--drop-refused-records`, which are the terminal's,
+// and never `--republish` beside `--change`, because a renewal publishes no staged change. It returns the ID, or "" for a Force
+// publish and for a renewal.
 func (c *Call) publishJSONFlags() (string, error) {
 	switch {
 	case c.Has("policy-life"):
 		return "", errors.New("--policy-life is the terminal's, so publish --json takes none")
+	case c.Has("drop-refused-records"):
+		return "", errors.New("--drop-refused-records asks you to confirm, which needs a terminal, so publish --json takes none")
 	case c.Has("republish") && c.Has("change"):
 		return "", errors.New("--republish renews the head and publishes no staged change, so it takes no --change")
 	case c.Repeated("change"):

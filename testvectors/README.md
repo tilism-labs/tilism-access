@@ -8,7 +8,8 @@ The corpus so far is the `sshsig` family, which covers SSHSIG signatures, the `b
 cover the signed documents, the `signer` family, which covers the requests that `tilism` sends a signing helper, and
 `strings`, which holds the escape and fill cases of the sentences that a client shows, and the `recoverykey` family, which
 covers the software recovery key file, the `pairing` family, which holds the worked examples of `spec/pairing.md`, and
-the `push` family, which holds the framing and envelope checks of `spec/push.md`. User certificates, KRLs and
+the `push` family, which holds the framing and envelope checks of `spec/push.md`, and the `auditlog` family, which holds the
+rows, the chain and the signed heads of `spec/auditlog.md`. User certificates, KRLs and
 `authorized_keys` lines join with the first code that reads or renders them.
 
 ## Layout
@@ -25,7 +26,8 @@ the `push` family, which holds the framing and envelope checks of `spec/push.md`
   tampered signature, or a FIDO signature made in software, since `ssh-keygen` needs a device for those.
 - Case ids that start with `refusal-` are the byte-input rows of `pkg/sshsig`'s refusal table. The others are
   `<key>-<hash>-<version>`, and `sk-*-authored` for the FIDO keys.
-- `vectest/` is the check that `pkg/bundle` and `pkg/policydoc` run on their family. It holds the family to an exact list
+- `auditlog/manifest.json` is canonical JSON with 1 entry per case, and "The auditlog family" below gives its fields.
+- `vectest/` is the check that `pkg/bundle`, `pkg/policydoc` and `pkg/auditlog` run on their family. It holds the family to an exact list
   of ids, and it requires that every exported `Err` sentinel of the package has a case or is named in that test's list of
   the sentinels that only a stateful check returns.
 - `strings/escapes.json` is canonical JSON of `escapes` that is written by hand, not by the generator. "The escapes
@@ -58,6 +60,38 @@ clock or a store (`CheckFirst`, `CheckNext`, `Check`, `Admit`, `DelegateAllows` 
 cases of the corpus, and their refusals stay with the package's own tests. Each package's `corpus_test.go` names the
 sentinels that only those checks return, with the checks. A case joins for a stateful check when a second implementation
 makes that check.
+
+## The auditlog family
+
+A case of `auditlog` is a run of activity log rows or a signed head (`spec/auditlog.md`), with the verdict that a reader
+reaches on it. The reader is of the tenant `00000000-0000-4000-8000-00000000000a`, the tenant of the spec's first example
+row, which `AuditTenant` in `auditlog.go` names. The family is single-message: a case needs no state, and the device's
+check of a log over several runs is a scenario family of its own. Each case id is `row-<want>-<what>` or
+`head-<want>-<what>`, and `want` and `reason` are as in the document families, with the sentinels of `pkg/auditlog`.
+
+A row case is a run that a reader checks by the 4 steps of "The row", starting after the tenant's genesis, which is the
+hash of 64 zeros, a `seq` and `ts` of 0, and the reader's tenant. Its files are its rows in the order of the run, with the
+roles `row-1`, `row-2` and on, and each file is the exact bytes of 1 row, so its SHA-256 is the row's hash. The rows are
+files under `row/`, and the runs that share a row share its file. `source` is `authored`, since nothing is signed. The
+accept case `row-accept-chain-of-3` is a chain of 3 rows: the spec's first example row, a row at the same `ts`, which step 4 allows, and a row with
+the escapes of the spec's second example row. It sets `hashes`, the hash of each row in order as 64 lower-case hexadecimal
+digits. A refused run's last row is the one that the reader refuses, and the rows before it are a run that it accepts: a
+row that breaks a rule of step 1 is a run of its own, and a row that breaks a rule of steps 2 to 4 or the tenant follows the
+first example row. Its other fields are those of the second row of the chain. The row over 131,072 bytes is of a kind
+that the spec does not list, with a clear that pads it, because a listed kind's limits keep a row under the cap. A reader
+accepts such a clear on a row within the cap, which `row-accept-clear-on-unlisted-kind` holds with a second row of the
+kind `note` that carries a clear. That a writer must not write one is a rule of the writer, which no case holds.
+
+A head case is the payload of a head (`msg`), its signature (`sig`), the key line that the head names beside them (`pub`,
+a path into `keys/`) and the audit-head keys that the reader holds (`keys`, `audit-head-keys.txt`, 1 key line to a line),
+which are `ed25519` and `ecdsa-p256`. `ssh-keygen -Y sign` of `OpenSSH_10.0p2` made each signature in the case's
+`namespace`, and `source` is `ssh-keygen`. The signature is by the key that `pub` names, except in
+`head-refuse-signed-by-another-key`, whose head names `ed25519` and which `ecdsa-p256` signed. The accept case is the spec's example
+payload, signed by `ed25519` in `tlmaccess-audit-head`. A reader verifies the head for the family's tenant, so the head of
+another tenant is refused.
+
+`pkg/auditlog`'s `corpus_test.go` runs each row case through `Chain` and each head case through `VerifyHead`, and holds
+the accept cases to the spec's examples. The coordinator's tests hold its writer and hasher to the same bytes.
 
 ## The escapes vectors
 

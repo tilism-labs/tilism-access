@@ -1,0 +1,274 @@
+package publish
+
+import (
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/rsa"
+	"slices"
+	"strings"
+	"testing"
+
+	"golang.org/x/crypto/ssh"
+
+	"github.com/tilism-labs/tilism-access/internal/client/policy"
+	"github.com/tilism-labs/tilism-access/internal/signer"
+	"github.com/tilism-labs/tilism-access/internal/sshsigtest"
+	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
+	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+)
+
+func TestACarryPastTheFloorLeadsWithTheFloodHeadline(t *testing.T) {
+	t.Parallel()
+	w := newHeadlineWorld(t)
+	both := []string{"db1", "web1"}
+	ca := parsedKey(t, keyLineOf(t))
+	rest := func(t *testing.T, docs []policy.HostGrants, certs ...*ssh.Certificate) int {
+		t.Helper()
+		n, err := requestRest(docs, certs, ca)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	framing := 8 + rest(t, nil)
+	big := make([]byte, signer.MaxAfterPair)
+	docOf := func(n int) []policy.HostGrants { return []policy.HostGrants{{Server: "db1", Raw: big[:n]}} }
+	toFloor := docOf(signer.MaxAfterPair - framing - 1 - (rest(t, docOf(0)) - rest(t, nil)))
+	cert := &ssh.Certificate{Key: parsedKey(t, keyLineOf(t)), CertType: ssh.HostCert, KeyId: "db1", ValidPrincipals: []string{"db1"}, ValidBefore: 2_000_000_000}
+	tests := []struct {
+		name      string
+		namespace string
+		role      string
+		size      int
+		grants    []policy.HostGrants
+		certs     []*ssh.Certificate
+		flood     bool
+	}{
+		{"a read key's records past the floor", bundle.NamespaceRevokeAgent, "agent", signer.MaxAfterPair - framing + 1, nil, nil, true},
+		{"a read key's records at the floor", bundle.NamespaceRevokeAgent, "agent", signer.MaxAfterPair - framing, nil, nil, false},
+		{"the narrowing key's records past the floor", bundle.NamespaceRevokeNarrowing, "narrowing", signer.MaxAfterPair, nil, nil, false},
+		{"grants documents that pass the floor alone", bundle.NamespaceRevokeAgent, "agent", 1, docOf(len(big)), nil, true},
+		{"grants documents at the floor", bundle.NamespaceRevokeAgent, "agent", 1, toFloor, nil, false},
+		{"grants documents at the floor with a reissued certificate", bundle.NamespaceRevokeAgent, "agent", 1, toFloor, []*ssh.Certificate{cert}, true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			rec := listed("a", "tenant", bundle.CaseNoSigner, both, nil, acting(keyLineOf(t), both...))
+			rec.Role = tc.role
+			c := &carry{
+				change: w.change, plan: planOf(rec), keep: keepEvery(nil), rest: rest(t, tc.grants, tc.certs...),
+				records: []bundle.Stored{{ID: "a", Namespace: tc.namespace, Signers: []ssh.PublicKey{w.dropped}}},
+				entries: map[string]*commonv1.Entry{"a": {Object: big[:tc.size]}},
+			}
+			text, err := c.text(policydoc.Doc{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			headline := 0
+			if tc.flood {
+				headline = 1
+				if !strings.HasPrefix(text.lead[0], "This change carries more than 16,777,216 bytes after the policy") {
+					t.Errorf("the first line is %q, want the floor's headline", text.lead[0])
+				}
+			}
+			if !strings.HasSuffix(text.lead[headline], " when this takes effect.") {
+				t.Errorf("the lines are %q, want the entry's headline after %d lines", text.lead, headline)
+			}
+		})
+	}
+}
+
+func TestACarrysSizeIsTheBytesThatItsRequestFrames(t *testing.T) {
+	t.Parallel()
+	readKey, narrowKey := bundle.Target{Key: keyLineOf(t)}, bundle.Target{Key: keyLineOf(t)}
+	both := []string{"db1", "web1"}
+	read := listed("r", "tenant", bundle.CaseNoSigner, both, nil, acting(readKey.Key, both...))
+	narrow := listed("n", "tenant", bundle.CaseNoSigner, both, nil, acting(narrowKey.Key, both...))
+	narrow.Role = "narrowing"
+	pair := func(rev bundle.Revocation) []byte {
+		rev.Tenant, rev.Role, rev.Scope, rev.TS = tenant, "owner", "tenant", 1
+		_, raw, err := bundle.NewRevocationDraft(bundle.KindRevokeOwner, rev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	framed := func(raw []byte) int { return 8 + len(sshsig.Preimage(bundle.NamespaceRevokeOwner, raw)) + len(raw) }
+	const entry = 104 + 92
+	tests := []struct {
+		name  string
+		pairs [][]byte
+		want  func(pairs [][]byte) int
+	}{
+		{"no record pair", nil, func([][]byte) int { return entry }},
+		{"a pair of the narrowing key's entry alone", [][]byte{pair(bundle.Revocation{Add: bundle.NewList(narrowKey)})}, func([][]byte) int { return entry }},
+		{"a pair of the read key's entry", [][]byte{pair(bundle.Revocation{Add: bundle.NewList(readKey)})}, func(p [][]byte) int { return entry + framed(p[0]) }},
+		{"a pair of both keys' entries", [][]byte{pair(bundle.Revocation{Add: bundle.NewList(readKey, narrowKey)})}, func(p [][]byte) int { return entry + framed(p[0]) }},
+		{"a pair that holds a retire", [][]byte{pair(bundle.Revocation{Retire: bundle.NewList(bundle.RecordID([]byte("target")))})}, func(p [][]byte) int { return entry + framed(p[0]) }},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			c := &carry{
+				plan: planOf(read, narrow), pairs: tc.pairs,
+				records: []bundle.Stored{{ID: "r", Namespace: bundle.NamespaceRevokeAgent}, {ID: "n", Namespace: bundle.NamespaceRevokeNarrowing}},
+				entries: map[string]*commonv1.Entry{
+					"r": {Object: make([]byte, 100), Sigs: [][]byte{make([]byte, 50), make([]byte, 30)}},
+					"n": {Object: make([]byte, 70)},
+				},
+			}
+			pairs, err := readPairs(c.pairs)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, want := c.size(pairs), tc.want(tc.pairs); got != want {
+				t.Errorf("the size is %d, want %d", got, want)
+			}
+		})
+	}
+}
+
+func TestAPlaceholderSignatureIsAsLongAsARealOne(t *testing.T) {
+	t.Parallel()
+	fromKey := func(t *testing.T, key crypto.Signer, err error) ssh.Signer {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, err := ssh.NewSignerFromSigner(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	sk := func(t *testing.T, typ string) ssh.Signer {
+		t.Helper()
+		s, err := sshsigtest.NewSK(typ, 0x01)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	tests := []struct {
+		name  string
+		ca    func(t *testing.T) ssh.Signer
+		exact bool
+	}{
+		{"ssh-ed25519", func(t *testing.T) ssh.Signer {
+			_, k, err := ed25519.GenerateKey(rand.Reader)
+			return fromKey(t, k, err)
+		}, true},
+		{"sk-ssh-ed25519", func(t *testing.T) ssh.Signer { return sk(t, ssh.KeyAlgoSKED25519) }, true},
+		{"ecdsa-sha2-nistp256", func(t *testing.T) ssh.Signer {
+			k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+			return fromKey(t, k, err)
+		}, false},
+		{"sk-ecdsa-sha2-nistp256", func(t *testing.T) ssh.Signer { return sk(t, ssh.KeyAlgoSKECDSA256) }, false},
+		{"ecdsa-sha2-nistp384", func(t *testing.T) ssh.Signer {
+			k, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+			return fromKey(t, k, err)
+		}, false},
+		{"ecdsa-sha2-nistp521", func(t *testing.T) ssh.Signer {
+			k, err := ecdsa.GenerateKey(elliptic.P521(), rand.Reader)
+			return fromKey(t, k, err)
+		}, false},
+		{"ssh-rsa", func(t *testing.T) ssh.Signer { k, err := rsa.GenerateKey(rand.Reader, 2048); return fromKey(t, k, err) }, true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ca := tc.ca(t)
+			wireLen := func(s ssh.Signer) int {
+				cert := &ssh.Certificate{Key: parsedKey(t, keyLineOf(t)), CertType: ssh.HostCert, KeyId: "db1", ValidPrincipals: []string{"db1"}, ValidBefore: 2_000_000_000}
+				if err := cert.SignCert(rand.Reader, s); err != nil {
+					t.Fatal(err)
+				}
+				return len(cert.Marshal())
+			}
+			signed, placeholder := wireLen(ca), wireLen(placeholderSigner{ca.PublicKey()})
+			if signed > placeholder || tc.exact && signed != placeholder {
+				t.Errorf("a certificate is %d bytes under a real %s key and %d under the placeholder", signed, tc.name, placeholder)
+			}
+		})
+	}
+}
+
+func TestTheLeadClosesWithWhatIsKeptAndWhatLapses(t *testing.T) {
+	t.Parallel()
+	w := newHeadlineWorld(t)
+	head := policydoc.Doc{ReadKeys: policydoc.NewList(policydoc.ReadKey{Key: lineOf(w.dropped), Device: "laptop"})}
+	both := []string{"db1", "web1"}
+	key := keyLineOf(t)
+	retire := bundle.RetireVerdict{Target: "sha256:target", Served: true, Verdict: carriedUnder("", both...).Verdict}
+	withRetire := listed("a", "tenant", bundle.CaseNoSigner, both, nil, carriedUnder(key, both...))
+	withRetire.Retires = []bundle.RetireVerdict{retire}
+	tests := []struct {
+		name string
+		plan bundle.Plan
+		want string
+	}{
+		{"3 kept and 1 lapsing", planOf(listed("a", "tenant", bundle.CaseNoSigner, both, nil,
+			carriedUnder(keyLineOf(t), both...), carriedUnder(keyLineOf(t), both...), carriedUnder(keyLineOf(t), both...), acting(keyLineOf(t), both...))),
+			"It keeps 3 revocations of laptop, 1 lapses."},
+		{"an entry and a retire that are kept", planOf(withRetire), "It keeps 2 revocations of laptop, 0 lapse."},
+		{"an entry that is kept and may regain on a server that was not judged", planOf(listed("a", "tenant", bundle.CaseNoSigner, []string{"db1"}, []string{"web1"}, carriedUnder(key, "db1"))),
+			"It keeps 0 revocations of laptop, 1 lapses."},
+		{"no listed record", planOf(), ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			signers := map[string][]ssh.PublicKey{"a": {w.dropped}}
+			lines, err := carryLead(head, w.change, tc.plan, signers, keepingAll(tc.plan, true), nil, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := ""
+			if len(lines) > 0 && strings.HasPrefix(lines[len(lines)-1], "It keeps ") {
+				got = lines[len(lines)-1]
+			}
+			if got != tc.want {
+				t.Errorf("the lines are %q, want %q to close them", lines, tc.want)
+			}
+		})
+	}
+}
+
+func TestTheRetireHeadlinesSitBetweenTheJoinedLineAndTheCount(t *testing.T) {
+	t.Parallel()
+	w := newHeadlineWorld(t)
+	head := policydoc.Doc{ReadKeys: policydoc.NewList(policydoc.ReadKey{Key: lineOf(w.dropped), Device: "laptop"})}
+	both := []string{"db1", "web1"}
+	key, ca := keyLineOf(t), keyLineOf(t)
+	target := servedTarget(t, key, ca, bundle.KindRevokeAgent, "agent")
+	retire := bundle.RetireVerdict{Target: target.id, Served: true, Verdict: carriedUnder("", both...).Verdict}
+	retire.LapsesOn, retire.LapsesSomewhere = both, true
+	rec := listed("a", "tenant", bundle.CaseNoSigner, both, nil, actingKeys(t, 17, both...)...)
+	rec.Retires = []bundle.RetireVerdict{retire}
+	c := listedCarry(planOf(rec), map[string]*commonv1.Entry{target.id: {Object: target.raw}, "a": {Object: []byte("x")}})
+	c.change, c.keep = w.change, keepEvery(nil)
+	c.records = []bundle.Stored{{ID: "a", Namespace: bundle.NamespaceRevokeAgent, Signers: []ssh.PublicKey{w.dropped}}}
+	text, err := c.text(head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var joined []string
+	for _, e := range rec.Entries {
+		joined = append(joined, regains(t, e.Target.Key, "every server of the tenant"))
+	}
+	want := []string{
+		"17 revocations that only " + ssh.FingerprintSHA256(w.dropped) + " signed stop when this takes effect, giving back access to 17 principals, certificates or keys on every server of the tenant.",
+		strings.Join(joined, "; ") + ".",
+		"the key " + fingerprint(t, key) + " loses every login it gives again on every server of the tenant.",
+		"the certificates of ID build under " + fingerprint(t, ca) + " loses their logins again on every server of the tenant.",
+	}
+	if len(text.lead) != len(want)+1 || !slices.Equal(text.lead[:len(want)], want) || !strings.HasPrefix(text.lead[len(want)], "It keeps ") {
+		t.Errorf("the lead is\n%s\nwant\n%s\nand then the line \"It keeps\"", strings.Join(text.lead, "\n"), strings.Join(want, "\n"))
+	}
+}

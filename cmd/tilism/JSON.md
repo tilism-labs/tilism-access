@@ -474,8 +474,8 @@ a move. The helper renders its prompt from the decoder's diff of what it signs, 
 so the form asks no y/N and needs no terminal, at version 1 and above it. The run takes the owner lock, follows the head
 and compiles policy.yaml as `tilism publish` does, and it signs and sends nothing that `tilism publish` would not. `--change
 ID` comes only with `--json`, `--republish` beside `--json` is the renewal of the head (below) and never comes with
-`--change`, and `--policy-life` is the terminal's, so a run that gives it beside `--json`, or `--republish` with `--change`,
-is exit 2. The terminal's forms stay `tilism publish` and `tilism publish --republish`. Everything in this section is from
+`--change`, and `--policy-life` is the terminal's, and so is `--drop-refused-records`, which asks the owner to confirm, so a
+run that gives either beside `--json`, or `--republish` with `--change`, is exit 2. The terminal's forms stay `tilism publish` and `tilism publish --republish`. Everything in this section is from
 the build of `tilism publish --json` (#1188).
 
 A staged change is 1 of the following, each of which waits for the next publish, and the run finds them in the owner
@@ -536,7 +536,7 @@ publish --json` (#1188).
 The run goes in these steps, and a step that refuses ends the run with nothing on stdout and 1 `tilism:` line on stderr.
 
 1. It holds the flags to their rules before it opens anything: `--json` is given, `--change` at most once and only with
-   it, `--republish` never with `--change`, and no `--policy-life`.
+   it, `--republish` never with `--change`, and no `--policy-life` and no `--drop-refused-records`.
 2. Under the owner lock, above version 1, it does what `tilism publish` does before it plans. It posts the revocations
    that the coordination service has no verdict on, follows the head with read tokens that this device's read key signs,
    and takes the move's step 6 while the state records a move (the section of `key add --json`). While this device's read

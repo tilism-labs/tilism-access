@@ -10,12 +10,14 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/client/changes"
 	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
+	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/sigdoc"
@@ -41,6 +43,9 @@ type carry struct {
 	offered  []carriedItem
 	why      string
 	keep     keepFunc
+	pairs    [][]byte
+	now      time.Time
+	rest     int
 }
 
 // recordKinds follows the rule of bundle.kindOf, which pkg/bundle does not export, so a 5th record namespace is added
@@ -61,7 +66,7 @@ var carryNamespace = map[string]string{
 // carryOf is the carry of the change from head to the policy of c, nil when the change drops no key that signs records. Every
 // error ends the publish before the owner is asked, except that a list past what a host holds or too many for
 // [bundle.PlanCarry] gives an empty plan and no error, because a cap must not make a removal fail.
-func (p Publisher) carryOf(ctx context.Context, paths localstate.Paths, service *svc.Service, tenant string, read coordinator.Signer, head policydoc.Parsed, c compiled) (*carry, error) {
+func (p Publisher) carryOf(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, read coordinator.Signer, head policydoc.Parsed, c compiled) (*carry, error) {
 	change := policydoc.CarryFor(head.Doc(), c.doc)
 	if len(change.Dropped) == 0 {
 		return nil, nil
@@ -72,7 +77,7 @@ func (p Publisher) carryOf(ctx context.Context, paths localstate.Paths, service 
 	}
 	pass := newCarryPass(v, change)
 	list := func(ctx context.Context) iter.Seq2[*commonv1.Entry, error] {
-		return listedEntries(ctx, service, tenant, read, p.listCap())
+		return listedEntries(ctx, service, s.Tenant, read, p.listCap())
 	}
 	listErr := pass.run(ctx, list)
 	pastHostTotal := errors.Is(listErr, errListPastHostTotal)
@@ -83,9 +88,13 @@ func (p Publisher) carryOf(ctx context.Context, paths localstate.Paths, service 
 	if err != nil {
 		return nil, fmt.Errorf("nothing was signed, because the servers of the carry could not be judged: %w", err)
 	}
-	out := &carry{change: change, servers: servers, unjudged: listErr, skipped: pass.skipped, skipWhy: pass.skipWhy}
+	rest, err := p.sentRest(paths, s, c)
+	if err != nil {
+		return nil, fmt.Errorf("nothing was signed, because %w", err)
+	}
+	out := &carry{change: change, servers: servers, unjudged: listErr, skipped: pass.skipped, skipWhy: pass.skipWhy, now: p.Admin.Now(), rest: rest}
 	if !pastHostTotal {
-		out.plan, out.unjudged, err = planCarry(bundle.CarryInput{Change: change, Records: pass.records, Servers: servers, Clock: p.Admin.Now()})
+		out.plan, out.unjudged, err = planCarry(bundle.CarryInput{Change: change, Records: pass.records, Servers: servers, Clock: out.now})
 		if err != nil {
 			return nil, fmt.Errorf("nothing was signed, because the carry could not be planned: %w", err)
 		}
@@ -116,7 +125,7 @@ func (p Publisher) offer(cr *carry, c compiled) error {
 		sizes = append(sizes, len(r))
 	}
 	if p.fits(sizes...) == nil {
-		cr.offered = items
+		cr.offered, cr.pairs = items, records
 		return nil
 	}
 	cr.keep = keepEvery(nil)
@@ -465,11 +474,17 @@ func scopesOf[K comparable](m map[K]*keptScopes, k K) *keptScopes {
 // targetKeep is c.keep as the headlines read it, decided per target over every listed record. An item is kept only when the
 // records that c.keep packs sign its target again on every server of its verdict's CarryOn, because a headline answers for a
 // target and c.keep for a copy.
-func (c *carry) targetKeep() (keepFunc, error) {
+func (c *carry) targetKeep() (itemKeep, error) {
 	revocations, err := bundle.PackCarry(c.change.Tenant, c.plan, c.keep, 1, func(string) bool { return false })
 	if err != nil {
 		return nil, fmt.Errorf("nothing was signed, because the carry could not be packed: %w", err)
 	}
+	return keptBy(c.plan, revocations), nil
+}
+
+// keptBy is what the owner records revocations keep of plan, as [carry.targetKeep] decides it. It tells a record of tenant
+// scope apart from server pairs, because only the first keeps an item on every server enrolled later.
+func keptBy(plan bundle.Plan, revocations []bundle.Revocation) itemKeep {
 	entries, retires := map[bundle.Target]*keptScopes{}, map[string]*keptScopes{}
 	for _, r := range revocations {
 		for _, t := range r.Add.All() {
@@ -479,10 +494,10 @@ func (c *carry) targetKeep() (keepFunc, error) {
 			scopesOf(retires, id).add(r.Scope)
 		}
 	}
-	return func(id string, retire bool, index int) bool {
-		d := c.plan.Find(id)
+	return func(id string, retire bool, index int) keptItem {
+		d := plan.Find(id)
 		if d == nil {
-			return false
+			return keptItem{}
 		}
 		var verdict bundle.Verdict
 		var scopes *keptScopes
@@ -491,14 +506,14 @@ func (c *carry) targetKeep() (keepFunc, error) {
 		} else {
 			verdict, scopes = d.Entries[index].Verdict, entries[d.Entries[index].Target]
 		}
-		switch {
-		case scopes == nil || !verdict.Carried:
-			return false
-		case d.Scope == names.ScopeTenant && scopes.tenant && d.CoversScope(verdict.CarryOn):
-			return true
+		if scopes == nil || !verdict.Carried {
+			return keptItem{}
 		}
-		return !slices.ContainsFunc(verdict.CarryOn, func(server string) bool { return !scopes.servers[server] })
-	}, nil
+		if k := (keptItem{kept: true, tenant: scopes.tenant}); k.atTenant(*d, verdict) {
+			return k
+		}
+		return keptItem{kept: !slices.ContainsFunc(verdict.CarryOn, func(server string) bool { return !scopes.servers[server] })}
+	}
 }
 
 type carryPacker func(tenant string, plan bundle.Plan, keep keepFunc, ts uint64, taken func(id string) bool) ([]bundle.Revocation, error)

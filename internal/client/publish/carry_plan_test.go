@@ -268,8 +268,11 @@ func TestTheConfirmTextOpensWithTheCarryHeadlines(t *testing.T) {
 		t.Fatalf("the plan is %+v, want 1 record with 1 entry that it carries", c.plan)
 	}
 	lines := strings.Split(shown.String(), "\n")
-	if want := regains(t, w.botLine, "every server of the tenant") + "."; lines[0] != want || !strings.HasPrefix(lines[1], "Signing this policy, which is version") {
-		t.Errorf("the owner reads\n%s\nwant the headline %q and then the version line", shown.String(), want)
+	if want := regains(t, w.botLine, "every server of the tenant") + "."; lines[0] != want || !strings.HasPrefix(lines[1], "It keeps 0 revocations of ") || !strings.HasPrefix(lines[2], "Signing this policy, which is version") {
+		t.Errorf("the owner reads\n%s\nwant the headline %q, the count of what is kept and then the version line", shown.String(), want)
+	}
+	if at := slices.IndexFunc(lines, func(line string) bool { return strings.HasPrefix(line, "The dropped key's record ") }); at < 3 {
+		t.Errorf("the owner reads the record's listing at line %d of\n%s\nwant it after the version line", at, shown.String())
 	}
 }
 

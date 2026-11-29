@@ -606,8 +606,8 @@ func (r revocation) signersOfSerial(ctx context.Context, serial uint64, cas []st
 	return ends, nil
 }
 
-// notAfterOf gives 0 for a certificate with no end, or one past what a not_after can hold, which stays until an owner clears
-// it, so that the entry never ends before its certificate does.
+// notAfterOf gives 0 for a certificate with no end, or one past what a not_after can hold, which stays until an owner
+// retires its record, so that the entry never ends before its certificate does.
 func notAfterOf(validBefore uint64) int64 {
 	if validBefore > canon.MaxSafeInt {
 		return 0

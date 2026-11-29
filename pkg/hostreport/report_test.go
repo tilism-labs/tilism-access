@@ -114,8 +114,8 @@ func largestLogins(t testing.TB) LoginReport {
 		t.Fatal(err)
 	}
 	return LoginReport{
-		Host: longHost, Logins: repeat(largestLogin(), MaxBatch), PlainLogins: repeat(largestPlain(), MaxBatch), PrevNonEmpty: canon.MaxSafeInt - 1,
-		PrevNonEmptyTS: canon.MaxSafeInt, Seq: canon.MaxSafeInt, StaticKeys: static, TS: canon.MaxSafeInt,
+		Host: longHost, Logins: repeat(largestLogin(), MaxBatch), Lost: canon.MaxSafeInt, PlainLogins: repeat(largestPlain(), MaxBatch),
+		PrevNonEmpty: canon.MaxSafeInt - 1, PrevNonEmptyTS: canon.MaxSafeInt, Seq: canon.MaxSafeInt, StaticKeys: static, TS: canon.MaxSafeInt,
 	}
 }
 
@@ -142,7 +142,7 @@ func TestTheLargestReportOfEachKindFitsItsCap(t *testing.T) {
 	}{
 		{"applied", encode(t, largestApplied(t)), MaxAppliedReport, func(b []byte) error { _, err := DecodeApplied(b); return err }, 16_901},
 		{"applied with login_seq", encode(t, largestAppliedWithLoginSeq(t)), MaxAppliedReport, func(b []byte) error { _, err := DecodeApplied(b); return err }, 16_877},
-		{"logins", encode(t, largestLogins(t)), MaxLoginReport, func(b []byte) error { _, err := DecodeLogins(b); return err }, 0},
+		{"logins", encode(t, largestLogins(t)), MaxLoginReport, func(b []byte) error { _, err := DecodeLogins(b); return err }, 452_257},
 		{"claims", encode(t, largestClaims()), MaxClaimReport, func(b []byte) error { _, err := DecodeClaims(b); return err }, 0},
 		{"key document", encode(t, largestKeyDoc(t)), MaxKeyDoc, func(b []byte) error { _, err := DecodeKeyDoc(b); return err }, 0},
 	} {
@@ -158,6 +158,17 @@ func TestTheLargestReportOfEachKindFitsItsCap(t *testing.T) {
 				t.Errorf("decode of the largest legal report: %v", err)
 			}
 		})
+	}
+}
+
+func TestALossWithNoLoginsIsALegalReport(t *testing.T) {
+	r := LoginReport{Host: "s2", Lost: 3, PrevNonEmpty: 3, PrevNonEmptyTS: 1_699_999_000, Seq: 4, TS: 1_700_000_100}
+	got, err := DecodeLogins(encode(t, r))
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if got.Lost != 3 || got.Logins.Len() != 0 {
+		t.Errorf("got lost %d and %d logins, want 3 and 0", got.Lost, got.Logins.Len())
 	}
 }
 
@@ -195,6 +206,10 @@ func unknownKey(raw []byte) []byte { return append(raw[:len(raw)-1], `,"zz":"x"}
 func withoutHost(raw []byte) []byte { return bytes.Replace(raw, []byte(`"host":"s2",`), nil, 1) }
 
 func spaced(raw []byte) []byte { return bytes.Replace(raw, []byte(`{"`), []byte(`{ "`), 1) }
+
+func lostOfZero(raw []byte) []byte {
+	return bytes.Replace(raw, []byte(`"prev_nonempty":`), []byte(`"lost":0,"prev_nonempty":`), 1)
+}
 
 func pad(to int) func([]byte) []byte {
 	return func(raw []byte) []byte { return append(raw, strings.Repeat(" ", to-len(raw))...) }
@@ -283,6 +298,7 @@ func TestDecodeRefusesAReportThatBreaksARule(t *testing.T) {
 			{name: "a previous seq that is not below it", edit: func(r *LoginReport) { r.PrevNonEmpty = r.Seq }, want: bundle.ErrInvalid},
 			{name: "a previous seq's ts without the previous seq", edit: func(r *LoginReport) { r.PrevNonEmpty = 0 }, want: bundle.ErrInvalid},
 			{name: "a previous seq without its ts", edit: func(r *LoginReport) { r.PrevNonEmptyTS = 0 }, want: bundle.ErrInvalid},
+			{name: "a lost of 0", raw: lostOfZero, want: canon.ErrNotCanonical},
 			{name: "501 logins", edit: func(r *LoginReport) { r.Logins = repeat(baseLogin(), 501) }, want: bundle.ErrLimit},
 			{name: "a CA that is not a fingerprint", edit: login(func(l *Login) { l.CA = "SHA256:" + strings.Repeat("A", 42) }), want: bundle.ErrInvalid},
 			{name: "a certificate key that is not a fingerprint", edit: login(func(l *Login) { l.CertFP = "x" }), want: bundle.ErrInvalid},

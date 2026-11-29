@@ -189,7 +189,7 @@ func (p Publish) HostCertsStdin(nonce []byte, expiry int64, tbs [][]byte) []byte
 // askCarrying has each record signed through `sign-record` before it asks without the records, because a record that
 // fails then leaves the pair unsigned, and a pair that a baseline helper signed can't be signed again.
 func (s *execSigner) askCarrying(sub string, p Publish) (sent Publish, alone []*ssh.Signature, sigs Signatures, err error) {
-	if !p.carries() || (!p.RecordsAlone && afterPair(p.chunks()) <= maxAfterPair) {
+	if !p.carries() || (!p.RecordsAlone && afterPair(p.chunks()) <= MaxAfterPair) {
 		sigs, err = s.askPublish(sub, p)
 		return p, nil, sigs, err
 	}
@@ -259,9 +259,9 @@ func (p Publish) hostCertChunks() [][]byte {
 	return chunks
 }
 
-// maxAfterPair is how many bytes of chunks a helper takes after the pair of a `sign-publish` or a `sign-host-certs`
+// MaxAfterPair is how many bytes of chunks a helper takes after the pair of a `sign-publish` or a `sign-host-certs`
 // request, counting each chunk with its 4-byte length.
-const maxAfterPair = 16_777_216
+const MaxAfterPair = 16_777_216
 
 const pairChunks = 4
 
@@ -286,22 +286,22 @@ const (
 	hostCertFraming = len(`,"host_cert":""`)
 )
 
-// hostCertMember is an upper bound of the bytes that a certificate whose to-be-signed bytes are tbsLen long adds to the
-// bundle of its server in the follow-on, counting tbsLen + [maxCertSignature] bytes as base64.
-func hostCertMember(tbsLen int) int {
-	return hostCertFraming + longestCertType + 1 + (tbsLen+maxCertSignature+2)/3*4
+// HostCertMember is an upper bound of the bytes that a certificate whose wire form is certLen bytes long, its signature
+// included, adds to the bundle of its server.
+func HostCertMember(certLen int) int {
+	return hostCertFraming + longestCertType + 1 + (certLen+2)/3*4
 }
 
 // followOnBytes is an upper bound of the bytes after the pair in the `sign-publish` that follows a request of p and tbs,
 // before any certificate is signed. It is above the request's own size, so it is the 1 number that [SignHostCerts]
-// checks against [maxAfterPair].
+// checks against [MaxAfterPair].
 func followOnBytes(p Publish, tbs [][]byte) int {
 	n := afterPair(p.hostCertChunks())
 	for _, b := range p.Bundles {
 		n += 4 + len(b.Data)
 	}
 	for _, b := range tbs {
-		n += hostCertMember(len(b))
+		n += HostCertMember(len(b) + maxCertSignature)
 	}
 	return n
 }
@@ -321,8 +321,8 @@ func SignHostCerts(s ssh.Signer, p Publish, tbs [][]byte) ([]*ssh.Signature, err
 	nonce := make([]byte, 32)
 	_, _ = rand.Read(nonce) // crypto/rand ends the program rather than fail
 	expiry := time.Now().Add(hostCertRequestTTL).Unix()
-	if n := followOnBytes(p, tbs); n > maxAfterPair {
-		return nil, fmt.Errorf("%w: up to %d bytes follow the pair in the sign-publish, and a helper takes %d", ErrBatchUnsupported, n, maxAfterPair)
+	if n := followOnBytes(p, tbs); n > MaxAfterPair {
+		return nil, fmt.Errorf("%w: up to %d bytes follow the pair in the sign-publish, and a helper takes %d", ErrBatchUnsupported, n, MaxAfterPair)
 	}
 	out, err := e.ask(hostCertsCmd, "", 0, p.HostCertsStdin(nonce, expiry, tbs))
 	if err != nil {
@@ -412,11 +412,11 @@ func (s *execSigner) ask(sub, declined string, extras int, stdin []byte) (string
 // sizeNote says how far a request is over what a helper must take, for a helper that may have refused the size alone.
 // It is empty for a request within the floor, and ends in a space otherwise.
 func sizeNote(extras int) string {
-	if extras <= maxAfterPair {
+	if extras <= MaxAfterPair {
 		return ""
 	}
 	return fmt.Sprintf("the request carries %s bytes after the pair and a helper must take %s, so the size may be the reason. ",
-		withCommas(extras), withCommas(maxAfterPair))
+		withCommas(extras), withCommas(MaxAfterPair))
 }
 
 func withCommas(n int) string {

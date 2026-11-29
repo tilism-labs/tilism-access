@@ -53,7 +53,7 @@ func shareOf(k Kept) (share, bool) {
 	return s, s.valid()
 }
 
-func (s share) valid() bool { return s.key != "" && sharedRoom(s.role) }
+func (s share) valid() bool { return s.key != "" && SharedRoom(s.role) }
 
 // compareShares orders shares by role and then by key, which is the order of the binary form.
 func compareShares(a, b share) int {
@@ -102,13 +102,13 @@ func (t *Tally) Remove(k Kept) { t.apply(k, -1, t.roles) }
 // room that [Tally.Check] reads and in no other room or total. A record is in at most 1 of the 2 counts: it leaves by
 // [Tally.Remove] before it enters by AddRetired, and by [Tally.RemoveRetired] before it enters by [Tally.Add].
 func (t *Tally) AddRetired(k Kept) {
-	if sharedRoom(k.Rev.Role) {
+	if SharedRoom(k.Rev.Role) {
 		t.apply(k, 1, t.retired)
 	}
 }
 
 func (t *Tally) RemoveRetired(k Kept) {
-	if sharedRoom(k.Rev.Role) {
+	if SharedRoom(k.Rev.Role) {
 		t.apply(k, -1, t.retired)
 	}
 }
@@ -424,7 +424,7 @@ func (t *Tally) UnmarshalBinary(b []byte) error {
 		}
 	}
 	readRows(r, got.roles, r.str, func(role string) bool { return role != "owner" })
-	readRows(r, got.retired, r.str, sharedRoom)
+	readRows(r, got.retired, r.str, SharedRoom)
 	readRows(r, got.shares, func() share { return share{role: r.str(), key: r.str()} }, share.valid)
 	if r.err != nil {
 		return r.err

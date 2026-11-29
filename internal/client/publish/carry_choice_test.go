@@ -315,7 +315,7 @@ func TestATargetThatOneCopyKeepsIsKeptInBothCopies(t *testing.T) {
 		if got, want := c.carry.keep(it.id, it.retire, it.index), i == 0; got != want {
 			t.Errorf("the owner's choice for copy %d = %v, want %v", i, got, want)
 		}
-		if !byTarget(it.id, it.retire, it.index) {
+		if !byTarget(it.id, it.retire, it.index).kept {
 			t.Errorf("copy %d is not kept per target, though the other copy of the same entry is signed", i)
 		}
 	}

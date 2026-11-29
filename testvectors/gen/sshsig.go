@@ -104,6 +104,9 @@ func (g *gen) existing(family string) ([]*rec, error) {
 		for o := range c.OpenSSH.All() {
 			r.openssh[o.Name] = o.Value
 		}
+		for _, h := range c.Hashes.All() {
+			r.hashes = append(r.hashes, h)
+		}
 		out = append(out, r)
 	}
 	return out, nil

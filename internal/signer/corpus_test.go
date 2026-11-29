@@ -45,6 +45,7 @@ var signerCorpusIDs = []string{
 	"sign-publish-accept-bundle-host-key",
 	"sign-publish-accept-carry-headline-dropped-carried-entry",
 	"sign-publish-accept-carry-headline-kept-narrowed-tenant-entry",
+	"sign-publish-accept-carry-headline-lapsing-retire",
 	"sign-publish-accept-carry-listed-record-entry-and-retire-pairs",
 	"sign-publish-accept-carry-server-pair-for-listed-entry",
 	"sign-publish-refuse-bundle-not-tied",

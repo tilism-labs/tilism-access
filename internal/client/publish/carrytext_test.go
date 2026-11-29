@@ -32,13 +32,33 @@ func parsedKey(t *testing.T, line string) ssh.PublicKey {
 	return pub
 }
 
-func (w headlineWorld) headlines(t *testing.T, plan bundle.Plan, keep bool) []string {
+func keepingAll(plan bundle.Plan, keep bool) itemKeep {
+	return func(id string, retire bool, index int) keptItem {
+		d := plan.Find(id)
+		if d == nil || !keep {
+			return keptItem{}
+		}
+		var verdict bundle.Verdict
+		if retire {
+			verdict = d.Retires[index].Verdict
+		} else {
+			verdict = d.Entries[index].Verdict
+		}
+		return keptItem{kept: verdict.Carried, tenant: verdict.Carried}
+	}
+}
+
+func keeping(keep bool) func(bundle.Plan) itemKeep {
+	return func(plan bundle.Plan) itemKeep { return keepingAll(plan, keep) }
+}
+
+func (w headlineWorld) headlines(t *testing.T, plan bundle.Plan, keep itemKeep) []string {
 	t.Helper()
 	signers := map[string][]ssh.PublicKey{}
 	for _, rec := range plan.Records {
 		signers[rec.ID] = []ssh.PublicKey{w.dropped}
 	}
-	lines, err := carryHeadlines(w.change, plan, signers, func(string, bool, int) bool { return keep })
+	lines, err := carryHeadlines(w.change, plan, signers, keep)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,34 +111,54 @@ func TestTheGoHeadlinesAreTheDecodersForTheSameInput(t *testing.T) {
 	for _, e := range many {
 		manyHeadlines = append(manyHeadlines, regains(t, e.Target.Key, "every server of the tenant"))
 	}
+	shared := carriedOn(acting(key, "db1"), "db1")
+	serverPairOnly := planOf(listed("a", "tenant", bundle.CaseNoSigner, []string{"db1"}, nil, shared), listed("b", "server:db1", bundle.CaseNoSigner, []string{"db1"}, nil, shared))
 	tests := []struct {
 		name string
 		plan bundle.Plan
-		keep bool
+		keep func(bundle.Plan) itemKeep
 		want []string
 	}{
-		{"an entry that acted and that no pair keeps", planOf(listed("a", "tenant", bundle.CaseNoSigner, both, nil, acting(key, both...))), true,
+		{"an entry that acted and that no pair keeps", planOf(listed("a", "tenant", bundle.CaseNoSigner, both, nil, acting(key, both...))), keeping(true),
 			[]string{regains(t, key, "every server of the tenant") + "."}},
-		{"a narrowed tenant record that has a server the carry did not judge", planOf(listed("a", "tenant", bundle.CaseNoSigner, []string{"db1"}, []string{"web1"}, carriedOn(acting(narrowed, "db1"), "db1"))), true,
+		{"a narrowed tenant record that has a server the carry did not judge", planOf(listed("a", "tenant", bundle.CaseNoSigner, []string{"db1"}, []string{"web1"}, carriedOn(acting(narrowed, "db1"), "db1"))), keeping(true),
 			[]string{regains(t, narrowed, "every server enrolled later") + "; the key " + fingerprint(t, narrowed) + " may regain every login it gives on web1."}},
-		{"17 entries that regain", planOf(listed("a", "tenant", bundle.CaseNoSigner, both, nil, many...)), true,
+		{"17 entries that regain", planOf(listed("a", "tenant", bundle.CaseNoSigner, both, nil, many...)), keeping(true),
 			[]string{
 				"17 revocations that only " + ssh.FingerprintSHA256(w.dropped) + " signed stop when this takes effect, giving back access to 17 principals, certificates or keys on every server of the tenant.",
 				strings.Join(manyHeadlines, "; ") + ".",
 			}},
-		{"a carried entry that the owner drops names its LapsesOn", planOf(listed("a", "tenant", bundle.CaseBelowNeed, both, nil, dropped)), false,
+		{"a carried entry that the owner drops names its LapsesOn", planOf(listed("a", "tenant", bundle.CaseBelowNeed, both, nil, dropped)), keeping(false),
 			[]string{regains(t, key, "web1, every server enrolled later") + "."}},
-		{"an entry that lapses only on a judged server where it did not act", planOf(listed("a", "tenant", bundle.CaseBelowNeed, both, nil, alice)), false,
+		{"an entry that lapses only on a judged server where it did not act", planOf(listed("a", "tenant", bundle.CaseBelowNeed, both, nil, alice)), keeping(false),
 			[]string{"alice regains every line of " + fingerprint(t, ca) + " on every server enrolled later when this takes effect."}},
+		{"a tenant record's entry that only a pair of a server keeps", serverPairOnly, func(p bundle.Plan) itemKeep {
+			return keptBy(p, []bundle.Revocation{{Scope: "server:db1", Add: bundle.NewList(shared.Target)}})
+		},
+			[]string{regains(t, key, "every server enrolled later") + "."}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got := w.headlines(t, tc.plan, tc.keep)
+			got := w.headlines(t, tc.plan, tc.keep(tc.plan))
 			if strings.Join(got, "\n") != strings.Join(tc.want, "\n") {
 				t.Errorf("the lines are\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(tc.want, "\n"))
 			}
 		})
+	}
+}
+
+func TestKeptByKeepsNothingThePlanDoesNotCarry(t *testing.T) {
+	t.Parallel()
+	key, both := keyLineOf(t), []string{"db1", "web1"}
+	twin := acting(key, both...)
+	plan := planOf(listed("a", "tenant", bundle.CaseNoSigner, both, nil, twin), listed("b", "tenant", bundle.CaseNoSigner, both, nil, carriedOn(twin, both...)))
+	keep := keptBy(plan, []bundle.Revocation{{Scope: "tenant", Add: bundle.NewList(twin.Target)}})
+	if got := keep("a", false, 0); got != (keptItem{}) {
+		t.Errorf("the uncarried entry of a is kept as %+v, want no keep", got)
+	}
+	if got := keep("b", false, 0); !got.kept || !got.tenant {
+		t.Errorf("the carried entry of b is kept as %+v, want a keep at the tenant's scope", got)
 	}
 }
 
@@ -146,7 +186,7 @@ func TestAnEntryThatGivesNoAccessBackIsNeverHeadlined(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got := w.headlines(t, tc.plan, tc.keep)
+			got := w.headlines(t, tc.plan, keepingAll(tc.plan, tc.keep))
 			if strings.Join(got, "\n") != strings.Join(tc.want, "\n") {
 				t.Errorf("the lines are\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(tc.want, "\n"))
 			}
@@ -186,7 +226,7 @@ func TestMoreThan16LapsingEntriesLeadWithACountHeadline(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			lines, err := carryHeadlines(w.change, tc.plan, tc.signers, func(string, bool, int) bool { return false })
+			lines, err := carryHeadlines(w.change, tc.plan, tc.signers, keepingAll(tc.plan, false))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -200,7 +240,8 @@ func TestMoreThan16LapsingEntriesLeadWithACountHeadline(t *testing.T) {
 func TestTheHeadlinesOfADroppedKeyPrintBeforeTheVersionLine(t *testing.T) {
 	t.Parallel()
 	w := newHeadlineWorld(t)
-	headlines := w.headlines(t, planOf(listed("a", "tenant", bundle.CaseNoSigner, []string{"db1"}, nil, acting(keyLineOf(t), "db1"))), false)
+	plan := planOf(listed("a", "tenant", bundle.CaseNoSigner, []string{"db1"}, nil, acting(keyLineOf(t), "db1")))
+	headlines := w.headlines(t, plan, keepingAll(plan, false))
 	const device = "This change adds the device laptop."
 	for _, tc := range []struct {
 		name      string

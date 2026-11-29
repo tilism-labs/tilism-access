@@ -43,6 +43,7 @@ type rec struct {
 	passphrase, publicKey               string
 	files, openssh                      map[string]string
 	pub, msg, sig                       []byte
+	hashes                              []string
 }
 
 type gen struct {
@@ -89,6 +90,9 @@ func (g *gen) generate(ctx context.Context) error {
 		}
 	}
 	if fams[recoveryFamily], err = g.recoverykey(ctx); err != nil {
+		return err
+	}
+	if fams[auditFamily], err = g.auditlog(ctx); err != nil {
 		return err
 	}
 	signerCases, err := g.signerCases()
@@ -333,6 +337,6 @@ func (r *rec) entry() (testvectors.Entry, error) {
 	if err != nil {
 		return testvectors.Entry{}, err
 	}
-	return testvectors.Entry{Files: files, ID: r.id, Namespace: r.namespace, OpenSSH: openssh, Passphrase: r.passphrase, PublicKey: r.publicKey,
-		Reason: r.reason, Source: r.source, Want: r.want}, nil
+	return testvectors.Entry{Files: files, Hashes: canon.NewList(r.hashes...), ID: r.id, Namespace: r.namespace, OpenSSH: openssh,
+		Passphrase: r.passphrase, PublicKey: r.publicKey, Reason: r.reason, Source: r.source, Want: r.want}, nil
 }

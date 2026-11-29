@@ -27,7 +27,7 @@ Each report is a JSON object with at most the sizes in this table. The caps hold
 | Report | Bytes | Largest legal report | Elements |
 |---|---|---|---|
 | applied-state | 17,408 | 16,901 | at most 16 caps, 8 refusals, 16 refused plain keys and 64 routine accounts |
-| login | 458,752 | 452,233 | at most 500 logins, 500 plain logins, 500 accounts of `static_keys` and 500 fingerprints in all of them |
+| login | 458,752 | 452,257 | at most 500 logins, 500 plain logins, 500 accounts of `static_keys` and 500 fingerprints in all of them |
 | claim | 327,680 | 319,135 | at most 500 claims |
 
 The keys are at most 32 bytes and the strings at most 1,600 bytes as written, which is 800 characters with every one escaped. A document is at most 3 levels deep. A reader MUST refuse a report over any of these with `Limit`. (no vector: the corpus holds no report)
@@ -36,7 +36,7 @@ The largest legal report of each kind has every text at its cap, written with ev
 
 The largest applied-state report has no `login_seq`. The field needs the cap `login-proof`, which takes the place of 1 of the 16 longest caps and is 53 bytes shorter, so a report with the field is at most 16,877 bytes, which is 24 less than the largest.
 
-Apply writes a login report only for a batch that holds a login, and a host with more than 500 logins to report sends more than 1 report, though a reader does not refuse an empty one. A host whose login log can be written by any local process never sends a login report, because the log proves nothing, and sends a claim report instead. Both reports are v0.2 ("The login report" and "The claim report").
+A batch is what 1 run of apply reads of the login log, with any text that the run passes over unread, such as text cut from the log and text before the point where a reader that lost its place starts again. A loss is text of the batch that may hold a login and that no report carries. A read that fails before it reaches the end of the log is no loss, because the next run reads that text, and text that may hold a login and that the reader passes over and reads past is a loss. A host MUST count a batch's loss in the `lost` of the first login report that it writes for the batch, and in no other report, so that a reader places the loss after the report before it. (no vector: the corpus holds no report) A host that sends login reports MUST write a login report for a batch that has a loss and no login, with `lost` set and no `logins`, because a loss in a quiet stretch could hide logins and would never surface if only a batch with a login wrote a report. (no vector: the corpus holds no report) Apply writes a login report for any other batch only when it holds a login, and a host with more than 500 logins to report sends more than 1 report, though a reader does not refuse an empty one. A host whose login log can be written by any local process never sends a login report, because the log proves nothing, and sends a claim report instead. Both reports are v0.2 ("The login report" and "The claim report").
 
 ## The applied-state report
 
@@ -69,7 +69,7 @@ Every key is written in the order of the table, which is ascending, as canonical
 | `unconfirmed` | boolean | optional | `true` | The host holds an armed change that is neither confirmed nor reverted, whatever armed it, so a revert may still undo the document that the report names (bundle.md, "The confirm window", rule 6). A host that cannot read whether it holds one writes it too. For a host whose `caps` hold `confirm-state`, absent means that the host has confirmed the document that it names, if any, and for another host it means unknown. It is v0.3 (access#1345), and a v0.2 host never writes it. |
 | `version` | unsigned integer | optional | an integer from 1 to 2^53-1, and given with `hash` | The version of the grants document that the host has applied. |
 
-The cap `login-proof` says that the host's login log proves a login and that the run which built the report read that log. A host that sends claim reports never has it, and a host whose read of its log failed in that run leaves it out of that report, so that a reader never takes a broken reader for a quiet host. The cap also says that the login reports up to `login_seq` hold every `Accepted` line that the login log held 1 hour before the report's `ts`. A host MUST NOT write the cap when its reader of the log is further behind than that, and such a host says so with a notice of kind `login-behind`, so that the owner sees why the host is not covered (`auditlog.md`, "Coverage"). (no vector: the corpus holds no report)
+The cap `login-proof` says that the host's login log proves a login and that the run which built the report read that log. A host that sends claim reports never has it, and a host whose read of its log failed in that run leaves it out of that report, so that a reader never takes a broken reader for a quiet host. The cap also says that the login reports up to `login_seq` hold every `Accepted` line that the login log held 1 hour before the report's `ts`, or count it in a `lost`. A host MUST NOT write the cap when its reader of the log is further behind than that, and such a host says so with a notice of kind `login-behind`, so that the owner sees why the host is not covered (`auditlog.md`, "Coverage"). The cap returns with the next run whose reader is within that hour and whose read did not fail. A loss is carried by `lost` and not by the absence of the cap, so a loss alone never takes the cap away. (no vector: the corpus holds no report)
 
 The cap `confirm-state` is v0.3 (access#1345), and a v0.2 host never writes it. It says that the host keeps the rules of bundle.md, "The confirm window": it takes `confirm_by`, and it sets `unconfirmed` in every report while it holds an armed change. A host MUST NOT write the cap unless it keeps them. A reader MUST take a report without the cap as one whose armed state is unknown, so that a report from a binary older than the field, which arms changes too and never sets `unconfirmed`, never reads as confirmed. (no vector: the corpus holds no report)
 
@@ -98,7 +98,7 @@ The kinds in use are these. A reader shows the `text` of a notice whose kind it 
 | `render` | The live generation leaves out a grant, or holds a line that sshd would refuse, so the login it describes fails. |
 | `rejected` | A grants document was refused before the host applied any version. |
 | `inbox` | A run could not remove inbox entries, or removed some unread because they were over what 1 run reads. |
-| `login` | Lines of the login log are in no report. |
+| `login` | A batch of the login log had a loss. A host that sends login reports also counts the loss in `lost`, which is what a reader judges, and the notice shows the loss on the host's latest state. |
 | `login-behind` | The host's reader of the login log is more than 1 hour behind the report's `ts`, so the login reports up to `login_seq` may lack lines that the log holds, and the cap `login-proof` is absent. |
 | `network-denial-residual` | The platform's kernel cannot deny apply network access, so only the code's own guards keep it off the network. This is the documented residual of the platform, and the cap `network-denied` is absent. |
 | `network-denial-off` | The platform can deny apply network access, but the run's probe found that it was not denied, so the service's sandbox did not hold. It is a fault, and the cap is absent. |
@@ -154,8 +154,9 @@ The login report holds the certificate logins that sshd logged since the last re
 |---|---|---|---|---|
 | `host` | string | required | server name (bundle.md), at most 64 bytes | The server that the report is for. |
 | `logins` | array of login objects | optional | at most 500 | The certificate logins. Absent means none. |
+| `lost` | unsigned integer | optional | an integer from 1 to 2^53-1 | The size of the batch's loss, as a count of every line or span of the log that the reader skipped or could not carry. Each of these counts 1: a line that the host could not read or that was too long to read, a login that the format cannot carry, a line that names a certificate login and that the host cannot read as one, a log file cut with unread text in it, and a reader that lost its place and starts again at the log's end, as after a change of log source, or after a lost cursor once earlier reports exist. A report with `lost` may lack logins that the log held. A reader takes `lost` as a mark that the batch had a loss and not as a sum, because a run that stops between a batch's reports reads the batch again and counts its loss again. Absent means none. |
 | `plain_logins` | array of plain login objects | optional | at most 500 | The logins with a plain key. Absent means none. |
-| `prev_nonempty` | unsigned integer | optional | an integer from 1 to 2^53-1, below `seq`, and given with `prev_nonempty_ts` | The `seq` of the last earlier report that held a login. A reader that holds this report and not that one knows a report was dropped. Absent means none. |
+| `prev_nonempty` | unsigned integer | optional | an integer from 1 to 2^53-1, below `seq`, and given with `prev_nonempty_ts` | The `seq` of the last earlier report that held a login or had `lost`, so that the chain runs through every loss. A reader that holds this report and not that one knows a report was dropped. Absent means none. |
 | `prev_nonempty_ts` | unsigned integer | optional | an integer from 1 to 2^53-1 | The `ts` of that report, so that a reader knows whether it should still be held. Given with `prev_nonempty`, or not at all. Absent means none. |
 | `seq` | unsigned integer | required | an integer from 1 to 2^53-1 | Counts the host's login reports from 1. |
 | `static_keys` | object | optional | at most 500 entries, each a name and an array of fingerprints, and 500 fingerprints in all | Maps an account to the fingerprints of the keys in its static `authorized_keys` files. A reader does not flag a plain login by 1 of the account's own. Absent means none. |
@@ -216,6 +217,8 @@ A claim report is what a host sends in place of a login report when its login lo
 | `dropped` | unsigned integer | optional | an integer from 1 to 2^53-1 | How many claims the host cut at its cap before this report. Absent means none. |
 | `host` | string | required | server name (bundle.md), at most 64 bytes | The server that the report is for. |
 | `ts` | unsigned integer | required | an integer from 0 to 2^53-1 | The Unix time in seconds at which the host built the report. |
+
+A claim report has no `lost`, because no device judges a claim report, so a count of a batch's loss would be read by nobody.
 
 A claim is a login object, and the rules of the login report apply to each: a `user` that is not an account name MUST be refused with `Name`, a `ca` or a `cert_fp` that is not a fingerprint, or a `key_id` or a `from` that is not text within its length, with `Invalid`, and more than 500 claims with `Limit`. A `host` that is not a server name (bundle.md) MUST be refused with `Name`. (no vector: the corpus holds no report)
 

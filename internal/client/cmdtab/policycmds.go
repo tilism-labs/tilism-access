@@ -89,7 +89,7 @@ func publishHandler(ctx context.Context, c *Call) error {
 			return &ExitError{ExitUsage, err}
 		}
 	}
-	return waitingExit(publish.Publisher{Admin: c.adminFor(), Life: life, Republish: c.Has("republish")}.Publish(ctx))
+	return waitingExit(publish.Publisher{Admin: c.adminFor(), Life: life, Republish: c.Has("republish"), DropRefused: c.Has("drop-refused-records")}.Publish(ctx))
 }
 
 // waitingExit is exit 4 with no message for a publish that kept a change ([publish.ErrChangeWaits]), and err as it is for

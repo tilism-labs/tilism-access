@@ -53,6 +53,7 @@ func Commands() Table {
 				{Name: "policy-life", Kind: String, Value: "D", Help: "how long the policy lives, at least 24h, such as 8760h, which is the default (365 days)"},
 				{Name: "republish", Kind: Bool, Help: "sign a policy that changes nothing as a new version, for a new expiry"},
 				{Name: "change", Kind: String, Value: "ID", Help: "with --json, publish only the staged change with this change_id"},
+				{Name: "drop-refused-records", Kind: Bool, Help: "publish a kept change without the records that the coordination service refused, after you confirm"},
 			},
 			Output:  "publish --json (cmd/tilism/JSON.md)",
 			Example: "tilism publish", InCall: true, Handler: publishHandler},

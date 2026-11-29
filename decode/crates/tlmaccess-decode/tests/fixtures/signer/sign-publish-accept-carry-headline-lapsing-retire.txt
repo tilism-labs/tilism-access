@@ -1,0 +1,45 @@
+reason: apply policy version 2 with 2 bundles
+kind: Apply
+headline: the key SHA256:I/fQDdpVrnj9303mZGFVsjse4Lowt/OcdiFJBI/Pprs regains every login it gives on every server of the tenant when this takes effect.
+headline: the key SHA256:7399ZpE48zEse61fhP0rQpX/xR/0SEaKLq2IOOAjfik loses every login it gives again on every server of the tenant.
+headline: It keeps 0 revocations of tablet, 2 lapse.
+headline: This applies version 2 of the policy for 0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77, which follows the stored version 1. It signs the grants of 2 servers: db1, web1.
+change: Compared with the stored version 1, this changes the admin keys (1 removed) and the narrowing key and the sync keys (1 changed). It needs 1 of 3 admin keys, and 1 of its own 2 admin keys. The key list confirms the keys of the new policy: it removes admin key SHA256:7PdB0e9OY8of1DjZzf7EPDCZXIzZyU2HjJTo6FNaShQ. Grants for server db1: Compared with the stored version 1, this changes the admin keys (1 removed) and the coordinator's keys (1 changed). It removes admin key SHA256:7PdB0e9OY8of1DjZzf7EPDCZXIzZyU2HjJTo6FNaShQ. Grants for server web1: Compared with the stored version 1, this changes the admin keys (1 removed) and the coordinator's keys (1 changed). It removes admin key SHA256:7PdB0e9OY8of1DjZzf7EPDCZXIzZyU2HjJTo6FNaShQ. The dropped key's record sha256:7aa414e91eb7e7fe273874969ec443460ce37d598c64107e07e4676a6d33886d has no signer left: no key of its role in the new policy signed it, so it reaches no server enrolled under the new policy, it stops counting at the routine CA, and every entry and retire of it lapses unless a record pair keeps it. An entry revokes the key SHA256:I/fQDdpVrnj9303mZGFVsjse4Lowt/OcdiFJBI/Pprs (ssh-ed25519), wherever a host uses it. It is carried and dropped from every record pair, and it acted under the stored policy on db1, web1. A retire ends the record sha256:94eedbc9e5669eb9dc70a2ac680ffe911fc1c28e2d6f6215616e8c828a698dd0 of the role agent, which applies on every server of the tenant and holds the key SHA256:7399ZpE48zEse61fhP0rQpX/xR/0SEaKLq2IOOAjfik (ssh-ed25519), wherever a host uses it. It is carried and dropped from every record pair, and it acted under the stored policy on db1, web1. the key SHA256:7399ZpE48zEse61fhP0rQpX/xR/0SEaKLq2IOOAjfik loses every login it gives again on every server of the tenant. The narrowing key is dropped, and a carried entry of it can act on a server that refused it for its cap. A carried entry of the narrowing key or a read key can act on a server that refused its record for another entry, where it never took effect.
+detail: tenant = 0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77
+detail: version = 2
+detail: stored version = 1
+detail: expires = 2025-06-15 15:06:40 UTC
+detail: routine CA run by = the vendor
+detail: document hash = sha256:d03048167bc6be9090aab2622c46fede7c42c60839e570743f3f4efe6bc49c0c
+detail: signatures needed = 1 of 3 admin keys, and 1 of its own 2 admin keys
+detail: admin key = removed key SHA256:7PdB0e9OY8of1DjZzf7EPDCZXIzZyU2HjJTo6FNaShQ (ssh-ed25519), label tablet, kind software
+detail: narrowing key = changed now SHA256:Q+9x7kS4006cX5BGB1Jcq9dOhWa70GbzcXlUznO+Bao (ssh-ed25519), and was SHA256:zJSyWurHCEEznmNgSxXbEKasB7aRCRflkoOWaZE4Dns (ssh-ed25519)
+detail: admin keys in the key list = 2
+detail: read keys in the key list = 0
+detail: db1 grants tenant = 0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77
+detail: db1 grants server = db1
+detail: db1 grants version = 2
+detail: db1 grants stored version = 1
+detail: db1 grants expires = 2025-06-15 15:06:40 UTC
+detail: db1 grants confirm by = none
+detail: db1 grants routine CA run by = the vendor
+detail: db1 grants host certificate = none
+detail: db1 grants document hash = sha256:2de4ac0b919172f4b9beb3b135b7f124b02c5ca826a401acb290adf03a1fabe1
+detail: db1 grants admin key = removed SHA256:7PdB0e9OY8of1DjZzf7EPDCZXIzZyU2HjJTo6FNaShQ (ssh-ed25519)
+detail: db1 grants narrowing key = changed now SHA256:Q+9x7kS4006cX5BGB1Jcq9dOhWa70GbzcXlUznO+Bao (ssh-ed25519), and was SHA256:zJSyWurHCEEznmNgSxXbEKasB7aRCRflkoOWaZE4Dns (ssh-ed25519)
+detail: web1 grants tenant = 0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77
+detail: web1 grants server = web1
+detail: web1 grants version = 2
+detail: web1 grants stored version = 1
+detail: web1 grants expires = 2025-06-15 15:06:40 UTC
+detail: web1 grants confirm by = none
+detail: web1 grants routine CA run by = the vendor
+detail: web1 grants host certificate = none
+detail: web1 grants document hash = sha256:b36063d2649863bdcbd0f63600b44cf51816849edf2a85c34efb38ebb16de4ed
+detail: web1 grants admin key = removed SHA256:7PdB0e9OY8of1DjZzf7EPDCZXIzZyU2HjJTo6FNaShQ (ssh-ed25519)
+detail: web1 grants narrowing key = changed now SHA256:Q+9x7kS4006cX5BGB1Jcq9dOhWa70GbzcXlUznO+Bao (ssh-ed25519), and was SHA256:zJSyWurHCEEznmNgSxXbEKasB7aRCRflkoOWaZE4Dns (ssh-ed25519)
+detail: dropped key's record sha256:7aa414e91eb7e7fe273874969ec443460ce37d598c64107e07e4676a6d33886d = case 1, 1 entry, 1 retire
+to_sign: tlmaccess-policy
+to_sign: tlmaccess-keylist
+to_sign: tlmaccess-grants
+to_sign: tlmaccess-grants

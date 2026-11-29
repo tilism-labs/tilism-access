@@ -263,6 +263,13 @@ func TestGenerateOnlyAddsWhatIsMissingAndFillsNewVersions(t *testing.T) {
 			t.Errorf("case %s: want %s with passphrase %q, public key %q and reason %q", c.ID, c.Want, c.Passphrase, c.PublicKey, c.Reason)
 		}
 	}
+	_, runs, heads, err := auditCases()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if audit, err := testvectors.LoadFS(os.DirFS(root), auditFamily); err != nil || len(audit) != len(runs)+len(heads) {
+		t.Errorf("auditlog has %d cases and the load gave %v; want %d", len(audit), err, len(runs)+len(heads))
+	}
 	first := tree(t, root)
 
 	signerCases, err := testvectors.LoadSignerFS(os.DirFS(root))
