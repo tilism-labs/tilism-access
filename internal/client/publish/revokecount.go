@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"iter"
 	"time"
 
 	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
@@ -22,9 +23,9 @@ const (
 	// agentRoom is the most agent records that the coordination service stores for a server, since a record holds at least
 	// 1 entry. The count does not tell the servers apart, because passing it only costs the owner a touch and never blocks
 	// a revocation.
-	agentRoom = 2 * agentCap
-	// maxListedBytes is the most that this device reads from the list, counting the entries of every role, since the bound
-	// is on this device's work. Each page counts at least 1 byte, so that a service that never ends its list is stopped.
+	agentRoom = agentCap
+	// maxListedBytes is the most that this device reads from the list. It counts the entries of every role, since the bound
+	// is on this device's work and an honest list is far smaller.
 	maxListedBytes = 32 << 20
 	// countLife bounds the count of the agent room, because a count that outlasts a touch is slower than the owner record
 	// that it exists to avoid. It also runs as a context timeout on real time, so a call that never answers is cut off at
@@ -86,41 +87,70 @@ func (r revocation) listedAgentRecords(ctx context.Context, deadline time.Time) 
 }
 
 // listedAgentEntries is the entries of the list that are in the agent namespace by their signature's own word, which is read
-// unverified. An entry counts once however often the service lists it, so a replayed record can't fill the cap or cost a
-// verification each time.
+// unverified. The entries of other roles count toward no room.
 func (r revocation) listedAgentEntries(ctx context.Context, deadline time.Time) (agent []*commonv1.Entry, overflow bool, err error) {
-	var after string
-	ids := map[string]bool{}
-	for listed := 0; ; {
-		resp, err := coordinator.ListRecords(ctx, r.service, r.s.Tenant, r.read.Read, after)
+	listed := 0
+	for page, err := range r.recordPages(ctx) {
 		if err != nil {
-			return nil, false, fmt.Errorf("the records that the coordination service holds could not be listed: %w", err)
+			return nil, false, err
 		}
 		if r.lapsed(ctx, deadline) {
 			return nil, false, errCountTooSlow
 		}
-		listed++
-		for _, e := range resp.GetEntries() {
+		for _, e := range page {
 			if listed += entryBytes(e); listed > maxListedBytes {
 				return nil, false, fmt.Errorf("the list is longer than %d MiB", maxListedBytes>>20)
 			}
 			if !agentNamespace(e) {
 				continue
 			}
-			id := bundle.RecordID(e.GetObject())
-			if ids[id] {
-				continue
-			}
-			ids[id] = true
-			if len(ids) > agentRoom {
+			if len(agent) == agentRoom {
 				return nil, true, nil
 			}
 			agent = append(agent, e)
 		}
-		if resp.Next == nil {
-			return agent, false, nil
+	}
+	return agent, false, nil
+}
+
+// recordPages is the pages of the tenant's record list, 1 at a time, and the 1 owner of the limits held on the service. Record
+// IDs must ascend across the whole list and an empty page may not have a next, which refuses a record listed twice and bounds
+// the pages; each error ends the sequence.
+func (r revocation) recordPages(ctx context.Context) iter.Seq2[[]*commonv1.Entry, error] {
+	return func(yield func([]*commonv1.Entry, error) bool) {
+		var after, lastID string
+		records, size := 0, 0
+		for {
+			resp, err := coordinator.ListRecords(ctx, r.service, r.s.Tenant, r.read.Read, after)
+			if err != nil {
+				yield(nil, fmt.Errorf("the records that the coordination service holds could not be listed: %w", err))
+				return
+			}
+			page := resp.GetEntries()
+			for _, e := range page {
+				id := bundle.RecordID(e.GetObject())
+				if id <= lastID {
+					err = fmt.Errorf("the coordination service gives the record %s, which is not above the last record before it", id)
+					break
+				}
+				records, size, lastID = records+1, size+entryBytes(e), id
+			}
+			switch {
+			case err != nil:
+			case len(page) == 0 && resp.Next != nil:
+				err = errors.New("the coordination service gives an empty page that has a next, and a list has an empty page only at its end")
+			case records > bundle.MaxHostRecords || size > bundle.MaxHostBytes:
+				err = fmt.Errorf("the coordination service lists more than the %d records or %d MiB that a host holds", bundle.MaxHostRecords, bundle.MaxHostBytes>>20)
+			}
+			if err != nil {
+				yield(nil, err)
+				return
+			}
+			if !yield(page, nil) || resp.Next == nil {
+				return
+			}
+			after = resp.GetNext()
 		}
-		after = resp.GetNext()
 	}
 }
 
@@ -132,14 +162,22 @@ func entryBytes(e *commonv1.Entry) int {
 	return n
 }
 
-// agentNamespace reports whether e's first signature is in the agent namespace, read without verifying. The
-// verification that follows names the namespace again.
-func agentNamespace(e *commonv1.Entry) bool {
+// namespaceOf is the namespace that e's first signature says it is in, read as [sshsig.Namespace] reads it without verifying,
+// and false for an entry with no signature or one that does not read. A caller verifies the signatures in that namespace
+// before it takes anything from the record.
+func namespaceOf(e *commonv1.Entry) (string, bool) {
 	if len(e.GetSigs()) == 0 {
-		return false
+		return "", false
 	}
 	ns, err := sshsig.Namespace(e.GetSigs()[0])
-	return err == nil && ns == bundle.NamespaceRevokeAgent
+	return ns, err == nil
+}
+
+// agentNamespace reports whether e is in the agent namespace by its first signature's own word ([namespaceOf]). The
+// verification that follows names the namespace again.
+func agentNamespace(e *commonv1.Entry) bool {
+	ns, ok := namespaceOf(e)
+	return ok && ns == bundle.NamespaceRevokeAgent
 }
 
 // verifiedAgentRecord is the admitted agent record that e holds, and false for an entry that the head's keys or the role

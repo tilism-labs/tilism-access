@@ -600,7 +600,9 @@ func TestAServerThatCannotBeFollowedDoesNotHoldBackTheOthers(t *testing.T) {
 				t.Fatal(err)
 			}
 			w.phonePublishes(t, func(d *policydoc.Doc) { d.Expires++ })
-			w.followerAdvancesAlone(t)
+			if err := w.tryFollow(t); err != nil {
+				t.Fatal(err)
+			}
 			w.forkPolicy(t, 2)
 			w.writePolicy(t, serversChanged)
 		}, []string{`"web1"`, "serves another document as version 2"}, nil},

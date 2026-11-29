@@ -30,8 +30,8 @@ import (
 	"github.com/tilism-labs/tilism-access/pkg/svc"
 )
 
-// errCapRefused is the coordination service's REFUSAL_CAP for a record: its stored room for the role is past 2 times the
-// cap, in entries that the count of entries in force can't see.
+// errCapRefused is the coordination service's REFUSAL_CAP for a record: its stored room for the role is past the cap, in
+// entries that the count of entries in force can't see.
 var errCapRefused = errors.New("the coordination service refused the record for its cap")
 
 const maxRequestPages = 20
@@ -371,7 +371,7 @@ func (r revocation) signAsOwner(ctx context.Context, named [][]byte) func(msg []
 		}
 		if len(named) > 0 {
 			say(r.p.Admin.Err, "Touch your key to sign the revocation.\n")
-			return g.SignRecord(msg, named)
+			return g.SignRecord(msg, named, r.p.confirmRetire)
 		}
 		if err := g.Register(bundle.NamespaceRevokeOwner, msg); err != nil {
 			return nil, err

@@ -153,18 +153,29 @@ func (g *Gate) confirmed() error {
 
 // Register allows 1 signature of msg in namespace. A policy, a host key document or a bundle object is refused with
 // [ErrNoBaseline] unless the baseline allows it. An owner record that holds a retire is refused with [ErrUseSignRecord],
-// so that no retire is signed without the owner seeing what it ends.
+// and a message in its namespace that does not read as one with [ErrUnreadableOwnerRecord], so no retire is signed unseen.
 func (g *Gate) Register(namespace string, msg []byte) error {
 	if err := g.checkBaseline(namespace, msg); err != nil {
 		return err
 	}
-	if holdsRetire(namespace, msg) {
-		return ErrUseSignRecord
+	if namespace == bundle.NamespaceRevokeOwner {
+		switch retires, err := retiresOf(msg); {
+		case err != nil:
+			return err
+		case retires:
+			return ErrUseSignRecord
+		}
 	}
+	g.register(namespace, msg)
+	return nil
+}
+
+// register allows 1 signature of msg in namespace. It is the 1 place that fills [Gate.registered], after the refusals
+// of [Gate.Register].
+func (g *Gate) register(namespace string, msg []byte) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.registered[string(sshsig.Preimage(namespace, msg))] = bytes.Clone(msg)
-	return nil
 }
 
 // checkBaseline decides whether a document in a namespace may be signed with no published policy behind it. A new account

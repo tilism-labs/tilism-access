@@ -70,11 +70,17 @@ func (p Publisher) followHead(ctx context.Context, paths localstate.Paths, servi
 			return policydoc.Parsed{}, nil, false, err
 		}
 	}
-	head, expired, err = followRecord(ctx, v, fetcher(service, s.Tenant, read), store, p.Admin.Now())
+	recorded := newKeptFetch(fetcher(service, s.Tenant, read), s.Head.Version)
+	head, expired, err = followRecord(ctx, v, recorded.get, store, p.Admin.Now())
 	if err != nil {
 		return policydoc.Parsed{}, nil, false, err
 	}
 	if err := checkNotBehind(*s.Head, head); err != nil {
+		return policydoc.Parsed{}, nil, false, err
+	}
+	// The drops are measured from the head that the state recorded and owed before the state follows, so a run that stops
+	// between the 2 measures the same drops again. [owedRetires.withDrops] is idempotent, so the repeat adds nothing.
+	if err := recordDropsSince(ctx, paths, recorded, *s.Head, head.Doc()); err != nil {
 		return policydoc.Parsed{}, nil, false, err
 	}
 	if err := s.Follow(head.Doc(), head.Bytes()); err != nil {
@@ -84,6 +90,78 @@ func (p Publisher) followHead(ctx context.Context, paths localstate.Paths, servi
 		return policydoc.Parsed{}, nil, false, fmt.Errorf("the owner state could not follow version %d, so nothing was signed: %w", head.Doc().Version, err)
 	}
 	return head, v, expired, nil
+}
+
+// keptFetch is the fetch of a follow, which keeps the document that it served for the version that the state recorded, so
+// that the drops are measured from it and not from a second answer of the service. through and threshold are what
+// [keptFetch.dropThreshold] reads.
+type keptFetch struct {
+	fetch     policydoc.Fetch
+	version   uint64
+	kept      *policydoc.Signed
+	through   uint64
+	threshold uint64
+}
+
+func newKeptFetch(fetch policydoc.Fetch, version uint64) *keptFetch {
+	return &keptFetch{fetch: fetch, version: version, through: version}
+}
+
+func (k *keptFetch) get(ctx context.Context, version uint64) (policydoc.Signed, bool, error) {
+	s, ok, err := k.fetch(ctx, version)
+	switch {
+	case err != nil || !ok:
+	case version == k.version && k.kept == nil:
+		k.kept = &s
+	case version == k.through+1:
+		// A document that does not parse is one that the walk refuses, so the follow fails before any drop is recorded.
+		if d, parseErr := policydoc.ParseDraft(s.Doc); parseErr == nil {
+			if t := d.DraftDoc().AdminThreshold; k.through == k.version || t < k.threshold {
+				k.threshold = t
+			}
+			k.through = version
+		}
+	}
+	return s, ok, err
+}
+
+// dropThreshold is the admin_threshold that the drops of a follow to head are owed at: the lowest of the versions above the
+// recorded one. It is 1 when this run was not served every one of them, since 1 is the threshold that keeps records back.
+func (k *keptFetch) dropThreshold(head uint64) uint64 {
+	if k.through < head {
+		return 1
+	}
+	return k.threshold
+}
+
+func (k *keptFetch) recorded(ctx context.Context) (policydoc.Signed, bool, error) {
+	if k.kept != nil {
+		return *k.kept, true, nil
+	}
+	return k.fetch(ctx, k.version)
+}
+
+// recordDropsSince makes the keys that head drops from the policy that recorded names owed, and nothing when head is no newer.
+// The recorded policy is held to the hash that the state recorded, so the service can't choose which keys are seen to go.
+func recordDropsSince(ctx context.Context, paths localstate.Paths, kept *keptFetch, recorded keys.Head, head policydoc.Doc) error {
+	if head.Version <= recorded.Version {
+		return nil
+	}
+	signed, ok, err := kept.recorded(ctx)
+	if err == nil && (!ok || policydoc.Hash(signed.Doc) != recorded.Hash) {
+		err = fmt.Errorf("the coordination service does not serve the policy version %d that this device recorded", recorded.Version)
+	}
+	var from policydoc.Draft
+	if err == nil {
+		from, err = policydoc.ParseDraft(signed.Doc)
+	}
+	if err == nil {
+		err = recordDrops(paths.Owner, from.DraftDoc(), head, kept.dropThreshold(head.Version))
+	}
+	if err != nil {
+		return fmt.Errorf("tilism could not record the keys that policy version %d drops from version %d, so nothing was signed: %w", head.Version, recorded.Version, err)
+	}
+	return nil
 }
 
 // followRecord walks the follower whose record is store to the newest head that fetch serves, and returns it with whether it
@@ -147,6 +225,10 @@ func (p Publisher) StoredHead(ctx context.Context, paths localstate.Paths) (poli
 	if err != nil {
 		return policydoc.Parsed{}, err
 	}
+	return storedHead(ctx, v, path, p.Admin.Now())
+}
+
+func storedHead(ctx context.Context, v sigdoc.Verifier, path string, now time.Time) (policydoc.Parsed, error) {
 	noNetwork := func(context.Context, uint64) (policydoc.Signed, bool, error) {
 		return policydoc.Signed{}, false, errors.New("reading the stored head asks the service for nothing")
 	}
@@ -154,7 +236,7 @@ func (p Publisher) StoredHead(ctx context.Context, paths localstate.Paths) (poli
 	if err != nil {
 		return policydoc.Parsed{}, fmt.Errorf("the stored head policy can't be read: %w", err)
 	}
-	head, ok, err := f.Head(p.Admin.Now())
+	head, ok, err := f.Head(now)
 	switch {
 	case err != nil:
 		return policydoc.Parsed{}, fmt.Errorf("the stored head policy can't be used: %w", err)

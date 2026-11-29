@@ -87,6 +87,7 @@ type Publisher struct {
 	// report collects the servers that the grants documents of a [Publisher.PublishApp] run reached or were refused by, and is
 	// nil for every other publish. It is a pointer so that every copy of the Publisher shares it.
 	report                *appReport
+	retireRecordsOverride int
 	afterClassifyOverride func()
 }
 
@@ -133,6 +134,13 @@ type plan struct {
 	expired      bool
 }
 
+func (pl plan) before() policydoc.Doc {
+	if pl.name == nameFirst {
+		return policydoc.Doc{}
+	}
+	return pl.head.Doc()
+}
+
 // compiled is what a plan has the owner confirm and the gate sign. The grants have no host certificate yet, because a
 // certificate is made after the owner confirms the policy ([Publisher.signLater]).
 type compiled struct {
@@ -170,30 +178,38 @@ func (p Publisher) PublishWithHashes(ctx context.Context) (hashes map[string]str
 		return nil, err
 	}
 	err = p.Admin.LockedState(func(paths localstate.Paths, s *keys.State) error {
-		service, err := s.Service()
-		if err != nil {
+		var err error
+		if hashes, err = p.publishUnderLock(ctx, paths, s); err != nil {
 			return err
 		}
-		later, err := laterState(*s)
-		if err != nil {
-			return err
-		}
-		pl, adopted, err := p.readyPlan(ctx, paths, service, s, later)
-		if err != nil || adopted {
-			return err
-		}
-		file := filepath.Join(paths.Owner, localstate.PendingPublishFile)
-		pub, err := p.pair(ctx, paths, file, *s, pl)
-		if errors.Is(err, errNothing) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		hashes, err = p.send(ctx, service, paths, s, file, pub, pl)
-		return err
+		p.retireDropped(ctx, paths, s)
+		return nil
 	})
 	return hashes, err
+}
+
+func (p Publisher) publishUnderLock(ctx context.Context, paths localstate.Paths, s *keys.State) (map[string]string, error) {
+	service, err := s.Service()
+	if err != nil {
+		return nil, err
+	}
+	later, err := laterState(*s)
+	if err != nil {
+		return nil, err
+	}
+	pl, adopted, err := p.readyPlan(ctx, paths, service, s, later)
+	if err != nil || adopted {
+		return nil, err
+	}
+	file := filepath.Join(paths.Owner, localstate.PendingPublishFile)
+	pub, err := p.pair(ctx, paths, file, *s, pl)
+	if errors.Is(err, errNothing) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return p.send(ctx, service, paths, s, file, pub, pl)
 }
 
 func laterState(s keys.State) (later bool, err error) {
@@ -253,13 +269,13 @@ func (p Publisher) sendPolicy(ctx context.Context, service *svc.Service, paths l
 	case coordinator.Unauthenticated(err):
 		return doc, coordinator.RefusedToken("the policy's upload", pl.tokenRefused, err)
 	case err == nil && resp.GetVerdict() != ownerv1.UploadVerdict_UPLOAD_VERDICT_REFUSED && resp.GetVersion() == doc.Version:
-		return doc, p.landed(ctx, paths, s, file, doc, pub)
+		return doc, p.landed(ctx, paths, s, file, doc, pub, pl)
 	}
 	return doc, p.notHeld(ctx, service, paths, s, file, pub, pl, doc, resp, err)
 }
 
-func (p Publisher) landed(ctx context.Context, paths localstate.Paths, s *keys.State, file string, doc policydoc.Doc, pub publication) error {
-	if err := p.record(ctx, paths, s, file, doc, pub.pair.GetPolicy()); err != nil {
+func (p Publisher) landed(ctx context.Context, paths localstate.Paths, s *keys.State, file string, doc policydoc.Doc, pub publication, pl plan) error {
+	if err := p.record(ctx, paths, s, file, doc, pub.pair.GetPolicy(), pl.before()); err != nil {
 		return err
 	}
 	say(p.Admin.Out, "Published version %d of your policy.\n", doc.Version)
@@ -282,7 +298,7 @@ func (p Publisher) notHeld(ctx context.Context, service *svc.Service, paths loca
 		case err != nil:
 			followErr = err
 		case fate == pairLanded:
-			return p.landed(ctx, paths, s, file, doc, pub)
+			return p.landed(ctx, paths, s, file, doc, pub, pl)
 		case fate == pairMoved:
 			if err := p.dropDeadPair(paths, file, pub.grants); err != nil {
 				return err
@@ -318,12 +334,16 @@ func (p Publisher) notHeld(ctx context.Context, service *svc.Service, paths loca
 	return failure
 }
 
-// record makes signed the head that this device follows and drops the saved pair in file. The coordination service holds the
-// policy before this is called, so a failed save leaves the pair for the next run's follow, and a failed store in the
-// follower's record is no failure of the publish.
-func (p Publisher) record(ctx context.Context, paths localstate.Paths, s *keys.State, file string, doc policydoc.Doc, signed *commonv1.Entry) error {
+// record makes signed the head that this device follows and drops the saved pair in file, and a failed save leaves the pair for
+// the next run's follow. The retire owed to the keys that doc drops ([recordDrops]) is written before the state is saved, so
+// that a run that stops between the 2 leaves the drop to the follow that records it.
+func (p Publisher) record(ctx context.Context, paths localstate.Paths, s *keys.State, file string, doc policydoc.Doc, signed *commonv1.Entry, from policydoc.Doc) error {
 	s.Accepted(doc, signed.GetObject())
-	if err := keys.Save(paths.Owner, *s); err != nil {
+	err := recordDrops(paths.Owner, from, doc, doc.AdminThreshold)
+	if err == nil {
+		err = keys.Save(paths.Owner, *s)
+	}
+	if err != nil {
 		return fmt.Errorf("the coordination service holds the policy, and this device could not record it. The signed pair is kept in %s, and tilism publish records it from there: %w", file, err)
 	}
 	if err := os.Remove(file); err != nil {

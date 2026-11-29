@@ -1,16 +1,40 @@
 package publish
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
 	"maps"
 	"slices"
 
+	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 )
 
 var errRetireScope = errors.New("a retire is posted for the whole tenant only")
+
+var errRetireNotConfirmed = errors.New("the retire was not signed, because you answered no")
+
+// confirmRetire asks the owner, for a signer that can't show what a retire ends, before [gate.Gate.SignRecord] signs msg, and
+// returns nil only on a yes. A run without a terminal has nobody to ask, so it signs nothing.
+func (p Publisher) confirmRetire(msg []byte, named [][]byte) error {
+	if err := p.needTerminal("signing a retire that your signer can't show you", "tilism publish"); err != nil {
+		return err
+	}
+	text, err := describeRetireRecord(msg, named)
+	if err != nil {
+		return err
+	}
+	say(p.Admin.Err, "%s\n", text)
+	switch yes, err := p.Admin.Confirm(bufio.NewReader(p.Admin.In), "Sign this retire?"); {
+	case err != nil:
+		return err
+	case !yes:
+		return errRetireNotConfirmed
+	}
+	return nil
+}
 
 // retireTarget is a record that an owner record retires, as the coordination service served it, and the scope of the owner
 // record that retires it. A retire acts on the servers where its scope and its target's meet, so the caller picks the
@@ -60,17 +84,17 @@ func retireGroups(targets []retireTarget) ([]retireGroup, error) {
 	return groups, nil
 }
 
-// postRetires signs and posts 1 owner record per group of [retireGroups], each before the next is signed, so a failure
-// leaves the groups before it posted. A signer without `sign-record` ends the run with [gate.ErrNoSignRecord] before
-// anything is posted. A scope other than the whole tenant is refused with [errRetireScope] up front, because
-// [revocation.signed] would drop it after the owner approved and touched the key.
+// postRetires signs and posts 1 owner record per group of [retireGroups], each before the next is signed, so a failure leaves
+// the groups before it posted. A signer that can't show what a retire ends has [Publisher.confirmRetire] ask the owner first.
+// A scope other than the whole tenant is refused with [errRetireScope] up front, because [revocation.signed] would drop it
+// after the owner approved and touched the key.
 func (r revocation) postRetires(ctx context.Context, targets []retireTarget) error {
 	groups, err := retireGroups(targets)
 	if err != nil {
 		return fmt.Errorf("nothing was signed: %w", err)
 	}
 	for _, g := range groups {
-		if g.scope != "tenant" {
+		if g.scope != names.ScopeTenant {
 			return fmt.Errorf("nothing was signed: %w: %q", errRetireScope, g.scope)
 		}
 	}

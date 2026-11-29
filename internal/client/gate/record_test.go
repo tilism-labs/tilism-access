@@ -1,6 +1,7 @@
 package gate
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -65,6 +66,7 @@ func TestRegisterRefusesAnOwnerRecordThatHoldsARetire(t *testing.T) {
 		{"an owner record that retires, which only SignRecord signs", bundle.NamespaceRevokeOwner, retire, ErrUseSignRecord},
 		{"an owner record that adds an entry", bundle.NamespaceRevokeOwner, add, nil},
 		{"a retire in the narrowing namespace, which only an owner record is", bundle.NamespaceRevokeNarrowing, retire, nil},
+		{"a message in the owner namespace that is no owner record, which may hold a retire", bundle.NamespaceRevokeOwner, []byte("not a record"), ErrUnreadableOwnerRecord},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -75,25 +77,51 @@ func TestRegisterRefusesAnOwnerRecordThatHoldsARetire(t *testing.T) {
 	}
 }
 
+type asking struct {
+	yes   bool
+	calls int
+	msg   []byte
+	named [][]byte
+}
+
+func (a *asking) confirm(msg []byte, named [][]byte) error {
+	a.calls++
+	a.msg, a.named = msg, named
+	if !a.yes {
+		return errNo
+	}
+	return nil
+}
+
+var errNo = errors.New("the owner said no")
+
 func TestSignRecordOverAHelper(t *testing.T) {
 	record, named := namedRecords(t, 3)
 	published := Baseline{Published: true}
+	swapped := slices.Clone(named)
+	swapped[0] = []byte("a record that the retire does not name")
 	tests := []struct {
 		name     string
 		fault    string
 		baseline Baseline
 		file     bool
+		named    [][]byte
+		ask      string
 		want     error
 		asked    []string
+		shown    int
 	}{
-		{"1 request signs the retire", "", published, false, nil, []string{"sign-record"}},
-		{"a helper that has no sign-record is told to update", signertest.FaultNoRecord, published, false, ErrNoSignRecord, []string{"sign-record"}},
-		{"a key file has no sign-record", "", published, true, ErrNoSignRecord, nil},
-		{"a helper that cannot read the request signs nothing", signertest.FaultBadFraming, published, false, signer.ErrRecordFraming, []string{"sign-record"}},
-		{"a helper that refuses the record signs nothing", signertest.FaultRefuseRecord, published, false, signer.ErrRecordRefused, []string{"sign-record"}},
-		{"a helper with an unconfirmed baseline signs nothing", signertest.FaultUnconfirmedBaseline, published, false, signer.ErrUnconfirmedBaseline, []string{"sign-record"}},
-		{"a signature of another key is refused", signertest.FaultOtherKey, published, false, sshsig.ErrBadSignature, []string{"sign-record"}},
-		{"no baseline never reaches the helper", "", Baseline{}, false, ErrNoBaseline, nil},
+		{"1 request signs the retire", "", published, false, named, "yes", nil, []string{"sign-record"}, 0},
+		{"a helper that has no sign-record gets the record shown, and then signed by sign", signertest.FaultNoRecord, published, false, named, "yes", nil, []string{"sign-record", "sign"}, 1},
+		{"a key file gets the record shown, and then signed", "", published, true, named, "yes", nil, nil, 1},
+		{"a helper that has no sign-record signs nothing when the owner says no", signertest.FaultNoRecord, published, false, named, "no", errNo, []string{"sign-record"}, 1},
+		{"a key file with no way to ask signs nothing", "", published, true, named, "", signer.ErrRecordUnsupported, nil, 0},
+		{"named records that the retire does not name are refused before the owner is asked", signertest.FaultNoRecord, published, false, swapped, "yes", signer.ErrShape, nil, 0},
+		{"a helper that cannot read the request signs nothing", signertest.FaultBadFraming, published, false, named, "yes", signer.ErrRecordFraming, []string{"sign-record"}, 0},
+		{"a helper that refuses the record signs nothing", signertest.FaultRefuseRecord, published, false, named, "yes", signer.ErrRecordRefused, []string{"sign-record"}, 0},
+		{"a helper with an unconfirmed baseline signs nothing", signertest.FaultUnconfirmedBaseline, published, false, named, "yes", signer.ErrUnconfirmedBaseline, []string{"sign-record"}, 0},
+		{"a signature of another key is refused", signertest.FaultOtherKey, published, false, named, "yes", sshsig.ErrBadSignature, []string{"sign-record"}, 0},
+		{"no baseline never reaches the helper", "", Baseline{}, false, named, "yes", ErrNoBaseline, nil, 0},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -117,8 +145,14 @@ func TestSignRecordOverAHelper(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			var confirm ConfirmRetire
+			var owner *asking
+			if tc.ask != "" {
+				owner = &asking{yes: tc.ask == "yes"}
+				confirm = owner.confirm
+			}
 			g := New(s).WithBaseline(tc.baseline)
-			sig, err := g.SignRecord(record, named)
+			sig, err := g.SignRecord(record, tc.named, confirm)
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("SignRecord = %v, want %v", err, tc.want)
 			}
@@ -131,6 +165,14 @@ func TestSignRecordOverAHelper(t *testing.T) {
 			}
 			if got, err := signertest.Signing(logPath); err != nil || !slices.Equal(got, tc.asked) {
 				t.Errorf("the helper was asked %v, %v, want %v", got, err, tc.asked)
+			}
+			if owner != nil {
+				if owner.calls != tc.shown {
+					t.Errorf("the owner was asked %d times, want %d", owner.calls, tc.shown)
+				}
+				if owner.calls > 0 && (!bytes.Equal(owner.msg, record) || !slices.EqualFunc(owner.named, tc.named, bytes.Equal)) {
+					t.Error("the owner was shown other bytes than the gate signs")
+				}
 			}
 		})
 	}

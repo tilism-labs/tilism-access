@@ -86,7 +86,7 @@ func TestARevocationThatTheAgentRoleCannotTakeGoesAsAnOwnerRecord(t *testing.T) 
 		otherNS     = bundle.NamespaceRevokeNarrowing
 		stranger, _ = ed25519Signer(t)
 		numbered    = func(i int) []byte { return []byte(strconv.Itoa(i)) }
-		large       = make([]byte, 64<<10)
+		large       = func(i int) []byte { b := make([]byte, 64<<10); copy(b, numbered(i)); return b }
 	)
 	tests := []struct {
 		name  string
@@ -126,22 +126,17 @@ func TestARevocationThatTheAgentRoleCannotTakeGoesAsAnOwnerRecord(t *testing.T) 
 			w.countLife = stallDeadline
 			w.co.stalls.Store(true)
 		}, "could not be counted", 1},
-		{"a list that never ends", func(_ *testing.T, w *revokeWorld) {
+		{"a list whose 3 pages outlast the count", func(t *testing.T, w *revokeWorld) {
 			advance := w.runningClock()
-			var pages atomic.Int32
-			pass := func() {
-				advance(10 * time.Second)
-				if pages.Add(1) > 50 {
-					w.co.endless.Store(false)
-				}
-			}
+			pass := func() { advance(10 * time.Second) }
 			w.co.onList.Store(&pass)
-			w.co.endless.Store(true)
+			w.junkRecords(t, 12, otherNS, numbered)
 		}, "took longer than", 1},
+		{"a list with an empty page that has a next", func(_ *testing.T, w *revokeWorld) { w.co.endless.Store(true) }, "an empty page that has a next", 1},
 		{"a list of more than 32 MiB", func(t *testing.T, w *revokeWorld) {
 			w.countLife = 10 * time.Minute
 			w.co.page = 5
-			w.junkRecords(t, 520, otherNS, func(int) []byte { return large })
+			w.junkRecords(t, 520, otherNS, large)
 		}, "longer than 32 MiB", 1},
 	}
 	for _, tc := range tests {
@@ -172,25 +167,6 @@ func TestARevocationThatTheAgentRoleCannotTakeGoesAsAnOwnerRecord(t *testing.T) 
 				t.Errorf("the record holds %+v, want the agent's key and its name under 2 CAs", got)
 			}
 		})
-	}
-}
-
-func TestARecordThatTheServiceListsManyTimesIsVerifiedOnce(t *testing.T) {
-	t.Parallel()
-	w := newRevokeWorld(t)
-	w.agentRecords(t, entriesPerRecord, w.read, w.botLine)
-	for range 9 {
-		w.co.listed = append(w.co.listed, w.co.listed[0])
-	}
-	w.co.page = 4
-	counted := &agentVerifications{Verifier: w.verifier}
-	p := w.publisher()
-	p.Verifier = counted
-	if err := p.RevokeAgent(t.Context(), botName); err != nil {
-		t.Fatalf("RevokeAgent: %v", err)
-	}
-	if got := counted.n.Load(); got != 2 {
-		t.Errorf("%d signatures in the agent namespace were checked, want 2: the listed record once and the device's own", got)
 	}
 }
 

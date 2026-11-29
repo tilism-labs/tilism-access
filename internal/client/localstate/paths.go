@@ -25,6 +25,11 @@ const PendingPublishFile = "pending-publish.json"
 // FollowerFile is the record of the policy chain that the owner's device follows, in the owner state directory.
 const FollowerFile = "head.json"
 
+// OwedRetiresFile is the record in the owner state directory of the dropped read and delegate keys whose records this device
+// still owes a retire. It is not a field of state.json because keys.Load refuses a field that it does not know, so an older
+// tilism would refuse the whole state.
+const OwedRetiresFile = "owed-retires.json"
+
 // ApprovalJournalFile is the owner's journal of the certificates that `approve` signed. It keeps a request from getting a 2nd
 // certificate, and holds a signed certificate until the coordination service has it.
 const ApprovalJournalFile = "approvals.journal"

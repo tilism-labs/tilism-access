@@ -238,13 +238,13 @@ type Kept struct {
 func (k Kept) forServer(tenant, server string) bool { return k.Rev.appliesTo(tenant, server) }
 
 // The totals that keep a server's whole store inside what apply can walk in memory: the coordinator refuses a record past
-// serverRecords or serverBytes, and the host keeps nothing new past hostRecords or hostBytes. The owner records that meet
-// admin_threshold and the agent revocations are in neither, so a flood of other roles can never block either.
+// serverRecords or serverBytes, and the host keeps nothing new past MaxHostRecords or MaxHostBytes. The owner records that
+// meet admin_threshold and the agent revocations are in neither, so a flood of other roles can never block either.
 const (
-	serverRecords = 200_000
-	serverBytes   = 192 << 20
-	hostRecords   = 250_000
-	hostBytes     = 256 << 20
+	serverRecords  = 200_000
+	serverBytes    = 192 << 20
+	MaxHostRecords = 250_000
+	MaxHostBytes   = 256 << 20
 )
 
 func (k Kept) meetsQuorum(adminThreshold int) bool {
@@ -286,7 +286,7 @@ func serverTotalError() error {
 }
 
 func hostTotalError() error {
-	return refuse(ErrCap, "the host would keep more than %d records or %d bytes", hostRecords, hostBytes)
+	return refuse(ErrCap, "the host would keep more than %d records or %d bytes", MaxHostRecords, MaxHostBytes)
 }
 
 func storedEntries(rev Revocation) int { return rev.Add.Len() }
@@ -399,7 +399,7 @@ func CheckSafetyNet(held iter.Seq2[Kept, error], rec Kept, server string, adminT
 	if err := safetyNetRoomVerdict(rec.Rev.Role, records, size, entries); err != nil {
 		return err
 	}
-	over, err := pastTotal(held, func(k Kept) bool { return k.forServer(rec.Rev.Tenant, server) }, rec, adminThreshold, false, hostRecords, hostBytes)
+	over, err := pastTotal(held, func(k Kept) bool { return k.forServer(rec.Rev.Tenant, server) }, rec, adminThreshold, false, MaxHostRecords, MaxHostBytes)
 	if err != nil {
 		return err
 	}

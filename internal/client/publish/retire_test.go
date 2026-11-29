@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/client/gate"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
@@ -80,7 +79,7 @@ func TestEachGroupOfRetiresIsSignedThroughSignRecordAndPosted(t *testing.T) {
 	}
 }
 
-func TestARetireThatCannotBeSignedIsNeitherSignedNorPosted(t *testing.T) {
+func TestARetireThatCannotBeShownIsNeitherSignedNorPosted(t *testing.T) {
 	t.Parallel()
 	for _, row := range []struct {
 		name  string
@@ -89,9 +88,9 @@ func TestARetireThatCannotBeSignedIsNeitherSignedNorPosted(t *testing.T) {
 		want  error
 		asked []string
 	}{
-		{"a helper that has no sign-record", func(t *testing.T, w *revokeWorld) { w.helper.set(t, signertest.FaultEnv, signertest.FaultNoRecord) },
+		{"a helper that has no sign-record and a named record that does not read", func(t *testing.T, w *revokeWorld) { w.helper.set(t, signertest.FaultEnv, signertest.FaultNoRecord) },
 			func(ctx context.Context, r revocation) error { return r.postRetires(ctx, retireTargets("tenant", 2)) },
-			gate.ErrNoSignRecord, []string{"sign-record"}},
+			errNotDescribed, []string{"sign-record"}},
 		{"a target of a server's scope, which the record check drops", func(*testing.T, *revokeWorld) {},
 			func(ctx context.Context, r revocation) error {
 				return r.postRetires(ctx, retireTargets("server:"+botServer, 1))

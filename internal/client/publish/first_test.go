@@ -89,12 +89,16 @@ type coordinatorFake struct {
 	answerRecords                atomic.Pointer[func([]*commonv1.Entry) (*ownerv1.OwnerServicePostRecordsResponse, error)]
 	// onList runs on each call of ListRecords, endless gives every page a next cursor, and listFails makes it answer with an error. stalls makes
 	// it wait until the call's context ends, or for [stallLimit], and then answer with an empty list, as a slow service would.
-	onList    atomic.Pointer[func()]
-	endless   atomic.Bool
-	listFails atomic.Bool
-	stalls    atomic.Bool
+	onList     atomic.Pointer[func()]
+	endless    atomic.Bool
+	listFails  atomic.Bool
+	stalls     atomic.Bool
+	repeats    atomic.Bool
+	extraPages atomic.Int32
+	descends   atomic.Bool
 
 	getPolicyFailsAt atomic.Uint64
+	onGetPolicy      atomic.Pointer[func(version uint64)]
 
 	mu       sync.Mutex
 	head     *commonv1.Entry
@@ -108,6 +112,7 @@ type coordinatorFake struct {
 	// at once when page is 0), and approved the requests that ListRequests serves.
 	posted, listed []*commonv1.Entry
 	page           int
+	listedIDs      map[*commonv1.Entry]string
 	approved       []*ownerv1.AccessRequest
 	timeouts       []string
 	chains         map[string][]*commonv1.Entry
@@ -381,7 +386,9 @@ func (f *coordinatorFake) PostRecords(_ context.Context, req *ownerv1.OwnerServi
 	return resp, nil
 }
 
-// ListRecords serves f.listed in pages, with the index of the page's first entry as the cursor.
+// ListRecords serves f.listed in ascending ID order, in pages, with the index of the page's first entry as the cursor, which
+// does not ascend as text. While f.endless is set every page has a next, and while f.repeats is set each page ends in the cursor
+// that it was given.
 func (f *coordinatorFake) ListRecords(ctx context.Context, req *ownerv1.ListRecordsRequest) (*ownerv1.ListRecordsResponse, error) {
 	if hook := f.onList.Load(); hook != nil {
 		(*hook)()
@@ -398,14 +405,34 @@ func (f *coordinatorFake) ListRecords(ctx context.Context, req *ownerv1.ListReco
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.listedIDs == nil {
+		f.listedIDs = map[*commonv1.Entry]string{}
+	}
+	for _, e := range f.listed {
+		if _, ok := f.listedIDs[e]; !ok {
+			f.listedIDs[e] = bundle.RecordID(e.GetObject())
+		}
+	}
+	listed := slices.SortedFunc(slices.Values(f.listed), func(a, b *commonv1.Entry) int { return strings.Compare(f.listedIDs[a], f.listedIDs[b]) })
 	from, _ := strconv.Atoi(strings.TrimPrefix(req.GetAfter(), "at"))
-	to := len(f.listed)
+	from = min(from, len(listed))
+	to := len(listed)
 	if f.page > 0 {
 		to = min(to, from+f.page)
 	}
-	resp := &ownerv1.ListRecordsResponse{Entries: f.listed[from:to]}
-	if to < len(f.listed) || f.endless.Load() {
-		next := "at" + strconv.Itoa(to)
+	resp := &ownerv1.ListRecordsResponse{Entries: listed[from:to]}
+	if f.descends.Load() {
+		slices.Reverse(resp.Entries)
+	}
+	cursor, more := to, to < len(listed)
+	if f.repeats.Load() {
+		cursor = from
+	}
+	if f.endless.Load() || f.repeats.Load() {
+		more = f.extraPages.Add(1) <= 50
+	}
+	if more {
+		next := "at" + strconv.Itoa(cursor)
 		resp.Next = &next
 	}
 	return resp, nil
@@ -440,6 +467,9 @@ func (f *coordinatorFake) put(version uint64, entry *commonv1.Entry) {
 }
 
 func (f *coordinatorFake) GetPolicy(_ context.Context, req *ownerv1.GetPolicyRequest) (*ownerv1.GetPolicyResponse, error) {
+	if hook := f.onGetPolicy.Load(); hook != nil && req.Version != nil {
+		(*hook)(*req.Version)
+	}
 	if req.Version != nil && f.getPolicyFailsAt.CompareAndSwap(*req.Version, 0) {
 		return nil, connect.NewError(connect.CodeUnavailable, "the walk was cut")
 	}

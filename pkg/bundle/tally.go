@@ -197,7 +197,7 @@ func (t *Tally) CheckSafetyNet(c Kept, adminThreshold int) error {
 	if err := safetyNetRoomVerdict(c.Rev.Role, records, size, entries); err != nil {
 		return err
 	}
-	if t.pastTotal(c, adminThreshold, false, hostRecords, hostBytes) {
+	if t.pastTotal(c, adminThreshold, false, MaxHostRecords, MaxHostBytes) {
 		return hostTotalError()
 	}
 	return nil
