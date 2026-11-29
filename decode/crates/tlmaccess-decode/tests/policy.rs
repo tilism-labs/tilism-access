@@ -949,6 +949,14 @@ fn a_document_at_the_edge_of_rules_7_to_15_is_accepted() {
             Draft::full().edit("hosts", r#""port":2222"#, r#""port":65535"#),
         ),
         (
+            "a policy that expires at 9999-12-31T23:59:59Z",
+            Draft::full().with("expires", "253402300799"),
+        ),
+        (
+            "a delegation that expires at 9999-12-31T23:59:59Z",
+            scope(r#""expires":1900000000"#, r#""expires":253402300799"#),
+        ),
+        (
             "a role that takes the target user on a host with no root account",
             Draft::full()
                 .edit("hosts", r#""root_account":"admin","#, "")

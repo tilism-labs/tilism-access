@@ -122,9 +122,8 @@ func (p *Pipeline) retryRoles(ctx context.Context) error {
 	return nil
 }
 
-// revertFacts runs the account step for the confirmed document g before the render of a revert, so that the scan of the
-// accounts that reach root reads the groups that g gives back. A revert never refuses: a failure is a danger line and the
-// render goes on with the host as it is.
+// revertFacts runs the account step for the confirmed document g before the render of a revert, so that the scan of the accounts that reach root reads the groups
+// that g gives back. A revert never refuses: a failure is a danger line and the render goes on with the host as it is.
 func (p *Pipeline) revertFacts(ctx context.Context, g bundle.Grants) (render.Input, error) {
 	w, err := accounts.NewWant(g, p.cfg.Family)
 	if err == nil {

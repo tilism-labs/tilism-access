@@ -231,6 +231,17 @@ func policyFamily() docFamily {
 				d.Services.ConsoleURL = consoleURLOf(policydoc.MaxConsoleURL + 1)
 				return nil
 			})},
+			// An expires 1 second past 9999-12-31T23:59:59Z, which policy.yaml's RFC 3339 spelling cannot write.
+			{id: "policy-refuse-expires-over-cap", signer: "ed25519", ns: ns, reason: "Invalid", build: policy(func(_ *docMaterial, d *policydoc.Doc) error {
+				d.Expires = policydoc.MaxExpires + 1
+				return nil
+			})},
+			{id: "policy-refuse-delegation-expires-over-cap", signer: "ed25519", ns: ns, reason: "Invalid", build: policy(func(_ *docMaterial, d *policydoc.Doc) error {
+				ops, _ := d.Delegations.Get("ops")
+				ops.Expires = policydoc.MaxExpires + 1
+				d.Delegations = put(d.Delegations, "ops", ops)
+				return nil
+			})},
 			{id: "policy-refuse-revoked-host-key-fido", signer: "ed25519", ns: ns, reason: "Key", build: policy(func(_ *docMaterial, d *policydoc.Doc) error {
 				s, err := sshsigtest.NewSK(ssh.KeyAlgoSKECDSA256, 0x02)
 				if err != nil {

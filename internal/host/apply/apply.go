@@ -1,7 +1,7 @@
 // Package apply is the pipeline that applies 1 verified grants document end to end, and the run around it, which holds the
 // state lock. A document is staged before it is armed or published and recorded as applied only once its generation is
-// live, so the next run's prologue can tell a document that went live from one that never did. A narrowing is never armed,
-// and revocation records land all the same.
+// live, so the next run's prologue can tell a document that went live from one that never did. Only a document that
+// bundle.CompareForWindow's WindowArms arms is armed, so that no revert gives back access that a document removed.
 package apply
 
 import (
@@ -21,6 +21,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/host/hostspool"
 	"github.com/tilism-labs/tilism-access/internal/host/loginprobe"
 	"github.com/tilism-labs/tilism-access/internal/host/platform"
+	"github.com/tilism-labs/tilism-access/internal/host/render"
 	"github.com/tilism-labs/tilism-access/internal/host/report"
 	"github.com/tilism-labs/tilism-access/internal/host/revert"
 	"github.com/tilism-labs/tilism-access/internal/host/rootreach"
@@ -297,9 +298,9 @@ func (p *Pipeline) Apply(ctx context.Context, in verify.Signed, o Options) (Outc
 	return p.publish(ctx, v, in, o)
 }
 
-// publish stages an accepted document, arms it when it widens, and publishes it, and a failure before the swap takes the stage, the arm and the accounts back. It is Deferred
-// with ErrProbeWaits while a change waits for its probe, with ErrConfirmWaits when it does not widen while a change waits to be confirmed, and with ErrRunBudget once the run
-// is RunBudget old.
+// publish stages an accepted document, arms it when change says it arms, and publishes it, and a failure before the swap takes the stage, the arm and the accounts back. It is
+// Deferred with ErrProbeWaits while a change waits for its probe, with ErrConfirmWaits when it would not arm while a change waits to be confirmed, and with ErrRunBudget once
+// the run is RunBudget old.
 func (p *Pipeline) publish(ctx context.Context, v verify.GrantsVerdict, in verify.Signed, o Options) (Outcome, error) {
 	out := Outcome{Verdict: v.Verdict}
 	switch v.Outcome {
@@ -342,27 +343,22 @@ func (p *Pipeline) publish(ctx context.Context, v verify.GrantsVerdict, in verif
 	if err != nil {
 		return out, err
 	}
-	widen := false
+	widen, arms := false, false
 	if have {
 		prev, err := p.inputOf(ctx, applied)
 		if err != nil {
 			return out, err
 		}
-		if widen, err = widens(prev, next); err != nil {
+		if widen, arms, err = p.change(prev, next); err != nil {
 			return out, err
 		}
-		adds, err := p.rolesAdd(prev.Grants, next.Grants)
-		if err != nil {
-			return out, err
-		}
-		widen = widen || adds
 	} else if o.ConfirmWithin != 0 {
 		p.danger("--confirm-within is ignored for a first document, which has no document before it to go back to, so the login probe alone judges it")
 	}
-	// A document that lands unarmed while a change waits is named by no record, so the change's revert would give back what
-	// the document took away, and it waits before anything is staged. One that widens is armed and joins the change, which
-	// the revert undoes with it.
-	if have && !widen {
+	// A document that lands unarmed while a change waits is named by no record, so the change's revert would give back
+	// what the document took away, and it waits before anything is staged. One that arms joins the change, which the
+	// revert undoes with it.
+	if have && !arms {
 		rec, held, err := p.guard.Read(ctx)
 		if err != nil {
 			return out, err
@@ -391,7 +387,7 @@ func (p *Pipeline) publish(ctx context.Context, v verify.GrantsVerdict, in verif
 		return out, err
 	}
 	var rec revert.Record
-	if widen {
+	if arms {
 		if rec, err = p.arm(ctx, applied.Hash(), a, o.ConfirmWithin); err != nil {
 			return out, errors.Join(err, p.undo(ctx, a))
 		}
@@ -431,8 +427,8 @@ func (p *Pipeline) publish(ctx context.Context, v verify.GrantsVerdict, in verif
 	if err := p.record(ctx, a); err != nil {
 		return out, err
 	}
-	out.Applied, out.Armed = true, widen
-	return out, p.judge(ctx, widen, rec, &out)
+	out.Applied, out.Armed = true, arms
+	return out, p.judge(ctx, arms, rec, &out)
 }
 
 // failBeforeSwap takes back the stage and the arm of a document that cannot go live and brings the host's accounts back to
@@ -442,6 +438,21 @@ func (p *Pipeline) failBeforeSwap(ctx context.Context, a verify.Applying, err er
 	failed := errors.Join(err, p.undo(ctx, a))
 	p.converge(ctx)
 	return errors.Join(failed, p.rejectBeforeSwap(ctx, a, err))
+}
+
+// change reports whether next gives access in place of prev (widen) and whether it is armed (arms), which only a
+// document that extends prev and gains a member or changes the host certificate is. A revert renders prev again, so
+// reverting a narrowing would give back access that it removed.
+func (p *Pipeline) change(prev, next render.Input) (widen, arms bool, err error) {
+	if widen, err = widens(prev, next); err != nil {
+		return false, false, err
+	}
+	adds, err := p.rolesAdd(prev.Grants, next.Grants)
+	if err != nil {
+		return false, false, err
+	}
+	widen = widen || adds
+	return widen, widen && bundle.CompareForWindow(prev.Grants, next.Grants) == bundle.WindowArms, nil
 }
 
 // rolesAdd is whether next's roles or root account give an account, a group or a sudo command that prev's lack. A role
@@ -494,8 +505,7 @@ func (p *Pipeline) boot() platform.Boot {
 }
 
 // judge acts on the login probe's verdict on a swap. A refusal reverts an armed change, made due first so that a revert
-// that fails is retried by the next run, and keeps a narrowing with danger, since a revert would give back what it took
-// away.
+// that fails is retried by the next run, and keeps an unarmed document with danger, since no record names it.
 func (p *Pipeline) judge(ctx context.Context, armed bool, rec revert.Record, out *Outcome) error {
 	judged, err := p.probe(ctx)
 	switch {
@@ -505,7 +515,7 @@ func (p *Pipeline) judge(ctx context.Context, armed bool, rec revert.Record, out
 		out.Applied, out.Armed = false, false
 		return p.refuse(ctx)
 	case errors.Is(err, loginprobe.ErrRefused):
-		p.danger("the login probe refuses the live generation, which only narrows access, so it stays: " + err.Error())
+		p.danger("the login probe refuses the live generation, which was not armed, so it stays: " + err.Error())
 		return nil
 	case err != nil:
 		p.danger("the login probe could not judge the live generation: " + err.Error())

@@ -21,6 +21,7 @@ func TestAHostBelowTheFloorStillLandsTheRecordsOfItsInbox(t *testing.T) {
 	}{
 		{"a record alone", nil, nil, first},
 		{"a record beside a widening, which is refused", wider, generation.ErrNoKRLListing, first},
+		{"a record beside a widening that also narrows, which is refused", mixed, generation.ErrNoKRLListing, first},
 		{"a record beside a narrowing, which lands", narrower, nil, narrower},
 	} {
 		t.Run(c.name, func(t *testing.T) {

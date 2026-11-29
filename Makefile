@@ -66,12 +66,26 @@ FUZZTIME ?= 30s
 # The images are built here, once, and the checks run with BUILD empty. A --build run is a cache hit for the layers but
 # still exports the image and names it, and 2 runs that name the same tag at once can fail with `image "...": already
 # exists` (seen with the containerd image store). Each service has its own tag, so the 1 build below names each once.
-# 3 jobs ran as fast as 2 on 4 CPUs, and peaked at about 1.4 GiB of the 5 GiB a CI VM has. 4 was no faster.
-T0_JOBS ?= 3
-T0_CHECKS := test cross vuln lint decode decode-cargo-home cache-isolation anyuid licences tidy proto offline
+# A CI VM has 3,584 MiB, and about 1 GiB of that is the guest's own, so the checks that run together must peak under
+# about 2.5 GiB. Measured on 4 CPUs with warm caches, as the containers' anonymous and tmpfs memory, the checks peak at
+# test 2,183 MiB, decode 1,819, lint 1,742 (with a cold lint cache), vuln 1,320, cross 647, and 540 or less for the rest.
+# 3 jobs ran as fast as 2, and the other checks one after another take about 440 s, less than the test alone, so 2 jobs
+# cost no time and leave at most 1 of them beside the test. T0_TEST_GOGC=25 makes the collector keep the heap, and the
+# race detector's shadow of it, small: in 2 runs the test peaked at 1,398 and 1,472 MiB instead of 2,183, and took about
+# 18% longer. The sums below take the higher run.
+# decode runs alone, before the rest, because it cannot be made to fit beside the test. On a cold cargo cache (a fresh
+# VM) it peaked at 1,795 MiB on 4 CPUs, and 1,795 + the test's 1,472 + 512 for subprocesses is 3,779 MiB, over the 3,584.
+# The peak is 1 rustc process, uniffi_bindgen's, at about 1.9 GiB, so fewer cargo jobs barely lower it: CARGO_BUILD_JOBS=2
+# peaked at 1,799 MiB and 1 at 1,605, which still leaves the sum 5 MiB over, and 1 job takes 302 s against 154. Cutting
+# the debug info of the dev profile did not lower it either (1,817 MiB). Running decode first costs its 154 s, and a
+# decode that fails stops t0 before the test starts.
+T0_JOBS ?= 2
+T0_TEST_GOGC ?= 25
+T0_CHECKS := test cross vuln lint decode-cargo-home cache-isolation anyuid licences tidy proto offline
 t0:
 	$(BUILD_T0_IMAGES)
-	$(MAKE) -j$(T0_JOBS) --output-sync=target BUILD= $(T0_CHECKS)
+	$(MAKE) BUILD= decode
+	$(MAKE) -j$(T0_JOBS) --output-sync=target BUILD= TEST_GOGC=$(T0_TEST_GOGC) $(T0_CHECKS)
 
 ## t2: run the TestRoot* tests as root in a container, and fail on any skip (testing tier T2)
 # Only a tla-ci runner whose Docker daemon is rootless may run it, because the root service lets a test act as root with
@@ -210,8 +224,11 @@ lint: | download
 # default of 10m, so a slow runner fails it with no test at fault (#1024 tracks the package's run time).
 TEST_SKIP_UNREACHED ?=
 TEST_TIMEOUT ?= 20m
+# TEST_GOGC is the garbage collector's GOGC for the build and the test binaries. Empty leaves Go's default of 100, which
+# is fastest on a developer machine; t0 sets it (see T0_TEST_GOGC).
+TEST_GOGC ?=
 test: | download
-	$(RUN) sh -c 'set -e; pkgs=./...; if [ -n "$$1" ] && [ "$$(bash ci/bundle-needed.sh)" = false ]; then echo "make test: skipping pkg/bundle, the diff cannot reach it"; pkgs=$$(go list ./... | grep -vxF "$$(go list -m)/pkg/bundle"); fi; exec go test -race -count=1 -timeout=$(TEST_TIMEOUT) $$pkgs' sh '$(TEST_SKIP_UNREACHED)'
+	$(RUN) sh -c 'set -e; pkgs=./...; if [ -n "$$1" ] && [ "$$(bash ci/bundle-needed.sh)" = false ]; then echo "make test: skipping pkg/bundle, the diff cannot reach it"; pkgs=$$(go list ./... | grep -vxF "$$(go list -m)/pkg/bundle"); fi; exec env $(if $(TEST_GOGC),GOGC=$(TEST_GOGC)) go test -race -count=1 -timeout=$(TEST_TIMEOUT) $$pkgs' sh '$(TEST_SKIP_UNREACHED)'
 
 ## stress: run the tests matching TESTS in PKGS COUNT times under -race, in the build container
 # Repeat tests here and not with plain go test on the host: a test whose guard a plant has broken runs with the

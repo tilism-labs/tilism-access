@@ -245,8 +245,8 @@ func (p *Pipeline) revertCut(rec revert.Record) (bool, error) {
 
 // finishConfirm leaves confirmed.json only where a change waits for it. With a record, a confirmed.json of the applied
 // document that is not the record's own is a confirm that a crash cut after its first step, which it finishes; any other
-// confirmed.json is damage. The 1 exception is a run that could not set aside a record that it could not believe (unmoved),
-// whose confirmed.json stays for the next run to move.
+// confirmed.json is damage. The 1 exception is a run that could not set aside a record that it could not believe
+// (unmoved), whose confirmed.json stays for the next run to move.
 func (p *Pipeline) finishConfirm(ctx context.Context) error {
 	kept, there, err := p.cfg.Store.ConfirmedHash(ctx)
 	if err != nil || !there {

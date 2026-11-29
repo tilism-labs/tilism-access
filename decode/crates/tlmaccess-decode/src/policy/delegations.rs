@@ -3,9 +3,9 @@
 use std::collections::HashSet;
 
 use super::document::{Delegation, Doc, Scope};
-use super::limits::{MAX_TTL, in_ttl_range};
+use super::limits::{MAX_TTL, check_policy_expiry, in_ttl_range};
 use super::lookups::Lookups;
-use crate::document::{CERT_KIND, DELEGATION_KINDS, Fault, check_expiry, threshold_fits};
+use crate::document::{CERT_KIND, DELEGATION_KINDS, Fault, threshold_fits};
 use crate::names::{check_account_name, check_command, check_delegation_id, check_server_name};
 
 type Outcome = Result<(), Fault>;
@@ -64,14 +64,15 @@ fn check_host<'a>(
     Ok(())
 }
 
-/// The quorum is from 1 to the number of keys and at most 15, and the delegation lapses after 1970.
+/// The quorum is from 1 to the number of keys and at most 15, and the delegation lapses after 1970 and at most
+/// 9999-12-31T23:59:59Z.
 fn check_limits(delegation: &Delegation) -> Outcome {
     if !threshold_fits(delegation.quorum, delegation.keys.len()) {
         return Err(Fault::invalid(
             "a delegation's quorum is not from 1 to the number of its keys, and at most 15",
         ));
     }
-    check_expiry(delegation.expires, "a delegation's expiry")
+    check_policy_expiry(delegation.expires, "a delegation's expiry")
 }
 
 fn check_scope(lookups: &Lookups<'_>, scope: &Scope) -> Outcome {

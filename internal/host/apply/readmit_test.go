@@ -168,7 +168,7 @@ func TestAReadmissionJudgesEachCandidateOnceUnderTheDocumentThatItWaitsFor(t *te
 			}
 		}},
 		{"a revert with the marker unfinished, then a document forward", func(t *testing.T, x *readmission) {
-			first := x.begin(x.withAgent())
+			first := x.begin(x.withRead)
 			wider := x.doc(2, hash(first), x.withRead, "ops", "dev")
 			_, _, err := x.apply(Options{ConfirmWithin: time.Hour}, wider)
 			must(t, err)

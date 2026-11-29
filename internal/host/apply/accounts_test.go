@@ -161,6 +161,7 @@ type docSpec struct {
 	groups     []string
 	noRole     bool
 	vendor     bool
+	later      int64
 }
 
 var ops = []string{"ops"}
@@ -178,6 +179,7 @@ func (r *rig) roleDocBy(version uint64, previous string, s docSpec) verify.Signe
 			RoutinePrincipals: bundle.NewList("rt@" + server)}})
 		must(r.t, err)
 		g.Accounts, g.RoutineCA = acc, r.routineCA()
+		g.Expires += s.later
 		if !s.vendor {
 			g.RoutineCAOperator = "customer"
 		}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"time"
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/client/jsondoc"
@@ -13,10 +14,12 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/signer"
 )
 
-// The bounds of --wait-s, in seconds. A call into the app lasts at most 300 seconds, so 270 leaves it the time to print its document.
+// The bounds of --wait-s, in seconds, and its default. A call into the app lasts at most 300 seconds, so 270 leaves it the time
+// to print its document.
 const (
-	minWaitS = 1
-	maxWaitS = 270
+	minWaitS     = 1
+	maxWaitS     = 270
+	defaultWaitS = 60
 )
 
 var deviceAddFlags = []Flag{
@@ -38,8 +41,8 @@ func deviceAddHandler(ctx context.Context, c *Call) error {
 }
 
 // deviceAddJSONWith is [deviceAddHandler] over run, which a test replaces. It holds the flags to their rules before
-// anything is opened and prints the document in 1 write after the run, so that an error leaves stdout empty. Every document
-// is exit 3, with the service's refusal of the invite as the 1 line on stderr.
+// anything is opened and prints the document in 1 write after the run, so that an error leaves stdout empty, and exits by
+// [deviceExit].
 func deviceAddJSONWith(ctx context.Context, c *Call, run func(context.Context, publish.DeviceArgs) (publish.DeviceResult, error)) error {
 	args, err := c.deviceAddArgs(ctx)
 	if err != nil {
@@ -52,7 +55,7 @@ func deviceAddJSONWith(ctx context.Context, c *Call, run func(context.Context, p
 	if err := jsondoc.Write(c.Stdout, newDeviceDoc(res)); err != nil {
 		return err
 	}
-	return &ExitError{Code: ExitLook, Err: res.Refusal}
+	return deviceExit(res)
 }
 
 // deviceAddArgs is step 1 of `device add`. The code flag is --code-file in a call into the app and --code-stdin outside one,
@@ -80,13 +83,20 @@ func (c *Call) deviceAddArgs(ctx context.Context) (publish.DeviceArgs, error) {
 	case file == "":
 		return publish.DeviceArgs{}, errors.New("--token-out FILE is required on every run of device add")
 	}
-	if err := c.checkWaitS(); err != nil {
+	wait, err := c.waitS()
+	if err != nil {
 		return publish.DeviceArgs{}, err
 	}
 	if err := c.checkAct(signer.InProcess(ctx)); err != nil {
 		return publish.DeviceArgs{}, err
 	}
-	return publish.DeviceArgs{Label: label, File: file, Cancel: c.Has("cancel")}, nil
+	codeFile, err := c.absolutePath("code-file")
+	if err != nil {
+		return publish.DeviceArgs{}, err
+	}
+	return publish.DeviceArgs{
+		Label: label, File: file, Wait: wait, Continue: c.Has("continue"), CodeStdin: c.Has("code-stdin"), CodeFile: codeFile, Cancel: c.Has("cancel"),
+	}, nil
 }
 
 // absolutePath refuses a path that is not absolute, because the app's working directory is not this run's.
@@ -101,14 +111,15 @@ func (c *Call) absolutePath(name string) (string, error) {
 	return v[0], nil
 }
 
-func (c *Call) checkWaitS() error {
-	if !c.Has("wait-s") {
-		return nil
+func (c *Call) waitS() (time.Duration, error) {
+	n := defaultWaitS
+	if c.Has("wait-s") {
+		n = c.Int("wait-s")
 	}
-	if n := c.Int("wait-s"); n < minWaitS || n > maxWaitS {
-		return fmt.Errorf("--wait-s takes a whole number of seconds from %d to %d", minWaitS, maxWaitS)
+	if n < minWaitS || n > maxWaitS {
+		return 0, fmt.Errorf("--wait-s takes a whole number of seconds from %d to %d", minWaitS, maxWaitS)
 	}
-	return nil
+	return time.Duration(n) * time.Second, nil
 }
 
 func (c *Call) checkAct(inCall bool) error {
@@ -126,6 +137,5 @@ func (c *Call) checkAct(inCall bool) error {
 	case c.Has("code-file") && !inCall:
 		return errors.New("--code-file is for a call into the app, which has no stdin. A run outside one passes the code with --code-stdin")
 	}
-	_, err := c.absolutePath("code-file")
-	return err
+	return nil
 }

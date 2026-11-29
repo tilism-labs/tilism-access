@@ -7,7 +7,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
+
+	"connectrpc.com/connect/v2"
 
 	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
@@ -16,6 +19,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/sigdoc"
 	"github.com/tilism-labs/tilism-access/internal/signer"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 	"github.com/tilism-labs/tilism-access/pkg/svc"
 )
 
@@ -68,6 +72,35 @@ func followAdvice(err error, label string) error {
 		return fmt.Errorf("%w. The helper's baseline is %s, which may be a recovery publish that the chain does not hold, and %s clears it. If the helper refuses that forget and still answers %s, a rerun won't help. %s", err, answer, forget, answer, revokeAdvice(label))
 	}
 	return err
+}
+
+const (
+	RetryService      = "service"
+	RetryCannotVerify = "cannot-verify"
+)
+
+// followRetry is the `retry` word of err, a refusal of the follow of a head, when it can clear with no act of the owner's.
+// [RetryCannotVerify] is a signature that could not be checked to a verdict, and [RetryService] is a fault of the service. Every
+// other err is not retryable, because only the owner clears it.
+func followRetry(err error) (word string, retryable bool) {
+	if errors.Is(err, sshsig.ErrCannotVerify) {
+		return RetryCannotVerify, true
+	}
+	if errors.Is(err, policydoc.ErrExpired) || coordinator.Unauthenticated(err) {
+		return "", false
+	}
+	var call *connect.Error
+	if errors.As(err, &call) || slices.ContainsFunc(serviceFaults, func(fault error) bool { return errors.Is(err, fault) }) {
+		return RetryService, true
+	}
+	return "", false
+}
+
+// serviceFaults are the refusals of a version or of its signatures that only a document that the service served makes, which
+// [followRetry] reads as the service's.
+var serviceFaults = []error{
+	policydoc.ErrChain, policydoc.ErrQuorum, policydoc.ErrInvalid, policydoc.ErrNotNewer, policydoc.ErrScope,
+	sshsig.ErrBadSignature, sshsig.ErrUntrustedKey, sshsig.ErrQuorum, sshsig.ErrFormat, sshsig.ErrSignatureCount,
 }
 
 func revokeAdvice(label string) string {

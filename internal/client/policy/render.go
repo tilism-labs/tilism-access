@@ -13,17 +13,13 @@ import (
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 )
 
-// ErrNotRenderable is a policy that policy.yaml can't say, because a time of it is past [lastRenderable] or because the file
-// that was written does not read back as the policy.
+// ErrNotRenderable is a policy that policy.yaml can't say, because a time of it is past [policydoc.MaxExpires] or because
+// the file that was written does not read back as the policy.
 var ErrNotRenderable = errors.New("policy: the policy can't be written as policy.yaml")
 
-// lastRenderable is 9999-12-31T23:59:59Z as a Unix time, the last time that an RFC 3339 timestamp of 4 digits for the year
-// spells, which is the only spelling that policy.yaml reads.
-const lastRenderable = 253402300799
-
 // Render is the policy.yaml that doc compiles from, for a device that has the head policy and no file. It refuses with
-// [ErrNotRenderable], naming the field, a time past [lastRenderable]. It also decodes what it wrote and refuses unless the file
-// gives the policy back, so a field that a writer forgot is an error.
+// [ErrNotRenderable], naming the field, a time past [policydoc.MaxExpires]. It also decodes what it wrote and refuses unless
+// the file gives the policy back, so a field that a writer forgot is an error.
 func Render(doc policydoc.Doc) ([]byte, error) {
 	r := &renderer{}
 	r.past("expires", doc.Expires)
@@ -70,7 +66,7 @@ func checkRendered(doc policydoc.Doc, out []byte) error {
 type renderer struct{ err error }
 
 func (r *renderer) past(path string, unix int64) {
-	if unix > lastRenderable && r.err == nil {
+	if unix > policydoc.MaxExpires && r.err == nil {
 		r.err = fmt.Errorf("%w: %s is the Unix time %d, which is past 9999-12-31T23:59:59Z, and the file spells a year in 4 digits. The policy was written by a tool other than tilism, so a recovery can't render it", ErrNotRenderable, path, unix)
 	}
 }

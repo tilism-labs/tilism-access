@@ -92,15 +92,15 @@ func TestRenderRefusesATimeThatTheFileCantSpell(t *testing.T) {
 		return doc
 	}
 	lapsed := example
-	lapsed.Expires = lastRenderable + 1
+	lapsed.Expires = policydoc.MaxExpires + 1
 	tests := []struct {
 		name string
 		doc  policydoc.Doc
 		says string
 	}{
-		{"a delegation that expires in year 10000", delegated(lastRenderable + 1), `delegations["ci"].expires`},
+		{"a delegation that expires in year 10000", delegated(policydoc.MaxExpires + 1), `delegations["ci"].expires`},
 		{"a policy that expires in year 10000", lapsed, "expires is the Unix time"},
-		{"the last second of 9999", delegated(lastRenderable), ""},
+		{"the last second of 9999", delegated(policydoc.MaxExpires), ""},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

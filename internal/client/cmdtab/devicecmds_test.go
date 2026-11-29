@@ -86,35 +86,56 @@ func TestDeviceAddHoldsItsFlagsToStepOne(t *testing.T) {
 
 func TestDeviceAddJSONMatchesTheExamplesOfJSONMd(t *testing.T) {
 	examples := jsondoctest.Examples(t, "`tilism device add LABEL --token-out FILE --json [--wait-s N] [--continue | --code-stdin | --code-file PATH | --cancel]`")
-	if len(examples) != 12 {
-		t.Fatalf("the device add --json section holds %d json examples, want 12", len(examples))
-	}
 	invite := publish.DeviceInvite{
 		ID: "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f", Expires: time.Date(2023, 11, 14, 22, 28, 20, 0, time.UTC),
 		Tenant: "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77", Version: 7, AnchorCheck: "0668b55b7b6def802a9fc267eb1304d3",
 	}
 	refusal := errors.New("the coordination service refused the invite because it holds 16 invites")
+	unfetched := errors.New("the coordination service could not be asked for policy version 8")
 	tests := []struct {
-		name    string
-		result  publish.DeviceResult
-		example int
-		line    string
+		name   string
+		result publish.DeviceResult
+		exit   int
+		line   string
 	}{
-		{"an invite that waits for its join", publish.DeviceResult{Waiting: publish.DeviceWaitJoin}, 0, ""},
-		{"an invite that the service refused", publish.DeviceResult{End: publish.DeviceEndRefused, Refusal: refusal}, 9, refusal.Error()},
-		{"an invite that expired", publish.DeviceResult{End: publish.DeviceEndExpired}, 10, ""},
-		{"an invite that this device cancelled", publish.DeviceResult{End: publish.DeviceEndCancelled}, 11, ""},
+		{"an invite that waits for its join", publish.DeviceResult{Waiting: publish.DeviceWaitJoin}, ExitLook, ""},
+		{"a head that moved", publish.DeviceResult{Waiting: publish.DeviceWaitHeadMoved}, ExitLook, ""},
+		{"a reveal that waits for the code", publish.DeviceResult{Approver: "laptop", TriesLeft: 3, Waiting: publish.DeviceWaitCode}, ExitLook, ""},
+		{"a code that differed", publish.DeviceResult{Approver: "laptop", CodeResult: publish.DeviceCodeDiffers, TriesLeft: 2, Waiting: publish.DeviceWaitCode}, ExitLook, ""},
+		{"a follow that a rerun can retry", publish.DeviceResult{Approver: "laptop", Waiting: publish.DeviceWaitFollow, Retry: publish.RetryService, Refusal: unfetched}, ExitLook, unfetched.Error()},
+		{"an invite that is done", publish.DeviceResult{Approver: "laptop", End: publish.DeviceEndJoined}, ExitDone, ""},
+		{"the 3rd code that differed", publish.DeviceResult{Approver: "laptop", CodeResult: publish.DeviceCodeDiffers, End: publish.DeviceEndMismatch}, ExitLook, ""},
+		{"a first reveal of another device", publish.DeviceResult{Approver: "phone", End: publish.DeviceEndApproveElsewhere}, ExitLook, ""},
+		{"an invite that was refused", publish.DeviceResult{End: publish.DeviceEndRefused, Refusal: refusal}, ExitLook, refusal.Error()},
+		{"an invite that expired", publish.DeviceResult{End: publish.DeviceEndExpired}, ExitLook, ""},
+		{"an invite that this device cancelled", publish.DeviceResult{End: publish.DeviceEndCancelled}, ExitLook, ""},
 	}
-	for _, tc := range tests {
+	if len(examples) != len(tests) {
+		t.Fatalf("the device add --json section holds %d json examples, want %d", len(examples), len(tests))
+	}
+	for i, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.result.Label, tc.result.Invite = "desktop", invite
 			var out bytes.Buffer
 			c := &Call{Args: []string{"desktop"}, Stdout: &out, flags: map[string][]string{"json": nil, "token-out": {"/app/device.token"}}}
 			err := deviceAddJSONWith(t.Context(), c, func(context.Context, publish.DeviceArgs) (publish.DeviceResult, error) { return tc.result, nil })
-			var exit *ExitError
-			if !errors.As(err, &exit) || exit.Code != ExitLook || errText(exit) != tc.line || out.String() != examples[tc.example] {
-				t.Errorf("device add --json returned %v and printed\n%s\nwant exit %d, the line %q and\n%s", err, out.String(), ExitLook, tc.line, examples[tc.example])
+			if exitCode(err, false) != tc.exit || errText(err) != tc.line || out.String() != examples[i] {
+				t.Errorf("device add --json returned %v and printed\n%s\nwant exit %d, the line %q and\n%s", err, out.String(), tc.exit, tc.line, examples[i])
 			}
 		})
+	}
+}
+
+// TestADeviceAddThatJoinedAfterARefusalPrintsTheRefusalAtExit0 shows the refusal because a join that carried another device's
+// key is a sign of an attack that the owner must see.
+func TestADeviceAddThatJoinedAfterARefusalPrintsTheRefusalAtExit0(t *testing.T) {
+	t.Parallel()
+	refusal := errors.New("the device's join does not fit the policy that this device follows")
+	c := &Call{Args: []string{"desktop"}, Stdout: &bytes.Buffer{}, flags: map[string][]string{"json": nil, "token-out": {"/app/device.token"}}}
+	err := deviceAddJSONWith(t.Context(), c, func(context.Context, publish.DeviceArgs) (publish.DeviceResult, error) {
+		return publish.DeviceResult{Label: "desktop", End: publish.DeviceEndJoined, Refusal: refusal}, nil
+	})
+	if exitCode(err, false) != ExitDone || errText(err) != refusal.Error() {
+		t.Errorf("device add --json returned %v, want exit %d and the line %q", err, ExitDone, refusal)
 	}
 }

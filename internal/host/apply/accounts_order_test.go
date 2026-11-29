@@ -24,7 +24,7 @@ func TestRetryRolesMarksTheRenderStaleAheadOfATakeaway(t *testing.T) {
 
 func TestARevertBringsTheAccountsToTheConfirmedDocumentBeforeItRendersAndBackWhenItFails(t *testing.T) {
 	v1Spec := docSpec{principals: ops, groups: []string{rootish}, vendor: true}
-	v2Spec := docSpec{principals: ops, groups: []string{"extra"}, vendor: true}
+	v2Spec := docSpec{principals: []string{"ops", "dev"}, groups: []string{rootish}, vendor: true}
 	for _, row := range []struct {
 		name        string
 		failRevert  bool
@@ -33,7 +33,7 @@ func TestARevertBringsTheAccountsToTheConfirmedDocumentBeforeItRendersAndBackWhe
 		routineLine bool
 	}{
 		{name: "a revert that lands renders deploy in the group that reaches root", applied: 1, groups: []string{rootish}, routineLine: false},
-		{name: "a revert that fails before its swap leaves the accounts at the applied document", failRevert: true, applied: 2, groups: []string{"extra"}, routineLine: true},
+		{name: "a revert that fails before its swap leaves the accounts at the applied document", failRevert: true, applied: 2, groups: nil, routineLine: true},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			r := newRig(t)
@@ -45,9 +45,17 @@ func TestARevertBringsTheAccountsToTheConfirmedDocumentBeforeItRendersAndBackWhe
 				t.Fatal("the first document gives deploy a routine line, though it is in a group that reaches root")
 			}
 			v2 := r.roleDocBy(2, hash(v1), v2Spec)
+			r.accts.noGroup[rootish] = true
 			r.probe = loginprobe.ErrRefused
-			if row.failRevert {
-				r.onProbe = func() { r.fail = "before-rename" }
+			r.onProbe = func() {
+				if !r.hasRoutineLine() {
+					t.Error("the later document gives deploy no routine line, though the host lacked the group when its step ran")
+				}
+				r.accts.noGroup = map[string]bool{}
+				if row.failRevert {
+					r.fail = "before-rename"
+					r.onFail = func() { r.accts.noGroup[rootish] = true }
+				}
 			}
 			_, _, _ = r.apply(Options{}, v2)
 			if got := r.appliedOf(v1, v2); got != row.applied || !slices.Equal(r.accts.groups["deploy"], row.groups) || r.hasRoutineLine() != row.routineLine {

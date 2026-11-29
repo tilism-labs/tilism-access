@@ -25,6 +25,7 @@ const (
 	recordFilePath    = "/data/app/token-1"
 	recordHeadHash    = "sha256:ab998269d4c3b58714867444408a0f3ace5b0d0cf57a02b8e729d719eb3c1658"
 	recordHeadVersion = 7
+	recordKeptChange  = "c-0123456789abcdef0123456789abcdef"
 )
 
 const readableByOthers os.FileMode = 0o644
@@ -43,7 +44,7 @@ func fullAddRecord() AddRecord {
 	return AddRecord{
 		Label: recordLabel, File: recordFilePath, Invite: []byte("the invite's bytes"), Sig: []byte("its signature"),
 		Seal: []byte("the seal's bytes"), HeadVersion: recordHeadVersion, HeadHash: recordHeadHash, FileWritten: true, Stood: true,
-		JoinKey: recordKeyLine, JoinReadKey: recordReadLine, End: "refused",
+		JoinKey: recordKeyLine, JoinReadKey: recordReadLine, Approver: "laptop", KeptChange: recordKeptChange, End: "refused",
 	}
 }
 
@@ -86,7 +87,7 @@ func TestTheStoreReadsBackWhatItWroteAndNothingBeforeIt(t *testing.T) {
 func addEqual(a, b AddRecord) bool {
 	return bytes.Equal(a.Invite, b.Invite) && bytes.Equal(a.Sig, b.Sig) && bytes.Equal(a.Seal, b.Seal) &&
 		a.V == b.V && a.Label == b.Label && a.File == b.File && a.HeadVersion == b.HeadVersion && a.HeadHash == b.HeadHash &&
-		a.FileWritten == b.FileWritten && a.Stood == b.Stood && a.JoinKey == b.JoinKey && a.JoinReadKey == b.JoinReadKey && a.End == b.End
+		a.FileWritten == b.FileWritten && a.Stood == b.Stood && a.JoinKey == b.JoinKey && a.JoinReadKey == b.JoinReadKey && a.Approver == b.Approver && a.KeptChange == b.KeptChange && a.End == b.End
 }
 
 func TestARecordNameOutsideItsGrammarIsRefused(t *testing.T) {
@@ -185,7 +186,7 @@ func TestTheRecordsHoldNoTokenWordNonceOrCode(t *testing.T) {
 		{"the add record",
 			func(d *DeviceInvites) error { return d.WriteAdd(fullAddRecord()) },
 			func(d *DeviceInvites) (string, error) { return d.addPath(recordLabel) },
-			[]string{"end", "file", "file_written", "head_hash", "head_version", "invite", "join_key", "join_read_key", "label", "seal", "sig", "stood", "v"}},
+			[]string{"approver", "end", "file", "file_written", "head_hash", "head_version", "invite", "join_key", "join_read_key", "kept_change", "label", "seal", "sig", "stood", "v"}},
 		{"the approve record",
 			func(d *DeviceInvites) error { return d.WriteApprove(fullApproveRecord()) },
 			func(d *DeviceInvites) (string, error) { return d.approvePath(recordInviteID) },
@@ -237,6 +238,8 @@ func TestARecordOfAnotherVersionOrOverTheCapIsRefused(t *testing.T) {
 		{"a field that version 1 has not", strings.TrimSuffix(good, "}") + `,"token":"x"}`, "unknown field"},
 		{"2 records in 1 file", good + good, "is not a record"},
 		{"a file over the cap", good + strings.Repeat(" ", maxRecordFile), "over"},
+		{"an approver that is no account name", strings.Replace(good, `"end":""`, `"approver":"Not A Label","end":""`, 1), "approver that is not an account name"},
+		{"a kept change that is no change ID", strings.Replace(good, `"end":""`, `"kept_change":"c-../pending","end":""`, 1), "kept change that is not a change's ID"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

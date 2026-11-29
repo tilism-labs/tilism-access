@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/tilism-labs/tilism-access/internal/client/changes"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
@@ -49,6 +50,8 @@ type AddRecord struct {
 	Stood       bool   `json:"stood"`
 	JoinKey     string `json:"join_key"`
 	JoinReadKey string `json:"join_read_key"`
+	Approver    string `json:"approver"`
+	KeptChange  string `json:"kept_change"`
 	End         string `json:"end"`
 }
 
@@ -91,18 +94,42 @@ func (d *DeviceInvites) ReadAdd(label string) (AddRecord, bool, error) {
 	}
 	var rec AddRecord
 	found, err := d.read(path, &rec)
-	return rec, found, err
+	if err == nil && found {
+		err = checkAdd(path, rec)
+	}
+	if err != nil {
+		return AddRecord{}, false, err
+	}
+	return rec, found, nil
 }
 
 // WriteAdd replaces the add record for rec.Label with rec, whose V it sets. A label outside the account name grammar is
-// refused before it becomes a path, and a record over [maxRecordFile] bytes is refused, because it could not be read.
+// refused before it becomes a path, and so are an approver and a kept change outside their grammars ([checkAdd]), and a
+// record over [maxRecordFile] bytes is refused, because it could not be read.
 func (d *DeviceInvites) WriteAdd(rec AddRecord) error {
 	path, err := d.addPath(rec.Label)
 	if err != nil {
 		return err
 	}
+	if err := checkAdd(path, rec); err != nil {
+		return err
+	}
 	rec.V = recordVersion
 	return d.write(path, rec)
+}
+
+// checkAdd holds the approver to empty or a device label in the account name grammar and the kept change to empty or a
+// change's ID ([changes.ParseID]), so that no record puts another word in a document. A refusal repeats no byte of either.
+func checkAdd(path string, rec AddRecord) error {
+	if rec.Approver != "" && !names.ValidAccount(rec.Approver) {
+		return fmt.Errorf("join: the device invite record %s holds an approver that is not an account name. Move it away", path)
+	}
+	if rec.KeptChange != "" {
+		if _, err := changes.ParseID(rec.KeptChange); err != nil {
+			return fmt.Errorf("join: the device invite record %s holds a kept change that is not a change's ID. Move it away", path)
+		}
+	}
+	return nil
 }
 
 // ReadApprove returns the approve record of the invite inviteID for label, and false when there is none or it names another

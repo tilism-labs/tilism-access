@@ -28,19 +28,26 @@ import (
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 )
 
-type docs struct{ first, wider, wider2, narrower verify.Signed }
+type docs struct{ first, wider, wider2, narrower, mixed, routineFirst, endsLater verify.Signed }
 
 func (r *rig) docs() docs {
 	first := r.doc(1, "", nil, "ops", "dev")
 	h := bundle.RecordID(first.Raw)
 	wider := r.doc(2, h, nil, "ops", "dev", "qa")
-	return docs{first, wider, r.doc(3, bundle.RecordID(wider.Raw), nil, "ops", "dev", "qa", "ci"), r.doc(2, h, nil, "ops")}
+	routine := docSpec{principals: ops, sudo: []string{sudoTrue}}
+	routined := r.roleDocBy(1, "", routine)
+	routine.later = 1
+	return docs{first, wider, r.doc(3, bundle.RecordID(wider.Raw), nil, "ops", "dev", "qa", "ci"), r.doc(2, h, nil, "ops"), r.doc(2, h, nil, "ops", "qa"),
+		routined, r.roleDocBy(2, hash(routined), routine)}
 }
 
-func first(d docs) verify.Signed    { return d.first }
-func wider(d docs) verify.Signed    { return d.wider }
-func wider2(d docs) verify.Signed   { return d.wider2 }
-func narrower(d docs) verify.Signed { return d.narrower }
+func first(d docs) verify.Signed        { return d.first }
+func wider(d docs) verify.Signed        { return d.wider }
+func wider2(d docs) verify.Signed       { return d.wider2 }
+func narrower(d docs) verify.Signed     { return d.narrower }
+func mixed(d docs) verify.Signed        { return d.mixed }
+func routineFirst(d docs) verify.Signed { return d.routineFirst }
+func endsLater(d docs) verify.Signed    { return d.endsLater }
 
 func hash(s verify.Signed) string { return bundle.RecordID(s.Raw) }
 
@@ -155,7 +162,7 @@ func TestTheLoginProbeRevertsWithdrawsKeepsOrConfirmsByWhatThePublishWas(t *test
 	inconclusive := errors.Join(loginprobe.ErrInconclusive, errors.New("the socket broke"))
 	for _, c := range []struct {
 		name    string
-		fresh   bool
+		before  func(docs) verify.Signed
 		owner   time.Duration
 		doc     func(docs) verify.Signed
 		within  time.Duration
@@ -166,21 +173,23 @@ func TestTheLoginProbeRevertsWithdrawsKeepsOrConfirmsByWhatThePublishWas(t *test
 		refused bool
 		danger  string
 	}{
-		{"a widening that the probe refuses", false, 0, wider, 0, loginprobe.ErrRefused, first, false, false, true, ""},
-		{"a narrowing that the probe refuses", false, 0, narrower, 0, loginprobe.ErrRefused, narrower, true, false, false, "only narrows"},
-		{"a first document that the probe refuses", true, 0, first, 0, loginprobe.ErrRefused, nil, false, false, false, "withdrawn"},
-		{"a first document with a window", true, 0, first, time.Hour, nil, first, true, false, false, "--confirm-within is ignored"},
-		{"a widening that the probe passes", false, 0, wider, 0, nil, wider, true, false, false, ""},
-		{"a widening that the probe cannot judge", false, 0, wider, 0, inconclusive, wider, true, false, false, "could not judge"},
-		{"a widening with the owner's window", false, 0, wider, time.Hour, nil, wider, true, true, false, ""},
-		{"a widening while the owner's change waits", false, time.Hour, wider2, 0, nil, wider2, true, true, false, ""},
+		{"a widening that the probe refuses", first, 0, wider, 0, loginprobe.ErrRefused, first, false, false, true, ""},
+		{"a narrowing that the probe refuses", first, 0, narrower, 0, loginprobe.ErrRefused, narrower, true, false, false, "not armed, so it stays"},
+		{"a widening that also narrows, which the probe refuses", first, 0, mixed, 0, loginprobe.ErrRefused, mixed, true, false, false, "not armed, so it stays"},
+		{"a document that only ends later, which the probe refuses", routineFirst, 0, endsLater, 0, loginprobe.ErrRefused, endsLater, true, false, false, "not armed, so it stays"},
+		{"a first document that the probe refuses", nil, 0, first, 0, loginprobe.ErrRefused, nil, false, false, false, "withdrawn"},
+		{"a first document with a window", nil, 0, first, time.Hour, nil, first, true, false, false, "--confirm-within is ignored"},
+		{"a widening that the probe passes", first, 0, wider, 0, nil, wider, true, false, false, ""},
+		{"a widening that the probe cannot judge", first, 0, wider, 0, inconclusive, wider, true, false, false, "could not judge"},
+		{"a widening with the owner's window", first, 0, wider, time.Hour, nil, wider, true, true, false, ""},
+		{"a widening while the owner's change waits", first, time.Hour, wider2, 0, nil, wider2, true, true, false, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t)
 			r.enrol()
 			d := r.docs()
-			if !c.fresh {
-				_, _, err := r.apply(Options{}, d.first)
+			if c.before != nil {
+				_, _, err := r.apply(Options{}, c.before(d))
 				must(t, err)
 			}
 			if c.owner != 0 {
@@ -398,6 +407,17 @@ func TestAWindowThatCannotBeReadOrTimedHoldsOffNoNarrowing(t *testing.T) {
 				t.Errorf("the run past the window: %v, host %+v, refused %v; want %s kept with no record and nothing reverted", err, h, rep.Refused, hash(next))
 			}
 		})
+	}
+}
+
+func TestAWideningThatAlsoNarrowsWaitsBehindTheOwnersWindow(t *testing.T) {
+	r := newRig(t)
+	d := r.armed(time.Hour)
+	mixed := r.doc(3, hash(d.wider), nil, "ops", "qa", "ci")
+	out, _, err := r.apply(Options{}, mixed)
+	if h := r.held(); err != nil || h.applied != hash(d.wider) || !h.record || !errors.Is(out.Verdict.Reason, ErrConfirmWaits) {
+		t.Errorf("the run: %v, host %+v, document %+v; want %s applied under its record and the document Deferred with ErrConfirmWaits",
+			err, h, out.Verdict, hash(d.wider))
 	}
 }
 

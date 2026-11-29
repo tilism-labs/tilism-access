@@ -26,6 +26,9 @@ const (
 	UnprovenCertEnd = 90_000
 	MaxEnvelopeTTL  = 3600
 	DefaultTTL      = 3600
+	// MaxExpires is the latest value of a policy's or a delegation's expires, 9999-12-31T23:59:59Z, the last second that
+	// an RFC 3339 spelling with 4 digits for the year can write, so every expires can be written in policy.yaml.
+	MaxExpires = 253_402_300_799
 
 	// maxSyncHours is a year, since a longer window is the same as never dropping.
 	maxSyncHours = 24 * 366
@@ -90,14 +93,18 @@ func tenantAndVersion(tenant string, version uint64) error {
 	return nil
 }
 
+func validExpires(t int64) bool {
+	return t > 0 && t <= MaxExpires
+}
+
 func (c *checker) header() error {
 	d := c.d
 	if err := tenantAndVersion(d.Tenant, d.Version); err != nil {
 		return err
 	}
 	switch {
-	case d.Expires <= 0:
-		return refuseAt("expires", ErrInvalid, "%d is not a Unix time after 1970", d.Expires)
+	case !validExpires(d.Expires):
+		return refuseAt("expires", ErrInvalid, "%d is not a Unix time after 1970 and at most %d", d.Expires, MaxExpires)
 	case d.Version == 1 && d.Previous != "":
 		return refuseAt("previous", ErrInvalid, "version 1 follows no document, and has a previous")
 	case d.Version > 1 && !names.ValidPreviousHash(d.Previous):
@@ -623,8 +630,8 @@ func (c *checker) delegations() error {
 		if q, n := del.Quorum, uint64(del.Keys.Len()); q < 1 || q > n || q > bundle.MaxThreshold { //nolint:gosec // Len is not negative
 			return refuseAt(canon.PathField(at, "quorum"), ErrInvalid, "%d with %d keys (want 1 to the number of keys, and at most %d)", q, n, bundle.MaxThreshold)
 		}
-		if del.Expires <= 0 {
-			return refuseAt(canon.PathField(at, "expires"), ErrInvalid, "%d is not a Unix time after 1970", del.Expires)
+		if !validExpires(del.Expires) {
+			return refuseAt(canon.PathField(at, "expires"), ErrInvalid, "%d is not a Unix time after 1970 and at most %d", del.Expires, MaxExpires)
 		}
 		if del.Host != "" {
 			if err := c.hostDelegation(at, e.Name, del, heldBy); err != nil {

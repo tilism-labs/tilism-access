@@ -7,12 +7,13 @@
 //! and the rules here call them.
 
 use super::document::Doc;
+use super::limits::check_policy_expiry;
 use super::lookups::Lookups;
 use super::{agents, delegations, grants, hosts, roles, services, vendor};
 use crate::document::{
-    Claimed, Fault, Reason, SYNC_KEY_TYPES, check_expiry, check_labels, check_operator,
-    check_recovery_cap, check_seal_keys, check_sync, check_tenant, check_version, claim_keys,
-    require_type, threshold_fits,
+    Claimed, Fault, Reason, SYNC_KEY_TYPES, check_labels, check_operator, check_recovery_cap,
+    check_seal_keys, check_sync, check_tenant, check_version, claim_keys, require_type,
+    threshold_fits,
 };
 use crate::names::{check_hash, check_host_name};
 
@@ -39,12 +40,12 @@ pub(super) fn apply(doc: &Doc) -> Outcome {
     rules.iter().try_for_each(|rule| rule())
 }
 
-/// Rule 1. The tenant is a tenant ID, the version is at least 1, the expiry is after 1970, and a version after 1 has a
-/// `previous` that is a hash where version 1 has none.
+/// Rule 1. The tenant is a tenant ID, the version is at least 1, the expiry is after 1970 and at most
+/// 9999-12-31T23:59:59Z, and a version after 1 has a `previous` that is a hash where version 1 has none.
 fn header(doc: &Doc) -> Outcome {
     check_tenant(&doc.tenant)?;
     check_version(doc.version)?;
-    check_expiry(doc.expires, "the expiry")?;
+    check_policy_expiry(doc.expires, "the expiry")?;
     match (doc.version, doc.previous.as_deref()) {
         (1, None) => Ok(()),
         (1, Some(_)) => Err(Fault::invalid(

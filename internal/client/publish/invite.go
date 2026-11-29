@@ -58,13 +58,38 @@ var (
 	ErrApprovedCancelled = errors.New("the invite that this key came from was cancelled")
 
 	// errOtherDeviceFirst is an invite whose first stored reveal is another device's, so that the agent shows that device's
-	// code and this device approves nothing ([Approval.firstRevealIs]).
+	// code and this device approves nothing ([Approval.firstRevealIs]). The error that a run returns names that device
+	// ([OtherDeviceFirstError]).
 	errOtherDeviceFirst = errors.New("another device of yours revealed first")
 
 	// ErrStillWaiting is a wait for the join that reached the bound that its caller gave before the invite joined or ended, so
 	// the invite is as open as it was and the caller may wait again.
 	ErrStillWaiting = errors.New("the invite has not joined yet")
+	// ErrInviteCancelled and ErrInviteApproved are a wait for the join that met the invite cancelled, or approved by a device
+	// other than this run's. ErrInviteApproved is also this run's cancel that the service answered with the invite approved,
+	// which cancelled nothing.
+	ErrInviteCancelled = errors.New("the invite is cancelled")
+	ErrInviteApproved  = errors.New("the coordination service shows the invite approved")
 )
+
+// OtherDeviceFirstError is [errOtherDeviceFirst] with the device whose reveal came first, which is the 1 that the new party
+// shows the code of.
+type OtherDeviceFirstError struct {
+	Device string
+	text   string
+}
+
+func (e *OtherDeviceFirstError) Error() string { return e.text }
+
+func (*OtherDeviceFirstError) Unwrap() error { return errOtherDeviceFirst }
+
+// approvedError is [ErrInviteApproved] in the words of the flow that met it, for a caller that tells it apart from the
+// refusal that it is joined to.
+type approvedError struct{ text string }
+
+func (e *approvedError) Error() string { return e.text }
+
+func (*approvedError) Unwrap() error { return ErrInviteApproved }
 
 // MismatchError is a well-formed code that differs from the expected one, which [Approval.Check] has counted. It is
 // [join.ErrMismatch] with the tries left before this device cancels the invite, above 0 because the code that takes the last
@@ -751,13 +776,14 @@ func (r *Approval) firstRevealIs(ctx context.Context, device string, joined *joi
 		return errors.New("the coordination service took this device's reveal and lists no reveal for the invite, so nothing was asked")
 	}
 	first := reveals[0]
-	if first.GetDevice() == device {
+	// A reveal is this device's only when it meets this device's commit, because the service can list any reveal under any name.
+	if first.GetDevice() == device && joined.Invite().CheckReveal(device, first.GetReveal()) == nil {
 		return nil
 	}
 	if err := joined.Invite().CheckReveal(first.GetDevice(), first.GetReveal()); err != nil {
 		return r.recorded(pins, fmt.Errorf("the coordination service lists first a reveal that no device of yours sealed, so the %s shows no code and nothing was asked: %w. Run %s", w.party, err, r.cancelAndGiveToken()))
 	}
-	return fmt.Errorf("%w: the %[2]s shows the pairing code of %[3]q, whose reveal came first, so run %[4]s %[5]s on %[3]q until %[6]s and not here, or run %[7]s", errOtherDeviceFirst, w.party, first.GetDevice(), w.approve, canon.ShellWord(r.name), hhmm(r.expires), r.cancelAndGiveToken())
+	return &OtherDeviceFirstError{Device: first.GetDevice(), text: fmt.Sprintf("%[1]s: the %[2]s shows the pairing code of %[3]q, whose reveal came first, so run %[4]s %[5]s on %[3]q until %[6]s and not here, or run %[7]s", errOtherDeviceFirst, w.party, first.GetDevice(), w.approve, canon.ShellWord(r.name), hhmm(r.expires), r.cancelAndGiveToken())}
 }
 
 // Check compares typed, 1 line that the owner typed, with the expected code that [Approval.Reveal] returned. A typo
@@ -810,24 +836,29 @@ func (r *Approval) askCode(ctx context.Context, expected *join.Expected) (join.M
 	}
 }
 
-// WaitJoined calls WaitInvite until the invite is joined, with no lock and no write, and starts no call at or after until. A
-// run that stops there with the invite still open gets [ErrStillWaiting], and one whose until is the invite's end plus
-// [waitGrace] or later gets [join.ErrExpired].
+// WaitJoined calls WaitInvite until the invite is joined, with no lock and no write, up to the earlier of until and the
+// invite's end. That bound becomes a deadline once, when the wait starts, so a wall clock set back during a call that the
+// service holds moves no deadline. At the bound an open invite gets [ErrStillWaiting], or [join.ErrExpired] when until is the
+// invite's end plus [waitGrace] or later.
 func (r *Approval) WaitJoined(ctx context.Context, until time.Time) (*ownerv1.StoredInvite, error) {
 	w := r.rules.words
 	end := r.expires.Add(waitGrace)
 	bound := earliest(until, end)
+	now := r.p.Admin.Now()
+	deadline := now.Add(bound.Sub(now))
 	was := ownerv1.InviteState_INVITE_STATE_OPEN
 	for {
 		started := r.p.Admin.Now()
-		if !started.Before(bound) {
-			if bound.Before(end) {
-				return nil, ErrStillWaiting
-			}
-			return nil, join.ErrExpired
+		if !started.Before(deadline) {
+			return nil, boundReached(bound, end)
 		}
-		stored, err := coordinator.WaitInvite(ctx, r.sess.service, r.sess.tenant, r.sess.read, r.id, &was)
+		call, stop := context.WithTimeout(ctx, deadline.Sub(started))
+		stored, err := coordinator.WaitInvite(call, r.sess.service, r.sess.tenant, r.sess.read, r.id, &was)
+		cut := err != nil && call.Err() != nil && ctx.Err() == nil
+		stop()
 		switch {
+		case cut:
+			continue
 		case coordinator.Unauthenticated(err):
 			return nil, coordinator.RefusedReadToken("the wait for the join", "The invite stays open until it ends", err)
 		case err != nil:
@@ -840,18 +871,27 @@ func (r *Approval) WaitJoined(ctx context.Context, until time.Time) (*ownerv1.St
 			return stored, nil
 		case ownerv1.InviteState_INVITE_STATE_CANCELLED:
 			r.ended = true
-			return nil, fmt.Errorf("the invite is cancelled. Either its token was used twice, or you cancelled it, for example by running %s in another terminal. Run %s %s again and give the %s the new token", w.cancel(canon.ShellWord(r.name)), w.add, canon.ShellWord(r.name), w.party)
+			return nil, fmt.Errorf("%w. Either its token was used twice, or you cancelled it, for example by running %s in another terminal. Run %s %s again and give the %s the new token", ErrInviteCancelled, w.cancel(canon.ShellWord(r.name)), w.add, canon.ShellWord(r.name), w.party)
 		case ownerv1.InviteState_INVITE_STATE_EXPIRED:
 			r.ended = true
 			return nil, join.ErrExpired
 		case ownerv1.InviteState_INVITE_STATE_APPROVED:
-			return nil, fmt.Errorf("the coordination service shows the invite approved, though this device has not approved it. Another of your devices may have, which is the usual reason. If none did, your policy may hold a key for %[1]s that you did not add: check that the key of %[1]s in your policy is the %[2]s's own, and run %[3]s %[1]s if it is not", r.name, w.party, w.revoke)
+			return nil, fmt.Errorf("%[1]w, though this device has not approved it. Another of your devices may have, which is the usual reason. If none did, your policy may hold a key for %[2]s that you did not add: check that the key of %[2]s in your policy is the %[3]s's own, and run %[4]s %[2]s if it is not", ErrInviteApproved, r.name, w.party, w.revoke)
 		}
 		was = state
 		if err := pause(ctx, waitGap-r.p.Admin.Now().Sub(started)); err != nil {
 			return nil, err
 		}
 	}
+}
+
+// boundReached ends a wait at bound, which is at most the invite's expires plus [waitGrace]: [ErrStillWaiting] before
+// that end, because the invite may still join, and [join.ErrExpired] at it.
+func boundReached(bound, end time.Time) error {
+	if bound.Before(end) {
+		return ErrStillWaiting
+	}
+	return join.ErrExpired
 }
 
 func pause(ctx context.Context, d time.Duration) error {
@@ -876,16 +916,17 @@ func (r *Approval) cancelAndGiveToken() string {
 }
 
 // cancelAfter cancels the invite with the reason MISMATCH. A cancel that fails is joined to cause and sent again by
-// [Approval.Close] with the reason OWNER, because the invite must end after `Seal` and after the last miss.
+// [Approval.Close] with the reason OWNER, because the invite must end after `Seal` and after the last miss. A cancel that the
+// service answers with the invite approved is joined to cause as [ErrInviteApproved].
 func (r *Approval) cancelAfter(ctx context.Context, cause error) error {
 	w := r.rules.words
 	state, err := r.cancel(ctx, ownerv1.CancelReason_CANCEL_REASON_MISMATCH)
 	switch {
 	case err != nil:
 		r.cancelOnClose = true
-		return errors.Join(cause, fmt.Errorf("the invite could not be cancelled. This device approves it no more and tries the cancel again when this command ends. The invite ends at %s anyway: %w", hhmm(r.expires), err))
+		return oneLine(cause, fmt.Errorf("the invite could not be cancelled. This device approves it no more and tries the cancel again when this command ends. The invite ends at %s anyway: %w", hhmm(r.expires), err))
 	case state == ownerv1.InviteState_INVITE_STATE_APPROVED:
-		return errors.Join(cause, fmt.Errorf("your policy holds that key already: run %s %s", w.revoke, r.name))
+		return oneLine(cause, &approvedError{text: fmt.Sprintf("your policy holds that key already: run %s %s", w.revoke, r.name)})
 	}
 	return fmt.Errorf("%[1]w, so the invite for %[2]s is cancelled. Run %[3]s %[2]s for a new one, and give the %[4]s the new token", cause, canon.ShellWord(r.name), w.add, w.party)
 }
@@ -954,7 +995,7 @@ func (r *InviteRun) Close() error {
 }
 
 // Close cancels the invite with the reason OWNER only on the ends that [Approval.AwaitJoin] names for it, and on no other end, which another run or device of the owner may still finish. An invite whose key the head
-// holds answers APPROVED and is left as it is, so a publish that got through is never undone.
+// holds is left as it is, so a publish that got through is never undone, and Close returns [ErrInviteApproved] for it.
 func (r *Approval) Close() error {
 	if r == nil || r.ended || !r.cancelOnClose {
 		return nil
@@ -962,8 +1003,12 @@ func (r *Approval) Close() error {
 	// The run's own context may have ended already, by its deadline or its caller, and the cancel is for exactly that run.
 	ctx, stop := context.WithTimeout(context.Background(), closeLife)
 	defer stop()
-	if _, err := r.cancel(ctx, ownerv1.CancelReason_CANCEL_REASON_OWNER); err != nil {
+	state, err := r.cancel(ctx, ownerv1.CancelReason_CANCEL_REASON_OWNER)
+	switch {
+	case err != nil:
 		return fmt.Errorf("the invite for %s could not be cancelled, and it ends at %s: %w", r.name, hhmm(r.expires), err)
+	case state == ownerv1.InviteState_INVITE_STATE_APPROVED:
+		return fmt.Errorf("%w, so the invite for %s is not cancelled", ErrInviteApproved, r.name)
 	}
 	return nil
 }

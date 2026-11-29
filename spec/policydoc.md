@@ -98,7 +98,7 @@ The top-level object is the policy document. Each field below is written under t
 | `tenant` | string | required | Tenant ID | The tenant ID of the tenant the document is for (README.md, "Terms"). Every document of 1 chain has the same tenant. |
 | `version` | unsigned integer | required | 1 to 2^53 - 1 | The position in the chain. The first document is version 1, and each later document is exactly 1 more than the one it follows. |
 | `previous` | string | optional | Hash | The hash of the document this one follows. Version 1 has none and every later version has one. |
-| `expires` | integer | required | Greater than 0 | The Unix time after which no service accepts the document. |
+| `expires` | integer | required | Greater than 0 and at most 253,402,300,799 (9999-12-31T23:59:59Z) | The Unix time after which no service accepts the document. The cap is the last second that an RFC 3339 time can spell, with its 4 digits for the year, so a time in the document can always be written as RFC 3339. [vector: policydoc/policy-refuse-expires-over-cap] |
 | `admin_keys` | array of admin key objects | required | At most 16 | The keys that sign policy documents and the grants documents of every server. The array is never empty, because the threshold below needs at least 1 key. |
 | `admin_threshold` | unsigned integer | required | 1 to the number of admin keys, and at most 15 | How many distinct admin keys must sign a change that "How many signatures a change needs" holds to the threshold. The limit of 15 exists because a signed object carries at most 16 signatures. |
 | `read_keys` | array of read key objects | optional | At most 16 | The owner's read keys, 1 for each device. A read key signs read tokens and revokes an agent without a touch. Absent means no read keys. |
@@ -235,7 +235,7 @@ A delegation is a delegate: keys that sign within a scope until a time. A delega
 |---|---|---|---|---|
 | `keys` | array of strings | required | At most 16, each a key line | The delegate's keys. |
 | `quorum` | unsigned integer | required | 1 to the number of keys, and at most 15 | How many of the keys must sign a delegated grants document. It does not apply to a certificate, which carries 1 signature. |
-| `expires` | integer | required | Greater than 0 | The Unix time at which the delegation lapses. |
+| `expires` | integer | required | Greater than 0 and at most 253,402,300,799 (9999-12-31T23:59:59Z) | The Unix time at which the delegation lapses. The cap is the policy's, for the same reason. [vector: policydoc/policy-refuse-delegation-expires-over-cap] |
 | `scope` | scope object | required | See the object | What the delegate may sign. |
 | `host` | string | optional | See rule 13 | The host that holds the delegation's key and signs certificates for itself alone, as hostdelegate.md says. Absent means that no host holds the delegation. |
 

@@ -1,6 +1,6 @@
 // Package revert is the dead-man switch of an apply that waits for the owner to confirm it. A revert renders the confirmed
-// document again with the revocations the host holds now, and never swaps back to an older generation, whose KRL lacks every
-// revocation applied since.
+// document again with the revocations the host holds now, and never swaps back to an older generation, whose KRL lacks
+// every revocation applied since.
 package revert
 
 import (
@@ -91,10 +91,9 @@ func New(dir string, run Runner, plat platform.Platform, pub *generation.Publish
 	return &Guard{dir: dir, run: run, plat: plat, pub: pub, state: state, facts: facts}, nil
 }
 
-// Arm records a change before it goes live and arms the timer that reverts it, and a join keeps the waiting change's span
-// and timer, so no chain of joins holds a narrowing back past the first Arm's span. It refuses a window over an hour or
-// under a second with ErrWindow, and a held change due at now with ErrExpired. When it fails, the caller does not apply the
-// change.
+// Arm records a change before it goes live and arms the timer that reverts it, and a join keeps the waiting change's span and timer, so no chain of joins holds
+// a narrowing back past the first Arm's span. It refuses a window over an hour or under a second with ErrWindow, and a held change due at now with ErrExpired.
+// When it fails, the caller does not apply the change.
 func (g *Guard) Arm(ctx context.Context, now platform.Boot, within time.Duration, applied, unconfirmed string) (Record, error) {
 	old, held, err := g.Read(ctx)
 	if err != nil {

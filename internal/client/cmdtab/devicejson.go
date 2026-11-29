@@ -7,8 +7,8 @@ import (
 
 const deviceVersion = 1
 
-// deviceDoc is the document that `device add --json` prints. Every key is always present, so a key with no value is a nil
-// pointer, which is null.
+// deviceDoc is the document that `device add --json` prints. Every key is always present, so a key that the result gives no
+// value is a nil pointer, which is null.
 type deviceDoc struct {
 	V          int             `json:"v"`
 	Label      string          `json:"label"`
@@ -31,16 +31,38 @@ type deviceInviteDoc struct {
 	AnchorCheck string `json:"anchor_check"`
 }
 
+// newDeviceDoc sets tries_left only while the run waits for a code and at the end of the 3rd code that differed, so it is
+// read from r's words and not from the zero of r.TriesLeft.
 func newDeviceDoc(r publish.DeviceResult) deviceDoc {
 	doc := deviceDoc{
 		V: deviceVersion, Label: r.Label, WaitingFor: []string{},
-		Invite: deviceInviteDoc{ID: r.Invite.ID, Expires: jsondoc.Time(r.Invite.Expires), Tenant: r.Invite.Tenant, Version: r.Invite.Version, AnchorCheck: r.Invite.AnchorCheck},
+		Invite:   deviceInviteDoc{ID: r.Invite.ID, Expires: jsondoc.Time(r.Invite.Expires), Tenant: r.Invite.Tenant, Version: r.Invite.Version, AnchorCheck: r.Invite.AnchorCheck},
+		Approver: orNull(r.Approver), CodeResult: orNull(r.CodeResult), Retry: orNull(r.Retry), End: orNull(r.End),
 	}
 	if r.Waiting != "" {
 		doc.WaitingFor = []string{r.Waiting}
 	}
-	if r.End != "" {
-		doc.End = &r.End
+	if r.Waiting == publish.DeviceWaitCode || r.End == publish.DeviceEndMismatch {
+		doc.TriesLeft = &r.TriesLeft
 	}
 	return doc
+}
+
+func orNull(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
+// deviceExit is the exit of a run that printed r's document: 0 for [publish.DeviceEndJoined], the only document of a join
+// that is done, and 3 for every other. At either exit r.Refusal is the 1 line on stderr.
+func deviceExit(r publish.DeviceResult) error {
+	switch {
+	case r.End != publish.DeviceEndJoined:
+		return &ExitError{Code: ExitLook, Err: r.Refusal}
+	case r.Refusal != nil:
+		return &ExitError{Code: ExitDone, Err: r.Refusal}
+	}
+	return nil
 }

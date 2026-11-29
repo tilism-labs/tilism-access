@@ -204,8 +204,6 @@ func (r *recoveryWorld) savedState(t *testing.T, edit func(*keys.State)) {
 	}
 }
 
-const lastRenderable = 253402300799
-
 func TestRecoverRefusesWhatTheBackupKeyCannotCarryToAHead(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -236,8 +234,6 @@ func TestRecoverRefusesWhatTheBackupKeyCannotCarryToAHead(t *testing.T) {
 		}, is: policydoc.ErrChain, mode: machine.Started},
 		{name: "a head that dropped the backup key", edits: []func(*policydoc.Doc){expiresUp, func(d *policydoc.Doc) { withoutAdmin(d, "backup-1") }},
 			is: errBackupRefused, says: `unauthenticated: "unauthenticated"`, mode: machine.Started},
-		{name: "a head that policy.yaml can't spell", edits: []func(*policydoc.Doc){func(d *policydoc.Doc) { d.Expires = lastRenderable + 1 }},
-			is: policy.ErrNotRenderable, says: "can't be written as policy.yaml", left: []string{localstate.FollowerFile}, mode: machine.Started},
 		{name: "a follower record of another anchor", prepare: func(t *testing.T, r *recoveryWorld) {
 			first, err := policydoc.ParseDraft(r.old.co.stored[1].GetObject())
 			if err != nil {

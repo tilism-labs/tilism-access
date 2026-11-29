@@ -411,6 +411,24 @@ func TestRefusalsOfAFieldCarryItsPath(t *testing.T) {
 	}
 }
 
+func TestExpiresAcceptsMaxExpires(t *testing.T) {
+	for _, field := range []struct {
+		name string
+		set  func(d *Doc, expires int64)
+	}{
+		{"the policy's", func(d *Doc, expires int64) { d.Expires = expires }},
+		{"a delegation's", func(d *Doc, expires int64) { delegationWith(func(x *Delegation) { x.Expires = expires })(d) }},
+	} {
+		t.Run(field.name, func(t *testing.T) {
+			at := baseDoc()
+			field.set(&at, MaxExpires)
+			if _, err := ParseDraft(encoded(t, at)); err != nil {
+				t.Errorf("ParseDraft of the cap = %v; want it accepted", err)
+			}
+		})
+	}
+}
+
 func TestEncodeRefusesWhatParseWould(t *testing.T) {
 	d := baseDoc()
 	d.AdminKeys, d.AdminThreshold, d.ReadKeys = manyAdmins(17), 1, List[ReadKey]{}
