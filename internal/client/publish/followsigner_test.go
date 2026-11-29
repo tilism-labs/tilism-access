@@ -2,6 +2,7 @@ package publish
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -11,33 +12,71 @@ import (
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 )
 
-func TestALaterPublishTellsTheOwnerToRevokeAHelperOffTheChain(t *testing.T) {
+func TestALaterPublishNamesTheForgetOnlyWhereTheBaselineMayBeARecovery(t *testing.T) {
 	t.Parallel()
 	signertest.NeedVerifier(t)
-	w := newWorld(t, "", nil)
-	if err := w.publish(t); err != nil {
-		t.Fatalf("the first publish: %v", err)
-	}
-	draft, err := policydoc.ParseDraft(w.co.head.GetObject())
-	if err != nil {
-		t.Fatal(err)
-	}
-	other := draft.DraftDoc()
-	other.Expires++
-	raw, err := policydoc.Encode(&other)
-	if err != nil {
-		t.Fatal(err)
-	}
-	state := t.TempDir()
-	w.helper.set(t, signertest.StateEnv, state)
-	if err := signertest.HoldBaseline(state, raw); err != nil {
-		t.Fatal(err)
-	}
-	w.writePolicy(t, changedFile)
-	w.admin.In = strings.NewReader("y\n")
-	err = w.publish(t)
-	if !errors.Is(err, signer.ErrOffChain) || !strings.Contains(err.Error(), "A rerun won't help. Run tilism key revoke mac on another of your devices") {
-		t.Errorf("got %v, want %v with the advice to revoke mac", err, signer.ErrOffChain)
+	for _, row := range []struct {
+		name     string
+		phone    int
+		above    bool
+		recovery bool
+		want     error
+		forget   bool
+		revoke   bool
+	}{
+		{name: "a policy above the head", above: true, want: signer.ErrHelperAhead, forget: true},
+		{name: "a fork at version 3", phone: 2, want: signer.ErrOffChain, forget: true, revoke: true},
+		{name: "a recovery baseline that the chain does not hold", phone: 1, recovery: true, want: signer.ErrRecoveryNotOnChain, forget: true},
+		{name: "a fork at version 1", want: signer.ErrOffChain, revoke: true},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t, "", nil)
+			if err := w.publish(t); err != nil {
+				t.Fatalf("the first publish: %v", err)
+			}
+			for range row.phone {
+				w.phonePublishes(t, func(d *policydoc.Doc) { d.Expires++ })
+			}
+			draft, err := policydoc.ParseDraft(w.co.head.GetObject())
+			if err != nil {
+				t.Fatal(err)
+			}
+			other := draft.DraftDoc()
+			if row.above {
+				other.Version, other.Previous = other.Version+1, policydoc.Hash(w.co.head.GetObject())
+			}
+			other.Expires += 100
+			raw, err := policydoc.Encode(&other)
+			if err != nil {
+				t.Fatal(err)
+			}
+			state := t.TempDir()
+			w.helper.set(t, signertest.StateEnv, state)
+			hold := signertest.HoldBaseline
+			if row.recovery {
+				hold = signertest.HoldRecoveryBaseline
+			}
+			if err := hold(state, raw); err != nil {
+				t.Fatal(err)
+			}
+			w.writePolicy(t, changedFile)
+			w.admin.In = strings.NewReader("y\n")
+			err = w.publish(t)
+			if !errors.Is(err, row.want) {
+				t.Fatalf("got %v, want %v", err, row.want)
+			}
+			text := err.Error()
+			mentions, named := strings.Contains(text, "forget-first-publish"), strings.Contains(text, "forget-first-publish "+policydoc.Hash(raw))
+			versioned := strings.Contains(text, fmt.Sprintf("version %d (%s)", other.Version, policydoc.Hash(raw)))
+			if mentions != row.forget || named != row.forget || versioned != row.forget {
+				t.Errorf("the advice mentions a forget: %v, names it with the baseline's hash: %v, and names the baseline's version and hash: %v, want all %v, in %v",
+					mentions, named, versioned, row.forget, err)
+			}
+			if got := strings.Contains(text, "tilism key revoke mac on another of your devices"); got != row.revoke {
+				t.Errorf("the advice names a revoke of mac: %v, want %v, in %v", got, row.revoke, err)
+			}
+		})
 	}
 }
 

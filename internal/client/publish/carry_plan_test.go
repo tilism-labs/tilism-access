@@ -1,0 +1,417 @@
+package publish
+
+import (
+	"errors"
+	"reflect"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"golang.org/x/crypto/ssh"
+
+	"github.com/tilism-labs/tilism-access/internal/client/keys"
+	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/internal/signer"
+	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
+	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
+	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+)
+
+type carryWorld struct {
+	*dropWorld
+	mac ssh.Signer
+}
+
+func newCarryWorld(t *testing.T, withDocuments bool) *carryWorld {
+	t.Helper()
+	dw := newDropWorldAt1(t)
+	if withDocuments {
+		p := dw.publisher()
+		p.Republish = true
+		dw.admin.In = strings.NewReader("y\n")
+		if err := p.Publish(t.Context()); err != nil {
+			t.Fatalf("the republish that gives web1 its first document: %v", err)
+		}
+	}
+	head := dw.headDoc(t)
+	var device string
+	for _, r := range readKeysSlice(head) {
+		if r.Key == dw.kLine {
+			device = r.Device
+		}
+	}
+	dw.setState(t, func(s *keys.State) {
+		if err := s.MarkRemoving(adminLine(head, device)); err != nil {
+			t.Fatal(err)
+		}
+	})
+	mac, err := ssh.NewSignerFromKey(signertest.PrivateKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dw.admin.In = strings.NewReader("y\n")
+	return &carryWorld{dropWorld: dw, mac: mac}
+}
+
+func (w *world) carried(t *testing.T, change ...func(*Publisher)) (*carry, error) {
+	t.Helper()
+	p := w.publisher()
+	for _, c := range change {
+		c(&p)
+	}
+	var c compiled
+	err := p.Admin.LockedState(func(paths localstate.Paths, s *keys.State) error {
+		service, err := s.Service()
+		if err != nil {
+			return err
+		}
+		pl, _, err := p.laterPlan(t.Context(), paths, service, s, nil, nil, nil)
+		if err != nil {
+			return err
+		}
+		c, err = pl.compile()
+		return err
+	})
+	return c.carry, err
+}
+
+func listedIDs(plan bundle.Plan) []string {
+	ids := make([]string, 0, len(plan.Records))
+	for _, r := range plan.Records {
+		ids = append(ids, r.ID)
+	}
+	return ids
+}
+
+func (dw *dropWorld) ownerRecord(t *testing.T, retire []string, signers ...ssh.Signer) *commonv1.Entry {
+	t.Helper()
+	e := dw.signedBy(t, bundle.KindRevokeOwner, bundle.NamespaceRevokeOwner, bundle.Revocation{
+		Tenant: tenant, Role: "owner", Scope: "tenant", TS: uint64(len(dw.co.listed) + 1),
+		Add: bundle.NewList(bundle.Target{Key: keyLineOf(t)}), Retire: bundle.NewList(retire...),
+	}, signers...)
+	dw.co.listed = append(dw.co.listed, e)
+	return e
+}
+
+func (dw *dropWorld) forgedRecord(t *testing.T) *commonv1.Entry {
+	t.Helper()
+	e := dw.record(t, "agent", "", dw.k)
+	e.Object = dw.signedBy(t, bundle.KindRevokeAgent, bundle.NamespaceRevokeAgent, bundle.Revocation{
+		Tenant: tenant, Role: "agent", Scope: "tenant", TS: 99, Add: bundle.NewList(bundle.Target{Key: keyLineOf(t)}),
+	}).GetObject()
+	return e
+}
+
+func (dw *dropWorld) mixedNamespaces(t *testing.T, e *commonv1.Entry) *commonv1.Entry {
+	t.Helper()
+	sig, err := sshsig.Sign(p256Signer(t), bundle.NamespaceRevokeOwner, e.GetObject())
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.Sigs = append(e.Sigs, sig)
+	return e
+}
+
+func TestTheCarryPassListsOnlyWhatADroppedKeySigned(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		records func(t *testing.T, w *carryWorld) (listed []*commonv1.Entry)
+		skipped int
+	}{
+		{"a record that the dropped read key signed", func(t *testing.T, w *carryWorld) []*commonv1.Entry {
+			return []*commonv1.Entry{w.record(t, "agent", "", w.k)}
+		}, 0},
+		{"a record that the dropped admin key signed", func(t *testing.T, w *carryWorld) []*commonv1.Entry {
+			return []*commonv1.Entry{w.ownerRecord(t, nil, w.mac)}
+		}, 0},
+		{"a signature that names the dropped read key over other bytes", func(t *testing.T, w *carryWorld) []*commonv1.Entry {
+			w.forgedRecord(t)
+			return nil
+		}, 0},
+		{"a record that the dropped read key and a key that stays signed", func(t *testing.T, w *carryWorld) []*commonv1.Entry {
+			w.record(t, "agent", "", w.k, w.read)
+			return nil
+		}, 0},
+		{"a record of another tenant that the dropped read key signed", func(t *testing.T, w *carryWorld) []*commonv1.Entry {
+			w.record(t, "agent", w.otherTenant, w.k)
+			return nil
+		}, 1},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w := newCarryWorld(t, false)
+			want := idsOf(tc.records(t, w)...)
+			c, err := w.carried(t)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := listedIDs(c.plan); !slices.Equal(got, want) || c.skipped != tc.skipped {
+				t.Errorf("the carry lists %v and left out %d records, want %v and %d", got, c.skipped, want, tc.skipped)
+			}
+		})
+	}
+}
+
+func TestTheCarryPassFilterGivesThePlanOfTheWholeList(t *testing.T) {
+	t.Parallel()
+	w := newCarryWorld(t, true)
+	retired := w.record(t, "agent", "", w.k)
+	named := w.record(t, "agent", "", w.read)
+	w.ownerRecord(t, []string{bundle.RecordID(retired.GetObject()), bundle.RecordID(named.GetObject())}, w.phone)
+	w.record(t, "agent", "", w.k)
+	for range 20 {
+		w.record(t, "agent", "", w.read)
+	}
+	c, err := w.carried(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pass := newCarryPass(w.verifier, c.change)
+	var all []bundle.Stored
+	for _, e := range w.co.listed {
+		ns, _ := namespaceOf(e)
+		signers, err := verifiedSigners(t.Context(), w.verifier, e, ns, pass.keys[ns])
+		if err != nil {
+			t.Fatal(err)
+		}
+		all = append(all, bundle.Stored{ID: bundle.RecordID(e.GetObject()), Namespace: ns, Signers: signers, Load: func() ([]byte, error) { return e.GetObject(), nil }})
+	}
+	whole, err := bundle.PlanCarry(bundle.CarryInput{Change: c.change, Records: all, Servers: c.servers, Clock: w.admin.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(c.plan, whole) {
+		t.Errorf("the plan over the kept records lists %v, and the plan over the whole list lists %v", listedIDs(c.plan), listedIDs(whole))
+	}
+	if len(c.records) != 4 {
+		t.Errorf("the pass kept %d of the %d records, want the 4 that the plan reads", len(c.records), len(all))
+	}
+}
+
+func TestTheCarryPassKeepsTheTargetOfARetireWhereverItSorts(t *testing.T) {
+	t.Parallel()
+	for _, below := range []bool{false, true} {
+		name := map[bool]string{false: "a target that sorts above its retire", true: "a target that sorts below its retire"}[below]
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newCarryWorld(t, false)
+			var retire, target *commonv1.Entry
+			for {
+				kept := len(w.co.listed)
+				target = w.record(t, "agent", "", w.read)
+				retire = w.ownerRecord(t, []string{bundle.RecordID(target.GetObject())}, w.mac)
+				if (bundle.RecordID(target.GetObject()) < bundle.RecordID(retire.GetObject())) == below {
+					break
+				}
+				w.co.listed = w.co.listed[:kept]
+			}
+			c, err := w.carried(t)
+			if err != nil {
+				t.Fatal(err)
+			}
+			listed := c.plan.Find(bundle.RecordID(retire.GetObject()))
+			if listed == nil {
+				t.Fatalf("the carry lists %v, want the owner record that holds the retire", listedIDs(c.plan))
+			}
+			if len(listed.Retires) != 1 || !listed.Retires[0].Served {
+				t.Errorf("the record's retires are %+v, want 1 whose target is served", listed.Retires)
+			}
+		})
+	}
+}
+
+func TestTheConfirmTextOpensWithTheCarryHeadlines(t *testing.T) {
+	t.Parallel()
+	w := newCarryWorld(t, true)
+	w.recordOf(t, "agent", names.ScopeTenant, bundle.Target{Key: w.botLine}, "", w.k)
+	var shown strings.Builder
+	w.admin.Err = &shown
+	c, err := w.carried(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.plan.Records) != 1 || len(c.plan.Records[0].Entries) != 1 || !c.plan.Records[0].Entries[0].Carried {
+		t.Fatalf("the plan is %+v, want 1 record with 1 entry that it carries", c.plan)
+	}
+	lines := strings.Split(shown.String(), "\n")
+	if want := regains(t, w.botLine, "every server of the tenant") + "."; lines[0] != want || !strings.HasPrefix(lines[1], "Signing this policy, which is version") {
+		t.Errorf("the owner reads\n%s\nwant the headline %q and then the version line", shown.String(), want)
+	}
+}
+
+func TestACarryServerIsJudgedByTheBaseUnderTheHeadsKeys(t *testing.T) {
+	t.Parallel()
+	w := newCarryWorld(t, true)
+	record := w.record(t, "agent", "", w.k)
+	c, err := w.carried(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed := c.plan.Find(bundle.RecordID(record.GetObject()))
+	if listed == nil {
+		t.Fatalf("the carry lists %v, want the record that the dropped key signed", listedIDs(c.plan))
+	}
+	if !slices.Equal(listed.Judged, []string{botServer}) {
+		t.Errorf("the record is judged on %v and not on %v, want it judged on %s", listed.Judged, listed.Unjudged, botServer)
+	}
+}
+
+func TestACarryBaseIsTheRunThatStep6Passes(t *testing.T) {
+	t.Parallel()
+	w := newCarryWorld(t, true)
+	first, _ := w.co.chainAt(t, botServer, 0)
+	outside, err := sshsig.Sign(p256Signer(t), bundle.NamespaceGrants, first.GetObject())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name string
+		run  *commonv1.Entry
+		want bool
+	}{
+		{"the run that the service holds", first, true},
+		{"an owner document that no admin key of the head signed", &commonv1.Entry{Object: first.GetObject(), Sigs: [][]byte{outside}}, false},
+		{"an owner document of another tenant that the head's keys signed", w.sibling(t, 0, func(g *bundle.Grants) { g.Tenant = w.otherTenant }), false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			base, err := carryBase(t.Context(), w.verifier, w.headDoc(t), []signer.Entry{{Doc: tc.run.GetObject(), Sigs: tc.run.GetSigs()}})
+			if err != nil || (base != nil) != tc.want {
+				t.Errorf("carryBase = %v, %v, want a base: %v", base, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestACarryThatCannotTrustTheListStopsBeforeTheOwnerIsAsked(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		arrange func(t *testing.T, w *carryWorld) func(*Publisher)
+		want    string
+		is      error
+	}{
+		{"a signature check that can't run", func(t *testing.T, w *carryWorld) func(*Publisher) {
+			w.record(t, "agent", "", w.k)
+			return func(p *Publisher) { p.Verifier = noVerdict{p.Verifier, bundle.NamespaceRevokeAgent} }
+		}, "nothing was signed", sshsig.ErrCannotVerify},
+		{"an entry whose signatures name 2 namespaces", func(t *testing.T, w *carryWorld) func(*Publisher) {
+			w.mixedNamespaces(t, w.record(t, "agent", "", w.k))
+			return func(*Publisher) {}
+		}, "more than 1 namespace", nil},
+		{"an entry with an armor that does not read after one that does", func(t *testing.T, w *carryWorld) func(*Publisher) {
+			e := w.record(t, "agent", "", w.k)
+			e.Sigs = append(e.Sigs, []byte("not an armor"))
+			return func(*Publisher) {}
+		}, "does not read", nil},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w := newCarryWorld(t, false)
+			change := tc.arrange(t, w)
+			answer := strings.NewReader("y\n")
+			w.admin.In = answer
+			_, err := w.carried(t, change)
+			if err == nil || !strings.Contains(err.Error(), tc.want) || (tc.is != nil && !errors.Is(err, tc.is)) {
+				t.Errorf("the publish = %v, want an error that says %q (and wraps %v, when that is not nil)", err, tc.want, tc.is)
+			}
+			if answer.Len() != len("y\n") {
+				t.Errorf("the owner was asked, and %d bytes of the answer are left, want all %d", answer.Len(), len("y\n"))
+			}
+		})
+	}
+}
+
+// recordKinds copies the rule of bundle.kindOf, which pkg/bundle does not export, so a record namespace that is added to
+// pkg/bundle fails here until recordKinds has its kind.
+func TestRecordKindsHoldsEveryRecordNamespaceAndNoOther(t *testing.T) {
+	t.Parallel()
+	want := bundle.RecordNamespaces()
+	for _, ns := range want {
+		if _, ok := recordKinds[ns]; !ok {
+			t.Errorf("recordKinds has no kind for the namespace %q, which bundle.RecordNamespaces returns", ns)
+		}
+	}
+	for ns := range recordKinds {
+		if !slices.Contains(want, ns) {
+			t.Errorf("recordKinds has a kind for the namespace %q, which bundle.RecordNamespaces does not return", ns)
+		}
+	}
+}
+
+func TestACarryOverAListPastWhatAHostHoldsIsUnjudgedAndThePublishGoesOn(t *testing.T) {
+	t.Parallel()
+	w := newCarryWorld(t, false)
+	w.record(t, "agent", "", w.k)
+	w.record(t, "agent", "", w.k)
+	c, err := w.carried(t, func(p *Publisher) { p.listCapOverride = 1 })
+	if err != nil {
+		t.Fatalf("the publish = %v, want it to go on", err)
+	}
+	if !errors.Is(c.unjudged, errListPastHostTotal) || len(c.plan.Records) != 0 || len(c.records) != 0 {
+		t.Errorf("the carry = unjudged %v, %d listed and %d kept records, want unjudged by %v and no record", c.unjudged, len(c.plan.Records), len(c.records), errListPastHostTotal)
+	}
+}
+
+func TestACarryPastItsLimitIsUnjudgedAndThePublishGoesOn(t *testing.T) {
+	t.Parallel()
+	w := newCarryWorld(t, false)
+	c, err := w.carried(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name      string
+		in        bundle.CarryInput
+		unjudged  bool
+		wantError bool
+	}{
+		{"more records than a coordinator stores", bundle.CarryInput{Change: c.change, Records: make([]bundle.Stored, 200_001)}, true, false},
+		{"a change that drops no key", bundle.CarryInput{}, false, true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, unjudged, err := planCarry(tc.in)
+			if (unjudged != nil) != tc.unjudged || (err != nil) != tc.wantError {
+				t.Errorf("planCarry = unjudged %v, error %v, want unjudged: %v and an error: %v", unjudged, err, tc.unjudged, tc.wantError)
+			}
+		})
+	}
+}
+
+func TestAPublishThatDropsNoSigningKeyListsNoRecord(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name  string
+		world func(t *testing.T) *world
+		lists bool
+	}{
+		{"a publish that drops no key", func(t *testing.T) *world {
+			w := newRevokeWorld(t)
+			w.writePolicy(t, w.original+"break_glass: ["+emergencyKey(t)+"]\n")
+			return w.world
+		}, false},
+		{"a publish that drops a read key", func(t *testing.T) *world { return newCarryWorld(t, false).world }, true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w := tc.world(t)
+			var lists atomic.Int32
+			count := func() { lists.Add(1) }
+			w.co.onList.Store(&count)
+			if _, err := w.carried(t); err != nil {
+				t.Fatal(err)
+			}
+			if got := lists.Load(); (got > 0) != tc.lists {
+				t.Errorf("the publish listed the records %d times, want it to list them: %v", got, tc.lists)
+			}
+		})
+	}
+}

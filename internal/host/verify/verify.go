@@ -101,13 +101,13 @@ type Enrolment struct {
 	Version uint64
 }
 
-// State is the applied state that verification reads. An implementation reads from disk on every call and trusts
-// nothing it has not checked: Applied re-checks the recorded hash and re-verifies the signatures before it parses, so
-// that a swapped file is an error.
+// State is the applied state that verification reads. An implementation reads from disk on every call and trusts nothing it
+// has not checked: AppliedCurrent re-checks the recorded hash and re-verifies the signatures before it parses, so that a
+// swapped file is an error.
 type State interface {
-	// Applied is the grants document that the host runs, owner's or delegated. ok is false for a host that has applied
-	// none, whose first document is held to its [Enrolment] instead.
-	Applied(ctx context.Context) (doc bundle.Parsed, ok bool, err error)
+	// AppliedCurrent is the grants document that the host runs, as the [bundle.Current] that the next chain check reads.
+	// ok is false for a host that has applied none, whose first document is held to its [Enrolment] instead.
+	AppliedCurrent(ctx context.Context) (cur bundle.Current, ok bool, err error)
 	// Enrolment is read only when no document has applied.
 	Enrolment(ctx context.Context) (Enrolment, error)
 	// ThresholdFloor is the admin threshold of the last document that applied forward, which a revert or a new enrolment does

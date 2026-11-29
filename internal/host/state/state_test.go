@@ -106,7 +106,7 @@ func TestAFileThatCannotBeBelievedIsDamageAndNeverADefault(t *testing.T) {
 		{"applied.json holds signatures that do not verify under its signers", func(e *env) {
 			in, doc := e.doc(1, e.a)
 			in.Sigs = e.sign(in.Raw, e.f)
-			b, err := verify.EncodeApplied(in, doc)
+			b, err := verify.EncodeApplied(in, doc, bundle.Step{})
 			e.must(err)
 			e.write("applied.json", b)
 		}, reading("Applied")},
@@ -238,7 +238,7 @@ func TestWhatApplyRecordsIsWhatTheNextRunReads(t *testing.T) {
 		t.Errorf("ConfirmedHash = %s, %v, %v; want %s", h, ok, err, e.hash)
 	}
 	staged := e.staging()
-	staged.Step.Replaces = replacedHash
+	staged.Step = bundle.Step{Replaces: replacedHash, OwnerVersion: 2}
 	e.must(s.Stage(ctx, staged))
 	if a, ok, err := e.open().Staged(ctx); err != nil || !ok || a.Doc.Hash() != staged.Doc.Hash() || !bytes.Equal(a.Raw, staged.Raw) ||
 		len(a.Sigs) != 1 || a.Step != staged.Step || a.Generation != staged.Generation {

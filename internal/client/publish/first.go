@@ -78,6 +78,7 @@ type Publisher struct {
 	removing          string
 	forceRemove       bool
 	countLifeOverride time.Duration
+	listCapOverride   int
 	// buildCertsOverride replaces [hosts.BuildCerts] when it is not nil. Only a test sets it, because no real input makes the
 	// builder certify a key other than the pinned one.
 	buildCertsOverride func(hosts.Hosts, policydoc.Doc, time.Time) (map[string]*ssh.Certificate, error)
@@ -151,6 +152,7 @@ type compiled struct {
 	stuck           unfollowed
 	overCap         bool
 	ask             func() error
+	carry           *carry
 }
 
 type signatures struct {

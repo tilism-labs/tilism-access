@@ -29,16 +29,17 @@ const (
 	firstPublishCmd     = "sign-first-publish"
 	firstPublishRefused = "refusing to sign the first publish"
 
-	anchorFile     = "anchor"
-	baselineFile   = "baseline"
-	fromAnchor     = "anchor "
-	signedBaseline = "signed"
-	openSuffix     = ".open"
+	anchorFile       = "anchor"
+	baselineFile     = "baseline"
+	fromAnchor       = "anchor "
+	signedBaseline   = "signed"
+	recoveryBaseline = "recovery"
+	openSuffix       = ".open"
 )
 
 // exclusive are the calls that refuse to start while 1 of them is open, so that of 2 `read-token` calls neither replaces
-// the anchor that the other's approval gave, and no first publish takes a baseline beside an anchor.
-var exclusive = []string{readTokenCmd, firstPublishCmd}
+// the anchor that the other's approval gave, and no first publish or recovery publish takes a baseline beside an anchor.
+var exclusive = []string{readTokenCmd, firstPublishCmd, recoveryCmd}
 
 // readToken keeps its anchor and baseline in the state directory ([StateEnv]), and without one, or under
 // [FaultTerminalOnly], it answers `unknown command`. It keeps no clock, so its anchor never lapses.

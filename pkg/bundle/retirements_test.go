@@ -10,13 +10,14 @@ import (
 )
 
 type retireFixtures struct {
-	owner                                  Stored
-	byKey1, byKey2                         Stored
-	twice                                  Stored
-	quorumEntry, quorumByOne, quorumByBoth Stored
-	untrusted, byAdmin                     Stored
-	unsupported                            Stored
-	spent, quarantined, unparsable         Stored
+	owner                                   Stored
+	byKey1, byKey2                          Stored
+	twice                                   Stored
+	quorumEntry, quorumByOne, quorumByBoth  Stored
+	untrusted, byAdmin                      Stored
+	unsupported                             Stored
+	spent, quarantined, unparsable, bySpent Stored
+	byNoAdmin                               Stored
 }
 
 func newRetireFixtures(t *testing.T) retireFixtures {
@@ -42,14 +43,15 @@ func newRetireFixtures(t *testing.T) retireFixtures {
 	f.quarantined.Load = func() ([]byte, error) { return nil, errors.New("disk") }
 	garbage := []byte(`{"not":"a record"}`)
 	f.unparsable = Stored{ID: RecordID(garbage), Namespace: NamespaceRevokeOwner, Signers: pubs(1), Load: func() ([]byte, error) { return garbage, nil }}
+	f.bySpent = retires(8, []int{1}, f.spent.ID)
+	f.byNoAdmin = retires(9, []int{30}, f.owner.ID)
 	return f
 }
 
 type retirementRow struct {
-	name       string
-	recs       []Stored
-	fromWant   []Retirement
-	digestWant []Retirement
+	name string
+	recs []Stored
+	want []Retirement
 }
 
 func retirementRows(f retireFixtures) []retirementRow {
@@ -58,16 +60,17 @@ func retirementRows(f retireFixtures) []retirementRow {
 	both := []Retirement{byOwner[0], byQuorum[0]}
 	slices.SortFunc(both, func(a, b Retirement) int { return strings.Compare(a.Target, b.Target) })
 	return []retirementRow{
-		{"a target that 1 retire acts on", []Stored{f.owner, f.byKey1}, byOwner, byOwner},
+		{"a target that 1 retire acts on", []Stored{f.owner, f.byKey1}, byOwner},
 		{"a target that 2 retires act on", []Stored{f.owner, f.byKey1, f.byKey2},
-			[]Retirement{{f.owner.ID, slices.Sorted(slices.Values([]string{f.byKey1.ID, f.byKey2.ID}))}},
 			[]Retirement{{f.owner.ID, slices.Sorted(slices.Values([]string{f.byKey1.ID, f.byKey2.ID}))}}},
-		{"a target whose only retire lacks the signatures it needs", []Stored{f.quorumEntry, f.quorumByOne}, nil, nil},
-		{"a target that a retire without its price and a retire with it name", []Stored{f.quorumEntry, f.quorumByOne, f.quorumByBoth}, byQuorum, byQuorum},
-		{"a target that no key of its role signed", []Stored{f.untrusted, f.byAdmin}, []Retirement{{f.untrusted.ID, []string{f.byAdmin.ID}}}, nil},
-		{"2 targets, listed in ascending order of ID", []Stored{f.owner, f.byKey1, f.quorumEntry, f.quorumByBoth}, both, both},
-		{"a retire by a record that its signatures do not support", []Stored{f.owner, f.unsupported}, nil, nil},
-		{"a retire that names its target twice", []Stored{f.owner, f.twice}, []Retirement{{f.owner.ID, []string{f.twice.ID}}}, []Retirement{{f.owner.ID, []string{f.twice.ID}}}},
+		{"a target whose only retire lacks the signatures it needs", []Stored{f.quorumEntry, f.quorumByOne}, nil},
+		{"a target that a retire without its price and a retire with it name", []Stored{f.quorumEntry, f.quorumByOne, f.quorumByBoth}, byQuorum},
+		{"a target that no key of its role signed", []Stored{f.untrusted, f.byAdmin}, []Retirement{{f.untrusted.ID, []string{f.byAdmin.ID}}}},
+		{"a spent target", []Stored{f.spent, f.bySpent}, []Retirement{{f.spent.ID, []string{f.bySpent.ID}}}},
+		{"2 targets, listed in ascending order of ID", []Stored{f.owner, f.byKey1, f.quorumEntry, f.quorumByBoth}, both},
+		{"a retire by a record that its signatures do not support", []Stored{f.owner, f.unsupported}, nil},
+		{"a retire that no admin key signed", []Stored{f.owner, f.byNoAdmin}, nil},
+		{"a retire that names its target twice", []Stored{f.owner, f.twice}, []Retirement{{f.owner.ID, []string{f.twice.ID}}}},
 	}
 }
 
@@ -81,8 +84,8 @@ func TestRetirementsFromNamesTheRetiresThatActOnEachTarget(t *testing.T) {
 		t.Run(row.name, func(t *testing.T) {
 			for _, order := range [][]Stored{row.recs, reversed(row.recs)} {
 				got, err := RetirementsFrom(revGrants(), seq(order...))
-				if err != nil || !sameRetirements(got, row.fromWant) {
-					t.Errorf("RetirementsFrom = %v, %v; want %v", got, err, row.fromWant)
+				if err != nil || !sameRetirements(got, row.want) {
+					t.Errorf("RetirementsFrom = %v, %v; want %v", got, err, row.want)
 				}
 			}
 		})
@@ -99,19 +102,21 @@ func TestDigestWithRetirementsOfNamesTheRetiresThatActOnEachRetiredTarget(t *tes
 	for _, row := range retirementRows(f) {
 		t.Run(row.name, func(t *testing.T) {
 			for _, order := range [][]Stored{row.recs, reversed(row.recs)} {
-				set, got, err := DigestWithRetirementsOf(revGrants(), seq(order...), hostNow)
+				set, got, _, err := DigestWithRetirementsOf(revGrants(), seq(order...), hostNow)
 				if err != nil {
 					t.Fatalf("DigestWithRetirementsOf: %v", err)
 				}
-				if !sameRetirements(got, row.digestWant) {
-					t.Errorf("retirements = %v; want %v", got, row.digestWant)
+				if !sameRetirements(got, row.want) {
+					t.Errorf("retirements = %v; want %v", got, row.want)
 				}
 				var targets []string
 				for _, r := range got {
 					targets = append(targets, r.Target)
 				}
-				if retired := slices.Collect(set.Retired()); !slices.Equal(targets, retired) {
-					t.Errorf("targets of the retirements = %v; want exactly Retired = %v", targets, retired)
+				for id := range set.Retired() {
+					if !slices.Contains(targets, id) {
+						t.Errorf("Retired holds %s and no retirement names it; want every record of Retired a target", id)
+					}
 				}
 				if plain, err := DigestOf(revGrants(), seq(order...), hostNow); err != nil || !reflect.DeepEqual(plain, set) {
 					t.Errorf("DigestOf = %+v, %v; want the set %+v", plain, err, set)
@@ -123,29 +128,33 @@ func TestDigestWithRetirementsOfNamesTheRetiresThatActOnEachRetiredTarget(t *tes
 
 func TestDigestWithRetirementsOfGivesTheSetOfDigestOfWithEveryKindOfLeftOutRecord(t *testing.T) {
 	f := newRetireFixtures(t)
-	recs := []Stored{f.owner, f.byKey1, f.spent, f.quarantined, f.unparsable}
-	set, _, err := DigestWithRetirementsOf(revGrants(), seq(recs...), hostNow)
-	if err != nil {
-		t.Fatalf("DigestWithRetirementsOf: %v", err)
-	}
-	for name, got := range map[string]iter.Seq[string]{"retired": set.Retired(), "spent": set.Spent(), "quarantined": set.Quarantined(), "unparsable": set.Unparsable()} {
-		if len(slices.Collect(got)) == 0 {
-			t.Errorf("the store has a %s record and the set lists none, so the comparison below proves nothing about it", name)
+	unsigned := f.byKey1
+	unsigned.Signers = pubs(30)
+	recs := []Stored{f.owner, f.byKey1, unsigned, f.spent, f.quarantined, f.unparsable, f.untrusted, f.untrusted}
+	for _, order := range [][]Stored{recs, reversed(recs)} {
+		set, _, _, err := DigestWithRetirementsOf(revGrants(), seq(order...), hostNow)
+		if err != nil {
+			t.Fatalf("DigestWithRetirementsOf: %v", err)
 		}
-	}
-	if plain, err := DigestOf(revGrants(), seq(recs...), hostNow); err != nil || !reflect.DeepEqual(plain, set) {
-		t.Errorf("DigestOf = %+v, %v; want the set %+v", plain, err, set)
+		for name, got := range map[string]iter.Seq[string]{"retired": set.Retired(), "spent": set.Spent(), "quarantined": set.Quarantined(), "unparsable": set.Unparsable()} {
+			if len(slices.Collect(got)) == 0 {
+				t.Errorf("the store has a %s record and the set lists none, so the comparison below proves nothing about it", name)
+			}
+		}
+		if plain, err := DigestOf(revGrants(), seq(order...), hostNow); err != nil || !reflect.DeepEqual(plain, set) {
+			t.Errorf("DigestOf = %+v, %v; want the set %+v", plain, err, set)
+		}
 	}
 }
 
 func TestDigestWithRetirementsOfReadsTheStoreAsOftenAsDigestOf(t *testing.T) {
 	f := newRetireFixtures(t)
-	recs := []Stored{f.owner, f.byKey1, f.byKey2, f.quorumEntry, f.quorumByBoth}
+	recs := []Stored{f.owner, f.byKey1, f.byKey2, f.quorumEntry, f.quorumByBoth, f.untrusted, f.byAdmin, f.spent, f.bySpent}
 	var plain, withRetirements int
 	if _, err := DigestOf(revGrants(), countedSeq(recs, &plain), hostNow); err != nil {
 		t.Fatalf("DigestOf: %v", err)
 	}
-	if _, _, err := DigestWithRetirementsOf(revGrants(), countedSeq(recs, &withRetirements), hostNow); err != nil {
+	if _, _, _, err := DigestWithRetirementsOf(revGrants(), countedSeq(recs, &withRetirements), hostNow); err != nil {
 		t.Fatalf("DigestWithRetirementsOf: %v", err)
 	}
 	if withRetirements != plain || plain > 3 {
@@ -157,15 +166,27 @@ func TestDigestWithRetirementsOfFailsWhenTheStoreFailsInTheLastRead(t *testing.T
 	f := newRetireFixtures(t)
 	recs := []Stored{f.owner, f.byKey1}
 	var reads int
-	if _, _, err := DigestWithRetirementsOf(revGrants(), countedSeq(recs, &reads), hostNow); err != nil {
+	if _, _, _, err := DigestWithRetirementsOf(revGrants(), countedSeq(recs, &reads), hostNow); err != nil {
 		t.Fatalf("DigestWithRetirementsOf: %v", err)
 	}
-	set, rets, err := DigestWithRetirementsOf(revGrants(), failingInRead(recs, reads, errors.New("disk")), hostNow)
+	set, rets, holders, err := DigestWithRetirementsOf(revGrants(), failingInRead(recs, reads, errors.New("disk")), hostNow)
 	if err == nil || !strings.Contains(err.Error(), "disk") {
 		t.Fatalf("DigestWithRetirementsOf of a store that fails in its read %d = %v; want its error", reads, err)
 	}
-	if set.Len() != 0 || len(rets) != 0 {
-		t.Errorf("a failed read gave %d records and %d retirements; want none", set.Len(), len(rets))
+	if set.Len() != 0 || len(rets) != 0 || len(holders) != 0 {
+		t.Errorf("a failed read gave %d records, %d retirements and %d retire holders; want none", set.Len(), len(rets), len(holders))
+	}
+}
+
+func TestDigestWithRetirementsOfListsTheRecordsOfTheSetThatHoldARetire(t *testing.T) {
+	f := newRetireFixtures(t)
+	recs := []Stored{f.owner, f.byKey1, f.quorumEntry, f.quorumByOne, f.unsupported, f.byNoAdmin, f.untrusted}
+	want := slices.Sorted(slices.Values([]string{f.byKey1.ID, f.quorumByOne.ID, f.unsupported.ID}))
+	for _, order := range [][]Stored{recs, reversed(recs)} {
+		_, _, got, err := DigestWithRetirementsOf(revGrants(), seq(order...), hostNow)
+		if err != nil || !slices.Equal(got, want) {
+			t.Errorf("retire holders = %v, %v; want %v", got, err, want)
+		}
 	}
 }
 

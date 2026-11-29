@@ -48,11 +48,25 @@ func (w *walk) retirements(retired [][32]byte) ([]Retirement, error) {
 	return out, nil
 }
 
+// retiredIDs are the IDs of the records that the walk retired, in the digest set or out of it, in ascending order and
+// each once.
 func (w *walk) retiredIDs() [][32]byte {
 	var ids [][32]byte
 	for i := range w.slots {
 		if w.slots[i].flags&fRetired != 0 {
 			ids = append(ids, w.slots[i].id)
+		}
+	}
+	return slices.Compact(ids)
+}
+
+// retireHolders are the IDs of the records of the digest set that hold a retire, whether or not it acts, in ascending
+// order.
+func (w *walk) retireHolders() []string {
+	var ids []string
+	for i := range w.slots {
+		if w.slots[i].judgesRetires() {
+			ids = append(ids, idString(w.slots[i].id))
 		}
 	}
 	return ids

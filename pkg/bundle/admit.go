@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"iter"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -52,6 +53,9 @@ type Record struct {
 	// refused is set by a walk for an owner record that its signatures do not support: it is in the set, and its clears
 	// and retires count for nothing.
 	refused bool
+	// out marks a record that the digest set leaves out, a spent one or one that no key of its role signed. A walk
+	// judges it as a target and never as a retire.
+	out bool
 }
 
 // Refused reports whether an owner record has fewer signatures than an entry of it needs. Such a record is kept, and its
@@ -233,6 +237,10 @@ type Kept struct {
 	Rev     Revocation
 	Bytes   int
 	Signers int
+	// Share is the SHA256 fingerprint ([ssh.FingerprintSHA256]) of the key that alone, among the keys of the record's
+	// role in the tenant's policy head when the coordinator stored this copy, signed an agent or delegated record. It is
+	// "" when none or 2 or more did, and [Tally.Check] then counts the record in no share.
+	Share string
 }
 
 func (k Kept) forServer(tenant, server string) bool { return k.Rev.appliesTo(tenant, server) }
@@ -361,12 +369,29 @@ func CheckStored(held iter.Seq2[Kept, error], rec Kept, server string, adminThre
 // coordinator's raw entries of the role on a server are never fewer than a host's entries in force. [CheckStored] and
 // [Tally.Check] both call it, so the room limits have 1 owner.
 func storedRoomVerdict(role string, records, size, entries, times int) error {
+	return roomVerdict(role, records, size, entries, storedRoomLimits(role, times), "stored", "store")
+}
+
+func storedRoomLimits(role string, times int) roomLimits {
 	limit := roomLimits{records: times * cmp.Or(roleCap(role), capNarrowing), bytes: times * netBytes / netTimes}
 	limit.entries = limit.records
-	if role == "agent" || strings.HasPrefix(role, delegatedPrefix) {
+	if sharedRoom(role) {
 		limit.entries = roleCap(role)
 	}
-	return roomVerdict(role, records, size, entries, limit, "stored", "store")
+	return limit
+}
+
+// sharedRoom reports whether role is the agent's or a delegation's, whose stored rooms hold 1 times the role's cap in
+// entries, a share of half the room for each key, and a retired record until the server's host holds its retire.
+func sharedRoom(role string) bool { return role == "agent" || strings.HasPrefix(role, delegatedPrefix) }
+
+// shareVerdict holds the records of role whose only signer in the policy head was key, with the record that would join
+// them, to half of the stored room in entries and in bytes, so that 1 stolen key always leaves the other half of the
+// room to the role's other keys.
+func shareVerdict(role, key string, size, entries, times int) error {
+	room := storedRoomLimits(role, times)
+	limit := roomLimits{entries: room.entries / 2, records: math.MaxInt, bytes: room.bytes / 2}
+	return roomVerdict(role, 0, size, entries, limit, "stored for the share of the key "+quote([]byte(key)), "store")
 }
 
 // The host's safety net against a hostile coordinator or a stolen key: per role, the host keeps at most this many times

@@ -14,6 +14,7 @@ import (
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tilism-access/pkg/svc"
 )
 
 const (
@@ -90,7 +91,7 @@ func (r revocation) listedAgentRecords(ctx context.Context, deadline time.Time) 
 // unverified. The entries of other roles count toward no room.
 func (r revocation) listedAgentEntries(ctx context.Context, deadline time.Time) (agent []*commonv1.Entry, overflow bool, err error) {
 	listed := 0
-	for page, err := range r.recordPages(ctx) {
+	for page, err := range recordPages(ctx, r.service, r.s.Tenant, r.read.Read, r.p.listCap()) {
 		if err != nil {
 			return nil, false, err
 		}
@@ -116,12 +117,15 @@ func (r revocation) listedAgentEntries(ctx context.Context, deadline time.Time) 
 // recordPages is the pages of the tenant's record list, 1 at a time, and the 1 owner of the limits held on the service. Record
 // IDs must ascend across the whole list and an empty page may not have a next, which refuses a record listed twice and bounds
 // the pages; each error ends the sequence.
-func (r revocation) recordPages(ctx context.Context) iter.Seq2[[]*commonv1.Entry, error] {
+//
+// A list past maxRecords records or [bundle.MaxHostBytes] bytes is [errListPastHostTotal], which a caller tells apart because a
+// flood of records can fill a tenant's list with no coordinator broken.
+func recordPages(ctx context.Context, service *svc.Service, tenant string, read coordinator.Signer, maxRecords int) iter.Seq2[[]*commonv1.Entry, error] {
 	return func(yield func([]*commonv1.Entry, error) bool) {
 		var after, lastID string
 		records, size := 0, 0
 		for {
-			resp, err := coordinator.ListRecords(ctx, r.service, r.s.Tenant, r.read.Read, after)
+			resp, err := coordinator.ListRecords(ctx, service, tenant, read, after)
 			if err != nil {
 				yield(nil, fmt.Errorf("the records that the coordination service holds could not be listed: %w", err))
 				return
@@ -139,8 +143,8 @@ func (r revocation) recordPages(ctx context.Context) iter.Seq2[[]*commonv1.Entry
 			case err != nil:
 			case len(page) == 0 && resp.Next != nil:
 				err = errors.New("the coordination service gives an empty page that has a next, and a list has an empty page only at its end")
-			case records > bundle.MaxHostRecords || size > bundle.MaxHostBytes:
-				err = fmt.Errorf("the coordination service lists more than the %d records or %d MiB that a host holds", bundle.MaxHostRecords, bundle.MaxHostBytes>>20)
+			case records > maxRecords || size > bundle.MaxHostBytes:
+				err = fmt.Errorf("%w (%d records or %d MiB)", errListPastHostTotal, maxRecords, bundle.MaxHostBytes>>20)
 			}
 			if err != nil {
 				yield(nil, err)
@@ -152,6 +156,52 @@ func (r revocation) recordPages(ctx context.Context) iter.Seq2[[]*commonv1.Entry
 			after = resp.GetNext()
 		}
 	}
+}
+
+var errListPastHostTotal = errors.New("the coordination service lists more than a host holds")
+
+func (p Publisher) listCap() int {
+	return cmp.Or(p.listCapOverride, bundle.MaxHostRecords)
+}
+
+// listedEntries is the entries of [recordPages], 1 page held at a time, each held to 1 namespace ([sameNamespace]).
+func listedEntries(ctx context.Context, service *svc.Service, tenant string, read coordinator.Signer, maxRecords int) iter.Seq2[*commonv1.Entry, error] {
+	return func(yield func(*commonv1.Entry, error) bool) {
+		for page, err := range recordPages(ctx, service, tenant, read, maxRecords) {
+			if err != nil {
+				yield(nil, err)
+				return
+			}
+			for _, e := range page {
+				if err := sameNamespace(e); err != nil {
+					yield(nil, err)
+					return
+				}
+				if !yield(e, nil) {
+					return
+				}
+			}
+		}
+	}
+}
+
+// sameNamespace is an error for an entry whose signatures name more than 1 namespace or one of whose armors does not read,
+// which a coordinator never stores. Refusing it keeps a record that a host holds from going unlisted, since a host and
+// [namespaceOf] could read different namespaces from it.
+func sameNamespace(e *commonv1.Entry) error {
+	var first string
+	for i, sig := range e.GetSigs() {
+		ns, err := sshsig.Namespace(sig)
+		if err != nil {
+			return fmt.Errorf("the coordination service gives the record %s, whose signature %d does not read, which a coordinator never stores: %w", bundle.RecordID(e.GetObject()), i, err)
+		}
+		if i == 0 {
+			first = ns
+		} else if ns != first {
+			return fmt.Errorf("the coordination service gives the record %s, whose signatures name more than 1 namespace, which a coordinator never stores", bundle.RecordID(e.GetObject()))
+		}
+	}
+	return nil
 }
 
 func entryBytes(e *commonv1.Entry) int {

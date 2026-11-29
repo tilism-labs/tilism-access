@@ -2,7 +2,6 @@ package publish
 
 import (
 	"bufio"
-	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -18,15 +17,16 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/internal/sigdoc"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 )
 
-// namedPerRecord is the most records that 1 owner record of a retire names, and a run keeps at most that many for each of its
-// [recordsPerCall] owner records, so its memory is bounded. The run has no cap on what it reads, because a cap there would let
-// a flood hold back the retire that empties it.
+// namedPerRecord is the most records that 1 owner record of a retire names, and a run keeps at most that many for each of
+// its [recordsPerCall] owner records, so its memory is bounded. A list past the reader's cap, the host total, ends the
+// retire with the drops still owed.
 const namedPerRecord = 256
 
 func (p Publisher) maxRetireRecords() int { return cmp.Or(p.retireRecordsOverride, recordsPerCall) }
@@ -159,9 +159,11 @@ type dropRetire struct {
 	r   revocation
 	doc policydoc.Doc
 	now time.Time
-	// pending are the owed entries, and dropped their keys in the same order.
-	pending []owedDrop
-	dropped []bundle.DroppedKey
+	// pending are the owed entries, and dropped their keys in the same order. signedBy tests each key of dropped alone, by the
+	// same index, so that [dropRetire.dropsOf] names which drops a record is owed to.
+	pending  []owedDrop
+	dropped  []bundle.DroppedKey
+	signedBy []bundle.DroppedKeys
 	// verifyKeys are the dropped keys of a namespace's role and the head's keys that sign in it, so that a verified signer is
 	// told apart as a dropped key or one that the head keeps.
 	verifyKeys map[string][]ssh.PublicKey
@@ -197,6 +199,7 @@ func newDropRetire(r revocation, pending []owedDrop) (*dropRetire, error) {
 			return nil, err
 		}
 		d.dropped = append(d.dropped, k)
+		d.signedBy = append(d.signedBy, bundle.NewDroppedKeys([]bundle.DroppedKey{k}))
 	}
 	d.verifyKeys = map[string][]ssh.PublicKey{}
 	for _, ns := range []string{bundle.NamespaceRevokeAgent, bundle.NamespaceRevokeDelegated} {
@@ -287,8 +290,8 @@ func serverOf(scope string) string {
 
 func (d *dropRetire) dropsOf(role string, signers []ssh.PublicKey) []int {
 	var out []int
-	for i, k := range d.dropped {
-		if k.Role == role && slices.ContainsFunc(signers, func(s ssh.PublicKey) bool { return bytes.Equal(s.Marshal(), k.Key.Marshal()) }) {
+	for i, drop := range d.signedBy {
+		if drop.Signed(role, signers) {
 			out = append(out, i)
 		}
 	}
@@ -432,20 +435,37 @@ func (d *dropRetire) ownerSigners(ctx context.Context, e *commonv1.Entry, id str
 	return signers, nil
 }
 
-// verifiedSigners are the keys of trusted whose signatures on e verify in namespace. A refused signature gives none, and an
-// error is only a check that did not run to a verdict, which stops the run.
+// verifiedSigners are the keys of trusted whose signatures on e verify in namespace. A check that did not run to a verdict is
+// an error that stops the run, and says that nothing was retired.
 func (d *dropRetire) verifiedSigners(ctx context.Context, e *commonv1.Entry, namespace string, trusted []ssh.PublicKey) ([]ssh.PublicKey, error) {
+	signers, err := verifiedSigners(ctx, d.r.verifier, e, namespace, trusted)
+	if err != nil {
+		return nil, fmt.Errorf("a signature on a record of the list could not be checked, so nothing was retired: %w", err)
+	}
+	return signers, nil
+}
+
+// verifiedSigners are the keys of trusted whose signatures on e verify in namespace under v. A refused signature gives none,
+// and an error is only a check that did not run to a verdict ([didNotRun]), which stops the caller.
+func verifiedSigners(ctx context.Context, v sigdoc.Verifier, e *commonv1.Entry, namespace string, trusted []ssh.PublicKey) ([]ssh.PublicKey, error) {
 	if len(trusted) == 0 {
 		return nil, nil
 	}
-	v, err := d.r.verifier.VerifyAll(ctx, trusted, namespace, e.GetObject(), e.GetSigs(), 1)
+	verified, err := v.VerifyAll(ctx, trusted, namespace, e.GetObject(), e.GetSigs(), 1)
 	switch {
 	case err == nil:
-		return v.Keys(), nil
-	case errors.Is(err, sshsig.ErrCannotVerify), errors.Is(err, sshsig.ErrOpenSSHMissing), errors.Is(err, sshsig.ErrOpenSSHUnsupported), ctx.Err() != nil:
-		return nil, fmt.Errorf("a signature on a record of the list could not be checked, so nothing was retired: %w", err)
+		return verified.Keys(), nil
+	case didNotRun(ctx, err):
+		return nil, err
 	}
 	return nil, nil
+}
+
+// didNotRun reports whether err says that a signature check did not run to a verdict: [sshsig.ErrCannotVerify], the 2 errors of
+// a missing or unusable ssh-keygen, or a context that ended. Any other refusal is a verdict, so a check that did not run is
+// never taken for a clean record.
+func didNotRun(ctx context.Context, err error) bool {
+	return errors.Is(err, sshsig.ErrCannotVerify) || errors.Is(err, sshsig.ErrOpenSSHMissing) || errors.Is(err, sshsig.ErrOpenSSHUnsupported) || ctx.Err() != nil
 }
 
 // endedUnder is the targets that a retire in the list already ends for server, under the head's keys. A target that the tool
@@ -464,7 +484,7 @@ func (d *dropRetire) endedUnder(ctx context.Context, server string) (ended map[s
 	}
 	rs, err := policydoc.RetirementsFrom(d.doc, server, d.served(ctx))
 	switch {
-	case errors.Is(err, sshsig.ErrCannotVerify), errors.Is(err, sshsig.ErrOpenSSHMissing), errors.Is(err, sshsig.ErrOpenSSHUnsupported), ctx.Err() != nil:
+	case didNotRun(ctx, err):
 		return nil, false, fmt.Errorf("a retire of the list could not be checked, so nothing was retired: %w", err)
 	case err != nil:
 		d.retired[server] = nil
@@ -479,17 +499,5 @@ func (d *dropRetire) endedUnder(ctx context.Context, server string) (ended map[s
 }
 
 func (d *dropRetire) entries(ctx context.Context) iter.Seq2[*commonv1.Entry, error] {
-	return func(yield func(*commonv1.Entry, error) bool) {
-		for page, err := range d.r.recordPages(ctx) {
-			if err != nil {
-				yield(nil, err)
-				return
-			}
-			for _, e := range page {
-				if !yield(e, nil) {
-					return
-				}
-			}
-		}
-	}
+	return listedEntries(ctx, d.r.service, d.r.s.Tenant, d.r.read.Read, d.r.p.listCap())
 }

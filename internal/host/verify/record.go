@@ -33,7 +33,7 @@ func (c *Checker) Records(ctx context.Context, round []Signed, now, reported tim
 	if len(pending) == 0 {
 		return verdicts, nil
 	}
-	applied, have, err := c.state.Applied(ctx)
+	cur, have, err := c.state.AppliedCurrent(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("verify: applied document: %w", err)
 	}
@@ -43,7 +43,7 @@ func (c *Checker) Records(ctx context.Context, round []Signed, now, reported tim
 		}
 		return verdicts, nil
 	}
-	g, _ := applied.Grants()
+	g, _ := cur.Doc.Grants()
 	cands := candidates(g, bundle.RecordNamespaces()...)
 	batch := make([]bundle.Parsed, 0, len(pending))
 	at := make([]int, 0, len(pending))
@@ -157,11 +157,11 @@ func (c *Checker) Readmit(ctx context.Context, now time.Time, batch []Held) ([]e
 	if len(batch) > ReadmitBatch {
 		return nil, fmt.Errorf("verify: %d records to readmit at once, and a batch holds at most %d", len(batch), ReadmitBatch)
 	}
-	applied, have, err := c.state.Applied(ctx)
+	cur, have, err := c.state.AppliedCurrent(ctx)
 	if err != nil || !have {
 		return nil, cmp.Or(err, ErrNoApplied)
 	}
-	g, _ := applied.Grants()
+	g, _ := cur.Doc.Grants()
 	floor, err := c.state.ThresholdFloor(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("verify: threshold floor: %w", err)

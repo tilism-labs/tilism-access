@@ -45,14 +45,33 @@ func signerChain(ctx context.Context, v sigdoc.Verifier, fetch policydoc.Fetch, 
 	}
 }
 
-// offChainAdvice is err with what the owner does about a helper off the account's chain ([signer.ErrOffChain]): no
-// rerun helps, so the keys of label are revoked and the device invited again with a new admin key. Any other err is
-// returned as it is.
-func offChainAdvice(err error, label string) error {
-	if !errors.Is(err, signer.ErrOffChain) {
+// followAdvice is err with what the owner does about a follow stop, and it is the 1 place that words one. A stop that carries
+// the helper's first answer ([signer.HeldError]) names that version and hash and the helper's `forget-first-publish` with that
+// hash, which alone clears that baseline. Any other fork has label's keys revoked and the device invited again, and any other
+// err is returned as it is.
+func followAdvice(err error, label string) error {
+	var he *signer.HeldError
+	if !errors.As(err, &he) {
+		if errors.Is(err, signer.ErrOffChain) {
+			return fmt.Errorf("%w. A rerun won't help. %s", err, revokeAdvice(label))
+		}
 		return err
 	}
-	return fmt.Errorf("%w. A rerun won't help. Run tilism key revoke %s on another of your devices to remove this device's keys, and then a new device invite joins this device again with a new admin key, since the signer of %s keeps the baseline that it took", err, label, label)
+	answer := fmt.Sprintf("version %d (%s)", he.Held.Version, he.Held.Hash)
+	forget := "the helper's forget-first-publish " + he.Held.Hash
+	switch {
+	case errors.Is(err, signer.ErrRecoveryNotOnChain):
+		return fmt.Errorf("%w. The helper holds the recovery publish %s, which the chain does not hold. Run tilism init --recover again, which replaces it, or clear it with %s", err, answer, forget)
+	case errors.Is(err, signer.ErrHelperAhead):
+		return fmt.Errorf("%w. The helper's baseline is %s. If another device published it, run the command again, which follows it first. If the helper still answers so, it may hold a recovery publish that the chain does not hold, which %s clears before you run tilism init --recover again. If the helper refuses that forget and still answers %s, either the coordination service is behind and a later run clears it, or the helper was moved onto versions that no coordinator holds and this device needs a new key, so run the command again later before you make a new key", err, answer, forget, answer)
+	case errors.Is(err, signer.ErrOffChain):
+		return fmt.Errorf("%w. The helper's baseline is %s, which may be a recovery publish that the chain does not hold, and %s clears it. If the helper refuses that forget and still answers %s, a rerun won't help. %s", err, answer, forget, answer, revokeAdvice(label))
+	}
+	return err
+}
+
+func revokeAdvice(label string) string {
+	return fmt.Sprintf("Run tilism key revoke %s on another of your devices to remove this device's keys, and then a new device invite joins this device again with a new admin key, since the signer of %s keeps the baseline that it took", label, label)
 }
 
 // followHead brings the owner's follower to the newest head that the service serves, makes the keys of s follow it, and
@@ -283,15 +302,8 @@ func (p Publisher) storeOwnHead(ctx context.Context, paths localstate.Paths, s k
 	case saved.Version != 0:
 		held[saved.Version] = saved.Signed
 	}
-	ownOnly := func(_ context.Context, version uint64) (policydoc.Signed, bool, error) {
-		signed, ok := held[version]
-		return signed, ok, nil
-	}
-	f, err := policydoc.NewFollower(ctx, v, ownOnly, store)
+	f, err := advanceOver(ctx, v, store, held, p.Admin.Now())
 	if err != nil {
-		return err
-	}
-	if _, err := f.Advance(ctx, p.Admin.Now()); err != nil {
 		return err
 	}
 	head, ok := f.Held()
@@ -302,6 +314,23 @@ func (p Publisher) storeOwnHead(ctx context.Context, paths localstate.Paths, s k
 		return fmt.Errorf("the record holds version %d, and the published policy is version %d, which it can't reach without the service: %w", head.Doc().Version, s.Head.Version, policydoc.ErrChain)
 	}
 	return nil
+}
+
+// advanceOver makes a follower over store, whose record holds the anchor, and walks it through the documents of held alone, so
+// that it asks no service and a version that held lacks ends the walk.
+func advanceOver(ctx context.Context, v sigdoc.Verifier, store policydoc.Store, held map[uint64]policydoc.Signed, now time.Time) (*policydoc.Follower, error) {
+	ownOnly := func(_ context.Context, version uint64) (policydoc.Signed, bool, error) {
+		signed, ok := held[version]
+		return signed, ok, nil
+	}
+	f, err := policydoc.NewFollower(ctx, v, ownOnly, store)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := f.Advance(ctx, now); err != nil {
+		return nil, err
+	}
+	return f, nil
 }
 
 // checkNotBehind refuses with [policydoc.ErrChain] a followed head that this device has passed: one below the version that

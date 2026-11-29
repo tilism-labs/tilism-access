@@ -47,7 +47,18 @@ func (s *State) Follow(head policydoc.Doc, raw []byte) error {
 // Anchor is what the owner's follower is anchored on when it has no record yet: the head that s recorded, with the keys of s
 // that are not staged and the threshold recorded with the head. s must record a head.
 func (s *State) Anchor() policydoc.Anchor {
-	a := policydoc.Anchor{Threshold: int(s.headThreshold()), Version: s.Head.Version, Hash: s.Head.Hash} //nolint:gosec // G115: the threshold is at most 15
+	return s.anchorAt(s.Head.Version, s.Head.Hash, s.headThreshold())
+}
+
+// FirstAnchor is the anchor of a device that stored no head, for the version 1 whose hash is hash: this device's admin keys
+// that are not staged, and [FirstThreshold]. It admits only that document with those keys and threshold, so a version 1 that
+// this device's keys do not make is refused.
+func (s *State) FirstAnchor(hash string) policydoc.Anchor {
+	return s.anchorAt(1, hash, FirstThreshold)
+}
+
+func (s *State) anchorAt(version uint64, hash string, threshold uint64) policydoc.Anchor {
+	a := policydoc.Anchor{Threshold: int(threshold), Version: version, Hash: hash} //nolint:gosec // G115: the threshold is at most 15
 	for _, k := range s.Keys {
 		if !k.Staged {
 			a.Keys = append(a.Keys, k.Pub)

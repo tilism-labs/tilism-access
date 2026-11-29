@@ -19,7 +19,7 @@ func (c *Checker) Grants(ctx context.Context, raw []byte, sigs [][]byte, now tim
 	if len(raw) > commonv1.MaxGrantsObject {
 		return GrantsVerdict{Verdict: oversize(len(raw), commonv1.MaxGrantsObject)}, nil
 	}
-	applied, have, err := c.state.Applied(ctx)
+	applied, have, err := c.state.AppliedCurrent(ctx)
 	if err != nil {
 		return GrantsVerdict{}, fmt.Errorf("verify: applied document: %w", err)
 	}
@@ -71,21 +71,22 @@ func (c *Checker) first(ctx context.Context, raw []byte, sigs [][]byte, floor in
 	return withDoc(doc.Doc, bundle.Step{}, err)
 }
 
-// next verifies a document that follows the applied one. A document that is the applied one, byte for byte, is a Replay.
-func (c *Checker) next(ctx context.Context, applied bundle.Parsed, raw []byte, sigs [][]byte, floor int, now time.Time) (GrantsVerdict, error) {
-	g, _ := applied.Grants()
+// next verifies a document that follows the applied one, which cur holds with the last owner version, since a delegated
+// document is held to [bundle.MaxDelegatedRun] above the last owner document's. A document that is the applied one, byte for
+// byte, is a Replay.
+func (c *Checker) next(ctx context.Context, cur bundle.Current, raw []byte, sigs [][]byte, floor int, now time.Time) (GrantsVerdict, error) {
+	g, _ := cur.Doc.Grants()
 	doc, err := c.parse(ctx, raw, sigs, candidates(g, bundle.NamespaceGrants, bundle.NamespaceGrantsDelegated))
 	if err != nil || doc.Outcome != Accepted {
 		return doc, err
 	}
-	if doc.Doc.Hash() == applied.Hash() {
+	if doc.Doc.Hash() == cur.Head.Hash {
 		return GrantsVerdict{Verdict: Verdict{Outcome: Replay}}, nil
 	}
 	replaced, err := c.state.Replaced(ctx)
 	if err != nil {
 		return GrantsVerdict{}, fmt.Errorf("verify: replaced documents: %w", err)
 	}
-	cur := applied.Current()
 	cur.Head.Threshold = Floored(cur.Head.Threshold, floor, len(cur.Head.AdminKeys))
 	step, err := bundle.CheckNext(cur, doc.Doc, replaced, now)
 	return withDoc(doc.Doc, step, err)

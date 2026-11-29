@@ -515,7 +515,9 @@ records, so that it stays the same across reruns while the change is staged, and
   the owner approves the seal-key publish.
 
 Before the first publish nothing is staged, because the first policy carries every key that the state holds. The account's
-first publish is therefore a run with no `--change`, and any `--change` then names no staged change.
+first publish is therefore a run with no `--change`, and any `--change` then names no staged change. From the build of
+#1300, such a run records the account's version 1 instead when the coordination service already holds one that this
+device's keys made (step 2), which is a first publish whose answer was lost and whose kept pair was then cancelled.
 
 `tilism publish --json --republish` renews the head, which is how the app renews a head that has lapsed (`status --json`,
 rule 9), and it is the app's form of `tilism publish --republish`. It needs no staged change. It signs the head's policy
@@ -551,6 +553,22 @@ The run goes in these steps, and a step that refuses ends the run with nothing o
    sends them (`sendHeld`). A held document that the coordinator refuses is said on stderr and stays held, and the run
    goes on, and an upload that fails with no verdict ends the run at exit 1 before anything of this publish is signed.
    Then it finds the staged changes.
+
+   From the build of #1300, on a run at version 1 with neither `--change` nor `--republish` (a run with either is
+   refused at exit 1 before it asks anything), while no pair that an earlier run kept is in the pending file (step 4
+   sends such a pair first and asks nothing before it), the run asks the coordination service for version 1 of the
+   account's chain, as `status --json` asks it (its rule 13), under the owner lock and a read token of this device's
+   read key, and no other key opens before the answer. When the service answers that it holds no version 1, which is
+   rule 13's case 1, the run goes on to step 5. When it holds a version 1 that passes the check of rule 13's case 2 and
+   has not expired, the run records that version 1 as this device's head, as a first publish records its own, and ends
+   at exit 0 with that policy, `changes` `[]` and `posted_to` `[]`. It signs and sends nothing and asks the helper
+   nothing, because the next publish's `follow` brings the helper to that head before it signs (spec/signer.md,
+   "`follow`"), and a rerun goes on as any publish above version 1. Every other answer ends the run at exit 1 with
+   nothing signed, sent or recorded. A read token that the service refuses gets a line that names no kept pair, says to
+   check this device's clock, and gives the flags that make an account whose anchor names this device's read key. Any
+   other answer of rule 13's case 3 gets the reason that `status --json` gives it, and its case 4 gets the line of that
+   case. The run never signs a new version 1 after a version 1 that fails the check, because the service's chain refuses
+   every other version 1, and a helper that keeps a baseline signs version 1 once.
 3. When no pair that an earlier run kept is in the pending file (step 4 sends such a pair first and finds nothing here), with
    `--change ID`, an ID that names no staged change is exit 1, and when the staged changes are anything but exactly
    that 1 change, the run ends at exit 3 with `waiting_for` `["other-changes"]` and every staged change in `changes`, the
@@ -702,13 +720,13 @@ The document of the account's first publish, a run with no `--change`:
 The rules, each of which holds for version 1:
 
 1. `v` is 1, any change to a key, a type or a meaning of version 1 is version 2, and a reader refuses a `v` that it doesn't know.
-2. Every key is always present, and every list is `[]` when empty. `policy` is the version and hash of the policy that the run published, the last one that the coordinator holds in a move's run, or that it recorded as the head from a pair that an earlier run kept (step 2), with the hash spelled as in `status --json`, and null when it published none, which is every exit 3 but an exit 3 after a `key-move` or a `seal-key` that the run published (step 3) or after a kept pair that it sent (step 4), and a run that found nothing staged.
-3. `changes` list staged changes, in this order: the staged admin keys in the order that state.json holds them, this device's read key, the marked keys in the order that they were marked, the threshold, `policy-edit` and `seal-key`. Each is `{"change_id", "kind", "label", "threshold"}`. `kind` is 1 of the 7 words above, and a reader shows a `kind` that it doesn't know as a change that it can't name. `label` is the label of the admin key, or for a read key its `device`, which is an account name (spec/policydoc.md, "Grammars") and so a plain JSON string, and null for the other kinds. `threshold` is N as a JSON integer for `threshold`, and null for the other kinds. At exit 0 `changes` are what the publish carried, which is `[]` at the first publish, in a run that found nothing staged, in a run with `--republish` and in a run that recorded a kept pair as the head (step 2), in a run that sent a kept pair that carried nothing staged (step 4), and `key-move` followed by `seal-key` when a move's run published its seal key (step 3). At every exit 3, `head-moved` included, they are every change still staged when the run ends, each with its `change_id`, so after a `key-move` that the run published they are the changes left, its `seal-key` included, and the app never reruns with an ID of an earlier document.
+2. Every key is always present, and every list is `[]` when empty. `policy` is the version and hash of the policy that the run published, the last one that the coordinator holds in a move's run, or that it recorded as the head from a pair that an earlier run kept (step 2), or, from the build of #1300, from the coordination service's version 1 (step 2), with the hash spelled as in `status --json`, and null when it published none, which is every exit 3 but an exit 3 after a `key-move` or a `seal-key` that the run published (step 3) or after a kept pair that it sent (step 4), and a run that found nothing staged.
+3. `changes` list staged changes, in this order: the staged admin keys in the order that state.json holds them, this device's read key, the marked keys in the order that they were marked, the threshold, `policy-edit` and `seal-key`. Each is `{"change_id", "kind", "label", "threshold"}`. `kind` is 1 of the 7 words above, and a reader shows a `kind` that it doesn't know as a change that it can't name. `label` is the label of the admin key, or for a read key its `device`, which is an account name (spec/policydoc.md, "Grammars") and so a plain JSON string, and null for the other kinds. `threshold` is N as a JSON integer for `threshold`, and null for the other kinds. At exit 0 `changes` are what the publish carried, which is `[]` at the first publish, in a run that found nothing staged, in a run with `--republish` and in a run that recorded a kept pair as the head (step 2), from the build of #1300 in a run that recorded the coordination service's version 1 (step 2), in a run that sent a kept pair that carried nothing staged (step 4), and `key-move` followed by `seal-key` when a move's run published its seal key (step 3). At every exit 3, `head-moved` included, they are every change still staged when the run ends, each with its `change_id`, so after a `key-move` that the run published they are the changes left, its `seal-key` included, and the app never reruns with an ID of an earlier document.
 4. `change_id` is a JSON string of 1 of the spellings above, which a reader compares whole and never reads anything out of. It is the same in every document that names the change, here, in `key add --json` and in `key drop --json`, and it is what `--change` takes.
 5. `posted_to` are the servers whose grants document this run posted and the coordinator took, as stored or as one that it held already, the documents of step 2, of the move's step 6 and of its seal-key publish included. `refused` are the servers whose document the coordinator refused: a document of step 7, which the run drops as `tilism publish` drops it, and 1 `tilism:` line on stderr gives the refusal and what to do, such as `tilism host add NAME` for `REFUSAL_SCOPE`, or a held document of step 2, which stays held. Each list names a server at most once, and 1 server may be in both when the coordinator took 1 of its documents and refused another, such as its held document of step 2 and its new document of step 7, in either order. The app treats a server in both as a server of `refused`: it never waits for it to reach `current`, and shows it by its `status --json` state. Both are in the policy's order, and each is a server name, which is a host name and so a plain JSON string. The app follows each server of `posted_to` that is not in `refused` through `status --json` until its `state` is `current` or `needs-look`, the 2 states of that section's rule 4 in which the host runs the document that the head expects, the second with a look for the owner. A server of the policy in neither list got no document from this run, because a call failed, the run stopped posting before it, or this device could not follow its chain, which a `tilism:` line on stderr says. `status --json` shows it as `waiting` unless a state before `waiting` in that rule holds, such as `no-report` or `stale`, and the next run of this form or of `tilism publish` sends the document that this device holds for it (step 2).
 6. `waiting_for` holds at most 1 value, and a reader treats a value that it doesn't know as still waiting. `other-changes` is the stop of step 3, or of a run with `--republish` while anything is staged, or of step 4 after the kept pair that it sent, for what is staged on the head that the pair became. With `policy` null the app answers it by having the owner drop the other changes (`key drop --json` for a staged key) or by its Force publish, and with `policy` set, which is after a `key-move` or a `seal-key` that the run published or after a kept pair that it sent, by its Force publish again for the rest. `head-moved` is the stop of step 6, or of a move or its seal key in step 3, which the app answers by running the form again, with `--change` and a `change_id` of this document's `changes`, which are what is staged now (rule 3), or with no `--change`, and never with an ID that only an earlier document named. `co-signers` is a signed change that is kept and waits for more of the head's admin keys, or that another admin key signed (steps 4 and 5), which the app shows, and reruns when the owner asks, and the rerun then sends the pair if it is complete (step 4). It is the word that `device add --json` gives the same wait (its rule 6), and `pending-change` in `key add --json` is that form's refusal to stage while any signed change waits, this one included.
-7. Exit 0, which is a run whose policy the coordinator holds, whatever its grants documents did, or a run that found nothing to publish, and exit 3, which is a wait of rule 6, print the document. Exit 75 and 77 are as for `pending --json`. Exit 2 is a flag that breaks its rule (step 1). Any other exit prints nothing on stdout and 1 `tilism:` line on stderr: an ID that names no staged change, a `--republish` before the account's first publish, a first publish that waits for its recovery keys or has no account, a recovery key that did not sign the first key list, a signing key that can't sign with no terminal (step 5), a held document whose upload fails with no verdict (step 2), a move that `tilism`'s step 2 of spec/signer.md's "`sign-move-publish`" refuses, a refusal of the helper, and a refusal of the coordinator or a call that failed on a head that did not move (step 6), the seal-key publish of a move that landed in the same run included (step 3). That last exit 1 comes after the move and its `posted_to`, which no document reports, so the app reads `key list --json`, where the helper's key is `published` once the move landed. With `--json` stdout holds the document alone, and the sentences of the terminal's form are not printed.
-8. A rerun after `head-moved` builds on the new head, and the helper asks again. A rerun after a call that failed sends the kept pair again with no new approval. A rerun after a final refusal on a head that did not move (step 6) finds no pair above version 1 when the signer keeps no baseline and no other key signed the pair, because the run removed it, and the helper asks again, as for `tilism publish`. A signer that keeps a baseline, a pair that another key signed too, and every refused version 1, keep the pair, so the rerun sends it and is refused the same way until `tilism change cancel` drops it or another device publishes the next version, which the signer moves onto. From the build of `kept_change` (#1188), `status --json` names the kept pair and whether its refusal is final (its rule 11), and `tilism change cancel` drops a kept version 1 even on a device that has published no head. A refusal that is not final keeps the pair for the rerun too. A rerun with the same `--change` after exit 0 finds the change no longer staged and is exit 1, so the app reads `published` in `key list --json` to tell a change that landed from one that was never staged.
+7. Exit 0, which is a run whose policy the coordinator holds, whatever its grants documents did, or a run that found nothing to publish, and exit 3, which is a wait of rule 6, print the document. Exit 75 and 77 are as for `pending --json`. Exit 2 is a flag that breaks its rule (step 1). Any other exit prints nothing on stdout and 1 `tilism:` line on stderr: an ID that names no staged change, a `--republish` before the account's first publish, a first publish that waits for its recovery keys or has no account, from the build of #1300 a first publish whose read of the coordination service's version 1 failed, was refused, could not be checked to a verdict, or found a version 1 that fails the check of `status --json` rule 13's case 2 or that has expired (step 2), a recovery key that did not sign the first key list, a signing key that can't sign with no terminal (step 5), a held document whose upload fails with no verdict (step 2), a move that `tilism`'s step 2 of spec/signer.md's "`sign-move-publish`" refuses, a refusal of the helper, and a refusal of the coordinator or a call that failed on a head that did not move (step 6), the seal-key publish of a move that landed in the same run included (step 3). That last exit 1 comes after the move and its `posted_to`, which no document reports, so the app reads `key list --json`, where the helper's key is `published` once the move landed. With `--json` stdout holds the document alone, and the sentences of the terminal's form are not printed.
+8. A rerun after `head-moved` builds on the new head, and the helper asks again. A rerun after a call that failed sends the kept pair again with no new approval. A rerun after a final refusal on a head that did not move (step 6) finds no pair above version 1 when the signer keeps no baseline and no other key signed the pair, because the run removed it, and the helper asks again, as for `tilism publish`. A signer that keeps a baseline, a pair that another key signed too, and every refused version 1, keep the pair, so the rerun sends it and is refused the same way until `tilism change cancel` drops it or another device publishes the next version, which the signer moves onto. From the build of #1300, the run after that cancel records the version 1 that the service holds when this device's keys made it (step 2). From the build of `kept_change` (#1188), `status --json` names the kept pair and whether its refusal is final (its rule 11), and `tilism change cancel` drops a kept version 1 even on a device that has published no head. A refusal that is not final keeps the pair for the rerun too. A rerun with the same `--change` after exit 0 finds the change no longer staged and is exit 1, so the app reads `published` in `key list --json` to tell a change that landed from one that was never staged.
 9. It never holds a passphrase, a private key or a token.
 10. The examples in this section are real output, because a test of the CLI compares each to what `publish --json` prints, from the build of this form on (#1188).
 
@@ -881,6 +899,11 @@ server that has made no report, and a server that is current and carries informa
 {
   "v": 1,
   "set_up": true,
+  "account": {
+    "tenant": "123e4567-e89b-42d3-a456-426614174000",
+    "service": "https://coordinator.example.com:8443",
+    "pin": "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+  },
   "checked_at": "2027-01-15T08:00:00Z",
   "policy": {"version": 13, "hash": "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"},
   "devices": [
@@ -908,14 +931,54 @@ server that has made no report, and a server that is current and carries informa
     }
   ],
   "kept_change": null,
-  "waiting_for": []
+  "waiting_for": [],
+  "retry": null
 }
 ```
 
 The document of a device that is not a complete owner setup:
 
 ```json
-{"v": 1, "set_up": false, "checked_at": "2027-01-15T08:00:00Z", "policy": null, "devices": [], "servers": [], "kept_change": null, "waiting_for": []}
+{
+  "v": 1,
+  "set_up": false,
+  "account": null,
+  "checked_at": "2027-01-15T08:00:00Z",
+  "policy": null, "devices": [], "servers": [], "kept_change": null, "waiting_for": [], "retry": null
+}
+```
+
+The document of a device that has stored no head, whose service holds no version 1 (rule 13, case 1), which is the
+only document that the start-over of rule 14 acts on:
+
+```json
+{
+  "v": 1,
+  "set_up": true,
+  "account": {
+    "tenant": "123e4567-e89b-42d3-a456-426614174000",
+    "service": "https://coordinator.example.com:8443",
+    "pin": "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+  },
+  "checked_at": "2027-01-15T08:00:00Z",
+  "policy": null, "devices": [], "servers": [], "kept_change": null, "waiting_for": [], "retry": null
+}
+```
+
+The document of a device that has stored no head and could not ask its service (rule 13, case 3), which is exit 3:
+
+```json
+{
+  "v": 1,
+  "set_up": true,
+  "account": {
+    "tenant": "123e4567-e89b-42d3-a456-426614174000",
+    "service": "https://coordinator.example.com:8443",
+    "pin": "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+  },
+  "checked_at": "2027-01-15T08:00:00Z",
+  "policy": null, "devices": [], "servers": [], "kept_change": null, "waiting_for": ["follow"], "retry": "service"
+}
 ```
 
 The rules, each of which holds for version 1:
@@ -925,8 +988,8 @@ The rules, each of which holds for version 1:
    the head's order, as label and fingerprint (the SHA256 form that `ssh-keygen -l` prints). `servers` are its servers
    in the head's order, which is by name, including a server with no report. A HOST that was asked for and that the head
    doesn't list is dropped, and so is any report for a name that the head doesn't list. An account that has published no
-   policy is `set_up` true with `policy` null and every list empty, and from the build of #1261 a device that has stored
-   no head learns that from the coordination service (rule 13).
+   policy is `set_up` true with `policy` null and every list empty, and a device that has stored no head learns that
+   from the coordination service (rule 13).
 3. `report` is null unless the host's signed report verified against the host's report key, which the head's admin keys vouch for. Then it holds `reported_at`, the report's signed `ts`, and `applied_version`, which is null when the host has applied no grants document.
 4. `state` is 1 word, the first of these 13 that holds, in this order:
    1. `unreadable`: a call to the service for the host failed.
@@ -951,9 +1014,9 @@ The rules, each of which holds for version 1:
 9. Exit 0 prints the document whatever the servers' states are, unlike the human command's exit 3 for anything that
    needs a look. A device that isn't a complete owner setup (the owner mode is not finished, or its account or its
    recovery keys are missing) exits 0 with `"set_up": false`, `policy` null and every list empty, as `key list --json`
-   does, and reads nothing from the service. Exit 75 and 77 are as for `pending --json`. From the build of #1261, a
-   device with no stored head exits as rule 13 says. A head that has lapsed is exit 3, as the human command exits for
-   it, with its republish advice in 1 `tilism:` line on stderr. Until the build of rule 12 it prints nothing on stdout,
+   does, and reads nothing from the service. Exit 75 and 77 are as for `pending --json`. A device with no stored
+   head exits as rule 13 says. A head that has lapsed is exit 3, as the human command exits for it, with its republish
+   advice in 1 `tilism:` line on stderr. Until the build of rule 12 it prints nothing on stdout,
    because a document judged against a lapsed head would show ticks that nothing can vouch for, and from that build it
    prints the document of rule 12, whose lists are empty for the same reason. That line names the terminal's
    `tilism publish --republish`, and the app renews the head with
@@ -981,10 +1044,10 @@ The rules, each of which holds for version 1:
     the pair is dropped. `waiting_for` is `["republish"]` at a lapsed head (rule 12), `["follow"]` in rule 13's case 3
     and `[]` on exit 0, and a reader treats a value that it doesn't know as still waiting.
 12. From the same build, a head that has lapsed is still exit 3, but it prints the document in place of nothing: `set_up` true, `policy` null, every list empty, `kept_change` as this device keeps it, and `waiting_for` `["republish"]`. No server can show a tick then, because `servers` is empty, and `kept_change` is this device's own state, which no head vouches for. This is how the app learns that a renewal can't succeed: after `tilism publish --json --republish` ends at exit 1, it reads `kept_change` here, as rule 11 says. The stderr line is as rule 9 says.
-13. From the build of #1261, the document has 2 more keys, `account` and `retry`, and the examples gain them in that
-    build. They are in version 1 for the reason that rule 11 gives. `account` is the account that this run read from
-    this device's owner state, under the same lock as every call that the run made, as `{"tenant", "service", "pin"}` in
-    the spellings of `key list --json` (its rule 4), and null when `set_up` is false. `retry` is null unless
+13. The document has the keys `account` and `retry`, which are in version 1 for the reason that rule 11 gives, so that a
+    reader of version 1 may require both. `account` is the account that this run read from this device's owner state,
+    under the same lock as every call that the run made, as `{"tenant", "service", "pin"}` in the spellings of
+    `key list --json` (its rule 4), and null when `set_up` is false. `retry` is null unless
     `waiting_for` holds `follow`. On a device that has stored no head, which is the device that made the account before
     it has recorded the account's first publish, status asks the coordination service that `account` names, under a read
     token of this device's read key, for version 1 of the account's chain, and the document says which of these 4 came
@@ -1004,38 +1067,48 @@ The rules, each of which holds for version 1:
        case 2, which is a document of another tenant, one that no admin key of this device signed, one whose admin keys
        or threshold are not this device's, one over the decoder's limits, and bytes that don't decode. Two of these
        don't clear by waiting and need recovery: a state whose keys drifted from the served version 1, and a read key
-       that the anchor lacks, which the service refuses as unauthenticated. So `service` keeps init's rule 8 meaning for
-       every other case. A reader treats a `retry` that it doesn't know as `service`.
+       that the anchor lacks, which the service refuses as unauthenticated. The service refuses a token from a clock
+       that is off in the same way (spec/readauth.md, "The time"), so the owner checks this device's clock before a
+       recovery. So `service` keeps init's rule 8 meaning for every other case. A reader treats a `retry` that it
+       doesn't know as `service`.
     4. The service holds a version 1 that passes the check of case 2 and has expired. That is exit 1, with nothing on
        stdout and 1 `tilism:` line that says that the service holds the account's version 1, which expired at its time,
        and that this device has recorded no head to renew it from. It is not the document of rule 12, because that
        document sends the app to a republish, which a device with no head can't run.
 
     `kept_change` is as rule 11 says in each case. In cases 2 and 4 the service holds a version 1 that this device has
-    not recorded, and the app shows that and forgets nothing. #1300 (v0.2) is where `tilism publish` records such a
-    version 1 on a device with no head. A device that has stored a head follows it as rule 9 says, and its document
-    always has `retry` null and never has `follow` in `waiting_for`.
+    not recorded, and the app forgets nothing and needs to tell the 2 cases apart from nothing else: case 2 reads as an
+    account with no servers, and case 4 as any other exit 1. From the build of #1300, case 2's step while `kept_change`
+    is null is `tilism publish`, which is `tilism publish --json` with no `--change` in the app, and which records that
+    version 1 as this device's head and signs nothing (`publish --json`, step 2), after which status follows it as rule
+    9 says. Case 4 has no step on this device but recovery onto a new device key, because an expired version 1 that this
+    device never recorded is trusted for nothing. A device that has stored a head follows it as rule 9 says, and its
+    document always has `retry` null and never has `follow` in `waiting_for`.
 14. The app's start-over of rule 11 calls the helper's `forget-first-publish` only after 1 document of exit 0 in which
     `v` is 1, `set_up` is true, `policy` is null, `retry` is null, `waiting_for` is `[]` and `kept_change` is null, and
     whose `account` has the `tenant`, `service` and `pin` that the helper's version 1 names as its `tenant`,
     `coordinator_url` and `coordinator_pin`. The document must carry `account`, not null, and `retry`, both present: a
-    missing key counts as a mismatch, not as a match, so an app that meets an older status document forgets nothing. The
-    start-over needs piece 2 of #1261 as well as this text and PR 1302, so that no app relies on a CLI that prints no
-    `account`. Such a document is case 1 of rule 13 for the account that the helper signed for. Every other document,
+    missing key counts as a mismatch, not as a match, so an app that meets an older status document forgets nothing.
+    The document that passes is case 1 of rule 13 for the account that the helper signed for. Every other document,
     every exit other than 0, and a key or a word that the app doesn't know mean that the app forgets nothing. The
     comparison of `account` is there because `account` comes from this device's state, which the owner's session can
     write, so a state that names another service gets that service's answer, while the version 1 that the helper holds
     names the service that the owner signed for. The app reads that version 1 from its data-protection keychain item,
     the baseline's `PolicyHead.document`, which only the app's signed binary can read, and takes its 3 values with the
-    decoder's `policy_account` (PR 1302). Case 1 is the coordinator's answer that it holds no version 1 of the tenant,
-    after which spec/signer.md, "`forget-first-publish`", allows the forget of a version 1 while no upload of the pair
-    can still reach it. No run of this device can, because status reads that answer under the lock of this device's
-    owner state, which every tilism run holds while it uploads a pair, and on a device that keeps no change. Two
-    residuals remain. A request that the coordinator received before a run's timeout can still commit after status's
-    answer, and so can a pending file or a state directory that the owner's session copied and restores after status
-    answers. The chain rule refuses a second version 1 in both, so neither forks, and the worst case is a lockout, which
-    #1300 covers. The app reads this document after `tilism change cancel` and after a relaunch alike, so 1 rule covers
-    both.
+    decoder's `policy_account` (PR 1302). The 2 are compared as bytes, and they are equal by construction: `init` stores
+    the canonical origin that `keys.AccountOf` returns, the first policy copies the state's `coordinator_url` and
+    `coordinator_pin` into its services object, and `account` is printed in `key list`'s spelling from that same state.
+    A state edited to another spelling of the same origin prints the same canonical `account`, which is the origin that
+    status asked. Case 1 is the coordinator's answer that it holds no version 1 of the tenant, after which
+    spec/signer.md, "`forget-first-publish`", allows the forget of a version 1 while no upload of the pair can still
+    reach it. No run of this device can, because status reads that answer under the lock of this device's owner state,
+    which every tilism run holds while it uploads a pair, and on a device that keeps no change. Two residuals remain. A
+    request that the coordinator received before a run's timeout can still commit after status's answer, and so can a
+    pending file or a state directory that the owner's session copied and restores after status answers. The chain rule
+    refuses a second version 1 in both, so neither forks, and the worst case is a lockout. From the build of #1300
+    `tilism publish` records the version 1 that landed (`publish --json`, step 2), but the helper has forgotten it, so
+    `follow` can't bring the helper onto that chain, and the way out is recovery onto a new device key. The app
+    reads this document after `tilism change cancel` and after a relaunch alike, so 1 rule covers both.
 
 ## `tilism init owner --signer-cmd CMD --label LABEL --pub FILE --recovery-pub FILE --recovery-pub FILE --json`
 
@@ -1952,7 +2025,9 @@ The run goes in these steps, and a step that refuses ends the run with nothing o
 8. Its nonce and the pin (steps 6 and 7). When a helper holds the seal key, it first calls `seal-pub` again and refuses an
    answer that is not its read key's `seal_key` in its verified head, as step 3 does. It opens its own entry of the seal by
    agentdoc.md's "Opening a seal", steps 1 to 4 against its own head and step 5 through `open-seal` or its own seal key, and
-   fetches the newer head first when the seal's `version` is above its head's. A seal that has no entry for this device's seal
+   fetches the newer head first when the seal's `version` is above its head's. Step 7's check of the join's device then runs
+   again under the head that it fetched, before the pin and before anything is revealed, and a refusal there is step 7's: it
+   reveals nothing, cancels the invite, and the run ends with `refused`. A seal that has no entry for this device's seal
    key, or an invite whose `commits` has none for its device, is refused with `Scope`. Recipients that are not its head's are
    refused with `Chain`. Neither reveals or cancels anything, and the line names the next step: approve on a device that the
    seal names, or cancel and invite again. An entry that opens to an E that misses its `commit` is `Seal`, which reveals

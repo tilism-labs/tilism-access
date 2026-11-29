@@ -108,28 +108,33 @@ func TestARetireOfARecordThatHoldsARetireOrNoEntryIsNotDescribed(t *testing.T) {
 	}
 }
 
-func TestAServerLineTakesTheFirstOf3FormsThatFits(t *testing.T) {
+func TestAServerLineTakesTheFirstOf4FormsThatFits(t *testing.T) {
 	t.Parallel()
 	all := make([]string, 20)
 	for i := range all {
 		all[i] = fmt.Sprintf("s%02d", i+1)
 	}
 	for _, row := range []struct {
-		name          string
-		named, judged int
-		later         bool
-		want          string
+		name                    string
+		named, judged, unjudged int
+		later, complement       bool
+		want                    string
 	}{
-		{"form 1", 20, 20, true, "every server of the tenant"},
-		{"form 2 at 8 servers", 8, 20, false, "s01, s02, s03, s04, s05, s06, s07, s08"},
-		{"form 2 at 8 servers and later", 8, 20, true, "s01, s02, s03, s04, s05, s06, s07, s08, every server enrolled later"},
-		{"form 2 at no server and later", 0, 20, true, "every server enrolled later"},
-		{"form 4 at 9 servers", 9, 18, false, "9 servers"},
-		{"form 4 and later", 9, 20, true, "9 servers and every server enrolled later"},
+		{"form 1", 20, 20, 0, true, false, "every server of the tenant"},
+		{"form 1 never holds with an unjudged server", 19, 19, 1, true, false, "19 servers and every server enrolled later"},
+		{"form 2 at 8 servers", 8, 20, 0, false, false, "s01, s02, s03, s04, s05, s06, s07, s08"},
+		{"form 2 at 8 servers and later", 8, 20, 0, true, false, "s01, s02, s03, s04, s05, s06, s07, s08, every server enrolled later"},
+		{"form 2 at no server and later", 0, 20, 0, true, false, "every server enrolled later"},
+		{"form 3 with 1 server left out", 9, 10, 0, false, true, "every judged server of its scope but s10"},
+		{"form 3 with none left out", 9, 9, 0, false, true, "every judged server of its scope"},
+		{"form 3 of a tenant names the unjudged server it leaves out", 9, 9, 1, true, true, "every server of the tenant but s10"},
+		{"form 3 is withheld from a line that takes none", 9, 10, 0, false, false, "9 servers"},
+		{"form 4 at 9 servers", 9, 18, 0, false, true, "9 servers"},
+		{"form 4 and later", 9, 20, 0, true, false, "9 servers and every server enrolled later"},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			t.Parallel()
-			r := serverReach{named: slices.Clone(all[:row.named]), judged: all[:row.judged], later: row.later}
+			r := serverReach{named: slices.Clone(all[:row.named]), judged: all[:row.judged], unjudged: all[row.judged : row.judged+row.unjudged], later: row.later, complement: row.complement}
 			if got := serversText(r); got != row.want {
 				t.Errorf("serversText = %q, want %q", got, row.want)
 			}

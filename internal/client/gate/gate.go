@@ -116,8 +116,9 @@ func (g *Gate) WithBaseline(b Baseline) *Gate {
 	return g
 }
 
-// WithConfirm sets what the gate asks the owner before it signs the documents of a publish 1 at a time, since a helper
-// that answers `unknown command` shows nothing of them. ask runs once for the gate, and a refusal signs nothing.
+// WithConfirm sets what the gate asks the owner before it signs the documents of a publish 1 at a time, since a helper that
+// answers `unknown command` shows nothing of them. ask runs once for the gate, and a refusal signs nothing. While ask is nil,
+// [Gate.SignRecoveryEachAlone] refuses an exec helper.
 func (g *Gate) WithConfirm(ask func() error) *Gate {
 	g.ask = ask
 	return g

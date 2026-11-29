@@ -41,8 +41,8 @@ func Admitting(ctx context.Context, v sigdoc.Verifier) func(admitting []ssh.Publ
 
 // FollowChain brings the helper behind s to c's head before the caller signs on that head, sending the bases only after
 // the call that reached the head, since a call that moves the baseline drops them. It compares and sends only documents
-// that this device verified up to the head. Its errors stop the caller, which signs nothing, and only [ErrOffChain] is
-// terminal.
+// that this device verified up to the head. Its errors stop the caller, which signs nothing, and a stop that the helper's
+// `forget-first-publish` may clear is a [*HeldError].
 func FollowChain(s ssh.Signer, c Chain) error {
 	held, err := Follow(s, FollowRequest{})
 	switch {
@@ -50,21 +50,29 @@ func FollowChain(s ssh.Signer, c Chain) error {
 		return nil
 	case err != nil:
 		return err
-	case held.None():
+	}
+	return FollowFrom(s, c, held)
+}
+
+// FollowFrom is [FollowChain] after its first call, for a caller that already holds the answer, such as a recovery. It
+// returns nil at once for a helper that holds neither a baseline nor an anchor.
+func FollowFrom(s ssh.Signer, c Chain, held Held) error {
+	if held.None() {
 		return nil
 	}
-	w := chainWalk{Chain: c, s: s}
-	if err := w.toHead(held); err != nil {
+	w := chainWalk{Chain: c, s: s, held: held}
+	if err := w.toHead(); err != nil {
 		return err
 	}
 	return w.sendBases()
 }
 
-// chainWalk is 1 run of [FollowChain]. It keeps the hash of each version from the head down to the lowest that it has
-// read, and no document.
+// chainWalk is 1 run of [FollowChain]. It keeps the helper's first answer, the hash of each version from the head down to
+// the lowest that it has read, and no document.
 type chainWalk struct {
 	Chain
 	s      ssh.Signer
+	held   Held
 	hashes []string
 	below  string
 }
@@ -154,13 +162,17 @@ func selfAnchor(p policydoc.Parsed) policydoc.Anchor {
 	return a
 }
 
-func (w *chainWalk) toHead(held Held) error {
+// toHead sends the policies from what the helper holds up to the head, until the helper's answer names the head. A recovery
+// baseline that the chain does not hold is stopped before anything is sent.
+func (w *chainWalk) toHead() error {
+	held := w.held
 	switch {
 	case held.Version > w.Head && held.Anchor:
 		return fmt.Errorf("%w: the device token that it read names version %d, and this device followed the chain to version %d. Run the command again once the coordination service serves version %d", ErrHelperAhead, held.Version, w.Head, held.Version)
+	case held.Version > w.Head && held.Recovery:
+		return &HeldError{held, fmt.Errorf("%w: it holds a recovery publish at version %d, and this device followed the chain to version %d", ErrRecoveryNotOnChain, held.Version, w.Head)}
 	case held.Version > w.Head:
-		return fmt.Errorf("%w: it holds version %d, and this device followed the chain to version %d. If another device published version %d, run the command again, which follows it first. If the helper signed version %d and nobody published it, such as when its change was cancelled, a rerun won't help: once another device's version %d is the head, tilism moves a signer that follows the chain onto it, and until then only a signer that keeps no baseline can sign a new version %d",
-			ErrHelperAhead, held.Version, w.Head, held.Version, held.Version, held.Version, held.Version)
+		return &HeldError{held, fmt.Errorf("%w: it holds version %d, and this device followed the chain to version %d", ErrHelperAhead, held.Version, w.Head)}
 	}
 	hash, err := w.hash(held.Version)
 	if err != nil {
@@ -172,13 +184,17 @@ func (w *chainWalk) toHead(held Held) error {
 		// The chain's document there links to the head whatever checks of a first document it would fail, so it is the
 		// owner's, and the anchor is not.
 		return fmt.Errorf("%w: the device token that the helper read names version %d with another hash than the chain's document at that version, which links to the head that this device verified. The owner carried the token's hash into the helper, so no rerun brings it onto this chain", ErrOffChain, held.Version)
-	case onChain && !held.Anchor && held.Version == w.Head:
+	case held.Recovery && !onChain:
+		return &HeldError{held, fmt.Errorf("%w: it holds a recovery publish at version %d with another hash than the chain's document at that version", ErrRecoveryNotOnChain, held.Version)}
+	}
+	// A policy baseline on the chain has the walk start after it. An anchor's own document, and the chain's document at a
+	// recovery baseline or at a baseline that is not on the chain, are sent for the helper to take.
+	holdsIt := onChain && !held.Anchor && !held.Recovery
+	if holdsIt && held.Version == w.Head {
 		return nil
 	}
-	// An anchor's own document is sent, for the helper to take it, and so is the chain's document at a baseline that is
-	// not on the chain, for the helper to take it in place of its own. Otherwise the walk starts after the baseline.
 	from := held.Version
-	if onChain && !held.Anchor {
+	if holdsIt {
 		from++
 	}
 	return w.sendPolicies(from)
@@ -215,14 +231,21 @@ func (w *chainWalk) sendPolicies(from uint64) error {
 }
 
 // send sends req, which holds the chain's documents from version first to version last, and holds the answer to naming
-// last and its hash, so that a walk always moves forward. A refusal that names a fork at a version of req is terminal,
-// because each is a document that this device verified, and any other refusal is returned as it is.
+// last and its hash as a policy, so that a walk always moves forward. A refusal that names a fork at a version of req is
+// [ErrOffChain], or a [HeldError] when it names the version, 2 or above, of the helper's first `policy` answer, as is an
+// unconfirmed recovery. Any other refusal is returned as it is.
 func (w *chainWalk) send(req FollowRequest, first, last uint64) error {
 	h, err := Follow(w.s, req)
 	var fork forkError
 	switch {
 	case errors.As(err, &fork) && fork.version >= first && fork.version <= last:
-		return fmt.Errorf("%w: the helper holds another document as version %d than the one that this device verified and sent, and refused that one as a fork: %w", ErrOffChain, fork.version, err)
+		off := fmt.Errorf("%w: the helper holds another document as version %d than the one that this device verified and sent, and refused that one as a fork: %w", ErrOffChain, fork.version, err)
+		if fork.version == w.held.Version && fork.version >= 2 && !w.held.Anchor && !w.held.Recovery {
+			return &HeldError{w.held, off}
+		}
+		return off
+	case errors.Is(err, ErrRecoveryNotOnChain):
+		return &HeldError{w.held, err}
 	case err != nil:
 		return err
 	}
@@ -230,7 +253,7 @@ func (w *chainWalk) send(req FollowRequest, first, last uint64) error {
 	if err != nil {
 		return err
 	}
-	if h.Anchor || h.Version != last || h.Hash != want {
+	if !h.isPolicy(last, want) {
 		return fmt.Errorf("%w: follow was sent the chain up to version %d and answered with %s", ErrHelperOutput, last, h)
 	}
 	return nil
@@ -246,7 +269,7 @@ func (w *chainWalk) sendBases() error {
 			return nil
 		}
 		held, err := Follow(w.s, req)
-		if err == nil && (held.Anchor || held.Version != w.Head || held.Hash != w.HeadHash) {
+		if err == nil && !held.isPolicy(w.Head, w.HeadHash) {
 			err = fmt.Errorf("%w: follow was sent the bases at the head, version %d, and answered with %s", ErrHelperOutput, w.Head, held)
 		}
 		req, size = FollowRequest{}, 0

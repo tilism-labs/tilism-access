@@ -42,17 +42,23 @@ const (
 	FaultFollowGarbage   = "follow-garbage"
 	FaultFollowStill     = "follow-still"
 	FaultFollowBasesNone = "follow-bases-none"
-	// FaultFollowNoVerdict makes `follow` refuse its first policy entry with `CannotVerify`, FaultFollowBare refuses it
-	// with no reason, and FaultFollowForkAt1 refuses it as a fork at version 1. Each stores nothing, and answers a
-	// request with no entries as it would with no fault.
-	FaultFollowNoVerdict = "follow-no-verdict"
-	FaultFollowBare      = "follow-bare"
-	FaultFollowForkAt1   = "follow-fork-at-1"
+	// FaultFollowNoVerdict makes `follow` refuse its first policy entry with `CannotVerify`; FaultFollowBare refuses it
+	// with no reason, FaultFollowForkAt1 as a fork at version 1, FaultFollowForkAtFirst as a fork at its own version, and
+	// FaultFollowUnconfirmed as `unconfirmed recovery at` its version. Each stores nothing, and answers a request with no
+	// entries as it would with no fault.
+	FaultFollowNoVerdict   = "follow-no-verdict"
+	FaultFollowBare        = "follow-bare"
+	FaultFollowForkAt1     = "follow-fork-at-1"
+	FaultFollowForkAtFirst = "follow-fork-at-first"
+	FaultFollowUnconfirmed = "follow-unconfirmed"
 )
 
 const (
 	followCmd     = "follow"
 	FollowRefused = "refusing to follow"
+	// unconfirmedReason starts the reason of the refusal for an unmatched recovery baseline, which the baseline's version
+	// follows. It names no fork.
+	unconfirmedReason = "unconfirmed recovery at "
 
 	followPolicies = 64
 	followGrants   = 1024
@@ -63,10 +69,13 @@ const (
 	beforeFile      = "baseline.before"
 	signedFile      = "baseline.signed"
 	matchedFile     = "baseline.matched"
-	basesFile       = "bases"
-	crossedFile     = "crossed"
-	lostFile        = "lost"
-	shownFile       = "shown"
+	// unmatchedFile is there while the baseline is a recovery publish that no `follow` entry has matched yet, which `follow`
+	// answers as `recovery`.
+	unmatchedFile = "baseline.unmatched"
+	basesFile     = "bases"
+	crossedFile   = "crossed"
+	lostFile      = "lost"
+	shownFile     = "shown"
 )
 
 type followEntry struct {
@@ -76,6 +85,14 @@ type followEntry struct {
 }
 
 func (e followEntry) signed() policydoc.Signed { return policydoc.Signed{Doc: e.doc, Sigs: e.sigs} }
+
+func (e followEntry) version() string {
+	d, err := policydoc.ParseDraft(e.doc)
+	if err != nil {
+		return "?"
+	}
+	return strconv.FormatUint(d.DraftDoc().Version, 10)
+}
 
 type errRefused struct{ reason string }
 
@@ -135,15 +152,15 @@ func refusedByFault(fault string, policies []followEntry) (string, bool) {
 	}
 	switch fault {
 	case FaultFollowNoVerdict:
-		version := "?"
-		if d, err := policydoc.ParseDraft(policies[0].doc); err == nil {
-			version = strconv.FormatUint(d.DraftDoc().Version, 10)
-		}
-		return FollowRefused + ": policy version " + version + ": CannotVerify: the second check gave no verdict", true
+		return FollowRefused + ": policy version " + policies[0].version() + ": CannotVerify: the second check gave no verdict", true
 	case FaultFollowBare:
 		return FollowRefused, true
 	case FaultFollowForkAt1:
 		return FollowRefused + ": fork at 1, where the entry is another document than the baseline", true
+	case FaultFollowForkAtFirst:
+		return FollowRefused + ": fork at " + policies[0].version() + ", where the entry is another document than the baseline", true
+	case FaultFollowUnconfirmed:
+		return FollowRefused + ": " + unconfirmedReason + policies[0].version(), true
 	}
 	return "", false
 }
@@ -278,14 +295,19 @@ func (s state) follow(ctx context.Context, policies, grants []followEntry) (stri
 	return s.answerLine(b, nil)
 }
 
-// answerLine is the answer line for b, the baseline after the call: `policy none` when there is none, and `anchor` while
-// the helper holds an anchor and no baseline.
+// answerLine is the answer line for b, the baseline after the call: `policy none` when there is none, `recovery` for an
+// unmatched recovery publish, and `anchor` while the helper holds an anchor and no baseline.
 func (s state) answerLine(b baseline, err error) (string, error) {
 	switch {
 	case err != nil:
 		return "", err
 	case b.raw != nil:
-		return fmt.Sprintf("policy %d %s", b.doc.Version, b.hash), nil
+		unmatched, err := s.exists(unmatchedFile)
+		word := "policy"
+		if unmatched {
+			word = "recovery"
+		}
+		return fmt.Sprintf("%s %d %s", word, b.doc.Version, b.hash), err
 	}
 	anchor, err := s.read(anchorFile)
 	if err != nil || anchor == "" {
@@ -320,22 +342,31 @@ func (s state) takeAnchor(policies []followEntry) (baseline, []followEntry, erro
 	return b, policies[1:], nil
 }
 
-// followPolicies walks b forward through policies and stores each version that passes as the baseline before it reads
-// the next. moved is that the baseline moved.
+// followPolicies walks b forward through policies and stores each version that passes as the baseline before it reads the
+// next. While b is a recovery baseline that no entry has matched, only an entry with its own bytes passes, and every
+// other entry at or above its version is refused.
 func (s state) followPolicies(ctx context.Context, v sigdoc.Verifier, b baseline, policies []followEntry) (moved bool, _ baseline, err error) {
+	unmatched, err := s.exists(unmatchedFile)
+	if err != nil {
+		return false, b, err
+	}
 	for _, e := range policies {
 		d, err := policydoc.ParseDraft(e.doc)
 		if err != nil {
 			return moved, b, refuse("an entry after version %d is no policy: %v", b.doc.Version, err)
 		}
 		version := d.DraftDoc().Version
+		own := version == b.doc.Version && policydoc.Hash(e.doc) == b.hash
 		switch {
 		case version < b.doc.Version:
 			continue
-		case version == b.doc.Version && policydoc.Hash(e.doc) == b.hash:
-			if err := s.write(matchedFile, "matched"); err != nil {
+		case unmatched && !own:
+			return moved, b, refuse("%s%d", unconfirmedReason, b.doc.Version)
+		case own:
+			if err := errors.Join(s.write(matchedFile, "matched"), s.remove(unmatchedFile)); err != nil {
 				return moved, b, err
 			}
+			unmatched = false
 			continue
 		case version == b.doc.Version:
 			if b, err = s.loseRace(ctx, v, b, e); err != nil {
@@ -444,9 +475,17 @@ func Shown(stateDir string) ([]string, error) {
 	return strings.Split(text, "\n"), nil
 }
 
-// pairFollows checks that the policy is the version after the baseline b and names it as `previous`. A refusal names
-// the baseline's version, so that the owner sees which versions the helper has not followed.
-func pairFollows(b baseline, policy []byte) error {
+// pairFollows signs nothing while b is an unmatched recovery baseline, and otherwise holds the policy to be the version
+// after b naming it as `previous`. A refusal names the baseline's version, so that the owner sees which versions the
+// helper has not followed.
+func (s state) pairFollows(b baseline, policy []byte) error {
+	unmatched, err := s.exists(unmatchedFile)
+	if err != nil {
+		return err
+	}
+	if unmatched {
+		return fmt.Errorf("unconfirmed baseline: the helper holds the recovery publish at version %d, which no follow entry has matched", b.doc.Version)
+	}
 	next, err := baselineOf(policy)
 	if err != nil {
 		return err
@@ -634,6 +673,22 @@ func HoldBaseline(stateDir string, policy []byte) error {
 
 func (s state) holdSigned(policy []byte) error {
 	return errors.Join(s.write(baselineFile, signedBaseline), s.write(baselineDocFile, string(policy)), s.write(signedFile, "signed"))
+}
+
+// HoldRecoveryBaseline stores policy in the state directory stateDir as the unmatched recovery baseline that
+// `sign-recovery-publish` would store, which `follow` answers as `recovery` until an entry matches it.
+func HoldRecoveryBaseline(stateDir string, policy []byte) error {
+	if err := state(stateDir).holdRecovery(policy); err != nil {
+		return fmt.Errorf("signertest: %w", err)
+	}
+	return nil
+}
+
+// holdRecovery stores policy as an unmatched recovery baseline, which the helper did not sign in a `sign-publish`, so
+// no entry replaces it as a lost race.
+func (s state) holdRecovery(policy []byte) error {
+	return errors.Join(s.write(baselineFile, recoveryBaseline), s.write(baselineDocFile, string(policy)), s.write(unmatchedFile, "unmatched"),
+		s.remove(beforeFile), s.remove(signedFile), s.remove(matchedFile), s.remove(basesFile))
 }
 
 // Baseline is the version and the hash of the baseline that the helper with the state directory stateDir holds, or 0 and

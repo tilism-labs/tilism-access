@@ -43,6 +43,8 @@ var signerCorpusIDs = []string{
 	"sign-move-publish-refuse-signer-not-old",
 	"sign-move-publish-refuse-version-1",
 	"sign-publish-accept-bundle-host-key",
+	"sign-publish-accept-carry-headline-dropped-carried-entry",
+	"sign-publish-accept-carry-headline-kept-narrowed-tenant-entry",
 	"sign-publish-accept-carry-listed-record-entry-and-retire-pairs",
 	"sign-publish-accept-carry-server-pair-for-listed-entry",
 	"sign-publish-refuse-bundle-not-tied",
@@ -93,6 +95,8 @@ var signerCorpusIDs = []string{
 // carryCorpusIDs are the cases that carry a dropped key's entries and record pairs after the host-key pairs, which Publish
 // does not frame yet. A case not listed here is run, so a new carry case fails until it is listed or framed.
 var carryCorpusIDs = []string{
+	"sign-publish-accept-carry-headline-dropped-carried-entry",
+	"sign-publish-accept-carry-headline-kept-narrowed-tenant-entry",
 	"sign-publish-accept-carry-listed-record-entry-and-retire-pairs",
 	"sign-publish-accept-carry-server-pair-for-listed-entry",
 	"sign-publish-refuse-carry-entry-after-record-pair",
@@ -103,18 +107,6 @@ var carryCorpusIDs = []string{
 	"sign-publish-refuse-carry-record-bad-trusted-signature",
 	"sign-publish-refuse-carry-record-pair-at-threshold-2",
 	"sign-publish-refuse-carry-tenant-pair-base-missing",
-}
-
-// recoveryCorpusIDs are the cases of sign-recovery-publish, which this package does not call yet. A case that is not
-// listed here is run, so a new recovery case fails until it is listed or implemented.
-var recoveryCorpusIDs = []string{
-	"sign-recovery-publish-accept-recovery-key-signs",
-	"sign-recovery-publish-refuse-admin-threshold-2",
-	"sign-recovery-publish-refuse-helper-key-not-admin",
-	"sign-recovery-publish-refuse-helper-key-recovery",
-	"sign-recovery-publish-refuse-key-list-not-the-policys",
-	"sign-recovery-publish-refuse-no-recovery-key-signer",
-	"sign-recovery-publish-refuse-version-1",
 }
 
 // moveCorpusIDs are the cases of sign-move-publish, which this package does not call yet. A case that is not listed here is
@@ -187,6 +179,16 @@ func publishOfStdin(t *testing.T, stdin []byte) Publish {
 	return p
 }
 
+func recoveryOfStdin(t *testing.T, stdin []byte) (p Publish, sigs [][]byte) {
+	t.Helper()
+	chunks := chunksOf(t, stdin)
+	if len(chunks) != pairChunks+1 {
+		t.Fatalf("%d chunks, and a recovery request has the pair and a chunk of signatures", len(chunks))
+	}
+	pair := pairsOf(t, chunks[:pairChunks])
+	return Publish{Policy: pair[0], KeyList: pair[1]}, chunksOf(t, chunks[pairChunks])
+}
+
 func hostCertsOfStdin(t *testing.T, stdin []byte) (nonce []byte, expiry int64, p Publish, tbs [][]byte) {
 	t.Helper()
 	chunks := chunksOf(t, stdin)
@@ -250,6 +252,10 @@ func goVerdict(t *testing.T, c testvectors.SignerCase) error {
 		p := publishOfStdin(t, stdin)
 		holdFraming(t, stdin, p.Stdin())
 		return checkPublish(p, argv[0] == firstPublishCmd)
+	case argv[0] == recoveryPublishCmd:
+		p, sigs := recoveryOfStdin(t, stdin)
+		holdFraming(t, stdin, recoveryStdin(p, sigs))
+		return checkRecovery(p, sigs)
 	case argv[0] == hostCertsCmd:
 		nonce, expiry, p, tbs := hostCertsOfStdin(t, stdin)
 		holdFraming(t, stdin, p.HostCertsStdin(nonce, expiry, tbs))
@@ -317,9 +323,6 @@ func TestTheSignerCorpusHoldsGoToTheVerdictOfEachCase(t *testing.T) {
 		t.Run(c.ID, func(t *testing.T) {
 			if slices.Contains(carryCorpusIDs, c.ID) {
 				t.Skip("the framing of entries and record pairs is not built here yet, which access#901 (F-9 lane 3) builds and which retires this skip")
-			}
-			if slices.Contains(recoveryCorpusIDs, c.ID) {
-				t.Skip("sign-recovery-publish is not called here yet, which access#1114's implementation in internal/signer builds and which retires this skip")
 			}
 			if slices.Contains(moveCorpusIDs, c.ID) {
 				t.Skip("sign-move-publish is not called here yet, which the CLI half of access#1128 builds and which retires this skip")

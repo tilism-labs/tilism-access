@@ -41,17 +41,19 @@ const (
 	noPin         = "no pin on this device"
 )
 
-// Status is what `tilism status` shows an owner. Info needs no look; Expired, "" for a head that has not lapsed, and Notes
-// come before the servers, Expired first, and each needs a look. Servers has 1 line for each server that was asked for, in the
-// order of their names.
+// Status is what `tilism status` shows an owner. Info needs no look; Expired, "" for a head that has not lapsed, and Notes come
+// before the servers, Expired first, and each needs a look. Servers has 1 line for each server that was asked for, in the order
+// of their names.
 type Status struct {
-	Info    []string
-	Expired string
-	Notes   []string
-	Servers []ServerLine
-	At      time.Time
-	Head    *Head
-	Kept    *KeptChange
+	Info      []string
+	Expired   string
+	Notes     []string
+	Servers   []ServerLine
+	At        time.Time
+	Account   keys.Account
+	Head      *Head
+	Unlearned *Unlearned
+	Kept      *KeptChange
 }
 
 // Clean reports whether nothing in s needs a look, which is the only status that exits 0.
@@ -115,8 +117,9 @@ func (p Publisher) Status(ctx context.Context, ask StatusAsk) (Status, error) {
 		return Status{}, err
 	}
 	now := p.Admin.Now()
-	var st Status
+	st := Status{At: now}
 	var f statusRead
+	var noHead bool
 	err = p.Admin.LockedState(func(paths localstate.Paths, s *keys.State) error {
 		if ask.Kept {
 			var err error
@@ -124,23 +127,26 @@ func (p Publisher) Status(ctx context.Context, ask StatusAsk) (Status, error) {
 				return err
 			}
 		}
-		switch later, err := laterState(*s); {
-		case err != nil:
+		later, err := laterState(*s)
+		if err != nil {
 			return err
-		case !later:
-			return nil
 		}
-		var err error
+		if st.Account, err = keys.AccountOf(s.Tenant, s.CoordinatorURL, s.CoordinatorPin); err != nil {
+			return err
+		}
+		if noHead = !later; noHead {
+			return p.statusFirst(ctx, paths, s, &st)
+		}
 		f, st.Notes, err = p.followForStatus(ctx, paths, s, asked)
 		return err
 	})
-	switch {
-	case err != nil:
+	if err != nil {
 		return Status{}, err
-	case f.service == nil:
-		return Status{Info: []string{noPolicyYet}, At: now, Kept: st.Kept}, nil
 	}
-	st.At, st.Expired = now, f.expired
+	if noHead {
+		return st, nil
+	}
+	st.Expired = f.expired
 	if ask.StopAtLapse && f.expired != "" {
 		return st, nil
 	}

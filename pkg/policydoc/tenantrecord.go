@@ -47,6 +47,24 @@ func RecordKeys(d Doc, namespace string) ([]ssh.PublicKey, bool) {
 	return bundle.NamespaceKeys(roleKeys(d), namespace)
 }
 
+// SignersOfRole is the keys of keys that are keys of role in d's projection, in ascending order of key blob and each
+// once, however keys repeats them. A role that d lacks has none.
+func SignersOfRole(d Doc, role string, keys []ssh.PublicKey) []ssh.PublicKey {
+	signed := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		if k != nil { // a nil key is no signature, and bundle's blob of it matches no key either
+			signed[string(k.Marshal())] = true
+		}
+	}
+	var out []ssh.PublicKey
+	for _, k := range bundle.RoleKeys(roleKeys(d), role) {
+		if signed[string(k.Marshal())] {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
 // Revoke returns what the active entries of recs, which [CheckPolicyRecord] accepted, revoke on server, as on a host of that
 // server. now is the caller's high-water mark of the time, never a wall clock that may run ahead, which would end entries
 // early. The projection holds no accounts, so a host still needs admin_threshold for entries on its admin principals and

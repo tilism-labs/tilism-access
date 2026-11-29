@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"io"
 	"path/filepath"
 	"time"
 
@@ -46,7 +47,7 @@ var (
 	ErrOpenInvite = errors.New("an invite for that agent is open, and you chose to keep it")
 	// ErrOtherOpenInvite is a tenant that holds more than 1 open invite for the agent's name, or none that is the 1 this run
 	// approves, so this device can't tell which invite the owner means. The pairing code was not asked for.
-	ErrOtherOpenInvite = errors.New("the coordination service does not list exactly 1 open invite for that agent, the one that this run approves, so this device can't tell which agent the code is for. Run tilism agent add again, answer y to cancel the open invites, and give the agent the new token")
+	ErrOtherOpenInvite = errors.New("the coordination service does not list exactly 1 open invite for that name, the one that this run approves")
 	// ErrNoOpenInvite is `agent approve` for a name that the tenant holds no open invite for, so there is nothing to approve.
 	ErrNoOpenInvite = errors.New("the coordination service lists no open invite")
 	// ErrOpenInvites is `agent approve` for a name that the tenant holds more than 1 open invite for, so this device can't tell
@@ -60,16 +61,93 @@ var (
 	// code and this device approves nothing ([Approval.firstRevealIs]).
 	errOtherDeviceFirst = errors.New("another device of yours revealed first")
 
-	errNoInvitePolicy = errors.New("this device follows no published policy, and an invite names an agent that your policy will hold. Run tilism publish first")
+	// ErrStillWaiting is a wait for the join that reached the bound that its caller gave before the invite joined or ended, so
+	// the invite is as open as it was and the caller may wait again.
+	ErrStillWaiting = errors.New("the invite has not joined yet")
 )
 
-// Approval is the owner's approval of 1 open invite for an agent, from the wait for its join to the publish that adds the
-// agent's key. The caller defers [Approval.Close], and it is not safe for use by 2 goroutines.
+// MismatchError is a well-formed code that differs from the expected one, which [Approval.Check] has counted. It is
+// [join.ErrMismatch] with the tries left before this device cancels the invite, above 0 because the code that takes the last
+// try is the cancel and not this.
+type MismatchError struct{ TriesLeft int }
+
+func (*MismatchError) Error() string { return join.ErrMismatch.Error() }
+
+func (*MismatchError) Unwrap() error { return join.ErrMismatch }
+
+type flowRules struct {
+	valid func(name string) error
+	// taken reads this device's own files under paths, before the head is followed, and is nil for a flow that keeps no file
+	// by name.
+	taken func(paths localstate.Paths, name string) error
+	// held reads the followed head, which another device may have published into after those files were last written. It is
+	// nil for a flow whose run makes no invite.
+	held func(head policydoc.Parsed, name string) error
+	// helperSealKey asks a signer helper that holds this device's seal key whether it still answers the head's seal key, before
+	// the run touches any invite. It is nil for a flow that asks only before each `open-seal`.
+	helperSealKey func(ctx context.Context, admin keys.Admin, s keys.State, head policydoc.Parsed) error
+	// fits holds a join to the head that verified it, and again to each newer head that the run follows, so that the head that
+	// the code binds is one that the join's keys were checked against. A join that it refuses reveals nothing.
+	fits func(head policydoc.Parsed, joined *join.Joined) error
+	// beforeReveal is a refusal of the reveal itself, from the head and owner state that the run holds, so that no caller
+	// sends a reveal that this flow's publish could not follow. It is nil for a flow with none.
+	beforeReveal func(head policydoc.Parsed, s keys.State) error
+	expect       func(joined *join.Joined, device string, nonce []byte, head policydoc.Parsed) (*join.Expected, error)
+	words        flowWords
+}
+
+// flowWords is what a flow's refusals say about the flow: who joins and the commands of the owner's next step. A command is
+// written without the name that it runs for, and a function of the name has the name in the middle.
+type flowWords struct {
+	party    string
+	add      string
+	approve  string
+	revoke   string
+	noPolicy string
+	// cancel is the command that the owner may run, as a function of the shell-quoted name, that cancels the open invite of a
+	// name, which a wait that finds the invite cancelled names as a cause.
+	cancel                func(name string) string
+	cancelOne, cancelEach func(name string) string
+}
+
+func (w flowWords) otherOpenInvite(name string) error {
+	return flowError{kind: ErrOtherOpenInvite, text: fmt.Sprintf("the coordination service does not list exactly 1 open invite for that %[1]s, the one that this run approves, so this device can't tell which %[1]s the code is for. Run %[2]s, and give the %[1]s the new token", w.party, w.cancelEach(name))}
+}
+
+// flowError is a refusal whose text is its flow's own, and that is still its kind for [errors.Is].
+type flowError struct {
+	kind error
+	text string
+}
+
+func (e flowError) Error() string { return e.text }
+
+func (e flowError) Unwrap() error { return e.kind }
+
+var agentRules = flowRules{valid: validAgentName, taken: refuseTakenName, held: refuseHeldName, helperSealKey: checkHelperSealKey, expect: expectAgent, words: agentFlowWords}
+
+var agentFlowWords = flowWords{
+	party:    "agent",
+	add:      "tilism agent add",
+	approve:  "tilism agent approve",
+	revoke:   "tilism agent revoke",
+	noPolicy: "an invite names an agent that your policy will hold",
+	cancel:   func(name string) string { return "tilism agent add " + name },
+	cancelOne: func(name string) string {
+		return "tilism agent add " + name + " again, answer y to cancel it"
+	},
+	cancelEach: func(string) string { return "tilism agent add again, answer y to cancel the open invites" },
+}
+
+// Approval is the owner's approval of 1 open invite for an agent, from the wait for its join to the publish that adds the agent's
+// key. A caller takes [Approval.WaitJoined], [Approval.Admit], [Approval.Open], [Approval.Reveal] and [Approval.Check] one at a
+// time, in that order, and defers [Approval.Close]. It is not safe for use by 2 goroutines.
 type Approval struct {
 	p     Publisher
 	paths localstate.Paths
 	state keys.State
 	sess  inviteSession
+	rules flowRules
 	name  string
 	id    string
 	want  join.Want
@@ -81,8 +159,9 @@ type Approval struct {
 	in      *bufio.Reader // the owner's answers, read 1 byte at a time so that the question after a question reads its own line
 	ended   bool
 	// cancelOnClose is an end after which no device may approve the invite, which [Approval.Close] cancels with the reason
-	// OWNER: a join that does not verify, a seal that fails its form, and a matched code whose publish the owner declined.
-	// Every other end leaves the invite open, because another run or device of the owner may still approve it.
+	// OWNER: a join that does not verify or that the head does not take, a seal that fails its form, and a matched code
+	// whose publish the owner declined. Every other end leaves the invite open, because another run or device of the owner
+	// may still approve it.
 	cancelOnClose bool
 }
 
@@ -106,7 +185,7 @@ type inviteSession struct {
 // the invite, the 1 touch of the run. After a transport error it sends the same request again, with no second signature and no
 // second seal.
 func (p Publisher) InviteAgent(ctx context.Context, name string) (*InviteRun, error) {
-	a, err := p.newApproval(name, "an invite asks you for the agent's pairing code", "tilism agent add")
+	a, err := p.newAgentApproval(name, "an invite asks you for the agent's pairing code", "tilism agent add")
 	if err != nil {
 		return nil, err
 	}
@@ -134,21 +213,41 @@ func (p Publisher) InviteAgent(ctx context.Context, name string) (*InviteRun, er
 	return r, nil
 }
 
-// newApproval refuses, before anything is read, a name that is no agent's ([UsageError]) and a run with no terminal
-// ([ErrNeedsTerminal]), because the owner is asked for a code.
-func (p Publisher) newApproval(name, why, command string) (*Approval, error) {
-	if !policydoc.ValidAgentName(name) {
-		return nil, &UsageError{fmt.Errorf("%s is not an agent name", canon.Quote([]byte(name)))}
+// newApproval refuses a name that is no name of rules' flow ([UsageError]). It asks for no terminal, because the terminal is
+// a property of the flow's entry points and not of the approval.
+func (p Publisher) newApproval(name string, rules flowRules) (*Approval, error) {
+	if err := rules.valid(name); err != nil {
+		return nil, err
+	}
+	return &Approval{p: p, rules: rules, name: name, in: bufio.NewReader(byteReader{p.Admin.In})}, nil
+}
+
+// newAgentApproval is [Publisher.newApproval] for the agent flow, and also refuses a run with no terminal
+// ([ErrNeedsTerminal]), because the owner types the code at the prompt. It is the 1 place where the agent's entry points ask
+// for the terminal.
+func (p Publisher) newAgentApproval(name, why, command string) (*Approval, error) {
+	a, err := p.newApproval(name, agentRules)
+	if err != nil {
+		return nil, err
 	}
 	if err := p.needTerminal(why, command+" "+canon.ShellWord(name)); err != nil {
 		return nil, err
 	}
-	return &Approval{p: p, name: name, in: bufio.NewReader(byteReader{p.Admin.In})}, nil
+	return a, nil
 }
 
-// open runs under the owner lock before any invite is read: it refuses a device with no published policy or a policy.yaml or
-// head that has the agent already, and checks this device's seal key ([keys.Admin.CheckHelperSealKey]). The check comes
-// before any invite is touched, because a device that can't open its own entry of a seal makes and approves no invite.
+// validAgentName is the agent flow's check of a name: a name that is no agent's is a [UsageError].
+func validAgentName(name string) error {
+	if !policydoc.ValidAgentName(name) {
+		return &UsageError{fmt.Errorf("%s is not an agent name", canon.Quote([]byte(name)))}
+	}
+	return nil
+}
+
+// open runs under the owner lock before any invite is read: it refuses a device with no published policy or a name that the
+// flow's files or the head hold already, and checks this device's seal key ([flowRules.helperSealKey]). The check comes before
+// any invite is touched, because a device that can't open its own entry of a seal makes and approves no invite. A flow with a
+// nil rule for a step skips it.
 func (a *Approval) open(ctx context.Context, paths localstate.Paths, s *keys.State) error {
 	service, err := s.Service()
 	if err != nil {
@@ -158,11 +257,13 @@ func (a *Approval) open(ctx context.Context, paths localstate.Paths, s *keys.Sta
 	case err != nil:
 		return err
 	case !later:
-		return errNoInvitePolicy
+		return fmt.Errorf("this device follows no published policy, and %s. Run tilism publish first", a.rules.words.noPolicy)
 	}
 	a.paths = paths
-	if err := a.refuseTakenName(); err != nil {
-		return err
+	if a.rules.taken != nil {
+		if err := a.rules.taken(paths, a.name); err != nil {
+			return err
+		}
 	}
 	read, err := a.p.Admin.OpenReadKey(ctx, paths.Owner, *s)
 	if err != nil {
@@ -171,24 +272,28 @@ func (a *Approval) open(ctx context.Context, paths localstate.Paths, s *keys.Sta
 	if a.head, a.v, err = a.p.FollowHead(ctx, paths, service, s, read.Read); err != nil {
 		return err
 	}
-	// policy.yaml is this device's file and nothing follows a head into it, so another device's publish of the agent is
+	// policy.yaml is this device's file and nothing follows a head into it, so another device's publish of the name is
 	// seen only here, before the service's listing is asked about the name.
-	if _, held := a.head.Doc().Agents.Get(a.name); held {
-		return fmt.Errorf("the policy that this device follows holds that agent already, so nothing was signed or asked: %w", a.agentExists())
+	if a.rules.held != nil {
+		if err := a.rules.held(a.head, a.name); err != nil {
+			return err
+		}
 	}
-	if _, err := a.p.Admin.CheckHelperSealKey(ctx, *s, a.head.Doc()); err != nil {
-		return err
+	if a.rules.helperSealKey != nil {
+		if err := a.rules.helperSealKey(ctx, a.p.Admin, *s, a.head); err != nil {
+			return err
+		}
 	}
 	a.state = *s
 	a.sess = inviteSession{service: service, tenant: s.Tenant, read: read.Read, call: read.Call}
 	return nil
 }
 
-// openApproval refuses what [Publisher.newApproval] and [Approval.open] refuse, and then a tenant that does not list exactly 1
-// open invite for name: none is [ErrNoOpenInvite], and more than 1 is [ErrOpenInvites]. Nothing of the invite is trusted: its
-// join is verified under this device's own head and tenant.
+// openApproval refuses what [Publisher.newAgentApproval] and [Approval.open] refuse, and then a tenant that does not list exactly 1
+// open invite for name: none is [ErrNoOpenInvite], and more than 1 is [ErrOpenInvites]. Nothing of the invite is trusted: its join is
+// verified under this device's own head and tenant.
 func (p Publisher) openApproval(ctx context.Context, name string) (*Approval, error) {
-	a, err := p.newApproval(name, "approving an invite asks you for the agent's pairing code", "tilism agent approve")
+	a, err := p.newAgentApproval(name, "approving an invite asks you for the agent's pairing code", "tilism agent approve")
 	if err != nil {
 		return nil, err
 	}
@@ -259,24 +364,43 @@ func (r *InviteRun) begin(ctx context.Context, paths localstate.Paths, s *keys.S
 // refuseTakenName is [policy.ErrAgentExists] for a policy.yaml that has the agent already, decided before any signature
 // so that no touch is wasted on a key that [policy.AddAgent] then refuses. A policy.yaml that can't be read, or that
 // has a finding, is refused too.
-func (r *Approval) refuseTakenName() error {
-	file := filepath.Join(r.paths.Owner, policy.FileName)
+func refuseTakenName(paths localstate.Paths, name string) error {
+	file := filepath.Join(paths.Owner, policy.FileName)
 	data, err := policy.ReadFile(file)
 	if err != nil {
 		return fmt.Errorf("%s could not be read, so nothing was signed: %w", file, err)
 	}
-	taken, err := policy.AgentNamed(data, r.name)
+	taken, err := policy.AgentNamed(data, name)
 	switch {
 	case err != nil:
-		return fmt.Errorf("%s could not be checked for the agent %s, so nothing was signed: %w", file, r.name, err)
+		return fmt.Errorf("%s could not be checked for the agent %s, so nothing was signed: %w", file, name, err)
 	case taken:
-		return r.agentExists()
+		return agentExists(name)
 	}
 	return nil
 }
 
-func (r *Approval) agentExists() error {
-	return fmt.Errorf("%w: %s. Run tilism agent revoke %s first to give it a new key", policy.ErrAgentExists, r.name, r.name)
+func refuseHeldName(head policydoc.Parsed, name string) error {
+	if _, held := head.Doc().Agents.Get(name); held {
+		return fmt.Errorf("the policy that this device follows holds that agent already, so nothing was signed or asked: %w", agentExists(name))
+	}
+	return nil
+}
+
+// checkHelperSealKey is [keys.Admin.CheckHelperSealKey] as the agent flow's [flowRules.helperSealKey]: a device that can't
+// open its own entry of a seal is refused before the invite is read.
+func checkHelperSealKey(ctx context.Context, admin keys.Admin, s keys.State, head policydoc.Parsed) error {
+	_, err := admin.CheckHelperSealKey(ctx, s, head.Doc())
+	return err
+}
+
+// expectAgent is the agent flow's code, which is bound to the agent's key and to no head ([join.Joined.Expect]).
+func expectAgent(joined *join.Joined, device string, nonce []byte, _ policydoc.Parsed) (*join.Expected, error) {
+	return joined.Expect(device, nonce)
+}
+
+func agentExists(name string) error {
+	return fmt.Errorf("%w: %s. Run tilism agent revoke %s first to give it a new key", policy.ErrAgentExists, name, name)
 }
 
 // settleOpenInvites asks the owner about each open or joined invite for the agent's name and cancels it on a yes, because a
@@ -351,29 +475,61 @@ func (r *InviteRun) Token() join.Token { return r.token }
 // and most other ends leave it open for another run or device to approve. No refusal names the code, which is never shown or
 // written.
 func (r *Approval) AwaitJoin(ctx context.Context) (join.Matched, error) {
-	stored, err := r.waitJoined(ctx)
+	stored, err := r.WaitJoined(ctx, r.expires.Add(waitGrace))
 	if err != nil {
 		return join.Matched{}, err
 	}
-	joined, err := r.verify(ctx, stored)
+	joined, err := r.Admit(ctx, stored)
 	if err != nil {
 		return join.Matched{}, err
+	}
+	opened, err := r.Open(ctx, stored, joined)
+	if err != nil {
+		return join.Matched{}, err
+	}
+	expected, err := r.Reveal(ctx, opened)
+	if err != nil {
+		return join.Matched{}, err
+	}
+	return r.askCode(ctx, expected)
+}
+
+// Admit is steps 2 to 4 of [Approval.AwaitJoin] for the joined invite that [Approval.WaitJoined] returned. It writes only the
+// record of a join that does not verify or that the head does not take, so an error otherwise leaves the pin store as it was and
+// a rerun reads the invite again.
+func (r *Approval) Admit(ctx context.Context, stored *ownerv1.StoredInvite) (*join.Joined, error) {
+	joined, err := r.verify(ctx, stored)
+	if err != nil {
+		return nil, err
 	}
 	rows, err := r.sess.openRows(ctx, r.name)
 	if err != nil {
-		return join.Matched{}, err
+		return nil, err
 	}
 	if len(rows) != 1 || rows[0].GetInviteId() != r.id {
-		return join.Matched{}, ErrOtherOpenInvite
+		return nil, r.rules.words.otherOpenInvite(canon.ShellWord(r.name))
 	}
 	if !r.p.Admin.Now().Before(r.expires) {
-		return join.Matched{}, join.ErrExpired
+		return nil, join.ErrExpired
 	}
-	expected, pins, err := r.reveal(ctx, stored, joined)
-	if err != nil {
-		return join.Matched{}, err
+	if err := r.holdToHead(joined, r.recordedOpening); err != nil {
+		return nil, err
 	}
-	return r.askCode(ctx, expected, pins)
+	return joined, nil
+}
+
+// holdToHead refuses a join that the head that the run holds does not take, keeps it in the invite's record by record, and
+// has [Approval.Close] cancel the invite, because the invite takes 1 join and no device may approve it once this one is
+// refused.
+func (r *Approval) holdToHead(joined *join.Joined, record func(cause error) error) error {
+	if r.rules.fits == nil {
+		return nil
+	}
+	if err := r.rules.fits(r.head, joined); err != nil {
+		r.cancelOnClose = true
+		return record(err)
+	}
+	return nil
 }
 
 // verify is step 2 of [Approval.AwaitJoin] under the head that the run holds. Only a join that does not verify
@@ -385,7 +541,7 @@ func (r *Approval) verify(ctx context.Context, stored *ownerv1.StoredInvite) (*j
 	case errors.Is(err, join.ErrExpired):
 		return nil, err
 	case errors.Is(err, join.ErrUnsealed):
-		return nil, fmt.Errorf("%w. Run tilism agent add %s again, answer y to cancel it, and give the agent the new token", err, canon.ShellWord(r.name))
+		return nil, fmt.Errorf("%w. Run %s", err, r.cancelAndGiveToken())
 	case err != nil:
 		refused := fmt.Errorf("the join that the coordination service served is not one that this device will approve, so nothing was asked: %w", err)
 		if !errors.Is(err, join.ErrBadJoin) {
@@ -398,59 +554,102 @@ func (r *Approval) verify(ctx context.Context, stored *ownerv1.StoredInvite) (*j
 	return joined, nil
 }
 
-// reveal opens this device's entry of the seal, pins the join, sends the reveal, and returns the code that the owner must
-// type and the pins that count the tries. The reveal nonce is cleared when it returns, and it is never written.
-func (r *Approval) reveal(ctx context.Context, stored *ownerv1.StoredInvite, joined *join.Joined) (*join.Expected, *join.Pins, error) {
+// Opened is this device's entry of an invite's seal, opened and pinned, which [Approval.Reveal] takes. The nonce is never
+// written, and no call returns or stores it outside its [Opened], so that clearing the [Opened] clears every copy.
+type Opened struct {
+	pins        *join.Pins
+	joined      *join.Joined
+	device      string
+	sealVersion uint64
+	nonce       []byte
+}
+
+// Forget clears the reveal nonce. It is safe to call twice and on nil.
+func (o *Opened) Forget() {
+	if o != nil {
+		clear(o.nonce)
+		o.nonce = nil
+	}
+}
+
+// Format prints that a seal entry was opened, and never the nonce, in every verb.
+func (o *Opened) Format(f fmt.State, _ rune) {
+	_, _ = io.WriteString(f, "this device's opened entry of the invite's seal (nonce not shown)")
+}
+
+// Open is steps 5 and 6 of [Approval.AwaitJoin] for the join that [Approval.Admit] returned. The pin is written before any
+// reveal can be sent, so a rerun pins the same join again and reads the count that the pin store holds, which at
+// [join.MaxMisses] cancels the invite. The nonce is cleared when Open fails, and held by the returned [Opened] until
+// [Approval.Reveal].
+func (r *Approval) Open(ctx context.Context, stored *ownerv1.StoredInvite, joined *join.Joined) (*Opened, error) {
 	pins, err := join.OpenPins(r.paths.Owner, r.p.Admin.Now())
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	nonce, device, joined, err := r.openOwn(ctx, stored, joined, pins)
+	seal, err := agentdoc.DecodeSeal(joined.Seal())
 	if err != nil {
-		return nil, nil, err
+		r.cancelOnClose = true
+		return nil, r.recorded(pins, fmt.Errorf("the coordination service served the invite with a seal that no tilism makes, so this device reveals nothing and asks for no code: %w", err))
 	}
-	defer clear(nonce)
-	switch err := pins.Pin(r.id, joined.Document(), r.expires); {
+	nonce, device, joined, err := r.openOwn(ctx, stored, joined, pins, seal)
+	if err != nil {
+		return nil, err
+	}
+	opened := &Opened{pins: pins, joined: joined, device: device, sealVersion: seal.Version, nonce: nonce}
+	if err := r.pin(ctx, opened); err != nil {
+		opened.Forget()
+		return nil, err
+	}
+	return opened, nil
+}
+
+func (r *Approval) pin(ctx context.Context, opened *Opened) error {
+	switch err := opened.pins.Pin(r.id, opened.joined.Document(), r.expires); {
 	case errors.Is(err, join.ErrPinned):
-		return nil, nil, r.recorded(pins, fmt.Errorf("%w, so it reveals nothing for the join that the coordination service serves now", err))
+		return r.recorded(opened.pins, fmt.Errorf("%w, so it reveals nothing for the join that the coordination service serves now", err))
 	case err != nil:
-		return nil, nil, err
+		return err
 	}
-	switch misses, err := pins.Misses(r.id); {
+	switch misses, err := opened.pins.Misses(r.id); {
 	case err != nil:
-		return nil, nil, err
+		return err
 	case misses >= join.MaxMisses:
-		return nil, nil, r.cancelAfter(ctx, fmt.Errorf("%w. An earlier run on this device counted %d codes that differed and asks for no more", join.ErrMismatch, join.MaxMisses))
+		return r.cancelAfter(ctx, fmt.Errorf("%w. An earlier run on this device counted %d codes that differed and asks for no more", join.ErrMismatch, join.MaxMisses))
 	}
-	resp, err := coordinator.RevealInvite(ctx, r.sess.service, r.sess.tenant, r.sess.call, r.id, device, nonce)
+	return nil
+}
+
+// Reveal is step 7 of [Approval.AwaitJoin]: it sends this device's reveal and returns the code that the owner must type. The
+// nonce of opened is cleared when Reveal returns, whatever it returns. The reveal is the 1 durable write, so an error after
+// it leaves the reveal stored and the rerun sends it again as a duplicate.
+func (r *Approval) Reveal(ctx context.Context, opened *Opened) (*join.Expected, error) {
+	defer opened.Forget()
+	if r.rules.beforeReveal != nil {
+		if err := r.rules.beforeReveal(r.head, r.state); err != nil {
+			return nil, err
+		}
+	}
+	resp, err := coordinator.RevealInvite(ctx, r.sess.service, r.sess.tenant, r.sess.call, r.id, opened.device, opened.nonce)
 	switch {
 	case coordinator.Unauthenticated(err):
-		return nil, nil, coordinator.RefusedToken("the reveal", "Nothing was asked", err)
+		return nil, coordinator.RefusedToken("the reveal", "Nothing was asked", err)
 	case err != nil:
-		return nil, nil, fmt.Errorf("this device's reveal could not be sent, so nothing was asked: %w", err)
+		return nil, fmt.Errorf("this device's reveal could not be sent, so nothing was asked: %w", err)
 	case resp.GetVerdict() == ownerv1.UploadVerdict_UPLOAD_VERDICT_REFUSED && resp.GetRefusal() == ownerv1.Refusal_REFUSAL_STALE:
-		return nil, nil, errors.New("the coordination service took no reveal, because the invite is no longer joined. Run tilism agent add " + canon.ShellWord(r.name) + " again for a new one if the agent did not join")
+		w := r.rules.words
+		return nil, fmt.Errorf("the coordination service took no reveal, because the invite is no longer joined. Run %s %s again for a new one if the %s did not join", w.add, canon.ShellWord(r.name), w.party)
 	case resp.GetVerdict() == ownerv1.UploadVerdict_UPLOAD_VERDICT_REFUSED:
-		return nil, nil, fmt.Errorf("the coordination service refused this device's reveal (%s), so nothing was asked", resp.GetRefusal())
+		return nil, fmt.Errorf("the coordination service refused this device's reveal (%s), so nothing was asked", resp.GetRefusal())
 	}
-	if err := r.firstRevealIs(ctx, device, joined, pins); err != nil {
-		return nil, nil, err
+	if err := r.firstRevealIs(ctx, opened.device, opened.joined, opened.pins); err != nil {
+		return nil, err
 	}
-	expected, err := joined.Expect(device, nonce)
-	if err != nil {
-		return nil, nil, err
-	}
-	return expected, pins, nil
+	return r.rules.expect(opened.joined, opened.device, opened.nonce, r.head)
 }
 
 // openOwn opens this device's own entry of the seal under the head that the run holds. Seal cancels the invite with the reason MISMATCH and is kept in the invite's record in pins,
 // because neither a typo nor a moved head makes one. Chain follows the head once and opens again, and Chain, Scope and this device's own failures cancel nothing.
-func (r *Approval) openOwn(ctx context.Context, stored *ownerv1.StoredInvite, joined *join.Joined, pins *join.Pins) (nonce []byte, device string, _ *join.Joined, err error) {
-	seal, err := agentdoc.DecodeSeal(joined.Seal())
-	if err != nil {
-		r.cancelOnClose = true
-		return nil, "", nil, r.recorded(pins, fmt.Errorf("the coordination service served the invite with a seal that no tilism makes, so this device reveals nothing and asks for no code: %w", err))
-	}
+func (r *Approval) openOwn(ctx context.Context, stored *ownerv1.StoredInvite, joined *join.Joined, pins *join.Pins, seal agentdoc.Seal) (nonce []byte, device string, _ *join.Joined, err error) {
 	for followed := false; ; followed = true {
 		head := r.head.Doc()
 		if device, err = r.state.InviteDevice(head); err != nil {
@@ -470,8 +669,12 @@ func (r *Approval) openOwn(ctx context.Context, stored *ownerv1.StoredInvite, jo
 			if joined, err = r.verify(ctx, stored); err != nil {
 				return nil, "", nil, err
 			}
+			// The reveal's code binds this head, so the join's keys are held to it before anything is revealed.
+			if err := r.holdToHead(joined, func(cause error) error { return r.recorded(pins, cause) }); err != nil {
+				return nil, "", nil, err
+			}
 		case errors.Is(err, bundle.ErrChain), errors.Is(err, bundle.ErrScope):
-			return nil, "", nil, fmt.Errorf("this device can't open its part of the invite's seal, so it reveals nothing and asks for no code: %w. Approve it on a device that the seal names, or run tilism agent add %s again, answer y to cancel it, and give the agent the new token", err, canon.ShellWord(r.name))
+			return nil, "", nil, fmt.Errorf("this device can't open its part of the invite's seal, so it reveals nothing and asks for no code: %w. Approve it on a device that the seal names, or run %s", err, r.cancelAndGiveToken())
 		default:
 			return nil, "", nil, fmt.Errorf("this device's part of the invite's seal could not be opened, so nothing was asked: %w", err)
 		}
@@ -513,6 +716,7 @@ func (r *Approval) followNewerHead(ctx context.Context) error {
 // the verified invite of joined. A first reveal that misses is one that no device of the head sealed, so it is kept in the
 // invite's record in pins.
 func (r *Approval) firstRevealIs(ctx context.Context, device string, joined *join.Joined, pins *join.Pins) error {
+	w := r.rules.words
 	stored, err := coordinator.OwnerGetInvite(ctx, r.sess.service, r.sess.tenant, r.sess.read, r.id)
 	if err != nil {
 		return fmt.Errorf("the invite could not be read after this device's reveal, so nothing was asked: %w", err)
@@ -526,14 +730,36 @@ func (r *Approval) firstRevealIs(ctx context.Context, device string, joined *joi
 		return nil
 	}
 	if err := joined.Invite().CheckReveal(first.GetDevice(), first.GetReveal()); err != nil {
-		return r.recorded(pins, fmt.Errorf("the coordination service lists first a reveal that no device of yours sealed, so the agent shows no code and nothing was asked: %w. Run tilism agent add %s again, answer y to cancel it, and give the agent the new token", err, canon.ShellWord(r.name)))
+		return r.recorded(pins, fmt.Errorf("the coordination service lists first a reveal that no device of yours sealed, so the %s shows no code and nothing was asked: %w. Run %s", w.party, err, r.cancelAndGiveToken()))
 	}
-	return fmt.Errorf("%w: the agent shows the pairing code of %q, whose reveal came first, so run tilism agent approve %[3]s on %[2]q until %[4]s and not here, or run tilism agent add %[3]s again, answer y to cancel it, and give the agent the new token", errOtherDeviceFirst, first.GetDevice(), canon.ShellWord(r.name), hhmm(r.expires))
+	return fmt.Errorf("%w: the %[2]s shows the pairing code of %[3]q, whose reveal came first, so run %[4]s %[5]s on %[3]q until %[6]s and not here, or run %[7]s", errOtherDeviceFirst, w.party, first.GetDevice(), w.approve, canon.ShellWord(r.name), hhmm(r.expires), r.cancelAndGiveToken())
+}
+
+// Check compares typed, 1 line that the owner typed, with the expected code that [Approval.Reveal] returned. A typo
+// ([agentdoc.ErrTypo]) counts for nothing, and a well-formed code that differs is a [MismatchError] and 1 more miss written to
+// the pin store before Check returns, the [join.MaxMisses]th cancelling the invite. Check never says which code it expects.
+func (r *Approval) Check(ctx context.Context, expected *join.Expected, typed []byte) (join.Matched, error) {
+	m, err := expected.Match(typed, r.p.Admin.Now())
+	if !errors.Is(err, join.ErrMismatch) {
+		return m, err
+	}
+	pins, err := join.OpenPins(r.paths.Owner, r.p.Admin.Now())
+	if err != nil {
+		return join.Matched{}, fmt.Errorf("the code that was typed could not be counted, so nothing was approved: %w", err)
+	}
+	n, err := pins.Miss(r.id)
+	switch {
+	case err != nil:
+		return join.Matched{}, fmt.Errorf("the code that was typed could not be counted, so nothing was approved: %w", err)
+	case n >= join.MaxMisses:
+		return join.Matched{}, r.cancelAfter(ctx, join.ErrMismatch)
+	}
+	return join.Matched{}, &MismatchError{TriesLeft: join.MaxMisses - n}
 }
 
 // askCode asks for the code until the owner types it. A match cancels nothing, and any other end leaves the invite open, a
 // decline in the helper's own window included, because that comes back as a helper error that a failure also gives.
-func (r *Approval) askCode(ctx context.Context, expected *join.Expected, pins *join.Pins) (join.Matched, error) {
+func (r *Approval) askCode(ctx context.Context, expected *join.Expected) (join.Matched, error) {
 	defer expected.Forget()
 	for {
 		if !r.p.Admin.Now().Before(r.expires) {
@@ -544,19 +770,13 @@ func (r *Approval) askCode(ctx context.Context, expected *join.Expected, pins *j
 		if err != nil {
 			return join.Matched{}, err
 		}
-		m, err := expected.Match(typed, r.p.Admin.Now())
+		m, err := r.Check(ctx, expected, typed)
+		var miss *MismatchError
 		switch {
 		case errors.Is(err, agentdoc.ErrTypo):
 			say(r.p.Admin.Err, "That is not a pairing code, which is 8 letters and digits with a hyphen in the middle or none. It is not counted, so type it again.\n")
-		case errors.Is(err, join.ErrMismatch):
-			n, err := pins.Miss(r.id)
-			switch {
-			case err != nil:
-				return join.Matched{}, fmt.Errorf("the code that was typed could not be counted, so nothing was approved: %w", err)
-			case n >= join.MaxMisses:
-				return join.Matched{}, r.cancelAfter(ctx, join.ErrMismatch)
-			}
-			say(r.p.Admin.Err, "That is not the code that the agent's machine shows. This device takes %d more before it cancels the invite.\n", join.MaxMisses-n)
+		case errors.As(err, &miss):
+			say(r.p.Admin.Err, "That is not the code that the agent's machine shows. This device takes %d more before it cancels the invite.\n", miss.TriesLeft)
 		case err != nil:
 			return join.Matched{}, err
 		default:
@@ -565,12 +785,20 @@ func (r *Approval) askCode(ctx context.Context, expected *join.Expected, pins *j
 	}
 }
 
-func (r *Approval) waitJoined(ctx context.Context) (*ownerv1.StoredInvite, error) {
-	deadline := r.expires.Add(waitGrace)
+// WaitJoined calls WaitInvite until the invite is joined, with no lock and no write, and starts no call at or after until. A
+// run that stops there with the invite still open gets [ErrStillWaiting], and one whose until is the invite's end plus
+// [waitGrace] or later gets [join.ErrExpired].
+func (r *Approval) WaitJoined(ctx context.Context, until time.Time) (*ownerv1.StoredInvite, error) {
+	w := r.rules.words
+	end := r.expires.Add(waitGrace)
+	bound := earliest(until, end)
 	was := ownerv1.InviteState_INVITE_STATE_OPEN
 	for {
 		started := r.p.Admin.Now()
-		if !started.Before(deadline) {
+		if !started.Before(bound) {
+			if bound.Before(end) {
+				return nil, ErrStillWaiting
+			}
 			return nil, join.ErrExpired
 		}
 		stored, err := coordinator.WaitInvite(ctx, r.sess.service, r.sess.tenant, r.sess.read, r.id, &was)
@@ -578,7 +806,7 @@ func (r *Approval) waitJoined(ctx context.Context) (*ownerv1.StoredInvite, error
 		case coordinator.Unauthenticated(err):
 			return nil, coordinator.RefusedToken("the wait for the join", "The invite stays open until it ends", err)
 		case err != nil:
-			return nil, fmt.Errorf("the coordination service could not be asked whether the agent has joined: %w", err)
+			return nil, fmt.Errorf("the coordination service could not be asked whether the %s has joined: %w", w.party, err)
 		}
 		state := stored.GetState()
 		//nolint:exhaustive // OPEN keeps waiting, and the wire client refuses an unspecified state
@@ -587,12 +815,12 @@ func (r *Approval) waitJoined(ctx context.Context) (*ownerv1.StoredInvite, error
 			return stored, nil
 		case ownerv1.InviteState_INVITE_STATE_CANCELLED:
 			r.ended = true
-			return nil, fmt.Errorf("the invite is cancelled. Either its token was used twice, or you cancelled it, for example by running tilism agent add %[1]s in another terminal. Run tilism agent add %[1]s again and give the agent the new token", canon.ShellWord(r.name))
+			return nil, fmt.Errorf("the invite is cancelled. Either its token was used twice, or you cancelled it, for example by running %s in another terminal. Run %s %s again and give the %s the new token", w.cancel(canon.ShellWord(r.name)), w.add, canon.ShellWord(r.name), w.party)
 		case ownerv1.InviteState_INVITE_STATE_EXPIRED:
 			r.ended = true
 			return nil, join.ErrExpired
 		case ownerv1.InviteState_INVITE_STATE_APPROVED:
-			return nil, fmt.Errorf("the coordination service shows the invite approved, though this device has not approved it. Another of your devices may have, which is the usual reason. If none did, your policy may hold a key for %[1]s that you did not add: check that the key of %[1]s in your policy is the agent's own, and run tilism agent revoke %[1]s if it is not", r.name)
+			return nil, fmt.Errorf("the coordination service shows the invite approved, though this device has not approved it. Another of your devices may have, which is the usual reason. If none did, your policy may hold a key for %[1]s that you did not add: check that the key of %[1]s in your policy is the %[2]s's own, and run %[3]s %[1]s if it is not", r.name, w.party, w.revoke)
 		}
 		was = state
 		if err := pause(ctx, waitGap-r.p.Admin.Now().Sub(started)); err != nil {
@@ -615,18 +843,26 @@ func pause(ctx context.Context, d time.Duration) error {
 	}
 }
 
+// cancelAndGiveToken is the owner's next step after an invite that stays open or is refused. Its words follow "Run " or "or
+// run ".
+func (r *Approval) cancelAndGiveToken() string {
+	w := r.rules.words
+	return w.cancelOne(canon.ShellWord(r.name)) + ", and give the " + w.party + " the new token"
+}
+
 // cancelAfter cancels the invite with the reason MISMATCH. A cancel that fails is joined to cause and sent again by
 // [Approval.Close] with the reason OWNER, because the invite must end after `Seal` and after the last miss.
 func (r *Approval) cancelAfter(ctx context.Context, cause error) error {
+	w := r.rules.words
 	state, err := r.cancel(ctx, ownerv1.CancelReason_CANCEL_REASON_MISMATCH)
 	switch {
 	case err != nil:
 		r.cancelOnClose = true
 		return errors.Join(cause, fmt.Errorf("the invite could not be cancelled. This device approves it no more and tries the cancel again when this command ends. The invite ends at %s anyway: %w", hhmm(r.expires), err))
 	case state == ownerv1.InviteState_INVITE_STATE_APPROVED:
-		return errors.Join(cause, fmt.Errorf("your policy holds that key already: run tilism agent revoke %s", r.name))
+		return errors.Join(cause, fmt.Errorf("your policy holds that key already: run %s %s", w.revoke, r.name))
 	}
-	return fmt.Errorf("%w, so the invite for %[2]s is cancelled. Run tilism agent add %[2]s for a new one, and give the agent the new token", cause, canon.ShellWord(r.name))
+	return fmt.Errorf("%[1]w, so the invite for %[2]s is cancelled. Run %[3]s %[2]s for a new one, and give the %[4]s the new token", cause, canon.ShellWord(r.name), w.add, w.party)
 }
 
 // cancel is the 1 way that this run cancels its own invite. It records that the invite needs no cancel when the service took it.
@@ -668,6 +904,7 @@ func (s inviteSession) openRows(ctx context.Context, name string) ([]*ownerv1.In
 // [ErrApprovedCancelled], whose key is in the policy anyway, any other state is a [LookError], and the invite is not cancelled
 // after this.
 func (r *Approval) AfterPublish(ctx context.Context) error {
+	w := r.rules.words
 	r.ended = true
 	stored, err := coordinator.OwnerGetInvite(ctx, r.sess.service, r.sess.tenant, r.sess.read, r.id)
 	switch state := stored.GetState(); {
@@ -676,7 +913,7 @@ func (r *Approval) AfterPublish(ctx context.Context) error {
 	case state == ownerv1.InviteState_INVITE_STATE_APPROVED:
 		return nil
 	case state == ownerv1.InviteState_INVITE_STATE_CANCELLED:
-		return fmt.Errorf("%w. The key of %s is in your policy from an invite that was cancelled, which the service does when a join token is used twice. Run tilism agent revoke %s unless you know that the agent joined", ErrApprovedCancelled, r.name, r.name)
+		return fmt.Errorf("%w. The key of %s is in your policy from an invite that was cancelled, which the service does when a join token is used twice. Run %s %s unless you know that the %s joined", ErrApprovedCancelled, r.name, w.revoke, r.name, w.party)
 	default:
 		return &LookError{Text: fmt.Sprintf("The key of %s is in your policy, and the coordination service does not show its invite approved yet, only %s. Run tilism status to check", r.name, state)}
 	}
@@ -691,8 +928,8 @@ func (r *InviteRun) Close() error {
 	return r.Approval.Close()
 }
 
-// Close cancels the invite with the reason OWNER only on the ends that [Approval.AwaitJoin] names for it, and on no other end, which another run or device of the owner may
-// still finish. An invite whose key the head holds answers APPROVED and is left as it is, so a publish that got through is never undone.
+// Close cancels the invite with the reason OWNER only on the ends that [Approval.AwaitJoin] names for it, and on no other end, which another run or device of the owner may still finish. An invite whose key the head
+// holds answers APPROVED and is left as it is, so a publish that got through is never undone.
 func (r *Approval) Close() error {
 	if r == nil || r.ended || !r.cancelOnClose {
 		return nil

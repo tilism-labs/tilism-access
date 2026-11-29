@@ -33,6 +33,7 @@ const carryNewServer = "db2"
 type carryJudgement struct {
 	in    bundle.CarryInput
 	pairs []bundle.Revocation
+	drops func(id string, retire bool, i int) bool
 }
 
 type carryKit struct {
@@ -223,6 +224,7 @@ type carryRequest struct {
 	entries     []carryRecord
 	pairs       []bundle.Revocation
 	order       func(entries, pairs [][]byte) [][]byte
+	drops       func(id string, retire bool, i int) bool
 }
 
 func (c *carryKit) row(id, want string, r carryRequest, judged bool) signerRow {
@@ -252,7 +254,7 @@ func (c *carryKit) row(id, want string, r carryRequest, judged bool) signerRow {
 		row.reason, row.answer = reasonCarry, answerPair
 	}
 	if judged {
-		row.carry = &carryJudgement{in: c.carryInput(r, stored), pairs: r.pairs}
+		row.carry = &carryJudgement{in: c.carryInput(r, stored), pairs: r.pairs, drops: r.drops}
 	}
 	return row
 }
@@ -339,10 +341,26 @@ func (c *carryKit) carryRows() []signerRow {
 		r.bundles["db1"] = g
 	}
 
+	dropsEntry := func(id string, retire bool, i int) bool { return id == listed.id() && !retire && i == 0 }
+	narrowed := c.record(bundle.KindRevokeOwner, bundle.Revocation{
+		Tenant: signerTenant, Role: "owner", Scope: "tenant", TS: carryRecordTS + 5, Add: bundle.NewList(keyEntry("stolen-narrowed")),
+	}, "tablet")
+	endsOnWeb1 := c.record(bundle.KindRevokeOwner, bundle.Revocation{
+		Tenant: signerTenant, Role: "owner", Scope: "server:web1", TS: carryRecordTS + 6, Retire: bundle.NewList(narrowed.id()),
+	}, "tablet")
+	narrowedPairs := []bundle.Revocation{
+		ownerPair("server:db1", []bundle.Target{keyEntry("stolen-narrowed")}, nil),
+		ownerPair("server:web1", nil, []string{narrowed.id()}),
+	}
+
 	return []signerRow{
 		c.row("sign-publish-accept-carry-listed-record-entry-and-retire-pairs", testvectors.Accept, request(owner, listedAndTarget, entryPair, retirePair), true),
 		c.row("sign-publish-accept-carry-server-pair-for-listed-entry", testvectors.Accept,
 			with(request(owner, []carryRecord{db1Listed}, serverPair), func(r *carryRequest) { r.baseServers = []string{"db1"} }), true),
+		c.row("sign-publish-accept-carry-headline-dropped-carried-entry", testvectors.Accept,
+			with(request(owner, listedAndTarget, retirePair), func(r *carryRequest) { r.drops = dropsEntry }), true),
+		c.row("sign-publish-accept-carry-headline-kept-narrowed-tenant-entry", testvectors.Accept,
+			request(owner, []carryRecord{narrowed, endsOnWeb1}, narrowedPairs...), true),
 		c.row("sign-publish-refuse-carry-entry-no-listed-record-holds", testvectors.Refuse,
 			request(owner, listedAndTarget, ownerPair("tenant", []bundle.Target{keyEntry("stolen-unlisted")}, nil), retirePair), true),
 		c.row("sign-publish-refuse-carry-pair-holds-add-and-retire", testvectors.Refuse,

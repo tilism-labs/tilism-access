@@ -222,6 +222,11 @@ func helperAnswer(err error, answers ...string) string {
 	return ""
 }
 
+func IsExecHelper(s ssh.Signer) bool {
+	_, ok := s.(*execSigner)
+	return ok
+}
+
 // execOf is the helper behind s, or unsupported for a signer that has none, which is a key file or an sk key.
 func execOf(s ssh.Signer, unsupported error, does string) (*execSigner, error) {
 	e, ok := s.(*execSigner)

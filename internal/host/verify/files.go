@@ -75,65 +75,101 @@ func (f signedFile) unpack(namespaces []string) (Signed, []ssh.PublicKey, error)
 }
 
 // appliedFile is applied.json: the grants document that the host runs, and what shows that it is the document that
-// verified.
+// verified. OwnerVersion is omitempty so that a file with no owner version reaches [ErrOwnerVersion] and not a refusal for
+// a missing key.
 type appliedFile struct {
-	Doc     signedFile `bundle:"doc"`
-	Hash    string     `bundle:"hash"`
-	Version uint64     `bundle:"version,decimal"`
+	Doc          signedFile `bundle:"doc"`
+	Hash         string     `bundle:"hash"`
+	OwnerVersion uint64     `bundle:"owner_version,omitempty,decimal"`
+	Version      uint64     `bundle:"version,decimal"`
 }
 
 var grantsNamespaces = []string{bundle.NamespaceGrants, bundle.NamespaceGrantsDelegated}
 
-// EncodeApplied is the bytes of state/applied.json for doc, as it arrived in s. It refuses a doc that is not the object of
-// s.Raw, or not a grants document, since the file would then fail its own reader.
-func EncodeApplied(s Signed, doc bundle.Parsed) ([]byte, error) {
-	f, err := newAppliedFile(s, doc)
+// ErrOwnerVersion is an applied.json, confirmed.json or applying.json with no owner version, or with one that no document at
+// its version could have. The host does not make one up, since a wrong value could let delegated documents past their cap or
+// refuse the delegate's next document for good.
+var ErrOwnerVersion = errors.New("verify: the file holds no owner version that its document could have")
+
+// checkOwnerVersion is nil when ownerVersion is one that doc could have after a chain check: an owner document is its own
+// last owner document, and a delegated one follows an owner document at least 1 version before it. This check changes
+// whenever pkg/bundle's rule does.
+func checkOwnerVersion(doc bundle.Parsed, ownerVersion uint64) error {
+	g, _ := doc.Grants()
+	switch {
+	case ownerVersion == 0:
+		return fmt.Errorf("%w: it is missing", ErrOwnerVersion)
+	case doc.Kind() == bundle.KindGrants && ownerVersion != g.Version:
+		return fmt.Errorf("%w: %d for an owner document at version %d", ErrOwnerVersion, ownerVersion, g.Version)
+	case doc.Kind() == bundle.KindGrantsDelegated && ownerVersion >= g.Version:
+		return fmt.Errorf("%w: %d for a delegated document at version %d", ErrOwnerVersion, ownerVersion, g.Version)
+	}
+	return nil
+}
+
+// EncodeApplied is the bytes of state/applied.json for doc as it arrived in s, with the owner version that step keeps
+// beside it. It refuses what [DecodeApplied] would refuse, since the file would then fail its own reader.
+func EncodeApplied(s Signed, doc bundle.Parsed, step bundle.Step) ([]byte, error) {
+	f, err := newAppliedFile(s, doc, step)
 	if err != nil {
 		return nil, err
 	}
 	return canon.Encode(&f)
 }
 
-func newAppliedFile(s Signed, doc bundle.Parsed) (appliedFile, error) {
+// newAppliedFile is the file for doc. An owner document is its own last owner document, whatever step says: the step of a
+// first document is the zero [bundle.Step], since [bundle.CheckFirst] returns none.
+func newAppliedFile(s Signed, doc bundle.Parsed, step bundle.Step) (appliedFile, error) {
 	g, ok := doc.Grants()
 	if !ok || doc.Hash() != bundle.RecordID(s.Raw) {
 		return appliedFile{}, errors.New("verify: the bytes are not the grants document that was verified")
 	}
-	return appliedFile{Doc: packSigned(s, doc.Namespace(), doc.Keys()), Hash: doc.Hash(), Version: g.Version}, nil
+	ownerVersion := step.OwnerVersion
+	if doc.Kind() == bundle.KindGrants {
+		ownerVersion = g.Version
+	}
+	if err := checkOwnerVersion(doc, ownerVersion); err != nil {
+		return appliedFile{}, err
+	}
+	return appliedFile{Doc: packSigned(s, doc.Namespace(), doc.Keys()), Hash: doc.Hash(), OwnerVersion: ownerVersion, Version: g.Version}, nil
 }
 
-// DecodeApplied is the document that state/applied.json holds, after checks that the file decodes, its bytes have the
-// hash it states, its kept signatures verify under its kept signers, and the bytes parse as a grants document of the
-// stated version. A partly written or edited file fails one of them, so it never applies.
-func DecodeApplied(ctx context.Context, v sigdoc.Verifier, b []byte) (bundle.Parsed, error) {
+// DecodeApplied is the document that state/applied.json holds, as a [bundle.Current], after checks that the file decodes, its
+// bytes have the hash it states, its kept signatures verify under its kept signers, the bytes parse as a grants document of
+// the stated version, and the owner version is one it could have. A partly written or edited file fails one of them, so it
+// never applies.
+func DecodeApplied(ctx context.Context, v sigdoc.Verifier, b []byte) (bundle.Current, error) {
 	var f appliedFile
 	if _, err := canon.Decode(b, appliedLimits, &f); err != nil {
-		return bundle.Parsed{}, err
+		return bundle.Current{}, err
 	}
-	_, doc, err := f.decode(ctx, v)
-	return doc, err
+	_, cur, err := f.decode(ctx, v)
+	return cur, err
 }
 
-func (f appliedFile) decode(ctx context.Context, v sigdoc.Verifier) (Signed, bundle.Parsed, error) {
+func (f appliedFile) decode(ctx context.Context, v sigdoc.Verifier) (Signed, bundle.Current, error) {
 	s, signers, err := f.Doc.unpack(grantsNamespaces)
 	if err != nil {
-		return Signed{}, bundle.Parsed{}, err
+		return Signed{}, bundle.Current{}, err
 	}
 	if bundle.RecordID(s.Raw) != f.Hash {
-		return Signed{}, bundle.Parsed{}, errors.New("the bytes do not have the hash that the file states")
+		return Signed{}, bundle.Current{}, errors.New("the bytes do not have the hash that the file states")
 	}
 	verified, err := v.VerifyAll(ctx, signers, f.Doc.Namespace, s.Raw, s.Sigs, len(signers))
 	if err != nil {
-		return Signed{}, bundle.Parsed{}, fmt.Errorf("the signatures do not verify: %w", err)
+		return Signed{}, bundle.Current{}, fmt.Errorf("the signatures do not verify: %w", err)
 	}
 	doc, err := bundle.Parse(verified)
 	if err != nil {
-		return Signed{}, bundle.Parsed{}, err
+		return Signed{}, bundle.Current{}, err
 	}
 	if g, ok := doc.Grants(); !ok || g.Version != f.Version {
-		return Signed{}, bundle.Parsed{}, errors.New("the document is not at the version that the file states")
+		return Signed{}, bundle.Current{}, errors.New("the document is not at the version that the file states")
 	}
-	return s, doc, nil
+	if err := checkOwnerVersion(doc, f.OwnerVersion); err != nil {
+		return Signed{}, bundle.Current{}, err
+	}
+	return s, bundle.Step{OwnerVersion: f.OwnerVersion}.Applied(doc), nil
 }
 
 // Applying is the document that a run is publishing, as state/applying.json holds it. The prologue reads it to tell a
@@ -167,7 +203,7 @@ func (f applyingFile) validate() error {
 // EncodeApplying is the bytes of state/applying.json for a. It refuses what [DecodeApplying] would, as [EncodeApplied]
 // does.
 func EncodeApplying(a Applying) ([]byte, error) {
-	applied, err := newAppliedFile(a.Signed, a.Doc)
+	applied, err := newAppliedFile(a.Signed, a.Doc, a.Step)
 	if err != nil {
 		return nil, err
 	}
@@ -183,11 +219,12 @@ func DecodeApplying(ctx context.Context, v sigdoc.Verifier, b []byte) (Applying,
 	if err != nil {
 		return Applying{}, err
 	}
-	s, doc, err := f.Applied.decode(ctx, v)
+	s, cur, err := f.Applied.decode(ctx, v)
 	if err != nil {
 		return Applying{}, err
 	}
-	return Applying{Signed: s, Doc: doc, Step: bundle.Step{Replaces: f.Replaces}, Generation: f.Generation}, nil
+	step := bundle.Step{Replaces: f.Replaces, OwnerVersion: cur.OwnerVersion}
+	return Applying{Signed: s, Doc: *cur.Doc, Step: step, Generation: f.Generation}, nil
 }
 
 type enrolmentFile struct {

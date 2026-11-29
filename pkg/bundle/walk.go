@@ -2,6 +2,7 @@ package bundle
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"slices"
@@ -82,6 +83,9 @@ type slot struct {
 const (
 	fRetire uint8 = 1 << iota
 	fRetired
+	// fOut is a record that the digest set leaves out ([Record.out]), which only [DigestWithRetirementsOf]'s walk holds:
+	// it can be retired and its retires never act.
+	fOut
 )
 
 // walk is the one place that decides which records an owner has retired and which entries count, so the render and the
@@ -123,9 +127,13 @@ func (w *walk) read() error {
 	if err := w.src.scan(every, func(r *Record) bool { w.slots = append(w.slots, newSlot(w.s, r)); return true }); err != nil {
 		return err
 	}
-	slices.SortFunc(w.slots, func(a, b slot) int { return bytes.Compare(a.id[:], b.id[:]) })
+	slices.SortFunc(w.slots, func(a, b slot) int {
+		return cmp.Or(bytes.Compare(a.id[:], b.id[:]), cmp.Compare(a.flags&fOut, b.flags&fOut))
+	})
+	// A slot of the set sorts first among the slots of its ID, and a slot out of the set never repeats one, so a walk
+	// refuses as a repeated ID only what [DigestOf] refuses.
 	for i := 1; i < len(w.slots); i++ {
-		w.dup = w.dup || w.slots[i].id == w.slots[i-1].id
+		w.dup = w.dup || w.slots[i].id == w.slots[i-1].id && w.slots[i].flags&fOut == 0
 	}
 	err := w.retire()
 	if w.strays != nil {
@@ -138,6 +146,9 @@ func newSlot(s scope, r *Record) slot {
 	sl := slot{id: idKey(r.id), signers: sig8(r.signers), items: retirePrice(s, r.items)}
 	if r.rev.Retire.Len() > 0 {
 		sl.flags |= fRetire
+	}
+	if r.out {
+		sl.flags |= fOut
 	}
 	return sl
 }
@@ -182,7 +193,7 @@ func (w *walk) slotOf(id string) *slot {
 func (w *walk) retire() error {
 	named := false
 	err := w.src.scan(w.holdsRetire, func(r *Record) bool {
-		if r.refused {
+		if r.refused || r.out {
 			return true
 		}
 		for _, id := range r.rev.Retire.All() {
@@ -227,8 +238,10 @@ func (w *walk) active(now time.Time, fn func(activeItem) bool) error {
 
 func (w *walk) holdsRetire(id string) bool {
 	sl := w.slotOf(id)
-	return sl != nil && sl.flags&fRetire != 0
+	return sl != nil && sl.judgesRetires()
 }
+
+func (sl slot) judgesRetires() bool { return sl.flags&(fRetire|fOut) == fRetire }
 
 func (w *walk) retired(id string) bool {
 	sl := w.slotOf(id)

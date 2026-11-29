@@ -34,9 +34,29 @@ type listedRetirer struct {
 	targets []int
 }
 
+// listing is a listed record and its case. have is how many keys of its role in next signed it, which decided the case
+// and decides where its items lapse ([listing.lapsesOn]).
 type listing struct {
 	rec  *Record
 	kase CarryCase
+	have int
+}
+
+// lapsesOn reports whether the listed record's signatures by next are fewer than items need by the next document of srv,
+// where items are 1 entry of the record or 1 entry of each class of a retire's target. A record of case 1 has no such
+// signature, so it holds of every item.
+func (l listing) lapsesOn(srv *carryServer, items []item) bool {
+	return pricer{s: srv.next}.short(l.rec, l.have, items)
+}
+
+// lapseRule reports whether an item of a listed record lapses by its record's case on a judged server, whether or not it
+// acted there: [listing.lapsesOn] for an entry and [carryRun.retireLapsesOn] for a retire.
+type lapseRule func(*carryServer) bool
+
+// lapsesSomewhere is [Verdict.LapsesSomewhere] of an item of the listed record of l whose rule is lapses: always in case 1,
+// and otherwise when lapses holds on 1 of judged.
+func (l listing) lapsesSomewhere(judged []judgedServer, lapses lapseRule) bool {
+	return l.kase == CaseNoSigner || slices.ContainsFunc(judged, func(js judgedServer) bool { return lapses(js.srv) })
 }
 
 type carryRun struct {
@@ -200,9 +220,10 @@ func (run *carryRun) plan() Plan {
 		if !run.signedByDropped(r) || run.spent(r) {
 			continue
 		}
-		if kase := run.caseOf(r); kase != 0 {
+		have := run.nextSigners(r)
+		if kase := run.caseOf(r, have); kase != 0 {
 			run.listedAt[r.id] = len(run.listed)
-			run.listed = append(run.listed, listing{r, kase})
+			run.listed = append(run.listed, listing{r, kase, have})
 		}
 	}
 	run.indexListedRetirers()
@@ -237,11 +258,15 @@ func (run *carryRun) spent(r *Record) bool {
 	return !run.in.Clock.IsZero() && Spent(r.rev, run.in.Clock)
 }
 
-// caseOf is the case of r by next, or 0 when r keeps full support there: some key of its role in next signed it, and as many
-// as its most demanding entry and the price of each target of its retires need on every server of its scope.
-func (run *carryRun) caseOf(r *Record) CarryCase {
+func (run *carryRun) nextSigners(r *Record) int {
 	keys, _ := run.next.roleKeys(r.rev.Role)
-	have := countKeys(keys, r.keys)
+	return countKeys(keys, r.keys)
+}
+
+// caseOf is the case of r, which have keys of its role in next signed, or 0 when r keeps full support by next: have is
+// not 0, and as many as its most demanding entry and the price of each target of its retires need on every server of its
+// scope.
+func (run *carryRun) caseOf(r *Record, have int) CarryCase {
 	if have == 0 {
 		return CaseNoSigner
 	}
@@ -253,10 +278,14 @@ func (run *carryRun) caseOf(r *Record) CarryCase {
 	return 0
 }
 
-// belowNeed reports whether have signatures are fewer than r needs by p. A record that has p's threshold reads none of its
-// entries, since no entry needs more than the threshold ([pricer.need]).
+// belowNeed reports whether have signatures are fewer than r's entries need by p, or than the price of a held target of
+// its retires. A target is priced whether or not it applies to the server, which is only wider at an admin_threshold above
+// 1, where nothing is carried.
 func (run *carryRun) belowNeed(p pricer, r *Record, have int) bool {
-	return have < p.s.threshold() && have < run.need(p, r)
+	if p.short(r, have, run.reps(r)) {
+		return true
+	}
+	return slices.ContainsFunc(run.targetsOf[r.id], func(t *Record) bool { return p.short(r, have, run.reps(t)) })
 }
 
 // pricer prices an entry by a scope. blind is set for the scope of next's policy keys on a server whose document the caller
@@ -305,18 +334,18 @@ func (run *carryRun) nextPricers(r *Record) []pricer {
 	return out
 }
 
-// need is how many signatures r has to have by p: for an owner record the most that any entry needs and the price of each
-// target that the caller holds, and 1 for every other role. A target is priced whether or not it applies to the server,
-// which is only wider at an admin_threshold above 1, where nothing is carried.
-func (run *carryRun) need(p pricer, r *Record) int {
-	if r.rev.Role != "owner" {
-		return 1
+// short reports whether have signatures of r are fewer than items need by p, where items hold 1 entry of each class. An
+// owner record needs the most that any of items needs and a record of any other role needs 1, the 1 price that both a
+// record's case and where its items lapse read.
+func (p pricer) short(r *Record, have int, items []item) bool {
+	if have >= p.s.threshold() {
+		return false
 	}
-	need := p.mostNeeded(run.reps(r))
-	for _, t := range run.targetsOf[r.id] {
-		need = max(need, p.mostNeeded(run.reps(t)))
+	need := 1
+	if r.rev.Role == "owner" {
+		need = p.mostNeeded(items)
 	}
-	return need
+	return have < need
 }
 
 // inScope are the servers of next that r's scope reaches, in name order. Callers only read the list, which the records
@@ -350,8 +379,9 @@ type judgedServer struct {
 // judge builds the verdicts of the listed record at position at, and reports false when step 1 skips it on every judged
 // server of its scope.
 func (run *carryRun) judge(at int) (DroppedRecord, bool) {
-	r, kase := run.listed[at].rec, run.listed[at].kase
-	dr := DroppedRecord{ID: r.id, Role: r.rev.Role, Scope: r.rev.Scope, Case: kase}
+	l := run.listed[at]
+	r := l.rec
+	dr := DroppedRecord{ID: r.id, Role: r.rev.Role, Scope: r.rev.Scope, Case: l.kase}
 	servers := run.inScope(r)
 	judged := make([]judgedServer, 0, len(servers))
 	kept := 0
@@ -386,12 +416,12 @@ func (run *carryRun) judge(at int) (DroppedRecord, bool) {
 	}
 	gated := run.in.Change.ThresholdAbove1()
 	sets := serverSetsOf(judged)
-	dr.Entries = run.entryVerdicts(gated, judged, sets, r)
+	dr.Entries = run.entryVerdicts(gated, judged, sets, l)
 	byTarget := map[string]RetireVerdict{}
 	for _, id := range r.rev.Retire.All() {
 		v, ok := byTarget[id]
 		if !ok {
-			v = run.retireVerdict(gated, judged, sets, id)
+			v = run.retireVerdict(gated, judged, sets, l, id)
 			byTarget[id] = v
 		}
 		dr.Retires = append(dr.Retires, v)
@@ -520,32 +550,35 @@ func (s scope) acts(r *Record, it item) bool {
 	return err == nil && s.nowAdmin(r, it) == ""
 }
 
-// entryVerdicts judges each entry class once, when an entry of the class first counts, since every scope of the run reads
-// the entries of 1 class alike ([entryClasses]) and no rule of acting reads an entry's expiry.
-func (run *carryRun) entryVerdicts(gated bool, judged []judgedServer, sets serverSets, r *Record) []EntryVerdict {
+// entryVerdicts judges each class once, when an entry of it is first read, since every scope of the run reads the entries
+// of 1 class alike ([entryClasses]). An entry that no longer counts by the clock gets only its class's LapsesSomewhere,
+// since no rule of lapsing reads an entry's expiry.
+func (run *carryRun) entryVerdicts(gated bool, judged []judgedServer, sets serverSets, l listing) []EntryVerdict {
+	r := l.rec
 	classes := run.classesOf(r)
 	byClass := make([]*Verdict, len(classes.reps))
 	asOne := &Record{rev: Revocation{Role: r.rev.Role}, signers: 1}
 	out := make([]EntryVerdict, len(r.items))
 	for i, it := range r.items {
-		v := EntryVerdict{Target: r.rev.Add.At(i), Counts: run.in.Clock.IsZero() || !it.expired(run.in.Clock)}
+		c := classes.of[i]
+		if byClass[c] == nil {
+			cv := run.entryVerdict(gated, judged, sets, l, asOne, classes.reps[c:c+1])
+			byClass[c] = &cv
+		}
+		v := EntryVerdict{Target: r.rev.Add.At(i), Counts: run.in.Clock.IsZero() || !it.expired(run.in.Clock), Verdict: *byClass[c]}
 		if !v.Counts {
 			v.Verdict = refused(gated, ReasonExpired)
-		} else {
-			c := classes.of[i]
-			if byClass[c] == nil {
-				cv := run.entryVerdict(gated, judged, sets, asOne, classes.reps[c])
-				byClass[c] = &cv
-			}
-			v.Verdict = *byClass[c]
+			v.LapsesSomewhere = byClass[c].LapsesSomewhere
 		}
 		out[i] = v
 	}
 	return out
 }
 
-func (run *carryRun) entryVerdict(gated bool, judged []judgedServer, sets serverSets, asOne *Record, it item) Verdict {
-	return decide(gated, judged, sets, func(ls judgedServer) serverResult {
+func (run *carryRun) entryVerdict(gated bool, judged []judgedServer, sets serverSets, l listing, asOne *Record, rep []item) Verdict {
+	it := rep[0]
+	lapses := func(srv *carryServer) bool { return l.lapsesOn(srv, rep) }
+	v := decide(gated, judged, sets, lapses, func(ls judgedServer) serverResult {
 		var o serverResult
 		if ls.head != nil {
 			if o.acted = ls.srv.head.acts(ls.head, it); !o.acted {
@@ -561,22 +594,35 @@ func (run *carryRun) entryVerdict(gated bool, judged []judgedServer, sets server
 		}
 		return o
 	})
+	v.LapsesSomewhere = l.lapsesSomewhere(judged, lapses)
+	return v
 }
 
-func (run *carryRun) retireVerdict(gated bool, judged []judgedServer, sets serverSets, target string) RetireVerdict {
+func (run *carryRun) retireVerdict(gated bool, judged []judgedServer, sets serverSets, l listing, target string) RetireVerdict {
 	t := run.byID[target]
 	v := RetireVerdict{Target: target, Served: t != nil}
+	var price []item
+	if t != nil {
+		price = run.reps(t)
+	}
+	lapses := func(srv *carryServer) bool { return run.retireLapsesOn(l, srv, price) }
 	if t == nil {
 		v.Verdict = refused(gated, ReasonTargetNotServed)
-		return v
+	} else {
+		v.Verdict = run.servedRetireVerdict(gated, judged, sets, lapses, t)
 	}
+	v.LapsesSomewhere = l.lapsesSomewhere(judged, lapses)
+	return v
+}
+
+func (run *carryRun) servedRetireVerdict(gated bool, judged []judgedServer, sets serverSets, lapses lapseRule, t *Record) Verdict {
 	reached := slices.DeleteFunc(slices.Clone(judged), func(ls judgedServer) bool {
 		return !t.rev.appliesTo(ls.srv.Next.Tenant, ls.srv.Name)
 	})
 	if len(reached) != len(judged) {
 		sets = serverSetsOf(reached)
 	}
-	v.Verdict = decide(gated, reached, sets, func(ls judgedServer) serverResult {
+	return decide(gated, reached, sets, lapses, func(ls judgedServer) serverResult {
 		if ls.head == nil {
 			// Nothing acted here under head, so the carried retire, which has 1 signature, must meet the price of its target
 			// by next's document, and a target that holds a retire has none.
@@ -590,7 +636,10 @@ func (run *carryRun) retireVerdict(gated bool, judged []judgedServer, sets serve
 		}
 		return serverResult{acted: true}
 	})
-	return v
+}
+
+func (run *carryRun) retireLapsesOn(l listing, srv *carryServer, price []item) bool {
+	return !srv.next.holds(l.rec.rev, run.reps(l.rec), l.have) || l.lapsesOn(srv, price)
 }
 
 type serverResult struct {
@@ -609,14 +658,17 @@ func refused(gated bool, why CarryReason) Verdict {
 
 // decide carries an item only when it passes on every judged server, so that a record never reaches a server where an item
 // does not pass. The reason names the first server in name order where the item does not pass.
-func decide(gated bool, judged []judgedServer, sets serverSets, on func(judgedServer) serverResult) Verdict {
+func decide(gated bool, judged []judgedServer, sets serverSets, lapses lapseRule, on func(judgedServer) serverResult) Verdict {
 	var v Verdict
-	var acted []string
+	var acted, lapsed []string
 	refusal, at := ReasonNone, ""
 	for _, ls := range judged {
 		o := on(ls)
 		if o.acted && !ls.skipped {
 			acted = append(acted, ls.srv.Name)
+			if lapses(ls.srv) {
+				lapsed = append(lapsed, ls.srv.Name)
+			}
 		}
 		if refusal == ReasonNone && o.refusal != ReasonNone {
 			refusal, at = o.refusal, ls.srv.Name
@@ -633,7 +685,17 @@ func decide(gated bool, judged []judgedServer, sets serverSets, on func(judgedSe
 	default:
 		v.Carried, v.CarryOn = true, sets.kept
 	}
+	v.LapsesOn = lapsedOn(v.ActedOn, lapsed)
 	return v
+}
+
+// lapsedOn is lapsed, as actedOn itself when it names all of them, so that a verdict holds no second list of the same
+// servers.
+func lapsedOn(actedOn, lapsed []string) []string {
+	if len(lapsed) == len(actedOn) {
+		return actedOn
+	}
+	return slices.Clip(lapsed)
 }
 
 // serverSets are server lists that the verdicts on a listed record's items share. Each list is built once by

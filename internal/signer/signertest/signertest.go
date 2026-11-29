@@ -229,7 +229,7 @@ func Serve(args []string, in io.Reader, out, errw io.Writer) int {
 		return 0
 	case "sign":
 		return sign(fixedKey, args[1:], fault, in, out, errw)
-	case "sign-first-publish", "sign-publish", "sign-host-certs":
+	case "sign-first-publish", "sign-publish", "sign-host-certs", recoveryCmd:
 		if fault != FaultNoBatch {
 			return batch(args[0], fault, in, out, errw)
 		}

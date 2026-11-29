@@ -44,14 +44,14 @@ func (c *Checker) SyncProof(ctx context.Context, proof, sig []byte, want Expect)
 	if len(proof) > bundle.MaxSyncProof {
 		return bundle.SyncProof{}, fmt.Errorf("%w: %d bytes, over the %d that a proof may have", ErrNotSync, len(proof), bundle.MaxSyncProof)
 	}
-	applied, have, err := c.state.Applied(ctx)
+	cur, have, err := c.state.AppliedCurrent(ctx)
 	switch {
 	case err != nil:
 		return bundle.SyncProof{}, fmt.Errorf("verify: applied document: %w", err)
 	case !have:
 		return bundle.SyncProof{}, ErrNoApplied
 	}
-	g, _ := applied.Grants()
+	g, _ := cur.Doc.Grants()
 	verified, err := c.verifyAny(ctx, proof, [][]byte{sig}, candidates(g, bundle.NamespaceSync))
 	switch {
 	case errors.Is(err, sshsig.ErrCannotVerify):
@@ -77,7 +77,7 @@ func (c *Checker) SyncProof(ctx context.Context, proof, sig []byte, want Expect)
 		return notSync("nonce is not 1 of the last 2 reports")
 	case want.Now.Sub(ts) > SyncSkew || ts.Sub(want.Now) > SyncSkew:
 		return notSync(fmt.Sprintf("ts is more than %v from this host's clock", SyncSkew))
-	case p.HeadHash != applied.Hash() || p.HeadVersion != g.Version:
+	case p.HeadHash != cur.Doc.Hash() || p.HeadVersion != g.Version:
 		return p, ErrWithheld
 	case p.Records != want.Records:
 		return notSync("records is not the digest of this host's records")

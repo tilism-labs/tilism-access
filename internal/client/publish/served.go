@@ -29,9 +29,11 @@ type servedReader struct {
 }
 
 // maxRevertSteps is how many documents back from the served head each walk of [servedReader.chainBase] and
-// [servedReader.delegatedHead] fetches. It must be at least [bundle.MaxDelegatedRun], or a run that a host takes would not
-// be walkable.
+// [servedReader.delegatedHead] fetches. A bound below [bundle.MaxDelegatedRun] would refuse a run that hosts hold, and the
+// constant below it stops the build when the cap rises past this bound.
 const maxRevertSteps = 64
+
+const _ uint = maxRevertSteps - bundle.MaxDelegatedRun
 
 var (
 	ownerKind     = sigdoc.Kind{Package: "publish", Namespace: bundle.NamespaceGrants, MaxBytes: commonv1.MaxGrantsObject}
@@ -147,7 +149,8 @@ func (r servedReader) delegatedHead(ctx context.Context, server string, top *com
 		}
 		run, previous = append(run, entry), g.Previous
 	}
-	return servedHead{}, fmt.Errorf("the owner document that the delegated documents follow is more than %d documents below the head, and this device reads no further back", r.steps)
+	return servedHead{}, fmt.Errorf("the owner document that the delegated documents follow is more than %d documents below the head, and this device reads no further back. "+
+		"A host takes at most %d delegated documents above an owner document, so no host applies a run that reaches back further", r.steps, bundle.MaxDelegatedRun)
 }
 
 // verifiedRun verifies the chain that starts at root and goes through run, the delegated documents that follow it, newest
@@ -164,7 +167,7 @@ func (r servedReader) verifiedRun(ctx context.Context, server string, root *comm
 	applied := ownerDoc.Current()
 	served.run = make([]link, 0, len(run))
 	for _, entry := range slices.Backward(run) {
-		next, err := r.step(ctx, applied, entry)
+		next, err := delegatedStep(ctx, r.verifier, applied, entry)
 		if err != nil {
 			return servedHead{}, fmt.Errorf("the delegated document that follows %s is refused: %w", applied.Head.Hash, err)
 		}
@@ -177,13 +180,13 @@ func (r servedReader) verifiedRun(ctx context.Context, server string, root *comm
 	return served, nil
 }
 
-// step verifies entry as the delegated document after applied, signed by keys of a delegation of applied that has the
-// `policy` kind. [bundle.CheckStep] applies every rule that a host applies, the cap on a run of delegated documents among
-// them, except that the delegation has not lapsed, because a grants document carries no signing time.
-func (r servedReader) step(ctx context.Context, applied bundle.Current, entry *commonv1.Entry) (bundle.Current, error) {
+// delegatedStep verifies entry under v as the delegated document after applied, signed by keys of a delegation of applied that
+// has the `policy` kind. [bundle.CheckStep] applies every rule that a host applies, the cap on a run of delegated documents
+// among them, except that the delegation has not lapsed, because a grants document carries no signing time.
+func delegatedStep(ctx context.Context, v sigdoc.Verifier, applied bundle.Current, entry *commonv1.Entry) (bundle.Current, error) {
 	was, _ := applied.Doc.Grants()
 	signing, _ := bundle.NamespaceKeys(was, bundle.NamespaceGrantsDelegated)
-	_, verified, err := sigdoc.Verify(ctx, r.verifier, signing, 1, delegatedKind, entry.GetObject(), entry.GetSigs(), unchanged) // the quorum is CheckStep's
+	_, verified, err := sigdoc.Verify(ctx, v, signing, 1, delegatedKind, entry.GetObject(), entry.GetSigs(), unchanged) // the quorum is CheckStep's
 	if err != nil {
 		return bundle.Current{}, err
 	}

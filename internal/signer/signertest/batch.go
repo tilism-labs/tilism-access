@@ -191,6 +191,8 @@ func batch(sub, fault string, in io.Reader, out, errw io.Writer) int {
 		return 1
 	case sub == "sign-host-certs":
 		return signHostCerts(fault, in, out, errw)
+	case sub == recoveryCmd:
+		return signRecoveryPublish(fault, in, out, errw)
 	case sub == recordCmd:
 		return signRecord(fault, in, out, errw)
 	}
@@ -245,7 +247,7 @@ func signBatch(sub, fault string, in io.Reader, out, errw io.Writer) int {
 		return answer(errw, "reading the baseline: "+err.Error(), 1)
 	}
 	if sub == publishCmd && hasBaseline {
-		if err := pairFollows(held, chunks[1]); err != nil {
+		if err := st.pairFollows(held, chunks[1]); err != nil {
 			return answer(errw, publishRefused+": "+err.Error(), 1)
 		}
 	}
@@ -355,7 +357,7 @@ func signHostCerts(fault string, in io.Reader, out, errw io.Writer) int {
 	st := stateFromEnv()
 	held, ok, err := st.heldBaseline()
 	if err == nil && ok {
-		err = pairFollows(held, publish[1])
+		err = st.pairFollows(held, publish[1])
 	}
 	if err != nil {
 		return answer(errw, "refusing to sign: "+err.Error(), 1)

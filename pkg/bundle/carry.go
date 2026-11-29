@@ -102,8 +102,8 @@ const (
 	ReasonOwnerRow
 )
 
-// Verdict is what the carry decides of 1 entry or 1 retire of a listed record. ActedOn and CarryOn may be the very list
-// that another verdict holds, so a caller that writes to an element copies the list first.
+// Verdict is what the carry decides of 1 entry or 1 retire of a listed record. ActedOn, CarryOn and LapsesOn may be the
+// very list that another verdict or field holds, so a caller that writes to an element copies the list first.
 type Verdict struct {
 	// ActedOn are the judged servers, in name order, where it acted under head and step 1 leaves its record in. A server
 	// that step 1 skips is still judged for Carried, so it can refuse the item, but it is never named here.
@@ -113,6 +113,12 @@ type Verdict struct {
 	// CarryOn are the servers where it is carried, in name order: every judged server of its scope where step 1 leaves its
 	// record in, and where it is a retire, that its target applies to.
 	CarryOn []string
+	// LapsesOn are the servers of ActedOn, in name order, where its revocation stops when the change takes effect unless the owner's records carry
+	// it. A carried item lapses on these servers once the owner leaves it out at step 4.
+	LapsesOn []string
+	// LapsesSomewhere is true when it lapses by LapsesOn's rule on at least 1 judged server, whether or not it acted there.
+	// It is always true in case 1, even when no server is judged, and it reads neither the carry nor the clock.
+	LapsesSomewhere bool
 	// Reason is why it is not carried, and ReasonNone when it is. ReasonServer is the first judged server in name order
 	// that the reason names, for ReasonDidNotAct, ReasonRenderSkips and ReasonOwnerRow, and "" for any other.
 	Reason       CarryReason

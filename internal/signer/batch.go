@@ -28,9 +28,10 @@ var (
 	// ErrBatchUnsupported is a batch that cannot go in 1 request, and nothing was signed or shown, so the caller may sign
 	// each document on its own. It is never the answer to a request that a helper declined.
 	ErrBatchUnsupported = errors.New("signer: the signer does not sign this batch in 1 request")
-	// ErrFramingRefused is a publish that a helper answered with `bad sign-first-publish framing`, or `bad sign-publish
-	// framing` when the request carried more than the pair, before any prompt, so nothing was signed. The caller signs
-	// nothing on its own and stops, because the answer does not say which chunk the helper could not read.
+	// ErrFramingRefused is a publish that a helper answered with `bad sign-first-publish framing`, `bad
+	// sign-recovery-publish framing`, or `bad sign-publish framing` when the request carried more than the pair, before any
+	// prompt, so nothing was signed. The caller signs nothing on its own and stops, because the answer does not say which
+	// chunk the helper could not read.
 	ErrFramingRefused = errors.New("signer: the helper could not read this batch")
 	// ErrDeclined is a helper that refused the request as a whole before it asked the owner anything, and the error
 	// carries its reason. Nothing was signed, and the caller signs none of the documents on its own, because the
@@ -317,14 +318,14 @@ func HostCertDigest(tbs [][]byte) string {
 }
 
 // ask runs the batch subcommand sub with stdin and returns its answer. `bad <sub> framing` is [ErrFramingRefused] for
-// sign-first-publish and for a request with extras, and an ordinary helper error otherwise.
+// sign-first-publish, for sign-recovery-publish and for a request with extras, and an ordinary helper error otherwise.
 func (s *execSigner) ask(sub, declined string, extras int, stdin []byte) (string, error) {
 	out, err := s.output(stdin, sub)
 	if err == nil {
 		return out, nil
 	}
 	framing := ""
-	if sub == firstPublishCmd || extras > 0 {
+	if sub == firstPublishCmd || sub == recoveryPublishCmd || extras > 0 {
 		framing = "bad " + sub + " framing"
 	}
 	switch helperAnswer(err, unknownCommand, declined, framing) {
@@ -335,6 +336,12 @@ func (s *execSigner) ask(sub, declined string, extras int, stdin []byte) (string
 	case declined:
 		return "", fmt.Errorf("%w: %w", ErrDeclined, err)
 	case framing:
+		// A recovery carries only the chunks that its call takes, so asking again with fewer kinds of chunk has nothing to
+		// drop, and the recovery stops.
+		if sub == recoveryPublishCmd {
+			return "", fmt.Errorf("%w: nothing was signed or approved, and the recovery stops, because the request carries only the chunks that the call takes: %w",
+				ErrFramingRefused, err)
+		}
 		return "", fmt.Errorf("%w: %sNothing was signed or approved. From v0.2 (tilism/access#561) tilism asks again with fewer kinds of chunk: %w",
 			ErrFramingRefused, sizeNote(extras), err)
 	}

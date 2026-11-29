@@ -2,10 +2,10 @@ package bundle
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"iter"
 	"slices"
 	"testing"
 )
@@ -167,23 +167,26 @@ func TestTallyCountsTheOwnerByTheThresholdItIsAskedWith(t *testing.T) {
 	})
 }
 
-func tallyForm(t *testing.T) (*Tally, []Kept, []byte) {
+func withShare(k Kept, key string) Kept {
+	k.Share = key
+	return k
+}
+
+func tallyForm(t *testing.T) (*Tally, []byte) {
 	t.Helper()
-	held := []Kept{
-		kp(1, "narrowing", 1, 10, tgt(1)), kp(2, "narrowing", 1, 10, tgt(1)),
-		kp(3, "owner", 2, 5, tgt(1)), kp(4, "owner", 1, 5, tgt(1)),
-	}
 	tl := NewTally(tenantA, "s2")
-	fill(tl, held...)
+	fill(tl, kp(1, "narrowing", 1, 10, tgt(1)), kp(2, "narrowing", 1, 10, tgt(1)),
+		kp(3, "owner", 2, 5, tgt(1)), kp(4, "owner", 1, 5, tgt(1)), withShare(kp(5, "agent", 1, 7, tgt(2)), "SHA256:a"))
+	tl.AddRetired(withShare(kp(6, "delegated:ci", 1, 9, tgt(3)), "SHA256:b"))
 	form, err := tl.MarshalBinary()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return tl, held, form
+	return tl, form
 }
 
 func TestTallyBinaryFormRefusesWhatMarshalBinaryDoesNotWrite(t *testing.T) {
-	_, _, good := tallyForm(t)
+	_, good := tallyForm(t)
 	var back Tally
 	if err := back.UnmarshalBinary(good); err != nil {
 		t.Fatalf("UnmarshalBinary of its own form: %v", err)
@@ -196,19 +199,21 @@ func TestTallyBinaryFormRefusesWhatMarshalBinaryDoesNotWrite(t *testing.T) {
 		edit func([]byte) []byte
 	}{
 		{"nothing", func([]byte) []byte { return nil }},
-		{"a bucket that holds nothing", func([]byte) []byte { return []byte{tallyVersion, 2, 'a', '1', 2, 's', '2', 1, 0, 0, 0, 0, 0, 0, 0} }},
-		{"a count written in 2 bytes", func([]byte) []byte { return []byte{tallyVersion, 2, 'a', '1', 2, 's', '2', 0x80, 0, 0} }},
+		{"a bucket that holds nothing", func([]byte) []byte {
+			return []byte{tallyVersion, 2, 'a', '1', 2, 's', '2', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0}
+		}},
+		{"a count written in 2 bytes", func([]byte) []byte { return []byte{tallyVersion, 2, 'a', '1', 2, 's', '2', 0x80, 0, 0, 0, 0} }},
 		{"a byte too many", func(b []byte) []byte { return append(slices.Clone(b), 0) }},
 		{"a byte too few", func(b []byte) []byte { return slices.Clone(b)[:len(b)-1] }},
 		{"a name longer than the input", func([]byte) []byte { return binary.AppendUvarint([]byte{tallyVersion}, 1<<30) }},
 		{"an owner bucket that does not exist", func([]byte) []byte {
-			return []byte{tallyVersion, 2, 'a', '1', 2, 's', '2', 1, ownerBuckets, 1, 1, 1, 0, 0, 0}
+			return []byte{tallyVersion, 2, 'a', '1', 2, 's', '2', 1, ownerBuckets, 1, 1, 1, 0, 0, 0, 0, 0}
 		}},
 		{"a bucket with more cleanup records than records", func([]byte) []byte {
-			return []byte{tallyVersion, 2, 'a', '1', 2, 's', '2', 1, 0, 1, 5, 0, 2, 0, 0}
+			return []byte{tallyVersion, 2, 'a', '1', 2, 's', '2', 1, 0, 1, 5, 0, 2, 0, 0, 0, 0}
 		}},
 		{"a bucket with more cleanup bytes than bytes", func([]byte) []byte {
-			return []byte{tallyVersion, 2, 'a', '1', 2, 's', '2', 1, 0, 1, 5, 0, 1, 9, 0}
+			return []byte{tallyVersion, 2, 'a', '1', 2, 's', '2', 1, 0, 1, 5, 0, 1, 9, 0, 0, 0}
 		}},
 		{"a count of 2^39 rows, which must not be read as rows", func([]byte) []byte {
 			return binary.AppendUvarint([]byte{tallyVersion, 2, 'a', '1', 2, 's', '2'}, 1<<39)
@@ -222,11 +227,14 @@ func TestTallyBinaryFormRefusesWhatMarshalBinaryDoesNotWrite(t *testing.T) {
 		})
 	}
 	for name, edit := range map[string]func(*Tally){
-		"a role with no record": func(x *Tally) { x.roles["agent"] = &roleTally{} },
-		"the owner as a role":   func(x *Tally) { x.roles["owner"] = &roleTally{records: 1} },
+		"a role with no record":                    func(x *Tally) { x.roles["agent"] = &roleTally{} },
+		"the owner as a role":                      func(x *Tally) { x.roles["owner"] = &roleTally{records: 1} },
+		"retired records of a role with no shares": func(x *Tally) { x.retired["narrowing"] = &roleTally{records: 1} },
+		"a share of a role with no shares":         func(x *Tally) { x.shares[share{"narrowing", "SHA256:a"}] = &roleTally{records: 1} },
+		"a share of the key \"\"":                  func(x *Tally) { x.shares[share{"agent", ""}] = &roleTally{records: 1} },
 	} {
 		t.Run(name, func(t *testing.T) {
-			bad, _, _ := tallyForm(t)
+			bad, _ := tallyForm(t)
 			edit(bad)
 			raw, err := bad.MarshalBinary()
 			if err != nil {
@@ -240,54 +248,25 @@ func TestTallyBinaryFormRefusesWhatMarshalBinaryDoesNotWrite(t *testing.T) {
 	}
 }
 
-func TestATallyOfTheOldVersionIsRebuiltFromTheStore(t *testing.T) {
-	_, held, form := tallyForm(t)
-	oldVersion := func(rest ...byte) []byte { return append([]byte{1}, rest...) }
-	for _, row := range []struct {
-		name string
-		form []byte
-	}{
-		{"an empty Tally of version 1", oldVersion(2, 'a', '1', 2, 's', '2', 0, 0, 0)},
-		{"the form of this version, with the byte of version 1", append([]byte{1}, form[1:]...)},
-		{"a version byte of the future", append([]byte{tallyVersion + 1}, form[1:]...)},
-	} {
-		t.Run(row.name, func(t *testing.T) {
-			var got Tally
-			if err := got.UnmarshalBinary(row.form); !errors.Is(err, errTallyVersion) {
-				t.Fatalf("UnmarshalBinary = %v; want errTallyVersion", err)
-			}
-			rebuilt, err := LoadTally(row.form, tenantA, "s2", keptSeq(held))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if again, _ := rebuilt.MarshalBinary(); !bytes.Equal(again, form) {
-				t.Errorf("the rebuilt Tally is not the Tally of the store")
-			}
-		})
-	}
-}
-
 func TestLoadTallyRefusesWhatItCannotTrust(t *testing.T) {
-	_, held, form := tallyForm(t)
-	boom := errors.New("store")
-	failing := func(yield func(Kept, error) bool) { yield(Kept{}, boom) }
+	_, form := tallyForm(t)
 	for _, row := range []struct {
 		name        string
 		form        []byte
 		tenant, srv string
-		held        iter.Seq2[Kept, error]
 		want        error
 		wantTally   bool
 	}{
-		{"its own form", form, tenantA, "s2", keptSeq(held), nil, true},
-		{"a form that is damaged", form[:len(form)-1], tenantA, "s2", keptSeq(held), errTally, false},
-		{"a version byte of 0, which no release wrote", append([]byte{0}, form[1:]...), tenantA, "s2", keptSeq(held), errTally, false},
-		{"the Tally of another server", form, tenantA, "s3", keptSeq(held), errTally, false},
-		{"the Tally of another tenant", form, tenantB, "s2", keptSeq(held), errTally, false},
-		{"a store that fails while an old form is rebuilt", append([]byte{1}, form[1:]...), tenantA, "s2", failing, boom, false},
+		{"its own form", form, tenantA, "s2", nil, true},
+		{"a form that is damaged", form[:len(form)-1], tenantA, "s2", errTally, false},
+		{"the form of this version with the byte of version 2", append([]byte{2}, form[1:]...), tenantA, "s2", errTally, false},
+		{"a version byte of the future", append([]byte{tallyVersion + 1}, form[1:]...), tenantA, "s2", errTally, false},
+		{"a version byte of 0, which no release wrote", append([]byte{0}, form[1:]...), tenantA, "s2", errTally, false},
+		{"the Tally of another server", form, tenantA, "s3", errTally, false},
+		{"the Tally of another tenant", form, tenantB, "s2", errTally, false},
 	} {
 		t.Run(row.name, func(t *testing.T) {
-			got, err := LoadTally(row.form, row.tenant, row.srv, row.held)
+			got, err := LoadTally(row.form, row.tenant, row.srv)
 			if !errors.Is(err, row.want) || (got != nil) != row.wantTally {
 				t.Errorf("LoadTally = %v, %v; want error %v and a Tally %v", got, err, row.want, row.wantTally)
 			}
@@ -355,6 +334,71 @@ func TestTallyCheckAgreesWithCheckStoredAtEachLimit(t *testing.T) {
 	}
 }
 
+func TestTallyCheckHoldsAKeyToItsShareOfTheRoom(t *testing.T) {
+	const k, k2 = "SHA256:k", "SHA256:k2"
+	const shareBytes = 16 << 20
+	rec := func(id int, role string, entries, size int, key string) Kept {
+		return withShare(kp(id, role, 1, size, make([]Target, entries)...), key)
+	}
+	agent := func(id, entries, size int, key string) Kept { return rec(id, "agent", entries, size, key) }
+	for _, row := range []struct {
+		name          string
+		held, retired []Kept
+		c             Kept
+		want          error
+	}{
+		{"K's share taken to 2,500 entries", []Kept{agent(1, 2_499, 10, k)}, nil, agent(2, 1, 10, k), nil},
+		{"K's share taken past 2,500 entries", []Kept{agent(1, 2_500, 10, k)}, nil, agent(2, 1, 10, k), ErrCap},
+		{"K's share taken to 16 MiB", []Kept{agent(1, 1, shareBytes-10, k)}, nil, agent(2, 1, 10, k), nil},
+		{"K's share taken past 16 MiB", []Kept{agent(1, 1, shareBytes-10, k)}, nil, agent(2, 1, 11, k), ErrCap},
+		{"a retired record of K, which K's share holds", nil, []Kept{agent(1, 2_500, 10, k)}, agent(2, 1, 10, k), ErrCap},
+		{"another key beside K's full share", []Kept{agent(1, 2_500, 10, k)}, nil, agent(2, 1, 10, k2), nil},
+		{"records of no share, which fill no share", []Kept{agent(1, 2_500, 10, "")}, nil, agent(2, 1, 10, ""), nil},
+		{"records of no share, which fill the room", []Kept{agent(1, 5_000, 10, "")}, nil, agent(2, 1, 10, k), ErrCap},
+		{"K's full share in another role", []Kept{agent(1, 2_500, 10, k)}, nil, rec(2, "delegated:ci", 1, 10, k), nil},
+		{"an owner record, which has no share", []Kept{rec(1, "owner", 2_500, 10, k)}, nil, rec(2, "owner", 1, 10, k), nil},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			tl := NewTally(tenantA, "s2")
+			fill(tl, row.held...)
+			for _, r := range row.retired {
+				tl.AddRetired(r)
+			}
+			if err := tl.Check(row.c, 2, 2); !errors.Is(err, row.want) || (err == nil) != (row.want == nil) {
+				t.Errorf("Check = %v; want %v", err, row.want)
+			}
+		})
+	}
+}
+
+func TestTallyCountsARetiredRecordInTheStoredRoomAlone(t *testing.T) {
+	empty, _ := NewTally(tenantA, "s2").MarshalBinary()
+	retired := withShare(kp(1, "agent", 1, 10, make([]Target, netTimes*capAgent)...), "SHA256:k")
+	c := kp(2, "agent", 1, 10, tgt(1))
+	tl := NewTally(tenantA, "s2")
+	tl.AddRetired(retired)
+	if err := tl.Check(c, 2, 2); !errors.Is(err, ErrCap) {
+		t.Errorf("Check beside a retired record that fills the room = %v; want %v", err, ErrCap)
+	}
+	if err := tl.CheckSafetyNet(c, 2); err != nil {
+		t.Errorf("CheckSafetyNet beside a retired record = %v; want nil, since the host holds no retired record", err)
+	}
+	delegated := kp(3, "delegated:ci", 1, 1_000, tgt(2))
+	tl.AddRetired(delegated)
+	if r, s := tl.totals(kp(4, "narrowing", 1, 5), 2, true); r != 1 || s != 5 {
+		t.Errorf("totals beside a retired delegated record = %d records, %d bytes; want the candidate's 1 and 5", r, s)
+	}
+	tl.RemoveRetired(retired)
+	tl.RemoveRetired(delegated)
+	if form, _ := tl.MarshalBinary(); !bytes.Equal(form, empty) {
+		t.Errorf("the Tally after RemoveRetired of each retired record is not the empty Tally")
+	}
+	tl.AddRetired(kp(5, "narrowing", 1, 10, tgt(3)))
+	if form, _ := tl.MarshalBinary(); !bytes.Equal(form, empty) {
+		t.Errorf("AddRetired of a narrowing record counted it; want nothing, since only the agent and delegated rooms hold retired records")
+	}
+}
+
 type prng uint64
 
 func (p *prng) next() uint64 {
@@ -395,6 +439,7 @@ func tallyPool(rng *prng, n int) []Kept {
 			add = nil
 		}
 		k := kp(i+1, role, rng.intn(4), 1+rng.intn(100), add...)
+		k.Share = []string{"", "SHA256:a", "SHA256:b"}[rng.intn(3)]
 		switch rng.intn(8) {
 		case 0:
 			k.Rev.Scope = "server:s3"
@@ -410,20 +455,35 @@ func TestTallyKeptByAddAndRemoveIsTheTallyOfTheSet(t *testing.T) {
 	for seed := uint64(1); seed <= 30; seed++ {
 		rng := prng(seed)
 		pool := tallyPool(&rng, 30)
-		set := map[string]Kept{}
+		set := map[string]bool{}
+		byID := map[string]Kept{}
+		for _, k := range pool {
+			byID[k.ID] = k
+		}
 		tl := NewTally(tenantA, "s2")
 		for n := range 250 {
 			k := pool[rng.intn(len(pool))]
-			if _, in := set[k.ID]; in {
+			switch retired, in := set[k.ID]; {
+			case in && retired:
+				tl.RemoveRetired(k)
+				delete(set, k.ID)
+			case in:
 				tl.Remove(k)
 				delete(set, k.ID)
-			} else {
+			case sharedRoom(k.Rev.Role) && rng.intn(3) == 0:
+				tl.AddRetired(k)
+				set[k.ID] = true
+			default:
 				tl.Add(k)
-				set[k.ID] = k
+				set[k.ID] = false
 			}
-			var held []Kept
-			for _, h := range set {
-				held = append(held, h)
+			var held, retiredHeld []Kept
+			for id, retired := range set {
+				if retired {
+					retiredHeld = append(retiredHeld, byID[id])
+				} else {
+					held = append(held, byID[id])
+				}
 			}
 			for range 4 {
 				c := pool[rng.intn(len(pool))]
@@ -445,6 +505,31 @@ func TestTallyKeptByAddAndRemoveIsTheTallyOfTheSet(t *testing.T) {
 				if r, s, e := tl.room(c, threshold); r != wantRecords || s != wantSize || e != wantEntries {
 					t.Fatalf("seed %d step %d: room of %s at threshold %d = %d records, %d bytes, %d entries; the walk counts %d, %d, %d",
 						seed, n, c.Rev.Role, threshold, r, s, e, wantRecords, wantSize, wantEntries)
+				}
+				var shareSize, shareEntries int
+				for _, h := range append(slices.Clone(held), retiredHeld...) {
+					if h.forServer(tenantA, "s2") && h.Rev.Role == c.Rev.Role && h.Share == c.Share {
+						shareSize += h.Bytes
+						shareEntries += h.Rev.Add.Len()
+					}
+				}
+				if c.Share != "" && sharedRoom(c.Rev.Role) {
+					got := cmp.Or(tl.shares[share{c.Rev.Role, c.Share}], &roleTally{})
+					if got.bytes != shareSize || got.entries != shareEntries {
+						t.Fatalf("seed %d step %d: share %s of %s = %d bytes, %d entries; the walk counts %d, %d",
+							seed, n, c.Share, c.Rev.Role, got.bytes, got.entries, shareSize, shareEntries)
+					}
+				}
+				for _, h := range retiredHeld {
+					if inRoom(h) {
+						wantRecords++
+						wantSize += h.Bytes
+						wantEntries += h.Rev.Add.Len()
+					}
+				}
+				if r, s, e := tl.storedRoom(c, threshold); r != wantRecords || s != wantSize || e != wantEntries {
+					t.Fatalf("seed %d step %d: stored room of %s = %d records, %d bytes, %d entries; the walk counts %d, %d, %d with the retired records",
+						seed, n, c.Rev.Role, r, s, e, wantRecords, wantSize, wantEntries)
 				}
 				for _, cleanups := range []bool{true, false} {
 					wantTotal, wantTotalSize := 0, 0
@@ -470,6 +555,9 @@ func TestTallyKeptByAddAndRemoveIsTheTallyOfTheSet(t *testing.T) {
 				order[i], order[j] = order[j], order[i]
 			}
 			fill(fresh, order...)
+			for _, k := range slices.Backward(retiredHeld) {
+				fresh.AddRetired(k)
+			}
 			a, _ := tl.MarshalBinary()
 			b, _ := fresh.MarshalBinary()
 			if !bytes.Equal(a, b) {

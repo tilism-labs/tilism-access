@@ -68,6 +68,8 @@ func refusedAs(r signerRow, answer string) signerRow {
 
 func (c *carryKit) recoveryRows() []signerRow {
 	refuse := func(r signerRow) signerRow { return refusedAs(r, answerRecovery) }
+	// shaped is a refusal that Go's helper also gives, as the matching sign-publish row does, so the corpus names its reason.
+	shaped := func(r signerRow) signerRow { r.reason = reasonShape; return r }
 	row := func(id string, d policydoc.Doc, signers ...string) signerRow {
 		policy, keyList := c.pair(d)
 		return c.signaturesRow(id, callRecovery, policy, keyList, signers...)
@@ -87,9 +89,9 @@ func (c *carryKit) recoveryRows() []signerRow {
 		row("sign-recovery-publish-accept-recovery-key-signs", next, "recovery"),
 		refuse(row("sign-recovery-publish-refuse-no-recovery-key-signer", next, "phone")),
 		refuse(row("sign-recovery-publish-refuse-admin-threshold-2", c.recoveryPolicy(2), "recovery")),
-		refuse(row("sign-recovery-publish-refuse-version-1", first, "recovery")),
+		shaped(refuse(row("sign-recovery-publish-refuse-version-1", first, "recovery"))),
 		refuse(row("sign-recovery-publish-refuse-helper-key-not-admin", notAdmin, "recovery")),
 		refuse(row("sign-recovery-publish-refuse-helper-key-recovery", helperRecovery, "recovery")),
-		refuse(c.signaturesRow("sign-recovery-publish-refuse-key-list-not-the-policys", callRecovery, policy, c.keyList(droppedRead, policy.Msg), "recovery")),
+		shaped(refuse(c.signaturesRow("sign-recovery-publish-refuse-key-list-not-the-policys", callRecovery, policy, c.keyList(droppedRead, policy.Msg), "recovery"))),
 	}
 }

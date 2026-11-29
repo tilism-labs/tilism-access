@@ -157,14 +157,22 @@ func (f *inviteFake) create(req *ownerv1.CreateInviteRequest) (*ownerv1.CreateIn
 	return &ownerv1.CreateInviteResponse{Verdict: verdict, InviteId: &inv.InviteID, State: &f.stored[inv.InviteID].State}, nil
 }
 
+func listingRow(payload []byte) (name string, expires uint64, err error) {
+	if inv, err := agentdoc.DecodeInvite(payload); err == nil {
+		return inv.Agent, inv.Expires, nil
+	}
+	dev, err := agentdoc.DecodeDeviceInvite(payload)
+	return dev.Label, dev.Expires, err
+}
+
 func (f *inviteFake) rows() []*ownerv1.InviteRow {
 	rows := append([]*ownerv1.InviteRow(nil), f.extra...)
 	for id, s := range f.stored {
-		inv, err := agentdoc.DecodeInvite(s.GetInvite().GetPayload())
+		name, expires, err := listingRow(s.GetInvite().GetPayload())
 		if err != nil {
 			panic(err)
 		}
-		rows = append(rows, &ownerv1.InviteRow{InviteId: id, Agent: inv.Agent, State: s.GetState(), Expires: inv.Expires})
+		rows = append(rows, &ownerv1.InviteRow{InviteId: id, Agent: name, State: s.GetState(), Expires: expires})
 	}
 	return rows
 }
@@ -1306,5 +1314,97 @@ func TestCloseCancelsOnlyOnTheEndsAfterWhichNoDeviceMayApprove(t *testing.T) {
 	var none *InviteRun
 	if err := none.Close(); err != nil {
 		t.Errorf("Close of no run = %v, want nil", err)
+	}
+}
+
+func (w *inviteWorld) opened(t *testing.T, run *InviteRun) *Opened {
+	t.Helper()
+	ctx := t.Context()
+	w.agentJoins(t, run)
+	stored, err := run.WaitJoined(ctx, w.clock.Now().Add(time.Minute))
+	if err != nil {
+		t.Fatalf("WaitJoined: %v\n%s", err, w.out)
+	}
+	joined, err := run.Admit(ctx, stored)
+	if err != nil {
+		t.Fatalf("Admit: %v\n%s", err, w.out)
+	}
+	opened, err := run.Open(ctx, stored, joined)
+	if err != nil {
+		t.Fatalf("Open: %v\n%s", err, w.out)
+	}
+	return opened
+}
+
+func (w *inviteWorld) misses(t *testing.T, id string) int {
+	t.Helper()
+	pins, err := join.OpenPins(w.paths.Owner, w.clock.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := pins.Misses(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestWaitJoinedStopsAtItsBoundBeforeTheInviteEnds(t *testing.T) {
+	t.Parallel()
+	w := newInviteWorld(t)
+	run := w.started(t)
+	stored, err := run.WaitJoined(t.Context(), w.clock.Now().Add(3*time.Second))
+	if !errors.Is(err, ErrStillWaiting) || stored != nil {
+		t.Fatalf("WaitJoined = %v, %v, want no invite and %v", stored, err, ErrStillWaiting)
+	}
+	calls, _, cancels := w.inv.snapshot()
+	if waits := strings.Count(strings.Join(calls, " "), "WaitInvite"); waits != 3 || len(cancels) != 0 {
+		t.Errorf("the run called WaitInvite %d times and the service took cancels %v, want 3 calls, the last before the bound, and no cancel", waits, cancels)
+	}
+	if err := run.Close(); err != nil {
+		t.Errorf("Close = %v, want nil", err)
+	}
+}
+
+func TestCheckCountsOneWellFormedCodeThatDiffers(t *testing.T) {
+	t.Parallel()
+	w := newInviteWorld(t)
+	run := w.started(t)
+	expected, err := run.Reveal(t.Context(), w.opened(t, run))
+	if err != nil {
+		t.Fatalf("Reveal: %v\n%s", err, w.out)
+	}
+	defer expected.Forget()
+	var miss *MismatchError
+	if _, err := run.Check(t.Context(), expected, []byte("ZZZZ-ZZZZ")); !errors.Is(err, join.ErrMismatch) || !errors.As(err, &miss) || miss.TriesLeft != join.MaxMisses-1 {
+		t.Fatalf("Check of a code that differs = %v, want %v with %d tries left", err, join.ErrMismatch, join.MaxMisses-1)
+	}
+	if got := w.misses(t, run.id); got != 1 {
+		t.Errorf("the pin store counts %d codes that differed, want 1", got)
+	}
+	if _, err := run.Check(t.Context(), expected, []byte("not a code")); !errors.Is(err, agentdoc.ErrTypo) {
+		t.Fatalf("Check of a typo = %v, want %v", err, agentdoc.ErrTypo)
+	}
+	if got := w.misses(t, run.id); got != 1 {
+		t.Errorf("the pin store counts %d codes that differed after a typo, want the 1 from before", got)
+	}
+}
+
+func TestRevealForgetsTheNonceOnARefusal(t *testing.T) {
+	t.Parallel()
+	w := newInviteWorld(t)
+	other := otherDevice(t, w.headDoc(t))
+	w.phonePublishes(t, func(d *policydoc.Doc) { d.ReadKeys = policydoc.NewList(append(readKeysSlice(*d), other)...) })
+	w.othersRevealFirst(t, other)
+	run := w.started(t)
+	opened := w.opened(t, run)
+	if len(opened.nonce) == 0 {
+		t.Fatal("Open returned an Opened with no nonce, so the test can't see it forgotten")
+	}
+	if expected, err := run.Reveal(t.Context(), opened); !errors.Is(err, errOtherDeviceFirst) || expected != nil {
+		t.Fatalf("Reveal = %v, %v, want no code and %v", expected, err, errOtherDeviceFirst)
+	}
+	if opened.nonce != nil {
+		t.Errorf("the Opened holds %d bytes of the nonce after Reveal refused, want none", len(opened.nonce))
 	}
 }

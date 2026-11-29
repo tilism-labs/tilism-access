@@ -66,7 +66,7 @@ func describeRetires(recs []retiredRecord) (string, error) {
 	}
 	slices.Sort(servers)
 	servers = slices.Compact(servers)
-	count := fmt.Sprintf("%d revocations stop when this record takes effect, giving back access to %d principals, certificates or keys on %s", len(headlines), len(who), serversText(serverReach{named: servers, later: everywhere, judged: servers}))
+	count := strconv.Itoa(len(headlines)) + " revocations stop when this record takes effect" + givingBack(len(who), serverReach{named: servers, later: everywhere, judged: servers})
 	return count + "\n" + line, nil
 }
 
@@ -120,16 +120,21 @@ func scopeReach(targetScope string) serverReach {
 }
 
 type serverReach struct {
-	named  []string
-	later  bool
-	judged []string
+	named    []string
+	later    bool
+	judged   []string
+	unjudged []string
+	// complement is whether form 3 may name the servers that the line leaves out, which only a "regains" headline and a "loses
+	// ... again" line of 1 record may do.
+	complement bool
 }
+
+const enrolledLater = "every server enrolled later"
 
 // serversText names the servers of a line by the first form that fits, so that a line stays within a constant of its entry's
 // size at any number of servers.
 func serversText(r serverReach) string {
-	enrolledLater := "every server enrolled later"
-	if r.later && len(r.named) == len(r.judged) {
+	if r.later && len(r.unjudged) == 0 && len(r.named) == len(r.judged) {
 		return everyServer
 	}
 	if len(r.named) <= maxNamedServers {
@@ -139,11 +144,47 @@ func serversText(r serverReach) string {
 		}
 		return strings.Join(items, ", ")
 	}
+	if text, ok := r.allBut(); ok {
+		return text
+	}
 	text := strconv.Itoa(len(r.named)) + " servers"
 	if r.later {
 		text += " and " + enrolledLater
 	}
 	return text
+}
+
+// allBut is form 3: every server but the up to 8 that the line does not name. It reports false for a line that takes no
+// form 3, and for one whose servers are not all of its scope.
+func (r serverReach) allBut() (string, bool) {
+	if !r.complement {
+		return "", false
+	}
+	scope, all := r.judged, "every judged server of its scope"
+	if r.later {
+		scope, all = slices.Concat(r.judged, r.unjudged), everyServer
+	}
+	left := len(scope) - len(r.named)
+	if left < 0 || left > maxNamedServers {
+		return "", false
+	}
+	named := make(map[string]bool, len(r.named))
+	for _, s := range r.named {
+		named[s] = true
+	}
+	out := slices.DeleteFunc(slices.Clone(scope), func(s string) bool { return named[s] })
+	switch {
+	case len(out) != left:
+		return "", false
+	case left == 0:
+		return all, true
+	}
+	slices.Sort(out)
+	return all + " but " + strings.Join(out, ", "), true
+}
+
+func givingBack(principals int, r serverReach) string {
+	return ", giving back access to " + strconv.Itoa(principals) + " principals, certificates or keys on " + serversText(r)
 }
 
 func entryWords(t bundle.Target) (who, what string, err error) {

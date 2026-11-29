@@ -292,21 +292,24 @@ func TestARetireWhoseSignaturesCannotBeCheckedSignsNothingAndKeepsTheDrop(t *tes
 	dw.follow(t)
 	signs := len(dw.asked(t))
 	err := dw.retire(t, "y\n", func(p *Publisher) { p.Verifier = noVerdict{p.Verifier, bundle.NamespaceRevokeAgent} })
-	if !errors.Is(err, sshsig.ErrCannotVerify) {
-		t.Fatalf("the run = %v, want it to stop with %v", err, sshsig.ErrCannotVerify)
+	if !errors.Is(err, sshsig.ErrCannotVerify) || !strings.Contains(err.Error(), "so nothing was retired") {
+		t.Fatalf("the run = %v, want it to stop with %v and say that nothing was retired", err, sshsig.ErrCannotVerify)
 	}
 	if len(dw.co.posted) != 0 || len(dw.signedSince(t, signs)) != 0 || len(dw.owed(t).Owed) != 2 {
 		t.Errorf("the run posted %d records, asked the helper %v and left %+v owed, want nothing signed and both drops owed", len(dw.co.posted), dw.signedSince(t, signs), dw.owed(t).Owed)
 	}
 }
 
-func TestAServiceWhoseListDoesNotAscendStopsTheRunAndKeepsTheDrop(t *testing.T) {
+func TestAServiceWhoseListCannotBeTrustedStopsTheRunAndKeepsTheDrop(t *testing.T) {
 	t.Parallel()
-	faults := map[string]func(co *coordinatorFake){
-		"a page served again":  func(co *coordinatorFake) { co.repeats.Store(true) },
-		"a page that descends": func(co *coordinatorFake) { co.descends.Store(true) },
+	faults := map[string]struct {
+		fault func(t *testing.T, dw *dropWorld)
+		says  string
+	}{
+		"a page served again":  {func(_ *testing.T, dw *dropWorld) { dw.co.repeats.Store(true) }, "not above the last record before it"},
+		"a page that descends": {func(_ *testing.T, dw *dropWorld) { dw.co.descends.Store(true) }, "not above the last record before it"},
 	}
-	for name, fault := range faults {
+	for name, tc := range faults {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			dw := newDropWorld(t)
@@ -314,11 +317,11 @@ func TestAServiceWhoseListDoesNotAscendStopsTheRunAndKeepsTheDrop(t *testing.T) 
 			dw.record(t, "agent", "", dw.k)
 			dw.drop(t)
 			dw.follow(t)
-			fault(dw.co)
+			tc.fault(t, dw)
 			signs := len(dw.asked(t))
 			err := dw.retire(t, "y\n")
-			if err == nil || !strings.Contains(err.Error(), "not above the last record before it") {
-				t.Fatalf("the run = %v, want an error that says that a record is not above the one before it", err)
+			if err == nil || !strings.Contains(err.Error(), tc.says) {
+				t.Fatalf("the run = %v, want an error that says %q", err, tc.says)
 			}
 			if len(dw.co.posted) != 0 || len(dw.signedSince(t, signs)) != 0 || len(dw.owed(t).Owed) != 2 {
 				t.Errorf("the run posted %d records, asked the helper %v and left %+v owed, want nothing signed and both drops owed", len(dw.co.posted), dw.signedSince(t, signs), dw.owed(t).Owed)

@@ -74,13 +74,22 @@ func TestFollowChainBringsTheHelperToTheHeadOrStops(t *testing.T) {
 		want     error
 		not      error
 		says     string
+		heldHash string
 		follows  int
 		baseline uint64
 	}{
 		{name: "a helper 2 versions behind is sent both and reaches the head", setup: func(t *testing.T, s ssh.Signer) { signedUpTo(t, s, chain, 2) }, chain: chain, follows: 2, baseline: 4},
 		{name: "a helper at the head is asked what it holds and sent nothing", setup: func(t *testing.T, s ssh.Signer) { signedUpTo(t, s, chain, 4) }, chain: chain, follows: 1, baseline: 4},
 		{name: "a helper that lost the race at version 3 is resent the chain from version 3 and takes it", setup: func(t *testing.T, s ssh.Signer) { signedUpTo(t, s, lost, 3) }, chain: chain, follows: 2, baseline: 4},
-		{name: "a helper that refuses the chain's version 3 as a fork is off the chain", setup: func(t *testing.T, s ssh.Signer) { followedOnto(t, s, lost, 3) }, chain: chain, want: ErrOffChain, follows: 2, baseline: 3},
+		{name: "a helper that refuses the chain's version 3 as a fork is off the chain, and the forget may clear it", setup: func(t *testing.T, s ssh.Signer) { followedOnto(t, s, lost, 3) }, chain: chain, want: ErrOffChain, heldHash: policydoc.Hash(lost[2].Doc), follows: 2, baseline: 3},
+		{name: "a helper that refuses the chain's document at its anchor's version as a fork is off the chain, and no forget is named", fault: signertest.FaultFollowForkAtFirst, setup: func(t *testing.T, s ssh.Signer) { heldAnchor(t, s) }, chain: chain, want: ErrOffChain, follows: 2},
+		{name: "a helper that refuses the chain's document at its recovery baseline's version as a fork is off the chain, and no forget is named", fault: signertest.FaultFollowForkAtFirst, setup: func(t *testing.T, _ ssh.Signer) { heldRecovery(t, chain[2]) }, chain: chain, want: ErrOffChain, follows: 2, baseline: 3},
+		{name: "a helper that holds neither a baseline nor an anchor is sent nothing", setup: func(*testing.T, ssh.Signer) {}, chain: chain, follows: 1},
+		{name: "a recovery baseline at the head on the chain is sent that document, which matches it", setup: func(t *testing.T, _ ssh.Signer) { heldRecovery(t, chain[3]) }, chain: chain, follows: 2, baseline: 4},
+		{name: "a recovery baseline whose hash is not the chain's is sent nothing", setup: func(t *testing.T, _ ssh.Signer) { heldRecovery(t, lost[2]) }, chain: chain, want: ErrRecoveryNotOnChain, not: ErrFollowRefused, heldHash: policydoc.Hash(lost[2].Doc), follows: 1, baseline: 3},
+		{name: "a recovery baseline above the head is sent nothing", setup: func(t *testing.T, _ ssh.Signer) { heldRecovery(t, chain[3]) }, chain: chain[:3], want: ErrRecoveryNotOnChain, not: ErrFollowRefused, heldHash: policydoc.Hash(chain[3].Doc), follows: 1, baseline: 4},
+		{name: "a recovery baseline that the helper then refuses as unconfirmed is not a plain refusal", fault: signertest.FaultFollowUnconfirmed, setup: func(t *testing.T, _ ssh.Signer) { heldRecovery(t, chain[2]) }, chain: chain, want: ErrRecoveryNotOnChain, not: ErrFollowRefused, heldHash: policydoc.Hash(chain[2].Doc), follows: 2, baseline: 3},
+		{name: "a recovery answer after the document that matches it is the helper's fault", fault: signertest.FaultFollowStill, setup: func(t *testing.T, _ ssh.Signer) { heldRecovery(t, chain[3]) }, chain: chain, want: ErrHelperOutput, follows: 2, baseline: 4},
 		{name: "a helper that lost the race and refuses the chain's version 3 with CannotVerify can rerun", fault: signertest.FaultFollowNoVerdict, setup: func(t *testing.T, s ssh.Signer) { signedUpTo(t, s, lost, 3) }, chain: chain, want: ErrFollowRefused, not: ErrOffChain, follows: 2, baseline: 3},
 		{name: "a helper that lost the race and refuses the chain's version 3 with no reason can rerun", fault: signertest.FaultFollowBare, setup: func(t *testing.T, s ssh.Signer) { signedUpTo(t, s, lost, 3) }, chain: chain, want: ErrFollowRefused, not: ErrOffChain, follows: 2, baseline: 3},
 		{name: "a fork at a version that the helper was not sent can be rerun", fault: signertest.FaultFollowForkAt1, setup: func(t *testing.T, s ssh.Signer) { signedUpTo(t, s, chain, 2) }, chain: chain, want: ErrFollowRefused, not: ErrOffChain, follows: 2, baseline: 2},
@@ -96,7 +105,7 @@ func TestFollowChainBringsTheHelperToTheHeadOrStops(t *testing.T) {
 		{name: "an anchor above the head stops the caller, which names the token", setup: func(t *testing.T, s ssh.Signer) { heldAnchor(t, s) }, chain: chain[:1], want: ErrHelperAhead, says: "the device token that it read names version 2", follows: 1},
 		{name: "an anchor whose version holds a self-signed document that does not link to the head is the coordinator's fault", setup: func(t *testing.T, s ssh.Signer) { heldAnchor(t, s) }, chain: servedWith(chain, 2, other[1]), want: ErrServedOffChain, not: ErrOffChain, follows: 1},
 		{name: "a helper with no state directory answers follow with unknown command and the caller goes on", setup: func(t *testing.T, _ ssh.Signer) { t.Setenv(signertest.StateEnv, "") }, chain: chain, follows: 1},
-		{name: "a helper above the head stops the caller", setup: func(t *testing.T, s ssh.Signer) { signedUpTo(t, s, chain, 4) }, chain: chain[:3], want: ErrHelperAhead, follows: 1, baseline: 4},
+		{name: "a helper above the head stops the caller", setup: func(t *testing.T, s ssh.Signer) { signedUpTo(t, s, chain, 4) }, chain: chain[:3], want: ErrHelperAhead, heldHash: policydoc.Hash(chain[3].Doc), follows: 1, baseline: 4},
 		{name: "a helper whose answer does not name the last version sent is at fault", fault: signertest.FaultFollowStill, setup: func(t *testing.T, s ssh.Signer) { signedUpTo(t, s, chain, 2) }, chain: chain, want: ErrHelperOutput, follows: 2, baseline: 4},
 	} {
 		t.Run(row.name, func(t *testing.T) {
@@ -114,6 +123,10 @@ func TestFollowChainBringsTheHelperToTheHeadOrStops(t *testing.T) {
 			err := FollowChain(s, c)
 			if !errors.Is(err, row.want) || (row.not != nil && errors.Is(err, row.not)) || (err != nil && !strings.Contains(err.Error(), row.says)) {
 				t.Fatalf("got %v, want %v that says %q and not %v", err, row.want, row.says, row.not)
+			}
+			var held *HeldError
+			if has := errors.As(err, &held); has != (row.heldHash != "") || (has && held.Held.Hash != row.heldHash) {
+				t.Errorf("got %+v, want a HeldError with the hash %q only when the row sets one", held, row.heldHash)
 			}
 			if n := followCalls(t, logPath) - before; n != row.follows {
 				t.Errorf("the helper took %d follow calls, want %d", n, row.follows)

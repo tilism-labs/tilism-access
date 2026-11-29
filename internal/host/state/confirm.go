@@ -23,12 +23,12 @@ func (s *Store) KeepConfirmed(ctx context.Context, hash string) error {
 	if !ok {
 		return fmt.Errorf("state: %w", verify.ErrNoApplied)
 	}
-	doc, err := verify.DecodeApplied(ctx, s.verifier, b)
+	cur, err := verify.DecodeApplied(ctx, s.verifier, b)
 	switch {
 	case err != nil:
 		return damaged(appliedName, err)
-	case doc.Hash() != hash:
-		return fmt.Errorf("state: applied.json is the document %s and not %s, so a change already waits", doc.Hash(), hash)
+	case cur.Head.Hash != hash:
+		return fmt.Errorf("state: applied.json is the document %s and not %s, so a change already waits", cur.Head.Hash, hash)
 	}
 	return s.put(ctx, confirmedName, b, nil)
 }
@@ -40,11 +40,11 @@ func (s *Store) DropConfirmed(ctx context.Context) error { return s.remove(ctx, 
 // ConfirmedHash is the hash of the document that confirmed.json holds, verified as applied.json is, and false when there
 // is no confirmed.json.
 func (s *Store) ConfirmedHash(ctx context.Context) (string, bool, error) {
-	doc, ok, err := read(ctx, s, confirmedName, func(b []byte) (bundle.Parsed, error) { return verify.DecodeApplied(ctx, s.verifier, b) })
+	cur, ok, err := read(ctx, s, confirmedName, func(b []byte) (bundle.Current, error) { return verify.DecodeApplied(ctx, s.verifier, b) })
 	if err != nil || !ok {
 		return "", false, err
 	}
-	return doc.Hash(), true, nil
+	return cur.Head.Hash, true, nil
 }
 
 // Stage writes applying.json for a, the document that the run is about to arm and publish. The caller holds the lock, and
@@ -81,14 +81,14 @@ func (s *Store) confirmed(ctx context.Context, hash string) ([]byte, bundle.Gran
 	case !ok:
 		return nil, bundle.Grants{}, damaged(confirmedName, errors.New("the file is gone"))
 	}
-	doc, err := verify.DecodeApplied(ctx, s.verifier, b)
+	cur, err := verify.DecodeApplied(ctx, s.verifier, b)
 	switch {
 	case err != nil:
 		return nil, bundle.Grants{}, damaged(confirmedName, err)
-	case doc.Hash() != hash:
+	case cur.Head.Hash != hash:
 		return nil, bundle.Grants{}, damaged(confirmedName, errors.New("the file holds another document than the one that was asked for"))
 	}
-	g, _ := doc.Grants()
+	g, _ := cur.Doc.Grants()
 	return b, g, nil
 }
 

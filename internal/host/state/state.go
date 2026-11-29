@@ -78,9 +78,9 @@ type Store struct {
 	seen *followerSeen
 }
 
-// appliedDoc is the answer of [Store.Applied], kept for the run: ok is false for a host that has applied none.
+// appliedDoc is the answer of [Store.AppliedCurrent], kept for the run: ok is false for a host that has applied none.
 type appliedDoc struct {
-	doc bundle.Parsed
+	cur bundle.Current
 	ok  bool
 }
 
@@ -222,14 +222,25 @@ func (s *Store) put(ctx context.Context, name string, b []byte, err error) error
 // every call, except while this store holds the run lock, when the document that the first call verified is kept until
 // [Store.install] replaces it.
 func (s *Store) Applied(ctx context.Context) (bundle.Parsed, bool, error) {
+	cur, ok, err := s.AppliedCurrent(ctx)
+	if err != nil || !ok {
+		return bundle.Parsed{}, false, err
+	}
+	return *cur.Doc, true, nil
+}
+
+// AppliedCurrent is [Store.Applied] as the [bundle.Current] that the next chain check reads, with the owner version that
+// applied.json keeps beside it. A file with no owner version, or one that its document could not have, is [ErrDamaged] and
+// [verify.ErrOwnerVersion], so the host applies nothing until the file is made again.
+func (s *Store) AppliedCurrent(ctx context.Context) (bundle.Current, bool, error) {
 	if s.locked && s.applied != nil {
-		return s.applied.doc, s.applied.ok, nil
+		return s.applied.cur, s.applied.ok, nil
 	}
-	doc, ok, err := read(ctx, s, appliedName, func(b []byte) (bundle.Parsed, error) { return verify.DecodeApplied(ctx, s.verifier, b) })
+	cur, ok, err := read(ctx, s, appliedName, func(b []byte) (bundle.Current, error) { return verify.DecodeApplied(ctx, s.verifier, b) })
 	if err == nil && s.locked {
-		s.applied = &appliedDoc{doc, ok}
+		s.applied = &appliedDoc{cur, ok}
 	}
-	return doc, ok, err
+	return cur, ok, err
 }
 
 // Enrolment is the anchor that the host enrolled with, or [ErrNotEnrolled].
@@ -287,7 +298,7 @@ func (s *Store) Replaced(ctx context.Context) ([]string, error) {
 // do besides. The caller holds the lock and calls it only after Publish returned, so that a crash before it never marks a
 // revocation as live. A document armed for confirmation is recorded only after [Store.KeepConfirmed].
 func (s *Store) RecordApplied(ctx context.Context, in verify.Signed, doc bundle.Parsed, step bundle.Step) error {
-	applied, err := verify.EncodeApplied(in, doc)
+	applied, err := verify.EncodeApplied(in, doc, step)
 	if err != nil {
 		return err
 	}

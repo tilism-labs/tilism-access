@@ -14,9 +14,13 @@ import (
 // dropped key of its role signed it".
 type droppedSet map[string]map[string]bool
 
+// newDroppedSet is the set of keys. A nil key is left out, so that it never matches a nil signer.
 func newDroppedSet(keys []DroppedKey) droppedSet {
 	d := droppedSet{}
 	for _, k := range keys {
+		if k.Key == nil {
+			continue
+		}
 		if d[k.Role] == nil {
 			d[k.Role] = map[string]bool{}
 		}
@@ -30,6 +34,18 @@ func newDroppedSet(keys []DroppedKey) droppedSet {
 func (d droppedSet) signed(role string, signers []ssh.PublicKey) bool {
 	blobs := d[role]
 	return slices.ContainsFunc(signers, func(k ssh.PublicKey) bool { return blobs[blob(k)] })
+}
+
+// DroppedKeys tests whether a dropped key of its role signed a record. A key dropped from another role does not count,
+// so a delegate key of 1 delegation signs no record of another, and a nil key signs nothing.
+type DroppedKeys struct{ set droppedSet }
+
+func NewDroppedKeys(keys []DroppedKey) DroppedKeys { return DroppedKeys{set: newDroppedSet(keys)} }
+
+// Signed reports whether a dropped key of role is among signers, which are the keys whose signatures verified over a
+// record's bytes in its namespace.
+func (d DroppedKeys) Signed(role string, signers []ssh.PublicKey) bool {
+	return d.set.signed(role, signers)
 }
 
 type ListedRecord struct {

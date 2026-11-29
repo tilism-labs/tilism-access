@@ -53,7 +53,10 @@ type storedSource struct {
 	lenient bool
 	// roleRules leaves out a record of a role other than the owner that [holdToRole] refuses, for a walk that has no
 	// host's verdict ([RevokeFromAdmitted]).
-	roleRules               bool
+	roleRules bool
+	// keepOut gives, in the digest, a record that the set leaves out for being spent or for having no signer of its role,
+	// with [Record.out] set, so that [DigestWithRetirementsOf] judges it as a target on its bytes.
+	keepOut                 bool
 	mark                    time.Time
 	roles                   *roleKeyCounter
 	spent                   [][32]byte
@@ -132,16 +135,20 @@ func (ss *storedSource) read(st Stored) (*Record, error) {
 		return nil, nil
 	}
 	signers := ss.roles.count(rev.Role, st.Signers)
+	out := false
 	switch {
 	case !ss.digest:
 	case Spent(rev, ss.mark):
 		// Spent comes first, so that a record whose only signer has left the document is still listed, and a host drops it.
 		ss.spent = append(ss.spent, idKey(st.ID))
-		return nil, nil
+		out = true
 	case signers == 0:
+		out = true
+	}
+	if out && !ss.keepOut {
 		return nil, nil
 	}
-	return &Record{id: st.ID, rev: rev, signers: signers, items: items, refused: owner && !ss.s.holds(rev, items, signers)}, nil
+	return &Record{id: st.ID, rev: rev, signers: signers, items: items, refused: owner && !ss.s.holds(rev, items, signers), out: out}, nil
 }
 
 // holds reports whether an owner record's signatures support every entry by the document. It follows from the record
@@ -382,40 +389,40 @@ func (s Set) Unparsable() iter.Seq[string] { return slices.Values(s.unparsable) 
 // host, so the coordinator computes the same value, and recs must give the same records each time it is read. A duplicate ID is [ErrDuplicateID], and
 // records that do not load or do not parse are listed by [Set.Quarantined] and [Set.Unparsable].
 func DigestOf(g Grants, recs iter.Seq2[Stored, error], mark time.Time) (Set, error) {
-	set, _, err := digestOf(g, recs, mark, false)
+	set, _, _, err := digestOf(g, recs, mark, false)
 	return set, err
 }
 
-// DigestWithRetirementsOf is [DigestOf] for the coordinator, which also needs the retires that act. It returns the same
-// [Set] as [DigestOf] and 1 [Retirement] for each record of [Set.Retired], in ascending order of Target. It fails as
-// [DigestOf] does, and also with [ErrInvalid] if the retires that act do not name exactly the records that the walk
-// retired.
-func DigestWithRetirementsOf(g Grants, recs iter.Seq2[Stored, error], mark time.Time) (Set, []Retirement, error) {
+// DigestWithRetirementsOf is [DigestOf] for the coordinator, which also needs the retires that act and the records that
+// hold them. It returns the same [Set] as [DigestOf], 1 [Retirement] for each record a retire of the set ends, in
+// ascending order of Target, and the IDs of the records of the set that hold a retire. It fails as [DigestOf] does, and
+// also with [ErrInvalid] if the retires that act do not name exactly the records that the walk retired.
+func DigestWithRetirementsOf(g Grants, recs iter.Seq2[Stored, error], mark time.Time) (Set, []Retirement, []string, error) {
 	return digestOf(g, recs, mark, true)
 }
 
-// digestOf is the walk that [DigestOf] and [DigestWithRetirementsOf] share. It keeps and returns the retires that act
-// only when withRetirements is set.
-func digestOf(g Grants, recs iter.Seq2[Stored, error], mark time.Time, withRetirements bool) (Set, []Retirement, error) {
+func digestOf(g Grants, recs iter.Seq2[Stored, error], mark time.Time, withRetirements bool) (Set, []Retirement, []string, error) {
 	s := newScope(g)
-	src := &storedSource{s: s, recs: recs, digest: true, mark: mark, roles: newRoleKeyCounter(s)}
+	src := &storedSource{s: s, recs: recs, digest: true, keepOut: withRetirements, mark: mark, roles: newRoleKeyCounter(s)}
 	newWalkFor := newWalk
 	if withRetirements {
 		newWalkFor = newTrackingWalk
 	}
 	w, err := newWalkFor(src.s, src)
 	if err != nil {
-		return Set{}, nil, err
+		return Set{}, nil, nil, err
 	}
 	if w.dup {
-		return Set{}, nil, refuse(ErrDuplicateID, "a record is held twice")
+		return Set{}, nil, nil, refuse(ErrDuplicateID, "a record is held twice")
 	}
 	out := Set{spent: src.spent, quarantined: src.quarantined, unparsable: src.unparsable}
 	h := sha256.New()
 	for i := range w.slots {
-		if sl := &w.slots[i]; sl.flags&fRetired != 0 {
+		switch sl := &w.slots[i]; {
+		case sl.flags&fOut != 0:
+		case sl.flags&fRetired != 0:
 			out.retired = append(out.retired, sl.id)
-		} else {
+		default:
 			h.Write(sl.id[:])
 			out.n++
 		}
@@ -425,13 +432,13 @@ func digestOf(g Grants, recs iter.Seq2[Stored, error], mark time.Time, withRetir
 	h.Write(count[:])
 	out.digest = "sha256:" + hex.EncodeToString(h.Sum(nil))
 	if !withRetirements {
-		return out, nil, nil
+		return out, nil, nil, nil
 	}
-	rets, err := w.retirements(out.retired)
+	rets, err := w.retirements(w.retiredIDs())
 	if err != nil {
-		return Set{}, nil, err
+		return Set{}, nil, nil, err
 	}
-	return out, rets, nil
+	return out, rets, w.retireHolders(), nil
 }
 
 // RevokeFrom is [Revoke] over a stream of kept records. A record that does not load or does not hash to its ID is an

@@ -191,11 +191,11 @@ type fakeState struct {
 	recordsCalls int
 }
 
-func (s *fakeState) Applied(context.Context) (bundle.Parsed, bool, error) {
+func (s *fakeState) AppliedCurrent(context.Context) (bundle.Current, bool, error) {
 	if s.applied == nil {
-		return bundle.Parsed{}, false, nil
+		return bundle.Current{}, false, nil
 	}
-	return *s.applied, true, nil
+	return s.applied.Current(), true, nil
 }
 func (s *fakeState) Enrolment(context.Context) (Enrolment, error) { return s.enrol, nil }
 func (s *fakeState) ThresholdFloor(context.Context) (int, error)  { return s.floor, nil }

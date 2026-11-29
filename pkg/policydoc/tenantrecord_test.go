@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"iter"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -113,6 +114,51 @@ func TestPolicyRecordChecksJudgeAsAHostOfTheSameKeysDoes(t *testing.T) {
 			}
 			if got, want := Bases(doc).Of(fp), bundle.NewBases(grants).Of(fp); got != want {
 				t.Errorf("Bases basis = %s; the host's NewBases basis = %s", got, want)
+			}
+		})
+	}
+}
+
+func TestSignersOfRoleAreTheRolesKeysAmongTheSignersInBlobOrder(t *testing.T) {
+	d := baseDoc()
+	d.ReadKeys = NewList(ReadKey{Key: keyN(4), Device: "phone", SealKey: sealKeyN(1)}, ReadKey{Key: keyN(14), Device: "desk", SealKey: sealKeyN(2)})
+	keys := func(ns ...int) []ssh.PublicKey {
+		out := make([]ssh.PublicKey, 0, len(ns))
+		for _, n := range ns {
+			out = append(out, signerN(n).PublicKey())
+		}
+		return out
+	}
+	inBlobOrder := func(ns ...int) []string {
+		var out []string
+		for _, k := range keys(ns...) {
+			out = append(out, string(k.Marshal()))
+		}
+		slices.Sort(out)
+		return out
+	}
+	for _, row := range []struct {
+		name    string
+		role    string
+		signers []ssh.PublicKey
+		want    []string
+	}{
+		{"read keys given in both orders, 1 twice, beside an admin key", "agent", keys(14, 4, 1, 14), inBlobOrder(4, 14)},
+		{"the keys of a delegation, beside a read key", bundle.DelegatedRole("ops"), keys(13, 4, 12), inBlobOrder(12, 13)},
+		{"a delegation that d lacks", bundle.DelegatedRole("gone"), keys(12, 13), nil},
+		{"no signer of the role", "owner", keys(4, 14), nil},
+		{"a nil key beside a read key", "agent", append(keys(4), nil), inBlobOrder(4)},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			var got []string
+			for _, k := range SignersOfRole(d, row.role, row.signers) {
+				got = append(got, string(k.Marshal()))
+			}
+			if !slices.Equal(got, row.want) {
+				t.Errorf("SignersOfRole(%s) = %d keys %x; want %d keys %x", row.role, len(got), got, len(row.want), row.want)
+			}
+			if n := bundle.RoleSigners(roleKeys(d), row.role, row.signers); len(got) != n {
+				t.Errorf("SignersOfRole(%s) has %d keys, and bundle.RoleSigners counts %d", row.role, len(got), n)
 			}
 		})
 	}

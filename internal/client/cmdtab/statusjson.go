@@ -19,13 +19,23 @@ const statusVersion = 1
 type statusDoc struct {
 	V          int            `json:"v"`
 	SetUp      bool           `json:"set_up"`
+	Account    *statusAccount `json:"account"`
 	CheckedAt  string         `json:"checked_at"`
 	Policy     *statusPolicy  `json:"policy"`
 	Devices    []statusDevice `json:"devices"`
 	Servers    []statusServer `json:"servers"`
 	KeptChange *statusKept    `json:"kept_change"`
-	// WaitingFor is what the app must do before the document shows more, and is never nil: "republish" at a lapsed head.
+	// WaitingFor is what the app must do before the document shows more, and is never nil: "republish" at a lapsed head, "follow"
+	// for a device that stored no head and could not learn what the service holds.
 	WaitingFor []string `json:"waiting_for"`
+	// Retry is why a device that stored no head could not learn it, and nil unless WaitingFor holds "follow".
+	Retry *string `json:"retry"`
+}
+
+type statusAccount struct {
+	Tenant  string `json:"tenant"`
+	Service string `json:"service"`
+	Pin     string `json:"pin"`
 }
 
 // statusKept: ID is what `tilism change cancel` takes. Refused is nil for a pair that no refusal has reached.
@@ -37,6 +47,23 @@ type statusKept struct {
 }
 
 const waitRepublish = "republish"
+
+const waitFollow = "follow"
+
+// The words of `retry`. A reader treats a word that it doesn't know as [retryService].
+const (
+	retryService      = "service"
+	retryCannotVerify = "cannot-verify"
+)
+
+// retryWord is [retryCannotVerify] for a signature that this device could not check to a verdict, and [retryService]
+// for every other cause.
+func retryWord(u *publish.Unlearned) string {
+	if u.CannotVerify {
+		return retryCannotVerify
+	}
+	return retryService
+}
 
 type statusPolicy struct {
 	Version uint64 `json:"version"`
@@ -72,8 +99,8 @@ type statusFinding struct {
 }
 
 // statusJSON prints the document in 1 write after [publish.Publisher.Status] has finished, so that a failure of Status leaves stdout
-// empty. A machine that is not set up (setUp false) prints the document of no account and reads nothing. A lapsed head is [ExitLook]
-// with its advice on stderr, because a document judged against it would show a tick that nothing vouches for.
+// empty. A machine that is not set up (setUp false) prints the document of no account and reads nothing. A lapsed head, or a device
+// that stored no head and could not learn what the service holds, is [ExitLook] with its reason on stderr.
 func (c *Call) statusJSON(ctx context.Context, setUp bool, readOwner func(context.Context, *Call) (publish.Status, error)) error {
 	if !setUp {
 		return jsondoc.Write(c.Stdout, emptyStatusDoc(c.adminFor().Now()))
@@ -85,8 +112,11 @@ func (c *Call) statusJSON(ctx context.Context, setUp bool, readOwner func(contex
 	if err := jsondoc.Write(c.Stdout, newStatusDoc(status)); err != nil {
 		return err
 	}
-	if status.Expired != "" {
+	switch {
+	case status.Expired != "":
 		return &ExitError{ExitLook, errors.New(status.Expired)}
+	case status.Unlearned != nil:
+		return &ExitError{ExitLook, errors.New(status.Unlearned.Reason)}
 	}
 	return nil
 }
@@ -96,11 +126,13 @@ func emptyStatusDoc(at time.Time) statusDoc {
 	return statusDoc{V: statusVersion, CheckedAt: jsondoc.Time(at), Devices: []statusDevice{}, Servers: []statusServer{}, WaitingFor: []string{}}
 }
 
-// newStatusDoc is the document of an owner whose setup is complete. When s has no head or a lapsed one
-// ([publish.Status.Expired]), the document has no policy, no device and no server.
+// newStatusDoc is the document of an owner whose setup is complete. When s has no head, a lapsed one
+// ([publish.Status.Expired]) or one it could not learn ([publish.Status.Unlearned]), the document has no policy, no device and
+// no server.
 func newStatusDoc(s publish.Status) statusDoc {
 	doc := emptyStatusDoc(s.At)
 	doc.SetUp = true
+	doc.Account = &statusAccount{Tenant: s.Account.Tenant, Service: s.Account.URL, Pin: s.Account.Pin}
 	if s.Kept != nil {
 		doc.KeptChange = &statusKept{ID: s.Kept.ID, Version: s.Kept.Version, Hash: s.Kept.Hash}
 		if s.Kept.Refused != changes.NotRefused {
@@ -110,6 +142,11 @@ func newStatusDoc(s publish.Status) statusDoc {
 	}
 	if s.Expired != "" {
 		doc.WaitingFor = []string{waitRepublish}
+		return doc
+	}
+	if s.Unlearned != nil {
+		word := retryWord(s.Unlearned)
+		doc.WaitingFor, doc.Retry = []string{waitFollow}, &word
 		return doc
 	}
 	if s.Head == nil {

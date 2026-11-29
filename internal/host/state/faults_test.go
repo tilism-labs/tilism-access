@@ -131,7 +131,7 @@ type writer struct {
 
 func confirmThresholdTwo(e *env) {
 	in, doc := e.doc(2, e.a, e.b)
-	b, err := verify.EncodeApplied(in, doc)
+	b, err := verify.EncodeApplied(in, doc, bundle.Step{})
 	e.must(err)
 	e.write("confirmed.json", b)
 	e.hash = doc.Hash()
@@ -265,7 +265,7 @@ func TestACrashAtAnyWriteLeavesTheFloorAtTheThresholdOfTheLiveDocument(t *testin
 		}},
 		{"a revert of a change whose own floor write was lost", func(e *env) {
 			in, doc := e.doc(2, e.a, e.b)
-			b, err := verify.EncodeApplied(in, doc)
+			b, err := verify.EncodeApplied(in, doc, bundle.Step{})
 			e.must(err)
 			e.write("applied.json", b)
 		}, func(e *env) error { return e.store.Land(e.t.Context(), e.hash, undoneHashes) }, func(int, bool) int { return 2 }},

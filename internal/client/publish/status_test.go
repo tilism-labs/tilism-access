@@ -307,9 +307,15 @@ func TestStatusSaysWhatTheAccountHasToSay(t *testing.T) {
 		t.Parallel()
 		w := newWorld(t, "", nil)
 		w.later(0)
+		var asked []uint64
+		record := func(version uint64) { asked = append(asked, version) }
+		w.co.onGetPolicy.Store(&record)
 		st, err := w.publisher().Status(t.Context(), StatusAsk{})
 		if err != nil || len(st.Info) != 1 || !strings.Contains(st.Info[0], "No policy is published yet") || !st.Clean() || len(st.Servers) != 0 {
 			t.Errorf("Status = %+v, %v, want 1 line of information, no server and no look", st, err)
+		}
+		if !slices.Equal(asked, []uint64{1}) {
+			t.Errorf("the service was asked for versions %v, want 1 ask, for version 1, because only its answer says that no policy is published", asked)
 		}
 		if !st.At.Equal(w.admin.Now()) {
 			t.Errorf("Status judged at %v, want the clock of this device, %v, which `status --json` prints as checked_at", st.At, w.admin.Now())

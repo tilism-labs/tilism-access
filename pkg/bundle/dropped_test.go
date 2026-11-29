@@ -6,6 +6,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"golang.org/x/crypto/ssh"
 )
 
 var retireDrops = []DroppedKey{{Role: "agent", Key: pub(30)}, {Role: "delegated:gone", Key: pub(31)}}
@@ -16,6 +18,27 @@ func listDropped(recs ...Stored) (ids []string, sizes []int, skipped []SkippedRe
 		return true
 	}, func(s SkippedRecord) { skipped = append(skipped, s) })
 	return ids, sizes, skipped, err
+}
+
+func TestDroppedKeysSignedCountsOnlyAKeyDroppedFromTheRecordsRole(t *testing.T) {
+	d := NewDroppedKeys(retireDrops)
+	for _, tt := range []struct {
+		name    string
+		d       DroppedKeys
+		role    string
+		signers []ssh.PublicKey
+		want    bool
+	}{
+		{name: "a key dropped from the record's role", d: d, role: "agent", signers: []ssh.PublicKey{pub(29), pub(30)}, want: true},
+		{name: "a key dropped from another role", d: d, role: "delegated:gone", signers: []ssh.PublicKey{pub(30)}},
+		{name: "no dropped key", d: d, role: "agent", signers: []ssh.PublicKey{pub(29)}},
+		{name: "the zero value", role: "agent", signers: []ssh.PublicKey{pub(30)}},
+		{name: "a nil dropped key and a nil signer", d: NewDroppedKeys([]DroppedKey{{Role: "agent"}}), role: "agent", signers: []ssh.PublicKey{nil}},
+	} {
+		if got := tt.d.Signed(tt.role, tt.signers); got != tt.want {
+			t.Errorf("%s: Signed is %v, want %v", tt.name, got, tt.want)
+		}
+	}
 }
 
 func TestListDroppedRecordsListsWhatOnlyADroppedKeyOfItsRoleSigned(t *testing.T) {

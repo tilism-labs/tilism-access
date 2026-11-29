@@ -179,6 +179,8 @@ func verdictsOf(t testing.TB, in CarryInput) string {
 	return out.String()
 }
 
+// verdictText is the fields of v that the pinned sums were taken over, as text. It names each, so that LapsesOn and any
+// field that Verdict gains leave the sums as they were.
 func verdictText(v Verdict) string {
 	return fmt.Sprintf("carried %t on %v acted on %v reason %d at %q", v.Carried, v.CarryOn, v.ActedOn, v.Reason, v.ReasonServer)
 }

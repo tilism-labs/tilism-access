@@ -122,11 +122,56 @@ func TestPlanCarryListsNoRecordThatAKeptKeyOfItsRoleAlsoSigned(t *testing.T) {
 	}
 }
 
-func TestPlanCarryNamesCase2ForAnOwnerRecordBelowNextsThreshold(t *testing.T) {
-	rec := carryStored(t, carryRev("owner", "server:s1", 1, Target{CA: testKey(5), Principal: "ops@s1"}), 1, 2)
-	got := mustPlan(t, withThresholds(carryInput([]Stored{rec}, both("s1")), 0, 2))
-	if d := listedRecord(t, got, rec.ID); d.Case != CaseBelowNeed {
+func TestPlanCarryNamesCase2ForAnOwnerRecordBelowNextsThresholdAndLapsesEachItemWhereItsRecordFallsShort(t *testing.T) {
+	target := carryStored(t, carryRev("owner", "tenant", 1, Target{CA: testKey(5), Principal: "ops@s2"}), 2)
+	rec := carryStored(t, retiring(carryRev("owner", "tenant", 2, Target{CA: testKey(5), Principal: "ops@s1"}), target.ID), 1, 2)
+	s4 := both("s4")
+	s4.Next = nextDoc("s4", func(g *Grants) { g.RoutineCA = testKey(12) })
+	got := mustPlan(t, withThresholds(carryInput([]Stored{target, rec}, both("s1"), both("s2"), both("s3"), s4), 0, 2))
+	d := listedRecord(t, got, rec.ID)
+	if d.Case != CaseBelowNeed {
 		t.Errorf("the record is in case %d; want case 2, since 1 key of next signed it and its entry needs 2", d.Case)
+	}
+	for _, row := range []struct {
+		name  string
+		v     Verdict
+		lapse []string
+	}{
+		{"the entry", d.Entries[0].Verdict, serverNames("s1")},
+		{"the retire", d.Retires[0].Verdict, serverNames("s1", "s2", "s4")},
+	} {
+		if !slices.Equal(row.v.ActedOn, serverNames("s1", "s2", "s3", "s4")) || !slices.Equal(row.v.LapsesOn, row.lapse) {
+			t.Errorf("%s acted on %v and lapses on %v; want it acted on s1 to s4 and lapsing on %v only", row.name, row.v.ActedOn, row.v.LapsesOn, row.lapse)
+		}
+	}
+}
+
+func TestPlanCarrySaysAnItemLapsesSomewhereWhenItsCaseEndsItOnAnyJudgedServer(t *testing.T) {
+	below := carryStored(t, carryRev("owner", "tenant", 1, Target{CA: testKey(5), Principal: "ops@s2"}, routineSerial(1)), 1, 2)
+	noSigner := carryStored(t, carryRev("owner", "tenant", 2, routineSerial(2)), 1)
+	target := carryStored(t, carryRev("owner", "server:s1", 3, Target{CA: testKey(5), Principal: "ops@s2"}), 2)
+	retirer := carryStored(t, retiring(carryRev("owner", "tenant", 4, routineSerial(4)), target.ID), 1, 2)
+	newServer := CarryServer{Name: "s2", InNext: true, Next: nextDoc("s2")}
+	got := mustPlan(t, withThresholds(carryInput([]Stored{below, noSigner, target, retirer}, both("s1"), newServer), 0, 2))
+	d2, d1, d3 := listedRecord(t, got, below.ID), listedRecord(t, got, noSigner.ID), listedRecord(t, got, retirer.ID)
+	if d2.Case != CaseBelowNeed || d1.Case != CaseNoSigner || d3.Case != CaseBelowNeed {
+		t.Fatalf("the records are in cases %d, %d and %d; want 2, 1 and 2", d2.Case, d1.Case, d3.Case)
+	}
+	for _, row := range []struct {
+		name      string
+		v         Verdict
+		lapsesOn  []string
+		somewhere bool
+	}{
+		{"a case 2 entry that lapses only where it did not act", d2.Entries[0].Verdict, nil, true},
+		{"a case 2 entry that lapses nowhere", d2.Entries[1].Verdict, nil, false},
+		{"a case 1 entry", d1.Entries[0].Verdict, serverNames("s1"), true},
+		{"a case 2 retire that lapses only on a judged server its target does not apply to", d3.Retires[0].Verdict, nil, true},
+	} {
+		if !slices.Equal(row.v.ActedOn, serverNames("s1")) || !slices.Equal(row.v.LapsesOn, row.lapsesOn) || row.v.LapsesSomewhere != row.somewhere {
+			t.Errorf("%s acted on %v, lapses on %v and lapses somewhere: %v; want it acted on s1, lapsing on %v and somewhere: %v",
+				row.name, row.v.ActedOn, row.v.LapsesOn, row.v.LapsesSomewhere, row.lapsesOn, row.somewhere)
+		}
 	}
 }
 
@@ -167,8 +212,8 @@ func TestPlanCarrySkipsARecordOnTheServerWhereAnActingRetireEndedIt(t *testing.T
 	if !e.Carried || !slices.Equal(e.CarryOn, serverNames("s2")) || d.CoversScope(e.CarryOn) {
 		t.Errorf("the entry is carried %v on %v; want it carried on s2 only, which is not the tenant's scope", e.Carried, e.CarryOn)
 	}
-	if rt := listedRecord(t, got, q.ID).Retires[0]; !rt.Carried || !slices.Equal(rt.ActedOn, serverNames("s1")) {
-		t.Errorf("the retire's verdict is %+v; want it acted on s1 and carried", rt)
+	if rt := listedRecord(t, got, q.ID).Retires[0]; !rt.Carried || !slices.Equal(rt.ActedOn, serverNames("s1")) || !slices.Equal(rt.LapsesOn, rt.ActedOn) {
+		t.Errorf("the retire's verdict is %+v; want it acted on s1, carried, and lapsing on s1 if the owner drops it", rt)
 	}
 }
 
@@ -193,8 +238,10 @@ func TestPlanCarryCarriesNothingWhenEitherThresholdIsAbove1(t *testing.T) {
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			d := listedRecord(t, mustPlan(t, withThresholds(carryInput([]Stored{target, rec}, both("s1")), row.head, row.next)), rec.ID)
-			if e, r := d.Entries[0], d.Retires[0]; e.Carried || e.Reason != ReasonThreshold || r.Carried || r.Reason != ReasonThreshold {
-				t.Errorf("the entry has the verdict %+v and the retire %+v; want neither carried, for the threshold", e, r)
+			for _, v := range []Verdict{d.Entries[0].Verdict, d.Retires[0].Verdict} {
+				if v.Carried || v.Reason != ReasonThreshold || !slices.Equal(v.LapsesOn, serverNames("s1")) {
+					t.Errorf("an item has the verdict %+v; want it not carried, for the threshold, and lapsing on s1, where it acted", v)
+				}
 			}
 		})
 	}
@@ -262,8 +309,9 @@ func TestPlanCarryDoesNotCarryAnEntryOnAPrincipalThatNextMakesAdmin(t *testing.T
 		g.Accounts = put(g.Accounts, "deploy", Account{RoutinePrincipals: NewList("deploy@s1"), AdminPrincipals: NewList("deploy@s1")})
 	})
 	d := listedRecord(t, mustPlan(t, carryInput([]Stored{rec}, promoted, both("s2"))), rec.ID)
-	if e := d.Entries[0]; e.Carried || e.Reason != ReasonRenderSkips || e.ReasonServer != "s1" || !slices.Equal(e.ActedOn, serverNames("s1", "s2")) {
-		t.Errorf("the entry has the verdict %+v; want it acted on both servers and not carried, for next's skip on s1", e)
+	if e := d.Entries[0]; e.Carried || e.Reason != ReasonRenderSkips || e.ReasonServer != "s1" ||
+		!slices.Equal(e.ActedOn, serverNames("s1", "s2")) || !slices.Equal(e.LapsesOn, e.ActedOn) {
+		t.Errorf("the entry has the verdict %+v; want it acted on both servers, not carried, for next's skip on s1, and lapsing on both by case 1", e)
 	}
 }
 

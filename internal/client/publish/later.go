@@ -89,7 +89,7 @@ func (p Publisher) laterPlan(ctx context.Context, paths localstate.Paths, servic
 		sign: func(g *gate.Gate, c compiled) (signatures, error) {
 			g.WithFollow(signerChain(ctx, v, fetcher(service, s.Tenant, read), head, c.bases.of(c.grants)))
 			sigs, err := p.signLater(ctx, g, paths, c, en)
-			return sigs, offChainAdvice(err, s.SignerLabel())
+			return sigs, followAdvice(err, s.SignerLabel())
 		},
 		check: func(ctx context.Context, kept changes.Change) error {
 			return p.checkSavedNext(ctx, paths, service, kept.Pair, *s, read, head, d)
@@ -414,9 +414,9 @@ type overCompiled struct {
 	lines   chainLines
 	removes bool
 	same    bool
-	// lead is the line that the owner reads before the change's difference from the head, for a publish whose approval names
+	// device is the line that the owner reads before the change's difference from the head, for a publish whose approval names
 	// more than that difference does. It is "" for any other.
-	lead string
+	device string
 }
 
 // overHead is [Publisher.compileOverHead] with the server that no chain takes left out, held to the service's keys, the host
@@ -449,7 +449,7 @@ func (p Publisher) deviceOverHead(ctx context.Context, paths localstate.Paths, s
 	if err != nil {
 		return overCompiled{}, err
 	}
-	if r.lead, err = deviceWords(d); err != nil {
+	if r.device, err = deviceWords(d); err != nil {
 		return overCompiled{}, err
 	}
 	return r, nil
@@ -560,16 +560,20 @@ func (p Publisher) compileOver(ctx context.Context, paths localstate.Paths, serv
 		return compiled{}, err
 	}
 	c, capNote := p.holdToCap(head, c)
+	if c.carry, err = p.carryOf(ctx, paths, service, s.Tenant, read, followed, c); err != nil {
+		return compiled{}, err
+	}
+	headlines, err := c.carry.headlines()
+	if err != nil {
+		return compiled{}, err
+	}
 	need := changes.Need(head, doc, len(c.grants))
 	danger, err := p.forcedRemovalDanger(ctx, paths, service, s, read, followed, removes)
 	if err != nil {
 		return compiled{}, fmt.Errorf("nothing was signed, because %w", err)
 	}
 	c.ask, err = p.confirm(nameLater, s.HelperSignsAlone(), func(w io.Writer) error {
-		if r.lead != "" {
-			say(w, "%s\n", r.lead)
-		}
-		showChange(w, head, doc, diff, same, need)
+		showChange(w, head, doc, diff, same, need, headlines, r.device)
 		if capNote != "" {
 			say(w, "%s\n", capNote)
 		}
@@ -646,9 +650,15 @@ func (p Publisher) nextSources(ctx context.Context, service *svc.Service, s keys
 }
 
 // showChange marks and then counts what widens access, so that a mark that scrolled away is still told. When need is more
-// than the 1 key that this device signs with, the owner is told before anything else that the change is kept until the others
-// have signed it.
-func showChange(w io.Writer, head, next policydoc.Doc, diff []policy.Change, same bool, need int) {
+// than the 1 key that this device signs with, the owner is told first that the change is kept until the others sign it.
+// headlines ([carry.headlines]) come before every other line, because each is access that a key's revocation held back.
+func showChange(w io.Writer, head, next policydoc.Doc, diff []policy.Change, same bool, need int, headlines []string, device string) {
+	for _, line := range headlines {
+		say(w, "%s\n", line)
+	}
+	if device != "" {
+		say(w, "%s\n", device)
+	}
 	say(w, "Signing %s, which is version %d after version %d and expires %s.\n", nameLater, next.Version, head.Version, time.Unix(next.Expires, 0).UTC().Format(time.RFC3339))
 	if need > 1 {
 		say(w, "This change needs %d of your admin keys, and this device signs 1 now, so it is kept on this device and nothing is sent until the others have signed it.\n", need)

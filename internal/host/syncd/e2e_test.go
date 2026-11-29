@@ -162,7 +162,9 @@ func sign(t *testing.T, s ssh.Signer, namespace string, msg []byte) []byte {
 
 type appliedState struct{ doc bundle.Parsed }
 
-func (s appliedState) Applied(context.Context) (bundle.Parsed, bool, error) { return s.doc, true, nil }
+func (s appliedState) AppliedCurrent(context.Context) (bundle.Current, bool, error) {
+	return s.doc.Current(), true, nil
+}
 func (appliedState) Enrolment(context.Context) (verify.Enrolment, error) {
 	return verify.Enrolment{}, nil
 }

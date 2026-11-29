@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -126,10 +127,37 @@ func heldAnchor(t *testing.T, s ssh.Signer) {
 	}
 }
 
+func heldRecovery(t *testing.T, e Entry) {
+	t.Helper()
+	if err := signertest.HoldRecoveryBaseline(os.Getenv(signertest.StateEnv), e.Doc); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestParseHeldReadsRecoveryAsItReadsAPolicy(t *testing.T) {
+	hash := "sha256:" + strings.Repeat("a", 64)
+	for _, row := range []struct {
+		name string
+		line string
+		want Held
+		err  error
+	}{
+		{name: "recovery with a leading zero", line: "recovery 03 " + hash, err: ErrHelperOutput},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			held, err := parseHeld(row.line)
+			if !errors.Is(err, row.err) || held != row.want {
+				t.Errorf("parseHeld = %+v, %v, want %+v, %v", held, err, row.want, row.err)
+			}
+		})
+	}
+}
+
 func TestFollowAnswersAsTheConformanceRowsSay(t *testing.T) {
 	signertest.NeedVerifier(t)
 	chain := testChain(t, 4)
 	other := extend(t, chain[:1], 1, 1_900_000_000, 1)[1]
+	otherThird := extend(t, chain[:2], 1, 1_900_000_000, 1)[2]
 	for _, row := range []struct {
 		name     string
 		fault    string
@@ -142,7 +170,7 @@ func TestFollowAnswersAsTheConformanceRowsSay(t *testing.T) {
 	}{
 		{name: "a helper with no baseline and no anchor answers policy none to no entries"},
 		{name: "a helper with no baseline and no anchor refuses an entry", req: FollowRequest{Policies: chain[:1]}, want: ErrFollowRefused},
-		{name: "an answer that is none of the 3 forms is the helper's fault", fault: signertest.FaultFollowGarbage, want: ErrHelperOutput},
+		{name: "an answer that is none of the 4 forms is the helper's fault", fault: signertest.FaultFollowGarbage, want: ErrHelperOutput},
 		{
 			name: "entries with a version missing after the baseline are refused, and the refusal names it", setup: func(t *testing.T, s ssh.Signer) { signedUpTo(t, s, chain, 1) },
 			req: FollowRequest{Policies: chain[2:]}, want: ErrFollowRefused, text: "policy version 2 is missing", baseline: 1,
@@ -158,6 +186,27 @@ func TestFollowAnswersAsTheConformanceRowsSay(t *testing.T) {
 		{
 			name: "the anchor's document is taken as the first baseline", setup: func(t *testing.T, s ssh.Signer) { heldAnchor(t, s) },
 			req: FollowRequest{Policies: chain[1:]}, held: Held{Version: 4, Hash: policydoc.Hash(chain[3].Doc)}, baseline: 4,
+		},
+		{
+			name: "a helper that holds an unmatched recovery baseline answers recovery to no entries", setup: func(t *testing.T, _ ssh.Signer) { heldRecovery(t, chain[2]) },
+			held: Held{Recovery: true, Version: 3, Hash: policydoc.Hash(chain[2].Doc)}, baseline: 3,
+		},
+		{
+			name: "an entry at an unmatched recovery baseline's version with another hash is refused as an unconfirmed recovery", setup: func(t *testing.T, _ ssh.Signer) { heldRecovery(t, chain[2]) },
+			req: FollowRequest{Policies: []Entry{otherThird}}, want: ErrRecoveryNotOnChain, text: "unconfirmed recovery at 3", baseline: 3,
+		},
+		{
+			name: "the version after an unmatched recovery baseline, which its admin keys verify, is refused as an unconfirmed recovery", setup: func(t *testing.T, _ ssh.Signer) { heldRecovery(t, chain[2]) },
+			req: FollowRequest{Policies: chain[3:]}, want: ErrRecoveryNotOnChain, text: "unconfirmed recovery at 3", baseline: 3,
+		},
+		{
+			name: "a sign-publish over an unmatched recovery baseline is refused, and the baseline stays unmatched", setup: func(t *testing.T, s ssh.Signer) {
+				heldRecovery(t, chain[1])
+				if _, err := SignPublish(s, pairOf(t, chain[2])); !errors.Is(err, ErrDeclined) {
+					t.Fatalf("got %v, want the helper to decline a publish over an unmatched recovery baseline in production's words", err)
+				}
+			},
+			held: Held{Recovery: true, Version: 2, Hash: policydoc.Hash(chain[1].Doc)}, baseline: 2,
 		},
 	} {
 		t.Run(row.name, func(t *testing.T) {

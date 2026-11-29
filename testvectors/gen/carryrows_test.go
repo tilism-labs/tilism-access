@@ -29,8 +29,8 @@ func carryRowsJudged(t *testing.T) []signerRow {
 
 func TestEveryCarryRowGetsTheVerdictOfCheckCarry(t *testing.T) {
 	judged := carryRowsJudged(t)
-	if len(judged) != 8 {
-		t.Fatalf("%d rows are judged by CheckCarry; want the 2 accepts and 6 of the 8 refusals", len(judged))
+	if len(judged) != 10 {
+		t.Fatalf("%d rows are judged by CheckCarry; want the 4 accepts and 6 of the 8 refusals", len(judged))
 	}
 	for _, row := range judged {
 		t.Run(row.id, func(t *testing.T) {
@@ -127,8 +127,8 @@ func TestTheCheckedInCarryCasesAreWhatTheRowsBuild(t *testing.T) {
 			t.Errorf("the verdict of %s is %s/%s/%s; its row says %s/%s/%s", row.id, c.Want, c.Reason, c.Answer, row.want, row.reason, row.answer)
 		}
 	}
-	if carried != 10 {
-		t.Errorf("%d rows hold bases; want the 2 accepts and the 8 refusals", carried)
+	if carried != 12 {
+		t.Errorf("%d rows hold bases; want the 4 accepts and the 8 refusals", carried)
 	}
 }
 
@@ -142,6 +142,9 @@ func TestTheAcceptRowsPairsAreWhatPackCarryBuilds(t *testing.T) {
 			t.Fatal(err)
 		}
 		keep := func(id string, retire bool, i int) bool {
+			if row.carry.drops != nil && row.carry.drops(id, retire, i) {
+				return false
+			}
 			if retire {
 				return plan.Find(id).Retires[i].Carried
 			}
