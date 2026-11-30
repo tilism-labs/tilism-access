@@ -156,7 +156,7 @@ func newRig(t *testing.T) *rig {
 		}
 		switch c.Name {
 		case "ssh-keygen":
-			return real.Combined(c)
+			return runnertest.RunReal(real, c)
 		case "systemd-run":
 			return nil, r.timer
 		case "sshd":

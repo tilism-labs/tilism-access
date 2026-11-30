@@ -1,22 +1,18 @@
-writetemp $STORE/gen/b.staging/.check-RANDOM 0600
-    | ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIqI4910CfGV/VLbLTy6XXLKZwm/HZQSG/N0iAG0D29c
-combined "ssh-keygen" "-k" "-f" "$STORE/gen/b.staging/revoked.krl" "-z" "7" "$STORE/gen/b.staging/.check-RANDOM"
-  deadline true
-remove $STORE/gen/b.staging/.check-RANDOM
-writetemp $STORE/gen/b.staging/.check-RANDOM 0600
-    | serial: 5
-    | id: ok
-writetemp $STORE/gen/b.staging/.check-RANDOM 0600
-    | ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIE5dw6ofRdfVqNUZsNMfszLjYqRtO43ol32D1uPybOU
-combined "ssh-keygen" "-k" "-u" "-f" "$STORE/gen/b.staging/revoked.krl" "-s" "$STORE/gen/b.staging/.check-RANDOM" "-z" "7" "$STORE/gen/b.staging/.check-RANDOM"
-  deadline true
-remove $STORE/gen/b.staging/.check-RANDOM
-remove $STORE/gen/b.staging/.check-RANDOM
 write $STORE/gen/b.staging/revoked.krl 0644
-    | krl
-combined "ssh-keygen" "-Q" "-f" "$STORE/gen/b.staging/revoked.krl" "$STORE/gen/b.staging/.check-keys/0" "$STORE/gen/b.staging/.check-keys/1"
-  deadline true
+    x 00000000  53 53 48 4b 52 4c 0a 00  00 00 00 01 00 00 00 00  |SSHKRL..........|
+    x 00000010  00 00 00 07 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+    x 00000020  00 00 00 00 00 00 00 00  00 00 00 00 01 00 00 00  |................|
+    x 00000030  53 00 00 00 33 00 00 00  0b 73 73 68 2d 65 64 32  |S...3....ssh-ed2|
+    x 00000040  35 35 31 39 00 00 00 20  81 39 77 0e a8 7d 17 5f  |5519... .9w..}._|
+    x 00000050  56 a3 54 66 c3 4c 7e cc  cb 8d 8a 91 b4 ee 37 a2  |V.Tf.L~.......7.|
+    x 00000060  5d f6 0f 5b 8f c9 b3 94  00 00 00 00 20 00 00 00  |]..[........ ...|
+    x 00000070  08 00 00 00 00 00 00 00  05 23 00 00 00 06 00 00  |.........#......|
+    x 00000080  00 02 6f 6b 05 00 00 00  24 00 00 00 20 7d ef 39  |..ok....$... }.9|
+    x 00000090  26 42 23 a3 c5 4f 7b e5  ea 5c 91 87 e4 c6 ae d4  |&B#..O{..\......|
+    x 000000a0  43 05 74 ad 4e 74 ab c9  50 58 9c c8 0f           |C.t.Nt..PX...|
 run "ssh-keygen" "-Q" "-l" "-f" "$STORE/gen/b.staging/revoked.krl"
+  deadline true
+combined "ssh-keygen" "-Q" "-f" "$STORE/gen/b.staging/revoked.krl" "$STORE/gen/b.staging/.check-keys/0" "$STORE/gen/b.staging/.check-keys/1"
   deadline true
 writetemp $STORE/gen/b.staging/.check-RANDOM 0600
     | AuthorizedKeysFile $STORE/gen/b.staging/keys/%u

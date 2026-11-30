@@ -3,10 +3,17 @@ package generation
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,15 +21,18 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/tilism-labs/tilism-access/internal/host/krl"
 	"github.com/tilism-labs/tilism-access/internal/host/lockout/lockouttest"
 	"github.com/tilism-labs/tilism-access/internal/host/regfile"
 	"github.com/tilism-labs/tilism-access/internal/host/render"
 	"github.com/tilism-labs/tilism-access/internal/host/runner"
 	"github.com/tilism-labs/tilism-access/internal/host/runner/runnertest"
 	"github.com/tilism-labs/tilism-access/internal/host/sshdconf"
+	tlnames "github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 )
 
@@ -63,15 +73,15 @@ func debianHost(t *testing.T) fs.FS {
 	})
 }
 
+func krlList() krl.List {
+	return krl.List{Version: 7, KeyHashes: []krl.KeyHash{krl.HashOf(pub(1))}, CAs: []krl.CA{{Key: pub(2), Serials: []krl.Range{{Lo: 5, Hi: 5}}, IDs: []string{"ok"}}}}
+}
+
 func krlOutput() render.Output {
 	return render.Output{
-		Files: map[string]render.File{render.DropInFile: {Data: []byte("AuthorizedKeysFile " + live + "/keys/%u\nRevokedKeys " + live + "/revoked.krl\n"), Mode: render.FileMode}},
-		KRL: render.KRL{
-			Version: 7,
-			Passes:  []render.KRLPass{{Spec: line(1)}, {CA: line(2), Spec: []byte("serial: 5\nid: ok\n")}},
-			Checks:  []render.KRLCheck{{Key: line(1), Revoked: true}, {Key: line(3)}},
-			Listed:  []render.KRLListed{{CA: ssh.FingerprintSHA256(pub(2)), Line: "id: ok"}},
-		},
+		Files:     map[string]render.File{render.DropInFile: {Data: []byte("AuthorizedKeysFile " + live + "/keys/%u\nRevokedKeys " + live + "/revoked.krl\n"), Mode: render.FileMode}},
+		KRL:       krlList(),
+		KRLChecks: []render.KRLCheck{{Key: pub(1), Revoked: true}, {Key: pub(3)}},
 	}
 }
 
@@ -117,7 +127,19 @@ func (s stub) answer(c runner.Cmd) ([]byte, error) {
 func (s stub) fake() *runnertest.Fake { return &runnertest.Fake{Script: s.answer} }
 
 func working() stub {
-	return stub{revoked: [][]byte{line(1)}, listing: "# KRL version 7\n\n# CA key ssh-ed25519 " + ssh.FingerprintSHA256(pub(2)) + "\nserial: 5\nid: ok\n"}
+	return stub{revoked: [][]byte{line(1)}, listing: "# KRL version 0\n# Generated at 19700101T000000\n\n"}
+}
+
+type mangled struct {
+	*runnertest.Fake
+	mangle func([]byte) []byte
+}
+
+func (m mangled) WriteFile(path string, data []byte, mode os.FileMode) error {
+	if filepath.Base(path) == render.KRLFile {
+		data = m.mangle(data)
+	}
+	return m.Fake.WriteFile(path, data, mode)
 }
 
 func install(t *testing.T, s *Store, f Runner, out render.Output, host fs.FS) error {
@@ -130,7 +152,7 @@ func install(t *testing.T, s *Store, f Runner, out render.Output, host fs.FS) er
 	return s.Install("b", Rendered{}, bundle.Revoked{}.Things(), files, func(dir string) error { return c.check(context.Background(), dir) })
 }
 
-func TestACheckBuildsTheListWithEachPassAndAsksSshdKeygenAndSshd(t *testing.T) {
+func TestACheckWritesTheListReadsItBackAndAsksSSHKeygenAndSshd(t *testing.T) {
 	s := newStore(t)
 	f := working().fake()
 	f.Subst = [][2]string{{s.dir, "$STORE"}}
@@ -146,50 +168,57 @@ func TestACheckBuildsTheListWithEachPassAndAsksSshdKeygenAndSshd(t *testing.T) {
 }
 
 func TestAGenerationThatFailsACheckIsNeverNamed(t *testing.T) {
-	failing := func(match func(runner.Cmd) bool, out string, code int) func(runner.Cmd, []byte, error) ([]byte, error) {
+	other := krlList()
+	other.CAs[0].IDs = nil
+	otherBytes, err := krl.Marshal(other)
+	must(t, err)
+	is := func(name string, args ...string) func(runner.Cmd) bool {
+		return func(c runner.Cmd) bool { return c.Name == name && slices.Equal(c.Args[:len(args)], args) }
+	}
+	failing := func(match func(runner.Cmd) bool, out string) func(runner.Cmd, []byte, error) ([]byte, error) {
 		return func(c runner.Cmd, o []byte, e error) ([]byte, error) {
 			if match(c) {
-				return []byte(out), runnertest.Exit{Code: code}
+				return []byte(out), runnertest.Exit{Code: 255}
 			}
 			return o, e
 		}
 	}
-	is := func(name string, args ...string) func(runner.Cmd) bool {
-		return func(c runner.Cmd) bool { return c.Name == name && slices.Equal(c.Args[:len(args)], args) }
+	answering := func(from, to string, code int) func(runner.Cmd, []byte, error) ([]byte, error) {
+		return func(c runner.Cmd, o []byte, e error) ([]byte, error) {
+			if is("ssh-keygen", "-Q", "-f")(c) {
+				return bytes.ReplaceAll(o, []byte(from), []byte(to)), runnertest.Exit{Code: code}
+			}
+			return o, e
+		}
 	}
 	for _, tc := range []struct {
 		name   string
+		list   func(*krl.List)
+		mangle func([]byte) []byte
 		worsen func(runner.Cmd, []byte, error) ([]byte, error)
 		want   error
 	}{
-		{"the first pass does not build", failing(is("ssh-keygen", "-k", "-f"), "no spec", 255), ErrKRL},
-		{"the pass of a CA does not build", failing(is("ssh-keygen", "-k", "-u"), "no CA", 255), ErrKRL},
-		{"a list that cannot be read", failing(is("ssh-keygen", "-Q", "-f"), "Invalid KRL file", 255), ErrKRL},
-		{"a revoked key that the list does not revoke", func(c runner.Cmd, o []byte, e error) ([]byte, error) {
-			if is("ssh-keygen", "-Q", "-f")(c) {
-				return bytes.ReplaceAll(o, []byte("REVOKED"), []byte("ok")), nil
-			}
-			return o, e
-		}, ErrKRL},
-		{"the control key that the list revokes", func(c runner.Cmd, o []byte, e error) ([]byte, error) {
-			if is("ssh-keygen", "-Q", "-f")(c) {
-				return bytes.ReplaceAll(o, []byte(": ok"), []byte(": REVOKED")), runnertest.Exit{Code: 1}
-			}
-			return o, e
-		}, ErrKRL},
-		{"an ID that the listing lacks", func(c runner.Cmd, o []byte, e error) ([]byte, error) {
-			if is("ssh-keygen", "-Q", "-l")(c) {
-				return []byte("# CA key ssh-ed25519 " + ssh.FingerprintSHA256(pub(3)) + "\nid: ok\n\n# CA key ssh-ed25519 " + ssh.FingerprintSHA256(pub(2)) + "\nserial: 5\n"), nil
-			}
-			return o, e
-		}, ErrKRL},
-		{"a drop-in that sshd -t refuses", failing(is("sshd", "-t"), "Bad configuration option", 255), ErrSshdConfig},
+		{"a list that the writer refuses", func(l *krl.List) { l.CAs[0].Serials = []krl.Range{{Lo: 0, Hi: 0}} }, nil, nil, ErrKRL},
+		{"a list on disk that does not read as one", nil, func(b []byte) []byte { return b[:len(b)-1] }, nil, ErrKRL},
+		{"a list on disk that revokes less than the render", nil, func([]byte) []byte { return otherBytes }, nil, ErrKRL},
+		{"a list that ssh-keygen cannot load", nil, nil, failing(is("ssh-keygen", "-Q", "-l"), "Invalid KRL file"), ErrKRL},
+		{"a revoked key that the list does not revoke", nil, nil, answering("REVOKED", "ok", 0), ErrKRL},
+		{"the control key that the list revokes", nil, nil, answering(": ok", ": REVOKED", 1), ErrKRL},
+		{"a drop-in that sshd -t refuses", nil, nil, failing(is("sshd", "-t"), "Bad configuration option"), ErrSshdConfig},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newStore(t)
 			w := working()
 			w.worsen = tc.worsen
-			err := install(t, s, w.fake(), krlOutput(), debianHost(t))
+			out := krlOutput()
+			if tc.list != nil {
+				tc.list(&out.KRL)
+			}
+			var run Runner = w.fake()
+			if tc.mangle != nil {
+				run = mangled{Fake: w.fake(), mangle: tc.mangle}
+			}
+			err := install(t, s, run, out, debianHost(t))
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("Install = %v, want %v", err, tc.want)
 			}
@@ -230,41 +259,23 @@ func TestOnlyAnSshdThatExitedNonZeroRefusedTheConfiguration(t *testing.T) {
 	}
 }
 
-func TestTheListingReaderHoldsNoLineLongerThanItsBoundAndEndsTheSectionAtOne(t *testing.T) {
-	want := render.KRLListed{CA: "SHA256:ca", Line: "id: a"}
-	w := newListingReader([]render.KRLListed{want})
-	for _, chunk := range []string{"# CA key ssh-ed25519 SHA256:ca\n", strings.Repeat("x", 3*maxListingLine), strings.Repeat("y", maxListingLine)} {
-		_, err := w.Write([]byte(chunk))
-		must(t, err)
-	}
-	if len(w.line) > maxListingLine {
-		t.Errorf("the reader holds %d bytes of 1 line, want at most %d", len(w.line), maxListingLine)
-	}
-	_, err := w.Write([]byte("\nid: a\n"))
-	must(t, err)
-	if _, lacking := w.missing([]render.KRLListed{want}); !lacking {
-		t.Error("an ID after a line past the bound was credited to the CA before it")
+func requireSSHKeygen(t *testing.T) {
+	t.Helper()
+	if _, err := exec.LookPath("ssh-keygen"); err != nil {
+		if os.Getenv("TILISM_BUILD_IMAGE") == "1" {
+			t.Fatal("ssh-keygen is not in the build image")
+		}
+		t.Skip("no ssh-keygen")
 	}
 }
 
-func bigOutput() render.Output {
-	out := krlOutput()
-	var keys, ids bytes.Buffer
-	out.KRL.Checks = nil
-	for i := range 2*runner.MaxKRLQuery + 3 {
-		key := ssh.MarshalAuthorizedKey(pubFromSeed(i))
-		keys.Write(key)
-		out.KRL.Checks = append(out.KRL.Checks, render.KRLCheck{Key: key, Revoked: true})
-	}
-	out.KRL.Checks = append(out.KRL.Checks, render.KRLCheck{Key: line(3)})
-	out.KRL.Listed = nil
-	for i := range 9_000 {
-		id := fmt.Sprintf("%0128d", i)
-		ids.WriteString("id: " + id + "\n")
-		out.KRL.Listed = append(out.KRL.Listed, render.KRLListed{CA: ssh.FingerprintSHA256(pub(2)), Line: "id: " + id})
-	}
-	out.KRL.Passes = []render.KRLPass{{Spec: keys.Bytes()}, {CA: line(2), Spec: ids.Bytes()}}
-	return out
+func realChecker(t *testing.T, out render.Output) (*checker, string) {
+	t.Helper()
+	requireSSHKeygen(t)
+	s := newStore(t)
+	dir := filepath.Join(s.dir, "staged")
+	must(t, os.Mkdir(dir, 0o755)) //nolint:gosec // G301: the fixture must be traversable
+	return &checker{run: runner.New(), store: s, out: out, live: live}, dir
 }
 
 func pubFromSeed(i int) ssh.PublicKey {
@@ -277,33 +288,130 @@ func pubFromSeed(i int) ssh.PublicKey {
 	return s.PublicKey()
 }
 
-func TestTheRealSSHKeygenBuildsTheListAndAnswersTheChecks(t *testing.T) {
-	if _, err := exec.LookPath("ssh-keygen"); err != nil {
-		if os.Getenv("TILISM_BUILD_IMAGE") == "1" {
-			t.Fatal("ssh-keygen is not in the build image")
+func fido(t *testing.T, k ssh.PublicKey, app string) ssh.PublicKey {
+	t.Helper()
+	var plain struct {
+		Name  string
+		Point []byte
+	}
+	must(t, ssh.Unmarshal(k.Marshal(), &plain))
+	key, err := ssh.ParsePublicKey(ssh.Marshal(struct {
+		Name        string
+		Point       []byte
+		Application string
+	}{ssh.KeyAlgoSKED25519, plain.Point, app}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return key
+}
+
+func TestTheRealSSHKeygenChecksTheLargestListOfV02sRooms(t *testing.T) {
+	const (
+		revokedKeys          = 2_400 + 2_400 + 150
+		narrowingSerials     = 600
+		delegations          = 64
+		serialsPerDelegation = 150
+	)
+	out := krlOutput()
+	out.KRL, out.KRLChecks = krl.List{Version: 7}, nil
+	for i := range revokedKeys {
+		key := pubFromSeed(i)
+		for _, k := range []ssh.PublicKey{key, fido(t, key, "ssh:")} {
+			out.KRL.KeyHashes = append(out.KRL.KeyHashes, krl.HashOf(k))
+			out.KRLChecks = append(out.KRLChecks, render.KRLCheck{Key: k, Revoked: true})
 		}
-		t.Skip("no ssh-keygen")
 	}
-	s := newStore(t)
-	out := bigOutput()
-	c := &checker{run: runner.New(), store: s, out: out, live: live}
-	dir := filepath.Join(s.dir, "staged")
-	must(t, os.Mkdir(dir, 0o755)) //nolint:gosec // G301: the fixture must be traversable
-	krl := filepath.Join(dir, render.KRLFile)
-	ctx := context.Background()
-	must(t, c.buildKRL(ctx, dir, krl))
-	must(t, c.probes(ctx, dir, krl))
-	if len(out.KRL.Listed)*(len("id: ")+128+1) <= 1<<20 {
-		t.Fatal("the fixture's listing is not past what Combined keeps, so it would not show that the listing is streamed")
+	out.KRLChecks = append(out.KRLChecks, render.KRLCheck{Key: pub(3)})
+	var counter uint64
+	serials := func(n int) []krl.Range {
+		rs := make([]krl.Range, n)
+		for i := range rs {
+			counter++
+			h := sha256.Sum256(binary.BigEndian.AppendUint64(nil, counter))
+			s := 1 + binary.BigEndian.Uint64(h[:])%math.MaxUint64
+			rs[i] = krl.Range{Lo: s, Hi: s}
+		}
+		return rs
 	}
-	must(t, c.listing(ctx, krl))
-	floor := filepath.Join(s.dir, "floor")
+	out.KRL.CAs = append(out.KRL.CAs, krl.CA{Key: pub(4), Serials: serials(narrowingSerials)})
+	for d := range delegations {
+		out.KRL.CAs = append(out.KRL.CAs, krl.CA{Key: pubFromSeed(revokedKeys + d), Serials: serials(serialsPerDelegation)})
+	}
+	out.KRL = out.KRL.Canonical()
+	things := len(out.KRL.KeyHashes)
+	for _, ca := range out.KRL.CAs {
+		things += len(ca.Serials)
+	}
+	if things != 20_100 {
+		t.Fatalf("the list holds %d things, want 20,100", things)
+	}
+	c, dir := realChecker(t, out)
+	start := time.Now()
+	must(t, c.checkKRL(t.Context(), dir))
+	t.Logf("the KRL steps of a check wrote, loaded and asked a list of %d things, with %d keys to probe, in %v", things, len(out.KRLChecks), time.Since(start))
+	if got := names(t, dir); !slices.Equal(got, []string{render.KRLFile}) {
+		t.Errorf("the staged directory holds %v: a check must leave no file of its own", got)
+	}
+}
+
+func TestTheRealSSHKeygenRefusesToLoadAListThatTheGoReaderWouldTake(t *testing.T) {
+	ecKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ecCA, err := ssh.NewPublicKey(&ecKey.PublicKey)
+	must(t, err)
+	ecPoint, err := ecKey.PublicKey.Bytes()
+	must(t, err)
+	smallX, err := hex.DecodeString("04" + strings.Repeat("0", 63) + "5" + "459243b9aa581806fe913bce99817ade11ca503c64d9a3c533415c083248fbcc")
+	must(t, err)
+	app := func(s string) []byte { return ssh.Marshal(struct{ S string }{s}) }
+	for _, row := range []struct {
+		name     string
+		ca       ssh.PublicKey
+		good, to []byte
+	}{
+		{"an ECDSA CA whose point has a small x", ecCA, ecPoint, smallX},
+		{"a FIDO CA whose application holds a NUL", fido(t, pub(4), "ssh:ab"), app("ssh:ab"), app("ssh:\x00b")},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			data, err := krl.Marshal(krl.List{CAs: []krl.CA{{Key: row.ca, Serials: []krl.Range{{Lo: 5, Hi: 5}}}}})
+			must(t, err)
+			if bytes.Count(data, row.good) != 1 {
+				t.Fatalf("the list holds the CA's bytes %d times, want 1", bytes.Count(data, row.good))
+			}
+			data = bytes.Replace(data, row.good, row.to, 1)
+			if _, err := krl.Parse(data); !errors.Is(err, tlnames.ErrKey) {
+				t.Fatalf("krl.Parse = %v, want a refusal by names.KeyType alone", err)
+			}
+			c, dir := realChecker(t, render.Output{})
+			list := filepath.Join(dir, render.KRLFile)
+			must(t, os.WriteFile(list, data, 0o600))
+			if err := c.loadKRL(t.Context(), list); !errors.Is(err, ErrKRL) {
+				t.Errorf("loadKRL = %v, want ErrKRL", err)
+			}
+		})
+	}
+}
+
+func TestTheRealSSHKeygenProbeCatchesAKeyThatOpenSSHHashesAnotherWay(t *testing.T) {
+	key := fido(t, pub(1), "ssh:\x00")
+	out := krlOutput()
+	out.KRL = krl.List{Version: 7, KeyHashes: []krl.KeyHash{krl.HashOf(key)}}
+	out.KRLChecks = []render.KRLCheck{{Key: key, Revoked: true}, {Key: pub(3)}}
+	c, dir := realChecker(t, out)
+	if err := c.checkKRL(t.Context(), dir); !errors.Is(err, ErrKRL) || !strings.Contains(fmt.Sprint(err), "must say REVOKED") {
+		t.Errorf("checkKRL = %v, want ErrKRL for a revoked key that the list says is not revoked", err)
+	}
+}
+
+func TestTheRealSSHKeygenPassesTheFloorCheckAndLeavesNothing(t *testing.T) {
+	requireSSHKeygen(t)
+	floor := filepath.Join(newStore(t).dir, "floor")
 	must(t, os.Mkdir(floor, 0o755)) //nolint:gosec // G301: the fixture must be traversable
-	must(t, RequireKRLListing(ctx, c.run, floor))
+	must(t, RequireKRLListing(context.Background(), runner.New(), floor))
 	if got := names(t, floor); len(got) != 0 {
 		t.Errorf("the floor check left %v", got)
-	}
-	if got := names(t, dir); !slices.Equal(got, []string{render.KRLFile}) {
-		t.Errorf("the staged directory holds %v", got)
 	}
 }

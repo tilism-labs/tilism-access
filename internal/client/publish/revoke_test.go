@@ -10,7 +10,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +19,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/policy"
+	"github.com/tilism-labs/tilism-access/internal/host/krl"
 	"github.com/tilism-labs/tilism-access/internal/host/render"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
@@ -142,38 +142,26 @@ func targets(rev bundle.Revocation) []bundle.Target {
 	return out
 }
 
-func buildKRL(t *testing.T, k render.KRL) string {
+func buildKRL(t *testing.T, l krl.List) string {
 	t.Helper()
-	dir := t.TempDir()
-	krl := filepath.Join(dir, render.KRLFile)
-	for i, p := range k.Passes {
-		spec := filepath.Join(dir, "spec"+strconv.Itoa(i))
-		if err := os.WriteFile(spec, p.Spec, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		args := []string{"-k"}
-		if i > 0 {
-			caFile := filepath.Join(dir, "ca"+strconv.Itoa(i))
-			if err := os.WriteFile(caFile, p.CA, 0o600); err != nil {
-				t.Fatal(err)
-			}
-			args = append(args, "-u", "-s", caFile)
-		}
-		args = append(args, "-f", krl, "-z", strconv.FormatUint(k.Version, 10), spec)
-		if out, err := exec.CommandContext(t.Context(), "ssh-keygen", args...).CombinedOutput(); err != nil {
-			t.Fatalf("ssh-keygen %v: %v: %s", args, err, out)
-		}
+	data, err := krl.Marshal(l)
+	if err != nil {
+		t.Fatal(err)
 	}
-	return krl
+	path := filepath.Join(t.TempDir(), render.KRLFile)
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
 
-func krlRevokes(t *testing.T, krl, keyLine string) bool {
+func krlRevokes(t *testing.T, list, keyLine string) bool {
 	t.Helper()
 	file := filepath.Join(t.TempDir(), "key.pub")
 	if err := os.WriteFile(file, []byte(keyLine+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	out, _ := exec.CommandContext(t.Context(), "ssh-keygen", "-Q", "-f", krl, file).CombinedOutput() //nolint:gosec // G204: fixed arguments and test paths
+	out, _ := exec.CommandContext(t.Context(), "ssh-keygen", "-Q", "-f", list, file).CombinedOutput() //nolint:gosec // G204: fixed arguments and test paths
 	return strings.Contains(string(out), "REVOKED")
 }
 

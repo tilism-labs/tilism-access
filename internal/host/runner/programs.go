@@ -47,7 +47,7 @@ var probeHome = regexp.QuoteMeta(tlnames.ProbeHome)
 
 var (
 	sshdArgv       = anyOf(exact(`-t`, `-t -f @check`, `-T -f `+sshdConf+` -C @conn`, `-T -f @check -C @conn`), sshdProbe)
-	sshKeygenArgv  = anyOf(exact(`-Q -l -f @safe`, `-y -f @path`, `-k -f @safe -z [0-9]+ @path`, `-k -u -f @safe -s @path -z [0-9]+ @path`), keygenQuery)
+	sshKeygenArgv  = anyOf(exact(`-Q -l -f @safe`, `-y -f @path`, `-k -f @safe -z [0-9]+ @path`), keygenQuery)
 	systemdRunArgv = anyOf(exact(`--quiet --collect --on-active=[0-9]+s -p AccuracySec=1s --unit=tlmaccess-revert-`+id+` systemctl start tlmaccess-apply\.service`), systemdOneShot)
 	serviceArgv    = exact(sshInit + ` reload`)
 )

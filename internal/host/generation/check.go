@@ -5,22 +5,26 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
-	"strings"
 	"time"
 
+	"golang.org/x/crypto/ssh"
+
 	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tilism-access/internal/capped"
+	"github.com/tilism-labs/tilism-access/internal/host/krl"
 	"github.com/tilism-labs/tilism-access/internal/host/render"
 	"github.com/tilism-labs/tilism-access/internal/host/runner"
 	"github.com/tilism-labs/tilism-access/internal/host/sshdconf"
 )
 
 var (
-	// ErrKRL is a key revocation list that could not be built, that sshd's own tool cannot read, or that answers a check
-	// the wrong way. sshd treats a list it cannot load as every key revoked, so such a generation is never swapped in.
+	// ErrKRL is a key revocation list that could not be written, that does not read back as what the render revokes, that
+	// ssh-keygen cannot load, or that answers a check the wrong way. sshd treats a list it cannot load as every key revoked,
+	// so such a generation is never swapped in.
 	ErrKRL = errors.New("generation: the key revocation list fails its check")
 	// ErrSshdConfig is a drop-in that `sshd -t` refuses, or a main sshd_config that the check cannot judge it in.
 	ErrSshdConfig = errors.New("generation: sshd refuses the configuration")
@@ -36,11 +40,8 @@ const (
 	checkPrefix = runner.CheckFilePrefix
 	keyFilesDir = checkPrefix + "keys"
 	// execTimeout bounds each program a check or a reload runs. They use no network, so a slow one is stuck.
-	execTimeout = 30 * time.Second
-	// maxListingLine is the longest line of `ssh-keygen -Q -l` that is read. A line the check looks for is no longer
-	// than `id: ` and an ID of names.MaxCertID bytes, or a CA's header of about 100 bytes.
-	maxListingLine   = 1 << 10
-	maxListingErrors = 1 << 10
+	execTimeout   = 30 * time.Second
+	maxLoadErrors = 1 << 10
 )
 
 type Runner interface {
@@ -67,20 +68,26 @@ type checker struct {
 	dangers  []string
 }
 
-// check builds the KRL in dir and checks it, then runs `sshd -t` on the drop-in as it will be. A check never leaves a
-// file of its own in dir.
+// check writes the KRL in dir and checks it, then runs `sshd -t` on the drop-in as it will be. A check never leaves a file
+// of its own in dir.
 func (c *checker) check(ctx context.Context, dir string) error {
-	krl := filepath.Join(dir, render.KRLFile)
-	if err := c.buildKRL(ctx, dir, krl); err != nil {
-		return err
-	}
-	if err := c.probes(ctx, dir, krl); err != nil {
-		return err
-	}
-	if err := c.listing(ctx, krl); err != nil {
+	if err := c.checkKRL(ctx, dir); err != nil {
 		return err
 	}
 	return c.sshdTest(ctx, dir)
+}
+
+// checkKRL writes the KRL in dir, reads it back, and has ssh-keygen load it and answer the render's checks. The Go
+// reader is not OpenSSH's parser, so a list that it takes may still lock every key out or let a revoked key in.
+func (c *checker) checkKRL(ctx context.Context, dir string) error {
+	list := filepath.Join(dir, render.KRLFile)
+	if err := c.writeKRL(list); err != nil {
+		return err
+	}
+	if err := c.loadKRL(ctx, list); err != nil {
+		return err
+	}
+	return c.probes(ctx, dir, list)
 }
 
 func (c *checker) combined(ctx context.Context, name string, args ...string) ([]byte, error) {
@@ -116,50 +123,54 @@ func failure(sentinel error, what string, out []byte, err error) error {
 	return fmt.Errorf("%w: %s: %w: %s", sentinel, what, err, said)
 }
 
-// buildKRL makes the list with 1 ssh-keygen run for each pass of the render, then writes it again through the runner,
-// because ssh-keygen leaves it under root's umask and unsynced.
-func (c *checker) buildKRL(ctx context.Context, dir, krl string) error {
-	version := strconv.FormatUint(c.out.KRL.Version, 10)
-	for i, p := range c.out.KRL.Passes {
-		err := c.withFile(dir, p.Spec, func(spec string) error {
-			if i == 0 {
-				return c.keygen(ctx, "build the list", "-k", "-f", krl, "-z", version, spec)
-			}
-			return c.withFile(dir, p.CA, func(ca string) error {
-				return c.keygen(ctx, "add the entries of a CA", "-k", "-u", "-f", krl, "-s", ca, "-z", version, spec)
-			})
-		})
-		if err != nil {
-			return err
-		}
-	}
-	built, err := os.ReadFile(krl) //nolint:gosec // G304: the file ssh-keygen just made in the staged directory
+// writeKRL writes the render's list to path and reads it back with krl.Parse, so a list that dropped or added an entry
+// on its way to the disk never goes live.
+func (c *checker) writeKRL(path string) error {
+	data, err := krl.Marshal(c.out.KRL)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrKRL, err)
 	}
-	if err := c.run.WriteFile(krl, built, render.FileMode); err != nil {
+	if err := c.run.WriteFile(path, data, render.FileMode); err != nil {
 		return fmt.Errorf("generation: %w", err)
+	}
+	written, err := os.ReadFile(path) //nolint:gosec // G304: the file just written in the staged directory
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrKRL, err)
+	}
+	read, err := krl.Parse(written)
+	switch {
+	case err != nil:
+		return fmt.Errorf("%w: %w", ErrKRL, err)
+	case !read.Equal(c.out.KRL):
+		return fmt.Errorf("%w: the list as written does not revoke what the render revokes", ErrKRL)
 	}
 	return nil
 }
 
-func (c *checker) keygen(ctx context.Context, what string, args ...string) error {
-	if out, err := c.combined(ctx, "ssh-keygen", args...); err != nil {
-		return failure(ErrKRL, what, out, err)
+// loadKRL has `ssh-keygen -Q -l` load the whole list at path with the parser that sshd loads it with, so a list that
+// sshd would refuse never goes live. OpenSSH 8.2 exits 0 here without reading the list, which [RequireKRLListing] keeps
+// off every host.
+func (c *checker) loadKRL(ctx context.Context, path string) error {
+	stderr := capped.New(maxLoadErrors)
+	ctx, cancel := context.WithTimeout(ctx, execTimeout)
+	defer cancel()
+	if err := c.run.Run(runner.Cmd{Ctx: ctx, Name: "ssh-keygen", Args: []string{"-Q", "-l", "-f", path}, Stdout: io.Discard, Stderr: stderr}); err != nil {
+		return failure(ErrKRL, "load the list", stderr.Bytes(), err)
 	}
 	return nil
 }
 
 // probes holds each `ssh-keygen -Q` answer to the render's: a revoked key must be reported revoked and the control key
-// must not, so a list that loads and revokes everything fails like one that does not load.
-func (c *checker) probes(ctx context.Context, dir, krl string) error {
-	for batch := range slices.Chunk(c.out.KRL.Checks, runner.MaxKRLQuery) {
+// must not. ssh-keygen loads each key as sshd does, so a key that it cannot load, or whose hash is not the one that the
+// list holds, fails here.
+func (c *checker) probes(ctx context.Context, dir, list string) error {
+	for batch := range slices.Chunk(c.out.KRLChecks, runner.MaxKRLQuery) {
 		keys := make([][]byte, len(batch))
 		for i, k := range batch {
-			keys[i] = k.Key
+			keys[i] = ssh.MarshalAuthorizedKey(k.Key)
 		}
 		err := c.store.withKeyFiles(dir, keys, func(paths []string) error {
-			out, err := c.combined(ctx, "ssh-keygen", append([]string{"-Q", "-f", krl}, paths...)...)
+			out, err := c.combined(ctx, "ssh-keygen", append([]string{"-Q", "-f", list}, paths...)...)
 			return answers(batch, paths, out, err)
 		})
 		if err != nil {
@@ -167,25 +178,6 @@ func (c *checker) probes(ctx context.Context, dir, krl string) error {
 		}
 	}
 	return nil
-}
-
-// verdicts is what 1 `ssh-keygen -Q -f <KRL> <file>...` said of each file, `ok` or `REVOKED`, by the file's path. It exits
-// 1 when it printed a REVOKED, and any other exit is a list it could not read. The store's paths hold no space, so the
-// first " (" ends the file's name.
-func verdicts(out []byte, err error) (map[string]string, error) {
-	if code, exited := runner.ExitCode(err); err != nil && (!exited || code != 1) {
-		return nil, failure(ErrKRL, "ask the list about its keys", out, err)
-	}
-	said := map[string]string{}
-	for line := range strings.SplitSeq(string(out), "\n") {
-		for _, verdict := range []string{"ok", "REVOKED"} {
-			if head, found := strings.CutSuffix(line, ": "+verdict); found {
-				file, _, _ := strings.Cut(head, " (")
-				said[file] = verdict
-			}
-		}
-	}
-	return said, nil
 }
 
 // answers holds the output of 1 `ssh-keygen -Q -f <KRL> <file>...` to what the render wants of each key.

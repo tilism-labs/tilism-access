@@ -4,6 +4,7 @@ package runnertest
 
 import (
 	"bytes"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -97,6 +98,14 @@ func (f *Fake) record(kind string, c *runner.Cmd) error {
 	return nil
 }
 
+// RunReal answers c with the real runner h: as Run when c has a Stdout, and as Combined otherwise.
+func RunReal(h *runner.Host, c runner.Cmd) ([]byte, error) {
+	if c.Stdout != nil {
+		return nil, h.Run(c)
+	}
+	return h.Combined(c)
+}
+
 func (f *Fake) answer(c runner.Cmd) ([]byte, error) {
 	if f.Script == nil {
 		return nil, nil
@@ -187,8 +196,16 @@ func (f *Fake) Kill(name string, pid int, sig syscall.Signal) error {
 	return nil
 }
 
+// body is b as lines of the log, each after " | ". Data that holds a NUL is binary and is a hex dump after " x ", so that the
+// log stays text that a golden file holds.
 func body(b []byte) string {
 	var sb bytes.Buffer
+	if bytes.IndexByte(b, 0) >= 0 {
+		for l := range strings.Lines(hex.Dump(b)) {
+			sb.WriteString("    x " + l)
+		}
+		return sb.String()
+	}
 	for _, l := range strings.SplitAfter(string(b), "\n") {
 		if l != "" {
 			sb.WriteString("    | " + l)

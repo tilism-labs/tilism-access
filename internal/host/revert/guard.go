@@ -1,6 +1,6 @@
-// Package revert is the dead-man switch of an apply that waits for the owner to confirm it. A revert renders the confirmed
-// document again with the revocations the host holds now, and never swaps back to an older generation, whose KRL lacks
-// every revocation applied since.
+// Package revert is the dead-man switch of an apply that waits for the owner to confirm it (`--confirm-within`). A revert
+// renders the confirmed document again with the revocations the host holds then, never an older generation whose KRL lacks
+// them, and a publish that narrows is never armed or reverted.
 package revert
 
 import (

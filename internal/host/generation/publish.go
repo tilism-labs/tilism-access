@@ -73,8 +73,8 @@ func NewPublisher(store *Store, run Runner, reload func(context.Context) error, 
 	return &Publisher{store: store, run: run, reload: reload, sshd: sshdconf.Reader{FS: files, Main: profile.SSHDConfig, DropIn: profile.DropIn}}, nil
 }
 
-// Publish renders in as the generation name, checks it, swaps it in and has sshd reload. An error after the swap wraps [ErrPublished], one whose swap cannot be told wraps [ErrSwapUnknown], and any other error leaves the
-// old generation live. Publish sets in.Live to the Store's own link, so the files that `sshd -t` checks are the files that go live.
+// Publish renders in as the generation name, checks it, swaps it in and has sshd reload. An error after the swap wraps [ErrPublished], one whose swap cannot be told wraps [ErrSwapUnknown], and any other error leaves the old
+// generation live. Publish sets in.Live to the Store's own link, so the files that `sshd -t` checks are the files that go live.
 func (p *Publisher) Publish(ctx context.Context, name, doc string, in render.Input) ([]string, error) {
 	in.Live = filepath.Join(p.store.dir, liveLink)
 	out, err := render.Render(in)

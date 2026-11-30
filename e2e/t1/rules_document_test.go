@@ -9,7 +9,18 @@ import (
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 )
 
-func TestT1TheRevocationListBuildsAndChecksOnEveryVersion(t *testing.T) {
+func krlSerials() []uint64 {
+	var s []uint64
+	for n := uint64(101); n < 200; n += 2 {
+		s = append(s, n)
+	}
+	for n := uint64(1000); n < 1100; n++ {
+		s = append(s, n)
+	}
+	return append(s, 5000, 900_000)
+}
+
+func TestT1TheRevocationListLoadsInEveryVersionsSshd(t *testing.T) {
 	citier.Require(t)
 	eachEnrollingRow(t, func(t *testing.T, r *rig) {
 		principal := r.principal("rt")
@@ -18,11 +29,22 @@ func TestT1TheRevocationListBuildsAndChecksOnEveryVersion(t *testing.T) {
 			t.Fatal(err)
 		}
 		r.land(fixture.RoutineCA(r.routine.PublicKey()), fixture.RoutinePrincipals(fixture.Account, principal))
-		r.revoke(fixture.RevokeKey(revoked.PublicKey()), fixture.RevokeID(r.routine.PublicKey(), "t1-revoked"))
+		targets := []bundle.Target{fixture.RevokeKey(revoked.PublicKey()), fixture.RevokeID(r.routine.PublicKey(), "t1-revoked")}
+		for _, s := range krlSerials() {
+			targets = append(targets, fixture.RevokeSerial(r.routine.PublicKey(), s))
+		}
+		r.revoke(targets...)
+		serial := func(name string, n uint64, exit int) loginCase {
+			return loginCase{name: name, ca: r.routine, principal: principal, exit: exit, opts: []fixture.CertOption{fixture.Serial(n)}}
+		}
 		r.requireLogins(
 			loginCase{name: "other", ca: r.routine, principal: principal, exit: exitLogin, opts: []fixture.CertOption{fixture.KeyID("t1-other")}},
+			serial("keptinbitmap", 150, exitLogin),
+			serial("bitmap", 151, exitRefused),
+			serial("range", 1050, exitRefused),
+			serial("list", 900_000, exitRefused),
 			loginCase{name: "revokedid", ca: r.routine, principal: principal, exit: exitRefused, opts: []fixture.CertOption{fixture.KeyID("t1-revoked")}},
-			loginCase{name: "revokedkey", ca: r.routine, principal: principal, exit: exitRefused, opts: []fixture.CertOption{fixture.Subject(revoked)}},
+			loginCase{name: "revokedbyhash", ca: r.routine, principal: principal, exit: exitRefused, opts: []fixture.CertOption{fixture.Subject(revoked)}},
 		)
 	})
 }

@@ -2,7 +2,6 @@ package apply
 
 import (
 	"bytes"
-	"slices"
 
 	"github.com/tilism-labs/tilism-access/internal/host/render"
 )
@@ -35,13 +34,7 @@ func widens(prev, next render.Input) (bool, error) {
 	if !within(was.Files[render.TakenFile].Data, now.Files[render.TakenFile].Data) {
 		return true, nil
 	}
-	for _, pass := range was.KRL.Passes {
-		i := slices.IndexFunc(now.KRL.Passes, func(p render.KRLPass) bool { return bytes.Equal(p.CA, pass.CA) })
-		if i < 0 || !within(pass.Spec, now.KRL.Passes[i].Spec) {
-			return true, nil
-		}
-	}
-	return false, nil
+	return !now.KRL.Holds(was.KRL), nil
 }
 
 // within is whether every line of b is a line of of, a keys line taken 1 principal at a time.

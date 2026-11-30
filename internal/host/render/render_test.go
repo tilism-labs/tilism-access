@@ -17,6 +17,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/tilism-labs/tilism-access/internal/host/krl"
 	"github.com/tilism-labs/tilism-access/internal/host/runner/runnertest"
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
@@ -155,15 +156,25 @@ func dump(o Output) string {
 	for _, p := range slices.Sorted(maps.Keys(o.Files)) {
 		fmt.Fprintf(&b, "== %s %04o\n%s", p, o.Files[p].Mode, o.Files[p].Data)
 	}
-	fmt.Fprintf(&b, "== KRL %s version %d\n", KRLFile, o.KRL.Version)
-	for i, p := range o.KRL.Passes {
-		fmt.Fprintf(&b, "-- pass %d, CA %q\n%s", i, p.CA, p.Spec)
+	fmt.Fprintf(&b, "== KRL %s version %d generated %d\n", KRLFile, o.KRL.Version, o.KRL.Generated)
+	for _, h := range o.KRL.KeyHashes {
+		fmt.Fprintf(&b, "hash: %s\n", h)
 	}
-	for _, c := range o.KRL.Checks {
-		fmt.Fprintf(&b, "-- check revoked=%v %s", c.Revoked, c.Key)
+	for _, ca := range o.KRL.CAs {
+		fmt.Fprintf(&b, "-- CA %s", ssh.MarshalAuthorizedKey(ca.Key))
+		for _, r := range ca.Serials {
+			if r.Lo == r.Hi {
+				fmt.Fprintf(&b, "serial: %d\n", r.Lo)
+			} else {
+				fmt.Fprintf(&b, "serial: %d-%d\n", r.Lo, r.Hi)
+			}
+		}
+		for _, id := range ca.IDs {
+			fmt.Fprintf(&b, "id: %s\n", id)
+		}
 	}
-	for _, l := range o.KRL.Listed {
-		fmt.Fprintf(&b, "-- listed under %s: %s\n", l.CA, l.Line)
+	for _, c := range o.KRLChecks {
+		fmt.Fprintf(&b, "-- check revoked=%v %s", c.Revoked, ssh.MarshalAuthorizedKey(c.Key))
 	}
 	for _, d := range o.Dangers {
 		fmt.Fprintf(&b, "!! %s\n", d)
@@ -314,14 +325,14 @@ func TestALineThatItsAccountOrItsCAMayNotHaveIsLeftOutAndListed(t *testing.T) {
 	}
 }
 
-func TestTheKRLListsEveryRevokedIDUnderItsCA(t *testing.T) {
+func TestTheKRLRevokesEachIDUnderItsOwnCA(t *testing.T) {
 	g := fixture(t)
 	out := mustRender(t, input(g, func(in *Input) {
 		in.Revoked = revoked(t, g, bundle.Target{CA: key(3), ID: "ok"}, bundle.Target{CA: key(4), ID: "fine"})
 	}))
-	want := []KRLListed{{ssh.FingerprintSHA256(pubKey(4)), "id: fine"}, {ssh.FingerprintSHA256(pubKey(3)), "id: ok"}}
-	if !slices.Equal(out.KRL.Listed, want) {
-		t.Errorf("Listed = %v; want %v", out.KRL.Listed, want)
+	want := krl.List{Version: out.KRL.Version, Generated: out.KRL.Generated, CAs: []krl.CA{{Key: pubKey(3), IDs: []string{"ok"}}, {Key: pubKey(4), IDs: []string{"fine"}}}}
+	if !out.KRL.Equal(want) {
+		t.Errorf("KRL = %+v; want %+v", out.KRL, want)
 	}
 }
 

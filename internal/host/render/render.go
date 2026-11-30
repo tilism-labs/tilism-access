@@ -10,6 +10,9 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/crypto/ssh"
+
+	"github.com/tilism-labs/tilism-access/internal/host/krl"
 	"github.com/tilism-labs/tilism-access/internal/host/rootowned"
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
@@ -63,10 +66,17 @@ type File struct {
 
 type Output struct {
 	// Files are by path relative to the generation: [DropInFile], [TakenFile], [KeysDir]/<account> for each account of the
-	// document, and [HostCertFile] when the document has a host certificate. The KRL is not here, since only ssh-keygen
-	// builds it.
+	// document, and [HostCertFile] when the document has a host certificate. The KRL is not here, since it is binary, and
+	// callers compare it as [Output.KRL].
 	Files map[string]File
-	KRL   KRL
+	// KRL is what [KRLFile] revokes, in its canonical form. sshd treats a KRL that it cannot load as every key revoked,
+	// so a caller does not swap a generation in until the file reads back as this and OpenSSH loads it and answers each
+	// of KRLChecks.
+	KRL krl.List
+	// KRLChecks are what `ssh-keygen -Q -f <KRL> <key>` must say of keys. Each revoked key must read revoked, and the
+	// control key, which the list does not hold, must not, so that a list that loads and revokes everything fails as a list
+	// that does not load.
+	KRLChecks []KRLCheck
 	// Dangers say what the render left out because of what the document says now. A render that leaves something out
 	// has still succeeded: a revocation must reach sshd even when a line cannot.
 	Dangers []string
@@ -75,29 +85,8 @@ type Output struct {
 	Expired bool
 }
 
-// KRL says how to build the key revocation list and how to check it. sshd treats a KRL it cannot load as every key
-// revoked, so a caller does not swap a generation in until each check holds.
-type KRL struct {
-	Version uint64
-	// Passes build the list in order. The first is `ssh-keygen -k` over the revoked keys, with no CA, and holds an empty
-	// spec when there are none, because RevokedKeys must name a file. Each later pass is `-k -u -s <CA>` over the serials
-	// and IDs of 1 CA.
-	Passes []KRLPass
-	// Checks are `ssh-keygen -Q -f <KRL> <key>`. Each revoked key must report revoked, and the control key must report
-	// not revoked, so that a list that loads and revokes everything fails as a list that does not load.
-	Checks []KRLCheck
-	// Listed are the revoked certificate IDs that `ssh-keygen -Q -l -f <KRL>` must print under their CA, since a
-	// certificate cannot be probed with `-Q`. Serials are not listed, because the listing joins neighbouring serials into a
-	// range.
-	Listed []KRLListed
-}
-
-type KRLListed struct{ CA, Line string }
-
-type KRLPass struct{ CA, Spec []byte }
-
 type KRLCheck struct {
-	Key     []byte
+	Key     ssh.PublicKey
 	Revoked bool
 }
 
@@ -113,7 +102,7 @@ func Render(in Input) (Output, error) {
 	r.out.Expired = r.expired
 	r.reach = r.g.RootReaching(in.Seeds...)
 	r.out.Files = map[string]File{}
-	r.out.KRL = r.krl()
+	r.out.KRL, r.out.KRLChecks = r.revocationList()
 	r.hostCert()
 	if err := r.keysFiles(); err != nil {
 		return Output{}, err

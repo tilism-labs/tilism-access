@@ -157,6 +157,13 @@ func (h host) Remove(path string) error {
 	return h.Fake.Remove(path)
 }
 
+func (h host) WriteFile(path string, data []byte, mode os.FileMode) error {
+	if h.rig.broken == "krl" && filepath.Base(path) == render.KRLFile {
+		return errBoom
+	}
+	return h.Fake.WriteFile(path, data, mode)
+}
+
 type rig struct {
 	t        *testing.T
 	guard    *Guard
@@ -210,10 +217,8 @@ func newRig(t *testing.T, plat platform.Platform) *rig {
 			return []byte("no bus"), errBoom
 		case r.broken == "sshd" && c.Name == "sshd":
 			return []byte("/etc/ssh/sshd_config line 1: bad"), errBoom
-		case r.broken == "krl" && c.Name == "ssh-keygen":
-			return nil, errBoom
 		case c.Name == "ssh-keygen":
-			return real.Combined(c)
+			return runnertest.RunReal(real, c)
 		}
 		return nil, nil
 	}}

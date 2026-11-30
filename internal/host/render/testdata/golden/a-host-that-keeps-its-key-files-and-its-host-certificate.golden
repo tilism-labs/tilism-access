@@ -19,6 +19,5 @@ cert-authority,principals="root@s2" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIqI4910
 cert-authority,principals="root@s2" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIE5dw6ofRdfVqNUZsNMfszLjYqRtO43ol32D1uPybOU k2
 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOpKbGPinFIKvvVQexMuxfmVR3auvr57kkIe6mkURtIs k7
 == taken 0644
-== KRL revoked.krl version 7
--- pass 0, CA ""
+== KRL revoked.krl version 7 generated 1800000000
 -- check revoked=false ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIqI4910CfGV/VLbLTy6XXLKZwm/HZQSG/N0iAG0D29c

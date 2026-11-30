@@ -16,10 +16,10 @@ var ErrNoKRLListing = errors.New("this host's OpenSSH can't list a key revocatio
 
 const krlListingHeader = "# KRL version "
 
-// RequireKRLListing is nil when the host's ssh-keygen lists a key revocation list, which the check of a document that
-// revokes a certificate by ID needs. It lists an empty list built in dir, which only root may replace, and requires the
-// header that OpenSSH 8.2 does not print. A tool that fails is [ErrNoKRLListing]; a scratch file that cannot be written is
-// an error that does not wrap it.
+// RequireKRLListing is nil when the host's ssh-keygen lists a key revocation list; one that cannot exits 0 on `ssh-keygen
+// -Q -l` without loading the list, so the check would pass a list that sshd cannot load. It lists an empty list built in
+// dir, which only root may replace, and requires the header that OpenSSH 8.2 does not print. A tool that fails is
+// [ErrNoKRLListing]; a scratch file that cannot be written is an error that does not wrap it.
 func RequireKRLListing(ctx context.Context, run Runner, dir string) error {
 	c := &checker{run: run}
 	krl := filepath.Join(dir, render.KRLFile)
