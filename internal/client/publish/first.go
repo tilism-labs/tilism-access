@@ -126,6 +126,9 @@ type plan struct {
 	// has not expired. It skips [Publisher.checkDropped] because the building device ran it.
 	checkForeign func(ctx context.Context, kept changes.Change) error
 	resign       func(id string) string
+	// refusalsFinal takes every refusal of the policy as final, whatever [finalRefusal] says, because a record kept across a
+	// refusal an honest coordinator gives every time would strand the owner. Its refusal is then [refusedForGood].
+	refusalsFinal bool
 	// call signs every call token of the plan's publish with no touch, because each upload carries its own signatures. It is this device's
 	// read key, and never nil, so the gate signs no call token.
 	call         coordinator.Signer
@@ -373,7 +376,7 @@ func (p Publisher) notHeld(ctx context.Context, service *svc.Service, paths loca
 		failure = fmt.Errorf("the coordination service answered version %d to a policy of version %d, and nothing is recorded. %s", resp.GetVersion(), doc.Version, pl.keptWhere(file))
 	case followErr != nil:
 		failure = fmt.Errorf("%s. %s", refusedPolicy(resp, doc.Version), pl.keptWhere(file))
-	case !finalRefusal(resp.GetRefusal()):
+	case !pl.refusalsFinal && !finalRefusal(resp.GetRefusal()):
 		failure = fmt.Errorf("%s. %s", refusedPolicy(resp, doc.Version), pl.keptForRetry(file, changes.ID(pub.pair.GetPolicy().GetObject())))
 	case keptInFile && doc.Version > 1 && pub.signsAgain():
 		if err := p.dropDeadPair(paths, file, pub.grants); err != nil {
@@ -382,7 +385,7 @@ func (p Publisher) notHeld(ctx context.Context, service *svc.Service, paths loca
 		return fmt.Errorf("%s. The signed pair is dropped, because sending it again is refused the same way and your signer keeps no baseline, so the rerun asks it again", refusedPolicy(resp, doc.Version))
 	default:
 		p.dropGrants(paths, pub.grants)
-		failure = fmt.Errorf("%s. %s. %s", refusedPolicy(resp, doc.Version), pl.keptForGood(file), pl.resign(changes.ID(pub.pair.GetPolicy().GetObject())))
+		failure = &refusedForGood{msg: fmt.Sprintf("%s. %s. %s", refusedPolicy(resp, doc.Version), pl.keptForGood(file), pl.resign(changes.ID(pub.pair.GetPolicy().GetObject())))}
 	}
 	if callErr == nil && keptInFile && resp.GetVerdict() == ownerv1.UploadVerdict_UPLOAD_VERDICT_REFUSED {
 		failure = recordRefusal(ctx, file, resp.GetRefusal(), failure)
@@ -424,6 +427,12 @@ func (p Publisher) record(ctx context.Context, paths localstate.Paths, s *keys.S
 // final.
 func finalRefusal(r ownerv1.Refusal) bool { return slices.Contains(finalRefusals, r) }
 
+// refusedForGood is a final refusal of a pair that [Publisher.notHeld] does not drop. A caller whose record keeps the pair
+// tells it from every other answer of the send with errors.As, and lets go of the pair.
+type refusedForGood struct{ msg string }
+
+func (e *refusedForGood) Error() string { return e.msg }
+
 var finalRefusals = []ownerv1.Refusal{
 	ownerv1.Refusal_REFUSAL_NOT_CANONICAL, ownerv1.Refusal_REFUSAL_DUPLICATE_KEY, ownerv1.Refusal_REFUSAL_MISSING_FIELD,
 	ownerv1.Refusal_REFUSAL_FIELD_TYPE, ownerv1.Refusal_REFUSAL_NAME, ownerv1.Refusal_REFUSAL_KEY, ownerv1.Refusal_REFUSAL_INVALID,
@@ -450,6 +459,7 @@ type publication struct {
 	records       []changes.Record
 	keepsBaseline func() bool
 	own           ssh.PublicKey
+	resend        string
 }
 
 // signsAgain is whether a rerun asks for the pair's version again: no other key signed the pair, and this device's signer

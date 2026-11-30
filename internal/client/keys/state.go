@@ -81,9 +81,9 @@ type State struct {
 	// is done. A rerun whose head no longer holds the chosen key knows its revoke landed and asks nothing more.
 	RecoveryLost []string  `json:"recovery_lost,omitempty"`
 	Recovery     *Recovery `json:"recovery,omitempty"`
-	// RecoveryKept is the IDs of the drops' records, which are written in the same write as the signed drops and outlive the
-	// record. A record whose ID is kept is never signed or carried again.
-	RecoveryKept []string `json:"recovery_kept,omitempty"`
+	// RecoveryKept is the IDs of the drops' records, written in the same write as the signed drops and outliving the records. A
+	// record whose ID is kept is never signed or carried again.
+	RecoveryKept []KeptRecord `json:"recovery_kept,omitempty"`
 }
 
 // Head is a document that the coordination service accepted, a policy or a server's grants document: its version and its

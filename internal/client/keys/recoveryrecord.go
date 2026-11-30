@@ -37,12 +37,22 @@ type Recovery struct {
 // RecordedDrops are the drops, unsigned until [State.SaveSignedDrops] makes them [RecordedDrops.Signed], and only signed drops
 // are sent again by a rerun. The head they were built on is version Version-1, so no head is kept beside them.
 type RecordedDrops struct {
-	Version uint64           `json:"version"`
-	Hash    string           `json:"hash"`
-	KeyList string           `json:"keylist"`
-	Records []string         `json:"records,omitempty"`
-	Grants  []RecordedGrants `json:"grants,omitempty"`
-	Signed  bool             `json:"signed,omitempty"`
+	Version uint64   `json:"version"`
+	Hash    string   `json:"hash"`
+	KeyList string   `json:"keylist"`
+	Records []string `json:"records,omitempty"`
+	// Cuts is how many of Records, at their end, are cut records, which post only once the chain holds the drops' policy and
+	// after its grants documents. The bytes of a record don't say which it is, so the record does.
+	Cuts   int              `json:"cuts,omitempty"`
+	Grants []RecordedGrants `json:"grants,omitempty"`
+	Signed bool             `json:"signed,omitempty"`
+}
+
+// Split is the IDs of the records of d in the 2 groups that post apart: those that post before the policy, and then the cuts.
+// d is drops that a [State] loaded or saved, whose Cuts its validation holds to the number of records.
+func (d RecordedDrops) Split() (others, cuts []string) {
+	at := len(d.Records) - d.Cuts
+	return d.Records[:at], d.Records[at:]
 }
 
 // RecordedPublish is the recovery publish: the policy and the key list with every signature over them, and the grants
@@ -67,6 +77,21 @@ type RecordedGrants struct {
 type DropsSignatures struct {
 	Policy, KeyList []byte
 	Records         [][]byte
+}
+
+// KeptRecord is a kept ID of the drops' records. Device marks a lost device's record, which a served retire may end, and not a
+// cut, which is let go of only when no record under its ID verifies, because the bytes can't tell them apart.
+type KeptRecord struct {
+	ID     string `json:"id"`
+	Device bool   `json:"device,omitempty"`
+}
+
+func (s State) KeptIDs() []string {
+	ids := make([]string, len(s.RecoveryKept))
+	for i, k := range s.RecoveryKept {
+		ids[i] = k.ID
+	}
+	return ids
 }
 
 // EntryKind is the kind of document that a recovery file holds, which sets the cap that the file is read under.
@@ -239,9 +264,10 @@ func (s State) checkNext(next *Recovery) error {
 	return s.validateToSave()
 }
 
-// SaveWaitingDrops records the unsigned drops that the owner has yet to say yes to, in place of any waiting drops that the
-// record holds. It refuses with [ErrRecordHeld] when the record holds signed drops or a recovery publish.
-func (s *State) SaveWaitingDrops(dir string, policy, keyList []byte, records [][]byte) error {
+// SaveWaitingDrops records the unsigned drops that the owner has yet to say yes to, in place of any waiting drops, and keeps
+// records, which post before the policy, ahead of cuts, which post after it. It refuses with [ErrRecordHeld] when the record
+// holds signed drops or a recovery publish.
+func (s *State) SaveWaitingDrops(dir string, policy, keyList []byte, records, cuts [][]byte) error {
 	if s.Recovery != nil && s.waitingDrops() == nil {
 		return ErrRecordHeld
 	}
@@ -249,7 +275,8 @@ func (s *State) SaveWaitingDrops(dir string, policy, keyList []byte, records [][
 	if err != nil {
 		return fmt.Errorf("keys: the drops' policy: %w", err)
 	}
-	drops := &RecordedDrops{Version: doc.Version, Hash: hashOf(policy), KeyList: hashOf(keyList)}
+	records = slices.Concat(records, cuts)
+	drops := &RecordedDrops{Version: doc.Version, Hash: hashOf(policy), KeyList: hashOf(keyList), Cuts: len(cuts)}
 	for _, r := range records {
 		drops.Records = append(drops.Records, hashOf(r))
 	}
@@ -273,9 +300,9 @@ func (s *State) SaveWaitingDrops(dir string, policy, keyList []byte, records [][
 }
 
 // SaveSignedDrops is the owner's yes: in 1 write it puts the recovery key's signatures into the files of the waiting drops,
-// records the signed grants documents, marks the drops signed and adds their records' IDs to [State.RecoveryKept]. It replaces
-// the signatures and never adds to them, so a run that crashed and signs again leaves the same files. It refuses when the
-// record holds no waiting drops or sigs lacks 1 signature for each record.
+// records the signed grants documents, marks the drops signed and adds their records' IDs to [State.RecoveryKept]. It
+// replaces the signatures and never adds to them, so a run that crashed and signs again leaves the same files. It refuses
+// when the record holds no waiting drops or sigs lacks 1 signature for each record.
 func (s *State) SaveSignedDrops(dir string, sigs DropsSignatures, grants []*ownerv1.PublishGrantsRequest) error {
 	waiting := s.waitingDrops()
 	if waiting == nil {
@@ -309,9 +336,10 @@ func (s *State) SaveSignedDrops(dir string, sigs DropsSignatures, grants []*owne
 		return err
 	}
 	s.Recovery = next
+	devices, _ := signed.Split()
 	for _, id := range signed.Records {
-		if !slices.Contains(s.RecoveryKept, id) {
-			s.RecoveryKept = append(s.RecoveryKept, id)
+		if !slices.Contains(s.KeptIDs(), id) {
+			s.RecoveryKept = append(s.RecoveryKept, KeptRecord{ID: id, Device: slices.Contains(devices, id)})
 		}
 	}
 	return Save(dir, *s)
@@ -393,7 +421,7 @@ func (s *State) ClearRecovery() { s.Recovery = nil }
 
 // LetGoKept lets go of the kept IDs ids. An ID that is not kept is ignored, and the caller saves.
 func (s *State) LetGoKept(ids ...string) {
-	s.RecoveryKept = slices.DeleteFunc(s.RecoveryKept, func(id string) bool { return slices.Contains(ids, id) })
+	s.RecoveryKept = slices.DeleteFunc(s.RecoveryKept, func(k KeptRecord) bool { return slices.Contains(ids, k.ID) })
 	if len(s.RecoveryKept) == 0 {
 		s.RecoveryKept = nil
 	}
@@ -424,7 +452,7 @@ func appendGrants(dst []string, grants []RecordedGrants) []string {
 
 // validateRecovery holds the index of s to its own rules and not to its files, which [RecoveryEntry] checks as it reads them.
 func (s State) validateRecovery() error {
-	for _, id := range s.RecoveryKept {
+	for _, id := range s.KeptIDs() {
 		if !names.ValidPreviousHash(id) {
 			return fmt.Errorf("the kept ID %q is not a hash", id)
 		}
@@ -442,6 +470,9 @@ func (s State) validateRecovery() error {
 		}
 		if !d.Signed && len(d.Grants) > 0 {
 			return errors.New("the drops hold grants documents before the recovery key signed them")
+		}
+		if d.Cuts < 0 || d.Cuts > len(d.Records) {
+			return fmt.Errorf("the drops hold %d records, of which %d are said to be cuts", len(d.Records), d.Cuts)
 		}
 		for _, id := range d.Records {
 			if !names.ValidPreviousHash(id) {

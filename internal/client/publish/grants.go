@@ -415,7 +415,7 @@ func (p Publisher) sendGrants(ctx context.Context, service *svc.Service, paths l
 	}
 	hashes := make(map[string]string, len(pub.grants))
 	for i, g := range pub.grants {
-		advice := resendFrom(pub.grants[i:])
+		advice := resendFrom(pub.grants[i:], pub.resend)
 		hash, err := p.sendOne(ctx, service, paths, s, g, doc.Version, advice, sign)
 		var refusal *refusedUpload
 		if errors.As(err, &refusal) {
@@ -620,12 +620,15 @@ func (e *refusedUpload) Error() string {
 	return "the coordination service refused the grants document with " + e.why.String()
 }
 
-func resendFrom(unsent []signedGrants) string {
+func resendFrom(unsent []signedGrants, next string) string {
 	names := make([]string, len(unsent))
 	for i, g := range unsent {
 		names[i] = g.server
 	}
-	return fmt.Sprintf("The policy is published, and these servers hold no new grants document: %s. Run tilism publish to send the documents that this device holds, or tilism publish --republish to sign them again", strings.Join(names, ", "))
+	if next == "" {
+		next = "Run tilism publish to send the documents that this device holds, or tilism publish --republish to sign them again"
+	}
+	return fmt.Sprintf("The policy is published, and these servers hold no new grants document: %s. %s", strings.Join(names, ", "), next)
 }
 
 // refusedGrants is the 1 error for a grants document that the service refused. REFUSAL_QUORUM and REFUSAL_CHAIN get advice that

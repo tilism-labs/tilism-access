@@ -248,6 +248,16 @@ func (s State) AppKey(label string, pub ssh.PublicKey) (Key, bool) {
 	return k, ok && k.Signer.Kind == signer.KindExec
 }
 
+// PinnedAppKey is the admin key that step 2 of the app's recovery pinned in s, whatever label and line the flags of a later run
+// give. It is false for a state that holds none.
+func (s State) PinnedAppKey() (Key, bool) {
+	i := slices.IndexFunc(s.Keys, func(k Key) bool { return k.Signer.Kind == signer.KindExec })
+	if i < 0 {
+		return Key{}, false
+	}
+	return s.Keys[i], true
+}
+
 // LabelWaited reports whether the head that a state of the app's recovery holds is step 6's `label` wait for app. The state's
 // labels can't tell, because a key keeps its label there when a head relabels it.
 type LabelWaited func(app Key) (bool, error)

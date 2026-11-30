@@ -58,7 +58,7 @@ func grantsFor(t *testing.T, server string) *ownerv1.PublishGrantsRequest {
 
 func (w *recordWorld) waiting(t *testing.T) {
 	t.Helper()
-	if err := w.s.SaveWaitingDrops(w.dir, policyAt(t, 3), []byte("the drops' key list"), [][]byte{[]byte("a record"), []byte("another record")}); err != nil {
+	if err := w.s.SaveWaitingDrops(w.dir, policyAt(t, 3), []byte("the drops' key list"), [][]byte{[]byte("a record")}, [][]byte{[]byte("a cut")}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -277,7 +277,7 @@ func TestARecoveryWriterSavesOnlyAfterEveryFile(t *testing.T) {
 			return w.s.SaveSignedDrops(w.dir, dropsSigned, nil)
 		}, "holds no waiting drops", nil, true},
 		{"drops at version 1", (*recordWorld).waiting, func(t *testing.T, w *recordWorld) error {
-			return w.s.SaveWaitingDrops(w.dir, policyAt(t, 1), []byte("another key list"), nil)
+			return w.s.SaveWaitingDrops(w.dir, policyAt(t, 1), []byte("another key list"), nil, nil)
 		}, "the version is 1", nil, true},
 		{"2 grants documents for 1 server", (*recordWorld).waiting, func(t *testing.T, w *recordWorld) error {
 			return w.s.SaveSignedDrops(w.dir, dropsSigned, []*ownerv1.PublishGrantsRequest{grantsFor(t, "web1"), grantsFor(t, "web1")})
@@ -286,7 +286,7 @@ func TestARecoveryWriterSavesOnlyAfterEveryFile(t *testing.T) {
 			return w.s.SaveSignedDrops(w.dir, DropsSignatures{Policy: []byte("p"), KeyList: []byte("k"), Records: [][]byte{[]byte("r1")}}, nil)
 		}, "1 signatures for the 2 records", nil, true},
 		{"a waiting writer when signed drops are held", (*recordWorld).signed, func(t *testing.T, w *recordWorld) error {
-			return w.s.SaveWaitingDrops(w.dir, policyAt(t, 3), []byte("a key list"), nil)
+			return w.s.SaveWaitingDrops(w.dir, policyAt(t, 3), []byte("a key list"), nil, nil)
 		}, ErrRecordHeld.Error(), nil, true},
 		{"a recovery publish when one is held", (*recordWorld).published, func(t *testing.T, w *recordWorld) error {
 			return w.s.SaveRecoveryPublish(w.dir, recoveryPair(t), nil, false)
@@ -303,6 +303,13 @@ func TestARecoveryWriterSavesOnlyAfterEveryFile(t *testing.T) {
 			over.Recovery = &Recovery{Drops: d, Publish: &RecordedPublish{Version: d.Version + 1, Hash: d.Hash, KeyList: d.KeyList}}
 			return Save(w.dir, over)
 		}, "nothing was saved", nil, true},
+		{"a save of drops with more cuts than records", (*recordWorld).waiting, func(_ *testing.T, w *recordWorld) error {
+			over := w.s
+			d := *w.drops()
+			d.Cuts = len(d.Records) + 1
+			over.Recovery = &Recovery{Drops: &d}
+			return Save(w.dir, over)
+		}, "of which 3 are said to be cuts", nil, true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -355,7 +362,7 @@ func TestARecoveryDirectoryThatIsALinkIsNeverWrittenOrSweptThrough(t *testing.T)
 	}{
 		{"a save that sweeps", false, func(_ *testing.T, w *recordWorld) error { return Save(w.dir, w.s) }},
 		{"a writer", false, func(t *testing.T, w *recordWorld) error {
-			return w.s.SaveWaitingDrops(w.dir, policyAt(t, 5), []byte("another key list"), nil)
+			return w.s.SaveWaitingDrops(w.dir, policyAt(t, 5), []byte("another key list"), nil, nil)
 		}},
 		{"a save of a state with no record", true, func(_ *testing.T, w *recordWorld) error { return Save(w.dir, w.s) }},
 	}

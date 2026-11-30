@@ -1,8 +1,10 @@
 package publish
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,12 +16,15 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
+	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
 	"github.com/tilism-labs/tilism-access/internal/client/policy"
+	"github.com/tilism-labs/tilism-access/internal/signer"
 	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 )
 
@@ -420,16 +425,17 @@ func TestTheYesSignsExactlyTheRecordedBytesWithTheRecoveryKeyAndPostsNothing(t *
 		t.Fatal(err)
 	}
 	a.confirm = doc.Drops.Policy
+	a.old.co.downPublish.Store(true)
 	asked := a.old.countAsks(t)
-	if err := a.run(t); !errors.Is(err, errAppRecoverNotBuilt) {
-		t.Fatalf("the run with the hash = %v, want the stop that follows the signed drops", err)
+	if err := a.run(t); !errors.Is(err, errAppRecoverLostHeld) {
+		t.Fatalf("the run with the hash = %v, want the stop for the drops that did not land", err)
 	}
 	if got := asked(); got != 4 {
 		t.Errorf("the run asked the recovery key's passphrase %d times, want 4: its check, its read tokens, the record and the policy", got)
 	}
 	signed, _ := a.recordedDrops(t)
-	if !signed.Signed || signed.Hash != d.Hash || !slices.Equal(signed.Records, d.Records) || !slices.Equal(a.state(t).RecoveryKept, d.Records) {
-		t.Errorf("the record holds %+v and the kept IDs %v, want the drops %+v signed and their records kept", signed, a.state(t).RecoveryKept, d)
+	if !signed.Signed || signed.Hash != d.Hash || !slices.Equal(signed.Records, d.Records) || !slices.Equal(a.state(t).KeptIDs(), d.Records) {
+		t.Errorf("the record holds %+v and the kept IDs %v, want the drops %+v signed and their records kept", signed, a.state(t).KeptIDs(), d)
 	}
 	for _, c := range []struct {
 		name      string
@@ -452,10 +458,6 @@ func TestTheYesSignsExactlyTheRecordedBytesWithTheRecoveryKeyAndPostsNothing(t *
 	}
 	if len(a.old.co.posted) != 0 || len(a.old.co.requests) != 1 {
 		t.Errorf("the service took %d records and %d policies, want no record and the account's first policy alone", len(a.old.co.posted), len(a.old.co.requests))
-	}
-	a.confirm = ""
-	if err := a.run(t); !errors.Is(err, errAppRecoverNotBuilt) {
-		t.Errorf("the rerun of the signed drops = %v, want the stop that follows them", err)
 	}
 }
 
@@ -497,8 +499,9 @@ func TestARerunOfSignedDropsTakesTheAgentOutThatAFailedPolicyYamlEditLeft(t *tes
 	if err := os.Mkdir(file, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.run(t); err == nil || errors.Is(err, errAppRecoverNotBuilt) || errors.Is(err, machine.ErrSetupWaiting) {
-		t.Fatalf("the yes = %v, want the failure to edit policy.yaml", err)
+	if err := a.run(t); err == nil || !errors.Is(err, machine.ErrSetupWaiting) || errors.Is(err, errAppRecoverNotBuilt) ||
+		!strings.Contains(err.Error(), "policy.yaml") {
+		t.Fatalf("the yes = %v, want the publish wait for the failure to edit policy.yaml", err)
 	}
 	if signed, _ := a.recordedDrops(t); !signed.Signed {
 		t.Fatal("the drops are not signed after the failed edit, want the signatures saved before it")
@@ -555,23 +558,281 @@ func TestAYesThatIsNotTheRecordedDropsOnTheirHeadSignsNothingAndBuildsOrPrintsAg
 	}
 }
 
-func TestDropsThatWouldBeBuiltWhileTheStateKeepsIDsStopAtExit1WithNothingBuilt(t *testing.T) {
-	t.Parallel()
-	a := newAppRecovery(t, withoutTheMac)
-	first := a.dropsWait(t)
-	a.confirm = first.Drops.Policy
-	if err := a.run(t); !errors.Is(err, errAppRecoverNotBuilt) {
-		t.Fatalf("the yes = %v, want the stop that follows the signed drops", err)
+func withAServer(t *testing.T, narrowing, sync string) func(*policydoc.Doc) {
+	hosts := entries(t, policydoc.Entry[policydoc.Host]{Name: "web1"})
+	return func(d *policydoc.Doc) {
+		d.Hosts, d.NarrowingKey, d.SyncKeys = hosts, narrowing, policydoc.NewList(sync)
 	}
-	a.confirm = ""
-	a.old.phonePublishes(t, expiresUp)
+}
+
+func (a *appRecovery) signedButUnpublished(t *testing.T) {
+	t.Helper()
+	a.confirm = a.dropsWait(t).Drops.Policy
+	a.old.co.downPublish.Store(true)
 	a.stdout.Reset()
-	if err := a.run(t); !errors.Is(err, errAppRecoverKept) {
-		t.Fatalf("the run after the head moved = %v, want the stop for the kept IDs", err)
+	err := a.run(t)
+	a.old.co.downPublish.Store(false)
+	a.confirm = ""
+	if !errors.Is(err, machine.ErrSetupWaiting) || !errors.Is(err, errAppRecoverLostHeld) {
+		t.Fatalf("the yes = %v, want the publish wait for a head that still holds the phone", err)
+	}
+}
+
+func (a *appRecovery) postedIDs() []string {
+	var ids []string
+	for _, e := range a.old.co.posted {
+		ids = append(ids, bundle.RecordID(e.GetObject()))
+	}
+	return ids
+}
+
+func TestTheYesPostsTheRecordsBeforeThePolicyAndTheCutsAfterItsGrants(t *testing.T) {
+	t.Parallel()
+	narrowing, sync := keyLineOf(t), keyLineOf(t)
+	a := newAppRecovery(t, withoutTheMac, withTheAgent(t, "bot"), withAServer(t, narrowing, sync))
+	co := a.old.co
+	co.coordKeys.Store(&ownerv1.GetCoordinatorKeysResponse{SyncKeys: []string{sync}, NarrowingKey: &narrowing})
+	a.confirm = a.dropsWait(t).Drops.Policy
+	var seen []string
+	answer := func(entries []*commonv1.Entry) (*ownerv1.OwnerServicePostRecordsResponse, error) {
+		seen = append(seen, fmt.Sprintf("%d policies and %d grants documents", len(co.requests), len(co.grants)))
+		resp := &ownerv1.OwnerServicePostRecordsResponse{}
+		for range entries {
+			resp.Results = append(resp.Results, &ownerv1.RecordResult{Verdict: ownerv1.UploadVerdict_UPLOAD_VERDICT_STORED})
+		}
+		return resp, nil
+	}
+	co.answerRecords.Store(&answer)
+	if err := a.run(t); !errors.Is(err, errAppRecoverNotBuilt) {
+		t.Fatalf("the yes = %v, want the stop after the drops landed", err)
 	}
 	d, _ := a.recordedDrops(t)
-	if a.stdout.Len() != 0 || !d.Signed || d.Hash != first.Drops.Policy || !slices.Equal(a.state(t).RecoveryKept, first.Drops.Records) {
-		t.Errorf("the run printed %q and the state records %+v with the kept IDs %v, want nothing printed and the signed drops %s as they were", a.stdout, d, a.state(t).RecoveryKept, first.Drops.Policy)
+	want := []string{"1 policies and 0 grants documents", "2 policies and 1 grants documents"}
+	if !slices.Equal(seen, want) || !slices.Equal(a.postedIDs(), d.Records) || d.Cuts != 1 {
+		t.Errorf("the records %v, of which %d are cuts, were posted as %v after %q, want the agent's record after the first policy alone and the cut after the drops and their grants document", d.Records, d.Cuts, a.postedIDs(), seen)
+	}
+	if kept, err := localstate.PendingPublishExists(a.paths.Owner); err != nil || kept {
+		t.Errorf("the owner directory holds a kept-change file: %v (%v), want none, because the record holds the drops", kept, err)
+	}
+}
+
+func TestAGrantsUploadThatFailsAfterTheDropsLandedPostsNoCutAndARerunSendsBoth(t *testing.T) {
+	t.Parallel()
+	narrowing, sync := keyLineOf(t), keyLineOf(t)
+	a := newAppRecovery(t, withoutTheMac, withTheAgent(t, "bot"), withAServer(t, narrowing, sync))
+	co := a.old.co
+	co.coordKeys.Store(&ownerv1.GetCoordinatorKeysResponse{SyncKeys: []string{sync}, NarrowingKey: &narrowing})
+	a.confirm = a.dropsWait(t).Drops.Policy
+	down := func(*ownerv1.PublishGrantsRequest) (*ownerv1.PublishGrantsResponse, error) {
+		return nil, errors.New("the grants upload is down")
+	}
+	co.answerGrants.Store(&down)
+	err := a.run(t)
+	co.answerGrants.Store(nil)
+	d, _ := a.recordedDrops(t)
+	others, cuts := d.Split()
+	if err == nil || !errors.Is(err, machine.ErrSetupWaiting) || !errors.Is(err, errAppRecoverNotBuilt) ||
+		!strings.Contains(err.Error(), "grants document of web1") || !strings.Contains(err.Error(), dropsGrants) ||
+		strings.Contains(err.Error(), "tilism publish") || !slices.Equal(a.postedIDs(), others) {
+		t.Fatalf("the yes = %v and the service took %v, want the publish wait naming web1's grants document and the rerun, not tilism publish, and only %v posted",
+			err, a.postedIDs(), others)
+	}
+	err = a.run(t)
+	if !errors.Is(err, errAppRecoverNotBuilt) || len(co.chains["web1"]) != 1 || !slices.Equal(a.postedIDs(), slices.Concat(others, cuts)) {
+		t.Errorf("the rerun = %v with %d grants documents of web1 stored and the records %v posted, want the stop after the drops, 1 document and the cut %v after %v",
+			err, len(co.chains["web1"]), a.postedIDs(), cuts, others)
+	}
+}
+
+func TestDropsThatDidNotLandWaitAtPublishAndARerunPostsTheSameRecordsAgain(t *testing.T) {
+	t.Parallel()
+	a := newAppRecovery(t, withoutTheMac, withTheAgent(t, "bot"))
+	a.signedButUnpublished(t)
+	var doc recoverAppDoc
+	if err := json.Unmarshal(a.stdout.Bytes(), &doc); err != nil {
+		t.Fatalf("the run printed %q: %v", a.stdout, err)
+	}
+	if told := a.out.String(); !doc.Posted || !slices.Equal(doc.WaitingFor, []string{appRecoverWaitPublish}) ||
+		!strings.Contains(told, "tilism: "+errAppRecoverLostHeld.Error()) || !strings.Contains(told, dropsNotSent) {
+		t.Errorf("the run printed %q and told %q, want the publish wait, posted, and the stop with the coordinator's answer on stderr", a.stdout, told)
+	}
+	d, _ := a.recordedDrops(t)
+	others, cuts := d.Split()
+	asked := a.old.countAsks(t)
+	if err := a.run(t); !errors.Is(err, errAppRecoverNotBuilt) {
+		t.Fatalf("the rerun = %v, want the stop after the drops landed", err)
+	}
+	if n := asked(); n != 2 || !slices.Equal(a.postedIDs(), slices.Concat(others, others, cuts)) {
+		t.Errorf("the rerun asked the passphrase %d times and the service took %v, want 2 and the records %v, then %v again and the cut %v", n, a.postedIDs(), others, others, cuts)
+	}
+}
+
+func TestEveryDocumentWhileAnIDIsKeptSaysPosted(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		between func(*testing.T, *appRecovery)
+		wait    string
+	}{
+		{"a pin that fails before the run pins its keys", func(t *testing.T, a *appRecovery) {
+			other, err := ssh.NewPublicKey(&signertest.Key("other").PublicKey)
+			if err != nil {
+				t.Fatal(err)
+			}
+			a.writePub(t, other)
+		}, appRecoverWaitPublish},
+		{"flags of another account than the state's", func(_ *testing.T, a *appRecovery) { a.account.Tenant = otherTenant }, appRecoverWaitPublish},
+		{"the label wait", phoneTakesTheLabel, appRecoverWaitLabel},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			a := newAppRecovery(t, withoutTheMac, withTheAgent(t, "bot"))
+			a.signedButUnpublished(t)
+			kept := keys.AccountDoc{Tenant: a.account.Tenant, URL: a.account.URL, Pin: a.account.Pin}
+			tc.between(t, a)
+			a.stdout.Reset()
+			err := a.run(t)
+			var doc recoverAppDoc
+			if jsonErr := json.Unmarshal(a.stdout.Bytes(), &doc); jsonErr != nil {
+				t.Fatalf("the run = %v and printed %q: %v", err, a.stdout, jsonErr)
+			}
+			pinned := keys.KeyDoc{Label: a.label, Pub: lineOf(signertest.PublicKey()), Storage: signer.StorageSE}
+			if !errors.Is(err, machine.ErrSetupWaiting) || !doc.Posted || !slices.Equal(doc.WaitingFor, []string{tc.wait}) || doc.Key != pinned ||
+				doc.Account != kept {
+				t.Errorf("the run = %v and printed %q, want the %s wait, posted, for the pinned key %+v of the state's account %+v",
+					err, a.stdout, tc.wait, pinned, kept)
+			}
+		})
+	}
+}
+
+func TestADropsPolicyThatTheCoordinatorStoredWithAnErrorIsFollowedToItsHead(t *testing.T) {
+	t.Parallel()
+	a := newAppRecovery(t, withoutTheMac)
+	a.confirm = a.dropsWait(t).Drops.Policy
+	lost := func() error { return context.DeadlineExceeded }
+	a.old.co.afterStore.Store(&lost)
+	err := a.run(t)
+	if !errors.Is(err, errAppRecoverNotBuilt) || errors.Is(err, errAppRecoverLostHeld) || slices.Contains(labelsOf(a.head(t)), "phone") {
+		t.Errorf("the run = %v with the head's admin keys %v, want the stop after the drops landed on a head without the phone", err, labelsOf(a.head(t)))
+	}
+}
+
+func TestARefusedDropsPolicyLetsGoOfTheRecordAndPostsNoCut(t *testing.T) {
+	t.Parallel()
+	a := newAppRecovery(t, withoutTheMac)
+	a.confirm = a.dropsWait(t).Drops.Policy
+	a.old.co.refusal.Store(int32(ownerv1.Refusal_REFUSAL_UNKNOWN_FIELD))
+	a.old.co.refuse.Store(true)
+	err := a.run(t)
+	files, _ := os.ReadDir(filepath.Join(a.paths.Owner, localstate.RecoveryDir))
+	if err == nil || !errors.Is(err, machine.ErrSetupWaiting) || !strings.Contains(err.Error(), dropsFinal) || a.state(t).Recovery != nil ||
+		len(files) != 0 || len(a.old.co.posted) != 0 {
+		t.Errorf("the run = %v with the record %+v, %d files in recovery/ and %d records posted, want the publish wait with the refusal, no record, no file and no record posted",
+			err, a.state(t).Recovery, len(files), len(a.old.co.posted))
+	}
+}
+
+func listedBelow(t *testing.T, id string) *commonv1.Entry {
+	t.Helper()
+	signer, _ := ed25519Signer(t)
+	for {
+		_, msg, err := bundle.NewRevocationDraft(bundle.KindRevokeOwner, bundle.Revocation{
+			Tenant: tenant, Role: "owner", Scope: "tenant", TS: 1, Add: bundle.NewList(bundle.Target{Key: keyLineOf(t)}),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bundle.RecordID(msg) >= id {
+			continue
+		}
+		sig, err := sshsig.Sign(signer, bundle.NamespaceRevokeOwner, msg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &commonv1.Entry{Object: msg, Sigs: [][]byte{sig}}
+	}
+}
+
+func (a *appRecovery) retireOf(t *testing.T, id string) *commonv1.Entry {
+	t.Helper()
+	_, msg, err := bundle.NewRevocationDraft(bundle.KindRevokeOwner, bundle.Revocation{Tenant: tenant, Role: "owner", Scope: "tenant", TS: 2, Retire: bundle.NewList(id)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig, err := sshsig.Sign(a.old.backupSigner(t), bundle.NamespaceRevokeOwner, msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &commonv1.Entry{Object: msg, Sigs: [][]byte{sig}}
+}
+
+func TestTheKeptIDsAreTestedOnEveryPageBeforeNewDropsAreBuilt(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name              string
+		retire, listFails bool
+		keepsAgents       bool
+		servedCut         bool
+	}{
+		{name: "a posted record behind the first page", keepsAgents: true},
+		{name: "a posted record that a listed retire ends", retire: true},
+		{name: "a served cut that a listed retire names", keepsAgents: true, servedCut: true},
+		{name: "a list that fails", listFails: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			a := newAppRecovery(t, withoutTheMac, withTheAgent(t, "bot"))
+			a.signedButUnpublished(t)
+			signed, _ := a.recordedDrops(t)
+			agents, cuts := signed.Split()
+			co := a.old.co
+			co.listed, co.page = []*commonv1.Entry{listedBelow(t, agents[0]), co.posted[0]}, 1
+			if tc.retire {
+				co.listed = append(co.listed, a.retireOf(t, agents[0]))
+			}
+			if tc.servedCut {
+				cut, err := keys.RecoveryEntry(a.paths.Owner, cuts[0], keys.RecordEntry)
+				if err != nil {
+					t.Fatal(err)
+				}
+				co.listed = append(co.listed, cut, a.retireOf(t, cuts[0]))
+			}
+			if tc.listFails {
+				calls := 0
+				failFirst := func() { calls++; co.listFails.Store(calls == 1) }
+				co.onList.Store(&failFirst)
+			}
+			a.old.phonePublishes(t, expiresUp)
+			if tc.listFails {
+				a.stdout.Reset()
+				err := a.run(t)
+				d, _ := a.recordedDrops(t)
+				if !errors.Is(err, machine.ErrSetupWaiting) || !strings.Contains(a.stdout.String(), `"waiting_for":["publish"]`) || !d.Signed || d.Hash != signed.Hash ||
+					!slices.Equal(a.state(t).KeptIDs(), signed.Records) {
+					t.Errorf("the run = %v and printed %q, with the drops %+v and the kept IDs %v, want the publish wait with the signed drops %+v kept as they were", err, a.stdout, d, a.state(t).KeptIDs(), signed)
+				}
+				return
+			}
+			doc := a.dropsWait(t)
+			d, _ := a.recordedDrops(t)
+			var kept []string
+			if tc.keepsAgents {
+				kept = agents
+			}
+			newCuts := len(cuts)
+			if tc.servedCut {
+				kept, newCuts = slices.Concat(kept, cuts), 0
+			}
+			fresh := !slices.ContainsFunc(d.Records, func(id string) bool { return slices.Contains(signed.Records, id) })
+			if got := a.state(t).KeptIDs(); !slices.Equal(got, kept) || len(d.Records) != len(signed.Records)-len(kept) || d.Cuts != newCuts || !fresh ||
+				!slices.Equal(doc.Drops.Records, slices.Concat(kept, d.Records)) || doc.Posted != (len(kept) > 0) {
+				t.Errorf("the state keeps %v, and the new drops record %v, of which %d are cuts, and list %v with posted %v, want %v kept, %d new records with %d cuts and none of %v, and the kept IDs listed first",
+					got, d.Records, d.Cuts, doc.Drops.Records, doc.Posted, kept, len(signed.Records)-len(kept), newCuts, signed.Records)
+			}
+		})
 	}
 }
 
