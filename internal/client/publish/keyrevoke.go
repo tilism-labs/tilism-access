@@ -261,7 +261,7 @@ func delegationsOf(data []byte) (policydoc.Entries[policydoc.Delegation], error)
 }
 
 // splitAgents splits agents by policy.yaml: take are the names whose entry has the revoked key, the only ones that
-// [policy.RemoveAgent] may take out, and other are those whose name has another key.
+// [policy.RemoveAgents] may take out, and other are those whose name has another key.
 func splitAgents(data []byte, agents []recovery.Key) (take []string, other []recovery.Key, err error) {
 	f, found := policy.Decode(data)
 	if len(found) > 0 {
@@ -322,12 +322,18 @@ func dropLines(label string, reads int, b beside) []string {
 		lines = append(lines, fmt.Sprintf("It also drops the %s.", k))
 	}
 	for _, id := range b.delegations {
-		lines = append(lines, fmt.Sprintf("It also drops the delegation %s and its keys, because every agent that its scope names is dropped, and a scope with no agent would let in every agent.", canon.Quote([]byte(id))))
+		lines = append(lines, delegationDropLine(id))
 	}
 	for _, k := range b.kept {
 		lines = append(lines, fmt.Sprintf("The %s stays, because it is a recovery key of the head and no record may revoke it.", k))
 	}
 	return lines
+}
+
+// delegationDropLine says that the delegation called id leaves with its keys, because the agents that its scope named leave.
+// It is the 1 wording of that drop, for [dropLines] and for the edit of `agent revoke`.
+func delegationDropLine(id string) string {
+	return fmt.Sprintf("It also drops the delegation %s and its keys, because every agent that its scope names is dropped, and a scope with no agent would let in every agent.", canon.Quote([]byte(id)))
 }
 
 func besideOf(before, after policydoc.Entries[policydoc.Delegation], chosen, otherKey, kept []recovery.Key) beside {

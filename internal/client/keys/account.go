@@ -106,15 +106,20 @@ func (a Admin) readAccount(in *bufio.Reader, read func() (string, error), tokenS
 		}
 		return acct, true, nil
 	}
-	a.say(a.Err, "This token makes this device the owner of the account\n  tenant  %s\n  service %s\n  pin     %s\n", acct.Tenant, acct.URL, acct.Pin)
-	yes, err := a.Confirm(in, "Is that your account?")
-	switch {
+	switch yes, err := a.ConfirmAccount(in, acct, "This token makes this device the owner of the account"); {
 	case err != nil:
 		return Account{}, false, err
 	case !yes:
 		return Account{}, false, errAccountNotConfirmed
 	}
 	return acct, true, nil
+}
+
+// ConfirmAccount shows acct under intro, asks the person whether it is their account, and returns whether it is. A no and
+// the end of input are false, and nothing is written.
+func (a Admin) ConfirmAccount(in *bufio.Reader, acct Account, intro string) (bool, error) {
+	a.say(a.Err, "%s\n  tenant  %s\n  service %s\n  pin     %s\n", intro, acct.Tenant, acct.URL, acct.Pin)
+	return a.Confirm(in, "Is that your account?")
 }
 
 // CheckConfirmed is nil when acct, the account that a token names, is the account that the app confirmed, compared as the
@@ -181,7 +186,7 @@ func AnchorFlags(s State) (string, error) {
 		}
 	}
 	if err := policydoc.CheckAnchorReadKeys(anchor, []string{s.ReadKey}); err != nil {
-		return "", fmt.Errorf("the anchor of this device's keys is one that a coordinator refuses, so there are no flags to give your operator: %w. Run tilism init owner with another state directory (tilism --state DIR) to make new keys", err)
+		return "", fmt.Errorf("the anchor of this device's keys is one that a coordinator refuses, so there are no flags to give your operator: %w. %s", err, machine.SetUpAgain("to run tilism init owner and make new keys"))
 	}
 	flags = append(flags, recovery...)
 	flags = append(flags, "--anchor-read-key "+canon.ShellWord(s.ReadKey), fmt.Sprintf("--anchor-threshold %d", FirstThreshold))
@@ -218,6 +223,11 @@ var ErrBackupWaiting = errors.New(machine.BackupWaiting)
 // WaitsForBackup is whether owner setup still lacks its 2 recovery keys. A first policy is refused while it does, because a
 // tenant designates recovery keys only in its first document or under a recovery key's signature.
 func (s State) WaitsForBackup() bool { return s.waitsFor(waitBackup) }
+
+// JoinsAnAccount is whether the account that s records came from a device token and not from this device's own account step. It
+// holds only for a state with no head and no published policy, which each caller rules out first, because the first publish
+// clears [State.NewAccount].
+func (s State) JoinsAnAccount() bool { return s.Tenant != "" && !s.NewAccount }
 
 // recordAccount makes this device the one that made the account a names, which is what lets its first policy be signed
 // with no policy before it. The caller holds the owner lock.

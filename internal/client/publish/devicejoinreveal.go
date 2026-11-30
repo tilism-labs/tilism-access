@@ -19,7 +19,7 @@ func (r deviceJoinRun) reveal(ctx context.Context, key keys.Key, rec join.Device
 	case err != nil:
 		return err
 	case w.Refused != nil:
-		return r.ended(key, rec, endRevealRefused)
+		return r.ended(key, rec, endRevealRefused, nil)
 	case w.State != ownerv1.InviteState_INVITE_STATE_UNSPECIFIED:
 		return r.stateEnd(ctx, key, rec, w.State, until)
 	case w.Device != "":

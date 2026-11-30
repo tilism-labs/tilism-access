@@ -11,6 +11,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/join"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
+	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/signer"
 	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
@@ -23,16 +24,22 @@ import (
 var (
 	// errJoinNotHeld is a join that the service refused while its invite is still open, or a recorded join whose ts has left
 	// the service's 300-second window. Every rerun would send the same bytes.
-	errJoinNotHeld    = errors.New("the coordination service refused this device's join and shows no join of it standing, and a join of other bytes would cancel the invite, so nothing new was signed. Check this device's clock. " + joinNewInvite)
-	errInviteApproved = errors.New("the invite is approved already, and no join of this device stood, so nothing was joined. " + joinNewInvite)
+	errJoinNotHeld    = errors.New("the coordination service refused this device's join and shows no join of it standing, and a join of other bytes would cancel the invite, so nothing new was signed. Check this device's clock. " + joinCancelThenRerun)
+	errInviteApproved = errors.New("the invite is approved already, and no join of this device stood, so nothing was joined. " + joinRerunAfterExpires)
+	errInviteTaken    = errors.New("the invite is approved already for another device's join, so nothing was joined or written. Make a new device invite on the inviting device and join with its token")
 )
 
-const joinNewInvite = "Make a new device invite on the inviting device and join with its token in another state directory (tilism --state DIR)"
+// The next steps of the ends of step 5 that record no `end`. Step 2 refuses a new token while the record has none, so
+// each next step has a rerun of this join record an end first.
+const (
+	joinCancelThenRerun   = "Cancel the invite on the inviting device and run the same command once more, which ends this join, and then join with a new invite's token"
+	joinRerunAfterExpires = "Run the same command again once the invite has expired, which ends this join, and then join with a new invite's token"
+)
 
-// joinRefused is a join that the service refused for a reason that no read of the invite changes, which every rerun meets
-// again with the same bytes.
+// joinRefused is a join that the service refused for a reason that every rerun meets again with the same bytes while the
+// invite is open. A cancel ends that, because the service then refuses the invite key before it reads the join.
 func joinRefused(r ownerv1.Refusal) error {
-	return fmt.Errorf("the coordination service refused this device's join (%s), and a join of other bytes would cancel the invite, so nothing new was signed. %s", r, joinNewInvite)
+	return fmt.Errorf("the coordination service refused this device's join (%s), and a join of other bytes would cancel the invite, so nothing new was signed. %s", r, joinCancelThenRerun)
 }
 
 type deviceJoinRun struct {
@@ -58,7 +65,7 @@ func (r deviceJoinRun) join(ctx context.Context) error {
 			return err
 		}
 		if !rec.Stood && inviteWaitEnded(rec.Expires, r.p.Admin.Now()) {
-			return r.ended(key, rec, endExpired)
+			return r.ended(key, rec, endExpired, nil)
 		}
 	} else {
 		var end string
@@ -66,14 +73,16 @@ func (r deviceJoinRun) join(ctx context.Context) error {
 		case err != nil:
 			return err
 		case end != "":
-			return r.ended(key, rec, end)
+			// Step 4's end writes nothing: no record of this join exists, and the record of an earlier one stays as it is.
+			return r.print(deviceJoinDocOf(key, rec, "", end))
 		}
 	}
 	return r.stand(ctx, key, rec)
 }
 
-// first is step 4 and the first writes of step 5 for a device that holds no record of this join. For an invite that is
-// cancelled or whose wait has ended it returns end and writes nothing.
+// first refuses an invite before any write when its label is not the one of the admin key that the state holds, and writes
+// nothing for an invite that is cancelled or whose wait has ended. The record of an earlier invite stays until the whole
+// write of this record goes over it.
 func (r deviceJoinRun) first(ctx context.Context) (join.DeviceJoinRecord, keys.Key, string, error) {
 	inv, state, err := r.calls.ReadInvite(ctx)
 	if err != nil {
@@ -98,13 +107,30 @@ func (r deviceJoinRun) first(ctx context.Context) (join.DeviceJoinRecord, keys.K
 	case end != "":
 		return rec, key, end, nil
 	}
+	if err := checkJoinLabel(r.start.state, inv.Label); err != nil {
+		return join.DeviceJoinRecord{}, keys.Key{}, "", err
+	}
 	owner := r.in.Paths.Owner
 	return rec, key, "", r.steps(
 		step{"mark", func() error { return machine.SetState(r.in.Paths.Mode, machine.Owner, machine.Started) }},
-		step{"keys", func() error { return keys.SaveJoinKeys(owner, key, r.start.keys) }},
+		step{"keys", func() error { return r.start.saveKeys(ctx, owner, key) }},
 		step{"account", func() error { return keys.RecordJoinAccount(owner, acct) }},
 		step{"invite", func() error { return join.WriteDeviceJoin(owner, rec) }},
 	)
+}
+
+var errInviteOtherLabel = errors.New("the invite names another label than this device's admin key, so nothing was written")
+
+// checkJoinLabel refuses an invite whose label is not the one under which s holds the device's admin key. A join that ended
+// `expired` with `join_sent` true may already have that key in the owner's policy under the old label, so the run never
+// relabels it.
+func checkJoinLabel(s keys.State, label string) error {
+	for _, k := range s.Keys {
+		if k.Label != label {
+			return fmt.Errorf("%w. The key is labelled %s, which an earlier invite gave it and the owner's policy may hold already. Make the new device invite for %s on the inviting device", errInviteOtherLabel, k.Label, k.Label)
+		}
+	}
+	return nil
 }
 
 // inviteEnd is `cancelled`, `expired`, or "" for an invite that the join goes on to. A joined invite goes on too, because this
@@ -117,7 +143,7 @@ func (r deviceJoinRun) inviteEnd(state ownerv1.InviteState, expires uint64) (str
 	case ownerv1.InviteState_INVITE_STATE_EXPIRED:
 		return endExpired, nil
 	case ownerv1.InviteState_INVITE_STATE_APPROVED:
-		return "", errInviteApproved
+		return "", errInviteTaken
 	}
 	if inviteWaitEnded(expires, r.p.Admin.Now()) {
 		return endExpired, nil
@@ -216,25 +242,32 @@ func (r deviceJoinRun) stateEnd(ctx context.Context, key keys.Key, rec join.Devi
 	case rec.Stood && (end != "" || state == ownerv1.InviteState_INVITE_STATE_APPROVED):
 		return r.follow(ctx, key, rec, until, end)
 	case end != "":
-		return r.ended(key, rec, end)
+		return r.ended(key, rec, end, nil)
 	case state == ownerv1.InviteState_INVITE_STATE_APPROVED:
 		return errInviteApproved
 	}
 	return errJoinNotHeld
 }
 
-// newJoin's `kind` is the storage that the admin key's signer declared, and its `seal_key` is that signer's answer to
-// `seal-pub`, or none for a signer that answers `unknown command`.
+// newJoin's `read_key` is the state's. Its `seal_key` is the signer's answer to `seal-pub`, or the state's for a signer that
+// answers `unknown command`, which is the seal key that this CLI made for a key that it signs with, or none.
 func (r deviceJoinRun) newJoin(key keys.Key) ([]byte, error) {
+	s, err := keys.Load(r.in.Paths.Owner)
+	if err != nil {
+		return nil, err
+	}
+	readKey, err := names.KeyLine(s.ReadKey)
+	if err != nil {
+		return nil, fmt.Errorf("the owner state holds no read key for this join: %w", err)
+	}
 	seal, err := r.start.admin.SealPub()
 	switch {
 	case errors.Is(err, signer.ErrSealPubUnsupported):
-		seal = ""
+		seal = s.SealKey
 	case err != nil:
 		return nil, fmt.Errorf("the signer did not answer with its seal key, so no join was made: %w", err)
 	}
-	k := r.start.keys
-	return r.start.token.NewJoin(join.DeviceKeys{Key: k.AdminPub, ReadKey: k.ReadPub, Kind: key.Kind, SealKey: seal}, r.p.Admin.Now())
+	return r.start.token.NewJoin(join.DeviceKeys{Key: r.start.keys.AdminPub, ReadKey: readKey, Kind: key.Kind, SealKey: seal}, r.p.Admin.Now())
 }
 
 // adminSig signs doc, the recorded join, through the gate. The device join's namespace needs no baseline, so the gate of a
@@ -270,9 +303,15 @@ func (r deviceJoinRun) steps(steps ...step) error {
 	return nil
 }
 
-// ended prints the document of rec's end, end, and ends the run at exit 3, because an end is a document.
-func (r deviceJoinRun) ended(key keys.Key, rec join.DeviceJoinRecord, end string) error {
-	return r.print(deviceJoinDocOf(key, rec, "", end))
+// ended records end in rec and prints the document of that end beside refusal at exit 3. The record keeps the end so that a
+// new token tells a join that ended from one that still waits, and a rerun of this token goes on as before, so a later
+// publish can still finish a join that ended `cancelled` or `expired`.
+func (r deviceJoinRun) ended(key keys.Key, rec join.DeviceJoinRecord, end string, refusal error) error {
+	rec.End = end
+	if err := r.steps(step{end, func() error { return join.WriteDeviceJoin(r.in.Paths.Owner, rec) }}); err != nil {
+		return err
+	}
+	return r.walkedTo(deviceJoinDocOf(key, rec, "", end), refusal)
 }
 
 // waiting prints the document of rec waiting for waiting, and ends the run at exit 3.
@@ -280,13 +319,8 @@ func (r deviceJoinRun) waiting(key keys.Key, rec join.DeviceJoinRecord, waiting 
 	return r.print(deviceJoinDocOf(key, rec, waiting, ""))
 }
 
-// print writes doc to stdout and ends the run at exit 3, which every document but the done join's is.
-func (r deviceJoinRun) print(doc deviceJoinDoc) error {
-	if err := writeDeviceJoinDoc(r.p.Admin.Out, doc); err != nil {
-		return err
-	}
-	return machine.ErrSetupWaiting
-}
+// print shows doc and ends the run at exit 3, which every document but the done join's is.
+func (r deviceJoinRun) print(doc deviceJoinDoc) error { return r.walkedTo(doc, nil) }
 
 // joinKeyOf is the admin key of s that the join of label recorded; [keys.Admin.PinJoinKeys] has refused a state that
 // holds any other admin key.

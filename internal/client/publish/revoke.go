@@ -9,7 +9,6 @@ import (
 	"math"
 	"path/filepath"
 	"slices"
-	"strings"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -30,8 +29,8 @@ import (
 	"github.com/tilism-labs/tilism-access/pkg/svc"
 )
 
-// errCapRefused is the coordination service's REFUSAL_CAP for a record: its stored room for the role is past the cap, in
-// entries that the count of entries in force can't see.
+// errCapRefused is the coordination service's REFUSAL_CAP for a record: a limit that it keeps for the record is full, in
+// entries that the count of entries in force can't see. The refusal does not say which limit.
 var errCapRefused = errors.New("the coordination service refused the record for its cap")
 
 const maxRequestPages = 20
@@ -214,7 +213,7 @@ func (r revocation) tryAgentRecord(ctx context.Context, name string, rev bundle.
 	if err := r.send(ctx, rec, name, "an agent record"); !errors.Is(err, errCapRefused) {
 		return "", true, err
 	}
-	return "The coordination service refused the agent record for its cap.", false, nil
+	return "The coordination service refused the agent record for its cap. " + capLimits(rec.entry, r.head.Doc().AdminThreshold), false, nil
 }
 
 // send has rec posted, or held when the run is offline. A record that is held is the [*heldRecord] that the caller
@@ -398,12 +397,12 @@ func (r revocation) post(ctx context.Context, rec record) error {
 	case !verdicts[0].refused:
 		return nil
 	case verdicts[0].refusal == ownerv1.Refusal_REFUSAL_CAP:
-		return fmt.Errorf("%w, so nothing is revoked by it", errCapRefused)
+		return fmt.Errorf("%w, so nothing is revoked by it. %s", errCapRefused, capLimits(rec.entry, r.head.Doc().AdminThreshold))
 	}
 	return fmt.Errorf("the coordination service refused the record (%s), so nothing is revoked", verdicts[0].refusal)
 }
 
-// dropAgentAndPublish takes the agent and the grants that name it out of policy.yaml and publishes, through
+// dropAgentAndPublish takes the agent out of policy.yaml, with what [policy.RemoveAgent] takes beside it, and publishes, through
 // [Publisher.withPolicyEdit]. A publish that kept a change that waits for more admin keys is never reported as published.
 func (p Publisher) dropAgentAndPublish(ctx context.Context, paths localstate.Paths, name string) error {
 	remove, words := p.agentRemoval(paths, name, "the agent is revoked")
@@ -419,7 +418,7 @@ func (p Publisher) takeAgentOut(paths localstate.Paths, name string) string {
 	case errors.Is(err, errNothingToEdit):
 		return "policy.yaml needs no change."
 	case err != nil:
-		return fmt.Sprintf("%v. Take the agent out of %s by hand before the next tilism publish.", err, file)
+		return fmt.Sprintf("%v. Take the agent out of %s by hand before the next tilism publish, with its grants and each scope.agents entry that names it, and delete a delegation whose scope.agents that empties, because a scope with no agent lets in every agent.", err, file)
 	}
 	// A kept change that waits is sent by the next publish, so the removal goes in the one after it. A file that can't be told
 	// to have one is treated as one that has.
@@ -429,6 +428,8 @@ func (p Publisher) takeAgentOut(paths localstate.Paths, name string) string {
 	return "policy.yaml is left without the agent."
 }
 
+// agentRemoval says what the edit takes out of policy.yaml beside the agent before any publish shows its diff, because a
+// scope entry or a delegation that leaves is access the owner did not name.
 func (p Publisher) agentRemoval(paths localstate.Paths, name, lead string) (edit func(old []byte) ([]byte, error), words editWords) {
 	file := filepath.Join(paths.Owner, policy.FileName)
 	remove := func(old []byte) ([]byte, error) {
@@ -437,15 +438,39 @@ func (p Publisher) agentRemoval(paths localstate.Paths, name, lead string) (edit
 			say(p.Admin.Out, "%s has no agent %s, so it needs no change. Run tilism publish to publish it as it is.\n", file, canon.Quote([]byte(name)))
 			return nil, errNothingToEdit
 		}
-		return next, err
-	}
-	return remove, editWords{lead: lead, kept: "is left without it", change: "The removal", restored: func(old []byte) string {
-		lists := policy.DelegationsNaming(old, name)
-		if len(lists) == 0 {
-			return ""
+		if err != nil {
+			return nil, err
 		}
-		return fmt.Sprintf(". The scope.agents of the delegations %s names the agent, which the owner must take out of that list by hand before the policy can be published", canon.Quote([]byte(strings.Join(lists, ", "))))
-	}}
+		before, err := delegationsOf(old)
+		if err != nil {
+			return nil, err
+		}
+		after, err := delegationsOf(next)
+		if err != nil {
+			return nil, fmt.Errorf("policy.yaml without the agent does not read: %w", err)
+		}
+		if lines := agentDropLines(name, before, after); len(lines) > 0 {
+			say(p.Admin.Out, "The edit that takes the agent out of %s takes its grants with it.\n", file)
+			for _, line := range lines {
+				say(p.Admin.Out, "%s\n", line)
+			}
+		}
+		return next, nil
+	}
+	return remove, editWords{lead: lead, kept: "is left without it", change: "The removal"}
+}
+
+func agentDropLines(name string, before, after policydoc.Entries[policydoc.Delegation]) []string {
+	var lines []string
+	for d := range before.All() {
+		if _, stays := after.Get(d.Name); stays && canon.ListHas(d.Value.Scope.Agents, name) {
+			lines = append(lines, fmt.Sprintf("It also takes the agent out of the scope.agents of the delegation %s, which names other agents and stays.", canon.Quote([]byte(d.Name))))
+		}
+	}
+	for _, id := range besideOf(before, after, nil, nil, nil).delegations {
+		lines = append(lines, delegationDropLine(id))
+	}
+	return lines
 }
 
 // errNothingToEdit is what an edit of [Publisher.withPolicyEdit] returns when policy.yaml needs no change and the owner was

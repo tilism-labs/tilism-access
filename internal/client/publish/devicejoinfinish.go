@@ -41,8 +41,9 @@ func (r deviceJoinRun) followSigner(ctx context.Context, walk deviceWalk, w walk
 }
 
 // signerRefusal is what err, the signer's refusal of step 7's follow, makes of the walk. A fork or an anchor off the chain is
-// the device off the owner's chain, and a refusal that clears with no act of the owner's is retried. A helper above the head
-// is `helper-ahead` and every other refusal `helper-refused`, printed at once because only the owner clears it.
+// the device off the owner's chain, `fork_by` signer, and a refusal that clears with no act of the owner's is retried. A
+// helper above the head is `helper-ahead` and every other refusal `helper-refused`, printed at once because only the owner
+// clears it.
 func signerRefusal(err error, anchor uint64) walked {
 	switch {
 	case errors.Is(err, signer.ErrOffChain):
@@ -50,7 +51,7 @@ func signerRefusal(err error, anchor uint64) walked {
 		if !ok {
 			forkAt = anchor
 		}
-		return walked{offChain: true, forkAt: forkAt, err: err}
+		return walked{offChain: true, forkAt: forkAt, forkBy: forkBySigner, err: err}
 	case errors.Is(err, signer.ErrServedOffChain):
 		return walked{err: err, retry: RetryService}
 	case errors.Is(err, signer.ErrHelperAhead):
@@ -94,13 +95,19 @@ func (r deviceJoinRun) joined(ctx context.Context, key keys.Key, rec join.Device
 	if err := r.steps(step{"keylist", send}); err != nil {
 		return err
 	}
-	return r.p.markJoined(r.in.Paths, s, rec)
+	return r.p.markJoined(r.in.Paths, s, rec, r.start.show)
 }
 
 // rejoinAdvice is the way back for a join whose key list the coordination service refuses for good. Only a signer that
 // follows (`signer_follows`) took a baseline that keeps the device from joining with its old key.
 func (r deviceJoinRun) rejoinAdvice(label string) string {
-	if r.start.signerFollows() {
+	return joinAdvice(r.start.signerFollows(), label)
+}
+
+// joinAdvice is [revokeAdvice] for a signer that follows, whose baseline keeps the device from joining with its old key,
+// and [rejoinAdvice] otherwise.
+func joinAdvice(signerFollows bool, label string) string {
+	if signerFollows {
 		return revokeAdvice(label)
 	}
 	return rejoinAdvice(label)
@@ -145,7 +152,7 @@ func (r deviceJoinRun) sendKeyList(ctx context.Context, s *keys.State, key keys.
 
 // markJoined marks the owner mode done, then records that rec ended `joined` at s's first head and prints that document at
 // exit 0. Each write is whole and they come in that order, so a run that stops between them takes both again from the state.
-func (p Publisher) markJoined(paths localstate.Paths, s keys.State, rec join.DeviceJoinRecord) error {
+func (p Publisher) markJoined(paths localstate.Paths, s keys.State, rec join.DeviceJoinRecord, show func(deviceJoinDoc, error) error) error {
 	if s.Head == nil {
 		return errors.New("the owner state says that a policy is published and records no head, so it is no state that this form wrote. Move it away, or use another state directory (tilism --state DIR)")
 	}
@@ -160,5 +167,5 @@ func (p Publisher) markJoined(paths localstate.Paths, s keys.State, rec join.Dev
 	if err := join.WriteDeviceJoin(paths.Owner, rec); err != nil {
 		return err
 	}
-	return writeDeviceJoinDoc(p.Admin.Out, deviceJoinDocOf(key, rec, "", endJoined))
+	return show(deviceJoinDocOf(key, rec, "", endJoined), nil)
 }

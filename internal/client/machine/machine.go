@@ -32,6 +32,9 @@ type SetupInput struct {
 	// TokenStdin is set when Token reads standard input, which a setup that asks its questions there must refuse before
 	// it calls Token, because the token has drained the stream. It is false when Token is nil.
 	TokenStdin bool
+	// TokenPrompt is set when Token asks the person to type the token. The terminal's device join then lets its helper read
+	// the token first, so that the person gives it once.
+	TokenPrompt bool
 	// Owner holds the flags of an app's key, which init accepts only for an owner setup that is given no token, and Confirmed
 	// holds the flags of the account that the app confirmed, accepted only with a token. All are the zero value for every
 	// other run.
@@ -45,9 +48,13 @@ type SetupInput struct {
 	// RecoverApp is set, with Recover, for the app's form of `init --recover` ([Machine.RecoverApp]), and nil for every other
 	// run. The parser has held its flags to the flags' own rules, which need no file.
 	RecoverApp *RecoverAppFlags
-	// DeviceJoin is set for the device-token form (`init --device-token-file`), which runs in place of the owner setup, and
-	// nil for every other run.
+	// DeviceJoin is set for the device-token form (`init --device-token-file`) and its terminal form
+	// ([DeviceJoinFlags.Terminal]), which run in place of the owner setup, and nil for every other run. The terminal's form has
+	// no Confirmed, because the person confirms the account, and its token is Token.
 	DeviceJoin *DeviceJoinFlags
+	// DropAccount is `init owner --drop-account`, which the owner setup runs in place of its key step, with the key flags in
+	// Owner and JSON beside it, and nothing else.
+	DropAccount bool
 }
 
 // The bounds of --wait-s, in seconds, and its value when it is not given. A call into the app lasts at most 300 seconds, so
@@ -58,12 +65,19 @@ const (
 	MaxWaitS     = 270
 )
 
-// DeviceJoinFlags are the 2 flags that only the device-token form of init takes: File, the unopened path that
-// --device-token-file names, and WaitS, from 1 to [MaxWaitS] and [DefaultWaitS] when it was not given.
+// TerminalWaitS is the bound of each pass of the device join that a person runs in a terminal, which has no --wait-s. It is the
+// app's default bound, so that a refusal that the join retries is told while it retries, and not only beside the invite's end.
+const TerminalWaitS = DefaultWaitS
+
+// DeviceJoinFlags are the flags that only the device-token form of init takes: File, the unopened path that --device-token-file
+// names, and WaitS, from 1 to [MaxWaitS] and [DefaultWaitS] when it was not given. The terminal's form has no File, because its
+// token is [SetupInput.Token], and its WaitS is [TerminalWaitS].
 type DeviceJoinFlags struct {
 	File  string
 	WaitS int
 }
+
+func (f DeviceJoinFlags) Terminal() bool { return f.File == "" }
 
 // RecoverAppFlags are the flags that only the app's form of `init --recover` takes, which answer its waits.
 type RecoverAppFlags struct {
@@ -88,7 +102,8 @@ type Machine struct {
 	Out             io.Writer
 	// IsAgentToken says whether text is an agent's join token, which routes `tilism init --token` with no mode named to the
 	// agent setup. The program sets it because the join token's decoder imports this package.
-	IsAgentToken func(text string) bool
+	IsAgentToken  func(text string) bool
+	IsDeviceToken func(text string) bool
 	// ReadSecret writes its prompt and reads 1 line from the person with no echo.
 	ReadSecret func(prompt string) ([]byte, error)
 }
@@ -158,8 +173,15 @@ func (m Machine) changing(fn func(l *localstate.ModeLock, p localstate.Paths, st
 
 // ErrOwnerDone is the refusal of the flags of an app's key on a machine whose owner mode is done, because a done owner makes no
 // key again. It is a usage error, which exits 2.
-var ErrOwnerDone = Usage("this machine is already set up as owner, so its key flags were not used. Use another state directory" +
-	" (tilism --state DIR) to set it up again")
+var ErrOwnerDone = Usage("this machine is already set up as owner, so its key flags were not used. " + SetUpAgain("to set it up again"))
+
+// SetUpAgain is the advice, as a sentence that ends with purpose, for an owner who must set this machine up again. The
+// owner's mode mark sits beside the default owner directory whatever --state names, so another state directory alone still
+// reads a done owner.
+func SetUpAgain(purpose string) string {
+	return "Run tilism mode remove owner, which leaves the owner files where they are, and then use another state directory" +
+		" (tilism --state DIR) " + purpose
+}
 
 // Add runs the setup of each of modes that isn't done, in the order owner, server, agent, and stops at the first that
 // fails: `tilism mode add MODE`.
@@ -167,10 +189,10 @@ func (m Machine) Add(ctx context.Context, modes ...Mode) error {
 	return m.add(ctx, nil, modes, initFlags{})
 }
 
-// add never reruns a done mode, so a second `init owner` cannot make a second admin key, but the device-token form's setup
-// and the app's form of --recover run over a done owner, because each owns what a done owner is. A token for a done mode is
-// refused before any setup runs. A mode with no setup built is refused before the lock is taken, which creates the config
-// directory.
+// add never reruns a done mode, so a second `init owner` cannot make a second admin key, but the device-token form's setup,
+// the app's form of --recover and the drop of an account run over a done owner, because each owns what a done owner is. A
+// token for a done mode is refused before any setup runs. A mode with no setup built is refused before the lock is taken,
+// which creates the config directory.
 func (m Machine) add(ctx context.Context, args []string, modes []Mode, fl initFlags) error {
 	asked := slices.DeleteFunc([]Mode{Owner, Server, Agent}, func(mode Mode) bool { return !slices.Contains(modes, mode) })
 	for _, mode := range asked {
@@ -179,20 +201,19 @@ func (m Machine) add(ctx context.Context, args []string, modes []Mode, fl initFl
 		}
 	}
 	forToken := tokenMode(asked, fl.tok)
-	stopsAtDone := fl.device == nil && !fl.appRecover()
+	stopsAtDone := fl.device == nil && !fl.appRecover() && !fl.dropAccount
 	return m.changing(func(l *localstate.ModeLock, p localstate.Paths, stored Stored) error {
-		if stored[forToken] == Done {
-			return usageError(fmt.Sprintf("this machine is already set up as %s, so its token was not used. Use another state directory"+
-				" (tilism --state DIR) to set it up again from a token", forToken))
+		if stopsAtDone && stored[forToken] == Done {
+			return doneTokenRefusal(forToken)
 		}
 		// The key flags ask for a document with --json, and the line that a done mode prints is not one.
 		if stopsAtDone && fl.key.set() > 0 && stored[Owner] == Done {
 			return ErrOwnerDone
 		}
 		for _, mode := range asked {
-			input := SetupInput{Lock: l, Paths: p, Args: args, Owner: fl.key, Confirmed: fl.confirm, JSON: fl.json, Recover: fl.recover, RecoverKey: fl.recoverKey, RecoverApp: fl.app, DeviceJoin: fl.device}
+			input := SetupInput{Lock: l, Paths: p, Args: args, Owner: fl.key, Confirmed: fl.confirm, JSON: fl.json, Recover: fl.recover, RecoverKey: fl.recoverKey, RecoverApp: fl.app, DeviceJoin: fl.device, DropAccount: fl.dropAccount}
 			if mode == forToken {
-				input.Token, input.TokenStdin = m.tokenReader(fl.tok, mode), fl.tok.stdin()
+				input.Token, input.TokenStdin, input.TokenPrompt = m.tokenReader(fl.tok, mode), fl.tok.stdin(), fl.tok.prompt
 			}
 			if stopsAtDone && stored[mode] == Done {
 				m.say("This machine is already set up as %s.\n", mode)
@@ -202,6 +223,27 @@ func (m Machine) add(ctx context.Context, args []string, modes []Mode, fl initFl
 		}
 		return nil
 	})
+}
+
+func doneTokenRefusal(mode Mode) error {
+	return usageError(fmt.Sprintf("this machine is already set up as %s, so its token was not used. %s", mode, tokenAgain(mode)))
+}
+
+// tokenAgain is the way to run the token of mode again. The owner's is [SetUpAgain], because its mode mark outlives the state
+// directory.
+func tokenAgain(mode Mode) string {
+	//nolint:exhaustive // a server's token needs only the remove, which the return below gives, and no call form takes a token
+	switch mode {
+	case Owner:
+		return SetUpAgain("to set it up again from a token")
+	case Agent:
+		return removeThenRun(mode) + " A token of another owner's account needs another agent directory (tilism --agent-dir DIR)."
+	}
+	return removeThenRun(mode)
+}
+
+func removeThenRun(mode Mode) string {
+	return fmt.Sprintf("Run tilism mode remove %s, and then run this again with the token.", mode)
 }
 
 // setupOf gives `--recover` the setup [Machine.Recover], or [Machine.RecoverApp] for the app's form, so that it never

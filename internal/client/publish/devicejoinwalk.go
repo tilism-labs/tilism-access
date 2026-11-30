@@ -7,6 +7,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
 	"github.com/tilism-labs/tilism-access/internal/client/join"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
+	"github.com/tilism-labs/tilism-access/internal/client/machine"
 	"github.com/tilism-labs/tilism-access/internal/client/policy"
 	"github.com/tilism-labs/tilism-access/internal/sigdoc"
 	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
@@ -33,7 +34,7 @@ func (r deviceJoinRun) follow(ctx context.Context, key keys.Key, rec join.Device
 			}
 		}
 		if w.offChain {
-			return r.offChain(key, rec, w.forkAt)
+			return r.offChain(key, rec, w.forkAt, w.forkBy)
 		}
 		now := r.p.Admin.Now()
 		if end == "" && inviteWaitEnded(rec.Expires, now) {
@@ -43,9 +44,9 @@ func (r deviceJoinRun) follow(ctx context.Context, key keys.Key, rec join.Device
 		case ownersToClear(w, end != ""):
 			return w.err
 		case end == endCancelled:
-			return r.walkedTo(deviceJoinDocOf(key, rec, "", end), nil)
+			return r.ended(key, rec, end, nil)
 		case end != "":
-			return r.walkedTo(deviceJoinDocOf(key, rec, "", end), w.err)
+			return r.ended(key, rec, end, w.err)
 		case w.atOnce || (!now.Before(until) && w.err != nil):
 			return r.walkedTo(followDocOf(key, rec, w.retry), w.err)
 		case !now.Before(until):
@@ -67,23 +68,20 @@ func ownersToClear(w walked, ended bool) bool {
 	return !ended || !coordinator.Unauthenticated(w.err)
 }
 
-// walkedTo prints doc, the document that a walk of step 7 ends at, and ends the run at exit 3. The reason of refusal, when
-// not nil, is 1 `tilism:` line on stderr beside the document.
+// walkedTo shows doc, the document that a walk of step 7 ends at, and ends the run at exit 3. In the app's form the reason of
+// refusal, when not nil, is 1 `tilism:` line on stderr beside the document.
 func (r deviceJoinRun) walkedTo(doc deviceJoinDoc, refusal error) error {
-	if refusal != nil {
-		say(r.p.Admin.Err, "tilism: %v\n", refusal)
-	}
-	return r.print(doc)
-}
-
-// offChain records that rec's device is off the owner's chain from forkAt and prints that end. The end is final, so every
-// rerun prints it again from the record.
-func (r deviceJoinRun) offChain(key keys.Key, rec join.DeviceJoinRecord, forkAt uint64) error {
-	rec.End, rec.ForkAt = endOffChain, forkAt
-	if err := r.steps(step{"off-chain", func() error { return join.WriteDeviceJoin(r.in.Paths.Owner, rec) }}); err != nil {
+	if err := r.start.show(doc, refusal); err != nil {
 		return err
 	}
-	return r.ended(key, rec, endOffChain)
+	return machine.ErrSetupWaiting
+}
+
+// offChain records that rec's device is off the owner's chain from forkAt by the side forkBy and prints that end. The end is
+// final, so every rerun prints it again from the record.
+func (r deviceJoinRun) offChain(key keys.Key, rec join.DeviceJoinRecord, forkAt uint64, forkBy string) error {
+	rec.ForkAt, rec.ForkBy = forkAt, forkBy
+	return r.ended(key, rec, endOffChain, nil)
 }
 
 func (r deviceJoinRun) walker(ctx context.Context, rec join.DeviceJoinRecord) (deviceWalk, error) {
@@ -139,6 +137,7 @@ type walked struct {
 	signed   policydoc.Signed
 	offChain bool
 	forkAt   uint64
+	forkBy   string
 	err      error
 	retry    string
 	atOnce   bool
@@ -163,7 +162,7 @@ func (w deviceWalk) once(ctx context.Context) walked {
 		}
 		forkAt, off := join.OffChain(err, served, w.tok)
 		retry, _ := followRetry(err)
-		return walked{offChain: off, forkAt: forkAt, err: err, retry: retry}
+		return walked{offChain: off, forkAt: forkAt, forkBy: forkByAnchor, err: err, retry: retry}
 	}
 	return walked{holds: holdsDevice(head.Doc(), w.device), head: head, signed: store.saved.Signed}
 }

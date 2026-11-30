@@ -45,10 +45,12 @@ type DeviceJoinRecord struct {
 	// reveal is taken.
 	Approver string `json:"approver"`
 	Nonce    []byte `json:"nonce"`
-	// End is the word of the join's end and ForkAt the version at which an off-chain device's chain parts from the owner's. Each
-	// is empty or zero until it is known.
+	// End is the word of the join's end, so that a run with a new token knows that this join has ended. ForkAt is the version at
+	// which an off-chain device's chain parts from the owner's, and ForkBy which side refused it, `anchor` or `signer`, because
+	// a rerun prints the same document.
 	End    string `json:"end"`
 	ForkAt uint64 `json:"fork_at"`
+	ForkBy string `json:"fork_by"`
 	// KeyListSig is the admin key's signature of the key list that step 7 verified, recorded before it is sent, so that a
 	// rerun at that head sends it again and signs no other.
 	KeyListSig  []byte `json:"keylist_sig"`
@@ -108,6 +110,8 @@ func (r DeviceJoinRecord) check(path string) error {
 		return fmt.Errorf("join: the %s %s holds an approver that is not an account name. Move it away", deviceJoinName, path)
 	case r.End != "" && !deviceJoinEnd(r.End):
 		return fmt.Errorf("join: the %s %s holds an end that is not 1 of the words of an end. Move it away", deviceJoinName, path)
+	case !deviceJoinForkBy(r.End, r.ForkBy):
+		return fmt.Errorf("join: the %s %s holds a fork_by that is not 1 of the words of its end. Move it away", deviceJoinName, path)
 	case len(r.Nonce) != 0 && len(r.Nonce) != agentdoc.NonceSize:
 		return fmt.Errorf("join: the %s %s holds a nonce that is not %d bytes. Move it away", deviceJoinName, path, agentdoc.NonceSize)
 	case r.DoneHash != "" && !names.ValidPreviousHash(r.DoneHash):
@@ -122,4 +126,13 @@ func deviceJoinEnd(end string) bool {
 		return true
 	}
 	return false
+}
+
+// deviceJoinForkBy is whether forkBy is valid for a record whose end is end: `anchor` or `signer` for `off-chain`, and
+// empty for every other end.
+func deviceJoinForkBy(end, forkBy string) bool {
+	if end == "off-chain" {
+		return forkBy == "anchor" || forkBy == "signer"
+	}
+	return forkBy == ""
 }

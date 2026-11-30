@@ -87,9 +87,14 @@ func (p Publisher) postUnposted(ctx context.Context, paths localstate.Paths, ser
 			say(p.Admin.Err, "tilism publish could not post the revocations that this device holds (%v). They stay held, and the publish goes on.\n", err)
 			return nil
 		}
-		for _, v := range verdicts {
+		for i, v := range verdicts {
 			if v.refused {
 				say(p.Admin.Err, "The coordination service refused the revocation that this device held, %s, for %s. Hosts that took it by push keep their own verdict.\n", v.id, v.refusal)
+			}
+			// The head that this device recorded can be behind the one that the coordinator judges a held record by, so the
+			// threshold is left unknown.
+			if limits := v.capWords(entries[i], 0); limits != "" {
+				say(p.Admin.Err, "%s\n", limits)
 			}
 		}
 	}

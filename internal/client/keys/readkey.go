@@ -15,6 +15,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/internal/client/gate"
+	"github.com/tilism-labs/tilism-access/internal/client/machine"
 	"github.com/tilism-labs/tilism-access/internal/client/readagent"
 	"github.com/tilism-labs/tilism-access/internal/client/secretstore"
 	"github.com/tilism-labs/tilism-access/internal/names"
@@ -187,7 +188,10 @@ func (t gateTokens) SignMessage(data, msg []byte) (*ssh.Signature, error) {
 	return nil, t.refuse(namespace)
 }
 
-const plainReadKeyAdvice = "This version refuses a read key in a plain file, because no key may sit in a plain file, and a later version moves it into your keyring. Until then this device can't sign as the owner. To make a new owner device, run tilism --state DIR init owner with a new state directory."
+func plainReadKeyAdvice() string {
+	return "This version refuses a read key in a plain file, because no key may sit in a plain file, and a later version moves it into your keyring. " +
+		"Until then this device can't sign as the owner. " + machine.SetUpAgain("to make a new owner device with tilism init owner") + "."
+}
 
 // ErrReadKeyLocked is a read key under a passphrase, with no holder running and nothing here to ask for the passphrase.
 // Nothing was changed, and its message holds no path and no key.
@@ -227,7 +231,7 @@ func (a Admin) readKeyStore(ctx context.Context, dir string, s State) (secretsto
 	case s.ReadKeyStore == helperReadKeyStore:
 		return nil, errReadKeyHeldByHelper
 	case s.ReadKeyStore == "" && s.ReadKey != "":
-		return nil, fmt.Errorf("keys: state.json records a read key and no store that sealed it, so the key is in a plain file. %s", plainReadKeyAdvice)
+		return nil, fmt.Errorf("keys: state.json records a read key and no store that sealed it, so the key is in a plain file. %s", plainReadKeyAdvice())
 	}
 	return a.sealingStore(ctx, s.ReadKeyStore, &passphraseStore{a: a, dir: dir}, errNoReadKeyAsk)
 }

@@ -88,21 +88,50 @@ func (m Machine) Init(ctx context.Context, args []string) error {
 // takes a token.
 var errTokenKindUnknown = errors.New("init can't tell which mode this token is for. Run tilism init agent --token-file FILE for an agent's join token, or tilism init owner --token-file FILE for your account's token")
 
-// addForToken reads the token once and sets up the mode it is for, so that the setup is given the very text that was
-// classified and a token from standard input is not drained twice.
+// addForToken reads the token once and sets up the mode it is for, so that the setup is given the very text that was classified
+// and a token from standard input is not drained twice. Beside the helper's flags, a --token-file FILE that can't be read or
+// holds no device token is refused before any helper runs.
 func (m Machine) addForToken(ctx context.Context, args []string, fl initFlags) error {
-	if m.IsAgentToken == nil {
+	if m.IsAgentToken == nil && m.IsDeviceToken == nil {
 		return errTokenKindUnknown
+	}
+	if fl.key.set() > 0 && fl.tok.prompt {
+		return m.addForDeviceToken(ctx, args, fl, "")
 	}
 	text, err := m.tokenReader(fl.tok, "")()
 	if err != nil {
 		return err
 	}
-	if !m.IsAgentToken(text) {
+	switch {
+	case m.IsDeviceToken != nil && m.IsDeviceToken(text):
+		return m.addForDeviceToken(ctx, args, fl, text)
+	case m.IsAgentToken == nil || !m.IsAgentToken(text):
 		return errTokenKindUnknown
+	case fl.key.set() > 0:
+		return errHelperWithoutDeviceToken
 	}
 	fl.tok = tokenSource{text: text}
 	return m.add(ctx, args, []Mode{Agent}, fl)
+}
+
+var (
+	// errDeviceTokenOnStdin is a device token that came from standard input, where the y/N that confirms its account is read too.
+	// It refuses before anything is asked or written.
+	errDeviceTokenOnStdin       = usageError("a device token is confirmed with y/N, which is read from stdin, so the token can't come from stdin. Run tilism init --token in a terminal, or tilism init --token-file FILE")
+	errHelperWithoutDeviceToken = usageError("--signer-cmd and --pub go with a device token alone. Run tilism help init for the forms")
+)
+
+// addForDeviceToken is the terminal's device join, which asks the person to confirm the account. A token from stdin is
+// refused, because that stream is the person's answer.
+func (m Machine) addForDeviceToken(ctx context.Context, args []string, fl initFlags, text string) error {
+	if fl.tok.stdin() {
+		return errDeviceTokenOnStdin
+	}
+	if text != "" {
+		fl.tok = tokenSource{text: text}
+	}
+	fl.device = &DeviceJoinFlags{WaitS: TerminalWaitS}
+	return m.add(ctx, args, []Mode{Owner}, fl)
 }
 
 var errTokenFile = usageError("--token-file needs a file, or - for stdin. Run tilism help init for the forms")
@@ -207,17 +236,18 @@ func countGiven(values ...string) int {
 	return n
 }
 
-// app and device are pointers so that initFlags stays comparable, which [callFormRefusal] and [deviceFormRefusal] rely on to
-// refuse any flag that they do not know.
+// app and device are pointers so that initFlags stays comparable, which [callFormRefusal], [deviceFormRefusal] and
+// [dropFormRefusal] rely on to refuse any flag that they do not know.
 type initFlags struct {
-	tok        tokenSource
-	key        OwnerKey
-	confirm    ConfirmedAccount
-	json       bool
-	recover    bool
-	recoverKey string
-	app        *RecoverAppFlags
-	device     *DeviceJoinFlags
+	tok         tokenSource
+	key         OwnerKey
+	confirm     ConfirmedAccount
+	json        bool
+	recover     bool
+	recoverKey  string
+	app         *RecoverAppFlags
+	device      *DeviceJoinFlags
+	dropAccount bool
 }
 
 func (f *initFlags) deviceFlags() *DeviceJoinFlags {
@@ -315,6 +345,8 @@ func parseInit(args []string, inCall bool) (modes []Mode, fl initFlags, err erro
 			modes, fl.recover = appendNew(modes, Owner), true
 		case name == "json" && !hasValue:
 			fl.json = true
+		case name == "drop-account" && !hasValue:
+			fl.dropAccount = true
 		case name == "token" && hasValue:
 			return nil, initFlags{}, errTokenArgument
 		case name == "token":
@@ -363,6 +395,8 @@ func parseInit(args []string, inCall bool) (modes []Mode, fl initFlags, err erro
 	case inCall:
 		refusals = []error{callFormRefusal(modes, fl)}
 		fl.key.App = true
+	case fl.dropAccount:
+		refusals = []error{dropFormRefusal(modes, fl)}
 	case fl.device != nil:
 		refusals = []error{deviceFormRefusal(modes, fl, false)}
 	case fl.appRecover():
@@ -421,11 +455,24 @@ func deviceFormRefusal(modes []Mode, fl initFlags, inCall bool) error {
 	return nil
 }
 
+var errDropAccountForm = usageError("--drop-account takes owner, --signer-cmd, --read-signer-cmd, --label and --pub together, and --json beside them," +
+	" with no token, no --recovery-pub and no flag of another form. Run tilism help init for the forms")
+
+// dropFormRefusal is the rule for the drop of an account: the owner mode alone, the 4 key flags of the key step together, and --json, which may be left out. A token is
+// refused, because the drop ends waiting for the token of an account that the operator has yet to make, so no token given beside it can be that one.
+func dropFormRefusal(modes []Mode, fl initFlags) error {
+	keys := OwnerKey{SignerCmd: fl.key.SignerCmd, ReadSignerCmd: fl.key.ReadSignerCmd, Label: fl.key.Label, Pub: fl.key.Pub}
+	if !slices.Equal(modes, []Mode{Owner}) || keys.set() < 4 || fl != (initFlags{key: keys, json: fl.json, dropAccount: true}) {
+		return errDropAccountForm
+	}
+	return nil
+}
+
 // keyFlagsRefusal is the rule for the flags of an app's key: the 4 key flags and the 2 --recovery-pub come together, and they
 // set up an owner alone, with no token, no --recover and no other mode. Its messages repeat no value.
 func keyFlagsRefusal(modes []Mode, fl initFlags, tokens int) error {
 	switch set := fl.key.set(); {
-	case set == 0:
+	case set == 0, helperOfDeviceJoin(modes, fl, tokens):
 		return nil
 	case set < 6:
 		return usageError("--signer-cmd, --read-signer-cmd, --label, --pub and --recovery-pub twice come together. Run tilism help init for the forms")
@@ -433,6 +480,13 @@ func keyFlagsRefusal(modes []Mode, fl initFlags, tokens int) error {
 		return usageError("--signer-cmd, --read-signer-cmd, --label, --pub and --recovery-pub set up an owner alone, with no token, no --recover and no other mode. Run tilism help init for the forms")
 	}
 	return nil
+}
+
+// helperOfDeviceJoin is whether the words are a token with `--signer-cmd CMD --pub FILE` and nothing else. The parser does
+// not read the token, so it lets the form through, and [Machine.addForToken] or the join refuses a token of any other kind.
+func helperOfDeviceJoin(modes []Mode, fl initFlags, tokens int) bool {
+	helper := OwnerKey{SignerCmd: fl.key.SignerCmd, Pub: fl.key.Pub}
+	return tokens == 1 && len(modes) == 0 && helper.set() == 2 && fl == initFlags{tok: fl.tok, key: helper}
 }
 
 // confirmFlagsRefusal is the rule for the flags of a confirmed account: the 3 confirm flags come together and take the

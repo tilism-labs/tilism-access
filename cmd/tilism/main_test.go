@@ -19,6 +19,27 @@ func env(dir string) func(string) string {
 	}
 }
 
+func TestOnlyADeviceTokenOfAnyVersionIsRoutedToTheDeviceJoin(t *testing.T) {
+	tests := []struct {
+		name string
+		text string
+		want bool
+	}{
+		{"a device token", "tlmaccess-device-v1 desktop T U P I H S 7 H", true},
+		{"a device token after white space", "\n  tlmaccess-device-v1 desktop", true},
+		{"a device token of another version", "tlmaccess-device-v9 desktop", true},
+		{"an agent's token", "tlmaccess-join-v2 agent T U P I H S 7 H", false},
+		{"an account token", "T U P", false},
+		{"a device token's word inside another word", "x-tlmaccess-device-v1 desktop", false},
+		{"no text", "", false},
+	}
+	for _, tc := range tests {
+		if got := isDeviceToken(tc.text); got != tc.want {
+			t.Errorf("%s: isDeviceToken = %t, want %t", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestNewAdminOffersTheIncludeLine(t *testing.T) {
 	admin := newAdmin(env(t.TempDir()), false, strings.NewReader(""), &bytes.Buffer{}, &bytes.Buffer{})
 	if admin.SSHHome == nil {

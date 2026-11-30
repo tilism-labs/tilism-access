@@ -42,13 +42,18 @@ const keyQuestion = "How will this device hold your owner key?\n" +
 
 const keysDir = "keys"
 
-// OwnerSetup is the owner part of `tilism init`: the key step makes the device's first admin key and its read key, and the recovery step makes
-// the 2 recovery keys ([recoveryLabels]). A key enters state.json only after a key check verified it, and the caller holds the mode lock. A
-// published state whose head is not this device's own first policy is a recovery that stopped part way, refused with [errRecoveryUnfinished].
+// OwnerSetup is the owner part of `tilism init`: the key step makes the device's first admin key and its read key, and the recovery step makes the 2
+// recovery keys ([recoveryLabels]). A key enters state.json only after a key check verified it, and the caller holds the mode lock. A published state
+// whose head is not this device's own first policy is a recovery that stopped part way, refused with [errRecoveryUnfinished].
 func (a Admin) OwnerSetup(ctx context.Context, in machine.SetupInput) error {
 	a.command = "tilism init owner"
 	if in.Owner.App && !signer.InProcess(ctx) {
 		return errAppKeysOutsideCall
+	}
+	// The drop runs over a done owner and writes the mode file only after state.json, so it goes before the mark of every
+	// other route.
+	if in.DropAccount {
+		return a.dropAccount(ctx, in)
 	}
 	input := bufio.NewReader(a.In)
 	acct, given, err := a.readAccount(input, in.Token, in.TokenStdin, in.Confirmed)
@@ -388,6 +393,127 @@ func (a Admin) saveFirstKey(ctx context.Context, dir string, store secretstore.S
 	return State{}, errSetupKeyHeld(err)
 }
 
+const terminalJoinCommand = "tilism init --token"
+
+// JoinKeysSaver writes the keys of a device join into the owner state in dir once the invite's label is known.
+type JoinKeysSaver func(ctx context.Context, dir string, key Key) error
+
+// TerminalJoinKeys makes the admin key of a terminal device join, or takes helper, and returns the gate over its signer. The
+// returned saver makes the read key and seal key, so that the state holds them only once the invite is known to be open.
+func (a Admin) TerminalJoinKeys(ctx context.Context, in *bufio.Reader, helper *JoinHelper, acct Account, dir, label string, s State) (JoinKeys, *gate.Gate, JoinKeysSaver, error) {
+	a.command = terminalJoinCommand
+	if err := s.checkJoinAccount(acct); err != nil {
+		return JoinKeys{}, nil, nil, err
+	}
+	store, err := a.readKeyStore(ctx, dir, s)
+	if err != nil {
+		return JoinKeys{}, nil, nil, err
+	}
+	var k JoinKeys
+	var g *gate.Gate
+	var checked int64
+	if len(s.Keys) > 0 {
+		k, g, err = a.heldJoinKeys(ctx, helper, s)
+	} else {
+		k, g, checked, err = a.newJoinKeys(ctx, in, helper, dir, label, s)
+	}
+	if err != nil {
+		return JoinKeys{}, nil, nil, err
+	}
+	save := func(ctx context.Context, owner string, key Key) error {
+		saved, err := Load(owner)
+		if err != nil {
+			return err
+		}
+		if saved.holdsJoinKeys(key.Label, k.AdminPub) {
+			return nil
+		}
+		key.Checked = checked
+		_, err = a.saveFirstKey(ctx, owner, store, key)
+		return err
+	}
+	return k, g, save, nil
+}
+
+// JoinHelper is the helper of `--signer-cmd CMD --pub FILE` that the terminal's device join is given: its admin key,
+// with no read key, and the gate over it.
+type JoinHelper struct {
+	Keys JoinKeys
+	Gate *gate.Gate
+}
+
+// TerminalJoinHelper pins the helper of flags to the key of --pub before it first runs, and loads it. It reads no owner state
+// and checks nothing of it, which [Admin.TerminalJoinKeys] does once the person has confirmed the account.
+func (a Admin) TerminalJoinHelper(ctx context.Context, flags machine.OwnerKey) (JoinHelper, error) {
+	a.command = terminalJoinCommand
+	pub, err := readKeyLine(flags.Pub)
+	if err != nil {
+		return JoinHelper{}, err
+	}
+	cfg, err := a.pinSignerCmd(flags.SignerCmd, pub)
+	if err != nil {
+		return JoinHelper{}, err
+	}
+	g, err := a.load(ctx, cfg, nil)
+	if err != nil {
+		return JoinHelper{}, fmt.Errorf("the admin key's signer: %w", err)
+	}
+	return JoinHelper{Keys: JoinKeys{Admin: cfg, AdminPub: g.PublicKey()}, Gate: g}, nil
+}
+
+func (a Admin) heldJoinKeys(ctx context.Context, helper *JoinHelper, s State) (JoinKeys, *gate.Gate, error) {
+	held := s.Keys[0]
+	if len(s.Keys) != 1 || s.ReadKey == "" || !held.hasSigner() {
+		return JoinKeys{}, nil, errOtherKey
+	}
+	if helper != nil {
+		if !sameKey(held.Pub, helper.Keys.AdminPub) {
+			return JoinKeys{}, nil, errOtherKey
+		}
+		return helper.Keys, helper.Gate, nil
+	}
+	g, pub, err := a.open(ctx, held)
+	if err != nil {
+		return JoinKeys{}, nil, err
+	}
+	return JoinKeys{Admin: held.Signer, AdminPub: pub}, g, nil
+}
+
+// newJoinKeys returns checked, the key check's time in Unix seconds, or 0 for a helper, whose key no check signs. The key is the
+// gate's key too, so that a key file's passphrase is asked for once.
+func (a Admin) newJoinKeys(ctx context.Context, in *bufio.Reader, helper *JoinHelper, dir, label string, s State) (k JoinKeys, g *gate.Gate, checked int64, err error) {
+	if s.ReadKey != "" {
+		// A read key with no admin key of this device is another device's, and saving would replace it and orphan its sealed file.
+		return JoinKeys{}, nil, 0, errOtherReadKey
+	}
+	if helper != nil {
+		return helper.Keys, helper.Gate, 0, nil
+	}
+	cfg, err := a.madeJoinKey(ctx, in, dir, label)
+	if err != nil {
+		return JoinKeys{}, nil, 0, err
+	}
+	if g, err = a.load(ctx, cfg, nil); err != nil {
+		return JoinKeys{}, nil, 0, fmt.Errorf("the admin key's signer: %w", err)
+	}
+	key, err := a.checkedBy(ctx, g, label, cfg, keyFileTypes)
+	if err != nil {
+		return JoinKeys{}, nil, 0, err
+	}
+	return JoinKeys{Admin: cfg, AdminPub: g.PublicKey()}, g, key.Checked, nil
+}
+
+func (a Admin) madeJoinKey(ctx context.Context, in *bufio.Reader, dir, label string) (signer.Config, error) {
+	if !a.Terminal {
+		return signer.Config{}, a.errNoTerminal()
+	}
+	kind, err := a.askSignerKind(in, keyMenu)
+	if err != nil {
+		return signer.Config{}, err
+	}
+	return a.newKeyConfig(ctx, in, dir, label, kind)
+}
+
 func errSetupKeyHeld(err error) error {
 	return fmt.Errorf("a key of this setup is one of this device's keys already, and a policy holds each key once: %w. Use another state directory (tilism --state DIR)", err)
 }
@@ -427,24 +553,25 @@ func saveWithReadKey(dir string, record readKeyRecorder, seal sealer, keys ...Ke
 // newKey saves nothing, because the caller decides what else must hold before the key is kept. A key file is kept only
 // if it asks for a passphrase, because the signer cannot tell an admin key from the read key and loads a plain file.
 func (a Admin) newKey(ctx context.Context, in *bufio.Reader, dir, label, kind string) (Key, error) {
-	var cfg signer.Config
-	var err error
-	switch kind {
-	case signer.KindSK:
-		cfg, err = a.keyHandle(ctx, dir, label, kind, nil)
-	case signer.KindFile:
-		cfg, err = a.keyHandle(ctx, dir, label, kind, func() (string, error) {
-			pass, err := a.askNewPassphrase(ctx, softwareNotice, keyFilePrompt, againPrompt)
-			defer clear(pass)
-			return string(pass), err
-		})
-	default:
-		cfg, err = a.execHelper(in)
-	}
+	cfg, err := a.newKeyConfig(ctx, in, dir, label, kind)
 	if err != nil {
 		return Key{}, err
 	}
 	return a.checked(ctx, label, cfg, keyFileTypes)
+}
+
+func (a Admin) newKeyConfig(ctx context.Context, in *bufio.Reader, dir, label, kind string) (signer.Config, error) {
+	switch kind {
+	case signer.KindSK:
+		return a.keyHandle(ctx, dir, label, kind, nil)
+	case signer.KindFile:
+		return a.keyHandle(ctx, dir, label, kind, func() (string, error) {
+			pass, err := a.askNewPassphrase(ctx, softwareNotice, keyFilePrompt, againPrompt)
+			defer clear(pass)
+			return string(pass), err
+		})
+	}
+	return a.execHelper(in)
 }
 
 var keyFileTypes = []string{ssh.KeyAlgoED25519}
@@ -455,6 +582,10 @@ func (a Admin) checked(ctx context.Context, label string, cfg signer.Config, fil
 	if err != nil {
 		return Key{}, err
 	}
+	return a.checkedBy(ctx, g, label, cfg, fileTypes)
+}
+
+func (a Admin) checkedBy(ctx context.Context, g *gate.Gate, label string, cfg signer.Config, fileTypes []string) (Key, error) {
 	k, err := a.describe(ctx, label, cfg, g, fileTypes)
 	if err != nil {
 		return Key{}, err

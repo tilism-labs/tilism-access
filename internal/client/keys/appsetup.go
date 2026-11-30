@@ -169,19 +169,19 @@ type JoinKeys struct {
 	Read     ReadHelper
 }
 
-// PinJoinKeys returns the keys pinned for a device joining acct and the gate over the admin key's signer, which the caller
-// asks `follow` before anything else. A state the form could not have written, with another account, another holder's read
-// key or another admin key, is refused before the helper that would show it runs. It signs nothing.
+// PinJoinKeys returns the keys pinned for a device joining acct and the gate over the admin key's signer, which the caller asks
+// `follow` before anything else. A state the form could not have written, with another account, another holder's read key or
+// another admin key, is refused before the helper that would show it runs. It signs nothing.
 func (a Admin) PinJoinKeys(ctx context.Context, flags machine.OwnerKey, acct Account, s State) (JoinKeys, *gate.Gate, error) {
 	a.command = joinCommand
 	readStore := helperReadKeyStore
 	if flags.App {
 		readStore = appReadKeyStore
 	}
-	switch {
-	case s.Tenant != "" && (Account{s.Tenant, s.CoordinatorURL, s.CoordinatorPin}) != acct:
-		return JoinKeys{}, nil, errAccountSet
-	case s.ReadKey != "" && s.ReadKeyStore != readStore:
+	if err := s.checkJoinAccount(acct); err != nil {
+		return JoinKeys{}, nil, err
+	}
+	if s.ReadKey != "" && s.ReadKeyStore != readStore {
 		return JoinKeys{}, nil, errOtherReadKey
 	}
 	admin, err := a.joinAdminKey(ctx, flags)
@@ -252,7 +252,7 @@ func SaveJoinKeys(dir string, key Key, k JoinKeys) error {
 	if err != nil {
 		return err
 	}
-	if _, held := s.keyOf(key.Label, k.AdminPub); held && s.ReadKey != "" {
+	if s.holdsJoinKeys(key.Label, k.AdminPub) {
 		return nil
 	}
 	record := readKeyInStore(keyLine(k.ReadPub), appReadKeyStore)
@@ -261,4 +261,21 @@ func SaveJoinKeys(dir string, key Key, k JoinKeys) error {
 	}
 	_, err = saveWithReadKey(dir, record, nil, key)
 	return err
+}
+
+var errJoinAccountSet = errors.New("this device already belongs to another account than this token's, and a token can't change that, so nothing was written")
+
+// checkJoinAccount returns [errJoinAccountSet] when s belongs to an account other than acct, and nil when it belongs to none or
+// to acct. The refusal names the recorded account by its tenant and URL, because the owner's next token has to be of that
+// account.
+func (s State) checkJoinAccount(acct Account) error {
+	if s.Tenant != "" && (Account{s.Tenant, s.CoordinatorURL, s.CoordinatorPin}) != acct {
+		return fmt.Errorf("%w. It belongs to the tenant %s at %s, which an earlier device token named, so join with a device token of that account", errJoinAccountSet, s.Tenant, s.CoordinatorURL)
+	}
+	return nil
+}
+
+func (s State) holdsJoinKeys(label string, admin ssh.PublicKey) bool {
+	_, held := s.keyOf(label, admin)
+	return held && s.ReadKey != ""
 }

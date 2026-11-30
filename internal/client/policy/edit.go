@@ -18,37 +18,15 @@ import (
 
 var ErrNoSuchAgent = errors.New("policy.yaml has no such agent")
 
-// RemoveAgent is data, a policy.yaml, without the agent called name and the grants whose `who` is that agent. A
-// delegation's `agents` list is left alone, since emptying it would widen the delegation. It returns [ErrNoSuchAgent] when
-// the file has no such agent.
+// RemoveAgent is [RemoveAgents] of the 1 agent called name. It returns [ErrNoSuchAgent] when the file has no such
+// agent.
 func RemoveAgent(data []byte, name string) ([]byte, error) {
-	doc, found := parse(data)
-	if found != nil {
-		return nil, fmt.Errorf("policy.yaml does not read: %s", found[0].Message)
-	}
-	top := doc.Content[0]
-	agents := section(top, "agents")
-	if agents == nil || !dropEntry(agents, hasKey(name)) {
-		return nil, ErrNoSuchAgent
-	}
-	if len(agents.Content) == 0 {
-		dropEntry(top, hasKey("agents"))
-	}
-	if grants := section(top, "grants"); grants != nil {
-		grants.Content = slices.DeleteFunc(grants.Content, func(g *yaml.Node) bool {
-			who := section(g, "who")
-			return who != nil && who.Value == name
-		})
-		if len(grants.Content) == 0 {
-			dropEntry(top, hasKey("grants"))
-		}
-	}
-	return encode(&doc)
+	return RemoveAgents(data, []string{name})
 }
 
 // RemoveAgents is data, a policy.yaml, without the agents called gone, each with the grants whose `who` it is and the entries
-// of scope.agents that name it, and a delegation leaves by the rule of [delegationsWithout]. A name that the file has no agent
-// of is [ErrNoSuchAgent].
+// of scope.agents that name it, and a delegation leaves by the rule of [delegationsWithout]. A name that the file has no
+// agent of is [ErrNoSuchAgent].
 func RemoveAgents(data []byte, gone []string) ([]byte, error) {
 	if len(gone) == 0 {
 		return data, nil
@@ -58,21 +36,34 @@ func RemoveAgents(data []byte, gone []string) ([]byte, error) {
 		return nil, fmt.Errorf("policy.yaml does not read: %s", found[0].Message)
 	}
 	kept := delegationsWithout(f.Delegations, gone)
-	var err error
+	doc, _ := parse(data)
+	top := doc.Content[0]
+	agents := section(top, "agents")
+	if agents == nil {
+		return nil, ErrNoSuchAgent
+	}
 	for _, name := range gone {
-		if data, err = RemoveAgent(data, name); err != nil {
-			return nil, err
+		if !dropEntry(agents, hasKey(name)) {
+			return nil, ErrNoSuchAgent
 		}
 	}
-	doc, found := parse(data)
-	if found != nil {
-		return nil, fmt.Errorf("policy.yaml does not read: %s", found[0].Message)
+	if len(agents.Content) == 0 {
+		dropEntry(top, hasKey("agents"))
 	}
-	top := doc.Content[0]
-	delegations := section(top, "delegations")
-	if delegations == nil {
-		return encode(&doc)
+	dropSection(top, "grants", func(g *yaml.Node) bool {
+		who := section(g, "who")
+		return who != nil && slices.Contains(gone, who.Value)
+	})
+	if delegations := section(top, "delegations"); delegations != nil {
+		dropFromDelegations(delegations, gone, kept)
+		if len(delegations.Content) == 0 {
+			dropEntry(top, hasKey("delegations"))
+		}
 	}
+	return encode(&doc)
+}
+
+func dropFromDelegations(delegations *yaml.Node, gone []string, kept policydoc.Entries[policydoc.Delegation]) {
 	for again := true; again; {
 		again = dropEntry(delegations, func(id, _ *yaml.Node) bool { _, stays := kept.Get(id.Value); return !stays })
 	}
@@ -85,10 +76,6 @@ func RemoveAgents(data []byte, gone []string) ([]byte, error) {
 			agents.Content = slices.DeleteFunc(agents.Content, func(a *yaml.Node) bool { return slices.Contains(gone, a.Value) })
 		}
 	}
-	if len(delegations.Content) == 0 {
-		dropEntry(top, hasKey("delegations"))
-	}
-	return encode(&doc)
 }
 
 // WithoutAgents is doc without the agents called gone, by the rule of [RemoveAgents], for a policy that a recovery compiles from
@@ -536,22 +523,6 @@ func readsBackAs(out []byte, host, id string, want policydoc.Delegation) error {
 		return fmt.Errorf("the delegation %s of host %s reads back as another delegation than the one that was meant", canon.Quote([]byte(id)), canon.Quote([]byte(host)))
 	}
 	return nil
-}
-
-// DelegationsNaming is the names of the delegations of data, a policy.yaml, whose scope lists the agent called name in its
-// `agents`. It decides nothing; it only lets a caller say which list an owner has to edit by hand.
-func DelegationsNaming(data []byte, name string) []string {
-	f, found := Decode(data)
-	if len(found) != 0 {
-		return nil
-	}
-	var out []string
-	for d := range f.Delegations.All() {
-		if canon.ListHas(d.Value.Scope.Agents, name) {
-			out = append(out, d.Name)
-		}
-	}
-	return out
 }
 
 func section(m *yaml.Node, key string) *yaml.Node {

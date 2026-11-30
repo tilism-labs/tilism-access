@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/user"
+	"strings"
 
 	"github.com/tilism-labs/tilism-access/internal/client/agentdir"
 	"github.com/tilism-labs/tilism-access/internal/client/cmdtab"
@@ -34,6 +35,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 	m.DeviceJoin = publish.Publisher{Admin: admin, Life: publish.DefaultLife}.JoinDevice
 	m.Setups[machine.Agent] = agentdir.Setup{Admin: admin}.Run
 	m.IsAgentToken = agentdir.IsAgentToken
+	m.IsDeviceToken = isDeviceToken
 	// A mode file that can't be used counts as no stored mode, so help ignores the error. A call into the app reads no state
 	// before Dispatch has refused a path that it would resolve against the app's working directory, so it reads none.
 	var stored machine.Stored
@@ -42,6 +44,18 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 	}
 	env := cmdtab.Env{Modes: helpSet(stored), Machine: m, Admin: admin, Stdin: stdin, Stdout: stdout, Stderr: stderr, Terminal: m.Terminal}
 	return cmdtab.Dispatch(ctx, cmdtab.Commands(), env, args)
+}
+
+// deviceTokenFamily starts the first word of every device token of every version of its format, which is
+// [join.DecodeDeviceToken]'s family.
+const deviceTokenFamily = "tlmaccess-device-"
+
+// isDeviceToken routes `tilism init --token` to the device join by the token's first word. It decodes nothing, so that a
+// malformed device token or one of another version reaches the join, which refuses it by name, and not init, which would say it
+// can't tell the token's mode.
+func isDeviceToken(text string) bool {
+	words := strings.Fields(text)
+	return len(words) > 0 && strings.HasPrefix(words[0], deviceTokenFamily)
 }
 
 func helpSet(stored machine.Stored) cmdtab.Set {

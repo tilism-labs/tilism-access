@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/tilism-labs/tilism-access/internal/client/changes"
 	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
@@ -18,6 +19,7 @@ import (
 type refusedRecord struct {
 	verdict recordVerdict
 	lines   []string
+	limits  string
 }
 
 // postCarried posts the records that pub's change signs again before the policy, so that no server enrolled under the policy
@@ -42,11 +44,12 @@ func (p Publisher) postCarried(ctx context.Context, service *svc.Service, paths 
 			if !v.refused {
 				continue
 			}
+			limits := v.capWords(batch[i].Entry, pl.threshold)
 			lines, err := refusedLines(batch[i])
 			if err != nil {
-				return fmt.Errorf("the coordination service refused the record %s (%s), and this device can't describe what it carries (%w), so nothing is sent. %s", v.id, v.refusal, err, keptAdvice(file, pub))
+				return fmt.Errorf("the coordination service refused the record %s (%s), and this device can't describe what it carries (%w), so nothing is sent. %s", v.id, v.refusal, err, strings.TrimSpace(limits+" "+keptAdvice(file, pub)))
 			}
-			refused = append(refused, refusedRecord{verdict: v, lines: lines})
+			refused = append(refused, refusedRecord{verdict: v, lines: lines, limits: limits})
 		}
 	}
 	if len(refused) == 0 {
@@ -62,6 +65,9 @@ func (p Publisher) stopForRefused(refused []refusedRecord, file string, pub publ
 		say(p.Admin.Err, "The coordination service refused the record %s (%s), which carries:\n", r.verdict.id, r.verdict.refusal)
 		for _, line := range r.lines {
 			say(p.Admin.Err, "  %s\n", line)
+		}
+		if r.limits != "" {
+			say(p.Admin.Err, "%s\n", r.limits)
 		}
 	}
 	if !p.DropRefused {

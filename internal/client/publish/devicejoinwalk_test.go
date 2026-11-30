@@ -195,6 +195,18 @@ func newWalkWorld(t *testing.T, tenant string, shape ...func(*policydoc.Doc)) *w
 
 func walkWorldOf(t *testing.T, jw *joinWorld, tenant string, shape ...func(*policydoc.Doc)) *walkWorld {
 	t.Helper()
+	w := servedChain(t, jw, tenant, shape...)
+	w.agent.script(func(a *deviceAgent) { a.reveals = []*ownerv1.InviteReveal{revealOf("laptop", sealedNonce["laptop"])} })
+	if err := w.run(t, nil); !errors.Is(err, machine.ErrSetupWaiting) {
+		t.Fatalf("the run that takes laptop's reveal = %v, want its code at exit 3", err)
+	}
+	w.agent.script(func(a *deviceAgent) { a.state = ownerv1.InviteState_INVITE_STATE_APPROVED })
+	w.in.DeviceJoin.WaitS = 1
+	return w
+}
+
+func servedChain(t *testing.T, jw *joinWorld, tenant string, shape ...func(*policydoc.Doc)) *walkWorld {
+	t.Helper()
 	w := &walkWorld{joinWorld: jw}
 	w.read.set(t, helperKeyEnv, helperKeyOther)
 	w.laptop, _ = ed25519Signer(t)
@@ -216,12 +228,6 @@ func walkWorldOf(t *testing.T, jw *joinWorld, tenant string, shape ...func(*poli
 	w.anchorHash = policydoc.Hash(anchor.Doc)
 	w.agent.chain.put(7, anchor)
 	w.writeToken(t, w.anchorHash)
-	w.agent.script(func(a *deviceAgent) { a.reveals = []*ownerv1.InviteReveal{revealOf("laptop", sealedNonce["laptop"])} })
-	if err := w.run(t, nil); !errors.Is(err, machine.ErrSetupWaiting) {
-		t.Fatalf("the run that takes laptop's reveal = %v, want its code at exit 3", err)
-	}
-	w.agent.script(func(a *deviceAgent) { a.state = ownerv1.InviteState_INVITE_STATE_APPROVED })
-	w.in.DeviceJoin.WaitS = 1
 	return w
 }
 

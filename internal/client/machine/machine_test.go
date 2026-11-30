@@ -62,6 +62,8 @@ func newRig(t *testing.T, terminal bool, input string, stored Stored) *rig {
 
 var appKeyFlags = []string{"--signer-cmd", "S", "--read-signer-cmd", "R", "--label", "mac", "--pub", "F", "--recovery-pub", "R1.pub", "--recovery-pub", "R2.pub"}
 
+var dropFlags = append([]string{"owner", "--drop-account", "--json"}, appKeyFlags[:8]...)
+
 var confirmFlags = []string{"--confirm-tenant", "T", "--confirm-url", "U", "--confirm-pin", "P"}
 
 var recoverArgs = append([]string{"--recover", "--key", "F"}, confirmFlags...)
@@ -114,6 +116,8 @@ func TestInit(t *testing.T) {
 		{name: "the app's key flags need the owner named", args: appKeyFlags, err: ErrUsage},
 		{name: "the app's key flags don't recover", args: append([]string{"--recover"}, appKeyFlags...), err: ErrUsage},
 		{name: "--json has no document without the app's key", args: []string{"owner", "--json"}, err: ErrUsage},
+		{name: "the drop of an account takes no token", args: append(slices.Clone(dropFlags), "--token-file", "F"), err: errDropAccountForm},
+		{name: "the drop of an account takes no swap of the recovery keys", args: append(slices.Clone(dropFlags), "--replace-recovery-keys"), err: ErrUsage},
 		{name: "the app's key flags are refused by an owner that is done", args: append([]string{"owner"}, appKeyFlags...), stored: Stored{Owner: Done}, err: ErrUsage},
 		{name: "the confirm flags come together", args: []string{"owner", "--token-file", "F", "--confirm-tenant", "T", "--confirm-url", "U"}, err: ErrUsage},
 		{name: "the confirm flags need a token", args: append([]string{"owner"}, confirmFlags...), err: ErrUsage},
@@ -280,7 +284,8 @@ func TestInitWithATokenAloneRunsTheSetupOfItsKind(t *testing.T) {
 		{"a token of another kind", []string{"--token-file", "-"}, "an account token\n", isAgent, nil, nil, "tilism init owner --token-file FILE for your account's token"},
 		{"a machine that knows no kinds", []string{"--token-file", "-"}, agentToken + "\n", nil, nil, nil, "init can't tell which mode this token is for"},
 		{"a prompt with no terminal", []string{"--token"}, "", isAgent, nil, nil, "tilism init agent --token-file FILE for an agent's join token, or tilism init owner --token-file FILE"},
-		{"an agent that is done takes no token", []string{"--token-file", "-"}, agentToken + "\n", isAgent, Stored{Agent: Done}, nil, "already set up as agent"},
+		{"an agent that is done takes no token", []string{"--token-file", "-"}, agentToken + "\n", isAgent, Stored{Agent: Done}, nil,
+			"Run tilism mode remove agent, and then run this again with the token. A token of another owner's account needs another agent directory (tilism --agent-dir DIR)."},
 		{"a token that is over its cap", []string{"--token-file", "-"}, strings.Repeat("x", MaxToken+1), isAgent, nil, nil, "no token is"},
 	}
 	for _, tc := range tests {
@@ -396,6 +401,29 @@ func TestTheQuestionsNoteIsMutedOnlyWhenStdoutIsATerminal(t *testing.T) {
 		if got := m.muted("note"); got != tc.want {
 			t.Errorf("%s: muted = %q, want %q", tc.name, got, tc.want)
 		}
+	}
+}
+
+func TestTheAdviceOfADoneOwnerSetsTheMachineUpAgain(t *testing.T) {
+	r := newRig(t, false, "", Stored{Owner: Done})
+	r.m.State = filepath.Join(t.TempDir(), "again")
+	args := []string{"owner", "--token-file", "F"}
+	err := r.m.Init(t.Context(), args)
+	if err == nil || !errors.Is(err, ErrUsage) || !strings.Contains(err.Error(), "tilism mode remove owner") || !strings.Contains(err.Error(), "tilism --state DIR") {
+		t.Fatalf("a token on a done owner in a new state directory = %v, want a usage error that says tilism mode remove owner and tilism --state DIR", err)
+	}
+	if err := r.m.Remove(Owner); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.m.Init(t.Context(), args); err != nil {
+		t.Fatalf("the token in a new state directory after mode remove owner = %v, want it reached", err)
+	}
+	if !slices.Equal(r.calls, []Mode{Owner}) || len(r.inputs) != 1 || r.inputs[0].Token == nil {
+		t.Errorf("setups ran %v with inputs %+v, want the owner setup given the token", r.calls, r.inputs)
+		return
+	}
+	if p := r.inputs[0].Paths; p.Owner != r.m.State || p.Mode != r.paths.Mode {
+		t.Errorf("the setup was given owner directory %q and mode file %q, want the new --state %q and the mode file %q", p.Owner, p.Mode, r.m.State, r.paths.Mode)
 	}
 }
 

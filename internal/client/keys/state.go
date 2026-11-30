@@ -17,6 +17,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tilism-access/internal/client/machine"
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/signer"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
@@ -354,7 +355,7 @@ func (s *State) holder(pub string) (name string, ok bool) {
 
 // ErrRecoveryKeyIsAnother is a state whose recovery key is 1 identity with another of its admin keys or with its read
 // key, so that the first document would hold 1 key twice.
-var ErrRecoveryKeyIsAnother = errors.New("a policy holds each key once, so nothing was signed. Set up the account in another state directory (tilism --state DIR) with tilism init owner")
+var ErrRecoveryKeyIsAnother = errors.New("a policy holds each key once, so nothing was signed. " + machine.SetUpAgain("to set up the account again with tilism init owner"))
 
 // CheckRecoveryKeys refuses s with [ErrRecoveryKeyIsAnother] when a recovery key is a key that the rest of s holds, by the
 // rule of [State.holds]. The first publish runs it before it builds the first document, because a state that this device

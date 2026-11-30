@@ -1,6 +1,7 @@
 package keys
 
 import (
+	"bufio"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -17,6 +18,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/tilism-labs/tilism-access/internal/client/gate"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
 	"github.com/tilism-labs/tilism-access/internal/client/sshconfig"
@@ -537,6 +539,68 @@ func TestOwnerSetupRefusals(t *testing.T) {
 			}
 			if stored, _ := machine.Read(w.paths.Mode); stored[machine.Owner] != machine.Started {
 				t.Errorf("mode file = %v, want owner started", stored)
+			}
+		})
+	}
+}
+
+var joinedAccount = Account{Tenant: "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77", URL: "https://coordinator.example.test", Pin: "sha256:" + strings.Repeat("a", 64)}
+
+func (w *world) terminalJoinKeys(t *testing.T, helper *JoinHelper, s State) (JoinKeys, *gate.Gate, JoinKeysSaver, error) {
+	t.Helper()
+	return w.admin.TerminalJoinKeys(t.Context(), bufio.NewReader(w.admin.In), helper, joinedAccount, w.paths.Owner, "laptop", s)
+}
+
+func TestATerminalJoinMakesNoRecoveryKeys(t *testing.T) {
+	w := newWorld(t, "1\n"+pressEnter, presence)
+	k, g, save, err := w.terminalJoinKeys(t, nil, State{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := w.admin.JoinKey(t.Context(), "laptop", k, g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := save(t.Context(), w.paths.Owner, key); err != nil {
+		t.Fatal(err)
+	}
+	s := w.ownerState(t)
+	if len(s.Keys) != 1 || s.Keys[0].Label != "laptop" || s.ReadKey == "" || s.SealKey == "" || !slices.Equal(w.keygens, []string{"laptop"}) {
+		t.Errorf("the state holds the keys %+v, a read key %q and a seal key %q after the keys %v, want the admin key, the read key and the seal key only", s.Keys, s.ReadKey, s.SealKey, w.keygens)
+	}
+	if s.Keys[0].Checked == 0 {
+		t.Error("the saved admin key was never checked, want the time of the key step's check")
+	}
+}
+
+func TestTheTerminalKeyStepRefusesKeysThatAreNotThisDevicesOwn(t *testing.T) {
+	tests := []struct {
+		name  string
+		setup func(t *testing.T, w *world) (helper *JoinHelper, s State)
+		want  error
+	}{
+		{"another account", func(t *testing.T, w *world) (*JoinHelper, State) {
+			return nil, State{Tenant: "another", CoordinatorURL: joinedAccount.URL, CoordinatorPin: joinedAccount.Pin}
+		}, errJoinAccountSet},
+		{"another device's key", func(t *testing.T, w *world) (*JoinHelper, State) {
+			w.withOtherDevicesKey(t, true)
+			return nil, w.ownerState(t)
+		}, errOtherKey},
+		{"a read key and no admin key of this device", func(t *testing.T, w *world) (*JoinHelper, State) {
+			w.saveWithReadKey(t, nil)
+			return nil, w.ownerState(t)
+		}, errOtherReadKey},
+		{"a helper that is not the key that the state holds", func(t *testing.T, w *world) (*JoinHelper, State) {
+			w.withKey(t)
+			return &JoinHelper{Keys: JoinKeys{AdminPub: w.backup.PublicKey()}}, w.ownerState(t)
+		}, errOtherKey},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld(t, "1\n", presence)
+			helper, s := tc.setup(t, w)
+			if _, _, _, err := w.terminalJoinKeys(t, helper, s); !errors.Is(err, tc.want) || len(w.keygens) != 0 || w.prompt.Len() != 0 {
+				t.Errorf("the key step = %v after the keys %v and the prompt %q, want %v and nothing made or asked", err, w.keygens, w.prompt, tc.want)
 			}
 		})
 	}

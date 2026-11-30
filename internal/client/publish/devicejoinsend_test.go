@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http/httptest"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -202,6 +203,7 @@ type joinWorld struct {
 	now    time.Time
 	paused time.Duration
 	out    bytes.Buffer
+	asked  int
 }
 
 func newJoinWorld(t *testing.T, inCall bool) *joinWorld {
@@ -510,11 +512,18 @@ func TestAJoinRefusedByTheServiceIsNoStoodJoin(t *testing.T) {
 	w := newJoinWorld(t, false)
 	w.agent.script(func(a *deviceAgent) { a.answer = refusedJoin(ownerv1.Refusal_REFUSAL_SCOPE) })
 	err := w.run(t, nil)
-	if err == nil || errors.Is(err, machine.ErrSetupWaiting) || !strings.Contains(err.Error(), "REFUSAL_SCOPE") {
-		t.Fatalf("the join = %v, want the service's refusal", err)
+	if err == nil || errors.Is(err, machine.ErrSetupWaiting) || !strings.Contains(err.Error(), "REFUSAL_SCOPE") || !strings.Contains(err.Error(), joinCancelThenRerun) {
+		t.Fatalf("the join = %v, want the service's refusal with the line that asks for a cancel and a rerun", err)
 	}
 	if rec, _ := w.record(t); rec.Stood || w.out.Len() != 0 {
 		t.Errorf("the record stood %t and the run printed %q, want neither", rec.Stood, w.out.String())
+	}
+	w.agent.script(func(a *deviceAgent) { a.cancelled = true })
+	if err := w.run(t, nil); !errors.Is(err, machine.ErrSetupWaiting) {
+		t.Fatalf("the rerun after the cancel = %v, want its end at exit 3", err)
+	}
+	if rec, _ := w.record(t); rec.End != endCancelled {
+		t.Errorf("the record's end = %q, want %q", rec.End, endCancelled)
 	}
 }
 
@@ -533,7 +542,8 @@ func TestAJoinRefusedForItsWindowReadsTheInviteAndSignsNoOther(t *testing.T) {
 				a.state = state
 			})
 			w.now = w.now.Add(6 * time.Minute)
-			if err := w.run(t, nil); !errors.Is(err, errJoinNotHeld) {
+			err := w.run(t, nil)
+			if !errors.Is(err, errJoinNotHeld) {
 				t.Fatalf("the rerun = %v, want %v", err, errJoinNotHeld)
 			}
 			if _, _, after := w.agent.snapshot(); after != gets+1 {
@@ -542,7 +552,46 @@ func TestAJoinRefusedForItsWindowReadsTheInviteAndSignsNoOther(t *testing.T) {
 			if rec, _ := w.record(t); rec.Stood || !bytes.Equal(rec.Join, first.Join) || w.adminSigns(t) != signed || w.out.Len() != 0 {
 				t.Errorf("the rerun recorded stood %t, other bytes or a signature, or printed %q, want nothing new", rec.Stood, w.out.String())
 			}
+			if err == nil || !strings.Contains(err.Error(), joinCancelThenRerun) {
+				t.Fatalf("the rerun's line = %v, want it to ask for a cancel and a rerun", err)
+			}
+			w.agent.script(func(a *deviceAgent) { a.state, a.cancelled = ownerv1.InviteState_INVITE_STATE_UNSPECIFIED, true })
+			if err := w.run(t, nil); !errors.Is(err, machine.ErrSetupWaiting) {
+				t.Fatalf("the rerun after the cancel = %v, want its end at exit 3", err)
+			}
+			if rec, _ := w.record(t); rec.End != endCancelled {
+				t.Errorf("the record's end = %q, want %q", rec.End, endCancelled)
+			}
 		})
+	}
+}
+
+func TestAnInviteApprovedBeforeTheJoinIsSentWritesNothing(t *testing.T) {
+	w := newJoinWorld(t, false)
+	w.agent.script(func(a *deviceAgent) { a.state = ownerv1.InviteState_INVITE_STATE_APPROVED })
+	if err := w.run(t, nil); err == nil || !errors.Is(err, errInviteTaken) || !strings.Contains(err.Error(), "Make a new device invite") {
+		t.Fatalf("the run = %v, want %v with the line that asks for a new invite", err, errInviteTaken)
+	}
+	if _, found := w.record(t); found {
+		t.Error("a join record exists after step 4 read an approved invite, want none")
+	}
+}
+
+func TestAJoinAtAnInviteApprovedForAnotherEndsOnceTheInviteHasExpired(t *testing.T) {
+	w := newJoinWorld(t, false)
+	if err := w.run(t, stopAt("admin_sig")); !errors.Is(err, errStopped) {
+		t.Fatalf("the run stopped after its signatures = %v, want the stop", err)
+	}
+	w.agent.script(func(a *deviceAgent) { a.state = ownerv1.InviteState_INVITE_STATE_APPROVED })
+	if err := w.run(t, nil); err == nil || !errors.Is(err, errInviteApproved) || !strings.Contains(err.Error(), joinRerunAfterExpires) {
+		t.Fatalf("the rerun = %v, want %v with the line that asks for a rerun once the invite has expired", err, errInviteApproved)
+	}
+	w.now = inviteWaitEnd(joinExpires)
+	if err := w.run(t, nil); !errors.Is(err, machine.ErrSetupWaiting) {
+		t.Fatalf("the rerun after the invite expired = %v, want its end at exit 3", err)
+	}
+	if rec, _ := w.record(t); rec.End != endExpired {
+		t.Errorf("the record's end = %q, want %q", rec.End, endExpired)
 	}
 }
 
@@ -601,17 +650,23 @@ func TestAHelperWithNoSealKeySendsAJoinWithoutOne(t *testing.T) {
 	tests := []struct {
 		name   string
 		inCall bool
+		made   bool
 		seal   string
 	}{
 		{name: "the Mac, a seal key", seal: seal},
 		{name: "the Mac, unknown command"},
 		{name: "a call, a seal key", inCall: true, seal: seal},
 		{name: "a call, unknown command", inCall: true},
+		{name: "a key file that this CLI made", made: true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newJoinWorld(t, tc.inCall)
 			switch {
+			case tc.made:
+				copyBackupFile(t, filepath.Join(w.paths.Owner, "keys", "desktop"))
+				w.atTerminal(t, "y\n3\n")
+				w.in.Owner = machine.OwnerKey{}
 			case tc.seal == "":
 			case tc.inCall:
 				answer := scriptedLine(tc.seal)
@@ -621,6 +676,13 @@ func TestAHelperWithNoSealKeySendsAJoinWithoutOne(t *testing.T) {
 			}
 			if err := w.run(t, nil); !errors.Is(err, machine.ErrSetupWaiting) {
 				t.Fatalf("the join = %v, want it to wait at exit 3", err)
+			}
+			if tc.made {
+				s, err := keys.Load(w.paths.Owner)
+				if err != nil || s.SealKey == "" {
+					t.Fatalf("the owner state holds the seal key %q (%v), want the one that the key step made", s.SealKey, err)
+				}
+				tc.seal = s.SealKey
 			}
 			_, stored, _ := w.agent.snapshot()
 			doc, err := agentdoc.DecodeDeviceJoin(stored)

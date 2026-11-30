@@ -24,6 +24,11 @@ const (
 )
 
 const (
+	forkByAnchor = "anchor"
+	forkBySigner = "signer"
+)
+
+const (
 	retryHelperAhead   = "helper-ahead"
 	retryHelperRefused = "helper-refused"
 )
@@ -43,6 +48,7 @@ type deviceJoinDoc struct {
 	Retry         *string          `json:"retry"`
 	End           *string          `json:"end"`
 	ForkAt        *uint64          `json:"fork_at"`
+	ForkBy        *string          `json:"fork_by"`
 }
 
 // deviceJoinInvite is the document's `invite`. Expires is null only for an invite key that the service refused before it
@@ -72,7 +78,7 @@ func deviceJoinDocOf(key keys.Key, rec join.DeviceJoinRecord, waiting, end strin
 		doc.WaitingFor = []string{waiting}
 	}
 	if end == endOffChain {
-		doc.ForkAt = &rec.ForkAt
+		doc.ForkAt, doc.ForkBy = &rec.ForkAt, &rec.ForkBy
 	}
 	return doc
 }

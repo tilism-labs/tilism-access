@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -41,10 +42,6 @@ func TestAnAgentRevocationThatIsNotPublishedLeavesPolicyYAMLAsTheNextPublishNeed
 			w.phonePublishes(t, func(d *policydoc.Doc) { d.Expires++ })
 			w.writePolicy(t, w.original)
 		}, "y\n", "or says how to drop it with tilism change cancel when it can't be sent", false, true, true},
-		{"a delegation lists the agent in scope.agents", func(t *testing.T, w *revokeWorld) {
-			w.original = strings.Replace(w.original, "accounts: [deploy]}", "accounts: [deploy], agents: ["+botName+"]}", 1)
-			w.writePolicy(t, w.original)
-		}, "y\n", `delegations "ci"`, true, true, false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -68,6 +65,42 @@ func TestAnAgentRevocationThatIsNotPublishedLeavesPolicyYAMLAsTheNextPublishNeed
 			}
 			if told := errors.Is(err, ErrPairWaits); told != tc.wantPending {
 				t.Errorf("the error wraps ErrPairWaits = %v, want %v, the same as whether a pair waits", told, tc.wantPending)
+			}
+		})
+	}
+}
+
+// TestAnAgentRevocationTakesTheAgentOutOfTheScopesThatNameItAndDropsTheDelegationThatItEmpties holds that a scope that only
+// the agent filled leaves with its keys, because a scope with no agent lets in every agent.
+func TestAnAgentRevocationTakesTheAgentOutOfTheScopesThatNameItAndDropsTheDelegationThatItEmpties(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name            string
+		scopeAgents     string
+		wantDelegations []string
+		wantScope       []string
+		wantLine        string
+	}{
+		{"a scope that names another agent too", botName + ", builder", []string{"ci"}, []string{"ci/builder"}, `It also takes the agent out of the scope.agents of the delegation "ci"`},
+		{"a scope that only the agent filled", botName, nil, nil, `It also drops the delegation "ci" and its keys`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w := newRevokeWorld(t)
+			botEntry := "  " + botName + ": {key: " + w.botLine + "}\n"
+			file := strings.Replace(w.original, botEntry, botEntry+"  builder: {key: "+keyLineOf(t)+"}\n", 1)
+			w.writePolicy(t, strings.Replace(file, "accounts: [deploy]}", "accounts: [deploy], agents: ["+tc.scopeAgents+"]}", 1))
+			w.answer("y")
+			if err := w.publisher().RevokeAgent(t.Context(), botName); err != nil {
+				t.Fatalf("RevokeAgent: %v", err)
+			}
+			head := w.headDoc(t)
+			if _, held := head.Agents.Get(botName); held || !slices.Equal(delegationNamesOf(head), tc.wantDelegations) || !slices.Equal(scopeEntriesOf(head), tc.wantScope) {
+				t.Errorf("the head holds the agent = %v, the delegations %v and the scope entries %v, want no agent, %v and %v", held, delegationNamesOf(head), scopeEntriesOf(head), tc.wantDelegations, tc.wantScope)
+			}
+			if want := "policy.yaml takes its grants with it.\n" + tc.wantLine; !strings.Contains(w.out.String(), want) {
+				t.Errorf("the owner was told:\n%s\nwant the edit's lead and then a line that says %q", w.out, tc.wantLine)
 			}
 		})
 	}

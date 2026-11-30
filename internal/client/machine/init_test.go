@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -248,6 +250,104 @@ func TestADoneOwnerReachesTheDeviceFormsSetup(t *testing.T) {
 	r, ctx := deviceRig(t, false, Stored{Owner: Done})
 	if err := r.m.Init(ctx, deviceArgs(false, "")); err != nil || !slices.Equal(r.calls, []Mode{deviceJoinCall}) || r.out.Len() != 0 {
 		t.Errorf("Init = %v, the setups ran %v and the output was %q, want only the device's setup", err, r.calls, r.out.String())
+	}
+}
+
+const (
+	deviceTokenText  = "a device token"
+	agentTokenText   = "an agent's token"
+	accountTokenText = "an account token"
+)
+
+func terminalJoinRig(t *testing.T, input, text string, stored Stored) (r *rig, file string) {
+	t.Helper()
+	r, _ = deviceRig(t, false, stored)
+	r.m.In = strings.NewReader(input)
+	r.m.IsAgentToken = func(text string) bool { return text == agentTokenText }
+	r.m.IsDeviceToken = func(text string) bool { return text == deviceTokenText }
+	file = filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(file, []byte(text+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return r, file
+}
+
+func TestInitWithADeviceTokenRoutesToTheDeviceJoin(t *testing.T) {
+	tests := []struct {
+		name    string
+		token   string
+		stored  Stored
+		want    []Mode
+		wantErr string
+	}{
+		{"a device token", deviceTokenText, nil, []Mode{deviceJoinCall}, ""},
+		{"a device token on a done owner", deviceTokenText, Stored{Owner: Done}, []Mode{deviceJoinCall}, ""},
+		{"an agent's token", agentTokenText, nil, []Mode{Agent}, ""},
+		{"an account token", accountTokenText, nil, nil, "init can't tell which mode this token is for"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			r, file := terminalJoinRig(t, "", tc.token, tc.stored)
+			err := r.m.Init(t.Context(), []string{"--token-file", file})
+			if (tc.wantErr == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), tc.wantErr)) || !slices.Equal(r.calls, tc.want) {
+				t.Fatalf("Init = %v and the setups ran %v, want %q and %v", err, r.calls, tc.wantErr, tc.want)
+			}
+			if tc.token != deviceTokenText {
+				return
+			}
+			in := r.inputs[0]
+			got, err := in.Token()
+			if err != nil || got != deviceTokenText || in.DeviceJoin == nil || !in.DeviceJoin.Terminal() || in.DeviceJoin.WaitS != TerminalWaitS ||
+				in.Confirmed.Given() || in.JSON {
+				t.Errorf("the device join was given the token %q (%v) and %+v, want the token as classified, no FILE, no confirmed account and no --json", got, err, in)
+			}
+		})
+	}
+}
+
+func TestADeviceTokenOnStdinIsRefused(t *testing.T) {
+	r, _ := terminalJoinRig(t, deviceTokenText+"\n", deviceTokenText, nil)
+	err := r.m.Init(t.Context(), []string{"--token-file", "-"})
+	if err == nil || !errors.Is(err, ErrUsage) || !strings.Contains(err.Error(), "can't come from stdin") || len(r.calls) != 0 {
+		t.Fatalf("Init = %v and the setups ran %v, want a usage error that the token can't come from stdin and no setup", err, r.calls)
+	}
+	if stored, err := r.m.Stored(); err != nil || len(stored) != 0 {
+		t.Errorf("the stored modes are %v (%v) after a refusal, want none", stored, err)
+	}
+}
+
+func TestTheHelperOfADeviceJoinIsTakenOnlyWithADeviceToken(t *testing.T) {
+	helper := []string{"--signer-cmd", "S", "--pub", "F"}
+	fromFile := func(file string) []string { return []string{"--token-file", file} }
+	tests := []struct {
+		name   string
+		token  string
+		source func(file string) []string
+		extra  []string
+		want   OwnerKey
+		prompt bool
+	}{
+		{"a device token in FILE with its helper", deviceTokenText, fromFile, helper, OwnerKey{SignerCmd: "S", Pub: "F"}, false},
+		{"a typed token with its helper", deviceTokenText, func(string) []string { return []string{"--token"} }, helper, OwnerKey{SignerCmd: "S", Pub: "F"}, true},
+		{"a FILE that is missing", deviceTokenText, func(file string) []string { return fromFile(file + ".missing") }, helper, OwnerKey{}, false},
+		{"an agent's token in FILE with a helper", agentTokenText, fromFile, helper, OwnerKey{}, false},
+		{"a helper with no --pub", deviceTokenText, fromFile, helper[:2], OwnerKey{}, false},
+		{"a helper with a read key's helper", deviceTokenText, fromFile, append(slices.Clone(helper), "--read-signer-cmd", "R"), OwnerKey{}, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			r, file := terminalJoinRig(t, "", tc.token, nil)
+			err := r.m.Init(t.Context(), append(tc.source(file), tc.extra...))
+			if tc.want == (OwnerKey{}) {
+				if !errors.Is(err, ErrUsage) || len(r.calls) != 0 {
+					t.Errorf("Init = %v and the setups ran %v, want a usage error and no setup", err, r.calls)
+				}
+				return
+			}
+			if err != nil || !slices.Equal(r.calls, []Mode{deviceJoinCall}) || r.inputs[0].Owner != tc.want || r.inputs[0].TokenPrompt != tc.prompt {
+				t.Errorf("Init = %v and the setups %v were given %+v, want the device join alone with the helper %+v and TokenPrompt %t", err, r.calls, r.inputs, tc.want, tc.prompt)
+			}
+		})
 	}
 }
 

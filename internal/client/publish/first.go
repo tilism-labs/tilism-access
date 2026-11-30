@@ -274,7 +274,7 @@ func laterState(s keys.State) (later bool, err error) {
 		return true, nil
 	case s.Published || s.Head != nil:
 		return false, errors.New("this device records a published policy with no head, or a head with no published policy, which it can't follow, and no command repairs that yet")
-	case !s.NewAccount && s.Tenant != "":
+	case s.JoinsAnAccount():
 		return false, errJoinUnfinished
 	case !s.NewAccount:
 		return false, keys.ErrNoAccount

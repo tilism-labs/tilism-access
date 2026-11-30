@@ -40,8 +40,8 @@ func TestTheDeviceJoinRecordReadsBackWhatWasWrittenAndNothingBefore(t *testing.T
 		t.Fatalf("ReadDeviceJoin with no record = found %v, %v, want not found", found, err)
 	}
 	rec := fullDeviceJoinRecord()
-	for _, end := range []string{"", "off-chain"} {
-		rec.End = end
+	for _, end := range [][2]string{{"", ""}, {"off-chain", "signer"}} {
+		rec.End, rec.ForkBy = end[0], end[1]
 		if err := WriteDeviceJoin(owner, rec); err != nil {
 			t.Fatal(err)
 		}
@@ -49,7 +49,7 @@ func TestTheDeviceJoinRecordReadsBackWhatWasWrittenAndNothingBefore(t *testing.T
 		want.V = recordVersion
 		got, found, err := ReadDeviceJoin(owner)
 		if err != nil || !found || !bytes.Equal(mustJSON(t, got), mustJSON(t, want)) {
-			t.Fatalf("ReadDeviceJoin after a write with the end %q = %+v, %v, %v, want %+v", end, got, found, err, want)
+			t.Fatalf("ReadDeviceJoin after a write with the end %q by %q = %+v, %v, %v, want %+v", end[0], end[1], got, found, err, want)
 		}
 	}
 }
@@ -76,6 +76,7 @@ func TestDeviceJoinRecordRefusesAWordItsStepsNeverWrite(t *testing.T) {
 		// after the row and the refusal prints its path.
 		{"an approver that is no account name", func(r *DeviceJoinRecord) { r.Approver = "Laptop!" }, "holds an approver"},
 		{"an end that is no word of rule 9", func(r *DeviceJoinRecord) { r.End = "joinedx" }, "holds an end"},
+		{"an off-chain end that says no side", func(r *DeviceJoinRecord) { r.End = "off-chain" }, "holds a fork_by"},
 		{"an invite ID of 31 digits", func(r *DeviceJoinRecord) { r.InviteID = recordInviteID[:31] }, "holds an invite_id"},
 		{"a nonce of 31 bytes", func(r *DeviceJoinRecord) { r.Nonce = r.Nonce[:agentdoc.NonceSize-1] }, "holds a nonce"},
 		{"a label that is no account name", func(r *DeviceJoinRecord) { r.Label = "Desktop!" }, "holds a label"},
@@ -160,7 +161,7 @@ func TestTheDeviceJoinRecordHoldsNoWordOfTheTokenButItsAccountAndID(t *testing.T
 	}
 	slices.Sort(got)
 	want := []string{"admin_sig", "anchor_hash", "anchor_version", "approver", "done_hash", "done_version", "end", "expires", "fork_at",
-		"invite_id", "invite_sig", "join", "keylist_sig", "label", "nonce", "pin", "signer_follows", "stale", "stood", "tenant", "url", "v"}
+		"fork_by", "invite_id", "invite_sig", "join", "keylist_sig", "label", "nonce", "pin", "signer_follows", "stale", "stood", "tenant", "url", "v"}
 	if !slices.Equal(got, want) {
 		t.Errorf("the keys are %v, want %v", got, want)
 	}

@@ -1117,8 +1117,10 @@ program that shows it and hands the anchor flags to the operator. The app's sign
 FILE` holds its public line. `--read-signer-cmd CMD2` is the helper of this device's read key, as CMD is the admin key's.
 The form requires it with `--signer-cmd` and takes it only with it, so a run without it is refused, a rerun included, and
 the app passes both in every run. A state that already holds another read key, a sealed one that a setup before
-`--read-signer-cmd` made included, refuses the flag, because a setup never replaces a device's read key, and that setup
-starts again in a new state directory (`tilism --state DIR`). tilism pins CMD2's answer to `pub` as this device's read key,
+`--read-signer-cmd` made included, refuses the flag, because a setup never replaces a device's read key. The refusal of an
+owner whose setup is started says to use another state directory (`tilism --state DIR`). A done owner is refused before the
+state is read, because its mode mark stays beside the default owner directory whatever `--state` names, so its refusal starts
+with `tilism mode remove owner`, which leaves the owner files where they are, and then another state directory. tilism pins CMD2's answer to `pub` as this device's read key,
 as it pins CMD's as the admin key, from the first answer, as a signer configuration with no pin does (spec/signer.md,
 "Calling the helper"). It runs CMD2 without `--presence`, so a CMD2 whose `sign` could ask the owner for anything fails
 its `pub` (spec/signer.md, "`pub` and the storage"), and the setup is refused with the helper's reason before any key
@@ -1197,6 +1199,27 @@ NEW1 and NEW2:
 }
 ```
 
+`--drop-account`, added to this form in place of the 2 `--recovery-pub`, drops the account of a device whose first publish is
+refused for good, so that the owner can take the token of a new tenant. That is the case of a tenant that the operator made
+from the old line after a swap: once the app's Start over has run `tilism change cancel` and the helper's
+`forget-first-publish`, tilism keeps no change and stores no head, and the account that the state records is the old
+tenant's. Its form is `tilism init owner --signer-cmd CMD --read-signer-cmd CMD2 --label LABEL --pub FILE --drop-account
+--json`, with the owner key and LABEL that the state holds, which the run holds to the state's as the key step holds them, so
+another key or label is refused with the key step's line. It runs under tilism's owner lock, over a setup that is done
+too. It refuses at exit 1, with 1 `tilism:` line and nothing written, a state that stores a head, whose line says that the
+account is live, a state whose account a device join recorded, whose line names `tilism init --device-token-file`, a state
+that keeps a change, whose line names `tilism change cancel`, a state that holds no owner key, and a state that holds no
+recovery key, which gives no `anchor_flags`. A recovery needs no line of its own, because it writes its first state with a
+head. Otherwise it drops the account that the account step recorded, its tenant, URL and pin and the mark that this device made
+it, in 1 write of state.json, and then clears the owner setup's done mark in the mode file, so that a stop between the 2
+leaves a state that a rerun finishes. The owner key, the read key, the seal key and the recovery pair stay. It runs no
+helper, so it asks neither CMD nor CMD2 for `pub`, and it asks no passphrase. It prints the key step's document of the state,
+with `recovery` null and `waiting_for` `["account-token"]`, at exit 3, and its `anchor_flags` name the pair that the state
+holds, which is the line that the operator makes the new tenant from. A rerun on a state that holds the owner key and
+records no account, such as one after a drop that the app quit after, writes nothing to state.json and prints the same
+document at exit 3, which the app relies on. `--drop-account` with `--replace-recovery-keys`, `--recovery-pub` or a token
+exits 2.
+
 The document, from a device whose key `mac` is held in the Secure Enclave, with the app's 2 recovery key files:
 
 ```json
@@ -1219,7 +1242,7 @@ The rules, each of which holds for version 1:
 2. Every key is always present, and `waiting_for` is `[]` when nothing is waited for.
 3. `pub` is the key line in its 1 spelling, and `storage` is what the signer helper declared: `software`, `sk` or `se`. `anchor_flags` is exactly the line that the text form of the command prints, the flags of `tlmaccess-coordinator tenant create` that name the anchor, each key quoted for a POSIX shell: 1 `--anchor-key` for each admin key, 1 `--anchor-recovery-key` for each recovery key that the state holds, in the order that they were made, 1 `--anchor-read-key` for this device's read key (the public key line that signs the first publish's call token, and that `policydoc.CheckAnchorReadKeys` accepts), which is CMD2's `ecdsa-sha2-nistp256` line, and `--anchor-threshold`. The read key's flag and the recovery keys' flag were added within version 1, which holds because a reader passes the line on whole, as the app does, and never reads a flag out of it. An anchor that `policydoc.CheckAnchorReadKeys` refuses, and a state with no recovery key, whose anchor a coordinator refuses from v0.2 (spec/proto.md), are failures of rule 5, with no document. `recovery` is the handoff of spec/recoverykey.md ("What the owner's tool hands the writer"): the account's `tenant`, `coordinator_url` and `coordinator_pin`, spelled as spec/policydoc.md spells the policy's tenant and its services object, which the app keeps beside each recovery key file because a recovery needs them before the device holds a head. It is null while the device records no account, which is every run that waits for `account-token`. It was added within version 1.
 4. `waiting_for` holds values from `device-key`, `account-token` and `backup-key`, in that order, and a reader treats a value that it doesn't know as still waiting. `backup-key` is the 2 recovery keys, under the name that version 1 gave the backup key that they replace. This command saves them with the owner key, so its document never holds `backup-key`.
-5. Exit 3, which is a setup that waits, prints the document. Exit 75 prints nothing on stdout and the lock's `tilism:` line on stderr, and means that another tilism command holds the lock and that nothing was done, so the app tries again. Any other non-zero exit prints nothing on stdout and 1 `tilism:` line on stderr. The same key under the same label, with the same 2 recovery keys and the same read key, again is exit 3 with the same document, and any other key on the device is refused, other recovery keys and another key of CMD2 included, except that `--replace-recovery-keys` replaces the recovery keys while the state waits for the account token. Without that flag, a run with other recovery keys is refused even then, so that a stale path in the app never replaces the pair. `--read-signer-cmd` without `--signer-cmd` and `--signer-cmd` without `--read-signer-cmd`, a rerun included, are refused, and so is a `--read-signer-cmd` whose key is not the read key that the state holds, a sealed read key of an earlier setup included, so that a setup never replaces a device's read key. A CMD2 that answers the key of the owner key or of a recovery key is refused before any key signs, and so is a CMD2 whose `pub` fails, which is how a helper whose `sign` could ask the owner for anything refuses (spec/signer.md, "`pub` and the storage"). Once the account token is imported the setup is done, and the key step's flags are exit 2 (the swap, above).
+5. Exit 3, which is a setup that waits, prints the document. Exit 75 prints nothing on stdout and the lock's `tilism:` line on stderr, and means that another tilism command holds the lock and that nothing was done, so the app tries again. Any other non-zero exit prints nothing on stdout and 1 `tilism:` line on stderr. The same key under the same label, with the same 2 recovery keys and the same read key, again is exit 3 with the same document, and any other key on the device is refused, other recovery keys and another key of CMD2 included, except that `--replace-recovery-keys` replaces the recovery keys while the state waits for the account token. Without that flag, a run with other recovery keys is refused even then, so that a stale path in the app never replaces the pair. `--read-signer-cmd` without `--signer-cmd` and `--signer-cmd` without `--read-signer-cmd`, a rerun included, are refused, and so is a `--read-signer-cmd` whose key is not the read key that the state holds, a sealed read key of an earlier setup included, so that a setup never replaces a device's read key. A CMD2 that answers the key of the owner key or of a recovery key is refused before any key signs, and so is a CMD2 whose `pub` fails, which is how a helper whose `sign` could ask the owner for anything refuses (spec/signer.md, "`pub` and the storage"). Once the account token is imported the setup is done, and the key step's flags are exit 2 (the swap, above), except with `--drop-account`. `--drop-account` is exit 3 with the document on a state that holds this owner key under LABEL and a recovery key, records no account or the one that its own account step recorded, stores no head and keeps no change, exit 1 on any other state, and exit 2 with `--replace-recovery-keys`, `--recovery-pub` or a token (the drop, above).
 6. It never holds a token, a passphrase or a private key. The read key that it holds is the public line in `anchor_flags` and never the key itself.
 7. The example in this section is real output, because a test of the CLI compares it to what `init owner --json` prints. Its `--anchor-read-key` is CMD2's `ecdsa-sha2-nistp256` line, which is the same in every run, so the test compares the whole document. The swap's example is of a build that has `--replace-recovery-keys` too, and it is fenced without `json` until the build of `--replace-recovery-keys` (#1126), whose test compares it the same way.
 
@@ -1684,8 +1707,23 @@ before them, and a step that refuses ends the run with nothing on stdout.
    form's, with the account of the 3 `--confirm-*` flags, the invite of the token's `INVITE_ID`, and a verified head that
    holds this device's keys. The run then prints the document of exit 0 again, from the state, and ends. It runs no signer,
    calls no service and signs nothing. A state that records the end `off-chain` prints that document again in the same way.
-   Any other owner state is refused, the state of another invite, a device that has an owner key already and a state that
-   holds a sealed read key included, so that a run never replaces a device's keys.
+   A token of another invite replaces the record of a join that ended without joining, which is the `end` `cancelled`,
+   `expired` or `reveal-refused`, or `off-chain` with `fork_by` `"anchor"`, which takes a new invite with the same keys once
+   the revoke of those keys has landed, because the approver refuses a second join while the head still holds them (rule 9).
+   The run then goes on as a run with no record of this join and keeps the device's keys, and step 5 writes the new record
+   over the old one, so that a run that ends or stops before that write leaves the old record as it was. The new invite's
+   `label` has to be the label of the admin key that the state holds, because a join that ended `expired` with `join_sent`
+   true may have that key in the owner's policy under that label already, so step 4 refuses another label with a line that
+   names the state's, and writes nothing. A token of another account than the state records is refused when step 3 pins the
+   keys, with a line that names the recorded account, because the state's account came from the earlier token. A record with
+   no `end` is a join that still waits, and it is refused, so that a second token never cuts across a live join. A record
+   that ended `joined` is refused, and so is an `off-chain` end with `fork_by` `"signer"`, whose signer keeps the baseline
+   that its `follow` took from the anchor, which its `forget-first-publish` never forgets (spec/signer.md,
+   "`forget-first-publish`", step 1), so that key can't join again. Its line says that `tilism key revoke LABEL` on another
+   of the owner's devices removes the device's keys, and that the device joins again only with a new admin key, which holds
+   no baseline. Each of these refusals writes nothing, so the old record and its `fork_by` stay. Any other owner state is
+   refused, a device that has an owner key already and a state that holds a sealed read key included, so that a run never
+   replaces a device's keys.
 3. The anchor (pairing.md, step 1). It loads the signer and pins its key before the signer first signs: to the line of
    `--pub`, or in a call to the answer of `--key admin pub`. Outside a call it pins CMD2's key from its first answer to
    `pub`, as the key step's form does. It then asks `follow` and takes the path that the answer gives,
@@ -1764,14 +1802,22 @@ A run that stops goes on from where it stopped when the app runs it again with t
 step reads what the last one recorded, and the done check of step 2 comes first, so a join that is done prints the document
 of exit 0 again and signs and sends nothing. A stop before step 5 has written at most the owner mode's mark, from which a
 rerun starts as from nothing. A stop after the join's bytes are recorded and before both its signatures are signs the same
-bytes again, and a stop after that and before the join stood sends them. A rerun whose recorded join the service refuses
-with `REFUSAL_WINDOW`, because the run that recorded it was more than 300 seconds ago, reads `GetInvite`, and an invite
-that is still open ends the run at exit 1 with a `tilism:` line that says to make a new invite on the inviting device, so
-the run records nothing new and never signs a new join. So does an invite that reads `INVITE_STATE_JOINED` when no run
-recorded that the join stood, because the service refuses the window before it compares the bytes, and this device can't
-read the stored join before step 7. Once the record holds both of the join's signatures, every end has `join_sent`
-true unless a send of them was answered `REFUSAL_STALE`, because a run may have sent them and stopped before it recorded that
-the join stood (rule 4). A rerun after the join stood never signs a new
+bytes again, and a stop after that and before the join stood sends them. A rerun whose recorded join the service refuses with
+`REFUSAL_WINDOW`, because the run that recorded it was more than 300 seconds ago, reads `GetInvite`, and an invite that is
+still open ends the run at exit 1 with a `tilism:` line, so the run records nothing new and never signs a new join. So does
+an invite that reads `INVITE_STATE_JOINED` when no run recorded that the join stood, because the service refuses the window
+before it compares the bytes, and this device can't read the stored join before step 7. The line says to cancel the invite on
+the inviting device and run the same command once more, which ends the join `cancelled`, so that a new invite's token then
+replaces its record by step 2. A join that the service refuses for another reason, such as `REFUSAL_SCOPE`, ends the run at
+exit 1 with the same line, because every rerun meets that refusal while the invite is open. After a cancel, the service
+refuses the invite key for `JoinInvite` before it reads the join, so the rerun reads `GetInvite` instead, and that read
+ends the join `cancelled`. An invite that reads `INVITE_STATE_APPROVED` while no join of this device stood was approved
+for another join, and it ends the run at exit 1 too. A cancel no longer moves it (spec/proto.md, `CancelInvite`), so its line
+says to run the same command again once the invite has expired, which ends the join `expired`. When step 4 reads that state
+before any join of this device was recorded, the run writes no record and its line asks for a new invite, whose token joins at
+once. Once the record holds both of
+the join's signatures, every end has `join_sent` true unless a send of them was answered `REFUSAL_STALE`, because a run may
+have sent them and stopped before it recorded that the join stood (rule 4). A rerun after the join stood never signs a new
 join. While the invite key works, it resends the recorded bytes, which the service answers as a duplicate, and goes on at
 step 6, or at step 7 when the invite reads `INVITE_STATE_APPROVED`, with the reveal that it recorded, so the code is the same
 on every run. Once the invite key no longer works, it runs step 7 alone from the anchor, and the device is joined when a
@@ -1817,7 +1863,8 @@ has revealed for yet:
   "waiting_for": ["reveal"],
   "retry": null,
   "end": null,
-  "fork_at": null
+  "fork_at": null,
+  "fork_by": null
 }
 ```
 
@@ -1830,7 +1877,7 @@ The document once `laptop` has revealed, with the code that this device shows:
   "account": {"tenant": "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77", "url": "https://coordinator.example.test", "pin": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
   "invite": {"id": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f", "expires": "2023-11-14T22:28:20Z"},
   "join_sent": true, "signer_follows": true, "approver": "laptop", "code": "PDD2-6SCP",
-  "waiting_for": ["code"], "retry": null, "end": null, "fork_at": null
+  "waiting_for": ["code"], "retry": null, "end": null, "fork_at": null, "fork_by": null
 }
 ```
 
@@ -1844,7 +1891,7 @@ has verified a head that holds them:
   "account": {"tenant": "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77", "url": "https://coordinator.example.test", "pin": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
   "invite": {"id": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f", "expires": "2023-11-14T22:28:20Z"},
   "join_sent": true, "signer_follows": true, "approver": "laptop", "code": null,
-  "waiting_for": ["publish"], "retry": null, "end": null, "fork_at": null
+  "waiting_for": ["publish"], "retry": null, "end": null, "fork_at": null, "fork_by": null
 }
 ```
 
@@ -1857,7 +1904,7 @@ The document of a run that met a signature of the chain that it could not check 
   "account": {"tenant": "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77", "url": "https://coordinator.example.test", "pin": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
   "invite": {"id": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f", "expires": "2023-11-14T22:28:20Z"},
   "join_sent": true, "signer_follows": true, "approver": "laptop", "code": null,
-  "waiting_for": ["follow"], "retry": "cannot-verify", "end": null, "fork_at": null
+  "waiting_for": ["follow"], "retry": "cannot-verify", "end": null, "fork_at": null, "fork_by": null
 }
 ```
 
@@ -1870,7 +1917,7 @@ The document of a join that is done:
   "account": {"tenant": "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77", "url": "https://coordinator.example.test", "pin": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
   "invite": {"id": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f", "expires": "2023-11-14T22:28:20Z"},
   "join_sent": true, "signer_follows": true, "approver": "laptop", "code": null,
-  "waiting_for": [], "retry": null, "end": "joined", "fork_at": null
+  "waiting_for": [], "retry": null, "end": "joined", "fork_at": null, "fork_by": null
 }
 ```
 
@@ -1883,7 +1930,7 @@ The document of an invite that `laptop` cancelled after the 3rd code that differ
   "account": {"tenant": "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77", "url": "https://coordinator.example.test", "pin": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
   "invite": {"id": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f", "expires": "2023-11-14T22:28:20Z"},
   "join_sent": true, "signer_follows": true, "approver": "laptop", "code": null,
-  "waiting_for": [], "retry": null, "end": "cancelled", "fork_at": null
+  "waiting_for": [], "retry": null, "end": "cancelled", "fork_at": null, "fork_by": null
 }
 ```
 
@@ -1896,7 +1943,7 @@ The document of a join whose first reveal did not meet the `commit` of the devic
   "account": {"tenant": "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77", "url": "https://coordinator.example.test", "pin": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
   "invite": {"id": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f", "expires": "2023-11-14T22:28:20Z"},
   "join_sent": true, "signer_follows": true, "approver": null, "code": null,
-  "waiting_for": [], "retry": null, "end": "reveal-refused", "fork_at": null
+  "waiting_for": [], "retry": null, "end": "reveal-refused", "fork_at": null, "fork_by": null
 }
 ```
 
@@ -1909,7 +1956,7 @@ The document of an invite whose wait ended before a head held the device's keys:
   "account": {"tenant": "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77", "url": "https://coordinator.example.test", "pin": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
   "invite": {"id": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f", "expires": "2023-11-14T22:28:20Z"},
   "join_sent": true, "signer_follows": true, "approver": "laptop", "code": null,
-  "waiting_for": [], "retry": null, "end": "expired", "fork_at": null
+  "waiting_for": [], "retry": null, "end": "expired", "fork_at": null, "fork_by": null
 }
 ```
 
@@ -1922,21 +1969,21 @@ The document of a join whose signer refused version 8 of the chain, which this d
   "account": {"tenant": "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77", "url": "https://coordinator.example.test", "pin": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
   "invite": {"id": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f", "expires": "2023-11-14T22:28:20Z"},
   "join_sent": true, "signer_follows": true, "approver": "laptop", "code": null,
-  "waiting_for": [], "retry": null, "end": "off-chain", "fork_at": 8
+  "waiting_for": [], "retry": null, "end": "off-chain", "fork_at": 8, "fork_by": "signer"
 }
 ```
 
 The rules, each of which holds for version 1:
 
 1. `v` is 1, any change to a key, a type or a meaning of version 1 is version 2, and a reader refuses a `v` that it doesn't know.
-2. Every key is always present, `waiting_for` is `[]` when nothing is waited for, and `approver`, `code`, `retry`, `end` and `fork_at` are null when rule 6, 7, 8 or 9 gives them no value.
-3. `key` is the device's admin key as the key step's document spells it: `label` is the invite's `label`, an account name (spec/policydoc.md, "Grammars"), so a plain JSON string, `pub` is the key line in its 1 spelling, and `storage` is what the signer declared, `software`, `sk` or `se`, which is the join's `kind`. `account` is the account that the device recorded, as the account token's document spells it (that section's rule 3), which is the token's and the 3 `--confirm-*` flags'. `invite` holds the invite's `id`, the token's `INVITE_ID` in 32 lower-case hexadecimal digits, and its `expires`, in RFC 3339 and UTC to the second.
+2. Every key is always present, `waiting_for` is `[]` when nothing is waited for, `invite.expires` is null when rule 3 gives it no value, and `approver`, `code`, `retry`, `end`, `fork_at` and `fork_by` are null when rule 6, 7, 8 or 9 gives them no value.
+3. `key` is the device's admin key as the key step's document spells it: `label` is the invite's `label`, an account name (spec/policydoc.md, "Grammars"), so a plain JSON string, `pub` is the key line in its 1 spelling, and `storage` is what the signer declared, `software`, `sk` or `se`, which is the join's `kind`. `account` is the account that the device recorded, as the account token's document spells it (that section's rule 3), which is the token's and the 3 `--confirm-*` flags'. `invite` holds the invite's `id`, the token's `INVITE_ID` in 32 lower-case hexadecimal digits, and its `expires`, in RFC 3339 and UTC to the second. `expires` is null when the run has no expiry to name, which is the end `expired` of an invite key that the service refused at step 4 before it served the invite.
 4. `join_sent` is true when a run recorded that this device's join stood, or when the record holds both of its signatures and no answer of the service showed that those bytes are not the stored join, as `REFUSAL_STALE` does (spec/proto.md, "The `JoinInviteRequest` message"), because a send may have stood with its answer lost.
 5. `signer_follows` is false when the signer answered `unknown command` to `follow` or to `read-token`, so that the key signs no publish with this helper, and true otherwise, which is a signer that holds this token's anchor or the baseline that it took from it.
 6. `approver` is the device whose reveal the run took, the reveal's `device`, which is an account name and so a plain JSON string, and on which the owner types the code. It is null before a reveal is taken, and then stays set in every later document.
 7. `code` is the pairing code as pairing.md's "The code" has the joiner show it: its first 4 characters, a hyphen and its last 4, from Crockford's base32 in upper case, as `PDD2-6SCP`. It is set only while `waiting_for` holds `code`, and null in every other document.
 8. `waiting_for` holds at most 1 value, and a reader treats a value that it doesn't know as still waiting, and from the build of #764 on the app then calls again only when the owner asks, as for a `retry` word that waits for the owner. `reveal` is a join that stood and that no device of the invite's seal has revealed for. `code` is a code that this device shows, which the owner types on `approver`, and `waiting_for` stays `code` after the code matched until the publish lands, because the invite reads approved only once the service's head holds the device's keys (step 7). `publish` is an invite that reads approved while this device has verified no head that holds its keys, which is the run's walk of the chain from the anchor to that head, and a document shows it only when `--wait-s` runs out during that walk. `follow` is a refusal of the chain at step 7 that a rerun can retry, and `retry` then says which, with its reason in the `tilism:` line on stderr. `service` is the service's fault, which can clear without the owner, and the run prints it after its bound: a fetch of the walk after the anchor that fails, a later version that fails its checks against the one before it, its signatures included, a document that the service served again that is not on the chain that this device verified, another document at the anchor's version signed by any keys, because this device holds only the anchor's hash, or an anchor whose signatures don't verify or don't meet its quorum, which the hash does not cover. `cannot-verify` is a signature that this device or the signer could not check to a verdict, which can clear without the owner, and the run prints it after its bound. `helper-ahead` is a signer whose baseline is above the head that this device followed, which waits for the owner, and the run prints it at once. `helper-refused` is any other refusal of the signer's `follow`, one that names no fork at a version that this device verified included, which waits for the owner, and the run prints it at once. `retry` is null unless `waiting_for` holds `follow`, and a reader treats a word that it doesn't know as `helper-refused`.
-9. `end` is null while the join waits. `joined` is a join that is done, the only document of exit 0. `cancelled` is an invite that reads `INVITE_STATE_CANCELLED`, which the approver does on the 3rd code that differs and the owner can do on the inviting device, and `expired` an invite whose wait has ended, at `expires` plus 30 seconds on this device's clock or when `GetInvite` refuses the invite key (step 4), each with no verified head that holds the device's keys. With `join_sent` true, the app says that the join did not complete, that running the same command again with the same token finishes the join once this device verifies a head that holds the device's keys, and that `tilism key revoke LABEL` on another of the owner's devices removes them, with LABEL the `label` of `key`. That head can come from a later publish, or be the service's head already, because step 7 reports a refusal of the walk that could be retried as `expired` once the wait has ended. The run then prints that refusal's reason in 1 `tilism:` line on stderr beside the document, which the app shows, and when the reason is the signer's, as for `helper-ahead` and `helper-refused`, the app says that the owner deals with what it names before running the command again. With `join_sent` false, no join of this device stood, and the app says that the owner makes a new invite. `reveal-refused` is a reveal that step 6 refused with `Commit`, with `approver` and `code` null, and the app says that the invite can't complete, tells the owner to cancel it on the inviting device and invite again, and calls no more. `off-chain` is a device that is not on the owner's chain, by step 7, and `fork_at` is then the version at which the 2 chains part: the version that the signer named for a fork, and otherwise the anchor's version. The app says so, offers no retry, and says that `tilism key revoke LABEL` on another of the owner's devices removes the device's keys and that a new device invite joins it again with a new admin key, because the old key's signer keeps the baseline that it took. Every `end` is final, and a reader takes an `end` that it doesn't know as final, shows it as an end with no retry and calls no more.
+9. `end` is null while the join waits. `joined` is a join that is done, the only document of exit 0. `cancelled` is an invite that reads `INVITE_STATE_CANCELLED`, which the approver does on the 3rd code that differs and the owner can do on the inviting device, and `expired` an invite whose wait has ended, at `expires` plus 30 seconds on this device's clock or when `GetInvite` refuses the invite key (step 4), each with no verified head that holds the device's keys. With `join_sent` true, the app says that the join did not complete, that running the same command again with the same token finishes the join once this device verifies a head that holds the device's keys, and that `tilism key revoke LABEL` on another of the owner's devices removes them, with LABEL the `label` of `key`. That head can come from a later publish, or be the service's head already, because step 7 reports a refusal of the walk that could be retried as `expired` once the wait has ended. The run then prints that refusal's reason in 1 `tilism:` line on stderr beside the document, which the app shows, and when the reason is the signer's, as for `helper-ahead` and `helper-refused`, the app says that the owner deals with what it names before running the command again. With `join_sent` false, no join of this device stood, and the app says that the owner makes a new invite. `reveal-refused` is a reveal that step 6 refused with `Commit`, with `approver` and `code` null, and the app says that the invite can't complete, tells the owner to cancel it on the inviting device and invite again, and calls no more. A new invite after any of these 3 ends has the same `label`, and its token replaces this join and keeps the device's keys (step 2). `off-chain` is a device that is not on the owner's chain, by step 7, and `fork_at` is then the version at which the 2 chains part: the version that the signer named for a fork, and otherwise the anchor's version. `fork_by` is the side that showed it, `"anchor"` when the document that carries the anchor's hash failed a check of its own bytes, and `"signer"` when the signer refused the chain, and it is null for every other `end`. The app says so and offers no retry. For `"anchor"` it says that `tilism key revoke LABEL` on another of the owner's devices removes the device's keys, and once that revoke has landed it offers a new invite with the same `label`, whose token replaces this join and keeps the device's keys (step 2), because the signer takes no baseline before a verified head and the approver refuses a second join while the head still holds the keys. For `"signer"` it says that `tilism key revoke LABEL` on another of the owner's devices removes the device's keys and that the device joins again only with a new admin key, which holds no baseline, because the old key's signer keeps the baseline that it took from the anchor, which no `forget-first-publish` clears, so a new token for that key is refused at step 2 and writes nothing. Every `end` is final, and a reader takes an `end` that it doesn't know as final, shows it as an end with no retry and calls no more.
 10. Exit 0, which is a join that is done, and exit 3, which is a join that is not, print the document, and the app reads `waiting_for` and `end` to know which, so it needs no exit for each. Beside a document of `follow`, and of `expired` after a refusal of the walk, stderr holds 1 `tilism:` line with the refusal's reason (step 7). A call's answer carries stderr in its `stderr`, which may be cut and says so (cmd/tilism/call.go), and the Mac app reads the process's stderr. Exit 75 prints nothing on stdout and the lock's `tilism:` line on stderr, and means that another tilism command held the lock and that nothing was done, so the app runs the same command again. Any other exit prints nothing on stdout and 1 `tilism:` line on stderr, and a rerun with the same flags and FILE goes on from where it stopped, except after a refusal of the flags, FILE, the account, the signer's answer to `follow`, the state or a final refusal of the key list by the coordination service, which repeat until what they name changes. So the app shows the line and runs the command again only when the owner asks. A signer's refusal of the join (`refusing to sign this join`) or of its approval is one of those other exits, and nothing is sent after it. With `--json` stdout holds the document alone, and the sentences of the terminal's form are not printed.
 11. It never holds the token or a word of it other than its account, its `INVITE_ID` and its label, a passphrase or a private key. `pub` is the public line of the admin key, and the read key and the seal key are not in it. The only code in it is the pairing code that this device shows, and never one that the owner types into this device or the approver's own. The app shows that code on this device's screen alone, and never puts it in a push or a log (spec/pairing.md, "The rules of every flow"), so it logs no stdout of the call.
 12. The examples in this section are real output, because a test of the CLI compares each to what `init --device-token-file --json` prints, from the build of this form on (#764).

@@ -130,7 +130,7 @@ type sealedKind struct {
 }
 
 func readKeyKind() sealedKind {
-	return sealedKind{"read key", plainReadKeyAdvice, parseEd25519Key, newEd25519Key}
+	return sealedKind{"read key", plainReadKeyAdvice(), parseEd25519Key, newEd25519Key}
 }
 
 func loginKeyKind() sealedKind {

@@ -5,9 +5,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 
@@ -17,6 +19,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
 	"github.com/tilism-labs/tilism-access/internal/signer"
 	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
+	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
 )
 
 const (
@@ -144,9 +147,12 @@ func testKey(t *testing.T, label string) ssh.PublicKey {
 	return pub
 }
 
-func (r *joinRig) writeRecord(t *testing.T, inviteID string) {
+func (r *joinRig) writeRecord(t *testing.T, inviteID string, edits ...func(*join.DeviceJoinRecord)) {
 	t.Helper()
 	rec := join.DeviceJoinRecord{Tenant: tenant, URL: joinURL, Pin: joinPin, InviteID: inviteID, Label: "desktop", AnchorVersion: 7, AnchorHash: joinAnchorHash, SignerFollows: true}
+	for _, edit := range edits {
+		edit(&rec)
+	}
 	if err := join.WriteDeviceJoin(r.paths.Owner, rec); err != nil {
 		t.Fatal(err)
 	}
@@ -294,6 +300,9 @@ func TestTheJoinRefusesAnOwnerStateOfAnotherSetup(t *testing.T) {
 			}
 		}
 	}
+	earlier := func(edit func(*join.DeviceJoinRecord)) func(t *testing.T, r *joinRig) {
+		return func(t *testing.T, r *joinRig) { r.writeRecord(t, strings.Repeat("4e", 16), edit) }
+	}
 	tests := []struct {
 		name    string
 		inCall  bool
@@ -305,24 +314,38 @@ func TestTheJoinRefusesAnOwnerStateOfAnotherSetup(t *testing.T) {
 			want: "already has an owner key"},
 		{name: "a sealed read key", prepare: saved(keys.State{ReadKey: lineOf(testKey(t, "sealed")), ReadKeyStore: "secret-service"}),
 			want: "already has a read key"},
-		{name: "another account", prepare: saved(keys.State{Tenant: otherTenant, CoordinatorURL: joinURL, CoordinatorPin: joinPin}),
-			want: "already belongs to an account"},
-		{name: "a published state", prepare: saved(keys.State{Published: true}), want: errPublishedOwner.Error()},
+		{name: "a join that ended at another account", prepare: func(t *testing.T, r *joinRig) {
+			saved(keys.State{Tenant: otherTenant, CoordinatorURL: joinURL, CoordinatorPin: joinPin})(t, r)
+			earlier(func(rec *join.DeviceJoinRecord) { rec.Tenant, rec.End = otherTenant, endCancelled })(t, r)
+		}, want: "It belongs to the tenant " + otherTenant + " at " + joinURL},
+		{name: "a published state", prepare: saved(keys.State{Published: true}),
+			want: "Use another state directory (tilism --state DIR) to join with this token"},
 		{name: "a new account's setup", prepare: saved(keys.State{NewAccount: true}), want: errNewAccountOwner.Error()},
 		{name: "another key of the app's read key", inCall: true, pinned: true,
 			prepare: saved(keys.State{ReadKey: lineOf(testKey(t, "another")), ReadKeyStore: "app"}), want: "already has a read key"},
 		{name: "an admin key that is the read key", pinned: true,
 			prepare: func(t *testing.T, r *joinRig) { r.read.set(t, signertest.FaultEnv, "") }, want: "as its admin key and as its read key"},
-		{name: "another invite's record", prepare: func(t *testing.T, r *joinRig) { r.writeRecord(t, strings.Repeat("4e", 16)) },
+		{name: "a join of another invite that still waits", prepare: earlier(func(*join.DeviceJoinRecord) {}), want: errJoinWaits.Error()},
+		{name: "a join of another invite that is done", prepare: earlier(func(rec *join.DeviceJoinRecord) { rec.End = endJoined }),
 			want: errOtherDeviceInvite.Error()},
+		{name: "a join of another invite off the chain at a fork that its signer refused", prepare: earlier(func(rec *join.DeviceJoinRecord) {
+			rec.End, rec.ForkAt, rec.ForkBy = endOffChain, 8, forkBySigner
+		}), want: errSignerFork.Error()},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newJoinRig(t, tc.inCall)
 			tc.prepare(t, r)
-			_, err := r.start(t)
+			before, hadRecord, err := join.ReadDeviceJoin(r.paths.Owner)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = r.start(t)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("steps 1 to 3 = %v, want a refusal that says %q", err, tc.want)
+			}
+			if after, found, err := join.ReadDeviceJoin(r.paths.Owner); err != nil || found != hadRecord || !reflect.DeepEqual(after, before) {
+				t.Errorf("the join record is %+v (found %t, %v), want %+v as it was", after, found, err, before)
 			}
 			if tc.pinned {
 				if calls := r.signerCalls(t); slices.Contains(calls, "follow") || slices.Contains(calls, "admin follow") {
@@ -335,6 +358,122 @@ func TestTheJoinRefusesAnOwnerStateOfAnotherSetup(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestANewTokenReplacesAJoinThatEndedWithoutJoining(t *testing.T) {
+	laptop := []*ownerv1.InviteReveal{revealOf("laptop", sealedNonce["laptop"])}
+	rerunAt := func(t *testing.T, w *joinWorld, state ownerv1.InviteState) {
+		t.Helper()
+		w.agent.script(func(a *deviceAgent) { a.reveals = laptop })
+		if err := w.run(t, nil); !errors.Is(err, machine.ErrSetupWaiting) {
+			t.Fatalf("the run that takes laptop's reveal = %v, want its code at exit 3", err)
+		}
+		w.agent.script(func(a *deviceAgent) { a.state = state })
+		_ = w.run(t, nil)
+	}
+	tests := []struct {
+		name  string
+		ended func(t *testing.T) *joinWorld
+		end   string
+	}{
+		{"cancelled", func(t *testing.T) *joinWorld {
+			w := newJoinWorld(t, false)
+			rerunAt(t, w, ownerv1.InviteState_INVITE_STATE_CANCELLED)
+			return w
+		}, endCancelled},
+		{"expired", func(t *testing.T) *joinWorld {
+			w := newJoinWorld(t, false)
+			rerunAt(t, w, ownerv1.InviteState_INVITE_STATE_EXPIRED)
+			return w
+		}, endExpired},
+		{"reveal-refused", func(t *testing.T) *joinWorld {
+			w := newJoinWorld(t, false)
+			w.agent.script(func(a *deviceAgent) { a.reveals = []*ownerv1.InviteReveal{revealOf("laptop", 0x33)} })
+			_ = w.run(t, nil)
+			return w
+		}, endRevealRefused},
+		{"off-chain by the anchor", func(t *testing.T) *joinWorld {
+			w := newWalkWorld(t, otherTenant)
+			w.put(t, w.withDevice(w.device()))
+			_ = w.run(t, nil)
+			return w.joinWorld
+		}, endOffChain},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			w := tc.ended(t)
+			if doc := w.doc(t); doc.End == nil || *doc.End != tc.end {
+				t.Fatalf("the earlier join printed %s, want the end %s", w.out.String(), tc.end)
+			}
+			old := w.earlierInvite(t)
+			before, err := keys.Load(w.paths.Owner)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := w.run(t, nil); !errors.Is(err, machine.ErrSetupWaiting) {
+				t.Fatalf("the join of the new token = %v, want it to wait at exit 3", err)
+			}
+			if doc := w.doc(t); !doc.JoinSent || !slices.Equal(doc.WaitingFor, []string{waitReveal}) {
+				t.Errorf("the join of the new token printed %s, want a join that stood and waits for a reveal", w.out.String())
+			}
+			_, stored, _ := w.agent.snapshot()
+			rec, _ := w.record(t)
+			if rec.InviteID != joinInviteID || rec.Approver != "" || rec.Nonce != nil || rec.End != "" || !bytes.Equal(rec.Join, stored) || bytes.Equal(rec.Join, old.Join) {
+				t.Errorf("the record holds the invite %s, the approver %q and the end %q, and its join is the stored one %t and the earlier one %t, want the new invite's join that stood and nothing of the earlier record",
+					rec.InviteID, rec.Approver, rec.End, bytes.Equal(rec.Join, stored), bytes.Equal(rec.Join, old.Join))
+			}
+			after, err := keys.Load(w.paths.Owner)
+			if err != nil || !reflect.DeepEqual(after.Keys, before.Keys) || after.ReadKey != before.ReadKey {
+				t.Errorf("the owner state holds the keys %+v and the read key %q (%v), want the earlier join's %+v and %q", after.Keys, after.ReadKey, err, before.Keys, before.ReadKey)
+			}
+		})
+	}
+}
+
+func TestANewInviteOfAnotherLabelIsRefusedAtStep4(t *testing.T) {
+	w := newJoinWorld(t, false)
+	w.agent.script(func(a *deviceAgent) { a.reveals = []*ownerv1.InviteReveal{revealOf("laptop", 0x33)} })
+	if err := w.run(t, nil); !errors.Is(err, machine.ErrSetupWaiting) {
+		t.Fatalf("the earlier join = %v, want its end at exit 3", err)
+	}
+	old := w.earlierInvite(t)
+	admin, _ := ed25519Signer(t)
+	w.agent.script(func(a *deviceAgent) { a.invite = signedDeviceInvite(t, admin, "phone") })
+	w.writeToken(t, joinAnchorHash)
+	mode, err := machine.Read(w.paths.Mode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = w.run(t, nil)
+	if err == nil || !errors.Is(err, errInviteOtherLabel) || !strings.Contains(err.Error(), "The key is labelled desktop") {
+		t.Fatalf("the join of a token for phone = %v, want %v naming desktop", err, errInviteOtherLabel)
+	}
+	if rec, _ := w.record(t); !reflect.DeepEqual(rec, old) || w.out.Len() != 0 {
+		t.Errorf("the run left the record %+v and printed %q, want the earlier record and nothing", rec, w.out.String())
+	}
+	if after, _ := machine.Read(w.paths.Mode); after[machine.Owner] != mode[machine.Owner] {
+		t.Errorf("the owner mode is %q, want %q as before", after[machine.Owner], mode[machine.Owner])
+	}
+	if sent, _, _ := w.agent.snapshot(); len(sent) != 0 {
+		t.Errorf("the service took %d joins, want none", len(sent))
+	}
+}
+
+func (w *joinWorld) earlierInvite(t *testing.T) join.DeviceJoinRecord {
+	t.Helper()
+	rec, found := w.record(t)
+	if !found {
+		t.Fatal("the earlier join left no record")
+	}
+	rec.InviteID = strings.Repeat("4e", 16)
+	if err := join.WriteDeviceJoin(w.paths.Owner, rec); err != nil {
+		t.Fatal(err)
+	}
+	w.agent.script(func(a *deviceAgent) {
+		a.state, a.reveals, a.stored, a.sent, a.cancelled = ownerv1.InviteState_INVITE_STATE_UNSPECIFIED, nil, nil, nil, false
+	})
+	w.now = w.now.Add(time.Minute)
+	return rec
 }
 
 func TestAHelperThatAnswersAnotherAdminKeyIsRefused(t *testing.T) {

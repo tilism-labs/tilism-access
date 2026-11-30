@@ -9,6 +9,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/tilism-labs/tilism-access/internal/client/machine"
 	"github.com/tilism-labs/tilism-access/internal/client/readagent"
 	"github.com/tilism-labs/tilism-access/internal/client/secretstore"
 )
@@ -20,7 +21,7 @@ func readKeyNotice(getenv func(string) string, goos string) string {
 	}
 	return "This device has no keyring, so its read key is encrypted with a passphrase that you choose.\n" +
 		typed + ", and tilism keeps the key unlocked until " + unlockedUntil(getenv, goos) + ".\n" +
-		"If you forget it, nobody can recover the key. Then make a new owner device with a new state directory.\n"
+		"If you forget it, nobody can recover the key. " + machine.SetUpAgain("to make a new owner device") + ".\n"
 }
 
 // unlockedUntil is [holderEnd] as the person reads it, the only wording of how long the key stays unlocked.
