@@ -18,10 +18,12 @@ type traits struct {
 	// built, started and version-checked, and asserted refused.
 	refusedID  string
 	belowFloor bool
+	noPAM      bool
 }
 
 var rowTraits = map[string]traits{
 	"ubuntu-20.04": {belowFloor: true},
+	"upstream":     {noPAM: true},
 	"rocky-10":     {refusedID: "rocky"},
 	"alpine-3.24":  {init: lab.OpenRC, refusedID: "alpine"},
 }

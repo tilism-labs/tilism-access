@@ -217,18 +217,23 @@ func TestRenderMatchesItsGoldenFile(t *testing.T) {
 func TestEachModeKeepsExactlyTheKindsOfLineThatItShould(t *testing.T) {
 	kinds := []string{"adm@s2", "rt@s2", "dg@s2", "rb@s2", "db@s2", " k7"}
 	for _, row := range []struct {
-		name string
-		edit func(*Input)
-		keep []string
+		name    string
+		edit    func(*Input)
+		keep    []string
+		expired bool
 	}{
-		{"nothing dropped", func(*Input) {}, kinds},
-		{"the sync stopped", func(in *Input) { in.SyncDropped = true }, []string{"adm@s2", "db@s2", " k7"}},
-		{"the document expired", func(in *Input) { in.Now = timeAt(2_000_000_000) }, []string{"adm@s2", " k7"}},
-		{"the delegation lapsed", func(in *Input) { in.Now = timeAt(1_900_000_000) }, []string{"adm@s2", "rt@s2", "rb@s2", " k7"}},
-		{"the account is not one tilism created", func(in *Input) { in.RoutineAccounts = nil }, []string{"adm@s2", "db@s2", " k7"}},
+		{"nothing dropped", func(*Input) {}, kinds, false},
+		{"the sync stopped", func(in *Input) { in.SyncDropped = true }, []string{"adm@s2", "db@s2", " k7"}, false},
+		{"the document expired", func(in *Input) { in.Now = timeAt(2_000_000_000) }, []string{"adm@s2", " k7"}, true},
+		{"the delegation lapsed", func(in *Input) { in.Now = timeAt(1_900_000_000) }, []string{"adm@s2", "rt@s2", "rb@s2", " k7"}, false},
+		{"the account is not one tilism created", func(in *Input) { in.RoutineAccounts = nil }, []string{"adm@s2", "db@s2", " k7"}, false},
 	} {
 		t.Run(row.name, func(t *testing.T) {
-			out := dump(mustRender(t, input(fixture(t), row.edit)))
+			rendered := mustRender(t, input(fixture(t), row.edit))
+			if rendered.Expired != row.expired {
+				t.Errorf("Output.Expired = %v; want %v", rendered.Expired, row.expired)
+			}
+			out := dump(rendered)
 			for _, kind := range kinds {
 				if got, want := strings.Contains(out, kind), slices.Contains(row.keep, kind); got != want {
 					t.Errorf("%q is in the files: %v; want %v\n%s", kind, got, want, out)

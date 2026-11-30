@@ -31,6 +31,7 @@ func hostPushHandler(ctx context.Context, c *Call) error {
 			return head.Doc(), nil
 		},
 		Verifier: publish.Publisher{Admin: admin}.OpenVerifier,
+		Withheld: publish.Publisher{Admin: admin}.Withheld,
 		Exe:      exe,
 		Environ:  os.Environ(),
 	}.Push(ctx, c.Args))

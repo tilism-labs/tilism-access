@@ -77,8 +77,11 @@ type Platform interface {
 	// CreateAccount makes a login account (home directory, a shell, no usable password).
 	CreateAccount(name string) Argv
 	// CreateProbeAccount makes the account the login probe authenticates as: no home (names.ProbeHome, which does not
-	// exist), no supplementary group, shell as given.
+	// exist), a primary group of its own name and no other group, shell as given.
 	CreateProbeAccount(name, shell string) Argv
+	// CreateProbeGroup makes the group that CreateProbeAccount puts the account in, which runs first. ok is false where
+	// CreateProbeAccount makes that group itself.
+	CreateProbeGroup(name string) (a Argv, ok bool)
 	// SetProbePassword says how to give the account CreateProbeAccount made the password field "*", which sshd reads as
 	// a password nobody can match and not as a locked account, which it refuses under UsePAM=no. ok is false where
 	// CreateProbeAccount already did.

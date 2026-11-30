@@ -42,9 +42,16 @@ type entry struct {
 // cannot leave the 2 apart. It finds a changed file, a chown or a chmod, but cannot stand against root, who can write
 // both.
 type manifest struct {
-	Document string           `json:"document,omitempty"`
-	Files    map[string]entry `json:"files"`
-	Dirs     map[string]entry `json:"dirs"`
+	Rendered
+	Files map[string]entry `json:"files"`
+	Dirs  map[string]entry `json:"dirs"`
+}
+
+// Rendered is what a generation records of the render that made it. It is kept with the generation, since the live
+// generation is the only place that every publish leaves it.
+type Rendered struct {
+	Document string `json:"document,omitempty"`
+	Expired  bool   `json:"expired,omitempty"`
 }
 
 const modeBits = fs.ModePerm | fs.ModeSetuid | fs.ModeSetgid | fs.ModeSticky
@@ -167,12 +174,12 @@ func readRegular(r *os.Root, p string, limit int64) ([]byte, error) {
 	return regfile.Read(f, p, limit)
 }
 
-func writeManifest(r *os.Root, stage, doc string) error {
+func writeManifest(r *os.Root, stage string, rendered Rendered) error {
 	m, err := measure(r, stage)
 	if err != nil {
 		return fmt.Errorf("generation: %w", err)
 	}
-	m.Document = doc
+	m.Rendered = rendered
 	data, err := json.Marshal(m)
 	if err != nil {
 		return fmt.Errorf("generation: %w", err)
@@ -244,15 +251,23 @@ func readManifest(r *os.Root, name string) (manifest, error) {
 // generation is live or the live one records none, ErrBrokenLink when the live link names no complete generation, and
 // ErrDamaged when the manifest cannot be read. It checks no file against the manifest.
 func (s *Store) LiveDocument() (string, error) {
+	m, err := s.LiveRendered()
+	return m.Document, err
+}
+
+// LiveRendered is what the manifest of the live generation records of its render, the zero value for no live generation,
+// and the errors of [Store.LiveDocument] otherwise. It is 1 read of the manifest, so a caller gets the document and
+// whether it expired from the same generation.
+func (s *Store) LiveRendered() (Rendered, error) {
 	r, err := s.openRoot()
 	if err != nil {
-		return "", err
+		return Rendered{}, err
 	}
 	defer func() { _ = r.Close() }()
 	name, err := linked(r, liveLink)
 	if err != nil || name == "" {
-		return "", err
+		return Rendered{}, err
 	}
 	m, err := readManifest(r, name)
-	return m.Document, err
+	return m.Rendered, err
 }

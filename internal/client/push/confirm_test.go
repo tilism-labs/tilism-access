@@ -2,6 +2,7 @@ package push
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -54,6 +55,10 @@ func (w *world) reportOf(server string) hostreport.AppliedReport {
 	ts := uint64(clock.Unix()) //nolint:gosec // G115: the clock is positive
 	return hostreport.AppliedReport{Build: "1.0.0", FetcherKey: signerLine(w.reportKey(server)), Host: server, Hash: hashOf(7), Version: 7,
 		Nonce: strings.Repeat("0123456789abcdef", 4), Records: "sha256:" + strings.Repeat("0", 64), TimeMark: ts, TS: ts}
+}
+
+func withheldSays(_ context.Context, _ string, report hostreport.AppliedReport, _ *held.Document) []enrol.Finding {
+	return []enrol.Finding{enrol.WithheldUnknown(report, "the reader says so", errors.New("a test"))}
 }
 
 func sealedLine(t *testing.T, signer ssh.Signer, r hostreport.AppliedReport) []byte {
@@ -136,6 +141,14 @@ func TestHostPushConfirmsOnlyWhatTheSignedReportSays(t *testing.T) {
 			r.Hash, r.Version = hashOf(6), 6
 			r.Rejected = hostreport.Rejection{Hash: hashOf(7), Version: 7, Text: "REFUSAL_CHAIN"}
 		}, want: []string{`web1: refused v7: "REFUSAL_CHAIN"`}},
+		{name: "a report that rejected the sent document, of a host that still gives what was removed", setup: func(w *world) { w.withheld = withheldSays },
+			report: func(r *hostreport.AppliedReport) {
+				r.Hash, r.Version = hashOf(6), 6
+				r.Rejected = hostreport.Rejection{Hash: hashOf(7), Version: 7, Text: "REFUSAL_CHAIN"}
+			}, want: []string{`web1: refused v7: "REFUSAL_CHAIN"`, `  its report needs a look: refused version 7 with "REFUSAL_CHAIN" and still runs version 6, and what it still gives that you removed can't be shown, because the reader says so: "a test"`}},
+		{name: "a report of the sent document beside a reader of what a refusing host still gives", setup: func(w *world) { w.withheld = withheldSays },
+			report: func(r *hostreport.AppliedReport) { r.Rejected = hostreport.Rejection{Hash: hashOf(5), Version: 5} },
+			want:   []string{"web1: applied v7"}, applied: true, clear: true},
 		{name: "a report of a rolled-back host", report: func(r *hostreport.AppliedReport) {
 			r.Hash, r.Version, r.RolledBack = hashOf(6), 6, true
 		}, want: []string{"web1: rolled back, runs v6"}},

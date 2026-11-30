@@ -94,7 +94,7 @@ func (p *Publisher) Publish(ctx context.Context, name, doc string, in render.Inp
 		return guard.Revocations(ctx, config, dropIn, logins), nil
 	}
 	check := func(dir string) error { return c.check(ctx, dir) }
-	if err := p.store.Install(name, doc, files, check); err != nil {
+	if err := p.store.Install(name, Rendered{Document: doc, Expired: out.Expired}, files, check); err != nil {
 		return nil, err
 	}
 	dangers := slices.Clone(out.Dangers)

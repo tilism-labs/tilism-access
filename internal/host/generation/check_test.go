@@ -126,7 +126,7 @@ func install(t *testing.T, s *Store, f Runner, out render.Output, host fs.FS) er
 		files[p] = File{Data: file.Data, Mode: file.Mode}
 	}
 	c := &checker{run: f, store: s, out: out, live: live, sshd: sshdconf.Reader{FS: host, Main: sshdConfig, DropIn: dropIn}}
-	return s.Install("b", "", files, func(dir string) error { return c.check(context.Background(), dir) })
+	return s.Install("b", Rendered{}, files, func(dir string) error { return c.check(context.Background(), dir) })
 }
 
 func TestACheckBuildsTheListWithEachPassAndAsksSshdKeygenAndSshd(t *testing.T) {

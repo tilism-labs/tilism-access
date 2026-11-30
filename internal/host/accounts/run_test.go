@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -278,7 +279,7 @@ func (r replaceable) Path(name string) (string, error) {
 	return r.Fake.Path(name)
 }
 
-func probeEnv(t *testing.T, tools []string, nologin bool, passwd, shadow, groups string) (env Env, f *runnertest.Fake, stdin *string) {
+func probeEnv(t *testing.T, tools []string, nologin bool, passwd, shadow, gids string) (env Env, f *runnertest.Fake, stdin *string) {
 	t.Helper()
 	f, stdin = installed(append(tools, "id")...), new(string)
 	f.Script = func(c runner.Cmd) ([]byte, error) {
@@ -293,7 +294,7 @@ func probeEnv(t *testing.T, tools []string, nologin bool, passwd, shadow, groups
 		case c.Name == "getent":
 			return nil, runnertest.Exit{Code: 2}
 		case c.Name == "id":
-			return []byte(groups + "\n"), nil
+			return []byte(gids + "\n"), nil
 		}
 		return nil, nil
 	}
@@ -308,13 +309,29 @@ func probeEnv(t *testing.T, tools []string, nologin bool, passwd, shadow, groups
 		t.Fatal(err)
 	}
 	env.Platform = v.New(p, files, files)
-	env.Host = fstest.MapFS{"etc/nsswitch.conf": {Data: []byte("passwd: files\n")}, "etc/shadow": {Data: []byte(shadow)}}
+	env.Host = fstest.MapFS{
+		"etc/nsswitch.conf": {Data: []byte("passwd: files\n")},
+		"etc/shadow":        {Data: []byte(shadow)},
+		"etc/group":         {Data: []byte(probeGroupFile)},
+	}
 	return env, f, stdin
 }
 
+func hostFiles(t *testing.T, env Env) fstest.MapFS {
+	t.Helper()
+	files, ok := env.Host.(fstest.MapFS)
+	if !ok {
+		t.Fatalf("the host is %T, not a MapFS", env.Host)
+	}
+	return files
+}
+
+const probeGroupFile = "tlmaccess-probe:x:998:\n"
+
 func TestEnsureProbeAccountMakesTheAccountWithAPasswordFieldOfStarWhereTheHostLacksIt(t *testing.T) {
-	const useradd = `"useradd" "-r" "-M" "-N" "-d" "/nonexistent" "-s" "/usr/sbin/nologin" "-p" "*" "tlmaccess-probe"`
-	const adduser = `"adduser" "-S" "-D" "-H" "-h" "/nonexistent" "-s" "/usr/sbin/nologin" "tlmaccess-probe"`
+	const useradd = `"useradd" "-r" "-M" "-U" "-d" "/nonexistent" "-s" "/usr/sbin/nologin" "-p" "*" "tlmaccess-probe"`
+	const adduser = `"adduser" "-S" "-D" "-H" "-h" "/nonexistent" "-s" "/usr/sbin/nologin" "-G" "tlmaccess-probe" "tlmaccess-probe"`
+	const addgroup = `"addgroup" "-S" "tlmaccess-probe"`
 	for _, row := range []struct {
 		name      string
 		tools     []string
@@ -326,7 +343,8 @@ func TestEnsureProbeAccountMakesTheAccountWithAPasswordFieldOfStarWhereTheHostLa
 		recorded  bool
 	}{
 		{"useradd makes the star itself", []string{"useradd"}, true, nil, "", []string{useradd}, "", true},
-		{"adduser leaves a bang, and chpasswd sets the star", []string{"adduser", "chpasswd"}, true, nil, "", []string{adduser, `"chpasswd" "-e"`}, "tlmaccess-probe:*\n", true},
+		{"adduser leaves a bang, and chpasswd sets the star, in a group that addgroup made", []string{"adduser", "addgroup", "chpasswd"}, true, nil, "",
+			[]string{addgroup, adduser, `"chpasswd" "-e"`}, "tlmaccess-probe:*\n", true},
 		{"no no-login shell", []string{"useradd"}, false, nil, "no no-login shell", nil, "", false},
 		{"the caller cannot record the account", []string{"useradd"}, true, errors.New("disk full"), "disk full", nil, "", true},
 	} {
@@ -357,21 +375,32 @@ func TestEnsureProbeAccountAdoptsOnlyTheAccountThatTilismMade(t *testing.T) {
 		created   bool
 		passwd    string
 		shadow    string
-		groups    string
+		gids      string
+		etcGroup  string
 		want      string
 		wantStdin string
 	}{
-		{"the account that tilism made", shadowutils, true, passwd, shadow, "users", "", ""},
-		{"an account of that name that tilism did not make", busybox, false, passwd, strings.Replace(shadow, ":*:", ":!:", 1), "users", "did not make", ""},
-		{"a login shell", shadowutils, true, strings.Replace(passwd, "/usr/sbin/nologin", "/bin/bash", 1), shadow, "users", "shell", ""},
-		{"a login shell and a locked password", busybox, true, strings.Replace(passwd, "/usr/sbin/nologin", "/bin/bash", 1), strings.Replace(shadow, ":*:", ":!:", 1), "users", "shell", ""},
-		{"a locked password that a crash left, where adduser made the account", busybox, true, passwd, strings.Replace(shadow, ":*:", ":!:", 1), "users", "", "tlmaccess-probe:*\n"},
-		{"a usable password, where useradd made the account", shadowutils, true, passwd, strings.Replace(shadow, ":*:", ":$6$x$y:", 1), "users", "password field", ""},
-		{"a home directory", shadowutils, true, strings.Replace(passwd, "/nonexistent", "/home/tlmaccess-probe", 1), shadow, "users", "home", ""},
-		{"a supplementary group", shadowutils, true, passwd, shadow, "users docker", "groups", ""},
+		{"the account that tilism made", shadowutils, true, passwd, shadow, "998", "", "", ""},
+		{"an account of that name that tilism did not make", busybox, false, passwd, strings.Replace(shadow, ":*:", ":!:", 1), "998", "", "did not make", ""},
+		{"a login shell", shadowutils, true, strings.Replace(passwd, "/usr/sbin/nologin", "/bin/bash", 1), shadow, "998", "", "shell", ""},
+		{"a login shell and a locked password", busybox, true, strings.Replace(passwd, "/usr/sbin/nologin", "/bin/bash", 1), strings.Replace(shadow, ":*:", ":!:", 1), "998", "", "shell", ""},
+		{"a locked password that a crash left, where adduser made the account", busybox, true, passwd, strings.Replace(shadow, ":*:", ":!:", 1), "998", "", "", "tlmaccess-probe:*\n"},
+		{"a usable password, where useradd made the account", shadowutils, true, passwd, strings.Replace(shadow, ":*:", ":$6$x$y:", 1), "998", "", "password field", ""},
+		{"a home directory", shadowutils, true, strings.Replace(passwd, "/nonexistent", "/home/tlmaccess-probe", 1), shadow, "998", "", "home", ""},
+		{"its own gid twice, as BusyBox's adduser makes the account a member of its own group", busybox, true, passwd, shadow, "998 998", "", "", ""},
+		{"a supplementary group, a directory's group of the same name with another gid included", shadowutils, true, passwd, shadow, "998 5000", "", "other groups", ""},
+		{"a primary group that the host's defaults gave, where no local group has the account's name", shadowutils, true,
+			strings.Replace(passwd, ":998:998:", ":998:100:", 1), shadow, "100", "users:x:100:\n", "remove only the account tlmaccess-probe", ""},
+		{"an empty primary gid, which no absent group may be taken to have", shadowutils, true,
+			strings.Replace(passwd, ":998:998:", ":998::", 1), shadow, "998", "users:x:100:\n", "remove only the account tlmaccess-probe", ""},
+		{"a primary group with another gid than the local group of the account's name", shadowutils, true,
+			strings.Replace(passwd, ":998:998:", ":998:100:", 1), shadow, "100", "", "remove the account tlmaccess-probe and the local group tlmaccess-probe", ""},
 	} {
 		t.Run(row.name, func(t *testing.T) {
-			env, f, stdin := probeEnv(t, row.tools, true, row.passwd, row.shadow, row.groups)
+			env, f, stdin := probeEnv(t, row.tools, true, row.passwd, row.shadow, row.gids)
+			if row.etcGroup != "" {
+				hostFiles(t, env)["etc/group"] = &fstest.MapFile{Data: []byte(row.etcGroup)}
+			}
 			var rec Record
 			if row.created {
 				rec.Created = []string{"tlmaccess-probe"}
@@ -381,6 +410,142 @@ func TestEnsureProbeAccountAdoptsOnlyTheAccountThatTilismMade(t *testing.T) {
 			ran := strings.Contains(f.Log(), "combined")
 			if (row.want == "") != (err == nil) || (row.want != "" && !refused) || ran != (row.wantStdin != "") || *stdin != row.wantStdin {
 				t.Errorf("EnsureProbeAccount = %v, log %q, stdin %q; want a refusal that says %q, or none for \"\", and stdin %q", err, f.Log(), *stdin, row.want, row.wantStdin)
+			}
+		})
+	}
+}
+
+type accountTools struct {
+	host   fstest.MapFS
+	groups map[string]string
+	member map[string]bool
+	gids   string
+	passwd string
+}
+
+func (a *accountTools) answer(c runner.Cmd) ([]byte, error) {
+	name := c.Args[len(c.Args)-1]
+	_, exists := a.groups[name]
+	switch {
+	case c.Name == "getent" && a.passwd != "":
+		return []byte(a.passwd + "\n"), nil
+	case c.Name == "getent":
+		return nil, runnertest.Exit{Code: 2}
+	case c.Name == "id":
+		return []byte(a.gids + "\n"), nil
+	case c.Name == "addgroup" && exists:
+		return []byte("addgroup: group '" + name + "' in use"), runnertest.Exit{Code: 1}
+	case c.Name == "useradd" && exists:
+		return []byte("useradd: group " + name + " exists - if you want to add this user to that group, use -g."), runnertest.Exit{Code: 9}
+	case c.Name == "addgroup":
+		a.makeGroup(name)
+	case c.Name == "useradd":
+		a.makeGroup(name)
+		a.makeAccount(name, a.groups[name])
+	case c.Name == "adduser" && !slices.Contains(c.Args, "-G"):
+		a.makeAccount(name, "65533")
+	case c.Name == "adduser":
+		group := c.Args[slices.Index(c.Args, "-G")+1]
+		gid, ok := a.groups[group]
+		if !ok {
+			return []byte("unknown group"), runnertest.Exit{Code: 1}
+		}
+		a.makeAccount(name, gid)
+		a.gids, a.member[group] = gid+" "+gid, true
+		a.writeGroups()
+	}
+	return nil, nil
+}
+
+func (a *accountTools) makeGroup(name string) {
+	a.groups[name] = "998"
+	a.writeGroups()
+}
+
+func (a *accountTools) makeAccount(name, gid string) {
+	a.passwd, a.gids = name+":x:998:"+gid+"::/nonexistent:/usr/sbin/nologin", gid
+}
+
+func (a *accountTools) writeGroups() {
+	var text strings.Builder
+	for _, name := range slices.Sorted(maps.Keys(a.groups)) {
+		members := ""
+		if a.member[name] {
+			members = "tlmaccess-probe"
+		}
+		fmt.Fprintf(&text, "%s:x:%s:%s\n", name, a.groups[name], members)
+	}
+	a.host["etc/group"] = &fstest.MapFile{Data: []byte(text.String())}
+}
+
+func TestTheProbeAccountThatTheHostsToolsMadeIsAdoptedByTheNextRunAndAForeignGroupRefusesIt(t *testing.T) {
+	for _, row := range []struct {
+		name         string
+		tools        []string
+		foreignGroup bool
+		wantFirst    string
+	}{
+		{"shadow-utils", []string{"useradd"}, false, ""},
+		{"BusyBox", []string{"adduser", "addgroup", "chpasswd"}, false, ""},
+		{"shadow-utils with a group of that name", []string{"useradd"}, true, `the group "tlmaccess-probe" exists`},
+		{"BusyBox with a group of that name", []string{"adduser", "addgroup", "chpasswd"}, true, `the group "tlmaccess-probe" exists`},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			const shadow = "tlmaccess-probe:*:19000:0:99999:7:::\n"
+			env, f, _ := probeEnv(t, row.tools, true, "", shadow, "")
+			host := &accountTools{host: hostFiles(t, env), groups: map[string]string{}, member: map[string]bool{}}
+			delete(host.host, "etc/group")
+			if row.foreignGroup {
+				host.groups["tlmaccess-probe"] = "5000"
+				host.writeGroups()
+			}
+			f.Script = func(c runner.Cmd) ([]byte, error) { return host.answer(c) }
+			rec := Record{Created: []string{"tlmaccess-probe"}}
+			first := env.EnsureProbeAccount(t.Context(), rec, nil)
+			var second error
+			if row.wantFirst == "" {
+				second = env.EnsureProbeAccount(t.Context(), rec, nil)
+			}
+			if row.wantFirst == "" && (first != nil || second != nil) ||
+				row.wantFirst != "" && (first == nil || !strings.Contains(first.Error(), row.wantFirst) || host.passwd != "") {
+				t.Errorf("first run %v, second run %v, passwd %q; want the account made and adopted, or the error %q and no account", first, second, host.passwd, row.wantFirst)
+			}
+		})
+	}
+}
+
+func TestTheProbeAccountsErrorAdvisesRemovingTheGroupOnlyWhereTheGroupExists(t *testing.T) {
+	useradd, busybox := []string{"useradd"}, []string{"adduser", "addgroup", "chpasswd"}
+	for _, row := range []struct {
+		name   string
+		tools  []string
+		failed string
+		err    error
+		out    string
+		advice bool
+	}{
+		{"useradd, group exists", useradd, "useradd", runnertest.Exit{Code: 9}, "useradd: group tlmaccess-probe exists - if you want to add this user to that group, use -g.", true},
+		{"group step printing pw groupadd's text", busybox, "addgroup", runnertest.Exit{Code: 65}, "pw: group name `tlmaccess-probe' already exists", true},
+		{"addgroup, group in use", busybox, "addgroup", runnertest.Exit{Code: 1}, "addgroup: group 'tlmaccess-probe' in use", true},
+		{"addgroup, a stale lock file", busybox, "addgroup", runnertest.Exit{Code: 1}, "addgroup: can't create '/etc/group+': File exists", false},
+		{"useradd, passwd file locked", useradd, "useradd", runnertest.Exit{Code: 10}, "useradd: cannot lock /etc/passwd; try again later.", false},
+		{"adduser, cut by the time limit", busybox, "adduser", context.DeadlineExceeded, "", false},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			env, f, _ := probeEnv(t, row.tools, true, "", "", "")
+			f.Script = func(c runner.Cmd) ([]byte, error) {
+				if c.Name == row.failed {
+					return []byte(row.out), row.err
+				}
+				if c.Name == "getent" {
+					return nil, runnertest.Exit{Code: 2}
+				}
+				return nil, nil
+			}
+			err := env.EnsureProbeAccount(t.Context(), Record{}, nil)
+			advised := err != nil && strings.Contains(err.Error(), `remove it, and the next run makes the group and the account`)
+			if err == nil || !errors.Is(err, row.err) || advised != row.advice {
+				t.Errorf("EnsureProbeAccount = %v; want an error that wraps %v and advises removing the group: %v", err, row.err, row.advice)
 			}
 		})
 	}

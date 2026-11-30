@@ -165,7 +165,11 @@ type Report struct {
 	Rejected *report.Rejected
 	Dangers  []string
 	Ended    int
-	Pulled   hostspool.Pulled
+	// Expired is that the live generation at the end of the run was rendered at or after its document's expiry, and
+	// LiveDocument is the hash of that document. Both come from 1 read of the generation's manifest.
+	Expired      bool
+	LiveDocument string
+	Pulled       hostspool.Pulled
 	// Kept is how many records the inbox step wrote to the host's state, which changes the digest that a sync proof must
 	// hold. Pulled's tally is no stand-in, since it counts a record that was kept and not rendered as failed.
 	Kept int
@@ -196,10 +200,21 @@ func (p *Pipeline) Run(ctx context.Context, t Trigger, body func(context.Context
 		t.Begin(ctx)
 	}
 	err = p.run(ctx, t, body)
+	p.liveExpired()
 	if t.End != nil {
 		err = errors.Join(err, t.End(ctx, p.report))
 	}
 	return p.report, err
+}
+
+// liveExpired reads the live generation after the run's last publish, so that a run that renders nothing reports what
+// an earlier one rendered.
+func (p *Pipeline) liveExpired() {
+	live, err := p.cfg.Generations.LiveRendered()
+	if err != nil {
+		return
+	}
+	p.report.Expired, p.report.LiveDocument = live.Expired, live.Document
 }
 
 func (p *Pipeline) run(ctx context.Context, t Trigger, body func(context.Context) error) error {

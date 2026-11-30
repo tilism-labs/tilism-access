@@ -80,7 +80,7 @@ func must(t *testing.T, err error) {
 
 func put(t *testing.T, s *Store, name string) {
 	t.Helper()
-	must(t, s.Install(name, "", content(name), noCheck))
+	must(t, s.Install(name, Rendered{}, content(name), noCheck))
 }
 
 func putLive(t *testing.T, s *Store, name string) {
@@ -186,7 +186,7 @@ func TestACrashAtAnyPointLeavesAConsistentLiveGenerationAndRecoverCleansUp(t *te
 			s := newStore(t)
 			putLive(t, s, "a")
 			s.crash = crashAt(tc.point, tc.nth)
-			err := s.Install("b", "", content("b"), noCheck)
+			err := s.Install("b", Rendered{}, content("b"), noCheck)
 			if err == nil {
 				err = s.swap("b")
 			}
@@ -258,7 +258,7 @@ func TestInstallRefusesWhatAGenerationMayNotHold(t *testing.T) {
 			if errors.Is(tc.want, ErrNoCheck) {
 				check = nil
 			}
-			if err := s.Install(tc.gen, "", tc.files, check); !errors.Is(err, tc.want) {
+			if err := s.Install(tc.gen, Rendered{}, tc.files, check); !errors.Is(err, tc.want) {
 				t.Fatalf("Install = %v, want %v", err, tc.want)
 			}
 			if got := names(t, s.dir); len(got) != 0 {
@@ -273,7 +273,7 @@ func TestInstallNamesNothingAndLeavesNoStageWhenItsCheckFailsAndRunsItOnTheStage
 	putLive(t, s, "a")
 	errCheck := errors.New("sshd -t says no")
 	var seen string
-	err := s.Install("b", "", content("b"), func(dir string) error {
+	err := s.Install("b", Rendered{}, content("b"), func(dir string) error {
 		b, rerr := os.ReadFile(filepath.Join(dir, "keys", "sub", "x")) //nolint:gosec // G304: a test fixture
 		seen = fmt.Sprintf("%s %s", filepath.Base(dir), b)
 		must(t, rerr)
@@ -296,7 +296,7 @@ func TestInstallNamesNothingAndLeavesNoStageWhenItsCheckFailsAndRunsItOnTheStage
 func TestInstallNeverOverwritesACompleteGeneration(t *testing.T) {
 	s := newStore(t)
 	put(t, s, "a")
-	if err := s.Install("a", "", content("other"), noCheck); !errors.Is(err, ErrExists) {
+	if err := s.Install("a", Rendered{}, content("other"), noCheck); !errors.Is(err, ErrExists) {
 		t.Fatalf("Install = %v, want ErrExists", err)
 	}
 	assertWhole(t, s, "a")
@@ -418,7 +418,7 @@ func TestPruneKeepsTheLinkedAndTheNewestAndRemovesTheRest(t *testing.T) {
 
 func TestEveryCallRefusesATreeSomeoneElseCanReplace(t *testing.T) {
 	calls := map[string]func(*Store) error{
-		"Install":  func(s *Store) error { return s.Install("a", "", content("a"), noCheck) },
+		"Install":  func(s *Store) error { return s.Install("a", Rendered{}, content("a"), noCheck) },
 		"Swap":     func(s *Store) error { return s.swap("a") },
 		"Prune":    func(s *Store) error { return s.Prune() },
 		"Recover":  func(s *Store) error { _, err := s.Recover(); return err },

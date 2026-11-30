@@ -19,6 +19,7 @@ import (
 	"github.com/tilism-labs/tilism-access/pkg/hostreport"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
+	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 )
 
 func (f *coordinatorFake) reportsAs(host string, edit func(*hostreport.AppliedReport)) {
@@ -51,6 +52,28 @@ func statusWorld(t *testing.T) *world {
 	return w
 }
 
+func refusesLoginRemoval(t *testing.T, w *world, edit func(r *hostreport.AppliedReport, rejected hostreport.Rejection)) {
+	t.Helper()
+	gives := serversFile + "grants:\n  - {who: owner, as: deploy, on: web1}\n"
+	for _, file := range []string{gives, serversFile} {
+		if _, err := w.publishFile(t, file); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var change func(*hostreport.AppliedReport)
+	if edit != nil {
+		rejected := w.co.rejection(t, "web1", 2)
+		rejected.Text = "useradd failed"
+		change = func(r *hostreport.AppliedReport) { edit(r, rejected) }
+	}
+	w.co.hostRuns(t, "web1", 1, change)
+}
+
+func refused(r *hostreport.AppliedReport, rejected hostreport.Rejection) { r.Rejected = rejected }
+func undid(r *hostreport.AppliedReport, rejected hostreport.Rejection) {
+	r.Rejected, r.RolledBack = rejected, true
+}
+
 func older(d time.Duration) func(*hostreport.AppliedReport) {
 	return func(r *hostreport.AppliedReport) {
 		r.TS -= uint64(d / time.Second) //nolint:gosec // G115: d is positive
@@ -68,6 +91,7 @@ func TestStatusLines(t *testing.T) {
 		hosts                  []string
 		applied, expected, pin string
 		looks                  []string
+		absent                 string
 		info                   []string
 	}{
 		{name: "a fresh verified report at the expected hash, from a pin that vouches", state: StateCurrent, applied: "version 1", expected: "1", pin: "known-hosts"},
@@ -129,6 +153,39 @@ func TestStatusLines(t *testing.T) {
 			rejected.Text = "sshd -t refused it"
 			w.co.hostRuns(t, "web1", 0, func(r *hostreport.AppliedReport) { r.RolledBack, r.Rejected = true, rejected })
 		}, applied: "version 1", expected: "2", looks: []string{`refused or undid version 2: "sshd -t refused it"`}},
+		{name: "a host that undid the document that takes a login away, and still runs the one that gives it", state: StateBehind, prepare: func(t *testing.T, w *world) {
+			refusesLoginRemoval(t, w, undid)
+		}, applied: "version 2", expected: "3", looks: []string{
+			`refused or undid version 3: "useradd failed"`,
+			`still runs version 2, which still gives what you removed, listed below. Fix the cause and publish again`,
+			`still gives what you removed: the admin login "deploy@web1"`,
+		}},
+		{name: "a host behind a removal whose report names no refused document", state: StateBehind, prepare: func(t *testing.T, w *world) {
+			refusesLoginRemoval(t, w, nil)
+		}, applied: "version 2", expected: "3", looks: []string{"below the expected version 3"}, absent: "still gives"},
+		{name: "a refusing host whose report is stale, which may be a replay", state: StateStale, prepare: func(t *testing.T, w *world) {
+			refusesLoginRemoval(t, w, func(r *hostreport.AppliedReport, rejected hostreport.Rejection) {
+				refused(r, rejected)
+				older(enrol.MaxReportAge + time.Second)(r)
+			})
+		}, applied: "version 2", expected: "3", looks: []string{"not reporting since"}, absent: "you removed"},
+		{name: "a refusing host that runs a document above the version that the service serves", state: StateAhead, prepare: func(t *testing.T, w *world) {
+			w.co.reportsAs("web1", func(r *hostreport.AppliedReport) {
+				r.Hash, r.Version, r.Rejected = other, 9, hostreport.Rejection{Hash: bundle.RecordID([]byte("a refused document")), Version: 10}
+			})
+		}, applied: "version 9", expected: "1", looks: []string{"above the version 1 that the service serves"}, absent: "you removed"},
+		{name: "a refusing host whose applied document the service serves under another key's signature", state: StateBehind, prepare: func(t *testing.T, w *world) {
+			refusesLoginRemoval(t, w, refused)
+			entry, hash := w.co.chainAt(t, "web1", 1)
+			stranger, _ := ed25519Signer(t)
+			sig, err := sshsig.Sign(stranger, bundle.NamespaceGrants, entry.GetObject())
+			if err != nil {
+				t.Fatal(err)
+			}
+			w.co.mu.Lock()
+			defer w.co.mu.Unlock()
+			w.co.insteadOf = map[string]*commonv1.Entry{hash: {Object: entry.GetObject(), Sigs: [][]byte{sig}}}
+		}, applied: "version 2", expected: "3", looks: []string{`refused version 3 with "useradd failed" and still runs version 2, and what it still gives that you removed can't be shown, because it does not verify under your keys`}, absent: "still gives what you removed"},
 		{name: "a notice of the host's own", state: StateNeedsLook, prepare: func(t *testing.T, w *world) {
 			w.co.reportsAs("web1", func(r *hostreport.AppliedReport) {
 				r.Refused = bundle.NewList(hostreport.Refusal{Kind: "render", Subject: "deploy", Text: "a grant is left out"})
@@ -203,6 +260,9 @@ func TestStatusLines(t *testing.T) {
 				if !strings.Contains(said, want) {
 					t.Errorf("the looks of %s are %q, want one that says %q", line.Name, said, want)
 				}
+			}
+			if tc.absent != "" && strings.Contains(said, tc.absent) {
+				t.Errorf("the looks of %s are %q, want none that says %q", line.Name, said, tc.absent)
 			}
 			shown := strings.Join(line.Info, "\n")
 			if len(line.Info) != len(tc.info) {

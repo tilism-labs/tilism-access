@@ -52,6 +52,21 @@ type Document struct {
 	Line     []byte
 }
 
+// Entry is d's object and signatures, as the coordination service serves a grants document, for a reader that verifies them,
+// because nothing here does. A line that is no grants envelope, or whose object does not have d's hash, is an error.
+func (d Document) Entry() (*commonv1.Entry, error) {
+	env, err := wire.Parse(d.Line)
+	switch {
+	case err != nil:
+		return nil, err
+	case env.Kind != wire.KindGrants:
+		return nil, fmt.Errorf("the held line is a %s envelope, not a grants document", env.Kind)
+	case bundle.RecordID(env.Object) != d.Hash:
+		return nil, errors.New("the held line holds another document than its hash names")
+	}
+	return &commonv1.Entry{Object: env.Object, Sigs: env.Sigs}, nil
+}
+
 type Record struct {
 	ID   string
 	TS   uint64

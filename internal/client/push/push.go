@@ -18,6 +18,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/sshconfig"
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/sigdoc"
+	"github.com/tilism-labs/tilism-access/pkg/hostreport"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 )
 
@@ -38,6 +39,9 @@ type Pusher struct {
 	// Verifier is the verifier that reads Head, which also checks a host's kept key document and its signed report. One
 	// that fails ends only the confirmation of each host, and never the sending.
 	Verifier func(ctx context.Context, paths localstate.Paths) (sigdoc.Verifier, error)
+	// Withheld is what the host of server still gives that the owner removed ([publish.Publisher.Withheld]), which takes the
+	// owner lock itself. nil reads nothing.
+	Withheld func(ctx context.Context, server string, report hostreport.AppliedReport, sent *held.Document) []enrol.Finding
 	Exe      string
 	// Environ is the process environment, of which ssh gets only what [ownerssh.Env] keeps.
 	Environ []string
@@ -57,10 +61,17 @@ type target struct {
 // sent is the hash of the grants document that a report must name for the server to count as applied: the newest this
 // device holds, or the floor's when it holds none, and "" when it knows none.
 func (t target) sent() string {
-	if n := len(t.chain.Grants); n > 0 {
-		return t.chain.Grants[n-1].Hash
+	if d := t.sentDocument(); d != nil {
+		return d.Hash
 	}
 	return t.floor.Hash
+}
+
+func (t target) sentDocument() *held.Document {
+	if n := len(t.chain.Grants); n > 0 {
+		return &t.chain.Grants[n-1]
+	}
+	return nil
 }
 
 // Push sends the servers named in args, or every server of the stored policy when none is named, what this device holds for

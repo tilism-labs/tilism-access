@@ -14,7 +14,7 @@ import (
 // Install writes files as the generation gen/<name> without making it live: it fsyncs them in gen/<name>.staging, runs
 // check on that directory's absolute path, writes the manifest, and only then renames the directory and fsyncs gen/. So a
 // generation that fails check is never named. A nil check is ErrNoCheck.
-func (s *Store) Install(name, doc string, files Files, check func(dir string) error) error {
+func (s *Store) Install(name string, rendered Rendered, files Files, check func(dir string) error) error {
 	if check == nil {
 		return ErrNoCheck
 	}
@@ -47,7 +47,7 @@ func (s *Store) Install(name, doc string, files Files, check func(dir string) er
 		// Each run of a host whose configuration fails the check makes a new name, so a stage left here would pile up.
 		return errors.Join(fmt.Errorf("generation: %s fails its check: %w", name, err), r.RemoveAll(stage))
 	}
-	if err := writeManifest(r, stage, doc); err != nil {
+	if err := writeManifest(r, stage, rendered); err != nil {
 		return err
 	}
 	if err := s.at("before-rename"); err != nil {

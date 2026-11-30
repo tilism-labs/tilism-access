@@ -83,10 +83,17 @@ func connectionScope(t table, top platform.Proc) (unit, cgroup string, ok bool) 
 	return unit, now.Cgroup, ok
 }
 
-// killScope is the command that kills every process of the session scope unit. SIGKILL cannot be caught, and systemd
-// uses cgroup.kill where the kernel has it.
+// ScopeKillArgv is the program and arguments that kill every process of the session scope unit, such as session-5.scope.
+// It is exported so that the test that runs a real logind runs the argv that Enforce does.
+func ScopeKillArgv(unit string) []string {
+	return []string{"systemctl", "kill", "--signal=SIGKILL", unit}
+}
+
+// killScope is the command of [ScopeKillArgv]. SIGKILL cannot be caught, and systemd uses cgroup.kill where the kernel
+// has it.
 func killScope(ctx context.Context, unit string) runner.Cmd {
-	return runner.Cmd{Ctx: ctx, Name: "systemctl", Args: []string{"kill", "--signal=SIGKILL", unit}}
+	argv := ScopeKillArgv(unit)
+	return runner.Cmd{Ctx: ctx, Name: argv[0], Args: argv[1:]}
 }
 
 func signalSshd(k Killer, t table, c connection) (int, []error) {

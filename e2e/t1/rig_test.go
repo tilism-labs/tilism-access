@@ -32,9 +32,16 @@ type rig struct {
 // test that calls it, which calls citier.Require first.
 func eachEnrollingRow(t *testing.T, body func(t *testing.T, r *rig)) {
 	t.Helper()
+	eachRowWhere(t, enrolls, body)
+}
+
+func enrolls(tr traits) bool { return tr.refusedID == "" && !tr.belowFloor }
+
+func eachRowWhere(t *testing.T, keep func(traits) bool, body func(t *testing.T, r *rig)) {
+	t.Helper()
 	t.Parallel()
 	for _, row := range rowsToRun(t) {
-		if tr := rowTraits[row.Service]; tr.refusedID != "" || tr.belowFloor {
+		if !keep(rowTraits[row.Service]) {
 			continue
 		}
 		t.Run(row.Service, func(t *testing.T) {

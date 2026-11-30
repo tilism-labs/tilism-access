@@ -54,7 +54,14 @@ func (p Pusher) confirm(ctx context.Context, session *enrol.Session, in prepared
 	if err != nil {
 		return confirmation{says: "sent; its report can't be read: " + causeWords(err), notes: notes}
 	}
-	return judged(report, sent, t, notes)
+	c := judged(report, sent, t, notes)
+	// A host that runs the document sent still gives nothing that was removed since, so the service is asked only of the others.
+	if p.Withheld != nil && report.Hash != sent {
+		for _, f := range p.Withheld(ctx, t.name, report, t.sentDocument()) {
+			c.looks = append(c.looks, f.Line())
+		}
+	}
+	return c
 }
 
 // causeWords is err as the line says it. The cause that a verifier or the decoder of a sealed line gave is quoted and

@@ -153,8 +153,8 @@ func (h *host) report(ctx context.Context, key ssh.Signer, now time.Time) error 
 	})
 }
 
-// fresh writes with pub the applied report that state/, rep and logins describe at the time mark mark. The caller holds
-// the state lock and is inside publish.
+// fresh writes with pub the applied report that state/, rep and logins describe at the time mark mark. The caller holds the state lock and is inside
+// publish.
 func (h *host) fresh(ctx context.Context, pub report.Publisher, rep apply.Report, logins report.LoginRun, mark uint64, now time.Time) error {
 	en, err := h.store.Enrolment(ctx)
 	if err != nil {
@@ -181,6 +181,7 @@ func (h *host) fresh(ctx context.Context, pub report.Publisher, rep apply.Report
 			return fmt.Errorf("the applied document is %v, not a grants document", doc.Kind())
 		}
 		in.Hash, in.Version, recs = doc.Hash(), g.Version, h.store.Records(ctx)
+		in.Expired = rep.Expired && rep.LiveDocument == in.Hash
 	}
 	if in.Records, err = bundle.DigestOf(g, recs, time.Unix(int64(mark), 0)); err != nil { //nolint:gosec // G115: the mark is at most 2^53-1
 		return err

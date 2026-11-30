@@ -213,6 +213,31 @@ func (r Reader) LocalMember(group, account string) (bool, error) {
 	return false, nil
 }
 
+// LocalGID is the gid of the first line of the local file etc/group for group, and found false where there is none. It
+// says nothing of a directory group of that name, which has another gid, so the gid that `id -G` prints for a member can
+// be compared with it.
+func (r Reader) LocalGID(group string) (gid string, found bool, err error) {
+	text, err := fs.ReadFile(r.Host, "etc/group")
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	for line := range strings.SplitSeq(string(text), "\n") {
+		line = strings.TrimLeft(line, compatBlanks)
+		if name, _, _ := strings.Cut(line, ":"); name != group {
+			continue
+		}
+		gid, err := GroupGID(line)
+		if err != nil {
+			return "", false, fmt.Errorf("/etc/group: the line of %s: %w", group, err)
+		}
+		return gid, true, nil
+	}
+	return "", false, nil
+}
+
 func GroupGID(entry string) (string, error) {
 	f := strings.Split(entry, ":")
 	if len(f) != 4 {

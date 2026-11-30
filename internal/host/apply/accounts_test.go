@@ -34,8 +34,9 @@ type fakeAccounts struct {
 	wants   []accounts.Want
 	script  func(accounts.Want) (refused []error, err error)
 	// takes are the steps that take access away, which Apply runs first and which run whether or not before failed.
-	takes []accounts.Step
-	lost  []string
+	takes      []accounts.Step
+	lost       []string
+	failCreate bool
 }
 
 func newFakeAccounts() *fakeAccounts {
@@ -68,6 +69,9 @@ func (f *fakeAccounts) Apply(_ context.Context, w accounts.Want, _ accounts.Reco
 			step := accounts.Step{Kind: accounts.CreateAccount, Account: name}
 			if err := before(step); err != nil {
 				return res, err
+			}
+			if f.failCreate {
+				return res, errors.New("useradd failed")
 			}
 			f.have[name] = true
 			res.Ran = append(res.Ran, step)
@@ -323,6 +327,26 @@ func TestAnAccountThatTheHostLacksIsForgottenAndNoThirdPartyInheritsItsRoutineLi
 	must(t, rerr)
 	if r.hasRoutineLine() || slices.Contains(rec.Created, "deploy") {
 		t.Errorf("routine line %v, record %v; want no routine line for an account that tilism did not make, and a record without it", r.hasRoutineLine(), rec.Created)
+	}
+}
+
+func TestACreationThatFailedAndLeftNoAccountGetsNoRoutineLineInTheSameRun(t *testing.T) {
+	narrow, wide := docSpec{principals: ops, sudo: []string{sudoTrue}}, docSpec{principals: ops, sudo: []string{sudoTrue, sudoID}}
+	r := newRig(t)
+	r.enrol()
+	v1 := r.roleDocBy(1, "", wide)
+	_, _, err := r.apply(Options{}, v1)
+	must(t, err)
+	delete(r.accts.have, "deploy")
+	r.accts.failCreate = true
+	v2 := r.roleDocBy(2, hash(v1), narrow)
+	_, rep, err := r.apply(Options{}, v2)
+	must(t, err)
+	rec, rerr := r.store().Accounts(t.Context())
+	must(t, rerr)
+	if got := r.appliedOf(v1, v2); got != 2 || r.hasRoutineLine() || slices.Contains(rec.Created, "deploy") || !said(rep.Dangers, "the narrowing lands all the same") {
+		t.Errorf("applied %d, routine line %v, created %v, dangers %q; want the narrowing applied, no routine line, deploy out of the record and a danger line",
+			got, r.hasRoutineLine(), rec.Created, rep.Dangers)
 	}
 }
 

@@ -15,6 +15,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/tilism-labs/tilism-access/internal/client/enrol"
 	"github.com/tilism-labs/tilism-access/internal/client/held"
 	"github.com/tilism-labs/tilism-access/internal/client/hosts"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
@@ -24,6 +25,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/sigdoc"
 	"github.com/tilism-labs/tilism-access/internal/sshsigtest"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tilism-access/pkg/hostreport"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
@@ -46,6 +48,7 @@ type world struct {
 	hops       string
 	headErr    error
 	exe        string
+	withheld   func(ctx context.Context, server string, report hostreport.AppliedReport, sent *held.Document) []enrol.Finding
 	owner      ssh.Signer
 	reportKeys map[string]ssh.Signer
 }
@@ -157,6 +160,7 @@ func (w *world) pusher(environ ...string) Pusher {
 		Admin:    w.admin,
 		Head:     func(context.Context, localstate.Paths) (policydoc.Doc, error) { return head, w.headErr },
 		Verifier: w.verifier,
+		Withheld: w.withheld,
 		Exe:      w.exe,
 		Environ:  append([]string{"HOME=" + filepath.Dir(w.paths.Owner), "PATH=" + os.Getenv("PATH")}, environ...),
 	}

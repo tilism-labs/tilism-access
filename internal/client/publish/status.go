@@ -101,6 +101,7 @@ type statusRead struct {
 	verifier sigdoc.Verifier
 	head     policydoc.Doc
 	servers  []string
+	reader   servedReader
 	served   map[string]servedHead
 	stuck    unfollowed
 	store    hosts.Hosts
@@ -192,7 +193,7 @@ func (p Publisher) followForStatus(ctx context.Context, paths localstate.Paths, 
 	}
 	named := slices.DeleteFunc(slices.Clone(f.servers), func(name string) bool { _, ok := head.Hosts.Get(name); return !ok })
 	reader := servedReaderOver(v, service, s, readKey.Read, head)
-	f.verifier = v
+	f.verifier, f.reader = v, reader
 	if f.served, f.stuck, err = p.servedHeads(ctx, paths, service, s, readKey.Read, reader, named); err != nil {
 		return statusRead{}, nil, err
 	}
@@ -259,21 +260,28 @@ func (f statusRead) line(ctx context.Context, name string, now time.Time) Server
 	if report.Hash != "" {
 		line.Report.Applied = &report.Version
 	}
-	switch err := enrol.Fresh(report, now); {
-	case errors.Is(err, enrol.ErrStale):
+	fresh := enrol.Fresh(report, now)
+	switch {
+	case errors.Is(fresh, enrol.ErrStale):
 		line.look(StateStale, "not reporting since "+at.Format(time.RFC3339))
-	case err != nil:
+	case fresh != nil:
 		line.look(StateClockAhead, "its clock is ahead: its newest report is dated "+at.Format(time.RFC3339))
 	}
-	line = line.withReport(report, want, record.Pin)
+	// A stale report may be one that the service replays, so what it runs is not compared with what the owner removed.
+	var withheld []enrol.Finding
+	if served, ok := f.served[name]; ok && !errors.Is(fresh, enrol.ErrStale) {
+		withheld = f.reader.withheld(ctx, name, served, report)
+	}
+	line = line.withReport(report, want, record.Pin, withheld)
 	if line.State == "" {
 		line.State = StateCurrent
 	}
 	return line
 }
 
-func (l ServerLine) withReport(report hostreport.AppliedReport, want expectation, pin hosts.Pin) ServerLine {
+func (l ServerLine) withReport(report hostreport.AppliedReport, want expectation, pin hosts.Pin, withheld []enrol.Finding) ServerLine {
 	looks, info := enrol.FindingSet(report)
+	looks = append(looks, withheld...)
 	for _, f := range looks {
 		l.Look = append(l.Look, f.Line())
 	}

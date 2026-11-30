@@ -2,7 +2,6 @@ package state
 
 import (
 	"context"
-	"slices"
 
 	"github.com/tilism-labs/tilism-access/internal/host/accounts"
 )
@@ -14,7 +13,6 @@ type Ledger struct {
 	ctx   context.Context
 	store *Store
 	rec   accounts.Record
-	steps []accounts.Step
 }
 
 func (s *Store) Ledger(ctx context.Context) (*Ledger, error) {
@@ -34,27 +32,19 @@ func (l *Ledger) Forget(lost []string) error {
 // Before writes down s ahead of its run, so a failed write stops the run ahead of the step. It is the `before` of Apply
 // and of EnsureProbeAccount.
 func (l *Ledger) Before(s accounts.Step) error {
-	l.steps = append(l.steps, s)
 	return l.change(func(r *accounts.Record) bool { return r.Before(s) })
 }
 
-// Done writes down what the run did, once: ran is the steps that ran to the end. A removal that ran leaves the record,
-// and an account whose creation did not run is forgotten, since the name may now be someone else's account.
+// Done writes down what the run did, once: ran is the steps that ran to the end. A removal that ran leaves the record, and a
+// creation that did not run stays, since the tool may have made the account. The caller must settle it right after with
+// [accounts.Env.Gone].
 func (l *Ledger) Done(ran []accounts.Step) error {
-	seen := l.steps
-	l.steps = nil
 	return l.change(func(r *accounts.Record) bool {
 		changed := false
 		for _, s := range ran {
 			changed = r.Ran(s) || changed
 		}
-		var lost []string
-		for _, s := range seen {
-			if s.Kind == accounts.CreateAccount && !slices.Contains(ran, s) {
-				lost = append(lost, s.Account)
-			}
-		}
-		return r.Forget(lost) || changed
+		return changed
 	})
 }
 

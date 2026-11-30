@@ -2,9 +2,11 @@
 # testvectors/gen/images/ubuntu-26.04.Dockerfile, and a test holds them to it. snapshot.ubuntu.com serves only https and
 # the base image has no CA bundle, so ca-certificates comes from the live archive first. The server package is the
 # client's version, which Ubuntu's openssh-server also requires of its client. This release starts sshd from ssh.socket,
-# which the image keeps, so that the platform's reload meets a daemon that the socket has not started yet. sudo is there because the host
-# checks the root account's sudoers drop-in with visudo. dbus is there because systemd-run reaches PID 1 over the system
-# bus, which a real server has and the no-recommends install of systemd does not bring.
+# which the image keeps, so that the platform's reload meets a daemon that the socket has not started yet. sudo is there
+# because the host checks the root account's sudoers drop-in with visudo. dbus is there because systemd-run reaches PID
+# 1 over the system bus, which a real server has and the no-recommends install of systemd does not bring. libpam-systemd
+# is there because logind makes a session scope for a login only when sshd's PAM stack runs pam_systemd, which its
+# postinst adds to common-session and the build checks for. It takes systemd's version, which its dependency fixes.
 FROM ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db
 RUN set -eu; \
     rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*; \
@@ -15,7 +17,8 @@ RUN set -eu; \
     apt-get -o Acquire::Check-Valid-Until=false update -qq; \
     DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends systemd systemd-sysv \
         openssh-server=1:10.2p1-2ubuntu3.8 openssh-client=1:10.2p1-2ubuntu3.8 \
-        dbus=1.16.2-2ubuntu4 sudo=1.9.17p2-1ubuntu3.2 >/dev/null; \
+        libpam-systemd dbus=1.16.2-2ubuntu4 sudo=1.9.17p2-1ubuntu3.2 >/dev/null; \
+    grep -q pam_systemd.so /etc/pam.d/common-session; \
     rm -rf /var/lib/apt/lists/*
 COPY files/layout.sh /tmp/layout.sh
 RUN set -eu; \

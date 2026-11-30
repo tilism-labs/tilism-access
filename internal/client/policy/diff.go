@@ -53,6 +53,7 @@ func Verbatim(s string) string { return strconv.Quote(s) }
 
 type fact struct {
 	words   string
+	kind    string
 	subject string
 	value   any
 	narrows func(old any) bool
@@ -78,7 +79,7 @@ func (b *collector) put(words, kind string, parts ...string) {
 	for _, p := range parts {
 		id += " " + strconv.Quote(p)
 	}
-	b.facts[id] = fact{words: words}
+	b.facts[id] = fact{words: words, kind: kind}
 }
 
 func (b *collector) identity(kind, name string, v any) string {
@@ -90,14 +91,14 @@ func (b *collector) identity(kind, name string, v any) string {
 }
 
 func (b *collector) item(words, kind, name string, v any) {
-	b.facts[b.identity(kind, name, v)] = fact{words: words}
+	b.facts[b.identity(kind, name, v)] = fact{words: words, kind: kind}
 }
 
 // ordered adds an item whose changed version may narrow it. rest is v with the fields that narrows orders cleared, so that a
 // field that is added to the type can't take part in a narrowing.
 func ordered[T any](b *collector, words, kind, name string, v T, rest func(T) T, narrows func(old, now T) bool) {
 	b.facts[b.identity(kind, name, v)] = fact{
-		words: words, subject: b.identity(kind, name, rest(v)), value: v,
+		words: words, kind: kind, subject: b.identity(kind, name, rest(v)), value: v,
 		narrows: func(old any) bool { o, ok := old.(T); return ok && narrows(o, v) },
 	}
 }

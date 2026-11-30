@@ -107,6 +107,38 @@ func TestPublishChecksTheStagedFilesThenSwapsAndReloadsOnce(t *testing.T) {
 	must(t, s.Integrity())
 }
 
+func TestTheLiveGenerationSaysWhetherItWasRenderedAtOrAfterTheExpiry(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		now  int64
+		want bool
+	}{
+		{"rendered before the expiry", 1_999_999_999, false},
+		{"rendered at the expiry", 2_000_000_000, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newStore(t)
+			p := newPublisher(t, s, working(), &reloads{})
+			in := input(t)
+			in.Now = time.Unix(tc.now, 0)
+			if _, err := p.Publish(t.Context(), "g1", "sha256:0d0c", in); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := s.LiveRendered(); got != (Rendered{Document: "sha256:0d0c", Expired: tc.want}) || err != nil {
+				t.Errorf("LiveRendered = %+v, %v; want the document and Expired %v", got, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestAManifestWithNoExpiredKeyReadsAsNotExpired(t *testing.T) {
+	s := newStore(t)
+	putLive(t, s, "g1")
+	if got, err := s.LiveRendered(); got != (Rendered{}) || err != nil {
+		t.Errorf("LiveRendered = %+v, %v; want the zero value and no error", got, err)
+	}
+}
+
 func TestAMarkerLeftByACrashOrAFailedReloadIsFinishedByTheNextRun(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -250,7 +282,7 @@ var damage = []struct {
 		must(t, os.Symlink(filepath.Join("..", "..", "manifest-copy"), p))
 	}},
 	{"a live link moved to another generation that is intact", func(t *testing.T, s *Store, _ string) {
-		must(t, s.Install("old", "", content("old"), noCheck))
+		must(t, s.Install("old", Rendered{}, content("old"), noCheck))
 		relink(t, s, liveLink, "gen/old")
 	}},
 	{"no record of the last swap", func(t *testing.T, s *Store, _ string) {

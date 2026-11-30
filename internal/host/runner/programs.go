@@ -64,12 +64,12 @@ var (
 	}
 
 	linuxPrograms = []program{
-		{name: "useradd", argv: exact(`-m -s `+shell+` -p \* @acct`, `-r -M -N -d `+probeHome+` -s `+nologin+` -p \* @acct`)},
+		{name: "useradd", argv: exact(`-m -s `+shell+` -p \* @acct`, `-r -M -U -d `+probeHome+` -s `+nologin+` -p \* @acct`)},
 		{name: "usermod", argv: exact(`-aG @acct @acct`)},
 		{name: "chpasswd", argv: exact(`-e`)},
 		{name: "groupadd", argv: exact(`--system @acct`)},
 		{name: "gpasswd", argv: exact(`-d @acct @acct`)},
-		{name: "adduser", argv: exact(`-D -s `+shell+` @acct`, `-S -D -H -h `+probeHome+` -s `+nologin+` @acct`)},
+		{name: "adduser", argv: exact(`-D -s `+shell+` @acct`, `-S -D -H -h `+probeHome+` -s `+nologin+` -G @acct @acct`)},
 		{name: "addgroup", argv: exact(`@acct @acct`, `-S @acct`)},
 		{name: "delgroup", argv: exact(`@acct @acct`)},
 		// Only tilism's own units are started, enabled or shown, and sshd's is reloaded and asked about. A scope can hold
@@ -86,7 +86,7 @@ var (
 	}
 
 	freebsdPrograms = []program{
-		{name: "pw", argv: exact(`useradd -n @acct -m -s `+shell+` -h -`, `useradd -n @acct -d `+probeHome+` -s `+nologin+` -h -`, `groupmod @acct -(?:m|d) @acct`, `groupadd -n @acct`)},
+		{name: "pw", argv: exact(`useradd -n @acct -m -s `+shell+` -h -`, `useradd -n @acct -d `+probeHome+` -s `+nologin+` -g @acct -h -`, `groupmod @acct -(?:m|d) @acct`, `groupadd -n @acct`)},
 		{name: "ps", argv: exact(`-axww -o pid=,ppid=,uid=,command=`)},
 		{name: "service", argv: serviceArgv},
 		// getfacl reads no file, so the entry may be anywhere, and -h reads a link's own ACL.

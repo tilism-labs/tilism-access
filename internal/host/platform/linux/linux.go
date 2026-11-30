@@ -239,12 +239,21 @@ func (l *Linux) CreateAccount(name string) platform.Argv {
 }
 
 // CreateProbeAccount gives the account a home that does not exist, so that nothing in a home directory can run or
-// authorize a login as it.
+// authorize a login as it. -U makes its own primary group and fails where that group exists, since tilism does not join a
+// group that it did not make.
 func (l *Linux) CreateProbeAccount(name, shell string) platform.Argv {
 	if l.have("useradd") {
-		return platform.Argv{Name: "useradd", Args: []string{"-r", "-M", "-N", "-d", names.ProbeHome, "-s", shell, "-p", "*", name}}
+		return platform.Argv{Name: "useradd", Args: []string{"-r", "-M", "-U", "-d", names.ProbeHome, "-s", shell, "-p", "*", name}}
 	}
-	return platform.Argv{Name: "adduser", Args: []string{"-S", "-D", "-H", "-h", names.ProbeHome, "-s", shell, name}}
+	return platform.Argv{Name: "adduser", Args: []string{"-S", "-D", "-H", "-h", names.ProbeHome, "-s", shell, "-G", name, name}}
+}
+
+// CreateProbeGroup is needed only where adduser makes the account, which takes a group that exists.
+func (l *Linux) CreateProbeGroup(name string) (platform.Argv, bool) {
+	if l.have("useradd") {
+		return platform.Argv{}, false
+	}
+	return platform.Argv{Name: "addgroup", Args: []string{"-S", name}}, true
 }
 
 // SetProbePassword is needed only where adduser made the account, which BusyBox leaves with a "!" password. chpasswd -e

@@ -70,6 +70,9 @@ type Output struct {
 	// Dangers say what the render left out because of what the document says now. A render that leaves something out
 	// has still succeeded: a revocation must reach sshd even when a line cannot.
 	Dangers []string
+	// Expired is that Now was at or after the document's expiry, so the render dropped the routine and delegated lines. It
+	// is given to the caller so that nothing judges the expiry a second time.
+	Expired bool
 }
 
 // KRL says how to build the key revocation list and how to check it. sshd treats a KRL it cannot load as every key
@@ -107,6 +110,7 @@ func Render(in Input) (Output, error) {
 	}
 	r := &renderer{in: in, g: in.Revoked.Subtract(in.Grants)}
 	r.expired = in.Now.Unix() >= r.g.Expires
+	r.out.Expired = r.expired
 	r.reach = r.g.RootReaching(in.Seeds...)
 	r.out.Files = map[string]File{}
 	r.out.KRL = r.krl()

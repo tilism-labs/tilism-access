@@ -8,7 +8,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/rootgroups"
 )
 
-func TestTheLedgerRecordsAStepBeforeItRunsAndForgetsOnlyWhatTheRunShowsItDid(t *testing.T) {
+func TestTheLedgerRecordsAStepBeforeItRunsAndDropsOnlyAMembershipWhoseRemovalRan(t *testing.T) {
 	web := rootgroups.Pair{Account: "web", Group: "www"}
 	old := rootgroups.Pair{Account: "web", Group: "old"}
 	create := accounts.Step{Kind: accounts.CreateAccount, Account: "web"}
@@ -35,8 +35,8 @@ func TestTheLedgerRecordsAStepBeforeItRunsAndForgetsOnlyWhatTheRunShowsItDid(t *
 		{"a removal that failed and one after it that ran", accounts.Record{Ours: []rootgroups.Pair{web, old}}, []accounts.Step{remove, removeOld},
 			[]accounts.Record{{Ours: []rootgroups.Pair{web, old}}, {Ours: []rootgroups.Pair{web, old}}}, true, []accounts.Step{removeOld},
 			accounts.Record{Ours: []rootgroups.Pair{web}}},
-		{"a creation that failed, since its account may be someone else's now", accounts.Record{Ours: []rootgroups.Pair{web}}, []accounts.Step{remove, other},
-			[]accounts.Record{{Ours: []rootgroups.Pair{web}}, {Created: []string{"api"}, Ours: []rootgroups.Pair{web}}}, true, []accounts.Step{remove}, accounts.Record{}},
+		{"a creation that failed, which stays since the tool may have made the account first", accounts.Record{Ours: []rootgroups.Pair{web}}, []accounts.Step{remove, other},
+			[]accounts.Record{{Ours: []rootgroups.Pair{web}}, {Created: []string{"api"}, Ours: []rootgroups.Pair{web}}}, true, []accounts.Step{remove}, accounts.Record{Created: []string{"api"}}},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			e := newEnv(t)

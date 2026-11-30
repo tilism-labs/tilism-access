@@ -170,8 +170,10 @@ func TestEveryArgvAPlatformReturnsFitsRunnersPins(t *testing.T) {
 			}
 			timer, _ := p.RevertTimer("ID1", time.Minute)
 			password, _ := p.SetProbePassword("tlmaccess-probe")
+			group, _ := p.CreateProbeGroup("tlmaccess-probe")
 			for what, a := range map[string]platform.Argv{
 				"RevertTimer":        timer,
+				"CreateProbeGroup":   group,
 				"SetProbePassword":   password,
 				"CreateAccount":      p.CreateAccount("alice"),
 				"CreateProbeAccount": p.CreateProbeAccount("tlmaccess-probe", "/usr/sbin/nologin"),

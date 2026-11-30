@@ -25,10 +25,10 @@ var _ Accounts = accounts.Env{}
 // an account in a group that reaches root gets no routine line. Accounts are never deleted, so a takeaway only drops a
 // drop-in or a membership that tilism added.
 
-// accountStep brings the host's accounts to w through the ledger. It first forgets the accounts of Created that the host
-// lacks, so that an account that someone else makes under the name later is not taken for tilism's. An account whose
-// absence the name service cannot prove stays in Created and never fails the step, which would otherwise stop every
-// revocation.
+// accountStep brings the host's accounts to w through the ledger. It forgets the accounts of Created that the host lacks
+// before the steps and again after them, so a later account under the name is not taken for tilism's and a failed
+// creation gets no routine lines. An account whose absence the name service cannot prove never fails the step, which
+// would otherwise stop every revocation.
 func (p *Pipeline) accountStep(ctx context.Context, w accounts.Want) error {
 	l, err := p.cfg.Store.Ledger(ctx)
 	if err != nil {
@@ -41,14 +41,8 @@ func (p *Pipeline) accountStep(ctx context.Context, w accounts.Want) error {
 // step. It has no deadline of its own: each tool call ends at its own, so a hung tool costs the run this step and not the
 // revocations behind it.
 func (p *Pipeline) stepWith(ctx context.Context, l *state.Ledger, w accounts.Want, before func(accounts.Step) error) error {
-	gone, unread, err := p.cfg.Accounts.Gone(ctx, l.Record())
-	if err != nil {
-		return err
-	}
-	for _, name := range unread {
-		p.danger("the host's name service cannot say whether the account " + name + " that tilism made is still there, so it stays tilism's")
-	}
-	if err := l.Forget(gone); err != nil {
+	reported := map[string]bool{}
+	if err := p.forgetGone(ctx, l, reported); err != nil {
 		return err
 	}
 	res, err := p.cfg.Accounts.Apply(ctx, w, l.Record(), before)
@@ -58,7 +52,24 @@ func (p *Pipeline) stepWith(ctx context.Context, l *state.Ledger, w accounts.Wan
 	for _, name := range res.Lost {
 		p.danger("the account " + name + " that tilism added to groups is not on this host any more, so tilism forgets the memberships that it took back")
 	}
-	return errors.Join(err, l.Done(res.Ran))
+	err = errors.Join(err, l.Done(res.Ran))
+	return errors.Join(err, p.forgetGone(ctx, l, reported))
+}
+
+// forgetGone forgets the accounts of the ledger's Created that the host lacks. Ledger.Done keeps a failed creation in
+// Created, so stepWith runs it after Apply too, ahead of the render that gives routine lines to everything in Created.
+func (p *Pipeline) forgetGone(ctx context.Context, l *state.Ledger, reported map[string]bool) error {
+	gone, unread, err := p.cfg.Accounts.Gone(ctx, l.Record())
+	if err != nil {
+		return err
+	}
+	for _, name := range unread {
+		if !reported[name] {
+			reported[name] = true
+			p.danger("the host's name service cannot say whether the account " + name + " that tilism made is still there, so it stays tilism's")
+		}
+	}
+	return l.Forget(gone)
 }
 
 // documentAccounts is the account step for the document that publish is about to swap in. When gives is set (the

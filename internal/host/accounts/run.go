@@ -183,9 +183,9 @@ var (
 	ErrProbeAccount = errors.New("accounts: the probe account is not the account tilism makes")
 )
 
-// EnsureProbeAccount makes the account that the login probe logs in as, with no home, the password field "*", no
-// supplementary group and a no-login shell. An existing account is adopted only when rec.Created names it and it matches,
-// and an account that tilism did not make is never changed.
+// EnsureProbeAccount makes the account that the login probe logs in as, with no home, the password field "*", a no-login
+// shell and no group but a primary one of its own name. An existing account is adopted only when rec.Created names it
+// and it matches, and an account that tilism did not make is never changed.
 func (e Env) EnsureProbeAccount(ctx context.Context, rec Record, before func(Step) error) error {
 	entry, found, err := e.nss().Getent(ctx, "passwd", names.ProbeAccount)
 	if err != nil {
@@ -204,11 +204,39 @@ func (e Env) EnsureProbeAccount(ctx context.Context, rec Record, before func(Ste
 			return fmt.Errorf("%s: %w", step, err)
 		}
 	}
-	if err := e.exec(ctx, e.Platform.CreateProbeAccount(names.ProbeAccount, shell)); err != nil {
-		return err
+	if err := e.createProbeAccount(ctx, shell); err != nil {
+		if groupExists(err) {
+			return fmt.Errorf("the group %q exists, and tilism joins the probe account to no group but one that it makes: an "+
+				"interrupted creation can leave the group, so remove it, and the next run makes the group and the account: %w",
+				names.ProbeAccount, err)
+		}
+		return fmt.Errorf("the probe account %q is not made: %w", names.ProbeAccount, err)
 	}
 	_, err = e.setProbePassword(ctx)
 	return err
+}
+
+// groupExists is whether a failure of createProbeAccount says that the probe's group is there already, by useradd's exit
+// status 9 or the exact C-locale texts of pw groupadd and BusyBox's addgroup. A bare "exists" would also match the "File
+// exists" of a stale lock file.
+func groupExists(err error) bool {
+	if code, ok := runner.ExitCode(err); ok && code == 9 {
+		return true
+	}
+	msg := err.Error()
+	return strings.Contains(msg, fmt.Sprintf("group name `%s' already exists", names.ProbeAccount)) ||
+		strings.Contains(msg, fmt.Sprintf("group '%s' in use", names.ProbeAccount))
+}
+
+// createProbeAccount makes the probe account's group first where the account tool does not, since BusyBox's adduser
+// would put a system account in nogroup and pw useradd takes the default group of pw.conf.
+func (e Env) createProbeAccount(ctx context.Context, shell string) error {
+	if group, ok := e.Platform.CreateProbeGroup(names.ProbeAccount); ok {
+		if err := e.exec(ctx, group); err != nil {
+			return err
+		}
+	}
+	return e.exec(ctx, e.Platform.CreateProbeAccount(names.ProbeAccount, shell))
 }
 
 // setProbePassword runs the platform's step that sets the probe account's password field to "*", and says whether the
@@ -236,7 +264,7 @@ func (e Env) adoptProbeAccount(ctx context.Context, rec Record, entry, shell str
 	if err != nil {
 		return err
 	}
-	groups, err := e.nss().GroupNames(ctx, names.ProbeAccount)
+	groupProblem, err := e.probeGroupProblem(ctx, f[3])
 	if err != nil {
 		return err
 	}
@@ -245,12 +273,44 @@ func (e Env) adoptProbeAccount(ctx context.Context, rec Record, entry, shell str
 		return fmt.Errorf("%w: its shell is %q, not %q", ErrProbeAccount, f[6], shell)
 	case f[5] != names.ProbeHome:
 		return fmt.Errorf("%w: its home is %q, not %q", ErrProbeAccount, f[5], names.ProbeHome)
-	case len(groups) != 1:
-		return fmt.Errorf("%w: it is in groups other than its own: %s", ErrProbeAccount, strings.Join(groups, " "))
+	case groupProblem != "":
+		return fmt.Errorf("%w: %s", ErrProbeAccount, groupProblem)
 	case fields[names.ProbeAccount] != "*":
 		return e.repairProbePassword(ctx)
 	}
 	return nil
+}
+
+// probeGroupProblem is "" when the probe account is in 1 group, the local one named for it, known by its gid from
+// etc/group, since a directory can serve a group of the same name with another gid. Repeats of the primary gid in `id -G`
+// are that 1 group.
+func (e Env) probeGroupProblem(ctx context.Context, primary string) (string, error) {
+	own, found, err := e.nss().LocalGID(names.ProbeAccount)
+	if err != nil {
+		return "", err
+	}
+	gids, err := e.nss().GroupIDs(ctx, names.ProbeAccount)
+	if err != nil {
+		return "", err
+	}
+	switch {
+	case !found || primary != own:
+		return fmt.Sprintf("its primary group has gid %s, which is not that of the local group %q that tilism makes for it "+
+			"(an account that an earlier build made with -N is one such): %s",
+			primary, names.ProbeAccount, wrongPrimaryAdvice(found)), nil
+	case len(gids) == 0 || slices.ContainsFunc(gids, func(g string) bool { return g != own }):
+		return fmt.Sprintf("it is in other groups than its own (gids %s, its own is %s)", strings.Join(gids, " "), own), nil
+	}
+	return "", nil
+}
+
+// wrongPrimaryAdvice is what to remove so that 1 run recovers an account whose primary gid is not the local group's. A
+// group of another name that the account is in is not tilism's to remove.
+func wrongPrimaryAdvice(localGroup bool) string {
+	if localGroup {
+		return fmt.Sprintf("remove the account %[1]s and the local group %[1]s, and the next run makes both again", names.ProbeAccount)
+	}
+	return fmt.Sprintf("remove only the account %s, and not the group it is in, and the next run makes it again", names.ProbeAccount)
 }
 
 // repairProbePassword sets the password field of the probe account that tilism made, since a crash between adduser and
