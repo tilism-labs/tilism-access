@@ -309,8 +309,8 @@ func (e *DoubleFault) Unwrap() []error { return []error{bundle.ErrUnloadable, e.
 
 // Revocations is what a render of g revokes at now, under g's admin threshold raised to the host's floor and, while a
 // record does not load, around the revoked set that live gives. On an error the caller renders nothing and keeps the live
-// generation. Only a [DoubleFault] or [bundle.ErrRevokedFull] comes with what the render would revoke, which only ending a
-// session may read.
+// generation. Only a [DoubleFault], which a live set past [bundle.MaxRevoked] is too, or [bundle.ErrRevokedFull] comes
+// with what the render would revoke, which only ending a session may read.
 func Revocations(ctx context.Context, st RevocationState, live LiveSet, g bundle.Grants, now time.Time) (bundle.Revoked, error) {
 	floor, err := st.ThresholdFloor(ctx)
 	if err != nil {
@@ -343,6 +343,20 @@ func Revocations(ctx context.Context, st RevocationState, live LiveSet, g bundle
 	return rev, nil
 }
 
+// RetiredTargets are the IDs, in order, of the records that st holds and that a retire ends under g at now, with g's
+// admin threshold raised to the host's floor. A record that does not load is left out, as the digest leaves it out.
+func RetiredTargets(ctx context.Context, st RevocationState, g bundle.Grants, now time.Time) ([]string, error) {
+	floor, err := st.ThresholdFloor(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("verify: threshold floor: %w", err)
+	}
+	set, err := bundle.DigestOf(withFloor(g, floor), st.Records(ctx), now)
+	if err != nil {
+		return nil, fmt.Errorf("verify: the retired records: %w", err)
+	}
+	return slices.Sorted(set.Retired()), nil
+}
+
 // NarrowsOnly reports whether err, of [Revocations], comes with what the render would revoke, which no render may use and
 // which ending a session may: a [DoubleFault] or a full set ([bundle.ErrRevokedFull]).
 func NarrowsOnly(err error) bool {
@@ -368,31 +382,32 @@ type quarantine struct {
 	held  iter.Seq2[bundle.Stored, error]
 	live  *liveRead
 	known bool
-	ids   []string
+	ids   map[string]bool
 }
 
 // capWaits reports whether a refusal for the cap on entries in force waits instead, which it does while a held record is
-// quarantined. A copy's own quarantine defers nothing while the live generation's revoked set reads, since the set shows
-// that the copy revokes what no render did.
+// quarantined. No quarantine defers a copy that replaces a quarantined record while the live generation's revoked set
+// reads, since 2 replacing copies that each waited on the other's quarantine would wait for good.
 func (q *quarantine) capWaits(id string, refused error) (bool, error) {
 	if !errors.Is(refused, bundle.ErrCap) {
 		return false, nil
 	}
 	if !q.known {
+		q.ids = map[string]bool{}
 		for st, err := range q.held {
 			if err != nil {
 				return false, fmt.Errorf("verify: records held: %w", err)
 			}
-			if st.Unloadable() && !slices.Contains(q.ids, st.ID) {
-				if q.ids = append(q.ids, st.ID); len(q.ids) == 2 {
-					break
-				}
+			if st.Unloadable() {
+				q.ids[st.ID] = true
 			}
 		}
 		q.known = true
 	}
-	own := slices.Contains(q.ids, id)
-	return len(q.ids) > 1 || len(q.ids) == 1 && !own || own && !q.live.reads(), nil
+	if q.ids[id] {
+		return !q.live.reads(), nil
+	}
+	return len(q.ids) > 0, nil
 }
 
 func capWaiting(refused error) error { return fmt.Errorf("%w: %w", ErrCapWaits, refused) }

@@ -194,15 +194,16 @@ func PlanCarry(in CarryInput) (Plan, error) {
 	return run.plan(), nil
 }
 
-// checkCarryBounds refuses more servers than 2 policies hold, and more records than a coordinator stores for that many
-// servers. The bound is the coordinator's total for each server of either policy, and at least 1, because a tenant's record
-// list also holds records outside that total.
+// checkCarryBounds refuses more servers than 2 policies hold, and more records than a coordinator stores for each server
+// of either policy ([serverCarryRecords]), and for at least 1. Retired records, which no total counts, are not in it, so a
+// tenant that has retired many records of 1 server can pass it.
 func checkCarryBounds(servers, records int) error {
+	perServer := serverCarryRecords()
 	switch {
 	case servers > maxCarryServers:
 		return refuse(ErrLimit, "%d servers, and a change names at most %d", servers, maxCarryServers)
-	case records > max(servers, 1)*serverRecords:
-		return refuse(ErrLimit, "%d records, and a coordinator stores %d for each of %d servers", records, serverRecords, max(servers, 1))
+	case records > max(servers, 1)*perServer:
+		return refuse(ErrLimit, "%d records, and a coordinator stores %d for each of %d servers", records, perServer, max(servers, 1))
 	}
 	return nil
 }

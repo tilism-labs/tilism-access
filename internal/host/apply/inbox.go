@@ -23,22 +23,32 @@ type Inbox struct {
 	Pushed *spool.Result
 }
 
-// inbox gives what sync delivered to the pipeline and renders the records that the host kept, then judges the refused
-// records again under the applied document. A new revocation is live before the readmission starts, and every step runs
-// whatever an earlier one did, so neither the readmission nor a failed grants stage holds a revocation off.
+// inbox gives what sync delivered to the pipeline and renders the records that the host kept, then judges the refused records again under the applied document.
+// A new revocation is live before the readmission starts, and every step runs whatever an earlier one did, so neither the readmission nor a failed grants stage
+// holds a revocation off.
 func (p *Pipeline) inbox(ctx context.Context, in Inbox, sink hostspool.Sink) error {
 	err := p.pull(ctx, in, sink)
-	firstLive, first := p.revoke(ctx)
+	firstLanding, first := p.revoke(ctx)
 	readmit := p.readmitPending(ctx)
-	lastLive, last := p.revoke(ctx)
-	p.recordsLive(firstLive || lastLive)
+	lastLanding, last := p.revoke(ctx)
+	p.recordsLive(firstLanding, lastLanding)
 	return errors.Join(err, first, readmit, last)
 }
 
-// recordsLive counts the records that the run accepted as failed unless live says that the generation that renders them is
-// live, so that an emergency revocation is never reported as landed while the key still logs in.
-func (p *Pipeline) recordsLive(live bool) {
-	if !live {
+// landing is what 1 revoke did with the records that the host holds: live when the generation that sshd reads renders them,
+// and waits when the render waits for a revoked set that would pass its bound while a record is quarantined.
+type landing struct{ live, waits bool }
+
+// recordsLive counts the records that the run accepted as failed unless 1 of the run's revokes made the generation that
+// renders them live, since the owner who pushes an emergency revocation must not be told that it landed while the key
+// still logs in.
+func (p *Pipeline) recordsLive(revokes ...landing) {
+	for _, l := range revokes {
+		if l.live {
+			return
+		}
+	}
+	if len(revokes) == 0 || !revokes[len(revokes)-1].waits {
 		p.report.Pulled.Records.Fail(verify.Accepted)
 	}
 }
@@ -190,56 +200,59 @@ func (p *Pipeline) Revoke(ctx context.Context) error {
 	return err
 }
 
-// revoke is Revoke, and says whether the records that the host holds are live in the generation that sshd reads. It
-// never renders while the staged document's generation is the live one, since a render under a new name would make the
-// next run's settle take back the Arm of a document that is applied and live.
-func (p *Pipeline) revoke(ctx context.Context) (live bool, err error) {
+// revoke is Revoke, and says whether the records that the host holds are live in the generation that sshd reads. It never
+// renders while the staged document's generation is the live one, since a render under a new name would make the next
+// run's settle take back the Arm of a document that is applied and live.
+func (p *Pipeline) revoke(ctx context.Context) (landing, error) {
 	if !p.running {
-		return false, ErrNotLocked
+		return landing{}, ErrNotLocked
 	}
 	if waiting, err := p.cfg.Store.Unrendered(ctx); err != nil || !waiting {
-		return err == nil, err
+		return landing{live: err == nil}, err
 	}
 	doc, ok, err := p.cfg.Store.Applied(ctx)
 	if err != nil || !ok {
-		return false, err
+		return landing{}, err
 	}
 	hash := doc.Hash()
 	g, err := grantsOf(doc)
 	if err != nil {
-		return false, err
+		return landing{}, err
 	}
 	rolledBack, err := p.cfg.Store.RolledBack(ctx)
 	if err != nil {
-		return false, err
+		return landing{}, err
 	}
 	switch held, err := p.heldByStage(ctx, rolledBack); {
 	case err != nil:
-		return false, err
+		return landing{}, err
 	case held != "":
 		p.danger(fmt.Sprintf("the revocation records wait until the next run's settle ends the wait, since the staged document %s is live", held))
-		return false, nil
+		return landing{}, nil
 	}
 	switch liveDoc, err := p.cfg.Generations.LiveDocument(); {
 	case errors.Is(err, generation.ErrBrokenLink), errors.Is(err, generation.ErrDamaged):
 		p.danger("the revocation records wait for Heal, since the live generation is damaged: " + err.Error())
-		return false, nil
+		return landing{}, nil
 	case err != nil:
-		return false, err
+		return landing{}, err
 	case liveDoc != hash:
 		known, ok, err := p.knownLive(ctx, rolledBack, liveDoc)
 		if err != nil {
-			return false, err
+			return landing{}, err
 		}
 		if !ok {
 			p.danger("the revocation records wait, and each run renders them again, since the live generation does not render the applied document " + hash)
-			return false, nil
+			return landing{}, nil
 		}
 		hash, g = liveDoc, known
 	}
 	in, err := p.grantsInput(ctx, g)
+	if p.waitsWhileFull(err) {
+		return landing{waits: true}, nil
+	}
 	if err != nil {
-		return false, err
+		return landing{}, err
 	}
 	dangers, err := p.cfg.Publisher.Publish(ctx, "revoke-"+rand.Text(), hash, in)
 	p.danger(dangers...)
@@ -247,12 +260,14 @@ func (p *Pipeline) revoke(ctx context.Context) (live bool, err error) {
 	case errors.Is(err, generation.ErrPublished):
 		p.danger(err.Error())
 	case err != nil:
-		return false, err
+		return landing{}, err
 	}
 	if p.scanCut {
-		return true, nil
+		p.keptLive(ctx)
+		return landing{live: true}, nil
 	}
-	return true, p.cfg.Store.Rendered(ctx)
+	p.full.ended()
+	return landing{live: true}, p.cfg.Store.Rendered(ctx)
 }
 
 // heldByStage is the hash of the live staged document that revoke must not render over, and "" for none. A rolled-back host

@@ -2,11 +2,11 @@ package bundle
 
 import (
 	"cmp"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"iter"
 	"maps"
-	"math"
 	"slices"
 	"strings"
 	"time"
@@ -14,29 +14,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/internal/names"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 )
-
-// The caps on entries in force per server for the roles that have one. The owner has none, because refusing a
-// lost-device revocation would be worse than a large KRL.
-const (
-	capNarrowing = 20_000
-	capAgent     = 5_000
-	capDelegate  = 5_000
-)
-
-// roleCap is the most active entries that role may hold on one server, and 0 for no cap.
-func roleCap(role string) int {
-	switch role {
-	case "narrowing":
-		return capNarrowing
-	case "agent":
-		return capAgent
-	case "owner":
-		return 0
-	}
-	return capDelegate
-}
 
 // Record is a revocation record that [Admit] accepted: for this tenant and server, signed by the role it names,
 // revoking only what the role may, with the signatures its entries need. The host keeps the Records it has admitted and
@@ -75,7 +53,7 @@ func (r Record) Names(g Grants, agent string) bool {
 	s := newScope(g).onlyAgent(agent)
 	for _, it := range r.items {
 		class, _ := s.classify(it.ca)
-		if s.agentMay(it, class) {
+		if s.agentMayItem(it, class) {
 			return true
 		}
 	}
@@ -94,6 +72,13 @@ type item struct {
 	need int
 }
 
+func (it item) secret() string {
+	if it.kind != tKey {
+		return ""
+	}
+	return secretOfKey(it.key)
+}
+
 func blob(k ssh.PublicKey) string {
 	if k == nil {
 		return ""
@@ -109,14 +94,15 @@ func blobOf(line string) string {
 	return blob(k)
 }
 
-// secretOf names the secret behind a key line, or "" for a line that is not 1 key, so a revocation of a key takes its
-// FIDO twin with it. A CA is matched by its blob instead, because sshd trusts a CA by its encoding.
+// secretOf names the secret behind a key line by its digest ([secretOfKey]), or "" for a line that is not 1 key, so a
+// revocation of a key takes its FIDO twin with it. Admission matches a CA by its blob instead, because sshd trusts a CA by
+// its encoding, and a render's skips match it by this.
 func secretOf(line string) string {
 	k, err := names.KeyLine(line)
 	if err != nil {
 		return ""
 	}
-	return sshsig.SecretID(k)
+	return secretOfKey(k)
 }
 
 func newItems(rev Revocation) ([]item, error) {
@@ -254,16 +240,6 @@ type Kept struct {
 
 func (k Kept) forServer(tenant, server string) bool { return k.Rev.appliesTo(tenant, server) }
 
-// The totals that keep a server's whole store inside what apply can walk in memory: the coordinator refuses a record past
-// serverRecords or serverBytes, and the host keeps nothing new past MaxHostRecords or MaxHostBytes. The owner records that
-// meet admin_threshold and the agent revocations are in neither, so a flood of other roles can never block either.
-const (
-	serverRecords  = 200_000
-	serverBytes    = 192 << 20
-	MaxHostRecords = 250_000
-	MaxHostBytes   = 256 << 20
-)
-
 func (k Kept) meetsQuorum(adminThreshold int) bool {
 	return k.Rev.Role == "owner" && k.Signers >= max(1, adminThreshold)
 }
@@ -302,8 +278,9 @@ func serverTotalError() error {
 	return refuse(ErrCap, "the server's store would pass %d records or %d bytes", serverRecords, serverBytes)
 }
 
-func hostTotalError() error {
-	return refuse(ErrCap, "the host would keep more than %d records or %d bytes", MaxHostRecords, MaxHostBytes)
+func hostTotalError(role string) error {
+	return refuse(ErrCap, "the host total is full for a record of the role %s: the host would keep more than %d records or %d bytes, and %s",
+		quote([]byte(role)), MaxHostRecords, MaxHostBytes, netFreed)
 }
 
 func storedEntries(rev Revocation) int { return rev.Add.Len() }
@@ -331,22 +308,31 @@ type roomLimits struct {
 
 // roomVerdict refuses with [ErrCap] a room of role that holds more than its limits allow.
 func roomVerdict(role string, records, size, entries int, limit roomLimits, verb, base string) error {
-	role = quote([]byte(role))
+	what, n, most := roomPast(records, size, entries, limit)
+	if what == "" {
+		return nil
+	}
+	return refuse(ErrCap, "%d %s %s for the role %s, over the %d it may %s", n, what, verb, quote([]byte(role)), most, base)
+}
+
+// roomPast is the first limit that a room passes, in the order entries, records, bytes: what it counts, the room's
+// count and the limit, and "" for a room within every limit.
+func roomPast(records, size, entries int, limit roomLimits) (what string, n, most int) {
 	switch {
 	case entries > limit.entries:
-		return refuse(ErrCap, "%d entries %s for the role %s, over the %d it may %s", entries, verb, role, limit.entries, base)
+		return "entries", entries, limit.entries
 	case records > limit.records:
-		return refuse(ErrCap, "%d records %s for the role %s, over the %d it may %s", records, verb, role, limit.records, base)
+		return "records", records, limit.records
 	case size > limit.bytes:
-		return refuse(ErrCap, "%d bytes of records %s for the role %s, over the %d it may %s", size, verb, role, limit.bytes, base)
+		return "bytes of records", size, limit.bytes
 	}
-	return nil
+	return "", 0, 0
 }
 
 // CheckStored refuses with [ErrCap] a record rec that would take its room past its stored limit on server, or the server's
-// records past 200,000 or their bytes past 192 MiB. With times of 2, every room is at most half the host's safety net
-// ([CheckSafetyNet]), so a host never refuses what the coordinator accepted. A record whose scope does not take in server
-// is refused with [ErrScope].
+// records past 6,000 or their bytes past 5,760 KiB. With times of 2, every room is at most half the host's safety net
+// ([CheckSafetyNet]), so a host never refuses what the coordinator accepted. A record whose scope does not take in server is
+// refused with [ErrScope].
 func CheckStored(held iter.Seq2[Kept, error], rec Kept, server string, adminThreshold, times int, live func(id string) bool) error {
 	rev := rec.Rev
 	if !rev.appliesTo(rev.Tenant, server) {
@@ -381,15 +367,6 @@ func storedRoomVerdict(role string, records, size, entries, times int) error {
 	return roomVerdict(role, records, size, entries, storedRoomLimits(role, times), "stored", "store")
 }
 
-func storedRoomLimits(role string, times int) roomLimits {
-	limit := roomLimits{records: times * cmp.Or(roleCap(role), capNarrowing), bytes: times * netBytes / netTimes}
-	limit.entries = limit.records
-	if SharedRoom(role) {
-		limit.entries = roleCap(role)
-	}
-	return limit
-}
-
 // SharedRoom reports whether role is the agent's or a delegation's, whose stored rooms hold 1 times the role's cap in
 // entries, a share of half the room for each key, and a retired record until the server's host holds its retire.
 func SharedRoom(role string) bool { return role == "agent" || strings.HasPrefix(role, delegatedPrefix) }
@@ -398,37 +375,30 @@ func SharedRoom(role string) bool { return role == "agent" || strings.HasPrefix(
 // them, to half of the stored room in entries and in bytes, so that 1 stolen key always leaves the other half of the
 // room to the role's other keys.
 func shareVerdict(role, key string, size, entries, times int) error {
-	room := storedRoomLimits(role, times)
-	limit := roomLimits{entries: room.entries / 2, records: math.MaxInt, bytes: room.bytes / 2}
-	return roomVerdict(role, 0, size, entries, limit, "stored for the share of the key "+quote([]byte(key)), "store")
+	return roomVerdict(role, 0, size, entries, shareLimits(role, times), "stored for the share of the key "+quote([]byte(key)), "store")
 }
 
-// The host's safety net against a hostile coordinator or a stolen key: per role, the host keeps at most this many times
-// the role's cap in entries, as many records, and netBytes of record bytes.
-const (
-	netTimes = 4
-	netBytes = 64 << 20
-)
+const netFreed = "a record that counts there frees it once it is spent, or once the host drops its bytes after an owner's retire ends it"
 
-// MaxRevoked is the most things of a render's revoked set ([Revoked.Things]), and [RevokeAround] refuses a render whose set would
-// hold more ([ErrRevokedFull]). It is the most entries that the host's rooms keep, and the twin of each key entry, plus a
-// sixteenth, so that no set that a render makes from records the host kept is refused.
-const MaxRevoked = maxSetThings + maxSetThings/16
-
-const (
-	minEntryBytes = len(`{"key":"ssh-ed25519 `) + 68 + len(`"},`)
-	// maxSetThings is every entry of the rooms, and a twin for each key entry, which [revoke] lists beside its key.
-	maxSetThings = MaxHostBytes/minEntryBytes + netTimes*capNarrowing + netTimes*capAgent + 2*netTimes*capNarrowing + netTimes*capAgent
-)
-
-func safetyNetRoomVerdict(role string, records, size, entries int) error {
-	n := netTimes * cmp.Or(roleCap(role), capNarrowing)
-	return roomVerdict(role, records, size, entries, roomLimits{entries: n, records: n, bytes: netBytes}, "kept", "keep")
+func safetyNetRoomVerdict(role string, quorum bool, records, size, entries int) error {
+	what, n, most := roomPast(records, size, entries, safetyNetRoomLimits(role))
+	if what == "" {
+		return nil
+	}
+	room := "the safety net room of the role " + quote([]byte(role))
+	switch {
+	case role != "owner":
+	case quorum:
+		room += " for records that meet admin_threshold"
+	default:
+		room += " for records below admin_threshold"
+	}
+	return refuse(ErrCap, "%s is full: it would keep %d %s, over the %d it may keep, and %s", room, n, what, most, netFreed)
 }
 
 // CheckSafetyNet refuses with [ErrCap] a record rec whose room on server would hold more than 4 times its cap in entries or
-// in records or more than 64 MiB, or that would take the host past 250,000 records or 256 MiB. It never evicts, so what the
-// host keeps does not depend on arrival order. A record whose scope does not take in server is refused with [ErrScope].
+// in records or more than 1,920 KiB, or that would take the host past 7,500 records or 7,680 KiB. It never evicts, so what
+// the host keeps does not depend on arrival order. A record whose scope does not take in server is refused with [ErrScope].
 func CheckSafetyNet(held iter.Seq2[Kept, error], rec Kept, server string, adminThreshold int) error {
 	if !rec.Rev.appliesTo(rec.Rev.Tenant, server) {
 		return refuse(ErrScope, "the record is for %s, not for server %s", quote([]byte(rec.Rev.Scope)), quote([]byte(server)))
@@ -441,7 +411,7 @@ func CheckSafetyNet(held iter.Seq2[Kept, error], rec Kept, server string, adminT
 	if err != nil {
 		return err
 	}
-	if err := safetyNetRoomVerdict(rec.Rev.Role, records, size, entries); err != nil {
+	if err := safetyNetRoomVerdict(rec.Rev.Role, quorum, records, size, entries); err != nil {
 		return err
 	}
 	over, err := pastTotal(held, func(k Kept) bool { return k.forServer(rec.Rev.Tenant, server) }, rec, adminThreshold, false, MaxHostRecords, MaxHostBytes)
@@ -449,7 +419,7 @@ func CheckSafetyNet(held iter.Seq2[Kept, error], rec Kept, server string, adminT
 		return err
 	}
 	if over {
-		return hostTotalError()
+		return hostTotalError(rec.Rev.Role)
 	}
 	return nil
 }
@@ -484,6 +454,7 @@ type scope struct {
 	agentNames                                                     map[string]bool
 	adminPrincipals                                                map[string]bool
 	adminSecrets, recoverySecrets, breakGlassSecrets, agentSecrets map[string]bool
+	caBlobs                                                        map[[sha256.Size]byte]string
 }
 
 func newScope(g Grants) scope {
@@ -525,6 +496,19 @@ func newScope(g Grants) scope {
 		for _, p := range a.Value.AdminPrincipals.All() {
 			s.adminPrincipals[p] = true
 		}
+	}
+	s.caBlobs = map[[sha256.Size]byte]string{}
+	addCA := func(b string) {
+		if b != "" {
+			s.caBlobs[sha256.Sum256([]byte(b))] = b
+		}
+	}
+	addCA(s.routine)
+	for b := range s.admins {
+		addCA(b)
+	}
+	for b := range s.delegates {
+		addCA(b)
 	}
 	return s
 }
@@ -657,33 +641,41 @@ func (s scope) classifyBlob(b string) (caClass, string) {
 	return caUnknown, ""
 }
 
+func (s scope) classifyPrint(fp [sha256.Size]byte) (caClass, string) {
+	return s.classifyBlob(s.caBlobs[fp])
+}
+
+// touchesAdmin matches the CA as [scope.skip] matches it, by its secret, so that a retire of a record with an entry under
+// the FIDO twin of an admin key is priced as the render judges that entry.
 func (s scope) touchesAdmin(it item) bool {
-	if class, _ := s.classify(it.ca); class == caAdmin {
-		return true
-	}
-	local, _ := names.SplitPrincipal(it.principal)
-	return s.adminPrincipals[it.principal] || local != "" && (local == s.g.RootAccount || local == s.g.BreakGlassAccount)
+	return s.adminSecrets[secretOfKey(it.ca)] || s.adminAccess(it.principal)
+}
+
+func (s scope) adminAccess(principal string) bool {
+	local, _ := names.SplitPrincipal(principal)
+	return s.adminPrincipals[principal] || local != "" && (local == s.g.RootAccount || local == s.g.BreakGlassAccount)
 }
 
 // nowAdmin says why an entry of r, admitted under an earlier document, would now revoke admin access that its role has no
-// quorum to revoke, or "" if it would not. An admin or break-glass key is never revoked by a record, whoever signed it, since
-// only a grants document under quorum removes it.
-func (s scope) nowAdmin(r *Record, it item) string { return s.skip(it, s.exempt(r, it)) }
+// quorum to revoke, or "" if it would not. An admin or break-glass key is never revoked by a record, whoever signed it,
+// since only a grants document under quorum removes it.
+func (s scope) nowAdmin(r *Record, it item) string {
+	return s.skip(thingOf(it), it.principal, s.exempt(r, it))
+}
 
-// skip is the 1 rule of the skips: why the document of s keeps it from taking effect, or "" when it does not, for an entry
-// or a thing of a revoked set. A key that is a recovery key now is skipped whatever else holds, a marked thing of a set
-// included.
-func (s scope) skip(it item, exempt bool) string {
-	if it.kind == tKey && s.recoverySecrets[sshsig.SecretID(it.key)] {
-		return "a key that is now a recovery key"
+// skip is the 1 rule of the skips: why the document of s keeps t from taking effect, or "" when it does not. A key that is
+// a recovery key now is skipped whatever else holds, a marked thing of a set included.
+func (s scope) skip(t thing, principal string, exempt bool) string {
+	if t.kind == tKey && s.recoverySecrets[t.print.secret()] {
+		return "the key " + t.print.String() + ", which is now a recovery key"
 	}
 	if exempt {
 		return ""
 	}
 	switch {
-	case it.kind == tKey && s.privileged(it.key):
-		return "a key that is now an admin key or a break-glass key"
-	case it.kind != tKey && s.touchesAdmin(it):
+	case t.kind == tKey && s.privileged(t.print.secret()):
+		return "the key " + t.print.String() + ", which is now an admin key or a break-glass key"
+	case t.kind != tKey && (s.adminSecrets[t.print.secret()] || s.adminAccess(principal)):
 		return "a certificate under a CA that is now an admin key, or for an admin principal or the root or break-glass account"
 	}
 	return ""
@@ -698,19 +690,21 @@ func (s scope) exempt(r *Record, it item) bool {
 
 func (s scope) marks(r *Record, it item) bool { return !r.refused && s.exempt(r, it) }
 
-// privileged reports whether k is an admin key or a break-glass key of the document of s, which no revocation takes
-// away whoever signed it.
-func (s scope) privileged(k ssh.PublicKey) bool {
-	secret := sshsig.SecretID(k)
+// privileged reports whether the key with this secret is an admin key or a break-glass key of the document of s, which
+// no revocation takes away whoever signed it.
+func (s scope) privileged(secret string) bool {
 	return s.adminSecrets[secret] || s.breakGlassSecrets[secret]
 }
 
 // agentMay is the rule for the entries that a read key may revoke: the key of any agent, or an ID that is the name of an
 // agent, under the routine CA or a delegation's CA. An agent's name can equal the ID of an admin certificate, so the CA
 // decides and a read key never reaches an admin CA.
-func (s scope) agentMay(it item, class caClass) bool {
-	return it.kind == tKey && s.agentSecrets[sshsig.SecretID(it.key)] ||
-		s.agentNames[it.id] && (class == caRoutine || class == caDelegate)
+func (s scope) agentMay(kind targetKind, secret, id string, class caClass) bool {
+	return kind == tKey && s.agentSecrets[secret] || s.agentNames[id] && (class == caRoutine || class == caDelegate)
+}
+
+func (s scope) agentMayItem(it item, class caClass) bool {
+	return s.agentMay(it.kind, it.secret(), it.id, class)
 }
 
 // check holds one entry to what role may revoke, and returns how many admin keys the entry needs. A Scope or Quorum
@@ -721,7 +715,7 @@ func (s scope) check(role string, it item) (int, error) {
 	switch role {
 	case "owner":
 		if it.kind == tKey {
-			if s.privileged(it.key) {
+			if s.privileged(it.secret()) {
 				return 0, refuse(ErrScope, "an admin or break-glass key, which only a grants document under quorum removes")
 			}
 			return 1, nil
@@ -746,7 +740,7 @@ func (s scope) check(role string, it item) (int, error) {
 		}
 		return 1, nil
 	case "agent":
-		if !s.agentMay(it, class) {
+		if !s.agentMayItem(it, class) {
 			return 0, refuse(ErrScope, "a read key revokes an agent's own key and the certificate IDs of that agent only")
 		}
 		return 1, nil

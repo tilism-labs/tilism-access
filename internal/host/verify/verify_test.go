@@ -204,3 +204,19 @@ func TestARoundOfRecordsIsAdmittedOnceAndKeepsOneCopyOfARecord(t *testing.T) {
 		t.Errorf("kept %v, want %v: the copy with 2 signatures and the other record", kept, want)
 	}
 }
+
+func TestAKeptRecordWaitsForARenderOnlyWhenItCanRevokeWhatTheLiveGenerationDoesNot(t *testing.T) {
+	for _, row := range []struct {
+		name    string
+		verdict RecordVerdict
+		waits   bool
+	}{
+		{"an accepted record", RecordVerdict{Verdict: Verdict{Outcome: Accepted}, Kept: true}, true},
+		{"a record kept refused", RecordVerdict{Verdict: Verdict{Refused, bundle.ErrScope}, Kept: true}, false},
+		{"an exempt copy that replaces a quarantined record", RecordVerdict{Verdict: Verdict{Outcome: Accepted}, Kept: true, exempt: true}, false},
+	} {
+		if got := row.verdict.Waits(); got != row.waits {
+			t.Errorf("%s: Waits = %v; want %v", row.name, got, row.waits)
+		}
+	}
+}

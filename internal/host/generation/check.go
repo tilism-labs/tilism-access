@@ -3,9 +3,9 @@ package generation
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -148,14 +148,90 @@ func (c *checker) writeKRL(path string) error {
 }
 
 // loadKRL has `ssh-keygen -Q -l` load the whole list at path with the parser that sshd loads it with, so a list that
-// sshd would refuse never goes live. OpenSSH 8.2 exits 0 here without reading the list, which [RequireKRLListing] keeps
-// off every host.
+// sshd would refuse never goes live, and the listing must show the hash of each key form that the render carried by
+// fingerprint alone ([render.Output.KRLListed]). OpenSSH 8.2 exits 0 here without reading the list, which
+// [RequireKRLListing] keeps off every host.
 func (c *checker) loadKRL(ctx context.Context, path string) error {
 	stderr := capped.New(maxLoadErrors)
+	listed := newListingCheck(c.out.KRLListed)
 	ctx, cancel := context.WithTimeout(ctx, execTimeout)
 	defer cancel()
-	if err := c.run.Run(runner.Cmd{Ctx: ctx, Name: "ssh-keygen", Args: []string{"-Q", "-l", "-f", path}, Stdout: io.Discard, Stderr: stderr}); err != nil {
+	if err := c.run.Run(runner.Cmd{Ctx: ctx, Name: "ssh-keygen", Args: []string{"-Q", "-l", "-f", path}, Stdout: listed, Stderr: stderr}); err != nil {
 		return failure(ErrKRL, "load the list", stderr.Bytes(), err)
+	}
+	return listed.result()
+}
+
+const listingHash = "hash: SHA256:"
+
+const maxListingLine = 1 << 10
+
+type listingCheck struct {
+	want []krl.KeyHash // in ascending order, as render gives them
+	seen []bool
+	line []byte
+	skip bool
+}
+
+func newListingCheck(want []krl.KeyHash) *listingCheck {
+	return &listingCheck{want: want, seen: make([]bool, len(want))}
+}
+
+func (l *listingCheck) Write(p []byte) (int, error) {
+	n := len(p)
+	for len(p) > 0 {
+		end := bytes.IndexByte(p, '\n')
+		if end < 0 {
+			l.hold(p)
+			break
+		}
+		l.hold(p[:end])
+		if !l.skip {
+			l.take(l.line)
+		}
+		l.line, l.skip, p = l.line[:0], false, p[end+1:]
+	}
+	return n, nil
+}
+
+func (l *listingCheck) hold(part []byte) {
+	if l.skip || len(l.line)+len(part) > maxListingLine {
+		l.line, l.skip = l.line[:0], true
+		return
+	}
+	l.line = append(l.line, part...)
+}
+
+func (l *listingCheck) take(line []byte) {
+	digits, ok := bytes.CutPrefix(bytes.TrimSpace(line), []byte(listingHash))
+	var h krl.KeyHash
+	if !ok || len(digits) != hex.EncodedLen(len(h)) {
+		return
+	}
+	if _, err := hex.Decode(h[:], digits); err != nil {
+		return
+	}
+	if i, found := slices.BinarySearchFunc(l.want, h, func(a, b krl.KeyHash) int { return bytes.Compare(a[:], b[:]) }); found {
+		l.seen[i] = true
+	}
+}
+
+// result is [ErrKRL], naming the first missing key by its fingerprint, when the listing did not show a hash of want, and
+// nil otherwise.
+func (l *listingCheck) result() error {
+	missing := 0
+	var first krl.KeyHash
+	for i, seen := range l.seen {
+		if !seen {
+			if missing == 0 {
+				first = l.want[i]
+			}
+			missing++
+		}
+	}
+	if missing > 0 {
+		return fmt.Errorf("%w: ssh-keygen's listing of the list does not show the key %s, which the render carried by its fingerprint alone (%d of %d such keys missing)",
+			ErrKRL, first, missing, len(l.want))
 	}
 	return nil
 }
@@ -192,7 +268,7 @@ func answers(batch []render.KRLCheck, paths []string, out []byte, err error) err
 			want = "REVOKED"
 		}
 		if got := said[paths[i]]; got != want {
-			return fmt.Errorf("%w: the list says %s for a key that it must say %s for (key %d of %d)", ErrKRL, canon.Quote([]byte(got)), want, i+1, len(batch))
+			return fmt.Errorf("%w: the list says %s for the key %s, which it must say %s for", ErrKRL, canon.Quote([]byte(got)), krl.HashOf(k.Key), want)
 		}
 	}
 	return nil

@@ -224,12 +224,16 @@ func TestRevokeAroundRendersTheRecordsThatLoadAndThePriorSetWhileOneDoesNot(t *t
 	refused := stored(t, record("agent", Target{Key: testKey(4)}), 3)
 	refused.Refused, refused.Load = true, func() ([]byte, error) { return []byte("{"), nil }
 	unreadable := errors.New("the live generation's set does not read")
-	key := func(k ssh.PublicKey, marked bool) []Thing { return []Thing{{item{kind: tKey, key: k}, marked}} }
-	underAdmin := func(marked bool) []Thing { return []Thing{{item{kind: tSerial, ca: pub(1), serial: 7}, marked}} }
-	priorSerial := []Thing{{item{kind: tSerial, ca: pub(5), serial: 2}, false}}
+	key := func(k ssh.PublicKey, marked bool) []Thing {
+		return []Thing{{thingOf(item{kind: tKey, key: k}), marked}}
+	}
+	underAdmin := func(marked bool) []Thing {
+		return []Thing{{thingOf(item{kind: tSerial, ca: pub(1), serial: 7}), marked}}
+	}
+	priorSerial := []Thing{{thingOf(item{kind: tSerial, ca: pub(5), serial: 2}), false}}
 	passed, future := hostNow.Unix()-expiryGrace-1, hostNow.Unix()+3600
 	priorSerialUntil := func(serial uint64, notAfter int64) []Thing {
-		return []Thing{{item{kind: tSerial, ca: pub(5), serial: serial, notAfter: notAfter}, false}}
+		return []Thing{{thingOf(item{kind: tSerial, ca: pub(5), serial: serial, notAfter: notAfter}), false}}
 	}
 	untilLater := stored(t, record("owner", Target{CA: testKey(5), Serial: 9, NotAfter: future}), 1)
 	untilLatest := stored(t, record("owner", Target{CA: testKey(5), Serial: 9, NotAfter: future + 3600}), 1)
@@ -312,53 +316,96 @@ func TestRevokeAroundRendersTheRecordsThatLoadAndThePriorSetWhileOneDoesNot(t *t
 				t.Errorf("RevokeAround revokes the serials %v; want %v", s, row.serials)
 			}
 			set, until := map[uint64]bool{}, map[uint64]int64{}
-			var inSet []ssh.PublicKey
+			var inSet []KeyPrint
 			for th := range got.Things() {
-				switch th.it.kind {
+				switch th.t.kind {
 				case tSerial:
-					set[th.it.serial] = th.Marked()
-					if th.Target().NotAfter != 0 {
-						until[th.it.serial] = th.Target().NotAfter
+					set[th.t.serial] = th.Marked()
+					if th.t.notAfter != 0 {
+						until[th.t.serial] = th.t.notAfter
 					}
 				case tKey:
-					inSet = append(inSet, th.it.key)
+					inSet = append(inSet, th.t.print)
 				case tID, tPrincipal, tLine:
 				}
 			}
 			if !maps.Equal(set, row.set) || !maps.Equal(until, row.until) {
 				t.Errorf("the result's set holds the serials and marks %v, and the not_afters %v; want %v and %v", set, until, row.set, row.until)
 			}
-			has := func(keys []ssh.PublicKey, k ssh.PublicKey) bool {
-				return k != nil && slices.ContainsFunc(keys, func(o ssh.PublicKey) bool { return keyOrder(o, k) == 0 })
+			has := func(prints []KeyPrint, k ssh.PublicKey) bool {
+				return k != nil && slices.Contains(prints, PrintOf(k))
 			}
-			if (row.key == nil) != (len(got.Keys()) == 0) || row.key != nil && !has(got.Keys(), row.key) || (row.kept != nil) != has(inSet, row.kept) {
+			var revoked []KeyPrint
+			for _, f := range got.Keys() {
+				revoked = append(revoked, f.Print)
+			}
+			if (row.key == nil) != (len(got.Keys()) == 0) || row.key != nil && !has(revoked, row.key) || (row.kept != nil) != has(inSet, row.kept) {
 				t.Errorf("RevokeAround revokes the keys %v and its set holds %v; want %v revoked and %v kept", got.Keys(), inSet, row.key, row.kept)
 			}
 		})
 	}
 }
 
-func TestRevokeAroundRefusesASetPastTheMostThings(t *testing.T) {
+func TestARenderThatStopsSkippingAKeyRevokesTheTwinTheSetKeptBesideIt(t *testing.T) {
+	rev := record("owner", Target{Key: testKey(20)})
+	d1 := revGrants()
+	d1.AdminKeys = NewList(testKey(1), testKey(2), testKey(20))
+	first := Revoke(d1, []Record{mustAdmit(t, revGrants(), nil, rev, 1)}, hostNow)
+	if len(first.Skipped()) != 1 {
+		t.Fatalf("the render under D1 skips %d entries; want the key's", len(first.Skipped()))
+	}
+	quarantined := stored(t, rev, 1)
+	quarantined.Load = func() ([]byte, error) { return nil, errors.New("disk") }
+	got, err := RevokeAround(revGrants(), seq(quarantined), hostNow, func([]string) RevokedSet {
+		return func(yield func(Thing, error) bool) {
+			for th := range first.Things() {
+				if !yield(th, nil) {
+					return
+				}
+			}
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var listed []KeyPrint
+	for _, f := range got.Keys() {
+		listed = append(listed, f.Print)
+	}
+	want := []KeyPrint{PrintOf(pub(20)), PrintOf(twin(20))}
+	slices.SortFunc(want, KeyPrint.compare)
+	if !slices.Equal(listed, want) {
+		t.Errorf("the render under D2 lists the keys %v; want the key and its twin %v", listed, want)
+	}
+}
+
+func TestRevokeAroundRefusesASetPastTheMostThingsQuarantineOrNot(t *testing.T) {
 	loads := stored(t, record("owner", Target{CA: testKey(5), Serial: 1}), 1)
-	broken := stored(t, record("owner", Target{CA: testKey(5), Serial: 2}), 1)
+	second := stored(t, record("owner", Target{CA: testKey(5), Serial: 2}), 1)
+	broken := second
 	broken.Load = func() ([]byte, error) { return nil, errors.New("disk") }
 	prior := func([]string) RevokedSet {
 		return func(yield func(Thing, error) bool) {
-			yield(Thing{item{kind: tSerial, ca: pub(5), serial: 2}, false}, nil)
+			yield(Thing{thingOf(item{kind: tSerial, ca: pub(5), serial: 2}), false}, nil)
 		}
 	}
 	for _, tc := range []struct {
-		name string
-		most int
-		full bool
+		name              string
+		held              Stored
+		most              int
+		full, quarantined bool
 	}{
-		{"a set of the most things", 2, false},
-		{"a set past the most things", 1, true},
+		{"a set of the most things", broken, 2, false, false},
+		{"a set past the most things while a record is quarantined", broken, 1, true, true},
+		{"a set past the most things with no record quarantined", second, 1, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := revokeAround(revGrants(), seq(loads, broken), hostNow, prior, tc.most)
-			if errors.Is(err, ErrRevokedFull) != tc.full || !tc.full && err != nil || !slices.Equal(serialsOf(got), []uint64{1, 2}) {
-				t.Errorf("revokeAround = %v revoking the serials %v; want ErrRevokedFull %v and the serials 1 and 2", err, serialsOf(got), tc.full)
+			got, err := revokeAround(revGrants(), seq(loads, tc.held), hostNow, prior, tc.most)
+			var full *RevokedFullError
+			if errors.As(err, &full) != tc.full || !tc.full && err != nil || tc.full && full.Quarantined != tc.quarantined ||
+				!slices.Equal(serialsOf(got), []uint64{1, 2}) {
+				t.Errorf("revokeAround = %v revoking the serials %v; want ErrRevokedFull %v, quarantined %v, and the serials 1 and 2", err,
+					serialsOf(got), tc.full, tc.quarantined)
 			}
 		})
 	}
@@ -435,7 +482,7 @@ func TestRevokeFromAdmittedAgreesWithAHostThatAdmitsTheRecords(t *testing.T) {
 			record("agent", Target{CA: testKey(5), ID: "agent-m"}), []int{3}, CertQuery{CA: pub(5), Key: pub(40), ID: "agent-m"}, true, false},
 		{"an owner record that 1 admin key signed, with an entry under an admin CA that it does not support", nil,
 			record("owner", Target{CA: testKey(1), Serial: 7}, Target{CA: testKey(5), Serial: 51}), []int{1}, CertQuery{CA: pub(5), Key: pub(40), Serial: 51}, true, false},
-		{"a delegate's record that takes its role past its cap on the host", ciRoom(t, 5_000),
+		{"a delegate's record that takes its role past its cap on the host", ciRoom(t, capDelegate),
 			record("delegated:ci", Target{CA: testKey(8), ID: "bot3"}), []int{8}, CertQuery{CA: pub(8), Key: pub(40), ID: "bot3"}, false, true},
 	} {
 		t.Run(row.name, func(t *testing.T) {
@@ -605,7 +652,7 @@ func TestReadmitStoredAdmitsABatchInIDOrderAndGivesEachRecordItsOwnVerdict(t *te
 		low, high = mk(ts), mk(ts+100)
 	}
 	gone := Stored{ID: RecordID([]byte("gone")), Namespace: NamespaceRevokeDelegated, Load: func() ([]byte, error) { return nil, errors.New("gone") }}
-	out, err := ReadmitStored(revGrants(), []Stored{high, gone, low}, seq(ciRoom(t, 4_999)...), hostNow)
+	out, err := ReadmitStored(revGrants(), []Stored{high, gone, low}, seq(ciRoom(t, capDelegate-1)...), hostNow)
 	if err != nil {
 		t.Fatal(err)
 	}

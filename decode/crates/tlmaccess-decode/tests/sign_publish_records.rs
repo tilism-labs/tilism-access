@@ -1438,14 +1438,14 @@ fn a_skip_at_4096_servers_is_1_line_within_its_entry_s_size() {
 }
 
 /// The sentence of the owner room names its servers by the 4 forms like every other line:
-/// 40,000 carried entries at tenant scope fill the room of all 12 servers, which it says as 1 phrase and not
+/// 1,200 carried entries at tenant scope fill the room of all 12 servers, which it says as 1 phrase and not
 /// as 12 names.
 #[test]
 fn the_owner_room_sentence_names_the_servers_that_it_fills_by_the_forms() {
     const ENTRIES_OF_A_RECORD: usize = 600;
     let case = Case::load().hosts(12, &[]);
     let (_, routine) = case.tenant_and_routine_ca();
-    let entries: Vec<String> = (1..=40_000)
+    let entries: Vec<String> = (1..=1_200)
         .map(|serial| serial_entry(&routine, serial, None))
         .collect();
     let mut chunks = case.take(&[POLICY_PAIR, DB1, WEB1]);
@@ -1456,7 +1456,7 @@ fn the_owner_room_sentence_names_the_servers_that_it_fills_by_the_forms() {
     }
     chunks.extend(pairs);
     let change = change(&described(&case, &framed(&chunks)));
-    let room = "The carried entries for every judged server of its scope reach 40,000, which fills the owner room there";
+    let room = "The carried entries for every judged server of its scope reach 1,200, which fills the owner room there";
     assert!(
         change.contains(room),
         "no owner room sentence in {} bytes",

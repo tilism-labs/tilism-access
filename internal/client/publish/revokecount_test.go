@@ -2,6 +2,7 @@ package publish
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -97,10 +98,10 @@ func TestARevocationThatTheAgentRoleCannotTakeGoesAsAnOwnerRecord(t *testing.T) 
 		{"no records listed", func(*testing.T, *revokeWorld) {}, "", 1},
 		{"a device clock an hour behind the real one", func(_ *testing.T, w *revokeWorld) { w.now = w.now.Add(-time.Hour) }, "", 1},
 		{"100 entries listed", func(t *testing.T, w *revokeWorld) { w.agentRecords(t, 100, w.read, w.botLine) }, "", 1},
-		{"5,000 entries listed", func(t *testing.T, w *revokeWorld) { w.agentRecords(t, 5_000, w.read, w.botLine) }, "is at its cap", 1},
-		{"5,000 entries that no read key of the head signed", func(t *testing.T, w *revokeWorld) { w.agentRecords(t, 5_000, stranger, w.botLine) }, "", 1},
-		{"5,000 entries that the read key signed for a key that no agent holds", func(t *testing.T, w *revokeWorld) {
-			w.agentRecords(t, 5_000, w.read, keyLineOf(t))
+		{"the cap's entries listed", func(t *testing.T, w *revokeWorld) { w.agentRecords(t, agentCap, w.read, w.botLine) }, "is at its cap", 1},
+		{"the cap's entries that no read key of the head signed", func(t *testing.T, w *revokeWorld) { w.agentRecords(t, agentCap, stranger, w.botLine) }, "", 1},
+		{"the cap's entries that the read key signed for a key that no agent holds", func(t *testing.T, w *revokeWorld) {
+			w.agentRecords(t, agentCap, w.read, keyLineOf(t))
 		}, "", 1},
 		{"more agent records than the service may store", func(t *testing.T, w *revokeWorld) {
 			w.co.page = 500
@@ -133,11 +134,16 @@ func TestARevocationThatTheAgentRoleCannotTakeGoesAsAnOwnerRecord(t *testing.T) 
 			w.junkRecords(t, 12, otherNS, numbered)
 		}, "took longer than", 1},
 		{"a list with an empty page that has a next", func(_ *testing.T, w *revokeWorld) { w.co.endless.Store(true) }, "an empty page that has a next", 1},
-		{"a list of more than 32 MiB", func(t *testing.T, w *revokeWorld) {
+		{"agent records of more than the agent room's bytes", func(t *testing.T, w *revokeWorld) {
 			w.countLife = 10 * time.Minute
 			w.co.page = 5
-			w.junkRecords(t, 520, otherNS, large)
-		}, "longer than 32 MiB", 1},
+			w.junkRecords(t, maxListedBytes/(64<<10)+1, agentNS, large)
+		}, fmt.Sprintf("longer than %d KiB", maxListedBytes>>10), 1},
+		{"records of other roles of more than the agent room's bytes, as a full narrowing room holds", func(t *testing.T, w *revokeWorld) {
+			w.countLife = 10 * time.Minute
+			w.co.page = 5
+			w.junkRecords(t, maxListedBytes/(64<<10)+1, otherNS, large)
+		}, "", 1},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

@@ -109,8 +109,8 @@ func TestCheckCarryBoundsThePairsByTheServersOfTheRequest(t *testing.T) {
 		pairs int
 		limit bool
 	}{
-		{"1 server's total is within 2 servers' room", serverRecords + 1, false},
-		{"the total of 2 servers is passed", 2*serverRecords + 1, true},
+		{"1 server's records are within 2 servers' room", serverCarryRecords() + 1, false},
+		{"what 2 servers store is passed", 2*serverCarryRecords() + 1, true},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			err := CheckCarry(in, make([]Revocation, row.pairs))

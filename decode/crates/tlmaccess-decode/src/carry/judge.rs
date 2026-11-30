@@ -3,7 +3,9 @@
 //!
 //! A CA, a role's signer and a key of a delegation are matched by wire form, because a verifier and sshd trust
 //! a key and a CA by their encoding. A key entry is matched to an admin, break-glass or agent key by identity, because
-//! a revoked key takes its FIDO twin with it.
+//! a revoked key takes its FIDO twin with it, and so is the CA of an entry that is judged for whether it touches admin
+//! access, because a host's revoked set keeps a CA by its digests alone and its skips match the CA by its secret
+//! (revocation.md, "What the active entries take away").
 
 use std::collections::{HashMap, HashSet};
 
@@ -219,12 +221,18 @@ impl<'a> Judge<'a> {
             if self.admin_ids.contains(key.identity()) || self.break_glass_ids.contains(key.identity()))
     }
 
-    /// Whether a certificate entry reaches admin access: its CA is an admin key, or its principal is an admin principal,
-    /// or one of the root account or the break-glass account.
+    /// Whether a certificate entry reaches admin access: its CA is an admin key by identity, as render's skips match it,
+    /// or its principal reaches admin access ([`Judge::admin_access`]). Admission, a retire's price and the skips read
+    /// this 1 rule (admit.go, `scope.touchesAdmin` and `scope.skip`).
     fn touches_admin(&self, shape: &Shape) -> bool {
-        if self.class(shape) == Some(CaClass::Admin) {
-            return true;
-        }
+        shape
+            .ca()
+            .is_some_and(|ca| self.admin_ids.contains(ca.identity()))
+            || self.admin_access(shape)
+    }
+
+    /// Whether the principal of an entry is an admin principal, or one of the root account or the break-glass account.
+    fn admin_access(&self, shape: &Shape) -> bool {
         shape.principal().is_some_and(|principal| {
             let account = principal
                 .split_once('@')

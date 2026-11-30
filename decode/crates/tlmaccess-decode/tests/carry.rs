@@ -634,7 +634,7 @@ fn a_threshold_of_0_counts_as_1() {
 }
 
 /// What an entry needs of a retire of its record, and whether render skips it for a record of a role with some
-/// signatures, by Go's `scope.need` and `scope.nowAdmin`.
+/// signatures, by Go's `scope.need` and `scope.nowAdmin`, whose skips match a CA by its identity.
 #[test]
 fn render_skips_an_entry_on_admin_access_unless_an_owner_record_has_the_threshold() {
     let grants = grants();
@@ -669,6 +669,14 @@ fn render_skips_an_entry_on_admin_access_unless_an_owner_record_has_the_threshol
             "owner",
             1,
             serial(ADMIN, None),
+            2,
+            true,
+        ),
+        (
+            "a serial under an admin key's FIDO twin, which a retire prices and render skips by identity",
+            "owner",
+            1,
+            serial(&fido_twin(ADMIN), None),
             2,
             true,
         ),

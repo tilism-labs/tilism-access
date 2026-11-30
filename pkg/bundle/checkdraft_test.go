@@ -8,7 +8,7 @@ import (
 func TestCheckDraftAgreesWithAdmitFromOnTheSignedForm(t *testing.T) {
 	const long = 2_000_000_000
 	v := testVerifier(t)
-	// A room is built by the row that runs and not when the table is, so that a narrowed -run does not pay for the 20,000.
+	// A room is built by the row that runs and not when the table is, so that a narrowed -run does not pay for the rooms of the rows it skips.
 	room := func(role string, n int) func() []heldRev {
 		return func() []heldRev { return heldRecords(role, n, 1, 400, long) }
 	}
@@ -26,11 +26,11 @@ func TestCheckDraftAgreesWithAdmitFromOnTheSignedForm(t *testing.T) {
 		{"a narrowing entry under a CA other than the routine CA", nil, record("narrowing", Target{CA: testKey(8), ID: "x"}), []int{6}, ErrScope},
 		{"a narrowing serial under an admin CA", nil, record("narrowing", Target{CA: testKey(1), Serial: 1, NotAfter: long}), []int{6}, ErrScope},
 		{"a narrowing record for another server", nil, elsewhere, []int{6}, ErrScope},
-		{"a narrowing record that takes the key past 20,000", room("narrowing", 20_000), fresh, []int{6}, ErrCap},
-		{"a narrowing record that takes the key to exactly 20,000", room("narrowing", 19_999), fresh, []int{6}, nil},
+		{"a narrowing record that takes the key past its cap", room("narrowing", capNarrowing), fresh, []int{6}, ErrCap},
+		{"a narrowing record that takes the key to exactly its cap", room("narrowing", capNarrowing-1), fresh, []int{6}, nil},
 		{"an agent entry that names no agent", nil, record("agent", Target{CA: testKey(5), ID: "nobody"}), []int{3}, ErrScope},
 		{"a delegate ID under another delegation's CA", nil, record("delegated:ci", Target{CA: testKey(11), ID: "x"}), []int{8}, ErrScope},
-		{"a delegate record that takes the delegate past 5,000", room("delegated:ci", 5_000), record("delegated:ci", Target{CA: testKey(8), ID: "x"}), []int{8}, ErrCap},
+		{"a delegate record that takes the delegate past its cap", room("delegated:ci", capDelegate), record("delegated:ci", Target{CA: testKey(8), ID: "x"}), []int{8}, ErrCap},
 		{"an owner entry under a CA that the document lacks, which is kept and not refused", nil, record("owner", Target{CA: testKey(30), Serial: 1}), []int{1}, nil},
 	} {
 		t.Run(row.name, func(t *testing.T) {

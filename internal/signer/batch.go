@@ -416,10 +416,11 @@ func sizeNote(extras int) string {
 		return ""
 	}
 	return fmt.Sprintf("the request carries %s bytes after the pair and a helper must take %s, so the size may be the reason. ",
-		withCommas(extras), withCommas(MaxAfterPair))
+		WithCommas(extras), WithCommas(MaxAfterPair))
 }
 
-func withCommas(n int) string {
+// WithCommas is n, which is not negative, in digits with a comma before each group of 3: 1,200.
+func WithCommas(n int) string {
 	digits := strconv.Itoa(n)
 	var out []byte
 	for i := range len(digits) {

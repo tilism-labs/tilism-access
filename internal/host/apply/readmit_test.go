@@ -388,7 +388,7 @@ func TestAReadmissionJudgesEachCandidateOnceUnderTheDocumentThatItWaitsFor(t *te
 			}
 		}},
 		{"a run that is RunBudget old after its first batch, then the next run", func(t *testing.T, x *readmission) {
-			first, ids := x.flood(3 * verify.ReadmitBatch)
+			first, ids := x.flood(floodRecords)
 			b := newInbox(t)
 			b.put(wire.KindGrants, x.doc(2, hash(first), x.withAgent(), "ops"))
 			judged := x.ageAtFirstWrite(RunBudget)
@@ -407,7 +407,7 @@ func TestAReadmissionJudgesEachCandidateOnceUnderTheDocumentThatItWaitsFor(t *te
 			}
 		}},
 		{"a run that is RunBudget old before its readmission starts", func(t *testing.T, x *readmission) {
-			first, ids := x.flood(3 * verify.ReadmitBatch)
+			first, ids := x.flood(floodRecords)
 			b := newInbox(t)
 			b.put(wire.KindGrants, x.doc(2, hash(first), x.withAgent(), "ops"))
 			judged := x.countWrites()
@@ -423,7 +423,7 @@ func TestAReadmissionJudgesEachCandidateOnceUnderTheDocumentThatItWaitsFor(t *te
 			}
 		}},
 		{"an owner's window that passes during the first batch", func(t *testing.T, x *readmission) {
-			first, _ := x.flood(3 * verify.ReadmitBatch)
+			first, _ := x.flood(floodRecords)
 			judged := x.ageAtFirstWrite(2 * time.Minute)
 			wider := x.doc(2, hash(first), x.withAgent(), "ops", "dev")
 			_, rep, err := x.apply(Options{ConfirmWithin: time.Minute}, wider)
@@ -433,7 +433,7 @@ func TestAReadmissionJudgesEachCandidateOnceUnderTheDocumentThatItWaitsFor(t *te
 			}
 		}},
 		{"a document behind a readmission that the budget cuts, then later runs", func(t *testing.T, x *readmission) {
-			first, ids := x.flood(3 * verify.ReadmitBatch)
+			first, ids := x.flood(floodRecords)
 			second := x.doc(2, hash(first), x.withAgent(), "ops")
 			b := newInbox(t)
 			b.put(wire.KindGrants, second)
@@ -461,7 +461,7 @@ func TestAReadmissionJudgesEachCandidateOnceUnderTheDocumentThatItWaitsFor(t *te
 			}
 		}},
 		{"a document behind a readmission that has been unfinished for more than an hour, in a run that cuts it again", func(t *testing.T, x *readmission) {
-			first, _ := x.flood(3 * verify.ReadmitBatch)
+			first, _ := x.flood(floodRecords)
 			second := x.doc(2, hash(first), x.withAgent(), "ops")
 			b := newInbox(t)
 			b.put(wire.KindGrants, second)

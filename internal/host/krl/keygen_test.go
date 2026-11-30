@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+
+	"github.com/tilism-labs/tilism-access/pkg/bundle"
 )
 
 func keygen(t *testing.T) string {
@@ -95,10 +97,10 @@ const perLoginBound = time.Second
 
 func TestSSHKeygenReadsTheLargestListOfV02sRoomsWithinPerLoginBound(t *testing.T) {
 	const (
-		keyHashes            = 2 * (2_400 + 2_400 + 150)
-		narrowingSerials     = 600
+		keyHashes            = 2*(2_400+2_400+600) + bundle.MaxDocumentKeys
+		narrowingSerials     = 2_400
 		delegations          = 64
-		serialsPerDelegation = 150
+		serialsPerDelegation = 600
 	)
 	bin := keygen(t)
 	rnd := &stream{seed: "access#1423"}
@@ -115,8 +117,8 @@ func TestSSHKeygenReadsTheLargestListOfV02sRoomsWithinPerLoginBound(t *testing.T
 	for _, ca := range l.Canonical().CAs {
 		entries += len(ca.Serials)
 	}
-	if entries != 20_100 {
-		t.Fatalf("the list holds %d entries, want 20,100", entries)
+	if entries != bundle.MaxRevoked {
+		t.Fatalf("the list holds %d entries, want bundle.MaxRevoked's %d", entries, bundle.MaxRevoked)
 	}
 	data, err := Marshal(l)
 	if err != nil {

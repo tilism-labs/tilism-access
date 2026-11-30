@@ -1,9 +1,9 @@
 //! The classes of a record's entries: entries that every judge of a run reads alike, so that what a judge says of 1
 //! entry of a class it says of all of them.
 //!
-//! A [`Judge`] reads of an entry only its shape, its CA's wire form, its key's identity, its principal and that
-//! principal's account, its ID, and whether a serial entry lacks `not_after`, and each value only by asking whether a
-//! set of its document holds it. [`Universe`] is the union of those sets over every judge of a run, so a value that the
+//! A [`Judge`] reads of an entry only its shape, its CA's wire form and identity, its key's identity, its principal and
+//! that principal's account, its ID, and whether a serial entry lacks `not_after`, and each value only by asking whether
+//! a set of its document holds it. [`Universe`] is the union of those sets over every judge of a run, so a value that the
 //! universe lacks is one that no judge holds, and a class keeps of each value only the value that the universe holds,
 //! or nothing. 2 entries of 1 class get the same answer from every judge of the run, so they get the same verdict on
 //! every server, and a record's cost on a server grows with its classes and not with its entries.
@@ -30,6 +30,8 @@ pub(super) struct Universe<'a> {
 struct Class<'s> {
     shape: Discriminant<Shape>,
     ca: Option<&'s [u8]>,
+    /// The CA's identity, which render's skips match an admin key by.
+    ca_identity: Option<&'s KeyIdentity>,
     key: Option<&'s KeyIdentity>,
     principal: Option<&'s str>,
     account: Option<&'s str>,
@@ -88,6 +90,10 @@ impl<'a> Universe<'a> {
                 .ca()
                 .map(KeyLine::wire)
                 .filter(|wire| self.cas.contains(wire)),
+            ca_identity: shape
+                .ca()
+                .map(KeyLine::identity)
+                .filter(|identity| self.keys.contains(identity)),
             key: match shape {
                 Shape::Key(key) => Some(key.identity()).filter(|key| self.keys.contains(key)),
                 _ => None,

@@ -66,7 +66,7 @@ func TestAdmitBatchAgreesWithAdmittingOneAtATimeInIDOrder(t *testing.T) {
 		rev.TS = ts
 		return candOf(t, rev, 3)
 	}
-	room := held("agent", 5_000, 1, long)
+	room := held("agent", capAgent, 1, long)
 	retire := func() cand {
 		rev := record("owner")
 		rev.Retire = NewList(room.id)
@@ -93,8 +93,8 @@ func TestAdmitBatchAgreesWithAdmittingOneAtATimeInIDOrder(t *testing.T) {
 		in   []cand
 		want map[string]bool
 	}{
-		{"3 candidates for 2 places", []Record{held("agent", 4_998, 1, long)}, []cand{agent(1, 1), agent(2, 1), agent(3, 1)}, nil},
-		{"a refused candidate, before one that fits", []Record{held("agent", 4_998, 1, long)}, []cand{big, small},
+		{"3 candidates for 2 places", []Record{held("agent", capAgent-2, 1, long)}, []cand{agent(1, 1), agent(2, 1), agent(3, 1)}, nil},
+		{"a refused candidate, before one that fits", []Record{held("agent", capAgent-2, 1, long)}, []cand{big, small},
 			map[string]bool{big.id: false, small.id: true}},
 		{"a candidate whose ID is before an owner retire that frees the places", []Record{room}, []cand{beforeRetire, retire},
 			map[string]bool{beforeRetire.id: false, retire.id: true}},
@@ -178,12 +178,14 @@ func TestAdmitBatchKeepsTheBestCopyOfARepeatedID(t *testing.T) {
 	}
 }
 
+const ciPerRecord = capDelegate / 2
+
 func ciRoom(t testing.TB, n int) []Stored {
 	t.Helper()
 	out := []Stored{}
-	for first := 0; first < n; first += 400 {
+	for first := 0; first < n; first += ciPerRecord {
 		var add []Target
-		for i := first; i < min(first+400, n); i++ {
+		for i := first; i < min(first+ciPerRecord, n); i++ {
 			add = append(add, Target{CA: testKey(8), ID: "x" + strconv.Itoa(i)})
 		}
 		out = append(out, stored(t, record("delegated:ci", add...), 8))
@@ -194,7 +196,7 @@ func ciRoom(t testing.TB, n int) []Stored {
 func TestAdmitFromReadsACopyOfAHeldRecord(t *testing.T) {
 	v := testVerifier(t)
 	g := revGrants()
-	room := ciRoom(t, 5_000)
+	room := ciRoom(t, capDelegate)
 	heldRev := func(s Stored) Revocation {
 		raw, _ := s.Load()
 		rev, _, err := readRecord(s.Namespace, raw)
@@ -290,7 +292,7 @@ func TestAdmitFromReadsACopyOfAHeldRecord(t *testing.T) {
 		})
 	}
 	t.Run("a better copy of a held record in a room that is past its cap takes the held copy's verdict", func(t *testing.T) {
-		over := ciRoom(t, 5_001)
+		over := ciRoom(t, capDelegate+1)
 		out, err := AdmitFrom(g, seq(over...), []Parsed{bySignatures(8, 9)}, hostNow, nil)
 		if err != nil || out[0].Err != nil || out[0].Held {
 			t.Errorf("AdmitFrom = %+v, %v; want the better copy admitted", out, err)

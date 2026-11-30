@@ -1,6 +1,8 @@
 package generation
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -171,10 +173,10 @@ func TestInstallAndSwapPublishWholeGenerationsWhateverTheUmask(t *testing.T) {
 }
 
 func TestLiveRevokedReadsTheSetThatInstallWroteAndRefusesAnyOther(t *testing.T) {
-	var reader bundle.ThingReader
+	digest := func(seed string) string { sum := sha256.Sum256([]byte(seed)); return hex.EncodeToString(sum[:]) }
 	var set []bundle.Thing
-	for i, tg := range []bundle.Target{{Key: strings.TrimSpace(string(line(1)))}, {CA: strings.TrimSpace(string(line(2))), Serial: 1 << 60}} {
-		th, err := reader.Thing(tg, i == 1)
+	for _, l := range []bundle.ThingLine{{Key: digest("key"), Secret: digest("key")}, {CA: digest("ca"), Secret: digest("ca"), Serial: 1 << 60, Marked: true}} {
+		th, err := bundle.ThingOf(l)
 		must(t, err)
 		set = append(set, th)
 	}

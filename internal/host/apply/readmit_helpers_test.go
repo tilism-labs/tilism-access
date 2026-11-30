@@ -45,6 +45,8 @@ func (x *readmission) refuse(n int, why error) []string {
 	return ids
 }
 
+var floodRecords = min(3*verify.ReadmitBatch, bundle.InForceCap("agent"))
+
 func (x *readmission) flood(n int) (verify.Signed, []string) {
 	first := x.begin(x.withRead)
 	return first, x.refuse(n, bundle.ErrScope)

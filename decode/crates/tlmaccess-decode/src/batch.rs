@@ -18,6 +18,7 @@ use sha2::{Digest, Sha256};
 use crate::canonical::Limits;
 use crate::enrolment::host_key;
 use crate::revocation::{self, Reason, Role};
+use crate::show::grouped;
 use crate::signed_entry::{self, ChunkFault};
 use crate::{grants, sshsig, wire};
 
@@ -239,19 +240,6 @@ impl fmt::Display for FramingFault {
             Self::RecordNamespace => "the preimage is not of the namespace tlmaccess-revoke-owner",
         })
     }
-}
-
-/// `value` in decimal with a comma between each 3 digits, as the refusals of this crate write a limit.
-fn grouped(value: usize) -> String {
-    let digits = value.to_string();
-    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
-    for (at, digit) in digits.chars().enumerate() {
-        if at > 0 && (digits.len() - at).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(digit);
-    }
-    out
 }
 
 /// A preimage and the message that it commits to, which [`publish_of`] has checked against each other

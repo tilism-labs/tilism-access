@@ -157,7 +157,7 @@ func FuzzAdmitRevocation(f *testing.F) {
 		}
 		r := Revoke(g, []Record{rec}, hostNow)
 		for _, k := range r.Keys() {
-			if admin[sshsig.SecretID(k)] {
+			if admin[sshsig.SecretID(k.Key)] {
 				t.Fatalf("a record of the role %v revokes an admin or break-glass key", kind)
 			}
 		}

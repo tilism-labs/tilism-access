@@ -117,6 +117,7 @@ type Pipeline struct {
 	superseded string
 	requests   []verify.Signed
 	unmoved    bool
+	full       fullWait
 }
 
 func New(c Config) (*Pipeline, error) {
@@ -194,7 +195,7 @@ func (p *Pipeline) Run(ctx context.Context, t Trigger, body func(context.Context
 		return Report{}, err
 	}
 	p.running, p.report, p.waited, p.ahead, p.last = true, Report{}, 0, nil, t.Last
-	p.budget, p.scanCut, p.superseded, p.requests, p.unmoved = runBudget{start: p.cfg.Clock()}, false, "", nil, false
+	p.budget, p.scanCut, p.superseded, p.requests, p.unmoved, p.full = runBudget{start: p.cfg.Clock()}, false, "", nil, false, fullWait{}
 	defer func() {
 		p.running = false
 		err = errors.Join(err, unlock())
@@ -369,9 +370,10 @@ func (p *Pipeline) Apply(ctx context.Context, in verify.Signed, o Options) (Outc
 	return p.publish(ctx, v, in, o)
 }
 
-// publish stages an accepted document, arms it when change says it arms, and publishes it, and a failure before the swap takes the stage, the arm and the accounts back. It is
-// Deferred with ErrProbeWaits while a change waits for its probe, with ErrConfirmWaits when it would not arm while a change waits to be confirmed, and with ErrRunBudget once
-// the run is RunBudget old.
+// publish stages an accepted document, arms it when change says it arms, and publishes it, and a failure before the swap takes the stage, the
+// arm and the accounts back. It is Deferred with ErrProbeWaits while a change waits for its probe, with ErrConfirmWaits when it would not arm
+// while a change waits to be confirmed, and with ErrRunBudget once the run is RunBudget old. While a record is quarantined, a document whose
+// render would pass the bound on the revoked set is Deferred with bundle.ErrRevokedFull.
 func (p *Pipeline) publish(ctx context.Context, v verify.GrantsVerdict, in verify.Signed, o Options) (Outcome, error) {
 	out := Outcome{Verdict: v.Verdict}
 	switch v.Outcome {
@@ -407,20 +409,25 @@ func (p *Pipeline) publish(ctx context.Context, v verify.GrantsVerdict, in verif
 		return out, err
 	}
 	next, err := p.inputOf(ctx, v.Doc)
+	if waits, ok := p.deferWhileFull(err); ok {
+		return waits, nil
+	}
 	if err != nil {
 		return out, err
 	}
+	grants := next.Grants
 	applied, have, err := p.cfg.Store.Applied(ctx)
 	if err != nil {
 		return out, err
 	}
 	widen, arms := false, false
 	if have {
-		prev, err := p.inputOf(ctx, applied)
-		if err != nil {
-			return out, err
+		// change is the last use of this input, which it lets go once rendered.
+		widen, arms, err = p.change(ctx, applied, next)
+		if waits, ok := p.deferWhileFull(err); ok {
+			return waits, nil
 		}
-		if widen, arms, err = p.change(prev, next); err != nil {
+		if err != nil {
 			return out, err
 		}
 	} else if o.ConfirmWithin != 0 {
@@ -463,7 +470,7 @@ func (p *Pipeline) publish(ctx context.Context, v verify.GrantsVerdict, in verif
 			return out, errors.Join(err, p.undo(ctx, a))
 		}
 	}
-	if err := p.documentAccounts(ctx, next.Grants, gives); err != nil {
+	if err := p.documentAccounts(ctx, grants, gives); err != nil {
 		return out, p.failBeforeSwap(ctx, a, err)
 	}
 	if err := p.at("accounts"); err != nil {
@@ -487,6 +494,7 @@ func (p *Pipeline) publish(ctx context.Context, v verify.GrantsVerdict, in verif
 	case err != nil:
 		return out, p.failBeforeSwap(ctx, a, err)
 	}
+	p.keptLive(ctx)
 	p.danger(dangers...)
 	if err := p.at("published"); err != nil {
 		return out, err
@@ -511,19 +519,28 @@ func (p *Pipeline) failBeforeSwap(ctx context.Context, a verify.Applying, err er
 	return errors.Join(failed, p.rejectBeforeSwap(ctx, a, err))
 }
 
-// change reports whether next gives access in place of prev (widen) and whether it is armed (arms), which only a
-// document that extends prev and gains a member or changes the host certificate is. A revert renders prev again, so
-// reverting a narrowing would give back access that it removed.
-func (p *Pipeline) change(prev, next render.Input) (widen, arms bool, err error) {
-	if widen, err = widens(prev, next); err != nil {
-		return false, false, err
-	}
-	adds, err := p.rolesAdd(prev.Grants, next.Grants)
+// change reports whether publishing next in place of the applied document widens access and whether it arms the confirm
+// window. Only an armed document can be reverted, since a revert of a narrowing would give back access that it removed.
+// next is rendered before prev's input is made, so the collector can free each input and the pass stays within apply's
+// memory limit.
+func (p *Pipeline) change(ctx context.Context, applied bundle.Parsed, next render.Input) (widen, arms bool, err error) {
+	nextGrants, nextStrict := next.Grants, next.Strict()
+	now, nowErr := widenRender(next)
+	prev, err := p.inputOf(ctx, applied)
 	if err != nil {
 		return false, false, err
 	}
-	widen = widen || adds
-	return widen, widen && bundle.CompareForWindow(prev.Grants, next.Grants) == bundle.WindowArms, nil
+	prevGrants := prev.Grants
+	was, err := widenRender(prev)
+	if err = cmp.Or(err, nowErr); err != nil {
+		return false, false, err
+	}
+	adds, err := p.rolesAdd(prevGrants, nextGrants)
+	if err != nil {
+		return false, false, err
+	}
+	widen = widens(was, now, nextGrants, nextStrict) || adds
+	return widen, widen && bundle.CompareForWindow(prevGrants, nextGrants) == bundle.WindowArms, nil
 }
 
 // rolesAdd is whether next's roles or root account give an account, a group or a sudo command that prev's lack. A role
@@ -636,10 +653,10 @@ func (p *Pipeline) judgeSessions(ctx context.Context) (judged bool, _ error) {
 	if err != nil {
 		return false, err
 	}
-	// Under a double fault or a full set no render may use rev, but it still ends the sessions that it revokes, since
-	// ending a session only narrows.
+	// Under a double fault or a full set no render may use rev, but it still ends the sessions that it revokes, since ending
+	// a session only narrows. A full set is a wait that its danger line reports, and no failure of the run.
 	rev, rerr := verify.Revocations(ctx, p.cfg.Store, p.cfg.Generations, g, p.mark)
-	p.quarantineLines(rev, rerr)
+	p.quarantineLines(ctx, rev, rerr)
 	if rerr != nil && !verify.NarrowsOnly(rerr) {
 		return false, fmt.Errorf("apply: %w", rerr)
 	}
@@ -649,24 +666,23 @@ func (p *Pipeline) judgeSessions(ctx context.Context) (judged bool, _ error) {
 	rep, err := sessions.Enforce(ctx, p.cfg.Processes, p.cfg.Logins, p.cfg.Killer, rev, uint64(max(p.mark.Unix(), now.Unix(), 0)), uint64(max(now.UnixNano(), 0)))
 	p.report.Ended += rep.Ended
 	p.danger(rep.Dangers...)
-	if rerr != nil {
+	if rerr != nil && !errors.Is(rerr, bundle.ErrRevokedFull) {
 		err = errors.Join(fmt.Errorf("apply: %w", rerr), err)
 	}
 	return true, err
 }
 
 // quarantineLines gives 1 danger line for each stored record that does not load, and 1 more when the live revoked set
-// cannot be read or the render's set is full. enforce reads the revocations in every run, so the lines repeat while the
-// quarantine lasts and never drop out of view.
-func (p *Pipeline) quarantineLines(rev bundle.Revoked, err error) {
+// cannot be read or a render's set would pass its bound. enforce reads the revocations in every run, so the lines repeat
+// while the quarantine lasts and never drop out of view.
+func (p *Pipeline) quarantineLines(ctx context.Context, rev bundle.Revoked, err error) {
 	var fault *verify.DoubleFault
 	switch {
 	case errors.As(err, &fault):
 		p.danger("the live generation's revoked set cannot be read while a record is quarantined, so the host keeps the live generation and its KRL and renders nothing new, a revert included: " +
 			fault.Set.Error())
-	case errors.Is(err, bundle.ErrRevokedFull):
-		p.danger("the revoked set is full, so the host keeps the live generation and its KRL and renders nothing new, a revert included, " +
-			"until a copy that parses replaces the stored copy of a quarantined record, root removes that copy, or enough carried things expire: " + err.Error())
+	case p.waitsWhileFull(err), p.full.met != nil:
+		p.danger(p.fullLine(ctx, p.full.met))
 	}
 	for _, id := range rev.Quarantined() {
 		p.danger(fmt.Sprintf("the record %s is quarantined, since its stored copy %s does not load, so every render revokes what the records that load revoke "+

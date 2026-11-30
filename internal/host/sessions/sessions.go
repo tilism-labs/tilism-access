@@ -10,8 +10,6 @@ import (
 	"syscall"
 	"time"
 
-	"golang.org/x/crypto/ssh"
-
 	"github.com/tilism-labs/tilism-access/internal/host/platform"
 	"github.com/tilism-labs/tilism-access/internal/host/report"
 	"github.com/tilism-labs/tilism-access/internal/host/runner"
@@ -36,7 +34,7 @@ type Killer interface {
 }
 
 type Revoked interface {
-	Keys() []ssh.PublicKey
+	Keys() []bundle.KeyForm
 	Serials() []bundle.CertSerial
 	IDs() []bundle.CertID
 }

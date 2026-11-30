@@ -6,14 +6,18 @@ import (
 	"strings"
 
 	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/internal/signer"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 )
 
 const (
 	// unjudgedLine is what the owner reads of a drop whose records could not be judged ([carry.unjudged]).
 	unjudgedLine = "This drops a key that signs records and carries none of its records, so its revocations, if it signed any, can stop reaching servers enrolled after this change and stop acting on admin access and in their retires."
-	ownerRoom    = 40_000
 )
+
+// ownerRoom is the entries of the coordinator's owner room of 1 server, which the carried entries of a rotation of the
+// narrowing key can fill.
+var ownerRoom, _, _ = bundle.StoredRoom("owner")
 
 // caseText is what a case does to what lapses, which follows "The dropped key's record <ID>". A case that it lacks is an error
 // of the listing, so that a new case is worded before it is shown.
@@ -272,7 +276,7 @@ func (c *carry) droppedRoleLines() []string {
 }
 
 // ownerRoomLines names the servers whose owner room the carried entries fill: those where the owner records of pairs give
-// 40,000 entries or more, the tenant's scope included. It counts only the carried entries, because a helper can't see how
+// [ownerRoom] entries or more, the tenant's scope included. It counts only the carried entries, because a helper can't see how
 // full the room is already.
 func (c *carry) ownerRoomLines(pairs []bundle.Revocation) []string {
 	tenant, byServer := 0, map[string]int{}
@@ -294,5 +298,5 @@ func (c *carry) ownerRoomLines(pairs []bundle.Revocation) []string {
 	}
 	slices.Sort(full)
 	judged, unjudged := planServers(c.plan)
-	return []string{"The carried entries for " + serversText(serverReach{named: full, judged: judged, unjudged: unjudged, complement: true}) + " reach 40,000, which fills the owner room there, so later owner records there are refused with Cap."}
+	return []string{"The carried entries for " + serversText(serverReach{named: full, judged: judged, unjudged: unjudged, complement: true}) + " reach " + signer.WithCommas(ownerRoom) + ", which fills the owner room there, so later owner records there are refused with Cap."}
 }

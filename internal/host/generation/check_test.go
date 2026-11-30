@@ -191,6 +191,7 @@ func TestAGenerationThatFailsACheckIsNeverNamed(t *testing.T) {
 			return o, e
 		}
 	}
+	carried := krl.KeyHash(sha256.Sum256([]byte("a carried key")))
 	for _, tc := range []struct {
 		name   string
 		list   func(*krl.List)
@@ -203,6 +204,7 @@ func TestAGenerationThatFailsACheckIsNeverNamed(t *testing.T) {
 		{"a list on disk that revokes less than the render", nil, func([]byte) []byte { return otherBytes }, nil, ErrKRL},
 		{"a list that ssh-keygen cannot load", nil, nil, failing(is("ssh-keygen", "-Q", "-l"), "Invalid KRL file"), ErrKRL},
 		{"a revoked key that the list does not revoke", nil, nil, answering("REVOKED", "ok", 0), ErrKRL},
+		{"a key carried by its fingerprint that the listing does not show", func(l *krl.List) { l.KeyHashes = append(l.KeyHashes, carried) }, nil, nil, ErrKRL},
 		{"the control key that the list revokes", nil, nil, answering(": ok", ": REVOKED", 1), ErrKRL},
 		{"a drop-in that sshd -t refuses", nil, nil, failing(is("sshd", "-t"), "Bad configuration option"), ErrSshdConfig},
 	} {
@@ -213,6 +215,7 @@ func TestAGenerationThatFailsACheckIsNeverNamed(t *testing.T) {
 			out := krlOutput()
 			if tc.list != nil {
 				tc.list(&out.KRL)
+				out.KRLListed = slices.DeleteFunc(slices.Clone(out.KRL.KeyHashes), func(h krl.KeyHash) bool { return h != carried })
 			}
 			var run Runner = w.fake()
 			if tc.mangle != nil {
@@ -308,10 +311,11 @@ func fido(t *testing.T, k ssh.PublicKey, app string) ssh.PublicKey {
 
 func TestTheRealSSHKeygenChecksTheLargestListOfV02sRooms(t *testing.T) {
 	const (
-		revokedKeys          = 2_400 + 2_400 + 150
-		narrowingSerials     = 600
+		revokedKeys          = 2_400 + 2_400 + 600
+		documentForms        = bundle.MaxDocumentKeys
+		narrowingSerials     = 2_400
 		delegations          = 64
-		serialsPerDelegation = 150
+		serialsPerDelegation = 600
 	)
 	out := krlOutput()
 	out.KRL, out.KRLChecks = krl.List{Version: 7}, nil
@@ -321,6 +325,11 @@ func TestTheRealSSHKeygenChecksTheLargestListOfV02sRooms(t *testing.T) {
 			out.KRL.KeyHashes = append(out.KRL.KeyHashes, krl.HashOf(k))
 			out.KRLChecks = append(out.KRLChecks, render.KRLCheck{Key: k, Revoked: true})
 		}
+	}
+	for i := range documentForms {
+		key := pubFromSeed(revokedKeys + delegations + i)
+		out.KRL.KeyHashes = append(out.KRL.KeyHashes, krl.HashOf(key))
+		out.KRLChecks = append(out.KRLChecks, render.KRLCheck{Key: key, Revoked: true})
 	}
 	out.KRLChecks = append(out.KRLChecks, render.KRLCheck{Key: pub(3)})
 	var counter uint64
@@ -343,8 +352,8 @@ func TestTheRealSSHKeygenChecksTheLargestListOfV02sRooms(t *testing.T) {
 	for _, ca := range out.KRL.CAs {
 		things += len(ca.Serials)
 	}
-	if things != 20_100 {
-		t.Fatalf("the list holds %d things, want 20,100", things)
+	if things != bundle.MaxRevoked {
+		t.Fatalf("the list holds %d things, want bundle.MaxRevoked's %d", things, bundle.MaxRevoked)
 	}
 	c, dir := realChecker(t, out)
 	start := time.Now()

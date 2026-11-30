@@ -3,6 +3,8 @@ package bundle
 import (
 	"bytes"
 	"cmp"
+	"crypto/sha256"
+	"errors"
 	"reflect"
 	"slices"
 	"sync"
@@ -73,8 +75,11 @@ func TestARetireIsPricedByTheDocumentNowAndNotTheOneTheRecordWasAdmittedUnder(t 
 	adminNow.AdminKeys = NewList(testKey(1), testKey(2), testKey(20))
 	breakGlassNow := revGrants()
 	breakGlassNow.BreakGlass = NewList(testKey(10), testKey(20))
+	twinAdminNow := revGrants()
+	twinAdminNow.RoutineCA, twinAdminNow.AdminKeys = testKey(30), NewList(testKey(1), testKey(2), testFIDOTwin(testKey(5)))
 	admin := mustAdmit(t, g, nil, record("owner", Target{CA: testKey(1), Serial: 7}), 1, 2)
 	key := mustAdmit(t, g, nil, record("owner", Target{Key: testKey(20)}), 1)
+	routine := mustAdmit(t, g, nil, record("owner", Target{CA: testKey(5), Serial: 1}), 1)
 	for _, row := range []struct {
 		name string
 		rec  Record
@@ -87,6 +92,7 @@ func TestARetireIsPricedByTheDocumentNowAndNotTheOneTheRecordWasAdmittedUnder(t 
 		{"a retire by 1 key of a key entry for a key that is not an admin key", key, 1, g, 0},
 		{"a retire by 1 key of a key entry for a key that is now an admin key", key, 1, adminNow, 1},
 		{"a retire by 1 key of a key entry for a key that is now a break-glass key", key, 1, breakGlassNow, 1},
+		{"a retire by 1 key of a serial under a CA whose FIDO twin is now an admin key, which the skips match by its secret", routine, 1, twinAdminNow, 1},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			if n := len(active(newScope(row.now), []Record{row.rec, retireOf(t, row.by, row.rec.ID())}, hostNow)); n != row.want {
@@ -208,11 +214,11 @@ func TestRevokeListsWhatItRevokesOnceAndInAnOrderThatDoesNotDependOnTheRecords(t
 	if len(got.Keys()) != 4 || len(got.Serials()) != 3 || len(got.IDs()) != 2 {
 		t.Errorf("Revoke lists %d keys, %d serials and %d IDs; want 4 (2 keys and their FIDO twins), 3 and 2, each once", len(got.Keys()), len(got.Serials()), len(got.IDs()))
 	}
-	byKey := func(a, b ssh.PublicKey) int { return bytes.Compare(a.Marshal(), b.Marshal()) }
-	if !slices.IsSortedFunc(got.Keys(), byKey) ||
-		!slices.IsSortedFunc(got.Serials(), func(a, b CertSerial) int { return cmp.Or(byKey(a.CA, b.CA), cmp.Compare(a.Serial, b.Serial)) }) ||
-		!slices.IsSortedFunc(got.IDs(), func(a, b CertID) int { return cmp.Or(byKey(a.CA, b.CA), cmp.Compare(a.ID, b.ID)) }) {
-		t.Errorf("a list is not sorted by CA and then by value: %+v", got)
+	byPrint := func(a, b KeyPrint) int { return bytes.Compare(a.Fingerprint[:], b.Fingerprint[:]) }
+	if !slices.IsSortedFunc(got.Keys(), func(a, b KeyForm) int { return byPrint(a.Print, b.Print) }) ||
+		!slices.IsSortedFunc(got.Serials(), func(a, b CertSerial) int { return cmp.Or(byPrint(a.CA, b.CA), cmp.Compare(a.Serial, b.Serial)) }) ||
+		!slices.IsSortedFunc(got.IDs(), func(a, b CertID) int { return cmp.Or(byPrint(a.CA, b.CA), cmp.Compare(a.ID, b.ID)) }) {
+		t.Errorf("a list is not sorted by the bytes of its fingerprints and then by value: %+v", got)
 	}
 }
 
@@ -236,6 +242,11 @@ func TestRevokeSkipsAnEntryThatWouldRevokeAdminAccessOfTheDocumentNow(t *testing
 			func(g *Grants) { g.AdminKeys = NewList(testKey(1), testKey(2), testKey(20)) }, 1},
 		{"an owner key entry by the quorum, for a key that is now a break-glass key", record("owner", Target{Key: testKey(20)}), []int{1, 2},
 			func(g *Grants) { g.BreakGlass = NewList(testKey(10), testKey(20)) }, 1},
+		{"an owner serial by 1 signature, under a CA whose FIDO twin is now an admin key, which the skips match by its secret",
+			record("owner", Target{CA: testKey(5), Serial: 1}), []int{1},
+			func(g *Grants) {
+				g.RoutineCA, g.AdminKeys = testKey(30), NewList(testKey(1), testKey(2), testFIDOTwin(testKey(5)))
+			}, 1},
 		{"an owner serial by the quorum, under a CA that is now an admin key, which the quorum may revoke", record("owner", Target{CA: testKey(5), Serial: 1}), []int{1, 2},
 			func(g *Grants) { g.RoutineCA, g.AdminKeys = testKey(30), NewList(testKey(1), testKey(2), testKey(5)) }, 0},
 	} {
@@ -260,11 +271,11 @@ func TestRevokeSkipsAnEntryThatWouldRevokeAdminAccessOfTheDocumentNow(t *testing
 					t.Fatal(err)
 				}
 				want.notAfter = entry.NotAfter
-				var set []Target
+				var set []thing
 				for th := range got.Things() {
-					set = append(set, th.Target())
+					set = append(set, th.t)
 				}
-				if !slices.ContainsFunc(set, func(tg Target) bool { return tg == (Thing{it: want}).Target() }) {
+				if !slices.Contains(set, thingOf(want)) {
 					t.Errorf("the revoked set is %+v; want the skipped entry's thing in it", set)
 				}
 			}
@@ -299,7 +310,7 @@ func TestRevokeListsBothFormsOfAKey(t *testing.T) {
 			rec := mustAdmit(t, g, nil, record("owner", Target{Key: row.entry}), 1)
 			var got, want []string
 			for _, k := range Revoke(g, []Record{rec}, hostNow).Keys() {
-				got = append(got, string(k.Marshal()))
+				got = append(got, string(k.Key.Marshal()))
 			}
 			for _, line := range row.want {
 				k, _, _, _, err := ssh.ParseAuthorizedKey([]byte(line))
@@ -345,6 +356,14 @@ func editDelegation(g *Grants, name string, f func(*Delegation)) {
 	g.Delegations = put(g.Delegations, name, d)
 }
 
+func principalUnder(n int, principal string) caNamed {
+	return caNamed{PrintOf(pub(n)), PrincipalDigest(principal)}
+}
+
+func lineUnder(n int, principal, command string) caNamed {
+	return caNamed{PrintOf(pub(n)), LineDigest(principal, command)}
+}
+
 func TestSubtractRemovesWhatTheEntriesNameFromTheLinesAndNothingElse(t *testing.T) {
 	none := NewList[string]()
 	emptied := ents(Entry[List[string]]{Name: "ci", Value: none})
@@ -355,39 +374,39 @@ func TestSubtractRemovesWhatTheEntriesNameFromTheLinesAndNothingElse(t *testing.
 		want func(*Grants)
 	}{
 		{"nothing revoked", nil, Revoked{}, func(*Grants) {}},
-		{"a routine principal, which takes the routine lines that name it", nil, Revoked{principals: []caPrincipal{{pub(5), "logs@s2"}}},
+		{"a routine principal, which takes the routine lines that name it", nil, Revoked{principals: []caNamed{principalUnder(5, "logs@s2")}},
 			func(g *Grants) {
 				editAccount(g, "logs", func(a *Account) { a.RoutinePrincipals, a.Bounded = none, NewList[Line]() })
 			}},
-		{"a routine line, which takes the lines with that command only", nil, Revoked{lines: []caLine{{pub(5), "logs@s2", "/bin/a"}}},
+		{"a routine line, which takes the lines with that command only", nil, Revoked{lines: []caNamed{lineUnder(5, "logs@s2", "/bin/a")}},
 			func(g *Grants) {
 				editAccount(g, "logs", func(a *Account) { a.Bounded = NewList(Line{CA: "routine", Principal: "logs@s2", Command: "/bin/b"}) })
 			}},
-		{"a routine principal that a delegate added, which takes it from the delegated principals", nil, Revoked{principals: []caPrincipal{{pub(5), "ci-job@s2"}}},
+		{"a routine principal that a delegate added, which takes it from the delegated principals", nil, Revoked{principals: []caNamed{principalUnder(5, "ci-job@s2")}},
 			func(g *Grants) { editAccount(g, "deploy", func(a *Account) { a.Delegated = emptied }) }},
-		{"a delegate's principal, which takes the delegation's lines and not the routine principal", nil, Revoked{principals: []caPrincipal{{pub(8), "deploy@s2"}}},
+		{"a delegate's principal, which takes the delegation's lines and not the routine principal", nil, Revoked{principals: []caNamed{principalUnder(8, "deploy@s2")}},
 			func(g *Grants) { editAccount(g, "deploy", func(a *Account) { a.Bounded = NewList[Line]() }) }},
-		{"a delegate's principal that it added, which takes it from the delegation's delegated principals", nil, Revoked{principals: []caPrincipal{{pub(8), "ci-job@s2"}}},
+		{"a delegate's principal that it added, which takes it from the delegation's delegated principals", nil, Revoked{principals: []caNamed{principalUnder(8, "ci-job@s2")}},
 			func(g *Grants) { editAccount(g, "deploy", func(a *Account) { a.Delegated = emptied }) }},
-		{"an admin principal, which takes it from the admin principals", nil, Revoked{principals: []caPrincipal{{pub(1), "ops@s2"}}},
+		{"an admin principal, which takes it from the admin principals", nil, Revoked{principals: []caNamed{principalUnder(1, "ops@s2")}},
 			func(g *Grants) { editAccount(g, "ops", func(a *Account) { a.AdminPrincipals = none }) }},
-		{"a routine principal that is also an admin principal's name", nil, Revoked{principals: []caPrincipal{{pub(5), "ops@s2"}}}, func(*Grants) {}},
-		{"a principal under a CA that the document does not hold", nil, Revoked{principals: []caPrincipal{{pub(30), "logs@s2"}}}, func(*Grants) {}},
-		{"the FIDO twin of the routine CA's key, which takes every routine principal, delegated principal and line with it", nil, Revoked{keys: []ssh.PublicKey{twin(5)}},
+		{"a routine principal that is also an admin principal's name", nil, Revoked{principals: []caNamed{principalUnder(5, "ops@s2")}}, func(*Grants) {}},
+		{"a principal under a CA that the document does not hold", nil, Revoked{principals: []caNamed{principalUnder(30, "logs@s2")}}, func(*Grants) {}},
+		{"the FIDO twin of the routine CA's key, which takes every routine principal, delegated principal and line with it", nil, Revoked{keys: formsOf(twin(5))},
 			func(g *Grants) {
 				g.RoutineCA = ""
 				editAccount(g, "deploy", func(a *Account) { a.RoutinePrincipals, a.Delegated = none, emptied })
 				editAccount(g, "logs", func(a *Account) { a.RoutinePrincipals, a.Bounded = none, NewList[Line]() })
 			}},
-		{"1 of a delegation's 2 keys, which leaves its lines", nil, Revoked{keys: pubs(8)},
+		{"1 of a delegation's 2 keys, which leaves its lines", nil, Revoked{keys: formsOf(pubs(8)...)},
 			func(g *Grants) { editDelegation(g, "ci", func(d *Delegation) { d.Keys = NewList(testKey(9)) }) }},
-		{"both of a delegation's keys, which takes its lines and delegated principals", nil, Revoked{keys: pubs(8, 9)},
+		{"both of a delegation's keys, which takes its lines and delegated principals", nil, Revoked{keys: formsOf(pubs(8, 9)...)},
 			func(g *Grants) {
 				editDelegation(g, "ci", func(d *Delegation) { d.Keys = none })
 				editAccount(g, "deploy", func(a *Account) { a.Bounded, a.Delegated = NewList[Line](), emptied })
 			}},
-		{"the FIDO twin of an admin key", nil, Revoked{keys: []ssh.PublicKey{twin(1)}}, func(g *Grants) { g.AdminKeys = NewList(testKey(2)) }},
-		{"a break-glass key", nil, Revoked{keys: pubs(10)}, func(g *Grants) { g.BreakGlass = none }},
+		{"the FIDO twin of an admin key", nil, Revoked{keys: formsOf(twin(1))}, func(g *Grants) { g.AdminKeys = NewList(testKey(2)) }},
+		{"a break-glass key", nil, Revoked{keys: formsOf(pubs(10)...)}, func(g *Grants) { g.BreakGlass = none }},
 		{"a bounded line of a delegation that the document does not have, which has no CA to trust it", func(g *Grants) {
 			editAccount(g, "logs", func(a *Account) { a.Bounded = NewList(Line{CA: "gone", Principal: "logs@s2"}) })
 		}, Revoked{}, func(g *Grants) { editAccount(g, "logs", func(a *Account) { a.Bounded = NewList[Line]() }) }},
@@ -445,13 +464,67 @@ func TestRevokedTakesTheAgentByItsKeyOrItsRoutineID(t *testing.T) {
 }
 
 func TestRevokedPrincipalsAndLinesReachTheLinesThatSubtractWrites(t *testing.T) {
-	g := subGrants()
-	rec := mustAdmit(t, g, nil, record("owner", Target{CA: testKey(5), Principal: "deploy@s2"}, Target{CA: testKey(5), Principal: "logs@s2", Command: "/bin/a"}), 1)
-	got := Revoke(g, []Record{rec}, hostNow).Subtract(g)
-	want := subGrants()
-	editAccount(&want, "deploy", func(a *Account) { a.RoutinePrincipals = NewList[string]() })
-	editAccount(&want, "logs", func(a *Account) { a.Bounded = NewList(Line{CA: "routine", Principal: "logs@s2", Command: "/bin/b"}) })
-	if g, w := grantsBytes(t, got), grantsBytes(t, want); string(g) != string(w) {
-		t.Errorf("the lines after Revoke and Subtract are\n%s\nwant\n%s", g, w)
+	quarantined := stored(t, record("owner", Target{CA: testKey(5), Serial: 1}), 1)
+	quarantined.Load = func() ([]byte, error) { return nil, errors.New("disk") }
+	keptAs := func(kind targetKind, named [sha256.Size]byte) []Thing {
+		return []Thing{{thing{kind: kind, print: PrintOf(pub(5)), named: named}, false}}
+	}
+	deployLoses := func(g *Grants) {
+		editAccount(g, "deploy", func(a *Account) { a.RoutinePrincipals = NewList[string]() })
+	}
+	logsLosesA := func(g *Grants) {
+		editAccount(g, "logs", func(a *Account) { a.Bounded = NewList(Line{CA: "routine", Principal: "logs@s2", Command: "/bin/b"}) })
+	}
+	for _, row := range []struct {
+		name string
+		from func(*Grants)
+		rec  Stored
+		set  []Thing
+		want func(*Grants)
+	}{
+		{"a principal and a line that a record names", nil,
+			stored(t, record("owner", Target{CA: testKey(5), Principal: "deploy@s2"}, Target{CA: testKey(5), Principal: "logs@s2", Command: "/bin/a"}), 1),
+			nil, func(g *Grants) { deployLoses(g); logsLosesA(g) }},
+		{"a principal that the set keeps by its digest", nil, quarantined, keptAs(tPrincipal, PrincipalDigest("deploy@s2")), deployLoses},
+		{"a line that the set keeps by its digest", nil, quarantined, keptAs(tLine, LineDigest("logs@s2", "/bin/a")), logsLosesA},
+		{"an unmarked principal of the set that the document makes an admin principal",
+			func(g *Grants) {
+				editAccount(g, "ops", func(a *Account) { a.AdminPrincipals = NewList("ops@s2", "deploy@s2") })
+			},
+			quarantined, keptAs(tPrincipal, PrincipalDigest("deploy@s2")), func(*Grants) {}},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			g, want := subGrants(), subGrants()
+			if row.from != nil {
+				row.from(&g)
+				row.from(&want)
+			}
+			row.want(&want)
+			revoked, err := RevokeAround(g, seq(row.rec), hostNow, func([]string) RevokedSet {
+				return func(yield func(Thing, error) bool) {
+					for _, th := range row.set {
+						if !yield(th, nil) {
+							return
+						}
+					}
+				}
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, w := grantsBytes(t, revoked.Subtract(g)), grantsBytes(t, want); string(got) != string(w) {
+				t.Errorf("the lines after the render and Subtract are\n%s\nwant\n%s", got, w)
+			}
+		})
+	}
+}
+
+func TestALineDigestTellsWhereThePrincipalEnds(t *testing.T) {
+	if LineDigest("ops@s2", "/bin/a") == LineDigest("ops@s2/", "bin/a") {
+		t.Error("the lines (ops@s2, /bin/a) and (ops@s2/, bin/a) have 1 digest; want 2")
+	}
+	encoded := append(append(append([]byte{0, 0, 0, 6}, "ops@s2"...), 0, 0, 0, 6), "/bin/a"...)
+	if got, want := LineDigest("ops@s2", "/bin/a"), sha256.Sum256(encoded); got != want {
+		t.Errorf("LineDigest(ops@s2, /bin/a) = %x; want the digest of the 2 length-prefixed strings, %x", got, want)
 	}
 }

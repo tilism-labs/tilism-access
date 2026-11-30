@@ -17,17 +17,20 @@ import (
 	"github.com/tilism-labs/tilism-access/pkg/svc"
 )
 
+var (
+	// agentCap is the cap on the agent role's entries in force per server that [bundle.Admit] holds.
+	agentCap = bundle.InForceCap("agent")
+	// agentRoom is the most agent records that the coordination service stores for a server, since a record holds at least 1
+	// entry. The count does not tell the servers apart, because passing it only costs the owner a touch and never blocks a
+	// revocation.
+	agentRoom, _, _ = bundle.StoredRoom("agent")
+	// maxListedBytes is the most of the list's agent entries that this device reads. It counts the agent entries alone, since
+	// every other role's room holds as many bytes, so a tenant whose narrowing room is full would pass it with no agent record
+	// listed.
+	_, _, maxListedBytes = bundle.StoredRoom("agent")
+)
+
 const (
-	// agentCap is the cap on the agent role's entries in force per server. It copies bundle's unexported capAgent,
-	// because bundle exports no cap.
-	agentCap = 5_000
-	// agentRoom is the most agent records that the coordination service stores for a server, since a record holds at least
-	// 1 entry. The count does not tell the servers apart, because passing it only costs the owner a touch and never blocks
-	// a revocation.
-	agentRoom = agentCap
-	// maxListedBytes is the most that this device reads from the list. It counts the entries of every role, since the bound
-	// is on this device's work and an honest list is far smaller.
-	maxListedBytes = 32 << 20
 	// countLife bounds the count of the agent room, because a count that outlasts a touch is slower than the owner record
 	// that it exists to avoid. It also runs as a context timeout on real time, so a call that never answers is cut off at
 	// the deadline.
@@ -88,7 +91,7 @@ func (r revocation) listedAgentRecords(ctx context.Context, deadline time.Time) 
 }
 
 // listedAgentEntries is the entries of the list that are in the agent namespace by their signature's own word, which is read
-// unverified. The entries of other roles count toward no room.
+// unverified. The entries of other roles count toward no room and toward none of [maxListedBytes].
 func (r revocation) listedAgentEntries(ctx context.Context, deadline time.Time) (agent []*commonv1.Entry, overflow bool, err error) {
 	listed := 0
 	for page, err := range recordPages(ctx, r.service, r.s.Tenant, r.read.Read, r.p.listCap()) {
@@ -99,11 +102,11 @@ func (r revocation) listedAgentEntries(ctx context.Context, deadline time.Time) 
 			return nil, false, errCountTooSlow
 		}
 		for _, e := range page {
-			if listed += entryBytes(e); listed > maxListedBytes {
-				return nil, false, fmt.Errorf("the list is longer than %d MiB", maxListedBytes>>20)
-			}
 			if !agentNamespace(e) {
 				continue
+			}
+			if listed += entryBytes(e); listed > maxListedBytes {
+				return nil, false, fmt.Errorf("the agent records listed are longer than %d KiB", maxListedBytes>>10)
 			}
 			if len(agent) == agentRoom {
 				return nil, true, nil
@@ -144,7 +147,7 @@ func recordPages(ctx context.Context, service *svc.Service, tenant string, read 
 			case len(page) == 0 && resp.Next != nil:
 				err = errors.New("the coordination service gives an empty page that has a next, and a list has an empty page only at its end")
 			case records > maxRecords || size > bundle.MaxHostBytes:
-				err = fmt.Errorf("%w (%d records or %d MiB)", errListPastHostTotal, maxRecords, bundle.MaxHostBytes>>20)
+				err = fmt.Errorf("%w (%d records or %d KiB)", errListPastHostTotal, maxRecords, bundle.MaxHostBytes>>10)
 			}
 			if err != nil {
 				yield(nil, err)

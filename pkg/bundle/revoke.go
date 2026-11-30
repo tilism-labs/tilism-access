@@ -3,6 +3,8 @@ package bundle
 import (
 	"bytes"
 	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"iter"
 	"slices"
@@ -10,22 +12,46 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
-
-	"github.com/tilism-labs/tilism-access/internal/names"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 )
 
-// ident is what an entry revokes, without its expiry. [Revoke] lists a thing once however many entries name it.
-type ident struct {
-	kind               targetKind
-	key, ca            string
-	serial             uint64
-	id                 string
-	principal, command string
+type thing struct {
+	kind     targetKind
+	print    KeyPrint
+	serial   uint64
+	id       string
+	named    [sha256.Size]byte
+	notAfter int64
 }
 
-func (it item) ident() ident {
-	return ident{it.kind, blob(it.key), blob(it.ca), it.serial, it.id, it.principal, it.command}
+func thingOf(it item) thing {
+	of := it.ca
+	if it.kind == tKey {
+		of = it.key
+	}
+	t := thing{kind: it.kind, print: PrintOf(of), serial: it.serial, id: it.id, notAfter: it.notAfter}
+	switch it.kind {
+	case tPrincipal:
+		t.named = PrincipalDigest(it.principal)
+	case tLine:
+		t.named = LineDigest(it.principal, it.command)
+	case tKey, tSerial, tID:
+	}
+	return t
+}
+
+// PrincipalDigest is what a revoked set keeps of a principal: the SHA-256 digest of its bytes, so that a principal
+// costs the set the same whatever its length.
+func PrincipalDigest(principal string) [sha256.Size]byte { return sha256.Sum256([]byte(principal)) }
+
+// LineDigest is the SHA-256 digest of the principal and the command encoded as 2 SSH strings in that order. Each string
+// carries its length, so 2 lines that join to the same bytes have different digests.
+func LineDigest(principal, command string) [sha256.Size]byte {
+	return sha256.Sum256(ssh.Marshal(struct{ Principal, Command string }{principal, command}))
+}
+
+func (t thing) ident() thing {
+	t.notAfter = 0
+	return t
 }
 
 // expiryGrace is how long after its not_after an entry still counts, by the host's high-water mark of the time it has
@@ -33,9 +59,13 @@ func (it item) ident() ident {
 // certificate by a week.
 const expiryGrace = 7 * 24 * 3600
 
-func (it item) expired(now time.Time) bool {
-	return it.notAfter > 0 && now.Unix() > it.notAfter+expiryGrace
+func expiredBy(notAfter int64, now time.Time) bool {
+	return notAfter > 0 && now.Unix() > notAfter+expiryGrace
 }
+
+func (it item) expired(now time.Time) bool { return expiredBy(it.notAfter, now) }
+
+func (t thing) expired(now time.Time) bool { return expiredBy(t.notAfter, now) }
 
 type activeItem struct {
 	rec *Record
@@ -49,7 +79,7 @@ func (a activeItem) item() item { return a.rec.items[a.i] }
 // the one that the record was admitted under, so a rise of admin_threshold also raises what retires a held record.
 func (s scope) need(it item) int {
 	if it.kind == tKey {
-		if !s.privileged(it.key) {
+		if !s.privileged(it.secret()) {
 			return 1
 		}
 	} else if !s.touchesAdmin(it) {
@@ -106,40 +136,42 @@ func Retirable(g Grants, recs []Record, now time.Time) []string {
 	return out
 }
 
+// KeyForm is 1 form of a revoked key, for the KRL: its print, and the key itself, or nil for a form that the render
+// carried from the set before it, which keeps no key.
+type KeyForm struct {
+	Print KeyPrint
+	Key   ssh.PublicKey
+}
+
 type CertSerial struct {
-	CA     ssh.PublicKey
+	CA     KeyPrint
 	Serial uint64
 }
 
 type CertID struct {
-	CA ssh.PublicKey
+	CA KeyPrint
 	ID string
 }
 
-type caPrincipal struct {
-	ca        ssh.PublicKey
-	principal string
-}
-
-type caLine struct {
-	ca                 ssh.PublicKey
-	principal, command string
+type caNamed struct {
+	ca    KeyPrint
+	named [sha256.Size]byte
 }
 
 // Revoked is what the active entries of a server's records take away, in an order that does not depend on the order of
-// the records, so that 2 hosts with the same records render the same KRL. Its lists hold each thing once.
+// the records, so that 2 hosts with the same records render the same KRL. Its lists hold each thing once, by its prints.
 type Revoked struct {
-	keys       []ssh.PublicKey
+	keys       []KeyForm
 	serials    []CertSerial
 	ids        []CertID
-	principals []caPrincipal
-	lines      []caLine
+	principals []caNamed
+	lines      []caNamed
 	skipped    []Skipped
 	// skippedThings are what the render skipped and did not take from another entry, each thing once. A thing of the prior
 	// set that [RevokeAround] skipped is here too, and has no Skipped entry.
-	skippedThings []item
-	things        map[ident]thingFacts
-	taken         map[ident]bool
+	skippedThings []thing
+	things        map[thing]thingFacts
+	taken         map[thing]bool
 	quarantined   []string
 }
 
@@ -148,30 +180,45 @@ type thingFacts struct {
 	marked   bool
 }
 
-// add puts it in r's set, marked when any entry marks it and with the latest of their not_after, or none when any has
-// none. A skipped thing stays in the set, so that a later render under a document that does not skip it revokes it.
-func (r *Revoked) add(it item, marked, skipped bool) {
-	k := markOf(it)
+// add puts t in r's set, marked when any entry marks it and with the latest of their not_after, or none when any has
+// none. A skipped thing stays in the set with the twin of a key beside it, since the set keeps no key bytes to make the
+// twin from and a later render that does not skip it must revoke both forms.
+func (r *Revoked) add(t thing, key ssh.PublicKey, marked, skipped bool) {
+	k := markOf(t)
 	f, seen := r.things[k]
-	if !seen || f.notAfter != 0 && it.notAfter != 0 {
-		f.notAfter = max(f.notAfter, it.notAfter)
+	if !seen || f.notAfter != 0 && t.notAfter != 0 {
+		f.notAfter = max(f.notAfter, t.notAfter)
 	} else {
 		f.notAfter = 0
 	}
 	f.marked = f.marked || marked
 	r.things[k] = f
-	switch id := it.ident(); {
+	twin, hasTwin := twinForm(key)
+	switch id := t.ident(); {
 	case skipped:
-		r.skippedThings = append(r.skippedThings, it)
+		r.skippedThings = append(r.skippedThings, t)
+		if hasTwin {
+			r.skippedThings = append(r.skippedThings, thing{kind: tKey, print: twin.Print})
+		}
 	case !r.taken[id]:
 		r.taken[id] = true
-		r.list(it)
-		if it.kind == tKey {
-			if twin := twinOf(it.key); twin != nil {
-				r.keys = append(r.keys, twin)
-			}
+		r.list(t, key)
+		if hasTwin {
+			r.taken[thing{kind: tKey, print: twin.Print}] = true
+			r.keys = append(r.keys, twin)
 		}
 	}
+}
+
+func twinForm(key ssh.PublicKey) (KeyForm, bool) {
+	if key == nil {
+		return KeyForm{}, false
+	}
+	twin := twinOf(key)
+	if twin == nil {
+		return KeyForm{}, false
+	}
+	return KeyForm{PrintOf(twin), twin}, true
 }
 
 type listed struct{ keys, serials, ids, principals, lines, skipped int }
@@ -192,26 +239,26 @@ func (r *Revoked) size() int {
 	return len(r.keys) + len(r.serials) + len(r.ids) + len(r.principals) + len(r.lines) + len(r.skippedThings)
 }
 
-func (r *Revoked) list(it item) {
-	switch it.kind {
+func (r *Revoked) list(t thing, key ssh.PublicKey) {
+	switch t.kind {
 	case tKey:
-		r.keys = append(r.keys, it.key)
+		r.keys = append(r.keys, KeyForm{t.print, key})
 	case tSerial:
-		r.serials = append(r.serials, CertSerial{it.ca, it.serial})
+		r.serials = append(r.serials, CertSerial{t.print, t.serial})
 	case tID:
-		r.ids = append(r.ids, CertID{it.ca, it.id})
+		r.ids = append(r.ids, CertID{t.print, t.id})
 	case tPrincipal:
-		r.principals = append(r.principals, caPrincipal{it.ca, it.principal})
+		r.principals = append(r.principals, caNamed{t.print, t.named})
 	case tLine:
-		r.lines = append(r.lines, caLine{it.ca, it.principal, it.command})
+		r.lines = append(r.lines, caNamed{t.print, t.named})
 	}
 }
 
 func (r *Revoked) sortLists() {
-	r.keys = sortedBy(r.keys, keyOrder)
+	r.keys = sortedForms(r.keys)
 	r.serials, r.ids = sortedBy(r.serials, serialOrder), sortedBy(r.ids, idOrder)
-	r.principals, r.lines = sortedBy(r.principals, principalOrder), sortedBy(r.lines, lineOrder)
-	r.skippedThings = slices.DeleteFunc(sortedBy(r.skippedThings, itemOrder), func(it item) bool { return r.taken[it.ident()] })
+	r.principals, r.lines = sortedBy(r.principals, namedOrder), sortedBy(r.lines, namedOrder)
+	r.skippedThings = slices.DeleteFunc(sortedBy(r.skippedThings, thingOrder), func(t thing) bool { return r.taken[t.ident()] })
 }
 
 func sortedBy[T any](s []T, order func(a, b T) int) []T {
@@ -219,63 +266,115 @@ func sortedBy[T any](s []T, order func(a, b T) int) []T {
 	return slices.CompactFunc(s, func(a, b T) bool { return order(a, b) == 0 })
 }
 
+// sortedForms is forms in the order of their fingerprints' bytes, each fingerprint once, with its key when any form of
+// that fingerprint had one, so that a form that the set carried too is probed with its key.
+func sortedForms(forms []KeyForm) []KeyForm {
+	slices.SortFunc(forms, keyOrder)
+	n := 0
+	for _, f := range forms {
+		if n > 0 && keyOrder(forms[n-1], f) == 0 {
+			if forms[n-1].Key == nil {
+				forms[n-1].Key = f.Key
+			}
+			continue
+		}
+		forms[n] = f
+		n++
+	}
+	return forms[:n]
+}
+
 // Thing is 1 thing of a render's revoked set, with its mark and its not_after. The set holds every thing that an active
-// entry of the render names and every thing taken from the set before it, skipped or not, so that a later render that
-// does not skip it revokes it.
+// entry of the render names and every thing taken from the set before it, skipped or not, so that a later render that does
+// not skip it revokes it.
 type Thing struct {
-	it     item
+	t      thing
 	marked bool
 }
 
-// markOf is what the mark of the thing that it revokes is kept by: a key by its secret, so that its twin and the forms
-// that the document holds it in carry its mark, and every other thing by its identity.
-func markOf(it item) ident {
-	if it.kind == tKey {
-		return ident{kind: tKey, key: sshsig.SecretID(it.key)}
+// markOf is what the mark of t is kept by: a key by its secret's digest, so that its twin and the forms that the document
+// holds it in carry its mark, and every other thing by its identity.
+func markOf(t thing) thing {
+	if t.kind == tKey {
+		return thing{kind: tKey, print: KeyPrint{Secret: t.print.Secret}}
 	}
-	return it.ident()
-}
-
-func (t Thing) Target() Target {
-	if t.it.kind == tKey {
-		return Target{Key: keyLine(t.it.key)}
-	}
-	return Target{CA: keyLine(t.it.ca), Serial: t.it.serial, ID: t.it.id, Principal: t.it.principal, Command: t.it.command,
-		NotAfter: t.it.notAfter}
+	return t.ident()
 }
 
 func (t Thing) Marked() bool { return t.marked }
 
-// keyLine is k as an authorized_keys line with no comment, the 1 spelling that [names.KeyLine] reads back as k.
-func keyLine(k ssh.PublicKey) string { return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(k))) }
-
-// ThingReader reads the things of a revoked set back from their entries, as [Thing.Target] gives them, and reuses the
-// last CA that it parsed. The zero value is ready to use.
-type ThingReader struct {
-	line string
-	key  ssh.PublicKey
+// ThingLine is 1 thing of a revoked set as a host writes it, each digest as its 64 lower-case hexadecimal digits. It
+// holds what the set keeps of a thing and nothing else.
+type ThingLine struct {
+	CA        string `bundle:"ca,omitempty"`
+	ID        string `bundle:"id,omitempty"`
+	Key       string `bundle:"key,omitempty"`
+	Line      string `bundle:"line,omitempty"`
+	Marked    bool   `bundle:"marked,omitempty"`
+	NotAfter  int64  `bundle:"not_after,omitempty"`
+	Principal string `bundle:"principal,omitempty"`
+	Secret    string `bundle:"secret"`
+	Serial    uint64 `bundle:"serial,omitempty,decimal"`
 }
 
-// Thing is the thing that t names, with t's not_after and the mark marked. It refuses an entry that is none of the 5
-// shapes, and a key or a CA that is not exactly 1 public key.
-func (r *ThingReader) Thing(t Target, marked bool) (Thing, error) {
-	it, err := itemOf(t, r.parse)
+func (t Thing) Line() ThingLine {
+	l := ThingLine{ID: t.t.id, Marked: t.marked, NotAfter: t.t.notAfter, Secret: hex.EncodeToString(t.t.print.Secret[:]), Serial: t.t.serial}
+	switch fp, named := hex.EncodeToString(t.t.print.Fingerprint[:]), hex.EncodeToString(t.t.named[:]); t.t.kind {
+	case tKey:
+		l.Key = fp
+	case tPrincipal:
+		l.CA, l.Principal = fp, named
+	case tLine:
+		l.CA, l.Line = fp, named
+	case tSerial, tID:
+		l.CA = fp
+	}
+	return l
+}
+
+// ThingOf is the thing of l. It refuses with [ErrInvalid] a line that is none of the 5 shapes of an entry, that has a
+// not_after before 1970, or whose digests are not 64 lower-case hexadecimal digits.
+func ThingOf(l ThingLine) (Thing, error) {
+	kind, err := l.shape()
 	if err != nil {
 		return Thing{}, err
 	}
-	it.notAfter = t.NotAfter
-	return Thing{it, marked}, nil
+	if l.NotAfter < 0 {
+		return Thing{}, refuse(ErrInvalid, "not_after %d is before 1970", l.NotAfter)
+	}
+	var p KeyPrint
+	if err := readDigest(&p.Fingerprint, cmp.Or(l.Key, l.CA)); err != nil {
+		return Thing{}, fmt.Errorf("the fingerprint: %w", err)
+	}
+	if err := readDigest(&p.Secret, l.Secret); err != nil {
+		return Thing{}, fmt.Errorf("the secret: %w", err)
+	}
+	t := thing{kind: kind, print: p, serial: l.Serial, id: l.ID, notAfter: l.NotAfter}
+	if named := cmp.Or(l.Principal, l.Line); named != "" {
+		if err := readDigest(&t.named, named); err != nil {
+			return Thing{}, fmt.Errorf("the principal or the line: %w", err)
+		}
+	}
+	return Thing{t, l.Marked}, nil
 }
 
-func (r *ThingReader) parse(line string) (ssh.PublicKey, error) {
-	if r.key == nil || line != r.line {
-		k, err := names.KeyLine(line)
-		if err != nil {
-			return nil, err
-		}
-		r.line, r.key = line, k
+// shape is the kind of thing that l is, with a line's digest standing for both the principal and the command that it
+// hashes, so that a thing holds at most 1 of a principal's digest and a line's.
+func (l ThingLine) shape() (targetKind, error) {
+	if l.Principal != "" && l.Line != "" {
+		return 0, refuse(ErrInvalid, "a thing holds a principal's digest or a line's, not both")
 	}
-	return r.key, nil
+	return Target{CA: l.CA, Command: l.Line, ID: l.ID, Key: l.Key, NotAfter: l.NotAfter, Principal: cmp.Or(l.Principal, l.Line), Serial: l.Serial}.shape()
+}
+
+func readDigest(d *[sha256.Size]byte, s string) error {
+	if len(s) != hex.EncodedLen(sha256.Size) || strings.ToLower(s) != s {
+		return refuse(ErrInvalid, "%s is not 64 lower-case hexadecimal digits", quote([]byte(s)))
+	}
+	if _, err := hex.Decode(d[:], []byte(s)); err != nil {
+		return refuse(ErrInvalid, "%s is not 64 lower-case hexadecimal digits", quote([]byte(s)))
+	}
+	return nil
 }
 
 // RevokedSet is a revoked set as its reader gives it, 1 thing at a time. Its things are good only once it has ended with
@@ -294,98 +393,77 @@ func (r Revoked) Things() iter.Seq[Thing] {
 				}
 			}
 		}
-		for _, it := range r.skippedThings {
-			if !yield(r.thing(it)) {
+		for _, t := range r.skippedThings {
+			if !yield(r.thing(t)) {
 				return
 			}
 		}
 	}
 }
 
-// thing is it as a thing of r's set, with the mark and the not_after that the set holds of it, and not those of the
-// entry that a skipped thing came from.
-func (r Revoked) thing(it item) Thing {
-	f := r.things[markOf(it)]
-	it.notAfter, it.need = f.notAfter, 0
-	return Thing{it, f.marked}
+// thing is t as a thing of r's set, with the mark and the not_after that the set holds of it, and not those of the entry
+// that a skipped thing came from.
+func (r Revoked) thing(t thing) Thing {
+	f := r.things[markOf(t)]
+	t.notAfter = f.notAfter
+	return Thing{t, f.marked}
 }
 
 type kindList struct {
-	kind targetKind
-	n    int
-	at   func(i int) item
+	n  int
+	at func(i int) thing
 }
 
 func (r Revoked) byKind() []kindList {
 	return []kindList{
-		{tKey, len(r.keys), func(i int) item { return item{kind: tKey, key: r.keys[i]} }},
-		{tSerial, len(r.serials), func(i int) item { s := r.serials[i]; return item{kind: tSerial, ca: s.CA, serial: s.Serial} }},
-		{tID, len(r.ids), func(i int) item { id := r.ids[i]; return item{kind: tID, ca: id.CA, id: id.ID} }},
-		{tPrincipal, len(r.principals), func(i int) item {
-			p := r.principals[i]
-			return item{kind: tPrincipal, ca: p.ca, principal: p.principal}
-		}},
-		{tLine, len(r.lines), func(i int) item {
-			l := r.lines[i]
-			return item{kind: tLine, ca: l.ca, principal: l.principal, command: l.command}
-		}},
+		{len(r.keys), func(i int) thing { return thing{kind: tKey, print: r.keys[i].Print} }},
+		{len(r.serials), func(i int) thing { s := r.serials[i]; return thing{kind: tSerial, print: s.CA, serial: s.Serial} }},
+		{len(r.ids), func(i int) thing { id := r.ids[i]; return thing{kind: tID, print: id.CA, id: id.ID} }},
+		{len(r.principals), func(i int) thing { p := r.principals[i]; return thing{kind: tPrincipal, print: p.ca, named: p.named} }},
+		{len(r.lines), func(i int) thing { l := r.lines[i]; return thing{kind: tLine, print: l.ca, named: l.named} }},
 	}
 }
 
-func itemOrder(a, b item) int {
-	if c := cmp.Compare(a.kind, b.kind); c != 0 {
-		return c
-	}
-	switch a.kind {
-	case tKey:
-		return keyOrder(a.key, b.key)
-	case tSerial:
-		return serialOrder(CertSerial{a.ca, a.serial}, CertSerial{b.ca, b.serial})
-	case tID:
-		return idOrder(CertID{a.ca, a.id}, CertID{b.ca, b.id})
-	case tPrincipal:
-		return principalOrder(caPrincipal{a.ca, a.principal}, caPrincipal{b.ca, b.principal})
-	case tLine:
-		return lineOrder(caLine{a.ca, a.principal, a.command}, caLine{b.ca, b.principal, b.command})
-	}
-	return 0
+func thingOrder(a, b thing) int {
+	return cmp.Or(cmp.Compare(a.kind, b.kind), a.print.compare(b.print), cmp.Compare(a.serial, b.serial), cmp.Compare(a.id, b.id),
+		bytes.Compare(a.named[:], b.named[:]))
 }
 
 // SetQuery is what admission asks a revoked set about: the things that the entries in force of the copies which replace
 // quarantined records name. The zero value asks about nothing.
-type SetQuery struct{ want map[ident]bool }
+type SetQuery struct{ want map[thing]bool }
 
 func (q *SetQuery) ask(r *Record, now time.Time) {
 	if q.want == nil {
-		q.want = map[ident]bool{}
+		q.want = map[thing]bool{}
 	}
 	for _, it := range r.items {
 		if !it.expired(now) {
-			q.want[markOf(it)] = true
+			q.want[markOf(thingOf(it))] = true
 		}
 	}
 }
 
 // SetIndex is the part of a revoked set that a [SetQuery] asked about, as admission reads it: whether the set revokes
 // what an entry revokes. The zero value holds nothing.
-type SetIndex struct{ in map[ident]bool }
+type SetIndex struct{ in map[thing]bool }
 
-// IndexSet reads set to its end, 1 thing at a time, and keeps only the things that q asks about, so that it never holds
-// the set. A set that does not read gives the zero SetIndex and its error, so that nothing of it is used.
+// IndexSet reads set to its end, 1 thing at a time, and keeps only the things that q asks about, so that it never holds the
+// set. A set that does not read gives the zero SetIndex and its error, so that nothing of it is used.
 func IndexSet(set RevokedSet, q SetQuery) (SetIndex, error) {
-	in := map[ident]bool{}
+	in := map[thing]bool{}
 	for th, err := range set {
 		if err != nil {
 			return SetIndex{}, err
 		}
-		if k := markOf(th.it); q.want[k] {
+		if k := markOf(th.t); q.want[k] {
 			in[k] = true
 		}
 	}
 	return SetIndex{in}, nil
 }
 
-func (x SetIndex) holds(it item) bool { return x.in[markOf(it)] }
+func (x SetIndex) holds(it item) bool { return x.in[markOf(thingOf(it))] }
 
 // covers reports whether r, which replaces a quarantined copy, adds nothing to what the live generation revokes. Only
 // such a copy is exempt from the cap on entries in force and the safety net, so that a quarantined copy is never a way
@@ -403,9 +481,10 @@ func (x SetIndex) covers(r *Record, now time.Time) bool {
 // [RevokeAround] rendered around. It is empty for every other render.
 func (r Revoked) Quarantined() []string { return slices.Clone(r.quarantined) }
 
-// Keys are the keys for the KRL. A key entry revokes a secret, so each key is listed in both its plain and its FIDO twin
-// form ([twinOf]), and in the form that the grants document holds it in.
-func (r Revoked) Keys() []ssh.PublicKey { return slices.Clone(r.keys) }
+// Keys are the key forms for the KRL, in the order of their fingerprints' bytes, each once. A key entry revokes a secret,
+// so each key is listed in both its plain and its FIDO twin form ([twinOf]), and in the form that the grants document
+// holds it in.
+func (r Revoked) Keys() []KeyForm { return slices.Clone(r.keys) }
 
 func (r Revoked) Serials() []CertSerial { return slices.Clone(r.serials) }
 
@@ -433,8 +512,8 @@ func Revoke(g Grants, recs []Record, now time.Time) Revoked {
 
 // RevokeAround is [RevokeFrom] for a host that quarantines the stored records that do not load or whose bytes do not hash
 // to their ID. While any record is quarantined it also revokes each thing of prior's set whose not_after has not passed by
-// now, so revocations leave only by expiry. No render may use a result returned with an error of the set or with
-// [ErrRevokedFull], since it could widen access.
+// now, so revocations leave only by expiry. No render may use a result returned with an error of the set or with a
+// [*RevokedFullError], since it could widen access.
 func RevokeAround(g Grants, recs iter.Seq2[Stored, error], now time.Time, prior func(quarantined []string) RevokedSet) (Revoked, error) {
 	return revokeAround(g, recs, now, prior, MaxRevoked)
 }
@@ -453,25 +532,30 @@ func revokeAround(g Grants, recs iter.Seq2[Stored, error], now time.Time, prior 
 	})
 	out.quarantined = quarantined
 	if n := out.size(); err == nil && n > most {
-		err = fmt.Errorf("%w: it would hold %d things, past the %d that a generation keeps", ErrRevokedFull, n, most)
+		err = &RevokedFullError{Things: n, Bound: most, Quarantined: len(quarantined) > 0}
 	}
 	return out, err
 }
 
 // revoke returns an error of prior's set with what the walk revoked, and an error of the walk with the zero Revoked.
 func revoke(s scope, src source, now time.Time, prior func() RevokedSet) (Revoked, error) {
-	out := Revoked{things: map[ident]thingFacts{}, taken: map[ident]bool{}}
+	out := Revoked{things: map[thing]thingFacts{}, taken: map[thing]bool{}}
 	w, err := newWalk(s, src)
 	if err != nil {
 		return Revoked{}, err
 	}
 	err = w.active(now, func(a activeItem) bool {
 		it := a.item()
-		why := s.skip(it, s.exempt(a.rec, it))
+		t := thingOf(it)
+		why := s.skip(t, it.principal, s.exempt(a.rec, it))
 		if why != "" {
 			out.skipped = append(out.skipped, Skipped{a.rec.id, a.i, why})
 		}
-		out.add(it, s.marks(a.rec, it), why != "")
+		var key ssh.PublicKey
+		if it.kind == tKey {
+			key = it.key
+		}
+		out.add(t, key, s.marks(a.rec, it), why != "")
 		return true
 	})
 	if err != nil {
@@ -494,17 +578,55 @@ func (r *Revoked) takeSet(s scope, set RevokedSet, now time.Time) error {
 	if set == nil {
 		return nil
 	}
+	var principalOf func(thing) string
 	before := r.listed()
 	for th, err := range set {
 		if err != nil {
 			r.cut(before)
 			return err
 		}
-		if !th.it.expired(now) {
-			r.add(th.it, th.marked, s.skip(th.it, th.marked) != "")
+		if th.t.expired(now) {
+			continue
 		}
+		principal := ""
+		if th.t.kind == tPrincipal || th.t.kind == tLine {
+			if principalOf == nil {
+				principalOf = documentPrincipals(s.g)
+			}
+			principal = principalOf(th.t)
+		}
+		r.add(th.t, nil, th.marked, s.skip(th.t, principal, th.marked) != "")
 	}
 	return nil
+}
+
+func documentPrincipals(g Grants) func(thing) string {
+	byPrincipal, byLine := map[[sha256.Size]byte]string{}, map[[sha256.Size]byte]string{}
+	for a := range g.Accounts.All() {
+		lists := []List[string]{a.Value.AdminPrincipals, a.Value.RoutinePrincipals}
+		for d := range a.Value.Delegated.All() {
+			lists = append(lists, d.Value)
+		}
+		for _, l := range lists {
+			for _, p := range l.All() {
+				byPrincipal[PrincipalDigest(p)] = p
+			}
+		}
+		for _, l := range a.Value.Bounded.All() {
+			byPrincipal[PrincipalDigest(l.Principal)] = l.Principal
+			byLine[LineDigest(l.Principal, l.Command)] = l.Principal
+		}
+	}
+	return func(t thing) string {
+		switch t.kind {
+		case tPrincipal:
+			return byPrincipal[t.named]
+		case tLine:
+			return byLine[t.named]
+		case tKey, tSerial, tID:
+		}
+		return ""
+	}
 }
 
 // addDocumentForms adds to r's keys every key of g that has the secret of a key that r revokes. The KRL matches a
@@ -516,29 +638,37 @@ func (r *Revoked) addDocumentForms(g Grants) {
 	}
 	forms := map[string][]ssh.PublicKey{}
 	for _, k := range documentKeys(g) {
-		forms[sshsig.SecretID(k)] = append(forms[sshsig.SecretID(k)], k)
+		forms[secretOfKey(k)] = append(forms[secretOfKey(k)], k)
 	}
-	for _, k := range r.keys[:len(r.keys):len(r.keys)] {
-		r.keys = append(r.keys, forms[sshsig.SecretID(k)]...)
+	for _, f := range r.keys[:len(r.keys):len(r.keys)] {
+		for _, k := range forms[f.Print.secret()] {
+			r.keys = append(r.keys, KeyForm{PrintOf(k), k})
+		}
 	}
 }
 
-// The orders of the lists of a [Revoked], which [revoke] sorts by and [Revoked.RevokesCert] searches by. A CA comes first
-// and is ordered by its encoding.
-func keyOrder(a, b ssh.PublicKey) int { return bytes.Compare(a.Marshal(), b.Marshal()) }
+// KeysByFingerprint are the keys of g by their fingerprints, since a revoked set names a CA by its fingerprint alone. A CA
+// that g does not hold has no key here, and the render writes nothing for its things.
+func KeysByFingerprint(g Grants) map[[sha256.Size]byte]ssh.PublicKey {
+	out := map[[sha256.Size]byte]ssh.PublicKey{}
+	for _, k := range documentKeys(g) {
+		out[sha256.Sum256(k.Marshal())] = k
+	}
+	return out
+}
+
+// The orders of the lists of a [Revoked], which [revoke] sorts by and [Revoked.RevokesCert] searches by. A key and a CA
+// are ordered by their fingerprints' bytes, and a CA comes first.
+func keyOrder(a, b KeyForm) int { return a.Print.compare(b.Print) }
 
 func serialOrder(a, b CertSerial) int {
-	return cmp.Or(keyOrder(a.CA, b.CA), cmp.Compare(a.Serial, b.Serial))
+	return cmp.Or(a.CA.compare(b.CA), cmp.Compare(a.Serial, b.Serial))
 }
 
-func idOrder(a, b CertID) int { return cmp.Or(keyOrder(a.CA, b.CA), cmp.Compare(a.ID, b.ID)) }
+func idOrder(a, b CertID) int { return cmp.Or(a.CA.compare(b.CA), cmp.Compare(a.ID, b.ID)) }
 
-func principalOrder(a, b caPrincipal) int {
-	return cmp.Or(keyOrder(a.ca, b.ca), cmp.Compare(a.principal, b.principal))
-}
-
-func lineOrder(a, b caLine) int {
-	return cmp.Or(keyOrder(a.ca, b.ca), cmp.Compare(a.principal, b.principal), cmp.Compare(a.command, b.command))
+func namedOrder(a, b caNamed) int {
+	return cmp.Or(a.ca.compare(b.ca), bytes.Compare(a.named[:], b.named[:]))
 }
 
 // CertQuery is a certificate that a CA is about to sign, as [Revoked.RevokesCert] reads it. CA and Key must not be nil.
@@ -551,16 +681,16 @@ type CertQuery struct {
 // RevokesCert reports whether r takes away the certificate q, at least as the KRL that r renders refuses it, so a CA can ask
 // before it signs. A key is matched by its secret, so a revocation of either form of a key takes both.
 func (r Revoked) RevokesCert(q CertQuery) bool {
-	key, ca := sshsig.SecretID(q.Key), sshsig.SecretID(q.CA)
+	key, ca := secretOfKey(q.Key), PrintOf(q.CA)
 	for _, k := range r.keys {
-		if s := sshsig.SecretID(k); s == key || s == ca {
+		if s := k.Print.secret(); s == key || s == ca.secret() {
 			return true
 		}
 	}
-	return holds(r.serials, CertSerial{q.CA, q.Serial}, serialOrder) ||
-		holds(r.ids, CertID{q.CA, q.ID}, idOrder) ||
-		holds(r.principals, caPrincipal{q.CA, q.Principal}, principalOrder) ||
-		holds(r.lines, caLine{q.CA, q.Principal, q.Command}, lineOrder)
+	return holds(r.serials, CertSerial{ca, q.Serial}, serialOrder) ||
+		holds(r.ids, CertID{ca, q.ID}, idOrder) ||
+		holds(r.principals, caNamed{ca, PrincipalDigest(q.Principal)}, namedOrder) ||
+		holds(r.lines, caNamed{ca, LineDigest(q.Principal, q.Command)}, namedOrder)
 }
 
 // Takes reports whether r takes the agent from g: a key entry on any of the agent's keys in g, or an ID entry under the
@@ -572,10 +702,9 @@ func (r Revoked) Takes(g Grants, agent string) bool { return r.Taken(g)(agent) }
 // several goroutines at once, and r and g must not change while it is in use.
 func (r Revoked) Taken(g Grants) func(agent string) bool {
 	whole := newScope(g)
-	keysBySecret := make(map[string][]ssh.PublicKey, len(r.keys))
+	revokedSecrets := make(map[string]bool, len(r.keys))
 	for _, k := range r.keys {
-		secret := sshsig.SecretID(k)
-		keysBySecret[secret] = append(keysBySecret[secret], k)
+		revokedSecrets[k.Print.secret()] = true
 	}
 	idsByName := make(map[string][]CertID, len(r.ids))
 	for _, id := range r.ids {
@@ -584,16 +713,13 @@ func (r Revoked) Taken(g Grants) func(agent string) bool {
 	return func(agent string) bool {
 		s := whole.onlyAgent(agent)
 		for secret := range s.agentSecrets {
-			for _, k := range keysBySecret[secret] {
-				if s.agentMay(item{kind: tKey, key: k}, caUnknown) {
-					return true
-				}
+			if revokedSecrets[secret] && s.agentMay(tKey, secret, "", caUnknown) {
+				return true
 			}
 		}
 		for name := range s.agentNames {
 			for _, id := range idsByName[name] {
-				it := item{kind: tID, ca: id.CA, id: id.ID}
-				if class, _ := s.classify(id.CA); class != caDelegate && s.agentMay(it, class) {
+				if class, _ := s.classifyPrint(id.CA.Fingerprint); class != caDelegate && s.agentMay(tID, "", id.ID, class) {
 					return true
 				}
 			}
@@ -621,54 +747,56 @@ func documentKeys(g Grants) []ssh.PublicKey {
 	return out
 }
 
-type lost struct {
-	principals map[string]bool
-	lines      map[[2]string]bool
-}
+type lost struct{ principals, lines map[[sha256.Size]byte]bool }
 
-func (l *lost) add(principal, command string) {
-	if command == "" {
-		l.principals[principal] = true
-		return
-	}
-	l.lines[[2]string{principal, command}] = true
+func newLost() *lost { return &lost{map[[sha256.Size]byte]bool{}, map[[sha256.Size]byte]bool{}} }
+
+// hasPrincipal is whether l takes principal. It hashes principal only when l takes some principal, so that a render with
+// no principal entry hashes none of the document's.
+func (l *lost) hasPrincipal(principal string) bool {
+	return len(l.principals) > 0 && l.principals[PrincipalDigest(principal)]
 }
 
 func (l *lost) has(principal, command string) bool {
-	return l.principals[principal] || l.lines[[2]string{principal, command}]
+	return l.hasPrincipal(principal) || len(l.lines) > 0 && l.lines[LineDigest(principal, command)]
 }
 
-// Subtract returns g without what r revokes of the lines the renderer writes. An entry under a CA that g does not hold removes nothing while g lacks that CA, and removes again
-// if g holds it again, since a rotation never ends an entry.
+// Subtract returns g without what r revokes of the lines the renderer writes. An entry under a CA that g does not hold
+// removes nothing while g lacks that CA, and removes again if g holds it again, since a rotation never ends an entry.
 func (r Revoked) Subtract(g Grants) Grants {
 	s := newScope(g)
 	gone := map[string]bool{}
 	for _, k := range r.keys {
-		gone[sshsig.SecretID(k)] = true
+		gone[k.Print.secret()] = true
 	}
 	notGone := func(line string) bool { return !gone[secretOf(line)] }
 
-	routine, admin := &lost{map[string]bool{}, map[[2]string]bool{}}, &lost{map[string]bool{}, map[[2]string]bool{}}
+	routine, admin := newLost(), newLost()
 	delegated := map[string]*lost{}
 	for d := range g.Delegations.All() {
-		delegated[d.Name] = &lost{map[string]bool{}, map[[2]string]bool{}}
+		delegated[d.Name] = newLost()
 	}
-	apply := func(ca ssh.PublicKey, principal, command string) {
-		switch class, id := s.classify(ca); class {
+	lostUnder := func(ca KeyPrint) *lost {
+		switch class, id := s.classifyPrint(ca.Fingerprint); class {
 		case caRoutine:
-			routine.add(principal, command)
+			return routine
 		case caAdmin:
-			admin.add(principal, command)
+			return admin
 		case caDelegate:
-			delegated[id].add(principal, command)
+			return delegated[id]
 		case caUnknown:
 		}
+		return nil
 	}
 	for _, p := range r.principals {
-		apply(p.ca, p.principal, "")
+		if l := lostUnder(p.ca); l != nil {
+			l.principals[p.named] = true
+		}
 	}
-	for _, l := range r.lines {
-		apply(l.ca, l.principal, l.command)
+	for _, n := range r.lines {
+		if l := lostUnder(n.ca); l != nil {
+			l.lines[n.named] = true
+		}
 	}
 
 	routineGone := gone[secretOf(g.RoutineCA)]
@@ -685,12 +813,12 @@ func (r Revoked) Subtract(g Grants) Grants {
 		return d
 	})
 	out.Accounts = mapEntries(g.Accounts, func(_ string, a Account) Account {
-		a.AdminPrincipals = filterList(a.AdminPrincipals, func(p string) bool { return !admin.principals[p] })
-		a.RoutinePrincipals = filterList(a.RoutinePrincipals, func(p string) bool { return !routineGone && !routine.principals[p] })
+		a.AdminPrincipals = filterList(a.AdminPrincipals, func(p string) bool { return !admin.hasPrincipal(p) })
+		a.RoutinePrincipals = filterList(a.RoutinePrincipals, func(p string) bool { return !routineGone && !routine.hasPrincipal(p) })
 		a.Delegated = mapEntries(a.Delegated, func(by string, l List[string]) List[string] {
 			return filterList(l, func(p string) bool {
 				d, held := delegated[by]
-				return !routineGone && !delegationGone[by] && !routine.principals[p] && (!held || !d.principals[p])
+				return !routineGone && !delegationGone[by] && !routine.hasPrincipal(p) && (!held || !d.hasPrincipal(p))
 			})
 		})
 		a.Bounded = filterList(a.Bounded, func(l Line) bool {

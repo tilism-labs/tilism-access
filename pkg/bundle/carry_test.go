@@ -325,6 +325,19 @@ func TestPlanCarryDoesNotCarryAnEntryUnderACAThatNextDoesNotHold(t *testing.T) {
 	}
 }
 
+func TestPlanCarryJudgesAnEntryUnderAnAdminKeysTwinApartFromOneUnderAnUnheldCA(t *testing.T) {
+	rec := carryStored(t, carryRev("narrowing", "tenant", 1,
+		Target{CA: testFIDOTwin(testKey(2)), Serial: 1, NotAfter: 2_000_000_000}, Target{CA: testKey(30), Serial: 2, NotAfter: 2_000_000_000}), 6)
+	newServer := CarryServer{Name: "s3", InNext: true, Next: nextDoc("s3")}
+	d := listedRecord(t, mustPlan(t, carryInput([]Stored{rec}, newServer)), rec.ID)
+	if e := d.Entries[0]; e.Carried || e.Reason != ReasonRenderSkips {
+		t.Errorf("the entry under admin key 2's twin has the verdict %+v; want it not carried, for next's skip", e.Verdict)
+	}
+	if e := d.Entries[1]; e.Carried || e.Reason != ReasonOwnerRow {
+		t.Errorf("the entry under a CA that no document holds has the verdict %+v; want it not carried, for the owner's row", e.Verdict)
+	}
+}
+
 func TestPlanCarryDoesNotCarryARetireWhoseTargetIsNotServed(t *testing.T) {
 	rec := carryStored(t, retiring(carryRev("owner", "tenant", 1), otherID), 1)
 	d := listedRecord(t, mustPlan(t, carryInput([]Stored{rec}, both("s1"))), rec.ID)
@@ -494,7 +507,7 @@ func TestPlanCarryRefusesInputOverItsBounds(t *testing.T) {
 		name string
 		in   CarryInput
 	}{
-		{"more records than the server total", CarryInput{Records: make([]Stored, serverRecords+1)}},
+		{"more records than a coordinator stores for 1 server", CarryInput{Records: make([]Stored, serverCarryRecords()+1)}},
 		{"more servers than 2 policies hold", CarryInput{Servers: servers}},
 		{"more dropped keys than a policy holds", CarryInput{Change: CarryChange{Dropped: keys}}},
 	} {
@@ -513,7 +526,8 @@ func TestPlanCarryAdmitsAsManyServersAsBothPoliciesHoldAndTheirRecords(t *testin
 		want error
 	}{
 		{"every host replaced", CarryInput{Servers: make([]CarryServer, maxCarryServers)}, ErrName},
-		{"the server total for each of 2 servers", carryInput(make([]Stored, serverRecords+1), both("s1"), both("s2")), ErrUnloadable},
+		{"what a coordinator stores for 1 server at full rooms", carryInput(make([]Stored, serverCarryRecords()), both("s1")), ErrUnloadable},
+		{"what a coordinator stores for each of 2 servers", carryInput(make([]Stored, serverCarryRecords()+1), both("s1"), both("s2")), ErrUnloadable},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			if _, err := PlanCarry(row.in); !errors.Is(err, row.want) {

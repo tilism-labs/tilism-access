@@ -92,6 +92,10 @@ type RecordVerdict struct {
 	exempt bool
 }
 
+// Waits reports whether the kept record can revoke what the live generation does not, so that it waits for a render while a
+// full revoked set holds renders off. A Refused record and an exempt copy that replaces a quarantined record do not wait.
+func (v RecordVerdict) Waits() bool { return v.Outcome != Refused && !v.exempt }
+
 // Enrolment is what the host recorded when it enrolled, which verifies its first document.
 type Enrolment struct {
 	Tenant, Server string

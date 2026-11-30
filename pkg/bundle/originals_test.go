@@ -52,7 +52,7 @@ func TestCarriedOriginalsLeavesOutARecordThatHoldsARetire(t *testing.T) {
 }
 
 func TestCarriedOriginalsRefusesMoreRecordsThanTheServersStore(t *testing.T) {
-	if _, err := CarriedOriginals(carryRev("owner", "tenant", 9, routineSerial(1)), make([]Stored, serverRecords+1), originalsCurrent(), 1); !errors.Is(err, ErrLimit) {
+	if _, err := CarriedOriginals(carryRev("owner", "tenant", 9, routineSerial(1)), make([]Stored, serverCarryRecords()+1), originalsCurrent(), 1); !errors.Is(err, ErrLimit) {
 		t.Errorf("CarriedOriginals = %v; want ErrLimit, read before any record", err)
 	}
 }

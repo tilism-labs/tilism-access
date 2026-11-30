@@ -135,24 +135,20 @@ func keptOf(inert func(bundle.Stored) (bundle.Kept, error), st bundle.Stored) (c
 }
 
 type safetyNet struct {
-	g           bundle.Grants
-	threshold   int
-	held        iter.Seq2[bundle.Stored, error]
-	inert       func(bundle.Stored) (bundle.Kept, error)
-	now         time.Time
-	tally       *bundle.Tally
-	heldCopy    map[string]copyKept
-	keptNow     []bundle.Kept
-	keptIDs     map[string]bool
-	retired     []string
-	haveRetired bool
+	g         bundle.Grants
+	threshold int
+	held      iter.Seq2[bundle.Stored, error]
+	inert     func(bundle.Stored) (bundle.Kept, error)
+	now       time.Time
+	tally     *bundle.Tally
+	heldCopy  map[string]copyKept
 }
 
 func newSafetyNet(g, floored bundle.Grants, held iter.Seq2[bundle.Stored, error], inert func(bundle.Stored) (bundle.Kept, error), candidates map[string]*netCandidate, now time.Time) (*safetyNet, error) {
 	n := &safetyNet{
 		g: g, threshold: int(floored.AdminThreshold), //nolint:gosec // G115: the threshold is at most 15
 		held: held, inert: inert, now: now, tally: bundle.NewTally(g.Tenant, g.Server),
-		heldCopy: map[string]copyKept{}, keptIDs: map[string]bool{},
+		heldCopy: map[string]copyKept{},
 	}
 	for k, err := range n.copies() {
 		if err != nil {
@@ -192,19 +188,6 @@ func (n *safetyNet) copies() iter.Seq2[copyKept, error] {
 	}
 }
 
-func (n *safetyNet) counted() iter.Seq2[copyKept, error] {
-	return func(yield func(copyKept, error) bool) {
-		for k, err := range n.copies() {
-			if err == nil && !k.counts() {
-				continue
-			}
-			if !yield(k, err) {
-				return
-			}
-		}
-	}
-}
-
 // judge is true for a candidate that the net lets the host keep, and counts it, and false, with no count, when the host's
 // copy ranks no lower than the candidate. The error wraps [bundle.ErrCap] for a candidate that the net refuses.
 func (n *safetyNet) judge(k copyKept) (bool, error) {
@@ -222,11 +205,7 @@ func (n *safetyNet) judge(k copyKept) (bool, error) {
 	if leaves {
 		n.tally.Remove(old.Kept)
 	}
-	err := n.tally.CheckSafetyNet(k.Kept, n.threshold)
-	if errors.Is(err, bundle.ErrCap) {
-		err = n.exact(k.Kept)
-	}
-	if err != nil {
+	if err := n.tally.CheckSafetyNet(k.Kept, n.threshold); err != nil {
 		if leaves && errors.Is(err, bundle.ErrCap) {
 			n.tally.Add(old.Kept)
 		}
@@ -236,45 +215,4 @@ func (n *safetyNet) judge(k copyKept) (bool, error) {
 	return true, nil
 }
 
-func (n *safetyNet) keep(k copyKept) {
-	n.keptNow, n.keptIDs[k.ID] = append(n.keptNow, k.Kept), true
-	n.tally.Add(k.Kept)
-}
-
-func (n *safetyNet) exact(k bundle.Kept) error {
-	retired, err := n.retiredIDs()
-	if err != nil {
-		return err
-	}
-	stay := func(yield func(bundle.Kept, error) bool) {
-		for h, err := range n.counted() {
-			if err != nil {
-				yield(bundle.Kept{}, err)
-				return
-			}
-			if _, gone := slices.BinarySearch(retired, h.ID); gone || h.ID == k.ID || n.keptIDs[h.ID] {
-				continue
-			}
-			if !yield(h.Kept, nil) {
-				return
-			}
-		}
-		for _, p := range n.keptNow {
-			if !yield(p, nil) {
-				return
-			}
-		}
-	}
-	return bundle.CheckSafetyNet(stay, k, n.g.Server, n.threshold)
-}
-
-func (n *safetyNet) retiredIDs() ([]string, error) {
-	if !n.haveRetired {
-		set, err := bundle.DigestOf(n.g, n.held, n.now)
-		if err != nil {
-			return nil, fmt.Errorf("verify: records held: %w", err)
-		}
-		n.retired, n.haveRetired = slices.Sorted(set.Retired()), true
-	}
-	return n.retired, nil
-}
+func (n *safetyNet) keep(k copyKept) { n.tally.Add(k.Kept) }

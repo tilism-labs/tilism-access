@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -33,17 +34,25 @@ func heldOneByteShortOfHostTotal() []Kept {
 }
 
 func TestTallyCheckSafetyNetAgreesWithTheStreamAtTheEdges(t *testing.T) {
-	entries := func(id, n int) Kept { return kp(id, "narrowing", 1, 10, make([]Target, n)...) }
+	full := netTimes * capNarrowing
+	entries := func(id int, role string, signers, n int) Kept { return kp(id, role, signers, 10, make([]Target, n)...) }
 	for _, row := range []struct {
-		name string
-		held []Kept
-		c    Kept
-		want error
+		name  string
+		held  []Kept
+		c     Kept
+		want  error
+		names string
 	}{
-		{"a room taken to 4 times its cap", []Kept{entries(1, 79_999)}, kp(2, "narrowing", 1, 10, tgt(1)), nil},
-		{"a room taken past 4 times its cap", []Kept{entries(1, 80_000)}, kp(2, "narrowing", 1, 10, tgt(1)), ErrCap},
-		{"the host taken to its total", heldOneByteShortOfHostTotal(), kp(5, "delegated:d", 1, 1), nil},
-		{"the host taken past its total", heldOneByteShortOfHostTotal(), kp(5, "delegated:d", 1, 2), ErrCap},
+		{"a room taken to 4 times its cap", []Kept{entries(1, "narrowing", 1, full-1)}, kp(2, "narrowing", 1, 10, tgt(1)), nil, ""},
+		{"a room taken past 4 times its cap", []Kept{entries(1, "narrowing", 1, full)}, kp(2, "narrowing", 1, 10, tgt(1)), ErrCap,
+			`the safety net room of the role "narrowing" is full`},
+		{"the owner's room below the threshold taken past its entries", []Kept{entries(1, "owner", 1, full)}, kp(2, "owner", 1, 10, tgt(1)), ErrCap,
+			`the safety net room of the role "owner" for records below admin_threshold is full`},
+		{"the owner's room that meets the threshold taken past its entries", []Kept{entries(1, "owner", 2, full)}, kp(2, "owner", 2, 10, tgt(1)), ErrCap,
+			`the safety net room of the role "owner" for records that meet admin_threshold is full`},
+		{"the host taken to its total", heldOneByteShortOfHostTotal(), kp(5, "delegated:d", 1, 1), nil, ""},
+		{"the host taken past its total", heldOneByteShortOfHostTotal(), kp(5, "delegated:d", 1, 2), ErrCap,
+			`the host total is full for a record of the role "delegated:d"`},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			tl := NewTally(tenantA, "s2")
@@ -52,6 +61,9 @@ func TestTallyCheckSafetyNetAgreesWithTheStreamAtTheEdges(t *testing.T) {
 			fromStream := CheckSafetyNet(keptSeq(row.held), row.c, "s2", 2)
 			if !errors.Is(fromStream, row.want) || fmt.Sprint(fromTally) != fmt.Sprint(fromStream) {
 				t.Errorf("Tally.CheckSafetyNet = %v, CheckSafetyNet = %v; want both %v", fromTally, fromStream, row.want)
+			}
+			if said := fmt.Sprint(fromStream); row.names != "" && (!strings.Contains(said, row.names) || !strings.Contains(said, netFreed)) {
+				t.Errorf("CheckSafetyNet = %v; want it to say that %s and that %s", fromStream, row.names, netFreed)
 			}
 		})
 	}
@@ -294,7 +306,7 @@ func TestTallyCheckAgreesWithCheckStoredAtEachLimit(t *testing.T) {
 	}
 	var spread []Kept
 	for i := range 40 {
-		spread = append(spread, room(fmt.Sprintf("delegated:r%d", i), 5_000, 1, 1)...)
+		spread = append(spread, room(fmt.Sprintf("delegated:r%d", i), capDelegate, 1, 1)...)
 	}
 	var heavy []Kept
 	for i := range 12 {
@@ -336,7 +348,7 @@ func TestTallyCheckAgreesWithCheckStoredAtEachLimit(t *testing.T) {
 
 func TestTallyCheckHoldsAKeyToItsShareOfTheRoom(t *testing.T) {
 	const k, k2 = "SHA256:k", "SHA256:k2"
-	const shareBytes = 16 << 20
+	shareBytes := shareLimits("agent", storedTimes).bytes
 	rec := func(id int, role string, entries, size int, key string) Kept {
 		return withShare(kp(id, role, 1, size, make([]Target, entries)...), key)
 	}
@@ -347,16 +359,16 @@ func TestTallyCheckHoldsAKeyToItsShareOfTheRoom(t *testing.T) {
 		c             Kept
 		want          error
 	}{
-		{"K's share taken to 2,500 entries", []Kept{agent(1, 2_499, 10, k)}, nil, agent(2, 1, 10, k), nil},
-		{"K's share taken past 2,500 entries", []Kept{agent(1, 2_500, 10, k)}, nil, agent(2, 1, 10, k), ErrCap},
-		{"K's share taken to 16 MiB", []Kept{agent(1, 1, shareBytes-10, k)}, nil, agent(2, 1, 10, k), nil},
-		{"K's share taken past 16 MiB", []Kept{agent(1, 1, shareBytes-10, k)}, nil, agent(2, 1, 11, k), ErrCap},
-		{"a retired record of K, which K's share holds", nil, []Kept{agent(1, 2_500, 10, k)}, agent(2, 1, 10, k), ErrCap},
-		{"another key beside K's full share", []Kept{agent(1, 2_500, 10, k)}, nil, agent(2, 1, 10, k2), nil},
-		{"records of no share, which fill no share", []Kept{agent(1, 2_500, 10, "")}, nil, agent(2, 1, 10, ""), nil},
-		{"records of no share, which fill the room", []Kept{agent(1, 5_000, 10, "")}, nil, agent(2, 1, 10, k), ErrCap},
-		{"K's full share in another role", []Kept{agent(1, 2_500, 10, k)}, nil, rec(2, "delegated:ci", 1, 10, k), nil},
-		{"an owner record, which has no share", []Kept{rec(1, "owner", 2_500, 10, k)}, nil, rec(2, "owner", 1, 10, k), nil},
+		{"K's share taken to 75 entries", []Kept{agent(1, capAgent/2-1, 10, k)}, nil, agent(2, 1, 10, k), nil},
+		{"K's share taken past 75 entries", []Kept{agent(1, capAgent/2, 10, k)}, nil, agent(2, 1, 10, k), ErrCap},
+		{"K's share taken to 480 KiB", []Kept{agent(1, 1, shareBytes-10, k)}, nil, agent(2, 1, 10, k), nil},
+		{"K's share taken past 480 KiB", []Kept{agent(1, 1, shareBytes-10, k)}, nil, agent(2, 1, 11, k), ErrCap},
+		{"a retired record of K, which K's share holds", nil, []Kept{agent(1, capAgent/2, 10, k)}, agent(2, 1, 10, k), ErrCap},
+		{"another key beside K's full share", []Kept{agent(1, capAgent/2, 10, k)}, nil, agent(2, 1, 10, k2), nil},
+		{"records of no share, which fill no share", []Kept{agent(1, capAgent/2, 10, "")}, nil, agent(2, 1, 10, ""), nil},
+		{"records of no share, which fill the room", []Kept{agent(1, capAgent, 10, "")}, nil, agent(2, 1, 10, k), ErrCap},
+		{"K's full share in another role", []Kept{agent(1, capAgent/2, 10, k)}, nil, rec(2, "delegated:ci", 1, 10, k), nil},
+		{"an owner record, which has no share", []Kept{rec(1, "owner", capAgent/2, 10, k)}, nil, rec(2, "owner", 1, 10, k), nil},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			tl := NewTally(tenantA, "s2")

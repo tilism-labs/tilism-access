@@ -85,6 +85,46 @@ func TestTheWalkOfTheReadmissibleRefusalsAndARecordsWalkBesideItHold1ListOfIDs(t
 	}
 }
 
+func TestTheUnrenderedMarkerCountsOnlyTheRecordsThatWaitForARender(t *testing.T) {
+	for _, row := range []struct {
+		name    string
+		steps   func(e *env)
+		kept    uint64
+		damaged bool
+	}{
+		{"a record kept active", func(e *env) { e.keepActive("a") }, 1, false},
+		{"a record kept refused", func(e *env) { e.keepRefused("r") }, 0, false},
+		{"a refused record that a readmission admits", func(e *env) { e.must(e.store.Admit(e.t.Context(), e.keepRefused("r")[0])) }, 1, false},
+		{"a record kept after a generation that read the others went live", func(e *env) {
+			e.keepActive("a")
+			e.must(e.store.KeptLive(e.t.Context()))
+			e.keepActive("b")
+		}, 1, false},
+		{"a record kept after the marker was damaged", func(e *env) {
+			e.keepActive("a")
+			e.write(unrenderedName, []byte("{"))
+			e.keepActive("b")
+		}, 0, true},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			e := newEnv(t)
+			row.steps(e)
+			kept, err := e.store.KeptUnrendered(t.Context())
+			there, uerr := e.store.Unrendered(t.Context())
+			e.must(uerr)
+			if errors.Is(err, ErrDamaged) != row.damaged || !row.damaged && (err != nil || kept != row.kept) || !there {
+				t.Errorf("the marker is there %v and counts %d, %v; want it there, counting %d, and ErrDamaged %v", there, kept, err, row.kept, row.damaged)
+			}
+		})
+	}
+}
+
+func (e *env) keepActive(n string) {
+	e.t.Helper()
+	in, v := e.rec(n)
+	e.must(e.store.KeepRecord(e.t.Context(), in, v))
+}
+
 func (e *env) keepRefused(ns ...string) []string {
 	e.t.Helper()
 	ids := make([]string, len(ns))

@@ -266,7 +266,7 @@ func (r *rig) sshdReload(context.Context) error {
 func (r *rig) config() Config {
 	r.t.Helper()
 	gens, krl := r.gens(), r.t.TempDir()
-	pub, err := generation.NewPublisher(gens, r.fake, r.sshdReload, os.DirFS("/"),
+	pub, err := generation.NewPublisher(gens, r.publishRunner(), r.sshdReload, os.DirFS("/"),
 		platform.Profile{SSHDConfig: r.sshdConfig(), DropIn: r.dropIn()})
 	must(r.t, err)
 	return Config{

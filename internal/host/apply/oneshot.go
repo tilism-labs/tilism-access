@@ -69,7 +69,8 @@ func (p *Pipeline) Confirm(ctx context.Context) (Confirmation, error) {
 
 // Revert reverts the change that waits, whatever its deadline (`tlmaccess-apply revert`), and returns the documents it
 // undid, oldest first. Its first step marks the record as the owner's revert, so that a revert that fails or that a crash
-// cuts is finished by the next run.
+// cuts is finished by the next run. A revert whose render waits for a full revoked set is an error that wraps
+// [bundle.ErrRevokedFull].
 func (p *Pipeline) Revert(ctx context.Context) ([]string, error) {
 	if !p.running {
 		return nil, ErrNotLocked
@@ -79,7 +80,22 @@ func (p *Pipeline) Revert(ctx context.Context) ([]string, error) {
 	}
 	before := len(p.report.Refused)
 	err := p.revertNow(ctx)
+	if err == nil {
+		err = p.revertWaits(ctx)
+	}
 	return slices.Clone(p.report.Refused[before:]), err
+}
+
+// revertWaits is the error of an owner's revert whose change is still held once revertNow returned no error, which only a
+// render that waits for a full revoked set leaves, and nil otherwise.
+func (p *Pipeline) revertWaits(ctx context.Context) error {
+	switch _, held, err := p.guard.Read(ctx); {
+	case err != nil:
+		return err
+	case !held || p.full.met == nil:
+		return nil
+	}
+	return fmt.Errorf("apply: the revert waits, and the change stays applied and armed until a render fits: %w", p.full.met)
 }
 
 // refuse reverts the change that waits as one that the login probe refused. It is made due first, so that a revert that
@@ -99,8 +115,7 @@ func (p *Pipeline) revertNow(ctx context.Context) error {
 		version = p.keepReverted(ctx, rec)
 	}
 	res, err := p.guard.Revert(ctx)
-	p.reverted(ctx, res, err, version)
-	return errors.Join(err, p.finishConfirm(ctx))
+	return errors.Join(p.reverted(ctx, res, err, version), p.finishConfirm(ctx))
 }
 
 // keepReverted keeps the rejection that the revert of rec will report, before the revert starts, and returns the version of
@@ -169,14 +184,19 @@ func (p *Pipeline) confirm(ctx context.Context) error {
 }
 
 // reverted counts what a revert undid as refused, and the newest of it as the run's Rejected. version is the newest
-// document's, 0 for a document whose version is not known.
-func (p *Pipeline) reverted(ctx context.Context, res revert.Result, err error, version uint64) {
+// document's, 0 for a document whose version is not known. It returns err, except for a revert whose render waits for a
+// full revoked set, which is no error: its record stays and a later run reverts once the wait ends.
+func (p *Pipeline) reverted(ctx context.Context, res revert.Result, err error, version uint64) error {
 	if !res.Reverted {
 		if err != nil {
 			p.afterFailedRevert(ctx)
 		}
-		return
+		if p.waitsWhileFull(err) {
+			return nil
+		}
+		return err
 	}
+	p.keptLive(ctx)
 	p.report.Refused = append(p.report.Refused, res.Unconfirmed...)
 	n, why := len(res.Unconfirmed), ErrReverted
 	if n > 1 {
@@ -184,6 +204,7 @@ func (p *Pipeline) reverted(ctx context.Context, res revert.Result, err error, v
 	}
 	p.report.Rejected = &report.Rejected{Hash: res.Unconfirmed[n-1], Version: version, Why: why}
 	p.danger(res.Dangers...)
+	return err
 }
 
 // whileRolledBack is the whole of a run on a host marked as rolled back, which keeps the revocation records that sync
@@ -200,8 +221,8 @@ func (p *Pipeline) whileRolledBack(ctx context.Context, t Trigger) error {
 	}
 	ierr = errors.Join(ierr, p.readmitPending(ctx))
 	if p.report.RollBackPending {
-		live, rerr := p.revoke(ctx)
-		p.recordsLive(live)
+		l, rerr := p.revoke(ctx)
+		p.recordsLive(l)
 		landed, lerr := p.rollBackLanded(ctx)
 		if landed {
 			err = nil

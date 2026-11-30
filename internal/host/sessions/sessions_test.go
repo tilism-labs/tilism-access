@@ -153,12 +153,12 @@ func (f *fakeLogins) Accepted(_ context.Context, pid int, start time.Time) (repo
 }
 
 type revs struct {
-	keys    []ssh.PublicKey
+	keys    []bundle.KeyForm
 	serials []bundle.CertSerial
 	ids     []bundle.CertID
 }
 
-func (r revs) Keys() []ssh.PublicKey             { return r.keys }
+func (r revs) Keys() []bundle.KeyForm            { return r.keys }
 func (r revs) Serials() []bundle.CertSerial      { return r.serials }
 func (r revs) IDs() []bundle.CertID              { return r.ids }
 func pub(n byte) ssh.PublicKey                   { return signer(n).PublicKey() }
@@ -215,18 +215,18 @@ func TestEnforce(t *testing.T) {
 		{"a certificate that is valid", [][]platform.Proc{one}, files(valid()), at(certLogin(valid())), nil, revs{}, mark, nil, 0},
 		{"a certificate that expires at the mark", [][]platform.Proc{one}, expired, lapsed, nil, revs{}, mark, []int{100, 101}, 0},
 		{"a certificate of a host that has no time mark", [][]platform.Proc{one}, expired, lapsed, nil, revs{}, 0, nil, 1},
-		{"a revoked key of a certificate", [][]platform.Proc{noFile}, nil, at(certLogin(valid())), nil, revs{keys: []ssh.PublicKey{pub(11)}}, mark, []int{100, 101}, 0},
-		{"a revoked serial under its CA", [][]platform.Proc{noFile}, nil, at(certLogin(valid())), nil, revs{serials: []bundle.CertSerial{{CA: pub(1), Serial: 7}}}, mark, []int{100, 101}, 0},
-		{"a revoked ID under its CA", [][]platform.Proc{noFile}, nil, at(certLogin(valid())), nil, revs{ids: []bundle.CertID{{CA: pub(1), ID: "alice/req1"}}}, mark, []int{100, 101}, 0},
-		{"a revoked CA key", [][]platform.Proc{noFile}, nil, at(certLogin(valid())), nil, revs{keys: []ssh.PublicKey{pub(1)}}, mark, []int{100, 101}, 0},
-		{"a serial revoked under another CA", [][]platform.Proc{one}, files(valid()), at(certLogin(valid())), nil, revs{serials: []bundle.CertSerial{{CA: pub(2), Serial: 7}}}, mark, nil, 0},
-		{"an ID revoked under another CA", [][]platform.Proc{one}, files(valid()), at(certLogin(valid())), nil, revs{ids: []bundle.CertID{{CA: pub(2), ID: "alice/req1"}}}, mark, nil, 0},
-		{"a revoked plain key", [][]platform.Proc{noFile}, nil, at(keyLogin(13)), nil, revs{keys: []ssh.PublicKey{pub(13)}}, mark, []int{100, 101}, 0},
-		{"a plain key that is not revoked", [][]platform.Proc{noFile}, nil, at(keyLogin(13)), nil, revs{keys: []ssh.PublicKey{pub(12)}}, mark, nil, 0},
+		{"a revoked key of a certificate", [][]platform.Proc{noFile}, nil, at(certLogin(valid())), nil, revs{keys: []bundle.KeyForm{{Print: bundle.PrintOf(pub(11))}}}, mark, []int{100, 101}, 0},
+		{"a revoked serial under its CA", [][]platform.Proc{noFile}, nil, at(certLogin(valid())), nil, revs{serials: []bundle.CertSerial{{CA: bundle.PrintOf(pub(1)), Serial: 7}}}, mark, []int{100, 101}, 0},
+		{"a revoked ID under its CA", [][]platform.Proc{noFile}, nil, at(certLogin(valid())), nil, revs{ids: []bundle.CertID{{CA: bundle.PrintOf(pub(1)), ID: "alice/req1"}}}, mark, []int{100, 101}, 0},
+		{"a revoked CA key", [][]platform.Proc{noFile}, nil, at(certLogin(valid())), nil, revs{keys: []bundle.KeyForm{{Print: bundle.PrintOf(pub(1))}}}, mark, []int{100, 101}, 0},
+		{"a serial revoked under another CA", [][]platform.Proc{one}, files(valid()), at(certLogin(valid())), nil, revs{serials: []bundle.CertSerial{{CA: bundle.PrintOf(pub(2)), Serial: 7}}}, mark, nil, 0},
+		{"an ID revoked under another CA", [][]platform.Proc{one}, files(valid()), at(certLogin(valid())), nil, revs{ids: []bundle.CertID{{CA: bundle.PrintOf(pub(2)), ID: "alice/req1"}}}, mark, nil, 0},
+		{"a revoked plain key", [][]platform.Proc{noFile}, nil, at(keyLogin(13)), nil, revs{keys: []bundle.KeyForm{{Print: bundle.PrintOf(pub(13))}}}, mark, []int{100, 101}, 0},
+		{"a plain key that is not revoked", [][]platform.Proc{noFile}, nil, at(keyLogin(13)), nil, revs{keys: []bundle.KeyForm{{Print: bundle.PrintOf(pub(12))}}}, mark, nil, 0},
 		{"a revoked certificate whose auth file was rewritten to a valid one", [][]platform.Proc{one}, files(valid()), at(certLogin(cert(1, 12, 9, "mallory/req", future))), nil,
-			revs{serials: []bundle.CertSerial{{CA: pub(1), Serial: 9}}}, mark, []int{100, 101}, 0},
-		{"a connection with no login line in the journal", [][]platform.Proc{one}, expired, nil, nil, revs{keys: []ssh.PublicKey{pub(11)}}, mark, nil, 1},
-		{"a log that cannot prove a login", [][]platform.Proc{one}, expired, lapsed, report.ErrClaimsOnly, revs{keys: []ssh.PublicKey{pub(11)}}, mark, nil, 1},
+			revs{serials: []bundle.CertSerial{{CA: bundle.PrintOf(pub(1)), Serial: 9}}}, mark, []int{100, 101}, 0},
+		{"a connection with no login line in the journal", [][]platform.Proc{one}, expired, nil, nil, revs{keys: []bundle.KeyForm{{Print: bundle.PrintOf(pub(11))}}}, mark, nil, 1},
+		{"a log that cannot prove a login", [][]platform.Proc{one}, expired, lapsed, report.ErrClaimsOnly, revs{keys: []bundle.KeyForm{{Print: bundle.PrintOf(pub(11))}}}, mark, nil, 1},
 		{"an auth file that holds another lapsed certificate than the one sshd logged", [][]platform.Proc{one}, files(other), at(certLogin(valid())), nil, revs{}, mark, []int{100, 101}, 0},
 		{"an auth file that is gone", [][]platform.Proc{one}, nil, lapsed, nil, revs{}, mark, []int{100, 101}, 0},
 		{"an auth file that is gone inside the grace of sshd's start", [][]platform.Proc{one}, nil, lapsed, nil, revs{}, inGrace, nil, 0},

@@ -54,7 +54,7 @@ use crate::revocation::{
     Entry, Headlines, HeldRole, RETIRE_LEAD, Reach, Record, Scope, Shape, named_entry,
     retire_sentence, who_and_what,
 };
-use crate::show::{counted, joined, number};
+use crate::show::{counted, grouped, joined, number};
 use crate::text::{Text, escape};
 
 /// The seconds of grace after an entry's `not_after` while it still counts (revocation.md, "Expiry and the clock").
@@ -62,8 +62,9 @@ const GRACE: i64 = 604_800;
 /// The bytes after the pair that every helper takes (signer.md, "The batches"), and the size of a description past which
 /// it is shortened when nothing is carried.
 const FLOOR: usize = 16 << 20;
-/// The entries of the owner room of 1 server (revocation.md, "What is stored").
-const OWNER_ROOM: usize = 40_000;
+/// The entries of the coordinator's owner room of 1 server (revocation.md, "What is stored"). Go's describer reads the same
+/// number from pkg/bundle's caps, and its `TestTheDecodersOwnerRoomIsBundles` holds this one to it.
+const OWNER_ROOM: usize = 1_200;
 
 /// The texts that the dropped keys' records add to the publish's description.
 pub(crate) struct Carried {
@@ -828,7 +829,7 @@ impl<'r, 'a> Describer<'r, 'a> {
         sentences
     }
 
-    /// The sentence of revocation.md's owner room, when the pairs carry 40,000 entries or more for 1 server.
+    /// The sentence of revocation.md's owner room, when the pairs carry `OWNER_ROOM` entries or more for 1 server.
     fn owner_room(&self) -> Option<Text> {
         let mut tenant = 0;
         let mut servers: HashMap<&str, usize> = HashMap::new();
@@ -862,7 +863,9 @@ impl<'r, 'a> Describer<'r, 'a> {
             Text::join([
                 Text::fixed("The carried entries for "),
                 Reach::servers(&full, scope).line(),
-                Text::fixed(" reach 40,000, which fills the owner room there, so later owner records there are refused with Cap."),
+                Text::fixed(" reach "),
+                number(grouped(OWNER_ROOM)),
+                Text::fixed(", which fills the owner room there, so later owner records there are refused with Cap."),
             ])
         })
     }

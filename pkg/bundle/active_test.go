@@ -152,10 +152,10 @@ func TestActiveEntriesAdmittedAgreesWithRevokeFromAdmitted(t *testing.T) {
 	}
 	want := map[string]bool{}
 	for _, s := range revoked.Serials() {
-		want[named(string(s.CA.Marshal()), s.Serial, "")] = true
+		want[named(string(s.CA.Fingerprint[:]), s.Serial, "")] = true
 	}
 	for _, s := range revoked.IDs() {
-		want[named(string(s.CA.Marshal()), 0, s.ID)] = true
+		want[named(string(s.CA.Fingerprint[:]), 0, s.ID)] = true
 	}
 	type position struct {
 		record string
@@ -175,7 +175,8 @@ func TestActiveEntriesAdmittedAgreesWithRevokeFromAdmitted(t *testing.T) {
 		if err != nil {
 			t.Fatalf("an entry's CA: %v", err)
 		}
-		got[named(string(ca.Marshal()), e.Target.Serial, e.Target.ID)] = true
+		fp := PrintOf(ca).Fingerprint
+		got[named(string(fp[:]), e.Target.Serial, e.Target.ID)] = true
 	}
 	if len(got) != len(want) {
 		t.Errorf("the entries give %d certificate targets and RevokeFromAdmitted %d", len(got), len(want))

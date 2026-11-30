@@ -2,6 +2,8 @@ package bundle
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
 
 	"golang.org/x/crypto/ssh"
 
@@ -28,15 +30,12 @@ func twinOf(k ssh.PublicKey) ssh.PublicKey {
 			Point       []byte
 			Application string
 		}{ssh.KeyAlgoSKED25519, plain.Point, skApplication})
-	case ssh.KeyAlgoSKED25519:
-		fido, ok := names.ReadFIDO(k)
+	case ssh.KeyAlgoSKED25519, ssh.KeyAlgoSKECDSA256:
+		plain, ok := plainWire(k)
 		if !ok {
 			return nil
 		}
-		wire = ssh.Marshal(struct {
-			Name  string
-			Point []byte
-		}{ssh.KeyAlgoED25519, fido.Point})
+		wire = plain
 	case ssh.KeyAlgoECDSA256:
 		var plain struct {
 			Name, Curve string
@@ -50,15 +49,6 @@ func twinOf(k ssh.PublicKey) ssh.PublicKey {
 			Point       []byte
 			Application string
 		}{ssh.KeyAlgoSKECDSA256, plain.Curve, plain.Point, skApplication})
-	case ssh.KeyAlgoSKECDSA256:
-		fido, ok := names.ReadFIDO(k)
-		if !ok {
-			return nil
-		}
-		wire = ssh.Marshal(struct {
-			Name, Curve string
-			Point       []byte
-		}{ssh.KeyAlgoECDSA256, fido.Curve, fido.Point})
 	default:
 		return nil
 	}
@@ -67,6 +57,60 @@ func twinOf(k ssh.PublicKey) ssh.PublicKey {
 		return nil
 	}
 	return twin
+}
+
+// plainWire is the wire encoding of the plain key on the point of the FIDO key k, and false for a key that is not an
+// sk-ed25519 or sk-ecdsa key or whose wire form does not read back.
+func plainWire(k ssh.PublicKey) ([]byte, bool) {
+	fido, ok := names.ReadFIDO(k)
+	switch {
+	case !ok:
+		return nil, false
+	case k.Type() == ssh.KeyAlgoSKED25519:
+		return ssh.Marshal(struct {
+			Name  string
+			Point []byte
+		}{ssh.KeyAlgoED25519, fido.Point}), true
+	}
+	return ssh.Marshal(struct {
+		Name, Curve string
+		Point       []byte
+	}{ssh.KeyAlgoECDSA256, fido.Curve, fido.Point}), true
+}
+
+// KeyPrint is what a revoked set keeps of 1 key form: the SHA-256 of its exact wire encoding, which `ssh-keygen -l`
+// prints, and the SHA-256 of its secret's wire encoding ([secretDigest]), which a key and its FIDO twin share.
+type KeyPrint struct {
+	Fingerprint, Secret [sha256.Size]byte
+}
+
+func PrintOf(k ssh.PublicKey) KeyPrint {
+	return KeyPrint{Fingerprint: sha256.Sum256(k.Marshal()), Secret: secretDigest(k)}
+}
+
+// String is the fingerprint as `ssh-keygen -l` prints it, "SHA256:" and the unpadded base64.
+func (p KeyPrint) String() string {
+	return "SHA256:" + base64.RawStdEncoding.EncodeToString(p.Fingerprint[:])
+}
+
+func (p KeyPrint) secret() string { return string(p.Secret[:]) }
+
+// compare orders prints by their fingerprints' bytes. 2 prints with 1 fingerprint have 1 secret, since the secret is read
+// from the encoding that the fingerprint hashes.
+func (p KeyPrint) compare(o KeyPrint) int { return bytes.Compare(p.Fingerprint[:], o.Fingerprint[:]) }
+
+// secretDigest is the SHA-256 of the wire encoding of the plain key on k's point, so a key and its FIDO twin have 1
+// digest. 2 keys have 1 digest exactly when they have 1 [sshsig.SecretID].
+func secretDigest(k ssh.PublicKey) [sha256.Size]byte {
+	if plain, ok := plainWire(k); ok {
+		return sha256.Sum256(plain)
+	}
+	return sha256.Sum256(k.Marshal())
+}
+
+func secretOfKey(k ssh.PublicKey) string {
+	d := secretDigest(k)
+	return string(d[:])
 }
 
 // HostCert parses line as exactly 1 host certificate, with no options and no text after it, as the shape rule of the

@@ -57,6 +57,8 @@ func TestARenderOfAScanThatWasCutShortIsRenderedAgainByTheNextRunThatFinishesIt(
 			c.cut(r, d)
 			cut, err := r.store().Unrendered(t.Context())
 			must(t, err)
+			waiting, err := r.store().KeptUnrendered(t.Context())
+			must(t, err)
 			cutLive, err := r.gens().Live()
 			must(t, err)
 			r.scanHangs = false
@@ -66,8 +68,9 @@ func TestARenderOfAScanThatWasCutShortIsRenderedAgainByTheNextRunThatFinishesIt(
 			must(t, err)
 			live, err := r.gens().Live()
 			must(t, err)
-			if !cut || rendered || live == cutLive {
-				t.Errorf("marker after the cut scan %v, after the next run %v, live generation renewed %v; want the marker, then no marker and a new render", cut, rendered, live != cutLive)
+			if !cut || waiting != 0 || rendered || live == cutLive {
+				t.Errorf("marker after the cut scan %v counting %d waiting, after the next run %v, live generation renewed %v; want the marker counting "+
+					"none, then no marker and a new render", cut, waiting, rendered, live != cutLive)
 			}
 		})
 	}

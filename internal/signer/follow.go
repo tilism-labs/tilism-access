@@ -113,7 +113,7 @@ func (r FollowRequest) check() error {
 		size += e.framedSize()
 	}
 	if size > MaxFollowBytes {
-		return fmt.Errorf("%w: a follow request of %s bytes, and a helper takes %s", ErrShape, withCommas(size), withCommas(MaxFollowBytes))
+		return fmt.Errorf("%w: a follow request of %s bytes, and a helper takes %s", ErrShape, WithCommas(size), WithCommas(MaxFollowBytes))
 	}
 	return nil
 }

@@ -233,10 +233,10 @@ func (t *Tally) checkShare(c Kept, times int) error {
 	return shareVerdict(c.Rev.Role, c.Share, size, entries, times)
 }
 
-// Check gives the coordinator's verdict at upload for a record c, in this order: [ErrScope] for a record of another tenant
-// or server, [ErrCap] for an agent or delegated record that takes its share past half its room, and [ErrCap] for a record
-// that takes its room or the server past the limits of [CheckStored]. The agent and delegated rooms hold their retired
-// records ([Tally.AddRetired]) and the totals do not. adminThreshold decides which owner records meet it.
+// Check gives the coordinator's verdict at upload for a record c, in this order: [ErrScope] for a record of another tenant or
+// server, [ErrCap] for an agent or delegated record that takes its share past half its room, and [ErrCap] for a record that
+// takes its room or the server past the limits of [CheckStored]. The agent and delegated rooms hold their retired records
+// ([Tally.AddRetired]) and the totals do not. adminThreshold decides which owner records meet it.
 func (t *Tally) Check(c Kept, adminThreshold, times int) error {
 	if err := t.checkScope(c); err != nil {
 		return err
@@ -262,11 +262,11 @@ func (t *Tally) CheckSafetyNet(c Kept, adminThreshold int) error {
 		return err
 	}
 	records, size, entries := t.room(c, adminThreshold)
-	if err := safetyNetRoomVerdict(c.Rev.Role, records, size, entries); err != nil {
+	if err := safetyNetRoomVerdict(c.Rev.Role, c.meetsQuorum(adminThreshold), records, size, entries); err != nil {
 		return err
 	}
 	if t.pastTotal(c, adminThreshold, false, MaxHostRecords, MaxHostBytes) {
-		return hostTotalError()
+		return hostTotalError(c.Rev.Role)
 	}
 	return nil
 }

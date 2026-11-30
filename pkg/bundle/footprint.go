@@ -8,8 +8,6 @@ import (
 	"maps"
 	"slices"
 	"strings"
-
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 )
 
 // Footprint is what a refusal with [ErrScope] or [ErrQuorum] of a non-owner record rests on, read from the record
@@ -43,7 +41,7 @@ func footprint(role string, items []item) Footprint {
 	for _, it := range items {
 		switch {
 		case role == "agent" && it.kind == tKey:
-			f.keys = append(f.keys, sshsig.SecretID(it.key))
+			f.keys = append(f.keys, secretOfKey(it.key))
 		case role == "agent" && it.kind == tID:
 			f.ids = append(f.ids, it.id)
 			f.cas = append(f.cas, blob(it.ca))

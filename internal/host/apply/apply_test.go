@@ -54,7 +54,7 @@ func hash(s verify.Signed) string { return bundle.RecordID(s.Raw) }
 func TestAPublishWidensUnlessEveryLineWasLiveAndNoRevocationLifted(t *testing.T) {
 	r := newRig(t)
 	revoked, bot, rekeyed := signer(t, "revoked").PublicKey(), signer(t, "bot").PublicKey(), signer(t, "rekeyed").PublicKey()
-	inFor := func(agent, revoke ssh.PublicKey, accounts ...string) render.Input {
+	inWith := func(agent ssh.PublicKey, edit func(*bundle.Grants), add []bundle.Target, accounts ...string) render.Input {
 		entries := make([]bundle.Entry[bundle.Account], len(accounts))
 		for i, a := range accounts {
 			name, list, _ := strings.Cut(a, ":")
@@ -65,10 +65,13 @@ func TestAPublishWidensUnlessEveryLineWasLiveAndNoRevocationLifted(t *testing.T)
 		agents, err := bundle.NewEntries(bundle.Entry[bundle.Agent]{Name: "bot", Value: bundle.Agent{Keys: bundle.NewList(line(agent))}})
 		must(t, err)
 		g := bundle.Grants{Tenant: tenant, Server: server, Version: 1, Expires: nowUnix + 86400, AdminKeys: bundle.NewList(line(r.admin.PublicKey())), AdminThreshold: 1, Accounts: acc, Agents: agents}
+		if edit != nil {
+			edit(&g)
+		}
 		var recs []bundle.Stored
-		if revoke != nil {
+		if len(add) > 0 {
 			_, raw, err := bundle.NewRevocationDraft(bundle.KindRevokeOwner, bundle.Revocation{Tenant: tenant, Role: "owner", Scope: "server:" + server, TS: 1,
-				Add: bundle.NewList(bundle.Target{Key: line(revoke)})})
+				Add: bundle.NewList(add...)})
 			must(t, err)
 			recs = []bundle.Stored{{ID: bundle.RecordID(raw), Namespace: bundle.NamespaceRevokeOwner, Signers: []ssh.PublicKey{r.admin.PublicKey()},
 				Load: func() ([]byte, error) { return raw, nil }}}
@@ -84,7 +87,24 @@ func TestAPublishWidensUnlessEveryLineWasLiveAndNoRevocationLifted(t *testing.T)
 		must(t, err)
 		return render.Input{Grants: g, Revoked: rev, Now: time.Unix(nowUnix, 0), Zone: time.UTC}
 	}
+	inFor := func(agent, revoke ssh.PublicKey, accounts ...string) render.Input {
+		var add []bundle.Target
+		if revoke != nil {
+			add = []bundle.Target{{Key: line(revoke)}}
+		}
+		return inWith(agent, nil, add, accounts...)
+	}
 	in := func(revoke ssh.PublicKey, accounts ...string) render.Input { return inFor(bot, revoke, accounts...) }
+	ca := signer(t, "delegation").PublicKey()
+	delegated := func(g *bundle.Grants) {
+		d, err := bundle.NewEntries(bundle.Entry[bundle.Delegation]{Name: "dev", Value: bundle.Delegation{Keys: bundle.NewList(line(ca)), Quorum: 1,
+			Expires: nowUnix + 86400, Scope: bundle.DelegationScope{Hosts: bundle.NewList(server), Kinds: bundle.NewList("cert")}}})
+		must(t, err)
+		g.Delegations = d
+	}
+	readKey := func(g *bundle.Grants) { g.ReadKeys = bundle.NewList(line(ca)) }
+	serial := []bundle.Target{{CA: line(ca), Serial: 5}}
+	userKeys := func(in render.Input) render.Input { in.Static = []string{".ssh/authorized_keys"}; return in }
 	for _, c := range []struct {
 		name       string
 		prev, next render.Input
@@ -98,10 +118,20 @@ func TestAPublishWidensUnlessEveryLineWasLiveAndNoRevocationLifted(t *testing.T)
 		{"a revocation lifted", in(revoked, "deploy:ops"), in(nil, "deploy:ops"), true},
 		{"a revocation that takes an agent added", in(nil, "deploy:ops"), in(bot, "deploy:ops"), false},
 		{"an agent that the record took gets a key that it does not name", in(bot, "deploy:ops"), inFor(rekeyed, bot, "deploy:ops"), true},
+		{"a delegation dropped with a serial revoked under its CA, whose certificates can no longer log in", inWith(bot, delegated, serial, "deploy:ops"),
+			inWith(bot, nil, serial, "deploy:ops"), false},
+		{"a serial lifted under a CA that the next document still holds in another role", inWith(bot, delegated, serial, "deploy:ops"),
+			inWith(bot, readKey, nil, "deploy:ops"), true},
+		{"a delegation dropped with a serial revoked under its CA on a host whose users' key files can still trust it",
+			userKeys(inWith(bot, delegated, serial, "deploy:ops")), userKeys(inWith(bot, nil, serial, "deploy:ops")), true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if got, err := widens(c.prev, c.next); err != nil || got != c.want {
-				t.Errorf("widens = %v, %v; want %v", got, err, c.want)
+			was, err := widenRender(c.prev)
+			must(t, err)
+			now, err := widenRender(c.next)
+			must(t, err)
+			if got := widens(was, now, c.next.Grants, c.next.Strict()); got != c.want {
+				t.Errorf("widens = %v; want %v", got, c.want)
 			}
 		})
 	}

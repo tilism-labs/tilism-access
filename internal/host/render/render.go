@@ -59,6 +59,8 @@ type Input struct {
 	SyncDropped bool
 }
 
+func (in Input) Strict() bool { return len(in.Static) == 0 }
+
 type File struct {
 	Data []byte
 	Mode fs.FileMode
@@ -77,6 +79,9 @@ type Output struct {
 	// control key, which the list does not hold, must not, so that a list that loads and revokes everything fails as a list
 	// that does not load.
 	KRLChecks []KRLCheck
+	// KRLListed are the hashes, in ascending order, of the revoked key forms that the render holds no key of. There is no
+	// key to ask `ssh-keygen -Q` about, so the list's listing (`ssh-keygen -Q -l`) must show each of them.
+	KRLListed []krl.KeyHash
 	// Dangers say what the render left out because of what the document says now. A render that leaves something out
 	// has still succeeded: a revocation must reach sshd even when a line cannot.
 	Dangers []string
@@ -102,7 +107,7 @@ func Render(in Input) (Output, error) {
 	r.out.Expired = r.expired
 	r.reach = r.g.RootReaching(in.Seeds...)
 	r.out.Files = map[string]File{}
-	r.out.KRL, r.out.KRLChecks = r.revocationList()
+	r.out.KRL, r.out.KRLChecks, r.out.KRLListed = r.revocationList()
 	r.hostCert()
 	if err := r.keysFiles(); err != nil {
 		return Output{}, err

@@ -3,8 +3,11 @@ package apply
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +16,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/tilism-labs/tilism-access/internal/host/hostspool"
 	"github.com/tilism-labs/tilism-access/internal/host/render"
 	"github.com/tilism-labs/tilism-access/internal/host/revert"
 	"github.com/tilism-labs/tilism-access/internal/host/spool/wire"
@@ -143,6 +147,165 @@ func TestAQuarantinedRecordHoldsOffNoRecordAndNothingThatItRevokedComesBack(t *t
 	}
 }
 
+func TestARenderPastTheBoundWhileARecordIsQuarantinedWaitsAndDefersItsGrantsDocument(t *testing.T) {
+	r := newRig(t)
+	r.enrol()
+	d := r.docs()
+	_, _, err := r.apply(Options{}, d.first)
+	must(t, err)
+	gone := signer(t, "quarantined").PublicKey()
+	id := r.keep(bundle.Revocation{TS: 1, Add: bundle.NewList(bundle.Target{Key: line(gone)})}, r.admin)
+	_, _, err = r.walk(newInbox(t))
+	must(t, err)
+	r.padRevokedSet(bundle.MaxRevoked)
+	live := filepath.Base(r.liveDir())
+	must(t, os.WriteFile(r.store().RecordPath(id), []byte("{"), 0o600))
+	waiting := signer(t, "waiting").PublicKey()
+	r.keep(bundle.Revocation{TS: 3, Add: bundle.NewList(bundle.Target{Key: line(waiting)})}, r.admin)
+
+	r.login = arrived(t)
+	b := newInbox(t)
+	for _, in := range arrival(r, id) {
+		b.put(in.kind, in.obj)
+	}
+	b.put(wire.KindGrants, d.narrower)
+	_, rep, err := r.walk(b)
+	must(t, err)
+	if r.appliedHash() != hash(d.first) || filepath.Base(r.liveDir()) != live || r.listed(arrived(t)) || r.listed(waiting) || !r.listed(gone) {
+		t.Errorf("applied %s, live %s after %s, the arrived key listed %v, the waiting key %v, the quarantined key %v; want the first document "+
+			"applied, the live generation kept, and only the quarantined key listed", r.appliedHash(), filepath.Base(r.liveDir()), live,
+			r.listed(arrived(t)), r.listed(waiting), r.listed(gone))
+	}
+	if g, rec := rep.Pulled.Grants, rep.Pulled.Records; g[verify.Deferred] != 1 || rec[verify.Accepted] != 1 || rec[hostspool.Failed] != 0 {
+		t.Errorf("grants %v, records %v; want the grants document deferred and the record accepted", g, rec)
+	}
+	if !said(rep.Dangers, fmt.Sprintf("would pass the %d things", bundle.MaxRevoked)) || !said(rep.Dangers, "2 records that the host kept") ||
+		!said(rep.Dangers, "(1 in this run)") || !said(rep.Dangers, "a copy of the quarantined record that parses replaces the stored one") ||
+		!said(rep.Dangers, "root removes the stored copy") || !said(rep.Dangers, "enough carried things that have a not_after pass it") {
+		t.Errorf("dangers %q; want the line of the full set that counts the 2 waiting records and the 1 deferred document and gives the 3 ways the wait ends", rep.Dangers)
+	}
+}
+
+func TestARevertWhileItsRenderWouldPassTheBoundWaitsAndOnlyTheOwnersRevertFails(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		trigger Trigger
+		body    func(context.Context, *Pipeline) error
+		err     error
+	}{
+		{"a revert that is due", Trigger{}, nil, nil},
+		{"the owner's revert", Trigger{Revert: true}, func(ctx context.Context, p *Pipeline) error { _, err := p.Revert(ctx); return err }, bundle.ErrRevokedFull},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t)
+			r.enrol()
+			d := r.docs()
+			_, _, err := r.apply(Options{}, d.first)
+			must(t, err)
+			_, _, err = r.apply(Options{ConfirmWithin: time.Hour}, d.wider)
+			must(t, err)
+			id := r.keep(bundle.Revocation{TS: 1, Add: bundle.NewList(bundle.Target{Key: line(signer(t, "quarantined").PublicKey())})}, r.admin)
+			_, _, err = r.walk(newInbox(t))
+			must(t, err)
+			r.padRevokedSet(bundle.MaxRevoked)
+			must(t, os.WriteFile(r.store().RecordPath(id), []byte("{"), 0o600))
+			r.keep(bundle.Revocation{TS: 3, Add: bundle.NewList(bundle.Target{Key: line(signer(t, "waiting").PublicKey())})}, r.admin)
+			r.clock = r.clock.Add(2 * time.Hour)
+
+			var rep Report
+			if c.body == nil {
+				rep, err = r.pipeline().Run(t.Context(), c.trigger, nil)
+			} else {
+				rep, err = r.oneShotWith(c.trigger, c.body)
+			}
+			if h := r.held(); !errors.Is(err, c.err) || (c.err == nil) != (err == nil) || h.applied != hash(d.wider) || !h.record ||
+				len(rep.Refused) != 0 || said(rep.Dangers, "its prologue failed") || !said(rep.Dangers, fmt.Sprintf("would pass the %d things", bundle.MaxRevoked)) {
+				t.Errorf("run %v, host %+v, refused %q, dangers %q; want %v, the wider document applied with its change waiting, nothing refused, "+
+					"and the full set's line and no failed prologue", err, h, rep.Refused, rep.Dangers, c.err)
+			}
+		})
+	}
+}
+
+func TestTheAcceptedRecordsOfARunFailUnlessARevokeMadeThemLiveOrTheLastOneWaits(t *testing.T) {
+	for _, row := range []struct {
+		name    string
+		revokes []landing
+		failed  bool
+	}{
+		{"the first revoke made them live", []landing{{live: true}, {}}, false},
+		{"the last revoke waits for a full set", []landing{{}, {waits: true}}, false},
+		{"the first revoke waits and the last fails for another reason", []landing{{waits: true}, {}}, true},
+	} {
+		p := &Pipeline{}
+		p.report.Pulled.Records = hostspool.Tally{verify.Accepted: 1}
+		p.recordsLive(row.revokes...)
+		if got := p.report.Pulled.Records[hostspool.Failed] == 1; got != row.failed {
+			t.Errorf("%s: records %v; want the accepted record failed: %v", row.name, p.report.Pulled.Records, row.failed)
+		}
+	}
+}
+
+func TestTheFullSetsLineSaysARenderWentLiveOnlyWhenOneDidAfterTheLastWait(t *testing.T) {
+	full := fmt.Errorf("render: %w", bundle.ErrRevokedFull)
+	r := newRig(t)
+	r.enrol()
+	for _, row := range []struct {
+		name     string
+		live     []bool
+		rendered bool
+	}{
+		{"a render that waits and a later one that goes live", []bool{false, true}, true},
+		{"a render that goes live between 2 that wait", []bool{false, true, false}, false},
+	} {
+		p := r.pipeline()
+		for _, live := range row.live {
+			if live {
+				p.full.ended()
+			} else {
+				p.waitsWhileFull(full)
+			}
+		}
+		if got := p.fullLine(t.Context(), full); strings.Contains(got, "though a later render of the run went live") != row.rendered ||
+			strings.Contains(got, "renders nothing new") == row.rendered {
+			t.Errorf("%s: the line is %q; want it to say that a later render went live: %v", row.name, got, row.rendered)
+		}
+	}
+}
+
+func (r *rig) padRevokedSet(n int) { r.padRevokedSetWith(n, paddingKey) }
+
+func paddingKey(i int) bundle.ThingLine {
+	fp, secret := sha256.Sum256(fmt.Appendf(nil, "padding key %d", i)), sha256.Sum256(fmt.Appendf(nil, "padding secret %d", i))
+	return bundle.ThingLine{Key: hex.EncodeToString(fp[:]), Secret: hex.EncodeToString(secret[:])}
+}
+
+// padRevokedSetWith adds the things that at gives to the live generation's revoked set until it holds n things, and
+// gives its manifest the file's digest. at must give things that differ from each other and from every thing that a
+// record or a document names.
+func (r *rig) padRevokedSetWith(n int, at func(i int) bundle.ThingLine) {
+	r.t.Helper()
+	path := filepath.Join(r.liveDir(), render.RevokedFile)
+	raw, err := os.ReadFile(path) //nolint:gosec // G304: a test fixture
+	must(r.t, err)
+	var pad bytes.Buffer
+	held := bytes.Count(raw, []byte("\n")) - 1
+	must(r.t, render.WriteRevoked(&pad, func(yield func(bundle.Thing) bool) {
+		for i := held; i < n; i++ {
+			th, err := bundle.ThingOf(at(i))
+			must(r.t, err)
+			if !yield(th) {
+				return
+			}
+		}
+	}))
+	_, things, _ := bytes.Cut(pad.Bytes(), []byte("\n"))
+	raw = append(raw, things...)
+	must(r.t, os.WriteFile(path, raw, 0o600)) //nolint:gosec // G703: a test fixture
+	sum := sha256.Sum256(raw)
+	r.setRevokedDigest(hex.EncodeToString(sum[:]))
+}
+
 type wireIn struct {
 	kind wire.Kind
 	obj  verify.Signed
@@ -173,10 +336,15 @@ func (r *rig) cutRevokedSet() {
 
 func (r *rig) misdigestRevokedSet() {
 	r.t.Helper()
+	r.setRevokedDigest(strings.Repeat("0", 64))
+}
+
+func (r *rig) setRevokedDigest(digest string) {
+	r.t.Helper()
 	r.editManifest(func(files map[string]json.RawMessage) {
 		var e map[string]any
 		must(r.t, json.Unmarshal(files[render.RevokedFile], &e))
-		e["sha256"] = strings.Repeat("0", 64)
+		e["sha256"] = digest
 		raw, err := json.Marshal(e)
 		must(r.t, err)
 		files[render.RevokedFile] = raw

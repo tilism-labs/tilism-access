@@ -2,7 +2,10 @@ package publish
 
 import (
 	"cmp"
+	"os"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -194,7 +197,7 @@ func TestTheListingEndsWithTheNotesOfTheDroppedRolesAndTheOwnerRoom(t *testing.T
 	const never = "A carried entry of the narrowing key or a read key can act on a server that refused its record for another entry, where it never took effect."
 	entries := func(n int) []bundle.Target { return make([]bundle.Target, n) }
 	room := func(servers string) string {
-		return "The carried entries for " + servers + " reach 40,000, which fills the owner room there, so later owner records there are refused with Cap."
+		return "The carried entries for " + servers + " reach 1,200, which fills the owner room there, so later owner records there are refused with Cap."
 	}
 	tests := []struct {
 		name    string
@@ -205,9 +208,9 @@ func TestTheListingEndsWithTheNotesOfTheDroppedRolesAndTheOwnerRoom(t *testing.T
 		{"a dropped narrowing key", "narrowing", nil, []string{cap, never}},
 		{"a dropped read key", "agent", nil, []string{never}},
 		{"a dropped admin key", "owner", nil, nil},
-		{"39,999 entries for 1 server", "owner", []bundle.Revocation{{Scope: "server:web1", Add: bundle.NewList(entries(39_999)...)}}, nil},
-		{"40,000 entries for 1 server", "owner", []bundle.Revocation{{Scope: "server:web1", Add: bundle.NewList(entries(40_000)...)}}, []string{room("web1")}},
-		{"40,000 entries of the tenant", "owner", []bundle.Revocation{{Scope: "tenant", Add: bundle.NewList(entries(40_000)...)}}, []string{room("db1, web1")}},
+		{"1 entry fewer than the room for 1 server", "owner", []bundle.Revocation{{Scope: "server:web1", Add: bundle.NewList(entries(ownerRoom - 1)...)}}, nil},
+		{"the room's entries for 1 server", "owner", []bundle.Revocation{{Scope: "server:web1", Add: bundle.NewList(entries(ownerRoom)...)}}, []string{room("web1")}},
+		{"the room's entries of the tenant", "owner", []bundle.Revocation{{Scope: "tenant", Add: bundle.NewList(entries(ownerRoom)...)}}, []string{room("db1, web1")}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -220,5 +223,20 @@ func TestTheListingEndsWithTheNotesOfTheDroppedRolesAndTheOwnerRoom(t *testing.T
 				t.Errorf("the notes are %q, want %q", got[1:], tc.want)
 			}
 		})
+	}
+}
+
+func TestTheDecodersOwnerRoomIsBundles(t *testing.T) {
+	t.Parallel()
+	src, err := os.ReadFile("../../../decode/crates/tlmaccess-decode/src/sign_publish/carried.rs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`(?m)^const OWNER_ROOM: usize = ([0-9_]+);$`).FindSubmatch(src)
+	if m == nil {
+		t.Fatal("carried.rs has no line const OWNER_ROOM: usize = N;")
+	}
+	if got, err := strconv.Atoi(strings.ReplaceAll(string(m[1]), "_", "")); err != nil || got != ownerRoom {
+		t.Errorf("the decoder's OWNER_ROOM is %s; want bundle's %d", m[1], ownerRoom)
 	}
 }

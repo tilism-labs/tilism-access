@@ -13,6 +13,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/host/revert"
 	"github.com/tilism-labs/tilism-access/internal/host/state"
 	"github.com/tilism-labs/tilism-access/internal/host/verify"
+	"github.com/tilism-labs/tilism-access/pkg/bundle"
 )
 
 // prologue finishes or undoes what an earlier run left, in order: Recover, FinishReload, the first read of the record (believeRecord), settle, a confirm that a crash cut short, the
@@ -43,8 +44,12 @@ func (p *Pipeline) prologue(ctx context.Context, t Trigger) error {
 	if err := p.retryRoles(ctx); err != nil {
 		return err
 	}
-	damage, err := p.cfg.Publisher.Heal(ctx, "heal-"+rand.Text(), p.appliedInput(ctx))
+	var renders bool
+	damage, err := p.cfg.Publisher.Heal(ctx, "heal-"+rand.Text(), p.appliedInput(ctx, &renders))
 	p.danger(damage)
+	if renders && (err == nil || errors.Is(err, generation.ErrPublished)) {
+		p.keptLive(ctx)
+	}
 	if err != nil && errors.Is(err, generation.ErrPublished) {
 		p.danger(err.Error())
 		return nil
@@ -67,7 +72,38 @@ func (p *Pipeline) epilogue(ctx context.Context) error {
 		return err
 	}
 	p.pruneDelegateKeys(ctx)
+	p.dropRetired(ctx)
 	return nil
+}
+
+// dropRetired drops the bytes of every retired target once no armed change can revert the generation under which its
+// retire acts. A drop that fails is danger and never the run's error, since the target only counts a while longer.
+func (p *Pipeline) dropRetired(ctx context.Context) {
+	g, ok, err := p.droppable(ctx)
+	if err == nil && ok {
+		var ids []string
+		if ids, err = verify.RetiredTargets(ctx, p.cfg.Store, g, p.mark); err == nil {
+			err = p.cfg.Store.DropRecords(ctx, ids)
+		}
+	}
+	if err != nil {
+		p.danger("the retired records are not dropped, so they count in their rooms and the host total until a later run drops them: " + err.Error())
+	}
+}
+
+func (p *Pipeline) droppable(ctx context.Context) (bundle.Grants, bool, error) {
+	if _, armed, err := p.guard.Read(ctx); err != nil || armed {
+		return bundle.Grants{}, false, err
+	}
+	if unrendered, err := p.cfg.Store.Unrendered(ctx); err != nil || unrendered {
+		return bundle.Grants{}, false, err
+	}
+	doc, ok, err := p.cfg.Store.Applied(ctx)
+	if err != nil || !ok {
+		return bundle.Grants{}, false, err
+	}
+	g, err := grantsOf(doc)
+	return g, err == nil, err
 }
 
 // pruneDelegateKeys destroys the delegate keys that no document names and that do not wait, and says which by fingerprint,
@@ -223,10 +259,9 @@ func (p *Pipeline) revertDue(ctx context.Context, t Trigger) error {
 	} else {
 		res, err = p.guard.RevertIfExpired(ctx, now)
 	}
-	p.reverted(ctx, res, err, version)
 	// The revert leaves confirmed.json, which names the document that is applied again. A document that lands later would
 	// make it name one that is not applied, which finishConfirm takes for damage, so it goes now.
-	return errors.Join(err, p.finishConfirm(ctx))
+	return errors.Join(p.reverted(ctx, res, err, version), p.finishConfirm(ctx))
 }
 
 // revertCut is whether rec's revert swapped and stopped before its record went: the live generation renders rec's confirmed
@@ -277,13 +312,15 @@ func (p *Pipeline) finishConfirm(ctx context.Context) error {
 	return fmt.Errorf("%w: confirmed.json holds the document %s, which no change that waits names and which is not the applied one", state.ErrDamaged, kept)
 }
 
-func (p *Pipeline) appliedInput(ctx context.Context) func() (string, render.Input, bool, error) {
+// appliedInput sets renders when it gives Heal an input, which Heal then publishes.
+func (p *Pipeline) appliedInput(ctx context.Context, renders *bool) func() (string, render.Input, bool, error) {
 	return func() (string, render.Input, bool, error) {
 		doc, ok, err := p.cfg.Store.Applied(ctx)
 		if err != nil || !ok {
 			return "", render.Input{}, false, err
 		}
 		in, err := p.inputOf(ctx, doc)
+		*renders = err == nil
 		return doc.Hash(), in, true, err
 	}
 }

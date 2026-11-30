@@ -1,45 +1,61 @@
 package render
 
 import (
+	"crypto/sha256"
 	"time"
 
 	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/internal/host/krl"
 	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/pkg/bundle"
 )
 
-// revocationList is the key revocation list that the revocations make, and what OpenSSH must say of it. The checks are
-// each revoked key, which must read revoked, and then the control key, which must not.
-func (r *renderer) revocationList() (krl.List, []KRLCheck) {
+// revocationList is the key revocation list that the revocations make, and what OpenSSH must say of it. A thing under a CA
+// that the document does not hold writes nothing. The checks are each revoked form whose key the render holds, which must
+// read revoked, then the control key, which must not, and the forms with no key, which the listing must show.
+func (r *renderer) revocationList() (krl.List, []KRLCheck, []krl.KeyHash) {
 	l := krl.List{Version: r.g.Version, Generated: unixSeconds(r.in.Now)}
 	var checks []KRLCheck
-	for _, k := range r.in.Revoked.Keys() {
-		l.KeyHashes = append(l.KeyHashes, krl.HashOf(k))
-		checks = append(checks, KRLCheck{Key: k, Revoked: true})
+	var listed []krl.KeyHash
+	for _, f := range r.in.Revoked.Keys() {
+		h := krl.KeyHash(f.Print.Fingerprint)
+		l.KeyHashes = append(l.KeyHashes, h)
+		if f.Key != nil {
+			checks = append(checks, KRLCheck{Key: f.Key, Revoked: true})
+		} else {
+			listed = append(listed, h)
+		}
 	}
 	if control, ok := r.control(); ok {
 		checks = append(checks, KRLCheck{Key: control})
 	}
-	byCA := map[string]int{}
-	ca := func(key ssh.PublicKey) *krl.CA {
-		i, seen := byCA[string(key.Marshal())]
+	keys := bundle.KeysByFingerprint(r.in.Grants)
+	byCA := map[[sha256.Size]byte]int{}
+	ca := func(p bundle.KeyPrint) *krl.CA {
+		key, held := keys[p.Fingerprint]
+		if !held {
+			return nil
+		}
+		i, seen := byCA[p.Fingerprint]
 		if !seen {
 			i = len(l.CAs)
-			byCA[string(key.Marshal())] = i
+			byCA[p.Fingerprint] = i
 			l.CAs = append(l.CAs, krl.CA{Key: key})
 		}
 		return &l.CAs[i]
 	}
 	for _, s := range r.in.Revoked.Serials() {
-		c := ca(s.CA)
-		c.Serials = append(c.Serials, krl.Range{Lo: s.Serial, Hi: s.Serial})
+		if c := ca(s.CA); c != nil {
+			c.Serials = append(c.Serials, krl.Range{Lo: s.Serial, Hi: s.Serial})
+		}
 	}
 	for _, id := range r.in.Revoked.IDs() {
-		c := ca(id.CA)
-		c.IDs = append(c.IDs, id.ID)
+		if c := ca(id.CA); c != nil {
+			c.IDs = append(c.IDs, id.ID)
+		}
 	}
-	return l.Canonical(), checks
+	return l.Canonical(), checks, listed
 }
 
 // control is the first admin key. The KRL never lists an admin key, because [bundle.Revoke] leaves such an entry out, so

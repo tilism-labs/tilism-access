@@ -2,6 +2,7 @@ package bundle
 
 import (
 	"errors"
+	"fmt"
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/names"
@@ -55,14 +56,28 @@ var (
 	// walks report, since rendering without it could widen access. A host's render quarantines such a record and goes
 	// around it ([RevokeAround]).
 	ErrUnloadable = errors.New("bundle: a stored record does not load")
-	// ErrRevokedFull is a render whose revoked set would hold more than [MaxRevoked] things, which [RevokeAround] refuses,
-	// since a host could not read such a set back and every render after it would fail.
+	// ErrRevokedFull is a render whose revoked set would hold more than [MaxRevoked] things, which [RevokeAround] refuses
+	// with a [*RevokedFullError]. The host keeps the live generation and waits until a render fits.
 	ErrRevokedFull = errors.New("bundle: the revoked set is full")
 	// ErrHeldRefused is the verdict on a copy of a record that the host holds and refused, which a candidate that is no
 	// better than it gets.
 	ErrHeldRefused = errors.New("bundle: the copy held of the record was refused")
 	ErrIDMismatch  = errors.New("bundle: record ID is not the hash of its bytes")
 )
+
+// RevokedFullError is a render whose revoked set would hold Things things, past Bound ([MaxRevoked]), which wraps
+// [ErrRevokedFull]. Quarantined says that a record was quarantined, so the wait can end by the end of the quarantine or
+// the expiry of carried things, and otherwise only by retiring or the expiry of what the host holds.
+type RevokedFullError struct {
+	Things, Bound int
+	Quarantined   bool
+}
+
+func (e *RevokedFullError) Error() string {
+	return fmt.Sprintf("%v: it would hold %d things, past the %d that a render may hold", ErrRevokedFull, e.Things, e.Bound)
+}
+
+func (e *RevokedFullError) Unwrap() error { return ErrRevokedFull }
 
 func refuse(sentinel error, format string, args ...any) error {
 	return canon.Refuse(sentinel, format, args...)

@@ -25,21 +25,21 @@ import (
 )
 
 const (
-	quorumRoom    = 80_000
-	ownerRoom     = 80_000
-	narrowingRoom = 80_000
-	agentRoom     = 20_000
-	delegateRoom  = 20_000
-	delegateTotal = 90_000
+	quorumRoom    = netTimes * capNarrowing
+	ownerRoom     = netTimes * capNarrowing
+	narrowingRoom = netTimes * capNarrowing
+	agentRoom     = netTimes * capAgent
+	delegateRoom  = netTimes * capDelegate
+	delegateTotal = MaxHostRecords - ownerRoom - narrowingRoom
 	fullStoreSize = quorumRoom + ownerRoom + narrowingRoom + agentRoom + delegateTotal
 	owners        = quorumRoom + ownerRoom
 )
 
 // A role may have this many entries in force, less 1 for the record that the admit benchmark adds.
 const (
-	narrowingInForce = 19_999
-	agentInForce     = 5_000
-	delegateInForce  = 5_000
+	narrowingInForce = capNarrowing - 1
+	agentInForce     = capAgent
+	delegateInForce  = capDelegate
 )
 
 type fullStore struct {
@@ -317,7 +317,7 @@ func BenchmarkFullStoreBesideTwoGrantsDocuments(b *testing.B) {
 					}
 				}()
 				sample := func(i int) {
-					if i%20_000 == 0 {
+					if i%600 == 0 {
 						peakLive = max(peakLive, live())
 					}
 				}

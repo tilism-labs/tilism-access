@@ -2,12 +2,11 @@ package bundle
 
 import (
 	"github.com/tilism-labs/tilism-access/internal/names"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 )
 
-// A scope reads of an entry only its kind, its CA's blob, its key's secret, its principal and that principal's account,
-// its ID, and whether a serial lacks `not_after`, so a run judges 1 entry of each class of entries that differ only in
-// values no scope holds.
+// A scope reads of an entry only its kind, its CA's blob and secret, its key's secret, its principal and that principal's account,
+// its ID, and whether a serial lacks `not_after`, so a run judges 1 entry of each class of entries that differ only in values no
+// scope holds.
 
 // classUniverse is every value of an entry that some scope of a run holds in a set that it reads an entry by, by kind of
 // value.
@@ -56,12 +55,12 @@ func heldIn(set map[string]bool, v string) heldValue {
 	return heldValue{}
 }
 
-// entryClass is what every scope of a run reads of 1 entry, so 2 entries of 1 class get the same answer from every scope
-// of the run. A class says nothing of what no scope reads: the serial, the command and the expiry.
+// entryClass is what every scope of a run reads of 1 entry, so 2 entries of 1 class get the same answer from every scope of the run.
+// A class says nothing of what no scope reads: the serial, the command and the expiry.
 type entryClass struct {
-	kind                            targetKind
-	ca, key, principal, account, id heldValue
-	openSerial                      bool
+	kind                                      targetKind
+	ca, caSecret, key, principal, account, id heldValue
+	openSerial                                bool
 }
 
 func (u classUniverse) classOf(it item) entryClass {
@@ -75,7 +74,10 @@ func (u classUniverse) classOf(it item) entryClass {
 		openSerial: it.kind == tSerial && it.notAfter == 0,
 	}
 	if it.kind == tKey {
-		c.key = heldIn(u.keys, sshsig.SecretID(it.key))
+		c.key = heldIn(u.keys, secretOfKey(it.key))
+	} else {
+		// A render's skips match a CA by its secret ([scope.skip]), which u.keys holds of every admin key.
+		c.caSecret = heldIn(u.keys, secretOfKey(it.ca))
 	}
 	return c
 }
