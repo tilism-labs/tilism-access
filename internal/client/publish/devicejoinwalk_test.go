@@ -30,9 +30,12 @@ import (
 type deviceChain struct {
 	ownerv1connect.UnimplementedOwnerServiceHandler
 
-	mu       sync.Mutex
-	versions map[uint64]policydoc.Signed
-	failAt   uint64
+	mu         sync.Mutex
+	versions   map[uint64]policydoc.Signed
+	failAt     uint64
+	loseAnswer bool
+	refuseNext ownerv1.Refusal
+	lists      []*commonv1.Entry
 }
 
 func (c *deviceChain) put(version uint64, s policydoc.Signed) {
@@ -61,6 +64,58 @@ func (c *deviceChain) GetPolicy(_ context.Context, req *ownerv1.GetPolicyRequest
 	return &ownerv1.GetPolicyResponse{Policy: &commonv1.Entry{Object: s.Doc, Sigs: s.Sigs}}, nil
 }
 
+func (c *deviceChain) PublishPolicy(_ context.Context, req *ownerv1.PublishPolicyRequest) (*ownerv1.PublishPolicyResponse, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.lists = append(c.lists, req.GetKeylist())
+	object := req.GetPolicy().GetObject()
+	draft, err := policydoc.ParseDraft(object)
+	if err != nil {
+		return nil, err
+	}
+	doc := draft.DraftDoc()
+	refusal := c.refuseNext
+	c.refuseNext = ownerv1.Refusal_REFUSAL_UNSPECIFIED
+	if served, ok := c.versions[doc.Version]; !ok || !bytes.Equal(served.Doc, object) || !ownKeyList(doc, object, req.GetKeylist()) {
+		refusal = ownerv1.Refusal_REFUSAL_CHAIN
+	}
+	if refusal != ownerv1.Refusal_REFUSAL_UNSPECIFIED {
+		return &ownerv1.PublishPolicyResponse{Verdict: ownerv1.UploadVerdict_UPLOAD_VERDICT_REFUSED, Refusal: &refusal, KeylistRefused: true}, nil
+	}
+	if c.loseAnswer {
+		c.loseAnswer = false
+		return nil, connect.NewError(connect.CodeUnavailable, "the answer was lost")
+	}
+	return &ownerv1.PublishPolicyResponse{Verdict: ownerv1.UploadVerdict_UPLOAD_VERDICT_DUPLICATE, Version: &doc.Version}, nil
+}
+
+func ownKeyList(doc policydoc.Doc, object []byte, list *commonv1.Entry) bool {
+	want, err := policydoc.EncodeKeyList(policydoc.NewKeyList(doc, policydoc.Hash(object)))
+	if err != nil || !bytes.Equal(want, list.GetObject()) || len(list.GetSigs()) != 1 {
+		return false
+	}
+	_, err = sshsig.Verify(policydoc.NamespaceKeys(doc), policydoc.KeyListNamespace, want, list.GetSigs()[0])
+	return err == nil
+}
+
+func (c *deviceChain) sentLists() []*commonv1.Entry {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.lists)
+}
+
+func (c *deviceChain) loseNextAnswer() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.loseAnswer = true
+}
+
+func (c *deviceChain) refuseNextWith(r ownerv1.Refusal) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.refuseNext = r
+}
+
 func (c *deviceChain) guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(r.URL.Path, ownerv1connect.OwnerServiceName) && !c.accepts(r) {
@@ -72,8 +127,8 @@ func (c *deviceChain) guard(next http.Handler) http.Handler {
 }
 
 func (c *deviceChain) accepts(r *http.Request) bool {
-	tok, err := readauth.Parse(r.Header.Get(readauth.Header))
-	if err != nil {
+	claimed, ok := tokenKey(r)
+	if !ok {
 		return false
 	}
 	c.mu.Lock()
@@ -87,11 +142,26 @@ func (c *deviceChain) accepts(r *http.Request) bool {
 		return false
 	}
 	for _, k := range draft.DraftDoc().ReadKeys.All() {
-		if pub, err := names.KeyLine(k.Key); err == nil && ssh.FingerprintSHA256(pub) == tok.Claims().Key {
+		if pub, err := names.KeyLine(k.Key); err == nil && ssh.FingerprintSHA256(pub) == claimed {
 			return true
 		}
 	}
 	return false
+}
+
+func tokenKey(r *http.Request) (string, bool) {
+	if header := r.Header.Get(readauth.CallHeader); header != "" {
+		tok, err := readauth.ParseCall(header)
+		if err != nil {
+			return "", false
+		}
+		return tok.Claims().Key, true
+	}
+	tok, err := readauth.Parse(r.Header.Get(readauth.Header))
+	if err != nil {
+		return "", false
+	}
+	return tok.Claims().Key, true
 }
 
 func signedPolicy(t *testing.T, doc policydoc.Doc, by ...ssh.Signer) policydoc.Signed {
@@ -120,15 +190,25 @@ type walkWorld struct {
 
 func newWalkWorld(t *testing.T, tenant string, shape ...func(*policydoc.Doc)) *walkWorld {
 	t.Helper()
-	w := &walkWorld{joinWorld: newJoinWorld(t, false)}
+	return walkWorldOf(t, newJoinWorld(t, false), tenant, shape...)
+}
+
+func walkWorldOf(t *testing.T, jw *joinWorld, tenant string, shape ...func(*policydoc.Doc)) *walkWorld {
+	t.Helper()
+	w := &walkWorld{joinWorld: jw}
 	w.read.set(t, helperKeyEnv, helperKeyOther)
 	w.laptop, _ = ed25519Signer(t)
 	_, laptopRead := ed25519Signer(t)
-	w.anchor = policydoc.Doc{
-		Tenant: tenant, Version: 7, Previous: "sha256:" + strings.Repeat("ab", 32), Expires: joinExpires + 7200, AdminThreshold: 1,
+	// The walk never fetches version 6, but the signer's follow verifies the anchor as the version after it, so the chain
+	// serves a version 6 with the same keys whose hash is the anchor's previous.
+	sixth := policydoc.Doc{
+		Tenant: tenant, Version: 6, Previous: "sha256:" + strings.Repeat("ab", 32), Expires: joinExpires + 7200, AdminThreshold: 1,
 		AdminKeys: policydoc.NewList(policydoc.AdminKey{Key: lineOf(w.laptop.PublicKey()), Label: "laptop", Kind: "software"}),
 		ReadKeys:  policydoc.NewList(policydoc.ReadKey{Key: laptopRead, Device: "laptop"}),
 	}
+	w.put(t, sixth)
+	w.anchor = sixth
+	w.anchor.Version, w.anchor.Previous = 7, policydoc.Hash(signedPolicy(t, sixth).Doc)
 	for _, f := range shape {
 		f(&w.anchor)
 	}
@@ -170,7 +250,6 @@ func TestAHeadThatDoesNotHoldTheDevicesKeysIsNoJoin(t *testing.T) {
 		wantErr error
 		waiting []string
 	}{
-		{name: "a head that holds the device", head: func(w *walkWorld) policydoc.Doc { return w.withDevice(w.device()) }, wantErr: errDeviceJoinNotBuilt},
 		{name: "the admin key under another label", head: func(w *walkWorld) policydoc.Doc {
 			d := w.device()
 			d.Admin.Label, d.Read.Device = "other", "other"

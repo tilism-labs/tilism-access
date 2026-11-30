@@ -131,9 +131,53 @@ type plan struct {
 	call         coordinator.Signer
 	read         coordinator.Signer
 	tokenRefused string
+	keptInRecord *recordWords
 	enrolling    *enrolling
 	head         policydoc.Parsed
 	expired      bool
+}
+
+type recordWords struct {
+	notSent string
+	kept    string
+	again   string
+	final   string
+}
+
+func (pl plan) callFailed(file string) string {
+	if pl.keptInRecord != nil {
+		return pl.keptInRecord.notSent
+	}
+	return fmt.Sprintf("the policy could not be sent to the coordination service. It is kept in %s, and tilism publish sends it again", file)
+}
+
+func (pl plan) keptWhere(file string) string {
+	if pl.keptInRecord != nil {
+		return pl.keptInRecord.kept
+	}
+	return "The signed pair is kept in " + file
+}
+
+func (pl plan) keptForRetry(file, id string) string {
+	const accepted = ", which a coordination service that takes it will accept"
+	if pl.keptInRecord != nil {
+		return pl.keptInRecord.kept + ", and " + pl.keptInRecord.again + accepted
+	}
+	return fmt.Sprintf("%s, and tilism publish sends it again%s. If this coordination service keeps refusing it, run tilism change cancel %s to drop it", pl.keptWhere(file), accepted, id)
+}
+
+func (pl plan) keptForGood(file string) string {
+	if pl.keptInRecord != nil {
+		return pl.keptInRecord.final
+	}
+	return pl.keptWhere(file) + ", and sending it again is refused the same way"
+}
+
+func (pl plan) unrecorded(version uint64) string {
+	if pl.keptInRecord != nil {
+		return fmt.Sprintf("the coordination service holds version %d of your policy, and this device could not record it. %s, and %s", version, pl.keptInRecord.kept, pl.keptInRecord.again)
+	}
+	return fmt.Sprintf("the coordination service holds version %d of your policy, and this device could not record it. Nothing was recorded, and tilism publish reads the service again", version)
 }
 
 func (pl plan) before() policydoc.Doc {
@@ -217,12 +261,18 @@ func (p Publisher) publishUnderLock(ctx context.Context, paths localstate.Paths,
 	return p.send(ctx, service, paths, s, file, pub, pl)
 }
 
+// errJoinUnfinished is what a publish says on a device that holds an account it did not make and no head of it. `init
+// owner`, which [keys.ErrNoAccount] names, would make another account there.
+var errJoinUnfinished = errors.New("this device is joining an account and has not recorded its first head. Run tilism init --device-token-file again, which finishes the join or says why it can't")
+
 func laterState(s keys.State) (later bool, err error) {
 	switch {
 	case s.Published && s.Head != nil:
 		return true, nil
 	case s.Published || s.Head != nil:
 		return false, errors.New("this device records a published policy with no head, or a head with no published policy, which it can't follow, and no command repairs that yet")
+	case !s.NewAccount && s.Tenant != "":
+		return false, errJoinUnfinished
 	case !s.NewAccount:
 		return false, keys.ErrNoAccount
 	case s.WaitsForBackup():
@@ -283,7 +333,7 @@ func (p Publisher) sendPolicy(ctx context.Context, service *svc.Service, paths l
 }
 
 func (p Publisher) landed(ctx context.Context, paths localstate.Paths, s *keys.State, file string, doc policydoc.Doc, pub publication, pl plan) error {
-	if err := p.record(ctx, paths, s, file, doc, pub.pair.GetPolicy(), pl.before()); err != nil {
+	if err := p.record(ctx, paths, s, file, doc, pub.pair.GetPolicy(), pl); err != nil {
 		return err
 	}
 	say(p.Admin.Out, "Published version %d of your policy.\n", doc.Version)
@@ -299,8 +349,9 @@ func (p Publisher) landed(ctx context.Context, paths localstate.Paths, s *keys.S
 // refused one only when the owner's signer can sign it again ([publication.signsAgain]). A signer that keeps a baseline signs
 // that version no second time, so its pair is kept and the owner is told the way on ([plan.resign]).
 func (p Publisher) notHeld(ctx context.Context, service *svc.Service, paths localstate.Paths, s *keys.State, file string, pub publication, pl plan, doc policydoc.Doc, resp *ownerv1.PublishPolicyResponse, callErr error) error {
+	keptInFile := file != ""
 	var followErr error
-	if p.appForm() && doc.Version > 1 {
+	if keptInFile && p.appForm() && doc.Version > 1 {
 		fate, head, err := p.fateAfterFollow(ctx, service, paths, s, pl.read, pub.pair)
 		switch {
 		case err != nil:
@@ -317,23 +368,23 @@ func (p Publisher) notHeld(ctx context.Context, service *svc.Service, paths loca
 	var failure error
 	switch {
 	case callErr != nil:
-		failure = fmt.Errorf("the policy could not be sent to the coordination service. It is kept in %s, and tilism publish sends it again: %w", file, callErr)
+		failure = fmt.Errorf("%s: %w", pl.callFailed(file), callErr)
 	case resp.GetVerdict() != ownerv1.UploadVerdict_UPLOAD_VERDICT_REFUSED:
-		failure = fmt.Errorf("the coordination service answered version %d to a policy of version %d, and nothing is recorded. The signed pair is kept in %s", resp.GetVersion(), doc.Version, file)
+		failure = fmt.Errorf("the coordination service answered version %d to a policy of version %d, and nothing is recorded. %s", resp.GetVersion(), doc.Version, pl.keptWhere(file))
 	case followErr != nil:
-		failure = fmt.Errorf("%s. The signed pair is kept in %s", refusedPolicy(resp, doc.Version), file)
+		failure = fmt.Errorf("%s. %s", refusedPolicy(resp, doc.Version), pl.keptWhere(file))
 	case !finalRefusal(resp.GetRefusal()):
-		failure = fmt.Errorf("%s. The signed pair is kept in %s, and tilism publish sends it again, which a coordination service that takes it will accept. If this coordination service keeps refusing it, run tilism change cancel %s to drop it", refusedPolicy(resp, doc.Version), file, changes.ID(pub.pair.GetPolicy().GetObject()))
-	case doc.Version > 1 && pub.signsAgain():
+		failure = fmt.Errorf("%s. %s", refusedPolicy(resp, doc.Version), pl.keptForRetry(file, changes.ID(pub.pair.GetPolicy().GetObject())))
+	case keptInFile && doc.Version > 1 && pub.signsAgain():
 		if err := p.dropDeadPair(paths, file, pub.grants); err != nil {
 			return err
 		}
 		return fmt.Errorf("%s. The signed pair is dropped, because sending it again is refused the same way and your signer keeps no baseline, so the rerun asks it again", refusedPolicy(resp, doc.Version))
 	default:
 		p.dropGrants(paths, pub.grants)
-		failure = fmt.Errorf("%s. The signed pair is kept in %s, and sending it again is refused the same way. %s", refusedPolicy(resp, doc.Version), file, pl.resign(changes.ID(pub.pair.GetPolicy().GetObject())))
+		failure = fmt.Errorf("%s. %s. %s", refusedPolicy(resp, doc.Version), pl.keptForGood(file), pl.resign(changes.ID(pub.pair.GetPolicy().GetObject())))
 	}
-	if callErr == nil && resp.GetVerdict() == ownerv1.UploadVerdict_UPLOAD_VERDICT_REFUSED {
+	if callErr == nil && keptInFile && resp.GetVerdict() == ownerv1.UploadVerdict_UPLOAD_VERDICT_REFUSED {
 		failure = recordRefusal(ctx, file, resp.GetRefusal(), failure)
 	}
 	if followErr != nil {
@@ -345,15 +396,15 @@ func (p Publisher) notHeld(ctx context.Context, service *svc.Service, paths loca
 // record makes signed the head that this device follows and drops the saved pair in file, and a failed save leaves the pair
 // for the next run's follow. The retire owed to the keys that doc drops ([recordDrops]) is written before the state is saved,
 // so that a run that stops between the 2 leaves the drop to the follow that records it.
-func (p Publisher) record(ctx context.Context, paths localstate.Paths, s *keys.State, file string, doc policydoc.Doc, signed *commonv1.Entry, from policydoc.Doc) error {
+func (p Publisher) record(ctx context.Context, paths localstate.Paths, s *keys.State, file string, doc policydoc.Doc, signed *commonv1.Entry, pl plan) error {
 	s.Accepted(doc, signed.GetObject())
-	err := recordDrops(paths.Owner, from, doc, doc.AdminThreshold)
+	err := recordDrops(paths.Owner, pl.before(), doc, doc.AdminThreshold)
 	if err == nil {
 		err = keys.Saved(p.Admin.Err, keys.Save(paths.Owner, *s))
 	}
 	switch {
 	case err != nil && file == "":
-		return fmt.Errorf("the coordination service holds version %d of your policy, and this device could not record it. Nothing was recorded, and tilism publish reads the service again: %w", doc.Version, err)
+		return fmt.Errorf("%s: %w", pl.unrecorded(doc.Version), err)
 	case err != nil:
 		return fmt.Errorf("the coordination service holds the policy, and this device could not record it. The signed pair is kept in %s, and tilism publish records it from there: %w", file, err)
 	}
@@ -831,7 +882,7 @@ func (p Publisher) recordServedFirst(ctx context.Context, paths localstate.Paths
 	case first.entry == nil:
 		return false, nil
 	}
-	if err := p.record(ctx, paths, s, "", first.head.Doc(), first.entry, policydoc.Doc{}); err != nil {
+	if err := p.record(ctx, paths, s, "", first.head.Doc(), first.entry, plan{name: nameFirst}); err != nil {
 		return false, err
 	}
 	say(p.Admin.Out, "The coordination service already holds version 1 of your policy (%s), which this device had not recorded. It is recorded as the head, and nothing was signed or sent. Run tilism publish again to publish a change of policy.yaml.\n", first.head.Hash())

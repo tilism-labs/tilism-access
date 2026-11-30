@@ -28,9 +28,9 @@ var (
 
 const joinConfirmAgain = "Show the owner the account of the token in the token file, and run tilism init --device-token-file again with the account that the owner confirms"
 
-// JoinDevice runs the new device's side of a device invite. It prints the document of a join that is done again, ends at
-// exit 3 with the document of a join that waits or has ended, and at [errDeviceJoinNotBuilt] once a head holds the device's
-// keys. The caller holds the mode lock, and in.DeviceJoin is set.
+// JoinDevice runs the new device's side of a device invite. It prints the document of a join that is done again, and
+// otherwise ends at exit 0 with the document of `joined` or at exit 3 with the document of a join that waits or has ended.
+// The caller holds the mode lock, and in.DeviceJoin is set.
 func (p Publisher) JoinDevice(ctx context.Context, in machine.SetupInput) error {
 	return p.joinDevice(ctx, in, joinTest{})
 }
@@ -46,8 +46,11 @@ func (p Publisher) joinDevice(ctx context.Context, in machine.SetupInput, test j
 		return err
 	}
 	defer start.close()
-	if start.done {
+	switch {
+	case start.done:
 		return p.printDoneJoin(start)
+	case start.state.Published:
+		return p.markJoined(in.Paths, start.state, start.rec)
 	}
 	calls, err := join.NewDeviceCalls(start.token, p.Admin.Now, test.pause)
 	if err != nil {
@@ -61,16 +64,18 @@ func (p Publisher) joinDevice(ctx context.Context, in machine.SetupInput, test j
 }
 
 type deviceJoinStart struct {
-	token         join.DeviceToken
-	keys          keys.JoinKeys
-	admin         *gate.Gate
-	signerFollows bool
-	lock          *localstate.OwnerLock
-	rec           join.DeviceJoinRecord
-	ours          bool
-	state         keys.State
-	done          bool
+	token join.DeviceToken
+	keys  keys.JoinKeys
+	admin *gate.Gate
+	held  signer.Held
+	lock  *localstate.OwnerLock
+	rec   join.DeviceJoinRecord
+	ours  bool
+	state keys.State
+	done  bool
 }
+
+func (s deviceJoinStart) signerFollows() bool { return !s.held.None() }
 
 func (s deviceJoinStart) close() {
 	s.token.Forget()
@@ -102,7 +107,9 @@ func (p Publisher) startDeviceJoin(ctx context.Context, in machine.SetupInput) (
 	return start, nil
 }
 
-// takeDeviceKeys ends step 2 with start.done set for a join that is done, before any signer is loaded.
+// takeDeviceKeys ends step 2 before any signer is loaded for a join that is done, with start.done set, and for a published
+// state of this join, with start.done unset. Step 3 would refuse that state's other keys, which are the head's, as another
+// device's.
 func (p Publisher) takeDeviceKeys(ctx context.Context, in machine.SetupInput, start *deviceJoinStart) error {
 	rec, found, err := join.ReadDeviceJoin(in.Paths.Owner)
 	if err != nil {
@@ -125,13 +132,13 @@ func (p Publisher) takeDeviceKeys(ctx context.Context, in machine.SetupInput, st
 	if err != nil {
 		return err
 	}
-	if start.done = ours && joinDone(rec, stored[machine.Owner]); start.done {
+	if start.done = ours && joinDone(rec, stored[machine.Owner]); start.done || s.Published {
 		return nil
 	}
 	if start.keys, start.admin, err = p.Admin.PinJoinKeys(ctx, in.Owner, start.token.Account(), s); err != nil {
 		return err
 	}
-	start.signerFollows, err = signerAnchor(start.admin, start.token, ours)
+	start.held, err = signerAnchor(start.admin, start.token, ours)
 	return err
 }
 
@@ -155,52 +162,53 @@ func (p Publisher) printDoneJoin(start deviceJoinStart) error {
 	return nil
 }
 
-// signerAnchor asks the admin key's signer behind g, with a `follow` of no entries, what it holds. A `recovery` is refused on
-// every run and a `policy` on any run but a rerun. A failure of `follow` other than `unknown command` is the run's refusal,
-// because the answer decides whether the device's key ever gets a baseline.
-func signerAnchor(g *gate.Gate, tok join.DeviceToken, rerun bool) (bool, error) {
+// signerAnchor asks the admin key's signer behind g, with a `follow` of no entries, what it holds and returns it, or none for a
+// signer that follows no chain. A `recovery` is refused on every run and a `policy` on any run but a rerun. A failure of
+// `follow` other than `unknown command` is the run's refusal, because the answer decides whether the device's key ever gets a
+// baseline.
+func signerAnchor(g *gate.Gate, tok join.DeviceToken, rerun bool) (signer.Held, error) {
 	held, err := g.Held()
 	switch {
 	case errors.Is(err, signer.ErrFollowUnsupported):
-		return false, nil
+		return signer.Held{}, nil
 	case err != nil:
-		return false, fmt.Errorf("the signer did not say what it holds, so nothing was joined: %w", err)
+		return signer.Held{}, fmt.Errorf("the signer did not say what it holds, so nothing was joined: %w", err)
 	case held.None():
 		return signerReadsToken(g, tok)
 	case held.Anchor:
 		if version, hash := tok.Anchor(); held.Version != version || held.Hash != hash {
-			return false, errAnchorOfAnother
+			return signer.Held{}, errAnchorOfAnother
 		}
-		return true, nil
 	case held.Recovery || !rerun:
-		return false, errSignerFollows
+		return signer.Held{}, errSignerFollows
 	}
-	return true, nil
+	return held, nil
 }
 
 // signerReadsToken has the signer behind g read the device token from the owner, and that token must be tok, compared as its
 // 10 words. `refusing to read a token` stops the run with the helper's reason, and FILE is never taken in its place.
-func signerReadsToken(g *gate.Gate, tok join.DeviceToken) (bool, error) {
+func signerReadsToken(g *gate.Gate, tok join.DeviceToken) (signer.Held, error) {
 	line, err := g.ReadToken()
 	switch {
 	case errors.Is(err, signer.ErrReadTokenUnsupported):
-		return false, nil
+		return signer.Held{}, nil
 	case err != nil:
-		return false, fmt.Errorf("the signer did not read the device token, so nothing was joined: %w", err)
+		return signer.Held{}, fmt.Errorf("the signer did not read the device token, so nothing was joined: %w", err)
 	}
 	read, err := join.DecodeDeviceToken(line)
 	if err != nil {
-		return false, errReadTokenOther
+		return signer.Held{}, errReadTokenOther
 	}
 	defer read.Forget()
 	same, err := sameDeviceToken(read, tok)
 	if err != nil {
-		return false, err
+		return signer.Held{}, err
 	}
 	if !same {
-		return false, errReadTokenOther
+		return signer.Held{}, errReadTokenOther
 	}
-	return true, nil
+	version, hash := tok.Anchor()
+	return signer.Held{Anchor: true, Version: version, Hash: hash}, nil
 }
 
 // sameDeviceToken reports whether a and b are 1 token, by their 1 spelling ([join.DeviceToken.Encode]). The texts hold the

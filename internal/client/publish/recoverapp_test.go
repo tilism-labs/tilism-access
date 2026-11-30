@@ -2,6 +2,7 @@ package publish
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"io/fs"
@@ -10,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 
@@ -28,6 +30,8 @@ type appRecovery struct {
 	pubFile   string
 	label     string
 	lost      []string
+	confirm   string
+	life      time.Duration
 	stdout    *bytes.Buffer
 }
 
@@ -83,12 +87,15 @@ func (a *appRecovery) runWithKey(t *testing.T, key string) error {
 	t.Helper()
 	m := machine.New(a.admin.Getenv)
 	m.Out = &bytes.Buffer{}
-	m.RecoverApp = Publisher{Admin: a.admin, Life: DefaultLife, Verifier: a.old.verifier}.RecoverApp
+	m.RecoverApp = Publisher{Admin: a.admin, Life: cmp.Or(a.life, DefaultLife), Verifier: a.old.verifier}.RecoverApp
 	args := []string{"--recover", "--key", key, "--signer-cmd", strings.Join(a.app.cmd(), " "),
 		"--read-signer-cmd", strings.Join(a.read.cmd(), " "), "--label", a.label, "--pub", a.pubFile,
 		"--confirm-tenant", a.account.Tenant, "--confirm-url", a.account.URL, "--confirm-pin", a.account.Pin, "--json"}
 	for _, label := range a.lost {
 		args = append(args, "--lost", label)
+	}
+	if a.confirm != "" {
+		args = append(args, "--confirm-drops", a.confirm)
 	}
 	return m.Init(t.Context(), args)
 }
@@ -152,13 +159,15 @@ func (a *appRecovery) checkStep5(t *testing.T) {
 func TestTheAppsRecoveryWritesTheStateOfStep5AndARerunGoesOnFromIt(t *testing.T) {
 	t.Parallel()
 	a := newAppRecovery(t, withoutTheMac)
-	if err := a.run(t); !errors.Is(err, errAppRecoverNotBuilt) {
-		t.Fatalf("the first run = %v, want the stop at step 8", err)
+	if err := a.run(t); !errors.Is(err, machine.ErrSetupWaiting) {
+		t.Fatalf("the first run = %v, want the wait at the drops", err)
 	}
 	a.checkStep5(t)
-	if a.stdout.Len() != 0 {
-		t.Errorf("a run that stops printed %q, want nothing", a.stdout)
+	waiting := a.stdout.String()
+	if !strings.Contains(waiting, `"waiting_for":["drops"]`) {
+		t.Errorf("the first run printed %q, want the document of the drops wait", waiting)
 	}
+	a.stdout.Reset()
 	first, err := os.ReadFile(filepath.Join(a.paths.Owner, localstate.StateFile))
 	if err != nil {
 		t.Fatal(err)
@@ -168,8 +177,11 @@ func TestTheAppsRecoveryWritesTheStateOfStep5AndARerunGoesOnFromIt(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := a.run(t); !errors.Is(err, errAppRecoverNotBuilt) {
-		t.Fatalf("the rerun = %v, want the stop at step 8", err)
+	if err := a.run(t); !errors.Is(err, machine.ErrSetupWaiting) {
+		t.Fatalf("the rerun = %v, want the wait at the drops", err)
+	}
+	if a.stdout.String() != waiting {
+		t.Errorf("the rerun printed %q, want the document of the first run, %q", a.stdout, waiting)
 	}
 	if got := asked(); got != 2 {
 		t.Errorf("the rerun asked the recovery key's passphrase %d times, want twice, for its key check and its read tokens", got)
@@ -209,12 +221,12 @@ func TestTheAppsRecoveryRefusesWhatItCanNotRecoverWithAndWritesNothingPastIt(t *
 			}
 		}, says: "no signer helper holds", left: terminalLeft},
 		{name: "a recovery in the terminal over the state of the app's", prepare: func(t *testing.T, a *appRecovery) {
-			if err := a.run(t); !errors.Is(err, errAppRecoverNotBuilt) {
+			if err := a.run(t); !errors.Is(err, machine.ErrSetupWaiting) {
 				t.Fatalf("the app's recovery = %v, want it to stop with its state written", err)
 			}
 		}, terminal: true, says: "held by a signer helper", left: []string{localstate.FollowerFile, policyFile, localstate.StateFile}},
 		{name: "another --label with no label wait before it", prepare: func(t *testing.T, a *appRecovery) {
-			if err := a.run(t); !errors.Is(err, errAppRecoverNotBuilt) {
+			if err := a.run(t); !errors.Is(err, machine.ErrSetupWaiting) {
 				t.Fatalf("the first run = %v, want it to stop with its state written", err)
 			}
 			a.label = "mac-3"
@@ -340,7 +352,7 @@ func TestARunOfTheAppsRecoveryThatCanNotWritePolicyYamlLeavesNoStateForTheRerun(
 	if err := os.MkdirAll(blocked, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.run(t); err == nil || errors.Is(err, errAppRecoverNotBuilt) {
+	if err := a.run(t); err == nil || errors.Is(err, machine.ErrSetupWaiting) {
 		t.Fatalf("the run = %v, want the failure to write policy.yaml", err)
 	}
 	if _, err := os.Stat(filepath.Join(a.paths.Owner, localstate.StateFile)); !errors.Is(err, fs.ErrNotExist) {
@@ -349,8 +361,8 @@ func TestARunOfTheAppsRecoveryThatCanNotWritePolicyYamlLeavesNoStateForTheRerun(
 	if err := os.Remove(blocked); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.run(t); !errors.Is(err, errAppRecoverNotBuilt) {
-		t.Fatalf("the rerun = %v, want the stop at step 8", err)
+	if err := a.run(t); !errors.Is(err, machine.ErrSetupWaiting) {
+		t.Fatalf("the rerun = %v, want the wait at the drops", err)
 	}
 	a.checkStep5(t)
 }
@@ -460,9 +472,9 @@ func TestStep6OfTheAppsRecoveryChoosesOnlyFromTheHeadThatTheRunFollowed(t *testi
 		{name: "a head that gives the label to another admin key after the first run", first: []string{"phone"}, lost: []string{"phone"},
 			between: phoneTakesTheLabel, is: machine.ErrSetupWaiting, wait: appRecoverWaitLabel, recorded: []string{"phone"}},
 		{name: "another --label after the label wait of step 6", first: []string{"phone"}, lost: []string{"phone"},
-			between: anotherLabelAfterTheWait(phoneTakesTheLabel), is: errAppRecoverNotBuilt, recorded: []string{"phone"}},
+			between: anotherLabelAfterTheWait(phoneTakesTheLabel), is: machine.ErrSetupWaiting, wait: appRecoverWaitDrops, recorded: []string{"phone"}},
 		{name: "another --label after a head that gives the label to a key that the state holds", first: []string{"phone"},
-			between: anotherLabelAfterTheWait(phoneTakesTheLabelForItsKey), is: errAppRecoverNotBuilt, recorded: []string{"mac-2"}},
+			between: anotherLabelAfterTheWait(phoneTakesTheLabelForItsKey), is: machine.ErrSetupWaiting, wait: appRecoverWaitDrops, recorded: []string{"mac-2"}},
 		{name: "a recorded choice in a state whose owner mode is not started", first: []string{"phone"},
 			between: func(t *testing.T, a *appRecovery) {
 				if err := os.Remove(a.paths.Mode); err != nil {
@@ -480,8 +492,8 @@ func TestStep6OfTheAppsRecoveryChoosesOnlyFromTheHeadThatTheRunFollowed(t *testi
 			a := newAppRecovery(t, edit)
 			if tc.first != nil {
 				a.lost = tc.first
-				if err := a.run(t); !errors.Is(err, errAppRecoverNotBuilt) {
-					t.Fatalf("the first run = %v, want the stop at step 8", err)
+				if err := a.run(t); !errors.Is(err, machine.ErrSetupWaiting) {
+					t.Fatalf("the first run = %v, want the wait at the drops", err)
 				}
 				if tc.between != nil {
 					tc.between(t, a)
@@ -511,6 +523,12 @@ func TestStep6OfTheAppsRecoveryChoosesOnlyFromTheHeadThatTheRunFollowed(t *testi
 					}
 					d.WaitingFor = []string{tc.wait}
 				})
+			}
+			if tc.wait == appRecoverWaitDrops {
+				want = a.stdout.String()
+				if !strings.Contains(want, `"waiting_for":["drops"]`) {
+					t.Errorf("the run printed %q, want the document of the drops wait", want)
+				}
 			}
 			if a.stdout.String() != want {
 				t.Errorf("the run printed\n%s\nwant\n%s", a.stdout, want)
@@ -576,13 +594,13 @@ func TestTheAppsRecoveryPinsOnlyWhatTheKeysThatStayVouchForAndPrintsNoSentence(t
 	h.serve(t, "web1", h.backup, h.old.phone)
 	h.serve(t, "web2", h.backup, h.backup)
 	a := appRecoveryOf(t, h.recoveryWorld)
-	if err := a.run(t); !errors.Is(err, errAppRecoverNotBuilt) {
-		t.Fatalf("the run = %v, want the stop at step 8", err)
+	if err := a.run(t); !errors.Is(err, machine.ErrSetupWaiting) {
+		t.Fatalf("the run = %v, want the wait at the drops", err)
 	}
 	if got, want := h.pinned(t), []string{"web2"}; !slices.Equal(got, want) {
 		t.Errorf("hosts.json holds %v, want %v", got, want)
 	}
-	if a.stdout.Len() != 0 || strings.Contains(h.out.String(), "web") {
+	if strings.Contains(a.stdout.String(), "web") || strings.Contains(h.out.String(), "web") {
 		t.Errorf("the run printed %q on stdout and %q on stderr, want no sentence about the hosts", a.stdout, h.out)
 	}
 }

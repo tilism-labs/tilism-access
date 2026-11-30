@@ -109,8 +109,8 @@ Each field is an outcome of 1 object and counts the objects that had it, so each
 
 | Field | Type | Presence | Limits | Meaning |
 |---|---|---|---|---|
-| `accepted` | unsigned integer | optional | an integer from 1 to 16 | The verdict accepted the object, and the host carried it out. For a document, the host applied it. |
-| `deferred` | unsigned integer | optional | an integer from 1 to 16 | The object waits for a document that has not applied, so it was neither applied nor refused, and the host did not keep it. |
+| `accepted` | unsigned integer | optional | an integer from 1 to 16 | The verdict accepted the object, and the host carried it out. For a document, the host applied it. A record that the host keeps while its renders wait (revocation.md, "Stored copies that do not load") takes effect when the wait ends. |
+| `deferred` | unsigned integer | optional | an integer from 1 to 16 | The object waits for a document that has not applied, or for a quarantine of a stored record to end or its carried things to expire (revocation.md, "Entries in force" and "Stored copies that do not load"), so it was neither applied nor refused, and the host did not keep it. |
 | `failed` | unsigned integer | optional | an integer from 1 to 16 | The host could not reach a verdict on the object, such as when a read of its own state failed, or reached one and could not carry it out, such as a document whose render or publish broke off with an error, or a record that the host could not queue for its sync to post. |
 | `refused` | unsigned integer | optional | an integer from 1 to 16 | The verdict refused the object for a reason that this table does not count as `stale`. |
 | `replay` | unsigned integer | optional | an integer from 1 to 16 | A grants document that is the applied one, byte for byte. |

@@ -82,27 +82,59 @@ const recoveryPassphraseTries = 3
 var errRecoveryPassphraseWrong = fmt.Errorf("the passphrase was wrong %d times", recoveryPassphraseTries)
 
 func (a Admin) signKeyList(ctx context.Context, k Key, name string, kl policydoc.KeyList, list []byte) ([]byte, error) {
-	named := false
-	for _, ak := range kl.AdminKeys.All() {
-		named = named || secretID(ak.Key) == secretID(k.Pub)
-	}
-	if !named {
-		return nil, fmt.Errorf("the key list does not name %s, so that key does not sign it", k.Label)
+	if err := listNames(kl, k); err != nil {
+		return nil, err
 	}
 	a.say(a.Err, "Touch your key %s to sign the key list that lets it recover your account.\n", k.Label)
 	g, pub, err := a.openKeyListSigner(ctx, k, name)
 	if err != nil {
 		return nil, a.keyListRefusal(k, err)
 	}
-	if err := g.Register(policydoc.KeyListNamespace, list); err != nil {
-		return nil, a.keyListRefusal(k, err)
-	}
-	armored, err := sshsig.Sign(g, policydoc.KeyListNamespace, list)
+	armored, err := signKeyListBy(g, pub, k, list)
 	if err != nil {
 		return nil, a.keyListRefusal(k, err)
 	}
+	return armored, nil
+}
+
+// SignKeyListBy has g, the gate over the signer of k that the caller opened and pinned to k, sign list, a key list that names
+// k, on its own, and returns the armored signature. It refuses a list that does not name k and a signature that does not
+// verify under the key recorded for k.
+func SignKeyListBy(g *gate.Gate, k Key, list []byte) ([]byte, error) {
+	kl, err := policydoc.DecodeKeyList(list)
+	if err != nil {
+		return nil, fmt.Errorf("the key list to sign is not one: %w", err)
+	}
+	if err := listNames(kl, k); err != nil {
+		return nil, err
+	}
+	pub, err := names.KeyLine(k.Pub)
+	if err != nil {
+		return nil, fmt.Errorf("the public key recorded for %s: %w", k.Label, err)
+	}
+	return signKeyListBy(g, pub, k, list)
+}
+
+func listNames(kl policydoc.KeyList, k Key) error {
+	for _, ak := range kl.AdminKeys.All() {
+		if secretID(ak.Key) == secretID(k.Pub) {
+			return nil
+		}
+	}
+	return fmt.Errorf("the key list does not name %s, so that key does not sign it", k.Label)
+}
+
+// signKeyListBy returns the signature of list by the signer behind g, verified under pub before it is returned.
+func signKeyListBy(g *gate.Gate, pub ssh.PublicKey, k Key, list []byte) ([]byte, error) {
+	if err := g.Register(policydoc.KeyListNamespace, list); err != nil {
+		return nil, err
+	}
+	armored, err := sshsig.Sign(g, policydoc.KeyListNamespace, list)
+	if err != nil {
+		return nil, err
+	}
 	if _, err := sshsig.Verify([]ssh.PublicKey{pub}, policydoc.KeyListNamespace, list, armored); err != nil {
-		return nil, a.keyListRefusal(k, fmt.Errorf("the signature does not verify under the key recorded for %s: %w", k.Label, err))
+		return nil, fmt.Errorf("the signature does not verify under the key recorded for %s: %w", k.Label, err)
 	}
 	return armored, nil
 }

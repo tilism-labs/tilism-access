@@ -37,8 +37,9 @@ type History struct {
 	Steps []Step
 	Cut   bool
 
-	base map[string]bool
-	head []Key
+	base     map[string]bool
+	head     []Key
+	recovery map[string]bool
 }
 
 // Walk is the history from the newest key list that held signed to the head, and that head. With followed, the walk fetches
@@ -81,7 +82,7 @@ func upTo(fetch policydoc.Fetch, version uint64) policydoc.Fetch {
 func (r *recorder) history(anchor policydoc.Anchor, head policydoc.Doc) History {
 	return History{
 		Anchor: anchor.Version, Head: head.Version, Held: Signer{Line: r.held, Label: adminLabel(head, r.held)},
-		Steps: r.steps, Cut: r.cut, base: idSet(r.base), head: keysOf(head),
+		Steps: r.steps, Cut: r.cut, base: idSet(r.base), head: keysOf(head), recovery: recoveryIDs(head),
 	}
 }
 

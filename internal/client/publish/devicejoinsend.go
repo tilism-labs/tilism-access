@@ -23,9 +23,8 @@ import (
 var (
 	// errJoinNotHeld is a join that the service refused while its invite is still open, or a recorded join whose ts has left
 	// the service's 300-second window. Every rerun would send the same bytes.
-	errJoinNotHeld        = errors.New("the coordination service refused this device's join and shows no join of it standing, and a join of other bytes would cancel the invite, so nothing new was signed. Check this device's clock. " + joinNewInvite)
-	errInviteApproved     = errors.New("the invite is approved already, and no join of this device stood, so nothing was joined. " + joinNewInvite)
-	errDeviceJoinNotBuilt = errors.New("this tilism takes the device join as far as a verified head that holds this device's keys, and it can't finish the join from there, so nothing was changed. Join with a tilism that finishes it")
+	errJoinNotHeld    = errors.New("the coordination service refused this device's join and shows no join of it standing, and a join of other bytes would cancel the invite, so nothing new was signed. Check this device's clock. " + joinNewInvite)
+	errInviteApproved = errors.New("the invite is approved already, and no join of this device stood, so nothing was joined. " + joinNewInvite)
 )
 
 const joinNewInvite = "Make a new device invite on the inviting device and join with its token in another state directory (tilism --state DIR)"
@@ -85,7 +84,7 @@ func (r deviceJoinRun) first(ctx context.Context) (join.DeviceJoinRecord, keys.K
 	version, hash := tok.Anchor()
 	rec := join.DeviceJoinRecord{
 		Tenant: acct.Tenant, URL: acct.URL, Pin: acct.Pin, InviteID: tok.InviteID(), Label: inv.Label, Expires: inv.Expires,
-		AnchorVersion: version, AnchorHash: hash, SignerFollows: r.start.signerFollows,
+		AnchorVersion: version, AnchorHash: hash, SignerFollows: r.start.signerFollows(),
 	}
 	// The document of a refused invite key names the device by the token's LABEL, which nothing trusts and which is never
 	// recorded.
@@ -218,8 +217,6 @@ func (r deviceJoinRun) stateEnd(ctx context.Context, key keys.Key, rec join.Devi
 		return r.follow(ctx, key, rec, until, end)
 	case end != "":
 		return r.ended(key, rec, end)
-	case rec.Stood:
-		return errDeviceJoinNotBuilt
 	case state == ownerv1.InviteState_INVITE_STATE_APPROVED:
 		return errInviteApproved
 	}

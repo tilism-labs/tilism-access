@@ -23,6 +23,11 @@ const (
 	endOffChain      = "off-chain"
 )
 
+const (
+	retryHelperAhead   = "helper-ahead"
+	retryHelperRefused = "helper-refused"
+)
+
 // deviceJoinDoc holds only public facts and the code that this device shows. Its keys are in the order of the schema, and
 // every one is always printed, with null for a value that the rules give none.
 type deviceJoinDoc struct {

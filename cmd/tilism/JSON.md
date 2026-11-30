@@ -1341,15 +1341,28 @@ The run goes in these steps, and rule 7 alone gives each stop and each wait of t
 
    The drops are those of `tilism`'s step 3, and they drop what the revoke of each lost device's admin key drops: that
    admin key, every read key of the head whose device is its label, and each key that the revoke's review finds that
-   only the lost key's versions added, which are admin keys, read keys and agents, other than this device's read key. An
-   admin key past what the head's threshold leaves room for is kept, as in the terminal's form: the review drops at most
-   as many admin keys as stay above the threshold once the lost keys and the keys already being revoked are counted out.
+   only the lost key's versions added, which are admin keys other than a recovery key of the head, read keys,
+   break-glass keys and agents, other than this device's read key. An agent leaves with each grant and each delegation
+   scope entry that names it. A delegation whose scope named an agent that leaves, and names none after that, leaves
+   with its keys, because a scope with no agents lets in every agent of the document (spec/policydoc.md, "What a
+   delegate may sign"), and a delegation whose scope named no agent before the drops stays. Any other key that only
+   those versions added stays in the drops policy (access#1410). The lines of the drops (rule 5) say so of each
+   recovery key that only those versions added, and that stays because no record may revoke it, and say that each
+   delegation that leaves is dropped, as the terminal's confirmation does. Every lost device is counted out before the first
+   review, in this form and in the terminal's, so both drop the same keys whatever the order of the devices. An admin
+   key past what the head's threshold leaves room for is kept, as in the terminal's form: the review drops at most as
+   many admin keys as stay above the threshold once the lost keys and the keys already being revoked are counted out.
    The terminal asks about each key that the review finds, with yes as the default, and this form takes that default
-   with no question, so it drops every one of them, and an agent among them leaves `policy.yaml` too when the file holds
-   it with that key. With the policy it builds the records that the recovery key signs with it: 1 record for each lost
-   device, which revokes its admin key and each admin key and agent that the review drops, and the owner records that
+   with no question, so it drops every one of them. A break-glass key among them leaves `policy.yaml` too, and so does
+   an agent when the file holds it with that key, with its grants, its scope entries and the delegations that they
+   empty. With the policy it builds the records that the recovery key signs with it: the owner records that
    sign again what the owner keeps of the lost keys' records (spec/revocation.md, "What the owner's tool does", steps 5
-   and 6). It records in the state the policy's bytes and each record's bytes, with the head that they were built on,
+   and 6), 1 record for each lost device whose review drops an agent, which revokes those agents, and the cut records of
+   `tilism`'s step 3. A cut is an owner record of scope `tenant` that revokes 1 key, and there is 1 for each admin key
+   and break-glass key that the drops policy drops, other than a recovery key of the head. The cuts are the records
+   that revoke the admin keys that the drops drop, the lost devices' own included, so a lost device's record names none
+   of them, and a host on which 1 of them is still a recovery key skips only that key's cut. It records in the state
+   the policy's bytes and each record's bytes, the cuts' included, in 1 write with the head that they were built on,
    because they carry an `expires` and a `ts` and so no rebuild has the same hash, signs nothing, and ends at the
    `drops` wait with the recorded drops in `drops` (rule 5). The owner's yes is a rerun with the same flags and
    `--confirm-drops` set to `drops`'s `policy`. That run signs exactly the recorded bytes, and only when the head that
@@ -1409,9 +1422,10 @@ does when the person cancels, ends the run at the first try. The file is opened 
 the read tokens of the run, each record of the drops, the drops policy and the recovery policy. The drops' key list and
 the grants documents of both publishes are signed under the opening of their policy, so they add no question (step 8).
 So a run that ends at step 4, at step 6 or at `drops` asks twice, and the run that recovers with no lost device asks 3
-times. The run with `--confirm-drops` asks 5 times with 1 lost device and 6 times with 2, when no lost key signed a
-record that the owner keeps, and each owner record that signs again what the owner keeps of a lost key's records is 1
-more.
+times. The run with `--confirm-drops` asks 5 times with 1 lost device and 6 times with 2, when the drops' only records
+are the cuts of the lost devices' keys, and each other record of the drops is 1 more: an owner record that signs again
+what the owner keeps of a lost key's records, a lost device's record of its agents, and the cut of a key that the review
+drops.
 
 A run that stops goes on from where it stopped when the app runs it again with the same flags, because each step reads what
 the last one recorded. A stop before step 5 has written at most the owner mode's mark and the follower's record, which a
@@ -1476,7 +1490,8 @@ The document of the same recovery from a run with `--label mac`, a label that th
 }
 ```
 
-The document of the same recovery from a run with `--lost mac`, whose drops wait for the owner's yes:
+The document of the same recovery from a run with `--lost mac`, whose drops wait for the owner's yes, with the cut of the
+key `mac` as their 1 record:
 
 ```json
 {
@@ -1564,8 +1579,9 @@ The rules, each of which holds for version 1:
    policy, the SHA-256 of its canonical bytes as spec/policydoc.md's "Signing and verification" writes a `previous`,
    `sha256:` and 64 lower-case hexadecimal digits, and it is what `--confirm-drops` takes. `records` are the IDs of the
    drops' records (spec/revocation.md, "The record ID"), in the same spelling: the kept IDs of step 8 and the new
-   records together, in the order that the run posts them. They show that the records are fixed with the policy,
-   because the run records and replaces them only together with it, so `--confirm-drops` takes the policy's hash alone.
+   records together, in the order that the run posts them, so the cuts come last, because they post after the drops
+   policy (`tilism`'s step 3 in spec/signer.md). They show that the records are fixed with the policy, because the run
+   records and replaces them only together with it, so `--confirm-drops` takes the policy's hash alone.
    `posted`, beside `drops`, is true while the state holds a kept ID (step 8), and false otherwise and once the recovery
    is done. `lines` are spec/revocation.md's description of the change, headlines first, each a plain JSON string, which
    the app shows in their order and never edits. While `posted` is false, no record of `records` is in force. While it
@@ -1578,8 +1594,8 @@ The rules, each of which holds for version 1:
    while `posted` is true (rule 7), whose reason is the `tilism:` line on stderr beside the document, and a rerun with
    the same flags takes it up, with or without `--confirm-drops` (step 8). At every wait whose `posted` is true,
    `publish` among them, the app tells the owner that the posted records may have revoked the lost keys and each admin
-   key and agent that they name already, which no run can undo, and that the recovery ends only when a rerun's
-   publishes land.
+   key, break-glass key and agent that they name already, which no run can undo, and that the recovery ends only when a
+   rerun's publishes land.
 7. This rule alone gives each end of a run its exit. Exit 2 is a flag that breaks its rule (the flags above and step 1),
    a security key's handle included, and exit 75 is another tilism command's lock, after which the app runs the same
    command again, and each prints nothing on stdout and 1 `tilism:` line, the lock's for exit 75, on stderr. Of every
@@ -1921,7 +1937,7 @@ The rules, each of which holds for version 1:
 7. `code` is the pairing code as pairing.md's "The code" has the joiner show it: its first 4 characters, a hyphen and its last 4, from Crockford's base32 in upper case, as `PDD2-6SCP`. It is set only while `waiting_for` holds `code`, and null in every other document.
 8. `waiting_for` holds at most 1 value, and a reader treats a value that it doesn't know as still waiting, and from the build of #764 on the app then calls again only when the owner asks, as for a `retry` word that waits for the owner. `reveal` is a join that stood and that no device of the invite's seal has revealed for. `code` is a code that this device shows, which the owner types on `approver`, and `waiting_for` stays `code` after the code matched until the publish lands, because the invite reads approved only once the service's head holds the device's keys (step 7). `publish` is an invite that reads approved while this device has verified no head that holds its keys, which is the run's walk of the chain from the anchor to that head, and a document shows it only when `--wait-s` runs out during that walk. `follow` is a refusal of the chain at step 7 that a rerun can retry, and `retry` then says which, with its reason in the `tilism:` line on stderr. `service` is the service's fault, which can clear without the owner, and the run prints it after its bound: a fetch of the walk after the anchor that fails, a later version that fails its checks against the one before it, its signatures included, a document that the service served again that is not on the chain that this device verified, another document at the anchor's version signed by any keys, because this device holds only the anchor's hash, or an anchor whose signatures don't verify or don't meet its quorum, which the hash does not cover. `cannot-verify` is a signature that this device or the signer could not check to a verdict, which can clear without the owner, and the run prints it after its bound. `helper-ahead` is a signer whose baseline is above the head that this device followed, which waits for the owner, and the run prints it at once. `helper-refused` is any other refusal of the signer's `follow`, one that names no fork at a version that this device verified included, which waits for the owner, and the run prints it at once. `retry` is null unless `waiting_for` holds `follow`, and a reader treats a word that it doesn't know as `helper-refused`.
 9. `end` is null while the join waits. `joined` is a join that is done, the only document of exit 0. `cancelled` is an invite that reads `INVITE_STATE_CANCELLED`, which the approver does on the 3rd code that differs and the owner can do on the inviting device, and `expired` an invite whose wait has ended, at `expires` plus 30 seconds on this device's clock or when `GetInvite` refuses the invite key (step 4), each with no verified head that holds the device's keys. With `join_sent` true, the app says that the join did not complete, that running the same command again with the same token finishes the join once this device verifies a head that holds the device's keys, and that `tilism key revoke LABEL` on another of the owner's devices removes them, with LABEL the `label` of `key`. That head can come from a later publish, or be the service's head already, because step 7 reports a refusal of the walk that could be retried as `expired` once the wait has ended. The run then prints that refusal's reason in 1 `tilism:` line on stderr beside the document, which the app shows, and when the reason is the signer's, as for `helper-ahead` and `helper-refused`, the app says that the owner deals with what it names before running the command again. With `join_sent` false, no join of this device stood, and the app says that the owner makes a new invite. `reveal-refused` is a reveal that step 6 refused with `Commit`, with `approver` and `code` null, and the app says that the invite can't complete, tells the owner to cancel it on the inviting device and invite again, and calls no more. `off-chain` is a device that is not on the owner's chain, by step 7, and `fork_at` is then the version at which the 2 chains part: the version that the signer named for a fork, and otherwise the anchor's version. The app says so, offers no retry, and says that `tilism key revoke LABEL` on another of the owner's devices removes the device's keys and that a new device invite joins it again with a new admin key, because the old key's signer keeps the baseline that it took. Every `end` is final, and a reader takes an `end` that it doesn't know as final, shows it as an end with no retry and calls no more.
-10. Exit 0, which is a join that is done, and exit 3, which is a join that is not, print the document, and the app reads `waiting_for` and `end` to know which, so it needs no exit for each. Beside a document of `follow`, and of `expired` after a refusal of the walk, stderr holds 1 `tilism:` line with the refusal's reason (step 7). A call's answer carries stderr in its `stderr`, which may be cut and says so (cmd/tilism/call.go), and the Mac app reads the process's stderr. Exit 75 prints nothing on stdout and the lock's `tilism:` line on stderr, and means that another tilism command held the lock and that nothing was done, so the app runs the same command again. Any other exit prints nothing on stdout and 1 `tilism:` line on stderr, and a rerun with the same flags and FILE goes on from where it stopped, except after a refusal of the flags, FILE, the account, the signer's answer to `follow` or the state, which repeat until what they name changes. So the app shows the line and runs the command again only when the owner asks. A signer's refusal of the join (`refusing to sign this join`) or of its approval is one of those other exits, and nothing is sent after it. With `--json` stdout holds the document alone, and the sentences of the terminal's form are not printed.
+10. Exit 0, which is a join that is done, and exit 3, which is a join that is not, print the document, and the app reads `waiting_for` and `end` to know which, so it needs no exit for each. Beside a document of `follow`, and of `expired` after a refusal of the walk, stderr holds 1 `tilism:` line with the refusal's reason (step 7). A call's answer carries stderr in its `stderr`, which may be cut and says so (cmd/tilism/call.go), and the Mac app reads the process's stderr. Exit 75 prints nothing on stdout and the lock's `tilism:` line on stderr, and means that another tilism command held the lock and that nothing was done, so the app runs the same command again. Any other exit prints nothing on stdout and 1 `tilism:` line on stderr, and a rerun with the same flags and FILE goes on from where it stopped, except after a refusal of the flags, FILE, the account, the signer's answer to `follow`, the state or a final refusal of the key list by the coordination service, which repeat until what they name changes. So the app shows the line and runs the command again only when the owner asks. A signer's refusal of the join (`refusing to sign this join`) or of its approval is one of those other exits, and nothing is sent after it. With `--json` stdout holds the document alone, and the sentences of the terminal's form are not printed.
 11. It never holds the token or a word of it other than its account, its `INVITE_ID` and its label, a passphrase or a private key. `pub` is the public line of the admin key, and the read key and the seal key are not in it. The only code in it is the pairing code that this device shows, and never one that the owner types into this device or the approver's own. The app shows that code on this device's screen alone, and never puts it in a push or a log (spec/pairing.md, "The rules of every flow"), so it logs no stdout of the call.
 12. The examples in this section are real output, because a test of the CLI compares each to what `init --device-token-file --json` prints, from the build of this form on (#764).
 

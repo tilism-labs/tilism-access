@@ -504,19 +504,29 @@ func (p Publisher) deviceOverHead(ctx context.Context, paths localstate.Paths, s
 // a field that src fails to carry is refused before the owner's approval.
 func (p Publisher) overHeadAlone(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, read coordinator.Signer, followed policydoc.Parsed, src policy.Sources, only policydoc.Doc, change string) (overCompiled, error) {
 	head := followed.Doc()
-	heads, bases, stuck, lines, err := p.chainHeads(ctx, paths, service, s, read, head, hostNames(head))
+	r, err := p.overHeadFile(ctx, paths, service, s, read, head, head, src, change)
 	if err != nil {
-		return overCompiled{}, fmt.Errorf("nothing was signed, because %w", err)
+		return overCompiled{}, err
 	}
-	out, err := policy.CompileHead(head, src, heads)
-	if err != nil {
-		return overCompiled{}, fmt.Errorf("nothing was signed, because the head policy could not be made again with %s: %w", change, err)
-	}
-	switch same, err := policy.Unchanged(only, out.Doc); {
+	switch same, err := policy.Unchanged(only, r.out.Doc); {
 	case err != nil:
 		return overCompiled{}, err
 	case !same:
 		return overCompiled{}, fmt.Errorf("nothing was signed, because the policy with %[1]s would change more than %[1]s", change)
+	}
+	return r, nil
+}
+
+// overHeadFile compiles head from the fields of file joined with src, so that nothing in policy.yaml or the owner state's staged
+// changes reaches it. The result is held to the rules of every later policy ([Publisher.holdOver]).
+func (p Publisher) overHeadFile(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, read coordinator.Signer, head, file policydoc.Doc, src policy.Sources, change string) (overCompiled, error) {
+	heads, bases, stuck, lines, err := p.chainHeads(ctx, paths, service, s, read, head, hostNames(head))
+	if err != nil {
+		return overCompiled{}, fmt.Errorf("nothing was signed, because %w", err)
+	}
+	out, err := policy.CompileHead(file, src, heads)
+	if err != nil {
+		return overCompiled{}, fmt.Errorf("nothing was signed, because the head policy could not be made again with %s: %w", change, err)
 	}
 	return p.holdOver(paths, head, overCompiled{out: out, heads: heads, bases: bases, stuck: stuck, lines: lines})
 }

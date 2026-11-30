@@ -11,13 +11,15 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/sigdoc"
 	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tilism-access/pkg/svc"
 )
 
 const walkEvery = 5 * time.Second
 
-// follow walks the chain from the anchor every [walkEvery] until a verified head holds the device's keys, which this build
-// ends at [errDeviceJoinNotBuilt], or the device is off the owner's chain. At until it prints `publish`, or `follow` with the
-// retry word of a refusal that a rerun can retry. A refusal that only the owner clears ends the run at exit 1.
+// follow walks the chain from the anchor every [walkEvery] until a verified head holds the device's keys and it ends `joined`,
+// or the device is off the owner's chain. At until it prints `publish`, or `follow` with the retry word of a refusal that a
+// rerun can retry. A signer's refusal that waits for the owner is `follow` at once, and any other refusal that only the owner
+// clears ends the run at exit 1.
 func (r deviceJoinRun) follow(ctx context.Context, key keys.Key, rec join.DeviceJoinRecord, until time.Time, end string) error {
 	walk, err := r.walker(ctx, rec)
 	if err != nil {
@@ -25,10 +27,12 @@ func (r deviceJoinRun) follow(ctx context.Context, key keys.Key, rec join.Device
 	}
 	for {
 		w := walk.once(ctx)
-		switch {
-		case w.holds:
-			return errDeviceJoinNotBuilt
-		case w.offChain:
+		if w.holds {
+			if w = r.followSigner(ctx, walk, w); w.holds {
+				return r.joined(ctx, key, rec, walk, w)
+			}
+		}
+		if w.offChain {
 			return r.offChain(key, rec, w.forkAt)
 		}
 		now := r.p.Admin.Now()
@@ -36,15 +40,14 @@ func (r deviceJoinRun) follow(ctx context.Context, key keys.Key, rec join.Device
 			end = endExpired
 		}
 		switch {
-		case ownersToClear(w.err, end != ""):
+		case ownersToClear(w, end != ""):
 			return w.err
 		case end == endCancelled:
 			return r.walkedTo(deviceJoinDocOf(key, rec, "", end), nil)
 		case end != "":
 			return r.walkedTo(deviceJoinDocOf(key, rec, "", end), w.err)
-		case !now.Before(until) && w.err != nil:
-			word, _ := followRetry(w.err)
-			return r.walkedTo(followDocOf(key, rec, word), w.err)
+		case w.atOnce || (!now.Before(until) && w.err != nil):
+			return r.walkedTo(followDocOf(key, rec, w.retry), w.err)
 		case !now.Before(until):
 			return r.waiting(key, rec, waitPublish)
 		}
@@ -54,14 +57,14 @@ func (r deviceJoinRun) follow(ctx context.Context, key keys.Key, rec join.Device
 	}
 }
 
-// ownersToClear reports whether err is a refusal that only the owner clears, which ends the run at exit 1. Once the invite
-// has ended, a refused read token is not, because the service's head need not hold the read key of a device whose invite
-// ended.
-func ownersToClear(err error, ended bool) bool {
-	if _, retry := followRetry(err); err == nil || retry {
+// ownersToClear reports whether w's refusal is one that only the owner clears and that has no `retry` word, which ends the run
+// at exit 1. Once the invite has ended, a refused read token is not, because the service's head need not hold the read key of
+// a device whose invite ended.
+func ownersToClear(w walked, ended bool) bool {
+	if w.err == nil || w.retry != "" {
 		return false
 	}
-	return !ended || !coordinator.Unauthenticated(err)
+	return !ended || !coordinator.Unauthenticated(w.err)
 }
 
 // walkedTo prints doc, the document that a walk of step 7 ends at, and ends the run at exit 3. The reason of refusal, when
@@ -104,7 +107,10 @@ func (r deviceJoinRun) walker(ctx context.Context, rec join.DeviceJoinRecord) (d
 	if err != nil {
 		return deviceWalk{}, err
 	}
-	return deviceWalk{v: v, fetch: fetcher(service, s.Tenant, tokens.Read), device: device, tok: r.start.token, now: r.p.Admin.Now}, nil
+	return deviceWalk{
+		v: v, fetch: fetcher(service, s.Tenant, tokens.Read), device: device, tok: r.start.token, now: r.p.Admin.Now,
+		service: service, call: tokens.Call,
+	}, nil
 }
 
 // deviceOfJoin is the device that rec's join brings, with `seal_key` empty when the join has none. The join is this device's
@@ -118,18 +124,24 @@ func deviceOfJoin(rec join.DeviceJoinRecord) (policy.Device, error) {
 }
 
 type deviceWalk struct {
-	v      sigdoc.Verifier
-	fetch  policydoc.Fetch
-	device policy.Device
-	tok    join.DeviceToken
-	now    func() time.Time
+	v       sigdoc.Verifier
+	fetch   policydoc.Fetch
+	device  policy.Device
+	tok     join.DeviceToken
+	now     func() time.Time
+	service *svc.Service
+	call    coordinator.Signer
 }
 
 type walked struct {
 	holds    bool
+	head     policydoc.Parsed
+	signed   policydoc.Signed
 	offChain bool
 	forkAt   uint64
 	err      error
+	retry    string
+	atOnce   bool
 }
 
 // once walks from the token's anchor to the newest head that the service serves, and no key that the anchor or a fetched
@@ -140,8 +152,8 @@ func (w deviceWalk) once(ctx context.Context) walked {
 	kept := newKeptFetch(w.fetch, version)
 	anchor, _, err := join.AnchorAt(ctx, kept.get, version, hash)
 	var head policydoc.Parsed
+	store := &memoryStore{saved: policydoc.Saved{Anchor: anchor}}
 	if err == nil {
-		store := &memoryStore{saved: policydoc.Saved{Anchor: anchor}}
 		head, err = join.FollowFrom(ctx, w.v, kept.get, store, anchor, w.tok.Account().Tenant, w.now())
 	}
 	if err != nil {
@@ -150,7 +162,8 @@ func (w deviceWalk) once(ctx context.Context) walked {
 			served = *kept.kept
 		}
 		forkAt, off := join.OffChain(err, served, w.tok)
-		return walked{offChain: off, forkAt: forkAt, err: err}
+		retry, _ := followRetry(err)
+		return walked{offChain: off, forkAt: forkAt, err: err, retry: retry}
 	}
-	return walked{holds: holdsDevice(head.Doc(), w.device)}
+	return walked{holds: holdsDevice(head.Doc(), w.device), head: head, signed: store.saved.Signed}
 }

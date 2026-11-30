@@ -239,8 +239,8 @@ func TestTheJoinTakesThePathThatTheSignerAnswers(t *testing.T) {
 			if err != nil {
 				t.Fatalf("steps 1 to 3 = %v, want them taken", err)
 			}
-			if got := r.signerCalls(t)[before:]; !slices.Equal(got, tc.wantCalls) || start.signerFollows != tc.wantFollows {
-				t.Errorf("the admin key's signer was asked %v and signer_follows is %t, want %v and %t", got, start.signerFollows, tc.wantCalls, tc.wantFollows)
+			if got := r.signerCalls(t)[before:]; !slices.Equal(got, tc.wantCalls) || start.signerFollows() != tc.wantFollows {
+				t.Errorf("the admin key's signer was asked %v and signer_follows is %t, want %v and %t", got, start.signerFollows(), tc.wantCalls, tc.wantFollows)
 			}
 		})
 	}

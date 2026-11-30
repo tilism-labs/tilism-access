@@ -231,6 +231,12 @@ func (g *Gate) KeepsBaseline() bool { return signer.KeepsBaseline(g.signer) }
 // nothing the helper holds, so it needs no registration and no baseline.
 func (g *Gate) Held() (signer.Held, error) { return signer.Follow(g.signer, signer.FollowRequest{}) }
 
+// FollowFrom brings the helper behind the gate to c's head from held, what the helper answered to [Gate.Held] before. The
+// helper verifies every document that it takes and signs nothing, so it needs no registration and no baseline.
+func (g *Gate) FollowFrom(c signer.Chain, held signer.Held) error {
+	return signer.FollowFrom(g.signer, c, held)
+}
+
 // ReadToken is the device token that the helper behind the gate reads from the owner on its own surface. It signs nothing, so
 // it needs no registration and no baseline.
 func (g *Gate) ReadToken() (string, error) { return signer.ReadToken(g.signer) }

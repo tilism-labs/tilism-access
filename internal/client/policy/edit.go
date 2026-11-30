@@ -46,6 +46,109 @@ func RemoveAgent(data []byte, name string) ([]byte, error) {
 	return encode(&doc)
 }
 
+// RemoveAgents is data, a policy.yaml, without the agents called gone, each with the grants whose `who` it is and the entries
+// of scope.agents that name it, and a delegation leaves by the rule of [delegationsWithout]. A name that the file has no agent
+// of is [ErrNoSuchAgent].
+func RemoveAgents(data []byte, gone []string) ([]byte, error) {
+	if len(gone) == 0 {
+		return data, nil
+	}
+	f, found := Decode(data)
+	if len(found) > 0 {
+		return nil, fmt.Errorf("policy.yaml does not read: %s", found[0].Message)
+	}
+	kept := delegationsWithout(f.Delegations, gone)
+	var err error
+	for _, name := range gone {
+		if data, err = RemoveAgent(data, name); err != nil {
+			return nil, err
+		}
+	}
+	doc, found := parse(data)
+	if found != nil {
+		return nil, fmt.Errorf("policy.yaml does not read: %s", found[0].Message)
+	}
+	top := doc.Content[0]
+	delegations := section(top, "delegations")
+	if delegations == nil {
+		return encode(&doc)
+	}
+	for again := true; again; {
+		again = dropEntry(delegations, func(id, _ *yaml.Node) bool { _, stays := kept.Get(id.Value); return !stays })
+	}
+	for i := 1; i < len(delegations.Content); i += 2 {
+		scope := section(delegations.Content[i], "scope")
+		if scope == nil {
+			continue
+		}
+		if agents := section(scope, "agents"); agents != nil {
+			agents.Content = slices.DeleteFunc(agents.Content, func(a *yaml.Node) bool { return slices.Contains(gone, a.Value) })
+		}
+	}
+	if len(delegations.Content) == 0 {
+		dropEntry(top, hasKey("delegations"))
+	}
+	return encode(&doc)
+}
+
+// WithoutAgents is doc without the agents called gone, by the rule of [RemoveAgents], for a policy that a recovery compiles from
+// the head and not from policy.yaml.
+func WithoutAgents(doc policydoc.Doc, gone []string) policydoc.Doc {
+	if len(gone) == 0 {
+		return doc
+	}
+	var agents []policydoc.Entry[policydoc.Agent]
+	for a := range doc.Agents.All() {
+		if !slices.Contains(gone, a.Name) {
+			agents = append(agents, a)
+		}
+	}
+	doc.Agents, _ = policydoc.NewEntries(agents...)
+	doc.Grants = canon.FilterList(doc.Grants, func(g policydoc.Grant) bool { return !slices.Contains(gone, g.Who) })
+	doc.Delegations = delegationsWithout(doc.Delegations, gone)
+	return doc
+}
+
+// delegationsWithout takes the agents called gone out of each scope.agents, and drops each delegation whose scope.agents named 1
+// of them and names none after that, because an empty scope.agents lets in every agent. A delegation whose scope.agents named
+// none of them is as it was.
+func delegationsWithout(delegations policydoc.Entries[policydoc.Delegation], gone []string) policydoc.Entries[policydoc.Delegation] {
+	var kept []policydoc.Entry[policydoc.Delegation]
+	for d := range delegations.All() {
+		named := d.Value.Scope.Agents
+		left := canon.FilterList(named, func(a string) bool { return !slices.Contains(gone, a) })
+		switch {
+		case left.Len() == named.Len():
+		case left.Len() == 0:
+			continue
+		default:
+			d.Value.Scope.Agents = left
+		}
+		kept = append(kept, d)
+	}
+	out, _ := policydoc.NewEntries(kept...)
+	return out
+}
+
+// RemoveBreakGlass is data, a policy.yaml, without the break-glass keys of lines, compared as [names.SameKey] compares keys.
+func RemoveBreakGlass(data []byte, lines []string) ([]byte, error) {
+	doc, found := parse(data)
+	if found != nil {
+		return nil, fmt.Errorf("policy.yaml does not read: %s", found[0].Message)
+	}
+	top := doc.Content[0]
+	listed := section(top, "break_glass")
+	if listed == nil || !slices.ContainsFunc(listed.Content, func(k *yaml.Node) bool { return containsKey(lines, k.Value) }) {
+		return data, nil
+	}
+	dropSection(top, "break_glass", func(k *yaml.Node) bool { return containsKey(lines, k.Value) })
+	return encode(&doc)
+}
+
+func containsKey(lines []string, line string) bool {
+	return slices.ContainsFunc(lines, func(l string) bool { return names.SameKey(l, line) })
+}
+
 func encode(doc *yaml.Node) ([]byte, error) {
 	var out bytes.Buffer
 	enc := yaml.NewEncoder(&out)

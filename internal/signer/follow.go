@@ -205,6 +205,17 @@ func (e forkError) Error() string { return e.err.Error() }
 
 func (e forkError) Unwrap() error { return e.err }
 
+// ForkAt is the version at which err, an [ErrOffChain] of [FollowChain] or [FollowFrom], names the helper's fork. It is
+// false for an err that names no fork and for any err that is not an [ErrOffChain], because a fork outside what was sent is
+// no evidence of where the 2 chains part.
+func ForkAt(err error) (uint64, bool) {
+	var fork forkError
+	if !errors.Is(err, ErrOffChain) || !errors.As(err, &fork) {
+		return 0, false
+	}
+	return fork.version, true
+}
+
 func refusalVersion(err error, prefix string) (uint64, bool) {
 	var he *helperError
 	if !errors.As(err, &he) {

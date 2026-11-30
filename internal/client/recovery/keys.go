@@ -13,10 +13,12 @@ type Kind string
 const (
 	Admin Kind = "admin"
 	Read  Kind = "read"
-	Agent Kind = "agent"
+	// BreakGlass is an emergency key that the owner keeps offline, which the policy gives no name.
+	BreakGlass Kind = "break-glass"
+	Agent      Kind = "agent"
 )
 
-// Key is a key that a policy holds, with the name that the policy gives it.
+// Key is a key that a policy holds, with the name that the policy gives it. A break-glass key has no name.
 type Key struct {
 	Kind Kind
 	Line string
@@ -44,6 +46,9 @@ func keysOf(doc policydoc.Doc) []Key {
 	for _, k := range doc.ReadKeys.All() {
 		out = append(out, Key{Kind: Read, Line: k.Key, Name: k.Device})
 	}
+	for _, line := range doc.BreakGlass.All() {
+		out = append(out, Key{Kind: BreakGlass, Line: line})
+	}
 	for a := range doc.Agents.All() {
 		out = append(out, Key{Kind: Agent, Line: a.Value.Key, Name: a.Name})
 	}
@@ -54,6 +59,16 @@ func idSet(keys []Key) map[string]bool {
 	set := make(map[string]bool, len(keys))
 	for _, k := range keys {
 		set[k.id()] = true
+	}
+	return set
+}
+
+func recoveryIDs(doc policydoc.Doc) map[string]bool {
+	set := map[string]bool{}
+	for _, k := range doc.AdminKeys.All() {
+		if k.Kind == policydoc.KindRecovery {
+			set[Key{Kind: Admin, Line: k.Key}.id()] = true
+		}
 	}
 	return set
 }

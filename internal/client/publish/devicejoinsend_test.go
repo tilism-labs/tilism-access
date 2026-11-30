@@ -295,7 +295,17 @@ func TestInitDeviceTokenFileMatchesTheExamplesOfJSONMd(t *testing.T) {
 		walk    func(t *testing.T, w *walkWorld)
 		example int
 		noLine  bool
+		joined  bool
 	}{
+		{name: "an approved invite whose head holds the keys", walk: func(t *testing.T, w *walkWorld) {
+			w.put(t, w.withDevice(w.device()))
+		}, example: 4, noLine: true, joined: true},
+		{name: "a signer that holds another version 8 and refuses the chain's as a fork", walk: func(t *testing.T, w *walkWorld) {
+			head := w.withDevice(w.device())
+			w.put(t, head)
+			head.Expires++
+			w.holdBaseline(t, head)
+		}, example: 8, noLine: true},
 		{name: "an approved invite whose head holds another seal key", walk: func(t *testing.T, w *walkWorld) {
 			d := w.device()
 			d.Read.SealKey = sealKeyNamed(t, "desktop")
@@ -329,8 +339,12 @@ func TestInitDeviceTokenFileMatchesTheExamplesOfJSONMd(t *testing.T) {
 			}
 			var stderr bytes.Buffer
 			w.publisher.Admin.Err = &stderr
-			if err := w.run(t, nil); !errors.Is(err, machine.ErrSetupWaiting) {
-				t.Fatalf("the join = %v, want it to wait at exit 3", err)
+			var wantErr error
+			if !tc.joined {
+				wantErr = machine.ErrSetupWaiting
+			}
+			if err := w.run(t, nil); !errors.Is(err, wantErr) {
+				t.Fatalf("the join = %v, want %v", err, wantErr)
 			}
 			if tc.rerunAt != ownerv1.InviteState_INVITE_STATE_UNSPECIFIED {
 				w.agent.script(func(a *deviceAgent) { a.state = tc.rerunAt })

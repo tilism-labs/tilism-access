@@ -28,11 +28,12 @@ type Limits struct {
 }
 
 // Review shows the owner, in 1 document written to out, the versions since the anchor and each key that only the lost key's
-// versions added ([History.Tainted]), and asks about each with ask, which is yes by default. It returns the keys that the
-// owner chose to drop and changes nothing; the widenings are listed and not undone.
+// versions added ([History.Tainted]) other than a recovery key of the head ([History.Kept]), and asks about each with ask,
+// which is yes by default. It returns the keys that the owner chose to drop and changes nothing; the widenings are listed
+// and not undone.
 func Review(out io.Writer, ask Ask, lost string, h History, lim Limits) ([]Key, error) {
-	offered := offer(h.Tainted(lost), lim.Spare)
-	if _, err := io.WriteString(out, document(h, lost, len(offered))); err != nil {
+	offered, kept := split(h.Tainted(lost), lim.Spare, h.recovery)
+	if _, err := io.WriteString(out, document(h, lost, len(offered)+len(kept))); err != nil {
 		return nil, err
 	}
 	var chosen []Key
@@ -59,14 +60,26 @@ func Review(out io.Writer, ask Ask, lost string, h History, lim Limits) ([]Key, 
 	return chosen, nil
 }
 
-func offer(keys []Key, spare []string) []Key {
-	var out []Key
+// Kept are the recovery keys of the head that only the lost key's versions added, which [Review] does not ask about because no
+// record may revoke a recovery key. They stay tainted all the same, so that they vouch for no pin ([History.Tainted]).
+func (h History) Kept(lost string) []Key {
+	_, kept := split(h.Tainted(lost), nil, h.recovery)
+	return kept
+}
+
+// split divides keys, other than spare, into the keys that the review offers and the admin keys whose identity recovery
+// holds, which are kept ([History.Kept]).
+func split(keys []Key, spare []string, recovery map[string]bool) (offered, kept []Key) {
 	for _, k := range keys {
-		if !containsSecret(spare, k.Line) {
-			out = append(out, k)
+		switch {
+		case containsSecret(spare, k.Line):
+		case recovery[k.id()]:
+			kept = append(kept, k)
+		default:
+			offered = append(offered, k)
 		}
 	}
-	return out
+	return offered, kept
 }
 
 func containsSecret(lines []string, line string) bool {
@@ -87,7 +100,8 @@ func labelOf(h History, lost string) string {
 	return fingerprint(lost)
 }
 
-// String is how the review names a key: its role, the name that the policy gives it and its fingerprint.
+// String names a key by its role, the name that the policy gives it and its fingerprint. A break-glass key has no name, so its
+// fingerprint alone names it.
 func (k Key) String() string {
 	role := "admin key"
 	switch k.Kind {
@@ -95,12 +109,15 @@ func (k Key) String() string {
 		role = "read key of the device"
 	case Agent:
 		role = "key of the agent"
+	case BreakGlass:
+		return fmt.Sprintf("break-glass key (%s)", fingerprint(k.Line))
 	case Admin:
 	}
 	return fmt.Sprintf("%s %s (%s)", role, canon.Quote([]byte(k.Name)), fingerprint(k.Line))
 }
 
-func document(h History, lost string, offered int) string {
+// document is the text that Review shows before it asks anything. It says that none was added only when found is 0.
+func document(h History, lost string, found int) string {
 	var b strings.Builder
 	label := canon.Quote([]byte(labelOf(h, lost)))
 	held := canon.Quote([]byte(h.Held.Label))
@@ -114,12 +131,12 @@ func document(h History, lost string, offered int) string {
 		fmt.Fprintf(&b, "  version %d, signed by %s\n", st.Version, signers(st))
 	}
 	if h.Cut {
-		fmt.Fprintf(&b, "There are more versions than the %d that this review reads, so it can't tell which keys %s added alone, and it offers every key that the head holds and version %d did not.\n", MaxSteps, label, h.Anchor)
+		fmt.Fprintf(&b, "There are more versions than the %d that this review reads, so it can't tell which keys %s added alone, and it offers every key that the head holds and version %d did not, other than a recovery key of the head.\n", MaxSteps, label, h.Anchor)
 	}
 	writeWidenings(&b, label, h.fold(Key{Kind: Admin, Line: lost}.id()).signed)
 	fmt.Fprintf(&b, "This revokes the admin key %s.\n", label)
-	if offered == 0 {
-		fmt.Fprintf(&b, "No admin key, read key or agent was added only by the versions that %s signed, so nothing else is dropped.\n", label)
+	if found == 0 {
+		fmt.Fprintf(&b, "No admin key, read key, break-glass key or agent was added only by the versions that %s signed, so nothing else is dropped.\n", label)
 	}
 	return b.String()
 }

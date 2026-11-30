@@ -94,8 +94,10 @@ func (p Publisher) Recover(ctx context.Context, in machine.SetupInput) error {
 			return p.unfinished(err)
 		}
 	}
-	for _, label := range plan.lost {
-		if err := p.RevokeKey(ctx, label); err != nil {
+	// Each revoke reviews the versions of the devices that follow it as well, because its publish moves the anchor of the next
+	// walk past them.
+	for i, label := range plan.lost {
+		if err := p.revokeKeyBefore(ctx, label, plan.lost[i+1:]); err != nil {
 			if errors.Is(err, errRevokeNotConfirmed) {
 				return p.askAgain(err)
 			}

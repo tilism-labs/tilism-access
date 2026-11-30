@@ -13,6 +13,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
+	"github.com/tilism-labs/tilism-access/internal/client/recovery"
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/sigdoc"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
@@ -23,7 +24,7 @@ var (
 	// errAppRecoverThreshold is a head whose admin_threshold is above 1. A recovery signs with the recovery key alone, which meets
 	// no such count, so it is refused before anything is signed.
 	errAppRecoverThreshold = errors.New("the account's policy needs more than 1 admin key to sign a change, and a recovery signs with the recovery key alone, so nothing was signed for it. An owner device that you still hold can lower the threshold with tilism key require 1, and then the recovery goes on")
-	errAppRecoverNotBuilt  = errors.New("this tilism takes the app's recovery as far as the choice of the lost devices and the pins of the servers, and not to the drops of those devices, so nothing was published. Recover with a tilism that does")
+	errAppRecoverNotBuilt  = errors.New("this tilism takes the app's recovery as far as the drops of the lost devices, which it signs and records, and does not post or publish anything, so nothing was published. Recover with a tilism that does")
 	// errAppRecoverNotCandidate is a --lost, while the state records no choice, that names no device that could be
 	// lost. It is a check against the head, so it is a stop and not a flag that breaks its rule.
 	errAppRecoverNotCandidate = errors.New("a --lost names no device that could be lost, which is an admin key of the head, other than the recovery key, that a read key of the head names as its device, so nothing was recorded. Run the command with no --lost to see those devices")
@@ -92,10 +93,23 @@ func (p Publisher) RecoverApp(ctx context.Context, in machine.SetupInput) error 
 			return err
 		}
 	}
-	if err := p.chooseAppLost(ctx, run, in.RecoverApp.Lost); err != nil {
+	choice, err := p.chooseAppLost(ctx, run, in.RecoverApp.Lost)
+	if err != nil {
 		return err
 	}
-	return errAppRecoverNotBuilt
+	if len(choice.lost) == 0 {
+		return errAppRecoverNotBuilt
+	}
+	return p.appDrops(ctx, run, choice, in.RecoverApp.ConfirmDrops)
+}
+
+// appChoice is what steps 6 and 7 hand to step 8. It holds no lost key when the head holds none of the chosen ones, which is when
+// the drops of an earlier run landed.
+type appChoice struct {
+	head    policydoc.Parsed
+	v       sigdoc.Verifier
+	lost    []policydoc.AdminKey
+	history recovery.History
 }
 
 // appRecoverRun is what the steps of 1 run of the app's recovery share. tokens are the read tokens that the recovery key signs,
@@ -180,46 +194,49 @@ func (p Publisher) recoverAppState(ctx context.Context, run appRecoverRun) error
 
 // chooseAppLost follows the head again at step 6, because the head can change between runs while a run waits for the owner's choice. The choice is
 // saved with the state after step 7's pins, before step 8, which is the first to revoke anything.
-func (p Publisher) chooseAppLost(ctx context.Context, run appRecoverRun, named []string) error {
+func (p Publisher) chooseAppLost(ctx context.Context, run appRecoverRun, named []string) (appChoice, error) {
 	s, err := keys.Load(run.paths.Owner)
 	if err != nil {
-		return err
+		return appChoice{}, err
 	}
 	head, v, err := p.followAppHead(ctx, run, &s)
 	if err != nil {
-		return err
+		return appChoice{}, err
 	}
-	recovery, err := adminKeyOf(head.Doc(), run.backup)
+	backup, err := adminKeyOf(head.Doc(), run.backup)
 	if err != nil {
-		return err
+		return appChoice{}, err
 	}
-	lost, waiting, err := appLost(head.Doc(), recovery.Key, s, named)
+	lost, waiting, err := appLost(head.Doc(), backup.Key, s, named)
 	switch {
 	case err != nil:
-		return err
+		return appChoice{}, err
 	case waiting != nil:
-		return p.waitForLostDevice(run, waiting)
+		return appChoice{}, p.waitForLostDevice(run, waiting)
 	}
 	for _, k := range lost {
 		if err := s.RecordLost(k.Key); err != nil {
-			return err
+			return appChoice{}, err
 		}
 	}
 	service, err := s.Service()
 	if err != nil {
-		return err
+		return appChoice{}, err
 	}
-	distrust, _, err := p.distrustedKeys(ctx, run.paths, service, s, run.tokens, head, run.backup, lost)
+	distrust, history, err := p.distrustedKeys(ctx, run.paths, service, s, run.tokens, head, run.backup, lost)
 	if err != nil {
-		return err
+		return appChoice{}, err
 	}
 	quiet := p
 	quiet.Admin.Out = io.Discard
 	pins := pinCall{paths: run.paths, service: service, s: &s, read: run.tokens.Read, head: head, verifier: v, distrust: distrust}
 	if err := quiet.pinHeadHosts(ctx, pins); err != nil {
-		return err
+		return appChoice{}, err
 	}
-	return keys.Saved(p.Admin.Err, keys.Save(run.paths.Owner, s))
+	if err := keys.Saved(p.Admin.Err, keys.Save(run.paths.Owner, s)); err != nil {
+		return appChoice{}, err
+	}
+	return appChoice{head: head, v: v, lost: lost, history: history}, nil
 }
 
 // followAppHead follows the head from s and holds it to the 2 checks of step 4 before the recovery key signs anything for it. A

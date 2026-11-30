@@ -1129,7 +1129,12 @@ func TestFirstPublishRefusals(t *testing.T) {
 	}{
 		{name: "a policy is published with no head", mutate: func(s *keys.State) { s.Published = true }, want: []string{"no head"}},
 		{name: "a head is recorded with no published policy", mutate: func(s *keys.State) { s.Head = &keys.Head{Version: 1, Threshold: 1} }, want: []string{"no head"}},
-		{name: "a device that did not make the account", mutate: func(s *keys.State) { s.NewAccount = false }, wantErr: keys.ErrNoAccount},
+		{name: "a device that did not make the account, as a joining device before its first head", mutate: func(s *keys.State) {
+			s.NewAccount, s.Keys = false, s.Keys[1:2]
+		}, wantErr: errJoinUnfinished, want: []string{"tilism init --device-token-file"}},
+		{name: "a device that did not make an account and holds none", mutate: func(s *keys.State) {
+			s.NewAccount, s.Tenant = false, ""
+		}, wantErr: keys.ErrNoAccount, want: []string{"tilism init owner"}},
 		{name: "a CA pin that the coordinator's chain does not meet", wantErr: dial.ErrPinMismatch, want: []string{"nothing was signed"},
 			mutate: func(s *keys.State) { s.CoordinatorPin = "ca-sha256:" + strings.Repeat("0", 64) }},
 		{name: "a device that has 1 recovery key of 2", want: []string{"tilism init owner"}, wantErr: keys.ErrBackupWaiting, mutate: func(s *keys.State) {

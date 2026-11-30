@@ -1,0 +1,618 @@
+package publish
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+
+	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tilism-access/internal/client/keys"
+	"github.com/tilism-labs/tilism-access/internal/client/machine"
+	"github.com/tilism-labs/tilism-access/internal/client/policy"
+	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
+	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
+	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+)
+
+func (a *appRecovery) dropsWait(t *testing.T) recoverAppDoc {
+	t.Helper()
+	a.stdout.Reset()
+	if err := a.run(t); !errors.Is(err, machine.ErrSetupWaiting) {
+		t.Fatalf("the run = %v, want the wait at the drops", err)
+	}
+	var doc recoverAppDoc
+	if err := json.Unmarshal(a.stdout.Bytes(), &doc); err != nil {
+		t.Fatalf("the run printed %q: %v", a.stdout, err)
+	}
+	if doc.Drops == nil || !slices.Equal(doc.WaitingFor, []string{appRecoverWaitDrops}) {
+		t.Fatalf("the run printed %q, want the document of the drops wait", a.stdout)
+	}
+	return doc
+}
+
+func (a *appRecovery) recordedDrops(t *testing.T) (*keys.RecordedDrops, policydoc.Doc) {
+	t.Helper()
+	s := a.state(t)
+	if s.Recovery == nil || s.Recovery.Drops == nil {
+		t.Fatalf("the state records no drops: %+v", s.Recovery)
+	}
+	_, next, err := keys.RecoveryPolicy(a.paths.Owner, s.Recovery.Drops.Version, s.Recovery.Drops.Hash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s.Recovery.Drops, next
+}
+
+func (a *appRecovery) sigsOf(t *testing.T, d *keys.RecordedDrops) [][][]byte {
+	t.Helper()
+	var out [][][]byte
+	for _, c := range []struct {
+		hash string
+		kind keys.EntryKind
+	}{{d.Hash, keys.PolicyEntry}, {d.KeyList, keys.KeyListEntry}} {
+		e, err := keys.RecoveryEntry(a.paths.Owner, c.hash, c.kind)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, e.GetSigs())
+	}
+	for _, id := range d.Records {
+		e, err := keys.RecoveryEntry(a.paths.Owner, id, keys.RecordEntry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, e.GetSigs())
+	}
+	return out
+}
+
+func (a *appRecovery) nothingSigned(t *testing.T) {
+	t.Helper()
+	d, _ := a.recordedDrops(t)
+	for i, sigs := range a.sigsOf(t, d) {
+		if d.Signed || len(sigs) != 0 {
+			t.Errorf("the document %d of the drops holds %d signatures and the drops are signed: %v, want none of either", i, len(sigs), d.Signed)
+		}
+	}
+	if len(a.old.co.posted) != 0 || len(a.old.co.requests) != 1 {
+		t.Errorf("the service took %d records and %d policies, want no record and the account's first policy alone", len(a.old.co.posted), len(a.old.co.requests))
+	}
+}
+
+func TestTheDropsAddNoKeyWhateverPolicyYamlAndTheStateStage(t *testing.T) {
+	t.Parallel()
+	a := newAppRecovery(t, withoutTheMac)
+	a.lost = nil
+	a.stdout.Reset()
+	if err := a.run(t); !errors.Is(err, machine.ErrSetupWaiting) {
+		t.Fatalf("the run with no --lost = %v, want the wait for the choice", err)
+	}
+	file := filepath.Join(a.paths.Owner, policyFile)
+	data, err := os.ReadFile(file) //nolint:gosec // G304: a file of the test world
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data, err = policy.AddAgent(data, "rogue", newKeyLine(t)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, data, 0o600); err != nil { //nolint:gosec // G703: a file of the test world
+		t.Fatal(err)
+	}
+	a.lost = []string{"phone"}
+	a.dropsWait(t)
+	head := a.head(t)
+	_, next := a.recordedDrops(t)
+	withoutPhone := func(d policydoc.Doc) []string {
+		withoutAdmin(&d, "phone")
+		return adminLabels(d)
+	}
+	if got, want := adminLabels(next), withoutPhone(head); !slices.Equal(got, want) {
+		t.Errorf("the drops hold the admin keys %v, want the head's %v without the phone", got, want)
+	}
+	if got, want := next.Agents.Len(), head.Agents.Len(); got != want {
+		t.Errorf("the drops hold %d agents, want the head's %d and not the one in policy.yaml", got, want)
+	}
+	for _, r := range readKeysSlice(next) {
+		if r.Device == "phone" || r.Device == a.label || r.Key == lineOf(signertest.OtherPublicKey()) {
+			t.Errorf("the drops hold the read key of %s, want the head's read keys without the phone's and none of this device's", r.Device)
+		}
+	}
+}
+
+func TestAPolicyThatAddsAReadKeyIsNotTheDrops(t *testing.T) {
+	t.Parallel()
+	next := policydoc.Doc{ReadKeys: policydoc.NewList(policydoc.ReadKey{Key: newKeyLine(t), Device: "stranger"})}
+	if err := addsNoKey(policydoc.Doc{}, next); err == nil || !strings.Contains(err.Error(), `read key of the device "stranger"`) {
+		t.Errorf("addsNoKey = %v, want the refusal of the read key of the device stranger", err)
+	}
+}
+
+func TestTwoLostDevicesGiveOnePolicyAndOneRecordEach(t *testing.T) {
+	t.Parallel()
+	a := newAppRecovery(t, withAnotherMac(t))
+	a.lost = []string{"mac", "phone"}
+	doc := a.dropsWait(t)
+	d, next := a.recordedDrops(t)
+	if len(d.Records) != 2 || !slices.Equal(doc.Drops.Records, d.Records) || doc.Drops.Policy != d.Hash {
+		t.Errorf("the drops are the policy %s with the records %v, and the document lists %+v, want 1 policy and 2 records", d.Hash, d.Records, doc.Drops)
+	}
+	for _, label := range []string{"mac", "phone"} {
+		want := "This revokes the admin key " + canon.Quote([]byte(label)) + " and publishes a policy without it."
+		if !slices.Contains(doc.Drops.Lines, want) {
+			t.Errorf("the lines are %q, want %q among them", doc.Drops.Lines, want)
+		}
+	}
+	if got, want := labelsOf(next), []string{"backup-1", "backup-2"}; !slices.Equal(got, want) {
+		t.Errorf("the drops hold the admin keys %v, want %v", got, want)
+	}
+}
+
+func keyIsRecovery(label string) func(*policydoc.Doc) {
+	return func(d *policydoc.Doc) {
+		admin := adminKeys(*d)
+		for i := range admin {
+			if admin[i].Label == label {
+				admin[i].Kind = policydoc.KindRecovery
+			}
+		}
+		d.AdminKeys = policydoc.NewList(admin...)
+	}
+}
+
+func withARecoveryKey(line string) func(*policydoc.Doc) {
+	return func(d *policydoc.Doc) {
+		d.AdminKeys = policydoc.NewList(append(adminKeys(*d), policydoc.AdminKey{Key: line, Label: "backup-3", Kind: policydoc.KindRecovery})...)
+	}
+}
+
+func TestTheDropsCutEachDroppedAdminAndBreakGlassKeyAloneAndNoRecoveryKey(t *testing.T) {
+	t.Parallel()
+	glass, recoveryKey := newKeyLine(t), newKeyLine(t)
+	tests := []struct {
+		name      string
+		edits     []func(*policydoc.Doc)
+		phoneCut  bool
+		cut, kept string
+	}{
+		{"a break-glass key", []func(*policydoc.Doc){withoutTheMac, func(d *policydoc.Doc) { d.BreakGlass = policydoc.NewList(glass) }}, true, glass, ""},
+		{"a recovery key", []func(*policydoc.Doc){withoutTheMac, keyIsRecovery("phone"), withARecoveryKey(recoveryKey)}, false, "", recoveryKey},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			a := newAppRecovery(t, tc.edits...)
+			doc := a.dropsWait(t)
+			if stays := slices.ContainsFunc(doc.Drops.Lines, func(l string) bool { return strings.Contains(l, "stays, because it is a recovery key of the head") }); stays != (tc.kept != "") {
+				t.Errorf("the lines %q say that a recovery key stays = %v, want %v", doc.Drops.Lines, stays, tc.kept != "")
+			}
+			d, next := a.recordedDrops(t)
+			var want []string
+			if tc.phoneCut {
+				want = append(want, adminKeyLine(t, a.head(t), "phone"))
+			}
+			if tc.cut != "" {
+				want = append(want, tc.cut)
+			}
+			var got []string
+			for _, id := range d.Records {
+				e, err := keys.RecoveryEntry(a.paths.Owner, id, keys.RecordEntry)
+				if err != nil {
+					t.Fatal(err)
+				}
+				draft, err := bundle.ParseDraft(bundle.KindRevokeOwner, e.GetObject())
+				if err != nil {
+					t.Fatal(err)
+				}
+				rev, _ := draft.DraftRevocation()
+				if rev.Tenant != tenant || rev.Role != "owner" || rev.Scope != "tenant" || rev.Add.Len() != 1 || rev.Retire.Len() != 0 {
+					t.Errorf("a cut is %+v, want an owner record of the tenant's scope with 1 key and no retire", rev)
+					continue
+				}
+				got = append(got, rev.Add.At(0).Key)
+			}
+			held := slices.Concat(adminLines(next), breakGlassLines(next))
+			if !slices.Equal(got, want) || slices.Contains(held, tc.cut) || (tc.kept != "" && !slices.Contains(held, tc.kept)) {
+				t.Errorf("the cuts revoke %d keys and the drops hold the cut key = %v and the kept key = %v, want %d cuts, 1 each in the head's order, without the cut key and with the kept one",
+					len(got), slices.Contains(held, tc.cut), slices.Contains(held, tc.kept), len(want))
+			}
+		})
+	}
+}
+
+func TestTheDropsRecordTheLostDevicesAgentsApartFromTheCutOfItsKey(t *testing.T) {
+	t.Parallel()
+	a := newAppRecovery(t, withoutTheMac, withTheAgent(t, "bot"))
+	doc := a.dropsWait(t)
+	d, _ := a.recordedDrops(t)
+	head := a.head(t)
+	bot, _ := head.Agents.Get("bot")
+	phone := adminKeyLine(t, head, "phone")
+	var got [][]string
+	for _, id := range d.Records {
+		e, err := keys.RecoveryEntry(a.paths.Owner, id, keys.RecordEntry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, recordAdds(t, e.GetObject()))
+	}
+	want := [][]string{{bot.Key}, {phone}}
+	if !slices.EqualFunc(got, want, slices.Equal) || !slices.Equal(doc.Drops.Records, d.Records) {
+		t.Errorf("the drops record %d records, which the document lists as %v, naming %d keys in all, want the agent's record and then the phone's cut", len(got), doc.Drops.Records, len(slices.Concat(got...)))
+	}
+}
+
+func TestTheDropsOfTwoLostDevicesDropWhatTheTerminalsRecoveryDrops(t *testing.T) {
+	t.Parallel()
+	laptop, laptopRead, slate, glass := newKeyLine(t), newKeyLine(t), newKeyLine(t), newKeyLine(t)
+	keeper := policydoc.Entry[policydoc.Agent]{Name: "keeper", Value: policydoc.Agent{Key: newKeyLine(t)}}
+	bot := policydoc.Entry[policydoc.Agent]{Name: "bot", Value: policydoc.Agent{Key: newKeyLine(t)}}
+	delegation := func(expires int64, name string, agents ...string) policydoc.Entry[policydoc.Delegation] {
+		return policydoc.Entry[policydoc.Delegation]{Name: name, Value: policydoc.Delegation{Keys: policydoc.NewList(newKeyLine(t)), Quorum: 1, Expires: expires,
+			Scope: policydoc.Scope{Hosts: policydoc.NewList("*"), Kinds: policydoc.NewList("cert"), Agents: policydoc.NewList(agents...)}}}
+	}
+	world := func(laptopFirst bool) *recoveryWorld {
+		r := newRecovery(t)
+		r.old.nextPolicy(t, func(d *policydoc.Doc) { d.Agents = entries(t, keeper) }, true)
+		r.old.phonePublishes(t, func(d *policydoc.Doc) {
+			withoutTheMac(d)
+			admin := append(adminKeys(*d), policydoc.AdminKey{Key: slate, Label: "slate", Kind: "software"})
+			if l := (policydoc.AdminKey{Key: laptop, Label: "laptop", Kind: "software"}); laptopFirst {
+				admin = append([]policydoc.AdminKey{l}, admin...)
+			} else {
+				admin = append(admin, l)
+			}
+			d.AdminKeys = policydoc.NewList(admin...)
+			d.ReadKeys = policydoc.NewList(append(readKeysSlice(*d), policydoc.ReadKey{Key: laptopRead, Device: "laptop"})...)
+			d.BreakGlass = policydoc.NewList(glass)
+			d.Agents = entries(t, keeper, bot)
+			d.Roles = entries(t, policydoc.Entry[policydoc.Role]{Name: "deploy", Value: policydoc.Role{Account: "deploy"}})
+			d.Grants = policydoc.NewList(policydoc.Grant{Who: "bot", As: "deploy", On: "*"})
+			d.Delegations = entries(t, delegation(d.Expires, "both", "bot", "keeper"), delegation(d.Expires, "only", "bot"), delegation(d.Expires, "any"))
+		})
+		return r
+	}
+	a := appRecoveryOf(t, world(false))
+	a.lost = []string{"laptop", "phone"}
+	doc := a.dropsWait(t)
+	_, next := a.recordedDrops(t)
+	head := a.head(t)
+	onlyLine := "It also drops the delegation " + canon.Quote([]byte("only")) + " and its keys"
+	delegationLines := func(lines []string) []string {
+		return slices.DeleteFunc(slices.Clone(lines), func(l string) bool { return !strings.HasPrefix(l, "It also drops the delegation ") })
+	}
+	if got := delegationLines(doc.Drops.Lines); len(got) != 1 || !strings.HasPrefix(got[0], onlyLine) {
+		t.Errorf("the app's lines drop the delegations %q, want the delegation only alone", got)
+	}
+	rows := []struct {
+		what       string
+		of         func(policydoc.Doc) []string
+		gone, kept []string
+	}{
+		{"admin keys", labelsOf, []string{"laptop", "phone", "slate"}, nil},
+		{"read keys", readDevicesOf, []string{"laptop", "phone"}, nil},
+		{"break-glass keys", breakGlassLines, []string{glass}, nil},
+		{"agents", agentNamesOf, []string{"bot"}, []string{"keeper"}},
+		{"grants", grantsWhoOf, []string{"bot"}, nil},
+		{"scope entries", scopeEntriesOf, []string{"both/bot", "only/bot"}, []string{"both/keeper"}},
+		{"delegations", delegationNamesOf, []string{"only"}, []string{"any", "both"}},
+	}
+	for _, laptopFirst := range []bool{false, true} {
+		terminal := world(laptopFirst)
+		terminal.answer(slices.Repeat([]string{"y"}, 9)...)
+		if err := terminal.recoverNow(t); err != nil {
+			t.Fatalf("the terminal's recovery with the laptop first = %v: %v", laptopFirst, err)
+		}
+		if got := delegationLines(strings.Split(terminal.out.String(), "\n")); len(got) != 1 || !strings.HasPrefix(got[0], onlyLine) {
+			t.Errorf("with the laptop first = %v, the terminal's confirmation drops the delegations %q, want the delegation only alone", laptopFirst, got)
+		}
+		for _, c := range rows {
+			got := c.of(next)
+			want := slices.DeleteFunc(c.of(terminal.head(t)), func(held string) bool { return !slices.Contains(c.of(head), held) })
+			if !slices.Equal(got, want) || slices.ContainsFunc(c.gone, func(g string) bool { return slices.Contains(got, g) }) ||
+				slices.ContainsFunc(c.kept, func(k string) bool { return !slices.Contains(got, k) }) {
+				t.Errorf("with the laptop first = %v, the drops hold the %s %v and the terminal's recovery %v, want the same ones without %v and with %v", laptopFirst, c.what, got, want, c.gone, c.kept)
+			}
+		}
+	}
+}
+
+func grantsWhoOf(doc policydoc.Doc) []string {
+	var out []string
+	for _, g := range doc.Grants.All() {
+		out = append(out, g.Who)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func scopeEntriesOf(doc policydoc.Doc) []string {
+	var out []string
+	for d := range doc.Delegations.All() {
+		for _, a := range d.Value.Scope.Agents.All() {
+			out = append(out, d.Name+"/"+a)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+func delegationNamesOf(doc policydoc.Doc) []string {
+	var out []string
+	for d := range doc.Delegations.All() {
+		out = append(out, d.Name)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func agentNamesOf(doc policydoc.Doc) []string {
+	var out []string
+	for a := range doc.Agents.All() {
+		out = append(out, a.Name)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func readDevicesOf(doc policydoc.Doc) []string {
+	var out []string
+	for _, r := range readKeysSlice(doc) {
+		out = append(out, r.Device)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func withTheAgent(t *testing.T, name string) func(*policydoc.Doc) {
+	agents, err := policydoc.NewEntries(policydoc.Entry[policydoc.Agent]{Name: name, Value: policydoc.Agent{Key: newKeyLine(t)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return func(d *policydoc.Doc) { d.Agents = agents }
+}
+
+func (a *appRecovery) fileHoldsAgent(t *testing.T, name string) bool {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(a.paths.Owner, policyFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	has, err := policy.AgentNamed(data, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return has
+}
+
+func TestTheReviewOfALostDeviceNeverDropsThisDevicesReadKey(t *testing.T) {
+	t.Parallel()
+	own := lineOf(signertest.OtherPublicKey())
+	a := newAppRecovery(t, withoutTheMac, func(d *policydoc.Doc) {
+		d.ReadKeys = policydoc.NewList(append(readKeysSlice(*d), policydoc.ReadKey{Key: own, Device: "backup-2"})...)
+	})
+	a.dropsWait(t)
+	_, next := a.recordedDrops(t)
+	if !slices.ContainsFunc(readKeysSlice(next), func(r policydoc.ReadKey) bool { return r.Key == own }) {
+		t.Errorf("the drops hold the read keys %v, want this device's own among them", readKeysSlice(next))
+	}
+}
+
+func TestTheYesSignsExactlyTheRecordedBytesWithTheRecoveryKeyAndPostsNothing(t *testing.T) {
+	t.Parallel()
+	a := newAppRecovery(t, withoutTheMac)
+	doc := a.dropsWait(t)
+	d, _ := a.recordedDrops(t)
+	policyBefore, err := keys.RecoveryEntry(a.paths.Owner, d.Hash, keys.PolicyEntry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recordBefore, err := keys.RecoveryEntry(a.paths.Owner, d.Records[0], keys.RecordEntry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.confirm = doc.Drops.Policy
+	asked := a.old.countAsks(t)
+	if err := a.run(t); !errors.Is(err, errAppRecoverNotBuilt) {
+		t.Fatalf("the run with the hash = %v, want the stop that follows the signed drops", err)
+	}
+	if got := asked(); got != 4 {
+		t.Errorf("the run asked the recovery key's passphrase %d times, want 4: its check, its read tokens, the record and the policy", got)
+	}
+	signed, _ := a.recordedDrops(t)
+	if !signed.Signed || signed.Hash != d.Hash || !slices.Equal(signed.Records, d.Records) || !slices.Equal(a.state(t).RecoveryKept, d.Records) {
+		t.Errorf("the record holds %+v and the kept IDs %v, want the drops %+v signed and their records kept", signed, a.state(t).RecoveryKept, d)
+	}
+	for _, c := range []struct {
+		name      string
+		hash      string
+		kind      keys.EntryKind
+		before    *commonv1.Entry
+		namespace string
+	}{{"the policy", d.Hash, keys.PolicyEntry, policyBefore, policydoc.Namespace}, {"the record", d.Records[0], keys.RecordEntry, recordBefore, bundle.NamespaceRevokeOwner}} {
+		after, err := keys.RecoveryEntry(a.paths.Owner, c.hash, c.kind)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(after.GetObject()) != string(c.before.GetObject()) || len(after.GetSigs()) != 1 {
+			t.Errorf("%s holds %d signatures over %d bytes, want 1 over the %d bytes that were recorded", c.name, len(after.GetSigs()), len(after.GetObject()), len(c.before.GetObject()))
+			continue
+		}
+		if _, err := sshsig.Verify([]ssh.PublicKey{a.old.backupPub}, c.namespace, after.GetObject(), after.GetSigs()[0]); err != nil {
+			t.Errorf("the signature over %s does not verify under the recovery key: %v", c.name, err)
+		}
+	}
+	if len(a.old.co.posted) != 0 || len(a.old.co.requests) != 1 {
+		t.Errorf("the service took %d records and %d policies, want no record and the account's first policy alone", len(a.old.co.posted), len(a.old.co.requests))
+	}
+	a.confirm = ""
+	if err := a.run(t); !errors.Is(err, errAppRecoverNotBuilt) {
+		t.Errorf("the rerun of the signed drops = %v, want the stop that follows them", err)
+	}
+}
+
+func TestTheYesTakesTheAgentThatTheDropsDropOutOfPolicyYaml(t *testing.T) {
+	t.Parallel()
+	a := newAppRecovery(t, withoutTheMac, withTheAgent(t, "bot"))
+	doc := a.dropsWait(t)
+	if !slices.ContainsFunc(doc.Drops.Lines, func(l string) bool { return strings.Contains(l, `key of the agent "bot"`) }) {
+		t.Errorf("the lines are %q, want the drop of the agent bot among them", doc.Drops.Lines)
+	}
+	_, next := a.recordedDrops(t)
+	if next.Agents.Len() != 0 {
+		t.Errorf("the drops hold %d agents, want none", next.Agents.Len())
+	}
+	if !a.fileHoldsAgent(t, "bot") {
+		t.Fatal("policy.yaml lacks the agent before the yes, want the head's own file")
+	}
+	a.confirm = doc.Drops.Policy
+	if err := a.run(t); !errors.Is(err, errAppRecoverNotBuilt) {
+		t.Fatalf("the yes = %v, want the stop that follows the signed drops", err)
+	}
+	if a.fileHoldsAgent(t, "bot") {
+		t.Error("policy.yaml still holds the agent after the yes, want it taken out with the drops")
+	}
+}
+
+func TestARerunOfSignedDropsTakesTheAgentOutThatAFailedPolicyYamlEditLeft(t *testing.T) {
+	t.Parallel()
+	a := newAppRecovery(t, withoutTheMac, withTheAgent(t, "bot"))
+	a.confirm = a.dropsWait(t).Drops.Policy
+	file := filepath.Join(a.paths.Owner, policyFile)
+	data, err := os.ReadFile(file) //nolint:gosec // G304: a file of the test world
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(file, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.run(t); err == nil || errors.Is(err, errAppRecoverNotBuilt) || errors.Is(err, machine.ErrSetupWaiting) {
+		t.Fatalf("the yes = %v, want the failure to edit policy.yaml", err)
+	}
+	if signed, _ := a.recordedDrops(t); !signed.Signed {
+		t.Fatal("the drops are not signed after the failed edit, want the signatures saved before it")
+	}
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, data, 0o600); err != nil { //nolint:gosec // G703: a file of the test world
+		t.Fatal(err)
+	}
+	if err := a.run(t); !errors.Is(err, errAppRecoverNotBuilt) {
+		t.Fatalf("the rerun = %v, want the stop that follows the signed drops", err)
+	}
+	if a.fileHoldsAgent(t, "bot") {
+		t.Error("policy.yaml still holds the agent after the rerun, want it taken out with the drops")
+	}
+}
+
+func TestAYesThatIsNotTheRecordedDropsOnTheirHeadSignsNothingAndBuildsOrPrintsAgain(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name  string
+		life  time.Duration
+		after func(t *testing.T, a *appRecovery)
+		same  bool
+	}{
+		{name: "the head moved", after: func(t *testing.T, a *appRecovery) { a.old.phonePublishes(t, expiresUp) }},
+		{name: "the drops expired", life: 24 * time.Hour, after: func(_ *testing.T, a *appRecovery) {
+			a.admin.Now = func() time.Time { return time.Now().Add(25 * time.Hour) }
+			a.old.co.now = a.admin.Now
+		}},
+		{name: "another hash than the recorded", same: true, after: func(_ *testing.T, a *appRecovery) {
+			a.confirm = "sha256:" + strings.Repeat("0", 64)
+		}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			a := newAppRecovery(t, withoutTheMac)
+			a.life = tc.life
+			shown := a.dropsWait(t).Drops.Policy
+			a.confirm = shown
+			tc.after(t, a)
+			asked := a.old.countAsks(t)
+			got := a.dropsWait(t).Drops.Policy
+			if (got == shown) != tc.same {
+				t.Errorf("the run printed the drops %s after being shown %s, want the same ones: %v", got, shown, tc.same)
+			}
+			if n := asked(); n != 2 {
+				t.Errorf("the run asked the recovery key's passphrase %d times, want 2, because it signed nothing", n)
+			}
+			a.nothingSigned(t)
+		})
+	}
+}
+
+func TestDropsThatWouldBeBuiltWhileTheStateKeepsIDsStopAtExit1WithNothingBuilt(t *testing.T) {
+	t.Parallel()
+	a := newAppRecovery(t, withoutTheMac)
+	first := a.dropsWait(t)
+	a.confirm = first.Drops.Policy
+	if err := a.run(t); !errors.Is(err, errAppRecoverNotBuilt) {
+		t.Fatalf("the yes = %v, want the stop that follows the signed drops", err)
+	}
+	a.confirm = ""
+	a.old.phonePublishes(t, expiresUp)
+	a.stdout.Reset()
+	if err := a.run(t); !errors.Is(err, errAppRecoverKept) {
+		t.Fatalf("the run after the head moved = %v, want the stop for the kept IDs", err)
+	}
+	d, _ := a.recordedDrops(t)
+	if a.stdout.Len() != 0 || !d.Signed || d.Hash != first.Drops.Policy || !slices.Equal(a.state(t).RecoveryKept, first.Drops.Records) {
+		t.Errorf("the run printed %q and the state records %+v with the kept IDs %v, want nothing printed and the signed drops %s as they were", a.stdout, d, a.state(t).RecoveryKept, first.Drops.Policy)
+	}
+}
+
+func TestADropsWhoseLostKeySignedAServedRecordStopsAtExit1WithNothingSigned(t *testing.T) {
+	t.Parallel()
+	a := newAppRecovery(t, withoutTheMac)
+	_, msg, err := bundle.NewRevocationDraft(bundle.KindRevokeOwner, bundle.Revocation{
+		Tenant: tenant, Role: "owner", Scope: "tenant", TS: 1, Add: bundle.NewList(bundle.Target{Key: newKeyLine(t)}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig, err := sshsig.Sign(a.old.phone, bundle.NamespaceRevokeOwner, msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.old.co.listed = append(a.old.co.listed, &commonv1.Entry{Object: msg, Sigs: [][]byte{sig}})
+	if err := a.run(t); !errors.Is(err, errAppRecoverCarry) {
+		t.Fatalf("the run = %v, want the stop for the record that the phone signed", err)
+	}
+	if s := a.state(t); a.stdout.Len() != 0 || s.Recovery != nil {
+		t.Errorf("the run printed %q and the state records %+v, want nothing of either", a.stdout, s.Recovery)
+	}
+}
+
+func TestADropsWhoseSigningFailsPartwayRecordsNoSignature(t *testing.T) {
+	t.Parallel()
+	a := newAppRecovery(t, withoutTheMac)
+	a.confirm = a.dropsWait(t).Drops.Policy
+	inner, asks := a.admin.Passphrase, 0
+	a.admin.Passphrase = func(prompt string) ([]byte, error) {
+		if asks++; asks == 4 {
+			return nil, errors.New("cancelled")
+		}
+		return inner(prompt)
+	}
+	if err := a.run(t); err == nil || errors.Is(err, errAppRecoverNotBuilt) || errors.Is(err, machine.ErrSetupWaiting) {
+		t.Fatalf("the run = %v, want the failure to open the key for the policy", err)
+	}
+	a.nothingSigned(t)
+	if kept := a.state(t).RecoveryKept; len(kept) != 0 {
+		t.Errorf("the state keeps the IDs %v, want none, because no record was signed", kept)
+	}
+}

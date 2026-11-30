@@ -15,9 +15,9 @@ import (
 
 const deviceJoinName = "device join record"
 
-// maxDeviceJoinFile caps the read and the write of the join record. Base64 pads the join and each of its 2 signatures
-// alone, so the cap sums their encoded lengths and leaves 4 KiB for the other fields.
-var maxDeviceJoinFile = base64.StdEncoding.EncodedLen(agentdoc.MaxDeviceJoin) + 2*base64.StdEncoding.EncodedLen(commonv1.MaxSigBytes) + 4<<10
+// maxDeviceJoinFile caps the read and the write of the join record. Base64 pads the join, its 2 signatures and the key list's
+// signature each alone, so the cap sums their encoded lengths and leaves 4 KiB for the other fields.
+var maxDeviceJoinFile = base64.StdEncoding.EncodedLen(agentdoc.MaxDeviceJoin) + 3*base64.StdEncoding.EncodedLen(commonv1.MaxSigBytes) + 4<<10
 
 // DeviceJoinRecord is what `init --device-token-file --json` keeps of the new device's join, and a rerun resumes from it.
 // Every run sends the join's bytes and signatures again unchanged, because a join of other bytes cancels the invite, and the
@@ -47,8 +47,11 @@ type DeviceJoinRecord struct {
 	Nonce    []byte `json:"nonce"`
 	// End is the word of the join's end and ForkAt the version at which an off-chain device's chain parts from the owner's. Each
 	// is empty or zero until it is known.
-	End         string `json:"end"`
-	ForkAt      uint64 `json:"fork_at"`
+	End    string `json:"end"`
+	ForkAt uint64 `json:"fork_at"`
+	// KeyListSig is the admin key's signature of the key list that step 7 verified, recorded before it is sent, so that a
+	// rerun at that head sends it again and signs no other.
+	KeyListSig  []byte `json:"keylist_sig"`
 	DoneVersion uint64 `json:"done_version"`
 	DoneHash    string `json:"done_hash"`
 }

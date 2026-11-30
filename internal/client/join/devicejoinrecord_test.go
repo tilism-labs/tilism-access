@@ -22,7 +22,7 @@ func fullDeviceJoinRecord() DeviceJoinRecord {
 		Expires: frozenTS + 3600, AnchorVersion: 7, AnchorHash: recordHeadHash, SignerFollows: true,
 		Join: []byte("the join's bytes"), InviteSig: []byte("the invite key's signature"), AdminSig: []byte("the admin key's signature"),
 		Stood: true, Approver: "laptop", Nonce: bytes.Repeat([]byte{0x5a}, agentdoc.NonceSize), End: "joined",
-		ForkAt: 4, DoneVersion: 8, DoneHash: "sha256:" + strings.Repeat("b", 64),
+		ForkAt: 4, KeyListSig: []byte("the key list's signature"), DoneVersion: 8, DoneHash: "sha256:" + strings.Repeat("b", 64),
 	}
 }
 
@@ -160,7 +160,7 @@ func TestTheDeviceJoinRecordHoldsNoWordOfTheTokenButItsAccountAndID(t *testing.T
 	}
 	slices.Sort(got)
 	want := []string{"admin_sig", "anchor_hash", "anchor_version", "approver", "done_hash", "done_version", "end", "expires", "fork_at",
-		"invite_id", "invite_sig", "join", "label", "nonce", "pin", "signer_follows", "stale", "stood", "tenant", "url", "v"}
+		"invite_id", "invite_sig", "join", "keylist_sig", "label", "nonce", "pin", "signer_follows", "stale", "stood", "tenant", "url", "v"}
 	if !slices.Equal(got, want) {
 		t.Errorf("the keys are %v, want %v", got, want)
 	}

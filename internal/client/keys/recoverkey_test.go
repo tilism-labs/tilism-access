@@ -3,6 +3,7 @@ package keys
 import (
 	"bytes"
 	"context"
+	"crypto/x509"
 	"errors"
 	"os"
 	"path/filepath"
@@ -149,6 +150,37 @@ func TestRecoveryKeyIsHeldAsItsPublicKeyIs(t *testing.T) {
 				t.Errorf("RecoveryKey wrote the owner state directory: %v", err)
 			}
 		})
+	}
+}
+
+func TestAppRecoveryGateOpensTheRecoveryKeyFileForItsKeyAndStopsAfter3WrongPassphrases(t *testing.T) {
+	w := newWorld(t, "", presence)
+	file := backupMedia(t, keyLine(w.recovery.PublicKey()))
+	k, err := w.admin.RecoveryKey(t.Context(), file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := w.admin.AppRecoveryGate(t.Context(), k)
+	if err != nil {
+		t.Fatalf("AppRecoveryGate = %v, want a gate", err)
+	}
+	if got := keyLine(g.PublicKey()); got != k.Pub {
+		t.Errorf("the gate signs as %s, want the key %s that the file records", got, k.Pub)
+	}
+	// A gate with no published policy behind it refuses to register a policy.
+	if err := g.Register(policydoc.Namespace, []byte("a policy")); err != nil {
+		t.Errorf("registering a policy = %v, want the gate's baseline to be a published policy", err)
+	}
+	loads := 0
+	w.admin.load = func(context.Context, signer.Config, signer.Ask) (*gate.Gate, error) {
+		loads++
+		return nil, x509.IncorrectPasswordError
+	}
+	if g, err := w.admin.AppRecoveryGate(t.Context(), k); err == nil || g != nil || !strings.Contains(err.Error(), "wrong 3 times for the key file "+file) {
+		t.Errorf("AppRecoveryGate = %v, %v, want no gate and the passphrase wrong 3 times for %s", g, err, file)
+	}
+	if loads != 3 {
+		t.Errorf("the file was opened %d times, want 3", loads)
 	}
 }
 

@@ -104,7 +104,11 @@ var serviceFaults = []error{
 }
 
 func revokeAdvice(label string) string {
-	return fmt.Sprintf("Run tilism key revoke %s on another of your devices to remove this device's keys, and then a new device invite joins this device again with a new admin key, since the signer of %s keeps the baseline that it took", label, label)
+	return fmt.Sprintf("%s, since the signer of %s keeps the baseline that it took", rejoinAdvice(label), label)
+}
+
+func rejoinAdvice(label string) string {
+	return fmt.Sprintf("Run tilism key revoke %s on another of your devices to remove this device's keys, and then a new device invite joins this device again with a new admin key", label)
 }
 
 // followHead brings the owner's follower to the newest head that the service serves, makes the keys of s follow it, and

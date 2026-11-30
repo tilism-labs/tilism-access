@@ -206,6 +206,17 @@ func (a Admin) AppRecoveryTokens(ctx context.Context, k Key) (*ReadKey, error) {
 	return a.adminReadKey(g), nil
 }
 
+// AppRecoveryGate is the gate of the recovery key k for what 1 opening of its file signs in the app's recovery, and each call
+// asks the passphrase again. Its baseline is a published policy, because otherwise the gate would refuse every policy and
+// record.
+func (a Admin) AppRecoveryGate(ctx context.Context, k Key) (*gate.Gate, error) {
+	g, _, err := a.openRecoveryFile(ctx, k, appRecoveryPrompt)
+	if err != nil {
+		return nil, appRecoveryOpenRefusal(k.Signer.Path, err)
+	}
+	return g.WithBaseline(gate.Baseline{Published: true}), nil
+}
+
 // appRecoveryOpenRefusal is the error of the recovery key file at path when an opening of the app's recovery failed: 3 wrong
 // passphrases say so with the path, and any other error is said as it is.
 func appRecoveryOpenRefusal(path string, err error) error {

@@ -8,11 +8,13 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tilism-access/internal/client/recovery"
 	"github.com/tilism-labs/tilism-access/internal/host/render"
 	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
@@ -325,25 +327,6 @@ func TestKeyRevokeRefusesBeforeAnythingIsSigned(t *testing.T) {
 			w.follow(t)
 			return w
 		}, "backup-1", "so nothing was revoked. A lost recovery key can't sign its own removal"},
-		{"a review that drops the last recovery key left", func(t *testing.T) *world {
-			w := newKeyWorld(t, false, func(d *policydoc.Doc) {
-				admin := adminKeys(*d)
-				for i := range admin {
-					switch admin[i].Label {
-					case "phone":
-						admin[i].Kind = "recovery"
-					case "laptop", "backup-2":
-						admin[i].Kind = "software"
-					}
-				}
-				d.AdminKeys = policydoc.NewList(admin...)
-			})
-			w.phonePublishes(t, func(d *policydoc.Doc) {
-				d.AdminKeys = policydoc.NewList(append(adminKeys(*d), policydoc.AdminKey{Key: keyLineOf(t), Label: "spare", Kind: "recovery"})...)
-			})
-			w.answer("y", "y", "y")
-			return w.world
-		}, "phone", "Keep a recovery key that the review offers to drop"},
 		{"an answer of no, with a threshold that would drop", func(t *testing.T) *world {
 			w := thresholdTwoWorld(t)
 			w.serveKeyLists(t, true, false)
@@ -599,6 +582,55 @@ func TestKeyRevokeLeavesTheAgentOfPolicyYAMLThatHoldsAnotherKey(t *testing.T) {
 	file, err := os.ReadFile(filepath.Join(w.paths.Owner, policyFile))
 	if err != nil || head.Key != w.botLine || string(file) != w.original {
 		t.Errorf("the head's bot has the key of policy.yaml's = %v and policy.yaml is the original = %v (%v), want both", head.Key == w.botLine, string(file) == w.original, err)
+	}
+}
+
+func TestKeyRevokeTellsOfTheDelegationsThatTheFileDropsAndNotOfTheHeadsOwn(t *testing.T) {
+	t.Parallel()
+	onlyKey, goneKey, builderKey := keyLineOf(t), keyLineOf(t), keyLineOf(t)
+	w := newKeyWorld(t, false, func(d *policydoc.Doc) {
+		var held []policydoc.Entry[policydoc.Delegation]
+		for e := range d.Delegations.All() {
+			held = append(held, e)
+		}
+		d.Delegations = entries(t, append(held, policydoc.Entry[policydoc.Delegation]{Name: "only", Value: policydoc.Delegation{
+			Keys: policydoc.NewList(onlyKey), Quorum: 1, Expires: d.Expires,
+			Scope: policydoc.Scope{Hosts: policydoc.NewList("*"), Kinds: policydoc.NewList("cert"), Agents: policydoc.NewList(botName)}}})...)
+	})
+	expires := time.Unix(w.headDoc(t).Expires, 0).UTC().Format(time.RFC3339)
+	delegation := func(id, key, agents string) string {
+		return "  " + id + ":\n    keys: [" + key + "]\n    quorum: 1\n    expires: " + expires + "\n    scope: {hosts: [\"*\"], kinds: [cert], agents: [" + agents + "]}\n"
+	}
+	botEntry := "  " + botName + ": {key: " + w.botLine + "}\n"
+	w.writePolicy(t, strings.Replace(w.original, botEntry, botEntry+"  builder: {key: "+builderKey+"}\n", 1)+
+		delegation("only", onlyKey, botName+", builder")+delegation("gone", goneKey, botName))
+	w.answer("y", "y", "y")
+	if err := w.publisher().RevokeKey(t.Context(), "phone"); err != nil {
+		t.Fatalf("RevokeKey: %v", err)
+	}
+	told := w.out.String()
+	if strings.Contains(told, `drops the delegation "only"`) || !strings.Contains(told, `It also drops the delegation "gone" and its keys`) {
+		t.Errorf("the owner was shown %q, want the delegation gone dropped and the delegation only not", told)
+	}
+	head := w.headDoc(t)
+	if got, want := delegationNamesOf(head), []string{"ci", "only"}; !slices.Equal(got, want) || !slices.Equal(scopeEntriesOf(head), []string{"only/builder"}) {
+		t.Errorf("the head holds the delegations %v with the scope entries %v, want %v with only/builder", got, scopeEntriesOf(head), want)
+	}
+}
+
+func TestKeyRevokeSaysWhichRecoveryKeyOnlyTheLostKeysVersionAddedStays(t *testing.T) {
+	t.Parallel()
+	recoveryKey := keyLineOf(t)
+	w := newKeyWorld(t, false, keyIsRecovery("phone"))
+	w.phonePublishes(t, withARecoveryKey(recoveryKey))
+	w.answer("y", "y")
+	if err := w.publisher().RevokeKey(t.Context(), "phone"); !errors.Is(err, ErrChangeWaits) {
+		t.Fatalf("RevokeKey = %v, want a change that waits", err)
+	}
+	want := "The " + recovery.Key{Kind: recovery.Admin, Line: recoveryKey, Name: "backup-3"}.String() + " stays, because it is a recovery key of the head and no record may revoke it."
+	got := targets(w.postedRevocation(t, 0, bundle.KindRevokeOwner))
+	if told := w.out.String(); !strings.Contains(told, want) || slices.Contains(got, bundle.Target{Key: recoveryKey}) {
+		t.Errorf("the owner was shown %q and the record holds %+v, want the line %q and no revocation of the recovery key", told, got, want)
 	}
 }
 
