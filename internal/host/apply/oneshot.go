@@ -192,7 +192,7 @@ func (p *Pipeline) reverted(ctx context.Context, res revert.Result, err error, v
 func (p *Pipeline) whileRolledBack(ctx context.Context, t Trigger) error {
 	err := p.withdrawn(ctx, t)
 	if merr := p.advanceMark(ctx); merr != nil {
-		return errors.Join(err, merr)
+		return errors.Join(err, p.markFailed(ctx, merr))
 	}
 	var ierr error
 	if t.Inbox != nil {

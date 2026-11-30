@@ -289,6 +289,8 @@ func TestCheckRecoverableFinishesARunThatWasCutShortAndRefusesAnyOtherState(t *t
 	own := State{Keys: []Key{k}, ReadKey: "ssh-ed25519 x", Tenant: recoveredAccount.Tenant, CoordinatorURL: recoveredAccount.URL, CoordinatorPin: recoveredAccount.Pin, Published: true, Head: &Head{Version: 1, Threshold: 1}}
 	cutShort := own
 	cutShort.Published, cutShort.NewAccount, cutShort.Head = false, true, nil
+	appCutShort := cutShort
+	appCutShort.ReadKeyStore = helperReadKeyStore
 	otherAccount := own
 	otherAccount.Tenant = "223e4567-e89b-42d3-a456-426614174000"
 	otherKey := own
@@ -302,6 +304,7 @@ func TestCheckRecoverableFinishesARunThatWasCutShortAndRefusesAnyOtherState(t *t
 		{"no state", State{}, false, nil},
 		{"the state of this account and this key", own, true, nil},
 		{"the state of an owner setup of this account that stopped before its first publish", cutShort, false, errSetupCutShort},
+		{"the state of an owner setup of this account that the app began and stopped before its first publish", appCutShort, false, errSetupCutShort},
 		{"the state of another account", otherAccount, false, errAccountSet},
 		{"the state of another key", otherKey, false, errAccountSet},
 		{"a read key and nothing else", State{ReadKey: "ssh-ed25519 x"}, false, errAccountSet},
@@ -313,6 +316,9 @@ func TestCheckRecoverableFinishesARunThatWasCutShortAndRefusesAnyOtherState(t *t
 				t.Errorf("CheckRecoverable = %v, %v, want %v, %v", done, err, tc.wantDone, tc.wantErr)
 			}
 		})
+	}
+	if resumed, err := cutShort.CheckAppRecoverable(recoveredAccount, backup); resumed || !errors.Is(err, errSetupCutShort) {
+		t.Errorf("CheckAppRecoverable of a cut-short owner setup = %v, %v, want false, %v", resumed, err, errSetupCutShort)
 	}
 }
 

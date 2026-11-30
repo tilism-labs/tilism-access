@@ -75,8 +75,8 @@ func (a Admin) SignKeyList(ctx context.Context, s State, list []byte, except ...
 
 func recoveryKeyName(n, count int) string { return fmt.Sprintf("recovery key %d of %d", n, count) }
 
-// recoveryPassphraseTries is how many answers the passphrase of a recovery key file gets, so that a program that answers for
-// the person and keeps answering wrong is not run for ever.
+// recoveryPassphraseTries is how many answers the passphrase of a recovery key file gets each time that the file is opened, so
+// that a program that answers for the person and keeps answering wrong is not run for ever.
 const recoveryPassphraseTries = 3
 
 var errRecoveryPassphraseWrong = fmt.Errorf("the passphrase was wrong %d times", recoveryPassphraseTries)
@@ -107,13 +107,32 @@ func (a Admin) signKeyList(ctx context.Context, k Key, name string, kl policydoc
 	return armored, nil
 }
 
-// openKeyListSigner opens k to sign the first key list. A recovery key file is asked its passphrase up to [recoveryPassphraseTries]
-// times, and each try opens the file again, so it is held to the key recorded for it each time.
 func (a Admin) openKeyListSigner(ctx context.Context, k Key, name string) (*gate.Gate, ssh.PublicKey, error) {
 	if k.Kind != kindRecovery || k.Signer.Kind != signer.KindFile {
 		return a.open(ctx, k)
 	}
-	prompt := fmt.Sprintf("Enter passphrase for %s (%s): ", name, k.Signer.Path)
+	return a.openRecoveryFile(ctx, k, recoveryPrompt{name: name, retry: "That passphrase does not open " + name + "."})
+}
+
+type recoveryPrompt struct{ name, retry string }
+
+// openRecoveryFile opens k, a recovery key file that state.json or a recovery records. Each try opens the file again, so it is
+// held to the key recorded for it each time.
+func (a Admin) openRecoveryFile(ctx context.Context, k Key, p recoveryPrompt) (*gate.Gate, ssh.PublicKey, error) {
+	var pub ssh.PublicKey
+	g, err := a.askRecoveryPassphrase(ctx, k.Signer.Path, p, func(ask signer.Ask) (*gate.Gate, error) {
+		g, recorded, err := a.openAsking(ctx, k, ask)
+		pub = recorded
+		return g, err
+	})
+	return g, pub, err
+}
+
+// askRecoveryPassphrase asks a recovery key file's passphrase again after a wrong or empty answer, up to [recoveryPassphraseTries]
+// times, and then it is [errRecoveryPassphraseWrong]. Any other error ends the tries, so an askpass program that fails, as one does
+// when the person cancels, is asked once.
+func (a Admin) askRecoveryPassphrase(ctx context.Context, path string, p recoveryPrompt, open func(signer.Ask) (*gate.Gate, error)) (*gate.Gate, error) {
+	prompt := fmt.Sprintf("Enter passphrase for %s (%s): ", p.name, path)
 	reason := ""
 	// An empty answer is a wrong passphrase for a file that has one, and the parser would refuse it with an error of its own,
 	// which would end the tries at the first press of Enter.
@@ -125,13 +144,13 @@ func (a Admin) openKeyListSigner(ctx context.Context, k Key, name string) (*gate
 		return pass, err
 	}
 	for range recoveryPassphraseTries {
-		g, pub, err := a.openAsking(ctx, k, ask)
+		g, err := open(ask)
 		if !errors.Is(err, x509.IncorrectPasswordError) {
-			return g, pub, err
+			return g, err
 		}
-		reason = "That passphrase does not open " + name + ".\n"
+		reason = p.retry + "\n"
 	}
-	return nil, nil, errRecoveryPassphraseWrong
+	return nil, errRecoveryPassphraseWrong
 }
 
 // keyListRefusal is the error for a key that did not sign the first key list. A recovery key whose file is gone or whose

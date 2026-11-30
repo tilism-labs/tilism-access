@@ -99,6 +99,64 @@ func (a Admin) saveAppKeys(ctx context.Context, dir, label string, admin, read s
 	return s, k, err
 }
 
+// AppRecoveryKeys are the 2 keys of a device that the app's form of `tilism init --recover` recovers onto: Admin is the
+// helper of --signer-cmd pinned to the app's key, and Read is the helper of --read-signer-cmd, pinned to the key that it
+// answered.
+type AppRecoveryKeys struct {
+	Admin Key
+	Read  ReadHelper
+}
+
+// PinAppRecoveryKeys pins the helper of flags.SignerCmd to pub and the read key to the first `pub` answer of flags.ReadSignerCmd,
+// and holds the 2 to be 2 keys, before the admin key signs. When resumed, both keys must be the ones that s holds, and the admin
+// key gets no second key check. The only change a rerun may make is the admin key's label, when it answers the `label` wait, and
+// any other admin key or label is [errOtherKey].
+func (a Admin) PinAppRecoveryKeys(ctx context.Context, dir string, flags machine.OwnerKey, pub ssh.PublicKey, s State, resumed bool, waited LabelWaited) (AppRecoveryKeys, error) {
+	a.command = recoverCommand
+	cfg, err := a.pinSignerCmd(flags.SignerCmd, pub)
+	if err != nil {
+		return AppRecoveryKeys{}, err
+	}
+	read, err := a.PinReadHelper(ctx, flags.ReadSignerCmd)
+	if err != nil {
+		return AppRecoveryKeys{}, err
+	}
+	if err := distinctAppKeys(appKeyRoles[:2], []ssh.PublicKey{pub, read.Pub()}); err != nil {
+		return AppRecoveryKeys{}, err
+	}
+	if !resumed {
+		k, err := a.checked(ctx, flags.Label, cfg, keyFileTypes)
+		if err != nil {
+			return AppRecoveryKeys{}, err
+		}
+		return AppRecoveryKeys{Admin: k, Read: read}, nil
+	}
+	k, ok := s.AppKey(flags.Label, pub)
+	answered := !ok
+	if answered {
+		if s, k, ok, err = s.answerLabelWait(flags.Label, pub, waited); err != nil {
+			return AppRecoveryKeys{}, err
+		}
+	}
+	switch {
+	case !ok:
+		return AppRecoveryKeys{}, errOtherKey
+	case !s.holdsReadHelper(read):
+		return AppRecoveryKeys{}, errOtherReadKey
+	}
+	if _, err := a.load(ctx, cfg, nil); err != nil {
+		return AppRecoveryKeys{}, fmt.Errorf("the app's signer helper: %w", err)
+	}
+	// Every later step of the run reads the state from its file, so the new label is saved here, once the helper has answered
+	// to its pin.
+	if answered {
+		if err := Saved(a.Err, Save(dir, s)); err != nil {
+			return AppRecoveryKeys{}, err
+		}
+	}
+	return AppRecoveryKeys{Admin: k, Read: read}, nil
+}
+
 const joinCommand = "tilism init --device-token-file"
 
 // JoinKeys are the 2 keys of a device that joins its owner's account by a device token, pinned before anything is saved.

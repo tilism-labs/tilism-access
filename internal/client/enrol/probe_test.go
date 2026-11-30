@@ -16,11 +16,13 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/client/hosts"
 	"github.com/tilism-labs/tilism-access/internal/client/ownerssh"
-	"github.com/tilism-labs/tilism-access/internal/client/scan"
 	"github.com/tilism-labs/tilism-access/internal/enroltest"
 )
 
-const testTarget = "probe-target"
+const (
+	testHost   = "probe-target"
+	testTarget = "owner@" + testHost
+)
 
 type rig struct {
 	host    *enroltest.Server
@@ -32,7 +34,7 @@ type rig struct {
 func newRig(t *testing.T, withOther bool, config ...string) rig {
 	t.Helper()
 	h := enroltest.NewServer(t, withOther)
-	return rig{host: h, owner: enroltest.NewOwner(t, h, testTarget, config...), scratch: t.TempDir()}
+	return rig{host: h, owner: enroltest.NewOwner(t, h, testHost, config...), scratch: t.TempDir()}
 }
 
 func (r rig) addr() string { return fmt.Sprintf("[127.0.0.1]:%d", r.host.Port) }
@@ -109,7 +111,7 @@ func TestProbeRefusesWhatTheOwnerSshDidNotAuthenticate(t *testing.T) {
 		{
 			name:    "a target that ssh would read as an option",
 			target:  "-oProxyCommand=x",
-			wantErr: scan.ErrBadTarget, noConnection: true,
+			wantErr: ErrBadTarget, noConnection: true,
 		},
 		{
 			name:    "a host that prints more than the cap",

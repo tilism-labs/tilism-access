@@ -122,6 +122,29 @@ func hostDelegation(edit func(d *policydoc.Doc, web1 *policydoc.Delegation)) fun
 	})
 }
 
+// s1Target is the base policy with target as the target of host s1, which has no root account, so that the target's
+// grammar is the only rule the change can break.
+func s1Target(target string) func(*docMaterial) ([]byte, error) {
+	return policy(func(_ *docMaterial, d *policydoc.Doc) error {
+		setTarget(d, "s1", target)
+		return nil
+	})
+}
+
+func addressTargets() func(*docMaterial) ([]byte, error) {
+	return policy(func(_ *docMaterial, d *policydoc.Doc) error {
+		setTarget(d, "s1", "_svc@2001:db8::5")
+		setTarget(d, "s2", "aaraj@192.0.2.11")
+		return nil
+	})
+}
+
+func setTarget(d *policydoc.Doc, name, target string) {
+	h, _ := d.Hosts.Get(name)
+	h.Target = target
+	d.Hosts = put(d.Hosts, name, h)
+}
+
 func policyParse(namespace string, raw []byte) error {
 	if namespace != policydoc.Namespace {
 		return policydoc.ErrNamespace
@@ -183,6 +206,10 @@ func policyFamily() docFamily {
 
 			{id: "policy-refuse-other-namespace", signer: "ed25519", ns: "tlmaccess-grants", reason: "Namespace", build: base},
 			{id: "policy-refuse-bad-tenant", signer: "ed25519", ns: ns, reason: "Name", build: policy(func(_ *docMaterial, d *policydoc.Doc) error { d.Tenant = "a1.example.test"; return nil })},
+			{id: "policy-accept-target-address", signer: "ed25519", ns: ns, build: addressTargets()},
+			{id: "policy-refuse-target-bracketed-address", signer: "ed25519", ns: ns, reason: "Name", build: s1Target("aaraj@[2001:db8::10]")},
+			{id: "policy-refuse-target-zone", signer: "ed25519", ns: ns, reason: "Name", build: s1Target("aaraj@fe80::1%eth0")},
+			{id: "policy-refuse-target-port", signer: "ed25519", ns: ns, reason: "Name", build: s1Target("aaraj@s1.example.test:2222")},
 			{id: "policy-refuse-admin-key-twice", signer: "ed25519", ns: ns, reason: "Key", build: policy(func(m *docMaterial, d *policydoc.Doc) error {
 				d.AdminKeys = policydoc.NewList(
 					policydoc.AdminKey{Key: m.key("ed25519"), Label: "laptop", Kind: "se"},

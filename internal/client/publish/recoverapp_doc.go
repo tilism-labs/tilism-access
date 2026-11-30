@@ -62,23 +62,30 @@ var errAppRecoverSKKey = machine.Usage("the recovery key is a security key's han
 
 var errAppRecoverFile = machine.Usage("the file of --key and its public file, which is the file with .pub added, are not a recovery key file that tilism reads, 1 key line beside an encrypted key. Run tilism help init for the forms")
 
+// appRecoverFiles is what step 1 read of the files that the flags name. The run never reads the files for them again, so that
+// a file swapped between 2 reads can't change the key that is pinned or reach the path of a security key's handle.
+type appRecoverFiles struct {
+	pub      ssh.PublicKey
+	recovery keys.RecoveryFile
+}
+
 // checkAppRecoverFlags is step 1's check of the flags that need a file: LABEL, the `--pub` key line, and FILE as a recovery
 // key and not a security key's handle. The setup runs it before it asks a passphrase or runs a helper. Every refusal exits
 // 2, and none repeats a value of the flags.
-func checkAppRecoverFlags(in machine.SetupInput) error {
+func checkAppRecoverFlags(in machine.SetupInput) (appRecoverFiles, error) {
 	if !keys.LabelAllowed(in.Owner.Label) {
-		return machine.Usage("--label is not a name that a key may have, which starts with a lower-case letter or _, has up to 32 letters, digits, - and _, and is not the name of a recovery key")
+		return appRecoverFiles{}, machine.Usage("--label is not a name that a key may have, which starts with a lower-case letter or _, has up to 32 letters, digits, - and _, and is not the name of a recovery key")
 	}
 	pub, err := keys.ReadPublicKeyFile(in.Owner.Pub)
 	if err != nil || pub.Type() != ssh.KeyAlgoECDSA256 {
-		return machine.Usage("the file of --pub does not hold 1 ecdsa-sha2-nistp256 public key line, which is the key of an app's signer")
+		return appRecoverFiles{}, machine.Usage("the file of --pub does not hold 1 ecdsa-sha2-nistp256 public key line, which is the key of an app's signer")
 	}
 	recovery, err := keys.ReadRecoveryFile(in.RecoverKey)
 	switch {
 	case recovery.Kind == signer.KindSK:
-		return errAppRecoverSKKey
+		return appRecoverFiles{}, errAppRecoverSKKey
 	case err != nil:
-		return errAppRecoverFile
+		return appRecoverFiles{}, errAppRecoverFile
 	}
-	return nil
+	return appRecoverFiles{pub: pub, recovery: recovery}, nil
 }

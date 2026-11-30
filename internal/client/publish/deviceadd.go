@@ -1061,9 +1061,16 @@ func (r *Approval) publishDeviceFor(ctx context.Context, m join.Matched, rec pub
 
 // deviceOf is the keys that m's join gave its device, which are the 1 source of the keys that a device's publish carries.
 func deviceOf(m join.Matched) policy.Device {
+	return deviceNamed(m.Label(), keyLine(m.Key()), m.Kind(), m.ReadKey(), m.SealKey())
+}
+
+// deviceNamed forms the device for both the inviting side's publish ([deviceOf]) and the new device's walk
+// ([deviceOfJoin]), because the walk looks for exactly the device that the publish adds, so a difference would leave the
+// walk at `publish` for good.
+func deviceNamed(label, key, kind, readKey, sealKey string) policy.Device {
 	return policy.Device{
-		Admin: policydoc.AdminKey{Key: keyLine(m.Key()), Label: m.Label(), Kind: m.Kind()},
-		Read:  policydoc.ReadKey{Key: m.ReadKey(), Device: m.Label(), SealKey: m.SealKey()},
+		Admin: policydoc.AdminKey{Key: key, Label: label, Kind: kind},
+		Read:  policydoc.ReadKey{Key: readKey, Device: label, SealKey: sealKey},
 	}
 }
 

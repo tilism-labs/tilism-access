@@ -14,6 +14,7 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/host/generation"
 	"github.com/tilism-labs/tilism-access/internal/host/spool/wire"
+	"github.com/tilism-labs/tilism-access/internal/host/state"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 )
 
@@ -240,13 +241,43 @@ func TestARolledBackHostWhoseTimeMarkFailsLeavesItsInbox(t *testing.T) {
 	b := newInbox(t)
 	b.put(wire.KindRevocation, r.record(bundle.KindRevokeOwner, bundle.Revocation{TS: 1, Add: bundle.NewList(bundle.Target{Key: line(signer(t, "revoked").PublicKey())})}, r.admin))
 	r.clock = r.clock.Add(time.Hour)
-	r.writeFail = func(path string) error {
-		if filepath.Base(path) == "mark.json" {
-			return errFailed
-		}
-		return nil
-	}
+	r.failMarkWrites()
 	if _, _, err := r.walk(b); !errors.Is(err, errFailed) || len(b.left()) != 1 {
 		t.Errorf("the run: %v, inbox %v; want the mark's failure and the record left in the inbox", err, b.left())
+	}
+}
+
+func TestARolledBackHostWhoseTimeMarkCannotBeWrittenStillEndsARevokedSession(t *testing.T) {
+	r := newRig(t)
+	r.enrol()
+	_, _, err := r.apply(Options{}, r.docs().first)
+	must(t, err)
+	_, err = r.pipeline().Run(t.Context(), Trigger{RollBack: true}, nil)
+	must(t, err)
+	r.login = signer(t, "revoked").PublicKey()
+	r.keep(bundle.Revocation{TS: 1, Add: bundle.NewList(bundle.Target{Key: line(r.login)})}, r.admin)
+	r.clock = r.clock.Add(time.Hour)
+	r.failMarkWrites()
+	rep, err := r.pipeline().Run(t.Context(), Trigger{}, nil)
+	if !errors.Is(err, errFailed) || rep.Ended != 1 || !slices.ContainsFunc(rep.Dangers, func(d string) bool { return strings.Contains(d, "time mark could not be set") }) {
+		t.Errorf("the run: %v, %d sessions ended, dangers %q; want the mark's failure, the revoked session ended and a line that the run went no further",
+			err, rep.Ended, rep.Dangers)
+	}
+}
+
+func TestAHostWhoseRollbackMarkerIsDamagedStillEndsARevokedSession(t *testing.T) {
+	r := newRig(t)
+	r.enrol()
+	_, _, err := r.apply(Options{}, r.docs().first)
+	must(t, err)
+	_, err = r.pipeline().Run(t.Context(), Trigger{RollBack: true}, nil)
+	must(t, err)
+	must(t, os.Chmod(filepath.Join(r.stateDir, "rolled-back.json"), 0o666)) //nolint:gosec // G302: damage, a file that anyone can replace
+	r.login = signer(t, "revoked").PublicKey()
+	r.keep(bundle.Revocation{TS: 1, Add: bundle.NewList(bundle.Target{Key: line(r.login)})}, r.admin)
+	rep, err := r.pipeline().Run(t.Context(), Trigger{}, nil)
+	if !errors.Is(err, state.ErrDamaged) || rep.Ended != 1 || !slices.ContainsFunc(rep.Dangers, func(d string) bool { return strings.Contains(d, "rollback marker cannot be read") }) {
+		t.Errorf("the run: %v, %d sessions ended, dangers %q; want the marker's damage, the revoked session ended and a line that the run went no further",
+			err, rep.Ended, rep.Dangers)
 	}
 }

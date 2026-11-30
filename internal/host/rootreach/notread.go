@@ -26,6 +26,9 @@ var NotRead = []string{
 	"A here-string given to a shell (`sh <<< 'cmd'`) is not read as commands, so what it runs is not judged.",
 	"A command substitution that holds a quoted parenthesis, or a backquote inside another, is not read to its end, so a" +
 		" command after that point is not judged.",
+	"A command inside a parameter expansion `${...}`, such as `${DEST:-$(cmd)}` or `${x:+$(cmd)}`, is not read, so what it" +
+		" runs is not judged.",
+	"A command inside `$((...))`, such as `$(( $(cmd) ))`, is not read, so what it runs is not judged.",
 	"The directory that `env -C DIR` changes to is not followed, so a relative path after it is judged from the wrong" +
 		" directory.",
 	"A `cd` with no directory, `cd -` and `popd` are not followed, so a relative path after one is judged from the" +

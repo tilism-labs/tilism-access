@@ -87,6 +87,10 @@ func (p *Pipeline) inputOf(ctx context.Context, doc bundle.Parsed) (render.Input
 	if err != nil {
 		return render.Input{}, err
 	}
+	return p.grantsInput(ctx, g)
+}
+
+func (p *Pipeline) grantsInput(ctx context.Context, g bundle.Grants) (render.Input, error) {
 	in, err := p.facts(ctx, g)
 	if err != nil {
 		return render.Input{}, err

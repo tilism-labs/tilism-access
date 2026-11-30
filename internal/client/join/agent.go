@@ -1,6 +1,7 @@
 package join
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -201,13 +202,19 @@ func (j *joiner) wait(ctx context.Context) (Result, error) {
 	return Result{Agent: j.tok.Agent(), Tenant: acct.Tenant, Service: j.service, AnchorVersion: version, AnchorHash: hash}, nil
 }
 
-// PairingLine is the line, with its newline, that shows the pairing code to the person at the machine: the code as its first 4
-// characters, a hyphen and its last 4, and device, the owner device where the owner types it.
+// PairingLine is the line, with its newline, that shows the pairing code to the person at the machine: the code as
+// [FormatCode] shows it, and device, the owner device where the owner types it.
 func PairingLine(code, device string) string {
-	if len(code) == 8 {
-		code = code[:4] + "-" + code[4:]
+	return fmt.Sprintf("Your pairing code is %s. Type it on %s to approve this agent.\n", FormatCode(code), device)
+}
+
+// FormatCode is a pairing code as every joiner shows it: its first 4 characters, a hyphen and its last 4. A code of another
+// length is shown as it is.
+func FormatCode(code string) string {
+	if len(code) != 8 {
+		return code
 	}
-	return fmt.Sprintf("Your pairing code is %s. Type it on %s to approve this agent.\n", code, device)
+	return code[:4] + "-" + code[4:]
 }
 
 type joiner struct {
@@ -311,39 +318,118 @@ func (s *sender) joinInvite(ctx context.Context, entry *commonv1.Entry) (*agentv
 var ErrServedDeviceInvite = errors.New("the coordination service served another invite than the one that this device token names, so nothing was joined. The coordination service is at fault: run the join again later, or make a new device invite on the inviting device")
 
 // DeviceCalls is the new device's calls to the AgentService under its device token's invite key, with the agent's retries
-// and bounds. It never signs or makes a join, which the caller records first so that every run sends the same bytes.
+// and bounds, and its wait ([DeviceCalls.Wait]). It never signs or makes a join, which the caller records first so that
+// every run sends the same bytes.
 type DeviceCalls struct {
 	sender
 	tok DeviceToken
+	now func() time.Time
 }
 
-// NewDeviceCalls returns the calls of tok's invite key at tok's account, dated by now. It keeps a copy of tok, so the
-// caller's [DeviceToken.Forget] clears its secret too.
-func NewDeviceCalls(tok DeviceToken, now func() time.Time) (*DeviceCalls, error) {
-	s, err := newSender(tok.tokenBody, now, nil, bounds{})
+// NewDeviceCalls dates its tokens and the wait by now, and pause, time itself when nil, is the wait between 2 reads. A copy
+// of tok is kept, so the caller's [DeviceToken.Forget] clears its secret too.
+func NewDeviceCalls(tok DeviceToken, now func() time.Time, pause func(ctx context.Context, d time.Duration) error) (*DeviceCalls, error) {
+	s, err := newSender(tok.tokenBody, now, pause, bounds{})
 	if err != nil {
 		return nil, err
 	}
-	return &DeviceCalls{sender: s, tok: tok}, nil
+	return &DeviceCalls{sender: s, tok: tok, now: now}, nil
 }
 
-// ReadInvite is 1 read of GetInvite: the served invite, held to the token by [DeviceToken.ServedInvite] before anything of
-// it is read, and its state. A refused invite key is INVITE_STATE_EXPIRED with no invite, and an invite that the token
-// refuses is [ErrServedDeviceInvite].
+// ReadInvite is 1 read of GetInvite: the served invite, held to the token before anything of it is read
+// ([DeviceCalls.readServed]), and its state. A refused invite key is INVITE_STATE_EXPIRED with no invite, and an invite that
+// the token refuses is [ErrServedDeviceInvite].
 func (c *DeviceCalls) ReadInvite(ctx context.Context) (agentdoc.DeviceInvite, ownerv1.InviteState, error) {
-	resp, err := c.getInvite(ctx)
+	resp, inv, err := c.readServed(ctx)
 	switch {
 	case coordinator.Unauthenticated(err):
 		return agentdoc.DeviceInvite{}, ownerv1.InviteState_INVITE_STATE_EXPIRED, nil
+	case errors.Is(err, ErrServedDeviceInvite):
+		return agentdoc.DeviceInvite{}, 0, err
 	case err != nil:
 		return agentdoc.DeviceInvite{}, 0, fmt.Errorf("the invite could not be read, so nothing was joined: %w", err)
 	}
-	inv, err := c.tok.ServedInvite(resp.GetInvite().GetPayload())
-	if err != nil {
-		return agentdoc.DeviceInvite{}, 0, fmt.Errorf("%w: %w", ErrServedDeviceInvite, err)
-	}
 	doc, _ := inv.DeviceInvite()
 	return doc, resp.GetState(), nil
+}
+
+// DeviceWait is how [DeviceCalls.Wait] ended. State is INVITE_STATE_APPROVED, INVITE_STATE_CANCELLED or INVITE_STATE_EXPIRED
+// for an invite that left the waiting states, Device and Nonce are the reveal taken, and Refused is a first reveal that failed
+// its commitment. At most 1 of State, Device and Refused is set.
+type DeviceWait struct {
+	State   ownerv1.InviteState
+	Device  string
+	Nonce   []byte
+	Refused error
+}
+
+// Wait reads GetInvite every 5 s and starts no read at or after until, so a later reveal is never taken. With reveal set it
+// ends at the first answer that holds a reveal, and a run that took one passes reveal false so it never takes another. A read
+// that fails ends the wait with its error.
+func (c *DeviceCalls) Wait(ctx context.Context, until time.Time, reveal bool) (DeviceWait, error) {
+	for first := true; c.stateCalls < c.bounds.maxStateCalls; first = false {
+		left := until.Sub(c.now())
+		if left <= 0 {
+			break
+		}
+		if !first {
+			if err := c.sleep(ctx, min(pollEvery, left)); err != nil {
+				return DeviceWait{}, err
+			}
+			if !c.now().Before(until) {
+				break
+			}
+		}
+		w, done, err := c.readWait(ctx, reveal)
+		if err != nil || done {
+			return w, err
+		}
+	}
+	return DeviceWait{}, nil
+}
+
+func (c *DeviceCalls) readWait(ctx context.Context, reveal bool) (w DeviceWait, done bool, err error) {
+	resp, inv, err := c.readServed(ctx)
+	switch {
+	case coordinator.Unauthenticated(err):
+		return DeviceWait{State: ownerv1.InviteState_INVITE_STATE_EXPIRED}, true, nil
+	case errors.Is(err, ErrServedDeviceInvite):
+		return DeviceWait{}, false, err
+	case err != nil:
+		return DeviceWait{}, false, fmt.Errorf("the invite could not be read while this device waited: %w", err)
+	}
+	//nolint:exhaustive // OPEN and JOINED are the states in which a join waits, and the wire's check refuses UNSPECIFIED
+	switch state := resp.GetState(); state {
+	case ownerv1.InviteState_INVITE_STATE_APPROVED, ownerv1.InviteState_INVITE_STATE_CANCELLED, ownerv1.InviteState_INVITE_STATE_EXPIRED:
+		return DeviceWait{State: state}, true, nil
+	}
+	if !reveal {
+		return DeviceWait{}, false, nil
+	}
+	taken, err := firstReveal(inv, resp.GetReveals())
+	switch {
+	case err != nil:
+		//nolint:nilerr // a reveal that misses its commit is the end reveal-refused, which the wait reports as its result, not a failed read
+		return DeviceWait{Refused: err}, true, nil
+	case taken == nil:
+		return DeviceWait{}, false, nil
+	}
+	return DeviceWait{Device: taken.GetDevice(), Nonce: bytes.Clone(taken.GetReveal())}, true, nil
+}
+
+// readServed is 1 read of GetInvite whose invite is held to the token by [DeviceToken.ServedInvite] before anything of the
+// answer is read. A refused invite is [ErrServedDeviceInvite], and a failed read is the call's error, unwrapped, so the
+// caller tells a refused invite key ([coordinator.Unauthenticated]) apart.
+func (c *DeviceCalls) readServed(ctx context.Context) (*agentv1.GetInviteResponse, agentdoc.TokenInvite, error) {
+	resp, err := c.getInvite(ctx)
+	if err != nil {
+		return nil, agentdoc.TokenInvite{}, err
+	}
+	inv, err := c.tok.ServedInvite(resp.GetInvite().GetPayload())
+	if err != nil {
+		return nil, agentdoc.TokenInvite{}, fmt.Errorf("%w: %w", ErrServedDeviceInvite, err)
+	}
+	return resp, inv, nil
 }
 
 // SendJoin sends entry, the join that the caller recorded, until it stands. A REFUSAL_WINDOW is settled by a read of the
@@ -422,8 +508,9 @@ func (j *joiner) await(ctx context.Context) error {
 	return ErrNotDecided
 }
 
-// takeReveal authenticates the first served invite by [agentdoc.TokenAgentInvite] and keeps it for every later answer; a refused one is [ErrServedInvite]. Until a reveal is taken, the first reveal is
-// checked against its commitment, and one that fails is [ErrBadReveal], which ends the run with no code. Every reveal after the taken one is ignored.
+// takeReveal authenticates the first served invite by [agentdoc.TokenAgentInvite] and keeps it for every later answer; a
+// refused one is [ErrServedInvite]. Until a reveal is taken, the first reveal is checked ([firstReveal]), and one that fails
+// is [ErrBadReveal], which ends the run with no code. Every reveal after the taken one is ignored.
 func (j *joiner) takeReveal(resp *agentv1.GetInviteResponse) error {
 	if !j.checked {
 		acct := j.tok.Account()
@@ -437,13 +524,15 @@ func (j *joiner) takeReveal(resp *agentv1.GetInviteResponse) error {
 		}
 		j.invite, j.checked = inv, true
 	}
-	reveals := resp.GetReveals()
-	if j.shown || len(reveals) == 0 {
+	if j.shown {
 		return nil
 	}
-	first := reveals[0]
-	if err := j.invite.CheckReveal(first.GetDevice(), first.GetReveal()); err != nil {
+	first, err := firstReveal(j.invite, resp.GetReveals())
+	switch {
+	case err != nil:
 		return fmt.Errorf("%w: %w. Ask your owner for a new token", ErrBadReveal, err)
+	case first == nil:
+		return nil
 	}
 	code, err := agentdoc.InviteCode(j.tok.Account().Tenant, j.tok.InviteID(), first.GetDevice(), j.agentKey, first.GetReveal())
 	if err != nil {
@@ -454,6 +543,20 @@ func (j *joiner) takeReveal(resp *agentv1.GetInviteResponse) error {
 		return fmt.Errorf("the pairing code could not be shown: %w", err)
 	}
 	return nil
+}
+
+// firstReveal is the first of reveals, in the service's order, once [agentdoc.TokenInvite.CheckReveal] has held it to inv's
+// commitment, and nil when there are none. No reveal after a failing first one is looked at, so a service can't have a joiner
+// try its reveals in turn.
+func firstReveal(inv agentdoc.TokenInvite, reveals []*ownerv1.InviteReveal) (*ownerv1.InviteReveal, error) {
+	if len(reveals) == 0 {
+		return nil, nil
+	}
+	first := reveals[0]
+	if err := inv.CheckReveal(first.GetDevice(), first.GetReveal()); err != nil {
+		return nil, err
+	}
+	return first, nil
 }
 
 func interrupted(err error) error { return fmt.Errorf("%w: %w", ErrWaitInterrupted, err) }

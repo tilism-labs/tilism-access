@@ -26,6 +26,10 @@ const helperArg = "-publish.signertest-helper"
 
 const helperSettingsFile = "signertest.json"
 
+const helperKeyEnv = "TILISM_PUBLISH_TEST_HELPER_KEY"
+
+const helperKeyOther = "other"
+
 // askpassScript is the 1 SSH_ASKPASS program of the test process. It answers by the key in KEYFILE.pub and not the path, because
 // a recovery opens the backup key both where the test put it and where it copies it to.
 //
@@ -133,6 +137,9 @@ func serveHelper(dir string, args []string) int {
 	}
 	if i := slices.Index(args, "--"); i >= 0 {
 		args = args[i+1:]
+	}
+	if os.Getenv(helperKeyEnv) == helperKeyOther {
+		return signertest.ServeOther(args, os.Stdin, os.Stdout, os.Stderr)
 	}
 	return signertest.Serve(args, os.Stdin, os.Stdout, os.Stderr)
 }

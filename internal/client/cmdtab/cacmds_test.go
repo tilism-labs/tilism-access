@@ -95,7 +95,7 @@ func TestCAHostSaysWhyTheServerRefusedAndExits1(t *testing.T) {
 			host := enroltest.NewServer(t, false)
 			owner := enroltest.NewOwner(t, host, "web1.test")
 			host.ScriptContaining("tlmaccess-ca --install", enroltest.Reply{Status: tc.status, Stderr: tc.stderr})
-			session, err := enrol.OpenSession(enrol.ProbeConfig{Environ: os.Environ(), Config: owner.Config, Scratch: t.TempDir()}, "web1.test", host.HostKey.PublicKey())
+			session, err := enrol.OpenSession(enrol.ProbeConfig{Environ: os.Environ(), Config: owner.Config, Scratch: t.TempDir()}, "owner@web1.test", host.HostKey.PublicKey())
 			if err != nil {
 				t.Fatal(err)
 			}

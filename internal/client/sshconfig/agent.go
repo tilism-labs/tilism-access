@@ -378,9 +378,9 @@ func renderAgent(in AgentInput, withBlocks []hostLogins, sock string) []byte {
 // its public half, which the login holder answers for, and no block has a ProxyJump.
 func writeAgentOptions(b *strings.Builder, dir, sock, host string, blk agentBlock) {
 	option := func(key, value string) { writeOption(b, key, value) }
-	option("HostName", tokenSafe(blk.at.host))
+	option("HostName", blk.at.host)
 	if !blk.approved {
-		option("User", tokenSafe(blk.account))
+		option("User", blk.account)
 	}
 	option("HostKeyAlias", host)
 	option("HostKeyAlgorithms", "^"+ssh.CertAlgoED25519v01)

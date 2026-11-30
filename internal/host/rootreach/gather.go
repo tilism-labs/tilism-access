@@ -225,12 +225,13 @@ func once[T any](f func(string) T) func(string) T {
 }
 
 // home is the home directory of user: "/" for an account that the host does not have or whose home is not absolute, and
-// a gap when passwd cannot be read.
+// a gap when passwd cannot be read or an entry does not parse. A wrong "/" for root moves where cron and %h units are
+// judged.
 func (e Env) home(ctx context.Context, h *hostState, user string) string {
 	entry, found, err := e.nss().Getent(ctx, "passwd", user)
 	if err == nil && found {
-		_, home, err := nss.ParsePasswd(entry, user)
-		if err == nil && filepath.IsAbs(home) {
+		var home string
+		if _, home, err = nss.ParsePasswd(entry, user); err == nil && filepath.IsAbs(home) {
 			return filepath.Clean(home)
 		}
 	}

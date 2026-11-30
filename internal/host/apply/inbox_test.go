@@ -154,17 +154,19 @@ func TestTheInboxStepAppliesDocumentsAndRendersEveryRecordItKeeps(t *testing.T) 
 	}
 }
 
-func failReadmitWrite(r *rig) {
-	r.reload = errSshd
-	r.writeFail = func(path string) error {
-		if filepath.Base(path) == "readmit.json" {
-			return errFailed
+func failWrite(name string) func(*rig) {
+	return func(r *rig) {
+		r.reload = errSshd
+		r.writeFail = func(path string) error {
+			if filepath.Base(path) == name {
+				return errFailed
+			}
+			return nil
 		}
-		return nil
 	}
 }
 
-func (r *rig) wideningWithRecord(fault func(*rig)) (docs, ssh.PublicKey, Report) {
+func (r *rig) stagedWithRecord(next func(docs) verify.Signed, fault func(*rig)) (docs, ssh.PublicKey, Report) {
 	r.t.Helper()
 	r.enrol()
 	d := r.docs()
@@ -172,7 +174,7 @@ func (r *rig) wideningWithRecord(fault func(*rig)) (docs, ssh.PublicKey, Report)
 	must(r.t, err)
 	revoked := signer(r.t, "revoked").PublicKey()
 	b := newInbox(r.t)
-	b.put(wire.KindGrants, d.wider)
+	b.put(wire.KindGrants, next(d))
 	b.put(wire.KindRevocation, r.record(bundle.KindRevokeOwner, bundle.Revocation{TS: 1, Add: bundle.NewList(bundle.Target{Key: line(revoked)})}, r.admin))
 	fault(r)
 	_, rep, err := r.walk(b)
@@ -193,14 +195,14 @@ func TestRevokeWaitsWhileTheStagedDocumentIsLive(t *testing.T) {
 		live    bool
 		refused bool
 	}{
-		{"a widening whose record fails to write readmit.json", failReadmitWrite, true, true},
+		{"a widening whose record fails to write readmit.json", failWrite("readmit.json"), true, true},
 		{"a widening that fails at its stage", func(r *rig) {
 			r.fail, r.onFail = "staged", func() { r.fail = "" }
 		}, false, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t)
-			d, revoked, rep := r.wideningWithRecord(c.fault)
+			d, revoked, rep := r.stagedWithRecord(wider, c.fault)
 			if r.listed(revoked) == c.live {
 				t.Errorf("run 1: revoked listed %v; want it listed only when no live stage held the render, so %v", r.listed(revoked), !c.live)
 			}
@@ -217,21 +219,87 @@ func TestRevokeWaitsWhileTheStagedDocumentIsLive(t *testing.T) {
 	}
 }
 
-// A rolled-back host never settles, so Revoke does not wait for a settle that will not come: sshd still reads the KRL
-// at each login, so the record is rendered over the live stage.
-func TestRevokeRendersOverALiveStageOnARolledBackHost(t *testing.T) {
-	r := newRig(t)
-	d, revoked, _ := r.wideningWithRecord(failReadmitWrite)
-	if r.listed(revoked) {
-		t.Fatal("run 1 rendered the record; want the live stage to hold it, which is what the rolled-back run must not do")
+func (r *rig) stageLeftLive(next func(docs) verify.Signed, fault func(*rig), applied func(docs) verify.Signed) (docs, ssh.PublicKey) {
+	r.t.Helper()
+	d, revoked, _ := r.stagedWithRecord(next, fault)
+	if r.appliedHash() != hash(applied(d)) {
+		r.t.Fatalf("run 1: applied %s; want %s", r.appliedHash(), hash(applied(d)))
 	}
 	r.writeFail, r.reload = nil, nil
-	r.foreignDropIn()
-	rep, err := r.pipeline().Run(t.Context(), Trigger{RollBack: true}, nil)
-	waited := waitedOn(rep, d)
-	if !errors.Is(err, generation.ErrForeignDropIn) || !r.listed(revoked) || waited {
-		t.Errorf("the rolled-back run: %v, revoked listed %v, dangers %q; want the pending rollback's error, the record rendered and no wait",
-			err, r.listed(revoked), rep.Dangers)
+	return d, revoked
+}
+
+func TestRevokeOnARolledBackHostRendersOnlyALiveDocumentThatTheStateKeeps(t *testing.T) {
+	stage := func(next func(docs) verify.Signed, fault func(*rig), applied func(docs) verify.Signed) func(*rig) (string, ssh.PublicKey) {
+		return func(r *rig) (string, ssh.PublicKey) {
+			d, revoked := r.stageLeftLive(next, fault, applied)
+			return hash(next(d)), revoked
+		}
+	}
+	for _, c := range []struct {
+		name    string
+		host    func(r *rig) (live string, revoked ssh.PublicKey)
+		renders bool
+	}{
+		{"a widening whose record fails to write readmit.json", stage(wider, failWrite("readmit.json"), wider), true},
+		{"a widening whose record fails to write applied.json", stage(wider, failWrite("applied.json"), first), true},
+		{"a narrowing whose record fails to write applied.json", stage(narrower, failWrite("applied.json"), first), true},
+		{"an owner's revert of a widening cut after its swap", func(r *rig) (string, ssh.PublicKey) {
+			r.enrol()
+			d := r.docs()
+			_, _, err := r.apply(Options{}, d.first)
+			must(r.t, err)
+			_, _, err = r.apply(Options{ConfirmWithin: time.Hour}, d.wider)
+			must(r.t, err)
+			rec, _, err := r.pipeline().guard.Read(r.t.Context())
+			must(r.t, err)
+			r.crash = "after-swap"
+			if _, _, err := r.runWith(Trigger{RevertID: rec.ID}, Options{}); !errors.As(err, &errKilled{}) {
+				r.t.Fatalf("the owner's revert: %v; want it killed after its swap", err)
+			}
+			r.crash = ""
+			if r.appliedHash() != hash(d.wider) {
+				r.t.Fatalf("after the cut revert: applied %s; want the widening %s still applied", r.appliedHash(), hash(d.wider))
+			}
+			revoked := signer(r.t, "revoked").PublicKey()
+			r.keep(bundle.Revocation{TS: 1, Add: bundle.NewList(bundle.Target{Key: line(revoked)})}, r.admin)
+			return hash(d.first), revoked
+		}, true},
+		{"a generation of a document that is not applied, staged or confirmed", func(r *rig) (string, ssh.PublicKey) {
+			d, revoked := r.stageLeftLive(wider, failWrite("applied.json"), first)
+			p, ctx := r.pipeline(), r.t.Context()
+			doc, _, err := p.cfg.Store.Applied(ctx)
+			must(r.t, err)
+			in, err := p.inputOf(ctx, doc)
+			must(r.t, err)
+			in.Revoked = bundle.Revoked{}
+			_, err = p.cfg.Publisher.Publish(ctx, "other", hash(d.narrower), in)
+			must(r.t, err)
+			return hash(d.narrower), revoked
+		}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t)
+			want, revoked := c.host(r)
+			before, err := r.gens().Live()
+			must(t, err)
+			if doc, err := r.gens().LiveDocument(); err != nil || doc != want || r.listed(revoked) {
+				t.Fatalf("before the rollback: live document %s (%v), revoked listed %v; want %s live and the record held", doc, err, r.listed(revoked), want)
+			}
+			r.foreignDropIn()
+			rep, err := r.pipeline().Run(t.Context(), Trigger{RollBack: true}, nil)
+			said := func(s string) bool {
+				return slices.ContainsFunc(rep.Dangers, func(l string) bool { return strings.Contains(l, s) })
+			}
+			waited, unkept := said("the revocation records wait"), said("does not render the applied document")
+			name, nerr := r.gens().Live()
+			live, lerr := r.gens().LiveDocument()
+			if !errors.Is(err, generation.ErrForeignDropIn) || r.listed(revoked) != c.renders || waited == c.renders || unkept == c.renders ||
+				nerr != nil || lerr != nil || live != want || (name == before) == c.renders {
+				t.Errorf("the rolled-back run: %v, revoked listed %v, dangers %q, live %s of document %s (%v, %v); want the pending rollback's error, "+
+					"%s still live and the record rendered with it %v", err, r.listed(revoked), rep.Dangers, name, live, nerr, lerr, want, c.renders)
+			}
+		})
 	}
 }
 

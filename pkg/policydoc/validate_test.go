@@ -244,14 +244,10 @@ func TestParseDraftRefusesWhatTheFormatForbids(t *testing.T) {
 		{"a tag in upper case", with(hostWith(func(h *Host) { h.Tags = NewList("Web") })), ErrName, "tag"},
 		{"a port over 65535", with(hostWith(func(h *Host) { h.Port = 65536 })), ErrInvalid, "port"},
 		{"a target that is an option", with(hostWith(func(h *Host) { h.Target = "-n@s1.example.test" })), ErrName, "target"},
-		{"a target over 253 bytes", with(hostWith(func(h *Host) { h.Target = "u@" + strings.Repeat("a", 252) })), ErrName, "target"},
 		{"a host role whose group is not a name", with(hostWith(func(h *Host) {
 			h.Roles = ents(Entry[Role]{Name: "logs", Value: Role{Account: "logs", Groups: NewList("a b")}})
 		})), ErrName, `hosts["s1"].roles["logs"].groups[0]`},
-		{"a target with 2 at signs", with(hostWith(func(h *Host) { h.Target = "a@b@s1.example.test" })), ErrName, "names no user"},
-		{"a target with no at sign", with(hostWith(func(h *Host) { h.Target = "s1.example.test" })), ErrName, "names no user"},
 		{"a root account and no target", with(func(d *Doc) { s2OwnedBy(d, "") }), ErrInvalid, "no target"},
-		{"a root account and a target user that is not an account name", with(func(d *Doc) { s2OwnedBy(d, "Aaraj") }), ErrName, "not an account name"},
 		{"a root account and a target user that is root", with(func(d *Doc) { s2OwnedBy(d, "root") }), ErrInvalid, "root or its root account"},
 		{"a root account and a target user that is a reserved name", with(func(d *Doc) { s2OwnedBy(d, "operator") }), ErrName, "reserved"},
 		{"a root account and a target user that is the root account", with(func(d *Doc) { s2OwnedBy(d, "admin") }), ErrInvalid, "root or its root account"},
@@ -481,24 +477,27 @@ func TestSudoStringsAreNotRead(t *testing.T) {
 	}
 }
 
-func TestTargetUserAndOwnerAccount(t *testing.T) {
+func TestSplitTargetAndOwnerAccount(t *testing.T) {
 	for _, row := range []struct {
 		name        string
 		target      string
 		rootAccount string
-		user        string
+		user, host  string
 		ok          bool
 		owner       string
 	}{
-		{"1 at sign", "aaraj@s2.example.test", "", "aaraj", true, ""},
-		{"no at sign", "s2.example.test", "", "", false, ""},
-		{"2 at signs", "a@b@s2.example.test", "adm", "", false, ""},
-		{"a root account and a user", "aaraj@s2.example.test", "adm", "aaraj", true, "aaraj"},
-		{"a root account and no target", "", "adm", "", false, ""},
+		{"a host name", "aaraj@s2.example.test", "", "aaraj", "s2.example.test", true, ""},
+		{"an address", "_svc@2001:db8::5", "", "_svc", "2001:db8::5", true, ""},
+		{"no at sign", "s2.example.test", "", "", "", false, ""},
+		{"2 at signs", "a@b@s2.example.test", "adm", "", "", false, ""},
+		{"a user that is not an account name", "Aaraj@s2.example.test", "", "", "", false, ""},
+		{"a host name in upper case", "aaraj@S2.example.test", "", "", "", false, ""},
+		{"a root account and a user", "aaraj@s2.example.test", "adm", "aaraj", "s2.example.test", true, "aaraj"},
+		{"a root account and no target", "", "adm", "", "", false, ""},
 	} {
 		t.Run(row.name, func(t *testing.T) {
-			if user, ok := TargetUser(row.target); user != row.user || ok != row.ok {
-				t.Errorf("TargetUser(%q) = %q, %t; want %q, %t", row.target, user, ok, row.user, row.ok)
+			if user, host, ok := SplitTarget(row.target); user != row.user || host != row.host || ok != row.ok {
+				t.Errorf("SplitTarget(%q) = %q, %q, %t; want %q, %q, %t", row.target, user, host, ok, row.user, row.host, row.ok)
 			}
 			if owner := (Host{Target: row.target, RootAccount: row.rootAccount}).OwnerAccount(); owner != row.owner {
 				t.Errorf("OwnerAccount = %q; want %q", owner, row.owner)

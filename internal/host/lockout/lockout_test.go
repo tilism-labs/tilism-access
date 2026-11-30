@@ -96,6 +96,7 @@ func TestCheckRefusesALoginThatSshdOrTheAccountWouldShutOut(t *testing.T) {
 	const directory = "passwd: files sss\ngroup: files\n"
 	owner := Login{Account: "deploy", Owner: true, KeyTypes: []string{loginCertType}, CATypes: []string{ssh.KeyAlgoSKECDSA256}}
 	agent := Login{Account: "deploy"}
+	required := Login{Account: "deploy", Owner: true, Required: true}
 	emergency := func(keyType string) Login { return Login{Account: "deploy", Owner: true, KeyTypes: []string{keyType}} }
 	for _, tc := range []struct {
 		name     string
@@ -164,9 +165,13 @@ func TestCheckRefusesALoginThatSshdOrTheAccountWouldShutOut(t *testing.T) {
 			set: map[string]string{"hostkeyalgorithms": "ssh-ed25519"}},
 		{name: "an sshd -T that fails", entry: deploy, fail: "sshd", want: ErrUnjudged},
 		{name: "a name service that fails", entry: deploy, fail: "getent", want: ErrUnjudged},
-		{name: "an account that the host does not have, which AllowUsers would refuse", set: map[string]string{"allowusers": "aaraj"}},
+		{name: "a root or emergency keys' account that the host does not have", login: required,
+			want: ErrRefused, text: "deploy: the host has no such account, so the owner's keys for it reach nothing; create the account on the host and publish again"},
+		{name: "an admin account that the host does not have, as an approval grant's can be, which a widening applies with", danger: "deploy: the host has no such account"},
+		{name: "an agent's account that the host does not have, which AllowUsers would refuse", login: agent, set: map[string]string{"allowusers": "aaraj"}},
 		{name: "an agent's account that a directory host has no entry for", login: agent, nsswitch: directory, danger: "deploy: getent passwd"},
-		{name: "an owner's account that a directory host has no entry for", nsswitch: directory, want: ErrUnjudged, text: "deploy: getent passwd"},
+		{name: "a root or emergency keys' account that a directory host has no entry for", login: required, nsswitch: directory, want: ErrUnjudged, text: "deploy: getent passwd"},
+		{name: "an admin account that a directory host has no entry for", nsswitch: directory, danger: "the host cannot tell whether it has deploy, "},
 		{name: "an entry that does not parse for another account than the owner's", more: []Login{{Account: "ops"}},
 			entry: deploy + "\nops:*:1001:1001:Ops: CI:/home/ops:/bin/sh", danger: "ops: getent passwd ops: not a passwd entry"},
 		{name: "an owner's name that getent printed twice", more: []Login{{Account: "app"}},
@@ -269,6 +274,66 @@ func TestRevocationsNamesTheAccountsThatSshdCouldNotBeAskedAbout(t *testing.T) {
 	}
 }
 
+func TestRevocationsFlagsAnOwnersWayInThatTheHostLacksOrCannotTellOf(t *testing.T) {
+	const deploy = "deploy:x:1000:1000::/home/deploy:/bin/sh"
+	owner := Login{Account: "deploy", Owner: true}
+	for _, tc := range []struct {
+		name     string
+		logins   []Login
+		entry    string
+		exit     int
+		fail     bool
+		hang     bool
+		nsswitch string
+		danger   string
+	}{
+		{name: "an owner's account that the host lacks", danger: "deploy: the host has no such account, so the owner's keys for it reach nothing; create the account"},
+		{name: "an owner's account that the host has", entry: deploy},
+		{name: "an agent's account that the host lacks", logins: []Login{{Account: "deploy"}}},
+		{name: "an owner's account that a directory host has no entry for, beside one that it printed", logins: []Login{owner, {Account: "ops", Owner: true}},
+			entry: deploy, exit: 2, nsswitch: "passwd: files sss\ngroup: files\n", danger: "the host cannot tell whether it has ops, "},
+		{name: "a name service that fails, which is not an account that the host lacks", fail: true, danger: "the host cannot tell whether it has deploy, "},
+		{name: "a name service that hangs, after sshd -T was asked", hang: true, danger: "the host cannot tell whether it has deploy, "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := host(t)
+			if tc.nsswitch != "" {
+				must(t, os.WriteFile(filepath.Join(root, "etc/nsswitch.conf"), []byte(tc.nsswitch), 0o644)) //nolint:gosec // G306: a test fixture
+			}
+			f := &runnertest.Fake{Script: func(c runner.Cmd) ([]byte, error) {
+				switch {
+				case c.Name == "sshd":
+					return sshdT(nil), c.Ctx.Err()
+				case tc.hang:
+					<-c.Ctx.Done()
+					return nil, c.Ctx.Err()
+				case tc.fail:
+					return nil, runnertest.Exit{Code: 1}
+				case tc.entry == "":
+					return nil, runnertest.Exit{Code: 2}
+				}
+				var status error
+				if tc.exit != 0 {
+					status = runnertest.Exit{Code: tc.exit}
+				}
+				return []byte(tc.entry + "\n"), status
+			}}
+			c := Checker{Run: f, Config: sshdconf.Reader{FS: regfile.FS(root), Main: sshdConfig, DropIn: dropIn}}
+			if tc.hang {
+				c.timeout = 50 * time.Millisecond
+			}
+			logins := tc.logins
+			if logins == nil {
+				logins = []Login{owner}
+			}
+			dangers := c.Revocations(t.Context(), candidate(t), []byte(ownDropIn), logins)
+			if tc.danger == "" && len(dangers) > 0 || tc.danger != "" && (len(dangers) != 1 || !strings.Contains(dangers[0], tc.danger)) {
+				t.Errorf("Revocations = %q; want 1 line that says %q (none for no text)", dangers, tc.danger)
+			}
+		})
+	}
+}
+
 func TestLoginsAreTheAccountsWithALineAndMarkTheOwnersWaysIn(t *testing.T) {
 	accounts, err := bundle.NewEntries(bundle.Entry[bundle.Account]{Name: "ops", Value: bundle.Account{AdminPrincipals: bundle.NewList("adm@s1")}})
 	must(t, err)
@@ -282,11 +347,11 @@ func TestLoginsAreTheAccountsWithALineAndMarkTheOwnersWaysIn(t *testing.T) {
 	}{
 		{"a host with a root account", bundle.Grants{RootAccount: "tlmroot", BreakGlassAccount: "aaraj", BreakGlass: bundle.NewList("ssh-rsa AAAA k"), Accounts: accounts, AdminKeys: adminKeys},
 			[]string{"aaraj", "deploy", "ops", "tlmroot"},
-			[]Login{{Account: "aaraj", Owner: true, KeyTypes: []string{ssh.KeyAlgoRSA}}, {Account: "deploy"},
+			[]Login{{Account: "aaraj", Owner: true, Required: true, KeyTypes: []string{ssh.KeyAlgoRSA}}, {Account: "deploy"},
 				{Account: "ops", Owner: true, KeyTypes: []string{loginCertType}, CATypes: []string{ssh.KeyAlgoSKECDSA256, ssh.KeyAlgoED25519}},
-				{Account: "tlmroot", Owner: true}}},
+				{Account: "tlmroot", Owner: true, Required: true}}},
 		{"a host that logs root in directly and has no emergency keys", bundle.Grants{}, []string{"deploy", "root"},
-			[]Login{{Account: "deploy"}, {Account: "root", Owner: true}}},
+			[]Login{{Account: "deploy"}, {Account: "root", Owner: true, Required: true}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out := render.Output{Files: map[string]render.File{render.DropInFile: line, "keys/empty": {Mode: render.FileMode}}}

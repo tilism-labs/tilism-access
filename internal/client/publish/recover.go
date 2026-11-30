@@ -144,7 +144,7 @@ func (p Publisher) recoverUnderLock(ctx context.Context, in machine.SetupInput, 
 	if err != nil {
 		return recoveryPlan{}, err
 	}
-	if err := forgetStaleRecord(p.Admin.Err, in.Paths, have); err != nil {
+	if err := forgetStaleRecord(p.Admin.Err, in.Paths, &have); err != nil {
 		return recoveryPlan{}, err
 	}
 	// The mode is marked only now, so that a refusal above leaves the mode as it was.
@@ -161,8 +161,8 @@ func (p Publisher) recoverUnderLock(ctx context.Context, in machine.SetupInput, 
 
 // forgetStaleRecord clears the lost-key record of have unless the owner mode is started, because only a recovery that is still
 // running owns a record. The clear is saved before the mode is marked started, so that no crash leaves a started mode with a
-// stale record.
-func forgetStaleRecord(w io.Writer, paths localstate.Paths, have keys.State) error {
+// stale record. have is cleared in place, so that a later save of it by the caller keeps the clear.
+func forgetStaleRecord(w io.Writer, paths localstate.Paths, have *keys.State) error {
 	if len(have.RecoveryLost) == 0 {
 		return nil
 	}
@@ -174,14 +174,18 @@ func forgetStaleRecord(w io.Writer, paths localstate.Paths, have keys.State) err
 		return nil
 	}
 	have.ClearRecoveryLost()
-	return keys.Saved(w, keys.Save(paths.Owner, have))
+	return keys.Saved(w, keys.Save(paths.Owner, *have))
 }
 
 // setUpFromBackup is the first part of a recovery. The state is written in an order that a rerun repairs, and the mode is
 // the caller's.
 func (p Publisher) setUpFromBackup(ctx context.Context, paths localstate.Paths, acct keys.Account, service *svc.Service, key keys.Key, backup ssh.PublicKey) error {
 	a := p.Admin
-	head, err := p.walkFromBackup(ctx, paths, service, acct.Tenant, key, backup)
+	tokens, err := a.BackupTokens(ctx, key)
+	if err != nil {
+		return err
+	}
+	head, err := p.walkFromBackup(ctx, paths, service, acct.Tenant, tokens, backup)
 	if err != nil {
 		return err
 	}
@@ -189,25 +193,41 @@ func (p Publisher) setUpFromBackup(ctx context.Context, paths localstate.Paths, 
 	if err != nil {
 		return err
 	}
-	file, err := policy.Render(head.Doc())
+	file, err := renderRecovered(head)
 	if err != nil {
-		return fmt.Errorf("policy version %d can't be written as policy.yaml, so nothing more was written: %w", head.Doc().Version, err)
+		return err
 	}
 	s, err := a.RecoveredState(ctx, paths.Owner, key, admin, acct, head.Doc())
 	if err != nil {
 		return err
 	}
+	if err := p.saveRecovered(paths, head, file, s); err != nil {
+		return err
+	}
+	say(a.Out, "This device is set up from your backup key %s, at policy version %d.\n", admin.Label, head.Doc().Version)
+	return nil
+}
+
+// renderRecovered is policy.yaml of head, rendered before anything of the state is written.
+func renderRecovered(head policydoc.Parsed) ([]byte, error) {
+	file, err := policy.Render(head.Doc())
+	if err != nil {
+		return nil, fmt.Errorf("policy version %d can't be written as policy.yaml, so nothing more was written: %w", head.Doc().Version, err)
+	}
+	return file, nil
+}
+
+// saveRecovered writes s after the follower's record and any key file of s: first file, the policy.yaml of head
+// ([renderRecovered]), and last state.json, so that a state without its policy.yaml never exists and a rerun finds no state until
+// both are written.
+func (p Publisher) saveRecovered(paths localstate.Paths, head policydoc.Parsed, file []byte, s keys.State) error {
 	if err := localstate.WriteFile(filepath.Join(paths.Owner, policy.FileName), file); err != nil {
 		return err
 	}
 	if err := s.Follow(head.Doc(), head.Bytes()); err != nil {
 		return err
 	}
-	if err := keys.Saved(p.Admin.Err, keys.Save(paths.Owner, s)); err != nil {
-		return err
-	}
-	say(a.Out, "This device is set up from your backup key %s, at policy version %d.\n", admin.Label, head.Doc().Version)
-	return nil
+	return keys.Saved(p.Admin.Err, keys.Save(paths.Owner, s))
 }
 
 // surveyHead is the second part of a recovery, under the owner lock: it has the owner say which device was lost, pins the hosts of the head that the
@@ -246,7 +266,7 @@ func (p Publisher) surveyHead(ctx context.Context, paths localstate.Paths, backu
 	if err != nil {
 		return recoveryPlan{}, err
 	}
-	distrust, err := p.distrustedKeys(ctx, paths, service, s, read, head, backup, lost)
+	distrust, _, err := p.distrustedKeys(ctx, paths, service, s, read, head, backup, lost)
 	if err != nil {
 		return recoveryPlan{}, err
 	}
@@ -267,19 +287,16 @@ func (p Publisher) surveyHead(ctx context.Context, paths localstate.Paths, backu
 	return plan, nil
 }
 
-// chooseLost are the admin keys of doc that the owner says belong to a lost device, each asked with no as the default, because a
-// wrong yes revokes a key that an owner device still uses. A no to every candidate is [errNoLostDevice]. The yes is recorded in
-// s, which the caller saves before the revoke, and a rerun asks nothing.
+// chooseLost are the admin keys of doc, of the [lostCandidates], that the owner says belong to a lost device, each asked with no
+// as the default, because a wrong yes revokes a key that an owner device still uses. A no to every candidate is
+// [errNoLostDevice]. The yes is recorded in s, which the caller saves before the revoke, and a rerun asks nothing.
 func (p Publisher) chooseLost(doc policydoc.Doc, backup policydoc.AdminKey, s *keys.State) ([]policydoc.AdminKey, error) {
 	if len(s.RecoveryLost) > 0 {
 		return recordedLost(doc, *s), nil
 	}
-	var lost, asked []policydoc.AdminKey
-	for _, k := range doc.AdminKeys.All() {
-		if names.SameKey(k.Key, backup.Key) || len(deviceReadKeys(doc, k.Label, s.ReadKey)) == 0 {
-			continue
-		}
-		asked = append(asked, k)
+	asked := lostCandidates(doc, backup.Key, s.ReadKey)
+	var lost []policydoc.AdminKey
+	for _, k := range asked {
 		yes, err := p.Admin.Confirm(bufio.NewReader(p.Admin.In), "Is the device of the admin key "+canon.Quote([]byte(k.Label))+" lost?")
 		if err != nil {
 			return nil, err
@@ -297,6 +314,19 @@ func (p Publisher) chooseLost(doc policydoc.Doc, backup policydoc.AdminKey, s *k
 		}
 	}
 	return lost, nil
+}
+
+// lostCandidates are the admin keys of doc, other than backup, that a read key of doc other than ownRead names as its device,
+// because only a device with a read key can have been used to read. It is the 1 rule of both the terminal's questions and the
+// app's `candidates`.
+func lostCandidates(doc policydoc.Doc, backup, ownRead string) []policydoc.AdminKey {
+	var out []policydoc.AdminKey
+	for _, k := range doc.AdminKeys.All() {
+		if !names.SameKey(k.Key, backup) && len(deviceReadKeys(doc, k.Label, ownRead)) > 0 {
+			out = append(out, k)
+		}
+	}
+	return out
 }
 
 func recordedLost(doc policydoc.Doc, s keys.State) []policydoc.AdminKey {
@@ -318,23 +348,23 @@ func noLostDevice(kept []policydoc.AdminKey) error {
 }
 
 // distrustedKeys is the predicate for the keys that vouch for nothing in this recovery: each lost key and each admin key that
-// only its versions added. It walks once, from the key list that the backup signed to head, fetching no version past head and
-// ending on head's own bytes.
-func (p Publisher) distrustedKeys(ctx context.Context, paths localstate.Paths, service *svc.Service, s keys.State, read *keys.ReadKey, head policydoc.Parsed, backup ssh.PublicKey, lost []policydoc.AdminKey) (func(ssh.PublicKey) bool, error) {
+// only its versions added. It walks once, from the key list that the backup signed to head, fetching no version past head, and
+// returns the history beside the predicate so that a later step reads the same walk.
+func (p Publisher) distrustedKeys(ctx context.Context, paths localstate.Paths, service *svc.Service, s keys.State, read *keys.ReadKey, head policydoc.Parsed, backup ssh.PublicKey, lost []policydoc.AdminKey) (func(ssh.PublicKey) bool, recovery.History, error) {
 	if len(lost) == 0 {
-		return nil, nil
+		return nil, recovery.History{}, nil
 	}
 	v, err := p.verifier(ctx, paths)
 	if err != nil {
-		return nil, err
+		return nil, recovery.History{}, err
 	}
 	lists, err := coordinator.ListKeyLists(ctx, service, s.Tenant, read.Read)
 	if err != nil {
-		return nil, fmt.Errorf("the key lists could not be read, so nothing was pinned or revoked: %w", err)
+		return nil, recovery.History{}, fmt.Errorf("the key lists could not be read, so nothing was pinned or revoked: %w", err)
 	}
 	history, _, err := recovery.Walk(ctx, v, fetcher(service, s.Tenant, read.Read), lists, backup, s.Tenant, &head, p.Admin.Now())
 	if err != nil {
-		return nil, fmt.Errorf("what your lost device changed could not be read, so nothing was pinned or revoked: %w", err)
+		return nil, recovery.History{}, fmt.Errorf("what your lost device changed could not be read, so nothing was pinned or revoked: %w", err)
 	}
 	var lines []string
 	for _, k := range lost {
@@ -345,7 +375,8 @@ func (p Publisher) distrustedKeys(ctx context.Context, paths localstate.Paths, s
 			}
 		}
 	}
-	return distrusting(lines)
+	distrust, err := distrusting(lines)
+	return distrust, history, err
 }
 
 // distrusting is the [pinCall] predicate for the keys of lines, compared by [sshsig.SecretID]. A line that is no key is
@@ -445,13 +476,9 @@ func (p Publisher) recovered(ctx context.Context, in machine.SetupInput) error {
 	return nil
 }
 
-// walkFromBackup walks from the backup key's own key list to the head. The same read key serves the whole walk, so that a
-// security key is touched once.
-func (p Publisher) walkFromBackup(ctx context.Context, paths localstate.Paths, service *svc.Service, tenant string, key keys.Key, backup ssh.PublicKey) (policydoc.Parsed, error) {
-	tokens, err := p.Admin.BackupTokens(ctx, key)
-	if err != nil {
-		return policydoc.Parsed{}, err
-	}
+// walkFromBackup walks from the backup key's own key list to the head, and refuses a key list of another tenant than tenant
+// before the record is written. The same read key serves the whole walk, so that a security key is touched once.
+func (p Publisher) walkFromBackup(ctx context.Context, paths localstate.Paths, service *svc.Service, tenant string, tokens *keys.ReadKey, backup ssh.PublicKey) (policydoc.Parsed, error) {
 	v, err := p.verifier(ctx, paths)
 	if err != nil {
 		return policydoc.Parsed{}, err

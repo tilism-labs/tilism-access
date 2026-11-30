@@ -17,7 +17,6 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/hosts"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/scan"
 	"github.com/tilism-labs/tilism-access/internal/enroltest"
 	"github.com/tilism-labs/tilism-access/internal/hostanchor"
 	"github.com/tilism-labs/tilism-access/internal/release"
@@ -152,6 +151,7 @@ func TestHostAddCases(t *testing.T) {
 		wantUsage string
 		untouched bool
 		want      string
+		noTarget  bool
 	}{
 		{name: "a server that policy.yaml lacks, with --target, which known_hosts vouches for", pin: hosts.PinKnownHosts, want: "web1: {target: " + addTarget + "}",
 			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) { a.vouch(t) }},
@@ -159,6 +159,13 @@ func TestHostAddCases(t *testing.T) {
 			prepare: func(t *testing.T, a *addWorld, h *HostAdd) {
 				a.vouch(t)
 				a.writePolicy(t, namedPolicy)
+				h.Target = ""
+			}},
+		{name: "a server that policy.yaml names with no target, which is reached by its name", pin: hosts.PinKnownHosts, want: "web1: {}", noTarget: true,
+			prepare: func(t *testing.T, a *addWorld, h *HostAdd) {
+				a.vouch(t)
+				enroltest.Write(t, a.owner.Config, strings.Replace(enroltest.Snapshot(a.owner.Config), "Host "+addHost+"\n", "Host "+addHost+" web1\n", 1))
+				a.writePolicy(t, "hosts:\n  web1: {}\nroutine_sync_hours: 24\n")
 				h.Target = ""
 			}},
 		{name: "a policy port, which the owner's own config does not have", pin: hosts.PinKnownHosts, want: addTarget,
@@ -194,9 +201,13 @@ func TestHostAddCases(t *testing.T) {
 			}},
 		{name: "a name that is no host name", wantUsage: "is not a host name", untouched: true, prepare: func(_ *testing.T, _ *addWorld, h *HostAdd) { h.Name = "Web 1" }},
 		{name: "a fingerprint in another spelling", wantUsage: "SHA256", untouched: true, prepare: func(_ *testing.T, _ *addWorld, h *HostAdd) { h.Fingerprint = "MD5:aa" }},
-		{name: "a target in the file that ssh would read as an option", wantErr: scan.ErrBadTarget, untouched: true,
+		{name: "a --target for a server that the file gives no target", wantUsage: "reached by its name", untouched: true,
+			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) {
+				a.writePolicy(t, "hosts:\n  web1: {}\nroutine_sync_hours: 24\n")
+			}},
+		{name: "a target in the file with no user, which reaches a server but is no target", wantErr: enrol.ErrBadTarget, untouched: true,
 			prepare: func(t *testing.T, a *addWorld, h *HostAdd) {
-				a.writePolicy(t, "hosts:\n  web1: {target: \"deploy@web1%x\"}\nroutine_sync_hours: 24\n")
+				a.writePolicy(t, "hosts:\n  web1: {target: web2}\nroutine_sync_hours: 24\n")
 				h.Target = ""
 			}},
 		{name: "a record with the key that the host presents and a head that lacks the host, which is enrolled again with the record kept", pin: hosts.PinKnownHosts, want: addTarget,
@@ -246,7 +257,11 @@ func TestHostAddCases(t *testing.T) {
 			if record.Key != a.hostKeyLine() || record.ReportKey != lineOf(a.report.PublicKey()) || record.Pin != tc.pin || record.KeyDoc == nil || len(a.co.hostKeyPuts) != 1 {
 				t.Errorf("the record of web1 is %+v after %d key documents were sent, want its key, its report key, the pin %s and the key document", record, len(a.co.hostKeyPuts), tc.pin)
 			}
-			if entry, ok := a.headDoc(t).Hosts.Get("web1"); !ok || entry.Target != addTarget || !strings.Contains(string(a.policyBytes(t)), tc.want) {
+			wantTarget := addTarget
+			if tc.noTarget {
+				wantTarget = ""
+			}
+			if entry, ok := a.headDoc(t).Hosts.Get("web1"); !ok || entry.Target != wantTarget || !strings.Contains(string(a.policyBytes(t)), tc.want) {
 				t.Errorf("the published policy holds %+v for web1 (%v), and policy.yaml is\n%s", entry, ok, a.policyBytes(t))
 			}
 			if want := "web1 is enrolled: pin " + string(tc.pin) + " " + a.fingerprint() + ", applied version 1"; tc.wantLook == "" && !strings.Contains(a.out.String(), want) {

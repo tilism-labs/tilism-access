@@ -56,14 +56,9 @@ func TestWriteCoversEveryHost(t *testing.T) {
 			noConfig: []string{"Port"},
 		},
 		{
-			name:   "a percent sign in the user is doubled and ssh reads it back as 1",
-			setup:  func(f *fixture) { f.add("web1", targetOf("a%b@web1.example.test")) },
-			config: []string{"    User a%%b"},
-			check: func(t *testing.T, f *fixture) {
-				if out, err := sshG(t, ConfigPath(f.state), "web1"); err != nil || !strings.Contains(out, "\nuser a%b\n") {
-					t.Errorf("ssh -G: %v, and it printed\n%s\nwant it to read the user a%%b", err, out)
-				}
-			},
+			name:    "a user that is not an account name",
+			setup:   func(f *fixture) { f.add("web1", targetOf("a%b@web1.example.test")) },
+			skipped: map[string]string{"web1": "a%b@web1.example.test"},
 		},
 		{
 			name:   "an IPv6 address as the host of the target",

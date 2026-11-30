@@ -88,7 +88,10 @@ func TestCheckAppRecoverFlagsRefusesWhatNeedsAFileBeforeAnythingIsOpened(t *test
 				return ""
 			})
 			m.Out = &bytes.Buffer{}
-			m.RecoverApp = func(_ context.Context, in machine.SetupInput) error { return checkAppRecoverFlags(in) }
+			m.RecoverApp = func(_ context.Context, in machine.SetupInput) error {
+				_, err := checkAppRecoverFlags(in)
+				return err
+			}
 			err := m.Init(t.Context(), []string{"--recover", "--key", keyFile, "--signer-cmd", "helper", "--read-signer-cmd", "reader",
 				"--label", tc.label, "--pub", pubFile, "--confirm-tenant", "T", "--confirm-url", "U", "--confirm-pin", "P", "--json"})
 			switch {

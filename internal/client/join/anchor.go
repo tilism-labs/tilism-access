@@ -47,14 +47,38 @@ func AnchorAt(ctx context.Context, fetch policydoc.Fetch, version uint64, hash s
 		return policydoc.Anchor{}, policydoc.Doc{}, fmt.Errorf("join: the policy that the anchor names: %w", err)
 	}
 	doc := draft.DraftDoc()
-	anchor := policydoc.Anchor{Threshold: int(doc.AdminThreshold), Version: version, Hash: hash} //nolint:gosec // G115: the threshold is at most 15
-	for _, k := range doc.AdminKeys.All() {
-		anchor.Keys = append(anchor.Keys, k.Key)
-	}
+	anchor := anchorOf(doc, version, hash)
 	if err := policydoc.CheckAnchor(anchor); err != nil {
 		return policydoc.Anchor{}, policydoc.Doc{}, err
 	}
 	return anchor, doc, nil
+}
+
+func anchorOf(doc policydoc.Doc, version uint64, hash string) policydoc.Anchor {
+	anchor := policydoc.Anchor{Threshold: int(doc.AdminThreshold), Version: version, Hash: hash} //nolint:gosec // G115: the threshold is at most 15
+	for _, k := range doc.AdminKeys.All() {
+		anchor.Keys = append(anchor.Keys, k.Key)
+	}
+	return anchor
+}
+
+// OffChain reports whether err, a refusal of the new device's walk from the anchor of tok, shows that the device is off the
+// owner's chain. That is only when served carries the anchor's hash and fails a check of its bytes alone, so that a
+// coordinator can't turn a fault of its own into a revoke of an honest key.
+func OffChain(err error, served policydoc.Signed, tok DeviceToken) (forkAt uint64, ok bool) {
+	version, hash := tok.Anchor()
+	if err == nil || policydoc.Hash(served.Doc) != hash {
+		return 0, false
+	}
+	draft, parseErr := policydoc.ParseDraft(served.Doc)
+	if parseErr != nil {
+		return 0, false
+	}
+	doc := draft.DraftDoc()
+	if doc.Tenant == tok.Account().Tenant && doc.Version == version && policydoc.CheckAnchor(anchorOf(doc, version, hash)) == nil {
+		return 0, false
+	}
+	return version, true
 }
 
 // AnchorFromKeyList is the anchor of a device that recovers with the admin key held. Of lists it takes the 1 that held

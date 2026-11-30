@@ -25,7 +25,8 @@ import (
 
 const (
 	imageHostAdd = "install-hostadd"
-	ownerTarget  = "host"
+	ownerHost    = "host"
+	ownerTarget  = "deploy@" + ownerHost
 )
 
 func TestT1HostAddInstallsOverSsh(t *testing.T) {
@@ -197,7 +198,7 @@ func (h *sysvHost) giveOwnerAccess(dir string) (enrol.ProbeConfig, ssh.PublicKey
 	}
 	config := filepath.Join(dir, "config")
 	lines := []string{
-		"Host " + ownerTarget, "User deploy", "IdentityFile " + identity, "IdentitiesOnly yes", "IdentityAgent none",
+		"Host " + ownerHost, "User deploy", "IdentityFile " + identity, "IdentitiesOnly yes", "IdentityAgent none",
 		"ProxyCommand docker exec -i " + h.c.Name + " /usr/sbin/sshd -i -e -o UsePAM=no",
 	}
 	if err := os.WriteFile(config, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {

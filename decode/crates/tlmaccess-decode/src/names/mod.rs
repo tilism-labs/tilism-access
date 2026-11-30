@@ -41,6 +41,7 @@ pub use command::{
 };
 pub use digest::{PinKind, check_hash, check_pin};
 pub(crate) use digest::{digest_bytes, hash_digest, hash_text, is_digest};
+pub(crate) use host::split_target;
 pub use host::{check_host_name, check_server_name, check_target};
 pub use identifier::{check_hex16, check_tenant_uuid};
 pub use procedure::check_procedure;

@@ -334,20 +334,17 @@ fn the_from_of_a_bounded_line_is_1_to_200_bytes_of_hexadecimal_digits_and_dots_c
 }
 
 #[test]
-fn a_target_is_1_to_253_bytes_that_never_start_with_a_hyphen() {
+fn a_target_is_an_account_name_at_a_server_name_or_an_address() {
     table(
         check_target,
         NameFault::Target,
         &[
             ("aaraj@s1.example.test", true),
-            ("u@[2001:db8::1]", true),
-            ("u@h:22%eth0", true),
-            ("_x", true),
-            (&bytes("a", 253), true),
-            ("", false),
+            ("_svc@2001:db8::5", true),
+            ("s1.example.test", false),
+            ("a@b@s1.example.test", false),
             ("-n@s1.example.test", false),
-            ("a,b", false),
-            (&bytes("a", 254), false),
+            ("aaraj@S1.example.test", false),
         ],
     );
 }

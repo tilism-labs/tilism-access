@@ -784,6 +784,7 @@ func TestScanCountsASourceItCannotReadAsAWayIntoRootWithADangerLine(t *testing.T
 		{"a relative chroot after a cd that may not have run", tree{files: map[string]string{"var/spool/cron/crontabs/root": "@daily cd /a||cd /b;chroot j /x\n"}}, nil, "", "", "", nil, `chroot j /x\" names what runs`, true},
 		{"a doas identity that the name service cannot look up", tree{files: map[string]string{"etc/doas.conf": "permit nobody\n"}}, nil, "getent passwd nobody", "", "", runnertest.Exit{Code: 1}, `"/etc/doas.conf" cannot be read`, true},
 		{"root's entry, for the home cron runs in", tree{}, nil, "getent passwd root", "", "", runnertest.Exit{Code: 1}, `"passwd" cannot be read`, true},
+		{"root's entry that getent printed empty, as glibc does for a failing source", tree{}, nil, "getent passwd root", "", "", nil, `"passwd" cannot be read`, true},
 		{"groups of 1 account that id cannot list", tree{}, nil, "id -nG ops", "", "", runnertest.Exit{Code: 1}, `account "ops" counts`, false},
 		{"a library tree past maxEntries", bigLib, nil, "", "", "", nil, "tree has more than", true},
 		{"a unit's group that the name service cannot look up", tree{files: map[string]string{unit: "[Service]\nUser=web\nGroup=containers\n"}},

@@ -14,7 +14,6 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/client/hosts"
 	"github.com/tilism-labs/tilism-access/internal/client/ownerssh"
-	"github.com/tilism-labs/tilism-access/internal/client/scan"
 	"github.com/tilism-labs/tilism-access/internal/enroltest"
 )
 
@@ -138,7 +137,7 @@ func TestSessionRunsPinnedToItsKey(t *testing.T) {
 			setup:    func(_ *testing.T, r *rig) { r.port = 70000 },
 			wantOpen: ErrPort, noConnection: true,
 		},
-		{name: "a target that ssh would read as an option", target: "-oProxyCommand=x", wantOpen: scan.ErrBadTarget, noConnection: true},
+		{name: "a target that ssh would read as an option", target: "-oProxyCommand=x", wantOpen: ErrBadTarget, noConnection: true},
 		{
 			name: "a scratch directory that ssh would split into 2 files",
 			setup: func(t *testing.T, r *rig) {

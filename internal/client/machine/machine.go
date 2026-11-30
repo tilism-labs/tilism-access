@@ -156,6 +156,11 @@ func (m Machine) changing(fn func(l *localstate.ModeLock, p localstate.Paths, st
 	return fn(l, p, stored)
 }
 
+// ErrOwnerDone is the refusal of the flags of an app's key on a machine whose owner mode is done, because a done owner makes no
+// key again. It is a usage error, which exits 2.
+var ErrOwnerDone = Usage("this machine is already set up as owner, so its key flags were not used. Use another state directory" +
+	" (tilism --state DIR) to set it up again")
+
 // Add runs the setup of each of modes that isn't done, in the order owner, server, agent, and stops at the first that
 // fails: `tilism mode add MODE`.
 func (m Machine) Add(ctx context.Context, modes ...Mode) error {
@@ -163,8 +168,9 @@ func (m Machine) Add(ctx context.Context, modes ...Mode) error {
 }
 
 // add never reruns a done mode, so a second `init owner` cannot make a second admin key, but the device-token form's setup
-// runs over a done owner, because it owns what a done owner is. A token for a done mode is refused before any setup runs. A
-// mode with no setup built is refused before the lock is taken, which creates the config directory.
+// and the app's form of --recover run over a done owner, because each owns what a done owner is. A token for a done mode is
+// refused before any setup runs. A mode with no setup built is refused before the lock is taken, which creates the config
+// directory.
 func (m Machine) add(ctx context.Context, args []string, modes []Mode, fl initFlags) error {
 	asked := slices.DeleteFunc([]Mode{Owner, Server, Agent}, func(mode Mode) bool { return !slices.Contains(modes, mode) })
 	for _, mode := range asked {
@@ -173,7 +179,7 @@ func (m Machine) add(ctx context.Context, args []string, modes []Mode, fl initFl
 		}
 	}
 	forToken := tokenMode(asked, fl.tok)
-	stopsAtDone := fl.device == nil
+	stopsAtDone := fl.device == nil && !fl.appRecover()
 	return m.changing(func(l *localstate.ModeLock, p localstate.Paths, stored Stored) error {
 		if stored[forToken] == Done {
 			return usageError(fmt.Sprintf("this machine is already set up as %s, so its token was not used. Use another state directory"+
@@ -181,8 +187,7 @@ func (m Machine) add(ctx context.Context, args []string, modes []Mode, fl initFl
 		}
 		// The key flags ask for a document with --json, and the line that a done mode prints is not one.
 		if stopsAtDone && fl.key.set() > 0 && stored[Owner] == Done {
-			return usageError("this machine is already set up as owner, so its key flags were not used. Use another state directory" +
-				" (tilism --state DIR) to set it up again")
+			return ErrOwnerDone
 		}
 		for _, mode := range asked {
 			input := SetupInput{Lock: l, Paths: p, Args: args, Owner: fl.key, Confirmed: fl.confirm, JSON: fl.json, Recover: fl.recover, RecoverKey: fl.recoverKey, RecoverApp: fl.app, DeviceJoin: fl.device}

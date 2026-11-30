@@ -14,7 +14,7 @@ use super::targets::Target;
 use crate::KeyLine;
 use crate::document::vendor_operated;
 pub use crate::document::{AdminKey, Entries, ReadKey, Role};
-use crate::names::{OWNER, ROOT_ACCOUNT};
+use crate::names::{OWNER, ROOT_ACCOUNT, split_target};
 
 /// The only value of an approval grant's `approval`.
 pub(super) const APPROVAL_REQUIRED: &str = "required";
@@ -161,11 +161,9 @@ pub struct Host {
 }
 
 impl Host {
-    /// The user that the target names: the text before its only `@`, which has text after it. A target with no `@` or
-    /// with 2 names no user, because ssh would not read the same user from it as a reader that cut at the first `@`.
+    /// The user that the target names, cut where [`split_target`] cuts it. Text outside the target grammar names no user.
     pub(super) fn target_user(&self) -> Option<&str> {
-        let (user, host) = self.target.as_deref()?.split_once('@')?;
-        (!host.is_empty() && !host.contains('@')).then_some(user)
+        split_target(self.target.as_deref()?).map(|(user, _)| user)
     }
 
     /// The owner's own account on a host that has a root account, which is where recovery logs in and so carries the

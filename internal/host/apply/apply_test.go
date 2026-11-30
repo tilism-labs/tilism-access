@@ -580,6 +580,46 @@ func TestARunMakesSshdsDirectoryOnceAndAFailureToIsDangerAndNeverAStop(t *testin
 	}
 }
 
+func TestARunWhoseTimeMarkCannotBeWrittenStillEndsARevokedSessionAtTheStoredMark(t *testing.T) {
+	const day = 24 * 3600
+	for _, c := range []struct {
+		name  string
+		lapse bool
+		ended int
+	}{
+		{"a key that a record revoked", false, 1},
+		{"a certificate whose ID an entry names that lapsed more than 7 days before the stored mark", true, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t)
+			r.enrol()
+			_, _, err := r.apply(Options{}, r.docs().first)
+			must(t, err)
+			var target bundle.Target
+			if c.lapse {
+				cert := &ssh.Certificate{Key: signer(t, "ops").PublicKey(), KeyId: "ops-1", Serial: 5, CertType: ssh.UserCert, ValidPrincipals: []string{"deploy"},
+					ValidBefore: uint64(nowUnix + 30*day)}
+				must(t, cert.SignCert(rand.Reader, r.admin))
+				r.login, r.authFile = cert, true
+				target = bundle.Target{CA: line(r.admin.PublicKey()), ID: cert.KeyId, NotAfter: nowUnix + 3600}
+				must(t, r.store().SetTimeMark(t.Context(), uint64(nowUnix+8*day)))
+			} else {
+				r.login = signer(t, "revoked").PublicKey()
+				target = bundle.Target{Key: line(r.login)}
+			}
+			r.keep(bundle.Revocation{TS: 1, Add: bundle.NewList(target)}, r.admin)
+			r.clock = time.Unix(nowUnix+9*day, 0)
+			r.failMarkWrites()
+			rep, err := r.pipeline().Run(t.Context(), Trigger{}, nil)
+			stopped := slices.ContainsFunc(rep.Dangers, func(d string) bool { return strings.Contains(d, "time mark could not be set") })
+			if !errors.Is(err, errFailed) || rep.Ended != c.ended || !stopped {
+				t.Errorf("the run: %v, %d sessions ended, dangers %q; want the mark's failure, %d sessions ended and a line that the run went no further",
+					err, rep.Ended, rep.Dangers, c.ended)
+			}
+		})
+	}
+}
+
 func TestApplyOutsideRunIsRefused(t *testing.T) {
 	r := newRig(t)
 	if _, err := r.pipeline().Apply(t.Context(), r.docs().first, Options{}); !errors.Is(err, ErrNotLocked) {

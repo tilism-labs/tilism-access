@@ -302,14 +302,36 @@ func (c *checker) caHost() error {
 	return nil
 }
 
-// TargetUser is the user that a target names, which is what comes before its only at sign. A target that has none, or more
-// than 1, names no user, and ssh would not read the same user from it as a reader that cut at the first at sign.
-func TargetUser(target string) (user string, ok bool) {
-	user, host, _ := strings.Cut(target, "@")
-	if host == "" || strings.Contains(host, "@") {
-		return "", false
+// SplitTarget is the user and the host that target names as `user@host`, and whether it is a target at all. It is the 1
+// owner of the target grammar, so every reader, ssh included, splits a target here and nowhere else.
+func SplitTarget(target string) (user, host string, ok bool) {
+	user, host, _ = strings.Cut(target, "@")
+	if !names.ValidAccount(user) || !names.ValidLowerHost(host) && !ValidAddr(host) {
+		return "", "", false
 	}
-	return user, true
+	return user, host, true
+}
+
+func ValidTarget(s string) bool {
+	_, _, ok := SplitTarget(s)
+	return ok
+}
+
+// ValidReach reports whether s may reach a policy host: the host's target ([ValidTarget]) or, for a host with no target, the
+// server's own name held to [names.ValidLowerHost], so it has no at sign, is never an address and is never read as an option.
+func ValidReach(s string) bool {
+	return ValidTarget(s) || names.ValidLowerHost(s)
+}
+
+// TargetUser is the user that a target names, which is what comes before its at sign. Text that is not a target names no
+// user.
+func TargetUser(target string) (user string, ok bool) {
+	user, _, ok = SplitTarget(target)
+	return user, ok
+}
+
+func refuseTarget(path, target string) error {
+	return refuseAt(path, ErrName, "%s is not user@host with a host name or an address", quote(target))
 }
 
 // RootLogsIn reports whether root can log in on the host directly: a host with no root_account lets root log in, and one
@@ -328,8 +350,10 @@ func (h Host) OwnerAccount() string {
 	return user
 }
 
-// breakGlass holds a host with a root account to what the grants document asks of its break-glass account, the target's user: not reserved
-// (toor is), root or the host's own root account. Without that the grants document never renders and the host loses its emergency keys.
+// breakGlass holds a host with a root account to what the grants document asks of its break-glass account, the target's
+// user: not reserved (toor is), root or the host's own root account. Without that the grants document never renders and
+// the host loses its emergency keys. A target outside its grammar is refused as the hosts check refuses it
+// ([refuseTarget]).
 func breakGlass(at string, h Host, keys bool) error {
 	if h.RootLogsIn() {
 		return nil
@@ -340,31 +364,17 @@ func breakGlass(at string, h Host, keys bool) error {
 		}
 		return nil
 	}
-	user, _ := TargetUser(h.Target)
+	user, ok := TargetUser(h.Target)
 	target := canon.PathField(at, "target")
 	switch {
-	case !names.ValidAccount(user) || names.Reserved(user):
-		return refuseAt(target, ErrName, "the user %s is not an account name, or is reserved, and it is the break-glass account", quote(user))
+	case !ok:
+		return refuseTarget(target, h.Target)
+	case names.Reserved(user):
+		return refuseAt(target, ErrName, "the user %s is reserved, and it is the break-glass account", quote(user))
 	case user == names.RootAccount || user == h.RootAccount:
 		return refuseAt(target, ErrInvalid, "the user %s is root or its root account, and it is the break-glass account", quote(user))
 	}
 	return nil
-}
-
-// validTarget is the grammar of an ssh destination: [A-Za-z0-9_][A-Za-z0-9._@:%\[\]-]{0,252}, so it is never an option.
-func validTarget(s string) bool {
-	if s == "" || len(s) > 253 {
-		return false
-	}
-	for i := range len(s) {
-		switch c := s[i]; {
-		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '_':
-		case i > 0 && strings.IndexByte("._@:%[]-", c) >= 0:
-		default:
-			return false
-		}
-	}
-	return true
 }
 
 // ValidAddr reports whether s is an IP address in its one spelling, with no zone. It is the 1 owner of that question, so a
@@ -443,13 +453,10 @@ func (c *checker) hosts() error {
 		switch {
 		case h.Port > 65535:
 			return refuseAt(canon.PathField(at, "port"), ErrInvalid, "%d", h.Port)
-		case h.Target != "" && !validTarget(h.Target):
-			return refuseAt(canon.PathField(at, "target"), ErrName, "%s", quote(h.Target))
+		case h.Target != "" && !ValidTarget(h.Target):
+			return refuseTarget(canon.PathField(at, "target"), h.Target)
 		case h.RootAccount != "" && !names.ValidAccount(h.RootAccount):
 			return refuseAt(canon.PathField(at, "root_account"), ErrName, "%s", quote(h.RootAccount))
-		}
-		if _, ok := TargetUser(h.Target); h.Target != "" && !ok {
-			return refuseAt(canon.PathField(at, "target"), ErrName, "%s names no user, or more than 1", quote(h.Target))
 		}
 		if err := breakGlass(at, h, c.d.BreakGlass.Len() > 0); err != nil {
 			return err

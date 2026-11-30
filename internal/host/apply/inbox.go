@@ -179,7 +179,8 @@ func (s inboxSink) Sync(ctx context.Context, proof bundle.SyncProof, verdict err
 
 // Revoke renders the applied document again with the revocations that the host holds now, and does nothing unless the
 // state's unrendered marker stands (state.Store.Unrendered). It publishes only when no staged document is live and the
-// live generation renders the applied document, since rendering it over any other could undo a revert.
+// live generation renders the applied document, or on a rolled-back host the staged or confirmed one. Rendering the
+// applied document over any other could undo a revert or give back what a narrowing took.
 func (p *Pipeline) Revoke(ctx context.Context) error {
 	_, err := p.revoke(ctx)
 	return err
@@ -199,7 +200,16 @@ func (p *Pipeline) revoke(ctx context.Context) (live bool, err error) {
 	if err != nil || !ok {
 		return false, err
 	}
-	switch held, err := p.heldByStage(ctx); {
+	hash := doc.Hash()
+	g, err := grantsOf(doc)
+	if err != nil {
+		return false, err
+	}
+	rolledBack, err := p.cfg.Store.RolledBack(ctx)
+	if err != nil {
+		return false, err
+	}
+	switch held, err := p.heldByStage(ctx, rolledBack); {
 	case err != nil:
 		return false, err
 	case held != "":
@@ -212,15 +222,22 @@ func (p *Pipeline) revoke(ctx context.Context) (live bool, err error) {
 		return false, nil
 	case err != nil:
 		return false, err
-	case liveDoc != doc.Hash():
-		p.danger("the revocation records wait, and each run renders them again, since the live generation does not render the applied document " + doc.Hash())
-		return false, nil
+	case liveDoc != hash:
+		known, ok, err := p.knownLive(ctx, rolledBack, liveDoc)
+		if err != nil {
+			return false, err
+		}
+		if !ok {
+			p.danger("the revocation records wait, and each run renders them again, since the live generation does not render the applied document " + hash)
+			return false, nil
+		}
+		hash, g = liveDoc, known
 	}
-	in, err := p.inputOf(ctx, doc)
+	in, err := p.grantsInput(ctx, g)
 	if err != nil {
 		return false, err
 	}
-	dangers, err := p.cfg.Publisher.Publish(ctx, "revoke-"+rand.Text(), doc.Hash(), in)
+	dangers, err := p.cfg.Publisher.Publish(ctx, "revoke-"+rand.Text(), hash, in)
 	p.danger(dangers...)
 	switch {
 	case errors.Is(err, generation.ErrPublished):
@@ -236,15 +253,37 @@ func (p *Pipeline) revoke(ctx context.Context) (live bool, err error) {
 
 // heldByStage is the hash of the live staged document that revoke must not render over, and "" for none. A rolled-back host
 // holds none, since it never settles again, and a wait there would leave a revoked key working with nothing to end it.
-func (p *Pipeline) heldByStage(ctx context.Context) (string, error) {
+func (p *Pipeline) heldByStage(ctx context.Context, rolledBack bool) (string, error) {
+	if rolledBack {
+		return "", nil
+	}
 	stage, _, live, err := p.liveStage(ctx)
 	if err != nil || !live {
 		return "", err
 	}
-	if off, err := p.cfg.Store.RolledBack(ctx); err != nil || off {
-		return "", err
-	}
 	return stage.Doc.Hash(), nil
+}
+
+// knownLive is the document that revoke renders on a rolled-back host: the one of the documents the state keeps whose hash
+// the live generation renders, which is never wider than what sshd serves. It says false on a host that is not rolled back
+// and for a live document that the state does not keep.
+func (p *Pipeline) knownLive(ctx context.Context, rolledBack bool, liveDoc string) (bundle.Grants, bool, error) {
+	if !rolledBack {
+		return bundle.Grants{}, false, nil
+	}
+	switch stage, staged, err := p.cfg.Store.Staged(ctx); {
+	case err != nil:
+		return bundle.Grants{}, false, err
+	case staged && stage.Doc.Hash() == liveDoc:
+		g, err := grantsOf(stage.Doc)
+		return g, err == nil, err
+	}
+	kept, there, err := p.cfg.Store.ConfirmedHash(ctx)
+	if err != nil || !there || kept != liveDoc {
+		return bundle.Grants{}, false, err
+	}
+	g, err := p.cfg.Store.Confirmed(ctx, kept)
+	return g, err == nil, err
 }
 
 // liveStage is the 1 place that decides whether the document that applying.json stages went live, so that settle and revoke

@@ -82,13 +82,16 @@ func TestARunWhoseJournalHangsForManyConnectionsEndsTheRevokedSessionBehindThemW
 	must(t, err)
 	r.login = signer(t, "revoked").PublicKey()
 	r.keep(bundle.Revocation{TS: 1, Add: bundle.NewList(bundle.Target{Key: line(r.login)})}, r.admin)
-	r.hung, r.hang, r.enforceTimeout = hung, 30*time.Millisecond, 100*time.Millisecond
+	r.hung, r.hang, r.enforceTimeout = hung, time.Minute, 50*time.Millisecond
 	ended := 0
 	for run := 1; run <= hung+1 && ended == 0; run++ {
 		r.clock = r.clock.Add(time.Nanosecond)
-		rep, err := r.pipeline().Run(t.Context(), Trigger{}, nil)
-		if !errors.Is(err, context.DeadlineExceeded) && err != nil {
-			t.Fatalf("run %d: %v; want no error but the deadline's", run, err)
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		rep, err := r.pipeline().Run(ctx, Trigger{}, nil)
+		callerEnded := ctx.Err() != nil
+		cancel()
+		if !errors.Is(err, context.DeadlineExceeded) || callerEnded {
+			t.Fatalf("run %d: %v, the caller's end reached %v; want the loop's own deadline to cut it", run, err, callerEnded)
 		}
 		ended = rep.Ended
 	}

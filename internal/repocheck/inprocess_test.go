@@ -267,6 +267,7 @@ var callUsesAllowed = allowUses(map[string][]string{
 		"internal/client/keys/keygen.go Admin.runKeygen os/exec.CommandContext", "internal/client/keys/keygen.go Admin.runKeygen os.Environ",
 		"internal/client/keys/setup.go Admin.execConfig os/exec.LookPath", "internal/client/keys/setup.go Admin.execConfig path/filepath.Abs",
 		"internal/client/keys/recoverysetup.go Admin.appRecoveryKeys path/filepath.Abs",
+		"internal/client/keys/recoverkey.go Admin.AppRecoveryKey path/filepath.Abs",
 		"internal/ownerwarn/ownerwarn.go CanWrite os.UserHomeDir", "internal/ownerwarn/ownerwarn.go canWrite path/filepath.Abs",
 	},
 	appCheckAt("internal/client/publish/later.go:430") + ", or not reached through daemon.OpenVerifier": {

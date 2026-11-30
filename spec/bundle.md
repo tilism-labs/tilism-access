@@ -78,7 +78,7 @@ The top-level object of a grants document has the fields below. The grants docum
 | `server` | string | required | server name | The server the document is for. Every document of 1 chain has the same server. |
 | `version` | unsigned integer | required | 1 to 2^53 - 1 | The position of the document in its chain. The chain section says how it steps. |
 | `previous` | string | optional | hash | The hash of the grants document this one follows. A first document has none. |
-| `expires` | integer | required | greater than 0 | A Unix time in seconds. A host drops the routine and delegated access that this document grants once its clock passes it. |
+| `expires` | integer | required | greater than 0 | A Unix time in seconds. A host drops the routine and delegated access that this document grants from this time ("Expiry"). |
 | `confirm_by` | integer | optional | greater than 0, and only in an owner document | A Unix time in seconds by which the owner confirms the change on each host that applies it before then, or that host reverts it ("The confirm window"). Absent means that the document gets no owner's window. The owner's window is v0.3 (access#1345). A v0.2 owner's tool never writes the field, and a v0.2 host checks the field as this row and "Delegated documents" say and arms no owner's window for it. |
 | `admin_keys` | array of strings | required | at most 16, each a key line | The keys that sign owner grants documents. It is never empty, because the threshold needs at least 1 key. |
 | `admin_threshold` | unsigned integer | required | 1 to the number of admin keys, and at most 15 | How many distinct admin keys must sign an owner document. The cap of 15 exists because a signed object carries at most 16 signatures. |
@@ -366,7 +366,7 @@ Before a host serves the certificate of a document it applies, it MUST check tha
 
 ## Expiry
 
-`expires` is the time after which the document stops granting routine and delegated access. A host whose time high-water mark has passed `expires` swaps in a generation without the routine and delegated CA lines, with the admin and break-glass access untouched, and reports that it expired. The next valid document restores them. A delegate's principals end at the smaller of the delegation's `expires` and the document's `expires`, as the section above says. A host MUST NOT read an expired document as invalid, since only the access that expiry takes away changes. (no vector: expiry depends on a clock and on rendering, which a corpus case cannot hold)
+`expires` is the time from which the document stops granting routine and delegated access. A host whose time high-water mark is at or after `expires` swaps in a generation without the routine and delegated CA lines, with the admin and break-glass access untouched, and from v0.2 sets `expired` in its reports (hostreport.md). The next valid document restores them. A delegate's principals end at the smaller of the delegation's `expires` and the document's `expires`, as the section above says. A host MUST NOT read an expired document as invalid, since only the access that expiry takes away changes. (no vector: expiry depends on a clock and on rendering, which a corpus case cannot hold)
 
 ## Refusals
 

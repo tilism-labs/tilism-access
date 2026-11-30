@@ -1103,24 +1103,6 @@ fn a_document_that_breaks_rules_7_to_15_is_refused_with_the_reason_of_the_rule()
             "a host's target:",
         ),
         (
-            "a target with 2 at signs",
-            Draft::full().edit("hosts", "aaraj@s1.example.test", "a@b@s1.example.test"),
-            name,
-            "names no user",
-        ),
-        (
-            "a target with nothing after the at sign",
-            Draft::full().edit("hosts", "aaraj@s1.example.test", "aaraj@"),
-            name,
-            "names no user",
-        ),
-        (
-            "a target with no at sign",
-            Draft::full().edit("hosts", "aaraj@s1.example.test", "s1.example.test"),
-            name,
-            "names no user",
-        ),
-        (
             "a root account that is not a name",
             Draft::full().edit("hosts", r#""root_account":"admin""#, r#""root_account":"Admin""#),
             name,
@@ -1132,12 +1114,6 @@ fn a_document_that_breaks_rules_7_to_15_is_refused_with_the_reason_of_the_rule()
             Draft::full().edit("hosts", r#","target":"aaraj@s2.example.test""#, ""),
             invalid,
             "has no target",
-        ),
-        (
-            "a root account and a target user that is not an account name",
-            Draft::full().edit("hosts", "aaraj@s2", "Aaraj@s2"),
-            name,
-            "not an account name",
         ),
         (
             "a root account and a target user that is root",

@@ -1,0 +1,369 @@
+package publish
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+
+	"golang.org/x/crypto/ssh"
+
+	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
+	"github.com/tilism-labs/tilism-access/internal/client/keys"
+	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tilism-access/internal/client/machine"
+	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/internal/sigdoc"
+	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+)
+
+// The stops of the app's form of `tilism init --recover`. None repeats a value of the flags or of what a helper answered.
+var (
+	// errAppRecoverThreshold is a head whose admin_threshold is above 1. A recovery signs with the recovery key alone, which meets
+	// no such count, so it is refused before anything is signed.
+	errAppRecoverThreshold = errors.New("the account's policy needs more than 1 admin key to sign a change, and a recovery signs with the recovery key alone, so nothing was signed for it. An owner device that you still hold can lower the threshold with tilism key require 1, and then the recovery goes on")
+	errAppRecoverNotBuilt  = errors.New("this tilism takes the app's recovery as far as the choice of the lost devices and the pins of the servers, and not to the drops of those devices, so nothing was published. Recover with a tilism that does")
+	// errAppRecoverNotCandidate is a --lost, while the state records no choice, that names no device that could be
+	// lost. It is a check against the head, so it is a stop and not a flag that breaks its rule.
+	errAppRecoverNotCandidate = errors.New("a --lost names no device that could be lost, which is an admin key of the head, other than the recovery key, that a read key of the head names as its device, so nothing was recorded. Run the command with no --lost to see those devices")
+	// errAppRecoverNotRecorded is a --lost that names other devices than an earlier run recorded, which no later run
+	// changes, because the drops are built from it.
+	errAppRecoverNotRecorded = errors.New("a --lost names other devices than an earlier run of this recovery recorded as lost, and a recorded choice is not changed, so nothing was signed. Run the command again with the --lost of that run")
+)
+
+const (
+	appRecoverWaitLabel      = "label"
+	appRecoverWaitLostDevice = "lost-device"
+)
+
+// RecoverApp is the app's form of a recovery, which recovers the account that the flags name onto a device whose new admin key
+// the app's signer helper holds. The state found is held to this form's before the owner mode is marked started, so a refusal
+// leaves the mode as it was. The caller holds the mode lock, and in.RecoverApp is set.
+func (p Publisher) RecoverApp(ctx context.Context, in machine.SetupInput) error {
+	files, err := checkAppRecoverFlags(in)
+	if err != nil {
+		return err
+	}
+	acct, err := keys.AccountOf(in.Confirmed.Tenant, in.Confirmed.URL, in.Confirmed.Pin)
+	if err != nil {
+		return fmt.Errorf("the account to recover: %w", err)
+	}
+	lock, err := in.Lock.LockOwner(in.Paths)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = lock.Release() }()
+	s, err := keys.Load(in.Paths.Owner)
+	if err != nil {
+		return err
+	}
+	switch done, err := p.doneOwner(ctx, in, files, acct, s); {
+	case err != nil:
+		return err
+	case done:
+		return nil
+	}
+	resumed, err := s.CheckAppRecoverable(acct, files.recovery.Pub)
+	if err != nil {
+		return err
+	}
+	if err := forgetStaleRecord(p.Admin.Err, in.Paths, &s); err != nil {
+		return err
+	}
+	if err := machine.SetState(in.Paths.Mode, machine.Owner, machine.Started); err != nil {
+		return err
+	}
+	own, err := p.Admin.PinAppRecoveryKeys(ctx, in.Paths.Owner, in.Owner, files.pub, s, resumed, p.labelWaited(ctx, in.Paths, s))
+	if err != nil {
+		return err
+	}
+	key, err := p.Admin.AppRecoveryKey(ctx, in.RecoverKey, files.recovery)
+	if err != nil {
+		return err
+	}
+	tokens, err := p.Admin.AppRecoveryTokens(ctx, key)
+	if err != nil {
+		return err
+	}
+	run := appRecoverRun{paths: in.Paths, acct: acct, own: own, key: key, backup: files.recovery.Pub, tokens: tokens}
+	if !resumed {
+		if err := p.recoverAppState(ctx, run); err != nil {
+			return err
+		}
+	}
+	if err := p.chooseAppLost(ctx, run, in.RecoverApp.Lost); err != nil {
+		return err
+	}
+	return errAppRecoverNotBuilt
+}
+
+// appRecoverRun is what the steps of 1 run of the app's recovery share. tokens are the read tokens that the recovery key signs,
+// because no policy holds this device's read key until step 8 publishes it.
+type appRecoverRun struct {
+	paths  localstate.Paths
+	acct   keys.Account
+	own    keys.AppRecoveryKeys
+	key    keys.Key
+	backup ssh.PublicKey
+	tokens *keys.ReadKey
+}
+
+// doneOwner reports false while the owner mode is not done. A done owner that is this recovery, done, prints the document of exit
+// 0 again and reports true, and any other is [machine.ErrOwnerDone]. Either way it asks no passphrase, runs no helper, signs
+// nothing and calls no service.
+func (p Publisher) doneOwner(ctx context.Context, in machine.SetupInput, files appRecoverFiles, acct keys.Account, s keys.State) (bool, error) {
+	stored, err := machine.Read(in.Paths.Mode)
+	if err != nil || stored[machine.Owner] != machine.Done {
+		return false, err
+	}
+	resumed, err := s.CheckAppRecoverable(acct, files.recovery.Pub)
+	if err != nil || !resumed {
+		return false, machine.ErrOwnerDone
+	}
+	app, ok := s.AppKey(in.Owner.Label, files.pub)
+	if !ok {
+		return false, machine.ErrOwnerDone
+	}
+	head, err := p.StateHead(ctx, in.Paths, s)
+	if err != nil {
+		return false, err
+	}
+	if recovery, err := adminKeyOf(head.Doc(), files.recovery.Pub); err != nil || recovery.Kind != policydoc.KindRecovery || !appRecoveryDone(s, app, head.Doc()) {
+		return false, machine.ErrOwnerDone
+	}
+	return true, writeRecoverAppDoc(p.Admin.Out, appRecoverDocOf(app, acct))
+}
+
+// appRecoveryDone reports whether the recovery is done at head: head holds app under its label with the read key of s, and no
+// key that the owner chose as lost, and the recovery record holds no recovery publish.
+func appRecoveryDone(s keys.State, app keys.Key, head policydoc.Doc) bool {
+	if s.Recovery != nil && s.Recovery.Publish != nil {
+		return false
+	}
+	holdsApp, holdsRead := false, false
+	for _, k := range head.AdminKeys.All() {
+		if s.IsRecoveryLost(k.Key) {
+			return false
+		}
+		holdsApp = holdsApp || (k.Label == app.Label && names.SameKey(k.Key, app.Pub))
+	}
+	for _, r := range head.ReadKeys.All() {
+		holdsRead = holdsRead || (r.Device == app.Label && names.SameKey(r.Key, s.ReadKey))
+	}
+	return holdsApp && holdsRead
+}
+
+func appRecoverDocOf(app keys.Key, acct keys.Account) recoverAppDoc {
+	return recoverAppDoc{
+		Key:     keys.KeyDoc{Label: app.Label, Pub: app.Pub, Storage: app.Storage},
+		Account: keys.AccountDoc(acct),
+	}
+}
+
+// recoverAppState is steps 4 and 5 of a run that finds no state. A refusal at step 4 writes nothing more, and a `label` wait keeps
+// the follower's record, from which a rerun with another --label goes on.
+func (p Publisher) recoverAppState(ctx context.Context, run appRecoverRun) error {
+	service, err := run.acct.Service()
+	if err != nil {
+		return fmt.Errorf("the account to recover: %w", err)
+	}
+	head, err := p.walkFromBackup(ctx, run.paths, service, run.acct.Tenant, run.tokens, run.backup)
+	if err != nil {
+		return err
+	}
+	if err := p.holdAppHead(head.Doc(), run); err != nil {
+		return err
+	}
+	return p.writeAppState(run, head)
+}
+
+// chooseAppLost follows the head again at step 6, because the head can change between runs while a run waits for the owner's choice. The choice is
+// saved with the state after step 7's pins, before step 8, which is the first to revoke anything.
+func (p Publisher) chooseAppLost(ctx context.Context, run appRecoverRun, named []string) error {
+	s, err := keys.Load(run.paths.Owner)
+	if err != nil {
+		return err
+	}
+	head, v, err := p.followAppHead(ctx, run, &s)
+	if err != nil {
+		return err
+	}
+	recovery, err := adminKeyOf(head.Doc(), run.backup)
+	if err != nil {
+		return err
+	}
+	lost, waiting, err := appLost(head.Doc(), recovery.Key, s, named)
+	switch {
+	case err != nil:
+		return err
+	case waiting != nil:
+		return p.waitForLostDevice(run, waiting)
+	}
+	for _, k := range lost {
+		if err := s.RecordLost(k.Key); err != nil {
+			return err
+		}
+	}
+	service, err := s.Service()
+	if err != nil {
+		return err
+	}
+	distrust, _, err := p.distrustedKeys(ctx, run.paths, service, s, run.tokens, head, run.backup, lost)
+	if err != nil {
+		return err
+	}
+	quiet := p
+	quiet.Admin.Out = io.Discard
+	pins := pinCall{paths: run.paths, service: service, s: &s, read: run.tokens.Read, head: head, verifier: v, distrust: distrust}
+	if err := quiet.pinHeadHosts(ctx, pins); err != nil {
+		return err
+	}
+	return keys.Saved(p.Admin.Err, keys.Save(run.paths.Owner, s))
+}
+
+// followAppHead follows the head from s and holds it to the 2 checks of step 4 before the recovery key signs anything for it. A
+// head whose service refuses the recovery key's token is [errBackupRefused].
+func (p Publisher) followAppHead(ctx context.Context, run appRecoverRun, s *keys.State) (policydoc.Parsed, sigdoc.Verifier, error) {
+	service, err := s.Service()
+	if err != nil {
+		return policydoc.Parsed{}, nil, err
+	}
+	head, v, _, err := p.followHead(ctx, run.paths, service, s, run.tokens.Read)
+	switch {
+	case coordinator.Unauthenticated(err):
+		return policydoc.Parsed{}, nil, fmt.Errorf("%w: %w", errBackupRefused, err)
+	case err != nil:
+		return policydoc.Parsed{}, nil, err
+	}
+	if err := p.holdAppHead(head.Doc(), run); err != nil {
+		return policydoc.Parsed{}, nil, err
+	}
+	return head, v, nil
+}
+
+// holdAppHead holds doc to [holdHead]'s 2 checks for the run's admin key. A refusal is returned as it is, and the `label` wait
+// prints its document and is [machine.ErrSetupWaiting].
+func (p Publisher) holdAppHead(doc policydoc.Doc, run appRecoverRun) error {
+	taken, err := holdHead(doc, run.own.Admin)
+	if err != nil || taken == nil {
+		return err
+	}
+	wait := appRecoverDocOf(run.own.Admin, run.acct)
+	wait.LabelsTaken, wait.WaitingFor = taken, []string{appRecoverWaitLabel}
+	if err := writeRecoverAppDoc(p.Admin.Out, wait); err != nil {
+		return err
+	}
+	return machine.ErrSetupWaiting
+}
+
+// labelWaited reports whether [holdHead] gives the `label` wait for app at the head that s holds, so the wait and its answer
+// are 1 rule. The head is read without the network.
+func (p Publisher) labelWaited(ctx context.Context, paths localstate.Paths, s keys.State) keys.LabelWaited {
+	return func(app keys.Key) (bool, error) {
+		head, err := p.StateHead(ctx, paths, s)
+		if err != nil {
+			return false, err
+		}
+		taken, err := holdHead(head.Doc(), app)
+		return err == nil && taken != nil, nil
+	}
+}
+
+// appLost returns the lost admin keys of step 6, or the candidates of the `lost-device` wait. While s records a choice, named is
+// taken only when it names the recorded devices or is empty, so no run changes the choice; otherwise each label of named must be
+// a candidate's, or the run is [errAppRecoverNotCandidate].
+func appLost(doc policydoc.Doc, recovery string, s keys.State, named []string) (lost, waiting []policydoc.AdminKey, err error) {
+	if len(s.RecoveryLost) > 0 {
+		if len(named) > 0 && !namesRecordedLost(doc, s, named) {
+			return nil, nil, errAppRecoverNotRecorded
+		}
+		return recordedLost(doc, s), nil, nil
+	}
+	candidates := lostCandidates(doc, recovery, s.ReadKey)
+	if len(named) == 0 {
+		return nil, candidates, nil
+	}
+	for _, label := range named {
+		k, ok := candidateLabelled(candidates, label)
+		if !ok {
+			return nil, nil, errAppRecoverNotCandidate
+		}
+		lost = append(lost, k)
+	}
+	return lost, nil, nil
+}
+
+func candidateLabelled(candidates []policydoc.AdminKey, label string) (policydoc.AdminKey, bool) {
+	for _, k := range candidates {
+		if k.Label == label {
+			return k, true
+		}
+	}
+	return policydoc.AdminKey{}, false
+}
+
+// namesRecordedLost reports whether named names the devices that s records as lost. A label that doc gives no admin key is not
+// held against named, because it is a lost device whose drop landed after the choice was recorded.
+func namesRecordedLost(doc policydoc.Doc, s keys.State, named []string) bool {
+	for _, k := range doc.AdminKeys.All() {
+		if slices.Contains(named, k.Label) != s.IsRecoveryLost(k.Key) {
+			return false
+		}
+	}
+	return true
+}
+
+func (p Publisher) waitForLostDevice(run appRecoverRun, candidates []policydoc.AdminKey) error {
+	wait := appRecoverDocOf(run.own.Admin, run.acct)
+	for _, k := range candidates {
+		fp, err := entryFingerprint(k.Key)
+		if err != nil {
+			return err
+		}
+		wait.Candidates = append(wait.Candidates, recoverAppCandidate{Label: k.Label, Fingerprint: fp})
+	}
+	wait.WaitingFor = []string{appRecoverWaitLostDevice}
+	if err := writeRecoverAppDoc(p.Admin.Out, wait); err != nil {
+		return err
+	}
+	return machine.ErrSetupWaiting
+}
+
+// holdHead is the 2 checks that every head of the app's recovery passes before the recovery key signs anything for it. A head
+// whose admin_threshold is above 1 is [errAppRecoverThreshold], and a head that gives app's label to another admin key is the
+// `label` wait. A head that gives the label to app's key is no conflict, because that is a publish of this recovery that landed.
+func holdHead(doc policydoc.Doc, app keys.Key) (taken []string, err error) {
+	if doc.AdminThreshold > 1 {
+		return nil, errAppRecoverThreshold
+	}
+	var labels []string
+	conflict := false
+	for _, k := range doc.AdminKeys.All() {
+		labels = append(labels, k.Label)
+		conflict = conflict || (k.Label == app.Label && !names.SameKey(k.Key, app.Pub))
+	}
+	if conflict {
+		return labels, nil
+	}
+	return nil, nil
+}
+
+// writeAppState writes the device's state at head after the follower's record that step 4 wrote, in the order that a rerun
+// repairs ([Publisher.saveRecovered]). No file of the recovery key is copied ([keys.RecoveredAppState]), so every run signs from
+// FILE.
+func (p Publisher) writeAppState(run appRecoverRun, head policydoc.Parsed) error {
+	admin, err := adminKeyOf(head.Doc(), run.backup)
+	if err != nil {
+		return err
+	}
+	file, err := renderRecovered(head)
+	if err != nil {
+		return err
+	}
+	s, err := keys.RecoveredAppState(run.own, run.key, admin, run.acct)
+	if err != nil {
+		return err
+	}
+	return p.saveRecovered(run.paths, head, file, s)
+}

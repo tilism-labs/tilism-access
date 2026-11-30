@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/tilism-labs/tilism-access/internal/client/gate"
 	"github.com/tilism-labs/tilism-access/internal/client/join"
@@ -27,14 +28,19 @@ var (
 
 const joinConfirmAgain = "Show the owner the account of the token in the token file, and run tilism init --device-token-file again with the account that the owner confirms"
 
-// JoinDevice runs the new device's side of a device invite. It prints the document of a join that is done again, and
-// otherwise ends at exit 3 with the document of a join that stood. The caller holds the mode lock, and in.DeviceJoin is
-// set.
+// JoinDevice runs the new device's side of a device invite. It prints the document of a join that is done again, ends at
+// exit 3 with the document of a join that waits or has ended, and at [errDeviceJoinNotBuilt] once a head holds the device's
+// keys. The caller holds the mode lock, and in.DeviceJoin is set.
 func (p Publisher) JoinDevice(ctx context.Context, in machine.SetupInput) error {
-	return p.joinDevice(ctx, in, nil)
+	return p.joinDevice(ctx, in, joinTest{})
 }
 
-func (p Publisher) joinDevice(ctx context.Context, in machine.SetupInput, wrote func(step string) error) error {
+type joinTest struct {
+	wrote func(step string) error
+	pause func(ctx context.Context, d time.Duration) error
+}
+
+func (p Publisher) joinDevice(ctx context.Context, in machine.SetupInput, test joinTest) error {
 	start, err := p.startDeviceJoin(ctx, in)
 	if err != nil {
 		return err
@@ -43,11 +49,14 @@ func (p Publisher) joinDevice(ctx context.Context, in machine.SetupInput, wrote 
 	if start.done {
 		return p.printDoneJoin(start)
 	}
-	calls, err := join.NewDeviceCalls(start.token, p.Admin.Now)
+	calls, err := join.NewDeviceCalls(start.token, p.Admin.Now, test.pause)
 	if err != nil {
 		return err
 	}
-	run := deviceJoinRun{p: p, in: in, start: start, calls: calls, wrote: wrote}
+	run := deviceJoinRun{p: p, in: in, start: start, calls: calls, wrote: test.wrote, pause: pause}
+	if test.pause != nil {
+		run.pause = test.pause
+	}
 	return run.join(ctx)
 }
 

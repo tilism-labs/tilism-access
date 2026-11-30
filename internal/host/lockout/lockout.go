@@ -22,8 +22,9 @@ import (
 )
 
 var (
-	// ErrRefused is an account that sshd would not let in by key at all: by its access directives, a login shell that
-	// is not an executable file, or algorithm lists or PubkeyAuthOptions that turn the owner's keys away.
+	// ErrRefused is an account that sshd would not let in by key at all: by its access directives, a login shell that is
+	// not an executable file, or algorithm lists or PubkeyAuthOptions that turn the owner's keys away, or the root or
+	// emergency keys' account that the host does not have.
 	ErrRefused = errors.New("lockout: sshd refuses an account that the generation gives a way in")
 	// ErrTrapped is an account that sshd lets in whose logins end at once, reach no shell or need more than its key.
 	ErrTrapped = errors.New("lockout: the logins of an account that the generation gives a way in cannot reach it")
@@ -57,10 +58,12 @@ type Runner interface {
 }
 
 // Login is an account that a generation gives a way in. Owner is that it is a way in of the owner's, which a failure
-// refuses, and KeyTypes and CATypes are the types that sshd's algorithm lists must admit.
+// refuses, and Required that it is the root or emergency keys' account, which a generation that widens must find on the
+// host.
 type Login struct {
 	Account  string
 	Owner    bool
+	Required bool
 	KeyTypes []string
 	CATypes  []string
 }
@@ -80,7 +83,8 @@ func Logins(g bundle.Grants, out render.Output) []Login {
 			continue
 		}
 		a, _ := g.Accounts.Get(name)
-		l := Login{Account: name, Owner: name == root || name == breakGlass || a.AdminPrincipals.Len() > 0}
+		required := name == root || name == breakGlass
+		l := Login{Account: name, Owner: required || a.AdminPrincipals.Len() > 0, Required: required}
 		if a.AdminPrincipals.Len() > 0 {
 			l.KeyTypes, l.CATypes = []string{loginCertType}, keyTypes(g.AdminKeys)
 		}
@@ -101,8 +105,9 @@ type Checker struct {
 }
 
 // Check judges each login under candidate, a config file that `sshd -t` accepted, with dropIn as the staged drop-in. The
-// error is the first failure of an owner's way in, which wraps 1 of the errors above, and the failure of any other
-// account is a danger line. The whole check runs under 1 deadline, past which it is ErrUnjudged.
+// error is the first failure of an owner's way in, which wraps 1 of the errors above, and any other failure is a danger
+// line; a Required login on an account that the host lacks is refused, since the owner's keys would reach nothing. The
+// whole check runs under 1 deadline, past which it is ErrUnjudged.
 func (c Checker) Check(ctx context.Context, candidate string, dropIn []byte, logins []Login) (dangers []string, err error) {
 	want, err := ownSettings(dropIn)
 	if err != nil {
@@ -119,8 +124,15 @@ func (c Checker) Check(ctx context.Context, candidate string, dropIn []byte, log
 		switch a, found := accounts[l.Account]; {
 		case found:
 			err = c.judge(ctx, candidate, want, a, l)
+		case l.Owner && !l.Required:
+			dangers = append(dangers, missing([]string{l.Account}, gap)...)
+			continue
 		case gap != nil:
 			err = fmt.Errorf("%w: %s: %w", ErrUnjudged, l.Account, gap)
+		case l.Required:
+			// A host that is rolled back never applies a refused document again, so making the account is not enough
+			// there, and the owner publishes again.
+			err = fmt.Errorf("%w: %s; create the account on the host and publish again, or publish a document that names one that the host has", ErrRefused, absent(l.Account))
 		default:
 			continue
 		}
@@ -137,25 +149,31 @@ func (c Checker) Check(ctx context.Context, candidate string, dropIn []byte, log
 	return dangers, nil
 }
 
-// Revocations are the danger lines of a generation that does not widen access, such as sshd applying another
-// RevokedKeys than the drop-in's for an account. It never refuses, so that a revocation lands.
+// Revocations are the danger lines of a generation that does not widen access, such as sshd applying another RevokedKeys
+// than the drop-in's for an account. It never refuses, so that a revocation lands. The lookup comes last, so that a name
+// service that hangs cannot use up the deadline that `sshd -T` needs.
 func (c Checker) Revocations(ctx context.Context, candidate string, dropIn []byte, logins []Login) []string {
-	want, err := ownSettings(dropIn)
-	if err != nil || want["revokedkeys"] == nil {
-		return nil
-	}
 	ctx, cancel := c.deadline(ctx)
 	defer cancel()
-	var off, unasked []string
+	var dangers []string
+	if want, err := ownSettings(dropIn); err == nil && want["revokedkeys"] != nil {
+		dangers = c.revoked(ctx, candidate, want["revokedkeys"], logins)
+	}
+	return append(dangers, c.absentOwners(ctx, logins)...)
+}
+
+// revoked are Revocations' lines for the accounts of logins for which sshd applies another RevokedKeys than want, or
+// which `sshd -T` could not be asked about.
+func (c Checker) revoked(ctx context.Context, candidate string, want []string, logins []Login) []string {
+	var dangers, off, unasked []string
 	for _, l := range logins {
 		switch t, err := c.ask(ctx, candidate, l.Account); {
 		case err != nil:
 			unasked = append(unasked, l.Account)
-		case !slices.Equal(t["revokedkeys"], want["revokedkeys"]):
+		case !slices.Equal(t["revokedkeys"], want):
 			off = append(off, l.Account)
 		}
 	}
-	var dangers []string
 	if len(off) > 0 {
 		dangers = append(dangers, fmt.Sprintf("revocations are not in force for %s: sshd applies another RevokedKeys%s", strings.Join(off, ", "), c.winner("revokedkeys")))
 	}
@@ -163,6 +181,45 @@ func (c Checker) Revocations(ctx context.Context, candidate string, dropIn []byt
 		dangers = append(dangers, fmt.Sprintf("whether revocations are in force for %s cannot be told: sshd -T could not be asked", strings.Join(unasked, ", ")))
 	}
 	return dangers
+}
+
+// absentOwners are the danger lines for the owner's ways in of logins that the name service has no entry for. An
+// account whose entry was read is never reported.
+func (c Checker) absentOwners(ctx context.Context, logins []Login) []string {
+	owners := slices.DeleteFunc(slices.Clone(logins), func(l Login) bool { return !l.Owner })
+	if len(owners) == 0 {
+		return nil
+	}
+	accounts, gap, err := c.lookup(ctx, owners)
+	var unfound []string
+	for _, l := range owners {
+		if _, found := accounts[l.Account]; !found {
+			unfound = append(unfound, l.Account)
+		}
+	}
+	return missing(unfound, cmp.Or(err, gap))
+}
+
+// missing are the danger lines for the owner's ways in on accounts that the name service has no entry for: 1 for each
+// that the host lacks when cause is nil, and else 1 for them all, since cause leaves the host unable to tell.
+func missing(accounts []string, cause error) []string {
+	if len(accounts) == 0 {
+		return nil
+	}
+	if cause != nil {
+		return []string{fmt.Sprintf("the host cannot tell whether it has %s, so the owner's keys may reach nothing there: %v", strings.Join(accounts, ", "), cause)}
+	}
+	lines := make([]string, len(accounts))
+	for i, a := range accounts {
+		lines[i] = absent(a) + "; create the account on the host, or change the document to name one that the host has"
+	}
+	return lines
+}
+
+// absent says that the host has no account for an owner's way in. Account names are validated by the document, so the
+// name is plain text.
+func absent(account string) string {
+	return account + ": the host has no such account, so the owner's keys for it reach nothing"
 }
 
 func (c Checker) deadline(ctx context.Context) (context.Context, context.CancelFunc) {

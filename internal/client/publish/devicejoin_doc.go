@@ -12,11 +12,15 @@ import (
 const deviceJoinDocVersion = 1
 
 const (
-	waitReveal   = "reveal"
-	endJoined    = "joined"
-	endCancelled = "cancelled"
-	endExpired   = "expired"
-	endOffChain  = "off-chain"
+	waitReveal       = "reveal"
+	waitCode         = "code"
+	waitPublish      = "publish"
+	waitFollow       = "follow"
+	endJoined        = "joined"
+	endCancelled     = "cancelled"
+	endExpired       = "expired"
+	endRevealRefused = "reveal-refused"
+	endOffChain      = "off-chain"
 )
 
 // deviceJoinDoc holds only public facts and the code that this device shows. Its keys are in the order of the schema, and
@@ -65,6 +69,23 @@ func deviceJoinDocOf(key keys.Key, rec join.DeviceJoinRecord, waiting, end strin
 	if end == endOffChain {
 		doc.ForkAt = &rec.ForkAt
 	}
+	return doc
+}
+
+// codeDocOf is the document of rec waiting for the owner to type code on rec's approver. It is the 1 document that holds a
+// code.
+func codeDocOf(key keys.Key, rec join.DeviceJoinRecord, code string) deviceJoinDoc {
+	doc := deviceJoinDocOf(key, rec, waitCode, "")
+	shown := join.FormatCode(code)
+	doc.Code = &shown
+	return doc
+}
+
+// followDocOf is the document of rec waiting for a walk of step 7 that a rerun can retry, whose `retry` is word, 1 of the
+// words of [followRetry]. It is the 1 document that holds a `retry`.
+func followDocOf(key keys.Key, rec join.DeviceJoinRecord, word string) deviceJoinDoc {
+	doc := deviceJoinDocOf(key, rec, waitFollow, "")
+	doc.Retry = &word
 	return doc
 }
 

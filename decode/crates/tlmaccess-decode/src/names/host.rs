@@ -1,15 +1,11 @@
 //! Host names and ssh targets (policydoc.md, "Grammars").
 
-use super::{NameFault, ok_if};
+use super::{NameFault, check_account_name, check_address, ok_if};
 
 /// The longest host name, in bytes.
 const MAX_HOST: usize = 64;
 /// The longest label of a host name or of a DNS name, in bytes (RFC 1035).
 const MAX_LABEL: usize = 63;
-/// The longest target, in bytes.
-const MAX_TARGET: usize = 253;
-/// The bytes a target may have after its first, besides letters and digits.
-const TARGET_PUNCTUATION: &[u8] = b"_.@:%[]-";
 
 /// Whether `label` is 1 to 63 letters, digits and hyphens that neither starts nor ends with a hyphen. Upper case is a
 /// letter only when `upper` says so.
@@ -71,22 +67,23 @@ pub(super) fn has_numeric_last_label(name: &str) -> bool {
         || last.iter().all(u8::is_ascii_digit)
 }
 
-/// Checks the destination of an ssh login: 1 to 253 bytes that start with a letter, a digit or `_` and go on with
-/// letters, digits and `_.@:%[]-`. The first byte is never a hyphen, so a target is never read as an option.
+/// Checks the destination of an ssh login: `user@host`, where the user is an account name and the host is a server name
+/// or an address in its 1 spelling. Neither part can hold an `@`, a `:` after a host name, a bracket or a zone, so every
+/// reader splits a target at its `@` alike, and an account name never starts with a hyphen, so a target is never read as
+/// an option. The port is the host's `port` and never part of the target.
 ///
 /// # Errors
 ///
 /// [`NameFault::Target`].
 pub fn check_target(target: &str) -> Result<(), NameFault> {
-    let bytes = target.as_bytes();
-    let valid = match bytes.split_first() {
-        Some((first, rest)) if bytes.len() <= MAX_TARGET => {
-            (first.is_ascii_alphanumeric() || *first == b'_')
-                && rest
-                    .iter()
-                    .all(|byte| byte.is_ascii_alphanumeric() || TARGET_PUNCTUATION.contains(byte))
-        }
-        _ => false,
-    };
-    ok_if(valid, NameFault::Target)
+    ok_if(split_target(target).is_some(), NameFault::Target)
+}
+
+/// The user and the host of a target that [`check_target`] takes, and `None` for any other text. It is the 1 place that
+/// cuts a target, so every reader that needs the user or the host takes it from here.
+pub(crate) fn split_target(target: &str) -> Option<(&str, &str)> {
+    let (user, host) = target.split_once('@')?;
+    (check_account_name(user).is_ok()
+        && (check_server_name(host).is_ok() || check_address(host).is_ok()))
+    .then_some((user, host))
 }

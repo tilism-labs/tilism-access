@@ -10,10 +10,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/client/hosts"
 	"github.com/tilism-labs/tilism-access/internal/client/ownerssh"
-	"github.com/tilism-labs/tilism-access/internal/client/scan"
 )
 
 var ErrNoCommand = errors.New("enrol: a session runs a command, and was given none")
@@ -30,12 +28,12 @@ type Session struct {
 }
 
 // OpenSession pins a session for target to key, which the caller took from a probe that [hosts.Hosts.Decide] accepted. It
-// refuses a target that [scan.ValidTarget] does not take ([scan.ErrBadTarget]), a nil or non-ed25519 key
-// ([hosts.ErrNotEd25519]), a port that p.checkPort refuses and a scratch directory that [ErrScratch] names, all before any
-// ssh runs. The caller closes the session.
+// refuses a target that is not a reach of a policy host ([ErrBadTarget]), a nil or non-ed25519 key ([hosts.ErrNotEd25519]), a
+// port that p.checkPort refuses and a scratch directory that [ErrScratch] names, all before any ssh runs. The caller closes
+// the session.
 func OpenSession(p ProbeConfig, target string, key ssh.PublicKey) (*Session, error) {
-	if !scan.ValidTarget(target) {
-		return nil, fmt.Errorf("%w: %s", scan.ErrBadTarget, canon.Quote([]byte(target)))
+	if err := checkTarget(target); err != nil {
+		return nil, err
 	}
 	if key == nil || key.Type() != ssh.KeyAlgoED25519 {
 		return nil, fmt.Errorf("%w: a session is pinned to 1 ssh-ed25519 key", hosts.ErrNotEd25519)

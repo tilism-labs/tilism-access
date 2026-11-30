@@ -30,6 +30,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 	admin := newAdmin(getenv, m.Terminal, stdin, stdout, stderr)
 	m.Setups[machine.Owner] = admin.OwnerSetup
 	m.Recover = publish.Publisher{Admin: admin, Life: publish.DefaultLife}.Recover
+	m.RecoverApp = publish.Publisher{Admin: admin, Life: publish.DefaultLife}.RecoverApp
 	m.DeviceJoin = publish.Publisher{Admin: admin, Life: publish.DefaultLife}.JoinDevice
 	m.Setups[machine.Agent] = agentdir.Setup{Admin: admin}.Run
 	m.IsAgentToken = agentdir.IsAgentToken

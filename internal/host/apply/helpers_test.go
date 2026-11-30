@@ -410,6 +410,15 @@ func (r *rig) enrol() {
 	must(r.t, r.store().SetEnrolment(r.t.Context(), verify.Enrolment{Tenant: tenant, Server: server, AdminKeys: keys, Threshold: 1}))
 }
 
+func (r *rig) failMarkWrites() {
+	r.writeFail = func(path string) error {
+		if filepath.Base(path) == "mark.json" {
+			return errFailed
+		}
+		return nil
+	}
+}
+
 func (r *rig) keep(rev bundle.Revocation, by ...ssh.Signer) string {
 	r.t.Helper()
 	in := r.record(bundle.KindRevokeOwner, rev, by...)

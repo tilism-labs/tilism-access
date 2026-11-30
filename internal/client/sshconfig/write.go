@@ -153,12 +153,8 @@ func splitTarget(ph policydoc.Host) (target, string) {
 	if ph.Target == "" {
 		return target{}, "no target in the policy"
 	}
-	user, ok := policydoc.TargetUser(ph.Target)
-	if ok {
-		host := ph.Target[len(user)+1:]
-		if hosts.ValidSSHHost(host) {
-			return target{ph: ph, user: user, host: host}, ""
-		}
+	if user, host, ok := policydoc.SplitTarget(ph.Target); ok {
+		return target{ph: ph, user: user, host: host}, ""
 	}
 	return target{}, fmt.Sprintf("the target %s is not user@host with a host name or an address", canon.Quote([]byte(ph.Target)))
 }
@@ -192,8 +188,8 @@ func (h hostBlock) write(b *strings.Builder) {
 func (h hostBlock) options(b *strings.Builder, patterns []string, user string) {
 	b.WriteString("Host " + strings.Join(patterns, " ") + "\n")
 	option := func(key, value string) { writeOption(b, key, value) }
-	option("HostName", tokenSafe(h.at.host))
-	option("User", tokenSafe(user))
+	option("HostName", h.at.host)
+	option("User", user)
 	option("HostKeyAlias", h.name)
 	if h.in.Hosts[h.name].HostCert != "" {
 		option("HostKeyAlgorithms", "^"+ssh.CertAlgoED25519v01)
@@ -231,6 +227,3 @@ func writeHardening(b *strings.Builder) {
 		writeOption(b, o[0], o[1])
 	}
 }
-
-// tokenSafe writes every % as %%, because ssh reads %z as a token and a token that it does not know is fatal.
-func tokenSafe(s string) string { return strings.ReplaceAll(s, "%", "%%") }

@@ -20,7 +20,6 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/internal/client/scan"
 	"github.com/tilism-labs/tilism-access/internal/hostanchor"
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/sigdoc"
@@ -56,8 +55,8 @@ type LookError struct{ Text string }
 
 func (e *LookError) Error() string { return e.Text }
 
-// HostAdd is what `tilism host add` asks. Fingerprint accepts a key that nothing else vouches for, and Keys are the release
-// keys, pinned by the binary, that Release is verified against.
+// HostAdd is what `tilism host add` asks. Fingerprint accepts a key that nothing else vouches for, and Keys are the release keys,
+// pinned by the binary, that Release is verified against.
 type HostAdd struct {
 	Name, Target, Fingerprint, Release string
 	Keys                               []ssh.PublicKey
@@ -90,8 +89,8 @@ func (a HostAdd) check() error {
 		return err
 	}
 	err := hosts.CheckFingerprint(a.Fingerprint)
-	if a.Target != "" && !scan.ValidTarget(a.Target) {
-		err = fmt.Errorf("%w: --target %s", scan.ErrBadTarget, canon.Quote([]byte(a.Target)))
+	if a.Target != "" && !policydoc.ValidTarget(a.Target) {
+		err = fmt.Errorf("%w: --target %s", enrol.ErrBadTarget, canon.Quote([]byte(a.Target)))
 	}
 	if err != nil {
 		return &UsageError{err}
@@ -186,14 +185,15 @@ func (ad *addition) readLocally() error {
 	if err != nil {
 		return fmt.Errorf("reading %s: %w", policy.FileName, err)
 	}
-	entry, named, err := hostEntry(data, ad.a.Name)
+	host, named, err := fileHost(data, ad.a.Name)
 	if err != nil {
 		return err
 	}
 	ad.target, ad.cfg = ad.a.Target, ad.a.ProbeConfig
 	if named {
-		if ad.target != "" && ad.target != entry.target {
-			return &UsageError{fmt.Errorf("policy.yaml gives host %s the target %s, and --target says %s", ad.a.Name, canon.Quote([]byte(entry.target)), canon.Quote([]byte(ad.target)))}
+		entry, err := ad.fileReach(host)
+		if err != nil {
+			return err
 		}
 		ad.target, ad.cfg.Port = entry.target, entry.port
 	} else {
@@ -204,12 +204,24 @@ func (ad *addition) readLocally() error {
 			return err
 		}
 	}
-	if !scan.ValidTarget(ad.target) {
-		return fmt.Errorf("%w: the target of host %s in %s is %s", scan.ErrBadTarget, ad.a.Name, policy.FileName, canon.Quote([]byte(ad.target)))
-	}
 	// A hosts.json that does not read stops the run before the host is probed. Step 4 reads it again under the lock.
 	_, err = hosts.Load(paths.Owner)
 	return err
+}
+
+// fileReach is how host, the entry that policy.yaml has for the server, says to reach it. A --target other than the file's
+// own target is a [UsageError], and a target in the file that is not a host's target is [enrol.ErrBadTarget], both refused
+// now because the publish would refuse them only after the enrol.
+func (ad *addition) fileReach(host policydoc.Host) (fileEntry, error) {
+	switch given := ad.a.Target; {
+	case given != "" && host.Target == "":
+		return fileEntry{}, &UsageError{fmt.Errorf("policy.yaml gives host %s no target, so it is reached by its name, and --target says %s", ad.a.Name, canon.Quote([]byte(given)))}
+	case given != "" && given != host.Target:
+		return fileEntry{}, &UsageError{fmt.Errorf("policy.yaml gives host %s the target %s, and --target says %s", ad.a.Name, canon.Quote([]byte(host.Target)), canon.Quote([]byte(given)))}
+	case host.Target != "" && !policydoc.ValidTarget(host.Target):
+		return fileEntry{}, fmt.Errorf("%w: the target of host %s in %s is %s", enrol.ErrBadTarget, ad.a.Name, policy.FileName, canon.Quote([]byte(host.Target)))
+	}
+	return reachOf(host, ad.a.Name), nil
 }
 
 func fileHost(data []byte, name string) (policydoc.Host, bool, error) {

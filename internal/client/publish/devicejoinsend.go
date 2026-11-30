@@ -25,7 +25,7 @@ var (
 	// the service's 300-second window. Every rerun would send the same bytes.
 	errJoinNotHeld        = errors.New("the coordination service refused this device's join and shows no join of it standing, and a join of other bytes would cancel the invite, so nothing new was signed. Check this device's clock. " + joinNewInvite)
 	errInviteApproved     = errors.New("the invite is approved already, and no join of this device stood, so nothing was joined. " + joinNewInvite)
-	errDeviceJoinNotBuilt = errors.New("this tilism takes the device join as far as its join standing at the coordination service, and the invite has gone on since, so nothing was changed. Join with a tilism that takes the reveal and the approval")
+	errDeviceJoinNotBuilt = errors.New("this tilism takes the device join as far as a verified head that holds this device's keys, and it can't finish the join from there, so nothing was changed. Join with a tilism that finishes it")
 )
 
 const joinNewInvite = "Make a new device invite on the inviting device and join with its token in another state directory (tilism --state DIR)"
@@ -44,11 +44,12 @@ type deviceJoinRun struct {
 	// wrote is a test hook called after each write and send of step 5; an error from it ends the run there. It is nil in
 	// every real run.
 	wrote func(step string) error
+	pause func(ctx context.Context, d time.Duration) error
 }
 
 // join ends at `cancelled` or `expired` with `join_sent` false before any write, and otherwise writes, in this order, the
 // owner mode's mark, the keys, the account and the record. It then records the join's bytes and both signatures, sends the
-// join until it stands, and records that it stood. It ends at exit 3 with the document of a join that waits for a reveal.
+// join until it stands, and records that it stood. A join that stood goes on to step 6 ([deviceJoinRun.reveal]).
 func (r deviceJoinRun) join(ctx context.Context) error {
 	rec := r.start.rec
 	var key keys.Key
@@ -126,12 +127,16 @@ func (r deviceJoinRun) inviteEnd(state ownerv1.InviteState, expires uint64) (str
 }
 
 func inviteWaitEnded(expires uint64, now time.Time) bool {
-	return !now.Before(time.Unix(int64(expires), 0).Add(waitGrace)) //nolint:gosec // G115: DecodeDeviceInvite holds expires to 2^53-1
+	return !now.Before(inviteWaitEnd(expires))
 }
 
-// stand is step 5 from the first write that rec lacks. The join's bytes are recorded before they are signed so that every
-// run sends the same bytes, and a rerun of a join that stood signs nothing and sends them again, which the service answers
-// as a duplicate.
+func inviteWaitEnd(expires uint64) time.Time {
+	return time.Unix(int64(expires), 0).Add(waitGrace) //nolint:gosec // G115: DecodeDeviceInvite holds expires to 2^53-1
+}
+
+// stand is step 5 from the first write that rec lacks, and then step 6. The join's bytes are recorded before they are signed
+// so that every run sends the same bytes, and a rerun of a join that stood signs nothing and sends them again, which the
+// service answers as a duplicate.
 func (r deviceJoinRun) stand(ctx context.Context, key keys.Key, rec join.DeviceJoinRecord) error {
 	owner := r.in.Paths.Owner
 	record := func(name string, set func() error) error {
@@ -179,30 +184,43 @@ func (r deviceJoinRun) stand(ctx context.Context, key keys.Key, rec join.DeviceJ
 	// A joined invite after a REFUSAL_WINDOW is this device's join only when a run marked it stood, because the service
 	// refused the window before it compared the bytes.
 	if end.State != ownerv1.InviteState_INVITE_STATE_JOINED || (end.Settled == ownerv1.Refusal_REFUSAL_WINDOW && !rec.Stood) {
-		return r.notStood(key, rec, end)
+		return r.notStood(ctx, key, rec, end)
 	}
 	if !rec.Stood {
 		if err := record("stood", func() error { rec.Stood = true; return nil }); err != nil {
 			return err
 		}
 	}
-	return r.waiting(key, rec, waitReveal)
+	return r.reveal(ctx, key, rec)
 }
 
-func (r deviceJoinRun) notStood(key keys.Key, rec join.DeviceJoinRecord, end join.JoinEnd) error {
-	switch {
-	case end.Refused != ownerv1.Refusal_REFUSAL_UNSPECIFIED:
+func (r deviceJoinRun) notStood(ctx context.Context, key keys.Key, rec join.DeviceJoinRecord, end join.JoinEnd) error {
+	if end.Refused != ownerv1.Refusal_REFUSAL_UNSPECIFIED {
 		return joinRefused(end.Refused)
+	}
+	return r.stateEnd(ctx, key, rec, end.State, r.waitUntil(rec.Expires))
+}
+
+// stateEnd is the end of rec's join at an invite in a state that the reveal's wait does not wait on. After the join stood, a
+// cancelled or ended invite still walks once, because a head that a later publish made can hold the device's keys whatever
+// the invite reads.
+func (r deviceJoinRun) stateEnd(ctx context.Context, key keys.Key, rec join.DeviceJoinRecord, state ownerv1.InviteState, until time.Time) error {
+	end := ""
+	//nolint:exhaustive // the other states are no end of their own, and the cases below take them
+	switch state {
+	case ownerv1.InviteState_INVITE_STATE_CANCELLED:
+		end = endCancelled
+	case ownerv1.InviteState_INVITE_STATE_EXPIRED:
+		end = endExpired
+	}
+	switch {
+	case rec.Stood && (end != "" || state == ownerv1.InviteState_INVITE_STATE_APPROVED):
+		return r.follow(ctx, key, rec, until, end)
+	case end != "":
+		return r.ended(key, rec, end)
 	case rec.Stood:
 		return errDeviceJoinNotBuilt
-	}
-	//nolint:exhaustive // OPEN, and JOINED after a REFUSAL_WINDOW, show no join of this device standing
-	switch end.State {
-	case ownerv1.InviteState_INVITE_STATE_CANCELLED:
-		return r.ended(key, rec, endCancelled)
-	case ownerv1.InviteState_INVITE_STATE_EXPIRED:
-		return r.ended(key, rec, endExpired)
-	case ownerv1.InviteState_INVITE_STATE_APPROVED:
+	case state == ownerv1.InviteState_INVITE_STATE_APPROVED:
 		return errInviteApproved
 	}
 	return errJoinNotHeld
@@ -257,15 +275,17 @@ func (r deviceJoinRun) steps(steps ...step) error {
 
 // ended prints the document of rec's end, end, and ends the run at exit 3, because an end is a document.
 func (r deviceJoinRun) ended(key keys.Key, rec join.DeviceJoinRecord, end string) error {
-	if err := writeDeviceJoinDoc(r.p.Admin.Out, deviceJoinDocOf(key, rec, "", end)); err != nil {
-		return err
-	}
-	return machine.ErrSetupWaiting
+	return r.print(deviceJoinDocOf(key, rec, "", end))
 }
 
 // waiting prints the document of rec waiting for waiting, and ends the run at exit 3.
 func (r deviceJoinRun) waiting(key keys.Key, rec join.DeviceJoinRecord, waiting string) error {
-	if err := writeDeviceJoinDoc(r.p.Admin.Out, deviceJoinDocOf(key, rec, waiting, "")); err != nil {
+	return r.print(deviceJoinDocOf(key, rec, waiting, ""))
+}
+
+// print writes doc to stdout and ends the run at exit 3, which every document but the done join's is.
+func (r deviceJoinRun) print(doc deviceJoinDoc) error {
+	if err := writeDeviceJoinDoc(r.p.Admin.Out, doc); err != nil {
 		return err
 	}
 	return machine.ErrSetupWaiting

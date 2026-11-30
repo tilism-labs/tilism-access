@@ -14,6 +14,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tilism-access/internal/client/gate"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/recoverykey"
 	"github.com/tilism-labs/tilism-access/internal/names"
@@ -113,14 +114,10 @@ func readPublicFile(path string) ([]byte, ssh.PublicKey, error) {
 // holds the owner lock.
 func (a Admin) RecoveredState(ctx context.Context, dir string, k Key, admin policydoc.AdminKey, acct Account, head policydoc.Doc) (State, error) {
 	a.command = recoverCommand
-	if !names.ValidAccount(admin.Label) {
-		return State{}, fmt.Errorf("the policy gives the key a name that no key may have, %s, so nothing was written", canon.Quote([]byte(admin.Label)))
+	k, err := recoveryKeyAs(k, admin)
+	if err != nil {
+		return State{}, err
 	}
-	if want := backupKindOf(k); admin.Kind != want {
-		return State{}, fmt.Errorf("the policy lists %s as a key of kind %q, and a recovery key that is held like this one is kind %q, so a recovery can't use it as one. Run %s with the file of your recovery key",
-			admin.Label, admin.Kind, want, a.command)
-	}
-	k.Label, k.Kind = admin.Label, admin.Kind
 	priv, pub, err := a.recoveryFiles(k)
 	if err != nil {
 		return State{}, err
@@ -155,6 +152,110 @@ func (a Admin) RecoveredState(ctx context.Context, dir string, k Key, admin poli
 		return State{}, err
 	}
 	return s, nil
+}
+
+// recoveryKeyAs is k under the label and kind of admin, the head's entry for it, because the policy and not this device names
+// the key. A kind other than the one [backupKindOf] gives is refused, and so is a label that no key may have.
+func recoveryKeyAs(k Key, admin policydoc.AdminKey) (Key, error) {
+	if !names.ValidAccount(admin.Label) {
+		return Key{}, fmt.Errorf("the policy gives the key a name that no key may have, %s, so nothing was written", canon.Quote([]byte(admin.Label)))
+	}
+	if want := backupKindOf(k); admin.Kind != want {
+		return Key{}, fmt.Errorf("the policy lists %s as a key of kind %q, and a recovery key that is held like this one is kind %q, so a recovery can't use it as one. Run %s with the file of your recovery key",
+			admin.Label, admin.Kind, want, recoverCommand)
+	}
+	k.Label, k.Kind = admin.Label, admin.Kind
+	return k, nil
+}
+
+var appRecoveryPrompt = recoveryPrompt{name: "recovery key", retry: "That passphrase does not open the recovery key."}
+
+// AppRecoveryKey is the recovery key in file for the app's form of `tilism init --recover`, whose signer kind and key come from
+// found, the 1 read of [ReadRecoveryFile]. A file that opens to another key than found's is refused, and the key's signer is
+// the file itself because the form copies no file.
+func (a Admin) AppRecoveryKey(ctx context.Context, file string, found RecoveryFile) (Key, error) {
+	a.command = recoverCommand
+	path, err := filepath.Abs(file)
+	if err != nil {
+		return Key{}, fmt.Errorf("the path of the recovery key file: %w", err)
+	}
+	// [Admin.checked] loads the signer once, through a.load, so the copy that it is given asks through the 1 loop of a recovery
+	// key file's passphrase.
+	asking := a
+	asking.load = func(ctx context.Context, c signer.Config, _ signer.Ask) (*gate.Gate, error) {
+		return a.askRecoveryPassphrase(ctx, path, appRecoveryPrompt, func(ask signer.Ask) (*gate.Gate, error) { return a.load(ctx, c, ask) })
+	}
+	k, err := asking.checked(ctx, recoveringLabel, signer.Config{Kind: found.Kind, Path: path}, recoverykey.Types())
+	if err != nil {
+		return Key{}, appRecoveryOpenRefusal(path, err)
+	}
+	if k.Pub != keyLine(found.Pub) {
+		return Key{}, fmt.Errorf("%s opens to another key than its public file holds. Run %s again with the public file that was made with the key", path, a.command)
+	}
+	return k, nil
+}
+
+// AppRecoveryTokens is the [ReadKey] whose read tokens the recovery key k signs for a run of the app's recovery, while no
+// policy holds this device's read key. The tokens share 1 opening of the file and 1 token cache, and the file is held to
+// the key that k records.
+func (a Admin) AppRecoveryTokens(ctx context.Context, k Key) (*ReadKey, error) {
+	g, _, err := a.openRecoveryFile(ctx, k, appRecoveryPrompt)
+	if err != nil {
+		return nil, appRecoveryOpenRefusal(k.Signer.Path, err)
+	}
+	return a.adminReadKey(g), nil
+}
+
+// appRecoveryOpenRefusal is the error of the recovery key file at path when an opening of the app's recovery failed: 3 wrong
+// passphrases say so with the path, and any other error is said as it is.
+func appRecoveryOpenRefusal(path string, err error) error {
+	if errors.Is(err, errRecoveryPassphraseWrong) {
+		return fmt.Errorf("%w for the key file %s, so the recovery key signed nothing more. Find the passphrase that was saved with the recovery key, and recover again", err, path)
+	}
+	return fmt.Errorf("the recovery key file %s did not sign: %w", path, err)
+}
+
+// RecoveredAppState is the state that the app's form of `tilism init --recover` writes for a device that recovers account
+// acct: own's admin key and read helper, both staged, and recovery under the label and kind of admin. It writes nothing and
+// makes no seal key, because the app's helper holds the seal key.
+func RecoveredAppState(own AppRecoveryKeys, recovery Key, admin policydoc.AdminKey, acct Account) (State, error) {
+	recovery, err := recoveryKeyAs(recovery, admin)
+	if err != nil {
+		return State{}, err
+	}
+	app := own.Admin
+	app.Staged = true
+	s := State{Keys: []Key{app, recovery}, ReadKeyStaged: true, Tenant: acct.Tenant, CoordinatorURL: acct.URL, CoordinatorPin: acct.Pin}
+	s.SetReadHelper(own.Read)
+	return s, nil
+}
+
+// AppKey is the admin key of a state of the app's recovery ([RecoveredAppState]) when it is pub under label: a key that a signer
+// helper here signs with. It is false for any other key, another device's included.
+func (s State) AppKey(label string, pub ssh.PublicKey) (Key, bool) {
+	k, ok := s.keyOf(label, pub)
+	return k, ok && k.Signer.Kind == signer.KindExec
+}
+
+// LabelWaited reports whether the head that a state of the app's recovery holds is step 6's `label` wait for app. The state's
+// labels can't tell, because a key keeps its label there when a head relabels it.
+type LabelWaited func(app Key) (bool, error)
+
+// answerLabelWait is s with the app's key pub under label, for a rerun that answers step 6's `label` wait with another --label,
+// which waited decides. It is false when s has no app key pub, when a policy holds that key, or when its head is no such wait,
+// and s is not changed.
+func (s State) answerLabelWait(label string, pub ssh.PublicKey, waited LabelWaited) (State, Key, bool, error) {
+	i := slices.IndexFunc(s.Keys, func(k Key) bool { return k.Staged && k.Signer.Kind == signer.KindExec && sameKey(k.Pub, pub) })
+	if i < 0 {
+		return State{}, Key{}, false, nil
+	}
+	ok, err := waited(s.Keys[i])
+	if err != nil || !ok {
+		return State{}, Key{}, false, err
+	}
+	s.Keys = slices.Clone(s.Keys)
+	s.Keys[i].Label = label
+	return s, s.Keys[i], true, nil
 }
 
 // backupKindOf is the policydoc kind of a recovery key held as k is: `sk` for a security key's handle and `recovery`
@@ -208,10 +309,40 @@ func keepCopy(dst string, raw []byte, limit int64) error {
 
 var errSetupCutShort = errors.New("this device began setting up this account with tilism init owner and did not publish its first policy. Run tilism init owner to finish it, or use another state directory (tilism --state DIR) to recover the account there")
 
-// CheckRecoverable reports whether this state is what a recovery of acct from backup would make (done), so that a run cut
-// short is finished, and is nil for a directory with no state. An owner setup cut short before its first publish is
-// [errSetupCutShort], and any other state is [errAccountSet]: a recovery never changes an account that this device has.
+var errHelperReadKeyState = errors.New("this device's read key is held by a signer helper, as the tilism app's recovery records it, and a recovery in the terminal never takes such a state over, so nothing was written. Finish the recovery in the app, or use another state directory (tilism --state DIR) to recover in the terminal")
+
+var errOtherReadKeyState = errors.New("this device holds a read key that no signer helper holds, such as the sealed read key that a recovery in the terminal writes, and the app's recovery never takes such a state over, so nothing was written. Finish that recovery with tilism init --recover --key FILE in the terminal, or use another state directory (tilism --state DIR) to recover with the app")
+
+// CheckRecoverable reports whether this state is what a recovery of acct from backup would make (done), so that a run cut short
+// is finished, and is nil for a directory with no state. A recovery's state whose read key a signer helper holds is the app's
+// recovery's and is [errHelperReadKeyState]. A state that was never a recovery keeps its own refusal.
 func (s State) CheckRecoverable(acct Account, backup ssh.PublicKey) (done bool, err error) {
+	if done, err = s.recoveredFrom(acct, backup); err != nil || !done {
+		return false, err
+	}
+	if s.ReadKeyStore == helperReadKeyStore {
+		return false, errHelperReadKeyState
+	}
+	return true, nil
+}
+
+// CheckAppRecoverable is [State.CheckRecoverable] for the app's form of `tilism init --recover`: it reports whether this state
+// is what that form's step 5 writes, so that a rerun goes on at step 6 (resumed), and is nil for a directory with no state. A
+// recovery's state with a read key that no signer helper holds is [errOtherReadKeyState].
+func (s State) CheckAppRecoverable(acct Account, recovery ssh.PublicKey) (resumed bool, err error) {
+	if resumed, err = s.recoveredFrom(acct, recovery); err != nil || !resumed {
+		return false, err
+	}
+	if s.ReadKey != "" && s.ReadKeyStore != helperReadKeyStore {
+		return false, errOtherReadKeyState
+	}
+	return true, nil
+}
+
+// recoveredFrom is the part of whether this state is a recovery of acct from backup that both forms share, false and nil for a
+// directory with no state. Only a state with a head is one, an owner setup cut short before its first publish is
+// [errSetupCutShort], and any other state is [errAccountSet].
+func (s State) recoveredFrom(acct Account, backup ssh.PublicKey) (bool, error) {
 	if s.Tenant == "" && len(s.Keys) == 0 && s.ReadKey == "" {
 		return false, nil
 	}

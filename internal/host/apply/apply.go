@@ -178,9 +178,9 @@ type Report struct {
 }
 
 // Run takes the state lock, runs the prologue, the inbox step when t has an inbox, then body, ends the sessions that the
-// applied state no longer admits, and last judges the requests that the inbox held. A prologue that fails skips the
-// inbox, body and epilogue, since a publish over a state that cannot be believed could widen access, but those sessions
-// are still ended. The Report is the run's whatever the error.
+// applied state no longer admits, and last judges the requests that the inbox held. A prologue that fails skips the inbox,
+// body and epilogue, since a publish over a state that cannot be believed could widen access, but those sessions are still
+// ended. The Report is the run's whatever the error.
 func (p *Pipeline) Run(ctx context.Context, t Trigger, body func(context.Context) error) (rep Report, err error) {
 	unlock, err := p.cfg.Store.Lock(ctx)
 	if err != nil {
@@ -213,14 +213,14 @@ func (p *Pipeline) run(ctx context.Context, t Trigger, body func(context.Context
 	}
 	switch off, err := p.cfg.Store.RolledBack(ctx); {
 	case err != nil:
-		return err
+		return p.degraded(ctx, "the rollback marker cannot be read", err)
 	case off && body != nil:
 		return errors.Join(p.whileRolledBack(ctx, t), ErrRolledBack)
 	case off:
 		return p.whileRolledBack(ctx, t)
 	}
 	if err := p.advanceMark(ctx); err != nil {
-		return err
+		return p.markFailed(ctx, err)
 	}
 	if err := p.prologue(ctx, t); err != nil {
 		p.danger("the run applies and publishes nothing, since its prologue failed, and it still ends revoked sessions: " + err.Error())
@@ -282,6 +282,21 @@ func (p *Pipeline) advanceMark(ctx context.Context) error {
 	}
 	p.mark = time.Unix(int64(m), 0) //nolint:gosec // G115: the mark is at most 2^53-1
 	return nil
+}
+
+func (p *Pipeline) markFailed(ctx context.Context, err error) error {
+	return p.degraded(ctx, "its time mark could not be set", err)
+}
+
+// degraded still ends the sessions that the applied state no longer admits, so a full /var or a damaged marker does not
+// keep a revoked session. Entries are judged at the stored time mark, since a zero mark would end the session of a newer
+// certificate that reuses a lapsed entry's ID.
+func (p *Pipeline) degraded(ctx context.Context, since string, err error) error {
+	p.danger("the run goes no further, since " + since + ", and it still ends revoked sessions: " + err.Error())
+	if m, merr := p.cfg.Store.TimeMark(ctx); merr == nil {
+		p.mark = time.Unix(int64(m), 0) //nolint:gosec // G115: the mark is at most 2^53-1
+	}
+	return errors.Join(err, p.enforce(ctx))
 }
 
 // Apply verifies in, the signatures before anything else, then the document, its chain and the floor against the

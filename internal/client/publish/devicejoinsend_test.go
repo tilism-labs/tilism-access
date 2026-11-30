@@ -27,10 +27,12 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/signer"
 	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
 	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
+	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	agentv1 "github.com/tilism-labs/tilism-access/pkg/proto/agent/v1"
 	"github.com/tilism-labs/tilism-access/pkg/proto/agent/v1/agentv1connect"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
 	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tilism-access/pkg/proto/owner/v1/ownerv1connect"
 	"github.com/tilism-labs/tilism-access/pkg/proto/wire"
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 	"github.com/tilism-labs/tilism-access/pkg/svc"
@@ -51,12 +53,14 @@ type deviceAgent struct {
 	verifier *sshsig.OpenSSHVerifier
 	verified agentdoc.VerifiedInvite
 	invite   *commonv1.Signed
+	chain    *deviceChain
 
 	mu        sync.Mutex
 	served    []byte
 	state     ownerv1.InviteState
 	getErr    error
 	answer    *agentv1.JoinInviteResponse
+	reveals   []*ownerv1.InviteReveal
 	sent      [][]byte
 	stored    []byte
 	cancelled bool
@@ -66,13 +70,14 @@ type deviceAgent struct {
 func startDeviceAgent(t *testing.T) (*deviceAgent, keys.Account) {
 	t.Helper()
 	admin, _ := ed25519Signer(t)
-	a := &deviceAgent{t: t, verifier: newVerifier(t), invite: signedDeviceInvite(t, admin, "desktop")}
+	a := &deviceAgent{t: t, verifier: newVerifier(t), invite: signedDeviceInvite(t, admin, "desktop"), chain: &deviceChain{versions: map[uint64]policydoc.Signed{}}}
 	var err error
 	if a.verified, err = agentdoc.VerifyDeviceInvite(t.Context(), a.verifier, []ssh.PublicKey{admin.PublicKey()}, exampleTenant, a.invite.GetPayload(), a.invite.GetSig()); err != nil {
 		t.Fatal(err)
 	}
 	server := wire.NewServer()
 	agentv1connect.RegisterAgentServiceHandler(server.Connect(), a)
+	ownerv1connect.RegisterOwnerServiceHandler(server.Connect(), a.chain)
 	handler, err := wire.Handler(server)
 	if err != nil {
 		t.Fatal(err)
@@ -81,7 +86,7 @@ func startDeviceAgent(t *testing.T) (*deviceAgent, keys.Account) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ts := httptest.NewUnstartedServer(handler)
+	ts := httptest.NewUnstartedServer(a.chain.guard(handler))
 	ts.TLS = &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}}
 	ts.StartTLS()
 	t.Cleanup(ts.Close)
@@ -98,12 +103,17 @@ func signedDeviceInvite(t *testing.T, admin ssh.Signer, label string) *commonv1.
 	if err != nil {
 		t.Fatal(err)
 	}
-	commit, err := agentdoc.Commitment(agentdoc.FlowDeviceInvite, exampleTenant, joinInviteID, bytes.Repeat([]byte{0x11}, agentdoc.NonceSize), nil)
-	if err != nil {
-		t.Fatal(err)
+	var commits []agentdoc.CommitEntry
+	for _, device := range []string{"laptop", "phone"} {
+		nonce := bytes.Repeat([]byte{sealedNonce[device]}, agentdoc.NonceSize)
+		commit, err := agentdoc.Commitment(agentdoc.FlowDeviceInvite, exampleTenant, joinInviteID, nonce, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		commits = append(commits, agentdoc.CommitEntry{Commit: commit, Device: device})
 	}
 	raw, err := canon.Encode(agentdoc.DeviceInvite{
-		Commits: canon.NewList(agentdoc.CommitEntry{Commit: commit, Device: "laptop"}), Expires: joinExpires, InviteID: joinInviteID,
+		Commits: canon.NewList(commits...), Expires: joinExpires, InviteID: joinInviteID,
 		InviteKey: lineOf(inviteKey.PublicKey()), Label: label, Tenant: exampleTenant, TS: joinExpires - 900,
 	})
 	if err != nil {
@@ -127,7 +137,7 @@ func (a *deviceAgent) GetInvite(context.Context, *agentv1.GetInviteRequest) (*ag
 	if a.served != nil {
 		served.Payload = a.served
 	}
-	return &agentv1.GetInviteResponse{State: a.inviteState(), Invite: served}, nil
+	return &agentv1.GetInviteResponse{State: a.inviteState(), Invite: served, Reveals: a.reveals}, nil
 }
 
 func (a *deviceAgent) inviteState() ownerv1.InviteState {
@@ -187,28 +197,37 @@ func (a *deviceAgent) snapshot() (sent [][]byte, stored []byte, gets int) {
 
 type joinWorld struct {
 	*joinRig
-	agent *deviceAgent
-	acct  keys.Account
-	now   time.Time
-	out   bytes.Buffer
+	agent  *deviceAgent
+	acct   keys.Account
+	now    time.Time
+	paused time.Duration
+	out    bytes.Buffer
 }
 
 func newJoinWorld(t *testing.T, inCall bool) *joinWorld {
 	t.Helper()
 	w := &joinWorld{joinRig: newJoinRig(t, inCall), now: time.Unix(joinExpires-600, 0)}
 	w.agent, w.acct = startDeviceAgent(t)
-	sum := sha256.Sum256(w.agent.invite.GetPayload())
-	text := strings.Join([]string{"tlmaccess-device-v1", "desktop", w.acct.Tenant, w.acct.URL, w.acct.Pin, joinInviteID,
-		hex.EncodeToString(sum[:]), strings.Repeat("01", 32), "7", joinAnchorHash}, " ")
-	w.writeFile(t, text)
+	w.writeToken(t, joinAnchorHash)
 	w.in.Confirmed = machine.ConfirmedAccount{Tenant: w.acct.Tenant, URL: w.acct.URL, Pin: w.acct.Pin}
 	w.publisher.Admin.Out = &w.out
 	w.publisher.Admin.Now = func() time.Time { return w.now }
 	if !inCall {
-		w.admin.set(t, signertest.TokenEnv, text)
 		w.admin.set(t, signertest.StorageEnv, "se")
+		w.publisher.Verifier = newVerifier(t)
 	}
 	return w
+}
+
+func (w *joinWorld) writeToken(t *testing.T, hash string) {
+	t.Helper()
+	sum := sha256.Sum256(w.agent.invite.GetPayload())
+	text := strings.Join([]string{"tlmaccess-device-v1", "desktop", w.acct.Tenant, w.acct.URL, w.acct.Pin, joinInviteID,
+		hex.EncodeToString(sum[:]), strings.Repeat("01", 32), "7", hash}, " ")
+	w.writeFile(t, text)
+	if !w.inCall {
+		w.admin.set(t, signertest.TokenEnv, text)
+	}
 }
 
 func (w *joinWorld) run(t *testing.T, stop func(step string) error) error {
@@ -218,7 +237,12 @@ func (w *joinWorld) run(t *testing.T, stop func(step string) error) error {
 		ctx = signer.WithCallbacks(ctx, w.app.sign, signertest.Check)
 	}
 	w.out.Reset()
-	return w.publisher.joinDevice(ctx, w.in, stop)
+	w.paused = 0
+	pause := func(_ context.Context, d time.Duration) error {
+		w.now, w.paused = w.now.Add(d), w.paused+d
+		return nil
+	}
+	return w.publisher.joinDevice(ctx, w.in, joinTest{wrote: stop, pause: pause})
 }
 
 func stopAt(name string) func(step string) error {
@@ -264,13 +288,64 @@ func TestInitDeviceTokenFileMatchesTheExamplesOfJSONMd(t *testing.T) {
 	if len(examples) != 9 {
 		t.Fatalf("the section of cmd/tilism/JSON.md holds %d json examples, want 9", len(examples))
 	}
-	w := newJoinWorld(t, false)
-	if err := w.run(t, nil); !errors.Is(err, machine.ErrSetupWaiting) {
-		t.Fatalf("the join = %v, want it to wait at exit 3", err)
+	tests := []struct {
+		name    string
+		reveals []*ownerv1.InviteReveal
+		rerunAt ownerv1.InviteState
+		walk    func(t *testing.T, w *walkWorld)
+		example int
+		noLine  bool
+	}{
+		{name: "an approved invite whose head holds another seal key", walk: func(t *testing.T, w *walkWorld) {
+			d := w.device()
+			d.Read.SealKey = sealKeyNamed(t, "desktop")
+			w.put(t, w.withDevice(d))
+		}, example: 2},
+		{name: "an approved invite whose chain can't be checked", walk: func(t *testing.T, w *walkWorld) {
+			w.put(t, w.withDevice(w.device()))
+			w.publisher.Verifier = noVerdict{Verifier: newVerifier(t), namespace: policydoc.Namespace}
+		}, example: 3},
+		{name: "an approved invite whose wait ended with no head that holds the keys", walk: func(_ *testing.T, w *walkWorld) {
+			w.now = time.Unix(joinExpires, 0).Add(waitGrace)
+		}, example: 7},
+		{name: "a join that stood and no reveal", example: 0},
+		{name: "laptop's reveal", reveals: []*ownerv1.InviteReveal{revealOf("laptop", sealedNonce["laptop"])}, example: 1},
+		{name: "a join that stood, at a cancelled invite", reveals: []*ownerv1.InviteReveal{revealOf("laptop", sealedNonce["laptop"])},
+			rerunAt: ownerv1.InviteState_INVITE_STATE_CANCELLED, example: 5, noLine: true},
+		{name: "a reveal that misses its commitment", reveals: []*ownerv1.InviteReveal{revealOf("laptop", 0x33)}, example: 6},
+		{name: "a join that stood, at an expired invite", reveals: []*ownerv1.InviteReveal{revealOf("laptop", sealedNonce["laptop"])},
+			rerunAt: ownerv1.InviteState_INVITE_STATE_EXPIRED, example: 7},
 	}
-	want := strings.NewReplacer(joinURL, w.acct.URL, joinPin, w.acct.Pin).Replace(examples[0])
-	if w.out.String() != want {
-		t.Errorf("the join printed\n%s\nand the first example of cmd/tilism/JSON.md is\n%s", w.out.String(), want)
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var w *joinWorld
+			if tc.walk != nil {
+				ww := newWalkWorld(t, exampleTenant)
+				tc.walk(t, ww)
+				w = ww.joinWorld
+			} else {
+				w = newJoinWorld(t, false)
+				w.agent.script(func(a *deviceAgent) { a.reveals = tc.reveals })
+			}
+			var stderr bytes.Buffer
+			w.publisher.Admin.Err = &stderr
+			if err := w.run(t, nil); !errors.Is(err, machine.ErrSetupWaiting) {
+				t.Fatalf("the join = %v, want it to wait at exit 3", err)
+			}
+			if tc.rerunAt != ownerv1.InviteState_INVITE_STATE_UNSPECIFIED {
+				w.agent.script(func(a *deviceAgent) { a.state = tc.rerunAt })
+				if err := w.run(t, nil); !errors.Is(err, machine.ErrSetupWaiting) {
+					t.Fatalf("the rerun at %s = %v, want it to wait at exit 3", tc.rerunAt, err)
+				}
+			}
+			want := strings.NewReplacer(joinURL, w.acct.URL, joinPin, w.acct.Pin).Replace(examples[tc.example])
+			if w.out.String() != want {
+				t.Errorf("the join printed\n%s\nand example %d of cmd/tilism/JSON.md is\n%s", w.out.String(), tc.example+1, want)
+			}
+			if tc.noLine && strings.Contains(stderr.String(), "tilism: ") {
+				t.Errorf("stderr holds %q, want no `tilism:` line beside this end", stderr.String())
+			}
+		})
 	}
 }
 

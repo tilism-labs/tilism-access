@@ -10,8 +10,8 @@ use super::lookups::Lookups;
 use super::roles::{self, RootNames};
 use crate::document::{Fault, Reason};
 use crate::names::{
-    ROOT_ACCOUNT, check_account_name, check_address, check_server_name, check_target,
-    check_unreserved_account_name,
+    ROOT_ACCOUNT, check_account_name, check_address, check_not_reserved, check_server_name,
+    check_target,
 };
 
 type Outcome = Result<(), Fault>;
@@ -50,8 +50,8 @@ pub(super) fn check(doc: &Doc, lookups: &Lookups<'_>) -> Outcome {
 }
 
 /// Rule 7. The key, each name and each tag is a lower-case host name, each address is an address, no name or address
-/// belongs to 2 hosts, the port is at most 65,535, the root account is an account name, and a target is a target that
-/// names exactly 1 user.
+/// belongs to 2 hosts, the port is at most 65,535, the root account is an account name, and a target is a target, whose
+/// user is the text before its `@`.
 fn check_fields<'a>(claimed: &mut Claimed<'a>, key: &'a str, host: &'a Host) -> Outcome {
     check_server_name(key).map_err(|fault| Fault::name("a host's key", fault))?;
     claimed.claim(key, key)?;
@@ -71,12 +71,6 @@ fn check_fields<'a>(claimed: &mut Claimed<'a>, key: &'a str, host: &'a Host) -> 
     }
     if let Some(target) = &host.target {
         check_target(target).map_err(|fault| Fault::name("a host's target", fault))?;
-        if host.target_user().is_none() {
-            return Err(Fault::new(
-                Reason::Name,
-                "a host's target names no user, or more than 1",
-            ));
-        }
     }
     if let Some(account) = &host.root_account {
         check_account_name(account).map_err(|fault| Fault::name("a host's root account", fault))?;
@@ -102,7 +96,7 @@ fn check_break_glass(doc: &Doc, host: &Host) -> Outcome {
             ))
         };
     };
-    check_unreserved_account_name(user)
+    check_not_reserved(user)
         .map_err(|fault| Fault::name("the break-glass account of a host", fault))?;
     if user == ROOT_ACCOUNT || user == root_account {
         return Err(Fault::invalid(

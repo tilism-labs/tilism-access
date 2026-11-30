@@ -20,8 +20,8 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/hosts"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/ownerssh"
-	"github.com/tilism-labs/tilism-access/internal/client/scan"
 	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 )
 
 const (
@@ -48,9 +48,11 @@ const (
 	krlRefusedStatus = 3
 )
 
-// Refusals of [Probe]. A refusal of the host's key also wraps [hosts.ErrNotEd25519], and one of the target wraps
-// [scan.ErrBadTarget].
+// Refusals of [Probe]. A refusal of the host's key also wraps [hosts.ErrNotEd25519].
 var (
+	// ErrBadTarget is a target that is not a reach of a policy host ([policydoc.ValidReach]), which covers every target that
+	// ssh could read as an option or split another way than the policy does.
+	ErrBadTarget   = errors.New("enrol: the target is not user@host with a host name or an address")
 	ErrKeyMismatch = errors.New("enrol: the host printed another key than the one it presented")
 	ErrPort        = errors.New("enrol: the port is not one that ssh can connect to")
 	// ErrNoLogin is a host that did not let the owner's ssh in once its presented key was pinned. Its text holds ssh's
@@ -136,8 +138,8 @@ func probeWith(p ProbeConfig, target, fingerprint string, steps func(prober) (ho
 	if err := hosts.CheckFingerprint(fingerprint); err != nil {
 		return hosts.Seen{}, err
 	}
-	if !scan.ValidTarget(target) {
-		return hosts.Seen{}, fmt.Errorf("%w: %s", scan.ErrBadTarget, canon.Quote([]byte(target)))
+	if err := checkTarget(target); err != nil {
+		return hosts.Seen{}, err
 	}
 	if err := p.checkPort(); err != nil {
 		return hosts.Seen{}, err
@@ -152,6 +154,15 @@ func probeWith(p ProbeConfig, target, fingerprint string, steps func(prober) (ho
 		}
 	}()
 	return steps(prober{cfg: p, target: target, dir: dir})
+}
+
+// checkTarget refuses with [ErrBadTarget] a target that is not a reach of a policy host ([policydoc.ValidReach]), so that
+// every ssh reaches the destination that the policy names and none reads it as an option.
+func checkTarget(target string) error {
+	if !policydoc.ValidReach(target) {
+		return fmt.Errorf("%w: %s", ErrBadTarget, canon.Quote([]byte(target)))
+	}
+	return nil
 }
 
 func (s prober) readKey(ctx context.Context, fingerprint string) (hosts.Seen, error) {
