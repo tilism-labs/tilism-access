@@ -52,7 +52,7 @@ func TestSyncProofIsCheckedAgainstTheHostsOwnState(t *testing.T) {
 		{name: "a proof over the cap", raw: proof(func(f *fields) { f.aud = strings.Repeat("a", bundle.MaxSyncProof) }), by: x.s, err: ErrNotSync, said: "that a proof may have"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			c := New(x.verifier, &fakeState{applied: &p})
+			c := New(x.verifier, &fakeState{applied: &p}, nil)
 			sig := x.sign(bundle.NamespaceSync, tc.raw, tc.by)[0]
 			_, err := c.SyncProof(t.Context(), tc.raw, sig, want)
 			if tc.err == nil && err != nil {

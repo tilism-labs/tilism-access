@@ -22,6 +22,7 @@ type copyKept struct {
 	namespace   string
 	quarantined bool
 	spent       bool
+	exempt      bool
 }
 
 func (c copyKept) counts() bool { return !c.quarantined && !c.spent }
@@ -79,6 +80,7 @@ func holdToNet(g, floored bundle.Grants, held iter.Seq2[bundle.Stored, error], r
 		if err != nil {
 			return fmt.Errorf("verify: a record that the host keeps: %w", err)
 		}
+		k.exempt = verdicts[i].exempt
 		c, dup := byID[k.ID]
 		if !dup {
 			byID[k.ID] = &netCandidate{at: []int{i}, counted: i, k: k}
@@ -207,8 +209,14 @@ func (n *safetyNet) counted() iter.Seq2[copyKept, error] {
 // copy ranks no lower than the candidate. The error wraps [bundle.ErrCap] for a candidate that the net refuses.
 func (n *safetyNet) judge(k copyKept) (bool, error) {
 	old, replaces := n.heldCopy[k.ID]
-	if replaces && (!k.parsed || !old.parsed) && k.rank(old) <= 0 {
+	switch {
+	case replaces && (!k.parsed || !old.parsed) && k.rank(old) <= 0:
 		return false, nil
+	case replaces && old.quarantined && k.exempt:
+		// An exempt copy replaces a quarantined one whatever the net counts: it adds nothing to what the live generation
+		// revokes, and it takes the place of a file that the host already holds.
+		n.keep(k)
+		return true, nil
 	}
 	leaves := replaces && old.counts()
 	if leaves {
@@ -224,9 +232,13 @@ func (n *safetyNet) judge(k copyKept) (bool, error) {
 		}
 		return false, err
 	}
+	n.keep(k)
+	return true, nil
+}
+
+func (n *safetyNet) keep(k copyKept) {
 	n.keptNow, n.keptIDs[k.ID] = append(n.keptNow, k.Kept), true
 	n.tally.Add(k.Kept)
-	return true, nil
 }
 
 func (n *safetyNet) exact(k bundle.Kept) error {

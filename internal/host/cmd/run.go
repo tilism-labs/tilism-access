@@ -112,7 +112,7 @@ func (h *host) transport() (*hostspool.Transport, error) {
 	if err != nil {
 		return nil, err
 	}
-	return hostspool.Open(h.e.Paths.Base, l, h.e.Build, verify.New(h.v, h.store))
+	return hostspool.Open(h.e.Paths.Base, l, h.e.Build, verify.New(h.v, h.store, liveGenerations(h.e.Paths.Etc)))
 }
 
 // begin marks status.json running and tidies the outbox when the run has its inbox. Neither stops the run, since

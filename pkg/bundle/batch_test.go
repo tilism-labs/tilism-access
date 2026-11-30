@@ -224,7 +224,7 @@ func TestAdmitFromReadsACopyOfAHeldRecord(t *testing.T) {
 		{"the same record twice, in a full room", room, []Parsed{bySignatures(8, 9), bySignatures(8)}, nil, false},
 	} {
 		t.Run(row.name, func(t *testing.T) {
-			out, err := AdmitFrom(g, seq(row.held...), row.batch, hostNow)
+			out, err := AdmitFrom(g, seq(row.held...), row.batch, hostNow, nil)
 			if err != nil {
 				t.Fatalf("AdmitFrom: %v", err)
 			}
@@ -249,7 +249,7 @@ func TestAdmitFromReadsACopyOfAHeldRecord(t *testing.T) {
 				y, found = signedBy(t, v, NamespaceRevokeDelegated, yRaw, 8), true
 			}
 		}
-		out, err := AdmitFrom(g, seq(room...), []Parsed{bySignatures(8, 9), y}, hostNow)
+		out, err := AdmitFrom(g, seq(room...), []Parsed{bySignatures(8, 9), y}, hostNow, nil)
 		if err != nil || out[0].Err != nil || !errors.Is(out[1].Err, ErrCap) {
 			t.Errorf("AdmitFrom = %+v, %v; want x admitted and y over the cap", out, err)
 		}
@@ -263,7 +263,7 @@ func TestAdmitFromReadsACopyOfAHeldRecord(t *testing.T) {
 				y, found = signedBy(t, v, NamespaceRevokeDelegated, yRaw, 8), true
 			}
 		}
-		out, err := AdmitFrom(g, seq(refused...), []Parsed{bySignatures(8, 9), y}, hostNow)
+		out, err := AdmitFrom(g, seq(refused...), []Parsed{bySignatures(8, 9), y}, hostNow, nil)
 		if err != nil || !errors.Is(out[0].Err, ErrCap) || out[1].Err != nil {
 			t.Errorf("AdmitFrom = %+v, %v; want y admitted first and x over the cap, as 1 at a time", out, err)
 		}
@@ -283,7 +283,7 @@ func TestAdmitFromReadsACopyOfAHeldRecord(t *testing.T) {
 		t.Run(row.name, func(t *testing.T) {
 			held := slices.Clone(room)
 			row.spoil(&held[0])
-			out, err := AdmitFrom(g, seq(held...), []Parsed{bySignatures(8)}, hostNow)
+			out, err := AdmitFrom(g, seq(held...), []Parsed{bySignatures(8)}, hostNow, nil)
 			if err != nil || out[0].Err != nil || out[0].Held {
 				t.Errorf("AdmitFrom = %+v, %v; want the parsed copy admitted and not held", out, err)
 			}
@@ -291,7 +291,7 @@ func TestAdmitFromReadsACopyOfAHeldRecord(t *testing.T) {
 	}
 	t.Run("a better copy of a held record in a room that is past its cap takes the held copy's verdict", func(t *testing.T) {
 		over := ciRoom(t, 5_001)
-		out, err := AdmitFrom(g, seq(over...), []Parsed{bySignatures(8, 9)}, hostNow)
+		out, err := AdmitFrom(g, seq(over...), []Parsed{bySignatures(8, 9)}, hostNow, nil)
 		if err != nil || out[0].Err != nil || out[0].Held {
 			t.Errorf("AdmitFrom = %+v, %v; want the better copy admitted", out, err)
 		}
@@ -305,14 +305,14 @@ func TestAdmitFromReadsACopyOfAHeldRecord(t *testing.T) {
 				break
 			}
 		}
-		out, err := AdmitFrom(rotated, seq(room[0]), []Parsed{bySignatures(8, 9)}, hostNow)
+		out, err := AdmitFrom(rotated, seq(room[0]), []Parsed{bySignatures(8, 9)}, hostNow, nil)
 		if err != nil || out[0].Err != nil || out[0].Held || out[0].Record.Refused() {
 			t.Errorf("AdmitFrom = %+v, %v; want the better copy kept active", out, err)
 		}
 	})
 	t.Run("a record that is not a revocation record, between others", func(t *testing.T) {
 		grants := signedBy(t, v, NamespaceGrants, []byte(grantsDoc()), 1)
-		out, err := AdmitFrom(g, seq(), []Parsed{grants, bySignatures(8)}, hostNow)
+		out, err := AdmitFrom(g, seq(), []Parsed{grants, bySignatures(8)}, hostNow, nil)
 		if err != nil || !errors.Is(out[0].Err, ErrInvalid) || out[1].Err != nil || out[1].Copy != 1 {
 			t.Errorf("AdmitFrom = %+v, %v; want ErrInvalid for input 0 and an admitted input 1", out, err)
 		}
@@ -347,7 +347,7 @@ func TestCheckTenantRecordJudgesByThePolicyKeysAndRefusesARecordForAServer(t *te
 			if _, err := CheckTenantRecord(policy, p); !errors.Is(err, row.policy) {
 				t.Errorf("CheckTenantRecord = %v; want %v", err, row.policy)
 			}
-			out, err := AdmitFrom(revGrants(), seq(), []Parsed{p}, hostNow)
+			out, err := AdmitFrom(revGrants(), seq(), []Parsed{p}, hostNow, nil)
 			if err != nil || !errors.Is(out[0].Err, row.host) {
 				t.Errorf("AdmitFrom = %v, %v; want %v", out[0].Err, err, row.host)
 			}

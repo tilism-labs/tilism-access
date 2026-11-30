@@ -68,7 +68,7 @@ func (b *inbox) left() []string {
 func (r *rig) walk(b *inbox) (pulled hostspool.Pulled, rep Report, err error) {
 	r.t.Helper()
 	p := r.pipeline()
-	tr, err := hostspool.Open(b.base, b.l, build, verify.New(r.verifier, p.cfg.Store))
+	tr, err := hostspool.Open(b.base, b.l, build, verify.New(r.verifier, p.cfg.Store, p.cfg.Generations))
 	must(r.t, err)
 	defer tr.Close()
 	defer func() {

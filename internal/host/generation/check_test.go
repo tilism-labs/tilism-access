@@ -23,6 +23,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/host/runner"
 	"github.com/tilism-labs/tilism-access/internal/host/runner/runnertest"
 	"github.com/tilism-labs/tilism-access/internal/host/sshdconf"
+	"github.com/tilism-labs/tilism-access/pkg/bundle"
 )
 
 func pub(n byte) ssh.PublicKey {
@@ -126,7 +127,7 @@ func install(t *testing.T, s *Store, f Runner, out render.Output, host fs.FS) er
 		files[p] = File{Data: file.Data, Mode: file.Mode}
 	}
 	c := &checker{run: f, store: s, out: out, live: live, sshd: sshdconf.Reader{FS: host, Main: sshdConfig, DropIn: dropIn}}
-	return s.Install("b", Rendered{}, files, func(dir string) error { return c.check(context.Background(), dir) })
+	return s.Install("b", Rendered{}, bundle.Revoked{}.Things(), files, func(dir string) error { return c.check(context.Background(), dir) })
 }
 
 func TestACheckBuildsTheListWithEachPassAndAsksSshdKeygenAndSshd(t *testing.T) {
@@ -136,7 +137,7 @@ func TestACheckBuildsTheListWithEachPassAndAsksSshdKeygenAndSshd(t *testing.T) {
 	f.Rewrite = []runnertest.Rewrite{{Re: regexp.MustCompile(`\.check-[0-9a-f]{16}`), To: ".check-RANDOM"}}
 	must(t, install(t, s, f, krlOutput(), debianHost(t)))
 	runnertest.Golden(t, "check", f.Log())
-	if got := names(t, filepath.Join(s.dir, genDir, "b")); !slices.Equal(got, []string{"10-tlmaccess.conf", "manifest.json", "revoked.krl"}) {
+	if got := names(t, filepath.Join(s.dir, genDir, "b")); !slices.Equal(got, []string{"10-tlmaccess.conf", "manifest.json", render.RevokedFile, "revoked.krl"}) {
 		t.Errorf("the generation holds %v: a check must leave no file of its own", got)
 	}
 	if fi, err := os.Stat(filepath.Join(s.dir, genDir, "b", render.KRLFile)); err != nil || fi.Mode().Perm() != render.FileMode {

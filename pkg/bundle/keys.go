@@ -29,12 +29,8 @@ func twinOf(k ssh.PublicKey) ssh.PublicKey {
 			Application string
 		}{ssh.KeyAlgoSKED25519, plain.Point, skApplication})
 	case ssh.KeyAlgoSKED25519:
-		var fido struct {
-			Name        string
-			Point       []byte
-			Application string
-		}
-		if ssh.Unmarshal(k.Marshal(), &fido) != nil {
+		fido, ok := names.ReadFIDO(k)
+		if !ok {
 			return nil
 		}
 		wire = ssh.Marshal(struct {
@@ -55,12 +51,8 @@ func twinOf(k ssh.PublicKey) ssh.PublicKey {
 			Application string
 		}{ssh.KeyAlgoSKECDSA256, plain.Curve, plain.Point, skApplication})
 	case ssh.KeyAlgoSKECDSA256:
-		var fido struct {
-			Name, Curve string
-			Point       []byte
-			Application string
-		}
-		if ssh.Unmarshal(k.Marshal(), &fido) != nil {
+		fido, ok := names.ReadFIDO(k)
+		if !ok {
 			return nil
 		}
 		wire = ssh.Marshal(struct {

@@ -1,6 +1,7 @@
 package generation
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -13,8 +14,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tilism-labs/tilism-access/internal/host/render"
 	"github.com/tilism-labs/tilism-access/internal/host/rootowned"
 	"github.com/tilism-labs/tilism-access/internal/host/rootowned/rootownedtest"
+	"github.com/tilism-labs/tilism-access/pkg/bundle"
 )
 
 func TestMain(m *testing.M) {
@@ -80,7 +83,7 @@ func must(t *testing.T, err error) {
 
 func put(t *testing.T, s *Store, name string) {
 	t.Helper()
-	must(t, s.Install(name, Rendered{}, content(name), noCheck))
+	must(t, s.Install(name, Rendered{}, bundle.Revoked{}.Things(), content(name), noCheck))
 }
 
 func putLive(t *testing.T, s *Store, name string) {
@@ -127,6 +130,7 @@ func assertWhole(t *testing.T, s *Store, name string) {
 	t.Helper()
 	got := tree(t, filepath.Join(s.dir, genDir, name))
 	delete(got, manifestFile)
+	delete(got, render.RevokedFile)
 	if !reflect.DeepEqual(got, wholeTree(name)) {
 		t.Errorf("generation %s is not whole:\n got %v\nwant %v", name, got, wholeTree(name))
 	}
@@ -166,6 +170,72 @@ func TestInstallAndSwapPublishWholeGenerationsWhateverTheUmask(t *testing.T) {
 	}
 }
 
+func TestLiveRevokedReadsTheSetThatInstallWroteAndRefusesAnyOther(t *testing.T) {
+	var reader bundle.ThingReader
+	var set []bundle.Thing
+	for i, tg := range []bundle.Target{{Key: strings.TrimSpace(string(line(1)))}, {CA: strings.TrimSpace(string(line(2))), Serial: 1 << 60}} {
+		th, err := reader.Thing(tg, i == 1)
+		must(t, err)
+		set = append(set, th)
+	}
+	read := func(s *Store) ([]bundle.Thing, error) {
+		var got []bundle.Thing
+		for th, err := range s.LiveRevoked() {
+			if err != nil {
+				return got, err
+			}
+			got = append(got, th)
+		}
+		return got, nil
+	}
+	for _, tc := range []struct {
+		name string
+		edit func(t *testing.T, live string)
+		want error
+	}{
+		{"the set as Install wrote it", nil, nil},
+		{"a set that is not the file whose digest the manifest holds", func(t *testing.T, live string) {
+			must(t, os.WriteFile(filepath.Join(live, render.RevokedFile), nil, 0o600))
+		}, ErrDamaged},
+		{"a live link that is gone after a swap", func(t *testing.T, live string) {
+			must(t, os.Remove(filepath.Join(filepath.Dir(filepath.Dir(live)), liveLink)))
+		}, ErrDamaged},
+		{"a manifest that names no set", func(t *testing.T, live string) {
+			var m manifest
+			raw, err := os.ReadFile(filepath.Join(live, manifestFile)) //nolint:gosec // G304: a test fixture
+			must(t, err)
+			must(t, json.Unmarshal(raw, &m))
+			delete(m.Files, render.RevokedFile)
+			raw, err = json.Marshal(m)
+			must(t, err)
+			must(t, os.WriteFile(filepath.Join(live, manifestFile), raw, 0o644)) //nolint:gosec // G306: the manifest's mode
+			must(t, os.Remove(filepath.Join(live, render.RevokedFile)))
+		}, ErrDamaged},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newStore(t)
+			if got, err := read(s); !errors.Is(err, ErrNoneLive) || len(got) != 0 {
+				t.Fatalf("LiveRevoked with no live generation = %v, %v; want ErrNoneLive", got, err)
+			}
+			must(t, s.Install("a", Rendered{}, slices.Values(set), content("a"), noCheck))
+			must(t, s.swap("a"))
+			if tc.edit != nil {
+				tc.edit(t, filepath.Join(s.dir, genDir, "a"))
+			}
+			got, err := read(s)
+			if tc.want != nil {
+				if !errors.Is(err, tc.want) {
+					t.Errorf("LiveRevoked = %v; want %v", err, tc.want)
+				}
+				return
+			}
+			if err != nil || !reflect.DeepEqual(got, set) {
+				t.Errorf("LiveRevoked = %+v, %v; want %+v", got, err, set)
+			}
+		})
+	}
+}
+
 func TestACrashAtAnyPointLeavesAConsistentLiveGenerationAndRecoverCleansUp(t *testing.T) {
 	for _, tc := range []struct {
 		point     string
@@ -186,7 +256,7 @@ func TestACrashAtAnyPointLeavesAConsistentLiveGenerationAndRecoverCleansUp(t *te
 			s := newStore(t)
 			putLive(t, s, "a")
 			s.crash = crashAt(tc.point, tc.nth)
-			err := s.Install("b", Rendered{}, content("b"), noCheck)
+			err := s.Install("b", Rendered{}, bundle.Revoked{}.Things(), content("b"), noCheck)
 			if err == nil {
 				err = s.swap("b")
 			}
@@ -247,6 +317,7 @@ func TestInstallRefusesWhatAGenerationMayNotHold(t *testing.T) {
 		{"a path that climbs out", "a", with("../x", 0o644), ErrBadFile},
 		{"the generation's own directory as a path", "a", with(".", 0o644), ErrBadFile},
 		{"the name of the manifest, which Install writes", "a", with(manifestFile, 0o644), ErrBadFile},
+		{"the name of the revoked set, which Install writes", "a", with(render.RevokedFile, 0o644), ErrBadFile},
 		{"a setuid mode", "a", with("f", 0o644|os.ModeSetuid), ErrBadFile},
 		{"a group-writable mode", "a", with("f", 0o664), ErrBadFile},
 		{"no file at all", "a", Files{}, ErrBadFile},
@@ -258,7 +329,7 @@ func TestInstallRefusesWhatAGenerationMayNotHold(t *testing.T) {
 			if errors.Is(tc.want, ErrNoCheck) {
 				check = nil
 			}
-			if err := s.Install(tc.gen, Rendered{}, tc.files, check); !errors.Is(err, tc.want) {
+			if err := s.Install(tc.gen, Rendered{}, bundle.Revoked{}.Things(), tc.files, check); !errors.Is(err, tc.want) {
 				t.Fatalf("Install = %v, want %v", err, tc.want)
 			}
 			if got := names(t, s.dir); len(got) != 0 {
@@ -273,7 +344,7 @@ func TestInstallNamesNothingAndLeavesNoStageWhenItsCheckFailsAndRunsItOnTheStage
 	putLive(t, s, "a")
 	errCheck := errors.New("sshd -t says no")
 	var seen string
-	err := s.Install("b", Rendered{}, content("b"), func(dir string) error {
+	err := s.Install("b", Rendered{}, bundle.Revoked{}.Things(), content("b"), func(dir string) error {
 		b, rerr := os.ReadFile(filepath.Join(dir, "keys", "sub", "x")) //nolint:gosec // G304: a test fixture
 		seen = fmt.Sprintf("%s %s", filepath.Base(dir), b)
 		must(t, rerr)
@@ -296,7 +367,7 @@ func TestInstallNamesNothingAndLeavesNoStageWhenItsCheckFailsAndRunsItOnTheStage
 func TestInstallNeverOverwritesACompleteGeneration(t *testing.T) {
 	s := newStore(t)
 	put(t, s, "a")
-	if err := s.Install("a", Rendered{}, content("other"), noCheck); !errors.Is(err, ErrExists) {
+	if err := s.Install("a", Rendered{}, bundle.Revoked{}.Things(), content("other"), noCheck); !errors.Is(err, ErrExists) {
 		t.Fatalf("Install = %v, want ErrExists", err)
 	}
 	assertWhole(t, s, "a")
@@ -418,7 +489,9 @@ func TestPruneKeepsTheLinkedAndTheNewestAndRemovesTheRest(t *testing.T) {
 
 func TestEveryCallRefusesATreeSomeoneElseCanReplace(t *testing.T) {
 	calls := map[string]func(*Store) error{
-		"Install":  func(s *Store) error { return s.Install("a", Rendered{}, content("a"), noCheck) },
+		"Install": func(s *Store) error {
+			return s.Install("a", Rendered{}, bundle.Revoked{}.Things(), content("a"), noCheck)
+		},
 		"Swap":     func(s *Store) error { return s.swap("a") },
 		"Prune":    func(s *Store) error { return s.Prune() },
 		"Recover":  func(s *Store) error { _, err := s.Recover(); return err },

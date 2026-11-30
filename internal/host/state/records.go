@@ -208,6 +208,17 @@ func (s *Store) Records(ctx context.Context) iter.Seq2[bundle.Stored, error] {
 	}
 }
 
+// RecordsReadable is nil when records/ lists as a record store. It wraps [ErrDamaged] when the directory can be replaced
+// by someone other than root, cannot be read, or holds an entry that is no record file. A record file that does not load
+// is a quarantine, not this error.
+func (s *Store) RecordsReadable(ctx context.Context) error {
+	return s.eachRecord(ctx, func(recordID) {})
+}
+
+func (s *Store) RecordPath(id string) string {
+	return filepath.Join(s.dir, recordsDir, id+recordSuffix)
+}
+
 // recordID is a record's ID as its 32 bytes, so that the list of every ID costs 32 bytes for each record and not the 87
 // of a string. Their order is the order of the lower-case hex IDs.
 type recordID [sha256.Size]byte

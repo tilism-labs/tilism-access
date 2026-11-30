@@ -18,6 +18,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/host/rootowned"
 	"github.com/tilism-labs/tilism-access/internal/host/sshdconf"
 	tlnames "github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/pkg/bundle"
 )
 
 // reloadMarker is a file of the Store's directory that says sshd has not been told about the live generation yet.
@@ -94,7 +95,7 @@ func (p *Publisher) Publish(ctx context.Context, name, doc string, in render.Inp
 		return guard.Revocations(ctx, config, dropIn, logins), nil
 	}
 	check := func(dir string) error { return c.check(ctx, dir) }
-	if err := p.store.Install(name, Rendered{Document: doc, Expired: out.Expired}, files, check); err != nil {
+	if err := p.store.Install(name, Rendered{Document: doc, Expired: out.Expired}, in.Revoked.Things(), files, check); err != nil {
 		return nil, err
 	}
 	dangers := slices.Clone(out.Dangers)
@@ -273,6 +274,8 @@ func (p *Publisher) unapplied(ctx context.Context, damage error) (string, error)
 	}
 	return line, err
 }
+
+func (p *Publisher) LiveRevoked() bundle.RevokedSet { return p.store.LiveRevoked() }
 
 func (s *Store) ReloadPending() (bool, error) {
 	r, err := s.openRoot()

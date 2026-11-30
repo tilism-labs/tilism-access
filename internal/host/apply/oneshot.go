@@ -196,7 +196,7 @@ func (p *Pipeline) whileRolledBack(ctx context.Context, t Trigger) error {
 	}
 	var ierr error
 	if t.Inbox != nil {
-		ierr = p.pull(ctx, *t.Inbox, rolledBackSink{p.sink(*t.Inbox)})
+		ierr = p.pull(ctx, *t.Inbox, stagingNothingSink{p.sink(*t.Inbox), ErrRolledBack})
 	}
 	ierr = errors.Join(ierr, p.readmitPending(ctx))
 	if p.report.RollBackPending {

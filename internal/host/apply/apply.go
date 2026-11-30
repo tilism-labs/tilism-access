@@ -46,8 +46,11 @@ var (
 	// ErrConfirmWaits is why publish defers a document that would land unarmed while any change waits to be confirmed or
 	// reverted. It is no refusal, and sync delivers the document again once the change is confirmed or reverted.
 	ErrConfirmWaits = errors.New("apply: the document waits, since a change waits to be confirmed or reverted")
-	ErrBadConfig    = errors.New("apply: not a pipeline that can apply")
-	ErrRolledBack   = errors.New("apply: this server is rolled back, so nothing applies, waits to be confirmed or reverts")
+	// ErrPrologueFailed is why the inbox defers a grants document in a run whose prologue failed. It is no refusal, and
+	// sync delivers the document again.
+	ErrPrologueFailed = errors.New("apply: the document waits, since the run's prologue failed")
+	ErrBadConfig      = errors.New("apply: not a pipeline that can apply")
+	ErrRolledBack     = errors.New("apply: this server is rolled back, so nothing applies, waits to be confirmed or reverts")
 )
 
 type Config struct {
@@ -64,9 +67,9 @@ type Config struct {
 	// PrivsepDir makes sshd's privilege separation directory when the host lacks it. A run calls it first, ahead of
 	// everything that starts an sshd.
 	PrivsepDir func() error
-	// Floor is the check that the host's OpenSSH can list a key revocation list, with generation.ErrNoKRLListing for a
-	// host that cannot. publish asks it only before it stages a grants document, since a revocation, a revert and a heal
-	// restore documents that were live and must land on any host.
+	// Floor is the check that the host's OpenSSH can list a key revocation list, with generation.ErrNoKRLListing for a host
+	// that cannot. publish refuses only a document that gives access, since a narrowing, a revocation, a revert and a heal
+	// must land on any host.
 	Floor     func(ctx context.Context) error
 	HostKey   ssh.PublicKey
 	RootReach Scanner
@@ -128,7 +131,7 @@ func New(c Config) (*Pipeline, error) {
 	if err := accounts.CheckFamily(c.Family); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrBadConfig, err)
 	}
-	p := &Pipeline{cfg: c, check: verify.New(c.Verifier, c.Store)}
+	p := &Pipeline{cfg: c, check: verify.New(c.Verifier, c.Store, c.Generations)}
 	g, err := revert.New(c.StateDir, c.Runner, c.Platform, c.Publisher, c.Store, p.revertFacts)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrBadConfig, err)
@@ -182,9 +185,9 @@ type Report struct {
 }
 
 // Run takes the state lock, runs the prologue, the inbox step when t has an inbox, then body, ends the sessions that the
-// applied state no longer admits, and last judges the requests that the inbox held. A prologue that fails skips the inbox,
-// body and epilogue, since a publish over a state that cannot be believed could widen access, but those sessions are still
-// ended. The Report is the run's whatever the error.
+// applied state no longer admits, and last judges the requests that the inbox held. A prologue that fails skips body, the
+// epilogue and the signer and stages no grants document, since a publish over a state that cannot be believed could widen
+// access, but the inbox's revocation records still land. The Report is the run's whatever the error.
 func (p *Pipeline) Run(ctx context.Context, t Trigger, body func(context.Context) error) (rep Report, err error) {
 	unlock, err := p.cfg.Store.Lock(ctx)
 	if err != nil {
@@ -238,14 +241,13 @@ func (p *Pipeline) run(ctx context.Context, t Trigger, body func(context.Context
 		return p.markFailed(ctx, err)
 	}
 	if err := p.prologue(ctx, t); err != nil {
-		p.danger("the run applies and publishes nothing, since its prologue failed, and it still ends revoked sessions: " + err.Error())
-		return errors.Join(err, p.enforce(ctx))
+		return p.prologueFailed(ctx, t, err)
 	}
 	// Before the inbox and the body, which could otherwise apply a document that a crash left kept and unlisted.
 	lerr := p.listKept(ctx)
 	var ierr, berr error
 	if t.Inbox != nil {
-		ierr = p.inbox(ctx, *t.Inbox)
+		ierr = p.inbox(ctx, *t.Inbox, p.sink(*t.Inbox))
 	}
 	if body != nil {
 		berr = errors.Join(body(ctx), p.readmitPending(ctx), p.Revoke(ctx))
@@ -257,6 +259,33 @@ func (p *Pipeline) run(ctx context.Context, t Trigger, body func(context.Context
 	}
 	// The signer comes last, so that a slow TPM holds off no step that publishes, reverts or confirms.
 	return errors.Join(lerr, ierr, berr, p.waitLine(ctx), p.enforce(ctx), p.epilogue(ctx), p.signStep(ctx, t.Inbox, ierr != nil))
+}
+
+// prologueFailed stages no grants document but still lands the inbox's revocation records and renders them, so that a new
+// revocation reaches sshd however long the failure lasts. Over an applied document or record store that cannot be read,
+// nothing renders and the inbox waits for a later run.
+func (p *Pipeline) prologueFailed(ctx context.Context, t Trigger, err error) error {
+	if unread := p.renderable(ctx); unread != nil {
+		return p.stopped(ctx, "the run applies and publishes nothing and leaves its inbox, since its prologue failed and the applied document or the record store cannot be read",
+			fmt.Errorf("%w: %w", err, unread))
+	}
+	p.danger("the run stages no grants document, since its prologue failed, and it still lands revocation records and ends revoked sessions: " + err.Error())
+	var ierr error
+	if t.Inbox != nil {
+		ierr = p.inbox(ctx, *t.Inbox, stagingNothingSink{p.sink(*t.Inbox), fmt.Errorf("%w: %w", ErrPrologueFailed, err)})
+	} else {
+		ierr = p.Revoke(ctx)
+	}
+	return errors.Join(err, ierr, p.enforce(ctx))
+}
+
+// renderable is nil when a render can read what it renders from: the applied document and the list of the record store.
+// A record file that does not load is no such failure, since every render goes around it.
+func (p *Pipeline) renderable(ctx context.Context) error {
+	if _, _, err := p.cfg.Store.Applied(ctx); err != nil {
+		return err
+	}
+	return p.cfg.Store.RecordsReadable(ctx)
 }
 
 func (p *Pipeline) waitLine(ctx context.Context) error {
@@ -307,11 +336,23 @@ func (p *Pipeline) markFailed(ctx context.Context, err error) error {
 // keep a revoked session. Entries are judged at the stored time mark, since a zero mark would end the session of a newer
 // certificate that reuses a lapsed entry's ID.
 func (p *Pipeline) degraded(ctx context.Context, since string, err error) error {
-	p.danger("the run goes no further, since " + since + ", and it still ends revoked sessions: " + err.Error())
 	if m, merr := p.cfg.Store.TimeMark(ctx); merr == nil {
 		p.mark = time.Unix(int64(m), 0) //nolint:gosec // G115: the mark is at most 2^53-1
 	}
-	return errors.Join(err, p.enforce(ctx))
+	return p.stopped(ctx, "the run goes no further, since "+since, err)
+}
+
+// stopped ends the sessions that the applied state no longer admits and gives 1 danger line that says whether it judged
+// them. A run that cannot read the applied document or the record store must not say that revoked sessions end.
+func (p *Pipeline) stopped(ctx context.Context, line string, err error) error {
+	judged, eerr := p.judgeSessions(ctx)
+	if judged {
+		line += ", and it still ends revoked sessions"
+	} else {
+		line += ", and it ends no revoked session, since it cannot judge them"
+	}
+	p.danger(line + ": " + err.Error())
+	return errors.Join(err, eerr)
 }
 
 // Apply verifies in, the signatures before anything else, then the document, its chain and the floor against the
@@ -400,12 +441,12 @@ func (p *Pipeline) publish(ctx context.Context, v verify.GrantsVerdict, in verif
 	}
 	// What gives access, a first document included, faces the lockout checks and a failed account step.
 	gives := widen || !have
-	// The 1 gate of the host's floor: every document that gives access and stages comes through here, and no revocation,
-	// revert or heal does. A refusal fails this document alone and is a danger, so the run still lands its inbox's records,
-	// reverts what is due and ends revoked sessions.
-	if gives {
-		if err := p.cfg.Floor(ctx); err != nil {
-			p.danger(err.Error())
+	// The 1 gate of the host's floor: every document that stages comes through here, no revocation, revert or heal does, and
+	// only a document that gives access is refused. A narrowing goes on with the floor's text as a danger line, and a refusal
+	// fails this document alone, so the run still lands its inbox's records and ends revoked sessions.
+	if err := p.cfg.Floor(ctx); err != nil {
+		p.danger(err.Error())
+		if gives {
 			return out, fmt.Errorf("apply: the document is not applied: %w", err)
 		}
 	}
@@ -580,17 +621,27 @@ func (p *Pipeline) at(point string) error {
 // connections share 1 deadline, and each run starts at a different connection, so slow ones never delay a revoked session
 // for good.
 func (p *Pipeline) enforce(ctx context.Context) error {
+	_, err := p.judgeSessions(ctx)
+	return err
+}
+
+// judgeSessions is enforce, and judged says whether it judged the sessions at all, which it cannot when the applied
+// document or the record store cannot be read.
+func (p *Pipeline) judgeSessions(ctx context.Context) (judged bool, _ error) {
 	doc, ok, err := p.cfg.Store.Applied(ctx)
 	if err != nil || !ok {
-		return err
+		return err == nil, err
 	}
 	g, err := grantsOf(doc)
 	if err != nil {
-		return err
+		return false, err
 	}
-	rev, err := verify.Revocations(ctx, p.cfg.Store, g, p.mark)
-	if err != nil {
-		return fmt.Errorf("apply: %w", err)
+	// Under a double fault or a full set no render may use rev, but it still ends the sessions that it revokes, since
+	// ending a session only narrows.
+	rev, rerr := verify.Revocations(ctx, p.cfg.Store, p.cfg.Generations, g, p.mark)
+	p.quarantineLines(rev, rerr)
+	if rerr != nil && !verify.NarrowsOnly(rerr) {
+		return false, fmt.Errorf("apply: %w", rerr)
 	}
 	ctx, cancel := context.WithTimeout(ctx, cmp.Or(p.enforceTimeout, enforceBound))
 	defer cancel()
@@ -598,5 +649,28 @@ func (p *Pipeline) enforce(ctx context.Context) error {
 	rep, err := sessions.Enforce(ctx, p.cfg.Processes, p.cfg.Logins, p.cfg.Killer, rev, uint64(max(p.mark.Unix(), now.Unix(), 0)), uint64(max(now.UnixNano(), 0)))
 	p.report.Ended += rep.Ended
 	p.danger(rep.Dangers...)
-	return err
+	if rerr != nil {
+		err = errors.Join(fmt.Errorf("apply: %w", rerr), err)
+	}
+	return true, err
+}
+
+// quarantineLines gives 1 danger line for each stored record that does not load, and 1 more when the live revoked set
+// cannot be read or the render's set is full. enforce reads the revocations in every run, so the lines repeat while the
+// quarantine lasts and never drop out of view.
+func (p *Pipeline) quarantineLines(rev bundle.Revoked, err error) {
+	var fault *verify.DoubleFault
+	switch {
+	case errors.As(err, &fault):
+		p.danger("the live generation's revoked set cannot be read while a record is quarantined, so the host keeps the live generation and its KRL and renders nothing new, a revert included: " +
+			fault.Set.Error())
+	case errors.Is(err, bundle.ErrRevokedFull):
+		p.danger("the revoked set is full, so the host keeps the live generation and its KRL and renders nothing new, a revert included, " +
+			"until a copy that parses replaces the stored copy of a quarantined record, root removes that copy, or enough carried things expire: " + err.Error())
+	}
+	for _, id := range rev.Quarantined() {
+		p.danger(fmt.Sprintf("the record %s is quarantined, since its stored copy %s does not load, so every render revokes what the records that load revoke "+
+			"and what the live generation revokes, each thing until its not_after passes, until a copy that loads replaces it or root removes that file",
+			id, p.cfg.Store.RecordPath(id)))
+	}
 }

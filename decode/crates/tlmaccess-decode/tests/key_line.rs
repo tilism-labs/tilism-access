@@ -395,10 +395,29 @@ fn lines_at_the_edge_of_every_rule_are_kept() {
             KeyType::Ed25519,
         ),
     ];
+    let padding = 1024 - ed.text.len() - 1;
+    lines.push((
+        "a line of exactly 1,024 bytes",
+        format!("{} {}", ed.text, "c".repeat(padding)),
+        KeyType::Ed25519,
+    ));
+    let wrong: Vec<String> = lines
+        .iter()
+        .filter_map(|(name, text, want)| match KeyLine::parse(text) {
+            Ok(key) if key.key_type() == *want => None,
+            Ok(key) => Some(format!("{name}: read as {:?}", key.key_type())),
+            Err(fault) => Some(format!("{name}: refused, {fault}")),
+        })
+        .collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn a_point_whose_x_is_not_below_the_order_minus_1_is_refused() {
     // The point of each curve with the largest x below the prime, which is x = p - k with the y given. Every prime ends
     // in 0xff, so p - k is the prime with a last byte of 0xff - k. The y is the larger root on P-521, so that its top
-    // byte is not 0.
-    for (name, corpus_key, kind, k, y) in [
+    // byte is not 0. Each prime is above its curve's order, so OpenSSH 10.2 and earlier refuse this x at load.
+    for (name, corpus_key, _kind, k, y) in [
         (
             "an ECDSA P-256 point at x = p - 3",
             "ecdsa-p256",
@@ -427,23 +446,12 @@ fn lines_at_the_edge_of_every_rule_are_kept() {
         *x.last_mut().expect("a prime") = 0xff - k;
         let text =
             Corpus::read(corpus_key).with_coordinates(&x, &unhex(y).expect("lower-case hex"));
-        lines.push((name, text, kind));
+        assert_eq!(
+            KeyLine::parse(&text).err(),
+            Some(KeyFault::EcdsaCoordinate),
+            "{name}"
+        );
     }
-    let padding = 1024 - ed.text.len() - 1;
-    lines.push((
-        "a line of exactly 1,024 bytes",
-        format!("{} {}", ed.text, "c".repeat(padding)),
-        KeyType::Ed25519,
-    ));
-    let wrong: Vec<String> = lines
-        .iter()
-        .filter_map(|(name, text, want)| match KeyLine::parse(text) {
-            Ok(key) if key.key_type() == *want => None,
-            Ok(key) => Some(format!("{name}: read as {:?}", key.key_type())),
-            Err(fault) => Some(format!("{name}: refused, {fault}")),
-        })
-        .collect();
-    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 #[test]

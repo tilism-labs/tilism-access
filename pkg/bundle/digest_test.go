@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"iter"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -214,6 +215,155 @@ func TestRenderStopsOnARecordThatDoesNotLoad(t *testing.T) {
 	}
 }
 
+func TestRevokeAroundRendersTheRecordsThatLoadAndThePriorSetWhileOneDoesNot(t *testing.T) {
+	loads := stored(t, record("owner", Target{CA: testKey(5), Serial: 1}), 1)
+	quorum := stored(t, record("owner", Target{CA: testKey(5), Serial: 3}), 1, 2)
+	unsupported := stored(t, record("owner", Target{CA: testKey(5), Serial: 4}, Target{CA: testKey(1), Principal: "ops@s2", Command: "/bin/x"}), 1, 2)
+	broken := stored(t, record("owner", Target{CA: testKey(5), Serial: 2}), 1)
+	broken.Load = func() ([]byte, error) { return nil, errors.New("disk") }
+	refused := stored(t, record("agent", Target{Key: testKey(4)}), 3)
+	refused.Refused, refused.Load = true, func() ([]byte, error) { return []byte("{"), nil }
+	unreadable := errors.New("the live generation's set does not read")
+	key := func(k ssh.PublicKey, marked bool) []Thing { return []Thing{{item{kind: tKey, key: k}, marked}} }
+	underAdmin := func(marked bool) []Thing { return []Thing{{item{kind: tSerial, ca: pub(1), serial: 7}, marked}} }
+	priorSerial := []Thing{{item{kind: tSerial, ca: pub(5), serial: 2}, false}}
+	passed, future := hostNow.Unix()-expiryGrace-1, hostNow.Unix()+3600
+	priorSerialUntil := func(serial uint64, notAfter int64) []Thing {
+		return []Thing{{item{kind: tSerial, ca: pub(5), serial: serial, notAfter: notAfter}, false}}
+	}
+	untilLater := stored(t, record("owner", Target{CA: testKey(5), Serial: 9, NotAfter: future}), 1)
+	untilLatest := stored(t, record("owner", Target{CA: testKey(5), Serial: 9, NotAfter: future + 3600}), 1)
+	untilNever := stored(t, record("owner", Target{CA: testKey(5), Serial: 9}), 1)
+	for _, row := range []struct {
+		name     string
+		recs     []Stored
+		prior    []Thing
+		priorErr error
+		serials  []uint64
+		set      map[uint64]bool
+		key      ssh.PublicKey
+		kept     ssh.PublicKey
+		until    map[uint64]int64
+		recovery string
+	}{
+		{"a record that loads beside one that does not, with the prior set's serial", []Stored{loads, broken}, priorSerial, nil,
+			[]uint64{1, 2}, map[uint64]bool{1: false, 2: false}, nil, nil, nil, ""},
+		{"a refused record that does not load, whose share is empty", []Stored{loads, refused}, priorSerial, nil,
+			[]uint64{1, 2}, map[uint64]bool{1: false, 2: false}, nil, nil, nil, ""},
+		{"a serial that a supported owner record at admin_threshold revoked, which the set marks", []Stored{quorum}, nil, nil,
+			[]uint64{3}, map[uint64]bool{3: true}, nil, nil, nil, ""},
+		{"a serial that an unsupported owner record at admin_threshold revoked, which the set does not mark", []Stored{unsupported}, nil, nil,
+			[]uint64{4}, map[uint64]bool{4: false}, nil, nil, nil, ""},
+		{"a key of the prior set that the document does not make privileged", []Stored{broken}, key(pub(3), false), nil, nil, nil, pub(3), nil, nil, ""},
+		{"an unmarked key of the prior set that the document makes an admin key", []Stored{broken}, key(pub(1), false), nil, nil, nil, nil, pub(1), nil, ""},
+		{"a marked key of the prior set that the document makes an admin key", []Stored{broken}, key(pub(1), true), nil, nil, nil, pub(1), nil, nil, ""},
+		{"an unmarked serial of the prior set under an admin key, which is skipped and stays in the set", []Stored{broken}, underAdmin(false), nil,
+			nil, map[uint64]bool{7: false}, nil, nil, nil, ""},
+		{"a marked serial of the prior set under an admin key, which no skip judges", []Stored{broken}, underAdmin(true), nil,
+			[]uint64{7}, map[uint64]bool{7: true}, nil, nil, nil, ""},
+		{"no record that does not load, which reads no prior set", []Stored{loads}, nil, unreadable, []uint64{1}, map[uint64]bool{1: false}, nil, nil, nil, ""},
+		{"a prior set that cannot be read, which gives what the records that load revoke", []Stored{loads, broken}, nil, unreadable,
+			[]uint64{1}, map[uint64]bool{1: false}, nil, nil, nil, ""},
+		{"a prior set that fails after its things, as at a digest at its end, which gives none of them", []Stored{loads, broken},
+			append(key(pub(3), true), priorSerial...), unreadable, []uint64{1}, map[uint64]bool{1: false}, nil, nil, nil, ""},
+		{"a marked key of the prior set that the document makes a recovery key, which is skipped and stays in the set", []Stored{broken},
+			key(pub(2), true), nil, nil, nil, nil, pub(2), nil, testKey(2)},
+		{"a serial of the prior set whose not_after has passed, which leaves the set", []Stored{broken}, priorSerialUntil(8, passed), nil,
+			nil, nil, nil, nil, nil, ""},
+		{"a serial that the prior set gives no not_after and a record names until later, which keeps none", []Stored{untilLater, broken},
+			priorSerialUntil(9, 0), nil, []uint64{9}, map[uint64]bool{9: false}, nil, nil, nil, ""},
+		{"a serial that the prior set gives a not_after and a record names until later, which keeps the later", []Stored{untilLatest, broken},
+			priorSerialUntil(9, future), nil, []uint64{9}, map[uint64]bool{9: false}, nil, nil, map[uint64]int64{9: future + 3600}, ""},
+		{"a serial that the prior set gives a not_after and a record names for good, which keeps none", []Stored{untilNever, broken},
+			priorSerialUntil(9, future), nil, []uint64{9}, map[uint64]bool{9: false}, nil, nil, nil, ""},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			var asked []string
+			g := revGrants()
+			if row.recovery != "" {
+				g.RecoveryKeys = NewList(row.recovery)
+			}
+			got, err := RevokeAround(g, seq(row.recs...), hostNow, func(q []string) RevokedSet {
+				asked = q
+				return func(yield func(Thing, error) bool) {
+					for _, th := range row.prior {
+						if !yield(th, nil) {
+							return
+						}
+					}
+					if row.priorErr != nil {
+						yield(Thing{}, row.priorErr)
+					}
+				}
+			})
+			var want []string
+			for _, st := range row.recs {
+				if st.Unloadable() {
+					want = append(want, st.ID)
+				}
+			}
+			if wantErr := want != nil && row.priorErr != nil; wantErr != errors.Is(err, unreadable) || !wantErr && err != nil {
+				t.Fatalf("RevokeAround = %v; want the set's error %v", err, wantErr)
+			}
+			if !slices.Equal(asked, want) || !slices.Equal(got.Quarantined(), want) {
+				t.Errorf("the set was asked for %v and Quarantined is %v; want %v", asked, got.Quarantined(), want)
+			}
+			if s := serialsOf(got); !slices.Equal(s, row.serials) {
+				t.Errorf("RevokeAround revokes the serials %v; want %v", s, row.serials)
+			}
+			set, until := map[uint64]bool{}, map[uint64]int64{}
+			var inSet []ssh.PublicKey
+			for th := range got.Things() {
+				switch th.it.kind {
+				case tSerial:
+					set[th.it.serial] = th.Marked()
+					if th.Target().NotAfter != 0 {
+						until[th.it.serial] = th.Target().NotAfter
+					}
+				case tKey:
+					inSet = append(inSet, th.it.key)
+				case tID, tPrincipal, tLine:
+				}
+			}
+			if !maps.Equal(set, row.set) || !maps.Equal(until, row.until) {
+				t.Errorf("the result's set holds the serials and marks %v, and the not_afters %v; want %v and %v", set, until, row.set, row.until)
+			}
+			has := func(keys []ssh.PublicKey, k ssh.PublicKey) bool {
+				return k != nil && slices.ContainsFunc(keys, func(o ssh.PublicKey) bool { return keyOrder(o, k) == 0 })
+			}
+			if (row.key == nil) != (len(got.Keys()) == 0) || row.key != nil && !has(got.Keys(), row.key) || (row.kept != nil) != has(inSet, row.kept) {
+				t.Errorf("RevokeAround revokes the keys %v and its set holds %v; want %v revoked and %v kept", got.Keys(), inSet, row.key, row.kept)
+			}
+		})
+	}
+}
+
+func TestRevokeAroundRefusesASetPastTheMostThings(t *testing.T) {
+	loads := stored(t, record("owner", Target{CA: testKey(5), Serial: 1}), 1)
+	broken := stored(t, record("owner", Target{CA: testKey(5), Serial: 2}), 1)
+	broken.Load = func() ([]byte, error) { return nil, errors.New("disk") }
+	prior := func([]string) RevokedSet {
+		return func(yield func(Thing, error) bool) {
+			yield(Thing{item{kind: tSerial, ca: pub(5), serial: 2}, false}, nil)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		most int
+		full bool
+	}{
+		{"a set of the most things", 2, false},
+		{"a set past the most things", 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := revokeAround(revGrants(), seq(loads, broken), hostNow, prior, tc.most)
+			if errors.Is(err, ErrRevokedFull) != tc.full || !tc.full && err != nil || !slices.Equal(serialsOf(got), []uint64{1, 2}) {
+				t.Errorf("revokeAround = %v revoking the serials %v; want ErrRevokedFull %v and the serials 1 and 2", err, serialsOf(got), tc.full)
+			}
+		})
+	}
+}
+
 func TestTheStreamAndTheSliceAgreeOnWhatIsInForce(t *testing.T) {
 	g := revGrants()
 	both := func(rev Revocation, signers ...int) (Record, Stored) {
@@ -289,7 +439,7 @@ func TestRevokeFromAdmittedAgreesWithAHostThatAdmitsTheRecords(t *testing.T) {
 			record("delegated:ci", Target{CA: testKey(8), ID: "bot3"}), []int{8}, CertQuery{CA: pub(8), Key: pub(40), ID: "bot3"}, false, true},
 	} {
 		t.Run(row.name, func(t *testing.T) {
-			out, err := AdmitFrom(g, seq(row.held...), []Parsed{signedBy(t, v, namespaceOf(row.rev.Role), revocationBytes(t, row.rev), row.signers...)}, hostNow)
+			out, err := AdmitFrom(g, seq(row.held...), []Parsed{signedBy(t, v, namespaceOf(row.rev.Role), revocationBytes(t, row.rev), row.signers...)}, hostNow, nil)
 			if err != nil {
 				t.Fatalf("AdmitFrom: %v", err)
 			}

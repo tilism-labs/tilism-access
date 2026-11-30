@@ -126,12 +126,16 @@ func (r *rig) facts(context.Context, bundle.Grants) (render.Input, error) {
 func (s *fakeState) Records(context.Context) iter.Seq2[bundle.Stored, error] {
 	rec := revocation(s.rig.t, s.rig.signer)
 	if s.rig.broken == "records" {
-		rec.Load = func() ([]byte, error) { return nil, errBoom }
+		return func(yield func(bundle.Stored, error) bool) { yield(bundle.Stored{}, errBoom) }
 	}
 	return func(yield func(bundle.Stored, error) bool) { yield(rec, nil) }
 }
 
 func (s *fakeState) ThresholdFloor(context.Context) (int, error) { return 0, nil }
+
+func (s *fakeState) AppliedCurrent(context.Context) (bundle.Current, bool, error) {
+	return bundle.Current{}, true, nil
+}
 
 func (s *fakeState) Land(_ context.Context, hash string, reverted []string) error {
 	if s.rig.broken == "land" {

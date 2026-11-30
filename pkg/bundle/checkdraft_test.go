@@ -47,7 +47,7 @@ func TestCheckDraftAgreesWithAdmitFromOnTheSignedForm(t *testing.T) {
 			if got := CheckDraft(g, seq(held...), draft, hostNow); !errors.Is(got, row.want) {
 				t.Errorf("CheckDraft = %v; want %v", got, row.want)
 			}
-			out, err := AdmitFrom(g, seq(held...), []Parsed{signedBy(t, v, namespaceOf(row.rev.Role), raw, row.signers...)}, hostNow)
+			out, err := AdmitFrom(g, seq(held...), []Parsed{signedBy(t, v, namespaceOf(row.rev.Role), raw, row.signers...)}, hostNow, nil)
 			if err != nil {
 				t.Fatalf("AdmitFrom: %v", err)
 			}

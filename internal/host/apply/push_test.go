@@ -30,7 +30,7 @@ func (r *rig) push(envs ...wire.Envelope) (hostspool.Pulled, Report, error) {
 func (r *rig) pushTo(b *inbox, envs ...wire.Envelope) (hostspool.Pulled, Report, error) {
 	r.t.Helper()
 	p := r.pipeline()
-	tr, err := hostspool.Open(b.base, b.l, build, verify.New(r.verifier, p.cfg.Store))
+	tr, err := hostspool.Open(b.base, b.l, build, verify.New(r.verifier, p.cfg.Store, p.cfg.Generations))
 	must(r.t, err)
 	defer tr.Close()
 	rep, err := p.Run(r.t.Context(), Trigger{Inbox: &Inbox{From: tr, Pushed: &spool.Result{Items: envs}}}, nil)

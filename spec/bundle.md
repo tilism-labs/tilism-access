@@ -204,6 +204,10 @@ An `ssh-rsa` public exponent MUST be odd and from 3 to 2^24-1, and a reader MUST
 
 The point of an ECDSA key, `sk-ecdsa-sha2-nistp256@openssh.com` included, MUST be in uncompressed form, `04` and then both coordinates at the curve's full length, each below the field prime, and on the curve that its key type names, so the point at infinity is refused whether it is written as `00` or as `04` and zeros, and a reader MUST refuse a key line whose point is not with `Key`. (no vector: the corpus has no such key; internal/names reads every key line with golang.org/x/crypto/ssh, which refuses it)
 
+Each coordinate of an ECDSA point MUST have more bits than half the bit length of its curve's order, and MUST be below the order minus 1, and a reader MUST refuse a key line whose point has a coordinate that breaks either with `Key`. OpenSSH 10.2 and earlier refuse such a point when they load a key, so 1 such key in a KRL or a keys file would stop the host from loading the file. [vector: bundle/grants-refuse-key-line-with-a-small-ecdsa-coordinate]
+
+The application of an `sk-ssh-ed25519@openssh.com` or `sk-ecdsa-sha2-nistp256@openssh.com` key MUST hold no NUL byte, and a reader MUST refuse a key line whose application holds one with `Key`. OpenSSH refuses a key whose application holds a NUL before its last byte, so 1 such key would stop the host from loading the file that it is in. It drops a NUL at the end and writes the key again without it, so the key that it hashes for a KRL would not be the key that the line names. [vector: bundle/grants-refuse-key-line-with-a-nul-at-the-end-of-a-fido-application]
+
 - It is at most 1,024 bytes, comment included.
 - It holds exactly 1 public key and nothing else. It has no options before the key type, and no text after the key other than the comment. A line that holds a certificate is not a key line.
 - The key type is `ssh-ed25519`, `sk-ssh-ed25519@openssh.com`, `ecdsa-sha2-nistp256`, `ecdsa-sha2-nistp384`, `ecdsa-sha2-nistp521`, `sk-ecdsa-sha2-nistp256@openssh.com`, or `ssh-rsa` with a modulus of at least 2,048 bits. Every other type is refused, because OpenSSH on a host must be able to load it.

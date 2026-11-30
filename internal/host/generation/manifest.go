@@ -17,6 +17,8 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/host/regfile"
+	"github.com/tilism-labs/tilism-access/internal/host/render"
+	"github.com/tilism-labs/tilism-access/pkg/bundle"
 )
 
 // manifestFile is the generation's record of its own files, written by Install after the check. A caller cannot give a
@@ -160,6 +162,15 @@ const maxManifest = 4 << 20
 // and not a read that never ends. A link is refused by Lstat, since os.Root follows a link inside its tree whatever
 // O_NOFOLLOW says, and the open never waits (O_NONBLOCK), so a pipe swapped in after the Lstat is refused.
 func readRegular(r *os.Root, p string, limit int64) ([]byte, error) {
+	f, err := openRegular(r, p)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	return io.ReadAll(io.LimitReader(f, limit))
+}
+
+func openRegular(r *os.Root, p string) (*os.File, error) {
 	fi, err := r.Lstat(p)
 	if err != nil {
 		return nil, err
@@ -171,7 +182,13 @@ func readRegular(r *os.Root, p string, limit int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return regfile.Read(f, p, limit)
+	if fi, err = f.Stat(); err == nil && !fi.Mode().IsRegular() {
+		err = fmt.Errorf("%s: %w", canon.Quote([]byte(p)), regfile.ErrNotRegular)
+	}
+	if err != nil {
+		return nil, errors.Join(err, f.Close())
+	}
+	return f, nil
 }
 
 func writeManifest(r *os.Root, stage string, rendered Rendered) error {
@@ -270,4 +287,63 @@ func (s *Store) LiveRendered() (Rendered, error) {
 	}
 	m, err := readManifest(r, name)
 	return m.Rendered, err
+}
+
+// LiveRevoked is the revoked set of the live generation ([render.RevokedFile]), read as it is ranged over and held to the
+// manifest's digest, so its things are good only once it ends with no error. No live link and no recorded swap is
+// ErrNoneLive, and a live link that names no complete generation is ErrBrokenLink. A link gone after a swap, or a set that
+// is missing, mismatched or undecodable, is ErrDamaged, since the empty set would drop what the live set revoked.
+func (s *Store) LiveRevoked() bundle.RevokedSet {
+	return func(yield func(bundle.Thing, error) bool) {
+		f, digest, err := s.openLiveRevoked()
+		if err != nil {
+			yield(bundle.Thing{}, err)
+			return
+		}
+		defer func() { _ = f.Close() }()
+		for th, err := range render.ReadRevoked(f, digest) {
+			if err != nil {
+				yield(bundle.Thing{}, fmt.Errorf("%w: %s: %w", ErrDamaged, f.Name(), err))
+				return
+			}
+			if !yield(th, nil) {
+				return
+			}
+		}
+	}
+}
+
+func (s *Store) openLiveRevoked() (*os.File, string, error) {
+	r, err := s.openRoot()
+	if err != nil {
+		return nil, "", err
+	}
+	defer func() { _ = r.Close() }()
+	name, err := linked(r, liveLink)
+	if err != nil {
+		return nil, "", err
+	}
+	if name == "" {
+		swapped, err := published(r)
+		switch {
+		case err != nil:
+			return nil, "", fmt.Errorf("%w: no live link, and the record of the last swap: %w", ErrDamaged, err)
+		case swapped != "":
+			return nil, "", fmt.Errorf("%w: no live link, and the last swap made %s live, so its revoked set is gone", ErrDamaged, canon.Quote([]byte(swapped)))
+		}
+		return nil, "", fmt.Errorf("%w: no live link and no swap, so no revoked set", ErrNoneLive)
+	}
+	m, err := readManifest(r, name)
+	if err != nil {
+		return nil, "", err
+	}
+	want, ok := m.Files[render.RevokedFile]
+	if !ok {
+		return nil, "", fmt.Errorf("%w: %s holds no %s", ErrDamaged, name, render.RevokedFile)
+	}
+	f, err := openRegular(r, path.Join(genDir, name, render.RevokedFile))
+	if err != nil {
+		return nil, "", fmt.Errorf("%w: %s: %w", ErrDamaged, name, err)
+	}
+	return f, want.SHA256, nil
 }

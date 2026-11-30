@@ -3,18 +3,24 @@ package generation
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"iter"
 	"maps"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
+
+	"github.com/tilism-labs/tilism-access/internal/host/render"
+	"github.com/tilism-labs/tilism-access/pkg/bundle"
 )
 
 // Install writes files as the generation gen/<name> without making it live: it fsyncs them in gen/<name>.staging, runs
-// check on that directory's absolute path, writes the manifest, and only then renames the directory and fsyncs gen/. So a
-// generation that fails check is never named. A nil check is ErrNoCheck.
-func (s *Store) Install(name string, rendered Rendered, files Files, check func(dir string) error) error {
+// check on that directory's absolute path, writes revoked as [render.RevokedFile] and the manifest, and only then renames
+// the directory and fsyncs gen/. So the set goes live with the same render's KRL or not at all, and a generation that
+// fails check is never named. A nil check is ErrNoCheck.
+func (s *Store) Install(name string, rendered Rendered, revoked iter.Seq[bundle.Thing], files Files, check func(dir string) error) error {
 	if check == nil {
 		return ErrNoCheck
 	}
@@ -47,6 +53,10 @@ func (s *Store) Install(name string, rendered Rendered, files Files, check func(
 		// Each run of a host whose configuration fails the check makes a new name, so a stage left here would pile up.
 		return errors.Join(fmt.Errorf("generation: %s fails its check: %w", name, err), r.RemoveAll(stage))
 	}
+	// Only root reads the set, and the manifest's digest of it is what a reader holds it to.
+	if err := writeStream(r, path.Join(stage, render.RevokedFile), 0o600, func(w io.Writer) error { return render.WriteRevoked(w, revoked) }); err != nil {
+		return fmt.Errorf("generation: %w", err)
+	}
 	if err := writeManifest(r, stage, rendered); err != nil {
 		return err
 	}
@@ -69,7 +79,7 @@ func validFiles(files Files) error {
 		return fmt.Errorf("%w: a generation holds at least 1 file", ErrBadFile)
 	}
 	for p, f := range files {
-		if p == "." || p == manifestFile || !fs.ValidPath(p) {
+		if p == "." || p == manifestFile || p == render.RevokedFile || !fs.ValidPath(p) {
 			return fmt.Errorf("%w: path %q", ErrBadFile, p)
 		}
 		if f.Mode != f.Mode.Perm() || f.Mode&0o022 != 0 {
@@ -119,13 +129,22 @@ func directories(files Files) []string {
 }
 
 func writeFile(r *os.Root, name string, f File) error {
+	return writeStream(r, name, f.Mode, func(w io.Writer) error {
+		_, err := w.Write(f.Data)
+		return err
+	})
+}
+
+// writeStream creates name, which must not exist, at 0600 and gives it mode only after the write, as runner.Host does
+// for a file it replaces.
+func writeStream(r *os.Root, name string, mode fs.FileMode, write func(io.Writer) error) error {
 	h, err := r.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
-	_, err = h.Write(f.Data)
+	err = write(h)
 	if err == nil {
-		err = h.Chmod(f.Mode)
+		err = h.Chmod(mode)
 	}
 	if err == nil {
 		err = h.Sync()

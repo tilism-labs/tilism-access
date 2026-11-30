@@ -13,14 +13,16 @@ import (
 const readmitName = "readmit.json"
 
 // Readmission is state/readmit.json: the document it judges under, the last candidate judged, and when the document was
-// recorded. A later run goes on only while Doc is the applied document.
+// recorded. A later run goes on only while Doc is the applied document. Waits keeps that a verdict of the walk waited for a
+// quarantine, so a walk cut across runs still knows it.
 type Readmission struct {
 	Doc   string `bundle:"doc"`
 	After string `bundle:"after,omitempty"`
 	Since uint64 `bundle:"since,omitempty"`
+	Waits bool   `bundle:"waits,omitempty"`
 }
 
-var readmitLimits = canon.Limits{MaxBytes: 256, MaxDepth: 1, MaxKey: 8, MaxString: 80, MaxEntries: 3, MaxValues: 4, MaxHeld: 1 << 10}
+var readmitLimits = canon.Limits{MaxBytes: 256, MaxDepth: 1, MaxKey: 8, MaxString: 80, MaxEntries: 4, MaxValues: 5, MaxHeld: 1 << 10}
 
 func (r Readmission) validate() error {
 	if !names.ValidPreviousHash(r.Doc) || (r.After != "" && !names.ValidPreviousHash(r.After)) {

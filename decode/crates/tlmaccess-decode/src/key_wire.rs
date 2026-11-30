@@ -54,8 +54,12 @@ fn read_fields(key_type: KeyType, rest: &mut &[u8]) -> Result<Option<KeyIdentity
         KeyType::EcdsaP521 => Some(ecdsa(Curve::P521, rest)?),
     };
     if key_type.is_fido() {
-        // The application string. Go reads any bytes, and it is not part of a key's identity.
-        read_string(rest).ok_or(KeyFault::Truncated)?;
+        // The application string, which is not part of a key's identity. Go reads any bytes, but sshd reads a C
+        // string: it refuses a NUL before the last byte and drops one at the end, which changes the key it hashes.
+        let application = read_string(rest).ok_or(KeyFault::Truncated)?;
+        if application.contains(&0) {
+            return Err(KeyFault::FidoApplication);
+        }
     }
     Ok(identity)
 }
@@ -70,10 +74,36 @@ fn ecdsa(curve: Curve, rest: &mut &[u8]) -> Result<KeyIdentity, KeyFault> {
         return Err(KeyFault::EcdsaCurve);
     }
     let point = curve.checked_point(read_string(rest).ok_or(KeyFault::Truncated)?)?;
+    check_coordinates(curve, point)?;
     Ok(KeyIdentity::Ecdsa {
         curve,
         point: point.to_vec(),
     })
+}
+
+/// Holds each coordinate of the uncompressed `point` of a key to the checks that `sshkey_ec_validate_public` makes
+/// in OpenSSH 10.2 and earlier: more bits than half of the curve order's, and below the order minus 1. A seal key's
+/// point is not an SSH key, so [`Curve::checked_point`] leaves this out and only a key's wire form takes it.
+fn check_coordinates(curve: Curve, point: &[u8]) -> Result<(), KeyFault> {
+    let len = curve.coordinate_len();
+    let limit = curve.order_minus_one();
+    let half_bits = curve.order_bits() / 2;
+    let coordinates = point.get(1..).ok_or(KeyFault::EcdsaPoint)?;
+    for coordinate in coordinates.chunks_exact(len) {
+        if bit_length(trim_leading_zeros(coordinate)) <= half_bits || coordinate >= limit {
+            return Err(KeyFault::EcdsaCoordinate);
+        }
+    }
+    Ok(())
+}
+
+/// `bytes` without its leading zero bytes, which is how [`bit_length`] takes a magnitude.
+fn trim_leading_zeros(bytes: &[u8]) -> &[u8] {
+    let start = bytes
+        .iter()
+        .position(|byte| *byte != 0)
+        .unwrap_or(bytes.len());
+    bytes.get(start..).unwrap_or_default()
 }
 
 /// Reads the exponent and the modulus of an RSA key, which are held to minimal integers (so the blob is what encoding

@@ -89,6 +89,7 @@ type RecordVerdict struct {
 	// Record is the record to keep when the outcome is Accepted. An owner record whose signatures do not support all of
 	// its entries is Accepted with [bundle.Record.Refused] set.
 	Record bundle.Record
+	exempt bool
 }
 
 // Enrolment is what the host recorded when it enrolled, which verifies its first document.
@@ -123,10 +124,45 @@ type State interface {
 type Checker struct {
 	verifier sigdoc.Verifier
 	state    State
+	live     LiveSet
 }
 
-func New(verifier sigdoc.Verifier, state State) *Checker {
-	return &Checker{verifier: verifier, state: state}
+// New makes a Checker. live is the host's live generation, whose revoked set judges a copy that replaces a quarantined
+// record, and nil for a checker that admits no record.
+func New(verifier sigdoc.Verifier, state State, live LiveSet) *Checker {
+	return &Checker{verifier: verifier, state: state, live: live}
+}
+
+var errNoLiveSet = errors.New("verify: the checker holds no live generation")
+
+// liveRead is the revoked set of the live generation as 1 admission reads it: only when a verdict asks, and streamed so
+// that it holds only the things asked about.
+type liveRead struct {
+	live LiveSet
+	done bool
+	err  error
+}
+
+func (l *liveRead) read(q bundle.SetQuery) bundle.SetIndex {
+	l.done = true
+	if l.live == nil {
+		l.err = errNoLiveSet
+		return bundle.SetIndex{}
+	}
+	var set bundle.SetIndex
+	set, l.err = bundle.IndexSet(l.live.LiveRevoked(), q)
+	return set
+}
+
+// covering is the part of the set that q asks about. A set that cannot be read covers nothing, so a copy that replaces
+// a quarantined record is then judged as any record that arrives.
+func (l *liveRead) covering(q bundle.SetQuery) bundle.SetIndex { return l.read(q) }
+
+func (l *liveRead) reads() bool {
+	if !l.done {
+		l.read(bundle.SetQuery{})
+	}
+	return l.err == nil
 }
 
 // ErrNoApplied is a record or a proof that arrived on a host that has applied no grants document, so there are no keys

@@ -26,8 +26,8 @@ type Inbox struct {
 // inbox gives what sync delivered to the pipeline and renders the records that the host kept, then judges the refused
 // records again under the applied document. A new revocation is live before the readmission starts, and every step runs
 // whatever an earlier one did, so neither the readmission nor a failed grants stage holds a revocation off.
-func (p *Pipeline) inbox(ctx context.Context, in Inbox) error {
-	err := p.pull(ctx, in, p.sink(in))
+func (p *Pipeline) inbox(ctx context.Context, in Inbox, sink hostspool.Sink) error {
+	err := p.pull(ctx, in, sink)
 	firstLive, first := p.revoke(ctx)
 	readmit := p.readmitPending(ctx)
 	lastLive, last := p.revoke(ctx)
@@ -86,23 +86,27 @@ func (s inboxSink) Grants(ctx context.Context, v verify.GrantsVerdict, in verify
 	return out.Verdict, err
 }
 
-// rolledBackSink is the pipeline as a run of a rolled-back host walks the inbox: it keeps revocation records and sync
-// proofs as an apply run does, and applies no grants document, so an accepted one stands Deferred. It follows the
-// policy too, so that a host that comes back has a current head.
-type rolledBackSink struct{ inboxSink }
+// stagingNothingSink is the pipeline as a run that stages no grants document walks the inbox, a rolled-back host's or one
+// whose prologue failed. It keeps revocation records and sync proofs and applies no grants document, so an accepted one
+// stands Deferred with why and sync delivers it again.
+type stagingNothingSink struct {
+	inboxSink
+	why error
+}
 
-var _ hostspool.Sink = rolledBackSink{}
+var _ hostspool.Sink = stagingNothingSink{}
 
-func (rolledBackSink) Grants(_ context.Context, v verify.GrantsVerdict, _ verify.Signed) (verify.Verdict, error) {
+func (s stagingNothingSink) Grants(_ context.Context, v verify.GrantsVerdict, _ verify.Signed) (verify.Verdict, error) {
 	if v.Outcome == verify.Accepted {
-		return verify.Verdict{Outcome: verify.Deferred, Reason: ErrRolledBack}, nil
+		return verify.Verdict{Outcome: verify.Deferred, Reason: s.why}, nil
 	}
 	return v.Verdict, nil
 }
 
-// Requests drops the requests, which the drain has already removed from the inbox, since a rolled-back host signs nothing.
-// It is written out because the embedded inboxSink would otherwise keep them for a signer step.
-func (rolledBackSink) Requests([]wire.Envelope) {}
+// Requests drops the requests, since such a run has no signer step, and sync stages each request again while the
+// coordinator lists it as pending. It is written out because the embedded inboxSink would otherwise keep them for a
+// signer step that never runs.
+func (stagingNothingSink) Requests([]wire.Envelope) {}
 
 func (s inboxSink) Requests(items []wire.Envelope) {
 	for _, e := range items {

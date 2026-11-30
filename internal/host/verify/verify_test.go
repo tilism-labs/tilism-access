@@ -54,7 +54,7 @@ func TestGrantsDecideAgainstTheAppliedState(t *testing.T) {
 				p := x.applied(v1)
 				st.applied = &p
 			}
-			got, err := New(x.verifier, st).Grants(t.Context(), tc.raw, x.sign(bundle.NamespaceGrants, tc.raw, tc.by...), now)
+			got, err := New(x.verifier, st, nil).Grants(t.Context(), tc.raw, x.sign(bundle.NamespaceGrants, tc.raw, tc.by...), now)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -78,7 +78,7 @@ func TestAVerifierThatCannotRunGivesAnErrorAndNeverAVerdict(t *testing.T) {
 	x := newFixture(t)
 	v1 := x.encode(x.base())
 	p := x.applied(v1)
-	c := New(failingVerifier{}, &fakeState{applied: &p})
+	c := New(failingVerifier{}, &fakeState{applied: &p}, nil)
 	next := x.follow(v1, func(*bundle.Grants) {})
 	rec := x.record(bundle.KindRevokeOwner, "owner", "tenant", bundle.Target{Key: x.f.line})
 	for _, tc := range []struct {
@@ -109,7 +109,7 @@ func TestAVerifierThatCannotRunGivesAnErrorAndNeverAVerdict(t *testing.T) {
 
 func TestARecordOrAProofBeforeAnyDocumentAppliedWaits(t *testing.T) {
 	x := newFixture(t)
-	c := New(x.verifier, &fakeState{})
+	c := New(x.verifier, &fakeState{}, nil)
 	rec := x.record(bundle.KindRevokeOwner, "owner", "tenant", bundle.Target{Key: x.f.line})
 	got, err := c.Records(t.Context(), []Signed{{rec, x.sign(bundle.NamespaceRevokeOwner, rec, x.a)}}, now, time.Time{})
 	if err != nil || got[0].Outcome != Deferred || !errors.Is(got[0].Reason, ErrNoApplied) || got[0].Kept {
@@ -157,7 +157,7 @@ func TestRecordsAreAdmittedUnderTheRoleThatSignedThem(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st := &fakeState{applied: &p, records: tc.stored, floor: tc.floor}
-			got, err := New(x.verifier, st).Records(t.Context(), []Signed{{tc.raw, x.sign(tc.ns, tc.raw, tc.by...)}}, now, time.Time{})
+			got, err := New(x.verifier, st, nil).Records(t.Context(), []Signed{{tc.raw, x.sign(tc.ns, tc.raw, tc.by...)}}, now, time.Time{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -189,7 +189,7 @@ func TestARoundOfRecordsIsAdmittedOnceAndKeepsOneCopyOfARecord(t *testing.T) {
 		{narrowCert, x.sign(bundle.NamespaceRevokeNarrowing, narrowCert, x.n)},
 		{ownerKey, x.sign(bundle.NamespaceRevokeOwner, ownerKey, x.a, x.b)},
 	}
-	got, err := New(x.verifier, st).Records(t.Context(), round, now, time.Time{})
+	got, err := New(x.verifier, st, nil).Records(t.Context(), round, now, time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}

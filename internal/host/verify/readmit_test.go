@@ -108,7 +108,7 @@ func TestReadmitCountsOnlyTheCarriedSignaturesThatVerifyUnderTheDocument(t *test
 			}
 			held := Held{Stored: bundle.Stored{ID: bundle.RecordID(raw), Namespace: ns, Signers: []ssh.PublicKey{ky.pub()}, Refused: true,
 				Load: func() ([]byte, error) { return raw, nil }}, Sigs: tc.sigs}
-			got, err := New(counter, st).Readmit(t.Context(), now, []Held{held})
+			got, err := New(counter, st, nil).Readmit(t.Context(), now, []Held{held})
 			if !errors.Is(err, tc.err) || (tc.err == nil) != (err == nil) {
 				t.Fatalf("Readmit gave the error %v; want one that wraps %v", err, tc.err)
 			}
@@ -151,7 +151,7 @@ func BenchmarkReadmitABatchUnderTheLargestDelegatedDocument(b *testing.B) {
 		batch[i] = Held{Stored: bundle.Stored{ID: bundle.RecordID(raw), Namespace: ns, Signers: []ssh.PublicKey{stored.pub()}, Refused: true,
 			Load: func() ([]byte, error) { return raw, nil }}, Sigs: x.sign(ns, raw, crowd...)}
 	}
-	c := New(x.verifier, st)
+	c := New(x.verifier, st, nil)
 	b.ResetTimer()
 	for range b.N {
 		if _, err := c.Readmit(b.Context(), now, batch); err != nil {

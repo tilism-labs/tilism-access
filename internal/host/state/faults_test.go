@@ -356,7 +356,7 @@ func TestEveryDocumentThatARevertUndidIsDroppedWhenSyncSendsItAgain(t *testing.T
 	e := newEnv(t)
 	e.populate()
 	ctx := t.Context()
-	checker := verify.New(e.verifier, e.store)
+	checker := verify.New(e.verifier, e.store, nil)
 	first, firstDoc := e.docAfter(2, e.hash, 1, e.a)
 	second, secondDoc := e.docAfter(3, firstDoc.Hash(), 1, e.a)
 	for _, c := range []struct {

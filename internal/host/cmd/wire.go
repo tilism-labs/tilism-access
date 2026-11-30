@@ -25,6 +25,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/rootgroups"
 	"github.com/tilism-labs/tilism-access/internal/sigdoc"
 	"github.com/tilism-labs/tilism-access/internal/tpmkey"
+	"github.com/tilism-labs/tilism-access/pkg/bundle"
 )
 
 // Parts are what the production pipeline is built of besides the state: Run, which runs every program and every file
@@ -87,6 +88,19 @@ func queryLiveKRL(ctx context.Context, gens *generation.Store, run *runner.Host,
 	}
 	defer func() { err = errors.Join(err, scratch.RemoveDir(stateDir, dir)) }()
 	return gens.QueryLiveKRL(ctx, run, dir, keys)
+}
+
+// liveGenerations is the generation store at a directory as the inbox's checker reads it: the live revoked set, with the
+// store opened at each read. A store that cannot be opened is that read's error, which admission takes as a set that covers
+// nothing.
+type liveGenerations string
+
+func (dir liveGenerations) LiveRevoked() bundle.RevokedSet {
+	gens, err := generation.New(string(dir))
+	if err != nil {
+		return func(yield func(bundle.Thing, error) bool) { yield(bundle.Thing{}, err) }
+	}
+	return gens.LiveRevoked()
 }
 
 // accountsEnv is the host as the account step sees it. KeysDir makes the key file that render writes for an account count

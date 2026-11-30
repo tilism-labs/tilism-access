@@ -96,7 +96,7 @@ func (p *Pipeline) grantsInput(ctx context.Context, g bundle.Grants) (render.Inp
 		return render.Input{}, err
 	}
 	in.Grants = g
-	if in.Revoked, err = verify.Revocations(ctx, p.cfg.Store, g, p.mark); err != nil {
+	if in.Revoked, err = verify.Revocations(ctx, p.cfg.Store, p.cfg.Generations, g, p.mark); err != nil {
 		return render.Input{}, fmt.Errorf("apply: %w", err)
 	}
 	return in, nil

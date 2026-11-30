@@ -131,7 +131,7 @@ func TestARecordIsKeptOnlyWithinTheHostsSafetyNet(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st := &fakeState{applied: &p, records: tc.held}
-			got, err := New(x.verifier, st).Records(t.Context(), tc.round, now, time.Time{})
+			got, err := New(x.verifier, st, nil).Records(t.Context(), tc.round, now, time.Time{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -184,7 +184,7 @@ func TestAnInertRecordCountsOnceInItsRoomAgainstTheHostsSafetyNet(t *testing.T) 
 		{"2 copies of 1 inert record in 2 rooms, agent first, when the lower namespace's room is full", inertHeld(room), []Signed{candidate, narrowing}, []bool{false, false}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := New(x.verifier, &fakeState{applied: &p, records: tc.held}).Records(t.Context(), tc.round, now, time.Time{})
+			got, err := New(x.verifier, &fakeState{applied: &p, records: tc.held}, nil).Records(t.Context(), tc.round, now, time.Time{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -236,7 +236,7 @@ func TestTheCopyOfARecordThatRanksHighestIsTheOneKeptInARoundAndAgainstTheHostsC
 			[]bundle.Stored{x.held(bundle.NamespaceRevokeAgent, spentRaw, x.rk1)}, []Signed{spentInert}, []bool{false}, []Outcome{Stale}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := New(x.verifier, &fakeState{applied: &p, records: tc.held}).Records(t.Context(), tc.round, now, time.Time{})
+			got, err := New(x.verifier, &fakeState{applied: &p, records: tc.held}, nil).Records(t.Context(), tc.round, now, time.Time{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -249,6 +249,103 @@ func TestTheCopyOfARecordThatRanksHighestIsTheOneKeptInARoundAndAgainstTheHostsC
 				}
 			}
 		})
+	}
+}
+
+func TestWhileARecordIsQuarantinedTheCapDefersAndExemptsOnlyAReplacingCopyThatRevokesNoMore(t *testing.T) {
+	x := newFixture(t)
+	g, p := x.agentHost()
+	var serial, ts uint64
+	record := func(n int, notAfter int64) []byte {
+		add := make([]bundle.Target, n)
+		for i := range add {
+			serial++
+			add[i] = bundle.Target{CA: x.r.line, Serial: serial, NotAfter: notAfter}
+		}
+		ts++
+		return x.revocation(bundle.KindRevokeAgent, bundle.Revocation{Tenant: g.Tenant, Role: "agent", Scope: "tenant", TS: ts, Add: bundle.NewList(add...)})
+	}
+	stored := func(n int, notAfter int64, refused bool) []bundle.Stored {
+		out := make([]bundle.Stored, n)
+		for i := range out {
+			out[i] = x.held(bundle.NamespaceRevokeAgent, record(400, notAfter), x.rk1)
+			out[i].Refused = refused
+		}
+		return out
+	}
+	quarantined := func(raw []byte) bundle.Stored {
+		st := x.held(bundle.NamespaceRevokeAgent, raw, x.rk1)
+		st.Load = func() ([]byte, error) { return nil, errors.New("the file is damaged") }
+		return st
+	}
+	candidate := x.record(bundle.KindRevokeAgent, "agent", "tenant", bundle.Target{Key: x.f.line})
+	round := []Signed{{candidate, x.sign(bundle.NamespaceRevokeAgent, candidate, x.rk1)}}
+	future, expired := now.Unix()+3600, now.Unix()-3600
+	keyThing, err := new(bundle.ThingReader).Thing(bundle.Target{Key: x.f.line}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	covers := liveSetOf{keyThing}
+
+	pastCap, netFull := stored(13, future, false), stored(50, expired, true)
+	for _, tc := range []struct {
+		name    string
+		held    []bundle.Stored
+		live    LiveSet
+		outcome Outcome
+		kept    bool
+		why     error
+	}{
+		{"a record that the cap refuses while another record does not load",
+			append(pastCap, quarantined(record(1, future))), covers, Deferred, false, ErrCapWaits},
+		{"the copy that replaces a record that does not load, in a role past its cap",
+			append(pastCap, quarantined(candidate)), covers, Accepted, true, nil},
+		{"the copy that replaces a record that does not load and revokes what the live set lacks, in a role past its cap",
+			append(pastCap, quarantined(candidate)), liveSetOf{}, Refused, true, bundle.ErrCap},
+		{"the copy that a live set would cover, in a role past its cap, while the set fails after the thing that covers it",
+			append(pastCap, quarantined(candidate)), noLiveSet{keyThing}, Deferred, false, ErrCapWaits},
+		{"the copy that replaces a record that does not load, in a room that the net holds full",
+			append(netFull, quarantined(candidate)), covers, Accepted, true, nil},
+		{"the copy that replaces a record that does not load and revokes what the live set lacks, in a room that the net holds full",
+			append(netFull, quarantined(candidate)), liveSetOf{}, Refused, false, ErrSafetyNet},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := New(x.verifier, &fakeState{applied: &p, records: tc.held}, tc.live)
+			got, err := c.Records(t.Context(), round, now, time.Time{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			v := got[0]
+			if v.Outcome != tc.outcome || v.Kept != tc.kept || !errors.Is(v.Reason, tc.why) || (tc.why == nil) != (v.Reason == nil) ||
+				v.Reason != nil && !errors.Is(v.Reason, bundle.ErrCap) {
+				t.Errorf("%v, kept %v, reason %v; want %v, kept %v and a reason of the cap that wraps %v", v.Outcome, v.Kept, v.Reason, tc.outcome, tc.kept, tc.why)
+			}
+		})
+	}
+}
+
+type liveSetOf []bundle.Thing
+
+func (s liveSetOf) LiveRevoked() bundle.RevokedSet {
+	return func(yield func(bundle.Thing, error) bool) {
+		for _, th := range s {
+			if !yield(th, nil) {
+				return
+			}
+		}
+	}
+}
+
+type noLiveSet []bundle.Thing
+
+func (s noLiveSet) LiveRevoked() bundle.RevokedSet {
+	return func(yield func(bundle.Thing, error) bool) {
+		for _, th := range s {
+			if !yield(th, nil) {
+				return
+			}
+		}
+		yield(bundle.Thing{}, errors.New("the live generation's revoked set is not the file that was installed"))
 	}
 }
 
@@ -267,7 +364,7 @@ func TestARecordSpentByTheLastReportsMarkIsAcceptedAndNotKept(t *testing.T) {
 		{"a record that only a later mark spends", now.Add(-48 * time.Hour), true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := New(x.verifier, &fakeState{applied: &p}).Records(t.Context(), round, now, tc.reported)
+			got, err := New(x.verifier, &fakeState{applied: &p}, nil).Records(t.Context(), round, now, tc.reported)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -298,7 +395,7 @@ func TestTwoCopiesThatTieInKindSignersAndNamespaceKeepTheLowerRoomWhateverTheOrd
 		{"the lower room last", []Signed{inB, inA}, []bool{false, true}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := New(x.verifier, &fakeState{applied: &p}).Records(t.Context(), tc.round, now, time.Time{})
+			got, err := New(x.verifier, &fakeState{applied: &p}, nil).Records(t.Context(), tc.round, now, time.Time{})
 			if err != nil {
 				t.Fatal(err)
 			}

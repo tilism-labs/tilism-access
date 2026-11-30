@@ -139,6 +139,24 @@ impl Curve {
         }
     }
 
+    /// The number of bits of the curve's group order.
+    pub(crate) const fn order_bits(self) -> usize {
+        match self {
+            Self::P256 => 256,
+            Self::P384 => 384,
+            Self::P521 => 521,
+        }
+    }
+
+    /// The curve's group order minus 1, big-endian at [`Curve::coordinate_len`].
+    pub(crate) const fn order_minus_one(self) -> &'static [u8] {
+        match self {
+            Self::P256 => &P256_ORDER_MINUS_1,
+            Self::P384 => &P384_ORDER_MINUS_1,
+            Self::P521 => &P521_ORDER_MINUS_1,
+        }
+    }
+
     /// Whether the crate of the curve reads `point` as a public key, which it refuses for a coordinate that is not
     /// below the prime, a point off the curve and the point at infinity.
     fn is_on_curve(self, point: &[u8]) -> bool {
@@ -149,6 +167,25 @@ impl Curve {
         }
     }
 }
+
+/// Each curve's group order minus 1, big-endian at the curve's coordinate length, from the orders of Go's
+/// `crypto/elliptic`. OpenSSH 10.2 and earlier refuse a point whose coordinate is not below it.
+const P256_ORDER_MINUS_1: [u8; 32] = [
+    0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xbc, 0xe6, 0xfa, 0xad, 0xa7, 0x17, 0x9e, 0x84, 0xf3, 0xb9, 0xca, 0xc2, 0xfc, 0x63, 0x25, 0x50,
+];
+const P384_ORDER_MINUS_1: [u8; 48] = [
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xc7, 0x63, 0x4d, 0x81, 0xf4, 0x37, 0x2d, 0xdf,
+    0x58, 0x1a, 0x0d, 0xb2, 0x48, 0xb0, 0xa7, 0x7a, 0xec, 0xec, 0x19, 0x6a, 0xcc, 0xc5, 0x29, 0x72,
+];
+const P521_ORDER_MINUS_1: [u8; 66] = [
+    0x01, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xfa, 0x51, 0x86, 0x87, 0x83, 0xbf, 0x2f, 0x96, 0x6b, 0x7f, 0xcc, 0x01, 0x48, 0xf7, 0x09,
+    0xa5, 0xd0, 0x3b, 0xb5, 0xc9, 0xb8, 0x89, 0x9c, 0x47, 0xae, 0xbb, 0x6f, 0xb7, 0x1e, 0x91, 0x38,
+    0x64, 0x08,
+];
 
 /// Who holds the secret of a key (policydoc.md, "Key lines"; sshsig.md, "Verifying a list of signatures"). 2 keys with
 /// 1 identity are 1 key everywhere a document counts keys or signers, so a key and its FIDO twin are equal here, and
@@ -194,6 +231,11 @@ pub enum KeyFault {
     /// An ECDSA point that is not an uncompressed point of its curve, which includes a coordinate that is not below the
     /// curve's prime and a point that does not lie on the curve.
     EcdsaPoint,
+    /// An ECDSA point of a key with a coordinate of no more than half the bits of the curve's order, or not below the
+    /// order minus 1, which OpenSSH 10.2 and earlier refuse when they load a key.
+    EcdsaCoordinate,
+    /// A FIDO key whose application string holds a NUL byte, which sshd reads as a C string and refuses or cuts.
+    FidoApplication,
     /// An RSA integer with a redundant leading zero byte, or a zero written as 1 byte.
     RsaNotMinimal,
     /// An RSA modulus that is negative.
@@ -223,6 +265,8 @@ impl fmt::Display for KeyFault {
             Self::Ed25519Length => "an Ed25519 point is not 32 bytes",
             Self::EcdsaCurve => "the ECDSA curve is not the one of the key type",
             Self::EcdsaPoint => "the ECDSA point is not an uncompressed point of its curve",
+            Self::EcdsaCoordinate => "a coordinate of the ECDSA point is one that OpenSSH refuses",
+            Self::FidoApplication => "the FIDO application holds a NUL byte",
             Self::RsaNotMinimal => "an RSA integer is not written in its fewest bytes",
             Self::RsaNegativeModulus => "the RSA modulus is negative",
             Self::RsaModulusTooSmall => "the RSA modulus has fewer than 2,048 bits",

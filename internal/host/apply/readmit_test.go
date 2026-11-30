@@ -2,6 +2,7 @@ package apply
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -104,6 +105,57 @@ func TestAReadmissionJudgesEachCandidateOnceUnderTheDocumentThatItWaitsFor(t *te
 			if m.After != ids[verify.ReadmitBatch-1] || *judged != 5 || !slices.Equal(x.refused(), capped) || x.readmitting() || !x.listed(x.agentKey) {
 				t.Errorf("marker after %s, then %d judged, refused %q, marker %v, listed %v; want after %s, 5 judged, only the cap's refusal, no marker and the key revoked",
 					m.After, *judged, x.refused(), x.readmitting(), x.listed(x.agentKey), ids[verify.ReadmitBatch-1])
+			}
+		}},
+		{"a readmission whose cap refuses a record while a held record is quarantined, which holds the next document off", func(t *testing.T, x *readmission) {
+			first := x.begin(x.withRead)
+			x.quarantineAtCap()
+			ids := x.refuse(1, bundle.ErrScope)
+			second := x.doc(2, hash(first), x.withAgent(), "ops")
+			b := newInbox(t)
+			b.put(wire.KindGrants, second)
+			judged := x.countWrites()
+			_, _, err := x.walk(b)
+			must(t, err)
+			if *judged != 0 || !slices.Equal(x.refused(), ids) || !x.readmitting() || x.appliedHash() != hash(second) {
+				t.Errorf("%d verdicts written, refused %q, marker %v, applied %s; want none written, the record still refused with its basis, the marker kept and the second applied",
+					*judged, x.refused(), x.readmitting(), x.appliedHash())
+			}
+			third := x.doc(3, hash(second), func(g *bundle.Grants) { x.withAgent()(g); g.Expires++ }, "ops")
+			b = newInbox(t)
+			b.put(wire.KindGrants, third)
+			_, rep, err := x.walk(b)
+			must(t, err)
+			if *judged != 0 || !x.readmitting() || x.appliedHash() != hash(second) || linesWith(rep.Dangers, "supersedes") != 0 {
+				t.Errorf("%d verdicts written, marker %v, applied %s, dangers %q; want none written, the marker kept, the second still applied and no supersede line",
+					*judged, x.readmitting(), x.appliedHash(), rep.Dangers)
+			}
+		}},
+		{"a walk that waits in its first batch and is cut, then the runs after the quarantine ends", func(t *testing.T, x *readmission) {
+			first := x.begin(x.withRead)
+			damaged := x.quarantineAtCap()
+			ids := x.refuse(2*verify.ReadmitBatch, bundle.ErrScope)
+			second := x.doc(2, hash(first), x.withAgent(), "ops")
+			x.onPoint = func(point string) {
+				if point == "recorded" {
+					x.clock = x.clock.Add(RunBudget)
+				}
+			}
+			judged := x.countWrites()
+			b := newInbox(t)
+			b.put(wire.KindGrants, second)
+			_, _, err := x.walk(b)
+			must(t, err)
+			m, _, err := x.store().Readmitting(t.Context())
+			must(t, err)
+			if *judged != 0 || m.After != ids[verify.ReadmitBatch-1] || !m.Waits {
+				t.Errorf("after the cut: %d judged, marker after %s, waits %v; want none judged and the marker after batch 1 with its wait kept", *judged, m.After, m.Waits)
+			}
+			must(t, os.Remove(damaged))
+			_, _, err = x.walk(newInbox(t))
+			must(t, err)
+			if m, ok, err := x.store().Readmitting(t.Context()); err != nil || !ok || m.After != "" || m.Waits || *judged != verify.ReadmitBatch {
+				t.Errorf("after batch 2: %d judged, marker %+v, kept %v, %v; want batch 2 judged and the marker kept back at the start with no wait", *judged, m, ok, err)
 			}
 		}},
 		{"a readmission that refuses a record for its signatures, then a document that gives the role its signer back", func(t *testing.T, x *readmission) {

@@ -47,8 +47,9 @@ func (p *Pipeline) startSyncWindow(ctx context.Context, doc bundle.Parsed) error
 
 // finishReadmission ends the readmission that the marker names before publish stages next, since once next is recorded a
 // record that only the earlier document admits would never be judged under it. A readmission that the budget cuts
-// (ErrRunBudget) keeps its marker and leaves next unstaged, unless it has been unfinished for more than readmitDeferBound.
-// That one, and one that fails otherwise, are danger, and next supersedes them.
+// (ErrRunBudget) or that waits for a quarantine (errReadmitWaits) keeps its marker and leaves next unstaged, unless it has
+// been unfinished for more than readmitDeferBound. That one, and one that fails otherwise, are danger, and next supersedes
+// them.
 func (p *Pipeline) finishReadmission(ctx context.Context, next string) error {
 	m, ok, doc, have, err := p.marked(ctx)
 	if err != nil || !ok || !have || doc.Hash() != m.Doc {
@@ -123,7 +124,7 @@ func (p *Pipeline) marked(ctx context.Context) (m state.Readmission, ok bool, do
 
 // readmitPending comes after the inbox's records are kept and rendered, so that a flood of candidates never holds a new
 // record off. A failure or a stop of the run's budget is danger and never stops the run, since the marker stays for the
-// next run.
+// next run. A walk whose Cap verdicts waited (errReadmitWaits) is no danger.
 func (p *Pipeline) readmitPending(ctx context.Context) error {
 	m, ok, doc, have, err := p.marked(ctx)
 	switch {
@@ -132,7 +133,7 @@ func (p *Pipeline) readmitPending(ctx context.Context) error {
 	case !have || doc.Hash() != m.Doc:
 		return p.cfg.Store.Readmitted(ctx)
 	}
-	if err := p.readmitAll(ctx, doc, m); err != nil {
+	if err := p.readmitAll(ctx, doc, m); err != nil && !errors.Is(err, errReadmitWaits) {
 		p.danger("the refused revocation records wait for the next run to judge them again under the applied document: " + err.Error())
 	}
 	return nil
@@ -140,7 +141,8 @@ func (p *Pipeline) readmitPending(ctx context.Context) error {
 
 // readmitAll judges again under doc every candidate after m.After, holding 1 batch at a time, so a full store costs no more
 // memory than an empty one. The marker moves past each batch once its verdicts are written, so after a crash, a failure or a
-// stop the next run goes on after the last batch judged.
+// stop the next run goes on after the last batch judged. A verdict that waits for a quarantine (verify.ErrCapWaits) keeps
+// the marker in Waits, and the walk ends with errReadmitWaits.
 func (p *Pipeline) readmitAll(ctx context.Context, doc bundle.Parsed, m state.Readmission) error {
 	g, err := grantsOf(doc)
 	if err != nil {
@@ -155,9 +157,11 @@ func (p *Pipeline) readmitAll(ctx context.Context, doc bundle.Parsed, m state.Re
 			return err
 		}
 		p.budget.batches++
-		if err := p.readmitBatch(ctx, batch); err != nil {
+		waits, err := p.readmitBatch(ctx, batch)
+		if err != nil {
 			return err
 		}
+		m.Waits = m.Waits || waits
 		m.After, batch = batch[len(batch)-1].ID, batch[:0]
 		return p.cfg.Store.SetReadmitting(ctx, m)
 	}
@@ -174,8 +178,28 @@ func (p *Pipeline) readmitAll(ctx context.Context, doc bundle.Parsed, m state.Re
 	if err := judge(); err != nil {
 		return err
 	}
+	if m.Waits {
+		m.After, m.Waits = "", false
+		if err := p.cfg.Store.SetReadmitting(ctx, m); err != nil {
+			return err
+		}
+		return errReadmitWaits
+	}
 	return p.cfg.Store.Readmitted(ctx)
 }
+
+// errReadmitWaits ends a walk whose verdict waits for a quarantine, with its marker kept. It is an ErrRunBudget, so
+// publish holds the next document off as behind a budget cut, which readmitDeferBound bounds, and supersedeReadmission
+// never drops the records that wait.
+var errReadmitWaits error = waitsError{}
+
+type waitsError struct{}
+
+func (waitsError) Error() string {
+	return "a record that its role's cap refuses waits while a held record is quarantined"
+}
+
+func (waitsError) Is(target error) bool { return target == ErrRunBudget }
 
 // stopReadmitting returns ErrRunBudget when the run is RunBudget old or the change that waits is due for its revert
 // (revert.Record.Expired), and nil when the run may start another batch. A run's first batch always goes ahead, so that
@@ -195,24 +219,30 @@ func (p *Pipeline) stopReadmitting(ctx context.Context) error {
 }
 
 // readmitBatch judges batch and writes each verdict. A record that does not load is the digest's to quarantine, so it
-// keeps its file and its refusal.
-func (p *Pipeline) readmitBatch(ctx context.Context, batch []verify.Candidate) error {
+// keeps its file and its refusal, and so does a record that the cap refuses while a held record is quarantined, for which
+// waits is set.
+func (p *Pipeline) readmitBatch(ctx context.Context, batch []verify.Candidate) (waits bool, _ error) {
 	sts := make([]verify.Held, len(batch))
 	for i, c := range batch {
 		var err error
 		if sts[i], err = p.cfg.Store.Record(ctx, c.ID); err != nil {
-			return err
+			return false, err
 		}
 	}
 	verdicts, err := p.check.Readmit(ctx, p.mark, sts)
 	if err != nil {
-		return err
+		return false, err
 	}
 	for i, v := range verdicts {
 		c := batch[i]
 		switch {
 		case v == nil:
 			err = p.cfg.Store.Admit(ctx, c.ID)
+		case errors.Is(v, verify.ErrCapWaits):
+			// A refusal for the cap while a held record is quarantined is deferred, so the record keeps its refusal and
+			// basis for a later judgment under the same document and is never refused for good.
+			waits = true
+			continue
 		case errors.Is(v, bundle.ErrUnloadable):
 			continue
 		case verify.Readmissible(v):
@@ -224,8 +254,8 @@ func (p *Pipeline) readmitBatch(ctx context.Context, batch []verify.Candidate) e
 			err = p.cfg.Store.Refuse(ctx, c.ID, "") // a refusal with Cap is final
 		}
 		if err != nil {
-			return err
+			return false, err
 		}
 	}
-	return nil
+	return waits, nil
 }

@@ -88,7 +88,7 @@ func TestPolicyRecordChecksJudgeAsAHostOfTheSameKeysDoes(t *testing.T) {
 			}
 			got, gotErr := CheckTenantRecord(doc, p)
 			var held iter.Seq2[bundle.Stored, error] = func(func(bundle.Stored, error) bool) {}
-			out, err := bundle.AdmitFrom(grants, held, []bundle.Parsed{p}, time.Unix(1_700_000_000, 0))
+			out, err := bundle.AdmitFrom(grants, held, []bundle.Parsed{p}, time.Unix(1_700_000_000, 0), nil)
 			if err != nil {
 				t.Fatalf("AdmitFrom: %v", err)
 			}

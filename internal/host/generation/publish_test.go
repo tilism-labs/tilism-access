@@ -282,7 +282,7 @@ var damage = []struct {
 		must(t, os.Symlink(filepath.Join("..", "..", "manifest-copy"), p))
 	}},
 	{"a live link moved to another generation that is intact", func(t *testing.T, s *Store, _ string) {
-		must(t, s.Install("old", Rendered{}, content("old"), noCheck))
+		must(t, s.Install("old", Rendered{}, bundle.Revoked{}.Things(), content("old"), noCheck))
 		relink(t, s, liveLink, "gen/old")
 	}},
 	{"no record of the last swap", func(t *testing.T, s *Store, _ string) {

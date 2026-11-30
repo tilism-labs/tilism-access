@@ -25,8 +25,9 @@ const (
 	enforceBound = 2 * time.Minute
 )
 
-// ErrRunBudget is why the run starts no further readmission batch or grants document: it is [RunBudget] old, or the change
-// that waits is due for its revert. It is no failure: a document that it holds off is Deferred, and the next run goes on.
+// ErrRunBudget is why the run starts no further readmission batch or grants document: it is [RunBudget] old, the change
+// that waits is due for its revert, or a readmission walk ends waiting for a quarantine. It is no failure: a document that
+// it holds off is Deferred, and the next run goes on.
 var ErrRunBudget = errors.New("apply: the run's budget is spent")
 
 // runBudget is what 1 Run has spent of [RunBudget]. A run's first batch always goes ahead, so that every run makes

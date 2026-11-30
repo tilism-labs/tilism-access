@@ -122,22 +122,31 @@ func secretOf(line string) string {
 func newItems(rev Revocation) ([]item, error) {
 	out := make([]item, 0, rev.Add.Len())
 	for i, t := range rev.Add.All() {
-		kind, err := t.shape()
+		it, err := itemOf(t, names.KeyLine)
 		if err != nil {
 			return nil, fmt.Errorf("add[%d]: %w", i, err)
 		}
-		it := item{kind: kind, serial: t.Serial, id: t.ID, principal: t.Principal, command: t.Command, notAfter: t.NotAfter, need: 1}
-		if kind == tKey {
-			it.key, err = names.KeyLine(t.Key)
-		} else {
-			it.ca, err = names.KeyLine(t.CA)
-		}
-		if err != nil {
-			return nil, fmt.Errorf("add[%d]: %w", i, err)
-		}
+		it.notAfter, it.need = t.NotAfter, 1
 		out = append(out, it)
 	}
 	return out, nil
+}
+
+func itemOf(t Target, parse func(line string) (ssh.PublicKey, error)) (item, error) {
+	kind, err := t.shape()
+	if err != nil {
+		return item{}, err
+	}
+	it := item{kind: kind, serial: t.Serial, id: t.ID, principal: t.Principal, command: t.Command}
+	if kind == tKey {
+		it.key, err = parse(t.Key)
+	} else {
+		it.ca, err = parse(t.CA)
+	}
+	if err != nil {
+		return item{}, err
+	}
+	return it, nil
 }
 
 // Admit holds the record p to what its role may revoke on the server of g and returns the [Record] to keep. It refuses
@@ -401,6 +410,17 @@ const (
 	netBytes = 64 << 20
 )
 
+// MaxRevoked is the most things of a render's revoked set ([Revoked.Things]), and [RevokeAround] refuses a render whose set would
+// hold more ([ErrRevokedFull]). It is the most entries that the host's rooms keep, and the twin of each key entry, plus a
+// sixteenth, so that no set that a render makes from records the host kept is refused.
+const MaxRevoked = maxSetThings + maxSetThings/16
+
+const (
+	minEntryBytes = len(`{"key":"ssh-ed25519 `) + 68 + len(`"},`)
+	// maxSetThings is every entry of the rooms, and a twin for each key entry, which [revoke] lists beside its key.
+	maxSetThings = MaxHostBytes/minEntryBytes + netTimes*capNarrowing + netTimes*capAgent + 2*netTimes*capNarrowing + netTimes*capAgent
+)
+
 func safetyNetRoomVerdict(role string, records, size, entries int) error {
 	n := netTimes * cmp.Or(roleCap(role), capNarrowing)
 	return roomVerdict(role, records, size, entries, roomLimits{entries: n, records: n, bytes: netBytes}, "kept", "keep")
@@ -457,24 +477,28 @@ func (r Revocation) reach(tenant string) (server string, all, ok bool) {
 }
 
 type scope struct {
-	g                                             Grants
-	routine                                       string
-	admins, readKeys                              map[string]bool
-	delegates                                     map[string]string
-	agentNames                                    map[string]bool
-	adminPrincipals                               map[string]bool
-	adminSecrets, breakGlassSecrets, agentSecrets map[string]bool
+	g                                                              Grants
+	routine                                                        string
+	admins, readKeys                                               map[string]bool
+	delegates                                                      map[string]string
+	agentNames                                                     map[string]bool
+	adminPrincipals                                                map[string]bool
+	adminSecrets, recoverySecrets, breakGlassSecrets, agentSecrets map[string]bool
 }
 
 func newScope(g Grants) scope {
 	s := scope{
 		g: g, routine: blobOf(g.RoutineCA), admins: map[string]bool{}, readKeys: map[string]bool{},
 		delegates: map[string]string{}, agentNames: map[string]bool{}, adminPrincipals: map[string]bool{},
-		adminSecrets: map[string]bool{}, breakGlassSecrets: map[string]bool{}, agentSecrets: map[string]bool{},
+		adminSecrets: map[string]bool{}, recoverySecrets: map[string]bool{}, breakGlassSecrets: map[string]bool{},
+		agentSecrets: map[string]bool{},
 	}
 	for _, line := range g.AdminKeys.All() {
 		s.admins[blobOf(line)] = true
 		s.adminSecrets[secretOf(line)] = true
+	}
+	for _, line := range g.RecoveryKeys.All() {
+		s.recoverySecrets[secretOf(line)] = true
 	}
 	for _, line := range g.BreakGlass.All() {
 		s.breakGlassSecrets[secretOf(line)] = true
@@ -644,23 +668,41 @@ func (s scope) touchesAdmin(it item) bool {
 // nowAdmin says why an entry of r, admitted under an earlier document, would now revoke admin access that its role has no
 // quorum to revoke, or "" if it would not. An admin or break-glass key is never revoked by a record, whoever signed it, since
 // only a grants document under quorum removes it.
-func (s scope) nowAdmin(r *Record, it item) string {
-	why := ""
-	class, _ := s.classify(it.ca)
-	switch {
-	case it.kind == tKey && s.adminSecrets[sshsig.SecretID(it.key)]:
-		why = "a key that is now an admin key"
-	case it.kind == tKey && s.breakGlassSecrets[sshsig.SecretID(it.key)]:
-		why = "a key that is now a break-glass key"
-	case it.kind != tKey && class == caAdmin:
-		why = "a certificate of a CA that is now an admin key"
-	case it.kind != tKey && s.touchesAdmin(it):
-		why = "a principal that is now an admin principal, or of the root or break-glass account"
+func (s scope) nowAdmin(r *Record, it item) string { return s.skip(it, s.exempt(r, it)) }
+
+// skip is the 1 rule of the skips: why the document of s keeps it from taking effect, or "" when it does not, for an entry
+// or a thing of a revoked set. A key that is a recovery key now is skipped whatever else holds, a marked thing of a set
+// included.
+func (s scope) skip(it item, exempt bool) string {
+	if it.kind == tKey && s.recoverySecrets[sshsig.SecretID(it.key)] {
+		return "a key that is now a recovery key"
 	}
-	if why != "" && it.kind != tKey && r.rev.Role == "owner" && r.signers >= s.threshold() {
+	if exempt {
 		return ""
 	}
-	return why
+	switch {
+	case it.kind == tKey && s.privileged(it.key):
+		return "a key that is now an admin key or a break-glass key"
+	case it.kind != tKey && s.touchesAdmin(it):
+		return "a certificate under a CA that is now an admin key, or for an admin principal or the root or break-glass account"
+	}
+	return ""
+}
+
+// exempt is whether r meets what the skips ask of its entry it. An entry that is no key meets it when r is an owner record
+// with as many signatures as admin_threshold, and no key entry meets it, so only a grants document under quorum removes an
+// admin or break-glass key.
+func (s scope) exempt(r *Record, it item) bool {
+	return it.kind != tKey && r.rev.Role == "owner" && r.signers >= s.threshold()
+}
+
+func (s scope) marks(r *Record, it item) bool { return !r.refused && s.exempt(r, it) }
+
+// privileged reports whether k is an admin key or a break-glass key of the document of s, which no revocation takes
+// away whoever signed it.
+func (s scope) privileged(k ssh.PublicKey) bool {
+	secret := sshsig.SecretID(k)
+	return s.adminSecrets[secret] || s.breakGlassSecrets[secret]
 }
 
 // agentMay is the rule for the entries that a read key may revoke: the key of any agent, or an ID that is the name of an
@@ -679,7 +721,7 @@ func (s scope) check(role string, it item) (int, error) {
 	switch role {
 	case "owner":
 		if it.kind == tKey {
-			if secret := sshsig.SecretID(it.key); s.adminSecrets[secret] || s.breakGlassSecrets[secret] {
+			if s.privileged(it.key) {
 				return 0, refuse(ErrScope, "an admin or break-glass key, which only a grants document under quorum removes")
 			}
 			return 1, nil

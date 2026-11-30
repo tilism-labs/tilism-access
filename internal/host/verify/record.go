@@ -11,6 +11,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/tilism-labs/tilism-access/internal/host/generation"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
@@ -19,7 +20,8 @@ import (
 // Records verifies 1 round of revocation records against the applied grants document, raised to the host's floor, and
 // gives 1 verdict for each, in order. Apply reads [RecordVerdict.Kept], never the Outcome, to decide what it stores,
 // because an Accepted copy that is the worse of its round is not kept. A record past the safety net is Refused with
-// [ErrSafetyNet] and [bundle.ErrCap].
+// [ErrSafetyNet], and while a held record does not load, one that its role's cap would refuse is Deferred with
+// [ErrCapWaits].
 func (c *Checker) Records(ctx context.Context, round []Signed, now, reported time.Time) ([]RecordVerdict, error) {
 	verdicts := make([]RecordVerdict, len(round))
 	var pending []int
@@ -73,7 +75,7 @@ func (c *Checker) Records(ctx context.Context, round []Signed, now, reported tim
 		return nil, fmt.Errorf("verify: threshold floor: %w", err)
 	}
 	floored, held := withFloor(g, floor), c.state.Records(ctx)
-	admitted, declined, err := admit(g, floored, held, batch, at, verdicts, now, reported)
+	admitted, declined, err := admit(g, floored, held, &liveRead{live: c.live}, round, batch, at, verdicts, now, reported)
 	if err != nil {
 		return nil, err
 	}
@@ -85,34 +87,46 @@ func (c *Checker) Records(ctx context.Context, round []Signed, now, reported tim
 	return verdicts, nil
 }
 
+// ErrCapWaits is why a record that its role's cap would refuse is Deferred and not kept while the host holds a record that
+// does not load, since the quarantined record may hold a retire that frees room.
+var ErrCapWaits = errors.New("verify: the record waits, since its role's cap is full while a stored record that may free room does not load")
+
 // admit sets the verdict of each record of batch and returns the indices in round of the ones that the host keeps and of
 // the ones that it declines to keep. A record that is spent by reported, or is for another server, is declined, and an
-// inert copy of its ID takes its verdict.
-func admit(g, floored bundle.Grants, held iter.Seq2[bundle.Stored, error], batch []bundle.Parsed, at []int, verdicts []RecordVerdict, now, reported time.Time) (kept, declined []int, err error) {
+// inert copy of its ID takes its verdict. So is a record that the cap refuses while a held record is quarantined, which is
+// Deferred with [ErrCapWaits].
+func admit(g, floored bundle.Grants, held iter.Seq2[bundle.Stored, error], live *liveRead, round []Signed, batch []bundle.Parsed, at []int, verdicts []RecordVerdict, now, reported time.Time) (kept, declined []int, err error) {
 	if len(batch) == 0 {
 		return nil, nil, nil
 	}
-	admissions, err := bundle.AdmitFrom(floored, held, batch, now)
+	admissions, err := bundle.AdmitFrom(floored, held, batch, now, live.covering)
 	if err != nil {
 		return nil, nil, fmt.Errorf("verify: records held: %w", err)
 	}
 	var bases *bundle.Bases
+	q := quarantine{held: held, live: live}
 	for k, a := range admissions {
 		v := &verdicts[at[k]]
+		waits, err := q.capWaits(bundle.RecordID(round[at[k]].Raw), a.Err)
+		if err != nil {
+			return nil, nil, err
+		}
 		switch {
 		case a.Held:
 			v.Verdict = Verdict{Stale, a.Err}
+		case waits:
+			v.Verdict = Verdict{Deferred, capWaiting(a.Err)}
 		case a.Err != nil:
 			v.Verdict = Verdict{Refused, a.Err}
 		default:
-			v.Verdict, v.Record = Verdict{Outcome: Accepted}, a.Record
+			v.Verdict, v.Record, v.exempt = Verdict{Outcome: Accepted}, a.Record, a.Exempt
 		}
 		// A copy that another of the round beat is the other's to keep, and a record for another server is not kept at all.
 		rev, _ := batch[k].Revocation()
 		if a.Held || a.Copy != k {
 			continue
 		}
-		if !rev.AppliesTo(g) {
+		if waits || !rev.AppliesTo(g) {
 			declined = append(declined, at[k])
 			continue
 		}
@@ -149,10 +163,10 @@ type Held struct {
 	Sigs [][]byte
 }
 
-// Readmit admits again the records of batch, at most [ReadmitBatch], under the applied grants document raised to the
-// host's floor, and gives each nil or why it refuses it. The caller calls it only once a document has applied forward,
-// since a key that was an agent's before may be an admin key now. The caller makes each admitted record active before it
-// judges the next batch.
+// Readmit admits again the records of batch, at most [ReadmitBatch], under the applied grants document raised to the host's floor, and gives
+// each nil or why it refuses it, where [ErrCapWaits] is deferred and no final verdict. The caller calls it only once a document has applied
+// forward, since a key that was an agent's before may be an admin key now. The caller makes each admitted record active before it judges the
+// next batch.
 func (c *Checker) Readmit(ctx context.Context, now time.Time, batch []Held) ([]error, error) {
 	if len(batch) > ReadmitBatch {
 		return nil, fmt.Errorf("verify: %d records to readmit at once, and a batch holds at most %d", len(batch), ReadmitBatch)
@@ -172,13 +186,23 @@ func (c *Checker) Readmit(ctx context.Context, now time.Time, batch []Held) ([]e
 			return nil, err
 		}
 	}
-	admissions, err := bundle.ReadmitStored(withFloor(g, floor), stored, c.state.Records(ctx), now)
+	held := c.state.Records(ctx)
+	admissions, err := bundle.ReadmitStored(withFloor(g, floor), stored, held, now)
 	if err != nil {
 		return nil, fmt.Errorf("verify: records held: %w", err)
 	}
 	out := make([]error, len(admissions))
+	q := quarantine{held: held, live: &liveRead{live: c.live}}
 	for i, a := range admissions {
-		out[i] = a.Err
+		waits, err := q.capWaits(stored[i].ID, a.Err)
+		switch {
+		case err != nil:
+			return nil, err
+		case waits:
+			out[i] = capWaiting(a.Err)
+		default:
+			out[i] = a.Err
+		}
 	}
 	return out, nil
 }
@@ -258,22 +282,120 @@ func freshSigners(byBlob map[string]ssh.PublicKey, held []ssh.PublicKey, sigs []
 type RevocationState interface {
 	ThresholdFloor(ctx context.Context) (int, error)
 	Records(ctx context.Context) iter.Seq2[bundle.Stored, error]
+	// AppliedCurrent is the applied document, which tells a host that has applied none, whose revoked set is empty,
+	// from one whose live generation is gone.
+	AppliedCurrent(ctx context.Context) (cur bundle.Current, ok bool, err error)
 }
 
-// Revocations is what a render of g revokes at now, with g's admin threshold raised to the host's floor. Every render
-// reads it, so that after a revert a retire signed by fewer admin keys than the floor never lifts an entry that touches
-// admin access.
-func Revocations(ctx context.Context, st RevocationState, g bundle.Grants, now time.Time) (bundle.Revoked, error) {
+// LiveSet is what [Revocations] and admission read of the live generation: its revoked set, [generation.ErrNoneLive] when
+// no generation is live, and an error for a set or a live link that does not read as written.
+type LiveSet interface {
+	LiveRevoked() bundle.RevokedSet
+}
+
+// DoubleFault is a render that a quarantined record meets while the live generation's revoked set cannot be read, so
+// the host keeps the live generation and renders nothing new, a revert included. It wraps [bundle.ErrUnloadable] and
+// Set.
+type DoubleFault struct {
+	Quarantined []string
+	Set         error
+}
+
+func (e *DoubleFault) Error() string {
+	return fmt.Sprintf("verify: %d records do not load and the live generation's revoked set cannot be read, so nothing renders: %v", len(e.Quarantined), e.Set)
+}
+
+func (e *DoubleFault) Unwrap() []error { return []error{bundle.ErrUnloadable, e.Set} }
+
+// Revocations is what a render of g revokes at now, under g's admin threshold raised to the host's floor and, while a
+// record does not load, around the revoked set that live gives. On an error the caller renders nothing and keeps the live
+// generation. Only a [DoubleFault] or [bundle.ErrRevokedFull] comes with what the render would revoke, which only ending a
+// session may read.
+func Revocations(ctx context.Context, st RevocationState, live LiveSet, g bundle.Grants, now time.Time) (bundle.Revoked, error) {
 	floor, err := st.ThresholdFloor(ctx)
 	if err != nil {
 		return bundle.Revoked{}, fmt.Errorf("verify: threshold floor: %w", err)
 	}
-	rev, err := bundle.RevokeFrom(withFloor(g, floor), st.Records(ctx), now)
-	if err != nil {
+	rev, err := bundle.RevokeAround(withFloor(g, floor), st.Records(ctx), now, func(quarantined []string) bundle.RevokedSet {
+		return func(yield func(bundle.Thing, error) bool) {
+			for th, err := range live.LiveRevoked() {
+				if errors.Is(err, generation.ErrNoneLive) {
+					if err = noneLive(ctx, st, err); err == nil {
+						return
+					}
+				}
+				if err != nil {
+					yield(bundle.Thing{}, &DoubleFault{Quarantined: quarantined, Set: err})
+					return
+				}
+				if !yield(th, nil) {
+					return
+				}
+			}
+		}
+	})
+	switch {
+	case NarrowsOnly(err):
+		return rev, fmt.Errorf("verify: the revocations: %w", err)
+	case err != nil:
 		return bundle.Revoked{}, fmt.Errorf("verify: the revocations: %w", err)
 	}
 	return rev, nil
 }
+
+// NarrowsOnly reports whether err, of [Revocations], comes with what the render would revoke, which no render may use and
+// which ending a session may: a [DoubleFault] or a full set ([bundle.ErrRevokedFull]).
+func NarrowsOnly(err error) bool {
+	var fault *DoubleFault
+	return errors.As(err, &fault) || errors.Is(err, bundle.ErrRevokedFull)
+}
+
+// noneLive is the live set of a host with no live generation: the empty set, nil, while the host has applied no document,
+// and otherwise a set that does not read.
+func noneLive(ctx context.Context, st RevocationState, none error) error {
+	switch _, applied, err := st.AppliedCurrent(ctx); {
+	case err != nil:
+		return fmt.Errorf("%w, and the applied document cannot be read: %w", none, err)
+	case applied:
+		return fmt.Errorf("%w, and a document is applied, so the generation that it made live is gone", none)
+	}
+	return nil
+}
+
+// quarantine walks held once, the first time a refusal for the cap asks, so a round that the cap refuses nothing costs no
+// walk.
+type quarantine struct {
+	held  iter.Seq2[bundle.Stored, error]
+	live  *liveRead
+	known bool
+	ids   []string
+}
+
+// capWaits reports whether a refusal for the cap on entries in force waits instead, which it does while a held record is
+// quarantined. A copy's own quarantine defers nothing while the live generation's revoked set reads, since the set shows
+// that the copy revokes what no render did.
+func (q *quarantine) capWaits(id string, refused error) (bool, error) {
+	if !errors.Is(refused, bundle.ErrCap) {
+		return false, nil
+	}
+	if !q.known {
+		for st, err := range q.held {
+			if err != nil {
+				return false, fmt.Errorf("verify: records held: %w", err)
+			}
+			if st.Unloadable() && !slices.Contains(q.ids, st.ID) {
+				if q.ids = append(q.ids, st.ID); len(q.ids) == 2 {
+					break
+				}
+			}
+		}
+		q.known = true
+	}
+	own := slices.Contains(q.ids, id)
+	return len(q.ids) > 1 || len(q.ids) == 1 && !own || own && !q.live.reads(), nil
+}
+
+func capWaiting(refused error) error { return fmt.Errorf("%w: %w", ErrCapWaits, refused) }
 
 // withFloor is g with its admin threshold raised to the host's floor by [Floored], which every quorum check reads.
 func withFloor(g bundle.Grants, floor int) bundle.Grants {

@@ -30,6 +30,8 @@ var corpusIDs = []string{
 	"grants-refuse-key-line-with-2-spaces",
 	"grants-refuse-key-line-with-a-leading-space",
 	"grants-refuse-key-line-with-a-negative-rsa-modulus",
+	"grants-refuse-key-line-with-a-nul-at-the-end-of-a-fido-application",
+	"grants-refuse-key-line-with-a-small-ecdsa-coordinate",
 	"grants-refuse-key-line-with-a-non-minimal-rsa-integer",
 	"grants-refuse-key-line-with-a-trailing-space",
 	"grants-refuse-key-line-with-trailing-bits-in-the-base64",
@@ -78,6 +80,7 @@ var statefulOnly = map[string]string{
 	"Replaced":    "CheckNext",
 	"DuplicateID": "DigestOf",
 	"Unloadable":  "ReadStored, DigestOf and RevokeFrom",
+	"RevokedFull": "RevokeAround",
 	"HeldRefused": "AdmitFrom",
 	"IDMismatch":  "AdmitFrom, ReadStored, DigestOf and RevokeFrom",
 	// Parse takes its kind from the namespace, so only a caller's own choice of kind reaches this.

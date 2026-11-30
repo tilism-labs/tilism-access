@@ -38,10 +38,10 @@ func TestAHostBelowTheFloorStillLandsTheRecordsOfItsInbox(t *testing.T) {
 				b.put(wire.KindGrants, c.doc(d))
 			}
 			_, rep, err := r.walk(b)
-			if h := r.held(); !errors.Is(err, c.err) || said(rep.Dangers, generation.ErrNoKRLListing.Error()) != (c.err != nil) ||
+			if h := r.held(); !errors.Is(err, c.err) || said(rep.Dangers, generation.ErrNoKRLListing.Error()) != (c.doc != nil) ||
 				rep.Ended != 1 || !r.listed(r.login) || h.applied != hash(c.applied(d)) || h.staged || len(b.left()) != 0 {
-				t.Errorf("the run: %v, dangers %q, %d sessions ended, revoked listed %v, host %+v, inbox left %q; want %v, a danger that says the refusal "+
-					"only for an error, the session ended, the record live, the document of the row applied and nothing staged",
+				t.Errorf("the run: %v, dangers %q, %d sessions ended, revoked listed %v, host %+v, inbox left %q; want %v, a danger that says the floor "+
+					"for each document, the session ended, the record live, the document of the row applied and nothing staged",
 					err, rep.Dangers, rep.Ended, r.listed(r.login), h, b.left(), c.err)
 			}
 		})

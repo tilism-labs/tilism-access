@@ -2,9 +2,11 @@ package names
 
 import (
 	"bytes"
+	"crypto/ecdsa"
 	"crypto/rsa"
 	"encoding/base64"
 	"errors"
+	"math/big"
 	"math/bits"
 	"strings"
 
@@ -130,14 +132,22 @@ func rsaWireLen(k ssh.PublicKey) int {
 // KRL or a keys file would stop the host from loading the file.
 const minRSABits = 2048
 
-// KeyType holds k to the types that every sshd the host runs loads, since a key that OpenSSH cannot load would break the
-// file it is written into. An RSA modulus must be positive, because a modulus -M would be a second key of the secret of
-// M with its own ID.
+// KeyType holds k to the types that every sshd the host runs loads, an ECDSA point to [ecdsaPoint] and a FIDO
+// application to [fidoApplication], since a key that OpenSSH cannot load would break its file. An RSA modulus must be
+// positive: -M would be a second key of the secret of M with its own ID.
 func KeyType(k ssh.PublicKey) error {
 	switch k.Type() {
-	case ssh.KeyAlgoED25519, ssh.KeyAlgoSKED25519,
-		ssh.KeyAlgoECDSA256, ssh.KeyAlgoECDSA384, ssh.KeyAlgoECDSA521, ssh.KeyAlgoSKECDSA256:
+	case ssh.KeyAlgoED25519:
 		return nil
+	case ssh.KeyAlgoECDSA256, ssh.KeyAlgoECDSA384, ssh.KeyAlgoECDSA521:
+		return ecdsaPoint(k)
+	case ssh.KeyAlgoSKED25519:
+		return fidoApplication(k)
+	case ssh.KeyAlgoSKECDSA256:
+		if err := ecdsaPoint(k); err != nil {
+			return err
+		}
+		return fidoApplication(k)
 	case ssh.KeyAlgoRSA:
 		pub, ok := k.(ssh.CryptoPublicKey)
 		if !ok {
@@ -156,4 +166,81 @@ func KeyType(k ssh.PublicKey) error {
 		return nil
 	}
 	return canon.Refuse(ErrKey, "a key of type %s, which is not one of the types that a key line may have", canon.Quote([]byte(k.Type())))
+}
+
+// ecdsaPoint holds an ECDSA point to the checks that sshd in OpenSSH 10.2 and earlier makes at load, past what x/crypto
+// checks. Such an sshd refuses any other point, so 1 such key would stop the host from loading the file it is written
+// into.
+func ecdsaPoint(k ssh.PublicKey) error {
+	pub, ok := k.(ssh.CryptoPublicKey)
+	if !ok {
+		return canon.Refuse(ErrKey, "an ECDSA key whose point cannot be read")
+	}
+	key, ok := pub.CryptoPublicKey().(*ecdsa.PublicKey)
+	if !ok {
+		return canon.Refuse(ErrKey, "an ECDSA key whose point cannot be read")
+	}
+	point, err := key.Bytes()
+	if err != nil || len(point) < 3 || len(point)%2 != 1 {
+		return canon.Refuse(ErrKey, "an ECDSA key whose point cannot be read")
+	}
+	order := key.Curve.Params().N
+	limit := new(big.Int).Sub(order, big.NewInt(1))
+	size := (len(point) - 1) / 2
+	for _, raw := range [][]byte{point[1 : 1+size], point[1+size:]} {
+		c := new(big.Int).SetBytes(raw)
+		if c.BitLen() <= order.BitLen()/2 || c.Cmp(limit) >= 0 {
+			return canon.Refuse(ErrKey, "an ECDSA key whose point has a coordinate that OpenSSH refuses")
+		}
+	}
+	return nil
+}
+
+// FIDOWire is the wire form of a FIDO key after its type: the curve name, which an sk-ed25519 key does not have, the
+// public point, and the application string.
+type FIDOWire struct {
+	Curve       string
+	Point       []byte
+	Application string
+}
+
+// ReadFIDO reads the wire form of the FIDO key k. It is false for any other type, and for a wire form that does not
+// read back.
+func ReadFIDO(k ssh.PublicKey) (FIDOWire, bool) {
+	switch k.Type() {
+	case ssh.KeyAlgoSKED25519:
+		var w struct {
+			Name        string
+			Point       []byte
+			Application string
+		}
+		if ssh.Unmarshal(k.Marshal(), &w) != nil {
+			return FIDOWire{}, false
+		}
+		return FIDOWire{Point: w.Point, Application: w.Application}, true
+	case ssh.KeyAlgoSKECDSA256:
+		var w struct {
+			Name, Curve string
+			Point       []byte
+			Application string
+		}
+		if ssh.Unmarshal(k.Marshal(), &w) != nil {
+			return FIDOWire{}, false
+		}
+		return FIDOWire{Curve: w.Curve, Point: w.Point, Application: w.Application}, true
+	}
+	return FIDOWire{}, false
+}
+
+// fidoApplication refuses a FIDO key whose application string holds a NUL byte. sshd reads the application as a C
+// string, so such a key would break the file it is written into or make a KRL hash a different key than the line names.
+func fidoApplication(k ssh.PublicKey) error {
+	w, ok := ReadFIDO(k)
+	if !ok {
+		return canon.Refuse(ErrKey, "a FIDO key whose wire form cannot be read again")
+	}
+	if strings.IndexByte(w.Application, 0) >= 0 {
+		return canon.Refuse(ErrKey, "a FIDO key whose application %s holds a NUL byte", canon.Quote([]byte(w.Application)))
+	}
+	return nil
 }

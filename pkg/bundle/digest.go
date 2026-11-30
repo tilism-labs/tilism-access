@@ -30,8 +30,9 @@ type Stored struct {
 	Load func() ([]byte, error)
 }
 
-// newStoredSource reads the records that the host kept as render reads them: a record that the host refused for its cap
-// is left out, and a record that does not load stops the walk.
+// newStoredSource reads the records that the host kept as the strict walk of [RevokeFrom] reads them: a record that the
+// host refused is left out, and a record that does not load stops the walk. [RevokeAround] and [newAdmitSource] set
+// lenient, so that such a record is quarantined instead.
 func newStoredSource(s scope, recs iter.Seq2[Stored, error]) *storedSource {
 	return &storedSource{s: s, recs: recs, roles: newRoleKeyCounter(s)}
 }
@@ -49,7 +50,7 @@ type storedSource struct {
 	s      scope
 	recs   iter.Seq2[Stored, error]
 	digest bool
-	// lenient leaves a record that does not load out, where render stops on it.
+	// lenient leaves a record that does not load out and lists it, where [RevokeFrom] stops on it.
 	lenient bool
 	// roleRules leaves out a record of a role other than the owner that [holdToRole] refuses, for a walk that has no
 	// host's verdict ([RevokeFromAdmitted]).
@@ -101,26 +102,27 @@ func (ss *storedSource) scan(want func(string) bool, fn func(*Record) bool) erro
 }
 
 // read returns the record of st, or nil if the pass does not count it, and an owner record that its signatures do not
-// support with refused set. A record that does not load is quarantined in the digest, left out in admission, and an error
-// that wraps [ErrUnloadable] in render.
+// support with refused set. A record that does not load, a refused one included, is quarantined in the digest, in
+// admission and in [RevokeAround], and is an error that wraps [ErrUnloadable] in [RevokeFrom].
 func (ss *storedSource) read(st Stored) (*Record, error) {
 	owner := st.Namespace == NamespaceRevokeOwner
-	if !ss.digest && st.Refused && !owner {
+	refused := !ss.digest && st.Refused && !owner
+	if refused && !ss.lenient {
 		return nil, nil
 	}
 	raw, err := st.bytes()
 	if err != nil {
 		// The digest leaves out a record that does not load, so that the proof differs and the coordinator serves it
-		// again. Render fails instead, since rendering without the record could widen access, and the host keeps its
-		// previous generation.
-		switch {
-		case ss.digest:
+		// again. A render without the record could widen access, so [RevokeFrom] fails, and [RevokeAround] renders around
+		// it with the revoked set of the generation it replaces.
+		if ss.digest || ss.lenient {
 			ss.quarantined = append(ss.quarantined, st.ID)
-			return nil, nil
-		case ss.lenient:
 			return nil, nil
 		}
 		return nil, fmt.Errorf("%w: %w", ErrUnloadable, err)
+	}
+	if refused {
+		return nil, nil
 	}
 	rev, items, err := readRecord(st.Namespace, raw)
 	switch {
@@ -222,14 +224,21 @@ func countKeys(keys map[string]bool, signers []ssh.PublicKey) int {
 	return len(seen)
 }
 
-// bytes loads the record's bytes and checks them against its ID, the 1 test of whether a stored copy is what it was stored
-// as. A copy that fails it is quarantined, and [ReadStored] refuses it.
+// bytes loads the record's bytes and checks them against its ID, the 1 test of whether a stored copy is what it was
+// stored as. A copy that fails it, a refused copy included, is quarantined, and [ReadStored] refuses it.
 func (st Stored) bytes() ([]byte, error) {
 	raw, err := st.Load()
 	if err == nil && RecordID(raw) != st.ID {
 		err = refuse(ErrIDMismatch, "stored as %s", quote([]byte(st.ID)))
 	}
 	return raw, err
+}
+
+// Unloadable reports whether st is quarantined: it does not load or its bytes do not hash to its ID. It loads the bytes and
+// keeps none of them.
+func (st Stored) Unloadable() bool {
+	_, err := st.bytes()
+	return err != nil
 }
 
 // RoleSigners is how many of keys are keys of role by g: the admin keys for "owner", the narrowing key, the read keys, or
@@ -378,7 +387,8 @@ func (s Set) Retired() iter.Seq[string] { return idSeq(s.retired) }
 func (s Set) Spent() iter.Seq[string] { return idSeq(s.spent) }
 
 // Quarantined are the IDs of the stored records that did not load or did not hash to their ID. They are left out of the
-// set so that the coordinator serves them again, and [RevokeFrom] fails with [ErrUnloadable] until they are back.
+// set so that the coordinator serves them again. Until they are back, [RevokeFrom] fails with [ErrUnloadable] and
+// [RevokeAround] renders around them with the revoked set of the generation it replaces.
 func (s Set) Quarantined() iter.Seq[string] { return slices.Values(s.quarantined) }
 
 // Unparsable are the IDs of the stored records whose bytes hash to their ID and do not parse. The host keeps each as
@@ -441,12 +451,12 @@ func digestOf(g Grants, recs iter.Seq2[Stored, error], mark time.Time, withRetir
 	return out, rets, w.retireHolders(), nil
 }
 
-// RevokeFrom is [Revoke] over a stream of kept records. A record that does not load or does not hash to its ID is an
-// error that wraps [ErrUnloadable], and the host keeps its previous generation, since rendering without it could widen
-// access. A signature counts only while its signer is one of the role's keys by g now.
+// RevokeFrom is [Revoke] over a stream of kept records, and is the strict walk: a record that does not load or does not hash to its ID is an error that
+// wraps [ErrUnloadable], since rendering without it could widen access. A host renders with [RevokeAround] instead. A signature counts only while its
+// signer is one of the role's keys by g now.
 func RevokeFrom(g Grants, recs iter.Seq2[Stored, error], now time.Time) (Revoked, error) {
 	src := newStoredSource(newScope(g), recs)
-	return revoke(src.s, src, now)
+	return revoke(src.s, src, now, nil)
 }
 
 // RevokeFromAdmitted is [RevokeFrom] for the coordinator, which has no host verdict: it holds each record of a role other
@@ -454,7 +464,7 @@ func RevokeFrom(g Grants, recs iter.Seq2[Stored, error], now time.Time) (Revoked
 // refused for its cap therefore revokes here and not on that host, which fails closed.
 func RevokeFromAdmitted(g Grants, recs iter.Seq2[Stored, error], now time.Time) (Revoked, error) {
 	src := admittedSource(g, recs)
-	return revoke(src.s, src, now)
+	return revoke(src.s, src, now, nil)
 }
 
 // admittedSource reads recs as the coordinator's walk does, holding each record of a role other than the owner to the role

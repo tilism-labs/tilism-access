@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/elliptic"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -113,6 +114,55 @@ func withNegatedModulus(line string) (string, error) {
 		n := new(big.Int).SetBytes(w.N)
 		w.N = ssh.Marshal(struct{ N *big.Int }{n.Neg(n)})[4:]
 	})
+}
+
+// fidoLineWithApplication writes the FIDO twin of the ed25519 key of seed n with the application app. x/crypto reads the
+// application as any bytes and writes it back as it read it, so the line is 1 spelling of a key that sshd reads otherwise.
+func fidoLineWithApplication(n int, app string) (string, error) {
+	k, _, _, _, err := ssh.ParseAuthorizedKey([]byte(seedKey(n)))
+	if err != nil {
+		return "", err
+	}
+	var w struct {
+		Name string
+		Key  []byte
+	}
+	if err := ssh.Unmarshal(k.Marshal(), &w); err != nil {
+		return "", err
+	}
+	wire := ssh.Marshal(struct {
+		Name string
+		Key  []byte
+		App  string
+	}{ssh.KeyAlgoSKED25519, w.Key, app})
+	return ssh.KeyAlgoSKED25519 + " " + base64.StdEncoding.EncodeToString(wire) + " k" + fmt.Sprint(n), nil
+}
+
+// ecdsaLineWithSmallX writes the P-256 key whose point has the smallest x on the curve. x/crypto takes any point on the
+// curve, and sshd refuses one whose x has no more than half the bits of the curve's order.
+func ecdsaLineWithSmallX() (string, error) {
+	c := elliptic.P256().Params()
+	for x := int64(1); x < 64; x++ {
+		bx := big.NewInt(x)
+		rhs := new(big.Int).Exp(bx, big.NewInt(3), c.P)
+		rhs.Sub(rhs, new(big.Int).Mul(big.NewInt(3), bx))
+		rhs.Add(rhs, c.B)
+		rhs.Mod(rhs, c.P)
+		y := new(big.Int).ModSqrt(rhs, c.P)
+		if y == nil {
+			continue
+		}
+		point := make([]byte, 65)
+		point[0] = 4
+		bx.FillBytes(point[1:33])
+		y.FillBytes(point[33:])
+		wire := ssh.Marshal(struct {
+			Name, Curve string
+			Point       []byte
+		}{ssh.KeyAlgoECDSA256, "nistp256", point})
+		return ssh.KeyAlgoECDSA256 + " " + base64.StdEncoding.EncodeToString(wire) + " small-x", nil
+	}
+	return "", errors.New("no P-256 point has an x below 64")
 }
 
 func twiceTenant(tenant string) func(string) string {
@@ -346,6 +396,17 @@ func bundleFamily() docFamily {
 			{id: "grants-refuse-key-line-with-a-negative-rsa-modulus", signer: "ed25519", ns: g, reason: "Key", build: grants(func(m *docMaterial, g *bundle.Grants) error {
 				line, err := withNegatedModulus(m.key("rsa-2048"))
 				g.Agents = ents(canon.Entry[bundle.Agent]{Name: "agent-m", Value: bundle.Agent{Keys: bundle.NewList(line)}})
+				return err
+			})},
+			// x/crypto reads a FIDO application as any bytes and an ECDSA point on its curve whatever its size, and sshd refuses both.
+			{id: "grants-refuse-key-line-with-a-nul-at-the-end-of-a-fido-application", signer: "ed25519", ns: g, reason: "Key", build: grants(func(m *docMaterial, g *bundle.Grants) error {
+				line, err := fidoLineWithApplication(21, "ssh:\x00")
+				g.AdminKeys = bundle.NewList(m.key("ed25519"), line)
+				return err
+			})},
+			{id: "grants-refuse-key-line-with-a-small-ecdsa-coordinate", signer: "ed25519", ns: g, reason: "Key", build: grants(func(m *docMaterial, g *bundle.Grants) error {
+				line, err := ecdsaLineWithSmallX()
+				g.AdminKeys = bundle.NewList(m.key("ed25519"), line)
 				return err
 			})},
 

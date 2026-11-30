@@ -91,17 +91,27 @@ func (cs *capState) load(wants func(role string) bool, notYet, dups map[string]b
 // would count more entries than its cap, and nil, with r counted, when it fits.
 func (cs *capState) try(r *Record) error {
 	role := r.rev.Role
-	n := cs.counts[role]
-	if !cs.retired(r) {
-		for _, it := range r.items {
-			if !it.expired(cs.now) {
-				n++
-			}
-		}
-	}
+	n := cs.counts[role] + cs.inForce(r)
 	if limit := roleCap(role); n > limit {
 		return refuse(ErrCap, "%d entries in force for the role %s, over its cap of %d", n, quote([]byte(role)), limit)
 	}
 	cs.counts[role] = n
 	return nil
+}
+
+// add counts the entries in force of r, which is not held, whatever its role's cap: r is a record that the cap never
+// refuses.
+func (cs *capState) add(r *Record) { cs.counts[r.rev.Role] += cs.inForce(r) }
+
+func (cs *capState) inForce(r *Record) int {
+	if cs.retired(r) {
+		return 0
+	}
+	n := 0
+	for _, it := range r.items {
+		if !it.expired(cs.now) {
+			n++
+		}
+	}
+	return n
 }

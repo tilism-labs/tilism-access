@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+
+	"github.com/tilism-labs/tilism-access/internal/names"
 )
 
 var hostNow = time.Unix(1_800_000_000, 0)
@@ -249,6 +251,22 @@ func TestRevokeSkipsAnEntryThatWouldRevokeAdminAccessOfTheDocumentNow(t *testing
 			}
 			if row.want > 0 && (skipped[0].Record != rec.ID() || skipped[0].Index != 0) {
 				t.Errorf("the skipped entry is %+v; want entry 0 of %s", skipped[0], rec.ID())
+			}
+			// A skipped entry's thing stays in the render's revoked set, with its not_after, so a later render can read
+			// it while a record is quarantined and revoke under a document that does not skip it.
+			if entry := row.rev.Add.At(0); row.want > 0 {
+				want, err := itemOf(entry, names.KeyLine)
+				if err != nil {
+					t.Fatal(err)
+				}
+				want.notAfter = entry.NotAfter
+				var set []Target
+				for th := range got.Things() {
+					set = append(set, th.Target())
+				}
+				if !slices.ContainsFunc(set, func(tg Target) bool { return tg == (Thing{it: want}).Target() }) {
+					t.Errorf("the revoked set is %+v; want the skipped entry's thing in it", set)
+				}
 			}
 			if back := Revoke(g, []Record{rec}, hostNow); len(back.Skipped()) != 0 || len(back.Keys())+len(back.Serials()) == 0 {
 				t.Errorf("Revoke of the earlier document skips %d entries and revokes %d", len(back.Skipped()), len(back.Keys())+len(back.Serials()))

@@ -1,6 +1,7 @@
 package bundle
 
 import (
+	"errors"
 	"iter"
 	"slices"
 	"time"
@@ -29,26 +30,74 @@ type Admission struct {
 	// Held is set when the host holds a copy of the record that is no worse, so the candidate changes nothing and Err is
 	// the held copy's verdict. A better candidate replaces the held copy and leaves Held unset.
 	Held bool
+	// Exempt is set for an admitted candidate that replaces a quarantined copy and adds nothing to what the live
+	// generation revokes, so neither the cap on entries in force nor the host's safety net judges it.
+	Exempt bool
 }
 
 type heldCopy struct {
 	keys    []ssh.PublicKey
 	refused bool
+	live    *liveSet
+}
+
+func (h heldCopy) quarantined() bool { return h.live != nil }
+
+func heldOf(copies map[string]heldCopy, id string) (heldCopy, bool) {
+	h, ok := copies[id]
+	return h, ok && !h.quarantined()
+}
+
+type liveSet struct {
+	read func(SetQuery) SetIndex
+}
+
+func (l *liveSet) index(q SetQuery) SetIndex {
+	if l.read == nil {
+		return SetIndex{}
+	}
+	return l.read(q)
+}
+
+func exemptCopies(copies map[string]heldCopy, out []Admission, queue []ready, now time.Time) map[string]bool {
+	var live *liveSet
+	var q SetQuery
+	for _, c := range queue {
+		if h := copies[c.rec.id]; h.quarantined() {
+			live = h.live
+			q.ask(&c.rec, now)
+		}
+	}
+	if live == nil {
+		return nil
+	}
+	set := live.index(q)
+	var exempt map[string]bool
+	for _, c := range queue {
+		if copies[c.rec.id].quarantined() && set.covers(&c.rec, now) {
+			if exempt == nil {
+				exempt = map[string]bool{}
+			}
+			exempt[c.rec.id], out[c.at].Exempt = true, true
+		}
+	}
+	return exempt
 }
 
 // AdmitFrom is [Admit] for a batch of verified records over a stream of the held records, with an [Admission] for each input in input
 // order. Candidates are admitted in record-ID order, so the verdicts match admitting them 1 at a time in that order. held is read up to
 // 5 times and must give the same records each time.
-func AdmitFrom(g Grants, held iter.Seq2[Stored, error], batch []Parsed, now time.Time) ([]Admission, error) {
-	return admitInputs(g, held, len(batch), func(i int) (cand, error) { return candidate(batch[i]) }, heldCopies(held), now)
+func AdmitFrom(g Grants, held iter.Seq2[Stored, error], batch []Parsed, now time.Time, live func(SetQuery) SetIndex) ([]Admission, error) {
+	return admitInputs(g, held, len(batch), func(i int) (cand, error) { return candidate(batch[i]) }, heldCopies(held, live), now)
 }
 
-func heldCopies(held iter.Seq2[Stored, error]) func([]cand) (map[string]heldCopy, error) {
+func heldCopies(held iter.Seq2[Stored, error], live func(SetQuery) SetIndex) func([]cand) (map[string]heldCopy, error) {
 	return func(cands []cand) (map[string]heldCopy, error) {
 		ids := make(map[string]bool, len(cands))
 		for _, c := range cands {
 			ids[c.id] = true
 		}
+		set := &liveSet{read: live}
 		copies := map[string]heldCopy{}
 		for st, err := range held {
 			if err != nil {
@@ -58,9 +107,12 @@ func heldCopies(held iter.Seq2[Stored, error]) func([]cand) (map[string]heldCopy
 				if _, _, err := loadRecord(st); err != nil {
 					// A copy that parses ranks above every inert copy of its ID, so an inert copy, signed by a key that has
 					// since moved to the candidate's role, must not hold the candidate back.
+					if errors.Is(err, ErrUnloadable) {
+						copies[st.ID] = heldCopy{live: set}
+					}
 					continue
 				}
-				copies[st.ID] = heldCopy{st.Signers, st.Refused}
+				copies[st.ID] = heldCopy{keys: st.Signers, refused: st.Refused}
 			}
 		}
 		return copies, nil
@@ -218,7 +270,7 @@ func prepareBatch(s scope, heldCopies map[string]heldCopy, in []cand) (out []Adm
 	for _, id := range ids {
 		i := best[id]
 		c := in[i]
-		h, isHeld := heldCopies[id]
+		h, isHeld := heldOf(heldCopies, id)
 		if isHeld && !s.better(c.rev.Role, h.keys, c.keys) {
 			out[i].Held = true
 			if h.refused {
@@ -264,6 +316,7 @@ func keep(out []Admission, queue []ready, run []Record, verdicts []error) (admit
 // an owner candidate that holds a retire is admitted, since it changes which entries count for the candidates after it.
 func admitBatch(s scope, held source, heldCopies map[string]heldCopy, in []cand, now time.Time) ([]Admission, error) {
 	out, best, queue := prepareBatch(s, heldCopies, in)
+	exempt := exemptCopies(heldCopies, out, queue, now)
 	var extra []Record
 	for pos := 0; pos < len(queue); {
 		end := pos
@@ -274,7 +327,7 @@ func admitBatch(s scope, held source, heldCopies map[string]heldCopy, in []cand,
 		for k := range run {
 			run[k] = queue[pos+k].rec
 		}
-		verdicts, err := capRun(s, held, heldCopies, extra, run, now)
+		verdicts, err := capRun(s, held, heldCopies, exempt, extra, run, now)
 		if err != nil {
 			return nil, err
 		}
@@ -297,7 +350,7 @@ func endsRun(rec Record) bool {
 // capRun gives the verdict, nil for admitted, on each record of run, in order, by its role's cap on entries in force, and a
 // repeated entry counts again so repeats gain no room. The cap is a verdict on the record, so the host keeps a refused
 // record and counts it in its digest.
-func capRun(s scope, held source, heldCopies map[string]heldCopy, extra, run []Record, now time.Time) ([]error, error) {
+func capRun(s scope, held source, heldCopies map[string]heldCopy, exempt map[string]bool, extra, run []Record, now time.Time) ([]error, error) {
 	verdicts := make([]error, len(run))
 	roles := map[string]bool{}
 	for _, r := range run {
@@ -311,14 +364,14 @@ func capRun(s scope, held source, heldCopies map[string]heldCopy, extra, run []R
 	notYet := map[string]bool{}
 	dups := map[string]bool{}
 	for _, r := range run {
-		if h, isHeld := heldCopies[r.id]; isHeld && !h.refused {
+		if h, isHeld := heldOf(heldCopies, r.id); isHeld && !h.refused {
 			dups[r.id] = true
 		} else {
 			notYet[r.id] = true
 		}
 	}
 	for _, r := range extra {
-		if h, isHeld := heldCopies[r.id]; isHeld && !h.refused {
+		if h, isHeld := heldOf(heldCopies, r.id); isHeld && !h.refused {
 			dups[r.id] = true
 		}
 	}
@@ -332,11 +385,15 @@ func capRun(s scope, held source, heldCopies map[string]heldCopy, extra, run []R
 	for k := range run {
 		r := &run[k]
 		// A better copy of a held record that the host kept active adds no entry, and an active record is never demoted,
-		// so it takes the held copy's verdict, which is admitted.
-		if h, isHeld := heldCopies[r.id]; roleCap(r.rev.Role) == 0 || isHeld && !h.refused {
-			continue
+		// so it takes the held copy's verdict, which is admitted. An exempt copy is admitted whatever the cap, and its
+		// entries count for the records after it.
+		switch h, isHeld := heldOf(heldCopies, r.id); {
+		case roleCap(r.rev.Role) == 0 || isHeld && !h.refused:
+		case exempt[r.id]:
+			cs.add(r)
+		default:
+			verdicts[k] = cs.try(r)
 		}
-		verdicts[k] = cs.try(r)
 	}
 	return verdicts, nil
 }

@@ -72,7 +72,7 @@ func TestASyncProofsTsIsHeldToTheHostsClockWhenTheTimeMarkIs30MinutesBehindIt(t 
 			must(t, err)
 			sig, err := sshsig.Sign(sync, bundle.NamespaceSync, raw)
 			must(t, err)
-			if _, err := verify.New(r.verifier, p.cfg.Store).SyncProof(t.Context(), raw, sig, expect); !errors.Is(err, c.want) {
+			if _, err := verify.New(r.verifier, p.cfg.Store, p.cfg.Generations).SyncProof(t.Context(), raw, sig, expect); !errors.Is(err, c.want) {
 				t.Errorf("SyncProof = %v; want %v", err, c.want)
 			}
 		})

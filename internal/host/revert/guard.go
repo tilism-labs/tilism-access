@@ -58,6 +58,7 @@ type State interface {
 	Confirmed(ctx context.Context, hash string) (bundle.Grants, error)
 	Records(ctx context.Context) iter.Seq2[bundle.Stored, error]
 	ThresholdFloor(ctx context.Context) (int, error)
+	AppliedCurrent(ctx context.Context) (bundle.Current, bool, error)
 	// Land makes the document that hash names the applied one again and records reverted with the rollback guard before it
 	// returns, so the chain check refuses each when sync sends it again. Revert removes its record only after Land returns,
 	// because the record is the one other place that holds the hashes.
@@ -179,9 +180,9 @@ func (g *Guard) RevertIfExpired(ctx context.Context, now platform.Boot) (Result,
 	return g.revert(ctx, rec)
 }
 
-// Revert reverts the change that waits, whatever its deadline, judging revocations under the confirmed document alone with
-// its threshold raised to the host's floor, so it agrees with every later render. A failure before the swap publishes
-// nothing and leaves the record for the next run.
+// Revert reverts the change that waits, whatever its deadline, judging revocations under the confirmed document alone with its
+// threshold raised to the host's floor, so it agrees with every later render. A failure before the swap publishes nothing and
+// leaves the record for the next run.
 func (g *Guard) Revert(ctx context.Context) (Result, error) {
 	rec, held, err := g.Read(ctx)
 	if err != nil || !held {
@@ -192,7 +193,8 @@ func (g *Guard) Revert(ctx context.Context) (Result, error) {
 
 // revert renders, publishes, makes the document the applied one and removes the record, in that order, so a crash or a
 // failure of any step but the publish after its swap leaves the record for the next run. Records that cannot be read
-// stop it before anything is published, because rendering without them would undo revocations.
+// stop it before anything is published, because rendering without them would undo revocations. So does a quarantined
+// record while the live generation's revoked set cannot be read.
 func (g *Guard) revert(ctx context.Context, rec Record) (Result, error) {
 	doc, err := g.state.Confirmed(ctx, rec.Confirmed)
 	if err != nil {
@@ -203,7 +205,7 @@ func (g *Guard) revert(ctx context.Context, rec Record) (Result, error) {
 		return Result{}, fmt.Errorf("revert: the facts to render the confirmed document: %w", err)
 	}
 	in.Grants = doc
-	if in.Revoked, err = verify.Revocations(ctx, g.state, doc, in.Now); err != nil {
+	if in.Revoked, err = verify.Revocations(ctx, g.state, g.pub, doc, in.Now); err != nil {
 		return Result{}, fmt.Errorf("revert: %w", err)
 	}
 	// A name of its own for each try, so that one that failed after its generation was named never blocks the next.

@@ -50,6 +50,25 @@ func (x *readmission) flood(n int) (verify.Signed, []string) {
 	return first, x.refuse(n, bundle.ErrScope)
 }
 
+func (x *readmission) quarantineAtCap() (damaged string) {
+	ca := line(signer(x.t, "agent ca").PublicKey())
+	for i := range 14 {
+		add := make([]bundle.Target, 400)
+		for j := range add {
+			add[j] = bundle.Target{CA: ca, Serial: uint64(i*400 + j + 1)}
+		}
+		x.ts++
+		in := x.record(bundle.KindRevokeAgent, bundle.Revocation{TS: x.ts, Add: bundle.NewList(add...)}, x.read)
+		must(x.t, x.store().KeepRecord(x.t.Context(), in, verify.RecordVerdict{Verdict: verify.Verdict{Outcome: verify.Accepted}, Kept: true,
+			Namespace: bundle.NamespaceRevokeAgent, Signers: []ssh.PublicKey{x.read.PublicKey()}}))
+		if i == 13 {
+			damaged = x.store().RecordPath(bundle.RecordID(in.Raw))
+			must(x.t, os.WriteFile(damaged, []byte("{"), 0o600))
+		}
+	}
+	return damaged
+}
+
 func (x *readmission) ageAtFirstWrite(d time.Duration) *int {
 	n := new(int)
 	x.writeFail = func(path string) error {

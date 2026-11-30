@@ -51,9 +51,13 @@ var (
 	// ErrReplaced is a delegated grants document that an owner document replaced, which apply never applies again.
 	ErrReplaced    = errors.New("bundle: replaced by an owner document")
 	ErrDuplicateID = errors.New("bundle: duplicate record ID")
-	// ErrUnloadable is a stored record that did not load, or whose bytes are not what it was stored as, which
-	// [RevokeFrom] reports so that the host keeps its previous generation and does not render without it.
+	// ErrUnloadable is a stored record that did not load, or whose bytes are not what it was stored as, which the strict
+	// walks report, since rendering without it could widen access. A host's render quarantines such a record and goes
+	// around it ([RevokeAround]).
 	ErrUnloadable = errors.New("bundle: a stored record does not load")
+	// ErrRevokedFull is a render whose revoked set would hold more than [MaxRevoked] things, which [RevokeAround] refuses,
+	// since a host could not read such a set back and every render after it would fail.
+	ErrRevokedFull = errors.New("bundle: the revoked set is full")
 	// ErrHeldRefused is the verdict on a copy of a record that the host holds and refused, which a candidate that is no
 	// better than it gets.
 	ErrHeldRefused = errors.New("bundle: the copy held of the record was refused")
