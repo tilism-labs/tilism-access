@@ -13,8 +13,12 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/e2e/lab"
+	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tilism-access/internal/host/report"
 	"github.com/tilism-labs/tilism-access/internal/host/spool/pushanswer"
+	"github.com/tilism-labs/tilism-access/internal/host/spool/wire"
 	"github.com/tilism-labs/tilism-access/internal/hostanchor"
+	"github.com/tilism-labs/tilism-access/pkg/hostreport"
 )
 
 const (
@@ -170,6 +174,42 @@ func (h Host) RequireApplied(ctx context.Context, hash string) error {
 	status, _ := h.Verb(ctx, nil, "status")
 	return fmt.Errorf("drive: run exited %d and applied %q, want %s applied with nothing refused:\nanswer %s\nstderr %s\nstatus %s",
 		res.Exit, got.Applied, hash, res.Stdout, res.Stderr, status.Stdout)
+}
+
+// LastApplied is the newest applied report, read through root's status, which prints outbox/applied.json as it is.
+func (h Host) LastApplied(ctx context.Context) (hostreport.AppliedReport, error) {
+	res, err := h.Verb(ctx, nil, "status")
+	if err != nil {
+		return hostreport.AppliedReport{}, err
+	}
+	if res.Exit != 0 {
+		return hostreport.AppliedReport{}, fmt.Errorf("drive: status exited %d:\nstdout %s\nstderr %s", res.Exit, res.Stdout, res.Stderr)
+	}
+	sealed, err := wire.ParseSealed(bytes.TrimSpace(res.Stdout))
+	if err != nil {
+		return hostreport.AppliedReport{}, fmt.Errorf("drive: status printed no sealed report (%w):\n%s", err, res.Stdout)
+	}
+	last, err := report.Last(sealed)
+	if err != nil {
+		return hostreport.AppliedReport{}, fmt.Errorf("drive: %w", err)
+	}
+	return last, nil
+}
+
+// RequireDenialInForce requires the report to hold the cap network-denied and no notice of a `network-denial-` kind. A
+// notice means that the run's sandbox did not hold, which is a finding for the host's piece and never a reason to loosen
+// this check.
+func RequireDenialInForce(r hostreport.AppliedReport) error {
+	var notices []string
+	for _, f := range r.Refused.All() {
+		if strings.HasPrefix(f.Kind, "network-denial-") {
+			notices = append(notices, f.Kind+": "+f.Text)
+		}
+	}
+	if !canon.ListHas(r.Caps, "network-denied") || len(notices) != 0 {
+		return fmt.Errorf("drive: the applied report has the caps %v and the denial notices %q; want the cap network-denied and no notice", r.Caps, notices)
+	}
+	return nil
 }
 
 func sameKey(a, b string) bool {

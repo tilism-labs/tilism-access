@@ -31,7 +31,9 @@ type appRecovery struct {
 	label     string
 	lost      []string
 	confirm   string
+	dropCarry bool
 	life      time.Duration
+	tune      func(*Publisher)
 	stdout    *bytes.Buffer
 }
 
@@ -87,7 +89,11 @@ func (a *appRecovery) runWithKey(t *testing.T, key string) error {
 	t.Helper()
 	m := machine.New(a.admin.Getenv)
 	m.Out = &bytes.Buffer{}
-	m.RecoverApp = Publisher{Admin: a.admin, Life: cmp.Or(a.life, DefaultLife), Verifier: a.old.verifier}.RecoverApp
+	p := Publisher{Admin: a.admin, Life: cmp.Or(a.life, DefaultLife), Verifier: a.old.verifier}
+	if a.tune != nil {
+		a.tune(&p)
+	}
+	m.RecoverApp = p.RecoverApp
 	args := []string{"--recover", "--key", key, "--signer-cmd", strings.Join(a.app.cmd(), " "),
 		"--read-signer-cmd", strings.Join(a.read.cmd(), " "), "--label", a.label, "--pub", a.pubFile,
 		"--confirm-tenant", a.account.Tenant, "--confirm-url", a.account.URL, "--confirm-pin", a.account.Pin, "--json"}
@@ -96,6 +102,9 @@ func (a *appRecovery) runWithKey(t *testing.T, key string) error {
 	}
 	if a.confirm != "" {
 		args = append(args, "--confirm-drops", a.confirm)
+	}
+	if a.dropCarry {
+		args = append(args, "--drop-carry")
 	}
 	return m.Init(t.Context(), args)
 }

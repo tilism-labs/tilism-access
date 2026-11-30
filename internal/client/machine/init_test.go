@@ -42,6 +42,7 @@ func TestTheAppsFormOfRecover(t *testing.T) {
 		{"the form runs its setup", appRecoverArgs(""), &RecoverAppFlags{}},
 		{"--lost repeats and --confirm-drops takes a hash", appRecoverArgs("", lost, "mac", lost, "phone", "--confirm-drops", dropsHash),
 			&RecoverAppFlags{Lost: []string{"mac", "phone"}, ConfirmDrops: dropsHash}},
+		{"--drop-carry answers the drops", appRecoverArgs("", "--drop-carry"), &RecoverAppFlags{DropCarry: true}},
 
 		{"without --recover the flags are no recovery", appRecoverArgs("--recover"), nil},
 		{"without --key", appRecoverArgs("--key"), nil},
@@ -54,6 +55,7 @@ func TestTheAppsFormOfRecover(t *testing.T) {
 		{"without --confirm-pin", appRecoverArgs("--confirm-pin"), nil},
 		{"without --json", appRecoverArgs("--json"), nil},
 		{"with --recovery-pub", appRecoverArgs("", "--recovery-pub", "VAL-RPUB"), nil},
+		{"with --replace-recovery-keys", appRecoverArgs("", "--replace-recovery-keys"), nil},
 		{"with a token", appRecoverArgs("", "--token-file", "VAL-TOKEN"), nil},
 		{"with another mode", appRecoverArgs("", "agent"), nil},
 
@@ -65,6 +67,7 @@ func TestTheAppsFormOfRecover(t *testing.T) {
 
 		{"--confirm-drops in upper case", appRecoverArgs("", "--confirm-drops", "sha256:"+strings.Repeat("AB", 32)), nil},
 		{"--confirm-drops twice", appRecoverArgs("", "--confirm-drops", dropsHash, "--confirm-drops", dropsHash), nil},
+		{"--drop-carry with --confirm-drops", appRecoverArgs("", "--drop-carry", "--confirm-drops", dropsHash), nil},
 		{"--lost twice", appRecoverArgs("", lost, "mac", lost, "mac"), nil},
 		{"--lost that is no label", appRecoverArgs("", lost, "VAL-LOST"), nil},
 		{"--lost needs a value", appRecoverArgs("", lost), nil},
@@ -99,7 +102,7 @@ func TestTheAppsFormOfRecover(t *testing.T) {
 				in.Confirmed != (ConfirmedAccount{Tenant: "VAL-TENANT", URL: "VAL-URL", Pin: "VAL-PIN"}) || in.Token != nil {
 				t.Errorf("the setup was given %+v, want the flags of the form and no token", in)
 			}
-			if got := in.RecoverApp; got == nil || !slices.Equal(got.Lost, tc.call.Lost) || got.ConfirmDrops != tc.call.ConfirmDrops {
+			if got := in.RecoverApp; got == nil || !slices.Equal(got.Lost, tc.call.Lost) || got.ConfirmDrops != tc.call.ConfirmDrops || got.DropCarry != tc.call.DropCarry {
 				t.Errorf("the setup was given %+v, want %+v", got, tc.call)
 			}
 		})

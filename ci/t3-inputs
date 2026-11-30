@@ -47,6 +47,7 @@ internal/hostcert/
 internal/names/
 internal/nonettest/
 internal/ownerwarn/
+internal/raceflag/
 internal/release/
 internal/retry/
 internal/rootgroups/

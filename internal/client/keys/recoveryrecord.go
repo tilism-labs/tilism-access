@@ -12,6 +12,7 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/internal/signer"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
@@ -41,9 +42,15 @@ type RecordedDrops struct {
 	Hash    string   `json:"hash"`
 	KeyList string   `json:"keylist"`
 	Records []string `json:"records,omitempty"`
-	// Cuts is how many of Records, at their end, are cut records, which post only once the chain holds the drops' policy and
-	// after its grants documents. The bytes of a record don't say which it is, so the record does.
-	Cuts   int              `json:"cuts,omitempty"`
+	// Carried is how many of Records, at their start, are owner records that sign again what the owner keeps of the lost keys'
+	// records, and Cuts how many, at their end, are cut records, which post after the drops' policy and its grants documents.
+	// The bytes of a record don't say which it is, so the record does.
+	Carried int `json:"carried,omitempty"`
+	Cuts    int `json:"cuts,omitempty"`
+	// Lines is the hash of the file of the drops' description that their build made ([RecoveryLines]). It is kept and not
+	// made again, because the records that the coordination service serves can change while the owner says yes to the
+	// recorded bytes.
+	Lines  string           `json:"lines"`
 	Grants []RecordedGrants `json:"grants,omitempty"`
 	Signed bool             `json:"signed,omitempty"`
 }
@@ -80,7 +87,8 @@ type DropsSignatures struct {
 }
 
 // KeptRecord is a kept ID of the drops' records. Device marks a lost device's record, which a served retire may end, and not a
-// cut, which is let go of only when no record under its ID verifies, because the bytes can't tell them apart.
+// cut or a carried record, which is let go of only when no record under its ID verifies, because the bytes can't tell them
+// apart.
 type KeptRecord struct {
 	ID     string `json:"id"`
 	Device bool   `json:"device,omitempty"`
@@ -102,7 +110,41 @@ const (
 	KeyListEntry
 	GrantsEntry
 	RecordEntry
+	// LinesEntry is the description of the drops ([RecordedDrops.Lines]), which no one signs: its object is the lines, each
+	// ended by 1 LF, so its size is the one that [DescriptionBytes] measures.
+	LinesEntry
 )
+
+// ErrLinesTooLarge is a description of the drops past a cap of their lines ([LinesFit]), which [State.SaveWaitingDrops] refuses
+// before it writes a file.
+var ErrLinesTooLarge = errors.New("the description of the drops passes the size that the recovery record keeps, so nothing was recorded")
+
+// MaxLinesBytes is the most bytes of a description of a dropped key's records by [DescriptionBytes], the helper's floor
+// ([signer.MaxAfterPair]). The carried bytes can't bound the lines in its place, because a listed record that carries nothing
+// still has its lines.
+const MaxLinesBytes = signer.MaxAfterPair
+
+// LinesBeside is the room that the file of the lines keeps past [MaxLinesBytes] for the lines of the drop that a recovery records
+// beside the carry's description, which the size of that description leaves out. 1 MiB is more than 10 times their bound, so a
+// --drop-carry run past the floor always fits its file.
+const LinesBeside = 1 << 20
+
+// DescriptionBytes is the size of lines as a description is measured: their UTF-8 bytes with each line ended by 1 LF.
+func DescriptionBytes(lines []string) int {
+	n := 0
+	for _, line := range lines {
+		n += len(line) + 1
+	}
+	return n
+}
+
+// LinesFit refuses lines whose [DescriptionBytes] pass most with [ErrLinesTooLarge], with both sizes.
+func LinesFit(lines []string, most int) error {
+	if n := DescriptionBytes(lines); n > most {
+		return fmt.Errorf("%w: it is %d bytes, past %d", ErrLinesTooLarge, n, most)
+	}
+	return nil
+}
 
 func (k EntryKind) limits() (object int, file int64) {
 	switch k {
@@ -114,6 +156,9 @@ func (k EntryKind) limits() (object int, file int64) {
 		return commonv1.MaxGrantsObject, commonv1.GrantsEntryWireMax
 	case RecordEntry:
 		return commonv1.MaxRecordObject, commonv1.RecordEntryWireMax
+	case LinesEntry:
+		const lines = MaxLinesBytes + LinesBeside
+		return lines, (lines+2)/3*4 + 1<<10
 	}
 	panic("keys: unknown kind of recovery file")
 }
@@ -204,6 +249,30 @@ func RecoveryPolicy(dir string, version uint64, hash string) (*commonv1.Entry, p
 	return e, doc, nil
 }
 
+// RecoveryLines is [RecoveryEntry] for the description of the drops, returned as its lines. It refuses a file whose object
+// does not end its last line with a LF.
+func RecoveryLines(dir, hash string) ([]string, error) {
+	e, err := RecoveryEntry(dir, hash, LinesEntry)
+	if err != nil {
+		return nil, err
+	}
+	text, ok := strings.CutSuffix(string(e.GetObject()), "\n")
+	if !ok {
+		return nil, fmt.Errorf("keys: the recovery record's file %s holds no whole lines", fileName(hash))
+	}
+	return strings.Split(text, "\n"), nil
+}
+
+func linesObject(lines []string) []byte {
+	var b strings.Builder
+	b.Grow(DescriptionBytes(lines))
+	for _, line := range lines {
+		b.WriteString(line)
+		b.WriteByte('\n')
+	}
+	return []byte(b.String())
+}
+
 func parsePolicy(object []byte) (policydoc.Doc, error) {
 	draft, err := policydoc.ParseDraft(object)
 	if err != nil {
@@ -264,19 +333,32 @@ func (s State) checkNext(next *Recovery) error {
 	return s.validateToSave()
 }
 
-// SaveWaitingDrops records the unsigned drops that the owner has yet to say yes to, in place of any waiting drops, and keeps
-// records, which post before the policy, ahead of cuts, which post after it. It refuses with [ErrRecordHeld] when the record
-// holds signed drops or a recovery publish.
-func (s *State) SaveWaitingDrops(dir string, policy, keyList []byte, records, cuts [][]byte) error {
+// WaitingDrops are drops that the owner has yet to say yes to: the policy and its key list, the records with no signature,
+// and the lines that describe them. Carried and Records post before the policy and Cuts after it, and the record keeps them
+// in that order.
+type WaitingDrops struct {
+	Policy, KeyList        []byte
+	Carried, Records, Cuts [][]byte
+	Lines                  []string
+}
+
+// SaveWaitingDrops records w in place of any waiting drops that the record holds. It refuses with [ErrRecordHeld] when the record
+// holds signed drops or a recovery publish, and with [ErrLinesTooLarge] when the lines pass their file's cap.
+func (s *State) SaveWaitingDrops(dir string, w WaitingDrops) error {
 	if s.Recovery != nil && s.waitingDrops() == nil {
 		return ErrRecordHeld
 	}
-	doc, err := parsePolicy(policy)
+	doc, err := parsePolicy(w.Policy)
 	if err != nil {
 		return fmt.Errorf("keys: the drops' policy: %w", err)
 	}
-	records = slices.Concat(records, cuts)
-	drops := &RecordedDrops{Version: doc.Version, Hash: hashOf(policy), KeyList: hashOf(keyList), Cuts: len(cuts)}
+	if err := LinesFit(w.Lines, MaxLinesBytes+LinesBeside); err != nil {
+		return err
+	}
+	records, lines := slices.Concat(w.Carried, w.Records, w.Cuts), linesObject(w.Lines)
+	drops := &RecordedDrops{
+		Version: doc.Version, Hash: hashOf(w.Policy), KeyList: hashOf(w.KeyList), Carried: len(w.Carried), Cuts: len(w.Cuts), Lines: hashOf(lines),
+	}
 	for _, r := range records {
 		drops.Records = append(drops.Records, hashOf(r))
 	}
@@ -284,16 +366,19 @@ func (s *State) SaveWaitingDrops(dir string, policy, keyList []byte, records, cu
 	if err := s.checkNext(next); err != nil {
 		return err
 	}
-	if err := storeEntry(dir, PolicyEntry, &commonv1.Entry{Object: policy}); err != nil {
+	if err := storeEntry(dir, PolicyEntry, &commonv1.Entry{Object: w.Policy}); err != nil {
 		return err
 	}
-	if err := storeEntry(dir, KeyListEntry, &commonv1.Entry{Object: keyList}); err != nil {
+	if err := storeEntry(dir, KeyListEntry, &commonv1.Entry{Object: w.KeyList}); err != nil {
 		return err
 	}
 	for _, r := range records {
 		if err := storeEntry(dir, RecordEntry, &commonv1.Entry{Object: r}); err != nil {
 			return err
 		}
+	}
+	if err := storeEntry(dir, LinesEntry, &commonv1.Entry{Object: lines}); err != nil {
+		return err
 	}
 	s.Recovery = next
 	return Save(dir, *s)
@@ -336,7 +421,8 @@ func (s *State) SaveSignedDrops(dir string, sigs DropsSignatures, grants []*owne
 		return err
 	}
 	s.Recovery = next
-	devices, _ := signed.Split()
+	others, _ := signed.Split()
+	devices := others[signed.Carried:]
 	for _, id := range signed.Records {
 		if !slices.Contains(s.KeptIDs(), id) {
 			s.RecoveryKept = append(s.RecoveryKept, KeptRecord{ID: id, Device: slices.Contains(devices, id)})
@@ -432,7 +518,7 @@ func (s *State) ClearRecoveryKept() { s.RecoveryKept = nil }
 func (r *Recovery) hashes() []string {
 	var out []string
 	if d := r.Drops; d != nil {
-		out = append(out, d.Hash, d.KeyList)
+		out = append(out, d.Hash, d.KeyList, d.Lines)
 		out = append(out, d.Records...)
 		out = appendGrants(out, d.Grants)
 	}
@@ -471,8 +557,11 @@ func (s State) validateRecovery() error {
 		if !d.Signed && len(d.Grants) > 0 {
 			return errors.New("the drops hold grants documents before the recovery key signed them")
 		}
-		if d.Cuts < 0 || d.Cuts > len(d.Records) {
-			return fmt.Errorf("the drops hold %d records, of which %d are said to be cuts", len(d.Records), d.Cuts)
+		if !names.ValidPreviousHash(d.Lines) {
+			return errors.New("the drops name no file of their lines")
+		}
+		if d.Carried < 0 || d.Cuts < 0 || d.Carried+d.Cuts > len(d.Records) {
+			return fmt.Errorf("the drops hold %d records, fewer than their %d carried records and %d cuts", len(d.Records), d.Carried, d.Cuts)
 		}
 		for _, id := range d.Records {
 			if !names.ValidPreviousHash(id) {

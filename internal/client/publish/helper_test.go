@@ -1,6 +1,8 @@
 package publish
 
 import (
+	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -8,6 +10,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -158,6 +161,23 @@ func newSignerHelper(t *testing.T, dir string) *signerHelper {
 }
 
 func (h *signerHelper) cmd() []string { return []string{os.Args[0], helperArg, h.dir, "--"} }
+
+func (h *signerHelper) serve(args []string, stdin []byte) (stdout, stderr []byte, status int, err error) {
+	cmd := h.cmd()
+	// A signer.Callback carries no context, so the helper's process is bounded by the test's own timeout.
+	c := exec.CommandContext(context.Background(), cmd[0], append(cmd[1:], args...)...) //nolint:gosec // G204: the test binary, which serveHelper runs
+	var out, errOut bytes.Buffer
+	c.Stdin, c.Stdout, c.Stderr = bytes.NewReader(stdin), &out, &errOut
+	var exit *exec.ExitError
+	switch runErr := c.Run(); {
+	case runErr == nil:
+		return out.Bytes(), errOut.Bytes(), 0, nil
+	case errors.As(runErr, &exit):
+		return out.Bytes(), errOut.Bytes(), exit.ExitCode(), nil
+	default:
+		return nil, nil, 0, runErr
+	}
+}
 
 func (h *signerHelper) withoutBatches(t *testing.T) {
 	t.Helper()

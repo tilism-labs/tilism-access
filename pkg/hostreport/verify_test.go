@@ -76,23 +76,27 @@ func kinds(t testing.TB) []kind {
 	}
 }
 
-func TestVerifyAcceptsAReportOnlyInItsOwnNamespace(t *testing.T) {
+func TestVerifyAcceptsAReportOnlyFromTheHostInItsOwnNamespace(t *testing.T) {
 	v := newVerifier(t)
-	host := hostSigner(t, 1)
+	host, other := hostSigner(t, 1), hostSigner(t, 2)
 	ks := kinds(t)
 	for _, row := range []struct {
 		name      string
 		k         kind
+		signer    ssh.Signer
 		namespace string
 		want      error
 	}{
-		{"applied in its own namespace", ks[0], NamespaceApplied, nil},
-		{"logins in its own namespace", ks[1], NamespaceLogins, nil},
-		{"claims in its own namespace", ks[2], NamespaceClaims, nil},
-		{"logins in the claims namespace", ks[1], NamespaceClaims, sshsig.ErrNamespace},
+		{"applied in its own namespace", ks[0], host, NamespaceApplied, nil},
+		{"logins in its own namespace", ks[1], host, NamespaceLogins, nil},
+		{"claims in its own namespace", ks[2], host, NamespaceClaims, nil},
+		{"logins in the claims namespace", ks[1], host, NamespaceClaims, sshsig.ErrNamespace},
+		{"applied signed by another host key", ks[0], other, NamespaceApplied, sshsig.ErrUntrustedKey},
+		{"logins signed by another host key", ks[1], other, NamespaceLogins, sshsig.ErrUntrustedKey},
+		{"claims signed by another host key", ks[2], other, NamespaceClaims, sshsig.ErrUntrustedKey},
 	} {
 		t.Run(row.name, func(t *testing.T) {
-			sig, err := sshsig.Sign(host, row.namespace, row.k.raw)
+			sig, err := sshsig.Sign(row.signer, row.namespace, row.k.raw)
 			if err != nil {
 				t.Fatal(err)
 			}

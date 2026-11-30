@@ -23,11 +23,12 @@ func (w *world) followed(t *testing.T) policydoc.Parsed {
 	if err != nil {
 		t.Fatal(err)
 	}
-	readKey, err := p.Admin.OpenReadKey(t.Context(), w.paths.Owner, s)
+	ctx := w.context(t)
+	readKey, err := p.Admin.OpenReadKey(ctx, w.paths.Owner, s)
 	if err != nil {
 		t.Fatal(err)
 	}
-	head, _, _, err := p.followHead(t.Context(), w.paths, service, &s, readKey.Read)
+	head, _, _, err := p.followHead(ctx, w.paths, service, &s, readKey.Read)
 	if err != nil {
 		t.Fatal(err)
 	}

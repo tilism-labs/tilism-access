@@ -38,9 +38,9 @@ const (
 	appRecoverWaitLostDevice = "lost-device"
 )
 
-// RecoverApp is the app's form of a recovery, which recovers the account that the flags name onto a device whose new admin key
-// the app's signer helper holds. Once the state is loaded, every stop while an ID of the drops' records is kept is the `publish`
-// wait, whatever its step. The caller holds the mode lock, and in.RecoverApp is set.
+// RecoverApp is the app's form of a recovery, which recovers the account that the flags name onto a device whose new admin key the app's
+// signer helper holds. Once the state is loaded, every stop while an ID of the drops' records is kept is the `publish` wait, whatever its
+// step. The caller holds the mode lock, and in.RecoverApp is set.
 func (p Publisher) RecoverApp(ctx context.Context, in machine.SetupInput) error {
 	files, err := checkAppRecoverFlags(in)
 	if err != nil {
@@ -114,7 +114,7 @@ func (p Publisher) recoverAppFrom(ctx context.Context, in machine.SetupInput, fi
 		}
 		return errAppRecoverNotBuilt
 	}
-	return p.appDrops(ctx, run, choice, in.RecoverApp.ConfirmDrops)
+	return p.appDrops(ctx, run, choice, *in.RecoverApp)
 }
 
 // atPublish makes a stop while the state in paths keeps an ID of the drops' records the `publish` wait, whatever its step, because

@@ -26,7 +26,7 @@ use crate::policy::describe::{changed, confirmed_keys, listed_apart};
 use crate::policy::{AdminKey, Doc};
 use crate::refusal::Refusal;
 use crate::request::{Context, SealRule};
-use crate::show::{counted, joined, key, list, number, sentence_list};
+use crate::show::{by_count, counted, joined, key, list, number, sentence_list};
 use crate::text::{Text, escape};
 use crate::utc;
 
@@ -105,7 +105,7 @@ fn reason(parts: &Parts<'_>) -> Text {
         clauses.push(counted(parts.bundles.len(), "bundle", "bundles"));
     }
     if !parts.host_keys.is_empty() {
-        clauses.push(counted(parts.host_keys.len(), "host key", "host keys"));
+        clauses.push(host_keys_of_servers(parts.host_keys.len()));
     }
     if parts.login.is_some() {
         clauses.push(Text::fixed("a login certificate"));
@@ -121,6 +121,16 @@ fn reason(parts: &Parts<'_>) -> Text {
             .into_iter()
             .chain(with),
     )
+}
+
+/// What the reason says of the host-key pairs, `the host key of 1 server` or `the host keys of 12 servers`. A publish
+/// carries 1 pair for each server, so the owner who approves it reads the count of servers that it registers keys for,
+/// not a count of keys that could be read as more than 1 for a server.
+fn host_keys_of_servers(servers: usize) -> Text {
+    Text::join([
+        Text::fixed(by_count(&servers, "the host key of ", "the host keys of ")),
+        counted(servers, "server", "servers"),
+    ])
 }
 
 /// `start`, the count of `names` and the names, such as `It signs the grants of 2 servers: s1, s2.`

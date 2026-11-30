@@ -58,10 +58,12 @@ func grantsFor(t *testing.T, server string) *ownerv1.PublishGrantsRequest {
 
 func (w *recordWorld) waiting(t *testing.T) {
 	t.Helper()
-	if err := w.s.SaveWaitingDrops(w.dir, policyAt(t, 3), []byte("the drops' key list"), [][]byte{[]byte("a record")}, [][]byte{[]byte("a cut")}); err != nil {
+	if err := w.s.SaveWaitingDrops(w.dir, WaitingDrops{Policy: policyAt(t, 3), KeyList: []byte("the drops' key list"), Records: [][]byte{[]byte("a record")}, Cuts: [][]byte{[]byte("a cut")}, Lines: dropsLines}); err != nil {
 		t.Fatal(err)
 	}
 }
+
+var dropsLines = []string{"The drops revoke phone."}
 
 var (
 	dropsSigned      = DropsSignatures{Policy: []byte("p"), KeyList: []byte("k"), Records: [][]byte{[]byte("r1"), []byte("r2")}}
@@ -263,6 +265,18 @@ func TestARecoveryWriterSavesOnlyAfterEveryFile(t *testing.T) {
 			}
 			return err
 		}, "localstate: write", nil, false},
+		{"the lines file fails", (*recordWorld).waiting, func(t *testing.T, w *recordWorld) error {
+			lines := []string{"Other drops revoke phone."}
+			taken := filepath.Join(w.dir, localstate.RecoveryDir, fileName(hashOf(linesObject(lines))))
+			if err := os.Mkdir(taken, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			err := w.s.SaveWaitingDrops(w.dir, WaitingDrops{Policy: policyAt(t, 3), KeyList: []byte("another key list"), Lines: lines})
+			if rmErr := os.Remove(taken); rmErr != nil {
+				t.Fatal(rmErr)
+			}
+			return err
+		}, "localstate: write", nil, false},
 		{"a rerun after a crash replaces the signatures", (*recordWorld).waiting, func(t *testing.T, w *recordWorld) error {
 			grants, taken := w.blockSecondGrants(t)
 			if err := w.s.SaveSignedDrops(w.dir, dropsSigned, grants); err == nil {
@@ -277,7 +291,7 @@ func TestARecoveryWriterSavesOnlyAfterEveryFile(t *testing.T) {
 			return w.s.SaveSignedDrops(w.dir, dropsSigned, nil)
 		}, "holds no waiting drops", nil, true},
 		{"drops at version 1", (*recordWorld).waiting, func(t *testing.T, w *recordWorld) error {
-			return w.s.SaveWaitingDrops(w.dir, policyAt(t, 1), []byte("another key list"), nil, nil)
+			return w.s.SaveWaitingDrops(w.dir, WaitingDrops{Policy: policyAt(t, 1), KeyList: []byte("another key list")})
 		}, "the version is 1", nil, true},
 		{"2 grants documents for 1 server", (*recordWorld).waiting, func(t *testing.T, w *recordWorld) error {
 			return w.s.SaveSignedDrops(w.dir, dropsSigned, []*ownerv1.PublishGrantsRequest{grantsFor(t, "web1"), grantsFor(t, "web1")})
@@ -285,8 +299,12 @@ func TestARecoveryWriterSavesOnlyAfterEveryFile(t *testing.T) {
 		{"signatures that are not 1 for each record", (*recordWorld).waiting, func(t *testing.T, w *recordWorld) error {
 			return w.s.SaveSignedDrops(w.dir, DropsSignatures{Policy: []byte("p"), KeyList: []byte("k"), Records: [][]byte{[]byte("r1")}}, nil)
 		}, "1 signatures for the 2 records", nil, true},
+		{"lines 1 byte past their file's cap", (*recordWorld).waiting, func(t *testing.T, w *recordWorld) error {
+			lines := []string{strings.Repeat("a", MaxLinesBytes+LinesBeside)}
+			return w.s.SaveWaitingDrops(w.dir, WaitingDrops{Policy: policyAt(t, 3), KeyList: []byte("another key list"), Lines: lines})
+		}, ErrLinesTooLarge.Error(), nil, true},
 		{"a waiting writer when signed drops are held", (*recordWorld).signed, func(t *testing.T, w *recordWorld) error {
-			return w.s.SaveWaitingDrops(w.dir, policyAt(t, 3), []byte("a key list"), nil, nil)
+			return w.s.SaveWaitingDrops(w.dir, WaitingDrops{Policy: policyAt(t, 3), KeyList: []byte("a key list")})
 		}, ErrRecordHeld.Error(), nil, true},
 		{"a recovery publish when one is held", (*recordWorld).published, func(t *testing.T, w *recordWorld) error {
 			return w.s.SaveRecoveryPublish(w.dir, recoveryPair(t), nil, false)
@@ -303,13 +321,20 @@ func TestARecoveryWriterSavesOnlyAfterEveryFile(t *testing.T) {
 			over.Recovery = &Recovery{Drops: d, Publish: &RecordedPublish{Version: d.Version + 1, Hash: d.Hash, KeyList: d.KeyList}}
 			return Save(w.dir, over)
 		}, "nothing was saved", nil, true},
-		{"a save of drops with more cuts than records", (*recordWorld).waiting, func(_ *testing.T, w *recordWorld) error {
+		{"a save of drops with more carried records and cuts than records", (*recordWorld).waiting, func(_ *testing.T, w *recordWorld) error {
 			over := w.s
 			d := *w.drops()
-			d.Cuts = len(d.Records) + 1
+			d.Carried = len(d.Records) - d.Cuts + 1
 			over.Recovery = &Recovery{Drops: &d}
 			return Save(w.dir, over)
-		}, "of which 3 are said to be cuts", nil, true},
+		}, "fewer than their 2 carried records and 1 cuts", nil, true},
+		{"a save of drops that name no lines", (*recordWorld).waiting, func(_ *testing.T, w *recordWorld) error {
+			over := w.s
+			d := *w.drops()
+			d.Lines = ""
+			over.Recovery = &Recovery{Drops: &d}
+			return Save(w.dir, over)
+		}, "the drops name no file of their lines", nil, true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -354,6 +379,22 @@ func TestARecoveryWriterSavesOnlyAfterEveryFile(t *testing.T) {
 	}
 }
 
+func TestTheYesMarksOnlyTheLostDevicesRecordsAsDevices(t *testing.T) {
+	w := newRecordWorld(t)
+	carried, device, cut := []byte("a carried record"), []byte("a device's record"), []byte("a cut")
+	if err := w.s.SaveWaitingDrops(w.dir, WaitingDrops{Policy: policyAt(t, 3), KeyList: []byte("a key list"), Carried: [][]byte{carried}, Records: [][]byte{device}, Cuts: [][]byte{cut}, Lines: dropsLines}); err != nil {
+		t.Fatal(err)
+	}
+	sigs := DropsSignatures{Policy: []byte("p"), KeyList: []byte("k"), Records: [][]byte{[]byte("r1"), []byte("r2"), []byte("r3")}}
+	if err := w.s.SaveSignedDrops(w.dir, sigs, nil); err != nil {
+		t.Fatal(err)
+	}
+	want := []KeptRecord{{ID: hashOf(carried)}, {ID: hashOf(device), Device: true}, {ID: hashOf(cut)}}
+	if !slices.Equal(w.s.RecoveryKept, want) {
+		t.Errorf("the kept IDs are %+v, want %+v", w.s.RecoveryKept, want)
+	}
+}
+
 func TestARecoveryDirectoryThatIsALinkIsNeverWrittenOrSweptThrough(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -362,7 +403,7 @@ func TestARecoveryDirectoryThatIsALinkIsNeverWrittenOrSweptThrough(t *testing.T)
 	}{
 		{"a save that sweeps", false, func(_ *testing.T, w *recordWorld) error { return Save(w.dir, w.s) }},
 		{"a writer", false, func(t *testing.T, w *recordWorld) error {
-			return w.s.SaveWaitingDrops(w.dir, policyAt(t, 5), []byte("another key list"), nil, nil)
+			return w.s.SaveWaitingDrops(w.dir, WaitingDrops{Policy: policyAt(t, 5), KeyList: []byte("another key list")})
 		}},
 		{"a save of a state with no record", true, func(_ *testing.T, w *recordWorld) error { return Save(w.dir, w.s) }},
 	}

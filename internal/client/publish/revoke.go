@@ -333,8 +333,14 @@ type record struct {
 }
 
 // signed has sign sign rev as a record of kind in namespace and reads it back, and a record that
-// [policydoc.CheckTenantRecord] refuses is never sent.
+// [policydoc.CheckTenantRecord] refuses, which includes one of 1 server's scope, is never sent.
 func (r revocation) signed(ctx context.Context, kind bundle.Kind, namespace string, rev bundle.Revocation, sign func(msg []byte) ([]byte, error)) (record, error) {
+	return r.signedUnder(ctx, kind, namespace, rev, sign, policydoc.CheckTenantRecord)
+}
+
+// signedUnder is [revocation.signed] with check as the verdict on the record. The drops' records take
+// [policydoc.CheckPolicyRecord], because a carried record can be of 1 server's scope.
+func (r revocation) signedUnder(ctx context.Context, kind bundle.Kind, namespace string, rev bundle.Revocation, sign func(msg []byte) ([]byte, error), check func(policydoc.Doc, bundle.Parsed) (bundle.Record, error)) (record, error) {
 	_, msg, err := bundle.NewRevocationDraft(kind, rev)
 	if err != nil {
 		return record{}, fmt.Errorf("the record can't be made, so nothing was revoked: %w", err)
@@ -352,7 +358,7 @@ func (r revocation) signed(ctx context.Context, kind bundle.Kind, namespace stri
 	if err != nil {
 		return record{}, err
 	}
-	kept, err := policydoc.CheckTenantRecord(r.head.Doc(), parsed)
+	kept, err := check(r.head.Doc(), parsed)
 	if err != nil {
 		return record{}, fmt.Errorf("the record is one that its role may not send, so nothing was revoked: %w", err)
 	}

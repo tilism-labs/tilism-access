@@ -167,13 +167,14 @@ func (t tokenSource) given() bool { return t.prompt || t.file != "" || t.text !=
 // there is told through [SetupInput].TokenStdin, so that it refuses before it reads.
 func (t tokenSource) stdin() bool { return t.file == "-" }
 
-// OwnerKey is the flags that make an owner's first keys from keys that an app made, with no terminal. The parser refuses
-// some of them without the rest, so a setup that gets a SignerCmd gets the others as well, though it checks them anyway.
+// OwnerKey is the flags that make an owner's first keys from keys that an app made, with no terminal. The parser refuses some
+// of them without the rest, so a setup that gets a SignerCmd gets the others as well, though it checks them anyway.
 type OwnerKey struct {
 	SignerCmd, ReadSignerCmd, Label, Pub string
 	// RecoveryPubs are the 2 --recovery-pub files, in the order given, as an array so that the flags stay comparable.
-	RecoveryPubs [2]string
-	App          bool
+	RecoveryPubs        [2]string
+	App                 bool
+	ReplaceRecoveryKeys bool
 }
 
 // errRepeatedConfirmDrops is a second --confirm-drops; the owner gives 1 yes to 1 policy.
@@ -347,6 +348,10 @@ func parseInit(args []string, inCall bool) (modes []Mode, fl initFlags, err erro
 			fl.json = true
 		case name == "drop-account" && !hasValue:
 			fl.dropAccount = true
+		case name == "drop-carry" && !hasValue:
+			fl.appFlags().DropCarry = true
+		case name == "replace-recovery-keys" && !hasValue:
+			fl.key.ReplaceRecoveryKeys = true
 		case name == "token" && hasValue:
 			return nil, initFlags{}, errTokenArgument
 		case name == "token":
@@ -469,9 +474,12 @@ func dropFormRefusal(modes []Mode, fl initFlags) error {
 }
 
 // keyFlagsRefusal is the rule for the flags of an app's key: the 4 key flags and the 2 --recovery-pub come together, and they
-// set up an owner alone, with no token, no --recover and no other mode. Its messages repeat no value.
+// set up an owner alone, with no token, no --recover and no other mode. --replace-recovery-keys comes with all 6 of them, and
+// with the same limits. Its messages repeat no value.
 func keyFlagsRefusal(modes []Mode, fl initFlags, tokens int) error {
 	switch set := fl.key.set(); {
+	case fl.key.ReplaceRecoveryKeys && set < 6:
+		return usageError("--replace-recovery-keys goes with --signer-cmd, --read-signer-cmd, --label, --pub and --recovery-pub twice. Run tilism help init for the forms")
 	case set == 0, helperOfDeviceJoin(modes, fl, tokens):
 		return nil
 	case set < 6:
@@ -523,17 +531,18 @@ func recoverRefusal(modes []Mode, fl initFlags) error {
 	return nil
 }
 
-var errAppRecoverForm = usageError("the app's form of --recover takes --key, --signer-cmd, --read-signer-cmd, --label, --pub, --confirm-tenant, --confirm-url, --confirm-pin and --json together, and --lost and --confirm-drops beside them. Run tilism help init for the forms")
+var errAppRecoverForm = usageError("the app's form of --recover takes --key, --signer-cmd, --read-signer-cmd, --label, --pub, --confirm-tenant, --confirm-url, --confirm-pin and --json together, and --lost, --confirm-drops and --drop-carry beside them. Run tilism help init for the forms")
 
-// appRecoverRefusal is the rule for the app's form of --recover ([initFlags.appRecover]): it sets up an owner alone and takes
-// no --recovery-pub, because the account has its recovery keys already. The rules of the files and of LABEL need the files,
-// so the setup holds them.
+// appRecoverRefusal is the rule for the app's form of --recover ([initFlags.appRecover]): it sets up an owner alone and
+// takes no --recovery-pub and no --replace-recovery-keys, because the account has its recovery keys already. --drop-carry
+// never comes with --confirm-drops, so that 1 run makes 1 choice. The rules of the files and of LABEL need the files, so
+// the setup holds them.
 func appRecoverRefusal(modes []Mode, fl initFlags, app RecoverAppFlags) error {
 	switch {
 	case !slices.Equal(modes, []Mode{Owner}):
 		return usageError("--recover sets up an owner alone, with no other mode. Run tilism help init for the forms")
-	case fl.key.RecoveryPubs != [2]string{}:
-		return usageError("the app's form of --recover takes no --recovery-pub, because the account has its recovery keys already. Run tilism help init for the forms")
+	case fl.key.RecoveryPubs != [2]string{} || fl.key.ReplaceRecoveryKeys:
+		return usageError("the app's form of --recover takes no --recovery-pub and no --replace-recovery-keys, because the account has its recovery keys already. Run tilism help init for the forms")
 	case countGiven(fl.recoverKey, fl.key.SignerCmd, fl.key.ReadSignerCmd, fl.key.Label, fl.key.Pub) < 5 || fl.confirm.set() < 3 || !fl.json:
 		return errAppRecoverForm
 	case slices.ContainsFunc(app.Lost, func(label string) bool { return !names.ValidAccount(label) }):
@@ -542,15 +551,17 @@ func appRecoverRefusal(modes []Mode, fl initFlags, app RecoverAppFlags) error {
 		return usageError("--lost names each device once. Run tilism help init for the forms")
 	case app.ConfirmDrops != "" && !names.ValidPreviousHash(app.ConfirmDrops):
 		return usageError("--confirm-drops takes the hash of the drops' policy, which is sha256: and 64 lower-case hexadecimal digits. Run tilism help init for the forms")
+	case app.DropCarry && app.ConfirmDrops != "":
+		return usageError("--drop-carry builds new drops and --confirm-drops signs the recorded ones, so a run takes 1 of them. Run tilism help init for the forms")
 	}
 	return nil
 }
 
-// appOnlyRefusal is the rule for the flags that only the app's form of --recover takes, on any other form. It repeats no
-// value.
+// appOnlyRefusal is the rule for the flags that only the app's form of --recover takes, on any other form. It repeats
+// no value.
 func appOnlyRefusal(fl initFlags) error {
 	if fl.app != nil {
-		return usageError("--lost and --confirm-drops belong to the app's form of --recover alone. Run tilism help init for the forms")
+		return usageError("--lost, --confirm-drops and --drop-carry belong to the app's form of --recover alone. Run tilism help init for the forms")
 	}
 	return nil
 }

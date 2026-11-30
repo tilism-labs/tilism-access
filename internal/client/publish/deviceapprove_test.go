@@ -85,7 +85,7 @@ func (w *inviteWorld) holdDeviceInvite(t *testing.T, head policydoc.Parsed, read
 
 func (w *inviteWorld) approval(t *testing.T, d deviceInvite) *Approval {
 	t.Helper()
-	a, err := w.publisher().DeviceApproval(t.Context(), deviceLabel, join.Want{InviteID: d.id, Doc: d.doc}, d.expires)
+	a, err := w.publisher().DeviceApproval(w.context(t), deviceLabel, join.Want{InviteID: d.id, Doc: d.doc}, d.expires)
 	if err != nil {
 		t.Fatalf("DeviceApproval: %v\n%s", err, w.out)
 	}
@@ -94,7 +94,7 @@ func (w *inviteWorld) approval(t *testing.T, d deviceInvite) *Approval {
 
 func (w *inviteWorld) admitted(t *testing.T, a *Approval, d deviceInvite) *join.Joined {
 	t.Helper()
-	joined, err := a.Admit(t.Context(), d.stored)
+	joined, err := a.Admit(w.context(t), d.stored)
 	if err != nil {
 		t.Fatalf("Admit: %v\n%s", err, w.out)
 	}
@@ -256,6 +256,64 @@ func TestADeviceApprovalAsksSealPubBeforeEachOpen(t *testing.T) {
 	}
 	if asked := w.sealPubs(t) - before; asked != 1 || slices.Contains(w.helperCalls(t), "open-seal") {
 		t.Errorf("the helper was asked seal-pub %d times by Open and took %v, want 1 and no open-seal", asked, w.helperCalls(t))
+	}
+}
+
+func appSealedWorld(t *testing.T) *world {
+	t.Helper()
+	w := newAppWorld(t, macFirst)
+	w.app.admin = w.helper
+	key, err := sealKeyFor(ownSeal).ECDH()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.helper.set(t, signertest.SealPubEnv, sealKeyNamed(t, ownSeal))
+	w.helper.set(t, signertest.SealKeyEnv, signertest.SealKeySetting(key))
+	if _, err := w.publisher().PublishApp(w.context(t), ""); err != nil {
+		t.Fatalf("the first publish: %v\n%s", err, w.out)
+	}
+	return w
+}
+
+func TestADeviceWhoseReadKeyTheAppHoldsOpensItsSealThroughItsSigner(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name   string
+		answer string
+		want   error
+	}{
+		{name: "a signer that answers the head's seal key and opens the entry"},
+		{name: "a signer that answers another seal key than the head's", answer: sealKeyNamed(t, "moved"), want: keys.ErrSealKeyChanged},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w := inviteWorldOn(t, appSealedWorld(t))
+			d := w.holdDeviceInvite(t, w.followed(t), "", "")
+			a := w.approval(t, d)
+			joined := w.admitted(t, a, d)
+			if tc.answer != "" {
+				w.helper.set(t, signertest.SealPubEnv, tc.answer)
+			}
+			opened, err := a.Open(w.context(t), d.stored, joined)
+			if tc.want != nil {
+				if !errors.Is(err, tc.want) || slices.Contains(w.helperCalls(t), "open-seal") {
+					t.Errorf("Open = %v after the signer was asked %v, want %v and no open-seal", err, w.helperCalls(t), tc.want)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Open: %v\n%s", err, w.out)
+			}
+			expected, err := a.Reveal(w.context(t), opened)
+			if err != nil {
+				t.Fatalf("Reveal: %v\n%s", err, w.out)
+			}
+			expected.Forget()
+			if calls, _, _ := w.inv.snapshot(); !slices.Contains(calls, "RevealInvite") || !slices.Contains(w.helperCalls(t), "open-seal") {
+				t.Errorf("the service was called with %v and the signer with %v, want a reveal after an open-seal", calls, w.helperCalls(t))
+			}
+		})
 	}
 }
 

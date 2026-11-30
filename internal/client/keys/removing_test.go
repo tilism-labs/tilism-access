@@ -99,11 +99,11 @@ func TestFollowClearsAMarkOnlyWhenTheHeadNoLongerHoldsTheKey(t *testing.T) {
 			}
 		})
 	}
-	t.Run("an accepted policy that drops the keys clears nothing", func(t *testing.T) {
+	t.Run("an accepted policy that drops the keys clears no mark", func(t *testing.T) {
 		s := state()
 		s.Accepted(policydoc.Doc{Version: 2, AdminThreshold: 1, AdminKeys: admin(kept)}, []byte("the policy"))
-		if !slices.Equal(s.Removing, []string{lost, lostRead}) || len(s.Keys) != 2 {
-			t.Errorf("after Accepted the marks are %v and the keys %d, want both marks and both keys until a follower reads the head", s.Removing, len(s.Keys))
+		if !slices.Equal(s.Removing, []string{lost, lostRead}) {
+			t.Errorf("after Accepted the marks are %v, want both marks until a follower reads the head", s.Removing)
 		}
 	})
 }

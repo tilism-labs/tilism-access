@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Installs the pinned build tools into /usr/local/bin of the build image (ci/build.Dockerfile). CI builds the same
 # image, so local and CI tools are identical, and each pin below is reproducible on any build date:
-#   - OpenSSH and the amd64 cross compiler come from a fixed snapshot.debian.org timestamp, and their versions are asserted
-#     after install.
+#   - OpenSSH, sudo and the amd64 cross compiler come from a fixed snapshot.debian.org timestamp, and their versions are
+#     asserted after install.
 #   - golangci-lint (with nilaway linked in) is built from ci/lint, whose go.sum pins every source line.
 #   - buf, protoc-gen-go and protoc-gen-connect-go are built from ci/proto/buf and ci/proto/plugins, whose go.sum pins every
 #     source line. They are 2 modules because buf requires a newer protobuf-go than the one pkg/proto's runtime pins, and the
@@ -19,6 +19,7 @@ set -euo pipefail
 
 DEBIAN_SNAPSHOT=20261115T000000Z
 OPENSSH_VERSION=1:10.0p1-7+deb13u4
+SUDO_VERSION=1.9.16p2-3+deb13u2
 GOVULNCHECK_VERSION=v1.9.0
 # Both versions are the ones the snapshot above holds for trixie, on amd64 and arm64.
 CROSS_GCC_PKG=gcc-x86-64-linux-gnu
@@ -47,8 +48,9 @@ fetch_pinned() {
   printf '%s  %s\n' "$2" "$3" | sha256sum -c --quiet - || { log "$1 does not match its pinned sha256"; exit 1; }
 }
 
-# ssh-keygen and sshd are test oracles (ssh-keygen -Y verify, sshd -t), so their exact build matters.
-log "apt: OpenSSH ${OPENSSH_VERSION} from snapshot ${DEBIAN_SNAPSHOT}"
+# ssh-keygen and sshd are test oracles (ssh-keygen -Y verify, sshd -t), so their exact build matters. So does sudo, which
+# the T2 tests read as the oracle for what a sudoers rule grants (`sudo -l -U`).
+log "apt: OpenSSH ${OPENSSH_VERSION} and sudo ${SUDO_VERSION} from snapshot ${DEBIAN_SNAPSHOT}"
 rm -f /etc/apt/sources.list.d/debian.sources /etc/apt/sources.list
 cat > /etc/apt/sources.list.d/snapshot.sources <<SRC
 Types: deb
@@ -71,10 +73,10 @@ apt-get -o Acquire::Check-Valid-Until=false -o Acquire::Retries=3 update -qq
 # image is the same everywhere.
 log "apt: ${CROSS_GCC_PKG} ${CROSS_GCC_VERSION} and ${CROSS_LIBC_PKG} ${CROSS_LIBC_VERSION}"
 DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-  "openssh-client=${OPENSSH_VERSION}" "openssh-server=${OPENSSH_VERSION}" \
+  "openssh-client=${OPENSSH_VERSION}" "openssh-server=${OPENSSH_VERSION}" "sudo=${SUDO_VERSION}" \
   "${CROSS_GCC_PKG}=${CROSS_GCC_VERSION}" "${CROSS_LIBC_PKG}=${CROSS_LIBC_VERSION}" >/dev/null
 rm -rf /var/lib/apt/lists/*
-for pv in "openssh-client ${OPENSSH_VERSION}" "openssh-server ${OPENSSH_VERSION}" \
+for pv in "openssh-client ${OPENSSH_VERSION}" "openssh-server ${OPENSSH_VERSION}" "sudo ${SUDO_VERSION}" \
   "${CROSS_GCC_PKG} ${CROSS_GCC_VERSION}" "${CROSS_LIBC_PKG} ${CROSS_LIBC_VERSION}"; do
   p=${pv% *}; want=${pv#* }
   got=$(dpkg-query -W -f='${Version}' "$p")

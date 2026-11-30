@@ -110,6 +110,7 @@ type rig struct {
 	privsep                    error
 	floor                      error
 	accts                      *fakeAccounts
+	real                       *realHost
 	privsepRuns                int
 	last                       func() (hostreport.AppliedReport, bool, error)
 	tpm                        tpmkey.Chip
@@ -271,12 +272,26 @@ func (r *rig) config() Config {
 	return Config{
 		StateDir: r.stateDir, Store: r.store(), Generations: gens, Publisher: pub, Runner: renames{r.fake, r}, Platform: systemd(r.t),
 		Verifier: r.verifier, Probe: r.answerProbe, PrivsepDir: r.makePrivsepDir, Floor: func(context.Context) error { return r.floor }, HostKey: r.hostKey.PublicKey(),
-		RootReach: scanner{r}, Processes: session{r}, Logins: session{r}, Killer: r.fake, Clock: func() time.Time { return r.clock },
-		Boot: r.bootReading, Family: rootgroups.Linux, Accounts: r.accts, TPM: r.tpm, Etc: r.etcDir,
+		RootReach: r.rootReach(), Processes: session{r}, Logins: session{r}, Killer: r.fake, Clock: func() time.Time { return r.clock },
+		Boot: r.bootReading, Family: rootgroups.Linux, Accounts: r.accounts(), TPM: r.tpm, Etc: r.etcDir,
 		LiveKRL: func(ctx context.Context, keys [][]byte) ([]bool, error) {
 			return gens.QueryLiveKRL(ctx, r.fake, krl, keys)
 		},
 	}
+}
+
+func (r *rig) accounts() Accounts {
+	if r.real != nil {
+		return r.real.accounts
+	}
+	return r.accts
+}
+
+func (r *rig) rootReach() Scanner {
+	if r.real != nil {
+		return r.real.scan
+	}
+	return scanner{r}
 }
 
 const bootID = "3f2e1d0c-4b5a-4968-8776-655443322110"

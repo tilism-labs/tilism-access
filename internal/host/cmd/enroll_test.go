@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/go-tpm/tpm2"
 	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/internal/host/delegatekey"
@@ -405,8 +406,8 @@ func TestEnrollStopsBeforeItsCommitPointWhenTheTPMFailsOrTheKeysCannotBeBelieved
 	}{
 		{"a TPM that cannot make the key", func(r *rig) { r.tpm.createErr = errors.New("TPM_RC_FAILURE") }, "the TPM failed, and enrol needs it to make this server's delegate key"},
 		{"a TPM that refuses to read its certificate", func(r *rig) { r.tpm.certErr = errors.New("TPM_RC_FAILURE") }, "enrol needs it to read the issuer"},
-		{"a pending key that the TPM fails to load for a reason that is no refusal", func(r *rig) {
-			unenrolled(r).tpm.LoadErr = errors.New("TPM_RC_FAILURE")
+		{"a pending key that a chip mid-upgrade fails to load, which is no refusal", func(r *rig) {
+			unenrolled(r).tpm.LoadErr = tpm2.TPMRCUpgrade
 		}, "the TPM failed, and enrol needs it to make this server's delegate key"},
 		{"a host that holds a key and has no TPM device", func(r *rig) { unenrolled(r).tpm.LoadErr = tpmkey.ErrNoTPM }, "delegate-keys.json and has no TPM at"},
 		{"a key file that does not decode", func(r *rig) { unenrolled(r).write(r.path("state", delegateKeysFile), "{") }, "delegate-keys.json"},

@@ -1,6 +1,7 @@
 package publish
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,6 +20,8 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
 	"github.com/tilism-labs/tilism-access/internal/client/policy"
+	"github.com/tilism-labs/tilism-access/internal/client/recovery"
+	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/signer"
 	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
@@ -757,7 +760,13 @@ func listedBelow(t *testing.T, id string) *commonv1.Entry {
 
 func (a *appRecovery) retireOf(t *testing.T, id string) *commonv1.Entry {
 	t.Helper()
-	_, msg, err := bundle.NewRevocationDraft(bundle.KindRevokeOwner, bundle.Revocation{Tenant: tenant, Role: "owner", Scope: "tenant", TS: 2, Retire: bundle.NewList(id)})
+	return a.recoveryKeySigns(t, bundle.Revocation{Scope: names.ScopeTenant, TS: 2, Retire: bundle.NewList(id)})
+}
+
+func (a *appRecovery) recoveryKeySigns(t *testing.T, rev bundle.Revocation) *commonv1.Entry {
+	t.Helper()
+	rev.Tenant, rev.Role = tenant, "owner"
+	_, msg, err := bundle.NewRevocationDraft(bundle.KindRevokeOwner, rev)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -836,25 +845,136 @@ func TestTheKeptIDsAreTestedOnEveryPageBeforeNewDropsAreBuilt(t *testing.T) {
 	}
 }
 
-func TestADropsWhoseLostKeySignedAServedRecordStopsAtExit1WithNothingSigned(t *testing.T) {
+func lostPhoneOnWeb1(t *testing.T) *recoveryWorld {
+	t.Helper()
+	h := newHostRecovery(t, "web1")
+	h.old.phonePublishes(t, withoutTheMac)
+	h.serve(t, "web1", h.backup, h.backup)
+	return h.recoveryWorld
+}
+
+func carryRecovery(t *testing.T) *appRecovery {
+	t.Helper()
+	return appRecoveryOf(t, lostPhoneOnWeb1(t))
+}
+
+func (r *recoveryWorld) phoneSigns(t *testing.T, rev bundle.Revocation) *commonv1.Entry {
+	t.Helper()
+	rev.Tenant, rev.Role, rev.Scope = tenant, "owner", cmp.Or(rev.Scope, names.ScopeTenant)
+	_, msg, err := bundle.NewRevocationDraft(bundle.KindRevokeOwner, rev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig, err := sshsig.Sign(r.old.phone, bundle.NamespaceRevokeOwner, msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := &commonv1.Entry{Object: msg, Sigs: [][]byte{sig}}
+	r.old.co.listed = append(r.old.co.listed, e)
+	return e
+}
+
+func (a *appRecovery) carriedOf(t *testing.T, d *keys.RecordedDrops) []bundle.Revocation {
+	t.Helper()
+	revs := make([]bundle.Revocation, d.Carried)
+	for i, id := range d.Records[:d.Carried] {
+		e, err := keys.RecoveryEntry(a.paths.Owner, id, keys.RecordEntry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		draft, err := bundle.ParseDraft(bundle.KindRevokeOwner, e.GetObject())
+		if err != nil {
+			t.Fatal(err)
+		}
+		revs[i], _ = draft.DraftRevocation()
+	}
+	return revs
+}
+
+func TestALostKeysEntryThatActedIsSignedAgainAndLeadsTheLines(t *testing.T) {
 	t.Parallel()
-	a := newAppRecovery(t, withoutTheMac)
-	_, msg, err := bundle.NewRevocationDraft(bundle.KindRevokeOwner, bundle.Revocation{
-		Tenant: tenant, Role: "owner", Scope: "tenant", TS: 1, Add: bundle.NewList(bundle.Target{Key: newKeyLine(t)}),
-	})
-	if err != nil {
-		t.Fatal(err)
+	a := carryRecovery(t)
+	revoked := newKeyLine(t)
+	a.phoneSigns(t, bundle.Revocation{TS: 1, Add: bundle.NewList(bundle.Target{Key: revoked})})
+	doc := a.dropsWait(t)
+	d, _ := a.recordedDrops(t)
+	carried := a.carriedOf(t, d)
+	if len(carried) != 1 || !slices.Equal(targets(carried[0]), []bundle.Target{{Key: revoked}}) || carried[0].Scope != names.ScopeTenant {
+		t.Fatalf("the drops carry %+v, want 1 record of tenant scope that revokes %s", carried, revoked)
 	}
-	sig, err := sshsig.Sign(a.old.phone, bundle.NamespaceRevokeOwner, msg)
-	if err != nil {
-		t.Fatal(err)
+	if want := "It keeps 1 revocation of phone, 0 lapse."; len(doc.Drops.Lines) == 0 || doc.Drops.Lines[0] != want {
+		t.Errorf("the lines are %q, want %q first", doc.Drops.Lines, want)
 	}
-	a.old.co.listed = append(a.old.co.listed, &commonv1.Entry{Object: msg, Sigs: [][]byte{sig}})
-	if err := a.run(t); !errors.Is(err, errAppRecoverCarry) {
-		t.Fatalf("the run = %v, want the stop for the record that the phone signed", err)
+	a.phoneSigns(t, bundle.Revocation{TS: 2, Add: bundle.NewList(bundle.Target{Key: newKeyLine(t)})})
+	if again := a.dropsWait(t); !slices.Equal(again.Drops.Lines, doc.Drops.Lines) || again.Drops.Policy != doc.Drops.Policy {
+		t.Errorf("the rerun printed the drops %s with the lines %q, want the recorded %s with %q", again.Drops.Policy, again.Drops.Lines, doc.Drops.Policy, doc.Drops.Lines)
 	}
-	if s := a.state(t); a.stdout.Len() != 0 || s.Recovery != nil {
-		t.Errorf("the run printed %q and the state records %+v, want nothing of either", a.stdout, s.Recovery)
+}
+
+func TestADropsWhoseCarryThisBuildCantSignStopsWithNothingSignedUntilDropCarry(t *testing.T) {
+	t.Parallel()
+	entry := func(t *testing.T, a *appRecovery) string {
+		a.phoneSigns(t, bundle.Revocation{TS: 1, Add: bundle.NewList(bundle.Target{Key: newKeyLine(t)})})
+		return ""
+	}
+	tests := []struct {
+		name  string
+		signs func(t *testing.T, a *appRecovery) string
+		tune  func(*Publisher)
+		want  error
+		wayOn bool
+	}{
+		{"a retire", func(t *testing.T, a *appRecovery) string {
+			key := newKeyLine(t)
+			target := a.recoveryKeySigns(t, bundle.Revocation{Scope: names.ScopeTenant, TS: 1, Add: bundle.NewList(bundle.Target{Key: key})})
+			a.old.co.listed = append(a.old.co.listed, target)
+			a.phoneSigns(t, bundle.Revocation{TS: 2, Retire: bundle.NewList(bundle.RecordID(target.GetObject()))})
+			return "the key " + fingerprint(t, key) + " loses every login it gives again on "
+		}, nil, errAppRecoverCarry, true},
+		{"a list past a host's room", func(t *testing.T, a *appRecovery) string {
+			a.old.co.listed = append(a.old.co.listed, listedBelow(t, "sha256:"+strings.Repeat("f", 64)))
+			entry(t, a)
+			return unjudgedLine
+		}, func(p *Publisher) { p.listCapOverride = 1 }, errAppRecoverCarry, true},
+		{"records too large to keep", entry, func(p *Publisher) { p.maxChangeOverride = 1 }, errAppRecoverCarryTooLarge, true},
+		{"lines past their cap", func(t *testing.T, a *appRecovery) string {
+			entry(t, a)
+			return "1 records that "
+		}, func(p *Publisher) { p.maxLinesOverride = 500 }, errAppRecoverCarryLinesTooLarge, true},
+		{"copies of the packed record at each timestamp", func(t *testing.T, a *appRecovery) string {
+			revoked := bundle.Target{Key: newKeyLine(t)}
+			a.phoneSigns(t, bundle.Revocation{TS: 1, Add: bundle.NewList(revoked)})
+			now, copies := uint64(time.Now().Unix()), []string(nil) //nolint:gosec // G115: the clock is after 1970
+			for ts := now; ts < now+60; ts++ {
+				copies = append(copies, bundle.RecordID(a.phoneSigns(t, bundle.Revocation{TS: ts, Add: bundle.NewList(revoked)}).GetObject()))
+			}
+			a.phoneSigns(t, bundle.Revocation{TS: 2, Retire: bundle.NewList(copies...)})
+			return ""
+		}, nil, bundle.ErrInvalid, true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			a := carryRecovery(t)
+			shows := tc.signs(t, a)
+			a.tune = tc.tune
+			err := a.run(t)
+			if !errors.Is(err, tc.want) || strings.Contains(fmt.Sprint(err), "--drop-carry") != tc.wayOn {
+				t.Fatalf("the run = %v, want the stop %v, naming --drop-carry %t", err, tc.want, tc.wayOn)
+			}
+			if s := a.state(t); a.stdout.Len() != 0 || s.Recovery != nil {
+				t.Errorf("the run printed %q and the state records %+v, want nothing of either", a.stdout, s.Recovery)
+			}
+			a.dropCarry = true
+			doc := a.dropsWait(t)
+			if d, _ := a.recordedDrops(t); d.Carried != 0 || shows != "" && !slices.ContainsFunc(doc.Drops.Lines, func(l string) bool { return strings.HasPrefix(l, shows) }) {
+				t.Errorf("the drops of --drop-carry carry %d records with the lines %q, want none and a line that starts %q", d.Carried, doc.Drops.Lines, shows)
+			}
+			a.tune, a.dropCarry, a.confirm = nil, false, doc.Drops.Policy
+			if err := a.run(t); !errors.Is(err, errAppRecoverNotBuilt) {
+				t.Errorf("the yes = %v, want the stop after the drops landed", err)
+			}
+		})
 	}
 }
 
@@ -875,5 +995,192 @@ func TestADropsWhoseSigningFailsPartwayRecordsNoSignature(t *testing.T) {
 	a.nothingSigned(t)
 	if kept := a.state(t).RecoveryKept; len(kept) != 0 {
 		t.Errorf("the state keeps the IDs %v, want none, because no record was signed", kept)
+	}
+}
+
+func TestTheDropsWordTheCarryAsTheTerminalsRevokeOfTheSameDeviceDoes(t *testing.T) {
+	t.Parallel()
+	a := carryRecovery(t)
+	a.phoneSigns(t, bundle.Revocation{TS: 1, Add: bundle.NewList(bundle.Target{Key: newKeyLine(t)})})
+	lines := a.dropsWait(t).Drops.Lines
+	terminal := newDeviceOf(t, a.old)
+	terminal.answer(slices.Repeat([]string{"y"}, 8)...)
+	if err := terminal.recoverNow(t); err != nil {
+		t.Fatalf("the terminal's recovery = %v", err)
+	}
+	shown := terminal.out.String()
+	for _, line := range lines {
+		if !strings.Contains(shown, line+"\n") {
+			t.Errorf("the drops show %q, which the terminal does not:\n%s", line, terminal.out)
+		}
+	}
+}
+
+func TestTheYesPostsTheCarriedRecordBeforeThePolicyAndAsksForItOnce(t *testing.T) {
+	t.Parallel()
+	a := carryRecovery(t)
+	a.phoneSigns(t, bundle.Revocation{TS: 1, Add: bundle.NewList(bundle.Target{Key: newKeyLine(t)})})
+	a.confirm = a.dropsWait(t).Drops.Policy
+	d, _ := a.recordedDrops(t)
+	co := a.old.co
+	policiesAt := map[string]int{}
+	answer := func(entries []*commonv1.Entry) (*ownerv1.OwnerServicePostRecordsResponse, error) {
+		resp := &ownerv1.OwnerServicePostRecordsResponse{}
+		for _, e := range entries {
+			policiesAt[bundle.RecordID(e.GetObject())] = len(co.requests)
+			resp.Results = append(resp.Results, &ownerv1.RecordResult{Verdict: ownerv1.UploadVerdict_UPLOAD_VERDICT_STORED})
+		}
+		return resp, nil
+	}
+	co.answerRecords.Store(&answer)
+	before := len(co.requests)
+	asked := a.old.countAsks(t)
+	if err := a.run(t); !errors.Is(err, errAppRecoverNotBuilt) {
+		t.Fatalf("the yes = %v, want the stop after the drops landed", err)
+	}
+	if n := asked(); d.Carried != 1 || n != 3+len(d.Records) {
+		t.Errorf("the yes asked the passphrase %d times for drops of %d records, %d of them carried, want 1 carried and %d asks: the check, the read tokens, each record and the policy",
+			n, len(d.Records), d.Carried, 3+len(d.Records))
+	}
+	if got, ok := policiesAt[d.Records[0]]; !ok || got != before {
+		t.Errorf("the carried record was posted (%v) after %d policies, want it posted before the drops' policy, after %d", ok, got, before)
+	}
+}
+
+func TestTheYesSignsAndPostsACarriedRecordOfOneServersScope(t *testing.T) {
+	t.Parallel()
+	a := carryRecovery(t)
+	a.phoneSigns(t, bundle.Revocation{TS: 1, Scope: names.ScopeServerPrefix + "web1", Add: bundle.NewList(bundle.Target{Key: newKeyLine(t)})})
+	a.confirm = a.dropsWait(t).Drops.Policy
+	d, _ := a.recordedDrops(t)
+	carried := a.carriedOf(t, d)
+	if err := a.run(t); !errors.Is(err, errAppRecoverNotBuilt) {
+		t.Fatalf("the yes = %v, want the stop after the drops landed", err)
+	}
+	if len(carried) != 1 || carried[0].Scope != names.ScopeServerPrefix+"web1" || !slices.Contains(a.postedIDs(), d.Records[0]) {
+		t.Errorf("the drops carry %+v and the yes posted %v, want 1 record of web1's scope posted", carried, a.postedIDs())
+	}
+}
+
+func TestDropsBuiltAgainCarryNothingThatAPostedCarriedRecordKeeps(t *testing.T) {
+	t.Parallel()
+	a := carryRecovery(t)
+	a.phoneSigns(t, bundle.Revocation{TS: 1, Add: bundle.NewList(bundle.Target{Key: newKeyLine(t)})})
+	a.signedButUnpublished(t)
+	signed, _ := a.recordedDrops(t)
+	co := a.old.co
+	i := slices.IndexFunc(co.posted, func(e *commonv1.Entry) bool { return bundle.RecordID(e.GetObject()) == signed.Records[0] })
+	if signed.Carried != 1 || i < 0 {
+		t.Fatalf("the yes posted %v of the drops %+v, want their 1 carried record among them", a.postedIDs(), signed)
+	}
+	co.listed = append(co.listed, co.posted[i])
+	a.old.phonePublishes(t, expiresUp)
+	doc := a.dropsWait(t)
+	d, _ := a.recordedDrops(t)
+	if want := "It keeps 1 revocation of phone, 0 lapse."; d.Carried != 0 || !slices.Contains(a.state(t).KeptIDs(), signed.Records[0]) || len(doc.Drops.Lines) == 0 || doc.Drops.Lines[0] != want {
+		t.Errorf("the new drops carry %d records, the state keeps %v and the lines are %q, want no carried record, %s kept and %q first",
+			d.Carried, a.state(t).KeptIDs(), doc.Drops.Lines, signed.Records[0], want)
+	}
+}
+
+func TestDropsBuiltAgainRevokeTenantWideAnAgentThatAKeptRecordRevokesOnOneServer(t *testing.T) {
+	t.Parallel()
+	a := newAppRecovery(t, withoutTheMac, withTheAgent(t, "bot"))
+	a.dropsWait(t)
+	bot, _ := a.head(t).Agents.Get("bot")
+	kept := a.recoveryKeySigns(t, bundle.Revocation{Scope: names.ScopeServerPrefix + "web1", TS: 2, Add: bundle.NewList(bundle.Target{Key: bot.Key})})
+	a.old.co.listed = append(a.old.co.listed, kept)
+	s := a.state(t)
+	s.RecoveryKept = append(s.RecoveryKept, keys.KeptRecord{ID: bundle.RecordID(kept.GetObject())})
+	if err := keys.Save(a.paths.Owner, s); err != nil {
+		t.Fatal(err)
+	}
+	a.old.phonePublishes(t, expiresUp)
+	a.dropsWait(t)
+	d, _ := a.recordedDrops(t)
+	others, _ := d.Split()
+	var revoked [][]string
+	for _, id := range others[d.Carried:] {
+		e, err := keys.RecoveryEntry(a.paths.Owner, id, keys.RecordEntry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		revoked = append(revoked, recordAdds(t, e.GetObject()))
+	}
+	if want := [][]string{{bot.Key}}; !slices.EqualFunc(revoked, want, slices.Equal) {
+		t.Errorf("the new drops hold the device records %q, want the 1 record of the tenant's scope %q", revoked, want)
+	}
+}
+
+func TestTheLargestDropsOwnLinesFitTheRoomBesideTheCarrysDescription(t *testing.T) {
+	t.Parallel()
+	name := func(i int) string { return fmt.Sprintf("%s%03d", strings.Repeat("a", 29), i) }
+	keysOf := func(kind recovery.Kind, n int) []recovery.Key {
+		out := make([]recovery.Key, n)
+		for i := range out {
+			out[i] = recovery.Key{Kind: kind, Line: keyLineOf(t), Name: name(i)}
+		}
+		return out
+	}
+	agents := keysOf(recovery.Agent, 256)
+	b := beside{
+		chosen:   slices.Concat(keysOf(recovery.Admin, 16), keysOf(recovery.Read, 16), keysOf(recovery.BreakGlass, 16), agents),
+		otherKey: agents,
+		kept:     keysOf(recovery.Admin, 4),
+	}
+	for i := range 64 {
+		b.delegations = append(b.delegations, name(i))
+	}
+	lines := dropLines(name(0), 1, b)
+	for i := 1; i < 16; i++ {
+		lines = append(lines, dropLines(name(i), 1, beside{})...)
+	}
+	if n := keys.DescriptionBytes(lines); n > keys.LinesBeside {
+		t.Errorf("the largest drop's own lines are %d bytes, past the %d that the lines file keeps beside the carry", n, keys.LinesBeside)
+	}
+}
+
+func TestTheDropsLinesLeadWithTheFloorsHeadline(t *testing.T) {
+	t.Parallel()
+	head := publishedWorld(t).followed(t)
+	cr := &carry{rest: signer.MaxAfterPair + 1, keep: keepEvery(nil)}
+	lines, err := revocation{head: head}.dropsText(cr, head.Doc(), appChoice{})
+	if err != nil || len(lines) == 0 || lines[0] != floodHeadline {
+		t.Errorf("the lines are %q (%v), want the floor's headline first", lines, err)
+	}
+}
+
+func TestADropCarryRunBuildsDropsThatCarryNothingAndALaterBuildCarriesAgain(t *testing.T) {
+	t.Parallel()
+	a := carryRecovery(t)
+	a.phoneSigns(t, bundle.Revocation{TS: 1, Add: bundle.NewList(bundle.Target{Key: newKeyLine(t)})})
+	kept := a.dropsWait(t)
+	a.dropCarry = true
+	dropped := a.dropsWait(t)
+	d, _ := a.recordedDrops(t)
+	if lapse := "It keeps 0 revocations of phone, 1 lapses."; d.Carried != 0 || dropped.Drops.Policy == kept.Drops.Policy || !slices.Contains(dropped.Drops.Lines, lapse) {
+		t.Errorf("the drops of --drop-carry carry %d records under %s, with the lines %q, want none under a policy other than %s and the line %q",
+			d.Carried, dropped.Drops.Policy, dropped.Drops.Lines, kept.Drops.Policy, lapse)
+	}
+	a.dropCarry = false
+	a.old.phonePublishes(t, expiresUp)
+	a.dropsWait(t)
+	if d, _ := a.recordedDrops(t); d.Carried != 1 {
+		t.Errorf("the drops built after the head moved carry %d records, want the phone's 1 again", d.Carried)
+	}
+}
+
+func TestADropCarryRunOnSignedDropsSendsThemAsTheyAreAndSaysSo(t *testing.T) {
+	t.Parallel()
+	a := carryRecovery(t)
+	a.phoneSigns(t, bundle.Revocation{TS: 1, Add: bundle.NewList(bundle.Target{Key: newKeyLine(t)})})
+	a.signedButUnpublished(t)
+	signed, _ := a.recordedDrops(t)
+	a.dropCarry = true
+	if err := a.run(t); !errors.Is(err, errAppRecoverNotBuilt) {
+		t.Fatalf("the rerun = %v, want the stop after the signed drops landed", err)
+	}
+	if told := a.out.String(); signed.Carried != 1 || !strings.Contains(told, "so --drop-carry changes nothing") {
+		t.Errorf("the signed drops carry %d records, and the rerun told %q, want 1 carried and a line that --drop-carry changes nothing", signed.Carried, told)
 	}
 }

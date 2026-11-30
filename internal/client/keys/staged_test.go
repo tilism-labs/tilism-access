@@ -272,19 +272,28 @@ func TestStagedChangesAreTheSameAfterASaveAndLoad(t *testing.T) {
 
 func TestSealKeyIsStagedOnlyAtAnAdminThresholdOfOne(t *testing.T) {
 	w := newStagedWorld(t)
-	s := w.state(func(s *State) { s.ReadKey, s.SealKey = w.rz, "a seal key that the head lacks" })
 	tests := []struct {
 		name      string
 		threshold uint64
+		store     string
+		headSeal  string
 		want      bool
 	}{
-		{"a threshold of 1", 1, true},
-		{"a threshold of 2", 2, false},
+		{"a threshold of 1", 1, "", "", true},
+		{"a threshold of 2", 2, "", "", false},
+		{"an app device whose head holds an older seal key", 1, appReadKeyStore, "an older seal key", true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			s := w.state(func(s *State) {
+				s.ReadKey, s.SealKey, s.ReadKeyStore = w.rz, "a seal key that the head lacks", tc.store
+			})
 			head := w.head
 			head.AdminThreshold = tc.threshold
+			head.ReadKeys = policydoc.NewList(
+				policydoc.ReadKey{Key: w.rm, Device: "m"},
+				policydoc.ReadKey{Key: w.rz, Device: "laptop", SealKey: tc.headSeal},
+			)
 			if !s.GainsSealKey(head) {
 				t.Fatal("GainsSealKey is false, so the row holds nothing of the threshold")
 			}

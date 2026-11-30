@@ -33,21 +33,24 @@ import (
 // carry is what a publish that drops a key that signs records knows of those records before it asks the owner. unjudged is why
 // the plan is empty when the records could not be judged, which never blocks a removal.
 type carry struct {
-	change        bundle.CarryChange
-	plan          bundle.Plan
-	records       []bundle.Stored
-	entries       map[string]*commonv1.Entry
-	servers       []bundle.CarryServer
-	unjudged      error
-	skipped       int
-	skipWhy       error
-	offered       []carriedItem
-	why           string
-	keep          keepFunc
+	change   bundle.CarryChange
+	plan     bundle.Plan
+	records  []bundle.Stored
+	entries  map[string]*commonv1.Entry
+	servers  []bundle.CarryServer
+	unjudged error
+	skipped  int
+	skipWhy  error
+	offered  []carriedItem
+	why      string
+	keep     keepFunc
+	// held are served owner records that keep what they carry already, which keep leaves out so that no second copy is signed.
+	held          []bundle.Revocation
 	withoutGrants bool
 	pairs         [][]byte
 	now           time.Time
 	rest          int
+	maxLines      int
 }
 
 // recordKinds follows the rule of bundle.kindOf, which pkg/bundle does not export, so a 5th record namespace is added
@@ -65,10 +68,23 @@ var carryNamespace = map[string]string{
 	"narrowing": bundle.NamespaceRevokeNarrowing,
 }
 
-// carryOf is the carry of the change from head to the policy of c, nil when the change drops no key that signs records. Every
-// error ends the publish before the owner is asked, except that a list past what a host holds or too many for
-// [bundle.PlanCarry] gives an empty plan and no error, because a cap must not make a removal fail.
+// carryOf is the carry of the change from head to c's policy, and nil when the change drops no key that signs records. Every error ends the publish before the owner is
+// asked, except that a list past what a host holds gives an empty plan and no error, because a cap must not make a removal fail. Servers are judged by the bases sent to
+// the signer, so this device and the helper judge the same servers.
 func (p Publisher) carryOf(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, read coordinator.Signer, head policydoc.Parsed, c compiled) (*carry, error) {
+	cr, err := p.plannedCarry(ctx, paths, service, s, read, head, c)
+	if err != nil || cr == nil {
+		return cr, err
+	}
+	if err := p.offer(cr, c); err != nil {
+		return nil, err
+	}
+	return cr, nil
+}
+
+// plannedCarry is [Publisher.carryOf] before the offer, with no keep, which its caller sets, so a caller that drops the
+// whole carry packs none of it.
+func (p Publisher) plannedCarry(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, read coordinator.Signer, head policydoc.Parsed, c compiled) (*carry, error) {
 	change := policydoc.CarryFor(head.Doc(), c.doc)
 	if len(change.Dropped) == 0 {
 		return nil, nil
@@ -94,16 +110,13 @@ func (p Publisher) carryOf(ctx context.Context, paths localstate.Paths, service 
 	if err != nil {
 		return nil, fmt.Errorf("nothing was signed, because %w", err)
 	}
-	out := &carry{change: change, servers: servers, unjudged: listErr, skipped: pass.skipped, skipWhy: pass.skipWhy, now: p.Admin.Now(), rest: rest}
+	out := &carry{change: change, servers: servers, unjudged: listErr, skipped: pass.skipped, skipWhy: pass.skipWhy, now: p.Admin.Now(), rest: rest, maxLines: p.maxLinesOverride}
 	if !pastHostTotal {
 		out.plan, out.unjudged, err = planCarry(bundle.CarryInput{Change: change, Records: pass.records, Servers: servers, Clock: out.now})
 		if err != nil {
 			return nil, fmt.Errorf("nothing was signed, because the carry could not be planned: %w", err)
 		}
 		out.records, out.entries = pass.records, pass.entries
-	}
-	if err := p.offer(out, c); err != nil {
-		return nil, err
 	}
 	return out, nil
 }
@@ -557,7 +570,7 @@ func (c *carry) targetKeep() (itemKeep, error) {
 	if err != nil {
 		return nil, fmt.Errorf("nothing was signed, because the carry could not be packed: %w", err)
 	}
-	return keptBy(c.plan, revocations), nil
+	return keptBy(c.plan, slices.Concat(revocations, c.held)), nil
 }
 
 // keptBy is what the owner records revocations keep of plan, as [carry.targetKeep] decides it. It tells a record of tenant

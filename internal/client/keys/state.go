@@ -51,8 +51,8 @@ type State struct {
 	// an admin key sign this device's tokens, because the coordination service takes a token only from a key of the head.
 	ReadKeyStaged bool `json:"read_key_staged,omitempty"`
 	// SealKey is the public half of the device's seal key, whose private half is sealed by the read key's store
-	// ([SealedSealKeyFile]). On a device whose seal key is its signer helper's it is the helper's last answer to `seal-pub`,
-	// which nothing trusts: the invite check asks the helper again ([Admin.CheckHelperSealKey]).
+	// ([SealedSealKeyFile]). On a device whose seal key is its signer's ([State.SealKeyBySigner]) it is the signer's last
+	// answer to `seal-pub`, which nothing trusts: the invite check asks the signer again ([Admin.CheckHelperSealKey]).
 	SealKey string `json:"seal_key,omitempty"`
 	// Published is whether a policy has been published. Until then a key added waits for the first publish; after it,
 	// the keys change through a signed policy.
@@ -66,8 +66,12 @@ type State struct {
 	CoordinatorPin string `json:"coordinator_pin,omitempty"`
 	// NewAccount is set by `init owner` on the device that made the account and cleared when the coordination service
 	// accepts the first policy. While it is set the device may sign a policy of version 1 and no other.
-	NewAccount bool  `json:"new_account,omitempty"`
-	Head       *Head `json:"head,omitempty"`
+	NewAccount bool `json:"new_account,omitempty"`
+	// RecoveryReplaced is that `init owner --replace-recovery-keys` replaced the recovery keys before any policy was published,
+	// so the first publish can word the coordinator's refusal of a tenant made from the old pair. It stays once set, because
+	// nothing in the state shows which flags a tenant was made from.
+	RecoveryReplaced bool  `json:"recovery_replaced,omitempty"`
+	Head             *Head `json:"head,omitempty"`
 	// Require is the admin threshold that `key require` asks the next publish to carry, or 0 for the head's own.
 	Require uint64 `json:"require,omitempty"`
 	// Grants is the newest grants document of each server that this device sent or verified, which is the floor of that
@@ -298,18 +302,22 @@ func Save(dir string, s State) error {
 	return nil
 }
 
-// Accepted records that the coordination service took doc, whose canonical bytes are raw, as the policy head. What it
-// clears is decided by doc and not by the state now, so that a key staged or a threshold asked for after doc was signed
-// stays waiting for the publish that holds it.
+// Accepted records that the coordination service took doc, whose canonical bytes are raw, as the policy head, and drops each
+// admin key of s that doc does not hold unless it is staged. What it clears is decided by doc and not by the state now, so
+// that anything staged after doc was signed stays waiting for the publish that holds it.
 func (s *State) Accepted(doc policydoc.Doc, raw []byte) {
 	s.Published, s.NewAccount, s.Head = true, false, &Head{Version: doc.Version, Hash: policydoc.Hash(raw), Threshold: doc.AdminThreshold}
-	held := map[string]bool{}
-	for _, k := range doc.AdminKeys.All() {
-		held[secretID(k.Key)] = true
+	held := adminSecrets(doc)
+	kept := make([]Key, 0, len(s.Keys))
+	for _, k := range s.Keys {
+		id := secretID(k.Pub)
+		if !k.Staged && !held[id] {
+			continue
+		}
+		k.Staged = k.Staged && !held[id]
+		kept = append(kept, k)
 	}
-	for i := range s.Keys {
-		s.Keys[i].Staged = s.Keys[i].Staged && !held[secretID(s.Keys[i].Pub)]
-	}
+	s.Keys = kept
 	if id := secretID(s.ReadKey); s.ReadKeyStaged && id != "" {
 		for _, r := range doc.ReadKeys.All() {
 			s.ReadKeyStaged = s.ReadKeyStaged && secretID(r.Key) != id
@@ -318,6 +326,14 @@ func (s *State) Accepted(doc policydoc.Doc, raw []byte) {
 	if s.Require == doc.AdminThreshold {
 		s.Require = 0
 	}
+}
+
+func adminSecrets(doc policydoc.Doc) map[string]bool {
+	held := make(map[string]bool, doc.AdminKeys.Len())
+	for _, a := range doc.AdminKeys.All() {
+		held[secretID(a.Key)] = true
+	}
+	return held
 }
 
 var errKeyHeld = errors.New("the key is already one of this device's keys")
@@ -361,6 +377,13 @@ var ErrRecoveryKeyIsAnother = errors.New("a policy holds each key once, so nothi
 // rule of [State.holds]. The first publish runs it before it builds the first document, because a state that this device
 // did not write has passed no [State.add].
 func (s State) CheckRecoveryKeys() error {
+	if label, other, clash := s.recoveryClash(); clash {
+		return fmt.Errorf("the recovery key %s is the same key as %s, counting a key and its FIDO twin as 1, and %w", label, other, ErrRecoveryKeyIsAnother)
+	}
+	return nil
+}
+
+func (s State) recoveryClash() (label, other string, clash bool) {
 	for i, r := range s.Keys {
 		if r.Kind != kindRecovery {
 			continue
@@ -368,10 +391,10 @@ func (s State) CheckRecoveryKeys() error {
 		rest := s
 		rest.Keys = slices.Delete(slices.Clone(s.Keys), i, i+1)
 		if other, ok := rest.holder(r.Pub); ok {
-			return fmt.Errorf("the recovery key %s is the same key as %s, counting a key and its FIDO twin as 1, and %w", r.Label, other, ErrRecoveryKeyIsAnother)
+			return r.Label, other, true
 		}
 	}
-	return nil
+	return "", "", false
 }
 
 func secretID(line string) string {

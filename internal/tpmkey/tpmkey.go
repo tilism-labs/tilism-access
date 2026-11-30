@@ -42,7 +42,8 @@ type Blob struct {
 // Chip is a TPM. [Hardware] is the real one, and tpmkey/tpmtest the fake.
 type Chip interface {
 	Create() (Blob, error)
-	// Load loads b and returns a handle that signs with it. It returns [ErrLoad] when the chip refuses b.
+	// Load loads b and returns a handle that signs with it. It returns [ErrLoad] when the chip refuses b for good, which
+	// [LoadError] decides, and any other failure as itself.
 	Load(b Blob) (Handle, error)
 	// EKCertificate returns the DER of the chip's endorsement key certificate, at most [MaxEKCertificate] bytes and
 	// with none of the padding that an NV index may hold after it, and [ErrNoEKCertificate] when the chip holds none.

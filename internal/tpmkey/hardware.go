@@ -82,12 +82,35 @@ func (Hardware) Create() (Blob, error) {
 	return b, err
 }
 
-// refused reports whether err is the TPM's answer that it will never load the blob: a format-1 or format-0 response
-// code that is not a warning. TPM_RC_FAILURE says nothing of the blob, since the chip answers every command with it in
-// failure mode, and a transport or I/O error is no response code at all.
+// The parameters of TPM2_Load by the number that a format-1 response code names them with: the blob's private half
+// first and its public half second, the order that [tpm2.Load] sends them in.
+const (
+	loadParamInPrivate = 1
+	loadParamInPublic  = 2
+)
+
+// LoadError wraps err in [ErrLoad] when it holds a response code by which the TPM refuses the blob for good, and returns
+// err as it is otherwise, since a later try can load the blob.
+func LoadError(err error) error {
+	if refused(err) {
+		return fmt.Errorf("%w: %w", ErrLoad, err)
+	}
+	return err
+}
+
+// refused reports whether err holds a response code by which the TPM will never load the blob: TPM_RC_INTEGRITY,
+// TPM_RC_BINDING, TPM_RC_SENSITIVE, or a format-1 code on inPrivate or inPublic. Every other code is the chip's state or
+// the command's, and a caller that took one for a lost key would replace a key that a later load succeeds with.
 func refused(err error) bool {
-	var rc tpm2.TPMRC
-	return errors.As(err, &rc) && rc != tpm2.TPMRCFailure && !rc.IsWarning()
+	if errors.Is(err, tpm2.TPMRCIntegrity) || errors.Is(err, tpm2.TPMRCBinding) || errors.Is(err, tpm2.TPMRCSensitive) {
+		return true
+	}
+	var fmt1 tpm2.TPMFmt1Error
+	if !errors.As(err, &fmt1) {
+		return false
+	}
+	isParam, n := fmt1.Parameter()
+	return isParam && (n == loadParamInPrivate || n == loadParamInPublic)
 }
 
 // Load loads b under the storage key, and fails with [ErrLoad] for a blob that the TPM did not make, that was changed,
@@ -114,11 +137,8 @@ func (Hardware) Load(b Blob) (Handle, error) {
 	var h *hardwareHandle
 	err = withStorageKey(t, func(parent tpm2.AuthHandle) error {
 		l, err := tpm2.Load{ParentHandle: parent, InPrivate: *priv, InPublic: *pub}.Execute(t)
-		if refused(err) {
-			return fmt.Errorf("%w: %w", ErrLoad, err)
-		}
 		if err != nil {
-			return fmt.Errorf("load signing key: %w", err)
+			return LoadError(fmt.Errorf("load signing key: %w", err))
 		}
 		h = &hardwareHandle{t: t, key: tpm2.AuthHandle{Handle: l.ObjectHandle, Name: l.Name, Auth: tpm2.PasswordAuth(nil)}, pub: ecpub}
 		return nil

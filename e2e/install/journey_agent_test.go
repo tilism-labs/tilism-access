@@ -89,6 +89,9 @@ func TestJourneyAgent(t *testing.T) {
 		{Name: "wait keeps the approved certificate", Run: j.agentWaits},
 		{Name: "ssh logs in with the approved certificate, which an owner key signed", Run: j.sshApproved},
 		{Name: "ssh logs in through ensure with a routine certificate that ca1's key signed", Run: j.sshRoutine},
+		{Name: "the owner takes the agent's routine grant out of the policy and publishes", Run: j.ownerNarrows},
+		{Name: "web1 applies the policy that no longer holds the agent's routine grant", Run: j.hostApplies},
+		{Name: "sshd refuses the agent's next routine login, which ensure leaves on the certificate it has", Run: j.hostRefusesDroppedGrant},
 		{Name: "the owner revokes the agent and declines the publish, so the record stands alone", Run: j.ownerRevokes},
 		{Name: "web1's KRL holds the agent's key", Run: j.hostHoldsRevocation},
 		{Name: "sshd refuses both of the revoked agent's certificates, which are still valid", Run: j.hostRefusesRevokedCertificates},
@@ -362,13 +365,15 @@ func awaitCode(ctx context.Context, codes <-chan string) (string, error) {
 	}
 }
 
-func (j *agentJourney) grantAgentAccess() error {
+func (j *agentJourney) grantAgentAccess() error { return j.editPolicy(withAgentAccess) }
+
+func (j *agentJourney) editPolicy(edit func([]byte) ([]byte, error)) error {
 	file := filepath.Join(journey.OwnerDir(j.home), policy.FileName)
 	data, err := policy.ReadFile(file)
 	if err != nil {
 		return err
 	}
-	edited, err := withAgentAccess(data)
+	edited, err := edit(data)
 	if err != nil {
 		return err
 	}
@@ -376,6 +381,32 @@ func (j *agentJourney) grantAgentAccess() error {
 }
 
 func withAgentAccess(data []byte) ([]byte, error) {
+	return editYAML(data, func(top *yaml.Node) error {
+		roles := yamlEntry(top, "roles", yaml.MappingNode)
+		roles.Content = append(roles.Content, yamlText(routineAccount), yamlFlow("account", routineAccount))
+		grants := yamlEntry(top, "grants", yaml.SequenceNode)
+		grants.Content = append(grants.Content,
+			yamlFlow("who", agentName, "as", routineAccount, "on", journeyHost, "ttl", routineLife),
+			yamlFlow("who", agentName, "as", approvedAccount, "on", journeyHost, "approval", "required", "max", approvalMax))
+		return nil
+	})
+}
+
+func withoutRoutineGrant(data []byte) ([]byte, error) {
+	return editYAML(data, func(top *yaml.Node) error {
+		grants := yamlEntry(top, "grants", yaml.SequenceNode)
+		before := len(grants.Content)
+		grants.Content = slices.DeleteFunc(grants.Content, func(g *yaml.Node) bool {
+			return yamlField(g, "who") == agentName && yamlField(g, "as") == routineAccount
+		})
+		if len(grants.Content) == before {
+			return fmt.Errorf("policy.yaml has no grant of %s as %s to take out", agentName, routineAccount)
+		}
+		return nil
+	})
+}
+
+func editYAML(data []byte, edit func(top *yaml.Node) error) ([]byte, error) {
 	var doc yaml.Node
 	if err := yaml.Unmarshal(data, &doc); err != nil {
 		return nil, fmt.Errorf("policy.yaml does not read: %w", err)
@@ -383,13 +414,9 @@ func withAgentAccess(data []byte) ([]byte, error) {
 	if len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
 		return nil, errors.New("policy.yaml is not a mapping")
 	}
-	top := doc.Content[0]
-	roles := yamlEntry(top, "roles", yaml.MappingNode)
-	roles.Content = append(roles.Content, yamlText(routineAccount), yamlFlow("account", routineAccount))
-	grants := yamlEntry(top, "grants", yaml.SequenceNode)
-	grants.Content = append(grants.Content,
-		yamlFlow("who", agentName, "as", routineAccount, "on", journeyHost, "ttl", routineLife),
-		yamlFlow("who", agentName, "as", approvedAccount, "on", journeyHost, "approval", "required", "max", approvalMax))
+	if err := edit(doc.Content[0]); err != nil {
+		return nil, err
+	}
 	var out bytes.Buffer
 	enc := yaml.NewEncoder(&out)
 	enc.SetIndent(2)
@@ -397,6 +424,18 @@ func withAgentAccess(data []byte) ([]byte, error) {
 		return nil, fmt.Errorf("policy.yaml could not be written back: %w", err)
 	}
 	return out.Bytes(), nil
+}
+
+func yamlField(m *yaml.Node, key string) string {
+	if m.Kind != yaml.MappingNode {
+		return ""
+	}
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		if m.Content[i].Value == key {
+			return m.Content[i+1].Value
+		}
+	}
+	return ""
 }
 
 func yamlEntry(top *yaml.Node, key string, kind yaml.Kind) *yaml.Node {
@@ -490,6 +529,14 @@ func (j *agentJourney) routineLogin() (agentLogin, error) {
 	return agentLogin{routineAlias, path}, err
 }
 
+func (j *agentJourney) ownerNarrows(ctx context.Context) error {
+	if err := j.editPolicy(withoutRoutineGrant); err != nil {
+		return err
+	}
+	_, err := j.run(ctx, 0, nil, []journey.Rule{journey.Typed(promptSign, "y")}, "publish")
+	return err
+}
+
 func (j *agentJourney) ownerRevokes(ctx context.Context) error {
 	_, err := j.run(ctx, cmdtab.ExitFailed, []string{
 		"Posted the revocation of the agent " + canon.Quote([]byte(agentName)),
@@ -573,6 +620,14 @@ func (h *sysvHost) revokedKeysFile(ctx context.Context) (string, error) {
 	return "", errors.New("sshd -T names no revokedkeys file, so sshd reads no KRL")
 }
 
+func (j *agentJourney) hostRefusesDroppedGrant(ctx context.Context) error {
+	routine, err := j.routineLogin()
+	if err != nil {
+		return err
+	}
+	return j.requireRefused(ctx, routine, j.host.droppedPrincipal(routineAccount))
+}
+
 func (j *agentJourney) hostRefusesRevokedCertificates(ctx context.Context) error {
 	_, key, err := j.agentPublicKey()
 	if err != nil {
@@ -587,7 +642,7 @@ func (j *agentJourney) hostRefusesRevokedCertificates(ctx context.Context) error
 		return err
 	}
 	for _, login := range []agentLogin{approved, routine} {
-		if err := j.requireRefused(ctx, login, ssh.FingerprintSHA256(key)); err != nil {
+		if err := j.requireRefused(ctx, login, j.host.revokedByFile(ssh.FingerprintSHA256(key))); err != nil {
 			return fmt.Errorf("the login %s: %w", login.target, err)
 		}
 	}
@@ -596,31 +651,34 @@ func (j *agentJourney) hostRefusesRevokedCertificates(ctx context.Context) error
 
 const sshRefused = 255
 
-// requireRefused needs the ssh to end in exit 255 and web1's sshd to have logged, since the ssh began, that it refused the key
-// as revoked by file, because ssh ends in 255 for any failure. The lines are counted before the ssh, and a line that was there
-// already is no proof.
-func (j *agentJourney) requireRefused(ctx context.Context, login agentLogin, fingerprint string) error {
+// requireRefused needs the ssh to end in exit 255 and web1's sshd to have logged, since the ssh began, the line that proof
+// describes, because ssh ends in 255 for any failure. The lines are counted before the ssh, and a line that was there already
+// is no proof.
+func (j *agentJourney) requireRefused(ctx context.Context, login agentLogin, proof refusalProof) error {
 	cert, err := readCertificate(login.certPath)
 	if err != nil {
 		return err
 	}
 	if left := validFor(cert); left < minValidity {
-		return fmt.Errorf("the certificate is valid for %s more, and a refusal proves the revocation only for one with %s left", left.Round(time.Second), minValidity)
+		return fmt.Errorf("the certificate is valid for %s more, and a refusal proves %s only for one with %s left", left.Round(time.Second), proof.cause, minValidity)
 	}
 	ctx, cancel := context.WithTimeout(ctx, stepRunTimeout)
 	defer cancel()
-	before, err := j.host.revokedRefusals(ctx, fingerprint)
+	before, err := proof.lines(ctx, cert)
 	if err != nil {
 		return err
 	}
 	var exit *exec.ExitError
 	switch _, err := sshAs(ctx, j.agent.Environ(), sshconfig.ConfigPath(j.agentDir()), login.target); {
 	case err == nil:
-		return errors.New("ssh logged in, and the revoked agent's certificate has to be refused")
+		return fmt.Errorf("ssh logged in, and the certificate has to be refused for %s", proof.cause)
 	case !errors.As(err, &exit) || exit.ExitCode() != sshRefused:
 		return fmt.Errorf("ssh did not end in exit %d: %w%s", sshRefused, err, j.ensureFailure())
 	}
-	return j.host.requireRefusalLogged(ctx, fingerprint, len(before))
+	if err := requireRefusalLogged(ctx, cert, proof, len(before)); err != nil {
+		return fmt.Errorf("%w%s", err, j.ensureFailure())
+	}
+	return nil
 }
 
 // farFuture is a time in seconds since 1970, about 35,000 years on, that time.Time holds. A certificate with no end has
@@ -631,36 +689,61 @@ func validFor(cert *ssh.Certificate) time.Duration {
 	return time.Until(time.Unix(int64(min(cert.ValidBefore, farFuture)), 0))
 }
 
+type refusalProof struct {
+	cause, logged string
+	lines         func(ctx context.Context, cert *ssh.Certificate) ([]string, error)
+}
+
 const revokedScript = `grep -rIh "revoked by file" /var/log || true`
 
-// revokedRefusals are the lines of sshd's logs that refuse the key with fingerprint as revoked by file. A certificate has the
-// fingerprint of its key, so the refusal of either is the same line.
-func (h *sysvHost) revokedRefusals(ctx context.Context, fingerprint string) ([]string, error) {
-	res, err := h.c.Exec(ctx, lab.Cmd{Argv: []string{"sh", "-c", revokedScript}})
+const failedScript = `grep -rIh "Failed publickey" /var/log || true`
+
+func (h *sysvHost) revokedByFile(fingerprint string) refusalProof {
+	return refusalProof{
+		cause:  "the revocation",
+		logged: "refusal of the key " + fingerprint + " as revoked by file",
+		lines: func(ctx context.Context, _ *ssh.Certificate) ([]string, error) {
+			return h.sshdLines(ctx, revokedScript, fingerprint)
+		},
+	}
+}
+
+func (h *sysvHost) droppedPrincipal(account string) refusalProof {
+	return refusalProof{
+		cause:  "the dropped principal",
+		logged: "failed login to " + account + " with the certificate",
+		lines: func(ctx context.Context, cert *ssh.Certificate) ([]string, error) {
+			return h.sshdLines(ctx, failedScript, "Failed publickey for "+account+" ", certIdentity(cert))
+		},
+	}
+}
+
+func (h *sysvHost) sshdLines(ctx context.Context, script string, all ...string) ([]string, error) {
+	res, err := h.c.Exec(ctx, lab.Cmd{Argv: []string{"sh", "-c", script}})
 	if err != nil {
 		return nil, err
 	}
 	var lines []string
 	for line := range strings.SplitSeq(string(res.Stdout), "\n") {
-		if strings.Contains(line, fingerprint) {
+		if !slices.ContainsFunc(all, func(text string) bool { return !strings.Contains(line, text) }) {
 			lines = append(lines, line)
 		}
 	}
 	return lines, nil
 }
 
-func (h *sysvHost) requireRefusalLogged(ctx context.Context, fingerprint string, before int) error {
+func requireRefusalLogged(ctx context.Context, cert *ssh.Certificate, proof refusalProof, before int) error {
 	var lines []string
 	for deadline := time.Now().Add(logWait); ; time.Sleep(time.Second) {
 		var err error
-		if lines, err = h.revokedRefusals(ctx, fingerprint); err != nil {
+		if lines, err = proof.lines(ctx, cert); err != nil {
 			return err
 		}
 		if len(lines) > before {
 			return nil
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("sshd logged no new refusal of the key %s as revoked by file in %s, and it had logged %d before: %s", fingerprint, logWait, before, tail([]byte(strings.Join(lines, "\n"))))
+			return fmt.Errorf("sshd logged no new %s in %s, and it had logged %d before: %s", proof.logged, logWait, before, tail([]byte(strings.Join(lines, "\n"))))
 		}
 	}
 }
@@ -769,6 +852,41 @@ func TestTheAgentsAccessIsWhatAddAgentTakes(t *testing.T) {
 				t.Errorf("the approval grant is %+v", approval)
 			}
 		})
+	}
+}
+
+func TestTheNarrowingTakesOutOnlyTheRoutineGrant(t *testing.T) {
+	_, pub, err := fixture.NewKeyFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited, err := withAgentAccess([]byte("hosts: {web1: {}}\ngrants:\n  - {who: owner, as: deploy, on: \"*\"}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	added, err := policy.AddAgent(edited, agentName, strings.TrimSpace(string(fixture.Line(pub))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	narrowed, err := withoutRoutineGrant(added)
+	if err != nil {
+		t.Fatalf("withoutRoutineGrant: %v\n%s", err, added)
+	}
+	file, found := policy.Decode(narrowed)
+	if len(found) > 0 {
+		t.Fatalf("the narrowed file does not read: %s\n%s", found[0].Message, narrowed)
+	}
+	if got := file.Grants.Len(); got != 2 {
+		t.Fatalf("the narrowed file has %d grants, want the owner's and the approval grant\n%s", got, narrowed)
+	}
+	if owner := file.Grants.At(0); owner.Who != "owner" || owner.As != "deploy" {
+		t.Errorf("the first grant is %+v, want the owner's", owner)
+	}
+	if approval := file.Grants.At(1); approval.Who != agentName || approval.As != approvedAccount || approval.Approval != "required" {
+		t.Errorf("the grant after the owner's is %+v, want the agent's approval grant", approval)
+	}
+	if _, err := withoutRoutineGrant(narrowed); err == nil {
+		t.Error("a second narrowing took out a grant that the file no longer has, and it has to be an error")
 	}
 }
 

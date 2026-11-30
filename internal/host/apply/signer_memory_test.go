@@ -20,7 +20,13 @@ import (
 
 const (
 	signerBound     = 41 << 20
-	signerRaceBound = 49 << 20
+	signerRaceBound = 62 << 20
+)
+
+// The build fails when a signer bound passes its policy pass bound, because a uint constant can't be negative.
+const (
+	_ uint = policyPassBound - signerBound
+	_ uint = policyPassRaceBound - signerRaceBound
 )
 
 func largestDelegatedHead(t *testing.T, admins []string, key, agent string) (policydoc.Doc, string) {

@@ -53,7 +53,7 @@ The rules, each of which holds for version 1:
 6. `id` is `r-` and the 32 hex digits, as `tilism approve` takes it, `ttl_s` is seconds, `asked_at` is the request's signed `ts`, and `read_at` is this device's clock, both in RFC 3339 and UTC to the second.
 7. `not_shown` lists the documents of the page that failed their check by position `n` (from 1) and `why`, which is `no-agent` or `outside-window`, and nothing else of them.
 8. `more` is true when the service has a page after this one, and the cursor is never printed.
-9. Exit 0 prints the document. Exit 75 prints nothing on stdout and the lock's `tilism:` line on stderr, and means that another tilism command holds the lock and that nothing was done, so the app keeps its last list and retries. Exit 77 prints nothing on stdout and 1 `tilism:` line on stderr, and means that this device's read key is locked, which is a read key under a passphrase with no holder running and nothing here to ask on, and that nothing was done, so the app keeps its last list and offers to unlock, which is `tilism key unlock` with its askpass program. Any other exit prints nothing on stdout and 1 `tilism:` line on stderr.
+9. Exit 0 prints the document. Exit 75 prints nothing on stdout and the lock's `tilism:` line on stderr, and means that another tilism command holds the lock and that nothing was done, so the app keeps its last list and retries. Exit 77 prints nothing on stdout and 1 `tilism:` line on stderr, and means that this device's read key is locked, which is a read key under a passphrase with no holder running and nothing here to ask on, and that nothing was done, so the app keeps its last list and tells the owner to run `tilism key unlock` in Terminal. Any other exit prints nothing on stdout and 1 `tilism:` line on stderr.
 10. The examples in this section are real output, because a test of the CLI compares each to what `pending --json` prints.
 11. `pending --json --request r-… --no-follow` prints this same document for the 1 request that it names, which is the read of the app's push extension, and the rules above hold for it with these changes. It judges the request under the head that this device last followed and stored, held to the version and hash that the device's owner state records, and it fetches no policy, follows no chain and writes neither the owner state nor the stored head. `more` is always false, and `not_shown` holds at most 1 entry, with `n` 1. The document has an empty `waiting` and an empty `not_shown` when the service knows no such request, when the request is not pending, and when the request that verified is not the one asked for. A device with no stored head, a stored head that its owner state has passed or that has expired, a service that has no single-request call, and any other failure each exit with something other than 0 and print nothing on stdout, so that a reader that gets no document shows its fixed alert. The 2 flags go together and only with `--json`, and any other use of them is exit 2.
 
@@ -335,7 +335,7 @@ The rules, each of which holds for version 1:
 2. Every key is always present, and `waiting_for` is `[]` when nothing is waited for. `key` is the key that the state holds under LABEL, as the key step's document spells it: `pub` is the key line in its 1 spelling, and `storage` is `sk` in the security key form and what the helper declared in the exec form, `software`, `sk` or `se`. The kind that the policy gets is `storage` in both forms. At `pending-change`, `key`, `replaces`, `old_key` and `change_id` are null and `published` is false, because the run reads no file and no key of the state then. `change_id` is the `change_id` of the staged change that carries `key`, kind `key-add` or, in a move, `key-move` (the section of `publish --json`), which is `k-` and the first 32 lower-case hexadecimal digits of the SHA-256 of the key's wire bytes, and which `publish --json --change` takes. It is the same on every rerun while the key is staged, and null when the run staged nothing: at `pending-change`, for a key that the state holds before the account's first publish, which stages nothing because the first policy carries every key that the state holds, and once a published policy holds the key, `published` true. It is from the build of `tilism publish --json` (#1188), or of these forms when that comes first (rule 8).
 3. `replaces` is always null, because v0.2 takes no `--replace`, and it stays in the document so that a reader that decodes its exact keys reads every document of both forms. `old_key` is where this document records a move, and `replaces` never does. `old_key` is OLD, the label of the admin key that this device signed with before the move, while the state records LABEL as taking over this device's signing from OLD and the head that this device verified last holds OLD as an admin key, and null otherwise, which is the security key form, a plain add of the exec form, the `pending-change` wait and a run once a verified head lacks OLD, as after `tilism key remove OLD` lands. `published` is false while the key waits for a publish, and true once a published policy holds it, as in `key list --json`. `label`, `replaces` and `old_key` are account names (spec/policydoc.md, "Grammars"), so each is a plain JSON string. `waiting_for` holds at most 1 value, `pending-change`, which is a signed change that waits, for the coordination service or for more of the head's admin keys, so the run added nothing, and a reader treats a value that it doesn't know as still waiting.
 4. Exit 0 prints the document of a key that the state holds, and exit 3 prints the document of `pending-change`. Exit 75 prints nothing on stdout and the lock's `tilism:` line on stderr, and means that another tilism command holds the lock and that nothing was done, so the app tries again. Exit 2 is a flag that breaks its rule, `--replace` in either form included. Any other exit prints nothing on stdout and 1 `tilism:` line on stderr, and nothing was saved. A move at a head whose `admin_threshold` is above 1 is such an exit 1, which the app avoids by reading `admin_threshold` from `key list --json`. Beside the document of exit 0, stderr can hold the notice of `tilism key remove OLD` (the move, above), and the app reads `old_key`, and `hosts` of `key remove --json`, and never that line.
-5. A rerun whose LABEL the state holds with the line of `--pub`, and with the same handle in the security key form, prints the document from the state, runs no helper, asks nothing and writes nothing. The wait while a signed change waits comes first, so a rerun then is exit 3 at `pending-change` too, and the app has the owner finish or cancel that change before it runs the form again. Once the move publish has landed, a rerun prints the document with `published` true and `old_key` OLD, and with `old_key` null once a verified head lacks OLD. A LABEL that the state holds with another key, handle or signer is refused.
+5. A rerun whose LABEL the state holds with the line of `--pub`, and with the same handle in the security key form, prints the document from the state, runs no helper, asks nothing and writes nothing. The wait while a signed change waits comes first, so a rerun then is exit 3 at `pending-change` too, and the app has the owner finish or cancel that change before it runs the form again. While `status --json`'s `removing` is set (its rule 15), the change is a removal's, and the app has the owner finish the removal, which `removing` offers, and never cancel the pair, because a cancel doesn't end a removal (`key revoke --json`, rule 5). Once the move publish has landed, a rerun prints the document with `published` true and `old_key` OLD, and with `old_key` null once a verified head lacks OLD. A LABEL that the state holds with another key, handle or signer is refused.
 6. It never holds a passphrase, a private key, a token or the handle. `pub` is the public line of the key.
 7. The examples in this section are real output, because a test of the CLI compares each to what `key add --json` prints, from the build of these forms on (#421, #1128).
 8. `old_key` and `change_id` are in version 1, and `replaces` keeps its key and its type, which holds because no build prints this document before the build of these forms (#421, #1128), so no reader has read a document without `old_key` or with `replaces` set. That build prints `change_id` by rule 2 whether or not `tilism publish --json` (#1188) is built yet, because rule 2 needs nothing but the state.
@@ -834,6 +834,287 @@ The rules, each of which holds for version 1:
 8. The examples in this section are real output, because a test of the CLI compares each to what `key remove --json` prints, from the build of this form on (#1128).
 9. `posted_to`, `refused` and `head-moved` are from the build of `tilism publish --json` (#1188), and are in version 1 because no build prints this document before them: the CLI half of #1128, which builds this form, comes after #1188.
 
+## `tilism key revoke [LABEL] --json [--keep LABEL]... [--confirm-drops HASH | --drop-carry]`
+
+This is the removal of a lost device from a device that the owner still has, for the tilism app, from the build of the
+app's removal (P4g). The Mac app runs it as a child process, and the iPhone app runs it in a call (`TilismCall`), which
+has no stdin, returns once and lasts at most 300 seconds, so the form asks no question, and each run goes as far as it
+can without the owner and prints the document of where it stopped, as `device add --json` does. In a call the admin key
+signs through the call's callback with `--key admin`, as in that form. It is the removal of `tilism key revoke LABEL`
+with the drops, carry and re-vouch of the recovery engine, and with 1 yes or no on the whole drops (`init --recover
+--json`, the paragraphs of the recovery engine), and the terminal's form stays `tilism key revoke LABEL`, which asks the
+keep question of each device other than LABEL with no default, prints the drops' lines and asks 1 y/N. LABEL is the lost
+device's admin key, `--keep LABEL`, once for each device that the owner keeps, is the keep choice of `init --recover
+--json`'s rule 11, `--confirm-drops HASH` is the owner's yes to the drops, and `--drop-carry` is the owner's 1 step that
+drops all that the drops carry, as in that form.
+
+The run goes in these steps.
+
+1. It holds LABEL and each `--keep` to the label rule of every admin key, each label once and no `--keep` equal to
+   LABEL, and HASH to `sha256:` and 64 lower-case hexadecimal digits. `--confirm-drops` with `--drop-carry`, and either
+   one or a `--keep` with no LABEL, are exit 2.
+2. Under the owner lock it follows the head, as `tilism publish` does, with read tokens that this device's read key
+   signs, and takes what any run of any command takes then. A head that lacks this device's admin key is the `new-key`
+   stop. A head whose `admin_threshold` is above 1 is the `threshold` stop, because this form has no wait for more
+   admin keys. The terminal's form keeps such a change for them, as `publish --json`'s `co-signers` wait does, so that
+   stop's way on is the terminal's `tilism key revoke LABEL` on the Mac. While the state holds no removal's record
+   (rule 5), a pair of an earlier change that `publish --json`'s step 4 can't send, because it waits for more of the
+   head's admin keys or another admin key signed it (`co-signers`), or because the service refused it for good
+   (`status --json`'s `kept_change` with `refused` `"final"`), is the `kept-change` stop (rule 6), before the run
+   builds or signs anything, so the removal never waits on a pair that it can't send.
+
+After step 2, the run's phases, its reruns and what it posts and uploads follow the removal phase table of D2 in
+the recovery design, which the build of this form (P4g) builds. Their contract text
+follows in a later change to this file, before P4g's build merges. The rules below say what the document shows at each
+end and what the app does there.
+
+The document of a run with no LABEL on the device `phone`, whose head holds the admin keys `phone`, `mac` and `ipad`, each
+with a read key, and 2 recovery keys:
+
+```
+{
+  "v": 1,
+  "candidates": [
+    {"label": "mac", "fingerprint": "SHA256:aBjoQVgYpvDotFmrBMh2yYwfQItikhlVj1SWpUIaXrs", "kind": "se", "read_fingerprint": "SHA256:9TVAGAV8pMvfSP6GRl7nL1CiE/CFzAQmr3r3aMP5N1Q", "added": 1, "signers": ["mac"], "keep": true},
+    {"label": "ipad", "fingerprint": "SHA256:DG0wR7gxwMyGBsH2+Jg0xHAyM546MaLWtf83N4mzW+k", "kind": "se", "read_fingerprint": "SHA256:s1zZDKMXu6OTzeutbI4VPrXT3+G07xw2bS+GNVqhbm0", "added": 6, "signers": ["mac"], "keep": true}
+  ],
+  "chain_reached": null,
+  "drops": null,
+  "posted_to": [],
+  "refused": [],
+  "revouch_refused": [],
+  "restore": [],
+  "threshold": null,
+  "stop": null,
+  "started": false,
+  "waiting_for": ["lost-device"]
+}
+```
+
+The document of a run of `mac` with `--drop-carry` and no `--keep`, so that `ipad` is dropped, on a head whose servers
+`db1` and `web1` have host key documents that only `mac` signed, of which this device kept the one of `db1`, and whose
+full description passes 16,777,216 bytes:
+
+```
+{
+  "v": 1,
+  "candidates": [],
+  "chain_reached": null,
+  "drops": {
+    "policy": "sha256:101bfc496e2fc0dd92cb91b00b6f0a84ddc8574f28a7d379b9ae3f7bbed0ee34",
+    "records": [],
+    "lines": [
+      "120000 revocations that only SHA256:aBjoQVgYpvDotFmrBMh2yYwfQItikhlVj1SWpUIaXrs signed stop when this takes effect, giving back access to 40 principals, certificates or keys on 2 servers",
+      "This revokes the admin key \"mac\" and publishes a policy without it.",
+      "It also drops the admin key \"ipad\", a device that you did not keep, and the read keys of both devices.",
+      "120000 records that SHA256:aBjoQVgYpvDotFmrBMh2yYwfQItikhlVj1SWpUIaXrs signed are not listed, and 3 of their retires stop acting when this takes effect",
+      "The revocations that lapse stop on each server once it takes the policy without the key."
+    ],
+    "devices": [{"label": "ipad", "kind": "se"}],
+    "keys": [
+      {"field": "admin_keys", "label": "mac", "fingerprint": "SHA256:aBjoQVgYpvDotFmrBMh2yYwfQItikhlVj1SWpUIaXrs"},
+      {"field": "admin_keys", "label": "ipad", "fingerprint": "SHA256:DG0wR7gxwMyGBsH2+Jg0xHAyM546MaLWtf83N4mzW+k"},
+      {"field": "read_keys", "label": "mac", "fingerprint": "SHA256:9TVAGAV8pMvfSP6GRl7nL1CiE/CFzAQmr3r3aMP5N1Q"},
+      {"field": "read_keys", "label": "ipad", "fingerprint": "SHA256:s1zZDKMXu6OTzeutbI4VPrXT3+G07xw2bS+GNVqhbm0"}
+    ],
+    "kept_break_glass": [
+      {"field": "break_glass", "fingerprint": "SHA256:d3fgcxgipOMG6Nh1eLmo1arXU70kah0xBgRnRrEw0nA"}
+    ],
+    "agents": [],
+    "revouched": [{"server": "db1", "added": "2026-10-12T09:30:00Z", "listed_after_base": null, "uploaded_here": false}],
+    "not_revouched": ["web1"],
+    "carried": [],
+    "regains": [],
+    "loses_again": [],
+    "short": true
+  },
+  "posted_to": [],
+  "refused": [],
+  "revouch_refused": [],
+  "restore": [],
+  "threshold": null,
+  "stop": null,
+  "started": false,
+  "waiting_for": ["drops"]
+}
+```
+
+The document of the same removal once it landed, from a run of `mac` with the `--confirm-drops` of that document's
+`policy` in place of `--drop-carry`:
+
+```
+{
+  "v": 1,
+  "candidates": [],
+  "chain_reached": null,
+  "drops": null,
+  "posted_to": ["db1", "web1"],
+  "refused": [],
+  "revouch_refused": [],
+  "restore": [
+    {"id": "servers", "name": "web1"},
+    {"id": "devices", "name": "ipad"}
+  ],
+  "threshold": null,
+  "stop": null,
+  "started": false,
+  "waiting_for": []
+}
+```
+
+The document of a run of `mac` with `--keep ipad`, whose lost key's records revoke `deploy-bot` on `db1`, which the
+drops carry, after an earlier yes sent a publish that met a moved head, so that this rerun built the drops on the new
+head, and the moved head cleared the removal (rule 6):
+
+```
+{
+  "v": 1,
+  "candidates": [],
+  "chain_reached": null,
+  "drops": {
+    "policy": "sha256:53d726bbe422acf1184090d0ed6111b7112a2552377bbe9310445f3b62147c03",
+    "records": ["sha256:e035be77cb285716a4b3fd0889b1fb8c6a0ebeac1ee46ab5f8f52be0820cb80c"],
+    "lines": [
+      "This revokes the admin key \"mac\" and publishes a policy without it.",
+      "It also drops the read key of that device, which stops reading once the policy without it is the head.",
+      "Your records sign again the revocations of deploy-bot on db1, so they stay in force.",
+      "The admin threshold stays at 1."
+    ],
+    "devices": [],
+    "keys": [
+      {"field": "admin_keys", "label": "mac", "fingerprint": "SHA256:aBjoQVgYpvDotFmrBMh2yYwfQItikhlVj1SWpUIaXrs"},
+      {"field": "read_keys", "label": "mac", "fingerprint": "SHA256:9TVAGAV8pMvfSP6GRl7nL1CiE/CFzAQmr3r3aMP5N1Q"}
+    ],
+    "kept_break_glass": [
+      {"field": "break_glass", "fingerprint": "SHA256:d3fgcxgipOMG6Nh1eLmo1arXU70kah0xBgRnRrEw0nA"}
+    ],
+    "agents": [],
+    "revouched": [{"server": "db1", "added": "2026-10-12T09:30:00Z", "listed_after_base": null, "uploaded_here": false}],
+    "not_revouched": ["web1"],
+    "carried": [{"who": "deploy-bot", "servers": ["db1"]}],
+    "regains": [],
+    "loses_again": [],
+    "short": false
+  },
+  "posted_to": [],
+  "refused": [],
+  "revouch_refused": [],
+  "restore": [],
+  "threshold": null,
+  "stop": null,
+  "started": false,
+  "waiting_for": ["drops"]
+}
+```
+
+The rules, each of which holds for version 1:
+
+1. `v` is 1, any change to a key, a type or a meaning of version 1 is version 2, and a reader refuses a `v` that it doesn't know.
+2. Every key is always present, every list is `[]` when empty, `drops` is null unless `waiting_for` holds `drops`,
+   `chain_reached`, `threshold` and `stop` are null unless rules 3 and 6 set them, and `started` is a JSON boolean.
+3. `candidates` are as in `init --recover --json` (its rule 4) at the `lost-device` wait and the `choice-stale` stop,
+   and `[]` at every other end. They are the devices that could be lost: the head's admin keys, other than this
+   device's own and the recovery keys, that a read key of the head names as its device, as in step 6 of `init
+   --recover --json`. A run with no LABEL, while this device holds no drops or removal to go on with, ends at the
+   `lost-device` wait. A LABEL that is not 1 of them, or a `--keep` that is not 1 whose `keep` is true, is the
+   `choice-stale` stop, whose `candidates` are the head's, so the app asks again. `chain_reached` is as in its rule 11
+   at those 2 ends and at the `drops` wait, and null at every other end. It is set from the build of this form (P4g), which builds the clause's step 1 that finds the
+   base, `chain_reached`'s fallback included, as 1 function that the "What is kept" rule (P5c) reuses for the drops.
+   Until P5c the base decides only the re-vouch (that form's rule 13), so while `chain_reached` is set the app says
+   beside the drops' lines that the account's history could not be read back far enough to re-vouch the servers that
+   other devices added, and from P5c it shows rule 11's notice. At the wait the app asks which device was lost and
+   passes it as LABEL, and then shows the keep list over the other candidates as that form's rule 11 says, and passes
+   the ticked ones in `--keep`. LABEL is the choice, so from P5c's build (rule 4) a run with LABEL and no `--keep`
+   keeps no other device, and this form needs no `--keep-none`.
+4. `drops` is the object of `init --recover --json`'s rules 5, 13 and 14, less `posted`. The drops drop every key of
+   the head that the clause "What is kept" of spec/signer.md's "`sign-recovery-publish`" does not keep, with LABEL's
+   admin key as the lost key: the keys of the base less any later version's drop of them, this device's admin key and
+   read key, and the admin key and read key of each device that `--keep` names, and the clause's step 1 decides the
+   base as `init --recover --json`'s rule 11 says, `chain_reached` included. A role that the drops empty takes with it
+   every setting and line that is not valid without it. The drops carry the lost keys' records by
+   spec/revocation.md's "What the owner's tool does", through the owner records that sign again what the owner keeps
+   of them, and re-sign each host key document that this device kept and that only dropped keys signed, other than the
+   servers that `not_revouched` names, as a `tlmaccess-host-key` document with the same `key` and a newer `ts`. The
+   helper signs those owner records and host key documents with the policy, under the 1 approval of `sign-publish`
+   (spec/signer.md, "The dropped keys' records" and "Host-key pairs"), so the removal is that 1 approval. Its
+   `records` are the IDs of those owner records, in the head's order, and they are `[]` when the drops carry nothing,
+   as with `--drop-carry`, which builds the drops with no carry as step 8 of `init --recover --json` says, because the
+   run builds no other record. It builds no owner record that revokes LABEL's admin key. Until the build of this form
+   (P4g), `tilism key revoke LABEL` signs one with this device's admin key, revoking LABEL's admin key and each admin
+   key and agent that its review drops, and posts it before its publish (internal/client/publish/keyrevoke.go,
+   `revokeKey`). From that build neither form builds it, because no recovery key signs it, so it falls short of
+   spec/revocation.md's "Cutting an admin key by record", and hosts skip its admin entries while a key is an admin key
+   ("The owner exception"), so dropping it loses nothing. `revouched` are the servers whose host key document the
+   drops re-sign, as that form's rule 13 says. A server that refuses the policy without the dropped keys still lets
+   them in until it takes a document that drops them, which `status --json`'s `restore` names in its `servers` item.
+   Until the build of the keep choice (P4j), `--keep` is exit 2. Until the build of the "What is kept" rule (P5c), the
+   drops are those of `init --recover --json`'s step 8 before that build, with LABEL as the 1 lost device, so every
+   other candidate stays, whatever `--keep` says, and P4j is built with P5c or before it. An untick changes nothing
+   until P5c, so the apps show the keep list from P5c's build on and pass no `--keep` before it.
+5. `posted_to` and `refused` are as in `publish --json` (its rule 5), for the removal's publish, and `[]` before it.
+   `revouch_refused` are the servers whose re-signed host key document the coordinator refused as not newer, which
+   leaves the server out as spec/hostreport.md's rule 14 of "The rules of the host key document" says, in the order
+   of their names, and `[]` before the upload, and the app says of them what it says of `not_revouched`. `restore` is
+   `[]` unless the exit is 0, and then it is `status --json`'s `restore` (its rule 15) as this run computed it once the
+   chain held the recorded policy, after the write that ends the removal. From the build of status's checklist (P4f),
+   that write records the dismissal of the `devices` item of LABEL, as `tilism restore dismiss devices LABEL` records
+   one, because the chain doesn't say which device the owner lost. So the app shows the done screen's "Set up N
+   things again…" from it and then follows `status --json`. `started` is true while this device's state holds the
+   removal's record, which is LABEL, the fingerprint of LABEL's admin key in the head that the drops were built on,
+   the `--keep` labels and the drops' `--drop-carry` choice, and which the run writes once the helper has signed the
+   pair and before it sends the publish, so from D2's signed phase on, and false otherwise. So it is false at exit 0,
+   at `head-moved`, `lost-held` and `refused`, and at the `drops` wait after the run lets the pair go, which clear it
+   (D2). While it is true, the app says beside the words of every stop and wait that removing the lost device has
+   started and can't be stopped, because a `change cancel` of the removal's pair doesn't end it.
+6. `waiting_for` holds at most 1 value, `lost-device`, `drops` or `head-moved`, and a reader treats a value that it
+   doesn't know as still waiting. At `drops` the app shows the drops (rule 4), and the owner's yes is a rerun with the
+   same LABEL and `--keep` and with `--confirm-drops` set to `drops`'s `policy`. A yes whose head is no longer the one
+   that the drops were built on, whose LABEL or `--keep` differ, whose HASH is not the recorded policy's or whose
+   policy's `expires` has passed on this device's clock ends at `drops` again with new drops, so that no yes signs
+   bytes other than those that the owner saw, and the app shows them again. A no is the app not running the command
+   again. `head-moved` is a head that moved before the coordinator took the pair, so that the pair can never land, as
+   in `publish --json` (its step 6). Nothing landed, the run cleared the removal, and the rerun with the same LABEL and
+   `--keep` builds new drops on the new head and ends at `drops`, so the owner reads them again. A moved head, a
+   refusal and `lost-held` clear the record with its `--drop-carry` choice, so their rerun carries nothing only with
+   `--drop-carry` again. `stop` is 1 id on exit 1 and null at every other end. At `declined`, the owner's no at the
+   helper's approval, the recorded drops stay for the next yes. At `refused`, a definite refusal on a head that did
+   not move, nothing landed and the keys that the drops drop still sign on the account, so the run cleared the
+   removal, and the app's way on is the removal again from its first question. This form's stops are
+   `service`, `refused`, `declined`, `new-key`, `threshold`, `carry`, `choice-stale`, `lost-held`, `removal-held`,
+   `kept-change` and `other`, and a reader shows any other id as `init --recover --json`'s rule 12 says. Each but
+   `lost-held`, `removal-held` and `kept-change` is an id of that rule, with the same words, which name this app's own
+   device where they name the Mac. At `threshold`, `threshold` is the head's `admin_threshold`, and the app says
+   "This account needs N approvals for every change, so a device can't be removed here.", with the way on of step 2.
+   This form's own words are these.
+   1. `lost-held`: the head still holds the lost key after the publish (D2). "Your lost device isn't removed
+      yet. Try again, and review the change again.", and the way on is the rerun with the same flags, which ends at
+      `drops` with new drops.
+   2. `removal-held`: the state holds the record of a removal of another LABEL than this run's (D2). "Removing
+      another device has started on this device and isn't finished. Finish it first.", and the way on is to finish the
+      held removal: the app reruns this form with the LABEL and `--keep` labels that `status --json`'s `removing`
+      names (its rule 15), in place of the ones that stopped.
+   3. `kept-change`: this device keeps a signed pair of an earlier change that no publish can send (step 2). "An
+      earlier change is waiting. Cancel it first.", and the way on is `tilism change cancel ID` (its section) with the
+      `kept_change.id` of `status --json`, and then this form again. When that `kept_change`'s `refused` is
+      `"final"`, the app says in place of these words and this way on what status's rule 11 says at `"final"`, so
+      the way out is another device or recovery onto a new device key, because the pair that stays kept then is one
+      whose helper keeps a baseline or that another key signed too, and a rerun after its cancel can be refused again.
+7. Exit 0 is a removal whose verified chain holds its recorded policy once the run has sent all that the removal posts
+   and uploads, exit 3 is a wait of rule 6, and exit 1 is a stop, and each prints the document. Exit 2 is a flag that
+   breaks its rule (step 1), or `--drop-carry` while the state holds the removal's record (rule 5), because the helper
+   has signed the pair already. Exit 75 and 77 are as for `pending --json`. Exit 2, 75 and 77 each print nothing on
+   stdout and 1 `tilism:` line on stderr. The `tilism:` line of a
+   stop stays on stderr beside the document. A rerun with the same flags goes on from where a run ended. A rerun with
+   LABEL after exit 0 is the `choice-stale` stop, because the head no longer holds LABEL and the state no longer holds
+   its drops, so at that stop the app reads `status --json` first, and a `devices` there that lacks LABEL, with
+   `removing` null, is a removal that landed, as `key remove --json`'s rule 6 sends the app to `key list --json`.
+   While the state holds the record, a rerun meets `choice-stale` only once it has let the pair go and cleared the
+   record (D2).
+8. It never holds a passphrase, a private key or a token. `drops` holds hashes and the description's lines, and no byte
+   of the policy or the records.
+9. The examples in this section are what the build of this form prints, and that build's test compares each to what
+   `key revoke --json` prints, with the fences that its test reads.
+
 ## `tilism change cancel ID`
 
 This drops the change that this device keeps and that the service does not hold, for a program such as the tilism app,
@@ -889,8 +1170,9 @@ This is what `tilism status` decides of the owner's servers, for a program that 
 the same judgement as the human lines (`Publisher.Status` in internal/client/publish), so the 2 forms can't differ on it. It
 reads every host's report through the verifier and the read key, and nothing in it comes from a document that failed its check.
 It is never what a decision is made from, except that the start-over of rule 14 reads from it whether the service holds
-a policy for the account. `tilism status [HOST...]` names the servers to show, and shows every server of the head when
-it names none.
+a policy for the account, and that the app offers to finish a recovery or a removal and to set things up again from rule
+15, each of which runs a command that holds its own checks. `tilism status [HOST...]` names the servers to show, and shows
+every server of the head when it names none.
 
 The full document, from a device whose head is version 13, with a server that is behind and carries a finding of the host's, a
 server that has made no report, and a server that is current and carries information:
@@ -1014,7 +1296,9 @@ The rules, each of which holds for version 1:
 9. Exit 0 prints the document whatever the servers' states are, unlike the human command's exit 3 for anything that
    needs a look. A device that isn't a complete owner setup (the owner mode is not finished, or its account or its
    recovery keys are missing) exits 0 with `"set_up": false`, `policy` null and every list empty, as `key list --json`
-   does, and reads nothing from the service. Exit 75 and 77 are as for `pending --json`. A device with no stored
+   does, and reads nothing from the service. From the build of rule 15 (P4f), such a device whose owner mode a recovery
+   started and has not finished also has `recovery` set, from its state alone, so that the app finds the unfinished
+   recovery there. Exit 75 and 77 are as for `pending --json`. A device with no stored
    head exits as rule 13 says. A head that has lapsed is exit 3, as the human command exits for it, with its republish
    advice in 1 `tilism:` line on stderr. Until the build of rule 12 it prints nothing on stdout,
    because a document judged against a lapsed head would show ticks that nothing can vouch for, and from that build it
@@ -1109,6 +1393,154 @@ The rules, each of which holds for version 1:
     `tilism publish` records the version 1 that landed (`publish --json`, step 2), but the helper has forgotten it, so
     `follow` can't bring the helper onto that chain, and the way out is recovery onto a new device key. The app
     reads this document after `tilism change cancel` and after a relaunch alike, so 1 rule covers both.
+15. From the build of status's checklist (P4f), the document has 3 more keys, `recovery`, `removing` and `restore`, in
+    version 1 for the reason that rule 11 gives, and the `json` examples gain them in that build, as null, null and
+    `[]`. Each is always present.
+    1. `recovery` is null unless this device's owner mode was started by a recovery (`tilism init --recover`, in
+       either form) that is not done, and then it is `{"unfinished": true, "posted": P, "form": F}`, read from this
+       device's state alone with no call, so it is set on a device whose `set_up` is false too (rule 9). `unfinished`
+       is true whenever `recovery` is set. P is the `posted` of `init --recover --json` (its rule 5), a JSON boolean
+       that is true while the state holds the IDs of posted records. F is `app` for a recovery that `init --recover
+       --json` started and `terminal` for one that the terminal's `tilism init --recover --key FILE` started, whose
+       state the app's form refuses (that section, rule 7), and a reader treats an F that it doesn't know as
+       `terminal`. At `app` the app offers to finish recovering, which runs the recovery's form again with the FILE
+       and flags that it saved. At `terminal` the Mac app says that a recovery started in Terminal isn't finished and
+       that the way on is to run `tilism init --recover --key FILE` there again, and the iPhone app, whose state only
+       the app's form writes, never reads it. At P true the app says what that form's rule 6 says of posted records.
+    2. `removing` is null unless this device's state holds the record of a removal by `tilism key revoke` (that
+       section, rule 5), and then it is `{"label": LABEL, "keep": K}`, where K are the record's `--keep` labels, in
+       the order that the run took them, each a plain JSON string. It stays set after the pair lands and the follow
+       drops the marks, until that form's exit 0, a moved head, a refusal or a let go of its pair clears the record (its
+       rules 5 to 7, and D2), so a removal whose pair landed and whose uploads did not finish is still offered. It is
+       null while `set_up` is false. The app offers to finish removing, which runs `key revoke LABEL --keep K...
+       --json` again with each label of K (that section), so the rerun goes on with the recorded choice and never
+       judges another.
+    3. `restore` is the checklist of what a removal, a recovery or a recovery key's replace took away, in items
+       `{"id", "name"}`. It is the union of the items of every version of the verified chain that removed an admin
+       key, each held to its clearing test against the head, so an item goes once its test holds, and less the items
+       that this device dismissed (`tilism restore dismiss`, its section). Nothing stores the list, so every device of
+       the account computes the same list but for its own dismissals and the `servers` clears that it recorded (item
+       1), over the versions that it verified, which on a
+       device whose chain starts above version 1, as after a recovery that set `chain_reached`, are the versions from
+       its oldest one on. It is `[]` while `set_up` is false. The items come
+       in the order of the ids below, and by name within an id. A reader shows an item whose `id` it doesn't know as 1
+       thing to set up again that this app can't name.
+       1. `servers`: `name` is a server of the head that the policy of a device's removal lists, where a device's
+          removal is a version that dropped an admin key together with its read key, as the `devices` item tests it,
+          or that dropped a recovery key, as a recovery key's replace does, so a move's `key remove` with nothing lost
+          raises none, and a server that the account added after that
+          version is in no item of it. The item stands from that version until this device sees the server's `state`
+          (rule 4) be `current` or `needs-look` at a head of that version or a later one. Status then records, in this
+          device's state as `tilism restore dismiss` records a dismissal, the head's version for that server, and the
+          item stays cleared for every removal at or below that version, so a server that lags behind a later publish,
+          is `unreadable` for a moment or is `stale` raises nothing again until a later removal. The test compares
+          only the policy versions of 1 chain, and no grants version, because grants versions count per server. A
+          server whose report names a refused document in `rejected` (rule 6) reads "db1 turned down the change, so it
+          may still let your lost Mac in, and it won't let a new device in.", and its way on is to reinstall the host
+          and run `tilism host remove NAME` and then `tilism host add NAME`. Every other server reads "tilism can't
+          confirm that db1 took the change. Until it does, it may still let your lost Mac in.", and its way on is the
+          one that the app gives for its `state` in the server list. For a version that dropped only a recovery key,
+          both read "may still trust your old recovery key" in place of "may still let your lost Mac in".
+       2. `devices`: `name` is the label of an admin key, other than a recovery key, that 1 of those versions dropped
+          together with the read key whose `device` was that label, and it clears once the head holds that label
+          again. A move's old key that `tilism key remove` drops names none, because the move gave its read key to the
+          new key first. No version records which device the owner marked lost, so the chain alone gives the lost
+          device an item too. The device that lands a removal or a recovery dismisses the lost devices' items itself,
+          in the write that ends it (`key revoke --json`, rule 5, and `init --recover --json`, rule 16), so on that
+          device the items are the other devices that the change took. "Your
+          iPad was removed from your account. Join it again if it's yours.", and the way on is `tilism device add
+          --json` (its section).
+       3. `agents`: `name` is the name of an agent or the ID of a delegation that a removal took, and it clears once
+          the head holds that name again. "ci-runner was removed. Invite it again if it's yours.", and the way on is
+          `tilism agent add`.
+       4. `ca`: `name` is null, and the item is there while a removal took the routine CA and the head names no
+          `routine_ca`. "Routine access is off until you set up the service that signs your agents in again.", and the
+          way on is `tilism publish` and then `tilism ca host SERVER`, which sets the operator for its CA.
+       5. `break-glass`: `name` is null, and the item is there while a removal took the last break-glass key and the
+          head holds none. "Add a break-glass key again.", and the way on is to make a key with `ssh-keygen`, add its
+          line under `break_glass` in `policy.yaml` and run `tilism publish`. No form of this document records the
+          owner's answer that a lost device was taken, so status prints no item for a break-glass key that the head
+          kept, and the app shows that warning at the removal from `drops.kept_break_glass` (`init --recover --json`,
+          rule 13).
+       6. `review`: `name` is null, and the item is there from the build of `tilism key review --json` (P5b) while that
+          form names an open record of the review after a drop. "Your lost Mac changed some access before you removed
+          it. Review it.", and the way on is `tilism key review`.
+
+       The app shows "Set up N things again…" with N the count of items, the words of each with its way on, which on
+       the Mac includes the Terminal steps and on the iPhone says that the step needs a Mac, and "Don't need it",
+       which runs `tilism restore dismiss ID NAME` on this device.
+
+The document from the device `phone` once its removal of the lost `mac` has landed, which also took the device `ipad`
+and the agent `backup`, while the server `db1` is behind, from the build of rule 15:
+
+```
+{
+  "v": 1,
+  "set_up": true,
+  "account": {
+    "tenant": "123e4567-e89b-42d3-a456-426614174000",
+    "service": "https://coordinator.example.com:8443",
+    "pin": "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+  },
+  "checked_at": "2027-01-15T08:00:00Z",
+  "policy": {"version": 14, "hash": "sha256:8cd308efdada4ef57b54737956bcf0e17b3ae983ff6b57ed3fd4a6501db80d88"},
+  "devices": [
+    {"label": "phone", "fingerprint": "SHA256:mdW5ANCr4nE91OeGshvvpZAxcd7GrGSX2Y1JgmZxKJI"}
+  ],
+  "servers": [
+    {
+      "name": "db1", "tags": [], "host_key": "SHA256:NcKPfqzVsQqfON4VscEDYyaPCHL8jrqeX7RgV06KS8E", "pin": "first-use",
+      "state": "behind", "expected_version": 14,
+      "report": {"reported_at": "2027-01-15T07:58:00Z", "applied_version": 13},
+      "looks": [], "info": []
+    }
+  ],
+  "kept_change": null,
+  "waiting_for": [],
+  "retry": null,
+  "recovery": null,
+  "removing": null,
+  "restore": [
+    {"id": "servers", "name": "db1"},
+    {"id": "devices", "name": "ipad"},
+    {"id": "agents", "name": "backup"}
+  ]
+}
+```
+
+The document of a device whose owner mode a recovery started, while the recovery's posted records may be in force:
+
+```
+{
+  "v": 1,
+  "set_up": false,
+  "account": null,
+  "checked_at": "2027-01-15T08:00:00Z",
+  "policy": null, "devices": [], "servers": [], "kept_change": null, "waiting_for": [], "retry": null,
+  "recovery": {"unfinished": true, "posted": true, "form": "app"}, "removing": null, "restore": []
+}
+```
+
+## `tilism restore dismiss ID [NAME]`
+
+This is the owner's "Don't need it" for 1 item of the checklist that `status --json` prints in `restore` (its rule 15),
+from the build of that checklist (P4f), for a program such as the tilism app, which takes ID and NAME from the item. It
+records on this device that the owner needs no step for that item, so this device's `restore` leaves it out from then on,
+and every other device still shows it, because each device's dismissals are its own. It has no `--json` form, because it
+has no document to print, and a call from the iPhone app (`TilismCall`) runs it. It needs no network and no key.
+
+1. Exit 0 is an item that is dismissed, and so is an item that this device dismissed already, so a rerun is harmless.
+   Its line on stdout is for a terminal, and the app ignores it.
+2. Exit 2 is a form that breaks its rule: an ID that is not 1 of the 6 ids of `restore`, a NAME given for an item whose
+   `name` is null or missing for one whose `name` is set, a NAME that is not a server name, label, agent name or
+   delegation ID by spec/policydoc.md's "Grammars", or a flag such as `--json`.
+3. Exit 75 is as for `pending --json`: another tilism command holds the lock, nothing was done, and the app tries again.
+4. Any other exit prints nothing on stdout and 1 `tilism:` line on stderr, and nothing was recorded, as for a device
+   with no owner setup or a state that can't be written, and the app reads `status --json` again.
+5. It holds ID and NAME to their forms and checks no head, which is why it needs no network. It records the dismissal
+   with the version of the head that this device holds, and the dismissal hides only what the versions up to that one
+   took, so a later version that takes the same thing again shows it again. An item that clears its test is gone from
+   `restore` whether it was dismissed or not.
 
 ## `tilism init owner --signer-cmd CMD --read-signer-cmd CMD2 --label LABEL --pub FILE --recovery-pub FILE --recovery-pub FILE --json`
 
@@ -1163,7 +1595,8 @@ needs both. Its form is `tilism init owner --signer-cmd CMD --read-signer-cmd CM
 NEW1 --recovery-pub NEW2 --replace-recovery-keys --json`, with the owner key and LABEL that the state holds. It reruns the
 key step, so it takes `--read-signer-cmd` by the key step's rule. The run holds NEW1 and NEW2 to what the key step holds the
 recovery keys to before it changes anything: each pair to the check that `tilism init --recover` reads a recovery key file
-with, and it refuses 2 of the 3 keys that are 1 key and a new key that is this device's read key. It then records NEW1 and
+with, and it refuses 2 of the 3 keys that are 1 key and a new key that is this device's read key or another key that the
+state holds. It then records NEW1 and
 NEW2 as `recovery-1` and `recovery-2` of kind `recovery`, each with the absolute path of its private file, in place of the
 pair that the state held, in 1 write of state.json, and prints the document with the new pair in `anchor_flags` at exit 3.
 It runs no helper, so it asks neither CMD nor CMD2 for `pub`: the owner key and the read key stay pinned to the lines that
@@ -1176,16 +1609,23 @@ key step's flags, the swap's included, at exit 2 with 1 `tilism:` line that says
 owner. So a swap is refused once the state records an account, because the account's anchor names the pair that the state
 holds, and a run that stopped between recording the account and marking the setup done prints the key step's document
 with the account in `recovery` at exit 3, and refuses another pair with the key step's line for other recovery keys. The
-swap is refused on a device with no owner key too, which has no pair to replace.
+swap is refused on a device with no owner key too, which has no pair to replace, and on a state that stores a head, which
+is exit 1 with 1 `tilism:` line that says that the account is live.
 
 The `anchor_flags` that the swap prints replace the ones before it, which name the old pair. A coordinator refuses a
 tenant's first policy that lacks a recovery key of its stored anchor, and the anchor never changes (spec/proto.md, "The
 `OwnerService` service"), so a tenant that the operator already made from the old line can't take this device's first
 publish. So the app gives the operator the new line, says that a tenant made from the old one has to be made again from it,
-and imports the token of the tenant made from the new line. The document of the swap, with the recovery keys of the files
-NEW1 and NEW2:
+and imports the token of the tenant made from the new line. The owner runs `tilism publish` in a terminal, where the app
+never sees that refusal, so the swap's write of state.json records that the swap was made, and a first publish that the
+coordinator refuses as `REFUSAL_INVALID` on a state that records it says that the tenant's anchor may name the recovery
+keys from before the swap and gives the steps to a new tenant, in the order that works, in place of the advice to reset the
+signer's baseline: `tilism change cancel` on the kept pair, the helper's `forget-first-publish` for a signer that keeps a
+baseline, `tilism init owner ... --drop-account`, which refuses while the pair is kept, the flags that `tlmaccess-coordinator
+tenant create` takes, and the import of the new tenant's token. A first publish of a state with no swap keeps that advice. The document of the swap, with the
+recovery keys of the files NEW1 and NEW2:
 
-```
+```json
 {
   "v": 1,
   "key": {
@@ -1193,7 +1633,7 @@ NEW1 and NEW2:
     "pub": "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBGLcmPpBE+o1FRjAOBZUsJY1POTc/sTtEGe999/mOLd5zhGkzJmMo4369xaCWAxxZaByW2fqoQFVbr/R12ug8iw=",
     "storage": "se"
   },
-  "anchor_flags": "--anchor-key 'ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBGLcmPpBE+o1FRjAOBZUsJY1POTc/sTtEGe999/mOLd5zhGkzJmMo4369xaCWAxxZaByW2fqoQFVbr/R12ug8iw=' --anchor-key 'ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBO0U1qK4DR5AU8bKKflWrpMMsbbt/1IvS8+WewHWwJgShLeAn6pKcVr2193+D6jUpcV9GIKAgpMfaDeRmkKDils=' --anchor-key 'ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBBDmsl8dP3iw282VGQGFHbBZJv/fBps5VJSySWHB6+bOva8Q5TI2ex7FaEa/e061FDFTGkZUCHKfiB3fs/3JKE0=' --anchor-recovery-key 'ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBO0U1qK4DR5AU8bKKflWrpMMsbbt/1IvS8+WewHWwJgShLeAn6pKcVr2193+D6jUpcV9GIKAgpMfaDeRmkKDils=' --anchor-recovery-key 'ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBBDmsl8dP3iw282VGQGFHbBZJv/fBps5VJSySWHB6+bOva8Q5TI2ex7FaEa/e061FDFTGkZUCHKfiB3fs/3JKE0=' --anchor-read-key 'ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBMfETLiFMwFb3bokO6LtnIxG9XKY0ChuE5wYDnSZbReJg/Gs6RWPRQBmalYVGlpDkXT5jpMtlaiLgFIcnQXLwvo=' --anchor-threshold 1",
+  "anchor_flags": "--anchor-key 'ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBGLcmPpBE+o1FRjAOBZUsJY1POTc/sTtEGe999/mOLd5zhGkzJmMo4369xaCWAxxZaByW2fqoQFVbr/R12ug8iw=' --anchor-key 'ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBLajIvTOwsmTOrA+gi/b8ykzueZnH3fL2u73r1NtCBUoXX4drOT2ElurhRrn6fOyZNgXZntZ4xZ2knstEqOScms=' --anchor-key 'ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBL04qhRsxtf06OSShgkV/00glQdgNU5bbnbl1OdkGipjMuyACVqlukFpxtq/CpTYUVo5tQP0hfW85PLudcZ7Y3w=' --anchor-recovery-key 'ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBLajIvTOwsmTOrA+gi/b8ykzueZnH3fL2u73r1NtCBUoXX4drOT2ElurhRrn6fOyZNgXZntZ4xZ2knstEqOScms=' --anchor-recovery-key 'ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBL04qhRsxtf06OSShgkV/00glQdgNU5bbnbl1OdkGipjMuyACVqlukFpxtq/CpTYUVo5tQP0hfW85PLudcZ7Y3w=' --anchor-read-key 'ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBMfETLiFMwFb3bokO6LtnIxG9XKY0ChuE5wYDnSZbReJg/Gs6RWPRQBmalYVGlpDkXT5jpMtlaiLgFIcnQXLwvo=' --anchor-threshold 1",
   "recovery": null,
   "waiting_for": ["account-token"]
 }
@@ -1244,7 +1684,7 @@ The rules, each of which holds for version 1:
 4. `waiting_for` holds values from `device-key`, `account-token` and `backup-key`, in that order, and a reader treats a value that it doesn't know as still waiting. `backup-key` is the 2 recovery keys, under the name that version 1 gave the backup key that they replace. This command saves them with the owner key, so its document never holds `backup-key`.
 5. Exit 3, which is a setup that waits, prints the document. Exit 75 prints nothing on stdout and the lock's `tilism:` line on stderr, and means that another tilism command holds the lock and that nothing was done, so the app tries again. Any other non-zero exit prints nothing on stdout and 1 `tilism:` line on stderr. The same key under the same label, with the same 2 recovery keys and the same read key, again is exit 3 with the same document, and any other key on the device is refused, other recovery keys and another key of CMD2 included, except that `--replace-recovery-keys` replaces the recovery keys while the state waits for the account token. Without that flag, a run with other recovery keys is refused even then, so that a stale path in the app never replaces the pair. `--read-signer-cmd` without `--signer-cmd` and `--signer-cmd` without `--read-signer-cmd`, a rerun included, are refused, and so is a `--read-signer-cmd` whose key is not the read key that the state holds, a sealed read key of an earlier setup included, so that a setup never replaces a device's read key. A CMD2 that answers the key of the owner key or of a recovery key is refused before any key signs, and so is a CMD2 whose `pub` fails, which is how a helper whose `sign` could ask the owner for anything refuses (spec/signer.md, "`pub` and the storage"). Once the account token is imported the setup is done, and the key step's flags are exit 2 (the swap, above), except with `--drop-account`. `--drop-account` is exit 3 with the document on a state that holds this owner key under LABEL and a recovery key, records no account or the one that its own account step recorded, stores no head and keeps no change, exit 1 on any other state, and exit 2 with `--replace-recovery-keys`, `--recovery-pub` or a token (the drop, above).
 6. It never holds a token, a passphrase or a private key. The read key that it holds is the public line in `anchor_flags` and never the key itself.
-7. The example in this section is real output, because a test of the CLI compares it to what `init owner --json` prints. Its `--anchor-read-key` is CMD2's `ecdsa-sha2-nistp256` line, which is the same in every run, so the test compares the whole document. The swap's example is of a build that has `--replace-recovery-keys` too, and it is fenced without `json` until the build of `--replace-recovery-keys` (#1126), whose test compares it the same way.
+7. The example in this section is real output, because a test of the CLI compares it to what `init owner --json` prints. Its `--anchor-read-key` is CMD2's `ecdsa-sha2-nistp256` line, which is the same in every run, so the test compares the whole document. The swap's example is real output too, of a state that the key step made and `--replace-recovery-keys` then changed, and a test compares it the same way.
 
 ## `tilism init owner --token-file FILE --confirm-tenant T --confirm-url U --confirm-pin P --json`
 
@@ -1304,7 +1744,7 @@ The rules, each of which holds for version 1:
 6. It never holds the token or its bytes other than these 3 fields, a passphrase or a private key.
 7. The examples in this section are real output, because a test of the CLI compares each to what `init owner --json` prints.
 
-## `tilism init --recover --key FILE --signer-cmd CMD --read-signer-cmd CMD2 --label LABEL --pub FILE --confirm-tenant T --confirm-url U --confirm-pin P [--lost LABEL] [--confirm-drops HASH] --json`
+## `tilism init --recover --key FILE --signer-cmd CMD --read-signer-cmd CMD2 --label LABEL --pub FILE --confirm-tenant T --confirm-url U --confirm-pin P [--lost LABEL] [--confirm-drops HASH | --drop-carry] --json`
 
 This is what a recovery recorded when the tilism app recovers an account onto a device whose new admin key the app holds,
 such as a Mac with its key in the Secure Enclave, for a program that shows it. `--key FILE` is 1 recovery key of the account,
@@ -1317,15 +1757,18 @@ form (the section of `init owner --signer-cmd`): tilism pins CMD2's answer to `p
 device's read tokens through it once a policy holds it, and keeps no read key file and no passphrase for it. The 3
 `--confirm-*` flags pass the account that the owner confirmed in the app, from the values kept beside the recovery key file
 (spec/recoverykey.md, "What the owner's tool hands the writer") or as typed, so the run asks no y/N and needs no terminal.
-Every flag of the heading but `--lost` and `--confirm-drops` is required, they come together, and they come with no token, no
-other mode and no `--recovery-pub`. `--json` is required because the form is the app's, and the terminal's form stays `tilism
-init --recover --key FILE` with the 3 flags. `--lost LABEL`, once for each device that the owner says is lost, answers the
-question that the terminal asks of each device (step 6), and `--confirm-drops HASH` is the owner's yes to the drops of those
-devices (step 8), which the terminal asks as a y/N.
+Every flag of the heading but `--lost`, `--confirm-drops` and `--drop-carry` is required, they come together, and they come
+with no token, no other mode and no `--recovery-pub`. `--json` is required because the form is the app's, and the terminal's
+form stays `tilism init --recover --key FILE` with the 3 flags. `--lost LABEL`, once for each device that the owner says is
+lost, answers the question that the terminal asks of each device (step 6), `--confirm-drops HASH` is the owner's yes to the
+drops of those devices (step 8), which the terminal asks as a y/N, and `--drop-carry` is the owner's 1 step that drops all
+that the drops carry (step 8). `--drop-carry` with `--confirm-drops` is exit 2, so that 1 run makes 1 choice. From the
+build of the keep choice (P4j), `--keep LABEL` and `--keep-none` (rule 11) are 2 more flags that the run does not
+require, and the heading gains them in that build.
 
 The run goes in these steps, and rule 7 alone gives each stop and each wait of them its exit.
 
-1. It holds the flags to their rules before it opens a key: LABEL to the label rule of every admin key, the file of `--pub` to 1 `ecdsa-sha2-nistp256` key line, which is what an app's signer holds, FILE and its public file to what a recovery key file's are, as the terminal's form holds them, which here refuses a security key's handle (above), and HASH to `sha256:` and 64 lower-case hexadecimal digits, before any passphrase is asked. Then, before every other step and so before every refusal of the head, it checks whether this recovery is done. It is done when the owner mode is done and the state is this form's, with the account of the 3 `--confirm-*` flags, the app's key under LABEL with the line of `--pub` and CMD2's key as this device's read key in the head that the state holds, and FILE's public file as a recovery key of that head. The run then calls CMD's `follow` with no entries, and on `recovery` at the version and hash of that head it sends the head's document as the 1 entry, so that a stop between a recovery publish that landed and the `follow` after it never leaves the helper's window for a replacement open (spec/signer.md, "`sign-recovery-publish`", `tilism`'s step 6). On that answer, on `policy` at the head and on `unknown command`, it prints the document of exit 0 again, from the state and its head, and ends, and on any other answer it goes on at step 2 as a recovery that is not done. It asks no passphrase, signs nothing and calls no service, and it holds `--lost` and `--confirm-drops` to their rules alone, because the choices that they gave were made and a recovery clears its record of them as it ends. So the same flags, `--lost` and `--confirm-drops` included, print the same document of exit 0 on every rerun, and a later loss of a device is `tilism key revoke`'s.
+1. It holds the flags to their rules before it opens a key: LABEL to the label rule of every admin key, the file of `--pub` to 1 `ecdsa-sha2-nistp256` key line, which is what an app's signer holds, FILE and its public file to what a recovery key file's are, as the terminal's form holds them, which here refuses a security key's handle (above), and HASH to `sha256:` and 64 lower-case hexadecimal digits, before any passphrase is asked. Then, before every other step and so before every refusal of the head, it checks whether this recovery is done. It is done when the owner mode is done and the state is this form's, with the account of the 3 `--confirm-*` flags, the app's key under LABEL with the line of `--pub` and CMD2's key as this device's read key in the head that the state holds, and FILE's public file as a recovery key of that head. The run then calls CMD's `follow` with no entries, and on `recovery` at the version and hash of that head it sends the head's document as the 1 entry, so that a stop between a recovery publish that landed and the `follow` after it never leaves the helper's window for a replacement open (spec/signer.md, "`sign-recovery-publish`", `tilism`'s step 6). On that answer, on `policy` at the head and on `unknown command`, it prints the document of exit 0 again, from the state and its head, and ends, and on any other answer it goes on at step 2 as a recovery that is not done. It asks no passphrase, signs nothing and calls no service, and it holds `--lost` and `--confirm-drops` to their rules alone, because the choices that they gave were made and a recovery clears its record of them as it ends. So the same flags, `--lost` and `--confirm-drops` included, print the same document of exit 0 on every rerun, and a later loss of a device is `tilism key revoke`'s. From the build of the keep choice (P4j), it holds `--keep`, `--keep-none` and `--drop-carry` to their rules alone in the same way, so the same flags with them print that document too. From the build of status (P4f), that document's `restore` is the 1 key that each rerun computes again (rule 16), and every other key stays the same.
 2. It pins the app's key to the line of `--pub` before the helper first runs, so that a helper that answers `pub` with another key is refused, and has the helper sign a key check, as the key step of `init owner --signer-cmd` does. It pins CMD2's key from its first answer to `pub`, as that step does. `storage` is what the helper declares.
 3. It opens the recovery key and has it sign a key check, which asks its passphrase (below).
 4. It follows the account from the key list that the recovery key signed to the head, as the terminal's form does, with
@@ -1351,10 +1794,14 @@ The run goes in these steps, and rule 7 alone gives each stop and each wait of t
    `--lost` ends here at the `lost-device` wait, with those devices in `candidates`. A run whose `--lost` names 1 or
    more of them, each once, records the choice in the state before anything is revoked, as the terminal records its yes.
    While the state records no choice, a `--lost` that names another label is refused as a stop of rule 7, whose test of
-   `posted` gives its exit, and not as a flag of rule 7's exit 2, because it is a check against the head. Once a choice
+   `posted` gives its exit, and not as a flag of rule 7's exit 2, because it is a check against the head. From the build
+   of the done document (P4c), that stop is `choice-stale` (rule 12), whose document holds the head's candidates, so the
+   app asks the choice again and runs with the new one rather than repeat the old. Once a choice
    is recorded, a run takes `--lost` as the paragraph on reruns below says, so the rerun with the same flags that rule 6
-   prescribes is never refused here. There is no choice that keeps every device, as in the terminal's form. A head that
-   names no device that could be lost needs no `--lost` and goes on.
+   prescribes is never refused here. Until the build of the keep choice (P4j), there is no choice that keeps
+   every device, as in the terminal's form, and from it `--keep` (rule 11) gives that choice, and `--keep-none` records a
+   choice that keeps none, the choice with no lost device included. A head that names no
+   device that could be lost needs no `--lost` and goes on.
 7. It pins each host that the head vouches for by the keys that stay, as the terminal's form does. A host that it can't pin is no failure of the run, and `tilism status --json` shows it afterwards with `pin` `none` (that section, rule 5).
 8. It publishes the drops of the lost devices and then the recovery publish by spec/signer.md's
    "`sign-recovery-publish`", whose `tilism` steps 1 to 6 and recovery record decide what the run follows, sends to CMD,
@@ -1362,24 +1809,29 @@ The run goes in these steps, and rule 7 alone gives each stop and each wait of t
    signs, and the waits. Each head that the run follows in this step is held to the 2 checks of step 4 before the
    recovery key signs anything for it.
 
-   The drops are those of `tilism`'s step 3, and they drop what the revoke of each lost device's admin key drops: that
-   admin key, every read key of the head whose device is its label, and each key that the revoke's review finds that
-   only the lost key's versions added, which are admin keys other than a recovery key of the head, read keys,
-   break-glass keys and agents, other than this device's read key. An agent leaves with each grant and each delegation
-   scope entry that names it. A delegation whose scope named an agent that leaves, and names none after that, leaves
-   with its keys, because a scope with no agents lets in every agent of the document (spec/policydoc.md, "What a
-   delegate may sign"), and a delegation whose scope named no agent before the drops stays. Any other key that only
-   those versions added stays in the drops policy (access#1410). The lines of the drops (rule 5) say so of each
+   The drops are those of `tilism`'s step 3. Until the build of the "What is kept" rule (P5c, #1410), they drop what
+   the revoke of each lost device's admin key drops, so every candidate that `--lost` doesn't name stays, and from it
+   they drop what rule 11 says. The keep choice (P4j) is built with P5c or before it and never after, so no build
+   drops another device without offering the keep choice. Before P5c no other device is dropped, so the apps show the
+   keep list from P5c's build on. The revoke drops: that admin key, every read key of the
+   head whose device is its label, and each key that the revoke's review finds that only the lost key's versions
+   added, which are admin keys other than a recovery key of the head, read keys, break-glass keys and agents, other
+   than this device's read key. An agent leaves with each grant and each delegation scope entry that names it. A
+   delegation whose scope named an agent that leaves, and names none after that, leaves with its keys, because a
+   scope with no agents lets in every agent of the document (spec/policydoc.md, "What a delegate may sign"), and a
+   delegation whose scope named no agent before the drops stays. Any other key that only those versions added stays
+   in the drops policy (access#1410). The lines of the drops (rule 5) say so of each
    recovery key that only those versions added, and that stays because no record may revoke it, and say that each
    delegation that leaves is dropped, as the terminal's confirmation does. Every lost device is counted out before the first
    review, in this form and in the terminal's, so both drop the same keys whatever the order of the devices. An admin
    key past what the head's threshold leaves room for is kept, as in the terminal's form: the review drops at most as
    many admin keys as stay above the threshold once the lost keys and the keys already being revoked are counted out.
-   The terminal asks about each key that the review finds, with yes as the default, and this form takes that default
-   with no question, so it drops every one of them. A break-glass key among them leaves `policy.yaml` too, and so does
-   an agent when the file holds it with that key, with its grants, its scope entries and the delegations that they
-   empty. With the policy it builds the records that the recovery key signs with it: the owner records that
-   sign again what the owner keeps of the lost keys' records (spec/revocation.md, "What the owner's tool does", steps 5
+   Until the build of the recovery engine, the terminal asks about each key that the review finds, with yes as the
+   default, and this form takes that default with no question, so it drops every one of them. From that build both
+   forms ask 1 yes or no on the whole drops (the engine's paragraphs below). A break-glass key among them leaves
+   `policy.yaml` too, and so does an agent when the file holds it with that key, with its grants, its scope entries
+   and the delegations that they empty. With the policy it builds the records that the recovery key signs with it:
+   the owner records that sign again what the owner keeps of the lost keys' records (spec/revocation.md, "What the owner's tool does", steps 5
    and 6), 1 record for each lost device whose review drops an agent, which revokes those agents, and the cut records of
    `tilism`'s step 3. A cut is an owner record of scope `tenant` that revokes 1 key, and there is 1 for each admin key
    and break-glass key that the drops policy drops, other than a recovery key of the head. The cuts are the records
@@ -1417,17 +1869,56 @@ The run goes in these steps, and rule 7 alone gives each stop and each wait of t
    again only the records whose IDs the test let go of.
    Those drops wait for a new yes at `drops` (rule 5).
 
+   This form takes step 4 of spec/revocation.md's "What the owner's tool does" with the terminal's default and no
+   question, so the drops carry every entry and retire that the step offers, and `--drop-carry` is the 1 step of step 4
+   that drops them all. A run with `--drop-carry` builds the drops again with no carry, after the test of the kept IDs
+   as every build runs, records them with their new lines in place of the recorded drops, and ends at the `drops` wait,
+   where `--confirm-drops` signs the drops recorded last, as it signs any drops. It reads the carry and packs none of
+   it, so no stop of the carry reaches it, and each of those stops names `--drop-carry` as the way on. Up to
+   16,777,216 bytes their lines headline each entry that lapses and give each dropped retire the lines of what it gives
+   back. Past that size they hold, as the paragraph of spec/revocation.md that begins "A description by the paragraph"
+   says, the floor's headline, the count headline, the headlines when they fit, the count of the records that are not
+   listed and of their retires that stop acting, the words of each case, and the sentences of a dropped read key or
+   narrowing key. The size is that paragraph's, which leaves out the floor's headline and those sentences. Until the
+   build of the drops document (P4h), the choice belongs to that run and the state does not record it, so a later
+   build without the flag, after the head moves or the drops expire, carries again and its lines show it. From that
+   build the state records the choice with the recorded drops, in the same write, and
+   every later build of this recovery's drops carries nothing, after a moved head or expired drops included, until the
+   recovery is done, so a `--confirm-drops` after such a rebuild signs drops whose lines still say that the carry
+   lapses, and the app passes `--drop-carry` once. A `--drop-carry` while the recovery record holds signed drops changes
+   nothing, and a `tilism:` line on stderr says so, because their signed bytes can't change. So the app offers it only
+   at the `drops` wait and at the `carry` stop (rule 12), where the record holds no signed drops. When the owner records
+   that keep the carry pass the 256 MiB of the file that keeps a change, the drops would offer none of it and every
+   carried entry would lapse unasked, so a run without `--drop-carry` stops there as rule 7 says, and its `tilism:` line
+   names that limit. That
+   stop is the owner's choice, because dropping the carry is always 1 step away, so a lost key that floods its records
+   can't stall the recovery. Below that limit, a carry past the floor of 16,777,216 bytes (spec/revocation.md, the
+   floor's paragraph) leads the lines with the floor's headline, which recommends that step. Drops that keep a carry are
+   described in full, and lines past the same 16,777,216 bytes stop the run before anything is recorded. Drops that
+   carry nothing, those of `--drop-carry` and those whose step 2 carries nothing, are described short past that size in
+   the same way, and are recorded. A run without `--drop-carry` also stops when the lost keys' records could not be
+   judged, because nothing then says that no record lapses. A run with it records drops whose lines say what those
+   records' revocations can stop doing, because the owner chose to let the whole carry lapse. From the build of the done
+   document (P4c), each of these 3 stops, the carry past 256 MiB, the lines past 16,777,216 bytes and the records that
+   could not be judged, is the `carry` stop of rule 12, which the app answers with its carry question, so its next run
+   gives `--drop-carry` in place of any `--confirm-drops`, which comes with no `--drop-carry` (step 1), and never
+   repeats the flags that stopped.
+
    The recovery publish is that of `tilism`'s step 4, which adds the app's key under LABEL and this device's read key,
    with CMD's answer to `seal-pub`, when it gives one, as the read key's `seal_key`. The run sends CMD
    `sign-recovery-publish` with its 5 chunks and nothing after them, the 4 chunks of the pair and the recovery key's
    signature over the policy as the chunk of signatures, and the helper signs the pair alone ("`sign-recovery-publish`",
    its stdin, and `tilism`'s step 5). The recovery key alone signs the recovery publish's grants documents (`tilism`'s
    step 4). The helper's 1 approval of `sign-recovery-publish`, which names every key by its label and fingerprint, the
-   recovery keys apart, and the account's tenant, is where the owner reviews the recovery publish. A helper that
-   answered `unknown command` to `follow` and to `sign-recovery-publish` signs the policy and the key list each on its
-   own through `sign --message-stdin` (`tilism`'s step 5), and the document of a recovery that is done then comes with 1
-   `tilism:` line on stderr that says that the device's key can't sign a later publish with a helper that keeps a
-   baseline.
+   recovery keys apart, and the account's tenant, is where the owner reviews the recovery publish. This form never
+   signs the pair each on its own. `tilism`'s step 5 does so for a helper that answers `unknown command` to `follow` and
+   to `sign-recovery-publish`, but tilism signs a pair alone through a helper process only under a question of its own,
+   because such a helper shows the owner nothing of a document that it signs alone, and this form has no terminal to
+   ask it on. So a helper that answers `unknown command` to `sign-recovery-publish` ends the run at a stop of rule 7,
+   before the recovery publish is published, whose `tilism:` line says that the helper can't take a recovery, and whose
+   `stop` is `helper-no-recovery` from the build of the done document (rule 12). A recovery publish signed each on its
+   own is the terminal's, with the key file or security key that it makes from the build of the recovery engine (the
+   paragraphs of that engine below), and so a document of this form never reports one.
 
    Each stop of this step says in its `tilism:` line what those steps of `tilism` tell the owner, with a new key in the
    app where they say a new key on the device.
@@ -1448,20 +1939,24 @@ So a run that ends at step 4, at step 6 or at `drops` asks twice, and the run th
 times. The run with `--confirm-drops` asks 5 times with 1 lost device and 6 times with 2, when the drops' only records
 are the cuts of the lost devices' keys, and each other record of the drops is 1 more: an owner record that signs again
 what the owner keeps of a lost key's records, a lost device's record of its agents, and the cut of a key that the review
-drops.
+drops. From the build of the "What is kept" rule (P5c), a run with no lost device whose drops take a device that the
+owner did not keep, or another key that rule 11 does not keep, has drops too, and its run with `--confirm-drops` asks
+4 times and once more for each record of the drops, as the runs above do.
 
 A run that stops goes on from where it stopped when the app runs it again with the same flags, because each step reads what
 the last one recorded. A stop before step 5 has written at most the owner mode's mark and the follower's record, which a
 rerun from the same key list keeps, and a rerun after the `label` wait of step 4 gives another `--label`. A rerun after step 5
 finds the state, holds CMD's and CMD2's `pub` to the pinned keys with no second key check, opens the recovery key again (step
 3), and goes on at step 6, which follows the head again. A run that waits for the choice prints the same document until a run
-gives `--lost`. Once the choice is recorded, a rerun asks nothing and takes a `--lost` only when it names the recorded
-devices. A run that waits at `drops` prints the same document while the head is the one that the recorded drops were built
-on, their `expires` has not passed and the test of step 8 has let go of no ID that they list, and a new one once any of
-those changes, so the app shows the owner the `lines` of the document that it read last and passes that document's
+gives `--lost`, or from the build of the keep choice `--keep` or `--keep-none`. Once the choice is recorded, a rerun asks
+nothing and takes a `--lost` only when it names the recorded devices, and from that build a `--keep` only when it names
+the recorded kept devices (rule 11). A run that waits at `drops` prints the same document while the head is the one that
+the recorded drops were built on, their `expires` has not passed and the test of step 8 has let go of no ID that they
+list, and a new one once any of those changes, so the app shows the owner the `lines` of the document that it read last and passes that document's
 `policy`. A rerun that reaches step 8 with a recovery record takes it up by `tilism`'s step 1 in spec/signer.md (step 8).
 A rerun of a recovery that is done, with the same flags, `--lost` and `--confirm-drops` included, prints the document of
 exit 0 again by the done check of step 1, which comes before the refusals of steps 4 and 6, and signs and sends nothing.
+From the build of the keep choice the same holds with `--keep`, `--keep-none` and `--drop-carry` among the flags (step 1).
 
 The document, from a run with no `--lost` on a device that recovers the account whose head holds the admin keys `mac` and
 `phone`, each with a read key, and 2 recovery keys:
@@ -1592,12 +2087,273 @@ The document of the same recovery when it is done, after a run with `--lost mac`
 }
 ```
 
+From the build of the recovery engine (#1114), this form and the terminal's `tilism init --recover --key FILE` are 1
+recovery that differs only in how it asks the owner and in what signs for the device, and `tilism key revoke` takes the
+same drops, carry and re-vouch. Each asks 1 yes or no on the whole drops, after the same lines. This form's yes is
+`--confirm-drops`, and its no is the app not running the command again, which keeps the recorded choice and leaves the
+run at the `drops` wait. The terminal's yes and no are 1 y/N, and its no clears the recorded choice, so that its rerun
+asks again which devices were lost.
+
+The terminal's form makes the device's new admin key as `tilism init owner` makes one, a key file or a security
+key. Neither is a helper process that answers `follow`, so each signs the recovery publish's policy and key list each on
+its own (spec/signer.md, "`sign-recovery-publish`", `tilism`'s step 5). It records the key under its label as a key that
+waits for the next publish, as step 5 records the app's key, and holds that label to the head's admin labels as step 4
+does. It copies no file of the recovery key, so it signs every run from FILE, as this form does, and a machine that it
+recovered is lost as any other device is. It goes on past a head whose `expires` has passed, as this form does. It asks,
+in this order, the passphrase of FILE, "Is that your account?", the questions of its new admin key as `tilism init owner`
+asks them (a key file or a security key, then the key file's new passphrase twice or the security key's touch), a y/N
+for each device of step 6 on whether it was lost, and then, of each device that is not marked lost, whether to keep it,
+as a yes or no with no default. When the owner marks no device lost, that last question is "Keep every device?", asked
+once, and its no asks of each device in turn. Then it prints the drops' lines and asks the 1 y/N. From the build of the
+keep choice (P4j), the terminal's form takes `--keep LABEL` too, repeatable and held to rule 11's rules, and a run with
+any `--keep` asks no keep question: it keeps the devices that `--keep` names and, from the build of the "What is kept"
+rule (P5c), no other. Until that build every device that the owner did not mark lost stays whatever the keep answers
+say (step 8), and the keep question comes with P4j, which is built with P5c or before it. `tilism key revoke LABEL`
+asks the same keep question of each device other than LABEL, with no default, and its `--json` form, which is the
+iPhone's call form (its section), prints its drops as the `drops` of rule 13, whose `records` are the carry's owner
+records alone, and `[]` when the drops carry nothing (that section, rule 4).
+
+The document of the recovery of the first example, once every piece of rule 10 is built:
+
+```
+{
+  "v": 1,
+  "key": {
+    "label": "mac-2",
+    "pub": "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBGLcmPpBE+o1FRjAOBZUsJY1POTc/sTtEGe999/mOLd5zhGkzJmMo4369xaCWAxxZaByW2fqoQFVbr/R12ug8iw=",
+    "storage": "se"
+  },
+  "account": {
+    "tenant": "123e4567-e89b-42d3-a456-426614174000",
+    "url": "https://coordinator.example.com:8443",
+    "pin": "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+  },
+  "candidates": [
+    {"label": "mac", "fingerprint": "SHA256:aBjoQVgYpvDotFmrBMh2yYwfQItikhlVj1SWpUIaXrs", "kind": "se", "read_fingerprint": "SHA256:9TVAGAV8pMvfSP6GRl7nL1CiE/CFzAQmr3r3aMP5N1Q", "added": 1, "signers": ["mac"], "keep": true},
+    {"label": "phone", "fingerprint": "SHA256:mdW5ANCr4nE91OeGshvvpZAxcd7GrGSX2Y1JgmZxKJI", "kind": "se", "read_fingerprint": "SHA256:Q3dLx0r1m9cZp7Vb2eN4kT8sWj6yH5gU1oA0fR7iKqE", "added": 4, "signers": ["mac"], "keep": true}
+  ],
+  "labels_taken": [],
+  "chain_reached": null,
+  "drops": null,
+  "posted": false,
+  "cut_refused": [],
+  "restore": [],
+  "threshold": null,
+  "stop": null,
+  "waiting_for": ["lost-device"]
+}
+```
+
+The document of the same recovery from a run with `--lost mac` and `--keep phone`, on a head whose server `db1` has a
+host key document that only `mac` signed, from the same builds:
+
+```
+{
+  "v": 1,
+  "key": {
+    "label": "mac-2",
+    "pub": "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBGLcmPpBE+o1FRjAOBZUsJY1POTc/sTtEGe999/mOLd5zhGkzJmMo4369xaCWAxxZaByW2fqoQFVbr/R12ug8iw=",
+    "storage": "se"
+  },
+  "account": {
+    "tenant": "123e4567-e89b-42d3-a456-426614174000",
+    "url": "https://coordinator.example.com:8443",
+    "pin": "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+  },
+  "candidates": [],
+  "labels_taken": [],
+  "chain_reached": null,
+  "drops": {
+    "policy": "sha256:2ee36d059fd938441bbfdc31703930de58796cd9fd20f13468220c78cc88c6b5",
+    "records": ["sha256:a86475b8b8d18689e76f39b12eb74333ceb921eaedb61857c66205a0ec2407fa"],
+    "lines": [
+      "This revokes the admin key \"mac\" and publishes a policy without it.",
+      "It also drops the read key of that device, which stops reading once the policy without it is the head.",
+      "The admin threshold stays at 1."
+    ],
+    "devices": [],
+    "keys": [
+      {"field": "admin_keys", "label": "mac", "fingerprint": "SHA256:aBjoQVgYpvDotFmrBMh2yYwfQItikhlVj1SWpUIaXrs"},
+      {"field": "read_keys", "label": "mac", "fingerprint": "SHA256:9TVAGAV8pMvfSP6GRl7nL1CiE/CFzAQmr3r3aMP5N1Q"}
+    ],
+    "kept_break_glass": [],
+    "agents": [],
+    "revouched": [],
+    "not_revouched": ["db1"],
+    "carried": [],
+    "regains": [],
+    "loses_again": [],
+    "short": false
+  },
+  "posted": false,
+  "cut_refused": [],
+  "restore": [],
+  "threshold": null,
+  "stop": null,
+  "waiting_for": ["drops"]
+}
+```
+
+The document of the same recovery from a run with `--lost mac` and no `--keep`, so that `phone` is dropped as a device
+that the owner did not keep, on a head where `mac` alone added the agent `backup`, and where the lost key's records
+revoke `deploy-bot` on `db1` and `web1`, revoke `ci-runner` on `db1` by a record that lapses, and retire a revocation of
+`nightly` on `web1`, from the same builds:
+
+```
+{
+  "v": 1,
+  "key": {
+    "label": "mac-2",
+    "pub": "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBGLcmPpBE+o1FRjAOBZUsJY1POTc/sTtEGe999/mOLd5zhGkzJmMo4369xaCWAxxZaByW2fqoQFVbr/R12ug8iw=",
+    "storage": "se"
+  },
+  "account": {
+    "tenant": "123e4567-e89b-42d3-a456-426614174000",
+    "url": "https://coordinator.example.com:8443",
+    "pin": "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+  },
+  "candidates": [],
+  "labels_taken": [],
+  "chain_reached": null,
+  "drops": {
+    "policy": "sha256:71c06ee1a48cfe649a301a45bebd78a62ceee8418cbf0462665b54ff3549333d",
+    "records": [
+      "sha256:9bd1568d637d60b0fb3b0bd52c122cbd30c1b1d662a908aa83f43d6ca5c711fc",
+      "sha256:a86475b8b8d18689e76f39b12eb74333ceb921eaedb61857c66205a0ec2407fa",
+      "sha256:8709f484e59f0a9618c30074031626b30a2ab4f2100bfa399aa7dc385288078e"
+    ],
+    "lines": [
+      "ci-runner regains login on db1 when this takes effect",
+      "This revokes the admin key \"mac\" and publishes a policy without it.",
+      "It also drops the admin key \"phone\", a device that you did not keep, and the read keys of both devices.",
+      "It removes the agent \"backup\", which only \"mac\" added.",
+      "Your records sign again the revocations of deploy-bot on db1 and web1, so they stay in force.",
+      "nightly loses login again on web1",
+      "The admin threshold stays at 1."
+    ],
+    "devices": [{"label": "phone", "kind": "se"}],
+    "keys": [
+      {"field": "admin_keys", "label": "mac", "fingerprint": "SHA256:aBjoQVgYpvDotFmrBMh2yYwfQItikhlVj1SWpUIaXrs"},
+      {"field": "admin_keys", "label": "phone", "fingerprint": "SHA256:mdW5ANCr4nE91OeGshvvpZAxcd7GrGSX2Y1JgmZxKJI"},
+      {"field": "read_keys", "label": "mac", "fingerprint": "SHA256:9TVAGAV8pMvfSP6GRl7nL1CiE/CFzAQmr3r3aMP5N1Q"},
+      {"field": "read_keys", "label": "phone", "fingerprint": "SHA256:Q3dLx0r1m9cZp7Vb2eN4kT8sWj6yH5gU1oA0fR7iKqE"}
+    ],
+    "kept_break_glass": [],
+    "agents": ["backup"],
+    "revouched": [],
+    "not_revouched": ["db1", "web1"],
+    "carried": [{"who": "deploy-bot", "servers": ["db1", "web1"]}],
+    "regains": [{"who": "ci-runner", "servers": ["db1"]}],
+    "loses_again": [{"who": "nightly", "servers": ["web1"]}],
+    "short": false
+  },
+  "posted": false,
+  "cut_refused": [],
+  "restore": [],
+  "threshold": null,
+  "stop": null,
+  "waiting_for": ["drops"]
+}
+```
+
+The document of the same recovery from a run with `--confirm-drops`, whose drops' policy landed and whose cut record of
+`mac` the coordinator refused, and whose next call then timed out, which is exit 3:
+
+```
+{
+  "v": 1,
+  "key": {
+    "label": "mac-2",
+    "pub": "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBGLcmPpBE+o1FRjAOBZUsJY1POTc/sTtEGe999/mOLd5zhGkzJmMo4369xaCWAxxZaByW2fqoQFVbr/R12ug8iw=",
+    "storage": "se"
+  },
+  "account": {
+    "tenant": "123e4567-e89b-42d3-a456-426614174000",
+    "url": "https://coordinator.example.com:8443",
+    "pin": "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+  },
+  "candidates": [],
+  "labels_taken": [],
+  "chain_reached": null,
+  "drops": null,
+  "posted": true,
+  "cut_refused": [
+    {"field": "admin_keys", "label": "mac", "fingerprint": "SHA256:aBjoQVgYpvDotFmrBMh2yYwfQItikhlVj1SWpUIaXrs"}
+  ],
+  "restore": [],
+  "threshold": null,
+  "stop": "service",
+  "waiting_for": ["publish"]
+}
+```
+
+The document of a recovery from a run with `--lost mac` whose lost key's records could not be judged, which is exit 1:
+
+```
+{
+  "v": 1,
+  "key": {
+    "label": "mac-2",
+    "pub": "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBGLcmPpBE+o1FRjAOBZUsJY1POTc/sTtEGe999/mOLd5zhGkzJmMo4369xaCWAxxZaByW2fqoQFVbr/R12ug8iw=",
+    "storage": "se"
+  },
+  "account": {
+    "tenant": "123e4567-e89b-42d3-a456-426614174000",
+    "url": "https://coordinator.example.com:8443",
+    "pin": "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+  },
+  "candidates": [],
+  "labels_taken": [],
+  "chain_reached": null,
+  "drops": null,
+  "posted": false,
+  "cut_refused": [],
+  "restore": [],
+  "threshold": null,
+  "stop": "carry",
+  "waiting_for": []
+}
+```
+
+The document of the recovery with the refused cut when it is done:
+
+```
+{
+  "v": 1,
+  "key": {
+    "label": "mac-2",
+    "pub": "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBGLcmPpBE+o1FRjAOBZUsJY1POTc/sTtEGe999/mOLd5zhGkzJmMo4369xaCWAxxZaByW2fqoQFVbr/R12ug8iw=",
+    "storage": "se"
+  },
+  "account": {
+    "tenant": "123e4567-e89b-42d3-a456-426614174000",
+    "url": "https://coordinator.example.com:8443",
+    "pin": "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+  },
+  "candidates": [],
+  "labels_taken": [],
+  "chain_reached": null,
+  "drops": null,
+  "posted": false,
+  "cut_refused": [
+    {"field": "admin_keys", "label": "mac", "fingerprint": "SHA256:aBjoQVgYpvDotFmrBMh2yYwfQItikhlVj1SWpUIaXrs"}
+  ],
+  "restore": [
+    {"id": "devices", "name": "phone"},
+    {"id": "agents", "name": "backup"}
+  ],
+  "threshold": null,
+  "stop": null,
+  "waiting_for": []
+}
+```
+
 The rules, each of which holds for version 1:
 
 1. `v` is 1, any change to a key, a type or a meaning of version 1 is version 2, and a reader refuses a `v` that it doesn't know.
 2. Every key is always present, `candidates`, `labels_taken` and `waiting_for` are `[]` when empty, and `drops` is null unless `waiting_for` holds `drops`.
-3. `key` is the app's key as the key step's document spells it: `pub` is the key line in its 1 spelling, and `storage` is what the signer helper declared, `software`, `sk` or `se`. `account` is the account that the device recorded, as the account token's document spells it (the section above, rule 3), which is the 3 `--confirm-*` flags.
-4. `candidates` are the devices that could be lost, as step 6 finds them, each as the `label` of its admin key and the `fingerprint` of that key, the SHA256 form that `ssh-keygen -l` prints, in the head's order. `label` is an account name (spec/policydoc.md, "Grammars"), so it is a plain JSON string, as in `key list --json`, and it is what `--lost` takes. `candidates` is `[]` unless `waiting_for` holds `lost-device`. `labels_taken` are the labels of the head's admin keys, in the head's order, each a plain JSON string for the same reason, and it is `[]` unless `waiting_for` holds `label`. At that wait an app either has the owner choose a label that is not among them and passes it in `--label`, or ends there and tells the owner that the label is taken, which suits an app whose label is derived from its new key, because a collision then needs a key that someone named so on purpose. The run keeps the follower's record (step 4), so a later run with another `--label` goes on from it.
+3. `key` is the app's key as the key step's document spells it: `pub` is the key line in its 1 spelling, and `storage` is what the signer helper declared, `software`, `sk` or `se`. From the build of the done document (P4c), a run that stops before the helper has declared it, as at a helper that fails in step 2, prints `storage` null, and `label` and `pub` are still LABEL and the line of `--pub`. `account` is the account that the device recorded, as the account token's document spells it (the section above, rule 3), which is the 3 `--confirm-*` flags.
+4. `candidates` are the devices that could be lost, as step 6 finds them, each as the `label` of its admin key and the `fingerprint` of that key, the SHA256 form that `ssh-keygen -l` prints, in the head's order. `label` is an account name (spec/policydoc.md, "Grammars"), so it is a plain JSON string, as in `key list --json`, and it is what `--lost` takes. `candidates` is `[]` unless `waiting_for` holds `lost-device`, and from the build of the done document also at the `choice-stale` stop (rule 12). From the build of the drops document (P4h), each candidate has the keys of rule 11 beside these 2. `labels_taken` are the labels of the head's admin keys, in the head's order, each a plain JSON string for the same reason, and it is `[]` unless `waiting_for` holds `label`. At that wait an app either has the owner choose a label that is not among them and passes it in `--label`, or ends there and tells the owner that the label is taken, which suits an app whose label is derived from its new key, because a collision then needs a key that someone named so on purpose. The run keeps the follower's record (step 4), so a later run with another `--label` goes on from it.
 5. `drops` is the recorded drops of step 8 that wait for the owner's yes. `policy` is the hash of the recorded drops
    policy, the SHA-256 of its canonical bytes as spec/policydoc.md's "Signing and verification" writes a `previous`,
    `sha256:` and 64 lower-case hexadecimal digits, and it is what `--confirm-drops` takes. `records` are the IDs of the
@@ -1612,9 +2368,11 @@ The rules, each of which holds for version 1:
    `policy` differs from the one that the app showed is another change, which the owner reads again.
 6. `waiting_for` holds at most 1 value, `label`, `lost-device`, `drops` or `publish`, and a reader treats a value that
    it doesn't know as still waiting. `label` is a LABEL that the head gives another admin key (step 4), which a rerun
-   with another `--label` answers. `lost-device` is the choice of step 6, which the app gives with `--lost`. `drops` is
+   with another `--label` answers. `lost-device` is the choice of step 6, which the app gives with `--lost`, and from
+   the build of the keep choice with `--lost`, `--keep` and `--keep-none` (rule 11). `drops` is
    the drops of step 8 that wait for the owner's yes, which the app gives with `--confirm-drops`. `publish` is a stop
-   while `posted` is true (rule 7), whose reason is the `tilism:` line on stderr beside the document, and a rerun with
+   while `posted` is true (rule 7), whose reason is the `tilism:` line on stderr beside the document until the build of
+   the done document, and its `stop` (rule 12) from that build, and a rerun with
    the same flags takes it up, with or without `--confirm-drops` (step 8). At every wait whose `posted` is true,
    `publish` among them, the app tells the owner that the posted records may have revoked the lost keys and each admin
    key, break-glass key and agent that they name already, which no run can undo, and that the recovery ends only when a
@@ -1622,8 +2380,9 @@ The rules, each of which holds for version 1:
 7. This rule alone gives each end of a run its exit. Exit 2 is a flag that breaks its rule (the flags above and step 1),
    a security key's handle included, and exit 75 is another tilism command's lock, after which the app runs the same
    command again, and each prints nothing on stdout and 1 `tilism:` line, the lock's for exit 75, on stderr. Of every
-   other end, a stop while `posted` (rule 5) is false is exit 1 with nothing on stdout and 1 `tilism:` line on stderr,
-   and a stop while it is true is exit 3 at `publish` with the document, whatever its step and its cause. A wait of
+   other end, a stop while `posted` (rule 5) is false is exit 1 with 1 `tilism:` line on stderr, and with nothing on
+   stdout until the build of the recovery engine and the document with its `stop` (rule 12) from it, and a stop while
+   it is true is exit 3 at `publish` with the document, whatever its step and its cause. A wait of
    rule 6 is exit 3 with its document, and a recovery that is done is exit 0 with its document. A rerun with the same
    flags goes on from where a run ended, and a stop of a refusal repeats until the flags, the account's head, the helper
    or the state directory change, so the app shows the line to the owner and runs the command again only when the owner
@@ -1631,11 +2390,224 @@ The rules, each of which holds for version 1:
    as the recovery is not done and the head is the same, and a recovery that is done prints its document of exit 0 by
    step 1 whatever the head is. Any other key on the device is refused, another key of CMD2 included, and so is another
    label except after a `label` wait, another account, and a state that the terminal's form wrote, which signs with its
-   copy of the recovery key in `keys/` where this form's state signs with the app's key under LABEL, or that holds a
+   copy of the recovery key in `keys/` until the build of the recovery engine and with the new key file or security
+   key that it made from that build, where this form's state signs with the app's key under LABEL, or that holds a
    sealed read key. With `--json` stdout holds the document alone, and the sentences of the terminal's form, the hosts
    that it pinned included, are not printed. The `tilism:` lines that step 8 prints beside a document are on stderr.
 8. It never holds a passphrase, a private key or a token. `pub` is the public line of the app's key, and the recovery key and the read key are not in it. `drops` holds hashes and the description's lines, and no byte of the policy or the records.
 9. The examples in this section are real output, because a test of the CLI compares each to what `init --recover --json` prints, from the build of this form on (#1114).
+10. The recovery engine (#1114) is built in pieces, and the document gains the keys of rules 11 to 16 from the build
+    of the piece that prints them. The done document (P4c) adds `cut_refused`, `threshold` and `stop` beside `posted`.
+    The drops document (P4h) adds `chain_reached` beside `labels_taken`, `kind`, `read_fingerprint`, `added` and
+    `signers` in each candidate, and `devices`, `keys`, `kept_break_glass`, `agents`, `revouched`, `not_revouched`,
+    `carried`, `regains`, `loses_again` and `short` in `drops`. The keep choice (P4j) adds `keep` in each candidate,
+    with the flags `--keep` and `--keep-none`. The "What is kept" rule (P5c) switches the drops to those of rule 11
+    (step 8), and P4j is built with it or before it. In this form `chain_reached` is null until P5c, because until then
+    its drops take no base, and `key revoke --json` sets it from P4g, which builds the base (that section, rule 3).
+    Status (P4f) adds `restore` beside `cut_refused`. They are in version 1 because no release
+    prints this document before them, and the apps that read them pin a build that holds every key that they read, so
+    a reader of version 1 may require them. The examples fenced without `json` hold every key of those pieces, and
+    each piece adds its keys to the 5 `json` examples, which rule 9's test then compares. Rule 2 holds for them too:
+    each is always present, each list is `[]` when empty, `chain_reached`, `threshold` and `stop` are null unless rules
+    11 and 12 set them, and `restore` is `[]` unless rule 16 sets it.
+11. `--keep LABEL`, once for each device that the owner keeps, comes in this form and in `tilism key revoke`, and the
+    heading gains `[--keep LABEL | --keep-none]` with it, which rule 9's test changes with it. LABEL holds to the label rule of step 1,
+    each label comes once, and a label that `--lost` names too is exit 2. `--keep-none` is the owner's choice that keeps
+    no candidate, and it comes with no `--keep`, or the run is exit 2. A run with no `--lost` and no `--keep` can't be
+    told from a run that waits for the choice, so `--keep-none` is how the app records that the owner kept none, with
+    or without `--lost`, and so the choice that marks no device lost and keeps none, which the terminal records with a
+    no to each keep question, is the same in both forms. From the build of the "What is kept" rule (P5c), the drops
+    then drop every key of the head that the clause "What is kept" of spec/signer.md's "`sign-recovery-publish`" does
+    not keep, in place of the review's keys of step 8, and until that build every candidate that `--lost` doesn't name
+    stays, whatever `--keep` says (step 8). It keeps the keys
+    of the base less any later version's drop of them, this device's admin key and read key, and the admin key and read
+    key of each device that `--keep` names, and nothing that such a device added. The clause's step 1 finds the base
+    only from version 1. When the chain that this device verified starts above version 1, the run first verifies every
+    version below its oldest one by their `previous` hashes and their signers, and when the coordinator can't serve them
+    all, or a version that it serves fails either check, the run takes no base, keeps only the keys of those devices,
+    and never takes a later version as the base, whatever recovery key signed it. That is no stop: the drops' lines say
+    how far back the chain reached, and `chain_reached` is the number of the oldest version that this device verified
+    then. `chain_reached` is null when the run found a base, and at every wait and stop but `lost-device`,
+    `choice-stale` and `drops`. While it is set, the app shows the owner, before the keep list and again beside the
+    drops' lines, that the account's history could not be read back far enough, so only this device and the devices that
+    the owner keeps stay, and everything else is set up again. A role that the drops empty takes with it every setting
+    and line that is not valid without it, as step 8 says of an agent. A run whose `--lost` or `--keep` names 1 or more
+    candidates, or that gives `--keep-none`, records the choice of step 6 with both lists in 1 write, and a rerun takes
+    `--keep` and `--keep-none` as it takes `--lost`. While the state records no choice, a `--keep` whose label is not a
+    candidate whose `keep` is true is the `choice-stale` stop, as a `--lost` of another label is (step 6). From P5c's
+    build, each candidate that neither flag names is dropped, and `drops.devices` lists it. A run that keeps every
+    candidate, on a head that holds no key that the clause would drop, has no drops, so it goes from step 6 to the
+    recovery publish with no `drops` wait (spec/signer.md, `tilism`'s step 5, a run with no drops).
+
+    `kind` is the `kind` of the candidate's admin key in the head (spec/policydoc.md, "The policy object"), which is
+    the device's own report and which nothing verifies, so the app shows it only as a hint beside the label: "Mac or
+    iPhone" for `se`, "security key" for `sk`, "Terminal" for `software`, and no word for `device` or for a kind that
+    it doesn't know. A candidate is never of kind `recovery`. `read_fingerprint` is the fingerprint of the read key
+    whose `device` the candidate is. `added` is the number of the version that first listed the head's admin key under
+    that label, matched as the clause matches keys, so a key that a later version put under an old label has the later
+    version's number. `signers` are the labels that version gives the keys whose signatures this device verified when
+    it followed that version, in that version's order. `keep` is true when the clause offers the label, which is when
+    the head's admin key under it and its read key are the keys that the version that first listed the label listed,
+    and no later version dropped either. When that version is below the oldest version that this device verified, as
+    while `chain_reached` is set, nothing that this device verified shows which keys it listed, so `added` is null,
+    `signers` is `[]` and `keep` is false. At the `lost-device` wait the app asks first which devices were lost, and then
+    lists every other candidate in the order of `added`, because no policy version carries a signed date, with the
+    head's order between candidates of the same `added` and the candidates whose `added` is null last. It ticks none of
+    them, offers only those whose `keep` is true, shows with each the fingerprints, the version and its signers' labels
+    that the clause requires, and says under the list that a device left unticked stops working for the account and
+    needs a new key to come back. It passes the lost devices in `--lost` and the ticked ones in `--keep`, or
+    `--keep-none` when it ticked none.
+12. From the build of the done document (P4c), every end but exit 2 and exit 75 prints the document, and the `tilism:`
+    line of a stop stays on stderr beside it. `stop` is 1 id on exit 1 and at the `publish` wait, where it names the
+    stop's cause, and null at every other wait and at exit 0. The app shows the owner its own words for the id in place
+    of the `tilism:` line, and shows an id that it doesn't know as `other`. The CLI writes `stop` in 1 place, the
+    mapper of the done document that P4c builds, which reads the cause with `errors.Is` against 1 sentinel error for
+    each id, and the steps of P4a and P4b return those sentinels, so each cause has 1 id, and an error that wraps none
+    of them is `other`. Each id has a way on, which the app offers with its words. The ids, with the stop that each
+    names and what the app says, are these:
+    1. `service`: a call that failed or timed out. "Couldn't reach your account's service. Nothing is lost. Try again."
+    2. `refused`: the coordinator refused a publish, and the run let go of its record. "Your account's service turned
+       this step down, and nothing changed. Review it and try again."
+    3. `head-behind`: the head is below a publish that the state recorded. "Your account's service is behind. Try again
+       later."
+    4. `helper-forget`: the helper matched bytes that it recorded, and its `forget-first-publish` is the way on. "This
+       Mac needs to forget an earlier approval first.", with Forget and try again.
+    5. `helper-anchor`: the helper holds a device invite's anchor, for up to 86,400 seconds. "This Mac is holding an
+       invite to your account for up to a day. Try again tomorrow."
+    6. `helper-no-recovery`: the helper answered `unknown command` to `sign-recovery-publish`, so it can't take a
+       recovery (step 8). "This Mac's tilism app can't recover an account. Update tilism and try again."
+    7. `declined`: the owner's no at the helper's approval. "You didn't approve this on your Mac, so nothing changed.
+       Try again to approve it."
+    8. `new-key`: the head lacks this device's key after a removal. "This device was removed from your account and needs
+       a new key to join again." In v0.2 the Mac app adds the Terminal steps, `tilism mode remove owner` and then
+       `tilism --state DIR init --recover --key FILE --keep LABEL` with the 3 `--confirm-*` flags, which makes a new key
+       file (the paragraphs of the recovery engine above). That step's `--keep` is the terminal form's, which comes
+       with the build of the keep choice, so before that build the Mac app shows the same step without `--keep`.
+    9. `key-file`: FILE is a recovery key file that is not a recovery key of the account's head, which step 1 can't
+       tell. The app says it in the words of its own check of the file.
+    10. `passphrase`: 3 passphrases that did not open FILE. "That passphrase didn't open the file. Check it and try
+        again."
+    11. `lost-held`: the head still holds a lost key after the drops. "Your lost device isn't removed yet. Try again, and
+        the change is sent again."
+    12. `threshold`: a head whose `admin_threshold` is above 1 (step 4). `threshold` is then that `admin_threshold`, a
+        JSON integer, and it is null at every other end. "This account needs N approvals for every change, so it can't
+        be recovered here.", with `threshold` as N, and then the way on, which no device of the account can take,
+        because no recovery signs at that threshold: "To use tilism again, set up a new account and add your servers to
+        it."
+    13. `carry`: a stop of step 8 whose way on is `--drop-carry`, which is the carry past 256 MiB, lines past
+        16,777,216 bytes and lost keys' records that could not be judged. "Your lost device turned off access that
+        can't all stay off here. To go on, turn it all back on.", with "Turn them all back on", which runs the same
+        flags with `--drop-carry` in place of any `--confirm-drops`, because the 2 never come together (step 1). So it
+        never repeats the run that stopped, and the drops that it builds again wait at `drops` for a new yes.
+    14. `choice-stale`: a `--lost` or `--keep` that the head's candidates no longer allow, while the state records no
+        choice (step 6 and rule 11). `candidates` holds the head's candidates, and `chain_reached` is as at the
+        `lost-device` wait. "Your devices changed since you chose. Choose again.", with the choice of the
+        `lost-device` wait over those candidates, and the app runs with the new choice in place of the old.
+    15. `other`: any other stop. "Something went wrong, and nothing more changed. Try again."
+
+    A resend of the drops beside a recorded recovery publish (`tilism`'s steps 1 and 3 in spec/signer.md's
+    "`sign-recovery-publish`") that the coordinator refuses is `helper-forget` when the helper signed that publish by
+    `sign-recovery-publish`, because the helper holds it as a baseline that only its `forget-first-publish` clears, and
+    `refused` when the pair was signed each on its own, which only the terminal's form does (step 8), so this form
+    prints `helper-forget` there. At every stop while `posted` is true, the app shows rule 6's words beside the id's,
+    so that `declined` and `refused` there say that this step changed nothing, and not that the drops did nothing.
+    The id `recovery-started` is kept for `tilism init owner` over a recovery that is not finished, and this form never
+    prints it.
+13. `drops` keeps `policy`, `records` and `lines` (rule 5), and `key revoke --json` prints the same object, less
+    `posted`, which is not in its document, because from the build of that form (P4g) a removal posts no record before
+    its publish: the carry's owner records ride in the publish's own `sign-publish` request (spec/signer.md, "The
+    dropped keys' records"), so a `declined` or a `refused` there changed nothing on the account. `devices` are the
+    admin keys that the drops policy drops and that the owner did not mark lost, other than a recovery key, each
+    `{"label", "kind"}` with `kind` as in `candidates`, in the head's order. So they are the candidates that neither
+    `--lost` nor `--keep` names and also each admin key that no read key names as its device, which is no candidate.
+    `restore`'s `devices` item (rule 16) names each of them that left with its read key, which is each candidate among
+    them. `keys` are the keys that the drops policy drops, the lost devices' included, each
+    `{"field", "label", "fingerprint"}`. `field` is the field of spec/policydoc.md's policy object that held the key:
+    `admin_keys`, `read_keys`, `break_glass`, `routine_ca`, `ca_host` for its `relay_key`, `narrowing_key`, `sync_keys`
+    or `delegations`. `label` is an admin key's label, a read key's `device` or a delegation's ID, and null for the
+    other fields, and they come in the order of those fields and in the head's order within each. `kept_break_glass`
+    are the break-glass keys of the head that the drops policy keeps, each `{"field", "fingerprint"}` with `field`
+    `break_glass` and `fingerprint` in the SHA256 form of `keys`, because a break-glass key has no label, in the head's
+    order. The app reads it after the first question of a removal or a recovery: when the owner answered that the
+    device was taken and `kept_break_glass` is not `[]`, it says "Your break-glass key still works. If its file was on
+    your Mac, replace it from your new Mac.", and when the drops drop a break-glass key, which `keys` names, it says
+    that the key stops working too. `agents` are the
+    names of the agents that the drops remove, in the order of their names. `revouched` are the servers whose host key
+    document the change signs again, in its publish and under its approval, as a `tlmaccess-host-key` document with the
+    same `key` and a newer `ts` (spec/hostreport.md, "The host key document"), each `{"server", "added",
+    "listed_after_base", "uploaded_here"}`. `added` is the `ts` of the document that this device kept, in RFC 3339 and
+    UTC to the second. `listed_after_base` is the number of the first version after the base that listed the server,
+    a JSON integer, and null when the base lists it and when the change takes no base. In the 2nd case `chain_reached`
+    is set and says why, and every server of `revouched` is one whose kept document this device uploaded (below).
+    `uploaded_here` is true when this device uploaded the kept document itself and false when it kept one that another
+    device uploaded. These are what rule 14 of spec/hostreport.md's "The rules of the host key document" has the tool
+    name. Its items come from the build of `key revoke --json` (P4g), the only form that signs a host key document
+    again, and `listed_after_base` and `chain_reached` read the base of rule 11 from that build, which builds the
+    clause's step 1 as 1 function that the "What is kept" rule (P5c) reuses. `not_revouched` are the host
+    names of the servers whose counting host key document only dropped keys signed and that the change does not sign
+    again: a host whose own upload the coordinator refused with `NotNewer`, a host that a version after the base
+    dropped and a later version listed again, a host of which this device kept no document, a host whose kept
+    document this device did not upload when the change takes no base (`chain_reached` set), and each document that
+    would take the approval past the helper's floor of 16,777,216 bytes. Both lists are in the order of the host names.
+    A recovery signs no host key document again, in this form or the terminal's, because a device that recovers keeps
+    none of the account's, so its `revouched` is `[]` and every such server is in `not_revouched`. The app says that
+    the servers of `revouched` stay on the account, naming each with "added" and the date. Beside a server whose
+    `listed_after_base` is set it says "listed in version N", with N that number, and beside one whose
+    `uploaded_here` is false it says "added from another device", because this device can't tell such a server's
+    document from one that a lost key uploaded. It says that those of `not_revouched` need adding again from a Mac.
+
+    `carried`, `regains` and `loses_again` are the entries of the lost keys' records by who (spec/revocation.md, the
+    paragraph that begins "A description of a change"), each `{"who", "servers"}`. `who` is the agent that the entry
+    names, or else the principal, certificate or key that it names, and `servers` are the host names of the head on
+    which the entry acts, in the order of the names, with 1 object for each `who` that joins the servers of all its
+    entries. `carried` are the entries that the drops' owner records sign again, so they stay off. `regains` are those
+    that lapse, whose `who` gets that access back once the drops land, and with `--drop-carry` every carried entry is
+    among them. `loses_again` are the targets of a lost key's retire that stops acting, whose access is off again ("<who>
+    loses <what> again on <servers>"). The app says of `carried` that it stays off, with "Turn them all back on", which
+    is `--drop-carry`, and of `loses_again` that it goes off again and that the owner invites it again if it's theirs.
+    `short` is false unless rule 14 sets it.
+14. `short` is true when `lines` are the description shortened as spec/revocation.md's paragraph that begins "A
+    description by the paragraph" says, which is drops that carry nothing whose full description would pass that
+    paragraph's size of 16,777,216 bytes (step 8), and then `regains` and `loses_again` are `[]`, because the short
+    lines count what they would list. Drops that keep a carry are described in full, as step 8 says. The size is the
+    spec's, and this document has no bound of its own. Its `lines` stay within 16,777,216 bytes, `keys` and
+    `kept_break_glass` within the policy decoder's limits, and `carried` within the carry, which step 8 keeps below
+    256 MiB, so a reader's cap can be below the largest document. A reader's cap holds at least the largest document
+    whose drops carry nothing, which is 16,777,216 bytes of `lines`, `regains` and `loses_again` of the entries that
+    those lines headline, and every other list at the policy decoder's limits. A reader that can't hold a document of
+    the `drops` wait whose `carried` is not `[]` says that these drops are too large to show on this device and offers
+    "Turn them all back on", which is `--drop-carry` in place of any `--confirm-drops`. Its drops carry nothing, so
+    `carried` is `[]`, the lines are short past 16,777,216 bytes, and the document fits that cap, so the way on ends
+    there.
+15. `cut_refused` are the admin keys and break-glass keys whose cut record the coordinator refused (step 8, and the cut
+    gate in spec/signer.md, "`sign-recovery-publish`", `tilism`'s step 3), each `{"field", "label", "fingerprint"}` as
+    in `drops.keys`, in the order of the drops' cut records, which is the head's order. It is `[]` at every wait but
+    `publish`, because the cuts post only once the chain holds the drops' policy, and at `publish` and in the document
+    of exit 0 it holds the keys from the first refusal. Until the recovery is done, a key leaves it when a later pass
+    through the gate gets the answer that the coordinator stored that record or holds it already. `tilism` keeps the
+    keys after the recovery is done, until a new recovery starts, so every rerun of a recovery that is done (step 1)
+    prints the same list. That rests on the change to the recovery record's paragraph of spec/signer.md's
+    "`sign-recovery-publish`" (PR 1491, branch spec/replace-framing), which keeps the labels after the recovery is
+    done, until a new recovery starts, and keeps each refused grants document's server the same way. Until that change
+    merges, the
+    paragraph at main deletes the labels once the report of step 3 has named them, and a build on it prints
+    `cut_refused` as `[]` on every rerun after the first document that names them. The refused servers are in no key of
+    this document: `status --json` names each server that has not taken the change in `restore`'s `servers` item (that
+    section, rule 15). A key that the document of exit 0 names in `cut_refused` is cut on every host that takes the
+    recovery's drops policy, because that policy removes it, and it still works on a host that refuses that policy
+    until the host takes a document that drops it (spec/revocation.md, "Cutting an admin key by record" and its open
+    cases). v0.2 has no further step for the owner, so the app names
+    these keys and says that each still works on such a host, as spec/signer.md's report of the finished recovery
+    requires, and offers no way to end that.
+16. `restore` is `[]` unless the exit is 0, and then it is `status --json`'s `restore` (that section, rule 15) less its
+    `servers` and `review` items, because their tests need calls to the coordination service, and the done check of
+    step 1 makes none. Its items are `{"id", "name"}` as that rule says. It is the 1 key of the document of exit 0 that
+    a rerun computes again, from the head that the state holds and this device's dismissals, so an item that has
+    cleared or that the owner dismissed is gone from the next rerun's document. The write that ends the recovery
+    records the dismissal of the `devices` item of each lost device, the labels of `--lost`, as `tilism restore
+    dismiss devices LABEL` records one, because the chain doesn't say which devices the owner marked lost (that
+    section, rule 15). The app shows the done screen's "Set up N things again…" from it, and reads `status --json`
+    for the whole list, servers included, as soon as the recovery is done.
 
 ## `tilism init --device-token-file FILE --confirm-tenant T --confirm-url U --confirm-pin P [--signer-cmd CMD --read-signer-cmd CMD2 --pub FILE] --json [--wait-s N]`
 

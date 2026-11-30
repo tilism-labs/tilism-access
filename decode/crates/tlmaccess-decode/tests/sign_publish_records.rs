@@ -696,7 +696,42 @@ impl Case {
         let signature = carry_signer(signer).sign(OWNER, record.as_bytes());
         vec![record.into_bytes(), signatures(&[signature])]
     }
+
+    /// The chunks of a request whose listed record holds the case's entry and its retire, at `admin_threshold` 1, with
+    /// the owner record that the retire names rewritten as a record of `role` signed in `namespace`, and given a second
+    /// entry, so that the retire stops acting and gives back 2 entries.
+    fn room_retire(&self, namespace: &str, role: &str) -> Vec<Vec<u8>> {
+        let owned = String::from_utf8(self.chunks[TARGET.start].clone()).expect("a record");
+        let first = format!(r#"{{"key":"{TARGET_KEY}"}}"#);
+        let second = format!(
+            r#"{first},{{"key":"{}"}}"#,
+            Signer::new(SECOND_TARGET_SEED).line()
+        );
+        let target = owned.replacen(&first, &second, 1).replacen(
+            r#""role":"owner""#,
+            &format!(r#""role":"{role}""#),
+            1,
+        );
+        let listed = String::from_utf8(self.listed().to_vec())
+            .expect("a record")
+            .replacen(
+                &hash_text(owned.as_bytes()),
+                &hash_text(target.as_bytes()),
+                1,
+            );
+        let mut chunks = self.take(&[POLICY_PAIR, DB1, WEB1]);
+        chunks.extend([
+            listed.clone().into_bytes(),
+            signatures(&[carry_signer("tablet").sign(OWNER, listed.as_bytes())]),
+            target.clone().into_bytes(),
+            signatures(&[carry_signer("phone").sign(namespace, target.as_bytes())]),
+        ]);
+        chunks
+    }
 }
+
+/// The seed of the second key that the target of [`Case::room_retire`] revokes, beside the case's `TARGET_KEY`.
+const SECOND_TARGET_SEED: u8 = 12;
 
 /// An entry of a serial under `ca`.
 fn serial_entry(ca: &str, serial: u64, not_after: Option<i64>) -> String {
@@ -768,50 +803,28 @@ fn an_item_that_gives_no_access_back_is_never_headlined() {
 }
 
 /// A retire that acted under head and stops acting, and whose target is a record of the agent role or of a delegation,
-/// is headlined after the headline of the entry that regains, with 1 line for each entry of the target that still
-/// counts, since the owner has to sign it again to free the dropped key's room. The case's listed record holds both, at
-/// `admin_threshold` 1, with the owner record that its retire names rewritten as a record of the role under test, and
-/// given a second entry so that a line joined from the 2 would fail.
+/// is headlined after the headline of the entry that regains, with the line of each entry of the target that still
+/// counts joined by `; ` in 1 line of its own, since the owner has to sign it again to free the dropped key's room
+/// ([`Case::room_retire`], whose target has 2 entries, so that the join has 2 lines to join).
 #[test]
 fn a_retire_of_a_room_record_that_stops_acting_is_headlined_after_the_entries() {
     let case = Case::load();
-    let owned = String::from_utf8(case.chunks[TARGET.start].clone()).expect("a record");
-    let first = format!(r#"{{"key":"{TARGET_KEY}"}}"#);
-    let second_key = Signer::new(9).line();
-    let second = format!(r#"{first},{{"key":"{second_key}"}}"#);
-    let two_entries = owned.replacen(&first, &second, 1);
+    let second_key = Signer::new(SECOND_TARGET_SEED).line();
     let want = [
         format!(
             "the key {} regains every login it gives on every server of the tenant when this takes effect.",
             fingerprint(LISTED_KEY)
         ),
         format!(
-            "the key {} loses every login it gives again on every server of the tenant.",
-            fingerprint(TARGET_KEY)
-        ),
-        format!(
-            "the key {} loses every login it gives again on every server of the tenant.",
+            "the key {} loses every login it gives again on every server of the tenant; the key {} loses every login it gives again on every server of the tenant.",
+            fingerprint(TARGET_KEY),
             fingerprint(&second_key)
         ),
     ];
     for (namespace, role) in [(AGENT, "agent"), (DELEGATED, "delegated:a")] {
-        let target = two_entries.replacen(r#""role":"owner""#, &format!(r#""role":"{role}""#), 1);
-        let listed = String::from_utf8(case.listed().to_vec())
-            .expect("a record")
-            .replacen(
-                &hash_text(owned.as_bytes()),
-                &hash_text(target.as_bytes()),
-                1,
-            );
-        let mut chunks = case.take(&[POLICY_PAIR, DB1, WEB1]);
-        chunks.extend([
-            listed.clone().into_bytes(),
-            signatures(&[carry_signer("tablet").sign(OWNER, listed.as_bytes())]),
-            target.clone().into_bytes(),
-            signatures(&[carry_signer("phone").sign(namespace, target.as_bytes())]),
-        ]);
+        let chunks = case.room_retire(namespace, role);
         let headlines = headlines(&described(&case, &framed(&chunks)));
-        assert_eq!(headlines.get(..3), Some(&want[..]), "{role}: {headlines:?}");
+        assert_eq!(headlines.get(..2), Some(&want[..]), "{role}: {headlines:?}");
     }
 }
 
@@ -977,36 +990,173 @@ fn more_than_16_regaining_entries_lead_with_a_count_headline() {
     assert_eq!(joined.matches(" regains ").count(), 17, "{joined}");
 }
 
-/// A request past the floor after the pair, without the narrowing key's records, headlines that a dropped key may have
-/// flooded its records, before any other line, and says no word that the apps keep off every screen. No corpus case
-/// reaches this headline, so the guard of the signer family runs on it here.
-#[test]
-fn a_request_past_the_floor_leads_with_the_floods_headline() {
-    let case = Case::load();
-    let add = vec![format!(r#"{{"key":"{}"}}"#, Signer::new(9).line()); 650];
-    let mut chunks = case.take(&[POLICY_PAIR, DB1, WEB1]);
+/// The floor of 16,777,216 bytes, which the helper takes after the pair and which a description is shortened past.
+const FLOOR: usize = 16 << 20;
+/// The keys that each flooded record revokes.
+const FLOODED_KEYS: usize = 650;
+/// The serials that each record of a flood of reasons revokes.
+const NEVER_ACTED: u64 = 500;
+
+/// `chunks` and then the entries of owner records that only `tablet` signed, each holding `add`, until the chunks after
+/// the pair pass `bytes`. It returns them with the number of records.
+fn grown(
+    case: &Case,
+    mut chunks: Vec<Vec<u8>>,
+    add: &[String],
+    bytes: usize,
+) -> (Vec<Vec<u8>>, usize) {
     let mut after_pair: usize = chunks[4..].iter().map(|chunk| 4 + chunk.len()).sum();
-    let mut ts = 1_690_000_100;
-    while after_pair <= 16 << 20 {
-        let entry = case.dropped_entry(ts, &add);
+    let mut records = 0;
+    while after_pair <= bytes {
+        let entry = case.dropped_entry(1_690_000_100 + records, add);
         after_pair += entry.iter().map(|chunk| 4 + chunk.len()).sum::<usize>();
         chunks.extend(entry);
-        ts += 1;
+        records += 1;
     }
-    let stdin = framed(&chunks);
-    let decoded = described(&case, &stdin);
+    (chunks, usize::try_from(records).expect("a count"))
+}
+
+/// `chunks` and then owner records of [`FLOODED_KEYS`] keys each, until the chunks after the pair pass the floor of
+/// 16,777,216 bytes.
+fn flooded(case: &Case, chunks: Vec<Vec<u8>>) -> (Vec<Vec<u8>>, usize) {
+    let add = vec![format!(r#"{{"key":"{}"}}"#, Signer::new(9).line()); FLOODED_KEYS];
+    grown(case, chunks, &add, FLOOR)
+}
+
+/// The line of the short form that counts the `records` that only `tablet` signed, and `retires` of their retires that
+/// stop acting.
+fn unlisted(records: usize, retires: usize) -> String {
+    let tablet = carry_signer("tablet").key_line().fingerprint();
+    format!(
+        "{records} records that {tablet} signed are not listed, and {retires} of their retires stop acting when this takes effect"
+    )
+}
+
+/// The bytes of `lines` as the floor counts a description: UTF-8, with each line ended by 1 LF.
+fn floor_bytes<'a>(lines: impl IntoIterator<Item = &'a str>) -> usize {
+    lines.into_iter().map(|line| line.len() + 1).sum()
+}
+
+/// The bytes of a description's headlines and change, as the floor counts them. They include the policy's own
+/// sentences, which a caller subtracts by measuring a description of the same case without the records.
+fn description_bytes(decoded: &tlmaccess_decode::Decoded) -> usize {
+    let description = decoded.description();
+    floor_bytes(
+        description
+            .headlines()
+            .into_iter()
+            .chain(description.change()),
+    )
+}
+
+/// A request past the floor after the pair, without the narrowing key's records, that carries nothing is described in
+/// the short form of revocation.md: the floor's headline, which says that a dropped key may have flooded its records,
+/// then the count headline, then the count of the records left out, then the count of what the pairs keep, which
+/// signer.md requires of the 1 approval at any size, then what each case does, and then the sentence that the dropped
+/// narrowing key's rotation requires once for the change, after the cases. The joined headlines would
+/// pass the floor alone, so they are left out, and so are the listing and its rows of details, and every word that the
+/// apps keep off every screen. No corpus case reaches these lines, so the guard of the signer family runs on them here.
+/// The flood follows the case's listed record and its retire of an agent's record, which gives back 2 entries and so
+/// counts once among the retires that stop acting, and not among the headlines that the count headline counts
+/// ([`Case::room_retire`]).
+#[test]
+fn a_flood_past_the_floor_that_carries_nothing_is_described_in_the_short_form() {
+    let case = Case::load();
+    let (chunks, records) = flooded(&case, case.room_retire(AGENT, "agent"));
+    let decoded = described(&case, &framed(&chunks));
     let headlines = headlines(&decoded);
+    let tablet = carry_signer("tablet").key_line().fingerprint();
+    let count = format!(
+        "{} revocations that only {tablet} signed stop when this takes effect",
+        records * FLOODED_KEYS + 1
+    );
+    assert_eq!(headlines.len(), 5, "{headlines:?}");
     assert!(
         headlines[0].starts_with("This change carries more than 16,777,216 bytes after the policy"),
         "{}",
         headlines[0]
     );
-    assert_eq!(hold_plain_words(decoded.description()), Ok(()));
-    let shown: usize = headlines.iter().map(String::len).sum::<usize>() + change(&decoded).len();
+    assert!(headlines[1].starts_with(&count), "{}", headlines[1]);
+    assert_eq!(headlines[2], unlisted(records + 1, 1));
+    assert!(headlines[3].starts_with("It keeps "), "{headlines:?}");
+    let change = change(&decoded);
+    let case_line = change.find(" has no signer left: ");
+    let role_line = change.find("A carried entry of the narrowing key or a read key can act");
+    assert!(case_line.is_some() && case_line < role_line, "{change}");
+    assert!(!change.contains("An entry revokes"), "{change}");
+    assert!(!change.contains(".."), "{change}");
+    let rows = decoded.description().details();
     assert!(
-        shown < 5 * stdin.len(),
-        "{shown} bytes shown for {} of stdin",
-        stdin.len()
+        !rows
+            .iter()
+            .any(|row| row.label().starts_with("dropped key's record ")),
+        "{} rows",
+        rows.len()
+    );
+    assert_eq!(hold_plain_words(decoded.description()), Ok(()));
+}
+
+/// A request under the floor after the pair, whose entries never acted and so have no headline, still passes the floor
+/// in the lines that give each entry's reason, which step 3 requires, so its description is shortened. The size counts
+/// those lines though the short form leaves them out. The row measures that on the same request with a pair that keeps
+/// the case's entry, which is described in full: the records add more than the floor to a description of the case alone,
+/// and the headlines of the whole request do not reach it. The 1 headline of the listed record is then kept in its
+/// joined line, because that line fits, and the short form counts it in a count headline, which the full form leaves out
+/// at 16 headlines or fewer.
+#[test]
+fn a_description_that_passes_the_floor_by_its_reasons_alone_is_described_in_the_short_form() {
+    let case = Case::load();
+    let nobody = Signer::new(9).line();
+    let add: Vec<String> = (1..=NEVER_ACTED)
+        .map(|serial| serial_entry(&nobody, serial, None))
+        .collect();
+    let base = case.take(&[POLICY_PAIR, DB1, WEB1, LISTED]);
+    let (mut chunks, records) = grown(&case, base, &add, 14 << 20);
+    let short = described(&case, &framed(&chunks));
+    chunks.extend(case.take(&[ENTRY_PAIR]));
+    let full = described(&case, &framed(&chunks));
+    let alone = case.take(&[POLICY_PAIR, DB1, WEB1, LISTED, ENTRY_PAIR]);
+    let added = description_bytes(&full) - description_bytes(&described(&case, &framed(&alone)));
+    assert!(added > FLOOR, "the records add {added} bytes");
+    let headline_bytes = floor_bytes(headlines(&full).iter().map(String::as_str));
+    assert!(
+        headline_bytes <= FLOOR,
+        "{headline_bytes} bytes of headlines"
+    );
+    let headlines = headlines(&short);
+    assert!(
+        headlines.contains(&unlisted(records + 1, 0)),
+        "{headlines:?}"
+    );
+    let tablet = carry_signer("tablet").key_line().fingerprint();
+    let count = format!("1 revocations that only {tablet} signed stop when this takes effect");
+    assert!(
+        headlines.iter().any(|line| line.starts_with(&count)),
+        "{headlines:?}"
+    );
+    let joined = format!(
+        "the key {} regains every login it gives on every server of the tenant when this takes effect.",
+        fingerprint(LISTED_KEY)
+    );
+    assert!(headlines.contains(&joined), "{headlines:?}");
+    assert!(!change(&short).contains("An entry revokes"));
+}
+
+/// A change past the floor that carries 1 entry is described in full, because the owner approves what it carries: its
+/// listing and the line that joins the headlines stay, though the request is as large as the flood above.
+#[test]
+fn a_flood_past_the_floor_that_carries_an_entry_is_described_in_full() {
+    let case = Case::load();
+    let (mut chunks, _) = flooded(&case, case.take(&[POLICY_PAIR, DB1, WEB1, LISTED]));
+    chunks.extend(case.take(&[ENTRY_PAIR]));
+    let decoded = described(&case, &framed(&chunks));
+    let change = change(&decoded);
+    assert!(change.contains("It is kept at tenant scope"), "{change}");
+    let headlines = headlines(&decoded);
+    assert!(
+        !headlines.iter().any(|line| line.contains("are not listed")),
+        "{} headlines",
+        headlines.len()
     );
 }
 

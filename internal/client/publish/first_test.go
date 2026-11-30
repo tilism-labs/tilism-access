@@ -707,6 +707,14 @@ type world struct {
 	ownBackup  bool
 	exe        string
 	slept      waittest.SleepLog
+	app        *callOfTheApp
+}
+
+func (w *world) context(t *testing.T) context.Context {
+	if w.app == nil {
+		return t.Context()
+	}
+	return signer.WithCallbacks(t.Context(), w.app.sign, signertest.Check)
 }
 
 type worldOption func(*worldOptions)
@@ -1115,12 +1123,18 @@ func fidoPair(t *testing.T) (sk, plain string) {
 func TestFirstPublishRefusals(t *testing.T) {
 	t.Parallel()
 	sk, plain := fidoPair(t)
+	refusedAsInvalid := func(_ *testing.T, w *world) {
+		w.co.refuse.Store(true)
+		w.co.refusal.Store(int32(ownerv1.Refusal_REFUSAL_INVALID))
+	}
 	tests := []struct {
 		name      string
 		fault     string
 		mutate    func(*keys.State)
 		prepare   func(t *testing.T, w *world)
 		want      []string
+		inOrder   []string
+		absent    []string
 		wantErr   error
 		helperRan bool
 		asked     []string
@@ -1160,6 +1174,14 @@ func TestFirstPublishRefusals(t *testing.T) {
 		{name: "a helper that declines the pair is never asked for the token", fault: signertest.FaultDecline, wantErr: signer.ErrDeclined, helperRan: true, asked: []string{"sign-first-publish"}},
 		{name: "a refused key list is kept, and the way to a new pair is a reset baseline", prepare: func(_ *testing.T, w *world) { w.co.refuse.Store(true) },
 			want: []string{"refused the version 1 key list", "forget-first-publish"}, helperRan: true, asked: firstAsked, requests: 1, saved: true},
+		{name: "a pair refused as invalid after the recovery keys were replaced names the steps to a new tenant", prepare: refusedAsInvalid,
+			mutate: func(s *keys.State) { s.RecoveryReplaced = true },
+			want:   []string{"REFUSAL_INVALID", "may name the recovery keys from before this device replaced them"},
+			inOrder: []string{"tilism change cancel ", "forget-first-publish", "--drop-account", "tenant create again with these flags: --anchor-key '",
+				"import the token of that tenant"},
+			helperRan: true, asked: firstAsked, requests: 1, saved: true},
+		{name: "a pair refused as invalid with no replacement of the recovery keys keeps the reset of the baseline", prepare: refusedAsInvalid,
+			want: []string{"REFUSAL_INVALID", "forget-first-publish"}, absent: []string{"replaced them"}, helperRan: true, asked: firstAsked, requests: 1, saved: true},
 		{name: "a refused call token is told apart from a refused pair", prepare: func(_ *testing.T, w *world) { w.co.deny.Store(true) },
 			want:      []string{"refused the call token", "refused this device's read key", "anchor must name it", "Ask your operator", "tenant create again with these flags: --anchor-key '", "--anchor-read-key '", "--anchor-threshold 1. The signed pair"},
 			helperRan: true, asked: firstAsked, saved: true},
@@ -1185,6 +1207,20 @@ func TestFirstPublishRefusals(t *testing.T) {
 			for _, s := range tc.want {
 				if !strings.Contains(err.Error(), s) {
 					t.Errorf("the error is %q, want it to say %q", err, s)
+				}
+			}
+			after := 0
+			for _, s := range tc.inOrder {
+				at := strings.Index(err.Error()[after:], s)
+				if at < 0 {
+					t.Errorf("the error is %q, want it to say %q after byte %d", err, s, after)
+					break
+				}
+				after += at + len(s)
+			}
+			for _, s := range tc.absent {
+				if strings.Contains(err.Error(), s) {
+					t.Errorf("the error is %q, want it not to say %q", err, s)
 				}
 			}
 			_, statErr := os.Stat(filepath.Join(w.paths.Owner, localstate.PendingPublishFile))

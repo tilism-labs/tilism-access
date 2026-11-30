@@ -55,10 +55,9 @@ type sealKeyMaker int
 
 const (
 	sealByCLI sealKeyMaker = iota
-	sealByApp
-	// sealByHelper is a device whose exec key's signer helper holds its seal key and answers `seal-pub`. The state can't
-	// tell an app's `--signer-cmd` helper from a third-party one.
-	sealByHelper
+	// sealBySigner is a device whose own admin key's signer holds its seal key and answers `seal-pub` and `open-seal`: an
+	// exec key's helper or the tilism app's callback. The state can't tell the helpers apart.
+	sealBySigner
 	sealByNobody
 )
 
@@ -67,7 +66,7 @@ const (
 // key that this CLI holds.
 func (s State) sealKeyMaker() sealKeyMaker {
 	if s.ReadKeyStore == appReadKeyStore {
-		return sealByApp
+		return sealBySigner
 	}
 	cli, unknown := false, false
 	for _, k := range s.Keys {
@@ -76,7 +75,7 @@ func (s State) sealKeyMaker() sealKeyMaker {
 		}
 		switch k.Signer.Kind {
 		case signer.KindExec, signer.KindExecLegacy:
-			return sealByHelper
+			return sealBySigner
 		case signer.KindSK, signer.KindFile:
 			cli = true
 		default:
@@ -91,9 +90,10 @@ func (s State) sealKeyMaker() sealKeyMaker {
 
 func (s State) makesSealKey() bool { return s.sealKeyMaker() == sealByCLI }
 
-// SealKeyByHelper reports whether the device's seal key is its signer helper's, which tilism asks for with `seal-pub` and
-// never makes or opens itself.
-func (s State) SealKeyByHelper() bool { return s.sealKeyMaker() == sealByHelper }
+// SealKeyBySigner is whether the device's seal key is its signer's: its exec key's helper, or the app's callback. tilism then
+// never makes or opens the key itself, and every site that records, opens or checks a seal key asks this, so they never
+// disagree.
+func (s State) SealKeyBySigner() bool { return s.sealKeyMaker() == sealBySigner }
 
 func (a Admin) drawSealKey(taken func(sealKey string) bool) (*ecdh.PrivateKey, error) {
 	draw := a.SealKeys

@@ -12,14 +12,14 @@ import (
 )
 
 // EnsureSealKey makes a seal key for a device that has a read key and none, records it in s, saves s and reports whether it
-// made one; a device whose seal key the tilism app makes gets none here, and one whose seal key is its signer helper's
-// records the helper's answer instead ([Admin.recordHelperSealKey]). A read key under a passphrase is opened first and the
-// seal key sealed under the same passphrase, because a running holder never gives it. The caller holds the owner lock.
+// made one; a device whose seal key is its signer's ([State.SealKeyBySigner]) records the signer's answer instead
+// ([Admin.recordHelperSealKey]). A read key under a passphrase is opened first and the seal key sealed under the same
+// passphrase, because a running holder never gives it. The caller holds the owner lock.
 func (a Admin) EnsureSealKey(ctx context.Context, dir string, s *State, head *policydoc.Doc) (bool, error) {
 	if s.ReadKey == "" {
 		return false, nil
 	}
-	if s.SealKeyByHelper() {
+	if s.SealKeyBySigner() {
 		return a.recordHelperSealKey(ctx, dir, s, head)
 	}
 	if s.SealKey != "" || !s.makesSealKey() {
@@ -48,7 +48,7 @@ func (a Admin) EnsureSealKey(ctx context.Context, dir string, s *State, head *po
 	return true, Save(dir, *s)
 }
 
-var errHelperDoesNotSign = errors.New("keys: this device's seal key is its signer helper's, and the key that signs here is not the helper's, so the helper can't be asked for it")
+var errHelperDoesNotSign = errors.New("keys: this device's seal key is its signer's, and the key that signs here is not the signer's admin key, as when that key is staged or marked for removal, so the signer can't be asked for it")
 
 // recordHelperSealKey records in s, and saves, the seal key that the signer helper answers now, and reports whether s records
 // one. It asks on every call, because state.json holds only the helper's last answer, and a refused answer or any helper
@@ -70,8 +70,8 @@ func (a Admin) recordHelperSealKey(ctx context.Context, dir string, s *State, he
 	return sealKey != "", Save(dir, *s)
 }
 
-// helperSealKey asks the signer helper of the key that signs here for this device's seal key and returns "" when the helper
-// holds no seal key. An answer for a device other than device is refused. A key that signs here and is no exec key is
+// helperSealKey asks the signer of the key that signs here for this device's seal key and returns "" when the helper holds no
+// seal key. An answer for a device other than device is refused. A key that signs here and is no exec key is
 // [errHelperDoesNotSign], and other helper failures wrap [signer.ErrHelper] or [signer.ErrHelperOutput].
 func (a Admin) helperSealKey(ctx context.Context, s State, device string) (string, error) {
 	g, label, err := a.sealHelper(ctx, s)
@@ -81,11 +81,12 @@ func (a Admin) helperSealKey(ctx context.Context, s State, device string) (strin
 	return askSealPub(g, label, device)
 }
 
-// sealHelper opens the gate of the signer helper of the key that signs here, so the helper's pin is checked first, and
-// returns it with that key's label. A key that signs here and is no exec key is [errHelperDoesNotSign].
+// sealHelper opens the gate of the signer of the key that signs here, so its pin is checked first, and returns it with that
+// key's label. A key that is no exec key, or is a recovery key that signs for want of the admin key, is
+// [errHelperDoesNotSign].
 func (a Admin) sealHelper(ctx context.Context, s State) (*gate.Gate, string, error) {
 	i := s.signerIndex()
-	if i < 0 || !s.Keys[i].Signer.CanBatch() {
+	if i < 0 || !s.Keys[i].hasSigner() || !s.Keys[i].Signer.CanBatch() {
 		return nil, "", errHelperDoesNotSign
 	}
 	g, _, err := a.open(ctx, s.Keys[i])

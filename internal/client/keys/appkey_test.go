@@ -28,6 +28,15 @@ import (
 
 const appKeyHeading = "`tilism init owner --signer-cmd CMD --read-signer-cmd CMD2 --label LABEL --pub FILE --recovery-pub FILE --recovery-pub FILE --json`"
 
+func appKeyExamples(t *testing.T) (replacement, keyStep string) {
+	t.Helper()
+	examples := jsondoctest.Examples(t, appKeyHeading)
+	if len(examples) != 2 {
+		t.Fatalf("the init owner section of cmd/tilism/JSON.md holds %d json examples, want 2", len(examples))
+	}
+	return examples[0], examples[1]
+}
+
 func (w *world) initAppKey(t *testing.T, label, pubFile string, extra ...string) error {
 	t.Helper()
 	return w.initAppKeys(t, label, pubFile, w.appRecoveryPubs(t, "app", appRecoveryPrefix), extra...)
@@ -362,14 +371,11 @@ func TestInitOwnerWithTheAppsKeyMatchesJSONMd(t *testing.T) {
 	t.Setenv(signertest.StorageEnv, signer.StorageSE)
 	signLog := filepath.Join(t.TempDir(), "signer.log")
 	t.Setenv(signertest.LogEnv, signLog)
-	examples := jsondoctest.Examples(t, appKeyHeading)
-	if len(examples) != 1 {
-		t.Fatalf("the init owner section of cmd/tilism/JSON.md holds %d json examples, want 1", len(examples))
-	}
+	_, keyStepDoc := appKeyExamples(t)
 	var example struct {
 		AnchorFlags string `json:"anchor_flags"`
 	}
-	if err := json.Unmarshal([]byte(examples[0]), &example); err != nil {
+	if err := json.Unmarshal([]byte(keyStepDoc), &example); err != nil {
 		t.Fatal(err)
 	}
 	w := newWorld(t, "", presence)
@@ -381,8 +387,8 @@ func TestInitOwnerWithTheAppsKeyMatchesJSONMd(t *testing.T) {
 		if err := w.initAppKey(t, "mac", pubFile, "--json"); !errors.Is(err, machine.ErrSetupWaiting) {
 			t.Fatalf("%s = %v, want the setup to wait for the account token", run, err)
 		}
-		if got := w.out.String(); got != examples[0] {
-			t.Errorf("%s printed\n%s\nand the example of cmd/tilism/JSON.md is\n%s", run, got, examples[0])
+		if got := w.out.String(); got != keyStepDoc {
+			t.Errorf("%s printed\n%s\nand the example of cmd/tilism/JSON.md is\n%s", run, got, keyStepDoc)
 		}
 		if strings.Contains(w.out.String(), "PRIVATE KEY") || strings.Contains(w.prompt.String(), "PRIVATE KEY") {
 			t.Errorf("%s printed a private key", run)

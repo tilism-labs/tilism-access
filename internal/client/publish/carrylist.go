@@ -25,7 +25,7 @@ var caseText = map[bundle.CarryCase]string{
 // listing are the lines that list what the dropped keys' records hold, or only the line of [unjudgedLine] for a drop whose
 // records could not be judged. It writes nothing when it fails, and an error is an item that can't be worded, which ends the
 // publish before the owner is asked.
-func (c *carry) listing(keep itemKeep, pairs []bundle.Revocation) ([]string, error) {
+func (c *carry) listing(keep itemKeep) ([]string, error) {
 	if c.unjudged != nil {
 		return []string{unjudgedLine}, nil //nolint:nilerr // records that could not be judged are a line to show, and never fail a removal
 	}
@@ -59,11 +59,14 @@ func (c *carry) listing(keep itemKeep, pairs []bundle.Revocation) ([]string, err
 		}
 		lines = append(lines, skipLines(rec)...)
 	}
-	if len(c.plan.Records) > 0 {
-		lines = append(lines, c.droppedRoleLines()...)
-		lines = append(lines, c.ownerRoomLines(pairs)...)
-	}
 	return lines, nil
+}
+
+func (c *carry) notes(pairs []bundle.Revocation) []string {
+	if len(c.plan.Records) == 0 {
+		return nil
+	}
+	return slices.Concat(c.droppedRoleLines(), c.ownerRoomLines(pairs))
 }
 
 func itemLine(rec bundle.DroppedRecord, sentence string, v bundle.Verdict, k keptItem) (string, error) {
@@ -111,6 +114,8 @@ func reasonText(v bundle.Verdict) (string, error) {
 	return "", fmt.Errorf("the reason %d has no words", v.Reason)
 }
 
+// retireLines gives nothing back for a retire whose target the coordinator does not serve, because whether it acted can't be
+// judged without its target.
 func (c *carry) retireLines(rec bundle.DroppedRecord, r bundle.RetireVerdict, k keptItem) ([]string, error) {
 	target, served, err := c.retireTarget(r)
 	if err != nil {
@@ -137,7 +142,11 @@ func (c *carry) retireLines(rec bundle.DroppedRecord, r bundle.RetireVerdict, k 
 		return nil, err
 	}
 	lost, err := c.lostAgain(rec, r, target, k)
-	return append([]string{line}, lost...), err
+	lines := []string{line}
+	for _, l := range lost {
+		lines = append(lines, l+".")
+	}
+	return lines, err
 }
 
 // retireTarget is the record that r ends, as the coordinator served it, and served is false when it serves none. An error is
@@ -151,8 +160,8 @@ func (c *carry) retireTarget(r bundle.RetireVerdict) (target bundle.Revocation, 
 	return target, true, err
 }
 
-// lostAgain are the lines "<who> loses <what> again on <servers>" of a retire r that acted and stops acting, 1 for each entry of
-// target that still counts by the plan's clock, 7 days of grace included.
+// lostAgain are the lines "<who> loses <what> again on <servers>", with no full stop, of a retire r that acted and stops
+// acting, 1 for each entry of target that still counts by the plan's clock, 7 days of grace included.
 func (c *carry) lostAgain(rec bundle.DroppedRecord, r bundle.RetireVerdict, target bundle.Revocation, k keptItem) ([]string, error) {
 	stops, later := lapses(rec, r.Verdict, k)
 	if len(stops) == 0 && !later {
@@ -169,15 +178,15 @@ func (c *carry) lostAgain(rec bundle.DroppedRecord, r bundle.RetireVerdict, targ
 		if err != nil {
 			return nil, err
 		}
-		lines = append(lines, who+" loses "+what+" again on "+reach+".")
+		lines = append(lines, who+" loses "+what+" again on "+reach)
 	}
 	return lines, nil
 }
 
-// retireHeadlines are the [carry.lostAgain] lines of each retire whose target is an agent or delegated record, each on a line
-// of its own and uncounted by the count headline, so that the owner can sign again a retire that frees a dropped key's room.
+// retireHeadlines is the [carry.lostAgain] lines of the retires whose target is an agent or delegated record, joined by `; ` on
+// 1 line of their own that the count headline does not count. It is none when no such retire stops acting.
 func (c *carry) retireHeadlines(keep itemKeep) ([]string, error) {
-	var lines []string
+	var headlines []string
 	for _, rec := range c.plan.Records {
 		for i, r := range rec.Retires {
 			target, served, err := c.retireTarget(r)
@@ -191,10 +200,27 @@ func (c *carry) retireHeadlines(keep itemKeep) ([]string, error) {
 			if err != nil {
 				return nil, fmt.Errorf("the retire %d of the record %s can't be described, so nothing was signed: %w", i, rec.ID, err)
 			}
-			lines = append(lines, lost...)
+			headlines = append(headlines, lost...)
 		}
 	}
-	return lines, nil
+	if len(headlines) == 0 {
+		return nil, nil
+	}
+	return []string{strings.Join(headlines, "; ") + "."}, nil
+}
+
+// stoppingRetires counts the retires of the listed records that acted under head and stop acting, each once however many
+// entries their targets hold.
+func (c *carry) stoppingRetires(keep itemKeep) int {
+	n := 0
+	for _, rec := range c.plan.Records {
+		for i, r := range rec.Retires {
+			if stops, later := lapses(rec, r.Verdict, keep(rec.ID, true, i)); len(stops) > 0 || later {
+				n++
+			}
+		}
+	}
+	return n
 }
 
 func retireCount(n int) string {

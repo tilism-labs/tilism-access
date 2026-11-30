@@ -122,9 +122,20 @@ services:
       - ..:/src:ro
       - cargo:/cache/cargo:ro
   # Only `make t2` uses this service: the TestRoot* tests (testing tier T2), which run as uid 0. It keeps the build
-  # service's isolation (no network, a read-only tree and root filesystem, no-new-privileges, the same limits) and
-  # changes the user and what a root process may do. The capabilities are the ones the root tests use, not the whole
-  # default set and not `privileged`, so a test that needs another one (CAP_SYS_ADMIN for a mount) adds it here.
+  # service's isolation (no network, a read-only tree, a root filesystem that is read-only outside /etc, /home, /tmp and
+  # /scratch, no-new-privileges, the same limits) and changes the user and what a root process may do. The capabilities
+  # are the ones the root tests use, not the whole default set and not `privileged`, so a test that needs another one
+  # (CAP_SYS_ADMIN for a mount) adds it here.
+  # SETUID is there for `sudo -l -U`, which changes its effective uid while it reads the sudoers files and fails with
+  # EPERM without it. The command only lists rules and never runs anything as another user, so no-new-privileges
+  # stays on.
+  # sudo resolves the host name and writes "unable to resolve host" to stderr when it can't, and the code under test
+  # rightly reads any stderr from `sudo -l` as sudoers it could not read. With no network, Docker puts no line for the
+  # container's own name in /etc/hosts, so the service names itself and maps that name to 127.0.0.1.
+  # A test can add accounts and sudoers rules (groupadd, useradd, /etc/sudoers.d) because /etc is an anonymous volume
+  # that Docker fills from the image and `run --rm` removes, and /home is a tmpfs for useradd -m. The rest of the root
+  # filesystem stays read-only. A file-by-file bind of passwd, group and shadow would not do, since shadow-utils write a
+  # temporary file and rename it over the original, which fails on a mount point.
   # Root makes files in the caches, which the caller's uid could not replace later, so it gets a cache of its own
   # (Go's build cache trusts what it reads, as the header says) and reads the module cache without writing it.
   # /scratch is root's, because the host tests' fixtures must sit in a directory that only root can write.
@@ -134,14 +145,18 @@ services:
   root:
     <<: *build
     user: "0:0"
-    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID]
+    hostname: tla-t2
+    extra_hosts: ["tla-t2:127.0.0.1"]
     tmpfs:
       - /tmp:exec,mode=1777,size=4g
+      - /home:mode=0755,size=64m
       - /scratch:mode=0700,uid=0,gid=0,size=256m
     volumes:
       - ..:/src:ro
       - gomod:/cache/gomod:ro
       - gocache-root:/cache/gocache
+      - /etc
       - type: bind
         source: /etc/tla-ci/marker
         target: /etc/tla-ci/marker

@@ -15,12 +15,7 @@ import (
 // no terminal. CMD and CMD2 name no program, so a drop that ran either helper fails.
 func (w *world) initDrop(t *testing.T, label, pubFile string) error {
 	t.Helper()
-	w.admin.Terminal, w.admin.StderrTerminal = false, false
-	m := machine.New(w.admin.Getenv)
-	m.Out = w.out
-	m.Setups[machine.Owner] = w.admin.OwnerSetup
-	missing := filepath.Join(t.TempDir(), "no-such-helper")
-	return m.Init(t.Context(), []string{"owner", "--signer-cmd", missing, "--read-signer-cmd", missing, "--label", label, "--pub", pubFile, "--drop-account", "--json"})
+	return w.initNoHelpers(t, label, pubFile, "--drop-account", "--json")
 }
 
 type keyStep struct {

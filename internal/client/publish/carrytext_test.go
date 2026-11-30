@@ -58,11 +58,16 @@ func (w headlineWorld) headlines(t *testing.T, plan bundle.Plan, keep itemKeep) 
 	for _, rec := range plan.Records {
 		signers[rec.ID] = []ssh.PublicKey{w.dropped}
 	}
-	lines, err := carryHeadlines(w.change, plan, signers, keep)
+	return entryHeadlines(t, w.change, plan, signers, keep)
+}
+
+func entryHeadlines(t *testing.T, change bundle.CarryChange, plan bundle.Plan, signers map[string][]ssh.PublicKey, keep itemKeep) []string {
+	t.Helper()
+	h, err := headlinesOf(change, plan, signers, keep)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return lines
+	return h.lines(len(h.headlines) > maxHeadlines)
 }
 
 func acting(key string, servers ...string) bundle.EntryVerdict {
@@ -226,10 +231,7 @@ func TestMoreThan16LapsingEntriesLeadWithACountHeadline(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			lines, err := carryHeadlines(w.change, tc.plan, tc.signers, keepingAll(tc.plan, false))
-			if err != nil {
-				t.Fatal(err)
-			}
+			lines := entryHeadlines(t, w.change, tc.plan, tc.signers, keepingAll(tc.plan, false))
 			if len(lines) != 2 || lines[0] != tc.want+"." {
 				t.Errorf("the lines are %.500q, want 2 lines, the first of them the count headline\n%s", lines, tc.want+".")
 			}

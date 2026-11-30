@@ -23,7 +23,7 @@ func (a Admin) OpenOwnSeal(ctx context.Context, dir string, s State, verified ag
 	if err != nil {
 		return nil, err
 	}
-	if s.SealKeyByHelper() {
+	if s.SealKeyBySigner() {
 		return a.openInHelper(ctx, s, verified, head, device, seal)
 	}
 	key, err := a.openSealKey(ctx, dir, s)
@@ -33,9 +33,9 @@ func (a Admin) OpenOwnSeal(ctx context.Context, dir string, s State, verified ag
 	return agentdoc.OpenInvite(verified, head, device, key, seal)
 }
 
-// openInHelper is [Admin.OpenOwnSeal] for a device whose seal key is its signer helper's. [agentdoc.OpenInviteWith] refuses
-// before the helper runs and holds the nonce that the helper answers to the invite's commitment, so a wrong one is
-// [agentdoc.ErrSeal]. Of the helper's own failures only its `Seal` is [agentdoc.ErrSeal].
+// openInHelper is [Admin.OpenOwnSeal] for a device whose seal key is its signer's. [agentdoc.OpenInviteWith] refuses before the
+// signer runs and holds the nonce that the signer answers to the invite's commitment, so a wrong one is [agentdoc.ErrSeal]. Of
+// the signer's own failures only its `Seal` is [agentdoc.ErrSeal].
 func (a Admin) openInHelper(ctx context.Context, s State, verified agentdoc.VerifiedInvite, head policydoc.Doc, device string, seal []byte) ([]byte, error) {
 	r, _ := ownReadKey(s, head)
 	key, err := names.SealKey(r.SealKey)
@@ -61,7 +61,7 @@ func inviteKeyOf(verified agentdoc.VerifiedInvite) string {
 }
 
 // openSealKey is the private half of the seal key that s records, from the sealed file in dir, as a key exchange and no
-// signer. The caller has sent a device whose seal key is its signer helper's to [Admin.openInHelper].
+// signer. The caller has sent a device whose seal key is its signer's to [Admin.openInHelper].
 func (a Admin) openSealKey(ctx context.Context, dir string, s State) (*ecdh.PrivateKey, error) {
 	if s.SealKey == "" {
 		return nil, s.errNoSealKey(s.headThreshold())

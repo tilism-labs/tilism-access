@@ -90,7 +90,7 @@ Each kind of document has caps that keep the work of reading it finite. The caps
 
 A field's own cap is written in its table as "at most N". A cap on the elements of the inner lists of a list or map is written "each at most N". The caps on size, depth, key length, string length, entries and values are part of the format. A reader MUST enforce each of them. [vector: bundle/grants-refuse-over-a-cap]
 
-The held-memory cap is the one cap that depends on the reader. The reference decoder charges each allocation it makes at the size the Go runtime takes for it, and refuses the document when the charges pass the figure in the table. Another implementation has its own allocator, so it cannot reproduce that figure. It MUST instead bound the memory it spends on 1 document, so that a document that is within every other cap cannot exhaust it, and it MUST refuse a document past its bound with `Limit`. The corpus holds no case that only the memory cap refuses, and a document that is within the other caps and that the reference refuses on memory alone is outside the contract. (no vector: the memory cap is specific to the allocator of the reference decoder, so no corpus case can fix it)
+The held-memory cap is the one cap that depends on the reader. The reference decoder charges each allocation it makes at the size that the reference implementation's runtime takes for it, and refuses the document when the charges pass the figure in the table. Another implementation has its own allocator, so it cannot reproduce that figure. It MUST instead bound the memory it spends on 1 document, so that a document that is within every other cap cannot exhaust it, and it MUST refuse a document past its bound with `Limit`. The corpus holds no case that only the memory cap refuses, and a document that is within the other caps and that the reference refuses on memory alone is outside the contract. (no vector: the memory cap is specific to the allocator of the reference decoder, so no corpus case can fix it)
 
 The reference reader may also decode a document and encode it again, and then compare the result with the input. This catches a spelling the reading rules let through by mistake. It adds no rule, and a reader that applies the reading rules above exactly needs no such step.
 
@@ -106,3 +106,15 @@ Every refusal below is the reason code of a corpus case, and the sentinel name w
 | `MissingField` | An object lacks a field that every document of its type carries. |
 | `FieldType` | A value has the wrong JSON type for its field, `null` included. |
 | `Limit` | A document is over a cap of the table above, or over the memory bound. |
+
+## Evolving the format
+
+A reader refuses a key that its type does not have (`UnknownField`). A change that a reader would read differently is never a new reading of the old bytes. The file that owns a document says how it evolves.
+
+## Security considerations
+
+A reader of a canonical document assumes that whoever hands it the bytes is hostile: a signer, a coordinator that relays what others signed, or a network that changes it. The caps assume that a service that holds a signing key can be hostile too ("Limits"). This file says nothing about who may sign, which the file that owns each document says.
+
+Verifying the signature over the exact bytes before any decode leaves no gap between what was signed and what was read. The 1 spelling of each value, the refusal of a key written twice and the refusal of a key that the type does not have leave each document 1 hash and 1 reading. The caps, each checked when the reader reaches the thing it counts, bound what an input costs before the reader refuses it.
+
+What remains open is the held-memory cap, which each implementation sets for itself. A document that is within every other cap and that 1 reader refuses on memory alone is outside the contract, so 2 conforming readers can differ on it. Which refusal a reader reports first for a document that breaks several rules is not part of the contract either, so a reason code is no evidence of which rule a document broke first.

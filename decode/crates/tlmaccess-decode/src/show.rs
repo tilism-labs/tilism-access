@@ -167,12 +167,22 @@ pub(crate) fn counted<N: Display + PartialEq + From<u8>>(
     singular: &'static str,
     plural: &'static str,
 ) -> Text {
-    let noun = if count == N::from(1) {
+    let noun = by_count(&count, singular, plural);
+    Text::join([number(count), Text::fixed(" "), Text::fixed(noun)])
+}
+
+/// `singular` when `count` is 1, and `plural` otherwise. It is the 1 place that decides the form, for a phrase whose
+/// words before the count change with it, such as `the host key of 1 server` and `the host keys of 3 servers`.
+pub(crate) fn by_count<N: PartialEq + From<u8>>(
+    count: &N,
+    singular: &'static str,
+    plural: &'static str,
+) -> &'static str {
+    if *count == N::from(1) {
         singular
     } else {
         plural
-    };
-    Text::join([number(count), Text::fixed(" "), Text::fixed(noun)])
+    }
 }
 
 /// `yes` or `no`.

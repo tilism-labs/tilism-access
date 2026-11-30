@@ -12,7 +12,7 @@ A coordination service is a service that tokens are made for. It is named by its
 
 ## The 2 kinds
 
-A read token authenticates a procedure that its service marks read-only. A call token authenticates every other procedure, and it also names the 1 request that it is for, by the hash of the request message. The 2 kinds are separate types of the reference implementation with no conversion between them, and they differ in the header, the namespace and the document. A read token travels in the header `Tlmaccess-Read` and is signed in the SSHSIG namespace `tlmaccess-read`, and a call token travels in the header `Tlmaccess-Call` and is signed in the namespace `tlmaccess-call`. A read token has 5 claims and a document of at most 512 bytes, and a call token has the same 5 and a sixth, `body`, and a document of at most 640 bytes.
+A read token authenticates a procedure that its service marks read-only. A call token authenticates every other procedure, and it also names the 1 request that it is for, by the hash of the request message. The 2 kinds are separate, and a token of 1 kind is never read as the other. They differ in the header, the namespace and the document. A read token travels in the header `Tlmaccess-Read`, and a call token travels in the header `Tlmaccess-Call`. "Signing a token" gives the namespace of each kind. A read token has 5 claims, and a call token has the same 5 and a sixth, `body`. "Limits of the document" gives the size limits of each document.
 
 ### Which procedure takes which token
 
@@ -34,7 +34,7 @@ BASE64URL(D) "." BASE64URL(S)
 
 `D` is the document, which is the canonical JSON the signature covers. `S` is the armored SSHSIG signature over `D`, as sshsig.md defines the armor, with its header line and its footer line included. `BASE64URL` is the URL-safe alphabet of RFC 4648 section 5 with no padding.
 
-A verifier accepts 1 spelling of a header value and nothing else. It finds the first dot and reads the text before it as `D` and the text after it as `S`. Each part has to be the text that encoding its decoded bytes writes. A part with `=` padding, a `+` or `/`, a space, a line break, or a non-zero bit in the unused trailing bits of its last character is therefore refused, and so is a second dot, which falls inside `S` and is outside the alphabet. A part that is empty is refused. `D` is at most 512 bytes for a read token and at most 640 bytes for a call token, and `S` is at most 4,096 bytes, both counted after decoding. A verifier MUST refuse any header value that does not meet these rules, and the refusal is `Malformed`. (no vector: pkg/readauth's tests cover this, and the corpus holds no token)
+A verifier accepts 1 spelling of a header value and nothing else. It finds the first dot and reads the text before it as `D` and the text after it as `S`. Each part has to be the text that encoding its decoded bytes writes. A part with `=` padding, a `+` or `/`, a space, a line break, or a non-zero bit in the unused trailing bits of its last character is therefore refused, and so is a second dot, which falls inside `S` and is outside the alphabet. A part that is empty is refused. `D` is held to the size limit of "Limits of the document", and `S` is at most 4,096 bytes, both counted after decoding. A verifier MUST refuse any header value that does not meet these rules, and the refusal is `Malformed`. (no vector: pkg/readauth's tests cover this, and the corpus holds no token)
 
 A request carries exactly 1 line of the token header of its kind. A verifier MUST refuse a request with 2 or more lines of that header, or with the headers of both kinds, with `Malformed`, and it MUST NOT choose among them by taking the first, the last or a joined value. (no vector: no open implementation holds this, because it is a check of the request that the coordinator makes before it reads a header value, and the corpus holds no token)
 
@@ -50,23 +50,23 @@ The document `D` is a single canonical JSON object with every field required and
 
 The limits are much smaller than those of the grants document and the policy document, because the signer of a token is a key that the verifier has not yet found. They apply before any signature is checked.
 
-The document is at most 512 bytes for a read token and 640 bytes for a call token. Objects and arrays nest to a depth of 1, so the document is 1 flat object. A key is at most 8 bytes as written, and a string is at most 224 bytes as written, escapes included. The object has at most 5 entries for a read token and 6 for a call token, and the whole document holds at most 6 values for a read token and 7 for a call token, counting the object itself. The decoder may charge at most 4 KiB of memory for what it builds, by the charging rule of canonical-form.md.
+The document is at most 512 bytes for a read token and 640 bytes for a call token. Objects and arrays nest to a depth of 1, so the document is 1 flat object. A key is at most 8 bytes as written, and a string is at most 224 bytes as written, escapes included. The object has at most 5 entries for a read token and 6 for a call token, and the whole document holds at most 6 values for a read token and 7 for a call token, counting the object itself. The memory that the decoder charges for what it builds is at most 4 KiB, by the charging rule of canonical-form.md.
 
 A verifier MUST refuse a document that exceeds any of these limits, and the refusal is `Malformed`. A verifier that does not use the reference decoder MUST bound the memory it spends on 1 document, as canonical-form.md requires of the held-memory cap. (no vector: pkg/readauth's tests cover this, and the corpus holds no token)
 
-Every number in a document is a decimal integer that canonical-form.md accepts, with a magnitude of at most 2^53 - 1, and the times `exp` and `iat` may be written negative or as 0. The lifetime rule below is the only limit on their values.
+Every number in a document is a decimal integer that canonical-form.md accepts, with a magnitude of at most 2^53 - 1, and the times `exp` and `iat` can be written negative or as 0. The lifetime rule below is the only limit on their values.
 
 ### The read claims object
 
-The document of a read token has these 5 fields. The grammars that the Limits column names are defined in the section on claim grammars.
+The document of a read token has these 5 fields. Each entry of the Limits column names a grammar or a limit that the section on claim grammars defines.
 
 | Field | Type | Required | Limits | Meaning, and what absent means |
 |---|---|---|---|---|
-| `aud` | string | required | Audience, at most 224 bytes | The tenant, the coordination service and its pin that the token is for. Absent is refused. |
-| `exp` | integer | required | Greater than `iat` by 1 to 300 | The Unix time in seconds at which the token stops being valid. The token is expired at this second. Absent is refused. |
-| `iat` | integer | required | Less than `exp` by 1 to 300 | The Unix time in seconds at which the signer made the token. Absent is refused. |
+| `aud` | string | required | Audience | The tenant, the coordination service and its pin that the token is for. Absent is refused. |
+| `exp` | integer | required | Lifetime | The Unix time in seconds at which the token stops being valid. The token is expired at this second. Absent is refused. |
+| `iat` | integer | required | Lifetime | The Unix time in seconds at which the signer made the token. Absent is refused. |
 | `key` | string | required | Key fingerprint | The fingerprint of the key that signed. It selects which key to verify with and grants nothing. Absent is refused. |
-| `proc` | string | required | Procedure, at most 128 bytes | The procedure the token is for. Absent is refused. |
+| `proc` | string | required | Procedure | The procedure the token is for. Absent is refused. |
 
 ### The call claims object
 
@@ -74,12 +74,12 @@ The document of a call token has the 5 fields of a read token, with the same lim
 
 | Field | Type | Required | Limits | Meaning, and what absent means |
 |---|---|---|---|---|
-| `aud` | string | required | Audience, at most 224 bytes | As in a read token. Absent is refused. |
-| `body` | string | required | Body hash, 71 bytes | The hash of the 1 request message the token is for. Absent is refused. |
-| `exp` | integer | required | Greater than `iat` by 1 to 300 | As in a read token. Absent is refused. |
-| `iat` | integer | required | Less than `exp` by 1 to 300 | As in a read token. Absent is refused. |
+| `aud` | string | required | Audience | As in a read token. Absent is refused. |
+| `body` | string | required | Body hash | The hash of the 1 request message the token is for. Absent is refused. |
+| `exp` | integer | required | Lifetime | As in a read token. Absent is refused. |
+| `iat` | integer | required | Lifetime | As in a read token. Absent is refused. |
 | `key` | string | required | Key fingerprint | As in a read token. Absent is refused. |
-| `proc` | string | required | Procedure, at most 128 bytes | As in a read token. Absent is refused. |
+| `proc` | string | required | Procedure | As in a read token. Absent is refused. |
 
 ## Claim grammars
 
@@ -97,7 +97,7 @@ The whole audience is at most 224 bytes, and splitting it at each space gives ex
 
 The grammar only keeps junk out of what a verifier logs. What makes an audience right is the comparison in the checks below, which is a comparison of bytes with an audience that the verifier writes itself.
 
-The audience that a verifier writes for a tenant and a coordination service has the `TENANT` of the tenant, the `URL` that the service writes as its origin, and the `PIN` of the service, in that order. The origin is the 1 spelling that the service URL rules of policydoc.md give: the lower-case scheme `https`, a host, and a port only when it is not 443, with no path, no user information, no query and no fragment. The pin is the 1 spelling that the same file gives. A signer that writes an audience, which the reference implementation does with its function `Audience`, MUST write it by these rules, and MUST refuse a tenant that is not a lower-case UUID, a service that has no URL or no pin, and an audience that is longer than 224 bytes. The refusal is `Audience`. (no vector: pkg/readauth's tests cover this, and the corpus holds no token)
+The audience that a verifier writes for a tenant and a coordination service has the `TENANT` of the tenant, the `URL` that the service writes as its origin, and the `PIN` of the service, in that order. The origin is the 1 spelling that the service URL rules of policydoc.md give: the lower-case scheme `https`, a host, and a port only when it is not 443, with no path, no user information, no query and no fragment. The pin is the 1 spelling that the same file gives. A signer that writes an audience MUST write it by these rules, and MUST refuse a tenant that is not a lower-case UUID, a service that has no URL or no pin, and an audience that is longer than 224 bytes. The refusal is `Audience`. (no vector: pkg/readauth's tests cover this, through its function `Audience`, and the corpus holds no token)
 
 The cap of 224 bytes leaves a URL of at most 115 bytes beside a `sha256:` pin and at most 112 bytes beside a `ca-sha256:` pin, once the tenant and the 2 spaces are counted. A service whose origin is longer cannot be named in a token.
 
@@ -131,7 +131,7 @@ A read token is signed in the SSHSIG namespace `tlmaccess-read`, and a call toke
 
 The namespaces are separate so that a read token can never be taken for a call token. A signer that shows a person what it is about to sign can describe a signature in `tlmaccess-call` as a change to the tenant, and it has no reason to describe one in `tlmaccess-read` as more than a read. A verifier MUST verify a read token only in `tlmaccess-read` and a call token only in `tlmaccess-call`, and a signature made in the other namespace is refused with the sshsig reason `Namespace`. (no vector: pkg/readauth's tests cover this, and the corpus holds no token)
 
-A signer that registers the bytes it signs before it signs them, such as a signing gate that approves a preimage once and signs it once, takes `D` of a call token from `CallPayload` of the reference implementation, signs it in `tlmaccess-call`, and builds the header with `AssembleCall`. `AssembleCall` takes the signer's public key, parses the header and checks the signature under that key in `tlmaccess-call`, so it refuses what `ParseCall` or the verifier would refuse, and a signer learns at once that a header cannot pass. It runs after the signature exists and holds the claims only to the grammars `ParseCall` holds them to, so a signer's protection against signing claims it did not build is to take `D` from `CallPayload`. `MakeCall` is `CallPayload` and a signature of it, joined. Nothing else composes the claims of a call token. A read token has no such split, because its meaning is fixed and a signer composes it itself. (no vector: pkg/readauth's tests cover this, and the corpus holds no token)
+A signer that registers the bytes it signs before it signs them, such as a signing gate that approves a preimage once and signs it once, composes `D` of a call token from claims it built, signs it in `tlmaccess-call`, and then builds the header from `D` and the signature. Building the header takes the signer's public key, parses the header and checks the signature under that key in `tlmaccess-call`, so it refuses what a verifier's reading or signature check would refuse, and a signer learns at once that a header cannot pass. It runs after the signature exists and holds the claims only to the claim grammars, so a signer's protection against signing claims it did not build is to compose `D` itself before it signs. A read token has no such split, because its meaning is fixed and a signer composes it itself. (no vector: pkg/readauth's tests cover this; its `CallPayload` composes `D` and is the only composer of call claims, its `AssembleCall` builds the header and refuses what `ParseCall` or the verifier would refuse, and its `MakeCall` is `CallPayload` and a signature of it, joined; the corpus holds no token)
 
 The reference signer hashes `D` with `sha512` inside the signature. sshsig.md says that a verifier accepts `sha256` as well, and a token verifier accepts both.
 
@@ -157,13 +157,13 @@ The checks run in this order, and the first that fails gives the refusal named.
 
 1. The audience. The `aud` claim MUST equal, byte for byte, the audience that the verifier writes for the tenant of the call and one of its coordination services. The list of services holds more than 1 service while a pin is rolled out, with the old pin and the new. A tenant that cannot be written into an audience, an empty list, and a service that cannot be written into one match nothing, so they refuse every token. The verifier MUST NOT normalise what arrived before it compares, because the 1 comparison binds the tenant, the service and the pin together. Otherwise `Audience`. (no vector: pkg/readauth's tests cover this, and the corpus holds no token)
 2. The procedure. The `proc` claim MUST equal the procedure being called. Otherwise `Procedure`. (no vector: pkg/readauth's tests cover this, and the corpus holds no token)
-3. The time. The verifier reads its clock in whole Unix seconds, dropping any fraction. When that time is equal to or later than `exp`, the token is expired, and the refusal is `Expired`. When `iat` is more than 30 seconds later than that time, the refusal is `NotYetValid`. A token whose `iat` is exactly 30 seconds ahead is accepted, and nothing is allowed at or past `exp`. (no vector: needs a clock, which a corpus case does not hold)
+3. The time. The verifier reads its clock in whole Unix seconds, dropping any fraction. When that time is equal to or later than `exp`, the token is expired, and the refusal is `Expired`. When `iat` is more than 30 seconds later than that time, the refusal is `NotYetValid`. A token whose `iat` is exactly 30 seconds ahead is accepted. (no vector: needs a clock, which a corpus case does not hold)
 
 The tenant sits in the audience and not in a field of its own, and the audience check and the key lookup name the tenant for different jobs. The audience check binds the token to the tenant its signer meant, and the key lookup binds the key to a tenant that trusts it. A key that 2 tenants both hold passes the key lookup for either, so only the audience check stops its token for the first tenant from being used on the second, and neither check replaces the other. (no vector: a statement about the 2 checks together, which pkg/readauth's tests cover)
 
 ### What a signature is checked for
 
-A verifier asks for 1 signature to be verified, with the key it found as the only trusted key, the namespace of the kind, `D` as the message, `S` as the only signature and 1 as the number of signers needed. The verification is the one of sshsig.md for a list of signatures, including the second check by `ssh-keygen` that sshsig.md describes, and a verifier MUST accept a token only when it accepts the signature. If the verifier holds no key for the claim, the refusal is `UntrustedKey`. If the key it holds has another fingerprint than the claim, the refusal is `Key`, and it is given before any signature is read. A signature that does not verify gives the reason that sshsig.md gives, such as `BadSignature`. A signature made by another key than the one named gives `Quorum` with `UntrustedKey`, which is how sshsig.md refuses a list that no trusted key signed. (no vector: pkg/readauth's tests cover this, and the corpus holds no token)
+A verifier asks for 1 signature to be verified, with the key it found as the only trusted key, the namespace of the kind, `D` as the message, `S` as the only signature and 1 as the number of signers needed. The verification is the one of sshsig.md for a list of signatures, including the second check by `ssh-keygen` that sshsig.md describes, and a verifier MUST accept a token only when it accepts the signature. A key that is not held, and a key with another fingerprint than the claim, are refused as "The key fingerprint" says, and `Key` is given before any signature is read. A signature that does not verify gives the reason that sshsig.md gives, such as `BadSignature`. A signature made by another key than the one named gives `Quorum` with `UntrustedKey`, which is how sshsig.md refuses a list that no trusted key signed. (no vector: pkg/readauth's tests cover this, and the corpus holds no token)
 
 A verifier MAY put its own gate in front of the verification, such as a rate limiter, if what it gates is the full verification of sshsig.md and not a shortcut. (no vector: a choice of the verifier's deployment)
 
@@ -183,15 +183,15 @@ A verifier MUST cache acceptances only, and MUST NOT cache a refusal. A refused 
 
 ### A read token
 
-A read token may be sent again until it expires, and nothing of it is spent. A replay is a cache hit. There is no nonce, because a captured read token gives only what its key could already read, for 1 procedure, until `exp`. A read token does not cover the request body.
+A read token can be sent again until it expires, and nothing of it is spent. A replay is a cache hit. There is no nonce, because a captured read token gives only what its key could already read, for 1 procedure, until `exp`. A read token does not cover the request body.
 
 ### A call token
 
-A call token covers the 1 request it names, so a captured one can only repeat that request until `exp`. A handler that must not run twice goes further, and spends an identifier of the token, which this file calls the spend ID. The body check of step 5 is what yields the spend ID, and it yields it only when the body matches, so a handler cannot reach a spend ID for a call whose body check failed.
+A call token covers the 1 request it names, so a captured one can only repeat that request until `exp`. A handler that the service's spec names as unsafe to run twice with the same message goes further, and spends an identifier of the token, which this file calls the spend ID. The body check of step 5 is what yields the spend ID, and it yields it only when the body matches, so a handler cannot reach a spend ID for a call whose body check failed.
 
 The spend ID is the lower-case hexadecimal SHA-256 hash of 3 strings, written one after the other. Each string is an RFC 4251 string, which is a 4-byte big-endian length and then the bytes. The first is the wire encoding of the public key that the verifier found for the `key` claim. The second is the namespace `tlmaccess-call`. The third is the 32 bytes of the SHA-256 hash of `D`. The signature is not part of it, so the 2 valid signatures of an ECDSA pair, `(r, s)` and `(r, n - s)`, give 1 spend ID, and that is why it names a replay record where the cache key could not. The spend ID is only compared inside the verifier, so a verifier that shares its record with no other implementation MAY use another injective function of the same 3 inputs. (no vector: a name that stays inside the verifier; pkg/readauth's tests compare it with the SSHSIG signed ID of pkg/sshsig, and pkg/readauth's example_values_test.go holds the worked example's values)
 
-A handler that must not run twice MUST spend the spend ID of every call it accepts, whether the signature was verified for this call or the acceptance came from the cache. A cache hit skips the verification, so without the spend a replayed call would run again. The handler MUST refuse the call when the spend ID is already spent. (no vector: needs a record of spent identifiers, which a corpus case does not hold)
+A handler that the service's spec names as unsafe to run twice with the same message MUST spend the spend ID of every call it accepts, whether the signature was verified for this call or the acceptance came from the cache. A cache hit skips the verification, so without the spend a replayed call would run again. The handler MUST refuse the call when the spend ID is already spent. (no vector: needs a record of spent identifiers, which a corpus case does not hold)
 
 A handler MUST spend only the spend ID that step 5 yielded, and so only once the token is accepted, which includes the body check, so that a call whose body does not match spends nothing. It MUST NOT spend, or look at the record, to decide whether to accept a token. The spend ID leaves out the signature, and every byte of the document is predictable, so a spend made before acceptance would let anyone burn a victim's next call by sending its document with a junk signature. (no vector: needs a record of spent identifiers, which a corpus case does not hold)
 
@@ -227,16 +227,29 @@ The spend ID of that call token and that key is `0091753df0403856186e266a064eda5
 
 ## Refusals
 
-Each row is a refusal that a verifier gives, written as the name of the sentinel error of `pkg/readauth` without its `Err` prefix. A sentinel can wrap another error that says more, and a verifier's caller tests for the sentinel. The rows are not corpus reason codes, because the corpus holds no token.
+Each row is a refusal that a verifier gives, written as the name of the refusal without its `Err` prefix. A refusal can carry another error that says more, and a verifier's caller tests for the refusal. The rows are not corpus reason codes, because the corpus holds no token.
 
 | Reason | When a verifier gives it |
 |---|---|
 | `Malformed` | The header value is not the 1 spelling of a token of its kind. That covers a header that is too long, not 2 strict base64 parts, a document that is not canonical JSON of exactly the 5 fields of a read token or the 6 of a call token, a claim outside its grammar, and a lifetime outside 1 to 300 seconds. It is given when the header is read, before any claim is held to the call. It also wraps the decoder's reason when the canonical decoder refused the document. A signer's function that makes a token gives it for a claim that reading would refuse. |
-| `Audience` | The `aud` claim is not the audience written for the tenant of the call and 1 of the coordination services, so the token is for another tenant, another service or another pin. It is also given when an audience cannot be written, for a tenant that is not a lower-case UUID, a service with no URL or pin, or an audience over 224 bytes. |
+| `Audience` | The `aud` claim is not the audience written for the tenant of the call and 1 of the coordination services, so the token is for another tenant, another service or another pin. It is also given when an audience cannot be written, as "The audience" says. |
 | `Procedure` | The `proc` claim is not the procedure being called. It is given after the audience check. |
 | `Body` | The `body` claim of a call token is not the body hash of the request message that was received. It is given by step 5, after the signature has been verified or accepted from the cache, and before the call is spent or run. |
 | `Expired` | The verifier's time, in whole seconds, is equal to or later than `exp`. |
 | `NotYetValid` | `iat` is more than 30 seconds later than the verifier's time. |
 | `Key` | The key the verifier holds for the claim has another fingerprint than the `key` claim. It is given before the signature is read. |
 
-The verification of the signature can give the refusals of sshsig.md as well, among them `UntrustedKey` for a verifier that holds no key for the claim, `Namespace` for a signature made in the namespace of the other kind, `BadSignature` for a signature that does not verify, and `Quorum` for a signature by another key than the one named. Those are not sentinels of `pkg/readauth`, and sshsig.md describes them.
+The verification of the signature can give the refusals of sshsig.md as well, among them `UntrustedKey` for a verifier that holds no key for the claim, `Namespace` for a signature made in the namespace of the other kind, `BadSignature` for a signature that does not verify, and `Quorum` for a signature by another key than the one named. Those are not rows of this table, and sshsig.md describes them.
+
+## Security considerations
+
+This file assumes that anyone can send a coordination service a header value, and that an attacker on the network can capture a token and send it again. It also assumes that a coordination service other than the one a token names may receive the token, and that a signer may be asked to sign bytes that another party composed. It defends the question of whether a key that the verifier already trusts asked for 1 procedure of 1 tenant at 1 service just now, and for a call token, with this request. It does not decide which keys may call which procedure, which each service's section of proto.md gives.
+
+- The limits and the 1 spelling of a header value apply before any signature is read, and the order of the checks puts the cheap ones first. A token that fails an early step costs a few base64 decodes. A token that passes steps 1 to 3 with a junk signature costs 1 signature verification, which "What a signature is checked for" lets the verifier gate. A verifier reads a request body only for a token whose signature it has accepted.
+- The audience names the tenant, the service and the pin, and a verifier compares it byte for byte with an audience that it writes itself. So a token for another tenant, service or pin is refused, and a hostile coordinator that receives a token cannot use it on another service.
+- A call token names the hash of its request, and a handler that the service's spec names as unsafe to run twice with the same message spends the spend ID. So a captured call token repeats only its own request, at most until `exp` and not at all once it is spent.
+- A read token and a call token are signed in separate namespaces, and a verifier chooses the kind from the marking of the procedure. So a signature made to read cannot verify as a call token. A procedure that is marked read-only wrongly is the open item below.
+- A cache is keyed on the whole header value and holds acceptances only. So a guessed document with a junk signature can neither be accepted from the cache nor block the next token of its victim, and a spend that waits for acceptance cannot be used to burn a victim's next call.
+- Every refusal has the same Connect code, except for a token that verifies under a key of a policy head that has expired, and the reason goes to the log and never holds the token.
+
+These remain open. A read token can be sent again until it expires, and it does not cover the request body, so a captured read token reads whatever its key could read, for its 1 procedure, until `exp`. A handler that skips the spend repeats a captured call until `exp`. A token that passes steps 1 to 3 with a junk signature costs the verifier 1 signature verification. The marking of a procedure as `NO_SIDE_EFFECTS` is held only by review of the service definition, and a wrong marking lets a token that does not cover the request change state. A verifier accepts an `iat` up to 30 seconds ahead of its clock, so a token can stay valid for up to 330 seconds of the verifier's own clock.

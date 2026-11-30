@@ -1,6 +1,8 @@
 package publish
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -165,10 +167,29 @@ func TestKeyRevokeDropsTheKeyAndItsDevicesReadKeyAndTheMarkStaysUntilTheFollower
 	if got, want := readKeysOf(doc), []string{"laptop:" + ownRead}; !slices.Equal(got, want) {
 		t.Errorf("the head holds the read keys %v, want only this device's, %v", got, want)
 	}
-	s := w.state(t)
-	wantMarks := []string{w.phoneLine, w.phoneRead}
-	if !slices.Equal(s.Removing, wantMarks) || !slices.ContainsFunc(s.Keys, func(k keys.Key) bool { return k.Label == "phone" }) {
-		t.Errorf("after the answer STORED the state marks %v and holds %d keys, want the marks %v and phone's key, until the follower reads the head", s.Removing, len(s.Keys), wantMarks)
+	var listed bytes.Buffer
+	lister := w.admin
+	lister.Out = &listed
+	if err := lister.List(true); err != nil {
+		t.Fatalf("key list --json: %v", err)
+	}
+	var list struct {
+		AdminKeys []struct {
+			Label     string `json:"label"`
+			Published bool   `json:"published"`
+		} `json:"admin_keys"`
+	}
+	if err := json.Unmarshal(listed.Bytes(), &list); err != nil {
+		t.Fatalf("key list --json printed %q: %v", listed.String(), err)
+	}
+	for _, k := range list.AdminKeys {
+		if k.Label == "phone" || !k.Published {
+			t.Errorf("right after the revoke the list holds %+v, want only this device's own keys, all published", list.AdminKeys)
+			break
+		}
+	}
+	if s, wantMarks := w.state(t), []string{w.phoneLine, w.phoneRead}; !slices.Equal(s.Removing, wantMarks) {
+		t.Errorf("after the answer STORED the state marks %v, want the marks %v, until the follower reads the head", s.Removing, wantMarks)
 	}
 	w.admin.In = strings.NewReader("y\n")
 	if err := w.publish(t); err != nil {

@@ -28,8 +28,9 @@ type Chip struct {
 	OnSign func()
 	// EK is the DER of the chip's endorsement key certificate. Nil is a chip with none.
 	EK []byte
-	// LoadErr, when set, is what the next Load returns, once, so that a test can fail a load as a transient fault does. It
-	// is not safe to set while another goroutine loads.
+	// LoadErr, when set, is the chip's answer to the next Load, once, read as [tpmkey.LoadError] reads it: a blob code
+	// such as tpm2.TPMRCIntegrity refuses the blob with [tpmkey.ErrLoad], and any other error is a transient fault. It is
+	// not safe to set while another goroutine loads.
 	LoadErr error
 }
 
@@ -57,12 +58,12 @@ func (c *Chip) Create() (tpmkey.Blob, error) {
 	return tpmkey.Blob{Public: bytes.Join([][]byte{c.id[:], point}, nil), Private: bytes.Join([][]byte{c.id[:], scalar}, nil)}, nil
 }
 
-// Load returns LoadErr when it is set, and then clears it. Otherwise it refuses a blob of another chip and one whose
+// Load fails with LoadErr when it is set, and then clears it. Otherwise it refuses a blob of another chip and one whose
 // private half is not the key of its public half.
 func (c *Chip) Load(b tpmkey.Blob) (tpmkey.Handle, error) {
 	if err := c.LoadErr; err != nil {
 		c.LoadErr = nil
-		return nil, err
+		return nil, tpmkey.LoadError(err)
 	}
 	if len(b.Public) < idLen || len(b.Private) < idLen ||
 		!bytes.Equal(b.Public[:idLen], c.id[:]) || !bytes.Equal(b.Private[:idLen], c.id[:]) {

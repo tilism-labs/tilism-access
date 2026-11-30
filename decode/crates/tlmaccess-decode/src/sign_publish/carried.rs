@@ -4,9 +4,27 @@
 //!
 //! The headlines come in revocation.md's order. The floor's headline comes first when the request passes the floor
 //! after the pair, then the count headline when more than 16 entries regain or may regain, then 1 line that joins the
-//! headline of each such entry with `; `, then each "loses ... again" line of a retire of an agent or delegated record
-//! on a line of its own, which the count headline does not count, then the count of what the pairs keep. Each is 1
-//! line, because every text of a description is printable ASCII.
+//! headline of each such entry with `; `, then 1 line that joins with `; ` the "loses ... again" lines of the retires of
+//! agent or delegated records, in the order of the records, of their retires and of the entries of each target, which
+//! the count headline does not count, then the count of what the pairs keep. Each is 1 line, because every text of a
+//! description is printable ASCII.
+//!
+//! A description that would pass the floor is shortened when no pair keeps an entry or a retire (revocation.md, the
+//! paragraph that begins "A description by the paragraph"). The size counts the lines of the headlines and the
+//! listings, which hold step 3's reasons, in UTF-8 with each line ended by 1 LF. It leaves out the floor's headline,
+//! the sentences of the dropped roles, which step 2 requires once for a change, the count of what the pairs keep, which
+//! signer.md requires and the describer paragraphs do not, and the rows of details. A text that large is too much to
+//! show, and with nothing carried the owner approves nothing in the listing, so the short form keeps what the owner
+//! must see, the headlines of what gives access back as far as they fit and the count of what the pairs keep, and
+//! replaces the listings and the rows by the count of the records. A change that carries something is described in
+//! full at any size, because the owner approves each thing that it carries and can drop them all in 1 step when the
+//! full text is too large, so its text can still grow past the floor.
+//!
+//! The size of a change that carries nothing is counted from the parts of each line that grows with the retires times
+//! the entries of their targets, which are the listings and the line of the "loses ... again" lines of room records, so
+//! that a request at the floor cannot make the helper hold that text. Those lines are written only when the full form
+//! is chosen, and the second only when the short form has room for it. The headlines and the lines that the short form
+//! keeps grow with the entries of the request alone, so they are built before the size is known.
 //!
 //! An item lapses where it acted under head and no pair keeps it, matched as `carry::check` matches a pair's item. The
 //! describer judges what acted by the plan of `carry::checked`, and expiry by the context's clock, which only filters
@@ -23,6 +41,7 @@
 //! what is the carry's own: the items and their status, the lead of the count headline, and the owner room.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::rc::Rc;
 
 use crate::KeyLine;
 use crate::carry::{
@@ -40,7 +59,8 @@ use crate::text::{Text, escape};
 
 /// The seconds of grace after an entry's `not_after` while it still counts (revocation.md, "Expiry and the clock").
 const GRACE: i64 = 604_800;
-/// The bytes after the pair that every helper takes (signer.md, "The batches").
+/// The bytes after the pair that every helper takes (signer.md, "The batches"), and the size of a description past which
+/// it is shortened when nothing is carried.
 const FLOOR: usize = 16 << 20;
 /// The entries of the owner room of 1 server (revocation.md, "What is stored").
 const OWNER_ROOM: usize = 40_000;
@@ -62,6 +82,15 @@ pub(super) struct Request<'r, 'a> {
     pub(super) pairs: &'r [Record],
     pub(super) now: i64,
     pub(super) bytes: Bytes,
+}
+
+impl Request<'_, '_> {
+    /// Whether no pair keeps an entry or a retire, so that the owner approves nothing in the listing.
+    fn carries_nothing(&self) -> bool {
+        self.pairs
+            .iter()
+            .all(|pair| pair.add.is_empty() && pair.retire.is_empty())
+    }
 }
 
 /// The bytes of a request's chunks after the pair, as the floor counts them, each chunk with its length prefix.
@@ -142,14 +171,17 @@ pub(super) fn describe(request: &Request<'_, '_>) -> Carried {
     let describer = Describer::new(request);
     let records = describer.in_request_order();
     let mut headlines = Vec::new();
-    let mut freed = Vec::new();
     let mut tally = Tally::default();
-    let mut change = Vec::new();
-    let mut details = Vec::new();
+    let mut sums = Sums::default();
     let mut counts: Vec<(usize, usize)> = vec![(0, 0); request.input.change.dropped.len()];
+    let carries_nothing = request.carries_nothing();
     for record in &records {
         let entries = describer.entries(record);
         let retires = describer.retires(record);
+        sums.lapsing_retires += retires
+            .iter()
+            .filter(|retire| retire.item.gives_back())
+            .count();
         let regains: Vec<Vec<Text>> = entries
             .iter()
             .map(|(entry, item)| describer.headlines_of(entry, item, &mut tally))
@@ -176,30 +208,138 @@ pub(super) fn describe(request: &Request<'_, '_>) -> Carried {
             }
         }
         headlines.extend(regains.into_iter().flatten());
-        let freeing = retires.iter().filter(|retire| retire.ends_a_room_record());
-        freed.extend(freeing.flat_map(|retire| loses_again(retire, request.now)));
-        change.push(listing(record, &entries, &retires, request.now));
-        details.push(detail(record, entries.len(), retires.len()));
+        if carries_nothing {
+            sums.add(record, &entries, &retires, request.now);
+        }
     }
-    let mut lines: Vec<Text> = describer.flood().into_iter().collect();
-    if tally.headlines.is_grouped() {
-        lines.push(describer.count_headline(&tally));
+    let roles = describer.dropped_roles();
+    let room = describer.owner_room();
+    let lead = Lead {
+        flood: describer.flood(),
+        count: tally
+            .headlines
+            .is_grouped()
+            .then(|| describer.count_headline(&tally)),
+        headlines: joined_line(headlines),
+    };
+    let count_sentence = describer.count_sentence(&counts);
+    // The size leaves out the floor's headline, the sentences of the dropped roles and the count of what the pairs
+    // keep, and counts the listings, which hold the reasons that step 3 requires.
+    let sizes = [lead.bytes(), sums.bytes(), bytes_of(&room)];
+    let size = sizes.into_iter().fold(0, usize::saturating_add);
+    if carries_nothing && size > FLOOR {
+        return describer.shortened(&records, &tally, &sums, lead, count_sentence, roles);
     }
-    if !headlines.is_empty() {
-        lines.push(Text::join([joined("; ", headlines), Text::fixed(".")]));
-    }
-    lines.extend(
-        freed
-            .into_iter()
-            .map(|line| Text::join([line, Text::fixed(".")])),
-    );
-    lines.extend(describer.count_sentence(&counts));
-    change.extend(describer.dropped_roles());
-    change.extend(describer.owner_room());
+    let (listings, details) = describer.listed(&records);
+    let freed = describer.freed_line(&records);
+    let lines = lead.into_lines().chain(freed).chain(count_sentence);
+    let mut change = listings;
+    change.extend(roles);
+    change.extend(room);
     Carried {
-        headlines: lines,
+        headlines: lines.collect(),
         change,
         details,
+    }
+}
+
+/// The separator of the line that joins the headlines of a flood (revocation.md: "joined by `; `").
+const JOIN: &str = "; ";
+/// The full stop that ends that line, and each sentence of a listing that is a "loses ... again" line.
+const STOP: &str = ".";
+
+/// The bytes of `lines` as the floor counts a description: UTF-8, with each line ended by 1 LF.
+fn bytes_of<'t>(lines: impl IntoIterator<Item = &'t Text>) -> usize {
+    lines.into_iter().map(|line| line.as_str().len() + 1).sum()
+}
+
+/// The lines of the full form that come first and that the short form keeps, each built once because the size and the
+/// form that is chosen both read them.
+struct Lead {
+    flood: Option<Text>,
+    /// The count headline, built only past 16 headlines, where the full form shows it.
+    count: Option<Text>,
+    /// The line that joins the headlines of entries.
+    headlines: Option<Text>,
+}
+
+impl Lead {
+    /// The bytes that the size of a description counts of these lines, which leave out the floor's headline.
+    fn bytes(&self) -> usize {
+        bytes_of(self.count.iter().chain(&self.headlines))
+    }
+
+    fn into_lines(self) -> impl Iterator<Item = Text> {
+        [self.flood, self.count, self.headlines]
+            .into_iter()
+            .flatten()
+    }
+}
+
+/// `headlines` as 1 line, joined by [`JOIN`] and ended by 1 full stop, so that a flood of them stays 1 line, or `None`
+/// when there are none.
+fn joined_line(headlines: Vec<Text>) -> Option<Text> {
+    (!headlines.is_empty()).then(|| Text::join([joined(JOIN, headlines), Text::fixed(STOP)]))
+}
+
+/// What the lines that [`joined_line`] would join add up to, counted and never held.
+#[derive(Default)]
+struct Joined {
+    lines: usize,
+    bytes: usize,
+}
+
+impl Joined {
+    fn add(&mut self, bytes: usize) {
+        self.lines += 1;
+        self.bytes = self.bytes.saturating_add(bytes);
+    }
+
+    /// The bytes of the line that [`joined_line`] writes of them, as the floor counts it, or 0 when there are none.
+    fn bytes(&self) -> usize {
+        if self.lines == 0 {
+            return 0;
+        }
+        let joins = JOIN.len() * (self.lines - 1);
+        let ends = STOP.len() + 1;
+        self.bytes.saturating_add(joins).saturating_add(ends)
+    }
+}
+
+/// What the loop over the listed records adds up for the decision to shorten.
+#[derive(Default)]
+struct Sums {
+    /// The bytes of the listings, which the size counts.
+    listings: usize,
+    /// The "loses ... again" lines of the retires of room records, which the size counts as the 1 line that joins them.
+    freed: Joined,
+    /// The retires that acted under head and stop acting, which the short form counts.
+    lapsing_retires: usize,
+}
+
+impl Sums {
+    /// Adds the listing of `record` and its "loses ... again" lines of room records, counted from their parts, because
+    /// these are the lines that grow with the retires times the entries of their targets.
+    fn add<'a>(
+        &mut self,
+        record: &DroppedRecord<'a>,
+        entries: &[(&'a Entry, Item<'_, 'a>)],
+        retires: &[Retire<'_, 'a>],
+        now: i64,
+    ) {
+        let listing = listing_bytes(record, entries, retires, now);
+        self.listings = self.listings.saturating_add(listing);
+        let room = retires.iter().filter(|retire| retire.ends_a_room_record());
+        for retire in room {
+            for line in loses_again(retire, now) {
+                self.freed.add(line.bytes());
+            }
+        }
+    }
+
+    /// The bytes that the size of a full description counts of what these sums hold.
+    fn bytes(&self) -> usize {
+        self.listings.saturating_add(self.freed.bytes())
     }
 }
 
@@ -482,12 +622,18 @@ impl<'r, 'a> Describer<'r, 'a> {
         record: &DroppedRecord<'a>,
     ) {
         tally.headlines.note(who, named, later);
-        for key in self.dropped_signers(record.held) {
-            if !tally.keys.iter().any(|seen| seen.wire() == key.wire()) {
-                tally.keys.push(key);
+        self.add_signers(&mut tally.keys, record.held);
+        tally.below_need |= record.case == CarryCase::BelowNeed;
+    }
+
+    /// Adds to `keys` each dropped key of `held`'s role among its signers that `keys` lacks, in the order of its
+    /// signatures.
+    fn add_signers(&self, keys: &mut Vec<&'a KeyLine>, held: &'a Held) {
+        for key in self.dropped_signers(held) {
+            if !keys.iter().any(|seen| seen.wire() == key.wire()) {
+                keys.push(key);
             }
         }
-        tally.below_need |= record.case == CarryCase::BelowNeed;
     }
 
     /// The dropped keys of `held`'s role among its signers, in the order of its signatures.
@@ -529,6 +675,97 @@ impl<'r, 'a> Describer<'r, 'a> {
                 Text::fixed("."),
             ])
         })
+    }
+
+    /// The description of a change that carries nothing, when the full one passes the floor, in revocation.md's order:
+    /// the floor's headline, the count headline when there is at least 1 headline, even at 16 or fewer, the 2 lines of
+    /// headlines, only if they and the other lines fit within the floor, the count of the records left out, the lines of
+    /// the cases, and then the sentences of the dropped roles, which step 2 requires once for a change. The count of
+    /// what the pairs keep comes after the count of the records, as it comes after the headlines in the full form,
+    /// because signer.md, "The dropped keys' records", requires the 1 approval to show it, whatever its size. The
+    /// listings, their step 3 reasons and the rows of details give way to the count of the records, because a device's
+    /// own form of the list shows only with the full description. The fit counts what the size of the full description
+    /// counts, so it leaves out the floor's headline, the sentences of the dropped roles and the count of what the pairs
+    /// keep. The owner room sentence is never there, because it needs 40,000 carried entries.
+    fn shortened(
+        &self,
+        records: &[&'r DroppedRecord<'a>],
+        tally: &Tally<'a>,
+        sums: &Sums,
+        lead: Lead,
+        count_sentence: Option<Text>,
+        roles: Vec<Text>,
+    ) -> Carried {
+        let mut count = lead.count;
+        if count.is_none() && tally.headlines.count() > 0 {
+            count = Some(self.count_headline(tally));
+        }
+        let unlisted = self.unlisted(records, sums.lapsing_retires);
+        let mut cases = case_lines(records);
+        let required = bytes_of(&count) + bytes_of([&unlisted]) + bytes_of(&cases);
+        let headline_bytes = bytes_of(&lead.headlines);
+        let optional = headline_bytes.saturating_add(sums.freed.bytes());
+        let fits = required.saturating_add(optional) <= FLOOR;
+        let (headlines, freed) = if fits {
+            (lead.headlines, self.freed_line(records))
+        } else {
+            (None, None)
+        };
+        let lines = [lead.flood, count, headlines, freed, Some(unlisted)];
+        let lines = lines.into_iter().flatten().chain(count_sentence);
+        cases.extend(roles);
+        Carried {
+            headlines: lines.collect(),
+            change: cases,
+            details: Vec::new(),
+        }
+    }
+
+    /// The listing and the row of details of each of `records`, which only the full form shows.
+    fn listed(&self, records: &[&'r DroppedRecord<'a>]) -> (Vec<Text>, Vec<Detail>) {
+        let mut listings = Vec::new();
+        let mut details = Vec::new();
+        for record in records {
+            let entries = self.entries(record);
+            let retires = self.retires(record);
+            listings.push(listing(record, &entries, &retires, self.request.now));
+            details.push(detail(record, entries.len(), retires.len()));
+        }
+        (listings, details)
+    }
+
+    /// The line that joins the "loses ... again" lines of the retires of room records, in the order of the records and
+    /// of their retires, or `None` when there are none. It reads the records again, so that the lines are held only when
+    /// the form that is chosen shows them.
+    fn freed_line(&self, records: &[&'r DroppedRecord<'a>]) -> Option<Text> {
+        let mut lines = Vec::new();
+        for record in records {
+            let retires = self.retires(record);
+            let room = retires.iter().filter(|retire| retire.ends_a_room_record());
+            for retire in room {
+                let again = loses_again(retire, self.request.now);
+                lines.extend(again.map(LosesAgain::into_text));
+            }
+        }
+        joined_line(lines)
+    }
+
+    /// "<R> records that <fingerprint> signed are not listed, and <T> of their retires stop acting when this takes
+    /// effect": the count of the listed records, the dropped keys that signed any of them as the count headline names
+    /// them, and the count of their retires that acted under head and stop acting, each once.
+    fn unlisted(&self, records: &[&DroppedRecord<'a>], lapsing_retires: usize) -> Text {
+        let mut keys = Vec::new();
+        for record in records {
+            self.add_signers(&mut keys, record.held);
+        }
+        Text::join([
+            number(records.len()),
+            Text::fixed(" records that "),
+            joined(" or ", keys.iter().map(|key| escape(&key.fingerprint()))),
+            Text::fixed(" signed are not listed, and "),
+            number(lapsing_retires),
+            Text::fixed(" of their retires stop acting when this takes effect"),
+        ])
     }
 
     /// The floor's headline, when the request's chunks after the pair pass 16,777,216 bytes without the narrowing key's
@@ -638,22 +875,81 @@ fn counts(now: i64, shape: &Shape) -> bool {
     })
 }
 
-/// The listing of 1 record: its ID, its case and what the case does, then each entry that still counts at the clock
-/// `now` and each retire, with a line for each entry of a retire's target that it gives back and that still counts,
-/// then 1 line for each retire that makes step 1 skip it, which names the servers where it does.
+/// The listing of 1 record, which [`for_each_sentence`] says, joined by 1 space.
 fn listing<'a>(
     record: &DroppedRecord<'a>,
     entries: &[(&'a Entry, Item<'_, 'a>)],
     retires: &[Retire<'_, 'a>],
     now: i64,
 ) -> Text {
-    let mut sentences = vec![Text::join([
+    let mut sentences = Vec::new();
+    let push = |sentence: Sentence| sentences.push(sentence.into_text());
+    for_each_sentence(record, entries, retires, now, push);
+    joined(" ", sentences)
+}
+
+/// The bytes of the listing of 1 record as the floor counts them, from the parts of its sentences, so that the
+/// "loses ... again" lines, which can outnumber the request, are never held. A sentence counts the 1 byte after it, which
+/// is the space that joins it to the next or the LF that ends the listing.
+fn listing_bytes<'a>(
+    record: &DroppedRecord<'a>,
+    entries: &[(&'a Entry, Item<'_, 'a>)],
+    retires: &[Retire<'_, 'a>],
+    now: i64,
+) -> usize {
+    let mut bytes: usize = 0;
+    let add = |sentence: Sentence| bytes = bytes.saturating_add(sentence.bytes());
+    for_each_sentence(record, entries, retires, now, add);
+    bytes
+}
+
+/// 1 sentence of a listing. A "loses ... again" line stays in its parts until it is written, and every other sentence
+/// is written when it is made, because only those lines grow with the retires times the entries of their targets.
+enum Sentence {
+    Written(Text),
+    LosesAgain(LosesAgain),
+}
+
+impl Sentence {
+    fn written(parts: impl IntoIterator<Item = Text>) -> Self {
+        Self::Written(Text::join(parts))
+    }
+
+    /// The bytes of the sentence and of the 1 byte after it, as [`listing_bytes`] counts them.
+    fn bytes(&self) -> usize {
+        let sentence = match self {
+            Self::Written(text) => text.as_str().len(),
+            Self::LosesAgain(line) => line.bytes() + STOP.len(),
+        };
+        sentence + 1
+    }
+
+    fn into_text(self) -> Text {
+        match self {
+            Self::Written(text) => text,
+            Self::LosesAgain(line) => Text::join([line.into_text(), Text::fixed(STOP)]),
+        }
+    }
+}
+
+/// Hands `each` the sentences of the listing of 1 record, in order: its ID, its case and what the case does, then each
+/// entry that still counts at the clock `now` and each retire, with a line for each entry of a retire's target that it
+/// gives back and that still counts, then 1 line for each retire that makes step 1 skip it, which names the servers
+/// where it does. The text of a listing and its size both come from these sentences, so they cannot disagree.
+fn for_each_sentence<'a>(
+    record: &DroppedRecord<'a>,
+    entries: &[(&'a Entry, Item<'_, 'a>)],
+    retires: &[Retire<'_, 'a>],
+    now: i64,
+    mut each: impl FnMut(Sentence),
+) {
+    each(Sentence::written([
         Text::fixed("The dropped key's record "),
         escape(&record.held.id),
         Text::fixed(case_text(record.case)),
-    ])];
+    ]));
     for (entry, item) in entries {
-        sentences.push(Text::join([
+        each(Sentence::written([
             Text::fixed("An entry revokes "),
             named_entry(entry),
             Text::fixed(". It"),
@@ -674,14 +970,14 @@ fn listing<'a>(
             },
             |target| retire_sentence(retire.id, target),
         );
-        sentences.push(Text::join([
+        each(Sentence::written([
             sentence,
             Text::fixed(" It"),
             status(item),
             Text::fixed("."),
         ]));
         for line in loses_again(retire, now) {
-            sentences.push(Text::join([line, Text::fixed(".")]));
+            each(Sentence::LosesAgain(line));
         }
     }
     for (by, servers) in skipped_by(&record.skipped) {
@@ -695,7 +991,7 @@ fn listing<'a>(
                 ])
             },
         );
-        sentences.push(Text::join([
+        each(Sentence::written([
             Text::fixed("It is skipped on "),
             judged_reach(record, &servers).line(),
             Text::fixed(", where "),
@@ -703,28 +999,73 @@ fn listing<'a>(
             Text::fixed("."),
         ]));
     }
-    joined(" ", sentences)
+}
+
+/// What each case that a listed record is in does to what lapses, as 1 line for each, in the order of revocation.md,
+/// "The 2 cases".
+fn case_lines(records: &[&DroppedRecord<'_>]) -> Vec<Text> {
+    let mut lines = Vec::new();
+    for case in [CarryCase::NoSigner, CarryCase::BelowNeed] {
+        if records.iter().any(|record| record.case == case) {
+            lines.push(Text::join([
+                Text::fixed("A dropped key's record"),
+                Text::fixed(case_text(case)),
+            ]));
+        }
+    }
+    lines
+}
+
+const LOSES: &str = " loses ";
+const AGAIN_ON: &str = " again on ";
+
+/// The parts of a "<who> loses <what> again on <servers>" line, with no full stop. The servers are the same for each
+/// entry of a retire's target, so its lines share them.
+struct LosesAgain {
+    who: Text,
+    what: Text,
+    on: Rc<Text>,
+}
+
+impl LosesAgain {
+    /// The bytes of the line that [`LosesAgain::into_text`] writes of these parts, without a line end.
+    fn bytes(&self) -> usize {
+        self.who.as_str().len()
+            + LOSES.len()
+            + self.what.as_str().len()
+            + AGAIN_ON.len()
+            + self.on.as_str().len()
+    }
+
+    fn into_text(self) -> Text {
+        Text::join([
+            self.who,
+            Text::fixed(LOSES),
+            self.what,
+            Text::fixed(AGAIN_ON),
+            Rc::unwrap_or_clone(self.on),
+        ])
+    }
 }
 
 /// The "<who> loses <what> again on <servers>" line, with no full stop, of each entry of `retire`'s target that it gives
-/// back and that still counts at the clock `now`. A retire gives nothing back unless it acted under head and stops.
-fn loses_again(retire: &Retire<'_, '_>, now: i64) -> Vec<Text> {
+/// back and that still counts at the clock `now`, 1 at a time and as its parts. A retire gives nothing back unless it
+/// acted under head and stops.
+fn loses_again(retire: &Retire<'_, '_>, now: i64) -> impl Iterator<Item = LosesAgain> {
     let ended = retire.target.filter(|_| retire.item.gives_back());
-    let given_back = ended.iter().flat_map(|target| &target.record.add);
-    let on = retire.item.reach().line();
-    given_back
-        .filter(|entry| counts(now, &entry.shape))
-        .map(|entry| {
+    let on = Rc::new(retire.item.reach().line());
+    ended
+        .into_iter()
+        .flat_map(|target| &target.record.add)
+        .filter(move |entry| counts(now, &entry.shape))
+        .map(move |entry| {
             let (who, what) = who_and_what(&entry.shape);
-            Text::join([
+            LosesAgain {
                 who,
-                Text::fixed(" loses "),
                 what,
-                Text::fixed(" again on "),
-                on.clone(),
-            ])
+                on: Rc::clone(&on),
+            }
         })
-        .collect()
 }
 
 /// The servers where step 1 skips a record, for each retire that ends it there (`None` where head's walk does), in the
@@ -923,5 +1264,31 @@ mod tests {
         for (name, counted, price, lapses) in rows {
             assert_eq!(retire_lapses(counted, price), lapses, "{name}");
         }
+    }
+
+    /// A flood of "loses ... again" lines is counted from their parts and written only when the form that shows them is
+    /// chosen, so each count must be the size of the text that the parts are written as, or the form of a description
+    /// would be chosen by bytes that it never shows.
+    #[test]
+    fn lines_counted_from_their_parts_have_the_size_of_the_text_written_from_them() {
+        let on = Rc::new(Text::fixed("every server of the tenant"));
+        let line = |who: &'static str| LosesAgain {
+            who: Text::fixed(who),
+            what: Text::fixed("every login it gives"),
+            on: Rc::clone(&on),
+        };
+        let mut counted = Joined::default();
+        let mut written = Vec::new();
+        for who in ["the key a", "the key bb", "the key ccc"] {
+            let sentence = Sentence::LosesAgain(line(who));
+            let bytes = sentence.bytes();
+            let text = sentence.into_text();
+            assert_eq!(bytes, text.as_str().len() + 1, "{who}");
+            counted.add(line(who).bytes());
+            written.push(line(who).into_text());
+        }
+        assert_eq!(counted.bytes(), bytes_of(&joined_line(written)));
+        let none = bytes_of(&joined_line(Vec::new()));
+        assert_eq!(Joined::default().bytes(), none);
     }
 }

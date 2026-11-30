@@ -39,7 +39,7 @@ func deviceFile(t *testing.T) string { return filepath.Join(t.TempDir(), "device
 
 func (w *inviteWorld) addDevice(t *testing.T, args DeviceArgs) (DeviceResult, error) {
 	t.Helper()
-	return w.publisher().AddDevice(t.Context(), args)
+	return w.publisher().AddDevice(w.context(t), args)
 }
 
 func (w *inviteWorld) addRecord(t *testing.T, label string) (join.AddRecord, bool) {
@@ -148,6 +148,11 @@ func TestDeviceAddRefusesBeforeItSigns(t *testing.T) {
 		}},
 		{name: "a signer helper that answers another seal key than the head's", is: keys.ErrSealKeyChanged, prepare: func(t *testing.T) *inviteWorld {
 			w := inviteWorldOn(t, sealedWorld(t))
+			w.helper.set(t, signertest.SealPubEnv, sealKeyNamed(t, "moved"))
+			return w
+		}},
+		{name: "an app's signer that answers another seal key than the head's", is: keys.ErrSealKeyChanged, prepare: func(t *testing.T) *inviteWorld {
+			w := inviteWorldOn(t, appSealedWorld(t))
 			w.helper.set(t, signertest.SealPubEnv, sealKeyNamed(t, "moved"))
 			return w
 		}},

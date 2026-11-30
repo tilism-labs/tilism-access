@@ -9,7 +9,7 @@ import (
 )
 
 // gainSealKey readies the publish that writes this device's seal key on its read key in head, made only when the file compiles
-// to head's own policy so that the seal key is its only change. A helper's answer that differs from head's replaces it, and a
+// to head's own policy so that the seal key is its only change. A signer's answer that differs from head's replaces it, and a
 // seal key that this CLI holds is only ever added.
 func (p Publisher) gainSealKey(ctx context.Context, paths localstate.Paths, s *keys.State, head policydoc.Doc) bool {
 	if !s.GainsSealKey(head) {
@@ -18,7 +18,7 @@ func (p Publisher) gainSealKey(ctx context.Context, paths localstate.Paths, s *k
 	// Above a threshold of 1 a seal key's publish needs the quorum. A device whose seal key this CLI holds waits only on this
 	// CLI's co-signing, and a helper device stays refused because a helper signs only a pair whose `need` is 1.
 	switch {
-	case head.AdminThreshold > 1 && s.SealKeyByHelper():
+	case head.AdminThreshold > 1 && s.SealKeyBySigner():
 		say(p.Admin.Err, "This device can't add its seal key to your policy yet. %s. Until then this device makes no invite.\n", keys.HelperQuorumAdvice)
 		return false
 	case head.AdminThreshold > 1:

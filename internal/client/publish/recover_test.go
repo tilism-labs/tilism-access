@@ -50,6 +50,11 @@ func newRecovery(t *testing.T, edits ...func(*policydoc.Doc)) *recoveryWorld {
 	for _, edit := range edits {
 		old.phonePublishes(t, edit)
 	}
+	return newDeviceOf(t, old)
+}
+
+func newDeviceOf(t *testing.T, old *world) *recoveryWorld {
+	t.Helper()
 	dir := t.TempDir()
 	getenv := func(k string) string {
 		if k == "XDG_CONFIG_HOME" {

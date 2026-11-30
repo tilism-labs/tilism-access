@@ -80,6 +80,8 @@ func (a Admin) OwnerSetup(ctx context.Context, in machine.SetupInput) error {
 	switch {
 	case in.Owner.App:
 		return a.appKeysStep(ctx, in, s)
+	case in.Owner.ReplaceRecoveryKeys:
+		return a.replaceRecoveryKeys(ctx, in, s)
 	case in.Owner.SignerCmd != "":
 		return a.deviceKeyStep(ctx, in, s)
 	case in.Confirmed.Given():
@@ -204,8 +206,9 @@ const ownerKeySaved = "Your owner key %s works, and is saved on this device.\n"
 
 var errOtherKey = errors.New("this device already has an owner key, and it is not this one, so a first key can't be added or replaced. Run tilism key list to see it. Use another state directory (tilism --state DIR) for a second owner key")
 
-// errOtherRecoveryKeys refuses an app's key step on a device whose owner key matches but whose recovery keys do not. A
-// tenant designates its recovery keys in its first document, so a key step never adds them or puts others in their place.
+// errOtherRecoveryKeys refuses an app's key step on a device whose owner key matches but whose recovery keys do not,
+// because a tenant designates its recovery keys in its first document. The 1 exception is --replace-recovery-keys before an
+// account is recorded ([Admin.replaceRecoveryKeys]).
 var errOtherRecoveryKeys = errors.New("this device already has its owner key with other recovery keys, or with none, and recovery keys can't be added or replaced. Give the recovery key files that this device was set up with, or use another state directory (tilism --state DIR) to set up with these")
 
 var errOtherReadKey = errors.New("this device already has a read key, and it is not the one that this read signer holds, so a setup never replaces it. Use another state directory (tilism --state DIR) to set up with this helper")

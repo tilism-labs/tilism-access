@@ -13,6 +13,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/policy"
 	"github.com/tilism-labs/tilism-access/internal/signer"
 	"github.com/tilism-labs/tilism-access/internal/sshsigtest"
@@ -225,16 +226,8 @@ func TestTheLeadClosesWithWhatIsKeptAndWhatLapses(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			signers := map[string][]ssh.PublicKey{"a": {w.dropped}}
-			lines, err := carryLead(head, w.change, tc.plan, signers, keepingAll(tc.plan, true), nil, 0)
-			if err != nil {
-				t.Fatal(err)
-			}
-			got := ""
-			if len(lines) > 0 && strings.HasPrefix(lines[len(lines)-1], "It keeps ") {
-				got = lines[len(lines)-1]
-			}
-			if got != tc.want {
-				t.Errorf("the lines are %q, want %q to close them", lines, tc.want)
+			if got := keptCount(head, w.change, tc.plan, signers, keepingAll(tc.plan, true)); got != tc.want {
+				t.Errorf("the count is %q, want %q", got, tc.want)
 			}
 		})
 	}
@@ -265,10 +258,113 @@ func TestTheRetireHeadlinesSitBetweenTheJoinedLineAndTheCount(t *testing.T) {
 	want := []string{
 		"17 revocations that only " + ssh.FingerprintSHA256(w.dropped) + " signed stop when this takes effect, giving back access to 17 principals, certificates or keys on every server of the tenant.",
 		strings.Join(joined, "; ") + ".",
-		"the key " + fingerprint(t, key) + " loses every login it gives again on every server of the tenant.",
-		"the certificates of ID build under " + fingerprint(t, ca) + " loses their logins again on every server of the tenant.",
+		"the key " + fingerprint(t, key) + " loses every login it gives again on every server of the tenant; the certificates of ID build under " +
+			fingerprint(t, ca) + " loses their logins again on every server of the tenant.",
 	}
 	if len(text.lead) != len(want)+1 || !slices.Equal(text.lead[:len(want)], want) || !strings.HasPrefix(text.lead[len(want)], "It keeps ") {
 		t.Errorf("the lead is\n%s\nwant\n%s\nand then the line \"It keeps\"", strings.Join(text.lead, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestACarryFreeDescriptionPastItsSizeIsShortenedToItsCounts(t *testing.T) {
+	t.Parallel()
+	w := newHeadlineWorld(t)
+	fp := ssh.FingerprintSHA256(w.dropped)
+	both := []string{"db1", "web1"}
+	target := servedTarget(t, keyLineOf(t), keyLineOf(t), bundle.KindRevokeAgent, "agent")
+	retire := bundle.RetireVerdict{Target: target.id, Served: true, Verdict: carriedUnder("", both...).Verdict}
+	retire.LapsesOn, retire.LapsesSomewhere = both, true
+	a, b := listed("a", "tenant", bundle.CaseNoSigner, both, nil, actingKeys(t, 2, both...)...), listed("b", "tenant", bundle.CaseNoSigner, both, nil, actingKeys(t, 1, both...)...)
+	a.Retires = []bundle.RetireVerdict{retire}
+	_, pair, err := bundle.NewRevocationDraft(bundle.KindRevokeOwner, bundle.Revocation{Tenant: tenant, Role: "owner", Scope: "tenant", TS: 1, Add: bundle.NewList(a.Entries[0].Target)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := carryText{
+		lead: []string{"3 revocations that only " + fp + " signed stop when this takes effect, giving back access to 3 principals, certificates or keys on every server of the tenant."},
+		listing: []string{
+			"2 records that " + fp + " signed are not listed, and 1 of their retires stop acting when this takes effect.",
+			"A dropped key's record has no signer left: no key of its role in the new policy signed it, so it reaches no server enrolled under the new policy, it stops counting at the routine CA, and every entry and retire of it lapses unless a record pair keeps it.",
+			"A carried entry of the narrowing key or a read key can act on a server that refused its record for another entry, where it never took effect.",
+		},
+	}
+	size := keys.DescriptionBytes(want.lead) + keys.DescriptionBytes(want.listing[:2])
+	build := func(pairs [][]byte, most int) *carry {
+		c := listedCarry(planOf(a, b), map[string]*commonv1.Entry{target.id: {Object: target.raw}})
+		c.change, c.keep, c.pairs, c.maxLines = w.change, keepEvery(nil), pairs, most
+		c.records = []bundle.Stored{{ID: "a", Signers: []ssh.PublicKey{w.dropped}}, {ID: "b", Signers: []ssh.PublicKey{w.dropped}}}
+		return c
+	}
+	probe, err := build(nil, 1<<30).text(policydoc.Doc{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(probe.lead[len(probe.lead)-1], "It keeps ") || len(probe.listing) < 2 {
+		t.Fatalf("the full description is\n%s\n%s\nwant the count of what is kept last and the note after the records", strings.Join(probe.lead, "\n"), strings.Join(probe.listing, "\n"))
+	}
+	fullSize := keys.DescriptionBytes(probe.lead[:len(probe.lead)-1]) + keys.DescriptionBytes(probe.listing[:len(probe.listing)-1])
+	tests := []struct {
+		name  string
+		pairs [][]byte
+		most  int
+		short bool
+		exact bool
+	}{
+		{"a change that carries nothing", nil, size, true, true},
+		{"a change that carries an entry", [][]byte{pair}, size, false, false},
+		{"a full description of exactly the size", nil, fullSize, false, false},
+		{"a full description 1 byte past the size", nil, fullSize - 1, true, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			text, err := build(tc.pairs, tc.most).text(policydoc.Doc{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.short && !tc.exact {
+				if len(text.listing) == 0 || !strings.HasPrefix(text.listing[0], "2 records that ") {
+					t.Errorf("the description is\n%s\n%s\nwant the short form past %d bytes", strings.Join(text.lead, "\n"), strings.Join(text.listing, "\n"), tc.most)
+				}
+				return
+			}
+			if tc.short {
+				if !slices.Equal(text.lead, want.lead) || !slices.Equal(text.listing, want.listing) {
+					t.Errorf("the description is\n%s\n%s\nwant\n%s\n%s", strings.Join(text.lead, "\n"), strings.Join(text.listing, "\n"), strings.Join(want.lead, "\n"), strings.Join(want.listing, "\n"))
+				}
+				return
+			}
+			if len(text.listing) == 0 || !strings.HasPrefix(text.listing[0], "The dropped key's record a has no signer left") {
+				t.Errorf("the description is\n%s\n%s\nwant the full listing at %d bytes", strings.Join(text.lead, "\n"), strings.Join(text.listing, "\n"), tc.most)
+			}
+		})
+	}
+}
+
+func TestADescriptionOfExactlyItsSizeFitsAndOneByteMoreDoesNot(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name  string
+		bytes int
+		fits  bool
+	}{
+		{"a description of exactly the size", keys.MaxLinesBytes, true},
+		{"a description 1 byte past it", keys.MaxLinesBytes + 1, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			third := tc.bytes / 3
+			d := description{
+				floor:     floodHeadline,
+				headlines: []string{strings.Repeat("a", third-1), strings.Repeat("b", third-1)},
+				kept:      "It keeps 0 revocations of laptop, 1 lapses.",
+				records:   []string{strings.Repeat("c", tc.bytes-2*third-1)},
+				notes:     []string{"A carried entry of the narrowing key or a read key can act on a server that refused its record for another entry, where it never took effect."},
+			}
+			if got := d.size() <= keys.MaxLinesBytes; got != tc.fits {
+				t.Errorf("a description of %d bytes fits = %t, want %t", tc.bytes, got, tc.fits)
+			}
+		})
 	}
 }

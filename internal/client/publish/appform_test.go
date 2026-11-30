@@ -497,6 +497,43 @@ type callOfTheApp struct {
 	mu     sync.Mutex
 	asked  []string
 	secret map[string]*ecdsa.PrivateKey
+	// admin is the helper process that answers `--key admin` when a test needs the helper's own settings, such as its seal key.
+	// It is nil for the signertest helper of this process.
+	admin *signerHelper
+}
+
+// newAppWorld is a world whose every key the tilism app holds: the admin key mac, the read key and the 2 recovery keys sign
+// through the call's callback ([world.context]), and nothing is a file.
+func newAppWorld(t *testing.T, mutate func(*keys.State)) *world {
+	t.Helper()
+	app := &callOfTheApp{secret: map[string]*ecdsa.PrivateKey{"recovery-1": signertest.Key("the app's recovery-1"), "recovery-2": signertest.Key("the app's recovery-2")}}
+	line := func(k ssh.PublicKey) string { return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(k))) }
+	w := newWorld(t, "", func(s *keys.State) {
+		i := slices.IndexFunc(s.Keys, func(k keys.Key) bool { return k.Label == "mac" })
+		s.Keys[i].Signer = signer.Config{Kind: signer.KindExec, Cmd: []string{"--key", "admin"}, Pub: signertest.Pub()}
+		for j, role := range []string{"recovery-1", "recovery-2"} {
+			pub, err := ssh.NewPublicKey(&app.secret[role].PublicKey)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pin, err := signer.Pin(pub)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.Keys[2+j].Pub = line(pub)
+			s.Keys[2+j].Signer = signer.Config{Kind: signer.KindExec, Cmd: []string{"--key", role}, Pub: pin}
+		}
+		s.ReadKey, s.ReadKeyStore = line(signertest.OtherPublicKey()), "app"
+		if mutate != nil {
+			mutate(s)
+		}
+	}, func(o *worldOptions) {
+		o.coordinator = func(t *testing.T, anchor []ssh.PublicKey, _ ssh.PublicKey, verifier *sshsig.OpenSSHVerifier) *coordinatorFake {
+			return startCoordinator(t, anchor, signertest.OtherPublicKey(), verifier)
+		}
+	})
+	w.app = app
+	return w
 }
 
 func (a *callOfTheApp) sign(argv []string, stdin []byte) (stdout, stderr []byte, status int, err error) {
@@ -504,6 +541,9 @@ func (a *callOfTheApp) sign(argv []string, stdin []byte) (stdout, stderr []byte,
 	a.mu.Lock()
 	a.asked = append(a.asked, role+" "+args[0])
 	a.mu.Unlock()
+	if role == "admin" && a.admin != nil {
+		return a.admin.serve(args, stdin)
+	}
 	serve := signertest.Serve
 	switch role {
 	case "read":
@@ -526,35 +566,12 @@ func (a *callOfTheApp) signed() []string {
 
 func TestAFirstPublishInACallAsksTheAdminKeyBeforeTheRecoveryKeys(t *testing.T) {
 	t.Parallel()
-	app := &callOfTheApp{secret: map[string]*ecdsa.PrivateKey{"recovery-1": signertest.Key("the app's recovery-1"), "recovery-2": signertest.Key("the app's recovery-2")}}
-	line := func(k ssh.PublicKey) string { return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(k))) }
-	w := newWorld(t, "", func(s *keys.State) {
-		i := slices.IndexFunc(s.Keys, func(k keys.Key) bool { return k.Label == "mac" })
-		s.Keys[i].Signer = signer.Config{Kind: signer.KindExec, Cmd: []string{"--key", "admin"}, Pub: signertest.Pub()}
-		for j, role := range []string{"recovery-1", "recovery-2"} {
-			pub, err := ssh.NewPublicKey(&app.secret[role].PublicKey)
-			if err != nil {
-				t.Fatal(err)
-			}
-			pin, err := signer.Pin(pub)
-			if err != nil {
-				t.Fatal(err)
-			}
-			s.Keys[2+j].Pub = line(pub)
-			s.Keys[2+j].Signer = signer.Config{Kind: signer.KindExec, Cmd: []string{"--key", role}, Pub: pin}
-		}
-		s.ReadKey, s.ReadKeyStore = line(signertest.OtherPublicKey()), "app"
-	}, func(o *worldOptions) {
-		o.coordinator = func(t *testing.T, anchor []ssh.PublicKey, _ ssh.PublicKey, verifier *sshsig.OpenSSHVerifier) *coordinatorFake {
-			return startCoordinator(t, anchor, signertest.OtherPublicKey(), verifier)
-		}
-	})
-	ctx := signer.WithCallbacks(t.Context(), app.sign, signertest.Check)
-	res, err := w.publisher().PublishApp(ctx, "")
+	w := newAppWorld(t, nil)
+	res, err := w.publisher().PublishApp(w.context(t), "")
 	if err != nil || res.Policy == nil || res.Policy.Version != 1 {
 		t.Fatalf("publishApp in a call = %+v, %v, want version 1 published", res, err)
 	}
-	if want := []string{"read sign", "admin sign-first-publish", "recovery-1 sign", "recovery-2 sign", "read sign"}; !slices.Equal(app.signed(), want) {
-		t.Errorf("the app was asked to sign %v, want %v", app.signed(), want)
+	if want := []string{"read sign", "admin sign-first-publish", "recovery-1 sign", "recovery-2 sign", "read sign"}; !slices.Equal(w.app.signed(), want) {
+		t.Errorf("the app was asked to sign %v, want %v", w.app.signed(), want)
 	}
 }

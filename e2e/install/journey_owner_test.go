@@ -569,9 +569,13 @@ func sshAs(ctx context.Context, env []string, config, target string) (string, er
 
 const acceptedScript = `grep -rIh "Accepted publickey" /var/log || true`
 
+func certIdentity(cert *ssh.Certificate) string {
+	return fmt.Sprintf("ID %s (serial %d) ", cert.KeyId, cert.Serial)
+}
+
 func (h *sysvHost) requireAcceptedCertificate(ctx context.Context, account string, cert *ssh.Certificate) error {
 	accepted := "Accepted publickey for " + account + " "
-	identity := fmt.Sprintf("ID %s (serial %d) ", cert.KeyId, cert.Serial)
+	identity := certIdentity(cert)
 	var lines string
 	for deadline := time.Now().Add(logWait); ; time.Sleep(time.Second) {
 		res, err := h.c.Exec(ctx, lab.Cmd{Argv: []string{"sh", "-c", acceptedScript}})

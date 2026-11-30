@@ -84,6 +84,7 @@ type Publisher struct {
 	// builder certify a key other than the pinned one.
 	buildCertsOverride func(hosts.Hosts, policydoc.Doc, time.Time) (map[string]*ssh.Certificate, error)
 	maxChangeOverride  int64
+	maxLinesOverride   int
 	reportWaitOverride time.Duration
 	sleepOverride      func(context.Context, time.Duration) error
 	// report collects the servers that the grants documents of a [Publisher.PublishApp] run reached or were refused by, and is
@@ -126,6 +127,7 @@ type plan struct {
 	// has not expired. It skips [Publisher.checkDropped] because the building device ran it.
 	checkForeign func(ctx context.Context, kept changes.Change) error
 	resign       func(id string) string
+	invalidWay   func(id string) string
 	// refusalsFinal takes every refusal of the policy as final, whatever [finalRefusal] says, because a record kept across a
 	// refusal an honest coordinator gives every time would strand the owner. Its refusal is then [refusedForGood].
 	refusalsFinal bool
@@ -145,6 +147,13 @@ type recordWords struct {
 	kept    string
 	again   string
 	final   string
+}
+
+func (pl plan) wayOn(r ownerv1.Refusal, id string) string {
+	if r == ownerv1.Refusal_REFUSAL_INVALID && pl.invalidWay != nil {
+		return pl.invalidWay(id)
+	}
+	return pl.resign(id)
 }
 
 func (pl plan) callFailed(file string) string {
@@ -385,7 +394,7 @@ func (p Publisher) notHeld(ctx context.Context, service *svc.Service, paths loca
 		return fmt.Errorf("%s. The signed pair is dropped, because sending it again is refused the same way and your signer keeps no baseline, so the rerun asks it again", refusedPolicy(resp, doc.Version))
 	default:
 		p.dropGrants(paths, pub.grants)
-		failure = &refusedForGood{msg: fmt.Sprintf("%s. %s. %s", refusedPolicy(resp, doc.Version), pl.keptForGood(file), pl.resign(changes.ID(pub.pair.GetPolicy().GetObject())))}
+		failure = &refusedForGood{msg: fmt.Sprintf("%s. %s. %s", refusedPolicy(resp, doc.Version), pl.keptForGood(file), pl.wayOn(resp.GetRefusal(), changes.ID(pub.pair.GetPolicy().GetObject())))}
 	}
 	if callErr == nil && keptInFile && resp.GetVerdict() == ownerv1.UploadVerdict_UPLOAD_VERDICT_REFUSED {
 		failure = recordRefusal(ctx, file, resp.GetRefusal(), failure)
@@ -903,8 +912,8 @@ func (p Publisher) recordServedFirst(ctx context.Context, paths localstate.Paths
 }
 
 // firstPlan is the plan of the account's first policy: policy.yaml as it compiles with no server, and the pair in the 1
-// approval of `sign-first-publish`. On a device whose seal key is its signer helper's, the helper's answer is recorded in s,
-// the caller's state and no copy, and in state.json before anything is shown or signed ([keys.Admin.EnsureSealKey]).
+// approval of `sign-first-publish`. On a device whose seal key is its signer's, the signer's answer is recorded in s, the
+// caller's state and no copy, and in state.json before anything is shown or signed ([keys.Admin.EnsureSealKey]).
 func (p Publisher) firstPlan(ctx context.Context, paths localstate.Paths, s *keys.State, file string, root dial.VerifiedRoot, readKey *keys.ReadKey) (plan, error) {
 	signers, err := s.KeyListSigners()
 	if err != nil {
@@ -913,7 +922,7 @@ func (p Publisher) firstPlan(ctx context.Context, paths localstate.Paths, s *key
 	return plan{
 		name: nameFirst,
 		compile: func() (compiled, error) {
-			if s.SealKeyByHelper() {
+			if s.SealKeyBySigner() {
 				_, err := p.Admin.EnsureSealKey(ctx, paths.Owner, s, nil)
 				if err := keys.Saved(p.Admin.Err, err); err != nil {
 					return compiled{}, fmt.Errorf("nothing was signed, because %w", err)
@@ -929,6 +938,7 @@ func (p Publisher) firstPlan(ctx context.Context, paths localstate.Paths, s *key
 		check:        func(_ context.Context, kept changes.Change) error { return p.checkSavedFirst(kept.Pair, *s, root) },
 		missing:      func(policydoc.Doc, int, []ssh.PublicKey) (int, []string, string) { return 0, nil, "" },
 		resign:       firstResign,
+		invalidWay:   replacedKeysAdvice(*s),
 		call:         readKey.Call,
 		tokenRefused: firstTokenRefused(*s, file),
 	}, nil
@@ -946,13 +956,35 @@ func firstTokenRefused(s keys.State, file string) string {
 }
 
 // anchorAdvice is what the owner does when the coordinator refuses a token of this device's read key before any policy is
-// published: the anchor lacks the read key, so it gives the flags of a tenant whose anchor names it ([keys.AnchorFlags]).
+// published: the anchor lacks this device's read key, and the flags that make a tenant whose anchor names it are given here
+// ([tenantAgain]).
 func anchorAdvice(s keys.State) string {
+	return "The coordinator refused this device's read key, so the tenant's anchor must name it. " + tenantAgain(s)
+}
+
+// replacedKeysAdvice is the way on when the coordinator refuses the first policy on a device that replaced its recovery keys
+// before it had an account, which only a new tenant mends. The pair is cancelled first, because `init owner --drop-account`
+// refuses while a pair is kept, and the signer app forgets the refused version 1 before the new tenant's first publish. It is
+// nil for a device that replaced none.
+func replacedKeysAdvice(s keys.State) func(id string) string {
+	if !s.RecoveryReplaced {
+		return nil
+	}
+	return func(id string) string {
+		return "The tenant's anchor may name the recovery keys from before this device replaced them, and a coordinator refuses a first policy that lacks a recovery key of its anchor. " +
+			"To use a new tenant, run tilism change cancel " + id + " to drop the saved pair, and ask a signer app that keeps a baseline to forget the refused version 1 with its forget-first-publish command. " +
+			"Then run tilism init owner with --drop-account to drop the old tenant's account. " + tenantAgain(s) + ". Then import the token of that tenant"
+	}
+}
+
+// tenantAgain is the owner's request to the operator for a tenant whose anchor names this device's keys, with the flags from
+// [keys.AnchorFlags]. A state whose anchor that builder refuses gets its error in their place, which names the next step.
+func tenantAgain(s keys.State) string {
 	flags, err := keys.AnchorFlags(s)
 	if err != nil {
 		flags = "(none can be made: " + err.Error() + ")"
 	}
-	return fmt.Sprintf("The coordinator refused this device's read key, so the tenant's anchor must name it. Ask your operator to run tlmaccess-coordinator tenant create again with these flags: %s", flags)
+	return "Ask your operator to run tlmaccess-coordinator tenant create again with these flags: " + flags
 }
 
 // checkSavedFirst holds a pair that an earlier run saved to s to being the first policy that s makes ([policy.CheckFirst])

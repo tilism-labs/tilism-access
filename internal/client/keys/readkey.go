@@ -195,7 +195,7 @@ func plainReadKeyAdvice() string {
 
 // ErrReadKeyLocked is a read key under a passphrase, with no holder running and nothing here to ask for the passphrase.
 // Nothing was changed, and its message holds no path and no key.
-var ErrReadKeyLocked = errors.New("keys: this device's read key is locked, and nothing here can ask for its passphrase. Run tilism key unlock in a terminal, or unlock it in the tilism app")
+var ErrReadKeyLocked = errors.New("keys: this device's read key is locked, and nothing here can ask for its passphrase. Run tilism key unlock in a terminal")
 
 // errReadKeyInCall is a call into the app that would sign this device's tokens with a read key from a store, a holder
 // socket or the Secret Service, so that something other than the app's callback would sign.

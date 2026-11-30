@@ -8,7 +8,7 @@ The words in capitals that mark a requirement are used as README.md describes. T
 
 A proof is signed with a detached SSHSIG (sshsig.md) in the namespace `tlmaccess-sync`, by 1 of the `sync_keys` of the applied grants document (bundle.md). The namespace is what makes the object a sync proof, so the document has no field that says so. A verifier MUST accept a proof only under the `sync_keys` of the applied grants document, and a key of another role, such as an admin key, MUST NOT verify one. (no vector: the keys that a verifier trusts for a namespace come from the applied grants document, which a corpus case cannot hold) The namespace check of sshsig.md is what refuses a proof that is signed in another namespace.
 
-A host keeps the bytes of the proof exactly as it received them and verifies the signature over those bytes. It parses a proof only after the signature has verified. A host MUST NOT re-encode a proof, and it MUST refuse bytes that are not in the canonical form, with `NotCanonical`. [vector: bundle/sync-refuse-not-canonical]
+A host keeps the bytes of the proof exactly as it received them, verifies the signature over those bytes, and parses the proof only after the signature has verified, as canonical-form.md says of every document. A host MUST NOT re-encode a proof, and it MUST refuse bytes that are not in the canonical form, with `NotCanonical`. [vector: bundle/sync-refuse-not-canonical]
 
 ## The document
 
@@ -39,7 +39,7 @@ The decoder holds each field to its grammar and reads nothing of the host's stat
 - A `nonce` that is not 64 lower-case hexadecimal digits MUST be refused with `Invalid`. [vector: bundle/sync-refuse-nonce-of-63-digits]
 - A `records` that is not `sha256:` followed by 64 lower-case hexadecimal digits MUST be refused with `Invalid`. [vector: bundle/sync-refuse-records-in-upper-case]
 
-The decoder does not read the parts of `aud`. Its grammar belongs to readauth.md, which is also where the cap of 224 bytes comes from, and a proof whose `aud` is no audience parses and fails the first check below. A proof that breaks none of the rules above parses. [vector: bundle/sync-accept]
+The grammar of `aud` belongs to readauth.md, which is also where the cap of 224 bytes comes from, and a proof whose `aud` is no audience parses and fails check 1 of "What a host checks". A proof that breaks none of the rules above parses. [vector: bundle/sync-accept]
 
 ### Example
 
@@ -89,3 +89,9 @@ The names are those of the refusals of the other documents, and no refusal is sp
 | `Limit` | The proof, or its `aud`, is over a cap. [vector: bundle/sync-refuse-aud-over-cap] |
 | `Name` | The `host` is not a server name. [vector: bundle/sync-refuse-host-that-is-no-host-name] |
 | `Invalid` | The `aud` is empty, or a hash, the nonce or the digest is not in its spelling, or the `head_version` is 0. [vector: bundle/sync-refuse-head-version-0] |
+
+## Security considerations
+
+A proof assumes a hostile network and a hostile coordinator. The coordinator holds the sync keys, and a thief of a sync key has the same power. The signature and the namespace tie a proof to a sync key of the applied grants document, so a key of another role cannot make one. Checks 1 to 6 of "What a host checks" tie a signed proof to this tenant and service, to a recent report of this host, to this server, to the head and the records that the host holds, and to a time within 10 minutes of its clock, so a proof cannot be moved to another host, another head or a time more than 10 minutes from the host's clock. A proof that passes counts as a sync, and it cannot widen access.
+
+What remains open is withholding. A proof says only what the coordinator says, that it has nothing newer for the host, so a holder of a sync key can sign a proof for the head and the records that the host already holds, whatever the coordinator keeps back from it. That holder can hold off the drop that a stopped sync causes for as long as the host verifies its proofs, and the window of "When a host counts as synced" bounds only a host whose applied grants document sets `routine_sync_hours`. In the other direction, a coordinator that signs no proof blocks the host's sync, and the host's time mark then stops 10 minutes after the last proof's `ts`, so the lapse of a delegation, the document's `expires` and the expiry of records stop advancing on that host ("What a host checks"), and the owner's narrowing and revocation records still reach it by push (push.md), which takes no proof.

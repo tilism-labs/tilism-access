@@ -123,8 +123,8 @@ func TestEveryReadKeyDeciderTreatsAHelperStateAsStoreless(t *testing.T) {
 			}
 		}},
 		{"the seal key is the helper's", func(t *testing.T, _ *world, s State) {
-			if got := s.sealKeyMaker(); got != sealByHelper || s.makesSealKey() {
-				t.Errorf("sealKeyMaker = %d and makesSealKey = %v, want the helper's and not this CLI's", got, s.makesSealKey())
+			if got := s.sealKeyMaker(); got != sealBySigner || s.makesSealKey() {
+				t.Errorf("sealKeyMaker = %d and makesSealKey = %v, want the signer's and not this CLI's", got, s.makesSealKey())
 			}
 		}},
 	}

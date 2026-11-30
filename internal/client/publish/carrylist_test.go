@@ -21,11 +21,11 @@ func listedCarry(plan bundle.Plan, served map[string]*commonv1.Entry, dropped ..
 
 func theListing(t *testing.T, c *carry, keep bool, pairs ...bundle.Revocation) []string {
 	t.Helper()
-	lines, err := c.listing(keepingAll(c.plan, keep), pairs)
+	lines, err := c.listing(keepingAll(c.plan, keep))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return lines
+	return slices.Concat(lines, c.notes(pairs))
 }
 
 func carriedUnder(key string, servers ...string) bundle.EntryVerdict {
@@ -67,7 +67,7 @@ func TestTheListingSaysWhyAnItemIsNotCarried(t *testing.T) {
 				rec.Entries, rec.Retires = nil, []bundle.RetireVerdict{{Target: "sha256:gone", Verdict: v}}
 			}
 			c := listedCarry(planOf(rec), nil)
-			lines, err := c.listing(keepingAll(c.plan, false), nil)
+			lines, err := c.listing(keepingAll(c.plan, false))
 			if tc.wantErr {
 				if err == nil {
 					t.Errorf("the listing is %q, want the refusal of what it can't word", lines)
@@ -151,6 +151,7 @@ func TestARetireThatStopsActingLosesItsEntriesAgain(t *testing.T) {
 	const dropped, kept = " is carried and dropped from every record pair, and it acted under the stored policy on db1, web1.", " is kept at tenant scope, and it acted under the stored policy on db1, web1."
 	certLoses := "the certificates of ID build under " + fingerprint(t, ca) + " loses their logins again on every server of the tenant."
 	keyLoses := "the key " + fingerprint(t, key) + " loses every login it gives again on every server of the tenant."
+	bothLose := strings.TrimSuffix(keyLoses, ".") + "; " + certLoses
 	tests := []struct {
 		name   string
 		target servedRecord
@@ -163,8 +164,8 @@ func TestARetireThatStopsActingLosesItsEntriesAgain(t *testing.T) {
 		{"a retire that the owner keeps", owner, time.Time{}, true, []string{owner.ends + kept}, nil},
 		{"a retire whose target holds an entry at the end of its grace", owner, graceEnd, false, []string{owner.ends + dropped, keyLoses, certLoses}, nil},
 		{"a retire whose target holds an entry past its grace", owner, graceEnd.Add(time.Second), false, []string{owner.ends + dropped, keyLoses}, nil},
-		{"a retire of a read key's record that the owner drops", read, time.Time{}, false, []string{read.ends + dropped, keyLoses, certLoses}, []string{keyLoses, certLoses}},
-		{"a retire of a delegate's record that the owner drops", delegate, time.Time{}, false, []string{delegate.ends + dropped, keyLoses, certLoses}, []string{keyLoses, certLoses}},
+		{"a retire of a read key's record that the owner drops", read, time.Time{}, false, []string{read.ends + dropped, keyLoses, certLoses}, []string{bothLose}},
+		{"a retire of a delegate's record that the owner drops", delegate, time.Time{}, false, []string{delegate.ends + dropped, keyLoses, certLoses}, []string{bothLose}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

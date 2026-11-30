@@ -2,17 +2,19 @@ package publish
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
-	"iter"
+	"maps"
 	"slices"
 	"time"
 
 	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tilism-access/internal/client/changes"
 	"github.com/tilism-labs/tilism-access/internal/client/gate"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
@@ -28,11 +30,20 @@ import (
 )
 
 var (
-	// errAppRecoverCarry is a head whose lost keys signed a record that the coordination service serves and that the drops would
-	// let lapse. This build can't sign such a record again, so it signs nothing rather than let those revocations lapse.
-	errAppRecoverCarry    = errors.New("a key of a lost device signed a record that the coordination service serves, and the drops would let what that record revokes stop acting. This tilism can't sign again what you keep of a lost device's revocations, so nothing was signed. Recover with a tilism that does")
-	errAppRecoverLostHeld = errors.New("the head that the coordination service serves after the drops still holds a key of a lost device, so the recovery is not finished. The recovery record keeps the signed drops, and running the same command again sends them")
+	// errAppRecoverCarry is a head whose lost keys signed a served record whose carry this build can't sign ([carryHeld]), so the
+	// drops would let it lapse. Records that could not be judged are the same stop, and --drop-carry gets past both.
+	errAppRecoverCarry = errors.New("a key of a lost device signed a record that the coordination service serves, and the drops would let a retire in it stop acting, or could not judge the records. This tilism can't yet sign again a retire that you keep of a lost device's records, so nothing was signed. " + dropCarryWayOn)
+	// errAppRecoverCarryTooLarge is a kept carry whose owner records pass the file that keeps a change ([changes.MaxBytes]),
+	// so every carried entry would lapse unasked. The stop names --drop-carry as the way on, so a lost key that floods its
+	// records can't stall the recovery.
+	errAppRecoverCarryTooLarge = fmt.Errorf("the revocations of the lost devices' keys that the drops would sign again are more than a change file's %d MiB holds, so nothing was recorded. %s, and re-issue what you want of them in owner records of your own", changes.MaxBytes>>20, dropCarryWayOn)
+	// errAppRecoverCarryLinesTooLarge is a kept carry whose description passes the helper's floor ([keys.MaxLinesBytes]). It is the
+	// owner's choice as errAppRecoverCarryTooLarge is, and names the same way on.
+	errAppRecoverCarryLinesTooLarge = fmt.Errorf("the description of the drops passes the 16,777,216 bytes that a description may take while the drops sign again revocations of the lost devices' keys, so nothing was recorded. %s, and re-issue what you want of them in owner records of your own", dropCarryWayOn)
+	errAppRecoverLostHeld           = errors.New("the head that the coordination service serves after the drops still holds a key of a lost device, so the recovery is not finished. The recovery record keeps the signed drops, and running the same command again sends them")
 )
+
+const dropCarryWayOn = "Run the same command again with --drop-carry to drop them all in 1 step"
 
 const (
 	appRecoverWaitDrops   = "drops"
@@ -51,12 +62,9 @@ const (
 	dropsNotSent = "the drops could not be sent to the coordination service. " + dropsHeld + ", and " + dropsAgain
 )
 
-// builtDrops is what 1 build of the drops made, before anything of it is recorded. The owner records that the recovery key signs
-// with it post before the policy and the cuts.
 type builtDrops struct {
-	policy, keyList []byte
-	records, cuts   [][]byte
-	doc             policydoc.Doc
+	keys.WaitingDrops
+	doc policydoc.Doc
 }
 
 // appRevocation is the revocation of the app's recovery for the head that steps 4 and 6 followed and checked, so that the run
@@ -73,7 +81,7 @@ func (p Publisher) appRevocation(run appRecoverRun, s *keys.State, c appChoice) 
 
 // appDrops lets go of recorded drops that no longer follow the head, or have expired, first ([revocation.liveDrops]). It then
 // tests the kept IDs ([revocation.testKept]), so that nothing is built or signed before the test.
-func (p Publisher) appDrops(ctx context.Context, run appRecoverRun, c appChoice, hash string) error {
+func (p Publisher) appDrops(ctx context.Context, run appRecoverRun, c appChoice, answer machine.RecoverAppFlags) error {
 	s, err := keys.Load(run.paths.Owner)
 	if err != nil {
 		return err
@@ -95,15 +103,18 @@ func (p Publisher) appDrops(ctx context.Context, run appRecoverRun, c appChoice,
 	}
 	switch {
 	case s.Recovery == nil:
-		return p.buildDrops(ctx, run, r, c, &s, kept)
+		return p.buildDrops(ctx, run, r, c, &s, kept, answer.DropCarry)
 	case s.Recovery.Drops.Signed:
+		if answer.DropCarry {
+			say(p.Admin.Err, "tilism: %s, so --drop-carry changes nothing: their signed bytes can't change, and this run sends them as they are\n", dropsHeld)
+		}
 		return p.sendSigned(ctx, run, r, c, &s, next)
-	case kept.letGo > 0:
-		return p.buildDrops(ctx, run, r, c, &s, kept)
-	case s.Recovery.Drops.Hash == hash:
+	case kept.letGo > 0, answer.DropCarry:
+		return p.buildDrops(ctx, run, r, c, &s, kept, answer.DropCarry)
+	case s.Recovery.Drops.Hash == answer.ConfirmDrops:
 		return p.signDrops(ctx, run, r, c, &s, next, kept)
 	}
-	return p.waitAtDrops(run, r, c, &s, next)
+	return p.waitAtDrops(run, &s)
 }
 
 // liveDrops lets go of dead drops in r.s and returns the zero document for them; drops built on another head than the one that r
@@ -129,26 +140,23 @@ func (r revocation) followsHead(next policydoc.Doc) bool {
 	return next.Version == head.Version+1 && next.Previous == r.head.Hash() && r.p.Admin.Now().Unix() < next.Expires
 }
 
-// buildDrops puts the marks of the drops on a copy of the state, so that none is ever saved. The test's let-go of IDs is saved in
-// the same write.
-func (p Publisher) buildDrops(ctx context.Context, run appRecoverRun, r revocation, c appChoice, s *keys.State, kept keptTest) error {
-	built, err := p.newDrops(ctx, run, r, c, s, kept)
+// buildDrops puts the marks of the drops on a copy of the state, so that none is ever saved. The test's let-go of IDs is saved
+// in the same write.
+func (p Publisher) buildDrops(ctx context.Context, run appRecoverRun, r revocation, c appChoice, s *keys.State, kept keptTest, dropCarry bool) error {
+	built, err := p.newDrops(ctx, run, r, c, s, kept, dropCarry)
 	if err != nil {
 		return err
 	}
-	if err := r.carryHeld(ctx, built.doc); err != nil {
-		return err
-	}
 	s.LetGoDrops()
-	if err := s.SaveWaitingDrops(run.paths.Owner, built.policy, built.keyList, built.records, built.cuts); err != nil {
+	if err := s.SaveWaitingDrops(run.paths.Owner, built.WaitingDrops); err != nil {
 		return err
 	}
-	return p.waitAtDrops(run, r, c, s, built.doc)
+	return p.waitAtDrops(run, s)
 }
 
 // newDrops makes the policy from the head and not from policy.yaml, so that nothing that the file or the staged keys of this
 // device hold reaches it.
-func (p Publisher) newDrops(ctx context.Context, run appRecoverRun, r revocation, c appChoice, s *keys.State, kept keptTest) (builtDrops, error) {
+func (p Publisher) newDrops(ctx context.Context, run appRecoverRun, r revocation, c appChoice, s *keys.State, kept keptTest, dropCarry bool) (builtDrops, error) {
 	head := r.head.Doc()
 	r.s = s
 	perDevice, marked, err := r.reviewDevices(c.history, c.lost, func(string) (bool, error) { return true, nil })
@@ -180,15 +188,38 @@ func (p Publisher) newDrops(ctx context.Context, run appRecoverRun, r revocation
 	if err != nil {
 		return builtDrops{}, err
 	}
-	built := builtDrops{policy: over.out.Raw, keyList: keyList, doc: over.out.Doc}
-	if built.records, err = drafts(kept.without(revs)); err != nil {
+	cr, err := p.dropsCarry(ctx, run, r, s, over, keyList, kept, dropCarry)
+	if err != nil {
+		return builtDrops{}, err
+	}
+	built := builtDrops{WaitingDrops: keys.WaitingDrops{Policy: over.out.Raw, KeyList: keyList}, doc: over.out.Doc}
+	if cr != nil {
+		built.Carried = cr.pairs
+	}
+	if built.Records, err = drafts(kept.without(revs)); err != nil {
 		return builtDrops{}, err
 	}
 	// The cuts are apart, because they post only once the chain holds the drops' policy, after the device's records.
-	if built.cuts, err = drafts(kept.without(cutRevocations(head, over.out.Doc, now))); err != nil {
+	if built.Cuts, err = drafts(kept.without(cutRevocations(head, over.out.Doc, now))); err != nil {
+		return builtDrops{}, err
+	}
+	if built.Lines, err = r.dropsText(cr, over.out.Doc, c); err != nil {
+		return builtDrops{}, err
+	}
+	if err := p.linesHeld(cr, built.Lines); err != nil {
 		return builtDrops{}, err
 	}
 	return built, nil
+}
+
+// linesHeld refuses the lines of drops that keep a carry when they pass the helper's floor ([keys.MaxLinesBytes]), because a
+// change that keeps a carry is described in full. The stop is [errAppRecoverCarryLinesTooLarge], before anything is
+// recorded, and its line names --drop-carry. Drops that carry nothing are described short ([carry.text]), so they pass.
+func (p Publisher) linesHeld(cr *carry, lines []string) error {
+	if cr == nil || len(cr.pairs) == 0 || keys.LinesFit(lines, cmp.Or(p.maxLinesOverride, keys.MaxLinesBytes)) == nil {
+		return nil
+	}
+	return errAppRecoverCarryLinesTooLarge
 }
 
 func drafts(revs []bundle.Revocation) ([][]byte, error) {
@@ -289,49 +320,81 @@ func readLines(doc policydoc.Doc) []string {
 	return lines
 }
 
-// carryHeld refuses the drops whose policy is next while the coordination service serves a record that a key of a lost device
-// signed and that the drops would carry, because this build can't sign that record's entries and retires again. A list past a
-// host's room ([Publisher.listCap]), or a plan that refuses the records as too many, is the same stop, because nothing says
-// that no record lapses.
-func (r revocation) carryHeld(ctx context.Context, next policydoc.Doc) error {
-	change := policydoc.CarryFor(r.head.Doc(), next)
-	if len(change.Dropped) == 0 {
-		return nil
+// dropsCarry keeps every offered entry less what a kept record that the coordination service serves keeps already ([carry.held]),
+// because a second copy would revoke again what the owner may have retired since. dropAll, the owner's --drop-carry, packs
+// nothing, so the recovery key signs nothing again. A stop of the offer names --drop-carry.
+func (p Publisher) dropsCarry(ctx context.Context, run appRecoverRun, r revocation, s *keys.State, over overCompiled, keyList []byte, kept keptTest, dropAll bool) (*carry, error) {
+	c := compiled{policy: over.out.Raw, keyList: keyList, doc: over.out.Doc, grants: over.out.Grants, bases: over.bases, stuck: over.stuck}
+	cr, err := p.plannedCarry(ctx, run.paths, r.service, s, run.tokens.Read, r.head, c)
+	if err != nil || cr == nil {
+		return cr, err
 	}
-	pass := newCarryPass(r.verifier, change)
-	list := func(ctx context.Context) iter.Seq2[*commonv1.Entry, error] {
-		return listedEntries(ctx, r.service, r.s.Tenant, r.read.Read, r.p.listCap())
+	cr.held = slices.Collect(maps.Values(kept.served))
+	if dropAll {
+		cr.keep = keepEvery(nil)
+		return cr, nil
 	}
-	switch err := pass.run(ctx, list); {
-	case errors.Is(err, errListPastHostTotal):
-		return fmt.Errorf("%w: %w", errAppRecoverCarry, err)
-	case err != nil:
-		return fmt.Errorf("the records that the coordination service serves could not be read, so nothing was signed: %w", err)
+	if err := p.offer(cr, c); err != nil {
+		return nil, fmt.Errorf("%w. %s", err, dropCarryWayOn)
 	}
-	plan, unjudged, err := planCarry(bundle.CarryInput{Change: change, Records: pass.records, Clock: r.p.Admin.Now()})
+	if err := carryHeld(cr); err != nil {
+		return nil, err
+	}
+	offered, held := cr.keep, keptBy(cr.plan, cr.held)
+	cr.keep = func(id string, retire bool, index int) bool {
+		return offered(id, retire, index) && !held(id, retire, index).kept
+	}
+	if cr.pairs, err = p.packCarry(cr, bundle.PackCarry); err != nil {
+		return nil, err
+	}
+	return cr, nil
+}
+
+// carryHeld refuses the kept carry cr when the records that a lost key signed could not be judged, when its plan carries a
+// retire, which this build does not sign again ([errAppRecoverCarry]), and when its records are too large to keep
+// ([errAppRecoverCarryTooLarge]). A retire stops it even beside entries, because signing the entries and letting the retire
+// lapse would end what the owner retired.
+func carryHeld(cr *carry) error {
 	switch {
-	case err != nil:
-		return fmt.Errorf("the records that a lost key signed could not be judged, so nothing was signed: %w", err)
-	case unjudged != nil || len(plan.Records) > 0:
+	case errors.Is(cr.unjudged, errListPastHostTotal):
+		return fmt.Errorf("%w: %w", errAppRecoverCarry, cr.unjudged)
+	case cr.unjudged != nil, slices.ContainsFunc(cr.carriedItems(), func(it carriedItem) bool { return it.retire }):
 		return errAppRecoverCarry
+	case cr.why != "":
+		return errAppRecoverCarryTooLarge
 	}
 	return nil
 }
 
-// waitAtDrops words the drops from the head and the policy, so a rerun that finds the same drops prints the same document.
-func (p Publisher) waitAtDrops(run appRecoverRun, r revocation, c appChoice, s *keys.State, next policydoc.Doc) error {
+// waitAtDrops prints the lines that the drops' build recorded ([Publisher.newDrops]), so a rerun that finds the same drops
+// prints the same document.
+func (p Publisher) waitAtDrops(run appRecoverRun, s *keys.State) error {
 	waiting := s.Recovery.Drops
-	lines, err := r.dropsLines(next, c.lost, c.history)
+	lines, err := keys.RecoveryLines(run.paths.Owner, waiting.Lines)
 	if err != nil {
 		return err
 	}
 	doc := appRecoverDocOf(run.own.Admin, run.acct, *s)
-	doc.Drops = &recoverAppDrops{Policy: waiting.Hash, Records: listOrEmpty(slices.Concat(s.KeptIDs(), waiting.Records)), Lines: lines}
+	doc.Drops = &recoverAppDrops{Policy: waiting.Hash, Records: listOrEmpty(slices.Concat(s.KeptIDs(), waiting.Records)), Lines: listOrEmpty(lines)}
 	doc.WaitingFor = []string{appRecoverWaitDrops}
 	if err := writeRecoverAppDoc(p.Admin.Out, doc); err != nil {
 		return err
 	}
 	return machine.ErrSetupWaiting
+}
+
+// dropsText describes the drops in the order that `key revoke` shows the same change ([Publisher.compileOver]): the carry's
+// lead, headlines first, then the lines of the drop, then the carry's listing of each record that a lost key signed.
+func (r revocation) dropsText(cr *carry, next policydoc.Doc, c appChoice) ([]string, error) {
+	carried, err := cr.text(r.head.Doc())
+	if err != nil {
+		return nil, err
+	}
+	drop, err := r.dropsLines(next, c.lost, c.history)
+	if err != nil {
+		return nil, err
+	}
+	return slices.Concat(carried.lead, drop, carried.listing), nil
 }
 
 // dropsLines come from the head, the policy and the walk that the head's run made, so that the lines of recorded drops are those
@@ -379,8 +442,8 @@ func droppedBeside(head, next policydoc.Doc, lost []policydoc.AdminKey) []recove
 }
 
 // signDrops signs exactly the recorded bytes with the recovery key and records the signatures in 1 save, before anything is
-// posted, and then sends them. Nothing is asked of the key before the compile and the carry's stop have passed. Any failure
-// before the save leaves the record as it was, with no signature in it.
+// posted, and then sends them. Nothing is asked of the key before the compile has passed. Any failure before the save leaves the
+// record as it was, with no signature in it.
 func (p Publisher) signDrops(ctx context.Context, run appRecoverRun, r revocation, c appChoice, s *keys.State, next policydoc.Doc, kept keptTest) error {
 	dir := run.paths.Owner
 	held := s.Recovery.Drops
@@ -399,10 +462,7 @@ func (p Publisher) signDrops(ctx context.Context, run appRecoverRun, r revocatio
 	case !compiles:
 		// Reached only if followsHead missed a moved head. It is kept so that the recovery key never signs bytes that
 		// this head would not build, whichever check is wrong.
-		return p.buildDrops(ctx, run, r, c, s, kept)
-	}
-	if err := r.carryHeld(ctx, next); err != nil {
-		return err
+		return p.buildDrops(ctx, run, r, c, s, kept, false)
 	}
 	var recorded []*commonv1.Entry
 	for _, id := range held.Records {
@@ -616,8 +676,13 @@ func (k keptTest) without(revs []bundle.Revocation) []bundle.Revocation {
 	})
 }
 
+// revokes reports whether a kept record of the tenant's scope revokes the key line. A carried record can be of 1 server's
+// scope ([bundle.PackCarry]), which revokes the key nowhere else.
 func (k keptTest) revokes(line string) bool {
 	for _, rev := range k.served {
+		if rev.Scope != names.ScopeTenant {
+			continue
+		}
 		for _, t := range rev.Add.All() {
 			if t.Key != "" && names.SameKey(t.Key, line) {
 				return true
@@ -753,7 +818,7 @@ func (p Publisher) signRecords(ctx context.Context, run appRecoverRun, r revocat
 			}
 			return sshsig.Sign(g, bundle.NamespaceRevokeOwner, made)
 		}
-		rec, err := r.signed(ctx, bundle.KindRevokeOwner, bundle.NamespaceRevokeOwner, rev, sign)
+		rec, err := r.signedUnder(ctx, bundle.KindRevokeOwner, bundle.NamespaceRevokeOwner, rev, sign, policydoc.CheckPolicyRecord)
 		if err != nil {
 			return nil, err
 		}

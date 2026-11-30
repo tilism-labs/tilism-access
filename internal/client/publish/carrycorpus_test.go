@@ -166,16 +166,15 @@ func TestTheGoLinesOfADroppedKeysRecordsAreThoseOfTheDecoderForTheSameRequest(t 
 				t.Fatalf("the fixture of %s holds no headline", id)
 			}
 			req := readRequest(t, c)
-			keep := keptBy(req.plan, req.pairs)
-			held := &carry{change: req.change, plan: req.plan, entries: req.served}
-			retires, err := held.retireHeadlines(keep)
+			cr := &carry{change: req.change, plan: req.plan, entries: req.served, keep: keepEvery(nil), held: req.pairs}
+			for id, signers := range req.signers {
+				cr.records = append(cr.records, bundle.Stored{ID: id, Signers: signers})
+			}
+			text, err := cr.text(req.head)
 			if err != nil {
 				t.Fatal(err)
 			}
-			got, err := carryLead(req.head, req.change, req.plan, req.signers, keep, retires, 0)
-			if err != nil {
-				t.Fatal(err)
-			}
+			got := text.lead
 			if own := want[len(want)-1]; !strings.HasPrefix(own, "This applies version 2 of the policy") {
 				t.Fatalf("the last headline of the fixture is %q, want the publish's own", own)
 			}

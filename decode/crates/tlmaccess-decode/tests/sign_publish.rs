@@ -271,7 +271,7 @@ fn a_publish_is_described_once_and_signs_every_document_in_the_order_of_the_answ
     rows.is(
         "the reason",
         &description.reason(),
-        &"apply policy version 2 with 2 bundles, 1 host key and a login certificate",
+        &"apply policy version 2 with 2 bundles, the host key of 1 server and a login certificate",
     );
     rows.is("the kind", &description.kind(), &"Apply");
     for (name, phrase) in [
@@ -389,6 +389,27 @@ fn a_publish_is_described_once_and_signs_every_document_in_the_order_of_the_answ
         &None,
     );
     rows.end();
+}
+
+#[test]
+fn the_reason_counts_the_servers_that_the_host_key_pairs_register_keys_for() {
+    let world = World::new();
+    let (_, pair) = world.pair(&[]);
+    let s1 = Doc::of(&world.admin).text();
+    let s2 = Doc::s2(&world.admin).text();
+    let request = pair.with([
+        part(GRANTS, &s1),
+        part(GRANTS, &s2),
+        part(HOST_KEY, &host_key("s1", TENANT)),
+        part(HOST_KEY, &host_key("s2", TENANT)),
+    ]);
+
+    let decoded = run(&world.context(), &request).expect("a publish with 2 host-key pairs");
+
+    assert_eq!(
+        decoded.description().reason(),
+        "apply policy version 2 with 2 bundles and the host keys of 2 servers",
+    );
 }
 
 #[test]
@@ -1221,7 +1242,7 @@ fn a_first_publish_is_described_once_as_a_new_account_with_its_recovery_keys_apa
     rows.is(
         "the reason",
         &description.reason(),
-        &"apply the first policy, version 1 with 2 bundles, 1 host key and a login certificate",
+        &"apply the first policy, version 1 with 2 bundles, the host key of 1 server and a login certificate",
     );
     for (name, phrase) in [
         (

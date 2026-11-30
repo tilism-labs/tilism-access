@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/crypto/ssh"
+
 	"github.com/tilism-labs/tilism-access/internal/host/accounts"
 	"github.com/tilism-labs/tilism-access/internal/host/loginprobe"
 	"github.com/tilism-labs/tilism-access/internal/host/rootreach"
@@ -166,7 +168,10 @@ type docSpec struct {
 	noRole     bool
 	vendor     bool
 	later      int64
+	delegate   ssh.Signer
 }
+
+const delegationName = "ci"
 
 var ops = []string{"ops"}
 
@@ -179,8 +184,14 @@ func (r *rig) roleDocBy(version uint64, previous string, s docSpec) verify.Signe
 			must(r.t, err)
 			g.Roles = roles
 		}
-		acc, err := bundle.NewEntries(bundle.Entry[bundle.Account]{Name: "deploy", Value: bundle.Account{AdminPrincipals: principals(s.principals...),
-			RoutinePrincipals: bundle.NewList("rt@" + server)}})
+		deploy := bundle.Account{AdminPrincipals: principals(s.principals...), RoutinePrincipals: bundle.NewList("rt@" + server)}
+		if s.delegate != nil {
+			dels, err := bundle.NewEntries(delegation(delegationName, s.delegate))
+			must(r.t, err)
+			g.Delegations = dels
+			deploy.Bounded = bundle.NewList(bundle.Line{CA: delegationName, Principal: "ci@" + server})
+		}
+		acc, err := bundle.NewEntries(bundle.Entry[bundle.Account]{Name: "deploy", Value: deploy})
 		must(r.t, err)
 		g.Accounts, g.RoutineCA = acc, r.routineCA()
 		g.Expires += s.later

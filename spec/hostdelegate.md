@@ -2,7 +2,7 @@
 
 A host delegate is a server that holds the key of the delegation whose `host` names it, and that signs agent certificates for its own logins with that key, so that an agent's request on that server needs no owner device. policydoc.md gives the delegation (the delegation object and rule 13) and the checks of a delegate's certificate ("What a delegate may sign"). proto.md gives the calls that the host makes ("The host's delegation") and the certificate that it signs ("The delegate's certificate"). This file gives where the key lives, what the host follows, what it checks before it signs and when it signs nothing at all. It defines no document. How a host stores its head, moves documents between its own processes, budgets its work and drives its TPM belongs to the host's design documents, which cite this file.
 
-The words in capitals that mark a requirement are used as README.md describes. Every check here compares a request with the host's own state, its clock or its key, so no corpus case can show one, and the host's tests are to cover them.
+The words in capitals that mark a requirement are used as README.md describes. Every check here compares a request with the host's own state, its clock or its key, so no corpus case can show one, as README.md, "Conventions", says of a check that needs state.
 
 v0.1 builds only the key and the format of the delegation. A v0.1 host makes the key at enrolment, as "The key" says, and the policy names it, as policydoc.md's rule 13 says, but the host signs nothing with it, so the rules of "What the host follows" and "What the host checks before it signs" are v0.2 (#652).
 
@@ -14,9 +14,17 @@ The owner signs whatever key the device puts in the policy, so the device MUST t
 
 ## What the host follows
 
-A host delegate follows the tenant's policy chain as policydoc.md says in "Following the chain", from an anchor at the version that the owner's device published, which the device writes to the host over its pinned session ("An anchor at a version"). The head is the document that those rules verified, and nothing that a coordinator says moves it. A host that holds no anchor MUST sign nothing. (no vector: needs host state)
+A host delegate follows the tenant's policy chain as policydoc.md says in "Following the chain", from an anchor at the version that the owner's device published, which the device writes to the host over its pinned session ("An anchor at a version"). The head is the document that those rules verified, and nothing that a coordinator says moves it.
 
-The host fetches the documents of the chain with `GetPolicy` of `HostSyncService`, and every answer that is not `not_found` carries `head`, the version of the coordinator's head, which nobody signs (proto.md, "The host's delegation"). The last answer that the host has read is its marker. A host that has no marker, such as right after anchoring or after a restart that lost it, MUST sign nothing until `GetPolicy` first answers it with a `head`. (no vector: needs host state) proto.md says that a host signs nothing after an answer of `not_found`. A coordinator whose head is below the host's version also answers the host's own version with `not_found`, by step 2 of that section. A host MUST also sign nothing while the `head` of its marker is above the version of its own head, because the owner has published a document that the host has not verified, and that document can remove the delegation. (no vector: needs host state) The marker can only stop signing, which a coordinator can do anyway by listing no request, and so it needs no signature. A host MUST NOT take a document, a version or a key from the marker. (no vector: needs host state)
+The host fetches the documents of the chain with `GetPolicy` of `HostSyncService`, and every answer that is not `not_found` carries `head`, the version of the coordinator's head, which nobody signs (proto.md, "The host's delegation"). The last answer that the host has read is its marker. A host MUST sign nothing in each of these 3 cases. (no vector: needs host state)
+
+1. It holds no anchor.
+2. It has no marker, such as right after anchoring or after a restart that lost it, until `GetPolicy` first answers it with a `head`.
+3. The `head` of its marker is above the version of its own head, because the owner has published a document that the host has not verified, and that document can remove the delegation.
+
+proto.md says that a host signs nothing after an answer of `not_found`. A coordinator whose head is below the host's version also answers the host's own version with `not_found`, by step 2 of that section.
+
+The marker can only stop signing, which a coordinator can do anyway by listing no request, and so it needs no signature. A host MUST NOT take a document, a version or a key from the marker. (no vector: needs host state)
 
 ## What the host checks before it signs
 
