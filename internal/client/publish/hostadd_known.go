@@ -29,8 +29,8 @@ var ErrOtherReportKey = errors.New("publish: the service's key document of the h
 // policy, and a republish signs the file as it stands.
 var ErrFileBehindHead = errors.New("publish: policy.yaml is not the published policy")
 
-// known is step 4 for a host that the head policy names, which no run installs or enrols again. It runs under the owner lock,
-// and every route saves hosts.json only after its last check.
+// known is step 4 for a host that the head policy names, which no run installs or enrols again unless its add did not finish. It
+// runs under the owner lock, and every route saves hosts.json only after its last check.
 func (ad *addition) known(ctx context.Context, f followed) error {
 	name := ad.a.Name
 	if ad.a.Service != "" {
@@ -90,6 +90,8 @@ func (ad *addition) pinKnown(ctx context.Context, f followed) error {
 	case err == nil:
 		ad.pinnedBy(record.Pin)
 		return ad.settled(record)
+	case errors.Is(err, ErrNoGrants):
+		return ad.enrolUnfinished(ctx, f, vouched, err)
 	case vouched.VouchesAlone() && vouchedPassesOver(err):
 	case !errors.Is(err, ErrNoHostCert):
 		return err
@@ -119,6 +121,28 @@ func (ad *addition) pinKnown(ctx context.Context, f followed) error {
 	}
 	ad.pinnedBy(pinned)
 	return ad.saveSettled(f, record)
+}
+
+// enrolUnfinished enrols again a host that the head names and for which the service holds no grants or key document
+// ([enrol.ErrNoKeyDoc]), because its add did not finish. The key must vouch by its own check ([hosts.Pin.VouchesAlone]), or it
+// is noGrants and refused before anything is installed. Otherwise a service that hides the document would have the owner sign
+// a key document for whatever server answers.
+func (ad *addition) enrolUnfinished(ctx context.Context, f followed, vouched hosts.Pin, noGrants error) error {
+	switch _, _, err := enrol.ReadKeyDoc(ctx, ad.keyDocRead(f, nil)); {
+	case err == nil:
+		return noGrants
+	case !errors.Is(err, enrol.ErrNoKeyDoc):
+		return err
+	case !vouched.VouchesAlone():
+		return fmt.Errorf("%w, so its add did not finish. Only known_hosts or --fingerprint may vouch for the key of a host that the policy names, and nothing was installed. Read the fingerprint on the server's own terminal with ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub, and run %s --fingerprint FP with it as FP",
+			noGrants, ad.a.Command())
+	}
+	// The publish republishes policy.yaml, so a file that lags a head that another device published would undo its changes.
+	if err := ad.holdFileToHead(ctx, f, true); err != nil {
+		return err
+	}
+	ad.unfinished = true
+	return ad.anchorFor(ctx, f)
 }
 
 // vouchedPassesOver is whether err, a refusal of [Publisher.PinFromHostCert], says only that the head does not vouch for the
@@ -302,7 +326,7 @@ func (ad *addition) holdFileToHead(ctx context.Context, f followed, republishes 
 	case err != nil:
 		return err
 	case !same:
-		return fmt.Errorf("%w (version %d): a new version that sends the certificate of host %s would sign the file as it is, so nothing was signed. Bring %s up to the published policy, or run tilism publish, and then run %s again",
+		return fmt.Errorf("%w (version %d): the new version that host add publishes for host %s would sign the file as it is, so nothing was signed. Bring %s up to the published policy, or run tilism publish, and then run %s again",
 			ErrFileBehindHead, f.head.Doc().Version, canon.Quote([]byte(ad.a.Name)), policy.FileName, ad.a.Command())
 	}
 	return nil

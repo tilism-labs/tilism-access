@@ -144,8 +144,8 @@ func ListRecords(ctx context.Context, s *svc.Service, tenant string, sign Signer
 }
 
 // ListRequests returns a page of the pending requests of tenant, newest first and at most [ownerv1.MaxPage], where after is
-// the cursor of the previous page, nil for the first. Their state means nothing, and the caller decides on what it verifies
-// in each request's document.
+// the cursor of the previous page, nil for the first. Their state means nothing: the caller decides on what it verifies in
+// each agent's request, read through [ownerv1.OwnerServiceListRequestsResponse.AccessRequests].
 func ListRequests(ctx context.Context, s *svc.Service, tenant string, sign Signer, after *string) (*ownerv1.OwnerServiceListRequestsResponse, error) {
 	return listRequests(ctx, s, tenant, sign, nil, after)
 }
@@ -164,8 +164,9 @@ func listRequests(ctx context.Context, s *svc.Service, tenant string, sign Signe
 		&ownerv1.OwnerServiceListRequestsRequest{State: state, After: after, Limit: ownerv1.MaxPage})
 }
 
-// GetRequest returns the request id of tenant, and ok false when the service stores none. The request is the service's
-// word, and a service that does not implement the procedure gives an error for which [Unimplemented] holds.
+// GetRequest returns the request id of tenant, and ok false when the service stores none or stores an owner change under
+// id. The request is the service's word, and a service that does not implement the procedure gives an error for which
+// [Unimplemented] holds.
 func GetRequest(ctx context.Context, s *svc.Service, tenant string, sign Signer, id string) (req *ownerv1.AccessRequest, ok bool, err error) {
 	resp, err := call(ctx, s, tenant, readauth.Header, sign, ownerv1connect.OwnerServiceClient.GetRequest, &ownerv1.OwnerServiceGetRequestRequest{Id: id})
 	switch {
@@ -174,7 +175,8 @@ func GetRequest(ctx context.Context, s *svc.Service, tenant string, sign Signer,
 	case err != nil:
 		return nil, false, err
 	}
-	return resp.GetRequest(), true, nil
+	access := resp.GetRequest().GetAccess()
+	return access, access != nil, nil
 }
 
 func ApproveRequest(ctx context.Context, s *svc.Service, tenant string, sign Signer, id string, cert []byte) (*ownerv1.ApproveRequestResponse, error) {
@@ -202,21 +204,25 @@ func call[Q, R any](ctx context.Context, s *svc.Service, tenant, header string, 
 	return callOn(ctx, s, tenant, header, sign, ownerv1connect.NewOwnerServiceClient, method, req)
 }
 
-// callOn is the 1 path of every service's call: sign gets the audience that [NewClient] makes from tenant and s, and the
-// bytes of req as they go on the wire. The call is held to [readauth.Life], so that it ends before the token it carries
-// can expire.
+// callOn is the 1 path of every service's call: sign gets the bytes of req as they go on the wire, and the call is held to
+// [readauth.Life] so it ends before its token can expire. An OwnerService error whose body is a `permission_denied` that
+// names `Removed` is [Removed], but not one whose code the client filled in from the HTTP status, nor another service's
+// answer.
 func callOn[C, Q, R any](ctx context.Context, s *svc.Service, tenant, header string, sign Signer,
 	newClient func(*connect.Client) C, method func(C, context.Context, *Q) (*R, error), req *Q) (*R, error) {
-	cc, hc, err := newConnectClient(s, tenant, header, sign)
+	cc, tc, err := newConnectClient(s, tenant, header, sign)
 	if err != nil {
 		return nil, err
 	}
-	defer hc.CloseIdleConnections()
+	defer tc.next.CloseIdleConnections()
 	ctx, cancel := context.WithTimeout(ctx, readauth.Life)
 	defer cancel()
 	resp, err := method(newClient(cc), ctx, req)
-	if capRefused(err) {
+	switch {
+	case capRefused(err):
 		return resp, capRefusal{quoteRemote(err)}
+	case tc.witness.removed.Load() && connect.CodeOf(err) == connect.CodePermissionDenied:
+		return resp, removal{quoteRemote(err)}
 	}
 	return resp, quoteRemote(err)
 }
@@ -229,7 +235,7 @@ func NewClient(s *svc.Service, tenant, header string, sign Signer) (*connect.Cli
 	return cc, err
 }
 
-func newConnectClient(s *svc.Service, tenant, header string, sign Signer) (*connect.Client, *http.Client, error) {
+func newConnectClient(s *svc.Service, tenant, header string, sign Signer) (*connect.Client, *tokenClient, error) {
 	aud, err := readauth.Audience(tenant, s)
 	if err != nil {
 		return nil, nil, fmt.Errorf("coordinator: %w", err)
@@ -238,7 +244,8 @@ func newConnectClient(s *svc.Service, tenant, header string, sign Signer) (*conn
 	if err != nil {
 		return nil, nil, fmt.Errorf("coordinator: %w", err)
 	}
-	return wire.NewClient(&tokenClient{next: hc, tenant: tenant, aud: aud, header: header, sign: sign}, s.URL()), hc, nil
+	tc := &tokenClient{next: hc, tenant: tenant, aud: aud, header: header, sign: sign}
+	return wire.NewClient(tc, s.URL()), tc, nil
 }
 
 // maxRemoteMessage is how many bytes of an error's message reach the terminal. The 32 of canon.Quote would cut most
@@ -318,6 +325,10 @@ type tokenClient struct {
 	aud    string
 	header string
 	sign   Signer
+
+	// witness reads each OwnerService error answer's body for [callOn], which the Connect client's own error can't tell from a
+	// code that it filled in from the HTTP status. Another service's answers are left unread.
+	witness errorWitness
 }
 
 func (c *tokenClient) Do(req *http.Request) (*http.Response, error) {
@@ -335,5 +346,9 @@ func (c *tokenClient) Do(req *http.Request) (*http.Response, error) {
 	req.Header.Set(TenantHeader, c.tenant)
 	req.Body, req.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
 	req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(body)), nil }
-	return c.next.Do(req) //nolint:gosec // G704: next is dial.Client's, which sends to the pinned service only and refuses any other origin
+	resp, err := c.next.Do(req) //nolint:gosec // G704: next is dial.Client's, which sends to the pinned service only and refuses any other origin
+	if err == nil && strings.Contains(req.URL.Path, "/"+ownerv1connect.OwnerServiceName+"/") {
+		c.witness.watch(resp)
+	}
+	return resp, err
 }

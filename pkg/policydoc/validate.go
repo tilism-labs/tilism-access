@@ -48,6 +48,18 @@ func ValidAgentName(name string) bool {
 	return names.ValidAccount(name) && name != OwnerWho && name != OwnerLoginKeyID
 }
 
+// ValidOn reports whether on is spelled as the on of a grant or a scope: "*", the key of a host, or "tag:" and a tag.
+// It judges the spelling alone, not whether a document has the host or the tag.
+func ValidOn(on string) bool {
+	return on == "*" || names.ValidLowerHost(strings.TrimPrefix(on, "tag:"))
+}
+
+// ValidRoutineTTL reports whether ttl is allowed as the ttl_s of a routine grant, [MinTTL] to [MaxTTL] seconds. A grant
+// that leaves its ttl_s out takes the default, which this does not judge.
+func ValidRoutineTTL(ttl uint64) bool {
+	return ttl >= MinTTL && ttl <= MaxTTL
+}
+
 func validate(d *Doc) error {
 	c := &checker{d: d}
 	for _, rule := range []func() error{
@@ -614,7 +626,7 @@ func (c *checker) grant(at string, g Grant) error {
 		if g.Max != 0 || g.Commands.Len() != 0 {
 			return refuseAt(at, ErrInvalid, "is routine, and has no max_s or commands")
 		}
-		if g.TTL != 0 && !inRange(g.TTL, MaxTTL) {
+		if g.TTL != 0 && !ValidRoutineTTL(g.TTL) {
 			return refuseAt(canon.PathField(at, "ttl_s"), ErrInvalid, "%d (want %d to %d)", g.TTL, MinTTL, MaxTTL)
 		}
 		if g.Command != "" && !ValidCommand(g.Command) {

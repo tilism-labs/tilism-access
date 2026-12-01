@@ -223,10 +223,12 @@ lint: | download
 ## test: run every package's tests, except pkg/bundle's when TEST_SKIP_UNREACHED is set and ci/bundle-needed.sh finds the diff cannot reach it
 # pkg/bundle's tests are most of this target's time, so a PR's t0 sets TEST_SKIP_UNREACHED. Pushes to main and manual runs
 # leave it empty and run every package. The script prints anything but "false" when it cannot decide, and that runs them.
-# TEST_TIMEOUT is per package. internal/client/publish takes 263 to 490 s under -race on a 4-vCPU runner, close to Go's
-# default of 10m, so a slow runner fails it with no test at fault (#1024 tracks the package's run time).
+# TEST_TIMEOUT is per package. internal/client/publish took 1,075 s under -race on a loaded CI runner (#1509), near a
+# 20-minute bound, and no test in it takes over 30 s alone, so none moves behind the heavy gate. 30 minutes leaves the
+# package room under t0's 45-minute job timeout, and a slow runner then fails no package with no test at fault (#1024
+# tracks the package's run time).
 TEST_SKIP_UNREACHED ?=
-TEST_TIMEOUT ?= 20m
+TEST_TIMEOUT ?= 30m
 # TEST_GOGC is the garbage collector's GOGC for the build and the test binaries. Empty leaves Go's default of 100, which
 # is fastest on a developer machine; t0 sets it (see T0_TEST_GOGC).
 TEST_GOGC ?=

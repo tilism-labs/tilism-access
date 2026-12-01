@@ -39,8 +39,8 @@ func (a Admin) dropAccount(ctx context.Context, in machine.SetupInput) error {
 	if err != nil {
 		return err
 	}
-	if s.Tenant != "" || s.CoordinatorURL != "" || s.CoordinatorPin != "" || s.NewAccount {
-		s.Tenant, s.CoordinatorURL, s.CoordinatorPin, s.NewAccount = "", "", "", false
+	if s.Tenant != "" || s.CoordinatorURL != "" || s.CoordinatorPin != "" || s.ConsoleURL != "" || s.NewAccount {
+		s.Tenant, s.CoordinatorURL, s.CoordinatorPin, s.ConsoleURL, s.NewAccount = "", "", "", "", false
 		if err := Saved(a.Err, Save(in.Paths.Owner, s)); err != nil {
 			return err
 		}

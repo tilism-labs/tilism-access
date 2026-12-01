@@ -173,7 +173,8 @@ func (t *deviceJoinTerminal) sayNoBaseline(start deviceJoinStart) {
 }
 
 // show answers the document of 1 end of a pass: a document that waits goes on to the next pass and says the code once, and a
-// join that is done, an end, or a helper that refused to follow ends the run.
+// join that is done, an end, or a helper that refused to follow ends the run. The document of a stop says nothing, because the
+// error is the line.
 func (t *deviceJoinTerminal) show(doc deviceJoinDoc, refusal error) error {
 	label := doc.Key.Label
 	switch {
@@ -205,6 +206,8 @@ func (t *deviceJoinTerminal) sayEnd(doc deviceJoinDoc, end string, refusal error
 	switch {
 	case end == endRevealRefused:
 		say(t.errOut, "A device answered with a reveal that does not match the invite, so no code was shown and the join stops. Cancel the invite on the inviting device, and invite again.\n")
+	case end == endRefused:
+		say(t.errOut, "The join was refused, and every run of this token meets the same refusal until you do what the line above says. When it is the key list that was refused, this account already holds this device's keys, so the approver refuses a new invite until the revoke that the line names has landed.\n")
 	case end == endOffChain:
 		say(t.errOut, "This device is not on your owner's chain: it parted from it at version %d. A rerun won't help. %s.\n", *doc.ForkAt, offChainAdvice(doc, label))
 	case !doc.JoinSent:

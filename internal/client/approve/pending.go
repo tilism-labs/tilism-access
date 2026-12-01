@@ -27,8 +27,9 @@ import (
 
 const (
 	// jsonVersion is the `v` of `pending --json`. A change to a key, a type or a meaning of it is the next version.
-	jsonVersion = 1
+	jsonVersion = 2
 	kindRequest = "request"
+	stopRemoved = "removed"
 )
 
 // Pending is `tilism pending`. A request is shown only when an agent of the followed head signed it and its ts is inside the stored
@@ -64,8 +65,9 @@ func (a Approver) Pending(ctx context.Context) error {
 		if err != nil {
 			return a.ended(unsent, held, fmt.Errorf("the pending requests could not be read: %w", err))
 		}
-		rows := make([]row, 0, len(resp.GetRequests()))
-		for i, listed := range resp.GetRequests() {
+		agentRequests := resp.AccessRequests()
+		rows := make([]row, 0, len(agentRequests))
+		for i, listed := range agentRequests {
 			r, err := a.classify(ctx, v, head.Doc(), s.Tenant, i+1, "", listed.GetRequest(), journaled(j, unsent))
 			if err != nil {
 				return a.ended(unsent, held, err)
@@ -164,12 +166,30 @@ func (a Approver) heldLine(ctx context.Context, v sigdoc.Verifier, head policydo
 }
 
 // ended prints, in the text form only, what this device knows without the service, the unsent certificates and the held
-// change, and then returns err in either form. The JSON form prints nothing.
+// change, and then returns err in either form. The JSON form prints nothing, except for a removal, which [Approver.removed]
+// ends.
 func (a Approver) ended(unsent []approvaljournal.Signed, held string, err error) error {
+	if coordinator.Removed(err) {
+		return a.removed()
+	}
 	if !a.JSON {
 		a.listLocal(unsent, held)
 	}
 	return err
+}
+
+// removed ends a listing whose read token the service refused as a removed device's. The device can't check that, so it erases
+// nothing and leaves out what it holds locally. Both forms return [coordinator.ErrRemoved], which is exit 1.
+func (a Approver) removed() error {
+	if a.JSON {
+		stop := stopRemoved
+		doc := newListing(a.Admin.Now(), nil, nil, false)
+		doc.Stop = &stop
+		if err := jsondoc.Write(a.Admin.Out, doc); err != nil {
+			return err
+		}
+	}
+	return coordinator.ErrRemoved
 }
 
 func journaled(j *approvaljournal.Journal, unsent []approvaljournal.Signed) func(id string) fate {
@@ -340,6 +360,7 @@ type listing struct {
 	NotShown []hiddenDoc    `json:"not_shown"`
 	Unsent   []unsentCert   `json:"unsent"`
 	More     bool           `json:"more"`
+	Stop     *string        `json:"stop"`
 }
 
 type hiddenDoc struct {

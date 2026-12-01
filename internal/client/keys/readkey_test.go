@@ -13,13 +13,14 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/client/secretstore"
 	"github.com/tilism-labs/tilism-access/internal/client/secretstore/secretstoretest"
+	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	"github.com/tilism-labs/tilism-access/pkg/readauth"
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 )
 
-func TestTheReadKeySignsInItsThreeNamespacesAndNoOther(t *testing.T) {
+func TestTheReadKeySignsInItsFourNamespacesAndNoOther(t *testing.T) {
 	_, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -42,6 +43,7 @@ func TestTheReadKeySignsInItsThreeNamespacesAndNoOther(t *testing.T) {
 		{readauth.Namespace, true},
 		{readauth.CallNamespace, true},
 		{bundle.NamespaceRevokeAgent, true},
+		{agentdoc.NamespaceDeviceInvite, true},
 		{policydoc.Namespace, false},
 	}
 	for _, tc := range tests {

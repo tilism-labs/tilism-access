@@ -204,6 +204,7 @@ type joinWorld struct {
 	paused time.Duration
 	out    bytes.Buffer
 	asked  int
+	ctx    context.Context
 }
 
 func newJoinWorld(t *testing.T, inCall bool) *joinWorld {
@@ -235,6 +236,9 @@ func (w *joinWorld) writeToken(t *testing.T, hash string) {
 func (w *joinWorld) run(t *testing.T, stop func(step string) error) error {
 	t.Helper()
 	ctx := t.Context()
+	if w.ctx != nil {
+		ctx = w.ctx
+	}
 	if w.inCall {
 		ctx = signer.WithCallbacks(ctx, w.app.sign, signertest.Check)
 	}
@@ -287,8 +291,8 @@ func (w *joinWorld) adminSigns(t *testing.T) int {
 
 func TestInitDeviceTokenFileMatchesTheExamplesOfJSONMd(t *testing.T) {
 	examples := jsondoctest.Examples(t, deviceJoinHeading)
-	if len(examples) != 9 {
-		t.Fatalf("the section of cmd/tilism/JSON.md holds %d json examples, want 9", len(examples))
+	if len(examples) != 10 {
+		t.Fatalf("the section of cmd/tilism/JSON.md holds %d json examples, want 10, the last of them the document of a stop", len(examples))
 	}
 	tests := []struct {
 		name    string
@@ -508,15 +512,30 @@ func TestARerunAfterTheJoinStoodSignsNothing(t *testing.T) {
 	}
 }
 
+func (w *joinWorld) holdsRefusedEnd(t *testing.T, err error, stderr *bytes.Buffer, line string) {
+	t.Helper()
+	if !errors.Is(err, machine.ErrSetupWaiting) {
+		t.Fatalf("the run = %v, want the end at exit 3", err)
+	}
+	if doc := w.doc(t); doc.End == nil || *doc.End != endRefused || doc.Stop != nil {
+		t.Errorf("the run printed %s, want the end %s and no stop", w.out.String(), endRefused)
+	}
+	if rec, _ := w.record(t); rec.End != endRefused {
+		t.Errorf("the record's end = %q, want %q", rec.End, endRefused)
+	}
+	if !strings.Contains(stderr.String(), line) || !strings.Contains(stderr.String(), joinCancelThenRerun) {
+		t.Errorf("stderr holds %q, want the refusal %q with the line that asks for a cancel and a rerun", stderr.String(), line)
+	}
+}
+
 func TestAJoinRefusedByTheServiceIsNoStoodJoin(t *testing.T) {
 	w := newJoinWorld(t, false)
+	var stderr bytes.Buffer
+	w.publisher.Admin.Err = &stderr
 	w.agent.script(func(a *deviceAgent) { a.answer = refusedJoin(ownerv1.Refusal_REFUSAL_SCOPE) })
-	err := w.run(t, nil)
-	if err == nil || errors.Is(err, machine.ErrSetupWaiting) || !strings.Contains(err.Error(), "REFUSAL_SCOPE") || !strings.Contains(err.Error(), joinCancelThenRerun) {
-		t.Fatalf("the join = %v, want the service's refusal with the line that asks for a cancel and a rerun", err)
-	}
-	if rec, _ := w.record(t); rec.Stood || w.out.Len() != 0 {
-		t.Errorf("the record stood %t and the run printed %q, want neither", rec.Stood, w.out.String())
+	w.holdsRefusedEnd(t, w.run(t, nil), &stderr, "REFUSAL_SCOPE")
+	if rec, _ := w.record(t); rec.Stood {
+		t.Error("the record holds the mark that the join stood, want none")
 	}
 	w.agent.script(func(a *deviceAgent) { a.cancelled = true })
 	if err := w.run(t, nil); !errors.Is(err, machine.ErrSetupWaiting) {
@@ -542,18 +561,14 @@ func TestAJoinRefusedForItsWindowReadsTheInviteAndSignsNoOther(t *testing.T) {
 				a.state = state
 			})
 			w.now = w.now.Add(6 * time.Minute)
-			err := w.run(t, nil)
-			if !errors.Is(err, errJoinNotHeld) {
-				t.Fatalf("the rerun = %v, want %v", err, errJoinNotHeld)
-			}
+			var stderr bytes.Buffer
+			w.publisher.Admin.Err = &stderr
+			w.holdsRefusedEnd(t, w.run(t, nil), &stderr, errJoinNotHeld.Error())
 			if _, _, after := w.agent.snapshot(); after != gets+1 {
 				t.Errorf("the rerun read the invite %d times, want once, after the refusal", after-gets)
 			}
-			if rec, _ := w.record(t); rec.Stood || !bytes.Equal(rec.Join, first.Join) || w.adminSigns(t) != signed || w.out.Len() != 0 {
-				t.Errorf("the rerun recorded stood %t, other bytes or a signature, or printed %q, want nothing new", rec.Stood, w.out.String())
-			}
-			if err == nil || !strings.Contains(err.Error(), joinCancelThenRerun) {
-				t.Fatalf("the rerun's line = %v, want it to ask for a cancel and a rerun", err)
+			if rec, _ := w.record(t); rec.Stood || !bytes.Equal(rec.Join, first.Join) || w.adminSigns(t) != signed {
+				t.Errorf("the rerun recorded stood %t, other bytes or a signature, want nothing new", rec.Stood)
 			}
 			w.agent.script(func(a *deviceAgent) { a.state, a.cancelled = ownerv1.InviteState_INVITE_STATE_UNSPECIFIED, true })
 			if err := w.run(t, nil); !errors.Is(err, machine.ErrSetupWaiting) {

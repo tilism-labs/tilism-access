@@ -504,7 +504,7 @@ func deviceMatchOfInvite(t *testing.T, w *world, head policydoc.Parsed, id strin
 	if err != nil {
 		t.Fatal(err)
 	}
-	admin, _ := ed25519Signer(t)
+	inviter, inviterLine := ed25519Signer(t)
 	deviceKey, deviceLine := ed25519Signer(t)
 	_, readLine := ed25519Signer(t)
 	inviteKey, err := ssh.NewSignerFromKey(ed25519.NewKeyFromSeed(inviteSeed))
@@ -523,13 +523,14 @@ func deviceMatchOfInvite(t *testing.T, w *world, head policydoc.Parsed, id strin
 		t.Fatal(err)
 	}
 	stored := &ownerv1.StoredInvite{
-		Invite: &commonv1.Signed{Payload: p.Document(), Sig: sign(admin, agentdoc.NamespaceDeviceInvite, p.Document())},
+		Invite: &commonv1.Signed{Payload: p.Document(), Sig: sign(inviter, agentdoc.NamespaceDeviceInvite, p.Document())},
 		Join: &commonv1.Entry{Object: joinDoc, Sigs: [][]byte{
 			sign(inviteKey, agentdoc.NamespaceDeviceJoin, joinDoc), sign(deviceKey, agentdoc.NamespaceDeviceJoin, joinDoc),
 		}},
 		Seal: p.Seal(),
 	}
-	joined, err := p.Want().Verify(t.Context(), w.verifier, []ssh.PublicKey{admin.PublicKey()}, stored, now)
+	signers := policydoc.Doc{ReadKeys: policydoc.NewList(policydoc.ReadKey{Key: inviterLine, Device: "mac"})}
+	joined, err := p.Want().Verify(t.Context(), w.verifier, signers, stored, now)
 	if err != nil {
 		t.Fatal(err)
 	}

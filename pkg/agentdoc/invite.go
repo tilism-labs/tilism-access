@@ -210,7 +210,14 @@ func (i DeviceInvite) PublicKey() (ssh.PublicKey, error) { return i.core().Publi
 // VerifiedInvite is an [Invite] or a [DeviceInvite] that [VerifyInvite] or [VerifyDeviceInvite] has checked. Only they
 // make one, so that [VerifyJoin] and [VerifyDeviceJoin], which take the key that must sign a join from it, cannot be
 // given an invite that a coordinator made.
-type VerifiedInvite struct{ doc inviteDoc }
+type VerifiedInvite struct {
+	doc    inviteDoc
+	signer ssh.PublicKey
+}
+
+// Signer returns the key that verified the invite, so that a caller that names the device behind it takes it from that key
+// and from no second reading of the signature. It is nil for the zero value.
+func (v VerifiedInvite) Signer() ssh.PublicKey { return v.signer }
 
 // Invite returns the verified invite, and false for a device invite or the zero value, so that a caller that skips
 // [VerifiedInvite.Flow] does not read an empty Agent.
@@ -286,12 +293,12 @@ func VerifyDeviceInvite(ctx context.Context, v sigdoc.Verifier, admins []ssh.Pub
 }
 
 func verifyInvite[I inviteDoc](ctx context.Context, v sigdoc.Verifier, admins []ssh.PublicKey, tenant string, kind sigdoc.Kind, decode func([]byte) (I, error), payload, sig []byte) (VerifiedInvite, error) {
-	inv, _, err := sigdoc.Verify(ctx, v, admins, 1, kind, payload, [][]byte{sig}, decode)
+	inv, verified, err := sigdoc.Verify(ctx, v, admins, 1, kind, payload, [][]byte{sig}, decode)
 	if err != nil {
 		return VerifiedInvite{}, err
 	}
 	if got := inv.core().Tenant; got != tenant {
 		return VerifiedInvite{}, refuse(bundle.ErrScope, "the invite is for tenant %s", quote(got))
 	}
-	return VerifiedInvite{inv}, nil
+	return VerifiedInvite{doc: inv, signer: verified.Key()}, nil
 }

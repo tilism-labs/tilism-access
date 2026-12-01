@@ -30,12 +30,13 @@ import (
 type deviceChain struct {
 	ownerv1connect.UnimplementedOwnerServiceHandler
 
-	mu         sync.Mutex
-	versions   map[uint64]policydoc.Signed
-	failAt     uint64
-	loseAnswer bool
-	refuseNext ownerv1.Refusal
-	lists      []*commonv1.Entry
+	mu          sync.Mutex
+	versions    map[uint64]policydoc.Signed
+	failAt      uint64
+	loseAnswer  bool
+	refuseNext  ownerv1.Refusal
+	lists       []*commonv1.Entry
+	afterUpload func()
 }
 
 func (c *deviceChain) put(version uint64, s policydoc.Signed) {
@@ -86,7 +87,17 @@ func (c *deviceChain) PublishPolicy(_ context.Context, req *ownerv1.PublishPolic
 		c.loseAnswer = false
 		return nil, connect.NewError(connect.CodeUnavailable, "the answer was lost")
 	}
+	if c.afterUpload != nil {
+		c.afterUpload()
+		c.afterUpload = nil
+	}
 	return &ownerv1.PublishPolicyResponse{Verdict: ownerv1.UploadVerdict_UPLOAD_VERDICT_DUPLICATE, Version: &doc.Version}, nil
+}
+
+func (c *deviceChain) afterNextUpload(f func()) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.afterUpload = f
 }
 
 func ownKeyList(doc policydoc.Doc, object []byte, list *commonv1.Entry) bool {
@@ -275,8 +286,8 @@ func TestAHeadThatDoesNotHoldTheDevicesKeysIsNoJoin(t *testing.T) {
 				t.Fatalf("the rerun = %v, want %v", err, tc.wantErr)
 			}
 			if tc.waiting == nil {
-				if w.out.Len() != 0 {
-					t.Errorf("the rerun printed %s, want nothing", w.out.String())
+				if w.stopID(t) != stopOther {
+					t.Errorf("the rerun printed %q, want the stop %s", w.out.String(), stopOther)
 				}
 				return
 			}

@@ -56,42 +56,48 @@ type Skipped struct {
 	Reason string
 }
 
-// Write writes the owner's known_hosts and ssh config from a verified head and the pins of this device, and returns the hosts that
-// the config left out. The caller holds the owner lock unless Out is set. known_hosts is written first, so that a later refusal (an
-// Exe that fails [CheckPath] or a hop list that is [ErrHops]) never keeps trust in what the head dropped, and the old config then
-// stays, which fails closed.
-func Write(in Input) ([]Skipped, error) {
+type Written struct {
+	Skipped []Skipped
+	// Notes is 1 sentence for each host whose block has no User line ([loginUser]): the owner's grants give
+	// several accounts there and none is the target's, or the only one is the root account.
+	Notes []string
+}
+
+// Write rewrites the owner's known_hosts and ssh config from a verified head and this device's pins, and returns the hosts that the
+// config left out. known_hosts is written first, from the head and store alone, so that no later refusal keeps trust in what the head
+// dropped, and a later refusal keeps the old config, which fails closed. The caller holds the owner lock unless Out is set.
+func Write(in Input) (Written, error) {
 	if err := CheckPath(in.State); err != nil {
-		return nil, err
+		return Written{}, err
 	}
 	if in.Out != "" {
 		if err := CheckPath(in.Out); err != nil {
-			return nil, err
+			return Written{}, err
 		}
 	}
 	known, err := knownHosts(in.Head, in.Hosts)
 	if err != nil {
-		return nil, err
+		return Written{}, err
 	}
 	if err := localstate.WriteFile(in.knownHostsFilePath(), known); err != nil {
-		return nil, err
+		return Written{}, err
 	}
 	if err := CheckPath(in.Exe); err != nil {
-		return nil, err
+		return Written{}, err
 	}
 	sock, err := readagent.LoginSocketPath(in.State)
 	if err != nil {
-		return nil, err
+		return Written{}, err
 	}
 	hops, err := LoadHops(in.State)
 	if err != nil {
-		return nil, err
+		return Written{}, err
 	}
-	config, skipped := render(in, hops, sock)
+	config, result := render(in, hops, sock)
 	if err := localstate.WriteFile(in.ConfigFile(), config); err != nil {
-		return nil, err
+		return Written{}, err
 	}
-	return skipped, nil
+	return result, nil
 }
 
 type target struct {
@@ -101,7 +107,7 @@ type target struct {
 
 // render is the text of the config and the hosts that it leaves out, in the order of the head and then of the hop list's
 // unknown keys.
-func render(in Input, hops Hops, sock string) ([]byte, []Skipped) {
+func render(in Input, hops Hops, sock string) ([]byte, Written) {
 	var order []string
 	targets := map[string]target{}
 	blocked := map[string]string{}
@@ -110,9 +116,10 @@ func render(in Input, hops Hops, sock string) ([]byte, []Skipped) {
 		targets[e.Name], blocked[e.Name] = plan(e.Name, e.Value, in.Hosts)
 	}
 	logins, taken := policydoc.OwnerLogins(in.Head), patternsTaken(in.Head)
+	accounts := accountsByHost(logins)
 	var b strings.Builder
 	b.WriteString(configHeader)
-	var skipped []Skipped
+	var result Written
 	chain := chains{hops: hops, blocked: blocked}
 	for _, name := range order {
 		why := blocked[name]
@@ -122,21 +129,25 @@ func render(in Input, hops Hops, sock string) ([]byte, []Skipped) {
 			}
 		}
 		if why != "" {
-			skipped = append(skipped, Skipped{Name: name, Reason: why})
+			result.Skipped = append(result.Skipped, Skipped{Name: name, Reason: why})
 			continue
 		}
 		root, rootSkipped := rootBlockOf(name, targets[name].ph, logins, taken)
 		if rootSkipped != nil {
-			skipped = append(skipped, *rootSkipped)
+			result.Skipped = append(result.Skipped, *rootSkipped)
 		}
-		hostBlock{in: in, name: name, at: targets[name], hops: hops[name], sock: sock, root: root}.write(&b)
+		user, note := loginUser(name, targets[name], accounts[name], root)
+		if note != "" {
+			result.Notes = append(result.Notes, note)
+		}
+		hostBlock{in: in, name: name, at: targets[name], user: user, hops: hops[name], sock: sock, root: root}.write(&b)
 	}
 	for _, name := range slices.Sorted(maps.Keys(hops)) {
 		if _, ok := blocked[name]; !ok {
-			skipped = append(skipped, Skipped{Name: name, Reason: HopsFile + " lists hops for it, and it is no host of the policy"})
+			result.Skipped = append(result.Skipped, Skipped{Name: name, Reason: HopsFile + " lists hops for it, and it is no host of the policy"})
 		}
 	}
-	return []byte(b.String()), skipped
+	return []byte(b.String()), result
 }
 
 // plan decides whether the host name can have a block of its own and gives what it needs from its target, with a reason of ""
@@ -163,6 +174,7 @@ type hostBlock struct {
 	in   Input
 	name string
 	at   target
+	user string
 	hops []string
 	sock string
 	root *rootBlock
@@ -177,19 +189,21 @@ func (h hostBlock) write(b *strings.Builder) {
 		matched = append(slices.Clone(patterns), h.root.alias)
 	}
 	b.WriteString("\nMatch originalhost " + strings.Join(matched, ",") + ensureExec(h.in.Exe, "--state", h.in.State) + "\n")
-	h.options(b, patterns, h.at.user)
+	h.options(b, patterns, h.user)
 	if h.root != nil {
 		h.options(b, []string{h.root.alias}, h.root.account)
 	}
 }
 
-// options writes 1 Host line for patterns and its options for the account user. The block never forwards an agent, and no later
-// `Host *` can turn that on, because ssh keeps the first value of an option.
+// options writes 1 Host line for patterns and its options for the account user, with no User line when it is "". The block
+// never forwards an agent, and no later `Host *` can turn that on, because ssh keeps the first value of an option.
 func (h hostBlock) options(b *strings.Builder, patterns []string, user string) {
 	b.WriteString("Host " + strings.Join(patterns, " ") + "\n")
 	option := func(key, value string) { writeOption(b, key, value) }
 	option("HostName", h.at.host)
-	option("User", user)
+	if user != "" {
+		option("User", user)
+	}
 	option("HostKeyAlias", h.name)
 	if h.in.Hosts[h.name].HostCert != "" {
 		option("HostKeyAlgorithms", "^"+ssh.CertAlgoED25519v01)

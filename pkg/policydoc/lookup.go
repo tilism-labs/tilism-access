@@ -105,12 +105,7 @@ func (d Doc) approvalMax(agent, host string, h Host, account string) (time.Durat
 func (d Doc) routineGrants(agent, host string, h Host, account string) iter.Seq[Grant] {
 	return func(yield func(Grant) bool) {
 		for _, g := range d.Grants.All() {
-			if g.Who != agent || g.Kind() != RoutineGrant || !MatchHost(g.On, host, h) {
-				continue
-			}
-			// The global role's account is the one that every host has, since a host's own version of a role may replace
-			// it only with the same account.
-			if r, ok := d.Roles.Get(g.As); !ok || r.Account != account {
+			if !d.routineOf(g, agent, account) || !MatchHost(g.On, host, h) {
 				continue
 			}
 			if !yield(g) {
@@ -118,6 +113,16 @@ func (d Doc) routineGrants(agent, host string, h Host, account string) iter.Seq[
 			}
 		}
 	}
+}
+
+func (d Doc) routineOf(g Grant, agent, account string) bool {
+	if g.Who != agent || g.Kind() != RoutineGrant {
+		return false
+	}
+	// The global role's account is the one that every host has, since a host's own version of a role may replace it only
+	// with the same account.
+	r, ok := d.Roles.Get(g.As)
+	return ok && r.Account == account
 }
 
 func routineTTL(g Grant) uint64 {

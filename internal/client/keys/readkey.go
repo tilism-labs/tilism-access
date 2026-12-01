@@ -26,11 +26,11 @@ import (
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 )
 
-var ErrReadNamespace = errors.New("keys: the read key signs only read tokens, call tokens and agent revocation records")
+var ErrReadNamespace = errors.New("keys: the read key signs only read tokens, call tokens, agent revocation records and device invites")
 
-// readKeyNamespaces are the namespaces that the read key may sign in. It signs with no touch, so these 3 are all that it may
-// reach, and nothing else it could sign would be safe without a person.
-var readKeyNamespaces = []string{readauth.Namespace, readauth.CallNamespace, bundle.NamespaceRevokeAgent}
+// readKeyNamespaces are the namespaces that the read key, which signs with no touch, may sign in. A device invite is safe
+// among them because it adds no device until the owner types the code and the admin keys sign the publish.
+var readKeyNamespaces = []string{readauth.Namespace, readauth.CallNamespace, bundle.NamespaceRevokeAgent, agentdoc.NamespaceDeviceInvite}
 
 func readNamespace(namespace string) bool { return slices.Contains(readKeyNamespaces, namespace) }
 
@@ -97,7 +97,7 @@ func pipedSigner(key *os.File, kind sealedKind) (ssh.Signer, error) {
 }
 
 // ReadKey is this device's read key, which signs with no touch. Its signer never leaves the type, so it signs only what its
-// methods make: a read token, a call token and an agent revocation record.
+// methods make: a read token, a call token, an agent revocation record and a device invite.
 type ReadKey struct {
 	signer ssh.Signer
 	now    func() time.Time
@@ -434,6 +434,12 @@ func (k *ReadKey) Call(aud, proc string, body []byte) (string, error) {
 // revoke the record's entries is [bundle.Admit]'s rule, which the caller runs on the result before it sends the record.
 func (k *ReadKey) SignAgentRecord(msg []byte) ([]byte, error) {
 	return sshsig.Sign(k.signer, bundle.NamespaceRevokeAgent, msg)
+}
+
+// SignDeviceInvite signs msg, the canonical bytes of a device invite, in [agentdoc.NamespaceDeviceInvite], with no
+// touch. The invite's own rules are the caller's, which made msg with them.
+func (k *ReadKey) SignDeviceInvite(msg []byte) ([]byte, error) {
+	return sshsig.Sign(k.signer, agentdoc.NamespaceDeviceInvite, msg)
 }
 
 // AgentKey is the agent's key, which signs with no touch. It is a limited [ssh.Signer] that signs a preimage only in the

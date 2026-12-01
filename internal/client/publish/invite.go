@@ -190,6 +190,9 @@ type Approval struct {
 	// whose publish the owner declined. Every other end leaves the invite open, because another run or device of the owner
 	// may still approve it.
 	cancelOnClose bool
+	// readKey is this device's read key, which signs the session's tokens and, with no touch, a device invite that this run
+	// makes.
+	readKey *keys.ReadKey
 }
 
 // InviteRun is `agent add`'s run: it makes 1 agent's invite, holds the invite secret in this process until the token is
@@ -312,7 +315,7 @@ func (a *Approval) open(ctx context.Context, paths localstate.Paths, s *keys.Sta
 		}
 	}
 	a.state = *s
-	a.sess = inviteSession{service: service, tenant: s.Tenant, read: read.Read, call: read.Call}
+	a.sess, a.readKey = inviteSession{service: service, tenant: s.Tenant, read: read.Read, call: read.Call}, read
 	return nil
 }
 
@@ -372,24 +375,21 @@ func (r *InviteRun) begin(ctx context.Context, paths localstate.Paths, s *keys.S
 		return nil, err
 	}
 	r.id, r.want, r.expires = r.token.InviteID(), r.pending.Want(), r.pending.Expires()
-	return p.signInvite(ctx, *s, agentdoc.NamespaceInvite, r.pending.Document(), fmt.Sprintf("Touch your key to sign the invite for %s.\n", r.name))
+	return p.signInvite(ctx, *s, r.pending.Document(), fmt.Sprintf("Touch your key to sign the invite for %s.\n", r.name))
 }
 
-// signInvite has an admin key sign doc, an invite of the flow whose SSHSIG namespace is namespace, through the gate. touch is
-// what the owner is told once the gate has allowed the signature and before it is made, and is empty for a run that says
-// nothing.
-func (p Publisher) signInvite(ctx context.Context, s keys.State, namespace string, doc []byte, touch string) (*commonv1.Signed, error) {
+// signInvite has an admin key sign doc, an agent invite, through the gate. touch is what the owner is told once the gate has
+// allowed the signature and before it is made.
+func (p Publisher) signInvite(ctx context.Context, s keys.State, doc []byte, touch string) (*commonv1.Signed, error) {
 	g, err := p.Admin.SigningGate(ctx, s)
 	if err != nil {
 		return nil, err
 	}
-	if err := g.Register(namespace, doc); err != nil {
+	if err := g.Register(agentdoc.NamespaceInvite, doc); err != nil {
 		return nil, err
 	}
-	if touch != "" {
-		say(p.Admin.Err, "%s", touch)
-	}
-	sig, err := sshsig.Sign(g, namespace, doc)
+	say(p.Admin.Err, "%s", touch)
+	sig, err := sshsig.Sign(g, agentdoc.NamespaceInvite, doc)
 	if err != nil {
 		return nil, fmt.Errorf("signing the invite: %w", err)
 	}
@@ -588,7 +588,7 @@ func (r *Approval) holdToHead(joined *join.Joined, record func(cause error) erro
 // ([join.ErrBadJoin]) is cancelled, by [Approval.Close], after it is kept in the invite's record, because only an attack or a
 // bug makes one.
 func (r *Approval) verify(ctx context.Context, stored *ownerv1.StoredInvite) (*join.Joined, error) {
-	joined, err := r.want.Verify(ctx, r.v, policydoc.NamespaceKeys(r.head.Doc()), stored, r.p.Admin.Now())
+	joined, err := r.want.Verify(ctx, r.v, r.head.Doc(), stored, r.p.Admin.Now())
 	switch {
 	case errors.Is(err, join.ErrExpired):
 		return nil, err
@@ -751,7 +751,7 @@ func (r *Approval) CheckSeal(ctx context.Context, paths localstate.Paths, s *key
 		return err
 	}
 	again := func() error {
-		verified, err = r.verifyDeviceInvite(ctx, stored, r.want)
+		verified, _, err = r.verifyDeviceInvite(ctx, stored, r.want)
 		return err
 	}
 	return r.underSeal(seal.Version, func() error { return r.followHeld(ctx, paths, s) }, check, again)

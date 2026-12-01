@@ -122,7 +122,7 @@ func (r DeviceJoinRecord) check(path string) error {
 
 func deviceJoinEnd(end string) bool {
 	switch end {
-	case "joined", "cancelled", "expired", "reveal-refused", "off-chain":
+	case "joined", "cancelled", "expired", "reveal-refused", "refused", "off-chain":
 		return true
 	}
 	return false

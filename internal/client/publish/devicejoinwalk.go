@@ -89,13 +89,13 @@ func (r deviceJoinRun) walker(ctx context.Context, rec join.DeviceJoinRecord) (d
 	if err != nil {
 		return deviceWalk{}, err
 	}
-	s, err := keys.Load(r.in.Paths.Owner)
+	s, err := loadState(r.in.Paths.Owner)
 	if err != nil {
 		return deviceWalk{}, err
 	}
 	service, err := s.Service()
 	if err != nil {
-		return deviceWalk{}, err
+		return deviceWalk{}, causedBy(stopState, err)
 	}
 	v, err := r.p.verifier(ctx, r.in.Paths)
 	if err != nil {
@@ -103,7 +103,8 @@ func (r deviceJoinRun) walker(ctx context.Context, rec join.DeviceJoinRecord) (d
 	}
 	tokens, err := r.p.Admin.OpenReadKey(ctx, r.in.Paths.Owner, s)
 	if err != nil {
-		return deviceWalk{}, err
+		// A locked read key is [LockedOut], which exits 77 with no document, so no id of it is ever read.
+		return deviceWalk{}, causedBy(stopSigner, err)
 	}
 	return deviceWalk{
 		v: v, fetch: fetcher(service, s.Tenant, tokens.Read), device: device, tok: r.start.token, now: r.p.Admin.Now,
@@ -116,7 +117,7 @@ func (r deviceJoinRun) walker(ctx context.Context, rec join.DeviceJoinRecord) (d
 func deviceOfJoin(rec join.DeviceJoinRecord) (policy.Device, error) {
 	j, err := agentdoc.DecodeDeviceJoin(rec.Join)
 	if err != nil {
-		return policy.Device{}, err
+		return policy.Device{}, causedBy(stopState, err)
 	}
 	return deviceNamed(rec.Label, j.Key, j.Kind, j.ReadKey, j.SealKey), nil
 }

@@ -23,6 +23,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
 	"github.com/tilism-labs/tilism-access/pkg/hostreport"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
 	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
 )
 
@@ -457,30 +458,150 @@ func TestHostAddRunsNoSSHUnderTheOwnerLock(t *testing.T) {
 	mu.Unlock()
 }
 
-func TestHostAddAfterTheEnrolHoldsALockAsAnExit3(t *testing.T) {
-	t.Parallel()
-	a := newAddWorld(t)
-	a.vouch(t)
+// lockAtEnroll has another command take the owner-state lock when the host first answers enroll, as the app's own reads
+// do, and release it after hold, or when the returned function is called if hold is 0.
+func (a *addWorld) lockAtEnroll(t *testing.T, hold time.Duration) (release func()) {
+	t.Helper()
+	var once sync.Once
+	var mu sync.Mutex
+	var held *localstate.ModeLock
+	release = func() {
+		mu.Lock()
+		defer mu.Unlock()
+		if held != nil {
+			_ = held.Release()
+			held = nil
+		}
+	}
+	t.Cleanup(release)
 	a.host.OnCommand(func(command string) {
 		if !strings.Contains(command, "enroll --again") {
 			return
 		}
-		ml, err := localstate.LockMode(a.paths)
-		if err != nil {
-			t.Error(err)
-			return
-		}
-		t.Cleanup(func() { _ = ml.Release() })
+		once.Do(func() {
+			ml, err := localstate.LockMode(a.paths)
+			if err != nil {
+				t.Error(err) // OnCommand runs on the host's goroutine, where t.Fatal may not be called
+				return
+			}
+			mu.Lock()
+			held = ml
+			mu.Unlock()
+			if hold > 0 {
+				time.AfterFunc(hold, release)
+			}
+		})
 	})
-	policyBefore := a.policyBytes(t)
-	err := a.add(t, a.args(t))
-	var look *LookError
-	if err == nil || !errors.As(err, &look) || errors.Is(err, localstate.ErrBusy) || !strings.Contains(err.Error(), "tilism host add web1") {
-		t.Fatalf("AddHost = %v, want a look that says to run tilism host add web1 again and wraps no busy lock", err)
+	return release
+}
+
+func TestHostAddFinishesWhatAnEarlierAddLeft(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		prepare func(t *testing.T, a *addWorld, h *HostAdd) (between func())
+		wantIs  error
+		look    bool
+		want    string
+	}{
+		{name: "a lock held through the publish and then released",
+			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) func() {
+				a.lockAtEnroll(t, 300*time.Millisecond)
+				return nil
+			}},
+		{name: "a lock that outlasts the wait, and a rerun once it ends", look: true, want: "Run it again when that command ends: tilism host add web1",
+			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) func() { return a.lockAtEnroll(t, 0) }},
+		{name: "a host that the head names with no key document, added again with its fingerprint",
+			prepare: func(t *testing.T, a *addWorld, h *HostAdd) func() {
+				a.leaveUnfinished(t, h)
+				return nil
+			}},
+		{name: "a host that the head names with no key document, and a key that only a yes would pin", wantIs: ErrNoGrants, want: "--fingerprint FP",
+			prepare: func(t *testing.T, a *addWorld, h *HostAdd) func() {
+				a.leaveUnfinished(t, h)
+				enroltest.Write(t, a.owner.KnownHosts, "")
+				h.Fingerprint = ""
+				return nil
+			}},
+		{name: "a host that the head names with no key document, and a policy.yaml that lags the head", wantIs: ErrFileBehindHead,
+			want: "Bring policy.yaml up to the published policy",
+			prepare: func(t *testing.T, a *addWorld, h *HostAdd) func() {
+				a.leaveUnfinished(t, h)
+				a.nextPolicy(t, func(d *policydoc.Doc) { d.RoutineSyncHours = 12 }, false)
+				return nil
+			}},
+		{name: "a host that the head names with a key document and no grants document", wantIs: ErrNoGrants, want: "no grants document",
+			prepare: func(t *testing.T, a *addWorld, h *HostAdd) func() {
+				a.leaveUnfinished(t, h)
+				doc := keyDocBy(t, a.report.PublicKey(), a.phone, time.Now())
+				a.co.mu.Lock()
+				defer a.co.mu.Unlock()
+				a.co.hostKeys = map[string]*commonv1.Signed{"web1": doc}
+				return nil
+			}},
+		{name: "a host that the head names with no key document, and another key at the read that logs in", wantIs: hosts.ErrFingerprint,
+			want: "to a probe that logs in",
+			prepare: func(t *testing.T, a *addWorld, h *HostAdd) func() {
+				a.leaveUnfinished(t, h)
+				other := enroltest.NewSigner(t)
+				a.host.PresentAfter(1, other)
+				a.host.Print(enroltest.KeyLine(other.PublicKey()))
+				return nil
+			}},
 	}
-	if !bytes.Equal(a.policyBytes(t), policyBefore) {
-		t.Errorf("a publish that never happened left policy.yaml edited:\n%s", a.policyBytes(t))
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			a := newAddWorld(t)
+			a.vouch(t)
+			h := a.args(t)
+			between := tc.prepare(t, a, &h)
+			policyBefore, headBefore := a.policyBytes(t), a.headDoc(t).Version
+			err := a.add(t, h)
+			var look *LookError
+			refused := tc.wantIs != nil || tc.look
+			switch {
+			case !refused && err != nil:
+				t.Fatalf("AddHost = %v after\n%s\nwant a run that finishes", err, a.out)
+			case tc.look && (!errors.As(err, &look) || errors.Is(err, localstate.ErrBusy) || !strings.Contains(fmt.Sprint(err), tc.want)):
+				t.Fatalf("AddHost = %v, want a look that wraps no busy lock, saying %q", err, tc.want)
+			case tc.wantIs != nil && (!errors.Is(err, tc.wantIs) || errors.As(err, &look) || !strings.Contains(fmt.Sprint(err), tc.want)):
+				t.Fatalf("AddHost = %v, want %v and no look, saying %q", err, tc.wantIs, tc.want)
+			case tc.wantIs != nil && len(a.ranOnHost()) != 0:
+				t.Fatalf("a refusal before the install had the host run %q", a.ranOnHost())
+			case refused:
+				if head := a.headDoc(t).Version; head != headBefore || !bytes.Equal(a.policyBytes(t), policyBefore) || len(a.co.hostKeyPuts) != 0 {
+					t.Fatalf("a run that published nothing left the head at version %d, want %d, policy.yaml\n%s\nor %d key documents", head, headBefore, a.policyBytes(t), len(a.co.hostKeyPuts))
+				}
+			}
+			if between != nil {
+				between()
+				a.admin.In = strings.NewReader("y\n")
+				if err := a.add(t, h); err != nil {
+					t.Fatalf("the rerun = %v after\n%s", err, a.out)
+				}
+			} else if refused {
+				return
+			}
+			if _, named := a.headDoc(t).Hosts.Get("web1"); !named || a.hostStore(t)["web1"].KeyDoc == nil || len(a.co.hostKeyPuts) != 1 {
+				t.Errorf("the head names web1: %v, its record is %+v, and the coordinator took %d key documents, want 1", named, a.hostStore(t)["web1"], len(a.co.hostKeyPuts))
+			}
+			// Every host that a run enrols was read with the logins of [enrol.Probe], which alone asks for the listing.
+			if !a.askedToListKRL() {
+				t.Error("the host was never asked for its KRL listing")
+			}
+		})
 	}
+}
+
+func (a *addWorld) leaveUnfinished(t *testing.T, h *HostAdd) {
+	t.Helper()
+	a.writePolicy(t, fmt.Sprintf("hosts:\n  web1: {target: %s, port: %d}\nroutine_sync_hours: 24\n", addTarget, a.host.Port))
+	if err := a.publisher().Publish(t.Context()); err == nil || !strings.Contains(err.Error(), "REFUSAL_SCOPE") {
+		t.Fatalf("a publish that names web1 with no host add = %v, want the refusal of its grants document", err)
+	}
+	a.admin.In = strings.NewReader("y\n")
+	h.Target, h.Fingerprint = "", a.fingerprint()
 }
 
 func TestHostAddRestoresPolicyYAMLOnlyWhenNothingNeedsTheEdit(t *testing.T) {

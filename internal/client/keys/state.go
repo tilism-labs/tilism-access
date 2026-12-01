@@ -65,6 +65,10 @@ type State struct {
 	Tenant         string `json:"tenant,omitempty"`
 	CoordinatorURL string `json:"coordinator_url,omitempty"`
 	CoordinatorPin string `json:"coordinator_pin,omitempty"`
+	// ConsoleURL is the console origin of the account token, which the first publish writes as the policy's console_url, and is
+	// empty for a token that had none. Until the first publish lands, a rerun of the same account's token is compared with it
+	// ([State.changesConsole]).
+	ConsoleURL string `json:"console_url,omitempty"`
 	// NewAccount is set by `init owner` on the device that made the account and cleared when the coordination service
 	// accepts the first policy. While it is set the device may sign a policy of version 1 and no other.
 	NewAccount bool `json:"new_account,omitempty"`

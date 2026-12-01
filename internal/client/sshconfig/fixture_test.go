@@ -153,6 +153,12 @@ func (f *fixture) head() policydoc.Doc {
 
 func (f *fixture) write() ([]Skipped, error) {
 	f.t.Helper()
+	res, err := f.writeAll()
+	return res.Skipped, err
+}
+
+func (f *fixture) writeAll() (Written, error) {
+	f.t.Helper()
 	if f.hops != "" {
 		f.put(filepath.Join(f.state, HopsFile), f.hops)
 	}

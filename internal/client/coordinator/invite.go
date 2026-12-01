@@ -9,9 +9,9 @@ import (
 	"github.com/tilism-labs/tilism-access/pkg/svc"
 )
 
-// CreateInvite sends req, an invite that an admin key signed, to the service s as the owner of tenant; the invite is what
-// counts and not the token, so sign may be the read key's. A caller that sends the same bytes again after a transport error
-// gets DUPLICATE with the invite's state.
+// CreateInvite sends req, an agent invite that an admin key signed or a device invite that a read key signed, to the service s
+// as the owner of tenant; the invite counts and not the token, so sign may be the read key's. A caller that sends the same
+// bytes again after a transport error gets DUPLICATE with the invite's state.
 func CreateInvite(ctx context.Context, s *svc.Service, tenant string, sign Signer, req *ownerv1.CreateInviteRequest) (*ownerv1.CreateInviteResponse, error) {
 	return call(ctx, s, tenant, readauth.CallHeader, sign, ownerv1connect.OwnerServiceClient.CreateInvite, req)
 }

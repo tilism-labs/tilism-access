@@ -1,6 +1,10 @@
 //! The device invite (pairing.md, "The device invite object"): the owner's statement that the holder of a device token
 //! may bring 1 new owner device to the coordinator. It is agentdoc.md's invite with `label` in place of `agent`.
 //!
+//! The inviting device's read key signs it, with no prompt, because the invite adds nothing until the owner types the
+//! new device's code and the admin keys sign the publish that adds it (pairing.md, "The device invite object"). So no
+//! window shows the description, and the rules below are the decoder's whole check before the signature.
+//!
 //! Unlike the agent invite, it is held to the policy that this device holds. pairing.md has the inviting device refuse,
 //! before it signs, a `label` that an admin key of its verified head has and a head that holds 16 admin keys, and that
 //! head is the version that the device token names, which the new device anchors on.
@@ -40,7 +44,9 @@ const LABEL: NameRule = NameRule {
 
 /// Describes a device invite by the label of the device that it admits, the policy version that it is made against and
 /// the devices that it says its seal goes to. The headline says when the invite starts and ends, as the agent invite's does. The
-/// label is in the reason, which a label of 32 bytes and a life keep within its cap.
+/// label is in the reason, which a label of 32 bytes and a life keep within its cap. No window shows it, because the
+/// read key signs with no prompt, and it is made all the same because every [`Decoded`] holds 1, as each of the read
+/// key's tokens does.
 ///
 /// # Errors
 ///

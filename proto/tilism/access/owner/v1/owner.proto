@@ -82,14 +82,14 @@ service OwnerService {
   rpc GetHostKey(GetHostKeyRequest) returns (GetHostKeyResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
-  // ListRequests pages through the tenant's requests that are in 1 state, the pending ones when no state is named,
-  // newest first as AgentService.ListRequests does.
+  // ListRequests pages through the tenant's requests of both kinds, an agent's request and an owner change, that are in 1
+  // state, the pending ones when no state is named, newest first as AgentService.ListRequests does.
   rpc ListRequests(OwnerServiceListRequestsRequest) returns (OwnerServiceListRequestsResponse) {
     // 100 requests at their largest, each about 16 KB as JSON, plus the envelope, as AgentService.ListRequests has.
     option idempotency_level = NO_SIDE_EFFECTS;
     option (tilism.access.common.v1.max_response_bytes) = 2097152;
   }
-  // GetRequest returns 1 request of the tenant.
+  // GetRequest returns 1 request of the tenant, an agent's request or an owner change.
   rpc GetRequest(OwnerServiceGetRequestRequest) returns (OwnerServiceGetRequestResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
@@ -288,6 +288,23 @@ enum RequestState {
   REQUEST_STATE_EXPIRED = 4;
 }
 
+// OwnerChangeAction is what an owner change does (spec/proto.md, "Owner changes"). Every owner change carries id, ts,
+// state, action and session_key, and beside them exactly the fields that its action's comment names. There is no action
+// that adds an agent, because adding one needs its join token and a code typed on an owner device.
+enum OwnerChangeAction {
+  OWNER_CHANGE_ACTION_UNSPECIFIED = 0;
+  // AGENT_REMOVE removes the agent from the policy. It carries agent.
+  OWNER_CHANGE_ACTION_AGENT_REMOVE = 1;
+  // ACCESS_GIVE gives the agent a routine grant with the role as on each entry of on, with no command, and with ttl_s
+  // when the change carries it. It carries agent, as and on, and may carry ttl_s.
+  OWNER_CHANGE_ACTION_ACCESS_GIVE = 2;
+  // ACCESS_TAKE takes away each routine grant of the agent, whatever its command, whose role has the account of the role
+  // as and whose on is an entry of on. It carries agent, as and on.
+  OWNER_CHANGE_ACTION_ACCESS_TAKE = 3;
+  // CA_SERVER names ca_host as the policy's ca_host, the machine that runs the routine CA. It carries ca_host.
+  OWNER_CHANGE_ACTION_CA_SERVER = 4;
+}
+
 // InviteState is where an invite stands. OPEN and JOINED are the states that JoinInvite accepts, and CANCELLED is the
 // only final one, because APPROVED and EXPIRED are derived from the policy head and the clock each time the invite is
 // read.
@@ -476,6 +493,12 @@ enum ActivityKind {
   // CERT_ISSUED is the owner's view of the cert.issued row of spec/auditlog.md: a routine certificate that the routine
   // CA issued through the coordinator. Its actor is the agent's name.
   ACTIVITY_KIND_CERT_ISSUED = 15;
+  // OWNER_CHANGE_POSTED is a console session's posting of an owner change. Its actor is console and its subject is the
+  // change's id.
+  ACTIVITY_KIND_OWNER_CHANGE_POSTED = 16;
+  // OWNER_CHANGE_DENIED is the denial of an owner change, by the key that signed the call or by the admin key that made the
+  // denying console session.
+  ACTIVITY_KIND_OWNER_CHANGE_DENIED = 17;
 }
 
 // ActivityEvent names what changed (record IDs, entry counts, a document hash and version) and never copies the edit,
@@ -597,19 +620,65 @@ message OwnerServiceListRequestsRequest {
 }
 
 message OwnerServiceListRequestsResponse {
-  // requests are at most 100, and may be empty at the end of the list.
-  repeated AccessRequest requests = 1;
+  // requests are at most 100, of both kinds, and may be empty at the end of the list.
+  repeated ListedRequest requests = 1;
   // next is the cursor for the next page. It is absent at the end of the list.
   optional string next = 2;
 }
 
 message OwnerServiceGetRequestRequest {
-  // id is a request id, 32 lowercase hex characters.
+  // id is the id of an agent's request, 32 lowercase hex characters, or the id of an owner change.
   string id = 1;
 }
 
 message OwnerServiceGetRequestResponse {
-  AccessRequest request = 1;
+  ListedRequest request = 1;
+}
+
+// ListedRequest is a request of the tenant of either kind, as ListRequests and GetRequest give it. It holds exactly 1
+// member of kind, and a reader refuses one that holds none.
+message ListedRequest {
+  oneof kind {
+    // access is an agent's request.
+    AccessRequest access = 1;
+    // owner_change is an owner change.
+    OwnerChange owner_change = 2;
+  }
+}
+
+// OwnerChange is a change to the tenant's policy that a console session asks the owner's devices to make (spec/proto.md,
+// "Owner changes"). It grants nothing: the policy changes only when an owner device builds the change from its own
+// verified head, signs it and publishes it. OwnerChangeAction names the fields that each action carries, and a field
+// that the action does not carry is refused, as is a missing one that it carries.
+message OwnerChange {
+  // id is "o-" and 32 lowercase hex characters, which the coordinator draws.
+  string id = 1;
+  // ts is when the coordinator stored the posting, in Unix seconds by its clock.
+  uint64 ts = 2;
+  // state is the coordinator's word on where the change stands, and a device decides nothing from it.
+  RequestState state = 3;
+  OwnerChangeAction action = 4;
+  // agent is the name of an agent.
+  optional string agent = 5;
+  // as is the role of the routine grant.
+  optional string as = 6;
+  // on is 1 to 16 entries, no 2 equal, each spelled as the on of a grant: "*", the name of a host or "tag:" and a tag.
+  repeated string on = 7;
+  // ttl_s is the ttl_s of the routine grant, and absent means that the grant writes none.
+  optional uint32 ttl_s = 8;
+  // ca_host is the CA host that the policy is to name.
+  OwnerChangeCaHost ca_host = 9;
+  // session_key is the fingerprint of the admin key whose token made the posting session.
+  string session_key = 10;
+}
+
+// OwnerChangeCaHost is the ca_host object of the policy document (spec/policydoc.md, "The CA host object"), as an owner
+// change of OWNER_CHANGE_ACTION_CA_SERVER carries it.
+message OwnerChangeCaHost {
+  // name is the host name of the machine that runs the routine CA.
+  string name = 1;
+  // relay_key is the key line of the key that the machine signs its tokens to CAService with.
+  string relay_key = 2;
 }
 
 message ApproveRequestRequest {
@@ -629,10 +698,10 @@ message ApproveRequestResponse {
 }
 
 message DenyRequestRequest {
-  // id is the id of a pending request, 32 lowercase hex characters.
+  // id is the id of a pending request: 32 lowercase hex characters for an agent's request, or the id of an owner change.
   string id = 1;
   // note is the reason that the agent is shown, as the coordinator's word and not the owner's signed one. It is absent
-  // for a denial with no reason.
+  // for a denial with no reason, and for a denial of an owner change.
   optional string note = 2;
 }
 

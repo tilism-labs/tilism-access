@@ -2,6 +2,7 @@ package publish
 
 import (
 	"bufio"
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -107,7 +108,7 @@ func (a HostAdd) check() error {
 }
 
 // AddHost is `tilism host add NAME`: it pins the server, installs and enrols it, publishes the policy that names it in 1 approval, and waits up to 90 seconds for a report that verifies
-// under the host's key document. A server that the head policy already names is never installed or enrolled again. No ssh runs under the owner lock.
+// under the host's key document. A server that the head policy already names is never installed or enrolled again, unless its add did not finish. No ssh runs under the owner lock.
 func (p Publisher) AddHost(ctx context.Context, a HostAdd) error {
 	if err := checkLife(p.Life); err != nil {
 		return err
@@ -193,6 +194,7 @@ type addition struct {
 	presentedOnly bool
 
 	enrol, republish, unreported bool
+	unfinished                   bool
 
 	anchor  hostanchor.Anchor
 	version uint64
@@ -403,8 +405,13 @@ func (ad *addition) anchorFor(ctx context.Context, f followed) error {
 }
 
 // enrolAndPublish enrols the host over r and then publishes it. A failure of the enrol, or an answer that does not name the
-// pinned key ([enrol.ErrHostPubNotPin]), records nothing, and a failure after the enrol is the owner's to run again.
+// pinned key ([enrol.ErrHostPubNotPin]), records nothing, and a failure after the enrol is the owner's to run again. A host
+// whose add did not finish republishes the head when policy.yaml is its policy, because the publish is what carries the
+// host's key document.
 func (ad *addition) enrolAndPublish(ctx context.Context, r reach) (Enrolled, error) {
+	if err := ad.probeToEnrol(ctx, r); err != nil {
+		return Enrolled{}, err
+	}
 	enrolled, err := r.enrol(ctx, ad.seen.Key, ad.anchor)
 	if err != nil {
 		return Enrolled{}, err
@@ -430,8 +437,10 @@ func (ad *addition) enrolAndPublish(ctx context.Context, r reach) (Enrolled, err
 		Record: hosts.Host{Key: keyLine(ad.seen.Key), ReportKey: keyLine(enrolled.ReportPub), Pin: ad.pinned, EnrolledAt: ad.p.Admin.Now().Unix(), DelegateKey: delegateLine},
 	}
 	var out Enrolled
+	pub := ad.p
+	pub.Republish = ad.unfinished
 	publish := func(ctx context.Context) (err error) {
-		out, err = ad.p.PublishEnrolment(ctx, e)
+		out, err = pub.PublishEnrolment(ctx, e)
 		return err
 	}
 	words := editWords{
@@ -468,6 +477,22 @@ func rootAccountFor(name string, e hostanchor.Enrolled, rerun string) (string, e
 			canon.Quote([]byte(e.RootLoginWhy)), name, names.TilismRootAccount, rerun)
 	}
 	return "", fmt.Errorf("%w: host %s answered root_login %s", ErrRootBlocked, name, canon.Quote([]byte(e.RootLogin)))
+}
+
+// probeToEnrol holds a host that the run enrols to the checks of [enrol.Probe], which only a key read with no login skipped.
+// Such a key is read again with them, and a key that is not the one that was pinned is [hosts.ErrFingerprint].
+func (ad *addition) probeToEnrol(ctx context.Context, r reach) error {
+	if !ad.presentedOnly {
+		return nil
+	}
+	seen, err := r.readKey(ctx, false)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(seen.Key.Marshal(), ad.seen.Key.Marshal()) {
+		return fmt.Errorf("%w: host %s presents %s to a probe that logs in", hosts.ErrFingerprint, canon.Quote([]byte(ad.a.Name)), ssh.FingerprintSHA256(seen.Key))
+	}
+	return nil
 }
 
 // delegationLife is how long the delegation that host add writes lasts. The owner changes it in policy.yaml.

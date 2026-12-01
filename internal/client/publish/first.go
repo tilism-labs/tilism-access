@@ -420,6 +420,7 @@ func (p Publisher) record(ctx context.Context, paths localstate.Paths, s *keys.S
 	if err == nil {
 		err = keys.Saved(p.Admin.Err, keys.Save(paths.Owner, *s))
 	}
+	err = causedBy(stopState, err)
 	switch {
 	case err != nil && file == "":
 		return fmt.Errorf("%s: %w", pl.unrecorded(doc.Version), err)

@@ -15,8 +15,9 @@ use crate::sign_publish::PublishFault;
 use crate::signed_entry::{SecondVerifier, Verifier};
 use crate::text::Quoted;
 
-/// Which of the device's keys a call uses. The admin key signs every owner document. The read key signs only the tokens
-/// and the agent revocation that `namespaces` lists for it, and never a certificate.
+/// Which of the device's keys a call uses. Each key signs only the namespaces that `namespaces` lists for its role. The
+/// read key's are the tokens, the agent revocation and the device invite, and the admin key's are the other owner
+/// documents. Only the admin key signs a certificate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyRole {
     Admin,

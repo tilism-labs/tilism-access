@@ -270,13 +270,13 @@ func TestVerifyJoinRefusesADeviceJoinAndAnAgentInvitesJoinInTheDeviceNamespace(t
 }
 
 func TestADeviceInvitesSealAndCommitmentsAreOfTheDeviceFlow(t *testing.T) {
-	example := VerifiedInvite{exampleDeviceInvite(t)}
+	example := VerifiedInvite{doc: exampleDeviceInvite(t)}
 	if err := example.CheckReveal("laptop", nonceOf(0x11)); err != nil {
 		t.Errorf("laptop's reveal of the worked example misses its device-invite commitment: %v", err)
 	}
 	inAgentFlow := exampleDeviceInvite(t)
 	inAgentFlow.Commits = exampleInvite(t).Commits
-	if err := (VerifiedInvite{inAgentFlow}).CheckReveal("laptop", nonceOf(0x11)); !errors.Is(err, ErrCommit) {
+	if err := (VerifiedInvite{doc: inAgentFlow}).CheckReveal("laptop", nonceOf(0x11)); !errors.Is(err, ErrCommit) {
 		t.Errorf("a device invite that holds the agent flow's commitment: got %v, want %v", err, ErrCommit)
 	}
 
@@ -288,7 +288,7 @@ func TestADeviceInvitesSealAndCommitmentsAreOfTheDeviceFlow(t *testing.T) {
 	if _, err := DecodeDeviceInvite(encode(t, sealed)); err != nil {
 		t.Fatalf("the device invite that SealDeviceInvite made is refused: %v", err)
 	}
-	if _, err := OpenInvite(VerifiedInvite{sealed}, head, "laptop", sealScalar(t, 2), raw); err != nil {
+	if _, err := OpenInvite(VerifiedInvite{doc: sealed}, head, "laptop", sealScalar(t, 2), raw); err != nil {
 		t.Errorf("laptop's entry of a device invite's seal: %v", err)
 	}
 }

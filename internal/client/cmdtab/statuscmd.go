@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
 	"github.com/tilism-labs/tilism-access/internal/client/enrol"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
@@ -38,7 +39,7 @@ func statusWith(ctx context.Context, c *Call, readOwner func(context.Context, *C
 		if storedErr != nil {
 			return storedErr
 		}
-		return c.statusJSON(ctx, ownerShown, statusRecoveryOf(paths, stored), readOwner)
+		return c.statusJSON(ctx, paths, ownerShown, statusRecoveryOf(paths, stored), readOwner)
 	}
 	if ownerShown {
 		if owner, err = c.readOwner(ctx, readOwner); err != nil {
@@ -66,12 +67,16 @@ func statusWith(ctx context.Context, c *Call, readOwner func(context.Context, *C
 	return nil
 }
 
-// readOwner turns a HOST that is no host name into a usage error.
+// readOwner turns a HOST that is no host name into a usage error, and a call that the service refused as a removed device's into
+// [coordinator.ErrRemoved], so that both forms say the same line.
 func (c *Call) readOwner(ctx context.Context, readOwner func(context.Context, *Call) (publish.Status, error)) (publish.Status, error) {
 	owner, err := readOwner(ctx, c)
 	var usage *publish.UsageError
-	if errors.As(err, &usage) {
+	switch {
+	case errors.As(err, &usage):
 		return publish.Status{}, &ExitError{ExitUsage, err}
+	case coordinator.Removed(err):
+		return publish.Status{}, coordinator.ErrRemoved
 	}
 	return owner, err
 }

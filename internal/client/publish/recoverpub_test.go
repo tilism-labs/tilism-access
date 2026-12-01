@@ -21,8 +21,12 @@ import (
 	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
 )
 
-func withoutThePhonesReadKey(d *policydoc.Doc) {
-	d.ReadKeys = policydoc.NewList(slices.DeleteFunc(readKeysSlice(*d), func(r policydoc.ReadKey) bool { return r.Device == "phone" })...)
+func withoutThePhonesReadKey(d *policydoc.Doc) { withoutTheReadKeyOf("phone")(d) }
+
+func withoutTheReadKeyOf(device string) func(*policydoc.Doc) {
+	return func(d *policydoc.Doc) {
+		d.ReadKeys = policydoc.NewList(slices.DeleteFunc(readKeysSlice(*d), func(r policydoc.ReadKey) bool { return r.Device == device })...)
+	}
 }
 
 func publishRecovery(t *testing.T, edits ...func(*policydoc.Doc)) (*appRecovery, string) {
@@ -71,6 +75,15 @@ func TestTheAppsRecoveryPublishAddsOnlyTheDevicesKeysAndStopsUnlessTheServiceToo
 		if same, cmpErr := policy.Unchanged(want, got); err != nil || cmpErr != nil || !same || got.Version != before.Version+1 {
 			t.Errorf("the renewal = %v, and the head is version %d with the read keys %+v, want version %d with mac-2's read key under seal_key %q, the helper's seal-pub answer, and nothing else changed",
 				err, got.Version, readKeysSlice(got), before.Version+1, seal)
+		}
+	}
+	readKeyAddedUnder := func(t *testing.T, a *appRecovery, before policydoc.Doc, device string) {
+		t.Helper()
+		got, want := a.head(t), before
+		want.ReadKeys = policydoc.NewList(append(readKeysSlice(before), policydoc.ReadKey{Key: lineOf(signertest.OtherPublicKey()), Device: device, SealKey: seal})...)
+		if same, err := policy.Unchanged(want, got); err != nil || !same || got.Version != before.Version+1 {
+			t.Errorf("the head is version %d with the admin keys %v and the read keys %+v (%v), want version %d with only mac-2's read key added under device %q and seal_key %q",
+				got.Version, adminLabels(got), readKeysSlice(got), err, before.Version+1, device, seal)
 		}
 	}
 	noVerdict := func(t *testing.T, a *appRecovery, err error, want connect.Code) {
@@ -133,6 +146,28 @@ func TestTheAppsRecoveryPublishAddsOnlyTheDevicesKeysAndStopsUnlessTheServiceToo
 			edits: []func(*policydoc.Doc){withTheAppsKeys}, prepare: answersSeal, check: renewedWithSeal},
 		{name: "a head that holds the device's keys under another seal key, from a helper that lost its state",
 			edits: []func(*policydoc.Doc){withTheAppsKeysSealed(sealKeyNamed(t, "mac"))}, prepare: answersSeal, check: renewedWithSeal},
+		{name: "a head that holds the device's admin key and not its read key",
+			edits: []func(*policydoc.Doc){withTheAppsKeys, withoutTheReadKeyOf("mac-2")}, prepare: answersSeal,
+			check: func(t *testing.T, a *appRecovery, before policydoc.Doc, err error) {
+				if err != nil {
+					t.Errorf("the run = %v, want the renewal to close the recovery", err)
+				}
+				readKeyAddedUnder(t, a, before, "mac-2")
+			}},
+		{name: "a head that relabelled the device's admin key and holds not its read key",
+			edits: []func(*policydoc.Doc){withTheAppsKeys, withoutTheReadKeyOf("mac-2"), func(d *policydoc.Doc) {
+				admins := adminKeys(*d)
+				for i := range admins {
+					if admins[i].Label == "mac-2" {
+						admins[i].Label = "studio"
+					}
+				}
+				d.AdminKeys = policydoc.NewList(admins...)
+			}},
+			prepare: answersSeal,
+			check: func(t *testing.T, a *appRecovery, before policydoc.Doc, _ error) {
+				readKeyAddedUnder(t, a, before, "studio")
+			}},
 		{name: "a helper whose seal-pub fails",
 			prepare: func(t *testing.T, a *appRecovery, _ string) { a.app.set(t, signertest.SealPubEnv, "not a seal key") },
 			check: func(t *testing.T, a *appRecovery, before policydoc.Doc, err error) {

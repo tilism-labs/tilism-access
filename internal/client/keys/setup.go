@@ -56,7 +56,7 @@ func (a Admin) OwnerSetup(ctx context.Context, in machine.SetupInput) error {
 		return a.dropAccount(ctx, in)
 	}
 	input := bufio.NewReader(a.In)
-	acct, given, err := a.readAccount(input, in.Token, in.TokenStdin, in.Confirmed)
+	tok, given, err := a.readAccount(input, in.Token, in.TokenStdin, in.Confirmed)
 	if err != nil {
 		return err
 	}
@@ -85,7 +85,10 @@ func (a Admin) OwnerSetup(ctx context.Context, in machine.SetupInput) error {
 	case in.Owner.SignerCmd != "":
 		return a.deviceKeyStep(ctx, in, s)
 	case in.Confirmed.Given():
-		return a.importAccount(ctx, in, s, acct, input)
+		return a.importAccount(ctx, in, s, tok, input)
+	}
+	if given && s.changesConsole(tok) {
+		return errConsoleSet
 	}
 	if s.waitsFor(waitBackup) {
 		if err := a.completeKeys(ctx, input, in.Paths.Owner, s); err != nil {
@@ -94,7 +97,7 @@ func (a Admin) OwnerSetup(ctx context.Context, in machine.SetupInput) error {
 	}
 	switch {
 	case given:
-		if err := recordAccount(in.Paths.Owner, acct); err != nil {
+		if err := recordAccount(in.Paths.Owner, tok); err != nil {
 			return err
 		}
 	case s.waitsFor(waitAccount):
@@ -164,11 +167,11 @@ var errNoDeviceKey = errors.New("this device has no owner key yet, and an accoun
 // importAccount records an account that the app confirmed and makes no key, leaving the recovery step for a terminal. It
 // marks the setup done only when [State.SetupWaits] has nothing left, and otherwise stops with [machine.ErrSetupWaiting].
 // The caller holds the owner lock.
-func (a Admin) importAccount(ctx context.Context, in machine.SetupInput, s State, acct Account, input *bufio.Reader) error {
+func (a Admin) importAccount(ctx context.Context, in machine.SetupInput, s State, tok accountToken, input *bufio.Reader) error {
 	if s.waitsFor(waitDeviceKey) {
 		return errNoDeviceKey
 	}
-	if err := recordAccount(in.Paths.Owner, acct); err != nil {
+	if err := recordAccount(in.Paths.Owner, tok); err != nil {
 		return err
 	}
 	s, err := Load(in.Paths.Owner)

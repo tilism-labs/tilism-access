@@ -16,8 +16,8 @@ import (
 
 func TestStatusJSONMatchesTheExamplesOfJSONMd(t *testing.T) {
 	examples := jsondoctest.Examples(t, "`tilism status --json`")
-	if len(examples) != 6 {
-		t.Fatalf("the status --json section holds %d json examples, want the full one, the one for an incomplete setup, the 2 of a device with no stored head, and the 2 of rule 15", len(examples))
+	if len(examples) != 7 {
+		t.Fatalf("the status --json section holds %d json examples, want the full one, the one for an incomplete setup, the 2 of a device with no stored head, the 2 of rule 15 and the removed one of rule 17", len(examples))
 	}
 	_, residual := noticesOf(hostreport.Refusal{Kind: hostreport.KindNetworkDenialResidual, Text: "the kernel cannot deny it"})
 	web1 := web1Current()

@@ -29,6 +29,8 @@ type deviceInviteDoc struct {
 	Tenant      string  `json:"tenant"`
 	Version     uint64  `json:"version"`
 	AnchorCheck *string `json:"anchor_check"`
+	InvitedBy   *string `json:"invited_by,omitempty"`
+	InvitedAt   *string `json:"invited_at,omitempty"`
 }
 
 // newDeviceDoc sets tries_left only while the run waits for a code and at the end of the 3rd code that differed, so it is
@@ -38,6 +40,10 @@ func newDeviceDoc(r publish.DeviceResult) deviceDoc {
 		V: deviceVersion, Label: r.Label, WaitingFor: []string{},
 		Invite:   deviceInviteDoc{ID: r.Invite.ID, Expires: jsondoc.Time(r.Invite.Expires), Tenant: r.Invite.Tenant, Version: r.Invite.Version, AnchorCheck: orNull(r.Invite.AnchorCheck)},
 		Approver: orNull(r.Approver), CodeResult: orNull(r.CodeResult), Retry: orNull(r.Retry), End: orNull(r.End),
+	}
+	if by := r.Invite.InvitedBy; by != nil {
+		at := jsondoc.Time(by.At)
+		doc.Invite.InvitedBy, doc.Invite.InvitedAt = &by.Device, &at
 	}
 	if r.Waiting != "" {
 		doc.WaitingFor = []string{r.Waiting}

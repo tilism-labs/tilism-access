@@ -153,7 +153,7 @@ func TestCheckRevealHoldsARevealToTheCommitmentOfItsDevice(t *testing.T) {
 	for name, holder := range map[string]interface {
 		CheckReveal(device string, nonce []byte) error
 	}{
-		"a verified invite": VerifiedInvite{inv},
+		"a verified invite": VerifiedInvite{doc: inv},
 		"a token invite":    tokenOf(t, TokenAgentInvite, encode(t, inv), inv.Tenant, inv.InviteID),
 	} {
 		t.Run(name, func(t *testing.T) { checkRevealRows(t, holder.CheckReveal) })

@@ -14,8 +14,8 @@ import (
 )
 
 func TestStatusJSONNamesAnUnfinishedRecoveryFromTheStateAlone(t *testing.T) {
-	const prefix = `{"v":1,"set_up":false,"account":null,"checked_at":"` + checkedAt + `","policy":null,"devices":[],"servers":[],"kept_change":null,"waiting_for":[],"retry":null,"recovery":`
-	const suffix = `,"removing":null,"restore":[],"retired":[]}`
+	const prefix = `{"v":2,"set_up":false,"account":null,"checked_at":"` + checkedAt + `","policy":null,"devices":[],"servers":[],"kept_change":null,"waiting_for":[],"retry":null,"recovery":`
+	const suffix = `,"removing":null,"restore":[],"retired":[],"stop":null}`
 	tests := []struct {
 		name  string
 		mode  machine.State

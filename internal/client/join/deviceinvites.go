@@ -45,6 +45,8 @@ type AddRecord struct {
 	Seal        []byte `json:"seal"`
 	HeadVersion uint64 `json:"head_version"`
 	HeadHash    string `json:"head_hash"`
+	// InvitedBy is the `device` of the read key that signed the invite, which is this device's own.
+	InvitedBy string `json:"invited_by"`
 	// FileWritten marks that File was written, and Stood that the service holds the invite. Each is set after the step that
 	// it marks, so a rerun repairs the step that a stop left.
 	FileWritten bool   `json:"file_written"`
@@ -57,13 +59,15 @@ type AddRecord struct {
 }
 
 // ApproveRecord is what `device approve --json` keeps of 1 invite, which the invite's ID names, and it names LABEL because a
-// record of another label is not this run's.
+// record of another label is not this run's. InvitedBy is recorded when the invite verified, because the head may later drop
+// the read key that signed it.
 type ApproveRecord struct {
 	V           int    `json:"v"`
 	Label       string `json:"label"`
 	InviteID    string `json:"invite_id"`
 	Invite      []byte `json:"invite"`
 	Version     uint64 `json:"version"`
+	InvitedBy   string `json:"invited_by"`
 	JoinKey     string `json:"join_key"`
 	JoinReadKey string `json:"join_read_key"`
 	Approver    string `json:"approver"`
@@ -100,7 +104,7 @@ func (d *DeviceInvites) ReadAdd(label string) (AddRecord, bool, error) {
 	var rec AddRecord
 	found, err := readRecord(deviceInviteRecord, path, maxRecordFile, &rec)
 	if err == nil && found {
-		err = checkWords(path, rec.Approver, rec.KeptChange)
+		err = checkWords(path, rec.Approver, rec.InvitedBy, rec.KeptChange)
 	}
 	if err != nil {
 		return AddRecord{}, false, err
@@ -109,26 +113,29 @@ func (d *DeviceInvites) ReadAdd(label string) (AddRecord, bool, error) {
 }
 
 // WriteAdd replaces the add record for rec.Label with rec, whose V it sets. A label outside the account name grammar is
-// refused before it becomes a path, and so are an approver and a kept change outside their grammars ([checkWords]), and a
-// record over [maxRecordFile] bytes is refused, because it could not be read.
+// refused before it becomes a path, and so are an approver, an inviting device and a kept change outside their grammars
+// ([checkWords]), and a record over [maxRecordFile] bytes is refused, because it could not be read.
 func (d *DeviceInvites) WriteAdd(rec AddRecord) error {
 	path, err := d.addPath(rec.Label)
 	if err != nil {
 		return err
 	}
-	if err := checkWords(path, rec.Approver, rec.KeptChange); err != nil {
+	if err := checkWords(path, rec.Approver, rec.InvitedBy, rec.KeptChange); err != nil {
 		return err
 	}
 	rec.V = recordVersion
 	return writeRecord(deviceInviteRecord, path, maxRecordFile, rec)
 }
 
-// checkWords holds the approver of a record of either kind to empty or a device label in the account name grammar and the kept
-// change to empty or a change's ID ([changes.ParseID]), so that no record puts another word in a document. A refusal repeats no
-// byte of either.
-func checkWords(path, approver, keptChange string) error {
+// checkWords holds the approver to empty or a device label in the account name grammar, the inviting device to such a label and
+// never empty, and the kept change to empty or a change's ID ([changes.ParseID]). A record with no inviting device is an older
+// one whose document would name no device. A refusal repeats no byte of any.
+func checkWords(path, approver, invitedBy, keptChange string) error {
 	if approver != "" && !names.ValidAccount(approver) {
 		return fmt.Errorf("join: the device invite record %s holds an approver that is not an account name. Move it away", path)
+	}
+	if !names.ValidAccount(invitedBy) {
+		return fmt.Errorf("join: the device invite record %s holds an inviting device that is not an account name. Move it away", path)
 	}
 	if keptChange != "" {
 		if _, err := changes.ParseID(keptChange); err != nil {
@@ -175,7 +182,7 @@ func (d *DeviceInvites) WriteApprove(rec ApproveRecord) error {
 // is the record's, because a run that reads the file by an ID prints that invite's document. A refusal repeats no byte of the
 // invite.
 func checkApprove(path string, rec ApproveRecord) error {
-	if err := checkWords(path, rec.Approver, rec.KeptChange); err != nil {
+	if err := checkWords(path, rec.Approver, rec.InvitedBy, rec.KeptChange); err != nil {
 		return err
 	}
 	if inv, err := agentdoc.DecodeDeviceInvite(rec.Invite); err != nil || inv.InviteID != rec.InviteID {

@@ -43,14 +43,14 @@ func openRecords(t *testing.T) (*DeviceInvites, string) {
 func fullAddRecord() AddRecord {
 	return AddRecord{
 		Label: recordLabel, File: recordFilePath, Invite: []byte("the invite's bytes"), Sig: []byte("its signature"),
-		Seal: []byte("the seal's bytes"), HeadVersion: recordHeadVersion, HeadHash: recordHeadHash, FileWritten: true, Stood: true,
+		Seal: []byte("the seal's bytes"), HeadVersion: recordHeadVersion, HeadHash: recordHeadHash, InvitedBy: "laptop", FileWritten: true, Stood: true,
 		JoinKey: recordKeyLine, JoinReadKey: recordReadLine, Approver: "laptop", KeptChange: recordKeptChange, End: "refused",
 	}
 }
 
 func fullApproveRecord() ApproveRecord {
 	return ApproveRecord{
-		Label: recordLabel, InviteID: recordInviteID, Invite: []byte(workedDeviceInvite), Version: recordHeadVersion,
+		Label: recordLabel, InviteID: recordInviteID, Invite: []byte(workedDeviceInvite), Version: recordHeadVersion, InvitedBy: "laptop",
 		JoinKey: recordKeyLine, JoinReadKey: recordReadLine, Approver: "laptop", KeptChange: recordKeptChange, End: "joined",
 	}
 }
@@ -189,11 +189,11 @@ func TestTheRecordsHoldNoTokenWordNonceOrCode(t *testing.T) {
 		{"the add record",
 			func(d *DeviceInvites) error { return d.WriteAdd(fullAddRecord()) },
 			func(d *DeviceInvites) (string, error) { return d.addPath(recordLabel) },
-			[]string{"approver", "end", "file", "file_written", "head_hash", "head_version", "invite", "join_key", "join_read_key", "kept_change", "label", "seal", "sig", "stood", "v"}},
+			[]string{"approver", "end", "file", "file_written", "head_hash", "head_version", "invite", "invited_by", "join_key", "join_read_key", "kept_change", "label", "seal", "sig", "stood", "v"}},
 		{"the approve record",
 			func(d *DeviceInvites) error { return d.WriteApprove(fullApproveRecord()) },
 			func(d *DeviceInvites) (string, error) { return d.approvePath(recordInviteID) },
-			[]string{"approver", "end", "invite", "invite_id", "join_key", "join_read_key", "kept_change", "label", "v", "version"}},
+			[]string{"approver", "end", "invite", "invite_id", "invited_by", "join_key", "join_read_key", "kept_change", "label", "v", "version"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -234,7 +234,7 @@ func TestTheRecordsHoldNoTokenWordNonceOrCode(t *testing.T) {
 func TestARecordOfAnotherVersionOrOverTheCapIsRefused(t *testing.T) {
 	t.Parallel()
 	good := string(mustJSON(t, map[string]any{"v": 1, "label": recordLabel, "file": "f", "invite": "", "sig": "", "seal": "", "head_version": 1,
-		"head_hash": "h", "file_written": false, "stood": false, "join_key": "", "join_read_key": "", "end": ""}))
+		"head_hash": "h", "invited_by": "laptop", "file_written": false, "stood": false, "join_key": "", "join_read_key": "", "end": ""}))
 	for _, tc := range []struct{ name, body, want string }{
 		{"version 2 with a field that changed type", `{"v":2,"label":"desktop","invite":{"changed":true}}`, "version 2"},
 		{"version 0", strings.Replace(good, `"v":1`, `"v":0`, 1), "version 0"},
@@ -340,6 +340,8 @@ func TestAnApproveRecordThatBreaksItsChecksIsNotWritten(t *testing.T) {
 		want string
 	}{
 		{"an approver that is no account name", func(rec *ApproveRecord) { rec.Approver = "Not A Label" }, "approver that is not an account name"},
+		{"an inviting device that is no account name", func(rec *ApproveRecord) { rec.InvitedBy = "Not A Label" }, "inviting device that is not an account name"},
+		{"no inviting device", func(rec *ApproveRecord) { rec.InvitedBy = "" }, "inviting device that is not an account name"},
 		{"a kept change that is no change ID", func(rec *ApproveRecord) { rec.KeptChange = "c-../pending" }, "kept change that is not a change's ID"},
 		{"an invite of another invite_id", func(rec *ApproveRecord) { rec.InviteID = recordOtherID }, "invite_id is the record's"},
 	} {

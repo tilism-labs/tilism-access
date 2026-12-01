@@ -6,14 +6,20 @@ import (
 	"time"
 
 	"github.com/tilism-labs/tilism-access/internal/client/changes"
+	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
 	"github.com/tilism-labs/tilism-access/internal/client/enrol"
 	"github.com/tilism-labs/tilism-access/internal/client/hosts"
 	"github.com/tilism-labs/tilism-access/internal/client/jsondoc"
+	"github.com/tilism-labs/tilism-access/internal/client/keys"
+	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/publish"
 )
 
 // statusVersion is the `v` of `status --json`. A change to a key, a type or a meaning of it is the next version.
-const statusVersion = 1
+const statusVersion = 2
+
+// stopRemoved is the `stop` of a device that the service refused because the head no longer holds its read key.
+const stopRemoved = "removed"
 
 // statusDoc is the document that `status --json` prints. Its lists are never nil, so that an empty one is `[]`.
 type statusDoc struct {
@@ -38,6 +44,7 @@ type statusDoc struct {
 	// Retired is the state directories that a recovery with --fresh-state retired on this device, never nil, and empty while
 	// Policy is nil.
 	Retired []statusRetired `json:"retired"`
+	Stop    *string         `json:"stop"`
 }
 
 type statusRetired struct {
@@ -126,13 +133,16 @@ type statusFinding struct {
 // statusJSON prints the document in 1 write after [publish.Publisher.Status] has finished, so that a failure of Status leaves stdout
 // empty. A machine that is not set up (setUp false) prints the document of no account and reads nothing. A lapsed head, or a device
 // that stored no head and could not learn what the service holds, is [ExitLook] with its reason on stderr.
-func (c *Call) statusJSON(ctx context.Context, setUp bool, recovery *statusRecovery, readOwner func(context.Context, *Call) (publish.Status, error)) error {
+func (c *Call) statusJSON(ctx context.Context, paths localstate.Paths, setUp bool, recovery *statusRecovery, readOwner func(context.Context, *Call) (publish.Status, error)) error {
 	if !setUp {
 		doc := emptyStatusDoc(c.adminFor().Now())
 		doc.Recovery = recovery
 		return jsondoc.Write(c.Stdout, doc)
 	}
 	status, err := c.readOwner(ctx, readOwner)
+	if coordinator.Removed(err) {
+		return c.removedStatus(paths)
+	}
 	if err != nil {
 		return err
 	}
@@ -146,6 +156,27 @@ func (c *Call) statusJSON(ctx context.Context, setUp bool, recovery *statusRecov
 		return &ExitError{ExitLook, errors.New(status.Unlearned.Reason)}
 	}
 	return nil
+}
+
+// removedStatus ends `status --json` for a device that the service refused as removed: the document of a complete setup with
+// nothing judged, then [coordinator.ErrRemoved], which is exit 1. The device can't check the claim, because it can't read the
+// head, so it erases nothing.
+func (c *Call) removedStatus(paths localstate.Paths) error {
+	s, err := keys.Load(paths.Owner)
+	if err != nil {
+		return err
+	}
+	acct, err := keys.AccountOf(s.Tenant, s.CoordinatorURL, s.CoordinatorPin)
+	if err != nil {
+		return err
+	}
+	stop := stopRemoved
+	doc := emptyStatusDoc(c.adminFor().Now())
+	doc.SetUp, doc.Account, doc.Stop = true, &statusAccount{Tenant: acct.Tenant, Service: acct.URL, Pin: acct.Pin}, &stop
+	if err := jsondoc.Write(c.Stdout, doc); err != nil {
+		return err
+	}
+	return coordinator.ErrRemoved
 }
 
 // emptyStatusDoc is the document of a machine that is not set up, with every list empty and not nil.

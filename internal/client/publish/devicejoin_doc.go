@@ -9,7 +9,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 )
 
-const deviceJoinDocVersion = 1
+const deviceJoinDocVersion = 2
 
 const (
 	waitReveal       = "reveal"
@@ -20,6 +20,7 @@ const (
 	endCancelled     = "cancelled"
 	endExpired       = "expired"
 	endRevealRefused = "reveal-refused"
+	endRefused       = "refused"
 	endOffChain      = "off-chain"
 )
 
@@ -49,6 +50,8 @@ type deviceJoinDoc struct {
 	End           *string          `json:"end"`
 	ForkAt        *uint64          `json:"fork_at"`
 	ForkBy        *string          `json:"fork_by"`
+	// Stop is the id of the cause of an exit 1 after the join was recorded, and null at every other end.
+	Stop *string `json:"stop"`
 }
 
 // deviceJoinInvite is the document's `invite`. Expires is null only for an invite key that the service refused before it

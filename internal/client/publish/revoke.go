@@ -640,7 +640,7 @@ func (r revocation) signersOfSerial(ctx context.Context, serial uint64, cas []st
 		if err != nil {
 			return nil, fmt.Errorf("the approved requests could not be listed, so nothing was revoked: %w", err)
 		}
-		for _, req := range resp.GetRequests() {
+		for _, req := range resp.AccessRequests() {
 			if line, validBefore, ok := signerOf(req.GetCert(), serial, cas); ok {
 				ends[line] = max(ends[line], validBefore)
 			}

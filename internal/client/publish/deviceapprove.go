@@ -209,12 +209,19 @@ func (p Publisher) inTerminal(ctx context.Context, in *bufio.Reader, res DeviceR
 	return p.endInTerminal(res)
 }
 
+// saidCode is what a terminal says for res, a document that waits for the code. In `device approve` it names the device that
+// made the invite and when, so that an invite that the owner did not make stands out before each question.
 func saidCode(w io.Writer, res DeviceResult) {
 	switch res.CodeResult {
 	case DeviceCodeTypo:
 		sayNotACode(w)
 	case DeviceCodeDiffers:
 		sayCodeDiffers(w, "the "+deviceFlowWords.party, res.TriesLeft)
+	}
+	if by := res.Invite.InvitedBy; by != nil {
+		maker := canon.ShellWord(by.Device)
+		say(w, "Your device %s made this invite at %s. If you did not make it there, press Ctrl-C and run %s, and then run %s %s, so that its key can't make the next invite.\n",
+			maker, hhmm(by.At), deviceFlowWords.cancel(canon.ShellWord(res.Label)), deviceFlowWords.revoke, maker)
 	}
 	say(w, "Type the pairing code that the new device shows: ")
 }
@@ -328,14 +335,14 @@ func (r *deviceRun) takeListed(ctx context.Context, a *Approval, paths localstat
 	if err != nil {
 		return fmt.Errorf("the invite for %s could not be read, so nothing was opened: %w", canon.ShellWord(r.args.Label), err)
 	}
-	verified, err := a.verifyDeviceInvite(ctx, stored, want)
+	verified, by, err := a.verifyDeviceInvite(ctx, stored, want)
 	if err != nil {
 		return err
 	}
 	inv, _ := verified.DeviceInvite()
 	a.approves(join.Want{InviteID: id, Doc: stored.GetInvite().GetPayload()}, time.Unix(int64(inv.Expires), 0)) //nolint:gosec // G115: DecodeDeviceInvite holds expires to 2^53-1
 	if !recorded {
-		r.rec = approveHeld(join.ApproveRecord{Label: r.args.Label, InviteID: id, Invite: a.want.Doc, Version: sealVersion(stored)})
+		r.rec = approveHeld(join.ApproveRecord{Label: r.args.Label, InviteID: id, Invite: a.want.Doc, Version: sealVersion(stored), InvitedBy: by})
 		if err := r.book.write(paths.Owner, r.rec); err != nil {
 			return err
 		}
@@ -387,23 +394,23 @@ func (r *deviceRun) endOfListed(ctx context.Context, a *Approval, paths localsta
 	return r.endHeld(ctx, paths, s, end)
 }
 
-// verifyDeviceInvite verifies the invite that stored serves, alone, under the admin keys of the head that the run holds. It
-// holds the served invite to the bytes and invite_id that want holds, because a listing row is advisory and the invite's own
-// bytes decide ([join.ErrNotThisInvite]).
-func (r *Approval) verifyDeviceInvite(ctx context.Context, stored *ownerv1.StoredInvite, want join.Want) (agentdoc.VerifiedInvite, error) {
+// verifyDeviceInvite verifies the invite that stored serves, alone, under the read keys of the head that the run holds, and
+// returns it with the device whose read key signed it. It holds the served invite to the bytes and invite_id that want holds,
+// because a listing row is advisory and the invite's own bytes decide ([join.ErrNotThisInvite]).
+func (r *Approval) verifyDeviceInvite(ctx context.Context, stored *ownerv1.StoredInvite, want join.Want) (agentdoc.VerifiedInvite, string, error) {
 	label := canon.ShellWord(r.name)
 	if _, err := agentdoc.DecodeInvite(stored.GetInvite().GetPayload()); err == nil {
-		return agentdoc.VerifiedInvite{}, fmt.Errorf("the open invite for %s is an agent's invite, so this device approves no device for it. Run tilism agent approve %[1]s, which approves it", label)
+		return agentdoc.VerifiedInvite{}, "", fmt.Errorf("the open invite for %s is an agent's invite, so this device approves no device for it. Run tilism agent approve %[1]s, which approves it", label)
 	}
 	want.Tenant, want.Label = r.sess.tenant, r.name
-	verified, err := want.VerifyInvite(ctx, r.v, policydoc.NamespaceKeys(r.head.Doc()), stored)
+	verified, by, err := want.VerifyInvite(ctx, r.v, r.head.Doc(), stored)
 	switch {
 	case errors.Is(err, join.ErrNotThisInvite):
-		return agentdoc.VerifiedInvite{}, fmt.Errorf("the coordination service serves another invite than the invite %s that this device lists or recorded for %s, so nothing was opened: %w", want.InviteID, label, err)
+		return agentdoc.VerifiedInvite{}, "", fmt.Errorf("the coordination service serves another invite than the invite %s that this device lists or recorded for %s, so nothing was opened: %w", want.InviteID, label, err)
 	case err != nil:
-		return agentdoc.VerifiedInvite{}, fmt.Errorf("the invite that the coordination service serves for %s is not one that this device approves, so nothing was opened: %w", label, err)
+		return agentdoc.VerifiedInvite{}, "", fmt.Errorf("the invite that the coordination service serves for %s is not one that this device approves, so nothing was opened: %w", label, err)
 	}
-	return verified, nil
+	return verified, by, nil
 }
 
 // pickDeviceInvite picks from rows, newest first, the invite that a run acts on: with no id the 1 open or joined row, more than
@@ -478,22 +485,35 @@ func (b approveBook) write(owner string, rec join.AddRecord) error {
 		return err
 	}
 	return store.WriteApprove(join.ApproveRecord{
-		Label: rec.Label, InviteID: inv.ID, Invite: rec.Invite, Version: rec.HeadVersion,
+		Label: rec.Label, InviteID: inv.ID, Invite: rec.Invite, Version: rec.HeadVersion, InvitedBy: rec.InvitedBy,
 		JoinKey: rec.JoinKey, JoinReadKey: rec.JoinReadKey, Approver: rec.Approver, KeptChange: rec.KeptChange, End: rec.End,
 	})
 }
 
-// invite is what a document says of the recorded invite, with no anchor check, which only the device that made the invite
-// can do.
-func (approveBook) invite(rec join.AddRecord) (DeviceInvite, error) { return recordedInvite(rec) }
+func (approveBook) invite(rec join.AddRecord) (DeviceInvite, error) { return approvedInvite(rec) }
 
 type addApproveBook struct{ addBook }
 
-func (addApproveBook) invite(rec join.AddRecord) (DeviceInvite, error) { return recordedInvite(rec) }
+func (addApproveBook) invite(rec join.AddRecord) (DeviceInvite, error) { return approvedInvite(rec) }
+
+// approvedInvite is [recordedInvite] with no anchor check, because only the device that made the invite knows its head, and
+// with the device that made the invite and when, so that an invite that the owner did not make stands out.
+func approvedInvite(rec join.AddRecord) (DeviceInvite, error) {
+	inv, err := recordedInvite(rec)
+	if err != nil {
+		return DeviceInvite{}, err
+	}
+	doc, err := agentdoc.DecodeDeviceInvite(rec.Invite)
+	if err != nil {
+		return DeviceInvite{}, err
+	}
+	inv.InvitedBy = &Inviter{Device: rec.InvitedBy, At: time.Unix(int64(doc.TS), 0)} //nolint:gosec // G115: DecodeDeviceInvite holds ts to 2^53-1
+	return inv, nil
+}
 
 func approveHeld(rec join.ApproveRecord) join.AddRecord {
 	return join.AddRecord{
-		Label: rec.Label, Invite: rec.Invite, HeadVersion: rec.Version, FileWritten: true, Stood: true,
+		Label: rec.Label, Invite: rec.Invite, HeadVersion: rec.Version, InvitedBy: rec.InvitedBy, FileWritten: true, Stood: true,
 		JoinKey: rec.JoinKey, JoinReadKey: rec.JoinReadKey, Approver: rec.Approver, KeptChange: rec.KeptChange, End: rec.End,
 	}
 }

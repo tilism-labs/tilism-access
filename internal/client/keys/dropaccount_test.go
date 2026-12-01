@@ -30,7 +30,7 @@ func (w *world) withDoneAccount(t *testing.T) keyStep {
 	}
 	step := keyStep{state: w.stateBytes(t), doc: w.out.String()}
 	w.out.Reset()
-	if err := recordAccount(w.paths.Owner, joinedAccount); err != nil {
+	if err := recordAccount(w.paths.Owner, accountToken{Account: joinedAccount}); err != nil {
 		t.Fatal(err)
 	}
 	if err := machine.SetState(w.paths.Mode, machine.Owner, machine.Done); err != nil {

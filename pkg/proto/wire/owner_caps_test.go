@@ -70,8 +70,8 @@ func TestOwnerCapsAreTheFormatCapsAndTheLargestLegalMessagesFit(t *testing.T) {
 		{"ListHosts", 0, 0, &ownerv1.ListHostsResponse{Hosts: hosts}, true},
 		{"GetCoordinatorKeys", 0, 0, nil, false},
 		{"ListActivity", 0, 0, nil, false},
-		{"ListRequests", 0, pageWireMax, &ownerv1.OwnerServiceListRequestsResponse{Requests: slices.Repeat([]*ownerv1.AccessRequest{worstAccessRequest()}, ownerv1.MaxPage), Next: worstCursor()}, true},
-		{"GetRequest", 0, 0, &ownerv1.OwnerServiceGetRequestResponse{Request: worstAccessRequest()}, true},
+		{"ListRequests", 0, pageWireMax, &ownerv1.OwnerServiceListRequestsResponse{Requests: slices.Repeat([]*ownerv1.ListedRequest{ownerv1.ListedAccess(worstAccessRequest())}, ownerv1.MaxPage), Next: worstCursor()}, true},
+		{"GetRequest", 0, 0, &ownerv1.OwnerServiceGetRequestResponse{Request: ownerv1.ListedAccess(worstAccessRequest())}, true},
 		{"ApproveRequest", 0, 0, &ownerv1.ApproveRequestRequest{Id: "00112233445566778899aabbccddeeff", Cert: make([]byte, ownerv1.MaxCert)}, false},
 		{"DenyRequest", 0, 0, nil, false},
 		{"CreateInvite", 0, 0, &ownerv1.CreateInviteRequest{Invite: worstSigned(agentdoc.MaxInvite), Seal: make([]byte, agentdoc.MaxSeal)}, false},
@@ -129,6 +129,38 @@ func TestOwnerCapsAreTheFormatCapsAndTheLargestLegalMessagesFit(t *testing.T) {
 				t.Errorf("the largest legal message is %d bytes, over its cap of %d", len(b), limit)
 			}
 		})
+	}
+}
+
+func TestOwnerChangePageFitsTheListRequestsCap(t *testing.T) {
+	change := worstOwnerChange()
+	page := &ownerv1.OwnerServiceListRequestsResponse{Next: worstCursor()}
+	for range ownerv1.MaxPage {
+		page.Requests = append(page.Requests, &ownerv1.ListedRequest{Kind: &ownerv1.ListedRequest_OwnerChange{OwnerChange: change}})
+	}
+	if err := page.Validate(); err != nil {
+		t.Fatalf("the largest page is not a legal one: %v", err)
+	}
+	b, err := protojson.Marshal(page)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(b) > pageWireMax {
+		t.Errorf("a page of the largest owner changes is %d bytes, over the cap of %d", len(b), pageWireMax)
+	}
+}
+
+func worstOwnerChange() *ownerv1.OwnerChange {
+	on := make([]string, 16)
+	for i := range on {
+		on[i] = "tag:" + strings.Repeat("a", 62) + "." + string(rune('a'+i))
+	}
+	return &ownerv1.OwnerChange{
+		Id: "o-" + strings.Repeat("f", 32), Ts: canon.MaxSafeInt,
+		State:  ownerv1.RequestState_REQUEST_STATE_EXPIRED,
+		Action: ownerv1.OwnerChangeAction_OWNER_CHANGE_ACTION_ACCESS_GIVE,
+		Agent:  proto.String(strings.Repeat("a", 32)), As: proto.String(strings.Repeat("a", 32)),
+		On: on, TtlS: proto.Uint32(policydoc.MaxTTL), SessionKey: "SHA256:" + strings.Repeat("A", 43),
 	}
 }
 

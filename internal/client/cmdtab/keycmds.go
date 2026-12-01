@@ -35,8 +35,8 @@ func keyReviewHandler(ctx context.Context, c *Call) error {
 	return keyReviewOver(review.Review)(ctx, c)
 }
 
-// keyReviewOver is [keyReviewHandler] over run, which a test replaces. A nil document is a run that did not start and prints
-// none, as do the ends of [endsWithoutDocument].
+// keyReviewOver is [keyReviewHandler] over run, which a test replaces. A nil document is a run that did not start and
+// prints none, as do the ends of [publish.LockedOut].
 func keyReviewOver(run func(context.Context, *publish.ReviewAnswer) (*publish.ReviewDoc, error)) Handler {
 	return func(ctx context.Context, c *Call) error {
 		switch {
@@ -55,7 +55,7 @@ func keyReviewOver(run func(context.Context, *publish.ReviewAnswer) (*publish.Re
 			return &ExitError{ExitUsage, err}
 		}
 		doc, err := run(ctx, &answer)
-		if doc == nil || endsWithoutDocument(err) {
+		if doc == nil || publish.LockedOut(err) {
 			return err
 		}
 		if werr := doc.Write(c.Stdout); werr != nil {

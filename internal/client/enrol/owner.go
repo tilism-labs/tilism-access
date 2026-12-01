@@ -8,33 +8,41 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/client/sshconfig"
 	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 )
 
 // ErrNoOwnerBlock is a server that the owner's ssh config has no block for, so that no session as the owner reaches it. The
 // owner's own login is never the fallback, because an applied server takes only tilism's live keys.
 var ErrNoOwnerBlock = errors.New("enrol: the owner's ssh config has no block for that server")
 
-// OwnerConfig is the owner's ssh config as [WriteOwnerConfig] wrote it, and the 1 owner of how this device runs ssh to a server
-// that has applied its grants. Its ssh logs in with the owner certificate and trusts only the key that the config's known_hosts
-// holds for the server.
+// OwnerConfig is the owner's ssh config as [WriteOwnerConfig] wrote it, and the 1 owner of how this device runs ssh to an
+// applied server, trusting only the key its known_hosts holds. Sessions log in as the user of the server's target in the
+// verified head, not the config's User.
 type OwnerConfig struct {
 	path    string
 	dir     string
 	refused map[string]string
+	// users holds the user of each server's target, by name, from the head's host entries and nothing else, so that no
+	// flag or file can point a session at another account.
+	users map[string]string
 }
 
 // WriteOwnerConfig writes the owner's ssh config and known_hosts for in.Head and in.Hosts and returns what it wrote, running
-// no ssh. The caller holds the owner lock unless in.Out names a directory of its own.
+// no ssh and keeping none of [sshconfig.Written]'s notes. The caller holds the owner lock unless in.Out names a directory of
+// its own.
 func WriteOwnerConfig(in sshconfig.Input) (OwnerConfig, error) {
-	skipped, err := sshconfig.Write(in)
+	written, err := sshconfig.Write(in)
 	if err != nil {
 		return OwnerConfig{}, err
 	}
-	c := OwnerConfig{path: in.ConfigFile(), refused: map[string]string{}}
+	c := OwnerConfig{path: in.ConfigFile(), refused: map[string]string{}, users: map[string]string{}}
 	for e := range in.Head.Hosts.All() {
 		c.refused[e.Name] = ""
+		if user, ok := policydoc.TargetUser(e.Value.Target); ok {
+			c.users[e.Name] = user
+		}
 	}
-	for _, s := range skipped {
+	for _, s := range written.Skipped {
 		if _, listed := c.refused[s.Name]; listed {
 			c.refused[s.Name] = s.Reason
 		}
@@ -93,11 +101,16 @@ func (c OwnerConfig) Check(server string) error {
 	return nil
 }
 
-// Open is the [Session] that runs ssh to server as the owner over the config's block for it, after [OwnerConfig.Check] and
-// before any ssh runs. ssh gets only what [ownerssh.Env] keeps of environ.
+// Open is the [Session] that runs ssh to server as the user of its target, after [OwnerConfig.Check] and before any ssh
+// runs. The destination is user@server, because ssh takes the user of the command line over the block's User, which may
+// be another of the owner's accounts or none.
 func (c OwnerConfig) Open(environ []string, server string) (*Session, error) {
 	if err := c.Check(server); err != nil {
 		return nil, err
 	}
-	return &Session{cfg: ProbeConfig{Environ: environ, Config: c.path}, target: server}, nil
+	user, ok := c.users[server]
+	if !ok {
+		return nil, fmt.Errorf("%w: %s, its target's user is unknown", ErrNoOwnerBlock, server)
+	}
+	return &Session{cfg: ProbeConfig{Environ: environ, Config: c.path}, target: user + "@" + server}, nil
 }

@@ -44,7 +44,8 @@ type Reply struct {
 // Server is the host. Its ed25519 host key is what it presents, and [Server.Print] chooses what it prints for the key
 // command, which is its own key line until a test says otherwise.
 type Server struct {
-	Port    int
+	Port int
+	// HostKey is the ssh-ed25519 key that the server presents, to every connection that [Server.PresentAfter] gives no other.
 	HostKey ssh.Signer
 	other   ssh.Signer
 
@@ -65,6 +66,16 @@ type Server struct {
 	ran        map[string]int
 	hook       func(command string)
 	conns      []*Conn
+	later      ssh.Signer
+	laterFrom  int
+}
+
+// PresentAfter has every connection after the next n present key in place of HostKey, as a server that another took the place
+// of between 2 reads would.
+func (h *Server) PresentAfter(n int, key ssh.Signer) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.later, h.laterFrom = key, len(h.conns)+n
 }
 
 func (h *Server) Script(command string, replies ...Reply) {
@@ -181,6 +192,10 @@ func (h *Server) serve(nc net.Conn) {
 	rec := &Conn{}
 	h.mu.Lock()
 	h.conns = append(h.conns, rec)
+	presented := h.HostKey
+	if h.later != nil && len(h.conns) > h.laterFrom {
+		presented = h.later
+	}
 	h.mu.Unlock()
 	cfg := &ssh.ServerConfig{
 		PublicKeyCallback: func(conn ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
@@ -204,7 +219,7 @@ func (h *Server) serve(nc net.Conn) {
 			}
 		},
 	}
-	cfg.AddHostKey(h.HostKey)
+	cfg.AddHostKey(presented)
 	if h.other != nil {
 		cfg.AddHostKey(h.other)
 	}

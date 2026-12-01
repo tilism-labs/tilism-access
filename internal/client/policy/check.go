@@ -135,15 +135,16 @@ func OwnerSources(s keys.State) (Sources, error) {
 	return out, nil
 }
 
-// FirstSources are the sources of an account's first policy, taken only from the owner state: the tenant, the coordination
-// service the account's token named, the device's keys at a threshold of 1, and an expiry of life from now, with no
-// routine CA, CA host, or sync or narrowing key.
+// FirstSources are the sources of an account's first policy, taken only from the owner state: the tenant, the
+// coordination service the account's token named, the console that it named if it did, the device's keys at a threshold
+// of 1, and an expiry of life from now.
 //
 // root is the root verified on a handshake of this run and comes from nowhere else; it is the zero value for a leaf pin.
 func FirstSources(s keys.State, root dial.VerifiedRoot, now time.Time, life time.Duration) Sources {
 	out := ownedSources(s)
 	out.Tenant, out.Expires = s.Tenant, now.Add(life).Unix()
 	out.Services = policydoc.Services{CoordinatorURL: s.CoordinatorURL, CoordinatorPin: s.CoordinatorPin, CoordinatorRoot: root.PEM()}
+	out.Carried.ConsoleURL = s.ConsoleURL
 	return out
 }
 

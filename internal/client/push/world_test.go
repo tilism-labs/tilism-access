@@ -44,6 +44,7 @@ type world struct {
 	servers    map[string]*receiveServer
 	names      []string
 	hosts      map[string]policydoc.Host
+	grants     []policydoc.Grant
 	pins       hosts.Hosts
 	hops       string
 	headErr    error
@@ -117,8 +118,12 @@ func (w *world) head() policydoc.Doc {
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	return policydoc.Doc{Tenant: tenant, Version: 1, AdminKeys: policydoc.NewList(policydoc.AdminKey{Key: signerLine(w.owner), Label: "mac", Kind: "software"}),
+	doc := policydoc.Doc{Tenant: tenant, Version: 1, AdminKeys: policydoc.NewList(policydoc.AdminKey{Key: signerLine(w.owner), Label: "mac", Kind: "software"}),
 		AdminThreshold: 1, Hosts: entries}
+	if len(w.grants) > 0 {
+		doc.Grants = policydoc.NewList(w.grants...)
+	}
+	return doc
 }
 
 func signerLine(s ssh.Signer) string {

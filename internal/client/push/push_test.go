@@ -305,6 +305,7 @@ func TestHostPushSkipsWhatTheAnswerSaysIsApplied(t *testing.T) {
 func TestHostPushRunsSSHWithTheOptionsAndEnvironmentOfTheOwnersTool(t *testing.T) {
 	saved := scantest.FakeSSH(t, "printf '%s\\n' '"+okAnswer+"'")
 	w := newWorld(t, "web1")
+	w.grants = []policydoc.Grant{{Who: policydoc.OwnerWho, As: "aarajh", On: "web1"}}
 	p := w.pusher("SSH_ASKPASS=/shell/askpass", "SSH_ASKPASS_REQUIRE=force", "LD_PRELOAD=/shell/preload.so")
 	in, err := w.prepare(p, []string{"web1"})
 	if err != nil {
@@ -314,9 +315,16 @@ func TestHostPushRunsSSHWithTheOptionsAndEnvironmentOfTheOwnersTool(t *testing.T
 	if err := p.deliver(t.Context(), in); !errors.Is(err, ErrNeedsLook) {
 		t.Fatalf("host push = %v, want %v", err, ErrNeedsLook)
 	}
-	want := append(append([]string{"-F", sshconfig.ConfigPath(w.paths.Owner)}, ownerssh.Options(t.Context(), p.Environ)...), "--", "web1", enrol.ReceiveCommand)
+	want := append(append([]string{"-F", sshconfig.ConfigPath(w.paths.Owner)}, ownerssh.Options(t.Context(), p.Environ)...), "--", "ops@web1", enrol.ReceiveCommand)
 	if got := strings.Split(strings.TrimSuffix(saved("argv"), "\n"), "\n"); !slices.Equal(got, want) {
 		t.Errorf("ssh was given %q, want %q", got, want)
+	}
+	config, err := os.ReadFile(sshconfig.ConfigPath(w.paths.Owner))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(config), "\n    User aarajh\n") || strings.Contains(string(config), "    User ops\n") {
+		t.Errorf("the config that the push wrote does not give web1 the owner's User aarajh:\n%s", config)
 	}
 	env := saved("env")
 	for _, forbidden := range []string{"SSH_ASKPASS=", "LD_PRELOAD=", "SSH_ASKPASS_REQUIRE=force"} {

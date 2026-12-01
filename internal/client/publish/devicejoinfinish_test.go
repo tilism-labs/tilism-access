@@ -3,12 +3,15 @@ package publish
 import (
 	"bytes"
 	"errors"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
 	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
@@ -102,24 +105,28 @@ func TestASignerRefusalThatWaitsForTheOwnerIsPrintedAtOnce(t *testing.T) {
 func TestAStopAtTheEndOfStep7RerunsToJoinedWithTheKeyListSignedOnce(t *testing.T) {
 	namesAPairFile := regexp.MustCompile(`kept in [,.:]|kept in $|beside the pair|tilism publish|change cancel`)
 	tests := []struct {
-		name   string
-		stop   string
-		lose   bool
-		refuse ownerv1.Refusal
-		moved  bool
-		says   string
-		ends   string
-		fault  string
+		name    string
+		stop    string
+		lose    bool
+		refuse  ownerv1.Refusal
+		moved   bool
+		says    string
+		ends    string
+		fault   string
+		id      string
+		refused bool
+		breaks  bool
 	}{
 		{name: "after the signature is recorded", stop: "keylist_sig"},
 		{name: "after the signature is recorded and a later publish moved the head", stop: "keylist_sig", moved: true},
-		{name: "after the coordinator held the list and its answer was lost", lose: true, says: keyListNotSent + ": "},
+		{name: "after the coordinator held the list and its answer was lost", lose: true, says: keyListNotSent + ": ", id: stopService},
+		{name: "after the coordinator held the list and the state could not be saved", breaks: true, id: stopState},
 		{name: "after the coordinator refused the list in a way that another may not", refuse: ownerv1.Refusal_REFUSAL_UNKNOWN_FIELD,
 			says: keyListHeld + ", and " + keyListAgain + ", which a coordination service that takes it will accept"},
 		{name: "after the coordinator refused the list for good", refuse: ownerv1.Refusal_REFUSAL_CHAIN, says: ". " + keyListFinal + ". ",
-			ends: revokeAdvice("desktop")},
+			ends: revokeAdvice("desktop"), refused: true},
 		{name: "after the coordinator refused the list for good, with a signer that keeps no baseline", refuse: ownerv1.Refusal_REFUSAL_CHAIN,
-			fault: signertest.FaultSignOnly, says: ". " + keyListFinal + ". ", ends: rejoinAdvice("desktop")},
+			fault: signertest.FaultSignOnly, says: ". " + keyListFinal + ". ", ends: rejoinAdvice("desktop"), refused: true},
 		{name: "after the state recorded the first head", stop: "keylist"},
 	}
 	for _, tc := range tests {
@@ -139,16 +146,45 @@ func TestAStopAtTheEndOfStep7RerunsToJoinedWithTheKeyListSignedOnce(t *testing.T
 				w.admin.set(t, signertest.FaultEnv, tc.fault)
 			}
 			w.agent.chain.refuseNextWith(tc.refuse)
+			statePath := filepath.Join(w.paths.Owner, localstate.StateFile)
+			kept := make(chan []byte, 1)
+			if tc.breaks {
+				w.agent.chain.afterNextUpload(func() {
+					raw, err := os.ReadFile(statePath) //nolint:gosec // G304: a file of the test's own state directory
+					kept <- raw
+					if err := errors.Join(err, os.Remove(statePath), os.Mkdir(statePath, 0o700), os.WriteFile(filepath.Join(statePath, "x"), nil, 0o600)); err != nil {
+						t.Error(err)
+					}
+				})
+			}
+			var stderr bytes.Buffer
+			w.publisher.Admin.Err = &stderr
 			err := w.run(t, stop)
-			switch {
-			case err == nil:
+			if tc.breaks {
+				if err := errors.Join(os.RemoveAll(statePath), os.WriteFile(statePath, <-kept, 0o600)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.id != "" && w.stopID(t) != tc.id {
+				t.Errorf("the run that stops printed %q, want the stop %s", w.out.String(), tc.id)
+			}
+			if err == nil {
 				t.Fatal("the run that stops = nil, want its stop")
-			case tc.says != "" && (!strings.Contains(err.Error(), tc.says) || errors.Is(err, machine.ErrSetupWaiting)):
-				t.Errorf("the run that stops = %v, want exit 1 saying %q", err, tc.says)
-			case !strings.HasSuffix(err.Error(), tc.ends):
-				t.Errorf("the run that stops = %v, want it to end %q", err, tc.ends)
-			case namesAPairFile.MatchString(err.Error()):
-				t.Errorf("the run that stops = %v, want no word of a pair file", err)
+			}
+			words := err.Error()
+			if tc.refused {
+				if doc := w.doc(t); !errors.Is(err, machine.ErrSetupWaiting) || doc.End == nil || *doc.End != endRefused {
+					t.Fatalf("the run = %v and printed %s, want the end %s at exit 3", err, w.out.String(), endRefused)
+				}
+				words = strings.TrimSpace(stderr.String())
+			}
+			switch {
+			case tc.says != "" && (!strings.Contains(words, tc.says) || (errors.Is(err, machine.ErrSetupWaiting) && !tc.refused)):
+				t.Errorf("the run that stops = %q, want exit 1 saying %q", words, tc.says)
+			case !strings.HasSuffix(words, tc.ends):
+				t.Errorf("the run that stops = %q, want it to end %q", words, tc.ends)
+			case namesAPairFile.MatchString(words):
+				t.Errorf("the run that stops = %q, want no word of a pair file", words)
 			}
 			wantVersion, wantSigns := head.Version, 1
 			if tc.moved {

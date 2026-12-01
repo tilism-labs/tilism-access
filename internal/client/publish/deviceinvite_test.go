@@ -85,8 +85,8 @@ func TestDeviceAddMakesAnInviteThatVerifiesAndWritesItsToken(t *testing.T) {
 		t.Fatalf("the service took %d CreateInvite calls, want 1", len(creates))
 	}
 	sent, head := creates[0].GetInvite(), w.headDoc(t)
-	if _, err := agentdoc.VerifyDeviceInvite(t.Context(), w.verifier, policydoc.NamespaceKeys(head), tenant, sent.GetPayload(), sent.GetSig()); err != nil {
-		t.Errorf("the invite that the service holds does not verify under the head's admin keys: %v", err)
+	if _, err := agentdoc.VerifyDeviceInvite(t.Context(), w.verifier, []ssh.PublicKey{w.read.PublicKey()}, tenant, sent.GetPayload(), sent.GetSig()); err != nil {
+		t.Errorf("the invite that the service holds does not verify under this device's read key: %v", err)
 	}
 	raw, err := os.ReadFile(file) //nolint:gosec // G304: a file of the test's own state directory
 	if err != nil {
@@ -798,7 +798,7 @@ func (w *inviteWorld) othersDeviceRevealFirst(t *testing.T, other policydoc.Read
 	}
 	w.inv.getAnswer = func(s *ownerv1.StoredInvite) (*ownerv1.StoredInvite, error) {
 		inv := s.GetInvite()
-		verified, err := agentdoc.VerifyDeviceInvite(ctx, w.verifier, policydoc.NamespaceKeys(head), tenant, inv.GetPayload(), inv.GetSig())
+		verified, err := agentdoc.VerifyDeviceInvite(ctx, w.verifier, []ssh.PublicKey{w.read.PublicKey()}, tenant, inv.GetPayload(), inv.GetSig())
 		if err != nil {
 			return nil, err
 		}

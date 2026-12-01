@@ -116,7 +116,7 @@ func TestEnrollTakesOnlyAnAnswerItKnows(t *testing.T) {
 }
 
 func TestEnrollRefusesASessionThatHoldsNoPin(t *testing.T) {
-	owner := OwnerConfig{path: "/nonexistent/config", refused: map[string]string{"web1": ""}}
+	owner := OwnerConfig{path: "/nonexistent/config", refused: map[string]string{"web1": ""}, users: map[string]string{"web1": "ops"}}
 	s, err := owner.Open(nil, "web1")
 	if err != nil {
 		t.Fatal(err)

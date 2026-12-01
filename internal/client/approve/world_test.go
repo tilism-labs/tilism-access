@@ -92,6 +92,8 @@ type coordinatorFake struct {
 	downPolicy  atomic.Bool
 	downGet     atomic.Bool
 
+	raw atomic.Pointer[rawAnswer]
+
 	mu        sync.Mutex
 	policy    *commonv1.Entry
 	listed    []*ownerv1.AccessRequest
@@ -101,6 +103,11 @@ type coordinatorFake struct {
 	approved  map[string][]byte
 	denials   []denial
 	denyWith  ownerv1.Refusal
+}
+
+type rawAnswer struct {
+	status int
+	body   string
 }
 
 type denial struct {
@@ -147,7 +154,9 @@ func (f *coordinatorFake) ListRequests(_ context.Context, req *ownerv1.OwnerServ
 		next := strconv.Itoa(start + f.pageSize)
 		resp.Next = &next
 	}
-	resp.Requests = slices.Clone(page)
+	for _, r := range page {
+		resp.Requests = append(resp.Requests, ownerv1.ListedAccess(r))
+	}
 	return resp, nil
 }
 
@@ -161,11 +170,11 @@ func (f *coordinatorFake) GetRequest(_ context.Context, req *ownerv1.OwnerServic
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.getAnswer != nil {
-		return &ownerv1.OwnerServiceGetRequestResponse{Request: f.getAnswer}, nil
+		return &ownerv1.OwnerServiceGetRequestResponse{Request: ownerv1.ListedAccess(f.getAnswer)}, nil
 	}
 	for _, listed := range f.listed {
 		if doc, err := agentdoc.DecodeRequest(listed.GetRequest().GetPayload()); err == nil && doc.ID == req.GetId() {
-			return &ownerv1.OwnerServiceGetRequestResponse{Request: listed}, nil
+			return &ownerv1.OwnerServiceGetRequestResponse{Request: ownerv1.ListedAccess(listed)}, nil
 		}
 	}
 	return nil, connect.NewError(connect.CodeNotFound, "")
@@ -346,6 +355,12 @@ func newWorldAt(t *testing.T, threshold uint64) *world {
 	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get(readauth.Header) == "" && r.Header.Get(readauth.CallHeader) == "" {
 			http.Error(w, "no token", http.StatusUnauthorized)
+			return
+		}
+		if raw := co.raw.Load(); raw != nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(raw.status)
+			_, _ = io.WriteString(w, raw.body)
 			return
 		}
 		next.ServeHTTP(w, r)

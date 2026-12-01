@@ -7,3 +7,10 @@ lint:
 breaking:
   use:
     - FILE
+  # PR 1600: the responses of ListRequests and GetRequest now hold a ListedRequest, a oneof of the agent's request and
+  # an owner change (spec/proto.md, "Owner changes"), in place of an AccessRequest. Versions are checkpoints with no
+  # backward compatibility, so devices and coordinator move together. The fork point of the next schema PR already
+  # holds the change, so that PR deletes this block.
+  ignore_only:
+    FIELD_SAME_TYPE:
+      - proto/tilism/access/owner/v1/owner.proto

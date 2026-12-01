@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/approvaljournal"
 	"github.com/tilism-labs/tilism-access/internal/client/changes"
+	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
 	"github.com/tilism-labs/tilism-access/internal/client/jsondoc/jsondoctest"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
@@ -163,8 +165,8 @@ const ciToken = "ci-job-token_0123456789.abcdef" //nolint:gosec // G101: a made-
 
 func TestPendingJSONMatchesTheExamplesOfJSONMd(t *testing.T) {
 	examples := jsondoctest.Examples(t, "`tilism pending --json`")
-	if len(examples) != 2 {
-		t.Fatalf("the pending --json section holds %d json examples, want the full one and the empty one", len(examples))
+	if len(examples) != 3 {
+		t.Fatalf("the pending --json section holds %d json examples, want the full one, the empty one and the removed one of rule 12", len(examples))
 	}
 	tests := []struct {
 		name  string
@@ -200,6 +202,44 @@ func TestPendingJSONMatchesTheExamplesOfJSONMd(t *testing.T) {
 				t.Error("pending --json holds the CI token of a request, which is a secret and no fact of the listing")
 			}
 		})
+	}
+}
+
+func TestPendingEndsAtTheRemovedStopOnlyForAnErrorBodyThatSaysRemoved(t *testing.T) {
+	examples := jsondoctest.Examples(t, "`tilism pending --json`")
+	tests := []struct {
+		name    string
+		answer  rawAnswer
+		removed bool
+	}{
+		{"the service's removed answer", rawAnswer{http.StatusForbidden, `{"code":"permission_denied","message":"Removed"}`}, true},
+		{"a gateway's 403 whose body has no code", rawAnswer{http.StatusForbidden, `{"message":"Removed"}`}, false},
+		{"an unauthenticated refusal", rawAnswer{http.StatusUnauthorized, `{"code":"unauthenticated","message":"bad token"}`}, false},
+	}
+	for _, tc := range tests {
+		for _, form := range forms {
+			t.Run(tc.name+", "+form.name, func(t *testing.T) {
+				w := newWorld(t)
+				w.pending(true)
+				before := w.ownerFiles()
+				w.co.raw.Store(&tc.answer)
+				w.out.Reset()
+				err := (Approver{Admin: w.admin, Verifier: w.verifier, JSON: form.json}).Pending(t.Context())
+				wantOut := ""
+				if tc.removed && form.json {
+					wantOut = examples[2]
+				}
+				if err == nil || (err.Error() == coordinator.ErrRemoved.Error()) != tc.removed || w.out.String() != wantOut {
+					t.Errorf("pending = %v and stdout %q, want an error that is the removed line only for a removal, and stdout %q", err, w.out.String(), wantOut)
+				}
+				if after := w.ownerFiles(); !slices.EqualFunc(before[:], after[:], bytes.Equal) {
+					t.Error("the owner state or the follower's record changed, and a refused read erases and writes nothing")
+				}
+				if out, err := w.pendingNoFollow(reqID); err == nil || out != "" {
+					t.Errorf("pending --no-follow = %v and stdout %q, want an error and nothing printed", err, out)
+				}
+			})
+		}
 	}
 }
 
@@ -463,8 +503,8 @@ func TestPendingNoFollowShowsNothingForAnAnswerThatIsNotThePendingRequestAsked(t
 		{name: "an answer that no agent of the stored head signed", answer: request(t, edSigner(2), func(r *agentdoc.Request) { r.ID = goodID }), notShown: []hiddenDoc{{1, "no-agent"}}},
 	}
 	examples := jsondoctest.Examples(t, "`tilism pending --json`")
-	if len(examples) != 2 {
-		t.Fatalf("the pending --json section holds %d json examples, want the full one and the empty one", len(examples))
+	if len(examples) != 3 {
+		t.Fatalf("the pending --json section holds %d json examples, want the full one, the empty one and the removed one of rule 12", len(examples))
 	}
 	empty := examples[1]
 	for _, tc := range tests {

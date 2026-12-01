@@ -108,7 +108,7 @@ func TestInitOwnerReplaceRecoveryKeysRefusals(t *testing.T) {
 			w.setState(t, func(s *State) { s.Published, s.Head = true, &Head{Version: 1, Hash: "sha256:00", Threshold: 1} })
 		}},
 		{name: "a state that records an account", is: errOtherRecoveryKeys, prepare: func(t *testing.T, w *world) {
-			if err := recordAccount(w.paths.Owner, joinedAccount); err != nil {
+			if err := recordAccount(w.paths.Owner, accountToken{Account: joinedAccount}); err != nil {
 				t.Fatal(err)
 			}
 		}},

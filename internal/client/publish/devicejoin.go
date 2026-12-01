@@ -55,23 +55,35 @@ func (p Publisher) joinDevice(ctx context.Context, in machine.SetupInput, test j
 }
 
 // passDeviceJoin is 1 run of the join from its start. It ends at the document of an end or of a wait, which is
-// [machine.ErrSetupWaiting] unless the join is joined.
+// [machine.ErrSetupWaiting] unless the join is joined, or at an error, which [deviceJoinStart.stop] shows as the document of a
+// stop once the join is recorded.
 func (p Publisher) passDeviceJoin(ctx context.Context, in machine.SetupInput, start deviceJoinStart, test joinTest) error {
+	owner := in.Paths.Owner
+	var key keys.Key
+	if start.ours {
+		var err error
+		if key, err = joinKeyOf(start.state, start.rec); err != nil {
+			return start.stop(owner, key, start.rec, err)
+		}
+	}
 	switch {
 	case start.done:
-		return p.printDoneJoin(start)
+		return p.printDoneJoin(start, key)
 	case start.state.Published:
-		return p.markJoined(in.Paths, start.state, start.rec, start.show)
+		return start.stop(owner, key, start.rec, p.markJoined(in.Paths, start.state, start.rec, start.show))
 	}
 	calls, err := join.NewDeviceCalls(start.token, p.Admin.Now, test.pause)
 	if err != nil {
+		if start.ours {
+			return start.stop(owner, key, start.rec, err)
+		}
 		return err
 	}
 	run := deviceJoinRun{p: p, in: in, start: start, calls: calls, wrote: test.wrote, pause: pause}
 	if test.pause != nil {
 		run.pause = test.pause
 	}
-	return run.join(ctx)
+	return run.join(ctx, key)
 }
 
 type deviceJoinStart struct {
@@ -218,13 +230,9 @@ func joinDone(rec join.DeviceJoinRecord, mode machine.State) bool {
 	return rec.End == endOffChain || (mode == machine.Done && rec.End == endJoined && rec.DoneHash != "")
 }
 
-// printDoneJoin prints the document of start's done join again from the state alone, and runs no signer and calls no
-// service. It is exit 0 for `joined` and exit 3 for `off-chain`.
-func (p Publisher) printDoneJoin(start deviceJoinStart) error {
-	key, err := joinKeyOf(start.state, start.rec.Label)
-	if err != nil {
-		return err
-	}
+// printDoneJoin prints the document of start's done join again from the state alone, and runs no signer and calls no service.
+// It is exit 0 for `joined` and exit 3 for `off-chain`.
+func (p Publisher) printDoneJoin(start deviceJoinStart, key keys.Key) error {
 	if err := start.show(deviceJoinDocOf(key, start.rec, "", start.rec.End), nil); err != nil {
 		return err
 	}

@@ -58,8 +58,8 @@ func TestAFirstRevealThatMissesItsCommitEndsAtRevealRefused(t *testing.T) {
 func TestARerunShowsTheCodeOfTheRecordedRevealOnly(t *testing.T) {
 	w := newJoinWorld(t, false)
 	w.agent.script(func(a *deviceAgent) { a.reveals = []*ownerv1.InviteReveal{revealOf("laptop", sealedNonce["laptop"])} })
-	if err := w.run(t, stopAt("reveal")); !errors.Is(err, errStopped) || w.out.Len() != 0 {
-		t.Fatalf("the run stopped after its reveal = %v and printed %q, want the stop and nothing printed", err, w.out.String())
+	if err := w.run(t, stopAt("reveal")); !errors.Is(err, errStopped) || w.stopID(t) != stopOther || w.doc(t).Code != nil {
+		t.Fatalf("the run stopped after its reveal = %v and printed %q, want the stop %s and no code", err, w.out.String(), stopOther)
 	}
 	w.agent.script(func(a *deviceAgent) {
 		a.reveals = []*ownerv1.InviteReveal{revealOf("phone", sealedNonce["phone"]), revealOf("laptop", sealedNonce["laptop"])}

@@ -440,7 +440,7 @@ func TestWriteCoversRootBlocksAndTheLoginAgent(t *testing.T) {
 func TestEveryBlockLogsInThroughTheHolderAndForwardsNothing(t *testing.T) {
 	f := newFixture(t)
 	f.add("db1", policydoc.Host{Target: "ops@db1.example.test", RootAccount: "rescue"})
-	f.grants = []policydoc.Grant{ownerGrant("rescue", "db1")}
+	f.grants = []policydoc.Grant{ownerGrant("rescue", "db1"), ownerGrant("ops", "db1")}
 	if _, err := f.write(); err != nil {
 		t.Fatal(err)
 	}

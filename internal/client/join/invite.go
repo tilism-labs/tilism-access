@@ -17,6 +17,7 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
+	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/sigdoc"
 	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
@@ -133,7 +134,7 @@ func makePending(rand io.Reader, now time.Time, tenant string, flow agentdoc.Flo
 }
 
 // sealed seals inv to the read keys of head with seal and returns the canonical bytes of the invite with the commits that seal
-// set, which are what an admin key signs, and the seal's bytes. No reveal nonce outlives seal.
+// set, which are what the device signs, and the seal's bytes. No reveal nonce outlives seal.
 func sealed[T any](inv T, head policydoc.Doc, seal func(T, policydoc.Doc) (T, []byte, error), decode func([]byte) (T, error)) (doc, sealBytes []byte, err error) {
 	inv, sealBytes, err = seal(inv, head)
 	if err != nil {
@@ -263,12 +264,35 @@ func factsOf(v agentdoc.VerifiedInvite) inviteFacts {
 	return inviteFacts{tenant: inv.Tenant, inviteID: inv.InviteID, name: inv.Label, expires: inv.Expires}
 }
 
-// verifyInviteOf is the 1 place where a flow picks the namespace that an invite must be signed in.
-func verifyInviteOf(flow agentdoc.Flow) func(context.Context, sigdoc.Verifier, []ssh.PublicKey, string, []byte, []byte) (agentdoc.VerifiedInvite, error) {
+// verifyInviteOf is the 1 place where a flow picks the namespace and the signers of an invite. An agent invite's signers are
+// head's admin keys and a device invite's are its read keys, because a read key signs a device invite with no touch and the
+// device enters the policy only by the publish that the admin keys sign.
+func verifyInviteOf(flow agentdoc.Flow, head policydoc.Doc) (func(context.Context, sigdoc.Verifier, []ssh.PublicKey, string, []byte, []byte) (agentdoc.VerifiedInvite, error), []ssh.PublicKey) {
 	if flow == agentdoc.FlowDeviceInvite {
-		return agentdoc.VerifyDeviceInvite
+		return agentdoc.VerifyDeviceInvite, readKeysOf(head)
 	}
-	return agentdoc.VerifyInvite
+	return agentdoc.VerifyInvite, policydoc.NamespaceKeys(head)
+}
+
+func readKeysOf(head policydoc.Doc) []ssh.PublicKey {
+	var keys []ssh.PublicKey
+	for _, r := range head.ReadKeys.All() {
+		if k, err := names.KeyLine(r.Key); err == nil {
+			keys = append(keys, k)
+		}
+	}
+	return keys
+}
+
+// invitingDevice is the `device` of the read key of head that is signer, the owner device that the approver names before it
+// asks for the code. Keys are compared by encoding, as the verifier trusts them.
+func invitingDevice(head policydoc.Doc, signer ssh.PublicKey) (string, error) {
+	for _, r := range head.ReadKeys.All() {
+		if k, err := names.KeyLine(r.Key); err == nil && bytes.Equal(k.Marshal(), signer.Marshal()) {
+			return r.Device, nil
+		}
+	}
+	return "", errors.New("join: the device invite verified under a read key that the head does not hold")
 }
 
 type joinFacts struct {
@@ -293,11 +317,12 @@ func verifyJoinOf(ctx context.Context, v sigdoc.Verifier, verified agentdoc.Veri
 	return joinFacts{key: key}, err
 }
 
-// Verify checks the invite and join that the coordination service served for w, of the flow that w names, under admins and
-// returns the join the approver may open its seal entry for. Refusals come in order: an invite that fails verification, one
-// that is not w's ([ErrNotThisInvite]), then [ErrExpired], [ErrUnsealed], and a bad or absent join ([ErrBadJoin]).
-func (w Want) Verify(ctx context.Context, v sigdoc.Verifier, admins []ssh.PublicKey, stored *ownerv1.StoredInvite, now time.Time) (*Joined, error) {
-	verified, err := w.VerifyInvite(ctx, v, admins, stored)
+// Verify checks the invite and join served for w, an agent invite under head's admin keys or a device invite under its read
+// keys, and returns the join the approver may open its seal entry for. Refusals come in order: an invite that fails
+// verification, one that is not w's ([ErrNotThisInvite]), then [ErrExpired], [ErrUnsealed], and a bad or absent join
+// ([ErrBadJoin]).
+func (w Want) Verify(ctx context.Context, v sigdoc.Verifier, head policydoc.Doc, stored *ownerv1.StoredInvite, now time.Time) (*Joined, error) {
+	verified, _, err := w.VerifyInvite(ctx, v, head, stored)
 	if err != nil {
 		return nil, err
 	}
@@ -329,29 +354,37 @@ func (w Want) Verify(ctx context.Context, v sigdoc.Verifier, admins []ssh.Public
 	return j, nil
 }
 
-// VerifyInvite is the invite half of [Want.Verify], for a caller that reads an invite before any device has joined it. It
-// returns the invite verified under admins and w.Tenant as w's flow, whose invite_id and name are w's, and refuses as Verify's
-// first steps do.
-func (w Want) VerifyInvite(ctx context.Context, v sigdoc.Verifier, admins []ssh.PublicKey, stored *ownerv1.StoredInvite) (agentdoc.VerifiedInvite, error) {
+// VerifyInvite is the invite half of [Want.Verify], for a caller that reads an invite before any device has joined it, and
+// refuses as Verify's first steps do. For a device invite it also returns the inviting device, the `device` of the read key of
+// head that signed it, and "" for an agent invite.
+func (w Want) VerifyInvite(ctx context.Context, v sigdoc.Verifier, head policydoc.Doc, stored *ownerv1.StoredInvite) (agentdoc.VerifiedInvite, string, error) {
 	flow, name, err := w.flow()
 	if err != nil {
-		return agentdoc.VerifiedInvite{}, err
+		return agentdoc.VerifiedInvite{}, "", err
 	}
-	payload := stored.GetInvite().GetPayload()
+	payload, sig := stored.GetInvite().GetPayload(), stored.GetInvite().GetSig()
 	if w.Doc != nil && !bytes.Equal(payload, w.Doc) {
-		return agentdoc.VerifiedInvite{}, ErrNotThisInvite
+		return agentdoc.VerifiedInvite{}, "", ErrNotThisInvite
 	}
-	verified, err := verifyInviteOf(flow)(ctx, v, admins, w.Tenant, payload, stored.GetInvite().GetSig())
+	verify, signers := verifyInviteOf(flow, head)
+	verified, err := verify(ctx, v, signers, w.Tenant, payload, sig)
 	if err != nil {
-		return agentdoc.VerifiedInvite{}, err
+		return agentdoc.VerifiedInvite{}, "", err
 	}
 	if got := verified.Flow(); got != flow {
-		return agentdoc.VerifiedInvite{}, errOtherFlow(got)
+		return agentdoc.VerifiedInvite{}, "", errOtherFlow(got)
 	}
 	if inv := factsOf(verified); inv.inviteID != w.InviteID || inv.name != name {
-		return agentdoc.VerifiedInvite{}, ErrNotThisInvite
+		return agentdoc.VerifiedInvite{}, "", ErrNotThisInvite
 	}
-	return verified, nil
+	if flow != agentdoc.FlowDeviceInvite {
+		return verified, "", nil
+	}
+	by, err := invitingDevice(head, verified.Signer())
+	if err != nil {
+		return agentdoc.VerifiedInvite{}, "", err
+	}
+	return verified, by, nil
 }
 
 type deviceKeys struct {

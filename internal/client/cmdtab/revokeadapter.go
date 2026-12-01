@@ -91,9 +91,9 @@ func (s *publishSession) docOf(end publish.RemovalEnd, err error) (removalDoc, e
 }
 
 // stopped is err as the stop that it ends the run with, by publish's id ([publish.RemovalStopID]), and an end that prints no
-// document ([endsWithoutDocument]) as it is.
+// document ([publish.LockedOut]) as it is.
 func stopped(err error) error {
-	if err == nil || endsWithoutDocument(err) {
+	if err == nil || publish.LockedOut(err) {
 		return err
 	}
 	return &removalStop{ID: publish.RemovalStopID(err), Err: err}

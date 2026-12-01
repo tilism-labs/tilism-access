@@ -149,6 +149,7 @@ func TestDeviceApproveJSONMatchesTheExamplesOfJSONMd(t *testing.T) {
 	invite := publish.DeviceInvite{
 		ID: "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f", Expires: time.Date(2023, 11, 14, 22, 28, 20, 0, time.UTC),
 		Tenant: "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77", Version: 7,
+		InvitedBy: &publish.Inviter{Device: "laptop", At: time.Date(2023, 11, 14, 22, 13, 20, 0, time.UTC)},
 	}
 	tests := []struct {
 		name   string

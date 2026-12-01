@@ -87,7 +87,7 @@ func TestTheOpenVectorOpensOnEachRecipient(t *testing.T) {
 		device string
 		want   []byte
 	}{{"laptop", nonceOf(0x11)}, {"phone", nonceOf(0x22)}} {
-		nonce, err := OpenInvite(VerifiedInvite{exampleInvite(t)}, sealHead(t, "laptop", "phone"), row.device, sealScalar(t, byte(2+i)), []byte(openVector))
+		nonce, err := OpenInvite(VerifiedInvite{doc: exampleInvite(t)}, sealHead(t, "laptop", "phone"), row.device, sealScalar(t, byte(2+i)), []byte(openVector))
 		if err != nil || !bytes.Equal(nonce, row.want) {
 			t.Errorf("%s: got %x and %v, want the nonce %x", row.device, nonce, err, row.want)
 		}
@@ -116,7 +116,7 @@ func TestSealInviteCommitsToEachNonceItSealsInTheOrderOfTheSeal(t *testing.T) {
 		if signed.Commits.At(i).Device != device || s.Recipients.At(i).Device != device {
 			t.Errorf("entry %d is for %s in the commits and %s in the seal, want %s in both", i, signed.Commits.At(i).Device, s.Recipients.At(i).Device, device)
 		}
-		nonce, err := OpenInvite(VerifiedInvite{signed}, head, device, sealScalar(t, byte(2+i)), raw)
+		nonce, err := OpenInvite(VerifiedInvite{doc: signed}, head, device, sealScalar(t, byte(2+i)), raw)
 		if err != nil {
 			t.Fatalf("%s: %v", device, err)
 		}
@@ -220,7 +220,7 @@ func TestSealAndOpenRefuse(t *testing.T) {
 			if row.after != nil {
 				row.after(t, &f)
 			}
-			nonce, err := OpenInvite(VerifiedInvite{f.inv}, f.head, f.device, f.key, f.raw)
+			nonce, err := OpenInvite(VerifiedInvite{doc: f.inv}, f.head, f.device, f.key, f.raw)
 			if !errors.Is(err, row.want) {
 				t.Fatalf("OpenInvite: got %v, want %v", err, row.want)
 			}
@@ -277,14 +277,14 @@ func TestOpenInviteWithHoldsACallersOpenToEveryOtherStep(t *testing.T) {
 			if row.nilOpen {
 				open = nil
 			}
-			nonce, err := OpenInviteWith(VerifiedInvite{f.inv}, f.head, f.device, pub, open, f.raw)
+			nonce, err := OpenInviteWith(VerifiedInvite{doc: f.inv}, f.head, f.device, pub, open, f.raw)
 			if !errors.Is(err, row.want) || called != row.called {
 				t.Fatalf("got %v with the callback called %t, want %v with it called %t", err, called, row.want, row.called)
 			}
 			if err != nil {
 				return
 			}
-			want, err := OpenInvite(VerifiedInvite{f.inv}, f.head, f.device, key, f.raw)
+			want, err := OpenInvite(VerifiedInvite{doc: f.inv}, f.head, f.device, key, f.raw)
 			if err != nil || !bytes.Equal(nonce, want) {
 				t.Errorf("got the nonce %x, and OpenInvite gives %x and %v", nonce, want, err)
 			}

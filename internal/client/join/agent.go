@@ -315,7 +315,7 @@ func (s *sender) joinInvite(ctx context.Context, entry *commonv1.Entry) (*agentv
 
 // ErrServedDeviceInvite is an invite that [DeviceToken.ServedInvite] refuses: bytes that are not the token's
 // INVITE_HASH, over the cap, or of another tenant or invite. It wraps that refusal.
-var ErrServedDeviceInvite = errors.New("the coordination service served another invite than the one that this device token names, so nothing was joined. The coordination service is at fault: run the join again later, or make a new device invite on the inviting device")
+var ErrServedDeviceInvite = errors.New("the coordination service served another invite than the one that this device token names, so nothing was joined. The coordination service is at fault, and running the join again reads the same invite: make a new device invite on the inviting device")
 
 // DeviceCalls is the new device's calls to the AgentService under its device token's invite key, with the agent's retries
 // and bounds, and its wait ([DeviceCalls.Wait]). It never signs or makes a join, which the caller records first so that

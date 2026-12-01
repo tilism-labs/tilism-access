@@ -226,7 +226,7 @@ func TestWantVerifyRefusesAJoinItMustNotTrust(t *testing.T) {
 			if r.want != nil {
 				want = *r.want
 			}
-			joined, err := want.Verify(t.Context(), v, []ssh.PublicKey{admin.PublicKey()}, r.stored, r.at)
+			joined, err := want.Verify(t.Context(), v, h.Doc(), r.stored, r.at)
 			if !errors.Is(err, row.want) || (row.want == nil) != (joined != nil) {
 				t.Fatalf("got %v and %v, want %v", joined, err, row.want)
 			}

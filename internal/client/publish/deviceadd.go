@@ -73,6 +73,13 @@ type DeviceInvite struct {
 	Tenant      string
 	Version     uint64
 	AnchorCheck string
+	InvitedBy   *Inviter
+}
+
+// Inviter is the owner device that made a device invite: the `device` of the read key that signed it, and the invite's ts.
+type Inviter struct {
+	Device string
+	At     time.Time
 }
 
 // DeviceResult is where a run of `device add` stopped, which cmdtab prints as the document. Exactly 1 of Waiting and End is set,
@@ -171,7 +178,7 @@ func (p Publisher) addDevice(ctx context.Context, args DeviceArgs, out tokenOut)
 // can't repair, because the token leaves with the process, takes the token only once the invite is sent ([tokenOut.sent]).
 type tokenOut interface {
 	// ready refuses, before anything is signed, a place that can't take the token, because a refusal after the signature
-	// would have spent a touch.
+	// would leave a signed invite that no one can use.
 	ready() error
 	// put takes the token at FILE's place, and its errors hold no byte of the token.
 	put(token join.DeviceToken) error
@@ -385,12 +392,16 @@ func (r *deviceRun) makeInvite(ctx context.Context, paths localstate.Paths, s *k
 		return err
 	}
 	defer token.Forget()
-	signed, err := r.p.signInvite(ctx, *s, agentdoc.NamespaceDeviceInvite, pending.Document(), "")
+	by, err := s.InviteDevice(a.head.Doc())
 	if err != nil {
 		return err
 	}
+	sig, err := a.readKey.SignDeviceInvite(pending.Document())
+	if err != nil {
+		return fmt.Errorf("signing the invite: %w", err)
+	}
 	version, hash := token.Anchor()
-	rec := join.AddRecord{Label: r.args.Label, File: r.args.File, Invite: signed.GetPayload(), Sig: signed.GetSig(), Seal: pending.Seal(), HeadVersion: version, HeadHash: hash}
+	rec := join.AddRecord{Label: r.args.Label, File: r.args.File, Invite: pending.Document(), Sig: sig, Seal: pending.Seal(), HeadVersion: version, HeadHash: hash, InvitedBy: by}
 	if err := store.WriteAdd(rec); err != nil {
 		return err
 	}
@@ -419,8 +430,8 @@ func (r *deviceRun) refuseOpenInvite(ctx context.Context) error {
 	return nil
 }
 
-// refuseExistingFile is the refusal of a FILE that exists, a link included, whether or not it leads anywhere. It is decided before
-// the signature, because FILE is created exclusively after it and a refusal then would have spent a touch.
+// refuseExistingFile refuses a FILE that exists, a link included, whether or not it leads anywhere. It is decided before the
+// signature, because FILE is created exclusively after it and a refusal then would leave a signed invite that no one can use.
 func refuseExistingFile(path string) error {
 	switch _, err := os.Lstat(path); {
 	case err == nil:

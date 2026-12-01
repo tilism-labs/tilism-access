@@ -112,7 +112,7 @@ func TestVerifyInviteAndVerifyJoinRefuseAPayloadOverTheirCapBeforeAskingTheVerif
 	if !errors.Is(err, bundle.ErrLimit) {
 		t.Errorf("an invite: got %v, want %v", err, bundle.ErrLimit)
 	}
-	_, err = VerifyJoin(t.Context(), refuseAll{t}, VerifiedInvite{baseInvite(t)}, make([]byte, MaxJoin+1), [][]byte{[]byte("sig")})
+	_, err = VerifyJoin(t.Context(), refuseAll{t}, VerifiedInvite{doc: baseInvite(t)}, make([]byte, MaxJoin+1), [][]byte{[]byte("sig")})
 	if !errors.Is(err, bundle.ErrLimit) {
 		t.Errorf("a join: got %v, want %v", err, bundle.ErrLimit)
 	}

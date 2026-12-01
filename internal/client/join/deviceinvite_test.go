@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ecdh"
+	"crypto/rand"
 	"encoding/base64"
 	"errors"
 	"strings"
@@ -79,20 +80,18 @@ type deviceRun struct {
 	p      *Pending
 	stored *ownerv1.StoredInvite
 	device newDevice
-	admins []ssh.PublicKey
+	head   policydoc.Doc
 }
 
-func newDeviceRun(t testing.TB, h policydoc.Parsed, admin ssh.Signer) deviceRun {
+func newDeviceRun(t testing.TB, h policydoc.Parsed) deviceRun {
 	t.Helper()
 	p, d := newDevicePending(t, h, 1), newDeviceOf(t)
-	return deviceRun{
-		p: p, stored: storedInvite(t, p, admin, d.joinEntry(t, edSigner(t, 1), p.inviteID)), device: d, admins: []ssh.PublicKey{admin.PublicKey()},
-	}
+	return deviceRun{p: p, stored: storedInvite(t, p, macReadKey(t), d.joinEntry(t, edSigner(t, 1), p.inviteID)), device: d, head: h.Doc()}
 }
 
 func (r deviceRun) verify(t testing.TB, v sigdoc.Verifier, w Want) (*Joined, error) {
 	t.Helper()
-	return w.Verify(t.Context(), v, r.admins, r.stored, frozen.Add(time.Minute))
+	return w.Verify(t.Context(), v, r.head, r.stored, frozen.Add(time.Minute))
 }
 
 type failVerifier struct{ t *testing.T }
@@ -105,7 +104,7 @@ func (f failVerifier) VerifyAll(context.Context, []ssh.PublicKey, string, []byte
 func TestVerifyRefusesAWantWithBothOrNeitherName(t *testing.T) {
 	v := newVerifier(t)
 	admin := edSigner(t, 3)
-	run := newDeviceRun(t, headOf(t, v, admin, tenantID), admin)
+	run := newDeviceRun(t, headOf(t, v, admin, tenantID))
 	for _, row := range []struct {
 		name string
 		edit func(*Want)
@@ -116,7 +115,7 @@ func TestVerifyRefusesAWantWithBothOrNeitherName(t *testing.T) {
 		t.Run(row.name, func(t *testing.T) {
 			w := run.p.Want()
 			row.edit(&w)
-			joined, err := w.Verify(t.Context(), failVerifier{t}, run.admins, run.stored, frozen)
+			joined, err := w.Verify(t.Context(), failVerifier{t}, run.head, run.stored, frozen)
 			if !errors.Is(err, errWantNames) || joined != nil {
 				t.Errorf("got a join %v and the error %v, want no join and %v", joined != nil, err, errWantNames)
 			}
@@ -133,18 +132,19 @@ func TestVerifyRefusesTheOtherFlowsInvite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	device := newDeviceRun(t, h, admin)
-	agentStored := storedInvite(t, agentRun, admin, joinEntry(t, mustToken(t, agentRun), edSigner(t, 9)))
+	device := newDeviceRun(t, h)
+	agentByReadKey := storedInvite(t, agentRun, macReadKey(t), joinEntry(t, mustToken(t, agentRun), edSigner(t, 9)))
+	deviceByAdmin := storedInvite(t, device.p, admin, device.stored.GetJoin())
 	for _, row := range []struct {
 		name   string
 		stored *ownerv1.StoredInvite
 		want   Want
 	}{
-		{"an agent invite for a Want with a label", agentStored, Want{Tenant: tenantID, InviteID: agentRun.inviteID, Label: deviceLabel}},
-		{"a device invite for a Want with an agent", device.stored, Want{Tenant: tenantID, InviteID: device.p.inviteID, Agent: deviceLabel}},
+		{"an agent invite for a Want with a label", agentByReadKey, Want{Tenant: tenantID, InviteID: agentRun.inviteID, Label: deviceLabel}},
+		{"a device invite for a Want with an agent", deviceByAdmin, Want{Tenant: tenantID, InviteID: device.p.inviteID, Agent: deviceLabel}},
 	} {
 		t.Run(row.name, func(t *testing.T) {
-			joined, err := row.want.Verify(t.Context(), v, device.admins, row.stored, frozen.Add(time.Minute))
+			joined, err := row.want.Verify(t.Context(), v, device.head, row.stored, frozen.Add(time.Minute))
 			if !errors.Is(err, sshsig.ErrNamespace) || joined != nil {
 				t.Errorf("got a join %v and the error %v, want no join and %v", joined != nil, err, sshsig.ErrNamespace)
 			}
@@ -161,10 +161,47 @@ func mustToken(t testing.TB, p *Pending) Token {
 	return tok
 }
 
+func TestAnInviteVerifiesOnlyUnderTheKeysOfItsFlow(t *testing.T) {
+	v := newVerifier(t)
+	admin := edSigner(t, 3)
+	phoneRead := edSigner(t, 0x54)
+	h := headWith(t, v, admin, tenantID, readKeyOf(t, macReadKey(t), "mac"), readKeyOf(t, phoneRead, "phone"))
+	device, agent := newDevicePending(t, h, 1), newPending(t, h, 1)
+	for _, row := range []struct {
+		name   string
+		p      *Pending
+		signer ssh.Signer
+		want   error
+		by     string
+	}{
+		{"a device invite by the 1st read key of the head", device, macReadKey(t), nil, "mac"},
+		{"a device invite by the 2nd read key of the head", device, phoneRead, nil, "phone"},
+		{"a device invite by an admin key of the head", device, admin, sshsig.ErrUntrustedKey, ""},
+		{"a device invite by a read key outside the head", device, edSigner(t, 0x53), sshsig.ErrUntrustedKey, ""},
+		{"an agent invite by a read key of the head", agent, macReadKey(t), sshsig.ErrUntrustedKey, ""},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			_, by, err := row.p.Want().VerifyInvite(t.Context(), v, h.Doc(), storedInvite(t, row.p, row.signer, nil))
+			if !errors.Is(err, row.want) || by != row.by {
+				t.Errorf("got the inviting device %q and %v, want %q and %v", by, err, row.by, row.want)
+			}
+		})
+	}
+}
+
+func readKeyOf(t testing.TB, signer ssh.Signer, device string) policydoc.ReadKey {
+	t.Helper()
+	seal, err := ecdh.P256().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return policydoc.ReadKey{Key: keyLine(signer.PublicKey()), Device: device, SealKey: base64.StdEncoding.EncodeToString(seal.PublicKey().Bytes())}
+}
+
 func TestVerifyRefusesADeviceInviteOfAnotherLabelOrID(t *testing.T) {
 	v := newVerifier(t)
 	admin := edSigner(t, 3)
-	run := newDeviceRun(t, headOf(t, v, admin, tenantID), admin)
+	run := newDeviceRun(t, headOf(t, v, admin, tenantID))
 	for _, row := range []struct {
 		name string
 		edit func(*Want)
@@ -194,18 +231,19 @@ const (
 func workedDeviceJoined(t *testing.T) *Joined {
 	t.Helper()
 	v := newVerifier(t)
-	admin := edSigner(t, 3)
-	sig, err := sshsig.Sign(admin, agentdoc.NamespaceDeviceInvite, []byte(workedDeviceInvite))
+	laptopRead := edSigner(t, 3)
+	sig, err := sshsig.Sign(laptopRead, agentdoc.NamespaceDeviceInvite, []byte(workedDeviceInvite))
 	if err != nil {
 		t.Fatal(err)
 	}
+	head := policydoc.Doc{ReadKeys: policydoc.NewList(policydoc.ReadKey{Key: keyLine(laptopRead.PublicKey()), Device: "laptop"})}
 	stored := &ownerv1.StoredInvite{
 		Invite: &commonv1.Signed{Payload: []byte(workedDeviceInvite), Sig: sig},
 		Join:   signedJoin(t, []byte(workedDeviceJoin), edSigner(t, 1), edSigner(t, 6)),
 		Seal:   []byte("a seal, which Verify needs only to be served"),
 	}
 	want := Want{Tenant: tenantID, InviteID: strings.Repeat("3f", 16), Label: deviceLabel}
-	joined, err := want.Verify(t.Context(), v, []ssh.PublicKey{admin.PublicKey()}, stored, frozen.Add(time.Minute))
+	joined, err := want.Verify(t.Context(), v, head, stored, frozen.Add(time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,7 +274,7 @@ func TestADeviceMatchCarriesTheVerifiedJoinsKeys(t *testing.T) {
 	v := newVerifier(t)
 	admin := edSigner(t, 3)
 	h := headOf(t, v, admin, tenantID)
-	run := newDeviceRun(t, h, admin)
+	run := newDeviceRun(t, h)
 	tok, err := run.p.DeviceToken(testAccount)
 	if err != nil {
 		t.Fatal(err)
@@ -300,14 +338,14 @@ func TestExpectRefusesTheOtherFlowsJoin(t *testing.T) {
 	v := newVerifier(t)
 	admin := edSigner(t, 3)
 	h := headOf(t, v, admin, tenantID)
-	device := newDeviceRun(t, h, admin)
+	device := newDeviceRun(t, h)
 	deviceJoined, err := device.verify(t, v, device.p.Want())
 	if err != nil {
 		t.Fatal(err)
 	}
 	agent := newPending(t, h, 1)
 	agentStored := storedInvite(t, agent, admin, joinEntry(t, mustToken(t, agent), edSigner(t, 9)))
-	agentJoined, err := agent.Want().Verify(t.Context(), v, device.admins, agentStored, frozen.Add(time.Minute))
+	agentJoined, err := agent.Want().Verify(t.Context(), v, device.head, agentStored, frozen.Add(time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -330,13 +368,13 @@ func TestADeviceInviteEndsAtItsExpiresInVerifyAndMatch(t *testing.T) {
 	v := newVerifier(t)
 	admin := edSigner(t, 3)
 	h := headOf(t, v, admin, tenantID)
-	run := newDeviceRun(t, h, admin)
+	run := newDeviceRun(t, h)
 	for _, row := range []struct {
 		name string
 		do   func() error
 	}{
 		{"Verify at expires", func() error {
-			_, err := run.p.Want().Verify(t.Context(), v, run.admins, run.stored, run.p.Expires())
+			_, err := run.p.Want().Verify(t.Context(), v, run.head, run.stored, run.p.Expires())
 			return err
 		}},
 		{"Match at expires", func() error {

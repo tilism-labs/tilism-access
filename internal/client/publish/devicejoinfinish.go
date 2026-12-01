@@ -75,16 +75,16 @@ func (r deviceJoinRun) joined(ctx context.Context, key keys.Key, rec join.Device
 		sign := func() error {
 			sig, err := keys.SignKeyListBy(r.start.admin, key, list)
 			if err != nil {
-				return fmt.Errorf("the admin key did not sign the key list, so it was not sent: %w", err)
+				return causedBy(stopSigner, fmt.Errorf("the admin key did not sign the key list, so it was not sent: %w", err))
 			}
 			rec.KeyListSig = sig
-			return join.WriteDeviceJoin(r.in.Paths.Owner, rec)
+			return writeRecord(r.in.Paths.Owner, rec)
 		}
 		if err := r.steps(step{"keylist_sig", sign}); err != nil {
 			return err
 		}
 	}
-	s, err := keys.Load(r.in.Paths.Owner)
+	s, err := loadState(r.in.Paths.Owner)
 	if err != nil {
 		return err
 	}
@@ -93,6 +93,11 @@ func (r deviceJoinRun) joined(ctx context.Context, key keys.Key, rec join.Device
 	}
 	send := func() error { return r.sendKeyList(ctx, &s, key, walk, w, list, rec.KeyListSig) }
 	if err := r.steps(step{"keylist", send}); err != nil {
+		// A key list that the service refuses for good is refused again by every rerun, so it ends the join.
+		var final *refusedForGood
+		if errors.As(err, &final) {
+			return r.ended(key, rec, endRefused, err)
+		}
 		return err
 	}
 	return r.p.markJoined(r.in.Paths, s, rec, r.start.show)
@@ -147,6 +152,10 @@ func (r deviceJoinRun) sendKeyList(ctx context.Context, s *keys.State, key keys.
 	quiet := r.p
 	quiet.Admin.Out = io.Discard
 	_, err = quiet.sendPolicy(ctx, walk.service, r.in.Paths, s, "", pub, pl)
+	var failed *uploadFailed
+	if errors.As(err, &failed) {
+		return serviceStop(ctx, err)
+	}
 	return err
 }
 
@@ -156,15 +165,15 @@ func (p Publisher) markJoined(paths localstate.Paths, s keys.State, rec join.Dev
 	if s.Head == nil {
 		return errors.New("the owner state says that a policy is published and records no head, so it is no state that this form wrote. Move it away, or use another state directory (tilism --state DIR)")
 	}
-	key, err := joinKeyOf(s, rec.Label)
+	key, err := joinKeyOf(s, rec)
 	if err != nil {
 		return err
 	}
 	if err := machine.SetState(paths.Mode, machine.Owner, machine.Done); err != nil {
-		return err
+		return causedBy(stopState, err)
 	}
 	rec.End, rec.DoneVersion, rec.DoneHash = endJoined, s.Head.Version, s.Head.Hash
-	if err := join.WriteDeviceJoin(paths.Owner, rec); err != nil {
+	if err := writeRecord(paths.Owner, rec); err != nil {
 		return err
 	}
 	return show(deviceJoinDocOf(key, rec, "", endJoined), nil)

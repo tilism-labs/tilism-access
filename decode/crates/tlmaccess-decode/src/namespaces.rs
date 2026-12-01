@@ -51,7 +51,9 @@ const fn entry(
 /// before then. `tlmaccess-device-join` is the admin key's, because a new device's admin key signs its join beside the
 /// invite key, whose secret `tilism` holds from the device token (pairing.md). `tlmaccess-console` is the admin key's
 /// alone, because a read key signs with no prompt and signin.md forbids it there. `tlmaccess-read` and `tlmaccess-call`
-/// are signed by any key the policy trusts (readauth.md), and the read key signs the agent revocation (revocation.md).
+/// are signed by any key the policy trusts (readauth.md), and the read key signs the agent revocation (revocation.md)
+/// and the device invite, which adds no device until the owner types its code and the admin keys sign the publish that
+/// adds it (pairing.md, "The device invite object").
 static TABLE: &[Entry] = &[
     entry(grants::NAMESPACE, ADMIN, Some(grants::describe)),
     entry(grants::DELEGATED_NAMESPACE, NOBODY, None),
@@ -79,7 +81,7 @@ static TABLE: &[Entry] = &[
     entry("tlmaccess-join-request", NOBODY, None),
     entry(
         device_invite::NAMESPACE,
-        ADMIN,
+        READ,
         Some(device_invite::describe),
     ),
     entry(device_join::NAMESPACE, ADMIN, Some(device_join::describe)),

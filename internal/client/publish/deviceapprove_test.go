@@ -22,6 +22,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/join"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
 	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
@@ -70,7 +71,7 @@ func (w *inviteWorld) holdDeviceInvite(t *testing.T, head policydoc.Parsed, read
 		t.Fatal(err)
 	}
 	stored := &ownerv1.StoredInvite{
-		Invite: &commonv1.Signed{Payload: p.Document(), Sig: sign(w.phone, agentdoc.NamespaceDeviceInvite, p.Document())},
+		Invite: &commonv1.Signed{Payload: p.Document(), Sig: sign(w.read, agentdoc.NamespaceDeviceInvite, p.Document())},
 		Join: &commonv1.Entry{Object: joinDoc, Sigs: [][]byte{
 			sign(inviteKey, agentdoc.NamespaceDeviceJoin, joinDoc), sign(deviceKey, agentdoc.NamespaceDeviceJoin, joinDoc),
 		}},
@@ -271,6 +272,9 @@ func appSealedWorld(t *testing.T) *world {
 	w.helper.set(t, signertest.SealKeyEnv, signertest.SealKeySetting(key))
 	if _, err := w.publisher().PublishApp(w.context(t), ""); err != nil {
 		t.Fatalf("the first publish: %v\n%s", err, w.out)
+	}
+	if w.read, err = ssh.NewSignerFromKey(signertest.OtherPrivateKey()); err != nil {
+		t.Fatal(err)
 	}
 	return w
 }
@@ -520,6 +524,40 @@ func TestDeviceApproveWithAnEndedIDPrintsItsEnd(t *testing.T) {
 	res, err := w.approveDevice(t, d.id, nil)
 	if err != nil || res.End != DeviceEndExpired || res.Invite.ID != d.id {
 		t.Errorf("the run with the ID returned %+v, %v, want the end %q of %s", res, err, DeviceEndExpired, d.id)
+	}
+}
+
+func TestDeviceApproveNamesTheDeviceThatMadeTheInviteAndWhen(t *testing.T) {
+	t.Parallel()
+	w := newInviteWorld(t)
+	head := w.followed(t)
+	d := w.holdDeviceInvite(t, head, "", "")
+	w.inv.reopen(t, d.id)
+	var maker string
+	for _, k := range head.Doc().ReadKeys.All() {
+		if names.SameKey(k.Key, lineOf(w.read.PublicKey())) {
+			maker = k.Device
+		}
+	}
+	inv, err := agentdoc.DecodeDeviceInvite(d.doc)
+	if err != nil || maker == "" {
+		t.Fatalf("the invite decodes with %v and its read key's device is %q, want an invite and a device", err, maker)
+	}
+	want := Inviter{Device: maker, At: time.Unix(int64(inv.TS), 0)} //nolint:gosec // G115: DecodeDeviceInvite holds ts to 2^53-1
+	res, err := w.approveDevice(t, "", nil)
+	if err != nil || res.Invite.InvitedBy == nil || *res.Invite.InvitedBy != want {
+		t.Fatalf("the run returned %+v, %v, want an invite made by %+v", res, err, want)
+	}
+	if rec, found := w.approveRecord(t, deviceLabel, d.id); !found || rec.InvitedBy != maker {
+		t.Errorf("the record names the inviting device %q, want %q", rec.InvitedBy, maker)
+	}
+	var said bytes.Buffer
+	saidCode(&said, res)
+	if got := said.String(); !strings.Contains(got, "Your device "+maker+" made this invite at "+hhmm(want.At)) || !strings.HasSuffix(got, "Type the pairing code that the new device shows: ") {
+		t.Errorf("the terminal says %q, want the inviting device and the time before the question", got)
+	}
+	if got, revoke := said.String(), "tilism key revoke "+maker; !strings.Contains(got, revoke) {
+		t.Errorf("the terminal says %q, want the way to remove the inviting device's key, %q", got, revoke)
 	}
 }
 

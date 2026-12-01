@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"golang.org/x/crypto/ssh"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
 	"github.com/tilism-labs/tilism-access/pkg/auditlog"
+	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
 	"github.com/tilism-labs/tilism-access/pkg/readauth"
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
@@ -104,6 +106,10 @@ const (
 	hostJoinHandleChars = 4
 	maxHostJoinOffer    = 8 << 10
 	maxHostJoinAnswer   = 80 << 10
+
+	// ownerChangeIDPrefix starts the id of an owner change, which tells it from the id of an agent's request.
+	ownerChangeIDPrefix = "o-"
+	maxOwnerChangeOn    = 16
 )
 
 // EventLen is an upper bound on the JSON encoding of e, which the coordinator pages ListActivity by and a client refuses
@@ -532,12 +538,17 @@ func (x *OwnerServiceListRequestsRequest) Validate() error {
 }
 
 func (x *OwnerServiceListRequestsResponse) Validate() error {
-	return CheckRequestPage(x.GetRequests(), x.Next)
+	return checkRequestPage(x.GetRequests(), x.Next)
 }
 
-func (x *OwnerServiceGetRequestRequest) Validate() error { return CheckID(x.GetId()) }
+func (x *OwnerServiceGetRequestRequest) Validate() error { return checkRequestRef(x.GetId()) }
 
-func (x *OwnerServiceGetRequestResponse) Validate() error { return x.GetRequest().Validate() }
+func (x *OwnerServiceGetRequestResponse) Validate() error {
+	if err := x.GetRequest().Validate(); err != nil {
+		return fmt.Errorf("request: %w", err)
+	}
+	return nil
+}
 
 func (x *ApproveRequestRequest) Validate() error {
 	if err := CheckID(x.GetId()); err != nil {
@@ -549,11 +560,14 @@ func (x *ApproveRequestRequest) Validate() error {
 func (x *ApproveRequestResponse) Validate() error { return CheckVerdict(x.GetVerdict(), x.Refusal) }
 
 func (x *DenyRequestRequest) Validate() error {
-	if err := CheckID(x.GetId()); err != nil {
+	if err := checkRequestRef(x.GetId()); err != nil {
 		return err
 	}
 	if x.Note == nil {
 		return nil
+	}
+	if isOwnerChangeID(x.GetId()) {
+		return errors.New("note is set with the id of an owner change")
 	}
 	return checkNote("note", x.GetNote())
 }
@@ -873,6 +887,189 @@ func (x *AccessRequest) Validate() error {
 		if approved {
 			return errors.New("cert is set exactly when the state is APPROVED")
 		}
+	}
+	return nil
+}
+
+func (x *ListedRequest) Validate() error {
+	switch x.GetKind().(type) {
+	case *ListedRequest_Access:
+		if err := x.GetAccess().Validate(); err != nil {
+			return fmt.Errorf("access: %w", err)
+		}
+	case *ListedRequest_OwnerChange:
+		if err := x.GetOwnerChange().Validate(); err != nil {
+			return fmt.Errorf("owner_change: %w", err)
+		}
+	default:
+		return errors.New("kind is not set")
+	}
+	return nil
+}
+
+type changeField uint8
+
+const (
+	changeAgent changeField = 1 << iota
+	changeAs
+	changeOn
+	changeTTL
+	changeCaHost
+)
+
+var changeFieldNames = [...]string{"agent", "as", "on", "ttl_s", "ca_host"}
+
+func (f changeField) String() string {
+	var named []string
+	for i, name := range changeFieldNames {
+		if f&(1<<i) != 0 {
+			named = append(named, name)
+		}
+	}
+	return strings.Join(named, ", ")
+}
+
+// changeShape is the fields that an owner change of 1 action must carry and those that it may. A field in neither is
+// refused.
+type changeShape struct{ required, optional changeField }
+
+// changeShapes is the 1 owner of which fields each action carries. [CheckEnum] refuses an action that the proto does not
+// name, and [OwnerChange.checkFieldsOfAction] refuses one that the proto names and this map lacks.
+var changeShapes = map[OwnerChangeAction]changeShape{
+	OwnerChangeAction_OWNER_CHANGE_ACTION_AGENT_REMOVE: {required: changeAgent},
+	OwnerChangeAction_OWNER_CHANGE_ACTION_ACCESS_GIVE:  {required: changeAgent | changeAs | changeOn, optional: changeTTL},
+	OwnerChangeAction_OWNER_CHANGE_ACTION_ACCESS_TAKE:  {required: changeAgent | changeAs | changeOn},
+	OwnerChangeAction_OWNER_CHANGE_ACTION_CA_SERVER:    {required: changeCaHost},
+}
+
+// Validate refuses an id that is not "o-" and 32 lowercase hex characters, a bad ts, an unspecified or unknown state or
+// action, and a field that its action does not carry or a missing one that it does, then holds each field to its grammar.
+// It checks no field against a policy document, which is the owner device's step.
+func (x *OwnerChange) Validate() error {
+	if x == nil {
+		return errors.New("owner change is missing")
+	}
+	if !isOwnerChangeID(x.GetId()) {
+		return errors.New("id is not \"o-\" and 32 lowercase hex characters")
+	}
+	if err := CheckTime("ts", x.GetTs()); err != nil {
+		return err
+	}
+	if err := CheckEnum("state", int32(x.GetState()), RequestState_name); err != nil {
+		return err
+	}
+	if err := CheckEnum("action", int32(x.GetAction()), OwnerChangeAction_name); err != nil {
+		return err
+	}
+	if err := x.checkFieldsOfAction(); err != nil {
+		return err
+	}
+	if err := x.checkFields(); err != nil {
+		return err
+	}
+	if err := checkFingerprint(x.GetSessionKey()); err != nil {
+		return fmt.Errorf("session_key: %w", err)
+	}
+	return nil
+}
+
+func (x *OwnerChange) present() changeField {
+	var set changeField
+	for _, f := range []struct {
+		field changeField
+		is    bool
+	}{
+		{changeAgent, x.Agent != nil},
+		{changeAs, x.As != nil},
+		{changeOn, len(x.GetOn()) > 0},
+		{changeTTL, x.TtlS != nil},
+		{changeCaHost, x.CaHost != nil},
+	} {
+		if f.is {
+			set |= f.field
+		}
+	}
+	return set
+}
+
+func (x *OwnerChange) checkFieldsOfAction() error {
+	shape, ok := changeShapes[x.GetAction()]
+	if !ok {
+		return fmt.Errorf("action %s has no fields to check", x.GetAction())
+	}
+	set := x.present()
+	if extra := set &^ (shape.required | shape.optional); extra != 0 {
+		return fmt.Errorf("%s set, which %s does not carry", extra, x.GetAction())
+	}
+	if missing := shape.required &^ set; missing != 0 {
+		return fmt.Errorf("%s missing, which %s carries", missing, x.GetAction())
+	}
+	return nil
+}
+
+func (x *OwnerChange) checkFields() error {
+	if x.Agent != nil && !policydoc.ValidAgentName(x.GetAgent()) {
+		return errors.New("agent is not the name of an agent")
+	}
+	if x.As != nil && !names.ValidAccount(x.GetAs()) {
+		return errors.New("as is not an account name")
+	}
+	if len(x.GetOn()) > 0 {
+		if err := checkOwnerChangeOn(x.GetOn()); err != nil {
+			return err
+		}
+	}
+	if x.TtlS != nil && !policydoc.ValidRoutineTTL(uint64(x.GetTtlS())) {
+		return fmt.Errorf("ttl_s %d is outside %d to %d", x.GetTtlS(), policydoc.MinTTL, policydoc.MaxTTL)
+	}
+	if x.CaHost != nil {
+		if err := x.GetCaHost().Validate(); err != nil {
+			return fmt.Errorf("ca_host: %w", err)
+		}
+	}
+	return nil
+}
+
+func checkOwnerChangeOn(on []string) error {
+	if err := CheckCount("on entries", len(on), maxOwnerChangeOn); err != nil {
+		return err
+	}
+	seen := make(map[string]bool, len(on))
+	for i, entry := range on {
+		switch {
+		case !policydoc.ValidOn(entry):
+			return fmt.Errorf("on %d is not \"*\", the name of a host or \"tag:\" and a tag", i)
+		case seen[entry]:
+			return fmt.Errorf("on %d repeats an earlier entry", i)
+		}
+		seen[entry] = true
+	}
+	return nil
+}
+
+func (x *OwnerChangeCaHost) Validate() error {
+	if err := checkHost(x.GetName()); err != nil {
+		return fmt.Errorf("name: %w", err)
+	}
+	if err := checkKey(x.GetRelayKey(), false); err != nil {
+		return fmt.Errorf("relay_key: %w", err)
+	}
+	return nil
+}
+
+func isOwnerChangeID(id string) bool {
+	hex, ok := strings.CutPrefix(id, ownerChangeIDPrefix)
+	return ok && names.ValidHex16(hex)
+}
+
+// checkRequestRef refuses an id that is neither the 32 lowercase hex characters of an agent's request nor the id of an owner
+// change. ApproveRequest takes [CheckID] alone, because it approves no owner change.
+func checkRequestRef(id string) error {
+	if isOwnerChangeID(id) {
+		return nil
+	}
+	if err := CheckID(id); err != nil {
+		return fmt.Errorf("%w, or \"o-\" and 32 of them", err)
 	}
 	return nil
 }
@@ -1242,6 +1439,10 @@ func checkPage(after *string, limit, max uint32) error {
 // CheckRequestPage refuses more than [MaxPage] requests, a request that [AccessRequest.Validate] refuses, and a
 // malformed cursor. An empty page is legal, because the last page may be.
 func CheckRequestPage(requests []*AccessRequest, next *string) error {
+	return checkRequestPage(requests, next)
+}
+
+func checkRequestPage[R interface{ Validate() error }](requests []R, next *string) error {
 	if n := len(requests); n > MaxPage {
 		return fmt.Errorf("%d requests, over the %d limit", n, MaxPage)
 	}

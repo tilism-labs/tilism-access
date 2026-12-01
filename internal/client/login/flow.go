@@ -41,23 +41,26 @@ func (l Login) Run(ctx context.Context) error {
 			return err
 		}
 		until := Until(cert).Local().Format("15:04")
-		skipped, err := l.writeConfig(paths.Owner, head)
+		written, err := l.writeConfig(paths.Owner, head)
 		if err != nil {
 			return fmt.Errorf("you are signed in until %s, but the ssh config wasn't written: %w", until, err)
 		}
 		_, _ = fmt.Fprintf(l.Admin.Out, "Signed in to %d servers until %s.\n", Servers(cert.ValidPrincipals), until)
-		for _, left := range skipped {
+		for _, left := range written.Skipped {
 			_, _ = fmt.Fprintf(l.Admin.Out, "Left out of your ssh config: %s, %s.\n", left.Name, left.Reason)
+		}
+		for _, note := range written.Notes {
+			_, _ = fmt.Fprintln(l.Admin.Out, note)
 		}
 		return nil
 	})
 }
 
 // writeConfig needs the owner lock held by its caller, as [sshconfig.Write] and [hosts.Load] do.
-func (l Login) writeConfig(owner string, head policydoc.Doc) ([]sshconfig.Skipped, error) {
+func (l Login) writeConfig(owner string, head policydoc.Doc) (sshconfig.Written, error) {
 	pins, err := hosts.Load(owner)
 	if err != nil {
-		return nil, err
+		return sshconfig.Written{}, err
 	}
 	return sshconfig.Write(sshconfig.Input{State: owner, Exe: l.Exe, Head: head, Hosts: pins})
 }

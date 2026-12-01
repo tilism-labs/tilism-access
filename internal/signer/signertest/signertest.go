@@ -93,6 +93,9 @@ func PrivateKey() *ecdsa.PrivateKey { return fixedKey }
 // OtherPublicKey is the key that [ServeOther] holds, as an SSH public key.
 func OtherPublicKey() ssh.PublicKey { return publicKeyOf(otherKey) }
 
+// OtherPrivateKey is the key that [ServeOther] holds, for a test that signs as the device whose key the app holds as that key.
+func OtherPrivateKey() *ecdsa.PrivateKey { return otherKey }
+
 func publicKeyOf(k *ecdsa.PrivateKey) ssh.PublicKey {
 	pk, err := ssh.NewPublicKey(&k.PublicKey)
 	if err != nil {

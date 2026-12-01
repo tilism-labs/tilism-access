@@ -19,8 +19,9 @@ import (
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 )
 
-// No refusal of steps 4 and 5 ever has a new join signed, because a join of other bytes after a stored one cancels the
-// invite. Each prints 1 `tilism:` line, and a rerun goes on from what the record holds.
+// No refusal of steps 4 and 5 ever has a new join signed, because a join of other bytes after a stored one cancels the invite.
+// [errJoinNotHeld] and [joinRefused] end a recorded join `refused` beside the document, and the others exit 1 with 1
+// `tilism:` line alone.
 var (
 	// errJoinNotHeld is a join that the service refused while its invite is still open, or a recorded join whose ts has left
 	// the service's 300-second window. Every rerun would send the same bytes.
@@ -54,21 +55,18 @@ type deviceJoinRun struct {
 }
 
 // join ends at `cancelled` or `expired` with `join_sent` false before any write, and otherwise writes, in this order, the
-// owner mode's mark, the keys, the account and the record. It then records the join's bytes and both signatures, sends the
-// join until it stands, and records that it stood. A join that stood goes on to step 6 ([deviceJoinRun.reveal]).
-func (r deviceJoinRun) join(ctx context.Context) error {
+// owner mode's mark, the keys, the account and the record, then the join's bytes and both signatures before it sends. An error
+// before the record is written ends the run with that error alone, and a later one ends it with the document of a stop
+// ([deviceJoinStart.stop]).
+func (r deviceJoinRun) join(ctx context.Context, key keys.Key) error {
 	rec := r.start.rec
-	var key keys.Key
-	var err error
 	if r.start.ours {
-		if key, err = joinKeyOf(r.start.state, rec.Label); err != nil {
-			return err
-		}
 		if !rec.Stood && inviteWaitEnded(rec.Expires, r.p.Admin.Now()) {
-			return r.ended(key, rec, endExpired, nil)
+			return r.start.stop(r.in.Paths.Owner, key, rec, r.ended(key, rec, endExpired, nil))
 		}
 	} else {
 		var end string
+		var err error
 		switch rec, key, end, err = r.first(ctx); {
 		case err != nil:
 			return err
@@ -77,7 +75,7 @@ func (r deviceJoinRun) join(ctx context.Context) error {
 			return r.print(deviceJoinDocOf(key, rec, "", end))
 		}
 	}
-	return r.stand(ctx, key, rec)
+	return r.start.stop(r.in.Paths.Owner, key, rec, r.stand(ctx, key, rec))
 }
 
 // first refuses an invite before any write when its label is not the one of the admin key that the state holds, and writes
@@ -115,7 +113,7 @@ func (r deviceJoinRun) first(ctx context.Context) (join.DeviceJoinRecord, keys.K
 		step{"mark", func() error { return machine.SetState(r.in.Paths.Mode, machine.Owner, machine.Started) }},
 		step{"keys", func() error { return r.start.saveKeys(ctx, owner, key) }},
 		step{"account", func() error { return keys.RecordJoinAccount(owner, acct) }},
-		step{"invite", func() error { return join.WriteDeviceJoin(owner, rec) }},
+		step{"invite", func() error { return writeRecord(owner, rec) }},
 	)
 }
 
@@ -169,7 +167,7 @@ func (r deviceJoinRun) stand(ctx context.Context, key keys.Key, rec join.DeviceJ
 			if err := set(); err != nil {
 				return err
 			}
-			return join.WriteDeviceJoin(owner, rec)
+			return writeRecord(owner, rec)
 		}})
 	}
 	var err error
@@ -194,17 +192,18 @@ func (r deviceJoinRun) stand(ctx context.Context, key keys.Key, rec join.DeviceJ
 	// The rerun can't learn it again, because the service then refuses its invite key.
 	send := func() error {
 		end, err = r.calls.SendJoin(ctx, entry)
+		err = serviceStop(ctx, err)
 		if end.Settled != ownerv1.Refusal_REFUSAL_STALE || rec.Stood || rec.Stale {
 			return err
 		}
 		rec.Stale = true
-		if werr := join.WriteDeviceJoin(owner, rec); werr != nil {
+		if werr := writeRecord(owner, rec); werr != nil {
 			return errors.Join(err, werr)
 		}
 		return err
 	}
 	if err := r.steps(step{"send", send}); err != nil {
-		return err
+		return r.refusedByService(key, rec, err)
 	}
 	// A joined invite after a REFUSAL_WINDOW is this device's join only when a run marked it stood, because the service
 	// refused the window before it compared the bytes.
@@ -219,9 +218,18 @@ func (r deviceJoinRun) stand(ctx context.Context, key keys.Key, rec join.DeviceJ
 	return r.reveal(ctx, key, rec)
 }
 
+// refusedByService is err as the end `refused` when the service served an invite as other bytes than the token's
+// ([join.ErrServedDeviceInvite]), which every rerun reads again, and err as it is otherwise.
+func (r deviceJoinRun) refusedByService(key keys.Key, rec join.DeviceJoinRecord, err error) error {
+	if errors.Is(err, join.ErrServedDeviceInvite) {
+		return r.ended(key, rec, endRefused, err)
+	}
+	return err
+}
+
 func (r deviceJoinRun) notStood(ctx context.Context, key keys.Key, rec join.DeviceJoinRecord, end join.JoinEnd) error {
 	if end.Refused != ownerv1.Refusal_REFUSAL_UNSPECIFIED {
-		return joinRefused(end.Refused)
+		return r.ended(key, rec, endRefused, joinRefused(end.Refused))
 	}
 	return r.stateEnd(ctx, key, rec, end.State, r.waitUntil(rec.Expires))
 }
@@ -246,26 +254,26 @@ func (r deviceJoinRun) stateEnd(ctx context.Context, key keys.Key, rec join.Devi
 	case state == ownerv1.InviteState_INVITE_STATE_APPROVED:
 		return errInviteApproved
 	}
-	return errJoinNotHeld
+	return r.ended(key, rec, endRefused, errJoinNotHeld)
 }
 
 // newJoin's `read_key` is the state's. Its `seal_key` is the signer's answer to `seal-pub`, or the state's for a signer that
 // answers `unknown command`, which is the seal key that this CLI made for a key that it signs with, or none.
 func (r deviceJoinRun) newJoin(key keys.Key) ([]byte, error) {
-	s, err := keys.Load(r.in.Paths.Owner)
+	s, err := loadState(r.in.Paths.Owner)
 	if err != nil {
 		return nil, err
 	}
 	readKey, err := names.KeyLine(s.ReadKey)
 	if err != nil {
-		return nil, fmt.Errorf("the owner state holds no read key for this join: %w", err)
+		return nil, causedBy(stopState, fmt.Errorf("the owner state holds no read key for this join: %w", err))
 	}
 	seal, err := r.start.admin.SealPub()
 	switch {
 	case errors.Is(err, signer.ErrSealPubUnsupported):
 		seal = s.SealKey
 	case err != nil:
-		return nil, fmt.Errorf("the signer did not answer with its seal key, so no join was made: %w", err)
+		return nil, causedBy(stopSigner, fmt.Errorf("the signer did not answer with its seal key, so no join was made: %w", err))
 	}
 	return r.start.token.NewJoin(join.DeviceKeys{Key: r.start.keys.AdminPub, ReadKey: readKey, Kind: key.Kind, SealKey: seal}, r.p.Admin.Now())
 }
@@ -279,7 +287,7 @@ func (r deviceJoinRun) adminSig(doc []byte) ([]byte, error) {
 	}
 	sig, err := sshsig.Sign(g, agentdoc.NamespaceDeviceJoin, doc)
 	if err != nil {
-		return nil, fmt.Errorf("the admin key did not sign the join, so it was not sent: %w", err)
+		return nil, causedBy(stopSigner, fmt.Errorf("the admin key did not sign the join, so it was not sent: %w", err))
 	}
 	return sig, nil
 }
@@ -308,7 +316,7 @@ func (r deviceJoinRun) steps(steps ...step) error {
 // publish can still finish a join that ended `cancelled` or `expired`.
 func (r deviceJoinRun) ended(key keys.Key, rec join.DeviceJoinRecord, end string, refusal error) error {
 	rec.End = end
-	if err := r.steps(step{end, func() error { return join.WriteDeviceJoin(r.in.Paths.Owner, rec) }}); err != nil {
+	if err := r.steps(step{end, func() error { return writeRecord(r.in.Paths.Owner, rec) }}); err != nil {
 		return err
 	}
 	return r.walkedTo(deviceJoinDocOf(key, rec, "", end), refusal)
@@ -322,12 +330,21 @@ func (r deviceJoinRun) waiting(key keys.Key, rec join.DeviceJoinRecord, waiting 
 // print shows doc and ends the run at exit 3, which every document but the done join's is.
 func (r deviceJoinRun) print(doc deviceJoinDoc) error { return r.walkedTo(doc, nil) }
 
-// joinKeyOf is the admin key of s that the join of label recorded; [keys.Admin.PinJoinKeys] has refused a state that
-// holds any other admin key.
-func joinKeyOf(s keys.State, label string) (keys.Key, error) {
-	i := slices.IndexFunc(s.Keys, func(k keys.Key) bool { return k.Label == label })
+// joinKeyOf is the admin key of s that the join of rec recorded. A state that holds none of rec's label is refused, and the key
+// returned with that refusal is [recordedKey]'s, so that the stop which ends the run still prints a document.
+func joinKeyOf(s keys.State, rec join.DeviceJoinRecord) (keys.Key, error) {
+	i := slices.IndexFunc(s.Keys, func(k keys.Key) bool { return k.Label == rec.Label })
 	if i < 0 {
-		return keys.Key{}, errors.New("the owner state holds a record of this join and no admin key of its label, so it is no state that this form wrote. Move it away, or use another state directory (tilism --state DIR)")
+		return recordedKey(rec), errors.New("the owner state holds a record of this join and no admin key of its label, so it is no state that this form wrote. Move it away, or use another state directory (tilism --state DIR)")
 	}
 	return s.Keys[i], nil
+}
+
+// recordedKey is the admin key that rec's own join names; a record whose join is not written yet names the label alone.
+func recordedKey(rec join.DeviceJoinRecord) keys.Key {
+	key := keys.Key{Label: rec.Label}
+	if j, err := agentdoc.DecodeDeviceJoin(rec.Join); err == nil {
+		key.Pub, key.Storage = j.Key, j.Kind
+	}
+	return key
 }

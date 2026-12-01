@@ -200,7 +200,7 @@ func findListed(ctx context.Context, service *svc.Service, tenant string, read c
 		if err != nil {
 			return agentdoc.Request{}, fmt.Errorf("the pending requests could not be read: %w", err)
 		}
-		for _, listed := range resp.GetRequests() {
+		for _, listed := range resp.AccessRequests() {
 			payload, sig := listed.GetRequest().GetPayload(), listed.GetRequest().GetSig()
 			pair := [2]string{string(payload), string(sig)}
 			if r, err := agentdoc.DecodeRequest(payload); err != nil || r.ID != id || tried[pair] {

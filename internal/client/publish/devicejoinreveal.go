@@ -17,7 +17,7 @@ func (r deviceJoinRun) reveal(ctx context.Context, key keys.Key, rec join.Device
 	w, err := r.calls.Wait(ctx, until, rec.Approver == "")
 	switch {
 	case err != nil:
-		return err
+		return r.refusedByService(key, rec, serviceStop(ctx, err))
 	case w.Refused != nil:
 		return r.ended(key, rec, endRevealRefused, nil)
 	case w.State != ownerv1.InviteState_INVITE_STATE_UNSPECIFIED:
@@ -25,7 +25,7 @@ func (r deviceJoinRun) reveal(ctx context.Context, key keys.Key, rec join.Device
 	case w.Device != "":
 		take := func() error {
 			rec.Approver, rec.Nonce = w.Device, w.Nonce
-			return join.WriteDeviceJoin(r.in.Paths.Owner, rec)
+			return writeRecord(r.in.Paths.Owner, rec)
 		}
 		if err := r.steps(step{"reveal", take}); err != nil {
 			return err

@@ -7,8 +7,6 @@ import (
 	"io"
 
 	"github.com/tilism-labs/tilism-access/internal/client/jsondoc"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/publish"
 )
 
@@ -74,17 +72,11 @@ func stopOf(err error) string {
 	return stopOther
 }
 
-// endsWithoutDocument reports whether err is an end that exits 75 or 77 and prints nothing on stdout: another tilism
-// command's lock, and this device's read key when it is locked.
-func endsWithoutDocument(err error) bool {
-	return errors.Is(err, localstate.ErrBusy) || errors.Is(err, keys.ErrReadKeyLocked)
-}
-
 // endRemoval prints doc and returns the exit for err: exit 0 for a nil err, or exit 3 when doc waits for something, and exit 1
-// with its `stop` for any other error. An end that prints no document is returned as it is. A document that can't be printed is
-// added to the error and does not replace it.
+// with its `stop` for any other error. An end that prints no document ([publish.LockedOut], exit 75 or 77) is returned as it
+// is. A document that can't be printed is added to the error and does not replace it.
 func endRemoval(out io.Writer, doc removalDoc, err error) error {
-	if endsWithoutDocument(err) {
+	if publish.LockedOut(err) {
 		return err
 	}
 	if err != nil {

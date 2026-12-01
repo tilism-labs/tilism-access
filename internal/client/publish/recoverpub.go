@@ -8,8 +8,10 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
 	"github.com/tilism-labs/tilism-access/internal/client/gate"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
+	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/policy"
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/signer"
@@ -182,26 +184,46 @@ func (p Publisher) recoverPublish(ctx context.Context, run appRecoverRun, c appC
 	return &publishSent{stop: sent.recoveryStop}
 }
 
-// recoveryOverHead is head with d's admin key and read key added and nothing else. A head that holds d's 2 keys already is
-// renewed at the next version, so that a helper that lost its baseline takes its first one from it.
+// recoveryOverHead is head with those of d's admin key and read key that it lacks added, because adding a held key again would
+// list it twice and be refused on every rerun. A head holding both is renewed at the next version, so that a helper that lost
+// its baseline takes its first one from it.
 func (p Publisher) recoveryOverHead(ctx context.Context, run appRecoverRun, service *svc.Service, s *keys.State, head policydoc.Parsed, d policy.Device) (overCompiled, error) {
-	if !holdsKeysOf(head.Doc(), d) {
+	admin, read := holdsKeysOf(head.Doc(), d)
+	switch {
+	case admin.Key == "":
 		return p.deviceOverHead(ctx, run.paths, service, s, run.tokens.Read, head, d)
+	case !read:
+		// A read key's device is the label of an admin key, and the policy keeps the head's label of a key that it holds, which
+		// the state's no longer is after a head relabelled the key.
+		d.Read.Device = admin.Label
+		return p.readKeyOverHead(ctx, run.paths, service, s, run.tokens.Read, head, d)
 	}
 	return p.sealOverHead(ctx, run.paths, service, s, run.tokens.Read, head)
 }
 
-// holdsKeysOf reports whether head holds d's admin key and read key, each by its key alone ([names.SameKey]), whatever their seal
-// key, label or kind, because a publish that added them again would list a key twice.
-func holdsKeysOf(head policydoc.Doc, d policy.Device) bool {
-	admin, read := false, false
+// holdsKeysOf matches d's admin key and read key in head by the key alone ([names.SameKey]). A head that holds them under another
+// seal key, label or kind holds the device all the same, and a publish that added them would list a key twice.
+func holdsKeysOf(head policydoc.Doc, d policy.Device) (admin policydoc.AdminKey, read bool) {
 	for _, k := range head.AdminKeys.All() {
-		admin = admin || names.SameKey(k.Key, d.Admin.Key)
+		if names.SameKey(k.Key, d.Admin.Key) {
+			admin = k
+		}
 	}
 	for _, r := range head.ReadKeys.All() {
 		read = read || names.SameKey(r.Key, d.Read.Key)
 	}
-	return admin && read
+	return admin, read
+}
+
+// readKeyOverHead is [Publisher.deviceOverHead] for a head that holds d's admin key already: the publish adds d's read key, with
+// its seal key, and nothing else.
+func (p Publisher) readKeyOverHead(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, read coordinator.Signer, followed policydoc.Parsed, d policy.Device) (overCompiled, error) {
+	head := followed.Doc()
+	only := d.AddedTo(head)
+	only.AdminKeys = head.AdminKeys
+	src := policy.DeviceSources(*s, head, followed.Hash(), p.Admin.Now(), p.Life, d)
+	src.AdminKeys = only.AdminKeys
+	return p.overHeadAlone(ctx, paths, service, s, read, followed, src, only, "the device's read key")
 }
 
 // signRecoveryKey has the recovery key sign doc, the recovery publish's policy, key list and grants documents, under 1 opening

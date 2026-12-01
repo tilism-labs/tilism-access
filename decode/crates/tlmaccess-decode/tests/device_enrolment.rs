@@ -1,6 +1,6 @@
-//! `decode` of the 2 documents of pairing.md's device invite: the device invite that the inviting device's admin key
+//! `decode` of the 2 documents of pairing.md's device invite: the device invite that the inviting device's read key
 //! signs, and the device join that the new device's admin key signs, driven with the stdin of `sign --message-stdin`
-//! through the public entry point.
+//! through the public entry point. sign.rs holds that the admin key is refused in the invite's namespace.
 //!
 //! The accepted documents are the worked examples of pairing.md, read from the spec itself, and each refused one changes
 //! 1 field of an example so that the row goes red for the guard it is about.
@@ -43,8 +43,8 @@ fn invite_example() -> String {
     pairing_example(r#"{"commits":"#)
 }
 
-/// The corpus's accepting policy for the tenant of pairing.md's examples, with `edits` applied. Its first admin key,
-/// `laptop`, is the key that signs here.
+/// The corpus's accepting policy for the tenant of pairing.md's examples, with `edits` applied. Its read key, the
+/// device `phone`'s, is the key that signs an invite here.
 fn stored_policy(edits: &[(&str, &str)]) -> PolicyHead {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -64,8 +64,8 @@ fn stored_policy(edits: &[(&str, &str)]) -> PolicyHead {
     PolicyHead::new(1, &Sha256::digest(text.as_bytes()), text.into_bytes()).expect("a hash")
 }
 
-fn admin_key() -> KeyLine {
-    KeyLine::parse(&corpus_key("ed25519")).expect("a corpus key line")
+fn read_key() -> KeyLine {
+    KeyLine::parse(&corpus_key("ed25519-other")).expect("a corpus key line")
 }
 
 fn decode_with(context: &Context, namespace: &str, document: &[u8]) -> Result<Decoded, Refusal> {
@@ -78,10 +78,10 @@ fn decode_with(context: &Context, namespace: &str, document: &[u8]) -> Result<De
     )
 }
 
-/// The context of the inviting device: its admin key and the policy that it holds. No device document holds a time that
+/// The context of the inviting device: its read key and the policy that it holds. No device document holds a time that
 /// the helper's clock bounds.
 fn inviting(policy: PolicyHead) -> Context {
-    Context::new(KeyRole::Admin, &admin_key(), 0).with_policy(policy)
+    Context::new(KeyRole::Read, &read_key(), 0).with_policy(policy)
 }
 
 fn details(decoded: &Decoded) -> Vec<(&str, &str)> {
@@ -301,7 +301,7 @@ fn a_device_invite_that_breaks_a_rule_of_pairing_md_is_refused_by_that_rule() {
         // The checks of the inviting device against the policy that it holds.
         (
             "no stored policy",
-            Context::new(KeyRole::Admin, &admin_key(), 0),
+            Context::new(KeyRole::Read, &read_key(), 0),
             example.clone(),
             Refusal::DeviceInviteNoPolicy,
         ),

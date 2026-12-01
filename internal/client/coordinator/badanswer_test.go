@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
@@ -28,19 +27,7 @@ func (overCapInvite) GetInvite(context.Context, *agentv1.GetInviteRequest) (*age
 
 func startProxy400(t *testing.T) *svc.Service {
 	t.Helper()
-	ts := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/html")
-		w.WriteHeader(http.StatusBadRequest)
-		_, _ = w.Write([]byte("<html><body>400 Bad Request</body></html>"))
-	}))
-	ts.EnableHTTP2 = true
-	ts.StartTLS()
-	t.Cleanup(ts.Close)
-	s, err := svc.New(ts.URL, svc.LeafPin(ts.Certificate().Raw).String(), "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return s
+	return startAnswering(t, http.StatusBadRequest, "text/html", "<html><body>400 Bad Request</body></html>")
 }
 
 func TestBadAnswerIsOnlyTheClientsRefusalOfAnAnswerOverTheCaps(t *testing.T) {

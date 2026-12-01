@@ -110,6 +110,7 @@ type inviteFake struct {
 	listAnswer   func(n int, rows []*ownerv1.InviteRow) *ownerv1.ListInvitesResponse
 	waitAnswer   func(n int, stored *ownerv1.StoredInvite) (*ownerv1.StoredInvite, error)
 	waitCuts     int
+	waitHold     time.Duration
 	getAnswer    func(stored *ownerv1.StoredInvite) (*ownerv1.StoredInvite, error)
 	cancelAnswer func(req *ownerv1.CancelInviteRequest) (*ownerv1.CancelInviteResponse, error)
 	revealAnswer func(req *ownerv1.RevealInviteRequest) *ownerv1.RevealInviteResponse
@@ -225,7 +226,7 @@ func (f *inviteFake) getInvite(req *ownerv1.OwnerServiceGetInviteRequest) (*owne
 	return &ownerv1.OwnerServiceGetInviteResponse{Invite: s}, nil
 }
 
-// wait answers at once and moves the clock by 1 second. A call that waitCuts takes waits for its context's end without the
+// wait answers at once and moves the clock by its hold (waitHold). A call that waitCuts takes waits for its context's end without the
 // lock, so that the run's other calls are not held behind it.
 func (f *inviteFake) wait(ctx context.Context, req *ownerv1.WaitInviteRequest) (*ownerv1.WaitInviteResponse, error) {
 	f.enter("WaitInvite", req)
@@ -241,15 +242,15 @@ func (f *inviteFake) wait(ctx context.Context, req *ownerv1.WaitInviteRequest) (
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	// A call whose caller has already given up is not counted, but its hold's second still passed. A clock that stood
-	// still would cut every retry at the same 1 real second, and on a loaded machine the wait would never reach its
-	// bound.
+	hold := cmp.Or(f.waitHold, time.Second)
+	// A call whose caller has already given up is not counted, but its hold still passed. A clock that stood still would
+	// cut every retry at the same real time, and on a loaded machine the wait would never reach its bound.
 	if err := ctx.Err(); err != nil {
-		f.clock.advance(time.Second)
+		f.clock.advance(hold)
 		return nil, err
 	}
 	f.waits++
-	f.clock.advance(time.Second)
+	f.clock.advance(hold)
 	s, err := f.get(req.GetInviteId())
 	if err == nil && f.waitAnswer != nil {
 		s, err = f.waitAnswer(f.waits, s)
@@ -1083,8 +1084,10 @@ func TestAgentInviteAsksForNoCodeUnlessTheJoinIsThisRunsAlone(t *testing.T) {
 
 func TestTheWaitForAJoinEndsAtTheInvitesExpiry(t *testing.T) {
 	t.Parallel()
-	const most = int(join.InviteLife/time.Second) + int(waitGrace/time.Second)
+	const hold = 10 * time.Second
+	const most = int((join.InviteLife + waitGrace) / hold)
 	w := newInviteWorld(t)
+	w.inv.waitHold = hold
 	w.inv.waitAnswer = func(n int, stored *ownerv1.StoredInvite) (*ownerv1.StoredInvite, error) {
 		if n > most {
 			t.Errorf("the run asked for the join a %dth time, past the %d that the invite's life and the grace allow", n, most)
@@ -1093,9 +1096,13 @@ func TestTheWaitForAJoinEndsAtTheInvitesExpiry(t *testing.T) {
 		return stored, nil
 	}
 	run := w.started(t)
+	bound := run.expires.Add(waitGrace)
 	_, err := run.AwaitJoin(t.Context())
 	if !errors.Is(err, join.ErrExpired) {
 		t.Errorf("AwaitJoin = %v, want %v", err, join.ErrExpired)
+	}
+	if end := w.clock.Now(); end.Before(bound) || !end.Before(bound.Add(hold)) {
+		t.Errorf("the wait ended with the clock at %v, want it at the bound %v or less than %v past it", end, bound, hold)
 	}
 	w.inv.mu.Lock()
 	defer w.inv.mu.Unlock()

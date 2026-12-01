@@ -166,6 +166,23 @@ func TestInitOwnerWithAConfirmedAccountMatchesJSONMd(t *testing.T) {
 	}
 }
 
+func TestInitOwnerWithAConfirmedAccountRecordsTheConsoleAndPrintsNothingOfIt(t *testing.T) {
+	const console = "https://console.example.com"
+	run := func(token string) (string, State) {
+		w := newWorld(t, "", presence)
+		w.withKey(t)
+		if err := w.initConfirmed(t, token, false, goodAccount, "--json"); !errors.Is(err, machine.ErrSetupWaiting) {
+			t.Fatalf("init owner with a confirmed account = %v, want it to wait for the recovery keys", err)
+		}
+		return w.out.String(), w.ownerState(t)
+	}
+	plain, _ := run(goodToken)
+	printed, s := run(goodToken + " " + console)
+	if printed != plain || strings.Contains(printed, console) || s.ConsoleURL != console {
+		t.Errorf("a token with a console printed %q beside %q and recorded the console %q, want the same document and the console %q recorded", printed, plain, s.ConsoleURL, console)
+	}
+}
+
 func TestInitOwnerAfterAConfirmedAccountMakesTheRecoveryKeysAndFinishes(t *testing.T) {
 	w := newWorld(t, pressEnter, presence)
 	w.withKey(t)
@@ -180,6 +197,11 @@ func TestInitOwnerAfterAConfirmedAccountMakesTheRecoveryKeysAndFinishes(t *testi
 	if s := w.ownerState(t); stored[machine.Owner] != machine.Done || len(s.SetupWaits()) != 0 || s.Tenant != accountTenant || !slices.Equal(w.keygens, recoveryLabels[:]) {
 		t.Errorf("mode %v, state %+v, keygens %v; want owner done, nothing awaited, the account kept and the 2 recovery keys made", stored, s, w.keygens)
 	}
+}
+
+func consoleOfLength(n int) string {
+	const labels = 3
+	return "https://" + strings.Repeat(strings.Repeat("a", 60)+".", labels) + strings.Repeat("b", n-len("https://")-labels*61)
 }
 
 func TestInitOwnerWithATokenMakesThisDeviceTheOneThatMadeTheAccount(t *testing.T) {
@@ -201,6 +223,16 @@ func TestInitOwnerWithATokenMakesThisDeviceTheOneThatMadeTheAccount(t *testing.T
 		{"a token whose pin is a CA pin", accountTenant + " https://coordinator.example.com ca-sha256:" + strings.Repeat("0", 64), "y", false,
 			func(t *testing.T, w *world) { w.withSetupKeys(t) }, nil},
 		{"a token that carries a root beside its pin", good + " -----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n", "y", false, nil, errBadToken},
+		{"a token with a console", good + " https://console.example.com", "y", false, func(t *testing.T, w *world) { w.withSetupKeys(t) }, nil},
+		{"a console of the longest length", good + " " + consoleOfLength(policydoc.MaxConsoleURL), "y", false, func(t *testing.T, w *world) { w.withSetupKeys(t) }, nil},
+		{"a console 1 byte too long", good + " " + consoleOfLength(policydoc.MaxConsoleURL+1), "y", false, nil, errBadConsole},
+		{"a console that is not a service URL", good + " http://SECRET.example.com", "y", false, nil, errBadConsole},
+		{"a console in another spelling than its 1 spelling", good + " https://console.example.com:443", "y", false, nil, errBadConsole},
+		{"a token of 5 words", good + " https://console.example.com SECRET", "y", false, nil, errBadToken},
+		{"white space at either end", " \n" + good + " https://console.example.com\n", "y", false, func(t *testing.T, w *world) { w.withSetupKeys(t) }, nil},
+		{"a tab between the words", accountTenant + "\t" + accountURL + " " + accountPin, "y", false, nil, errBadToken},
+		{"2 spaces between the words", accountTenant + " " + accountURL + "  " + accountPin, "y", false, nil, errBadToken},
+		{"a line break before the console", good + "\nhttps://console.example.com", "y", false, nil, errBadToken},
 		{"a device of another account", good, "y", false, func(t *testing.T, w *world) {
 			w.withSetupKeys(t)
 			s := w.ownerState(t)
@@ -232,19 +264,99 @@ func TestInitOwnerWithATokenMakesThisDeviceTheOneThatMadeTheAccount(t *testing.T
 			s := w.ownerState(t)
 			if err == nil {
 				words := strings.Fields(tc.token)
-				if s.Tenant != words[0] || s.CoordinatorURL != words[1] || s.CoordinatorPin != words[2] || !s.NewAccount {
-					t.Errorf("the state holds %+v, want the account of the token %q and NewAccount", s, words)
+				console := ""
+				if len(words) == 4 {
+					console = words[3]
+				}
+				if s.Tenant != words[0] || s.CoordinatorURL != words[1] || s.CoordinatorPin != words[2] || !s.NewAccount || s.ConsoleURL != console {
+					t.Errorf("the state holds %+v, want the account of the token %q, its console %q and NewAccount", s, words, console)
 				}
 				for _, shown := range words {
 					if !strings.Contains(w.prompt.String(), shown) {
 						t.Errorf("the question %q does not show %s", w.prompt, shown)
 					}
 				}
-			} else if s.NewAccount || len(w.keygens) != 0 {
-				t.Errorf("a refusal left NewAccount %v and made %v keys", s.NewAccount, w.keygens)
+			} else if s.NewAccount || s.ConsoleURL != "" || len(w.keygens) != 0 {
+				t.Errorf("a refusal left NewAccount %v and the console %q and made %v keys", s.NewAccount, s.ConsoleURL, w.keygens)
 			}
 			if left, _ := io.ReadAll(w.admin.In); tc.token == onStdin && string(left) != "SECRET-JUNK\ny\n" {
 				t.Errorf("a token on stdin was refused after stdin was read, which left %q", left)
+			}
+		})
+	}
+}
+
+func (w *world) savedAccountWithConsole(t *testing.T, console string) {
+	t.Helper()
+	s := w.ownerState(t)
+	s.Tenant, s.CoordinatorURL, s.CoordinatorPin, s.ConsoleURL, s.NewAccount = accountTenant, accountURL, accountPin, console, true
+	if err := Save(w.paths.Owner, s); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestInitOwnerWithTheSameAccountAgainKeepsItsConsole(t *testing.T) {
+	const recorded, other = "https://console.example.com", "https://secret.example.com"
+	routes := []struct {
+		name string
+		run  func(w *world, t *testing.T, token string) error
+	}{
+		{"the terminal", func(w *world, t *testing.T, token string) error { return w.initWithToken(t, token) }},
+		{"the app's confirmed import", func(w *world, t *testing.T, token string) error {
+			return w.initConfirmed(t, token, false, goodAccount)
+		}},
+	}
+	tests := []struct {
+		name  string
+		token string
+		want  error
+	}{
+		{"the console that it was recorded with", goodToken + " " + recorded, nil},
+		{"another console", goodToken + " " + other, errConsoleSet},
+		{"no console", goodToken, errConsoleSet},
+	}
+	for _, route := range routes {
+		for _, tc := range tests {
+			t.Run(route.name+"/"+tc.name, func(t *testing.T) {
+				w := newWorld(t, "y", presence)
+				w.withSetupKeys(t)
+				w.savedAccountWithConsole(t, recorded)
+				before := w.stateBytes(t)
+				err := route.run(w, t, tc.token)
+				if !errors.Is(err, tc.want) || (err != nil && (strings.Contains(err.Error(), recorded) || strings.Contains(err.Error(), "secret"))) {
+					t.Fatalf("init owner --token-file = %v, want %v and no console in it", err, tc.want)
+				}
+				if after := w.stateBytes(t); err != nil && !bytes.Equal(before, after) {
+					t.Errorf("a refusal changed state.json from %q to %q", before, after)
+				}
+			})
+		}
+	}
+}
+
+func TestInitOwnerRefusesAnotherConsoleBeforeItMakesTheRecoveryKeys(t *testing.T) {
+	const recorded = "https://console.example.com"
+	tests := []struct {
+		name  string
+		token string
+	}{
+		{"another console", goodToken + " https://secret.example.com"},
+		{"no console", goodToken},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld(t, "y\n"+pressEnter, presence)
+			w.withKey(t)
+			w.savedAccountWithConsole(t, recorded)
+			if !w.ownerState(t).WaitsForBackup() {
+				t.Fatal("the state does not wait for its recovery keys, so the row holds nothing")
+			}
+			before := w.stateBytes(t)
+			if err := w.initWithToken(t, tc.token); !errors.Is(err, errConsoleSet) {
+				t.Fatalf("init owner --token-file = %v, want %v", err, errConsoleSet)
+			}
+			if after := w.stateBytes(t); len(w.keygens) != 0 || !bytes.Equal(before, after) {
+				t.Errorf("the refusal made the keys %v and left state.json as %q, want no key and %q", w.keygens, after, before)
 			}
 		})
 	}

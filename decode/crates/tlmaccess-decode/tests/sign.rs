@@ -282,7 +282,7 @@ const NAMESPACES: [(&str, bool, bool); 30] = [
     ("tlmaccess-agent-invite", true, false),
     ("tlmaccess-agent-join", false, false),
     ("tlmaccess-join-request", false, false),
-    ("tlmaccess-device-invite", true, false),
+    ("tlmaccess-device-invite", false, true),
     ("tlmaccess-device-join", true, false),
     ("tlmaccess-policy", true, false),
     ("tlmaccess-keylist", true, false),

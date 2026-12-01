@@ -141,6 +141,62 @@ func sshAs(t *testing.T, cfg string, args ...string) (int, string) {
 	return 0, string(out)
 }
 
+func (w *world) pin(servers map[string]*sshServer) {
+	w.t.Helper()
+	pins := hosts.Hosts{}
+	for name, server := range servers {
+		pub, _, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			w.t.Fatal(err)
+		}
+		report, err := ssh.NewPublicKey(pub)
+		if err != nil {
+			w.t.Fatal(err)
+		}
+		pins[name] = hosts.Host{Key: keyLine(server.hostKey.PublicKey()), ReportKey: keyLine(report), Pin: hosts.PinKnownHosts, EnrolledAt: 1}
+	}
+	if err := hosts.Save(w.paths.Owner, pins); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+func TestOwnerSSHLogsInAsTheOnlyAccountTheGrantsGiveWhenTheTargetsUserIsNotOne(t *testing.T) {
+	ca := signertest.PublicKey()
+	web := newSSHServer(t, "web1", ca)
+	w := newWorld(t, func(d *policydoc.Doc) {
+		d.Hosts = entries(hostEntry("web1", policydoc.Host{Target: "root@127.0.0.1", Port: web.port}))
+		d.Grants = policydoc.NewList(owner("aarajh", "*"))
+	})
+	w.pin(map[string]*sshServer{"web1": web})
+	if err := w.run(MaxLife); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(w.out.String(), "needs a user") {
+		t.Errorf("login said %q, want no note for a host with 1 account", w.out.String())
+	}
+	if code, out := sshAs(t, sshconfig.ConfigPath(w.paths.Owner), "web1", "true"); code != 0 {
+		t.Fatalf("ssh web1 exited %d: %s", code, out)
+	}
+	if got, want := web.loggedIn(), []string{"aarajh"}; !slices.Equal(got, want) {
+		t.Errorf("the server has logged in %v, want %v", got, want)
+	}
+
+	w = newWorld(t, func(d *policydoc.Doc) {
+		d.Hosts = entries(hostEntry("web1", policydoc.Host{Target: "root@127.0.0.1", Port: web.port}))
+		d.Grants = policydoc.NewList(owner("aarajh", "*"), owner("deploy", "web1"))
+	})
+	w.pin(map[string]*sshServer{"web1": web})
+	if err := w.run(MaxLife); err != nil {
+		t.Fatal(err)
+	}
+	if want := "web1: your access covers aarajh and deploy there, so ssh web1 needs a user, such as ssh aarajh@web1.\n"; !strings.Contains(w.out.String(), want) {
+		t.Errorf("login said %q, want it to hold %q", w.out.String(), want)
+	}
+	if config, err := os.ReadFile(sshconfig.ConfigPath(w.paths.Owner)); err != nil || strings.Contains(string(config), "    User ") {
+		t.Errorf("the config has a User line, or can't be read (%v):\n%s", err, config)
+	}
+}
+
 func TestOwnerSSHLogsInAsTheRootAccountThroughRootAlias(t *testing.T) {
 	ca := signertest.PublicKey()
 	web, db := newSSHServer(t, "web1", ca), newSSHServer(t, "db1", ca)
@@ -151,21 +207,7 @@ func TestOwnerSSHLogsInAsTheRootAccountThroughRootAlias(t *testing.T) {
 		)
 		d.Grants = policydoc.NewList(owner("ops", "*"), owner("rescue", "db1"))
 	})
-	pins := hosts.Hosts{}
-	for name, server := range map[string]*sshServer{"web1": web, "db1": db} {
-		pub, _, err := ed25519.GenerateKey(rand.Reader)
-		if err != nil {
-			t.Fatal(err)
-		}
-		report, err := ssh.NewPublicKey(pub)
-		if err != nil {
-			t.Fatal(err)
-		}
-		pins[name] = hosts.Host{Key: keyLine(server.hostKey.PublicKey()), ReportKey: keyLine(report), Pin: hosts.PinKnownHosts, EnrolledAt: 1}
-	}
-	if err := hosts.Save(w.paths.Owner, pins); err != nil {
-		t.Fatal(err)
-	}
+	w.pin(map[string]*sshServer{"web1": web, "db1": db})
 	if err := w.run(MaxLife); err != nil {
 		t.Fatal(err)
 	}

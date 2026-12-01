@@ -12,8 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/crypto/ssh"
-
 	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
@@ -184,7 +182,7 @@ func TestATokenAndAnInvitePrintNoSecret(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	joined, err := p.Want().Verify(t.Context(), v, []ssh.PublicKey{admin.PublicKey()}, storedInvite(t, p, admin, joinEntry(t, tok, edSigner(t, 9))), frozen.Add(time.Minute))
+	joined, err := p.Want().Verify(t.Context(), v, h.Doc(), storedInvite(t, p, admin, joinEntry(t, tok, edSigner(t, 9))), frozen.Add(time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}

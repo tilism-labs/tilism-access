@@ -11,7 +11,8 @@ import (
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 )
 
-// The ids of `stop` that this build prints. `other` is every end that no row of [stopIDs] names.
+// The ids of `stop` that this build prints. `other` is every end that no row of [stopIDs] names, and in the device-token form
+// every end that no step names ([joinStopOf]).
 const (
 	stopThreshold   = "threshold"
 	stopCarry       = "carry"
@@ -23,6 +24,8 @@ const (
 	stopNewKey      = "new-key"
 	stopStateInUse  = "state-in-use"
 	stopService     = "service"
+	stopSigner      = "signer"
+	stopState       = "state"
 	stopDeclined    = "declined"
 	stopNoRecovery  = "helper-no-recovery"
 	stopRemovalHeld = "removal-held"

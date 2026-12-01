@@ -450,7 +450,10 @@ func (f *coordinatorFake) ListRecords(ctx context.Context, req *ownerv1.ListReco
 func (f *coordinatorFake) ListRequests(_ context.Context, _ *ownerv1.OwnerServiceListRequestsRequest) (*ownerv1.OwnerServiceListRequestsResponse, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	resp := &ownerv1.OwnerServiceListRequestsResponse{Requests: f.approved}
+	resp := &ownerv1.OwnerServiceListRequestsResponse{}
+	for _, r := range f.approved {
+		resp.Requests = append(resp.Requests, ownerv1.ListedAccess(r))
+	}
 	if f.endless.Load() {
 		next := "more"
 		resp.Next = &next

@@ -17,9 +17,10 @@ use crate::request::{Context, KeyRole};
 /// Refuses an admin sign by a key that the stored policy of `context` does not list as an admin key. `namespace` is the
 /// SSHSIG namespace of the sign, or `None` for the certificate of a plain `sign`, which has none.
 ///
-/// The check holds nothing of the read key, whose own rule is the audience of its tokens (readauth.md), nothing of a
-/// context with no stored policy, and nothing of a key check, which only the tool that asked for it reads and which the
-/// owner's new admin key signs before any policy lists it (sshsig.md, "Namespaces").
+/// The check holds nothing of the read key, which signs with no prompt for the owner to approve and whose signatures
+/// each verifier holds to its own policy (readauth.md, pairing.md), nothing of a context with no stored policy, and
+/// nothing of a key check, which only the tool that asked for it reads and which the owner's new admin key signs before
+/// any policy lists it (sshsig.md, "Namespaces").
 ///
 /// # Errors
 ///

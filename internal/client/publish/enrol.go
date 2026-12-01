@@ -113,7 +113,7 @@ func (p Publisher) PublishEnrolment(ctx context.Context, e Enrolment) (Enrolled,
 		return Enrolled{}, err
 	}
 	var out Enrolled
-	err := p.Admin.LockedState(func(paths localstate.Paths, s *keys.State) (err error) {
+	err := p.waitLockedState(ctx, func(paths localstate.Paths, s *keys.State) (err error) {
 		out, err = p.publishEnrolment(ctx, paths, s, e)
 		return err
 	})

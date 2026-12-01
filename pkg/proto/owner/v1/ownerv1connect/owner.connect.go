@@ -460,10 +460,10 @@ type OwnerServiceClient interface {
 	PutHostKey(context.Context, *v1.PutHostKeyRequest) (*v1.PutHostKeyResponse, error)
 	// GetHostKey returns the host key document that the coordinator holds for a host.
 	GetHostKey(context.Context, *v1.GetHostKeyRequest) (*v1.GetHostKeyResponse, error)
-	// ListRequests pages through the tenant's requests that are in 1 state, the pending ones when no state is named,
-	// newest first as AgentService.ListRequests does.
+	// ListRequests pages through the tenant's requests of both kinds, an agent's request and an owner change, that are in 1
+	// state, the pending ones when no state is named, newest first as AgentService.ListRequests does.
 	ListRequests(context.Context, *v1.OwnerServiceListRequestsRequest) (*v1.OwnerServiceListRequestsResponse, error)
-	// GetRequest returns 1 request of the tenant.
+	// GetRequest returns 1 request of the tenant, an agent's request or an owner change.
 	GetRequest(context.Context, *v1.OwnerServiceGetRequestRequest) (*v1.OwnerServiceGetRequestResponse, error)
 	// ApproveRequest stores the owner's certificate for a pending request. The first approval or denial of a request wins.
 	ApproveRequest(context.Context, *v1.ApproveRequestRequest) (*v1.ApproveRequestResponse, error)
@@ -593,10 +593,10 @@ type OwnerServiceHandler interface {
 	PutHostKey(context.Context, *v1.PutHostKeyRequest) (*v1.PutHostKeyResponse, error)
 	// GetHostKey returns the host key document that the coordinator holds for a host.
 	GetHostKey(context.Context, *v1.GetHostKeyRequest) (*v1.GetHostKeyResponse, error)
-	// ListRequests pages through the tenant's requests that are in 1 state, the pending ones when no state is named,
-	// newest first as AgentService.ListRequests does.
+	// ListRequests pages through the tenant's requests of both kinds, an agent's request and an owner change, that are in 1
+	// state, the pending ones when no state is named, newest first as AgentService.ListRequests does.
 	ListRequests(context.Context, *v1.OwnerServiceListRequestsRequest) (*v1.OwnerServiceListRequestsResponse, error)
-	// GetRequest returns 1 request of the tenant.
+	// GetRequest returns 1 request of the tenant, an agent's request or an owner change.
 	GetRequest(context.Context, *v1.OwnerServiceGetRequestRequest) (*v1.OwnerServiceGetRequestResponse, error)
 	// ApproveRequest stores the owner's certificate for a pending request. The first approval or denial of a request wins.
 	ApproveRequest(context.Context, *v1.ApproveRequestRequest) (*v1.ApproveRequestResponse, error)

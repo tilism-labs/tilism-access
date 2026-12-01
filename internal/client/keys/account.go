@@ -7,6 +7,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
@@ -22,30 +23,62 @@ type Account struct{ Tenant, URL, Pin string }
 const askOperator = "Ask your operator for the account token, and then run tilism init owner --token-file FILE"
 
 // errBadToken is what `tilism init owner --token-file` says of a token that is not an account's. It never repeats the token.
-var errBadToken = errors.New("that is not an account token. It is 3 words, the tenant, the coordination service's URL and its pin. " + askOperator)
+var errBadToken = errors.New("that is not an account token. It is 3 words, the tenant, the coordination service's URL and its pin, and a 4th, the console's URL, when your operator serves a console. " + askOperator)
+
+// errBadConsole is a token whose 4th word is no console origin. It repeats no word of the token.
+var errBadConsole = fmt.Errorf("that is not an account token. Its 4th word, the console's URL, is not a service URL in its 1 spelling of at most %d bytes. %s", policydoc.MaxConsoleURL, askOperator)
 
 var errAccountSet = errors.New("this device already belongs to an account, and a token can't change that. Use another state directory (tilism --state DIR) for a second account")
 
 var ErrNoAccount = errors.New("this device has no account. Run tilism init owner --token-file FILE with the token from the page that made your account")
 
-// parseAccountToken reads a new-account token in the 1 spelling that [readauth.Audience] writes. A CA pin is taken, its
-// root coming from the service's handshake, and a token has 3 words and no more, so a root written after them is refused
-// and never read.
-func parseAccountToken(token string) (Account, error) {
-	f := strings.Fields(token)
-	if len(f) != 3 {
-		return Account{}, errBadToken
+// accountToken is what a new-account token carries. Its console is the origin of the tenant's console, or "", and is no part
+// of the account, so accounts are compared without it.
+type accountToken struct {
+	Account Account
+	Console string
+}
+
+// parseAccountToken reads a new-account token in the 1 spelling that [readauth.Audience] writes, with the console's origin
+// as a 4th word when there is one. A token has 4 words at most, so a root written after them is refused and never read.
+// The words are split on exactly 1 space, so a tab, a line break or 2 spaces between words is refused.
+func parseAccountToken(token string) (accountToken, error) {
+	f := strings.Split(strings.TrimSpace(token), " ")
+	if len(f) != 3 && len(f) != 4 || slices.ContainsFunc(f, hasSpaceOrNone) {
+		return accountToken{}, errBadToken
 	}
 	acct, err := AccountOf(f[0], f[1], f[2])
 	switch {
 	case errors.Is(err, errNotAnAccount):
-		return Account{}, errBadToken
+		return accountToken{}, errBadToken
 	case err != nil:
-		return Account{}, err
+		return accountToken{}, err
 	case acct != (Account{f[0], f[1], f[2]}):
-		return Account{}, errBadToken
+		return accountToken{}, errBadToken
 	}
-	return acct, nil
+	tok := accountToken{Account: acct}
+	if len(f) == 4 {
+		if err := checkConsole(f[3]); err != nil {
+			return accountToken{}, err
+		}
+		tok.Console = f[3]
+	}
+	return tok, nil
+}
+
+// hasSpaceOrNone is whether word is empty or holds white space, which no word of a token does once the 1 space between
+// words has split it.
+func hasSpaceOrNone(word string) bool {
+	return word == "" || strings.ContainsFunc(word, unicode.IsSpace)
+}
+
+// checkConsole holds a token's console to [policydoc.ValidConsoleURL], so that a token whose console no policy could
+// carry is refused before anything is written. The refusal repeats nothing of the token.
+func checkConsole(console string) error {
+	if policydoc.ValidConsoleURL(console) != nil {
+		return errBadConsole
+	}
+	return nil
 }
 
 // errNotAnAccount is a tenant that no account has, or a service that no audience can name. It repeats no value.
@@ -80,45 +113,55 @@ func (s State) Service() (*svc.Service, error) {
 
 // readAccount reads the token that init was given and has the person confirm the account it names, before any key is made
 // or anything is written. A token from stdin is refused before read runs, because the y/N is read from the same stream, and
-// when the app confirmed the account (want.Given) nobody is asked and the token must name that account.
-func (a Admin) readAccount(in *bufio.Reader, read func() (string, error), tokenStdin bool, want machine.ConfirmedAccount) (acct Account, given bool, err error) {
+// when the app confirmed the account (want.Given) nobody is asked and the token must name that account. A token's console
+// is not part of the account that the app confirms.
+func (a Admin) readAccount(in *bufio.Reader, read func() (string, error), tokenStdin bool, want machine.ConfirmedAccount) (tok accountToken, given bool, err error) {
 	if read == nil {
-		return Account{}, false, nil
+		return accountToken{}, false, nil
 	}
 	if !want.Given() {
 		if tokenStdin {
-			return Account{}, false, fmt.Errorf("%w. Run %s --token in a terminal, or %s --token-file FILE", errAccountTokenOnStdin, a.command, a.command)
+			return accountToken{}, false, fmt.Errorf("%w. Run %s --token in a terminal, or %s --token-file FILE", errAccountTokenOnStdin, a.command, a.command)
 		}
 		if !a.Terminal {
-			return Account{}, false, fmt.Errorf("%w. Run %s --token-file FILE in one", errAccountNoTerminal, a.command)
+			return accountToken{}, false, fmt.Errorf("%w. Run %s --token-file FILE in one", errAccountNoTerminal, a.command)
 		}
 	}
 	raw, err := read()
 	if err != nil {
-		return Account{}, false, err
+		return accountToken{}, false, err
 	}
-	if acct, err = parseAccountToken(raw); err != nil {
-		return Account{}, false, err
+	if tok, err = parseAccountToken(raw); err != nil {
+		return accountToken{}, false, err
 	}
 	if want.Given() {
-		if err := CheckConfirmed(acct, want, askOperator); err != nil {
-			return Account{}, false, err
+		if err := CheckConfirmed(tok.Account, want, askOperator); err != nil {
+			return accountToken{}, false, err
 		}
-		return acct, true, nil
+		return tok, true, nil
 	}
-	switch yes, err := a.ConfirmAccount(in, acct, "This token makes this device the owner of the account"); {
+	switch yes, err := a.confirmAccount(in, tok, "This token makes this device the owner of the account"); {
 	case err != nil:
-		return Account{}, false, err
+		return accountToken{}, false, err
 	case !yes:
-		return Account{}, false, errAccountNotConfirmed
+		return accountToken{}, false, errAccountNotConfirmed
 	}
-	return acct, true, nil
+	return tok, true, nil
 }
 
 // ConfirmAccount shows acct under intro, asks the person whether it is their account, and returns whether it is. A no and
 // the end of input are false, and nothing is written.
 func (a Admin) ConfirmAccount(in *bufio.Reader, acct Account, intro string) (bool, error) {
-	a.say(a.Err, "%s\n  tenant  %s\n  service %s\n  pin     %s\n", intro, acct.Tenant, acct.URL, acct.Pin)
+	return a.confirmAccount(in, accountToken{Account: acct}, intro)
+}
+
+// confirmAccount is [Admin.ConfirmAccount] for a token, which shows the console when the token has one, so that the person
+// sees the origin that the first publish will write into the policy before they say yes.
+func (a Admin) confirmAccount(in *bufio.Reader, tok accountToken, intro string) (bool, error) {
+	a.say(a.Err, "%s\n  tenant  %s\n  service %s\n  pin     %s\n", intro, tok.Account.Tenant, tok.Account.URL, tok.Account.Pin)
+	if tok.Console != "" {
+		a.say(a.Err, "  console %s\n", tok.Console)
+	}
 	return a.Confirm(in, "Is that your account?")
 }
 
@@ -229,18 +272,38 @@ func (s State) WaitsForBackup() bool { return s.waitsFor(waitBackup) }
 // clears [State.NewAccount].
 func (s State) JoinsAnAccount() bool { return s.Tenant != "" && !s.NewAccount }
 
-// recordAccount makes this device the one that made the account a names, which is what lets its first policy be signed
-// with no policy before it. The caller holds the owner lock.
-func recordAccount(dir string, a Account) error { return saveAccount(dir, a, true) }
+// recordAccount makes this device the one that made the account that tok names and records the token's console for its first
+// policy. The same account is recorded again only with the console that it was recorded with, because the first publish writes
+// that console and nothing later changes it; the caller holds the owner lock.
+func recordAccount(dir string, tok accountToken) error {
+	return saveAccount(dir, tok.Account, func(s *State) error {
+		if s.changesConsole(tok) {
+			return errConsoleSet
+		}
+		s.NewAccount, s.ConsoleURL = true, tok.Console
+		return nil
+	})
+}
+
+// changesConsole is whether tok names the account that s records, before its first publish, with another console than
+// the one that s recorded it with, an absent one included. Setup asks it before it makes any key, so that the refusal
+// costs no touch.
+func (s State) changesConsole(tok accountToken) bool {
+	return s.Tenant != "" && !s.Published && (Account{s.Tenant, s.CoordinatorURL, s.CoordinatorPin}) == tok.Account && s.ConsoleURL != tok.Console
+}
+
+var errConsoleSet = errors.New("this device recorded this account with another console than this token's, or with none, and a token can't change that before the first publish. Use the token that you used first, or use another state directory (tilism --state DIR)")
 
 // RecordJoinAccount records a, the account of a device token, as the account of a device that joins it. It never sets
 // [State.NewAccount], because a device that joins signs no first policy, and the caller holds the owner lock.
-func RecordJoinAccount(dir string, a Account) error { return saveAccount(dir, a, false) }
+func RecordJoinAccount(dir string, a Account) error {
+	return saveAccount(dir, a, func(*State) error { return nil })
+}
 
-// saveAccount records a in the owner state in dir, and newAccount marks the device as the one that made it. A device that
-// has a policy, or another account, is refused, and the same account again is not, so that a setup that stopped after this
-// step can run again.
-func saveAccount(dir string, a Account, newAccount bool) error {
+// saveAccount records a in the owner state in dir. A device that has a policy, or another account, is refused, and the same
+// account again is not, so that a setup that stopped can run again. mark then sets what only its route sets and may refuse,
+// and it runs before the account is written into s, so it sees the account that s recorded until now.
+func saveAccount(dir string, a Account, mark func(*State) error) error {
 	s, err := Load(dir)
 	if err != nil {
 		return err
@@ -248,7 +311,9 @@ func saveAccount(dir string, a Account, newAccount bool) error {
 	if have := (Account{s.Tenant, s.CoordinatorURL, s.CoordinatorPin}); s.Published || (have != Account{} && have != a) {
 		return errAccountSet
 	}
+	if err := mark(&s); err != nil {
+		return err
+	}
 	s.Tenant, s.CoordinatorURL, s.CoordinatorPin = a.Tenant, a.URL, a.Pin
-	s.NewAccount = s.NewAccount || newAccount
 	return Save(dir, s)
 }
