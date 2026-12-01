@@ -4630,7 +4630,8 @@ The rules, each of which holds for version 1:
    the same state may hold the session (spec/signin.md, "Getting a challenge", step 3.3). `done` comes when that
    window ends, or when the app closes stdin or sends SIGTERM, whichever is first. `another_browser` is true when such
    a browser came, and the app then says that another browser may hold a Console session.
-6. `stop` carries `"stop": ID` with `origin` and `path`, at exit 1. A close or SIGTERM after `signed` is `done`, not a
+6. `stop` carries `"stop": ID` with `origin` and `path`, at exit 1. `origin` is null on a stop that comes before the
+   run has read a Console origin from the verified head. `path` is always a string, from `--path` or `/`. A close or SIGTERM after `signed` is `done`, not a
    stop. The ids are:
    - `refused`: the Console turned a browser away (spec/signin.md, "Getting a challenge", step 3.1).
    - `two-browsers`: 2 browsers came with the same state before the token, and the run signed nothing (the same
@@ -4643,5 +4644,5 @@ The rules, each of which holds for version 1:
    - `cancelled`: the app closed stdin or sent SIGTERM before the touch. The run closed its listener and signed
      nothing.
    - `other`: any other end, whose `tilism:` line on stderr says why.
-7. The examples are not yet the output of a built command. The code that builds `tilism console --json` (#910) makes
-   them real output, and a test of the CLI then compares each to what it prints.
+7. The examples in this section are real output, because a test of the CLI compares each to what `tilism console --json`
+   prints, from the build of this form on (#910).

@@ -917,6 +917,118 @@ func TestARecoveryPinsOnlyWhatTheKeysThatStayVouchFor(t *testing.T) {
 	}
 }
 
+func TestARecoveryEndsByNamingEachServerWhoseKeyDocumentItDropsAndTheStepsOnce(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name         string
+		hosts        []string
+		serve        func(t *testing.T, h *hostRecovery)
+		rerun        bool
+		named        []string
+		pinLine, add string
+	}{
+		{name: "2 servers whose document the recovery drops and 1 whose document stays", hosts: []string{"web1", "web2", "web3"}, serve: func(t *testing.T, h *hostRecovery) {
+			h.serve(t, "web1", h.backup, h.old.phone)
+			h.serve(t, "web2", h.backup, h.tablet)
+			h.serve(t, "web3", h.backup, h.backup)
+		}, named: []string{"web1", "web2"}, pinLine: "To pin web1 and web2, take these steps for each server:", add: "To add web1 and web2 again, so that they can report, go on for each of them:"},
+		{name: "1 server whose document no admin key signed", hosts: []string{"web1"}, serve: func(t *testing.T, h *hostRecovery) {
+			stranger, _ := ed25519Signer(t)
+			h.serve(t, "web1", h.backup, stranger)
+		}, named: []string{"web1"}, pinLine: "To pin web1, take these steps:", add: "To add web1 again, so that it can report, go on:"},
+		{name: "3 servers", hosts: []string{"web1", "web2", "web3"}, serve: func(t *testing.T, h *hostRecovery) {
+			h.serve(t, "web1", h.backup, h.old.phone)
+			h.serve(t, "web2", h.backup, h.tablet)
+			h.serve(t, "web3", h.backup, h.old.phone)
+		}, named: []string{"web1", "web2", "web3"}, pinLine: "To pin web1, web2 and web3, take these steps for each server:", add: "To add web1, web2 and web3 again, so that they can report, go on for each of them:"},
+		{name: "a rerun after the publish failed", hosts: []string{"web1"}, rerun: true, serve: func(t *testing.T, h *hostRecovery) {
+			h.serve(t, "web1", h.backup, h.old.phone)
+		}, named: []string{"web1"}, pinLine: "To pin web1, take these steps:", add: "To add web1 again, so that it can report, go on:"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := newHostRecovery(t, tc.hosts...)
+			tc.serve(t, h)
+			if tc.rerun {
+				h.old.co.downPublish.Store(true)
+				if err := h.recoverAll(t); err == nil {
+					t.Fatal("the first run ended with the service down for the policy")
+				}
+				h.old.co.downPublish.Store(false)
+			}
+			if err := h.recoverAll(t); err != nil {
+				t.Fatalf("Recover: %v", err)
+			}
+			out := h.out.String()
+			if !strings.Contains(out, "Your account is recovered") {
+				t.Fatalf("the run did not end in recovered:\n%s", out)
+			}
+			for _, host := range tc.hosts {
+				want := btoi(slices.Contains(tc.named, host))
+				if got := strings.Count(out, host+" keeps your access rules"); got != want {
+					t.Errorf("the output names %s as one that can't report %d times, want %d:\n%s", host, got, want, out)
+				}
+			}
+			for _, line := range []string{"ssh-keygen -lf", "tilism host remove NAME", tc.pinLine, tc.add} {
+				if got := strings.Count(out, line); got != 1 {
+					t.Errorf("the output holds %q %d times, want 1:\n%s", line, got, out)
+				}
+			}
+		})
+	}
+}
+
+func TestAServerWhoseKeyDocumentCannotBeReadIsNamedToBeAddedAgainAndOneWithNoneIsNot(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		fail func(co *coordinatorFake)
+		want []keyDocHost
+	}{
+		{name: "the service is down for the read", fail: func(co *coordinatorFake) { co.down.Store(true) }, want: []keyDocHost{{name: "web1", unread: true}}},
+		{name: "the service holds no document for the server", fail: func(co *coordinatorFake) {
+			co.mu.Lock()
+			defer co.mu.Unlock()
+			co.hostKeys["web1"] = nil
+		}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := newHostRecovery(t, "web1")
+			h.serve(t, "web1", h.backup, h.backup)
+			p, s := h.old.publisher(), h.old.state(t)
+			service, err := s.Service()
+			if err != nil {
+				t.Fatal(err)
+			}
+			readKey, err := p.Admin.OpenReadKey(h.old.context(t), h.old.paths.Owner, s)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := pinCall{service: service, s: &s, read: readKey.Read, head: h.old.followed(t), verifier: h.old.verifier}
+			tc.fail(h.old.co)
+			got := p.hostsToAddAgain(t.Context(), c, []string{"web1"})
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("hostsToAddAgain = %v, want %v", got, tc.want)
+			}
+			var out bytes.Buffer
+			tellUnpinned(&out, []string{"web1"}, got)
+			if has := strings.Contains(out.String(), "tilism couldn't read its record, so add it again to be sure that it can report"); has != (len(tc.want) > 0) {
+				t.Errorf("the end says that tilism could not read the record = %v, want %v:\n%s", has, len(tc.want) > 0, out.String())
+			}
+		})
+	}
+}
+
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
 func TestARerunAfterTheHeadDroppedTheBackupKeyIsRefusedAsTheServiceRefusesTheKey(t *testing.T) {
 	t.Parallel()
 	r := newRecovery(t, expiresUp)

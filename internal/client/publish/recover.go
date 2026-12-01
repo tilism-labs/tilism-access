@@ -15,6 +15,7 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
+	"github.com/tilism-labs/tilism-access/internal/client/enrol"
 	"github.com/tilism-labs/tilism-access/internal/client/join"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
@@ -104,7 +105,7 @@ func (p Publisher) Recover(ctx context.Context, in machine.SetupInput) error {
 			return p.unfinished(err)
 		}
 	}
-	return p.recovered(ctx, in)
+	return p.recovered(ctx, in, plan)
 }
 
 // askAgain ends a recovery whose owner refused the confirmation of a key revoke, and clears the recorded choice of the lost
@@ -130,6 +131,10 @@ func (p Publisher) unfinished(err error) error {
 type recoveryPlan struct {
 	lost    []string
 	publish bool
+	// unpinned are the hosts of the head that the survey did not pin, and addAgain are those that the owner adds again, because
+	// the recovery leaves their host key document with no admin key to vouch for it, or could not tell.
+	unpinned []string
+	addAgain []keyDocHost
 }
 
 func (p Publisher) recoverUnderLock(ctx context.Context, in machine.SetupInput, acct keys.Account, service *svc.Service, key keys.Key, backup ssh.PublicKey) (recoveryPlan, error) {
@@ -273,16 +278,18 @@ func (p Publisher) surveyHead(ctx context.Context, paths localstate.Paths, backu
 		return recoveryPlan{}, err
 	}
 	pins := pinCall{paths: paths, service: service, s: &s, read: read.Read, head: head, verifier: v, distrust: distrust}
-	if err := p.pinHeadHosts(ctx, pins); err != nil {
+	unpinned, err := p.pinAndTell(ctx, pins)
+	if err != nil {
 		return recoveryPlan{}, err
 	}
+	addAgain := p.hostsToAddAgain(ctx, pins, unpinned)
 	if err := s.MarkRemoving(stale...); err != nil {
 		return recoveryPlan{}, err
 	}
 	if err := keys.Saved(p.Admin.Err, keys.Save(paths.Owner, s)); err != nil {
 		return recoveryPlan{}, err
 	}
-	plan := recoveryPlan{publish: s.ReadKeyStaged || len(stale) > 0}
+	plan := recoveryPlan{publish: s.ReadKeyStaged || len(stale) > 0, unpinned: unpinned, addAgain: addAgain}
 	for _, k := range lost {
 		plan.lost = append(plan.lost, k.Label)
 	}
@@ -395,18 +402,24 @@ func distrusting(lines []string) (func(ssh.PublicKey) bool, error) {
 	return func(k ssh.PublicKey) bool { return ids[sshsig.SecretID(k)] }, nil
 }
 
-// pinHeadHosts pins each host of c's head that [Publisher.pinFromCert] takes, and tells the owner which it pinned. A host that
-// can't be pinned is no failure of the run and stops no other.
+// pinHeadHosts is [Publisher.pinAndTell] for a caller that has no use for the names of the hosts that it did not pin.
 func (p Publisher) pinHeadHosts(ctx context.Context, c pinCall) error {
+	_, err := p.pinAndTell(ctx, c)
+	return err
+}
+
+// pinAndTell pins each host of c's head, in name order, that [Publisher.pinFromCert] takes, tells the owner which it pinned,
+// and returns the names of the others. A host that can't be pinned is no failure of the run and stops no other.
+func (p Publisher) pinAndTell(ctx context.Context, c pinCall) ([]string, error) {
 	type refusal struct {
 		host string
 		err  error
 	}
-	var pinned []string
+	var pinned, unpinned []string
 	var refused []refusal
 	for h := range c.head.Doc().Hosts.All() {
 		if err := ctx.Err(); err != nil {
-			return err
+			return nil, err
 		}
 		c.name = h.Name
 		switch _, err := p.pinFromCert(ctx, c); {
@@ -414,6 +427,7 @@ func (p Publisher) pinHeadHosts(ctx context.Context, c pinCall) error {
 			pinned = append(pinned, h.Name)
 		default:
 			refused = append(refused, refusal{h.Name, err})
+			unpinned = append(unpinned, h.Name)
 		}
 	}
 	out := p.Admin.Out
@@ -421,18 +435,80 @@ func (p Publisher) pinHeadHosts(ctx context.Context, c pinCall) error {
 		say(out, "Pinned %s from the certificates that your policy holds for them.\n", strings.Join(pinned, ", "))
 	}
 	if len(refused) > 0 {
-		say(out, "These servers are not pinned. For each, read its fingerprint on the server with ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub and run tilism host add NAME --fingerprint FP:\n")
+		say(out, "These servers are not pinned:\n")
 	}
 	for _, r := range refused {
 		say(out, "  %s: %s\n", r.host, strconv.Quote(r.err.Error()))
 	}
-	return nil
+	return unpinned, nil
+}
+
+// keyDocHost is a host that the end of a recovery tells the owner to add again. unread is set when its host key document could
+// not be read, and clear when the document is known not to count.
+type keyDocHost struct {
+	name   string
+	unread bool
+}
+
+// hostsToAddAgain are the hosts of candidates whose host key document the recovery leaves with a signer that is no admin key
+// of the head it ends on, so that the coordinator refuses their reports until the owner adds them again. A host whose document
+// can't be read is named with unread set.
+func (p Publisher) hostsToAddAgain(ctx context.Context, c pinCall, candidates []string) []keyDocHost {
+	var again []keyDocHost
+	for _, name := range candidates {
+		read := enrol.KeyDocRead{Service: c.service, Tenant: c.s.Tenant, Host: name, Read: c.read, Verifier: c.verifier, Head: c.head.Doc(), Kept: c.s.HostKeyDocs[name], Now: p.Admin.Now()}
+		_, kept, err := enrol.ReadKeyDoc(ctx, read)
+		switch {
+		case errors.Is(err, enrol.ErrKeyDocUnverified):
+			again = append(again, keyDocHost{name: name})
+		case err == nil && c.distrust != nil && checkKeyDocSigner(kept, c.distrust) != nil:
+			again = append(again, keyDocHost{name: name})
+		case err != nil && !errors.Is(err, enrol.ErrNoKeyDoc):
+			again = append(again, keyDocHost{name: name, unread: true})
+		}
+	}
+	return again
+}
+
+// tellUnpinned ends a recovery with what the owner does about the servers that it did not pin, once for all of them. It prints
+// nothing when every server is pinned.
+func tellUnpinned(w io.Writer, unpinned []string, addAgain []keyDocHost) {
+	if len(unpinned) == 0 {
+		return
+	}
+	var again []string
+	for _, h := range addAgain {
+		again = append(again, h.name)
+		if h.unread {
+			say(w, "%s keeps your access rules and still lets you log in, but tilism couldn't read its record, so add it again to be sure that it can report.\n", h.name)
+			continue
+		}
+		say(w, "%s keeps your access rules and still lets you log in, but it can't report to tilism until it is added again.\n", h.name)
+	}
+	if len(unpinned) == 1 {
+		say(w, "To pin %s, take these steps:\n", unpinned[0])
+	} else {
+		say(w, "To pin %s, take these steps for each server:\n", joinAnd(unpinned))
+	}
+	say(w, "  1. Reach the server without tilism: with its break-glass key if the account has one, otherwise at its console.\n")
+	say(w, "  2. Read the fingerprint of its host key there with ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub.\n")
+	say(w, "  3. Run tilism host add NAME --fingerprint FP, which pins its ssh host key.\n")
+	say(w, "  4. Run tilism login.\n")
+	switch len(again) {
+	case 0:
+		return
+	case 1:
+		say(w, "To add %s again, so that it can report, go on:\n", again[0])
+	default:
+		say(w, "To add %s again, so that they can report, go on for each of them:\n", joinAnd(again))
+	}
+	say(w, "  5. Run tilism host remove NAME, reinstall tilism access on the server, which clears what it stored, and run tilism host add NAME --target USER@HOST over ssh.\n")
 }
 
 // recovered ends a recovery in which every owed step returned nil: it retakes the locks that the run let go and marks the mode
 // done. The mode is marked first and the record of lost keys ends with it, so a mode that is not done never lacks the record; a
 // record that outlives a failed save is dropped by the next recovery ([forgetStaleRecord]).
-func (p Publisher) recovered(ctx context.Context, in machine.SetupInput) error {
+func (p Publisher) recovered(ctx context.Context, in machine.SetupInput, plan recoveryPlan) error {
 	ml, err := localstate.LockMode(in.Paths)
 	if err != nil {
 		return err
@@ -475,6 +551,7 @@ func (p Publisher) recovered(ctx context.Context, in machine.SetupInput) error {
 			say(out, "%s\n", notice)
 		}
 	}
+	tellUnpinned(out, plan.unpinned, plan.addAgain)
 	return nil
 }
 

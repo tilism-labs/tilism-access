@@ -26,7 +26,7 @@ var processUses = map[string][]string{
 	"fmt":           {"Print", "Printf", "Println"},
 	"os/user":       {"Current"},
 	"os/exec":       {"LookPath", "Command", "CommandContext"},
-	"os/signal":     {"Notify"},
+	"os/signal":     {"Notify", "NotifyContext"},
 	"path/filepath": {"Abs"},
 	"syscall":       {"Setenv", "Exit", "Getenv", "Environ", "Chdir", "Exec", "ForkExec"},
 }
@@ -245,6 +245,8 @@ var callUsesAllowed = allowUses(map[string][]string{
 		"internal/client/cmdtab/hostcmds.go hostAddOf os.Environ",
 		"internal/client/cmdtab/hostremovecmd.go hostRemoveHandler os.Environ",
 		"internal/client/cmdtab/logincmd.go loginHandler os.Executable",
+		"internal/client/cmdtab/consolecmd.go consoleOver os/signal.NotifyContext",
+		"internal/client/console/browser.go OpenBrowser os/exec.CommandContext",
 		"internal/client/cmdtab/pushcmd.go hostPushHandler os.Environ",
 		"internal/client/cmdtab/pushcmd.go hostPushHandler os.Executable",
 		"internal/client/cmdtab/requestcmds.go keepApproval os.Executable",

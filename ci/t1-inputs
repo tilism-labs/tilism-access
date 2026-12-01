@@ -24,6 +24,7 @@ internal/client/agentdir/
 internal/client/approve/
 internal/client/changes/
 internal/client/cmdtab/
+internal/client/console/
 internal/client/coordinator/
 internal/client/enrol/
 internal/client/ensure/

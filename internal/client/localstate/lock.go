@@ -91,17 +91,24 @@ func TryEnsure(owner string) (*EnsureLock, error) {
 // WaitEnsure is [TryEnsure] that tries again every poll while the lock is held, until ctx ends, and then returns the error of
 // ctx. Any error but [ErrBusy] ends the wait at once, and a poll of 0 or less is refused, since it would spin.
 func WaitEnsure(ctx context.Context, owner string, poll time.Duration) (*EnsureLock, error) {
+	return RetryBusy(ctx, poll, EnsureLockFile, func() (*EnsureLock, error) { return TryEnsure(owner) })
+}
+
+// RetryBusy runs try again every poll while it fails with [ErrBusy], until ctx ends, and then returns the cause of ctx wrapped with what,
+// the name of the lock. Any other result of try ends the wait at once, and a poll of 0 or less is refused, since it would spin.
+func RetryBusy[L any](ctx context.Context, poll time.Duration, what string, try func() (L, error)) (L, error) {
+	var none L
 	if poll <= 0 {
-		return nil, errors.New("localstate: a wait for the lock needs a positive poll")
+		return none, errors.New("localstate: a wait for the lock needs a positive poll")
 	}
 	for {
-		l, err := TryEnsure(owner)
+		l, err := try()
 		if !errors.Is(err, ErrBusy) {
 			return l, err
 		}
 		select {
 		case <-ctx.Done():
-			return nil, fmt.Errorf("localstate: waiting for %s: %w", EnsureLockFile, context.Cause(ctx))
+			return none, fmt.Errorf("localstate: waiting for %s: %w", what, context.Cause(ctx))
 		case <-time.After(poll):
 		}
 	}

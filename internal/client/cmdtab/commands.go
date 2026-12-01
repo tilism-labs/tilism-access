@@ -60,7 +60,7 @@ func Commands() Table {
 		{Name: "login", Sets: Owner, Summary: "get the owner certificate and write the ssh config",
 			Flags:   []Flag{{Name: "hours", Kind: Int, Value: "N", Help: "how long the login lasts, 1 to 12 hours, 12 by default"}},
 			Example: "tilism login", Handler: loginHandler},
-		stub("console", Owner, "", "open the signed-in console, or print its one-use link"),
+		consoleEntry(),
 		{Name: "host add", Sets: Owner, Args: "NAME", Summary: "pin a server, install and enrol it, and publish the policy that names it, in 1 approval",
 			Flags: []Flag{
 				{Name: "target", Kind: String, Value: "USER@HOST", Help: "where to reach the server, for a name that policy.yaml does not have yet"},

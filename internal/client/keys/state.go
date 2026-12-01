@@ -125,6 +125,10 @@ type State struct {
 	// NotNewer are the hosts whose uploaded key document the coordination service refused with `NotNewer`, and that no later STORED
 	// or DUPLICATE has cleared. A removal re-vouches none of them.
 	NotNewer []string `json:"not_newer,omitempty"`
+	// ConsoleSite is the origin of the last console that this device signed a browser in to, or empty when none. A sign-in to
+	// any other origin asks the owner to confirm it before the touch, so that a console that a stolen key moved shows on every
+	// other device.
+	ConsoleSite string `json:"console_site,omitempty"`
 }
 
 // MarkNotNewer records host as one whose upload the coordination service refused with `NotNewer`. A host that is recorded
@@ -147,6 +151,18 @@ func (s *State) ClearNotNewer(host string) bool {
 		s.NotNewer = nil
 	}
 	return true
+}
+
+// CheckConsoleSite holds site to the rule of a console_url, [policydoc.ValidConsoleURL], so that the pin and the policy
+// can't drift apart. An empty site passes.
+func CheckConsoleSite(site string) error {
+	if site == "" {
+		return nil
+	}
+	if err := policydoc.ValidConsoleURL(site); err != nil {
+		return fmt.Errorf("the console origin is not a console_url: %w", err)
+	}
+	return nil
 }
 
 // KeepHostKeyDoc makes doc the host key document that s keeps for host. Whether doc replaces the one kept is the caller's to
@@ -370,6 +386,9 @@ func (s State) validate() error {
 		return err
 	}
 	if err := checkNamed("a host whose upload was refused as not newer", s.NotNewer, names.ValidHost); err != nil {
+		return err
+	}
+	if err := CheckConsoleSite(s.ConsoleSite); err != nil {
 		return err
 	}
 	if err := s.validateRecovery(); err != nil {
