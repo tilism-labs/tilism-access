@@ -47,6 +47,11 @@ func TestTheEngineTakesTheStepOfEachPhase(t *testing.T) {
 		{name: "the choose phase waits for a lost device", devices: []string{"mac"}, wantPhase: phaseChoose, wantAsked: 1, wantErr: machine.ErrSetupWaiting},
 		{name: "a chosen phase builds the drops", devices: []string{"mac"}, wantPhase: phaseChosen, wantAsked: 1, builds: true,
 			state: func(w *phaseWorld, s *keys.State) { s.RecoveryLost = []string{w.mac} }},
+		{name: "a head that holds a lost device's read key without its lost admin key stops before the drops", devices: []string{"app", "mac-thief"},
+			wantPhase: phaseChosen, wantAsked: 1, wantErr: errAppRecoverLostReadAlone,
+			state: func(w *phaseWorld, s *keys.State) {
+				s.RecoveryLost, s.RecoveryLostDevices = []string{w.mac}, []string{"mac"}
+			}},
 		{name: "built drops are read from their files", devices: []string{"mac"}, wantPhase: phaseDropsBuilt, wantAsked: 1, wantErr: fs.ErrNotExist,
 			state: func(w *phaseWorld, s *keys.State) {
 				s.RecoveryLost, s.Recovery = []string{w.mac}, &keys.Recovery{Drops: drops(false)}
@@ -61,9 +66,11 @@ func TestTheEngineTakesTheStepOfEachPhase(t *testing.T) {
 			state: func(_ *phaseWorld, s *keys.State) {
 				s.RecoveryChosen, s.Recovery = true, &keys.Recovery{Publish: &keys.RecordedPublish{Version: 6, Hash: hash("4"), KeyList: hash("5")}}
 			}},
-		{name: "a landed recovery publish takes the close", devices: []string{"app"}, wantPhase: phaseRecoveryLanded, wantAsked: 1, wantErr: errAppRecoverNotBuilt},
-		{name: "the Done mark takes the close", devices: []string{"app"}, wantPhase: phaseDone, wantAsked: 1, wantErr: errAppRecoverNotBuilt,
+		{name: "a landed recovery publish takes the close", devices: []string{"app"}, wantPhase: phaseRecoveryLanded, wantAsked: 1},
+		{name: "the Done mark takes the close", devices: []string{"app"}, wantPhase: phaseDone, wantAsked: 1,
 			state: func(_ *phaseWorld, s *keys.State) { s.Recovery = &keys.Recovery{Done: true} }},
+		{name: "the Done mark at a head that lacks this device's keys stops and does not wait", devices: []string{"mac"}, wantPhase: phaseChoose,
+			wantAsked: 1, wantErr: errRecoveryDoneThenRemoved, state: func(_ *phaseWorld, s *keys.State) { s.Recovery = &keys.Recovery{Done: true} }},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -94,7 +101,7 @@ func TestTheEngineTakesTheStepOfEachPhase(t *testing.T) {
 			if !stopped || front.asked != tc.wantAsked {
 				t.Errorf("the engine = %v after asking for the signer %d times, want %v after %d", err, front.asked, tc.wantErr, tc.wantAsked)
 			}
-			if tc.wantPhase == phaseChoose {
+			if errors.Is(tc.wantErr, machine.ErrSetupWaiting) && tc.wantPhase == phaseChoose {
 				var doc recoverAppDoc
 				if err := json.Unmarshal(out.Bytes(), &doc); err != nil || !slices.Equal(doc.WaitingFor, []string{appRecoverWaitLostDevice}) || len(doc.Candidates) != 1 {
 					t.Errorf("the engine printed %q (%v), want the document of the lost-device wait with 1 candidate", out.String(), err)

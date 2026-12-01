@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -692,6 +693,16 @@ func TestEveryDocumentWhileAnIDIsKeptSaysPosted(t *testing.T) {
 			t.Parallel()
 			a := newAppRecovery(t, withoutTheMac, withTheAgent(t, "bot"))
 			a.signedButUnpublished(t)
+			refused := keys.RefusedCut{Field: keys.CutFieldAdmin, Label: "mac", Fingerprint: "SHA256:aBjoQVgYpvDotFmrBMh2yYwfQItikhlVj1SWpUIaXrs"}
+			s := a.state(t)
+			s.Recovery.CutRefused = []keys.RefusedCut{refused}
+			if err := keys.Save(a.paths.Owner, s); err != nil {
+				t.Fatal(err)
+			}
+			wantCuts := []droppedKeyDoc{}
+			if tc.wait == appRecoverWaitPublish {
+				wantCuts = cutRefusedDoc(s.Recovery.CutRefused)
+			}
 			kept := keys.AccountDoc{Tenant: a.account.Tenant, URL: a.account.URL, Pin: a.account.Pin}
 			tc.between(t, a)
 			a.stdout.Reset()
@@ -702,9 +713,9 @@ func TestEveryDocumentWhileAnIDIsKeptSaysPosted(t *testing.T) {
 			}
 			pinned := keys.KeyDoc{Label: a.label, Pub: lineOf(signertest.PublicKey()), Storage: signer.StorageSE}
 			if !errors.Is(err, machine.ErrSetupWaiting) || !doc.Posted || !slices.Equal(doc.WaitingFor, []string{tc.wait}) || doc.Key != pinned ||
-				doc.Account != kept {
-				t.Errorf("the run = %v and printed %q, want the %s wait, posted, for the pinned key %+v of the state's account %+v",
-					err, a.stdout, tc.wait, pinned, kept)
+				doc.Account != kept || !reflect.DeepEqual(doc.CutRefused, wantCuts) {
+				t.Errorf("the run = %v and printed %q, want the %s wait, posted, for the pinned key %+v of the state's account %+v, with the refused cuts %+v",
+					err, a.stdout, tc.wait, pinned, kept, wantCuts)
 			}
 		})
 	}

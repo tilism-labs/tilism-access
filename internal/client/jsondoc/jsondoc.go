@@ -3,20 +3,24 @@
 package jsondoc
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
 	"time"
 )
 
-// Write writes doc as JSON and a newline to w in 1 write, which a reader takes as 1 document. doc is built whole before
-// the call, so that a command that fails writes nothing.
+// Write writes doc as JSON and a newline to w in 1 write, which a reader takes as 1 document. It writes `<`, `>` and
+// `&` unescaped, because a document's bounds are measured before encoding and the 6-byte HTML escapes would let it grow
+// to 6 times the bound that a reader sizes its cap by.
 func Write(w io.Writer, doc any) error {
-	raw, err := json.Marshal(doc)
-	if err != nil {
+	var raw bytes.Buffer
+	enc := json.NewEncoder(&raw)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(doc); err != nil {
 		return fmt.Errorf("the document could not be encoded: %w", err)
 	}
-	if _, err := w.Write(append(raw, '\n')); err != nil {
+	if _, err := w.Write(raw.Bytes()); err != nil {
 		return fmt.Errorf("the document could not be written: %w", err)
 	}
 	return nil

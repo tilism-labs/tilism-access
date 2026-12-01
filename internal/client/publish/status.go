@@ -311,9 +311,7 @@ func (f statusRead) keepOf(name string, recorded bool, kept, doc *hosts.KeptKeyD
 	if (recorded && kept == nil) || doc == kept {
 		return nil
 	}
-	stamped := *doc
-	stamped.HeadVersion = f.head.Version
-	return &keyDocKeep{name: name, doc: &stamped, recorded: recorded}
+	return &keyDocKeep{name: name, doc: doc, recorded: recorded}
 }
 
 // keepKeyDocs keeps each document of keeps under the owner lock, reading hosts.json again so that a host removed since the

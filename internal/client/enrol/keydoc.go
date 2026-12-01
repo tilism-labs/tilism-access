@@ -23,7 +23,7 @@ import (
 // UploadKeyDoc sends doc, signed as sig, to s as the owner of tenant and returns the record to keep only for a `STORED` or
 // `DUPLICATE` verdict, because a kept refused document would become a floor that blocks later ones. Before anything is
 // sent, doc must be for tenant and pass [hostreport.CheckReplaces] over kept, so the service sees no call for a document
-// this device would not keep.
+// this device would not keep. The record carries trust.Head's version and kept's [hosts.KeptKeyDoc.RekeyedAfter].
 func UploadKeyDoc(ctx context.Context, sign coordinator.Signer, s *svc.Service, tenant string, trust KeptTrust, kept *hosts.KeptKeyDoc, doc, sig []byte, now time.Time) (*hosts.KeptKeyDoc, error) {
 	next, err := hostreport.DecodeKeyDoc(doc)
 	if err != nil {
@@ -42,7 +42,17 @@ func UploadKeyDoc(ctx context.Context, sign coordinator.Signer, s *svc.Service, 
 	case err != nil:
 		return nil, fmt.Errorf("the host key document of %s could not be sent, and nothing is kept for it: %w", next.Host, err)
 	}
-	return keep(resp, next, doc, sig)
+	rec, err := keep(resp, next, doc, sig)
+	if err != nil {
+		return nil, err
+	}
+	// The upload proves only this device's own install, not a key change that an earlier read saw, so kept's mark
+	// ([hosts.KeptKeyDoc.RekeyedAfter]) stands.
+	rec.HeadVersion = trust.Head.Version
+	if kept != nil {
+		rec.RekeyedAfter = kept.RekeyedAfter
+	}
+	return rec, nil
 }
 
 // WouldKeep refuses a host key document that this device would not keep over kept, under the rule that [UploadKeyDoc] holds
@@ -59,9 +69,9 @@ func WouldKeep(ctx context.Context, trust KeptTrust, kept *hosts.KeptKeyDoc, doc
 	return nil
 }
 
-// keep is the record for next when resp says that the service holds it, and an error otherwise. The refusal in an error is the
-// schema's enum, so no text of the service reaches the owner through the verdict. A refusal as not newer matches
-// [hostreport.ErrNotNewer].
+// keep is the record for next, marked as this device's upload ([hosts.KeptKeyDoc.Uploaded]), when resp says that the service
+// holds it, and an error otherwise. The refusal in an error is the schema's enum, so no text of the service reaches the owner.
+// A refusal as not newer matches [hostreport.ErrNotNewer].
 func keep(resp *ownerv1.PutHostKeyResponse, next hostreport.KeyDoc, doc, sig []byte) (*hosts.KeptKeyDoc, error) {
 	verdict := resp.GetVerdict()
 	switch {
@@ -74,7 +84,7 @@ func keep(resp *ownerv1.PutHostKeyResponse, next hostreport.KeyDoc, doc, sig []b
 	case verdict != ownerv1.UploadVerdict_UPLOAD_VERDICT_STORED && verdict != ownerv1.UploadVerdict_UPLOAD_VERDICT_DUPLICATE:
 		return nil, fmt.Errorf("the coordination service answered the host key document of %s with the verdict %s, which is no answer that this device takes, and nothing is kept for it", next.Host, verdict)
 	}
-	return &hosts.KeptKeyDoc{Doc: string(doc), Sig: string(sig), Floor: next.TS}, nil
+	return &hosts.KeptKeyDoc{Doc: string(doc), Sig: string(sig), Floor: next.TS, Uploaded: true}, nil
 }
 
 // KeptTrust is what a kept document is verified under before it counts as held: the head that this device last verified

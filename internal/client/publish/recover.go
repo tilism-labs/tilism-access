@@ -311,7 +311,7 @@ func (p Publisher) chooseLost(doc policydoc.Doc, backup policydoc.AdminKey, s *k
 		return nil, noLostDevice(asked)
 	}
 	for _, k := range lost {
-		if err := s.RecordLost(k.Key); err != nil {
+		if err := s.RecordLost(k); err != nil {
 			return nil, err
 		}
 	}

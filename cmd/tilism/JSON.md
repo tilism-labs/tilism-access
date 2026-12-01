@@ -2151,6 +2151,9 @@ The document, from a run with no `--lost` on a device that recovers the account 
   "labels_taken": [],
   "drops": null,
   "posted": false,
+  "cut_refused": [],
+  "threshold": null,
+  "stop": null,
   "waiting_for": ["lost-device"]
 }
 ```
@@ -2174,6 +2177,9 @@ The document of the same recovery from a run with `--label mac`, a label that th
   "labels_taken": ["mac", "phone"],
   "drops": null,
   "posted": false,
+  "cut_refused": [],
+  "threshold": null,
+  "stop": null,
   "waiting_for": ["label"]
 }
 ```
@@ -2206,6 +2212,9 @@ key `mac` as their 1 record:
     ]
   },
   "posted": false,
+  "cut_refused": [],
+  "threshold": null,
+  "stop": null,
   "waiting_for": ["drops"]
 }
 ```
@@ -2230,6 +2239,9 @@ records were posted:
   "labels_taken": [],
   "drops": null,
   "posted": true,
+  "cut_refused": [],
+  "threshold": null,
+  "stop": null,
   "waiting_for": ["publish"]
 }
 ```
@@ -2253,6 +2265,9 @@ The document of the same recovery when it is done, after a run with `--lost mac`
   "labels_taken": [],
   "drops": null,
   "posted": false,
+  "cut_refused": [],
+  "threshold": null,
+  "stop": null,
   "waiting_for": []
 }
 ```

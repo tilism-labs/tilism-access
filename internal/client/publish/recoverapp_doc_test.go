@@ -44,6 +44,9 @@ func TestTheAppsRecoveryDocumentIsEveryExampleOfJSONMd(t *testing.T) {
 		if len(doc.Candidates) == 0 {
 			doc.Candidates = nil
 		}
+		if len(doc.CutRefused) == 0 {
+			doc.CutRefused = nil
+		}
 		var out bytes.Buffer
 		if err := writeRecoverAppDoc(&out, doc); err != nil {
 			t.Fatal(err)

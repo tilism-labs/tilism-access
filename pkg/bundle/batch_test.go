@@ -321,6 +321,66 @@ func TestAdmitFromReadsACopyOfAHeldRecord(t *testing.T) {
 	})
 }
 
+func TestAnActiveRecordKeepsRevokingWhenALaterDocumentDropsItsSigner(t *testing.T) {
+	v := testVerifier(t)
+	lines := func(r Revoked) []ThingLine {
+		var out []ThingLine
+		for th := range r.Things() {
+			out = append(out, th.Line())
+		}
+		return out
+	}
+	for _, row := range []struct {
+		name    string
+		rev     Revocation
+		signers []int
+		drop    func(*Grants)
+	}{
+		{"an owner record whose admin key left", record("owner", Target{CA: testKey(5), Serial: 1}), []int{1},
+			func(g *Grants) { g.AdminKeys = NewList(testKey(2), testKey(20)) }},
+		{"an agent record whose read key left", record("agent", Target{Key: testKey(4)}), []int{3},
+			func(g *Grants) { g.ReadKeys = NewList(testKey(14)) }},
+		{"a narrowing record whose narrowing key was rotated", record("narrowing", Target{CA: testKey(5), ID: "x"}), []int{6},
+			func(g *Grants) { g.NarrowingKey = testKey(13) }},
+		{"a delegated record that 1 of the 2 keys of its quorum left", record("delegated:ci", Target{CA: testKey(8), ID: "x"}), []int{8, 9},
+			func(g *Grants) {
+				for i := range g.Delegations.Len() {
+					if e := g.Delegations.At(i); e.Name == "ci" {
+						e.Value.Keys = NewList(testKey(9), testKey(10))
+						g.Delegations = put(g.Delegations, "ci", e.Value)
+						return
+					}
+				}
+				t.Fatal("revGrants has no delegation ci")
+			}},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			before := revGrants()
+			p := signedBy(t, v, namespaceOf(row.rev.Role), revocationBytes(t, row.rev), row.signers...)
+			out, err := AdmitFrom(before, seq(), []Parsed{p}, hostNow, nil)
+			if err != nil || out[0].Err != nil || out[0].Record.Refused() {
+				t.Fatalf("AdmitFrom under the first document = %+v, %v; want the record active", out, err)
+			}
+			want := lines(Revoke(before, []Record{out[0].Record}, hostNow))
+			if len(want) == 0 {
+				t.Fatal("the record revokes nothing under the first document")
+			}
+			after := revGrants()
+			row.drop(&after)
+			st := stored(t, row.rev, row.signers...)
+			fromStore, err := RevokeFrom(after, seq(st), hostNow)
+			if err != nil {
+				t.Fatalf("RevokeFrom: %v", err)
+			}
+			for name, got := range map[string]Revoked{"RevokeFrom": fromStore, "Revoke": Revoke(after, []Record{out[0].Record}, hostNow)} {
+				if !slices.Equal(lines(got), want) || len(got.Skipped()) != 0 {
+					t.Errorf("%s under the later document revokes %v and skips %v; want %v and nothing skipped", name, lines(got), got.Skipped(), want)
+				}
+			}
+		})
+	}
+}
+
 func TestCheckTenantRecordJudgesByThePolicyKeysAndRefusesARecordForAServer(t *testing.T) {
 	v := testVerifier(t)
 	wide := func(r Revocation) Revocation { r.Scope = scopeTenant; return r }

@@ -545,10 +545,6 @@ func (s *State) LetGoPublish() {
 	s.Recovery = s.recordOf(drops, nil)
 }
 
-// ClearRecovery lets go of both publishes but keeps the kept IDs and the marks, because the finished recovery's report names
-// what the marks hold. The caller saves.
-func (s *State) ClearRecovery() { s.Recovery = s.recordOf(nil, nil) }
-
 // LetGoKept lets go of the kept IDs ids. An ID that is not kept is ignored, and the caller saves.
 func (s *State) LetGoKept(ids ...string) {
 	s.RecoveryKept = slices.DeleteFunc(s.RecoveryKept, func(k KeptRecord) bool { return slices.Contains(ids, k.ID) })
@@ -558,6 +554,19 @@ func (s *State) LetGoKept(ids ...string) {
 }
 
 func (s *State) ClearRecoveryKept() { s.RecoveryKept = nil }
+
+// MarkRecoveryDone ends the recovery of s: it lets go of both publishes, the kept IDs and the recorded choice, and sets the Done
+// mark beside the refused cuts and servers, which stay until a new recovery starts. The caller saves, so the mark and every
+// letting go are 1 write.
+func (s *State) MarkRecoveryDone() {
+	s.Recovery = s.recordOf(nil, nil)
+	if s.Recovery == nil {
+		s.Recovery = &Recovery{}
+	}
+	s.Recovery.Done = true
+	s.ClearRecoveryKept()
+	s.ClearRecoveryLost()
+}
 
 func (r *Recovery) hashes() []string {
 	var out []string
@@ -585,6 +594,11 @@ func (s State) validateRecovery() error {
 	for _, id := range s.KeptIDs() {
 		if !names.ValidPreviousHash(id) {
 			return fmt.Errorf("the kept ID %q is not a hash", id)
+		}
+	}
+	for _, label := range s.RecoveryLostDevices {
+		if !names.ValidAccount(label) {
+			return fmt.Errorf("the lost device's label %q is not a name that a policy holds", label)
 		}
 	}
 	r := s.Recovery

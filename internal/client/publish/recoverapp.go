@@ -31,6 +31,9 @@ var (
 	// errAppRecoverNotRecorded is a --lost that names other devices than an earlier run recorded, which no later run
 	// changes, because the drops are built from it.
 	errAppRecoverNotRecorded = errors.New("a --lost names other devices than an earlier run of this recovery recorded as lost, and a recorded choice is not changed, so nothing was signed. Run the command again with the --lost of that run")
+	// errRecoveryDoneThenRemoved is a recovery that was marked done but whose mode write failed, and whose head a kept device
+	// has since changed to lack this device's keys. No answer to a `lost-device` wait could end that wait, so the run stops.
+	errRecoveryDoneThenRemoved = errors.New("this device finished its recovery, and a device of the account that you kept has since removed this device's keys from the head, so nothing was signed. This device needs a new key to join the account again")
 )
 
 const (
@@ -116,7 +119,7 @@ func (p Publisher) recoverAppFrom(ctx context.Context, in machine.SetupInput, fi
 	if err != nil {
 		return err
 	}
-	return p.recoverEngine(ctx, run, appFront{dev: dev}, choice)
+	return p.recoverEngine(ctx, run, appFront{dev: dev, out: p.Admin.Out, app: run.own.Admin, acct: run.acct}, choice)
 }
 
 // recoverEngine is step 8 of a run, for both forms of the recovery: it follows the head, reads the phase, and takes the step of
@@ -142,6 +145,11 @@ func (p Publisher) recoverEngine(ctx context.Context, run appRecoverRun, front r
 	}
 	switch phase {
 	case phaseChoose:
+		// A Done mark with no choice reaches this phase only at a head that lacks this device's keys ([headHoldsRecovery]), and
+		// [appLost] never records a choice over that mark, so the wait would repeat for ever.
+		if s.Recovery != nil && s.Recovery.Done {
+			return errRecoveryDoneThenRemoved
+		}
 		return p.waitForLostDevice(run, s, lostCandidates(c.head.Doc(), backup.Key, s.ReadKey))
 	case phaseChosen, phaseDropsBuilt, phaseDropsSigned:
 		return p.appDrops(ctx, run, c, &s, run.answer)
@@ -163,7 +171,12 @@ func (p Publisher) recoverEngine(ctx context.Context, run appRecoverRun, front r
 	return fmt.Errorf("the recovery is in phase %d, which this tilism does not take", phase)
 }
 
-type appFront struct{ dev deviceSigner }
+type appFront struct {
+	dev  deviceSigner
+	out  io.Writer
+	app  keys.Key
+	acct keys.Account
+}
 
 func (appFront) confirmDrops(context.Context, recoverAppDrops) (dropsAnswer, error) {
 	return dropsWait, errAppRecoverNotBuilt
@@ -171,7 +184,11 @@ func (appFront) confirmDrops(context.Context, recoverAppDrops) (dropsAnswer, err
 
 func (f appFront) device() deviceSigner { return f.dev }
 
-func (appFront) done(recoveryDone) error { return errAppRecoverNotBuilt }
+// done prints the document of exit 0. It has no key for EachAlone, because this form never signs the pair each on its
+// own.
+func (f appFront) done(report recoveryDone) error {
+	return writeRecoverAppDoc(f.out, doneDocOf(f.app, f.acct, report))
+}
 
 // atPublish makes a stop while the state in paths keeps an ID of the drops' records the `publish` wait, whatever its step, because
 // the posted records may be in force already; the wait wraps err. Any other stop is err as it is.
@@ -192,7 +209,7 @@ func (p Publisher) atPublish(paths localstate.Paths, err error) error {
 		return err
 	}
 	doc := appRecoverDocOf(app, acct, s)
-	doc.WaitingFor = []string{appRecoverWaitPublish}
+	doc.CutRefused, doc.WaitingFor = cutRefusedDoc(refusedCuts(s)), []string{appRecoverWaitPublish}
 	if werr := writeRecoverAppDoc(p.Admin.Out, doc); werr != nil {
 		return fmt.Errorf("%w, and the document of the publish wait could not be printed: %w", err, werr)
 	}
@@ -244,11 +261,11 @@ func (p Publisher) doneOwner(ctx context.Context, in machine.SetupInput, files a
 	if recovery, err := adminKeyOf(head.Doc(), files.recovery.Pub); err != nil || recovery.Kind != policydoc.KindRecovery || !appRecoveryDone(s, app, head.Doc()) {
 		return false, machine.ErrOwnerDone
 	}
-	return true, writeRecoverAppDoc(p.Admin.Out, appRecoverDocOf(app, acct, s))
+	return true, writeRecoverAppDoc(p.Admin.Out, doneDocOf(app, acct, doneReportOf(s)))
 }
 
 // appRecoveryDone reports whether the recovery is done at head: head holds app under its label with the read key of s, and no
-// key that the owner chose as lost, and the recovery record holds no recovery publish.
+// key of a lost device, admin key or read key alike, and the recovery record holds no recovery publish.
 func appRecoveryDone(s keys.State, app keys.Key, head policydoc.Doc) bool {
 	if s.Recovery != nil && s.Recovery.Publish != nil {
 		return false
@@ -261,15 +278,12 @@ func appRecoveryDone(s keys.State, app keys.Key, head policydoc.Doc) bool {
 func headHoldsRecovery(s keys.State, app keys.Key, head policydoc.Doc) bool {
 	holdsApp, holdsRead := false, false
 	for _, k := range head.AdminKeys.All() {
-		if s.IsRecoveryLost(k.Key) {
-			return false
-		}
 		holdsApp = holdsApp || (k.Label == app.Label && names.SameKey(k.Key, app.Pub))
 	}
 	for _, r := range head.ReadKeys.All() {
 		holdsRead = holdsRead || (r.Device == app.Label && names.SameKey(r.Key, s.ReadKey))
 	}
-	return holdsApp && holdsRead
+	return holdsApp && holdsRead && !holdsLostKey(head, s)
 }
 
 // appRecoverDocOf reads `posted` from s for every document, because it is true whenever the state keeps an ID of the drops'
@@ -322,7 +336,7 @@ func (p Publisher) chooseAppLost(ctx context.Context, run appRecoverRun, named [
 		return appChoice{}, p.waitForLostDevice(run, s, waiting)
 	}
 	for _, k := range lost {
-		if err := s.RecordLost(k.Key); err != nil {
+		if err := s.RecordLost(k); err != nil {
 			return appChoice{}, err
 		}
 	}
@@ -398,6 +412,9 @@ func (p Publisher) labelWaited(ctx context.Context, paths localstate.Paths, s ke
 // taken only when it names the recorded devices or is empty, so no run changes the choice; otherwise each label of named must be
 // a candidate's, or the run is [errAppRecoverNotCandidate].
 func appLost(doc policydoc.Doc, recovery string, s keys.State, named []string) (lost, waiting []policydoc.AdminKey, err error) {
+	if s.Recovery != nil && s.Recovery.Done && !s.ChoiceRecorded() {
+		return nil, nil, nil
+	}
 	if len(s.RecoveryLost) > 0 {
 		if len(named) > 0 && !namesRecordedLost(doc, s, named) {
 			return nil, nil, errAppRecoverNotRecorded
@@ -427,11 +444,13 @@ func candidateLabelled(candidates []policydoc.AdminKey, label string) (policydoc
 	return policydoc.AdminKey{}, false
 }
 
-// namesRecordedLost reports whether named names the devices that s records as lost. A label that doc gives no admin key is not
-// held against named, because it is a lost device whose drop landed after the choice was recorded.
+// namesRecordedLost reports whether named names the devices that s records as lost, matching each admin key of doc by its key or
+// by its label. A label that doc gives no admin key is not held against named, because it is a lost device whose drop landed
+// after the choice was recorded.
 func namesRecordedLost(doc policydoc.Doc, s keys.State, named []string) bool {
 	for _, k := range doc.AdminKeys.All() {
-		if slices.Contains(named, k.Label) != s.IsRecoveryLost(k.Key) {
+		recorded := s.IsRecoveryLost(k.Key) || slices.Contains(s.RecoveryLostDevices, k.Label)
+		if slices.Contains(named, k.Label) != recorded {
 			return false
 		}
 	}

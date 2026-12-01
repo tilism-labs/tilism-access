@@ -20,6 +20,7 @@ import (
 	"runtime/debug"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -32,6 +33,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/host/runner/runnertest"
 	"github.com/tilism-labs/tilism-access/internal/host/spool/wire"
 	"github.com/tilism-labs/tilism-access/internal/host/verify"
+	"github.com/tilism-labs/tilism-access/internal/raceflag"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
 )
@@ -66,20 +68,21 @@ var fills = []fill{uniform(rsaCASerials), {rsaKeys, rsaCASerials}, {rsaKeys, edC
 var (
 	ecdsaKeys    = entryShape{name: "ECDSA P-256 keys", target: func(int) bundle.Target { return bundle.Target{Key: ecdsaLine(elliptic.P256())} }, bytes: len(`{"key":""},`) + len(ecdsaLine(elliptic.P256()))}
 	rsaKeys      = entryShape{name: "RSA keys", target: func(n int) bundle.Target { return bundle.Target{Key: rsaLine(n)} }, bytes: len(`{"key":""},`) + len(rsaLine(0))}
-	rsaCASerials = entryShape{name: "serials of an RSA CA", ca: rsaLine(1 << 30), bytes: len(`{"ca":"","serial":"12345678901"},`) + len(rsaLine(0)),
-		target: func(n int) bundle.Target { return bundle.Target{CA: rsaLine(1 << 30), Serial: serialOf(n)} }}
-	edCASerials = entryShape{name: "serials of an ed25519 CA", ca: ed25519Line(1 << 30), bytes: len(`{"ca":"","serial":"12345678901"},`) + len(ed25519Line(0)),
-		target: func(n int) bundle.Target { return bundle.Target{CA: ed25519Line(1 << 30), Serial: serialOf(n)} }}
-	certNames = entryShape{name: "IDs, principals and lines of an ed25519 CA", ca: ed25519Line(1 << 30), bytes: len(`{"ca":"","command":"","principal":""},`) + len(ed25519Line(0)) + len(principalOf(0)) + len(commandOf(0)),
+	rsaCA        = rsaLine(1 << 30)
+	rsaCASerials = entryShape{name: "serials of an RSA CA", ca: rsaCA, bytes: len(`{"ca":"","serial":"12345678901"},`) + len(rsaLine(0)),
+		target: func(n int) bundle.Target { return bundle.Target{CA: rsaCA, Serial: serialOf(n)} }}
+	edCA        = ed25519Line(1 << 30)
+	edCASerials = entryShape{name: "serials of an ed25519 CA", ca: edCA, bytes: len(`{"ca":"","serial":"12345678901"},`) + len(ed25519Line(0)),
+		target: func(n int) bundle.Target { return bundle.Target{CA: edCA, Serial: serialOf(n)} }}
+	certNames = entryShape{name: "IDs, principals and lines of an ed25519 CA", ca: edCA, bytes: len(`{"ca":"","command":"","principal":""},`) + len(ed25519Line(0)) + len(principalOf(0)) + len(commandOf(0)),
 		target: func(n int) bundle.Target {
-			ca := ed25519Line(1 << 30)
 			switch n % 3 {
 			case 0:
-				return bundle.Target{CA: ca, ID: fmt.Sprintf("id-%0125d", n)}
+				return bundle.Target{CA: edCA, ID: fmt.Sprintf("id-%0125d", n)}
 			case 1:
-				return bundle.Target{CA: ca, Principal: principalOf(n)}
+				return bundle.Target{CA: edCA, Principal: principalOf(n)}
 			}
-			return bundle.Target{CA: ca, Principal: principalOf(n), Command: commandOf(n)}
+			return bundle.Target{CA: edCA, Principal: principalOf(n), Command: commandOf(n)}
 		}}
 )
 
@@ -109,22 +112,28 @@ func ecdsaLine(curve elliptic.Curve) string {
 	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub)))
 }
 
-func rsaLine(n int) string {
-	for size := 760; ; size-- {
-		modulus := make([]byte, 0, size)
-		for block := 0; len(modulus) < size; block++ {
-			h := sha256.Sum256(fmt.Appendf(nil, "tlmaccess apply test rsa %d block %d", n, block))
-			modulus = append(modulus, h[:]...)
-		}
-		modulus = modulus[:size]
-		modulus[0] |= 0x80
-		modulus[size-1] |= 1
-		wire := append(wireString([]byte("ssh-rsa")), wireString([]byte{1, 0, 1})...)
-		wire = append(wire, wireString(append([]byte{0}, modulus...))...)
-		if line := "ssh-rsa " + base64.StdEncoding.EncodeToString(wire); len(line) <= 1024 {
-			return line
-		}
+func rsaLine(n int) string { return rsaLineOf(n, rsaModulusBytes()) }
+
+var rsaModulusBytes = sync.OnceValue(func() int {
+	size := 760
+	for len(rsaLineOf(0, size)) > 1024 {
+		size--
 	}
+	return size
+})
+
+func rsaLineOf(n, size int) string {
+	modulus := make([]byte, 0, size+sha256.Size)
+	for block := 0; len(modulus) < size; block++ {
+		h := sha256.Sum256(fmt.Appendf(nil, "tlmaccess apply test rsa %d block %d", n, block))
+		modulus = append(modulus, h[:]...)
+	}
+	modulus = modulus[:size]
+	modulus[0] |= 0x80
+	modulus[size-1] |= 1
+	wire := append(wireString([]byte("ssh-rsa")), wireString([]byte{1, 0, 1})...)
+	wire = append(wire, wireString(append([]byte{0}, modulus...))...)
+	return "ssh-rsa " + base64.StdEncoding.EncodeToString(wire)
 }
 
 func serialOf(n int) uint64 {
@@ -505,6 +514,9 @@ func quarantine(t *testing.T, r *rig) {
 }
 
 func TestTheRevocationPassAtFullRoomsStaysWithinApplysMemoryLimit(t *testing.T) {
+	if raceflag.On {
+		t.Skip("make memtest measures the pass without the race detector, where the heap is the same and the run takes a fraction of the time")
+	}
 	limit := applyMemoryLimit(t)
 	bound := uint64(limit - grantsAndSlack) //nolint:gosec // the limit is 80 MiB
 	for _, f := range fills {

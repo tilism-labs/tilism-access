@@ -123,7 +123,28 @@ func TestReadKeyDocRefusesWhatTheHeadDidNotVouchFor(t *testing.T) {
 func TestReadKeyDocKeepsADocumentThatTheHeadVouchesForAndTheFloorAllows(t *testing.T) {
 	admin, second := signerOf(t, 1), signerOf(t, 4)
 	held := keptBy(t, admin, base+200)
+	held.HeadVersion, held.RekeyedAfter = 7, 2
 	newer, newerSig := signedBy(t, admin, tenant, host, base+300)
+	otherKey, err := hostcert.NewKeyDoc(tenant, host, signerOf(t, 8).PublicKey(), time.Unix(base+200, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherSig, err := sshsig.Sign(admin, hostreport.NamespaceHostKey, otherKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, s := startFake(t, reply(ownerv1.UploadVerdict_UPLOAD_VERDICT_STORED, nil))
+	uploadHead := headOf(admin)
+	uploadHead.Version = 3
+	uploaded, err := UploadKeyDoc(t.Context(), token, s, tenant, KeptTrust{Verifier: realVerifier(t), Head: uploadHead}, nil, otherKey, otherSig, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unstamped := &hosts.KeptKeyDoc{Doc: string(otherKey), Sig: string(otherSig), Floor: base + 200}
+	head := headOf(admin, second)
+	head.Version = 6
+	fresh := keptBy(t, admin, base+100)
+	fresh.HeadVersion = 6
 	for _, tc := range []struct {
 		name   string
 		signer ssh.Signer
@@ -131,13 +152,18 @@ func TestReadKeyDocKeepsADocumentThatTheHeadVouchesForAndTheFloorAllows(t *testi
 		ts     int64
 		want   *hosts.KeptKeyDoc
 	}{
-		{name: "any document that verifies, when none is kept", ts: base + 100, want: keptBy(t, admin, base+100)},
-		{name: "a newer document replaces the kept one", kept: held, ts: base + 300, want: &hosts.KeptKeyDoc{Doc: string(newer), Sig: string(newerSig), Floor: base + 300}},
+		{name: "any document that verifies, when none is kept, is kept under the read's head", ts: base + 100, want: fresh},
+		{name: "a newer document of the same key replaces the kept one and keeps its key change mark", kept: held, ts: base + 300,
+			want: &hosts.KeptKeyDoc{Doc: string(newer), Sig: string(newerSig), Floor: base + 300, HeadVersion: 6, RekeyedAfter: 2}},
+		{name: "a newer document of another key over this device's upload is marked as rekeyed after the upload's head", kept: uploaded, ts: base + 300,
+			want: &hosts.KeptKeyDoc{Doc: string(newer), Sig: string(newerSig), Floor: base + 300, HeadVersion: 6, RekeyedAfter: 3}},
+		{name: "a newer document of another key over a record with no head is marked as rekeyed after the read's head", kept: unstamped, ts: base + 300,
+			want: &hosts.KeptKeyDoc{Doc: string(newer), Sig: string(newerSig), Floor: base + 300, HeadVersion: 6, RekeyedAfter: 6}},
 		{name: "the kept document served under another current admin is a duplicate, and the record keeps its own signature", signer: second, kept: held, ts: base + 200, want: held},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			doc, sig := signedBy(t, cmp.Or(tc.signer, admin), tenant, host, tc.ts)
-			got, rec, err := readOf(t, headOf(admin, second), tc.kept, &commonv1.Signed{Payload: doc, Sig: sig})
+			got, rec, err := readOf(t, head, tc.kept, &commonv1.Signed{Payload: doc, Sig: sig})
 			if err != nil || rec == nil || *rec != *tc.want || got.Host != host || got.TS != uint64(tc.ts) { //nolint:gosec // G115: ts is positive
 				t.Fatalf("ReadKeyDoc = %+v, %+v, %v, want the document at %d and the record %+v", got, rec, err, tc.ts, tc.want)
 			}

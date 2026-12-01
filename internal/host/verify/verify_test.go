@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -132,11 +133,17 @@ func TestRecordsAreAdmittedUnderTheRoleThatSignedThem(t *testing.T) {
 		Load: func() ([]byte, error) { return ownerKey, nil },
 	}
 	const owner, narrowing = bundle.NamespaceRevokeOwner, bundle.NamespaceRevokeNarrowing
+	wrong := x.sign(owner, []byte("other bytes"), x.a)
+	var others []keyPair
+	for i := range sshsig.MaxSignatures {
+		others = append(others, newKey(t, "other "+strconv.Itoa(i)))
+	}
 	for _, tc := range []struct {
 		name        string
 		raw         []byte
 		ns          string
 		by          []keyPair
+		sigs        [][]byte
 		floor       int
 		stored      []bundle.Stored
 		want        Outcome
@@ -149,6 +156,8 @@ func TestRecordsAreAdmittedUnderTheRoleThatSignedThem(t *testing.T) {
 		{name: "a narrowing record that revokes a key, which is outside its scope", raw: x.record(bundle.KindRevokeNarrowing, "narrowing", "tenant", key), ns: narrowing, by: []keyPair{x.n}, want: Refused, err: bundle.ErrScope, kept: true},
 		{name: "a record that the host holds in a copy that is no worse", raw: ownerKey, ns: owner, by: []keyPair{x.a}, stored: []bundle.Stored{held}, want: Stale},
 		{name: "a record over the cap", raw: make([]byte, 64<<10+1), ns: owner, want: Refused, err: bundle.ErrLimit},
+		{name: "a record with 17 signatures, over the 16 that a host reads", raw: ownerKey, ns: owner, sigs: append(slices.Clone(wrong), x.sign(owner, ownerKey, others...)...), want: Refused, err: sshsig.ErrSignatureCount},
+		{name: "a record with 2 signatures by 1 key", raw: ownerKey, ns: owner, sigs: append(slices.Clone(wrong), x.sign(owner, ownerKey, x.a)...), want: Refused, err: sshsig.ErrDuplicateSigner},
 		{name: "a record signed by a key of no role", raw: ownerKey, ns: owner, by: []keyPair{x.f}, want: Refused, err: sshsig.ErrUntrustedKey},
 		{name: "a record for another server", raw: x.record(bundle.KindRevokeOwner, "owner", "server:s2", key), ns: owner, by: []keyPair{x.a}, want: Refused, err: bundle.ErrScope},
 		{name: "a record whose signatures verify and whose bytes do not parse", raw: []byte("not a record"), ns: owner, by: []keyPair{x.a}, want: Refused, err: bundle.ErrFieldType, kept: true},
@@ -157,7 +166,11 @@ func TestRecordsAreAdmittedUnderTheRoleThatSignedThem(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st := &fakeState{applied: &p, records: tc.stored, floor: tc.floor}
-			got, err := New(x.verifier, st, nil).Records(t.Context(), []Signed{{tc.raw, x.sign(tc.ns, tc.raw, tc.by...)}}, now, time.Time{})
+			sigs := tc.sigs
+			if sigs == nil {
+				sigs = x.sign(tc.ns, tc.raw, tc.by...)
+			}
+			got, err := New(x.verifier, st, nil).Records(t.Context(), []Signed{{tc.raw, sigs}}, now, time.Time{})
 			if err != nil {
 				t.Fatal(err)
 			}

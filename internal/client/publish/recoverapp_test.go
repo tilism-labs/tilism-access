@@ -462,6 +462,32 @@ func TestAppRecoveryDoneHoldsTheHeadToEveryKeyOfTheRecovery(t *testing.T) {
 	}
 }
 
+func TestARerunWithTheSameLostFlagsIsNotRefusedWhereAThiefTookTheDevicesLabel(t *testing.T) {
+	t.Parallel()
+	recovery, mac, thief := lineOf(p256Key(t)), lineOf(p256Key(t)), lineOf(p256Key(t))
+	head := policydoc.Doc{AdminKeys: policydoc.NewList(
+		policydoc.AdminKey{Key: recovery, Label: "backup", Kind: policydoc.KindRecovery},
+		policydoc.AdminKey{Key: thief, Label: "mac", Kind: "software"},
+	)}
+	s := keys.State{RecoveryLost: []string{mac}, RecoveryLostDevices: []string{"mac"}}
+	tests := []struct {
+		name  string
+		named []string
+		is    error
+	}{
+		{name: "the --lost of the recorded device", named: []string{"mac"}},
+		{name: "a --lost of another device", named: []string{"phone"}, is: errAppRecoverNotRecorded},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if lost, waiting, err := appLost(head, recovery, s, tc.named); !errors.Is(err, tc.is) || len(lost) != 0 || len(waiting) != 0 {
+				t.Errorf("appLost = %v, %v, %v, want no keys and %v", lost, waiting, err, tc.is)
+			}
+		})
+	}
+}
+
 func TestStep6OfTheAppsRecoveryChoosesOnlyFromTheHeadThatTheRunFollowed(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

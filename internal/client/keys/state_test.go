@@ -10,6 +10,7 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
+	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 )
 
 func TestSetupWaitsListsWhatOwnerSetupLacksInFixedOrder(t *testing.T) {
@@ -80,7 +81,9 @@ func TestAChoiceOfNoneIsToldApartFromNoChoice(t *testing.T) {
 	}{
 		{"no run recorded a choice", func(*State) error { return nil }, false},
 		{"a choice of none", func(s *State) error { return s.RecordLost() }, true},
-		{"a choice of 1 key", func(s *State) error { return s.RecordLost(keyLine(signertest.PublicKey())) }, true},
+		{"a choice of 1 key", func(s *State) error {
+			return s.RecordLost(policydoc.AdminKey{Key: keyLine(signertest.PublicKey()), Label: "mac"})
+		}, true},
 		{"a choice that was cleared", func(s *State) error {
 			if err := s.RecordLost(); err != nil {
 				return err
@@ -143,6 +146,8 @@ func TestLoadRefusesAStateThatThisTilismDoesNotRead(t *testing.T) {
 			`,` + cutJSON("break_glass", "", zeroFingerprint) + `]}}`, "is marked twice"},
 		{"a server whose refused grants document is marked twice", `{"version":1,"recovery":{"refused":["db1","db1"]}}`, "is marked twice"},
 		{"a refused server that is not a host name", `{"version":1,"recovery":{"refused":["not a host"]}}`, "is not a name that a policy holds"},
+		{"a lost device's label that is empty", `{"version":1,"recovery_lost_devices":[""]}`, "is not a name that a policy holds"},
+		{"a lost device's label that is a name", `{"version":1,"recovery_lost_devices":["mac"]}`, ""},
 		{"a read key helper that is pinned", readHelperState(helperReadKeyStore, `{"kind":"exec","cmd":["/usr/bin/h","--key","read"],"pub":"`+signertest.Pub()+`"}`), ""},
 		{"a read key that is not the key the signer pins", strings.Replace(
 			readHelperState(helperReadKeyStore, `{"kind":"exec","cmd":["/usr/bin/h"],"pub":"`+signertest.Pub()+`"}`),

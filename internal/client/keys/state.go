@@ -86,6 +86,9 @@ type State struct {
 	// RecoveryLost is the key lines of the admin keys that the owner chose as lost in `init --recover`, kept until that recovery
 	// is done. A rerun whose head no longer holds the chosen key knows its revoke landed and asks nothing more.
 	RecoveryLost []string `json:"recovery_lost,omitempty"`
+	// RecoveryLostDevices is the labels of the lost admin keys, so that a head that no longer holds a lost admin key is still
+	// held to the read keys of its device, which name it by label alone.
+	RecoveryLostDevices []string `json:"recovery_lost_devices,omitempty"`
 	// RecoveryChosen is that the owner's choice of lost devices is recorded, so that a choice of none is told apart from no
 	// choice.
 	RecoveryChosen bool      `json:"recovery_chosen,omitempty"`
@@ -164,11 +167,24 @@ func (s *State) MarkRemoving(lines ...string) error {
 // key is not marked.
 func (s State) IsRemoving(line string) bool { return containsKey(s.Removing, line) }
 
-// RecordLost records the keys of lines as the admin keys that the owner chose as lost in a recovery, and the choice with them,
-// so no line is the choice of none. A line that is no key is an error and nothing is recorded; the caller saves.
-func (s *State) RecordLost(lines ...string) error {
+// RecordLost records lost as the admin keys that the owner chose as lost in a recovery, each with its label, and the choice with
+// them: no key is the choice of none. A key whose line is no key or whose label is no account name is an error and nothing is
+// recorded. The caller saves.
+func (s *State) RecordLost(lost ...policydoc.AdminKey) error {
+	lines := make([]string, len(lost))
+	for i, k := range lost {
+		if !names.ValidAccount(k.Label) {
+			return fmt.Errorf("keys: the label %q of a key recorded as lost is not an account name", k.Label)
+		}
+		lines[i] = k.Key
+	}
 	if err := addKeys(&s.RecoveryLost, lines, "recorded as lost"); err != nil {
 		return err
+	}
+	for _, k := range lost {
+		if !slices.Contains(s.RecoveryLostDevices, k.Label) {
+			s.RecoveryLostDevices = append(s.RecoveryLostDevices, k.Label)
+		}
 	}
 	s.RecoveryChosen = true
 	return nil
@@ -195,9 +211,11 @@ func (s State) IsRecoveryLost(line string) bool { return containsKey(s.RecoveryL
 
 func (s State) ChoiceRecorded() bool { return s.RecoveryChosen || len(s.RecoveryLost) > 0 }
 
-// ClearRecoveryLost forgets the keys that [State.RecordLost] recorded and the choice, which a recovery does as it ends. The
-// caller saves.
-func (s *State) ClearRecoveryLost() { s.RecoveryLost, s.RecoveryChosen = nil, false }
+// ClearRecoveryLost forgets the keys and labels that [State.RecordLost] recorded and the choice, which a recovery does as it
+// ends. The caller saves.
+func (s *State) ClearRecoveryLost() {
+	s.RecoveryLost, s.RecoveryLostDevices, s.RecoveryChosen = nil, nil, false
+}
 
 func containsKey(lines []string, line string) bool {
 	id := secretID(line)

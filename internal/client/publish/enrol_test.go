@@ -267,7 +267,7 @@ func TestAnEnrollingPublishIs1ApprovalAndKeepsTheKeyDocument(t *testing.T) {
 			if grants.Version != 1 || (grants.HostCert != "") != tc.certified || grants.HostCert != record.HostCert {
 				t.Errorf("web1's first document is version %d with certificate %q, and the record holds %q, want version 1 and a certificate that the record holds: %v", grants.Version, grants.HostCert, record.HostCert, tc.certified)
 			}
-			want := &hosts.KeptKeyDoc{Doc: string(put.GetPayload()), Sig: string(put.GetSig()), Floor: doc.TS}
+			want := &hosts.KeptKeyDoc{Doc: string(put.GetPayload()), Sig: string(put.GetSig()), Floor: doc.TS, HeadVersion: 1, Uploaded: true}
 			if record.Key != e.Record.Key || record.ReportKey != e.Record.ReportKey || record.DelegateKey != e.Record.DelegateKey || record.Pin != tc.pin || !reflect.DeepEqual(record.KeyDoc, want) || !reflect.DeepEqual(out.Kept, want) {
 				t.Errorf("hosts.json holds %+v and the call returned %+v, want the enrolled record, with its delegate key, and the key document %+v", record, out.Kept, want)
 			}

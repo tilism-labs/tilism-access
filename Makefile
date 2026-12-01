@@ -56,7 +56,7 @@ CLI_PLATFORMS := darwin/arm64
 # nightly fuzz workflow on main runs `make fuzz FUZZTIME=2m`. A short PR run found little and grew t0 by each target.
 FUZZTIME ?= 30s
 
-.PHONY: t0 t1 t2 t3 floor floor-build clean shared-volumes download offline tidy lint proto test stress fuzz difffuzz cross vuln licences decode decode-swift decode-cargo-home cache-isolation anyuid generate fmt get decode-cargo image shell shell-write vectors
+.PHONY: t0 t1 t2 t3 floor floor-build clean shared-volumes download offline tidy lint proto test memtest stress fuzz difffuzz cross vuln licences decode decode-swift decode-cargo-home cache-isolation anyuid generate fmt get decode-cargo image shell shell-write vectors
 
 ## t0: everything a PR must pass before merge (testing tier T0)
 # The checks are independent, so a sub-make runs them T0_JOBS at a time, after download has run alone. Output is kept
@@ -229,6 +229,19 @@ TEST_TIMEOUT ?= 20m
 TEST_GOGC ?=
 test: | download
 	$(RUN) sh -c 'set -e; pkgs=./...; if [ -n "$$1" ] && [ "$$(bash ci/bundle-needed.sh)" = false ]; then echo "make test: skipping pkg/bundle, the diff cannot reach it"; pkgs=$$(go list ./... | grep -vxF "$$(go list -m)/pkg/bundle"); fi; exec env $(if $(TEST_GOGC),GOGC=$(TEST_GOGC)) go test -race -count=1 -timeout=$(TEST_TIMEOUT) $$pkgs' sh '$(TEST_SKIP_UNREACHED)'
+
+## memtest: measure apply's revocation pass at full rooms against its memory bound, without the race detector
+# Under -race the test took 736 s on the CI host and took internal/host/apply past TEST_TIMEOUT in make test (#1507), and without
+# it 99 s. The pass's heap is the same without the detector, whose memory is outside the Go heap, so the test skips under
+# -race and runs here. It is a heavy test, so no PR tier runs it: the nightly workflow
+# does, and a release tag waits for it to pass. TEST_GOGC is left out because the test measures the heap under the
+# collector that apply runs with.
+# The timeout is the test's own, 3 times the run of about 170 s that CI's runners take (1.7 times the CI host's), so that a
+# regression fails fast and doesn't hold a runner. -v prints each case's peak, which a flake is judged by. A run in which
+# the test did not pass fails, so that a rename that leaves -run matching nothing cannot pass by testing nothing.
+MEMTEST := TestTheRevocationPassAtFullRoomsStaysWithinApplysMemoryLimit
+memtest: | download
+	$(RUN) sh -c 'out=$$(go test -v -count=1 -timeout=9m -run "^$(MEMTEST)\$$" ./internal/host/apply/ 2>&1); status=$$?; printf "%s\n" "$$out"; test $$status -eq 0 || exit $$status; printf "%s\n" "$$out" | grep -q "^--- PASS: $(MEMTEST) " || { echo "make memtest stops: $(MEMTEST) did not run and pass"; exit 1; }'
 
 ## stress: run the tests matching TESTS in PKGS COUNT times under -race, in the build container
 # Repeat tests here and not with plain go test on the host: a test whose guard a plant has broken runs with the

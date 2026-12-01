@@ -484,7 +484,7 @@ func TestANewRecoveryAfterAFinishedOneAsksAboutEveryDevice(t *testing.T) {
 	t.Parallel()
 	r, _ := recoveredWithTheMacLeft(t)
 	s := r.state(t)
-	if err := s.RecordLost(adminKeyLine(t, r.head(t), "mac")); err != nil {
+	if err := s.RecordLost(policydoc.AdminKey{Key: adminKeyLine(t, r.head(t), "mac"), Label: "mac"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := keys.Save(r.paths.Owner, s); err != nil {
@@ -506,7 +506,7 @@ func TestANewRecoveryAfterAFinishedOneAsksAboutEveryDevice(t *testing.T) {
 func TestARerunAfterTheLostKeyWasRevokedRevokesNothingElse(t *testing.T) {
 	t.Parallel()
 	r, phone := recoveredWithTheMacLeft(t)
-	r.stopBeforeDone(t, phone)
+	r.stopBeforeDone(t, phone, "phone")
 	records, policies := len(r.old.co.posted), len(r.old.co.requests)
 	r.answer()
 	r.out.Reset()
@@ -535,10 +535,10 @@ func adminKeyLine(t *testing.T, doc policydoc.Doc, label string) string {
 	return ""
 }
 
-func (r *recoveryWorld) stopBeforeDone(t *testing.T, line string) {
+func (r *recoveryWorld) stopBeforeDone(t *testing.T, line, label string) {
 	t.Helper()
 	s := r.state(t)
-	if err := s.RecordLost(line); err != nil {
+	if err := s.RecordLost(policydoc.AdminKey{Key: line, Label: label}); err != nil {
 		t.Fatal(err)
 	}
 	if err := keys.Save(r.paths.Owner, s); err != nil {

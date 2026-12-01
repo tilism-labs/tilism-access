@@ -253,7 +253,7 @@ func TestADeviceWithNoPinPinsTheKeyOfTheHeadsCertificate(t *testing.T) {
 	}
 	want := hosts.Host{
 		Key: c.hostLine, ReportKey: lineOf(c.report), Pin: hosts.PinHostCert, HostCert: cert, EnrolledAt: ts,
-		KeyDoc: &hosts.KeptKeyDoc{Doc: string(served.GetPayload()), Sig: string(served.GetSig()), Floor: uint64(ts)}, //nolint:gosec // G115: ts is a clock reading
+		KeyDoc: &hosts.KeptKeyDoc{Doc: string(served.GetPayload()), Sig: string(served.GetSig()), Floor: uint64(ts), HeadVersion: c.state(t).Head.Version}, //nolint:gosec // G115: ts is a clock reading
 	}
 	if !reflect.DeepEqual(got, want) || !reflect.DeepEqual(stored["web1"], want) || !got.Pin.Vouches() {
 		t.Errorf("PinFromHostCert = %+v and the store holds %+v, want %+v, which vouches and is enrolled at the key document's ts", got, stored["web1"], want)

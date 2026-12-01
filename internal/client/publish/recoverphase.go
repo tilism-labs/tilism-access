@@ -86,7 +86,7 @@ func phaseOf(ctx context.Context, s keys.State, own keys.Key, backup string, at 
 	switch {
 	case !s.ChoiceRecorded() && len(lostCandidates(head, backup, s.ReadKey)) > 0:
 		return phaseChoose, nil
-	case len(recordedLost(head, s)) == 0:
+	case !holdsLostKey(head, s):
 		return phaseDropsLanded, nil
 	case drops == nil:
 		return phaseChosen, nil

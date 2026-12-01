@@ -201,7 +201,7 @@ func TestDigestOfRefusesAStoreThatRepeatsAnID(t *testing.T) {
 	}
 }
 
-func TestRenderStopsOnARecordThatDoesNotLoad(t *testing.T) {
+func TestTheStrictWalkStopsOnARecordThatDoesNotLoad(t *testing.T) {
 	owner := stored(t, record("owner", Target{CA: testKey(5), Serial: 1}), 1)
 	lying, failing := owner, owner
 	lying.Load = func() ([]byte, error) { return []byte(`{}`), nil }

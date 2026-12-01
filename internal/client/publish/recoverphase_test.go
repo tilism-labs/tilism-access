@@ -17,10 +17,10 @@ import (
 )
 
 type phaseWorld struct {
-	t                                        *testing.T
-	recovery                                 ssh.Signer
-	verifier                                 *sshsig.OpenSSHVerifier
-	recoveryLine, mac, app, macRead, appRead string
+	t                                               *testing.T
+	recovery                                        ssh.Signer
+	verifier                                        *sshsig.OpenSSHVerifier
+	recoveryLine, mac, app, macRead, appRead, thief string
 }
 
 func newPhaseWorld(t *testing.T) *phaseWorld {
@@ -38,6 +38,7 @@ func newPhaseWorld(t *testing.T) *phaseWorld {
 	_, w.app = line(3)
 	_, w.macRead = line(4)
 	_, w.appRead = line(5)
+	_, w.thief = line(6)
 	return w
 }
 
@@ -46,12 +47,17 @@ func (w *phaseWorld) head(devices ...string) policydoc.Parsed {
 	admins := []policydoc.AdminKey{{Key: w.recoveryLine, Label: "recovery", Kind: policydoc.KindRecovery}}
 	var reads []policydoc.ReadKey
 	for _, d := range devices {
-		line, read := w.mac, w.macRead
-		if d == "app" {
-			line, read = w.app, w.appRead
+		switch d {
+		case "app":
+			admins = append(admins, policydoc.AdminKey{Key: w.app, Label: d, Kind: "software"})
+			reads = append(reads, policydoc.ReadKey{Key: w.appRead, Device: d})
+		case "mac":
+			admins = append(admins, policydoc.AdminKey{Key: w.mac, Label: d, Kind: "software"})
+			reads = append(reads, policydoc.ReadKey{Key: w.macRead, Device: d})
+		case "mac-thief":
+			admins = append(admins, policydoc.AdminKey{Key: w.thief, Label: "mac", Kind: "software"})
+			reads = append(reads, policydoc.ReadKey{Key: w.macRead, Device: "mac"})
 		}
-		admins = append(admins, policydoc.AdminKey{Key: line, Label: d, Kind: "software"})
-		reads = append(reads, policydoc.ReadKey{Key: read, Device: d})
 	}
 	doc := policydoc.Doc{
 		Tenant: tenant, Version: 5, Previous: "sha256:" + strings.Repeat("ab", 32), Expires: 2_000_000_000,

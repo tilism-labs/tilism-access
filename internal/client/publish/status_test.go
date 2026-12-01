@@ -355,11 +355,18 @@ func TestStatusKeepsEachKeyDocumentThatItVerifies(t *testing.T) {
 			records: web1Only, keeps: map[string]int64{"web2": 0}},
 		{name: "a record whose key document is older than the served one has its floor raised", host: "web1",
 			prepare: func(t *testing.T, w *world) { w.keepsAnOlderKeyDoc(t, "web1") }, records: web1Only},
+		{name: "a record of this device's upload that a newer served document replaces is no longer marked as an upload", host: "web1",
+			prepare: func(t *testing.T, w *world) {
+				w.keepsAnOlderKeyDoc(t, "web1")
+				store := w.hostStore(t)
+				store["web1"].KeyDoc.Uploaded = true
+				w.saveStore(t, store)
+			}, records: web1Only},
 		{name: "a host with no record whose grants document carries a certificate keeps its document and is not pinned", host: "web1",
 			prepare: dropWeb1, keeps: map[string]int64{"web1": 0}},
 		{name: "a state that records a recovery's lost keys has nothing kept", host: "web2", prepare: func(t *testing.T, w *world) {
 			s := w.state(t)
-			if err := s.RecordLost(keyLineOf(t)); err != nil {
+			if err := s.RecordLost(policydoc.AdminKey{Key: keyLineOf(t), Label: "mac"}); err != nil {
 				t.Fatal(err)
 			}
 			if err := keys.Save(w.paths.Owner, s); err != nil {
@@ -449,8 +456,8 @@ func TestStatusKeepsEachKeyDocumentThatItVerifies(t *testing.T) {
 				}
 			}
 			for name, record := range store {
-				if record.KeyDoc != nil && record.KeyDoc.Floor != w.co.servedFloor(t, name) {
-					t.Errorf("the record of %s keeps a key document at the floor %d, want the served one's, %d", name, record.KeyDoc.Floor, w.co.servedFloor(t, name))
+				if record.KeyDoc != nil && (record.KeyDoc.Floor != w.co.servedFloor(t, name) || record.KeyDoc.Uploaded) {
+					t.Errorf("the record of %s keeps a key document at the floor %d, uploaded %t, want the served one's, %d, as read", name, record.KeyDoc.Floor, record.KeyDoc.Uploaded, w.co.servedFloor(t, name))
 				}
 			}
 			kept := w.state(t).HostKeyDocs

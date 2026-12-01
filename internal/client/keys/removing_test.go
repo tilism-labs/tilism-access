@@ -122,13 +122,19 @@ func TestMarkRemovingRefusesALineThatIsNoKeyAndMarksNothing(t *testing.T) {
 func TestRecordLostRefusesALineThatIsNoKeyAndRecordsNothing(t *testing.T) {
 	_, line := newPubFile(t)
 	s := State{}
-	if err := s.RecordLost(line, "not a key"); err == nil || len(s.RecoveryLost) != 0 {
-		t.Errorf("RecordLost = %v with the record %v, want an error and nothing recorded", err, s.RecoveryLost)
+	for _, bad := range []policydoc.AdminKey{{Key: "not a key", Label: "mac"}, {Key: line, Label: ""}} {
+		if err := s.RecordLost(policydoc.AdminKey{Key: line, Label: "phone"}, bad); err == nil || len(s.RecoveryLost) != 0 || len(s.RecoveryLostDevices) != 0 {
+			t.Errorf("RecordLost with the key %q and the label %q = %v with the record %v and the labels %v, want an error and nothing recorded",
+				bad.Key, bad.Label, err, s.RecoveryLost, s.RecoveryLostDevices)
+		}
 	}
-	if err := s.RecordLost(line, line); err != nil || len(s.RecoveryLost) != 1 || !s.IsRecoveryLost(line) {
+	if err := s.RecordLost(policydoc.AdminKey{Key: line, Label: "phone"}, policydoc.AdminKey{Key: line, Label: "phone"}); err != nil || len(s.RecoveryLost) != 1 || !s.IsRecoveryLost(line) {
 		t.Errorf("RecordLost of the same key twice = %v with the record %v, want 1 key", err, s.RecoveryLost)
 	}
-	if s.ClearRecoveryLost(); len(s.RecoveryLost) != 0 {
-		t.Errorf("the record after the clear is %v, want none", s.RecoveryLost)
+	if !slices.Equal(s.RecoveryLostDevices, []string{"phone"}) {
+		t.Errorf("the lost devices are %v, want the 1 label of the key", s.RecoveryLostDevices)
+	}
+	if s.ClearRecoveryLost(); len(s.RecoveryLost) != 0 || len(s.RecoveryLostDevices) != 0 {
+		t.Errorf("the record after the clear is %v with the labels %v, want none", s.RecoveryLost, s.RecoveryLostDevices)
 	}
 }

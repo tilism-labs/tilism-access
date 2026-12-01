@@ -123,29 +123,39 @@ func token(string, string, []byte) (string, error) { return "token", nil }
 
 func TestUploadKeyDocKeepsOnlyWhatTheCoordinatorTook(t *testing.T) {
 	notNewer := ownerv1.Refusal_REFUSAL_NOT_NEWER
+	trust := KeptTrust{Verifier: realVerifier(t), Head: headOf(signerOf(t, 7))}
+	trust.Head.Version = 3
+	marked := keptAt(t, tenant, host, base-100)
+	marked.HeadVersion, marked.RekeyedAfter = 3, 2
 	for _, tc := range []struct {
 		name   string
 		answer func() (*ownerv1.PutHostKeyResponse, error)
 		kept   bool
+		over   *hosts.KeptKeyDoc
 	}{
-		{"a stored document", reply(ownerv1.UploadVerdict_UPLOAD_VERDICT_STORED, nil), true},
-		{"a duplicate of the one held", reply(ownerv1.UploadVerdict_UPLOAD_VERDICT_DUPLICATE, nil), true},
-		{"a refusal as not newer", reply(ownerv1.UploadVerdict_UPLOAD_VERDICT_REFUSED, &notNewer), false},
+		{"a stored document", reply(ownerv1.UploadVerdict_UPLOAD_VERDICT_STORED, nil), true, nil},
+		{"a stored document over a kept one that a read marked carries the mark", reply(ownerv1.UploadVerdict_UPLOAD_VERDICT_STORED, nil), true, marked},
+		{"a duplicate of the one held", reply(ownerv1.UploadVerdict_UPLOAD_VERDICT_DUPLICATE, nil), true, nil},
+		{"a refusal as not newer", reply(ownerv1.UploadVerdict_UPLOAD_VERDICT_REFUSED, &notNewer), false, nil},
 		{"a transport error", func() (*ownerv1.PutHostKeyResponse, error) {
 			return nil, connect.NewError(connect.CodeUnavailable, "down")
-		}, false},
+		}, false, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			doc, sig := signedAt(t, base)
 			f, s := startFake(t, tc.answer)
-			rec, err := UploadKeyDoc(t.Context(), token, s, tenant, KeptTrust{}, nil, doc, sig, now)
+			rec, err := UploadKeyDoc(t.Context(), token, s, tenant, trust, tc.over, doc, sig, now)
 			if !tc.kept {
 				if err == nil || rec != nil {
 					t.Fatalf("UploadKeyDoc = %+v, %v, want an error and no record", rec, err)
 				}
 				return
 			}
-			if want := (&hosts.KeptKeyDoc{Doc: string(doc), Sig: string(sig), Floor: base}); err != nil || *rec != *want {
+			want := &hosts.KeptKeyDoc{Doc: string(doc), Sig: string(sig), Floor: base, HeadVersion: 3, Uploaded: true}
+			if tc.over != nil {
+				want.RekeyedAfter = tc.over.RekeyedAfter
+			}
+			if err != nil || *rec != *want {
 				t.Fatalf("UploadKeyDoc = %+v, %v, want %+v", rec, err, want)
 			}
 			if sent := f.request.Load().GetKeyDoc(); !bytes.Equal(sent.GetPayload(), doc) || !bytes.Equal(sent.GetSig(), sig) {

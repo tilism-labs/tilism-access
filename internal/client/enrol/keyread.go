@@ -1,6 +1,7 @@
 package enrol
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -96,7 +97,14 @@ func ReadKeyDoc(ctx context.Context, r KeyDocRead) (hostreport.KeyDoc, *hosts.Ke
 	if duplicate {
 		return next, r.Kept, nil
 	}
-	return next, &hosts.KeptKeyDoc{Doc: string(payload), Sig: string(sig), Floor: next.TS}, nil
+	rec := &hosts.KeptKeyDoc{Doc: string(payload), Sig: string(sig), Floor: next.TS, HeadVersion: r.Head.Version}
+	if r.Kept != nil {
+		rec.RekeyedAfter = r.Kept.RekeyedAfter
+		if held, err := hostreport.DecodeKeyDoc([]byte(r.Kept.Doc)); err != nil || held.Key != next.Key {
+			rec.RekeyedAfter = max(rec.RekeyedAfter, cmp.Or(r.Kept.HeadVersion, r.Head.Version, 1))
+		}
+	}
+	return next, rec, nil
 }
 
 // vouchedKeyDoc reads payload and sig as the document only when an admin key of head signed them, and only then compares

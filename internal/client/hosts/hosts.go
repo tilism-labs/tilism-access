@@ -79,8 +79,8 @@ type Host struct {
 	RolledBack bool `json:"rolled_back,omitempty" bundle:"rolled_back,omitempty"`
 }
 
-// KeptKeyDoc is a host key document as the owner's device keeps it, the `key_doc` object of hosts.json. Doc and Sig are the
-// bytes that were uploaded, so a reader verifies Sig over Doc as they stand.
+// KeptKeyDoc is a host key document as the owner's device keeps it, the `key_doc` object of hosts.json. Doc and Sig are
+// the bytes that were uploaded, so a reader verifies Sig over Doc as they stand.
 type KeptKeyDoc struct {
 	Doc string `json:"doc" bundle:"doc"`
 	// Sig is the armored SSHSIG over Doc, in the namespace tlmaccess-host-key.
@@ -91,8 +91,16 @@ type KeptKeyDoc struct {
 	Floor uint64 `json:"floor" bundle:"floor"`
 	// HeadVersion is the version of the verified head that the document was kept under: when this device kept it, not which
 	// install it belongs to, so a re-vouch also needs the document's ts to be after the version that dropped the host. 0 is
-	// a document whose keeper recorded no head, which counts as unproven.
+	// a record written before the field, which counts as unproven.
 	HeadVersion uint64 `json:"head_version,omitempty" bundle:"head_version,omitempty"`
+	// Uploaded is that this device uploaded Doc itself and the coordinator took it, rather than kept a document that
+	// `GetHostKey` returned. A read that replaces Doc drops it, so it never outlives its document, and a re-vouch reads it to
+	// tell this device's own enrolment from what the coordinator chose to serve.
+	Uploaded bool `json:"uploaded,omitempty" bundle:"uploaded,omitempty"`
+	// RekeyedAfter is the version after which a read last saw the host's key change, 0 for none, and it never falls. A
+	// re-vouch copies the document only when the chain shows a drop after this version, because only the coordinator
+	// enforces that a key changes only after a drop.
+	RekeyedAfter uint64 `json:"rekeyed_after,omitempty" bundle:"rekeyed_after,omitempty"`
 }
 
 // Hosts is the store, by host name. The name is a policy host name, which is lower case.

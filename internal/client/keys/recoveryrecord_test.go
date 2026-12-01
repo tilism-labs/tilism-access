@@ -470,7 +470,6 @@ func TestLettingGoOfAPublishKeepsTheMarksBesideIt(t *testing.T) {
 	}{
 		{"a publish let go keeps the drops and the marks", (*State).LetGoPublish, true, true, true},
 		{"drops let go keep the marks", (*State).LetGoDrops, true, false, true},
-		{"the record cleared keeps the marks", (*State).ClearRecovery, true, false, true},
 		{"drops let go with no mark leave no record", (*State).LetGoDrops, false, false, false},
 	}
 	for _, tc := range tests {

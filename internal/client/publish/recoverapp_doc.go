@@ -23,7 +23,45 @@ type recoverAppDoc struct {
 	LabelsTaken []string              `json:"labels_taken"`
 	Drops       *recoverAppDrops      `json:"drops"`
 	Posted      bool                  `json:"posted"`
-	WaitingFor  []string              `json:"waiting_for"`
+	// CutRefused is `[]` at every wait but `publish`, and at that wait and at exit 0 it is each key whose cut the coordination
+	// service refused.
+	CutRefused []droppedKeyDoc `json:"cut_refused"`
+	// Threshold is the head's admin_threshold at the `threshold` stop, and null at every other end. Stop is the id of the cause
+	// on exit 1 and at the `publish` wait, and null elsewhere.
+	Threshold  *uint64  `json:"threshold"`
+	Stop       *string  `json:"stop"`
+	WaitingFor []string `json:"waiting_for"`
+}
+
+type droppedKeyDoc struct {
+	Field       string  `json:"field"`
+	Label       *string `json:"label"`
+	Fingerprint string  `json:"fingerprint"`
+}
+
+// cutRefusedDoc is `cut_refused` of cuts, in their order. A refused cut of a removal's agents names no key, and
+// `cut_refused` names only admin keys and break-glass keys, so it is left out.
+func cutRefusedDoc(cuts []keys.RefusedCut) []droppedKeyDoc {
+	var out []droppedKeyDoc
+	for _, c := range cuts {
+		if c.Field == keys.CutFieldAgents {
+			continue
+		}
+		k := droppedKeyDoc{Field: c.Field, Fingerprint: c.Fingerprint}
+		if c.Label != "" {
+			k.Label = &c.Label
+		}
+		out = append(out, k)
+	}
+	return out
+}
+
+// doneDocOf is the document of exit 0. The close and every rerun after it print it from the same report, so they print the
+// same document.
+func doneDocOf(app keys.Key, acct keys.Account, report recoveryDone) recoverAppDoc {
+	doc := appRecoverDocOf(app, acct, keys.State{})
+	doc.CutRefused = cutRefusedDoc(report.CutRefused)
+	return doc
 }
 
 type recoverAppCandidate struct {
@@ -45,6 +83,7 @@ func writeRecoverAppDoc(w io.Writer, doc recoverAppDoc) error {
 	doc.V = recoverAppDocVersion
 	doc.Candidates = listOrEmpty(doc.Candidates)
 	doc.LabelsTaken = listOrEmpty(doc.LabelsTaken)
+	doc.CutRefused = listOrEmpty(doc.CutRefused)
 	doc.WaitingFor = listOrEmpty(doc.WaitingFor)
 	return jsondoc.Write(w, doc)
 }

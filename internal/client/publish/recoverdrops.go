@@ -41,6 +41,10 @@ var (
 	// owner's choice as errAppRecoverCarryTooLarge is, and names the same way on.
 	errAppRecoverCarryLinesTooLarge = fmt.Errorf("the description of the drops passes the 16,777,216 bytes that a description may take while the drops sign again revocations of the lost devices' keys, so nothing was recorded. %s, and re-issue what you want of them in owner records of your own", dropCarryWayOn)
 	errAppRecoverLostHeld           = errors.New("the head that the coordination service serves after the drops still holds a key of a lost device, so the recovery is not finished. The recovery record keeps the signed drops, and running the same command again sends them")
+	// errAppRecoverLostReadAlone is a head that holds a lost device's read key under a label that no lost admin key of the head
+	// has, as after a thief replaced the lost admin key under its label. This build builds the drops from each lost admin key,
+	// so it stops rather than build drops that leave the read key in force.
+	errAppRecoverLostReadAlone = errors.New("the head holds a read key of a device that this recovery chose as lost, and no longer holds the admin key that was chosen for it, and this tilism builds the drops only from a lost admin key that the head holds, so nothing was signed and the recovery is not finished. Recover with a tilism that drops such a read key")
 )
 
 const dropCarryWayOn = "Run the same command again with --drop-carry to drop them all in 1 step"
@@ -90,6 +94,9 @@ func (p Publisher) appDrops(ctx context.Context, run appRecoverRun, c appChoice,
 	if s.Recovery != nil && s.Recovery.Publish != nil {
 		return errAppRecoverNotBuilt
 	}
+	if lostReadAlone(c.head.Doc(), *s, c.lost) {
+		return errAppRecoverLostReadAlone
+	}
 	next, err := r.liveDrops(run.paths.Owner)
 	if err != nil {
 		return err
@@ -105,7 +112,7 @@ func (p Publisher) appDrops(ctx context.Context, run appRecoverRun, c appChoice,
 		if answer.DropCarry {
 			say(p.Admin.Err, "tilism: %s, so --drop-carry changes nothing: their signed bytes can't change, and this run sends them as they are\n", dropsHeld)
 		}
-		return p.sendSigned(ctx, run, r, c, s, next)
+		return p.sendSigned(ctx, run, r, s, next)
 	case kept.letGo > 0, answer.DropCarry:
 		return p.buildDrops(ctx, run, r, c, s, kept, answer.DropCarry)
 	case s.Recovery.Drops.Hash == answer.ConfirmDrops:
@@ -496,23 +503,23 @@ func (p Publisher) signDrops(ctx context.Context, run appRecoverRun, r revocatio
 	if err := s.SaveSignedDrops(dir, sigs, requests); err != nil {
 		return err
 	}
-	return p.sendSigned(ctx, run, r, c, s, next)
+	return p.sendSigned(ctx, run, r, s, next)
 }
 
 // sendSigned takes the agents and break-glass keys that the signed drops drop out of policy.yaml before it sends them. A run
 // that failed after it saved the signatures never took them out, so every run does it again, which is safe because the removal
 // leaves a file that no longer holds them as it is.
-func (p Publisher) sendSigned(ctx context.Context, run appRecoverRun, r revocation, c appChoice, s *keys.State, next policydoc.Doc) error {
+func (p Publisher) sendSigned(ctx context.Context, run appRecoverRun, r revocation, s *keys.State, next policydoc.Doc) error {
 	if err := p.takeOut(run.paths, droppedBeside(r.head.Doc(), next, nil)); err != nil {
 		return fmt.Errorf("the drops are signed and recorded, and policy.yaml still holds the agents or break-glass keys that they drop: %w", err)
 	}
-	return p.publishDrops(ctx, run, r, c, s)
+	return p.publishDrops(ctx, run, r, s)
 }
 
 // publishDrops sends the signed drops that s records and, on any answer but a refusal, follows the head again, because only the
 // chain says what the coordinator took. A refused policy lets go of the record and stops the run. Cuts post only once the head is
 // the drops' policy and all its grants documents went.
-func (p Publisher) publishDrops(ctx context.Context, run appRecoverRun, r revocation, c appChoice, s *keys.State) error {
+func (p Publisher) publishDrops(ctx context.Context, run appRecoverRun, r revocation, s *keys.State) error {
 	d := *s.Recovery.Drops
 	refused, sent := p.sendRecordedDrops(ctx, run, r, d)
 	if refused {
@@ -528,9 +535,9 @@ func (p Publisher) publishDrops(ctx context.Context, run appRecoverRun, r revoca
 		return fmt.Errorf("%w. The head could not be followed again after it: %w", sent, err)
 	case err != nil:
 		return err
-	case holdsLostKey(head.Doc(), s.ReadKey, c.lost) && sent != nil:
+	case holdsLostKey(head.Doc(), *s) && sent != nil:
 		return fmt.Errorf("%w. The coordination service answered the drops: %w", errAppRecoverLostHeld, sent)
-	case holdsLostKey(head.Doc(), s.ReadKey, c.lost):
+	case holdsLostKey(head.Doc(), *s):
 		return fmt.Errorf("%w. The coordination service answered that it took the drops", errAppRecoverLostHeld)
 	case sent == nil && head.Hash() == d.Hash:
 		if err := r.postCuts(ctx, run.paths.Owner, d); err != nil {
@@ -555,11 +562,19 @@ func (r revocation) postCuts(ctx context.Context, dir string, d keys.RecordedDro
 	return r.postAll(ctx, dir, cuts)
 }
 
-// holdsLostKey reports whether doc holds a key of the lost devices, other than own, this device's read key, which the review
-// never drops.
-func holdsLostKey(doc policydoc.Doc, own string, lost []policydoc.AdminKey) bool {
-	return slices.ContainsFunc(lost, func(k policydoc.AdminKey) bool {
-		return slices.ContainsFunc(adminLines(doc), func(l string) bool { return names.SameKey(l, k.Key) }) || len(deviceReadKeys(doc, k.Label, own)) > 0
+// holdsLostKey reports whether doc holds an admin or read key of a device that s records as lost, other than s.ReadKey. It is
+// the 1 test of a lost device's key for [phaseOf] and [headHoldsRecovery], so they never disagree on whether a head is free of
+// the lost devices.
+func holdsLostKey(doc policydoc.Doc, s keys.State) bool {
+	return slices.ContainsFunc(adminLines(doc), s.IsRecoveryLost) ||
+		slices.ContainsFunc(s.RecoveryLostDevices, func(label string) bool { return len(deviceReadKeys(doc, label, s.ReadKey)) > 0 })
+}
+
+// lostReadAlone reports whether doc holds a read key of a lost device under a label that none of the lost admin keys has,
+// which the drops built from lost would leave in force ([errAppRecoverLostReadAlone]).
+func lostReadAlone(doc policydoc.Doc, s keys.State, lost []policydoc.AdminKey) bool {
+	return slices.ContainsFunc(s.RecoveryLostDevices, func(label string) bool {
+		return len(deviceReadKeys(doc, label, s.ReadKey)) > 0 && !slices.ContainsFunc(lost, func(k policydoc.AdminKey) bool { return k.Label == label })
 	})
 }
 
