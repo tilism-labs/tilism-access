@@ -140,6 +140,35 @@ func ReadRegularFile(path string, limit int64) ([]byte, error) {
 	return readLimited(f, path, limit)
 }
 
+// OpenRegularIn opens name below root for reading and refuses a file that is not a regular file with [ErrNotRegular]. root
+// follows a link only while it stays below root, O_NONBLOCK keeps a planted pipe from being waited on, and the caller closes
+// the file.
+func OpenRegularIn(root *os.Root, name string) (*os.File, error) {
+	path := filepath.Join(root.Name(), name)
+	f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, fmt.Errorf("localstate: %w", err)
+	}
+	fi, err := f.Stat()
+	if err == nil && !fi.Mode().IsRegular() {
+		err = fmt.Errorf("localstate: %s: %w", path, ErrNotRegular)
+	}
+	if err != nil {
+		return nil, errors.Join(err, f.Close())
+	}
+	return f, nil
+}
+
+// ReadRegularFileIn is [ReadRegularFile] of name below root. A missing file is an error that [errors.Is] matches with
+// [fs.ErrNotExist].
+func ReadRegularFileIn(root *os.Root, name string, limit int64) ([]byte, error) {
+	f, err := OpenRegularIn(root, name)
+	if err != nil {
+		return nil, err
+	}
+	return readLimited(f, filepath.Join(root.Name(), name), limit)
+}
+
 var errLink = errors.New("the file is a link")
 
 // openNoFollow opens path for reading, refusing a link with [errLink], with O_NONBLOCK so that a planted pipe can't hang the

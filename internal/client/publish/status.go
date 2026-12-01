@@ -33,6 +33,7 @@ type StatusAsk struct {
 	StopAtLapse bool
 	Kept        bool
 	Checklist   bool
+	Retired     bool
 }
 
 const noPolicyYet = "No policy is published yet, so there is no server to show."
@@ -58,6 +59,42 @@ type Status struct {
 	Kept      *KeptChange
 	Removing  *Removing
 	Restore   []RestoreItem
+	Retired   []RetiredDir
+}
+
+// RetiredDir is a state directory that a recovery with --fresh-state retired on this device: its absolute path, the time of
+// the swap in its name, and whether `tilism state remove-retired` would remove it now.
+type RetiredDir struct {
+	Dir       string
+	Since     time.Time
+	Removable bool
+}
+
+// retiredOf reads files alone and makes no call. A directory that the test refuses is not removable whatever the reason, because
+// status only shows it, and the command that removes it says why.
+func retiredOf(owner string, acct keys.Account, head policydoc.Doc) ([]RetiredDir, error) {
+	dirs, err := localstate.RetiredDirs(owner)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]RetiredDir, 0, len(dirs))
+	for _, dir := range dirs {
+		since, _ := localstate.RetiredSince(owner, dir)
+		out = append(out, RetiredDir{Dir: dir, Since: since, Removable: retiredRemovable(dir, acct, head)})
+	}
+	return out, nil
+}
+
+// retiredRemovable tests `removable` of the retired state directory dir, opened as `tilism state remove-retired` opens it
+// ([localstate.OpenPrivateRoot]), so a dir that the command refuses as a link or as reachable by others is not removable.
+func retiredRemovable(dir string, acct keys.Account, head policydoc.Doc) bool {
+	root, err := localstate.OpenPrivateRoot(dir)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = root.Close() }()
+	_, err = keys.CheckRetiredRemovable(root, dir, acct, head)
+	return err == nil
 }
 
 // Removing is the removal that `tilism key revoke` started on this device: the label of the lost device and the labels of the
@@ -146,7 +183,9 @@ func (p Publisher) Status(ctx context.Context, ask StatusAsk) (Status, error) {
 	st := Status{At: now}
 	var f statusRead
 	var noHead bool
+	var owner string
 	err = p.Admin.LockedState(func(paths localstate.Paths, s *keys.State) error {
+		owner = paths.Owner
 		if ask.Kept {
 			var err error
 			if st.Kept, err = keptChange(ctx, paths); err != nil {
@@ -191,6 +230,11 @@ func (p Publisher) Status(ctx context.Context, ask StatusAsk) (Status, error) {
 	var checked *checklistKeep
 	if ask.Checklist && f.expired == "" {
 		if checked, err = p.checklist(ctx, f, &st); err != nil {
+			return Status{}, err
+		}
+	}
+	if ask.Retired && f.expired == "" {
+		if st.Retired, err = retiredOf(owner, st.Account, f.head); err != nil {
 			return Status{}, err
 		}
 	}

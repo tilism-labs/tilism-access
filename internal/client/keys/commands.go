@@ -270,7 +270,18 @@ func (a Admin) LockedLogin(fn func(p localstate.Paths, s *State) error) error {
 	return a.locked(true, fn)
 }
 
+// LockedRetired is [Admin.LockedState] that also holds the locks of the retired state directory dir, taken after the owner lock
+// without a wait, so a held one is [localstate.ErrBusy] before anything is read. fn removes dir while they are held.
+func (a Admin) LockedRetired(dir string, fn func(p localstate.Paths, s *State, retired *localstate.RetiredLock) error) error {
+	return a.lockedWith(false, dir, fn)
+}
+
 func (a Admin) locked(ensure bool, fn func(p localstate.Paths, s *State) error) error {
+	return a.lockedWith(ensure, "", func(p localstate.Paths, s *State, _ *localstate.RetiredLock) error { return fn(p, s) })
+}
+
+// lockedWith is [Admin.locked] with the locks of the retired state directory retired last, when it is not "".
+func (a Admin) lockedWith(ensure bool, retired string, fn func(p localstate.Paths, s *State, retired *localstate.RetiredLock) error) error {
 	p, err := a.paths()
 	if err != nil {
 		return err
@@ -292,11 +303,18 @@ func (a Admin) locked(ensure bool, fn func(p localstate.Paths, s *State) error) 
 		}
 		defer func() { _ = el.Release() }()
 	}
+	var rl *localstate.RetiredLock
+	if retired != "" {
+		if rl, err = ml.LockRetired(retired); err != nil {
+			return err
+		}
+		defer func() { _ = rl.Release() }()
+	}
 	s, err := a.readState()
 	if err != nil {
 		return err
 	}
-	return fn(p, &s)
+	return fn(p, &s, rl)
 }
 
 // lockedKeyChange is [Admin.LockedState] that refuses while a signed pair waits for the coordination service or a change

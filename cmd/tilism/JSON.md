@@ -1392,7 +1392,8 @@ server that has made no report, and a server that is current and carries informa
   "retry": null,
   "recovery": null,
   "removing": null,
-  "restore": []
+  "restore": [],
+  "retired": []
 }
 ```
 
@@ -1405,7 +1406,7 @@ The document of a device that is not a complete owner setup:
   "account": null,
   "checked_at": "2027-01-15T08:00:00Z",
   "policy": null, "devices": [], "servers": [], "kept_change": null, "waiting_for": [], "retry": null,
-  "recovery": null, "removing": null, "restore": []
+  "recovery": null, "removing": null, "restore": [], "retired": []
 }
 ```
 
@@ -1423,7 +1424,7 @@ only document that the start-over of rule 14 acts on:
   },
   "checked_at": "2027-01-15T08:00:00Z",
   "policy": null, "devices": [], "servers": [], "kept_change": null, "waiting_for": [], "retry": null,
-  "recovery": null, "removing": null, "restore": []
+  "recovery": null, "removing": null, "restore": [], "retired": []
 }
 ```
 
@@ -1440,7 +1441,7 @@ The document of a device that has stored no head and could not ask its service (
   },
   "checked_at": "2027-01-15T08:00:00Z",
   "policy": null, "devices": [], "servers": [], "kept_change": null, "waiting_for": ["follow"], "retry": "service",
-  "recovery": null, "removing": null, "restore": []
+  "recovery": null, "removing": null, "restore": [], "retired": []
 }
 ```
 
@@ -1713,7 +1714,8 @@ and the agent `backup`, while the server `db1` is behind, from the build of rule
     {"id": "servers", "name": "db1"},
     {"id": "devices", "name": "ipad"},
     {"id": "agents", "name": "backup"}
-  ]
+  ],
+  "retired": []
 }
 ```
 
@@ -1726,7 +1728,7 @@ The document of a device whose owner mode a recovery started, while the recovery
   "account": null,
   "checked_at": "2027-01-15T08:00:00Z",
   "policy": null, "devices": [], "servers": [], "kept_change": null, "waiting_for": [], "retry": null,
-  "recovery": {"unfinished": true, "posted": true, "form": "app"}, "removing": null, "restore": []
+  "recovery": {"unfinished": true, "posted": true, "form": "app"}, "removing": null, "restore": [], "retired": []
 }
 ```
 
@@ -2285,6 +2287,7 @@ The document, from a run with no `--lost` on a device that recovers the account 
   "drops": null,
   "posted": false,
   "cut_refused": [],
+  "retired": null,
   "threshold": null,
   "stop": null,
   "waiting_for": ["lost-device"]
@@ -2312,6 +2315,7 @@ The document of the same recovery from a run with `--label mac`, a label that th
   "drops": null,
   "posted": false,
   "cut_refused": [],
+  "retired": null,
   "threshold": null,
   "stop": null,
   "waiting_for": ["label"]
@@ -2361,6 +2365,7 @@ key `mac` as their 1 record:
   },
   "posted": false,
   "cut_refused": [],
+  "retired": null,
   "threshold": null,
   "stop": null,
   "waiting_for": ["drops"]
@@ -2389,6 +2394,7 @@ records were posted, because the send got no verdict, which ends at the `service
   "drops": null,
   "posted": true,
   "cut_refused": [],
+  "retired": null,
   "threshold": null,
   "stop": "service",
   "waiting_for": ["publish"]
@@ -2416,6 +2422,7 @@ The document of the same recovery when it is done, after a run with `--lost mac`
   "drops": null,
   "posted": false,
   "cut_refused": [],
+  "retired": null,
   "threshold": null,
   "stop": null,
   "waiting_for": []
@@ -2473,6 +2480,7 @@ The document of the recovery of the first example, once every piece of rule 10 i
   "posted": false,
   "cut_refused": [],
   "restore": [],
+  "retired": null,
   "threshold": null,
   "stop": null,
   "waiting_for": ["lost-device"]
@@ -2523,6 +2531,7 @@ host key document that only `mac` signed, from the same builds:
   "posted": false,
   "cut_refused": [],
   "restore": [],
+  "retired": null,
   "threshold": null,
   "stop": null,
   "waiting_for": ["drops"]
@@ -2585,6 +2594,7 @@ revoke `deploy-bot` on `db1` and `web1`, revoke `ci-runner` on `db1` by a record
   "posted": false,
   "cut_refused": [],
   "restore": [],
+  "retired": null,
   "threshold": null,
   "stop": null,
   "waiting_for": ["drops"]
@@ -2616,6 +2626,7 @@ The document of the same recovery from a run with `--confirm-drops`, whose drops
     {"field": "admin_keys", "label": "mac", "fingerprint": "SHA256:aBjoQVgYpvDotFmrBMh2yYwfQItikhlVj1SWpUIaXrs"}
   ],
   "restore": [],
+  "retired": null,
   "threshold": null,
   "stop": "service",
   "waiting_for": ["publish"]
@@ -2644,6 +2655,7 @@ The document of a recovery from a run with `--lost mac` whose lost key's records
   "posted": false,
   "cut_refused": [],
   "restore": [],
+  "retired": null,
   "threshold": null,
   "stop": "carry",
   "waiting_for": []
@@ -2677,6 +2689,7 @@ The document of the recovery with the refused cut when it is done:
     {"id": "devices", "name": "phone"},
     {"id": "agents", "name": "backup"}
   ],
+  "retired": null,
   "threshold": null,
   "stop": null,
   "waiting_for": []
@@ -2851,10 +2864,10 @@ The rules, each of which holds for version 1:
     16. `state-in-use`: a run with `--fresh-state` whose state directory holds a state that it does not retire, which is
         a state of another account or a state of this account whose device's keys the head of step 4 still holds, at
         either read of the state directory and with the state directory left as it was (the paragraphs of the fresh
-        state above). "This Mac is still set up for an account
-        that uses it, so nothing changed. To set it up again, first remove this Mac from your account: on your other
-        device, open your devices and choose Remove… on this Mac's row. Then try again here. If this Mac is set up for a
-        different account, take it off in Terminal with `tilism mode remove owner` first."
+        state above). "This Mac still belongs to an account, so nothing changed. To set it up again, first remove this
+        Mac from your account: on your other device, open your devices and choose Remove… on this Mac's row. Then try
+        again here. If this Mac belongs to a different account, take it off in Terminal with `tilism mode remove owner`
+        first."
     17. `other`: any other stop. "Something went wrong, and nothing more changed. Try again."
 
     A resend of the drops beside a recorded recovery publish (`tilism`'s steps 1 and 3 in spec/signer.md's
@@ -2965,6 +2978,8 @@ The rules, each of which holds for version 1:
     fresh state), and then it is `{"dir": D, "since": T}`, which are the `dir` and `since` of that directory's item in
     `status --json`'s `retired` (that section, rule 16). The state records D at step 5, so a rerun of the done
     recovery prints it again, and it is null again once D no longer exists, as after `tilism state remove-retired D`.
+    A stop after both renames of the swap and before step 5 leaves D with no record, so that rerun's `retired` is null
+    while D exists, and `status --json` still lists D, which is where the app finds it.
     It carries no `removable`, because the head of step 4 lacked the retired state's keys, and the app reads `status
     --json` before it offers the removal.
 

@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -28,8 +29,29 @@ func besideAt(owner, mark string, now time.Time) string {
 func RecoveringDirs(owner string) ([]string, error) { return dirsBeside(owner, recoveringMark) }
 
 // RetiredDirs are the directories beside owner to which a swap retired an owner state directory ([ModeLock.SwapIn]), in the
-// order of their names, which is the order of the swaps' clocks. A link or a file of such a name is not one.
-func RetiredDirs(owner string) ([]string, error) { return dirsBeside(owner, retiredMark) }
+// order of their names, which is the order of the swaps' clocks. Only a name that [RetiredSince] reads is one, so no directory
+// that a person named is taken for a retired state, and a link or a file is not one.
+func RetiredDirs(owner string) ([]string, error) {
+	dirs, err := dirsBeside(owner, retiredMark)
+	return slices.DeleteFunc(dirs, func(dir string) bool { _, ok := RetiredSince(owner, dir); return !ok }), err
+}
+
+// RetiredSince is the time of the swap that retired dir, read from its name, when dir is a name that [RetiredDirs] lists beside
+// owner. It judges the paths' text alone, follows no link, reads no file, and takes both paths as cleaned.
+func RetiredSince(owner, dir string) (time.Time, bool) {
+	if filepath.Dir(dir) != filepath.Dir(owner) {
+		return time.Time{}, false
+	}
+	stamp, ok := strings.CutPrefix(filepath.Base(dir), filepath.Base(owner)+retiredMark)
+	if !ok {
+		return time.Time{}, false
+	}
+	t, err := time.Parse(stampLayout, stamp)
+	if err != nil || t.Format(stampLayout) != stamp {
+		return time.Time{}, false
+	}
+	return t, true
+}
 
 func dirsBeside(owner, mark string) ([]string, error) {
 	parent := filepath.Dir(owner)

@@ -47,10 +47,16 @@ func LockMode(p Paths) (*ModeLock, error) {
 	return &ModeLock{*l}, nil
 }
 
+const OwnerLockFile = "lock"
+
+// IsLockFile reports whether name, a name in an owner state directory, is 1 of its 2 lock files, [OwnerLockFile] and
+// [EnsureLockFile]. They hold nothing.
+func IsLockFile(name string) bool { return name == OwnerLockFile || name == EnsureLockFile }
+
 // LockOwner takes the owner state's lock. It is a method of the mode lock so that no command can take the 2 locks in
 // the wrong order: the mode lock comes first.
 func (*ModeLock) LockOwner(p Paths) (*OwnerLock, error) {
-	l, err := take(filepath.Join(p.Owner, "lock"))
+	l, err := take(filepath.Join(p.Owner, OwnerLockFile))
 	if err != nil {
 		return nil, err
 	}

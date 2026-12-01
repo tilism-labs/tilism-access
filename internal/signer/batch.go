@@ -39,8 +39,8 @@ var (
 	ErrDeclined = errors.New("signer: the helper declined the request")
 	// ErrExtrasDeclined is a publish whose pair the helper signed and whose bundles, host key documents or certificate it
 	// declined, and only the pair's signatures, and the records' from `sign-record`, are returned. The helper's baseline is
-	// now the pair's version, so the caller publishes the pair and the refused documents go with the next publish. A
-	// request that carried record pairs never ends in this error.
+	// now the pair's version, so the caller publishes the pair and the refused documents are unsigned. A request that carried
+	// record pairs never ends in this error.
 	ErrExtrasDeclined = errors.New("signer: the helper signed the pair of a publish and declined what comes with it")
 )
 
@@ -115,8 +115,8 @@ func SignPublish(s ssh.Signer, p Publish) (Signatures, error) {
 	return signPublish(s, publishCmd, p)
 }
 
-// signPublish returns the pair with [ErrExtrasDeclined] and does not drop it, because the helper's baseline has moved
-// to its version by then and the version could never be signed again. A request that carried record pairs stops at the
+// signPublish returns the pair with [ErrExtrasDeclined] and does not drop it, because the helper's baseline has moved to
+// its version by then and the version could never be signed again. A request that carried record pairs stops at the
 // decline instead, because a pair published alone lets lapse what the owner kept.
 func signPublish(s ssh.Signer, sub string, p Publish) (Signatures, error) {
 	e, err := execOf(s, ErrBatchUnsupported, "signs a batch")

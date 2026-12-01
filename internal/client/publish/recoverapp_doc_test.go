@@ -16,6 +16,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/internal/client/jsondoc/jsondoctest"
+	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
 	"github.com/tilism-labs/tilism-access/internal/client/recoverykey"
 	"github.com/tilism-labs/tilism-access/internal/sshsigtest"
@@ -54,6 +55,28 @@ func TestTheAppsRecoveryDocumentIsEveryExampleOfJSONMd(t *testing.T) {
 		if out.String() != example {
 			t.Errorf("example %d is written as\n%s\nand the example of cmd/tilism/JSON.md is\n%s", i+1, out.String(), example)
 		}
+	}
+}
+
+func TestTheDoneReportNamesTheRetiredDirectoryWhileItExists(t *testing.T) {
+	t.Parallel()
+	owner := filepath.Join(t.TempDir(), "owner")
+	dir := owner + "-retired-20261123T110800Z"
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got := doneReportOf(owner, keys.State{}).Retired; got != nil {
+		t.Errorf("the report of a state that records no retired directory names %+v, want none", got)
+	}
+	want := recoverAppRetired{Dir: dir, Since: "2026-11-23T11:08:00Z"}
+	if got := doneReportOf(owner, keys.State{RetiredDir: dir}).Retired; got == nil || *got != want {
+		t.Errorf("the report names %+v, want %+v", got, want)
+	}
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	if got := doneReportOf(owner, keys.State{RetiredDir: dir}).Retired; got != nil {
+		t.Errorf("the report of a directory that is gone names %+v, want none", got)
 	}
 }
 

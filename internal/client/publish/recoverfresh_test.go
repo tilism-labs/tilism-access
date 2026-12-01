@@ -73,6 +73,13 @@ func (a *appRecovery) checkSwapped(t *testing.T, old []byte, retired int) {
 	if len(got) != retired {
 		t.Fatalf("beside the owner state directory are the retired directories %v, want %d", got, retired)
 	}
+	want := ""
+	if len(got) == 1 {
+		want = got[0]
+	}
+	if recorded := a.state(t).RetiredDir; recorded != want {
+		t.Errorf("the state records the retired directory %q, want %q", recorded, want)
+	}
 	for _, dir := range got {
 		if raw, err := os.ReadFile(filepath.Join(dir, localstate.StateFile)); err != nil || !bytes.Equal(raw, old) { //nolint:gosec // G304: a directory beside the test's own state directory
 			t.Errorf("%s holds the state.json\n%s\n(%v), want the earlier owner's\n%s", dir, raw, err, old)

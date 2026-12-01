@@ -27,11 +27,12 @@ var (
 	errStateInUse     = errors.New("--fresh-state retires only a state of this account whose keys the account has removed, so nothing was changed")
 )
 
-// freshApart keeps the steps of a run with --fresh-state in dir, beside the owner state directory, until its swap. old was
-// read under the mode lock alone, so the swap retires the state that it reads again under its locks ([Publisher.swapFresh]).
+// freshApart keeps the steps of a run with --fresh-state in dir, beside the owner state directory, until its swap. old was read
+// under the mode lock alone, so the swap retires the state that it reads again under its locks ([Publisher.swapFresh]).
 type freshApart struct {
-	dir string
-	old keys.State
+	dir     string
+	old     keys.State
+	retired string
 }
 
 // freshStateDir decides where a run with --fresh-state takes its steps, under the mode lock and before any owner lock. A dir of
@@ -48,7 +49,8 @@ func (p Publisher) freshStateDir(ctx context.Context, in machine.SetupInput, fil
 	case err != nil:
 		return freshApart{}, err
 	case !present:
-		return freshApart{}, p.finishSwap(ctx, in, recovering, files.pub)
+		retired, err := p.finishSwap(ctx, in, recovering, files.pub)
+		return freshApart{retired: retired}, err
 	}
 	// This read decides the run's path before any write. A command of another config base can still write the state under the
 	// owner lock alone, so [Publisher.swapFresh] reads it again under both locks before it retires it.
@@ -118,35 +120,36 @@ func isThisRecovery(s keys.State, acct keys.Account, files appRecoverFiles) bool
 	return ok && names.SameKey(app.Pub, keyLine(files.pub))
 }
 
-// finishSwap puts recovering in place of the owner state directory when a crash between the 2 renames of the swap left none. It
-// then ends what the retired state keeps of its device's keys outside its directory, other than app, and says a failure on
-// stderr.
-func (p Publisher) finishSwap(ctx context.Context, in machine.SetupInput, recovering string, app ssh.PublicKey) error {
+// finishSwap puts recovering in place of the owner state directory when a crash between the 2 renames of the swap left none, and
+// returns the retired directory, or "" when it put nothing in place. It then ends what the retired state keeps of its device's
+// keys outside its directory, other than app, and says a failure on stderr.
+func (p Publisher) finishSwap(ctx context.Context, in machine.SetupInput, recovering string, app ssh.PublicKey) (string, error) {
 	if recovering == "" {
-		return nil
+		return "", nil
 	}
 	switch _, err := os.Lstat(in.Paths.Owner); {
 	case err == nil:
-		return nil
+		return "", nil
 	case !errors.Is(err, fs.ErrNotExist):
-		return fmt.Errorf("the owner state directory: %w", err)
+		return "", fmt.Errorf("the owner state directory: %w", err)
 	}
 	retired, err := localstate.RetiredDirs(in.Paths.Owner)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if _, err := p.swapIn(in, recovering); err != nil {
-		return err
+		return "", err
 	}
-	if len(retired) > 0 {
-		last := retired[len(retired)-1]
-		old, err := keys.Load(last)
-		if err == nil {
-			err = p.Admin.RetireDevice(ctx, last, old, []ssh.PublicKey{app})
-		}
-		p.sayNotRetired(last, err)
+	if len(retired) == 0 {
+		return "", nil
 	}
-	return nil
+	last := retired[len(retired)-1]
+	old, err := keys.Load(last)
+	if err == nil {
+		err = p.Admin.RetireDevice(ctx, last, old, []ssh.PublicKey{app})
+	}
+	p.sayNotRetired(last, err)
+	return last, nil
 }
 
 // sayNotRetired says err on stderr and never fails the run, because the swap is done by then and the head that step 4
@@ -207,53 +210,54 @@ func (p Publisher) freshUpToSwap(ctx context.Context, in machine.SetupInput, fil
 	if err := p.holdAppHead(head.Doc(), *run, keys.State{}); err != nil {
 		return err
 	}
-	if err := p.swapFresh(ctx, in, apart, removed, []ssh.PublicKey{files.pub, run.own.Read.Pub()}); err != nil {
+	retired, err := p.swapFresh(ctx, in, apart, removed, []ssh.PublicKey{files.pub, run.own.Read.Pub()})
+	if err != nil {
 		return err
 	}
-	run.paths = in.Paths
+	run.paths, run.retired = in.Paths, retired
 	return p.writeAppState(*run, head)
 }
 
 // swapFresh puts apart.dir in place of the owner state directory, taking the mode lock, apart.dir's owner lock, the owner directory's owner lock and
 // last its login certificate lock, each without waiting, so a held one is [localstate.ErrBusy] before anything changes. The owner mode is marked
 // started before the first rename, so a crash at any point leaves a mode that a rerun takes up.
-func (p Publisher) swapFresh(ctx context.Context, in machine.SetupInput, apart freshApart, removed func(keys.State) error, keep []ssh.PublicKey) error {
+func (p Publisher) swapFresh(ctx context.Context, in machine.SetupInput, apart freshApart, removed func(keys.State) error, keep []ssh.PublicKey) (string, error) {
 	owner, err := in.Lock.LockOwner(in.Paths)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer func() { _ = owner.Release() }()
 	ensure, err := localstate.TryEnsure(in.Paths.Owner)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer func() { _ = ensure.Release() }()
 	old, err := keys.Load(in.Paths.Owner)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if err := removed(old); err != nil {
-		return err
+		return "", err
 	}
 	stored, err := machine.Read(in.Paths.Mode)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if err := machine.SetState(in.Paths.Mode, machine.Owner, machine.Started); err != nil {
-		return err
+		return "", err
 	}
 	retired, err := p.swapIn(in, apart.dir)
 	switch {
 	case err != nil && retired == "":
 		if werr := machine.Write(in.Paths.Mode, stored); werr != nil {
-			return fmt.Errorf("%w, and the owner mode could not be put back as it was: %w", err, werr)
+			return "", fmt.Errorf("%w, and the owner mode could not be put back as it was: %w", err, werr)
 		}
-		return err
+		return "", err
 	case err != nil:
-		return err
+		return "", err
 	}
 	p.sayNotRetired(retired, p.Admin.RetireDevice(ctx, retired, old, keep))
-	return nil
+	return retired, nil
 }
 
 // otherAccount is the `state-in-use` refusal of a state directory dir that holds another account's state.

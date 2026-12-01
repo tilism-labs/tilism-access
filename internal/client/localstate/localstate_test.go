@@ -182,6 +182,22 @@ func TestReadFileReturnsAFileAtItsCapAndRefusesOneOverIt(t *testing.T) {
 	}
 }
 
+func TestReadRegularFileInRefusesANameThatIsNoRegularFile(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = root.Close() })
+	if _, err := ReadRegularFileIn(root, "sub", 8); !errors.Is(err, ErrNotRegular) {
+		t.Errorf("ReadRegularFileIn of a directory = %v, want %v", err, ErrNotRegular)
+	}
+}
+
 func TestOwnerStateIsPresentOnlyWhenItsFileIs(t *testing.T) {
 	tests := []struct {
 		name  string

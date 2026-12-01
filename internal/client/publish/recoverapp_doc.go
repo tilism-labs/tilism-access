@@ -31,6 +31,9 @@ type recoverAppDoc struct {
 	// CutRefused is `[]` at every wait but `publish`, and at that wait and at exit 0 it is each key whose cut the coordination
 	// service refused.
 	CutRefused []droppedKeyDoc `json:"cut_refused"`
+	// Retired is the state directory that this recovery's swap retired, at exit 0 while it exists, and null at every other
+	// end.
+	Retired *recoverAppRetired `json:"retired"`
 	// Threshold is the head's admin_threshold at the `threshold` stop, and null at every other end. Stop is the id of the cause
 	// on exit 1 and at the `publish` wait, and null elsewhere.
 	Threshold  *uint64  `json:"threshold"`
@@ -81,8 +84,15 @@ func cutRefusedDoc(cuts []keys.RefusedCut) []droppedKeyDoc {
 // same document.
 func doneDocOf(app keys.Key, acct keys.Account, report recoveryDone) recoverAppDoc {
 	doc := appRecoverDocOf(app, acct, keys.State{})
-	doc.CutRefused = cutRefusedDoc(report.CutRefused)
+	doc.CutRefused, doc.Retired = cutRefusedDoc(report.CutRefused), report.Retired
 	return doc
+}
+
+// recoverAppRetired is `retired` of the document, whose `dir` and `since` match those in `status --json`. It has no `removable`,
+// because the head of step 4 lacked the retired state's keys.
+type recoverAppRetired struct {
+	Dir   string `json:"dir"`
+	Since string `json:"since"`
 }
 
 // recoverAppCandidate is a device that could be lost, named by the label of its admin key, which `--lost` takes. Kind is a

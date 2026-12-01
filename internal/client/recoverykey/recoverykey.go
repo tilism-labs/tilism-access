@@ -83,36 +83,85 @@ func Check(priv, pub []byte) (ssh.PublicKey, error) {
 }
 
 func checkFile(priv []byte) (ssh.PublicKey, error) {
-	block, ok := armoured(priv)
-	if !ok {
-		return nil, ErrFormat
-	}
-	body, ok := bytes.CutPrefix(block.Bytes, []byte(authMagic))
-	if !ok {
-		return nil, ErrFormat
-	}
-	var h header
-	if err := ssh.Unmarshal(body, &h); err != nil {
-		return nil, ErrFormat
+	h, err := readHeader(priv)
+	if err != nil {
+		return nil, err
 	}
 	if h.NumKeys != 1 {
 		return nil, ErrKeyCount
 	}
-	var k keySection
-	if err := ssh.Unmarshal(h.Rest, &k); err != nil {
-		return nil, ErrFormat
+	keys, err := h.publicKeys()
+	if err != nil {
+		return nil, err
 	}
-	key, err := ssh.ParsePublicKey(k.PubKey)
-	switch {
-	case err != nil:
-		return nil, ErrFormat
-	case !isType(key.Type()):
+	if !isType(keys[0].Type()) {
 		return nil, ErrType
 	}
 	if err := checkEncryption(h); err != nil {
 		return nil, err
 	}
-	return key, nil
+	return keys[0], nil
+}
+
+// PublicKeys are the public keys of priv, an OpenSSH private key file of any key type, encrypted or not, as its plain header
+// holds them, which needs no passphrase. It holds the file only to the armour and the layout of [ErrFormat], for a reader that
+// must not open a key.
+func PublicKeys(priv []byte) ([]ssh.PublicKey, error) {
+	h, err := readHeader(priv)
+	if err != nil {
+		return nil, err
+	}
+	return h.publicKeys()
+}
+
+func readHeader(priv []byte) (header, error) {
+	block, ok := armoured(priv)
+	if !ok {
+		return header{}, ErrFormat
+	}
+	body, ok := bytes.CutPrefix(block.Bytes, []byte(authMagic))
+	if !ok {
+		return header{}, ErrFormat
+	}
+	var h header
+	if err := ssh.Unmarshal(body, &h); err != nil {
+		return header{}, ErrFormat
+	}
+	return h, nil
+}
+
+// publicKeys are the NumKeys public keys that follow the count of h, with the 1 private section after them and nothing after
+// it. Bytes that don't hold that layout are [ErrFormat], and the loop ends at the first key that the bytes left can't hold,
+// whatever the count says.
+func (h header) publicKeys() ([]ssh.PublicKey, error) {
+	if h.NumKeys == 0 {
+		return nil, ErrFormat
+	}
+	var blobs [][]byte
+	rest := h.Rest
+	for range h.NumKeys - 1 {
+		var k struct {
+			PubKey []byte
+			Rest   []byte `ssh:"rest"`
+		}
+		if err := ssh.Unmarshal(rest, &k); err != nil {
+			return nil, ErrFormat
+		}
+		blobs, rest = append(blobs, k.PubKey), k.Rest
+	}
+	var last keySection
+	if err := ssh.Unmarshal(rest, &last); err != nil {
+		return nil, ErrFormat
+	}
+	keys := make([]ssh.PublicKey, 0, len(blobs)+1)
+	for _, blob := range append(blobs, last.PubKey) {
+		key, err := ssh.ParsePublicKey(blob)
+		if err != nil {
+			return nil, ErrFormat
+		}
+		keys = append(keys, key)
+	}
+	return keys, nil
 }
 
 // armoured is the 1 PEM block of priv, which must have the label OPENSSH PRIVATE KEY and no headers, with nothing but white

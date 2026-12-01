@@ -99,6 +99,9 @@ type State struct {
 	// RecoveryForm is [RecoveryFormApp] or [RecoveryFormTerminal] on a state that `tilism init --recover` wrote in that form. Nothing
 	// clears it, because status reads it only while the owner mode is not done.
 	RecoveryForm string `json:"recovery_form,omitempty"`
+	// RetiredDir is the absolute path of the state directory that this device's recovery with --fresh-state retired, or empty
+	// when it retired none.
+	RetiredDir string `json:"retired_dir,omitempty"`
 	// Removal is the record of the removal that `tilism key revoke` started, which `status --json` shows as `removing`. That
 	// form's run is its 1 writer and its 1 clearer.
 	Removal     *RemovalRecord `json:"removal,omitempty"`
@@ -294,6 +297,23 @@ func Load(dir string) (State, error) {
 	if err != nil {
 		return State{}, fmt.Errorf("keys: %w", err)
 	}
+	return parseState(raw)
+}
+
+// loadIn is [Load] of the state in root. A state that is not there is an error that [errors.Is] matches with [fs.ErrNotExist].
+func loadIn(root *os.Root) (State, error) {
+	f, err := localstate.OpenRegularIn(root, localstate.StateFile)
+	if err != nil {
+		return State{}, err
+	}
+	raw, err := io.ReadAll(f)
+	if err = errors.Join(err, f.Close()); err != nil {
+		return State{}, fmt.Errorf("keys: %w", err)
+	}
+	return parseState(raw)
+}
+
+func parseState(raw []byte) (State, error) {
 	var s State
 	if err := localstate.DecodeJSON(raw, &s); err != nil {
 		return State{}, fmt.Errorf("keys: %s is not a state this tilism reads: %w", localstate.StateFile, err)

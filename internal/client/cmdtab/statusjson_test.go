@@ -100,6 +100,11 @@ func TestStatusJSONPrintsTheDocumentOfWhatStatusDecided(t *testing.T) {
 	withChecklist := head13()
 	withChecklist.Removing = &publish.Removing{Label: "mac", Keep: []string{"ipad"}}
 	withChecklist.Restore = []publish.RestoreItem{{ID: "servers", Name: ptr("db1")}, {ID: "ca"}}
+	withRetired := head13()
+	withRetired.Retired = []publish.RetiredDir{
+		{Dir: "/home/me/.config/tilism/owner-retired-20261123T110800Z", Since: time.Date(2026, 11, 23, 11, 8, 0, 0, time.UTC), Removable: true},
+		{Dir: "/home/me/.config/tilism/owner-retired-20261124T090000Z", Since: time.Date(2026, 11, 24, 9, 0, 0, 0, time.UTC)},
+	}
 
 	tests := []struct {
 		name   string
@@ -109,25 +114,29 @@ func TestStatusJSONPrintsTheDocumentOfWhatStatusDecided(t *testing.T) {
 		{"a server that is current", head13(web1Current()), `{"v":1,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":{"version":13,"hash":"` + headHash + `"},` +
 			`"devices":[{"label":"mac","fingerprint":"` + macPrint + `"},{"label":"phone","fingerprint":"` + phonePrint + `"}],` +
 			`"servers":[{"name":"web1","tags":["web"],"host_key":"` + web1Print + `","pin":"host-cert","state":"current","expected_version":13,` +
-			`"report":{"reported_at":"` + reportedAt + `","applied_version":13},"looks":[],"info":[]}],"kept_change":null,"waiting_for":[],"retry":null,"recovery":null,"removing":null,"restore":[]}`},
+			`"report":{"reported_at":"` + reportedAt + `","applied_version":13},"looks":[],"info":[]}],"kept_change":null,"waiting_for":[],"retry":null,"recovery":null,"removing":null,"restore":[],"retired":[]}`},
 		{"a report that did not verify is no report", head13(unverifiable), `{"v":1,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":{"version":13,"hash":"` + headHash + `"},` +
 			`"devices":[{"label":"mac","fingerprint":"` + macPrint + `"},{"label":"phone","fingerprint":"` + phonePrint + `"}],` +
-			`"servers":[{"name":"db1","tags":[],"host_key":"` + db1Print + `","pin":"first-use","state":"unverifiable","expected_version":13,"report":null,"looks":[],"info":[]}],"kept_change":null,"waiting_for":[],"retry":null,"recovery":null,"removing":null,"restore":[]}`},
+			`"servers":[{"name":"db1","tags":[],"host_key":"` + db1Print + `","pin":"first-use","state":"unverifiable","expected_version":13,"report":null,"looks":[],"info":[]}],"kept_change":null,"waiting_for":[],"retry":null,"recovery":null,"removing":null,"restore":[],"retired":[]}`},
 		{"a server that is stale still prints the document, with its older report", head13(stale), `{"v":1,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":{"version":13,"hash":"` + headHash + `"},` +
 			`"devices":[{"label":"mac","fingerprint":"` + macPrint + `"},{"label":"phone","fingerprint":"` + phonePrint + `"}],` +
 			`"servers":[{"name":"web1","tags":["web"],"host_key":"` + web1Print + `","pin":"host-cert","state":"stale","expected_version":13,` +
-			`"report":{"reported_at":"` + staleAt + `","applied_version":12},"looks":[],"info":[]}],"kept_change":null,"waiting_for":[],"retry":null,"recovery":null,"removing":null,"restore":[]}`},
+			`"report":{"reported_at":"` + staleAt + `","applied_version":12},"looks":[],"info":[]}],"kept_change":null,"waiting_for":[],"retry":null,"recovery":null,"removing":null,"restore":[],"retired":[]}`},
 		{"a HOST that was asked for and is not in the head is dropped", head13(unlisted), `{"v":1,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":{"version":13,"hash":"` + headHash + `"},` +
-			`"devices":[{"label":"mac","fingerprint":"` + macPrint + `"},{"label":"phone","fingerprint":"` + phonePrint + `"}],"servers":[],"kept_change":null,"waiting_for":[],"retry":null,"recovery":null,"removing":null,"restore":[]}`},
+			`"devices":[{"label":"mac","fingerprint":"` + macPrint + `"},{"label":"phone","fingerprint":"` + phonePrint + `"}],"servers":[],"kept_change":null,"waiting_for":[],"retry":null,"recovery":null,"removing":null,"restore":[],"retired":[]}`},
 		{"a server that this device holds no pin for says none, and no key", head13(unrecorded), `{"v":1,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":{"version":13,"hash":"` + headHash + `"},` +
 			`"devices":[{"label":"mac","fingerprint":"` + macPrint + `"},{"label":"phone","fingerprint":"` + phonePrint + `"}],` +
 			`"servers":[{"name":"db1","tags":[],"host_key":"","pin":"none","state":"unconfirmed","expected_version":13,` +
-			`"report":{"reported_at":"` + reportedAt + `","applied_version":13},"looks":[],"info":[]}],"kept_change":null,"waiting_for":[],"retry":null,"recovery":null,"removing":null,"restore":[]}`},
+			`"report":{"reported_at":"` + reportedAt + `","applied_version":13},"looks":[],"info":[]}],"kept_change":null,"waiting_for":[],"retry":null,"recovery":null,"removing":null,"restore":[],"retired":[]}`},
 		{"a removal that this device records and the checklist that it leaves", withChecklist, `{"v":1,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":{"version":13,"hash":"` + headHash + `"},` +
 			`"devices":[{"label":"mac","fingerprint":"` + macPrint + `"},{"label":"phone","fingerprint":"` + phonePrint + `"}],"servers":[],"kept_change":null,"waiting_for":[],"retry":null,` +
-			`"recovery":null,"removing":{"label":"mac","keep":["ipad"]},"restore":[{"id":"servers","name":"db1"},{"id":"ca","name":null}]}`},
+			`"recovery":null,"removing":{"label":"mac","keep":["ipad"]},"restore":[{"id":"servers","name":"db1"},{"id":"ca","name":null}],"retired":[]}`},
+		{"the retired state directories, each with the time in its name", withRetired, `{"v":1,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":{"version":13,"hash":"` + headHash + `"},` +
+			`"devices":[{"label":"mac","fingerprint":"` + macPrint + `"},{"label":"phone","fingerprint":"` + phonePrint + `"}],"servers":[],"kept_change":null,"waiting_for":[],"retry":null,"recovery":null,"removing":null,"restore":[],` +
+			`"retired":[{"dir":"/home/me/.config/tilism/owner-retired-20261123T110800Z","since":"2026-11-23T11:08:00Z","removable":true},` +
+			`{"dir":"/home/me/.config/tilism/owner-retired-20261124T090000Z","since":"2026-11-24T09:00:00Z","removable":false}]}`},
 		{"an account that published no policy", publish.Status{At: clockAt, Account: testAccount, Info: []string{"No policy is published yet, so there is no server to show."}},
-			`{"v":1,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":null,"devices":[],"servers":[],"kept_change":null,"waiting_for":[],"retry":null,"recovery":null,"removing":null,"restore":[]}`},
+			`{"v":1,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":null,"devices":[],"servers":[],"kept_change":null,"waiting_for":[],"retry":null,"recovery":null,"removing":null,"restore":[],"retired":[]}`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -140,22 +149,24 @@ func TestStatusJSONPrintsTheDocumentOfWhatStatusDecided(t *testing.T) {
 }
 
 func TestStatusJSONExits(t *testing.T) {
-	notSetUp := `{"v":1,"set_up":false,"account":null,"checked_at":"` + checkedAt + `","policy":null,"devices":[],"servers":[],"kept_change":null,"waiting_for":[],"retry":null,"recovery":null,"removing":null,"restore":[]}`
-	lapsedDoc := `{"v":1,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":null,"devices":[],"servers":[],"kept_change":null,"waiting_for":["republish"],"retry":null,"recovery":null,"removing":null,"restore":[]}`
+	notSetUp := `{"v":1,"set_up":false,"account":null,"checked_at":"` + checkedAt + `","policy":null,"devices":[],"servers":[],"kept_change":null,"waiting_for":[],"retry":null,"recovery":null,"removing":null,"restore":[],"retired":[]}`
+	lapsedDoc := `{"v":1,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":null,"devices":[],"servers":[],"kept_change":null,"waiting_for":["republish"],"retry":null,"recovery":null,"removing":null,"restore":[],"retired":[]}`
 	lapsed := head13(web1Current())
 	lapsed.Expired = "The policy expired at 2027-01-14T08:00:00Z. Run tilism publish --republish."
+	// A lapsed head prints a null policy, so its document lists no retired directory whatever status found.
+	lapsed.Retired = []publish.RetiredDir{{Dir: "/home/me/.config/tilism/owner-retired-20261123T110800Z", Removable: true}}
 	lapsedRemoving := lapsed
 	lapsedRemoving.Removing = &publish.Removing{Label: "mac"}
 	lapsedRemovingDoc := strings.Replace(lapsedDoc, `"removing":null`, `"removing":{"label":"mac","keep":[]}`, 1)
 	unrecorded := head13()
 	unrecorded.Head.Version = 1
 	unrecordedDoc := `{"v":1,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":{"version":1,"hash":"` + headHash + `"},` +
-		`"devices":[{"label":"mac","fingerprint":"` + macPrint + `"},{"label":"phone","fingerprint":"` + phonePrint + `"}],"servers":[],"kept_change":null,"waiting_for":[],"retry":null,"recovery":null,"removing":null,"restore":[]}`
+		`"devices":[{"label":"mac","fingerprint":"` + macPrint + `"},{"label":"phone","fingerprint":"` + phonePrint + `"}],"servers":[],"kept_change":null,"waiting_for":[],"retry":null,"recovery":null,"removing":null,"restore":[],"retired":[]}`
 	unlearned := func(cannotVerify bool, reason string) publish.Status {
 		return publish.Status{At: clockAt, Account: testAccount, Notes: []string{reason}, Unlearned: &publish.Unlearned{CannotVerify: cannotVerify, Reason: reason}}
 	}
 	waitsDoc := func(retry string) string {
-		return `{"v":1,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":null,"devices":[],"servers":[],"kept_change":null,"waiting_for":["follow"],"retry":"` + retry + `","recovery":null,"removing":null,"restore":[]}`
+		return `{"v":1,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":null,"devices":[],"servers":[],"kept_change":null,"waiting_for":["follow"],"retry":"` + retry + `","recovery":null,"removing":null,"restore":[],"retired":[]}`
 	}
 	owner := machine.Stored{machine.Owner: machine.Done}
 	tests := []struct {
@@ -227,7 +238,7 @@ func TestStatusJSONNamesTheKeptPair(t *testing.T) {
 	lapsed := noPolicy(kept(changes.RefusedFinal))
 	lapsed.Expired = "The policy expired at 2027-01-14T08:00:00Z. Run tilism publish --republish."
 	document := func(kept, waiting string) string {
-		return `{"v":1,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":null,"devices":[],"servers":[],"kept_change":` + kept + `,"waiting_for":` + waiting + `,"retry":null,"recovery":null,"removing":null,"restore":[]}`
+		return `{"v":1,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":null,"devices":[],"servers":[],"kept_change":` + kept + `,"waiting_for":` + waiting + `,"retry":null,"recovery":null,"removing":null,"restore":[],"retired":[]}`
 	}
 	pair := func(refused string) string {
 		return `{"id":"` + keptID + `","version":1,"hash":"` + headHash + `","refused":` + refused + `}`
@@ -265,7 +276,7 @@ func TestStatusJSONIsOfferedByTheCommandTable(t *testing.T) {
 	c := statusCall(t, nil, &out, &errOut)
 	c.Admin.Now = func() time.Time { return clockAt }
 	env := Env{Machine: c.Machine, Admin: c.Admin, Stdout: &out, Stderr: &errOut}
-	want := compact(t, `{"v":1,"set_up":false,"account":null,"checked_at":"`+checkedAt+`","policy":null,"devices":[],"servers":[],"kept_change":null,"waiting_for":[],"retry":null,"recovery":null,"removing":null,"restore":[]}`)
+	want := compact(t, `{"v":1,"set_up":false,"account":null,"checked_at":"`+checkedAt+`","policy":null,"devices":[],"servers":[],"kept_change":null,"waiting_for":[],"retry":null,"recovery":null,"removing":null,"restore":[],"retired":[]}`)
 	if code := Dispatch(t.Context(), Commands(), env, []string{"status", "--json"}); code != ExitDone || out.String() != want || errOut.Len() != 0 {
 		t.Errorf("status --json = %d, stdout %q, stderr %q, want 0, %q and no stderr", code, out.String(), errOut.String(), want)
 	}

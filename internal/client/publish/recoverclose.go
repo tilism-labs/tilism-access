@@ -3,8 +3,12 @@ package publish
 import (
 	"context"
 	"errors"
+	"io/fs"
+	"os"
 
+	"github.com/tilism-labs/tilism-access/internal/client/jsondoc"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
+	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
 	"github.com/tilism-labs/tilism-access/internal/signer"
 )
@@ -15,6 +19,7 @@ type recoveryDone struct {
 	EachAlone  bool
 	CutRefused []keys.RefusedCut
 	Restore    []restoreItem
+	Retired    *recoverAppRetired
 }
 
 // errCloseNotDone is a close asked for at a head that is not a finished recovery's. Nothing is marked, because a Done mark
@@ -38,13 +43,29 @@ func (p Publisher) closeRecovery(_ context.Context, run appRecoverRun, c appChoi
 	if err := machine.SetState(run.paths.Mode, machine.Owner, machine.Done); err != nil {
 		return recoveryDone{}, err
 	}
-	report := doneReportOf(*s)
+	report := doneReportOf(run.paths.Owner, *s)
 	report.EachAlone = eachAlone
 	return report, nil
 }
 
-func doneReportOf(s keys.State) recoveryDone {
-	return recoveryDone{CutRefused: refusedCuts(s)}
+func doneReportOf(owner string, s keys.State) recoveryDone {
+	return recoveryDone{CutRefused: refusedCuts(s), Retired: recoveryRetiredOf(owner, s.RetiredDir)}
+}
+
+// recoveryRetiredOf is the `retired` of the done document for dir, the directory that the recovery's swap retired. It is nil
+// for no dir and once dir no longer exists, as after `tilism state remove-retired`.
+func recoveryRetiredOf(owner, dir string) *recoverAppRetired {
+	if dir == "" {
+		return nil
+	}
+	since, ok := localstate.RetiredSince(owner, dir)
+	if !ok {
+		return nil
+	}
+	if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return &recoverAppRetired{Dir: dir, Since: jsondoc.Time(since)}
 }
 
 // refusedCuts is each key whose cut record the coordination service refused, kept until a later answer says that the service

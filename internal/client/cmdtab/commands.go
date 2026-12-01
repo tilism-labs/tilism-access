@@ -121,6 +121,8 @@ func Commands() Table {
 			Example: "tilism change import change.json", Handler: changeImportHandler},
 		{Name: "restore dismiss", Sets: Owner, Args: "ID [NAME]", Summary: "hide, on this device, an item of status's restore list that you need no step for, until a later removal takes it again",
 			Example: "tilism restore dismiss devices ipad", InCall: true, Handler: restoreDismissHandler},
+		{Name: "state remove-retired", Sets: Owner, Args: "DIR", Summary: "remove a state directory that a recovery retired, once it holds no key that your account still uses",
+			Example: "tilism state remove-retired /home/me/.config/tilism/owner-retired-20261123T110800Z", InCall: true, Handler: stateRemoveRetiredHandler},
 		{Name: "cert revoke", Sets: Owner, Args: "SERIAL", Summary: "revoke a certificate by serial, under every CA of the policy that can sign one",
 			Example: "tilism cert revoke 1201", Handler: certRevokeHandler},
 		{Name: "ca host", Sets: Owner, Args: "SERVER", Summary: "make a server that host add added the CA that signs your agents' certificates, and publish it in 1 approval",

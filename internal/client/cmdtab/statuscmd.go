@@ -84,7 +84,7 @@ func ownerStatus(ctx context.Context, c *Call) (publish.Status, error) {
 // be read and thrown away.
 func statusAsk(c *Call) publish.StatusAsk {
 	asJSON := c.Has("json")
-	return publish.StatusAsk{Hosts: c.Args, StopAtLapse: asJSON, Kept: asJSON, Checklist: asJSON}
+	return publish.StatusAsk{Hosts: c.Args, StopAtLapse: asJSON, Kept: asJSON, Checklist: asJSON, Retired: asJSON}
 }
 
 // statusRecoveryOf reads the state alone and calls nothing, and a state that can't be read gives no recovery, because the

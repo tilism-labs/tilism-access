@@ -89,10 +89,11 @@ type Publisher struct {
 	sleepOverride      func(context.Context, time.Duration) error
 	// report collects the servers that the grants documents of a [Publisher.PublishApp] run reached or were refused by, and is
 	// nil for every other publish. It is a pointer so that every copy of the Publisher shares it.
-	report                *appReport
-	retireRecordsOverride int
-	afterClassifyOverride func()
-	swapInOverride        func(p localstate.Paths, recovering string) (retired string, err error)
+	report                    *appReport
+	retireRecordsOverride     int
+	afterClassifyOverride     func()
+	swapInOverride            func(p localstate.Paths, recovering string) (retired string, err error)
+	afterRetiredCheckOverride func(dir string)
 }
 
 func (p Publisher) waiter() coordinator.Waiter {

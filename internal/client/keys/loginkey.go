@@ -104,7 +104,10 @@ func isLoginPub(held ssh.PublicKey, pubPath string) bool {
 // readLoginPub returns the key in the file at pubPath. A missing file is an error that [errors.Is] matches with
 // [fs.ErrNotExist].
 func readLoginPub(pubPath string) (ssh.PublicKey, error) {
-	raw, err := localstate.ReadFile(pubPath, loginPubCap)
+	return parseLoginPub(localstate.ReadFile(pubPath, loginPubCap))
+}
+
+func parseLoginPub(raw []byte, err error) (ssh.PublicKey, error) {
 	if err != nil {
 		return nil, err
 	}

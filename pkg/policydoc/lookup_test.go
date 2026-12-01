@@ -30,6 +30,28 @@ func fidoTwinOf(t *testing.T, k ssh.PublicKey) ssh.PublicKey {
 	return twin
 }
 
+func TestHoldsSecretFindsAKeyInEveryKeyFieldByItsSecret(t *testing.T) {
+	d := baseDoc()
+	for n := 1; n <= 13; n++ {
+		if !d.HoldsSecret(signerN(n).PublicKey()) {
+			t.Errorf("key %d of baseDoc is not held", n)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		key  ssh.PublicKey
+		want bool
+	}{
+		{"the FIDO twin of an admin key", fidoTwinOf(t, signerN(1).PublicKey()), true},
+		{"a key in no field", signerN(14).PublicKey(), false},
+		{"no key", nil, false},
+	} {
+		if got := d.HoldsSecret(tc.key); got != tc.want {
+			t.Errorf("%s: HoldsSecret = %t, want %t", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestDelegationOfFindsTheDelegationThatListsAKey(t *testing.T) {
 	d := baseDoc()
 	d.Delegations = ents(append(slices.Collect(d.Delegations.All()), Entry[Delegation]{Name: "ci", Value: Delegation{

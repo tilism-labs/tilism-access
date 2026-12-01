@@ -1,18 +1,25 @@
 package keys
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"os"
+	"path"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/readagent"
+	"github.com/tilism-labs/tilism-access/internal/client/recoverykey"
 	"github.com/tilism-labs/tilism-access/internal/client/secretstore"
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
@@ -43,6 +50,30 @@ func (s State) HoldsDeviceKey(doc policydoc.Doc) bool {
 // other than for the keys in keep. Every failure is returned, joined, after every other key was tried, because the caller has
 // put the new state in place already.
 func (a Admin) RetireDevice(ctx context.Context, dir string, s State, keep []ssh.PublicKey) error {
+	return a.retire(ctx, stateDir{path: dir}, s, keep)
+}
+
+// stateDir is a state directory read by its path alone, or, when root is set, only through root, so that nothing put at its
+// path after `tilism state remove-retired` judged it is read and nothing that it names is ended.
+type stateDir struct {
+	path string
+	root *os.Root
+}
+
+func (d stateDir) loginPub() (ssh.PublicKey, error) {
+	if d.root == nil {
+		return readLoginPub(filepath.Join(d.path, LoginPubFile))
+	}
+	return parseLoginPub(localstate.ReadRegularFileIn(d.root, LoginPubFile, loginPubCap))
+}
+
+// deletesSocket reports whether sock is below a directory read through its root, whose deletion removes sock through that
+// root. Both paths are clean, so a prefix of the directory and a separator is below it.
+func (d stateDir) deletesSocket(sock string) bool {
+	return d.root != nil && strings.HasPrefix(sock, d.path+string(filepath.Separator))
+}
+
+func (a Admin) retire(ctx context.Context, d stateDir, s State, keep []ssh.PublicKey) error {
 	if s.ReadKey == "" {
 		return nil
 	}
@@ -56,16 +87,129 @@ func (a Admin) RetireDevice(ctx context.Context, dir string, s State, keep []ssh
 	}
 	var errs []error
 	if !kept(read) {
-		errs = append(errs, a.retireReadHolder(dir, read))
+		errs = append(errs, a.retireReadHolder(d, read))
 	}
-	return errors.Join(append(errs, a.forgetSealedKeys(ctx, dir, s, read, kept))...)
+	return errors.Join(append(errs, a.forgetSealedKeys(ctx, d, s, read, kept))...)
+}
+
+// RetireKeeping is [Admin.RetireDevice] of s, the state that [CheckRetiredRemovable] read through root, keeping the read, seal and
+// login keys of live. A key of live that can't be read is an error before anything is ended, because the holder or the item of a
+// key that live uses must not go with the retired state.
+func (a Admin) RetireKeeping(ctx context.Context, root *os.Root, dir string, s State, owner string, live State) error {
+	var keep []ssh.PublicKey
+	if live.ReadKey != "" {
+		read, err := names.KeyLine(live.ReadKey)
+		if err != nil {
+			return fmt.Errorf("keys: the read key of the state in %s: %w", owner, err)
+		}
+		if keep, err = sealedKeysOf(stateDir{path: owner}, live, read); err != nil {
+			return err
+		}
+	}
+	return a.retire(ctx, stateDir{path: dir, root: root}, s, keep)
+}
+
+// CheckRetiredRemovable reports nil when `tilism state remove-retired` may delete every file in dir, read only through root, and
+// returns the state that it judged. dir is removable when it holds only lock files, or when its state is of acct and neither
+// that state's device keys nor any key file in it holds a key of head. Other files with no state, or a state that can't be read,
+// keep dir.
+func CheckRetiredRemovable(root *os.Root, dir string, acct Account, head policydoc.Doc) (State, error) {
+	scan, err := scanRetired(root, dir, head)
+	switch {
+	case err != nil:
+		return State{}, fmt.Errorf("keys: %s can't be read to the end, so tilism can't tell that it holds no key that your account uses: %w", dir, err)
+	case !scan.holdsFiles:
+		return State{}, nil
+	case !scan.holdsState:
+		return State{}, fmt.Errorf("keys: %s holds files and no %s, so nothing says whose keys they are, and tilism keeps it", dir, localstate.StateFile)
+	}
+	s, err := loadIn(root)
+	switch {
+	case err != nil:
+		return State{}, fmt.Errorf("keys: the state in %s can't be read, so nothing says whose keys it holds, and tilism keeps it: %w", dir, err)
+	case !s.OfAccount(acct):
+		return State{}, fmt.Errorf("keys: %s holds the state of another account, and tilism keeps it", dir)
+	case s.HoldsDeviceKey(head):
+		return State{}, fmt.Errorf("keys: tilism keeps %s, because your account still uses a key of the device whose state it holds", dir)
+	case len(scan.keeping) > 0:
+		return State{}, fmt.Errorf("keys: tilism keeps %s, because it holds a key that your account still uses, or a private key whose public key can't be read, in %s. Move those files out of it to remove it", dir, strings.Join(scan.keeping, ", "))
+	}
+	return s, nil
+}
+
+type retiredScan struct {
+	holdsFiles bool
+	holdsState bool
+	keeping    []string
+}
+
+// scanRetired judges each regular file below root, at any depth and following no link, with [keepsRetired], not counting the
+// lock files at the top of dir.
+func scanRetired(root *os.Root, dir string, head policydoc.Doc) (retiredScan, error) {
+	var scan retiredScan
+	err := fs.WalkDir(root.FS(), ".", func(name string, d fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return err
+		case name == ".":
+			return nil
+		}
+		top := path.Dir(name) == "."
+		regular := d.Type().IsRegular()
+		if top && regular && localstate.IsLockFile(name) {
+			return nil
+		}
+		scan.holdsFiles = true
+		scan.holdsState = scan.holdsState || (top && regular && name == localstate.StateFile)
+		if !regular {
+			return nil
+		}
+		keeps, err := keepsRetired(root, name, head)
+		if keeps {
+			scan.keeping = append(scan.keeping, filepath.Join(dir, filepath.FromSlash(name)))
+		}
+		return err
+	})
+	return scan, err
+}
+
+// privateKeyArmour is the end of the first line of every PEM private key, OpenSSH's and the older forms alike.
+var privateKeyArmour = []byte(" PRIVATE KEY-----")
+
+// keepsRetired reports whether the regular file name keeps its retired state directory: it is a key file that holds a key of
+// head, or a private key file whose public keys can't be read. Only its first [MaxKeyFile] bytes are read, so a file over the
+// cap keeps the directory when those bytes hold a private key's armour.
+func keepsRetired(root *os.Root, name string, head policydoc.Doc) (bool, error) {
+	f, err := localstate.OpenRegularIn(root, name)
+	if err != nil {
+		return false, err
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, MaxKeyFile+1))
+	defer clear(raw)
+	if err = errors.Join(err, f.Close()); err != nil {
+		return false, err
+	}
+	whole := len(raw) <= MaxKeyFile
+	armoured := bytes.Contains(raw[:min(len(raw), MaxKeyFile)], privateKeyArmour)
+	switch {
+	case armoured && !whole:
+		return true, nil
+	case armoured:
+		pubs, err := recoverykey.PublicKeys(raw)
+		return err != nil || slices.ContainsFunc(pubs, head.HoldsSecret), nil
+	case !whole:
+		return false, nil
+	}
+	pub, err := names.KeyLine(strings.TrimSpace(string(raw)))
+	return err == nil && head.HoldsSecret(pub), nil
 }
 
 // retireReadHolder removes the read key holder's socket: one in $XDG_RUNTIME_DIR did not go with the rename of the state
-// directory to dir, so its holder signs for the retired state until this removes it.
-func (a Admin) retireReadHolder(dir string, read ssh.PublicKey) error {
-	sock, err := readagent.SocketPath(a.Getenv, dir, read)
-	if err == nil {
+// directory to d, so its holder signs for the retired state until this removes it. For a d read through its root, the socket is
+// not removed by its path, which may name another directory by now ([stateDir.deletesSocket]).
+func (a Admin) retireReadHolder(d stateDir, read ssh.PublicKey) error {
+	sock, err := readagent.SocketPath(a.Getenv, d.path, read)
+	if err == nil && !d.deletesSocket(sock) {
 		err = readagent.Retire(sock)
 	}
 	if err != nil {
@@ -76,8 +220,8 @@ func (a Admin) retireReadHolder(dir string, read ssh.PublicKey) error {
 
 // forgetSealedKeys removes the store's items for the keys that s seals, read and the rest of [sealedKeysOf], other than the
 // keys that kept holds.
-func (a Admin) forgetSealedKeys(ctx context.Context, dir string, s State, read ssh.PublicKey, kept func(ssh.PublicKey) bool) error {
-	store, err := a.readKeyStore(ctx, dir, s)
+func (a Admin) forgetSealedKeys(ctx context.Context, d stateDir, s State, read ssh.PublicKey, kept func(ssh.PublicKey) bool) error {
+	store, err := a.readKeyStore(ctx, d.path, s)
 	switch {
 	case errors.Is(err, errAppReadKeyOutsideCall), errors.Is(err, errReadKeyHeldByHelper):
 		return nil
@@ -88,7 +232,7 @@ func (a Admin) forgetSealedKeys(ctx context.Context, dir string, s State, read s
 	if !ok {
 		return nil
 	}
-	pubs, err := sealedKeysOf(dir, s, read)
+	pubs, err := sealedKeysOf(d, s, read)
 	var errs []error
 	if err != nil {
 		errs = append(errs, err)
@@ -107,7 +251,7 @@ func (a Admin) forgetSealedKeys(ctx context.Context, dir string, s State, read s
 // sealedKeysOf is the public halves of the keys that s seals in its read key's store: read, the seal key when this CLI made it,
 // and the login key that [LoginPubFile] names. A key that does not parse is an error beside the keys that do, so that those are
 // still forgotten.
-func sealedKeysOf(dir string, s State, read ssh.PublicKey) ([]ssh.PublicKey, error) {
+func sealedKeysOf(d stateDir, s State, read ssh.PublicKey) ([]ssh.PublicKey, error) {
 	pubs := []ssh.PublicKey{read}
 	var errs []error
 	if s.SealKey != "" && s.makesSealKey() {
@@ -117,7 +261,7 @@ func sealedKeysOf(dir string, s State, read ssh.PublicKey) ([]ssh.PublicKey, err
 			pubs = append(pubs, pub)
 		}
 	}
-	switch pub, err := readLoginPub(filepath.Join(dir, LoginPubFile)); {
+	switch pub, err := d.loginPub(); {
 	case err == nil:
 		pubs = append(pubs, pub)
 	case !errors.Is(err, fs.ErrNotExist):

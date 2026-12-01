@@ -54,13 +54,16 @@ func (p Publisher) RecoverApp(ctx context.Context, in machine.SetupInput) error 
 		return fmt.Errorf("the account to recover: %w", err)
 	}
 	flagsKey := keys.Key{Label: in.Owner.Label, Pub: keyLine(files.pub)}
+	var retired string
 	if in.RecoverApp.FreshState {
-		switch apart, err := p.freshStateDir(ctx, in, files, acct); {
+		apart, err := p.freshStateDir(ctx, in, files, acct)
+		switch {
 		case err != nil:
 			return p.endApp(noOwnState, flagsKey, acct, err)
 		case apart.dir != "":
 			return p.recoverAppFresh(ctx, in, files, acct, flagsKey, apart)
 		}
+		retired = apart.retired
 	}
 	lock, err := in.Lock.LockOwner(in.Paths)
 	if err != nil {
@@ -71,12 +74,12 @@ func (p Publisher) RecoverApp(ctx context.Context, in machine.SetupInput) error 
 	if err != nil {
 		return p.endApp(in.Paths, flagsKey, acct, err)
 	}
-	return p.endApp(in.Paths, flagsKey, acct, p.recoverAppLoaded(ctx, in, files, acct, s))
+	return p.endApp(in.Paths, flagsKey, acct, p.recoverAppLoaded(ctx, in, files, acct, s, retired))
 }
 
 // recoverAppLoaded decides a done owner before every other step. The state is held to this form's before the owner mode is marked
 // started, so a refusal leaves the mode as it was.
-func (p Publisher) recoverAppLoaded(ctx context.Context, in machine.SetupInput, files appRecoverFiles, acct keys.Account, s keys.State) error {
+func (p Publisher) recoverAppLoaded(ctx context.Context, in machine.SetupInput, files appRecoverFiles, acct keys.Account, s keys.State, retired string) error {
 	switch done, err := p.doneOwner(ctx, in, files, acct, s); {
 	case err != nil:
 		return err
@@ -98,6 +101,7 @@ func (p Publisher) recoverAppLoaded(ctx context.Context, in machine.SetupInput, 
 		return err
 	}
 	run := newAppRecoverRun(in, files, acct, own)
+	run.retired = retired
 	err = p.openAppRecoveryKey(ctx, in, files, &run)
 	if err == nil {
 		err = p.recoverAppOn(ctx, run, resumed)
@@ -264,13 +268,14 @@ type appChoice struct {
 // appRecoverRun is what the steps of 1 run of the app's recovery share. tokens are the read tokens that the recovery key signs,
 // because no policy holds this device's read key until step 8 publishes it.
 type appRecoverRun struct {
-	paths  localstate.Paths
-	acct   keys.Account
-	own    keys.AppRecoveryKeys
-	key    keys.Key
-	backup ssh.PublicKey
-	tokens *keys.ReadKey
-	answer machine.RecoverAppFlags
+	paths   localstate.Paths
+	acct    keys.Account
+	own     keys.AppRecoveryKeys
+	key     keys.Key
+	backup  ssh.PublicKey
+	tokens  *keys.ReadKey
+	answer  machine.RecoverAppFlags
+	retired string
 }
 
 // doneOwner reports false while the owner mode is not done. A done owner that is this recovery, done, prints the document of exit
@@ -296,7 +301,7 @@ func (p Publisher) doneOwner(ctx context.Context, in machine.SetupInput, files a
 	if recovery, err := adminKeyOf(head.Doc(), files.recovery.Pub); err != nil || recovery.Kind != policydoc.KindRecovery || !appRecoveryDone(s, app, head.Doc()) {
 		return false, machine.ErrOwnerDone
 	}
-	return true, writeRecoverAppDoc(p.Admin.Out, doneDocOf(app, acct, doneReportOf(s)))
+	return true, writeRecoverAppDoc(p.Admin.Out, doneDocOf(app, acct, doneReportOf(in.Paths.Owner, s)))
 }
 
 // appRecoveryDone reports whether the recovery is done at head: head holds app under its label with the read key of s, and no
@@ -546,5 +551,6 @@ func (p Publisher) writeAppState(run appRecoverRun, head policydoc.Parsed) error
 	if err != nil {
 		return err
 	}
+	s.RetiredDir = run.retired
 	return p.saveRecovered(run.paths, head, file, s)
 }

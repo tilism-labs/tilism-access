@@ -12,6 +12,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/rootgroups"
+	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 )
 
 // MatchHost reports whether on, the target of a grant or a scope, covers the host name with entry h: "*" covers every
@@ -234,6 +235,16 @@ func (d Doc) HostDelegation(host string) (id string, ok bool) {
 // twin of an admin key is no admin key here, and neither is a nil key.
 func (d Doc) IsAdminKey(key ssh.PublicKey) bool {
 	return key != nil && holdsEncoding(NamespaceKeys(d), key)
+}
+
+// HoldsSecret reports whether any key field of d, recovery keys and revoked host keys included, holds a key with the secret of
+// key ([sshsig.SecretID]), so a key and its FIDO twin are 1 key here. A nil key is held by no document.
+func (d Doc) HoldsSecret(key ssh.PublicKey) bool {
+	if key == nil {
+		return false
+	}
+	id := sshsig.SecretID(key)
+	return slices.ContainsFunc(keyFieldLines(d), func(line string) bool { return secretID(line) == id })
 }
 
 // CheckDelegation reports whether the delegation id can sign certificates at all: it exists, has not expired and has

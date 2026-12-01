@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/pem"
 	"errors"
+	"slices"
 	"testing"
 
 	"golang.org/x/crypto/ssh"
@@ -135,4 +136,59 @@ func TestCheckRefusals(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPublicKeysReadsTheHeaderOfAnyOpenSSHKeyFileWithoutItsPassphrase(t *testing.T) {
+	t.Parallel()
+	c := acceptCase(t)
+	recovery, _, _, _, err := ssh.ParseAuthorizedKey(c.File("pub"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p384, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := ssh.MarshalPrivateKey(p384, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plainKey, err := ssh.NewPublicKey(&p384.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name string
+		file []byte
+		want []ssh.PublicKey
+	}{
+		{"a recovery key file, under its passphrase", c.File("key"), []ssh.PublicKey{recovery}},
+		{"a plain P-384 key file", pem.EncodeToMemory(plain), []ssh.PublicKey{plainKey}},
+		{"a file of 2 keys", withFirstKey(t, plain, recovery), []ssh.PublicKey{recovery, plainKey}},
+		{"a file that is no OpenSSH private key file", c.File("pub"), nil},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := PublicKeys(tc.file)
+			same := func(a, b ssh.PublicKey) bool { return bytes.Equal(a.Marshal(), b.Marshal()) }
+			switch {
+			case tc.want == nil && !errors.Is(err, ErrFormat):
+				t.Errorf("PublicKeys = %v, %v, want %v", got, err, ErrFormat)
+			case tc.want != nil && (err != nil || !slices.EqualFunc(got, tc.want, same)):
+				t.Errorf("PublicKeys = %v, %v, want the %d keys of the file", got, err, len(tc.want))
+			}
+		})
+	}
+}
+
+func withFirstKey(t *testing.T, block *pem.Block, first ssh.PublicKey) []byte {
+	t.Helper()
+	body, ok := bytes.CutPrefix(block.Bytes, []byte(authMagic))
+	var h header
+	if err := ssh.Unmarshal(body, &h); !ok || err != nil {
+		t.Fatalf("the key file's header: %v", err)
+	}
+	h.NumKeys = 2
+	h.Rest = append(ssh.Marshal(struct{ PubKey []byte }{first.Marshal()}), h.Rest...)
+	return pem.EncodeToMemory(&pem.Block{Type: block.Type, Bytes: append([]byte(authMagic), ssh.Marshal(h)...)})
 }

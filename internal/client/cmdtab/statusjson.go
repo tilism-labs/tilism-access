@@ -35,6 +35,15 @@ type statusDoc struct {
 	Recovery *statusRecovery       `json:"recovery"`
 	Removing *statusRemoving       `json:"removing"`
 	Restore  []publish.RestoreItem `json:"restore"`
+	// Retired is the state directories that a recovery with --fresh-state retired on this device, never nil, and empty while
+	// Policy is nil.
+	Retired []statusRetired `json:"retired"`
+}
+
+type statusRetired struct {
+	Dir       string `json:"dir"`
+	Since     string `json:"since"`
+	Removable bool   `json:"removable"`
 }
 
 type statusRecovery struct {
@@ -141,7 +150,10 @@ func (c *Call) statusJSON(ctx context.Context, setUp bool, recovery *statusRecov
 
 // emptyStatusDoc is the document of a machine that is not set up, with every list empty and not nil.
 func emptyStatusDoc(at time.Time) statusDoc {
-	return statusDoc{V: statusVersion, CheckedAt: jsondoc.Time(at), Devices: []statusDevice{}, Servers: []statusServer{}, WaitingFor: []string{}, Restore: []publish.RestoreItem{}}
+	return statusDoc{
+		V: statusVersion, CheckedAt: jsondoc.Time(at), Devices: []statusDevice{}, Servers: []statusServer{}, WaitingFor: []string{},
+		Restore: []publish.RestoreItem{}, Retired: []statusRetired{},
+	}
 }
 
 // newStatusDoc is the document of an owner whose setup is complete. When s has no head, a lapsed one
@@ -175,6 +187,9 @@ func newStatusDoc(s publish.Status) statusDoc {
 	}
 	if s.Restore != nil {
 		doc.Restore = s.Restore
+	}
+	for _, r := range s.Retired {
+		doc.Retired = append(doc.Retired, statusRetired{Dir: r.Dir, Since: jsondoc.Time(r.Since), Removable: r.Removable})
 	}
 	doc.Policy = &statusPolicy{Version: s.Head.Version, Hash: s.Head.Hash}
 	for _, a := range s.Head.Admins {

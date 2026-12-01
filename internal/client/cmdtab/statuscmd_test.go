@@ -91,8 +91,8 @@ func TestStatusAsksToStopAtALapsedHeadOnlyForTheDocument(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ask := statusAsk(&Call{flags: tc.flags, Args: []string{"web1"}})
-			if ask.StopAtLapse != tc.want || len(ask.Hosts) != 1 || ask.Hosts[0] != "web1" {
-				t.Errorf("statusAsk = %+v, want the HOST web1 and stop at a lapse %v", ask, tc.want)
+			if ask.StopAtLapse != tc.want || ask.Retired != tc.want || len(ask.Hosts) != 1 || ask.Hosts[0] != "web1" {
+				t.Errorf("statusAsk = %+v, want the HOST web1, and stop at a lapse and the retired directories %v", ask, tc.want)
 			}
 		})
 	}
