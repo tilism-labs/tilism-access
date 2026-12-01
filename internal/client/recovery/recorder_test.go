@@ -2,13 +2,18 @@ package recovery
 
 import (
 	"errors"
+	"fmt"
+	"runtime"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
 )
 
 type feed struct {
@@ -28,7 +33,7 @@ func newFeed(t *testing.T) *feed {
 		t.Fatal(err)
 	}
 	anchor := policydoc.Anchor{Keys: []string{lineOf(p.phone.PublicKey()), lineOf(p.laptop.PublicKey())}, Threshold: 1, Version: 1, Hash: policydoc.Hash(raw)}
-	f := &feed{t: t, p: p, rec: newRecorder(anchor, lineOf(p.phone.PublicKey())), anchor: anchor, last: first}
+	f := &feed{t: t, p: p, rec: newRecorder(anchor, lineOf(p.phone.PublicKey()), nil), anchor: anchor, last: first}
 	f.save(0, first, p.phone)
 	return f
 }
@@ -86,6 +91,9 @@ func TestAWalkPastTheCapOffersEveryKeyTheAnchorLacks(t *testing.T) {
 		h := f.history()
 		if got := named(h.Tainted(lost)); !h.Cut || len(h.Steps) != MaxSteps || !slices.Equal(got, []string{"agent z"}) {
 			t.Errorf("the history is cut: %v with %d steps and offers %v, want true, %d and the agent z", h.Cut, len(h.Steps), got, MaxSteps)
+		}
+		if links, listings := f.rec.chain(); len(links) != 1 || links[0].Version != h.Head || len(listings) != 1 || listings[0].Version != h.Head {
+			t.Errorf("the cut walk has %d links and %d listings, want the head's alone of each", len(links), len(listings))
 		}
 	})
 	t.Run("more keys than it keeps", func(t *testing.T) {
@@ -147,4 +155,111 @@ func TestARecorderSavesOnlyOverTheRecordItHolds(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAWalksLinksGiveFindBaseTheBaseOfTheChainThatItFollowed(t *testing.T) {
+	v := newVerifier(t)
+	p := newPeople(t)
+	r := signer(t, 9)
+	first := p.first()
+	addAdmin(&first, recoveryKey(r, "recovery"))
+	renew := func(d *policydoc.Doc) { d.Expires++ }
+	byR, merged := []ssh.Signer{r}, []ssh.Signer{p.phone, r}
+	for _, tc := range []struct {
+		name     string
+		anchored []ssh.Signer
+		after    []version
+		want     uint64
+	}{
+		{name: "the anchored version that r signed", anchored: byR, want: 3},
+		{name: "the anchored version that the phone signed with r's signature merged in", anchored: merged, want: 1},
+		{name: "a version that r signed 2 after it", anchored: byR, after: []version{{renew, []ssh.Signer{p.phone}}, {renew, byR}}, want: 5},
+		{name: "a version after it that the phone signed with r's signature merged in", anchored: byR, after: []version{{renew, merged}}, want: 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newChain(t, first, []ssh.Signer{p.phone}, append([]version{{renew, []ssh.Signer{p.phone}}, {renew, tc.anchored}}, tc.after...)...)
+			head := c.head(t, v, len(c.docs))
+			lists := []*commonv1.Entry{c.list(t, p.phone, 3)}
+			w, err := WalkChain(t.Context(), v, c.fetch, nil, lists, p.phone.PublicKey(), tenantID, &head, frozen)
+			if err != nil {
+				t.Fatalf("WalkChain: %v", err)
+			}
+			if base, err := FindBase(t.Context(), v, c.fetch, w.Links, nil); err != nil || base.Version != tc.want {
+				t.Errorf("FindBase on the walk's links = version %d, %v, want version %d", base.Version, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestAWalkPastTheListingCapListsOnlyTheHead(t *testing.T) {
+	f := newFeed(t)
+	f.rec.listable = 2
+	for _, host := range []string{"db1", "db2", "db3"} {
+		f.next(func(d *policydoc.Doc) { d.Hosts = hostsNamed(t, host) }, f.p.phone)
+	}
+	if links, listings := f.rec.chain(); len(links) != 4 || len(listings) != 1 || listings[0].Version != 4 {
+		t.Errorf("the walk has %d links and %d listings, want 4 and the head's alone", len(links), len(listings))
+	}
+}
+
+func TestAWalkAtItsCapsHoldsItsChainAndTheSetsOfItsListingsInAtMost48MiB(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy: runs in nightly.yml and at the release tag (build-sheets.md, Heavy tests)")
+	}
+	const perVersion, hostVersions = 4096, maxListed / 4096
+	f := newFeed(t)
+	signers := make([]ssh.Signer, bundle.MaxAdminKeys)
+	for i := range signers {
+		signers[i] = signer(t, uint32(2000+i))
+	}
+	before := heapInUse()
+	f.next(func(d *policydoc.Doc) {
+		for i := range bundle.MaxRecoveryKeys {
+			addAdmin(d, recoveryKey(signer(t, uint32(2100+i)), "recovery-"+strconv.Itoa(i)))
+		}
+	}, signers...)
+	for range MaxSteps - 1 - hostVersions {
+		f.next(func(d *policydoc.Doc) { d.Expires++ }, signers...)
+	}
+	for k := range hostVersions {
+		names := make([]string, perVersion)
+		for i := range names {
+			renamed := 0
+			if i <= k {
+				renamed = 1
+			}
+			names[i] = fmt.Sprintf("h%04d-v%d.%s", i, renamed, strings.Repeat("a", 55))
+		}
+		f.next(func(d *policydoc.Doc) { d.Hosts = hostsNamed(t, names...) }, signers...)
+	}
+	links, listings := f.rec.chain()
+	sets := newHostChain(listings)
+	after := heapInUse()
+	held := after - min(before, after)
+	t.Logf("%d links and %d listings, %d of them of %d hosts, hold %.1f MiB of heap with their sets", len(links), len(listings), hostVersions, perVersion, float64(held)/(1<<20))
+	if len(links) != MaxSteps+1 || len(listings) != MaxSteps+1 || len(links[MaxSteps].Signers)+len(links[MaxSteps].Recovery) != 20 || held > 48<<20 {
+		t.Errorf("the walk holds %d links and %d listings in %d bytes of heap, want %d of each in at most 48 MiB", len(links), len(listings), held, MaxSteps+1)
+	}
+	runtime.KeepAlive(f)
+	runtime.KeepAlive(sets)
+}
+
+func hostsNamed(t testing.TB, names ...string) policydoc.Entries[policydoc.Host] {
+	t.Helper()
+	entries := make([]policydoc.Entry[policydoc.Host], 0, len(names))
+	for _, name := range names {
+		entries = append(entries, policydoc.Entry[policydoc.Host]{Name: name})
+	}
+	e, err := policydoc.NewEntries(entries...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+func heapInUse() uint64 {
+	runtime.GC()
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	return m.HeapAlloc
 }

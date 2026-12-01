@@ -23,7 +23,7 @@ import (
 )
 
 var (
-	guestOS    = flag.String("t3.os", "", "the guest OS to boot, as make t3 passes it: debian-13")
+	guestOS    = flag.String("t3.os", "", "the guest OS to boot, as make t3 passes it: debian-13 or ubuntu-24.04")
 	fixtureDir = flag.String("t3.fixture", "", "directory that e2e/install/mkfixture wrote, with the release to install")
 	imageDir   = flag.String("t3.images", "/var/lib/tla-ci/os-images", "directory that holds the pinned guest images, named <sha256>.qcow2")
 )
@@ -191,6 +191,10 @@ func releaseFiles(t *testing.T, dir string) []lab.File {
 		files = append(files, lab.File{Path: releaseDir + "/" + e.Name(), Data: data, Mode: int64(info.Mode().Perm())})
 	}
 	return files
+}
+
+func serverName() string {
+	return "t3-" + strings.ReplaceAll(*guestOS, ".", "-")
 }
 
 func signer(t *testing.T) ssh.Signer {

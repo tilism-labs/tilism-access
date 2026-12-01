@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/internal/sigdoc"
+	chainsigner "github.com/tilism-labs/tilism-access/internal/signer"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 )
@@ -21,9 +21,9 @@ import (
 type Link struct {
 	Version        uint64
 	Hash, Previous string
-	// Signers are the key lines of the keys whose signatures tilism verified when it followed the version. A signature that
-	// the coordinator merged into the version after that follow is not one of them, so the signers are taken from here and
-	// never from what it serves now.
+	// Signers are the key lines of the keys whose signatures verified the version, without each recovery key of the version
+	// before it that the version passes without ([countedSigners]). tilism keeps no record of what it verified when it
+	// first followed a version, so a signature that the coordinator merged in since must not count.
 	Signers  []string
 	Recovery []string
 }
@@ -40,18 +40,21 @@ type Base struct {
 }
 
 // FindBase finds the base of a removal or a recovery from held, the verified chain oldest first up to the head, and lost,
-// the key lines of the lost keys. It fetches and verifies every version below held's oldest, and a version that is not
-// served or fails a check stops the walk with no base above it. A held that is empty, starts at version 0 or breaks its
-// links is [policydoc.ErrInvalid].
+// the key lines of the lost keys. It fetches held's oldest version by its hash and every version below it and verifies
+// each, and a version that is not served or fails a check stops the walk with no base above it. A held that is empty,
+// starts at version 0 or breaks its links is [policydoc.ErrInvalid].
 func FindBase(ctx context.Context, v sigdoc.Verifier, fetch policydoc.Fetch, held []Link, lost []string) (Base, error) {
 	if err := checkHeld(held); err != nil {
 		return Base{}, err
 	}
-	below, err := linksBelow(ctx, v, fetch, held[0])
+	down, err := linksDown(ctx, v, fetch, held[0])
 	if err != nil {
 		return Base{}, err
 	}
-	chain := slices.Concat(below, held)
+	chain := held
+	if len(down) > 0 {
+		chain = slices.Concat(down, held[1:])
+	}
 	if chain[0].Version != 1 {
 		return Base{Reached: chain[0].Version}, nil
 	}
@@ -114,14 +117,14 @@ func adminIDs(lines []string) map[string]bool {
 	return set
 }
 
-// linksBelow are the verified links of the versions below oldest, oldest first, and each version has to hash to the
-// `previous` of the version above it and be at its place. The links stop above the first version that is not served or
-// fails a check.
-func linksBelow(ctx context.Context, v sigdoc.Verifier, fetch policydoc.Fetch, oldest Link) ([]Link, error) {
+// linksDown are the verified links of oldest's version and the versions below it, oldest first: oldest's version has to
+// hash to oldest's hash and each below to the `previous` of the version above it. The links stop above the first version
+// that is not served or fails a check.
+func linksDown(ctx context.Context, v sigdoc.Verifier, fetch policydoc.Fetch, oldest Link) ([]Link, error) {
 	var links []Link
 	var above *served
-	want := oldest.Previous
-	for version := oldest.Version - 1; version > 0; version-- {
+	want := oldest.Hash
+	for version := oldest.Version; version > 0; version-- {
 		at, ok, err := servedAt(ctx, fetch, version, want)
 		if err != nil {
 			return nil, err
@@ -177,25 +180,11 @@ func servedAt(ctx context.Context, fetch policydoc.Fetch, version uint64, want s
 	return served{signed: s, doc: draft.DraftDoc()}, true, nil
 }
 
-// verifiedUnder is the link of s with the signers that verify it under prev's admin keys, as the follower verifies a
-// version that it walks, so that no version the follower takes stops the walk here. It copies chainWalk.verified and
-// selfAnchor in internal/signer/followchain.go, so a change there is made here too.
+// verifiedUnder is the link of s with the keys that verify it after prev, the version before it, as the follower verifies
+// a version that it walks ([chainsigner.VerifyStep]), so that no version the follower takes stops the walk here. prev is
+// nil for version 1.
 func (s served) verifiedUnder(ctx context.Context, v sigdoc.Verifier, prev *policydoc.Doc) (Link, bool, error) {
-	admitting := policydoc.NamespaceKeys(s.doc)
-	if prev != nil {
-		admitting = policydoc.NamespaceKeys(*prev)
-	}
-	sigs, err := sshsig.Merge(policydoc.Namespace, policydoc.MaySign(admitting, s.doc), s.signed.Doc, s.signed.Sigs, nil)
-	var p policydoc.Parsed
-	if err == nil {
-		p, err = policydoc.Admit(ctx, v, admitting, 1, policydoc.Signed{Doc: s.signed.Doc, Sigs: sigs})
-	}
-	if err == nil && prev != nil {
-		err = policydoc.Shortfall(*prev, p.Doc(), p.Keys())
-	}
-	if err == nil && prev == nil {
-		err = policydoc.CheckFirst(p, selfAnchor(p), time.Time{})
-	}
+	p, _, err := chainsigner.VerifyStep(chainsigner.Admitting(ctx, v), s.signed, prev)
 	switch {
 	case ctx.Err() != nil:
 		return Link{}, false, ctx.Err()
@@ -204,15 +193,20 @@ func (s served) verifiedUnder(ctx context.Context, v sigdoc.Verifier, prev *poli
 	case err != nil:
 		return Link{}, false, nil //nolint:nilerr // signatures that don't verify the version are ok false, not a failed check
 	}
-	keys := p.Keys()
+	return Link{Version: s.doc.Version, Hash: p.Hash(), Previous: s.doc.Previous, Signers: countedSigners(prev, p.Doc(), p.Keys()), Recovery: s.doc.RecoveryKeys()}, true, nil
+}
+
+// countedSigners are the key lines of signers that count as next's signers in a [Link]: every one for version 1, whose
+// prev is nil, and otherwise those of [neededRecoverySigners].
+func countedSigners(prev *policydoc.Doc, next policydoc.Doc, signers []ssh.PublicKey) []string {
 	if prev != nil {
-		keys = neededRecoverySigners(*prev, p.Doc(), keys)
+		signers = neededRecoverySigners(*prev, next, signers)
 	}
-	signers := make([]string, 0, len(keys))
-	for _, k := range keys {
-		signers = append(signers, keyLine(k))
+	lines := make([]string, 0, len(signers))
+	for _, k := range signers {
+		lines = append(lines, keyLine(k))
 	}
-	return Link{Version: s.doc.Version, Hash: p.Hash(), Previous: s.doc.Previous, Signers: signers, Recovery: s.doc.RecoveryKeys()}, true, nil
+	return lines
 }
 
 // neededRecoverySigners is signers without each recovery key of prev whose signature the change from prev to next does
@@ -234,12 +228,3 @@ func neededRecoverySigners(prev, next policydoc.Doc, signers []ssh.PublicKey) []
 }
 
 func keyLine(k ssh.PublicKey) string { return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(k))) }
-
-func selfAnchor(p policydoc.Parsed) policydoc.Anchor {
-	doc := p.Doc()
-	a := policydoc.Anchor{Threshold: int(doc.AdminThreshold), Version: doc.Version, Hash: p.Hash()} //nolint:gosec // G115: the threshold is at most 15
-	for _, k := range doc.AdminKeys.All() {
-		a.Keys = append(a.Keys, k.Key)
-	}
-	return a
-}

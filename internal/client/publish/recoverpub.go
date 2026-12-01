@@ -25,9 +25,8 @@ var (
 	// signs the pair each on its own, because a helper shows the owner nothing of a document that it signs alone, so the run
 	// stops before it publishes.
 	errAppRecoverNoRecoveryCall = errors.New("the helper can't take a recovery, because it answers unknown command to sign-recovery-publish, so nothing was recorded or published and the recovery is not finished. Update the app, and recover again")
-	// errAppRecoverPublished is the end of [Publisher.recoverPublish] once the record holds the recovery publish. The step never
-	// ends with nil, so that a run never reports the recovery as done before the next follow, and it never signs a second recovery
-	// publish.
+	// errAppRecoverPublished is the end of [Publisher.recoverPublish] on a record that holds a recovery publish already, which it
+	// never signs again. The run is not reported as done before a follow after it.
 	errAppRecoverPublished = errors.New("the recovery publish that adds this device's keys is recorded, and the recovery is not finished until a run follows the head after it. Run the same command again")
 	// errAppRecoverNoVerdict wraps a send of the recovery publish that got no verdict, such as a timeout. The coordination
 	// service may hold the pair all the same and only the chain says whether it does, so the run follows the head again before it
@@ -119,12 +118,15 @@ func (a appSigner) followFrom(_ context.Context, chain signer.Chain, held signer
 }
 
 // recoverPublish builds the recovery publish with only the device's keys added and holds it to the head before dev is asked. A
-// record that already holds a recovery publish gets nothing signed, because a second `sign-recovery-publish` would cost the owner
-// an approval for a publish the record refuses. Other ends are [errAppRecoverPublished], or [errAppRecoverNoVerdict] after a send
-// that got no verdict.
+// record that holds a recovery publish, or a run that sent one already, gets nothing signed, because each `sign-recovery-publish`
+// is 1 approval and the owner meets at most 1 in a run. A send that was not refused ends with [publishSent], and the engine
+// follows the head before it signs anything else.
 func (p Publisher) recoverPublish(ctx context.Context, run appRecoverRun, c appChoice, s *keys.State, dev deviceSigner, sent *resends) error {
-	if s.Recovery != nil && s.Recovery.Publish != nil {
+	switch {
+	case s.Recovery != nil && s.Recovery.Publish != nil:
 		return errAppRecoverPublished
+	case sent.recoveryStop != nil:
+		return sent.recoveryStop
 	}
 	own, err := dev.ownKeys(ctx, c.head.Doc())
 	if err != nil {
@@ -174,10 +176,10 @@ func (p Publisher) recoverPublish(ctx context.Context, run appRecoverRun, c appC
 	if err := keys.Saved(p.Admin.Err, s.SaveRecoveryPublish(run.paths.Owner, pair, requests, eachAlone)); err != nil {
 		return err
 	}
-	if err := p.sendRecoveryPublish(ctx, run, s, *s.Recovery.Publish, sent); err != nil {
+	if err := p.sendRecoveryPublish(ctx, run, s, *s.Recovery.Publish, sent); err != nil && !errors.Is(err, errAppRecoverNoVerdict) {
 		return err
 	}
-	return errAppRecoverPublished
+	return &publishSent{stop: sent.recoveryStop}
 }
 
 // recoveryOverHead is head with d's admin key and read key added and nothing else. A head that holds d's 2 keys already is
@@ -216,18 +218,14 @@ func (p Publisher) signRecoveryKey(ctx context.Context, run appRecoverRun, doc g
 	return signed, nil
 }
 
-// sendRecoveryPublish sends the recorded recovery publish at most once in a run, marking it in sent before the send so that a
-// failed send still counts. A refusal lets go of the record's recovery publish and is returned. A call that failed, such as a
-// timeout, is no verdict and is wrapped in [errAppRecoverNoVerdict], because only the chain says whether the coordinator holds
-// the pair.
+// sendRecoveryPublish sends the recorded recovery publish at most once in a run, marking it in sent before the send so that a failed send still counts. A refusal lets go of the record's
+// recovery publish and is returned. A call that failed, such as a timeout, is no verdict and is wrapped in [errAppRecoverNoVerdict], because only the chain says whether the coordinator
+// holds the pair.
 func (p Publisher) sendRecoveryPublish(ctx context.Context, run appRecoverRun, s *keys.State, rec keys.RecordedPublish, sent *resends) error {
 	if sent.publishHashes[rec.Hash] {
 		return nil
 	}
-	if sent.publishHashes == nil {
-		sent.publishHashes = map[string]bool{}
-	}
-	sent.publishHashes[rec.Hash] = true
+	sent.sentRecovery(rec.Hash)
 	service, err := s.Service()
 	if err != nil {
 		return err
@@ -259,7 +257,9 @@ func (p Publisher) sendRecoveryPublish(ctx context.Context, run appRecoverRun, s
 		}
 		return err
 	case errors.As(err, &failed):
-		return fmt.Errorf("%w: %w", errAppRecoverNoVerdict, err)
+		answer := fmt.Errorf("%w: %w", errAppRecoverNoVerdict, err)
+		sent.unverdicted(rec.Hash, answer)
+		return answer
 	}
 	return err
 }

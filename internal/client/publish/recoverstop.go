@@ -17,6 +17,8 @@ const (
 	stopCarry       = "carry"
 	stopChoiceStale = "choice-stale"
 	stopLostHeld    = "lost-held"
+	stopHeadBehind  = "head-behind"
+	stopForget      = "helper-forget"
 	stopLostReadKey = "lost-read-key"
 	stopNewKey      = "new-key"
 	stopStateInUse  = "state-in-use"
@@ -38,6 +40,8 @@ var stopIDs = []struct {
 	{errAppRecoverCarryLinesTooLarge, stopCarry},
 	{errAppRecoverNotCandidate, stopChoiceStale},
 	{errAppRecoverLostHeld, stopLostHeld},
+	{errRecoverHeadBehind, stopHeadBehind},
+	{errRecoverHelperForget, stopForget},
 	{errAppRecoverLostReadAlone, stopLostReadKey},
 	{errRecoveryDoneThenRemoved, stopNewKey},
 	{errStateInUse, stopStateInUse},

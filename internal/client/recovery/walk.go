@@ -14,10 +14,12 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
 	"github.com/tilism-labs/tilism-access/internal/client/join"
 	"github.com/tilism-labs/tilism-access/internal/sigdoc"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
+	"github.com/tilism-labs/tilism-access/pkg/readauth"
 )
 
 // ErrNoKeyList is the answer for a key that has no key list in what the coordination service gave. Every admin key signs its
@@ -47,27 +49,112 @@ type History struct {
 // newest head that the service serves. A head that does not hold held as an admin key is [ErrHeldRemoved], and no key list of
 // held is [ErrNoKeyList].
 func Walk(ctx context.Context, v sigdoc.Verifier, fetch policydoc.Fetch, lists []*commonv1.Entry, held ssh.PublicKey, tenant string, followed *policydoc.Parsed, now time.Time) (History, policydoc.Parsed, error) {
+	w, err := WalkChain(ctx, v, fetch, nil, lists, held, tenant, followed, now)
+	return w.History, w.Head, err
+}
+
+type Walked struct {
+	History History
+	Head    policydoc.Parsed
+	// Links are the versions from the anchored one to the head, oldest first and 1 version apart, as the follower verified
+	// them. A history that is cut ([History.Cut]) has the head's link alone.
+	Links []Link
+	// Listings are the hosts of the same versions, with each one's [Listing.Seen], which [Revouch] takes as its chain. A cut
+	// history, or listings past maxListed names, have the head's listing alone, which traces no host.
+	Listings []Listing
+}
+
+// WalkChain is [Walk] that also returns the chain that the walk followed, to which the coordinator can add nothing. A seen
+// that is not nil has to be the one whose [Seen.Read] signs the read tokens of fetch, and a nil seen leaves every Seen 0.
+func WalkChain(ctx context.Context, v sigdoc.Verifier, fetch policydoc.Fetch, seen *Seen, lists []*commonv1.Entry, held ssh.PublicKey, tenant string, followed *policydoc.Parsed, now time.Time) (Walked, error) {
+	if seen != nil {
+		fetch = seen.noting(fetch)
+	}
 	if followed != nil {
 		fetch = upTo(fetch, followed.Doc().Version)
 	}
 	anchor, err := join.AnchorFromKeyList(ctx, v, lists, held, tenant, fetch)
 	if err != nil {
-		return History{}, policydoc.Parsed{}, err
+		return Walked{}, err
 	}
 	line := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(held)))
-	rec := newRecorder(anchor, line)
+	rec := newRecorder(anchor, line, seen)
 	head, err := join.FollowFrom(ctx, v, fetch, rec, anchor, tenant, now)
 	if err != nil {
-		return History{}, policydoc.Parsed{}, err
+		return Walked{}, err
 	}
 	if followed != nil && !bytes.Equal(head.Bytes(), followed.Bytes()) {
-		return History{}, policydoc.Parsed{}, fmt.Errorf("recovery: the walk from the key list ends on another policy than the head that this device follows, which is version %d: %w", followed.Doc().Version, policydoc.ErrChain)
+		return Walked{}, fmt.Errorf("recovery: the walk from the key list ends on another policy than the head that this device follows, which is version %d: %w", followed.Doc().Version, policydoc.ErrChain)
 	}
 	doc := head.Doc()
 	if !holdsAdmin(doc, line) {
-		return History{}, policydoc.Parsed{}, fmt.Errorf("%w: %s", ErrHeldRemoved, rec.whoRemovedHeld())
+		return Walked{}, fmt.Errorf("%w: %s", ErrHeldRemoved, rec.whoRemovedHeld())
 	}
-	return rec.history(anchor, doc), head, nil
+	links, listings := rec.chain()
+	return Walked{History: rec.history(anchor, doc), Head: head, Links: links, Listings: listings}, nil
+}
+
+// Seen is when this device saw each version that a walk fetched: the `iat` of the first read token whose fetch carried the
+// bytes that the walk verified, never a later read of the clock. A Seen is for 1 walk and not safe for concurrent use: 2
+// fetches at once could each note the other's iat and let an earlier install's document past the drop's ts check.
+type Seen struct {
+	at      map[uint64]int64
+	fetched map[sighting]int64
+	pending int64
+}
+
+type sighting struct {
+	version uint64
+	hash    string
+}
+
+// Read wraps read, the signer of a walk's read tokens, to note the iat of each token that it hands out. A header that
+// [readauth.Parse] refuses notes none, which leaves out each host that the version dropped ([LeftDropUnseen]); it never
+// fails a fetch.
+func (s *Seen) Read(read coordinator.Signer) coordinator.Signer {
+	return func(aud, proc string, body []byte) (string, error) {
+		header, err := read(aud, proc, body)
+		s.pending = 0
+		if err == nil {
+			if t, perr := readauth.Parse(header); perr == nil {
+				s.pending = t.Claims().Iat
+			}
+		}
+		return header, err
+	}
+}
+
+func (s *Seen) noting(fetch policydoc.Fetch) policydoc.Fetch {
+	return func(ctx context.Context, version uint64) (policydoc.Signed, bool, error) {
+		s.pending = 0
+		signed, ok, err := fetch(ctx, version)
+		if err == nil && ok && s.pending > 0 {
+			if s.fetched == nil {
+				s.fetched = map[sighting]int64{}
+			}
+			if key := (sighting{version, policydoc.Hash(signed.Doc)}); s.fetched[key] == 0 {
+				s.fetched[key] = s.pending
+			}
+		}
+		return signed, ok, err
+	}
+}
+
+// verified is the Seen of version, whose bytes the walk verified and hash to hash: the first iat of a fetch that
+// carried those bytes, and 0 when none did under a token that parsed. A nil Seen holds none.
+func (s *Seen) verified(version uint64, hash string) int64 {
+	if s == nil {
+		return 0
+	}
+	key := sighting{version, hash}
+	if iat := s.fetched[key]; iat > 0 {
+		if s.at == nil {
+			s.at = map[uint64]int64{}
+		}
+		s.at[version] = iat
+		delete(s.fetched, key)
+	}
+	return s.at[version]
 }
 
 func upTo(fetch policydoc.Fetch, version uint64) policydoc.Fetch {

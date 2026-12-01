@@ -3,6 +3,10 @@ package recovery
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
+
+	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/internal/client/policy"
 	"github.com/tilism-labs/tilism-access/internal/names"
@@ -18,6 +22,10 @@ const (
 	maxAdded = 16384
 	// maxWidens is the most widening lines that 1 step keeps. The rest are counted in [Step.MoreWidens].
 	maxWidens = 64
+	// maxListed is a hard bound on the host names that the listings of 1 walk hold between them, which bounds both the
+	// walk's listings and [Revouch]'s sets of them. A walk past it keeps only the head's listing, so it re-vouches no host
+	// and never blocks the change.
+	maxListed = 1 << 17
 )
 
 type Signer struct {
@@ -52,19 +60,28 @@ type recorder struct {
 	addable int
 	cut     bool
 	heldOut *Step
+
+	seen       *Seen
+	links      []Link
+	listings   []Listing
+	tipLink    Link
+	tipListing Listing
+	listed     int
+	listable   int
+	listCut    bool
 }
 
 var _ policydoc.Store = (*recorder)(nil)
 
-func newRecorder(anchor policydoc.Anchor, held string) *recorder {
-	return &recorder{saved: policydoc.Saved{Anchor: anchor}, held: held, addable: maxAdded}
+func newRecorder(anchor policydoc.Anchor, held string, seen *Seen) *recorder {
+	return &recorder{saved: policydoc.Saved{Anchor: anchor}, held: held, addable: maxAdded, seen: seen, listable: maxListed}
 }
 
 func (r *recorder) Load(context.Context) (policydoc.Saved, bool, error) { return r.saved, true, nil }
 
 // Save is the compare-and-save of [policydoc.Store]: it takes s only when the record's anchor is s's and its head is at
-// version held, and otherwise changes nothing and wraps [policydoc.ErrChain]. A version with no signer or one that does not
-// decode is a bug of the caller and is refused.
+// version held, and otherwise changes nothing and wraps [policydoc.ErrChain]. A version with no signer, with a signer that is
+// no key line, or that does not decode is a bug of the caller and is refused.
 func (r *recorder) Save(_ context.Context, held uint64, s policydoc.Saved) error {
 	switch {
 	case s.Anchor.Version != r.saved.Anchor.Version || s.Anchor.Hash != r.saved.Anchor.Hash:
@@ -81,31 +98,89 @@ func (r *recorder) Save(_ context.Context, held uint64, s policydoc.Saved) error
 	return nil
 }
 
-// note keeps what s changed. The first version that is saved is the anchored one, the base that later versions are compared
-// with, and no step.
+// note keeps what s changed, and its link and listing. The first version that is saved is the anchored one, the base
+// that later versions are compared with, and no step.
 func (r *recorder) note(s policydoc.Saved) error {
-	if r.cut && r.haveDoc {
-		return nil
-	}
 	draft, err := policydoc.ParseDraft(s.Signed.Doc)
 	if err != nil {
 		return fmt.Errorf("recovery: version %d: %w", s.Version, err)
 	}
 	doc := draft.DraftDoc()
-	if !r.haveDoc {
-		r.prev, r.haveDoc, r.base = doc, true, keysOf(doc)
-		return nil
+	signers, err := keyLines(s.Signers)
+	if err != nil {
+		return fmt.Errorf("recovery: a signer of version %d: %w: %w", s.Version, err, policydoc.ErrInvalid)
 	}
-	step := r.stepOf(s, doc)
-	r.prev = doc
+	var prev *policydoc.Doc
+	if r.haveDoc {
+		prev = &r.prev
+	}
+	r.record(s, doc, countedSigners(prev, doc, signers))
+	switch {
+	case !r.haveDoc:
+		r.base = keysOf(doc)
+	case !r.cut:
+		r.keep(r.stepOf(s, doc))
+	}
+	r.prev, r.haveDoc = doc, true
+	return nil
+}
+
+func (r *recorder) keep(step Step) {
 	if len(r.steps) >= MaxSteps || r.added+len(step.Added) > r.addable {
 		// Which version took the key out is unknown from here on, so the head's own check is the only one left for it.
-		r.cut, r.heldOut = true, nil
-		return nil
+		r.cut, r.heldOut, r.links, r.listings = true, nil, nil, nil
+		return
 	}
 	r.steps = append(r.steps, step)
 	r.added += len(step.Added)
-	return nil
+}
+
+func keyLines(lines []string) ([]ssh.PublicKey, error) {
+	keys := make([]ssh.PublicKey, 0, len(lines))
+	for _, line := range lines {
+		k, err := names.KeyLine(line)
+		if err != nil {
+			return nil, err
+		}
+		keys = append(keys, k)
+	}
+	return keys, nil
+}
+
+func (r *recorder) record(s policydoc.Saved, doc policydoc.Doc, signers []string) {
+	listed := hostsOf(doc)
+	if r.haveDoc && slices.Equal(listed, r.tipListing.Hosts) {
+		listed = r.tipListing.Hosts
+	} else {
+		for i, name := range listed {
+			listed[i] = strings.Clone(name)
+		}
+		r.listed += len(listed)
+	}
+	hash := policydoc.Hash(s.Signed.Doc)
+	r.tipLink = Link{Version: s.Version, Hash: hash, Previous: doc.Previous, Signers: signers, Recovery: doc.RecoveryKeys()}
+	r.tipListing = Listing{Version: s.Version, Hosts: listed, Seen: r.seen.verified(s.Version, hash)}
+	if r.listed > r.listable {
+		r.listCut, r.listings = true, nil
+	}
+	if !r.cut {
+		r.links = append(r.links, r.tipLink)
+	}
+	if !r.cut && !r.listCut {
+		r.listings = append(r.listings, r.tipListing)
+	}
+}
+
+// chain is the walk's links and listings, oldest first, or the head's alone once a cap cut them.
+func (r *recorder) chain() ([]Link, []Listing) {
+	links, listings := r.links, r.listings
+	if r.cut {
+		links = []Link{r.tipLink}
+	}
+	if r.cut || r.listCut {
+		listings = []Listing{r.tipListing}
+	}
+	return links, listings
 }
 
 func (r *recorder) stepOf(s policydoc.Saved, doc policydoc.Doc) Step {

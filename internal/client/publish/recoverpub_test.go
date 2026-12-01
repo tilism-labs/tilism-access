@@ -68,7 +68,7 @@ func TestTheAppsRecoveryPublishAddsOnlyTheDevicesKeysAndStopsUnlessTheServiceToo
 	renewedWithSeal := func(t *testing.T, a *appRecovery, before policydoc.Doc, err error) {
 		got, want := a.head(t), before
 		want.ReadKeys = policydoc.NewList(sealedAs(readKeysSlice(before), seal)...)
-		if same, cmpErr := policy.Unchanged(want, got); !errors.Is(err, errAppRecoverPublished) || cmpErr != nil || !same || got.Version != before.Version+1 {
+		if same, cmpErr := policy.Unchanged(want, got); err != nil || cmpErr != nil || !same || got.Version != before.Version+1 {
 			t.Errorf("the renewal = %v, and the head is version %d with the read keys %+v, want version %d with mac-2's read key under seal_key %q, the helper's seal-pub answer, and nothing else changed",
 				err, got.Version, readKeysSlice(got), before.Version+1, seal)
 		}
@@ -111,21 +111,21 @@ func TestTheAppsRecoveryPublishAddsOnlyTheDevicesKeysAndStopsUnlessTheServiceToo
 					Admin: policydoc.AdminKey{Key: lineOf(signertest.PublicKey()), Label: "mac-2", Kind: signer.StorageSE},
 					Read:  policydoc.ReadKey{Key: lineOf(signertest.OtherPublicKey()), Device: "mac-2"},
 				}.AddedTo(before)
-				if same, cmpErr := policy.Unchanged(want, got); !errors.Is(err, errAppRecoverPublished) || cmpErr != nil || !same {
+				if same, cmpErr := policy.Unchanged(want, got); err != nil || cmpErr != nil || !same {
 					t.Errorf("the run = %v, and the recovery publish holds the admin keys %v and %d agents, want the head with mac-2 and its read key only", err, adminLabels(got), got.Agents.Len())
 				}
 			}},
 		{name: "a helper that answers seal-pub", prepare: answersSeal,
 			check: func(t *testing.T, a *appRecovery, _ policydoc.Doc, err error) {
 				i := slices.IndexFunc(readKeysSlice(a.head(t)), func(r policydoc.ReadKey) bool { return r.Device == "mac-2" })
-				if !errors.Is(err, errAppRecoverPublished) || i < 0 || readKeysSlice(a.head(t))[i].SealKey != seal {
+				if err != nil || i < 0 || readKeysSlice(a.head(t))[i].SealKey != seal {
 					t.Errorf("the run = %v, and mac-2's read key is at %d of %+v, want it with seal_key %q, the helper's seal-pub answer", err, i, readKeysSlice(a.head(t)), seal)
 				}
 			}},
 		{name: "a head that holds the device already", edits: []func(*policydoc.Doc){withTheAppsKeys},
 			check: func(t *testing.T, a *appRecovery, before policydoc.Doc, err error) {
 				got := a.head(t)
-				if same, cmpErr := policy.Unchanged(before, got); !errors.Is(err, errAppRecoverPublished) || cmpErr != nil || !same || got.Version != before.Version+1 {
+				if same, cmpErr := policy.Unchanged(before, got); err != nil || cmpErr != nil || !same || got.Version != before.Version+1 {
 					t.Errorf("the renewal stopped: %v, and the head is version %d (unchanged %v), want version %d unchanged", err, got.Version, same, before.Version+1)
 				}
 			}},
@@ -158,7 +158,7 @@ func TestTheAppsRecoveryPublishAddsOnlyTheDevicesKeysAndStopsUnlessTheServiceToo
 			}},
 		{name: "an upload of the pair that fails with no verdict before the coordinator stored it",
 			prepare: func(_ *testing.T, a *appRecovery, _ string) { a.old.co.downPublish.Store(true) },
-			check: func(t *testing.T, a *appRecovery, _ policydoc.Doc, err error) {
+			check: func(t *testing.T, a *appRecovery, before policydoc.Doc, err error) {
 				r := a.state(t).Recovery
 				if r == nil || r.Publish == nil {
 					t.Fatalf("the state holds no recovery publish after the failed upload (%v)", err)
@@ -169,37 +169,48 @@ func TestTheAppsRecoveryPublishAddsOnlyTheDevicesKeysAndStopsUnlessTheServiceToo
 					t.Errorf("the recorded policy has %d signatures (%v), want it signed by the recovery key and the helper", len(e.GetSigs()), readErr)
 				}
 				a.old.co.downPublish.Store(false)
+				lost := func() error { return context.DeadlineExceeded }
+				a.old.co.afterStore.Store(&lost)
 				rerun := a.run(t)
-				if kept := a.state(t).Recovery; !errors.Is(rerun, errAppRecoverPublished) || a.recoveryCalls(t) != 1 || kept == nil || kept.Publish == nil || kept.Publish.Hash != r.Publish.Hash {
-					t.Errorf("the rerun = %v with the record %+v after %d sign-recovery-publish calls in all, want the recorded publish kept and 1 call", rerun, kept, a.recoveryCalls(t))
+				if s := a.state(t); rerun != nil || a.recoveryCalls(t) != 1 || !s.Recovery.Done || a.head(t).Version != before.Version+1 {
+					t.Errorf("the rerun = %v with the record %+v and the head at version %d after %d sign-recovery-publish calls in all, want the close at version %d after 1 call",
+						rerun, s.Recovery, a.head(t).Version, a.recoveryCalls(t), before.Version+1)
+				}
+			}},
+		{name: "an upload with no verdict whose publish the follow after it finds expired ends with the send's answer",
+			prepare: func(_ *testing.T, a *appRecovery, _ string) {
+				expiresAtThePublish(a)
+				a.old.co.downPublish.Store(true)
+			},
+			check: func(t *testing.T, a *appRecovery, before policydoc.Doc, err error) {
+				if r := a.state(t).Recovery; !errors.Is(err, errAppRecoverNoVerdict) || stopOf(err) != stopService || (r != nil && r.Publish != nil) || a.recoveryCalls(t) != 1 || a.head(t).Version != before.Version {
+					t.Errorf("the run = %v (stop %s) with the record %+v after %d sign-recovery-publish calls, want the send's answer with the dead publish let go of and nothing signed again",
+						err, stopOf(err), r, a.recoveryCalls(t))
+				}
+			}},
+		{name: "a rerun's resend with no verdict whose publish the follow after it finds expired signs no new one in the run",
+			prepare: func(t *testing.T, a *appRecovery, _ string) {
+				expiresAtThePublish(a)
+				expire := a.old.co.onPublish.Swap(nil)
+				a.old.co.downPublish.Store(true)
+				if err := a.run(t); !errors.Is(err, errAppRecoverNoVerdict) {
+					t.Fatalf("the first run = %v, want the stop of a send with no verdict", err)
+				}
+				a.old.co.onPublish.Store(expire)
+			},
+			check: func(t *testing.T, a *appRecovery, before policydoc.Doc, err error) {
+				if r := a.state(t).Recovery; !errors.Is(err, errAppRecoverNoVerdict) || stopOf(err) != stopService || (r != nil && r.Publish != nil) || a.recoveryCalls(t) != 1 || a.head(t).Version != before.Version {
+					t.Errorf("the rerun = %v (stop %s) with the record %+v after %d sign-recovery-publish calls in all, want the resend's answer with the dead publish let go of and nothing signed again",
+						err, stopOf(err), r, a.recoveryCalls(t))
 				}
 			}},
 		{name: "a helper that refuses the follow after the publish",
-			check: func(t *testing.T, a *appRecovery, _ policydoc.Doc, err error) {
-				if !errors.Is(err, errAppRecoverPublished) {
-					t.Fatalf("the run = %v, want the stop after a stored recovery publish", err)
-				}
+			prepare: func(t *testing.T, a *appRecovery, _ string) {
 				a.app.set(t, signertest.FaultEnv, signertest.FaultFollowBare)
-				dev, err := Publisher{Admin: a.admin}.appDevice(t.Context(), a.state(t))
-				if err != nil {
-					t.Fatal(err)
-				}
-				held, _, err := dev.follow(t.Context())
-				if err != nil {
-					t.Fatal(err)
-				}
-				co := a.old.co
-				chain := signer.Chain{Head: held.Version, HeadHash: held.Hash, Admit: signer.Admitting(t.Context(), a.old.verifier),
-					At: func(version uint64) (signer.Entry, error) {
-						co.mu.Lock()
-						defer co.mu.Unlock()
-						e := co.stored[version]
-						return signer.Entry{Doc: e.GetObject(), Sigs: e.GetSigs()}, nil
-					}}
-				if err := dev.followFrom(t.Context(), chain, held); err == nil {
-					t.Error("a refused follow came back as nil")
-				} else if !errors.Is(err, signer.ErrFollowRefused) {
-					t.Errorf("followFrom = %v, want the helper's refusal", err)
+			},
+			check: func(t *testing.T, a *appRecovery, _ policydoc.Doc, err error) {
+				if r := a.state(t).Recovery; !errors.Is(err, signer.ErrFollowRefused) || r == nil || r.Publish == nil {
+					t.Errorf("the run = %v with the record %+v, want the helper's refusal of the chain after the stored publish, with the publish kept", err, r)
 				}
 			}},
 		{name: "an upload of the pair that times out after the coordinator stored it",
@@ -208,9 +219,9 @@ func TestTheAppsRecoveryPublishAddsOnlyTheDevicesKeysAndStopsUnlessTheServiceToo
 				a.old.co.afterStore.Store(&lost)
 			},
 			check: func(t *testing.T, a *appRecovery, before policydoc.Doc, err error) {
-				noVerdict(t, a, err, connect.CodeDeadlineExceeded)
-				if r := a.state(t).Recovery; r == nil || r.Publish == nil || a.head(t).Version != before.Version+1 {
-					t.Errorf("the record is %+v and the service's head at version %d, want the publish recorded and stored at version %d", r, a.head(t).Version, before.Version+1)
+				if s := a.state(t); err != nil || !s.Recovery.Done || a.head(t).Version != before.Version+1 {
+					t.Errorf("the run = %v with the record %+v and the service's head at version %d, want the follow after the send to close the recovery at version %d",
+						err, s.Recovery, a.head(t).Version, before.Version+1)
 				}
 			}},
 		{name: "a save on this device that fails after the coordinator stored the pair",

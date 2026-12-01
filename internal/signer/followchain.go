@@ -144,18 +144,27 @@ func (w *chainWalk) at(version uint64) (Entry, policydoc.Doc, error) {
 	return e, d.DraftDoc(), nil
 }
 
-func (w *chainWalk) verified(e Entry, doc policydoc.Doc, prev *policydoc.Doc) (Entry, error) {
+// VerifyStep checks 1 version of the policy chain as a follower verifies it, and [FollowChain] and the recovery's base
+// walk both run it so that they never disagree on a version. It decodes s.Doc itself, because version 1 is admitted by its
+// own keys. Only an error that wraps [sshsig.ErrCannotVerify] says nothing about the version; every other error is a
+// version that the chain's keys did not sign.
+func VerifyStep(admit func(admitting []ssh.PublicKey, s policydoc.Signed) (policydoc.Parsed, error), s policydoc.Signed, prev *policydoc.Doc) (policydoc.Parsed, [][]byte, error) {
+	if admit == nil {
+		return policydoc.Parsed{}, nil, fmt.Errorf("signer: there is no verifier for the policy chain: %w", sshsig.ErrCannotVerify)
+	}
+	draft, err := policydoc.ParseDraft(s.Doc)
+	if err != nil {
+		return policydoc.Parsed{}, nil, err
+	}
+	doc := draft.DraftDoc()
 	admitting := policydoc.NamespaceKeys(doc)
 	if prev != nil {
 		admitting = policydoc.NamespaceKeys(*prev)
 	}
-	sigs, err := sshsig.Merge(policydoc.Namespace, policydoc.MaySign(admitting, doc), e.Doc, e.Sigs, nil)
-	if err == nil && w.Admit == nil {
-		err = errors.New("this device has no verifier for the policies that the helper crosses")
-	}
+	sigs, err := sshsig.Merge(policydoc.Namespace, policydoc.MaySign(admitting, doc), s.Doc, s.Sigs, nil)
 	var p policydoc.Parsed
 	if err == nil {
-		p, err = w.Admit(admitting, policydoc.Signed{Doc: e.Doc, Sigs: sigs})
+		p, err = admit(admitting, policydoc.Signed{Doc: s.Doc, Sigs: sigs})
 	}
 	if err == nil && prev != nil {
 		err = policydoc.Shortfall(*prev, p.Doc(), p.Keys())
@@ -163,6 +172,14 @@ func (w *chainWalk) verified(e Entry, doc policydoc.Doc, prev *policydoc.Doc) (E
 	if err == nil && prev == nil {
 		err = policydoc.CheckFirst(p, selfAnchor(p), time.Time{})
 	}
+	if err != nil {
+		return policydoc.Parsed{}, nil, err
+	}
+	return p, sigs, nil
+}
+
+func (w *chainWalk) verified(e Entry, doc policydoc.Doc, prev *policydoc.Doc) (Entry, error) {
+	_, sigs, err := VerifyStep(w.Admit, policydoc.Signed{Doc: e.Doc, Sigs: e.Sigs}, prev)
 	switch {
 	case errors.Is(err, sshsig.ErrCannotVerify):
 		return Entry{}, fmt.Errorf("%w: version %d, so nothing was sent, and a rerun can help: %w", ErrCannotVerifyChain, doc.Version, err)

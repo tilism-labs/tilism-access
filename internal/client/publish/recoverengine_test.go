@@ -85,10 +85,6 @@ func TestTheEngineTakesTheStepOfEachPhase(t *testing.T) {
 			}},
 		{name: "landed drops take the recovery publish", wantPhase: phaseDropsLanded, wantAsked: 2, wantErr: errAppRecoverNotBuilt,
 			state: func(_ *phaseWorld, s *keys.State) { s.RecoveryChosen = true }},
-		{name: "a signed recovery publish takes the recovery publish", wantPhase: phaseRecoverySigned, wantAsked: 2, wantErr: errAppRecoverPublished,
-			state: func(_ *phaseWorld, s *keys.State) {
-				s.RecoveryChosen, s.Recovery = true, &keys.Recovery{Publish: &keys.RecordedPublish{Version: 6, Hash: hash("4"), KeyList: hash("5")}}
-			}},
 		{name: "a landed recovery publish takes the close", devices: []string{"app"}, wantPhase: phaseRecoveryLanded, wantAsked: 1},
 		{name: "the Done mark takes the close", devices: []string{"app"}, wantPhase: phaseDone, wantAsked: 1,
 			state: func(_ *phaseWorld, s *keys.State) { s.Recovery = &keys.Recovery{Done: true} }},

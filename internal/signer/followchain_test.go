@@ -45,6 +45,24 @@ func withSig(t *testing.T, e Entry, namespace string) Entry {
 	return Entry{Doc: e.Doc, Sigs: append(slices.Clone(e.Sigs), sig)}
 }
 
+func shortOfCheck5(t *testing.T, chain []Entry) []Entry {
+	t.Helper()
+	d := policyDoc(t, tenantA, uint64(len(chain)+1))
+	d.Previous = policydoc.Hash(chain[len(chain)-1].Doc)
+	d.AdminKeys = policydoc.NewList(
+		policydoc.AdminKey{Key: keyLine(t, 1), Label: "laptop", Kind: "software"}, policydoc.AdminKey{Key: keyLine(t, 2), Label: "phone", Kind: "software"})
+	d.AdminThreshold = 2
+	raw, err := policydoc.Encode(&d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig, err := sshsig.Sign(chainSigner(t, 1), policydoc.Namespace, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return append(slices.Clone(chain), Entry{Doc: raw, Sigs: [][]byte{sig}})
+}
+
 func followedOnto(t *testing.T, s ssh.Signer, chain []Entry, n int) {
 	t.Helper()
 	signedUpTo(t, s, chain, n-1)
@@ -62,6 +80,7 @@ func TestFollowChainBringsTheHelperToTheHeadOrStops(t *testing.T) {
 	junk := servedWith(chain, 3, Entry{Doc: chain[2].Doc, Sigs: lost[2].Sigs})
 	unsigned := extend(t, chain[:1], 3, 1_700_000_000, 2)
 	long := extend(t, chain[:1], 69, 2_000_000_000, 1)
+	short := shortOfCheck5(t, chain[:2])
 	noVerdict := func([]ssh.PublicKey, policydoc.Signed) (policydoc.Parsed, error) {
 		return policydoc.Parsed{}, sshsig.ErrCannotVerify
 	}
@@ -96,6 +115,7 @@ func TestFollowChainBringsTheHelperToTheHeadOrStops(t *testing.T) {
 		{name: "a fork at a version that the helper was not sent can be rerun", fault: signertest.FaultFollowForkAt1, setup: func(t *testing.T, s ssh.Signer) { signedUpTo(t, s, chain, 2) }, chain: chain, want: ErrFollowRefused, not: ErrOffChain, follows: 2, baseline: 2},
 		{name: "a crossed version 3 that the owner's keys signed and nobody published is never sent, and a rerun can help", setup: func(t *testing.T, s ssh.Signer) { signedUpTo(t, s, chain, 2) }, chain: unpublished, want: ErrServedOffChain, not: ErrOffChain, follows: 1, baseline: 2},
 		{name: "the chain's version 3 served with signatures that do not verify is never sent, and a rerun can help", setup: func(t *testing.T, s ssh.Signer) { signedUpTo(t, s, lost, 3) }, chain: junk, want: ErrServedOffChain, not: ErrOffChain, follows: 1, baseline: 3},
+		{name: "a crossed version whose signers fall short of check 5 is never sent", setup: func(t *testing.T, s ssh.Signer) { signedUpTo(t, s, chain, 2) }, chain: short, want: ErrServedOffChain, not: ErrOffChain, follows: 1, baseline: 2},
 		{name: "a version whose signatures this device can't check is never sent, and a rerun can help", setup: func(t *testing.T, s ssh.Signer) { signedUpTo(t, s, chain, 2) }, chain: chain, admit: noVerdict, want: ErrCannotVerifyChain, not: ErrServedOffChain, follows: 1, baseline: 2},
 		{name: "a version with an extra signature in another namespace is sent without it", setup: func(t *testing.T, s ssh.Signer) { signedUpTo(t, s, chain, 2) }, chain: servedWith(chain, 3, withSig(t, chain[2], bundle.NamespaceGrants)), follows: 2, baseline: 4},
 		{name: "69 versions go in 2 calls within the cap of 64", setup: func(t *testing.T, s ssh.Signer) { signedUpTo(t, s, long, 1) }, chain: long, follows: 3, baseline: 70},

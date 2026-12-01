@@ -148,10 +148,7 @@ func Revouch(ctx context.Context, in RevouchIn) (Revouches, error) {
 	if err := checkListings(in); err != nil {
 		return Revouches{}, err
 	}
-	j := revouchJudge{in: in, chain: newHostChain(in.Chain), notNewer: nameSet(in.NotNewer), keeps: map[string]bool{}}
-	for _, line := range in.KeptAdmins {
-		j.keeps[secretOf(line)] = true
-	}
+	j := revouchJudge{in: in, chain: newHostChain(in.Chain), notNewer: nameSet(in.NotNewer), keeps: adminIDs(in.KeptAdmins)}
 	var out Revouches
 	room, stopped := in.Room, false
 	dropped := nameSet(in.DroppedHosts)
@@ -202,8 +199,8 @@ type revouchJudge struct {
 	in       RevouchIn
 	chain    hostChain
 	notNewer map[string]bool
-	// keeps are the secrets of the admin keys that the change keeps ([sshsig.SecretID]), so that a key and its FIDO twin are
-	// 1 key.
+	// keeps are the identities of the admin keys that the change keeps ([adminIDs]), so that a key and its FIDO twin are 1
+	// key.
 	keeps map[string]bool
 }
 
@@ -245,7 +242,7 @@ func (j revouchJudge) verified(ctx context.Context, host string, kept *hosts.Kep
 	if err != nil {
 		return hostreport.KeyDoc{}, false, err
 	}
-	return doc, j.keeps[sshsig.SecretID(signed)], nil
+	return doc, j.keeps[Key{Kind: Admin, Line: keyLine(signed)}.id()], nil
 }
 
 // leftOut is why the verified kept document doc of host is not copied, or "" when every rule but the floor's holds. An
@@ -322,12 +319,24 @@ type hostChain struct {
 	listed []map[string]bool
 }
 
+// newHostChain builds a set only for each listing that does not share its slice of hosts with the one before, so the sets
+// cost what maxListed bounds and not a set for each of up to [MaxSteps] versions.
 func newHostChain(chain []Listing) hostChain {
 	h := hostChain{chain: chain, listed: make([]map[string]bool, len(chain))}
+	var set map[string]bool
+	var hosts []string
 	for i, l := range chain {
-		h.listed[i] = nameSet(l.Hosts)
+		if set == nil || !sameSlice(l.Hosts, hosts) {
+			set = nameSet(l.Hosts)
+		}
+		h.listed[i], hosts = set, l.Hosts
 	}
 	return h
+}
+
+// sameSlice reports whether a and b are 1 slice: of the same length over the same array, or both empty.
+func sameSlice(a, b []string) bool {
+	return len(a) == len(b) && (len(a) == 0 || &a[0] == &b[0])
 }
 
 // runOf is the latest listing of host, which the head lists, and false when the chain does not show where it starts or what

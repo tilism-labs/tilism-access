@@ -81,6 +81,7 @@ type coordinatorFake struct {
 	refusal                      atomic.Int32
 	version                      atomic.Uint64
 	downPublish                  atomic.Bool
+	onPublish                    atomic.Pointer[func()]
 	policyLimited, grantsLimited atomic.Int64
 	afterStore                   atomic.Pointer[func() error]
 	coordKeys                    atomic.Pointer[ownerv1.GetCoordinatorKeysResponse]
@@ -165,6 +166,9 @@ func startCoordinatorWith(t *testing.T, anchor []ssh.PublicKey, readKey ssh.Publ
 	}
 	ts := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.calls.Add(1)
+		if hook := f.onPublish.Load(); hook != nil && strings.HasSuffix(r.URL.Path, "/PublishPolicy") {
+			(*hook)()
+		}
 		if f.down.Load() || (f.downPublish.Load() && strings.HasSuffix(r.URL.Path, "/PublishPolicy")) {
 			http.Error(w, "down", http.StatusServiceUnavailable)
 			return

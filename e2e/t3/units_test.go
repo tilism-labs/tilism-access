@@ -128,7 +128,7 @@ func unitsPassVerify(t *testing.T, g *vm.Guest) {
 }
 
 func runDeniesTheNetwork(t *testing.T, g *vm.Guest, h drive.Host) {
-	server := "t3-" + *guestOS
+	server := serverName()
 	admin := signer(t)
 	anchor, err := fixture.Anchor(server, admin.PublicKey())
 	if err != nil {

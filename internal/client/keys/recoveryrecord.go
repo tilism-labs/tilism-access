@@ -602,6 +602,42 @@ func (s *State) LetGoPublish() {
 	s.Recovery = s.recordOf(drops, nil)
 }
 
+// MarkRefused marks server as one whose grants document the coordination service refused, or clears its mark when refused
+// is false. A state with no record is left as it is, and the caller saves.
+func (s *State) MarkRefused(server string, refused bool) {
+	if s.Recovery == nil {
+		return
+	}
+	s.Recovery.Refused = marked(s.Recovery.Refused, server, refused, func(a, b string) bool { return a == b })
+	s.Recovery = s.recordOf(s.Recovery.Drops, s.Recovery.Publish)
+}
+
+// MarkCutRefused marks cut as a cut record that the coordination service refused, or clears its mark when refused is false. A
+// cut is matched by its fingerprint, which is empty only for the 1 agents cut.
+func (s *State) MarkCutRefused(cut RefusedCut, refused bool) {
+	if s.Recovery == nil {
+		return
+	}
+	s.Recovery.CutRefused = marked(s.Recovery.CutRefused, cut, refused, func(a, b RefusedCut) bool { return a.Fingerprint == b.Fingerprint })
+	s.Recovery = s.recordOf(s.Recovery.Drops, s.Recovery.Publish)
+}
+
+// marked never writes into the array of marks it is given, and it is nil when no mark is left, so that a record of no
+// marks is no record ([State.recordOf]).
+func marked[T any](marks []T, mark T, on bool, same func(a, b T) bool) []T {
+	i := slices.IndexFunc(marks, func(m T) bool { return same(m, mark) })
+	switch {
+	case on && i < 0:
+		marks = append(slices.Clip(marks), mark)
+	case !on && i >= 0:
+		marks = slices.Delete(slices.Clone(marks), i, i+1)
+	}
+	if len(marks) == 0 {
+		return nil
+	}
+	return marks
+}
+
 // LetGoKept lets go of the kept IDs ids. An ID that is not kept is ignored, and the caller saves.
 func (s *State) LetGoKept(ids ...string) {
 	s.RecoveryKept = slices.DeleteFunc(s.RecoveryKept, func(k KeptRecord) bool { return slices.Contains(ids, k.ID) })

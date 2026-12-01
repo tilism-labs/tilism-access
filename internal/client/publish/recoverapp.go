@@ -144,15 +144,57 @@ func (p Publisher) recoverAppOn(ctx context.Context, run appRecoverRun, resumed 
 	return p.recoverEngine(ctx, run, appFront{dev: dev, out: p.Admin.Out, app: run.own.Admin, acct: run.acct}, choice)
 }
 
-// recoverEngine is step 8 of a run, for both forms of the recovery: it follows the head, reads the phase, and takes the step of that phase. Every step
-// reads and changes the 1 state that the engine loaded, so that none reads a copy that the step before it left stale.
+// recoverEngine is step 8 of a run, for both forms of the recovery, taken in passes that each follow the head and take the step
+// of its phase. A step that sent a publish ends its pass with [publishSent], and every other step ends the run. A pass whose
+// phase is not later than the last pass's ends the run, so a run takes at most 8 passes.
 func (p Publisher) recoverEngine(ctx context.Context, run appRecoverRun, front recoveryFront, c appChoice) error {
+	var sent resends
+	passes := passBound{last: -1}
+	for {
+		err := p.enginePass(ctx, run, front, c, &sent, &passes)
+		var again *publishSent
+		if !errors.As(err, &again) {
+			return err
+		}
+		passes.stop = again.stop
+		if c, err = p.chooseAppLost(ctx, run, nil); err != nil {
+			return err
+		}
+	}
+}
+
+// errRecoverNoFurther is the stop of a pass that a send in this run left no further on, so that the run never builds and
+// signs that publish's place again.
+var errRecoverNoFurther = errors.New("a publish that this run sent left the recovery no further on, so nothing more was signed and the recovery is not finished. Running the same command again goes on from the head")
+
+// publishSent is the end of a step that sent a publish, which [Publisher.recoverEngine] follows the head again from, so it never
+// ends a run. stop is what a later pass that is no further on ends the run with: the send's own answer when it got no verdict,
+// and [errRecoverNoFurther] otherwise.
+type publishSent struct{ stop error }
+
+func (e *publishSent) Error() string { return "a publish was sent, and the run follows the head again" }
+
+type passBound struct {
+	last recoveryPhase
+	stop error
+}
+
+func (b *passBound) next(phase recoveryPhase) error {
+	if phase <= b.last {
+		return b.stop
+	}
+	b.last = phase
+	return nil
+}
+
+// enginePass is 1 pass of [Publisher.recoverEngine]. Every step reads and changes the 1 state that the pass loaded, so that
+// none reads a copy that the step before it left stale.
+func (p Publisher) enginePass(ctx context.Context, run appRecoverRun, front recoveryFront, c appChoice, sent *resends, passes *passBound) error {
 	s, err := keys.Load(run.paths.Owner)
 	if err != nil {
 		return err
 	}
-	var sent resends
-	c, view, err := p.afterFollow(ctx, run, c, &s, front.device(), &sent)
+	c, view, err := p.afterFollow(ctx, run, c, &s, front.device(), sent)
 	if err != nil {
 		return err
 	}
@@ -164,6 +206,9 @@ func (p Publisher) recoverEngine(ctx context.Context, run appRecoverRun, front r
 	if err != nil {
 		return err
 	}
+	if err := passes.next(phase); err != nil {
+		return err
+	}
 	switch phase {
 	case phaseChoose:
 		// A Done mark with no choice reaches this phase only at a head that lacks this device's keys ([headHoldsRecovery]), and
@@ -173,16 +218,12 @@ func (p Publisher) recoverEngine(ctx context.Context, run appRecoverRun, front r
 		}
 		return p.waitForLostDevice(run, s, c.head.Doc(), lostCandidates(c.head.Doc(), backup.Key, s.ReadKey))
 	case phaseChosen, phaseDropsBuilt, phaseDropsSigned:
-		return p.appDrops(ctx, run, c, &s, run.answer)
+		return p.appDrops(ctx, run, c, &s, run.answer, sent)
 	case phaseDropsLanded, phaseRecoverySigned:
-		if err := p.landedDrops(ctx, run, c, &s); err != nil {
-			return err
-		}
-		return p.recoverPublish(ctx, run, c, &s, front.device(), &sent)
+		// afterFollow resends or stops on a recorded recovery publish that the chain lacks, so phaseRecoverySigned reaches here
+		// only if that changes, and recoverPublish then signs nothing more.
+		return p.recoverPublish(ctx, run, c, &s, front.device(), sent)
 	case phaseRecoveryLanded, phaseDone:
-		if err := p.landedDrops(ctx, run, c, &s); err != nil {
-			return err
-		}
 		report, err := p.closeRecovery(ctx, run, c, &s)
 		if err != nil {
 			return err

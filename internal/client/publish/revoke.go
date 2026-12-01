@@ -403,9 +403,25 @@ func (r revocation) post(ctx context.Context, rec record) error {
 	case !verdicts[0].refused:
 		return nil
 	case verdicts[0].refusal == ownerv1.Refusal_REFUSAL_CAP:
-		return fmt.Errorf("%w, so nothing is revoked by it. %s", errCapRefused, capLimits(rec.entry, r.head.Doc().AdminThreshold))
+		return &recordRefused{why: verdicts[0].refusal, msg: fmt.Sprintf("%v, so nothing is revoked by it. %s", errCapRefused, capLimits(rec.entry, r.head.Doc().AdminThreshold))}
 	}
-	return fmt.Errorf("the coordination service refused the record (%s), so nothing is revoked", verdicts[0].refusal)
+	return &recordRefused{why: verdicts[0].refusal, msg: fmt.Sprintf("the coordination service refused the record (%s), so nothing is revoked", verdicts[0].refusal)}
+}
+
+// recordRefused is the coordination service's refusal of 1 record that [revocation.post] sent, so a caller that goes on
+// past a refusal tells it from a post that got no verdict. A cap refusal unwraps to [errCapRefused].
+type recordRefused struct {
+	why ownerv1.Refusal
+	msg string
+}
+
+func (e *recordRefused) Error() string { return e.msg }
+
+func (e *recordRefused) Unwrap() error {
+	if e.why == ownerv1.Refusal_REFUSAL_CAP {
+		return errCapRefused
+	}
+	return nil
 }
 
 // dropAgentAndPublish takes the agent out of policy.yaml, with what [policy.RemoveAgent] takes beside it, and publishes, through

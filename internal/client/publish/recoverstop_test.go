@@ -43,6 +43,8 @@ func TestEveryStopOfTheAppsRecoveryPrintsItsIdAndEndsAtExit1(t *testing.T) {
 			}},
 		{name: "a head that still holds a lost key after the drops", err: fmt.Errorf("%w. The coordination service answered the drops: %w", errAppRecoverLostHeld, errors.New("timeout")),
 			want: stopsAt(stopLostHeld)},
+		{name: "a head below a recorded publish", err: fmt.Errorf("%w. It serves version 6", errRecoverHeadBehind), want: stopsAt(stopHeadBehind)},
+		{name: "a helper whose forget is the way on", err: fmt.Errorf("%w. The helper answers version 7", errRecoverHelperForget), want: stopsAt(stopForget)},
 		{name: "a head that holds a lost device's read key alone", err: errAppRecoverLostReadAlone, want: stopsAt(stopLostReadKey)},
 		{name: "a done recovery whose keys a kept device removed", err: errRecoveryDoneThenRemoved, want: stopsAt(stopNewKey)},
 		{name: "a state that --fresh-state does not retire", err: errStateInUse, want: stopsAt(stopStateInUse)},

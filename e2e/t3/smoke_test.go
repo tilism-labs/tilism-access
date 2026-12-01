@@ -19,7 +19,7 @@ func TestT3TheOwnersAdminCertificateLogsInAfterInstallAndTheFirstDocument(t *tes
 	citier.Require(t)
 	g := startGuest(t)
 	h := installBuild(t, g)
-	server := "t3-" + *guestOS
+	server := serverName()
 	admin, stranger := signer(t), signer(t)
 	anchor, err := fixture.Anchor(server, admin.PublicKey())
 	if err != nil {

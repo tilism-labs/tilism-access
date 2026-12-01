@@ -11,8 +11,6 @@ import (
 	"slices"
 	"time"
 
-	"golang.org/x/crypto/ssh"
-
 	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/client/changes"
 	"github.com/tilism-labs/tilism-access/internal/client/gate"
@@ -83,10 +81,10 @@ func (p Publisher) appRevocation(run appRecoverRun, s *keys.State, c appChoice) 
 	return revocation{p: quiet, owner: run.paths.Owner, service: service, s: s, read: run.tokens, head: c.head, verifier: c.v}, nil
 }
 
-// appDrops lets go of recorded drops that no longer follow the head, or have expired, first ([revocation.liveDrops]), and then
+// appDrops lets go of waiting drops that no longer follow the head, or have expired, first ([revocation.liveDrops]), and then
 // tests the kept IDs ([revocation.testKept]), so that nothing is built or signed before the test. s is the state that the run
 // holds, which this step changes and saves, so that no step of the run reads another copy.
-func (p Publisher) appDrops(ctx context.Context, run appRecoverRun, c appChoice, s *keys.State, answer machine.RecoverAppFlags) error {
+func (p Publisher) appDrops(ctx context.Context, run appRecoverRun, c appChoice, s *keys.State, answer machine.RecoverAppFlags, sent *resends) error {
 	r, err := p.appRevocation(run, s, c)
 	if err != nil {
 		return err
@@ -109,20 +107,20 @@ func (p Publisher) appDrops(ctx context.Context, run appRecoverRun, c appChoice,
 	case s.Recovery == nil || s.Recovery.Drops == nil:
 		return p.buildDrops(ctx, run, r, c, s, kept, answer.DropCarry)
 	case s.Recovery.Drops.Signed:
-		if answer.DropCarry {
-			say(p.Admin.Err, "tilism: %s, so --drop-carry changes nothing: their signed bytes can't change, and this run sends them as they are\n", dropsHeld)
-		}
-		return p.sendSigned(ctx, run, r, s, next)
+		// [Publisher.afterFollow] resends or stops on signed drops that the chain lacks, so these landed and the head that holds
+		// a lost key again is a later one. Sending them again would only be refused as stale.
+		return fmt.Errorf("the drops at version %d (%s) landed, and a later head holds a key of a lost device again, so nothing was signed and the recovery is not finished. On another device of your account, run tilism key revoke with the label of the lost device, and then run this again", s.Recovery.Drops.Version, s.Recovery.Drops.Hash)
 	case kept.letGo > 0, answer.DropCarry:
 		return p.buildDrops(ctx, run, r, c, s, kept, answer.DropCarry)
 	case s.Recovery.Drops.Hash == answer.ConfirmDrops:
-		return p.signDrops(ctx, run, r, c, s, next, kept)
+		return p.signDrops(ctx, run, r, c, s, next, kept, sent)
 	}
 	return p.waitAtDrops(run, s)
 }
 
-// liveDrops returns the zero document for a record that holds no drops, and lets go of dead drops in r.s with the zero document
-// as their policy; drops built on another head than r follows, or expired, are dead. The caller saves.
+// liveDrops lets go of waiting drops that no longer follow the head in r.s and returns the zero document for them. Signed drops
+// are returned as they are, because only the tests of [Publisher.afterFollow], run before this step, decide their death. The
+// caller saves.
 func (r revocation) liveDrops(dir string) (policydoc.Doc, error) {
 	if r.s.Recovery == nil || r.s.Recovery.Drops == nil {
 		return policydoc.Doc{}, nil
@@ -132,7 +130,7 @@ func (r revocation) liveDrops(dir string) (policydoc.Doc, error) {
 	if err != nil {
 		return policydoc.Doc{}, err
 	}
-	if !r.followsHead(next) {
+	if !d.Signed && !r.followsHead(next) {
 		r.s.LetGoDrops()
 		return policydoc.Doc{}, nil
 	}
@@ -464,7 +462,7 @@ func droppedBeside(head, next policydoc.Doc, lost []policydoc.AdminKey) []recove
 // signDrops signs exactly the recorded bytes with the recovery key and records the signatures in 1 save, before anything is
 // posted, and then sends them. Nothing is asked of the key before the compile has passed. Any failure before the save leaves the
 // record as it was, with no signature in it.
-func (p Publisher) signDrops(ctx context.Context, run appRecoverRun, r revocation, c appChoice, s *keys.State, next policydoc.Doc, kept keptTest) error {
+func (p Publisher) signDrops(ctx context.Context, run appRecoverRun, r revocation, c appChoice, s *keys.State, next policydoc.Doc, kept keptTest, sent *resends) error {
 	dir := run.paths.Owner
 	held := s.Recovery.Drops
 	policyEntry, err := keys.RecoveryEntry(dir, held.Hash, keys.PolicyEntry)
@@ -519,68 +517,21 @@ func (p Publisher) signDrops(ctx context.Context, run appRecoverRun, r revocatio
 	if err := s.SaveSignedDrops(dir, sigs, requests); err != nil {
 		return err
 	}
-	return p.sendSigned(ctx, run, r, s, next)
+	return p.publishDrops(ctx, run, r, sent)
 }
 
-// sendSigned takes the agents and break-glass keys that the signed drops drop out of policy.yaml before it sends them. A run
-// that failed after it saved the signatures never took them out, so every run does it again, which is safe because the removal
-// leaves a file that no longer holds them as it is.
-func (p Publisher) sendSigned(ctx context.Context, run appRecoverRun, r revocation, s *keys.State, next policydoc.Doc) error {
-	if err := p.takeOut(run.paths, droppedBeside(r.head.Doc(), next, nil)); err != nil {
-		return fmt.Errorf("the drops are signed and recorded, and policy.yaml still holds the agents or break-glass keys that they drop: %w", err)
-	}
-	return p.publishDrops(ctx, run, r, s)
-}
-
-// publishDrops sends the signed drops that s records and, on any answer but a refusal, follows the head again, because only the
-// chain says what the coordinator took. A refused policy lets go of the record and stops the run. Cuts post only once the head is
-// the drops' policy and all its grants documents went.
-func (p Publisher) publishDrops(ctx context.Context, run appRecoverRun, r revocation, s *keys.State) error {
-	d := *s.Recovery.Drops
-	refused, sent := p.sendRecordedDrops(ctx, run, r, d)
-	if refused {
-		s.LetGoDrops()
-		if err := keys.Saved(p.Admin.Err, keys.Save(run.paths.Owner, *s)); err != nil {
-			return fmt.Errorf("%w. The recovery record could not let go of them: %w", sent, err)
-		}
-		return sent
-	}
-	head, _, err := p.followAppHead(ctx, run, s)
-	switch {
-	case err != nil && sent != nil:
-		return fmt.Errorf("%w. The head could not be followed again after it: %w", sent, err)
-	case err != nil:
+// publishDrops sends the signed drops that the record of r.s holds and ends with [publishSent], so that
+// [Publisher.recoverEngine] follows the head again, because only the chain says what the coordinator took.
+func (p Publisher) publishDrops(ctx context.Context, run appRecoverRun, r revocation, sent *resends) error {
+	if err := p.sendDrops(ctx, run, r, sent); err != nil {
 		return err
-	case holdsLostKey(head.Doc(), *s) && sent != nil:
-		return fmt.Errorf("%w. The coordination service answered the drops: %w", errAppRecoverLostHeld, sent)
-	case holdsLostKey(head.Doc(), *s):
-		return fmt.Errorf("%w. The coordination service answered that it took the drops", errAppRecoverLostHeld)
-	case sent == nil && head.Hash() == d.Hash:
-		if err := r.postCuts(ctx, run.paths.Owner, d); err != nil {
-			return err
-		}
-	case sent != nil:
-		return cutsUnposted(sent)
 	}
-	return errAppRecoverNotBuilt
+	return &publishSent{stop: errRecoverNoFurther}
 }
 
-// cutsUnposted names what failed after a send that stopped before the cuts, such as a grants upload after the policy landed,
-// and is [errAppRecoverNotBuilt].
-func cutsUnposted(err error) error {
-	return fmt.Errorf("%w. No cut of the drops was posted, because the cuts post only after the drops' policy and every grants document of it: %w", errAppRecoverNotBuilt, err)
-}
-
-// postCuts posts the cuts of the signed drops d ([revocation.postAll]), which the caller does only once the head that the run
-// followed is their policy, and after the grants documents of the policy.
-func (r revocation) postCuts(ctx context.Context, dir string, d keys.RecordedDrops) error {
-	_, cuts := d.Split()
-	return r.postAll(ctx, dir, cuts)
-}
-
-// holdsLostKey reports whether doc holds an admin or read key of a device that s records as lost, other than s.ReadKey. It is
-// the 1 test of a lost device's key for [phaseOf] and [headHoldsRecovery], so they never disagree on whether a head is free of
-// the lost devices.
+// holdsLostKey reports whether doc holds an admin or read key of a device that s records as lost, other than s.ReadKey. It is the
+// 1 test of a lost device's key for [phaseOf] and [headHoldsRecovery], so they never disagree on whether a head is free of the
+// lost devices.
 func holdsLostKey(doc policydoc.Doc, s keys.State) bool {
 	return slices.ContainsFunc(adminLines(doc), s.IsRecoveryLost) ||
 		slices.ContainsFunc(s.RecoveryLostDevices, func(label string) bool { return len(deviceReadKeys(doc, label, s.ReadKey)) > 0 })
@@ -594,32 +545,65 @@ func lostReadAlone(doc policydoc.Doc, s keys.State, lost []policydoc.AdminKey) b
 	})
 }
 
-// sendRecordedDrops posts the records that go before the policy and then sends the pair and its grants documents with their
-// recorded signatures, so that nothing is built or signed again. refused is that the coordination service refused the policy,
-// which is final whatever its reason.
-func (p Publisher) sendRecordedDrops(ctx context.Context, run appRecoverRun, r revocation, d keys.RecordedDrops) (refused bool, err error) {
+// sendDrops takes the dropped keys out of policy.yaml, posts the records that go before the policy and sends the pair with its
+// recorded signatures, so nothing is built or signed again. It returns nil once the policy was sent and not refused, for the
+// caller to follow the head. A refusal is final: it lets go of the record and stops, except beside a recorded recovery publish,
+// which keeps it.
+func (p Publisher) sendDrops(ctx context.Context, run appRecoverRun, r revocation, sent *resends) error {
 	dir := run.paths.Owner
+	d, beside := *r.s.Recovery.Drops, r.s.Recovery.Publish
+	_, next, err := keys.RecoveryPolicy(dir, d.Version, d.Hash)
+	if err != nil {
+		return err
+	}
+	if err := p.takeOut(run.paths, droppedBeside(r.head.Doc(), next, nil)); err != nil {
+		return fmt.Errorf("the drops are signed and recorded, and policy.yaml still holds the agents or break-glass keys that they drop: %w", err)
+	}
+	if run.answer.DropCarry {
+		say(p.Admin.Err, "tilism: %s, so --drop-carry changes nothing: their signed bytes can't change, and this run sends them as they are\n", dropsHeld)
+	}
 	others, _ := d.Split()
 	if err := r.postAll(ctx, dir, others); err != nil {
-		return false, err
+		return err
 	}
-	pub, err := recordedPublication(dir, d, run.backup)
+	pub, err := recordedPair(dir, d.Hash, d.KeyList, d.Grants, run.backup)
 	if err != nil {
-		return false, err
+		return err
 	}
-	pl := plan{
-		name: nameLater, call: r.read.Call, read: r.read.Read, head: r.head, tokenRefused: dropsKept,
-		keptInRecord:  &recordWords{notSent: dropsNotSent, kept: dropsHeld, again: dropsAgain, final: dropsFinal},
-		resign:        func(string) string { return dropsResign },
-		refusalsFinal: true,
-	}
-	_, err = r.p.send(ctx, r.service, run.paths, r.s, "", pub, pl)
+	sent.sentPublish(d.Hash)
+	_, err = r.p.sendPolicy(ctx, r.service, run.paths, r.s, "", pub, dropsPlan(r, beside))
 	var final *refusedForGood
-	return errors.As(err, &final), err
+	switch {
+	case !errors.As(err, &final):
+		p.sayAnswer(err)
+		return nil
+	case beside != nil && !beside.EachAlone:
+		return fmt.Errorf("%w. %s", errRecoverHelperForget, fmt.Sprint(err))
+	case beside != nil:
+		return err
+	}
+	r.s.LetGoDrops()
+	if serr := keys.Saved(p.Admin.Err, keys.Save(dir, *r.s)); serr != nil {
+		return fmt.Errorf("%w. The recovery record could not let go of them: %w", err, serr)
+	}
+	return err
 }
 
-func recordedPublication(dir string, d keys.RecordedDrops, own ssh.PublicKey) (publication, error) {
-	return recordedPair(dir, d.Hash, d.KeyList, d.Grants, own)
+func dropsPlan(r revocation, beside *keys.RecordedPublish) plan {
+	const keptBeside = "The recovery record keeps the refused drops, because the recovery publish that it records was built on a head that held them, and lets go of them once they have expired"
+	finalWords, wayOn := dropsFinal, dropsResign
+	switch {
+	case beside != nil && beside.EachAlone:
+		finalWords, wayOn = keptBeside, "Running the same command again after then builds new drops for your yes"
+	case beside != nil:
+		finalWords, wayOn = keptBeside, fmt.Sprintf("The signer helper's forget-first-publish %s lets go of the recovery publish now, and the run after it lets go of the refused drops", beside.Hash)
+	}
+	return plan{
+		name: nameLater, call: r.read.Call, read: r.read.Read, head: r.head, tokenRefused: dropsKept,
+		keptInRecord:  &recordWords{notSent: dropsNotSent, kept: dropsHeld, again: dropsAgain, final: finalWords},
+		resign:        func(string) string { return wayOn },
+		refusalsFinal: true,
+	}
 }
 
 type keptTest struct {

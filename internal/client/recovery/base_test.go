@@ -100,6 +100,8 @@ func TestTheBaseIsTheLastVersionThatAListedRecoveryKeySignedFromVersion1(t *test
 			steps: []version{{renew, phone}, {renew, phone}}, held: 1,
 			serve: serveAt(2, func(t *testing.T, c *chain) policydoc.Signed { return signDoc(t, c.drafts[1], p.phone, r1) }),
 			want:  Base{Version: 1, Reached: 1}},
+		{name: "a version below the held chain whose signers fall short of check 5", steps: []version{{console, phone}, {renew, phone}},
+			held: 1, want: Base{Reached: 3}},
 		{name: "a version below the held chain that a recovery key signed alone, which needs it", steps: []version{
 			{console, []ssh.Signer{r1}}, {renew, phone},
 		}, held: 1, want: Base{Version: 2, Reached: 1}},

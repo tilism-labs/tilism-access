@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -336,5 +337,30 @@ func TestRevouchCopiesOnlyWhatRule14Lets(t *testing.T) {
 				t.Errorf("Revouch = %v, want %v", out, row.want)
 			}
 		})
+	}
+}
+
+func TestAHostChainBuildsASetOnlyForAListingThatDoesNotShareItsSlice(t *testing.T) {
+	const hosts, versions = 4096, MaxSteps + 1
+	before := make([]string, hosts)
+	for i := range before {
+		before[i] = fmt.Sprintf("h%04d", i)
+	}
+	after := slices.Clone(before)
+	after[0] = "renamed"
+	chain := make([]Listing, versions)
+	for i := range uint64(versions) {
+		chain[i] = Listing{Version: i + 1, Hosts: before}
+		if i >= versions/2 {
+			chain[i].Hosts = after
+		}
+	}
+	h := newHostChain(chain)
+	sets := map[uintptr]bool{}
+	for _, set := range h.listed {
+		sets[reflect.ValueOf(set).Pointer()] = true
+	}
+	if run, ok := h.runOf("renamed"); len(sets) != 2 || !ok || run.start != versions/2+1 {
+		t.Errorf("the host chain built %d sets and starts the renamed host at version %d, %v, want 2 and %d", len(sets), run.start, ok, versions/2+1)
 	}
 }

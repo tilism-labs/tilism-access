@@ -33,13 +33,19 @@ type Image struct {
 // ImageFor is the pinned image of the guest OS that make t3 names, and an error for an OS the harness has none for. A
 // guest's OpenSSH must be 8.4 or later, the floor of a host.
 func ImageFor(name string) (Image, error) {
-	if name != "debian-13" {
-		return Image{}, fmt.Errorf("vm: no guest image is pinned for the OS %q (make t3 OS=debian-13)", name)
+	switch name {
+	case "debian-13":
+		return Image{
+			URL:    "https://cloud.debian.org/images/cloud/trixie/20261116-2664/debian-13-genericcloud-amd64-20261116-2664.qcow2",
+			SHA256: "edd2b3fb9de8bc51b29ff8425716180c8f631f23f6b07f9e288a57bd18701116",
+		}, nil
+	case "ubuntu-24.04":
+		return Image{
+			URL:    "https://cloud-images.ubuntu.com/releases/noble/release-20261017/ubuntu-24.04-server-cloudimg-amd64.img",
+			SHA256: "04e8f2461a16a44e78a370284471f29616cdd9baf1893df25807b71f985b6c94",
+		}, nil
 	}
-	return Image{
-		URL:    "https://cloud.debian.org/images/cloud/trixie/20261116-2664/debian-13-genericcloud-amd64-20261116-2664.qcow2",
-		SHA256: "edd2b3fb9de8bc51b29ff8425716180c8f631f23f6b07f9e288a57bd18701116",
-	}, nil
+	return Image{}, fmt.Errorf("vm: no guest image is pinned for the OS %q (make t3 OS=debian-13 or OS=ubuntu-24.04)", name)
 }
 
 // CheckHash returns [ErrImageHash] unless the SHA-256 of the file at path is want, in lower-case hex. It stands between a

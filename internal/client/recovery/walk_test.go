@@ -2,15 +2,19 @@ package recovery
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
+	"github.com/tilism-labs/tilism-access/pkg/proto/owner/v1/ownerv1connect"
+	"github.com/tilism-labs/tilism-access/pkg/readauth"
 )
 
 func addAdmin(d *policydoc.Doc, k policydoc.AdminKey) {
@@ -243,5 +247,71 @@ func TestAWalkWithNoFollowedHeadEndsOnTheNewestHead(t *testing.T) {
 	h, head, err := Walk(t.Context(), v, c.fetch, lists, p.phone.PublicKey(), tenantID, nil, frozen)
 	if err != nil || h.Head != 4 || head.Doc().Version != 4 {
 		t.Errorf("Walk = history head %d, %v, want version 4 and the head that it ended on", h.Head, err)
+	}
+}
+
+var readAud = tenantID + " https://coordinator.example sha256:" + strings.Repeat("ab", 32)
+
+func TestAVersionIsSeenOnlyAtAFetchOfTheBytesThatTheWalkVerified(t *testing.T) {
+	p := newPeople(t)
+	c := p.takeOver(t)
+	proc := ownerv1connect.OwnerServiceGetPolicyProcedure
+	served := []struct {
+		at  time.Time
+		doc policydoc.Signed
+	}{{frozen.Add(-time.Hour), c.docs[0]}, {frozen, c.docs[1]}}
+	seen, call := &Seen{}, 0
+	read := seen.Read(func(aud, proc string, _ []byte) (string, error) {
+		return readauth.Make(p.phoneRead, aud, proc, served[call].at)
+	})
+	fetch := seen.noting(func(context.Context, uint64) (policydoc.Signed, bool, error) {
+		_, err := read(readAud, proc, nil)
+		return served[call].doc, err == nil, err
+	})
+	for call = range served {
+		if _, _, err := fetch(t.Context(), 2); err != nil {
+			t.Fatal(err)
+		}
+	}
+	unchecked := seen.at[2]
+	if got := seen.verified(2, policydoc.Hash(c.docs[1].Doc)); unchecked != 0 || got != frozenTS {
+		t.Errorf("version 2 is seen at %d before the walk verified it and at %d after, want 0 and %d", unchecked, got, frozenTS)
+	}
+}
+
+func TestAListingIsSeenAtTheIatOfTheReadTokenThatFetchedIt(t *testing.T) {
+	v := newVerifier(t)
+	p := newPeople(t)
+	c := p.takeOver(t)
+	aud, proc := readAud, ownerv1connect.OwnerServiceGetPolicyProcedure
+	for _, tc := range []struct {
+		name   string
+		header func() (string, error)
+		want   int64
+	}{
+		{name: "a read token", header: func() (string, error) { return readauth.Make(p.phoneRead, aud, proc, frozen) }, want: frozenTS},
+		{name: "a header that is no read token", header: func() (string, error) { return "not a read token", nil }, want: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			seen := &Seen{}
+			read := seen.Read(func(string, string, []byte) (string, error) { return tc.header() })
+			fetch := func(ctx context.Context, version uint64) (policydoc.Signed, bool, error) {
+				if _, err := read(aud, proc, nil); err != nil {
+					return policydoc.Signed{}, false, err
+				}
+				return c.fetch(ctx, version)
+			}
+			head := c.head(t, v, len(c.docs))
+			lists := []*commonv1.Entry{c.list(t, p.phone, 1)}
+			w, err := WalkChain(t.Context(), v, fetch, seen, lists, p.phone.PublicKey(), tenantID, &head, frozen.Add(-100*time.Second))
+			if err != nil || len(w.Listings) != len(c.docs) {
+				t.Fatalf("WalkChain = %d listings, %v, want %d", len(w.Listings), err, len(c.docs))
+			}
+			for _, l := range w.Listings {
+				if l.Seen != tc.want {
+					t.Errorf("version %d is seen at %d, want %d", l.Version, l.Seen, tc.want)
+				}
+			}
+		})
 	}
 }
