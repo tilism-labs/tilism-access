@@ -8,7 +8,6 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 	"github.com/tilism-labs/tilism-access/pkg/svc"
 )
@@ -19,19 +18,6 @@ func callClaims(t testing.TB, s ssh.Signer) CallClaims {
 	t.Helper()
 	c := claims(t, s)
 	return CallClaims{Aud: c.Aud, Body: BodyHash(requestBody), Exp: c.Exp, Iat: c.Iat, Key: c.Key, Proc: c.Proc}
-}
-
-func forgeCall(t testing.TB, c CallClaims, s ssh.Signer, ns string) string {
-	t.Helper()
-	doc, err := canon.Encode(&c)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sig, err := sshsig.Sign(s, ns, doc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return join(doc, sig)
 }
 
 func TestCallPayloadRefusesWhatParseCallWouldRefuseAndNoKey(t *testing.T) {
@@ -119,13 +105,13 @@ func TestAssembleCallRefusesAHeaderThatCannotPass(t *testing.T) {
 
 func TestParseCallRefusesWhatIsNotACallToken(t *testing.T) {
 	s := signerN(t, 1)
-	if _, err := ParseCall(forgeCall(t, callClaims(t, s), s, CallNamespace)); err != nil {
+	if _, err := ParseCall(forge(t, callClaims(t, s), s, CallNamespace)); err != nil {
 		t.Fatalf("the token every row starts from: %v", err)
 	}
 	with := func(edit func(*CallClaims)) string {
 		c := callClaims(t, s)
 		edit(&c)
-		return forgeCall(t, c, s, CallNamespace)
+		return forge(t, c, s, CallNamespace)
 	}
 	for _, c := range []struct{ name, header string }{
 		{"a read token", forge(t, claims(t, s), s, Namespace)},
@@ -144,14 +130,14 @@ func TestParseCallRefusesWhatIsNotACallToken(t *testing.T) {
 
 func TestParseRefusesACallToken(t *testing.T) {
 	s := signerN(t, 1)
-	if _, err := Parse(forgeCall(t, callClaims(t, s), s, CallNamespace)); !errors.Is(err, ErrMalformed) {
+	if _, err := Parse(forge(t, callClaims(t, s), s, CallNamespace)); !errors.Is(err, ErrMalformed) {
 		t.Errorf("err = %v, want ErrMalformed", err)
 	}
 }
 
 func TestCallCheckHoldsTheClaimsToThisCall(t *testing.T) {
 	s := signerN(t, 1)
-	tok, err := ParseCall(forgeCall(t, callClaims(t, s), s, CallNamespace))
+	tok, err := ParseCall(forge(t, callClaims(t, s), s, CallNamespace))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +167,7 @@ func TestCallCheckHoldsTheClaimsToThisCall(t *testing.T) {
 func TestCallCheckBodyRefusesAnotherRequestAndNamesTheSpend(t *testing.T) {
 	a := signerN(t, 1)
 	parse := func(c CallClaims) *CallToken {
-		tok, err := ParseCall(forgeCall(t, c, a, CallNamespace))
+		tok, err := ParseCall(forge(t, c, a, CallNamespace))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -232,7 +218,7 @@ func TestCallVerifyAcceptsOnlyASignatureInTheCallNamespace(t *testing.T) {
 				if c.kind == "call" {
 					ns = CallNamespace
 				}
-				tok, perr := ParseCall(forgeCall(t, callClaims(t, a), a, ns))
+				tok, perr := ParseCall(forge(t, callClaims(t, a), a, ns))
 				if perr != nil {
 					t.Fatal(perr)
 				}

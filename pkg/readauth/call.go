@@ -45,12 +45,17 @@ func BodyHash(body []byte) string {
 
 // CallPayload writes the document of a call token that key signs for procedure proc, audience aud and request body, and
 // returns the exact bytes to sign in [CallNamespace]. It hashes body itself, so a caller cannot sign a hash it did not
-// compute. It refuses a nil key and a claim that [ParseCall] would refuse, and wraps [ErrMalformed] for each.
+// compute. It refuses a nil key, a zero now and a claim that [ParseCall] would refuse, and wraps [ErrMalformed] for
+// each.
 func CallPayload(key ssh.PublicKey, aud, proc string, body []byte, now time.Time) ([]byte, error) {
 	if key == nil {
 		return nil, fmt.Errorf("%w: no key", ErrMalformed)
 	}
-	c := CallClaims{Aud: aud, Body: BodyHash(body), Exp: now.Add(Life).Unix(), Iat: now.Unix(), Key: ssh.FingerprintSHA256(key), Proc: proc}
+	iat, exp, err := times(now)
+	if err != nil {
+		return nil, err
+	}
+	c := CallClaims{Aud: aud, Body: BodyHash(body), Exp: exp, Iat: iat, Key: ssh.FingerprintSHA256(key), Proc: proc}
 	if err := c.validate(); err != nil {
 		return nil, err
 	}
@@ -61,18 +66,30 @@ func CallPayload(key ssh.PublicKey, aud, proc string, body []byte, now time.Time
 // [CallToken.Verify] would refuse, so that a signing gate learns at once that a header cannot pass. It is no check that
 // payload came from [CallPayload].
 func AssembleCall(key ssh.PublicKey, payload, sig []byte) (string, error) {
-	header := join(payload, sig)
-	t, err := ParseCall(header)
+	return assemble(key, payload, sig, CallNamespace, func(header string) (string, error) {
+		t, err := ParseCall(header)
+		if err != nil {
+			return "", err
+		}
+		return t.claims.Key, nil
+	})
+}
+
+// assemble joins payload and sig, reads the result with parse, then holds key to its key claim and the signature to key
+// in namespace, with the errors [AssembleCall] gives.
+func assemble(key ssh.PublicKey, payload, sig []byte, namespace string, parse func(string) (string, error)) (string, error) {
+	token := join(payload, sig)
+	named, err := parse(token)
 	if err != nil {
 		return "", err
 	}
-	if err := checkKey(key, t.claims.Key); err != nil {
+	if err := checkKey(key, named); err != nil {
 		return "", err
 	}
-	if _, err := sshsig.Verify([]ssh.PublicKey{key}, CallNamespace, payload, sig); err != nil {
+	if _, err := sshsig.Verify([]ssh.PublicKey{key}, namespace, payload, sig); err != nil {
 		return "", fmt.Errorf("readauth: signature: %w", err)
 	}
-	return header, nil
+	return token, nil
 }
 
 // MakeCall signs a call token for procedure proc of audience aud and request body, issued at now, and returns the
@@ -96,17 +113,12 @@ type CallToken struct {
 // ParseCall reads the value of the [CallHeader] header with the rules of [Parse], for a document of at most 640 bytes
 // with the 6 claims of [CallClaims]. It checks no signature, no time and no body.
 func ParseCall(header string) (*CallToken, error) {
-	s, err := split(header, maxCallDoc)
+	t := &CallToken{}
+	s, err := parseDoc(header, maxCallDoc, callLimits, &t.claims)
 	if err != nil {
 		return nil, err
 	}
-	t := &CallToken{signed: s}
-	if _, err := canon.Decode(s.doc, callLimits, &t.claims); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrMalformed, err)
-	}
-	if err := t.claims.validate(); err != nil {
-		return nil, err
-	}
+	t.signed = s
 	return t, nil
 }
 

@@ -1,6 +1,7 @@
 package policydoc
 
 import (
+	"fmt"
 	"net/netip"
 	"slices"
 	"strings"
@@ -735,17 +736,26 @@ func (c *checker) services() error {
 		}
 	}
 	if s.ConsoleURL != "" {
-		at := canon.PathField("services", "console_url")
-		u, err := svc.CanonicalURL(s.ConsoleURL)
-		if err != nil {
-			return refuseAt(at, ErrInvalid, "%v", err)
+		if err := ValidConsoleURL(s.ConsoleURL); err != nil {
+			return refuseAt(canon.PathField("services", "console_url"), ErrInvalid, "%v", err)
 		}
-		if len(s.ConsoleURL) > MaxConsoleURL {
-			return refuseAt(at, ErrInvalid, "is %d bytes, over %d, the longest site that a console token names", len(s.ConsoleURL), MaxConsoleURL)
-		}
-		if u != s.ConsoleURL {
-			return refuseAt(at, ErrInvalid, "%s is not in its one spelling, %s", quote(s.ConsoleURL), quote(u))
-		}
+	}
+	return nil
+}
+
+// ValidConsoleURL is the rule of a console's origin, which a policy's console_url and a console token's site both
+// follow: an origin that [svc.CanonicalURL] accepts, in the spelling that it writes, of at most [MaxConsoleURL] bytes.
+// It returns why s breaks the rule, quoting s only clipped, and nil otherwise.
+func ValidConsoleURL(s string) error {
+	u, err := svc.CanonicalURL(s)
+	if err != nil {
+		return err
+	}
+	if len(s) > MaxConsoleURL {
+		return fmt.Errorf("is %d bytes, over %d, the longest site that a console token names", len(s), MaxConsoleURL)
+	}
+	if u != s {
+		return fmt.Errorf("%s is not in its one spelling, %s", quote(s), quote(u))
 	}
 	return nil
 }

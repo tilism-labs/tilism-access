@@ -35,6 +35,9 @@ var (
 	// ErrUnjudged is an account that could not be judged, because `sshd -T` or the name service failed, its entry was bad,
 	// or the check ran past its deadline. A generation that widens access is refused when it cannot be judged.
 	ErrUnjudged = errors.New("lockout: whether sshd lets an account in cannot be told")
+	// ErrNoAccount is an account that the host does not have, by a name service whose sources are all local, which
+	// [Checker.KeyLoginRefusal] was not told that apply makes.
+	ErrNoAccount = errors.New("lockout: the host has no such account")
 
 	// errPrintedTwice is a passwd entry that getent printed for an account more than once. The check does not guess which
 	// is the account's, since a directory writer can print a line for another account through a gecos field with a line
@@ -167,7 +170,7 @@ func (c Checker) Revocations(ctx context.Context, candidate string, dropIn []byt
 func (c Checker) revoked(ctx context.Context, candidate string, want []string, logins []Login) []string {
 	var dangers, off, unasked []string
 	for _, l := range logins {
-		switch t, err := c.ask(ctx, candidate, l.Account); {
+		switch t, err := c.ask(ctx, candidate, l.Account, Peer{}); {
 		case err != nil:
 			unasked = append(unasked, l.Account)
 		case !slices.Equal(t["revokedkeys"], want):
@@ -234,6 +237,8 @@ type account struct {
 	shell  string
 	groups []string
 	unread error
+	// unmade is an account that the host does not have yet, which apply makes, so its groups and shell are not judged
+	unmade bool
 }
 
 // lookup is each account of logins that getent printed an entry for, by name. An entry that does not parse, or a name
@@ -272,29 +277,67 @@ func (c Checker) lookup(ctx context.Context, logins []Login) (accounts map[strin
 }
 
 func (c Checker) judge(ctx context.Context, candidate string, want map[string][]string, a account, l Login) error {
-	if a.unread != nil {
-		return fmt.Errorf("%w: %s: %w", ErrUnjudged, a.name, a.unread)
-	}
-	t, err := c.ask(ctx, candidate, a.name)
-	if err == nil && len(t["allowgroups"])+len(t["denygroups"]) > 0 {
-		a.groups, err = c.groups(ctx, a.name)
-	}
+	t, a, err := c.settings(ctx, candidate, a, Peer{})
 	if err != nil {
 		return fmt.Errorf("%w: %s: %w", ErrUnjudged, a.name, err)
 	}
-	if why := cmp.Or(c.refusal(t, a), keyRefusal(t, l)); why != "" {
-		return fmt.Errorf("%w: %s: %s", ErrRefused, a.name, why)
+	if f := cmp.Or(c.refusal(t, a, anyClient), finding{why: keyRefusal(t, l)}); f.why != "" {
+		return fmt.Errorf("%w: %s: %s", ErrRefused, a.name, f.why)
 	}
-	if why := c.trap(t, a, l.Owner); why != "" {
-		return fmt.Errorf("%w: %s: %s", ErrTrapped, a.name, why)
+	if f := c.trap(t, a, l.Owner); f.why != "" {
+		return fmt.Errorf("%w: %s: %s", ErrTrapped, a.name, f.why)
 	}
 	return c.overridden(t, want, a.name)
 }
 
-// ask is what `sshd -T` prints for a login of account from loopback under config. Output that lacks the
-// AuthorizedKeysFile line that sshd always prints is not sshd's, and is an error.
-func (c Checker) ask(ctx context.Context, config, account string) (map[string][]string, error) {
-	out, err := c.Run.Output(runner.Cmd{Ctx: ctx, Name: "sshd", Args: []string{"-T", "-f", config, "-C", "user=" + account + ",host=localhost,addr=127.0.0.1"}})
+// KeyLoginRefusal says why sshd, under config, would turn away the key logins of the account name as a way in of the
+// owner's from from, or "" when it would let them in; with the zero Peer it asks from loopback and a host part fails
+// closed. An account that the host lacks is [ErrNoAccount] unless applyMakes is set, when the rows on its shell and groups
+// are not judged. The other errors wrap [ErrUnjudged].
+func (c Checker) KeyLoginRefusal(ctx context.Context, config, name string, applyMakes bool, from Peer) (string, error) {
+	ctx, cancel := c.deadline(ctx)
+	defer cancel()
+	accounts, gap, err := c.lookup(ctx, []Login{{Account: name}})
+	a, found := accounts[name]
+	switch {
+	case err != nil:
+		return "", fmt.Errorf("%w: %w", ErrUnjudged, err)
+	case !found && gap != nil:
+		return "", fmt.Errorf("%w: %s: %w", ErrUnjudged, name, gap)
+	case !found && !applyMakes:
+		return "", fmt.Errorf("%w: %s", ErrNoAccount, name)
+	case !found:
+		a = account{name: name, unmade: true}
+	}
+	t, a, err := c.settings(ctx, config, a, from)
+	if err != nil {
+		return "", fmt.Errorf("%w: %s: %w", ErrUnjudged, name, err)
+	}
+	f := cmp.Or(c.refusal(t, a, clientOf(from)), c.trap(t, a, true))
+	if f.why == "" {
+		return "", nil
+	}
+	if at, ok := c.line(f.keyword); ok {
+		return f.why + " (" + at + ")", nil
+	}
+	return f.why, nil
+}
+
+func (c Checker) settings(ctx context.Context, config string, a account, from Peer) (map[string][]string, account, error) {
+	if a.unread != nil {
+		return nil, a, a.unread
+	}
+	t, err := c.ask(ctx, config, a.name, from)
+	if err == nil && !a.unmade && len(t["allowgroups"])+len(t["denygroups"]) > 0 {
+		a.groups, err = c.groups(ctx, a.name)
+	}
+	return t, a, err
+}
+
+// ask is what `sshd -T` prints for a login of account from the session from under config, where the zero Peer is
+// loopback. Output that lacks the AuthorizedKeysFile line that sshd always prints is not sshd's, and is an error.
+func (c Checker) ask(ctx context.Context, config, account string, from Peer) (map[string][]string, error) {
+	out, err := c.Run.Output(runner.Cmd{Ctx: ctx, Name: "sshd", Args: []string{"-T", "-f", config, "-C", "user=" + account + "," + from.spec()}})
 	if err != nil {
 		return nil, fmt.Errorf("sshd -T: %w", err)
 	}
@@ -350,11 +393,23 @@ func (c Checker) overridden(t, want map[string][]string, account string) error {
 // winner names the line whose value sshd keeps for keyword. It only words the error, so a config that First cannot read
 // leaves the plain words.
 func (c Checker) winner(keyword string) string {
+	if at, ok := c.line(keyword); ok {
+		return ", since " + at + " sets it first"
+	}
+	return ", which a Match block or a file that is not read before the drop-in sets"
+}
+
+// line is the line whose value sshd keeps for keyword, as "FILE line N", and false when there is none or First cannot
+// read the config.
+func (c Checker) line(keyword string) (string, bool) {
+	if keyword == "" {
+		return "", false
+	}
 	site, found, err := c.Config.First(keyword)
 	if err != nil || !found {
-		return ", which a Match block or a file that is not read before the drop-in sets"
+		return "", false
 	}
-	return fmt.Sprintf(", since %s line %d sets it first", names.Plain(site.File, maxPath), site.Line)
+	return fmt.Sprintf("%s line %d", names.Plain(site.File, maxPath), site.Line), true
 }
 
 // ownSettings are the values of the owned settings of the drop-in, by lowercase keyword. render writes no Match block,

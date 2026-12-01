@@ -25,17 +25,21 @@ func ecKey(t *testing.T, curve elliptic.Curve) ssh.PublicKey {
 	return pub
 }
 
-func TestEncodeEnrolledWritesTheBytesOfEveryHostBuiltBeforeIt(t *testing.T) {
+func TestEncodeEnrolledWritesCanonicalBytesThatDecodeBack(t *testing.T) {
 	host, report, delegate := key(t, "host"), key(t, "report"), ecKey(t, elliptic.P256())
 	for _, c := range []struct {
 		name string
 		e    Enrolled
 		want string
 	}{
-		{"a host with no TPM", Enrolled{HostPub: host, ReportPub: report},
-			fmt.Sprintf(`{"host_pub":%q,"report_pub":%q,"v":1}`, keyLine(host), keyLine(report))},
-		{"a TPM with a certificate", Enrolled{HostPub: host, ReportPub: report, DelegatePub: delegate, EKIssuer: `CN=EK "CA"`},
-			fmt.Sprintf(`{"delegate_pub":%q,"ek_issuer":"CN=EK \"CA\"","host_pub":%q,"report_pub":%q,"v":1}`, keyLine(delegate), keyLine(host), keyLine(report))},
+		{"a host with no TPM whose sshd lets root in", Enrolled{HostPub: host, ReportPub: report, RootLogin: RootDirect, KRLListing: true},
+			fmt.Sprintf(`{"host_pub":%q,"krl_listing":true,"report_pub":%q,"root_login":"direct","v":2}`, keyLine(host), keyLine(report))},
+		{"a TPM with a certificate, on a host that only tlmaccess-root reaches, enrolled under sudo",
+			Enrolled{HostPub: host, ReportPub: report, DelegatePub: delegate, EKIssuer: `CN=EK "CA"`, RootLogin: RootAccount, InstallUser: "aarajh", KRLListing: true},
+			fmt.Sprintf(`{"delegate_pub":%q,"ek_issuer":"CN=EK \"CA\"","host_pub":%q,"install_user":"aarajh","krl_listing":true,"report_pub":%q,"root_login":"account","v":2}`,
+				keyLine(delegate), keyLine(host), keyLine(report))},
+		{"a host that blocks both, whose ssh-keygen lists no KRL", Enrolled{HostPub: host, ReportPub: report, RootLogin: RootBlocked, RootLoginWhy: "AllowUsers does not list it"},
+			fmt.Sprintf(`{"host_pub":%q,"krl_listing":false,"report_pub":%q,"root_login":"blocked","root_login_why":"AllowUsers does not list it","v":2}`, keyLine(host), keyLine(report))},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got, err := EncodeEnrolled(c.e)
@@ -44,7 +48,8 @@ func TestEncodeEnrolledWritesTheBytesOfEveryHostBuiltBeforeIt(t *testing.T) {
 			}
 			back, err := DecodeEnrolled(got)
 			if err != nil || keyLine(back.HostPub) != keyLine(c.e.HostPub) || keyLine(back.ReportPub) != keyLine(c.e.ReportPub) ||
-				(back.DelegatePub == nil) != (c.e.DelegatePub == nil) || back.EKIssuer != c.e.EKIssuer {
+				(back.DelegatePub == nil) != (c.e.DelegatePub == nil) || back.EKIssuer != c.e.EKIssuer || back.RootLogin != c.e.RootLogin ||
+				back.RootLoginWhy != c.e.RootLoginWhy || back.InstallUser != c.e.InstallUser || back.KRLListing != c.e.KRLListing {
 				t.Errorf("DecodeEnrolled = %+v, %v, want %+v back", back, err, c.e)
 			}
 		})
@@ -57,11 +62,12 @@ func TestEncodeEnrolledRefusesAnAnswerThatAClientTurnsAway(t *testing.T) {
 		name string
 		e    Enrolled
 	}{
-		{"no report key", Enrolled{HostPub: host}},
-		{"1 key as both", Enrolled{HostPub: host, ReportPub: host}},
-		{"a delegate key of another type", Enrolled{HostPub: host, ReportPub: report, DelegatePub: key(t, "delegate")}},
-		{"an issuer with no delegate key", Enrolled{HostPub: host, ReportPub: report, EKIssuer: "CN=EK CA"}},
-		{"an issuer with a control byte", Enrolled{HostPub: host, ReportPub: report, DelegatePub: delegate, EKIssuer: "CN=EK\aCA"}},
+		{"no report key", Enrolled{HostPub: host, RootLogin: RootDirect}},
+		{"1 key as both", Enrolled{HostPub: host, ReportPub: host, RootLogin: RootDirect}},
+		{"a delegate key of another type", Enrolled{HostPub: host, ReportPub: report, DelegatePub: key(t, "delegate"), RootLogin: RootDirect}},
+		{"an issuer with no delegate key", Enrolled{HostPub: host, ReportPub: report, EKIssuer: "CN=EK CA", RootLogin: RootDirect}},
+		{"an issuer with a control byte", Enrolled{HostPub: host, ReportPub: report, DelegatePub: delegate, EKIssuer: "CN=EK\aCA", RootLogin: RootDirect}},
+		{"no root login", Enrolled{HostPub: host, ReportPub: report}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if _, err := EncodeEnrolled(c.e); !errors.Is(err, ErrEnrolled) {
@@ -71,19 +77,27 @@ func TestEncodeEnrolledRefusesAnAnswerThatAClientTurnsAway(t *testing.T) {
 	}
 }
 
-func TestDecodeEnrolledHoldsTheDelegateFieldsToTheirRules(t *testing.T) {
+func TestDecodeEnrolledHoldsEachFieldToItsRules(t *testing.T) {
 	host, report := keyLine(key(t, "host")), keyLine(key(t, "report"))
 	p256, p384 := keyLine(ecKey(t, elliptic.P256())), keyLine(ecKey(t, elliptic.P384()))
-	answer := func(fields string) string {
-		return fmt.Sprintf(`{%s"host_pub":%q,"report_pub":%q,"v":1}`, fields, host, report)
+	answerAs := func(fields, install, rootLogin string) string {
+		return fmt.Sprintf(`{%s"host_pub":%q,%s"krl_listing":true,"report_pub":%q,%s"v":2}`, fields, host, install, report, rootLogin)
 	}
+	answer := func(fields string) string { return answerAs(fields, ``, `"root_login":"direct",`) }
+	longest := fmt.Sprintf(`"delegate_pub":%q,"ek_issuer":%q,`, p256, strings.Repeat(`\"`, MaxIssuer/2))
 	for _, c := range []struct {
 		name string
 		raw  string
 		ok   bool
 	}{
-		{"the 3 fields of a host built before the delegate key", answer(``), true},
-		{"a delegate key and the longest issuer", answer(fmt.Sprintf(`"delegate_pub":%q,"ek_issuer":%q,`, p256, strings.Repeat(`\"`, MaxIssuer/2))), true},
+		{"the fields of a host with no TPM", answer(``), true},
+		{"a delegate key, the longest issuer and the longest reason", answerAs(longest, ``, fmt.Sprintf(`"root_login":"blocked","root_login_why":%q,`, strings.Repeat(`"`, MaxRootLoginWhy))), true},
+		{"an install user", answerAs(``, `"install_user":"aarajh",`, `"root_login":"direct",`), true},
+		{"a root_login that is none of the 3", answerAs(``, ``, `"root_login":"sudo",`), false},
+		{"a reason beside a root login that is not blocked", answerAs(``, ``, `"root_login":"account","root_login_why":"no",`), false},
+		{"a reason over the cap", answerAs(``, ``, fmt.Sprintf(`"root_login":"blocked","root_login_why":%q,`, strings.Repeat("a", MaxRootLoginWhy+1))), false},
+		{"an install user that is root", answerAs(``, `"install_user":"root",`, `"root_login":"direct",`), false},
+		{"an install user that is tilism's root account", answerAs(``, `"install_user":"tlmaccess-root",`, `"root_login":"account",`), false},
 		{"a delegate key with no issuer", answer(fmt.Sprintf(`"delegate_pub":%q,`, p256)), true},
 		{"a delegate key of another type", answer(fmt.Sprintf(`"delegate_pub":%q,`, report)), false},
 		{"a delegate key on another curve", answer(fmt.Sprintf(`"delegate_pub":%q,`, p384)), false},

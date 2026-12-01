@@ -41,7 +41,7 @@ func (f *fakeReach) enrol(context.Context, ssh.PublicKey, hostanchor.Anchor) (ho
 	if err := f.call("enrol"); err != nil {
 		return hostanchor.Enrolled{}, err
 	}
-	return hostanchor.Enrolled{HostPub: f.hostPub, ReportPub: f.report}, nil
+	return hostanchor.Enrolled{HostPub: f.hostPub, ReportPub: f.report, RootLogin: hostanchor.RootDirect, KRLListing: true}, nil
 }
 
 func (f *fakeReach) nudge(context.Context) { _ = f.call("nudge") }

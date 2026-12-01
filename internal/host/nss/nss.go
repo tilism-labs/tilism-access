@@ -217,7 +217,26 @@ func (r Reader) LocalMember(group, account string) (bool, error) {
 // says nothing of a directory group of that name, which has another gid, so the gid that `id -G` prints for a member can
 // be compared with it.
 func (r Reader) LocalGID(group string) (gid string, found bool, err error) {
-	text, err := fs.ReadFile(r.Host, "etc/group")
+	line, found, err := r.localLine("group", group)
+	if err != nil || !found {
+		return "", false, err
+	}
+	if gid, err = GroupGID(line); err != nil {
+		return "", false, fmt.Errorf("/etc/group: the line of %s: %w", group, err)
+	}
+	return gid, true, nil
+}
+
+// LocalPasswd is the first line of the local file etc/passwd for account, and found false where there is none. A line
+// there is an account of the host's own, whatever a directory serves.
+func (r Reader) LocalPasswd(account string) (entry string, found bool, err error) {
+	return r.localLine("passwd", account)
+}
+
+// localLine is the first line of etc/db whose first field is key, with the blanks that glibc skips taken off; found is
+// false where there is no such line or no file.
+func (r Reader) localLine(db, key string) (line string, found bool, err error) {
+	text, err := fs.ReadFile(r.Host, "etc/"+db)
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", false, nil
 	}
@@ -226,14 +245,9 @@ func (r Reader) LocalGID(group string) (gid string, found bool, err error) {
 	}
 	for line := range strings.SplitSeq(string(text), "\n") {
 		line = strings.TrimLeft(line, compatBlanks)
-		if name, _, _ := strings.Cut(line, ":"); name != group {
-			continue
+		if name, _, _ := strings.Cut(line, ":"); name == key {
+			return line, true, nil
 		}
-		gid, err := GroupGID(line)
-		if err != nil {
-			return "", false, fmt.Errorf("/etc/group: the line of %s: %w", group, err)
-		}
-		return gid, true, nil
 	}
 	return "", false, nil
 }

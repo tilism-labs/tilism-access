@@ -161,6 +161,36 @@ func TestAddHostAddsTheServerOnceAndLeavesTheRestOfTheFile(t *testing.T) {
 	}
 }
 
+func TestSetRootAccountWritesTheAccountOnlyWhereTheFileNamesNoOther(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		file      string
+		wantErr   error
+		unchanged bool
+	}{
+		{name: "an entry that host add wrote", file: "# my servers\nhosts:\n  web2: {target: deploy@web2.example.com}\n"},
+		{name: "an entry with the account already", file: "hosts:\n  web2: {target: deploy@web2.example.com, root_account: tlmaccess-root}\n", unchanged: true},
+		{name: "an entry with another root account", file: "hosts:\n  web2: {target: deploy@web2.example.com, root_account: admin}\n", wantErr: ErrOtherRootAccount},
+		{name: "a file with no entry for the host", file: "hosts:\n  web1: {}\n", wantErr: ErrNoSuchHost},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := SetRootAccount([]byte(tc.file), "web2", "tlmaccess-root")
+			if !errors.Is(err, tc.wantErr) || (tc.wantErr == nil) != (err == nil) {
+				t.Fatalf("SetRootAccount = %v, want %v", err, tc.wantErr)
+			}
+			if tc.wantErr != nil {
+				return
+			}
+			f, found := Decode(got)
+			web2, _ := f.Hosts.Get("web2")
+			if len(found) != 0 || web2.RootAccount != "tlmaccess-root" || web2.Target != "deploy@web2.example.com" || tc.unchanged && string(got) != tc.file ||
+				strings.Contains(tc.file, "# my servers") && !strings.Contains(string(got), "# my servers") {
+				t.Errorf("SetRootAccount wrote\n%s\nwant web2 with its target and the root account tlmaccess-root, the comment kept, and no change for unchanged %v", got, tc.unchanged)
+			}
+		})
+	}
+}
+
 func TestAddAgentRefusesANameItMustNotTake(t *testing.T) {
 	const file = "hosts: {web1: {}}\nagents:\n  bot: {key: " + botKey + "}\n"
 	tests := []struct {

@@ -267,6 +267,51 @@ func AddHost(data []byte, name, target string) ([]byte, error) {
 
 var ErrNoSuchHost = errors.New("policy.yaml has no such host")
 
+// ErrOtherRootAccount is a host whose entry in policy.yaml names a root account other than the one that an edit would
+// give it. Which account reaches root on a host is the owner's to change, and an edit never replaces it.
+var ErrOtherRootAccount = errors.New("policy.yaml gives the host another root account")
+
+// SetRootAccount is data, a policy.yaml, with account as the root_account of the host called name, and an entry that names
+// account already comes back as it is. It returns [ErrNoSuchHost] for a file with no such host and [ErrOtherRootAccount]
+// for an entry that names another root account.
+func SetRootAccount(data []byte, name, account string) ([]byte, error) {
+	f, found := Decode(data)
+	if len(found) > 0 {
+		return nil, fmt.Errorf("policy.yaml does not read: %s", found[0].Message)
+	}
+	host, ok := f.Hosts.Get(name)
+	switch {
+	case !ok:
+		return nil, fmt.Errorf("%w: %s", ErrNoSuchHost, canon.Quote([]byte(name)))
+	case host.RootAccount == account:
+		return data, nil
+	case host.RootAccount != "":
+		return nil, fmt.Errorf("%w: host %s has %s, and its sshd lets in only %s", ErrOtherRootAccount, canon.Quote([]byte(name)),
+			canon.Quote([]byte(host.RootAccount)), canon.Quote([]byte(account)))
+	}
+	doc, found := parse(data)
+	if found != nil {
+		return nil, fmt.Errorf("policy.yaml does not read: %s", found[0].Message)
+	}
+	var entry *yaml.Node
+	if hosts := section(doc.Content[0], "hosts"); hosts != nil {
+		entry = section(hosts, name)
+	}
+	if entry == nil || entry.Kind != yaml.MappingNode {
+		return nil, fmt.Errorf("policy.yaml's entry for host %s is not a mapping", canon.Quote([]byte(name)))
+	}
+	entry.Content = append(entry.Content, text("root_account"), text(account))
+	out, err := encode(&doc)
+	if err != nil {
+		return nil, err
+	}
+	after, found := Decode(out)
+	if written, _ := after.Hosts.Get(name); len(found) > 0 || after.Hosts.Len() != f.Hosts.Len() || written.RootAccount != account {
+		return nil, fmt.Errorf("the root account of host %s was not written as the one that was meant", canon.Quote([]byte(name)))
+	}
+	return out, nil
+}
+
 // ErrHostNamed is a host that policy.yaml names where taking it out would change access that the owner wrote: a delegation
 // that lists it in its scope, or a tag that only it carries.
 var ErrHostNamed = errors.New("policy.yaml names the host outside its own entries")

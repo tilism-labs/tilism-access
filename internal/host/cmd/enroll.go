@@ -38,11 +38,12 @@ var (
 const maxHostPub = 16 << 10
 
 // enroll checks everything that can refuse before it writes anything. A tenant change first drops what was written for
-// the old tenant, then makes sync.json, the report key and the delegate key, and writes the enrolment last as the
-// commit point. On a rolled-back host the rollback mark is removed last, so that a crash leaves it rolled back.
+// the old tenant, then makes sync.json, the report key and the delegate key, and writes the enrolment last as the commit
+// point. On a rolled-back host the rollback mark is removed last, so that a crash leaves it rolled back.
 func enroll(ctx context.Context, e Env, args []string) error {
 	fs := flag.NewFlagSet("enroll", flag.ContinueOnError)
 	again := fs.Bool("again", false, "replace the enrolment that this server has")
+	session := sessionFlag(fs)
 	if err := flags(fs, args); err != nil {
 		return err
 	}
@@ -63,6 +64,10 @@ func enroll(ctx context.Context, e Env, args []string) error {
 		return err
 	}
 	hostPub, err := sshdHostKey(facts.HostPub)
+	if err != nil {
+		return err
+	}
+	judged, err := facts.Enrol(ctx, e.SudoUser, *session)
 	if err != nil {
 		return err
 	}
@@ -109,11 +114,11 @@ func enroll(ctx context.Context, e Env, args []string) error {
 	case err != nil:
 		return fmt.Errorf("the server is enrolled, and its first applied report was not written: %w", err)
 	}
-	return answerEnrolled(e, hostanchor.Enrolled{HostPub: hostPub, ReportPub: key.PublicKey(), DelegatePub: delegatePub, EKIssuer: issuer})
+	return answerEnrolled(e, judged, hostanchor.Enrolled{HostPub: hostPub, ReportPub: key.PublicKey(), DelegatePub: delegatePub, EKIssuer: issuer})
 }
 
-func answerEnrolled(e Env, en hostanchor.Enrolled) error {
-	b, err := hostanchor.EncodeEnrolled(en)
+func answerEnrolled(e Env, judged EnrolFacts, en hostanchor.Enrolled) error {
+	b, err := hostanchor.EncodeEnrolled(judged.in(en))
 	if err != nil {
 		return err
 	}

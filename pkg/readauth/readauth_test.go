@@ -13,6 +13,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 	"github.com/tilism-labs/tilism-access/pkg/svc"
@@ -173,8 +174,13 @@ func TestTheLimitsOfADocumentAreTheSpecsAndItsLargestLegalFormFitsThem(t *testin
 	read := Claims{Aud: tenantA + " " + url + " " + pin, Exp: canon.MaxSafeInt, Iat: canon.MaxSafeInt - int64(Life/time.Second),
 		Key: ssh.FingerprintSHA256(s.PublicKey()), Proc: "/a.b.Svc/" + strings.Repeat("M", maxProcedure-len("/a.b.Svc/"))}
 	call := CallClaims{Aud: read.Aud, Body: BodyHash(requestBody), Exp: read.Exp, Iat: read.Iat, Key: read.Key, Proc: read.Proc}
+	console := ConsoleClaims{Aud: read.Aud, Chal: exampleChallenge, Exp: -canon.MaxSafeInt + int64(Life/time.Second), Iat: -canon.MaxSafeInt,
+		Key: read.Key, Path: "/" + strings.Repeat("p", maxPath-1), Site: siteOf(policydoc.MaxConsoleURL)}
 	if maxAudience != commonv1.MaxAudienceBytes {
 		t.Fatalf("maxAudience is %d, but the FetchRequest audience is capped at %d", maxAudience, commonv1.MaxAudienceBytes)
+	}
+	if n := len(mustEncode(t, &console)); n != 766 {
+		t.Fatalf("the largest console document is %d bytes, want signin.md's 766", n)
 	}
 	if len(read.Aud) != maxAudience || len(read.Proc) != maxProcedure {
 		t.Fatalf("the claims are %d and %d bytes, want the caps %d and %d", len(read.Aud), len(read.Proc), maxAudience, maxProcedure)
@@ -190,8 +196,11 @@ func TestTheLimitsOfADocumentAreTheSpecsAndItsLargestLegalFormFitsThem(t *testin
 			func() error { _, err := Parse(forge(t, read, s, Namespace)); return err },
 			func() (int, error) { return canon.Decode(mustEncode(t, &read), limits, new(Claims)) }},
 		{"call token", callLimits, canon.Limits{MaxBytes: 640, MaxDepth: 1, MaxKey: 8, MaxString: 224, MaxEntries: 6, MaxValues: 7, MaxHeld: 4096},
-			func() error { _, err := ParseCall(forgeCall(t, call, s, CallNamespace)); return err },
+			func() error { _, err := ParseCall(forge(t, call, s, CallNamespace)); return err },
 			func() (int, error) { return canon.Decode(mustEncode(t, &call), callLimits, new(CallClaims)) }},
+		{"console token", consoleLimits, canon.Limits{MaxBytes: 768, MaxDepth: 1, MaxKey: 8, MaxString: 224, MaxEntries: 7, MaxValues: 8, MaxHeld: 4096},
+			func() error { _, err := ParseConsole(forge(t, console, s, ConsoleNamespace)); return err },
+			func() (int, error) { return canon.Decode(mustEncode(t, &console), consoleLimits, new(ConsoleClaims)) }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if c.got != c.want {
@@ -222,7 +231,7 @@ func TestTheCapsOnADocumentAreEnforcedAtEachLayer(t *testing.T) {
 		cap    int
 		parsed int
 		limit  canon.Limits
-	}{{"read token", 512, maxDoc, limits}, {"call token", 640, maxCallDoc, callLimits}} {
+	}{{"read token", 512, maxDoc, limits}, {"call token", 640, maxCallDoc, callLimits}, {"console token", 768, maxConsoleDoc, consoleLimits}} {
 		t.Run(c.name, func(t *testing.T) {
 			for _, over := range []bool{false, true} {
 				n := c.cap

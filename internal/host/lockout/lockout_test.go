@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -360,6 +361,79 @@ func TestLoginsAreTheAccountsWithALineAndMarkTheOwnersWaysIn(t *testing.T) {
 			}
 			if got := Logins(tc.g, out); !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("Logins = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestKeyLoginRefusalNamesTheLineThatTurnsTheAccountAway(t *testing.T) {
+	const rootEntry = "root:x:0:0::/root:/bin/sh"
+	for _, tc := range []struct {
+		name     string
+		account  string
+		entry    string
+		conf     string
+		set      map[string]string
+		from     Peer
+		loopback map[string]string
+		nsswitch string
+		fail     string
+		want     string
+		wantErr  error
+	}{
+		{name: "root on a host that lets root in by key", account: "root", entry: rootEntry},
+		{name: "root on a host that has no root account, which apply does not make", account: "root", wantErr: ErrNoAccount},
+		{name: "root under a PermitRootLogin no of a host file", account: "root", entry: rootEntry, conf: "PermitRootLogin no\n",
+			set: map[string]string{"permitrootlogin": "no"}, want: "PermitRootLogin no turns its key logins away (" + hostConf + " line 1)"},
+		{name: "root from the owner's address under a Match Address block that lets root in only from 127.0.0.1", account: "root", entry: rootEntry,
+			conf: "PermitRootLogin no\nMatch Address 127.0.0.1\n\tPermitRootLogin prohibit-password\n", set: map[string]string{"permitrootlogin": "no"},
+			loopback: map[string]string{}, from: Peer{Client: netip.MustParseAddr("192.0.2.1"), Server: netip.MustParseAddr("192.0.2.10"), Port: 22},
+			want: "PermitRootLogin no turns its key logins away (" + hostConf + " line 1)"},
+		{name: "root from the owner's address under an AllowUsers that lists root only from 127.0.0.1", account: "root", entry: rootEntry,
+			conf: "AllowUsers root@127.0.0.1 ops\n", set: map[string]string{"allowusers": "root@127.0.0.1\nops"},
+			from: Peer{Client: netip.MustParseAddr("192.0.2.1"), Server: netip.MustParseAddr("192.0.2.10"), Port: 22},
+			want: "AllowUsers does not list it (" + hostConf + " line 1)"},
+		{name: "an account that the host lacks, which an AllowUsers does not list", account: "tlmaccess-root", conf: "AllowUsers aarajh\n",
+			set: map[string]string{"allowusers": "aarajh"}, want: "AllowUsers does not list it (" + hostConf + " line 1)"},
+		{name: "an account that the host lacks, under an AllowGroups that apply judges once it has made the account", account: "tlmaccess-root",
+			set: map[string]string{"allowgroups": "wheel"}},
+		{name: "tilism's root account once apply has made it, whose groups an AllowGroups lists none of", account: "tlmaccess-root",
+			entry: "tlmaccess-root:x:1001:1001::/home/tlmaccess-root:/bin/sh", conf: "AllowGroups wheel\n",
+			set: map[string]string{"allowgroups": "wheel"}, want: "AllowGroups lists none of its groups (" + hostConf + " line 1)"},
+		{name: "an account that the host has, whose login shell ends every login", account: "tlmaccess-root",
+			entry: "tlmaccess-root:x:1001:1001::/home/tlmaccess-root:/usr/sbin/nologin", want: "its login shell ends every login"},
+		{name: "an account that a directory host has no entry for", account: "tlmaccess-root", nsswitch: "passwd: files sss\ngroup: files\n", wantErr: ErrUnjudged},
+		{name: "an sshd -T that fails", account: "root", entry: rootEntry, fail: "sshd", wantErr: ErrUnjudged},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := host(t)
+			if tc.conf != "" {
+				must(t, os.WriteFile(filepath.Join(root, hostConf), []byte(tc.conf), 0o644)) //nolint:gosec // G306: a test fixture
+			}
+			if tc.nsswitch != "" {
+				must(t, os.WriteFile(filepath.Join(root, "etc/nsswitch.conf"), []byte(tc.nsswitch), 0o644)) //nolint:gosec // G306: a test fixture
+			}
+			f := &runnertest.Fake{Script: func(c runner.Cmd) ([]byte, error) {
+				switch {
+				case c.Name == tc.fail:
+					return nil, runnertest.Exit{Code: 1}
+				case c.Name == "sshd" && tc.loopback != nil && strings.HasSuffix(c.Args[len(c.Args)-1], ",addr=127.0.0.1"):
+					return sshdT(tc.loopback), nil
+				case c.Name == "sshd":
+					return sshdT(tc.set), nil
+				case c.Name == "id":
+					return []byte("1001\n"), nil
+				case c.Args[0] == "group":
+					return []byte("tlmaccess-root:x:1001:\n"), nil
+				case tc.entry == "":
+					return nil, runnertest.Exit{Code: 2}
+				}
+				return []byte(tc.entry + "\n"), nil
+			}}
+			c := Checker{Run: f, Config: sshdconf.Reader{FS: regfile.FS(root), Main: sshdConfig, DropIn: dropIn}}
+			got, err := c.KeyLoginRefusal(t.Context(), sshdConfig, tc.account, tc.account == "tlmaccess-root", tc.from)
+			if got != tc.want || !errors.Is(err, tc.wantErr) || (tc.wantErr == nil) != (err == nil) {
+				t.Errorf("KeyLoginRefusal = %q, %v; want %q, %v", got, err, tc.want, tc.wantErr)
 			}
 		})
 	}

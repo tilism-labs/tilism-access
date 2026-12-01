@@ -27,10 +27,10 @@ import (
 
 const coordinatorPin = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
-// answerOf is the bytes that enroll prints for these 2 keys. It is a literal and not [hostanchor.EncodeEnrolled], so
-// that a host built before this encoder is read as it was.
+// answerOf is the bytes that enroll prints for these 2 keys on a host whose sshd lets root in. It is a literal and not
+// [hostanchor.EncodeEnrolled], so that a change to the encoder that a host would print differently fails here.
 func answerOf(host, report ssh.PublicKey) string {
-	return fmt.Sprintf(`{"host_pub":%q,"report_pub":%q,"v":1}`+"\n", enroltest.Line(host), enroltest.Line(report))
+	return fmt.Sprintf(`{"host_pub":%q,"krl_listing":true,"report_pub":%q,"root_login":"direct","v":2}`+"\n", enroltest.Line(host), enroltest.Line(report))
 }
 
 func TestEnrollTakesOnlyAnAnswerItKnows(t *testing.T) {
@@ -44,30 +44,30 @@ func TestEnrollTakesOnlyAnAnswerItKnows(t *testing.T) {
 		wantExit     int
 		wantDelegate ssh.PublicKey
 	}{
-		{name: "the bytes that enroll printed at 21de403, with the pinned host key", answer: func(pin ssh.PublicKey) string { return answerOf(pin, report) }},
+		{name: "the bytes of version 2, with the pinned host key", answer: func(pin ssh.PublicKey) string { return answerOf(pin, report) }},
 		{
 			name:    "another host key than the pin",
 			answer:  func(ssh.PublicKey) string { return answerOf(enroltest.NewSigner(t).PublicKey(), report) },
 			wantErr: ErrHostPubNotPin,
 		},
 		{
-			name: "an answer of version 2",
+			name: "an answer of version 3",
 			answer: func(pin ssh.PublicKey) string {
-				return strings.Replace(answerOf(pin, report), `"v":1`, `"v":2`, 1)
+				return strings.Replace(answerOf(pin, report), `"v":2`, `"v":3`, 1)
 			},
 			wantErr: hostanchor.ErrEnrolled,
 		},
 		{
 			name: "a delegate key that is ed25519, which a TPM has not",
 			answer: func(pin ssh.PublicKey) string {
-				return fmt.Sprintf(`{"delegate_pub":%q,"host_pub":%q,"report_pub":%q,"v":1}`+"\n", enroltest.Line(report), enroltest.Line(pin), enroltest.Line(report))
+				return fmt.Sprintf(`{"delegate_pub":%q,"host_pub":%q,"krl_listing":true,"report_pub":%q,"root_login":"direct","v":2}`+"\n", enroltest.Line(report), enroltest.Line(pin), enroltest.Line(report))
 			},
 			wantErr: hostanchor.ErrEnrolled,
 		},
 		{
 			name: "a delegate key that is P-256, with the issuer of its certificate",
 			answer: func(pin ssh.PublicKey) string {
-				return fmt.Sprintf(`{"delegate_pub":%q,"ek_issuer":%q,"host_pub":%q,"report_pub":%q,"v":1}`+"\n", enroltest.Line(delegate.PublicKey()), "CN=A CA,O=Google LLC",
+				return fmt.Sprintf(`{"delegate_pub":%q,"ek_issuer":%q,"host_pub":%q,"krl_listing":true,"report_pub":%q,"root_login":"direct","v":2}`+"\n", enroltest.Line(delegate.PublicKey()), "CN=A CA,O=Google LLC",
 					enroltest.Line(pin), enroltest.Line(report))
 			},
 			wantDelegate: delegate.PublicKey(),

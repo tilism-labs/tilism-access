@@ -67,12 +67,13 @@ func env() cmd.Env {
 	return cmd.Env{
 		Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr,
 		Root:     os.Geteuid() == 0,
+		SudoUser: os.Getenv("SUDO_USER"),
 		Paths:    paths,
 		Layout:   layout,
 		Run:      run,
 		TPM:      chip,
 		Verifier: func(ctx context.Context) (sigdoc.Verifier, func(), error) { return verifier(ctx, run, paths.State()) },
-		Facts:    func() (cmd.Facts, error) { return facts(run) },
+		Facts:    func() (cmd.Facts, error) { return facts(run, paths) },
 		Systemd:  func() (bool, error) { return systemdRuns(run) },
 		Cgroup:   cgroup,
 		IsSelf:   isSelf,
@@ -136,11 +137,16 @@ func selectPlatform(tools *runner.Tools) (*platform.Selection, error) {
 	return platform.Select(regfile.FS("/"), osDefinition(tools), nil, rootowned.ReadProblem)
 }
 
-func facts(run *runner.Host) (cmd.Facts, error) {
-	sel, err := selectPlatform(runner.NewTools(run))
+func facts(run *runner.Host, paths cmd.Paths) (cmd.Facts, error) {
+	tools := runner.NewTools(run)
+	sel, err := selectPlatform(tools)
 	if err != nil {
 		return cmd.Facts{}, err
 	}
 	p := sel.Platform
-	return cmd.Facts{HostPub: p.Profile().HostPub, Systemd: p.Init() == platform.InitSystemd, Logins: cmd.LoginReader(p, run)}, nil
+	judge, err := cmd.NewEnrolJudge(cmd.Parts{Run: run, Tools: tools, Platform: p, Family: family, StoreDir: paths.Etc, StateDir: paths.State()})
+	if err != nil {
+		return cmd.Facts{}, err
+	}
+	return cmd.Facts{HostPub: p.Profile().HostPub, Systemd: p.Init() == platform.InitSystemd, Logins: cmd.LoginReader(p, run), Enrol: judge}, nil
 }

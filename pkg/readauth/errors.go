@@ -2,8 +2,8 @@ package readauth
 
 import "errors"
 
-// Contract failures of a read token or a call token, tested with errors.Is. A message quotes attacker text only clipped, so no
-// refusal grows with the input, and it never holds the token.
+// Contract failures of a read token, a call token or a console sign-in token, tested with errors.Is. A message quotes
+// attacker text only clipped, so no refusal grows with the input, and it never holds the token.
 var (
 	// ErrMalformed is a header that is not the one spelling of a token: too long, not 2 strict base64 parts, a document
 	// that is not canonical JSON of exactly the fields of its kind, a field outside its grammar, or a lifetime outside

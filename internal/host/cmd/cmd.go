@@ -71,6 +71,9 @@ type Facts struct {
 	HostPub string
 	Systemd bool
 	Logins  report.Reader
+	// Enrol judges what the enrol answer says of the host besides its keys, with the account that ran the verb under sudo
+	// ([Env.SudoUser]) and the SSH_CONNECTION of the owner's session, and is [NewEnrolJudge]'s in production.
+	Enrol func(ctx context.Context, sudoUser, session string) (EnrolFacts, error)
 }
 
 // Env is everything a verb reads of the process and the host, so that a test runs a verb without being root.
@@ -78,9 +81,12 @@ type Env struct {
 	Stdin          io.Reader
 	Stdout, Stderr io.Writer
 	Root           bool
-	Paths          Paths
-	Layout         func() (spool.Layout, error)
-	Run            Runner
+	// SudoUser is the SUDO_USER that sudo gave the process, and "" for none. A confined verb passes it to its one-shot
+	// ([oneShotArgv]), which systemd-run starts with no variable of the caller's.
+	SudoUser string
+	Paths    Paths
+	Layout   func() (spool.Layout, error)
+	Run      Runner
 	// TPM is the chip that enrol makes the host's delegate key in: [tpmkey.Hardware] in production, so that no input of a
 	// verb or the environment picks what is opened.
 	TPM tpmkey.Chip
@@ -121,7 +127,7 @@ type verb struct {
 }
 
 var verbs = map[string]verb{
-	"enroll": {"enroll [--again] < ANCHOR", "Enrol this server from the anchor on standard input and print its host keys, and its delegate key when it has a TPM. Run by tilism host add.", true, confined, enroll},
+	"enroll": {"enroll [--again] [--session SSH_CONNECTION] < ANCHOR", "Enrol this server from the anchor on standard input and print its host keys, and its delegate key when it has a TPM. Run by tilism host add.", true, confined, enroll},
 	"status": {"status", "Print this server's newest signed applied report, or without root its liveness and version. Run by tilism or by hand.", false, confined, status},
 	"pull":   {"pull", "Ask tlmaccess-syncd to fetch updates now, and wait up to 30 seconds for a run to answer. Run by tilism or by hand.", true, confined, pull},
 	"run":    {"run", "Apply what tlmaccess-syncd delivered, and finish or revert what an earlier run left. Run by the units and cron.", true, confined, run},
@@ -136,7 +142,7 @@ var verbs = map[string]verb{
 		"delegate.json. Run by tilism host add.", true, confined, writeDelegateConfig},
 	"anchor-policy": {"anchor-policy < ANCHOR", "Store the policy anchor on standard input as the record that this server's policy follower starts from, and print the " +
 		"version and hash that it read back. Run by tilism host add.", true, confined, anchorPolicy},
-	"new-delegate-key": {"new-delegate-key", "Make this server's next delegate key in its TPM, and print it as enroll does. The keys that no delegation names " +
+	"new-delegate-key": {"new-delegate-key [--session SSH_CONNECTION]", "Make this server's next delegate key in its TPM, and print it as enroll does. The keys that no delegation names " +
 		"and that do not wait go in the same write, and a key that a later document stops naming goes at the end of a run. Run by tilism when it rotates the key.", true, confined, newDelegateKey},
 	"install-units": {"install-units", "Write this binary's systemd units, reload systemd, and start tlmaccess-apply's path, timer and one run. Run by install.sh.", true,
 		neverConfined, installUnits},

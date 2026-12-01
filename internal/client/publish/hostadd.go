@@ -201,6 +201,8 @@ type addition struct {
 	delegatePub  ssh.PublicKey
 	delegationID string
 	noDelegation error
+
+	rootAccount, installUser string
 }
 
 // readLocally reads the state and policy.yaml with no lock, because a later step holds each of them again where it
@@ -411,6 +413,10 @@ func (ad *addition) enrolAndPublish(ctx context.Context, r reach) (Enrolled, err
 	if err := enrol.CheckHostPub(enrolled, ad.seen.Key); err != nil {
 		return Enrolled{}, err
 	}
+	if ad.rootAccount, err = rootAccountFor(ad.a.Name, enrolled, ad.a.Command()); err != nil {
+		return Enrolled{}, err
+	}
+	ad.installUser = enrolled.InstallUser
 	say(ad.p.Admin.Out, "Enrolled %s, which reports under %s.\n", ad.a.Name, ssh.FingerprintSHA256(enrolled.ReportPub))
 	var delegateLine string
 	switch pub, why := delegateKey(ad.a.Name, enrolled); {
@@ -440,6 +446,30 @@ func (ad *addition) enrolAndPublish(ctx context.Context, r reach) (Enrolled, err
 	return out, nil
 }
 
+// ErrRootBlocked is an enrol answer whose host's sshd lets neither root nor [names.TilismRootAccount] log in with a key, so
+// that no document could give the owner a way back to root there.
+var ErrRootBlocked = errors.New("publish: the host's sshd lets neither root nor tilism's root account log in with a key")
+
+// rootAccountFor is the root_account of the host's entry: none for a host whose sshd lets root in with a key, and
+// [names.TilismRootAccount] for one that lets only that account in. Before anything is published it refuses a host that
+// lets neither in ([ErrRootBlocked]) and one whose ssh-keygen can't list a key revocation list ([enrol.ErrNoKRLListing]).
+// The host is enrolled by then, so each refusal names rerun.
+func rootAccountFor(name string, e hostanchor.Enrolled, rerun string) (string, error) {
+	if !e.KRLListing {
+		return "", fmt.Errorf("host %s is enrolled and not published: %w. Update OpenSSH on %s, then run %s", name, enrol.ErrNoKRLListing, name, rerun)
+	}
+	switch e.RootLogin {
+	case hostanchor.RootDirect:
+		return "", nil
+	case hostanchor.RootAccount:
+		return names.TilismRootAccount, nil
+	case hostanchor.RootBlocked:
+		return "", fmt.Errorf("%w. %s says that %s. Change that on %s so that %s can log in with a key, then run %s", ErrRootBlocked, name,
+			canon.Quote([]byte(e.RootLoginWhy)), name, names.TilismRootAccount, rerun)
+	}
+	return "", fmt.Errorf("%w: host %s answered root_login %s", ErrRootBlocked, name, canon.Quote([]byte(e.RootLogin)))
+}
+
 // delegationLife is how long the delegation that host add writes lasts. The owner changes it in policy.yaml.
 const delegationLife = 365 * 24 * time.Hour
 
@@ -459,9 +489,13 @@ func delegateKey(name string, e hostanchor.Enrolled) (ssh.PublicKey, string) {
 }
 
 // editPolicy is the edit of policy.yaml that [Publisher.withPolicyEdit] restores when nothing was published: the server's
-// entry and, for a host with a delegate key, its delegation, in 1 edit so that no restore leaves 1 of them.
+// entry with its root account and, for a host with a delegate key, its delegation, in 1 edit so that no restore leaves a
+// part of it. A host with a root account is held to [addition.breakGlassAccount] before anything is written.
 func (ad *addition) editPolicy(old []byte) ([]byte, error) {
 	next, err := ad.addHostEntry(old)
+	if err == nil && ad.rootAccount != "" {
+		next, err = ad.withRootAccount(next)
+	}
 	if err != nil || ad.delegatePub == nil {
 		return next, err
 	}
@@ -475,6 +509,51 @@ func (ad *addition) editPolicy(old []byte) ([]byte, error) {
 	}
 	ad.delegationID = id
 	return withDelegation, nil
+}
+
+// withRootAccount is data, policy.yaml with the server's entry, with the host's root account in the entry
+// ([policy.SetRootAccount]), refused when the entry fails [addition.breakGlassAccount].
+func (ad *addition) withRootAccount(data []byte) ([]byte, error) {
+	next, err := policy.SetRootAccount(data, ad.a.Name, ad.rootAccount)
+	if err != nil {
+		return nil, err
+	}
+	if err := ad.breakGlassAccount(next); err != nil {
+		return nil, err
+	}
+	return next, nil
+}
+
+// ErrBreakGlassAccount is a host that only tilism's root account reaches, whose entry would give the break-glass keys of
+// policy.yaml to an account that the host did not vouch for.
+var ErrBreakGlassAccount = errors.New("publish: the host has no account that the break-glass keys may go to")
+
+// breakGlassAccount refuses next ([ErrBreakGlassAccount]) when the file has break-glass keys and the user of the host's
+// target is not the install user of the host's answer. A host reports an install user only for a local account that a person
+// logs in to, so the keys never go to a directory account, a service account or an account that the host lacks.
+func (ad *addition) breakGlassAccount(next []byte) error {
+	f, found := policy.Decode(next)
+	if len(found) > 0 {
+		return fmt.Errorf("policy.yaml does not read: %s", found[0].Message)
+	}
+	if f.BreakGlass.Len() == 0 {
+		return nil
+	}
+	host, _ := f.Hosts.Get(ad.a.Name)
+	user := host.OwnerAccount()
+	if user == "" {
+		return fmt.Errorf("%w: only %s reaches root on %s, where the break-glass keys go to the user of its target, and policy.yaml gives %s no target. Give it the target USER@HOST in policy.yaml, where USER is your own local account on %s that you run sudo from, then run %s",
+			ErrBreakGlassAccount, names.TilismRootAccount, ad.a.Name, ad.a.Name, ad.a.Name, ad.a.Command())
+	}
+	if ad.installUser == user {
+		return nil
+	}
+	said := "the account that ran the enrol under sudo is not a local account that a person logs in to"
+	if ad.installUser != "" {
+		said = "the enrol ran under sudo from " + canon.Quote([]byte(ad.installUser))
+	}
+	return fmt.Errorf("%w: only %s reaches root on %s, where the break-glass keys go to %s, the user of its target, and %s says that %s. Add %s again with a target whose user is your own local account on it that you run sudo from",
+		ErrBreakGlassAccount, names.TilismRootAccount, ad.a.Name, canon.Quote([]byte(user)), ad.a.Name, said, ad.a.Name)
 }
 
 func (ad *addition) sayDelegation() {

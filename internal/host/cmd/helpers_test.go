@@ -107,6 +107,9 @@ type rig struct {
 	notSelf, noBus                  bool
 	probe                           func() (netdenial.State, error)
 	loginLog                        platform.LoginLog
+	judged                          EnrolFacts
+	judgedErr                       error
+	judgedFor, sessionFor, sudoUser string
 }
 
 type faultingRunner struct {
@@ -173,7 +176,8 @@ func newRig(t *testing.T) *rig {
 	r := &rig{t: t, paths: Paths{Etc: filepath.Join(dir, "etc"), Base: filepath.Join(dir, "var")}, hostPub: filepath.Join(dir, "ssh_host_ed25519_key.pub"),
 		fake: &runnertest.Fake{}, verifier: refusing{}, root: true, pull: PullTimes{Wait: 300 * time.Millisecond, StartAfter: time.Hour, Poll: 5 * time.Millisecond},
 		now: testNow, units: packaging.Units(), unitDir: filepath.Join(dir, "units"), cgroup: "0::/system.slice/" + applyService + "\n",
-		probe: func() (netdenial.State, error) { return netdenial.Denied, nil }, loginLog: platform.LoginLog{File: filepath.Join(dir, "auth.log")}}
+		probe: func() (netdenial.State, error) { return netdenial.Denied, nil }, loginLog: platform.LoginLog{File: filepath.Join(dir, "auth.log")},
+		judged: EnrolFacts{RootLogin: hostanchor.RootDirect, KRLListing: true}}
 	r.write(r.loginLog.File, "")
 	r.tpm = &rigChip{Chip: tpmtest.New()}
 	r.tpm.EK = ekCertificate(t, ekIssuer)
@@ -233,7 +237,7 @@ func (r *rig) env(stdin string) Env {
 	}
 	return Env{
 		Exit: exit, HardBound: r.hardBound,
-		Stdin: strings.NewReader(stdin), Stdout: &r.out, Stderr: &r.errOut, Root: r.root, Paths: r.paths,
+		Stdin: strings.NewReader(stdin), Stdout: &r.out, Stderr: &r.errOut, Root: r.root, SudoUser: r.sudoUser, Paths: r.paths,
 		Layout: func() (spool.Layout, error) {
 			return spool.Layout{RootUID: os.Getuid(), SyncUID: os.Getuid(), SyncGID: os.Getgid()}, nil
 		},
@@ -259,7 +263,11 @@ func (r *rig) env(stdin string) Env {
 }
 
 func (r *rig) facts() Facts {
-	return Facts{HostPub: r.hostPub, Systemd: r.systemd, Logins: report.Reader{Log: r.loginLog, Run: faultingRunner{r.fake, r}}}
+	return Facts{HostPub: r.hostPub, Systemd: r.systemd, Logins: report.Reader{Log: r.loginLog, Run: faultingRunner{r.fake, r}},
+		Enrol: func(_ context.Context, sudoUser, session string) (EnrolFacts, error) {
+			r.judgedFor, r.sessionFor = sudoUser, session
+			return r.judged, r.judgedErr
+		}}
 }
 
 func (r *rig) run(stdin string, args ...string) int {

@@ -11,10 +11,19 @@ import (
 )
 
 // validate is what [Parse] and [Make] share, so a token that is made is a token that parses.
-func (c *Claims) validate() error { return validateCommon(c.Aud, c.Key, c.Proc, c.Exp, c.Iat) }
+func (c *Claims) validate() error {
+	if err := validateCommon(c.Aud, c.Key, c.Exp, c.Iat); err != nil {
+		return err
+	}
+	if !validProcedure(c.Proc) {
+		return fmt.Errorf("%w: proc is not a Connect procedure name", ErrMalformed)
+	}
+	return nil
+}
 
 func (c *CallClaims) validate() error {
-	if err := validateCommon(c.Aud, c.Key, c.Proc, c.Exp, c.Iat); err != nil {
+	read := Claims{Aud: c.Aud, Exp: c.Exp, Iat: c.Iat, Key: c.Key, Proc: c.Proc}
+	if err := read.validate(); err != nil {
 		return err
 	}
 	if !names.ValidPreviousHash(c.Body) {
@@ -23,15 +32,12 @@ func (c *CallClaims) validate() error {
 	return nil
 }
 
-func validateCommon(aud, key, proc string, exp, iat int64) error {
+func validateCommon(aud, key string, exp, iat int64) error {
 	if err := validAudience(aud); err != nil {
 		return fmt.Errorf("%w: %w", ErrMalformed, err)
 	}
 	if !names.ValidFingerprint(key) {
 		return fmt.Errorf("%w: key is not a SHA256 fingerprint", ErrMalformed)
-	}
-	if !validProcedure(proc) {
-		return fmt.Errorf("%w: proc is not a Connect procedure name", ErrMalformed)
 	}
 	if life := exp - iat; life < 1 || life > int64(Life/time.Second) {
 		return fmt.Errorf("%w: lifetime is not 1 to %d seconds", ErrMalformed, int64(Life/time.Second))

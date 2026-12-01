@@ -105,3 +105,25 @@ func TestUIDsKeepUID0ForANameThatAnotherLineGivesAnotherUID(t *testing.T) {
 		t.Errorf("UIDs = %v, %v; want toor with uid 0", got, err)
 	}
 }
+
+func TestLocalPasswdIsTheFirstLineOfTheLocalFile(t *testing.T) {
+	for _, tc := range []struct {
+		name, file, want string
+		found            bool
+	}{
+		{"a line after blanks, before another of the same name", " \taarajh:x:1000:1000::/home/aarajh:/bin/bash\naarajh:x:0:0::/:/bin/sh\n", "aarajh:x:1000:1000::/home/aarajh:/bin/bash", true},
+		{"a file that names another account whose name starts the same", "aarajh2:x:1001:1001::/home/aarajh2:/bin/bash\n", "", false},
+		{"no file", "", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			host := fstest.MapFS{}
+			if tc.file != "" {
+				host["etc/passwd"] = &fstest.MapFile{Data: []byte(tc.file)}
+			}
+			got, found, err := reader(host, nil, 0).LocalPasswd("aarajh")
+			if got != tc.want || found != tc.found || err != nil {
+				t.Errorf("LocalPasswd = %q, %v, %v; want %q, %v", got, found, err, tc.want, tc.found)
+			}
+		})
+	}
+}

@@ -12,6 +12,10 @@ const (
 	BSDRootAccount = "toor"
 )
 
+// TilismRootAccount is the root account that tilism makes on a host whose sshd refuses root's key logins, which the
+// host's policy entry then names as its root_account.
+const TilismRootAccount = "tlmaccess-root"
+
 // ProbeAccount is the account that the login probe logs in as. It has no home, a password field that nobody can match and
 // a no-login shell, and no document may name it.
 const (

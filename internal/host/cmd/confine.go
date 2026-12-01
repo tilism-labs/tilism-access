@@ -15,6 +15,7 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/host/platform/linux"
 	"github.com/tilism-labs/tilism-access/internal/host/runner"
+	"github.com/tilism-labs/tilism-access/internal/hostanchor"
 	"github.com/tilism-labs/tilism-access/packaging"
 )
 
@@ -95,7 +96,7 @@ func reexec(ctx context.Context, e Env, name string, args []string, c confinemen
 	if same, err := e.IsSelf(self); err != nil || !same {
 		return refusal(errors.Join(fmt.Errorf("this process is not the installed %s", self), err))
 	}
-	argv, err := oneShotArgv(e.Units, self, name, args, c)
+	argv, err := oneShotArgv(e.Units, self, name, args, c, e.SudoUser)
 	if err != nil {
 		return refusal(err)
 	}
@@ -108,7 +109,9 @@ func reexec(ctx context.Context, e Env, name string, args []string, c confinemen
 	return e.Run.Run(call)
 }
 
-func oneShotArgv(units fs.FS, self, verb string, args []string, c confinement) ([]string, error) {
+// oneShotArgv passes sudoUser as the child's SUDO_USER only when [hostanchor.ValidInstallUser] would take it, so the child
+// otherwise has none.
+func oneShotArgv(units fs.FS, self, verb string, args []string, c confinement, sudoUser string) ([]string, error) {
 	raw, err := fs.ReadFile(units, applyService)
 	if err != nil {
 		return nil, err
@@ -129,6 +132,9 @@ func oneShotArgv(units fs.FS, self, verb string, args []string, c confinement) (
 	env, _ := packaging.Value(service, "Service", "Environment")
 	for _, word := range strings.Fields(env) {
 		argv = append(argv, "--setenv="+word)
+	}
+	if hostanchor.ValidInstallUser(sudoUser) {
+		argv = append(argv, "--setenv=SUDO_USER="+sudoUser)
 	}
 	return append(append(argv, "--", self, verb), args...), nil
 }

@@ -63,9 +63,13 @@ func Audience(tenant string, s *svc.Service) (string, error) {
 
 // Make signs a token for the procedure proc of the audience aud, issued at now and valid for [Life], and returns the
 // header's value. It refuses a claim that [Parse] would refuse, so every token it returns parses, and wraps
-// [ErrMalformed] for that.
+// [ErrMalformed] for that and for a zero now.
 func Make(s ssh.Signer, aud, proc string, now time.Time) (string, error) {
-	c := Claims{Aud: aud, Exp: now.Add(Life).Unix(), Iat: now.Unix(), Key: ssh.FingerprintSHA256(s.PublicKey()), Proc: proc}
+	iat, exp, err := times(now)
+	if err != nil {
+		return "", err
+	}
+	c := Claims{Aud: aud, Exp: exp, Iat: iat, Key: ssh.FingerprintSHA256(s.PublicKey()), Proc: proc}
 	if err := c.validate(); err != nil {
 		return "", err
 	}
@@ -74,6 +78,15 @@ func Make(s ssh.Signer, aud, proc string, now time.Time) (string, error) {
 		return "", err
 	}
 	return signDoc(s, Namespace, doc)
+}
+
+// times is the 1 place that every maker reads its time from, for a token that lives exactly [Life]. A zero now is a
+// clock that was never read, which would issue a token in year 1, so it wraps [ErrMalformed].
+func times(now time.Time) (iat, exp int64, err error) {
+	if now.IsZero() {
+		return 0, 0, fmt.Errorf("%w: no issue time", ErrMalformed)
+	}
+	return now.Unix(), now.Add(Life).Unix(), nil
 }
 
 func encode(c any) ([]byte, error) {
@@ -155,18 +168,29 @@ type Token struct {
 // JSON of the 5 claims, each inside its grammar, with a lifetime of 1 to [Life] seconds. Every refusal wraps
 // [ErrMalformed]. It checks no signature and no time.
 func Parse(header string) (*Token, error) {
-	s, err := split(header, maxDoc)
+	t := &Token{}
+	s, err := parseDoc(header, maxDoc, limits, &t.claims)
 	if err != nil {
 		return nil, err
 	}
-	t := &Token{signed: s}
-	if _, err := canon.Decode(s.doc, limits, &t.claims); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrMalformed, err)
-	}
-	if err := t.claims.validate(); err != nil {
-		return nil, err
-	}
+	t.signed = s
 	return t, nil
+}
+
+// parseDoc is what every token parser shares: split, the canonical decode of the document into claims under l, and
+// claims' own grammars. Every refusal wraps [ErrMalformed], and a refusal of the decoder wraps its error too.
+func parseDoc(header string, maxDoc int, l canon.Limits, claims interface{ validate() error }) (signed, error) {
+	s, err := split(header, maxDoc)
+	if err != nil {
+		return signed{}, err
+	}
+	if _, err := canon.Decode(s.doc, l, claims); err != nil {
+		return signed{}, fmt.Errorf("%w: %w", ErrMalformed, err)
+	}
+	if err := claims.validate(); err != nil {
+		return signed{}, err
+	}
+	return s, nil
 }
 
 // Claims returns what the token says. None of it is verified until [Token.Verify] has accepted the token.

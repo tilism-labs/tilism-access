@@ -9,38 +9,71 @@ import (
 	"strings"
 )
 
-// refusal says why OpenSSH's allowed_user and auth_root_allowed would turn a key login of a away, or "". A login with
-// tilism's admin lines forces no command, so forced-commands-only refuses it as no does. Since sshd is asked about a
-// login from loopback, an entry with a host part lists the account for AllowUsers and denies nothing for DenyUsers.
-func (c Checker) refusal(t map[string][]string, a account) string {
+// finding is why sshd or an account's login shell turns a login away, and the lowercase sshd keyword whose line decides
+// it, "" for the login shell. The zero finding is a login that the rule lets in.
+type finding struct{ why, keyword string }
+
+// refusal says why OpenSSH's allowed_user and auth_root_allowed would turn a key login of a away, or the zero finding.
+// A login with tilism's admin lines forces no command, so forced-commands-only refuses it as no does. The groups and
+// the shell of an account that the host does not have yet are not judged.
+func (c Checker) refusal(t map[string][]string, a account, from client) finding {
 	if v := t["permitrootlogin"]; a.root && len(v) > 0 && (v[0] == "no" || v[0] == "forced-commands-only") {
-		return "PermitRootLogin " + v[0] + " turns its key logins away"
+		return finding{"PermitRootLogin " + v[0] + " turns its key logins away", "permitrootlogin"}
 	}
 	if v := t["pubkeyauthentication"]; len(v) > 0 && v[0] == "no" {
-		return "PubkeyAuthentication no turns its key logins away"
+		return finding{"PubkeyAuthentication no turns its key logins away", "pubkeyauthentication"}
 	}
-	if slices.ContainsFunc(t["denyusers"], func(p string) bool { u, host := userPart(p); return host == "" && match(u, a.name) }) {
-		return "DenyUsers names it"
+	useDNS := value(t, "usedns") == "yes"
+	listed := func(deny bool) func(string) bool {
+		return func(p string) bool {
+			u, host := userPart(p)
+			return match(u, a.name) && (host == "" || from.holds(host, deny, useDNS))
+		}
 	}
-	if l := t["allowusers"]; len(l) > 0 && !slices.ContainsFunc(l, func(p string) bool { u, _ := userPart(p); return match(u, a.name) }) {
-		return "AllowUsers does not list it"
+	if slices.ContainsFunc(t["denyusers"], listed(true)) {
+		return finding{"DenyUsers names it", "denyusers"}
+	}
+	if l := t["allowusers"]; len(l) > 0 && !slices.ContainsFunc(l, listed(false)) {
+		return finding{"AllowUsers does not list it", "allowusers"}
+	}
+	if a.unmade {
+		return finding{}
 	}
 	if anyGroup(t["denygroups"], a.groups) {
-		return "DenyGroups names a group that it is in"
+		return finding{"DenyGroups names a group that it is in", "denygroups"}
 	}
 	if l := t["allowgroups"]; len(l) > 0 && !anyGroup(l, a.groups) {
-		return "AllowGroups lists none of its groups"
+		return finding{"AllowGroups lists none of its groups", "allowgroups"}
 	}
 	if chroot := value(t, "chrootdirectory"); chroot == "" || chroot == "none" {
-		switch fi, err := fs.Stat(c.Config.FS, strings.TrimPrefix(cmp.Or(a.shell, "/bin/sh"), "/")); {
-		case errors.Is(err, fs.ErrNotExist):
-			return "its login shell is not there"
-		case err == nil && (!fi.Mode().IsRegular() || fi.Mode().Perm()&0o111 == 0):
-			return "its login shell is not an executable file"
-		}
+		return finding{why: c.shellRefusal(a.shell)}
+	}
+	return finding{}
+}
+
+func (c Checker) shellRefusal(shell string) string {
+	switch fi, err := fs.Stat(c.Config.FS, strings.TrimPrefix(cmp.Or(shell, "/bin/sh"), "/")); {
+	case errors.Is(err, fs.ErrNotExist):
+		return "its login shell is not there"
+	case err == nil && (!fi.Mode().IsRegular() || fi.Mode().Perm()&0o111 == 0):
+		return "its login shell is not an executable file"
 	}
 	return ""
 }
+
+// ShellProblem says why shell, the login shell of an account, gives a person who logs in to it no shell, or "": it is not
+// there, it is not an executable file, or it ends every login.
+func (c Checker) ShellProblem(shell string) string {
+	if why := c.shellRefusal(shell); why != "" {
+		return why
+	}
+	if endsAtOnce(shell) {
+		return shellEnds
+	}
+	return ""
+}
+
+const shellEnds = "its login shell ends every login"
 
 // userPart splits an AllowUsers or DenyUsers entry at its last `@`, as match_user does. A host part of `*` holds for every
 // client, so it is no host part.
@@ -87,35 +120,36 @@ func match(pattern, s string) bool {
 	return s == ""
 }
 
-// trap says why the logins of a that sshd lets in would not reach it, or "". A ForceCommand on an account that is not
-// the owner's is the host's own restriction and stays, and the command is not named, since a command line can hold a
-// secret.
-func (c Checker) trap(t map[string][]string, a account, owner bool) string {
+// trap says why the logins of a that sshd lets in would not reach it, or the zero finding. A ForceCommand on an account
+// that is not the owner's is the host's own restriction and stays, and the command is not named, since a command line can
+// hold a secret.
+func (c Checker) trap(t map[string][]string, a account, owner bool) finding {
 	if endsAtOnce(a.shell) {
-		return "its login shell ends every login"
+		return finding{why: shellEnds}
 	}
 	if fc := value(t, "forcecommand"); fc != "" && fc != "none" {
+		forced := func(why string) finding { return finding{why, "forcecommand"} }
 		switch prog := program(fc); {
 		case endsAtOnce(prog):
-			return "ForceCommand runs a program that ends every login"
+			return forced("ForceCommand runs a program that ends every login")
 		case path.IsAbs(prog) && c.missing(prog):
-			return "ForceCommand runs a program that is not there"
+			return forced("ForceCommand runs a program that is not there")
 		case owner:
-			return "ForceCommand keeps it from a shell, which every way in of the owner's must reach"
+			return forced("ForceCommand keeps it from a shell, which every way in of the owner's must reach")
 		}
 	}
 	switch chroot := value(t, "chrootdirectory"); {
 	case value(t, "maxsessions") == "0":
-		return "MaxSessions 0 lets no login open a session"
+		return finding{"MaxSessions 0 lets no login open a session", "maxsessions"}
 	case chroot != "" && chroot != "none":
-		return "ChrootDirectory keeps its logins from the host's shell and files"
+		return finding{"ChrootDirectory keeps its logins from the host's shell and files", "chrootdirectory"}
 	case value(t, "permittty") == "no":
-		return "PermitTTY no gives its logins no terminal"
+		return finding{"PermitTTY no gives its logins no terminal", "permittty"}
 	}
 	if m := t["authenticationmethods"]; len(m) > 0 && !slices.Contains(m, "publickey") && !slices.Contains(m, "any") {
-		return "AuthenticationMethods asks for more than its key"
+		return finding{"AuthenticationMethods asks for more than its key", "authenticationmethods"}
 	}
-	return ""
+	return finding{}
 }
 
 func value(t map[string][]string, k string) string { return strings.Join(t[k], " ") }

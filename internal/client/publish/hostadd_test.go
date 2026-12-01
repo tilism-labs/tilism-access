@@ -63,7 +63,7 @@ func newAddWorld(t *testing.T, opts ...worldOption) *addWorld {
 }
 
 func (a *addWorld) answerWith(hostPub ssh.PublicKey) {
-	a.answerEnrolled(hostanchor.Enrolled{HostPub: hostPub})
+	a.answerEnrolled(hostanchor.Enrolled{HostPub: hostPub, RootLogin: hostanchor.RootDirect, KRLListing: true})
 }
 
 func (a *addWorld) answerEnrolled(e hostanchor.Enrolled) {
@@ -78,7 +78,7 @@ func (a *addWorld) answerEnrolled(e hostanchor.Enrolled) {
 func (a *addWorld) answerWithDelegateKey(t *testing.T, issuer string) ssh.PublicKey {
 	t.Helper()
 	delegate := p256Signer(t).PublicKey()
-	a.answerEnrolled(hostanchor.Enrolled{HostPub: a.host.HostKey.PublicKey(), DelegatePub: delegate, EKIssuer: issuer})
+	a.answerEnrolled(hostanchor.Enrolled{HostPub: a.host.HostKey.PublicKey(), DelegatePub: delegate, EKIssuer: issuer, RootLogin: hostanchor.RootDirect, KRLListing: true})
 	return delegate
 }
 
@@ -168,9 +168,23 @@ func TestHostAddCases(t *testing.T) {
 		want        string
 		noTarget    bool
 		wantService string
+		rootAccount string
 	}{
 		{name: "a server that policy.yaml lacks, with --target, which known_hosts vouches for", pin: hosts.PinKnownHosts, want: "web1: {target: " + addTarget + "}",
 			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) { a.vouch(t) }},
+		{name: "a server whose sshd lets only tilism's root account in, which its entry names beside the target, under no break-glass keys",
+			pin: hosts.PinKnownHosts, want: "web1: {target: " + addTarget + ", root_account: tlmaccess-root}", rootAccount: "tlmaccess-root",
+			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) {
+				a.vouch(t)
+				a.answerEnrolled(hostanchor.Enrolled{HostPub: a.host.HostKey.PublicKey(), RootLogin: hostanchor.RootAccount, KRLListing: true})
+			}},
+		{name: "a server whose sshd lets only tilism's root account in, under break-glass keys, enrolled by the user of its target",
+			pin: hosts.PinKnownHosts, want: "web1: {target: " + addTarget + ", root_account: tlmaccess-root}", rootAccount: "tlmaccess-root",
+			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) {
+				a.vouch(t)
+				a.writePolicy(t, addPolicy+"break_glass: ["+emergencyKey(t)+"]\n")
+				a.answerEnrolled(hostanchor.Enrolled{HostPub: a.host.HostKey.PublicKey(), RootLogin: hostanchor.RootAccount, InstallUser: "deploy", KRLListing: true})
+			}},
 		{name: "a server that policy.yaml names with its target, and no --target", pin: hosts.PinKnownHosts, want: addTarget,
 			prepare: func(t *testing.T, a *addWorld, h *HostAdd) {
 				a.vouch(t)
@@ -295,7 +309,7 @@ func TestHostAddCases(t *testing.T) {
 			if tc.noTarget {
 				wantTarget = ""
 			}
-			if entry, ok := a.headDoc(t).Hosts.Get("web1"); !ok || entry.Target != wantTarget || !strings.Contains(string(a.policyBytes(t)), tc.want) {
+			if entry, ok := a.headDoc(t).Hosts.Get("web1"); !ok || entry.Target != wantTarget || entry.RootAccount != tc.rootAccount || !strings.Contains(string(a.policyBytes(t)), tc.want) {
 				t.Errorf("the published policy holds %+v for web1 (%v), and policy.yaml is\n%s", entry, ok, a.policyBytes(t))
 			}
 			if want := "web1 is enrolled: pin " + string(tc.pin) + " " + a.fingerprint() + ", applied version 1"; tc.wantLook == "" && !strings.Contains(a.out.String(), want) {
@@ -321,6 +335,31 @@ func TestHostAddRefusesWhatItMustNotTrust(t *testing.T) {
 			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) {
 				a.vouch(t)
 				a.answerWith(enroltest.NewSigner(t).PublicKey())
+			}},
+		{name: "an answer whose sshd lets neither root nor tilism's root account in", wantErr: ErrRootBlocked, enrolled: true,
+			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) {
+				a.vouch(t)
+				a.answerEnrolled(hostanchor.Enrolled{HostPub: a.host.HostKey.PublicKey(), RootLogin: hostanchor.RootBlocked, RootLoginWhy: "AllowUsers does not list it", KRLListing: true})
+			}},
+		{name: "break-glass keys on a server that only tilism's root account reaches, whose target's user the host says no person logs in to",
+			wantErr: ErrBreakGlassAccount, enrolled: true,
+			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) {
+				a.vouch(t)
+				a.writePolicy(t, addPolicy+"break_glass: ["+emergencyKey(t)+"]\n")
+				a.answerEnrolled(hostanchor.Enrolled{HostPub: a.host.HostKey.PublicKey(), RootLogin: hostanchor.RootAccount, KRLListing: true})
+			}},
+		{name: "break-glass keys on a server that only tilism's root account reaches, whose entry has no target", wantErr: ErrBreakGlassAccount, enrolled: true,
+			prepare: func(t *testing.T, a *addWorld, h *HostAdd) {
+				a.vouch(t)
+				enroltest.Write(t, a.owner.Config, strings.Replace(enroltest.Snapshot(a.owner.Config), "Host "+addHost+"\n", "Host "+addHost+" web1\n", 1))
+				a.writePolicy(t, "hosts:\n  web1: {}\nroutine_sync_hours: 24\nbreak_glass: ["+emergencyKey(t)+"]\n")
+				h.Target = ""
+				a.answerEnrolled(hostanchor.Enrolled{HostPub: a.host.HostKey.PublicKey(), RootLogin: hostanchor.RootAccount, InstallUser: "deploy", KRLListing: true})
+			}},
+		{name: "an answer whose ssh-keygen can't list a KRL", wantErr: enrol.ErrNoKRLListing, enrolled: true,
+			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) {
+				a.vouch(t)
+				a.answerEnrolled(hostanchor.Enrolled{HostPub: a.host.HostKey.PublicKey(), RootLogin: hostanchor.RootDirect})
 			}},
 		{name: "no terminal, for a host that known_hosts vouches for, which the publish would refuse after the enrol", wantErr: ErrNeedsTerminal, unreached: true,
 			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) {

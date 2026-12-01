@@ -11,17 +11,32 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/names"
 )
 
-const EnrolledVersion = 1
+const EnrolledVersion = 2
 
 // MaxEnrolled is the most bytes an enrol answer may have, with room to spare over the largest legal one. A client reads
 // no more than this from a host, whatever it prints.
 const MaxEnrolled = 4 << 10
 
-const MaxIssuer = 1024
+const (
+	MaxIssuer       = 1024
+	MaxRootLoginWhy = 512
+)
 
 // A string is limited as written, and an issuer may hold a quote or a backslash, which each take 2 bytes.
-var enrolledLimits = canon.Limits{MaxBytes: MaxEnrolled, MaxDepth: 1, MaxKey: 16, MaxString: 2 * MaxIssuer, MaxEntries: 5,
-	MaxValues: 6, MaxHeld: 16 << 10}
+var enrolledLimits = canon.Limits{MaxBytes: MaxEnrolled, MaxDepth: 1, MaxKey: 16, MaxString: 2 * MaxIssuer, MaxEntries: 9,
+	MaxValues: 10, MaxHeld: 16 << 10}
+
+// RootLogin is how the owner reaches root on a host, which the host judges by its own sshd.
+type RootLogin string
+
+const (
+	// RootDirect is a host whose sshd lets root log in with a key.
+	RootDirect RootLogin = "direct"
+	// RootAccount is a host whose sshd does not, so its policy entry names [names.TilismRootAccount] as its root_account.
+	RootAccount RootLogin = "account"
+	// RootBlocked is a host on which neither holds, with the host's reason.
+	RootBlocked RootLogin = "blocked"
+)
 
 // ErrEnrolled is an enrol answer that a client must not take. Its text holds only what the host printed as [canon.Quote]
 // clips it.
@@ -33,23 +48,40 @@ var ErrEnrolled = errors.New("hostanchor: not an enrol answer")
 type Enrolled struct {
 	HostPub, ReportPub, DelegatePub ssh.PublicKey
 	EKIssuer                        string
+	RootLogin                       RootLogin
+	RootLoginWhy                    string
+	InstallUser                     string
+	KRLListing                      bool
 }
 
 type enrolledFile struct {
-	DelegatePub string `bundle:"delegate_pub,omitempty"`
-	EKIssuer    string `bundle:"ek_issuer,omitempty"`
-	HostPub     string `bundle:"host_pub"`
-	ReportPub   string `bundle:"report_pub"`
-	V           uint64 `bundle:"v"`
+	DelegatePub  string `bundle:"delegate_pub,omitempty"`
+	EKIssuer     string `bundle:"ek_issuer,omitempty"`
+	HostPub      string `bundle:"host_pub"`
+	InstallUser  string `bundle:"install_user,omitempty"`
+	KRLListing   bool   `bundle:"krl_listing"`
+	ReportPub    string `bundle:"report_pub"`
+	RootLogin    string `bundle:"root_login"`
+	RootLoginWhy string `bundle:"root_login_why,omitempty"`
+	V            uint64 `bundle:"v"`
 }
 
 // ValidIssuer is whether s may be an enrol answer's ek_issuer: 1 to [MaxIssuer] bytes of printable ASCII. A host asks it
 // before it builds its answer, so that an issuer its client would refuse is left out and never fails the enrol.
 func ValidIssuer(s string) bool { return names.Text(s, 1, MaxIssuer) }
 
+// ValidRootLoginWhy is whether s may be an enrol answer's root_login_why: 1 to [MaxRootLoginWhy] bytes of printable ASCII.
+func ValidRootLoginWhy(s string) bool { return names.Text(s, 1, MaxRootLoginWhy) }
+
+// ValidInstallUser is whether s may be an enrol answer's install_user: an account name that is not root, not tilism's root
+// account and not one that [names.Reserved] keeps, since the owner's tool may make it the user of the host's target.
+func ValidInstallUser(s string) bool {
+	return names.ValidAccount(s) && s != names.RootAccount && s != names.TilismRootAccount && !names.Reserved(s)
+}
+
 // DecodeEnrolled reads an enrol answer, without the line end that the host prints after it, and refuses with
-// [ErrEnrolled] one that is not canonical, is of another version or breaks a rule of its fields. A host built before the
-// delegate key, which has neither delegate field, decodes with a nil DelegatePub.
+// [ErrEnrolled] one that is not canonical, is of another version or breaks a rule of its fields. A host with no TPM,
+// which has neither delegate field, decodes with a nil DelegatePub.
 func DecodeEnrolled(b []byte) (Enrolled, error) {
 	var f enrolledFile
 	if _, err := canon.Decode(b, enrolledLimits, &f); err != nil {
@@ -77,7 +109,8 @@ func (f enrolledFile) enrolled() (Enrolled, error) {
 	if string(hostPub.Marshal()) == string(reportPub.Marshal()) {
 		return Enrolled{}, errors.New("host_pub and report_pub are the same key")
 	}
-	e := Enrolled{HostPub: hostPub, ReportPub: reportPub, EKIssuer: f.EKIssuer}
+	e := Enrolled{HostPub: hostPub, ReportPub: reportPub, EKIssuer: f.EKIssuer, RootLogin: RootLogin(f.RootLogin),
+		RootLoginWhy: f.RootLoginWhy, InstallUser: f.InstallUser, KRLListing: f.KRLListing}
 	if f.DelegatePub != "" {
 		if e.DelegatePub, err = keyOfType("delegate_pub", f.DelegatePub, ssh.KeyAlgoECDSA256); err != nil {
 			return Enrolled{}, err
@@ -88,6 +121,14 @@ func (f enrolledFile) enrolled() (Enrolled, error) {
 		return Enrolled{}, errors.New("ek_issuer comes only with a delegate_pub, and there is none")
 	case f.EKIssuer != "" && !ValidIssuer(f.EKIssuer):
 		return Enrolled{}, fmt.Errorf("ek_issuer is not 1 to %d bytes of printable ASCII", MaxIssuer)
+	case e.RootLogin != RootDirect && e.RootLogin != RootAccount && e.RootLogin != RootBlocked:
+		return Enrolled{}, fmt.Errorf("root_login is %s, and it is direct, account or blocked", canon.Quote([]byte(f.RootLogin)))
+	case (e.RootLogin == RootBlocked) != (f.RootLoginWhy != ""):
+		return Enrolled{}, errors.New("root_login_why comes with a blocked root_login, and only with it")
+	case f.RootLoginWhy != "" && !ValidRootLoginWhy(f.RootLoginWhy):
+		return Enrolled{}, fmt.Errorf("root_login_why is not 1 to %d bytes of printable ASCII", MaxRootLoginWhy)
+	case f.InstallUser != "" && !ValidInstallUser(f.InstallUser):
+		return Enrolled{}, errors.New("install_user is not an account name that a target may have")
 	}
 	return e, nil
 }
@@ -109,7 +150,8 @@ func EncodeEnrolled(e Enrolled) ([]byte, error) {
 	if e.HostPub == nil || e.ReportPub == nil {
 		return nil, fmt.Errorf("%w: a key is missing", ErrEnrolled)
 	}
-	f := enrolledFile{HostPub: keyLine(e.HostPub), ReportPub: keyLine(e.ReportPub), EKIssuer: e.EKIssuer, V: EnrolledVersion}
+	f := enrolledFile{HostPub: keyLine(e.HostPub), ReportPub: keyLine(e.ReportPub), EKIssuer: e.EKIssuer, RootLogin: string(e.RootLogin),
+		RootLoginWhy: e.RootLoginWhy, InstallUser: e.InstallUser, KRLListing: e.KRLListing, V: EnrolledVersion}
 	if e.DelegatePub != nil {
 		f.DelegatePub = keyLine(e.DelegatePub)
 	}

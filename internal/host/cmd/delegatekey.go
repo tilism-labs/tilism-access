@@ -47,10 +47,11 @@ func (h *host) delegateKey(ctx context.Context) (key ssh.PublicKey, issuer strin
 
 var errRolledBackRotation = errors.New("this server is rolled back, so it makes no delegate key until enroll runs again")
 
-// newDelegateKey writes the key set once, before it answers, so that the answer never names a key that was not written.
-// Each refusal leaves the set as it was.
+// newDelegateKey writes the key set once, before it answers, so that the answer never names a key that was not written. Each refusal leaves the set as it was.
 func newDelegateKey(ctx context.Context, e Env, args []string) error {
-	if err := flags(flag.NewFlagSet("new-delegate-key", flag.ContinueOnError), args); err != nil {
+	fs := flag.NewFlagSet("new-delegate-key", flag.ContinueOnError)
+	session := sessionFlag(fs)
+	if err := flags(fs, args); err != nil {
 		return err
 	}
 	h, err := openHost(ctx, e)
@@ -80,6 +81,10 @@ func newDelegateKey(ctx context.Context, e Env, args []string) error {
 	if err != nil {
 		return err
 	}
+	judged, err := facts.Enrol(ctx, e.SudoUser, *session)
+	if err != nil {
+		return err
+	}
 	reportSigner, err := loadReportKey(e.Paths.Etc)
 	if err != nil {
 		return fmt.Errorf("the report key: %w", err)
@@ -106,7 +111,7 @@ func newDelegateKey(ctx context.Context, e Env, args []string) error {
 	if err := h.store.SetDelegateKeys(ctx, set); err != nil {
 		return err
 	}
-	return answerEnrolled(e, hostanchor.Enrolled{HostPub: hostPub, ReportPub: reportSigner.PublicKey(), DelegatePub: key, EKIssuer: issuer})
+	return answerEnrolled(e, judged, hostanchor.Enrolled{HostPub: hostPub, ReportPub: reportSigner.PublicKey(), DelegatePub: key, EKIssuer: issuer})
 }
 
 // ekIssuer is "" with a note when the TPM holds no certificate or its issuer fails [hostanchor.ValidIssuer], so that an

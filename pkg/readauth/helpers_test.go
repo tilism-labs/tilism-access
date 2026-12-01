@@ -59,7 +59,7 @@ func claims(t testing.TB, s ssh.Signer) Claims {
 	return Claims{Aud: audience(t, tenantA), Exp: issued.Add(Life).Unix(), Iat: issued.Unix(), Key: ssh.FingerprintSHA256(s.PublicKey()), Proc: procA}
 }
 
-func forge(t testing.TB, c Claims, s ssh.Signer, ns string) string {
+func forge[C any](t testing.TB, c C, s ssh.Signer, ns string) string {
 	t.Helper()
 	doc, err := canon.Encode(&c)
 	if err != nil {

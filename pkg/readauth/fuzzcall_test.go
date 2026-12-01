@@ -11,7 +11,7 @@ import (
 // token and a call token.
 func FuzzParseCall(f *testing.F) {
 	s := signerN(f, 1)
-	good := forgeCall(f, callClaims(f, s), s, CallNamespace)
+	good := forge(f, callClaims(f, s), s, CallNamespace)
 	f.Add(good)
 	f.Add(forge(f, claims(f, s), s, Namespace))
 	f.Add(good + ".")
