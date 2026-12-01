@@ -6,6 +6,8 @@ import (
 	"os"
 
 	"github.com/tilism-labs/tilism-access/internal/client/enrol"
+	"github.com/tilism-labs/tilism-access/internal/client/jsondoc"
+	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/publish"
 	"github.com/tilism-labs/tilism-access/internal/release"
 	"github.com/tilism-labs/tilism-access/packaging"
@@ -38,6 +40,43 @@ func hostSetupRootHandler(ctx context.Context, c *Call) error {
 		return &ExitError{ExitUsage, errors.New("host setup-root takes 1 server name. Run tilism help host setup-root for its form")}
 	}
 	return ownerEditExit(publish.Publisher{Admin: c.adminFor(), Life: publish.DefaultLife}.SetupRoot(ctx, c.Args[0]))
+}
+
+// hostInstallCommandHandler is `tilism host install-command [--json] [--os OS]`. The command holds only the installer
+// that this build pins and this device's account, so it reads state.json without a lock. A device with no account and
+// a build that pins no installer exit 1 and print nothing on stdout.
+func hostInstallCommandHandler(_ context.Context, c *Call) error {
+	if len(c.Args) > 0 {
+		return &ExitError{ExitUsage, errors.New("host install-command takes no arguments. Run tilism help host install-command for its form")}
+	}
+	goos := "linux"
+	if v := c.Values("os"); len(v) == 1 {
+		goos = v[0]
+	}
+	check, err := packaging.HashCheckFor(goos)
+	if err != nil {
+		return &ExitError{ExitUsage, err}
+	}
+	_, state, err := c.adminFor().Owner()
+	if err != nil {
+		return err
+	}
+	if state.Tenant == "" {
+		return keys.ErrNoAccount
+	}
+	installer, err := packaging.PinnedInstaller()
+	if err != nil {
+		return err
+	}
+	command := packaging.InstallCommand(installer, check, state.CoordinatorURL, state.CoordinatorPin)
+	if c.Has("json") {
+		return jsondoc.Write(c.Stdout, struct {
+			V       int    `json:"v"`
+			Command string `json:"command"`
+		}{1, command})
+	}
+	say(c.Stdout, "%s\n", command)
+	return nil
 }
 
 // ownerEditExit gives the refusals of the owner's edits of policy.yaml their codes: 2 for a name that is no host name, and 4

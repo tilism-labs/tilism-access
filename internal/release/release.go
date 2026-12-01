@@ -347,6 +347,10 @@ func decodeSums(raw []byte) ([]File, error) {
 	return files, nil
 }
 
+// ParseLine reads 1 line of a SHA256SUMS, without its newline, by the grammar that [Verify] holds the list to. The line is
+// only as trusted as the copy it came from.
+func ParseLine(line string) (File, error) { return decodeLine(line) }
+
 func decodeLine(line string) (File, error) {
 	hash, name, ok := strings.Cut(line, "  ")
 	switch {

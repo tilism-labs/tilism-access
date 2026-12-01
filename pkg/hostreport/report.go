@@ -24,13 +24,17 @@ const (
 	MaxRefusedText  = 300
 	MaxRejectedText = 800
 
+	MaxBuild = 128
+
 	maxPort    = 65535
-	maxBuild   = 128
 	maxKeyID   = 128
 	maxFrom    = 64
 	maxTag     = 32
 	maxSubject = 64
 )
+
+// ValidBuild is whether s may be an applied report's build: 1 to [MaxBuild] bytes of printable ASCII.
+func ValidBuild(s string) bool { return names.Text(s, 1, MaxBuild) }
 
 // CapLoginProof is the cap that says that the host's login log proves a login and that the run which built the report
 // read that log, so that a reader never takes a broken reader for a quiet host.
@@ -169,8 +173,8 @@ func DecodeClaims(raw []byte) (ClaimReport, error) {
 
 func (r AppliedReport) validate() error {
 	switch {
-	case !names.Text(r.Build, 1, maxBuild):
-		return invalid("build is not 1 to %d printable characters", maxBuild)
+	case !ValidBuild(r.Build):
+		return invalid("build is not 1 to %d printable characters", MaxBuild)
 	case !bundle.ValidServer(r.Host):
 		return refuse(bundle.ErrName, "host %s", quote(r.Host))
 	case !names.ValidHex32(r.Nonce):

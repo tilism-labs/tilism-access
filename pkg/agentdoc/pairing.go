@@ -175,16 +175,33 @@ func InCodeAlphabet(s string) bool {
 
 // ReadCode reads what the owner typed, the bytes of the line without its line ending, and returns the 8 characters to
 // compare with a computed code.
-func ReadCode(typed []byte) (string, error) {
+func ReadCode(typed []byte) (string, error) { return readCodeOf(typed, 2) }
+
+// readCodeOf reads a typed code of groups groups of 4 characters. It is the 1 reader of every typed code.
+func readCodeOf(typed []byte, groups int) (string, error) {
 	if slices.ContainsFunc(typed, func(b byte) bool { return b > 0x7f }) {
 		return "", ErrTypo
 	}
 	code := bytes.ToUpper(bytes.Trim(typed, " \t"))
-	if len(code) == 9 && code[4] == '-' {
-		code = append(code[:4:4], code[5:]...)
+	length := 4 * groups
+	if len(code) == length+groups-1 {
+		code = dropGroupHyphens(code)
 	}
-	if len(code) != 8 || !InCodeAlphabet(string(code)) {
+	if len(code) != length || !InCodeAlphabet(string(code)) {
 		return "", ErrTypo
 	}
 	return string(code), nil
+}
+
+func dropGroupHyphens(code []byte) []byte {
+	kept := make([]byte, 0, len(code))
+	for i, b := range code {
+		switch {
+		case i%5 != 4:
+			kept = append(kept, b)
+		case b != '-':
+			return code
+		}
+	}
+	return kept
 }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/pkg/bundle"
 )
 
 const EnrolledVersion = 2
@@ -116,21 +117,42 @@ func (f enrolledFile) enrolled() (Enrolled, error) {
 			return Enrolled{}, err
 		}
 	}
-	switch {
-	case f.EKIssuer != "" && f.DelegatePub == "":
-		return Enrolled{}, errors.New("ek_issuer comes only with a delegate_pub, and there is none")
-	case f.EKIssuer != "" && !ValidIssuer(f.EKIssuer):
-		return Enrolled{}, fmt.Errorf("ek_issuer is not 1 to %d bytes of printable ASCII", MaxIssuer)
-	case e.RootLogin != RootDirect && e.RootLogin != RootAccount && e.RootLogin != RootBlocked:
-		return Enrolled{}, fmt.Errorf("root_login is %s, and it is direct, account or blocked", canon.Quote([]byte(f.RootLogin)))
-	case (e.RootLogin == RootBlocked) != (f.RootLoginWhy != ""):
-		return Enrolled{}, errors.New("root_login_why comes with a blocked root_login, and only with it")
-	case f.RootLoginWhy != "" && !ValidRootLoginWhy(f.RootLoginWhy):
-		return Enrolled{}, fmt.Errorf("root_login_why is not 1 to %d bytes of printable ASCII", MaxRootLoginWhy)
-	case f.InstallUser != "" && !ValidInstallUser(f.InstallUser):
+	if err := checkIssuer(f.EKIssuer, f.DelegatePub != ""); err != nil {
+		return Enrolled{}, err
+	}
+	if err := checkRootLogin(e.RootLogin, f.RootLoginWhy); err != nil {
+		return Enrolled{}, err
+	}
+	if f.InstallUser != "" && !ValidInstallUser(f.InstallUser) {
 		return Enrolled{}, errors.New("install_user is not an account name that a target may have")
 	}
 	return e, nil
+}
+
+// checkIssuer holds ek_issuer to its grammar and to coming only beside a delegate_pub, for the enrol answer and the offer
+// alike. A refusal wraps [bundle.ErrInvalid].
+func checkIssuer(issuer string, hasDelegate bool) error {
+	switch {
+	case issuer != "" && !hasDelegate:
+		return canon.Refuse(bundle.ErrInvalid, "ek_issuer comes only with a delegate_pub, and there is none")
+	case issuer != "" && !ValidIssuer(issuer):
+		return canon.Refuse(bundle.ErrInvalid, "ek_issuer is not 1 to %d bytes of printable ASCII", MaxIssuer)
+	}
+	return nil
+}
+
+// checkRootLogin holds root_login to its 3 values, and root_login_why to its grammar and to being present exactly when root
+// login is blocked. A refusal wraps [bundle.ErrInvalid].
+func checkRootLogin(how RootLogin, why string) error {
+	switch {
+	case how != RootDirect && how != RootAccount && how != RootBlocked:
+		return canon.Refuse(bundle.ErrInvalid, "root_login %s is not direct, account or blocked", canon.Quote([]byte(how)))
+	case (why != "") != (how == RootBlocked):
+		return canon.Refuse(bundle.ErrInvalid, "root_login_why is given exactly when root_login is blocked, and root_login is %s", how)
+	case why != "" && !ValidRootLoginWhy(why):
+		return canon.Refuse(bundle.ErrInvalid, "root_login_why is not 1 to %d bytes of printable ASCII", MaxRootLoginWhy)
+	}
+	return nil
 }
 
 func keyOfType(field, line, algo string) (ssh.PublicKey, error) {

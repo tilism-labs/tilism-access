@@ -8,8 +8,12 @@ func ShellWord(s string) string {
 	if s != "" && !strings.ContainsFunc(s, needsQuotes) {
 		return s
 	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+	return ShellQuoted(s)
 }
+
+// ShellQuoted is s in single quotes as 1 word of a POSIX shell command line, whatever it holds. A single quote in s ends
+// the quotes, is escaped and opens them again.
+func ShellQuoted(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 func needsQuotes(r rune) bool {
 	switch {

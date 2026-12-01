@@ -82,7 +82,7 @@ func largestPlain() PlainLogin {
 func largestApplied(t testing.TB) AppliedReport {
 	r := baseApplied(t)
 	r.FetcherKey = keyLine(hostSigner(t, 9).PublicKey(), " "+strings.Repeat(`\`, (2*MaxRejectedText-len(r.FetcherKey)-1)/2))
-	r.Build, r.Host = quotes(maxBuild), longHost
+	r.Build, r.Host = quotes(MaxBuild), longHost
 	r.RecordsCount, r.TimeMark, r.TS, r.Version = canon.MaxSafeInt, canon.MaxSafeInt, canon.MaxSafeInt, canon.MaxSafeInt
 	r.Caps = repeat(quotes(maxTag), 16)
 	r.Refused = repeat(Refusal{Kind: quotes(maxTag), Subject: quotes(maxSubject), Text: quotes(MaxRefusedText)}, MaxRefusals)

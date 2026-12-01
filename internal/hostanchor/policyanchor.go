@@ -40,17 +40,31 @@ func DecodePolicyAnchor(raw []byte) (policydoc.Anchor, error) {
 	if _, err := canon.Decode(raw, policyLimits, &f); err != nil {
 		return policydoc.Anchor{}, fmt.Errorf("%w: %w", ErrPolicyAnchor, err)
 	}
+	return f.anchor()
+}
+
+// anchor is f once it has passed the rules of a policy anchor, and otherwise [ErrPolicyAnchor] wrapping
+// [policydoc.ErrLimit], [policydoc.ErrKey], [policydoc.ErrQuorum] or [policydoc.ErrInvalid]. Here ErrQuorum is a refusal
+// and is to be refused as one. The client paths that carry on past an ErrQuorum take it from policydoc.Check alone.
+func (f policyFile) anchor() (policydoc.Anchor, error) {
 	if f.Threshold > bundle.MaxAdminKeys { // backs up CheckAnchor's own check, which the int conversion below must not wrap past
-		return policydoc.Anchor{}, fmt.Errorf("%w: threshold %d is above the %d keys that an anchor may hold", ErrPolicyAnchor, f.Threshold, bundle.MaxAdminKeys)
+		return policydoc.Anchor{}, fmt.Errorf("%w: %w", ErrPolicyAnchor, canon.Refuse(policydoc.ErrQuorum, "threshold %d is above the %d keys that an anchor may hold", f.Threshold, bundle.MaxAdminKeys))
 	}
 	a := policydoc.Anchor{Keys: f.AdminKeys, Threshold: int(f.Threshold), Version: f.Version, Hash: f.Hash}
 	if err := policydoc.CheckAnchor(a); err != nil {
 		return policydoc.Anchor{}, fmt.Errorf("%w: %w", ErrPolicyAnchor, err)
 	}
 	if a.Version == 0 {
-		return policydoc.Anchor{}, fmt.Errorf("%w: the anchor names no document, and a host follows the policy from the document that `host add` published", ErrPolicyAnchor)
+		return policydoc.Anchor{}, fmt.Errorf("%w: %w", ErrPolicyAnchor, canon.Refuse(policydoc.ErrInvalid,
+			"the anchor names no document, and a host follows the policy from the document that the owner's device published"))
 	}
 	return a, nil
+}
+
+// policyFileOf is a as it travels, alone or inside a join's answer ([EncodeAnswer]). a's threshold is not negative, which
+// both callers check first.
+func policyFileOf(a policydoc.Anchor) policyFile {
+	return policyFile{AdminKeys: a.Keys, Hash: a.Hash, Threshold: uint64(a.Threshold), Version: a.Version} //nolint:gosec // G115: the callers refuse a negative threshold first
 }
 
 // EncodePolicyAnchor is the bytes of a, which [DecodePolicyAnchor] reads back as a. It refuses what DecodePolicyAnchor would
@@ -59,7 +73,8 @@ func EncodePolicyAnchor(a policydoc.Anchor) ([]byte, error) {
 	if a.Threshold < 0 {
 		return nil, fmt.Errorf("%w: a threshold of %d is not a threshold", ErrPolicyAnchor, a.Threshold)
 	}
-	b, err := canon.Encode(&policyFile{AdminKeys: a.Keys, Hash: a.Hash, Threshold: uint64(a.Threshold), Version: a.Version})
+	pf := policyFileOf(a)
+	b, err := canon.Encode(&pf)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrPolicyAnchor, err)
 	}

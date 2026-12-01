@@ -105,19 +105,27 @@ func (f file) anchor() (Anchor, error) {
 	return a, nil
 }
 
-// Encode is the bytes of a, which [Decode] reads back as a. It refuses what Decode would refuse, so that the client
-// never sends an anchor that the host must turn away.
-func Encode(a Anchor) ([]byte, error) {
+func fileOf(a Anchor) (file, error) {
 	if a.Coordinator == nil {
-		return nil, fmt.Errorf("%w: no coordinator", ErrAnchor)
+		return file{}, fmt.Errorf("%w: no coordinator", ErrAnchor)
 	}
 	if a.Threshold < 0 {
-		return nil, fmt.Errorf("%w: a threshold of %d is not a threshold", ErrAnchor, a.Threshold)
+		return file{}, fmt.Errorf("%w: a threshold of %d is not a threshold", ErrAnchor, a.Threshold)
 	}
 	f := file{CoordinatorCA: a.CoordinatorCA, CoordinatorPin: a.Coordinator.Pin().String(), CoordinatorURL: a.Coordinator.URL(),
 		Server: a.Server, Tenant: a.Tenant, Threshold: uint64(a.Threshold), V: FormatVersion, Version: a.Version}
 	for _, k := range a.AdminKeys {
 		f.AdminKeys = append(f.AdminKeys, keyLine(k))
+	}
+	return f, nil
+}
+
+// Encode is the bytes of a, which [Decode] reads back as a. It refuses what Decode would refuse, so that the client
+// never sends an anchor that the host must turn away.
+func Encode(a Anchor) ([]byte, error) {
+	f, err := fileOf(a)
+	if err != nil {
+		return nil, err
 	}
 	b, err := canon.Encode(&f)
 	if err != nil {

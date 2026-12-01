@@ -4526,7 +4526,7 @@ The ids and the words that the app shows are these.
   account's service. Nothing is lost. Try again." `other`: "Something went wrong, and nothing more changed. Try
   again."
 
-## `tilism host install-command [--json]`
+## `tilism host install-command [--json] [--os OS]`
 
 This prints the command that the owner pastes on a server to install tilism there, for a program that shows it, such
 as the tilism app's copy row. It prints the command for this account's coordinator, with the SHA-256 that is built into
@@ -4541,10 +4541,15 @@ this `tilism`, which release prep builds from the signed `SHA256SUMS` of the rel
    ```
 
    The hash in the printed text is all 64 hexadecimal characters. The example shortens it and wraps the command over 2
-   lines to fit, where the printed command is 1 line, and the URL is a placeholder of the design.
+   lines to fit, where the printed command is 1 line, and the URL is a placeholder of the design. That is the command
+   for Linux, which is the default. `--os freebsd` prints the command for FreeBSD and OPNsense, which checks the hash
+   with their own tool in place of the `echo` and `sha256sum` words, as `sha256 -c 9c41…e07a "$d/install"`, because
+   FreeBSD has no `sha256sum` before 14.0. The device can't tell what OS a server runs, so the program that shows the
+   command asks for each form it shows. Any other `--os` value exits 2.
 2. A self-hosted coordinator adds `--coordinator URL --pin PIN` after the last word, with each value single-quoted for
    a POSIX shell, so that a pasted command can't run anything that they hold. The command holds nothing per owner or
-   per device, so a command that the owner saved keeps working after every device change.
+   per device, so a command that the owner saved keeps working after every device change. This `tilism` knows no
+   coordinator that isn't self-hosted, so every command it prints names the account's coordinator and pin.
 3. The app shows the text as the command prints it and changes none of it, because the hash pins the installer byte
    for byte. A server that is given another installer fails the check before anything runs under sudo.
 4. The installer refuses a release whose signed version is below its own, and it checks each newer release under the
@@ -4553,7 +4558,8 @@ this `tilism`, which release prep builds from the signed `SHA256SUMS` of the rel
    takes its copy row from this command each time and keeps no copy of its own.
 5. `--json` prints `{"v": 1, "command": "..."}` at exit 0, where `command` is the command of rule 1 as 1 string. Without
    `--json` it prints the command alone on 1 line, also at exit 0. A device with no account exits 1 with 1 `tilism:`
-   line on stderr and nothing on stdout, in either form. Exit 75 and 77 are as for `pending --json` (its rule 9).
+   line on stderr and nothing on stdout, in either form, and so does a development build, which has no installer hash
+   built in and says so. Exit 75 and 77 are as for `pending --json` (its rule 9).
 
 ## `tilism console [--path PATH] --json`
 

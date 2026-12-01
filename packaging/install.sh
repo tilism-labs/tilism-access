@@ -7,10 +7,12 @@
 # second run changes nothing that is already as it should be.
 #
 # Its own check is for damage in transit and no more: release.pub sits in the same directory as SHA256SUMS, so a forged
-# release carries a key that vouches for it. The check that can tell a forged release from a good one is the one that an
-# upgrade's starter runs before it runs anything from the release, `tlmaccess-apply verify-release DIR` of the installed
-# binary, whose key was pinned at its build. That is why this script never runs verify-release, and why it has
-# no switch that skips a check (the test TestInstallScriptVerifiesInTheReleaseNamespace ties NAMESPACE to Go's).
+# release carries a key that vouches for it. The checks that can tell a forged release from a good one sit outside the
+# release and run before anything of it does. A first install is verified by the owner's device under the key of its
+# tilism (`tilism host add`), or by the pinned installer (packaging/installer.sh) under the key that it carries, and an
+# upgrade's starter runs `tlmaccess-apply verify-release DIR` of the installed binary, whose key was pinned at its build.
+# That is why this script never runs verify-release, and why it has no switch that skips a check (the test
+# TestInstallScriptVerifiesInTheReleaseNamespace ties NAMESPACE to Go's).
 #
 # The order, where each step runs only after the one before it has succeeded:
 #   1. the checks of this host and of the release, the files staged and hashed, and every file, directory and destination
