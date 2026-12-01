@@ -39,6 +39,14 @@ const (
 	// SignUpWireMax is the cap of a SignUp request, which anyone can send because it takes no token: 136 KiB. The largest
 	// legal one is 135,020 bytes, and the 4,244 over it are the space that a writer may add after each of its 49 colons
 	// and commas.
-	SignUpWireMax  = 136 << 10
-	DefaultWireMax = 1 << 20
+	SignUpWireMax = 136 << 10
+	// RegisterHostJoinWireMax is the cap of a RegisterHostJoin request, which anyone can send because it takes no token:
+	// 12 KiB. The largest legal one is 11,085 bytes, and the 1,203 over it are the space that a writer may add after each
+	// of its 7 colons and commas.
+	RegisterHostJoinWireMax = 12 << 10
+	// HostJoinServerWireMax is the cap of a GetHostJoinAnswer request and of a ConfirmHostJoin request, which anyone can
+	// send because they take no token. The largest legal ones are 100 and 157 bytes, which leaves room for the space that
+	// a writer may add.
+	HostJoinServerWireMax = 256
+	DefaultWireMax        = 1 << 20
 )

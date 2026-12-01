@@ -10,8 +10,9 @@ option go_package = "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1;own
 // OwnerService is what the owner's CLI and Mac app call. A procedure marked NO_SIDE_EFFECTS takes a read token and every
 // other procedure takes a call token (readauth.md). The coordinator accepts either kind for any procedure of this
 // service when an admin key or a read key of the tenant's stored policy head signed it, expired head or not, and before
-// a head exists only when an admin key of the anchor signed it. GetKeyHandle and SignUp are the exceptions and take no
-// token, and RegisterNotifications and UnregisterNotifications take a token of a read key of the stored head alone.
+// a head exists only when an admin key of the anchor signed it. GetKeyHandle, SignUp, RegisterHostJoin,
+// GetHostJoinAnswer and ConfirmHostJoin are the exceptions and take no token, and RegisterNotifications and
+// UnregisterNotifications take a token of a read key of the stored head alone.
 // Every call is unary and the caller sends JSON.
 service OwnerService {
   // PublishPolicy uploads the next policy document, in the namespace tlmaccess-policy. The coordinator decides from the
@@ -180,6 +181,45 @@ service OwnerService {
   rpc ListAuditRows(ListAuditRowsRequest) returns (ListAuditRowsResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
+  // RegisterHostJoin stores message 1 of a host join and assigns the code's handle (hostjoin.md). It takes no token,
+  // because a server that joins holds no key that a tenant trusts, and it stores, so it has no idempotency level.
+  rpc RegisterHostJoin(RegisterHostJoinRequest) returns (RegisterHostJoinResponse) {
+    // Anyone can call it, so the request is capped well under the default. The largest legal one is an offer of 8,192
+    // bytes, which JSON writes in 10,926 bytes, a sid, a Ya and a poll secret hash, 11,085 bytes in all with the names
+    // and separators, and the cap leaves 1,203 bytes over it for the space that a writer may add.
+    option (tilism.access.common.v1.max_request_bytes) = 12288;
+  }
+  // GetHostJoinAnswer returns to the server the state of its host join record and message 2, held for up to 25 seconds
+  // as WaitInvite holds an invite. The poll secret in the body authenticates it, and it takes no token. The
+  // NO_SIDE_EFFECTS marking only says that the call changes nothing.
+  rpc GetHostJoinAnswer(GetHostJoinAnswerRequest) returns (GetHostJoinAnswerResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    // Anyone can call it, so the request is capped well under the default. The largest legal one is the poll secret, a
+    // state_was of 25 characters and the names and separators, 100 bytes, and the cap leaves room for the space that a
+    // writer may add.
+    option (tilism.access.common.v1.max_request_bytes) = 256;
+  }
+  // ConfirmHostJoin stores message 3 of a host join, which is Ta or a refusal. The poll secret in the body
+  // authenticates it, and it takes no token. It stores, so it has no idempotency level.
+  rpc ConfirmHostJoin(ConfirmHostJoinRequest) returns (ConfirmHostJoinResponse) {
+    // Anyone can call it, so the request is capped well under the default. The largest legal one is the poll secret and
+    // Ta, 157 bytes with the names and separators, and the cap leaves room for the space that a writer may add.
+    option (tilism.access.common.v1.max_request_bytes) = 256;
+  }
+  // ClaimHostJoin claims the waiting host join record of a handle for the caller's tenant and returns message 1. A
+  // repeat by the claiming tenant changes nothing, and the coordinator spends no call token on it.
+  rpc ClaimHostJoin(ClaimHostJoinRequest) returns (ClaimHostJoinResponse) {}
+  // AnswerHostJoin stores message 2 of a host join, from the tenant that claimed the record. A duplicate changes
+  // nothing, and the coordinator spends no call token on it.
+  rpc AnswerHostJoin(AnswerHostJoinRequest) returns (AnswerHostJoinResponse) {}
+  // WaitHostJoin returns to the claiming tenant the state of a host join record and message 3, held for up to 25
+  // seconds as WaitInvite holds an invite.
+  rpc WaitHostJoin(WaitHostJoinRequest) returns (WaitHostJoinResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // CancelHostJoin ends a host join that the caller's tenant claimed and answered. A repeat changes nothing, and the
+  // coordinator spends no call token on it.
+  rpc CancelHostJoin(CancelHostJoinRequest) returns (CancelHostJoinResponse) {}
 }
 
 // UploadVerdict is the coordinator's decision on 1 uploaded document or record.
@@ -953,4 +993,172 @@ message ListAuditRowsResponse {
   // bytes, and their lengths by ownerv1.AuditRowLen total at most 786,432, which the coordinator stops before. The
   // list may be empty.
   repeated bytes rows = 3;
+}
+
+// HostJoinState is where a host join record stands, in the order that proto.md's "Host joins" gives. Every value but
+// EXPIRED is stored, and a stored CLAIMED whose claim has lapsed reads WAITING. EXPIRED is derived when the record is
+// read.
+enum HostJoinState {
+  HOST_JOIN_STATE_UNSPECIFIED = 0;
+  // HOST_JOIN_STATE_WAITING means the server has registered message 1 and no tenant holds a claim.
+  HOST_JOIN_STATE_WAITING = 1;
+  // HOST_JOIN_STATE_CLAIMED means a tenant has claimed the record in the last 300 seconds and has not answered.
+  HOST_JOIN_STATE_CLAIMED = 2;
+  // HOST_JOIN_STATE_ANSWERED means the claiming tenant's message 2 is stored and the server has not confirmed.
+  HOST_JOIN_STATE_ANSWERED = 3;
+  // HOST_JOIN_STATE_CONFIRMED means the server's Ta is stored.
+  HOST_JOIN_STATE_CONFIRMED = 4;
+  // HOST_JOIN_STATE_REFUSED means the server refused the answer. It is final.
+  HOST_JOIN_STATE_REFUSED = 5;
+  // HOST_JOIN_STATE_CANCELLED means the claiming tenant cancelled the join. It is final.
+  HOST_JOIN_STATE_CANCELLED = 6;
+  // HOST_JOIN_STATE_EXPIRED means the record was not confirmed within 900 seconds of its registration, or was confirmed
+  // more than 7 days ago. It is final.
+  HOST_JOIN_STATE_EXPIRED = 7;
+}
+
+// HostJoinClaim is what a ClaimHostJoin found, by steps 3 to 6 of proto.md's "Host joins". Each value but CLAIMED is an
+// answer and not a failure, so that another tenant learns no more of a record than it.
+enum HostJoinClaim {
+  HOST_JOIN_CLAIM_UNSPECIFIED = 0;
+  // HOST_JOIN_CLAIM_CLAIMED means the caller's tenant holds the claim, and the answer carries message 1.
+  HOST_JOIN_CLAIM_CLAIMED = 1;
+  // HOST_JOIN_CLAIM_IN_USE means another tenant holds a claim on the record.
+  HOST_JOIN_CLAIM_IN_USE = 2;
+  // HOST_JOIN_CLAIM_USED means a tenant has answered the record.
+  HOST_JOIN_CLAIM_USED = 3;
+  // HOST_JOIN_CLAIM_TOO_MANY_JOINS means the caller's tenant holds its cap of claimed records that have not ended.
+  HOST_JOIN_CLAIM_TOO_MANY_JOINS = 4;
+  // HOST_JOIN_CLAIM_CLAIMED_TWICE means the caller's tenant has claimed the record 2 times already, the most that 1
+  // tenant may.
+  HOST_JOIN_CLAIM_CLAIMED_TWICE = 5;
+}
+
+message RegisterHostJoinRequest {
+  // sid is the code's sid, exactly 16 bytes (hostjoin.md, "The PAKE profile").
+  bytes sid = 1;
+  // ya is the server's Ya, exactly 32 bytes.
+  bytes ya = 2;
+  // offer is the offer exactly as the server made it, which is ADa, 1 to 8,192 bytes (hostjoin.md, "The offer").
+  bytes offer = 3;
+  // poll_secret_hash is the SHA-256 of the 32-byte poll secret that the server drew for this code, exactly 32 bytes.
+  bytes poll_secret_hash = 4;
+}
+
+message RegisterHostJoinResponse {
+  // handle is the handle that the coordinator assigned, 4 characters of pairing.md's alphabet in upper case, which the
+  // server prints as the first group of its code.
+  string handle = 1;
+  // expires is the time in Unix seconds at which the record expires unless it is confirmed, by the coordinator's clock,
+  // from 1 to 2^53-1.
+  uint64 expires = 2;
+}
+
+message GetHostJoinAnswerRequest {
+  // poll_secret is the poll secret whose SHA-256 the server registered, exactly 32 bytes, which names the server's
+  // record.
+  bytes poll_secret = 1;
+  // state_was is the state that the caller holds. It is absent when the caller holds none, and then the call answers at
+  // once.
+  optional HostJoinState state_was = 2;
+}
+
+message GetHostJoinAnswerResponse {
+  // state is the coordinator's word on where the record stands.
+  HostJoinState state = 1;
+  // yb is the device's Yb, exactly 32 bytes. It is set when the state is ANSWERED, and only then.
+  optional bytes yb = 2;
+  // answer is the answer exactly as the device sent it, which is ADb, 1 to 81,920 bytes (hostjoin.md, "The answer"). It
+  // is set when the state is ANSWERED, and only then.
+  optional bytes answer = 3;
+  // tb is the device's Tb, exactly 64 bytes. It is set when the state is ANSWERED, and only then.
+  optional bytes tb = 4;
+}
+
+message ConfirmHostJoinRequest {
+  // poll_secret is the poll secret whose SHA-256 the server registered, exactly 32 bytes, which names the server's
+  // record.
+  bytes poll_secret = 1;
+  // outcome is the server's message 3, and exactly 1 member is set.
+  oneof outcome {
+    // ta is the server's Ta, exactly 64 bytes. It is set when the answer passed every step of hostjoin.md's "The
+    // server's steps", and only then.
+    bytes ta = 2;
+    // refused is true when the server did not take the answer. It carries no reason (hostjoin.md, "Refusals"), and false
+    // is refused.
+    bool refused = 3;
+  }
+}
+
+message ConfirmHostJoinResponse {
+  // state is the record's state after the call.
+  HostJoinState state = 1;
+}
+
+message ClaimHostJoinRequest {
+  // handle is the first 4 characters of the code that the owner typed, as the device's reader produced them.
+  string handle = 1;
+}
+
+message ClaimHostJoinResponse {
+  // claim is what the claim found.
+  HostJoinClaim claim = 1;
+  // sid is the code's sid as the server registered it, exactly 16 bytes. It is set when the claim is CLAIMED, and only
+  // then.
+  optional bytes sid = 2;
+  // ya is the server's Ya as the server registered it, exactly 32 bytes. It is set when the claim is CLAIMED, and only
+  // then.
+  optional bytes ya = 3;
+  // offer is the offer as the server registered it, 1 to 8,192 bytes, which the device treats as unchecked until Ta
+  // verifies (hostjoin.md, "The PAKE profile"). It is set when the claim is CLAIMED, and only then.
+  optional bytes offer = 4;
+  // expires is the record's expires as RegisterHostJoinResponse gave it, from 1 to 2^53-1. It is set when the claim is
+  // CLAIMED, and only then.
+  optional uint64 expires = 5;
+}
+
+message AnswerHostJoinRequest {
+  // sid is the sid that the claim returned, exactly 16 bytes, which names the record that the caller's tenant claimed.
+  bytes sid = 1;
+  // yb is the device's Yb, exactly 32 bytes.
+  bytes yb = 2;
+  // answer is the answer exactly as the device made it, which is ADb, 1 to 81,920 bytes.
+  bytes answer = 3;
+  // tb is the device's Tb, exactly 64 bytes.
+  bytes tb = 4;
+}
+
+message AnswerHostJoinResponse {
+  // state is the record's state after the call, which a duplicate gives as it then reads. It is never WAITING or
+  // CLAIMED, and the check of the response refuses both.
+  HostJoinState state = 1;
+}
+
+message WaitHostJoinRequest {
+  // sid is the sid that the claim returned, exactly 16 bytes, which names the record that the caller's tenant claimed.
+  bytes sid = 1;
+  // state_was is the state that the caller holds. It is absent when the caller holds none, and then the call answers at
+  // once.
+  optional HostJoinState state_was = 2;
+}
+
+message WaitHostJoinResponse {
+  // state is the coordinator's word on where the record stands. It is never WAITING, which a claiming tenant does not
+  // read, and the check of the response refuses it.
+  HostJoinState state = 1;
+  // ta is the server's Ta, exactly 64 bytes. It is set when the state is CONFIRMED, and only then.
+  optional bytes ta = 2;
+}
+
+message CancelHostJoinRequest {
+  // sid is the sid that the claim returned, exactly 16 bytes, which names the record that the caller's tenant claimed.
+  bytes sid = 1;
+}
+
+message CancelHostJoinResponse {
+  // state is the record's state after the call. It is CANCELLED when the cancel took or the record was already
+  // cancelled, CLAIMED when the record had no answer and the cancel changed nothing, and REFUSED or EXPIRED when the
+  // join had ended first. A cancel never answers WAITING, ANSWERED or CONFIRMED, and the check of the response refuses
+  // each of them.
+  HostJoinState state = 1;
 }

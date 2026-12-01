@@ -70,6 +70,14 @@ var zeroOK = map[protoreflect.FullName]string{
 	"tilism.access.owner.v1.RegisterNotificationsRequest.ts":          "a ts of 0 is refused by CheckTime, so absent and 0 are the same",
 	"tilism.access.owner.v1.UnregisterNotificationsRequest.ts":        "a ts of 0 is refused by CheckTime, so absent and 0 are the same",
 
+	"tilism.access.owner.v1.RegisterHostJoinResponse.expires": "a time of 0 is refused, so absent and 0 are the same",
+	"tilism.access.owner.v1.GetHostJoinAnswerResponse.state":  "an unspecified state is refused, so absent and unspecified are the same",
+	"tilism.access.owner.v1.ConfirmHostJoinResponse.state":    "an unspecified state is refused, so absent and unspecified are the same",
+	"tilism.access.owner.v1.ClaimHostJoinResponse.claim":      "an unspecified claim is refused, so absent and unspecified are the same",
+	"tilism.access.owner.v1.AnswerHostJoinResponse.state":     "an unspecified state is refused, so absent and unspecified are the same",
+	"tilism.access.owner.v1.WaitHostJoinResponse.state":       "an unspecified state is refused, so absent and unspecified are the same",
+	"tilism.access.owner.v1.CancelHostJoinResponse.state":     "an unspecified state is refused, so absent and unspecified are the same",
+
 	"tilism.access.hostsync.v1.HostSyncServiceGetPolicyRequest.version": "a version of 0 is refused by CheckTime, so absent and 0 are the same",
 	"tilism.access.hostsync.v1.HostSyncServiceGetPolicyResponse.head":   "a head of 0 is refused by CheckTime, so absent and 0 are the same",
 	"tilism.access.hostsync.v1.HostSyncServiceListPendingRequest.limit": "a limit of 0 is refused, so absent and 0 are the same",

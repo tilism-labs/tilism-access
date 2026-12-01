@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"slices"
 
 	"golang.org/x/crypto/ssh"
 
@@ -95,6 +96,14 @@ const (
 	codeBytes   = 32
 	minVerifier = 43
 	maxVerifier = 128
+
+	hostJoinSidBytes    = 16
+	hostJoinPointBytes  = 32 // Ya and Yb
+	hostJoinSecretBytes = 32 // the poll secret and its SHA-256
+	hostJoinTagBytes    = 64 // Ta and Tb
+	hostJoinHandleChars = 4
+	maxHostJoinOffer    = 8 << 10
+	maxHostJoinAnswer   = 80 << 10
 )
 
 // EventLen is an upper bound on the JSON encoding of e, which the coordinator pages ListActivity by and a client refuses
@@ -1003,6 +1012,169 @@ func (*RegisterNotificationsResponse) Validate() error { return nil }
 func (x *UnregisterNotificationsRequest) Validate() error { return CheckTime("ts", x.GetTs()) }
 
 func (*UnregisterNotificationsResponse) Validate() error { return nil }
+
+// Validate refuses a sid, a Ya or a poll secret hash that is not its exact size, and an offer that is empty or over
+// [maxHostJoinOffer] bytes. It does not look inside the offer, which the coordinator checks for a report_pub.
+func (x *RegisterHostJoinRequest) Validate() error {
+	return firstError(
+		checkSize("sid", x.GetSid(), hostJoinSidBytes),
+		checkSize("ya", x.GetYa(), hostJoinPointBytes),
+		CheckCount("offer bytes", len(x.GetOffer()), maxHostJoinOffer),
+		checkSize("poll_secret_hash", x.GetPollSecretHash(), hostJoinSecretBytes),
+	)
+}
+
+func (x *RegisterHostJoinResponse) Validate() error {
+	return firstError(checkHandle(x.GetHandle()), CheckTime("expires", x.GetExpires()))
+}
+
+func (x *GetHostJoinAnswerRequest) Validate() error {
+	return firstError(checkSize("poll_secret", x.GetPollSecret(), hostJoinSecretBytes), checkStateWas(x.StateWas))
+}
+
+func (x *GetHostJoinAnswerResponse) Validate() error {
+	if err := checkHostJoinState(x.GetState()); err != nil {
+		return err
+	}
+	const when = "state is HOST_JOIN_STATE_ANSWERED"
+	answered := x.GetState() == HostJoinState_HOST_JOIN_STATE_ANSWERED
+	return firstError(
+		checkWhen("yb", x.Yb != nil, answered, when, checkSize("yb", x.GetYb(), hostJoinPointBytes)),
+		checkWhen("answer", x.Answer != nil, answered, when, CheckCount("answer bytes", len(x.GetAnswer()), maxHostJoinAnswer)),
+		checkWhen("tb", x.Tb != nil, answered, when, checkSize("tb", x.GetTb(), hostJoinTagBytes)),
+	)
+}
+
+func (x *ConfirmHostJoinRequest) Validate() error {
+	return firstError(checkSize("poll_secret", x.GetPollSecret(), hostJoinSecretBytes), checkOutcome(x))
+}
+
+func checkOutcome(x *ConfirmHostJoinRequest) error {
+	switch x.GetOutcome().(type) {
+	case *ConfirmHostJoinRequest_Ta:
+		return checkSize("ta", x.GetTa(), hostJoinTagBytes)
+	case *ConfirmHostJoinRequest_Refused:
+		if !x.GetRefused() {
+			return errors.New("refused is false, which says nothing")
+		}
+		return nil
+	default:
+		return errors.New("no outcome")
+	}
+}
+
+func (x *ConfirmHostJoinResponse) Validate() error { return checkHostJoinState(x.GetState()) }
+
+func (x *ClaimHostJoinRequest) Validate() error { return checkHandle(x.GetHandle()) }
+
+func (x *ClaimHostJoinResponse) Validate() error {
+	if err := CheckEnum("claim", int32(x.GetClaim()), HostJoinClaim_name); err != nil {
+		return err
+	}
+	const when = "claim is HOST_JOIN_CLAIM_CLAIMED"
+	claimed := x.GetClaim() == HostJoinClaim_HOST_JOIN_CLAIM_CLAIMED
+	return firstError(
+		checkWhen("sid", x.Sid != nil, claimed, when, checkSize("sid", x.GetSid(), hostJoinSidBytes)),
+		checkWhen("ya", x.Ya != nil, claimed, when, checkSize("ya", x.GetYa(), hostJoinPointBytes)),
+		checkWhen("offer", x.Offer != nil, claimed, when, CheckCount("offer bytes", len(x.GetOffer()), maxHostJoinOffer)),
+		checkWhen("expires", x.Expires != nil, claimed, when, CheckTime("expires", x.GetExpires())),
+	)
+}
+
+func (x *AnswerHostJoinRequest) Validate() error {
+	return firstError(
+		checkSize("sid", x.GetSid(), hostJoinSidBytes),
+		checkSize("yb", x.GetYb(), hostJoinPointBytes),
+		CheckCount("answer bytes", len(x.GetAnswer()), maxHostJoinAnswer),
+		checkSize("tb", x.GetTb(), hostJoinTagBytes),
+	)
+}
+
+// Validate refuses a state that is not a known value, and WAITING and CLAIMED, because a record that holds a stored
+// answer reads neither.
+func (x *AnswerHostJoinResponse) Validate() error {
+	return checkHostJoinState(x.GetState(), HostJoinState_HOST_JOIN_STATE_WAITING, HostJoinState_HOST_JOIN_STATE_CLAIMED)
+}
+
+func (x *WaitHostJoinRequest) Validate() error {
+	return firstError(checkSize("sid", x.GetSid(), hostJoinSidBytes), checkStateWas(x.StateWas))
+}
+
+func (x *WaitHostJoinResponse) Validate() error {
+	if err := checkHostJoinState(x.GetState(), HostJoinState_HOST_JOIN_STATE_WAITING); err != nil {
+		return err
+	}
+	confirmed := x.GetState() == HostJoinState_HOST_JOIN_STATE_CONFIRMED
+	return checkWhen("ta", x.Ta != nil, confirmed, "state is HOST_JOIN_STATE_CONFIRMED", checkSize("ta", x.GetTa(), hostJoinTagBytes))
+}
+
+func (x *CancelHostJoinRequest) Validate() error {
+	return checkSize("sid", x.GetSid(), hostJoinSidBytes)
+}
+
+// Validate refuses a state that is not a known value, and WAITING, ANSWERED and CONFIRMED, which a cancel never
+// answers.
+func (x *CancelHostJoinResponse) Validate() error {
+	return checkHostJoinState(x.GetState(),
+		HostJoinState_HOST_JOIN_STATE_WAITING, HostJoinState_HOST_JOIN_STATE_ANSWERED, HostJoinState_HOST_JOIN_STATE_CONFIRMED)
+}
+
+// checkHandle refuses a host join handle that is not exactly 4 characters of the code alphabet in upper case.
+func checkHandle(handle string) error {
+	if len(handle) != hostJoinHandleChars || !agentdoc.InCodeAlphabet(handle) {
+		return fmt.Errorf("handle is not %d characters of the code alphabet in upper case", hostJoinHandleChars)
+	}
+	return nil
+}
+
+func checkSize(what string, v []byte, want int) error {
+	if len(v) != want {
+		return fmt.Errorf("%s is %d bytes, want exactly %d", what, len(v), want)
+	}
+	return nil
+}
+
+// checkHostJoinState refuses a state that is not a known value, and any of never, the states that the answer of 1
+// procedure does not give.
+func checkHostJoinState(state HostJoinState, never ...HostJoinState) error {
+	if err := CheckEnum("state", int32(state), HostJoinState_name); err != nil {
+		return err
+	}
+	if slices.Contains(never, state) {
+		return fmt.Errorf("state %s is one that this answer never gives", state)
+	}
+	return nil
+}
+
+func checkStateWas(was *HostJoinState) error {
+	if was == nil {
+		return nil
+	}
+	return CheckEnum("state_was", int32(*was), HostJoinState_name)
+}
+
+// checkWhen holds an optional field to be set exactly when gate holds, and to pass valueErr once it is set. valueErr is
+// not read for a field that is not set.
+func checkWhen(what string, set, gate bool, when string, valueErr error) error {
+	if set != gate {
+		return fmt.Errorf("%s is set exactly when the %s", what, when)
+	}
+	if !set {
+		return nil
+	}
+	return valueErr
+}
+
+// firstError returns the first of checks that is not nil, so that a message reports the first field that fails in the
+// order of its table.
+func firstError(checks ...error) error {
+	for _, err := range checks {
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 // CheckCert refuses a certificate that is empty or over [MaxCert] bytes. It does not look inside the certificate.
 func CheckCert(name string, cert []byte) error {

@@ -90,6 +90,13 @@ func TestOwnerCapsAreTheFormatCapsAndTheLargestLegalMessagesFit(t *testing.T) {
 		{"RegisterNotifications", 0, 0, nil, false},
 		{"UnregisterNotifications", 0, 0, nil, false},
 		{"ListAuditRows", 0, 0, worstAuditPage(t), true},
+		{"RegisterHostJoin", commonv1.RegisterHostJoinWireMax, 0, worstRegisterHostJoin(), false},
+		{"GetHostJoinAnswer", commonv1.HostJoinServerWireMax, 0, worstGetHostJoinAnswerResponse(), true},
+		{"ConfirmHostJoin", commonv1.HostJoinServerWireMax, 0, nil, false},
+		{"ClaimHostJoin", 0, 0, worstClaimHostJoin(), true},
+		{"AnswerHostJoin", 0, 0, worstAnswerHostJoin(), false},
+		{"WaitHostJoin", 0, 0, nil, false},
+		{"CancelHostJoin", 0, 0, nil, false},
 	}
 	if want := svc.Methods().Len(); len(tests) != want {
 		t.Fatalf("the table has %d methods and OwnerService has %d", len(tests), want)
@@ -259,6 +266,79 @@ func worstSignUp(t testing.TB) *ownerv1.SignUpRequest {
 		ReadKeys:     lines[16:20],
 		RecoveryKeys: lines[20:],
 		Sigs:         slices.Repeat([][]byte{make([]byte, commonv1.MaxSigBytes)}, 16),
+	}
+}
+
+const (
+	hostJoinSidBytes    = 16
+	hostJoinPointBytes  = 32
+	hostJoinSecretBytes = 32
+	hostJoinTagBytes    = 64
+	hostJoinMaxOffer    = 8 << 10
+	hostJoinMaxAnswer   = 80 << 10
+)
+
+func worstRegisterHostJoin() *ownerv1.RegisterHostJoinRequest {
+	return &ownerv1.RegisterHostJoinRequest{Sid: make([]byte, hostJoinSidBytes), Ya: make([]byte, hostJoinPointBytes),
+		Offer: make([]byte, hostJoinMaxOffer), PollSecretHash: make([]byte, hostJoinSecretBytes)}
+}
+
+func worstGetHostJoinAnswerRequest() *ownerv1.GetHostJoinAnswerRequest {
+	longest := ownerv1.HostJoinState_HOST_JOIN_STATE_CONFIRMED
+	return &ownerv1.GetHostJoinAnswerRequest{PollSecret: make([]byte, hostJoinSecretBytes), StateWas: &longest}
+}
+
+func worstConfirmHostJoin() *ownerv1.ConfirmHostJoinRequest {
+	return &ownerv1.ConfirmHostJoinRequest{PollSecret: make([]byte, hostJoinSecretBytes), Outcome: &ownerv1.ConfirmHostJoinRequest_Ta{Ta: make([]byte, hostJoinTagBytes)}}
+}
+
+func worstGetHostJoinAnswerResponse() *ownerv1.GetHostJoinAnswerResponse {
+	return &ownerv1.GetHostJoinAnswerResponse{State: ownerv1.HostJoinState_HOST_JOIN_STATE_ANSWERED,
+		Yb: make([]byte, hostJoinPointBytes), Answer: make([]byte, hostJoinMaxAnswer), Tb: make([]byte, hostJoinTagBytes)}
+}
+
+func worstClaimHostJoin() *ownerv1.ClaimHostJoinResponse {
+	return &ownerv1.ClaimHostJoinResponse{Claim: ownerv1.HostJoinClaim_HOST_JOIN_CLAIM_CLAIMED,
+		Sid: make([]byte, hostJoinSidBytes), Ya: make([]byte, hostJoinPointBytes), Offer: make([]byte, hostJoinMaxOffer), Expires: proto.Uint64(canon.MaxSafeInt)}
+}
+
+func worstAnswerHostJoin() *ownerv1.AnswerHostJoinRequest {
+	return &ownerv1.AnswerHostJoinRequest{Sid: make([]byte, hostJoinSidBytes), Yb: make([]byte, hostJoinPointBytes), Answer: make([]byte, hostJoinMaxAnswer), Tb: make([]byte, hostJoinTagBytes)}
+}
+
+func TestHostJoinWorstMessagesAreTheSizesThatTheProcedureTableCounts(t *testing.T) {
+	tests := []struct {
+		name    string
+		msg     checkedMessage
+		counted int
+		cap     int
+	}{
+		{"RegisterHostJoin request", worstRegisterHostJoin(), 11_085, commonv1.RegisterHostJoinWireMax},
+		{"GetHostJoinAnswer request", worstGetHostJoinAnswerRequest(), 100, commonv1.HostJoinServerWireMax},
+		{"ConfirmHostJoin request", worstConfirmHostJoin(), 157, commonv1.HostJoinServerWireMax},
+		{"GetHostJoinAnswer answer", worstGetHostJoinAnswerResponse(), 109_424, commonv1.DefaultWireMax},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := tc.msg.Validate(); err != nil {
+				t.Fatalf("the largest message is not a legal one: %v", err)
+			}
+			b, err := protojson.Marshal(tc.msg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var compact bytes.Buffer
+			if err := json.Compact(&compact, b); err != nil {
+				t.Fatal(err)
+			}
+			if compact.Len() != tc.counted {
+				t.Errorf("the largest legal message is %d bytes without added white space, want the %d that the procedure table counts", compact.Len(), tc.counted)
+			}
+			// A writer may add a space after each colon and comma, which the cap leaves room for.
+			if spaced := compact.Len() + bytes.Count(compact.Bytes(), []byte(":")) + bytes.Count(compact.Bytes(), []byte(",")); spaced > tc.cap {
+				t.Errorf("the largest legal message is %d bytes with a space after each colon and comma, over its cap of %d", spaced, tc.cap)
+			}
+		})
 	}
 }
 

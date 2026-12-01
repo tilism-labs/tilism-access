@@ -167,6 +167,12 @@ func codeInput(flow Flow, tenant, runID, device string, wire, nonce, answer, hea
 	return sasInput(codeLabel, []byte(flow), []byte(tenant), []byte(runID), []byte(device), wire, nonce, answer, head)
 }
 
+// InCodeAlphabet reports whether every character of s is in the code alphabet, which is upper case. It is true of an
+// empty s, so a caller checks the length itself.
+func InCodeAlphabet(s string) bool {
+	return !strings.ContainsFunc(s, func(r rune) bool { return !strings.ContainsRune(codeAlphabet, r) })
+}
+
 // ReadCode reads what the owner typed, the bytes of the line without its line ending, and returns the 8 characters to
 // compare with a computed code.
 func ReadCode(typed []byte) (string, error) {
@@ -177,7 +183,7 @@ func ReadCode(typed []byte) (string, error) {
 	if len(code) == 9 && code[4] == '-' {
 		code = append(code[:4:4], code[5:]...)
 	}
-	if len(code) != 8 || slices.ContainsFunc(code, func(b byte) bool { return strings.IndexByte(codeAlphabet, b) < 0 }) {
+	if len(code) != 8 || !InCodeAlphabet(string(code)) {
 		return "", ErrTypo
 	}
 	return string(code), nil

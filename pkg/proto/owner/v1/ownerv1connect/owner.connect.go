@@ -96,6 +96,25 @@ const (
 	OwnerServiceUnregisterNotificationsProcedure = "/tilism.access.owner.v1.OwnerService/UnregisterNotifications"
 	// OwnerServiceListAuditRowsProcedure is the procedure name of the OwnerService's ListAuditRows RPC.
 	OwnerServiceListAuditRowsProcedure = "/tilism.access.owner.v1.OwnerService/ListAuditRows"
+	// OwnerServiceRegisterHostJoinProcedure is the procedure name of the OwnerService's
+	// RegisterHostJoin RPC.
+	OwnerServiceRegisterHostJoinProcedure = "/tilism.access.owner.v1.OwnerService/RegisterHostJoin"
+	// OwnerServiceGetHostJoinAnswerProcedure is the procedure name of the OwnerService's
+	// GetHostJoinAnswer RPC.
+	OwnerServiceGetHostJoinAnswerProcedure = "/tilism.access.owner.v1.OwnerService/GetHostJoinAnswer"
+	// OwnerServiceConfirmHostJoinProcedure is the procedure name of the OwnerService's ConfirmHostJoin
+	// RPC.
+	OwnerServiceConfirmHostJoinProcedure = "/tilism.access.owner.v1.OwnerService/ConfirmHostJoin"
+	// OwnerServiceClaimHostJoinProcedure is the procedure name of the OwnerService's ClaimHostJoin RPC.
+	OwnerServiceClaimHostJoinProcedure = "/tilism.access.owner.v1.OwnerService/ClaimHostJoin"
+	// OwnerServiceAnswerHostJoinProcedure is the procedure name of the OwnerService's AnswerHostJoin
+	// RPC.
+	OwnerServiceAnswerHostJoinProcedure = "/tilism.access.owner.v1.OwnerService/AnswerHostJoin"
+	// OwnerServiceWaitHostJoinProcedure is the procedure name of the OwnerService's WaitHostJoin RPC.
+	OwnerServiceWaitHostJoinProcedure = "/tilism.access.owner.v1.OwnerService/WaitHostJoin"
+	// OwnerServiceCancelHostJoinProcedure is the procedure name of the OwnerService's CancelHostJoin
+	// RPC.
+	OwnerServiceCancelHostJoinProcedure = "/tilism.access.owner.v1.OwnerService/CancelHostJoin"
 )
 
 var (
@@ -349,6 +368,57 @@ var (
 			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
+	ownerServiceRegisterHostJoinSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_tilism_access_owner_v1_owner_proto.Services().ByName("OwnerService").Methods().ByName("RegisterHostJoin"),
+			Procedure:  OwnerServiceRegisterHostJoinProcedure,
+		}
+	})
+	ownerServiceGetHostJoinAnswerSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_tilism_access_owner_v1_owner_proto.Services().ByName("OwnerService").Methods().ByName("GetHostJoinAnswer"),
+			Procedure:        OwnerServiceGetHostJoinAnswerProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	ownerServiceConfirmHostJoinSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_tilism_access_owner_v1_owner_proto.Services().ByName("OwnerService").Methods().ByName("ConfirmHostJoin"),
+			Procedure:  OwnerServiceConfirmHostJoinProcedure,
+		}
+	})
+	ownerServiceClaimHostJoinSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_tilism_access_owner_v1_owner_proto.Services().ByName("OwnerService").Methods().ByName("ClaimHostJoin"),
+			Procedure:  OwnerServiceClaimHostJoinProcedure,
+		}
+	})
+	ownerServiceAnswerHostJoinSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_tilism_access_owner_v1_owner_proto.Services().ByName("OwnerService").Methods().ByName("AnswerHostJoin"),
+			Procedure:  OwnerServiceAnswerHostJoinProcedure,
+		}
+	})
+	ownerServiceWaitHostJoinSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_tilism_access_owner_v1_owner_proto.Services().ByName("OwnerService").Methods().ByName("WaitHostJoin"),
+			Procedure:        OwnerServiceWaitHostJoinProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	ownerServiceCancelHostJoinSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_tilism_access_owner_v1_owner_proto.Services().ByName("OwnerService").Methods().ByName("CancelHostJoin"),
+			Procedure:  OwnerServiceCancelHostJoinProcedure,
+		}
+	})
 )
 
 // OwnerServiceClient is a client for the tilism.access.owner.v1.OwnerService service.
@@ -454,6 +524,28 @@ type OwnerServiceClient interface {
 	// them, so the coordinator's word on a row is advisory until the device has checked it. A tenant whose log has no row
 	// is not_found, because a head needs a row.
 	ListAuditRows(context.Context, *v1.ListAuditRowsRequest) (*v1.ListAuditRowsResponse, error)
+	// RegisterHostJoin stores message 1 of a host join and assigns the code's handle (hostjoin.md). It takes no token,
+	// because a server that joins holds no key that a tenant trusts, and it stores, so it has no idempotency level.
+	RegisterHostJoin(context.Context, *v1.RegisterHostJoinRequest) (*v1.RegisterHostJoinResponse, error)
+	// GetHostJoinAnswer returns to the server the state of its host join record and message 2, held for up to 25 seconds
+	// as WaitInvite holds an invite. The poll secret in the body authenticates it, and it takes no token. The
+	// NO_SIDE_EFFECTS marking only says that the call changes nothing.
+	GetHostJoinAnswer(context.Context, *v1.GetHostJoinAnswerRequest) (*v1.GetHostJoinAnswerResponse, error)
+	// ConfirmHostJoin stores message 3 of a host join, which is Ta or a refusal. The poll secret in the body
+	// authenticates it, and it takes no token. It stores, so it has no idempotency level.
+	ConfirmHostJoin(context.Context, *v1.ConfirmHostJoinRequest) (*v1.ConfirmHostJoinResponse, error)
+	// ClaimHostJoin claims the waiting host join record of a handle for the caller's tenant and returns message 1. A
+	// repeat by the claiming tenant changes nothing, and the coordinator spends no call token on it.
+	ClaimHostJoin(context.Context, *v1.ClaimHostJoinRequest) (*v1.ClaimHostJoinResponse, error)
+	// AnswerHostJoin stores message 2 of a host join, from the tenant that claimed the record. A duplicate changes
+	// nothing, and the coordinator spends no call token on it.
+	AnswerHostJoin(context.Context, *v1.AnswerHostJoinRequest) (*v1.AnswerHostJoinResponse, error)
+	// WaitHostJoin returns to the claiming tenant the state of a host join record and message 3, held for up to 25
+	// seconds as WaitInvite holds an invite.
+	WaitHostJoin(context.Context, *v1.WaitHostJoinRequest) (*v1.WaitHostJoinResponse, error)
+	// CancelHostJoin ends a host join that the caller's tenant claimed and answered. A repeat changes nothing, and the
+	// coordinator spends no call token on it.
+	CancelHostJoin(context.Context, *v1.CancelHostJoinRequest) (*v1.CancelHostJoinResponse, error)
 }
 
 // NewOwnerServiceClient constructs a client for the tilism.access.owner.v1.OwnerService service.
@@ -565,6 +657,28 @@ type OwnerServiceHandler interface {
 	// them, so the coordinator's word on a row is advisory until the device has checked it. A tenant whose log has no row
 	// is not_found, because a head needs a row.
 	ListAuditRows(context.Context, *v1.ListAuditRowsRequest) (*v1.ListAuditRowsResponse, error)
+	// RegisterHostJoin stores message 1 of a host join and assigns the code's handle (hostjoin.md). It takes no token,
+	// because a server that joins holds no key that a tenant trusts, and it stores, so it has no idempotency level.
+	RegisterHostJoin(context.Context, *v1.RegisterHostJoinRequest) (*v1.RegisterHostJoinResponse, error)
+	// GetHostJoinAnswer returns to the server the state of its host join record and message 2, held for up to 25 seconds
+	// as WaitInvite holds an invite. The poll secret in the body authenticates it, and it takes no token. The
+	// NO_SIDE_EFFECTS marking only says that the call changes nothing.
+	GetHostJoinAnswer(context.Context, *v1.GetHostJoinAnswerRequest) (*v1.GetHostJoinAnswerResponse, error)
+	// ConfirmHostJoin stores message 3 of a host join, which is Ta or a refusal. The poll secret in the body
+	// authenticates it, and it takes no token. It stores, so it has no idempotency level.
+	ConfirmHostJoin(context.Context, *v1.ConfirmHostJoinRequest) (*v1.ConfirmHostJoinResponse, error)
+	// ClaimHostJoin claims the waiting host join record of a handle for the caller's tenant and returns message 1. A
+	// repeat by the claiming tenant changes nothing, and the coordinator spends no call token on it.
+	ClaimHostJoin(context.Context, *v1.ClaimHostJoinRequest) (*v1.ClaimHostJoinResponse, error)
+	// AnswerHostJoin stores message 2 of a host join, from the tenant that claimed the record. A duplicate changes
+	// nothing, and the coordinator spends no call token on it.
+	AnswerHostJoin(context.Context, *v1.AnswerHostJoinRequest) (*v1.AnswerHostJoinResponse, error)
+	// WaitHostJoin returns to the claiming tenant the state of a host join record and message 3, held for up to 25
+	// seconds as WaitInvite holds an invite.
+	WaitHostJoin(context.Context, *v1.WaitHostJoinRequest) (*v1.WaitHostJoinResponse, error)
+	// CancelHostJoin ends a host join that the caller's tenant claimed and answered. A repeat changes nothing, and the
+	// coordinator spends no call token on it.
+	CancelHostJoin(context.Context, *v1.CancelHostJoinRequest) (*v1.CancelHostJoinResponse, error)
 }
 
 // RegisterOwnerServiceHandler registers svc as the tilism.access.owner.v1.OwnerService
@@ -605,6 +719,13 @@ func RegisterOwnerServiceHandler(server *connect.Server, svc OwnerServiceHandler
 		connect.Method{Spec: ownerServiceRegisterNotificationsSpec(), Handler: adapter.registerNotifications},
 		connect.Method{Spec: ownerServiceUnregisterNotificationsSpec(), Handler: adapter.unregisterNotifications},
 		connect.Method{Spec: ownerServiceListAuditRowsSpec(), Handler: adapter.listAuditRows},
+		connect.Method{Spec: ownerServiceRegisterHostJoinSpec(), Handler: adapter.registerHostJoin},
+		connect.Method{Spec: ownerServiceGetHostJoinAnswerSpec(), Handler: adapter.getHostJoinAnswer},
+		connect.Method{Spec: ownerServiceConfirmHostJoinSpec(), Handler: adapter.confirmHostJoin},
+		connect.Method{Spec: ownerServiceClaimHostJoinSpec(), Handler: adapter.claimHostJoin},
+		connect.Method{Spec: ownerServiceAnswerHostJoinSpec(), Handler: adapter.answerHostJoin},
+		connect.Method{Spec: ownerServiceWaitHostJoinSpec(), Handler: adapter.waitHostJoin},
+		connect.Method{Spec: ownerServiceCancelHostJoinSpec(), Handler: adapter.cancelHostJoin},
 	)
 }
 
@@ -741,6 +862,34 @@ func (UnimplementedOwnerServiceHandler) UnregisterNotifications(context.Context,
 
 func (UnimplementedOwnerServiceHandler) ListAuditRows(context.Context, *v1.ListAuditRowsRequest) (*v1.ListAuditRowsResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "tilism.access.owner.v1.OwnerService.ListAuditRows is not implemented")
+}
+
+func (UnimplementedOwnerServiceHandler) RegisterHostJoin(context.Context, *v1.RegisterHostJoinRequest) (*v1.RegisterHostJoinResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "tilism.access.owner.v1.OwnerService.RegisterHostJoin is not implemented")
+}
+
+func (UnimplementedOwnerServiceHandler) GetHostJoinAnswer(context.Context, *v1.GetHostJoinAnswerRequest) (*v1.GetHostJoinAnswerResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "tilism.access.owner.v1.OwnerService.GetHostJoinAnswer is not implemented")
+}
+
+func (UnimplementedOwnerServiceHandler) ConfirmHostJoin(context.Context, *v1.ConfirmHostJoinRequest) (*v1.ConfirmHostJoinResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "tilism.access.owner.v1.OwnerService.ConfirmHostJoin is not implemented")
+}
+
+func (UnimplementedOwnerServiceHandler) ClaimHostJoin(context.Context, *v1.ClaimHostJoinRequest) (*v1.ClaimHostJoinResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "tilism.access.owner.v1.OwnerService.ClaimHostJoin is not implemented")
+}
+
+func (UnimplementedOwnerServiceHandler) AnswerHostJoin(context.Context, *v1.AnswerHostJoinRequest) (*v1.AnswerHostJoinResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "tilism.access.owner.v1.OwnerService.AnswerHostJoin is not implemented")
+}
+
+func (UnimplementedOwnerServiceHandler) WaitHostJoin(context.Context, *v1.WaitHostJoinRequest) (*v1.WaitHostJoinResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "tilism.access.owner.v1.OwnerService.WaitHostJoin is not implemented")
+}
+
+func (UnimplementedOwnerServiceHandler) CancelHostJoin(context.Context, *v1.CancelHostJoinRequest) (*v1.CancelHostJoinResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "tilism.access.owner.v1.OwnerService.CancelHostJoin is not implemented")
 }
 
 type ownerServiceClient struct {
@@ -1006,6 +1155,62 @@ func (c *ownerServiceClient) UnregisterNotifications(ctx context.Context, req *v
 func (c *ownerServiceClient) ListAuditRows(ctx context.Context, req *v1.ListAuditRowsRequest) (*v1.ListAuditRowsResponse, error) {
 	var res v1.ListAuditRowsResponse
 	if err := c.client.CallUnary(ctx, ownerServiceListAuditRowsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *ownerServiceClient) RegisterHostJoin(ctx context.Context, req *v1.RegisterHostJoinRequest) (*v1.RegisterHostJoinResponse, error) {
+	var res v1.RegisterHostJoinResponse
+	if err := c.client.CallUnary(ctx, ownerServiceRegisterHostJoinSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *ownerServiceClient) GetHostJoinAnswer(ctx context.Context, req *v1.GetHostJoinAnswerRequest) (*v1.GetHostJoinAnswerResponse, error) {
+	var res v1.GetHostJoinAnswerResponse
+	if err := c.client.CallUnary(ctx, ownerServiceGetHostJoinAnswerSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *ownerServiceClient) ConfirmHostJoin(ctx context.Context, req *v1.ConfirmHostJoinRequest) (*v1.ConfirmHostJoinResponse, error) {
+	var res v1.ConfirmHostJoinResponse
+	if err := c.client.CallUnary(ctx, ownerServiceConfirmHostJoinSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *ownerServiceClient) ClaimHostJoin(ctx context.Context, req *v1.ClaimHostJoinRequest) (*v1.ClaimHostJoinResponse, error) {
+	var res v1.ClaimHostJoinResponse
+	if err := c.client.CallUnary(ctx, ownerServiceClaimHostJoinSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *ownerServiceClient) AnswerHostJoin(ctx context.Context, req *v1.AnswerHostJoinRequest) (*v1.AnswerHostJoinResponse, error) {
+	var res v1.AnswerHostJoinResponse
+	if err := c.client.CallUnary(ctx, ownerServiceAnswerHostJoinSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *ownerServiceClient) WaitHostJoin(ctx context.Context, req *v1.WaitHostJoinRequest) (*v1.WaitHostJoinResponse, error) {
+	var res v1.WaitHostJoinResponse
+	if err := c.client.CallUnary(ctx, ownerServiceWaitHostJoinSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *ownerServiceClient) CancelHostJoin(ctx context.Context, req *v1.CancelHostJoinRequest) (*v1.CancelHostJoinResponse, error) {
+	var res v1.CancelHostJoinResponse
+	if err := c.client.CallUnary(ctx, ownerServiceCancelHostJoinSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -1403,6 +1608,90 @@ func (h ownerServiceHandler) listAuditRows(ctx context.Context, _ connect.Spec, 
 		return err
 	}
 	res, err := h.svc.ListAuditRows(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h ownerServiceHandler) registerHostJoin(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RegisterHostJoinRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.RegisterHostJoin(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h ownerServiceHandler) getHostJoinAnswer(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GetHostJoinAnswerRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetHostJoinAnswer(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h ownerServiceHandler) confirmHostJoin(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ConfirmHostJoinRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ConfirmHostJoin(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h ownerServiceHandler) claimHostJoin(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ClaimHostJoinRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ClaimHostJoin(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h ownerServiceHandler) answerHostJoin(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.AnswerHostJoinRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.AnswerHostJoin(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h ownerServiceHandler) waitHostJoin(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.WaitHostJoinRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.WaitHostJoin(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h ownerServiceHandler) cancelHostJoin(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.CancelHostJoinRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.CancelHostJoin(ctx, &req)
 	if err != nil {
 		return err
 	}

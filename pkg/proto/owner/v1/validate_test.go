@@ -91,6 +91,27 @@ func tagMax(t *testing.T, v any, field string) int {
 
 type validator interface{ Validate() error }
 
+type validateRow struct {
+	name string
+	msg  validator
+	want string
+}
+
+func runValidateRows(t *testing.T, rows []validateRow) {
+	t.Helper()
+	for _, tc := range rows {
+		t.Run(tc.name, func(t *testing.T) {
+			err := tc.msg.Validate()
+			switch {
+			case tc.want == "" && err != nil:
+				t.Errorf("got %v, want valid", err)
+			case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+				t.Errorf("got %v, want an error containing %q", err, tc.want)
+			}
+		})
+	}
+}
+
 func keyLine(t *testing.T, pub any) string {
 	t.Helper()
 	k, err := ssh.NewPublicKey(pub)
@@ -334,11 +355,7 @@ func TestValidateRefusesWhatTheDocsLimit(t *testing.T) {
 	}
 	biggest := ptr(strings.Repeat("d", 1982))
 
-	tests := []struct {
-		name string
-		msg  validator
-		want string
-	}{
+	tests := []validateRow{
 		{"policy past the format cap", &ownerv1.PublishPolicyRequest{Policy: entry(policydoc.MaxDocument + 1)}, "object"},
 		{"policy at the format cap", &ownerv1.PublishPolicyRequest{Policy: entry(policydoc.MaxDocument), Keylist: entry(1, 1)}, ""},
 		{"policy with no key list", &ownerv1.PublishPolicyRequest{Policy: entry(1)}, "keylist: entry has no object"},
@@ -723,17 +740,7 @@ func TestValidateRefusesWhatTheDocsLimit(t *testing.T) {
 		{"audit page with a row of 131,073 bytes", auditPage(ed, [][]byte{make([]byte, 128<<10+1)}), "row 0 is 131073"},
 		{"audit page of 5 rows of 131,072 bytes", auditPage(ed, repeat(make([]byte, 128<<10), 5)), "rows count"},
 	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			err := tc.msg.Validate()
-			switch {
-			case tc.want == "" && err != nil:
-				t.Errorf("got %v, want valid", err)
-			case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
-				t.Errorf("got %v, want an error containing %q", err, tc.want)
-			}
-		})
-	}
+	runValidateRows(t, tests)
 }
 
 func TestRefusalHasAValueNamedForEachSshsigReasonAKeyDocumentReaches(t *testing.T) {
