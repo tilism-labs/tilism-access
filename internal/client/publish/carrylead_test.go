@@ -226,7 +226,34 @@ func TestTheLeadClosesWithWhatIsKeptAndWhatLapses(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			signers := map[string][]ssh.PublicKey{"a": {w.dropped}}
-			if got := keptCount(head, w.change, tc.plan, signers, keepingAll(tc.plan, true)); got != tc.want {
+			if got := keptCount(head, w.change, tc.plan, signers, keepingAll(tc.plan, true), nil); got != tc.want {
+				t.Errorf("the count is %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestTheCountNamesTheAgentsWhoseKeysThePairEnds(t *testing.T) {
+	t.Parallel()
+	w := newHeadlineWorld(t)
+	head := policydoc.Doc{ReadKeys: policydoc.NewList(policydoc.ReadKey{Key: lineOf(w.dropped), Device: "laptop"})}
+	both := []string{"db1", "web1"}
+	signers := map[string][]ssh.PublicKey{"a": {w.dropped}}
+	withItem := planOf(listed("a", "tenant", bundle.CaseNoSigner, both, nil, carriedUnder(keyLineOf(t), both...)))
+	tests := []struct {
+		name   string
+		plan   bundle.Plan
+		agents []string
+		want   string
+	}{
+		{"beside what the records keep", withItem, []string{"ci", "deploy"},
+			"It keeps 1 revocation of laptop, 0 lapse and ends the certificates of the removed keys of 2 agents (ci, deploy)."},
+		{"alone", planOf(), []string{"ci"}, "It ends the certificates of the removed keys of 1 agent (ci)."},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := keptCount(head, w.change, tc.plan, signers, keepingAll(tc.plan, true), tc.agents); got != tc.want {
 				t.Errorf("the count is %q, want %q", got, tc.want)
 			}
 		})

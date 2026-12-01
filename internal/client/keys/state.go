@@ -91,8 +91,11 @@ type State struct {
 	RecoveryLostDevices []string `json:"recovery_lost_devices,omitempty"`
 	// RecoveryChosen is that the owner's choice of lost devices is recorded, so that a choice of none is told apart from no
 	// choice.
-	RecoveryChosen bool      `json:"recovery_chosen,omitempty"`
-	Recovery       *Recovery `json:"recovery,omitempty"`
+	RecoveryChosen bool `json:"recovery_chosen,omitempty"`
+	// RecoveryDropCarry is the owner's --drop-carry, recorded with the recovery's drops so that every later build of them
+	// carries nothing, after a moved head or expired drops included, until the recovery is done.
+	RecoveryDropCarry bool      `json:"recovery_drop_carry,omitempty"`
+	Recovery          *Recovery `json:"recovery,omitempty"`
 	// RecoveryForm is [RecoveryFormApp] or [RecoveryFormTerminal] on a state that `tilism init --recover` wrote in that form. Nothing
 	// clears it, because status reads it only while the owner mode is not done.
 	RecoveryForm string `json:"recovery_form,omitempty"`
@@ -219,10 +222,10 @@ func (s State) IsRecoveryLost(line string) bool { return containsKey(s.RecoveryL
 
 func (s State) ChoiceRecorded() bool { return s.RecoveryChosen || len(s.RecoveryLost) > 0 }
 
-// ClearRecoveryLost forgets the keys and labels that [State.RecordLost] recorded and the choice, which a recovery does as it
-// ends. The caller saves.
+// ClearRecoveryLost forgets the keys and labels that [State.RecordLost] recorded and the choice, with the owner's --drop-carry
+// ([State.RecoveryDropCarry]), which a recovery does as it ends. The caller saves.
 func (s *State) ClearRecoveryLost() {
-	s.RecoveryLost, s.RecoveryLostDevices, s.RecoveryChosen = nil, nil, false
+	s.RecoveryLost, s.RecoveryLostDevices, s.RecoveryChosen, s.RecoveryDropCarry = nil, nil, false, false
 }
 
 func containsKey(lines []string, line string) bool {

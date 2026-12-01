@@ -92,6 +92,7 @@ type Publisher struct {
 	report                *appReport
 	retireRecordsOverride int
 	afterClassifyOverride func()
+	swapInOverride        func(p localstate.Paths, recovering string) (retired string, err error)
 }
 
 func (p Publisher) waiter() coordinator.Waiter {
@@ -380,7 +381,7 @@ func (p Publisher) notHeld(ctx context.Context, service *svc.Service, paths loca
 	var failure error
 	switch {
 	case callErr != nil:
-		failure = fmt.Errorf("%s: %w", pl.callFailed(file), callErr)
+		failure = &uploadFailed{err: fmt.Errorf("%s: %w", pl.callFailed(file), callErr)}
 	case resp.GetVerdict() != ownerv1.UploadVerdict_UPLOAD_VERDICT_REFUSED:
 		failure = fmt.Errorf("the coordination service answered version %d to a policy of version %d, and nothing is recorded. %s", resp.GetVersion(), doc.Version, pl.keptWhere(file))
 	case followErr != nil:
@@ -441,6 +442,15 @@ func finalRefusal(r ownerv1.Refusal) bool { return slices.Contains(finalRefusals
 type refusedForGood struct{ msg string }
 
 func (e *refusedForGood) Error() string { return e.msg }
+
+// uploadFailed is an upload of the pair that failed as a call, so that the service gave no verdict on it and may hold it all
+// the same. A caller whose record keeps the pair tells it with errors.As from an answer of the service and from a failure on
+// this device after the service stored the pair.
+type uploadFailed struct{ err error }
+
+func (e *uploadFailed) Error() string { return e.err.Error() }
+
+func (e *uploadFailed) Unwrap() error { return e.err }
 
 var finalRefusals = []ownerv1.Refusal{
 	ownerv1.Refusal_REFUSAL_NOT_CANONICAL, ownerv1.Refusal_REFUSAL_DUPLICATE_KEY, ownerv1.Refusal_REFUSAL_MISSING_FIELD,

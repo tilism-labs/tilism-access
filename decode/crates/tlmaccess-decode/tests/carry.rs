@@ -980,6 +980,11 @@ fn next_doc(server: &str) -> grants::Doc {
 
 /// The corpus policy with the admin keys `admins` at threshold 1 and the narrowing key `narrowing`.
 fn carry_policy(admins: [u8; 2], narrowing: u8) -> policy::Doc {
+    policy(&carry_policy_text(admins, narrowing)).doc().clone()
+}
+
+/// The text of [`carry_policy`].
+fn carry_policy_text(admins: [u8; 2], narrowing: u8) -> String {
     // The read key's device names an admin key's label, so the labels stay the corpus's.
     let entry = |seed: u8, label: &str| {
         format!(
@@ -998,9 +1003,7 @@ fn carry_policy(admins: [u8; 2], narrowing: u8) -> policy::Doc {
         ),
     );
     let text = edited(&text, r#""admin_threshold":2"#, r#""admin_threshold":1"#);
-    policy(&edited(&text, &narrowing_key(), &generated_key(narrowing)))
-        .doc()
-        .clone()
+    edited(&text, &narrowing_key(), &generated_key(narrowing))
 }
 
 /// 1 server of a row and the documents that the caller holds of it.
@@ -1010,6 +1013,8 @@ struct Srv {
     in_next: bool,
     head: Option<grants::Doc>,
     next: Option<grants::Doc>,
+    /// Whether `next` is a bundle of the request and not a base.
+    bundled: bool,
 }
 
 /// A server of head and next whose 2 documents the caller holds (`both` in `carry_test.go`).
@@ -1020,6 +1025,7 @@ fn both(name: &'static str) -> Srv {
         in_next: true,
         head: Some(head_doc(name)),
         next: Some(next_doc(name)),
+        bundled: false,
     }
 }
 
@@ -1094,6 +1100,7 @@ impl World {
                     in_next: srv.in_next,
                     head: srv.head.as_ref(),
                     next: srv.next.as_ref(),
+                    bundled: srv.bundled,
                 })
                 .collect(),
         }
@@ -1596,6 +1603,7 @@ fn a_plan_refuses_input_past_its_bounds_before_it_reads_any() {
                 in_next: false,
                 head: None,
                 next: None,
+                bundled: false,
             };
             count
         ]
@@ -1957,6 +1965,176 @@ fn a_helper_signs_only_pairs_that_the_plan_carries_on_their_scope() {
         let mut input = world.input(&records);
         edit(&mut input);
         assert_eq!(check(&input, &pairs), want, "{name}");
+    }
+}
+
+/// The keys that the agents rows give `agent-m` in place of the corpus's RSA key, which has no FIDO twin: the key that
+/// the baseline and every base give it, and the key that the policy gives it. The 3rd is the key of `agent-a`, an agent
+/// that only the baseline lists.
+const AGENT_M: u8 = 29;
+const AGENT_M_ROTATED: u8 = 30;
+const AGENT_A: u8 = 31;
+
+/// The key that the baseline and every base give `agent-m`, which is the key that the pair of the agents ends. It has a
+/// comment, which its FIDO twin keeps.
+fn leaving_key() -> String {
+    format!("{} k{AGENT_M}", generated_key(AGENT_M))
+}
+
+/// A server of head and next whose base lists `agent-m` under [`leaving_key`], and whose bundle of the request lists
+/// the agent and the key of `listing`, or no agent.
+fn bundled_listing(name: &'static str, listing: Option<(&str, &str)>) -> Srv {
+    let member = format!(r#""agent-m":{{"keys":[{}]}}"#, quoted(&agent_m_key()));
+    let text = carry_grants_text(name, [A2, A10], N16);
+    let bundle = match listing {
+        Some((agent, key)) => {
+            let listed = format!(r#""{agent}":{{"keys":[{}]}}"#, quoted(key));
+            edited(&text, &member, &listed)
+        }
+        None => edited(&text, &format!(r#""agents":{{{member}}},"#), ""),
+    };
+    Srv {
+        in_next: true,
+        next: Some(carry_grants(&bundle)),
+        bundled: true,
+        ..based(name)
+    }
+}
+
+/// A server of head that the policy drops, whose base lists `agent-m` under [`leaving_key`].
+fn based(name: &'static str) -> Srv {
+    let base = edited(
+        &carry_grants_text(name, [A1, A2], N6),
+        &agent_m_key(),
+        &leaving_key(),
+    );
+    Srv {
+        in_next: false,
+        head: Some(carry_grants(&base)),
+        next: None,
+        bundled: false,
+        ..both(name)
+    }
+}
+
+/// The world of the pair of agents with the policy texts `head` and `next`, which [`agents_text`] writes.
+fn agents_world(servers: Vec<Srv>, head: &str, next: &str) -> World {
+    World {
+        head: policy(head).doc().clone(),
+        next: policy(next).doc().clone(),
+        servers,
+    }
+}
+
+/// The text of the policy of head, or of next when `next`, with `agent_m` as the key of `agent-m`.
+fn agents_text(next: bool, agent_m: &str) -> String {
+    let text = if next {
+        carry_policy_text([A2, A10], N16)
+    } else {
+        carry_policy_text([A1, A2], N6)
+    };
+    edited(&text, &agent_m_key(), agent_m)
+}
+
+/// A row of the pair of agents: its name, world and pairs, and what `check` answers.
+type PairRow<'a> = (&'a str, World, Vec<Record>, Result<(), CarryFault>);
+
+/// What `check` answers of the last pair, with `agent-m` as the agent whose key [`leaving_key`] the policy replaces,
+/// and the rows that the corpus has no case for (`TestCheckAgentsPairRefusesAPairWhereTheCorpusHasNoRow`). A FIDO twin
+/// is on the same point with another wire form.
+#[test]
+fn the_last_pair_may_end_the_agents_removed_keys_and_nothing_else() {
+    let leaving = leaving_key();
+    let rotated = generated_key(AGENT_M_ROTATED);
+    let bundled = || vec![bundled_listing("s1", None), bundled_listing("s2", None)];
+    let world = |head: &str, next: &str| {
+        agents_world(
+            bundled(),
+            &agents_text(false, head),
+            &agents_text(true, next),
+        )
+    };
+    let held = || vec![pair("tenant", &[key(&leaving)])];
+    let unheld = Err(CarryFault::Invalid("an item that no listed record holds"));
+    let other_tenant = Rec {
+        tenant: OTHER_TENANT,
+        ..owner_at(9, "tenant", &[key(&leaving)], &[])
+    };
+    // agent-a is an agent of the baseline alone, which the corpus orders before agent-m.
+    let agent_a = format!(
+        r#""agents":{{"agent-a":{{"key":{}}},"#,
+        quoted(&generated_key(AGENT_A))
+    );
+    let with_agent_a = edited(&agents_text(false, &leaving), r#""agents":{"#, &agent_a);
+    // The machine of agent-m became a device of the owner, and the policy drops every server, so that no bundle is
+    // judged.
+    let read_key = edited(&agents_text(true, &rotated), READ_KEY, &leaving);
+    let twin = fido_twin(&leaving);
+    let rows: Vec<PairRow> = vec![
+        (
+            "the pair of the agent whose key the policy replaces",
+            world(&leaving, &rotated),
+            held(),
+            Ok(()),
+        ),
+        (
+            "a pair of another tenant",
+            world(&leaving, &rotated),
+            vec![pair_in(OWNER, &other_tenant)],
+            Err(CarryFault::Scope("a record pair of another tenant")),
+        ),
+        (
+            "an entry that is no key entry",
+            world(&leaving, &rotated),
+            vec![pair("tenant", &[key(&leaving), routine_serial(1)])],
+            unheld,
+        ),
+        // The bases are older than the baseline, which already gives agent-m the policy's key.
+        (
+            "a key that the agent holds in a base and not in the baseline",
+            world(&rotated, &rotated),
+            held(),
+            unheld,
+        ),
+        (
+            "a key of an agent of the baseline that no base lists",
+            agents_world(bundled(), &with_agent_a, &agents_text(true, &rotated)),
+            vec![pair("tenant", &[key(&generated_key(AGENT_A))])],
+            unheld,
+        ),
+        // agent-m reaches no server, so no bundle lists it.
+        (
+            "a policy that keeps the agent under the FIDO twin of its key",
+            world(&leaving, &twin),
+            held(),
+            unheld,
+        ),
+        (
+            "a policy with no servers that holds the key as a read key",
+            agents_world(
+                vec![based("s1"), based("s2")],
+                &agents_text(false, &leaving),
+                &read_key,
+            ),
+            held(),
+            unheld,
+        ),
+        (
+            "a bundle that lists the FIDO twin of the key under another agent",
+            agents_world(
+                vec![
+                    bundled_listing("s1", Some(("mirror", &twin))),
+                    bundled_listing("s2", Some(("mirror", &twin))),
+                ],
+                &agents_text(false, &leaving),
+                &agents_text(true, &rotated),
+            ),
+            held(),
+            unheld,
+        ),
+    ];
+    for (name, world, pairs, want) in rows {
+        assert_eq!(check(&world.input(&[]), &pairs), want, "{name}");
     }
 }
 

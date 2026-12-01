@@ -26,15 +26,17 @@ import (
 
 type appRecovery struct {
 	*recoveryWorld
-	app, read *signerHelper
-	pubFile   string
-	label     string
-	lost      []string
-	confirm   string
-	dropCarry bool
-	life      time.Duration
-	tune      func(*Publisher)
-	stdout    *bytes.Buffer
+	app, read  *signerHelper
+	pubFile    string
+	label      string
+	lost       []string
+	confirm    string
+	dropCarry  bool
+	freshState bool
+	stateFlag  string
+	life       time.Duration
+	tune       func(*Publisher)
+	stdout     *bytes.Buffer
 }
 
 func withoutTheMac(d *policydoc.Doc) { withoutAdmin(d, "mac") }
@@ -88,7 +90,7 @@ func (a *appRecovery) run(t *testing.T) error {
 func (a *appRecovery) runWithKey(t *testing.T, key string) error {
 	t.Helper()
 	m := machine.New(a.admin.Getenv)
-	m.Out = &bytes.Buffer{}
+	m.Out, m.State = &bytes.Buffer{}, a.stateFlag
 	p := Publisher{Admin: a.admin, Life: cmp.Or(a.life, DefaultLife), Verifier: a.old.verifier}
 	if a.tune != nil {
 		a.tune(&p)
@@ -106,6 +108,9 @@ func (a *appRecovery) runWithKey(t *testing.T, key string) error {
 	if a.dropCarry {
 		args = append(args, "--drop-carry")
 	}
+	if a.freshState {
+		args = append(args, "--fresh-state")
+	}
 	return m.Init(t.Context(), args)
 }
 
@@ -117,7 +122,7 @@ func (a *appRecovery) helperCalls(t *testing.T) int {
 func (a *appRecovery) wantDoc(t *testing.T, edit func(*recoverAppDoc)) string {
 	t.Helper()
 	doc := recoverAppDoc{
-		Key:     keys.KeyDoc{Label: a.label, Pub: lineOf(signertest.PublicKey()), Storage: signer.StorageSE},
+		Key:     appKeyDocOf(keys.Key{Label: a.label, Pub: lineOf(signertest.PublicKey()), Storage: signer.StorageSE}),
 		Account: keys.AccountDoc{Tenant: a.account.Tenant, URL: a.account.URL, Pin: a.account.Pin},
 	}
 	if edit != nil {
@@ -203,26 +208,51 @@ func TestTheAppsRecoveryWritesTheStateOfStep5AndARerunGoesOnFromIt(t *testing.T)
 	}
 }
 
+func (a *appRecovery) checkStopDoc(t *testing.T, stop string, threshold uint64, declared bool) {
+	t.Helper()
+	stop = cmp.Or(stop, stopOther)
+	line, err := os.ReadFile(a.pubFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := keys.Key{Label: a.label, Pub: strings.TrimSpace(string(line))}
+	if declared {
+		key.Storage = signer.StorageSE
+	}
+	want := a.wantDoc(t, func(d *recoverAppDoc) {
+		d.Key, d.Stop = appKeyDocOf(key), &stop
+		if threshold != 0 {
+			d.Threshold = &threshold
+		}
+	})
+	if got := a.stdout.String(); got != want {
+		t.Errorf("the run printed\n%s\nwant the document of the stop %s\n%s", got, stop, want)
+	}
+}
+
 func TestTheAppsRecoveryRefusesWhatItCanNotRecoverWithAndWritesNothingPastIt(t *testing.T) {
 	t.Parallel()
 	terminalLeft := []string{localstate.FollowerFile, "keys", keys.SealedReadKeyFile, policyFile, localstate.StateFile}
 	tests := []struct {
-		name     string
-		edits    []func(*policydoc.Doc)
-		prepare  func(t *testing.T, a *appRecovery)
-		terminal bool
-		is       error
-		says     string
-		left     []string
+		name      string
+		edits     []func(*policydoc.Doc)
+		prepare   func(t *testing.T, a *appRecovery)
+		terminal  bool
+		is        error
+		says      string
+		left      []string
+		stop      string
+		threshold uint64
+		declared  bool
 	}{
 		{name: "a helper that answers another key than --pub", prepare: func(t *testing.T, a *appRecovery) { a.writePub(t, p256Key(t)) },
 			is: signer.ErrPinMismatch},
 		{name: "a read helper that answers the app's key", prepare: func(t *testing.T, a *appRecovery) { a.read.set(t, signertest.FaultEnv, "") },
 			says: "a key has 1 role"},
 		{name: "a key list of another tenant than --confirm-tenant", prepare: func(_ *testing.T, a *appRecovery) { a.account.Tenant = otherTenant },
-			is: policydoc.ErrChain, says: "is for tenant"},
+			is: policydoc.ErrChain, says: "is for tenant", declared: true},
 		{name: "a head whose admin threshold is 2", edits: []func(*policydoc.Doc){func(d *policydoc.Doc) { d.AdminThreshold = 2 }},
-			is: errAppRecoverThreshold, left: []string{localstate.FollowerFile}},
+			is: errAppRecoverThreshold, left: []string{localstate.FollowerFile}, stop: stopThreshold, threshold: 2, declared: true},
 		{name: "the state of a recovery in the terminal", prepare: func(t *testing.T, a *appRecovery) {
 			a.answer("n")
 			if err := a.recoverNow(t); !errors.Is(err, errNoLostDevice) {
@@ -257,10 +287,14 @@ func TestTheAppsRecoveryRefusesWhatItCanNotRecoverWithAndWritesNothingPastIt(t *
 				a.answer()
 				err = a.recoverNow(t)
 			} else {
+				a.stdout.Reset()
 				err = a.run(t)
 			}
 			if err == nil || (tc.is != nil && !errors.Is(err, tc.is)) || !strings.Contains(err.Error(), tc.says) {
 				t.Errorf("the run = %v, want an error that is %v and says %q", err, tc.is, tc.says)
+			}
+			if !tc.terminal {
+				a.checkStopDoc(t, tc.stop, tc.threshold, tc.declared)
 			}
 			if got := a.artifacts(t); !slices.Equal(got, tc.left) {
 				t.Errorf("the owner state directory holds %v, want %v", got, tc.left)
@@ -498,12 +532,13 @@ func TestStep6OfTheAppsRecoveryChoosesOnlyFromTheHeadThatTheRunFollowed(t *testi
 		lost     []string
 		is       error
 		wait     string
+		stop     string
 		recorded []string
 	}{
-		{name: "a --lost that names an admin key with no read key", lost: []string{"backup-2"}, is: errAppRecoverNotCandidate},
+		{name: "a --lost that names an admin key with no read key", lost: []string{"backup-2"}, is: errAppRecoverNotCandidate, stop: stopChoiceStale},
 		{name: "no --lost and no recorded choice", twoMacs: true, is: machine.ErrSetupWaiting, wait: appRecoverWaitLostDevice},
 		{name: "a --lost of another device than the recorded choice", twoMacs: true, first: []string{"mac"}, lost: []string{"phone"},
-			is: errAppRecoverNotRecorded, recorded: []string{"mac"}},
+			is: errAppRecoverNotRecorded, stop: stopOther, recorded: []string{"mac"}},
 		{name: "a head that gives the label to another admin key after the first run", first: []string{"phone"}, lost: []string{"phone"},
 			between: phoneTakesTheLabel, is: machine.ErrSetupWaiting, wait: appRecoverWaitLabel, recorded: []string{"phone"}},
 		{name: "another --label after the label wait of step 6", first: []string{"phone"}, lost: []string{"phone"},
@@ -539,16 +574,27 @@ func TestStep6OfTheAppsRecoveryChoosesOnlyFromTheHeadThatTheRunFollowed(t *testi
 			if err := a.run(t); !errors.Is(err, tc.is) {
 				t.Fatalf("the run = %v, want %v", err, tc.is)
 			}
-			head := adminKeys(a.head(t))
+			head, reads := adminKeys(a.head(t)), readKeysSlice(a.head(t))
+			candidates := func(d *recoverAppDoc) {
+				for _, k := range head {
+					if k.Label == "mac" || k.Label == "phone" {
+						i := slices.IndexFunc(reads, func(r policydoc.ReadKey) bool { return r.Device == k.Label })
+						d.Candidates = append(d.Candidates, recoverAppCandidate{Label: k.Label, Fingerprint: fingerprintOf(k.Key), Kind: k.Kind,
+							ReadFingerprint: fingerprintOf(reads[i].Key), Signers: []string{}})
+					}
+				}
+			}
 			want := ""
+			switch {
+			case tc.stop == stopChoiceStale:
+				want = a.wantDoc(t, func(d *recoverAppDoc) { candidates(d); d.Stop = &tc.stop })
+			case tc.stop != "":
+				want = a.wantDoc(t, func(d *recoverAppDoc) { d.Stop = &tc.stop })
+			}
 			switch tc.wait {
 			case appRecoverWaitLostDevice:
 				want = a.wantDoc(t, func(d *recoverAppDoc) {
-					for _, k := range head {
-						if k.Label == "mac" || k.Label == "phone" {
-							d.Candidates = append(d.Candidates, recoverAppCandidate{Label: k.Label, Fingerprint: fingerprintOf(k.Key)})
-						}
-					}
+					candidates(d)
 					d.WaitingFor = []string{tc.wait}
 				})
 			case appRecoverWaitLabel:

@@ -46,6 +46,14 @@ func OpenPrivateDir(dir string) (*os.File, error) {
 	return d, nil
 }
 
+func CheckPrivateDir(dir string) error {
+	d, err := OpenPrivateDir(dir)
+	if err != nil {
+		return err
+	}
+	return d.Close()
+}
+
 // ErrNotPrivateFile is a file that [OpenPrivateFile] refuses: a link, or a file that is not a regular file of this user's
 // that the group and others cannot reach.
 var ErrNotPrivateFile = errors.New("is not a private file of yours")

@@ -13,6 +13,7 @@ use common::{
     CASES, corpus, corpus_key, fido_key, fido_seal_key, fido_twin, generated_key, manifest, quoted,
     seal_key_of, strings, with_keys,
 };
+use tlmaccess_decode::KeyLine;
 use tlmaccess_decode::canonical::{self, Limits, read};
 use tlmaccess_decode::policy::{FIELDS, Fault, NAMESPACE, Policy, Reason};
 
@@ -213,6 +214,27 @@ fn a_delegation_that_names_its_host_is_typed_with_it() {
     let delegations = &policy.doc().delegations;
     assert_eq!(delegations.get("web1").unwrap().host.as_deref(), Some("s1"));
     assert_eq!(delegations.get("ops").unwrap().host, None);
+}
+
+/// The corpus case of the revoked host keys fills every key field, and every string of its text that is a key line is a
+/// key of `Doc::keys`, which finds a key in any field, one that a later version adds included.
+#[test]
+fn the_keys_of_a_policy_are_every_key_line_of_its_text() {
+    let bytes = corpus_document("policy-accept-revoked-host-keys");
+    let text = std::str::from_utf8(&bytes).unwrap();
+    // A key line holds no quote, so it is a whole string of the JSON, between 2 of its quotes.
+    let lines: Vec<KeyLine> = text
+        .split('"')
+        .skip(1)
+        .step_by(2)
+        .filter_map(|string| KeyLine::parse(string).ok())
+        .collect();
+    let mut want: Vec<&[u8]> = lines.iter().map(KeyLine::wire).collect();
+    let policy = Policy::parse(NAMESPACE, &bytes).unwrap();
+    let mut got: Vec<&[u8]> = policy.doc().keys().map(KeyLine::wire).collect();
+    want.sort_unstable();
+    got.sort_unstable();
+    assert_eq!(got, want);
 }
 
 #[test]

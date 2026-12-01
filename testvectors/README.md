@@ -142,7 +142,7 @@ An entry has these fields.
   have under a baseline, so a case with `bases` has a `baseline`. It is the grants entries that a `follow` call would carry
   to give the helper those bases, each a document and its armored signatures as "Notation" frames an entry, by server, with
   each server's run oldest first. A decoder's runner loads them as it would after a `follow` that brought the baseline to
-  the head. The 9 cases of "The dropped keys' records" have bases, since the helper judges the servers of its baseline by
+  the head. The cases of "The dropped keys' records" have bases, since the helper judges the servers of its baseline by
   them. The `sign-record` cases that refuse a request over the size limit or of 259 chunks hold the decoder's limits,
   16,843,898 bytes and 258 chunks, which are the preimage, the record and the 256 named records of 64 KiB that
   signer.md has a helper accept.

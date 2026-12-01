@@ -37,6 +37,9 @@ type CarryChange struct {
 	// HeadKeys and NextKeys are the projections of the 2 policies that name each role's keys and the admin threshold. No
 	// account is in them, so no principal is an admin principal by either.
 	HeadKeys, NextKeys Grants
+	// PolicyKeys are the keys of every key field of next, which the pair of the agents' removed keys may not revoke by
+	// secret. NextKeys lacks the sync keys, the relay key and the revoked host keys.
+	PolicyKeys []ssh.PublicKey
 }
 
 // ThresholdAbove1 reports whether either policy has an admin_threshold above 1, where the tool carries nothing.
@@ -52,6 +55,9 @@ type CarryServer struct {
 	// Next is the server's bundle under next, or for a helper the base of a server that its request carries no bundle for,
 	// or nil when the caller holds neither or InNext is false.
 	Next *Grants
+	// Bundled is true when Next is a bundle that the request carries and not a base. The check on the pair of the agents that
+	// a change drops reads it, and needs a bundle for every server of next.
+	Bundled bool
 }
 
 // judged reports whether the carry has the documents it needs: both for a server of both, and its own for a server that

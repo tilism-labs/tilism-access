@@ -18,6 +18,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/secretstore"
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/signer"
+	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 )
 
@@ -144,6 +145,48 @@ func (a Admin) SigningGate(ctx context.Context, s State) (*gate.Gate, error) {
 		return nil, err
 	}
 	return g.WithBaseline(gate.Baseline{Published: s.Published, NewAccount: s.NewAccount}), nil
+}
+
+var errNoAppKey = errors.New("the owner state holds no admin key of a signer helper, so it is not the state of the app's recovery, and nothing was signed")
+
+// AppKeyGate opens the gate over the app's admin key that s pinned ([State.PinnedAppKey]) for the recovery publish, which
+// [Admin.SigningGate] can't open because the key is staged. It takes the state and not a key, so that it opens no other key.
+func (a Admin) AppKeyGate(ctx context.Context, s State) (AppGate, error) {
+	k, ok := s.PinnedAppKey()
+	if !ok {
+		return AppGate{}, errNoAppKey
+	}
+	g, _, err := a.open(ctx, k)
+	if err != nil {
+		return AppGate{}, err
+	}
+	return AppGate{g: g.WithBaseline(gate.Baseline{Published: true}), label: k.Label, s: s}, nil
+}
+
+// AppGate is the gate over the app's admin key, narrowed to the helper's `follow`, `seal-pub` and `sign-recovery-publish`.
+// The gate is not handed out, because its published baseline would let any other signing through.
+type AppGate struct {
+	g     *gate.Gate
+	label string
+	s     State
+}
+
+func (a AppGate) Held() (signer.Held, error) { return a.g.Held() }
+
+func (a AppGate) FollowFrom(c signer.Chain, held signer.Held) error { return a.g.FollowFrom(c, held) }
+
+// SealKey is the helper's answer to `seal-pub`, and "" for a helper that answers `unknown command`. A head that holds the
+// read key under another device refuses the answer, because a renewal would write it over that device's read key.
+func (a AppGate) SealKey(head policydoc.Doc) (string, error) {
+	device := a.label
+	if r, ok := ownReadKey(a.s, head); ok {
+		device = r.Device
+	}
+	return askSealPub(a.g, a.label, device)
+}
+
+func (a AppGate) SignRecoveryPublish(policy, keyList []byte, sigs [][]byte) (gate.Signed, error) {
+	return a.g.SignRecoveryPublish(policy, keyList, sigs)
 }
 
 // check has k sign a fresh key-check message and verifies the signature at once, under the public key that state.json

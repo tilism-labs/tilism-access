@@ -2,6 +2,7 @@ package publish
 
 import (
 	"io"
+	"slices"
 
 	"golang.org/x/crypto/ssh"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
 	"github.com/tilism-labs/tilism-access/internal/signer"
+	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 )
 
 const recoverAppDocVersion = 1
@@ -17,12 +19,15 @@ const recoverAppDocVersion = 1
 // ([writeRecoverAppDoc]). It holds only public facts.
 type recoverAppDoc struct {
 	V           int                   `json:"v"`
-	Key         keys.KeyDoc           `json:"key"`
+	Key         recoverAppKey         `json:"key"`
 	Account     keys.AccountDoc       `json:"account"`
 	Candidates  []recoverAppCandidate `json:"candidates"`
 	LabelsTaken []string              `json:"labels_taken"`
-	Drops       *recoverAppDrops      `json:"drops"`
-	Posted      bool                  `json:"posted"`
+	// ChainReached is the oldest version that this device verified when its drops take no base. This form's drops take no
+	// base yet, so it is always null.
+	ChainReached *uint64          `json:"chain_reached"`
+	Drops        *recoverAppDrops `json:"drops"`
+	Posted       bool             `json:"posted"`
 	// CutRefused is `[]` at every wait but `publish`, and at that wait and at exit 0 it is each key whose cut the coordination
 	// service refused.
 	CutRefused []droppedKeyDoc `json:"cut_refused"`
@@ -31,6 +36,22 @@ type recoverAppDoc struct {
 	Threshold  *uint64  `json:"threshold"`
 	Stop       *string  `json:"stop"`
 	WaitingFor []string `json:"waiting_for"`
+}
+
+// recoverAppKey is `key` of the document. Storage is what the signer helper declared, and null in the document of a run
+// that stopped before the helper declared it.
+type recoverAppKey struct {
+	Label   string  `json:"label"`
+	Pub     string  `json:"pub"`
+	Storage *string `json:"storage"`
+}
+
+func appKeyDocOf(app keys.Key) recoverAppKey {
+	doc := recoverAppKey{Label: app.Label, Pub: app.Pub}
+	if app.Storage != "" {
+		doc.Storage = &app.Storage
+	}
+	return doc
 }
 
 type droppedKeyDoc struct {
@@ -64,9 +85,15 @@ func doneDocOf(app keys.Key, acct keys.Account, report recoveryDone) recoverAppD
 	return doc
 }
 
+// recoverAppCandidate is a device that could be lost, named by the label of its admin key, which `--lost` takes. Kind is a
+// hint that nothing verifies.
 type recoverAppCandidate struct {
-	Label       string `json:"label"`
-	Fingerprint string `json:"fingerprint"`
+	Label           string   `json:"label"`
+	Fingerprint     string   `json:"fingerprint"`
+	Kind            string   `json:"kind"`
+	ReadFingerprint string   `json:"read_fingerprint"`
+	Added           *uint64  `json:"added"`
+	Signers         []string `json:"signers"`
 }
 
 // recoverAppDrops is the recorded drops that wait for the owner's yes, with the hash of their policy that
@@ -75,14 +102,35 @@ type recoverAppDrops struct {
 	Policy  string   `json:"policy"`
 	Records []string `json:"records"`
 	Lines   []string `json:"lines"`
+	dropsFacts
+}
+
+func candidateDocsOf(head policydoc.Doc, devices []policydoc.AdminKey, ownRead string) ([]recoverAppCandidate, error) {
+	var out []recoverAppCandidate
+	for _, k := range devices {
+		c, err := candidateDoc(head, k, ownRead)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, nil
 }
 
 // writeRecoverAppDoc writes doc as the schema's version 1 document. The lists that the schema never prints as null are made
 // empty here, so that no caller has to remember it.
 func writeRecoverAppDoc(w io.Writer, doc recoverAppDoc) error {
 	doc.V = recoverAppDocVersion
-	doc.Candidates = listOrEmpty(doc.Candidates)
+	doc.Candidates = listOrEmpty(slices.Clone(doc.Candidates))
+	for i := range doc.Candidates {
+		doc.Candidates[i].Signers = listOrEmpty(doc.Candidates[i].Signers)
+	}
 	doc.LabelsTaken = listOrEmpty(doc.LabelsTaken)
+	if doc.Drops != nil {
+		drops := *doc.Drops
+		drops.dropsFacts = drops.withEmptyLists()
+		doc.Drops = &drops
+	}
 	doc.CutRefused = listOrEmpty(doc.CutRefused)
 	doc.WaitingFor = listOrEmpty(doc.WaitingFor)
 	return jsondoc.Write(w, doc)

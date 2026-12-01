@@ -54,9 +54,9 @@ func newPublishChange(c keys.StagedChange) publishChange {
 	return out
 }
 
-func nonNil(list []string) []string {
+func nonNil[T any](list []T) []T {
 	if list == nil {
-		return []string{}
+		return []T{}
 	}
 	return list
 }

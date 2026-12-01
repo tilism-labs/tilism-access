@@ -368,7 +368,7 @@ func (s State) recoveredFrom(acct Account, backup ssh.PublicKey) (bool, error) {
 		return false, nil
 	}
 	id := sshsig.SecretID(backup)
-	if (Account{s.Tenant, s.CoordinatorURL, s.CoordinatorPin}) != acct || !slices.ContainsFunc(s.Keys, func(k Key) bool { return secretID(k.Pub) == id }) {
+	if !s.OfAccount(acct) || !slices.ContainsFunc(s.Keys, func(k Key) bool { return secretID(k.Pub) == id }) {
 		return false, errAccountSet
 	}
 	if s.Head == nil {

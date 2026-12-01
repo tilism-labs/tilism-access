@@ -29,8 +29,8 @@ func carryRowsJudged(t *testing.T) []signerRow {
 
 func TestEveryCarryRowGetsTheVerdictOfCheckCarry(t *testing.T) {
 	judged := carryRowsJudged(t)
-	if len(judged) != 11 {
-		t.Fatalf("%d rows are judged by CheckCarry; want the 5 accepts and 6 of the 8 refusals", len(judged))
+	if len(judged) != 19 {
+		t.Fatalf("%d rows are judged by CheckCarry; want the 6 accepts and 13 of the 15 refusals", len(judged))
 	}
 	for _, row := range judged {
 		t.Run(row.id, func(t *testing.T) {
@@ -127,8 +127,8 @@ func TestTheCheckedInCarryCasesAreWhatTheRowsBuild(t *testing.T) {
 			t.Errorf("the verdict of %s is %s/%s/%s; its row says %s/%s/%s", row.id, c.Want, c.Reason, c.Answer, row.want, row.reason, row.answer)
 		}
 	}
-	if carried != 13 {
-		t.Errorf("%d rows hold bases; want the 5 accepts and the 8 refusals", carried)
+	if carried != 21 {
+		t.Errorf("%d rows hold bases; want the 6 accepts and the 15 refusals", carried)
 	}
 }
 
@@ -165,8 +165,8 @@ func TestTheAcceptRowsPairsAreWhatPackCarryBuilds(t *testing.T) {
 			}
 			return out
 		}
-		if !slices.EqualFunc(bytesOf(built), bytesOf(row.carry.pairs), bytes.Equal) {
-			t.Errorf("the row %s holds %d pairs that are not the %d that PackCarry builds from its plan", row.id, len(row.carry.pairs), len(built))
+		if !slices.EqualFunc(bytesOf(built), bytesOf(row.carry.packed()), bytes.Equal) {
+			t.Errorf("the row %s holds %d pairs that are not the %d that PackCarry builds from its plan", row.id, len(row.carry.packed()), len(built))
 		}
 	}
 }

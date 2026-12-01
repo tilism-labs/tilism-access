@@ -43,6 +43,7 @@ func TestTheAppsFormOfRecover(t *testing.T) {
 		{"--lost repeats and --confirm-drops takes a hash", appRecoverArgs("", lost, "mac", lost, "phone", "--confirm-drops", dropsHash),
 			&RecoverAppFlags{Lost: []string{"mac", "phone"}, ConfirmDrops: dropsHash}},
 		{"--drop-carry answers the drops", appRecoverArgs("", "--drop-carry"), &RecoverAppFlags{DropCarry: true}},
+		{"--fresh-state recovers into a new state directory", appRecoverArgs("", "--fresh-state"), &RecoverAppFlags{FreshState: true}},
 
 		{"without --recover the flags are no recovery", appRecoverArgs("--recover"), nil},
 		{"without --key", appRecoverArgs("--key"), nil},
@@ -64,6 +65,7 @@ func TestTheAppsFormOfRecover(t *testing.T) {
 		{"--confirm-drops on no recovery", []string{"owner", "--confirm-drops", dropsHash}, nil},
 		{"--lost on the terminal's form", append([]string{lost, "mac"}, recoverArgs...), nil},
 		{"--confirm-drops on the terminal's form", append([]string{"--confirm-drops", dropsHash}, recoverArgs...), nil},
+		{"--fresh-state on the terminal's form", append([]string{"--fresh-state"}, recoverArgs...), nil},
 
 		{"--confirm-drops in upper case", appRecoverArgs("", "--confirm-drops", "sha256:"+strings.Repeat("AB", 32)), nil},
 		{"--confirm-drops twice", appRecoverArgs("", "--confirm-drops", dropsHash, "--confirm-drops", dropsHash), nil},
@@ -102,7 +104,7 @@ func TestTheAppsFormOfRecover(t *testing.T) {
 				in.Confirmed != (ConfirmedAccount{Tenant: "VAL-TENANT", URL: "VAL-URL", Pin: "VAL-PIN"}) || in.Token != nil {
 				t.Errorf("the setup was given %+v, want the flags of the form and no token", in)
 			}
-			if got := in.RecoverApp; got == nil || !slices.Equal(got.Lost, tc.call.Lost) || got.ConfirmDrops != tc.call.ConfirmDrops || got.DropCarry != tc.call.DropCarry {
+			if got := in.RecoverApp; got == nil || !slices.Equal(got.Lost, tc.call.Lost) || got.ConfirmDrops != tc.call.ConfirmDrops || got.DropCarry != tc.call.DropCarry || got.FreshState != tc.call.FreshState {
 				t.Errorf("the setup was given %+v, want %+v", got, tc.call)
 			}
 		})

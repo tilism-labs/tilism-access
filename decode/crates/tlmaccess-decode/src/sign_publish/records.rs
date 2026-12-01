@@ -1,6 +1,6 @@
 //! The dropped keys' records of a `sign-publish` (signer.md, "The dropped keys' records"; revocation.md, "Removing a key
 //! that signs records"): each entry read as a record of its signatures' namespace, who signed it by both checks of
-//! sshsig.md, and checks 1, 3 and 4, which are the carry's (`crate::carry`).
+//! sshsig.md, and checks 1, 3, 4 and 5, which are the carry's (`crate::carry`).
 //!
 //! The namespace fixes the role of a record's signers, and the reader refuses a record whose `role` is another's, so the
 //! keys that an entry is verified against are those that its namespace admits (revocation.md:11), which for the
@@ -36,7 +36,7 @@ pub enum RecordsFault {
     Signature(SignatureFault),
     /// A record pair's message is no owner record that the reader accepts (check 4).
     Pair(revocation::Fault),
-    /// Checks 1, 3 and 4, as the carry refuses them.
+    /// Checks 1, 3, 4 and 5, as the carry refuses them.
     Check(CarryFault),
 }
 
@@ -207,7 +207,7 @@ impl From<RecordsFault> for Refusal {
     }
 }
 
-/// Holds the dropped keys' records of `request` to checks 1, 3 and 4 of signer.md's "The dropped keys' records" by the
+/// Holds the dropped keys' records of `request` to checks 1, 3, 4 and 5 of signer.md's "The dropped keys' records" by the
 /// carry (`carry::checked`), with the baseline as head and the policy of the request as next, once [`sign`] has given
 /// `held`, read from the request's entries in the same order, its signers, and describes them by the plan that the
 /// pairs passed. A server of the baseline is judged under head by the base that the app holds for it, and a server of
@@ -242,27 +242,35 @@ pub(super) fn check(
         change,
         records: held,
     };
-    let plan = carry::checked(&input, &pairs).map_err(RecordsFault::Check)?;
+    let checked = carry::checked(&input, &pairs).map_err(RecordsFault::Check)?;
+    // The pair of the agents' removed keys keeps none of the dropped keys' records, so the description counts it
+    // among the bytes after the pair, and not among the pairs that keep an entry, and names its agents.
+    let kept = pairs.len() - usize::from(checked.agents.is_some());
     Ok(carried::describe(&carried::Request {
         input: &input,
-        plan: &plan,
-        pairs: &pairs,
+        plan: &checked.plan,
+        pairs: &pairs[..kept],
+        agents: checked.agents.as_deref().unwrap_or_default(),
         now: context.now,
-        bytes: bytes(request),
+        bytes: bytes(request, kept),
     }))
 }
 
 /// The bytes of `request`'s chunks after the pair, each with its length prefix, as the floor of signer.md, "The
-/// batches", counts them.
-fn bytes(request: &Publish<'_>) -> Bytes {
+/// batches", counts them. The record pairs from the `kept`th on are counted with the documents.
+fn bytes(request: &Publish<'_>, kept: usize) -> Bytes {
     let framed = |chunks: &[&[u8]]| chunks.iter().map(|chunk| 4 + chunk.len()).sum::<usize>();
     let pair = |pair: &Pair<'_>| framed(&[pair.preimage, pair.message]);
     let entry = |entry: &Entry<'_>| 4 + entry.record.len() + 4 + framed(&entry.signatures);
     let documents = request.bundles.iter().chain(&request.host_keys).map(pair);
+    let pairs: Vec<usize> = request.record_pairs.iter().map(pair).collect();
+    let (kept, others) = pairs.split_at(kept);
     Bytes {
-        rest: documents.sum::<usize>() + request.login.map_or(0, |login| framed(&[login])),
+        rest: documents.sum::<usize>()
+            + request.login.map_or(0, |login| framed(&[login]))
+            + others.iter().sum::<usize>(),
         entries: request.entries.iter().map(entry).collect(),
-        pairs: request.record_pairs.iter().map(pair).collect(),
+        pairs: kept.to_vec(),
     }
 }
 
@@ -305,12 +313,14 @@ fn servers<'a>(
         .map(|name| {
             let head = bases.get(name).map(Grants::doc);
             let in_next = policy.hosts.get(name).is_some();
+            let bundle = bundles.get(name).copied();
             CarryServer {
                 name,
                 in_head: baseline.hosts.get(name).is_some(),
                 in_next,
                 head,
-                next: bundles.get(name).copied().or(head).filter(|_| in_next),
+                next: bundle.or(head).filter(|_| in_next),
+                bundled: bundle.is_some() && in_next,
             }
         })
         .collect()

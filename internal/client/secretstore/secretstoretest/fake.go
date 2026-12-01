@@ -8,8 +8,11 @@ import (
 	"crypto/cipher"
 	"crypto/rand"
 	"fmt"
+	"slices"
 	"sync"
 	"testing"
+
+	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/internal/client/secretstore"
 )
@@ -18,17 +21,22 @@ import (
 // only in the Fake, so a blob it makes is never a plain key and only this Fake opens it.
 type Fake struct {
 	// DetectErr is what Detect answers instead of the Fake. Set it to [secretstore.ErrNoStore] for a device with no store.
-	DetectErr        error
-	SealErr, OpenErr error
-	Others           map[string]secretstore.Store
+	DetectErr error
+	// SealErr and OpenErr fail Seal and Open. An Open that fails is still counted. ForgetErr fails Forget, which then
+	// records nothing.
+	SealErr, OpenErr, ForgetErr error
+	Others                      map[string]secretstore.Store
 
 	name string
 	aead cipher.AEAD
 
-	mu    sync.Mutex
-	opens int
-	plain []byte
+	mu        sync.Mutex
+	opens     int
+	plain     []byte
+	forgotten []string
 }
+
+var _ secretstore.Forgetter = (*Fake)(nil)
 
 func New(t testing.TB, name string) *Fake {
 	t.Helper()
@@ -98,6 +106,24 @@ func (f *Fake) Open(_ context.Context, sealed []byte) ([]byte, error) {
 		return nil, fmt.Errorf("secretstoretest: %s did not seal this blob", f.name)
 	}
 	return key, nil
+}
+
+// Forget records the SHA256 fingerprint of pub ([Fake.Forgotten]), or answers ForgetErr. Blobs that the Fake sealed for pub
+// still open, because the Fake keeps no item of its own.
+func (f *Fake) Forget(_ context.Context, pub ssh.PublicKey) error {
+	if f.ForgetErr != nil {
+		return f.ForgetErr
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.forgotten = append(f.forgotten, ssh.FingerprintSHA256(pub))
+	return nil
+}
+
+func (f *Fake) Forgotten() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.forgotten)
 }
 
 func (f *Fake) Opens() int {

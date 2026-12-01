@@ -50,9 +50,9 @@ func TestCloseRecoveryMarksTheRecoveryDoneOnlyAtTheHeadOfADoneRecovery(t *testin
 			acct := keys.Account{Tenant: r.account.Tenant, URL: r.account.URL, Pin: r.account.Pin}
 			before := keys.State{
 				Tenant: acct.Tenant, CoordinatorURL: acct.URL, CoordinatorPin: acct.Pin, ReadKey: w.appRead,
-				RecoveryLost: []string{w.mac}, RecoveryLostDevices: []string{"mac"}, RecoveryKept: []keys.KeptRecord{{ID: hash("6")}},
+				RecoveryLost: []string{w.mac}, RecoveryLostDevices: []string{"mac"}, RecoveryKept: []keys.KeptRecord{{ID: hash("6")}}, RecoveryDropCarry: true,
 				Recovery: &keys.Recovery{
-					Drops:      &keys.RecordedDrops{Version: 6, Hash: hash("1"), KeyList: hash("2"), Lines: hash("3"), Signed: true},
+					Drops:      &keys.RecordedDrops{Version: 6, Hash: hash("1"), KeyList: hash("2"), Lines: hash("3"), Facts: hash("9"), Signed: true},
 					Publish:    &keys.RecordedPublish{Version: 7, Hash: hash("4"), KeyList: hash("5"), EachAlone: tc.eachAlone},
 					CutRefused: tc.cuts, Refused: []string{"db1"},
 				},
@@ -79,8 +79,9 @@ func TestCloseRecoveryMarksTheRecoveryDoneOnlyAtTheHeadOfADoneRecovery(t *testin
 				!saved.Recovery.Done || saved.Recovery.Drops != nil || saved.Recovery.Publish != nil {
 				t.Errorf("the saved record is %+v, want only the marks %+v", saved.Recovery, marks)
 			}
-			if saved.RecoveryKept != nil || saved.ChoiceRecorded() || r.mode(t) != machine.Done {
-				t.Errorf("the close kept the IDs %v and the choice %v with the mode %v, want neither and a done mode", saved.RecoveryKept, saved.ChoiceRecorded(), r.mode(t))
+			if saved.RecoveryKept != nil || saved.ChoiceRecorded() || saved.RecoveryDropCarry || r.mode(t) != machine.Done {
+				t.Errorf("the close kept the IDs %v, the choice %v and the --drop-carry %v with the mode %v, want none of them and a done mode",
+					saved.RecoveryKept, saved.ChoiceRecorded(), saved.RecoveryDropCarry, r.mode(t))
 			}
 			if report.EachAlone != tc.wantEachAlone {
 				t.Errorf("the report's EachAlone = %v, want %v", report.EachAlone, tc.wantEachAlone)

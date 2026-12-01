@@ -31,6 +31,9 @@ pub struct CarryServer<'a> {
     pub head: Option<&'a grants::Doc>,
     /// The server's bundle under next, or for a helper the base of a server of both that the request has none for.
     pub next: Option<&'a grants::Doc>,
+    /// Whether `next` is a bundle that the request carries and not a base. Only the pair of the agents that a change
+    /// drops reads it (signer.md, "The dropped keys' records", check 5), which needs a bundle for every server of next.
+    pub bundled: bool,
 }
 
 /// Everything that [`plan`] reads, with no clock.

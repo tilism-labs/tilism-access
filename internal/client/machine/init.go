@@ -350,6 +350,8 @@ func parseInit(args []string, inCall bool) (modes []Mode, fl initFlags, err erro
 			fl.dropAccount = true
 		case name == "drop-carry" && !hasValue:
 			fl.appFlags().DropCarry = true
+		case name == "fresh-state" && !hasValue:
+			fl.appFlags().FreshState = true
 		case name == "replace-recovery-keys" && !hasValue:
 			fl.key.ReplaceRecoveryKeys = true
 		case name == "token" && hasValue:
@@ -531,7 +533,7 @@ func recoverRefusal(modes []Mode, fl initFlags) error {
 	return nil
 }
 
-var errAppRecoverForm = usageError("the app's form of --recover takes --key, --signer-cmd, --read-signer-cmd, --label, --pub, --confirm-tenant, --confirm-url, --confirm-pin and --json together, and --lost, --confirm-drops and --drop-carry beside them. Run tilism help init for the forms")
+var errAppRecoverForm = usageError("the app's form of --recover takes --key, --signer-cmd, --read-signer-cmd, --label, --pub, --confirm-tenant, --confirm-url, --confirm-pin and --json together, and --lost, --confirm-drops, --drop-carry and --fresh-state beside them. Run tilism help init for the forms")
 
 // appRecoverRefusal is the rule for the app's form of --recover ([initFlags.appRecover]): it sets up an owner alone and
 // takes no --recovery-pub and no --replace-recovery-keys, because the account has its recovery keys already. --drop-carry
@@ -557,11 +559,11 @@ func appRecoverRefusal(modes []Mode, fl initFlags, app RecoverAppFlags) error {
 	return nil
 }
 
-// appOnlyRefusal is the rule for the flags that only the app's form of --recover takes, on any other form. It repeats
-// no value.
+// appOnlyRefusal is the rule for the flags that only the app's form of --recover takes, on any other form. It repeats no
+// value.
 func appOnlyRefusal(fl initFlags) error {
 	if fl.app != nil {
-		return usageError("--lost, --confirm-drops and --drop-carry belong to the app's form of --recover alone. Run tilism help init for the forms")
+		return usageError("--lost, --confirm-drops, --drop-carry and --fresh-state belong to the app's form of --recover alone. Run tilism help init for the forms")
 	}
 	return nil
 }

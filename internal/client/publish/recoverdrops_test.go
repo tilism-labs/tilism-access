@@ -690,8 +690,8 @@ func TestAGrantsUploadThatFailsAfterTheDropsLandedPostsNoCutAndARerunSendsBoth(t
 			err, a.postedIDs(), others)
 	}
 	err = a.run(t)
-	if !errors.Is(err, errAppRecoverNotBuilt) || len(co.chains["web1"]) != 1 || !slices.Equal(a.postedIDs(), slices.Concat(others, cuts)) {
-		t.Errorf("the rerun = %v with %d grants documents of web1 stored and the records %v posted, want the stop after the drops, 1 document and the cut %v after %v",
+	if !errors.Is(err, errAppRecoverNoRecoveryCall) || len(co.chains["web1"]) != 1 || !slices.Equal(a.postedIDs(), slices.Concat(others, cuts)) {
+		t.Errorf("the rerun = %v with %d grants documents of web1 stored and the records %v posted, want the recovery publish's stop for a helper with no sign-recovery-publish, 1 document and the cut %v after %v",
 			err, len(co.chains["web1"]), a.postedIDs(), cuts, others)
 	}
 }
@@ -704,9 +704,9 @@ func TestDropsThatDidNotLandWaitAtPublishAndARerunPostsTheSameRecordsAgain(t *te
 	if err := json.Unmarshal(a.stdout.Bytes(), &doc); err != nil {
 		t.Fatalf("the run printed %q: %v", a.stdout, err)
 	}
-	if told := a.out.String(); !doc.Posted || !slices.Equal(doc.WaitingFor, []string{appRecoverWaitPublish}) ||
+	if told := a.out.String(); !doc.Posted || !slices.Equal(doc.WaitingFor, []string{appRecoverWaitPublish}) || doc.Stop == nil || *doc.Stop != stopLostHeld ||
 		!strings.Contains(told, "tilism: "+errAppRecoverLostHeld.Error()) || !strings.Contains(told, dropsNotSent) {
-		t.Errorf("the run printed %q and told %q, want the publish wait, posted, and the stop with the coordinator's answer on stderr", a.stdout, told)
+		t.Errorf("the run printed %q and told %q, want the publish wait, posted, with the stop lost-held and its line with the coordinator's answer on stderr", a.stdout, told)
 	}
 	d, _ := a.recordedDrops(t)
 	others, cuts := d.Split()
@@ -759,8 +759,8 @@ func TestEveryDocumentWhileAnIDIsKeptSaysPosted(t *testing.T) {
 			if jsonErr := json.Unmarshal(a.stdout.Bytes(), &doc); jsonErr != nil {
 				t.Fatalf("the run = %v and printed %q: %v", err, a.stdout, jsonErr)
 			}
-			pinned := keys.KeyDoc{Label: a.label, Pub: lineOf(signertest.PublicKey()), Storage: signer.StorageSE}
-			if !errors.Is(err, machine.ErrSetupWaiting) || !doc.Posted || !slices.Equal(doc.WaitingFor, []string{tc.wait}) || doc.Key != pinned ||
+			pinned := appKeyDocOf(keys.Key{Label: a.label, Pub: lineOf(signertest.PublicKey()), Storage: signer.StorageSE})
+			if !errors.Is(err, machine.ErrSetupWaiting) || !doc.Posted || !slices.Equal(doc.WaitingFor, []string{tc.wait}) || !reflect.DeepEqual(doc.Key, pinned) ||
 				doc.Account != kept || !reflect.DeepEqual(doc.CutRefused, wantCuts) {
 				t.Errorf("the run = %v and printed %q, want the %s wait, posted, for the pinned key %+v of the state's account %+v, with the refused cuts %+v",
 					err, a.stdout, tc.wait, pinned, kept, wantCuts)
@@ -981,6 +981,7 @@ func TestADropsWhoseCarryThisBuildCantSignStopsWithNothingSignedUntilDropCarry(t
 		signs func(t *testing.T, a *appRecovery) string
 		tune  func(*Publisher)
 		want  error
+		stop  string
 		wayOn bool
 	}{
 		{"a retire", func(t *testing.T, a *appRecovery) string {
@@ -989,17 +990,17 @@ func TestADropsWhoseCarryThisBuildCantSignStopsWithNothingSignedUntilDropCarry(t
 			a.old.co.listed = append(a.old.co.listed, target)
 			a.phoneSigns(t, bundle.Revocation{TS: 2, Retire: bundle.NewList(bundle.RecordID(target.GetObject()))})
 			return "the key " + fingerprint(t, key) + " loses every login it gives again on "
-		}, nil, errAppRecoverCarry, true},
+		}, nil, errAppRecoverCarry, stopCarry, true},
 		{"a list past a host's room", func(t *testing.T, a *appRecovery) string {
 			a.old.co.listed = append(a.old.co.listed, listedBelow(t, "sha256:"+strings.Repeat("f", 64)))
 			entry(t, a)
 			return unjudgedLine
-		}, func(p *Publisher) { p.listCapOverride = 1 }, errAppRecoverCarry, true},
-		{"records too large to keep", entry, func(p *Publisher) { p.maxChangeOverride = 1 }, errAppRecoverCarryTooLarge, true},
+		}, func(p *Publisher) { p.listCapOverride = 1 }, errAppRecoverCarry, stopCarry, true},
+		{"records too large to keep", entry, func(p *Publisher) { p.maxChangeOverride = 1 }, errAppRecoverCarryTooLarge, stopCarry, true},
 		{"lines past their cap", func(t *testing.T, a *appRecovery) string {
 			entry(t, a)
 			return "1 records that "
-		}, func(p *Publisher) { p.maxLinesOverride = 500 }, errAppRecoverCarryLinesTooLarge, true},
+		}, func(p *Publisher) { p.maxLinesOverride = 500 }, errAppRecoverCarryLinesTooLarge, stopCarry, true},
 		{"copies of the packed record at each timestamp", func(t *testing.T, a *appRecovery) string {
 			revoked := bundle.Target{Key: newKeyLine(t)}
 			a.phoneSigns(t, bundle.Revocation{TS: 1, Add: bundle.NewList(revoked)})
@@ -1009,7 +1010,7 @@ func TestADropsWhoseCarryThisBuildCantSignStopsWithNothingSignedUntilDropCarry(t
 			}
 			a.phoneSigns(t, bundle.Revocation{TS: 2, Retire: bundle.NewList(copies...)})
 			return ""
-		}, nil, bundle.ErrInvalid, true},
+		}, nil, bundle.ErrInvalid, stopCarry, true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1021,9 +1022,10 @@ func TestADropsWhoseCarryThisBuildCantSignStopsWithNothingSignedUntilDropCarry(t
 			if !errors.Is(err, tc.want) || strings.Contains(fmt.Sprint(err), "--drop-carry") != tc.wayOn {
 				t.Fatalf("the run = %v, want the stop %v, naming --drop-carry %t", err, tc.want, tc.wayOn)
 			}
-			if s := a.state(t); a.stdout.Len() != 0 || s.Recovery != nil {
-				t.Errorf("the run printed %q and the state records %+v, want nothing of either", a.stdout, s.Recovery)
+			if s := a.state(t); a.stdout.String() != a.wantDoc(t, func(d *recoverAppDoc) { d.Stop = &tc.stop }) || s.Recovery != nil {
+				t.Errorf("the run printed %q and the state records %+v, want the document of the stop %s and no record", a.stdout, s.Recovery, tc.stop)
 			}
+			a.stdout.Reset()
 			a.dropCarry = true
 			doc := a.dropsWait(t)
 			if d, _ := a.recordedDrops(t); d.Carried != 0 || shows != "" && !slices.ContainsFunc(doc.Drops.Lines, func(l string) bool { return strings.HasPrefix(l, shows) }) {
@@ -1203,13 +1205,17 @@ func TestTheDropsLinesLeadWithTheFloorsHeadline(t *testing.T) {
 	t.Parallel()
 	head := publishedWorld(t).followed(t)
 	cr := &carry{rest: signer.MaxAfterPair + 1, keep: keepEvery(nil)}
-	lines, err := revocation{head: head}.dropsText(cr, head.Doc(), appChoice{})
+	carried, err := cr.text(head.Doc())
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines, err := revocation{head: head}.dropsText(carried, head.Doc(), appChoice{})
 	if err != nil || len(lines) == 0 || lines[0] != floodHeadline {
 		t.Errorf("the lines are %q (%v), want the floor's headline first", lines, err)
 	}
 }
 
-func TestADropCarryRunBuildsDropsThatCarryNothingAndALaterBuildCarriesAgain(t *testing.T) {
+func TestADropCarryRunBuildsDropsThatCarryNothingAndEveryLaterBuildCarriesNothing(t *testing.T) {
 	t.Parallel()
 	a := carryRecovery(t)
 	a.phoneSigns(t, bundle.Revocation{TS: 1, Add: bundle.NewList(bundle.Target{Key: newKeyLine(t)})})
@@ -1224,8 +1230,8 @@ func TestADropCarryRunBuildsDropsThatCarryNothingAndALaterBuildCarriesAgain(t *t
 	a.dropCarry = false
 	a.old.phonePublishes(t, expiresUp)
 	a.dropsWait(t)
-	if d, _ := a.recordedDrops(t); d.Carried != 1 {
-		t.Errorf("the drops built after the head moved carry %d records, want the phone's 1 again", d.Carried)
+	if d, _ := a.recordedDrops(t); d.Carried != 0 {
+		t.Errorf("the drops built after the head moved carry %d records, want none, because the state recorded --drop-carry", d.Carried)
 	}
 }
 

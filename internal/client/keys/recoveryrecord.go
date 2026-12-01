@@ -94,7 +94,10 @@ type RecordedDrops struct {
 	// Lines is the hash of the file of the drops' description that their build made ([RecoveryLines]). It is kept and not
 	// made again, because the records that the coordination service serves can change while the owner says yes to the
 	// recorded bytes.
-	Lines  string           `json:"lines"`
+	Lines string `json:"lines"`
+	// Facts is the hash of the file of the structured drops object that their build made ([RecoveryFacts]). It is kept and
+	// not made again for the same reason that the lines are.
+	Facts  string           `json:"facts"`
 	Grants []RecordedGrants `json:"grants,omitempty"`
 	Signed bool             `json:"signed,omitempty"`
 }
@@ -157,7 +160,38 @@ const (
 	// LinesEntry is the description of the drops ([RecordedDrops.Lines]), which no one signs: its object is the lines, each
 	// ended by 1 LF, so its size is the one that [DescriptionBytes] measures.
 	LinesEntry
+	// FactsEntry is the structured drops object ([RecordedDrops.Facts]), which no one signs: its object is the JSON that the
+	// caller made, which this package keeps and never reads into fields.
+	FactsEntry
 )
+
+// ErrFactsTooLarge is a structured drops object past [MaxFactsBytes], and ErrFactsEmpty one of no bytes, which
+// [State.SaveWaitingDrops] refuses before it writes a file.
+var (
+	ErrFactsTooLarge = errors.New("the structured description of the drops passes the size that the recovery record keeps, so nothing was recorded")
+	ErrFactsEmpty    = errors.New("the drops have no structured description, so nothing was recorded")
+)
+
+// MaxRecoverDocBytes is the most bytes of the document of the app's `init --recover --json` as jsondoc writes it, which is
+// the apps' reader cap.
+const MaxRecoverDocBytes = 64 << 20
+
+// linesShare is the most bytes of the document's lines. A line of n bytes of printable ASCII, which jsondoc escapes only
+// at `"` and `\`, is at most 2n+3 bytes encoded with its quotes and comma, which is at most 3 times its n+1.
+const linesShare = 3*(MaxLinesBytes+LinesBeside) + 2
+
+// restShare is the most bytes of the document past its lines and the structured drops object, most of which is the 74 bytes
+// that each record ID of `drops.records` takes encoded. 2 MiB holds the at most 1,858,644 bytes of those IDs and the other
+// keys.
+const restShare = 2 << 20
+
+// factsMargin is the room that the 3 shares leave in [MaxRecoverDocBytes].
+const factsMargin = 1 << 20
+
+// MaxFactsBytes is the most bytes of the structured drops object as jsondoc writes it, which is its share of
+// [MaxRecoverDocBytes]. When the `carried`, `regains` and `loses_again` lists would pass it, the build empties them and sets
+// `short`, and the short object always fits.
+const MaxFactsBytes = MaxRecoverDocBytes - linesShare - restShare - factsMargin
 
 // ErrLinesTooLarge is a description of the drops past a cap of their lines ([LinesFit]), which [State.SaveWaitingDrops] refuses
 // before it writes a file.
@@ -203,6 +237,8 @@ func (k EntryKind) limits() (object int, file int64) {
 	case LinesEntry:
 		const lines = MaxLinesBytes + LinesBeside
 		return lines, (lines+2)/3*4 + 1<<10
+	case FactsEntry:
+		return MaxFactsBytes, (MaxFactsBytes+2)/3*4 + 1<<10
 	}
 	panic("keys: unknown kind of recovery file")
 }
@@ -307,6 +343,15 @@ func RecoveryLines(dir, hash string) ([]string, error) {
 	return strings.Split(text, "\n"), nil
 }
 
+// RecoveryFacts is [RecoveryEntry] for the structured drops object, as the bytes that [State.SaveWaitingDrops] took.
+func RecoveryFacts(dir, hash string) ([]byte, error) {
+	e, err := RecoveryEntry(dir, hash, FactsEntry)
+	if err != nil {
+		return nil, err
+	}
+	return e.GetObject(), nil
+}
+
 func linesObject(lines []string) []byte {
 	var b strings.Builder
 	b.Grow(DescriptionBytes(lines))
@@ -378,16 +423,18 @@ func (s State) checkNext(next *Recovery) error {
 }
 
 // WaitingDrops are drops that the owner has yet to say yes to: the policy and its key list, the records with no signature,
-// and the lines that describe them. Carried and Records post before the policy and Cuts after it, and the record keeps them
-// in that order.
+// and the lines and the structured object that describe them. Carried and Records post before the policy and Cuts after it,
+// and the record keeps them in that order.
 type WaitingDrops struct {
 	Policy, KeyList        []byte
 	Carried, Records, Cuts [][]byte
 	Lines                  []string
+	Facts                  []byte
 }
 
 // SaveWaitingDrops records w in place of any waiting drops that the record holds. It refuses with [ErrRecordHeld] when the record
-// holds signed drops or a recovery publish, and with [ErrLinesTooLarge] when the lines pass their file's cap.
+// holds signed drops or a recovery publish, with [ErrLinesTooLarge] when the lines pass their file's cap, and with
+// [ErrFactsTooLarge] or [ErrFactsEmpty] when the structured object passes [MaxFactsBytes] or is empty.
 func (s *State) SaveWaitingDrops(dir string, w WaitingDrops) error {
 	if s.Recovery.holdsPublish() && s.waitingDrops() == nil {
 		return ErrRecordHeld
@@ -399,9 +446,16 @@ func (s *State) SaveWaitingDrops(dir string, w WaitingDrops) error {
 	if err := LinesFit(w.Lines, MaxLinesBytes+LinesBeside); err != nil {
 		return err
 	}
+	switch {
+	case len(w.Facts) == 0:
+		return ErrFactsEmpty
+	case len(w.Facts) > MaxFactsBytes:
+		return fmt.Errorf("%w: it is %d bytes, past %d", ErrFactsTooLarge, len(w.Facts), MaxFactsBytes)
+	}
 	records, lines := slices.Concat(w.Carried, w.Records, w.Cuts), linesObject(w.Lines)
 	drops := &RecordedDrops{
 		Version: doc.Version, Hash: hashOf(w.Policy), KeyList: hashOf(w.KeyList), Carried: len(w.Carried), Cuts: len(w.Cuts), Lines: hashOf(lines),
+		Facts: hashOf(w.Facts),
 	}
 	for _, r := range records {
 		drops.Records = append(drops.Records, hashOf(r))
@@ -422,6 +476,9 @@ func (s *State) SaveWaitingDrops(dir string, w WaitingDrops) error {
 		}
 	}
 	if err := storeEntry(dir, LinesEntry, &commonv1.Entry{Object: lines}); err != nil {
+		return err
+	}
+	if err := storeEntry(dir, FactsEntry, &commonv1.Entry{Object: w.Facts}); err != nil {
 		return err
 	}
 	s.Recovery = next
@@ -571,7 +628,7 @@ func (s *State) MarkRecoveryDone() {
 func (r *Recovery) hashes() []string {
 	var out []string
 	if d := r.Drops; d != nil {
-		out = append(out, d.Hash, d.KeyList, d.Lines)
+		out = append(out, d.Hash, d.KeyList, d.Lines, d.Facts)
 		out = append(out, d.Records...)
 		out = appendGrants(out, d.Grants)
 	}
@@ -623,6 +680,9 @@ func (s State) validateRecovery() error {
 		}
 		if !names.ValidPreviousHash(d.Lines) {
 			return errors.New("the drops name no file of their lines")
+		}
+		if !names.ValidPreviousHash(d.Facts) {
+			return errors.New("the drops name no file of their structured description")
 		}
 		if d.Carried < 0 || d.Cuts < 0 || d.Carried+d.Cuts > len(d.Records) {
 			return fmt.Errorf("the drops hold %d records, fewer than their %d carried records and %d cuts", len(d.Records), d.Carried, d.Cuts)

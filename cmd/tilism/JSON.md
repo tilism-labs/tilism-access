@@ -1010,13 +1010,23 @@ The run goes in these steps.
    coordinator's refusal of a host key copy as not newer leaves its server out, as spec/hostreport.md's rule 14 of "The
    rules of the host key document" says, and `revouch_refused` names it (rule 5). Once the state keeps nothing to send,
    the run drops any pair of the removal, and then, in 1 write, the choice, the recorded drops and the record, with the
-   dismissal of rule 5, and exits 0 with the document. The agents pair, the drops' tail cut (D2), comes with a later
-   change to this form.
+   dismissal of rule 5, and exits 0 with the document. The agents pair, the drops' tail cut (D2), is signed in step 5 as
+   the last pair of the approval. The state keeps it as it keeps the records, and the run posts it once the chain holds
+   the recorded policy, with the carry's owner records, after the grants documents and before the host key uploads, by
+   the same rules, so a run that stops before it leaves the pair to its rerun, and a pair that the coordinator refuses
+   is let go.
+   The pair holds only the removed keys of the dropped agents that check 5 of spec/signer.md's "The dropped keys'
+   records" accepts, so it leaves out every key whose secret a key field of the policy holds, and it is no pair when
+   that leaves no key. A request with no bundle for some server of the policy sends no pair, and a pair that would take
+   the request past the most that the helper takes after the bundle pairs is left out whole. A key left out, a request
+   with no bundle, a pair past the most and a pair that the coordinator refuses are each reported by 1 `tilism:` line on
+   stderr that names the agents left out and says that their certificates end at their expiry. The removal always goes
+   on, because no agents pair is a reason for a stop.
 
 The document of a run with no LABEL on the device `phone`, whose head holds the admin keys `phone`, `mac` and `ipad`, each
 with a read key, and 2 recovery keys:
 
-```
+```json
 {
   "v": 1,
   "candidates": [
@@ -1040,7 +1050,7 @@ The document of a run of `mac` with `--drop-carry` and no `--keep`, so that `ipa
 `db1` and `web1` have host key documents that only `mac` signed, of which this device kept the one of `db1`, and whose
 full description passes 16,777,216 bytes:
 
-```
+```json
 {
   "v": 1,
   "candidates": [],
@@ -1087,7 +1097,7 @@ full description passes 16,777,216 bytes:
 The document of the same removal once it landed, from a run of `mac` with the `--confirm-drops` of that document's
 `policy` in place of `--drop-carry`:
 
-```
+```json
 {
   "v": 1,
   "candidates": [],
@@ -1111,7 +1121,7 @@ The document of a run of `mac` with `--keep ipad`, whose lost key's records revo
 drops carry, after an earlier yes sent a publish that met a moved head, so that this rerun built the drops on the new
 head, and the moved head cleared the removal (rule 6):
 
-```
+```json
 {
   "v": 1,
   "candidates": [],
@@ -1645,6 +1655,29 @@ The rules, each of which holds for version 1:
        The app shows "Set up N things again…" with N the count of items, the words of each with its way on, which on
        the Mac includes the Terminal steps and on the iPhone says that the step needs a Mac, and "Don't need it",
        which runs `tilism restore dismiss ID NAME` on this device.
+16. From the build of the retired state (C1b), the document has 1 more key, `retired`, in version 1 for the reason that
+    rule 11 gives, and the `json` examples gain it in that build as `[]`. It lists the state directories that a
+    recovery with `--fresh-state` retired on this device (`init --recover --json`, the paragraphs of the fresh state),
+    which are the directories beside the state directory, in its parent, whose name is the state directory's name,
+    `-retired-` and a UTC time in the form of `20261123T110800Z`. A name of any other form is not listed. It is read
+    from this device's files alone, with no call, and it is `[]` while `policy` is null. Each item is `{"dir": D,
+    "since": T, "removable": R}`, in the order of T, oldest first. D is the directory's absolute path, and T is the time
+    in its name, in RFC 3339 and UTC to the second. R is true when `tilism state remove-retired D` (its section) would
+    remove it now, which needs 2 things. The directory's `state.json` must be of this document's account. And no key
+    file in the directory, at any depth, may hold a key that a key field of the head of `policy` holds, compared by
+    secret, whatever its role, recovery keys included. The test reads the files on disk, and not only what `state.json`
+    records, because the removal deletes every file. A retired state can still hold a recovery key that the head
+    trusts, such as the copy of FILE that a terminal recovery keeps, and deleting it could lose that key's only copy
+    on a disk. An empty directory, which a removal that a crash cut short leaves, is removable too. A directory counts
+    as empty when it holds nothing but its lock files, `lock` and `ensure.lock`, which are never key files and which
+    any command that locks it makes. R is false for any
+    other directory, such as one whose `state.json` this tilism can't read or that holds files but no `state.json`,
+    because nothing then says whose keys it holds. D is the item's identity, and a reader keys its rows by D, because
+    T can be out of order after the clock went back. At R true the app says "An old setup of this Mac is still here,
+    with keys your account no longer uses.", with "Remove old setup", which runs `tilism state remove-retired D`, and
+    then it reads this document again. An item at R false has no way on in the app, so the app may show it only in a
+    details view, with "tilism keeps this old setup because it holds a key that your account may still use." The
+    command's `tilism:` line names the files that keep it, which the owner can move out in Terminal.
 
 The document from the device `phone` once its removal of the lost `mac` has landed, which also took the device `ipad`
 and the agent `backup`, while the server `db1` is behind, from the build of rule 15:
@@ -1717,6 +1750,43 @@ has no document to print, and a call from the iPhone app (`TilismCall`) runs it.
    with the version of the head that this device holds, and the dismissal hides only what the versions up to that one
    took, so a later version that takes the same thing again shows it again. An item that clears its test is gone from
    `restore` whether it was dismissed or not.
+
+## `tilism state remove-retired DIR`
+
+This removes 1 state directory that a recovery with `--fresh-state` retired, from the build of the retired state (C1b),
+for a program such as the tilism app, which takes DIR from a `retired` item of `status --json` (its rule 16) whose
+`removable` is true. tilism deletes a retired directory only here, because it holds the admin key files of the device
+that the account removed, under their passphrases, and can hold recovery key files. It has no `--json` form, because it
+has no document to print, and it needs no network and no key.
+
+1. Exit 0 is a directory that is removed, and so is a DIR of that name that no longer exists, so a rerun is harmless.
+   Its line on stdout is for a terminal, and the app ignores it.
+2. Exit 2 is a form that breaks its rule: a DIR that is not an absolute path, that is not, once cleaned, the state
+   directory's path with its last element replaced, or whose last element is not a name that status lists (its rule
+   16), or a flag such as `--json`. The comparison is of the paths' text and follows no link.
+3. Exit 75 is as for `pending --json`: another tilism command holds the lock, nothing was done, and the app tries again.
+4. Any other exit prints nothing on stdout and 1 `tilism:` line on stderr, which says why, and the app reads `status
+   --json` again. It is a directory that is not removable, whose line names the key files that keep it, a DIR that is
+   not a directory of the user's, is a link or can be reached by the group or others, as the fresh state's item 2
+   requires, or a removal that failed.
+5. A DIR that does not exist is exit 0 before any lock, because taking DIR's locks makes DIR and its lock files. Any
+   other DIR is held to item 4's checks of what it is, and then the command takes the mode lock, the state directory's
+   own lock, and DIR's own lock and the lock of the login certificate in it, each without a wait, so a held one is exit
+   75 before anything changes. DIR's locks are the ones that a command
+   run on DIR itself, through `--state` or `TILISM_STATE`, takes, so nothing writes a state into DIR while it goes.
+   Under them it holds DIR to status's test of `removable`, against the head that this device stores, which status
+   judged against, so a state that changed since status read it is never removed.
+6. Then it ends what the retired state kept of its device's keys outside its directory, as the swap does, other than
+   the keys of the state in the state directory: the holder of its read key under `$XDG_RUNTIME_DIR`, and the items of
+   the Secret Service that kept its sealed read key, seal key and login key, each found by its key's fingerprint. An
+   item that is gone already, as after the swap removed it, is nothing to end. A failure to end any of them is the
+   other exit with nothing deleted, because the directory holds what finds those items, and a rerun tries again.
+7. Last it deletes everything in DIR but `state.json` and the 2 lock files, subdirectories included, following no
+   link, and syncs DIR. Only then does it delete `state.json` and sync DIR again, and last, while it still holds them,
+   the lock files and DIR, and it syncs DIR's parent. So a stop or a power cut on the way leaves DIR holding its
+   `state.json` and lock files, or its lock files alone, which is empty, and a rerun finds either removable, and
+   treats a key whose file is gone as nothing to end. The lock files go last so that no command takes DIR's lock
+   while its state is still there.
 
 ## `tilism init owner --signer-cmd CMD --read-signer-cmd CMD2 --label LABEL --pub FILE --recovery-pub FILE --recovery-pub FILE --json`
 
@@ -1920,7 +1990,7 @@ The rules, each of which holds for version 1:
 6. It never holds the token or its bytes other than these 3 fields, a passphrase or a private key.
 7. The examples in this section are real output, because a test of the CLI compares each to what `init owner --json` prints.
 
-## `tilism init --recover --key FILE --signer-cmd CMD --read-signer-cmd CMD2 --label LABEL --pub FILE --confirm-tenant T --confirm-url U --confirm-pin P [--lost LABEL] [--confirm-drops HASH | --drop-carry] --json`
+## `tilism init --recover --key FILE --signer-cmd CMD --read-signer-cmd CMD2 --label LABEL --pub FILE --confirm-tenant T --confirm-url U --confirm-pin P [--lost LABEL] [--confirm-drops HASH | --drop-carry] [--fresh-state] --json`
 
 This is what a recovery recorded when the tilism app recovers an account onto a device whose new admin key the app holds,
 such as a Mac with its key in the Secure Enclave, for a program that shows it. `--key FILE` is 1 recovery key of the account,
@@ -1933,18 +2003,20 @@ form (the section of `init owner --signer-cmd`): tilism pins CMD2's answer to `p
 device's read tokens through it once a policy holds it, and keeps no read key file and no passphrase for it. The 3
 `--confirm-*` flags pass the account that the owner confirmed in the app, from the values kept beside the recovery key file
 (spec/recoverykey.md, "What the owner's tool hands the writer") or as typed, so the run asks no y/N and needs no terminal.
-Every flag of the heading but `--lost`, `--confirm-drops` and `--drop-carry` is required, they come together, and they come
-with no token, no other mode and no `--recovery-pub`. `--json` is required because the form is the app's, and the terminal's
+Every flag of the heading but `--lost`, `--confirm-drops`, `--drop-carry` and `--fresh-state` is required, they come
+together, and they come with no token, no other mode and no `--recovery-pub`. `--json` is required because the form is the app's, and the terminal's
 form stays `tilism init --recover --key FILE` with the 3 flags. `--lost LABEL`, once for each device that the owner says is
 lost, answers the question that the terminal asks of each device (step 6), `--confirm-drops HASH` is the owner's yes to the
 drops of those devices (step 8), which the terminal asks as a y/N, and `--drop-carry` is the owner's 1 step that drops all
-that the drops carry (step 8). `--drop-carry` with `--confirm-drops` is exit 2, so that 1 run makes 1 choice. From the
+that the drops carry (step 8). `--drop-carry` with `--confirm-drops` is exit 2, so that 1 run makes 1 choice.
+`--fresh-state` recovers into a new state directory and puts it in place of a state directory that holds the state of a
+device that the account removed (the paragraphs of the fresh state, after the paragraph on reruns). From the
 build of the keep choice (P4j), `--keep LABEL` and `--keep-none` (rule 11) are 2 more flags that the run does not
 require, and the heading gains them in that build.
 
 The run goes in these steps, and rule 7 alone gives each stop and each wait of them its exit.
 
-1. It holds the flags to their rules before it opens a key: LABEL to the label rule of every admin key, the file of `--pub` to 1 `ecdsa-sha2-nistp256` key line, which is what an app's signer holds, FILE and its public file to what a recovery key file's are, as the terminal's form holds them, which here refuses a security key's handle (above), and HASH to `sha256:` and 64 lower-case hexadecimal digits, before any passphrase is asked. Then, before every other step and so before every refusal of the head, it checks whether this recovery is done. It is done when the owner mode is done and the state is this form's, with the account of the 3 `--confirm-*` flags, the app's key under LABEL with the line of `--pub` and CMD2's key as this device's read key in the head that the state holds, and FILE's public file as a recovery key of that head. The run then calls CMD's `follow` with no entries, and on `recovery` at the version and hash of that head it sends the head's document as the 1 entry, so that a stop between a recovery publish that landed and the `follow` after it never leaves the helper's window for a replacement open (spec/signer.md, "`sign-recovery-publish`", `tilism`'s step 6). On that answer, on `policy` at the head and on `unknown command`, it prints the document of exit 0 again, from the state and its head, and ends, and on any other answer it goes on at step 2 as a recovery that is not done. It asks no passphrase, signs nothing and calls no service, and it holds `--lost` and `--confirm-drops` to their rules alone, because the choices that they gave were made and a recovery clears its record of them as it ends. So the same flags, `--lost` and `--confirm-drops` included, print the same document of exit 0 on every rerun, and a later loss of a device is `tilism key revoke`'s. From the build of the keep choice (P4j), it holds `--keep`, `--keep-none` and `--drop-carry` to their rules alone in the same way, so the same flags with them print that document too. From the build of status (P4f), that document's `restore` is the 1 key that each rerun computes again (rule 16), and every other key stays the same.
+1. It holds the flags to their rules before it opens a key: LABEL to the label rule of every admin key, the file of `--pub` to 1 `ecdsa-sha2-nistp256` key line, which is what an app's signer holds, FILE and its public file to what a recovery key file's are, as the terminal's form holds them, which here refuses a security key's handle (above), and HASH to `sha256:` and 64 lower-case hexadecimal digits, before any passphrase is asked. With `--fresh-state` it then decides which state directory the run takes its steps in (the paragraphs of the fresh state), and a run that keeps the old state apart takes none of the done check below. Then, before every other step and so before every refusal of the head, it checks whether this recovery is done. It is done when the owner mode is done and the state is this form's, with the account of the 3 `--confirm-*` flags, the app's key under LABEL with the line of `--pub` and CMD2's key as this device's read key in the head that the state holds, and FILE's public file as a recovery key of that head. The run then calls CMD's `follow` with no entries, and on `recovery` at the version and hash of that head it sends the head's document as the 1 entry, so that a stop between a recovery publish that landed and the `follow` after it never leaves the helper's window for a replacement open (spec/signer.md, "`sign-recovery-publish`", `tilism`'s step 6). On that answer, on `policy` at the head and on `unknown command`, it prints the document of exit 0 again, from the state and its head, and ends, and on any other answer it goes on at step 2 as a recovery that is not done. It asks no passphrase, signs nothing and calls no service, and it holds `--lost` and `--confirm-drops` to their rules alone, because the choices that they gave were made and a recovery clears its record of them as it ends. So the same flags, `--lost` and `--confirm-drops` included, print the same document of exit 0 on every rerun, and a later loss of a device is `tilism key revoke`'s. From the build of the keep choice (P4j), it holds `--keep`, `--keep-none` and `--drop-carry` to their rules alone in the same way, so the same flags with them print that document too. From the build of status (P4f), that document's `restore` is the 1 key that each rerun computes again (rule 16), and every other key stays the same.
 2. It pins the app's key to the line of `--pub` before the helper first runs, so that a helper that answers `pub` with another key is refused, and has the helper sign a key check, as the key step of `init owner --signer-cmd` does. It pins CMD2's key from its first answer to `pub`, as that step does. `storage` is what the helper declares.
 3. It opens the recovery key and has it sign a key check, which asks its passphrase (below).
 4. It follows the account from the key list that the recovery key signed to the head, as the terminal's form does, with
@@ -2134,6 +2206,60 @@ A rerun of a recovery that is done, with the same flags, `--lost` and `--confirm
 exit 0 again by the done check of step 1, which comes before the refusals of steps 4 and 6, and signs and sends nothing.
 From the build of the keep choice the same holds with `--keep`, `--keep-none` and `--drop-carry` among the flags (step 1).
 
+With `--fresh-state` the run recovers into a new state directory, so that the state directory, which the Mac app and the
+terminal share as `~/.config/tilism/owner` through `TILISM_STATE`, keeps its path. It is for a device whose state directory
+holds the state of a device that the account removed, as after the `new-key` stop (rule 12), and the app may pass it on
+every run of the recovery, because a rerun with the same flags goes on from where the last one ended. After the rules of the
+flags in step 1, the run reads the state directory, the default one or the one that `--state` or `TILISM_STATE` names, and
+its parent:
+
+1. A state directory that holds no `state.json`, one that does not exist yet included, or that holds the state of this
+   recovery, is where the run takes every step, as a run without the flag does, and it makes no other directory. The state
+   of this recovery is the state of step 5 for the account of the 3 `--confirm-*` flags and FILE's recovery key, with the
+   app's key of `--pub` under any label, because a rerun after the `label` wait gives another.
+2. A state of another account is the `state-in-use` stop (rule 12) before the run writes anything, or at item 4's second
+   read when it became one meanwhile. Any other state is of
+   this account, and the run takes steps 2 to 4 in a directory beside the state directory, in the same parent, named for
+   it with `-recovering-` and the UTC time of the run, such as `owner-recovering-20261123T110800Z`, or in the 1 such
+   directory that an earlier run left. Each of the 2 directories must be a directory of the user's, and not a link, that
+   the group and others can't reach, because the swap renames it, and a parent that is a link is no matter. It takes no
+   done check, because the owner mode is the old state's. Steps 2 to 4 write nothing in that directory but its lock, the
+   follower's record of step 4 and its scratch, so a stop at any of them, such as a helper that fails, 3 wrong passphrases
+   or a head that the walk can't reach, leaves the old state and its owner mode as they were, and a rerun takes the same
+   directory up and walks on from that record.
+3. Step 4 walks to the head and verifies it. A head that holds an admin key that the old state's device signs with, or that
+   device's read key, is the `state-in-use` stop, before the 2 checks of step 4, because the account has not removed that
+   device. Keys are told apart by their secret, as in every other count of keys. A state of this account whose keys the
+   account never published, such as a terminal recovery in progress on this device, counts as removed and is retired too,
+   with its files kept in the retired directory.
+4. Once the head passes, and while the run holds the mode lock, the state directory's own lock, which a command of another
+   config base that shares it through `TILISM_STATE` takes, and the lock of the login certificate in it, which `tilism
+   ensure` takes, the run reads the state directory's `state.json` again and holds it to items 2 and 3 again, because a
+   command of another config base may have written it since the first read, and a state that fails them is the
+   `state-in-use` stop with nothing renamed. Then it marks the owner mode started, renames the state directory to its
+   name with `-retired-` and the time, such as `owner-retired-20261123T110800Z`, and renames the new directory to the state directory's name. Both are in
+   1 parent, so each rename is atomic, and a first rename that fails puts the owner mode back as it was. Each lock is taken
+   without a wait, so a held one is exit 75 before anything changes, as another tilism command's lock is. Step 5 writes the
+   state in the state directory from the head of step 4, and steps 6 to 8 follow there, from the keys that steps 2 and 3
+   pinned and opened, so the run asks the passphrase as often as a run without the flag.
+5. Once both renames are done, the run ends what the retired state kept of its device's keys outside its directory, other
+   than the keys of this run: the holder of its read key under `$XDG_RUNTIME_DIR`, and the items of the Secret Service
+   that kept its sealed read key, seal key and login key. systemd-creds and a passphrase keep no such item. A failure there
+   is a `tilism:` line on stderr and does not undo the swap, because the head of step 4 trusts none of those keys.
+6. A rerun that finds no state directory and the directory where a recovery began, which a crash between the 2 renames
+   leaves, does the 2nd rename, ends what the retired state kept of its device's keys as item 5 does, keeping the app's key
+   of `--pub`, and goes on as a run without the flag does, with no new recovery. The retired state is the one in the
+   retired directory with the latest name, and ending a state's keys again removes nothing more.
+
+A run never deletes a retired directory, and its admin key files and recovery key files stay in it under their
+passphrases until `tilism state remove-retired DIR` (its section) removes it, from the build of the retired state (C1b).
+The app offers that removal for each `retired` item of `status --json` (its rule 16) whose `removable` is true. The
+stops of the flag before the swap are stops of rule 7 while `posted` is false, whose `tilism:` line names what to move out
+of the parent, and they leave the old state and its owner mode as they were. 4 of them are `other` (rule 12): 2 or more
+directories beside the state directory where a recovery began, 1 of them that holds a `state.json`, which no run of tilism
+writes there, a state directory or 1 where a recovery began that is a link or that others can reach, and a `state.json`
+that this tilism can't read, which it does not keep apart, because nothing says whose it is.
+
 The document, from a run with no `--lost` on a device that recovers the account whose head holds the admin keys `mac` and
 `phone`, each with a read key, and 2 recovery keys:
 
@@ -2151,10 +2277,11 @@ The document, from a run with no `--lost` on a device that recovers the account 
     "pin": "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
   },
   "candidates": [
-    {"label": "mac", "fingerprint": "SHA256:aBjoQVgYpvDotFmrBMh2yYwfQItikhlVj1SWpUIaXrs"},
-    {"label": "phone", "fingerprint": "SHA256:mdW5ANCr4nE91OeGshvvpZAxcd7GrGSX2Y1JgmZxKJI"}
+    {"label": "mac", "fingerprint": "SHA256:aBjoQVgYpvDotFmrBMh2yYwfQItikhlVj1SWpUIaXrs", "kind": "se", "read_fingerprint": "SHA256:9TVAGAV8pMvfSP6GRl7nL1CiE/CFzAQmr3r3aMP5N1Q", "added": null, "signers": []},
+    {"label": "phone", "fingerprint": "SHA256:mdW5ANCr4nE91OeGshvvpZAxcd7GrGSX2Y1JgmZxKJI", "kind": "se", "read_fingerprint": "SHA256:Q3dLx0r1m9cZp7Vb2eN4kT8sWj6yH5gU1oA0fR7iKqE", "added": null, "signers": []}
   ],
   "labels_taken": [],
+  "chain_reached": null,
   "drops": null,
   "posted": false,
   "cut_refused": [],
@@ -2181,6 +2308,7 @@ The document of the same recovery from a run with `--label mac`, a label that th
   },
   "candidates": [],
   "labels_taken": ["mac", "phone"],
+  "chain_reached": null,
   "drops": null,
   "posted": false,
   "cut_refused": [],
@@ -2208,6 +2336,7 @@ key `mac` as their 1 record:
   },
   "candidates": [],
   "labels_taken": [],
+  "chain_reached": null,
   "drops": {
     "policy": "sha256:2ee36d059fd938441bbfdc31703930de58796cd9fd20f13468220c78cc88c6b5",
     "records": ["sha256:a86475b8b8d18689e76f39b12eb74333ceb921eaedb61857c66205a0ec2407fa"],
@@ -2215,7 +2344,20 @@ key `mac` as their 1 record:
       "This revokes the admin key \"mac\" and publishes a policy without it.",
       "It also drops the read key of that device, which stops reading once the policy without it is the head.",
       "The admin threshold stays at 1."
-    ]
+    ],
+    "devices": [],
+    "keys": [
+      {"field": "admin_keys", "label": "mac", "fingerprint": "SHA256:aBjoQVgYpvDotFmrBMh2yYwfQItikhlVj1SWpUIaXrs"},
+      {"field": "read_keys", "label": "mac", "fingerprint": "SHA256:9TVAGAV8pMvfSP6GRl7nL1CiE/CFzAQmr3r3aMP5N1Q"}
+    ],
+    "kept_break_glass": [],
+    "agents": [],
+    "revouched": [],
+    "not_revouched": [],
+    "carried": [],
+    "regains": [],
+    "loses_again": [],
+    "short": false
   },
   "posted": false,
   "cut_refused": [],
@@ -2226,7 +2368,7 @@ key `mac` as their 1 record:
 ```
 
 The document of the same recovery from a run with `--lost mac` and `--confirm-drops` whose drops did not land after their
-records were posted:
+records were posted, because the send got no verdict, which ends at the `service` stop:
 
 ```json
 {
@@ -2243,11 +2385,12 @@ records were posted:
   },
   "candidates": [],
   "labels_taken": [],
+  "chain_reached": null,
   "drops": null,
   "posted": true,
   "cut_refused": [],
   "threshold": null,
-  "stop": null,
+  "stop": "service",
   "waiting_for": ["publish"]
 }
 ```
@@ -2269,6 +2412,7 @@ The document of the same recovery when it is done, after a run with `--lost mac`
   },
   "candidates": [],
   "labels_taken": [],
+  "chain_reached": null,
   "drops": null,
   "posted": false,
   "cut_refused": [],
@@ -2587,7 +2731,7 @@ The rules, each of which holds for version 1:
    that it pinned included, are not printed. The `tilism:` lines that step 8 prints beside a document are on stderr.
 8. It never holds a passphrase, a private key or a token. `pub` is the public line of the app's key, and the recovery key and the read key are not in it. `drops` holds hashes and the description's lines, and no byte of the policy or the records.
 9. The examples in this section are real output, because a test of the CLI compares each to what `init --recover --json` prints, from the build of this form on (#1114).
-10. The recovery engine (#1114) is built in pieces, and the document gains the keys of rules 11 to 16 from the build
+10. The recovery engine (#1114) is built in pieces, and the document gains the keys of rules 11 to 17 from the build
     of the piece that prints them. The done document (P4c) adds `cut_refused`, `threshold` and `stop` beside `posted`.
     The drops document (P4h) adds `chain_reached` beside `labels_taken`, `kind`, `read_fingerprint`, `added` and
     `signers` in each candidate, and `devices`, `keys`, `kept_break_glass`, `agents`, `revouched`, `not_revouched`,
@@ -2595,12 +2739,13 @@ The rules, each of which holds for version 1:
     with the flags `--keep` and `--keep-none`. The "What is kept" rule (P5c) switches the drops to those of rule 11
     (step 8), and P4j is built with it or before it. In this form `chain_reached` is null until P5c, because until then
     its drops take no base, and `key revoke --json` sets it from P4g, which builds the base (that section, rule 3).
-    Status (P4f) adds `restore` beside `cut_refused`. They are in version 1 because no release
+    Status (P4f) adds `restore` beside `cut_refused`, and the retired state (C1b) adds `retired` after `restore`.
+    They are in version 1 because no release
     prints this document before them, and the apps that read them pin a build that holds every key that they read, so
     a reader of version 1 may require them. The examples fenced without `json` hold every key of those pieces, and
     each piece adds its keys to the 5 `json` examples, which rule 9's test then compares. Rule 2 holds for them too:
     each is always present, each list is `[]` when empty, `chain_reached`, `threshold` and `stop` are null unless rules
-    11 and 12 set them, and `restore` is `[]` unless rule 16 sets it.
+    11 and 12 set them, `restore` is `[]` unless rule 16 sets it, and `retired` is null unless rule 17 sets it.
 11. `--keep LABEL`, once for each device that the owner keeps, comes in this form and in `tilism key revoke`, and the
     heading gains `[--keep LABEL | --keep-none]` with it, which rule 9's test changes with it. LABEL holds to the label rule of step 1,
     each label comes once, and a label that `--lost` names too is exit 2. `--keep-none` is the owner's choice that keeps
@@ -2670,10 +2815,11 @@ The rules, each of which holds for version 1:
     7. `declined`: the owner's no at the helper's approval. "You didn't approve this on your Mac, so nothing changed.
        Try again to approve it."
     8. `new-key`: the head lacks this device's key after a removal. "This device was removed from your account and needs
-       a new key to join again." In v0.2 the Mac app adds the Terminal steps, `tilism mode remove owner` and then
-       `tilism --state DIR init --recover --key FILE --keep LABEL` with the 3 `--confirm-*` flags, which makes a new key
-       file (the paragraphs of the recovery engine above). That step's `--keep` is the terminal form's, which comes
-       with the build of the keep choice, so before that build the Mac app shows the same step without `--keep`.
+       a new key to join again." The Mac app's way on is this form again with `--fresh-state` and a new key of its
+       helper in `--pub`, which recovers into a new state directory and retires the one that holds the removed key (the
+       paragraphs of the fresh state above). Its `--label` may be the label of the removed key, because the removal
+       freed that label, so the app passes the label that the device had and asks for no new name. A head that gives
+       the label to another key since is the `label` wait, as on any run.
     9. `key-file`: FILE is a recovery key file that is not a recovery key of the account's head, which step 1 can't
        tell. The app says it in the words of its own check of the file.
     10. `passphrase`: 3 passphrases that did not open FILE. "That passphrase didn't open the file. Check it and try
@@ -2694,7 +2840,22 @@ The rules, each of which holds for version 1:
         choice (step 6 and rule 11). `candidates` holds the head's candidates, and `chain_reached` is as at the
         `lost-device` wait. "Your devices changed since you chose. Choose again.", with the choice of the
         `lost-device` wait over those candidates, and the app runs with the new choice in place of the old.
-    15. `other`: any other stop. "Something went wrong, and nothing more changed. Try again."
+    15. `lost-read-key`: the head holds a read key of a device that the choice marked lost, under a label that no admin key
+        of the choice has, so the drops can't remove it (step 8). A thief's admin key under the lost device's label is
+        such a head. The run signs nothing, and a rerun stops there until the head changes. Its way on, `tilism key revoke
+        LABEL`, needs another device of the account that can sign. "Your lost device's read key is still on your
+        account, and this app can't remove it here. To go on, remove the device in the Terminal of another device of
+        your account: `tilism key revoke LABEL`, with the lost device's label for LABEL, which removes the admin key
+        that the head gives that label and the read key of that device. This needs another device of your account that
+        can sign. Then run this again."
+    16. `state-in-use`: a run with `--fresh-state` whose state directory holds a state that it does not retire, which is
+        a state of another account or a state of this account whose device's keys the head of step 4 still holds, at
+        either read of the state directory and with the state directory left as it was (the paragraphs of the fresh
+        state above). "This Mac is still set up for an account
+        that uses it, so nothing changed. To set it up again, first remove this Mac from your account: on your other
+        device, open your devices and choose Remove… on this Mac's row. Then try again here. If this Mac is set up for a
+        different account, take it off in Terminal with `tilism mode remove owner` first."
+    17. `other`: any other stop. "Something went wrong, and nothing more changed. Try again."
 
     A resend of the drops beside a recorded recovery publish (`tilism`'s steps 1 and 3 in spec/signer.md's
     "`sign-recovery-publish`") that the coordinator refuses is `helper-forget` when the helper signed that publish by
@@ -2761,15 +2922,16 @@ The rules, each of which holds for version 1:
     description by the paragraph" says, which is drops that carry nothing whose full description would pass that
     paragraph's size of 16,777,216 bytes (step 8), and then `regains` and `loses_again` are `[]`, because the short
     lines count what they would list. Drops that keep a carry are described in full, as step 8 says. The size is the
-    spec's, and this document has no bound of its own. Its `lines` stay within 16,777,216 bytes, `keys` and
-    `kept_break_glass` within the policy decoder's limits, and `carried` within the carry, which step 8 keeps below
-    256 MiB, so a reader's cap can be below the largest document. A reader's cap holds at least the largest document
-    whose drops carry nothing, which is 16,777,216 bytes of `lines`, `regains` and `loses_again` of the entries that
-    those lines headline, and every other list at the policy decoder's limits. A reader that can't hold a document of
-    the `drops` wait whose `carried` is not `[]` says that these drops are too large to show on this device and offers
-    "Turn them all back on", which is `--drop-carry` in place of any `--confirm-drops`. Its drops carry nothing, so
-    `carried` is `[]`, the lines are short past 16,777,216 bytes, and the document fits that cap, so the way on ends
-    there.
+    spec's. The whole document is at most 67,108,864 bytes (64 MiB) as `tilism` writes it, which is the apps' reader
+    cap, in 3 shares of its encoded bytes. `lines` take at most 53,477,378, 3 times the 17,825,792 bytes of their file
+    (the 16,777,216 of the description and the 1,048,576 of the drop's own lines beside it) and their brackets, because
+    each line of printable ASCII is at most 3 times its bytes and LF encoded. The keys that rule 13 adds to `drops`,
+    `devices` to `short`, take at most 10,485,758. The rest of the document takes at most 2,097,152, which the policy
+    decoder's limits and the carry's records in `records` bound, and that leaves 1,048,576 bytes spare. The policy's
+    lists of rule 13 are under 1 MiB at the decoder's limits, but `carried`, `regains` and `loses_again` list every
+    server of each `who`, so a lost key that floods its records can take them past any share. When they would pass
+    it, `short` is true and all 3 are `[]`, the lines say what they would list, and the drops are recorded, so the
+    flood can't stall the recovery (step 8).
 15. `cut_refused` are the admin keys and break-glass keys whose cut record the coordinator refused (step 8, and the cut
     gate in spec/signer.md, "`sign-recovery-publish`", `tilism`'s step 3), each `{"field", "label", "fingerprint"}` as
     in `drops.keys`, in the order of the drops' cut records, which is the head's order. It is `[]` at every wait but
@@ -2799,6 +2961,12 @@ The rules, each of which holds for version 1:
     dismiss devices LABEL` records one, because the chain doesn't say which devices the owner marked lost (that
     section, rule 15). The app shows the done screen's "Set up N things again…" from it, and reads `status --json`
     for the whole list, servers included, as soon as the recovery is done.
+17. `retired` is null unless the exit is 0 and this recovery's swap retired a state directory (the paragraphs of the
+    fresh state), and then it is `{"dir": D, "since": T}`, which are the `dir` and `since` of that directory's item in
+    `status --json`'s `retired` (that section, rule 16). The state records D at step 5, so a rerun of the done
+    recovery prints it again, and it is null again once D no longer exists, as after `tilism state remove-retired D`.
+    It carries no `removable`, because the head of step 4 lacked the retired state's keys, and the app reads `status
+    --json` before it offers the removal.
 
 ## `tilism init --device-token-file FILE --confirm-tenant T --confirm-url U --confirm-pin P [--signer-cmd CMD --read-signer-cmd CMD2 --pub FILE] --json [--wait-s N]`
 

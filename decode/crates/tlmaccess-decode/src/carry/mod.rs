@@ -7,6 +7,7 @@
 //! the projection of a policy lets each role revoke and what a retire costs by it. [`plan()`] decides what the change
 //! lists and carries, and [`check()`] holds a request's record pairs to that plan.
 
+mod agents;
 mod change;
 mod check;
 mod class;

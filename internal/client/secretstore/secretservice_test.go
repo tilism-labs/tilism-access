@@ -250,6 +250,24 @@ func TestSecretServiceSealRefusesAKeyThatHasAnItem(t *testing.T) {
 	}
 }
 
+func TestSecretServiceForgetDeletesOnlyTheItemsOfItsKey(t *testing.T) {
+	f := newFakeAPI()
+	gone, kept := newKey(t), newKey(t)
+	f.add(attributes(fingerprintOf(t, gone)), []byte("unlocked"), false)
+	f.add(attributes(fingerprintOf(t, gone)), []byte("locked"), true)
+	f.add(attributes(fingerprintOf(t, kept)), []byte("another key's"), false)
+	pub, err := publicKeyOf(gone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.service().Forget(t.Context(), pub); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.only(t).attrs["id"]; got != fingerprintOf(t, kept) {
+		t.Errorf("the item left is of %s, want the other key's %s", got, fingerprintOf(t, kept))
+	}
+}
+
 func TestSecretServiceGivesUpOnAPromptThatNeverCompletes(t *testing.T) {
 	f := newFakeAPI()
 	k := sealedLong()

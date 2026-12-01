@@ -33,6 +33,14 @@ type Store interface {
 	Open(ctx context.Context, sealed []byte) ([]byte, error)
 }
 
+// Forgetter is a [Store] that keeps an item of its own for each key that it seals, apart from the blob, so that removing the item
+// leaves no blob of the key that opens.
+type Forgetter interface {
+	Store
+	// Forget removes every item of the key pub, locked or not. A key that has none is no error.
+	Forget(ctx context.Context, pub ssh.PublicKey) error
+}
+
 type Finder interface {
 	// Detect returns the first store that is there and that seals and opens a throwaway key. A store that is absent is
 	// passed over, and a store that is there and fails is an error naming it. With no store it is [ErrNoStore].

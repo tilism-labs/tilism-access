@@ -12,7 +12,7 @@
 
 use std::collections::BTreeSet;
 
-use super::carried::Carried;
+use super::carried::{Carried, NO_RECORDS};
 use super::login::Login;
 use super::move_publish::Moved;
 use super::pair::{Checked, own_seal_key};
@@ -243,10 +243,10 @@ fn records(parts: &Parts<'_>) -> Vec<Text> {
     let drops = parts
         .baseline
         .is_some_and(|baseline| !dropped_signing_keys(baseline, parts.policy()).is_empty());
-    let sentence = Text::fixed(
-        "This drops a key that signs records and carries none of its records, so its revocations, if it signed any, can stop reaching servers enrolled after this change and stop acting on admin access and in their retires.",
-    );
-    drops.then_some(sentence).into_iter().collect()
+    drops
+        .then_some(Text::fixed(NO_RECORDS))
+        .into_iter()
+        .collect()
 }
 
 /// The policy's change, then `keys`, the sentences that name its keys, then what each bundle changes against its base.

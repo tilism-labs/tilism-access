@@ -11,7 +11,7 @@ import (
 // resends is what 1 run of the app's recovery has already sent again, so that it sends each recorded publish and each grants
 // document at most once. Both maps are keyed by hash, because the drops and the recovery publish each carry 1 grants document
 // for every server.
-type resends struct{ publishHashes, answeredGrantHashes map[string]bool } //nolint:unused // the resends, which no step takes yet
+type resends struct{ publishHashes, answeredGrantHashes map[string]bool } //nolint:unused // answeredGrantHashes, which no step takes yet
 
 // afterFollow is the 1 function that every run of the app's recovery takes after it follows the head. It sends nothing and
 // writes nothing, so sent is not read and s is read for the account alone.

@@ -353,7 +353,7 @@ The forked head is the relay that a code with 2 head slots, 1 for each side, wou
 
 **Typed input.** Against the code `65E6H7P0`, the inputs `65E6H7P0` [vector: pairing/read-accept-bare], `65e6-h7p0` [vector: pairing/read-accept-lower-case-with-hyphen] and `65E6-H7P0` [vector: pairing/read-accept-hyphen] match, and so does ` 65E6-H7P0` with a leading space, which step 2 drops. [vector: pairing/read-accept-leading-space] `65E6-H7P0` followed by a non-breaking space U+00A0, the bytes `c2 a0`, is a typo by step 1, because step 2 drops only the ASCII space and tab. [vector: pairing/read-refuse-no-break-space] `65E6H7P` [vector: pairing/read-refuse-too-short], `65E6H7P00` [vector: pairing/read-refuse-too-long], `65E-6H7P0` [vector: pairing/read-refuse-hyphen-in-the-wrong-place], `65E6 H7P0` [vector: pairing/read-refuse-space-inside], `65E6–H7P0` with an en dash [vector: pairing/read-refuse-en-dash], and `65E6H7PO` with the letter O [vector: pairing/read-refuse-letter-o] are typos. `65E6-H7P1` is well formed and differs. [vector: pairing/read-accept-code-that-differs]
 
-A runner for these cases is pkg/agentdoc's corpus test, and the decoder's in Rust.
+A runner for these cases is the reference implementation's corpus test, and the decoder's in Rust.
 
 ## Evolving the construction
 

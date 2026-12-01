@@ -82,6 +82,31 @@ impl Doc {
             .collect()
     }
 
+    /// The key of every key field, which are the fields of rule 2 of "Rules a document satisfies on its own"
+    /// (policydoc.md) that the rules hold to it, in that rule's order.
+    pub fn keys(&self) -> impl Iterator<Item = &KeyLine> {
+        let single = [
+            self.routine_ca.as_ref(),
+            self.ca_host.as_ref().map(|host| &host.relay_key),
+            self.narrowing_key.as_ref(),
+        ];
+        let agents = self.agents.members().map(|(_, agent)| &agent.key);
+        let delegations = self
+            .delegations
+            .members()
+            .flat_map(|(_, delegation)| &delegation.keys);
+        self.admin_keys
+            .iter()
+            .map(|admin| &admin.key)
+            .chain(self.read_keys.iter().map(|read| &read.key))
+            .chain(single.into_iter().flatten())
+            .chain(&self.sync_keys)
+            .chain(&self.break_glass)
+            .chain(&self.revoked_host_keys)
+            .chain(agents)
+            .chain(delegations)
+    }
+
     /// The recovery keys, which are the admin keys of kind `recovery` (policydoc.md, "Recovery keys").
     pub(crate) fn recovery_keys(&self) -> impl Iterator<Item = &KeyLine> {
         self.admin_keys

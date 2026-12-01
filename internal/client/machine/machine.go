@@ -79,12 +79,14 @@ type DeviceJoinFlags struct {
 
 func (f DeviceJoinFlags) Terminal() bool { return f.File == "" }
 
-// RecoverAppFlags are the flags that only the app's form of `init --recover` takes, which answer its waits. DropCarry
-// never comes with ConfirmDrops.
+// RecoverAppFlags are the flags that only the app's form of `init --recover` takes. FreshState recovers into a new state
+// directory that the run then puts in place of the one that holds another owner's state, and DropCarry never comes with
+// ConfirmDrops.
 type RecoverAppFlags struct {
 	Lost         []string
 	ConfirmDrops string
 	DropCarry    bool
+	FreshState   bool
 }
 
 // Machine is what the mode commands work on. A command copies the Machine that New returns and fills in its own fields.

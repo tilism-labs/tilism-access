@@ -67,7 +67,7 @@ use crate::revocation::{
     Entry, Headlines, HeldRole, RETIRE_LEAD, Reach, Record, Scope, Shape, named_entry,
     retire_sentence, who_and_what,
 };
-use crate::show::{counted, grouped, joined, number};
+use crate::show::{counted, grouped, joined, list, number};
 use crate::text::{Text, escape};
 
 /// The seconds of grace after an entry's `not_after` while it still counts (revocation.md, "Expiry and the clock").
@@ -78,6 +78,8 @@ const FLOOR: usize = 16 << 20;
 /// The entries of the coordinator's owner room of 1 server (revocation.md, "What is stored"). Go's describer reads the same
 /// number from pkg/bundle's caps, and its `TestTheDecodersOwnerRoomIsBundles` holds this one to it.
 const OWNER_ROOM: usize = 1_200;
+/// What the change says when the policy drops a key that signs records and the request carries none of its records.
+pub(super) const NO_RECORDS: &str = "This drops a key that signs records and carries none of its records, so its revocations, if it signed any, can stop reaching servers enrolled after this change and stop acting on admin access and in their retires.";
 
 /// The texts that the dropped keys' records add to the publish's description.
 pub(crate) struct Carried {
@@ -88,12 +90,14 @@ pub(crate) struct Carried {
     pub(super) details: Vec<Detail>,
 }
 
-/// What the describer reads: the carry's input and the plan that `carry::checked` held the pairs to, the pairs, the
-/// context's clock, and the bytes of the request's chunks after the pair.
+/// What the describer reads: the carry's input and the plan that `carry::checked` held the pairs to, the pairs that carry
+/// the plan's items, the names of the agents that the pair of check 5 ends, the context's clock, and the bytes of the
+/// request's chunks after the pair.
 pub(super) struct Request<'r, 'a> {
     pub(super) input: &'r CarryInput<'a>,
     pub(super) plan: &'r [DroppedRecord<'a>],
     pub(super) pairs: &'r [Record],
+    pub(super) agents: &'r [&'a str],
     pub(super) now: i64,
     pub(super) bytes: Bytes,
 }
@@ -190,6 +194,9 @@ fn judged_reach<'s, 'a>(record: &'s DroppedRecord<'a>, named: &'s [&'a str]) -> 
 /// Describes the listed records of `request`.
 pub(super) fn describe(request: &Request<'_, '_>) -> Carried {
     let describer = Describer::new(request);
+    if request.input.records.is_empty() {
+        return describer.without_records();
+    }
     let records = describer.in_request_order();
     let endings = describer.endings();
     let mut headlines = Vec::new();
@@ -731,7 +738,8 @@ impl<'r, 'a> Describer<'r, 'a> {
     }
 
     /// "It keeps N revocations of <key>, M lapse." with 1 clause for each dropped key that signed a listed record, by
-    /// the first dropped key that signed each.
+    /// the first dropped key that signed each, and "and ends the certificates of the removed keys of N agents (<names>)"
+    /// after them when the request holds the pair of the agents whose keys the change removes.
     fn count_sentence(&self, counts: &[(usize, usize)]) -> Option<Text> {
         let dropped = &self.request.input.change.dropped;
         let clauses = dropped
@@ -751,13 +759,39 @@ impl<'r, 'a> Describer<'r, 'a> {
                 ])
             })
             .collect();
-        (!clauses.is_empty()).then(|| {
+        let keeps = (!clauses.is_empty()).then(|| joined("; it ", clauses));
+        let body = match (keeps, self.ends_agents()) {
+            (Some(keeps), Some(ends)) => Text::join([keeps, Text::fixed(" and "), ends]),
+            (Some(only), None) | (None, Some(only)) => only,
+            (None, None) => return None,
+        };
+        Some(Text::join([Text::fixed("It "), body, Text::fixed(".")]))
+    }
+
+    /// "ends the certificates of the removed keys of N agents (<names>)", for the agents whose keys the pair of check 5
+    /// ends, or `None` when the request holds no such pair. The names are the owner's own words for the agents, so each
+    /// is escaped.
+    fn ends_agents(&self) -> Option<Text> {
+        let agents = self.request.agents;
+        (!agents.is_empty()).then(|| {
             Text::join([
-                Text::fixed("It "),
-                joined("; it ", clauses),
-                Text::fixed("."),
+                Text::fixed("ends the certificates of the removed keys of "),
+                counted(agents.len(), "agent", "agents"),
+                Text::fixed(" ("),
+                list(agents.iter().copied()),
+                Text::fixed(")"),
             ])
         })
+    }
+
+    /// The description of a request that carries none of the dropped keys' records, whose only pair is then the pair of
+    /// the agents' removed keys: what the change says when it carries none, and the agents that the pair ends.
+    fn without_records(&self) -> Carried {
+        Carried {
+            headlines: self.count_sentence(&[]).into_iter().collect(),
+            change: vec![Text::fixed(NO_RECORDS)],
+            details: Vec::new(),
+        }
     }
 
     /// The description of a change that carries nothing, when the full one passes the floor, in revocation.md's order:

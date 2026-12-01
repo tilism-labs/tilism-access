@@ -10,7 +10,6 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/publish"
-	"github.com/tilism-labs/tilism-access/internal/names"
 )
 
 // The handlers of agent revoke and cert revoke are adapters and give a wrong command line the exit code 2.
@@ -30,15 +29,15 @@ func agentRevokeHandler(ctx context.Context, c *Call) error {
 	return lookAfterRecord(err, "the agent "+quoted, "tilism agent revoke "+quoted+" again, which posts the record again and publishes")
 }
 
-// keyRevokeHandler refuses a LABEL that lacks the grammar of a key's name ([names.ValidAccount]) with exit 2 before any
-// state is read. A failure after its record is posted is exit 3, through [lookAfterRecord].
-func keyRevokeHandler(ctx context.Context, c *Call) error {
+// terminalKeyRevoke refuses a LABEL that lacks the grammar of a key's name ([checkKeyLabel]) with exit 2 before any state is
+// read. A failure after its record is posted is exit 3, through [lookAfterRecord].
+func terminalKeyRevoke(ctx context.Context, c *Call) error {
 	if len(c.Args) != 1 {
 		return &ExitError{ExitUsage, errors.New("key revoke takes 1 admin key label. Run tilism help key revoke for its form")}
 	}
 	label := c.Args[0]
-	if !names.ValidAccount(label) {
-		return &ExitError{ExitUsage, fmt.Errorf("an admin key's label starts with a lower-case letter or _ and has up to 32 letters, digits, - and _, and %s is not one. Run tilism help key revoke for its form", canon.Quote([]byte(label)))}
+	if err := checkKeyLabel(label); err != nil {
+		return &ExitError{ExitUsage, fmt.Errorf("%w. Run tilism help key revoke for its form", err)}
 	}
 	err := publish.Publisher{Admin: c.adminFor(), Life: publish.DefaultLife}.RevokeKey(ctx, label)
 	return lookAfterRecord(err, "the key "+canon.Quote([]byte(label)), keyRevokeNext(label, err))

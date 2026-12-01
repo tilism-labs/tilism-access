@@ -2,6 +2,7 @@ package policydoc
 
 import (
 	"iter"
+	"slices"
 	"time"
 
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
@@ -55,10 +56,35 @@ func RetirementsFrom(d Doc, server string, recs iter.Seq2[bundle.Stored, error])
 }
 
 // CarryFor is what the carry reads of the change from head to next: the tenant, the keys that the change drops
-// ([DroppedSigningKeys]), and the projection of each policy that [CheckPolicyRecord] judges records with, which also holds
-// its admin_threshold.
+// ([DroppedSigningKeys]), the projection of each policy that [CheckPolicyRecord] judges records with, which also holds its
+// admin_threshold, and the keys of every key field of next.
 func CarryFor(head, next Doc) bundle.CarryChange {
-	return bundle.CarryChange{Tenant: head.Tenant, Dropped: DroppedSigningKeys(head, next), HeadKeys: roleKeys(head), NextKeys: roleKeys(next)}
+	return bundle.CarryChange{
+		Tenant: head.Tenant, Dropped: DroppedSigningKeys(head, next), HeadKeys: roleKeys(head), NextKeys: roleKeys(next),
+		PolicyKeys: lineKeys(keyFieldLines(next)),
+	}
+}
+
+// keyFieldLines are the lines of every key field of d, in the order that [checker.keys] holds them to.
+func keyFieldLines(d Doc) []string {
+	lines := slices.Concat(adminLines(d), readLines(d))
+	for _, line := range []string{d.RoutineCA, d.CAHost.RelayKey, d.NarrowingKey} {
+		if line != "" {
+			lines = append(lines, line)
+		}
+	}
+	for _, field := range []List[string]{d.SyncKeys, d.BreakGlass, d.RevokedHostKeys} {
+		for _, line := range field.All() {
+			lines = append(lines, line)
+		}
+	}
+	for a := range d.Agents.All() {
+		lines = append(lines, a.Value.Key)
+	}
+	for del := range d.Delegations.All() {
+		lines = append(lines, delegateLines(del.Value)...)
+	}
+	return lines
 }
 
 func droppedFrom(role string, head, next []string) []bundle.DroppedKey {

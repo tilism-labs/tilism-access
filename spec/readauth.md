@@ -4,7 +4,7 @@ A read token and a call token are the signed credentials that a call to the coor
 
 This file is the reference for building a second implementation that makes and checks these tokens. It says how a token travels, what its document holds and how that is limited, which checks a verifier makes and in what order, which signature namespace each kind uses, and the rules for replay. It does not say which keys may call which procedure. Each service's section of proto.md gives the key set its verifier accepts.
 
-A token is canonical JSON as canonical-form.md defines it, followed by a detached SSHSIG signature as sshsig.md defines it. This file does not restate either format. The Go package `pkg/readauth` is the reference implementation, and its tests cover most statements below. A note says where they do not. A verifier of tokens never appears in the decoders that the corpus under `testvectors/` exercises, and the corpus holds no token, so every statement here that holds a requirement word ends with a note that no vector exists and says why, in the form README.md describes.
+A token is canonical JSON as canonical-form.md defines it, followed by a detached SSHSIG signature as sshsig.md defines it. This file does not restate either format. The reference implementation's tests cover most statements below. A note says where they do not. A verifier of tokens never appears in the decoders that the corpus under `testvectors/` exercises, and the corpus holds no token, so every statement here that holds a requirement word ends with a note that no vector exists and says why, in the form README.md describes.
 
 ## Terms
 

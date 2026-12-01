@@ -86,6 +86,17 @@ func (s secretService) Open(ctx context.Context, sealed []byte) ([]byte, error) 
 	return s.open(ctx, api, sealed)
 }
 
+var _ Forgetter = secretService{}
+
+func (s secretService) Forget(ctx context.Context, pub ssh.PublicKey) error {
+	api, err := s.connect(ctx)
+	if err != nil {
+		return err
+	}
+	defer api.Close()
+	return s.forget(ctx, api, ssh.FingerprintSHA256(pub))
+}
+
 // probe seals and opens a throwaway key over 1 session and deletes its item, so that a run leaves nothing in the keyring.
 func (s secretService) probe(ctx context.Context) error {
 	api, err := s.connect(ctx)
@@ -219,11 +230,11 @@ func (s secretService) forget(ctx context.Context, api secretAPI, fingerprint st
 	}
 	for _, item := range slices.Concat(unlocked, locked) {
 		prompt, err := api.Delete(ctx, item)
-		if err != nil {
-			return fmt.Errorf("deleting the throwaway item: %w", err)
+		if err == nil {
+			err = s.complete(ctx, api, prompt)
 		}
-		if err := s.complete(ctx, api, prompt); err != nil {
-			return fmt.Errorf("deleting the throwaway item: %w", err)
+		if err != nil {
+			return fmt.Errorf("deleting the keyring's item of the key %s: %w", fingerprint, err)
 		}
 	}
 	return nil

@@ -12,7 +12,7 @@ import (
 func Commands() Table {
 	const both = Owner | Agent
 	return Table{
-		inCall(raw(bind(stub("init", Shared, "[--token | --token-file FILE | (--token | --token-file FILE) --signer-cmd CMD --pub FILE, with a device token | --recover --key FILE --confirm-tenant T --confirm-url U --confirm-pin P | --recover --key FILE --signer-cmd CMD --read-signer-cmd CMD2 --label LABEL --pub FILE --confirm-tenant T --confirm-url U --confirm-pin P [--lost LABEL] [--confirm-drops HASH | --drop-carry] --json | owner|agent|server | owner --signer-cmd CMD --read-signer-cmd CMD2 --label LABEL --pub FILE --recovery-pub FILE --recovery-pub FILE [--replace-recovery-keys] [--json] | owner --signer-cmd CMD --read-signer-cmd CMD2 --label LABEL --pub FILE --drop-account [--json] | owner --token-file FILE --confirm-tenant T --confirm-url U --confirm-pin P [--json] | --device-token-file FILE --confirm-tenant T --confirm-url U --confirm-pin P --signer-cmd CMD --read-signer-cmd CMD2 --pub FILE --json [--wait-s N] | owner --label LABEL [--json], in a call from the app | --device-token-file FILE --confirm-tenant T --confirm-url U --confirm-pin P --json [--wait-s N], in a call from the app]", "set up this machine; asks what it does if none is given"), initHandler), RawGrammar)),
+		inCall(raw(bind(stub("init", Shared, "[--token | --token-file FILE | (--token | --token-file FILE) --signer-cmd CMD --pub FILE, with a device token | --recover --key FILE --confirm-tenant T --confirm-url U --confirm-pin P | --recover --key FILE --signer-cmd CMD --read-signer-cmd CMD2 --label LABEL --pub FILE --confirm-tenant T --confirm-url U --confirm-pin P [--lost LABEL] [--confirm-drops HASH | --drop-carry] [--fresh-state] --json | owner|agent|server | owner --signer-cmd CMD --read-signer-cmd CMD2 --label LABEL --pub FILE --recovery-pub FILE --recovery-pub FILE [--replace-recovery-keys] [--json] | owner --signer-cmd CMD --read-signer-cmd CMD2 --label LABEL --pub FILE --drop-account [--json] | owner --token-file FILE --confirm-tenant T --confirm-url U --confirm-pin P [--json] | --device-token-file FILE --confirm-tenant T --confirm-url U --confirm-pin P --signer-cmd CMD --read-signer-cmd CMD2 --pub FILE --json [--wait-s N] | owner --label LABEL [--json], in a call from the app | --device-token-file FILE --confirm-tenant T --confirm-url U --confirm-pin P --json [--wait-s N], in a call from the app]", "set up this machine; asks what it does if none is given"), initHandler), RawGrammar)),
 		bind(stub("mode", Shared, "", "show this machine's modes"), modeHandler),
 		bind(stub("mode add", Shared, "MODE", "add a mode to this machine and run its setup"), modeAddHandler),
 		bind(stub("mode remove", Shared, "MODE", "remove a mode from this machine, leaving its files in place"), modeRemoveHandler),
@@ -108,8 +108,9 @@ func Commands() Table {
 		bind(stub("key check", Owner, "[LABEL]", "check that an admin key still signs, and when it last did"), keyCheckHandler),
 		bind(stub("key unlock", Owner, "", "unlock this device's read key, which sits under a passphrase when the device has no keyring"), keyUnlockHandler),
 		bind(stub("key require", Owner, "N", "set how many of your keys a key change needs (two-key protection), from your next publish"), keyRequireHandler),
-		{Name: "key revoke", Sets: Owner, Args: "LABEL", Summary: "revoke an admin key and its device's read key, and publish the policy without them",
-			Example: "tilism key revoke laptop", Handler: keyRevokeHandler},
+		{Name: "key revoke", Sets: Owner, Args: "LABEL", Summary: "revoke an admin key and its device's read key, and publish the policy without them, or with --json for the app, whose LABEL is optional, the removal of a lost device in steps that each end at a document",
+			Flags: keyRevokeFlags, Output: "key revoke --json (cmd/tilism/JSON.md)",
+			Example: "tilism key revoke laptop", InCall: true, Handler: keyRevokeHandler},
 		stub("role move", Owner, "ROLE...|--all", "move roles between servers by editing policy.yaml"),
 		stub("change list", Owner, "", "list the changes"),
 		stub("change show", Owner, "", "show one change, decoded"),

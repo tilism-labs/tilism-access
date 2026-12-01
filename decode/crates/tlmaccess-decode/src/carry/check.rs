@@ -1,10 +1,11 @@
-//! Checks 1, 3 and 4 of signer.md, "The dropped keys' records": the port of `pkg/bundle`'s `CheckCarry`
+//! Checks 1, 3, 4 and 5 of signer.md, "The dropped keys' records": the port of `pkg/bundle`'s `CheckCarry`
 //! (carrycheck.go).
 
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use super::agents::check_agents;
 use super::plan::{check_bounds, in_id_order};
 use super::{CarryChange, CarryFault, CarryInput, DroppedRecord, Held, Servers, Verdict, plan};
 use crate::names::RevocationScope;
@@ -16,7 +17,9 @@ use crate::{KeyLine, KeyType};
 /// names, both thresholds are 1 when there is a pair, and each pair is an owner record of the tenant
 /// with `add` or `retire` and not both, whose every entry and retire a listed record carries on the pair's
 /// scope. A tenant pair takes only an item of a tenant record that is carried at tenant scope, and a server pair an
-/// item carried on that server (revocation.md, "What the owner's tool does", step 5). No pairs is a pass.
+/// item carried on that server (revocation.md, "What the owner's tool does", step 5). The last pair may instead be the
+/// pair of the agents' removed keys, which it is only when it fails that rule and passes check 5. No pairs is a
+/// pass.
 ///
 /// # Errors
 ///
@@ -28,7 +31,17 @@ pub fn check(input: &CarryInput<'_>, pairs: &[Record]) -> Result<(), CarryFault>
     checked(input, pairs).map(drop)
 }
 
-/// [`check()`], which gives the plan that it held the pairs to, so that a caller that describes the plan reads it once.
+/// What [`checked`] held the pairs to.
+pub(crate) struct Checked<'a> {
+    /// The listed records.
+    pub(crate) plan: Vec<DroppedRecord<'a>>,
+    /// The names of the agents that the last pair ends, in name order, when that pair is the pair of check 5 and not a
+    /// pair that the plan carries.
+    pub(crate) agents: Option<Vec<&'a str>>,
+}
+
+/// [`check()`], which gives the plan that it held the pairs to and the agents of the last pair, so that a caller that
+/// describes them reads each once.
 ///
 /// # Errors
 ///
@@ -36,7 +49,7 @@ pub fn check(input: &CarryInput<'_>, pairs: &[Record]) -> Result<(), CarryFault>
 pub(crate) fn checked<'a>(
     input: &CarryInput<'a>,
     pairs: &[Record],
-) -> Result<Vec<DroppedRecord<'a>>, CarryFault> {
+) -> Result<Checked<'a>, CarryFault> {
     check_bounds(input.servers.len(), pairs.len())?;
     input.limits()?;
     bound(&input.change, input.records)?;
@@ -69,11 +82,22 @@ pub(crate) fn checked<'a>(
         ));
     }
     let tenant = input.change.tenant;
-    pairs
+    let (earlier, last) = match pairs.split_last() {
+        Some((last, earlier)) => (earlier, Some(last)),
+        None => (pairs, None),
+    };
+    earlier
         .iter()
         .try_for_each(|pair| check_pair(&carried, tenant, pair))?;
+    let agents = last
+        .map(|pair| check_last(&carried, input, pair))
+        .transpose()?
+        .flatten();
     drop(carried);
-    Ok(listed)
+    Ok(Checked {
+        plan: listed,
+        agents,
+    })
 }
 
 /// Refuses `records` that check 3 refuses whatever their plan says, before the plan and without it: what the plan
@@ -204,26 +228,46 @@ impl<'a> Reach<'a> {
 
 const ADD_AND_RETIRE: &str = "a record pair with add and retire, which a carry never packs";
 
+/// Refuses a pair that is no owner record of `tenant`, which every pair that check 4 or check 5 passes is.
+pub(super) fn owned_by(tenant: &str, pair: &Record) -> Result<(), CarryFault> {
+    if pair.tenant != tenant {
+        Err(CarryFault::Scope("a record pair of another tenant"))
+    } else if pair.role != Role::Owner {
+        Err(CarryFault::Invalid("a record pair that is not the owner's"))
+    } else {
+        Ok(())
+    }
+}
+
+/// Holds the last pair to check 4 or, when that refuses it, to check 5 (signer.md, "The dropped keys' records"). It
+/// gives the names of the agents that the pair ends when it is the pair of check 5 and `None` when check 4 passes it,
+/// and it is refused for check 4's fault when it fails both, which is the fault that every other pair gets.
+fn check_last<'a>(
+    carried: &HashMap<Target, Holders>,
+    input: &CarryInput<'a>,
+    pair: &Record,
+) -> Result<Option<Vec<&'a str>>, CarryFault> {
+    match check_pair(carried, input.change.tenant, pair) {
+        Ok(()) => Ok(None),
+        Err(fault) => check_agents(input, pair).map(Some).map_err(|_| fault),
+    }
+}
+
 /// Holds 1 pair to checks 3 and 4. A retire of a target that the request lacks is never carried, so `fits` refuses it.
 fn check_pair(
     carried: &HashMap<Target, Holders>,
     tenant: &str,
     pair: &Record,
 ) -> Result<(), CarryFault> {
-    let fault = if pair.tenant != tenant {
-        CarryFault::Scope("a record pair of another tenant")
-    } else if pair.role != Role::Owner {
-        CarryFault::Invalid("a record pair that is not the owner's")
-    } else if let Some(unsigned) = pair.unsigned() {
-        CarryFault::Invalid(match unsigned {
+    owned_by(tenant, pair)?;
+    if let Some(unsigned) = pair.unsigned() {
+        return Err(CarryFault::Invalid(match unsigned {
             Unsigned::AddWithRetire => ADD_AND_RETIRE,
-        })
-    } else {
-        let entries = pair.add.iter().map(|entry| Target::of(&entry.shape));
-        let mut items = entries.chain(pair.retire.iter().map(|id| Target::Retire(id)));
-        return items.try_for_each(|target| fits(carried.get(&target), &pair.scope));
-    };
-    Err(fault)
+        }));
+    }
+    let entries = pair.add.iter().map(|entry| Target::of(&entry.shape));
+    let mut items = entries.chain(pair.retire.iter().map(|id| Target::Retire(id)));
+    items.try_for_each(|target| fits(carried.get(&target), &pair.scope))
 }
 
 /// Refuses an entry or a retire that none of its listed holders carries on `scope`: a tenant pair needs a tenant

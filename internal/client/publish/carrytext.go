@@ -67,6 +67,7 @@ type carryText struct {
 	// after the policy's own lines, so that the policy's difference does not scroll away behind a listing that grows with the
 	// records.
 	listing []string
+	short   bool
 }
 
 // description is a description of the change in parts. Its size counts the headline and record lines in UTF-8 with 1 LF
@@ -122,7 +123,7 @@ func (c *carry) text(head policydoc.Doc) (carryText, error) {
 	if err != nil {
 		return carryText{}, err
 	}
-	full := description{headlines: slices.Concat(h.lines(len(h.headlines) > maxHeadlines), retires), kept: keptCount(head, c.change, c.plan, signers, keep), notes: c.notes(pairs)}
+	full := description{headlines: slices.Concat(h.lines(len(h.headlines) > maxHeadlines), retires), kept: keptCount(head, c.change, c.plan, signers, keep, nil), notes: c.notes(pairs)}
 	if c.size(pairs) > signer.MaxAfterPair {
 		full.floor = floodHeadline
 	}
@@ -132,7 +133,9 @@ func (c *carry) text(head policydoc.Doc) (carryText, error) {
 	if len(pairs) > 0 || full.size() <= c.mostLines() {
 		return full.text(), nil
 	}
-	return c.short(h, retires, full, keep).text(), nil
+	text := c.short(h, retires, full, keep).text()
+	text.short = true
+	return text, nil
 }
 
 func (c *carry) mostLines() int { return cmp.Or(c.maxLines, keys.MaxLinesBytes) }
@@ -296,10 +299,10 @@ func readPairs(raw [][]byte) ([]bundle.Revocation, error) {
 	return revs, nil
 }
 
-// keptCount is the sentence that counts what the owner's records keep and what lapses, as in "It keeps 412 revocations of laptop,
-// 3 lapse." An item that gives access back lapses even where the owner's records keep it elsewhere, so that the count never says
-// less than the headlines.
-func keptCount(head policydoc.Doc, change bundle.CarryChange, plan bundle.Plan, signers map[string][]ssh.PublicKey, keep itemKeep) string {
+// keptCount is the sentence that counts what the owner's records keep of each dropped key's records and what lapses, as in "It
+// keeps 412 revocations of laptop, 3 lapse." An item that gives access back anywhere lapses even where it is kept elsewhere, so
+// the count never says less than the headlines.
+func keptCount(head policydoc.Doc, change bundle.CarryChange, plan bundle.Plan, signers map[string][]ssh.PublicKey, keep itemKeep, agents []string) string {
 	kept, lapsing := make([]int, len(change.Dropped)), make([]int, len(change.Dropped))
 	for _, rec := range plan.Records {
 		at := slices.IndexFunc(change.Dropped, func(d bundle.DroppedKey) bool {
@@ -335,10 +338,22 @@ func keptCount(head policydoc.Doc, change bundle.CarryChange, plan bundle.Plan, 
 			clauses = append(clauses, "keeps "+revocationCount(kept[i])+" of "+droppedName(head, d)+", "+strconv.Itoa(lapsing[i])+lapseVerb(lapsing[i]))
 		}
 	}
-	if len(clauses) == 0 {
+	body := strings.Join(clauses, "; it ")
+	if len(agents) > 0 {
+		noun := "agents"
+		if len(agents) == 1 {
+			noun = "agent"
+		}
+		ends := "ends the certificates of the removed keys of " + strconv.Itoa(len(agents)) + " " + noun + " (" + strings.Join(agents, ", ") + ")"
+		if body != "" {
+			body += " and "
+		}
+		body += ends
+	}
+	if body == "" {
 		return ""
 	}
-	return "It " + strings.Join(clauses, "; it ") + "."
+	return "It " + body + "."
 }
 
 func lapseVerb(n int) string {

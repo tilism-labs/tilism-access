@@ -258,8 +258,8 @@ func short(count int, format string, args ...any) error {
 // FIDO twin of an admin key never reaches Check.
 func NamespaceKeys(head Doc) []ssh.PublicKey { return lineKeys(adminLines(head)) }
 
-// lineKeys are the keys of the admin key lines, in their order. A line that is not 1 key, which only a hand-built Doc
-// has, is left out.
+// lineKeys are the keys of key lines of a document, in their order. A line that is not 1 key, which only a hand-built
+// Doc has, is left out.
 func lineKeys(lines []string) []ssh.PublicKey {
 	var keys []ssh.PublicKey
 	for _, line := range lines {

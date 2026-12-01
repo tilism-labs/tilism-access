@@ -69,8 +69,8 @@ func TestLoadReadsOneJSONValueAndNothingAfterIt(t *testing.T) {
 
 func recoveryIndex(dropsVersion, publishVersion int) string {
 	h := func(c string) string { return `"sha256:` + strings.Repeat(c, 64) + `"` }
-	return fmt.Sprintf(`{"version":1,"recovery":{"drops":{"version":%d,"hash":%s,"keylist":%s,"lines":%s,"signed":true},"publish":{"version":%d,"hash":%s,"keylist":%s}}}`,
-		dropsVersion, h("a"), h("b"), h("e"), publishVersion, h("c"), h("d"))
+	return fmt.Sprintf(`{"version":1,"recovery":{"drops":{"version":%d,"hash":%s,"keylist":%s,"lines":%s,"facts":%s,"signed":true},"publish":{"version":%d,"hash":%s,"keylist":%s}}}`,
+		dropsVersion, h("a"), h("b"), h("e"), h("f"), publishVersion, h("c"), h("d"))
 }
 
 func TestAChoiceOfNoneIsToldApartFromNoChoice(t *testing.T) {

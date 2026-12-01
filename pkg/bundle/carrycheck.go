@@ -3,9 +3,9 @@ package bundle
 import "fmt"
 
 // CheckCarry checks pairs, the owner records that a `sign-publish` request asks the helper to sign: each must be an owner
-// record of the tenant that holds only entries and retires that [PlanCarry] carries on the pair's scope. Refusals are
-// [ErrInvalid], [ErrScope] for another tenant's pair, and what [PlanCarry] refuses, such as [ErrLimit]. The caller reads no
-// reason from any error.
+// record of the tenant that holds only entries and retires that [PlanCarry] carries on the pair's scope, unless
+// [checkAgentsPair] takes the last pair as the pair of the agents' removed keys. Refusals are [ErrInvalid], [ErrScope] for
+// another tenant's pair, and what [PlanCarry] refuses, such as [ErrLimit]. The caller reads no reason from any error.
 func CheckCarry(in CarryInput, pairs []Revocation) error {
 	if err := checkCarryBounds(len(in.Servers), len(pairs)); err != nil {
 		return err
@@ -25,9 +25,16 @@ func CheckCarry(in CarryInput, pairs []Revocation) error {
 	}
 	carried := indexCarried(plan)
 	for i, p := range pairs {
-		if err := carried.checkPair(in.Change.Tenant, p); err != nil {
-			return fmt.Errorf("pair %d: %w", i, err)
+		err := carried.checkPair(in.Change.Tenant, p)
+		if err == nil {
+			continue
 		}
+		// Only the last pair may be the pair of the agents, and only when it fails check 4. A pair that fails both is
+		// refused for check 4's reason, so a refusal reads the same whether or not check 5 judged the pair.
+		if i == len(pairs)-1 && checkAgentsPair(in, p) == nil {
+			continue
+		}
+		return fmt.Errorf("pair %d: %w", i, err)
 	}
 	return nil
 }
@@ -123,12 +130,7 @@ func addHolder[K comparable](by map[K]*holders, name K, it carriedItem) {
 // checkPair holds 1 pair to checks 3 and 4. A retire of a record that the request does not hold is no carried retire
 // ([ReasonTargetNotServed]), so [checkItem] refuses it with no check of its own.
 func (c carriedItems) checkPair(tenant string, p Revocation) error {
-	if p.Tenant != tenant {
-		return refuse(ErrScope, "a record of tenant %s, and the change is for tenant %s", quote([]byte(p.Tenant)), quote([]byte(tenant)))
-	}
-	// This refuses a role other than the owner, a scope that is no scope, an entry that is no entry, a retire that is no
-	// ID, and a record with neither list.
-	if _, _, err := NewRevocationDraft(KindRevokeOwner, p); err != nil {
+	if err := checkOwnerRecord(tenant, p); err != nil {
 		return err
 	}
 	if p.Add.Len() > 0 && p.Retire.Len() > 0 {
@@ -145,6 +147,16 @@ func (c carriedItems) checkPair(tenant string, p Revocation) error {
 		}
 	}
 	return nil
+}
+
+// checkOwnerRecord refuses a pair that is no owner record of tenant: a record of another tenant, a role other than the
+// owner, a scope that is no scope, an entry that is no entry, a retire that is no ID, or a record with neither list.
+func checkOwnerRecord(tenant string, p Revocation) error {
+	if p.Tenant != tenant {
+		return refuse(ErrScope, "a record of tenant %s, and the change is for tenant %s", quote([]byte(p.Tenant)), quote([]byte(tenant)))
+	}
+	_, _, err := NewRevocationDraft(KindRevokeOwner, p)
+	return err
 }
 
 func checkItem(h *holders, scope string) error {

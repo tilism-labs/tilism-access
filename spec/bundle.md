@@ -44,7 +44,7 @@ A host MUST refuse a document whose signature verified but which breaks a rule, 
 
 ## The enrolment anchor
 
-A host that has applied no document verifies its first one against an anchor, which it made when it was enrolled. An anchor holds the tenant ID (README.md, "Terms"), the server name, the admin keys that sign the first document, the number of them whose signatures the first document needs, and the lowest version the first document may have, which is the version of the head at enrolment, or 0 for no lowest version.
+A host that has applied no document verifies its first one against an anchor, which it made when it was enrolled. An anchor holds the tenant ID (README.md, "Terms"), the server name, the admin keys that sign the first document, the number of them whose signatures the first document needs, and the lowest version the first document may have, or 0 for no lowest version. The lowest version is the one that the next publish gives the server's grants document, after the head of that server's grants chain that the enrolling device followed and verified itself, and never a version that the coordinator states. A coordinator that withholds newer grants documents from the enrolling device can give the new host, as its first document, an owner-signed document at or above that floor that a later one superseded. Its routine and delegated access end at its `expires`, and its admin and break-glass keys stay until a newer document reaches the host ("Security considerations").
 
 An anchor MUST be refused when its tenant is not a tenant ID or its server is not a server name, when it holds more than 16 admin keys, which is the refusal `Limit`, when it holds no admin key, when its threshold is below 1, above the number of keys or above 15, or when 2 of its keys are the same key. A key and its FIDO twin are the same key, because a threshold that counted both would let 1 secret fill 2 places in the quorum. (no vector: an anchor is made by the host at enrolment and no corpus case holds one; pkg/bundle's chain tests cover it)
 
@@ -275,7 +275,7 @@ A reader of the document cannot know which accounts the host service created, so
 
 The groups that reach root and the directories that no sudo command may sit in change between versions of a host, so a reader does not check them, and a document is not refused for them. The owner's tool refuses them when it compiles a document. A host MUST refuse a newly granted pair of an account and a group that uses one, meaning a pair that the applied document lacks, and MUST keep an applied grant working. A document that lists such a group is therefore valid for a reader of this specification. (no vector: the list is outside the format, so no corpus case holds it)
 
-The list is 1 table of groups for each OS family (Linux and FreeBSD today), and it is the same table for the compile and for apply. A group is on it when it reaches root or reads root's credentials, such as `docker` or `shadow`, and a group that only reads logs or the screen, such as `adm`, is not. The compile judges each host by that host's own family and by its roles as the host resolves them, and a host whose family is not known is judged by the groups of every family together. Apply MUST take the family from the platform it runs on and never from a document, and MUST refuse on a family that the table lacks.
+The list is 1 table of groups for each OS family ("The groups that reach root" below), and it is the same table for the compile and for apply. A group is on it when it reaches root or reads root's credentials, such as `docker` or `shadow`, and a group that only reads logs or the screen, such as `adm`, is not. The compile judges each host by that host's own family and by its roles as the host resolves them, and a host whose family is not known is judged by the groups of every family together. Apply MUST take the family from the platform it runs on and never from a document, and MUST refuse on a family that the table lacks.
 
 A reader does not add the list to the set in "Accounts that reach root", because it never reads the list. Apply MUST do so when it renders lines: it adds each account that holds a pair of a group on the list to the seeds of that set, so that the account counts as reaching root for every rule of the render that uses the set, and the walk carries the rest. A pair that is applied and no longer refused therefore still keeps a delegate from a login with no command on its account. Apply MUST NOT add the seeds when it judges a delegated document, so a delegated document that adds a principal on such an account applies, and the render leaves the principal out with a danger line. (no vector: the list is outside the format; internal/host/render's TestALineThatItsAccountOrItsCAMayNotHaveIsLeftOutAndListed covers the render)
 
@@ -407,6 +407,20 @@ Each row is the reason code of a refusal, which is the name of the sentinel erro
 | `Chain` | A document's `previous` is not the applied hash, at a version above the applied one. A host defers it. A coordinator gives it for an uploaded document whose `previous` it does not store, for an owner document whose `previous` is a stored document off the path to the head, and for an owner document on an ancestor of the head that the head rule does not admit for a reason other than the head's quorum (`proto.md`, `PublishGrants`). The owner's tool then fetches the head and the host's report before it publishes again. |
 | `Step` | A document follows the applied one but moves its version by more than its signer may. |
 | `Replaced` | A delegated document was replaced by an owner document, and a host never applies it again. |
+
+## The groups that reach root
+
+| Family | Groups |
+|---|---|
+| `linux` | `sudo`, `wheel`, `admin`, `root`, `shadow`, `docker`, `dockerroot`, `lxd`, `incus`, `incus-admin`, `microk8s`, `snap_microk8s`, `libvirt`, `libvirtd`, `libvirt-qemu`, `disk`, `kmem`, `staff`, `src`, `input` |
+| `freebsd` | `wheel`, `kmem`, `operator` |
+
+A family is the OS name that the host's platform gives. A change to the table is a change to this file. (no vector: the list is outside the format, so no corpus case holds it)
+
+
+## Evolving the format
+
+A reader refuses a field that it does not know, so an older host refuses a grants document that holds a new field, and every later document of that server's chain waits behind the refused one. The owner's tool MUST therefore write a field, or a value of a checked field, that a later version adds only in a document for a server whose host's latest verified report holds the cap that hostreport.md pairs with it, as `confirm_by` waits on `confirm-state` ("The confirm window"). A change that a cap can't gate, such as a new reading of a field that already exists, is a new namespace or a new chain, and never a new reading of old bytes. (no vector: a rule of the owner's tool, which the client's tests are to cover)
 
 ## Security considerations
 

@@ -10,9 +10,31 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tilism-labs/tilism-access/internal/client/gate"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
+	"github.com/tilism-labs/tilism-access/internal/signer"
+	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 )
+
+// unbuiltDevice keeps no baseline and signs nothing, so the recovery publish ends at its first question.
+type unbuiltDevice struct{}
+
+func (unbuiltDevice) follow(context.Context) (signer.Held, bool, error) {
+	return signer.Held{}, false, nil
+}
+
+func (unbuiltDevice) ownKeys(context.Context, policydoc.Doc) (deviceKeys, error) {
+	return deviceKeys{}, errAppRecoverNotBuilt
+}
+
+func (unbuiltDevice) signRecoveryPair(context.Context, []byte, []byte, [][]byte) (gate.Signed, bool, error) {
+	return gate.Signed{}, false, errAppRecoverNotBuilt
+}
+
+func (unbuiltDevice) followFrom(context.Context, signer.Chain, signer.Held) error {
+	return errAppRecoverNotBuilt
+}
 
 type routeFront struct{ asked int }
 
@@ -31,7 +53,7 @@ func TestTheEngineTakesTheStepOfEachPhase(t *testing.T) {
 	t.Parallel()
 	hash := func(b string) string { return "sha256:" + strings.Repeat(b, 64) }
 	drops := func(signed bool) *keys.RecordedDrops {
-		return &keys.RecordedDrops{Version: 6, Hash: hash("1"), KeyList: hash("2"), Lines: hash("3"), Signed: signed}
+		return &keys.RecordedDrops{Version: 6, Hash: hash("1"), KeyList: hash("2"), Lines: hash("3"), Facts: hash("9"), Signed: signed}
 	}
 	tests := []struct {
 		name      string
@@ -40,6 +62,7 @@ func TestTheEngineTakesTheStepOfEachPhase(t *testing.T) {
 		wantPhase recoveryPhase
 		wantAsked int
 		wantErr   error
+		wantStop  string
 		// builds is a step that builds drops, which needs the coordination service that this test lacks, so it ends in a stop of
 		// its own.
 		builds bool
@@ -48,7 +71,7 @@ func TestTheEngineTakesTheStepOfEachPhase(t *testing.T) {
 		{name: "a chosen phase builds the drops", devices: []string{"mac"}, wantPhase: phaseChosen, wantAsked: 1, builds: true,
 			state: func(w *phaseWorld, s *keys.State) { s.RecoveryLost = []string{w.mac} }},
 		{name: "a head that holds a lost device's read key without its lost admin key stops before the drops", devices: []string{"app", "mac-thief"},
-			wantPhase: phaseChosen, wantAsked: 1, wantErr: errAppRecoverLostReadAlone,
+			wantPhase: phaseChosen, wantAsked: 1, wantErr: errAppRecoverLostReadAlone, wantStop: stopLostReadKey,
 			state: func(w *phaseWorld, s *keys.State) {
 				s.RecoveryLost, s.RecoveryLostDevices = []string{w.mac}, []string{"mac"}
 			}},
@@ -62,7 +85,7 @@ func TestTheEngineTakesTheStepOfEachPhase(t *testing.T) {
 			}},
 		{name: "landed drops take the recovery publish", wantPhase: phaseDropsLanded, wantAsked: 2, wantErr: errAppRecoverNotBuilt,
 			state: func(_ *phaseWorld, s *keys.State) { s.RecoveryChosen = true }},
-		{name: "a signed recovery publish takes the recovery publish", wantPhase: phaseRecoverySigned, wantAsked: 2, wantErr: errAppRecoverNotBuilt,
+		{name: "a signed recovery publish takes the recovery publish", wantPhase: phaseRecoverySigned, wantAsked: 2, wantErr: errAppRecoverPublished,
 			state: func(_ *phaseWorld, s *keys.State) {
 				s.RecoveryChosen, s.Recovery = true, &keys.Recovery{Publish: &keys.RecordedPublish{Version: 6, Hash: hash("4"), KeyList: hash("5")}}
 			}},
@@ -70,7 +93,7 @@ func TestTheEngineTakesTheStepOfEachPhase(t *testing.T) {
 		{name: "the Done mark takes the close", devices: []string{"app"}, wantPhase: phaseDone, wantAsked: 1,
 			state: func(_ *phaseWorld, s *keys.State) { s.Recovery = &keys.Recovery{Done: true} }},
 		{name: "the Done mark at a head that lacks this device's keys stops and does not wait", devices: []string{"mac"}, wantPhase: phaseChoose,
-			wantAsked: 1, wantErr: errRecoveryDoneThenRemoved, state: func(_ *phaseWorld, s *keys.State) { s.Recovery = &keys.Recovery{Done: true} }},
+			wantAsked: 1, wantErr: errRecoveryDoneThenRemoved, wantStop: stopNewKey, state: func(_ *phaseWorld, s *keys.State) { s.Recovery = &keys.Recovery{Done: true} }},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -100,6 +123,14 @@ func TestTheEngineTakesTheStepOfEachPhase(t *testing.T) {
 			}
 			if !stopped || front.asked != tc.wantAsked {
 				t.Errorf("the engine = %v after asking for the signer %d times, want %v after %d", err, front.asked, tc.wantErr, tc.wantAsked)
+			}
+			if tc.wantStop != "" {
+				out.Reset()
+				ended := p.endApp(r.paths, run.own.Admin, run.acct, err)
+				var doc recoverAppDoc
+				if jsonErr := json.Unmarshal(out.Bytes(), &doc); jsonErr != nil || doc.Stop == nil || *doc.Stop != tc.wantStop || !errors.Is(ended, tc.wantErr) {
+					t.Errorf("the stop %v ended the run as %v and printed %q (%v), want exit 1 and the document of the stop %s", err, ended, out.String(), jsonErr, tc.wantStop)
+				}
 			}
 			if errors.Is(tc.wantErr, machine.ErrSetupWaiting) && tc.wantPhase == phaseChoose {
 				var doc recoverAppDoc

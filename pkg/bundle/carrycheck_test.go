@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"golang.org/x/crypto/ssh"
 )
 
 func pairOf(scope string, add ...Target) Revocation {
@@ -155,5 +157,80 @@ func TestCheckCarryAcceptsWhatPackCarryBuilt(t *testing.T) {
 	}
 	if err := CheckCarry(in, pairs); err != nil {
 		t.Errorf("CheckCarry = %v; want nil for what PackCarry built", err)
+	}
+}
+
+var (
+	agentCI  = Entry[Agent]{Name: "ci", Value: Agent{Keys: NewList(testKey(20))}}
+	agentWeb = Entry[Agent]{Name: "web", Value: Agent{Keys: NewList(testKey(21))}}
+)
+
+func agentsServer(name string) CarryServer {
+	return CarryServer{
+		Name: name, InHead: true, InNext: true, Bundled: true,
+		Head: carryDoc(name, []int{1, 2}, 6, func(g *Grants) { g.Agents = ents(agentCI, agentWeb) }),
+		Next: nextDoc(name, func(g *Grants) { g.Agents = Entries[Agent]{} }),
+	}
+}
+
+func agentsInput() CarryInput {
+	in := carryInput(nil, agentsServer("s1"), agentsServer("s2"))
+	in.Change.HeadKeys.Agents = ents(agentCI, agentWeb)
+	return in
+}
+
+func TestCheckCarryTakesTheLastPairWhenItEndsTheAgentsRemovedKeys(t *testing.T) {
+	in := agentsInput()
+	pair := pairOf("tenant", Target{Key: testKey(20)}, Target{Key: testKey(21)})
+	if err := CheckCarry(in, []Revocation{pair}); err != nil {
+		t.Errorf("CheckCarry = %v; want nil for the pair of the agents' removed keys", err)
+	}
+}
+
+func TestCheckAgentsPairRefusesAPairWhereTheCorpusHasNoRow(t *testing.T) {
+	ci := pairOf("tenant", Target{Key: testKey(20)})
+	otherTenant := ci
+	otherTenant.Tenant = tenantB
+	agent := func(name, key string) Entry[Agent] { return Entry[Agent]{Name: name, Value: Agent{Keys: NewList(key)}} }
+	for _, row := range []struct {
+		name  string
+		pair  Revocation
+		edit  func(*CarryInput)
+		err   error
+		wants string
+	}{
+		{"a pair of another tenant", otherTenant, func(*CarryInput) {}, ErrScope, "a record of tenant"},
+		{"an entry that is no key entry", pairOf("tenant", Target{Key: testKey(20)}, routineSerial(1)), func(*CarryInput) {}, ErrInvalid,
+			"holds only key entries"},
+		{"a key that the agent holds in a base and not in the baseline", ci, func(in *CarryInput) {
+			in.Change.HeadKeys.Agents = ents(agent("ci", testKey(22)), agentWeb)
+		}, ErrInvalid, "no key of an agent of the baseline"},
+		{"a key of an agent of the baseline that no base lists", pairOf("tenant", Target{Key: testKey(22)}), func(in *CarryInput) {
+			in.Change.HeadKeys.Agents = ents(agentCI, agentWeb, agent("ops", testKey(22)))
+		}, ErrInvalid, "which no base lists"},
+		{"a policy that keeps the agent under the FIDO twin of its key", ci, func(in *CarryInput) {
+			in.Change.NextKeys.Agents = ents(agent("ci", testFIDOTwin(testKey(20))))
+			in.Change.PolicyKeys = []ssh.PublicKey{twin(20)}
+		}, ErrInvalid, "a key field of the policy holds"},
+		{"a policy with no servers that holds the key as a read key", ci, func(in *CarryInput) {
+			for i := range in.Servers {
+				in.Servers[i].InNext, in.Servers[i].Next, in.Servers[i].Bundled = false, nil, false
+			}
+			in.Change.NextKeys.ReadKeys = NewList(testKey(20))
+			in.Change.PolicyKeys = []ssh.PublicKey{pub(20)}
+		}, ErrInvalid, "a key field of the policy holds"},
+		{"a bundle that lists the FIDO twin of the key under another agent", ci, func(in *CarryInput) {
+			for _, s := range in.Servers {
+				s.Next.Agents = ents(agent("mirror", testFIDOTwin(testKey(20))))
+			}
+		}, ErrInvalid, "whose secret a bundle still lists"},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			in := agentsInput()
+			row.edit(&in)
+			if err := checkAgentsPair(in, row.pair); err == nil || !errors.Is(err, row.err) || !strings.Contains(err.Error(), row.wants) {
+				t.Errorf("checkAgentsPair = %v; want %v that says %q", err, row.err, row.wants)
+			}
+		})
 	}
 }

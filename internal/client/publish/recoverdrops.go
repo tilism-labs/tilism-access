@@ -44,7 +44,7 @@ var (
 	// errAppRecoverLostReadAlone is a head that holds a lost device's read key under a label that no lost admin key of the head
 	// has, as after a thief replaced the lost admin key under its label. This build builds the drops from each lost admin key,
 	// so it stops rather than build drops that leave the read key in force.
-	errAppRecoverLostReadAlone = errors.New("the head holds a read key of a device that this recovery chose as lost, and no longer holds the admin key that was chosen for it, and this tilism builds the drops only from a lost admin key that the head holds, so nothing was signed and the recovery is not finished. Recover with a tilism that drops such a read key")
+	errAppRecoverLostReadAlone = errors.New("the head holds a read key of a device that this recovery chose as lost, and no longer holds the admin key that was chosen for it, and this tilism builds the drops only from a lost admin key that the head holds, so nothing was signed and the recovery is not finished. On another device of your account, run tilism key revoke with the label of the lost device, which removes the admin key that the head gives that label and the read key of that device, and then run this again")
 )
 
 const dropCarryWayOn = "Run the same command again with --drop-carry to drop them all in 1 step"
@@ -144,13 +144,14 @@ func (r revocation) followsHead(next policydoc.Doc) bool {
 	return next.Version == head.Version+1 && next.Previous == r.head.Hash() && r.p.Admin.Now().Unix() < next.Expires
 }
 
-// buildDrops puts the marks of the drops on a copy of the state, so that none is ever saved. The test's let-go of IDs is saved
-// in the same write.
+// buildDrops puts the marks of the drops on a copy of the state, so that none is ever saved. The test's let-go of IDs and
+// dropCarry, this run's --drop-carry, are saved in the same write, so that drops that a later run builds carry nothing either.
 func (p Publisher) buildDrops(ctx context.Context, run appRecoverRun, r revocation, c appChoice, s *keys.State, kept keptTest, dropCarry bool) error {
-	built, err := p.newDrops(ctx, run, r, c, s, kept, dropCarry)
+	built, err := p.newDrops(ctx, run, r, c, s, kept, dropCarry || s.RecoveryDropCarry)
 	if err != nil {
 		return err
 	}
+	s.RecoveryDropCarry = s.RecoveryDropCarry || dropCarry
 	s.LetGoDrops()
 	if err := s.SaveWaitingDrops(run.paths.Owner, built.WaitingDrops); err != nil {
 		return err
@@ -207,10 +208,21 @@ func (p Publisher) newDrops(ctx context.Context, run appRecoverRun, r revocation
 	if built.Cuts, err = drafts(kept.without(cutRevocations(head, over.out.Doc, now))); err != nil {
 		return builtDrops{}, err
 	}
-	if built.Lines, err = r.dropsText(cr, over.out.Doc, c); err != nil {
+	carried, err := cr.text(head)
+	if err != nil {
+		return builtDrops{}, err
+	}
+	if built.Lines, err = r.dropsText(carried, over.out.Doc, c); err != nil {
 		return builtDrops{}, err
 	}
 	if err := p.linesHeld(cr, built.Lines); err != nil {
+		return builtDrops{}, err
+	}
+	facts, err := newDropsFacts(head, over.out.Doc, s.RecoveryLostDevices, cr, carried)
+	if err != nil {
+		return builtDrops{}, err
+	}
+	if built.Facts, err = facts.encode(); err != nil {
 		return builtDrops{}, err
 	}
 	return built, nil
@@ -326,7 +338,7 @@ func readLines(doc policydoc.Doc) []string {
 
 // dropsCarry keeps every offered entry less what a kept record that the coordination service serves keeps already ([carry.held]),
 // because a second copy would revoke again what the owner may have retired since. dropAll, the owner's --drop-carry, packs
-// nothing, so the recovery key signs nothing again. A stop of the offer names --drop-carry.
+// nothing, so the recovery key signs nothing again. A failure of the offer is [errAppRecoverCarry], whose line names --drop-carry.
 func (p Publisher) dropsCarry(ctx context.Context, run appRecoverRun, r revocation, s *keys.State, over overCompiled, keyList []byte, kept keptTest, dropAll bool) (*carry, error) {
 	c := compiled{policy: over.out.Raw, keyList: keyList, doc: over.out.Doc, grants: over.out.Grants, bases: over.bases, stuck: over.stuck}
 	cr, err := p.plannedCarry(ctx, run.paths, r.service, s, run.tokens.Read, r.head, c)
@@ -339,7 +351,7 @@ func (p Publisher) dropsCarry(ctx context.Context, run appRecoverRun, r revocati
 		return cr, nil
 	}
 	if err := p.offer(cr, c); err != nil {
-		return nil, fmt.Errorf("%w. %s", err, dropCarryWayOn)
+		return nil, fmt.Errorf("%w: %w", errAppRecoverCarry, err)
 	}
 	if err := carryHeld(cr); err != nil {
 		return nil, err
@@ -370,16 +382,24 @@ func carryHeld(cr *carry) error {
 	return nil
 }
 
-// waitAtDrops prints the lines that the drops' build recorded ([Publisher.newDrops]), so a rerun that finds the same drops
-// prints the same document.
+// waitAtDrops prints the lines and the structured object that the drops' build recorded ([Publisher.newDrops]), so a rerun that
+// finds the same drops prints the same document.
 func (p Publisher) waitAtDrops(run appRecoverRun, s *keys.State) error {
 	waiting := s.Recovery.Drops
 	lines, err := keys.RecoveryLines(run.paths.Owner, waiting.Lines)
 	if err != nil {
 		return err
 	}
+	raw, err := keys.RecoveryFacts(run.paths.Owner, waiting.Facts)
+	if err != nil {
+		return err
+	}
+	facts, err := decodeDropsFacts(raw)
+	if err != nil {
+		return err
+	}
 	doc := appRecoverDocOf(run.own.Admin, run.acct, *s)
-	doc.Drops = &recoverAppDrops{Policy: waiting.Hash, Records: listOrEmpty(slices.Concat(s.KeptIDs(), waiting.Records)), Lines: listOrEmpty(lines)}
+	doc.Drops = &recoverAppDrops{Policy: waiting.Hash, Records: listOrEmpty(slices.Concat(s.KeptIDs(), waiting.Records)), Lines: listOrEmpty(lines), dropsFacts: facts}
 	doc.WaitingFor = []string{appRecoverWaitDrops}
 	if err := writeRecoverAppDoc(p.Admin.Out, doc); err != nil {
 		return err
@@ -389,11 +409,7 @@ func (p Publisher) waitAtDrops(run appRecoverRun, s *keys.State) error {
 
 // dropsText describes the drops in the order that `key revoke` shows the same change ([Publisher.compileOver]): the carry's
 // lead, headlines first, then the lines of the drop, then the carry's listing of each record that a lost key signed.
-func (r revocation) dropsText(cr *carry, next policydoc.Doc, c appChoice) ([]string, error) {
-	carried, err := cr.text(r.head.Doc())
-	if err != nil {
-		return nil, err
-	}
+func (r revocation) dropsText(carried carryText, next policydoc.Doc, c appChoice) ([]string, error) {
 	drop, err := r.dropsLines(next, c.lost, c.history)
 	if err != nil {
 		return nil, err
@@ -603,29 +619,7 @@ func (p Publisher) sendRecordedDrops(ctx context.Context, run appRecoverRun, r r
 }
 
 func recordedPublication(dir string, d keys.RecordedDrops, own ssh.PublicKey) (publication, error) {
-	policyEntry, err := keys.RecoveryEntry(dir, d.Hash, keys.PolicyEntry)
-	if err != nil {
-		return publication{}, err
-	}
-	keyList, err := keys.RecoveryEntry(dir, d.KeyList, keys.KeyListEntry)
-	if err != nil {
-		return publication{}, err
-	}
-	grants := make([]signedGrants, len(d.Grants))
-	for i, g := range d.Grants {
-		e, err := keys.RecoveryEntry(dir, g.Hash, keys.GrantsEntry)
-		if err != nil {
-			return publication{}, err
-		}
-		draft, err := bundle.ParseDraft(bundle.KindGrants, e.GetObject())
-		if err != nil {
-			return publication{}, fmt.Errorf("the recorded grants document of %s: %w", g.Server, err)
-		}
-		doc, _ := draft.DraftGrants()
-		grants[i] = signedGrants{server: g.Server, version: doc.Version, hash: g.Hash, req: &ownerv1.PublishGrantsRequest{Grants: e}}
-	}
-	pair := &ownerv1.PublishPolicyRequest{Policy: policyEntry, Keylist: keyList}
-	return publication{pair: pair, grants: grants, own: own, keepsBaseline: func() bool { return false }, resend: dropsGrants}, nil
+	return recordedPair(dir, d.Hash, d.KeyList, d.Grants, own)
 }
 
 type keptTest struct {

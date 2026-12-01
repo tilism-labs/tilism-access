@@ -1063,6 +1063,28 @@ fn a_publish_that_drops_a_signing_key_and_carries_no_record_says_so() {
 /// The last sentence of revocation.md's describer paragraph, as the decoder words it.
 const NO_RECORD: &str = "This drops a key that signs records and carries none of its records, so its revocations, if it signed any, can stop reaching servers enrolled after this change and stop acting on admin access and in their retires.";
 
+/// The corpus case whose last record pair is the pair of the agents' removed keys, after the pair of an entry. Its
+/// chunks are the 4 of the policy's pair, 2 for each of the 2 bundles, the 2 of the listed record's entry, the 2 of its
+/// entry pair and the 2 of the agents pair.
+const AGENTS_CASE: &str = "sign-publish-accept-carry-agents-pair-after-entry-pair";
+const AGENTS_PAIR: Range<usize> = 12..14;
+
+/// The pair of the agents alone carries no record, so the approval names the agents and still says that the dropped key's
+/// records are not carried, and no publish's record lets the request through.
+#[test]
+fn the_pair_of_the_agents_alone_names_them_and_says_that_no_record_is_carried() {
+    let case = Case::of(AGENTS_CASE);
+    let stdin = framed(&case.take(&[POLICY_PAIR, DB1, WEB1, AGENTS_PAIR]));
+    let decoded = described(&case, &stdin);
+    assert_eq!(
+        headlines(&decoded)[0],
+        "It ends the certificates of the removed keys of 2 agents (ci, deploy)."
+    );
+    let change = change(&decoded);
+    assert!(change.ends_with(NO_RECORD), "{change}");
+    assert_eq!(decoded.publish_digest(), None);
+}
+
 /// A request that carries the dropped keys' records is never let through by an approved publish's record.
 #[test]
 fn a_request_with_an_entry_has_no_publish_digest() {

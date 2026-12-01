@@ -94,15 +94,21 @@ func isLoginPub(held ssh.PublicKey, pubPath string) bool {
 	if held.Type() != ssh.KeyAlgoED25519 {
 		return false
 	}
-	raw, err := localstate.ReadFile(pubPath, loginPubCap)
-	if err != nil {
-		return false
-	}
-	named, err := names.KeyLine(strings.TrimSpace(string(raw)))
+	named, err := readLoginPub(pubPath)
 	if err != nil {
 		return false
 	}
 	return bytes.Equal(named.Marshal(), held.Marshal())
+}
+
+// readLoginPub returns the key in the file at pubPath. A missing file is an error that [errors.Is] matches with
+// [fs.ErrNotExist].
+func readLoginPub(pubPath string) (ssh.PublicKey, error) {
+	raw, err := localstate.ReadFile(pubPath, loginPubCap)
+	if err != nil {
+		return nil, err
+	}
+	return names.KeyLine(strings.TrimSpace(string(raw)))
 }
 
 // loginKeyInMemory is whether the login key has no sealed file and is new each time its holder starts: when the read key sits
