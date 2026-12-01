@@ -30,6 +30,22 @@ type statusDoc struct {
 	WaitingFor []string `json:"waiting_for"`
 	// Retry is why a device that stored no head could not learn it, and nil unless WaitingFor holds "follow".
 	Retry *string `json:"retry"`
+	// Recovery is that a recovery started this device's owner mode and is not done, and nil otherwise. It is set whether or not
+	// SetUp is.
+	Recovery *statusRecovery       `json:"recovery"`
+	Removing *statusRemoving       `json:"removing"`
+	Restore  []publish.RestoreItem `json:"restore"`
+}
+
+type statusRecovery struct {
+	Unfinished bool   `json:"unfinished"`
+	Posted     bool   `json:"posted"`
+	Form       string `json:"form"`
+}
+
+type statusRemoving struct {
+	Label string   `json:"label"`
+	Keep  []string `json:"keep"`
 }
 
 type statusAccount struct {
@@ -101,9 +117,11 @@ type statusFinding struct {
 // statusJSON prints the document in 1 write after [publish.Publisher.Status] has finished, so that a failure of Status leaves stdout
 // empty. A machine that is not set up (setUp false) prints the document of no account and reads nothing. A lapsed head, or a device
 // that stored no head and could not learn what the service holds, is [ExitLook] with its reason on stderr.
-func (c *Call) statusJSON(ctx context.Context, setUp bool, readOwner func(context.Context, *Call) (publish.Status, error)) error {
+func (c *Call) statusJSON(ctx context.Context, setUp bool, recovery *statusRecovery, readOwner func(context.Context, *Call) (publish.Status, error)) error {
 	if !setUp {
-		return jsondoc.Write(c.Stdout, emptyStatusDoc(c.adminFor().Now()))
+		doc := emptyStatusDoc(c.adminFor().Now())
+		doc.Recovery = recovery
+		return jsondoc.Write(c.Stdout, doc)
 	}
 	status, err := c.readOwner(ctx, readOwner)
 	if err != nil {
@@ -123,7 +141,7 @@ func (c *Call) statusJSON(ctx context.Context, setUp bool, readOwner func(contex
 
 // emptyStatusDoc is the document of a machine that is not set up, with every list empty and not nil.
 func emptyStatusDoc(at time.Time) statusDoc {
-	return statusDoc{V: statusVersion, CheckedAt: jsondoc.Time(at), Devices: []statusDevice{}, Servers: []statusServer{}, WaitingFor: []string{}}
+	return statusDoc{V: statusVersion, CheckedAt: jsondoc.Time(at), Devices: []statusDevice{}, Servers: []statusServer{}, WaitingFor: []string{}, Restore: []publish.RestoreItem{}}
 }
 
 // newStatusDoc is the document of an owner whose setup is complete. When s has no head, a lapsed one
@@ -140,6 +158,9 @@ func newStatusDoc(s publish.Status) statusDoc {
 			doc.KeptChange.Refused = &word
 		}
 	}
+	if s.Removing != nil {
+		doc.Removing = &statusRemoving{Label: s.Removing.Label, Keep: append([]string{}, s.Removing.Keep...)}
+	}
 	if s.Expired != "" {
 		doc.WaitingFor = []string{waitRepublish}
 		return doc
@@ -151,6 +172,9 @@ func newStatusDoc(s publish.Status) statusDoc {
 	}
 	if s.Head == nil {
 		return doc
+	}
+	if s.Restore != nil {
+		doc.Restore = s.Restore
 	}
 	doc.Policy = &statusPolicy{Version: s.Head.Version, Hash: s.Head.Hash}
 	for _, a := range s.Head.Admins {

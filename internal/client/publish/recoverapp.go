@@ -197,7 +197,7 @@ func (p Publisher) atPublish(paths localstate.Paths, err error) error {
 		return err
 	}
 	s, loadErr := keys.Load(paths.Owner)
-	if loadErr != nil || !posted(s) {
+	if loadErr != nil || !s.RecoveryPosted() {
 		return err
 	}
 	app, ok := s.PinnedAppKey()
@@ -292,7 +292,7 @@ func appRecoverDocOf(app keys.Key, acct keys.Account, s keys.State) recoverAppDo
 	return recoverAppDoc{
 		Key:     keys.KeyDoc{Label: app.Label, Pub: app.Pub, Storage: app.Storage},
 		Account: keys.AccountDoc(acct),
-		Posted:  posted(s),
+		Posted:  s.RecoveryPosted(),
 	}
 }
 

@@ -117,6 +117,17 @@ func cutJSON(field, label, fingerprint string) string {
 	return fmt.Sprintf(`{"field":%q,"label":%q,"fingerprint":%q}`, field, label, fingerprint)
 }
 
+var (
+	zeroHash   = "sha256:" + strings.Repeat("0", 64)
+	itemJSON   = `{"id":"devices","name":"ipad","version":4}`
+	signerLine = `"` + keyLine(signertest.PublicKey()) + `"`
+)
+
+func walkState(anchor, version int, hash, signers, items string) string {
+	return fmt.Sprintf(`{"version":1,"removal_walk":{"anchor_version":%d,"anchor_hash":%q,"version":%d,"hash":%q,"signers":[%s],"items":[%s]}}`,
+		anchor, hash, version, hash, signers, items)
+}
+
 func readHelperState(store, signerJSON string) string {
 	return `{"version":1,"read_key":"` + keyLine(signertest.PublicKey()) + `","read_key_store":"` + store + `","read_key_signer":` + signerJSON + `}`
 }
@@ -160,6 +171,27 @@ func TestLoadRefusesAStateThatThisTilismDoesNotRead(t *testing.T) {
 		{"a signer that asks for presence", readHelperState(helperReadKeyStore, `{"kind":"exec","cmd":["/usr/bin/h"],"presence":true,"pub":"`+signertest.Pub()+`"}`), "asks for presence"},
 		{"the app's options-only config", readHelperState(helperReadKeyStore, `{"kind":"exec","cmd":["--key","read"],"pub":"`+signertest.Pub()+`"}`), "path of a program"},
 		{"a signer that is no exec helper", readHelperState(helperReadKeyStore, `{"kind":"file","path":"/k","pub":"`+signertest.Pub()+`"}`), "is of kind"},
+		{"dismissed items and the CA", `{"version":1,"restore_dismissed":[{"id":"devices","name":"ipad","version":4},{"id":"ca","version":4}]}`, ""},
+		{"a dismissed item that is no item's", `{"version":1,"restore_dismissed":[{"id":"phones","name":"ipad","version":4}]}`, "is no id of the checklist"},
+		{"a dismissed item with no version", `{"version":1,"restore_dismissed":[{"id":"devices","name":"ipad"}]}`, "has no version"},
+		{"an item dismissed twice", `{"version":1,"restore_dismissed":[{"id":"devices","name":"ipad","version":4},{"id":"devices","name":"ipad","version":5}]}`, "dismissed twice"},
+		{"a removal that keeps a device", `{"version":1,"removal":{"label":"mac","lost":"` + zeroFingerprint + `","keep":["ipad"]}}`, ""},
+		{"a removal whose lost key is no fingerprint", `{"version":1,"removal":{"label":"mac","lost":"abc"}}`, "is no fingerprint"},
+		{"a removal that keeps the lost device", `{"version":1,"removal":{"label":"mac","lost":"` + zeroFingerprint + `","keep":["mac"]}}`, "is the lost one's"},
+		{"a removal that keeps a device twice", `{"version":1,"removal":{"label":"mac","lost":"` + zeroFingerprint + `","keep":["ipad","ipad"]}}`, "keeps a label twice"},
+		{"a recovery form that is neither", `{"version":1,"recovery_form":"phone"}`, "recovery form"},
+		{"more dismissed items than the checklist can name", `{"version":1,"restore_dismissed":[` +
+			strings.Repeat(`{"id":"ca","version":4},`, maxChecklistItems) + `{"id":"ca","version":4}]}`, "can exist"},
+		{"a removal whose label is no label", `{"version":1,"removal":{"label":"Mac","lost":"` + zeroFingerprint + `"}}`, "is no label of an admin key"},
+		{"a walk of the chain with an item", walkState(2, 5, zeroHash, signerLine, itemJSON), ""},
+		{"a walk to a version below its anchor", walkState(5, 2, zeroHash, signerLine, itemJSON), "walked to version 2"},
+		{"a walk with a hash that is no document's", walkState(2, 5, "abc", signerLine, itemJSON), "no document's"},
+		{"a walk with no signer", walkState(2, 5, zeroHash, "", itemJSON), "names 0 signers"},
+		{"a walk whose signer is no key", walkState(2, 5, zeroHash, `"x"`, itemJSON), "a signer"},
+		{"a walk with an item that is no item's", walkState(2, 5, zeroHash, signerLine, `{"id":"phones","name":"ipad","version":4}`), "an item"},
+		{"a walk with an item that its anchor's version took", walkState(2, 5, zeroHash, signerLine, `{"id":"ca","version":2}`), "was taken at version 2"},
+		{"a walk with an item twice", walkState(2, 5, zeroHash, signerLine, itemJSON+","+itemJSON), "twice"},
+		{"a walk with more items than are kept", walkState(2, 5, zeroHash, signerLine, strings.Repeat(itemJSON+",", MaxWalkedItems)+itemJSON), "at most"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

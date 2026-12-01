@@ -56,7 +56,7 @@ CLI_PLATFORMS := darwin/arm64
 # nightly fuzz workflow on main runs `make fuzz FUZZTIME=2m`. A short PR run found little and grew t0 by each target.
 FUZZTIME ?= 30s
 
-.PHONY: t0 t1 t2 t3 floor floor-build clean shared-volumes download offline tidy lint proto test memtest stress fuzz difffuzz cross vuln licences decode decode-swift decode-cargo-home cache-isolation anyuid generate fmt get decode-cargo image shell shell-write vectors
+.PHONY: t0 t1 t2 t3 floor floor-build clean shared-volumes download offline tidy lint proto test test-heavy memtest stress fuzz difffuzz cross vuln licences decode decode-swift decode-cargo-home cache-isolation anyuid generate fmt get decode-cargo image shell shell-write vectors
 
 ## t0: everything a PR must pass before merge (testing tier T0)
 # The checks are independent, so a sub-make runs them T0_JOBS at a time, after download has run alone. Output is kept
@@ -81,11 +81,14 @@ FUZZTIME ?= 30s
 # decode that fails stops t0 before the test starts.
 T0_JOBS ?= 2
 T0_TEST_GOGC ?= 25
+# T0_TEST_SHORT runs the test check with -short, so the heavy tests wait for the nightly and the release gate (see
+# TEST_SHORT).
+T0_TEST_SHORT ?= 1
 T0_CHECKS := test cross vuln lint decode-cargo-home cache-isolation anyuid licences tidy proto offline
 t0:
 	$(BUILD_T0_IMAGES)
 	$(MAKE) BUILD= decode
-	$(MAKE) -j$(T0_JOBS) --output-sync=target BUILD= TEST_GOGC=$(T0_TEST_GOGC) $(T0_CHECKS)
+	$(MAKE) -j$(T0_JOBS) --output-sync=target BUILD= TEST_GOGC=$(T0_TEST_GOGC) TEST_SHORT=$(T0_TEST_SHORT) $(T0_CHECKS)
 
 ## t2: run the TestRoot* tests as root in a container, and fail on any skip (testing tier T2)
 # Only a tla-ci runner whose Docker daemon is rootless may run it, because the root service lets a test act as root with
@@ -227,8 +230,21 @@ TEST_TIMEOUT ?= 20m
 # TEST_GOGC is the garbage collector's GOGC for the build and the test binaries. Empty leaves Go's default of 100, which
 # is fastest on a developer machine; t0 sets it (see T0_TEST_GOGC).
 TEST_GOGC ?=
+# TEST_SHORT, when set, passes -short, which skips the heavy tests: a test that takes
+# over 30 s alone, and any memory, load or soak test. t0 sets it (see T0_TEST_SHORT), so a PR does not wait for them.
+# They run through test-heavy in nightly.yml's heavy job. Release prep dispatches that workflow on the candidate commit
+# before it tags, and waits for the run to finish, so that a tag is not cut on a commit whose heavy tests have not
+# passed. The `v*` tag push runs the workflow again after the tag exists, which makes that run a check and not the
+# gate. Release prep is not written yet; it is a release-only item.
+TEST_SHORT ?=
 test: | download
-	$(RUN) sh -c 'set -e; pkgs=./...; if [ -n "$$1" ] && [ "$$(bash ci/bundle-needed.sh)" = false ]; then echo "make test: skipping pkg/bundle, the diff cannot reach it"; pkgs=$$(go list ./... | grep -vxF "$$(go list -m)/pkg/bundle"); fi; exec env $(if $(TEST_GOGC),GOGC=$(TEST_GOGC)) go test -race -count=1 -timeout=$(TEST_TIMEOUT) $$pkgs' sh '$(TEST_SKIP_UNREACHED)'
+	$(RUN) sh -c 'set -e; pkgs=./...; if [ -n "$$1" ] && [ "$$(bash ci/bundle-needed.sh)" = false ]; then echo "make test: skipping pkg/bundle, the diff cannot reach it"; pkgs=$$(go list ./... | grep -vxF "$$(go list -m)/pkg/bundle"); fi; exec env $(if $(TEST_GOGC),GOGC=$(TEST_GOGC)) go test -race $(if $(TEST_SHORT),-short) -count=1 -timeout=$(TEST_TIMEOUT) $$pkgs' sh '$(TEST_SKIP_UNREACHED)'
+
+## test-heavy: run every test, the heavy ones included, with t0's memory settings (nightly.yml's heavy job)
+# A one-job CI VM has 3,584 MiB, so this takes the collector setting that t0 gives the test (T0_TEST_GOGC) and the same
+# TEST_TIMEOUT, and leaves TEST_SHORT empty. It is a target so that the workflow does not copy those values.
+test-heavy:
+	$(MAKE) TEST_GOGC=$(T0_TEST_GOGC) TEST_SHORT= test
 
 ## memtest: measure apply's revocation pass at full rooms against its memory bound, without the race detector
 # Under -race the test took 736 s on the CI host and took internal/host/apply past TEST_TIMEOUT in make test (#1507), and without
@@ -247,11 +263,13 @@ memtest: | download
 # Repeat tests here and not with plain go test on the host: a test whose guard a plant has broken runs with the
 # reach of wherever it runs, and the container limits that to the container.
 # Example: make stress PKGS=./pkg/bundle TESTS=TestParse. Make expands TESTS first, so write an anchor as $$ (TESTS='^TestA$$').
+# TESTFLAGS adds go test flags, for example TESTFLAGS='-json -short' to time each test of a package under t0's -short.
 PKGS ?= ./...
 TESTS ?= .
 COUNT ?= 100
+TESTFLAGS ?=
 stress: | download
-	$(RUN) go test -race -count=$(COUNT) -run '$(TESTS)' $(PKGS)
+	$(RUN) go test -race $(TESTFLAGS) -count=$(COUNT) -run '$(TESTS)' $(PKGS)
 
 ## fuzz: run every Fuzz function in the module for FUZZTIME each
 # go test -fuzz matches one target per run, so this lists the targets of each package and runs them one by one. A

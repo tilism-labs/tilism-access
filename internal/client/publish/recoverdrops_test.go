@@ -259,18 +259,82 @@ func TestTheDropsRecordTheLostDevicesAgentsApartFromTheCutOfItsKey(t *testing.T)
 	}
 }
 
-func TestTheDropsOfTwoLostDevicesDropWhatTheTerminalsRecoveryDrops(t *testing.T) {
-	t.Parallel()
-	laptop, laptopRead, slate, glass := newKeyLine(t), newKeyLine(t), newKeyLine(t), newKeyLine(t)
+type dropRow struct {
+	what       string
+	of         func(policydoc.Doc) []string
+	gone, kept []string
+}
+
+func (c dropRow) breaks(got []string) bool {
+	return slices.ContainsFunc(c.gone, func(g string) bool { return slices.Contains(got, g) }) ||
+		slices.ContainsFunc(c.kept, func(k string) bool { return !slices.Contains(got, k) })
+}
+
+var botRows = []dropRow{
+	{"agents", agentNamesOf, []string{"bot"}, []string{"keeper"}},
+	{"grants", grantsWhoOf, []string{"bot"}, nil},
+	{"scope entries", scopeEntriesOf, []string{"both/bot", "only/bot"}, []string{"both/keeper"}},
+	{"delegations", delegationNamesOf, []string{"only"}, []string{"any", "both"}},
+}
+
+const delegationDropPrefix = "It also drops the delegation "
+
+var onlyDelegationLine = delegationDropPrefix + canon.Quote([]byte("only")) + " and its keys"
+
+func delegationDropLines(lines []string) []string {
+	return slices.DeleteFunc(slices.Clone(lines), func(l string) bool { return !strings.HasPrefix(l, delegationDropPrefix) })
+}
+
+// botPolicy makes 2 edits of a policy: withKeeper adds the owner's agent keeper, and withBot, the phone's, adds the
+// agent bot with a role, a grant and 3 delegations, both, only and any.
+func botPolicy(t *testing.T) (withKeeper, withBot func(*policydoc.Doc)) {
 	keeper := policydoc.Entry[policydoc.Agent]{Name: "keeper", Value: policydoc.Agent{Key: newKeyLine(t)}}
 	bot := policydoc.Entry[policydoc.Agent]{Name: "bot", Value: policydoc.Agent{Key: newKeyLine(t)}}
 	delegation := func(expires int64, name string, agents ...string) policydoc.Entry[policydoc.Delegation] {
 		return policydoc.Entry[policydoc.Delegation]{Name: name, Value: policydoc.Delegation{Keys: policydoc.NewList(newKeyLine(t)), Quorum: 1, Expires: expires,
 			Scope: policydoc.Scope{Hosts: policydoc.NewList("*"), Kinds: policydoc.NewList("cert"), Agents: policydoc.NewList(agents...)}}}
 	}
+	withKeeper = func(d *policydoc.Doc) { d.Agents = entries(t, keeper) }
+	withBot = func(d *policydoc.Doc) {
+		d.Agents = entries(t, keeper, bot)
+		d.Roles = entries(t, policydoc.Entry[policydoc.Role]{Name: "deploy", Value: policydoc.Role{Account: "deploy"}})
+		d.Grants = policydoc.NewList(policydoc.Grant{Who: "bot", As: "deploy", On: "*"})
+		d.Delegations = entries(t, delegation(d.Expires, "both", "bot", "keeper"), delegation(d.Expires, "only", "bot"), delegation(d.Expires, "any"))
+	}
+	return withKeeper, withBot
+}
+
+func TestTheDropsOfALostPhoneDropItsAgentWithItsGrantScopeEntriesAndDelegation(t *testing.T) {
+	t.Parallel()
+	withKeeper, withBot := botPolicy(t)
+	r := newRecovery(t)
+	r.old.nextPolicy(t, withKeeper, true)
+	r.old.phonePublishes(t, func(d *policydoc.Doc) {
+		withoutTheMac(d)
+		withBot(d)
+	})
+	a := appRecoveryOf(t, r)
+	a.lost = []string{"phone"}
+	doc := a.dropsWait(t)
+	_, next := a.recordedDrops(t)
+	if got := delegationDropLines(doc.Drops.Lines); len(got) != 1 || !strings.HasPrefix(got[0], onlyDelegationLine) {
+		t.Errorf("the app's lines drop the delegations %q, want the delegation only alone", got)
+	}
+	for _, c := range botRows {
+		if got := c.of(next); c.breaks(got) {
+			t.Errorf("the drops hold the %s %v, want them without %v and with %v", c.what, got, c.gone, c.kept)
+		}
+	}
+}
+
+func TestTheDropsOfTwoLostDevicesDropWhatTheTerminalsRecoveryDrops(t *testing.T) {
+	heavy(t)
+	t.Parallel()
+	laptop, laptopRead, slate, glass := newKeyLine(t), newKeyLine(t), newKeyLine(t), newKeyLine(t)
+	withKeeper, withBot := botPolicy(t)
 	world := func(laptopFirst bool) *recoveryWorld {
 		r := newRecovery(t)
-		r.old.nextPolicy(t, func(d *policydoc.Doc) { d.Agents = entries(t, keeper) }, true)
+		r.old.nextPolicy(t, withKeeper, true)
 		r.old.phonePublishes(t, func(d *policydoc.Doc) {
 			withoutTheMac(d)
 			admin := append(adminKeys(*d), policydoc.AdminKey{Key: slate, Label: "slate", Kind: "software"})
@@ -282,10 +346,7 @@ func TestTheDropsOfTwoLostDevicesDropWhatTheTerminalsRecoveryDrops(t *testing.T)
 			d.AdminKeys = policydoc.NewList(admin...)
 			d.ReadKeys = policydoc.NewList(append(readKeysSlice(*d), policydoc.ReadKey{Key: laptopRead, Device: "laptop"})...)
 			d.BreakGlass = policydoc.NewList(glass)
-			d.Agents = entries(t, keeper, bot)
-			d.Roles = entries(t, policydoc.Entry[policydoc.Role]{Name: "deploy", Value: policydoc.Role{Account: "deploy"}})
-			d.Grants = policydoc.NewList(policydoc.Grant{Who: "bot", As: "deploy", On: "*"})
-			d.Delegations = entries(t, delegation(d.Expires, "both", "bot", "keeper"), delegation(d.Expires, "only", "bot"), delegation(d.Expires, "any"))
+			withBot(d)
 		})
 		return r
 	}
@@ -294,40 +355,27 @@ func TestTheDropsOfTwoLostDevicesDropWhatTheTerminalsRecoveryDrops(t *testing.T)
 	doc := a.dropsWait(t)
 	_, next := a.recordedDrops(t)
 	head := a.head(t)
-	onlyLine := "It also drops the delegation " + canon.Quote([]byte("only")) + " and its keys"
-	delegationLines := func(lines []string) []string {
-		return slices.DeleteFunc(slices.Clone(lines), func(l string) bool { return !strings.HasPrefix(l, "It also drops the delegation ") })
-	}
-	if got := delegationLines(doc.Drops.Lines); len(got) != 1 || !strings.HasPrefix(got[0], onlyLine) {
+	if got := delegationDropLines(doc.Drops.Lines); len(got) != 1 || !strings.HasPrefix(got[0], onlyDelegationLine) {
 		t.Errorf("the app's lines drop the delegations %q, want the delegation only alone", got)
 	}
-	rows := []struct {
-		what       string
-		of         func(policydoc.Doc) []string
-		gone, kept []string
-	}{
+	rows := slices.Concat([]dropRow{
 		{"admin keys", labelsOf, []string{"laptop", "phone", "slate"}, nil},
 		{"read keys", readDevicesOf, []string{"laptop", "phone"}, nil},
 		{"break-glass keys", breakGlassLines, []string{glass}, nil},
-		{"agents", agentNamesOf, []string{"bot"}, []string{"keeper"}},
-		{"grants", grantsWhoOf, []string{"bot"}, nil},
-		{"scope entries", scopeEntriesOf, []string{"both/bot", "only/bot"}, []string{"both/keeper"}},
-		{"delegations", delegationNamesOf, []string{"only"}, []string{"any", "both"}},
-	}
+	}, botRows)
 	for _, laptopFirst := range []bool{false, true} {
 		terminal := world(laptopFirst)
 		terminal.answer(slices.Repeat([]string{"y"}, 9)...)
 		if err := terminal.recoverNow(t); err != nil {
 			t.Fatalf("the terminal's recovery with the laptop first = %v: %v", laptopFirst, err)
 		}
-		if got := delegationLines(strings.Split(terminal.out.String(), "\n")); len(got) != 1 || !strings.HasPrefix(got[0], onlyLine) {
+		if got := delegationDropLines(strings.Split(terminal.out.String(), "\n")); len(got) != 1 || !strings.HasPrefix(got[0], onlyDelegationLine) {
 			t.Errorf("with the laptop first = %v, the terminal's confirmation drops the delegations %q, want the delegation only alone", laptopFirst, got)
 		}
 		for _, c := range rows {
 			got := c.of(next)
 			want := slices.DeleteFunc(c.of(terminal.head(t)), func(held string) bool { return !slices.Contains(c.of(head), held) })
-			if !slices.Equal(got, want) || slices.ContainsFunc(c.gone, func(g string) bool { return slices.Contains(got, g) }) ||
-				slices.ContainsFunc(c.kept, func(k string) bool { return !slices.Contains(got, k) }) {
+			if !slices.Equal(got, want) || c.breaks(got) {
 				t.Errorf("with the laptop first = %v, the drops hold the %s %v and the terminal's recovery %v, want the same ones without %v and with %v", laptopFirst, c.what, got, want, c.gone, c.kept)
 			}
 		}

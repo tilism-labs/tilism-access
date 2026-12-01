@@ -1379,7 +1379,10 @@ server that has made no report, and a server that is current and carries informa
   ],
   "kept_change": null,
   "waiting_for": [],
-  "retry": null
+  "retry": null,
+  "recovery": null,
+  "removing": null,
+  "restore": []
 }
 ```
 
@@ -1391,7 +1394,8 @@ The document of a device that is not a complete owner setup:
   "set_up": false,
   "account": null,
   "checked_at": "2027-01-15T08:00:00Z",
-  "policy": null, "devices": [], "servers": [], "kept_change": null, "waiting_for": [], "retry": null
+  "policy": null, "devices": [], "servers": [], "kept_change": null, "waiting_for": [], "retry": null,
+  "recovery": null, "removing": null, "restore": []
 }
 ```
 
@@ -1408,7 +1412,8 @@ only document that the start-over of rule 14 acts on:
     "pin": "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
   },
   "checked_at": "2027-01-15T08:00:00Z",
-  "policy": null, "devices": [], "servers": [], "kept_change": null, "waiting_for": [], "retry": null
+  "policy": null, "devices": [], "servers": [], "kept_change": null, "waiting_for": [], "retry": null,
+  "recovery": null, "removing": null, "restore": []
 }
 ```
 
@@ -1424,7 +1429,8 @@ The document of a device that has stored no head and could not ask its service (
     "pin": "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
   },
   "checked_at": "2027-01-15T08:00:00Z",
-  "policy": null, "devices": [], "servers": [], "kept_change": null, "waiting_for": ["follow"], "retry": "service"
+  "policy": null, "devices": [], "servers": [], "kept_change": null, "waiting_for": ["follow"], "retry": "service",
+  "recovery": null, "removing": null, "restore": []
 }
 ```
 
@@ -1643,7 +1649,7 @@ The rules, each of which holds for version 1:
 The document from the device `phone` once its removal of the lost `mac` has landed, which also took the device `ipad`
 and the agent `backup`, while the server `db1` is behind, from the build of rule 15:
 
-```
+```json
 {
   "v": 1,
   "set_up": true,
@@ -1680,7 +1686,7 @@ and the agent `backup`, while the server `db1` is behind, from the build of rule
 
 The document of a device whose owner mode a recovery started, while the recovery's posted records may be in force:
 
-```
+```json
 {
   "v": 1,
   "set_up": false,

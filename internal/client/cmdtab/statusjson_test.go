@@ -97,6 +97,10 @@ func TestStatusJSONPrintsTheDocumentOfWhatStatusDecided(t *testing.T) {
 	unrecorded := publish.ServerLine{Name: "db1", Listed: true, State: publish.StateUnconfirmed, Tags: []string{}, ExpectedVersion: ptr(version13),
 		Report: &publish.ReportFact{At: at(reportedAt), Applied: ptr(version13)}}
 
+	withChecklist := head13()
+	withChecklist.Removing = &publish.Removing{Label: "mac", Keep: []string{"ipad"}}
+	withChecklist.Restore = []publish.RestoreItem{{ID: "servers", Name: ptr("db1")}, {ID: "ca"}}
+
 	tests := []struct {
 		name   string
 		status publish.Status
@@ -105,22 +109,25 @@ func TestStatusJSONPrintsTheDocumentOfWhatStatusDecided(t *testing.T) {
 		{"a server that is current", head13(web1Current()), `{"v":1,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":{"version":13,"hash":"` + headHash + `"},` +
 			`"devices":[{"label":"mac","fingerprint":"` + macPrint + `"},{"label":"phone","fingerprint":"` + phonePrint + `"}],` +
 			`"servers":[{"name":"web1","tags":["web"],"host_key":"` + web1Print + `","pin":"host-cert","state":"current","expected_version":13,` +
-			`"report":{"reported_at":"` + reportedAt + `","applied_version":13},"looks":[],"info":[]}],"kept_change":null,"waiting_for":[],"retry":null}`},
+			`"report":{"reported_at":"` + reportedAt + `","applied_version":13},"looks":[],"info":[]}],"kept_change":null,"waiting_for":[],"retry":null,"recovery":null,"removing":null,"restore":[]}`},
 		{"a report that did not verify is no report", head13(unverifiable), `{"v":1,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":{"version":13,"hash":"` + headHash + `"},` +
 			`"devices":[{"label":"mac","fingerprint":"` + macPrint + `"},{"label":"phone","fingerprint":"` + phonePrint + `"}],` +
-			`"servers":[{"name":"db1","tags":[],"host_key":"` + db1Print + `","pin":"first-use","state":"unverifiable","expected_version":13,"report":null,"looks":[],"info":[]}],"kept_change":null,"waiting_for":[],"retry":null}`},
+			`"servers":[{"name":"db1","tags":[],"host_key":"` + db1Print + `","pin":"first-use","state":"unverifiable","expected_version":13,"report":null,"looks":[],"info":[]}],"kept_change":null,"waiting_for":[],"retry":null,"recovery":null,"removing":null,"restore":[]}`},
 		{"a server that is stale still prints the document, with its older report", head13(stale), `{"v":1,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":{"version":13,"hash":"` + headHash + `"},` +
 			`"devices":[{"label":"mac","fingerprint":"` + macPrint + `"},{"label":"phone","fingerprint":"` + phonePrint + `"}],` +
 			`"servers":[{"name":"web1","tags":["web"],"host_key":"` + web1Print + `","pin":"host-cert","state":"stale","expected_version":13,` +
-			`"report":{"reported_at":"` + staleAt + `","applied_version":12},"looks":[],"info":[]}],"kept_change":null,"waiting_for":[],"retry":null}`},
+			`"report":{"reported_at":"` + staleAt + `","applied_version":12},"looks":[],"info":[]}],"kept_change":null,"waiting_for":[],"retry":null,"recovery":null,"removing":null,"restore":[]}`},
 		{"a HOST that was asked for and is not in the head is dropped", head13(unlisted), `{"v":1,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":{"version":13,"hash":"` + headHash + `"},` +
-			`"devices":[{"label":"mac","fingerprint":"` + macPrint + `"},{"label":"phone","fingerprint":"` + phonePrint + `"}],"servers":[],"kept_change":null,"waiting_for":[],"retry":null}`},
+			`"devices":[{"label":"mac","fingerprint":"` + macPrint + `"},{"label":"phone","fingerprint":"` + phonePrint + `"}],"servers":[],"kept_change":null,"waiting_for":[],"retry":null,"recovery":null,"removing":null,"restore":[]}`},
 		{"a server that this device holds no pin for says none, and no key", head13(unrecorded), `{"v":1,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":{"version":13,"hash":"` + headHash + `"},` +
 			`"devices":[{"label":"mac","fingerprint":"` + macPrint + `"},{"label":"phone","fingerprint":"` + phonePrint + `"}],` +
 			`"servers":[{"name":"db1","tags":[],"host_key":"","pin":"none","state":"unconfirmed","expected_version":13,` +
-			`"report":{"reported_at":"` + reportedAt + `","applied_version":13},"looks":[],"info":[]}],"kept_change":null,"waiting_for":[],"retry":null}`},
+			`"report":{"reported_at":"` + reportedAt + `","applied_version":13},"looks":[],"info":[]}],"kept_change":null,"waiting_for":[],"retry":null,"recovery":null,"removing":null,"restore":[]}`},
+		{"a removal that this device records and the checklist that it leaves", withChecklist, `{"v":1,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":{"version":13,"hash":"` + headHash + `"},` +
+			`"devices":[{"label":"mac","fingerprint":"` + macPrint + `"},{"label":"phone","fingerprint":"` + phonePrint + `"}],"servers":[],"kept_change":null,"waiting_for":[],"retry":null,` +
+			`"recovery":null,"removing":{"label":"mac","keep":["ipad"]},"restore":[{"id":"servers","name":"db1"},{"id":"ca","name":null}]}`},
 		{"an account that published no policy", publish.Status{At: clockAt, Account: testAccount, Info: []string{"No policy is published yet, so there is no server to show."}},
-			`{"v":1,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":null,"devices":[],"servers":[],"kept_change":null,"waiting_for":[],"retry":null}`},
+			`{"v":1,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":null,"devices":[],"servers":[],"kept_change":null,"waiting_for":[],"retry":null,"recovery":null,"removing":null,"restore":[]}`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -133,19 +140,22 @@ func TestStatusJSONPrintsTheDocumentOfWhatStatusDecided(t *testing.T) {
 }
 
 func TestStatusJSONExits(t *testing.T) {
-	notSetUp := `{"v":1,"set_up":false,"account":null,"checked_at":"` + checkedAt + `","policy":null,"devices":[],"servers":[],"kept_change":null,"waiting_for":[],"retry":null}`
-	lapsedDoc := `{"v":1,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":null,"devices":[],"servers":[],"kept_change":null,"waiting_for":["republish"],"retry":null}`
+	notSetUp := `{"v":1,"set_up":false,"account":null,"checked_at":"` + checkedAt + `","policy":null,"devices":[],"servers":[],"kept_change":null,"waiting_for":[],"retry":null,"recovery":null,"removing":null,"restore":[]}`
+	lapsedDoc := `{"v":1,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":null,"devices":[],"servers":[],"kept_change":null,"waiting_for":["republish"],"retry":null,"recovery":null,"removing":null,"restore":[]}`
 	lapsed := head13(web1Current())
 	lapsed.Expired = "The policy expired at 2027-01-14T08:00:00Z. Run tilism publish --republish."
+	lapsedRemoving := lapsed
+	lapsedRemoving.Removing = &publish.Removing{Label: "mac"}
+	lapsedRemovingDoc := strings.Replace(lapsedDoc, `"removing":null`, `"removing":{"label":"mac","keep":[]}`, 1)
 	unrecorded := head13()
 	unrecorded.Head.Version = 1
 	unrecordedDoc := `{"v":1,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":{"version":1,"hash":"` + headHash + `"},` +
-		`"devices":[{"label":"mac","fingerprint":"` + macPrint + `"},{"label":"phone","fingerprint":"` + phonePrint + `"}],"servers":[],"kept_change":null,"waiting_for":[],"retry":null}`
+		`"devices":[{"label":"mac","fingerprint":"` + macPrint + `"},{"label":"phone","fingerprint":"` + phonePrint + `"}],"servers":[],"kept_change":null,"waiting_for":[],"retry":null,"recovery":null,"removing":null,"restore":[]}`
 	unlearned := func(cannotVerify bool, reason string) publish.Status {
 		return publish.Status{At: clockAt, Account: testAccount, Notes: []string{reason}, Unlearned: &publish.Unlearned{CannotVerify: cannotVerify, Reason: reason}}
 	}
 	waitsDoc := func(retry string) string {
-		return `{"v":1,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":null,"devices":[],"servers":[],"kept_change":null,"waiting_for":["follow"],"retry":"` + retry + `"}`
+		return `{"v":1,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":null,"devices":[],"servers":[],"kept_change":null,"waiting_for":["follow"],"retry":"` + retry + `","recovery":null,"removing":null,"restore":[]}`
 	}
 	owner := machine.Stored{machine.Owner: machine.Done}
 	tests := []struct {
@@ -161,6 +171,7 @@ func TestStatusJSONExits(t *testing.T) {
 		{name: "a machine with no mode", code: ExitDone, stdout: notSetUp},
 		{name: "an owner setup that did not finish", stored: machine.Stored{machine.Owner: machine.Started}, code: ExitDone, stdout: notSetUp},
 		{name: "a head that lapsed", stored: machine.Stored{machine.Owner: machine.Done}, status: lapsed, code: ExitLook, stdout: lapsedDoc, says: "The policy expired at 2027-01-14T08:00:00Z. Run tilism publish --republish."},
+		{name: "a head that lapsed while a removal is held", stored: machine.Stored{machine.Owner: machine.Done}, status: lapsedRemoving, code: ExitLook, stdout: lapsedRemovingDoc, says: "The policy expired at 2027-01-14T08:00:00Z. Run tilism publish --republish."},
 		{name: "a version 1 that the service holds and this device has not recorded", stored: owner, status: unrecorded, code: ExitDone, stdout: unrecordedDoc},
 		{name: "a service that could not be asked", stored: owner, status: unlearned(false, "The coordination service could not be asked for version 1 of your policy: down"),
 			code: ExitLook, stdout: waitsDoc("service"), says: "could not be asked for version 1 of your policy: down"},
@@ -216,7 +227,7 @@ func TestStatusJSONNamesTheKeptPair(t *testing.T) {
 	lapsed := noPolicy(kept(changes.RefusedFinal))
 	lapsed.Expired = "The policy expired at 2027-01-14T08:00:00Z. Run tilism publish --republish."
 	document := func(kept, waiting string) string {
-		return `{"v":1,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":null,"devices":[],"servers":[],"kept_change":` + kept + `,"waiting_for":` + waiting + `,"retry":null}`
+		return `{"v":1,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":null,"devices":[],"servers":[],"kept_change":` + kept + `,"waiting_for":` + waiting + `,"retry":null,"recovery":null,"removing":null,"restore":[]}`
 	}
 	pair := func(refused string) string {
 		return `{"id":"` + keptID + `","version":1,"hash":"` + headHash + `","refused":` + refused + `}`
@@ -254,7 +265,7 @@ func TestStatusJSONIsOfferedByTheCommandTable(t *testing.T) {
 	c := statusCall(t, nil, &out, &errOut)
 	c.Admin.Now = func() time.Time { return clockAt }
 	env := Env{Machine: c.Machine, Admin: c.Admin, Stdout: &out, Stderr: &errOut}
-	want := compact(t, `{"v":1,"set_up":false,"account":null,"checked_at":"`+checkedAt+`","policy":null,"devices":[],"servers":[],"kept_change":null,"waiting_for":[],"retry":null}`)
+	want := compact(t, `{"v":1,"set_up":false,"account":null,"checked_at":"`+checkedAt+`","policy":null,"devices":[],"servers":[],"kept_change":null,"waiting_for":[],"retry":null,"recovery":null,"removing":null,"restore":[]}`)
 	if code := Dispatch(t.Context(), Commands(), env, []string{"status", "--json"}); code != ExitDone || out.String() != want || errOut.Len() != 0 {
 		t.Errorf("status --json = %d, stdout %q, stderr %q, want 0, %q and no stderr", code, out.String(), errOut.String(), want)
 	}

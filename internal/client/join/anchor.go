@@ -150,8 +150,8 @@ func listOf(ctx context.Context, v sigdoc.Verifier, lists []*commonv1.Entry, hel
 // retries a failed walk makes a new store. An expired head is [policydoc.ErrExpired] and a head not of tenant is
 // [policydoc.ErrChain].
 func FollowFrom(ctx context.Context, v sigdoc.Verifier, fetch policydoc.Fetch, store policydoc.Store, a policydoc.Anchor, tenant string, now time.Time) (policydoc.Parsed, error) {
-	if store == nil || tenant == "" {
-		return policydoc.Parsed{}, fmt.Errorf("join: a walk needs a store and the tenant that it walks for: %w", policydoc.ErrInvalid)
+	if store == nil {
+		return policydoc.Parsed{}, fmt.Errorf("join: a walk needs a store: %w", policydoc.ErrInvalid)
 	}
 	saved, ok, err := store.Load(ctx)
 	switch {
@@ -163,6 +163,16 @@ func FollowFrom(ctx context.Context, v sigdoc.Verifier, fetch policydoc.Fetch, s
 		return policydoc.Parsed{}, fmt.Errorf("join: the store holds a head at version %d, and a walk from an anchor starts from a store that holds none: %w", saved.Version, policydoc.ErrInvalid)
 	case !sameAnchor(saved.Anchor, a):
 		return policydoc.Parsed{}, fmt.Errorf("join: the store holds another anchor than the one this walk starts from: %w", policydoc.ErrInvalid)
+	}
+	return Walk(ctx, v, fetch, store, tenant, now)
+}
+
+// Walk is the walk of [FollowFrom] from whatever record store holds: the anchor alone, or a head that the caller vouches for. A
+// head above the anchor's version is the caller's word, so a caller that resumes owns the check that the walk ends on the head
+// that it expects.
+func Walk(ctx context.Context, v sigdoc.Verifier, fetch policydoc.Fetch, store policydoc.Store, tenant string, now time.Time) (policydoc.Parsed, error) {
+	if tenant == "" {
+		return policydoc.Parsed{}, fmt.Errorf("join: a walk needs the tenant that it walks for: %w", policydoc.ErrInvalid)
 	}
 	f, err := policydoc.NewFollower(ctx, v, fetch, store)
 	if err != nil {

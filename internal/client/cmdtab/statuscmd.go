@@ -38,7 +38,7 @@ func statusWith(ctx context.Context, c *Call, readOwner func(context.Context, *C
 		if storedErr != nil {
 			return storedErr
 		}
-		return c.statusJSON(ctx, ownerShown, readOwner)
+		return c.statusJSON(ctx, ownerShown, statusRecoveryOf(paths, stored), readOwner)
 	}
 	if ownerShown {
 		if owner, err = c.readOwner(ctx, readOwner); err != nil {
@@ -83,7 +83,21 @@ func ownerStatus(ctx context.Context, c *Call) (publish.Status, error) {
 // statusAsk stops at a lapsed head with --json, because the document has no use for that head's servers, whose reports would
 // be read and thrown away.
 func statusAsk(c *Call) publish.StatusAsk {
-	return publish.StatusAsk{Hosts: c.Args, StopAtLapse: c.Has("json"), Kept: c.Has("json")}
+	asJSON := c.Has("json")
+	return publish.StatusAsk{Hosts: c.Args, StopAtLapse: asJSON, Kept: asJSON, Checklist: asJSON}
+}
+
+// statusRecoveryOf reads the state alone and calls nothing, and a state that can't be read gives no recovery, because the
+// document of a machine that is not set up promises to read nothing and must not fail for a file.
+func statusRecoveryOf(paths localstate.Paths, stored machine.Stored) *statusRecovery {
+	if stored[machine.Owner] != machine.Started {
+		return nil
+	}
+	s, err := keys.Load(paths.Owner)
+	if err != nil || s.RecoveryForm == "" {
+		return nil
+	}
+	return &statusRecovery{Unfinished: true, Posted: s.RecoveryPosted(), Form: s.RecoveryForm}
 }
 
 // printOwner prints the owner section of status, whose information-only lines do not change the exit code

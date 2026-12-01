@@ -83,6 +83,15 @@ func askedFor(t *testing.T, pub ssh.PublicKey) int {
 	return strings.Count(string(raw), "\n")
 }
 
+// heavy skips the test under -short. A test is heavy when it takes over 30 s alone, or when it tests memory, load or a
+// soak. Call it first in the test.
+func heavy(t *testing.T) {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy: runs in nightly.yml and at the release tag (build-sheets.md, Heavy tests)")
+	}
+}
+
 // TestMain makes the test binary the exec helper of a world ([helperArg]). Otherwise it sets the SSH_ASKPASS program of
 // [askpassScript] and a GORACE that keeps the race detector from waiting 1 s before each exit of a helper.
 func TestMain(m *testing.M) {

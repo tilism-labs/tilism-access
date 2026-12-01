@@ -118,6 +118,8 @@ func Commands() Table {
 		stub("change export", Owner, "", "export a change to sign on another device"),
 		{Name: "change import", Sets: Owner, Args: "FILE", Summary: "keep a change that another device exported, once every signature of it verifies",
 			Example: "tilism change import change.json", Handler: changeImportHandler},
+		{Name: "restore dismiss", Sets: Owner, Args: "ID [NAME]", Summary: "hide, on this device, an item of status's restore list that you need no step for, until a later removal takes it again",
+			Example: "tilism restore dismiss devices ipad", InCall: true, Handler: restoreDismissHandler},
 		{Name: "cert revoke", Sets: Owner, Args: "SERIAL", Summary: "revoke a certificate by serial, under every CA of the policy that can sign one",
 			Example: "tilism cert revoke 1201", Handler: certRevokeHandler},
 		{Name: "ca host", Sets: Owner, Args: "SERVER", Summary: "make a server that host add added the CA that signs your agents' certificates, and publish it in 1 approval",

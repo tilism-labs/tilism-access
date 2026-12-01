@@ -628,8 +628,6 @@ func recordedPublication(dir string, d keys.RecordedDrops, own ssh.PublicKey) (p
 	return publication{pair: pair, grants: grants, own: own, keepsBaseline: func() bool { return false }, resend: dropsGrants}, nil
 }
 
-func posted(s keys.State) bool { return len(s.RecoveryKept) > 0 }
-
 type keptTest struct {
 	served map[string]bundle.Revocation
 	letGo  int

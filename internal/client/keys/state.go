@@ -93,6 +93,14 @@ type State struct {
 	// choice.
 	RecoveryChosen bool      `json:"recovery_chosen,omitempty"`
 	Recovery       *Recovery `json:"recovery,omitempty"`
+	// RecoveryForm is [RecoveryFormApp] or [RecoveryFormTerminal] on a state that `tilism init --recover` wrote in that form. Nothing
+	// clears it, because status reads it only while the owner mode is not done.
+	RecoveryForm string `json:"recovery_form,omitempty"`
+	// Removal is the record of the removal that `tilism key revoke` started, which `status --json` shows as `removing`. That
+	// form's run is its 1 writer and its 1 clearer.
+	Removal     *RemovalRecord `json:"removal,omitempty"`
+	Dismissed   []Dismissal    `json:"restore_dismissed,omitempty"`
+	RemovalWalk *RemovalWalk   `json:"removal_walk,omitempty"`
 	// RecoveryKept is the IDs of the drops' records, written in the same write as the signed drops and outliving the records. A
 	// record whose ID is kept is never signed or carried again.
 	RecoveryKept []KeptRecord `json:"recovery_kept,omitempty"`
@@ -308,7 +316,7 @@ func (s State) validate() error {
 	if err := s.validateRecovery(); err != nil {
 		return fmt.Errorf("it holds a recovery record that this tilism does not read: %w", err)
 	}
-	return nil
+	return s.validateChecklist()
 }
 
 func (s State) validateToSave() error {

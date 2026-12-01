@@ -145,7 +145,7 @@ func (a Admin) RecoveredState(ctx context.Context, dir string, k Key, admin poli
 		return State{}, err
 	}
 	s := State{
-		Keys: []Key{k}, ReadKey: readKey, ReadKeyStore: store.Name(), ReadKeyStaged: true,
+		Keys: []Key{k}, ReadKey: readKey, ReadKeyStore: store.Name(), ReadKeyStaged: true, RecoveryForm: RecoveryFormTerminal,
 		Tenant: acct.Tenant, CoordinatorURL: acct.URL, CoordinatorPin: acct.Pin,
 	}
 	if s.SealKey, err = a.ensureSealKey(ctx, dir, os.Geteuid(), store, sealKeyTaken(s, &head)); err != nil {
@@ -236,7 +236,7 @@ func RecoveredAppState(own AppRecoveryKeys, recovery Key, admin policydoc.AdminK
 	}
 	app := own.Admin
 	app.Staged = true
-	s := State{Keys: []Key{app, recovery}, ReadKeyStaged: true, Tenant: acct.Tenant, CoordinatorURL: acct.URL, CoordinatorPin: acct.Pin}
+	s := State{Keys: []Key{app, recovery}, ReadKeyStaged: true, RecoveryForm: RecoveryFormApp, Tenant: acct.Tenant, CoordinatorURL: acct.URL, CoordinatorPin: acct.Pin}
 	s.SetReadHelper(own.Read)
 	return s, nil
 }

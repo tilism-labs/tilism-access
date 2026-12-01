@@ -32,6 +32,7 @@ type StatusAsk struct {
 	Hosts       []string
 	StopAtLapse bool
 	Kept        bool
+	Checklist   bool
 }
 
 const noPolicyYet = "No policy is published yet, so there is no server to show."
@@ -43,8 +44,8 @@ const (
 )
 
 // Status is what `tilism status` shows an owner. Info needs no look; Expired, "" for a head that has not lapsed, and Notes come
-// before the servers, Expired first, and each needs a look. Servers has 1 line for each server that was asked for, in the order
-// of their names.
+// before the servers, Expired first, and each needs a look. Servers has 1 line for each server that was asked for, in the order of
+// their names.
 type Status struct {
 	Info      []string
 	Expired   string
@@ -55,6 +56,24 @@ type Status struct {
 	Head      *Head
 	Unlearned *Unlearned
 	Kept      *KeptChange
+	Removing  *Removing
+	Restore   []RestoreItem
+}
+
+// Removing is the removal that `tilism key revoke` started on this device: the label of the lost device and the labels of the
+// devices that the owner keeps.
+type Removing struct {
+	Label string
+	Keep  []string
+}
+
+// removingOf is the [Removing] of the record in s, and nil when s holds none. It is the 1 test of whether s holds a removal's
+// record.
+func removingOf(s keys.State) *Removing {
+	if s.Removal == nil {
+		return nil
+	}
+	return &Removing{Label: s.Removal.Label, Keep: slices.Clone(s.Removal.Keep)}
 }
 
 // Clean reports whether nothing in s needs a look, which is the only status that exits 0.
@@ -96,19 +115,23 @@ func statusHosts(asked []string) ([]string, error) {
 }
 
 type statusRead struct {
-	service  *svc.Service
-	tenant   string
-	read     coordinator.Signer
-	verifier sigdoc.Verifier
-	head     policydoc.Doc
-	servers  []string
-	reader   servedReader
-	served   map[string]servedHead
-	stuck    unfollowed
-	store    hosts.Hosts
-	keyDocs  map[string]*hosts.KeptKeyDoc
-	headHash string
-	expired  string
+	service   *svc.Service
+	tenant    string
+	read      coordinator.Signer
+	verifier  sigdoc.Verifier
+	head      policydoc.Doc
+	servers   []string
+	reader    servedReader
+	served    map[string]servedHead
+	stuck     unfollowed
+	store     hosts.Hosts
+	keyDocs   map[string]*hosts.KeptKeyDoc
+	headHash  string
+	expired   string
+	parsed    policydoc.Parsed
+	anchor    policydoc.Anchor
+	dismissed []keys.Dismissal
+	walked    *keys.RemovalWalk
 }
 
 // Status reads what each server of the head applied, from the host's own signed report. Each HOST is checked before any read,
@@ -137,10 +160,11 @@ func (p Publisher) Status(ctx context.Context, ask StatusAsk) (Status, error) {
 		if st.Account, err = keys.AccountOf(s.Tenant, s.CoordinatorURL, s.CoordinatorPin); err != nil {
 			return err
 		}
+		st.Removing = removingOf(*s)
 		if noHead = !later; noHead {
 			return p.statusFirst(ctx, paths, s, &st)
 		}
-		f, st.Notes, err = p.followForStatus(ctx, paths, s, asked)
+		f, st.Notes, err = p.followForStatus(ctx, paths, s, asked, ask.Checklist)
 		return err
 	})
 	if err != nil {
@@ -164,18 +188,24 @@ func (p Publisher) Status(ctx context.Context, ask StatusAsk) (Status, error) {
 			keeps = append(keeps, *keep)
 		}
 	}
-	switch err := p.keepKeyDocs(f, keeps); {
+	var checked *checklistKeep
+	if ask.Checklist && f.expired == "" {
+		if checked, err = p.checklist(ctx, f, &st); err != nil {
+			return Status{}, err
+		}
+	}
+	switch err := p.keepAfterReads(f, keeps, checked); {
 	case errors.Is(err, localstate.ErrBusy):
-		say(p.Admin.Err, "The host key documents that verified were not kept, because another tilism command holds the owner lock. The next tilism status keeps them.\n")
+		say(p.Admin.Err, "This status did not keep %s, because another tilism command holds the owner lock. The next tilism status keeps what it read.\n", notKept(keeps, checked))
 	case err != nil:
-		return Status{}, fmt.Errorf("the servers were read, and the host key documents that verified could not be kept: %w", err)
+		return Status{}, fmt.Errorf("the servers were read, and %s could not be kept: %w", notKept(keeps, checked), err)
 	}
 	return st, nil
 }
 
 // followForStatus runs with the owner lock held, on a state that has a published policy. A server of asked that the head does
 // not name is shown and not read.
-func (p Publisher) followForStatus(ctx context.Context, paths localstate.Paths, s *keys.State, asked []string) (statusRead, []string, error) {
+func (p Publisher) followForStatus(ctx context.Context, paths localstate.Paths, s *keys.State, asked []string, checklist bool) (statusRead, []string, error) {
 	service, err := s.Service()
 	if err != nil {
 		return statusRead{}, nil, err
@@ -214,6 +244,12 @@ func (p Publisher) followForStatus(ctx context.Context, paths localstate.Paths, 
 		return statusRead{}, nil, err
 	}
 	f.keyDocs = s.HostKeyDocs
+	if checklist {
+		f.parsed, f.dismissed, f.walked = followedHead, slices.Clone(s.Dismissed), s.RemovalWalk
+		if f.anchor, err = followerAnchor(ctx, paths); err != nil {
+			return statusRead{}, nil, err
+		}
+	}
 	return f, notes, nil
 }
 
@@ -314,50 +350,78 @@ func (f statusRead) keepOf(name string, recorded bool, kept, doc *hosts.KeptKeyD
 	return &keyDocKeep{name: name, doc: doc, recorded: recorded}
 }
 
-// keepKeyDocs keeps each document of keeps under the owner lock, reading hosts.json again so that a host removed since the
-// reads stays dropped. It pins no host: a pin is a known_hosts line that no revoke drops, so a certificate a stolen admin key
-// signed would outlive its revoke.
-func (p Publisher) keepKeyDocs(f statusRead, keeps []keyDocKeep) error {
-	if len(keeps) == 0 {
+// keepAfterReads pins no host, even one whose grants document carries a certificate: a pin is a plain known_hosts line that
+// nothing drops, so a certificate that a stolen admin key signed before its revoke would outlive the revoke as a pin.
+func (p Publisher) keepAfterReads(f statusRead, keeps []keyDocKeep, checked *checklistKeep) error {
+	if len(keeps) == 0 && checked == nil {
 		return nil
 	}
 	return p.Admin.LockedState(func(paths localstate.Paths, s *keys.State) error {
-		if keep, err := keepsUnderReads(paths, *s, f.headHash); err != nil || !keep {
-			return err
-		}
-		unrecorded, err := keepInRecords(paths, keeps)
+		changed := checked != nil && checked.apply(s)
+		kept, err := keepGuarded(paths, s, f, keeps)
 		if err != nil {
 			return err
 		}
-		changed := false
-		for _, k := range unrecorded {
-			if newerKeyDoc(s.HostKeyDocs[k.name], k.doc) {
-				s.KeepHostKeyDoc(k.name, k.doc)
-				changed = true
-			}
-		}
-		if !changed {
+		if !changed && !kept {
 			return nil
 		}
 		return keys.Saved(p.Admin.Err, keys.Save(paths.Owner, *s))
 	})
 }
 
-// keepsUnderReads reports whether status may keep documents: the owner mode is done, s records no recovery's lost keys and no
-// keys that `key revoke` marked, and s holds the head whose hash is headHash. Otherwise the head may still list a key that the
-// owner is dropping, so a document kept then could be a thief's.
+// notKept is the words for what was to be kept of keeps and checked, for a line that says it was not. It is "what this status read"
+// when neither was to be kept, so the words are never empty.
+func notKept(keeps []keyDocKeep, checked *checklistKeep) string {
+	var what []string
+	if len(keeps) > 0 {
+		what = append(what, "the host key documents that verified")
+	}
+	if checked != nil {
+		what = append(what, checked.what...)
+	}
+	if len(what) == 0 {
+		return "what this status read"
+	}
+	return joinAnd(what)
+}
+
+// keepGuarded keeps each document of keeps in s and reports whether s changed, for the caller to save. It changes nothing when
+// the guard says no.
+func keepGuarded(paths localstate.Paths, s *keys.State, f statusRead, keeps []keyDocKeep) (changed bool, err error) {
+	if keep, err := keepsUnderReads(paths, *s, f.headHash); err != nil || !keep {
+		return false, err
+	}
+	unrecorded, err := keepInRecords(paths, keeps)
+	if err != nil {
+		return false, err
+	}
+	for _, k := range unrecorded {
+		if newerKeyDoc(s.HostKeyDocs[k.name], k.doc) {
+			s.KeepHostKeyDoc(k.name, k.doc)
+			changed = true
+		}
+	}
+	return changed, nil
+}
+
+// keepsUnderReads reports whether status may keep documents: the owner mode is done, s records no recovery's lost keys, no keys
+// that `key revoke` marked and no removal that it started, and s holds the head whose hash is headHash. Otherwise the head may
+// still list a key that the owner is dropping, so a document kept then could be a thief's.
 func keepsUnderReads(paths localstate.Paths, s keys.State, headHash string) (bool, error) {
 	stored, err := machine.Read(paths.Mode)
 	if err != nil {
 		return false, err
 	}
-	dropping := len(s.RecoveryLost) != 0 || len(s.Removing) != 0
+	dropping := len(s.RecoveryLost) != 0 || len(s.Removing) != 0 || removingOf(s) != nil
 	return stored[machine.Owner] == machine.Done && !dropping && s.Head != nil && s.Head.Hash == headHash, nil
 }
 
-// keepInRecords puts each document of keeps whose host hosts.json holds a record of in that record, and returns the keeps of
-// the hosts that had no record at the read either. A host whose record another command dropped since stays dropped.
+// keepInRecords puts each document of keeps whose host hosts.json holds a record of in that record, and returns the keeps of the
+// hosts that had no record at the read either. A host whose record another command dropped since stays dropped.
 func keepInRecords(paths localstate.Paths, keeps []keyDocKeep) (unrecorded []keyDocKeep, err error) {
+	if len(keeps) == 0 {
+		return nil, nil
+	}
 	store, err := hosts.Load(paths.Owner)
 	if err != nil {
 		return nil, err

@@ -381,6 +381,11 @@ func TestStatusKeepsEachKeyDocumentThatItVerifies(t *testing.T) {
 				}
 			})
 		}, records: web1Only},
+		{name: "a state that holds a removal's record and no mark has nothing kept", host: "web2", prepare: func(t *testing.T, w *world) {
+			w.setState(t, func(s *keys.State) {
+				s.Removal = &keys.RemovalRecord{Label: "mac", Lost: "SHA256:" + strings.Repeat("A", 43)}
+			})
+		}, records: web1Only},
 		{name: "a record that another command drops between the reads and the save stays dropped", host: "web1", prepare: func(t *testing.T, w *world) {
 			w.keepsAnOlderKeyDoc(t, "web1")
 			w.whileReportIsRead(t, "web1", func() error { return hosts.Save(w.paths.Owner, hosts.Hosts{}) })
@@ -434,7 +439,7 @@ func TestStatusKeepsEachKeyDocumentThatItVerifies(t *testing.T) {
 				}
 				return err
 			})
-		}, records: web1Only, says: "were not kept, because another tilism command holds the owner lock"},
+		}, records: web1Only, says: "did not keep the host key documents that verified, because another tilism command holds the owner lock"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

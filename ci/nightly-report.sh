@@ -5,10 +5,10 @@
 # owner of the e2e lab is notified and not the author of the last merge. Nothing closes the issue; whoever fixes the
 # night closes it, and the next red night opens a new one.
 #
-# The workflow passes SERVER, REPO, TOKEN (the job's own token), SHA, RUN_URL, and the result of each job as T1_RESULT,
-# T3_RESULT and MEMTEST_RESULT. The token goes to curl in a config on stdin, so it is in no command line. A failure of
-# the API stops the script with 1 line on stderr and a non-zero exit, so that a run that could not report shows it; the
-# run is red already.
+# The workflow passes SERVER, REPO, TOKEN (the job's own token), SHA, RUN_URL, and the result of each job as
+# T1_RESULT, T3_RESULT and HEAVY_RESULT. The token goes to curl in a config on stdin, so it is in no command line. A
+# failure of the API stops the script with 1 line on stderr and a non-zero exit, so that a run that could not report
+# shows it; the run is red already.
 set -uo pipefail
 
 title='Nightly T1/T3 is red'
@@ -19,7 +19,7 @@ fail() {
 	exit 1
 }
 
-for v in SERVER REPO TOKEN SHA RUN_URL T1_RESULT T3_RESULT MEMTEST_RESULT; do
+for v in SERVER REPO TOKEN SHA RUN_URL T1_RESULT T3_RESULT HEAVY_RESULT; do
 	[[ -n ${!v:-} ]] || fail "$v is not set"
 done
 
@@ -34,9 +34,9 @@ api() {
 failed=()
 [[ $T1_RESULT == success ]] || failed+=(t1)
 [[ $T3_RESULT == success ]] || failed+=(t3)
-[[ $MEMTEST_RESULT == success ]] || failed+=(memtest)
+[[ $HEAVY_RESULT == success ]] || failed+=(heavy)
 ((${#failed[@]} > 0)) ||
-	fail "no job failed (t1 $T1_RESULT, t3 $T3_RESULT, memtest $MEMTEST_RESULT), so there is nothing to report"
+	fail "no job failed (t1 $T1_RESULT, t3 $T3_RESULT, heavy $HEAVY_RESULT), so there is nothing to report"
 names=$(printf '%s, ' "${failed[@]}")
 names=${names%, }
 
