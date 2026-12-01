@@ -227,3 +227,27 @@ func TestRetirementsRefusesTargetsThatAreNotTheRetiredRecords(t *testing.T) {
 		})
 	}
 }
+
+func TestRetireNeedPricesARetireAsTheWalkDoes(t *testing.T) {
+	atOne := revGrants()
+	atOne.AdminThreshold = 1
+	for _, row := range []struct {
+		name  string
+		g     Grants
+		rev   Revocation
+		price int
+		cut   bool
+		admin []bool
+	}{
+		{"a routine entry", revGrants(), record("agent", Target{Key: testKey(4)}), 1, false, []bool{false}},
+		{"an entry under an admin CA beside a routine one", revGrants(), record("owner", Target{Key: testKey(4)}, Target{CA: testKey(1), Serial: 7}), 2, false, []bool{false, true}},
+		{"the cut of an admin key at a threshold of 1", atOne, record("owner", Target{Key: testKey(1)}), 1, true, []bool{true}},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			price, cut, admin, err := RetireNeed(row.g, row.rev)
+			if err != nil || price != row.price || cut != row.cut || !slices.Equal(admin, row.admin) {
+				t.Errorf("RetireNeed = %d, cut %v, admin %v, %v; want %d, cut %v, admin %v", price, cut, admin, err, row.price, row.cut, row.admin)
+			}
+		})
+	}
+}

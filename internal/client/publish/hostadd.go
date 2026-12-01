@@ -192,7 +192,7 @@ type addition struct {
 	// presentedOnly is that the key was read with no login, which only a host that the head names may be added from.
 	presentedOnly bool
 
-	enrol, republish bool
+	enrol, republish, unreported bool
 
 	anchor  hostanchor.Anchor
 	version uint64

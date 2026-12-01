@@ -28,6 +28,51 @@ const (
 type retiredRecord struct {
 	id  string
 	rev bundle.Revocation
+	// marked are the servers, by the index of an entry, where the retire gives that entry nothing back: an owner record of the
+	// head keeps it revoked there, or the head stops it there as admin access.
+	marked  map[int][]string
+	servers []string
+	on      []string
+	// quiet are the entries that the review lists and does not headline: an entry that an owner record of tenant scope keeps
+	// revoked everywhere, and an owner record's entry that touches admin access, which the new head stops.
+	quiet map[int]bool
+}
+
+type headline struct {
+	text, who string
+	reach     serverReach
+}
+
+// headlines are the "regains" lines of rec, entry by entry, leaving out each entry that rec.quiet holds and each whose
+// servers its marks all take.
+func (rec retiredRecord) headlines() ([]headline, error) {
+	var out []headline
+	for i, t := range rec.rev.Add.All() {
+		reach, ok := rec.reach(i)
+		if rec.quiet[i] || !ok {
+			continue
+		}
+		name, what, err := entryWords(t)
+		if err != nil {
+			return nil, fmt.Errorf("%w: the record %s: %w", errNotDescribed, rec.id, err)
+		}
+		out = append(out, headline{text: name + " (" + rec.rev.Role + " record) regains " + what + " on " + serversText(reach), who: name, reach: reach})
+	}
+	return out, nil
+}
+
+// reach is where the retire gives entry i of rec back: its scope's servers less those of rec.marked, and false when that
+// leaves none.
+func (rec retiredRecord) reach(i int) (serverReach, bool) {
+	r, marked := scopeReach(rec.rev.Scope), rec.marked[i]
+	if !r.later {
+		return r, !slices.Contains(marked, r.named[0])
+	}
+	named := slices.DeleteFunc(slices.Clone(rec.on), func(s string) bool { return slices.Contains(marked, s) })
+	if len(named) == len(rec.servers) {
+		return r, true
+	}
+	return serverReach{named: named, later: true, judged: rec.servers, complement: true}, true
 }
 
 // errNotDescribed is a retire that the describer refuses to show an approval for, because the owner would approve an end of
@@ -38,35 +83,35 @@ var errNotDescribed = errors.New("the retire can't be described, so nothing was 
 // entry, in 1 line joined by `; `, and past 16 entries 1 count headline before it. A target that holds a retire, or that holds
 // no entry, is [errNotDescribed].
 func describeRetires(recs []retiredRecord) (string, error) {
-	var headlines []string
+	var all []headline
+	for _, rec := range recs {
+		if rec.rev.Retire.Len() > 0 || rec.rev.Add.Len() == 0 {
+			return "", fmt.Errorf("%w: the record %s holds a retire or no entry", errNotDescribed, rec.id)
+		}
+		lines, err := rec.headlines()
+		if err != nil {
+			return "", err
+		}
+		all = append(all, lines...)
+	}
+	texts := make([]string, len(all))
 	who := map[string]bool{}
 	var (
 		everywhere bool
 		servers    []string
 	)
-	for _, rec := range recs {
-		if rec.rev.Retire.Len() > 0 || rec.rev.Add.Len() == 0 {
-			return "", fmt.Errorf("%w: the record %s holds a retire or no entry", errNotDescribed, rec.id)
-		}
-		reach := scopeReach(rec.rev.Scope)
-		for _, t := range rec.rev.Add.All() {
-			name, what, err := entryWords(t)
-			if err != nil {
-				return "", fmt.Errorf("%w: the record %s: %w", errNotDescribed, rec.id, err)
-			}
-			headlines = append(headlines, name+" ("+rec.rev.Role+" record) regains "+what+" on "+serversText(reach))
-			who[name] = true
-		}
-		everywhere = everywhere || reach.later
-		servers = append(servers, reach.named...)
+	for i, h := range all {
+		texts[i], who[h.who] = h.text, true
+		everywhere = everywhere || h.reach.later
+		servers = append(servers, h.reach.named...)
 	}
-	line := strings.Join(headlines, "; ")
-	if len(headlines) <= maxHeadlines {
+	line := strings.Join(texts, "; ")
+	if len(all) <= maxHeadlines {
 		return line, nil
 	}
 	slices.Sort(servers)
 	servers = slices.Compact(servers)
-	count := strconv.Itoa(len(headlines)) + " revocations stop when this record takes effect" + givingBack(len(who), serverReach{named: servers, later: everywhere, judged: servers})
+	count := strconv.Itoa(len(all)) + " revocations stop when this record takes effect" + givingBack(len(who), serverReach{named: servers, later: everywhere, judged: servers})
 	return count + "\n" + line, nil
 }
 

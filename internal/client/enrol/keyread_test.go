@@ -75,13 +75,13 @@ func keptBy(t *testing.T, owner ssh.Signer, ts int64) *hosts.KeptKeyDoc {
 	return &hosts.KeptKeyDoc{Doc: string(doc), Sig: string(sig), Floor: uint64(ts)} //nolint:gosec // G115: ts is positive
 }
 
-func readOf(t *testing.T, head policydoc.Doc, kept *hosts.KeptKeyDoc, served *commonv1.Signed) (hostreport.KeyDoc, *hosts.KeptKeyDoc, error) {
+func readOf(t *testing.T, head policydoc.Doc, dropped []ssh.PublicKey, kept *hosts.KeptKeyDoc, served *commonv1.Signed) (hostreport.KeyDoc, *hosts.KeptKeyDoc, error) {
 	t.Helper()
 	f, s := startFake(t, nil)
 	if served != nil {
 		f.held.Store(&ownerv1.GetHostKeyResponse{KeyDoc: served})
 	}
-	return ReadKeyDoc(t.Context(), KeyDocRead{Service: s, Tenant: tenant, Host: host, Read: token, Verifier: realVerifier(t), Head: head, Kept: kept, Now: now})
+	return ReadKeyDoc(t.Context(), KeyDocRead{Service: s, Tenant: tenant, Host: host, Read: token, Verifier: realVerifier(t), Head: head, Kept: kept, Dropped: dropped, Now: now})
 }
 
 func TestReadKeyDocRefusesWhatTheHeadDidNotVouchFor(t *testing.T) {
@@ -95,10 +95,15 @@ func TestReadKeyDocRefusesWhatTheHeadDidNotVouchFor(t *testing.T) {
 		at        int64
 		kept      *hosts.KeptKeyDoc
 		notFound  bool
+		forged    bool
 		want      error
+		uncounted bool
 	}{
-		{name: "a document signed by a key outside the head", signer: outsider, at: base + 100, want: sshsig.ErrUntrustedKey},
-		{name: "a document signed by a key that the head has since dropped is the unverified kind", signer: removed, at: base + 100, want: ErrKeyDocUnverified},
+		{name: "a document signed by a key that this device's chain never held is not the uncounted kind", signer: outsider, at: base + 100, want: sshsig.ErrUntrustedKey},
+		{name: "a document signed by a key that the head has since dropped is the uncounted kind", signer: removed, at: base + 100, want: ErrKeyDocUncounted, uncounted: true},
+		{name: "a document whose dropped key's signature is over another document is not the uncounted kind", signer: removed, forged: true, at: base + 100, want: ErrKeyDocUnverified},
+		{name: "a document of another host that a dropped key signed is not the uncounted kind", signer: removed, docHost: "db1.example.test", at: base + 100, want: ErrKeyDocUnverified},
+		{name: "a document whose admin signature is over another document is the unverified kind", forged: true, at: base + 100, want: ErrKeyDocUnverified},
 		{name: "a document of another host", docHost: "db1.example.test", at: base + 100, want: ErrKeyDocScope},
 		{name: "a document of another tenant", docTenant: otherTenant, at: base + 100, want: ErrKeyDocScope},
 		{name: "a document older than the kept one", at: base + 100, kept: keptBy(t, admin, base+200), want: hostreport.ErrNotNewer},
@@ -110,11 +115,17 @@ func TestReadKeyDocRefusesWhatTheHeadDidNotVouchFor(t *testing.T) {
 			var served *commonv1.Signed
 			if !tc.notFound {
 				doc, sig := signedBy(t, cmp.Or(tc.signer, admin), cmp.Or(tc.docTenant, tenant), cmp.Or(tc.docHost, host), tc.at)
+				if tc.forged {
+					_, sig = signedBy(t, cmp.Or(tc.signer, admin), tenant, host, tc.at+1)
+				}
 				served = &commonv1.Signed{Payload: doc, Sig: sig}
 			}
-			got, rec, err := readOf(t, headOf(admin), tc.kept, served)
+			got, rec, err := readOf(t, headOf(admin), []ssh.PublicKey{removed.PublicKey()}, tc.kept, served)
 			if !errors.Is(err, tc.want) || rec != nil || got != (hostreport.KeyDoc{}) {
 				t.Fatalf("ReadKeyDoc = %+v, %+v, %v, want %v, no document and no record", got, rec, err, tc.want)
+			}
+			if uncounted := errors.Is(err, ErrKeyDocUncounted); uncounted != tc.uncounted {
+				t.Errorf("ReadKeyDoc = %v, which is ErrKeyDocUncounted: %v, want %v", err, uncounted, tc.uncounted)
 			}
 		})
 	}
@@ -163,7 +174,7 @@ func TestReadKeyDocKeepsADocumentThatTheHeadVouchesForAndTheFloorAllows(t *testi
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			doc, sig := signedBy(t, cmp.Or(tc.signer, admin), tenant, host, tc.ts)
-			got, rec, err := readOf(t, head, tc.kept, &commonv1.Signed{Payload: doc, Sig: sig})
+			got, rec, err := readOf(t, head, nil, tc.kept, &commonv1.Signed{Payload: doc, Sig: sig})
 			if err != nil || rec == nil || *rec != *tc.want || got.Host != host || got.TS != uint64(tc.ts) { //nolint:gosec // G115: ts is positive
 				t.Fatalf("ReadKeyDoc = %+v, %+v, %v, want the document at %d and the record %+v", got, rec, err, tc.ts, tc.want)
 			}

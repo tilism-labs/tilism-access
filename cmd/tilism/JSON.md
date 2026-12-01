@@ -1,6 +1,7 @@
 # The machine-readable outputs of tilism
 
 A command that offers `--json` prints 1 JSON object and a newline on stdout, and each schema below is versioned on its own.
+The 1 exception is `tilism console --json`, which streams JSON Lines, 1 object per line, as its section says.
 A command whose output type is a proto resource prints that resource. A command whose output
 needs facts that the resource doesn't hold, because they were verified on this device or are held only in this device's local state,
 has a section here instead.
@@ -675,7 +676,10 @@ The run goes in these steps, and a step that refuses ends the run with nothing o
    follow the chain again are exit 1 too, and keep the pair and its grants documents, so a rerun sends the pair again.
 7. Once the coordinator holds the policy, the run records it as the head and posts each server's grants document, as
    `tilism publish` does, which stops at the first document that the coordinator refuses or that a call fails to send. It
-   then exits 0 with the document, whatever the grants documents did.
+   then exits 0 with the document, whatever the grants documents did. When the change dropped a read key, the run then
+   signs through the helper's `sign-record` the retire of each record that the change's approval covers
+   (spec/revocation.md, "The review after a drop", step 4), which is a 2nd prompt, and a no leaves the publish landed and
+   the records listed for `tilism key review --json`.
 
 The document of a run with `--change k-f25aaa477c7bab897cdcead8169a739d` that published the security key `backup-2` as
 version 14 of a policy whose servers are `app1`, `db1` and `web1`:
@@ -1294,6 +1298,74 @@ The rules, each of which holds for version 1:
 9. The examples in this section are what the build of this form prints, and that build's test compares each to what
    `key revoke --json` prints, with the fences that its test reads.
 
+## `tilism key review --json [--offer HASH [--retire ID | --retire all]...]`
+
+This is the review after a drop (spec/revocation.md, "The review after a drop"). The app runs it when it starts and after
+each `publish --json`, `init --recover … --json` and `key revoke --json` that ends at exit 0, and the iPhone runs it as a
+call. With no `--offer` it signs and records nothing. `--offer HASH` answers the document whose `offer` is HASH: `--retire
+all` retires every record of it, `--retire ID` that record, and `--offer` alone is a no. Every record of the offer is
+recorded as shown, so one that no `--retire` names, or that waits past the run's cap, comes back only in `earlier`.
+
+The steps:
+1. It holds the flags to their rules: HASH is `sha256:` and 64 lower-case hex digits and comes once, ID is a record ID
+   and comes once, `--retire` needs `--offer`, and `all` comes alone. Under the owner lock it follows the head and posts the records that
+   this device holds and the coordinator has no verdict on.
+2. With nothing owed, it ends at exit 0 with `reviews` `[]` and reads no list.
+3. It reads the report of each server of the head, and keeps the servers still open for each owed key in `open_on`.
+4. It reads the records of every owed key in 1 pass and sorts them (rule 4). A key whose review is done leaves the state
+   after this run's pass, unless the run offers records and has no `--offer`, records wait past its 16 owner records, the
+   pass left out a record that it could not judge, or a `signed` record's retire waits to post.
+5. An offer that differs from HASH signs and records nothing and ends with the new document, at exit 3 while it offers
+   records, so no answer signs records the owner didn't see, and an ID that the offer lacks is the `other` stop. Otherwise
+   it records the offer as shown and signs the chosen through `sign-record`, up to 256 in each owner record and 16 owner
+   records in a run, posting each before it signs the next. The helper's approval of each owner record is the owner's
+   prompt.
+
+The document, after a recovery that dropped the read key of the lost device `phone`, whose host `db1` has not reported the
+drops, abridged where `…` stands for the rest of an ID, a fingerprint or a line:
+
+```json
+{"v": 1,
+ "reviews": [{"role": "agent", "label": "phone", "fingerprint": "SHA256:mdW5ANCr4nE91OeGshvvpZAxcd7GrGSX2Y1JgmZxKJI",
+              "version": 14, "open_on": ["db1"]}],
+ "lines": ["the key SHA256:Qm9v… (agent record) regains every login it gives on every server of the tenant"],
+ "records": [{"id": "sha256:a864…", "role": "agent", "retire": "offered", "lines": ["…"]},
+             {"id": "sha256:0c1f…", "role": "agent", "retire": "cosigned", "lines": ["…"]}],
+ "earlier": {"records": [], "line": null}, "offer": "sha256:5e88…", "retired": [], "waiting": 0,
+ "waiting_for": ["choice"], "stop": null}
+```
+
+The rules, each of which holds for version 1:
+1. `v` is 1.
+2. Every key is always present and every list is `[]` when empty. `offer`, `earlier.line` and `stop` are null when they
+   hold nothing.
+3. `reviews` are the open reviews, 1 for each dropped key, in the state's order. `role` is `agent`, `owner`, `narrowing`
+   or `delegated:<id>`. `label` is the admin key's label or the read key's device, and null for the narrowing key and a
+   delegate's key. `fingerprint` is the form that `ssh-keygen -l` prints, `version` the policy version that dropped the
+   key, and `open_on` the head's servers, in its order, that have not reported its drop.
+4. `records` are what this run shows, in ID order. `retire` is `offered` for a record that the review can end, `cosigned`
+   for one that a key of its role in the head also signed, `stays` for one that can't be retired, whose line says to issue
+   the access again, and `signed` for one whose retire this device signed and the coordinator has given no verdict on. A
+   reader shows a value it doesn't know as `stays`. A record whose retire this run stored is left out, because the next
+   pass no longer takes it. `lines` are the record's headlines and then its lines, shown in order and never edited.
+5. `lines` at the top is the full description: the count headline first past 16 headlines, then the headlines in their 1
+   joined line. The app shows it whenever it shows the records as rows.
+6. `earlier` are the records that this device showed before on every server where the pass takes them, by ID, with 1
+   `line` that counts them. They are in the offer, and are never shown again in full.
+7. `offer` is `sha256:` and the hex SHA-256 of the IDs of every `offered` record and of `earlier`, sorted and each ended by
+   1 LF. It is what `--offer` takes. The document of a run that answered its offer holds null, because that offer is
+   answered.
+8. `retired` are the IDs of the owner records that this run signed and the coordinator stored. `waiting` counts the
+   records past the run's 16 owner records, which the next run offers.
+9. `waiting_for` holds at most 1 value: `choice` while `offer` is not null or `waiting` is above 0, else `posting` while
+   a `signed` record is unposted, else `hosts` while a review is open. A reader treats a value it doesn't know as still
+   waiting.
+10. Exit 0 is no review open with nothing to choose or post, exit 3 a wait of rule 9, and exit 1 a stop, and each prints
+    the document. `stop` is `service`, `declined` or `other`, with `init --recover --json`'s rule 12 words, and
+    `retired` says what landed before it. Exit 2 is a flag that breaks its rule, and exit 75 and 77 are as for `pending
+    --json`. Exit 2, 75 and 77 print nothing on stdout and 1 `tilism:` line on stderr.
+11. It never holds a passphrase, a private key or a token.
+
 ## `tilism change cancel ID`
 
 This drops the change that this device keeps and that the service does not hold, for a program such as the tilism app,
@@ -1478,7 +1550,7 @@ The rules, each of which holds for version 1:
    13. `current`: every check above passes and the report carries no look, so `looks` is `[]`, though `info` can hold findings.
 
    A reader refuses a `state` that it doesn't know, so that a new word fails closed. Only `current` is the green tick.
-5. `tags` are the head's tags of the server, in its order. `host_key` is the fingerprint of the host key that this device pinned for the server, and `pin` is how it came to trust it, in the words of the human line: `fingerprint`, `known-hosts`, `host-cert` or `first-use`. For a server that this device holds no record of, which the head names and `tilism host add` has not run for, `host_key` is `""` and `pin` is `none`, which means that this device holds no pin for the host. `expected_version` is the version that the head says the server runs, from the same expectation that the human line uses, and null when the head's change for it isn't served yet.
+5. `tags` are the head's tags of the server, in its order. `host_key` is the fingerprint of the host key that this device pinned for the server, and `pin` is how it came to trust it, in the words of the human line: `fingerprint`, `known-hosts`, `host-cert`, `code` or `first-use`, where `code` is a server that `tilism host join` added by a code that this device verified. For a server that this device holds no record of, which the head names and `tilism host add` has not run for, `host_key` is `""` and `pin` is `none`, which means that this device holds no pin for the host. `expected_version` is the version that the head says the server runs, from the same expectation that the human line uses, and null when the head's change for it isn't served yet.
 6. `looks` and `info` are the findings of the host's report, split by the rule of `enrol.Findings` (spec/hostreport.md, "The kinds in use"): a notice of the kind `network-denial-residual` is information, and any other finding is a look, a kind that the CLI doesn't know included. Each is `{"kind", "subject", "text"}`, and they come with any `state` that has a report. A finding that has no kind or no subject has `""` for it. `kind` is the notice's kind as the report holds it, which the decoder holds to 32 printable ASCII bytes, and `""` for the findings that the CLI words itself, which are a refused or undone document, an expired grants document, a dropped routine CA line and what a refusing host still gives. A host whose report names a refused document in `rejected` defers every later document, so the CLI compares the document that it runs, once it verifies under the owner's keys, with the one that the service serves, when the host runs a lower version than that one and its report is not stale. Then it adds 1 look that names the version that the host runs, and the refused version and its reason when no look of an undone document names them, and tells the owner to fix the cause and publish again, and after it 1 look for each thing that the served document removes and the host still gives (`enrol.Withheld`). A refusing host whose document removes nothing that the host still gives adds no look. One whose documents can't be compared adds 1 look that says why and tells the owner to fix the cause and publish again (`enrol.WithheldUnknown`).
 7. Every host-supplied word of a finding is escaped exactly once, by the CLI, so a reader shows `subject` and `text` as they are and never unquotes or escapes them again. The CLI's own words are the `text` of the findings that have no kind, 1 line each, and the line of a refused or undone document, or of a refusing host that names its refusal, has the host's reason quoted inside it. A look for what a refusing host still gives quotes the owner's own document whole, as the diff of `publish` does. The look that says why it can't be shown quotes its cause after the CLI's words, clipped, because the cause can hold the coordination service's words. Every other `subject` and `text` is the host's own word, whatever its kind, because the CLI writes no text for a known kind either. Each is a Go-quoted string, clipped, as the human line prints it: `canon.Quote`, which is `canon.QuoteUpTo` with a 32-byte clip that notes the full length, so that printable non-ASCII is not escaped. It is the rule of `pending --json`, and the 2 change together to the decoder's rule in #968 (v0.2).
 8. `checked_at` is this device's clock when it judged, and `reported_at` is the report's signed `ts`, both in RFC 3339 and UTC to the second. The app computes relative times itself.
@@ -1944,12 +2016,21 @@ The rules, each of which holds for version 1:
 ## `tilism init owner --token-file FILE --confirm-tenant T --confirm-url U --confirm-pin P --json`
 
 This is what the setup recorded when the tilism app imports the account token that the operator sent, for a program that
-shows it. The app has shown the owner the account's tenant, URL and pin and has the owner's yes, so the 3 flags pass what the
-owner confirmed, and the setup refuses a token that names another account before it writes anything. FILE holds the token
-(`TENANT URL PIN`), or is `-` for stdin, which is allowed here because no question shares it. The flags hold only those 3
-public fields. A secret of an account never goes on the command line. The device needs its owner key first. The setup makes
-no key. The app's key step saves the 2 recovery keys with the owner key, so its device's setup is done here, and a device
-that has no recovery key yet waits for the 2 that a terminal's `tilism init owner` makes.
+shows it. The app has shown the owner the account's tenant, URL and pin and has the owner's yes, so the 3 flags pass
+what the owner confirmed, and the setup refuses a token that names another account before it writes anything. FILE holds
+the token, or is `-` for stdin, which is allowed here because no question shares it. The token is `TENANT URL PIN` or
+`TENANT URL PIN CONSOLE`, with white space allowed only at either end: the audience of spec/readauth.md ("The
+audience"), and then, when the coordinator serves a console for the tenant, 1 space and the console's origin, written as
+the `console_url` row of spec/policydoc.md ("The services object") allows. A token of any other shape, a 4th word that
+is no such `console_url` included, is refused before anything is written. The setup records the console with the
+account, and the first publish writes it as the policy's `console_url` (spec/policydoc.md, "The console's origin"). The
+console is not part of the account, so the app shows it to the owner with the account and passes no flag for it. A token
+whose origin was rewritten after the app showed it signs no browser in unseen, because the device shows the console's
+origin before its touch and says when it is not the last one it signed in to (spec/signin.md, "Getting a challenge"). A
+terminal's `tilism init owner` reads the same token and shows the console before its y/N. The flags hold only the 3
+public fields of the account. A secret of an account never goes on the command line. The device needs its owner key
+first. The setup makes no key. The app's key step saves the 2 recovery keys with the owner key, so its device's setup is
+done here, and a device that has no recovery key yet waits for the 2 that a terminal's `tilism init owner` makes.
 
 The document, from a device that has its key and no recovery key:
 
@@ -1995,8 +2076,8 @@ The rules, each of which holds for version 1:
 2. Every key is always present, and `waiting_for` is `[]` when nothing is waited for.
 3. `tenant`, `url` and `pin` are the account that the device recorded, in the 1 spelling that state.json holds and that the token's audience has: a lower-case UUID, a service URL (spec/policydoc.md, "The services object") and a pin, `sha256:` or `ca-sha256:` with 64 lower-case hex digits. `recovery` holds the same 3 values as the key document's `recovery` (the section above) spells them, and is never null here. It was added within version 1.
 4. `waiting_for` holds values from `device-key`, `account-token` and `backup-key`, in that order, and a reader treats a value that it doesn't know as still waiting. This command records the account and needs the device key, so it holds at most `backup-key`, which is the 2 recovery keys.
-5. Exit 3, which is a setup that waits for its recovery keys, and exit 0, which is a setup that is done, print the document. Exit 75 prints nothing on stdout and the lock's `tilism:` line on stderr, and means that another tilism command holds the lock and that nothing was done, so the app tries again. Any other non-zero exit prints nothing on stdout and 1 `tilism:` line on stderr, and no account was recorded by it. The same account again, while the recovery keys are still to make, is exit 3 with the same document. A token of another tenant, URL or pin than the flags confirm, another account than the device has, and a setup that is done are refused.
-6. It never holds the token or its bytes other than these 3 fields, a passphrase or a private key.
+5. Exit 3, which is a setup that waits for its recovery keys, and exit 0, which is a setup that is done, print the document. Exit 75 prints nothing on stdout and the lock's `tilism:` line on stderr, and means that another tilism command holds the lock and that nothing was done, so the app tries again. Any other non-zero exit prints nothing on stdout and 1 `tilism:` line on stderr, and no account was recorded by it. The same account again, while the recovery keys are still to make, is exit 3 with the same document, and is refused when its console differs from the one recorded, an absent one included. A token of another tenant, URL or pin than the flags confirm, another account than the device has, and a setup that is done are refused.
+6. It never holds the token or its bytes other than the 3 fields of the account, a passphrase or a private key, and the token's console is recorded in the state and is not in the document.
 7. The examples in this section are real output, because a test of the CLI compares each to what `init owner --json` prints.
 
 ## `tilism init --recover --key FILE --signer-cmd CMD --read-signer-cmd CMD2 --label LABEL --pub FILE --confirm-tenant T --confirm-url U --confirm-pin P [--lost LABEL] [--confirm-drops HASH | --drop-carry] [--fresh-state] --json`
@@ -2981,7 +3062,9 @@ The rules, each of which holds for version 1:
     records the dismissal of the `devices` item of each lost device, the labels of `--lost`, as `tilism restore
     dismiss devices LABEL` records one, because the chain doesn't say which devices the owner marked lost (that
     section, rule 15). The app shows the done screen's "Set up N things again…" from it, and reads `status --json`
-    for the whole list, servers included, as soon as the recovery is done.
+    for the whole list, servers included, as soon as the recovery is done. The lost keys' records stay listed after
+    the app's recovery, and the next device that can sign them offers them through `tilism key review --json`, so
+    nothing is lost and nothing is retired unseen.
 17. `retired` is null unless the exit is 0 and this recovery's swap retired a state directory (the paragraphs of the
     fresh state), and then it is `{"dir": D, "since": T}`, which are the `dir` and `since` of that directory's item in
     `status --json`'s `retired` (that section, rule 16). The state records D at step 5, so a rerun of the done
@@ -3982,14 +4065,16 @@ The rules, each of which holds for version 1:
 12. A peek follows and verifies the head before it shows `account_check`, as every run does (rule 3). The `--peek`
     document is the same document, with `server` null, `gets` null, `offer.verified` false,
     `waiting_for` empty, and `end` and `stop` null, at exit 0. Its stops are `bad-code`, `tried`, `no-server`,
-    `in-use`, `used`, `too-many`, `offer-refused`, `service` and `other`, and a peek whose offer fails its format is the
-    stop `offer-refused` with the `reason` `format`, whose `offer` is null. A peek has no record to end, so `tried`,
-    `no-server`, `in-use` and `used` are stops there and ends in every other run.
+    `in-use`, `claimed-twice`, `used`, `too-many`, `too-many-joins`, `offer-refused`, `service` and `other`, and a
+    peek whose offer fails its format is the stop `offer-refused` with the `reason` `format`, whose `offer` is null. A
+    peek has no record to end, so `tried`, `no-server`, `in-use`, `claimed-twice` and `used` are stops there and ends
+    in every other run.
 13. A key whose value the run hasn't reached when it ends or stops is null: `handle` before the code reads,
     `account_check` before the head verifies, `offer` before the claim and when it fails its format, and `gets` before
     the server's confirmation verifies. The document of `--cancel` holds `v`, `server` and `end`, its `waiting_for` is
     empty, and every other key is null.
-14. The example is not yet the output of a built command, and C2 (#1553) makes it one.
+14. The example is not yet the output of a built command, and C2 (#1553) makes it one. Until then no document of
+    version 1 exists, so ids added before C2 stay in version 1.
 
 The ids and the words that the app shows are these.
 
@@ -4001,8 +4086,11 @@ The ids and the words that the app shows are these.
 - Ends of a code. `expired`: "That code expired. db2 shows a new one." `wrong-code`: "That code didn't match. Type the
   new code that db2 shows." `tried`: "This Mac already tried that code. When db2 shows a new one, type that."
   `no-server`: "No server is waiting with that code." `in-use`: "Someone else is entering this code. If that wasn't
-  you, type it again in 5 minutes." `used`: "Another account answered this code. If db2 shows a new code, type that.
-  If it shows an account, that account isn't yours, so reinstall db2." The server's terminal is the truth for `used`,
+  you, type it again in 5 minutes." `claimed-twice`: "This account already tried this code twice. Type the new code
+  that db2 shows after this one expires." Another account never reads it, because the coordination service counts each
+  account's claims of 1 code apart (spec/proto.md, "Host joins", `HOST_JOIN_CLAIM_CLAIMED_TWICE`). `used`: "Another
+  account answered this code. If db2 shows a new code, type that. If it shows an account, that account isn't yours,
+  so reinstall db2." The server's terminal is the truth for `used`,
   because a hostile coordination service can say either.
 - Ends of a join. `joined`: "Added db2." `lost`: "db2's answer was lost on the way, and db2 wasn't added. Run sudo
   tlmaccess-apply join on db2 again." `old-build`: "db2 installed a tilism release older than this Mac accepts. Copy
@@ -4025,7 +4113,11 @@ The ids and the words that the app shows are these.
 - Stops. `bad-code`: "That isn't a code that db2 showed. Check it and type it again." Nothing is sent and nothing is
   burned. `name-taken`: "There's already a server called db2. Choose another name." `addr-taken`: "Nothing was
   sent to db2." followed by its `detail`, which is "10.0.0.12 already belongs to web1. Remove it from db2's addresses, or
-  remove web1 first." `too-many`: "Too many codes didn't match. Try again in an hour." `service`: "Couldn't reach your
+  remove web1 first." `too-many`: "Too many codes didn't match. Try again in a few minutes.", because the
+  coordination service gives back 1 try every 180 seconds (spec/proto.md, "Host joins", the limits).
+  `too-many-joins`: "This account has 10 servers waiting to join. Finish adding one, or cancel it, then type the code
+  again.", which is `HOST_JOIN_CLAIM_TOO_MANY_JOINS`, and it spends no miss and burns no code. `service`: "Couldn't
+  reach your
   account's service. Nothing is lost. Try again." `other`: "Something went wrong, and nothing more changed. Try
   again."
 
@@ -4057,3 +4149,88 @@ this `tilism`, which release prep builds from the signed `SHA256SUMS` of the rel
 5. `--json` prints `{"v": 1, "command": "..."}` at exit 0, where `command` is the command of rule 1 as 1 string. Without
    `--json` it prints the command alone on 1 line, also at exit 0. A device with no account exits 1 with 1 `tilism:`
    line on stderr and nothing on stdout, in either form. Exit 75 and 77 are as for `pending --json` (its rule 9).
+
+## `tilism console [--path PATH] --json`
+
+This signs 1 browser in to the account's Console (spec/signin.md, "The console sign-in token"), for a program that runs
+it, such as the tilism app's Open Console…. It runs the flow of spec/signin.md's "Getting a challenge" and "The sign-in
+code": it opens the system's default browser at the Console, waits on a loopback port for the browser's challenge, asks
+for the code that the browser shows, and signs the token with this device's admin key, through the signer that its
+state records, as `tilism login` does. The terminal form, `tilism console [--path PATH]`, asks the same questions in
+sentences.
+
+The run can't be resumed like `device add --json`. Its listener on 127.0.0.1 has to stay up from opening the browser
+until the browser's request comes, for up to 300 seconds. So it is 1 run that streams. Its stdout is JSON Lines, with 1
+document per line, and the app answers each question with 1 line on stdin. The app shows every sentence itself. Every
+line ends with a newline and is at most 4,096 bytes, and a run's whole stdout is at most 32,768 bytes.
+
+`--path PATH` is the Console page that the browser opens once it is signed in, in the return path grammar of
+spec/signin.md ("The console claims object"), and `/` when it is not given. A path outside the grammar is exit 2, before
+anything opens. The Console's origin comes only from the `console_url` of this device's verified head. No flag,
+environment variable or page sets it.
+
+A run prints these lines in this order, which are the 4 examples below. `code` comes again after each wrong entry, and
+`new-origin` comes at most once:
+
+```json
+{"v": 1, "stage": "new-origin", "origin": "https://console.example.com", "previous": null}
+```
+
+```json
+{
+  "v": 1, "stage": "code", "origin": "https://console.example.com", "tenant": "t-4k2",
+  "service": "https://coord.example.com", "path": "/", "lifetime_seconds": 300, "expires_in_seconds": 287,
+  "tries_left": 3, "last": null
+}
+```
+
+```json
+{"v": 1, "stage": "signed", "origin": "https://console.example.com", "path": "/"}
+```
+
+```json
+{"v": 1, "stage": "done", "origin": "https://console.example.com", "path": "/", "another_browser": false}
+```
+
+The rules, each of which holds for version 1:
+
+1. `v` is 1 on every line, and any change to a key, a type or a meaning of version 1 is version 2, and so is a new
+   `stage` or a new `stop` id. A reader refuses a `v` that it doesn't know. Every key of a stage is present on its
+   line.
+2. Each run prints exactly 1 final line, whose `stage` is `done` or `stop`, and it is the run's last line. A run that
+   prints none ended outside this contract, at exit 2 for its flags, or at exit 75 or 77 with 1 `tilism:` line on
+   stderr and nothing on stdout, as in `pending --json` (its rule 9).
+3. `new-origin` asks before the touch whether to sign for a Console that this device has not signed a browser in to
+   last (#1061). `previous` is the origin of the last Console that this device signed a browser in to, and null when it
+   has signed in none. The app shows both origins, and writes `yes` or `no`. Any line other than `yes` is a no, and a
+   no ends the run at the stop `declined`. A closed stdin is the stop `cancelled`, as before any touch (rule 6). The
+   device records `origin` as the last Console only after a run reaches `signed`.
+4. `code` asks for the code that the browser shows. The run never shows its own code (spec/signin.md, "The sign-in
+   code"). `tenant` and `service` are the account and the coordination service that the token is for, `path` is
+   `--path`, and `lifetime_seconds` is the token's lifetime, which the touch signs. `expires_in_seconds` is the time
+   that the browser's challenge has left, counted when the line prints, for the app's countdown. `tries_left` is 3, 2
+   or 1. `last` is null on the first `code` line, `wrong` on a line after an entry that didn't match, and `unreadable`
+   on a line after an entry that isn't a code at all. The app writes the code as the owner typed it, and the run reads
+   it by spec/pairing.md's "Reading a typed code", so an unreadable entry counts no try and leaves `tries_left` as it
+   was. The 3rd entry that doesn't match ends the run at the stop `codes-mismatch`.
+5. After a matching code, the signer's own approval is the touch, so its window describes the sign-in in the
+   decoder's words. `signed` says that the browser has its token, and the app shows that the browser is signed in.
+   The run then keeps listening until 300 seconds after it opened the browser, because a 2nd browser that comes with
+   the same state may hold the session (spec/signin.md, "Getting a challenge", step 3.3). `done` comes when that
+   window ends, or when the app closes stdin or sends SIGTERM, whichever is first. `another_browser` is true when such
+   a browser came, and the app then says that another browser may hold a Console session.
+6. `stop` carries `"stop": ID` with `origin` and `path`, at exit 1. A close or SIGTERM after `signed` is `done`, not a
+   stop. The ids are:
+   - `refused`: the Console turned a browser away (spec/signin.md, "Getting a challenge", step 3.1).
+   - `two-browsers`: 2 browsers came with the same state before the token, and the run signed nothing (the same
+     section, step 3.2).
+   - `codes-mismatch`: 3 entries didn't match (rule 4).
+   - `console-moved`: the verified head that the device holds before the touch names another `console_url`, so the
+     run signed nothing.
+   - `declined`: a `no` to `new-origin`, or the signer's own no to its approval.
+   - `timeout`: no browser came within 300 seconds.
+   - `cancelled`: the app closed stdin or sent SIGTERM before the touch. The run closed its listener and signed
+     nothing.
+   - `other`: any other end, whose `tilism:` line on stderr says why.
+7. The examples are not yet the output of a built command. The code that builds `tilism console --json` (#910) makes
+   them real output, and a test of the CLI then compares each to what it prints.

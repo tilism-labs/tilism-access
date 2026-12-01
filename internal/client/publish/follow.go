@@ -136,7 +136,7 @@ func (p Publisher) followHead(ctx context.Context, paths localstate.Paths, servi
 	}
 	// The drops are measured from the head that the state recorded and owed before the state follows, so a run that stops
 	// between the 2 measures the same drops again. [owedRetires.withDrops] is idempotent, so the repeat adds nothing.
-	if err := recordDropsSince(ctx, paths, recorded, *s.Head, head.Doc()); err != nil {
+	if err := recordDropsSince(ctx, paths, p.maxOwed(), recorded, *s.Head, head.Doc()); err != nil {
 		return policydoc.Parsed{}, nil, false, err
 	}
 	if err := s.Follow(head.Doc(), head.Bytes()); err != nil {
@@ -149,45 +149,23 @@ func (p Publisher) followHead(ctx context.Context, paths localstate.Paths, servi
 }
 
 // keptFetch is the fetch of a follow, which keeps the document that it served for the version that the state recorded, so
-// that the drops are measured from it and not from a second answer of the service. through and threshold are what
-// [keptFetch.dropThreshold] reads.
+// that the drops are measured from it and not from a second answer of the service.
 type keptFetch struct {
-	fetch     policydoc.Fetch
-	version   uint64
-	kept      *policydoc.Signed
-	through   uint64
-	threshold uint64
+	fetch   policydoc.Fetch
+	version uint64
+	kept    *policydoc.Signed
 }
 
 func newKeptFetch(fetch policydoc.Fetch, version uint64) *keptFetch {
-	return &keptFetch{fetch: fetch, version: version, through: version}
+	return &keptFetch{fetch: fetch, version: version}
 }
 
 func (k *keptFetch) get(ctx context.Context, version uint64) (policydoc.Signed, bool, error) {
 	s, ok, err := k.fetch(ctx, version)
-	switch {
-	case err != nil || !ok:
-	case version == k.version && k.kept == nil:
+	if err == nil && ok && version == k.version && k.kept == nil {
 		k.kept = &s
-	case version == k.through+1:
-		// A document that does not parse is one that the walk refuses, so the follow fails before any drop is recorded.
-		if d, parseErr := policydoc.ParseDraft(s.Doc); parseErr == nil {
-			if t := d.DraftDoc().AdminThreshold; k.through == k.version || t < k.threshold {
-				k.threshold = t
-			}
-			k.through = version
-		}
 	}
 	return s, ok, err
-}
-
-// dropThreshold is the admin_threshold that the drops of a follow to head are owed at: the lowest of the versions above the
-// recorded one. It is 1 when this run was not served every one of them, since 1 is the threshold that keeps records back.
-func (k *keptFetch) dropThreshold(head uint64) uint64 {
-	if k.through < head {
-		return 1
-	}
-	return k.threshold
 }
 
 func (k *keptFetch) recorded(ctx context.Context) (policydoc.Signed, bool, error) {
@@ -197,9 +175,9 @@ func (k *keptFetch) recorded(ctx context.Context) (policydoc.Signed, bool, error
 	return k.fetch(ctx, k.version)
 }
 
-// recordDropsSince makes the keys that head drops from the policy that recorded names owed, and nothing when head is no newer.
-// The recorded policy is held to the hash that the state recorded, so the service can't choose which keys are seen to go.
-func recordDropsSince(ctx context.Context, paths localstate.Paths, kept *keptFetch, recorded keys.Head, head policydoc.Doc) error {
+// recordDropsSince makes the keys that head drops from the policy that recorded names owed, in a file held to limit bytes, and nothing when head is no
+// newer. The recorded policy is held to the hash that the state recorded, so the service can't choose which keys are seen to go.
+func recordDropsSince(ctx context.Context, paths localstate.Paths, limit int, kept *keptFetch, recorded keys.Head, head policydoc.Doc) error {
 	if head.Version <= recorded.Version {
 		return nil
 	}
@@ -212,7 +190,7 @@ func recordDropsSince(ctx context.Context, paths localstate.Paths, kept *keptFet
 		from, err = policydoc.ParseDraft(signed.Doc)
 	}
 	if err == nil {
-		err = recordDrops(paths.Owner, from.DraftDoc(), head, kept.dropThreshold(head.Version))
+		err = recordDrops(paths.Owner, limit, from.DraftDoc(), head)
 	}
 	if err != nil {
 		return fmt.Errorf("tilism could not record the keys that policy version %d drops from version %d, so nothing was signed: %w", head.Version, recorded.Version, err)

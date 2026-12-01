@@ -83,6 +83,9 @@ func (t Table) writeEntry(w io.Writer, e *Entry) {
 		if f.Kind != Bool {
 			spec += " " + strings.TrimSpace(f.Value+" ")
 		}
+		if f.Repeat {
+			spec += "..."
+		}
 		say(tw, "  %s\t%s\n", strings.TrimSpace(spec), f.Help)
 	}
 	_ = tw.Flush()

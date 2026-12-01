@@ -364,6 +364,15 @@ func lapseVerb(n int) string {
 }
 
 func droppedName(head policydoc.Doc, d bundle.DroppedKey) string {
+	if name, ok := keyName(head, d); ok {
+		return name
+	}
+	return "the narrowing key"
+}
+
+// keyName is the name that head gives the key of d, found by the key's encoding so that a line that differs from head's only
+// in form names it too. ok is false for a key that head does not list in an admin or read role.
+func keyName(head policydoc.Doc, d bundle.DroppedKey) (name string, ok bool) {
 	same := func(line string) bool {
 		k, err := names.KeyLine(line)
 		return err == nil && bytes.Equal(k.Marshal(), d.Key.Marshal())
@@ -372,17 +381,17 @@ func droppedName(head policydoc.Doc, d bundle.DroppedKey) string {
 	case "owner":
 		for _, k := range head.AdminKeys.All() {
 			if same(k.Key) {
-				return k.Label
+				return k.Label, true
 			}
 		}
 	case "agent":
 		for _, k := range head.ReadKeys.All() {
 			if same(k.Key) {
-				return k.Device
+				return k.Device, true
 			}
 		}
 	}
-	return "the narrowing key"
+	return "", false
 }
 
 type headliner struct {

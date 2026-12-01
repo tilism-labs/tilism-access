@@ -344,17 +344,27 @@ func TestStatusKeepsEachKeyDocumentThatItVerifies(t *testing.T) {
 	dropWeb1 := func(t *testing.T, w *world) { w.saveStore(t, hosts.Hosts{}) }
 	web1Only := map[string]hosts.Pin{"web1": hosts.PinKnownHosts}
 	tests := []struct {
-		name    string
-		prepare func(t *testing.T, w *world)
-		host    string
-		records map[string]hosts.Pin
-		keeps   map[string]int64
-		says    string
+		name     string
+		prepare  func(t *testing.T, w *world)
+		host     string
+		records  map[string]hosts.Pin
+		keeps    map[string]int64
+		says     string
+		reported string
 	}{
 		{name: "a host with no record and no certificate keeps its document beside hosts.json, which gets no record of it", host: "web2",
 			records: web1Only, keeps: map[string]int64{"web2": 0}},
 		{name: "a record whose key document is older than the served one has its floor raised", host: "web1",
 			prepare: func(t *testing.T, w *world) { w.keepsAnOlderKeyDoc(t, "web1") }, records: web1Only},
+		{name: "a record with no report key whose floor is below the served document takes the document and its report key", host: "web1",
+			prepare: func(t *testing.T, w *world) {
+				w.co.keyHost(t, "web1")
+				store := w.hostStore(t)
+				record := store["web1"]
+				record.ReportKey, record.KeyDoc = "", &hosts.KeptKeyDoc{Floor: w.co.servedFloor(t, "web1") - 1}
+				store["web1"] = record
+				w.saveStore(t, store)
+			}, records: web1Only, reported: "web1"},
 		{name: "a record of this device's upload that a newer served document replaces is no longer marked as an upload", host: "web1",
 			prepare: func(t *testing.T, w *world) {
 				w.keepsAnOlderKeyDoc(t, "web1")
@@ -463,6 +473,14 @@ func TestStatusKeepsEachKeyDocumentThatItVerifies(t *testing.T) {
 			for name, record := range store {
 				if record.KeyDoc != nil && (record.KeyDoc.Floor != w.co.servedFloor(t, name) || record.KeyDoc.Uploaded) {
 					t.Errorf("the record of %s keeps a key document at the floor %d, uploaded %t, want the served one's, %d, as read", name, record.KeyDoc.Floor, record.KeyDoc.Uploaded, w.co.servedFloor(t, name))
+				}
+			}
+			if tc.reported != "" {
+				w.co.mu.Lock()
+				served, err := hostreport.DecodeKeyDoc(w.co.hostKeys[tc.reported].GetPayload())
+				w.co.mu.Unlock()
+				if err != nil || store[tc.reported].ReportKey != served.Key {
+					t.Errorf("the record of %s holds the report key %q, want the served document's, %q (%v)", tc.reported, store[tc.reported].ReportKey, served.Key, err)
 				}
 			}
 			kept := w.state(t).HostKeyDocs

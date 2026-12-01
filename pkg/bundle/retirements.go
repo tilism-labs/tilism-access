@@ -28,6 +28,23 @@ func RetirementsFrom(g Grants, recs iter.Seq2[Stored, error]) ([]Retirement, err
 	return w.retirements(w.retiredIDs())
 }
 
+// RetireNeed is what a retire of rev needs under g: price is the most admin signatures that any entry of rev needs and at
+// least 1, cut is whether an entry names an admin or break-glass key of g, and admin says, entry by entry, which entries
+// touch admin access. A record that holds a retire is never retired, which the caller tests on rev.
+func RetireNeed(g Grants, rev Revocation) (price int, cut bool, admin []bool, err error) {
+	items, err := newItems(rev)
+	if err != nil {
+		return 0, false, nil, err
+	}
+	s := newScope(g)
+	admin = make([]bool, len(items))
+	for i, it := range items {
+		admin[i] = s.touches(it)
+		cut = cut || it.kind == tKey && admin[i]
+	}
+	return int(retirePrice(s, items)), cut, admin, nil
+}
+
 // retirements is each target that the walk retires, with the records whose retires act on it, and needs a tracking
 // walk. The targets must be exactly retired, or it fails with [ErrInvalid] and gives no result, so that a disagreement
 // is an error and not a wrong held mark.

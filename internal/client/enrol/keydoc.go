@@ -108,20 +108,26 @@ var ErrNoKept = errors.New("enrol: this device keeps no verified key document fo
 
 // KeptKey is the report key of host from the key document that this device kept, returned only when kept verifies under the
 // admin keys of trust.Head and is for its tenant and host, compared after the verification because unsigned fields are the
-// host's and the coordinator's word. No kept document is [ErrNoKept], an unvouched one [ErrKeyDocUnverified], and one for
-// another scope [ErrKeyDocScope].
+// host's and the coordinator's word. No kept document, or a record with only a floor, is [ErrNoKept], an unvouched one
+// [ErrKeyDocUnverified], and one for another scope [ErrKeyDocScope].
 func KeptKey(ctx context.Context, trust KeptTrust, kept *hosts.KeptKeyDoc, host string) (ssh.PublicKey, error) {
-	switch {
-	case kept == nil:
-		return nil, &plainError{"this device keeps no verified key document for " + host + ", so a report from it can't be checked", ErrNoKept}
-	case trust.Verifier == nil:
-		return nil, errNoKeptTrust
-	}
-	doc, err := vouchedKeyDoc(ctx, trust.Verifier, trust.Head, trust.Head.Tenant, host, "the host key document that this device kept for "+host, []byte(kept.Doc), []byte(kept.Sig))
+	doc, err := KeptDoc(ctx, trust, kept, host)
 	if err != nil {
 		return nil, err
 	}
 	return doc.PublicKey()
+}
+
+// KeptDoc is the key document that this device kept for host, read and refused as [KeptKey] reads and refuses it, for a
+// caller that needs the document's other fields too.
+func KeptDoc(ctx context.Context, trust KeptTrust, kept *hosts.KeptKeyDoc, host string) (hostreport.KeyDoc, error) {
+	switch {
+	case kept == nil || kept.Doc == "":
+		return hostreport.KeyDoc{}, &plainError{"this device keeps no verified key document for " + host + ", so a report from it can't be checked", ErrNoKept}
+	case trust.Verifier == nil:
+		return hostreport.KeyDoc{}, errNoKeptTrust
+	}
+	return vouchedKeyDoc(ctx, trust.Verifier, trust.Head, nil, trust.Head.Tenant, host, "the host key document that this device kept for "+host, []byte(kept.Doc), []byte(kept.Sig))
 }
 
 // checkReplaces is the one place where this device decides whether it would keep next and whether next is a duplicate. The

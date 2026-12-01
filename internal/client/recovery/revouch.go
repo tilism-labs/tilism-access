@@ -207,8 +207,9 @@ type revouchJudge struct {
 // judge is the answer of [Revouch] for host before the floor: nil and no reason when a kept admin key signed its kept
 // document, a reason when it is left out, and a copy otherwise.
 func (j revouchJudge) judge(ctx context.Context, host string) (*Copy, LeftReason, error) {
+	// A floor with no document is what a host pinned with no report key keeps, and it holds no document to copy.
 	kept := j.in.Kept[host]
-	if kept == nil {
+	if kept == nil || kept.Doc == "" {
 		return nil, LeftNoKeptDoc, nil
 	}
 	doc, keptSigned, err := j.verified(ctx, host, kept)

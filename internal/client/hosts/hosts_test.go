@@ -70,7 +70,7 @@ func TestLoadRefuses(t *testing.T) {
 	}{
 		{"a version this tilism does not read", `{"hosts":{},"version":2}`, "version 2"},
 		{"a field it does not know", fileOf(entry("web", a, "known-hosts", ra, `"extra":1,`)), "unknown field"},
-		{"a pin that is not 1 of the 4", fileOf(entry("web", a, "trusted", ra, "")), "not known-hosts"},
+		{"a pin that is not 1 of the 5", fileOf(entry("web", a, "trusted", ra, "")), "not known-hosts"},
 		{"a host name with an upper-case letter", fileOf(entry("Web", a, "known-hosts", ra, "")), "host name"},
 		{"a key that is not ssh-ed25519", fileOf(entry("web", ecdsaLine(t), "known-hosts", ra, "")), "key: it is a"},
 		{"a report_key that is not ssh-ed25519", fileOf(entry("web", a, "known-hosts", ecdsaLine(t), "")), "report_key: it is a"},
@@ -79,6 +79,8 @@ func TestLoadRefuses(t *testing.T) {
 		{"a key that another host holds", fileOf(entry("db", a, "known-hosts", ra, ""), entry("web", a+" clone", "fingerprint", rb, "")), "same key"},
 		{"a report_key that another host holds", fileOf(entry("db", a, "known-hosts", ra, ""), entry("web", b, "fingerprint", ra+" clone", "")), "same key"},
 		{"a report_key equal to the host's own key", fileOf(entry("db", a, "known-hosts", a, "")), "same key as its key"},
+		{"a first-use record with no report_key", fileOf(entry("db", a, "first-use", "", "")), "no report_key"},
+		{"a fingerprint record with no report_key and no key_doc to hold its floor", fileOf(entry("db", a, "fingerprint", "", "")), "no key_doc"},
 		{"a delegate_key that is an ed25519 key", fileOf(entry("web", a, "known-hosts", ra, delegate(ed25519Line(t, 21)))), "delegate_key: it is a"},
 		{"a delegate_key that is no key", fileOf(entry("web", a, "known-hosts", ra, delegate("junk"))), "delegate_key"},
 		// The clone's line differs by a comment, so a compare of the lines and not of the keys would let it through.
@@ -102,11 +104,13 @@ func TestLoadOfMissingFileHoldsNoHosts(t *testing.T) {
 }
 
 func TestSaveWritesCanonicalJSONAt0600ThatLoadReadsBack(t *testing.T) {
-	a, ra, b, rb := ed25519Line(t, 1), ed25519Line(t, 11), ed25519Line(t, 2), ed25519Line(t, 12)
-	d := ecdsaLine(t)
+	a, ra, b, rb, c, rc := ed25519Line(t, 1), ed25519Line(t, 11), ed25519Line(t, 2), ed25519Line(t, 12), ed25519Line(t, 3), ed25519Line(t, 13)
+	d, e := ecdsaLine(t), ed25519Line(t, 4)
 	h := Hosts{
 		"web": {Key: a, ReportKey: ra, Pin: PinKnownHosts, EnrolledAt: 7, KeyDoc: &KeptKeyDoc{Doc: "doc", Sig: "sig", Floor: 9}, HostCert: "cert", DelegateKey: d},
 		"db":  {Key: b, ReportKey: rb, Pin: PinFirstUse, EnrolledAt: 5, RolledBack: true},
+		"app": {Key: c, ReportKey: rc, Pin: PinCode, EnrolledAt: 3, HostCert: "cert-app"},
+		"ops": {Key: e, Pin: PinFingerprint, EnrolledAt: 2, KeyDoc: &KeptKeyDoc{Floor: 2}},
 	}
 	dir := t.TempDir()
 	if err := Save(dir, h); err != nil {
@@ -117,7 +121,9 @@ func TestSaveWritesCanonicalJSONAt0600ThatLoadReadsBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := fileOf(
+		fmt.Sprintf(`"app":{"enrolled_at":3,"host_cert":"cert-app","key":%q,"pin":"code","report_key":%q}`, c, rc),
 		fmt.Sprintf(`"db":{"enrolled_at":5,"key":%q,"pin":"first-use","report_key":%q,"rolled_back":true}`, b, rb),
+		fmt.Sprintf(`"ops":{"enrolled_at":2,"key":%q,"key_doc":{"doc":"","floor":2,"sig":""},"pin":"fingerprint"}`, e),
 		fmt.Sprintf(`"web":{"delegate_key":%q,"enrolled_at":7,"host_cert":"cert","key":%q,"key_doc":{"doc":"doc","floor":9,"sig":"sig"},"pin":"known-hosts","report_key":%q}`, d, a, ra),
 	)
 	if string(raw) != want {

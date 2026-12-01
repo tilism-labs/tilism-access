@@ -69,6 +69,13 @@ var carryNamespace = map[string]string{
 	"narrowing": bundle.NamespaceRevokeNarrowing,
 }
 
+func recordNamespaceOf(role string) string {
+	if ns, ok := carryNamespace[role]; ok {
+		return ns
+	}
+	return bundle.NamespaceRevokeDelegated
+}
+
 // carryOf is the carry of the change from head to c's policy, and nil when the change drops no key that signs records. Every error ends the publish before the owner is
 // asked, except that a list past what a host holds gives an empty plan and no error, because a cap must not make a removal fail. Servers are judged by the bases sent to
 // the signer, so this device and the helper judge the same servers.
@@ -187,6 +194,7 @@ type carryPass struct {
 	tenant        string
 	dropped       map[string]map[string]bool
 	keys          map[string][]ssh.PublicKey
+	admins        map[string]map[string]bool
 	ahead, behind map[string]bool
 	kept          map[string]bool
 	records       []bundle.Stored
@@ -201,7 +209,7 @@ func newCarryPass(v sigdoc.Verifier, change bundle.CarryChange) *carryPass {
 		ahead: map[string]bool{}, behind: map[string]bool{}, kept: map[string]bool{}, entries: map[string]*commonv1.Entry{},
 	}
 	for _, d := range change.Dropped {
-		ns := carryNamespace[d.Role]
+		ns := recordNamespaceOf(d.Role)
 		if pass.dropped[ns] == nil {
 			pass.dropped[ns] = map[string]bool{}
 		}
@@ -259,7 +267,7 @@ func (c *carryPass) take(ctx context.Context, e *commonv1.Entry) error {
 	if ns == bundle.NamespaceRevokeOwner {
 		retires = retiresOf(e)
 	}
-	if !c.ahead[id] && len(retires) == 0 && !c.namesDropped(e, ns) {
+	if !c.ahead[id] && len(retires) == 0 && !namesKeyOf(e, ns, c.dropped[ns]) && !namesKeyOf(e, ns, c.admins[ns]) {
 		return nil
 	}
 	delete(c.ahead, id)
@@ -279,9 +287,9 @@ func (c *carryPass) take(ctx context.Context, e *commonv1.Entry) error {
 	return nil
 }
 
-// keep adds e to the records of the plan with the keys of head and next that signed it in ns, and reports whether it did. A
-// record signed by no key of head or next is kept with no signer, so that no key counts as having signed it, and one with no
-// signature that verifies is left out as one the service does not serve.
+// keep adds e to the records of the plan with the keys of head and next that signed it in ns, and reports whether it did.
+// A record signed by no key of head or next is kept with no signer, so that no key counts as having signed it, and one
+// with no signature that verifies is left out as one the service does not serve.
 func (c *carryPass) keep(ctx context.Context, e *commonv1.Entry, ns, id string) (bool, error) {
 	raw := e.GetObject()
 	if err := c.unreadable(ns, raw); err != nil {
@@ -350,10 +358,12 @@ func (c *carryPass) unreadable(ns string, raw []byte) error {
 	return nil
 }
 
-// namesDropped reports whether a signature of e names a dropped key. It is not verified, so that the record is kept and its
-// check decides whether the key signed it.
-func (c *carryPass) namesDropped(e *commonv1.Entry, ns string) bool {
-	blobs := c.dropped[ns]
+// namesKeyOf reports whether a signature of e names, in ns, a key whose encoding blobs holds. The signature is not verified, so
+// that the record is kept and its check decides whether the key signed it.
+func namesKeyOf(e *commonv1.Entry, ns string, blobs map[string]bool) bool {
+	if len(blobs) == 0 {
+		return false
+	}
 	return slices.ContainsFunc(e.GetSigs(), func(sig []byte) bool {
 		sigNs, err := sshsig.Namespace(sig)
 		if err != nil || sigNs != ns {
@@ -728,4 +738,27 @@ func verifiedOwnerDocument(ctx context.Context, v sigdoc.Verifier, admins []ssh.
 		return bundle.Parsed{}, err
 	}
 	return bundle.Parse(verified)
+}
+
+// verifiedSigners are the keys of trusted whose signatures of e in namespace verify under v. A refusal of the signatures gives
+// none, and an error is only a check that did not run to a verdict ([didNotRun]), which stops the caller.
+func verifiedSigners(ctx context.Context, v sigdoc.Verifier, e *commonv1.Entry, namespace string, trusted []ssh.PublicKey) ([]ssh.PublicKey, error) {
+	if len(trusted) == 0 {
+		return nil, nil
+	}
+	verified, err := v.VerifyAll(ctx, trusted, namespace, e.GetObject(), e.GetSigs(), 1)
+	switch {
+	case err == nil:
+		return verified.Keys(), nil
+	case didNotRun(ctx, err):
+		return nil, err
+	}
+	return nil, nil
+}
+
+// didNotRun reports whether err says that a signature check did not run to a verdict: [sshsig.ErrCannotVerify], the 2 errors of
+// a missing or unusable ssh-keygen, or a context that ended. Any other refusal is a verdict, so a check that did not run is
+// never taken for a clean record.
+func didNotRun(ctx context.Context, err error) bool {
+	return errors.Is(err, sshsig.ErrCannotVerify) || errors.Is(err, sshsig.ErrOpenSSHMissing) || errors.Is(err, sshsig.ErrOpenSSHUnsupported) || ctx.Err() != nil
 }

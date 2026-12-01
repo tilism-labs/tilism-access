@@ -460,8 +460,9 @@ func keepsUnderReads(paths localstate.Paths, s keys.State, headHash string) (boo
 	return stored[machine.Owner] == machine.Done && !dropping && s.Head != nil && s.Head.Hash == headHash, nil
 }
 
-// keepInRecords puts each document of keeps whose host hosts.json holds a record of in that record, and returns the keeps of the
-// hosts that had no record at the read either. A host whose record another command dropped since stays dropped.
+// keepInRecords puts each document of keeps whose host hosts.json holds a record of in that record, and returns the
+// keeps of the hosts that had no record at the read either. A host whose record another command dropped since stays
+// dropped.
 func keepInRecords(paths localstate.Paths, keeps []keyDocKeep) (unrecorded []keyDocKeep, err error) {
 	if len(keeps) == 0 {
 		return nil, nil
@@ -473,12 +474,14 @@ func keepInRecords(paths localstate.Paths, keeps []keyDocKeep) (unrecorded []key
 	changed := false
 	for _, k := range keeps {
 		record, held := store[k.name]
-		switch {
-		case held && record.KeyDoc != nil && newerKeyDoc(record.KeyDoc, k.doc):
-			record.KeyDoc = k.doc
-			store[k.name], changed = record, true
-		case !held && !k.recorded:
-			unrecorded = append(unrecorded, k)
+		if !held {
+			if !k.recorded {
+				unrecorded = append(unrecorded, k)
+			}
+			continue
+		}
+		if next, took := keepInRecord(store, k.name, record, k.doc); took {
+			store[k.name], changed = next, true
 		}
 	}
 	if changed {

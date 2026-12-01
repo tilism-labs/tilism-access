@@ -57,6 +57,9 @@ var (
 	// ErrKeyDocTainted is the same refusal for the signature of the host's key document, which also names the report key that
 	// the pin keeps.
 	ErrKeyDocTainted = errors.New("publish: the host's key document was signed by a key that this recovery does not trust")
+	// ErrNoHeadReport is a host that has not reported, freshly and under its key document, that it runs the grants document
+	// whose certificate would pin its key.
+	ErrNoHeadReport = errors.New("publish: the host has not reported that it runs the grants document whose certificate would pin its key")
 )
 
 // ServedHeadGrants is the grants document that the coordination service serves for server, read through the head's chain and
@@ -178,7 +181,8 @@ func (p Publisher) pinFromCert(ctx context.Context, c pinCall) (hosts.Host, erro
 	if c.distrust != nil && c.distrust(cert.SignatureKey) {
 		return hosts.Host{}, fmt.Errorf("%w: host %q", ErrCertTainted, c.name)
 	}
-	doc, kept, err := enrol.ReadKeyDoc(ctx, enrol.KeyDocRead{Service: c.service, Tenant: c.s.Tenant, Host: c.name, Read: c.read, Verifier: c.verifier, Head: head, Kept: c.s.HostKeyDocs[c.name], Now: now})
+	read := enrol.KeyDocRead{Service: c.service, Tenant: c.s.Tenant, Host: c.name, Read: c.read, Verifier: c.verifier, Head: head, Kept: c.s.HostKeyDocs[c.name], Dropped: c.s.DroppedAdminKeys(), Now: now}
+	doc, kept, err := enrol.ReadKeyDoc(ctx, read)
 	if err != nil {
 		return hosts.Host{}, err
 	}
@@ -186,6 +190,9 @@ func (p Publisher) pinFromCert(ctx context.Context, c pinCall) (hosts.Host, erro
 		if err := checkKeyDocSigner(kept, c.distrust); err != nil {
 			return hosts.Host{}, fmt.Errorf("host %q: %w", c.name, err)
 		}
+	}
+	if err := checkRunsServed(ctx, read, doc, served); err != nil {
+		return hosts.Host{}, err
 	}
 	record := keyDocRecord(cert.Key, hosts.PinHostCert, doc, kept)
 	record.HostCert = line
@@ -195,6 +202,25 @@ func (p Publisher) pinFromCert(ctx context.Context, c pinCall) (hosts.Host, erro
 	}
 	c.s.DropHostKeyDoc(c.name)
 	return record, nil
+}
+
+// checkRunsServed checks that the host's fresh report, verified under doc, shows that the host applied served, through
+// [enrol.Judge], so that a report that names served as both run and refused shows nothing applied.
+func checkRunsServed(ctx context.Context, r enrol.KeyDocRead, doc hostreport.KeyDoc, served policy.Head) error {
+	report, err := enrol.AppliedUnder(ctx, r, doc)
+	if err != nil {
+		return fmt.Errorf("%w: host %q: %w", ErrNoHeadReport, r.Host, err)
+	}
+	verdict, _ := enrol.Judge(report, served.Hash, hosts.PinHostCert)
+	switch {
+	case verdict == enrol.Applied:
+		return nil
+	case verdict == enrol.Refused:
+		return fmt.Errorf("%w: host %q refused the served document at version %d", ErrNoHeadReport, r.Host, served.Grants.Version)
+	case report.Hash == "":
+		return fmt.Errorf("%w: host %q runs no grants document, and the service serves version %d", ErrNoHeadReport, r.Host, served.Grants.Version)
+	}
+	return fmt.Errorf("%w: host %q runs version %d, and the service serves version %d", ErrNoHeadReport, r.Host, report.Version, served.Grants.Version)
 }
 
 // checkKeyDocSigner is [ErrKeyDocTainted] when the key of the 1 signature that kept holds is distrusted. A record with no

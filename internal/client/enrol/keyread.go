@@ -7,11 +7,14 @@ import (
 	"fmt"
 	"time"
 
+	"golang.org/x/crypto/ssh"
+
 	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
 	"github.com/tilism-labs/tilism-access/internal/client/hosts"
 	"github.com/tilism-labs/tilism-access/internal/sigdoc"
 	"github.com/tilism-labs/tilism-access/pkg/hostreport"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 	"github.com/tilism-labs/tilism-access/pkg/svc"
 )
 
@@ -55,12 +58,17 @@ func (e *VerifyError) Unwrap() []error {
 // the head has since removed it, or the document is malformed. The head does not vouch for it, and it says nothing else.
 var ErrKeyDocUnverified = errors.New("enrol: the key document does not verify under the head's admin keys")
 
+// ErrKeyDocUncounted is the [ErrKeyDocUnverified] of a document that verifies under 1 of [KeyDocRead.Dropped] and under no
+// admin key of the head. A caller may read it only as "the head vouches for nothing in this document".
+var ErrKeyDocUncounted = fmt.Errorf("%w: its signer is an admin key that the head dropped", ErrKeyDocUnverified)
+
 // ErrKeyDocScope is a key document, verified under the head's admin keys, that is for another tenant or host than the one
 // asked for. The coordinator files documents by host, and only the signed fields say what a document is for.
 var ErrKeyDocScope = errors.New("enrol: the key document is for another tenant or host than the one asked for")
 
-// KeyDocRead is what [ReadKeyDoc] reads a host's key document with. Head and Verifier come from the publisher's
-// FollowHead, so that no word of the coordination service decides who may sign.
+// KeyDocRead is what [ReadKeyDoc] reads with: Head and Verifier come from the publisher's FollowHead, so that no word of
+// the coordination service decides who may sign. Dropped only tells a document that does not verify apart as
+// [ErrKeyDocUncounted] and never makes one count.
 type KeyDocRead struct {
 	Service      *svc.Service
 	Tenant, Host string
@@ -68,13 +76,14 @@ type KeyDocRead struct {
 	Verifier     sigdoc.Verifier
 	Head         policydoc.Doc
 	Kept         *hosts.KeptKeyDoc
+	Dropped      []ssh.PublicKey
 	Now          time.Time
 }
 
 // ReadKeyDoc returns, with the record to keep, the key document that the service holds for r.Host, only when an admin key
-// of r.Head signed it for r.Tenant and r.Host. None held is [ErrNoKeyDoc], unverified is [ErrKeyDocUnverified], another
-// scope is [ErrKeyDocScope], and not newer than r.Kept's floor is [hostreport.ErrNotNewer]. A document r.Kept already
-// holds returns r.Kept itself, so its floor can never fall.
+// of r.Head signed it for r.Tenant and r.Host. None held is [ErrNoKeyDoc], unverified is [ErrKeyDocUnverified] or
+// [ErrKeyDocUncounted] when 1 of r.Dropped signed it, another scope is [ErrKeyDocScope], and not newer than r.Kept's floor
+// is [hostreport.ErrNotNewer]. A document r.Kept already holds returns r.Kept itself, so its floor can never fall.
 func ReadKeyDoc(ctx context.Context, r KeyDocRead) (hostreport.KeyDoc, *hosts.KeptKeyDoc, error) {
 	entry, ok, err := coordinator.GetHostKey(ctx, r.Service, r.Tenant, r.Read, r.Host)
 	switch {
@@ -84,7 +93,7 @@ func ReadKeyDoc(ctx context.Context, r KeyDocRead) (hostreport.KeyDoc, *hosts.Ke
 		return hostreport.KeyDoc{}, nil, fmt.Errorf("%s: %w", r.Host, ErrNoKeyDoc)
 	}
 	payload, sig := entry.GetPayload(), entry.GetSig()
-	next, err := vouchedKeyDoc(ctx, r.Verifier, r.Head, r.Tenant, r.Host, "the host key document that the service holds for "+r.Host, payload, sig)
+	next, err := vouchedKeyDoc(ctx, r.Verifier, r.Head, r.Dropped, r.Tenant, r.Host, "the host key document that the service holds for "+r.Host, payload, sig)
 	if err != nil {
 		return hostreport.KeyDoc{}, nil, err
 	}
@@ -110,13 +119,27 @@ func ReadKeyDoc(ctx context.Context, r KeyDocRead) (hostreport.KeyDoc, *hosts.Ke
 // vouchedKeyDoc reads payload and sig as the document only when an admin key of head signed them, and only then compares
 // tenant and host, because the unsigned fields are the coordinator's and the host's word. ReadKeyDoc and [KeptKey] both
 // call it, so that the 2 can't drift.
-func vouchedKeyDoc(ctx context.Context, v sigdoc.Verifier, head policydoc.Doc, tenant, host, called string, payload, sig []byte) (hostreport.KeyDoc, error) {
+func vouchedKeyDoc(ctx context.Context, v sigdoc.Verifier, head policydoc.Doc, dropped []ssh.PublicKey, tenant, host, called string, payload, sig []byte) (hostreport.KeyDoc, error) {
 	doc, err := hostreport.VerifyKeyDoc(ctx, v, policydoc.NamespaceKeys(head), payload, sig)
 	if err != nil {
-		return hostreport.KeyDoc{}, &VerifyError{What: called + " does not verify under the head's admin keys", Kind: ErrKeyDocUnverified, Err: err}
+		kind := ErrKeyDocUnverified
+		if errors.Is(err, sshsig.ErrUntrustedKey) && signedByDropped(ctx, v, dropped, tenant, host, payload, sig) {
+			kind = ErrKeyDocUncounted
+		}
+		return hostreport.KeyDoc{}, &VerifyError{What: called + " does not verify under the head's admin keys", Kind: kind, Err: err}
 	}
 	if doc.Tenant != tenant || doc.Host != host {
 		return hostreport.KeyDoc{}, &VerifyError{What: called + " is not for it", Err: ErrKeyDocScope}
 	}
 	return doc, nil
+}
+
+// signedByDropped verifies the signature, and not only the key that it names, so that the coordinator can force
+// [ErrKeyDocUncounted] only with a document that a dropped key did sign for this host.
+func signedByDropped(ctx context.Context, v sigdoc.Verifier, dropped []ssh.PublicKey, tenant, host string, payload, sig []byte) bool {
+	if len(dropped) == 0 {
+		return false
+	}
+	doc, err := hostreport.VerifyKeyDoc(ctx, v, dropped, payload, sig)
+	return err == nil && doc.Tenant == tenant && doc.Host == host
 }

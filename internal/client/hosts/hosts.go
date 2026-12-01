@@ -40,32 +40,45 @@ const (
 	// PinFirstUse is a key that the owner accepted at a y/N prompt with nothing to check it against.
 	PinFirstUse Pin = "first-use"
 	// PinHostCert is a key taken from the host certificate in the head's grants document, after the document's chain was
-	// verified under the head's admin keys and the certificate passed hostcert.CheckHostCert, on a device with no pin.
+	// verified under the head's admin keys and the certificate passed hostcert.CheckHostCert, on a device with no pin, and
+	// once the host's fresh report showed that it runs that document.
 	PinHostCert Pin = "host-cert"
+	// PinCode is a key taken from the offer of a host join, whose PAKE under the code that the owner typed binds the offer's
+	// host_pub once Ta verifies.
+	PinCode Pin = "code"
 )
 
 func (p Pin) known() bool {
 	switch p {
-	case PinKnownHosts, PinFingerprint, PinFirstUse, PinHostCert:
+	case PinKnownHosts, PinFingerprint, PinFirstUse, PinHostCert, PinCode:
 		return true
 	}
 	return false
 }
 
 // Vouches reports whether a key pinned this way may be certified. A host certificate is trusted by every agent, so only a
-// pin that the owner's known_hosts, a given fingerprint or a verified host certificate authenticated gets one.
-func (p Pin) Vouches() bool { return p == PinKnownHosts || p == PinFingerprint || p == PinHostCert }
+// pin that the owner's known_hosts, a given fingerprint, a verified host certificate or a host join's code authenticated
+// gets one.
+func (p Pin) Vouches() bool {
+	return p == PinKnownHosts || p == PinFingerprint || p == PinHostCert || p == PinCode
+}
+
+// VouchesAlone reports whether a key pinned this way is vouched for by the owner's own check, the owner's known_hosts or a
+// given fingerprint, with nothing of the head or of the host. Only such pins may lack a report key ([Host.ReportKey]).
+func (p Pin) VouchesAlone() bool { return p == PinKnownHosts || p == PinFingerprint }
 
 // Host is the record of 1 enrolled server. The json tags are how [Load] reads it and the bundle tags are how [Save] writes
 // it, in canonical JSON.
 type Host struct {
 	// Key is the pinned key line of sshd's host key, an ssh-ed25519 key, which the pin and the host certificate are about.
 	Key string `json:"key" bundle:"key"`
-	// ReportKey is the host's report key, an ssh-ed25519 key line. It is tilism's own key on the host and not sshd's, and the
-	// key document names it and the host's reports verify under it.
-	ReportKey string `json:"report_key" bundle:"report_key"`
+	// ReportKey is the host's report key, an ssh-ed25519 key line, tilism's own and not sshd's. Only a pin that
+	// [Pin.VouchesAlone] may lack it, and the host then stays unreported until a document that counts and is newer than the
+	// floor names its key.
+	ReportKey string `json:"report_key,omitempty" bundle:"report_key,omitempty"`
 	Pin       Pin    `json:"pin" bundle:"pin"`
-	// KeyDoc is the kept host key document and its signature, nil for a host that has none.
+	// KeyDoc is the kept host key document and its signature, nil for a host that has none. A record with no ReportKey always
+	// has one, which holds only the floor.
 	KeyDoc *KeptKeyDoc `json:"key_doc,omitempty" bundle:"key_doc,omitempty"`
 	// HostCert is the certificate line that every grants document of the host carries. It is empty for a pin that does not
 	// vouch for the key.
@@ -268,21 +281,28 @@ func (h Host) validate(name string) error {
 	case !names.ValidLowerHost(name):
 		return fmt.Errorf("%w: %s is not a host name in lower case", ErrInvalid, at)
 	case !h.Pin.known():
-		return fmt.Errorf("%w: host %s has the pin %s, which is not known-hosts, fingerprint, first-use or host-cert", ErrInvalid, at, quote(string(h.Pin)))
+		return fmt.Errorf("%w: host %s has the pin %s, which is not known-hosts, fingerprint, first-use, host-cert or code", ErrInvalid, at, quote(string(h.Pin)))
 	case h.HostCert != "" && !h.Pin.Vouches():
 		return fmt.Errorf("%w: host %s has a host_cert, and a %s pin does not vouch for its key", ErrInvalid, at, h.Pin)
+	case h.ReportKey == "" && !h.Pin.VouchesAlone():
+		return fmt.Errorf("%w: host %s has no report_key, which only a known-hosts or fingerprint pin may lack", ErrInvalid, at)
+	case h.ReportKey == "" && h.KeyDoc == nil:
+		return fmt.Errorf("%w: host %s has no report_key and no key_doc, whose floor a record with no report_key keeps", ErrInvalid, at)
 	}
-	var identities [2]string
-	for i, field := range []struct{ name, line string }{{"key", h.Key}, {"report_key", h.ReportKey}} {
-		var err error
-		if identities[i], err = ed25519Identity(field.line); err != nil {
-			return fmt.Errorf("%w: host %s, %s: %w", ErrInvalid, at, field.name, err)
+	key, err := ed25519Identity(h.Key)
+	if err != nil {
+		return fmt.Errorf("%w: host %s, key: %w", ErrInvalid, at, err)
+	}
+	if h.ReportKey != "" {
+		report, err := ed25519Identity(h.ReportKey)
+		if err != nil {
+			return fmt.Errorf("%w: host %s, report_key: %w", ErrInvalid, at, err)
 		}
-	}
-	// The report key is tilism's own key, made at enrolment, so a report key equal to sshd's host key is a record that
-	// confused the 2.
-	if identities[0] == identities[1] {
-		return fmt.Errorf("%w: host %s has the same key as its key and its report_key", ErrInvalid, at)
+		// The report key is tilism's own key, made at enrolment, so a report key equal to sshd's host key is a record that
+		// confused the 2.
+		if report == key {
+			return fmt.Errorf("%w: host %s has the same key as its key and its report_key", ErrInvalid, at)
+		}
 	}
 	// The delegate key is the TPM's, of a type that neither role above holds, so no pair can be equal.
 	if h.DelegateKey != "" {

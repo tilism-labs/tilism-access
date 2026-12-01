@@ -1,6 +1,7 @@
 package publish
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -9,10 +10,12 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tilism-access/internal/client/policy"
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 )
 
@@ -22,6 +25,46 @@ type dropWorld struct {
 	kLine, d1aLine, d1bLine, d2aLine string
 	otherTenant                      string
 	cosigned                         bool
+	lost                             ssh.Signer
+}
+
+func (dw *dropWorld) addAdmin(t *testing.T) {
+	t.Helper()
+	dw.lost = p256Signer(t)
+	dw.nextPolicy(t, func(d *policydoc.Doc) {
+		d.AdminKeys = policydoc.NewList(append(adminKeys(*d), policydoc.AdminKey{Key: lineOf(dw.lost.PublicKey()), Label: "lost", Kind: "software"})...)
+	}, dw.cosigned)
+	dw.follow(t)
+}
+
+func (dw *dropWorld) serveHead(t *testing.T) {
+	t.Helper()
+	all, err := policy.HeadGrants(dw.headDoc(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, hg := range all {
+		g := hg.Grants
+		g.HostCertKeep = true
+		_, raw, err := bundle.NewGrantsDraft(g)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sig, err := sshsig.Sign(dw.phone, bundle.NamespaceGrants, raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sigs := [][]byte{sig}
+		if dw.cosigned {
+			sigs = append(sigs, dw.sign(t, bundle.NamespaceGrants, raw))
+		}
+		dw.co.mu.Lock()
+		if dw.co.chains == nil {
+			dw.co.chains = map[string][]*commonv1.Entry{}
+		}
+		dw.co.chains[hg.Server] = append(dw.co.chains[hg.Server], &commonv1.Entry{Object: raw, Sigs: sigs})
+		dw.co.mu.Unlock()
+	}
 }
 
 func newDropWorld(t *testing.T) *dropWorld {
@@ -71,6 +114,9 @@ func (dw *dropWorld) requireTwo(t *testing.T) {
 func (dw *dropWorld) drop(t *testing.T) {
 	t.Helper()
 	dw.nextPolicy(t, func(d *policydoc.Doc) {
+		if dw.lost != nil {
+			d.AdminKeys = policydoc.NewList(slices.DeleteFunc(adminKeys(*d), func(k policydoc.AdminKey) bool { return k.Key == lineOf(dw.lost.PublicKey()) })...)
+		}
 		var reads []policydoc.ReadKey
 		for _, r := range readKeysSlice(*d) {
 			if r.Key != dw.kLine {
@@ -151,17 +197,55 @@ func (dw *dropWorld) signedBy(t *testing.T, kind bundle.Kind, namespace string, 
 
 func (dw *dropWorld) retire(t *testing.T, answers string, change ...func(*Publisher)) error {
 	t.Helper()
+	p := dw.reviewer(answers, change)
+	return p.Admin.LockedState(func(paths localstate.Paths, s *keys.State) error {
+		_, err := p.reviewDrops(t.Context(), paths, s, reviewInput{})
+		return err
+	})
+}
+
+func (dw *dropWorld) reviewJSON(t *testing.T, answer ReviewAnswer, change ...func(*Publisher)) (*ReviewDoc, error) {
+	t.Helper()
+	return dw.reviewer("", change).Review(t.Context(), &answer)
+}
+
+func (dw *dropWorld) endOfPublish(t *testing.T, answers string, approved map[string]bool, change ...func(*Publisher)) {
+	t.Helper()
+	p := dw.reviewer(answers, change)
+	if err := p.Admin.LockedState(func(paths localstate.Paths, s *keys.State) error {
+		p.retireDropped(t.Context(), paths, s, approved)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (dw *dropWorld) reviewer(answers string, change []func(*Publisher)) Publisher {
 	dw.admin.In = strings.NewReader(answers)
 	p := dw.publisher()
 	for _, c := range change {
 		c(&p)
 	}
-	return p.Admin.LockedState(func(paths localstate.Paths, s *keys.State) error { return p.runRetire(t.Context(), paths, s) })
+	return p
+}
+
+func (dw *dropWorld) waits(t *testing.T) bool {
+	t.Helper()
+	p := dw.publisher()
+	var waiting bool
+	if err := p.Admin.LockedState(func(paths localstate.Paths, s *keys.State) error {
+		var err error
+		waiting, err = p.reviewWaiting(t.Context(), paths, s)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return waiting
 }
 
 func (dw *dropWorld) owed(t *testing.T) owedRetires {
 	t.Helper()
-	f, err := loadOwed(dw.paths.Owner)
+	f, err := loadOwed(dw.paths.Owner, maxOwedFile)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,3 +274,20 @@ func idsOf(entries ...*commonv1.Entry) []string {
 }
 
 func (dw *dropWorld) store() { dw.co.listed = append(dw.co.listed, dw.co.posted...) }
+
+var serviceDown = func([]*commonv1.Entry) (*ownerv1.OwnerServicePostRecordsResponse, error) {
+	return nil, errors.New("the service is down")
+}
+
+func (dw *dropWorld) keptBy(t *testing.T, scope, retiredOn string) *commonv1.Entry {
+	t.Helper()
+	entry := bundle.Target{Key: keyLineOf(t)}
+	listed := dw.recordOf(t, "agent", names.ScopeTenant, entry, "", dw.k)
+	owner := dw.signedBy(t, bundle.KindRevokeOwner, bundle.NamespaceRevokeOwner, bundle.Revocation{Tenant: tenant, Role: "owner", Scope: scope, TS: 1, Add: bundle.NewList(entry)}, dw.phone)
+	dw.co.listed = append(dw.co.listed, owner)
+	if retiredOn != "" {
+		dw.co.listed = append(dw.co.listed, dw.signedBy(t, bundle.KindRevokeOwner, bundle.NamespaceRevokeOwner,
+			bundle.Revocation{Tenant: tenant, Role: "owner", Scope: retiredOn, TS: 2, Retire: bundle.NewList(bundle.RecordID(owner.GetObject()))}, dw.phone))
+	}
+	return listed
+}

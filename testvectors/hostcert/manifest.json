@@ -1,0 +1,1 @@
+{"cases":[{"files":{"after":"grants-add-host-cert/after.json","before":"grants-add-host-cert/before.json","cert":"grants-add-host-cert/cert.bin"},"id":"grants-add-host-cert","source":"authored","want":"accept"}]}

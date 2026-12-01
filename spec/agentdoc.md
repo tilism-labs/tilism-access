@@ -224,7 +224,7 @@ The code that the agent shows and the owner types is pairing.md's, with the flow
 
 Sealing and opening are v0.2 (access#265). The format, its checks and the coordinator's storage of a seal are built.
 
-Every owner device of the policy head can approve a join, so each needs its own reveal nonce, E, whose commitment is in the invite's `commits` (pairing.md, "The invite flows"). The device that makes the invite draws 1 E for each device of its head and seals it to that device: the seal has 1 entry for each read key of the head that has a `seal_key` (policydoc.md), and each entry is that device's E encrypted to that key with HPKE (RFC 9180). The coordinator stores the seal with the invite and serves it with the invite (proto.md), and it can open no entry. The seal is canonical JSON with a closed field set, carried beside the invite and not inside it. It is not signed, because every opener checks the E that it opens against its device's `commit` in the invite that an admin key signed, so a signature would cost a touch and stop nothing more.
+Every owner device of the policy head can approve a join, so each needs its own reveal nonce, E, whose commitment is in the invite's `commits` (pairing.md, "The invite flows"). The device that makes the invite draws 1 E for each device of its head and seals it to that device: the seal has 1 entry for each read key of the head that has a `seal_key` (policydoc.md), and each entry is that device's E encrypted to that key with HPKE (RFC 9180). The coordinator stores the seal with the invite and serves it with the invite (proto.md), and it can open no entry. The seal is canonical JSON with a closed field set, carried beside the invite and not inside it. It is not signed, because every opener checks the E that it opens against its device's `commit` in the signed invite, so a signature would stop nothing more.
 
 ### The seal object
 
@@ -296,7 +296,7 @@ tlmaccess-join-v2 AGENT TENANT URL PIN INVITE_ID INVITE_HASH SECRET VERSION HASH
 | `URL` | a service URL, as policydoc.md's services object spells one | The coordinator's origin. |
 | `PIN` | a pin, as policydoc.md's services object spells one | The pin of the coordinator's certificate. The inviting device writes a `ca-sha256:` pin when it holds one for the coordinator, and a leaf pin only when it holds no other, so that the token outlives the coordinator's next leaf. The token carries no root, so a `ca-sha256:` pin takes its root from the coordinator's handshake (policydoc.md, "Checking a pin", step 3). |
 | `INVITE_ID` | 32 lower-case hexadecimal digits | The invite's `invite_id`. |
-| `INVITE_HASH` | 64 lower-case hexadecimal digits | The SHA-256 of the invite's document bytes, which are the bytes that the admin key signed and not the SSHSIG blob. |
+| `INVITE_HASH` | 64 lower-case hexadecimal digits | The SHA-256 of the invite's document bytes, which are the bytes that the owner's device signed and not the SSHSIG blob. |
 | `SECRET` | 64 lower-case hexadecimal digits | The invite secret: the 32 bytes that RFC 8032 calls the private key of Ed25519, whose public key is the invite's `invite_key`. |
 | `VERSION` | a decimal integer from 1 to 2^53-1 with no leading zero | The version of the policy head that the inviting device had verified, which is the agent's anchor (policydoc.md). |
 | `HASH` | policydoc.md's Hash | The hash of that head. |

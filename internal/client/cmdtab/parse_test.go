@@ -22,6 +22,7 @@ func fakeTable() Table {
 			{Name: "dismiss", Kind: String, Count: 2, Value: "ROLE CMD"},
 			{Name: "hours", Kind: Int, Value: "N"},
 			{Name: "note", Kind: String, Value: "TEXT"},
+			{Name: "each", Kind: String, Value: "ID", Repeat: true},
 			{Name: "all", Kind: Bool},
 		}},
 		{Name: "plain", Sets: Owner, Handler: ok},
@@ -113,6 +114,7 @@ func TestDispatchPrintsHelpAndMapsErrorsToExitCodes(t *testing.T) {
 	}{
 		{"bare tilism prints help", nil, 0, Description, ""},
 		{"--help prints to stdout", []string{"plain", "--help"}, 0, "Usage: tilism plain", ""},
+		{"a flag that repeats shows ... after its placeholder", []string{"go", "--help"}, 0, "--each ID...", ""},
 		{"-h too", []string{"-h"}, 0, Description, ""},
 		{"a noun lists its commands", []string{"grp", "-h"}, 0, "grp one", ""},
 		{"a noun alone is a usage error", []string{"grp"}, ExitUsage, "", "tilism: grp needs a command"},

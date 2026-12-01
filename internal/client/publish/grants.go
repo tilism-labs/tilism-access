@@ -278,9 +278,8 @@ func (p Publisher) chainHeads(ctx context.Context, paths localstate.Paths, servi
 			heads[server], bases[server], lines[server] = served[server].head, served[server].entries(), unconfirmedLine(server, served[server].head, err)
 			continue
 		}
-		if record.KeyDoc != nil && doc != record.KeyDoc {
-			record.KeyDoc = doc
-			store[server], kept = record, true
+		if next, took := keepInRecord(store, server, record, doc); took {
+			store[server], kept = next, true
 		}
 		base, chain, unconfirmed, err := reader.chainBase(ctx, server, served[server], report)
 		if err != nil {

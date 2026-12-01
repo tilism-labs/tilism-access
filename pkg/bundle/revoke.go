@@ -78,14 +78,17 @@ func (a activeItem) item() item { return a.rec.items[a.i] }
 // and the price of a retire of its record is the largest of these. It is read from the document at each use and never from
 // the one that the record was admitted under, so a rise of admin_threshold also raises what retires a held record.
 func (s scope) need(it item) int {
-	if it.kind == tKey {
-		if !s.privileged(it.secret()) {
-			return 1
-		}
-	} else if !s.touchesAdmin(it) {
+	if !s.touches(it) {
 		return 1
 	}
 	return s.threshold()
+}
+
+func (s scope) touches(it item) bool {
+	if it.kind == tKey {
+		return s.privileged(it.secret())
+	}
+	return s.touchesAdmin(it)
 }
 
 func (s scope) threshold() int { return max(1, int(s.g.AdminThreshold)) } //nolint:gosec // the threshold is at most 15

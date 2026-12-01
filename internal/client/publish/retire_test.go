@@ -61,7 +61,11 @@ func TestEachGroupOfRetiresIsSignedThroughSignRecordAndPosted(t *testing.T) {
 	t.Parallel()
 	w := newRevokeWorld(t)
 	before := len(w.asked(t))
-	if err := w.inRevocation(t, func(ctx context.Context, r revocation) error { return r.postRetires(ctx, retireTargets("tenant", 257)) }); err != nil {
+	post := func(ctx context.Context, r revocation) error {
+		_, err := r.postRetires(ctx, retireTargets("tenant", 257))
+		return err
+	}
+	if err := w.inRevocation(t, post); err != nil {
 		t.Fatalf("postRetires: %v", err)
 	}
 	if got, want := w.signedSince(t, before), []string{"sign-record", "sign-record"}; !slices.Equal(got, want) {
@@ -89,11 +93,15 @@ func TestARetireThatCannotBeShownIsNeitherSignedNorPosted(t *testing.T) {
 		asked []string
 	}{
 		{"a helper that has no sign-record and a named record that does not read", func(t *testing.T, w *revokeWorld) { w.helper.set(t, signertest.FaultEnv, signertest.FaultNoRecord) },
-			func(ctx context.Context, r revocation) error { return r.postRetires(ctx, retireTargets("tenant", 2)) },
+			func(ctx context.Context, r revocation) error {
+				_, err := r.postRetires(ctx, retireTargets("tenant", 2))
+				return err
+			},
 			errNotDescribed, []string{"sign-record"}},
 		{"a target of a server's scope, which the record check drops", func(*testing.T, *revokeWorld) {},
 			func(ctx context.Context, r revocation) error {
-				return r.postRetires(ctx, retireTargets("server:"+botServer, 1))
+				_, err := r.postRetires(ctx, retireTargets("server:"+botServer, 1))
+				return err
 			}, errRetireScope, nil},
 	} {
 		t.Run(row.name, func(t *testing.T) {

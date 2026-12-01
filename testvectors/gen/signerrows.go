@@ -129,6 +129,13 @@ func (k *signerKit) keyList(d policydoc.Doc, raw []byte) signer.Document {
 	return document(policydoc.KeyListNamespace, kl)
 }
 
+// firstAndNextPolicy is the 1 place that builds version 2, so that the rows and the families that reuse their bundles
+// hold the same one.
+func (k *signerKit) firstAndNextPolicy() (policy1, keyList1 signer.Document, next policydoc.Doc) {
+	policy1, keyList1 = k.pair(k.policyDoc(1, ""))
+	return policy1, keyList1, k.policyDoc(2, policydoc.Hash(policy1.Msg))
+}
+
 func (k *signerKit) grants(d policydoc.Doc) bundle.Grants {
 	return bundle.Grants{
 		Tenant: d.Tenant, Server: signerServer, Version: 1, Expires: d.Expires,
@@ -201,9 +208,8 @@ func (g *gen) signerRows() ([]signerRow, error) {
 	if err != nil {
 		return nil, err
 	}
-	policy1, keyList1 := k.pair(k.policyDoc(1, ""))
+	policy1, keyList1, next := k.firstAndNextPolicy()
 	baseline := policy1.Msg
-	next := k.policyDoc(2, policydoc.Hash(baseline))
 	policy2, keyList2 := k.pair(next)
 	later := signer.Publish{Policy: policy2, KeyList: keyList2, Bundles: []signer.Document{k.bundle(k.grants(next))}, HostKeys: []signer.Document{k.hostKey(signerTenant)}}
 	first := signer.Publish{Policy: policy1, KeyList: keyList1}

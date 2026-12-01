@@ -1,6 +1,7 @@
 package publish
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -28,20 +29,24 @@ import (
 func TestARetireListsOnlyTheRecordsThatADroppedKeyAloneSigned(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		name  string
-		list  func(t *testing.T, dw *dropWorld) (want []*commonv1.Entry)
-		says  string
-		stays []string
-		atOne bool
+		name    string
+		list    func(t *testing.T, dw *dropWorld) (want []*commonv1.Entry)
+		says    string
+		answer  string
+		shownOn []string
+		admin   bool
+		atOne   bool
+		serve   bool
+		root    bool
 	}{
-		{"a record that the dropped key alone signed", func(t *testing.T, dw *dropWorld) []*commonv1.Entry {
+		{name: "a record that the dropped key alone signed", list: func(t *testing.T, dw *dropWorld) []*commonv1.Entry {
 			return []*commonv1.Entry{dw.record(t, "agent", "", dw.k)}
-		}, "shows no signature by a key of the policy", []string{"agent"}, false},
-		{"a record that a key of the head also signed", func(t *testing.T, dw *dropWorld) []*commonv1.Entry {
+		}, says: "regains"},
+		{name: "a record that a key of the head also signed", list: func(t *testing.T, dw *dropWorld) []*commonv1.Entry {
 			dw.record(t, "agent", "", dw.k, dw.read)
 			return nil
-		}, "", nil, false},
-		{"a signature of the dropped key over other bytes, which the key did not make for this record", func(t *testing.T, dw *dropWorld) []*commonv1.Entry {
+		}, says: "was also signed by a read key of the policy, so no retire is offered for it"},
+		{name: "a signature of the dropped key over other bytes, which the key did not make for this record", list: func(t *testing.T, dw *dropWorld) []*commonv1.Entry {
 			forged := dw.record(t, "agent", "", dw.k)
 			dw.co.listed = dw.co.listed[:len(dw.co.listed)-1]
 			other := dw.record(t, "agent", "", dw.k)
@@ -49,39 +54,63 @@ func TestARetireListsOnlyTheRecordsThatADroppedKeyAloneSigned(t *testing.T) {
 			forged.Sigs = other.Sigs
 			dw.co.listed = append(dw.co.listed, forged)
 			return nil
-		}, "", nil, false},
-		{"a record that a key that was never dropped signed", func(t *testing.T, dw *dropWorld) []*commonv1.Entry {
+		}},
+		{name: "a record that a key that was never dropped signed", list: func(t *testing.T, dw *dropWorld) []*commonv1.Entry {
 			stranger, _ := ed25519Signer(t)
 			dw.record(t, "agent", "", stranger)
 			return nil
-		}, "", nil, false},
-		{"a record that the dropped key signed in the owner namespace", func(t *testing.T, dw *dropWorld) []*commonv1.Entry {
+		}},
+		{name: "a record that the dropped read key signed in the owner namespace", list: func(t *testing.T, dw *dropWorld) []*commonv1.Entry {
 			dw.co.listed = append(dw.co.listed, dw.signedBy(t, bundle.KindRevokeOwner, bundle.NamespaceRevokeOwner,
 				bundle.Revocation{Tenant: tenant, Role: "owner", Scope: "tenant", TS: 1, Add: bundle.NewList(bundle.Target{Key: keyLineOf(t)})}, dw.k))
 			return nil
-		}, "", nil, false},
-		{"a record of delegation d2 that a dropped key of d1 signed", func(t *testing.T, dw *dropWorld) []*commonv1.Entry {
+		}},
+		{name: "a record of delegation d2 that a dropped key of d1 signed", list: func(t *testing.T, dw *dropWorld) []*commonv1.Entry {
 			dw.record(t, "delegated:d2", "", dw.d1a)
 			return nil
-		}, "", nil, false},
-		{"a record of delegation d1 that its dropped key and a kept key of d2 signed", func(t *testing.T, dw *dropWorld) []*commonv1.Entry {
+		}},
+		{name: "a record of delegation d1 that its dropped key and a kept key of d2 signed", list: func(t *testing.T, dw *dropWorld) []*commonv1.Entry {
 			return []*commonv1.Entry{dw.record(t, "delegated:d1", "", dw.d1a, dw.d2a)}
-		}, "regains", []string{"delegated:d1"}, false},
-		{"a record of another tenant that the dropped key signed", func(t *testing.T, dw *dropWorld) []*commonv1.Entry {
+		}, says: "regains"},
+		{name: "a record of another tenant that the dropped key signed", list: func(t *testing.T, dw *dropWorld) []*commonv1.Entry {
 			dw.record(t, "agent", dw.otherTenant, dw.k)
 			return nil
-		}, "1 records that the coordination service lists could not be judged", []string{"agent", "delegated:d1"}, false},
-		{"a record that the device's clock has spent", func(t *testing.T, dw *dropWorld) []*commonv1.Entry {
+		}, says: "1 records that the coordination service lists could not be judged"},
+		{name: "a record that the device's clock has spent", list: func(t *testing.T, dw *dropWorld) []*commonv1.Entry {
 			dw.recordOf(t, "agent", names.ScopeTenant, bundle.Target{CA: dw.caLine, ID: "old", NotAfter: dw.now.Add(-90 * 24 * time.Hour).Unix()}, "", dw.k)
 			return nil
-		}, "", nil, false},
-		{"a read key's record with an entry that counts, at an admin_threshold of 1", func(t *testing.T, dw *dropWorld) []*commonv1.Entry {
-			dw.record(t, "agent", "", dw.k)
+		}},
+		{name: "a read key's record with an entry that counts, at an admin_threshold of 1", list: func(t *testing.T, dw *dropWorld) []*commonv1.Entry {
+			return []*commonv1.Entry{dw.record(t, "agent", "", dw.k)}
+		}, says: "regains", atOne: true},
+		{name: "an owner record that only the dropped admin key signed", list: func(t *testing.T, dw *dropWorld) []*commonv1.Entry {
+			return []*commonv1.Entry{dw.ownerRecord(t, nil, dw.lost)}
+		}, says: "(owner record) regains", admin: true},
+		{name: "an owner record of the dropped admin key that holds a retire", list: func(t *testing.T, dw *dropWorld) []*commonv1.Entry {
+			dw.ownerRecord(t, []string{bundle.RecordID(dw.record(t, "agent", "", dw.read).GetObject())}, dw.lost)
 			return nil
-		}, "1 records of a dropped read key were kept back, because", []string{"agent"}, true},
-		{"a delegate's record with an entry that counts, at an admin_threshold of 1", func(t *testing.T, dw *dropWorld) []*commonv1.Entry {
-			return []*commonv1.Entry{dw.record(t, "delegated:d1", "", dw.d1a)}
-		}, "regains", []string{"delegated:d1"}, true},
+		}, says: "you give the access back by issuing it again", admin: true},
+		{name: "a tenant record that a retire of db1's scope names, which is taken on web1 alone", list: func(t *testing.T, dw *dropWorld) []*commonv1.Entry {
+			target := dw.record(t, "agent", "", dw.k)
+			dw.co.listed = append(dw.co.listed, dw.signedBy(t, bundle.KindRevokeOwner, bundle.NamespaceRevokeOwner,
+				bundle.Revocation{Tenant: tenant, Role: "owner", Scope: "server:db1", TS: 1, Retire: bundle.NewList(bundle.RecordID(target.GetObject()))}, dw.phone))
+			return nil
+		}, says: "regains every login it gives on " + botServer + ", every server enrolled later", answer: "n\n", shownOn: []string{botServer}, atOne: true, serve: true},
+		{name: "an entry that an owner record of the head keeps on web1, which is not headlined there", list: func(t *testing.T, dw *dropWorld) []*commonv1.Entry {
+			return []*commonv1.Entry{dw.keptBy(t, "server:"+botServer, "")}
+		}, says: "regains every login it gives on db1, every server enrolled later", atOne: true, serve: true},
+		{name: "an entry that a tenant owner record keeps, which a retire of db1's scope ends on db1, headlined there", list: func(t *testing.T, dw *dropWorld) []*commonv1.Entry {
+			return []*commonv1.Entry{dw.keptBy(t, names.ScopeTenant, "server:db1")}
+		}, says: "regains every login it gives on db1, every server enrolled later", atOne: true, serve: true},
+		{name: "an entry that an owner record keeps on a server whose document the tool lacks, headlined there", list: func(t *testing.T, dw *dropWorld) []*commonv1.Entry {
+			return []*commonv1.Entry{dw.keptBy(t, "server:"+botServer, "")}
+		}, says: "regains every login it gives on every server of the tenant", atOne: true},
+		{name: "an owner record's entry for db1's root account, which only db1's document makes admin access, not headlined there", list: func(t *testing.T, dw *dropWorld) []*commonv1.Entry {
+			rev := bundle.Revocation{Tenant: tenant, Role: "owner", Scope: names.ScopeTenant, TS: 1, Add: bundle.NewList(bundle.Target{CA: dw.caLine, Principal: "rescue@db1"})}
+			e := dw.signedBy(t, bundle.KindRevokeOwner, bundle.NamespaceRevokeOwner, rev, dw.lost)
+			dw.co.listed = append(dw.co.listed, e)
+			return []*commonv1.Entry{e}
+		}, says: " on " + botServer + ", every server enrolled later", admin: true, atOne: true, serve: true, root: true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -91,42 +120,52 @@ func TestARetireListsOnlyTheRecordsThatADroppedKeyAloneSigned(t *testing.T) {
 				newWorld = newDropWorldAt1
 			}
 			dw := newWorld(t)
+			if tc.admin {
+				dw.addAdmin(t)
+			}
+			if tc.serve {
+				var db1 policydoc.Host
+				if tc.root {
+					db1.RootAccount = "rescue"
+				}
+				dw.phonePublishes(t, func(d *policydoc.Doc) {
+					d.Hosts = entries(t, policydoc.Entry[policydoc.Host]{Name: "db1", Value: db1}, policydoc.Entry[policydoc.Host]{Name: botServer})
+				})
+				dw.follow(t)
+			}
 			want := tc.list(t, dw)
 			dw.drop(t)
 			dw.follow(t)
-			if got := len(dw.owed(t).Owed); got != 2 {
-				t.Fatalf("the device owes %+v, want K and d1a", dw.owed(t))
+			if tc.serve {
+				dw.serveHead(t)
+			}
+			if got, drops := len(dw.owed(t).Owed), 2+boolInt(tc.admin); got != drops {
+				t.Fatalf("the device owes %+v, want %d drops", dw.owed(t), drops)
 			}
 			signs := len(dw.asked(t))
-			if err := dw.retire(t, "y\n"); err != nil {
-				t.Fatalf("the retire: %v", err)
+			if err := dw.retire(t, cmp.Or(tc.answer, "a\n")); err != nil {
+				t.Fatalf("the review: %v", err)
 			}
 			if got := dw.retiredIDs(t); !slices.Equal(got, idsOf(want...)) {
 				t.Errorf("the retires name %v, want %v", got, idsOf(want...))
 			}
 			told := dw.out.String()
-			if asked := strings.Contains(told, "Retire these"); asked != (len(want) > 0) || !strings.Contains(told, tc.says) {
-				t.Errorf("the owner was told:\n%s\nwant %q, and a question only for a listed record", told, tc.says)
+			if asked := strings.Contains(told, "Retire all"); asked != (len(want) > 0 || tc.shownOn != nil) || !strings.Contains(told, tc.says) {
+				t.Errorf("the owner was told:\n%s\nwant %q, and a question only for an offered record", told, tc.says)
 			}
 			if len(want) == 0 && len(dw.signedSince(t, signs)) != 0 {
-				t.Errorf("the helper was asked %v for a listing that found nothing", dw.signedSince(t, signs))
+				t.Errorf("the helper was asked %v for a review that offered nothing it retired", dw.signedSince(t, signs))
 			}
-			var stays []string
-			for _, o := range dw.owed(t).Owed {
-				stays = append(stays, o.Role)
-				k, _ := o.dropped()
-				if named := fmt.Sprintf("%s, dropped by policy version %d", ssh.FingerprintSHA256(k.Key), o.Version); len(want) > 0 && !strings.Contains(told, named) {
-					t.Errorf("the owner was told:\n%s\nwant it to name the drop as %q", told, named)
+			if tc.shownOn != nil {
+				if shown := dw.owed(t).Shown; len(shown) != 1 || !slices.Equal(shown[0].Servers, tc.shownOn) {
+					t.Errorf("the record is shown on %+v, want on %v alone", shown, tc.shownOn)
 				}
-			}
-			if !slices.Equal(stays, tc.stays) {
-				t.Errorf("the device still owes the roles %v, want %v: a drop stays owed until a listing finds nothing for it", stays, tc.stays)
 			}
 		})
 	}
 }
 
-func TestASecondRunAfterAStoredRetireSignsNothingAndClearsTheDrop(t *testing.T) {
+func TestASecondRunAfterAStoredRetireSignsNothing(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		threshold int
@@ -145,28 +184,29 @@ func TestASecondRunAfterAStoredRetireSignsNothingAndClearsTheDrop(t *testing.T) 
 				d.Hosts = entries(t, policydoc.Entry[policydoc.Host]{Name: botServer}, policydoc.Entry[policydoc.Host]{Name: "web2"})
 			}, dw.cosigned)
 			dw.follow(t)
-			var all []*commonv1.Entry
+			var taken []*commonv1.Entry
 			for _, scope := range tc.scopes {
-				all = append(all, dw.recordOf(t, role, scope, bundle.Target{Key: keyLineOf(t)}, "", signer))
+				e := dw.recordOf(t, role, scope, bundle.Target{Key: keyLineOf(t)}, "", signer)
+				if scope != "server:gone" {
+					taken = append(taken, e)
+				}
 			}
 			dw.drop(t)
 			dw.follow(t)
-			if err := dw.retire(t, "y\n"); err != nil {
+			dw.serveHead(t)
+			if err := dw.retire(t, "a\n"); err != nil {
 				t.Fatalf("the first run: %v", err)
 			}
-			if got := dw.retiredIDs(t); !slices.Equal(got, idsOf(all...)) {
-				t.Fatalf("the first run retired %v, want %v", got, idsOf(all...))
+			if got := dw.retiredIDs(t); !slices.Equal(got, idsOf(taken...)) {
+				t.Fatalf("the first run retired %v, want %v", got, idsOf(taken...))
 			}
 			dw.store()
 			posted, signs := len(dw.co.posted), len(dw.asked(t))
-			if err := dw.retire(t, "y\n"); err != nil {
+			if err := dw.retire(t, "a\n"); err != nil {
 				t.Fatalf("the second run: %v", err)
 			}
 			if len(dw.co.posted) != posted || len(dw.signedSince(t, signs)) != 0 {
 				t.Errorf("the second run posted %d records and asked the helper %v, want none: the coordinator stores the retire", len(dw.co.posted)-posted, dw.signedSince(t, signs))
-			}
-			if left := dw.owed(t).Owed; len(left) != 0 {
-				t.Errorf("the device still owes %+v after a run that listed nothing", left)
 			}
 		})
 	}
@@ -181,7 +221,14 @@ func TestARunPastItsCapRetiresTheCapAndSaysHowManyWait(t *testing.T) {
 	}
 	dw.drop(t)
 	dw.follow(t)
-	if err := dw.retire(t, "y\n", func(p *Publisher) { p.retireRecordsOverride = 1 }); err != nil {
+	dw.serveHead(t)
+	capAt1 := func(p *Publisher) { p.retireRecordsOverride = 1 }
+	offer, err := dw.reviewJSON(t, ReviewAnswer{}, capAt1)
+	if err != nil || offer.Offer == nil {
+		t.Fatalf("the first run = %+v, %v, want an offer", offer, err)
+	}
+	doc, err := dw.reviewJSON(t, ReviewAnswer{Offer: *offer.Offer, Retire: []string{"all"}}, capAt1)
+	if err != nil {
 		t.Fatalf("the run: %v", err)
 	}
 	if got := len(dw.co.posted); got != 1 {
@@ -190,11 +237,14 @@ func TestARunPastItsCapRetiresTheCapAndSaysHowManyWait(t *testing.T) {
 	if got := len(dw.retiredIDs(t)); got != 256 {
 		t.Errorf("the owner record retires %d records, want 256", got)
 	}
-	if told := dw.out.String(); !strings.Contains(told, "1 more records wait for the next tilism publish") {
+	if doc.Waiting != 1 || !slices.Equal(doc.WaitingFor, []string{waitChoice}) || len(dw.owed(t).Shown) != len(all) {
+		t.Errorf("the run's document = %+v and %d records are shown, want 1 waiting for the choice and all %d shown", doc, len(dw.owed(t).Shown), len(all))
+	}
+	if told := dw.out.String(); !strings.Contains(told, "1 more records wait for the next tilism key review") {
 		t.Errorf("the owner was told:\n%s\nwant how many records wait", told)
 	}
 	dw.store()
-	if err := dw.retire(t, "y\n", func(p *Publisher) { p.retireRecordsOverride = 1 }); err != nil {
+	if err := dw.retire(t, "a\n", capAt1); err != nil {
 		t.Fatalf("the second run: %v", err)
 	}
 	if got := dw.retiredIDs(t); !slices.Equal(got, idsOf(all...)) {
@@ -208,18 +258,20 @@ func TestARetireThatTheCoordinatorDoesNotStoreLeavesTheDropOwed(t *testing.T) {
 		full := ownerv1.Refusal_REFUSAL_CAP
 		return &ownerv1.OwnerServicePostRecordsResponse{Results: []*ownerv1.RecordResult{{Verdict: ownerv1.UploadVerdict_UPLOAD_VERDICT_REFUSED, Refusal: &full}}}, nil
 	}
-	down := func([]*commonv1.Entry) (*ownerv1.OwnerServicePostRecordsResponse, error) {
-		return nil, errors.New("the service is down")
-	}
 	tests := []struct {
 		name    string
 		inject  func(t *testing.T, dw *dropWorld)
 		kept    int
 		signing int
+		stop    string
 	}{
-		{"a post that fails after the signature", func(_ *testing.T, dw *dropWorld) { dw.co.answerRecords.Store(&down) }, 1, 1},
-		{"a refusal for the cap", func(_ *testing.T, dw *dropWorld) { dw.co.answerRecords.Store(&refuse) }, 0, 1},
-		{"a helper that signs with another key", func(t *testing.T, dw *dropWorld) { dw.helper.set(t, signertest.FaultEnv, signertest.FaultOtherKey) }, 0, 1},
+		{"a follow whose walk fails", func(t *testing.T, dw *dropWorld) {
+			dw.co.getPolicyFailsAt.Store(dw.nextPolicy(t, func(*policydoc.Doc) {}, dw.cosigned).Version)
+		}, 0, 0, stopService},
+		{"a list that fails", func(_ *testing.T, dw *dropWorld) { dw.co.listFails.Store(true) }, 0, 0, stopService},
+		{"a post that fails after the signature", func(_ *testing.T, dw *dropWorld) { dw.co.answerRecords.Store(&serviceDown) }, 1, 1, stopService},
+		{"a refusal for the cap", func(_ *testing.T, dw *dropWorld) { dw.co.answerRecords.Store(&refuse) }, 0, 1, stopService},
+		{"a helper that signs with another key", func(t *testing.T, dw *dropWorld) { dw.helper.set(t, signertest.FaultEnv, signertest.FaultOtherKey) }, 0, 1, stopOther},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -230,10 +282,14 @@ func TestARetireThatTheCoordinatorDoesNotStoreLeavesTheDropOwed(t *testing.T) {
 			dw.follow(t)
 			tc.inject(t, dw)
 			signs := len(dw.asked(t))
-			if err := dw.retire(t, "y\n"); err == nil && tc.kept > 0 {
+			err := dw.retire(t, "a\n")
+			if err == nil {
 				t.Fatal("the retire reported success for a record that the service never stored")
 			}
-			if got := dw.owed(t).Owed; len(got) != 1 || got[0].Role != "agent" || got[0].Declined {
+			if got := stopOf(err); got != tc.stop {
+				t.Errorf("the stop of %v is %q, want %q", err, got, tc.stop)
+			}
+			if got := dw.owed(t).Owed; !slices.ContainsFunc(got, func(o owedDrop) bool { return o.Role == "agent" }) {
 				t.Errorf("the device owes %+v, want the drop of K still owed", got)
 			}
 			if got := len(dw.unposted(t)); got != tc.kept {
@@ -246,26 +302,26 @@ func TestARetireThatTheCoordinatorDoesNotStoreLeavesTheDropOwed(t *testing.T) {
 	}
 }
 
-func TestAKeptRetireIsPostedByTheNextPublishWithNoNewSignature(t *testing.T) {
+func TestASignedRetireIsPostedAgainAndNeverSignedAgain(t *testing.T) {
 	t.Parallel()
 	dw := newDropWorldAt1(t)
 	e := dw.record(t, "delegated:d1", "", dw.d1a)
 	dw.drop(t)
 	dw.follow(t)
-	down := func([]*commonv1.Entry) (*ownerv1.OwnerServicePostRecordsResponse, error) {
-		return nil, errors.New("the service is down")
+	dw.co.answerRecords.Store(&serviceDown)
+	_ = dw.retire(t, "a\n")
+	signs := len(dw.asked(t))
+	_ = dw.retire(t, "a\n")
+	if got := dw.signedSince(t, signs); slices.Contains(got, "sign-record") || len(dw.unposted(t)) != 1 {
+		t.Errorf("a review while the retire is unposted asked the helper %v and holds %d records, want no new signature and the 1 held", got, len(dw.unposted(t)))
 	}
-	dw.co.answerRecords.Store(&down)
-	_ = dw.retire(t, "y\n")
 	dw.co.answerRecords.Store(nil)
 	dw.co.posted = nil
-	signs := len(dw.asked(t))
-	dw.admin.In = strings.NewReader("")
-	if err := dw.publish(t); err != nil {
-		t.Fatalf("the publish: %v", err)
+	if err := dw.retire(t, ""); err != nil {
+		t.Fatalf("the review: %v", err)
 	}
 	if got := dw.retiredIDs(t); !slices.Equal(got, idsOf(e)) {
-		t.Errorf("the publish posted retires of %v, want the kept record's %v", got, idsOf(e))
+		t.Errorf("the review posted retires of %v, want the kept record's %v", got, idsOf(e))
 	}
 	if got := dw.signedSince(t, signs); slices.Contains(got, "sign-record") {
 		t.Errorf("the helper was asked %v, want no new signature of the kept retire", got)
@@ -291,7 +347,7 @@ func TestARetireWhoseSignaturesCannotBeCheckedSignsNothingAndKeepsTheDrop(t *tes
 	dw.drop(t)
 	dw.follow(t)
 	signs := len(dw.asked(t))
-	err := dw.retire(t, "y\n", func(p *Publisher) { p.Verifier = noVerdict{p.Verifier, bundle.NamespaceRevokeAgent} })
+	err := dw.retire(t, "a\n", func(p *Publisher) { p.Verifier = noVerdict{p.Verifier, bundle.NamespaceRevokeAgent} })
 	if !errors.Is(err, sshsig.ErrCannotVerify) || !strings.Contains(err.Error(), "so nothing was retired") {
 		t.Fatalf("the run = %v, want it to stop with %v and say that nothing was retired", err, sshsig.ErrCannotVerify)
 	}
@@ -319,7 +375,7 @@ func TestAServiceWhoseListCannotBeTrustedStopsTheRunAndKeepsTheDrop(t *testing.T
 			dw.follow(t)
 			tc.fault(t, dw)
 			signs := len(dw.asked(t))
-			err := dw.retire(t, "y\n")
+			err := dw.retire(t, "a\n")
 			if err == nil || !strings.Contains(err.Error(), tc.says) {
 				t.Fatalf("the run = %v, want an error that says %q", err, tc.says)
 			}
@@ -376,16 +432,63 @@ func TestAServiceThatServesTheRecordedVersionOtherwiseLaterCannotEraseTheDrops(t
 
 func TestNoRetireIsSignedWithoutTheOwnersYes(t *testing.T) {
 	t.Parallel()
+	offerOf := func(t *testing.T, dw *dropWorld) *ReviewDoc {
+		t.Helper()
+		doc, err := dw.reviewJSON(t, ReviewAnswer{})
+		if err != nil || doc.Offer == nil {
+			t.Fatalf("the first run = %+v, %v, want an offer", doc, err)
+		}
+		return doc
+	}
 	tests := []struct {
-		name     string
-		terminal bool
-		answer   string
-		owed     int
-		declined bool
+		name   string
+		run    func(t *testing.T, dw *dropWorld)
+		posted int
 	}{
-		{"no terminal", false, "y\n", 2, false},
-		{"an answer of no", true, "n\n", 1, true},
-		{"no answer", true, "", 1, true},
+		{name: "a --retire of 1 ID of the offer", run: func(t *testing.T, dw *dropWorld) {
+			dw.record(t, "agent", "", dw.k)
+			before := offerOf(t, dw)
+			id := before.Records[0].ID
+			after, err := dw.reviewJSON(t, ReviewAnswer{Offer: *before.Offer, Retire: []string{id}})
+			if err != nil || after.Offer != nil || len(after.Records) != 1 || after.Records[0].ID == id || !slices.Equal(after.WaitingFor, []string{waitHosts}) {
+				t.Errorf("the answer = %+v, %v, want the other record alone in records, no offer, and waiting for the hosts", after, err)
+			}
+			if got := dw.retiredIDs(t); !slices.Equal(got, []string{id}) {
+				t.Errorf("the retire names %v, want %s alone", got, id)
+			}
+		}, posted: 1},
+		{name: "a --retire of an ID outside the offer", run: func(t *testing.T, dw *dropWorld) {
+			before := offerOf(t, dw)
+			after, err := dw.reviewJSON(t, ReviewAnswer{Offer: *before.Offer, Retire: []string{"sha256:" + strings.Repeat("0", 64)}})
+			if err == nil || after == nil || after.Stop == nil || *after.Stop != stopOther {
+				t.Errorf("the answer = %+v, %v, want the other stop", after, err)
+			}
+		}},
+		{name: "no terminal", run: func(t *testing.T, dw *dropWorld) {
+			dw.admin.Terminal = false
+			_ = dw.retire(t, "a\n")
+		}},
+		{name: "a publish with no terminal", run: func(t *testing.T, dw *dropWorld) {
+			dw.admin.Terminal = false
+			dw.endOfPublish(t, "a\n", nil)
+			if told := dw.out.String(); !strings.Contains(told, "Run tilism key review") {
+				t.Errorf("the owner was told %q, want the line that names tilism key review", told)
+			}
+		}},
+		{name: "an answer of no", run: func(t *testing.T, dw *dropWorld) { _ = dw.retire(t, "n\n") }},
+		{name: "key review --json with no --offer", run: func(t *testing.T, dw *dropWorld) {
+			if _, err := dw.reviewJSON(t, ReviewAnswer{}); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "an --offer of an earlier document after a new record arrived", run: func(t *testing.T, dw *dropWorld) {
+			before := offerOf(t, dw)
+			dw.record(t, "agent", "", dw.k)
+			after, err := dw.reviewJSON(t, ReviewAnswer{Offer: *before.Offer, Retire: []string{"all"}})
+			if err != nil || after.Offer == nil || *after.Offer == *before.Offer || !slices.Equal(after.WaitingFor, []string{waitChoice}) {
+				t.Errorf("the answer to the earlier offer = %+v, %v, want the new offer, waiting for the choice", after, err)
+			}
+		}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -394,23 +497,121 @@ func TestNoRetireIsSignedWithoutTheOwnersYes(t *testing.T) {
 			dw.record(t, "agent", "", dw.k)
 			dw.drop(t)
 			dw.follow(t)
-			dw.admin.Terminal = tc.terminal
 			signs := len(dw.asked(t))
-			_ = dw.retire(t, tc.answer)
-			if len(dw.co.posted) != 0 || len(dw.signedSince(t, signs)) != 0 {
-				t.Errorf("%d records were posted and the helper was asked %v, want nothing signed", len(dw.co.posted), dw.signedSince(t, signs))
+			tc.run(t, dw)
+			if len(dw.co.posted) != tc.posted || tc.posted == 0 && len(dw.signedSince(t, signs)) != 0 {
+				t.Errorf("%d records were posted and the helper was asked %v, want %d posted and nothing signed without a yes", len(dw.co.posted), dw.signedSince(t, signs), tc.posted)
 			}
-			owed := dw.owed(t).Owed
-			if len(owed) != tc.owed || owed[0].Role != "agent" || owed[0].Declined != tc.declined {
-				t.Errorf("the device owes %+v, want %d drops with K's owed, declined %v", owed, tc.owed, tc.declined)
-			}
-			if tc.declined {
-				dw.admin.Terminal = true
-				if err := dw.retire(t, "y\n"); err != nil || len(dw.co.posted) != 0 || strings.Count(dw.out.String(), "Retire these") != 1 {
-					t.Errorf("a run after a no = %v with %d records posted, want no second question", err, len(dw.co.posted))
-				}
+			if owed := dw.owed(t).Owed; len(owed) != 2 {
+				t.Errorf("the device owes %+v, want both drops still owed", owed)
 			}
 		})
+	}
+}
+
+func TestAReviewStaysOpenUntilTheHostReportsADocumentWithoutTheKey(t *testing.T) {
+	t.Parallel()
+	t.Run("an empty pass while web1 has not reported", func(t *testing.T) {
+		t.Parallel()
+		dw := newDropWorld(t)
+		dw.drop(t)
+		dw.follow(t)
+		if err := dw.retire(t, ""); err != nil || len(dw.owed(t).Owed) != 2 || dw.waits(t) {
+			t.Fatalf("the review = %v and the device owes %+v, want both drops owed while web1 has not reported, and no restore item for hosts alone", err, dw.owed(t).Owed)
+		}
+		dw.serveHead(t)
+		if err := dw.retire(t, ""); err != nil || len(dw.owed(t).Owed) != 0 {
+			t.Errorf("the review = %v and the device owes %+v once web1 reports the head, want nothing", err, dw.owed(t).Owed)
+		}
+	})
+	t.Run("a done review whose final pass offers a record and takes no answer", func(t *testing.T) {
+		t.Parallel()
+		dw := newDropWorld(t)
+		dw.record(t, "agent", "", dw.k)
+		dw.drop(t)
+		dw.follow(t)
+		dw.serveHead(t)
+		if !dw.waits(t) {
+			t.Error("the restore item's test says that the review waits for nothing, want the choice of the offered record")
+		}
+		doc, err := dw.reviewJSON(t, ReviewAnswer{})
+		if err != nil || len(doc.Reviews) != 0 || len(dw.owed(t).Owed) != 2 {
+			t.Errorf("the review = %+v, %v and the device owes %+v, want no review open and both drops owed", doc, err, dw.owed(t).Owed)
+		}
+	})
+	t.Run("a done review whose signed retire waits to post", func(t *testing.T) {
+		t.Parallel()
+		dw := newDropWorld(t)
+		dw.record(t, "agent", "", dw.k)
+		dw.drop(t)
+		dw.follow(t)
+		dw.serveHead(t)
+		dw.co.answerRecords.Store(&serviceDown)
+		_ = dw.retire(t, "a\n")
+		doc, err := dw.reviewJSON(t, ReviewAnswer{})
+		if err != nil || !slices.Equal(doc.WaitingFor, []string{waitPosting}) || len(dw.owed(t).Owed) != 2 {
+			t.Errorf("the review = %+v, %v and the device owes %+v, want it waiting to post and both drops owed", doc, err, dw.owed(t).Owed)
+		}
+	})
+}
+
+func TestAShownRecordComesBackOnlyInTheEarlierLine(t *testing.T) {
+	t.Parallel()
+	for _, overCap := range []bool{false, true} {
+		t.Run(fmt.Sprintf("past the cap %v", overCap), func(t *testing.T) {
+			t.Parallel()
+			dw := newDropWorld(t)
+			dw.record(t, "agent", "", dw.k)
+			dw.drop(t)
+			dw.follow(t)
+			var lowered func(*Publisher)
+			if info, err := os.Stat(filepath.Join(dw.paths.Owner, localstate.OwedRetiresFile)); err != nil {
+				t.Fatal(err)
+			} else if overCap {
+				lowered = func(p *Publisher) { p.owedFileOverride = int(info.Size()) + 16 }
+			} else {
+				lowered = func(*Publisher) {}
+			}
+			if err := dw.retire(t, "n\n", lowered); err != nil {
+				t.Fatal(err)
+			}
+			dw.endOfPublish(t, "n\n", nil, lowered)
+			told := dw.out.String()
+			if asked := strings.Count(told, "Retire all"); asked != 1+boolInt(overCap) || len(dw.co.posted) != 0 {
+				t.Errorf("the owner was asked %d times and %d records were posted, told:\n%s\nwant %d questions and nothing posted", asked, len(dw.co.posted), told, 1+boolInt(overCap))
+			}
+			if !overCap && !strings.Contains(told, "Run tilism key review to retire them") {
+				t.Errorf("the owner was told:\n%s\nwant the earlier line that names tilism key review", told)
+			}
+		})
+	}
+}
+
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func TestTheChangesApprovalRetiresOnlyRecordsWhoseActingEntriesWereCarriedOrDropped(t *testing.T) {
+	t.Parallel()
+	dw := newDropWorld(t)
+	carried, left := dw.record(t, "agent", "", dw.k), dw.record(t, "agent", "", dw.k)
+	dw.drop(t)
+	dw.follow(t)
+	acted := func(rec *commonv1.Entry, isCarried bool) bundle.DroppedRecord {
+		return bundle.DroppedRecord{ID: bundle.RecordID(rec.GetObject()), Role: "agent", Entries: []bundle.EntryVerdict{
+			{Verdict: bundle.Verdict{ActedOn: []string{botServer}, Carried: isCarried}, Counts: true},
+		}}
+	}
+	c := &carry{plan: bundle.Plan{Records: []bundle.DroppedRecord{acted(carried, true), acted(left, false)}}}
+	dw.endOfPublish(t, "", approvedByChange(c))
+	if got := dw.retiredIDs(t); !slices.Equal(got, idsOf(carried)) {
+		t.Errorf("the review retired %v, want only the carried record %v", got, idsOf(carried))
+	}
+	if told := dw.out.String(); !strings.Contains(told, "Retire all 1 records?") {
+		t.Errorf("the owner was told:\n%s\nwant the record whose acting entry was not carried offered", told)
 	}
 }
 
@@ -444,6 +645,15 @@ func TestEachPlaceThatRecordsAHeadOwesTheKeysThatItDrops(t *testing.T) {
 			t.Errorf("the device owes %v, want %v", owed, want)
 		}
 	})
+	t.Run("a head whose line of the key holds a comment", func(t *testing.T) {
+		t.Parallel()
+		k, line := ed25519Signer(t)
+		head := policydoc.Doc{ReadKeys: policydoc.NewList(policydoc.ReadKey{Key: line + " me@phone.example.test", Device: "phone"})}
+		owed := owedRetires{}.withDrops(policydoc.DroppedSigningKeys(head, policydoc.Doc{}), head, policydoc.Doc{Version: 2}).Owed
+		if len(owed) != 1 || owed[0].Key != lineOf(k.PublicKey()) || owed[0].Label != "phone" {
+			t.Errorf("the device owes %+v, want the read key labelled phone, the device that the head names it by", owed)
+		}
+	})
 	t.Run("a head that drops no such key", func(t *testing.T) {
 		t.Parallel()
 		dw := newDropWorld(t)
@@ -456,7 +666,7 @@ func TestEachPlaceThatRecordsAHeadOwesTheKeysThatItDrops(t *testing.T) {
 
 func (w *revokeWorld) owedFile(t *testing.T) []owedDrop {
 	t.Helper()
-	f, err := loadOwed(w.paths.Owner)
+	f, err := loadOwed(w.paths.Owner, maxOwedFile)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -481,7 +691,7 @@ func TestAKeyThatALaterHeadAddsBackIsNoLongerOwed(t *testing.T) {
 		d.ReadKeys = policydoc.NewList(append(readKeysSlice(*d), other)...)
 	}, dw.cosigned)
 	dw.follow(t)
-	if err := dw.retire(t, "y\n"); err != nil {
+	if err := dw.retire(t, "a\n"); err != nil {
 		t.Fatal(err)
 	}
 	for _, o := range dw.owed(t).Owed {
@@ -494,60 +704,31 @@ func TestAKeyThatALaterHeadAddsBackIsNoLongerOwed(t *testing.T) {
 	}
 }
 
-func TestARecordKeptBackAtItsDropsThresholdStaysBackWhenALaterHeadRaisesIt(t *testing.T) {
+func TestAReviewReadsTheListAtMostTwice(t *testing.T) {
 	t.Parallel()
-	for _, apart := range []bool{true, false} {
-		t.Run(fmt.Sprintf("followed apart %v", apart), func(t *testing.T) {
-			t.Parallel()
-			dw := newDropWorldAt1(t)
-			dw.record(t, "agent", "", dw.k)
-			dw.drop(t)
-			if apart {
-				dw.follow(t)
-			}
-			dw.phonePublishes(t, func(d *policydoc.Doc) { d.AdminThreshold = 2 })
-			dw.follow(t)
-			if err := dw.retire(t, "y\n"); err != nil {
-				t.Fatal(err)
-			}
-			if told := dw.out.String(); len(dw.co.posted) != 0 || !strings.Contains(told, "1 records of a dropped read key were kept back") {
-				t.Errorf("%d records were posted and the owner was told:\n%s\nwant K's record kept back", len(dw.co.posted), told)
-			}
-		})
-	}
-}
-
-func TestRecordsOfUnnamedServersPastTheCapAreSkippedAndCostListingsOfTheHeadOnly(t *testing.T) {
-	t.Parallel()
-	dw := newDropWorld(t)
+	dw := newDropWorldAt1(t)
+	dw.phonePublishes(t, func(d *policydoc.Doc) {
+		d.Hosts = entries(t, policydoc.Entry[policydoc.Host]{Name: botServer}, policydoc.Entry[policydoc.Host]{Name: "web2"}, policydoc.Entry[policydoc.Host]{Name: "web3"})
+	})
+	dw.follow(t)
 	var all []*commonv1.Entry
-	for i := range 5 {
-		all = append(all, dw.recordOf(t, "agent", fmt.Sprintf("server:ghost%d", i), bundle.Target{Key: keyLineOf(t)}, "", dw.k))
+	for _, server := range []string{botServer, "web2", "web3"} {
+		all = append(all, dw.recordOf(t, "agent", "server:"+server, bundle.Target{Key: keyLineOf(t)}, "", dw.k))
 	}
 	dw.drop(t)
 	dw.follow(t)
+	dw.serveHead(t)
 	var lists atomic.Int32
 	count := func() { lists.Add(1) }
 	dw.co.onList.Store(&count)
-	if err := dw.retire(t, "y\n"); err != nil {
+	if err := dw.retire(t, "a\n"); err != nil {
 		t.Fatal(err)
 	}
-	hosts := dw.headDoc(t).Hosts.Len()
-	if got, most := int(lists.Load()), 1+3*(2*hosts+2); got > most {
-		t.Errorf("the run listed the records %d times, want at most %d for 5 records of servers that the head does not name", got, most)
+	if got := lists.Load(); got > 2 {
+		t.Errorf("the run listed the records %d times, want at most 2 at 3 servers", got)
 	}
-	if got, want := dw.retiredIDs(t), idsOf(all...)[:hosts+1]; !slices.Equal(got, want) {
-		t.Errorf("the retires name %v, want the %v of the first %d servers", got, want, hosts+1)
-	}
-	if told := dw.out.String(); !strings.Contains(told, "3 records that the coordination service lists could not be judged") {
-		t.Errorf("the owner was told:\n%s\nwant the 3 records past the cap said", told)
-	}
-	var stays []string
-	for _, o := range dw.owed(t).Owed {
-		stays = append(stays, o.Role)
-	}
-	if want := []string{"agent", "delegated:d1"}; !slices.Equal(stays, want) {
-		t.Errorf("the device still owes the roles %v, want %v: a run that skipped a record clears no drop", stays, want)
+	if got := dw.retiredIDs(t); !slices.Equal(got, idsOf(all...)) {
+		t.Errorf("the retires name %v, want the records of the 3 servers %v", got, idsOf(all...))
 	}
 }
 
@@ -559,7 +740,7 @@ func TestADeviceThatOwesNothingReadsNoListAndADamagedFileRetiresNothing(t *testi
 		var lists atomic.Int32
 		count := func() { lists.Add(1) }
 		dw.co.onList.Store(&count)
-		if err := dw.retire(t, "y\n"); err != nil || lists.Load() != 0 {
+		if err := dw.retire(t, "a\n"); err != nil || lists.Load() != 0 {
 			t.Errorf("the run = %v after %d reads of the list, want none", err, lists.Load())
 		}
 		if _, err := os.Lstat(filepath.Join(dw.paths.Owner, localstate.OwedRetiresFile)); !errors.Is(err, os.ErrNotExist) {
@@ -568,8 +749,8 @@ func TestADeviceThatOwesNothingReadsNoListAndADamagedFileRetiresNothing(t *testi
 	})
 	damaged := map[string]func(dw *dropWorld) string{
 		"a file that does not decode": func(*dropWorld) string { return `{"owed":[{"role":"agent","nope":1}]}` },
-		"an entry with no admin_threshold, which no run makes": func(dw *dropWorld) string {
-			return fmt.Sprintf(`{"owed":[{"role":"agent","key":%q,"version":9}]}`, dw.kLine)
+		"a file of an earlier build, which names an admin_threshold": func(dw *dropWorld) string {
+			return fmt.Sprintf(`{"owed":[{"role":"agent","key":%q,"version":9,"admin_threshold":1}]}`, dw.kLine)
 		},
 	}
 	for name, file := range damaged {
@@ -580,7 +761,7 @@ func TestADeviceThatOwesNothingReadsNoListAndADamagedFileRetiresNothing(t *testi
 			if err := os.WriteFile(filepath.Join(dw.paths.Owner, localstate.OwedRetiresFile), []byte(file(dw)), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			err := dw.retire(t, "y\n")
+			err := dw.retire(t, "a\n")
 			if err == nil || !strings.Contains(err.Error(), localstate.OwedRetiresFile) || len(dw.co.posted) != 0 {
 				t.Errorf("the run = %v with %d records posted, want an error that names %s and nothing retired", err, len(dw.co.posted), localstate.OwedRetiresFile)
 			}
@@ -597,8 +778,8 @@ func TestAHelperWithoutSignRecordGetsTheRetireShownAndSignedOnlyOnAYes(t *testin
 		posted  int
 		want    error
 	}{
-		{"a yes to the run and to the record", "y\ny\n", []string{"sign-record", "sign"}, 1, nil},
-		{"a no to the record", "y\nn\n", []string{"sign-record"}, 0, errRetireNotConfirmed},
+		{"a yes to the run and to the record", "a\ny\n", []string{"sign-record", "sign"}, 1, nil},
+		{"a no to the record", "a\nn\n", []string{"sign-record"}, 0, errRetireNotConfirmed},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -609,8 +790,12 @@ func TestAHelperWithoutSignRecordGetsTheRetireShownAndSignedOnlyOnAYes(t *testin
 			dw.drop(t)
 			dw.follow(t)
 			signs := len(dw.asked(t))
-			if err := dw.retire(t, tc.answers); !errors.Is(err, tc.want) {
+			err := dw.retire(t, tc.answers)
+			if !errors.Is(err, tc.want) {
 				t.Fatalf("the run = %v, want %v", err, tc.want)
+			}
+			if err != nil && stopOf(err) != stopDeclined {
+				t.Errorf("the stop of %v is %q, want %q (rule 10)", err, stopOf(err), stopDeclined)
 			}
 			if got := dw.signedSince(t, signs); !slices.Equal(got, tc.asked) {
 				t.Errorf("the helper was asked %v, want %v", got, tc.asked)

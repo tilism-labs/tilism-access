@@ -19,7 +19,7 @@ import (
 // as not reporting: 2 sync intervals of 60 s and 15 s of slack.
 const MaxReportAge = 135 * time.Second
 
-// ErrNoFreshReport is every refusal of [ReadApplied]. The cause is wrapped beside it, so that a caller tests for this and
+// ErrNoFreshReport is every refusal of [ReadApplied] and [AppliedUnder]. The cause is wrapped beside it, so that a caller tests for this and
 // shows the cause.
 var ErrNoFreshReport = errors.New("enrol: the host has no fresh applied-state report that verifies under its key document")
 
@@ -79,14 +79,29 @@ func Fresh(report hostreport.AppliedReport, now time.Time) error {
 // ReadApplied is [ReadReport] held to [Fresh] by r.Now. Every failure, including a failed call and a service that holds no
 // report or no key document, wraps [ErrNoFreshReport] beside its cause and returns no record.
 func ReadApplied(ctx context.Context, r KeyDocRead) (hostreport.AppliedReport, *hosts.KeptKeyDoc, error) {
-	report, kept, err := ReadReport(ctx, r)
+	doc, kept, err := ReadKeyDoc(ctx, r)
+	if err != nil {
+		return hostreport.AppliedReport{}, nil, fmt.Errorf("%w: %w", ErrNoFreshReport, err)
+	}
+	report, err := AppliedUnder(ctx, r, doc)
+	if err != nil {
+		return hostreport.AppliedReport{}, nil, err
+	}
+	return report, kept, nil
+}
+
+// AppliedUnder is [ReadApplied] for a caller that already holds doc from [ReadKeyDoc], so that the report is verified
+// under the key of the document that the caller keeps and not of one that a second read returned. Every failure wraps
+// [ErrNoFreshReport] beside its cause.
+func AppliedUnder(ctx context.Context, r KeyDocRead, doc hostreport.KeyDoc) (hostreport.AppliedReport, error) {
+	report, err := verifiedReport(ctx, r, doc)
 	if err == nil {
 		err = Fresh(report, r.Now)
 	}
 	if err != nil {
-		return hostreport.AppliedReport{}, nil, fmt.Errorf("%w: %w", ErrNoFreshReport, err)
+		return hostreport.AppliedReport{}, fmt.Errorf("%w: %w", ErrNoFreshReport, err)
 	}
-	return report, kept, nil
+	return report, nil
 }
 
 // Revert is what an applied-state report says of a host that undid a grants document: Hash and Version are the document

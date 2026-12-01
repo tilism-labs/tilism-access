@@ -729,8 +729,9 @@ func (w *world) context(t *testing.T) context.Context {
 type worldOption func(*worldOptions)
 
 type worldOptions struct {
-	ownBackup   bool
-	coordinator func(t *testing.T, anchor []ssh.PublicKey, readKey ssh.PublicKey, verifier *sshsig.OpenSSHVerifier) *coordinatorFake
+	ownBackup    bool
+	backupRounds string
+	coordinator  func(t *testing.T, anchor []ssh.PublicKey, readKey ssh.PublicKey, verifier *sshsig.OpenSSHVerifier) *coordinatorFake
 }
 
 func passphraseBackup(o *worldOptions) { o.ownBackup = true }
@@ -790,10 +791,10 @@ func copyKeyFile(t *testing.T, path string, shared func() (keyFile, error)) ssh.
 	return k.pub
 }
 
-// makeBackupFile writes the key file under the [recoveryRounds] that a recovery reads.
-func makeBackupFile(t *testing.T, path string) ssh.PublicKey {
+// makeBackupFile writes the key file under rounds of bcrypt, which a recovery reads at [recoveryRounds] or more.
+func makeBackupFile(t *testing.T, path, rounds string) ssh.PublicKey {
 	t.Helper()
-	pub, err := keygenBackup(t.Context(), path, recoveryRounds)
+	pub, err := keygenBackup(t.Context(), path, rounds)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -809,16 +810,11 @@ const (
 )
 
 func keygenBackup(ctx context.Context, path, rounds string) (ssh.PublicKey, error) {
-	keygen, err := exec.LookPath("ssh-keygen")
-	if err != nil {
-		return nil, err
-	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
-	cmd := exec.CommandContext(ctx, keygen, "-q", "-t", "ed25519", "-a", rounds, "-N", backupPassphrase, "-C", "", "-f", path) //nolint:gosec // G204: the program is the ssh-keygen of the build image and the arguments are the test's own
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return nil, fmt.Errorf("ssh-keygen: %w: %s", err, out)
+	if err := runKeygen(ctx, "-q", "-t", "ed25519", "-a", rounds, "-N", backupPassphrase, "-C", "", "-f", path); err != nil {
+		return nil, err
 	}
 	raw, err := os.ReadFile(path + ".pub") //nolint:gosec // G304: the file ssh-keygen just made in the test's own directory
 	if err != nil {
@@ -826,6 +822,17 @@ func keygenBackup(ctx context.Context, path, rounds string) (ssh.PublicKey, erro
 	}
 	pub, _, _, _, err := ssh.ParseAuthorizedKey(raw)
 	return pub, err
+}
+
+func runKeygen(ctx context.Context, args ...string) error {
+	keygen, err := exec.LookPath("ssh-keygen")
+	if err != nil {
+		return err
+	}
+	if out, err := exec.CommandContext(ctx, keygen, args...).CombinedOutput(); err != nil { //nolint:gosec // G204: the program is the ssh-keygen of the build image and the arguments are the test's own
+		return fmt.Errorf("ssh-keygen: %w: %s", err, out)
+	}
+	return nil
 }
 
 func (w *world) askpassFails(t *testing.T) {
@@ -912,7 +919,7 @@ func newWorld(t *testing.T, fault string, mutate func(*keys.State), opts ...worl
 	recoveryFile := filepath.Join(dir, "keys", "backup-2")
 	w.ownBackup = o.ownBackup
 	if w.ownBackup {
-		w.backupPub = makeBackupFile(t, w.backupFile)
+		w.backupPub = makeBackupFile(t, w.backupFile, cmp.Or(o.backupRounds, recoveryRounds))
 	} else {
 		w.backupPub = copyBackupFile(t, w.backupFile)
 	}

@@ -8,11 +8,12 @@ The corpus so far is the `sshsig` family, which covers SSHSIG signatures, the `b
 cover the signed documents, the `signer` family, which covers the requests that `tilism` sends a signing helper, and
 `strings`, which holds the escape and fill cases of the sentences that a client shows, and the `recoverykey` family, which
 covers the software recovery key file, the `pairing` family, which holds the worked examples of `spec/pairing.md`, and
-the `push` family, which holds the framing and envelope checks of `spec/push.md`, and the `auditlog` family, which holds the
-rows, the chain and the signed heads of `spec/auditlog.md`. `hostjoin/` holds only the draft's vectors for the PAKE of
-`spec/hostjoin.md` and 1 full run of its profile so far, as 2 data files that no runner of this package reads. User
-certificates, KRLs and
-`authorized_keys` lines join with the first code that reads or renders them.
+the `push` family, which holds the framing and envelope checks of `spec/push.md`, the `auditlog` family, which holds the
+rows, the chain and the signed heads of `spec/auditlog.md`, and the `hostcert` family, which holds the bytes of a bundle
+before and after a signing helper adds its `host_cert` (`spec/signer.md`, "`sign-host-certs`", step 8). `hostjoin/`
+holds only the draft's vectors for the PAKE of `spec/hostjoin.md` and 1 full run of its profile so far, as 2 data files
+that no runner of this package reads. User certificates, KRLs and `authorized_keys` lines join with the first code that
+reads or renders them.
 
 ## Layout
 
@@ -42,6 +43,8 @@ certificates, KRLs and
   is a family of this loader. "The hostjoin data files" below gives their fields.
 - `push/manifest.json` is canonical JSON with 1 entry per case, and the push of each is a file in `push/push/`. "The push
   family" below gives its fields.
+- `hostcert/manifest.json` is canonical JSON with 1 entry per case, and the files of each case are in `hostcert/<id>/`.
+  "The hostcert family" below gives its fields.
 - `vectors.go` is the Go loader, package `github.com/tilism-labs/tilism-access/testvectors`, which embeds the corpus. A case id is unique
   in its family, and every family but `strings`, whose cases have no id, loads through 1 reader that refuses 2 cases
   with 1 id.
@@ -286,6 +289,24 @@ to those bytes.
 A host's tests read each case and hold the outcome of each line to `lines` or the refusal to `reason`, and the client's
 tests hold the lines that its store writes and the push that its packer makes to these bytes. This package checks the
 shape of the manifest only.
+
+## The hostcert family
+
+A case of `hostcert` is 1 bundle of a `sign-host-certs` request and the same bundle as that request's follow-on carries it,
+with the `host_cert` that step 8 of `spec/signer.md`'s "`sign-host-certs`" adds, so that the owner's tool, which builds
+the follow-on, and a signing helper, which builds it again to sign it, are held to the same bytes. The generator builds it
+in Go from the signer family's documents and keys, and the helper's key `ecdsa-p256` signs the certificate by RFC 6979,
+so a rerun repeats the case byte for byte. The documents are not signed, so there is no `namespace`, `reason` or `openssh`.
+An entry has `id`, `source`, which is `authored`, `want`, which is `accept`, and `files` with these 3 roles.
+
+- `before` is the canonical bytes of the bundle as the request carries it, with no `host_cert` and no `host_cert_keep`.
+- `cert` is the host certificate in its OpenSSH wire form, which is its bytes to sign followed by the helper's signature.
+- `after` is the canonical bytes of the bundle with its `host_cert` added: the certificate's type, 1 space and the base64
+  of `cert`, with no comment.
+
+The case `grants-add-host-cert` is the bundle of the signer family's `sign-host-certs-accept-one-cert`, for the server
+`db1`, with a host certificate of `db1` that the helper's key signed. This package's test decodes `before` with
+`pkg/bundle`, adds `cert` in that spelling, encodes the document again and compares it with `after` byte for byte.
 
 ## The recoverykey family
 

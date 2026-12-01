@@ -2,11 +2,15 @@ package cmdtab
 
 import (
 	"bytes"
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -14,6 +18,10 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/client/jsondoc/jsondoctest"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
+	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tilism-access/internal/client/machine"
+	"github.com/tilism-labs/tilism-access/internal/client/publish"
+	"github.com/tilism-labs/tilism-access/internal/signer"
 )
 
 func publicKeyLine(t *testing.T) string {
@@ -43,6 +51,74 @@ func TestKeyRequireTakesOneNumber(t *testing.T) {
 			env := Env{Admin: keys.New(getenv), Stdin: strings.NewReader(""), Stdout: &out, Stderr: &errOut}
 			if code := Dispatch(t.Context(), Commands(), env, args); code != ExitUsage || !strings.Contains(errOut.String(), "key require takes 1 number") {
 				t.Errorf("%q = %d, stderr %q, want %d and the usage of key require", args, code, errOut.String(), ExitUsage)
+			}
+		})
+	}
+}
+
+func runReview(ctx context.Context, doc *publish.ReviewDoc, err error, args ...string) (code, ran int, stdout, stderr string) {
+	table := Commands()
+	for i := range table {
+		if table[i].Name == "key review" {
+			table[i].Handler = keyReviewOver(func(context.Context, *publish.ReviewAnswer) (*publish.ReviewDoc, error) {
+				ran++
+				return doc, err
+			})
+		}
+	}
+	var out, errOut bytes.Buffer
+	none := func(string) string { return "" }
+	env := Env{Machine: machine.New(none), Admin: keys.New(none), Stdin: strings.NewReader(""), Stdout: &out, Stderr: &errOut}
+	code = Dispatch(ctx, table, env, slices.Concat([]string{"key", "review"}, args))
+	return code, ran, out.String(), errOut.String()
+}
+
+func TestKeyReviewRefusesFlagsThatBreakTheirRules(t *testing.T) {
+	hash := "sha256:" + strings.Repeat("a", 64)
+	call := signer.WithCallbacks(t.Context(), func([]string, []byte) ([]byte, []byte, int, error) { return nil, nil, 1, nil }, nil)
+	for _, tc := range []struct {
+		name string
+		ctx  context.Context
+		args []string
+		want string
+	}{
+		{"an argument", t.Context(), []string{"--json", "mac"}, "key review takes no arguments"},
+		{"a call into the app without --json", call, nil, "a call into the app has none. Run it with --json"},
+		{"a --retire with no --offer", t.Context(), []string{"--json", "--retire", hash}, "--retire comes only with --offer"},
+		{"all beside an ID", t.Context(), []string{"--json", "--offer", hash, "--retire", "all", "--retire", hash}, "--retire all comes alone"},
+		{"an ID given twice", t.Context(), []string{"--json", "--offer", hash, "--retire", hash, "--retire", hash}, "--retire names each record at most once"},
+		{"an --offer that is no hash", t.Context(), []string{"--json", "--offer", "sha256:AB"}, "--offer takes the offer"},
+		{"a --retire that is no record ID", t.Context(), []string{"--json", "--offer", hash, "--retire", "first"}, "--retire takes a record ID"},
+		{"an --offer given twice", t.Context(), []string{"--json", "--offer", hash, "--offer", hash}, "--offer comes at most once"},
+		{"an --offer at the terminal", t.Context(), []string{"--offer", hash}, "--offer and --retire come only with --json"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			code, ran, out, errOut := runReview(tc.ctx, &publish.ReviewDoc{}, nil, tc.args...)
+			if code != ExitUsage || ran != 0 || out != "" || !strings.Contains(errOut, tc.want) {
+				t.Errorf("%q = %d after %d runs, stdout %q, stderr %q, want %d with no run, nothing on stdout and %q", tc.args, code, ran, out, errOut, ExitUsage, tc.want)
+			}
+		})
+	}
+}
+
+func TestKeyReviewJSONEndsWithTheExitOfRule10(t *testing.T) {
+	stop := "service"
+	for _, tc := range []struct {
+		name  string
+		doc   publish.ReviewDoc
+		err   error
+		code  int
+		print string
+	}{
+		{"a wait", publish.ReviewDoc{WaitingFor: []string{"hosts"}}, nil, ExitLook, `"waiting_for":["hosts"]`},
+		{"a stop", publish.ReviewDoc{Stop: &stop}, errors.New("the service is down"), ExitFailed, `"stop":"service"`},
+		{"another command's lock", publish.ReviewDoc{}, fmt.Errorf("lock: %w", localstate.ErrBusy), ExitBusy, ""},
+		{"a locked read key", publish.ReviewDoc{}, fmt.Errorf("read key: %w", keys.ErrReadKeyLocked), ExitLocked, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			code, _, out, errOut := runReview(t.Context(), &tc.doc, tc.err, "--json")
+			if code != tc.code || (out != "") != (tc.print != "") || !strings.Contains(out, tc.print) {
+				t.Errorf("exit %d, stdout %q, stderr %q, want exit %d and stdout with %q", code, out, errOut, tc.code, tc.print)
 			}
 		})
 	}

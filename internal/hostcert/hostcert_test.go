@@ -66,15 +66,19 @@ func TestCheckHostCertRefusesACertificateThatClientsWouldRefuse(t *testing.T) {
 		{name: "this host's key, signed by an admin key, inside its window", cert: line(cert(x.h, x.a, same))},
 		{name: "a user certificate", cert: line(cert(x.h, x.a, func(c *ssh.Certificate) { c.CertType = ssh.UserCert })), want: ErrHostCert},
 		{name: "another key than the host's", cert: line(cert(x.f, x.a, same)), want: ErrHostCert},
-		{name: "signed by a key that is not an admin key", cert: line(cert(x.h, x.f, same)), want: ErrHostCert},
+		{name: "signed by a key that is not an admin key", cert: line(cert(x.h, x.f, same)), want: ErrCertSigner},
 		{name: "signature of another key than the admin key it names", cert: line(claims(cert(x.h, x.f, same), x.a)), want: ErrHostCert},
 		{name: "after its window", cert: line(cert(x.h, x.a, func(c *ssh.Certificate) { c.ValidBefore = nowSec })), want: ErrHostCert},
 		{name: "a certificate line that ends in a line break, which is no host_cert field", cert: line(cert(x.h, x.a, same)) + "\n", want: ErrHostCert},
 		{name: "not a certificate", cert: x.h.line, want: ErrHostCert},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if err := CheckHostCert(tc.cert, x.h.pub(), []ssh.PublicKey{x.a.pub(), x.b.pub()}, now); !errors.Is(err, tc.want) {
+			err := CheckHostCert(tc.cert, x.h.pub(), []ssh.PublicKey{x.a.pub(), x.b.pub()}, now)
+			if !errors.Is(err, tc.want) {
 				t.Fatalf("error %v, want %v", err, tc.want)
+			}
+			if refused := tc.want != nil; errors.Is(err, ErrHostCert) != refused || errors.Is(err, ErrCertSigner) != errors.Is(tc.want, ErrCertSigner) {
+				t.Errorf("error %v, which is ErrHostCert: %v and ErrCertSigner: %v, want %v and %v", err, errors.Is(err, ErrHostCert), errors.Is(err, ErrCertSigner), refused, errors.Is(tc.want, ErrCertSigner))
 			}
 		})
 	}

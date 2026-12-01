@@ -118,7 +118,7 @@ func TestDroppedDelegateKeysComparesEachDelegationByEncoding(t *testing.T) {
 	}
 }
 
-func TestListDroppedRecordsLeavesARecordThatAReadKeyOfNextAlsoSigned(t *testing.T) {
+func TestListDroppedRecordsMarksARecordThatAReadKeyOfNextAlsoSigned(t *testing.T) {
 	head, next := baseDoc(), baseDoc()
 	next.ReadKeys = NewList(ReadKey{Key: keyN(5), Device: "tablet", SealKey: sealKeyN(3)})
 	var dropped []bundle.DroppedKey
@@ -132,14 +132,17 @@ func TestListDroppedRecordsLeavesARecordThatAReadKeyOfNextAlsoSigned(t *testing.
 		return storedRecord(t, bundle.NamespaceRevokeAgent, rev, signers...)
 	}
 	alone, cosigned := signedBy(10, 4), signedBy(11, 4, 5)
-	var listed, skipped []string
+	var listed, marked, skipped []string
 	recs := func(yield func(bundle.Stored, error) bool) { _ = yield(alone, nil) && yield(cosigned, nil) }
 	err := ListDroppedRecords(next, dropped, recs, time.Unix(1_700_000_000, 0), func(l bundle.ListedRecord) bool {
 		listed = append(listed, l.ID)
+		if l.Cosigned {
+			marked = append(marked, l.ID)
+		}
 		return true
 	}, func(s bundle.SkippedRecord) { skipped = append(skipped, s.ID) })
-	if err != nil || !slices.Equal(listed, []string{alone.ID}) || skipped != nil {
-		t.Errorf("listed %v, skipped %v, %v; want only the record that the dropped read key alone signed, %s", listed, skipped, err, alone.ID)
+	if err != nil || !slices.Equal(listed, []string{alone.ID, cosigned.ID}) || !slices.Equal(marked, []string{cosigned.ID}) || skipped != nil {
+		t.Errorf("listed %v with %v cosigned, skipped %v, %v; want both listed and only %s, which a read key of next also signed, cosigned", listed, marked, skipped, err, cosigned.ID)
 	}
 }
 

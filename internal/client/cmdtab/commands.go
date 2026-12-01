@@ -101,6 +101,12 @@ func Commands() Table {
 			Example: "tilism device approve desktop --json", InCall: true, Handler: deviceApproveHandler},
 		{Name: "key list", Sets: Owner, Summary: "show this device's account and list its keys", Output: "key list --json (cmd/tilism/JSON.md)",
 			Example: "tilism key list --json", InCall: true, Handler: keyListHandler},
+		{Name: "key review", Sets: Owner, Summary: "show the records that a dropped key signed and that can still act on a server, and retire the ones you choose",
+			Flags: []Flag{
+				{Name: "offer", Kind: String, Value: "HASH", Help: "with --json, answer the document whose offer is HASH, which alone is a no"},
+				{Name: "retire", Kind: String, Value: "ID", Help: "with --offer, retire the record ID of the offer, or every record of it with all, once for each record", Repeat: true},
+			},
+			Output: "key review --json (cmd/tilism/JSON.md)", Example: "tilism key review", InCall: true, Handler: keyReviewHandler},
 		{Name: "key add", Sets: Owner, Args: "LABEL", Summary: "add an admin key, which waits for your next publish",
 			Flags:   []Flag{{Name: "pub", Kind: String, Value: "FILE", Help: "add the public key in FILE, which another device of yours holds"}},
 			Example: "tilism key add phone --pub phone.pub", Handler: keyAddHandler},

@@ -38,6 +38,12 @@ func newCertWorld(t *testing.T) *certWorld {
 	}
 	hostSigner, hostLine := ed25519Signer(t)
 	reportSigner, _ := ed25519Signer(t)
+	w.co.mu.Lock()
+	if w.co.reportKeys == nil {
+		w.co.reportKeys = map[string]ssh.Signer{}
+	}
+	w.co.reportKeys["web1"] = reportSigner
+	w.co.mu.Unlock()
 	return &certWorld{world: w, host: hostSigner.PublicKey(), hostLine: hostLine, report: reportSigner.PublicKey()}
 }
 
@@ -179,6 +185,16 @@ func TestADeviceWithNoPinTakesOnlyACertificateTheHeadVouchesFor(t *testing.T) {
 		{name: "a host with no key document", noDoc: true, want: enrol.ErrNoKeyDoc},
 		{name: "a certificate of key A when the probe read key B", other: true, want: ErrCertNotProbed},
 		{name: "a probe that read no key", probe: "nil", want: ErrCertNotProbed},
+		// The next 4 rows: the pin needs the host's fresh report, under its key document, that it runs the served document.
+		{name: "a host that has never reported", want: enrol.ErrNoReport, after: func(_ *testing.T, c *certWorld) { c.co.reportsAs("web1", nil) }},
+		{name: "a fresh report of the served document signed by another key than the key document's", want: sshsig.ErrUntrustedKey,
+			after: func(t *testing.T, c *certWorld) { c.co.reportsUnderAnotherKey(t, "web1") }},
+		{name: "a report of the served document that is too old", want: enrol.ErrStale, after: func(_ *testing.T, c *certWorld) {
+			c.co.reportsAs("web1", older(enrol.MaxReportAge+time.Second))
+		}},
+		{name: "a fresh report of another document than the served one", want: ErrNoHeadReport, after: func(t *testing.T, c *certWorld) {
+			c.co.hostRuns(t, "web1", 0, nil)
+		}},
 		// A recovery pins with no probe, so only step 8 is skipped: another host's names in this host's certificate still refuse.
 		{name: "a certificate with web1's key ID and web2's principals, pinned with no probe", probe: "none",
 			cert: func(c *certWorld, t *testing.T) string { return c.certFor(t, c.phone, "web1", "web2") }, want: ErrCertNames},
@@ -233,7 +249,6 @@ func TestADeviceWithNoPinTakesOnlyACertificateTheHeadVouchesFor(t *testing.T) {
 func TestADeviceWithNoPinPinsTheKeyOfTheHeadsCertificate(t *testing.T) {
 	t.Parallel()
 	c := newCertWorld(t)
-	c.co.reports = map[string]func(*hostreport.AppliedReport){"web1": nil}
 	c.store(t, nil)
 	cert := c.certFor(t, c.phone, "web1", "web1")
 	c.serveCert(t, nil, cert, nil)

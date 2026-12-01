@@ -1,6 +1,6 @@
-// Package testvectors holds the corpus every implementation tests against: signed inputs with the verdict tilism reaches on
-// each, and the verdict that ssh-keygen -Y verify reached on each pinned OpenSSH version. The corpus is embedded, so a test
-// that loads it needs no path, no container and no network.
+// Package testvectors holds the corpus every implementation tests against: signed inputs with the verdict tilism
+// reaches on each, and the verdict that ssh-keygen -Y verify reached on each pinned OpenSSH version. The corpus is
+// embedded, so a test that loads it needs no path, no container and no network.
 package testvectors
 
 import (
@@ -17,7 +17,7 @@ import (
 
 // The private halves of keys/ are not embedded; a test never needs one.
 //
-//go:embed README.md keys/*.pub sshsig bundle policydoc strings signer recoverykey pairing push auditlog
+//go:embed README.md keys/*.pub sshsig bundle policydoc strings signer recoverykey pairing push auditlog hostcert
 var corpus embed.FS
 
 // Entry is 1 case of a manifest. Its fields are in the order RFC 8785 writes them.

@@ -376,6 +376,9 @@ func (p Publisher) sendApp(ctx context.Context, paths localstate.Paths, service 
 	if _, err := p.sendGrants(ctx, service, paths, s, doc, pub, pl.call); err != nil {
 		say(p.Admin.Err, "tilism: %v\n", err)
 	}
+	// The app's copy has no terminal, so the review signs only what the change approved, through the helper's own prompt, and
+	// leaves every other record for `tilism key review --json`.
+	p.retireDropped(ctx, paths, s, pub.approved)
 	return p.published(s, doc, left(ctx), pick), nil
 }
 

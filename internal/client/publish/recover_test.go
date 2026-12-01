@@ -44,13 +44,25 @@ type recoveryWorld struct {
 
 func expiresUp(d *policydoc.Doc) { d.Expires++ }
 
+// newRecovery makes the world with [sharedRounds] and raises its backup key file to [recoveryRounds] only after the first
+// publishes, because opening a file of that many rounds takes about a second under the race detector.
 func newRecovery(t *testing.T, edits ...func(*policydoc.Doc)) *recoveryWorld {
 	t.Helper()
-	old := publishedWorld(t, passphraseBackup)
+	old := publishedWorld(t, cheapOwnBackup)
 	for _, edit := range edits {
 		old.phonePublishes(t, edit)
 	}
+	old.raiseBackupRounds(t)
 	return newDeviceOf(t, old)
+}
+
+func cheapOwnBackup(o *worldOptions) { o.ownBackup, o.backupRounds = true, sharedRounds }
+
+func (w *world) raiseBackupRounds(t *testing.T) {
+	t.Helper()
+	if err := runKeygen(t.Context(), "-q", "-p", "-a", recoveryRounds, "-P", backupPassphrase, "-N", backupPassphrase, "-f", w.backupFile); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func newDeviceOf(t *testing.T, old *world) *recoveryWorld {
@@ -810,8 +822,12 @@ func (h *hostRecovery) serve(t *testing.T, name string, certBy, docBy ssh.Signer
 	if h.old.co.hostKeys == nil {
 		h.old.co.hostKeys = map[string]*commonv1.Signed{}
 	}
+	if h.old.co.reportKeys == nil {
+		h.old.co.reportKeys = map[string]ssh.Signer{}
+	}
 	h.old.co.chains[name] = []*commonv1.Entry{{Object: raw, Sigs: [][]byte{sig}}}
 	h.old.co.hostKeys[name] = &commonv1.Signed{Payload: keyDoc, Sig: docSig}
+	h.old.co.reportKeys[name] = report
 }
 
 func (r *recoveryWorld) pinned(t *testing.T) []string {

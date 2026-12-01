@@ -59,6 +59,8 @@ var stopIDs = []struct {
 	{errRemovalNotCandidate, stopChoiceStale},
 	{errRemovalRefused, stopRefused},
 	{signer.ErrDeclined, stopDeclined},
+	{errRetireNotConfirmed, stopDeclined},
+	{errReviewService, stopService},
 }
 
 func stopOf(err error) string {

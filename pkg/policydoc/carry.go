@@ -46,6 +46,19 @@ func ListDroppedRecords(next Doc, dropped []bundle.DroppedKey, recs iter.Seq2[bu
 	return bundle.ListDroppedRecords(roleKeys(next), dropped, recs, clock, fn, skip)
 }
 
+// RetireNeed is [bundle.RetireNeed] under d's keys, for a server whose grants document the owner's tool does not hold. The
+// projection names no admin principal, so it prices an entry for one at 1, and a retire priced so that does not act on a
+// host leaves more revoked there, never less.
+func RetireNeed(d Doc, rev bundle.Revocation) (price int, cut bool, admin []bool, err error) {
+	return bundle.RetireNeed(roleKeys(d), rev)
+}
+
+// CarriedOriginals is [bundle.CarriedOriginals] under d's keys: the records of served that share an entry with the owner
+// record carried and that no key of their role in d signed.
+func CarriedOriginals(d Doc, carried bundle.Revocation, served []bundle.Stored, servers int) ([]string, error) {
+	return bundle.CarriedOriginals(carried, served, roleKeys(d), servers)
+}
+
 // RetirementsFrom is [bundle.RetirementsFrom] under d's keys, by the projection that [CheckPolicyRecord] judges with. A
 // server of "" judges only the records of tenant scope, and a server's name judges the records of that server and of
 // tenant scope.

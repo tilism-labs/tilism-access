@@ -476,7 +476,7 @@ func TestEachFirstCommandLoadsItsSignerThroughTheCallback(t *testing.T) {
 		{name: "pending with a read key of its own", args: []string{"pending", "--json"}, cfg: callbackCfg, ownReadKey: true, exit: 1, stderr: "this device's tokens are signed by its read key, which a call does not open"},
 		{name: "a relative TILISM_STATE", args: []string{"key", "list", "--json"}, cfg: callbackCfg, env: map[string]string{"TILISM_STATE": "owner"}, exit: cmdtab.ExitUsage, stderr: "TILISM_STATE is relative"},
 		{name: "deny of a change, which change cancel runs", args: []string{"deny", "c-" + strings.Repeat("ab", 16)}, cfg: callbackCfg, exit: 1, stderr: "no change waits on this device"},
-		{name: "a command that a call does not run", args: []string{"scan", "host"}, cfg: callbackCfg, exit: cmdtab.ExitUsage, stderr: "a call into the app runs only init, status, pending, approve, deny, notifications register, notifications unregister, publish, device add, device approve, key list, key revoke, change cancel, restore dismiss, state remove-retired,"},
+		{name: "a command that a call does not run", args: []string{"scan", "host"}, cfg: callbackCfg, exit: cmdtab.ExitUsage, stderr: "a call into the app runs only init, status, pending, approve, deny, notifications register, notifications unregister, publish, device add, device approve, key list, key review, key revoke, change cancel, restore dismiss, state remove-retired,"},
 		{name: "notifications register on a staged read key, which asks no key", args: []string{"notifications", "register", "--apns-token", "0a1b", "--environment", "production"}, cfg: callbackCfg, exit: 1, stderr: "not in a published policy yet"},
 	}
 	for _, r := range rows {

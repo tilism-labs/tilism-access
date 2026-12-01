@@ -12,11 +12,15 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/tilism-labs/tilism-access/internal/client/enrol"
 	"github.com/tilism-labs/tilism-access/internal/client/gate"
 	"github.com/tilism-labs/tilism-access/internal/client/hosts"
+	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/policy"
 	"github.com/tilism-labs/tilism-access/internal/enroltest"
 	"github.com/tilism-labs/tilism-access/internal/hostcert"
+	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	"github.com/tilism-labs/tilism-access/pkg/hostreport"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
@@ -59,10 +63,30 @@ func (a *addWorld) editRecord(t *testing.T, edit func(*hosts.Host)) {
 	a.saveStore(t, store)
 }
 
+func (a *addWorld) droppedKey(t *testing.T) ssh.Signer {
+	t.Helper()
+	k := enroltest.NewSigner(t)
+	a.setState(t, func(s *keys.State) { s.DroppedAdmins = append(s.DroppedAdmins, lineOf(k.PublicKey())) })
+	return k
+}
+
+func (a *addWorld) unreported(t *testing.T, above int64) {
+	t.Helper()
+	floor := uint64(int64(a.co.servedFloor(t, "web1")) + above) //nolint:gosec // G115: the decoder holds ts to 2^53-1, and the floor stays positive
+	a.editRecord(t, func(r *hosts.Host) { r.ReportKey, r.KeyDoc = "", &hosts.KeptKeyDoc{Floor: floor} })
+}
+
 func (a *addWorld) serveKeyDocFor(t *testing.T, key ssh.PublicKey, by ssh.Signer, age time.Duration) {
 	t.Helper()
-	enrolled := time.Unix(a.hostStore(t)["web1"].EnrolledAt, 0)
-	doc, err := hostcert.NewKeyDoc(tenant, "web1", key, enrolled.Add(age))
+	doc := keyDocBy(t, key, by, time.Unix(a.hostStore(t)["web1"].EnrolledAt, 0).Add(age))
+	a.co.mu.Lock()
+	defer a.co.mu.Unlock()
+	a.co.hostKeys = map[string]*commonv1.Signed{"web1": doc}
+}
+
+func keyDocBy(t *testing.T, key ssh.PublicKey, by ssh.Signer, at time.Time) *commonv1.Signed {
+	t.Helper()
+	doc, err := hostcert.NewKeyDoc(tenant, "web1", key, at)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,9 +94,7 @@ func (a *addWorld) serveKeyDocFor(t *testing.T, key ssh.PublicKey, by ssh.Signer
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.co.mu.Lock()
-	defer a.co.mu.Unlock()
-	a.co.hostKeys = map[string]*commonv1.Signed{"web1": {Payload: doc, Sig: sig}}
+	return &commonv1.Signed{Payload: doc, Sig: sig}
 }
 
 func TestHostAddOnAKnownHost(t *testing.T) {
@@ -99,6 +121,8 @@ func TestHostAddOnAKnownHost(t *testing.T) {
 		pin                hosts.Pin
 		cert               bool
 		noKeyDoc           bool
+		noReportKey        bool
+		floor              func(t *testing.T, a *addWorld) uint64
 		asked              []string
 		policies, puts     int
 		untouched          bool
@@ -194,6 +218,109 @@ func TestHostAddOnAKnownHost(t *testing.T) {
 		{name: "no record, a certificate in the head's document and no question to a person, which takes the certificate", first: hosts.PinKnownHosts,
 			prepare: func(t *testing.T, a *addWorld, h *HostAdd) { a.asDevice2(t); noKnownHosts(t, a, h) },
 			pin:     hosts.PinHostCert, cert: true},
+		{name: "no record, a certificate in the head's document, a host that has not reported, and the --fingerprint of its key, which pins by the fingerprint and sends the certificate",
+			first: hosts.PinKnownHosts, in: "y\n",
+			prepare: func(t *testing.T, a *addWorld, h *HostAdd) {
+				a.asDevice2(t)
+				a.co.reportsAs("web1", nil)
+				h.Fingerprint = a.fingerprint()
+			},
+			pin: hosts.PinFingerprint, cert: true, asked: signed, policies: 1},
+		{name: "no record, a certificate in the head's document, a host that has not reported, and nothing that vouches, which is refused before a person is asked",
+			first: hosts.PinKnownHosts, in: "y\n", wantErr: ErrNoHeadReport, untouched: true, noKeyDoc: true,
+			prepare: func(t *testing.T, a *addWorld, h *HostAdd) {
+				a.asDevice2(t)
+				noKnownHosts(t, a, h)
+				a.co.reportsAs("web1", nil)
+			}},
+		{name: "no record, a key document that a key the head dropped signed, and the --fingerprint of its key, which pins by the fingerprint with no report key and a floor at the pin, says so and sends the certificate",
+			first: hosts.PinKnownHosts, in: "y\n",
+			prepare: func(t *testing.T, a *addWorld, h *HostAdd) {
+				a.later(time.Minute)
+				a.serveKeyDocFor(t, a.report.PublicKey(), a.droppedKey(t), time.Hour)
+				a.asDevice2(t)
+				h.Fingerprint = a.fingerprint()
+			},
+			pin: hosts.PinFingerprint, cert: true, noReportKey: true, asked: signed, policies: 1, wantOut: "signed by a key that the policy dropped",
+			floor: func(_ *testing.T, a *addWorld) uint64 { return uint64(a.admin.Now().Unix()) }}, //nolint:gosec // G115: the clock is positive
+		{name: "no record, a kept document that counts, a served one that a key the head dropped signed, and the --fingerprint of its key, which takes the kept document's report key and floor",
+			first: hosts.PinKnownHosts, in: "y\n",
+			prepare: func(t *testing.T, a *addWorld, h *HostAdd) {
+				a.later(time.Minute)
+				a.co.mu.Lock()
+				kept, err := a.co.keyDocAt("web1", a.admin.Now().Add(5*time.Minute))
+				a.co.mu.Unlock()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := a.keepsKeyDocBeside(kept); err != nil {
+					t.Fatal(err)
+				}
+				a.serveKeyDocFor(t, enroltest.NewSigner(t).PublicKey(), a.droppedKey(t), time.Hour)
+				a.asDevice2(t)
+				h.Fingerprint = a.fingerprint()
+			},
+			pin: hosts.PinFingerprint, cert: true, asked: signed, policies: 1,
+			floor: func(_ *testing.T, a *addWorld) uint64 { return uint64(a.admin.Now().Add(5 * time.Minute).Unix()) }}, //nolint:gosec // G115: the clock is positive
+		{name: "no record, a kept document after the pin and a served one that a key the head dropped signed both, and the --fingerprint of its key, which pins with no report key and keeps the kept floor",
+			first: hosts.PinKnownHosts, in: "y\n",
+			prepare: func(t *testing.T, a *addWorld, h *HostAdd) {
+				a.later(time.Minute)
+				dropped := a.droppedKey(t)
+				if err := a.keepsKeyDocBeside(keyDocBy(t, a.report.PublicKey(), dropped, a.admin.Now().Add(5*time.Minute))); err != nil {
+					t.Fatal(err)
+				}
+				a.serveKeyDocFor(t, a.report.PublicKey(), dropped, time.Hour)
+				a.asDevice2(t)
+				h.Fingerprint = a.fingerprint()
+			},
+			pin: hosts.PinFingerprint, cert: true, noReportKey: true, asked: signed, policies: 1,
+			floor: func(_ *testing.T, a *addWorld) uint64 { return uint64(a.admin.Now().Add(5 * time.Minute).Unix()) }}, //nolint:gosec // G115: the clock is positive
+		{name: "no record, a key document that a key this device's chain never held signed, and the --fingerprint of its key, which is refused",
+			first: hosts.PinKnownHosts, wantErr: enrol.ErrKeyDocUnverified, untouched: true, noKeyDoc: true,
+			prepare: func(t *testing.T, a *addWorld, h *HostAdd) {
+				a.serveKeyDocFor(t, a.report.PublicKey(), enroltest.NewSigner(t), time.Hour)
+				a.asDevice2(t)
+				h.Fingerprint = a.fingerprint()
+			}},
+		{name: "no record, a certificate in the head's document that no admin key signed, and the --fingerprint of its key, which pins by the fingerprint and sends a new certificate",
+			first: hosts.PinKnownHosts, in: "y\n",
+			prepare: func(t *testing.T, a *addWorld, h *HostAdd) {
+				a.asDevice2(t)
+				a.serveNext(t, bundle.NamespaceGrants, nil, func(g *bundle.Grants) { g.HostCert = hostCertLine(t, a.host.HostKey.PublicKey()) })
+				h.Fingerprint = a.fingerprint()
+			},
+			pin: hosts.PinFingerprint, cert: true, asked: signed, policies: 1},
+		{name: "no record, a key document that a key the head dropped signed, and the --fingerprint of another key, which is refused",
+			first: hosts.PinKnownHosts, wantErr: hosts.ErrFingerprint, untouched: true, noKeyDoc: true,
+			prepare: func(t *testing.T, a *addWorld, h *HostAdd) {
+				a.serveKeyDocFor(t, a.report.PublicKey(), a.droppedKey(t), time.Hour)
+				a.asDevice2(t)
+				h.Fingerprint = ssh.FingerprintSHA256(enroltest.NewSigner(t).PublicKey())
+			}},
+		{name: "no record, no certificate, a key document that a key the head dropped signed, and only a person's yes, which is refused",
+			first: hosts.PinKnownHosts, in: "y\n", wantErr: enrol.ErrKeyDocUncounted, untouched: true, noKeyDoc: true,
+			prepare: func(t *testing.T, a *addWorld, h *HostAdd) {
+				a.serveKeyDocFor(t, a.report.PublicKey(), a.droppedKey(t), time.Hour)
+				a.asDevice2(t)
+				noKnownHosts(t, a, h)
+				a.serveNext(t, bundle.NamespaceGrants, nil, func(g *bundle.Grants) { g.HostCert, g.HostCertKeep = "", true })
+			}},
+		{name: "a record with no report key below the service's document, which takes its report key and its document and signs nothing", first: hosts.PinKnownHosts,
+			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) { a.unreported(t, -1) },
+			pin:     hosts.PinKnownHosts, cert: true,
+			floor: func(t *testing.T, a *addWorld) uint64 { return a.co.servedFloor(t, "web1") }},
+		{name: "a record with no report key below a service's document whose report key another host holds, which stays unreported and saves nothing", first: hosts.PinKnownHosts,
+			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) {
+				a.unreported(t, -1)
+				store := a.hostStore(t)
+				store["db1"] = hosts.Host{Key: keyLineOf(t), ReportKey: lineOf(a.report.PublicKey()), Pin: hosts.PinKnownHosts, EnrolledAt: 1}
+				a.saveStore(t, store)
+			},
+			pin: hosts.PinKnownHosts, cert: true, noReportKey: true, untouched: true},
+		{name: "a record with no report key above the service's document, which stays unreported and saves nothing", first: hosts.PinKnownHosts,
+			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) { a.unreported(t, 60) },
+			pin:     hosts.PinKnownHosts, cert: true, noReportKey: true, untouched: true, wantOut: "signed by a key that the policy dropped"},
 		{name: "no record and no certificate, which a person's yes pins as first-use with no enrol", first: hosts.PinFirstUse, in: "y\n",
 			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) { keepsServed(t, a); a.asDevice2(t) },
 			pin:     hosts.PinFirstUse, wantOut: "Its key is not confirmed"},
@@ -269,8 +396,14 @@ func TestHostAddOnAKnownHost(t *testing.T) {
 				}
 			}
 			record := a.hostStore(t)["web1"]
-			if record.Pin != tc.pin || (record.HostCert != "") != tc.cert || (record.KeyDoc == nil) != tc.noKeyDoc {
-				t.Errorf("the record of web1 is %+v, want the pin %s, a key document: %v, and a certificate: %v", record, tc.pin, !tc.noKeyDoc, tc.cert)
+			if record.Pin != tc.pin || (record.HostCert != "") != tc.cert || (record.KeyDoc == nil) != tc.noKeyDoc || (tc.pin != "" && (record.ReportKey == "") != tc.noReportKey) {
+				t.Errorf("the record of web1 is %+v, want the pin %s, a key document: %v, a certificate: %v, and a report key: %v", record, tc.pin, !tc.noKeyDoc, tc.cert, !tc.noReportKey)
+			}
+			if record.ReportKey != "" && !names.SameKey(record.ReportKey, lineOf(a.report.PublicKey())) {
+				t.Errorf("the record of web1 holds the report key %s, want the host's, %s", record.ReportKey, lineOf(a.report.PublicKey()))
+			}
+			if tc.floor != nil && (record.KeyDoc == nil || record.KeyDoc.Floor != tc.floor(t, a)) {
+				t.Errorf("the record of web1 keeps the key document %+v, want the floor %d", record.KeyDoc, tc.floor(t, a))
 			}
 			if got := slices.Contains(a.state(t).NotNewer, "web1"); got != tc.notNewer {
 				t.Errorf("the state records web1 as refused as not newer: %v, want %v", got, tc.notNewer)

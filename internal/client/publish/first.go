@@ -92,6 +92,7 @@ type Publisher struct {
 	// nil for every other publish. It is a pointer so that every copy of the Publisher shares it.
 	report                    *appReport
 	retireRecordsOverride     int
+	owedFileOverride          int
 	afterClassifyOverride     func()
 	swapInOverride            func(p localstate.Paths, recovering string) (retired string, err error)
 	afterRetiredCheckOverride func(dir string)
@@ -242,38 +243,40 @@ func (p Publisher) PublishWithHashes(ctx context.Context) (hashes map[string]str
 		return nil, err
 	}
 	err = p.Admin.LockedState(func(paths localstate.Paths, s *keys.State) error {
+		var approved map[string]bool
 		var err error
-		if hashes, err = p.publishUnderLock(ctx, paths, s); err != nil {
+		if hashes, approved, err = p.publishUnderLock(ctx, paths, s); err != nil {
 			return err
 		}
-		p.retireDropped(ctx, paths, s)
+		p.retireDropped(ctx, paths, s, approved)
 		return nil
 	})
 	return hashes, err
 }
 
-func (p Publisher) publishUnderLock(ctx context.Context, paths localstate.Paths, s *keys.State) (map[string]string, error) {
+func (p Publisher) publishUnderLock(ctx context.Context, paths localstate.Paths, s *keys.State) (hashes map[string]string, approved map[string]bool, err error) {
 	service, err := s.Service()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	later, err := laterState(*s)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	pl, adopted, err := p.readyPlan(ctx, paths, service, s, later)
 	if err != nil || adopted {
-		return nil, err
+		return nil, nil, err
 	}
 	file := filepath.Join(paths.Owner, localstate.PendingPublishFile)
 	pub, err := p.pair(ctx, paths, file, *s, pl)
 	if errors.Is(err, errNothing) {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return p.send(ctx, service, paths, s, file, pub, pl)
+	hashes, err = p.send(ctx, service, paths, s, file, pub, pl)
+	return hashes, pub.approved, err
 }
 
 // errJoinUnfinished is what a publish says on a device that holds an account it did not make and no head of it. `init
@@ -409,11 +412,11 @@ func (p Publisher) notHeld(ctx context.Context, service *svc.Service, paths loca
 }
 
 // record makes signed the head that this device follows and drops the saved pair in file, and a failed save leaves the pair
-// for the next run's follow. The retire owed to the keys that doc drops ([recordDrops]) is written before the state is saved,
+// for the next run's follow. The review owed to the keys that doc drops ([recordDrops]) is written before the state is saved,
 // so that a run that stops between the 2 leaves the drop to the follow that records it.
 func (p Publisher) record(ctx context.Context, paths localstate.Paths, s *keys.State, file string, doc policydoc.Doc, signed *commonv1.Entry, pl plan) error {
 	s.Accepted(doc, signed.GetObject())
-	err := recordDrops(paths.Owner, pl.before(), doc, doc.AdminThreshold)
+	err := recordDrops(paths.Owner, p.maxOwed(), pl.before(), doc)
 	if err == nil {
 		err = keys.Saved(p.Admin.Err, keys.Save(paths.Owner, *s))
 	}
@@ -481,6 +484,7 @@ type publication struct {
 	keepsBaseline func() bool
 	own           ssh.PublicKey
 	resend        string
+	approved      map[string]bool
 }
 
 // signsAgain is whether a rerun asks for the pair's version again: no other key signed the pair, and this device's signer
@@ -684,7 +688,7 @@ func (p Publisher) newChange(ctx context.Context, paths localstate.Paths, file s
 		}
 		req = done.Pair
 	}
-	return publication{pair: req, grants: sigs.grants, records: kept.Records, hostKeys: sigs.hostKeys, declined: sigs.declined, stuck: c.stuck, keepsBaseline: g.KeepsBaseline, own: g.PublicKey()}, nil
+	return publication{pair: req, grants: sigs.grants, records: kept.Records, hostKeys: sigs.hostKeys, declined: sigs.declined, stuck: c.stuck, keepsBaseline: g.KeepsBaseline, own: g.PublicKey(), approved: approvedByChange(c.carry)}, nil
 }
 
 // holdToCap is c held to the cap of a file that keeps a change, with the sentence that tells the owner what that does, or ""

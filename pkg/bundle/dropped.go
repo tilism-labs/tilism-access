@@ -53,10 +53,13 @@ type ListedRecord struct {
 	Rev Revocation
 	// Bytes is the length of the record's canonical bytes, which [RetireTarget] takes.
 	Bytes int
+	// Cosigned is that a key of the record's role in next also signed it, so that a retire of it would end an honest
+	// revocation. The review offers no retire for it.
+	Cosigned bool
 }
 
-// SkippedRecord is 1 record that [ListDroppedRecords] could not judge and left out. Only a broken or hostile coordinator
-// serves one, so the owner's tool shows the owner each.
+// SkippedRecord is 1 record that [ListDroppedRecords] could not judge and left out. Only a broken or hostile
+// coordinator serves one, so the owner's tool shows the owner each.
 type SkippedRecord struct {
 	// ID is the ID as recs gave it, which is unchecked for a record that does not load, so a caller clips it to show it.
 	ID string
@@ -66,9 +69,10 @@ type SkippedRecord struct {
 	Err error
 }
 
-// ListDroppedRecords calls fn with each unspent agent or delegated record of recs that a dropped key of its role signed and no key of its role in next
-// signed. The caller MUST verify each record again and give as its Signers the keys that verified over its bytes, since stored Signers miss later co-signers.
-// A record it can't judge goes to skip, and an error of recs stops the pass.
+// ListDroppedRecords calls fn with each unspent record of recs that a dropped key of its role signed, marking
+// [ListedRecord.Cosigned] one that a key of its role in next also signed. The caller MUST verify each record again and give
+// as its Signers the keys that verified over its bytes, since stored Signers miss later co-signers. A record it can't judge
+// goes to skip, and an error of recs stops the pass.
 func ListDroppedRecords(next Grants, dropped []DroppedKey, recs iter.Seq2[Stored, error], clock time.Time, fn func(ListedRecord) bool, skip func(SkippedRecord)) error {
 	if err := checkRetireDrops(dropped); err != nil {
 		return err
@@ -84,7 +88,7 @@ func ListDroppedRecords(next Grants, dropped []DroppedKey, recs iter.Seq2[Stored
 		if err != nil {
 			return err
 		}
-		if st.Namespace != NamespaceRevokeAgent && st.Namespace != NamespaceRevokeDelegated {
+		if role, ok := namespaceRoles[st.Namespace]; !ok || role != "" && !l.drops.signed(role, st.Signers) {
 			continue
 		}
 		rec, listed, err := l.judge(st)
@@ -106,8 +110,8 @@ type dropListing struct {
 	listed   map[string]bool
 }
 
-// judge loads the record st and reports whether the listing lists it. The error is why it can't be judged, as
-// [SkippedRecord] says.
+// judge loads the record st and reports whether the listing lists it. The error is why it can't be
+// judged, as [SkippedRecord] says.
 func (l *dropListing) judge(st Stored) (ListedRecord, bool, error) {
 	if l.listed[st.ID] {
 		return ListedRecord{}, false, refuse(ErrDuplicateID, "record %s is served again after it was listed", quote([]byte(st.ID)))
@@ -118,15 +122,21 @@ func (l *dropListing) judge(st Stored) (ListedRecord, bool, error) {
 		return ListedRecord{}, false, fmt.Errorf("record %s: %w", quote([]byte(st.ID)), err)
 	case rev.Tenant != l.next.Tenant:
 		return ListedRecord{}, false, refuse(ErrScope, "record %s is for tenant %s, not for tenant %s", quote([]byte(st.ID)), quote([]byte(rev.Tenant)), quote([]byte(l.next.Tenant)))
-	case !l.drops.signed(rev.Role, st.Signers) || l.nextKeys.count(rev.Role, st.Signers) > 0 || Spent(rev, l.clock):
+	case !l.drops.signed(rev.Role, st.Signers) || Spent(rev, l.clock):
 		return ListedRecord{}, false, nil
 	}
 	l.listed[st.ID] = true
-	return ListedRecord{ID: st.ID, Rev: rev, Bytes: len(raw)}, true, nil
+	return ListedRecord{ID: st.ID, Rev: rev, Bytes: len(raw), Cosigned: l.nextKeys.count(rev.Role, st.Signers) > 0}, true, nil
 }
 
-// checkRetireDrops refuses dropped keys that the retire after a drop does not take: none at all, a nil key, or a key of
-// a role other than "agent" and "delegated:<id>".
+// namespaceRoles is the role whose records each record namespace holds. The delegated namespace holds every delegation's
+// records, so its role is "" and the record's own role is read from its bytes.
+var namespaceRoles = map[string]string{
+	NamespaceRevokeOwner: "owner", NamespaceRevokeNarrowing: "narrowing", NamespaceRevokeAgent: "agent", NamespaceRevokeDelegated: "",
+}
+
+// checkRetireDrops refuses dropped keys that the review after a drop does not take: none at all, a nil key, or a key of
+// a role that signs no records.
 func checkRetireDrops(dropped []DroppedKey) error {
 	if len(dropped) == 0 {
 		return refuse(ErrInvalid, "no dropped key to list the records of")
@@ -136,15 +146,15 @@ func checkRetireDrops(dropped []DroppedKey) error {
 		case d.Key == nil:
 			return refuse(ErrKey, "dropped key %d is nil", i)
 		case !retiredAfterDrop(d.Role):
-			return refuse(ErrInvalid, "dropped key %d is of role %s, and only an agent or delegated key is retired after a drop", i, quote([]byte(d.Role)))
+			return refuse(ErrInvalid, "dropped key %d is of role %s, which signs no records", i, quote([]byte(d.Role)))
 		}
 	}
 	return nil
 }
 
-// retiredAfterDrop reports whether role is one whose records the owner's tool retires after a drop: "agent", or
-// "delegated:<id>" with a delegation ID.
+// retiredAfterDrop reports whether role is one whose records the review after a drop shows: "owner", "narrowing",
+// "agent", or "delegated:<id>" with a delegation ID.
 func retiredAfterDrop(role string) bool {
 	id, delegated := strings.CutPrefix(role, delegatedPrefix)
-	return role == "agent" || delegated && validDelegationID(id)
+	return role == "owner" || role == "narrowing" || role == "agent" || delegated && validDelegationID(id)
 }

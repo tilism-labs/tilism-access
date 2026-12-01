@@ -80,7 +80,7 @@ func TestDecideNamesBothFingerprintsOfAMismatch(t *testing.T) {
 }
 
 func TestOnlyThePinsThatAuthenticatedTheKeyVouch(t *testing.T) {
-	for pin, want := range map[Pin]bool{PinKnownHosts: true, PinFingerprint: true, PinHostCert: true, PinFirstUse: false, "": false} {
+	for pin, want := range map[Pin]bool{PinKnownHosts: true, PinFingerprint: true, PinHostCert: true, PinCode: true, PinFirstUse: false, "": false} {
 		if got := pin.Vouches(); got != want {
 			t.Errorf("%q.Vouches() = %v, want %v", pin, got, want)
 		}

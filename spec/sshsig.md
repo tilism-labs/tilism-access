@@ -190,7 +190,7 @@ The table lists every namespace in which a tilism component signs or verifies, a
 | `tlmaccess-agent-invite` | the owner's invite for 1 new agent key | 1 of the admin keys of the owner's applied policy | `agentdoc.md` |
 | `tlmaccess-agent-join` | a new agent's join of an open invite | 2 signatures over the same bytes, by the invite key that the stored invite names and by the `agent_key` that the join names | `agentdoc.md` |
 | `tlmaccess-join-request` | a new owner device's join request, from v0.2 | the `key` that the request names, which is the new device's | `pairing.md` |
-| `tlmaccess-device-invite` | the owner's invite for 1 new owner device, from v0.2 | 1 of the admin keys of the owner's applied policy | `pairing.md` |
+| `tlmaccess-device-invite` | the owner's invite for 1 new owner device, from v0.2 | 1 of the read keys of the owner's applied policy | `pairing.md` |
 | `tlmaccess-device-join` | a new owner device's join of an open device invite, from v0.2 | 2 signatures over the same bytes, by the invite key that the stored invite names and by the `key` that the join names, which is the new device's admin key | `pairing.md` |
 | `tlmaccess-policy` | a policy document | the admin keys of the policy it follows | `policydoc.md` |
 | `tlmaccess-keylist` | a key list | 1 of the admin keys of the policy that the list names | `policydoc.md` |

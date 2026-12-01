@@ -1,6 +1,5 @@
-// Command gen makes the shared test-vector corpus with the real ssh-keygen of every pinned OpenSSH version. It only
-// adds, and it writes the tree only after every container has answered, so a run that fails leaves the tree as it found
-// it.
+// Command gen makes the shared test-vector corpus with the real ssh-keygen of every pinned OpenSSH version. It only adds,
+// and it writes the tree only after every container has answered, so a run that fails leaves the tree as it found it.
 package main
 
 import (
@@ -93,6 +92,9 @@ func (g *gen) generate(ctx context.Context) error {
 		return err
 	}
 	if fams[auditFamily], err = g.auditlog(ctx); err != nil {
+		return err
+	}
+	if fams[hostCertFamily], err = g.hostCertCases(); err != nil {
 		return err
 	}
 	signerCases, err := g.signerCases()

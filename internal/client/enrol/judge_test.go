@@ -133,6 +133,7 @@ func TestKeptKeyRefusesWhatTheHeadDidNotVouchFor(t *testing.T) {
 	}{
 		{name: "a document that the head's admin signed", kept: good},
 		{name: "no kept document", want: ErrNoKept},
+		{name: "a kept floor with no document, which a host pinned with no report key keeps", kept: &hosts.KeptKeyDoc{Floor: base + 100}, want: ErrNoKept},
 		{name: "a kept document and no verifier", kept: good, noVerify: true, want: errNoKeptTrust},
 		{name: "a document that a key outside the head signed", kept: keptBy(t, stranger, base+100), want: ErrKeyDocUnverified},
 		{name: "a document that does not read", kept: &hosts.KeptKeyDoc{Doc: "{", Sig: good.Sig}, want: ErrKeyDocUnverified},

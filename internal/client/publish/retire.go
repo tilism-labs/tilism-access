@@ -19,7 +19,7 @@ var errRetireNotConfirmed = errors.New("the retire was not signed, because you a
 // confirmRetire asks the owner, for a signer that can't show what a retire ends, before [gate.Gate.SignRecord] signs msg, and
 // returns nil only on a yes. A run without a terminal has nobody to ask, so it signs nothing.
 func (p Publisher) confirmRetire(msg []byte, named [][]byte) error {
-	if err := p.needTerminal("signing a retire that your signer can't show you", "tilism publish"); err != nil {
+	if err := p.needTerminal("signing a retire that your signer can't show you", "tilism key review"); err != nil {
 		return err
 	}
 	text, err := describeRetireRecord(msg, named)
@@ -84,18 +84,18 @@ func retireGroups(targets []retireTarget) ([]retireGroup, error) {
 	return groups, nil
 }
 
-// postRetires signs and posts 1 owner record per group of [retireGroups], each before the next is signed, so a failure leaves
-// the groups before it posted. A signer that can't show what a retire ends has [Publisher.confirmRetire] ask the owner first.
-// A scope other than the whole tenant is refused with [errRetireScope] up front, because [revocation.signed] would drop it
-// after the owner approved and touched the key.
-func (r revocation) postRetires(ctx context.Context, targets []retireTarget) error {
+// postRetires signs and posts 1 owner record per group of [retireGroups], each before the next is signed, and returns the IDs
+// that the service stored, in post order, beside the error that stopped it. A signer that can't show what a retire ends has
+// [Publisher.confirmRetire] ask the owner first. A scope other than the whole tenant is refused with [errRetireScope] up
+// front, because [revocation.signed] would drop it after the owner approved and touched the key.
+func (r revocation) postRetires(ctx context.Context, targets []retireTarget) (stored []string, err error) {
 	groups, err := retireGroups(targets)
 	if err != nil {
-		return fmt.Errorf("nothing was signed: %w", err)
+		return nil, fmt.Errorf("nothing was signed: %w", err)
 	}
 	for _, g := range groups {
 		if g.scope != names.ScopeTenant {
-			return fmt.Errorf("nothing was signed: %w: %q", errRetireScope, g.scope)
+			return nil, fmt.Errorf("nothing was signed: %w: %q", errRetireScope, g.scope)
 		}
 	}
 	now := r.p.Admin.Now()
@@ -104,11 +104,12 @@ func (r revocation) postRetires(ctx context.Context, targets []retireTarget) err
 		rev := bundle.Revocation{Tenant: doc.Tenant, Role: "owner", Scope: g.scope, TS: uint64(now.Unix()), Retire: bundle.NewList(g.ids...)} //nolint:gosec // G115: the clock is after 1970
 		rec, err := r.signed(ctx, bundle.KindRevokeOwner, bundle.NamespaceRevokeOwner, rev, r.signAsOwner(ctx, g.named))
 		if err != nil {
-			return err
+			return stored, err
 		}
 		if err := r.post(ctx, rec); err != nil {
-			return err
+			return stored, err
 		}
+		stored = append(stored, bundle.RecordID(rec.entry.GetObject()))
 	}
-	return nil
+	return stored, nil
 }

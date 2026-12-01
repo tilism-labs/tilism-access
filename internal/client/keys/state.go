@@ -73,6 +73,10 @@ type State struct {
 	// nothing in the state shows which flags a tenant was made from.
 	RecoveryReplaced bool  `json:"recovery_replaced,omitempty"`
 	Head             *Head `json:"head,omitempty"`
+	// DroppedAdmins is the key lines of the admin keys that a recorded head held and a later recorded head dropped, each
+	// once by [secretID], so that a host key document such a key signed is told from one no head ever trusted. A key added
+	// and dropped in 1 follow is not recorded, so its document is refused as one that no admin key signed.
+	DroppedAdmins []string `json:"dropped_admins,omitempty"`
 	// Require is the admin threshold that `key require` asks the next publish to carry, or 0 for the head's own.
 	Require uint64 `json:"require,omitempty"`
 	// Grants is the newest grants document of each server that this device sent or verified, which is the floor of that
@@ -417,12 +421,17 @@ func Save(dir string, s State) error {
 // admin key of s that doc does not hold unless it is staged. What it clears is decided by doc and not by the state now, so
 // that anything staged after doc was signed stays waiting for the publish that holds it.
 func (s *State) Accepted(doc policydoc.Doc, raw []byte) {
+	recorded := s.Head != nil
 	s.Published, s.NewAccount, s.Head = true, false, &Head{Version: doc.Version, Hash: policydoc.Hash(raw), Threshold: doc.AdminThreshold}
 	held := adminSecrets(doc)
+	s.DroppedAdmins = slices.DeleteFunc(slices.Clone(s.DroppedAdmins), func(line string) bool { return held[secretID(line)] })
 	kept := make([]Key, 0, len(s.Keys))
 	for _, k := range s.Keys {
 		id := secretID(k.Pub)
 		if !k.Staged && !held[id] {
+			if recorded {
+				s.DroppedAdmins = append(s.DroppedAdmins, k.Pub)
+			}
 			continue
 		}
 		k.Staged = k.Staged && !held[id]
@@ -514,6 +523,18 @@ func secretID(line string) string {
 		return ""
 	}
 	return sshsig.SecretID(k)
+}
+
+// DroppedAdminKeys are the keys of [State.DroppedAdmins], parsed. A line that is no key is left out, so that a damaged state
+// tells fewer documents apart and refuses more.
+func (s State) DroppedAdminKeys() []ssh.PublicKey {
+	out := make([]ssh.PublicKey, 0, len(s.DroppedAdmins))
+	for _, line := range s.DroppedAdmins {
+		if k, err := names.KeyLine(line); err == nil {
+			out = append(out, k)
+		}
+	}
+	return out
 }
 
 // PublicKeys are the admin keys that s records, staged ones included, parsed.

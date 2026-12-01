@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 
@@ -54,7 +55,14 @@ func (ad *addition) known(ctx context.Context, f followed) error {
 	ad.pinnedBy(pinned)
 	changed := record.Pin != pinned
 	record.Pin = pinned
-	if record.KeyDoc == nil {
+	switch {
+	case record.ReportKey == "":
+		var reported bool
+		if record, reported, err = ad.reportedAgain(ctx, f, record); err != nil {
+			return err
+		}
+		changed = changed || reported
+	case record.KeyDoc == nil:
 		if record.KeyDoc, err = ad.keepKeyDoc(ctx, f, record); err != nil {
 			return err
 		}
@@ -66,11 +74,15 @@ func (ad *addition) known(ctx context.Context, f followed) error {
 	return ad.saveSettled(f, record)
 }
 
-// pinKnown is [addition.known] for a host that this device holds no record of. The question to a person waits until the
-// head's certificate is known to be missing, because a person's answer is worth less than an admin's signature.
+// pinKnown is [addition.known] for a host that this device holds no record of, and it asks a person only once the head's
+// certificate is known to be missing, because a person's answer is worth less than an admin's signature. A key that a
+// --fingerprint or known_hosts vouches for passes over a certificate that [vouchedPassesOver] names, and a key that only a
+// person's answer would pin is refused. A served key document that a dropped key signed gives way to a kept one that verifies
+// under the head, and without one only a vouching pin is recorded.
 func (ad *addition) pinKnown(ctx context.Context, f followed) error {
 	name := ad.a.Name
-	if _, err := f.store.Decide(name, ad.seen, nil); err != nil && !errors.Is(err, hosts.ErrNoTerminal) {
+	vouched, err := f.store.Decide(name, ad.seen, nil)
+	if err != nil && !errors.Is(err, hosts.ErrNoTerminal) {
 		return err
 	}
 	record, err := ad.p.PinFromHostCert(ctx, f.paths, f.service, f.s, f.read.Read, name, ad.seen.Key)
@@ -78,6 +90,7 @@ func (ad *addition) pinKnown(ctx context.Context, f followed) error {
 	case err == nil:
 		ad.pinnedBy(record.Pin)
 		return ad.settled(record)
+	case vouched.VouchesAlone() && vouchedPassesOver(err):
 	case !errors.Is(err, ErrNoHostCert):
 		return err
 	}
@@ -88,17 +101,91 @@ func (ad *addition) pinKnown(ctx context.Context, f followed) error {
 	if err := ad.holdFileToHead(ctx, f, needsCert(pinned, "")); err != nil {
 		return err
 	}
-	// The document that a `tilism status` kept for the host is the floor, so that the pin never lowers it.
-	doc, kept, err := enrol.ReadKeyDoc(ctx, ad.keyDocRead(f, f.s.HostKeyDocs[name]))
-	if err != nil {
+	// The document that a `tilism status` or a recovery kept for the host is the floor, so that the pin never lowers it.
+	floor := f.s.HostKeyDocs[name]
+	doc, kept, err := enrol.ReadKeyDoc(ctx, ad.keyDocRead(f, floor))
+	if errors.Is(err, enrol.ErrKeyDocUncounted) {
+		if held, heldErr := enrol.KeptDoc(ctx, enrol.KeptTrust{Verifier: f.verifier, Head: f.head.Doc()}, floor, name); heldErr == nil {
+			doc, kept, err = held, floor, nil
+		}
+	}
+	switch {
+	case err == nil:
+		record = keyDocRecord(ad.seen.Key, pinned, doc, kept)
+	case pinned.VouchesAlone() && errors.Is(err, enrol.ErrKeyDocUncounted):
+		record = unreportedRecord(ad.seen.Key, pinned, floor, ad.p.Admin.Now())
+	default:
 		return err
 	}
 	ad.pinnedBy(pinned)
-	return ad.saveSettled(f, keyDocRecord(ad.seen.Key, pinned, doc, kept))
+	return ad.saveSettled(f, record)
 }
 
+// vouchedPassesOver is whether err, a refusal of [Publisher.PinFromHostCert], says only that the head does not vouch for the
+// host now: [ErrNoHeadReport], [hostcert.ErrCertSigner] or [enrol.ErrKeyDocUncounted]. A certificate that an admin key signed
+// for another key, or a bad or malformed key document that an admin key signed, is never passed over.
+func vouchedPassesOver(err error) bool {
+	return errors.Is(err, ErrNoHeadReport) || errors.Is(err, hostcert.ErrCertSigner) || errors.Is(err, enrol.ErrKeyDocUncounted)
+}
+
+// unreportedRecord is the record of a host whose pin vouches by its own check and whose key document a key that the head
+// dropped signed: no report key, and a key document with only a floor. The floor is the later of now and kept's floor, so
+// that no document from before the pin gives the record a report key.
+func unreportedRecord(key ssh.PublicKey, pin hosts.Pin, kept *hosts.KeptKeyDoc, now time.Time) hosts.Host {
+	floor := &hosts.KeptKeyDoc{Floor: uint64(now.Unix())} //nolint:gosec // G115: the clock is after 1970
+	if kept != nil {
+		floor.Floor, floor.RekeyedAfter = max(floor.Floor, kept.Floor), kept.RekeyedAfter
+	}
+	return hosts.Host{Key: keyLine(key), Pin: pin, KeyDoc: floor, EnrolledAt: now.Unix()}
+}
+
+// reportedAgain gives record, which holds no report key, the report key and key document that the service holds, only when
+// that document counts under the head and its ts is above the record's floor, and reports whether it took them.
+func (ad *addition) reportedAgain(ctx context.Context, f followed, record hosts.Host) (hosts.Host, bool, error) {
+	_, kept, err := enrol.ReadKeyDoc(ctx, ad.keyDocRead(f, record.KeyDoc))
+	switch {
+	case err == nil:
+		next, took := keepInRecord(f.store, ad.a.Name, record, kept)
+		return next, took, nil
+	case errors.Is(err, enrol.ErrCallFailed):
+		return record, false, err
+	}
+	return record, false, nil
+}
+
+// keepInRecord gives record, the record of name in store, kept as its key document, and reports whether it changed. kept
+// replaces a document only by a higher floor, and a record with no report key takes it only with the report key that kept
+// names, when no other host of store holds that key.
+func keepInRecord(store hosts.Hosts, name string, record hosts.Host, kept *hosts.KeptKeyDoc) (hosts.Host, bool) {
+	switch {
+	case record.KeyDoc == nil || !newerKeyDoc(record.KeyDoc, kept):
+		return record, false
+	case record.ReportKey != "":
+		record.KeyDoc = kept
+		return record, true
+	}
+	doc, err := hostreport.DecodeKeyDoc([]byte(kept.Doc))
+	if err != nil {
+		return record, false
+	}
+	key, err := doc.PublicKey()
+	if err != nil {
+		return record, false
+	}
+	if holder, held, err := store.Holder(key); err != nil || (held && holder != name) {
+		return record, false
+	}
+	record.ReportKey, record.KeyDoc = doc.Key, kept
+	return record, true
+}
+
+// keyDocRead is what [enrol.ReadKeyDoc] reads the host's key document with, including the admin keys that this device's chain
+// dropped, so that a document that 1 of them signed is told apart ([enrol.ErrKeyDocUncounted]).
 func (ad *addition) keyDocRead(f followed, kept *hosts.KeptKeyDoc) enrol.KeyDocRead {
-	return enrol.KeyDocRead{Service: f.service, Tenant: f.s.Tenant, Host: ad.a.Name, Read: f.read.Read, Verifier: f.verifier, Head: f.head.Doc(), Kept: kept, Now: ad.p.Admin.Now()}
+	return enrol.KeyDocRead{
+		Service: f.service, Tenant: f.s.Tenant, Host: ad.a.Name, Read: f.read.Read, Verifier: f.verifier, Head: f.head.Doc(), Kept: kept,
+		Dropped: f.s.DroppedAdminKeys(), Now: ad.p.Admin.Now(),
+	}
 }
 
 // keepKeyDoc keeps the service's key document when it verifies under the head and names the record's report key, and replaces
@@ -222,7 +309,7 @@ func (ad *addition) holdFileToHead(ctx context.Context, f followed, republishes 
 }
 
 func (ad *addition) settled(record hosts.Host) error {
-	ad.republish = needsCert(record.Pin, record.HostCert)
+	ad.republish, ad.unreported = needsCert(record.Pin, record.HostCert), record.ReportKey == ""
 	return nil
 }
 
@@ -240,7 +327,15 @@ func (ad *addition) finishKnown(ctx context.Context) error {
 	if !ad.pinned.Vouches() {
 		say(ad.p.Admin.Out, "Its key is not confirmed. %s.\n", ad.unconfirmed())
 	}
+	if ad.unreported {
+		say(ad.p.Admin.Out, "%s.\n", ad.noReportKey())
+	}
 	return nil
+}
+
+func (ad *addition) noReportKey() string {
+	return fmt.Sprintf("Its key document was signed by a key that the policy dropped, so tilism status and tilism host push can't check what it applied. The next tilism status or %s takes its report key once the service holds a newer document that an admin key signed, and tilism host remove %s and then %s enrols it with a new one",
+		ad.a.Command(), canon.ShellWord(ad.a.Name), ad.addAgain())
 }
 
 func (ad *addition) unconfirmed() string {

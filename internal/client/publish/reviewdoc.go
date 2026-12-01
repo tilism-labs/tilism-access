@@ -1,0 +1,228 @@
+package publish
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"io"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+
+	"github.com/tilism-labs/tilism-access/internal/client/jsondoc"
+	"github.com/tilism-labs/tilism-access/pkg/bundle"
+)
+
+const (
+	retireOffered  = "offered"
+	retireCosigned = "cosigned"
+	retireStays    = "stays"
+	retireSigned   = "signed"
+)
+
+// The values of `waiting_for` in the review's document. Its `stop` ids are 3 of the recovery's ([stopService],
+// [stopDeclined] and [stopOther]), with the same words.
+const (
+	waitChoice  = "choice"
+	waitPosting = "posting"
+	waitHosts   = "hosts"
+)
+
+// reviewDocVersion is the `v` of `key review --json`. A change to a key, a type or a meaning of it is the next version.
+const reviewDocVersion = 1
+
+// ReviewDoc is the document of `tilism key review --json`. Every key is always present and every list is `[]` when empty
+// ([ReviewDoc.Write]). It holds only public facts.
+type ReviewDoc struct {
+	V          int            `json:"v"`
+	Reviews    []ReviewOpen   `json:"reviews"`
+	Lines      []string       `json:"lines"`
+	Records    []ReviewRecord `json:"records"`
+	Earlier    ReviewEarlier  `json:"earlier"`
+	Offer      *string        `json:"offer"`
+	Retired    []string       `json:"retired"`
+	Waiting    int            `json:"waiting"`
+	WaitingFor []string       `json:"waiting_for"`
+	Stop       *string        `json:"stop"`
+}
+
+type ReviewOpen struct {
+	Role        string   `json:"role"`
+	Label       *string  `json:"label"`
+	Fingerprint string   `json:"fingerprint"`
+	Version     uint64   `json:"version"`
+	OpenOn      []string `json:"open_on"`
+}
+
+type ReviewRecord struct {
+	ID     string   `json:"id"`
+	Role   string   `json:"role"`
+	Retire string   `json:"retire"`
+	Lines  []string `json:"lines"`
+}
+
+type ReviewEarlier struct {
+	Records []string `json:"records"`
+	Line    *string  `json:"line"`
+}
+
+func (d ReviewDoc) Write(w io.Writer) error {
+	d.V = reviewDocVersion
+	d.Reviews, d.Lines, d.Records = listOrEmpty(d.Reviews), listOrEmpty(d.Lines), listOrEmpty(d.Records)
+	d.Earlier.Records, d.Retired, d.WaitingFor = listOrEmpty(d.Earlier.Records), listOrEmpty(d.Retired), listOrEmpty(d.WaitingFor)
+	for i := range d.Reviews {
+		d.Reviews[i].OpenOn = listOrEmpty(d.Reviews[i].OpenOn)
+	}
+	return jsondoc.Write(w, d)
+}
+
+// offerHash is the `offer` of recs: "sha256:" and the hex SHA-256 of their IDs, sorted and each ended by 1 LF.
+func offerHash(recs []*reviewed) string {
+	h := sha256.New()
+	for _, x := range recs {
+		_, _ = io.WriteString(h, x.id+"\n")
+	}
+	return "sha256:" + hex.EncodeToString(h.Sum(nil))
+}
+
+// waitingFor is the `waiting_for` with offer as the run's `offer`. Records that the run's cap left unsigned wait for the
+// owner's choice as an offer does, because the next run offers them.
+func (rv *review) waitingFor(offer *string) []string {
+	switch {
+	case offer != nil || rv.waiting > 0:
+		return []string{waitChoice}
+	case rv.posting():
+		return []string{waitPosting}
+	case slices.ContainsFunc(rv.open, func(on []string) bool { return len(on) > 0 }):
+		return []string{waitHosts}
+	}
+	return nil
+}
+
+// document is the run's document, with retired the owner records that it signed and the coordination service stored. A
+// record that can't be described stops the run ([errNotDescribed]), so that the document offers nothing that the owner
+// could not read.
+func (rv *review) document(retired []string) (ReviewDoc, error) {
+	doc := ReviewDoc{Retired: retired, Waiting: rv.waiting}
+	for i, o := range rv.owed.Owed {
+		if len(rv.open[i]) == 0 {
+			continue
+		}
+		open := ReviewOpen{Role: o.Role, Fingerprint: ssh.FingerprintSHA256(rv.drops[i].Key), Version: o.Version, OpenOn: rv.open[i]}
+		if o.Label != "" {
+			open.Label = &o.Label
+		}
+		doc.Reviews = append(doc.Reviews, open)
+	}
+	sorted := slices.Clone(rv.records)
+	slices.SortFunc(sorted, func(a, b *reviewed) int { return strings.Compare(a.id, b.id) })
+	var fresh []retiredRecord
+	for _, x := range sorted {
+		if x.earlier {
+			doc.Earlier.Records = append(doc.Earlier.Records, x.id)
+			continue
+		}
+		lines, err := x.lines(rv.now)
+		if err != nil {
+			return ReviewDoc{Reviews: doc.Reviews, Retired: retired, Waiting: rv.waiting}, err
+		}
+		doc.Records = append(doc.Records, ReviewRecord{ID: x.id, Role: x.rev.Role, Retire: x.retire, Lines: lines})
+		if x.retire == retireOffered {
+			fresh = append(fresh, x.retiredRecord)
+		}
+	}
+	text, err := describeRetires(fresh)
+	if err != nil {
+		return ReviewDoc{Reviews: doc.Reviews, Retired: retired, Waiting: rv.waiting}, err
+	}
+	if text != "" {
+		doc.Lines = strings.Split(text, "\n")
+	}
+	if n := len(doc.Earlier.Records); n > 0 {
+		line := strconv.Itoa(n) + " records that this device showed before can still act on a server. They are in this offer, and tilism key review offers them too."
+		doc.Earlier.Line = &line
+	}
+	if all := rv.offered(false); len(all) > 0 {
+		offer := offerHash(all)
+		doc.Offer = &offer
+	}
+	doc.WaitingFor = rv.waitingFor(doc.Offer)
+	return doc, nil
+}
+
+func (x *reviewed) lines(now time.Time) ([]string, error) {
+	switch x.retire {
+	case retireCosigned:
+		return []string{"The record " + x.id + " was also signed by " + roleKeyWords(x.rev.Role) + " of the policy, so no retire is offered for it."}, nil
+	case retireStays:
+		return []string{"The record " + x.id + " can't be retired here, because it holds a retire or its retire needs more than 1 admin key's signature or a recovery key. Its entries stay in force on a server that holds it, and you give the access back by issuing it again, for example with a new certificate or key."}, nil
+	case retireSigned:
+		return []string{"This device signed the retire of the record " + x.id + ", which the coordination service has not stored yet, and tilism posts it again on each run."}, nil
+	}
+	heads, err := x.headlines()
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, h := range heads {
+		out = append(out, h.text)
+	}
+	out = append(out, "The dropped key's record "+x.id+caseText[bundle.CaseNoSigner])
+	for i, t := range x.rev.Add.All() {
+		if t.NotAfter > 0 && now.Unix() > t.NotAfter+int64(7*24*time.Hour/time.Second) {
+			continue
+		}
+		who, what, err := entryWords(t)
+		if err != nil {
+			return nil, err
+		}
+		line := "An entry revokes " + who + " (" + what + ")."
+		if x.quiet[i] {
+			line += " It is not headlined, because the new policy stops it or an owner record of the policy keeps it."
+		}
+		out = append(out, line)
+	}
+	return out, nil
+}
+
+func roleKeyWords(role string) string {
+	switch role {
+	case "owner":
+		return "an admin key"
+	case "narrowing":
+		return "the narrowing key"
+	case "agent":
+		return "a read key"
+	}
+	return "a key of delegation " + strings.TrimPrefix(role, "delegated:")
+}
+
+func (rv *review) say(w io.Writer, in reviewInput, doc ReviewDoc) {
+	if rv.skipped > 0 {
+		say(w, "%d records that the coordination service lists could not be judged and are left out, such as one of another tenant or one that does not read (the first: %v).\n", rv.skipped, rv.skipWhy)
+	}
+	if in.answer != nil || !rv.r.p.Admin.Terminal {
+		return
+	}
+	for _, o := range doc.Reviews {
+		say(w, "The review of the %s key %s, dropped by policy version %d, is open on %s.\n", o.Role, o.Fingerprint, o.Version, serversText(serverReach{named: o.OpenOn}))
+	}
+	for _, rec := range doc.Records {
+		if rec.Retire != retireOffered {
+			say(w, "%s\n", rec.Lines[0])
+		}
+	}
+	if fresh := rv.offered(true); len(fresh) > 0 {
+		say(w, "The coordination service holds %d records that the dropped keys signed and that can still act on a server. A retire ends them, which gives back what they revoked:\n", len(fresh))
+		for _, line := range doc.Lines {
+			say(w, "%s\n", line)
+		}
+	}
+	if n := len(doc.Earlier.Records); n > 0 && in.publish {
+		say(w, "%d records that this device showed before can still act on a server. Run tilism key review to retire them.\n", n)
+	} else if n > 0 {
+		say(w, "%s\n", *doc.Earlier.Line)
+	}
+}
