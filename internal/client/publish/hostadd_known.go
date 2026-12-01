@@ -157,6 +157,7 @@ func (ad *addition) signKeyDoc(ctx context.Context, f followed, record hosts.Hos
 		return nil, fmt.Errorf("signing the key document of host %s: %w", canon.Quote([]byte(ad.a.Name)), err)
 	}
 	kept, err := enrol.UploadKeyDoc(ctx, f.read.Call, f.service, f.s.Tenant, enrol.KeptTrust{Verifier: f.verifier, Head: f.head.Doc()}, nil, doc, sig, now)
+	ad.p.noteKeyDocAnswer(f.paths, f.s, ad.a.Name, err)
 	if errors.Is(err, hostreport.ErrNotNewer) {
 		return nil, fmt.Errorf("%w. %s", err, ad.otherKeyWayOut())
 	}

@@ -93,9 +93,8 @@ func TestStatusChecklistReadsTheChainAndKeepsEachServerThatTookTheRemoval(t *tes
 		t.Fatal(err)
 	}
 	w.co.hostRuns(t, "web1", 1, nil)
-	w.setState(t, func(s *keys.State) {
-		s.Removal = &keys.RemovalRecord{Label: "ipad", Lost: "SHA256:" + strings.Repeat("A", 43)}
-	})
+	record := &keys.RemovalRecord{Label: "ipad", Lost: "SHA256:" + strings.Repeat("A", 43)}
+	w.setState(t, func(s *keys.State) { s.Removal = record })
 
 	st, err := w.publisher().Status(t.Context(), StatusAsk{Checklist: true})
 	if err != nil {
@@ -113,9 +112,11 @@ func TestStatusChecklistReadsTheChainAndKeepsEachServerThatTookTheRemoval(t *tes
 		t.Errorf("the state records the dismissals %+v, want %+v: a server's clear is recorded as a dismissal at the head's version", got, cleared)
 	}
 
+	w.setState(t, func(s *keys.State) { s.Removal = nil })
 	if _, err := w.publishFile(t, "hosts: {web1: {tags: [web, db]}, web2: {}}\nroutine_sync_hours: 24\n"); err != nil {
 		t.Fatal(err)
 	}
+	w.setState(t, func(s *keys.State) { s.Removal = record })
 	st, err = w.publisher().Status(t.Context(), StatusAsk{Checklist: true})
 	if err != nil {
 		t.Fatalf("Status after a later publish: %v", err)

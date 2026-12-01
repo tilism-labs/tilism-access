@@ -210,8 +210,8 @@ func TestUploadKeyDocRefusesBeforeItSends(t *testing.T) {
 				trust = KeptTrust{}
 			}
 			rec, err := UploadKeyDoc(t.Context(), token, s, tenant, trust, tc.kept, doc, sig, now)
-			if err == nil || rec != nil || f.calls.Load() != 0 || (tc.want != nil && !errors.Is(err, tc.want)) {
-				t.Fatalf("UploadKeyDoc = %+v, %v after %d calls, want %v, no record and no call", rec, err, f.calls.Load(), tc.want)
+			if err == nil || rec != nil || f.calls.Load() != 0 || (tc.want != nil && !errors.Is(err, tc.want)) || errors.Is(err, ErrRefusedNotNewer) {
+				t.Fatalf("UploadKeyDoc = %+v, %v after %d calls, want %v, no record, no call and no refusal of the service's", rec, err, f.calls.Load(), tc.want)
 			}
 		})
 	}

@@ -121,6 +121,23 @@ func (r RemovalRecord) validate() error {
 	return nil
 }
 
+// EndRemoval ends the removal whose record s holds, once its policy landed and the coordinator answered all that it posts and
+// uploads, and dismisses the `devices` item of the record's label, because the chain doesn't say which device the owner lost.
+// The marks of the recovery record stay. The caller saves.
+func (s *State) EndRemoval() {
+	if s.Removal == nil {
+		return
+	}
+	label := s.Removal.Label
+	if r := s.Recovery; r != nil && r.Drops != nil {
+		s.LetGoKept(r.Drops.Records...)
+		s.Dismiss(RestoreDevices, label, r.Drops.Version)
+	}
+	s.LetGoDrops()
+	s.ClearRecoveryLost()
+	s.Removal = nil
+}
+
 func (s State) validateChecklist() error {
 	if err := s.validateDismissed(); err != nil {
 		return err

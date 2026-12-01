@@ -173,9 +173,12 @@ var (
 // keptChanges are the staged changes that a run lists around the pair that an earlier run kept, and the ones that the pair
 // carries. The pair is not compiled again, so its `policy-edit` is its own and its `seal-key` is what the state records, which
 // asks no helper.
-func keptChanges(s keys.State, head, pair policydoc.Doc) (staged, carried []keys.StagedChange, err error) {
+func keptChanges(s keys.State, head, pair policydoc.Doc, removal bool) (staged, carried []keys.StagedChange, err error) {
 	if staged, err = s.StagedChanges(head); err != nil {
 		return nil, nil, err
+	}
+	if removal {
+		return removalChanges(staged, head, pair)
 	}
 	if sealOnly(s, head, pair) {
 		return append(staged, sealKey), []keys.StagedChange{sealKey}, nil
@@ -192,6 +195,21 @@ func keptChanges(s keys.State, head, pair policydoc.Doc) (staged, carried []keys
 		staged = append(staged, sealKey)
 	}
 	return staged, carried, nil
+}
+
+func removalChanges(staged []keys.StagedChange, head, pair policydoc.Doc) ([]keys.StagedChange, []keys.StagedChange, error) {
+	carried, err := keys.RemovedChanges(head, pair)
+	if err != nil {
+		return nil, nil, err
+	}
+	edit, err := policy.EditsBeyondKeys(head, pair)
+	if err != nil {
+		return nil, nil, err
+	}
+	if edit {
+		carried = append(carried, policyEdit)
+	}
+	return slices.Concat(staged, carried), carried, nil
 }
 
 // PublishApp is `tilism publish --json [--change ID | --republish]`: it publishes exactly the staged changes that [choose] names,
@@ -304,7 +322,7 @@ func (p Publisher) publishKept(ctx context.Context, paths localstate.Paths, serv
 	if err != nil {
 		return AppResult{}, err
 	}
-	staged, carried, err := keptChanges(*s, pl.head.Doc(), pair)
+	staged, carried, err := keptChanges(*s, pl.head.Doc(), pair, removalPair(*s, kept))
 	if err != nil {
 		return AppResult{}, err
 	}

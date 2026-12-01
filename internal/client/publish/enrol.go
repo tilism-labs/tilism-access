@@ -176,7 +176,7 @@ func (p Publisher) publishEnrolment(ctx context.Context, paths localstate.Paths,
 	}
 	// The host's key document goes before its grants documents, because the service refuses a grants document for a host that
 	// holds none. Only the host's own document waits for it.
-	kept, keepErr := p.keepKeyDoc(ctx, paths, service, pl, pub.hostKeys[0])
+	kept, keepErr := p.keepKeyDoc(ctx, paths, service, s, pl, pub.hostKeys[0])
 	if policyErr != nil {
 		return failed(errors.Join(policyErr, keepErr))
 	}
@@ -323,7 +323,7 @@ func (en *enrolling) keyDoc(ctx context.Context, store hosts.Hosts, now time.Tim
 
 // keepKeyDoc uploads k and keeps only the record that [enrol.UploadKeyDoc] returns. The kept document is non-nil whenever
 // the service holds it, even alongside an error, so the caller still sends the host's grants document.
-func (p Publisher) keepKeyDoc(ctx context.Context, paths localstate.Paths, service *svc.Service, pl plan, k signedKeyDoc) (*hosts.KeptKeyDoc, error) {
+func (p Publisher) keepKeyDoc(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, pl plan, k signedKeyDoc) (*hosts.KeptKeyDoc, error) {
 	en := pl.enrolling
 	at := canon.Quote([]byte(en.Name))
 	store, err := hosts.Load(paths.Owner)
@@ -332,6 +332,7 @@ func (p Publisher) keepKeyDoc(ctx context.Context, paths localstate.Paths, servi
 	}
 	record := store[en.Name]
 	kept, err := enrol.UploadKeyDoc(ctx, pl.call, service, en.tenant, en.trust, record.KeyDoc, k.doc, k.sig, p.Admin.Now())
+	p.noteKeyDocAnswer(paths, s, en.Name, err)
 	if err != nil {
 		return nil, fmt.Errorf("the policy that names host %s is published, and its key document was not kept, so no grants document was sent for it. %s: %w", at, keyDocAdvice, err)
 	}

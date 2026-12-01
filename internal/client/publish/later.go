@@ -17,6 +17,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/client/changes"
 	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
 	"github.com/tilism-labs/tilism-access/internal/client/gate"
@@ -92,6 +93,12 @@ func (p Publisher) laterPlan(ctx context.Context, paths localstate.Paths, servic
 			return sigs, followAdvice(err, s.SignerLabel())
 		},
 		check: func(ctx context.Context, kept changes.Change) error {
+			// A removal's pair drops keys that the state never stages, such as the routine CA, so it is held to its record by
+			// hash and to the chain alone.
+			if removalPair(*s, kept) {
+				_, err := p.chained(ctx, paths, kept.Pair, head)
+				return err
+			}
 			return p.checkSavedNext(ctx, paths, service, kept.Pair, *s, read, head, d)
 		},
 		missing: func(doc policydoc.Doc, grants int, signers []ssh.PublicKey) (int, []string, string) {
@@ -116,6 +123,22 @@ func (p Publisher) laterPlan(ctx context.Context, paths localstate.Paths, servic
 		expired:      expired,
 	}, false, nil
 }
+
+// removalUnkept refuses a new pair while s holds the record of a removal ([keys.State.Removal]) and the pending file holds no
+// pair. A version compiled before the removal's pair lands would keep every key that the drops drop, and a helper that keeps
+// no baseline would sign it. The error is [ErrRemovalHold].
+func removalUnkept(s keys.State) error {
+	if s.Removal == nil {
+		return nil
+	}
+	return fmt.Errorf("%w. It removes the device %s, and the app's Remove… or tilism key revoke %s --json finishes it", ErrRemovalHold, canon.Quote([]byte(s.Removal.Label)), s.Removal.Label)
+}
+
+// ErrRemovalHold holds every new pair while a removal that this device started is not finished ([removalUnkept]).
+var ErrRemovalHold = errors.New("removing a device has started on this device and isn't finished, so no publish signs a version beside it")
+
+// WaitRemoval is the `waiting_for` value of `publish --json` that [ErrRemovalHold] ends a run at.
+const WaitRemoval = "removal"
 
 // signLater has the gate sign the next policy, its key list and the grants documents of its servers in 1 approval. Each
 // certificate is checked as the host will check it before anything is kept, so that a failure before `sign-publish` leaves

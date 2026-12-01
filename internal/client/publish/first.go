@@ -82,11 +82,12 @@ type Publisher struct {
 	listCapOverride   int
 	// buildCertsOverride replaces [hosts.BuildCerts] when it is not nil. Only a test sets it, because no real input makes the
 	// builder certify a key other than the pinned one.
-	buildCertsOverride func(hosts.Hosts, policydoc.Doc, time.Time) (map[string]*ssh.Certificate, error)
-	maxChangeOverride  int64
-	maxLinesOverride   int
-	reportWaitOverride time.Duration
-	sleepOverride      func(context.Context, time.Duration) error
+	buildCertsOverride   func(hosts.Hosts, policydoc.Doc, time.Time) (map[string]*ssh.Certificate, error)
+	maxChangeOverride    int64
+	maxLinesOverride     int
+	maxAfterPairOverride int
+	reportWaitOverride   time.Duration
+	sleepOverride        func(context.Context, time.Duration) error
 	// report collects the servers that the grants documents of a [Publisher.PublishApp] run reached or were refused by, and is
 	// nil for every other publish. It is a pointer so that every copy of the Publisher shares it.
 	report                    *appReport
@@ -619,9 +620,12 @@ func unkept(doc policydoc.Doc, kept []signedGrants) unfollowed {
 	return out
 }
 
-// newChange compiles policy.yaml, has the owner confirm it, signs it and keeps the signed change in file before anything is sent. The owner records ([compiled.records]) are signed in the same approval and kept
-// in the same write as the pair, so that a retry posts the records that were signed and signs no others. It is the 1 place that keeps the grants documents that it signed ([Publisher.keepGrants]).
+// newChange compiles policy.yaml, has the owner confirm it, signs it and keeps the signed change and its records in file before anything is sent, so a retry posts what was signed and signs no others. The cap is
+// held before the owner confirms and only takes the grants documents out, so it never blocks a change. It compiles nothing while the state holds a removal whose pair is not kept ([removalUnkept]).
 func (p Publisher) newChange(ctx context.Context, paths localstate.Paths, file string, s keys.State, pl plan) (publication, error) {
+	if err := removalUnkept(s); err != nil {
+		return publication{}, err
+	}
 	c, err := pl.compile()
 	if err != nil {
 		return publication{}, err

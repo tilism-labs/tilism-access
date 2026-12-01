@@ -114,6 +114,31 @@ type State struct {
 	// device that enrolled no server still holds each server's document. A host with a record in hosts.json keeps its document
 	// there instead ([State.DropHostKeyDoc]).
 	HostKeyDocs map[string]*hosts.KeptKeyDoc `json:"host_key_docs,omitempty"`
+	// NotNewer are the hosts whose uploaded key document the coordination service refused with `NotNewer`, and that no later STORED
+	// or DUPLICATE has cleared. A removal re-vouches none of them.
+	NotNewer []string `json:"not_newer,omitempty"`
+}
+
+// MarkNotNewer records host as one whose upload the coordination service refused with `NotNewer`. A host that is recorded
+// already keeps its place. The caller saves.
+func (s *State) MarkNotNewer(host string) {
+	if !slices.Contains(s.NotNewer, host) {
+		s.NotNewer = append(slices.Clip(s.NotNewer), host)
+	}
+}
+
+// ClearNotNewer forgets host's `NotNewer` refusal. It reports whether s held it, so that the caller saves s only when it
+// changed.
+func (s *State) ClearNotNewer(host string) bool {
+	i := slices.Index(s.NotNewer, host)
+	if i < 0 {
+		return false
+	}
+	s.NotNewer = slices.Delete(slices.Clone(s.NotNewer), i, i+1)
+	if len(s.NotNewer) == 0 {
+		s.NotNewer = nil
+	}
+	return true
 }
 
 // KeepHostKeyDoc makes doc the host key document that s keeps for host. Whether doc replaces the one kept is the caller's to
@@ -334,6 +359,9 @@ func (s State) validate() error {
 		return errors.New("it holds a head with no threshold")
 	}
 	if err := s.validateReadHelper(); err != nil {
+		return err
+	}
+	if err := checkNamed("a host whose upload was refused as not newer", s.NotNewer, names.ValidHost); err != nil {
 		return err
 	}
 	if err := s.validateRecovery(); err != nil {

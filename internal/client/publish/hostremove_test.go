@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/cacmd"
 	"github.com/tilism-labs/tilism-access/internal/client/enrol"
 	"github.com/tilism-labs/tilism-access/internal/client/hosts"
+	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/policy"
 	"github.com/tilism-labs/tilism-access/internal/enroltest"
@@ -301,6 +303,7 @@ func TestHostRemove(t *testing.T) {
 			t.Parallel()
 			a := newRemoveWorld(t, tc.delegate)
 			a.host.ScriptContaining(rollbackMarker, cmpReply(tc.reply))
+			a.setState(t, func(s *keys.State) { s.MarkNotNewer("web1") })
 			force := false
 			if tc.prepare != nil {
 				tc.prepare(t, a, &force)
@@ -450,8 +453,9 @@ func (a *addWorld) checkOutcome(t *testing.T, outcome int, marked bool, before w
 	signed, taken := a.signedSince(t, before.asked), len(a.co.requests)-before.requests
 	policyAsBefore := bytes.Equal(policyNow, before.policy)
 	storeAsWanted := reflect.DeepEqual(storeNow, before.withRolledBack(marked))
-	if _, kept := a.state(t).HostKeyDocs["web1"]; kept && (outcome == outcomeRemoved || outcome == outcomeRecordGone) {
-		t.Errorf("the state keeps a key document of web1 beside hosts.json, want none once web1 is dropped")
+	s := a.state(t)
+	if _, kept := s.HostKeyDocs["web1"]; (kept || slices.Contains(s.NotNewer, "web1")) && (outcome == outcomeRemoved || outcome == outcomeRecordGone) {
+		t.Errorf("the state keeps a key document of web1 beside hosts.json or marks it not newer (%q), want neither once web1 is dropped", s.NotNewer)
 	}
 	switch outcome {
 	case outcomeUntouched:

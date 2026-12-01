@@ -220,6 +220,25 @@ func TestARecoveryFileIsReadOnlyAsTheDocumentItIsNamedFor(t *testing.T) {
 			_, err := RecoveryEntry(w.dir, w.drops().Hash, PolicyEntry)
 			return err
 		}, "a link or not a regular file", true},
+		{"a request's entry of a record that the drops keep too, which is a file of its own", func(t *testing.T, w *recordWorld) error {
+			record := []byte("a record")
+			served := &commonv1.Entry{Object: record, Sigs: [][]byte{[]byte("the served signature")}}
+			if err := w.s.SaveWaitingDrops(w.dir, WaitingDrops{Policy: policyAt(t, 3), KeyList: []byte("the drops' key list"), Records: [][]byte{record}, Lines: dropsLines, Facts: dropsFacts, Entries: []*commonv1.Entry{served}}); err != nil {
+				t.Fatal(err)
+			}
+			kept, err := RecoveryEntry(w.dir, hashOf(record), RecordEntry)
+			if err != nil {
+				return err
+			}
+			entry, err := RecoveryEntry(w.dir, hashOf(record), RequestEntry)
+			if err != nil {
+				return err
+			}
+			if len(kept.GetSigs()) != 0 || len(entry.GetSigs()) != 1 {
+				return errors.New("the record's file and the entry's are 1 file")
+			}
+			return nil
+		}, "", false},
 		{"a recovery directory that is a link to the right files", func(t *testing.T, w *recordWorld) error {
 			w.moveToLink(t, filepath.Join(w.dir, localstate.RecoveryDir), filepath.Join(t.TempDir(), "elsewhere"))
 			_, err := RecoveryEntry(w.dir, w.drops().Hash, PolicyEntry)
@@ -388,7 +407,7 @@ func TestARecoveryWriterSavesOnlyAfterEveryFile(t *testing.T) {
 			if err := Save(w.dir, w.s); err != nil {
 				t.Fatal(err)
 			}
-			if got, want := len(w.files(t)), len(w.s.Recovery.hashes()); got != want {
+			if got, want := len(w.files(t)), len(w.s.Recovery.files()); got != want {
 				t.Errorf("recovery/ holds %d files after the next save, want the %d that the index names", got, want)
 			}
 		})
@@ -576,9 +595,7 @@ func TestLettingGoLeavesNoFileOfThePublish(t *testing.T) {
 			}
 			want := []string{"notes", named}
 			if tc.dropsStay {
-				for _, h := range (&Recovery{Drops: w.drops()}).hashes() {
-					want = append(want, fileName(h))
-				}
+				want = append(want, (&Recovery{Drops: w.drops()}).files()...)
 			}
 			tc.letGo(&w.s)
 			if err := Save(w.dir, w.s); err != nil {

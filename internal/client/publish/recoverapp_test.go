@@ -681,7 +681,8 @@ func TestTheAppsRecoveryPinsOnlyWhatTheKeysThatStayVouchForAndPrintsNoSentence(t
 	if got, want := h.pinned(t), []string{"web2"}; !slices.Equal(got, want) {
 		t.Errorf("hosts.json holds %v, want %v", got, want)
 	}
-	if strings.Contains(a.stdout.String(), "web") || strings.Contains(h.out.String(), "web") {
-		t.Errorf("the run printed %q on stdout and %q on stderr, want no sentence about the hosts", a.stdout, h.out)
+	doc := strings.Replace(a.stdout.String(), `"not_revouched":["web1","web2"]`, "", 1)
+	if strings.Contains(doc, "web") || strings.Contains(h.out.String(), "web") {
+		t.Errorf("the run printed %q on stdout and %q on stderr, want the hosts in not_revouched alone and no sentence about them", a.stdout, h.out)
 	}
 }

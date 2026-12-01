@@ -282,22 +282,13 @@ func (a Admin) locked(ensure bool, fn func(p localstate.Paths, s *State) error) 
 
 // lockedWith is [Admin.locked] with the locks of the retired state directory retired last, when it is not "".
 func (a Admin) lockedWith(ensure bool, retired string, fn func(p localstate.Paths, s *State, retired *localstate.RetiredLock) error) error {
-	p, err := a.paths()
+	h, err := a.holdLocks()
 	if err != nil {
 		return err
 	}
-	ml, err := localstate.LockMode(p)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = ml.Release() }()
-	ol, err := ml.LockOwner(p)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = ol.Release() }()
+	defer func() { _ = h.Release() }()
 	if ensure {
-		el, err := ol.LockEnsure(p)
+		el, err := h.owner.LockEnsure(h.Paths)
 		if err != nil {
 			return err
 		}
@@ -305,7 +296,7 @@ func (a Admin) lockedWith(ensure bool, retired string, fn func(p localstate.Path
 	}
 	var rl *localstate.RetiredLock
 	if retired != "" {
-		if rl, err = ml.LockRetired(retired); err != nil {
+		if rl, err = h.mode.LockRetired(retired); err != nil {
 			return err
 		}
 		defer func() { _ = rl.Release() }()
@@ -314,8 +305,55 @@ func (a Admin) lockedWith(ensure bool, retired string, fn func(p localstate.Path
 	if err != nil {
 		return err
 	}
-	return fn(p, &s, rl)
+	return fn(h.Paths, &s, rl)
 }
+
+// HeldState is the owner state read under the mode lock and the owner lock, which it holds until Release, for a command
+// whose steps run 1 by 1 under 1 lock. Each step saves State.
+type HeldState struct {
+	Paths localstate.Paths
+	State *State
+	mode  *localstate.ModeLock
+	owner *localstate.OwnerLock
+}
+
+// HoldState takes the mode lock and then the owner lock and reads the state, holding the locks across calls. Another
+// command's lock is [localstate.ErrBusy]. The caller releases the locks with [HeldState.Release], and an error releases them
+// here.
+func (a Admin) HoldState() (*HeldState, error) {
+	h, err := a.holdLocks()
+	if err != nil {
+		return nil, err
+	}
+	s, err := a.readState()
+	if err != nil {
+		_ = h.Release()
+		return nil, err
+	}
+	h.State = &s
+	return h, nil
+}
+
+// holdLocks takes the mode lock and then the owner lock, and releases the first when the second fails.
+func (a Admin) holdLocks() (*HeldState, error) {
+	p, err := a.paths()
+	if err != nil {
+		return nil, err
+	}
+	ml, err := localstate.LockMode(p)
+	if err != nil {
+		return nil, err
+	}
+	ol, err := ml.LockOwner(p)
+	if err != nil {
+		_ = ml.Release()
+		return nil, err
+	}
+	return &HeldState{Paths: p, mode: ml, owner: ol}, nil
+}
+
+// Release ends the owner lock and then the mode lock, in the order opposite to their taking.
+func (h *HeldState) Release() error { return errors.Join(h.owner.Release(), h.mode.Release()) }
 
 // lockedKeyChange is [Admin.LockedState] that refuses while a signed pair waits for the coordination service or a change
 // waits for more of the head's admin keys, or when that can't be told. The pair was signed for the keys as they were, so a

@@ -123,7 +123,7 @@ func (c *carry) text(head policydoc.Doc) (carryText, error) {
 	if err != nil {
 		return carryText{}, err
 	}
-	full := description{headlines: slices.Concat(h.lines(len(h.headlines) > maxHeadlines), retires), kept: keptCount(head, c.change, c.plan, signers, keep, nil), notes: c.notes(pairs)}
+	full := description{headlines: slices.Concat(h.lines(len(h.headlines) > maxHeadlines), retires), kept: keptCount(head, c.change, c.plan, signers, keep, c.agents), notes: c.notes(pairs)}
 	if c.size(pairs) > signer.MaxAfterPair {
 		full.floor = floodHeadline
 	}

@@ -165,6 +165,19 @@ func TestTwoLostDevicesGiveOnePolicyAndOneRecordEach(t *testing.T) {
 	}
 }
 
+// TestARecoverysDropsLeaveEveryServerThatTheyKeepUnvouched checks that a device that recovers keeps no host key document of
+// the account, so the drops re-sign none and name every server of their policy in `not_revouched`.
+func TestARecoverysDropsLeaveEveryServerThatTheyKeepUnvouched(t *testing.T) {
+	t.Parallel()
+	a := appRecoveryOf(t, newHostRecovery(t, "web1", "db1").recoveryWorld)
+	doc := a.dropsWait(t)
+	_, next := a.recordedDrops(t)
+	want := slices.Sorted(slices.Values(hostNames(next)))
+	if len(want) == 0 || len(doc.Drops.Revouched) != 0 || !slices.Equal(doc.Drops.NotRevouched, want) {
+		t.Errorf("the drops re-vouch %+v and leave out %q, want none re-vouched and %q, which is not empty, left out", doc.Drops.Revouched, doc.Drops.NotRevouched, want)
+	}
+}
+
 func keyIsRecovery(label string) func(*policydoc.Doc) {
 	return func(d *policydoc.Doc) {
 		admin := adminKeys(*d)

@@ -742,7 +742,7 @@ The rules, each of which holds for version 1:
 3. `changes` list staged changes, in this order: the staged admin keys in the order that state.json holds them, this device's read key, the marked keys in the order that they were marked, or a removal's pair's `key-remove` changes in the order of the head that the pair names as `previous`, the threshold, `policy-edit` and `seal-key`. Each is `{"change_id", "kind", "label", "threshold"}`. `kind` is 1 of the 7 words above, and a reader shows a `kind` that it doesn't know as a change that it can't name. `label` is the label of the admin key, or for a read key its `device`, which is an account name (spec/policydoc.md, "Grammars") and so a plain JSON string, and null for the other kinds. `threshold` is N as a JSON integer for `threshold`, and null for the other kinds. At exit 0 `changes` are what the publish carried, which is `[]` at the first publish, in a run that found nothing staged, in a run with `--republish` and in a run that recorded a kept pair as the head (step 2), in a run that recorded the coordination service's version 1 (step 2), in a run that sent a kept pair that carried nothing staged (step 4), other than a removal's pair, whose `changes` are its own `key-remove` changes and any `policy-edit` of its own (step 4), and `key-move` followed by `seal-key` when a move's run published its seal key (step 3). At every exit 3, `head-moved` included, they are every change still staged when the run ends, each with its `change_id`, so after a `key-move` that the run published they are the changes left, its `seal-key` included, and the app never reruns with an ID of an earlier document.
 4. `change_id` is a JSON string of 1 of the spellings above, which a reader compares whole and never reads anything out of. It is the same in every document that names the change, here, in `key add --json` and in `key drop --json`, and it is what `--change` takes.
 5. `posted_to` are the servers whose grants document this run posted and the coordinator took, as stored or as one that it held already, the documents of step 2, of the move's step 6 and of its seal-key publish included. `refused` are the servers whose document the coordinator refused: a document of step 7, which the run drops as `tilism publish` drops it, and 1 `tilism:` line on stderr gives the refusal and what to do, such as `tilism host add NAME` for `REFUSAL_SCOPE`, or a held document of step 2, which stays held. Each list names a server at most once, and 1 server may be in both when the coordinator took 1 of its documents and refused another, such as its held document of step 2 and its new document of step 7, in either order. The app treats a server in both as a server of `refused`: it never waits for it to reach `current`, and shows it by its `status --json` state. Both are in the policy's order, and each is a server name, which is a host name and so a plain JSON string. The app follows each server of `posted_to` that is not in `refused` through `status --json` until its `state` is `current` or `needs-look`, the 2 states of that section's rule 4 in which the host runs the document that the head expects, the second with a look for the owner. A server of the policy in neither list got no document from this run, because a call failed, the run stopped posting before it, or this device could not follow its chain, which a `tilism:` line on stderr says. `status --json` shows it as `waiting` unless a state before `waiting` in that rule holds, such as `no-report` or `stale`, and the next run of this form or of `tilism publish` sends the document that this device holds for it (step 2).
-6. `waiting_for` holds at most 1 value, and a reader treats a value that it doesn't know as still waiting. `other-changes` is the stop of step 3, or of a run with `--republish` while anything is staged, or of step 4 after the kept pair that it sent, for what is staged on the head that the pair became. With `policy` null the app answers it by having the owner drop the other changes (`key drop --json` for a staged key) or by its Force publish, and with `policy` set, which is after a `key-move` or a `seal-key` that the run published or after a kept pair that it sent, by its Force publish again for the rest. `head-moved` is the stop of step 6, or of a move or its seal key in step 3, which the app answers by running the form again, with `--change` and a `change_id` of this document's `changes`, which are what is staged now (rule 3), or with no `--change`, and never with an ID that only an earlier document named. `co-signers` is a signed change that is kept and waits for more of the head's admin keys, or that another admin key signed (steps 4 and 5), which the app shows, and reruns when the owner asks, and the rerun then sends the pair if it is complete (step 4). `pending-change` in `key add --json` is that form's refusal to stage while any signed change waits, this one included.
+6. `waiting_for` holds at most 1 value, and a reader treats a value that it doesn't know as still waiting. `other-changes` is the stop of step 3, or of a run with `--republish` while anything is staged, or of step 4 after the kept pair that it sent, for what is staged on the head that the pair became. With `policy` null the app answers it by having the owner drop the other changes (`key drop --json` for a staged key) or by its Force publish, and with `policy` set, which is after a `key-move` or a `seal-key` that the run published or after a kept pair that it sent, by its Force publish again for the rest. `head-moved` is the stop of step 6, or of a move or its seal key in step 3, which the app answers by running the form again, with `--change` and a `change_id` of this document's `changes`, which are what is staged now (rule 3), or with no `--change`, and never with an ID that only an earlier document named. `co-signers` is a signed change that is kept and waits for more of the head's admin keys, or that another admin key signed (steps 4 and 5), which the app shows, and reruns when the owner asks, and the rerun then sends the pair if it is complete (step 4). `removal` is a run that would sign a new pair while the state holds the record of a removal that this device started and the pending file holds no pair of it (`key revoke --json`, step 5), which no publish signs beside: the run signs nothing, `policy` is null, and `changes`, `posted_to` and `refused` are `[]`, because the hold ends the run before it lists them, so `status --json` is where the app reads what is staged and where each server stands. The app answers it by finishing the removal that `status --json`'s `removing` names, and then runs this form again. `pending-change` in `key add --json` is that form's refusal to stage while any signed change waits, this one included.
 7. Exit 0, which is a run whose policy the coordinator holds, whatever its grants documents did, or a run that found nothing to publish, and exit 3, which is a wait of rule 6, print the document. Exit 75 and 77 are as for `pending --json`. Exit 2 is a flag that breaks its rule (step 1). Any other exit prints nothing on stdout and 1 `tilism:` line on stderr: an ID that names no staged change, a `--republish` before the account's first publish, a first publish that waits for its recovery keys or has no account, a first publish whose read of the coordination service's version 1 failed, was refused, could not be checked to a verdict, or found a version 1 that fails the check of `status --json` rule 13's case 2 or that has expired (step 2), a recovery key that did not sign the first key list, a signing key that can't sign with no terminal (step 5), a held document whose upload fails with no verdict (step 2), a move that `tilism`'s step 2 of spec/signer.md's "`sign-move-publish`" refuses, a refusal of the helper, and a refusal of the coordinator or a call that failed on a head that did not move (step 6), the seal-key publish of a move that landed in the same run included (step 3). That last exit 1 comes after the move and its `posted_to`, which no document reports, so the app reads `key list --json`, where the helper's key is `published` once the move landed. With `--json` stdout holds the document alone, and the sentences of the terminal's form are not printed.
 8. A rerun after `head-moved` builds on the new head, and the helper asks again. A rerun after a call that failed sends the kept pair again with no new approval. A rerun after a final refusal on a head that did not move (step 6) finds no pair above version 1 when the signer keeps no baseline and no other key signed the pair, because the run removed it, and the helper asks again, as for `tilism publish`. A signer that keeps a baseline, a pair that another key signed too, and every refused version 1, keep the pair, so the rerun sends it and is refused the same way until `tilism change cancel` drops it or another device publishes the next version, which the signer moves onto. The run after that cancel records the version 1 that the service holds when this device's keys made it (step 2). From the build of `kept_change` (#1188), `status --json` names the kept pair and whether its refusal is final (its rule 11), and `tilism change cancel` drops a kept version 1 even on a device that has published no head. A refusal that is not final keeps the pair for the rerun too. A rerun with the same `--change` after exit 0 finds the change no longer staged and is exit 1, so the app reads `published` in `key list --json` to tell a change that landed from one that was never staged.
 9. It never holds a passphrase, a private key or a token.
@@ -1008,9 +1008,14 @@ The run goes in these steps.
    spec/revocation.md's step 7 of "What the owner's tool does" posts a record again. A record that the coordinator
    refuses here is let go with 1 `tilism:` line that names it, because the publish that it rode in has landed. The
    coordinator's refusal of a host key copy as not newer leaves its server out, as spec/hostreport.md's rule 14 of "The
-   rules of the host key document" says, and `revouch_refused` names it (rule 5). Once the state keeps nothing to send,
-   the run drops any pair of the removal, and then, in 1 write, the choice, the recorded drops and the record, with the
-   dismissal of rule 5, and exits 0 with the document. The agents pair, the drops' tail cut (D2), is signed in step 5 as
+   rules of the host key document" says, and `revouch_refused` names it (rule 5). Any other refusal of a copy, the
+   coordinator's or this device's own before the upload, such as a floor that a later read raised, is a verdict too,
+   so the run lets that copy go with 1 `tilism:` line that names its server as one that the removal does not re-vouch
+   and gives the reason, and `revouch_refused` names that server too (rule 5). Only an upload with no verdict leaves
+   the copy to the rerun. A copy that the coordinator stores is the document that this device keeps for its server
+   from then on, so the rerun does not send it again. Once the state keeps nothing to send, the run drops any pair of
+   the removal, and then, in 1 write, the choice, the recorded drops and the record, with the dismissal of rule 5,
+   and exits 0 with the document. The agents pair, the drops' tail cut (D2), is signed in step 5 as
    the last pair of the approval. The state keeps it as it keeps the records, and the run posts it once the chain holds
    the recorded policy, with the carry's owner records, after the grants documents and before the host key uploads, by
    the same rules, so a run that stops before it leaves the pair to its rerun, and a pair that the coordinator refuses
@@ -1030,8 +1035,8 @@ with a read key, and 2 recovery keys:
 {
   "v": 1,
   "candidates": [
-    {"label": "mac", "fingerprint": "SHA256:aBjoQVgYpvDotFmrBMh2yYwfQItikhlVj1SWpUIaXrs", "kind": "se", "read_fingerprint": "SHA256:9TVAGAV8pMvfSP6GRl7nL1CiE/CFzAQmr3r3aMP5N1Q", "added": 1, "signers": ["mac"], "keep": true},
-    {"label": "ipad", "fingerprint": "SHA256:DG0wR7gxwMyGBsH2+Jg0xHAyM546MaLWtf83N4mzW+k", "kind": "se", "read_fingerprint": "SHA256:s1zZDKMXu6OTzeutbI4VPrXT3+G07xw2bS+GNVqhbm0", "added": 6, "signers": ["mac"], "keep": true}
+    {"label": "mac", "fingerprint": "SHA256:aBjoQVgYpvDotFmrBMh2yYwfQItikhlVj1SWpUIaXrs", "kind": "se", "read_fingerprint": "SHA256:9TVAGAV8pMvfSP6GRl7nL1CiE/CFzAQmr3r3aMP5N1Q", "added": null, "signers": []},
+    {"label": "ipad", "fingerprint": "SHA256:DG0wR7gxwMyGBsH2+Jg0xHAyM546MaLWtf83N4mzW+k", "kind": "se", "read_fingerprint": "SHA256:s1zZDKMXu6OTzeutbI4VPrXT3+G07xw2bS+GNVqhbm0", "added": null, "signers": []}
   ],
   "chain_reached": null,
   "drops": null,
@@ -1214,9 +1219,11 @@ The rules, each of which holds for version 1:
    device. Cancel is the owner's decline, which runs nothing, and the next removal under LABEL removes the rejoined
    device with its own records (step 3, phase 4).
 5. `posted_to` and `refused` are as in `publish --json` (its rule 5), for the removal's publish, and `[]` before it.
-   `revouch_refused` are the servers whose re-signed host key document the coordinator refused as not newer, which
-   leaves the server out as spec/hostreport.md's rule 14 of "The rules of the host key document" says, in the order
-   of their names, and `[]` before the upload, and the app says of them what it says of `not_revouched`. `restore` is
+   `revouch_refused` are the servers whose re-signed host key document step 7 let go, in the order of their names,
+   and `[]` before the upload. That is each copy that the coordinator refused as not newer, which leaves the server
+   out as spec/hostreport.md's rule 14 of "The rules of the host key document" says, and each copy that any other
+   refusal let go, the coordinator's or this device's own before the upload. The 2 are 1 list because the app says the
+   same of both, what it says of `not_revouched`, and the `tilism:` line of the second gives its reason. `restore` is
    `[]` unless the exit is 0, and then it is `status --json`'s `restore` (its rule 15) as this run computed it once the
    chain held the recorded policy, after the write that ends the removal. From the build of status's checklist (P4f),
    that write records the dismissal of the `devices` item of LABEL, as `tilism restore dismiss devices LABEL` records
@@ -2912,8 +2919,9 @@ The rules, each of which holds for version 1:
     names of the servers whose counting host key document only dropped keys signed and that the change does not sign
     again: a host whose own upload the coordinator refused with `NotNewer`, a host that a version after the base
     dropped and a later version listed again, a host of which this device kept no document, a host whose kept
-    document this device did not upload when the change takes no base (`chain_reached` set), and each document that
-    would take the approval past the helper's floor of 16,777,216 bytes. Both lists are in the order of the host names.
+    document this device did not upload when the change takes no base (`chain_reached` set), each document that
+    would take the approval past the helper's floor of 16,777,216 bytes, and each document that the helper declined to
+    sign beside the pair, which the recorded drops then name here. Both lists are in the order of the host names.
     A recovery signs no host key document again, in this form or the terminal's, because a device that recovers keeps
     none of the account's, so its `revouched` is `[]` and every such server is in `not_revouched`. The app says that
     the servers of `revouched` stay on the account, naming each with "added" and the date. Beside a server whose
@@ -3820,3 +3828,232 @@ The document of the same invite on `phone` when `laptop` revealed first:
 
 The examples in this section are real output, because a test of the CLI compares each to what `device approve --json` prints,
 from the build of this form on (#764).
+
+## `tilism host join NAME --json [--addr ADDR]... [--wait-s N] [--code-stdin | --cancel]`
+`tilism host join --peek --json [--wait-s N] (--code-stdin | --code-file PATH)`
+
+This is the owner's side of adding a server that installed tilism by the install command, for a program that runs it,
+such as the tilism app. The server prints a code such as `4F7K-29QD-M3XP` on its own terminal, and the owner types it
+here. The command follows `device add --json` in style: each run goes as far as it can, prints its document, and the
+app runs it again with what the document asks for. Its other form, the `--peek` line under the heading, takes no NAME
+and no `--addr` and is the first run below. The app runs the bundled CLI as a child process, gives it all of its stdin
+before it starts, and reads its stdout when it exits, and it shows the sheet, the approval window and every sentence
+below itself. The sentences below name the server `db2`, and the app puts `server` there, which is NAME, or the words
+"the server" when `server` is null, as it is in a peek. The app doesn't use `--code-file`, which is the iPhone's call
+form and is not part of this contract.
+
+A server is added in these runs, and a run that stops goes on from where it stopped when the app runs it again:
+
+- `--peek` with `--code-stdin` claims the code's handle at the coordination service, keeps what the server offered
+  under that handle in the owner state, and prints the offer marked unverified, so that the sheet can prefill the
+  server's name and addresses. It signs nothing, and a claimed code can be answered only from this account. A claim
+  lapses after 300 seconds unanswered, so the answering run claims again first when it must.
+- A run with NAME and `--code-stdin` answers the code from the kept claim, waits for the server's confirmation, records
+  the verified offer under NAME, and goes on to the approval. NAME and the repeatable `--addr ADDR` are what the owner
+  confirmed in the sheet, which the answer binds, so the sheet confirms them before this run and not after it. The
+  run needs at least 1 `--addr`, and without one it is exit 2. The app passes the addresses that the owner confirmed,
+  which the sheet prefills from `offer.addrs`.
+- A run with NAME and no code goes on from the record. The app keeps the typed code in memory only, passes it to the
+  peek and to the answering run, and passes it to no later run.
+- `--cancel` sends `CancelJoin` and ends the record with the end `cancelled` (rule 7).
+- `--wait-s N` bounds each wait of 1 run on its own, the wait for the server's report included, and not the run as a
+  whole. It is an integer from 1 to 270,
+  and 60 when it is not given, as in `init --device-token-file --json` (its rule 1).
+
+In this contract the code reaches a run only on stdin through `--code-stdin`, as `device add --json` takes its code,
+and never on the command line. The run reads it by the code's own reader (spec/pairing.md, "Reading a typed code"),
+and the CLI stores it nowhere.
+
+The document of a join that is added and waits for the server's first report, which is the example of the server-enrol
+design (#395):
+
+```json
+{
+  "v": 1, "server": "db2", "handle": "4F7K", "account_check": "X7RM-2KQ9-H4TW-8NCE",
+  "offer": {
+    "verified": true, "hostname": "\"db2\"", "suggested_name": "db2", "addrs": ["10.0.0.12"],
+    "fingerprint": "SHA256:r6QdU5CmXo2lT9vBq7nE1sZkWg4yHjA8pLfR3uYcN0M",
+    "os": "linux", "arch": "amd64", "build": "v0.2.0",
+    "root_login": "account", "install_user": "\"aarajh\"", "delegation": true
+  },
+  "gets": {
+    "root_account": "tlmaccess-root", "break_glass_account": "\"aarajh\"", "delegation": true, "host_cert": true
+  },
+  "waiting_for": ["report"], "end": null, "reason": null, "detail": null, "stop": null
+}
+```
+
+The rules, each of which holds for version 1:
+
+1. `v` is 1, any change to a key, a type or a meaning of version 1 is version 2, and so is a new id of an `end`, a
+   `stop`, a `reason` or a `waiting_for`. A reader refuses a `v` that it doesn't know. Every key is present. `end` is
+   null unless the document is an end (rule 7), `stop` is null unless it is a stop, `reason` is null unless `end` or
+   `stop` is `offer-refused` (rule 8), `detail` is null unless the id is `root-blocked`, `apply-refused`, `addr-taken`
+   or `offer-refused` with the `reason` `host-key-in-use` (rule 7), and `waiting_for` holds the id of the wait that the
+   run stopped at (rule 6).
+2. Text that came from the server is Go-quoted, as in `pending --json` (its rule 4), and a reader shows it as it is and
+   never unquotes it. `hostname` and `install_user` are the only free text that the server sends, so `offer.hostname`,
+   `offer.install_user` and `gets.break_glass_account` are always quoted. The other keys of `offer` are shown raw,
+   because the format check of rule 4 has closed their grammar, and so is `offer.suggested_name`, which the CLI
+   checked. `detail` is a sentence that the CLI wrote and is not itself quoted, and any text from the server inside it
+   is Go-quoted (rule 7).
+3. `server` is NAME, and `handle` is the code's first group, which the coordination service assigned and which is not
+   secret. `account_check` is the account check of this device's own verified head: the first 80 bits of the SHA-256 of
+   the anchor's tenant, admin keys and threshold, as 16 Crockford characters in 4 groups. The sheet shows it, and the
+   server prints the same value on its terminal, so that the owner can see that both name the same account. A check on
+   the server that differs from the sheet's means that the code was answered from another account.
+4. `offer` is what the server reported about itself, and the sheet prefills from it. `verified` is true once the
+   server's confirmation has verified the offer (rule 8), and it is false in a `--peek` document and in a document that
+   waits at `answer`, because the server's confirmation hasn't come then. The `--peek` runs the format check of rule 8
+   on the offer too, so that every document that holds an offer holds one that passed its format, and a peek whose
+   offer fails it is the stop `offer-refused` with the `reason` `format` (rule 12). After that check `addrs` holds
+   only well-formed IP addresses, `fingerprint` is `SHA256:` and unpadded base64, `os` and `arch` are Go's GOOS and
+   GOARCH names, and `build` is the release string that spec/hostjoin.md defines, so those keys are shown raw.
+   `hostname` and `install_user` are the only free text from the server, and they stay Go-quoted. `addrs` are the
+   addresses that the server claims, so a server could claim another machine's address, and the owner's confirmation
+   of NAME and the `--addr` values in the sheet is the check. `suggested_name` is the offer's hostname when it fits the
+   server name grammar and is free in the head, unquoted because the CLI checked it, and null otherwise. The sheet
+   prefills NAME from `suggested_name` and never from `hostname`. `fingerprint` is the SHA-256 fingerprint of the host
+   key in the offer. `os`, `arch` and `build` are the release that the server installed, and its version part must be
+   at or above the floor that this build of tilism holds (rule 8). `root_login` is `direct`
+   when the server's sshd lets root in with keys, `account` when it doesn't and the account `tlmaccess-root` can log in,
+   and `blocked` when neither holds. `install_user` is the account that ran the install under sudo, and it is null when
+   the offer has none. `delegation` is true when the offer asks for a delegation by carrying `delegate_pub`, and false
+   when it doesn't.
+5. `gets` is null until the server's confirmation verifies. After that it is what the server gets, or would have got at
+   an end before the approval, and the approval window also shows it. `root_account` is the account that tilism
+   creates on the server for the owner's root logins. It is `tlmaccess-root` when `offer.root_login` is `account`, and
+   null when it is `direct` or `blocked`. `break_glass_account` is the account that carries the owner's emergency keys:
+   `root` when `offer.root_login` is `direct`, and the offer's `install_user` when it is `account`, Go-quoted in both.
+   It is null when `offer.root_login` is `blocked` or the head has no break-glass keys. `delegation` is true when the
+   server gets its delegation, and
+   false when the offer asks for none, or when its `ek_issuer` is not trusted, which gives no delegation and is not a
+   refusal. `host_cert` is true when the server gets a host certificate.
+6. `waiting_for` is `answer` or `report`. `answer` is a join whose answer is out and whose confirmation hasn't come,
+   and the app shows "Checking the code with db2…" and runs the command again with NAME and no code. `report` is an
+   approval that landed on a server that hasn't reported, and the app shows "db2 is added and will pick it up when it
+   next checks in." It doesn't run the command again, because the server picks the document up when it next fetches,
+   and `tilism status` shows the server as not reported until then. A pending join survives the server's reboot, and
+   the server drops it after 7 days, so that the owner runs the install's join again.
+7. `end` is the id of an end in the list below, and an end is final for the record, so the words of the id say what the
+   owner does next. `joined` is the server's first verified report, after which the app shows "Added db2.", and it is
+   the only end of exit 0. `expired`, `wrong-code` and `used` are final ends of the run, and the owner's next code is
+   a new run. `cancelled` is the end of a `--cancel`, and `declined` stays the owner's no at the approval.
+   `offer-refused` is a failure of rule 8's offer checks, and it carries `reason`. `detail` is the whole sentence that
+   the app shows after the id's opening words, written by the CLI, with any text from the server inside it Go-quoted,
+   and `detail` itself is not quoted. It is set at `root-blocked`, `apply-refused`, `offer-refused` with the `reason`
+   `host-key-in-use`, where it names SERVER, the host that `hosts.json` pins that key for, and `addr-taken` (rule 8).
+   It is null at every other end and stop. For `root-blocked` it is, for example, `It lets only "aarajh" log in
+   (AllowUsers, sshd_config line 12). Add tlmaccess-root there, then add db2 again.`, which is printed in the JSON
+   string with its quotes escaped.
+   `stop` is the id of a stop in the list below, which is a run that did not finish and changed nothing more on the
+   server, and the words say what to try. `stop` is 1 id on exit 1 and null at every other exit, and a stop prints this
+   document, as `key revoke --json` does (its rule on `stop`).
+8. Before any prompt the run holds the join to these checks, and a failure of one signs nothing. The CLI runs every
+   check, so `tried` and `mismatch` are ends of the CLI's run, and where the design says "the app" in these checks it
+   means the owner's device. A coordination call that fails, or that times out on its own deadline, the head's follow
+   included, is the stop `service`, and a wait that reaches `--wait-s` is the wait, not a stop. The code reads as
+   well-formed, or the stop is `bad-code`, which sends nothing and burns nothing, and this
+   device has not answered that code's secret before, or the end is `tried`. The device keeps the 8 secret characters
+   of each code that it answered for at least 930 seconds (spec/hostjoin.md), and `tried` means that this device
+   answered the same secret before, whatever handle comes with it, since a coordinator that served 1 secret under a
+   second handle would otherwise get a second guess. The head follows
+   and verifies, and a head that doesn't verify is the stop `other`, with 1 `tilism:` line on stderr. NAME is free in
+   that head, or the stop is `name-taken`. Every `--addr` is free in that head too, or the stop is `addr-taken`, which
+   is checked before the answer, so that nothing is sent. The offer passes its format, and neither its host key
+   nor its report key is one that this device holds for another server (spec/hostjoin.md, step 4), or the end is
+   `offer-refused` with the `reason` `format` or `host-key-in-use`. The server's confirmation verifies, or the end is
+   `mismatch`. The offer's KRL listing is true, or
+   the end is `offer-refused` with the `reason` `krl-listing`. The root login check passes, or the end is
+   `root-blocked`, and a server with no `install_user` whose sshd refuses root, in a head that has break-glass keys, is
+   `no-break-glass-account`. The certificate's principals are NAME and the addresses that the owner confirmed. The
+   version of `build` is at or above the floor, or the end is `old-build`. A failure that no id here or in the list
+   names reads `other`.
+9. The approval is the signer's window "db2 wants to join" with what the server gets, and it costs 1 touch. The
+   coordination calls before it sign with the read key and need no touch. After the approval the run waits for the
+   server's report, as long as `--wait-s` allows, and ends at `joined`, at `apply-refused`, or at the wait `report`. A
+   publish that fails after the touch is the stop `service`. The run keeps the signed publish, and the next run posts
+   it before it signs anything else, so the stop still changed nothing more on the server.
+10. Exit 0 is `joined` or a `--peek` document (rule 12), exit 1 is a stop, which prints the document (rule 7), exit 2
+    is a run with NAME and a code and no `--addr`, exit 3 is a wait or another end, and exit 75 and 77 are as for
+    `pending --json` (its rule 9). Exit 2 and any other exit print nothing on stdout and 1 `tilism:` line on stderr.
+11. No document holds the code or any part of it, except `handle`, which is the code's public first group and is not
+    secret (D2). The app keeps the code out of every push and every log, and so logs no stdin of a run.
+12. A peek follows and verifies the head before it shows `account_check`, as every run does (rule 3). The `--peek`
+    document is the same document, with `server` null, `gets` null, `offer.verified` false,
+    `waiting_for` empty, and `end` and `stop` null, at exit 0. Its stops are `bad-code`, `tried`, `no-server`,
+    `in-use`, `used`, `too-many`, `offer-refused`, `service` and `other`, and a peek whose offer fails its format is the
+    stop `offer-refused` with the `reason` `format`, whose `offer` is null. A peek has no record to end, so `tried`,
+    `no-server`, `in-use` and `used` are stops there and ends in every other run.
+13. A key whose value the run hasn't reached when it ends or stops is null: `handle` before the code reads,
+    `account_check` before the head verifies, `offer` before the claim and when it fails its format, and `gets` before
+    the server's confirmation verifies. The document of `--cancel` holds `v`, `server` and `end`, its `waiting_for` is
+    empty, and every other key is null.
+14. The example is not yet the output of a built command, and C2 (#1553) makes it one.
+
+The ids and the words that the app shows are these.
+
+- Waits. `answer`: "Checking the code with db2…". `report`: "db2 is added and will pick it up when it next checks in."
+  If the owner picks the design's option B in 8.4, db2 asks the owner to confirm the account check before it trusts the
+  account, the `answer` wait lasts until the owner presses y there, and the app shows "On db2, check that the account
+  check matches, then press y there." That sentence depends on 8.4. The app builds option A's words until the
+  choice is made, and the branch is dropped from this contract once it has been made.
+- Ends of a code. `expired`: "That code expired. db2 shows a new one." `wrong-code`: "That code didn't match. Type the
+  new code that db2 shows." `tried`: "This Mac already tried that code. When db2 shows a new one, type that."
+  `no-server`: "No server is waiting with that code." `in-use`: "Someone else is entering this code. If that wasn't
+  you, type it again in 5 minutes." `used`: "Another account answered this code. If db2 shows a new code, type that.
+  If it shows an account, that account isn't yours, so reinstall db2." The server's terminal is the truth for `used`,
+  because a hostile coordination service can say either.
+- Ends of a join. `joined`: "Added db2." `lost`: "db2's answer was lost on the way, and db2 wasn't added. Run sudo
+  tlmaccess-apply join on db2 again." `old-build`: "db2 installed a tilism release older than this Mac accepts. Copy
+  the install command again and run it on db2." `declined`: "db2 wasn't added. Nothing changed on it." `cancelled`:
+  "db2 wasn't added. Nothing changed on it." `mismatch`: "This Mac couldn't confirm the code with db2, so nothing was
+  signed. Someone between db2 and this Mac may have changed what db2 sent. Run sudo tlmaccess-apply join on db2 again
+  for a new code." It has no override, and the activity record keeps it.
+- Ends of the offer. `offer-refused`: "db2 sent something this Mac can't accept, so it wasn't added." followed by the
+  sentence of its `reason`, which is 1 of these and null at every other end. In a peek it is a stop, with the `reason`
+  `format`. `format`: "Reinstall tilism on db2." `host-key-in-use`: the `detail`, which is, for example, "db2 has
+  the same SSH host key as web1, as a cloned image does. Give db2 its own host keys, then run the install's join
+  again." `krl-listing`: "db2 couldn't check its own SSH key revocation list. Run the install's join again on db2."
+  Nothing is signed.
+- Ends of the account. `root-blocked`: "db2's sshd won't let tlmaccess-root log in." followed by its `detail`.
+  `no-break-glass-account`: "Run the install with sudo from your own account on db2, so your emergency keys have an
+  account there." `apply-refused`: "db2 refused its first access." followed by its `detail`, which is, for example,
+  "tlmaccess-root can't log in (AllowGroups, sshd_config line 8). Fix that line on db2, then remove db2 and add it
+  again." The first 2 sign nothing. `apply-refused` comes from the server's report, because 3 sshd rows depend on
+  groups that `tlmaccess-root` has only after apply creates it, so no check before the approval can see them.
+- Stops. `bad-code`: "That isn't a code that db2 showed. Check it and type it again." Nothing is sent and nothing is
+  burned. `name-taken`: "There's already a server called db2. Choose another name." `addr-taken`: "Nothing was
+  sent to db2." followed by its `detail`, which is "10.0.0.12 already belongs to web1. Remove it from db2's addresses, or
+  remove web1 first." `too-many`: "Too many codes didn't match. Try again in an hour." `service`: "Couldn't reach your
+  account's service. Nothing is lost. Try again." `other`: "Something went wrong, and nothing more changed. Try
+  again."
+
+## `tilism host install-command [--json]`
+
+This prints the command that the owner pastes on a server to install tilism there, for a program that shows it, such
+as the tilism app's copy row. It prints the command for this account's coordinator, with the SHA-256 that is built into
+this `tilism`, which release prep builds from the signed `SHA256SUMS` of the release that the app bundles.
+
+1. The command downloads the installer into a fresh directory that only the installing user can write, checks the
+   installer's SHA-256, and only then runs it under sudo:
+
+   ```
+   d=$(mktemp -d) && curl -fsSLo "$d/install" https://get.tilism.example/server/install-v0.2.0.sh &&
+     echo "9c41…e07a  $d/install" | sha256sum -c - && sudo sh "$d/install"
+   ```
+
+   The hash in the printed text is all 64 hexadecimal characters. The example shortens it and wraps the command over 2
+   lines to fit, where the printed command is 1 line, and the URL is a placeholder of the design.
+2. A self-hosted coordinator adds `--coordinator URL --pin PIN` after the last word, with each value single-quoted for
+   a POSIX shell, so that a pasted command can't run anything that they hold. The command holds nothing per owner or
+   per device, so a command that the owner saved keeps working after every device change.
+3. The app shows the text as the command prints it and changes none of it, because the hash pins the installer byte
+   for byte. A server that is given another installer fails the check before anything runs under sudo.
+4. The installer refuses a release whose signed version is below its own, and it checks each newer release under the
+   key that it carries, so an old command installs a current release. A release that fixes a flaw on the host side
+   says in its notes to copy a new command, and this command prints the new one from that release on, so the app
+   takes its copy row from this command each time and keeps no copy of its own.
+5. `--json` prints `{"v": 1, "command": "..."}` at exit 0, where `command` is the command of rule 1 as 1 string. Without
+   `--json` it prints the command alone on 1 line, also at exit 0. A device with no account exits 1 with 1 `tilism:`
+   line on stderr and nothing on stdout, in either form. Exit 75 and 77 are as for `pending --json` (its rule 9).

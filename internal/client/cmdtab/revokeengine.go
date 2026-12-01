@@ -2,7 +2,6 @@ package cmdtab
 
 import (
 	"context"
-	"errors"
 	"io"
 )
 
@@ -69,13 +68,3 @@ type removalSession interface {
 	// owner's yes, signs and sends it. A run with no LABEL ends at the `lost-device` wait.
 	Choose(ctx context.Context, run removalRun) (removalDoc, error)
 }
-
-// errRemovalNotBuilt is the end of every run until the removal's engine is built, which exits 1 as the stop `other`.
-var errRemovalNotBuilt = errors.New("removing a device with key revoke --json is not built in this tilism yet. Run tilism key revoke LABEL on a device that has a terminal")
-
-// unbuiltRemoval ends every run at [errRemovalNotBuilt] before it touches the state.
-type unbuiltRemoval struct{}
-
-func (unbuiltRemoval) Begin(context.Context) (removalSession, error) { return nil, errRemovalNotBuilt }
-
-func (c *Call) removal() removalEngine { return unbuiltRemoval{} }

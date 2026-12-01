@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -195,13 +196,16 @@ type dropped struct {
 }
 
 // agentsOfAnotherKey is the agents that policy.yaml holds under their name with another key than the head's, which stay in
-// the file as the owner's own. The file is read before anything is signed, and a file that can't be read refuses the revoke.
+// the file as the owner's own. The file is read before anything is signed, and a file that can't be read refuses the drops.
 func (r revocation) agentsOfAnotherKey(agents []recovery.Key) ([]recovery.Key, error) {
 	if len(agents) == 0 {
 		return nil, nil
 	}
 	data, err := r.readPolicyFile()
-	if err != nil {
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil, nil
+	case err != nil:
 		return nil, err
 	}
 	_, other, err := splitAgents(data, agents)

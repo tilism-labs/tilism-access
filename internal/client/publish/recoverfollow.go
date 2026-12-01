@@ -309,9 +309,19 @@ func (p Publisher) passCutGate(ctx context.Context, run appRecoverRun, r revocat
 		if err := p.mark(run, r.s, func(s *keys.State) { s.MarkCutRefused(cut, refused) }); err != nil {
 			return err
 		}
-		if refused {
-			say(p.Admin.Err, "tilism: the cut record %s of the drops: %v. The recovery goes on, and its report names the key, which still works on any host that refuses the drops\n", id, refusal)
+		if !refused {
+			continue
 		}
+		if cut.Field != keys.CutFieldAgents {
+			say(p.Admin.Err, "tilism: the cut record %s of the drops: %v. The recovery goes on, and its report names the key, which still works on any host that refuses the drops\n", id, refusal)
+			continue
+		}
+		_, next, err := keys.RecoveryPolicy(run.paths.Owner, d.Version, d.Hash)
+		if err != nil {
+			return err
+		}
+		_, agents := agentsPairOf(doc, next, time.Time{})
+		say(p.Admin.Err, "tilism: the coordination service refused the record that ends the certificates of the removed keys of %s: %v, so their certificates end at their own expiry. The removal goes on\n", agentCount(agents), refusal)
 	}
 	return nil
 }

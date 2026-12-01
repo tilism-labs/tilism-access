@@ -104,6 +104,7 @@ func TestHostAddOnAKnownHost(t *testing.T) {
 		untouched          bool
 		wantOut, notOut    string
 		noLogin, namesBoth bool
+		notNewer           bool
 	}{
 		{name: "a record that holds all of it, and known_hosts that still vouches, which changes nothing and asks nothing", first: hosts.PinKnownHosts,
 			pin: hosts.PinKnownHosts, cert: true, untouched: true, wantOut: "web1 is enrolled: pin known-hosts"},
@@ -137,7 +138,7 @@ func TestHostAddOnAKnownHost(t *testing.T) {
 			},
 			pin: hosts.PinKnownHosts, cert: true, asked: []string{"sign"}, puts: 1},
 		{name: "a record with no key document, and a service that refuses the document signed over one no admin key signed as not newer, which names the way out and leaves hosts.json as it was",
-			first: hosts.PinKnownHosts, failText: removeThenAdd, noKeyDoc: true, untouched: true,
+			first: hosts.PinKnownHosts, failText: removeThenAdd, noKeyDoc: true, untouched: true, notNewer: true,
 			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) {
 				a.editRecord(t, func(r *hosts.Host) { r.KeyDoc = nil })
 				a.serveKeyDocFor(t, a.report.PublicKey(), enroltest.NewSigner(t), time.Hour)
@@ -270,6 +271,9 @@ func TestHostAddOnAKnownHost(t *testing.T) {
 			record := a.hostStore(t)["web1"]
 			if record.Pin != tc.pin || (record.HostCert != "") != tc.cert || (record.KeyDoc == nil) != tc.noKeyDoc {
 				t.Errorf("the record of web1 is %+v, want the pin %s, a key document: %v, and a certificate: %v", record, tc.pin, !tc.noKeyDoc, tc.cert)
+			}
+			if got := slices.Contains(a.state(t).NotNewer, "web1"); got != tc.notNewer {
+				t.Errorf("the state records web1 as refused as not newer: %v, want %v", got, tc.notNewer)
 			}
 			if _, kept := a.state(t).HostKeyDocs["web1"]; kept && record.Pin != "" {
 				t.Errorf("the state keeps a key document of web1 beside its record, which keeps the document")

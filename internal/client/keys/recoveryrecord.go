@@ -14,6 +14,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/signer"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tilism-access/pkg/hostreport"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
 	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
@@ -97,9 +98,11 @@ type RecordedDrops struct {
 	Lines string `json:"lines"`
 	// Facts is the hash of the file of the structured drops object that their build made ([RecoveryFacts]). It is kept and
 	// not made again for the same reason that the lines are.
-	Facts  string           `json:"facts"`
-	Grants []RecordedGrants `json:"grants,omitempty"`
-	Signed bool             `json:"signed,omitempty"`
+	Facts    string            `json:"facts"`
+	Grants   []RecordedGrants  `json:"grants,omitempty"`
+	Signed   bool              `json:"signed,omitempty"`
+	HostKeys []RecordedHostKey `json:"host_keys,omitempty"`
+	Entries  []string          `json:"entries,omitempty"`
 }
 
 // Split is the IDs of the records of d in the 2 groups that post apart: those that post before the policy, and then the cuts.
@@ -127,10 +130,12 @@ type RecordedGrants struct {
 }
 
 // DropsSignatures are the recovery key's signatures over the drops, 1 per document, which [State.SaveSignedDrops] puts into
-// their files. Records are the signatures of the waiting drops' records in their order.
+// their files. Records and HostKeys are the signatures of the waiting drops' records and of a removal's host key documents,
+// in their order.
 type DropsSignatures struct {
 	Policy, KeyList []byte
 	Records         [][]byte
+	HostKeys        [][]byte
 }
 
 // KeptRecord is a kept ID of the drops' records. Device marks a lost device's record, which a served retire may end, and not a
@@ -163,6 +168,8 @@ const (
 	// FactsEntry is the structured drops object ([RecordedDrops.Facts]), which no one signs: its object is the JSON that the
 	// caller made, which this package keeps and never reads into fields.
 	FactsEntry
+	HostKeyEntry
+	RequestEntry
 )
 
 // ErrFactsTooLarge is a structured drops object past [MaxFactsBytes], and ErrFactsEmpty one of no bytes, which
@@ -232,8 +239,10 @@ func (k EntryKind) limits() (object int, file int64) {
 		return policydoc.MaxKeyList, commonv1.GrantsEntryWireMax
 	case GrantsEntry:
 		return commonv1.MaxGrantsObject, commonv1.GrantsEntryWireMax
-	case RecordEntry:
+	case RecordEntry, RequestEntry:
 		return commonv1.MaxRecordObject, commonv1.RecordEntryWireMax
+	case HostKeyEntry:
+		return hostreport.MaxKeyDoc, commonv1.RecordEntryWireMax
 	case LinesEntry:
 		const lines = MaxLinesBytes + LinesBeside
 		return lines, (lines+2)/3*4 + 1<<10
@@ -249,10 +258,22 @@ const fileSuffix = ".json"
 // hash, so the name holds no path separator.
 func fileName(hash string) string { return strings.TrimPrefix(hash, "sha256:") + fileSuffix }
 
-// writtenByThisFile reports whether name is a [fileName] or a temporary file of [localstate.WriteFile] that a crash left. The
-// sweep removes no other name.
+// requestPrefix begins the name of each file of a [RequestEntry], which holds the signatures that the coordination service
+// served. The drops may keep the same record as a [RecordEntry], whose file the yes signs in place, so the 2 files are
+// never 1.
+const requestPrefix = "request-"
+
+func (k EntryKind) fileName(hash string) string {
+	if k == RequestEntry {
+		return requestPrefix + fileName(hash)
+	}
+	return fileName(hash)
+}
+
+// writtenByThisFile reports whether name is an [EntryKind.fileName] or a temporary file of [localstate.WriteFile] that a
+// crash left. The sweep removes no other name.
 func writtenByThisFile(name string) bool {
-	hex, ok := strings.CutSuffix(name, fileSuffix)
+	hex, ok := strings.CutSuffix(strings.TrimPrefix(name, requestPrefix), fileSuffix)
 	return localstate.IsTemp(name) || (ok && names.ValidPreviousHash("sha256:"+hex))
 }
 
@@ -283,7 +304,7 @@ func RecoveryEntry(dir, hash string, kind EntryKind) (*commonv1.Entry, error) {
 	if !names.ValidPreviousHash(hash) {
 		return nil, fmt.Errorf("keys: %q is not the hash of a recovery document", hash)
 	}
-	name := fileName(hash)
+	name := kind.fileName(hash)
 	objectMax, fileMax := kind.limits()
 	raw, err := readRecoveryFile(dir, name, fileMax)
 	if err != nil {
@@ -385,7 +406,7 @@ func storeEntry(dir string, kind EntryKind, e *commonv1.Entry) error {
 	if err != nil {
 		return fmt.Errorf("keys: %w", err)
 	}
-	if err := localstate.WriteFile(filepath.Join(root, fileName(hashOf(e.GetObject()))), raw); err != nil {
+	if err := localstate.WriteFile(filepath.Join(root, kind.fileName(hashOf(e.GetObject()))), raw); err != nil {
 		return fmt.Errorf("keys: %w", err)
 	}
 	return nil
@@ -430,13 +451,15 @@ type WaitingDrops struct {
 	Carried, Records, Cuts [][]byte
 	Lines                  []string
 	Facts                  []byte
+	HostKeys               []WaitingHostKey
+	Entries                []*commonv1.Entry
 }
 
 // SaveWaitingDrops records w in place of any waiting drops that the record holds. It refuses with [ErrRecordHeld] when the record
 // holds signed drops or a recovery publish, with [ErrLinesTooLarge] when the lines pass their file's cap, and with
 // [ErrFactsTooLarge] or [ErrFactsEmpty] when the structured object passes [MaxFactsBytes] or is empty.
 func (s *State) SaveWaitingDrops(dir string, w WaitingDrops) error {
-	if s.Recovery.holdsPublish() && s.waitingDrops() == nil {
+	if s.RecordHeld() {
 		return ErrRecordHeld
 	}
 	doc, err := parsePolicy(w.Policy)
@@ -446,16 +469,13 @@ func (s *State) SaveWaitingDrops(dir string, w WaitingDrops) error {
 	if err := LinesFit(w.Lines, MaxLinesBytes+LinesBeside); err != nil {
 		return err
 	}
-	switch {
-	case len(w.Facts) == 0:
-		return ErrFactsEmpty
-	case len(w.Facts) > MaxFactsBytes:
-		return fmt.Errorf("%w: it is %d bytes, past %d", ErrFactsTooLarge, len(w.Facts), MaxFactsBytes)
+	if err := factsFit(w.Facts); err != nil {
+		return err
 	}
 	records, lines := slices.Concat(w.Carried, w.Records, w.Cuts), linesObject(w.Lines)
 	drops := &RecordedDrops{
 		Version: doc.Version, Hash: hashOf(w.Policy), KeyList: hashOf(w.KeyList), Carried: len(w.Carried), Cuts: len(w.Cuts), Lines: hashOf(lines),
-		Facts: hashOf(w.Facts),
+		Facts: hashOf(w.Facts), HostKeys: indexHostKeys(w.HostKeys), Entries: indexEntries(w.Entries),
 	}
 	for _, r := range records {
 		drops.Records = append(drops.Records, hashOf(r))
@@ -478,7 +498,10 @@ func (s *State) SaveWaitingDrops(dir string, w WaitingDrops) error {
 	if err := storeEntry(dir, LinesEntry, &commonv1.Entry{Object: lines}); err != nil {
 		return err
 	}
-	if err := storeEntry(dir, FactsEntry, &commonv1.Entry{Object: w.Facts}); err != nil {
+	if _, err := StoreFacts(dir, w.Facts); err != nil {
+		return err
+	}
+	if err := storeRemovalFiles(dir, w); err != nil {
 		return err
 	}
 	s.Recovery = next
@@ -496,6 +519,9 @@ func (s *State) SaveSignedDrops(dir string, sigs DropsSignatures, grants []*owne
 	}
 	if len(sigs.Records) != len(waiting.Records) {
 		return fmt.Errorf("keys: %d signatures for the %d records of the drops", len(sigs.Records), len(waiting.Records))
+	}
+	if len(sigs.HostKeys) != len(waiting.HostKeys) {
+		return fmt.Errorf("keys: %d signatures for the %d host key documents of the drops", len(sigs.HostKeys), len(waiting.HostKeys))
 	}
 	recorded, err := indexGrants(grants)
 	if err != nil {
@@ -517,6 +543,9 @@ func (s *State) SaveSignedDrops(dir string, sigs DropsSignatures, grants []*owne
 		if err := signFile(dir, RecordEntry, id, sigs.Records[i]); err != nil {
 			return err
 		}
+	}
+	if err := signHostKeys(dir, waiting.HostKeys, sigs.HostKeys); err != nil {
+		return err
 	}
 	if err := storeGrants(dir, grants); err != nil {
 		return err
@@ -661,16 +690,26 @@ func (s *State) MarkRecoveryDone() {
 	s.ClearRecoveryLost()
 }
 
-func (r *Recovery) hashes() []string {
-	var out []string
+func (r *Recovery) files() []string {
+	var hashes []string
 	if d := r.Drops; d != nil {
-		out = append(out, d.Hash, d.KeyList, d.Lines, d.Facts)
-		out = append(out, d.Records...)
-		out = appendGrants(out, d.Grants)
+		hashes = append(hashes, d.Hash, d.KeyList, d.Lines, d.Facts)
+		hashes = append(hashes, d.Records...)
+		hashes = appendGrants(hashes, d.Grants)
+		hashes = append(hashes, d.hostKeyHashes()...)
 	}
 	if p := r.Publish; p != nil {
-		out = append(out, p.Hash, p.KeyList)
-		out = appendGrants(out, p.Grants)
+		hashes = append(hashes, p.Hash, p.KeyList)
+		hashes = appendGrants(hashes, p.Grants)
+	}
+	out := make([]string, 0, len(hashes))
+	for _, h := range hashes {
+		out = append(out, fileName(h))
+	}
+	if d := r.Drops; d != nil {
+		for _, id := range d.Entries {
+			out = append(out, RequestEntry.fileName(id))
+		}
 	}
 	return out
 }
@@ -727,6 +766,9 @@ func (s State) validateRecovery() error {
 			if !names.ValidPreviousHash(id) {
 				return fmt.Errorf("the drops' record ID %q is not a hash", id)
 			}
+		}
+		if err := d.validateRemovalFiles(); err != nil {
+			return err
 		}
 	}
 	if p := r.Publish; p != nil {
@@ -827,8 +869,8 @@ func sweepRecovery(dir string, s State) error {
 	}
 	named := map[string]bool{}
 	if s.Recovery != nil {
-		for _, h := range s.Recovery.hashes() {
-			named[fileName(h)] = true
+		for _, name := range s.Recovery.files() {
+			named[name] = true
 		}
 	}
 	var errs []error

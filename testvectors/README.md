@@ -9,7 +9,9 @@ cover the signed documents, the `signer` family, which covers the requests that 
 `strings`, which holds the escape and fill cases of the sentences that a client shows, and the `recoverykey` family, which
 covers the software recovery key file, the `pairing` family, which holds the worked examples of `spec/pairing.md`, and
 the `push` family, which holds the framing and envelope checks of `spec/push.md`, and the `auditlog` family, which holds the
-rows, the chain and the signed heads of `spec/auditlog.md`. User certificates, KRLs and
+rows, the chain and the signed heads of `spec/auditlog.md`. `hostjoin/` holds only the draft's vectors for the PAKE of
+`spec/hostjoin.md` and 1 full run of its profile so far, as 2 data files that no runner of this package reads. User
+certificates, KRLs and
 `authorized_keys` lines join with the first code that reads or renders them.
 
 ## Layout
@@ -35,6 +37,9 @@ rows, the chain and the signed heads of `spec/auditlog.md`. User certificates, K
 - `signer/manifest.json` is canonical JSON with 1 entry per case, and "The signer family" below gives its fields.
 - `pairing/manifest.json` is canonical JSON that is written by hand, as `strings/escapes.json` is, and `make vectors`
   does not touch it. "The pairing family" below gives its fields.
+- `hostjoin/cpace-draft21-ristretto255.json` is canonical JSON of the draft's own vectors for the PAKE of
+  `spec/hostjoin.md`, and `hostjoin/profile-full-run.json` is canonical JSON of 1 full run of that file's profile. Neither
+  is a family of this loader. "The hostjoin data files" below gives their fields.
 - `push/manifest.json` is canonical JSON with 1 entry per case, and the push of each is a file in `push/push/`. "The push
   family" below gives its fields.
 - `vectors.go` is the Go loader, package `github.com/tilism-labs/tilism-access/testvectors`, which embeds the corpus. A case id is unique
@@ -205,6 +210,45 @@ confirmation), and the 12 inputs of "Typed input". The row that needs a seal sta
 
 This package checks the shape of the manifest only. The Go computations are `pkg/agentdoc`'s corpus test, and the Rust
 ones are the decoder's runner in `decode/`.
+
+## The hostjoin data files
+
+`hostjoin/cpace-draft21-ristretto255.json` holds the test vectors of the cipher suite CPACE-RISTR255-SHA512 that
+draft-irtf-cfrg-cpace-21 publishes, which is the PAKE of `spec/hostjoin.md`, "The PAKE profile". They are the draft's
+cases and not ours. `hostjoin/profile-full-run.json` holds 1 full run of the profile's own inputs, which is ours. The
+other cases of the profile's inputs (a wrong code, swapped ADa or ADb, a role swap, a reflected Y, the identity K, the
+reader of 12 characters and the account check) join as the `hostjoin` family's `manifest.json` in a later change, and
+the PAKE's cases among them are computed as the full run is, by the spec's own implementation and apart from the
+library that the build uses, because the build is reviewed against them. This loader neither embeds nor reads either
+file, and no runner of this package reads them. The PAKE's own tests read them from the tree, so that any library that
+implements the profile is held to the draft and to the profile.
+
+The draft's file is canonical JSON written from the draft's text, which was fetched from `url` and whose SHA-256 is
+`draft_sha256`. The extraction decoded the draft's base64 JSON of each section, compared it with the hex that the text
+prints, and recomputed every output from its inputs, the group operations with an implementation of ristretto255 from
+RFC 9496, before it wrote the file. It has these fields.
+
+- `draft` is `draft-irtf-cfrg-cpace-21`, `suite` is `CPACE-RISTR255-SHA512` and `url` is the draft's address.
+- `cases` lists 20 cases in the draft's order. Each has an `id`, unique in the file, a `function`, which names the
+  draft's function or step that it exercises, `inputs` and `outputs`, which map the draft's names to lower-case hex of
+  the bytes, and `source`, which names the draft and the section of its appendix that prints the case.
+- The `function`s are `prepend_len` and `lv_cat` (Appendix A.1), `transcript_ir` and `transcript_oc` (A.3),
+  `calculate_generator` (B.3.1), `message_a` and `message_b` (B.3.2 and B.3.3, Ya and Yb from the generator and a
+  scalar), `scalar_mult_vfy` (B.3.4, B.3.10 and B.3.11, K and the invalid points that return the identity), `isk_ir` and
+  `isk_oc` (B.3.5 and B.3.6), and `sid_output_ir` and `sid_output_oc` (B.3.7). A scalar is the draft's 32 little-endian
+  bytes. `hostjoin.md` uses the initiator-responder setting, so `isk_oc`, `transcript_oc` and `sid_output_oc` are carried
+  only because the draft prints them for the suite.
+
+The full run's file is canonical JSON that the spec's own Python implementation computed, the same ristretto255
+and CPace functions that first recomputed every one of the draft's 20 cases above. It shares no code with the Go library
+that the build uses, so the file is no copy of that library's output. It has these fields.
+
+- `draft` and `suite` are as above, and `profile` names `spec/hostjoin.md`, "The PAKE profile".
+- `cases` lists 1 case, `full-run`, whose `function` is `full_run` and whose `source` says how it was computed. Its
+  `inputs` are PRS, which is the secret of the code `4F7K-29QD-M3XP` of `hostjoin.md`'s worked examples, CI, `sid`, ADa,
+  which is the offer of those examples, ADb, which is an answer for that offer under the account of the examples' account
+  check, and the scalars `ya` and `yb`, which are fixed for the case. Its `outputs` are the generator `g`, Ya, Yb, K,
+  ISK, `mac_key`, Ta and Tb. Every value is lower-case hex of the bytes, and a scalar is 32 little-endian bytes.
 
 ## The push family
 

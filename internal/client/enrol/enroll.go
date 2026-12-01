@@ -119,11 +119,22 @@ func Enroll(ctx context.Context, s *Session, a hostanchor.Anchor) (hostanchor.En
 	if err != nil {
 		return hostanchor.Enrolled{}, err
 	}
-	if !bytes.Equal(got.HostPub.Marshal(), s.key.Marshal()) {
-		return hostanchor.Enrolled{}, fmt.Errorf("%w: it answered %s, and the pin is %s", ErrHostPubNotPin,
-			ssh.FingerprintSHA256(got.HostPub), ssh.FingerprintSHA256(s.key))
+	if err := CheckHostPub(got, s.key); err != nil {
+		return hostanchor.Enrolled{}, err
 	}
 	return got, nil
+}
+
+// CheckHostPub refuses with [ErrHostPubNotPin] an enrol answer e that has no host_pub or whose host_pub is not pinned, the key
+// of the channel it came over. It is the 1 comparison of an answer with its pin.
+func CheckHostPub(e hostanchor.Enrolled, pinned ssh.PublicKey) error {
+	switch {
+	case e.HostPub == nil:
+		return fmt.Errorf("%w: it answered no host key, and the pin is %s", ErrHostPubNotPin, ssh.FingerprintSHA256(pinned))
+	case !bytes.Equal(e.HostPub.Marshal(), pinned.Marshal()):
+		return fmt.Errorf("%w: it answered %s, and the pin is %s", ErrHostPubNotPin, ssh.FingerprintSHA256(e.HostPub), ssh.FingerprintSHA256(pinned))
+	}
+	return nil
 }
 
 // Pull has the host fetch the policy now over s. A failed pull is no failure of the enrolment, because sync gets there on its

@@ -124,30 +124,59 @@ func (p Publisher) AddHost(ctx context.Context, a HostAdd) error {
 	if err := p.needTerminal("host add publishes the policy that names the server", a.Command()); err != nil {
 		return err
 	}
-	if err := ad.probe(ctx); err != nil {
-		return err
-	}
-	if err := ad.followAndRoute(ctx); err != nil {
-		return err
-	}
-	if !ad.enrol {
-		return ad.finishKnown(ctx)
-	}
-	session, err := enrol.OpenSession(ad.cfg, ad.target, ad.seen.Key)
+	return ad.enrolOver(ctx, newSSHReach(ad))
+}
+
+// reach is how the enrolment core reaches the server that it enrols, and it reports what it observed and decides nothing. The
+// core calls readKey first, enrol only for a server that the head lacks, nudge only once the publish that follows enrol is
+// out, and close once on every return after a readKey that succeeded. No method runs under the owner lock.
+type reach interface {
+	// readKey reads the key that the server presents and what the owner's known_hosts says of it. Only a reach that checked
+	// the owner's known_hosts returns [hosts.KnownHostsAuthenticated], and with presentedOnly the reach logs in to nothing.
+	readKey(ctx context.Context, presentedOnly bool) (hosts.Seen, error)
+	// enrol hands the server anchor and returns its enrol answer, both over a channel that pinned authenticates, because the
+	// core's check that the answer names pinned proves nothing about an answer that any other party could send.
+	enrol(ctx context.Context, pinned ssh.PublicKey, anchor hostanchor.Anchor) (hostanchor.Enrolled, error)
+	// nudge asks the server to fetch the published policy now. A nudge that fails is said and is no result.
+	nudge(ctx context.Context)
+	close() error
+}
+
+// enrolOver is the enrolment core, the 1 path from a reached server to an enrolled one: the key read, the anchor made under
+// the owner lock, the enrol, the publish, the nudge and the wait for the report. Each step runs only when the ones before it
+// did, and the first error is returned with close's error joined to it.
+func (ad *addition) enrolOver(ctx context.Context, r reach) error {
+	// A key read with no login is taken only with the owner's --fingerprint, and only for a host that the stored head names.
+	ad.presentedOnly = ad.a.Fingerprint != "" && ad.storedHeadNames(ctx)
+	seen, err := r.readKey(ctx, ad.presentedOnly)
 	if err != nil {
 		return err
 	}
-	out, err := ad.enrolAndPublish(ctx, session)
-	if err == nil {
-		ad.pull(ctx, session)
-	}
-	if closeErr := session.Close(); closeErr != nil {
+	// The fingerprint is the owner's, so that no reach vouches for the key that it read itself.
+	seen.Fingerprint = ad.a.Fingerprint
+	ad.seen = seen
+	out, err := ad.routeAndEnrol(ctx, r)
+	if closeErr := r.close(); closeErr != nil {
 		err = errors.Join(err, closeErr)
 	}
-	if err != nil {
+	if err != nil || !ad.enrol {
 		return err
 	}
 	return ad.awaitReport(ctx, out)
+}
+
+func (ad *addition) routeAndEnrol(ctx context.Context, r reach) (Enrolled, error) {
+	if err := ad.followAndRoute(ctx); err != nil {
+		return Enrolled{}, err
+	}
+	if !ad.enrol {
+		return Enrolled{}, ad.finishKnown(ctx)
+	}
+	out, err := ad.enrolAndPublish(ctx, r)
+	if err == nil {
+		r.nudge(ctx)
+	}
+	return out, err
 }
 
 type addition struct {
@@ -261,21 +290,6 @@ func hostEntry(data []byte, name string) (entry fileEntry, named bool, err error
 	return reachOf(host, name), true, nil
 }
 
-// probe is step 3. It reads the host's key over ssh, which pins nothing: how the key is pinned is decided under the lock.
-func (ad *addition) probe(ctx context.Context) error {
-	say(ad.p.Admin.Out, "Reading the host key of %s at %s.\n", ad.a.Name, ad.target)
-	read := enrol.Probe
-	if ad.a.Fingerprint != "" && ad.storedHeadNames(ctx) {
-		read, ad.presentedOnly = enrol.ProbePresented, true
-	}
-	seen, err := read(ctx, ad.cfg, ad.target, ad.a.Fingerprint)
-	if err != nil {
-		return err
-	}
-	ad.seen = seen
-	return nil
-}
-
 // storedHeadNames reports whether the head that this device last stored names the host, read with no network and no lock. An
 // unreadable head is a host that it does not name, so that the probe keeps every login check.
 func (ad *addition) storedHeadNames(ctx context.Context) bool {
@@ -386,28 +400,15 @@ func (ad *addition) anchorFor(ctx context.Context, f followed) error {
 	return nil
 }
 
-// enrolAndPublish installs and enrols the host over session, and then publishes. A failure of the first is the host's and
-// nothing is recorded yet; a failure after the enrol is the owner's to run again.
-func (ad *addition) enrolAndPublish(ctx context.Context, session *enrol.Session) (Enrolled, error) {
-	release := enrol.Release{Dir: ad.a.Release, Keys: ad.a.Keys, Scratch: ad.cfg.Scratch}
-	if ad.a.Release != "" {
-		v, err := ad.p.verifier(ctx, ad.paths)
-		if err != nil {
-			return Enrolled{}, err
-		}
-		release.Verifier = v
-	}
-	installed, err := enrol.Install(ctx, session, release)
+// enrolAndPublish enrols the host over r and then publishes it. A failure of the enrol, or an answer that does not name the
+// pinned key ([enrol.ErrHostPubNotPin]), records nothing, and a failure after the enrol is the owner's to run again.
+func (ad *addition) enrolAndPublish(ctx context.Context, r reach) (Enrolled, error) {
+	enrolled, err := r.enrol(ctx, ad.seen.Key, ad.anchor)
 	if err != nil {
 		return Enrolled{}, err
 	}
-	if installed.Fresh {
-		say(ad.p.Admin.Out, "Installed tilism access on %s, which is %s.\n", ad.a.Name, installed.Target)
-	} else {
-		say(ad.p.Admin.Out, "%s has tilism access, and is %s.\n", ad.a.Name, installed.Target)
-	}
-	enrolled, err := enrol.Enroll(ctx, session, ad.anchor)
-	if err != nil {
+	// The answer's keys are published under the owner's approval, so the core holds it to the pin whatever the reach checked.
+	if err := enrol.CheckHostPub(enrolled, ad.seen.Key); err != nil {
 		return Enrolled{}, err
 	}
 	say(ad.p.Admin.Out, "Enrolled %s, which reports under %s.\n", ad.a.Name, ssh.FingerprintSHA256(enrolled.ReportPub))
@@ -535,14 +536,6 @@ func afterStep(err error, lead, step, rerun string) error {
 		return err
 	}
 	return &LookError{fmt.Sprintf("%s, and %s %s: %s. %v", lead, step, met, rerun, err)}
-}
-
-func (ad *addition) pull(ctx context.Context, session *enrol.Session) {
-	if err := enrol.Pull(ctx, session); err != nil {
-		say(ad.p.Admin.Out, "Could not ask %s to pull now, and it fetches on its own interval: %v\n", ad.a.Name, err)
-		return
-	}
-	say(ad.p.Admin.Out, "Asked %s to pull.\n", ad.a.Name)
 }
 
 // awaitReport returns nil only for a report that verifies under the host's key document, is for this host, is fresh, and

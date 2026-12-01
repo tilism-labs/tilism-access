@@ -81,7 +81,12 @@ func publishJSONWith(ctx context.Context, c *Call, run func(ctx context.Context,
 		return &ExitError{ExitUsage, err}
 	}
 	res, err := run(ctx, change)
-	if err != nil {
+	switch {
+	case errors.Is(err, publish.ErrRemovalHold):
+		// The hold ends the run before it lists what is staged or posted, so the document is that of a run that published
+		// nothing.
+		res = publish.AppResult{Waiting: publish.WaitRemoval}
+	case err != nil:
 		return err
 	}
 	if err := jsondoc.Write(c.Stdout, newPublishDoc(res)); err != nil {

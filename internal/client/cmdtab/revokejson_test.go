@@ -253,11 +253,13 @@ func TestKeyRevokeJSONEndsAtTheDocumentOfWhereTheStepStopped(t *testing.T) {
 	}
 }
 
-func TestTheRemovalThatIsNotBuiltEndsAtTheStopOther(t *testing.T) {
+func TestTheProductionRemovalPrintsTheStopOfAStateItCantOpen(t *testing.T) {
+	t.Parallel()
 	var out, errOut bytes.Buffer
-	code := Dispatch(t.Context(), Commands(), Env{Stdout: &out, Stderr: &errOut}, []string{"key", "revoke", "mac", "--json"})
-	if code != ExitFailed || !strings.Contains(out.String(), `"stop":"other"`) || !strings.Contains(errOut.String(), "is not built in this tilism yet") {
-		t.Errorf("exit %d, stdout %q, stderr %q, want exit 1, the stop other and the line that it is not built", code, out.String(), errOut.String())
+	env := Env{Admin: keys.Admin{State: t.TempDir(), Getenv: func(string) string { return "" }}, Stdout: &out, Stderr: &errOut}
+	code := Dispatch(t.Context(), Commands(), env, []string{"key", "revoke", "mac", "--json"})
+	if code != ExitFailed || !strings.Contains(out.String(), `"stop":"other"`) || errOut.Len() == 0 {
+		t.Errorf("exit %d, stdout %q, stderr %q, want exit 1 with the stop other and the state's line", code, out.String(), errOut.String())
 	}
 }
 

@@ -25,6 +25,9 @@ const (
 	stopService     = "service"
 	stopDeclined    = "declined"
 	stopNoRecovery  = "helper-no-recovery"
+	stopRemovalHeld = "removal-held"
+	stopKeptChange  = "kept-change"
+	stopRefused     = "refused"
 	stopOther       = "other"
 )
 
@@ -47,6 +50,14 @@ var stopIDs = []struct {
 	{errStateInUse, stopStateInUse},
 	{errAppRecoverNoVerdict, stopService},
 	{errAppRecoverNoRecoveryCall, stopNoRecovery},
+	{errRemovalHeld, stopRemovalHeld},
+	{ErrRemovalKeptChange, stopKeptChange},
+	{ErrRemovalService, stopService},
+	{errRemovalNoVerdict, stopService},
+	{errRemovalThreshold, stopThreshold},
+	{errRemovalNewKey, stopNewKey},
+	{errRemovalNotCandidate, stopChoiceStale},
+	{errRemovalRefused, stopRefused},
 	{signer.ErrDeclined, stopDeclined},
 }
 

@@ -78,7 +78,7 @@ func keep(resp *ownerv1.PutHostKeyResponse, next hostreport.KeyDoc, doc, sig []b
 	case verdict == ownerv1.UploadVerdict_UPLOAD_VERDICT_REFUSED:
 		refused := fmt.Errorf("the coordination service refused the host key document of %s with %s, and nothing is kept for it", next.Host, resp.GetRefusal())
 		if resp.GetRefusal() == ownerv1.Refusal_REFUSAL_NOT_NEWER {
-			return nil, &plainError{refused.Error(), hostreport.ErrNotNewer}
+			return nil, &plainError{refused.Error(), ErrRefusedNotNewer}
 		}
 		return nil, refused
 	case verdict != ownerv1.UploadVerdict_UPLOAD_VERDICT_STORED && verdict != ownerv1.UploadVerdict_UPLOAD_VERDICT_DUPLICATE:
@@ -97,6 +97,11 @@ type KeptTrust struct {
 // errNoKeptTrust is a kept document that reads, to be verified under a [KeptTrust] with no verifier. Taking it as
 // unverified would be a fallback, so it is a refusal.
 var errNoKeptTrust = errors.New("the host key document that this device kept cannot be verified without a verifier")
+
+// ErrRefusedNotNewer is the coordination service's refusal of a host key document as not newer, and matches
+// [hostreport.ErrNotNewer] too. A document that this device refuses as not newer before it sends anything is
+// [hostreport.ErrNotNewer] alone, because the service never saw it.
+var ErrRefusedNotNewer = fmt.Errorf("enrol: the coordination service refused the host key document as not newer: %w", hostreport.ErrNotNewer)
 
 // ErrNoKept is a host that this device keeps no key document for, which has no report key that this device can trust.
 var ErrNoKept = errors.New("enrol: this device keeps no verified key document for the host")

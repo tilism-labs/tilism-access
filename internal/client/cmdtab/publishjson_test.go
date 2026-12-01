@@ -3,7 +3,10 @@ package cmdtab
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/tilism-labs/tilism-access/internal/client/jsondoc/jsondoctest"
@@ -57,6 +60,19 @@ func TestPublishJSONMatchesTheExamplesOfJSONMd(t *testing.T) {
 				t.Errorf("publish --json exited %d (%v) and printed\n%s\nwant exit %d and\n%s", code, err, out.String(), tc.code, want)
 			}
 		})
+	}
+}
+
+func TestPublishJSONWaitsForTheRemovalThatHoldsEveryPublish(t *testing.T) {
+	var out bytes.Buffer
+	c := &Call{Stdout: &out, flags: map[string][]string{"json": nil}}
+	err := publishJSONWith(t.Context(), c, func(context.Context, string) (publish.AppResult, error) {
+		return publish.AppResult{}, fmt.Errorf("%w. It removes the device \"mac\"", publish.ErrRemovalHold)
+	})
+	var exit *ExitError
+	var doc publishDoc
+	if !errors.As(err, &exit) || exit.Code != ExitLook || json.Unmarshal(out.Bytes(), &doc) != nil || !slices.Equal(doc.WaitingFor, []string{publish.WaitRemoval}) || doc.Policy != nil || len(doc.Changes) != 0 {
+		t.Errorf("publish --json = %v and printed\n%s\nwant exit 3 at the removal wait with nothing published", err, out.String())
 	}
 }
 

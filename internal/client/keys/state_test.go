@@ -159,6 +159,10 @@ func TestLoadRefusesAStateThatThisTilismDoesNotRead(t *testing.T) {
 		{"a refused server that is not a host name", `{"version":1,"recovery":{"refused":["not a host"]}}`, "is not a name that a policy holds"},
 		{"a lost device's label that is empty", `{"version":1,"recovery_lost_devices":[""]}`, "is not a name that a policy holds"},
 		{"a lost device's label that is a name", `{"version":1,"recovery_lost_devices":["mac"]}`, ""},
+		{"a host whose upload was refused as not newer", `{"version":1,"not_newer":["db1"]}`, ""},
+		{"a host refused as not newer that is no host name", `{"version":1,"not_newer":["Not A Host"]}`, "is not a name that a policy holds"},
+		{"a removal's host key document of a server that is no host name", strings.Replace(recoveryIndex(3, 4), `"signed":true`,
+			`"host_keys":[{"server":"not a host","hash":"sha256:`+strings.Repeat("e", 64)+`"}],"signed":true`, 1), "is not a name that a policy holds"},
 		{"a read key helper that is pinned", readHelperState(helperReadKeyStore, `{"kind":"exec","cmd":["/usr/bin/h","--key","read"],"pub":"`+signertest.Pub()+`"}`), ""},
 		{"a read key that is not the key the signer pins", strings.Replace(
 			readHelperState(helperReadKeyStore, `{"kind":"exec","cmd":["/usr/bin/h"],"pub":"`+signertest.Pub()+`"}`),

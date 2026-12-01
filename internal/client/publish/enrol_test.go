@@ -86,15 +86,16 @@ func TestAnEnrollingPublishSignsOnlyWhatTheAnchorTrusts(t *testing.T) {
 	}
 	signed := []string{"sign-host-certs", "sign-publish"}
 	tests := []struct {
-		name    string
-		pin     hosts.Pin
-		fault   string
-		prepare func(t *testing.T, w *world, e *Enrolment)
-		wantErr error
-		want    string
-		saved   bool
-		asked   []string
-		puts    int
+		name     string
+		pin      hosts.Pin
+		fault    string
+		prepare  func(t *testing.T, w *world, e *Enrolment)
+		wantErr  error
+		want     string
+		saved    bool
+		asked    []string
+		puts     int
+		notNewer bool
 	}{
 		{name: "an account with no published policy", wantErr: ErrNoHead, prepare: func(t *testing.T, w *world, _ *Enrolment) {
 			w.setState(t, func(s *keys.State) { s.Published, s.Head, s.NewAccount = false, nil, true })
@@ -163,7 +164,7 @@ func TestAnEnrollingPublishSignsOnlyWhatTheAnchorTrusts(t *testing.T) {
 		{name: "a replaced record whose floor is above now", want: "not one to sign", saved: true, prepare: held("web1", func(t *testing.T, e Enrolment) hosts.Host {
 			return hosts.Host{Key: e.Record.Key, ReportKey: keyLineOf(t), Pin: hosts.PinKnownHosts, EnrolledAt: 1, KeyDoc: &hosts.KeptKeyDoc{Floor: farFloor}}
 		})},
-		{name: "a key document that the coordinator refuses", want: "refused", saved: true, asked: signed, puts: 1, prepare: func(_ *testing.T, w *world, _ *Enrolment) {
+		{name: "a key document that the coordinator refuses", want: "refused", saved: true, asked: signed, puts: 1, notNewer: true, prepare: func(_ *testing.T, w *world, _ *Enrolment) {
 			w.co.answerHostKey.Store(&refuse)
 		}},
 		{name: "a policy that the coordinator refuses", want: "refused", saved: true, asked: signed, prepare: func(_ *testing.T, w *world, _ *Enrolment) {
@@ -189,6 +190,9 @@ func TestAnEnrollingPublishSignsOnlyWhatTheAnchorTrusts(t *testing.T) {
 				t.Fatalf("the enrolment failed with %v, want %v", err, tc.wantErr)
 			case !strings.Contains(err.Error(), tc.want):
 				t.Fatalf("the enrolment failed with %v, want it to say %q", err, tc.want)
+			}
+			if got := slices.Contains(w.state(t).NotNewer, "web1"); got != tc.notNewer {
+				t.Errorf("the state records web1 as refused as not newer: %v, want %v", got, tc.notNewer)
 			}
 			if asked := w.asked(t)[askedBefore:]; !slices.Equal(asked, tc.asked) || len(w.co.hostKeyPuts) != tc.puts {
 				t.Errorf("the helper was asked %v and the coordinator took %d key documents, want %v and %d", asked, len(w.co.hostKeyPuts), tc.asked, tc.puts)

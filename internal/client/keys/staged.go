@@ -140,6 +140,34 @@ func (s State) StagedChanges(head policydoc.Doc) ([]StagedChange, error) {
 	return l.list, nil
 }
 
+// RemovedChanges are the `key-remove` entries of a pair from head to next: 1 for each admin key of head that next lacks, and 1
+// for each read key that next lacks whose device keeps its admin key, with the IDs of marks ([MarkedChangeID]).
+func RemovedChanges(head, next policydoc.Doc) ([]StagedChange, error) {
+	var kept []string
+	for _, a := range next.AdminKeys.All() {
+		kept = append(kept, a.Key)
+	}
+	for _, r := range next.ReadKeys.All() {
+		kept = append(kept, r.Key)
+	}
+	var s State
+	for _, a := range head.AdminKeys.All() {
+		if !containsKey(kept, a.Key) {
+			s.Removing = append(s.Removing, a.Key)
+		}
+	}
+	for _, r := range head.ReadKeys.All() {
+		if !containsKey(kept, r.Key) {
+			s.Removing = append(s.Removing, r.Key)
+		}
+	}
+	var l changeList
+	if err := s.markedChanges(head, &l); err != nil {
+		return nil, err
+	}
+	return l.list, nil
+}
+
 func (s State) markedChanges(head policydoc.Doc, l *changeList) error {
 	gone := map[string]bool{}
 	for _, a := range head.AdminKeys.All() {

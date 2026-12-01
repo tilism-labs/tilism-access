@@ -50,6 +50,7 @@ type carry struct {
 	pairs         [][]byte
 	now           time.Time
 	rest          int
+	agents        []string
 	maxLines      int
 }
 
@@ -396,7 +397,7 @@ func carryServers(ctx context.Context, v sigdoc.Verifier, head policydoc.Doc, c 
 	for _, name := range names {
 		_, inHead := head.Hosts.Get(name)
 		_, inNext := c.doc.Hosts.Get(name)
-		server := bundle.CarryServer{Name: name, InHead: inHead, InNext: inNext, Next: next[name]}
+		server := bundle.CarryServer{Name: name, InHead: inHead, InNext: inNext, Next: next[name], Bundled: next[name] != nil}
 		if run, ok := c.bases[name]; ok && inHead && server.Next != nil {
 			var err error
 			if server.Head, err = carryBase(ctx, v, head, run); err != nil {

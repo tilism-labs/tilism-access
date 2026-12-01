@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"slices"
 	"time"
@@ -20,6 +21,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/policy"
 	"github.com/tilism-labs/tilism-access/internal/client/recovery"
 	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/internal/sigdoc"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
@@ -220,10 +222,32 @@ func (p Publisher) newDrops(ctx context.Context, run appRecoverRun, r revocation
 	if err != nil {
 		return builtDrops{}, err
 	}
+	if facts.NotRevouched, err = notRevouchedOf(ctx, r.verifier, head, over.out.Doc, now); err != nil {
+		return builtDrops{}, err
+	}
 	if built.Facts, err = facts.encode(); err != nil {
 		return builtDrops{}, err
 	}
 	return built, nil
+}
+
+// notRevouchedOf is `not_revouched` of the drops whose policy is next: a recovering device keeps no host key document, so
+// the re-vouch signs none again and leaves out every server that the drops keep. An error stops the build, which records
+// nothing.
+func notRevouchedOf(ctx context.Context, v sigdoc.Verifier, head, next policydoc.Doc, now time.Time) ([]string, error) {
+	out, err := recovery.Revouch(ctx, recovery.RevouchIn{
+		Head: head, Verifier: v, Chain: []recovery.Listing{{Version: head.Version, Hosts: hostNames(head)}},
+		DroppedHosts: droppedHosts(head, next), KeptAdmins: adminLines(next), Now: now,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("the servers that the drops leave unvouched could not be judged, so nothing was recorded: %w", err)
+	}
+	_, left := revouchedDocs(out)
+	return left, nil
+}
+
+func droppedHosts(head, next policydoc.Doc) []string {
+	return slices.DeleteFunc(hostNames(head), func(h string) bool { return slices.Contains(hostNames(next), h) })
 }
 
 // linesHeld refuses the lines of drops that keep a carry when they pass the helper's floor ([keys.MaxLinesBytes]), because a
@@ -799,7 +823,7 @@ func (p Publisher) takeOut(paths localstate.Paths, dropped []recovery.Key) error
 		}
 		return next, err
 	}
-	if _, err := p.editPolicyFile(paths, edit, editWords{lead: "the drops are signed"}); err != nil && !errors.Is(err, errNothingToEdit) {
+	if _, err := p.editPolicyFile(paths, edit, editWords{lead: "the drops are signed"}); err != nil && !errors.Is(err, errNothingToEdit) && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	return nil

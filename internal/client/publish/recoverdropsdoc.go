@@ -22,7 +22,7 @@ type dropsFacts struct {
 	KeptBreakGlass []keptKeyDoc       `json:"kept_break_glass"`
 	Agents         []string           `json:"agents"`
 	// Revouched and NotRevouched are the servers that the change signs a host key document of again and those that it
-	// can't.
+	// can't. A recovery's drops run no re-vouch, so they print both as `[]`.
 	Revouched    []revouchedDoc `json:"revouched"`
 	NotRevouched []string       `json:"not_revouched"`
 	Carried      []byWhoDoc     `json:"carried"`
@@ -94,6 +94,13 @@ func (f dropsFacts) withEmptyLists() dropsFacts {
 	return f
 }
 
+func (f dropsFacts) notRevouched(servers []string) dropsFacts {
+	f.Revouched = slices.DeleteFunc(slices.Clone(f.Revouched), func(d revouchedDoc) bool { return slices.Contains(servers, d.Server) })
+	f.NotRevouched = slices.Concat(f.NotRevouched, servers)
+	slices.Sort(f.NotRevouched)
+	return f
+}
+
 // Past its share of the document ([keys.MaxFactsBytes]) encode makes the object short: `carried`, `regains` and
 // `loses_again` are `[]`, and the policy's lists always fit. So a lost key whose records flood those lists can't stop
 // the build of the drops.
@@ -125,9 +132,15 @@ func decodeDropsFacts(raw []byte) (dropsFacts, error) {
 }
 
 func droppedDevices(head, next policydoc.Doc, lost []string) []droppedDeviceDoc {
+	return droppedDevicesBut(head, next, func(k policydoc.AdminKey) bool { return slices.Contains(lost, k.Label) })
+}
+
+// droppedDevicesBut is [droppedDevices] with lost telling the lost devices' keys apart, so that a device that rejoined under
+// the lost device's label is listed.
+func droppedDevicesBut(head, next policydoc.Doc, lost func(policydoc.AdminKey) bool) []droppedDeviceDoc {
 	var out []droppedDeviceDoc
 	for _, k := range head.AdminKeys.All() {
-		if k.Kind != policydoc.KindRecovery && !slices.Contains(lost, k.Label) && !holdsLine(adminLines(next), k.Key) {
+		if k.Kind != policydoc.KindRecovery && !lost(k) && !holdsLine(adminLines(next), k.Key) {
 			out = append(out, droppedDeviceDoc{Label: k.Label, Kind: k.Kind})
 		}
 	}

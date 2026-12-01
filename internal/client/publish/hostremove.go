@@ -303,9 +303,8 @@ func (p Publisher) finishRemoval(ctx context.Context, r HostRemove, record hosts
 	return nil
 }
 
-// dropRecordOnceOut deletes the record of name under the owner lock once the head that this device follows no longer lists
-// it; dropped is false while it does. It is the 1 place that deletes a host's record, so a record never goes before the
-// policy that names the host is out.
+// dropRecordOnceOut deletes the record of name under the owner lock once the head that this device follows no longer lists it; dropped is false while it does. It is the
+// 1 place that deletes a host's record, so a record never goes before the policy that names the host is out.
 func (p Publisher) dropRecordOnceOut(ctx context.Context, name string) (version uint64, dropped bool, err error) {
 	err = p.Admin.LockedState(func(paths localstate.Paths, s *keys.State) error {
 		head, err := p.StateHead(ctx, paths, *s)
@@ -326,9 +325,11 @@ func (p Publisher) dropRecordOnceOut(ctx context.Context, name string) (version 
 			return err
 		}
 		// A key document kept for a host that the head dropped is for a key that the host may never present again, so it must
-		// not stand as the floor of a host that is added again under the same name.
+		// not stand as the floor of a host that is added again under the same name. Nor may the coordinator's refusal of its
+		// upload as not newer ([keys.State.NotNewer]).
 		docDropped := s.DropHostKeyDoc(name)
-		return p.saveKeyDocDrop(paths, *s, docDropped)
+		markCleared := s.ClearNotNewer(name)
+		return p.saveKeyDocDrop(paths, *s, docDropped || markCleared)
 	})
 	return version, dropped && err == nil, err
 }
