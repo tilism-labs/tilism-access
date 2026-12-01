@@ -38,6 +38,10 @@ const (
 // that the host presents.
 var ErrNotBuiltYet = errors.New("publish: host add does not replace the key of a server that the policy already names yet")
 
+// ErrServiceOfKnownHost is a --service on a host that the head already names. The anchor that carries the URL goes only to a
+// host that is being enrolled, so a run on a known host cannot send the flag.
+var ErrServiceOfKnownHost = errors.New("publish: the host is enrolled already, so --service changes nothing")
+
 // ErrHostDropped is a run that took the key of a host with no login, because the stored head named the host, and then followed
 // a head that no longer does. Enrolling it again takes the owner's own ssh login, which a host that applied its grants refuses,
 // and a rerun of host add cannot take that login for it.
@@ -58,16 +62,16 @@ func (e *LookError) Error() string { return e.Text }
 // HostAdd is what `tilism host add` asks. Fingerprint accepts a key that nothing else vouches for, and Keys are the release keys,
 // pinned by the binary, that Release is verified against.
 type HostAdd struct {
-	Name, Target, Fingerprint, Release string
-	Keys                               []ssh.PublicKey
-	ProbeConfig                        enrol.ProbeConfig
+	Name, Target, Fingerprint, Release, Service string
+	Keys                                        []ssh.PublicKey
+	ProbeConfig                                 enrol.ProbeConfig
 }
 
 // Command is the command line that runs this host add again, with every flag the run was given and no other. It quotes each
 // value for a POSIX shell, so the owner who runs what is printed gets the same run.
 func (a HostAdd) Command() string {
 	words := []string{"tilism", "host", "add", canon.ShellWord(a.Name)}
-	for _, flag := range []struct{ name, value string }{{"target", a.Target}, {"fingerprint", a.Fingerprint}, {"release", a.Release}} {
+	for _, flag := range []struct{ name, value string }{{"target", a.Target}, {"fingerprint", a.Fingerprint}, {"release", a.Release}, {"service", a.Service}} {
 		if flag.value != "" {
 			words = append(words, "--"+flag.name, canon.ShellWord(flag.value))
 		}
@@ -92,15 +96,18 @@ func (a HostAdd) check() error {
 	if a.Target != "" && !policydoc.ValidTarget(a.Target) {
 		err = fmt.Errorf("%w: --target %s", enrol.ErrBadTarget, canon.Quote([]byte(a.Target)))
 	}
+	// The origin is checked here too, and not only by [enrol.NewAnchor], so that a typo ends the run before the host is probed.
+	if _, urlErr := svc.CanonicalURL(a.Service); a.Service != "" && urlErr != nil {
+		err = fmt.Errorf("--service: %w", urlErr)
+	}
 	if err != nil {
 		return &UsageError{err}
 	}
 	return nil
 }
 
-// AddHost is `tilism host add NAME`: it pins the server, installs and enrols it, publishes the policy that names it in 1
-// approval, and waits up to 90 seconds for a report that verifies under the host's key document. A server that the head policy
-// already names is never installed or enrolled again. No ssh runs under the owner lock.
+// AddHost is `tilism host add NAME`: it pins the server, installs and enrols it, publishes the policy that names it in 1 approval, and waits up to 90 seconds for a report that verifies
+// under the host's key document. A server that the head policy already names is never installed or enrolled again. No ssh runs under the owner lock.
 func (p Publisher) AddHost(ctx context.Context, a HostAdd) error {
 	if err := checkLife(p.Life); err != nil {
 		return err
@@ -372,7 +379,7 @@ func (ad *addition) anchorFor(ctx context.Context, f followed) error {
 	if ad.version, err = ad.p.EnrolVersion(ctx, f.paths, f.service, f.s, f.read.Read, f.head.Doc(), ad.a.Name); err != nil {
 		return err
 	}
-	if ad.anchor, err = enrol.NewAnchor(f.head.Doc(), f.service, ad.a.Name, ad.version); err != nil {
+	if ad.anchor, err = enrol.NewAnchor(f.head.Doc(), f.service, ad.a.Name, ad.version, ad.a.Service); err != nil {
 		return err
 	}
 	ad.enrol = true

@@ -697,21 +697,46 @@ impl Case {
         vec![record.into_bytes(), signatures(&[signature])]
     }
 
-    /// The chunks of a request whose listed record holds the case's entry and its retire, at `admin_threshold` 1, with
-    /// the owner record that the retire names rewritten as a record of `role` signed in `namespace`, and given a second
-    /// entry, so that the retire stops acting and gives back 2 entries.
-    fn room_retire(&self, namespace: &str, role: &str) -> Vec<Vec<u8>> {
-        let owned = String::from_utf8(self.chunks[TARGET.start].clone()).expect("a record");
+    /// The case's target record as text.
+    fn target_text(&self) -> String {
+        String::from_utf8(self.chunks[TARGET.start].clone()).expect("a record")
+    }
+
+    /// The case's target record with a second key beside `TARGET_KEY`, as a record of `role`, so that a retire of it
+    /// gives back 2 entries.
+    fn two_key_target(&self, role: &str) -> String {
         let first = format!(r#"{{"key":"{TARGET_KEY}"}}"#);
         let second = format!(
             r#"{first},{{"key":"{}"}}"#,
             Signer::new(SECOND_TARGET_SEED).line()
         );
-        let target = owned.replacen(&first, &second, 1).replacen(
+        let owned = self.target_text();
+        owned.replacen(&first, &second, 1).replacen(
             r#""role":"owner""#,
             &format!(r#""role":"{role}""#),
             1,
-        );
+        )
+    }
+
+    /// The chunks of the 2-key target of `role`, signed by `phone` in `namespace`, and then 1 owner record for each of
+    /// `scopes`, which only `tablet` signed and which retires the target.
+    fn retires_of_target(&self, role: &str, namespace: &str, scopes: &[&str]) -> Vec<Vec<u8>> {
+        let target = self.two_key_target(role);
+        let signature = carry_signer("phone").sign(namespace, target.as_bytes());
+        let mut chunks = vec![target.clone().into_bytes(), signatures(&[signature])];
+        let retire = format!(r#""retire":["{}"]"#, hash_text(target.as_bytes()));
+        for scope in scopes {
+            chunks.extend(Self::entry_of(self.owner_record(scope, &retire), "tablet"));
+        }
+        chunks
+    }
+
+    /// The chunks of a request whose listed record holds the case's entry and its retire, at `admin_threshold` 1, with
+    /// the owner record that the retire names rewritten as a record of `role` signed in `namespace`, and given a second
+    /// entry, so that the retire stops acting and gives back 2 entries.
+    fn room_retire(&self, namespace: &str, role: &str) -> Vec<Vec<u8>> {
+        let owned = self.target_text();
+        let target = self.two_key_target(role);
         let listed = String::from_utf8(self.listed().to_vec())
             .expect("a record")
             .replacen(
@@ -825,6 +850,88 @@ fn a_retire_of_a_room_record_that_stops_acting_is_headlined_after_the_entries() 
         let chunks = case.room_retire(namespace, role);
         let headlines = headlines(&described(&case, &framed(&chunks)));
         assert_eq!(headlines.get(..2), Some(&want[..]), "{role}: {headlines:?}");
+    }
+}
+
+/// The line that gives back the entry of `key` on `servers`.
+fn loses_again(key: &str, servers: &str) -> String {
+    format!(
+        "the key {} loses every login it gives again on {servers}",
+        fingerprint(key)
+    )
+}
+
+/// The line that joins the lines of the 2 entries of [`Case::two_key_target`] on `servers`.
+fn room_line(servers: &str) -> String {
+    rooms_line(&[servers])
+}
+
+/// The line that joins the lines of the 2 entries of each of several targets, which are on `servers` in the order of
+/// the targets' lines.
+fn rooms_line(servers: &[&str]) -> String {
+    let second_key = Signer::new(SECOND_TARGET_SEED).line();
+    let lines: Vec<String> = servers
+        .iter()
+        .flat_map(|on| [loses_again(TARGET_KEY, on), loses_again(&second_key, on)])
+        .collect();
+    format!("{}.", lines.join("; "))
+}
+
+/// Retires that stop acting and name the same target give each of its entries 1 line, whose servers are those of all the
+/// retires, and not 1 line for each retire ([`Case::retires_of_target`], whose retires are of 1 server each).
+#[test]
+fn retires_of_one_target_give_each_entry_1_line_that_names_the_servers_of_all() {
+    let case = Case::load();
+    let scopes = ["server:db1", "server:web1"];
+    let mut chunks = case.take(&[POLICY_PAIR, DB1, WEB1]);
+    chunks.extend(case.retires_of_target("agent", AGENT, &scopes));
+    let decoded = described(&case, &framed(&chunks));
+    assert_eq!(headlines(&decoded).first(), Some(&room_line("db1, web1")));
+    let change = change(&decoded);
+    let lines = change.matches(" loses every login it gives again on db1, web1.");
+    assert_eq!(lines.count(), 2, "{change}");
+}
+
+/// A retire of the target that still acts under next takes its servers out of the lines of the others. The tenant pair
+/// keeps the tenant retire, so the retire of 1 server, which no pair keeps, has no server left and gets no line, where
+/// without the pair both stop and the lines name every server of the tenant. The lines of 2 targets come in the order
+/// of their first retires, and not in the order of the targets in the request.
+#[test]
+fn the_lines_of_targets_follow_what_next_keeps_and_the_order_of_their_first_retires() {
+    let case = Case::load();
+    let scopes = ["tenant", "server:db1"];
+    let records = case.retires_of_target("agent", AGENT, &scopes);
+    let mut chunks = case.take(&[POLICY_PAIR, DB1, WEB1]);
+    chunks.extend(records.clone());
+    let mut paired = chunks.clone();
+    paired.extend(case.retire_pair("tenant", &records[0]));
+    let both_stop = Some(room_line("every server of the tenant"));
+    // The target of db1 comes first in the request and the target of web1 second, and web1's retire comes before db1's.
+    let first = case.retires_of_target("agent", AGENT, &["server:db1"]);
+    let second = case.retires_of_target("delegated:a", DELEGATED, &["server:web1"]);
+    let mut crossed = case.take(&[POLICY_PAIR, DB1, WEB1]);
+    for part in [&first[..2], &second[..2], &second[2..], &first[2..]] {
+        crossed.extend_from_slice(part);
+    }
+    let by_retire = Some(rooms_line(&["web1", "db1"]));
+    let rows = [
+        ("no pair", chunks, both_stop, 2),
+        ("a tenant pair keeps the tenant retire", paired, None, 0),
+        (
+            "targets in the order of their first retires",
+            crossed,
+            by_retire,
+            4,
+        ),
+    ];
+    for (name, chunks, joined, count) in rows {
+        let decoded = described(&case, &framed(&chunks));
+        let loses = headlines(&decoded)
+            .into_iter()
+            .find(|line| line.contains(" loses "));
+        assert_eq!(loses, joined, "{name}");
+        let lines = change(&decoded).matches(" again on ").count();
+        assert_eq!(lines, count, "{name}");
     }
 }
 
@@ -1160,6 +1267,122 @@ fn a_flood_past_the_floor_that_carries_an_entry_is_described_in_full() {
     );
 }
 
+// The size of a description to the byte, which the rows below set against the floor.
+
+/// What every listing starts with.
+const LISTING: &str = "The dropped key's record ";
+/// What the sentences of the dropped roles start with, which follow the listings and which the size leaves out.
+const ROLES: &str = "The narrowing key is dropped";
+/// What the short form says of the records that it leaves out.
+const NOT_LISTED: &str = " are not listed, and ";
+/// What the line of the count of what the pairs keep starts with.
+const KEEPS: &str = "It keeps ";
+/// The serials that each of the many records of a sized request holds, so that 1 record's listing is small beside the
+/// floor and a record of ID entries can make up what is left of it.
+const SIZED_ENTRIES: u64 = 100;
+/// The narrowest and the widest ID of an entry: 3 digits tell 1,000 entries apart, and 128 characters is the most that
+/// the grammar allows (revocation.md, "The revocation entry object").
+const ID_MIN: usize = 3;
+const ID_MAX: usize = 128;
+
+/// The bytes that the listings in `change` add to the size of a description, as the floor counts them: the text from the
+/// first listing to the sentences of the dropped roles, which the size leaves out, with the LF that ends it.
+fn listings_size(change: &str) -> usize {
+    let listings = &change[change.find(LISTING).expect("a listing")..];
+    listings.find(ROLES).unwrap_or(listings.len() + 1)
+}
+
+/// [`listings_size`] of the description of `records`, which are described alone, in a request small enough to be
+/// described in full.
+fn listing_size(case: &Case, records: &[Vec<u8>]) -> usize {
+    let mut chunks = case.take(&[POLICY_PAIR, DB1, WEB1]);
+    chunks.extend_from_slice(records);
+    listings_size(&change(&described(case, &framed(&chunks))))
+}
+
+/// A record of ID entries that only `tablet` signed and no grants document acts on, 1 entry of each width of `widths`.
+fn id_record(case: &Case, widths: &[usize]) -> Vec<Vec<u8>> {
+    let nobody = Signer::new(9).line();
+    let mut add = Vec::new();
+    for (at, width) in widths.iter().copied().enumerate() {
+        add.push(format!(r#"{{"ca":"{nobody}","id":"{at:0>width$}"}}"#));
+    }
+    case.dropped_entry(1_690_000_099, &add)
+}
+
+/// The widths of the ID entries of a record whose listing is `size` bytes, when a listing is `fixed` bytes and each entry
+/// is `entry` bytes at [`ID_MIN`] and 1 byte more for each character more, or `None` when no widths make that size.
+fn id_widths(size: usize, fixed: usize, entry: usize) -> Option<Vec<usize>> {
+    let room = size.checked_sub(fixed).filter(|room| *room > 0)?;
+    let count = room.div_ceil(entry + ID_MAX - ID_MIN);
+    let extra = room.checked_sub(count * entry)?;
+    let spread = |at: usize| ID_MIN + extra / count + usize::from(at < extra % count);
+    Some((0..count).map(spread).collect())
+}
+
+/// Owner records that only `tablet` signed, whose entries never acted, and whose listings add up to exactly `bytes` of
+/// the size of a description: as many records of [`SIZED_ENTRIES`] serials as fit, and 1 record of ID entries that makes
+/// up the rest to the byte. The sizes of the parts are read from small descriptions of the same texts.
+fn never_acted_records(case: &Case, bytes: usize) -> Vec<Vec<u8>> {
+    let nobody = Signer::new(9).line();
+    let add: Vec<String> = (1..=SIZED_ENTRIES)
+        .map(|serial| serial_entry(&nobody, serial, None))
+        .collect();
+    let whole = listing_size(case, &case.dropped_entry(1_690_000_100, &add));
+    let one = listing_size(case, &id_record(case, &[ID_MIN]));
+    let two = listing_size(case, &id_record(case, &[ID_MIN, ID_MIN]));
+    let (entry, fixed) = (two - one, 2 * one - two);
+    let mut records = bytes / whole;
+    let widths = loop {
+        if let Some(widths) = id_widths(bytes - records * whole, fixed, entry) {
+            break widths;
+        }
+        records -= 1;
+    };
+    let mut chunks = id_record(case, &widths);
+    for at in 0..u64::try_from(records).expect("a count") {
+        chunks.extend(case.dropped_entry(1_690_000_100 + at, &add));
+    }
+    chunks
+}
+
+/// The count of what the pairs keep is no part of the size of a description (revocation.md, the paragraph that begins
+/// "A description by the paragraph"), so listings 20 bytes short of the floor are described in full, though the line of
+/// the count is longer than that.
+#[test]
+fn the_count_of_what_the_pairs_keep_stays_out_of_the_size_that_the_floor_judges() {
+    let case = Case::load();
+    let size = FLOOR - 20;
+    let mut chunks = case.take(&[POLICY_PAIR, DB1, WEB1]);
+    chunks.extend(never_acted_records(&case, size));
+    let decoded = described(&case, &framed(&chunks));
+    assert_eq!(listings_size(&change(&decoded)), size);
+    let headlines = headlines(&decoded);
+    let count = headlines.iter().find(|line| line.starts_with(KEEPS));
+    let counted = floor_bytes(count.map(String::as_str));
+    assert!(counted > 20, "{headlines:?}");
+}
+
+/// The line that joins the lines of room records counts in the size, because the full description says it beside the
+/// listings, which say the same lines again. Listings half a line short of the floor are shortened for it.
+#[test]
+fn the_line_of_room_lines_counts_in_the_size_that_the_floor_judges() {
+    let case = Case::load();
+    let room = case.retires_of_target("agent", AGENT, &["tenant"]);
+    let mut chunks = case.take(&[POLICY_PAIR, DB1, WEB1]);
+    chunks.extend_from_slice(&room);
+    let small = headlines(&described(&case, &framed(&chunks)));
+    let line = small.iter().find(|line| line.contains(" loses "));
+    let line = floor_bytes(line.map(String::as_str));
+    let size = FLOOR - line / 2 - listing_size(&case, &room);
+    chunks.extend(never_acted_records(&case, size));
+    let decoded = described(&case, &framed(&chunks));
+    let headlines = headlines(&decoded);
+    let short = headlines.iter().any(|line| line.contains(NOT_LISTED));
+    assert!(short, "{headlines:?}");
+    assert!(!change(&decoded).contains("An entry revokes"));
+}
+
 /// The count after the headlines holds what the pairs keep and what they leave out of the listed records' entries and
 /// retires, by the dropped key that signed them, and it counts an item with a headline as lapsing, so that it never says
 /// less than the headlines: the server pair of the second case keeps its entry on 1 server, and the entry still regains
@@ -1308,11 +1531,14 @@ impl Case {
 
     /// The chunks of a record pair of `scope` whose first field is `field`, in the order that the canonical form has.
     fn owner_pair(&self, scope: &str, field: &str) -> Vec<Vec<u8>> {
-        let (tenant, _) = self.tenant_and_routine_ca();
-        let record = format!(
-            r#"{{{field},"role":"owner","scope":"{scope}","tenant":"{tenant}","ts":{NOW}}}"#
-        );
+        let record = self.owner_record(scope, field);
         vec![preimage(OWNER, record.as_bytes()), record.into_bytes()]
+    }
+
+    /// The owner record of `scope` whose first field is `field`, in the order that the canonical form has.
+    fn owner_record(&self, scope: &str, field: &str) -> String {
+        let (tenant, _) = self.tenant_and_routine_ca();
+        format!(r#"{{{field},"role":"owner","scope":"{scope}","tenant":"{tenant}","ts":{NOW}}}"#)
     }
 }
 

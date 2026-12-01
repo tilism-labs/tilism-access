@@ -66,7 +66,7 @@ func hostAddOf(c *Call) publish.HostAdd {
 		}
 		return ""
 	}
-	return publish.HostAdd{Name: c.Args[0], Target: one("target"), Fingerprint: one("fingerprint"), Release: one("release"),
+	return publish.HostAdd{Name: c.Args[0], Target: one("target"), Fingerprint: one("fingerprint"), Release: one("release"), Service: one("service"),
 		ProbeConfig: enrol.ProbeConfig{Environ: os.Environ()}}
 }
 

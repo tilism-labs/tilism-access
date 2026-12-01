@@ -335,7 +335,7 @@ The rules, each of which holds for version 1:
 2. Every key is always present, and `waiting_for` is `[]` when nothing is waited for. `key` is the key that the state holds under LABEL, as the key step's document spells it: `pub` is the key line in its 1 spelling, and `storage` is `sk` in the security key form and what the helper declared in the exec form, `software`, `sk` or `se`. The kind that the policy gets is `storage` in both forms. At `pending-change`, `key`, `replaces`, `old_key` and `change_id` are null and `published` is false, because the run reads no file and no key of the state then. `change_id` is the `change_id` of the staged change that carries `key`, kind `key-add` or, in a move, `key-move` (the section of `publish --json`), which is `k-` and the first 32 lower-case hexadecimal digits of the SHA-256 of the key's wire bytes, and which `publish --json --change` takes. It is the same on every rerun while the key is staged, and null when the run staged nothing: at `pending-change`, for a key that the state holds before the account's first publish, which stages nothing because the first policy carries every key that the state holds, and once a published policy holds the key, `published` true. It is from the build of `tilism publish --json` (#1188), or of these forms when that comes first (rule 8).
 3. `replaces` is always null, because v0.2 takes no `--replace`, and it stays in the document so that a reader that decodes its exact keys reads every document of both forms. `old_key` is where this document records a move, and `replaces` never does. `old_key` is OLD, the label of the admin key that this device signed with before the move, while the state records LABEL as taking over this device's signing from OLD and the head that this device verified last holds OLD as an admin key, and null otherwise, which is the security key form, a plain add of the exec form, the `pending-change` wait and a run once a verified head lacks OLD, as after `tilism key remove OLD` lands. `published` is false while the key waits for a publish, and true once a published policy holds it, as in `key list --json`. `label`, `replaces` and `old_key` are account names (spec/policydoc.md, "Grammars"), so each is a plain JSON string. `waiting_for` holds at most 1 value, `pending-change`, which is a signed change that waits, for the coordination service or for more of the head's admin keys, so the run added nothing, and a reader treats a value that it doesn't know as still waiting.
 4. Exit 0 prints the document of a key that the state holds, and exit 3 prints the document of `pending-change`. Exit 75 prints nothing on stdout and the lock's `tilism:` line on stderr, and means that another tilism command holds the lock and that nothing was done, so the app tries again. Exit 2 is a flag that breaks its rule, `--replace` in either form included. Any other exit prints nothing on stdout and 1 `tilism:` line on stderr, and nothing was saved. A move at a head whose `admin_threshold` is above 1 is such an exit 1, which the app avoids by reading `admin_threshold` from `key list --json`. Beside the document of exit 0, stderr can hold the notice of `tilism key remove OLD` (the move, above), and the app reads `old_key`, and `hosts` of `key remove --json`, and never that line.
-5. A rerun whose LABEL the state holds with the line of `--pub`, and with the same handle in the security key form, prints the document from the state, runs no helper, asks nothing and writes nothing. The wait while a signed change waits comes first, so a rerun then is exit 3 at `pending-change` too, and the app has the owner finish or cancel that change before it runs the form again. While `status --json`'s `removing` is set (its rule 15), the change is a removal's, and the app has the owner finish the removal, which `removing` offers, and never cancel the pair, because a cancel doesn't end a removal (`key revoke --json`, rule 5). Once the move publish has landed, a rerun prints the document with `published` true and `old_key` OLD, and with `old_key` null once a verified head lacks OLD. A LABEL that the state holds with another key, handle or signer is refused.
+5. A rerun whose LABEL the state holds with the line of `--pub`, and with the same handle in the security key form, prints the document from the state, runs no helper, asks nothing and writes nothing. The wait while a signed change waits comes first, so a rerun then is exit 3 at `pending-change` too, and the app has the owner finish or cancel that change before it runs the form again. While `status --json`'s `removing` is set (its rule 15), the change may be the removal's kept pair or, once that pair has landed, another change, which the app can't tell apart, so it has the owner finish the removal first, which `removing` offers, and never cancel then, because a cancel of the removal's pair doesn't end a removal (`key revoke --json`, rule 5), and the removal's run reaches the way on of another change's pair itself (that section, step 5 and `kept-change`). Once the move publish has landed, a rerun prints the document with `published` true and `old_key` OLD, and with `old_key` null once a verified head lacks OLD. A LABEL that the state holds with another key, handle or signer is refused.
 6. It never holds a passphrase, a private key, a token or the handle. `pub` is the public line of the key.
 7. The examples in this section are real output, because a test of the CLI compares each to what `key add --json` prints, from the build of these forms on (#421, #1128).
 8. `old_key` and `change_id` are in version 1, and `replaces` keeps its key and its type, which holds because no build prints this document before the build of these forms (#421, #1128), so no reader has read a document without `old_key` or with `replaces` set. That build prints `change_id` by rule 2 whether or not `tilism publish --json` (#1188) is built yet, because rule 2 needs nothing but the state.
@@ -493,7 +493,12 @@ records, so that it stays the same across reruns while the change is staged, and
   `k-` and the same digits of the read key's wire bytes.
 - `key-remove` is a key that `tilism key revoke` marked for the next publish to leave out, an admin key or a read key,
   with the read keys that leave with an admin key. Its `change_id` is `d-` and the same digits of the marked key's wire
-  bytes.
+  bytes. From the build of `key revoke --json` (P4g) that form marks no key. The terminal's `tilism key revoke`
+  (internal/client/publish/keyrevoke.go) marks until P5a builds it on the same kept pair, and `init --recover`'s drops
+  are not a removal and keep their own marks. A removal's kept pair carries as
+  `key-remove` each admin key of the head that the pair names as `previous` that its policy lacks, and each read key
+  that it lacks whose `device` is no such admin key's label, in that head's order and with the same `change_id` (that
+  section, step 5).
 - `threshold` is the admin threshold that `tilism key require N` saved, while it is not the head's. Its `change_id` is `t-`
   and N in decimal.
 - `policy-edit` is a policy that the run would send, compiled from policy.yaml or kept by an earlier run, that differs from
@@ -602,9 +607,22 @@ The run goes in these steps, and a step that refuses ends the run with nothing o
    too. Nothing new is signed. At exit 0 `changes` lists what the pair carried. Every other staged change, the
    seal key and the named change included, stays staged for the next run, and the run then ends at exit 3 with
    `waiting_for` `["other-changes"]`, `policy` the one that the pair published and those changes in `changes`. A kept
-   pair is held to the head-moved test of step 6 first. A kept change that needs more of the head's admin keys, or that
-   another admin key signed, sends nothing, and the run ends at exit 3 with `waiting_for` `["co-signers"]`, which is the
-   exit 4 of `tilism publish`.
+   pair is held to the head-moved test of step 6 first. From the build of `key revoke --json` (P4g), a removal's pair,
+   which is the kept pair whose policy is the recorded policy of the state's removal record (that section, step 5),
+   carries its own `key-remove` changes and, when the drops drop more than admin keys and read keys, its own
+   `policy-edit`, and nothing else. It was built from the head that it names as `previous` and not from what is
+   staged, so no staged change rides in it, and a change staged beside it, such as a key that `key add` staged before
+   the owner's yes, stays staged and ends a Force publish that sends the pair at `other-changes` as above, unlike the
+   other kept pairs, which carry what the state stages (internal/client/publish/appform.go, `keptChanges`). The pair
+   is held to those recorded bytes by their hash and to `chained` (internal/client/publish/later.go), in place of the
+   staged changes and of `checkSavedNext`'s other checks, `caMoveOf`, `CheckCurrent` and the host delegations of
+   hosts.json. It is held so because the drops that made it drop what no staged change names, such as the routine CA,
+   and because a delegation that names a host has 1 key, so the drops keep it as the head holds it or drop it and move
+   no host onto another key. A removal stages no marks, so a write of this form that removes that pair, at a moved head
+   or a final refusal (step 6), removes the pending file alone, and `status --json`'s `removing` stays set, so the app
+   finishes the removal there. A kept change that needs more of the head's admin keys, or that another admin key signed,
+   sends nothing, and the run ends at exit 3 with `waiting_for` `["co-signers"]`, which is the exit 4 of `tilism
+   publish`.
 5. Otherwise it compiles policy.yaml with the staged changes, over the head above version 1, and the helper's 1 approval
    signs the policy, its key list and the servers' grants documents. A run that publishes `seal-key`, whether a move's
    run makes it or a Force publish does, builds the policy from the verified head with only that `seal_key`
@@ -721,7 +739,7 @@ The rules, each of which holds for version 1:
 
 1. `v` is 1, any change to a key, a type or a meaning of version 1 is version 2, and a reader refuses a `v` that it doesn't know.
 2. Every key is always present, and every list is `[]` when empty. `policy` is the version and hash of the policy that the run published, the last one that the coordinator holds in a move's run, or that it recorded as the head from a pair that an earlier run kept (step 2), or from the coordination service's version 1 (step 2), with the hash spelled as in `status --json`, and null when it published none, which is every exit 3 but an exit 3 after a `key-move` or a `seal-key` that the run published (step 3) or after a kept pair that it sent (step 4), and a run that found nothing staged.
-3. `changes` list staged changes, in this order: the staged admin keys in the order that state.json holds them, this device's read key, the marked keys in the order that they were marked, the threshold, `policy-edit` and `seal-key`. Each is `{"change_id", "kind", "label", "threshold"}`. `kind` is 1 of the 7 words above, and a reader shows a `kind` that it doesn't know as a change that it can't name. `label` is the label of the admin key, or for a read key its `device`, which is an account name (spec/policydoc.md, "Grammars") and so a plain JSON string, and null for the other kinds. `threshold` is N as a JSON integer for `threshold`, and null for the other kinds. At exit 0 `changes` are what the publish carried, which is `[]` at the first publish, in a run that found nothing staged, in a run with `--republish` and in a run that recorded a kept pair as the head (step 2), in a run that recorded the coordination service's version 1 (step 2), in a run that sent a kept pair that carried nothing staged (step 4), and `key-move` followed by `seal-key` when a move's run published its seal key (step 3). At every exit 3, `head-moved` included, they are every change still staged when the run ends, each with its `change_id`, so after a `key-move` that the run published they are the changes left, its `seal-key` included, and the app never reruns with an ID of an earlier document.
+3. `changes` list staged changes, in this order: the staged admin keys in the order that state.json holds them, this device's read key, the marked keys in the order that they were marked, or a removal's pair's `key-remove` changes in the order of the head that the pair names as `previous`, the threshold, `policy-edit` and `seal-key`. Each is `{"change_id", "kind", "label", "threshold"}`. `kind` is 1 of the 7 words above, and a reader shows a `kind` that it doesn't know as a change that it can't name. `label` is the label of the admin key, or for a read key its `device`, which is an account name (spec/policydoc.md, "Grammars") and so a plain JSON string, and null for the other kinds. `threshold` is N as a JSON integer for `threshold`, and null for the other kinds. At exit 0 `changes` are what the publish carried, which is `[]` at the first publish, in a run that found nothing staged, in a run with `--republish` and in a run that recorded a kept pair as the head (step 2), in a run that recorded the coordination service's version 1 (step 2), in a run that sent a kept pair that carried nothing staged (step 4), other than a removal's pair, whose `changes` are its own `key-remove` changes and any `policy-edit` of its own (step 4), and `key-move` followed by `seal-key` when a move's run published its seal key (step 3). At every exit 3, `head-moved` included, they are every change still staged when the run ends, each with its `change_id`, so after a `key-move` that the run published they are the changes left, its `seal-key` included, and the app never reruns with an ID of an earlier document.
 4. `change_id` is a JSON string of 1 of the spellings above, which a reader compares whole and never reads anything out of. It is the same in every document that names the change, here, in `key add --json` and in `key drop --json`, and it is what `--change` takes.
 5. `posted_to` are the servers whose grants document this run posted and the coordinator took, as stored or as one that it held already, the documents of step 2, of the move's step 6 and of its seal-key publish included. `refused` are the servers whose document the coordinator refused: a document of step 7, which the run drops as `tilism publish` drops it, and 1 `tilism:` line on stderr gives the refusal and what to do, such as `tilism host add NAME` for `REFUSAL_SCOPE`, or a held document of step 2, which stays held. Each list names a server at most once, and 1 server may be in both when the coordinator took 1 of its documents and refused another, such as its held document of step 2 and its new document of step 7, in either order. The app treats a server in both as a server of `refused`: it never waits for it to reach `current`, and shows it by its `status --json` state. Both are in the policy's order, and each is a server name, which is a host name and so a plain JSON string. The app follows each server of `posted_to` that is not in `refused` through `status --json` until its `state` is `current` or `needs-look`, the 2 states of that section's rule 4 in which the host runs the document that the head expects, the second with a look for the owner. A server of the policy in neither list got no document from this run, because a call failed, the run stopped posting before it, or this device could not follow its chain, which a `tilism:` line on stderr says. `status --json` shows it as `waiting` unless a state before `waiting` in that rule holds, such as `no-report` or `stale`, and the next run of this form or of `tilism publish` sends the document that this device holds for it (step 2).
 6. `waiting_for` holds at most 1 value, and a reader treats a value that it doesn't know as still waiting. `other-changes` is the stop of step 3, or of a run with `--republish` while anything is staged, or of step 4 after the kept pair that it sent, for what is staged on the head that the pair became. With `policy` null the app answers it by having the owner drop the other changes (`key drop --json` for a staged key) or by its Force publish, and with `policy` set, which is after a `key-move` or a `seal-key` that the run published or after a kept pair that it sent, by its Force publish again for the rest. `head-moved` is the stop of step 6, or of a move or its seal key in step 3, which the app answers by running the form again, with `--change` and a `change_id` of this document's `changes`, which are what is staged now (rule 3), or with no `--change`, and never with an ID that only an earlier document named. `co-signers` is a signed change that is kept and waits for more of the head's admin keys, or that another admin key signed (steps 4 and 5), which the app shows, and reruns when the owner asks, and the rerun then sends the pair if it is complete (step 4). `pending-change` in `key add --json` is that form's refusal to stage while any signed change waits, this one included.
@@ -855,18 +873,145 @@ The run goes in these steps.
    one or a `--keep` with no LABEL, are exit 2.
 2. Under the owner lock it follows the head, as `tilism publish` does, with read tokens that this device's read key
    signs, and takes what any run of any command takes then. A head that lacks this device's admin key is the `new-key`
-   stop. A head whose `admin_threshold` is above 1 is the `threshold` stop, because this form has no wait for more
-   admin keys. The terminal's form keeps such a change for them, as `publish --json`'s `co-signers` wait does, so that
-   stop's way on is the terminal's `tilism key revoke LABEL` on the Mac. While the state holds no removal's record
-   (rule 5), a pair of an earlier change that `publish --json`'s step 4 can't send, because it waits for more of the
-   head's admin keys or another admin key signed it (`co-signers`), or because the service refused it for good
-   (`status --json`'s `kept_change` with `refused` `"final"`), is the `kept-change` stop (rule 6), before the run
-   builds or signs anything, so the removal never waits on a pair that it can't send.
-
-After step 2, the run's phases, its reruns and what it posts and uploads follow the removal phase table of D2 in
-the recovery design, which the build of this form (P4g) builds. Their contract text
-follows in a later change to this file, before P4g's build merges. The rules below say what the document shows at each
-end and what the app does there.
+   stop. While the state holds no removal's record (rule 5), a pair of an earlier change that `publish --json`'s step 4
+   can't send, because it waits for more of the head's admin keys or another admin key signed it (`co-signers`), or
+   because the service refused it for good (`status --json`'s `kept_change` with `refused` `"final"`), is the
+   `kept-change` stop (rule 6), before the run builds or signs anything, so the removal never waits on a pair that it
+   can't send.
+3. It reads the removal's phase from the removal's record (rule 5), the choice that the state records with the drops
+   and the verified chain, and stores no phase, because only the chain says what the coordinator took. The removal
+   stages no marks (step 5), so nothing else in the state can disagree with the record. The choice is LABEL, the lost
+   key, the `--keep` labels and the `--drop-carry` choice, and the lost key is the fingerprint of LABEL's admin key in
+   the head that the choice's first drops were built on, which a later head may lack. While the record is held, the run
+   judges no choice: a run with no LABEL, or with the record's LABEL, goes on with the record's LABEL and `--keep`
+   labels, whatever `--keep` and `--confirm-drops` it gives, a run with another LABEL is the `removal-held` stop (rule
+   6), and a `--drop-carry` changes nothing, the let-go phase's build included, which reads the record's choice, and 1
+   `tilism:` line on stderr says so, because the helper has signed the drops already, as `init --recover --json` does
+   beside a recovery record that holds signed drops (its step 8). Where D2's removal phase table differs from these
+   steps and the rules below, they hold: the table stages marks and reads the phases from them, has no let-go or chosen
+   phase and no rerun after exit 0, and its done row prints the done document, where rule 7 has that rerun end at
+   `choice-stale`. A head whose `admin_threshold` is above 1 is the `threshold` stop in the let-go, chosen and none
+   phases, after the let-go phase's writes and before any wait or build, because this form has no wait for more admin
+   keys. The landed and signed phases never meet it, because they sign nothing new, so a held record never stops there.
+   The terminal's form keeps such a change for more admin keys, as `publish --json`'s `co-signers` wait does, so that
+   stop's way on is the terminal's `tilism key revoke LABEL` on the Mac. The phases are these, and each run takes the
+   step of the first one that holds.
+   1. Landed: the record is held, and the verified chain holds the recorded policy, by its hash, at any version. The
+      run takes step 7.
+   2. Signed: the record is held, the chain lacks the recorded policy, the verified head is the head that the drops
+      were built on, which the recorded pair names as `previous`, and the policy's `expires` has not passed on this
+      device's clock. The run takes step 5's resend and then step 6.
+   3. Let go: the record is held, and neither phase 1 nor phase 2 holds, so the pair can never land, as after a publish
+      of this device that met a moved head, or another device's publish. The run reads the record's `--drop-carry`
+      choice, drops any pair of the removal, and then in 1 write drops the record and the drops' documents and keeps the
+      choice, so a stop between the 2 writes is this phase again. It then takes step 4 for the choice with that
+      `--drop-carry` choice, and ends at `drops` for a new yes or at a stop of step 4.
+   4. Chosen: no record is held, and the state records a choice. A run with no LABEL goes on with the choice's LABEL and
+      `--keep` labels. A run with another LABEL, or with the choice's LABEL and other `--keep` labels, holds them to
+      phase 5's test and builds new drops for them in place of the choice's (step 4), because nothing is signed. A run
+      that gives the choice's LABEL, with any `--keep` and with neither `--confirm-drops` nor `--drop-carry`, while the
+      head holds LABEL under another admin key than the choice's lost key and the state holds the choice's drops, which
+      then list that device, is the removal of the device that rejoined under LABEL (step 4): it clears the choice with
+      its drops and goes on in the none phase, so the lost key is the rejoined key and the build carries that key's
+      records and not the old lost key's. The owner's decline of drops that list the rejoined device runs nothing (rule
+      4), so it is this run that leaves no choice that names the old lost key. The owner's yes and the `carry` stop's
+      way on give 1 of those 2 flags, so they go on with the choice. A run cut before the choice's drops are written, as
+      a let-go run cut after its write (phase 3), holds no drops, so its rerun with the same flags takes step 4 for the
+      choice and lists the rejoined device again (rule 7). A run with `--confirm-drops` takes step 5, and any other run
+      takes step 4 for the choice.
+   5. None: no record and no choice. A run with no LABEL ends at the `lost-device` wait, and a LABEL or `--keep` that
+      rule 3 doesn't allow is the `choice-stale` stop. Otherwise the run takes step 4 with the fingerprint of LABEL's
+      admin key in the head as the lost key. A rerun after exit 0, `head-moved` or `refused` is in this phase.
+4. It builds the drops of rule 4 on the verified head with the choice's lost key, whether or not that head still holds
+   it, so a build after another device's publish dropped that key still drops what the head keeps of the lost device,
+   such as a read key whose `device` is LABEL, and the rest that the clause drops. A `--keep` label of a recorded choice
+   that is no longer a candidate whose `keep` is true is left out of the build, because `init --recover --json`'s rule
+   11 judges a recorded choice once, and `drops.devices` lists that device while the head holds its keys. A head that
+   holds LABEL under another admin key than the lost key holds a device that rejoined under LABEL, and the build drops
+   it with the rest, its read keys included, because the clause keeps a device only by the owner's keep and offers no
+   label whose head keys are not the keys of the version that first listed it, which here listed the lost key
+   (spec/signer.md, step 2 of "What is kept"). `drops.devices` lists it, so the owner reads that before the yes, as rule
+   4 says, and the build still drops every key of another role that the clause drops and carries the lost key's records
+   by its fingerprint. Such a build comes only from the let-go phase, or from a run in the chosen phase with no LABEL,
+   with `--confirm-drops` or `--drop-carry`, or with no drops held, because a run with LABEL there that holds the
+   choice's drops removes the rejoined device instead (step 3, phase 4). A build for a recorded choice is the
+   `choice-stale` stop, which clears the choice, only for drops that would change no key or setting of the head and
+   would carry and re-sign nothing, because the head holds nothing that the removal drops, so the `status --json` that
+   the app reads at that stop lacks LABEL in `devices` with `removing` null, which rule 7 reads as landed. A carry past
+   its caps is the `carry` stop of rule 6, and a recorded choice stays, so the rerun with `--drop-carry` builds from it.
+   Otherwise the run records the drops in the state with the choice, the head that they were built on and each
+   document's bytes, in 1 write, signs nothing, and ends at the `drops` wait. `--drop-carry` builds and records the
+   drops with no carry, as step 8 of `init --recover --json` says, and the choice keeps it, so a let-go phase builds
+   with no carry too.
+5. The owner's yes is a rerun with the choice's LABEL and `--keep` and with `--confirm-drops` set to `drops`'s
+   `policy`. It sends the recorded bytes to the helper only when the verified head is the one that they were built on,
+   the recorded policy hashes to HASH and its `expires` has not passed on this device's clock, and otherwise it takes
+   step 4 again (rule 6). Before the helper is asked, and before the signed phase writes the pair, a kept pair of
+   another change comes first, because the pending file holds 1 change. One that `publish --json`'s step 4 can't send
+   is the `kept-change` stop, and one that it can send is sent as that step sends it. A call that fails then is the
+   `service` stop, and a refusal that keeps that pair is the `kept-change` stop, both before the helper is asked, so the
+   run never holds a 2nd pair. A refusal that removes that pair leaves the pending file empty on the same head, and the
+   run goes on. A send that lands, or that meets a moved head, leaves a head other than the drops' head, so the run
+   takes step 4 again, or the let-go phase while the record is held. Once the helper has signed, the run writes the
+   removal's record and the helper's signatures with the recorded drops in 1 write. Then it writes the signed pair, its
+   grants documents and the carry's owner records as the kept pair of `publish --json`'s step 4
+   (internal/client/changes, `Change`), in the pending file alone. The removal stages no marks, the lines of
+   state.json's `removing` (internal/client/keys/state.go, `State.Removing`), because a removal held in 2 files, the
+   marks and the pair, is left half dropped by every path that drops 1 of them, and a publish of the marks alone signs
+   the lost device's admin key and read key out and keeps the rest of the drops. So the kept pair is the removal's only
+   staged state, and what the marks would give comes from the pair and the record. `publish --json` lists the pair's
+   `key-remove` changes from its policy against the head that it names as `previous` (that section's `key-remove`),
+   with its own `policy-edit` and no staged change, because the pair carries none (that section, step 4). The hold
+   reads the record (below), and `key add`'s refusal reads the pending file. `tilism status` keeps no host key document
+   while the state holds the record, the test of `removing` (status rule 15), or a mark, and not the pair's test,
+   because the record outlives the pair after a moved head, a cancel or a landing. No publish leaves a key out for the
+   removal (internal/client/policy/next.go, `NextSources`), so only the pair drops the removal's keys. The paths
+   that drop the pair keep 1 rule: a write outside this form's run leaves the record, and this form's run drops the pair only where it
+   ends the record too. So `publish --json`'s moved head and final refusal (its step 6) and `tilism change cancel` leave
+   the record, and the next run is in the landed phase, the let-go phase, or the signed phase, which writes the pair
+   again from the recorded bytes with no new approval, as it does after a stop between the record's write and the
+   pair's. The let-go phase and step 7 drop the pair and then, in a later write, the record, so a stop between them is
+   the same phase again. Step 6's `head-moved` stop, where publish removes the pair, and its `refused` stop, where the
+   pair goes or stays as `publish --json`'s step 6 says (`notHeld`), clear the record and the choice. A pair that stays
+   is then one that the service refused for good, and nothing else is staged for the removal, so no part of the removal
+   can land, and step 2 meets that pair as the `kept-change` stop. A publish holds the removal's pair, the kept pair
+   whose policy is the record's policy by its hash, to those recorded bytes in place of the staged changes (`publish
+   --json`, step 4), so every publish of this device, `tilism publish` and the Mac's Force publish included, sends the
+   whole removal first with no new approval, a removal that drops the routine CA or a read key with no admin key
+   included. While that pair is kept, `key add` refuses as it refuses beside any kept pair
+   (internal/client/keys/commands.go, `lockedKeyChange`), and `key add --json` ends at its `pending-change` wait, whose
+   way on here is to finish the removal, which `status --json`'s `removing` offers. A no is the app not running the
+   command again. The owner's no at the helper's approval is the `declined` stop, and the recorded drops stay for the
+   next yes.
+6. It sends the pair as `publish --json`'s step 4 sends a kept pair, with its grants documents and the carry's owner
+   records, and follows the chain after the answer as that form's step 6 does. A verified chain that holds the recorded
+   policy, by its hash at any version, as phase 1 reads it, goes on at step 7 whatever head is above that policy, so a
+   send whose answer was lost and that another device's publish then followed is landed and never let go. The hold of
+   `publish --json`'s step 4 checks only the hash and `chained`, whose tests phase 2 has passed, so the 1 local
+   refusal left is a policy whose `expires` passes during the run, which is the `other` stop, and its rerun is in the
+   let-go phase. On the head that the drops were built on, with a chain that lacks the recorded policy, a call that
+   fails is the `service` stop and a refusal that is not final is the `other` stop, which both keep the pair and the
+   record, so the rerun is in the signed phase and sends the pair again. A definite refusal there is the `refused`
+   stop: nothing landed and the keys that the drops drop still sign on the account, so the run clears the choice and
+   the record, and the pair goes or stays as `publish --json`'s step 6 says (`notHeld`). A pair that stays, for a
+   helper that keeps a baseline, is then the `kept-change` stop of step 2 at the rerun, with `status --json`'s rule 11
+   way out at `"final"`. Any other head is a moved head. One that still holds the lost key ends at the `head-moved`
+   wait: publish removes the pair, and the run clears the choice and the record, so the rerun with the same LABEL and
+   `--keep` is in the none phase and builds on the new head. A moved head that lacks the lost key is the let-go phase in
+   this run, because a rerun by LABEL could no longer name the lost key.
+7. In the landed phase, and once step 6's send lands, the run takes what any run takes after it follows, which sends
+   the grants documents that the coordinator never took (`publish --json`, step 2), then posts the carry's owner records
+   with the bytes that the helper signed, and then uploads each host key document that the drops re-sign. It builds and
+   signs nothing new. The state keeps each of those records and documents with the recorded drops until the
+   coordinator stores it, holds it already or refuses it, so a run that stops among them, at a `service` stop or at the
+   call's 300 seconds, leaves the rest to its rerun, which is in this phase and sends them again with the same bytes, as
+   spec/revocation.md's step 7 of "What the owner's tool does" posts a record again. A record that the coordinator
+   refuses here is let go with 1 `tilism:` line that names it, because the publish that it rode in has landed. The
+   coordinator's refusal of a host key copy as not newer leaves its server out, as spec/hostreport.md's rule 14 of "The
+   rules of the host key document" says, and `revouch_refused` names it (rule 5). Once the state keeps nothing to send,
+   the run drops any pair of the removal, and then, in 1 write, the choice, the recorded drops and the record, with the
+   dismissal of rule 5, and exits 0 with the document. The agents pair, the drops' tail cut (D2), comes with a later
+   change to this form.
 
 The document of a run with no LABEL on the device `phone`, whose head holds the admin keys `phone`, `mac` and `ipad`, each
 with a read key, and 2 recovery keys:
@@ -1027,8 +1172,8 @@ The rules, each of which holds for version 1:
    the ticked ones in `--keep`. LABEL is the choice, so from P5c's build (rule 4) a run with LABEL and no `--keep`
    keeps no other device, and this form needs no `--keep-none`.
 4. `drops` is the object of `init --recover --json`'s rules 5, 13 and 14, less `posted`. The drops drop every key of
-   the head that the clause "What is kept" of spec/signer.md's "`sign-recovery-publish`" does not keep, with LABEL's
-   admin key as the lost key: the keys of the base less any later version's drop of them, this device's admin key and
+   the head that the clause "What is kept" of spec/signer.md's "`sign-recovery-publish`" does not keep, with the
+   choice's lost key (step 3): the keys of the base less any later version's drop of them, this device's admin key and
    read key, and the admin key and read key of each device that `--keep` names, and the clause's step 1 decides the
    base as `init --recover --json`'s rule 11 says, `chain_reached` included. A role that the drops empty takes with it
    every setting and line that is not valid without it. The drops carry the lost keys' records by
@@ -1050,7 +1195,14 @@ The rules, each of which holds for version 1:
    Until the build of the keep choice (P4j), `--keep` is exit 2. Until the build of the "What is kept" rule (P5c), the
    drops are those of `init --recover --json`'s step 8 before that build, with LABEL as the 1 lost device, so every
    other candidate stays, whatever `--keep` says, and P4j is built with P5c or before it. An untick changes nothing
-   until P5c, so the apps show the keep list from P5c's build on and pass no `--keep` before it.
+   until P5c, so the apps show the keep list from P5c's build on and pass no `--keep` before it. In this form the
+   device that `init --recover --json`'s rule 13 calls marked lost is the choice's lost key and not LABEL, so
+   `drops.devices` lists every admin key that the drops drop other than the lost key, and an entry whose `label` is
+   LABEL is a device that rejoined under LABEL after the lost one (step 4), and `keys` names its admin key under that
+   label with its own fingerprint. The app says "Another device named LABEL was added after the lost one, and it is
+   removed too." beside the drops' lines, with LABEL as the label, so the owner never reads that entry as the lost
+   device. Cancel is the owner's decline, which runs nothing, and the next removal under LABEL removes the rejoined
+   device with its own records (step 3, phase 4).
 5. `posted_to` and `refused` are as in `publish --json` (its rule 5), for the removal's publish, and `[]` before it.
    `revouch_refused` are the servers whose re-signed host key document the coordinator refused as not newer, which
    leaves the server out as spec/hostreport.md's rule 14 of "The rules of the host key document" says, in the order
@@ -1060,56 +1212,66 @@ The rules, each of which holds for version 1:
    that write records the dismissal of the `devices` item of LABEL, as `tilism restore dismiss devices LABEL` records
    one, because the chain doesn't say which device the owner lost. So the app shows the done screen's "Set up N
    things again…" from it and then follows `status --json`. `started` is true while this device's state holds the
-   removal's record, which is LABEL, the fingerprint of LABEL's admin key in the head that the drops were built on,
-   the `--keep` labels and the drops' `--drop-carry` choice, and which the run writes once the helper has signed the
-   pair and before it sends the publish, so from D2's signed phase on, and false otherwise. So it is false at exit 0,
-   at `head-moved`, `lost-held` and `refused`, and at the `drops` wait after the run lets the pair go, which clear it
-   (D2). While it is true, the app says beside the words of every stop and wait that removing the lost device has
-   started and can't be stopped, because a `change cancel` of the removal's pair doesn't end it.
+   removal's record, which is LABEL, the choice's lost key (step 3), the `--keep` labels and the drops' `--drop-carry`
+   choice, and which the run writes once the helper has signed the pair and before it sends the publish, so from D2's
+   signed phase on, and false otherwise. So it is false at exit 0, at `head-moved` and `refused`, and at the `drops`
+   wait or the stop after the run lets the pair go, which clear it (step 3). While it is true, the app says beside the
+   words of every stop and wait that removing the lost device has started and can't be stopped, because a `change
+   cancel` of the removal's pair doesn't end it. The run holds the signed pair, its grants documents and the carry's
+   owner records as the kept pair of `publish --json`'s step 4 (step 5), so a Force publish or a `tilism publish`
+   while the removal is held sends the whole removal first with no new approval. Its exit 0 `changes` then list the
+   pair's `key-remove` changes, which come from its policy against the head that the pair names as `previous` (step
+   5), and `policy-edit` when the drops drop more than admin keys and read keys, and nothing else. A change staged
+   beside the pair stays staged, so that publish ends at `other-changes` with it (`publish --json`, step 4). The app
+   reads `removing` after it and finishes the removal, which uploads what the publish doesn't send.
 6. `waiting_for` holds at most 1 value, `lost-device`, `drops` or `head-moved`, and a reader treats a value that it
    doesn't know as still waiting. At `drops` the app shows the drops (rule 4), and the owner's yes is a rerun with the
-   same LABEL and `--keep` and with `--confirm-drops` set to `drops`'s `policy`. A yes whose head is no longer the one
-   that the drops were built on, whose LABEL or `--keep` differ, whose HASH is not the recorded policy's or whose
-   policy's `expires` has passed on this device's clock ends at `drops` again with new drops, so that no yes signs
-   bytes other than those that the owner saw, and the app shows them again. A no is the app not running the command
-   again. `head-moved` is a head that moved before the coordinator took the pair, so that the pair can never land, as
-   in `publish --json` (its step 6). Nothing landed, the run cleared the removal, and the rerun with the same LABEL and
-   `--keep` builds new drops on the new head and ends at `drops`, so the owner reads them again. A moved head, a
-   refusal and `lost-held` clear the record with its `--drop-carry` choice, so their rerun carries nothing only with
-   `--drop-carry` again. `stop` is 1 id on exit 1 and null at every other end. At `declined`, the owner's no at the
-   helper's approval, the recorded drops stay for the next yes. At `refused`, a definite refusal on a head that did
-   not move, nothing landed and the keys that the drops drop still sign on the account, so the run cleared the
-   removal, and the app's way on is the removal again from its first question. This form's stops are
-   `service`, `refused`, `declined`, `new-key`, `threshold`, `carry`, `choice-stale`, `lost-held`, `removal-held`,
-   `kept-change` and `other`, and a reader shows any other id as `init --recover --json`'s rule 12 says. Each but
-   `lost-held`, `removal-held` and `kept-change` is an id of that rule, with the same words, which name this app's own
-   device where they name the Mac. At `threshold`, `threshold` is the head's `admin_threshold`, and the app says
-   "This account needs N approvals for every change, so a device can't be removed here.", with the way on of step 2.
-   This form's own words are these.
-   1. `lost-held`: the head still holds the lost key after the publish (D2). "Your lost device isn't removed
-      yet. Try again, and review the change again.", and the way on is the rerun with the same flags, which ends at
-      `drops` with new drops.
-   2. `removal-held`: the state holds the record of a removal of another LABEL than this run's (D2). "Removing
-      another device has started on this device and isn't finished. Finish it first.", and the way on is to finish the
-      held removal: the app reruns this form with the LABEL and `--keep` labels that `status --json`'s `removing`
-      names (its rule 15), in place of the ones that stopped.
-   3. `kept-change`: this device keeps a signed pair of an earlier change that no publish can send (step 2). "An
-      earlier change is waiting. Cancel it first.", and the way on is `tilism change cancel ID` (its section) with the
-      `kept_change.id` of `status --json`, and then this form again. When that `kept_change`'s `refused` is
-      `"final"`, the app says in place of these words and this way on what status's rule 11 says at `"final"`, so
-      the way out is another device or recovery onto a new device key, because the pair that stays kept then is one
-      whose helper keeps a baseline or that another key signed too, and a rerun after its cancel can be refused again.
+   same LABEL and `--keep` and with `--confirm-drops` set to `drops`'s `policy`. While the state holds no removal's
+   record, a yes whose head is no longer the one that the drops were built on, whose LABEL or `--keep` differ, whose
+   HASH is not the recorded policy's or whose policy's `expires` has passed on this device's clock ends at `drops` again
+   with new drops, so that no yes signs bytes other than those that the owner saw, and the app shows them again. While
+   it holds one, a rerun asks no new approval and goes on with or without `--confirm-drops` or `--drop-carry` (step 3),
+   so the finish that `removing` offers passes neither, never asks the helper for the held pair and never ends at
+   `declined`, and it ends at `drops` only once the let-go phase has cleared the record. A no is the app not running the
+   command again. `head-moved` is a head that moved before the coordinator took the pair and that still holds the lost
+   key, so that the pair can never land, as in `publish --json` (its step 6). Nothing landed, the run cleared the
+   removal, and the rerun with the same LABEL and `--keep` builds new drops on the new head and ends at `drops`, so the
+   owner reads them again. This form's `head-moved` and `refused` clear the record and the choice with its
+   `--drop-carry` choice, so their rerun carries nothing only with `--drop-carry` again, and the let-go phase keeps the
+   choice (step 3). `stop` is 1 id on exit 1 and null at every other end. At `declined`, the owner's no at the helper's
+   approval, the recorded drops stay for the next yes. At `refused`, a definite refusal on a head that did not move,
+   nothing landed and the keys that the drops drop still sign on the account, so the run cleared the removal, and the
+   app's way on is the removal again from its first question. While `status --json`'s `kept_change` is set then, which a
+   helper that keeps a baseline leaves (step 6), the rerun meets the `kept-change` stop at step 2, so the app's way on
+   is that stop's words at `"final"` in place of the removal again. This form's stops are `service`, `refused`,
+   `declined`, `new-key`, `threshold`, `carry`, `choice-stale`, `removal-held`, `kept-change` and `other`, and a reader
+   shows any other id as `init --recover --json`'s rule 12 says. Each but `removal-held` and `kept-change` is an id of
+   that rule, with the same words, which name this app's own device where they name the Mac. At `threshold`, `threshold`
+   is the head's `admin_threshold`, and the app says "This account needs N approvals for every change, so a device can't
+   be removed here.", with the way on of step 3. This form's own words are these. 1. `removal-held`: the state holds the
+   record of a removal of another LABEL than this run's (D2). "Removing another device has started on this device and
+   isn't finished. Finish it first.", and the way on is to finish the held removal: the app reruns this form with the
+   LABEL and `--keep` labels that `status --json`'s `removing` names (its rule 15), in place of the ones that stopped.
+   2. `kept-change`: this device keeps a signed pair of an earlier change that no publish can send (steps 2 and 5). "An
+   earlier change is waiting. Cancel it first.", and the way on is `tilism change cancel ID` (its section) with the
+   `kept_change.id` of `status --json`, and then this form again. When that `kept_change`'s `refused` is `"final"`, the
+   app says in place of these words and this way on what status's rule 11 says at `"final"`, so the way out is another
+   device or recovery onto a new device key, because the pair that stays kept then is one whose helper keeps a baseline
+   or that another key signed too, and a rerun after its cancel can be refused again.
 7. Exit 0 is a removal whose verified chain holds its recorded policy once the run has sent all that the removal posts
    and uploads, exit 3 is a wait of rule 6, and exit 1 is a stop, and each prints the document. Exit 2 is a flag that
-   breaks its rule (step 1), or `--drop-carry` while the state holds the removal's record (rule 5), because the helper
-   has signed the pair already. Exit 75 and 77 are as for `pending --json`. Exit 2, 75 and 77 each print nothing on
-   stdout and 1 `tilism:` line on stderr. The `tilism:` line of a
-   stop stays on stderr beside the document. A rerun with the same flags goes on from where a run ended. A rerun with
-   LABEL after exit 0 is the `choice-stale` stop, because the head no longer holds LABEL and the state no longer holds
-   its drops, so at that stop the app reads `status --json` first, and a `devices` there that lacks LABEL, with
-   `removing` null, is a removal that landed, as `key remove --json`'s rule 6 sends the app to `key list --json`.
-   While the state holds the record, a rerun meets `choice-stale` only once it has let the pair go and cleared the
-   record (D2).
+   breaks its rule (step 1). A `--drop-carry` while the state holds the removal's record (rule 5) is no flag that
+   breaks its rule, because whether the record is held is a check against the state, so the run goes on as it would
+   without the flag, with a `tilism:` line on stderr (step 3). Exit 75 and 77 are as for `pending --json`. Exit 2, 75
+   and 77 each print nothing on stdout and 1 `tilism:` line on stderr. The `tilism:` line of a stop stays on stderr
+   beside the document. A rerun with the same flags goes on from where a run ended. A rerun with LABEL after exit 0 is
+   the `choice-stale` stop, because the head no longer holds LABEL and the state no longer holds its drops, so at that
+   stop the app reads `status --json` first, and a `devices` there that lacks LABEL, with `removing` null, is a removal
+   that landed, as `key remove --json`'s rule 6 sends the app to `key list --json`. While the state records a choice, a
+   run meets `choice-stale` at step 4's drops that would change nothing, where the head holds nothing that the removal
+   drops, and at phase 5's test, which phase 4 holds another LABEL or a new `--keep` to and which a rejoin's run takes
+   once it clears the choice (step 3). The app's reading holds at both, because a `devices` that lacks LABEL with
+   `removing` null is a removal that landed, this device's or another's.
 8. It never holds a passphrase, a private key or a token. `drops` holds hashes and the description's lines, and no byte
    of the policy or the records.
 9. The examples in this section are what the build of this form prints, and that build's test compares each to what
@@ -1133,6 +1295,9 @@ is null once the change is gone. It needs no network and no key, and a call from
 5. Dropping a kept version 1 works on a device that has published no head (`publish --json`, rule 8). It does not undo
    what a signer that keeps a baseline holds, which is why the start-over of `status --json` rule 11 has the helper
    forget that first publish afterwards.
+6. From the build of `key revoke --json` (P4g), dropping a removal's pair removes the pending file alone and leaves the
+   removal's record, because a removal stages nothing else, and the removal's next run writes the pair again from the
+   recorded bytes (that section, step 5). A cancel never ends a removal.
 
 ## `tilism notifications register --json` and `unregister --json`
 
@@ -1321,12 +1486,15 @@ The rules, each of which holds for version 1:
     know as `"final"`, so that a new word fails closed. The CLI stores R beside the pair when the refusal comes in, and
     drops both with the pair, so status reads it from this device's state and makes no call for it. At `refused`
     `"final"`, the app says that this device can't publish the change and that the way out is another device or recovery
-    onto a new device key. At `version` 1, a first publish with no account behind it, the way out is to start over
-    instead: `tilism change cancel I` (its section) drops the kept version 1 (`publish --json` rule 8), the app's helper
-    forgets that first publish with `forget-first-publish` and H once this document says what rule 14 asks for, and
-    setup runs again. The app reads H from `kept_change` before it cancels, since nothing on this device holds H once
-    the pair is dropped. `waiting_for` is `["republish"]` at a lapsed head (rule 12), `["follow"]` in rule 13's case 3
-    and `[]` on exit 0, and a reader treats a value that it doesn't know as still waiting.
+    onto a new device key. While `removing` is set (rule 15), the app offers to finish the removal in place of that way
+    out, as `key add --json`'s rule 5 says, because the removal's run ends at its `refused` or `kept-change` stop when
+    the final pair blocks it, and the app then gives this way out (`key revoke --json`, steps 5 and 6). At `version`
+    1, a first publish with no account behind it, the way out is to start over instead: `tilism change cancel I` (its
+    section) drops the kept version 1 (`publish --json` rule 8), the app's helper forgets that first publish with
+    `forget-first-publish` and H once this document says what rule 14 asks for, and setup runs again. The app reads H
+    from `kept_change` before it cancels, since nothing on this device holds H once the pair is dropped. `waiting_for`
+    is `["republish"]` at a lapsed head (rule 12), `["follow"]` in rule 13's case 3 and `[]` on exit 0, and a reader
+    treats a value that it doesn't know as still waiting.
 12. From the same build, a head that has lapsed is still exit 3, but it prints the document in place of nothing: `set_up` true, `policy` null, every list empty, `kept_change` as this device keeps it, and `waiting_for` `["republish"]`. No server can show a tick then, because `servers` is empty, and `kept_change` is this device's own state, which no head vouches for. This is how the app learns that a renewal can't succeed: after `tilism publish --json --republish` ends at exit 1, it reads `kept_change` here, as rule 11 says. The stderr line is as rule 9 says.
 13. The document has the keys `account` and `retry`, which are in version 1 for the reason that rule 11 gives, so that a
     reader of version 1 may require both. `account` is the account that this run read from this device's owner state,
@@ -1409,12 +1577,14 @@ The rules, each of which holds for version 1:
        the app's form writes, never reads it. At P true the app says what that form's rule 6 says of posted records.
     2. `removing` is null unless this device's state holds the record of a removal by `tilism key revoke` (that
        section, rule 5), and then it is `{"label": LABEL, "keep": K}`, where K are the record's `--keep` labels, in
-       the order that the run took them, each a plain JSON string. It stays set after the pair lands and the follow
-       drops the marks, until that form's exit 0, a moved head, a refusal or a let go of its pair clears the record (its
-       rules 5 to 7, and D2), so a removal whose pair landed and whose uploads did not finish is still offered. It is
-       null while `set_up` is false. The app offers to finish removing, which runs `key revoke LABEL --keep K...
-       --json` again with each label of K (that section), so the rerun goes on with the recorded choice and never
-       judges another.
+       the order that the run took them, each a plain JSON string. It stays set after the pair lands, until that
+       form's own run clears the record at its exit 0, its `head-moved` or `refused` stop or its let-go phase (its steps
+       3 to 7), so a removal whose pair landed and whose uploads did not finish is still offered. A moved head or a
+       final refusal that `publish --json` meets, and `tilism change cancel`, leave `removing` set whether or not they
+       drop the pair, so the app's finish is right there too, and that form's next run takes the let-go phase or writes
+       the pair again (its step 5). It is null while `set_up` is false. The app offers to finish removing, which runs
+       `key revoke LABEL --keep K... --json` again with each label of K (that section), so the rerun goes on with the
+       recorded choice and never judges another.
     3. `restore` is the checklist of what a removal, a recovery or a recovery key's replace took away, in items
        `{"id", "name"}`. It is the union of the items of every version of the verified chain that removed an admin
        key, each held to its clearing test against the head, so an item goes once its test holds, and less the items

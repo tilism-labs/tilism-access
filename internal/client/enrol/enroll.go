@@ -77,14 +77,23 @@ func CoordinatorRoot(head policydoc.Doc, service *svc.Service) (string, error) {
 // NewAnchor is the anchor that [Enroll] sends, built from head's tenant, admin keys and threshold, the coordinator service
 // this device uses and the server. Whoever head names signs the host's first document, and the service's word is never
 // asked.
-func NewAnchor(head policydoc.Doc, service *svc.Service, server string, version uint64) (hostanchor.Anchor, error) {
+//
+// reach is the origin that the host's sync process dials, or "" for this device's own. The pin and root stay the ones that
+// [CoordinatorRoot] checked against head, so the host still judges the coordinator by its key pin.
+func NewAnchor(head policydoc.Doc, service *svc.Service, server string, version uint64, reach string) (hostanchor.Anchor, error) {
 	root, err := CoordinatorRoot(head, service)
 	if err != nil {
 		return hostanchor.Anchor{}, err
 	}
+	coordinator := service
+	if reach != "" {
+		if coordinator, err = svc.New(reach, service.Pin().String(), root, ""); err != nil {
+			return hostanchor.Anchor{}, fmt.Errorf("enrol: the URL that the host reaches the coordinator at: %w", err)
+		}
+	}
 	threshold := int(head.AdminThreshold) //nolint:gosec // G115: a followed head's threshold is at most 15, and Encode refuses a negative one
 	a := hostanchor.Anchor{Tenant: head.Tenant, Server: server, AdminKeys: policydoc.NamespaceKeys(head), Threshold: threshold,
-		Version: version, Coordinator: service, CoordinatorCA: root}
+		Version: version, Coordinator: coordinator, CoordinatorCA: root}
 	if _, err := hostanchor.Encode(a); err != nil {
 		return hostanchor.Anchor{}, err
 	}

@@ -78,7 +78,7 @@ func (a *addWorld) serveKeyDocFor(t *testing.T, key ssh.PublicKey, by ssh.Signer
 func TestHostAddOnAKnownHost(t *testing.T) {
 	t.Parallel()
 	signed := []string{"sign-host-certs", "sign-publish"}
-	const removeThenAdd = "tilism host remove web1 and then tilism host add web1"
+	const removeThenAdd = "tilism host remove web1 and then tilism host add web1 --target "
 	noKnownHosts := func(t *testing.T, a *addWorld, _ *HostAdd) { enroltest.Write(t, a.owner.KnownHosts, "") }
 	keepsServed := func(t *testing.T, a *addWorld) {
 		a.co.mu.Lock()
@@ -228,6 +228,9 @@ func TestHostAddOnAKnownHost(t *testing.T) {
 				}
 			},
 			wantErr: ErrHostDropped, pin: hosts.PinFirstUse, untouched: true, noLogin: true},
+		{name: "a --service for a host that the head names, which is refused with the way to enrol it again, and nothing is signed", first: hosts.PinFirstUse,
+			prepare: func(_ *testing.T, _ *addWorld, h *HostAdd) { h.Service = "https://coordinator.lan.test:8443" },
+			wantErr: ErrServiceOfKnownHost, advises: "tilism host remove web1 and then tilism host add web1 --target ", pin: hosts.PinFirstUse, untouched: true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -248,7 +251,7 @@ func TestHostAddOnAKnownHost(t *testing.T) {
 				}
 			case !errors.Is(err, tc.wantErr):
 				t.Fatalf("AddHost = %v, want %v\n%s", err, tc.wantErr, a.out)
-			case tc.advises != "" && !strings.Contains(err.Error(), tc.advises):
+			case tc.advises != "" && (err == nil || !strings.Contains(err.Error(), tc.advises)):
 				t.Fatalf("the refusal %q does not say %q", err, tc.advises)
 			case tc.namesBoth:
 				for _, fingerprint := range []string{a.fingerprint(), h.Fingerprint} {
@@ -288,6 +291,23 @@ func TestHostAddOnAKnownHost(t *testing.T) {
 			}
 			if tc.wantOut != "" && !strings.Contains(a.out.String(), tc.wantOut) {
 				t.Errorf("the output lacks %q:\n%s", tc.wantOut, a.out)
+			}
+		})
+	}
+}
+
+func TestTheAddAgainAdviceNamesATargetThatHostAddTakes(t *testing.T) {
+	t.Parallel()
+	tests := []struct{ name, target, want string }{
+		{"a host with a target", "deploy@web1.example", "tilism host add web1 --target deploy@web1.example"},
+		{"a host reached by its name", "web1", "tilism host add web1 --target USER@HOST"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ad := &addition{a: HostAdd{Name: "web1"}, target: tc.target}
+			if got := ad.addAgain(); got != tc.want {
+				t.Errorf("addAgain = %q, want %q", got, tc.want)
 			}
 		})
 	}

@@ -292,20 +292,27 @@ func TestAnAnchorOfACAPinCarriesTheHeadsRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err := NewAnchor(head, service, host, 5)
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, err := hostanchor.Encode(a)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := hostanchor.Decode(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.CoordinatorCA != root || got.Coordinator.Root() == nil || got.Coordinator.Pin().String() != pin {
-		t.Errorf("the host read root %q and pin %s, want the head's root and %s", got.CoordinatorCA, got.Coordinator.Pin(), pin)
+	for _, tc := range []struct{ name, reach, wantURL string }{
+		{"the URL of this device", "", coordinatorURL},
+		{"a URL that the host reaches the coordinator at", "https://coordinator.lan.test:8443", "https://coordinator.lan.test:8443"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, err := NewAnchor(head, service, host, 5, tc.reach)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := hostanchor.Encode(a)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := hostanchor.Decode(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Coordinator.URL() != tc.wantURL || got.CoordinatorCA != root || got.Coordinator.Root() == nil || got.Coordinator.Pin().String() != pin {
+				t.Errorf("the host read the URL %s, root %q and pin %s, want %s, the head's root and %s", got.Coordinator.URL(), got.CoordinatorCA, got.Coordinator.Pin(), tc.wantURL, pin)
+			}
+		})
 	}
 }
 
@@ -317,7 +324,7 @@ func anchorOf(t *testing.T) hostanchor.Anchor {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err := NewAnchor(head, service, host, 5)
+	a, err := NewAnchor(head, service, host, 5, "")
 	if err != nil {
 		t.Fatal(err)
 	}

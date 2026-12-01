@@ -113,7 +113,7 @@ func TestHostPushExitCodes(t *testing.T) {
 
 func TestHostAddAdviceParsesBackToTheSameRun(t *testing.T) {
 	tests := []publish.HostAdd{
-		{Name: "web1", Target: "deploy@web1.example", Fingerprint: "SHA256:aBIOfKW9sVI83/yVRFL9rur46yXWfHqTF80ahHdglOA", Release: "/srv/release"},
+		{Name: "web1", Target: "deploy@web1.example", Fingerprint: "SHA256:aBIOfKW9sVI83/yVRFL9rur46yXWfHqTF80ahHdglOA", Release: "/srv/release", Service: "https://coordinator.lan.test:8443"},
 		{Name: "web1"},
 		{Name: "web1", Target: "deploy@web1.example"},
 	}
@@ -127,8 +127,8 @@ func TestHostAddAdviceParsesBackToTheSameRun(t *testing.T) {
 			if err != nil {
 				t.Fatalf("the command refuses its own advice: %v", err)
 			}
-			if got := hostAddOf(&p.call); got.Name != want.Name || got.Target != want.Target || got.Fingerprint != want.Fingerprint || got.Release != want.Release {
-				t.Errorf("the advice %q reads back as the target %q, fingerprint %q and release %q, want the run it came from", want.Command(), got.Target, got.Fingerprint, got.Release)
+			if got := hostAddOf(&p.call); got.Name != want.Name || got.Target != want.Target || got.Fingerprint != want.Fingerprint || got.Release != want.Release || got.Service != want.Service {
+				t.Errorf("the advice %q reads back as the target %q, fingerprint %q, release %q and service %q, want the run it came from", want.Command(), got.Target, got.Fingerprint, got.Release, got.Service)
 			}
 		})
 	}

@@ -16,6 +16,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/hostcert"
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/hostreport"
+	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 )
 
@@ -31,6 +32,10 @@ var ErrFileBehindHead = errors.New("publish: policy.yaml is not the published po
 // and every route saves hosts.json only after its last check.
 func (ad *addition) known(ctx context.Context, f followed) error {
 	name := ad.a.Name
+	if ad.a.Service != "" {
+		return fmt.Errorf("%w: host %s. To enrol it under the new URL, run tilism host remove %s and then %s --service URL, and to go on with this run, leave --service off",
+			ErrServiceOfKnownHost, canon.Quote([]byte(name)), canon.ShellWord(name), ad.addAgain())
+	}
 	record, held := f.store[name]
 	if !held {
 		return ad.pinKnown(ctx, f)
@@ -114,9 +119,18 @@ func (ad *addition) keepKeyDoc(ctx context.Context, f followed, record hosts.Hos
 }
 
 func (ad *addition) otherKeyWayOut() string {
-	name := canon.ShellWord(ad.a.Name)
-	return fmt.Sprintf("The service's document may be one that a lost key uploaded, and not another device's. To enrol the host under another key, run tilism host remove %s and then tilism host add %s. If the service then refuses the document as not newer, the server's report key is that of a retired document, which only a reinstall of the server replaces, or the service's floor for the host is at most %.0f minutes past the service's clock, which clears by waiting",
-		name, name, hostreport.ClockWindow.Minutes())
+	return fmt.Sprintf("The service's document may be one that a lost key uploaded, and not another device's. To enrol the host under another key, run tilism host remove %s and then %s. If the service then refuses the document as not newer, the server's report key is that of a retired document, which only a reinstall of the server replaces, or the service's floor for the host is at most %.0f minutes past the service's clock, which clears by waiting",
+		canon.ShellWord(ad.a.Name), ad.addAgain(), hostreport.ClockWindow.Minutes())
+}
+
+// addAgain carries the target that this run reached the host at, because the remove takes the host out of policy.yaml and a
+// host add without one is refused for lacking --target.
+func (ad *addition) addAgain() string {
+	target := "USER@HOST"
+	if policydoc.ValidTarget(ad.target) {
+		target = canon.ShellWord(ad.target)
+	}
+	return "tilism host add " + canon.ShellWord(ad.a.Name) + " --target " + target
 }
 
 // signKeyDoc has the owner sign a new key document for the record's report key, alone and in 1 approval, and uploads it. The

@@ -18,6 +18,7 @@ var serviceFences = fenceTable{
 	}},
 	"svc.New": {pkg: svcPkg, under: "internal/client/", sites: map[string]string{
 		"internal/client/coordinator/agenttest/agenttest.go New": "a fake coordinator, whose pin is its test certificate's leaf pin",
+		"internal/client/enrol/enroll.go NewAnchor":              "the host's anchor at the URL that host add's --service gives, with the pin and the root of the signed policy that CoordinatorRoot checked",
 	}},
 }
 

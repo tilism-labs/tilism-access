@@ -66,6 +66,7 @@ func Commands() Table {
 				{Name: "target", Kind: String, Value: "USER@HOST", Help: "where to reach the server, for a name that policy.yaml does not have yet"},
 				{Name: "fingerprint", Kind: String, Value: "SHA256:...", Help: "the fingerprint of the server's key, which you checked on the server, so that no question is asked"},
 				{Name: "release", Kind: String, Value: "DIR", Help: "the signed release to install on a server that has no tilism access, which the binary's release key must have signed"},
+				{Name: "service", Kind: String, Value: "URL", Help: "the https address that the server reaches the coordination service at, when this device reaches it by a name that the server can't use, such as a VPN or localhost name. The coordinator must serve that URL too, as a serve --service value with the same pin, and under a ca-sha256 pin its certificate must be valid for that name. It applies only to a server that is not enrolled yet"},
 			},
 			Example: "tilism host add web1 --target deploy@web1.example", Handler: hostAddHandler},
 		{Name: "host remove", Sets: Owner, Args: "NAME", Summary: "take a server out of the policy and restore its static keys", Example: "tilism host remove web1",

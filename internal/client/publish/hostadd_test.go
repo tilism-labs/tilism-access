@@ -129,6 +129,21 @@ func (a *addWorld) ranOnHost() []string {
 	return out
 }
 
+func (a *addWorld) anchorSent(t *testing.T) hostanchor.Anchor {
+	t.Helper()
+	for _, c := range a.host.Seen() {
+		if strings.Contains(c.Command, "tlmaccess-apply enroll") {
+			sent, err := hostanchor.Decode(c.Stdin)
+			if err != nil {
+				t.Fatalf("the host was sent an anchor that it refuses: %v", err)
+			}
+			return sent
+		}
+	}
+	t.Fatal("the host was never asked to enroll")
+	return hostanchor.Anchor{}
+}
+
 // askedToListKRL is whether the host was asked to list a key revocation list, which [enrol.Probe] asks of every host it returns
 // a key for and [enrol.ProbePresented] never asks.
 func (a *addWorld) askedToListKRL() bool {
@@ -143,15 +158,16 @@ func (a *addWorld) askedToListKRL() bool {
 func TestHostAddCases(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		name      string
-		prepare   func(t *testing.T, a *addWorld, h *HostAdd)
-		pin       hosts.Pin
-		wantLook  string
-		wantErr   error
-		wantUsage string
-		untouched bool
-		want      string
-		noTarget  bool
+		name        string
+		prepare     func(t *testing.T, a *addWorld, h *HostAdd)
+		pin         hosts.Pin
+		wantLook    string
+		wantErr     error
+		wantUsage   string
+		untouched   bool
+		want        string
+		noTarget    bool
+		wantService string
 	}{
 		{name: "a server that policy.yaml lacks, with --target, which known_hosts vouches for", pin: hosts.PinKnownHosts, want: "web1: {target: " + addTarget + "}",
 			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) { a.vouch(t) }},
@@ -193,6 +209,14 @@ func TestHostAddCases(t *testing.T) {
 				a.saveStore(t, hosts.Hosts{"web1": {Key: keyLineOf(t), ReportKey: keyLineOf(t), Pin: hosts.PinKnownHosts, EnrolledAt: 1, KeyDoc: &hosts.KeptKeyDoc{Floor: 1}}})
 				h.Fingerprint = a.fingerprint()
 			}},
+		{name: "a --service that the host reaches the coordinator at, which the anchor carries with this device's pin", pin: hosts.PinKnownHosts, want: addTarget,
+			wantService: "https://coordinator.lan.test:8443",
+			prepare: func(t *testing.T, a *addWorld, h *HostAdd) {
+				a.vouch(t)
+				h.Service = "https://coordinator.lan.test:8443"
+			}},
+		{name: "a --service that is no https origin", wantUsage: "--service", untouched: true,
+			prepare: func(_ *testing.T, _ *addWorld, h *HostAdd) { h.Service = "http://coordinator.lan.test" }},
 		{name: "a name that the file lacks and no --target", wantUsage: "--target USER@HOST", untouched: true,
 			prepare: func(_ *testing.T, _ *addWorld, h *HostAdd) { h.Target = "" }},
 		{name: "a --target that the file contradicts", wantUsage: "--target says", untouched: true,
@@ -256,6 +280,16 @@ func TestHostAddCases(t *testing.T) {
 			record := a.hostStore(t)["web1"]
 			if record.Key != a.hostKeyLine() || record.ReportKey != lineOf(a.report.PublicKey()) || record.Pin != tc.pin || record.KeyDoc == nil || len(a.co.hostKeyPuts) != 1 {
 				t.Errorf("the record of web1 is %+v after %d key documents were sent, want its key, its report key, the pin %s and the key document", record, len(a.co.hostKeyPuts), tc.pin)
+			}
+			if tc.wantService != "" {
+				sent := a.anchorSent(t)
+				service, serviceErr := a.state(t).Service()
+				if serviceErr != nil {
+					t.Fatal(serviceErr)
+				}
+				if sent.Coordinator.URL() != tc.wantService || sent.Coordinator.Pin() != service.Pin() {
+					t.Errorf("the anchor sent to the host holds %s with pin %s, want %s with this device's pin %s", sent.Coordinator.URL(), sent.Coordinator.Pin(), tc.wantService, service.Pin())
+				}
 			}
 			wantTarget := addTarget
 			if tc.noTarget {
