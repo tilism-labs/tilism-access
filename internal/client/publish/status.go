@@ -15,6 +15,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/hosts"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tilism-access/internal/client/machine"
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/sigdoc"
 	"github.com/tilism-labs/tilism-access/internal/signer"
@@ -105,13 +106,14 @@ type statusRead struct {
 	served   map[string]servedHead
 	stuck    unfollowed
 	store    hosts.Hosts
+	keyDocs  map[string]*hosts.KeptKeyDoc
 	headHash string
 	expired  string
 }
 
 // Status reads what each server of the head applied, from the host's own signed report. Each HOST is checked before any read,
-// the head is followed under the owner lock, and reports are read with no lock held. Expected comes from the head alone, so a
-// withheld document or old report never reads clean.
+// the head is followed under the owner lock, reports are read with no lock held, and new verified host key documents are kept
+// under the lock again. Expected comes from the head alone, so a withheld document or old report never reads clean.
 func (p Publisher) Status(ctx context.Context, ask StatusAsk) (Status, error) {
 	asked, err := statusHosts(ask.Hosts)
 	if err != nil {
@@ -154,8 +156,19 @@ func (p Publisher) Status(ctx context.Context, ask StatusAsk) (Status, error) {
 	if st.Head, err = newHead(f.head, f.headHash); err != nil {
 		return Status{}, err
 	}
+	var keeps []keyDocKeep
 	for _, name := range f.servers {
-		st.Servers = append(st.Servers, f.line(ctx, name, now))
+		line, keep := f.line(ctx, name, now)
+		st.Servers = append(st.Servers, line)
+		if keep != nil {
+			keeps = append(keeps, *keep)
+		}
+	}
+	switch err := p.keepKeyDocs(f, keeps); {
+	case errors.Is(err, localstate.ErrBusy):
+		say(p.Admin.Err, "The host key documents that verified were not kept, because another tilism command holds the owner lock. The next tilism status keeps them.\n")
+	case err != nil:
+		return Status{}, fmt.Errorf("the servers were read, and the host key documents that verified could not be kept: %w", err)
 	}
 	return st, nil
 }
@@ -200,6 +213,7 @@ func (p Publisher) followForStatus(ctx context.Context, paths localstate.Paths, 
 	if f.store, err = hosts.Load(paths.Owner); err != nil {
 		return statusRead{}, nil, err
 	}
+	f.keyDocs = s.HostKeyDocs
 	return f, notes, nil
 }
 
@@ -225,17 +239,22 @@ func (f statusRead) expectation(name string) expectation {
 	return expectation{version: served.head.Grants.Version, hash: served.head.Hash}
 }
 
-// line is step 4 of [Publisher.Status] for 1 server, which the caller holds no lock for.
-func (f statusRead) line(ctx context.Context, name string, now time.Time) ServerLine {
-	record := f.store[name]
-	line := ServerLine{
+// line is step 4 of [Publisher.Status] for 1 server, which the caller runs with no lock held. keep is the key document that the
+// read verified, for step 5, and nil when there is none.
+func (f statusRead) line(ctx context.Context, name string, now time.Time) (line ServerLine, keep *keyDocKeep) {
+	record, recorded := f.store[name]
+	kept := record.KeyDoc
+	if !recorded {
+		kept = f.keyDocs[name]
+	}
+	line = ServerLine{
 		Name: name, Applied: unknownFact, Expected: unknownFact, Reported: unknownFact, Pin: pinText(record.Pin),
 		Tags: []string{}, HostKey: fingerprintOf(record.Key), PinKind: record.Pin,
 	}
 	host, named := f.head.Hosts.Get(name)
 	if !named {
 		line.Look = []string{fmt.Sprintf("not a server of the policy (version %d)", f.head.Version)}
-		return line
+		return line, nil
 	}
 	line.Listed, line.Tags = true, tagsOf(host)
 	want := f.expectation(name)
@@ -244,16 +263,17 @@ func (f statusRead) line(ctx context.Context, name string, now time.Time) Server
 	} else {
 		line.look(StateWaiting, want.look)
 	}
-	report, _, err := enrol.ReadReport(ctx, enrol.KeyDocRead{
-		Service: f.service, Tenant: f.tenant, Host: name, Read: f.read, Verifier: f.verifier, Head: f.head, Kept: record.KeyDoc, Now: now,
+	report, doc, err := enrol.ReadReport(ctx, enrol.KeyDocRead{
+		Service: f.service, Tenant: f.tenant, Host: name, Read: f.read, Verifier: f.verifier, Head: f.head, Kept: kept, Now: now,
 	})
 	if err != nil {
 		if errors.Is(err, enrol.ErrNoKeyDoc) || errors.Is(err, enrol.ErrNoReport) {
 			line.Reported = neverReported
 		}
 		line.look(unreadLook(err))
-		return line
+		return line, nil
 	}
+	keep = f.keepOf(name, recorded, kept, doc)
 	at := time.Unix(int64(report.TS), 0).UTC() //nolint:gosec // G115: the decoder holds ts to 2^53-1
 	line.Applied, line.Reported = appliedText(report), ago(now.Sub(at))
 	line.Report = &ReportFact{At: at}
@@ -276,8 +296,95 @@ func (f statusRead) line(ctx context.Context, name string, now time.Time) Server
 	if line.State == "" {
 		line.State = StateCurrent
 	}
-	return line
+	return line, keep
 }
+
+type keyDocKeep struct {
+	name     string
+	doc      *hosts.KeptKeyDoc
+	recorded bool
+}
+
+// keepOf returns nil when there is nothing to keep, as for a `host add` record whose upload keeps the document. Any other doc
+// is kept under the version of the head that verified it, which [keepsUnderReads] holds to the head at the save.
+func (f statusRead) keepOf(name string, recorded bool, kept, doc *hosts.KeptKeyDoc) *keyDocKeep {
+	if (recorded && kept == nil) || doc == kept {
+		return nil
+	}
+	stamped := *doc
+	stamped.HeadVersion = f.head.Version
+	return &keyDocKeep{name: name, doc: &stamped, recorded: recorded}
+}
+
+// keepKeyDocs keeps each document of keeps under the owner lock, reading hosts.json again so that a host removed since the
+// reads stays dropped. It pins no host: a pin is a known_hosts line that no revoke drops, so a certificate a stolen admin key
+// signed would outlive its revoke.
+func (p Publisher) keepKeyDocs(f statusRead, keeps []keyDocKeep) error {
+	if len(keeps) == 0 {
+		return nil
+	}
+	return p.Admin.LockedState(func(paths localstate.Paths, s *keys.State) error {
+		if keep, err := keepsUnderReads(paths, *s, f.headHash); err != nil || !keep {
+			return err
+		}
+		unrecorded, err := keepInRecords(paths, keeps)
+		if err != nil {
+			return err
+		}
+		changed := false
+		for _, k := range unrecorded {
+			if newerKeyDoc(s.HostKeyDocs[k.name], k.doc) {
+				s.KeepHostKeyDoc(k.name, k.doc)
+				changed = true
+			}
+		}
+		if !changed {
+			return nil
+		}
+		return keys.Saved(p.Admin.Err, keys.Save(paths.Owner, *s))
+	})
+}
+
+// keepsUnderReads reports whether status may keep documents: the owner mode is done, s records no recovery's lost keys and no
+// keys that `key revoke` marked, and s holds the head whose hash is headHash. Otherwise the head may still list a key that the
+// owner is dropping, so a document kept then could be a thief's.
+func keepsUnderReads(paths localstate.Paths, s keys.State, headHash string) (bool, error) {
+	stored, err := machine.Read(paths.Mode)
+	if err != nil {
+		return false, err
+	}
+	dropping := len(s.RecoveryLost) != 0 || len(s.Removing) != 0
+	return stored[machine.Owner] == machine.Done && !dropping && s.Head != nil && s.Head.Hash == headHash, nil
+}
+
+// keepInRecords puts each document of keeps whose host hosts.json holds a record of in that record, and returns the keeps of
+// the hosts that had no record at the read either. A host whose record another command dropped since stays dropped.
+func keepInRecords(paths localstate.Paths, keeps []keyDocKeep) (unrecorded []keyDocKeep, err error) {
+	store, err := hosts.Load(paths.Owner)
+	if err != nil {
+		return nil, err
+	}
+	changed := false
+	for _, k := range keeps {
+		record, held := store[k.name]
+		switch {
+		case held && record.KeyDoc != nil && newerKeyDoc(record.KeyDoc, k.doc):
+			record.KeyDoc = k.doc
+			store[k.name], changed = record, true
+		case !held && !k.recorded:
+			unrecorded = append(unrecorded, k)
+		}
+	}
+	if changed {
+		if err := hosts.Save(paths.Owner, store); err != nil {
+			return nil, err
+		}
+	}
+	return unrecorded, nil
+}
+
+// newerKeyDoc is the 1 owner of the floor comparison, so that a host key document's floor never falls.
+func newerKeyDoc(kept, next *hosts.KeptKeyDoc) bool { return kept == nil || next.Floor > kept.Floor }
 
 func (l ServerLine) withReport(report hostreport.AppliedReport, want expectation, pin hosts.Pin, withheld []enrol.Finding) ServerLine {
 	looks, info := enrol.FindingSet(report)

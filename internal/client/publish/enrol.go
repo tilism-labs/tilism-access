@@ -142,7 +142,7 @@ func (p Publisher) publishEnrolment(ctx context.Context, paths localstate.Paths,
 	case adopted:
 		return Enrolled{}, ErrPairFirst
 	}
-	if err := saveRecord(paths, store, e); err != nil {
+	if err := p.saveRecord(paths, s, store, e); err != nil {
 		return Enrolled{}, err
 	}
 	file := filepath.Join(paths.Owner, localstate.PendingPublishFile)
@@ -239,10 +239,14 @@ func checkRecord(store hosts.Hosts, e Enrolment) error {
 
 // saveRecord saves e's record in store, keeping the key document of the record it replaces, whose floor holds the next
 // document to a ts above it, and no certificate. Its delegate key is e's alone, never the old machine's.
-func saveRecord(paths localstate.Paths, store hosts.Hosts, e Enrolment) error {
+func (p Publisher) saveRecord(paths localstate.Paths, s *keys.State, store hosts.Hosts, e Enrolment) error {
 	r := e.Record
 	store[e.Name] = hosts.Host{Key: r.Key, ReportKey: r.ReportKey, Pin: r.Pin, EnrolledAt: r.EnrolledAt, DelegateKey: r.DelegateKey, KeyDoc: store[e.Name].KeyDoc}
-	return hosts.Save(paths.Owner, store)
+	if err := hosts.Save(paths.Owner, store); err != nil {
+		return err
+	}
+	dropped := s.DropHostKeyDoc(e.Name)
+	return p.saveKeyDocDrop(paths, *s, dropped)
 }
 
 // enrollingOf returns nil for an ordinary publish. It refuses a followed head whose hash is not that of the head the

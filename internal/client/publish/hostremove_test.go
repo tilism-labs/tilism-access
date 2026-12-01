@@ -234,6 +234,21 @@ func TestHostRemove(t *testing.T) {
 				delete(store, "web1")
 				a.saveStore(t, store)
 			}},
+		// The document that a `tilism status` kept for a host with no record would otherwise stand as the floor of a host added
+		// again under the same name.
+		{name: "a forced removal on a device with no record of web1 that keeps its key document drops the document too", outcome: outcomeRemoved,
+			prepare: func(t *testing.T, a *addWorld, force *bool) {
+				store := a.hostStore(t)
+				delete(store, "web1")
+				a.saveStore(t, store)
+				a.co.mu.Lock()
+				served := a.co.hostKeys["web1"]
+				a.co.mu.Unlock()
+				if err := a.keepsKeyDocBeside(served); err != nil {
+					t.Fatal(err)
+				}
+				*force = true
+			}},
 		{name: "a run with no terminal, which is refused before ssh", wantErr: ErrNeedsTerminal, outcome: outcomeUntouched,
 			prepare: func(_ *testing.T, a *addWorld, _ *bool) { a.admin.Terminal = false }},
 		{name: "a publish that keeps a change that waits for another admin key, which keeps the record", wantErr: ErrChangeWaits, rollbacks: 1, outcome: outcomeKept, marked: true, prepare: waits,
@@ -435,6 +450,9 @@ func (a *addWorld) checkOutcome(t *testing.T, outcome int, marked bool, before w
 	signed, taken := a.signedSince(t, before.asked), len(a.co.requests)-before.requests
 	policyAsBefore := bytes.Equal(policyNow, before.policy)
 	storeAsWanted := reflect.DeepEqual(storeNow, before.withRolledBack(marked))
+	if _, kept := a.state(t).HostKeyDocs["web1"]; kept && (outcome == outcomeRemoved || outcome == outcomeRecordGone) {
+		t.Errorf("the state keeps a key document of web1 beside hosts.json, want none once web1 is dropped")
+	}
 	switch outcome {
 	case outcomeUntouched:
 		if len(signed) != 0 || taken != 0 || !policyAsBefore || !storeAsWanted {

@@ -58,38 +58,47 @@ func FollowFrom(s ssh.Signer, c Chain, held Held) error {
 	if held.None() {
 		return nil
 	}
-	w := chainWalk{Chain: c, s: s, held: held}
+	w := chainWalk{Chain: c, links: LinksOf(c), s: s, held: held}
 	if err := w.toHead(); err != nil {
 		return err
 	}
 	return w.sendBases()
 }
 
-// chainWalk is 1 run of [FollowChain]. It keeps the helper's first answer, the hash of each version from the head down to
-// the lowest that it has read, and no document.
-type chainWalk struct {
-	Chain
-	s      ssh.Signer
-	held   Held
+// ChainLinks is the hash of each version of a chain from its head down, as [FollowChain] reads them, for testing a recorded
+// publish against the chain without sending the helper anything. It keeps no document and is not safe for concurrent use.
+type ChainLinks struct {
+	chain  Chain
 	hashes []string
 	below  string
 }
 
-// hash is the hash of the chain's document at version, linked down from the head that this device verified. Each version
-// it reads has to hash to what the version above names, or [ErrServedOffChain].
-func (w *chainWalk) hash(version uint64) (string, error) {
-	for uint64(len(w.hashes)) <= w.Head-version {
-		v, want := w.Head-uint64(len(w.hashes)), w.below
-		if v == w.Head {
-			want = w.HeadHash
+// LinksOf is the links of c's chain, which reads nothing until [ChainLinks.Hash] asks.
+func LinksOf(c Chain) *ChainLinks { return &ChainLinks{chain: c} }
+
+// Hash is the hash of the chain's document at version, linked by `previous` hashes down from the head that this device
+// verified. A version that does not hash to what the version above names is [ErrServedOffChain], and an error of the
+// chain's At is returned as it is.
+func (l *ChainLinks) Hash(ctx context.Context, version uint64) (string, error) {
+	head := l.chain.Head
+	if version == 0 || version > head {
+		return "", fmt.Errorf("signer: version %d is not in the chain that this device followed, which holds versions 1 to %d", version, head)
+	}
+	for uint64(len(l.hashes)) <= head-version {
+		if err := ctx.Err(); err != nil {
+			return "", err
 		}
-		e, err := w.At(v)
+		v, want := head-uint64(len(l.hashes)), l.below
+		if v == head {
+			want = l.chain.HeadHash
+		}
+		e, err := l.chain.At(v)
 		if err != nil {
 			return "", err
 		}
 		d, err := policydoc.ParseDraft(e.Doc)
 		switch {
-		case v == w.Head && policydoc.Hash(e.Doc) != want:
+		case v == head && policydoc.Hash(e.Doc) != want:
 			return "", fmt.Errorf("%w: it serves another document as version %d than the head that this device followed", ErrServedOffChain, v)
 		case policydoc.Hash(e.Doc) != want:
 			return "", fmt.Errorf("%w: its version %d is not the `previous` of its version %d, so it is not the version %d that this device verified", ErrServedOffChain, v, v+1, v)
@@ -98,9 +107,21 @@ func (w *chainWalk) hash(version uint64) (string, error) {
 		case d.DraftDoc().Version != v:
 			return "", fmt.Errorf("%w: it serves version %d of the chain as version %d", ErrServedOffChain, d.DraftDoc().Version, v)
 		}
-		w.hashes, w.below = append(w.hashes, want), d.DraftDoc().Previous
+		l.hashes, l.below = append(l.hashes, want), d.DraftDoc().Previous
 	}
-	return w.hashes[w.Head-version], nil
+	return l.hashes[head-version], nil
+}
+
+// chainWalk is 1 run of [FollowChain]. It keeps the helper's first answer and the chain's links, and no document.
+type chainWalk struct {
+	Chain
+	links *ChainLinks
+	s     ssh.Signer
+	held  Held
+}
+
+func (w *chainWalk) hash(version uint64) (string, error) {
+	return w.links.Hash(context.Background(), version)
 }
 
 // at is the chain's document at version, which has to be the one whose hash [chainWalk.hash] read on the way down.

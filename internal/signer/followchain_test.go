@@ -1,6 +1,7 @@
 package signer
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strconv"
@@ -133,6 +134,39 @@ func TestFollowChainBringsTheHelperToTheHeadOrStops(t *testing.T) {
 			}
 			if v, _, err := signertest.Baseline(state); err != nil || v != row.baseline {
 				t.Errorf("the helper holds the baseline version %d (%v), want %d", v, err, row.baseline)
+			}
+		})
+	}
+}
+
+// A version that the chain does not hold, or a context that is done, stops ChainLinks before it reads: a version above the
+// head would otherwise count its way down from a wrapped distance.
+func TestChainLinksReadOnlyAVersionOfTheChainUnderALiveContext(t *testing.T) {
+	chain := testChain(t, 3)
+	done, cancel := context.WithCancel(t.Context())
+	cancel()
+	tests := []struct {
+		name    string
+		ctx     context.Context
+		version uint64
+		want    string
+		reads   int
+	}{
+		{"a version below the head", t.Context(), 1, policydoc.Hash(chain[0].Doc), 3},
+		{"version 0", t.Context(), 0, "", 0},
+		{"a version above the head", t.Context(), 4, "", 0},
+		{"a context that is done", done, 1, "", 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			reads := 0
+			links := LinksOf(Chain{Head: 3, HeadHash: policydoc.Hash(chain[2].Doc), At: func(version uint64) (Entry, error) {
+				reads++
+				return chain[version-1], nil
+			}})
+			got, err := links.Hash(tc.ctx, tc.version)
+			if (err != nil) != (tc.want == "") || got != tc.want || reads != tc.reads {
+				t.Errorf("Hash(%d) = %q, %v after %d reads, want %q after %d", tc.version, got, err, reads, tc.want, tc.reads)
 			}
 		})
 	}

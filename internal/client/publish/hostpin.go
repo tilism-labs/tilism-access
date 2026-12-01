@@ -96,7 +96,21 @@ func (p Publisher) PinFromHostCert(ctx context.Context, paths localstate.Paths, 
 	if err != nil {
 		return hosts.Host{}, err
 	}
-	return p.pinFromCert(ctx, pinCall{paths: paths, service: service, s: s, read: read, head: head, verifier: verifier, name: name, expect: expect})
+	_, kept := s.HostKeyDocs[name]
+	record, err := p.pinFromCert(ctx, pinCall{paths: paths, service: service, s: s, read: read, head: head, verifier: verifier, name: name, expect: expect})
+	if err != nil {
+		return hosts.Host{}, err
+	}
+	return record, p.saveKeyDocDrop(paths, *s, kept)
+}
+
+// saveKeyDocDrop saves s when dropped says an entry was dropped, and must run only once hosts.json was saved with a record that
+// keeps the host's document, or without the host. The caller holds the owner lock.
+func (p Publisher) saveKeyDocDrop(paths localstate.Paths, s keys.State, dropped bool) error {
+	if !dropped {
+		return nil
+	}
+	return keys.Saved(p.Admin.Err, keys.Save(paths.Owner, s))
 }
 
 // pinCall is what [Publisher.pinFromCert] pins a host from: the head that the caller followed once, with its verifier,
@@ -164,7 +178,7 @@ func (p Publisher) pinFromCert(ctx context.Context, c pinCall) (hosts.Host, erro
 	if c.distrust != nil && c.distrust(cert.SignatureKey) {
 		return hosts.Host{}, fmt.Errorf("%w: host %q", ErrCertTainted, c.name)
 	}
-	doc, kept, err := enrol.ReadKeyDoc(ctx, enrol.KeyDocRead{Service: c.service, Tenant: c.s.Tenant, Host: c.name, Read: c.read, Verifier: c.verifier, Head: head, Now: now})
+	doc, kept, err := enrol.ReadKeyDoc(ctx, enrol.KeyDocRead{Service: c.service, Tenant: c.s.Tenant, Host: c.name, Read: c.read, Verifier: c.verifier, Head: head, Kept: c.s.HostKeyDocs[c.name], Now: now})
 	if err != nil {
 		return hosts.Host{}, err
 	}
@@ -179,6 +193,7 @@ func (p Publisher) pinFromCert(ctx context.Context, c pinCall) (hosts.Host, erro
 	if err := hosts.Save(c.paths.Owner, store); err != nil {
 		return hosts.Host{}, err
 	}
+	c.s.DropHostKeyDoc(c.name)
 	return record, nil
 }
 

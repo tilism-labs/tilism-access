@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -13,7 +14,9 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/client/enrol"
 	"github.com/tilism-labs/tilism-access/internal/client/hosts"
+	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tilism-access/internal/client/machine"
 	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	"github.com/tilism-labs/tilism-access/pkg/hostreport"
@@ -48,6 +51,9 @@ func statusWorld(t *testing.T) *world {
 	w, _ := serverWorld(t, "")
 	if _, err := w.publisher().PublishWithHashes(t.Context()); err != nil {
 		t.Fatalf("the first documents: %v", err)
+	}
+	if err := machine.SetState(w.paths.Mode, machine.Owner, machine.Done); err != nil {
+		t.Fatal(err)
 	}
 	return w
 }
@@ -275,6 +281,190 @@ func TestStatusLines(t *testing.T) {
 			}
 			if strings.ContainsRune(said, '\x1b') || st.Clean() != (len(tc.looks) == 0) || (len(tc.looks) == 0 && !strings.HasSuffix(line.Reported, " ago") && !strings.HasSuffix(line.Reported, " ahead")) {
 				t.Errorf("the status of %s is %+v, want it clean only when no look is wanted, with no raw escape and a report that was made some time ago", line.Name, st)
+			}
+		})
+	}
+}
+
+// whileReportIsRead runs change once, between the 2 owner locks of [Publisher.Status], on the service's goroutine before the
+// service takes its lock, so change may call the service. It fails the test with Errorf.
+func (w *world) whileReportIsRead(t *testing.T, host string, change func() error) {
+	t.Helper()
+	var ran atomic.Bool
+	hook := func(read string) {
+		if read != host || !ran.CompareAndSwap(false, true) {
+			return
+		}
+		if err := change(); err != nil {
+			t.Errorf("changing the owner state while the report of %s is read: %v", host, err)
+		}
+	}
+	w.co.onReport.Store(&hook)
+}
+
+func (w *world) keepsKeyDocBeside(doc *commonv1.Signed) error {
+	read, err := hostreport.DecodeKeyDoc(doc.GetPayload())
+	if err != nil {
+		return err
+	}
+	s, err := keys.Load(w.paths.Owner)
+	if err != nil {
+		return err
+	}
+	if s.Head == nil {
+		return errors.New("the state holds no head to keep a key document under")
+	}
+	s.KeepHostKeyDoc(read.Host, &hosts.KeptKeyDoc{Doc: string(doc.GetPayload()), Sig: string(doc.GetSig()), Floor: read.TS, HeadVersion: s.Head.Version})
+	return keys.Save(w.paths.Owner, s)
+}
+
+func (f *coordinatorFake) keyDocAfter(host string, d time.Duration) (*commonv1.Signed, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	served, err := hostreport.DecodeKeyDoc(f.hostKeys[host].GetPayload())
+	if err != nil {
+		return nil, err
+	}
+	return f.keyDocAt(host, time.Unix(int64(served.TS), 0).Add(d)) //nolint:gosec // G115: the decoder holds ts to 2^53-1
+}
+
+func (f *coordinatorFake) servedFloor(t *testing.T, host string) uint64 {
+	t.Helper()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	doc, err := hostreport.DecodeKeyDoc(f.hostKeys[host].GetPayload())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return doc.TS
+}
+
+func TestStatusKeepsEachKeyDocumentThatItVerifies(t *testing.T) {
+	t.Parallel()
+	dropWeb1 := func(t *testing.T, w *world) { w.saveStore(t, hosts.Hosts{}) }
+	web1Only := map[string]hosts.Pin{"web1": hosts.PinKnownHosts}
+	tests := []struct {
+		name    string
+		prepare func(t *testing.T, w *world)
+		host    string
+		records map[string]hosts.Pin
+		keeps   map[string]int64
+		says    string
+	}{
+		{name: "a host with no record and no certificate keeps its document beside hosts.json, which gets no record of it", host: "web2",
+			records: web1Only, keeps: map[string]int64{"web2": 0}},
+		{name: "a record whose key document is older than the served one has its floor raised", host: "web1",
+			prepare: func(t *testing.T, w *world) { w.keepsAnOlderKeyDoc(t, "web1") }, records: web1Only},
+		{name: "a host with no record whose grants document carries a certificate keeps its document and is not pinned", host: "web1",
+			prepare: dropWeb1, keeps: map[string]int64{"web1": 0}},
+		{name: "a state that records a recovery's lost keys has nothing kept", host: "web2", prepare: func(t *testing.T, w *world) {
+			s := w.state(t)
+			if err := s.RecordLost(keyLineOf(t)); err != nil {
+				t.Fatal(err)
+			}
+			if err := keys.Save(w.paths.Owner, s); err != nil {
+				t.Fatal(err)
+			}
+		}, records: web1Only},
+		{name: "a state that marks a key of the head for key revoke's publish has nothing kept", host: "web2", prepare: func(t *testing.T, w *world) {
+			line := adminKeys(w.headDoc(t))[0].Key
+			w.setState(t, func(s *keys.State) {
+				if err := s.MarkRemoving(line); err != nil {
+					t.Fatal(err)
+				}
+			})
+		}, records: web1Only},
+		{name: "a record that another command drops between the reads and the save stays dropped", host: "web1", prepare: func(t *testing.T, w *world) {
+			w.keepsAnOlderKeyDoc(t, "web1")
+			w.whileReportIsRead(t, "web1", func() error { return hosts.Save(w.paths.Owner, hosts.Hosts{}) })
+		}},
+		{name: "a key document that a key outside the head signed is not kept", host: "web2", prepare: func(t *testing.T, w *world) {
+			stranger, _ := ed25519Signer(t)
+			w.co.mu.Lock()
+			defer w.co.mu.Unlock()
+			doc, err := w.co.keyDocAt("web2", w.co.now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			sig, err := sshsig.Sign(stranger, hostreport.NamespaceHostKey, doc.GetPayload())
+			if err != nil {
+				t.Fatal(err)
+			}
+			w.co.hostKeys = map[string]*commonv1.Signed{"web2": {Payload: doc.GetPayload(), Sig: sig}}
+		}, records: web1Only},
+		{name: "a floor that another command kept between the reads and the save does not fall", host: "web2", prepare: func(t *testing.T, w *world) {
+			w.whileReportIsRead(t, "web2", func() error {
+				newer, err := w.co.keyDocAfter("web2", time.Second)
+				if err != nil {
+					return err
+				}
+				return w.keepsKeyDocBeside(newer)
+			})
+		}, records: web1Only, keeps: map[string]int64{"web2": 1}},
+		{name: "a recovery that started between the reads and the save keeps nothing, once a refused revoke cleared its lost keys", host: "web2", prepare: func(t *testing.T, w *world) {
+			w.whileReportIsRead(t, "web2", func() error {
+				lock, err := localstate.LockMode(w.paths)
+				if err != nil {
+					return err
+				}
+				defer func() { _ = lock.Release() }()
+				return machine.SetState(w.paths.Mode, machine.Owner, machine.Started)
+			})
+		}, records: web1Only},
+		{name: "a head that a publish moved between the reads and the save keeps nothing", host: "web2", prepare: func(t *testing.T, w *world) {
+			w.writePolicy(t, serversChanged)
+			w.whileReportIsRead(t, "web2", func() error {
+				p := w.publisher()
+				p.Admin.In = strings.NewReader("y\n")
+				return p.Publish(t.Context())
+			})
+		}, records: web1Only},
+		{name: "another command's lock at the save keeps nothing and says so, and the status stands", host: "web2", prepare: func(t *testing.T, w *world) {
+			w.whileReportIsRead(t, "web2", func() error {
+				lock, err := localstate.LockMode(w.paths)
+				if err == nil {
+					t.Cleanup(func() { _ = lock.Release() })
+				}
+				return err
+			})
+		}, records: web1Only, says: "were not kept, because another tilism command holds the owner lock"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w := statusWorld(t)
+			if tc.prepare != nil {
+				tc.prepare(t, w)
+			}
+			if _, err := w.publisher().Status(t.Context(), StatusAsk{Hosts: []string{tc.host}}); err != nil {
+				t.Fatalf("Status = %v", err)
+			}
+			store := w.hostStore(t)
+			if len(store) != len(tc.records) {
+				t.Errorf("hosts.json holds %d records, want %d (%v)", len(store), len(tc.records), tc.records)
+			}
+			for name, pin := range tc.records {
+				if store[name].Pin != pin {
+					t.Errorf("hosts.json holds %s with the pin %q, want %q", name, store[name].Pin, pin)
+				}
+			}
+			for name, record := range store {
+				if record.KeyDoc != nil && record.KeyDoc.Floor != w.co.servedFloor(t, name) {
+					t.Errorf("the record of %s keeps a key document at the floor %d, want the served one's, %d", name, record.KeyDoc.Floor, w.co.servedFloor(t, name))
+				}
+			}
+			kept := w.state(t).HostKeyDocs
+			if len(kept) != len(tc.keeps) {
+				t.Errorf("the state keeps the key documents of %d hosts, want %d (%v)", len(kept), len(tc.keeps), tc.keeps)
+			}
+			for name, above := range tc.keeps {
+				floor := w.co.servedFloor(t, name) + uint64(above) //nolint:gosec // G115: no row keeps a floor below the served one
+				if doc := kept[name]; doc == nil || doc.Floor != floor || doc.HeadVersion != w.state(t).Head.Version {
+					t.Errorf("the state keeps %+v for %s, want a document at the floor %d, kept under the head's version", doc, name, floor)
+				}
+			}
+			if said := w.out.String(); !strings.Contains(said, tc.says) {
+				t.Errorf("stderr lacks %q:\n%s", tc.says, said)
 			}
 		})
 	}

@@ -80,6 +80,14 @@ func TestHostAddOnAKnownHost(t *testing.T) {
 	signed := []string{"sign-host-certs", "sign-publish"}
 	const removeThenAdd = "tilism host remove web1 and then tilism host add web1"
 	noKnownHosts := func(t *testing.T, a *addWorld, _ *HostAdd) { enroltest.Write(t, a.owner.KnownHosts, "") }
+	keepsServed := func(t *testing.T, a *addWorld) {
+		a.co.mu.Lock()
+		served := a.co.hostKeys["web1"]
+		a.co.mu.Unlock()
+		if err := a.keepsKeyDocBeside(served); err != nil {
+			t.Fatal(err)
+		}
+	}
 	tests := []struct {
 		name               string
 		first              hosts.Pin
@@ -186,8 +194,15 @@ func TestHostAddOnAKnownHost(t *testing.T) {
 			prepare: func(t *testing.T, a *addWorld, h *HostAdd) { a.asDevice2(t); noKnownHosts(t, a, h) },
 			pin:     hosts.PinHostCert, cert: true},
 		{name: "no record and no certificate, which a person's yes pins as first-use with no enrol", first: hosts.PinFirstUse, in: "y\n",
-			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) { a.asDevice2(t) },
+			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) { keepsServed(t, a); a.asDevice2(t) },
 			pin:     hosts.PinFirstUse, wantOut: "Its key is not confirmed"},
+		{name: "no record and no certificate, and a document older than the one that this device kept, which is refused before anything is saved",
+			first: hosts.PinFirstUse, in: "y\n", wantErr: hostreport.ErrNotNewer, untouched: true, noKeyDoc: true,
+			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) {
+				keepsServed(t, a)
+				a.serveKeyDocFor(t, a.report.PublicKey(), a.phone, -time.Hour)
+				a.asDevice2(t)
+			}},
 		{name: "no record and no certificate, and a known_hosts that vouches, which pins it and sends the certificate", first: hosts.PinFirstUse, in: "y\n",
 			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) { a.asDevice2(t); a.vouch(t) },
 			pin:     hosts.PinKnownHosts, cert: true, asked: signed, policies: 1},
@@ -252,6 +267,9 @@ func TestHostAddOnAKnownHost(t *testing.T) {
 			record := a.hostStore(t)["web1"]
 			if record.Pin != tc.pin || (record.HostCert != "") != tc.cert || (record.KeyDoc == nil) != tc.noKeyDoc {
 				t.Errorf("the record of web1 is %+v, want the pin %s, a key document: %v, and a certificate: %v", record, tc.pin, !tc.noKeyDoc, tc.cert)
+			}
+			if _, kept := a.state(t).HostKeyDocs["web1"]; kept && record.Pin != "" {
+				t.Errorf("the state keeps a key document of web1 beside its record, which keeps the document")
 			}
 			if got := a.asked(t)[askedBefore:]; !slices.Equal(got, tc.asked) || len(a.co.requests)-policiesBefore != tc.policies || len(a.co.hostKeyPuts)-putsBefore != tc.puts {
 				t.Errorf("the helper signed %v, and the coordinator took %d policies and %d key documents, want %v, %d and %d",

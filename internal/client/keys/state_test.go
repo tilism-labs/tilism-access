@@ -72,6 +72,48 @@ func recoveryIndex(dropsVersion, publishVersion int) string {
 		dropsVersion, h("a"), h("b"), h("e"), publishVersion, h("c"), h("d"))
 }
 
+func TestAChoiceOfNoneIsToldApartFromNoChoice(t *testing.T) {
+	tests := []struct {
+		name   string
+		record func(s *State) error
+		want   bool
+	}{
+		{"no run recorded a choice", func(*State) error { return nil }, false},
+		{"a choice of none", func(s *State) error { return s.RecordLost() }, true},
+		{"a choice of 1 key", func(s *State) error { return s.RecordLost(keyLine(signertest.PublicKey())) }, true},
+		{"a choice that was cleared", func(s *State) error {
+			if err := s.RecordLost(); err != nil {
+				return err
+			}
+			s.ClearRecoveryLost()
+			return nil
+		}, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var s State
+			if err := tc.record(&s); err != nil {
+				t.Fatal(err)
+			}
+			if got := s.ChoiceRecorded(); got != tc.want {
+				t.Errorf("ChoiceRecorded = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
+
+var (
+	zeroFingerprint  = "SHA256:" + strings.Repeat("A", 43)
+	otherFingerprint = "SHA256:" + strings.Repeat("/", 42) + "8"
+)
+
+func cutJSON(field, label, fingerprint string) string {
+	if label == "" {
+		return fmt.Sprintf(`{"field":%q,"fingerprint":%q}`, field, fingerprint)
+	}
+	return fmt.Sprintf(`{"field":%q,"label":%q,"fingerprint":%q}`, field, label, fingerprint)
+}
+
 func readHelperState(store, signerJSON string) string {
 	return `{"version":1,"read_key":"` + keyLine(signertest.PublicKey()) + `","read_key_store":"` + store + `","read_key_signer":` + signerJSON + `}`
 }
@@ -90,6 +132,17 @@ func TestLoadRefusesAStateThatThisTilismDoesNotRead(t *testing.T) {
 		{"a policy that is not named by a hash", strings.Replace(recoveryIndex(3, 4), strings.Repeat("a", 64), "zz", 1), "not named by a hash"},
 		{"a grants server that is not a host name", strings.Replace(recoveryIndex(3, 4), `"signed":true`,
 			`"grants":[{"server":"not a host","hash":"sha256:`+strings.Repeat("e", 64)+`"}],"signed":true`, 1), "not a host name"},
+		{"marks and no publish", `{"version":1,"recovery":{"cut_refused":[` + cutJSON("admin_keys", "old", zeroFingerprint) +
+			`,` + cutJSON("break_glass", "", otherFingerprint) + `],"refused":["db1"],"done":true}}`, ""},
+		{"a refused cut's label that is no key name", `{"version":1,"recovery":{"cut_refused":[` + cutJSON("admin_keys", "Not A Name", zeroFingerprint) + `]}}`, "is not a name that a policy holds"},
+		{"a refused cut's fingerprint that is no fingerprint", `{"version":1,"recovery":{"cut_refused":[` + cutJSON("break_glass", "", "SHA256:abc") + `]}}`, "is not a fingerprint"},
+		{"a refused cut's field that no cut revokes", `{"version":1,"recovery":{"cut_refused":[` + cutJSON("hosts", "old", zeroFingerprint) + `]}}`, "is not a field whose keys a cut revokes"},
+		{"a refused cut of the agents", `{"version":1,"recovery":{"cut_refused":[` + cutJSON("agents", "", "") + `]}}`, ""},
+		{"a refused cut of the agents that holds a fingerprint", `{"version":1,"recovery":{"cut_refused":[` + cutJSON("agents", "", zeroFingerprint) + `]}}`, "names no key"},
+		{"a key whose refused cut is marked twice", `{"version":1,"recovery":{"cut_refused":[` + cutJSON("admin_keys", "old", zeroFingerprint) +
+			`,` + cutJSON("break_glass", "", zeroFingerprint) + `]}}`, "is marked twice"},
+		{"a server whose refused grants document is marked twice", `{"version":1,"recovery":{"refused":["db1","db1"]}}`, "is marked twice"},
+		{"a refused server that is not a host name", `{"version":1,"recovery":{"refused":["not a host"]}}`, "is not a name that a policy holds"},
 		{"a read key helper that is pinned", readHelperState(helperReadKeyStore, `{"kind":"exec","cmd":["/usr/bin/h","--key","read"],"pub":"`+signertest.Pub()+`"}`), ""},
 		{"a read key that is not the key the signer pins", strings.Replace(
 			readHelperState(helperReadKeyStore, `{"kind":"exec","cmd":["/usr/bin/h"],"pub":"`+signertest.Pub()+`"}`),

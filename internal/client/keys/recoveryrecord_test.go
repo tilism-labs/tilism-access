@@ -406,6 +406,10 @@ func TestARecoveryDirectoryThatIsALinkIsNeverWrittenOrSweptThrough(t *testing.T)
 			return w.s.SaveWaitingDrops(w.dir, WaitingDrops{Policy: policyAt(t, 5), KeyList: []byte("another key list")})
 		}},
 		{"a save of a state with no record", true, func(_ *testing.T, w *recordWorld) error { return Save(w.dir, w.s) }},
+		{"a save of a state with marks and no publish", true, func(_ *testing.T, w *recordWorld) error {
+			w.s.Recovery = &Recovery{Done: true}
+			return Save(w.dir, w.s)
+		}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -452,6 +456,72 @@ func countEntries(t *testing.T, dir string) int {
 		t.Fatal(err)
 	}
 	return len(entries)
+}
+
+var oldCut = RefusedCut{Field: CutFieldAdmin, Label: "old", Fingerprint: "SHA256:" + strings.Repeat("A", 43)}
+
+func TestLettingGoOfAPublishKeepsTheMarksBesideIt(t *testing.T) {
+	tests := []struct {
+		name        string
+		letGo       func(s *State)
+		marks       bool
+		wantDrops   bool
+		wantRecover bool
+	}{
+		{"a publish let go keeps the drops and the marks", (*State).LetGoPublish, true, true, true},
+		{"drops let go keep the marks", (*State).LetGoDrops, true, false, true},
+		{"the record cleared keeps the marks", (*State).ClearRecovery, true, false, true},
+		{"drops let go with no mark leave no record", (*State).LetGoDrops, false, false, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := &Recovery{Drops: &RecordedDrops{Version: 3}, Publish: &RecordedPublish{Version: 4}}
+			if tc.marks {
+				rec.CutRefused, rec.Refused, rec.Done = []RefusedCut{oldCut}, []string{"db1"}, true
+			}
+			s := State{Recovery: rec}
+			tc.letGo(&s)
+			if (s.Recovery != nil) != tc.wantRecover {
+				t.Fatalf("the record after the letting go is %+v, want it held = %t", s.Recovery, tc.wantRecover)
+			}
+			if s.Recovery == nil {
+				return
+			}
+			if s.Recovery.Publish != nil || (s.Recovery.Drops != nil) != tc.wantDrops {
+				t.Errorf("the publishes after the letting go are %+v, want the drops held = %t and no publish", s.Recovery, tc.wantDrops)
+			}
+			if !slices.Equal(s.Recovery.CutRefused, []RefusedCut{oldCut}) || !slices.Equal(s.Recovery.Refused, []string{"db1"}) || !s.Recovery.Done {
+				t.Errorf("the marks after the letting go are %+v, want the cut label, the server and Done", s.Recovery)
+			}
+		})
+	}
+}
+
+func TestEveryWriterOfTheRecordKeepsTheMarksBesideIt(t *testing.T) {
+	w := newRecordWorld(t)
+	w.s.Recovery = &Recovery{CutRefused: []RefusedCut{oldCut}, Refused: []string{"db1"}, Done: true}
+	steps := []struct {
+		name  string
+		write func(t *testing.T)
+	}{
+		{"the waiting drops", w.waiting},
+		{"the signed drops", func(t *testing.T) {
+			if err := w.s.SaveSignedDrops(w.dir, dropsSigned, []*ownerv1.PublishGrantsRequest{grantsFor(t, "web1"), grantsFor(t, "web2")}); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"the recovery publish", func(t *testing.T) {
+			if err := w.s.SaveRecoveryPublish(w.dir, recoveryPair(t), nil, false); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	}
+	for _, step := range steps {
+		step.write(t)
+		if r := w.s.Recovery; !slices.Equal(r.CutRefused, []RefusedCut{oldCut}) || !slices.Equal(r.Refused, []string{"db1"}) || !r.Done {
+			t.Errorf("the index after %s is %s, want the marks beside it", step.name, w.index(t))
+		}
+	}
 }
 
 func TestLettingGoLeavesNoFileOfThePublish(t *testing.T) {

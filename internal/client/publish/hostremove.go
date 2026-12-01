@@ -322,7 +322,13 @@ func (p Publisher) dropRecordOnceOut(ctx context.Context, name string) (version 
 		}
 		delete(store, name)
 		dropped = true
-		return hosts.Save(paths.Owner, store)
+		if err := hosts.Save(paths.Owner, store); err != nil {
+			return err
+		}
+		// A key document kept for a host that the head dropped is for a key that the host may never present again, so it must
+		// not stand as the floor of a host that is added again under the same name.
+		docDropped := s.DropHostKeyDoc(name)
+		return p.saveKeyDocDrop(paths, *s, docDropped)
 	})
 	return version, dropped && err == nil, err
 }

@@ -28,12 +28,56 @@ import (
 // that version.
 var ErrRecordHeld = errors.New("the recovery record holds a publish that the recovery key signed, which is let go of before another is recorded")
 
-// Recovery is the index of the recovery record: the drops, which drop the keys of the lost devices, and the recovery publish,
-// which adds this device's keys. Either may be absent, and a state that holds neither has no Recovery.
+// Recovery is the index of the recovery record: the drops, the recovery publish, and the marks that stay beside them. The marks
+// outlive the publishes, so every writer and every letting go of a publish keeps them ([State.recordOf]).
 type Recovery struct {
 	Drops   *RecordedDrops   `json:"drops,omitempty"`
 	Publish *RecordedPublish `json:"publish,omitempty"`
+	// CutRefused is each key whose cut record the coordination service refused. A later answer that it stored the record or
+	// holds it already clears the entry.
+	CutRefused []RefusedCut `json:"cut_refused,omitempty"`
+	// Refused is the server of each grants document that the coordination service refused, which the finished recovery's
+	// report names. A later answer that it stored or holds that server's grants document of the same publish or of a later
+	// one that the record holds clears the server.
+	Refused []string `json:"refused,omitempty"`
+	// Done is that the recovery is finished and its report was written, so a rerun prints the same report instead of
+	// taking the steps again.
+	Done bool `json:"done,omitempty"`
 }
+
+// The policy fields whose keys a cut record revokes: the admin keys and the break-glass keys. CutFieldAgents is the drops'
+// tail cut of a removal's agents record, which cuts no key.
+const (
+	CutFieldAdmin      = "admin_keys"
+	CutFieldBreakGlass = "break_glass"
+	CutFieldAgents     = "agents"
+)
+
+// RefusedCut names a refused cut record: the policy field that holds the key, its label, which is empty for a break-glass
+// key, and its fingerprint, which tells keys apart where labels can't. A cut of [CutFieldAgents] has neither.
+type RefusedCut struct {
+	Field       string `json:"field"`
+	Label       string `json:"label,omitempty"`
+	Fingerprint string `json:"fingerprint"`
+}
+
+func (r *Recovery) marked() bool { return len(r.CutRefused) > 0 || len(r.Refused) > 0 || r.Done }
+
+// recordOf is the only place that builds an index, so that no writer drops a mark by building one from the publishes alone.
+func (s State) recordOf(drops *RecordedDrops, publish *RecordedPublish) *Recovery {
+	next := &Recovery{Drops: drops, Publish: publish}
+	if held := s.Recovery; held != nil {
+		next.CutRefused, next.Refused, next.Done = held.CutRefused, held.Refused, held.Done
+	}
+	if drops == nil && publish == nil && !next.marked() {
+		return nil
+	}
+	return next
+}
+
+// holdsPublish reports whether r names the drops or the recovery publish, which keeps a writer from recording over it
+// ([ErrRecordHeld]).
+func (r *Recovery) holdsPublish() bool { return r != nil && (r.Drops != nil || r.Publish != nil) }
 
 // RecordedDrops are the drops, unsigned until [State.SaveSignedDrops] makes them [RecordedDrops.Signed], and only signed drops
 // are sent again by a rerun. The head they were built on is version Version-1, so no head is kept beside them.
@@ -345,7 +389,7 @@ type WaitingDrops struct {
 // SaveWaitingDrops records w in place of any waiting drops that the record holds. It refuses with [ErrRecordHeld] when the record
 // holds signed drops or a recovery publish, and with [ErrLinesTooLarge] when the lines pass their file's cap.
 func (s *State) SaveWaitingDrops(dir string, w WaitingDrops) error {
-	if s.Recovery != nil && s.waitingDrops() == nil {
+	if s.Recovery.holdsPublish() && s.waitingDrops() == nil {
 		return ErrRecordHeld
 	}
 	doc, err := parsePolicy(w.Policy)
@@ -362,7 +406,7 @@ func (s *State) SaveWaitingDrops(dir string, w WaitingDrops) error {
 	for _, r := range records {
 		drops.Records = append(drops.Records, hashOf(r))
 	}
-	next := &Recovery{Drops: drops}
+	next := s.recordOf(drops, nil)
 	if err := s.checkNext(next); err != nil {
 		return err
 	}
@@ -402,7 +446,7 @@ func (s *State) SaveSignedDrops(dir string, sigs DropsSignatures, grants []*owne
 	}
 	signed := *waiting
 	signed.Grants, signed.Signed = recorded, true
-	next := &Recovery{Drops: &signed}
+	next := s.recordOf(&signed, nil)
 	if err := s.checkNext(next); err != nil {
 		return err
 	}
@@ -464,13 +508,14 @@ func (s *State) SaveRecoveryPublish(dir string, pair *ownerv1.PublishPolicyReque
 	if err != nil {
 		return err
 	}
-	next := &Recovery{Publish: &RecordedPublish{
+	var drops *RecordedDrops
+	if s.Recovery != nil {
+		drops = s.Recovery.Drops
+	}
+	next := s.recordOf(drops, &RecordedPublish{
 		Version: doc.Version, Hash: hashOf(pair.GetPolicy().GetObject()), KeyList: hashOf(pair.GetKeylist().GetObject()),
 		Grants: recorded, EachAlone: eachAlone,
-	}}
-	if s.Recovery != nil {
-		next.Drops = s.Recovery.Drops
-	}
+	})
 	if err := s.checkNext(next); err != nil {
 		return err
 	}
@@ -487,23 +532,22 @@ func (s *State) SaveRecoveryPublish(dir string, pair *ownerv1.PublishPolicyReque
 	return Save(dir, *s)
 }
 
-// LetGoDrops lets go of the drops and of the recovery publish built on them, but not the kept IDs, which outlive the record.
-// The caller saves.
-func (s *State) LetGoDrops() {
-	s.Recovery = nil
-}
+// LetGoDrops lets go of the drops and of the recovery publish built on them, but not the kept IDs, which outlive the record,
+// or the marks. The caller saves.
+func (s *State) LetGoDrops() { s.Recovery = s.recordOf(nil, nil) }
 
-// LetGoPublish lets go of the recovery publish and keeps the drops. The caller saves.
+// LetGoPublish lets go of the recovery publish and keeps the drops and the marks. The caller saves.
 func (s *State) LetGoPublish() {
-	if s.Recovery == nil || s.Recovery.Drops == nil {
-		s.Recovery = nil
-		return
+	var drops *RecordedDrops
+	if s.Recovery != nil {
+		drops = s.Recovery.Drops
 	}
-	s.Recovery = &Recovery{Drops: s.Recovery.Drops}
+	s.Recovery = s.recordOf(drops, nil)
 }
 
-// ClearRecovery lets go of the whole record. The kept IDs stay ([State.ClearRecoveryKept]), and the caller saves.
-func (s *State) ClearRecovery() { s.Recovery = nil }
+// ClearRecovery lets go of both publishes but keeps the kept IDs and the marks, because the finished recovery's report names
+// what the marks hold. The caller saves.
+func (s *State) ClearRecovery() { s.Recovery = s.recordOf(nil, nil) }
 
 // LetGoKept lets go of the kept IDs ids. An ID that is not kept is ignored, and the caller saves.
 func (s *State) LetGoKept(ids ...string) {
@@ -547,8 +591,14 @@ func (s State) validateRecovery() error {
 	if r == nil {
 		return nil
 	}
-	if r.Drops == nil && r.Publish == nil {
-		return errors.New("the record holds neither drops nor a recovery publish")
+	if r.Drops == nil && r.Publish == nil && !r.marked() {
+		return errors.New("the record holds neither drops nor a recovery publish nor a mark")
+	}
+	if err := checkCuts(r.CutRefused); err != nil {
+		return err
+	}
+	if err := checkNamed("a refused grants document's server", r.Refused, names.ValidHost); err != nil {
+		return err
 	}
 	if d := r.Drops; d != nil {
 		if err := checkPublish("the drops", d.Version, d.Hash, d.KeyList, d.Grants); err != nil {
@@ -585,6 +635,46 @@ func (s State) validateRecovery() error {
 	return nil
 }
 
+func checkNamed(what string, named []string, valid func(string) bool) error {
+	for i, n := range named {
+		switch {
+		case !valid(n):
+			return fmt.Errorf("%s, %q, is not a name that a policy holds", what, n)
+		case slices.Contains(named[:i], n):
+			return fmt.Errorf("%s, %q, is marked twice", what, n)
+		}
+	}
+	return nil
+}
+
+func checkCuts(cuts []RefusedCut) error {
+	for i, c := range cuts {
+		if err := checkCut(c); err != nil {
+			return err
+		}
+		if slices.ContainsFunc(cuts[:i], func(o RefusedCut) bool { return o.Fingerprint == c.Fingerprint }) {
+			return fmt.Errorf("the key of a refused cut, %s, is marked twice", c.Fingerprint)
+		}
+	}
+	return nil
+}
+
+func checkCut(c RefusedCut) error {
+	switch {
+	case c.Field == CutFieldAgents:
+		if c.Label != "" || c.Fingerprint != "" {
+			return fmt.Errorf("a refused cut of the agents names no key, and this one holds the label %q and the fingerprint %q", c.Label, c.Fingerprint)
+		}
+	case c.Field != CutFieldAdmin && c.Field != CutFieldBreakGlass:
+		return fmt.Errorf("a refused cut's field, %q, is not a field whose keys a cut revokes", c.Field)
+	case !names.ValidFingerprint(c.Fingerprint):
+		return fmt.Errorf("a refused cut's fingerprint, %q, is not a fingerprint", c.Fingerprint)
+	case c.Label != "" && !names.ValidAccount(c.Label):
+		return fmt.Errorf("a refused cut's label, %q, is not a name that a policy holds", c.Label)
+	}
+	return nil
+}
+
 func checkPublish(what string, version uint64, hash, keyList string, grants []RecordedGrants) error {
 	if version < 2 {
 		return fmt.Errorf("in %s, the version is %d, and a recovery publishes above version 1", what, version)
@@ -612,7 +702,7 @@ func checkPublish(what string, version uint64, hash, keyList string, grants []Re
 // link's target stays.
 func sweepRecovery(dir string, s State) error {
 	root, err := recoveryRoot(dir)
-	if errors.Is(err, errRootNotDir) && s.Recovery == nil {
+	if errors.Is(err, errRootNotDir) && !s.Recovery.holdsPublish() {
 		return nil
 	}
 	if err != nil {

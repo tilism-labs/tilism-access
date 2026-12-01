@@ -79,8 +79,8 @@ type Host struct {
 	RolledBack bool `json:"rolled_back,omitempty" bundle:"rolled_back,omitempty"`
 }
 
-// KeptKeyDoc is a host key document as the owner's device keeps it, the `key_doc` object of hosts.json. Doc and Sig are
-// the bytes that were uploaded, so a reader verifies Sig over Doc as they stand.
+// KeptKeyDoc is a host key document as the owner's device keeps it, the `key_doc` object of hosts.json. Doc and Sig are the
+// bytes that were uploaded, so a reader verifies Sig over Doc as they stand.
 type KeptKeyDoc struct {
 	Doc string `json:"doc" bundle:"doc"`
 	// Sig is the armored SSHSIG over Doc, in the namespace tlmaccess-host-key.
@@ -89,6 +89,10 @@ type KeptKeyDoc struct {
 	// document: a Doc that no longer reads or verifies is trusted for nothing, but only a document with a ts above Floor
 	// replaces it.
 	Floor uint64 `json:"floor" bundle:"floor"`
+	// HeadVersion is the version of the verified head that the document was kept under: when this device kept it, not which
+	// install it belongs to, so a re-vouch also needs the document's ts to be after the version that dropped the host. 0 is
+	// a document whose keeper recorded no head, which counts as unproven.
+	HeadVersion uint64 `json:"head_version,omitempty" bundle:"head_version,omitempty"`
 }
 
 // Hosts is the store, by host name. The name is a policy host name, which is lower case.

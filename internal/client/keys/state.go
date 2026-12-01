@@ -16,6 +16,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/tilism-labs/tilism-access/internal/client/hosts"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
 	"github.com/tilism-labs/tilism-access/internal/names"
@@ -84,11 +85,37 @@ type State struct {
 	Removing []string `json:"removing,omitempty"`
 	// RecoveryLost is the key lines of the admin keys that the owner chose as lost in `init --recover`, kept until that recovery
 	// is done. A rerun whose head no longer holds the chosen key knows its revoke landed and asks nothing more.
-	RecoveryLost []string  `json:"recovery_lost,omitempty"`
-	Recovery     *Recovery `json:"recovery,omitempty"`
+	RecoveryLost []string `json:"recovery_lost,omitempty"`
+	// RecoveryChosen is that the owner's choice of lost devices is recorded, so that a choice of none is told apart from no
+	// choice.
+	RecoveryChosen bool      `json:"recovery_chosen,omitempty"`
+	Recovery       *Recovery `json:"recovery,omitempty"`
 	// RecoveryKept is the IDs of the drops' records, written in the same write as the signed drops and outliving the records. A
 	// record whose ID is kept is never signed or carried again.
 	RecoveryKept []KeptRecord `json:"recovery_kept,omitempty"`
+	// HostKeyDocs is the host key document that this device keeps for each host that hosts.json holds no record of, so that a
+	// device that enrolled no server still holds each server's document. A host with a record in hosts.json keeps its document
+	// there instead ([State.DropHostKeyDoc]).
+	HostKeyDocs map[string]*hosts.KeptKeyDoc `json:"host_key_docs,omitempty"`
+}
+
+// KeepHostKeyDoc makes doc the host key document that s keeps for host. Whether doc replaces the one kept is the caller's to
+// decide, by its floor. The caller saves.
+func (s *State) KeepHostKeyDoc(host string, doc *hosts.KeptKeyDoc) {
+	if s.HostKeyDocs == nil {
+		s.HostKeyDocs = map[string]*hosts.KeptKeyDoc{}
+	}
+	s.HostKeyDocs[host] = doc
+}
+
+// DropHostKeyDoc forgets the host key document that s keeps for host and reports whether s kept one, so that the caller saves s
+// only when it changed.
+func (s *State) DropHostKeyDoc(host string) bool {
+	if _, kept := s.HostKeyDocs[host]; !kept {
+		return false
+	}
+	delete(s.HostKeyDocs, host)
+	return true
 }
 
 // Head is a document that the coordination service accepted, a policy or a server's grants document: its version and its
@@ -137,10 +164,14 @@ func (s *State) MarkRemoving(lines ...string) error {
 // key is not marked.
 func (s State) IsRemoving(line string) bool { return containsKey(s.Removing, line) }
 
-// RecordLost records the keys of lines as the admin keys that the owner chose as lost in a recovery. A line that is no key
-// is an error and nothing is recorded; the caller saves.
+// RecordLost records the keys of lines as the admin keys that the owner chose as lost in a recovery, and the choice with them,
+// so no line is the choice of none. A line that is no key is an error and nothing is recorded; the caller saves.
 func (s *State) RecordLost(lines ...string) error {
-	return addKeys(&s.RecoveryLost, lines, "recorded as lost")
+	if err := addKeys(&s.RecoveryLost, lines, "recorded as lost"); err != nil {
+		return err
+	}
+	s.RecoveryChosen = true
+	return nil
 }
 
 // addKeys appends the lines whose key dst does not hold yet. A line that is no key is an error, and nothing is appended.
@@ -162,8 +193,11 @@ func addKeys(dst *[]string, lines []string, what string) error {
 // key is not recorded.
 func (s State) IsRecoveryLost(line string) bool { return containsKey(s.RecoveryLost, line) }
 
-// ClearRecoveryLost forgets the keys that [State.RecordLost] recorded, which a recovery does as it ends. The caller saves.
-func (s *State) ClearRecoveryLost() { s.RecoveryLost = nil }
+func (s State) ChoiceRecorded() bool { return s.RecoveryChosen || len(s.RecoveryLost) > 0 }
+
+// ClearRecoveryLost forgets the keys that [State.RecordLost] recorded and the choice, which a recovery does as it ends. The
+// caller saves.
+func (s *State) ClearRecoveryLost() { s.RecoveryLost, s.RecoveryChosen = nil, false }
 
 func containsKey(lines []string, line string) bool {
 	id := secretID(line)

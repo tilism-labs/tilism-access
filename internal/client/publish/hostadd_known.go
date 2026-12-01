@@ -83,7 +83,8 @@ func (ad *addition) pinKnown(ctx context.Context, f followed) error {
 	if err := ad.holdFileToHead(ctx, f, needsCert(pinned, "")); err != nil {
 		return err
 	}
-	doc, kept, err := enrol.ReadKeyDoc(ctx, ad.keyDocRead(f, nil))
+	// The document that a `tilism status` kept for the host is the floor, so that the pin never lowers it.
+	doc, kept, err := enrol.ReadKeyDoc(ctx, ad.keyDocRead(f, f.s.HostKeyDocs[name]))
 	if err != nil {
 		return err
 	}
@@ -157,9 +158,15 @@ func signKeyDocAlone(g *gate.Gate, doc []byte) ([]byte, error) {
 	return sshsig.Sign(g, hostreport.NamespaceHostKey, doc)
 }
 
+// saveSettled saves record as the host's, after the last check of its route. The record keeps the host's key document from
+// then on, so the state drops the one kept beside hosts.json ([keys.State.HostKeyDocs]).
 func (ad *addition) saveSettled(f followed, record hosts.Host) error {
 	f.store[ad.a.Name] = record
 	if err := hosts.Save(f.paths.Owner, f.store); err != nil {
+		return err
+	}
+	dropped := f.s.DropHostKeyDoc(ad.a.Name)
+	if err := ad.p.saveKeyDocDrop(f.paths, *f.s, dropped); err != nil {
 		return err
 	}
 	return ad.settled(record)

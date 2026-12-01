@@ -237,6 +237,11 @@ func TestADeviceWithNoPinPinsTheKeyOfTheHeadsCertificate(t *testing.T) {
 	c.store(t, nil)
 	cert := c.certFor(t, c.phone, "web1", "web1")
 	c.serveCert(t, nil, cert, nil)
+	older, _ := c.serveKeyDoc(t)
+	if err := c.keepsKeyDocBeside(older); err != nil {
+		t.Fatal(err)
+	}
+	c.later(time.Minute)
 	served, ts := c.serveKeyDoc(t)
 	got, err := c.pin(t, "web1")
 	if err != nil {
@@ -252,5 +257,8 @@ func TestADeviceWithNoPinPinsTheKeyOfTheHeadsCertificate(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) || !reflect.DeepEqual(stored["web1"], want) || !got.Pin.Vouches() {
 		t.Errorf("PinFromHostCert = %+v and the store holds %+v, want %+v, which vouches and is enrolled at the key document's ts", got, stored["web1"], want)
+	}
+	if kept := c.state(t).HostKeyDocs; len(kept) != 0 {
+		t.Errorf("the state keeps %v beside hosts.json, want nothing once the record keeps the document", kept)
 	}
 }

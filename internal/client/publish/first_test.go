@@ -99,6 +99,8 @@ type coordinatorFake struct {
 
 	getPolicyFailsAt atomic.Uint64
 	onGetPolicy      atomic.Pointer[func(version uint64)]
+	// onReport runs on each GetHostReport before the service takes mu, so that it may call the service itself.
+	onReport atomic.Pointer[func(host string)]
 
 	mu       sync.Mutex
 	head     *commonv1.Entry
@@ -652,6 +654,9 @@ func (f *coordinatorFake) GetHostReport(_ context.Context, req *ownerv1.GetHostR
 	f.reportReads.Add(1)
 	if says := f.reportSays.Load(); says != nil {
 		return nil, connect.NewError(connect.CodeUnavailable, *says)
+	}
+	if hook := f.onReport.Load(); hook != nil {
+		(*hook)(req.GetHost())
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()

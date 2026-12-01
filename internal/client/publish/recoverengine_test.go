@@ -1,0 +1,105 @@
+package publish
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/tilism-labs/tilism-access/internal/client/keys"
+	"github.com/tilism-labs/tilism-access/internal/client/machine"
+)
+
+type routeFront struct{ asked int }
+
+func (*routeFront) confirmDrops(context.Context, recoverAppDrops) (dropsAnswer, error) {
+	return dropsWait, errAppRecoverNotBuilt
+}
+
+func (f *routeFront) device() deviceSigner {
+	f.asked++
+	return unbuiltDevice{}
+}
+
+func (*routeFront) done(recoveryDone) error { return nil }
+
+func TestTheEngineTakesTheStepOfEachPhase(t *testing.T) {
+	t.Parallel()
+	hash := func(b string) string { return "sha256:" + strings.Repeat(b, 64) }
+	drops := func(signed bool) *keys.RecordedDrops {
+		return &keys.RecordedDrops{Version: 6, Hash: hash("1"), KeyList: hash("2"), Lines: hash("3"), Signed: signed}
+	}
+	tests := []struct {
+		name      string
+		devices   []string
+		state     func(w *phaseWorld, s *keys.State)
+		wantPhase recoveryPhase
+		wantAsked int
+		wantErr   error
+		// builds is a step that builds drops, which needs the coordination service that this test lacks, so it ends in a stop of
+		// its own.
+		builds bool
+	}{
+		{name: "the choose phase waits for a lost device", devices: []string{"mac"}, wantPhase: phaseChoose, wantAsked: 1, wantErr: machine.ErrSetupWaiting},
+		{name: "a chosen phase builds the drops", devices: []string{"mac"}, wantPhase: phaseChosen, wantAsked: 1, builds: true,
+			state: func(w *phaseWorld, s *keys.State) { s.RecoveryLost = []string{w.mac} }},
+		{name: "built drops are read from their files", devices: []string{"mac"}, wantPhase: phaseDropsBuilt, wantAsked: 1, wantErr: fs.ErrNotExist,
+			state: func(w *phaseWorld, s *keys.State) {
+				s.RecoveryLost, s.Recovery = []string{w.mac}, &keys.Recovery{Drops: drops(false)}
+			}},
+		{name: "signed drops are read from their files", devices: []string{"mac"}, wantPhase: phaseDropsSigned, wantAsked: 1, wantErr: fs.ErrNotExist,
+			state: func(w *phaseWorld, s *keys.State) {
+				s.RecoveryLost, s.Recovery = []string{w.mac}, &keys.Recovery{Drops: drops(true)}
+			}},
+		{name: "landed drops take the recovery publish", wantPhase: phaseDropsLanded, wantAsked: 2, wantErr: errAppRecoverNotBuilt,
+			state: func(_ *phaseWorld, s *keys.State) { s.RecoveryChosen = true }},
+		{name: "a signed recovery publish takes the recovery publish", wantPhase: phaseRecoverySigned, wantAsked: 2, wantErr: errAppRecoverNotBuilt,
+			state: func(_ *phaseWorld, s *keys.State) {
+				s.RecoveryChosen, s.Recovery = true, &keys.Recovery{Publish: &keys.RecordedPublish{Version: 6, Hash: hash("4"), KeyList: hash("5")}}
+			}},
+		{name: "a landed recovery publish takes the close", devices: []string{"app"}, wantPhase: phaseRecoveryLanded, wantAsked: 1, wantErr: errAppRecoverNotBuilt},
+		{name: "the Done mark takes the close", devices: []string{"app"}, wantPhase: phaseDone, wantAsked: 1, wantErr: errAppRecoverNotBuilt,
+			state: func(_ *phaseWorld, s *keys.State) { s.Recovery = &keys.Recovery{Done: true} }},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w, r := newPhaseWorld(t), newRecovery(t)
+			head := w.head(tc.devices...)
+			s := keys.State{Tenant: r.account.Tenant, CoordinatorURL: r.account.URL, CoordinatorPin: r.account.Pin, ReadKey: w.appRead}
+			if tc.state != nil {
+				tc.state(w, &s)
+			}
+			if err := keys.Save(r.paths.Owner, s); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := phaseOf(t.Context(), s, keys.Key{Label: "app", Pub: w.app}, w.recoveryLine, recoveryView{head: head}); err != nil || got != tc.wantPhase {
+				t.Fatalf("the state is in phase %d, %v, want %d", got, err, tc.wantPhase)
+			}
+			var out bytes.Buffer
+			p := Publisher{Admin: r.admin}
+			p.Admin.Out = &out
+			run := appRecoverRun{paths: r.paths, acct: keys.Account{Tenant: r.account.Tenant, URL: r.account.URL, Pin: r.account.Pin},
+				own: keys.AppRecoveryKeys{Admin: keys.Key{Label: "app", Pub: w.app}}, backup: w.recovery.PublicKey()}
+			front := &routeFront{}
+			err := p.recoverEngine(t.Context(), run, front, appChoice{head: head, v: w.verifier, lost: recordedLost(head.Doc(), s)})
+			stopped := errors.Is(err, tc.wantErr)
+			if tc.builds {
+				stopped = err != nil && !errors.Is(err, errAppRecoverNotBuilt) && !errors.Is(err, machine.ErrSetupWaiting)
+			}
+			if !stopped || front.asked != tc.wantAsked {
+				t.Errorf("the engine = %v after asking for the signer %d times, want %v after %d", err, front.asked, tc.wantErr, tc.wantAsked)
+			}
+			if tc.wantPhase == phaseChoose {
+				var doc recoverAppDoc
+				if err := json.Unmarshal(out.Bytes(), &doc); err != nil || !slices.Equal(doc.WaitingFor, []string{appRecoverWaitLostDevice}) || len(doc.Candidates) != 1 {
+					t.Errorf("the engine printed %q (%v), want the document of the lost-device wait with 1 candidate", out.String(), err)
+				}
+			}
+		})
+	}
+}

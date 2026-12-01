@@ -1184,3 +1184,33 @@ func TestADropCarryRunOnSignedDropsSendsThemAsTheyAreAndSaysSo(t *testing.T) {
 		t.Errorf("the signed drops carry %d records, and the rerun told %q, want 1 carried and a line that --drop-carry changes nothing", signed.Carried, told)
 	}
 }
+
+func TestARecordThatHoldsMarksAndNoDropsBuildsDropsInsteadOfReadingThem(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		edit func(t *testing.T, a *appRecovery, s *keys.State)
+	}{
+		{name: "a record of marks alone", edit: func(_ *testing.T, _ *appRecovery, s *keys.State) { s.Recovery = &keys.Recovery{Done: true} }},
+		{name: "dead drops beside a mark", edit: func(t *testing.T, a *appRecovery, s *keys.State) {
+			s.Recovery.Done = true
+			a.old.phonePublishes(t, expiresUp)
+		}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			a := newAppRecovery(t, withoutTheMac)
+			a.dropsWait(t)
+			s := a.state(t)
+			tc.edit(t, a, &s)
+			if err := keys.Save(a.paths.Owner, s); err != nil {
+				t.Fatal(err)
+			}
+			a.dropsWait(t)
+			if rec := a.state(t).Recovery; rec == nil || rec.Drops == nil || !rec.Done {
+				t.Errorf("the record after the run is %+v, want the new drops beside the Done mark", rec)
+			}
+		})
+	}
+}

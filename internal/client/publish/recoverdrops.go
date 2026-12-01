@@ -79,14 +79,11 @@ func (p Publisher) appRevocation(run appRecoverRun, s *keys.State, c appChoice) 
 	return revocation{p: quiet, owner: run.paths.Owner, service: service, s: s, read: run.tokens, head: c.head, verifier: c.v}, nil
 }
 
-// appDrops lets go of recorded drops that no longer follow the head, or have expired, first ([revocation.liveDrops]). It then
-// tests the kept IDs ([revocation.testKept]), so that nothing is built or signed before the test.
-func (p Publisher) appDrops(ctx context.Context, run appRecoverRun, c appChoice, answer machine.RecoverAppFlags) error {
-	s, err := keys.Load(run.paths.Owner)
-	if err != nil {
-		return err
-	}
-	r, err := p.appRevocation(run, &s, c)
+// appDrops lets go of recorded drops that no longer follow the head, or have expired, first ([revocation.liveDrops]), and then
+// tests the kept IDs ([revocation.testKept]), so that nothing is built or signed before the test. s is the state that the run
+// holds, which this step changes and saves, so that no step of the run reads another copy.
+func (p Publisher) appDrops(ctx context.Context, run appRecoverRun, c appChoice, s *keys.State, answer machine.RecoverAppFlags) error {
+	r, err := p.appRevocation(run, s, c)
 	if err != nil {
 		return err
 	}
@@ -102,25 +99,25 @@ func (p Publisher) appDrops(ctx context.Context, run appRecoverRun, c appChoice,
 		return err
 	}
 	switch {
-	case s.Recovery == nil:
-		return p.buildDrops(ctx, run, r, c, &s, kept, answer.DropCarry)
+	case s.Recovery == nil || s.Recovery.Drops == nil:
+		return p.buildDrops(ctx, run, r, c, s, kept, answer.DropCarry)
 	case s.Recovery.Drops.Signed:
 		if answer.DropCarry {
 			say(p.Admin.Err, "tilism: %s, so --drop-carry changes nothing: their signed bytes can't change, and this run sends them as they are\n", dropsHeld)
 		}
-		return p.sendSigned(ctx, run, r, c, &s, next)
+		return p.sendSigned(ctx, run, r, c, s, next)
 	case kept.letGo > 0, answer.DropCarry:
-		return p.buildDrops(ctx, run, r, c, &s, kept, answer.DropCarry)
+		return p.buildDrops(ctx, run, r, c, s, kept, answer.DropCarry)
 	case s.Recovery.Drops.Hash == answer.ConfirmDrops:
-		return p.signDrops(ctx, run, r, c, &s, next, kept)
+		return p.signDrops(ctx, run, r, c, s, next, kept)
 	}
-	return p.waitAtDrops(run, &s)
+	return p.waitAtDrops(run, s)
 }
 
-// liveDrops lets go of dead drops in r.s and returns the zero document for them; drops built on another head than the one that r
-// follows, or expired, are dead. The caller saves.
+// liveDrops returns the zero document for a record that holds no drops, and lets go of dead drops in r.s with the zero document
+// as their policy; drops built on another head than r follows, or expired, are dead. The caller saves.
 func (r revocation) liveDrops(dir string) (policydoc.Doc, error) {
-	if r.s.Recovery == nil {
+	if r.s.Recovery == nil || r.s.Recovery.Drops == nil {
 		return policydoc.Doc{}, nil
 	}
 	d := r.s.Recovery.Drops
@@ -558,31 +555,6 @@ func (r revocation) postCuts(ctx context.Context, dir string, d keys.RecordedDro
 	return r.postAll(ctx, dir, cuts)
 }
 
-// landedDrops sends the recorded grants documents again with their recorded signatures and then posts the cuts, for a run whose
-// head is the drops' policy. The coordination service takes what it holds already as a duplicate, so a rerun sends nothing new.
-func (p Publisher) landedDrops(ctx context.Context, run appRecoverRun, c appChoice) error {
-	s, err := keys.Load(run.paths.Owner)
-	if err != nil {
-		return err
-	}
-	if s.Recovery == nil || s.Recovery.Drops == nil || !s.Recovery.Drops.Signed || c.head.Hash() != s.Recovery.Drops.Hash {
-		return nil
-	}
-	d := *s.Recovery.Drops
-	r, err := p.appRevocation(run, &s, c)
-	if err != nil {
-		return err
-	}
-	pub, err := recordedPublication(run.paths.Owner, d, run.backup)
-	if err != nil {
-		return err
-	}
-	if _, err := r.p.sendGrants(ctx, r.service, run.paths, r.s, c.head.Doc(), pub, r.read.Call); err != nil {
-		return cutsUnposted(err)
-	}
-	return r.postCuts(ctx, run.paths.Owner, d)
-}
-
 // holdsLostKey reports whether doc holds a key of the lost devices, other than own, this device's read key, which the review
 // never drops.
 func holdsLostKey(doc policydoc.Doc, own string, lost []policydoc.AdminKey) bool {
@@ -639,21 +611,6 @@ func recordedPublication(dir string, d keys.RecordedDrops, own ssh.PublicKey) (p
 	}
 	pair := &ownerv1.PublishPolicyRequest{Policy: policyEntry, Keylist: keyList}
 	return publication{pair: pair, grants: grants, own: own, keepsBaseline: func() bool { return false }, resend: dropsGrants}, nil
-}
-
-// postAll posts the recorded records ids in their order and stops at the first that the coordination service does not store or
-// hold already. A rerun posts them again, which signs nothing, because the record holds their signatures.
-func (r revocation) postAll(ctx context.Context, dir string, ids []string) error {
-	for _, id := range ids {
-		e, err := keys.RecoveryEntry(dir, id, keys.RecordEntry)
-		if err != nil {
-			return err
-		}
-		if err := r.post(ctx, record{entry: e}); err != nil {
-			return fmt.Errorf("the record %s of the drops: %w", id, err)
-		}
-	}
-	return nil
 }
 
 func posted(s keys.State) bool { return len(s.RecoveryKept) > 0 }

@@ -215,10 +215,12 @@ func TestAnEnrollingPublishIs1ApprovalAndKeepsTheKeyDocument(t *testing.T) {
 		approvals []string
 		certified bool
 		replaces  bool
+		beside    bool
 	}{
-		{"a known-hosts record", hosts.PinKnownHosts, []string{"sign-host-certs"}, true, false},
-		{"a first-use record", hosts.PinFirstUse, []string{"sign-publish"}, false, false},
-		{"a record that a fingerprint replaces", hosts.PinFingerprint, []string{"sign-host-certs"}, true, true},
+		{"a known-hosts record", hosts.PinKnownHosts, []string{"sign-host-certs"}, true, false, false},
+		{"a first-use record", hosts.PinFirstUse, []string{"sign-publish"}, false, false, false},
+		{"a record that a fingerprint replaces", hosts.PinFingerprint, []string{"sign-host-certs"}, true, true, false},
+		{"a first-use record of a host whose key document the state keeps beside hosts.json, which drops it", hosts.PinFirstUse, []string{"sign-publish"}, false, false, true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -226,6 +228,13 @@ func TestAnEnrollingPublishIs1ApprovalAndKeepsTheKeyDocument(t *testing.T) {
 			w := enrolWorld(t)
 			e := w.enrolment(t, tc.pin)
 			e.ReplacesKey = tc.replaces
+			if tc.beside {
+				s := w.state(t)
+				s.KeepHostKeyDoc("web1", &hosts.KeptKeyDoc{Floor: 1})
+				if err := keys.Save(w.paths.Owner, s); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if tc.replaces {
 				w.saveStore(t, hosts.Hosts{"web1": {Key: keyLineOf(t), ReportKey: keyLineOf(t), Pin: hosts.PinKnownHosts, EnrolledAt: 1, KeyDoc: &hosts.KeptKeyDoc{Floor: 1},
 					DelegateKey: lineOf(p256Signer(t).PublicKey())}})
@@ -261,6 +270,9 @@ func TestAnEnrollingPublishIs1ApprovalAndKeepsTheKeyDocument(t *testing.T) {
 			want := &hosts.KeptKeyDoc{Doc: string(put.GetPayload()), Sig: string(put.GetSig()), Floor: doc.TS}
 			if record.Key != e.Record.Key || record.ReportKey != e.Record.ReportKey || record.DelegateKey != e.Record.DelegateKey || record.Pin != tc.pin || !reflect.DeepEqual(record.KeyDoc, want) || !reflect.DeepEqual(out.Kept, want) {
 				t.Errorf("hosts.json holds %+v and the call returned %+v, want the enrolled record, with its delegate key, and the key document %+v", record, out.Kept, want)
+			}
+			if kept := w.state(t).HostKeyDocs; len(kept) != 0 {
+				t.Errorf("the state keeps %v beside hosts.json, want nothing once the record keeps web1's document", kept)
 			}
 			if out.Hashes["web1"] != bundle.RecordID(w.co.heldObject("web1")) || out.Head.Version != 2 || out.Verifier == nil {
 				t.Errorf("the call returned the hash %q, the head of version %d and verifier %v, want the document's hash, version 2 and a verifier", out.Hashes["web1"], out.Head.Version, out.Verifier)

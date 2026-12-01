@@ -98,7 +98,7 @@ func (p Publisher) recoverAppFrom(ctx context.Context, in machine.SetupInput, fi
 	if err != nil {
 		return err
 	}
-	run.key, run.tokens = key, tokens
+	run.key, run.tokens, run.answer = key, tokens, *in.RecoverApp
 	if !resumed {
 		if err := p.recoverAppState(ctx, run); err != nil {
 			return err
@@ -108,14 +108,70 @@ func (p Publisher) recoverAppFrom(ctx context.Context, in machine.SetupInput, fi
 	if err != nil {
 		return err
 	}
-	if len(choice.lost) == 0 {
-		if err := p.landedDrops(ctx, run, choice); err != nil {
+	s, err := keys.Load(run.paths.Owner)
+	if err != nil {
+		return err
+	}
+	dev, err := p.appDevice(ctx, s)
+	if err != nil {
+		return err
+	}
+	return p.recoverEngine(ctx, run, appFront{dev: dev}, choice)
+}
+
+// recoverEngine is step 8 of a run, for both forms of the recovery: it follows the head, reads the phase, and takes the step of
+// that phase. Every step reads and changes the 1 state that the engine loaded, so that none reads a copy that the step before
+// it left stale.
+func (p Publisher) recoverEngine(ctx context.Context, run appRecoverRun, front recoveryFront, c appChoice) error {
+	s, err := keys.Load(run.paths.Owner)
+	if err != nil {
+		return err
+	}
+	var sent resends
+	c, view, err := p.afterFollow(ctx, run, c, &s, front.device(), &sent)
+	if err != nil {
+		return err
+	}
+	backup, err := adminKeyOf(c.head.Doc(), run.backup)
+	if err != nil {
+		return err
+	}
+	phase, err := phaseOf(ctx, s, run.own.Admin, backup.Key, view)
+	if err != nil {
+		return err
+	}
+	switch phase {
+	case phaseChoose:
+		return p.waitForLostDevice(run, s, lostCandidates(c.head.Doc(), backup.Key, s.ReadKey))
+	case phaseChosen, phaseDropsBuilt, phaseDropsSigned:
+		return p.appDrops(ctx, run, c, &s, run.answer)
+	case phaseDropsLanded, phaseRecoverySigned:
+		if err := p.landedDrops(ctx, run, c, &s); err != nil {
 			return err
 		}
-		return errAppRecoverNotBuilt
+		return p.recoverPublish(ctx, run, c, &s, front.device(), &sent)
+	case phaseRecoveryLanded, phaseDone:
+		if err := p.landedDrops(ctx, run, c, &s); err != nil {
+			return err
+		}
+		report, err := p.closeRecovery(ctx, run, c, &s)
+		if err != nil {
+			return err
+		}
+		return front.done(report)
 	}
-	return p.appDrops(ctx, run, choice, *in.RecoverApp)
+	return fmt.Errorf("the recovery is in phase %d, which this tilism does not take", phase)
 }
+
+type appFront struct{ dev deviceSigner }
+
+func (appFront) confirmDrops(context.Context, recoverAppDrops) (dropsAnswer, error) {
+	return dropsWait, errAppRecoverNotBuilt
+}
+
+func (f appFront) device() deviceSigner { return f.dev }
+
+func (appFront) done(recoveryDone) error { return errAppRecoverNotBuilt }
 
 // atPublish makes a stop while the state in paths keeps an ID of the drops' records the `publish` wait, whatever its step, because
 // the posted records may be in force already; the wait wraps err. Any other stop is err as it is.
@@ -162,6 +218,7 @@ type appRecoverRun struct {
 	key    keys.Key
 	backup ssh.PublicKey
 	tokens *keys.ReadKey
+	answer machine.RecoverAppFlags
 }
 
 // doneOwner reports false while the owner mode is not done. A done owner that is this recovery, done, prints the document of exit
@@ -196,6 +253,12 @@ func appRecoveryDone(s keys.State, app keys.Key, head policydoc.Doc) bool {
 	if s.Recovery != nil && s.Recovery.Publish != nil {
 		return false
 	}
+	return headHoldsRecovery(s, app, head)
+}
+
+// headHoldsRecovery is [appRecoveryDone]'s test of the head alone, whatever the record holds. It is the test of a recovery
+// publish that landed before the record lets go of it.
+func headHoldsRecovery(s keys.State, app keys.Key, head policydoc.Doc) bool {
 	holdsApp, holdsRead := false, false
 	for _, k := range head.AdminKeys.All() {
 		if s.IsRecoveryLost(k.Key) {
