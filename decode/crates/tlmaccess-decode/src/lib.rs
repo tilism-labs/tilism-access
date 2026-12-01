@@ -72,7 +72,7 @@ pub use refusal::{
 };
 pub use request::{Context, KeyRole, Subcommand};
 pub use seal_key::SealKey;
-pub use sign_host_certs::{HostCerts, HostCertsFault};
+pub use sign_host_certs::{FollowOn, FollowOnFault, HostCerts, HostCertsFault, follow_on};
 pub use sign_publish::{MoveFault, PublishFault, RecordsFault, RecoveryCall};
 pub use sign_record::RecordFault;
 pub use text::{Quoted, Text, escape};

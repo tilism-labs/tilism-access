@@ -20,8 +20,9 @@ use sha2::{Digest, Sha256};
 use stdin::string;
 use tlmaccess_decode::follow::Origin;
 use tlmaccess_decode::{
-    BundleTieFault, CertFault, Context, Decoded, FramingFault, HostCertsFault, KeyRole,
-    PublishFault, Quoted, Refusal, SealKey, Subcommand, TiedField, TiedPolicy, decode,
+    BundleTieFault, CertFault, Context, Decoded, FollowOnFault, FramingFault, HostCertsFault,
+    KeyRole, PublishFault, Quoted, Refusal, SealKey, Subcommand, TiedField, TiedPolicy, decode,
+    follow_on,
 };
 
 const ANSWER: &str = "refusing to sign these host certificates";
@@ -250,33 +251,213 @@ fn a_request_is_described_once_and_signs_the_certificates_in_the_order_of_the_ch
     rows.end();
 }
 
-#[test]
-fn the_record_is_the_digest_that_sign_publish_computes_for_the_follow_on_that_adds_the_certificates()
- {
-    let world = World::new();
+/// The follow-on that `tilism` sends after [`HostCerts::of`]: its pair, the bundles of `s1` and `s2` each with the
+/// certificate that `admin` signed for it, and the host-key pair of `s1`.
+fn sent_follow_on(world: &World, request: &HostCerts) -> Request {
     let admin = &world.admin;
-    let request = HostCerts::of(&world);
-    let certs = run(&world.context(), &request).expect("a request that decodes");
-    let record = certs.host_certs().expect("a host certificates answer");
     let certified = |doc: Doc, name: &str| {
         doc.with("host_cert", quoted(&Cert::host(name, admin).line(admin).0))
     };
-    let follow = Request {
+    Request {
         documents: vec![
             bundle_part(&certified(Doc::of(admin), "s1")),
             bundle_part(&certified(Doc::s2(admin), "s2")),
             part(HOST_KEY, &host_key("s1", TENANT)),
         ],
         ..request.publish.clone()
-    };
+    }
+}
+
+/// `sign-publish` of `follow` in a context that holds the certificate record of `certs`.
+fn decode_follow_on(world: &World, certs: &Decoded, follow: &Request) -> Decoded {
+    let record = certs.host_certs().expect("a host certificates answer");
     let context = world
         .context()
         .with_certificate_record(record.certificates())
         .expect("32-byte hashes");
-    let publish = decode(Subcommand::SignPublish, &context, &follow.bytes())
-        .expect("the follow-on that adds the certificates");
+    decode(Subcommand::SignPublish, &context, &follow.bytes())
+        .expect("the follow-on that adds the certificates")
+}
+
+/// The DER ECDSA-Sig-Value that the helper answers for `field`, a certificate's signature field of the format and a
+/// blob of 2 mpints, each of which is positive and so the content of a DER INTEGER as it stands.
+fn der_of(field: &[u8]) -> Vec<u8> {
+    let take = |rest: &mut &[u8]| {
+        let (length, tail) = rest.split_first_chunk::<4>().expect("a length");
+        let (value, tail) = tail.split_at(u32::from_be_bytes(*length) as usize);
+        *rest = tail;
+        value.to_vec()
+    };
+    let mut rest = field;
+    take(&mut rest);
+    let blob = take(&mut rest);
+    let mut rest = blob.as_slice();
+    let mut integers = Vec::new();
+    for _ in 0..2 {
+        let value = take(&mut rest);
+        integers.extend([0x02, u8::try_from(value.len()).expect("a short integer")]);
+        integers.extend(value);
+    }
+    let mut der = vec![
+        0x30,
+        u8::try_from(integers.len()).expect("a short sequence"),
+    ];
+    der.extend(integers);
+    der
+}
+
+/// The helper's signature of each certificate of `request`, as it answers them.
+fn signatures(world: &World, request: &HostCerts) -> Vec<Vec<u8>> {
+    request
+        .certificates
+        .iter()
+        .map(|to_sign| der_of(&world.admin.sign_field(to_sign)))
+        .collect()
+}
+
+#[test]
+fn the_record_is_the_digest_that_sign_publish_computes_for_the_follow_on_that_adds_the_certificates()
+ {
+    let world = World::new();
+    let request = HostCerts::of(&world);
+    let certs = run(&world.context(), &request).expect("a request that decodes");
+    let publish = decode_follow_on(&world, &certs, &sent_follow_on(&world, &request));
     assert!(certs.publish_digest().is_some());
     assert_eq!(certs.publish_digest(), publish.publish_digest());
+}
+
+#[test]
+fn the_follow_on_signs_the_request_with_each_certificate_that_the_helper_signed_added_to_its_bundle()
+ {
+    let world = World::new();
+    let request = HostCerts::of(&world);
+    let built = follow_on(
+        &request.bytes(),
+        &approved_digest(&request),
+        &signatures(&world, &request),
+    )
+    .expect("the follow-on of a request that decodes");
+    let follow = sent_follow_on(&world, &request);
+    let sent: Vec<_> = [&follow.policy, &follow.key_list]
+        .into_iter()
+        .chain(&follow.documents)
+        .map(|part| part.preimage.clone())
+        .collect();
+    assert_eq!(
+        built.preimages(),
+        sent,
+        "the preimages of the follow-on that tilism sends"
+    );
+    assert_eq!(
+        built.digest().to_vec(),
+        sha256(&follow.bytes()),
+        "the SHA-256 of the stdin of the follow-on that tilism sends"
+    );
+    let certs = run(&world.context(), &request).expect("a request that decodes");
+    let signed: Vec<_> = decode_follow_on(&world, &certs, &follow)
+        .to_sign()
+        .iter()
+        .map(|to_sign| to_sign.bytes().to_vec())
+        .collect();
+    assert_eq!(
+        built.preimages(),
+        signed,
+        "what sign-publish signs of that follow-on"
+    );
+}
+
+#[test]
+fn a_follow_on_that_the_request_and_the_signatures_cannot_build_is_refused() {
+    let world = World::new();
+    let admin = &world.admin;
+    let ok = HostCerts::of(&world);
+    let signed = |request: HostCerts| {
+        let signatures = signatures(&world, &request);
+        (request.bytes(), approved_digest(&request), signatures)
+    };
+    let certified = |names: &[&str]| {
+        let certificates = names.iter().map(|name| Cert::host(name, admin).bytes());
+        signed(ok.clone().with_certificates(certificates.collect()))
+    };
+    let bundles = |first: String| {
+        signed(HostCerts {
+            bundles: vec![first, Doc::s2(admin).text()],
+            ..ok.clone()
+        })
+    };
+    let (ok_bytes, ok_approved, ok_signatures) = signed(ok.clone());
+    let holding = Doc::of(admin).with("host_cert", quoted(&Cert::host("s1", admin).line(admin).0));
+    let rows = [
+        (
+            "a request that does not frame",
+            (vec![0, 0, 0, 9], vec![0; 32], Vec::new()),
+            FollowOnFault::Framing,
+        ),
+        (
+            "a request that is not the approved one",
+            (ok_bytes.clone(), vec![0; 32], ok_signatures.clone()),
+            FollowOnFault::Unapproved,
+        ),
+        (
+            "a signature short",
+            (
+                ok_bytes.clone(),
+                ok_approved.clone(),
+                ok_signatures[..1].to_vec(),
+            ),
+            FollowOnFault::Count {
+                certificates: 2,
+                signatures: 1,
+            },
+        ),
+        (
+            "a signature too many",
+            (
+                ok_bytes,
+                ok_approved,
+                [&ok_signatures[..], &ok_signatures[..1]].concat(),
+            ),
+            FollowOnFault::Count {
+                certificates: 2,
+                signatures: 3,
+            },
+        ),
+        (
+            "a certificate that is not laid out as OpenSSH has it",
+            signed(
+                ok.clone()
+                    .with_certificates(vec![b"no certificate".to_vec()]),
+            ),
+            FollowOnFault::Certificate { index: 0 },
+        ),
+        (
+            "a certificate of no bundle's server",
+            certified(&["s1", "s3"]),
+            FollowOnFault::Server { index: 1 },
+        ),
+        (
+            "a bundle that is no grants document",
+            bundles("{}".to_owned()),
+            FollowOnFault::Bundle { index: 0 },
+        ),
+        (
+            "a bundle that holds a host_cert",
+            bundles(holding.text()),
+            FollowOnFault::Bundle { index: 0 },
+        ),
+        (
+            "a bundle that its host_cert makes no grants document",
+            bundles(Doc::of(admin).with("host_cert_keep", "true").text()),
+            FollowOnFault::Bundle { index: 0 },
+        ),
+    ];
+    for (name, (stdin, approved, signatures), want) in rows {
+        assert_eq!(
+            follow_on(&stdin, &approved, &signatures),
+            Err(want),
+            "{name}"
+        );
+    }
 }
 
 #[test]

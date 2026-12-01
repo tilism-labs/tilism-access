@@ -22,7 +22,7 @@ mod verify;
 
 pub(crate) use armor::SHORTEST as SHORTEST_ARMOR;
 pub(crate) use quorum::{Accepted, accepted_quorum, claimed_signers};
-pub(crate) use stdin::{Request, bind, open};
+pub(crate) use stdin::{Request, bind, open, preimage};
 
 pub use quorum::verify_quorum;
 pub use reason::Reason;

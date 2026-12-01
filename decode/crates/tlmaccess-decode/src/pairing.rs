@@ -13,6 +13,7 @@ use sha2::{Digest, Sha256};
 use crate::canonical::hex_digit;
 use crate::head::HASH_LEN;
 use crate::text::Text;
+use crate::wire;
 
 /// The 32 characters of Crockford's base32 in upper case, each at its index (pairing.md, "The code").
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -99,7 +100,7 @@ impl Hashed {
     fn of(label: &str, fields: &[&[u8]]) -> Self {
         let mut input = Vec::new();
         for field in std::iter::once(label.as_bytes()).chain(fields.iter().copied()) {
-            framed(&mut input, field);
+            wire::push_string(&mut input, field);
         }
         let hash = Sha256::digest(&input).into();
         Self { input, hash }
@@ -143,14 +144,6 @@ impl Hashed {
     }
 }
 
-/// `field` after its 4-byte big-endian length, which is `S(field)`. A length over `u32::MAX` has no encoding, and no
-/// input of a run comes close. The length saturates, so that were it ever reached, the hash would be no side's.
-fn framed(out: &mut Vec<u8>, field: &[u8]) {
-    let length = u32::try_from(field.len()).unwrap_or(u32::MAX);
-    out.extend_from_slice(&length.to_be_bytes());
-    out.extend_from_slice(field);
-}
-
 /// The bytes of `run_id` (pairing.md, "Encoding"): the 32 ASCII bytes of its text in an invite flow, and the 16 bytes that
 /// its digits spell in `device-signin`.
 fn run_id_bytes(flow: Flow, run_id: &str) -> Result<Vec<u8>, RunIdFault> {
@@ -182,8 +175,8 @@ pub fn commitment(inputs: &Inputs<'_>) -> Result<Hashed, RunIdFault> {
     let run_id = run_id_bytes(inputs.flow, inputs.run_id)?;
     let mut extra = Vec::new();
     if inputs.flow == Flow::DeviceSignin {
-        framed(&mut extra, inputs.joiner_key);
-        framed(&mut extra, inputs.head);
+        wire::push_string(&mut extra, inputs.joiner_key);
+        wire::push_string(&mut extra, inputs.head);
     }
     Ok(Hashed::of(
         "tlmaccess-sas-commit-v1",

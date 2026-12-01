@@ -66,28 +66,20 @@ impl Blob {
         }
     }
 
-    /// What the signature covers: the namespace, an empty reserved field, the hash algorithm and the hash of the
-    /// message (sshsig.md, "What a signature commits to"). It is built from the namespace of the blob, so a caller
-    /// has to have checked [`Blob::in_namespace`] first.
+    /// What the signature covers ([`signed_data`]), built from the namespace of the blob, so a caller has to have
+    /// checked [`Blob::in_namespace`] first.
     pub(super) fn signed_data(&self, hash: Hash, digest: &[u8]) -> Vec<u8> {
-        let mut data = MAGIC.to_vec();
-        for field in [
-            self.namespace.as_slice(),
-            b"".as_slice(),
-            hash.name(),
-            digest,
-        ] {
-            push_string(&mut data, field);
-        }
-        data
+        signed_data(&self.namespace, hash, digest)
     }
 }
 
-/// Appends `bytes` as a string. A length over `u32::MAX` has no encoding, and none of the fields here comes close,
-/// because a blob is at most 16 KiB and the digest is at most 64 bytes. The length saturates, so that were it ever
-/// reached, the data would not be what a signer signed and would fail to verify.
-fn push_string(out: &mut Vec<u8>, bytes: &[u8]) {
-    let length = u32::try_from(bytes.len()).unwrap_or(u32::MAX);
-    out.extend_from_slice(&length.to_be_bytes());
-    out.extend_from_slice(bytes);
+/// What an SSHSIG signature covers: `SSHSIG`, the namespace, an empty reserved field, the hash algorithm and the hash
+/// of the message (sshsig.md, "What a signature commits to"). A verifier checks a signature over it, and a helper signs
+/// it as the preimage of a message.
+pub(super) fn signed_data(namespace: &[u8], hash: Hash, digest: &[u8]) -> Vec<u8> {
+    let mut data = MAGIC.to_vec();
+    for field in [namespace, b"".as_slice(), hash.name(), digest] {
+        wire::push_string(&mut data, field);
+    }
+    data
 }

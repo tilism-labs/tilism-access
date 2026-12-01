@@ -58,6 +58,10 @@ use crate::document::Fault as DocumentFault;
 /// of the applied document.
 pub const NAMESPACE: &str = "tlmaccess-grants";
 
+/// The member of a grants document that holds its host certificate, which `sign-host-certs` carries a bundle without
+/// and its follow-on adds (signer.md, "`sign-host-certs`", step 8).
+pub(crate) const HOST_CERT: &str = "host_cert";
+
 /// The SSHSIG namespace of a delegated grants document, whose signers are the keys of 1 delegation (bundle.md, "Signed
 /// objects and namespaces"). The helper never signs in it, so [`Grants::parse`] refuses it, and `follow` reads the
 /// documents that other signers made in it.

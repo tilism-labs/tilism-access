@@ -53,7 +53,7 @@ pub use limits::Limits;
 pub use schema::{Field, Schema, check_schema};
 pub use value::{Object, Value};
 
-pub(crate) use cut::without_member;
+pub(crate) use cut::{with_member, without_member};
 pub(crate) use scan::{MAX_SAFE_INT, decimal, hex_digit};
 pub(crate) use write::push_string;
 

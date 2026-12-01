@@ -7,6 +7,8 @@
 
 use sha2::{Digest, Sha512};
 
+use super::blob::signed_data;
+use super::digest::Hash;
 use super::{MAGIC, namespace_text};
 use crate::refusal::{FrameFault, PreimageFault, Refusal};
 use crate::text::Quoted;
@@ -46,6 +48,12 @@ pub(crate) fn bind<'a>(preimage: &'a [u8], message: &'a [u8]) -> Result<Request<
         preimage,
         message,
     })
+}
+
+/// The preimage of `message` in `namespace` with the hash that the helper signs, which is the 1 preimage that [`bind`]
+/// accepts for it. A helper signs it for a document that it builds itself and was not given a preimage for.
+pub(crate) fn preimage(namespace: &str, message: &[u8]) -> Vec<u8> {
+    signed_data(namespace.as_bytes(), Hash::Sha512, &Sha512::digest(message))
 }
 
 fn split_frame(stdin: &[u8]) -> Result<(&[u8], &[u8]), Refusal> {

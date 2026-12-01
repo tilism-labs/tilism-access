@@ -7,12 +7,9 @@ use std::collections::BTreeSet;
 
 use crate::batch::Publish;
 use crate::canonical;
-use crate::grants::Described;
+use crate::grants::{Described, HOST_CERT};
 use crate::host_cert::HostCert;
 use crate::request::Context;
-
-/// The member of a bundle that `sign-host-certs` adds after the request.
-const HOST_CERT: &str = "host_cert";
 
 /// The digest of `request` for the app to compare with its record, or `None` when no record may let the request through
 /// unprompted. With a fresh record the app refuses such a request as not the one approved, and with none step 4's
@@ -36,7 +33,7 @@ pub(super) fn digest(
         .iter()
         .map(|pair| canonical::without_member(pair.message, HOST_CERT))
         .collect();
-    Some(request.approved_digest(cut?))
+    Some(request.approved_digest(&cut?))
 }
 
 /// Whether every hash of the certificate record is the certificate of some bundle of the request.

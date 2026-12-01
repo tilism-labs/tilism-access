@@ -527,13 +527,21 @@ impl Publish<'_> {
     /// its own request, so both read it here (signer.md, "`sign-host-certs`" step 7 and "`sign-publish`" step 3). This
     /// publish's own `bundles` field is not read, because a `sign-host-certs` request holds the bundles as chunks and no
     /// pairs.
-    pub(crate) fn approved_digest(
+    pub(crate) fn approved_digest(&self, bundles: &[impl AsRef<[u8]>]) -> [u8; 32] {
+        self.digest_with(bundles.iter().map(AsRef::as_ref))
+    }
+
+    /// The SHA-256 of this publish's chunks framed as a batch frames them on stdin, each with its 4-byte length in
+    /// front: the policy pair, then `bundle_chunks` in the place of the bundles, then the host-key pairs. It is the 1
+    /// framing of both the approved record and the follow-on of `sign-host-certs` (signer.md, "`sign-host-certs`",
+    /// steps 7 and 8), which differ only in the chunks that stand for the bundles.
+    pub(crate) fn digest_with<'c>(
         &self,
-        bundles: impl IntoIterator<Item = impl AsRef<[u8]>>,
+        bundle_chunks: impl IntoIterator<Item = &'c [u8]>,
     ) -> [u8; 32] {
         let mut hash = Sha256::new();
         let mut frame = |chunk: &[u8]| {
-            // A chunk was read behind a length of 4 bytes, so its length fits them.
+            // A chunk is no longer than a batch's limit or a grants document's, so its length fits 4 bytes.
             hash.update(u32::try_from(chunk.len()).unwrap_or(u32::MAX).to_be_bytes());
             hash.update(chunk);
         };
@@ -541,8 +549,8 @@ impl Publish<'_> {
             frame(pair.preimage);
             frame(pair.message);
         }
-        for bundle in bundles {
-            frame(bundle.as_ref());
+        for chunk in bundle_chunks {
+            frame(chunk);
         }
         for pair in &self.host_keys {
             frame(pair.preimage);

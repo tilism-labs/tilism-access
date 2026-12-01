@@ -495,7 +495,8 @@ impl From<Subcommand> for core::Subcommand {
     }
 }
 
-/// Why the decoder will not describe a request. The helper signs nothing and shows no prompt.
+/// Why the decoder will not describe a request. The helper signs nothing and shows no prompt. [`follow_on`] refuses
+/// with it too, after the owner has said yes to a `sign-host-certs`, and its contract says what the helper does then.
 ///
 /// `message` is the line the core writes for the refusal, which clips and escapes any text from the input, so it is safe
 /// to show. Every refusal but 1 is [`DecodeError::Refused`], because the signer protocol gives a helper's refusals 1
@@ -1534,6 +1535,53 @@ pub fn read_device_token(text: String) -> Result<DeviceTokenRecord, DeviceTokenE
         .map_err(DeviceTokenError::from)
 }
 
+/// The core's `FollowOn`: the `sign-publish` that follows a `sign-host-certs` (signer.md, "`sign-host-certs`", step 8)
+/// as the app keeps it. `preimages` are the bytes to sign of each of its pairs, in the order of its signatures, and
+/// `digest` is the SHA-256 of its stdin, which is its chunks, each with its 4-byte length in front.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FollowOn {
+    pub preimages: Vec<Vec<u8>>,
+    pub digest: Vec<u8>,
+}
+
+impl From<&core::FollowOn> for FollowOn {
+    fn from(follow_on: &core::FollowOn) -> Self {
+        Self {
+            preimages: follow_on.preimages().to_vec(),
+            digest: follow_on.digest().to_vec(),
+        }
+    }
+}
+
+/// The follow-on of a `sign-host-certs` request. `stdin` is the request that [`decode`] took, `approved` is the
+/// [`Decoded::publish_digest`] that it gave, and `signatures` are the DER signatures that the app made of its
+/// [`HostCerts`] certificates, in their order. It is the core's `follow_on`: on yes, the app signs the preimages under
+/// the approval of the certificates and keeps the signatures and the digest with the approved record, and a
+/// `sign-publish` whose stdin has that SHA-256 gets the signatures with no prompt ("The checks", step 3).
+///
+/// # Errors
+///
+/// [`DecodeError::Refused`] with the core's text for a request that does not give `approved`, and for a follow-on that
+/// the request and the signatures cannot build. The app then refuses the whole `sign-host-certs`: it answers no
+/// certificate and keeps nothing of the call, neither the record nor a signature, so a follow-on finds nothing kept and
+/// is refused.
+#[uniffi::export]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "UniFFI lowers bytes only as owned values"
+)]
+pub fn follow_on(
+    stdin: Vec<u8>,
+    approved: Vec<u8>,
+    signatures: Vec<Vec<u8>>,
+) -> Result<FollowOn, DecodeError> {
+    core::follow_on(&stdin, &approved, &signatures)
+        .map(|follow_on| FollowOn::from(&follow_on))
+        .map_err(|fault| DecodeError::Refused {
+            message: fault.to_string(),
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -1542,7 +1590,7 @@ mod tests {
         Baseline, BaselineOrigin, BundleStore, BundleStoreError, Check, DecodeError, Description,
         ForeignAgreement, ForeignStore, ForeignVerifier, KeyRole, PolicyHead, SealAgreement,
         SealAgreementError, SecondVerifier, SecondVerifierError, StoredBundle, Subcommand, Verdict,
-        bounded, core, decode, no_verdict_on_panic,
+        bounded, core, decode, follow_on, no_verdict_on_panic,
     };
 
     /// A store that answers every server with the same thing.
@@ -1558,6 +1606,17 @@ mod tests {
         answer: Result<Option<StoredBundle>, BundleStoreError>,
     ) -> Result<Option<core::BundleHead>, core::Refusal> {
         core::BundleStore::stored(&ForeignStore(Arc::new(Fixed(answer))), "s1")
+    }
+
+    #[test]
+    fn a_follow_on_that_cannot_be_built_crosses_the_boundary_as_a_refusal_with_the_cores_text() {
+        let fault = core::FollowOnFault::Framing;
+        assert_eq!(
+            follow_on(vec![0, 0, 0, 9], vec![0; 32], Vec::new()),
+            Err(DecodeError::Refused {
+                message: fault.to_string()
+            })
+        );
     }
 
     #[test]

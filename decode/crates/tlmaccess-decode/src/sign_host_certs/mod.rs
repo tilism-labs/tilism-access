@@ -18,15 +18,21 @@
 //! decoder keeps no state, so these belong to the app: the nonce, which [`HostCerts::nonce`] returns, is refused when
 //! the app has seen it before and is spent before the app shows the approval; and on yes the app records
 //! [`Decoded::publish_digest`] with the time and [`HostCerts::certificates`] for 15 minutes, before it signs.
+//!
+//! Once the certificates are signed, [`follow_on`] gives the bytes to sign of the `sign-publish` that follows, which
+//! the app signs under the same approval and keeps with the record, and the digest that its request must give
+//! (step 8).
 
 mod certificates;
 mod describe;
 mod fault;
+mod follow_on;
 mod frame;
 mod line;
 mod ties;
 
 pub use fault::HostCertsFault;
+pub use follow_on::{FollowOn, FollowOnFault, follow_on};
 
 use crate::batch::SIGN_HOST_CERTS;
 use crate::decoded::{Decoded, ToSign};
