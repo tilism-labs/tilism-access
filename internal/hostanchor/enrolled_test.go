@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"golang.org/x/crypto/ssh"
+
+	"github.com/tilism-labs/tilism-access/pkg/hostreport"
 )
 
 func ecKey(t *testing.T, curve elliptic.Curve) ssh.PublicKey {
@@ -27,6 +29,7 @@ func ecKey(t *testing.T, curve elliptic.Curve) ssh.PublicKey {
 
 func TestEncodeEnrolledWritesCanonicalBytesThatDecodeBack(t *testing.T) {
 	host, report, delegate := key(t, "host"), key(t, "report"), ecKey(t, elliptic.P256())
+	ca, relay := key(t, "ca"), key(t, "relay")
 	for _, c := range []struct {
 		name string
 		e    Enrolled
@@ -40,6 +43,10 @@ func TestEncodeEnrolledWritesCanonicalBytesThatDecodeBack(t *testing.T) {
 				keyLine(delegate), keyLine(host), keyLine(report))},
 		{"a host that blocks both, whose ssh-keygen lists no KRL", Enrolled{HostPub: host, ReportPub: report, RootLogin: RootBlocked, RootLoginWhy: "AllowUsers does not list it"},
 			fmt.Sprintf(`{"host_pub":%q,"krl_listing":false,"report_pub":%q,"root_login":"blocked","root_login_why":"AllowUsers does not list it","v":2}`, keyLine(host), keyLine(report))},
+		{"a host with no TPM that holds a routine CA pair in a file",
+			Enrolled{HostPub: host, ReportPub: report, CA: hostreport.CAKeys{Custody: hostreport.CustodyFile, Pub: ca, RelayPub: relay}, RootLogin: RootDirect},
+			fmt.Sprintf(`{"ca_custody":"file","ca_pub":%q,"ca_relay_pub":%q,"host_pub":%q,"krl_listing":false,"report_pub":%q,"root_login":"direct","v":2}`,
+				keyLine(ca), keyLine(relay), keyLine(host), keyLine(report))},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got, err := EncodeEnrolled(c.e)
@@ -49,7 +56,8 @@ func TestEncodeEnrolledWritesCanonicalBytesThatDecodeBack(t *testing.T) {
 			back, err := DecodeEnrolled(got)
 			if err != nil || keyLine(back.HostPub) != keyLine(c.e.HostPub) || keyLine(back.ReportPub) != keyLine(c.e.ReportPub) ||
 				(back.DelegatePub == nil) != (c.e.DelegatePub == nil) || back.EKIssuer != c.e.EKIssuer || back.RootLogin != c.e.RootLogin ||
-				back.RootLoginWhy != c.e.RootLoginWhy || back.InstallUser != c.e.InstallUser || back.KRLListing != c.e.KRLListing {
+				back.RootLoginWhy != c.e.RootLoginWhy || back.InstallUser != c.e.InstallUser || back.KRLListing != c.e.KRLListing ||
+				back.CA.Custody != c.e.CA.Custody || back.CA.Held() != c.e.CA.Held() {
 				t.Errorf("DecodeEnrolled = %+v, %v, want %+v back", back, err, c.e)
 			}
 		})
@@ -68,6 +76,8 @@ func TestEncodeEnrolledRefusesAnAnswerThatAClientTurnsAway(t *testing.T) {
 		{"an issuer with no delegate key", Enrolled{HostPub: host, ReportPub: report, EKIssuer: "CN=EK CA", RootLogin: RootDirect}},
 		{"an issuer with a control byte", Enrolled{HostPub: host, ReportPub: report, DelegatePub: delegate, EKIssuer: "CN=EK\aCA", RootLogin: RootDirect}},
 		{"no root login", Enrolled{HostPub: host, ReportPub: report}},
+		{"a routine CA key that is the host key", Enrolled{HostPub: host, ReportPub: report, RootLogin: RootDirect,
+			CA: hostreport.CAKeys{Custody: hostreport.CustodyFile, Pub: host, RelayPub: key(t, "relay")}}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if _, err := EncodeEnrolled(c.e); !errors.Is(err, ErrEnrolled) {

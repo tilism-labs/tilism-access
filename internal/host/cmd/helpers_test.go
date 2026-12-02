@@ -116,6 +116,7 @@ type rig struct {
 	judgedFor, sudoUser             string
 	join                            JoinEnv
 	clock                           func() time.Time
+	ca                              *fakeCA
 }
 
 type faultingRunner struct {
@@ -241,7 +242,12 @@ func (r *rig) env(stdin string) Env {
 	if r.noExit {
 		exit = nil
 	}
+	var ca CAHost
+	if r.ca != nil {
+		ca = r.ca
+	}
 	return Env{
+		CA:   ca,
 		Exit: exit, HardBound: r.hardBound, UsersBound: r.usersBound,
 		Stdin: strings.NewReader(stdin), Stdout: &r.out, Stderr: &r.errOut, Root: r.root, SudoUser: r.sudoUser, Paths: r.paths,
 		Layout: func() (spool.Layout, error) {

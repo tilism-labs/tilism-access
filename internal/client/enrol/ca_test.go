@@ -279,6 +279,8 @@ func caExitCodes(src []byte) (map[string]int, error) {
 	return codes, nil
 }
 
+var cahostExits = map[string]int{"ExitKeyLost": cahost.ExitKeyLost, "ExitNoFirstHead": cahost.ExitNoFirstHead}
+
 func exitCodeOf(e ast.Expr) (int, error) {
 	switch v := e.(type) {
 	case *ast.BasicLit:
@@ -286,11 +288,13 @@ func exitCodeOf(e ast.Expr) (int, error) {
 			return strconv.Atoi(v.Value)
 		}
 	case *ast.SelectorExpr:
-		if pkg, ok := v.X.(*ast.Ident); ok && pkg.Name == "cahost" && v.Sel.Name == "ExitKeyLost" {
-			return cahost.ExitKeyLost, nil
+		if pkg, ok := v.X.(*ast.Ident); ok && pkg.Name == "cahost" {
+			if code, found := cahostExits[v.Sel.Name]; found {
+				return code, nil
+			}
 		}
 	}
-	return 0, errors.New("an exit code that is neither an integer nor cahost.ExitKeyLost")
+	return 0, errors.New("an exit code that is neither an integer nor 1 of cahost's named exits")
 }
 
 func caRefusalDrift(src []byte) []string {

@@ -1,4 +1,4 @@
-// Package packaging holds what a release ships beside the binaries: the 4 systemd units and the pinned release key.
+// Package packaging holds what a release ships beside the binaries: the 5 systemd units and the pinned release key.
 package packaging
 
 import (
@@ -12,6 +12,10 @@ import (
 // LinuxSbin is the directory of the binaries on a Linux host, whatever its init. It is /usr/sbin, not Debian's root:staff
 // 2775 /usr/local/sbin, whose group could replace a binary that root runs.
 const LinuxSbin = "/usr/sbin"
+
+// CAStatusFile is where the routine CA says which head it holds: the 1 file of the CA unit's RuntimeDirectory, which the
+// CA writes and apply reads. It lives here because apply links nothing of the CA's code.
+const CAStatusFile = "/run/tlmaccess-ca/status.json"
 
 // systemd holds the units exactly as installed, each under systemd/ with its unit name as the file name. The var is
 // unexported, so that no linked package can reassign it.

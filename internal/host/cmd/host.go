@@ -140,7 +140,7 @@ func (h *host) report(ctx context.Context, key ssh.Signer, now time.Time) error 
 	}
 	return h.publish(ctx, seal(key), now, func(pub report.Publisher, logins report.LoginRun) error {
 		if applied {
-			if err := pub.Reissue(last, logins, h.serverAccounts(ctx), fetcher, now); err != nil {
+			if err := pub.Reissue(last, logins, h.serverAccounts(ctx), h.caReport(ctx), fetcher, now); err != nil {
 				return err
 			}
 			h.reported(ctx, logins)
@@ -170,7 +170,7 @@ func (h *host) fresh(ctx context.Context, pub report.Publisher, rep apply.Report
 	}
 	in := report.Applied{Host: en.Server, Build: h.e.Build, Mark: mark, FetcherKey: fetcher, Rejected: rep.Rejected,
 		Dangers: rep.Dangers, InboxLeft: rep.Pulled.Inbox.Left, InboxUnread: rep.Pulled.Inbox.Unread, Logins: logins,
-		Denial: h.denial, DenialErr: h.denialErr, ServerAccounts: h.serverAccounts(ctx)}
+		Denial: h.denial, DenialErr: h.denialErr, ServerAccounts: h.serverAccounts(ctx), CA: h.caReport(ctx)}
 	var g bundle.Grants
 	// A record that arrives before a document applies is Deferred and never kept, so a host that has applied none has a
 	// digest of none.

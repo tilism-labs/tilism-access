@@ -71,8 +71,18 @@ func (r *Remote) WithObserver(o Observer) *Remote {
 // Fetch is the follower's [policydoc.Fetch]: the stored policy of a version, and ok false when the coordinator holds none.
 // A reply with no document is an error, because only a request with an if_not may get one.
 func (r *Remote) Fetch(ctx context.Context, version uint64) (policydoc.Signed, bool, error) {
+	return r.getPolicy(ctx, &cav1.CAServiceGetPolicyRequest{Version: &version}, version)
+}
+
+// FetchHead returns the coordinator's head, and ok false when it holds none, for a CA that takes its anchor from its first
+// head.
+func (r *Remote) FetchHead(ctx context.Context) (policydoc.Signed, bool, error) {
+	return r.getPolicy(ctx, &cav1.CAServiceGetPolicyRequest{}, 0)
+}
+
+func (r *Remote) getPolicy(ctx context.Context, req *cav1.CAServiceGetPolicyRequest, version uint64) (policydoc.Signed, bool, error) {
 	resp, err := call(ctx, "get policy", callTimeout, func(ctx context.Context) (*cav1.CAServiceGetPolicyResponse, error) {
-		return r.read.GetPolicy(ctx, &cav1.CAServiceGetPolicyRequest{Version: &version})
+		return r.read.GetPolicy(ctx, req)
 	})
 	switch {
 	case connect.CodeOf(err) == connect.CodeNotFound:

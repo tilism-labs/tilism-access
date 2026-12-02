@@ -25,9 +25,9 @@ func TestRootRefusesAStateDirectoryThatAnotherUserOwns(t *testing.T) {
 	w := newWorld(t, t.TempDir(), caUID, caUID, false)
 	must(t, os.Mkdir(w.l.StateDir, 0o700))
 	must(t, os.Chown(w.l.StateDir, strangerUID, strangerUID))
-	_, installErr := w.install(cacmd.CustodyFile)
-	uninstallErr := Uninstall(t.Context(), w.target())
-	for name, err := range map[string]error{"Install": installErr, "Uninstall": uninstallErr} {
+	_, keygenErr := w.keygen()
+	uninstallErr := Uninstall(t.Context(), w.target(), TakeApplyLock)
+	for name, err := range map[string]error{"Keygen": keygenErr, "Uninstall": uninstallErr} {
 		if err == nil || !strings.Contains(err.Error(), w.l.StateDir) {
 			t.Errorf("%s = %v; want a refusal that names %s", name, err, w.l.StateDir)
 		}
@@ -37,10 +37,14 @@ func TestRootRefusesAStateDirectoryThatAnotherUserOwns(t *testing.T) {
 	}
 }
 
-func TestRootInstallWritesWhatTheCAAcceptsAndUninstallLeavesNothing(t *testing.T) {
+func TestRootStartWritesWhatTheCAAcceptsAndUninstallLeavesNothing(t *testing.T) {
 	citier.Require(t)
 	w := newWorld(t, t.TempDir(), caUID, caUID, false)
+	var made []byte
 	w.initial = func(Command) ([]byte, error) {
+		if made != nil {
+			return made, nil
+		}
 		var lines []string
 		for _, p := range []string{w.l.CAKeyFile(), w.l.RelayKeyFile()} {
 			k, err := cakey.CreateFile(p)
@@ -52,13 +56,12 @@ func TestRootInstallWritesWhatTheCAAcceptsAndUninstallLeavesNothing(t *testing.T
 			}
 			lines = append(lines, strings.TrimSpace(string(ssh.MarshalAuthorizedKey(k.PublicKey()))))
 		}
-		return []byte(strings.Join(lines, "\n") + "\n"), nil
+		made = []byte(strings.Join(lines, "\n") + "\n")
+		return made, nil
 	}
-	if _, err := w.install(cacmd.CustodyFile); err != nil {
-		t.Fatal(err)
-	}
+	w.running()
 	w.checkCAAccepts(cacmd.CustodyFile)
-	if err := Uninstall(t.Context(), w.target()); err != nil {
+	if err := Uninstall(t.Context(), w.target(), TakeApplyLock); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := w.l.Lookup(User); !errors.Is(err, calayout.ErrNoAccount) {

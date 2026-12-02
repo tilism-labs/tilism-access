@@ -50,18 +50,25 @@ type process struct {
 }
 
 // Run starts the CA that cfg describes and serves until ctx ends, which is a clean stop (nil). It returns the start's
-// refusal, or the error that stopped the relay, which is [policydoc.ErrChain] for a follower that refuses its chain.
+// refusal, which is [ErrNoFirstHead] for a seed that no served head passes yet, or the error that stopped the relay, which
+// is [policydoc.ErrChain] for a follower that refuses its chain.
 func Run(ctx context.Context, cfg Config, log *slog.Logger, opts Options) error {
 	p, err := start(ctx, cfg, log, opts)
-	if err != nil {
+	switch {
+	case err != nil && ctx.Err() != nil:
+		// A stop while the start fetches its first head is a clean stop, not exit 8, so the unit doesn't read as failed.
+		return nil //nolint:nilerr // Run's contract: an ended context is a clean stop, whatever the start was doing
+
+	case err != nil:
 		return err
 	}
 	return p.serve(ctx)
 }
 
 // start makes the CA from cfg and refuses with the first of its faults, among them a state directory that another CA
-// holds ([daemon.ErrLocked]). The lock is taken before anything is written to the state directory, so that a CA refused
-// for another's lock leaves the directory as it was. Whatever a later refusal found open is closed.
+// holds ([daemon.ErrLocked]) and a seed whose first head is not served or fails ([ErrNoFirstHead]). The lock is taken
+// before anything is written to the state directory, so that a CA refused for another's lock leaves the directory as it
+// was. Whatever a later refusal found open is closed.
 func start(ctx context.Context, cfg Config, log *slog.Logger, opts Options) (*process, error) {
 	if opts.Now == nil {
 		opts.Now = time.Now
@@ -116,8 +123,15 @@ func (p *process) build(ctx context.Context, cfg Config, opts Options, uid int) 
 	if err != nil {
 		return nil, err
 	}
-	follower, err := policydoc.NewFollower(ctx, verifier, remote.Fetch, followerstore.New(filepath.Join(cfg.StateDir, headName)))
+	store := statusStore{Store: followerstore.New(filepath.Join(cfg.StateDir, headName)), path: cfg.StatusFile, log: p.log}
+	if err := anchorIfSeeded(ctx, store.Store, cfg.StateDir, verifier, remote.FetchHead, caKey.PublicKey(), relayKey.PublicKey(), opts.Now()); err != nil {
+		return nil, fmt.Errorf("the anchor: %w", err)
+	}
+	follower, err := policydoc.NewFollower(ctx, verifier, remote.Fetch, store)
 	if err != nil {
+		return nil, fmt.Errorf("state_dir: %w", err)
+	}
+	if err := store.writeHeld(ctx); err != nil {
 		return nil, fmt.Errorf("state_dir: %w", err)
 	}
 	spends, err := openSpends(ctx, cfg.StateDir, uid, opts.Now(), p.log)
@@ -144,7 +158,7 @@ func checkDir(dir string, uid int) error {
 }
 
 func (p *process) loadCAKey(ctx context.Context, cfg Config, chip tpmkey.Chip, uid int) (ca.Signer, error) {
-	k, closeKey, err := openCAKey(ctx, cfg, chip, uid, false)
+	k, closeKey, err := openCAKey(ctx, cfg.KeyCustody, cfg.CAKeyFile, chip, uid, false)
 	if err != nil {
 		return nil, err
 	}
@@ -154,15 +168,15 @@ func (p *process) loadCAKey(ctx context.Context, cfg Config, chip tpmkey.Chip, u
 	return k, nil
 }
 
-// openCAKey opens the CA key as the config's custody keeps it. When create is set it makes the key first if its file is not
-// there, and a file that is there under the other custody is still a refusal, so that no key is ever swapped for one of the
-// other kind.
-func openCAKey(ctx context.Context, cfg Config, chip tpmkey.Chip, uid int, create bool) (ca.Signer, func() error, error) {
-	switch cfg.KeyCustody {
+// openCAKey opens the CA key at path as custody keeps it. When create is set it makes the key first if its file is not
+// there, and a file that is there under the other custody is still a refusal, so that no key is ever swapped for one of
+// the other kind.
+func openCAKey(ctx context.Context, custody, path string, chip tpmkey.Chip, uid int, create bool) (ca.Signer, func() error, error) {
+	switch custody {
 	case CustodyFile:
-		k, err := cakey.LoadFile(cfg.CAKeyFile, uid)
+		k, err := cakey.LoadFile(path, uid)
 		if create && errors.Is(err, fs.ErrNotExist) {
-			k, err = cakey.CreateFile(cfg.CAKeyFile)
+			k, err = cakey.CreateFile(path)
 		}
 		if err != nil {
 			return nil, nil, fmt.Errorf("ca_key_file: %w", err)
@@ -170,18 +184,18 @@ func openCAKey(ctx context.Context, cfg Config, chip tpmkey.Chip, uid int, creat
 		return k, nil, nil
 	case CustodyTPM:
 		if chip == nil {
-			return nil, nil, fmt.Errorf("%w: key_custody is %q, and this CA has no TPM", ErrConfig, cfg.KeyCustody)
+			return nil, nil, fmt.Errorf("%w: key_custody is %q, and this CA has no TPM", ErrConfig, custody)
 		}
-		k, err := cakey.LoadTPM(ctx, chip, cfg.CAKeyFile, uid)
+		k, err := cakey.LoadTPM(ctx, chip, path, uid)
 		if create && errors.Is(err, fs.ErrNotExist) {
-			k, err = cakey.CreateTPM(ctx, chip, cfg.CAKeyFile)
+			k, err = cakey.CreateTPM(ctx, chip, path)
 		}
 		if err != nil {
 			return nil, nil, fmt.Errorf("ca_key_file: %w", err)
 		}
 		return k, k.Close, nil
 	}
-	return nil, nil, fmt.Errorf("%w: key_custody %q", ErrConfig, cfg.KeyCustody)
+	return nil, nil, fmt.Errorf("%w: key_custody %q", ErrConfig, custody)
 }
 
 // checkDistinct refuses a relay key that is the CA key, because a thief of the relay key could then sign certificates.

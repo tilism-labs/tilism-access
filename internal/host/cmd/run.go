@@ -190,8 +190,11 @@ func (h *host) pipelineRun(ctx context.Context, t apply.Trigger, asked bool, bod
 	}
 	t.Last = h.last
 	t.End = func(ctx context.Context, rep apply.Report) error {
-		// The commit goes before the report, which then names the host by its enrolment.
-		err := errors.Join(h.commitJoin(ctx), h.reportRun(ctx, rep, asked))
+		// The commit goes before the report, which then names the host by its enrolment, and the routine CA's step goes
+		// between them, after the document that it reads has applied, so that a report that it changes is written at once.
+		commit := h.commitJoin(ctx)
+		changed := h.steerCA(ctx)
+		err := errors.Join(commit, h.reportRun(ctx, rep, asked || changed))
 		h.mark(spool.Status{Running: false, Started: h.started})
 		return err
 	}

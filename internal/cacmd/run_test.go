@@ -120,6 +120,15 @@ func TestRunWritesTheMetricsFileWhileRunningAndStopsCleanlyWhenItsContextEnds(t 
 	_ = lock.Close()
 }
 
+func TestRunWhoseContextHasEndedIsACleanStopWhateverItsStartRefused(t *testing.T) {
+	s := newSetup(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := Run(ctx, s.cfg, quiet, Options{}); err != nil {
+		t.Errorf("Run after a stop = %v; want nil, a clean stop", err)
+	}
+}
+
 func TestServeWritesTheMetricsFileAtTheStopWithTheReportsOfTheRelay(t *testing.T) {
 	m := newMetrics()
 	path := filepath.Join(t.TempDir(), "tlmaccess-ca.prom")

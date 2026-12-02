@@ -44,6 +44,23 @@ const DelegateConfigStdinMax = 64 << 10
 // internal/host/cmd holds it equal to hostanchor.MaxPolicyAnchor.
 const PolicyAnchorStdinMax = 33 << 10
 
+// CAStartStdinMax is the most standard input that tlmaccess-ca --start is given, the size of the largest spec that it reads.
+// internal/host/cmd holds it equal to cahost.MaxSpec, which this package cannot import.
+const CAStartStdinMax = 64 << 10
+
+// caStartStdin permits at most [CAStartStdinMax] bytes of standard input to tlmaccess-ca --start, and none to its other modes.
+// It reads 1 byte more than the cap, so that an endless reader is refused and not buffered.
+func caStartStdin(args []string, in io.Reader) (io.Reader, error) {
+	if !slices.Equal(args, []string{"--start"}) {
+		return nil, fmt.Errorf("%w: only tlmaccess-ca --start reads standard input", ErrBadStdin)
+	}
+	got, err := io.ReadAll(io.LimitReader(in, CAStartStdinMax+1))
+	if err != nil || len(got) > CAStartStdinMax {
+		return nil, fmt.Errorf("%w: it is longer than the %d bytes that tlmaccess-ca --start may have", ErrBadStdin, CAStartStdinMax)
+	}
+	return bytes.NewReader(got), nil
+}
+
 // oneShotStdinMax is the most standard input that a confined one-shot of each verb is given; the verbs that read none are
 // not in it.
 var oneShotStdinMax = map[string]int{"enroll": OneShotStdinMax, "receive": ReceiveStdinMax, "write-delegate-config": DelegateConfigStdinMax,

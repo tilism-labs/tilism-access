@@ -21,6 +21,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/cahost/calayout"
 	"github.com/tilism-labs/tilism-access/internal/cakey"
 	"github.com/tilism-labs/tilism-access/internal/tpmkey/tpmtest"
+	"github.com/tilism-labs/tilism-access/pkg/hostreport"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	"github.com/tilism-labs/tilism-access/pkg/svc"
 )
@@ -52,7 +53,7 @@ type world struct {
 	seen    map[string]string
 	fail    map[string]error
 	silent  bool
-	printed cacmd.Keys
+	pair    hostreport.CAKeys
 	initial func(c Command) ([]byte, error)
 }
 
@@ -62,8 +63,10 @@ func newWorld(t *testing.T, root string, uid, gid int, withTSS bool) *world {
 		t: t, uid: uid, gid: gid, chip: tpmtest.New(), seen: map[string]string{}, fail: map[string]error{},
 		l: Layout{
 			StateDir: filepath.Join(root, "var", "lib", User), ConfigDir: filepath.Join(root, "etc", User),
-			Binary: filepath.Join(root, "usr", "sbin", calayout.BinaryName), UnitDir: filepath.Join(root, "etc", "systemd", "system"),
+			LegacyStateDir: filepath.Join(root, "var", "lib", "legacy-"+User),
+			Binary:         filepath.Join(root, "usr", "sbin", calayout.BinaryName), UnitDir: filepath.Join(root, "etc", "systemd", "system"),
 			SystemdRun: filepath.Join(root, "run", "systemd", "system"), TPMDevice: filepath.Join(root, "dev", "tpmrm0"),
+			StatusFile: filepath.Join(root, "run", User, "status.json"), Record: filepath.Join(root, "var", "lib", "state", "ca-keys.json"),
 			Passwd: filepath.Join(root, "etc", "passwd"), Group: filepath.Join(root, "etc", "group"),
 			LoginDefs: filepath.Join(root, "etc", "login.defs"),
 		},
@@ -78,6 +81,7 @@ func newWorld(t *testing.T, root string, uid, gid int, withTSS bool) *world {
 		groups += fmt.Sprintf("tss:x:%d:\n", tssGID)
 	}
 	w.write(w.l.Binary, "a binary", 0o755)
+	w.write(w.l.UnitFile(), "the unit that the release installs", 0o644)
 	w.write(w.l.TPMDevice, "", 0o600)
 	w.write(w.l.Passwd, "root:x:0:0:root:/root:/bin/bash\n", 0o644)
 	w.write(w.l.Group, groups, 0o644)
@@ -90,10 +94,7 @@ func newWorld(t *testing.T, root string, uid, gid int, withTSS bool) *world {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w.anchor = policydoc.Anchor{
-		Keys: []string{strings.TrimSpace(string(ssh.MarshalAuthorizedKey(k)))}, Threshold: 1,
-		Version: 1, Hash: "sha256:" + strings.Repeat("0", 64),
-	}
+	w.anchor = policydoc.Anchor{Keys: []string{strings.TrimSpace(string(ssh.MarshalAuthorizedKey(k)))}, Threshold: 1}
 	return w
 }
 
@@ -116,15 +117,32 @@ func (w *world) read(path string) string {
 	return string(raw)
 }
 
-func (w *world) spec(custody string) Spec {
+func (w *world) spec() Spec {
+	custody, ca, relay := w.pair.Lines()
 	return Spec{
-		Custody: custody, CoordinatorURL: "https://127.0.0.1:1", CoordinatorPin: svc.LeafPin([]byte("a certificate")).String(),
-		Tenant: tenant, Anchor: w.anchor, Target: Target{Layout: w.l, Exec: w},
+		Custody: custody, CA: ca, Relay: relay, CoordinatorURL: "https://127.0.0.1:1",
+		CoordinatorPin: svc.LeafPin([]byte("a certificate")).String(), Tenant: tenant, Anchor: w.anchor, Expires: 1_800_000_000, Server: "ca1", Target: w.target(),
 	}
 }
 
-func (w *world) install(custody string) (Result, error) {
-	return Install(w.t.Context(), w.spec(custody))
+func (w *world) keygen() (hostreport.CAKeys, error) {
+	k, err := Keygen(w.t.Context(), w.target())
+	if err == nil {
+		w.pair = k
+	}
+	return k, err
+}
+
+func (w *world) start() error { return Start(w.t.Context(), w.spec()) }
+
+func (w *world) running() {
+	w.t.Helper()
+	if _, err := w.keygen(); err != nil {
+		w.t.Fatal(err)
+	}
+	if err := w.start(); err != nil {
+		w.t.Fatal(err)
+	}
 }
 
 func (w *world) target() Target { return Target{Layout: w.l, Exec: w} }
@@ -132,7 +150,7 @@ func (w *world) target() Target { return Target{Layout: w.l, Exec: w} }
 func (w *world) presence() string {
 	var found []string
 	for _, p := range []struct{ name, path string }{
-		{"state", w.l.StateDir}, {"staged", tempName(w.l.ConfigFile())}, {"config", w.l.ConfigFile()}, {"unit", w.l.UnitFile()},
+		{"state", w.l.StateDir}, {"staged", tempName(w.l.ConfigFile())}, {"config", w.l.ConfigFile()},
 	} {
 		if _, err := os.Lstat(p.path); err == nil {
 			found = append(found, p.name)
@@ -144,7 +162,7 @@ func (w *world) presence() string {
 func (w *world) label(c Command) string {
 	switch base := filepath.Base(c.Program); base {
 	case calayout.BinaryName:
-		return "init"
+		return strings.TrimPrefix(c.Args[0], "--")
 	case "systemctl":
 		return base + " " + c.Args[0]
 	default:
@@ -175,8 +193,8 @@ func (w *world) Run(ctx context.Context, c Command) ([]byte, error) {
 			}
 			w.write(f, strings.Join(kept, ""), 0o644)
 		}
-	case "init":
-		return w.init(ctx, c)
+	case "keys", "init":
+		return w.asCA(ctx, c)
 	}
 	return nil, nil
 }
@@ -186,23 +204,33 @@ func (w *world) append(path, text string) {
 	w.write(path, w.read(path)+text, 0o644)
 }
 
-func (w *world) init(ctx context.Context, c Command) ([]byte, error) {
+func (w *world) asCA(ctx context.Context, c Command) ([]byte, error) {
 	if w.initial != nil {
 		return w.initial(c)
 	}
-	cfg, err := cacmd.LoadConfig(c.Args[2], w.uid)
-	if err != nil {
-		return nil, err
+	opts := cacmd.Options{Chip: w.chip}
+	var keys cacmd.Keys
+	if c.Args[0] == "--keys" {
+		files, err := cacmd.ReadKeyFiles(bytes.NewReader(c.Stdin))
+		if err != nil {
+			return nil, err
+		}
+		if keys, err = cacmd.MakeKeys(ctx, files, opts); err != nil {
+			return nil, err
+		}
+	} else {
+		cfg, err := cacmd.LoadConfig(c.Args[2], w.uid)
+		if err != nil {
+			return nil, err
+		}
+		seed, err := cacmd.ReadSeed(bytes.NewReader(c.Stdin))
+		if err != nil {
+			return nil, err
+		}
+		if keys, err = cacmd.Init(ctx, cfg, seed, opts); err != nil {
+			return nil, err
+		}
 	}
-	anchor, err := cacmd.ReadAnchor(bytes.NewReader(c.Stdin))
-	if err != nil {
-		return nil, err
-	}
-	keys, err := cacmd.Init(ctx, cfg, anchor, cacmd.Options{Chip: w.chip})
-	if err != nil {
-		return nil, err
-	}
-	w.printed = keys
 	if w.silent {
 		return nil, nil
 	}

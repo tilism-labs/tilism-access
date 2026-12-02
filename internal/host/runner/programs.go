@@ -25,9 +25,10 @@ func signalTarget(name string) program { return program{name: name, argv: never,
 // stdinPins say what a program may read on standard input, by name. A program with no pin here is given no standard
 // input at all.
 var stdinPins = map[string]stdinPin{
-	"chpasswd":    fixedStdin(tlnames.ProbeAccount + ":*\n"),
-	"systemd-run": oneShotStdin,
-	"sshd":        connectionStdin,
+	"chpasswd":     fixedStdin(tlnames.ProbeAccount + ":*\n"),
+	"systemd-run":  oneShotStdin,
+	"sshd":         connectionStdin,
+	"tlmaccess-ca": caStartStdin,
 }
 
 const (
@@ -35,6 +36,7 @@ const (
 	shell     = `(?:/bin/sh|/bin/bash|` + nologin + `)`
 	id        = `[A-Za-z0-9][A-Za-z0-9_-]*`
 	ownUnit   = `(?:tlmaccess-apply\.(?:service|path|timer)|tlmaccess-revert-` + id + `\.timer)`
+	caUnit    = `tlmaccess-ca\.service`
 	sshUnit   = `sshd?\.service`
 	sshSocket = `sshd?\.socket`
 	sshInit   = `(?:sshd?|openssh)`
@@ -72,16 +74,19 @@ var (
 		{name: "adduser", argv: exact(`-D -s `+shell+` @acct`, `-S -D -H -h `+probeHome+` -s `+nologin+` -G @acct @acct`)},
 		{name: "addgroup", argv: exact(`@acct @acct`, `-S @acct`)},
 		{name: "delgroup", argv: exact(`@acct @acct`)},
-		// Only tilism's own units are started, enabled or shown, and sshd's is reloaded and asked about. A scope can hold
-		// sshd's listener, so Enforce kills a logind session's scope only when no other root process in it runs sshd's
-		// file.
+		// Only tilism's own units are started, enabled or shown, the routine CA's is shown, and sshd's is reloaded and asked
+		// about. A scope can hold sshd's listener, so Enforce kills a logind session's scope only when no other root process
+		// in it runs sshd's file.
 		{name: "systemctl", argv: exact(`daemon-reload`, `(?:start|reset-failed) `+ownUnit, `start --no-block `+ownUnit, `(?:enable|disable) --now `+ownUnit,
-			`show -p ActiveState --value `+ownUnit, `reload `+sshUnit, `is-active --quiet (?:`+sshUnit+`|`+sshSocket+`)`,
+			`show -p ActiveState --value `+ownUnit, `show -p ActiveState -p Result `+caUnit, `reload `+sshUnit, `is-active --quiet (?:`+sshUnit+`|`+sshSocket+`)`,
 			`kill --signal=SIGKILL session-c?[0-9]+\.scope`)},
 		{name: "systemd-run", argv: systemdRunArgv},
 		{name: "rc-service", argv: exact(sshInit + ` (?:status|reload)`)},
 		{name: "service", argv: serviceArgv},
 		{name: "journalctl", argv: journalctlArgv},
+		// The routine CA's root modes, each of which runs its own steps with its own fixed tools. Only --start reads standard
+		// input, which stdinPins caps, and --apply-holds-lock says apply holds its state lock, so the CA takes none.
+		{name: "tlmaccess-ca", argv: exact(`--keygen`, `--start`, `--stop`, `--uninstall --apply-holds-lock`, `--installed`)},
 		signalTarget("sshd-session"),
 	}
 

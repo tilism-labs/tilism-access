@@ -253,10 +253,16 @@ func prepareJoin(ctx context.Context, e Env, addrs []string) ([]byte, error) {
 	if err := h.store.DropPendingJoin(ctx); err != nil {
 		return nil, err
 	}
+	// Every join offers a pair that no account has seen: a server that is not enrolled may have offered the one it holds to
+	// another account in a join that never finished, and a rolled-back one holds its old enrolment's.
+	ca, err := h.freshCAPair(ctx)
+	if err != nil {
+		return nil, err
+	}
 	en := judged.in(hostanchor.Enrolled{HostPub: hostPub, ReportPub: key.PublicKey(), DelegatePub: delegatePub, EKIssuer: issuer})
 	o := hostanchor.Offer{Arch: runtime.GOARCH, OS: runtime.GOOS, Build: e.Build, HostPub: en.HostPub, ReportPub: en.ReportPub,
-		DelegatePub: en.DelegatePub, EKIssuer: en.EKIssuer, InstallUser: en.InstallUser, KRLListing: en.KRLListing, RootLogin: en.RootLogin,
-		RootLoginWhy: en.RootLoginWhy}
+		DelegatePub: en.DelegatePub, CA: ca.Pair, EKIssuer: en.EKIssuer, InstallUser: en.InstallUser, KRLListing: en.KRLListing,
+		RootLogin: en.RootLogin, RootLoginWhy: en.RootLoginWhy}
 	if name, err := e.Join.Hostname(); err == nil && names.ValidHost(name) {
 		o.Hostname = name
 	}

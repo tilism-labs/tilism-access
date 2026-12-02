@@ -111,7 +111,8 @@ func newDelegateKey(ctx context.Context, e Env, args []string) error {
 	if err := h.store.SetDelegateKeys(ctx, set); err != nil {
 		return err
 	}
-	return answerEnrolled(e, judged, hostanchor.Enrolled{HostPub: hostPub, ReportPub: reportSigner.PublicKey(), DelegatePub: key, EKIssuer: issuer})
+	return answerEnrolled(e, judged, hostanchor.Enrolled{HostPub: hostPub, ReportPub: reportSigner.PublicKey(), DelegatePub: key,
+		CA: h.caRecord(ctx).Pair, EKIssuer: issuer})
 }
 
 // ekIssuer is "" with a note when the TPM holds no certificate or its issuer fails [hostanchor.ValidIssuer], so that an

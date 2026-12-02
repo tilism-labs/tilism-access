@@ -70,6 +70,10 @@ func SameKey(a, b string) bool {
 	return bytes.Equal(ka.Marshal(), kb.Marshal())
 }
 
+func LineIsKey(line string, k ssh.PublicKey) bool {
+	return k != nil && SameKey(line, string(bytes.TrimSpace(ssh.MarshalAuthorizedKey(k))))
+}
+
 // OneSpelling requires line, which parsed as k, to be written the way ssh.MarshalAuthorizedKey writes it, since a decoder
 // written from the format would refuse the other spellings that ParseAuthorizedKey takes. A refusal wraps [ErrKey]. It
 // must run after [KeyText] and [KeyType], whose checks of printable ASCII and a positive RSA modulus it assumes.

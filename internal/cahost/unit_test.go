@@ -2,11 +2,12 @@ package cahost
 
 import (
 	"io/fs"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/cacmd"
 	"github.com/tilism-labs/tilism-access/internal/cahost/calayout"
 	"github.com/tilism-labs/tilism-access/packaging"
 )
@@ -88,10 +89,8 @@ func TestAUnitWithUserAndSeccompDeniesCapset(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, custody := range []string{cacmd.CustodyFile, cacmd.CustodyTPM} {
-		if texts[calayout.UnitName+" under "+custody+" custody"], err = unitText(DefaultLayout(), custody); err != nil {
-			t.Fatal(err)
-		}
+	if _, ok := texts[calayout.UnitName]; !ok {
+		t.Fatalf("the release ships no %s", calayout.UnitName)
 	}
 	for name, text := range texts {
 		t.Run(name, func(t *testing.T) {
@@ -111,45 +110,43 @@ const absent = "\x00absent"
 
 func TestTheCAUnitConfinesTheCAToItsState(t *testing.T) {
 	l := DefaultLayout()
-	l.TPMDevice = "/dev/tpmrm9"
+	directives, err := packaging.ReadUnit(calayout.UnitName)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, row := range []struct {
-		key, file, tpm string
+		section, key, want string
 	}{
-		{"User", User, User},
-		{"Group", User, User},
-		{"ExecStart", "/usr/sbin/tlmaccess-ca --config /etc/tlmaccess-ca/ca.json", "/usr/sbin/tlmaccess-ca --config /etc/tlmaccess-ca/ca.json"},
-		{"ProtectSystem", "strict", "strict"},
-		{"ReadWritePaths", "/var/lib/tlmaccess-ca", "/var/lib/tlmaccess-ca"},
-		{"NoNewPrivileges", "yes", "yes"},
-		{"CapabilityBoundingSet", "", ""},
-		{"RestrictAddressFamilies", "AF_UNIX AF_INET AF_INET6", "AF_UNIX AF_INET AF_INET6"},
-		{"SocketBindDeny", "any", "any"},
-		{"SystemCallFilter", "@system-service\n~capset", "@system-service\n~capset"},
-		{"SystemCallArchitectures", "native", "native"},
-		{"MemoryDenyWriteExecute", "yes", "yes"},
-		{"ProtectProc", "invisible", "invisible"},
-		{"PrivateIPC", "yes", "yes"},
-		{"PrivateDevices", "yes", "no"},
-		{"DevicePolicy", absent, "closed"},
-		{"DeviceAllow", absent, "/dev/tpmrm9 rw"},
-		{"SupplementaryGroups", absent, "tss"},
+		{"Unit", "ConditionPathExists", l.ConfigFile()},
+		{"Service", "User", User},
+		{"Service", "Group", User},
+		{"Service", "ExecStart", l.Binary + " --config " + l.ConfigFile()},
+		{"Service", "RestartPreventExitStatus", strconv.Itoa(ExitNoFirstHead)},
+		{"Service", "ProtectSystem", "strict"},
+		{"Service", "ReadWritePaths", l.StateDir},
+		{"Service", "RuntimeDirectory", strings.TrimPrefix(filepath.Dir(l.StatusFile), "/run/")},
+		{"Service", "RuntimeDirectoryMode", "0755"},
+		{"Service", "NoNewPrivileges", "yes"},
+		{"Service", "CapabilityBoundingSet", ""},
+		{"Service", "RestrictAddressFamilies", "AF_UNIX AF_INET AF_INET6"},
+		{"Service", "SocketBindDeny", "any"},
+		{"Service", "SystemCallFilter", "@system-service\n~capset"},
+		{"Service", "SystemCallArchitectures", "native"},
+		{"Service", "MemoryDenyWriteExecute", "yes"},
+		{"Service", "ProtectProc", "invisible"},
+		{"Service", "PrivateIPC", "yes"},
+		{"Service", "DevicePolicy", "closed"},
+		{"Service", "DeviceAllow", l.TPMDevice + " rw"},
+		{"Service", "ReadOnlyPaths", "/dev"},
+		{"Service", "NoExecPaths", "/dev"},
+		{"Service", "SupplementaryGroups", absent},
 	} {
-		for custody, want := range map[string]string{cacmd.CustodyFile: row.file, cacmd.CustodyTPM: row.tpm} {
-			text, err := unitText(l, custody)
-			if err != nil {
-				t.Fatal(err)
-			}
-			directives, err := packaging.ParseUnit(text)
-			if err != nil {
-				t.Fatalf("%s: %v", custody, err)
-			}
-			got := absent
-			if lines := packaging.Values(directives, "Service", row.key); len(lines) > 0 {
-				got = strings.Join(lines, "\n")
-			}
-			if got != want {
-				t.Errorf("under %s custody, %s = %q, want %q", custody, row.key, got, want)
-			}
+		got := absent
+		if lines := packaging.Values(directives, row.section, row.key); len(lines) > 0 {
+			got = strings.Join(lines, "\n")
+		}
+		if got != row.want {
+			t.Errorf("%s = %q, want %q", row.key, got, row.want)
 		}
 	}
 }

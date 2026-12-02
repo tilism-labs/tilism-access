@@ -13,7 +13,7 @@ import (
 
 func TestCommandGivesAProgramOnlyTheStandardInputItIsPinnedTo(t *testing.T) {
 	d := dir(t)
-	for _, name := range []string{"chpasswd", "id", "sshd", "systemd-run", "tlmaccess-apply"} {
+	for _, name := range []string{"chpasswd", "id", "sshd", "systemd-run", "tlmaccess-apply", "tlmaccess-ca"} {
 		put(t, filepath.Join(d, name), "", 0o755)
 	}
 	oneShot := func(verb string) []string {
@@ -63,6 +63,9 @@ func TestCommandGivesAProgramOnlyTheStandardInputItIsPinnedTo(t *testing.T) {
 		{"systemd-run", oneShot("anchor-policy"), strings.NewReader(strings.Repeat("a", PolicyAnchorStdinMax)), nil},
 		{"systemd-run", oneShot("anchor-policy"), strings.NewReader(strings.Repeat("a", PolicyAnchorStdinMax+1)), ErrBadStdin},
 		{"systemd-run", oneShot("confirm"), strings.NewReader("anchor"), ErrBadStdin},
+		{"tlmaccess-ca", []string{"--start"}, strings.NewReader(strings.Repeat("a", CAStartStdinMax)), nil},
+		{"tlmaccess-ca", []string{"--start"}, strings.NewReader(strings.Repeat("a", CAStartStdinMax+1)), ErrBadStdin},
+		{"tlmaccess-ca", []string{"--keygen"}, strings.NewReader("{}"), ErrBadStdin},
 		{"systemd-run", onTerminal, pipeR, ErrBadStdin},
 		{"systemd-run", onTerminal, zero, ErrBadStdin},
 	} {

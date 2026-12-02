@@ -45,15 +45,20 @@ func TestTheLargestLegalOfferReads(t *testing.T) {
 	f.Build, f.EKIssuer = strings.Repeat(`\`, hostreport.MaxBuild), strings.Repeat(`\`, MaxIssuer)
 	f.InstallUser, f.KRLListing = strings.Repeat("a", 32), false
 	f.RootLogin, f.RootLoginWhy = string(RootBlocked), strings.Repeat(`\`, MaxRootLoginWhy)
+	f.CACustody, f.CAPub, f.CARelayPub = hostreport.CustodyTPM, keyLine(ecKey(t, elliptic.P256())), keyLine(key(t, "relay"))
 	raw, err := canon.Encode(&f)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(raw) != 4684 {
-		t.Errorf("the largest offer is %d bytes, and hostjoin.md says 4,684", len(raw))
+	if len(raw) != 4973 {
+		t.Errorf("the largest offer is %d bytes, and hostjoin.md says 4,973", len(raw))
 	}
-	if _, err := DecodeOffer(raw); err != nil {
-		t.Errorf("DecodeOffer of the largest legal offer: %v", err)
+	o, err := DecodeOffer(raw)
+	if err != nil {
+		t.Fatalf("DecodeOffer of the largest legal offer: %v", err)
+	}
+	if back, err := EncodeOffer(o); err != nil || string(back) != string(raw) {
+		t.Errorf("EncodeOffer = %v, want the bytes that DecodeOffer read", err)
 	}
 }
 
@@ -80,6 +85,9 @@ func TestDecodeOfferRefusesEachRuleOfItsFieldsWithItsReason(t *testing.T) {
 		{"a report_pub that is the host_pub", func(f *offerFile) { f.ReportPub = f.HostPub }, bundle.ErrKey},
 		{"a report_pub that is no key", func(f *offerFile) { f.ReportPub = "ssh-ed25519 AAAA" }, bundle.ErrKey},
 		{"a delegate_pub that is not P-256", func(f *offerFile) { f.DelegatePub = ed }, bundle.ErrKey},
+		{"a ca_pub that is the delegate_pub", func(f *offerFile) {
+			f.CACustody, f.CAPub, f.CARelayPub = hostreport.CustodyTPM, f.DelegatePub, ed
+		}, bundle.ErrKey},
 		{"17 addrs", func(f *offerFile) {
 			for i := range 15 {
 				f.Addrs = append(f.Addrs, fmt.Sprintf("10.0.1.%d", i))

@@ -55,7 +55,7 @@ func TestReissueKeepsTheMarkAndDigestAndRenewsOnlyTheNonceTsAndFetcherKey(t *tes
 		t.Fatal(err)
 	}
 	out := &fakeOutbox{nextTS: 1_700_000_201}
-	if err := (Publisher{out, sealer}).Reissue(last, LoginRun{}, nil, []byte(newKey), time.Unix(1_700_000_200, 0)); err != nil {
+	if err := (Publisher{out, sealer}).Reissue(last, LoginRun{}, nil, CA{}, []byte(newKey), time.Unix(1_700_000_200, 0)); err != nil {
 		t.Fatal(err)
 	}
 	payload, ok := cutNamespace(out.applied, hostreport.NamespaceApplied)
@@ -73,11 +73,12 @@ func TestReissueKeepsTheMarkAndDigestAndRenewsOnlyTheNonceTsAndFetcherKey(t *tes
 	}
 }
 
-func TestAReissueCarriesItsOwnLoginStepAndServerAccountsAndNotTheOnesItCopies(t *testing.T) {
+func TestAReissueCarriesItsOwnLoginStepAndServerAccountsAndCAAndNotTheOnesItCopies(t *testing.T) {
 	none := func(string) bool { return false }
 	in := baseApplied(t)
 	in.Logins = LoginRun{Seq: 3, Read: true, Proof: true}
 	in.ServerAccounts = &ServerAccounts{Listed: []string{"web"}, Created: none}
+	in.CA = CA{Pair: testCAPair(t), Signs: true, Fault: hostreport.Refusal{Kind: hostreport.KindCAStart, Text: "the start failed"}}
 	raw, err := BuildApplied(in, testNonce, 1_700_000_100)
 	if err != nil {
 		t.Fatal(err)
@@ -88,7 +89,7 @@ func TestAReissueCarriesItsOwnLoginStepAndServerAccountsAndNotTheOnesItCopies(t 
 	}
 	out := &fakeOutbox{nextTS: 1_700_000_201}
 	read := &ServerAccounts{Listed: []string{"backup"}, Unlisted: true, Created: none}
-	if err := (Publisher{out, sealer}).Reissue(last, LoginRun{Err: errors.New("exit status 1")}, read, []byte(testSyncKey), time.Unix(1_700_000_200, 0)); err != nil {
+	if err := (Publisher{out, sealer}).Reissue(last, LoginRun{Err: errors.New("exit status 1")}, read, CA{}, []byte(testSyncKey), time.Unix(1_700_000_200, 0)); err != nil {
 		t.Fatal(err)
 	}
 	payload, _ := cutNamespace(out.applied, hostreport.NamespaceApplied)
@@ -99,5 +100,8 @@ func TestAReissueCarriesItsOwnLoginStepAndServerAccountsAndNotTheOnesItCopies(t 
 	}
 	if accounts := serverAccounts(got); !slices.Equal(accounts, []string{"backup"}) || !got.ServerAccountsCut {
 		t.Errorf("the reissue has server_accounts %q and cut %v; want the one-shot's read, backup and cut", accounts, got.ServerAccountsCut)
+	}
+	if got.CAPub != "" || canon.ListHas(got.Caps, hostreport.CapRoutineCA) || caNotice(got) != (hostreport.Refusal{}) {
+		t.Errorf("the reissue has ca_pub %q, caps %v and the CA's notice %+v; want the one-shot's word, no pair", got.CAPub, got.Caps, caNotice(got))
 	}
 }

@@ -97,13 +97,14 @@ type Applied struct {
 	Logins                 LoginRun
 	Denial                 Denial
 	DenialErr              error
+	CA                     CA
 }
 
 // BuildApplied encodes the unsigned applied-state report that in describes and decodes it with pkg/hostreport's own
 // decoder, so that apply never signs a report that the coordinator would refuse for its form. A key.pub that the format
 // refuses gives [ErrFetcherKey].
 func BuildApplied(in Applied, nonce string, ts uint64) ([]byte, error) {
-	r := withServerAccounts(withLogins(in.report(nonce, ts), in.Logins), in.ServerAccounts)
+	r := withCA(withServerAccounts(withLogins(in.report(nonce, ts), in.Logins), in.ServerAccounts), in.CA)
 	return encodeApplied(&r)
 }
 
@@ -283,11 +284,11 @@ func (in Applied) denialNotice() (hostreport.Refusal, bool) {
 		"tlmaccess-apply on %s could not tell whether kernel network denial is in force (%s); code guards only", in.Host, errText(in.DenialErr)), hostreport.MaxRefusedText)}, true
 }
 
-// notices are the refusal lines of the report but the login step's. The first lines, the counted lines and room for
-// maxLoginNotices always have their place, and what the render left out fills the rest, with a last line that says how
-// many did not fit.
+// notices are the refusal lines of the report but the login step's and the routine CA's. The first lines, the counted lines
+// and room for maxLoginNotices and maxCANotices always have their place, and what the render left out fills the rest, with
+// a last line that says how many did not fit.
 func notices(first []hostreport.Refusal, dangers []string, counted []hostreport.Refusal) []hostreport.Refusal {
-	room := hostreport.MaxRefusals - len(first) - len(counted) - maxLoginNotices
+	room := hostreport.MaxRefusals - len(first) - len(counted) - maxLoginNotices - maxCANotices
 	out := make([]hostreport.Refusal, 0, hostreport.MaxRefusals)
 	out = append(out, first...)
 	for i, d := range dangers {

@@ -24,9 +24,10 @@ SystemCallFilter=~capset
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 MemoryMax=64M
 # one mount for the spool: sync renames sync/.x into inbox/, which fails across two bind mounts (EXDEV). The spool's
-# own owners and modes keep it to inbox/ and sync/ (outbox 0750 and etc 0755 are root's; state is inaccessible below).
+# own owners and modes keep it to inbox/ and sync/ (outbox 0750 and etc 0755 are root's; state and the routine CA's ca/,
+# which holds its private keys, are inaccessible below).
 ReadWritePaths=/var/lib/tilism-access
-InaccessiblePaths=-/etc/tilism-access -/var/lib/tilism-access/state
+InaccessiblePaths=-/etc/tilism-access -/var/lib/tilism-access/state -/var/lib/tilism-access/ca
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectKernelLogs=yes

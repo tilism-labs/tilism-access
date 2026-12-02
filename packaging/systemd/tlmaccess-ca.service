@@ -1,0 +1,59 @@
+[Unit]
+Description=tilism access: the routine CA (outbound connections only)
+After=network-online.target
+Wants=network-online.target
+# Only a start leaves the config, so a unit that something else starts runs no CA.
+ConditionPathExists=/etc/tlmaccess-ca/ca.json
+
+[Service]
+Type=exec
+ExecStart=/usr/sbin/tlmaccess-ca --config /etc/tlmaccess-ca/ca.json
+Restart=on-failure
+RestartSec=5
+# 8 is a seed that no served head passes yet, which only a new head or seed puts right, so the unit stays failed and apply's
+# next run tells the owner and starts it again (cahost.ExitNoFirstHead).
+RestartPreventExitStatus=8
+User=tlmaccess-ca
+Group=tlmaccess-ca
+# The CA writes only its own directory, binds no socket, makes no memory that is both writable and executable, and holds no
+# capability.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ReadWritePaths=/var/lib/tilism-access/ca
+# /run/tlmaccess-ca holds only status.json, the head that the CA holds, which apply reads without reaching the private state
+# directory. systemd removes it when the unit stops, so the file is there only while the CA runs.
+RuntimeDirectory=tlmaccess-ca
+RuntimeDirectoryMode=0755
+ProtectHome=yes
+PrivateTmp=yes
+# The 1 unit serves both custodies, since apply starts the CA from inside its own sandbox, where /etc/systemd is read-only and
+# no unit can be written. PrivateDevices=yes would leave no TPM device to open, so the unit takes its other parts 1 by 1:
+# DevicePolicy=closed lets through only the pseudo devices and the TPM's resource manager, which only a member of its group
+# can open (the CA's account joins tss under TPM custody alone, tlmaccess-ca --keygen), /dev is read-only and noexec as a
+# private /dev is, and the empty CapabilityBoundingSet and @system-service filter drop CAP_MKNOD, CAP_SYS_RAWIO and @raw-io.
+PrivateDevices=no
+DevicePolicy=closed
+DeviceAllow=/dev/tpmrm0 rw
+ReadOnlyPaths=/dev
+NoExecPaths=/dev
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SocketBindDeny=any
+SystemCallFilter=@system-service
+# Denying capset stops systemd 255+ keeping CAP_SYS_ADMIN across User=, which fails in LXC and Docker (systemd issue #34565).
+SystemCallFilter=~capset
+SystemCallArchitectures=native
+MemoryDenyWriteExecute=yes
+ProtectProc=invisible
+PrivateIPC=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+RestrictSUIDSGID=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

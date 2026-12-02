@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tilism-labs/tilism-access/internal/cacmd"
 	"github.com/tilism-labs/tilism-access/internal/cahost"
 	"github.com/tilism-labs/tilism-access/internal/tpmkey"
 	"github.com/tilism-labs/tilism-access/internal/version"
@@ -24,10 +25,19 @@ var noActions = actions{
 	initCA: func(context.Context, string, io.Reader, io.Writer) error {
 		panic("--init ran for a command line that is not --init")
 	},
-	install: func(context.Context, io.Reader, io.Writer) error {
-		panic("--install ran for a command line that is not --install")
+	keys: func(context.Context, io.Reader, io.Writer) error {
+		panic("--keys ran for a command line that is not --keys")
 	},
-	uninstall: func(context.Context) error {
+	keygen: func(context.Context, io.Writer) error {
+		panic("--keygen ran for a command line that is not --keygen")
+	},
+	start: func(context.Context, io.Reader) error {
+		panic("--start ran for a command line that is not --start")
+	},
+	stop: func(context.Context) error {
+		panic("--stop ran for a command line that is not --stop")
+	},
+	uninstall: func(context.Context, cahost.ApplyLock) error {
 		panic("--uninstall ran for a command line that is not --uninstall")
 	},
 	installed: func() (bool, error) {
@@ -43,9 +53,12 @@ func TestACommandLineThatIsWrongExitsTwoAndRunsNoMode(t *testing.T) {
 		{"no config", nil},
 		{"a positional argument", []string{"--config", "c.json", "apply"}},
 		{"an unknown flag", []string{"--no-such-flag"}},
-		{"2 modes", []string{"--install", "--uninstall"}},
+		{"2 modes", []string{"--start", "--stop"}},
 		{"--init with no config", []string{"--init"}},
-		{"--install with a config", []string{"--install", "--config", "/etc/c.json"}},
+		{"--start with a config", []string{"--start", "--config", "/etc/c.json"}},
+		{"--keys with a config", []string{"--keys", "--config", "/etc/c.json"}},
+		{"--install, which is gone", []string{"--install"}},
+		{"--apply-holds-lock without --uninstall", []string{"--stop", "--apply-holds-lock"}},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			var out, errOut bytes.Buffer
@@ -73,6 +86,7 @@ func TestRunLogsTheBuildFirstAndOneLineWhyItStops(t *testing.T) {
 	}{
 		{"a clean stop", nil, 0, 1},
 		{"a follower that refuses its chain", fmt.Errorf("ca: advance the policy: %w", policydoc.ErrChain), 1, 2},
+		{"a seed that no served head passes", fmt.Errorf("the anchor: %w: %w", cacmd.ErrNoFirstHead, policydoc.ErrChain), cahost.ExitNoFirstHead, 2},
 		{"a start that is refused, with a newline in its error", errors.New("state_dir: has mode 0777,\nwhich lets others change it"), 1, 2},
 	} {
 		t.Run(row.name, func(t *testing.T) {
@@ -106,22 +120,26 @@ func TestEachOneShotModeEndsWithTheExitCodeOfItsRefusalAndOneLineOfStderr(t *tes
 	}{
 		{"--init that works", []string{"--init", "--config", "/etc/c.json"}, nil, 0},
 		{"--init that is refused", []string{"--init", "--config", "/etc/c.json"}, policydoc.ErrChain, 1},
-		{"--init over a key that the TPM refuses", []string{"--init", "--config", "/etc/c.json"}, fmt.Errorf("cakey: %w", tpmkey.ErrLoad), 6},
-		{"--install that works", []string{"--install"}, nil, 0},
-		{"--install on a machine with no TPM", []string{"--install"}, fmt.Errorf("cahost: %w", cahost.ErrNoTPM), 3},
-		{"--install on another platform", []string{"--install"}, fmt.Errorf("cahost: %w", cahost.ErrPlatform), 4},
-		{"--install over a login account", []string{"--install"}, fmt.Errorf("cahost: %w", cahost.ErrUserTaken), 5},
-		{"--install over a lost key", []string{"--install"}, fmt.Errorf("cahost: %w", cahost.ErrKeyLost), 6},
-		{"--install that fails otherwise", []string{"--install"}, errors.New("useradd:\nexit status 1"), 1},
-		{"--uninstall that works", []string{"--uninstall"}, nil, 0},
+		{"--keys over a key that the TPM refuses", []string{"--keys"}, fmt.Errorf("cakey: %w", tpmkey.ErrLoad), 6},
+		{"--keygen that works", []string{"--keygen"}, nil, 0},
+		{"--keygen on another platform", []string{"--keygen"}, fmt.Errorf("cahost: %w", cahost.ErrPlatform), 4},
+		{"--keygen over a login account", []string{"--keygen"}, fmt.Errorf("cahost: %w", cahost.ErrUserTaken), 5},
+		{"--keygen whose TPM fails", []string{"--keygen"}, fmt.Errorf("cahost: %w", cahost.ErrTPMKeygen), 7},
+		{"--start on a machine with no TPM", []string{"--start"}, fmt.Errorf("cahost: %w", cahost.ErrNoTPM), 3},
+		{"--start over a lost key", []string{"--start"}, fmt.Errorf("cahost: %w", cahost.ErrKeyLost), 6},
+		{"--start that fails otherwise", []string{"--start"}, errors.New("systemctl:\nexit status 1"), 1},
+		{"--stop that works", []string{"--stop"}, nil, 0},
 		{"--uninstall that fails", []string{"--uninstall"}, errors.New("userdel: busy"), 1},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			var out, errOut bytes.Buffer
 			act := noActions
 			act.initCA = func(context.Context, string, io.Reader, io.Writer) error { return row.err }
-			act.install = func(context.Context, io.Reader, io.Writer) error { return row.err }
-			act.uninstall = func(context.Context) error { return row.err }
+			act.keys = func(context.Context, io.Reader, io.Writer) error { return row.err }
+			act.keygen = func(context.Context, io.Writer) error { return row.err }
+			act.start = func(context.Context, io.Reader) error { return row.err }
+			act.stop = func(context.Context) error { return row.err }
+			act.uninstall = func(context.Context, cahost.ApplyLock) error { return row.err }
 			code := run(t.Context(), row.args, streams{stdout: &out, stderr: &errOut}, act)
 			wantLines := 1
 			if row.err == nil {
@@ -131,6 +149,20 @@ func TestEachOneShotModeEndsWithTheExitCodeOfItsRefusalAndOneLineOfStderr(t *tes
 				t.Errorf("exited %d with stderr %q; want %d and %d lines", code, errOut.String(), row.code, wantLines)
 			}
 		})
+	}
+}
+
+func TestTheUninstallTakesApplysLockUnlessApplySaysItHoldsIt(t *testing.T) {
+	for args, want := range map[string]cahost.ApplyLock{
+		"--uninstall":                    cahost.TakeApplyLock,
+		"--uninstall --apply-holds-lock": cahost.ApplyHoldsLock,
+	} {
+		var got []cahost.ApplyLock
+		act := noActions
+		act.uninstall = func(_ context.Context, held cahost.ApplyLock) error { got = append(got, held); return nil }
+		if code := run(t.Context(), strings.Fields(args), streams{stdout: io.Discard, stderr: io.Discard}, act); code != 0 || len(got) != 1 || got[0] != want {
+			t.Errorf("%s exited %d and ran the uninstall with %v, want 0 and [%v]", args, code, got, want)
+		}
 	}
 }
 
@@ -159,15 +191,19 @@ func TestInstalledSaysWhetherACAIsHereByItsExitCodeAndNothingOnStderrWhenItWorks
 	}
 }
 
-func TestInstallAndUninstallRefuseAnyoneButRootBeforeTheyReadAnything(t *testing.T) {
+func TestEachRootModeRefusesAnyoneButRootBeforeItReadsAnything(t *testing.T) {
+	act := machineActions(1000)
 	stdin := strings.NewReader(`{"tenant":"x"}`)
-	if err := install(t.Context(), 1000, stdin, io.Discard); !errors.Is(err, errNotRoot) || stdin.Len() != len(`{"tenant":"x"}`) {
-		t.Errorf("install as uid 1000 = %v, with %d bytes of stdin left; want errNotRoot and all of it", err, stdin.Len())
+	if err := act.start(t.Context(), stdin); !errors.Is(err, errNotRoot) || stdin.Len() != len(`{"tenant":"x"}`) {
+		t.Errorf("--start as uid 1000 = %v, with %d bytes of stdin left; want errNotRoot and all of it", err, stdin.Len())
 	}
-	if err := uninstall(t.Context(), 1000); !errors.Is(err, errNotRoot) {
-		t.Errorf("uninstall as uid 1000 = %v, want errNotRoot", err)
-	}
-	if _, err := installed(1000); !errors.Is(err, errNotRoot) {
-		t.Errorf("installed as uid 1000 = %v, want errNotRoot", err)
+	_, installedErr := act.installed()
+	for mode, err := range map[string]error{
+		"--keygen": act.keygen(t.Context(), io.Discard), "--stop": act.stop(t.Context()), "--uninstall": act.uninstall(t.Context(), cahost.TakeApplyLock),
+		"--installed": installedErr,
+	} {
+		if !errors.Is(err, errNotRoot) {
+			t.Errorf("%s as uid 1000 = %v, want errNotRoot", mode, err)
+		}
 	}
 }

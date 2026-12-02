@@ -1,6 +1,6 @@
-// Package cahost installs the routine CA on a Linux server with systemd, as an OS user of its own, and removes it again.
-// The installer never holds a key: tlmaccess-ca --init makes the keys as the CA user, so the root process and every other
-// login user never read them.
+// Package cahost holds the root modes of tlmaccess-ca, which make the routine CA's key pair on a Linux server with systemd,
+// start and stop the CA, and remove it with its pair. No root mode holds a key: tlmaccess-ca makes the keys as the CA user,
+// so the root process and every other login user never read them.
 package cahost
 
 import (
@@ -38,7 +38,7 @@ var errLayout = errors.New("cahost: the layout names a path that is not absolute
 // checkLayout refuses a path that is relative, not clean, or has a character that a unit file reads as more than a name: a
 // space, a quote, a percent sign, a dollar sign or a control character would change what the unit runs.
 func checkLayout(l Layout) error {
-	for _, p := range []string{l.StateDir, l.ConfigDir, l.Binary, l.UnitDir, l.TPMDevice} {
+	for _, p := range []string{l.StateDir, l.LegacyStateDir, l.ConfigDir, l.Binary, l.UnitDir, l.TPMDevice, l.StatusFile, l.Record} {
 		if !filepath.IsAbs(p) || filepath.Clean(p) != p || strings.IndexFunc(p, notPlain) >= 0 {
 			return fmt.Errorf("%w: %q", errLayout, p)
 		}

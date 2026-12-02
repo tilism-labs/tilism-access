@@ -5,18 +5,21 @@ import (
 	"errors"
 	"fmt"
 	"os"
-
-	"github.com/tilism-labs/tilism-access/internal/cahost/calayout"
 )
 
-// Uninstall removes the CA and its keys from this machine, as root. It stops and removes the unit first, so a failure never
-// leaves a running CA with no keys, and refuses [ErrUserTaken] before anything is removed. Every step accepts a path that
-// is already gone, so a rerun finishes what a failed run began.
-func Uninstall(ctx context.Context, t Target) error {
+// Uninstall removes the CA and its key pair from this machine, as root. It stops and disables the unit first, so a failure
+// never leaves a running CA with no keys, and refuses [ErrUserTaken] before anything is removed. It takes apply's state lock
+// unless held is [ApplyHoldsLock], and a lock that another holds is [ErrApplyRuns].
+func Uninstall(ctx context.Context, t Target, held ApplyLock) (err error) {
 	l, ex := t.machine()
 	if err := checkLayout(l); err != nil {
 		return err
 	}
+	unlock, err := takeApplyLock(l, held)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, unlock()) }()
 	acct, exists, err := judgedAccount(l)
 	if err != nil {
 		return err
@@ -24,15 +27,19 @@ func Uninstall(ctx context.Context, t Target) error {
 	if err := checkStateDir(l, acct, exists); err != nil {
 		return err
 	}
-	if err := removeUnit(ctx, ex, l); err != nil {
+	if err := disableUnit(ctx, ex, l); err != nil {
 		return err
 	}
 	// The state directory belongs to the CA user, which has no process left, so no entry of it can be swapped for a link
-	// while it is removed, and RemoveAll never follows one.
-	if err := os.RemoveAll(l.StateDir); err != nil {
-		return fmt.Errorf("cahost: %w", err)
+	// while it is removed. The legacy directory goes too, since it may hold an old CA's private key that nothing else
+	// removes.
+	for _, dir := range []string{l.StateDir, l.LegacyStateDir} {
+		if err := os.RemoveAll(dir); err != nil {
+			return fmt.Errorf("cahost: %w", err)
+		}
 	}
-	for _, p := range []string{l.ConfigFile(), tempName(l.ConfigFile()), l.ConfigDir} {
+	// Apply's record of the pair goes once the keys are gone, so that no report built after it names the deleted pair.
+	for _, p := range []string{l.Record, l.ConfigFile(), tempName(l.ConfigFile()), l.ConfigDir} {
 		if err := removeIfThere(p); err != nil {
 			return err
 		}
@@ -59,24 +66,4 @@ func checkStateDir(l Layout, acct Account, exists bool) error {
 		return err
 	}
 	return d.Close()
-}
-
-func removeUnit(ctx context.Context, ex Exec, l Layout) error {
-	switch _, err := os.Lstat(l.UnitFile()); {
-	case errors.Is(err, os.ErrNotExist):
-		return nil
-	case err != nil:
-		return fmt.Errorf("cahost: %w", err)
-	}
-	if _, err := ex.Run(ctx, Command{Program: "systemctl", Args: []string{"disable", "--now", calayout.UnitName}}); err != nil {
-		return err
-	}
-	if err := removeIfThere(l.UnitFile()); err != nil {
-		return err
-	}
-	if err := removeIfThere(tempName(l.UnitFile())); err != nil {
-		return err
-	}
-	_, err := ex.Run(ctx, Command{Program: "systemctl", Args: []string{"daemon-reload"}})
-	return err
 }

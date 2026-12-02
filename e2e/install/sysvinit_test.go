@@ -424,28 +424,20 @@ func (s *sysvSuite) uninstallKeepsState(t *testing.T) {
 func (s *sysvSuite) uninstallKeepsTheCABinaryWhileACAIsInstalled(t *testing.T) {
 	h := s.host.at(t)
 	h.must("cp", releaseDir+"/"+caRelease, caBin)
-	const unit = "/etc/systemd/system/tlmaccess-ca.service"
-	marks := []struct {
-		name       string
-		set, unset []string
-	}{
-		{"its config", []string{"sh", "-c", "mkdir /etc/tlmaccess-ca && : >/etc/tlmaccess-ca/ca.json"}, []string{"rm", "-r", "/etc/tlmaccess-ca"}},
-		{"its account", []string{"useradd", "--system", "--no-create-home", "tlmaccess-ca"}, []string{"userdel", "tlmaccess-ca"}},
-		{"its unit", []string{"sh", "-c", "mkdir -p /etc/systemd/system && : >" + unit}, []string{"rm", unit}},
-		{"its state directory", []string{"mkdir", "/var/lib/tlmaccess-ca"}, []string{"rmdir", "/var/lib/tlmaccess-ca"}},
+	h.must("sh", "-c", "mkdir /etc/tlmaccess-ca && : >/etc/tlmaccess-ca/ca.json")
+	res := h.exec(releaseDir + "/uninstall.sh")
+	if res.Exit != 0 || !strings.Contains(res.Combined(), "a routine CA runs") {
+		t.Errorf("with its config there, uninstall.sh exited %d and did not say that it kept the binary:\n%s", res.Exit, res.Combined())
 	}
-	for _, m := range marks {
-		h.must(m.set...)
-		res := h.exec(releaseDir + "/uninstall.sh")
-		if res.Exit != 0 || !strings.Contains(res.Combined(), "a CA is installed") {
-			t.Errorf("with %s there, uninstall.sh exited %d and did not say that it kept the binary:\n%s", m.name, res.Exit, res.Combined())
-		}
-		h.must("test", "-x", caBin)
-		h.must(m.unset...)
-	}
+	h.must("test", "-x", caBin)
+	h.must("rm", "-r", "/etc/tlmaccess-ca")
+	h.must("useradd", "--system", "--no-create-home", "--shell", "/usr/sbin/nologin", "tlmaccess-ca")
 	h.must(releaseDir + "/uninstall.sh")
 	if res := h.exec("test", "-e", caBin); res.Exit == 0 {
-		t.Errorf("%s is still there after uninstall.sh with no CA installed", caBin)
+		t.Errorf("%s is still there after uninstall.sh with no CA running", caBin)
+	}
+	if res := h.exec("getent", "passwd", "tlmaccess-ca"); res.Exit == 0 {
+		t.Error("the CA's account is still there after uninstall.sh with no CA running")
 	}
 }
 

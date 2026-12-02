@@ -46,7 +46,7 @@ func TestInstallUnitsTwiceChangesNothing(t *testing.T) {
 	r := unitRig(t)
 	log, out := installUnitsRuns(t, r)
 	runnertest.Golden(t, "install-units", log)
-	const all = `{"changed":["tlmaccess-apply.path","tlmaccess-apply.service","tlmaccess-apply.timer","tlmaccess-syncd.service"],"v":1}` + "\n"
+	const all = `{"changed":["tlmaccess-apply.path","tlmaccess-apply.service","tlmaccess-apply.timer","tlmaccess-ca.service","tlmaccess-syncd.service"],"v":1}` + "\n"
 	if out != all {
 		t.Errorf("the first run printed %q, want %q", out, all)
 	}

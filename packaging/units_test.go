@@ -9,10 +9,11 @@ import (
 )
 
 const (
-	apply = "tlmaccess-apply.service"
-	path  = "tlmaccess-apply.path"
-	timer = "tlmaccess-apply.timer"
-	syncd = "tlmaccess-syncd.service"
+	apply     = "tlmaccess-apply.service"
+	path      = "tlmaccess-apply.path"
+	timer     = "tlmaccess-apply.timer"
+	syncd     = "tlmaccess-syncd.service"
+	routineCA = "tlmaccess-ca.service"
 
 	absent = "(absent)"
 )
@@ -122,7 +123,7 @@ func TestUnitsCarryEveryDirectiveTheHostDesignNames(t *testing.T) {
 	for _, e := range all {
 		names = append(names, e.Name())
 	}
-	if want := slices.Sorted(slices.Values([]string{apply, path, timer, syncd})); !slices.Equal(names, want) {
+	if want := slices.Sorted(slices.Values([]string{apply, path, timer, syncd, routineCA})); !slices.Equal(names, want) {
 		t.Errorf("systemd/ holds %v, want exactly %v", names, want)
 	}
 }

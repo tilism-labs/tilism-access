@@ -1,6 +1,7 @@
 package main
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -35,7 +36,7 @@ func TestTheUnitsNameThePathsAndAccountThisBinaryUses(t *testing.T) {
 		{"tlmaccess-syncd.service", "Service", "Group", syncUser, equals},
 		{"tlmaccess-syncd.service", "Service", "ExecStart", "-base " + spoolBase, strings.HasSuffix},
 		{"tlmaccess-syncd.service", "Service", "ReadWritePaths", spoolBase, equals},
-		{"tlmaccess-syncd.service", "Service", "InaccessiblePaths", "-" + etcDir + " -" + spoolBase + "/state", equals},
+		{"tlmaccess-syncd.service", "Service", "InaccessiblePaths", "-" + etcDir + " -" + spoolBase + "/state -" + filepath.Dir(cmd.CAKeyFiles(spoolBase)[0]), equals},
 	} {
 		units, err := packaging.ReadUnit(r.unit)
 		if err != nil {

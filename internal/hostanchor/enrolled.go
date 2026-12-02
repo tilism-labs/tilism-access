@@ -3,13 +3,13 @@ package hostanchor
 import (
 	"errors"
 	"fmt"
-	"strings"
 
 	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tilism-access/pkg/hostreport"
 )
 
 const EnrolledVersion = 2
@@ -24,8 +24,8 @@ const (
 )
 
 // A string is limited as written, and an issuer may hold a quote or a backslash, which each take 2 bytes.
-var enrolledLimits = canon.Limits{MaxBytes: MaxEnrolled, MaxDepth: 1, MaxKey: 16, MaxString: 2 * MaxIssuer, MaxEntries: 9,
-	MaxValues: 10, MaxHeld: 16 << 10}
+var enrolledLimits = canon.Limits{MaxBytes: MaxEnrolled, MaxDepth: 1, MaxKey: 16, MaxString: 2 * MaxIssuer, MaxEntries: 12,
+	MaxValues: 13, MaxHeld: 16 << 10}
 
 // RootLogin is how the owner reaches root on a host, which the host judges by its own sshd.
 type RootLogin string
@@ -48,6 +48,7 @@ var ErrEnrolled = errors.New("hostanchor: not an enrol answer")
 // EKIssuer.
 type Enrolled struct {
 	HostPub, ReportPub, DelegatePub ssh.PublicKey
+	CA                              hostreport.CAKeys
 	EKIssuer                        string
 	RootLogin                       RootLogin
 	RootLoginWhy                    string
@@ -56,6 +57,9 @@ type Enrolled struct {
 }
 
 type enrolledFile struct {
+	CACustody    string `bundle:"ca_custody,omitempty"`
+	CAPub        string `bundle:"ca_pub,omitempty"`
+	CARelayPub   string `bundle:"ca_relay_pub,omitempty"`
 	DelegatePub  string `bundle:"delegate_pub,omitempty"`
 	EKIssuer     string `bundle:"ek_issuer,omitempty"`
 	HostPub      string `bundle:"host_pub"`
@@ -81,9 +85,9 @@ func ValidInstallUser(s string) bool {
 	return names.ValidAccount(s) && s != names.RootAccount && !names.RootAccountOnly(s) && !names.Reserved(s)
 }
 
-// DecodeEnrolled reads an enrol answer, without the line end that the host prints after it, and refuses with
-// [ErrEnrolled] one that is not canonical, is of another version or breaks a rule of its fields. A host with no TPM,
-// which has neither delegate field, decodes with a nil DelegatePub.
+// DecodeEnrolled reads an enrol answer, without the line end that the host prints after it, and refuses with [ErrEnrolled]
+// one that is not canonical, is of another version or breaks a rule of its fields. A host with no TPM, which has neither
+// delegate field, decodes with a nil DelegatePub.
 func DecodeEnrolled(b []byte) (Enrolled, error) {
 	var f enrolledFile
 	if _, err := canon.Decode(b, enrolledLimits, &f); err != nil {
@@ -117,6 +121,9 @@ func (f enrolledFile) enrolled() (Enrolled, error) {
 		if e.DelegatePub, err = keyOfType("delegate_pub", f.DelegatePub, ssh.KeyAlgoECDSA256); err != nil {
 			return Enrolled{}, err
 		}
+	}
+	if e.CA, err = hostreport.ParseCAKeys(f.CACustody, f.CAPub, f.CARelayPub, hostPub, reportPub, e.DelegatePub); err != nil {
+		return Enrolled{}, err
 	}
 	if err := checkIssuer(f.EKIssuer, f.DelegatePub != ""); err != nil {
 		return Enrolled{}, err
@@ -178,6 +185,7 @@ func EncodeEnrolled(e Enrolled) ([]byte, error) {
 	if e.DelegatePub != nil {
 		f.DelegatePub = keyLine(e.DelegatePub)
 	}
+	f.CACustody, f.CAPub, f.CARelayPub = e.CA.Lines()
 	b, err := canon.Encode(&f)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrEnrolled, err)
@@ -188,4 +196,4 @@ func EncodeEnrolled(e Enrolled) ([]byte, error) {
 	return b, nil
 }
 
-func keyLine(k ssh.PublicKey) string { return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(k))) }
+func keyLine(k ssh.PublicKey) string { return hostreport.BareLine(k) }

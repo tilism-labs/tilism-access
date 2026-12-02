@@ -647,8 +647,13 @@ func TestInitAgentRefusesATokenOfAnotherAccount(t *testing.T) {
 }
 
 func TestInitAgentRefusesAMachineThatRunsTheCA(t *testing.T) {
-	caStateDir := func(t *testing.T, l *calayout.Layout) {
-		if err := os.MkdirAll(l.StateDir, 0o700); err != nil {
+	// Only the CA's config marks a machine that runs it, because every enrolled server holds the CA's account, state
+	// directory and pair ([calayout.Installed]).
+	caConfig := func(t *testing.T, l *calayout.Layout) {
+		if err := os.MkdirAll(l.ConfigDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(l.ConfigFile(), []byte("{}"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -658,13 +663,13 @@ func TestInitAgentRefusesAMachineThatRunsTheCA(t *testing.T) {
 		noToken bool
 		want    string
 	}{
-		{"the CA's state directory is there", caStateDir, false, "runs your routine CA"},
-		{"the CA's state directory is there and no token is given", caStateDir, true, "runs your routine CA"},
-		{"the check can't run because the unit's directory is under a file", func(t *testing.T, l *calayout.Layout) {
+		{"the CA's config is there", caConfig, false, "runs your routine CA"},
+		{"the CA's config is there and no token is given", caConfig, true, "runs your routine CA"},
+		{"the check can't run because the config's directory is under a file", func(t *testing.T, l *calayout.Layout) {
 			if err := os.WriteFile(l.Passwd+".blocker", nil, 0o600); err != nil {
 				t.Fatal(err)
 			}
-			l.UnitDir = filepath.Join(l.Passwd+".blocker", "units")
+			l.ConfigDir = filepath.Join(l.Passwd+".blocker", "ca")
 		}, false, "can't tell whether this machine runs the routine CA"},
 	}
 	for _, tc := range tests {

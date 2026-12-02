@@ -91,7 +91,21 @@ func largestApplied(t testing.TB) AppliedReport {
 	r.RoutineAccounts = repeat(strings.Repeat("a", 32), 64)
 	r.ServerAccounts = largestServerAccounts()
 	r.Expired, r.RolledBack, r.RoutineDropped, r.ServerAccountsCut, r.Unconfirmed = true, true, true, true, true
+	r.SetCAKeys(CAKeys{Custody: CustodyTPM, Pub: p256Key(t), RelayPub: hostSigner(t, 10).PublicKey()})
 	return r
+}
+
+func p256Key(t testing.TB) ssh.PublicKey {
+	t.Helper()
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, err := ssh.NewPublicKey(&k.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pub
 }
 
 func largestServerAccounts() bundle.List[string] {
@@ -149,8 +163,8 @@ func TestTheLargestReportOfEachKindFitsItsCap(t *testing.T) {
 		decode func([]byte) error
 		size   int
 	}{
-		{"applied", encode(t, largestApplied(t)), MaxAppliedReport, func(b []byte) error { _, err := DecodeApplied(b); return err }, 19_158},
-		{"applied with login_seq", encode(t, largestAppliedWithLoginSeq(t)), MaxAppliedReport, func(b []byte) error { _, err := DecodeApplied(b); return err }, 19_134},
+		{"applied", encode(t, largestApplied(t)), MaxAppliedReport, func(b []byte) error { _, err := DecodeApplied(b); return err }, 19_447},
+		{"applied with login_seq", encode(t, largestAppliedWithLoginSeq(t)), MaxAppliedReport, func(b []byte) error { _, err := DecodeApplied(b); return err }, 19_423},
 		{"logins", encode(t, largestLogins(t)), MaxLoginReport, func(b []byte) error { _, err := DecodeLogins(b); return err }, 452_257},
 		{"claims", encode(t, largestClaims()), MaxClaimReport, func(b []byte) error { _, err := DecodeClaims(b); return err }, 0},
 		{"key document", encode(t, largestKeyDoc(t)), MaxKeyDoc, func(b []byte) error { _, err := DecodeKeyDoc(b); return err }, 0},
@@ -234,6 +248,12 @@ func TestDecodeRefusesAReportThatBreaksARule(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		withCA := func(edit func(*AppliedReport)) func(*AppliedReport) {
+			return func(r *AppliedReport) {
+				r.SetCAKeys(CAKeys{Custody: CustodyTPM, Pub: ec, RelayPub: hostSigner(t, 10).PublicKey()})
+				edit(r)
+			}
+		}
 		refusals(t, baseApplied(t), func(b []byte) error { _, err := DecodeApplied(b); return err }, []refusalRow[AppliedReport]{
 			{name: "an unknown key", raw: unknownKey, want: canon.ErrUnknownField},
 			{name: "a missing host", raw: withoutHost, want: canon.ErrMissingField},
@@ -251,6 +271,13 @@ func TestDecodeRefusesAReportThatBreaksARule(t *testing.T) {
 			{name: "records in upper case", edit: func(r *AppliedReport) { r.Records = strings.ToUpper(hash) }, want: bundle.ErrInvalid},
 			{name: "a fetcher key that is no key", edit: func(r *AppliedReport) { r.FetcherKey = "ssh-ed25519 AAAA" }, want: bundle.ErrKey},
 			{name: "a fetcher key that is not ed25519", edit: func(r *AppliedReport) { r.FetcherKey = keyLine(ec, "") }, want: bundle.ErrKey},
+			{name: "a ca_pub without ca_custody and ca_relay_pub", edit: withCA(func(r *AppliedReport) { r.CACustody, r.CARelayPub = "", "" }), want: bundle.ErrInvalid},
+			{name: "a ca_custody of another value", edit: withCA(func(r *AppliedReport) { r.CACustody = "hsm" }), want: bundle.ErrInvalid},
+			{name: "a file custody with a P-256 ca_pub", edit: withCA(func(r *AppliedReport) { r.CACustody = CustodyFile }), want: bundle.ErrKey},
+			{name: "a ca_pub with a comment", edit: withCA(func(r *AppliedReport) { r.CAPub += " ca" }), want: bundle.ErrKey},
+			{name: "a ca_relay_pub that is not ed25519", edit: withCA(func(r *AppliedReport) { r.CARelayPub = keyLine(ec, "") }), want: bundle.ErrKey},
+			{name: "a file ca_pub that is the ca_relay_pub", edit: withCA(func(r *AppliedReport) { r.CACustody, r.CAPub = CustodyFile, r.CARelayPub }), want: bundle.ErrKey},
+			{name: "a ca_relay_pub that is the fetcher_key", edit: withCA(func(r *AppliedReport) { r.CARelayPub = r.FetcherKey }), want: bundle.ErrKey},
 			{name: "an empty cap", edit: func(r *AppliedReport) { r.Caps = bundle.NewList("") }, want: bundle.ErrInvalid},
 			{name: "17 caps", edit: func(r *AppliedReport) { r.Caps = repeat("a", 17) }, want: bundle.ErrLimit},
 			{name: "a routine account with a dot", edit: func(r *AppliedReport) { r.RoutineAccounts = bundle.NewList("a.b") }, want: bundle.ErrName},

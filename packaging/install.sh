@@ -1,10 +1,11 @@
 #!/bin/sh
 # install.sh installs the tilism access host service from the release directory that it sits in:
 # tlmaccess-apply (root, no network), tlmaccess-syncd (its own account), the sync account, the spool, and what starts
-# them. Under systemd that is the 4 units, which `tlmaccess-apply install-units` writes from the binary. Under sysvinit on
-# Debian it is cron's file, which runs apply every minute, and sync's init script. It also places tlmaccess-ca, the routine
-# CA, and installs nothing to run it. It needs root, takes no arguments, changes no sshd configuration and does not enrol. A
-# second run changes nothing that is already as it should be.
+# them. Under systemd that is the 4 units of apply and sync, which `tlmaccess-apply install-units` writes from the binary
+# with the routine CA's unit, which it does not enable. Under sysvinit on Debian it is cron's file, which runs apply every
+# minute, and sync's init script. It also places tlmaccess-ca, the routine CA, which apply runs only while the server's
+# applied document names its key pair. It needs root, takes no arguments, changes no sshd configuration and does not enrol.
+# A second run changes nothing that is already as it should be.
 #
 # Its own check is for damage in transit and no more: release.pub sits in the same directory as SHA256SUMS, so a forged
 # release carries a key that vouches for it. The checks that can tell a forged release from a good one sit outside the
@@ -58,8 +59,8 @@ SBIN=/usr/sbin
 TOOL_DIRS="/usr/local/sbin /usr/local/bin /usr/sbin /usr/bin /sbin /bin"
 APPLY_DEST=$SBIN/tlmaccess-apply
 SYNC_DEST=$SBIN/tlmaccess-syncd
-# The routine CA's binary is placed and nothing more: no account, unit or init script. `tilism ca host` runs
-# `tlmaccess-ca --install` on a host whose owner chooses it for a CA, and that is what makes them.
+# The routine CA's binary is placed and nothing more here. Apply makes the CA's account and key pair when the server enrols
+# (`tlmaccess-ca --keygen`), and starts the CA's unit while the applied document names that pair (`tlmaccess-ca --start`).
 CA_DEST=$SBIN/tlmaccess-ca
 # Sysvinit's 2 files, which the release lists under the names of packaging/linux and packaging/cron
 # (TestScriptsNameTheFilesOfASysvinitHostAlike).
@@ -541,11 +542,9 @@ systemd_activate() {
 	"$APPLY_DEST" install-units || die "tlmaccess-apply install-units failed; its first run's log is journalctl -u tlmaccess-apply.service"
 
 	# A CA that runs keeps the binary that it started from, and the upgrade has replaced that file. try-restart leaves a CA that
-	# is stopped alone, and a host that no CA was installed on has no unit to ask.
-	if systemctl cat tlmaccess-ca.service >/dev/null 2>&1; then
-		say "restarting tlmaccess-ca, if it runs"
-		systemctl try-restart tlmaccess-ca.service || die "tlmaccess-ca did not restart on the new binary; its log is journalctl -u tlmaccess-ca.service"
-	fi
+	# is stopped alone.
+	say "restarting tlmaccess-ca, if it runs"
+	systemctl try-restart tlmaccess-ca.service || die "tlmaccess-ca did not restart on the new binary; its log is journalctl -u tlmaccess-ca.service"
 
 	systemctl enable tlmaccess-syncd.service
 	systemctl restart tlmaccess-syncd.service
@@ -599,4 +598,4 @@ place "tlmaccess-ca-linux-$ARCH" "$CA_DEST"
 "${INIT}_activate"
 
 STOPPED=
-say "installed tlmaccess-apply and tlmaccess-syncd, with the spool at $BASE, and tlmaccess-ca, which runs only after tilism ca host"
+say "installed tlmaccess-apply and tlmaccess-syncd, with the spool at $BASE, and tlmaccess-ca, which runs only while your policy names this server as your routine CA"

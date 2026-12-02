@@ -3,6 +3,7 @@ package cacmd
 import (
 	"bytes"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -34,13 +35,12 @@ func read(t *testing.T, path string) []byte {
 	return raw
 }
 
-func TestInitMakesEachKeyOnceAndKeepsItOnARerun(t *testing.T) {
+func TestMakeKeysMakesEachKeyOnceAndKeepsItOnARerun(t *testing.T) {
 	for _, custody := range []string{CustodyFile, CustodyTPM} {
 		t.Run(custody, func(t *testing.T) {
 			s := emptySetup(t, custody)
 			opts := Options{Chip: tpmtest.New()}
-			anchor := newAnchor(t)
-			first, err := Init(t.Context(), s.cfg, anchor, opts)
+			first, err := MakeKeys(t.Context(), s.cfg.KeyFiles(), opts)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -48,7 +48,7 @@ func TestInitMakesEachKeyOnceAndKeepsItOnARerun(t *testing.T) {
 				t.Fatalf("the lines of the first run are not what ParseKeys reads: %v", err)
 			}
 			caBefore, relayBefore := read(t, s.cfg.CAKeyFile), read(t, s.cfg.RelayKeyFile)
-			second, err := Init(t.Context(), s.cfg, anchor, opts)
+			second, err := MakeKeys(t.Context(), s.cfg.KeyFiles(), opts)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -62,7 +62,7 @@ func TestInitMakesEachKeyOnceAndKeepsItOnARerun(t *testing.T) {
 	}
 }
 
-func TestInitNeverSwapsAFileKeyForATPMKey(t *testing.T) {
+func TestMakeKeysNeverSwapsAFileKeyForATPMKey(t *testing.T) {
 	chip := tpmtest.New()
 	for _, row := range []struct {
 		name    string
@@ -71,14 +71,13 @@ func TestInitNeverSwapsAFileKeyForATPMKey(t *testing.T) {
 		samePth bool
 		want    error
 	}{
-		{"a file key under a TPM config", CustodyFile, CustodyTPM, false, tpmkey.ErrBlob},
-		{"a TPM blob under a file config", CustodyTPM, CustodyFile, false, nil},
+		{"a file key under TPM custody", CustodyFile, CustodyTPM, false, tpmkey.ErrBlob},
+		{"a TPM blob under file custody", CustodyTPM, CustodyFile, false, nil},
 		{"a relay key that is the CA key", CustodyFile, CustodyFile, true, ErrConfig},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			s := emptySetup(t, row.made)
-			anchor := newAnchor(t)
-			if _, err := Init(t.Context(), s.cfg, anchor, Options{Chip: chip}); err != nil {
+			if _, err := MakeKeys(t.Context(), s.cfg.KeyFiles(), Options{Chip: chip}); err != nil {
 				t.Fatal(err)
 			}
 			before := read(t, s.cfg.CAKeyFile)
@@ -86,20 +85,30 @@ func TestInitNeverSwapsAFileKeyForATPMKey(t *testing.T) {
 			if row.samePth {
 				s.cfg.RelayKeyFile = s.cfg.CAKeyFile
 			}
-			keys, err := Init(t.Context(), s.cfg, anchor, Options{Chip: chip})
+			keys, err := MakeKeys(t.Context(), s.cfg.KeyFiles(), Options{Chip: chip})
 			if err == nil || (row.want != nil && !errors.Is(err, row.want)) || keys != (Keys{}) {
-				t.Errorf("Init = %q, %v; want a refusal that returns no key", keys, err)
+				t.Errorf("MakeKeys = %q, %v; want a refusal that returns no key", keys, err)
 			}
 			if !bytes.Equal(read(t, s.cfg.CAKeyFile), before) {
-				t.Error("Init rewrote the CA key file")
+				t.Error("MakeKeys rewrote the CA key file")
 			}
 		})
 	}
 }
 
-func TestParseKeysReadsOnlyTheTwoLinesThatInitPrints(t *testing.T) {
+func TestInitMakesNoKeyWhenAKeyIsGone(t *testing.T) {
 	s := emptySetup(t, CustodyFile)
-	keys, err := Init(t.Context(), s.cfg, newAnchor(t), Options{})
+	if _, err := Init(t.Context(), s.cfg, newSeeded(t).seed, Options{}); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("Init = %v, want the missing key", err)
+	}
+	if _, err := os.Lstat(s.cfg.CAKeyFile); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Init made a CA key: %v", err)
+	}
+}
+
+func TestParseKeysReadsOnlyTheTwoLinesThatTheCAPrints(t *testing.T) {
+	s := emptySetup(t, CustodyFile)
+	keys, err := MakeKeys(t.Context(), s.cfg.KeyFiles(), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}

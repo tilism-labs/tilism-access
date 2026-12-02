@@ -48,6 +48,10 @@ const CapConfirmState = "confirm-state"
 // and not unknown.
 const CapServerAccounts = "server-accounts"
 
+// CapRoutineCA is the cap that says that the host's routine CA holds a policy head whose routine_ca is its pair's ca_pub,
+// and so can sign. Absent never reads as a CA that signs.
+const CapRoutineCA = "routine-ca"
+
 // limits returns the caps of a document of at most max bytes and values values, set just over the largest legal report
 // of each kind, so a hostile report costs a coordinator no more than a legal one.
 func limits(max, values int) canon.Limits {
@@ -58,8 +62,13 @@ func limits(max, values int) canon.Limits {
 // has checked its signature.
 type AppliedReport struct {
 	// Build is apply's own build ID, an upgrade-skew guard and not an authentication.
-	Build string              `bundle:"build"`
-	Caps  bundle.List[string] `bundle:"caps,omitempty,max=16"`
+	Build string `bundle:"build"`
+	// CACustody, CAPub and CARelayPub are the routine CA pair that the host holds, all 3 absent for a host that holds
+	// none.
+	CACustody  string              `bundle:"ca_custody,omitempty"`
+	CAPub      string              `bundle:"ca_pub,omitempty"`
+	CARelayPub string              `bundle:"ca_relay_pub,omitempty"`
+	Caps       bundle.List[string] `bundle:"caps,omitempty,max=16"`
 	// Expired says that the host has dropped the routine and delegated CA lines because the grants document passed its
 	// expiry.
 	Expired    bool   `bundle:"expired,omitempty"`
@@ -169,7 +178,8 @@ type ClaimReport struct {
 // DecodeApplied decodes raw as an applied report and holds it to the rules of the format. It reads bytes that nobody
 // has checked, so a coordinator calls [VerifyApplied] and apply calls this on what it has built.
 func DecodeApplied(raw []byte) (AppliedReport, error) {
-	return canon.DecodeChecked(raw, limits(MaxAppliedReport, 300), AppliedReport.validate)
+	// The largest legal report with a login_seq holds 301 values.
+	return canon.DecodeChecked(raw, limits(MaxAppliedReport, 304), AppliedReport.validate)
 }
 
 // DecodeLogins is [DecodeApplied] for a login report. Its 8,600 values are 500 logins of 9 values, 500 plain logins of
@@ -208,6 +218,11 @@ func (r AppliedReport) validate() error {
 	} else if k.Type() != ssh.KeyAlgoED25519 {
 		return refuse(bundle.ErrKey, "fetcher_key is a %s key, and sync's is ed25519", k.Type())
 	}
+	if _, err := r.CAKeys(); err != nil {
+		return err
+	}
+	// Every reader takes the routine-ca cap, so a cap without the pair is not refused here. The coordinator reads it with
+	// the pair or not at all.
 	for _, c := range r.Caps.All() {
 		if !names.Text(c, 1, maxTag) {
 			return invalid("a cap is not 1 to %d printable characters", maxTag)
@@ -238,6 +253,18 @@ func (r AppliedReport) validate() error {
 	}
 	return nil
 }
+
+// CAKeys is the routine CA pair that r reports, and the zero CAKeys for none, by the rules of [ParseCAKeys] with the
+// fetcher_key as the report's other key.
+func (r AppliedReport) CAKeys() (CAKeys, error) {
+	fetcher, err := names.KeyLine(r.FetcherKey)
+	if err != nil {
+		return CAKeys{}, err
+	}
+	return ParseCAKeys(r.CACustody, r.CAPub, r.CARelayPub, fetcher)
+}
+
+func (r *AppliedReport) SetCAKeys(k CAKeys) { r.CACustody, r.CAPub, r.CARelayPub = k.Lines() }
 
 // validServerAccounts checks the list of a report's server accounts. An entry that is not an account name is
 // [bundle.ErrName], and a list that is not in ascending byte order, or that holds an entry twice, is [bundle.ErrInvalid].

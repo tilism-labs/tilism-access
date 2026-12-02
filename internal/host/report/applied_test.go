@@ -93,6 +93,7 @@ func TestAppliedReportKeepsToTheDecodersCaps(t *testing.T) {
 	in.Kept = &Rejected{Hash: testHash, Version: 3, Why: errors.New(long)}
 	in.RoutineAccounts = accountNames(64, 32)
 	in.ServerAccounts = &ServerAccounts{Listed: accountNames(65, 32), Unlisted: true, Created: func(string) bool { return false }}
+	in.CA = CA{Pair: testCAPair(t), Signs: true, Fault: hostreport.Refusal{Kind: hostreport.KindCAStart, Text: long}}
 	raw, err := BuildApplied(in, testNonce, ts)
 	if err != nil {
 		t.Fatalf("BuildApplied: %v", err)
@@ -108,11 +109,12 @@ func TestAppliedReportKeepsToTheDecodersCaps(t *testing.T) {
 	for _, f := range r.Refused.All() {
 		kinds = append(kinds, f.Kind)
 	}
-	if want := []string{kindRejected, kindRender, kindMore, kindInbox, kindInbox, kindDenialOff, kindLogin, kindLoginBehind}; !reflect.DeepEqual(kinds, want) {
-		t.Errorf("refusal kinds = %v; want %v, the first, 3 counted and 2 login notices kept and 1 line for the dangers that did not fit", kinds, want)
+	want := []string{kindRejected, kindMore, kindInbox, kindInbox, kindDenialOff, kindLogin, kindLoginBehind, hostreport.KindCAStart}
+	if !reflect.DeepEqual(kinds, want) {
+		t.Errorf("refusal kinds = %v; want %v, the first, 3 counted, 2 login notices and the CA's kept and 1 line for the dangers that did not fit", kinds, want)
 	}
-	if text := r.Refused.At(2).Text; !strings.HasPrefix(text, "19 more") {
-		t.Errorf("the overflow notice says %q; want it to count the 19 dangers that were cut", text)
+	if text := r.Refused.At(1).Text; !strings.HasPrefix(text, "20 more") {
+		t.Errorf("the overflow notice says %q; want it to count the 20 dangers that were cut", text)
 	}
 }
 

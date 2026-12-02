@@ -72,6 +72,8 @@ func env() cmd.Env {
 		Layout:   layout,
 		Run:      run,
 		TPM:      chip,
+		CA: cmd.RunnerCA{Run: run, StatusFile: packaging.CAStatusFile, KeyFiles: cmd.CAKeyFiles(spoolBase),
+			Systemd: func() (bool, error) { return systemdRuns(run) }},
 		Verifier: func(ctx context.Context) (sigdoc.Verifier, func(), error) { return verifier(ctx, run, paths.State()) },
 		Facts:    func() (cmd.Facts, error) { return facts(run, paths) },
 		Systemd:  func() (bool, error) { return systemdRuns(run) },

@@ -190,7 +190,7 @@ func checkDelegation(f DelegateFacts, head policydoc.Doc, g bundle.Grants) (stri
 	}
 	want, _ := head.Delegations.Get(id)
 	key, ok := soleKey(want.Keys)
-	if !ok || !slices.ContainsFunc(f.Held, func(line string) bool { return sameLine(line, key) }) {
+	if !ok || !slices.ContainsFunc(f.Held, func(line string) bool { return names.LineIsKey(line, key) }) {
 		return "", nil, refuse(CodeUntrustedKey, "the delegation's key is not 1 that this host's TPM holds")
 	}
 	have, _ := g.Delegations.Get(id)
@@ -341,15 +341,6 @@ func soleKey(lines canon.List[string]) (ssh.PublicKey, bool) {
 		return nil, false
 	}
 	return k, true
-}
-
-// sameLine reports whether the key line is the key, by wire form, which a comment or a FIDO twin does not change.
-func sameLine(line string, key ssh.PublicKey) bool {
-	k, err := names.KeyLine(line)
-	if err != nil {
-		return false
-	}
-	return sameKey(k, key)
 }
 
 func sameKey(a, b ssh.PublicKey) bool { return bytes.Equal(a.Marshal(), b.Marshal()) }

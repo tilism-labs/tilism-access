@@ -72,7 +72,7 @@ func TestProgramListsArePinned(t *testing.T) {
 		got, want []string
 	}{
 		{"linux programs", nameList(linux.programs), append(slices.Clone(all), "useradd", "usermod", "chpasswd", "groupadd", "gpasswd", "adduser",
-			"addgroup", "delgroup", "systemctl", "systemd-run", "rc-service", "service", "journalctl", "sshd-session")},
+			"addgroup", "delgroup", "systemctl", "systemd-run", "rc-service", "service", "journalctl", "tlmaccess-ca", "sshd-session")},
 		{"linux dirs", linux.dirs, usr},
 		{"sshd-session dirs", linux.programDirs["sshd-session"], []string{"/usr/lib/openssh", "/usr/libexec/openssh", "/usr/lib/ssh", "/usr/libexec"}},
 		{"freebsd programs", nameList(bsd.programs), append(slices.Clone(all), "pw", "ps", "service", "getfacl")},

@@ -20,9 +20,10 @@ const MaxOffer = 8192
 
 const maxOfferAddrs = 16
 
-// The caps for the offer. A string is limited as written, so an ek_issuer of 1,024 backslashes is 2,048 bytes.
-var offerLimits = canon.Limits{MaxBytes: MaxOffer, MaxDepth: 2, MaxKey: 16, MaxString: 2 * MaxIssuer, MaxEntries: maxOfferAddrs,
-	MaxValues: 31, MaxHeld: 64 << 10}
+// The caps for the offer. A string is limited as written, so an ek_issuer of 1,024 backslashes is 2,048 bytes, and the
+// cap on entries is not the rule of at most 16 addrs, which [checkAddrs] holds.
+var offerLimits = canon.Limits{MaxBytes: MaxOffer, MaxDepth: 2, MaxKey: 16, MaxString: 2 * MaxIssuer, MaxEntries: 17,
+	MaxValues: 34, MaxHeld: 64 << 10}
 
 const maxPlatformWord = 32
 
@@ -37,6 +38,7 @@ type Offer struct {
 	Addrs                           []string
 	Arch, OS, Build                 string
 	HostPub, ReportPub, DelegatePub ssh.PublicKey
+	CA                              hostreport.CAKeys
 	EKIssuer, Hostname, InstallUser string
 	KRLListing                      bool
 	RootLogin                       RootLogin
@@ -47,6 +49,9 @@ type offerFile struct {
 	Addrs        []string `bundle:"addrs,omitempty"`
 	Arch         string   `bundle:"arch"`
 	Build        string   `bundle:"build"`
+	CACustody    string   `bundle:"ca_custody,omitempty"`
+	CAPub        string   `bundle:"ca_pub,omitempty"`
+	CARelayPub   string   `bundle:"ca_relay_pub,omitempty"`
 	DelegatePub  string   `bundle:"delegate_pub,omitempty"`
 	EKIssuer     string   `bundle:"ek_issuer,omitempty"`
 	HostPub      string   `bundle:"host_pub"`
@@ -82,19 +87,22 @@ func (f offerFile) offer() (Offer, error) {
 	o := Offer{Addrs: f.Addrs, Arch: f.Arch, OS: f.OS, Build: f.Build, EKIssuer: f.EKIssuer, Hostname: f.Hostname,
 		InstallUser: f.InstallUser, KRLListing: f.KRLListing, RootLogin: RootLogin(f.RootLogin), RootLoginWhy: f.RootLoginWhy}
 	var err error
-	if o.HostPub, err = bareKey("host_pub", f.HostPub, ssh.KeyAlgoED25519); err != nil {
+	if o.HostPub, err = hostreport.BareKey("host_pub", f.HostPub, ssh.KeyAlgoED25519); err != nil {
 		return Offer{}, err
 	}
-	if o.ReportPub, err = bareKey("report_pub", f.ReportPub, ssh.KeyAlgoED25519); err != nil {
+	if o.ReportPub, err = hostreport.BareKey("report_pub", f.ReportPub, ssh.KeyAlgoED25519); err != nil {
 		return Offer{}, err
 	}
 	if string(o.HostPub.Marshal()) == string(o.ReportPub.Marshal()) {
 		return Offer{}, canon.Refuse(bundle.ErrKey, "report_pub is the host_pub")
 	}
 	if f.DelegatePub != "" {
-		if o.DelegatePub, err = bareKey("delegate_pub", f.DelegatePub, ssh.KeyAlgoECDSA256); err != nil {
+		if o.DelegatePub, err = hostreport.BareKey("delegate_pub", f.DelegatePub, ssh.KeyAlgoECDSA256); err != nil {
 			return Offer{}, err
 		}
+	}
+	if o.CA, err = hostreport.ParseCAKeys(f.CACustody, f.CAPub, f.CARelayPub, o.HostPub, o.ReportPub, o.DelegatePub); err != nil {
+		return Offer{}, err
 	}
 	if err := f.checkText(); err != nil {
 		return Offer{}, err
@@ -124,9 +132,12 @@ func (f offerFile) checkText() error {
 	return checkRootLogin(RootLogin(f.RootLogin), f.RootLoginWhy)
 }
 
-// checkAddrs holds addrs to its rule: each an address in its one spelling, none twice. The decoder's cap on entries
-// refuses more than 16 with [bundle.ErrLimit] before the 17th is read.
+// checkAddrs holds addrs to its rule: at most [maxOfferAddrs], which is [bundle.ErrLimit], and each an address in its one
+// spelling, none twice. The decoder's cap on entries stops a longer list after its 17th.
 func checkAddrs(addrs []string) error {
+	if len(addrs) > maxOfferAddrs {
+		return canon.Refuse(bundle.ErrLimit, "addrs holds %d addresses, over %d", len(addrs), maxOfferAddrs)
+	}
 	seen := make(map[string]bool, len(addrs))
 	for _, a := range addrs {
 		switch {
@@ -146,21 +157,6 @@ func platformWord(s string) bool {
 	})
 }
 
-// bareKey is the 1 key of the type algo that field holds, as a key line with no comment. A refusal wraps
-// [bundle.ErrKey].
-func bareKey(field, line, algo string) (ssh.PublicKey, error) {
-	k, err := names.KeyLine(line)
-	switch {
-	case err != nil:
-		return nil, fmt.Errorf("%s: %w", field, err)
-	case k.Type() != algo:
-		return nil, canon.Refuse(bundle.ErrKey, "%s is a %s key, and it must be %s", field, canon.Quote([]byte(k.Type())), algo)
-	case keyLine(k) != line:
-		return nil, canon.Refuse(bundle.ErrKey, "%s has a comment", field)
-	}
-	return k, nil
-}
-
 // EncodeOffer is the bytes of o, which [DecodeOffer] reads back as o. It refuses what DecodeOffer would refuse, so that a
 // server never sends an offer that the owner's device must turn away.
 func EncodeOffer(o Offer) ([]byte, error) {
@@ -173,6 +169,7 @@ func EncodeOffer(o Offer) ([]byte, error) {
 	if o.DelegatePub != nil {
 		f.DelegatePub = keyLine(o.DelegatePub)
 	}
+	f.CACustody, f.CAPub, f.CARelayPub = o.CA.Lines()
 	b, err := canon.Encode(&f)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrOffer, err)

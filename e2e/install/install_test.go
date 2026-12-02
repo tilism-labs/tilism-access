@@ -300,13 +300,14 @@ func (s *suite) installsWhatApplyAndSyncOpen(t *testing.T) {
 			t.Errorf("the installed %s is not the binary's unit", e.Name())
 		}
 	}
-	// The CA is placed and left alone: it gets no unit and no account until `tilism ca host` installs one.
+	// The CA is placed with its unit, and nothing enables it or makes its account: apply does that at enrol, and enables the
+	// unit only while the applied document names the pair.
 	if sha256Of(t, caBin) != sha256Of(t, filepath.Join(s.v1, caRelease)) {
 		t.Errorf("%s is not the release's %s", caBin, caRelease)
 	}
 	requireOwnerMode(t, caBin, 0, 0, 0o755)
-	if found, err := filepath.Glob(unitDir + "/*tlmaccess-ca*"); err != nil || len(found) != 0 {
-		t.Errorf("the CA has units %v (%v)", found, err)
+	if found, err := filepath.Glob(unitDir + "/*.wants/tlmaccess-ca*"); err != nil || len(found) != 0 {
+		t.Errorf("the CA's unit is enabled by %v (%v)", found, err)
 	}
 	if _, err := user.Lookup("tlmaccess-ca"); err == nil {
 		t.Error("install.sh made the CA's account")

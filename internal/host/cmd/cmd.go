@@ -95,6 +95,8 @@ type Env struct {
 	// TPM is the chip that enrol makes the host's delegate key in: [tpmkey.Hardware] in production, so that no input of a
 	// verb or the environment picks what is opened.
 	TPM tpmkey.Chip
+	// CA is the routine CA's root modes on this server ([RunnerCA] in production). Nil is a server that can run no CA.
+	CA CAHost
 	// Verifier is the dual verifier that re-verifies applied.json on every read, made only by a verb that opens state/.
 	Verifier func(ctx context.Context) (v sigdoc.Verifier, done func(), err error)
 	Facts    func() (Facts, error)

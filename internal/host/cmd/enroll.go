@@ -21,6 +21,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/host/state"
 	"github.com/tilism-labs/tilism-access/internal/host/verify"
 	"github.com/tilism-labs/tilism-access/internal/hostanchor"
+	"github.com/tilism-labs/tilism-access/pkg/hostreport"
 )
 
 var (
@@ -37,9 +38,8 @@ var (
 
 const maxHostPub = 16 << 10
 
-// enroll checks everything that can refuse before it writes anything. A tenant change first drops what was written for
-// the old tenant, then makes sync.json, the report key and the delegate key, and writes the enrolment last as the commit
-// point. On a rolled-back host the rollback mark is removed last, so that a crash leaves it rolled back.
+// enroll checks everything that can refuse before it writes anything. A tenant change first drops what was written for the old tenant, then makes sync.json, the report key and the delegate key, and
+// writes the enrolment last as the commit point. On a rolled-back host the rollback mark is removed last, so that a crash leaves it rolled back.
 func enroll(ctx context.Context, e Env, args []string) error {
 	fs := flag.NewFlagSet("enroll", flag.ContinueOnError)
 	again := fs.Bool("again", false, "replace the enrolment that this server has")
@@ -84,6 +84,10 @@ func enroll(ctx context.Context, e Env, args []string) error {
 	if err != nil {
 		return err
 	}
+	freshCA, err := h.holdsNoEnrolment(ctx, rolledBack)
+	if err != nil {
+		return err
+	}
 	if err := h.forgetOtherTenant(ctx, a.Tenant); err != nil {
 		return err
 	}
@@ -95,6 +99,10 @@ func enroll(ctx context.Context, e Env, args []string) error {
 		return err
 	}
 	delegatePub, issuer, err := h.delegateKey(ctx)
+	if err != nil {
+		return err
+	}
+	caPair, err := h.enrolCAPair(ctx, freshCA)
 	if err != nil {
 		return err
 	}
@@ -113,7 +121,8 @@ func enroll(ctx context.Context, e Env, args []string) error {
 	case err != nil:
 		return fmt.Errorf("the server is enrolled, and its first applied report was not written: %w", err)
 	}
-	return answerEnrolled(e, judged, hostanchor.Enrolled{HostPub: hostPub, ReportPub: key.PublicKey(), DelegatePub: delegatePub, EKIssuer: issuer})
+	return answerEnrolled(e, judged, hostanchor.Enrolled{HostPub: hostPub, ReportPub: key.PublicKey(), DelegatePub: delegatePub,
+		CA: caPair, EKIssuer: issuer})
 }
 
 func answerEnrolled(e Env, judged EnrolFacts, en hostanchor.Enrolled) error {
@@ -193,10 +202,7 @@ func sameEnrolment(a, b verify.Enrolment) (bool, error) {
 // not tenant, or the file names none or does not read. policy.json goes first, so that sync stops asking for the old chain before
 // the record is gone. The delegate keys go last, so that a forget that fails leaves them and the next enrol forgets again.
 func (h *host) forgetOtherTenant(ctx context.Context, tenant string) error {
-	if en, err := h.store.Enrolment(ctx); err == nil && en.Tenant == tenant {
-		return nil
-	}
-	if old, err := h.spool.ReadSyncConfig(); err == nil && old.Tenant == tenant {
+	if !h.otherTenant(ctx, tenant) {
 		return nil
 	}
 	n, err := h.spool.ForgetPosted()
@@ -225,6 +231,39 @@ func (h *host) forgetOtherTenant(ctx context.Context, tenant string) error {
 		return err
 	}
 	return h.store.DropDelegateKeys(ctx)
+}
+
+// otherTenant is whether what the host holds may be another tenant's than tenant: neither its enrolment nor etc/sync.json
+// names tenant, which includes a file that does not read.
+func (h *host) otherTenant(ctx context.Context, tenant string) bool {
+	if en, err := h.store.Enrolment(ctx); err == nil && en.Tenant == tenant {
+		return false
+	}
+	old, err := h.spool.ReadSyncConfig()
+	return err != nil || old.Tenant != tenant
+}
+
+func (h *host) holdsNoEnrolment(ctx context.Context, rolledBack bool) (bool, error) {
+	if rolledBack {
+		return true, nil
+	}
+	_, err := h.store.Enrolment(ctx)
+	if errors.Is(err, state.ErrNotEnrolled) {
+		return true, nil
+	}
+	return false, err
+}
+
+// enrolCAPair is a fresh pair when fresh, which deletes any pair the host held so that a pair that 1 code or account was
+// offered never reaches another, and otherwise the pair the host holds. A keygen that fails answers with no pair, since a
+// server enrols without a CA.
+func (h *host) enrolCAPair(ctx context.Context, fresh bool) (hostreport.CAKeys, error) {
+	ensure := func(ctx context.Context) (state.CAKeys, error) { return h.ensureCAPair(ctx, true) }
+	if fresh {
+		ensure = h.freshCAPair
+	}
+	rec, err := ensure(ctx)
+	return rec.Pair, err
 }
 
 // sshdHostKey is sshd's ed25519 host public key from path, the profile's, which only root may be able to replace. A host

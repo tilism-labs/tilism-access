@@ -5,7 +5,6 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,12 +13,10 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/internal/cacmd"
-	"github.com/tilism-labs/tilism-access/internal/followerstore"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	"github.com/tilism-labs/tilism-access/pkg/svc"
 )
 
-func anchorOf(t *testing.T, version uint64) policydoc.Anchor {
+func adminLine(t *testing.T) string {
 	t.Helper()
 	pub, _, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -29,13 +26,10 @@ func anchorOf(t *testing.T, version uint64) policydoc.Anchor {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return policydoc.Anchor{
-		Keys: []string{strings.TrimSpace(string(ssh.MarshalAuthorizedKey(k)))}, Threshold: 1,
-		Version: version, Hash: "sha256:" + strings.Repeat("0", 64),
-	}
+	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(k)))
 }
 
-func TestInitMakesTheKeysForAnAnchorAndRefusesOneBehindTheRecord(t *testing.T) {
+func TestInitReadsTheSeedAndPrintsTheKeysOfTheState(t *testing.T) {
 	root := t.TempDir()
 	state := filepath.Join(root, "state")
 	if err := os.Mkdir(state, 0o700); err != nil {
@@ -57,34 +51,23 @@ func TestInitMakesTheKeysForAnAnchorAndRefusesOneBehindTheRecord(t *testing.T) {
 	if err := os.Chmod(path, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := followerstore.New(filepath.Join(state, "head.json")).WriteAnchor(t.Context(), anchorOf(t, 5)); err != nil {
+	files, err := json.Marshal(cfg.KeyFiles())
+	if err != nil {
 		t.Fatal(err)
 	}
-	for _, row := range []struct {
-		name    string
-		version uint64
-		want    error
-	}{
-		{"an anchor behind the record's", 1, policydoc.ErrChain},
-		{"an anchor ahead of it", 6, nil},
-	} {
-		stdin, err := json.Marshal(anchorOf(t, row.version))
-		if err != nil {
-			t.Fatal(err)
-		}
-		var out bytes.Buffer
-		err = initialise(t.Context(), path, bytes.NewReader(stdin), &out)
-		if !errors.Is(err, row.want) {
-			t.Fatalf("%s: initialise = %v, want %v", row.name, err, row.want)
-		}
-		_, statErr := os.Stat(cfg.CAKeyFile)
-		switch {
-		case row.want != nil && (out.Len() != 0 || statErr == nil):
-			t.Errorf("%s: printed %d bytes, and the CA key file exists: %v", row.name, out.Len(), statErr == nil)
-		case row.want == nil:
-			if _, err := cacmd.ParseKeys(out.Bytes()); err != nil {
-				t.Errorf("%s: the output is not the 2 key lines: %v", row.name, err)
-			}
-		}
+	var made bytes.Buffer
+	if err := makeKeys(t.Context(), bytes.NewReader(files), &made); err != nil {
+		t.Fatal(err)
+	}
+	stdin, err := json.Marshal(cacmd.Seed{Keys: []string{adminLine(t)}, Threshold: 1, Expires: 1_800_000_000, Server: "ca1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := initialise(t.Context(), path, bytes.NewReader(stdin), &out); err != nil || out.String() != made.String() {
+		t.Fatalf("initialise = %v and printed other lines than --keys did", err)
+	}
+	if _, err := os.Lstat(filepath.Join(state, "seed.json")); err != nil {
+		t.Errorf("initialise wrote no seed: %v", err)
 	}
 }

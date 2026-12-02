@@ -1,9 +1,10 @@
 #!/bin/sh
-# uninstall.sh removes the tilism access host service: under systemd the 4 units, disabled, and under sysvinit cron's file and
-# sync's init script, and on both the 3 binaries. It keeps /etc/tilism-access, the spool and the sync account, which are the
-# host's record of what was applied and who may log in, and it touches no sshd configuration. It keeps the third binary,
-# tlmaccess-ca, while a CA is installed, which `tilism ca uninstall SERVER` removes, and a later run removes the binary. It
-# needs root and takes no arguments.
+# uninstall.sh removes the tilism access host service: under systemd the 4 units of apply and sync, disabled, and under
+# sysvinit cron's file and sync's init script, and on both the 2 binaries of apply and sync. It keeps /etc/tilism-access, the
+# spool and the sync account, which are the host's record of what was applied and who may log in, and it touches no sshd
+# configuration. Every server holds the routine CA's account and key pair from its enrol on, and while no CA runs here the
+# script removes them with the CA's own uninstall, and then the CA's unit and binary. While a CA runs, it keeps all of them,
+# because `tilism ca uninstall SERVER` removes a CA, and a later run removes the rest. It needs root and takes no arguments.
 #
 # It refuses, and changes nothing, while tilism's sshd drop-in is linked. Removing the service then would leave sshd
 # trusting the last applied document, with no apply to revoke anything, until the policy's `expires`. Taking tilism out of
@@ -35,9 +36,11 @@ CRON_PAUSED=/etc/cron.d/.tilism-access.paused
 # DROPIN is the drop-in that tilism links into sshd on Linux (drop_in of internal/host/platform/linux/profiles/auto.json).
 DROPIN=/etc/ssh/sshd_config.d/10-tlmaccess.conf
 
-# CA_BIN is the routine CA's binary, which install.sh places on every host. The CA's config directory is /etc/tlmaccess-ca and
-# its account is tlmaccess-ca, and either means that `tilism ca host` installed a CA that `tilism ca uninstall SERVER` removes.
+# CA_BIN is the routine CA's binary, which install.sh places on every host, and CA_UNIT its unit, which install-units writes.
+# The CA's config directory is /etc/tlmaccess-ca and its account is tlmaccess-ca, which a binary too old to answer
+# --installed reads as a CA that `tilism ca uninstall SERVER` removes.
 CA_BIN=$SBIN/tlmaccess-ca
+CA_UNIT=$UNIT_DIR/tlmaccess-ca.service
 CA_ETC=/etc/tlmaccess-ca
 CA_ACCOUNT=tlmaccess-ca
 
@@ -53,7 +56,7 @@ CA_NOT_INSTALLED=3
 
 # ca_installed succeeds when a CA is installed here. The binary is the CA's own installer and uninstaller, so removing it under
 # an installed CA would leave nothing to remove the CA with. The binary answers by the rule that the owner's tool uses (its
-# unit, config, state directory or account). Only a host that cannot ask the binary falls back to a narrower rule, the CA's
+# config, which only a start leaves). Only a host that cannot ask the binary falls back to a narrower rule, the CA's
 # directory or its account: the binary is missing or not executable, or it is an older one that does not know the flag (exit 2)
 # or could not be run (126, 127). Any other code, 1 included, means the binary could not read the layout, which is when this
 # script knows least, so it keeps the binary.
@@ -72,6 +75,28 @@ ca_installed() {
 		esac
 	fi
 	[ -e "$CA_ETC" ] || getent passwd "$CA_ACCOUNT" >/dev/null 2>&1
+}
+
+# ca_remove removes what a server that runs no CA holds of one: its account and its key pair, through the CA's own uninstall,
+# and then the CA's unit and binary. An uninstall that fails keeps all of them, because the binary is what removes the
+# account and the keys, and a later run tries again. A binary that can't run the mode (126, 127) or does not know it (2) is
+# older than the pair and made none, and a host whose binary is gone has nothing left to remove them with.
+ca_remove() {
+	if [ -x "$CA_BIN" ]; then
+		_status=0
+		"$CA_BIN" --uninstall || _status=$?
+		case $_status in
+		0 | 2 | 126 | 127) ;;
+		*)
+			say "$CA_BIN --uninstall exited $_status, so the CA's account, its keys, its unit and its binary stay; run this script again"
+			return 0
+			;;
+		esac
+	fi
+	rm -f -- "$CA_UNIT" "$CA_BIN"
+	if [ -d /run/systemd/system ]; then
+		systemctl daemon-reload
+	fi
 }
 
 # systemd_remove stops and disables the units that are installed, apply's triggers first so that nothing starts apply again
@@ -132,9 +157,9 @@ else
 fi
 rm -f -- "$SBIN/tlmaccess-apply" "$SBIN/tlmaccess-syncd"
 if ca_installed; then
-	say "kept $CA_BIN, because a CA is installed on this host; 'tilism ca uninstall SERVER' removes the CA, and a later run of this script removes the binary"
+	say "kept $CA_BIN, its unit, its account and its keys, because a routine CA runs on this host; 'tilism ca uninstall SERVER' removes the CA, and a later run of this script removes the rest"
 else
-	rm -f -- "$CA_BIN"
+	ca_remove
 fi
 
 say "removed what ran the service and its binaries, and kept /etc/tilism-access, /var/lib/tilism-access and the tilism-access account"

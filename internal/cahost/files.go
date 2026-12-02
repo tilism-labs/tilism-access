@@ -112,16 +112,6 @@ func commitFile(path string) error {
 	return nil
 }
 
-func replaceFile(path string, perm fs.FileMode, own owner, from io.Reader, limit int64) error {
-	if err := stageFile(path, perm, own, from, limit); err != nil {
-		return err
-	}
-	if err := commitFile(path); err != nil {
-		return errors.Join(err, os.Remove(tempName(path)))
-	}
-	return nil
-}
-
 // removeIfThere removes the file or empty directory at path, and counts one that is already gone as removed, so that a
 // repeated [Uninstall] finishes what a failed one began.
 func removeIfThere(path string) error {
