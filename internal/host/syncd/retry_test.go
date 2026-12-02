@@ -9,26 +9,38 @@ import (
 	"time"
 )
 
-func TestTheBackoffDoublesFrom5To60SecondsAndASuccessResetsIt(t *testing.T) {
-	var b backoff
-	now := time.Unix(1_900_000_000, 0)
-	for i, step := range []struct {
-		ok   bool
-		wait time.Duration
+func TestTheBackoffDoublesFromItsFirstWaitTo60SecondsAndASuccessResetsIt(t *testing.T) {
+	const s = time.Second
+	cases := []struct {
+		name  string
+		fail  func(b *backoff, now time.Time) time.Duration
+		waits []time.Duration
 	}{
-		{false, 5 * time.Second}, {false, 10 * time.Second}, {false, 20 * time.Second}, {false, 40 * time.Second},
-		{false, 60 * time.Second}, {false, 60 * time.Second}, {true, 0}, {false, 5 * time.Second},
-	} {
-		if step.ok {
-			b.succeeded()
-			if !b.ready(now) {
-				t.Errorf("step %d: a success left a wait", i+1)
+		{name: "the rounds' backoff", fail: func(b *backoff, now time.Time) time.Duration { return b.failed(now, defaultTiming) },
+			waits: []time.Duration{5 * s, 10 * s, 20 * s, 40 * s, 60 * s, 60 * s, 0, 5 * s}},
+		{name: "the join relay's backoff",
+			fail: func(b *backoff, now time.Time) time.Duration {
+				return b.grow(now, defaultTiming.joinBackoff, defaultTiming.joinMaxBackoff)
+			},
+			waits: []time.Duration{2 * s, 4 * s, 8 * s, 16 * s, 32 * s, 60 * s, 60 * s, 0, 2 * s}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var b backoff
+			now := time.Unix(1_900_000_000, 0)
+			for i, want := range tc.waits {
+				if want == 0 {
+					b.succeeded()
+					if !b.ready(now) {
+						t.Errorf("step %d: a success left a wait", i+1)
+					}
+					continue
+				}
+				if got := tc.fail(&b, now); got != want || b.ready(now.Add(got-time.Nanosecond)) || !b.ready(now.Add(got)) {
+					t.Errorf("step %d: the wait is %v, want %v and ready only once it has run out", i+1, got, want)
+				}
 			}
-			continue
-		}
-		if got := b.failed(now, defaultTiming); got != step.wait || b.ready(now.Add(got-time.Nanosecond)) || !b.ready(now.Add(got)) {
-			t.Errorf("step %d: the wait is %v, want %v and ready only once it has run out", i+1, got, step.wait)
-		}
+		})
 	}
 }
 

@@ -10,6 +10,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync"
 
 	"golang.org/x/sys/unix"
 
@@ -31,9 +32,13 @@ var ErrSyncRunning = errors.New("spool: another tlmaccess-syncd holds the spool"
 // SyncSide is tlmaccess-syncd's handle on the spool, apart from [Spool] because sync can reach neither state/ nor a
 // listing of the inbox. Sync reads apply's sealed reports, keeps its own files in sync/, and hands envelopes to apply by
 // staging them in sync/ and renaming them into the inbox.
+//
+// Its methods are for the round's goroutine only, except a join's and ReadOwn and WriteOwn. The join's take outboxMu to
+// read, and Refresh takes it to swap the outbox, so that no join read meets a descriptor that Refresh has closed.
 type SyncSide struct {
 	l                  Layout
 	root, outbox, sync int
+	outboxMu           sync.RWMutex
 }
 
 // Staged is an envelope written whole to a temporary file in sync/, waiting for [SyncSide.Deliver]. Size is the file's
@@ -118,6 +123,8 @@ func (s *SyncSide) Refresh() error {
 	if err != nil {
 		return err
 	}
+	s.outboxMu.Lock()
+	defer s.outboxMu.Unlock()
 	_ = unix.Close(s.outbox)
 	s.outbox = fd
 	return nil

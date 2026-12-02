@@ -52,9 +52,9 @@ func New(rawURL, pin, rootPEM, serverName string) (*Service, error) {
 }
 
 // FromToken builds the Service that a pin without a root describes, and for a "ca-sha256:" pin the dialler verifies the
-// root that the server sends at every handshake. It is for join tokens, account tokens and recovery values, never for
-// what a signed document or a host's file carries, so a document that leaves its root out is refused and never repaired
-// from the handshake.
+// root that the server sends at every handshake. It is for join tokens, account tokens, the pin of `tlmaccess-apply join`
+// when no pending anchor carries the root, and recovery values, never for what a signed document or a host's sync.json
+// carries, so a document that leaves its root out is refused.
 func FromToken(rawURL, pin string) (*Service, error) {
 	s, err := originAndPin(rawURL, pin)
 	if err != nil {

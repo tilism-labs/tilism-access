@@ -55,7 +55,8 @@ const build = "v1-test"
 
 var testTiming = timing{gap: 150 * time.Millisecond, backoff: 50 * time.Millisecond, maxBackoff: 200 * time.Millisecond,
 	call: 10 * time.Second, applyWait: 10 * time.Second, applyPoll: 10 * time.Millisecond, poll: 20 * time.Millisecond,
-	resend: resendAfter}
+	resend: resendAfter, joinPoll: 20 * time.Millisecond, joinWatch: 60 * time.Second, codeLife: 900 * time.Second,
+	pendingLife: 1200 * time.Second}
 
 type fixture struct {
 	t            *testing.T

@@ -20,7 +20,11 @@ type backoff struct {
 }
 
 func (b *backoff) failed(now time.Time, t timing) time.Duration {
-	b.wait = min(max(2*b.wait, t.backoff), t.maxBackoff)
+	return b.grow(now, t.backoff, t.maxBackoff)
+}
+
+func (b *backoff) grow(now time.Time, first, most time.Duration) time.Duration {
+	b.wait = min(max(2*b.wait, first), most)
 	b.until = now.Add(b.wait)
 	return b.wait
 }

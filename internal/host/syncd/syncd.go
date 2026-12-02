@@ -26,14 +26,20 @@ type Config struct {
 }
 
 type timing struct {
-	gap        time.Duration
-	backoff    time.Duration
-	maxBackoff time.Duration
-	call       time.Duration
-	applyWait  time.Duration
-	applyPoll  time.Duration
-	poll       time.Duration
-	resend     time.Duration
+	gap            time.Duration
+	backoff        time.Duration
+	maxBackoff     time.Duration
+	call           time.Duration
+	applyWait      time.Duration
+	applyPoll      time.Duration
+	poll           time.Duration
+	resend         time.Duration
+	joinPoll       time.Duration
+	joinBackoff    time.Duration
+	joinMaxBackoff time.Duration
+	joinWatch      time.Duration
+	codeLife       time.Duration
+	pendingLife    time.Duration
 }
 
 // resendAfter is how long sync remembers the entries that it delivered when the applied report does not change. A host
@@ -41,7 +47,9 @@ type timing struct {
 const resendAfter = 50 * time.Second
 
 var defaultTiming = timing{gap: 5 * time.Second, backoff: 5 * time.Second, maxBackoff: 60 * time.Second,
-	call: 30 * time.Second, applyWait: 30 * time.Second, applyPoll: 200 * time.Millisecond, poll: 5 * time.Second, resend: resendAfter}
+	call: 30 * time.Second, applyWait: 30 * time.Second, applyPoll: 200 * time.Millisecond, poll: 5 * time.Second, resend: resendAfter,
+	joinPoll: time.Second, joinBackoff: 2 * time.Second, joinMaxBackoff: 60 * time.Second, joinWatch: 60 * time.Second,
+	codeLife: 900 * time.Second, pendingLife: 604_800 * time.Second}
 
 type syncd struct {
 	Config
@@ -85,7 +93,15 @@ func run(ctx context.Context, c Config, t timing) error {
 		return err
 	}
 	defer s.stop(w)
+	// The join's relay runs beside the rounds, because a host that joins has no sync.json for a round to start from, and
+	// its long poll would hold back a round's Fetch. It ends before stop closes the spool that it reads.
+	relayed := make(chan struct{})
+	go func() {
+		defer close(relayed)
+		newJoinRelay(s.side, c.Log, t).run(ctx)
+	}()
 	s.loop(ctx, w)
+	<-relayed
 	return nil
 }
 
