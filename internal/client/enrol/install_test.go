@@ -525,8 +525,7 @@ func TestInstallSendsOnlyTheVerifiedCopy(t *testing.T) {
 
 func TestInstallScriptsSurviveTheLoginShell(t *testing.T) {
 	for name, command := range map[string]string{"probe": probeCommand, "install": installCommand, "upgrade": upgradeCommand, "enroll": enrollCommand, "pull": pullCommand, "rollback": rollbackCommand,
-		"ca install": caInstallCommand, "ca uninstall": caUninstallCommand, "receive": ReceiveCommand, "status": StatusCommand} {
-		command = strings.TrimSuffix(command, sessionArg)
+		"ca install": caInstallCommand, "ca uninstall": caUninstallCommand, "ca installed": caInstalledCommand, "receive": ReceiveCommand, "status": StatusCommand} {
 		first, last := strings.Index(command, "'"), strings.LastIndex(command, "'")
 		if strings.Count(command, "'") != 2 || last != len(command)-1 || strings.ContainsAny(command[first+1:last], "\n!") {
 			t.Errorf("the %s command holds a single quote, a newline or a ! inside its 1 word, or does not end with it: %s", name, command)
@@ -543,17 +542,6 @@ func TestInstallScriptsSurviveTheLoginShell(t *testing.T) {
 	lines := strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
 	if err != nil || len(lines) != 3 || (lines[2] != "installed" && lines[2] != "absent") {
 		t.Errorf("the probe printed %q, %v, want 3 lines that end in installed or absent", out, err)
-	}
-}
-
-func TestEnrollCommandGivesTheSessionAsOneArgumentOfTheScript(t *testing.T) {
-	const session = "192.0.2.1 50000 $(id) '22"
-	script := strings.Replace(strings.TrimPrefix(enrollCommand, "sudo -n "), `"$b"/tlmaccess-apply`, `printf "%s\n"`, 1)
-	cmd := exec.CommandContext(t.Context(), "sh", "-c", script) //nolint:gosec // G204: the package's own constant command
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "SSH_CONNECTION=" + session}
-	out, err := cmd.Output()
-	if want := "enroll\n--again\n--session\n" + session + "\n"; err != nil || string(out) != want {
-		t.Errorf("the enroll command ran the host's program with %q, %v; want %q", out, err, want)
 	}
 }
 
@@ -608,7 +596,7 @@ func TestSudoCommandsFindNoProgramThroughPATH(t *testing.T) {
 		}
 	}
 	for name, command := range map[string]string{"install": installCommand, "upgrade": upgradeCommand, "enroll": enrollCommand, "pull": pullCommand, "rollback": rollbackCommand,
-		"ca install": caInstallCommand, "ca uninstall": caUninstallCommand, "receive": ReceiveCommand, "status": StatusCommand} {
+		"ca install": caInstallCommand, "ca uninstall": caUninstallCommand, "ca installed": caInstalledCommand, "receive": ReceiveCommand, "status": StatusCommand} {
 		t.Run(name, func(t *testing.T) {
 			// Under root's PATH a tlmaccess-apply named by its program name is found on Linux (/usr/sbin) but not on FreeBSD
 			// (/usr/local/sbin), so only a name that holds its directory is right on both.

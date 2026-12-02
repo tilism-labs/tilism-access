@@ -252,7 +252,7 @@ func (r *renderer) routineAllowed(name string, line bool, what string) bool {
 	if r.expired || r.in.SyncDropped {
 		return false
 	}
-	if !r.in.RoutineAccounts[name] && (!line || name != names.RootAccount) {
+	if !r.in.Created(name) && (!line || name != names.RootAccount) {
 		return false
 	}
 	if why, reaches := r.reach[name]; reaches && r.g.VendorOperated() {
@@ -285,7 +285,7 @@ func (r *renderer) boundedLines(name string, b *strings.Builder) error {
 					r.danger("account %s: no line of delegation %s for %s, since it forces no command and the account reaches root (%s)", name, l.CA, l.Principal, why)
 					continue
 				}
-				if !r.in.RoutineAccounts[name] {
+				if !r.in.Created(name) {
 					r.danger("account %s: no line of delegation %s for %s, since it forces no command and tilism did not create the account, whose root reach the scan may not see", name, l.CA, l.Principal)
 					continue
 				}

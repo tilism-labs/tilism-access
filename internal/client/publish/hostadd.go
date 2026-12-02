@@ -107,8 +107,9 @@ func (a HostAdd) check() error {
 	return nil
 }
 
-// AddHost is `tilism host add NAME`: it pins the server, installs and enrols it, publishes the policy that names it in 1 approval, and waits up to 90 seconds for a report that verifies
-// under the host's key document. A server that the head policy already names is never installed or enrolled again, unless its add did not finish. No ssh runs under the owner lock.
+// AddHost is `tilism host add NAME`: it pins the server, installs and enrols it, publishes the policy that names it in 1 approval, and waits up to 90 seconds
+// for a report that verifies under the host's key document. A server that the head policy already names is never installed or enrolled again, unless its add
+// did not finish. No ssh runs under the owner lock.
 func (p Publisher) AddHost(ctx context.Context, a HostAdd) error {
 	if err := checkLife(p.Life); err != nil {
 		return err
@@ -539,13 +540,13 @@ func (ad *addition) probeToEnrol(ctx context.Context, r reach) error {
 // delegationLife is how long the delegation that host add writes lasts. The owner changes it in policy.yaml.
 const delegationLife = 365 * 24 * time.Hour
 
-// delegateKey is the delegate key that host add records for the host that answered with e, or nil with a sentence that says
-// why. A host has a key only when its answer has one and [enrol.TrustedEKIssuer] trusts the issuer of its TPM's
-// certificate, and the issuer reaches the sentence only through [canon.Quote].
+// delegateKey gives a host a delegate key only when its answer has one and [enrol.TrustedEKIssuer] trusts the issuer of its
+// TPM's certificate, and the issuer reaches the sentence only through [canon.Quote]. An answer with no delegate key is not
+// read as a host with no TPM, because a rolled-back host with a TPM leaves it out too.
 func delegateKey(name string, e hostanchor.Enrolled) (ssh.PublicKey, string) {
 	switch {
 	case e.DelegatePub == nil:
-		return nil, fmt.Sprintf("%s has no TPM, so it holds no delegate key, and you approve its agents' requests.", name)
+		return nil, fmt.Sprintf("%s offers no delegate key, so you approve its agents' requests.", name)
 	case enrol.TrustedEKIssuer(e.EKIssuer):
 		return e.DelegatePub, ""
 	case e.EKIssuer == "":

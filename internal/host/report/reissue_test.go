@@ -5,6 +5,7 @@ package report
 import (
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -54,7 +55,7 @@ func TestReissueKeepsTheMarkAndDigestAndRenewsOnlyTheNonceTsAndFetcherKey(t *tes
 		t.Fatal(err)
 	}
 	out := &fakeOutbox{nextTS: 1_700_000_201}
-	if err := (Publisher{out, sealer}).Reissue(last, LoginRun{}, []byte(newKey), time.Unix(1_700_000_200, 0)); err != nil {
+	if err := (Publisher{out, sealer}).Reissue(last, LoginRun{}, nil, []byte(newKey), time.Unix(1_700_000_200, 0)); err != nil {
 		t.Fatal(err)
 	}
 	payload, ok := cutNamespace(out.applied, hostreport.NamespaceApplied)
@@ -72,11 +73,11 @@ func TestReissueKeepsTheMarkAndDigestAndRenewsOnlyTheNonceTsAndFetcherKey(t *tes
 	}
 }
 
-// A reissue carries its own login step, here a read that failed, and never the login-proof cap of the run that it
-// copies.
-func TestAReissueCarriesItsOwnLoginStepAndNotTheOneItCopies(t *testing.T) {
+func TestAReissueCarriesItsOwnLoginStepAndServerAccountsAndNotTheOnesItCopies(t *testing.T) {
+	none := func(string) bool { return false }
 	in := baseApplied(t)
 	in.Logins = LoginRun{Seq: 3, Read: true, Proof: true}
+	in.ServerAccounts = &ServerAccounts{Listed: []string{"web"}, Created: none}
 	raw, err := BuildApplied(in, testNonce, 1_700_000_100)
 	if err != nil {
 		t.Fatal(err)
@@ -86,7 +87,8 @@ func TestAReissueCarriesItsOwnLoginStepAndNotTheOneItCopies(t *testing.T) {
 		t.Fatalf("the report to reissue has caps %v (%v); want login-proof among them", last.Caps, err)
 	}
 	out := &fakeOutbox{nextTS: 1_700_000_201}
-	if err := (Publisher{out, sealer}).Reissue(last, LoginRun{Err: errors.New("exit status 1")}, []byte(testSyncKey), time.Unix(1_700_000_200, 0)); err != nil {
+	read := &ServerAccounts{Listed: []string{"backup"}, Unlisted: true, Created: none}
+	if err := (Publisher{out, sealer}).Reissue(last, LoginRun{Err: errors.New("exit status 1")}, read, []byte(testSyncKey), time.Unix(1_700_000_200, 0)); err != nil {
 		t.Fatal(err)
 	}
 	payload, _ := cutNamespace(out.applied, hostreport.NamespaceApplied)
@@ -94,5 +96,8 @@ func TestAReissueCarriesItsOwnLoginStepAndNotTheOneItCopies(t *testing.T) {
 	if err != nil || canon.ListHas(got.Caps, hostreport.CapLoginProof) || got.LoginSeq != 0 || loginNotice(got) != kindLogin {
 		t.Errorf("the reissue has caps %v, login_seq %d and the login notice %q (%v); want no cap, no login_seq and the failed read told",
 			got.Caps, got.LoginSeq, loginNotice(got), err)
+	}
+	if accounts := serverAccounts(got); !slices.Equal(accounts, []string{"backup"}) || !got.ServerAccountsCut {
+		t.Errorf("the reissue has server_accounts %q and cut %v; want the one-shot's read, backup and cut", accounts, got.ServerAccountsCut)
 	}
 }

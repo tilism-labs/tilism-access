@@ -49,7 +49,9 @@ const (
 	// checkTimeout bounds a whole check, every account's lookups and `sshd -T` together, since it runs under the state
 	// lock and a revocation record waits behind it.
 	checkTimeout = 60 * time.Second
-	maxPath      = 256
+	// loopback is the connection part of every `sshd -T -C` spec that the checks ask. [Checker.KeyLoginRefusal] judges the
+	// lines that hold for some connections only by reading them, so loopback's own blocks can't make it let a login in.
+	loopback = "host=localhost,addr=127.0.0.1"
 )
 
 // owned are the settings of the drop-in that name a file of the generation, which sshd must take from the drop-in for
@@ -170,7 +172,7 @@ func (c Checker) Revocations(ctx context.Context, candidate string, dropIn []byt
 func (c Checker) revoked(ctx context.Context, candidate string, want []string, logins []Login) []string {
 	var dangers, off, unasked []string
 	for _, l := range logins {
-		switch t, err := c.ask(ctx, candidate, l.Account, Peer{}); {
+		switch t, err := c.ask(ctx, candidate, l.Account); {
 		case err != nil:
 			unasked = append(unasked, l.Account)
 		case !slices.Equal(t["revokedkeys"], want):
@@ -277,11 +279,11 @@ func (c Checker) lookup(ctx context.Context, logins []Login) (accounts map[strin
 }
 
 func (c Checker) judge(ctx context.Context, candidate string, want map[string][]string, a account, l Login) error {
-	t, a, err := c.settings(ctx, candidate, a, Peer{})
+	t, a, err := c.settings(ctx, candidate, a)
 	if err != nil {
 		return fmt.Errorf("%w: %s: %w", ErrUnjudged, a.name, err)
 	}
-	if f := cmp.Or(c.refusal(t, a, anyClient), finding{why: keyRefusal(t, l)}); f.why != "" {
+	if f := cmp.Or(c.refusal(t, a, someClients), finding{why: keyRefusal(t, l)}); f.why != "" {
 		return fmt.Errorf("%w: %s: %s", ErrRefused, a.name, f.why)
 	}
 	if f := c.trap(t, a, l.Owner); f.why != "" {
@@ -290,54 +292,62 @@ func (c Checker) judge(ctx context.Context, candidate string, want map[string][]
 	return c.overridden(t, want, a.name)
 }
 
-// KeyLoginRefusal says why sshd, under config, would turn away the key logins of the account name as a way in of the
-// owner's from from, or "" when it would let them in; with the zero Peer it asks from loopback and a host part fails
-// closed. An account that the host lacks is [ErrNoAccount] unless applyMakes is set, when the rows on its shell and groups
-// are not judged. The other errors wrap [ErrUnjudged].
-func (c Checker) KeyLoginRefusal(ctx context.Context, config, name string, applyMakes bool, from Peer) (string, error) {
+// KeyLoginRefusal is each reason that sshd, under config, could turn away a key login of the account name as a way in of
+// the owner's from any address, and none when it lets every such login in. An account that the host lacks is
+// [ErrNoAccount] unless applyMakes is set, when the rows on its shell and groups are not judged. The other errors wrap
+// [ErrUnjudged].
+func (c Checker) KeyLoginRefusal(ctx context.Context, config, name string, applyMakes bool) ([]string, error) {
 	ctx, cancel := c.deadline(ctx)
 	defer cancel()
 	accounts, gap, err := c.lookup(ctx, []Login{{Account: name}})
 	a, found := accounts[name]
 	switch {
 	case err != nil:
-		return "", fmt.Errorf("%w: %w", ErrUnjudged, err)
+		return nil, fmt.Errorf("%w: %w", ErrUnjudged, err)
 	case !found && gap != nil:
-		return "", fmt.Errorf("%w: %s: %w", ErrUnjudged, name, gap)
+		return nil, fmt.Errorf("%w: %s: %w", ErrUnjudged, name, gap)
 	case !found && !applyMakes:
-		return "", fmt.Errorf("%w: %s", ErrNoAccount, name)
+		return nil, fmt.Errorf("%w: %s", ErrNoAccount, name)
 	case !found:
 		a = account{name: name, unmade: true}
 	}
-	t, a, err := c.settings(ctx, config, a, from)
+	t, a, err := c.settings(ctx, config, a)
 	if err != nil {
-		return "", fmt.Errorf("%w: %s: %w", ErrUnjudged, name, err)
+		return nil, fmt.Errorf("%w: %s: %w", ErrUnjudged, name, err)
 	}
-	f := cmp.Or(c.refusal(t, a, clientOf(from)), c.trap(t, a, true))
-	if f.why == "" {
-		return "", nil
+	var reasons []string
+	for _, f := range append(c.refusals(t, a, everyClient), c.traps(t, a, true)...) {
+		reasons = append(reasons, c.named(f))
 	}
-	if at, ok := c.line(f.keyword); ok {
-		return f.why + " (" + at + ")", nil
+	reasons = append(reasons, c.conditional(a)...)
+	if value(t, "usepam") == "yes" {
+		reasons = append(reasons, c.pamRefusals(ctx, a)...)
 	}
-	return f.why, nil
+	return reasons, nil
 }
 
-func (c Checker) settings(ctx context.Context, config string, a account, from Peer) (map[string][]string, account, error) {
+func (c Checker) named(f finding) string {
+	if at, ok := c.line(f.keyword); ok {
+		return f.why + " (" + at + ")"
+	}
+	return f.why
+}
+
+func (c Checker) settings(ctx context.Context, config string, a account) (map[string][]string, account, error) {
 	if a.unread != nil {
 		return nil, a, a.unread
 	}
-	t, err := c.ask(ctx, config, a.name, from)
+	t, err := c.ask(ctx, config, a.name)
 	if err == nil && !a.unmade && len(t["allowgroups"])+len(t["denygroups"]) > 0 {
 		a.groups, err = c.groups(ctx, a.name)
 	}
 	return t, a, err
 }
 
-// ask is what `sshd -T` prints for a login of account from the session from under config, where the zero Peer is
-// loopback. Output that lacks the AuthorizedKeysFile line that sshd always prints is not sshd's, and is an error.
-func (c Checker) ask(ctx context.Context, config, account string, from Peer) (map[string][]string, error) {
-	out, err := c.Run.Output(runner.Cmd{Ctx: ctx, Name: "sshd", Args: []string{"-T", "-f", config, "-C", "user=" + account + "," + from.spec()}})
+// ask is what `sshd -T` prints for a login of account from loopback under config. Output that lacks the
+// AuthorizedKeysFile line that sshd always prints is not sshd's, and is an error.
+func (c Checker) ask(ctx context.Context, config, account string) (map[string][]string, error) {
+	out, err := c.Run.Output(runner.Cmd{Ctx: ctx, Name: "sshd", Args: []string{"-T", "-f", config, "-C", "user=" + account + "," + loopback}})
 	if err != nil {
 		return nil, fmt.Errorf("sshd -T: %w", err)
 	}
@@ -409,7 +419,7 @@ func (c Checker) line(keyword string) (string, bool) {
 	if err != nil || !found {
 		return "", false
 	}
-	return fmt.Sprintf("%s line %d", names.Plain(site.File, maxPath), site.Line), true
+	return site.String(), true
 }
 
 // ownSettings are the values of the owned settings of the drop-in, by lowercase keyword. render writes no Match block,

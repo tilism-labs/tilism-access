@@ -111,13 +111,10 @@ func rejoinAdvice(label string) string {
 	return fmt.Sprintf("Run tilism key revoke %s on another of your devices to remove this device's keys, and then a new device invite joins this device again with a new admin key", label)
 }
 
-// followHead brings the owner's follower to the newest head that the service serves, makes the keys of s follow it, and
-// returns it with whether it has expired and the dual verifier that read it. A head below the version that s recorded, or at
-// it with another document, is refused with [policydoc.ErrChain]. A lapsed head is returned only as the base of a renewal.
+// followHead brings the owner's follower to the newest head that the service serves, makes the keys of s follow it, and returns
+// it with whether it has expired and the dual verifier that read it. A head below the version that s recorded, or at it with
+// another document, is refused with [policydoc.ErrChain]. A lapsed head is returned only as the base of a renewal.
 func (p Publisher) followHead(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, read coordinator.Signer) (head policydoc.Parsed, v sigdoc.Verifier, expired bool, err error) {
-	if v, err = p.verifier(ctx, paths); err != nil {
-		return policydoc.Parsed{}, nil, false, err
-	}
 	store := followerstore.New(filepath.Join(paths.Owner, localstate.FollowerFile))
 	if _, ok, err := store.Load(ctx); err != nil {
 		return policydoc.Parsed{}, nil, false, err
@@ -126,26 +123,129 @@ func (p Publisher) followHead(ctx context.Context, paths localstate.Paths, servi
 			return policydoc.Parsed{}, nil, false, err
 		}
 	}
-	recorded := newKeptFetch(fetcher(service, s.Tenant, read), s.Head.Version)
-	head, expired, err = followRecord(ctx, v, recorded.get, store, p.Admin.Now())
+	w, err := p.walkHead(ctx, paths, service, *s, read, store)
 	if err != nil {
 		return policydoc.Parsed{}, nil, false, err
 	}
+	if err := p.keepWalk(paths, s, w); err != nil {
+		return policydoc.Parsed{}, nil, false, err
+	}
+	return w.head, w.v, w.expired, nil
+}
+
+// walk is a verified follow of the head, before the drops that it measured or the state that follows it are written.
+type walk struct {
+	head     policydoc.Parsed
+	v        sigdoc.Verifier
+	expired  bool
+	recorded uint64
+	from     *policydoc.Doc
+}
+
+// walkHead is the part of [Publisher.followHead] that reads the service. It writes nothing but store's record.
+func (p Publisher) walkHead(ctx context.Context, paths localstate.Paths, service *svc.Service, s keys.State, read coordinator.Signer, store policydoc.Store) (walk, error) {
+	v, err := p.verifier(ctx, paths)
+	if err != nil {
+		return walk{}, err
+	}
+	recorded := newKeptFetch(fetcher(service, s.Tenant, read), s.Head.Version)
+	head, expired, err := followRecord(ctx, v, recorded.get, store, p.Admin.Now())
+	if err != nil {
+		return walk{}, err
+	}
 	if err := checkNotBehind(*s.Head, head); err != nil {
-		return policydoc.Parsed{}, nil, false, err
+		return walk{}, err
 	}
-	// The drops are measured from the head that the state recorded and owed before the state follows, so a run that stops
-	// between the 2 measures the same drops again. [owedRetires.withDrops] is idempotent, so the repeat adds nothing.
-	if err := recordDropsSince(ctx, paths, p.maxOwed(), recorded, *s.Head, head.Doc()); err != nil {
-		return policydoc.Parsed{}, nil, false, err
+	from, err := droppedFrom(ctx, recorded, *s.Head, head.Doc())
+	if err != nil {
+		return walk{}, err
 	}
-	if err := s.Follow(head.Doc(), head.Bytes()); err != nil {
-		return policydoc.Parsed{}, nil, false, err
+	return walk{head: head, v: v, expired: expired, recorded: s.Head.Version, from: from}, nil
+}
+
+// keepWalk writes what w verified after the follower's record: the keys that the head drops are owed, then s follows the head
+// and is saved. Both steps are idempotent, so a run that stops between them repeats them safely.
+func (p Publisher) keepWalk(paths localstate.Paths, s *keys.State, w walk) error {
+	head := w.head.Doc()
+	if w.from != nil {
+		if err := recordDrops(paths.Owner, p.maxOwed(), *w.from, head); err != nil {
+			return dropsUnrecorded(head.Version, w.recorded, err)
+		}
+	}
+	if err := s.Follow(head, w.head.Bytes()); err != nil {
+		return err
 	}
 	if err := keys.Saved(p.Admin.Err, keys.Save(paths.Owner, *s)); err != nil {
-		return policydoc.Parsed{}, nil, false, fmt.Errorf("the owner state could not follow version %d, so nothing was signed: %w", head.Doc().Version, err)
+		return fmt.Errorf("the owner state could not follow version %d, so nothing was signed: %w", head.Version, err)
 	}
-	return head, v, expired, nil
+	return nil
+}
+
+// ReadFollow is the follow of a command that only reads owner state and holds no lock while it reads the service.
+// [Publisher.FollowToRead] walks a copy of the follower's record in memory, and [Publisher.KeepRead] writes it under the
+// read's second hold.
+type ReadFollow struct {
+	walk
+	record   policydoc.Saved
+	held     uint64
+	recorded bool
+}
+
+func (f ReadFollow) Head() policydoc.Parsed { return f.head }
+
+func (f ReadFollow) Verifier() sigdoc.Verifier { return f.v }
+
+// FollowToRead is [Publisher.FollowHead] for a command that only reads owner state, run with no lock held. A lapsed head is
+// [policydoc.ErrExpired].
+func (p Publisher) FollowToRead(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, read coordinator.Signer) (ReadFollow, error) {
+	f, err := p.followToRead(ctx, paths, service, s, read)
+	switch {
+	case err != nil:
+		return ReadFollow{}, err
+	case f.expired:
+		return ReadFollow{}, errHeadExpired(f.head.Doc())
+	}
+	return f, nil
+}
+
+// followToRead is [Publisher.followHead] for a command that only reads owner state, run with no lock held, and it writes no
+// file. A read that fails after its follow keeps nothing, by design: what is kept only ever raises the floors, so dropping it
+// moves none down.
+func (p Publisher) followToRead(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, read coordinator.Signer) (ReadFollow, error) {
+	saved, ok, err := followerstore.New(filepath.Join(paths.Owner, localstate.FollowerFile)).Load(ctx)
+	if err != nil {
+		return ReadFollow{}, err
+	}
+	if !ok {
+		saved = policydoc.Saved{Anchor: s.Anchor()}
+	}
+	walked := &memoryStore{saved: saved}
+	w, err := p.walkHead(ctx, paths, service, *s, read, walked)
+	if err != nil {
+		return ReadFollow{}, err
+	}
+	if err := s.Follow(w.head.Doc(), w.head.Bytes()); err != nil {
+		return ReadFollow{}, err
+	}
+	return ReadFollow{walk: w, record: walked.saved, held: saved.Version, recorded: ok}, nil
+}
+
+// KeepRead writes what f verified, in the order of [Publisher.followHead]: the follower's record, through the store's
+// compare-and-save from the version that the walk read, and then [Publisher.keepWalk] of s. The caller holds the read's second
+// hold ([keys.Snapshot.Keep]).
+func (p Publisher) KeepRead(ctx context.Context, paths localstate.Paths, s *keys.State, f ReadFollow) error {
+	store := followerstore.New(filepath.Join(paths.Owner, localstate.FollowerFile))
+	if !f.recorded {
+		if err := store.WriteAnchor(ctx, f.record.Anchor); err != nil {
+			return err
+		}
+	}
+	if f.record.Version != f.held {
+		if err := store.Save(ctx, f.held, f.record); err != nil {
+			return err
+		}
+	}
+	return p.keepWalk(paths, s, f.walk)
 }
 
 // keptFetch is the fetch of a follow, which keeps the document that it served for the version that the state recorded, so
@@ -175,11 +275,11 @@ func (k *keptFetch) recorded(ctx context.Context) (policydoc.Signed, bool, error
 	return k.fetch(ctx, k.version)
 }
 
-// recordDropsSince makes the keys that head drops from the policy that recorded names owed, in a file held to limit bytes, and nothing when head is no
-// newer. The recorded policy is held to the hash that the state recorded, so the service can't choose which keys are seen to go.
-func recordDropsSince(ctx context.Context, paths localstate.Paths, limit int, kept *keptFetch, recorded keys.Head, head policydoc.Doc) error {
+// droppedFrom is the policy that recorded names, and nil when head is no newer. It is held to the hash that the state recorded,
+// so the service can't choose which keys are seen to go.
+func droppedFrom(ctx context.Context, kept *keptFetch, recorded keys.Head, head policydoc.Doc) (*policydoc.Doc, error) {
 	if head.Version <= recorded.Version {
-		return nil
+		return nil, nil
 	}
 	signed, ok, err := kept.recorded(ctx)
 	if err == nil && (!ok || policydoc.Hash(signed.Doc) != recorded.Hash) {
@@ -189,13 +289,15 @@ func recordDropsSince(ctx context.Context, paths localstate.Paths, limit int, ke
 	if err == nil {
 		from, err = policydoc.ParseDraft(signed.Doc)
 	}
-	if err == nil {
-		err = recordDrops(paths.Owner, limit, from.DraftDoc(), head)
-	}
 	if err != nil {
-		return fmt.Errorf("tilism could not record the keys that policy version %d drops from version %d, so nothing was signed: %w", head.Version, recorded.Version, err)
+		return nil, dropsUnrecorded(head.Version, recorded.Version, err)
 	}
-	return nil
+	doc := from.DraftDoc()
+	return &doc, nil
+}
+
+func dropsUnrecorded(version, recorded uint64, err error) error {
+	return fmt.Errorf("tilism could not record the keys that policy version %d drops from version %d, so nothing was signed: %w", version, recorded, err)
 }
 
 // followRecord walks the follower whose record is store to the newest head that fetch serves, and returns it with whether it

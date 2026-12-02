@@ -538,7 +538,7 @@ func (x *OwnerServiceListRequestsRequest) Validate() error {
 }
 
 func (x *OwnerServiceListRequestsResponse) Validate() error {
-	return checkRequestPage(x.GetRequests(), x.Next)
+	return checkRequestPage(x.GetRequests(), (*ListedRequest).ownerChangeID, x.Next)
 }
 
 func (x *OwnerServiceGetRequestRequest) Validate() error { return checkRequestRef(x.GetId()) }
@@ -1439,20 +1439,38 @@ func checkPage(after *string, limit, max uint32) error {
 // CheckRequestPage refuses more than [MaxPage] requests, a request that [AccessRequest.Validate] refuses, and a
 // malformed cursor. An empty page is legal, because the last page may be.
 func CheckRequestPage(requests []*AccessRequest, next *string) error {
-	return checkRequestPage(requests, next)
+	return checkRequestPage(requests, signedID, next)
 }
 
-func checkRequestPage[R interface{ Validate() error }](requests []R, next *string) error {
+// checkRequestPage refuses a page of more than [MaxPage] requests, an invalid one, 2 with the same id, and a cursor that
+// [CheckCursor] refuses. id returns "" for a request whose id is only inside a document, which this check cannot
+// compare.
+func checkRequestPage[R interface{ Validate() error }](requests []R, id func(R) string, next *string) error {
 	if n := len(requests); n > MaxPage {
 		return fmt.Errorf("%d requests, over the %d limit", n, MaxPage)
 	}
+	first := make(map[string]int, len(requests))
 	for i, r := range requests {
 		if err := r.Validate(); err != nil {
 			return fmt.Errorf("request %d: %w", i, err)
 		}
+		key := id(r)
+		if key == "" {
+			continue
+		}
+		if j, seen := first[key]; seen {
+			return fmt.Errorf("request %d has the id of request %d", i, j)
+		}
+		first[key] = i
 	}
 	return CheckCursor("next", next)
 }
+
+// ownerChangeID is "" for a listed access request, whose id is inside its signed document.
+func (x *ListedRequest) ownerChangeID() string { return x.GetOwnerChange().GetId() }
+
+// signedID is "" for an access request, whose id is inside its signed document, which the wire checks do not decode.
+func signedID(*AccessRequest) string { return "" }
 
 func checkHost(host string) error {
 	if !names.ValidHost(host) {

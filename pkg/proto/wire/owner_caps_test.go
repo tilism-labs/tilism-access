@@ -133,9 +133,10 @@ func TestOwnerCapsAreTheFormatCapsAndTheLargestLegalMessagesFit(t *testing.T) {
 }
 
 func TestOwnerChangePageFitsTheListRequestsCap(t *testing.T) {
-	change := worstOwnerChange()
 	page := &ownerv1.OwnerServiceListRequestsResponse{Next: worstCursor()}
-	for range ownerv1.MaxPage {
+	for i := range ownerv1.MaxPage {
+		change := worstOwnerChange()
+		change.Id = fmt.Sprintf("o-%032x", i)
 		page.Requests = append(page.Requests, &ownerv1.ListedRequest{Kind: &ownerv1.ListedRequest_OwnerChange{OwnerChange: change}})
 	}
 	if err := page.Validate(); err != nil {

@@ -415,6 +415,7 @@ func TestPublishAppListsEachServerOnceInPostedToAndRefused(t *testing.T) {
 	w.holdAfter(t, first, func(*bundle.Grants) {})
 	w.stageKey(t, "tablet")
 	w.co.needsHostKey.Store(true)
+	delete(w.co.hostKeys, "web1")
 	w.co.keyHost(t, "web2")
 	res, err := w.publishApp(t, w.changeIDOf(t, "tablet"))
 	if err != nil {

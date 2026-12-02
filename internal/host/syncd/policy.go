@@ -36,7 +36,7 @@ func (s *syncd) heldPolicy() (spool.PolicyHeld, bool) {
 // files' caps. Nothing here is verified, since apply's follower checks every document, and a failing coordinator backs
 // this step off and never fails the round.
 func (s *syncd) policy(ctx context.Context, api hostsyncv1connect.HostSyncServiceClient, b *batch, h spool.PolicyHeld) {
-	s.retry("policy", func() error { return s.askPolicy(ctx, api, b, h) })
+	s.retry(ctx, "policy", func() error { return s.askPolicy(ctx, api, b, h) })
 }
 
 // askPolicy makes at most 2 GetPolicy calls and holds 1 answer at a time, so that sync's peak stays that of 1 Fetch

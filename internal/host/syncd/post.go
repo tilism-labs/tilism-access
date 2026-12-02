@@ -106,7 +106,7 @@ const maxPostsPerRound = 64
 func (s *syncd) post(ctx context.Context, api hostsyncv1connect.HostSyncServiceClient, applied wire.Sealed, sum [32]byte) {
 	hash := appliedHash(applied)
 	if sum != s.posted {
-		s.retry(appliedKind, func() error {
+		s.retry(ctx, appliedKind, func() error {
 			taken, err := s.send(ctx, "applied report", reportRefusals, func(ctx context.Context) error {
 				_, err := api.Report(ctx, &hostsyncv1.ReportRequest{Report: signed(applied)})
 				return err
@@ -121,13 +121,13 @@ func (s *syncd) post(ctx context.Context, api hostsyncv1connect.HostSyncServiceC
 		})
 	}
 	// The certificates go before the queues, because an agent waits on one and no reader waits on a queue's report.
-	s.retry(approvalsKind, func() error { return s.postApprovals(ctx, api) })
+	s.retry(ctx, approvalsKind, func() error { return s.postApprovals(ctx, api) })
 	for _, q := range queues {
 		if q.judged && (hash == "" || hash != s.accepted) {
 			s.Log.Debug("sync holds back the posts of a queue until the coordinator has accepted a report that names the applied document", "dir", q.dir)
 			continue
 		}
-		s.retry(q.dir, func() error { return s.postQueue(ctx, api, q) })
+		s.retry(ctx, q.dir, func() error { return s.postQueue(ctx, api, q) })
 	}
 }
 
@@ -141,14 +141,14 @@ func appliedHash(r wire.Sealed) string {
 	return a.Hash
 }
 
-func (s *syncd) retry(kind string, try func() error) {
+func (s *syncd) retry(ctx context.Context, kind string, try func() error) {
 	b := s.waits[kind]
 	if !b.ready(time.Now()) {
 		return
 	}
 	if err := try(); err != nil {
 		wait := b.failed(time.Now(), s.t)
-		s.Log.Warn("posting failed, so sync tries this kind again after its backoff", "kind", kind, "err", logText(err), "retry_in", wait)
+		s.Log.Log(ctx, s.failureLevel(err), "posting failed, so sync tries this kind again after its backoff", "kind", kind, "err", logText(err), "retry_in", wait)
 	} else {
 		b.succeeded()
 	}

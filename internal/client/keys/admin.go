@@ -47,6 +47,10 @@ type Admin struct {
 	Out   io.Writer
 	Err   io.Writer
 
+	// LockWait is how long a command that changes owner state waits for another command's lock ([DefaultLockWait] when 0),
+	// and is a test seam.
+	LockWait time.Duration
+
 	// command is what the key step's refusals tell the person to run again.
 	command string
 

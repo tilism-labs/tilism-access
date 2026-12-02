@@ -152,6 +152,7 @@ func statusHosts(asked []string) ([]string, error) {
 }
 
 type statusRead struct {
+	followed  ReadFollow
 	service   *svc.Service
 	tenant    string
 	read      coordinator.Signer
@@ -172,8 +173,8 @@ type statusRead struct {
 }
 
 // Status reads what each server of the head applied, from the host's own signed report. Each HOST is checked before any read,
-// the head is followed under the owner lock, reports are read with no lock held, and new verified host key documents are kept
-// under the lock again. Expected comes from the head alone, so a withheld document or old report never reads clean.
+// every service call runs with no lock held on a snapshot of the state, and results are written only if no stored file moved
+// since. Expected comes from the head alone, so a withheld document or old report never reads clean.
 func (p Publisher) Status(ctx context.Context, ask StatusAsk) (Status, error) {
 	asked, err := statusHosts(ask.Hosts)
 	if err != nil {
@@ -181,40 +182,27 @@ func (p Publisher) Status(ctx context.Context, ask StatusAsk) (Status, error) {
 	}
 	now := p.Admin.Now()
 	st := Status{At: now}
-	var f statusRead
-	var noHead bool
-	var owner string
-	err = p.Admin.LockedState(func(paths localstate.Paths, s *keys.State) error {
-		owner = paths.Owner
-		if ask.Kept {
-			var err error
-			if st.Kept, err = keptChange(ctx, paths); err != nil {
-				return err
-			}
-		}
-		later, err := laterState(*s)
-		if err != nil {
-			return err
-		}
-		if st.Account, err = keys.AccountOf(s.Tenant, s.CoordinatorURL, s.CoordinatorPin); err != nil {
-			return err
-		}
-		st.Removing = removingOf(*s)
-		if noHead = !later; noHead {
-			return p.statusFirst(ctx, paths, s, &st)
-		}
-		f, st.Notes, err = p.followForStatus(ctx, paths, s, asked, ask.Checklist)
+	var local statusLocal
+	snap, err := p.Admin.TakeSnapshot(ctx, func(paths localstate.Paths, s keys.State) (err error) {
+		local, err = p.readStatusLocal(ctx, paths, s, ask, &st)
 		return err
 	})
 	if err != nil {
 		return Status{}, err
 	}
-	if noHead {
+	if local.noHead {
+		if err := snap.Keep(ctx, func() error { return p.statusFirst(ctx, snap.Paths, snap.State, local, &st) }); err != nil {
+			return Status{}, err
+		}
 		return st, nil
 	}
-	st.Expired = f.expired
+	f, err := p.followForStatus(ctx, snap.Paths, &snap.State, local, asked, ask.Checklist)
+	if err != nil {
+		return Status{}, err
+	}
+	st.Notes, st.Expired = local.notes, f.expired
 	if ask.StopAtLapse && f.expired != "" {
-		return st, nil
+		return st, p.keepStatus(ctx, snap, f, nil, nil)
 	}
 	if st.Head, err = newHead(f.head, f.headHash); err != nil {
 		return Status{}, err
@@ -234,67 +222,110 @@ func (p Publisher) Status(ctx context.Context, ask StatusAsk) (Status, error) {
 		}
 	}
 	if ask.Retired && f.expired == "" {
-		if st.Retired, err = retiredOf(owner, st.Account, f.head); err != nil {
+		if st.Retired, err = retiredOf(snap.Paths.Owner, st.Account, f.head); err != nil {
 			return Status{}, err
 		}
 	}
-	switch err := p.keepAfterReads(f, keeps, checked); {
-	case errors.Is(err, localstate.ErrBusy):
-		say(p.Admin.Err, "This status did not keep %s, because another tilism command holds the owner lock. The next tilism status keeps what it read.\n", notKept(keeps, checked))
-	case err != nil:
-		return Status{}, fmt.Errorf("the servers were read, and %s could not be kept: %w", notKept(keeps, checked), err)
+	if err := p.keepStatus(ctx, snap, f, keeps, checked); err != nil {
+		return Status{}, err
 	}
 	return st, nil
 }
 
-// followForStatus runs with the owner lock held, on a state that has a published policy. A server of asked that the head does
-// not name is shown and not read.
-func (p Publisher) followForStatus(ctx context.Context, paths localstate.Paths, s *keys.State, asked []string, checklist bool) (statusRead, []string, error) {
-	service, err := s.Service()
-	if err != nil {
-		return statusRead{}, nil, err
+type statusLocal struct {
+	noHead  bool
+	service *svc.Service
+	read    coordinator.Signer
+	notes   []string
+	store   hosts.Hosts
+}
+
+// readStatusLocal is step 2 of [Publisher.Status], under the snapshot's hold: it fills what st takes from the state alone and
+// asks the network nothing.
+func (p Publisher) readStatusLocal(ctx context.Context, paths localstate.Paths, s keys.State, ask StatusAsk, st *Status) (statusLocal, error) {
+	var err error
+	if ask.Kept {
+		if st.Kept, err = keptChange(ctx, paths); err != nil {
+			return statusLocal{}, err
+		}
 	}
-	readKey, err := p.Admin.OpenReadKey(ctx, paths.Owner, *s)
+	later, err := laterState(s)
 	if err != nil {
-		return statusRead{}, nil, err
+		return statusLocal{}, err
 	}
-	followedHead, v, expired, err := p.followHead(ctx, paths, service, s, readKey.Read)
+	if st.Account, err = keys.AccountOf(s.Tenant, s.CoordinatorURL, s.CoordinatorPin); err != nil {
+		return statusLocal{}, err
+	}
+	st.Removing = removingOf(s)
+	local := statusLocal{noHead: !later}
+	if local.service, err = s.Service(); err != nil {
+		return statusLocal{}, err
+	}
+	readKey, err := p.Admin.OpenReadKey(ctx, paths.Owner, s)
 	if err != nil {
-		return statusRead{}, nil, err
+		return statusLocal{}, err
 	}
-	head := followedHead.Doc()
-	var notes []string
-	var lapsed string
-	if expired {
-		lapsed = fmt.Sprintf("The policy expired at %s. %s", expiryOf(head), republishAdvice)
+	local.read = readKey.Read
+	if local.noHead {
+		return local, nil
 	}
 	switch waits, err := localstate.PendingPublishExists(paths.Owner); {
 	case err != nil:
-		return statusRead{}, nil, err
+		return statusLocal{}, err
 	case waits:
-		notes = append(notes, fmt.Sprintf("A policy that this device signed waits in %s. Run tilism publish.", filepath.Join(paths.Owner, localstate.PendingPublishFile)))
+		local.notes = append(local.notes, fmt.Sprintf("A policy that this device signed waits in %s. Run tilism publish.", filepath.Join(paths.Owner, localstate.PendingPublishFile)))
 	}
-	f := statusRead{service: service, tenant: s.Tenant, read: readKey.Read, head: head, servers: asked, headHash: followedHead.Hash(), expired: lapsed}
+	if local.store, err = hosts.Load(paths.Owner); err != nil {
+		return statusLocal{}, err
+	}
+	return local, nil
+}
+
+// followForStatus runs with no lock held, on the snapshot's copy s of a state that has a published policy, which the follow
+// and the floors change. A server of asked that the head does not name is shown and not read.
+func (p Publisher) followForStatus(ctx context.Context, paths localstate.Paths, s *keys.State, local statusLocal, asked []string, checklist bool) (statusRead, error) {
+	followed, err := p.followToRead(ctx, paths, local.service, s, local.read)
+	if err != nil {
+		return statusRead{}, err
+	}
+	head := followed.head.Doc()
+	var lapsed string
+	if followed.expired {
+		lapsed = fmt.Sprintf("The policy expired at %s. %s", expiryOf(head), republishAdvice)
+	}
+	f := statusRead{
+		service: local.service, tenant: s.Tenant, read: local.read, head: head, servers: asked, headHash: followed.head.Hash(),
+		expired: lapsed, followed: followed, store: local.store, keyDocs: s.HostKeyDocs,
+	}
 	if len(asked) == 0 {
 		f.servers = slices.Sorted(slices.Values(hostNames(head)))
 	}
 	named := slices.DeleteFunc(slices.Clone(f.servers), func(name string) bool { _, ok := head.Hosts.Get(name); return !ok })
-	reader := servedReaderOver(v, service, s, readKey.Read, head)
-	f.verifier, f.reader = v, reader
-	if f.served, f.stuck, err = p.servedHeads(ctx, paths, service, s, readKey.Read, reader, named); err != nil {
-		return statusRead{}, nil, err
+	f.verifier, f.reader = followed.v, servedReaderOver(followed.v, local.service, s, local.read, head)
+	if f.served, f.stuck, _, err = readServedHeads(ctx, local.service, s, local.read, f.reader, named); err != nil {
+		return statusRead{}, err
 	}
-	if f.store, err = hosts.Load(paths.Owner); err != nil {
-		return statusRead{}, nil, err
-	}
-	f.keyDocs = s.HostKeyDocs
 	if checklist {
-		f.parsed, f.dismissed, f.walked = followedHead, slices.Clone(s.Dismissed), s.RemovalWalk
-		if f.anchor, err = followerAnchor(ctx, paths); err != nil {
-			return statusRead{}, nil, err
-		}
+		f.parsed, f.dismissed, f.walked, f.anchor = followed.head, slices.Clone(s.Dismissed), s.RemovalWalk, followed.record.Anchor
 	}
-	return f, notes, nil
+	return f, nil
+}
+
+// keepStatus writes the follow, the floors of f and what [Publisher.keepAfterReads] keeps, under the snapshot's second hold. A
+// state that moved keeps nothing and is no error, and neither is another command's lock, which 1 line on stderr names.
+func (p Publisher) keepStatus(ctx context.Context, snap *keys.Snapshot, f statusRead, keeps []keyDocKeep, checked *checklistKeep) error {
+	err := snap.Keep(ctx, func() error {
+		if err := p.KeepRead(ctx, snap.Paths, &snap.State, f.followed); err != nil {
+			return err
+		}
+		return p.keepAfterReads(snap.Paths, &snap.State, f, keeps, checked)
+	})
+	switch {
+	case keys.SayDropped(p.Admin.Err, "status", notKept(keeps, checked), err):
+	case err != nil:
+		return fmt.Errorf("the servers were read, and %s could not be kept: %w", notKept(keeps, checked), err)
+	}
+	return nil
 }
 
 // expectation is the document that the head says a server runs. hash is empty when there is none, and look says why.
@@ -396,25 +427,20 @@ func (f statusRead) keepOf(name string, recorded bool, kept, doc *hosts.KeptKeyD
 
 // keepAfterReads pins no host, even one whose grants document carries a certificate: a pin is a plain known_hosts line that
 // nothing drops, so a certificate that a stolen admin key signed before its revoke would outlive the revoke as a pin.
-func (p Publisher) keepAfterReads(f statusRead, keeps []keyDocKeep, checked *checklistKeep) error {
-	if len(keeps) == 0 && checked == nil {
+func (p Publisher) keepAfterReads(paths localstate.Paths, s *keys.State, f statusRead, keeps []keyDocKeep, checked *checklistKeep) error {
+	changed := checked != nil && checked.apply(s)
+	kept, err := keepGuarded(paths, s, f, keeps)
+	if err != nil {
+		return err
+	}
+	if !changed && !kept {
 		return nil
 	}
-	return p.Admin.LockedState(func(paths localstate.Paths, s *keys.State) error {
-		changed := checked != nil && checked.apply(s)
-		kept, err := keepGuarded(paths, s, f, keeps)
-		if err != nil {
-			return err
-		}
-		if !changed && !kept {
-			return nil
-		}
-		return keys.Saved(p.Admin.Err, keys.Save(paths.Owner, *s))
-	})
+	return keys.Saved(p.Admin.Err, keys.Save(paths.Owner, *s))
 }
 
-// notKept is the words for what was to be kept of keeps and checked, for a line that says it was not. It is "what this status read"
-// when neither was to be kept, so the words are never empty.
+// notKept is the words for what was to be kept of keeps and checked, for a line that says it was not. It is "what this status
+// read" when neither was to be kept, so the words are never empty.
 func notKept(keeps []keyDocKeep, checked *checklistKeep) string {
 	var what []string
 	if len(keeps) > 0 {

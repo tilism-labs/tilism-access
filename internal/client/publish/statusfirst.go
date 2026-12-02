@@ -29,18 +29,10 @@ type Unlearned struct {
 // of a refusal is how the owner tells a service that is down from a document that is wrong.
 const reasonClip = 256
 
-// statusFirst answers for a device that stored no head. It reads version 1 once under the owner lock that the caller holds, so
+// statusFirst answers for a device that stored no head. It reads version 1 once under the locks that the caller holds for s, so
 // that the account that st names and the answer come from 1 read of the state, and it changes no file of the owner state.
-func (p Publisher) statusFirst(ctx context.Context, paths localstate.Paths, s *keys.State, st *Status) error {
-	service, err := s.Service()
-	if err != nil {
-		return err
-	}
-	readKey, err := p.Admin.OpenReadKey(ctx, paths.Owner, *s)
-	if err != nil {
-		return err
-	}
-	first, err := p.firstOnService(ctx, paths, service, *s, readKey.Read)
+func (p Publisher) statusFirst(ctx context.Context, paths localstate.Paths, s keys.State, local statusLocal, st *Status) error {
+	first, err := p.firstOnService(ctx, paths, local.service, s, local.read)
 	switch {
 	case err != nil:
 		return err

@@ -17,8 +17,9 @@ import (
 // coordinator cannot make an invite of its own.
 const NamespaceInvite = "tlmaccess-agent-invite"
 
-// NamespaceDeviceInvite is the SSHSIG namespace of a device invite, whose signer is an admin key of the inviting
-// device's verified head. It is no other kind's, so a reader never takes an agent's bytes for a device's.
+// NamespaceDeviceInvite is the SSHSIG namespace of a device invite, whose signer is the inviting device's read key,
+// verified under the read keys of the head. It is no other kind's, so a reader never takes an agent's bytes for a
+// device's.
 const NamespaceDeviceInvite = "tlmaccess-device-invite"
 
 // MaxInvite is the largest invite, in bytes, and any wire cap of a call that carries an invite is made from this.
@@ -286,14 +287,14 @@ func VerifyInvite(ctx context.Context, v sigdoc.Verifier, admins []ssh.PublicKey
 	return verifyInvite(ctx, v, admins, tenant, docKind(NamespaceInvite, MaxInvite), DecodeInvite, payload, sig)
 }
 
-// VerifyDeviceInvite is [VerifyInvite] for a device invite, in [NamespaceDeviceInvite] and under [MaxDeviceInvite].
-// admins are the admin keys of the head that the verifying device has verified.
-func VerifyDeviceInvite(ctx context.Context, v sigdoc.Verifier, admins []ssh.PublicKey, tenant string, payload, sig []byte) (VerifiedInvite, error) {
-	return verifyInvite(ctx, v, admins, tenant, docKind(NamespaceDeviceInvite, MaxDeviceInvite), DecodeDeviceInvite, payload, sig)
+// VerifyDeviceInvite is [VerifyInvite] for a device invite, in [NamespaceDeviceInvite] and under [MaxDeviceInvite]. keys
+// are the read keys of the head that the verifying device has verified, since the inviting device's read key signs it.
+func VerifyDeviceInvite(ctx context.Context, v sigdoc.Verifier, keys []ssh.PublicKey, tenant string, payload, sig []byte) (VerifiedInvite, error) {
+	return verifyInvite(ctx, v, keys, tenant, docKind(NamespaceDeviceInvite, MaxDeviceInvite), DecodeDeviceInvite, payload, sig)
 }
 
-func verifyInvite[I inviteDoc](ctx context.Context, v sigdoc.Verifier, admins []ssh.PublicKey, tenant string, kind sigdoc.Kind, decode func([]byte) (I, error), payload, sig []byte) (VerifiedInvite, error) {
-	inv, verified, err := sigdoc.Verify(ctx, v, admins, 1, kind, payload, [][]byte{sig}, decode)
+func verifyInvite[I inviteDoc](ctx context.Context, v sigdoc.Verifier, keys []ssh.PublicKey, tenant string, kind sigdoc.Kind, decode func([]byte) (I, error), payload, sig []byte) (VerifiedInvite, error) {
+	inv, verified, err := sigdoc.Verify(ctx, v, keys, 1, kind, payload, [][]byte{sig}, decode)
 	if err != nil {
 		return VerifiedInvite{}, err
 	}

@@ -147,6 +147,9 @@ func (p Publisher) recoverPublish(ctx context.Context, run appRecoverRun, c appC
 	if err != nil {
 		return err
 	}
+	if err := checkServerAccounts(p.Admin.Err, c.head.Doc(), over); err != nil {
+		return err
+	}
 	keyList, err := policydoc.EncodeKeyList(policydoc.NewKeyList(over.out.Doc, policydoc.Hash(over.out.Raw)))
 	if err != nil {
 		return err

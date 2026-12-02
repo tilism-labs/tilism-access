@@ -340,7 +340,7 @@ func TestTheConfirmTextOpensWithTheCarryHeadlines(t *testing.T) {
 	if len(c.plan.Records) != 1 || len(c.plan.Records[0].Entries) != 1 || !c.plan.Records[0].Entries[0].Carried {
 		t.Fatalf("the plan is %+v, want 1 record with 1 entry that it carries", c.plan)
 	}
-	lines := strings.Split(shown.String(), "\n")
+	lines := slices.DeleteFunc(strings.Split(shown.String(), "\n"), func(line string) bool { return strings.HasPrefix(line, "Warning: the grant ") })
 	if !strings.HasPrefix(lines[0], "It keeps 1 revocation of ") || !strings.HasPrefix(lines[1], "Signing this policy, which is version") {
 		t.Errorf("the owner reads\n%s\nwant the count of what is kept and then the version line", shown.String())
 	}

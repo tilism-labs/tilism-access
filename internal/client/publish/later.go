@@ -362,6 +362,9 @@ func (p Publisher) checkSavedNext(ctx context.Context, paths localstate.Paths, s
 	if err != nil {
 		return err
 	}
+	if p.removing == "" {
+		p.removing = removedCAHost(head.Doc(), saved.Doc())
+	}
 	// The pair that is the head with this device's seal key added, and nothing else, is held to [policy.SealOnlySources]. Any
 	// other pair is held to sources that add no seal key, so that one that carries the seal key beside another change is
 	// refused.
@@ -461,16 +464,16 @@ func (p Publisher) OpenVerifier(ctx context.Context, paths localstate.Paths) (si
 	return p.verifier(ctx, paths)
 }
 
-func (p Publisher) compileOverHead(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, read coordinator.Signer, followed policydoc.Parsed, move *CAMove, seal bool) (out policy.Compiled, heads map[string]policy.Head, bases baseChains, stuck unfollowed, lines chainLines, err error) {
+func (p Publisher) compileOverHead(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, read coordinator.Signer, followed policydoc.Parsed, move *CAMove, seal bool) (out policy.Compiled, heads map[string]policy.Head, bases baseChains, stuck unfollowed, lines chainLines, reports appliedReports, err error) {
 	out, err = p.compileFile(paths, func(servers []string) (policy.Sources, map[string]policy.Head, error) {
 		src, err := p.nextSources(ctx, service, *s, read, followed, len(servers), move, seal)
 		if err != nil {
 			return policy.Sources{}, nil, err
 		}
-		heads, bases, stuck, lines, err = p.chainHeads(ctx, paths, service, s, read, followed.Doc(), servers)
+		heads, bases, stuck, lines, reports, err = p.chainHeads(ctx, paths, service, s, read, followed.Doc(), servers)
 		return src, heads, err
 	})
-	return out, heads, bases, stuck, lines, err
+	return out, heads, bases, stuck, lines, reports, err
 }
 
 type overCompiled struct {
@@ -479,6 +482,7 @@ type overCompiled struct {
 	bases   baseChains
 	stuck   unfollowed
 	lines   chainLines
+	reports appliedReports
 	removes bool
 	same    bool
 	// device is the line that the owner reads before the change's difference from the head, for a publish whose approval names
@@ -489,11 +493,11 @@ type overCompiled struct {
 // overHead is [Publisher.compileOverHead] with the server that no chain takes left out, held to the service's keys, the host
 // delegations and the dropped hosts before [Publisher.compileNext] asks whether it changes anything.
 func (p Publisher) overHead(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, read coordinator.Signer, followed policydoc.Parsed, move *CAMove, seal bool) (overCompiled, error) {
-	out, heads, bases, stuck, lines, err := p.compileOverHead(ctx, paths, service, s, read, followed, move, seal)
+	out, heads, bases, stuck, lines, reports, err := p.compileOverHead(ctx, paths, service, s, read, followed, move, seal)
 	if err != nil {
 		return overCompiled{}, err
 	}
-	return p.holdOver(paths, followed.Doc(), overCompiled{out: out, heads: heads, bases: bases, stuck: stuck, lines: lines})
+	return p.holdOver(paths, followed.Doc(), overCompiled{out: out, heads: heads, bases: bases, stuck: stuck, lines: lines, reports: reports})
 }
 
 // sealOverHead is [Publisher.overHead] for the publish that adds only this device's seal key, compiled from the head's own file
@@ -543,7 +547,7 @@ func (p Publisher) overHeadAlone(ctx context.Context, paths localstate.Paths, se
 // overHeadFile compiles head from the fields of file joined with src, so that nothing in policy.yaml or the owner state's staged
 // changes reaches it. The result is held to the rules of every later policy ([Publisher.holdOver]).
 func (p Publisher) overHeadFile(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, read coordinator.Signer, head, file policydoc.Doc, src policy.Sources, change string) (overCompiled, error) {
-	heads, bases, stuck, lines, err := p.chainHeads(ctx, paths, service, s, read, head, hostNames(head))
+	heads, bases, stuck, lines, reports, err := p.chainHeads(ctx, paths, service, s, read, head, hostNames(head))
 	if err != nil {
 		return overCompiled{}, fmt.Errorf("nothing was signed, because %w", err)
 	}
@@ -551,7 +555,7 @@ func (p Publisher) overHeadFile(ctx context.Context, paths localstate.Paths, ser
 	if err != nil {
 		return overCompiled{}, fmt.Errorf("nothing was signed, because the head policy could not be made again with %s: %w", change, err)
 	}
-	return p.holdOver(paths, head, overCompiled{out: out, heads: heads, bases: bases, stuck: stuck, lines: lines})
+	return p.holdOver(paths, head, overCompiled{out: out, heads: heads, bases: bases, stuck: stuck, lines: lines, reports: reports})
 }
 
 // holdOver holds r, a compile of the next policy over head, to the rules that come before [Publisher.compileOver] asks
@@ -576,8 +580,8 @@ func (p Publisher) holdOver(paths localstate.Paths, head policydoc.Doc, r overCo
 	return r, nil
 }
 
-// compileNext refuses a delegation that a host holds and that this device can't vouch for ([Publisher.checkHostDelegations]) before it asks whether the file
-// changes anything, so that a republish of the head is held as well. It signs nothing and opens no admin key.
+// compileNext refuses a delegation that a host holds and that this device can't vouch for ([Publisher.checkHostDelegations]) before it asks whether the file changes
+// anything, so that a republish of the head is held as well. It signs nothing and opens no admin key.
 func (p Publisher) compileNext(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, read coordinator.Signer, followed policydoc.Parsed, expired bool, vet func(compiled) error, move *CAMove, add *policy.Device, gain bool) (compiled, error) {
 	var r overCompiled
 	var err error
@@ -623,6 +627,10 @@ func (p Publisher) compileOver(ctx context.Context, paths localstate.Paths, serv
 	}
 	if err := p.checkAllKeys(head, doc); err != nil {
 		return compiled{}, fmt.Errorf("nothing was signed, because %w", err)
+	}
+	// Err, because every --json form discards Out or holds its document there, and a terminal shows both.
+	if err := checkServerAccounts(p.Admin.Err, head, r); err != nil {
+		return compiled{}, err
 	}
 	diff, err := policy.Diff(head, doc)
 	if err != nil {
@@ -735,6 +743,7 @@ func (p Publisher) nextSources(ctx context.Context, service *svc.Service, s keys
 			return policy.Sources{}, err
 		}
 	}
+	dropRemovedCAHost(&src, p.removing)
 	if servers == 0 {
 		return src, nil
 	}
@@ -744,6 +753,27 @@ func (p Publisher) nextSources(ctx context.Context, service *svc.Service, s keys
 	}
 	src.NarrowingKey, src.SyncKeys = offered.GetNarrowingKey(), policydoc.NewList(offered.GetSyncKeys()...)
 	return src, nil
+}
+
+// dropRemovedCAHost takes the CA host out of src when it names removed and keeps the routine CA, because a relay key on a
+// machine that the policy no longer lists must lose its standing at CAService.
+func dropRemovedCAHost(src *policy.Sources, removed string) {
+	if removed != "" && src.CAHost.Name == removed {
+		src.CAHost = policydoc.CAHost{}
+	}
+}
+
+// removedCAHost is the host that saved takes out when head names it as its CA's, so that the check of a saved pair holds it
+// to the sources that made it. It is "" for any other pair.
+func removedCAHost(head, saved policydoc.Doc) string {
+	name := head.CAHost.Name
+	if name == "" {
+		return ""
+	}
+	if _, kept := saved.Hosts.Get(name); kept {
+		return ""
+	}
+	return name
 }
 
 // showChange marks and then counts what widens access, so that a mark that scrolled away is still told. When need is more than

@@ -27,7 +27,7 @@ func (p *Pipeline) facts(ctx context.Context, g bundle.Grants) (render.Input, er
 	if err != nil {
 		return render.Input{}, err
 	}
-	scanCtx, cancel := context.WithTimeout(ctx, cmp.Or(p.scanTimeout, scanBound))
+	scanCtx, cancel := context.WithTimeout(ctx, cmp.Or(p.scanTimeout, ScanBound))
 	defer cancel()
 	// A scan that passes its deadline counts every account as reaching root, so a render of the records that the run
 	// holds, and a revert, still land while the name service is down.
@@ -44,11 +44,7 @@ func (p *Pipeline) facts(ctx context.Context, g bundle.Grants) (render.Input, er
 			p.danger("the render of a scan that was cut short is not marked to be rendered again, so it stays until the next record, document or revert: " + err.Error())
 		}
 	}
-	routine := make(map[string]bool, len(rec.Created))
-	for _, a := range rec.Created {
-		routine[a] = true
-	}
-	return render.Input{Now: p.mark, Zone: time.Local, Seeds: reach.Seeds, RoutineAccounts: routine, HostCert: p.hostCert(g)}, nil
+	return render.Input{Now: p.mark, Zone: time.Local, Seeds: reach.Seeds, RoutineAccounts: rec.CreatedSet(), HostCert: p.hostCert(g)}, nil
 }
 
 func accountsOf(g bundle.Grants) []string {

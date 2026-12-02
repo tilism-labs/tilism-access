@@ -33,6 +33,7 @@ const (
 
 	actChal    = "/console?state={S}&chal=" + chal
 	actRefused = "/console?state={S}&error=refused"
+	actOther   = "/console?state={S}&chal=BBECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
 	otherState = "BBECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
 	badChal    = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh9"
 	noRequest  = ""
@@ -59,6 +60,7 @@ type fakes struct {
 	openErr error
 	urls    chan string
 	asked   chan struct{}
+	gate    chan struct{}
 
 	mu        sync.Mutex
 	reads     int
@@ -137,6 +139,13 @@ func (f *fakes) Code(ctx context.Context, ask CodeAsk) ([]byte, error) {
 	if n > len(f.codes) {
 		<-ctx.Done()
 		return nil, ctx.Err()
+	}
+	if f.gate != nil {
+		select {
+		case <-f.gate:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}
 	return []byte(f.codes[n-1]), nil
 }
@@ -238,8 +247,9 @@ func TestASignInActsOnlyOnItsOwnRequestsAndSignsOnlyAfterEveryCheckBeforeTheTouc
 		openErr error
 		probes  []probe
 		act     string
-		// then is "second" for a 2nd request while the code is asked, "late" for 2 after the token, and "cancel" for the
-		// caller's cancel while the code is asked, or after the browser opened when act is noRequest.
+		// then is "second" for a 2nd browser's request while the code is asked, "repeat" for a repeat of the acted-on request
+		// then, "late" for 2 requests of other browsers after the token, "late repeat" for 2 repeats after it, and "cancel"
+		// for the caller's cancel while the code is asked, or after the browser opened when act is noRequest.
 		then string
 		wait time.Duration
 
@@ -275,10 +285,14 @@ func TestASignInActsOnlyOnItsOwnRequestsAndSignsOnlyAfterEveryCheckBeforeTheTouc
 			wantSite: site, wantStatus: http.StatusSeeOther, wantAsks: first},
 		{name: "the console's refused redirect ends the sign-in", pinned: site, act: actRefused,
 			wantErr: ErrRefused, wantSite: site, wantStatus: http.StatusBadRequest},
-		{name: "a 2nd request with the state before the token ends both", pinned: site, codes: block, act: actChal, then: "second",
+		{name: "a 2nd request with the state and another challenge before the token ends both", pinned: site, codes: block, act: actChal, then: "second",
 			wantErr: ErrTwoBrowsers, wantSite: site, wantStatus: http.StatusBadRequest, wantAsks: first},
-		{name: "requests with the state after the token mark another browser and end nothing", pinned: site, act: actChal, then: "late",
+		{name: "a repeat of the acted-on request before the token is the same sign-in and gets the same redirect", pinned: site, act: actChal, then: "repeat",
+			wantSite: site, wantStatus: http.StatusSeeOther, wantAsks: first},
+		{name: "requests with the state and another challenge after the token mark another browser and end nothing", pinned: site, act: actChal, then: "late",
 			wantSite: site, wantStatus: http.StatusSeeOther, wantAsks: first, wantAnother: true},
+		{name: "repeats after the token get the same redirect and mark no other browser", pinned: site, act: actChal, then: "late repeat",
+			wantSite: site, wantStatus: http.StatusSeeOther, wantAsks: first},
 		{name: "3 codes that differ end the sign-in", pinned: site, codes: []string{wrong, wrong, wrong}, act: actChal,
 			wantErr: ErrCodesDiffer, wantSite: site, wantStatus: http.StatusBadRequest,
 			wantAsks: []CodeAsk{{Again: AskFirst, TriesLeft: 3}, {Again: AskAfterMismatch, TriesLeft: 2}, {Again: AskAfterMismatch, TriesLeft: 1}}},
@@ -316,6 +330,9 @@ func TestASignInActsOnlyOnItsOwnRequestsAndSignsOnlyAfterEveryCheckBeforeTheTouc
 			}
 			if f.codes == nil {
 				f.codes = []string{right}
+			}
+			if tt.then == "repeat" {
+				f.gate = make(chan struct{})
 			}
 			if f.token == "" {
 				f.token = token
@@ -367,7 +384,7 @@ func TestASignInActsOnlyOnItsOwnRequestsAndSignsOnlyAfterEveryCheckBeforeTheTouc
 			if len(f.outOfTurn) > 0 || f.held || f.holds > 2 {
 				t.Errorf("out of turn with the owner lock: %v, held at the end: %v, holds: %d, want none, false and at most 2", f.outOfTurn, f.held, f.holds)
 			}
-			if want := []time.Duration{0, DefaultHoldWait}[:min(f.holds, 2)]; !slices.Equal(f.waits, want) {
+			if want := []time.Duration{keys.DefaultLockWait, DefaultHoldWait}[:min(f.holds, 2)]; !slices.Equal(f.waits, want) {
 				t.Errorf("the holds may wait %v, want %v", f.waits, want)
 			}
 			signs := 0
@@ -415,22 +432,34 @@ func browse(t *testing.T, f *fakes, probes []probe, act, then string, wantStatus
 	if act != noRequest {
 		acted := make(chan reply, 1)
 		go func() { acted <- send(t, port, http.MethodGet, act, state) }()
-		if then == "second" || then == "cancel" {
+		if then == "second" || then == "repeat" || then == "cancel" {
 			select {
 			case <-f.asked:
 			case <-time.After(patience):
 				t.Fatal("the owner was never asked for the code")
 			}
 		}
+		var repeated chan reply
 		switch then {
 		case "second":
-			if got := send(t, port, http.MethodGet, actChal, state); got.status != http.StatusBadRequest || got.body != endedPage {
-				t.Errorf("the 2nd request got %d %q, want 400 %q", got.status, got.body, endedPage)
+			if got := send(t, port, http.MethodGet, actOther, state); got.status != http.StatusBadRequest || got.body != endedPage {
+				t.Errorf("the 2nd browser's request got %d %q, want 400 %q", got.status, got.body, endedPage)
 			}
+		case "repeat":
+			// The repeat is sent while the code is asked, and the code is typed only once it has had time to reach the flow.
+			repeated = make(chan reply, 1)
+			go func() { repeated <- send(t, port, http.MethodGet, actChal, state) }()
+			time.Sleep(waitShort)
+			close(f.gate)
 		case "cancel":
 			cancel()
 		}
 		got := <-acted
+		if repeated != nil {
+			if r := <-repeated; r != got {
+				t.Errorf("the repeat got %+v, want the acted-on request's %+v", r, got)
+			}
+		}
 		switch {
 		case got.status != wantStatus:
 			t.Errorf("the request got %d, want %d", got.status, wantStatus)
@@ -439,10 +468,17 @@ func browse(t *testing.T, f *fakes, probes []probe, act, then string, wantStatus
 		case got.status == http.StatusBadRequest && got.body != endedPage:
 			t.Errorf("the 400 page is %q, want %q", got.body, endedPage)
 		}
-		if then == "late" {
+		switch then {
+		case "late":
 			for range 2 {
-				if late := send(t, port, http.MethodGet, actChal, state); late.status != http.StatusBadRequest || late.body != endedPage {
-					t.Errorf("a late request got %d %q, want 400 %q", late.status, late.body, endedPage)
+				if late := send(t, port, http.MethodGet, actOther, state); late.status != http.StatusBadRequest || late.body != endedPage {
+					t.Errorf("a late browser's request got %d %q, want 400 %q", late.status, late.body, endedPage)
+				}
+			}
+		case "late repeat":
+			for range 2 {
+				if late := send(t, port, http.MethodGet, actChal, state); late != got {
+					t.Errorf("a late repeat got %+v, want the acted-on request's %+v", late, got)
 				}
 			}
 		}

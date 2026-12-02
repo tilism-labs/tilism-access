@@ -16,6 +16,11 @@ const (
 // host's policy entry then names as its root_account.
 const TilismRootAccount = "tlmaccess-root"
 
+// RootAccountOnly reports whether name is [TilismRootAccount], which a document refuses as a role's account, a run-as user,
+// an agent's name, a delegation's ID and a host's break-glass account. It is not [Reserved], because it is allowed as a
+// host's root account and in the principals and grants that reach that account.
+func RootAccountOnly(name string) bool { return name == TilismRootAccount }
+
 // ProbeAccount is the account that the login probe logs in as. It has no home, a password field that nobody can match and
 // a no-login shell, and no document may name it.
 const (
@@ -39,10 +44,10 @@ func ValidDelegationID(s string) bool {
 	return ValidAccount(s) && s[0] != '_'
 }
 
-// ValidDelegation reports whether s may be the ID of a delegation in a document, which is [ValidDelegationID] and not the
-// name of the routine CA.
+// ValidDelegation reports whether s may be the ID of a delegation in a document, which is [ValidDelegationID], not the
+// name of the routine CA and not a name that [RootAccountOnly] keeps for a root account.
 func ValidDelegation(s string) bool {
-	return ValidDelegationID(s) && s != routineCA
+	return ValidDelegationID(s) && s != routineCA && !RootAccountOnly(s)
 }
 
 // Seed is an account that reaches root by what it is, with the reason, such as the root account of a host.

@@ -106,6 +106,33 @@ func TestUIDsKeepUID0ForANameThatAnotherLineGivesAnotherUID(t *testing.T) {
 	}
 }
 
+func TestAccountsAreUnlistedWhenASourceOfPasswdMayNotListThemAll(t *testing.T) {
+	table := map[string]string{"getent passwd": "web:x:1000:1000::/:/bin/sh\ndeploy:x:1001:1001::/:/bin/sh\n"} //nolint:gosec // G101: "passwd" is the getent database, and no value here is a credential
+	both := []string{"deploy", "web"}
+	for _, row := range []struct {
+		name, nsswitch string
+		machined       bool
+		want           []string
+		wantUnlisted   bool
+	}{
+		{"files", "passwd: files\n", false, both, false},
+		{"systemd with no machined, the stock host", "passwd: files systemd\n", false, both, false},
+		{"systemd with machined's userdb service", "passwd: files systemd\n", true, both, true},
+		{"sssd", "passwd: files sss\n", false, nil, true},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			host := fstest.MapFS{"etc/nsswitch.conf": {Data: []byte(row.nsswitch)}}
+			if row.machined {
+				host[machinedUserDB] = &fstest.MapFile{Mode: fs.ModeSocket}
+			}
+			got, unlisted, err := reader(host, table, 0).Accounts(context.Background())
+			if err != nil || unlisted != row.wantUnlisted || !slices.Equal(got, row.want) {
+				t.Errorf("Accounts = %q, %v, %v; want %q, unlisted %v", got, unlisted, err, row.want, row.wantUnlisted)
+			}
+		})
+	}
+}
+
 func TestLocalPasswdIsTheFirstLineOfTheLocalFile(t *testing.T) {
 	for _, tc := range []struct {
 		name, file, want string

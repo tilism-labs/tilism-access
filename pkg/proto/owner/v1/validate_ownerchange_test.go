@@ -97,6 +97,9 @@ func TestListedRequestHoldsExactlyOneValidMember(t *testing.T) {
 		{"an owner change that fails its check", listedChange(&ownerv1.OwnerChange{}), "owner_change"},
 		{"an owner change member that holds no message", listedChange(nil), "owner change is missing"},
 		{"a page that holds an owner change", &ownerv1.OwnerServiceListRequestsResponse{Requests: []*ownerv1.ListedRequest{listedChange(ownerChange(t, takeAccess, nil))}}, ""},
+		{"a page that lists 1 owner change id twice", &ownerv1.OwnerServiceListRequestsResponse{Requests: []*ownerv1.ListedRequest{
+			listedChange(ownerChange(t, takeAccess, nil)), listedChange(ownerChange(t, removeAgent, nil)),
+		}}, "request 1 has the id of request 0"},
 		{"an answer that holds an owner change", &ownerv1.OwnerServiceGetRequestResponse{Request: listedChange(ownerChange(t, takeAccess, nil))}, ""},
 	})
 }

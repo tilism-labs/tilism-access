@@ -63,6 +63,8 @@ const (
 	otherTenant = "223e4567-e89b-42d3-a456-426614174000"
 )
 
+const testLockWait = time.Second
+
 // coordinatorFake is the coordination service's PublishPolicy and GetPolicy over the real Connect handler types. It holds a
 // call token to the call, the body that arrived and a key of the anchor, and a read token to the owner's read key, as a
 // coordinator does.
@@ -75,6 +77,7 @@ type coordinatorFake struct {
 	now        func() time.Time
 
 	calls                        atomic.Int64
+	onCall                       atomic.Pointer[func()]
 	down                         atomic.Bool
 	deny                         atomic.Bool
 	refuse                       atomic.Bool
@@ -134,8 +137,8 @@ type coordinatorFake struct {
 	// that publishes for a host of an opted-in world gives it the row with [coordinatorFake.keyHost].
 	needsHostKey atomic.Bool
 	// reports are the applied-state reports that GetHostReport serves, by host. A host with no entry gets a signed report
-	// of a host that runs the head of its chain, an entry changes that report before it is signed, and a nil entry is
-	// not_found.
+	// of a host that runs the head of its chain, or none if it has no chain, an entry changes that report before it is
+	// signed, and a nil entry is not_found.
 	reports     map[string]func(*hostreport.AppliedReport)
 	reportSays  atomic.Pointer[string]
 	reportReads atomic.Int64
@@ -166,6 +169,9 @@ func startCoordinatorWith(t *testing.T, anchor []ssh.PublicKey, readKey ssh.Publ
 	}
 	ts := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.calls.Add(1)
+		if hook := f.onCall.Load(); hook != nil {
+			(*hook)()
+		}
 		if hook := f.onPublish.Load(); hook != nil && strings.HasSuffix(r.URL.Path, "/PublishPolicy") {
 			(*hook)()
 		}
@@ -670,23 +676,26 @@ func (f *coordinatorFake) GetHostReport(_ context.Context, req *ownerv1.GetHostR
 	host := req.GetHost()
 	edit, ok := f.reports[host]
 	chain := f.chains[host]
-	if (ok && edit == nil) || len(chain) == 0 {
+	if (ok && edit == nil) || (len(chain) == 0 && !ok) {
 		return nil, connect.NewError(connect.CodeNotFound, "")
 	}
 	key, err := f.reportKey(host)
 	if err != nil {
 		return nil, err
 	}
-	head := chain[len(chain)-1]
-	draft, err := bundle.ParseDraft(bundle.KindGrants, head.GetObject())
-	if err != nil {
-		return nil, err
-	}
-	g, _ := draft.DraftGrants()
 	at := uint64(f.now().Unix()) //nolint:gosec // G115: the clock is positive
 	report := hostreport.AppliedReport{
-		Build: "1.0.0", FetcherKey: lineOf(key.PublicKey()), Host: host, Hash: bundle.RecordID(head.GetObject()), Version: g.Version,
+		Build: "1.0.0", FetcherKey: lineOf(key.PublicKey()), Host: host,
 		Nonce: strings.Repeat("0123456789abcdef", 4), Records: "sha256:" + strings.Repeat("0", 64), TimeMark: at, TS: at,
+	}
+	if len(chain) > 0 {
+		head := chain[len(chain)-1]
+		draft, err := bundle.ParseDraft(bundle.KindGrants, head.GetObject())
+		if err != nil {
+			return nil, err
+		}
+		g, _ := draft.DraftGrants()
+		report.Hash, report.Version = bundle.RecordID(head.GetObject()), g.Version
 	}
 	if edit != nil {
 		edit(&report)
@@ -931,6 +940,7 @@ func newWorld(t *testing.T, fault string, mutate func(*keys.State), opts ...worl
 		t.Fatal(err)
 	}
 	w.admin = keys.New(getenv)
+	w.admin.LockWait = testLockWait
 	w.admin.Terminal, w.admin.In, w.admin.Out, w.admin.Err = true, strings.NewReader("y\n"), w.out, w.out
 	w.admin.Passphrase = func(prompt string) ([]byte, error) {
 		return signer.ReadPassphrase(context.Background(), prompt, false, os.Getenv)

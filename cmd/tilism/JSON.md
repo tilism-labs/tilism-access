@@ -1792,7 +1792,7 @@ The rules, each of which holds for version 2:
 12. From the same build, a head that has lapsed is still exit 3, but it prints the document in place of nothing: `set_up` true, `policy` null, every list empty, `kept_change` as this device keeps it, and `waiting_for` `["republish"]`. No server can show a tick then, because `servers` is empty, and `kept_change` is this device's own state, which no head vouches for. This is how the app learns that a renewal can't succeed: after `tilism publish --json --republish` ends at exit 1, it reads `kept_change` here, as rule 11 says. The stderr line is as rule 9 says.
 13. The document has the keys `account` and `retry`, which are in version 2 for the reason that rule 11 gives, so that a
     reader of version 2 may require both. `account` is the account that this run read from this device's owner state,
-    under the same lock as every call that the run made, as `{"tenant", "service", "pin"}` in the spellings of
+    in the same read of the state as every call that the run made, as `{"tenant", "service", "pin"}` in the spellings of
     `key list --json` (its rule 4), and null when `set_up` is false. `retry` is null unless
     `waiting_for` holds `follow`. On a device that has stored no head, which is the device that made the account before
     it has recorded the account's first publish, status asks the coordination service that `account` names, under a read
@@ -4648,15 +4648,17 @@ The rules, each of which holds for version 1:
 5. After a matching code, the signer's own approval is the touch, so its window describes the sign-in in the
    decoder's words. `signed` says that the browser has its token, and the app shows that the browser is signed in.
    The run then keeps listening until 300 seconds after it opened the browser, because a 2nd browser that comes with
-   the same state may hold the session (spec/signin.md, "Getting a challenge", step 3.3). `done` comes when that
+   the same state may hold the session (spec/signin.md, "Getting a challenge", step 3.3). A repeat of the request that
+   the run acted on, the same query that a browser sends when it fetches 1 navigation twice, is the same browser, gets
+   the same answer, and is no 2nd browser, before the token or after it (step 3). `done` comes when that
    window ends, or when the app closes stdin or sends SIGTERM, whichever is first. `another_browser` is true when such
    a browser came, and the app then says that another browser may hold a Console session.
 6. `stop` carries `"stop": ID` with `origin` and `path`, at exit 1. `origin` is null on a stop that comes before the
    run has read a Console origin from the verified head. `path` is always a string, from `--path` or `/`. A close or SIGTERM after `signed` is `done`, not a
    stop. The ids are:
    - `refused`: the Console turned a browser away (spec/signin.md, "Getting a challenge", step 3.1).
-   - `two-browsers`: 2 browsers came with the same state before the token, and the run signed nothing (the same
-     section, step 3.2).
+   - `two-browsers`: 2 browsers came with the same state and different challenges before the token, and the run
+     signed nothing (the same section, step 3.2).
    - `codes-mismatch`: 3 entries didn't match (rule 4).
    - `console-moved`: the verified head that the device holds before the touch names another `console_url`, so the
      run signed nothing.

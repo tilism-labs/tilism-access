@@ -216,12 +216,26 @@ func servedReaderOver(v sigdoc.Verifier, service *svc.Service, s *keys.State, re
 // follow is in stuck and does not hold back the others, because a removal must reach every server that it can. A served
 // document below this device's floor is an error for the whole publish.
 func (p Publisher) servedHeads(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, read coordinator.Signer, reader servedReader, servers []string) (heads map[string]servedHead, stuck unfollowed, err error) {
+	heads, stuck, rose, err := readServedHeads(ctx, service, s, read, reader, servers)
+	if err != nil {
+		return nil, nil, err
+	}
+	if rose {
+		if err := p.keepFloors(paths, *s); err != nil {
+			return nil, nil, err
+		}
+	}
+	return heads, stuck, nil
+}
+
+// readServedHeads is [Publisher.servedHeads] with nothing saved: rose is that a floor of s rose, and [Publisher.keepFloors]
+// saves it.
+func readServedHeads(ctx context.Context, service *svc.Service, s *keys.State, read coordinator.Signer, reader servedReader, servers []string) (heads map[string]servedHead, stuck unfollowed, rose bool, err error) {
 	heads, stuck = make(map[string]servedHead, len(servers)), unfollowed{}
-	rose := false
 	for _, server := range servers {
 		entry, ok, err := coordinator.GetGrants(ctx, service, s.Tenant, read, server)
 		if err != nil {
-			return nil, nil, fmt.Errorf("the grants document of %q could not be asked for: %w", server, err)
+			return nil, nil, false, fmt.Errorf("the grants document of %q could not be asked for: %w", server, err)
 		}
 		var served *keys.GrantsFloor
 		var run []string
@@ -234,51 +248,61 @@ func (p Publisher) servedHeads(ctx context.Context, paths localstate.Paths, serv
 			heads[server], served, run = h, &keys.GrantsFloor{Version: h.root.grants.Version, Hash: h.root.hash, Policy: h.tied}, h.runHashes()
 		}
 		if err := s.CheckGrantsFloor(server, served, run); err != nil {
-			return nil, nil, err
+			return nil, nil, false, err
 		}
 		if served != nil {
 			rose = s.AcceptedGrants(server, *served, run) || rose
 		}
 	}
-	if rose {
-		if err := keys.Saved(p.Admin.Err, keys.Save(paths.Owner, *s)); err != nil {
-			return nil, nil, fmt.Errorf("the grants documents that the coordination service holds were verified, and this device could not record them: %w", err)
-		}
+	return heads, stuck, rose, nil
+}
+
+func (p Publisher) keepFloors(paths localstate.Paths, s keys.State) error {
+	if err := keys.Saved(p.Admin.Err, keys.Save(paths.Owner, s)); err != nil {
+		return fmt.Errorf("the grants documents that the coordination service holds were verified, and this device could not record them: %w", err)
 	}
-	return heads, stuck, nil
+	return nil
 }
 
 // chainHeads is the document that the next one follows for each server: the served head, unless the host's fresh verified
 // report says that it reverted, and then the ancestor that the host runs. A host with no fresh report follows the served head,
 // because holding the document back would keep a revocation from every host that is slow to report. The caller holds the owner
 // lock.
-func (p Publisher) chainHeads(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, read coordinator.Signer, head policydoc.Doc, servers []string) (heads map[string]policy.Head, bases baseChains, stuck unfollowed, lines chainLines, err error) {
+func (p Publisher) chainHeads(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, read coordinator.Signer, head policydoc.Doc, servers []string) (heads map[string]policy.Head, bases baseChains, stuck unfollowed, lines chainLines, reports appliedReports, err error) {
 	if len(servers) == 0 {
-		return nil, nil, nil, nil, nil
+		return nil, nil, nil, nil, nil, nil
 	}
 	reader, err := p.newServedReader(ctx, paths, service, s, read, head)
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, err
 	}
 	served, stuck, err := p.servedHeads(ctx, paths, service, s, read, reader, servers)
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, err
 	}
 	store, err := hosts.Load(paths.Owner)
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, err
+	}
+	latest, reports := make(map[string]enrol.Latest, len(servers)), make(appliedReports, len(servers))
+	for _, server := range servers {
+		l := enrol.ReadLatest(ctx, enrol.KeyDocRead{
+			Service: service, Tenant: s.Tenant, Host: server, Read: read, Verifier: reader.verifier, Head: head, Kept: store[server].KeyDoc, Now: p.Admin.Now(),
+		})
+		latest[server] = l
+		if l.Verified {
+			reports[server] = l.Report
+		}
 	}
 	heads, bases, lines, kept := make(map[string]policy.Head, len(served)), make(baseChains, len(served)), chainLines{}, false
 	for _, server := range slices.Sorted(maps.Keys(served)) {
-		record := store[server]
-		report, doc, err := enrol.ReadApplied(ctx, enrol.KeyDocRead{
-			Service: service, Tenant: s.Tenant, Host: server, Read: read, Verifier: reader.verifier, Head: head, Kept: record.KeyDoc, Now: p.Admin.Now(),
-		})
-		if err != nil { // every refusal of ReadApplied wraps enrol.ErrNoFreshReport, so none of them aborts the publish
-			heads[server], bases[server], lines[server] = served[server].head, served[server].entries(), unconfirmedLine(server, served[server].head, err)
+		l := latest[server]
+		if l.NotFresh != nil { // every refusal of ReadLatest wraps enrol.ErrNoFreshReport, so none of them aborts the publish
+			heads[server], bases[server], lines[server] = served[server].head, served[server].entries(), unconfirmedLine(server, served[server].head, l.NotFresh)
 			continue
 		}
-		if next, took := keepInRecord(store, server, record, doc); took {
+		report := l.Report
+		if next, took := keepInRecord(store, server, store[server], l.Kept); took {
 			store[server], kept = next, true
 		}
 		base, chain, unconfirmed, err := reader.chainBase(ctx, server, served[server], report)
@@ -297,10 +321,10 @@ func (p Publisher) chainHeads(ctx context.Context, paths localstate.Paths, servi
 	}
 	if kept {
 		if err := hosts.Save(paths.Owner, store); err != nil {
-			return nil, nil, nil, nil, fmt.Errorf("the host key documents that the coordination service holds were verified, and this device could not record them: %w", err)
+			return nil, nil, nil, nil, nil, fmt.Errorf("the host key documents that the coordination service holds were verified, and this device could not record them: %w", err)
 		}
 	}
-	return heads, bases, stuck, lines, nil
+	return heads, bases, stuck, lines, reports, nil
 }
 
 type baseChains map[string][]signer.Entry
@@ -361,7 +385,7 @@ func (p Publisher) refuseLagging(head policydoc.Doc, heads map[string]policy.Hea
 // adopted from a saved change. The change that kept its documents is removed once the policy is adopted, so nothing else
 // says that they never went out.
 func (p Publisher) refuseLaggingServers(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, read coordinator.Signer, head policydoc.Doc) error {
-	heads, _, stuck, lines, err := p.chainHeads(ctx, paths, service, s, read, head, hostNames(head))
+	heads, _, stuck, lines, _, err := p.chainHeads(ctx, paths, service, s, read, head, hostNames(head))
 	if err != nil {
 		return err
 	}

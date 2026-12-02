@@ -74,9 +74,11 @@ type Facts struct {
 	HostPub string
 	Systemd bool
 	Logins  report.Reader
+	// Users lists the accounts that the name service lists, and whether it has a source that it can't list.
+	Users func(ctx context.Context) (accounts []string, unlisted bool, err error)
 	// Enrol judges what the enrol answer says of the host besides its keys, with the account that ran the verb under sudo
-	// ([Env.SudoUser]) and the SSH_CONNECTION of the owner's session, and is [NewEnrolJudge]'s in production.
-	Enrol func(ctx context.Context, sudoUser, session string) (EnrolFacts, error)
+	// ([Env.SudoUser]), and is [NewEnrolJudge]'s in production.
+	Enrol func(ctx context.Context, sudoUser string) (EnrolFacts, error)
 }
 
 // Env is everything a verb reads of the process and the host, so that a test runs a verb without being root.
@@ -117,8 +119,9 @@ type Env struct {
 	UnitDir string
 	// Exit is [os.Exit] in production. A verb that opens the state calls it when the run outlives its hard bound, so a
 	// verb without it is refused.
-	Exit      func(code int)
-	HardBound time.Duration
+	Exit       func(code int)
+	HardBound  time.Duration
+	UsersBound time.Duration
 }
 
 type verb struct {
@@ -131,7 +134,7 @@ type verb struct {
 }
 
 var verbs = map[string]verb{
-	"enroll": {"enroll [--again] [--session SSH_CONNECTION] < ANCHOR", "Enrol this server from the anchor on standard input and print its host keys, and its delegate key when it has a TPM. Run by tilism host add.", true, confined, enroll},
+	"enroll": {"enroll [--again] < ANCHOR", "Enrol this server from the anchor on standard input and print its host keys, and its delegate key when it has a TPM. Run by tilism host add.", true, confined, enroll},
 	"join": {"join --coordinator URL --pin PIN [--code-out FILE]", "Join an owner's account from this server: show a code to type in the owner's tilism app, " +
 		"and keep the account's answer once you confirm its account check. Run by hand or by the installer.", true, confined, join},
 	"status": {"status", "Print this server's newest signed applied report, or without root its liveness and version. Run by tilism or by hand.", false, confined, status},
@@ -148,7 +151,7 @@ var verbs = map[string]verb{
 		"delegate.json. Run by tilism host add.", true, confined, writeDelegateConfig},
 	"anchor-policy": {"anchor-policy < ANCHOR", "Store the policy anchor on standard input as the record that this server's policy follower starts from, and print the " +
 		"version and hash that it read back. Run by tilism host add.", true, confined, anchorPolicy},
-	"new-delegate-key": {"new-delegate-key [--session SSH_CONNECTION]", "Make this server's next delegate key in its TPM, and print it as enroll does. The keys that no delegation names " +
+	"new-delegate-key": {"new-delegate-key", "Make this server's next delegate key in its TPM, and print it as enroll does. The keys that no delegation names " +
 		"and that do not wait go in the same write, and a key that a later document stops naming goes at the end of a run. Run by tilism when it rotates the key.", true, confined, newDelegateKey},
 	"install-units": {"install-units", "Write this binary's systemd units, reload systemd, and start tlmaccess-apply's path, timer and one run. Run by install.sh.", true,
 		neverConfined, installUnits},

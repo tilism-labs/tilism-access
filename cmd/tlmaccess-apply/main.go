@@ -149,5 +149,5 @@ func facts(run *runner.Host, paths cmd.Paths) (cmd.Facts, error) {
 	if err != nil {
 		return cmd.Facts{}, err
 	}
-	return cmd.Facts{HostPub: p.Profile().HostPub, Systemd: p.Init() == platform.InitSystemd, Logins: cmd.LoginReader(p, run), Enrol: judge}, nil
+	return cmd.Facts{HostPub: p.Profile().HostPub, Systemd: p.Init() == platform.InitSystemd, Logins: cmd.LoginReader(p, run), Users: cmd.UserDatabase(run), Enrol: judge}, nil
 }

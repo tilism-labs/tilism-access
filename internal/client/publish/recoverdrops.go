@@ -189,6 +189,9 @@ func (p Publisher) newDrops(ctx context.Context, run appRecoverRun, r revocation
 	if err := addsNoKey(head, over.out.Doc); err != nil {
 		return builtDrops{}, err
 	}
+	if err := checkServerAccounts(p.Admin.Err, head, over); err != nil {
+		return builtDrops{}, err
+	}
 	keyList, err := policydoc.EncodeKeyList(policydoc.NewKeyList(over.out.Doc, policydoc.Hash(over.out.Raw)))
 	if err != nil {
 		return builtDrops{}, err

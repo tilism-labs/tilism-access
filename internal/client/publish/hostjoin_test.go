@@ -61,14 +61,17 @@ func TestJoinHostPublishesTheServerPinnedByItsCode(t *testing.T) {
 	for _, tc := range []struct {
 		name, policy, rootAccount, target string
 		root                              hostanchor.RootLogin
-		oldRecord                         bool
+		oldRecord, noInstallUser          bool
 	}{
-		{name: "a server whose sshd lets root in", root: hostanchor.RootDirect},
-		{name: "a server that this device holds an old record of under another key", root: hostanchor.RootDirect, oldRecord: true},
+		{name: "a server whose sshd lets root in", root: hostanchor.RootDirect, target: "root@" + joinAddrs[0]},
+		{name: "a server that this device holds an old record of under another key", root: hostanchor.RootDirect, oldRecord: true,
+			target: "root@" + joinAddrs[0]},
 		{name: "a server that only tilism's root account reaches, with break-glass keys", root: hostanchor.RootAccount,
 			policy: "break_glass", rootAccount: names.TilismRootAccount, target: "aarajh@" + joinAddrs[0]},
 		{name: "a server that only tilism's root account reaches, with no break-glass keys", root: hostanchor.RootAccount,
-			rootAccount: names.TilismRootAccount},
+			rootAccount: names.TilismRootAccount, target: "aarajh@" + joinAddrs[0]},
+		{name: "a server that only tilism's root account reaches, with no install user and no break-glass keys",
+			root: hostanchor.RootAccount, rootAccount: names.TilismRootAccount, noInstallUser: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -85,6 +88,9 @@ func TestJoinHostPublishesTheServerPinnedByItsCode(t *testing.T) {
 			}
 			j := a.joinOf(t)
 			j.Offer.RootLogin, j.Offer.InstallUser = tc.root, "aarajh"
+			if tc.noInstallUser {
+				j.Offer.InstallUser = ""
+			}
 			if err := a.joinHost(t, j); err != nil {
 				t.Fatalf("JoinHost: %v\n%s", err, a.out)
 			}

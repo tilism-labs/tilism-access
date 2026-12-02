@@ -133,9 +133,9 @@ func TestDecodeDeviceJoinRefusesAFieldThatBreaksItsGrammarAndTakesNoSealKey(t *t
 	})
 }
 
-func TestVerifyDeviceInviteAcceptsOnlyAnAdminsSignatureInTheDeviceNamespace(t *testing.T) {
+func TestVerifyDeviceInviteAcceptsOnlyAReadKeysSignatureInTheDeviceNamespace(t *testing.T) {
 	v := newVerifier(t)
-	admins := []ssh.PublicKey{seededSigner(t, seedAdmin).PublicKey()}
+	keys := []ssh.PublicKey{seededSigner(t, seedAdmin).PublicKey()}
 	device, agent := encode(t, exampleDeviceInvite(t)), encode(t, baseInvite(t))
 	sign := func(t *testing.T, namespace string, raw []byte) []byte {
 		sig, err := sshsig.Sign(seededSigner(t, seedAdmin), namespace, raw)
@@ -151,7 +151,7 @@ func TestVerifyDeviceInviteAcceptsOnlyAnAdminsSignatureInTheDeviceNamespace(t *t
 		want   error
 	}{
 		{"a device invite in the device namespace", func(t *testing.T) error {
-			got, err := VerifyDeviceInvite(t.Context(), v, admins, tenant, device, sign(t, NamespaceDeviceInvite, device))
+			got, err := VerifyDeviceInvite(t.Context(), v, keys, tenant, device, sign(t, NamespaceDeviceInvite, device))
 			if inv, ok := got.DeviceInvite(); err == nil && (got.Flow() != FlowDeviceInvite || !ok || inv.Label != "desktop") {
 				t.Errorf("the verified invite is %q with the label %q, and holds a device invite: %v", got.Flow(), inv.Label, ok)
 			}
@@ -161,19 +161,19 @@ func TestVerifyDeviceInviteAcceptsOnlyAnAdminsSignatureInTheDeviceNamespace(t *t
 			return err
 		}, nil},
 		{"a device invite in the agent namespace", func(t *testing.T) error {
-			_, err := VerifyDeviceInvite(t.Context(), v, admins, tenant, device, sign(t, NamespaceInvite, device))
+			_, err := VerifyDeviceInvite(t.Context(), v, keys, tenant, device, sign(t, NamespaceInvite, device))
 			return err
 		}, sshsig.ErrNamespace},
 		{"an agent invite in the device namespace", func(t *testing.T) error {
-			_, err := VerifyInvite(t.Context(), v, admins, tenant, agent, sign(t, NamespaceDeviceInvite, agent))
+			_, err := VerifyInvite(t.Context(), v, keys, tenant, agent, sign(t, NamespaceDeviceInvite, agent))
 			return err
 		}, sshsig.ErrNamespace},
 		{"a device invite for another tenant", func(t *testing.T) error {
-			_, err := VerifyDeviceInvite(t.Context(), v, admins, "1b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77", device, sign(t, NamespaceDeviceInvite, device))
+			_, err := VerifyDeviceInvite(t.Context(), v, keys, "1b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77", device, sign(t, NamespaceDeviceInvite, device))
 			return err
 		}, bundle.ErrScope},
 		{"a device invite over its cap, before the verifier is asked", func(t *testing.T) error {
-			_, err := VerifyDeviceInvite(t.Context(), refuseAll{t}, admins, tenant, make([]byte, MaxDeviceInvite+1), []byte("sig"))
+			_, err := VerifyDeviceInvite(t.Context(), refuseAll{t}, keys, tenant, make([]byte, MaxDeviceInvite+1), []byte("sig"))
 			return err
 		}, bundle.ErrLimit},
 	} {

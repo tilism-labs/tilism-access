@@ -38,7 +38,7 @@ The request is the agent's statement of what it asks and why. It is a document o
 | Field | Type | Presence | Limits | Meaning |
 |---|---|---|---|---|
 | `account` | string | required | account name grammar | The account on `host` that the certificate logs in to. |
-| `agent` | string | required | agent name grammar: an account name other than `owner` and `owner-login` (policydoc.md rule 11) | The agent that asks, which is the name of its agent object in the policy. |
+| `agent` | string | required | agent name grammar (policydoc.md rule 11) | The agent that asks, which is the name of its agent object in the policy. |
 | `ci_token` | string | optional | 1 to 256 bytes of ASCII letters, digits, `-`, `_` and `.` | The job token of the CI system that the agent runs in, for a check that the owner's approver makes against that system. Absent means the agent has none, and the field is never written empty. |
 | `command` | string | optional | policydoc.md's Command grammar, 1 to 200 bytes | The command that the certificate is forced to. Absent means the certificate forces none. |
 | `host` | string | required | policydoc.md's lower-case host name, at most 64 bytes | The server that the certificate is for. |
@@ -80,7 +80,7 @@ The ask has the fields of the request except `reason` and `ci_token`, with the s
 | Field | Type | Presence | Limits | Meaning |
 |---|---|---|---|---|
 | `account` | string | required | account name grammar | The account on `host` that the certificate logs in to. |
-| `agent` | string | required | agent name grammar: an account name other than `owner` and `owner-login` (policydoc.md rule 11) | The agent that asks. |
+| `agent` | string | required | agent name grammar (policydoc.md rule 11) | The agent that asks. |
 | `command` | string | optional | policydoc.md's Command grammar, 1 to 200 bytes | The command that the certificate is forced to. Absent means the certificate forces none. |
 | `host` | string | required | policydoc.md's lower-case host name, at most 64 bytes | The server that the certificate is for. |
 | `id` | string | required | 32 lower-case hexadecimal digits | 16 random bytes that the agent chose. A new `id` is a new certificate. |
@@ -113,7 +113,7 @@ The invite is the owner's statement that the holder of a join token may bring 1 
 
 | Field | Type | Presence | Limits | Meaning |
 |---|---|---|---|---|
-| `agent` | string | required | agent name grammar: an account name other than `owner` and `owner-login` (policydoc.md rule 11) | The name that the owner gives the agent, which the owner's publish gives its agent object. |
+| `agent` | string | required | agent name grammar (policydoc.md rule 11) | The name that the owner gives the agent, which the owner's publish gives its agent object. |
 | `commits` | array of commit entry objects | required | 1 to 16, in ascending byte order of `device`, with no `device` twice | 1 entry for each entry of the invite's seal, in the seal's order, with the commitment to that device's reveal nonce. |
 | `expires` | unsigned integer | required | an integer from `ts` + 1 to `ts` + 3,600, and at most 2^53-1 | The Unix time in seconds at which the invite stops working. |
 | `invite_id` | string | required | 32 lower-case hexadecimal digits | 16 random bytes that the owner's tool chose, which name the invite. |

@@ -68,7 +68,8 @@ FUZZTIME ?= 30s
 # exists` (seen with the containerd image store). Each service has its own tag, so the 1 build below names each once.
 # A CI VM has 3,584 MiB, and about 1 GiB of that is the guest's own, so the checks that run together must peak under
 # about 2.5 GiB. Measured on 4 CPUs with warm caches, as the containers' anonymous and tmpfs memory, the checks peak at
-# test 2,183 MiB, decode 1,819, lint 1,742 (with a cold lint cache), vuln 1,320, cross 647, and 540 or less for the rest.
+# test 2,183 MiB, decode 1,819, lint 1,742 (with a cold lint cache and GOMEMLIMIT unset; see LINT_GOMEMLIMIT), vuln 1,320,
+# cross 647, and 540 or less for the rest.
 # 3 jobs ran as fast as 2, and the other checks one after another take about 440 s, less than the test alone, so 2 jobs
 # cost no time and leave at most 1 of them beside the test. T0_TEST_GOGC=25 makes the collector keep the heap, and the
 # race detector's shadow of it, small: in 2 runs the test peaked at 1,398 and 1,472 MiB instead of 2,183, and took about
@@ -215,10 +216,16 @@ tidy: | download
 	$(RUN) sh -c 'go mod tidy -diff && go mod verify && for d in ci/lint ci/proto/buf ci/proto/plugins; do (cd $$d && go mod tidy -diff && go mod verify) || exit 1; done'
 
 ## lint: lint the module, then cmd/tilism again under the archive tag, because the default run skips archive.go, and internal/difffuzz under its tag, because the default run skips its fuzz targets
+# LINT_GOMEMLIMIT is the Go runtime's soft memory limit for golangci-lint, which halves lint's peak beside the test (see
+# t0's budget). Measured by docker stats, which counts more than t0's anonymous and tmpfs figures, a run of ./... on 4
+# CPUs with a cold lint cache peaked at 2,300 MiB with GOMEMLIMIT unset and at 1,141 MiB with 1 GiB. The limit is soft, so
+# a lint that needs more runs slower and does not fail. It is set here and not in ci/compose.yaml so that it caps lint
+# alone and not the tests.
+LINT_GOMEMLIMIT ?= 1GiB
 lint: | download
-	$(RUN) golangci-lint run ./...
-	$(RUN) env CGO_ENABLED=1 golangci-lint run --build-tags archive ./cmd/tilism/...
-	$(RUN) golangci-lint run --build-tags difffuzz ./internal/difffuzz/...
+	$(RUN) env GOMEMLIMIT=$(LINT_GOMEMLIMIT) golangci-lint run ./...
+	$(RUN) env CGO_ENABLED=1 GOMEMLIMIT=$(LINT_GOMEMLIMIT) golangci-lint run --build-tags archive ./cmd/tilism/...
+	$(RUN) env GOMEMLIMIT=$(LINT_GOMEMLIMIT) golangci-lint run --build-tags difffuzz ./internal/difffuzz/...
 
 ## test: run every package's tests, except pkg/bundle's when TEST_SKIP_UNREACHED is set and ci/bundle-needed.sh finds the diff cannot reach it
 # pkg/bundle's tests are most of this target's time, so a PR's t0 sets TEST_SKIP_UNREACHED. Pushes to main and manual runs

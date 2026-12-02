@@ -20,12 +20,8 @@ import (
 
 const (
 	// enrollCommand always passes --again, which only lets the same unapplied server be enrolled again after a crash,
-	// because enroll itself refuses anything else. --session is the owner's SSH_CONNECTION, which sudo's env_reset drops,
-	// so the login shell expands it into the script's $1 ([sessionArg]).
-	enrollCommand = applyAsRoot + `enroll --again --session "$1"` + rootEnd + sessionArg
-	// sessionArg passes the session's SSH_CONNECTION as $1 of a root script, expanded by the login shell outside the
-	// script's 1 word, so that it is 1 argument and never a part of the script's text.
-	sessionArg = ` sh "$SSH_CONNECTION"`
+	// because enroll itself refuses anything else.
+	enrollCommand = applyAsRoot + "enroll --again" + rootEnd
 	// ReceiveCommand has the host judge the push on its standard input and print its answer. It is exported for `tilism host
 	// push`, which runs it over the owner's own ssh config and not over a [Session], because the host is already pinned and
 	// enrolled.

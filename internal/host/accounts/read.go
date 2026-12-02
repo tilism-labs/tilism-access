@@ -32,6 +32,16 @@ type Record struct {
 	Created []string `bundle:"created,omitempty"`
 }
 
+// CreatedSet is Created as the set that a render reads, for every render and for the applied report's server accounts
+// alike, so that the 2 read the same accounts.
+func (r Record) CreatedSet() map[string]bool {
+	set := make(map[string]bool, len(r.Created))
+	for _, a := range r.Created {
+		set[a] = true
+	}
+	return set
+}
+
 // Account is an account that the host has, or one that its name service could not answer for (unreadable).
 type Account struct {
 	// UID is the uid as a decimal number, so that "0" is the only spelling of root's.

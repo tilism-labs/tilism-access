@@ -212,6 +212,13 @@ func reserved(slot, s string) error {
 	return nil
 }
 
+func notTilismRoot(slot, s string) error {
+	if names.RootAccountOnly(s) {
+		return refuse(ErrName, "%s %s is tilism's root account, which a document names only as the root account", slot, quote([]byte(s)))
+	}
+	return nil
+}
+
 func principal(slot, s string) error {
 	if !names.ValidPrincipal(s) {
 		return refuse(ErrName, "%s %s is not account@host, or its account is reserved", slot, quote([]byte(s)))
@@ -229,7 +236,8 @@ func notRoot(g *Grants, slot, s string) error {
 }
 
 // checkRootAccounts keeps the root and break-glass accounts reachable only by an admin or delegate certificate: a
-// routine principal, a routine bounded line or a role on them would give root to the routine CA by the back door.
+// routine principal, a routine bounded line or a role on them would give root to the routine CA by the back door. The
+// break-glass account never takes [names.RootAccountOnly]'s name.
 func checkRootAccounts(g *Grants) error {
 	ra, bg := g.RootAccount, g.BreakGlassAccount
 	switch {
@@ -259,12 +267,16 @@ func checkRootAccounts(g *Grants) error {
 			}
 		}
 	}
-	return nil
+	return notTilismRoot("break_glass_account", bg)
 }
 
 func checkAccounts(g *Grants) error {
 	for i := range g.Agents.Len() {
-		if err := accountName("agent name", g.Agents.At(i).Name); err != nil {
+		name := g.Agents.At(i).Name
+		if err := accountName("agent name", name); err != nil {
+			return err
+		}
+		if err := notTilismRoot("agent name", name); err != nil {
 			return err
 		}
 	}
@@ -349,6 +361,9 @@ func checkRoles(g *Grants) error {
 		if err := notRoot(g, "role account", r.Account); err != nil {
 			return err
 		}
+		if err := notTilismRoot("role account", r.Account); err != nil {
+			return err
+		}
 		for _, grp := range r.Groups.All() {
 			if err := accountName("role group", grp); err != nil {
 				return err
@@ -365,6 +380,9 @@ func checkRoles(g *Grants) error {
 				return err
 			}
 			if err := notRoot(g, "run-as user", u.Name); err != nil {
+				return err
+			}
+			if err := notTilismRoot("run-as user", u.Name); err != nil {
 				return err
 			}
 			for _, c := range u.Value.All() {
@@ -410,9 +428,9 @@ func (s DelegationScope) hasKind(kind string) bool {
 	return false
 }
 
-// checkScope keeps every account of a policy-kind scope out of the accounts that reach root, since a policy delegate
-// adds routine principals with a quorum of its own and no admin threshold. A cert-kind scope may name them, because only
-// the owner writes bounded lines.
+// checkScope keeps every account of a policy-kind scope out of the accounts that reach root and the name that
+// [names.RootAccountOnly] keeps for a root account, since a policy delegate adds routine principals with a quorum of its
+// own and no admin threshold. A cert-kind scope may name them, because only the owner writes bounded lines.
 func checkScope(reaching map[string]string, id string, s DelegationScope) error {
 	if s.Hosts.Len() == 0 || s.Kinds.Len() == 0 {
 		return refuse(ErrInvalid, "delegation %s: hosts and kinds are required", quote([]byte(id)))
@@ -431,7 +449,13 @@ func checkScope(reaching map[string]string, id string, s DelegationScope) error 
 		if err := accountName("delegation account", a); err != nil {
 			return err
 		}
-		if why, ok := reaching[a]; ok && s.hasKind("policy") {
+		if !s.hasKind("policy") {
+			continue
+		}
+		if err := notTilismRoot("delegation account", a); err != nil {
+			return err
+		}
+		if why, ok := reaching[a]; ok {
 			return refuse(ErrInvalid, "delegation %s signs documents, and its account %s reaches root, because %s", quote([]byte(id)), quote([]byte(a)), why)
 		}
 	}

@@ -120,29 +120,30 @@ type Prompter interface {
 	Signed(p Purpose, until time.Time)
 }
 
-// Flow is the console sign-in of 1 device, and every field but Wait and HoldWait is required. Wait is how long after
-// step 1 the device listens, [DefaultWait] when 0, and HoldWait is how long the 2nd hold waits for the owner lock,
-// [DefaultHoldWait] when 0.
+// Flow is the console sign-in of 1 device, and every field but Wait, FirstWait and HoldWait is required. Wait is how long
+// after step 1 the device listens, [DefaultWait] when 0, and FirstWait and HoldWait are how long step 1's and the 2nd hold
+// wait for the owner lock, [keys.DefaultLockWait] and [DefaultHoldWait] when 0.
 type Flow struct {
-	Hold     Holder
-	Open     Opener
-	Prompt   Prompter
-	Wait     time.Duration
-	HoldWait time.Duration
+	Hold      Holder
+	Open      Opener
+	Prompt    Prompter
+	Wait      time.Duration
+	FirstWait time.Duration
+	HoldWait  time.Duration
 }
 
 // Result is what a sign-in says at its end, whatever the end. Site is "" when the run ended before step 1 read it from the
-// verified head, and AnotherBrowser is true when a request with the state came after the token, so another browser may hold a
-// console session too.
+// verified head, and AnotherBrowser is true when a request with the state that is no repeat came after the token, so another
+// browser may hold a console session too.
 type Result struct {
 	Site           string
 	Path           string
 	AnotherBrowser bool
 }
 
-// Run signs 1 browser in to the console that the verified head names, opening path, or [DefaultPath] when path is "". An origin
-// that is not pinned is asked about before the browser opens, and it is pinned only after the browser was answered with the
-// token. When ctx ends before the token, Run returns [ErrCancelled], and after it, nil.
+// Run signs 1 browser in to the console that the verified head names, opening path, or [DefaultPath] when path is "". An origin that is not
+// pinned is asked about before the browser opens, and it is pinned only after the browser was answered with the token. When ctx ends before
+// the token, Run returns [ErrCancelled], and after it, nil.
 func (f Flow) Run(ctx context.Context, path string) (Result, error) {
 	if path == "" {
 		path = DefaultPath
@@ -184,13 +185,22 @@ func (f Flow) Run(ctx context.Context, path string) (Result, error) {
 	f.Prompt.Opened(site, until)
 	s := signIn{f: f, l: l, until: until, account: at.account,
 		p: Purpose{Site: site, Tenant: at.account.Tenant, Service: at.account.URL, Path: path, Life: readauth.Life}}
-	held, err := s.toToken(ctx)
+	signed, err := s.toToken(ctx)
 	if err != nil {
 		return res, err
 	}
 	f.Prompt.Signed(s.p, until)
-	res.AnotherBrowser, err = s.afterToken(ctx, held)
+	res.AnotherBrowser, err = s.afterToken(ctx, signed)
 	return res, err
+}
+
+// firstWait is [Flow.FirstWait], or [keys.DefaultLockWait] when that is 0, so step 1 waits out another command's hold of
+// the owner lock as every command does.
+func (f Flow) firstWait() time.Duration {
+	if f.FirstWait == 0 {
+		return keys.DefaultLockWait
+	}
+	return f.FirstWait
 }
 
 func (f Flow) holdWait() time.Duration {
@@ -207,7 +217,7 @@ type opening struct {
 
 // start is step 1's reads, under 1 hold of the owner lock that ends before Run asks anything.
 func (f Flow) start(ctx context.Context) (opening, error) {
-	h, err := f.Hold(ctx, 0)
+	h, err := f.Hold(ctx, f.firstWait())
 	if err != nil {
 		return opening{}, err
 	}
@@ -291,47 +301,69 @@ func (g signature) discard() {
 	}
 }
 
-// toToken returns, on a nil error, the hold that signed, which the caller releases.
-func (s signIn) toToken(ctx context.Context) (Held, error) {
+type signedIn struct {
+	held  Held
+	first *stateRequest
+	gave  answer
+}
+
+// toToken is step 3 up to and including the answer of step 4. A repeat of the request that it acts on is held open, given that
+// request's answer and is no second request, and ctx ends at the deadline with [ErrTimeout] as its cause.
+func (s signIn) toToken(ctx context.Context) (signedIn, error) {
 	var first *stateRequest
 	select {
 	case first = <-s.l.requests:
 	case <-ctx.Done():
-		return nil, context.Cause(ctx)
+		return signedIn{}, context.Cause(ctx)
 	}
 	if first.refused {
 		first.answerWith(ended)
-		return nil, ErrRefused
+		return signedIn{}, ErrRefused
 	}
 	actx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
 	done := make(chan signature, 1)
 	go func() { done <- s.approve(actx, first.chal) }()
-	select {
-	case g := <-done:
-		if err := endOf(ctx, g.err); err != nil {
-			g.discard()
-			first.answerWith(ended)
-			return nil, err
+	held := []*stateRequest{first}
+	answerAll := func(a answer) {
+		for _, r := range held {
+			r.answerWith(a)
 		}
-		first.answerWith(redirect(s.p.Site + "/signin/device/done#" + g.token))
-		return g.held, nil
-	case second := <-s.l.requests:
-		stop(ErrTwoBrowsers)
-		(<-done).discard()
-		second.answerWith(ended)
-		first.answerWith(ended)
-		return nil, ErrTwoBrowsers
-	case <-ctx.Done():
-		(<-done).discard()
-		first.answerWith(ended)
-		return nil, context.Cause(ctx)
+	}
+	for {
+		select {
+		case g := <-done:
+			if err := endOf(ctx, g.err); err != nil {
+				g.discard()
+				answerAll(ended)
+				return signedIn{}, err
+			}
+			gave := redirect(s.p.Site + "/signin/device/done#" + g.token)
+			answerAll(gave)
+			return signedIn{held: g.held, first: first, gave: gave}, nil
+		case next := <-s.l.requests:
+			if next.repeats(first) {
+				held = append(held, next)
+				continue
+			}
+			stop(ErrTwoBrowsers)
+			(<-done).discard()
+			next.answerWith(ended)
+			answerAll(ended)
+			return signedIn{}, ErrTwoBrowsers
+		case <-ctx.Done():
+			(<-done).discard()
+			answerAll(ended)
+			return signedIn{}, context.Cause(ctx)
+		}
 	}
 }
 
-// afterToken pins the origin under h, the hold that signed, ends h, and listens until ctx ends. Each request with the state
-// gets 400 and makes another true, and the end of ctx ends it with a nil error.
-func (s signIn) afterToken(ctx context.Context, h Held) (another bool, err error) {
+// afterToken pins the origin under the hold that signed, ends that hold, and listens until ctx ends. A repeat of the acted-on
+// request gets the same redirect, any other request with the state gets 400 and makes another true, and the end of ctx is a
+// nil error.
+func (s signIn) afterToken(ctx context.Context, in signedIn) (another bool, err error) {
+	h := in.held
 	pinned, err := h.Pinned()
 	if err == nil && pinned != s.p.Site {
 		err = h.Pin(s.p.Site)
@@ -343,6 +375,10 @@ func (s signIn) afterToken(ctx context.Context, h Held) (another bool, err error
 	for {
 		select {
 		case late := <-s.l.requests:
+			if late.repeats(in.first) {
+				late.answerWith(in.gave)
+				continue
+			}
 			late.answerWith(ended)
 			another = true
 		case <-ctx.Done():

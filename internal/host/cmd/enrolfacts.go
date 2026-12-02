@@ -5,8 +5,8 @@ package cmd
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/tilism-labs/tilism-access/internal/host/generation"
@@ -34,7 +34,7 @@ func (f EnrolFacts) in(en hostanchor.Enrolled) hostanchor.Enrolled {
 
 // NewEnrolJudge is [Facts.Enrol] for the host of p. Its account step sees the live generation's key files as apply's own,
 // so that a host that apply made tlmaccess-root on is not refused for the key file that render wrote.
-func NewEnrolJudge(p Parts) (func(ctx context.Context, sudoUser, session string) (EnrolFacts, error), error) {
+func NewEnrolJudge(p Parts) (func(ctx context.Context, sudoUser string) (EnrolFacts, error), error) {
 	gens, err := generation.New(p.StoreDir)
 	if err != nil {
 		return nil, err
@@ -44,8 +44,8 @@ func NewEnrolJudge(p Parts) (func(ctx context.Context, sudoUser, session string)
 	host := accountsEnv(p, gens)
 	db := nss.Reader{Runner: p.Run, Host: files}
 	j := enrolJudge{
-		keyLogin: func(ctx context.Context, name string, from lockout.Peer) (string, error) {
-			return sshd.KeyLoginRefusal(ctx, prof.SSHDConfig, name, name == names.TilismRootAccount, from)
+		keyLogin: func(ctx context.Context, name string) ([]string, error) {
+			return sshd.KeyLoginRefusal(ctx, prof.SSHDConfig, name, name == names.TilismRootAccount)
 		},
 		rootAccount: func(ctx context.Context, name string) error { return host.RootAccountRefusal(ctx, p.Family, name) },
 		passwd:      db.LocalPasswd,
@@ -58,7 +58,7 @@ func NewEnrolJudge(p Parts) (func(ctx context.Context, sudoUser, session string)
 }
 
 type enrolJudge struct {
-	keyLogin    func(ctx context.Context, name string, from lockout.Peer) (string, error)
+	keyLogin    func(ctx context.Context, name string) ([]string, error)
 	rootAccount func(ctx context.Context, name string) error
 	passwd      func(name string) (entry string, found bool, err error)
 	getent      func(ctx context.Context, name string) (entry string, found bool, err error)
@@ -67,13 +67,12 @@ type enrolJudge struct {
 	krlListing  func(ctx context.Context) error
 }
 
-// judge returns an error and never an answer for a question that the host cannot answer. Trusting session, which reaches
-// enroll as an argument because sudo's env_reset drops SSH_CONNECTION, is no weaker than trusting SUDO_USER, since only a
-// root caller reaches enroll.
-func (j enrolJudge) judge(ctx context.Context, sudoUser, session string) (EnrolFacts, error) {
+// judge returns an error and never an answer for a question that the host cannot answer, so that the enrol prints nothing
+// that it did not judge.
+func (j enrolJudge) judge(ctx context.Context, sudoUser string) (EnrolFacts, error) {
 	var f EnrolFacts
 	var err error
-	if f.RootLogin, f.RootLoginWhy, err = j.rootLogin(ctx, session); err != nil {
+	if f.RootLogin, f.RootLoginWhy, err = j.rootLogin(ctx); err != nil {
 		return EnrolFacts{}, fmt.Errorf("judge how root logs in here: %w", err)
 	}
 	if f.InstallUser, err = j.installUser(ctx, sudoUser); err != nil {
@@ -88,42 +87,54 @@ func (j enrolJudge) judge(ctx context.Context, sudoUser, session string) (EnrolF
 	return f, nil
 }
 
-// rootLogin is direct when sshd lets root in by key, account when tlmaccess-root passes and apply would make or adopt it,
-// and blocked otherwise. A session that is absent or does not parse never makes root direct, since a wrong direct leaves
-// the owner no way to root at all.
-func (j enrolJudge) rootLogin(ctx context.Context, session string) (hostanchor.RootLogin, string, error) {
-	from, unknown := lockout.ParseSSHConnection(session)
-	rootWhy, err := j.keyLogin(ctx, names.RootAccount, from)
+// rootLogin is direct when sshd lets root in by key, account when tlmaccess-root passes and apply would make or adopt
+// it, and blocked otherwise. sshd is judged for every connection at once, because the owner may later log in from any
+// address and a wrong direct would leave no way to root.
+func (j enrolJudge) rootLogin(ctx context.Context) (hostanchor.RootLogin, string, error) {
+	rootWhy, err := j.keyLogin(ctx, names.RootAccount)
 	switch {
 	case errors.Is(err, lockout.ErrNoAccount):
 		return hostanchor.RootBlocked, noRootAccount, nil
 	case err != nil:
 		return "", "", err
-	case rootWhy == "" && unknown != nil:
-		rootWhy = "its logins can't be judged from the owner's address, which the host was not given: " + unknown.Error()
-	case rootWhy == "":
+	case len(rootWhy) == 0:
 		return hostanchor.RootDirect, "", nil
 	}
-	why, err := j.keyLogin(ctx, names.TilismRootAccount, from)
+	why, err := j.keyLogin(ctx, names.TilismRootAccount)
 	if err != nil {
 		return "", "", err
 	}
-	if why == "" {
+	if len(why) == 0 {
 		if refused := j.rootAccount(ctx, names.TilismRootAccount); refused != nil {
-			why = "tilism can't make it its root account: " + refused.Error()
+			why = []string{"tilism can't make it its root account: " + refused.Error()}
 		}
 	}
-	if why == "" {
+	if len(why) == 0 {
 		return hostanchor.RootAccount, "", nil
 	}
-	text := fmt.Sprintf("root can't log in with a key, since %s, and %s can't, since %s", rootWhy, names.TilismRootAccount, why)
-	return hostanchor.RootBlocked, names.Plain(text, hostanchor.MaxRootLoginWhy), nil
+	return hostanchor.RootBlocked, names.Plain(blockedWhy(rootWhy, why), hostanchor.MaxRootLoginWhy), nil
 }
 
-// sessionFlag is the --session of the verbs that print an enrol answer: the owner's SSH_CONNECTION, which the owner's root
-// script passes as an argument since sudo drops the variable.
-func sessionFlag(fs *flag.FlagSet) *string {
-	return fs.String("session", "", "the SSH_CONNECTION of the owner's ssh session")
+// blockedWhy names a reason that root and tlmaccess-root share once, so that tlmaccess-root's own reasons, which the
+// owner acts on, are not cut from the end by the cap.
+func blockedWhy(rootWhy, tilismWhy []string) string {
+	shared := slices.DeleteFunc(slices.Clone(rootWhy), func(r string) bool { return !slices.Contains(tilismWhy, r) })
+	own := func(why []string) string {
+		return strings.Join(slices.DeleteFunc(slices.Clone(why), func(r string) bool { return slices.Contains(shared, r) }), "; ")
+	}
+	var parts []string
+	if len(shared) > 0 {
+		parts = append(parts, "neither root nor "+names.TilismRootAccount+" can log in with a key, since "+strings.Join(shared, "; "))
+	}
+	if r := own(rootWhy); r != "" && len(shared) > 0 {
+		parts = append(parts, "root can't, since "+r)
+	} else if r != "" {
+		parts = append(parts, "root can't log in with a key, since "+r)
+	}
+	if t := own(tilismWhy); t != "" {
+		parts = append(parts, names.TilismRootAccount+" can't, since "+t)
+	}
+	return strings.Join(parts, ", and ")
 }
 
 const noRootAccount = "the host's name service has no account named root, so neither root nor " + names.TilismRootAccount + ", whose sudo runs as root, can reach it"

@@ -24,7 +24,7 @@ func (s *syncd) pending(ctx context.Context, api hostsyncv1connect.HostSyncServi
 	if h.Gone {
 		return
 	}
-	s.retry(pendingKind, func() error { return s.listPending(ctx, api, b) })
+	s.retry(ctx, pendingKind, func() error { return s.listPending(ctx, api, b) })
 }
 
 // listPending makes 1 ListPending call for the most that a page holds and stages its new requests newest first, up to

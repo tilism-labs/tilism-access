@@ -90,6 +90,32 @@ func ReadApplied(ctx context.Context, r KeyDocRead) (hostreport.AppliedReport, *
 	return report, kept, nil
 }
 
+type Latest struct {
+	// Report is the latest report that verified under the host's key document, whatever its age, and the zero report when
+	// Verified is false.
+	Report   hostreport.AppliedReport
+	Verified bool
+	// Kept is the key-document record that [ReadReport] returned, set only when NotFresh is nil, so that a caller that
+	// saves it keeps no more than [ReadApplied] would have.
+	Kept *hosts.KeptKeyDoc
+	// NotFresh is nil when [ReadApplied] would have returned Report, and otherwise holds the refusal that it would have
+	// returned, which wraps [ErrNoFreshReport] beside the cause.
+	NotFresh error
+}
+
+// ReadLatest is [ReadReport] with the verdict of [ReadApplied] beside it, for a caller that judges a host by the latest
+// verified report whatever its age. Its failures are NotFresh and never a returned error.
+func ReadLatest(ctx context.Context, r KeyDocRead) Latest {
+	report, kept, err := ReadReport(ctx, r)
+	if err != nil {
+		return Latest{NotFresh: fmt.Errorf("%w: %w", ErrNoFreshReport, err)}
+	}
+	if err := Fresh(report, r.Now); err != nil {
+		return Latest{Report: report, Verified: true, NotFresh: fmt.Errorf("%w: %w", ErrNoFreshReport, err)}
+	}
+	return Latest{Report: report, Verified: true, Kept: kept}
+}
+
 // AppliedUnder is [ReadApplied] for a caller that already holds doc from [ReadKeyDoc], so that the report is verified
 // under the key of the document that the caller keeps and not of one that a second read returned. Every failure wraps
 // [ErrNoFreshReport] beside its cause.

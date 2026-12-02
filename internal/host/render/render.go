@@ -61,6 +61,10 @@ type Input struct {
 
 func (in Input) Strict() bool { return len(in.Static) == 0 }
 
+// Created is whether the host service created the account name, by RoutineAccounts. It is the render's 1 judgement of
+// that, so that the accounts that the applied report lists as the server's own are the ones that get no routine line.
+func (in Input) Created(name string) bool { return in.RoutineAccounts[name] }
+
 type File struct {
 	Data []byte
 	Mode fs.FileMode

@@ -26,8 +26,8 @@ const keep = 24 * time.Hour
 const maxAnswered = 20
 
 // Record is what this device keeps of owner changes between reads: waiting changes with no end yet, and the ends decided in the last day,
-// each decided once so that a later head that takes an approved change back leaves it approved. The caller holds the owner lock from the
-// load to [Record.Save].
+// each decided once so that a later head that takes an approved change back leaves it approved. The caller saves it under a second hold of
+// the owner lock only when the file still holds what it loaded, so that 2 reads never merge their ends.
 type Record struct {
 	waiting []Seen
 	ended   []Answered

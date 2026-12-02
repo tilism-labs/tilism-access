@@ -98,12 +98,19 @@ func (ad *addition) readJoinLocally() error {
 	return err
 }
 
-// checkJoined returns the target of the server's entry: install_user@ADDR at the first confirmed address for a server that
-// only tilism's root account reaches in a policy with break-glass keys, and none otherwise.
+// checkJoined returns the target of the server's entry at the first confirmed address: root@ADDR for a server that lets root
+// in, and install_user@ADDR for one that only tilism's root account reaches. Such a server with no install user that can be a
+// target's user is [ErrBreakGlassAccount] in a policy with break-glass keys, and has no target otherwise. A join with no
+// confirmed address has no target.
 func (j HostJoin) checkJoined(rootAccount string, breakGlassKeys bool) (target string, err error) {
-	if rootAccount != "" && breakGlassKeys {
-		if target, err = j.breakGlassTarget(); err != nil {
-			return "", err
+	switch {
+	case rootAccount == "" && len(j.Addrs) > 0:
+		target = "root@" + j.Addrs[0]
+	case rootAccount != "":
+		var ok bool
+		if target, ok = j.installTarget(); !ok && breakGlassKeys {
+			return "", fmt.Errorf("%w: only %s reaches root on %s, and the join has no account of yours there with an address to give your emergency keys to. Run the install with sudo from your own account on %s, so your emergency keys have an account there",
+				ErrBreakGlassAccount, names.TilismRootAccount, j.Name, j.Name)
 		}
 	}
 	if !buildAtLeast(j.Offer.Build, joinBuildFloor) {
@@ -113,15 +120,14 @@ func (j HostJoin) checkJoined(rootAccount string, breakGlassKeys bool) (target s
 	return target, nil
 }
 
-// breakGlassTarget is the offer's install user at the first confirmed address, for a server that only tilism's root account
-// reaches. A user that [hostanchor.ValidInstallUser] refuses, or anything else, is [ErrBreakGlassAccount].
-func (j HostJoin) breakGlassTarget() (string, error) {
+// installTarget is the offer's install user at the first confirmed address, the target of a server that only tilism's root
+// account reaches. It is false when the join has no such address or [hostanchor.ValidInstallUser] refuses the user.
+func (j HostJoin) installTarget() (string, bool) {
 	user := j.Offer.InstallUser
 	if !hostanchor.ValidInstallUser(user) || len(j.Addrs) == 0 {
-		return "", fmt.Errorf("%w: only %s reaches root on %s, and the join has no account of yours there with an address to give your emergency keys to. Run the install with sudo from your own account on %s, so your emergency keys have an account there",
-			ErrBreakGlassAccount, names.TilismRootAccount, j.Name, j.Name)
+		return "", false
 	}
-	return user + "@" + j.Addrs[0], nil
+	return user + "@" + j.Addrs[0], true
 }
 
 type joinReach struct{ join HostJoin }

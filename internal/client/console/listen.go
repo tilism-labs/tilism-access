@@ -46,6 +46,12 @@ func redirect(location string) answer { return answer{status: http.StatusSeeOthe
 
 func (r *stateRequest) answerWith(a answer) { r.reply <- a }
 
+// repeats reports whether r is a repeat of first, which a browser sends when it fetches 1 navigation twice: the same query
+// byte for byte. Each part of the query has 1 spelling, so the same query is the same challenge, or the same refusal.
+func (r *stateRequest) repeats(first *stateRequest) bool {
+	return r.refused == first.refused && r.chal == first.chal
+}
+
 // listener hands each request with its state to requests, in the order that they come, and answers every other request
 // with 400 itself.
 type listener struct {

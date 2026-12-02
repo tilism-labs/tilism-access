@@ -13,6 +13,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -158,10 +159,22 @@ func (f *fakeRunner) keygen(work, keyType, bits, passphrase, comment string) (re
 	return result{}, os.WriteFile(filepath.Join(work, "key.pub"), pub, 0o600)
 }
 
+var generatorInputs = []string{"keys", path.Join(hostJoinFamily, hostJoinRunFile)}
+
 func newRoot(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
 	if err := os.CopyFS(filepath.Join(root, "keys"), os.DirFS("../keys")); err != nil {
+		t.Fatal(err)
+	}
+	run, err := os.ReadFile(filepath.Join("..", hostJoinFamily, hostJoinRunFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, hostJoinFamily), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, hostJoinFamily, hostJoinRunFile), run, 0o600); err != nil { //nolint:gosec // G703: root is a test directory and the names are constants
 		t.Fatal(err)
 	}
 	return root
@@ -179,7 +192,8 @@ func tree(t *testing.T, root string) map[string]string {
 	t.Helper()
 	out := map[string]string{}
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || strings.HasPrefix(p, filepath.Join(root, "keys")) {
+		isInput := slices.ContainsFunc(generatorInputs, func(in string) bool { return strings.HasPrefix(p, filepath.Join(root, in)) })
+		if err != nil || d.IsDir() || isInput {
 			return err
 		}
 		b, err := os.ReadFile(p) //nolint:gosec // G304: a file under a test directory

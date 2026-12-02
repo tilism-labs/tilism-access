@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/tilism-labs/tilism-access/internal/client/join"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/publish"
 )
 
@@ -41,7 +40,7 @@ func TestAgentAddAndApproveRefuseBeforeTheyTouchAnything(t *testing.T) {
 				holdModeLock(t, getenv)
 			}
 			var out, errOut bytes.Buffer
-			admin := keys.New(getenv)
+			admin := busyAdmin(getenv)
 			admin.Terminal = tc.terminal
 			env := Env{Admin: admin, Stdin: strings.NewReader(""), Stdout: &out, Stderr: &errOut}
 			if code := Dispatch(t.Context(), Commands(), env, tc.args); code != tc.code || out.Len() != 0 || !strings.Contains(errOut.String(), tc.want) {

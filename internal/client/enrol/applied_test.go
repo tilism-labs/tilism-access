@@ -1,6 +1,7 @@
 package enrol
 
 import (
+	"bytes"
 	"cmp"
 	"errors"
 	"strings"
@@ -41,6 +42,11 @@ func reportBy(t *testing.T, signer ssh.Signer, host string, ts time.Time) *commo
 
 func appliedOf(t *testing.T, head ssh.Signer, kept *hosts.KeptKeyDoc, keyDoc, report *commonv1.Signed, down bool) (hostreport.AppliedReport, *hosts.KeptKeyDoc, error) {
 	t.Helper()
+	return ReadApplied(t.Context(), servedRead(t, head, kept, keyDoc, report, down))
+}
+
+func servedRead(t *testing.T, head ssh.Signer, kept *hosts.KeptKeyDoc, keyDoc, report *commonv1.Signed, down bool) KeyDocRead {
+	t.Helper()
 	f, s := startFake(t, nil)
 	f.down.Store(down)
 	if keyDoc != nil {
@@ -49,7 +55,45 @@ func appliedOf(t *testing.T, head ssh.Signer, kept *hosts.KeptKeyDoc, keyDoc, re
 	if report != nil {
 		f.report.Store(&ownerv1.GetHostReportResponse{Report: report, ReceivedAt: uint64(now.Unix())}) //nolint:gosec // G115: now is positive
 	}
-	return ReadApplied(t.Context(), KeyDocRead{Service: s, Tenant: tenant, Host: host, Read: token, Verifier: realVerifier(t), Head: headOf(head), Kept: kept, Now: now})
+	return KeyDocRead{Service: s, Tenant: tenant, Host: host, Read: token, Verifier: realVerifier(t), Head: headOf(head), Kept: kept, Now: now}
+}
+
+func TestReadLatestReturnsOnlyAReportThatVerifiesAndSaysWhetherItIsFresh(t *testing.T) {
+	admin, reportKey := signerOf(t, 1), signerOf(t, 9)
+	keyDoc, keyDocSig := signedBy(t, admin, tenant, host, base+100)
+	served := &commonv1.Signed{Payload: keyDoc, Sig: keyDocSig}
+	unvouched, unvouchedSig := signedBy(t, signerOf(t, 2), tenant, host, base+100)
+	for _, tc := range []struct {
+		name   string
+		keyDoc *commonv1.Signed
+		report func(t *testing.T) *commonv1.Signed
+		cause  error
+	}{
+		{name: "a report signed by another key than the key document's", keyDoc: served, cause: sshsig.ErrUntrustedKey,
+			report: func(t *testing.T) *commonv1.Signed { return reportBy(t, signerOf(t, 10), host, now) }},
+		{name: "a key document that no admin key of the head signed", keyDoc: &commonv1.Signed{Payload: unvouched, Sig: unvouchedSig}, cause: ErrKeyDocUnverified,
+			report: func(t *testing.T) *commonv1.Signed { return reportBy(t, reportKey, host, now) }},
+		{name: "a report whose bytes are not the ones that were signed", keyDoc: served,
+			report: func(t *testing.T) *commonv1.Signed {
+				r := reportBy(t, reportKey, host, now)
+				r.Payload = bytes.Replace(r.Payload, []byte("0123456789abcdef"), []byte("0123456789abcdee"), 1)
+				return r
+			}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := ReadLatest(t.Context(), servedRead(t, admin, nil, tc.keyDoc, tc.report(t), false))
+			if got.Verified || got.Report.Host != "" || got.Kept != nil || !errors.Is(got.NotFresh, ErrNoFreshReport) || (tc.cause != nil && !errors.Is(got.NotFresh, tc.cause)) {
+				t.Fatalf("ReadLatest = %+v, want an unverified report with no record and a NotFresh beside ErrNoFreshReport (and %v)", got, tc.cause)
+			}
+		})
+	}
+
+	t.Run("a report that verifies and is 1 s older than the bound", func(t *testing.T) {
+		got := ReadLatest(t.Context(), servedRead(t, admin, nil, served, reportBy(t, reportKey, host, now.Add(-MaxReportAge-time.Second)), false))
+		if !got.Verified || got.Report.Host != host || got.Kept != nil || !errors.Is(got.NotFresh, ErrNoFreshReport) || !errors.Is(got.NotFresh, ErrStale) {
+			t.Fatalf("ReadLatest = %+v, want the report, Verified, no record, and a NotFresh for ErrNoFreshReport and ErrStale", got)
+		}
+	})
 }
 
 func TestReadAppliedRefusesWhatIsNotAFreshVerifiedReport(t *testing.T) {

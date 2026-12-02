@@ -156,7 +156,7 @@ func (s *syncd) loop(ctx context.Context, w *watch) {
 		}
 		if err != nil {
 			wait := failures.failed(time.Now(), s.t)
-			s.Log.Warn("round failed", "err", logText(err), "retry_in", wait)
+			s.Log.Log(ctx, s.failureLevel(err), "round failed", "err", logText(err), "retry_in", wait)
 			if !sleep(ctx, wait) {
 				return
 			}

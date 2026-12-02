@@ -43,7 +43,6 @@ const maxHostPub = 16 << 10
 func enroll(ctx context.Context, e Env, args []string) error {
 	fs := flag.NewFlagSet("enroll", flag.ContinueOnError)
 	again := fs.Bool("again", false, "replace the enrolment that this server has")
-	session := sessionFlag(fs)
 	if err := flags(fs, args); err != nil {
 		return err
 	}
@@ -67,7 +66,7 @@ func enroll(ctx context.Context, e Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	judged, err := facts.Enrol(ctx, e.SudoUser, *session)
+	judged, err := facts.Enrol(ctx, e.SudoUser)
 	if err != nil {
 		return err
 	}

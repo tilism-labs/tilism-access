@@ -1,5 +1,5 @@
-// Package sshdconf reads the lines of an sshd_config and the files its Include lines name, the way sshd does. Whatever
-// it does not understand is an error, since a config that cannot be read is not known to be harmless.
+// Package sshdconf reads the lines of an sshd_config and the files its Include lines name, the way sshd does. Whatever it
+// does not understand is an error, since a config that cannot be read is not known to be harmless.
 package sshdconf
 
 import (
@@ -15,6 +15,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/host/regfile"
 	"github.com/tilism-labs/tilism-access/internal/host/render"
 	"github.com/tilism-labs/tilism-access/internal/host/rootowned"
+	"github.com/tilism-labs/tilism-access/internal/names"
 )
 
 const (
@@ -221,6 +222,17 @@ type Site struct {
 	Line int
 }
 
+const maxPath = 256
+
+// String is the site as "FILE line N", and FILE for a site with no line, with the path in printable text of at most
+// maxPath bytes (names.Plain), since it reaches a log and the owner's words.
+func (s Site) String() string {
+	if s.Line == 0 {
+		return names.Plain(s.File, maxPath)
+	}
+	return fmt.Sprintf("%s line %d", names.Plain(s.File, maxPath), s.Line)
+}
+
 // First is the first line outside a Match block that sets keyword (lowercase), in the order sshd reads Main and its
 // includes, before DropIn; sshd keeps the first value it reads, so that line wins over tilism's drop-in. found is false
 // when the drop-in comes first or no line sets the keyword.
@@ -263,6 +275,97 @@ func (r Reader) first(file, keyword string, depth int, budget *int) (site Site, 
 		}
 	}
 	return Site{}, false, nil
+}
+
+// Conditional is a line that a Match block sets whose criteria name more than the caller's `sshd -T -C` judges, so that
+// sshd applies it to some logins only.
+type Conditional struct {
+	Keyword, Args string
+	Site          Site
+}
+
+// Unreadable is a file or a line of sshd's configuration that [Reader.Conditionals] could not read: the Include line that
+// names the file, or the line itself, and Site{File: Main} for a Main that it could not read.
+type Unreadable struct {
+	Site Site
+	Err  error
+}
+
+// Conditionals are the lines of Main and its includes set by a Match block whose criteria name anything but All and judged,
+// in sshd's order, and what could not be read. An Include inside such a block makes its files' lines conditional, and an
+// Include of the drop-in there is itself a Conditional, since the drop-in's settings then hold for some logins only.
+func (r Reader) Conditionals(judged ...string) ([]Conditional, []Unreadable) {
+	s := scan{r: r, judged: judged, budget: MaxFiles}
+	s.file(r.Main, Site{File: r.Main}, 0, false)
+	return s.set, s.unread
+}
+
+type scan struct {
+	r      Reader
+	judged []string
+	budget int
+	set    []Conditional
+	unread []Unreadable
+}
+
+// file reads file, which the line at from names, where outer is whether that line sits in a block that depends on the
+// connection. A Match line ends the block before it, and the including file goes on in its own block, as sshd reads it.
+func (s *scan) file(file string, from Site, depth int, outer bool) {
+	lines, err := s.r.Read(file, depth, &s.budget)
+	if err != nil {
+		s.unread = append(s.unread, Unreadable{Site: from, Err: err})
+		return
+	}
+	conditional := outer
+	for i, line := range lines {
+		at := Site{File: file, Line: i + 1}
+		switch k, args, err := Directive(line); {
+		case err != nil:
+			s.unread = append(s.unread, Unreadable{Site: at, Err: err})
+		case k == "match":
+			conditional = outer || !s.judges(args)
+		case k == "include":
+			s.include(args, at, depth, conditional)
+		case k != "" && conditional:
+			s.set = append(s.set, Conditional{Keyword: k, Args: args, Site: at})
+		}
+	}
+}
+
+func (s *scan) include(args string, at Site, depth int, conditional bool) {
+	files, _, err := s.r.Include(args, &s.budget)
+	if err != nil {
+		s.unread = append(s.unread, Unreadable{Site: at, Err: err})
+		return
+	}
+	for _, f := range files {
+		switch {
+		case f == s.r.DropIn && conditional:
+			s.set = append(s.set, Conditional{Keyword: "include", Site: at})
+		case f != s.r.DropIn:
+			s.file(f, at, depth+1, conditional)
+		}
+	}
+}
+
+// judges is whether every criterion of a Match line is All or 1 of s.judged with a pattern. A line with no criteria, a
+// criterion with no pattern, and criteria it does not read, such as ones with a quote or an equals sign, are not, since
+// what cannot be read is not known to be harmless.
+func (s *scan) judges(criteria string) bool {
+	words := strings.Fields(criteria)
+	if len(words) == 0 || strings.ContainsAny(criteria, `"'=`) {
+		return false
+	}
+	for i := 0; i < len(words); i++ {
+		switch w := strings.ToLower(words[i]); {
+		case w == "all":
+		case slices.Contains(s.judged, w) && i+1 < len(words):
+			i++
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // Directive splits a line of sshd_config into its lowercase keyword and the rest. A blank line and a comment have no

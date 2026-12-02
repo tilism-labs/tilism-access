@@ -28,6 +28,11 @@ func loadCases(t *testing.T, file string) []vectorCase {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return decodeCases(t, file, raw)
+}
+
+func decodeCases(t *testing.T, file string, raw []byte) []vectorCase {
+	t.Helper()
 	var f struct {
 		Cases []vectorCase `json:"cases"`
 	}
@@ -166,47 +171,6 @@ func TestSuiteFunctionsMatchTheDraftsCases(t *testing.T) {
 				t.Fatalf("no check for the draft's function %q", c.Function)
 			}
 			checkOutputs(t, c, got)
-		})
-	}
-}
-
-func TestFullRunMatchesTheProfilesVector(t *testing.T) {
-	for _, c := range loadCases(t, "profile-full-run.json") {
-		t.Run(c.ID, func(t *testing.T) {
-			if got := c.in(t, "CI"); !bytes.Equal(ci, got) {
-				t.Fatalf("the package's CI is %x, want the profile's %x", ci, got)
-			}
-			prs, sid, adA, adB := c.in(t, "PRS"), c.in(t, "sid"), c.in(t, "ADa"), c.in(t, "ADb")
-			server, device := Bound{PRS: prs, SID: sid, AD: adA}, Bound{PRS: prs, SID: sid, AD: adB}
-			i, ya, err := start(server, bytes.NewReader(c.in(t, "ya")))
-			if err != nil {
-				t.Fatal(err)
-			}
-			r, yb, tb, err := respond(device, ya, adA, bytes.NewReader(c.in(t, "yb")))
-			if err != nil {
-				t.Fatal(err)
-			}
-			ta, err := i.Finish(yb, adB, tb)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := r.Confirm(ta); err != nil {
-				t.Fatal(err)
-			}
-
-			g, err := calculateGenerator(prs, ci, sid)
-			if err != nil {
-				t.Fatal(err)
-			}
-			k := scalarMultVfy(scalarOf(t, c.in(t, "ya")), yb)
-			if kb := scalarMultVfy(scalarOf(t, c.in(t, "yb")), ya); !bytes.Equal(k, kb) {
-				t.Fatalf("the server's K %x is not the device's %x", k, kb)
-			}
-			sessionKey := isk(sid, k, transcriptIR(ya, adA, yb, adB))
-			checkOutputs(t, c, map[string][]byte{
-				"g": g.Bytes(), "Ya": ya, "Yb": yb, "K": k, "ISK": sessionKey, "mac_key": macKey(sid, sessionKey),
-				"Ta": ta, "Tb": tb,
-			})
 		})
 	}
 }

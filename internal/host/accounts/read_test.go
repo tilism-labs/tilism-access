@@ -284,6 +284,8 @@ func TestMatchWayInFindsABlockThatSshdTCannotJudgeForOneConnectionAndReadsInclud
 		{"a block in an included file", conf("Include sshd_config.d/*.conf\n", "etc/ssh/sshd_config.d/50.conf", addr), true, false},
 		{"a block that ends with its included file", conf("Include /etc/ssh/sshd_config.d/*.conf\nAuthorizedKeysFile .ssh/authorized_keys\n", "etc/ssh/sshd_config.d/50.conf", "Match Address 192.0.2.0/24\n X11Forwarding no\n"), false, false},
 		{"an include inside a block", conf("Match Address 192.0.2.0/24\n Include sshd_config.d/*.conf\n", "etc/ssh/sshd_config.d/50.conf", "AuthorizedKeysFile /srv/keys/%u\n"), true, false},
+		{"a block on the user in a file that a block on an address includes, which holds only where both match",
+			conf("Match Address 192.0.2.0/24\n Include sshd_config.d/*.conf\n", "etc/ssh/sshd_config.d/50.conf", "Match User bob\n AuthorizedKeysFile /srv/keys/%u\n"), true, false},
 		{"a class that glob negates with an exclamation mark", conf("Include sshd_config.d/[!.]*.conf\n", "etc/ssh/sshd_config.d/50.conf", addr), true, false},
 		{"a file that includes itself", conf("Include sshd_config\n"), false, true},
 		{"no configuration", fstest.MapFS{}, false, true},

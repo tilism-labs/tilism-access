@@ -14,6 +14,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/host/apply"
 	"github.com/tilism-labs/tilism-access/internal/host/generation"
 	"github.com/tilism-labs/tilism-access/internal/host/loginprobe"
+	"github.com/tilism-labs/tilism-access/internal/host/nss"
 	"github.com/tilism-labs/tilism-access/internal/host/platform"
 	"github.com/tilism-labs/tilism-access/internal/host/regfile"
 	"github.com/tilism-labs/tilism-access/internal/host/render"
@@ -79,6 +80,12 @@ func NewPipeline(p Parts, store *state.Store, v sigdoc.Verifier) (*apply.Pipelin
 // ([Facts.Logins]) both read, so that 1 source decides whether a line proves a login.
 func LoginReader(plat platform.Platform, run *runner.Host) report.Reader {
 	return report.Reader{Log: plat.LoginLog(), Run: run}
+}
+
+// UserDatabase lists the host's user database as the C library resolves it through the name service, which is what
+// tilism's accounts and root-reach scans must see.
+func UserDatabase(run *runner.Host) func(ctx context.Context) ([]string, bool, error) {
+	return nss.Reader{Runner: run, Host: regfile.FS("/")}.Accounts
 }
 
 func queryLiveKRL(ctx context.Context, gens *generation.Store, run *runner.Host, stateDir string, keys [][]byte) (_ []bool, err error) {

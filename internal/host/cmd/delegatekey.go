@@ -47,10 +47,10 @@ func (h *host) delegateKey(ctx context.Context) (key ssh.PublicKey, issuer strin
 
 var errRolledBackRotation = errors.New("this server is rolled back, so it makes no delegate key until enroll runs again")
 
-// newDelegateKey writes the key set once, before it answers, so that the answer never names a key that was not written. Each refusal leaves the set as it was.
+// newDelegateKey writes the key set once, before it answers, so that the answer never names a key that was not written.
+// Each refusal leaves the set as it was.
 func newDelegateKey(ctx context.Context, e Env, args []string) error {
 	fs := flag.NewFlagSet("new-delegate-key", flag.ContinueOnError)
-	session := sessionFlag(fs)
 	if err := flags(fs, args); err != nil {
 		return err
 	}
@@ -81,7 +81,7 @@ func newDelegateKey(ctx context.Context, e Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	judged, err := facts.Enrol(ctx, e.SudoUser, *session)
+	judged, err := facts.Enrol(ctx, e.SudoUser)
 	if err != nil {
 		return err
 	}

@@ -146,23 +146,55 @@ func TestTheHoldBeforeTheTouchWaitsForAnotherCommandsLockForItsBound(t *testing.
 	}
 }
 
-func TestTheHoldOfStepOneDoesNotWaitForAnotherCommandsLock(t *testing.T) {
-	admin := ownerState(t)
-	other, err := admin.HoldState()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = other.Release() }()
-	f, flow := lockedFlow(admin, patience)
-	start := time.Now()
-	if _, err := flow.Run(t.Context(), ""); !errors.Is(err, localstate.ErrBusy) {
-		t.Errorf("Run = %v, want %v", err, localstate.ErrBusy)
-	}
-	if took := time.Since(start); took > patience/2 {
-		t.Errorf("Run took %v to meet a held lock at step 1, want no wait", took)
-	}
-	if len(f.urls) != 0 {
-		t.Error("the browser was opened")
+func TestTheHoldOfStepOneWaitsForAnotherCommandsLockForItsBound(t *testing.T) {
+	const firstWait = 400 * time.Millisecond
+	for _, tt := range []struct {
+		name    string
+		letGoAt time.Duration
+		wantErr error
+	}{
+		{name: "a lock let go within the bound", letGoAt: firstWait / 4},
+		{name: "a lock held past the bound", wantErr: localstate.ErrBusy},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			admin := ownerState(t)
+			other, err := admin.HoldState()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tt.letGoAt > 0 {
+				time.AfterFunc(tt.letGoAt, func() { _ = other.Release() })
+			} else {
+				defer func() { _ = other.Release() }()
+			}
+			f, flow := lockedFlow(admin, patience)
+			flow.FirstWait = firstWait
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			done := make(chan error, 1)
+			start := time.Now()
+			go func() {
+				_, err := flow.Run(ctx, "")
+				done <- err
+			}()
+			select {
+			case <-f.urls:
+				if tt.wantErr != nil {
+					t.Fatal("the browser was opened while another command held the lock")
+				}
+				cancel()
+				if err := <-done; !errors.Is(err, ErrCancelled) {
+					t.Errorf("Run = %v after the cancel, want %v", err, ErrCancelled)
+				}
+			case err := <-done:
+				if !errors.Is(err, tt.wantErr) || tt.wantErr == nil {
+					t.Fatalf("Run = %v before it opened the browser, want %v", err, tt.wantErr)
+				}
+				if took := time.Since(start); took < firstWait || took > patience/2 {
+					t.Errorf("Run met a held lock at step 1 after %v, want after its bound of %v", took, firstWait)
+				}
+			}
+		})
 	}
 }
 
@@ -190,7 +222,7 @@ func lockedFlow(admin keys.Admin, holdWait time.Duration) (*fakes, Flow) {
 	flow := f.flow(waitLong)
 	flow.HoldWait = holdWait
 	flow.Hold = func(ctx context.Context, wait time.Duration) (Held, error) {
-		locks, err := Owner{Admin: admin}.holdState(ctx, wait)
+		locks, err := admin.HoldStateWithin(ctx, wait)
 		if err != nil {
 			return nil, err
 		}

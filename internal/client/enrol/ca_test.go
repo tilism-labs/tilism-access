@@ -3,6 +3,7 @@ package enrol
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 
@@ -23,7 +25,9 @@ import (
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 )
 
-const caInstallMarker = "tlmaccess-ca --install"
+// caInstallMarker is in the command that installs the CA and in no other, --installed's included, so it holds the quote that
+// closes the command.
+const caInstallMarker = "tlmaccess-ca --install" + rootEnd
 
 func caSpecFor(adminKey string) CASpec {
 	return CASpec{CoordinatorURL: "https://coordinator.example.test", CoordinatorPin: coordinatorPin, Tenant: "123e4567-e89b-42d3-a456-426614174000",
@@ -188,6 +192,55 @@ func TestUninstallCAIsNilOnlyForAnExitOfZero(t *testing.T) {
 			}
 			if seen := r.host.Seen(); len(seen) != 1 || seen[0].Command != caUninstallCommand || len(seen[0].Stdin) != 0 {
 				t.Errorf("the host saw %+v, want the 1 command %q with no stdin", seen, caUninstallCommand)
+			}
+		})
+	}
+}
+
+func TestCAInstalledIsFalseOnlyForAnExitOfThree(t *testing.T) {
+	if caNotInstalled != cahost.ExitNotInstalled {
+		t.Fatalf("caNotInstalled is %d, and tlmaccess-ca --installed exits %d for no CA", caNotInstalled, cahost.ExitNotInstalled)
+	}
+	tests := []struct {
+		name      string
+		reply     enroltest.Reply
+		hang      bool
+		installed bool
+		want      string
+	}{
+		{name: "exit 0 is a CA", reply: enroltest.Reply{}, installed: true},
+		{name: "exit 3 is no CA", reply: enroltest.Reply{Status: 3}},
+		{name: "an error on the host", reply: enroltest.Reply{Status: 1, Stderr: "the server says so\n"}, want: `did not finish`},
+		{name: "no tlmaccess-ca on the server", reply: enroltest.Reply{Status: 127}, want: "did not finish"},
+		{name: "a run that the deadline ends", hang: true, want: "did not answer"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := newRig(t, false)
+			r.host.Script(caInstalledCommand, tt.reply)
+			ctx := t.Context()
+			if tt.hang {
+				release := make(chan struct{})
+				t.Cleanup(func() { close(release) })
+				r.host.OnCommand(func(string) { <-release })
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, 200*time.Millisecond)
+				defer cancel()
+			}
+			s, err := OpenSession(r.probeConfig(), testTarget, r.host.HostKey.PublicKey())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = s.Close() }()
+			installed, err := CAInstalled(ctx, s, "web1")
+			switch {
+			case tt.want == "" && (err != nil || installed != tt.installed):
+				t.Fatalf("CAInstalled = %v, %v, want %v and no error", installed, err, tt.installed)
+			case tt.want != "" && (err == nil || installed || !strings.Contains(err.Error(), tt.want) || errors.Is(err, ErrCARefused)):
+				t.Fatalf("CAInstalled = %v, %v, want false and an error saying %q that is no refusal of the server", installed, err, tt.want)
+			}
+			if seen := r.host.Seen(); len(seen) != 1 || seen[0].Command != caInstalledCommand || len(seen[0].Stdin) != 0 {
+				t.Errorf("the host saw %+v, want the 1 command %q with no stdin", seen, caInstalledCommand)
 			}
 		})
 	}

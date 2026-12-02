@@ -73,10 +73,14 @@ func onlyCADiffers(head, doc policydoc.Doc) error {
 }
 
 // caMoveOf is the move that a saved pair makes, which `tilism publish` sends with no second approval: nil when saved holds
-// the head's own routine CA, and otherwise the CA, relay key and host that saved names, provided that is all it changes
-// ([onlyCADiffers]). A pair that drops the CA or names an unreadable key is refused.
+// the head's own routine CA or holds it without the CA host of a server that saved takes out, and otherwise the CA, relay key
+// and host that saved names, provided that is all it changes ([onlyCADiffers]). A pair that drops the CA or names an
+// unreadable key is refused.
 func caMoveOf(head, saved policydoc.Doc) (*CAMove, error) {
-	if saved.RoutineCA == head.RoutineCA && saved.RoutineCAOperator == head.RoutineCAOperator && saved.CAHost == head.CAHost {
+	sameCA := saved.RoutineCA == head.RoutineCA && saved.RoutineCAOperator == head.RoutineCAOperator
+	// A removal of the CA's server drops the CA host with the server ([dropRemovedCAHost]), which is no move.
+	removal := saved.CAHost == (policydoc.CAHost{}) && removedCAHost(head, saved) != ""
+	if sameCA && (saved.CAHost == head.CAHost || removal) {
 		return nil, nil //nolint:nilnil // no move is the answer, which is no failure
 	}
 	if err := onlyCADiffers(head, saved); err != nil {

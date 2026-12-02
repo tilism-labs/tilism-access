@@ -12,6 +12,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 )
 
@@ -144,6 +145,20 @@ func TestAVendorRunGrantOfARoleInARootGroupParses(t *testing.T) {
 	}
 }
 
+func TestACertOnlyScopeMayNameTilismRootAccount(t *testing.T) {
+	d := baseDoc()
+	delegationWith(func(x *Delegation) {
+		x.Scope.Kinds, x.Scope.Accounts = NewList("cert"), NewList(names.TilismRootAccount)
+	})(&d)
+	raw, err := Encode(&d)
+	if err != nil {
+		t.Fatalf("Encode: %v", err)
+	}
+	if _, err := ParseDraft(raw); err != nil {
+		t.Fatalf("ParseDraft: %v", err)
+	}
+}
+
 func TestParseDraftRefusesWhatTheFormatForbids(t *testing.T) {
 	tooLong := strings.Repeat("a", 201)
 	for _, row := range []struct {
@@ -251,6 +266,8 @@ func TestParseDraftRefusesWhatTheFormatForbids(t *testing.T) {
 		{"a root account and a target user that is root", with(func(d *Doc) { s2OwnedBy(d, "root") }), ErrInvalid, "root or its root account"},
 		{"a root account and a target user that is a reserved name", with(func(d *Doc) { s2OwnedBy(d, "operator") }), ErrName, "reserved"},
 		{"a root account and a target user that is the root account", with(func(d *Doc) { s2OwnedBy(d, "admin") }), ErrInvalid, "root or its root account"},
+		{"a root account and a target user that is tlmaccess-root, which this host does not have as its root account", with(func(d *Doc) { s2OwnedBy(d, names.TilismRootAccount) }),
+			ErrName, "tilism's root account"},
 		{"a root account that is not a name", with(hostWith(func(h *Host) { h.RootAccount = "Admin" })), ErrName, "root_account"},
 		{"a host role that replaces no global role", with(hostWith(func(h *Host) {
 			h.Roles = ents(Entry[Role]{Name: "ops", Value: Role{Account: "ops"}})
@@ -276,9 +293,12 @@ func TestParseDraftRefusesWhatTheFormatForbids(t *testing.T) {
 		{"a run-as user that is root", with(roleWith(func(r *Role) {
 			r.SudoAs = ents(Entry[List[string]]{Name: "root", Value: NewList("/usr/bin/id")})
 		})), ErrName, "run-as user"},
+		{"a role whose account is tlmaccess-root, which no host has as its root account", with(roleWith(func(r *Role) { r.Account = names.TilismRootAccount })),
+			ErrName, "account"},
 
 		{"an agent called owner", with(func(d *Doc) { d.Agents = put(d.Agents, "owner", Agent{Key: keyN(20)}) }), ErrName, "agent name"},
 		{"an agent called owner-login", with(func(d *Doc) { d.Agents = put(d.Agents, "owner-login", Agent{Key: keyN(20)}) }), ErrName, "agent name"},
+		{"an agent called tlmaccess-root", with(func(d *Doc) { d.Agents = put(d.Agents, names.TilismRootAccount, Agent{Key: keyN(20)}) }), ErrName, "agent name"},
 		{"an agent from a prefix that is not one", with(func(d *Doc) { d.Agents = put(d.Agents, "agent-n", Agent{Key: keyN(11), From: "192.0.2.5/33"}) }),
 			ErrName, "from"},
 		{"an agent from a prefix in upper case", with(func(d *Doc) { d.Agents = put(d.Agents, "agent-n", Agent{Key: keyN(11), From: "2001:DB8::/32"}) }),
@@ -316,6 +336,7 @@ func TestParseDraftRefusesWhatTheFormatForbids(t *testing.T) {
 		{"a routine grant to a role that is not declared", with(addGrant(Grant{Who: "agent-m", As: "ops", On: "*"})), ErrInvalid, "no role"},
 
 		{"a delegation called routine", with(func(d *Doc) { d.Delegations = put(d.Delegations, "routine", Delegation{}) }), ErrName, "delegation ID"},
+		{"a delegation called tlmaccess-root", with(func(d *Doc) { d.Delegations = put(d.Delegations, names.TilismRootAccount, Delegation{}) }), ErrName, "delegation ID"},
 		{"a quorum of 0", with(delegationWith(func(x *Delegation) { x.Quorum = 0 })), ErrInvalid, "quorum"},
 		{"a quorum over the delegate's keys", with(delegationWith(func(x *Delegation) { x.Quorum = 3 })), ErrInvalid, "quorum"},
 		{"a delegation without an expiry", with(delegationWith(func(x *Delegation) { x.Expires = 0 })), ErrInvalid, "expires"},
@@ -323,6 +344,9 @@ func TestParseDraftRefusesWhatTheFormatForbids(t *testing.T) {
 		{"a scope kind that does not exist", with(delegationWith(func(x *Delegation) { x.Scope.Kinds = NewList("cert", "admin") })), ErrInvalid, "unknown kind"},
 		{"a scope host that the document does not have", with(delegationWith(func(x *Delegation) { x.Scope.Hosts = NewList("s9") })), ErrInvalid, "no host"},
 		{"a scope account that is not a name", with(delegationWith(func(x *Delegation) { x.Scope.Accounts = NewList("A") })), ErrName, "account"},
+		{"a scope account that is tlmaccess-root, in a delegation that signs documents", with(delegationWith(func(x *Delegation) {
+			x.Scope.Kinds, x.Scope.Accounts = NewList("cert", "policy"), NewList(names.TilismRootAccount)
+		})), ErrName, "account"},
 		{"a scope agent that is not declared", with(delegationWith(func(x *Delegation) { x.Scope.Agents = NewList("agent-x") })), ErrInvalid, "no agent"},
 		{"a scope command that is not printable", with(delegationWith(func(x *Delegation) { x.Scope.Commands = NewList("\x7f") })), ErrName, "command"},
 		{"a scope lifetime under a minute", with(delegationWith(func(x *Delegation) { x.Scope.MaxTTL = 30 })), ErrInvalid, "max_ttl_s"},

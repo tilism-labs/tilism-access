@@ -94,7 +94,8 @@ type coordinatorFake struct {
 	anyChange   atomic.Bool
 	downLog     atomic.Bool
 
-	raw atomic.Pointer[rawAnswer]
+	raw    atomic.Pointer[rawAnswer]
+	onCall atomic.Pointer[func()]
 
 	mu        sync.Mutex
 	policy    *commonv1.Entry
@@ -381,6 +382,9 @@ func newWorldAt(t *testing.T, threshold uint64) *world {
 		if r.Header.Get(readauth.Header) == "" && r.Header.Get(readauth.CallHeader) == "" {
 			http.Error(w, "no token", http.StatusUnauthorized)
 			return
+		}
+		if hook := co.onCall.Load(); hook != nil {
+			(*hook)()
 		}
 		if raw := co.raw.Load(); raw != nil {
 			w.Header().Set("Content-Type", "application/json")

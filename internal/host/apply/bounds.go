@@ -13,9 +13,9 @@ const (
 	// is the lowest of the run's bounds: the host's hard bound, the unit's start timeout and sync's mark for a dead run
 	// all sit above it.
 	RunBudget = 5 * time.Minute
-	// scanBound bounds 1 root-reach scan, getent, id, sudo and getfacl together. They read local files, so a scan that
-	// takes longer is stuck, and every render and revert of a run waits on it.
-	scanBound = 60 * time.Second
+	// ScanBound bounds 1 root-reach scan, getent, id, sudo and getfacl together, and the applied report's read of the user
+	// database. A read that takes longer is stuck, and every render and revert of a run waits on it under the state lock.
+	ScanBound = 60 * time.Second
 	// readmitDeferBound is how long a readmission that the budget cuts may hold later grants documents off; past it a
 	// document goes on, as it does over one that fails. Otherwise a flood of candidates would hold a document off for as
 	// many runs as the flood has batches.

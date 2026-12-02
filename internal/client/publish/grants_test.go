@@ -146,6 +146,12 @@ func (w *world) reissueHeld(t *testing.T, by ssh.Signer, edit func(*bundle.Grant
 	if _, err := w.publisher().PublishWithHashes(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	w.serveReissued(t, by, edit)
+	w.writePolicy(t, serversChanged)
+}
+
+func (w *world) serveReissued(t *testing.T, by ssh.Signer, edit func(*bundle.Grants)) {
+	t.Helper()
 	held := w.co.heldObject("web1")
 	draft, err := bundle.ParseDraft(bundle.KindGrants, held)
 	if err != nil {
@@ -165,7 +171,6 @@ func (w *world) reissueHeld(t *testing.T, by ssh.Signer, edit func(*bundle.Grant
 		t.Fatal(err)
 	}
 	w.co.replaceHeld(t, "web1", &commonv1.Entry{Object: raw, Sigs: [][]byte{sig}})
-	w.writePolicy(t, serversChanged)
 }
 
 func (f *coordinatorFake) replaceHeld(t *testing.T, server string, entry *commonv1.Entry) {

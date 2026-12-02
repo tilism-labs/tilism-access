@@ -123,7 +123,7 @@ func (p *Pipeline) signRequests(ctx context.Context, requests []verify.Signed, j
 		p.signFault(err)
 		return j, 0
 	}
-	// The scan may take up to scanBound, so the budget is read again before the TPM's first call.
+	// The scan may take up to ScanBound, so the budget is read again before the TPM's first call.
 	if len(verified) == 0 || !p.budgetLeft(len(verified)) {
 		return j, 0
 	}
@@ -215,7 +215,7 @@ func (p *Pipeline) rootReach(ctx context.Context, applied bundle.Parsed, request
 		return rootreach.Result{}, err
 	}
 	slices.Sort(accounts)
-	scanCtx, cancel := context.WithTimeout(ctx, cmp.Or(p.scanTimeout, scanBound))
+	scanCtx, cancel := context.WithTimeout(ctx, cmp.Or(p.scanTimeout, ScanBound))
 	defer cancel()
 	reach, err := p.cfg.RootReach.Scan(scanCtx, slices.Compact(accounts), roleSudo(g))
 	if err != nil {

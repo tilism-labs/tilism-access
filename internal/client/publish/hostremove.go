@@ -50,8 +50,8 @@ type removal struct {
 
 // RemoveHost is `tilism host remove NAME`: it has the host roll back over the owner's session, and only once the host answers
 // rolled_back does it publish the policy without the host and drop the host's record. A failed rollback publishes nothing and
-// changes nothing on this device, and with Force the rollback is skipped. The first refusal is returned, and each comes before
-// any ssh.
+// changes nothing on this device, and with Force the rollback is skipped. The first refusal is returned, and each but the CA
+// host check comes before any ssh.
 func (p Publisher) RemoveHost(ctx context.Context, r HostRemove) error {
 	if err := checkLife(p.Life); err != nil {
 		return err
@@ -75,14 +75,14 @@ func (p Publisher) RemoveHost(ctx context.Context, r HostRemove) error {
 		}
 		// A busy lock at the record drop is exit 3, as after a publish, and not 75. The earlier run published, so the removal
 		// is half done, and 75 promises that nothing is pending.
-		return p.finishRemoval(ctx, r, rm.record, true)
+		return p.finishRemoval(ctx, r, rm, true)
 	case !rm.listed:
 		say(p.Admin.Out, "%s is not in the policy, and nothing was changed.\n", r.Name)
 		return nil
 	}
 	rolledBack := rm.held && rm.record.RolledBack
 	r.Force = r.Force && !rolledBack
-	if err := p.checkRemovable(paths, r, rm); err != nil {
+	if err := p.checkRemovable(ctx, paths, r, rm, rolledBack); err != nil {
 		return err
 	}
 	switch {
@@ -98,7 +98,7 @@ func (p Publisher) RemoveHost(ctx context.Context, r HostRemove) error {
 	if err := p.publishRemoval(ctx, paths, r); err != nil {
 		return err
 	}
-	return p.finishRemoval(ctx, r, rm.record, false)
+	return p.finishRemoval(ctx, r, rm, false)
 }
 
 func (p Publisher) readRemoval(ctx context.Context, paths localstate.Paths, name string) (removal, error) {
@@ -124,10 +124,8 @@ func (p Publisher) readRemoval(ctx context.Context, paths localstate.Paths, name
 	return rm, nil
 }
 
-func (p Publisher) checkRemovable(paths localstate.Paths, r HostRemove, rm removal) error {
-	if rm.head.CAHost.Name == r.Name {
-		return fmt.Errorf("%s runs your routine CA, and rolling its sshd back leaves the CA running there. Run tilism ca uninstall %s first, and nothing was changed", r.Name, r.Name)
-	}
+// checkRemovable's rolledBack is that the host's record is marked rolled back, and r.Force is already false then.
+func (p Publisher) checkRemovable(ctx context.Context, paths localstate.Paths, r HostRemove, rm removal, rolledBack bool) error {
 	if err := checkNoPending(paths, r); err != nil {
 		return err
 	}
@@ -139,6 +137,37 @@ func (p Publisher) checkRemovable(paths localstate.Paths, r HostRemove, rm remov
 	if !r.Force && !rm.held {
 		return fmt.Errorf("this device holds no pin for %s, so it can't reach it safely, and nothing was changed. Run tilism host add %s on this device, or %s", r.Name, r.Name, HostRemove{Name: r.Name, Force: true}.Command())
 	}
+	if rm.head.CAHost.Name != r.Name || rolledBack {
+		return nil
+	}
+	return p.checkCAGone(ctx, r)
+}
+
+// checkCAGone returns nil only when the host that the head names as its CA host answers [enrol.CAInstalled] that no CA is
+// there. A CA that runs, and a run that fails or does not answer, are refusals, Force included, so that no removal leaves a CA
+// running on a server that tilism no longer manages.
+func (p Publisher) checkCAGone(ctx context.Context, r HostRemove) error {
+	owner, err := p.ownerConfigOfStoredHead(ctx)
+	if err != nil {
+		return err
+	}
+	session, err := owner.Open(r.Environ, r.Name)
+	var installed bool
+	if err == nil {
+		installed, err = enrol.CAInstalled(ctx, session, r.Name)
+		err = closeSession(session, err)
+	}
+	switch {
+	case errors.Is(err, enrol.ErrNoOwnerBlock):
+		// No block fails every rerun the same way until what the wrapped refusal names changes, so the line leads with
+		// the step that works in every case.
+		return fmt.Errorf("your policy names %s as your routine CA's server, and whether the CA still runs there could not be read, so nothing was changed: %w. Run tilism ca host on another server first, which moves the CA off %s, and then run %s", r.Name, err, r.Name, r.Command())
+	case err != nil:
+		return fmt.Errorf("your policy names %s as your routine CA's server, and whether the CA still runs there could not be read, so nothing was changed: %w. Run %s again once %s answers, or tilism ca host on another server first, which moves the CA off %s", r.Name, err, r.Command(), r.Name, r.Name)
+	case installed:
+		return fmt.Errorf("%s runs your routine CA, and rolling its sshd back leaves the CA running there. Run tilism ca uninstall %s first, and nothing was changed", r.Name, r.Name)
+	}
+	say(p.Admin.Out, "%s answered that it runs no routine CA, so it can be removed.\n", r.Name)
 	return nil
 }
 
@@ -183,11 +212,11 @@ func (p Publisher) rollBack(ctx context.Context, r HostRemove) error {
 	return fmt.Errorf("%s was not rolled back, so nothing was published and nothing was changed on this device: %w. %s", r.Name, err, advice)
 }
 
-// markRolledBack sets [hosts.Host.RolledBack] under the owner lock and waits for another command's lock for [markWait], because a
-// run that gives up leaves a host that no run can log in to again. A lock that outlasts the wait and a locked read key are a
-// [LookError], because the rollback is done and exit 75 would say that nothing was.
+// markRolledBack sets [hosts.Host.RolledBack] under the owner lock and waits for another command's lock, because a run that gives up
+// leaves a host that no run can log in to again. A lock that outlasts the wait and a locked read key are a [LookError], because the
+// rollback is done and exit 75 would say that nothing was.
 func (p Publisher) markRolledBack(ctx context.Context, r HostRemove) error {
-	err := p.waitLockedState(ctx, func(paths localstate.Paths, _ *keys.State) error {
+	err := p.Admin.LockedState(func(paths localstate.Paths, _ *keys.State) error {
 		store, err := hosts.Load(paths.Owner)
 		if err != nil {
 			return err
@@ -209,31 +238,6 @@ func (p Publisher) markRolledBack(ctx context.Context, r HostRemove) error {
 		return look
 	}
 	return fmt.Errorf("%s, and this device could not record that, so nothing was published. Run %s: %w", lead, force, err)
-}
-
-const (
-	// markWait is how long [Publisher.markRolledBack] waits for another command's lock, which a login or a publish holds for
-	// the time of its own network calls.
-	markWait = 3 * time.Second
-	markPoll = 50 * time.Millisecond
-)
-
-// waitLockedState is [keys.Admin.LockedState] that tries again every [markPoll] while another command holds a lock, until
-// [markWait] has passed or ctx ends, and then returns the busy error. Any other error ends the wait at once.
-func (p Publisher) waitLockedState(ctx context.Context, fn func(localstate.Paths, *keys.State) error) error {
-	ctx, cancel := context.WithTimeout(ctx, markWait)
-	defer cancel()
-	for {
-		err := p.Admin.LockedState(fn)
-		if !errors.Is(err, localstate.ErrBusy) {
-			return err
-		}
-		select {
-		case <-ctx.Done():
-			return err
-		case <-time.After(markPoll):
-		}
-	}
 }
 
 func (p Publisher) publishRemoval(ctx context.Context, paths localstate.Paths, r HostRemove) error {
@@ -275,7 +279,8 @@ func lookAfter(err error, lead, step, rerun string) *LookError {
 
 // finishRemoval drops the host's record once the head lacks it. A resumed run saw no rollback and no forced publish, so it
 // says how the host stands only by [hosts.Host.RolledBack].
-func (p Publisher) finishRemoval(ctx context.Context, r HostRemove, record hosts.Host, resumed bool) error {
+func (p Publisher) finishRemoval(ctx context.Context, r HostRemove, rm removal, resumed bool) error {
+	record := rm.record
 	version, dropped, err := p.dropRecordOnceOut(ctx, r.Name)
 	switch {
 	case err != nil:
@@ -300,6 +305,13 @@ func (p Publisher) finishRemoval(ctx context.Context, r HostRemove, record hosts
 		say(p.Admin.Out, "Its last host certificate lapses at %s.\n", end.UTC().Format(time.RFC3339))
 	}
 	say(p.Admin.Out, "Adding %s again needs the re-enrol of #339 (v0.2). Run tilism login to rewrite your ssh config without %s.\n", r.Name, r.Name)
+	switch {
+	case rm.head.CAHost.Name == r.Name:
+		say(p.Admin.Out, "Your policy no longer names %s as your routine CA's server, so no routine certificate is signed until tilism ca host on another server moves the CA there.\n", r.Name)
+	case resumed && rm.head.RoutineCA != "" && rm.head.CAHost == (policydoc.CAHost{}):
+		// A resumed run reads the head after the removal, which may already lack the CA host that this host was.
+		say(p.Admin.Out, "Your policy names no server for your routine CA, so no routine certificate is signed until tilism ca host on another server moves the CA there.\n")
+	}
 	return nil
 }
 

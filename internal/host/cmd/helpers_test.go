@@ -107,9 +107,13 @@ type rig struct {
 	notSelf, noBus                  bool
 	probe                           func() (netdenial.State, error)
 	loginLog                        platform.LoginLog
+	users                           []string
+	usersErr                        error
+	usersHang                       bool
+	usersBound                      time.Duration
 	judged                          EnrolFacts
 	judgedErr                       error
-	judgedFor, sessionFor, sudoUser string
+	judgedFor, sudoUser             string
 	join                            JoinEnv
 	clock                           func() time.Time
 }
@@ -238,7 +242,7 @@ func (r *rig) env(stdin string) Env {
 		exit = nil
 	}
 	return Env{
-		Exit: exit, HardBound: r.hardBound,
+		Exit: exit, HardBound: r.hardBound, UsersBound: r.usersBound,
 		Stdin: strings.NewReader(stdin), Stdout: &r.out, Stderr: &r.errOut, Root: r.root, SudoUser: r.sudoUser, Paths: r.paths,
 		Layout: func() (spool.Layout, error) {
 			return spool.Layout{RootUID: os.Getuid(), SyncUID: os.Getuid(), SyncGID: os.Getgid()}, nil
@@ -273,8 +277,15 @@ func (r *rig) clockOrNow() func() time.Time {
 
 func (r *rig) facts() Facts {
 	return Facts{HostPub: r.hostPub, Systemd: r.systemd, Logins: report.Reader{Log: r.loginLog, Run: faultingRunner{r.fake, r}},
-		Enrol: func(_ context.Context, sudoUser, session string) (EnrolFacts, error) {
-			r.judgedFor, r.sessionFor = sudoUser, session
+		Users: func(ctx context.Context) ([]string, bool, error) {
+			if r.usersHang {
+				<-ctx.Done()
+				return nil, false, errors.New("getent passwd: signal: killed")
+			}
+			return r.users, false, r.usersErr
+		},
+		Enrol: func(_ context.Context, sudoUser string) (EnrolFacts, error) {
+			r.judgedFor = sudoUser
 			return r.judged, r.judgedErr
 		}}
 }

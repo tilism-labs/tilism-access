@@ -2,14 +2,18 @@ package approve
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/tilism-labs/tilism-access/internal/client/hosts"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/ownerchange"
@@ -132,6 +136,67 @@ func TestPendingAnswersTheOwnerChangesThatLeftTheListing(t *testing.T) {
 			t.Errorf("read %d: waiting holds %d and answered =\n%s\nafter %d reads of the activity log, want none and\n%s\nafter 2",
 				read+3, waiting, strings.Join(got, "\n"), reads(), strings.Join(want, "\n"))
 		}
+	}
+}
+
+func TestPendingWhoseSaveIsDroppedPrintsOnlyTheEndsThatWereSaved(t *testing.T) {
+	tests := []struct {
+		name    string
+		between func(w *world) error
+		says    string
+	}{
+		{"another command that moved the stored state", func(w *world) error {
+			h, err := w.admin.HoldStateWithin(context.Background(), 0)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = h.Release() }()
+			return hosts.Save(w.paths.Owner, hosts.Hosts{})
+		}, ""},
+		{"another command that holds the owner lock", func(w *world) error {
+			lock, err := localstate.LockMode(w.paths)
+			if err == nil {
+				w.t.Cleanup(func() { _ = lock.Release() })
+			}
+			return err
+		}, "This pending did not keep the head that it followed and the owner changes that it decided, because another tilism command holds the owner lock. The next tilism pending keeps what it read.\n"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld(t)
+			w.co.mu.Lock()
+			w.co.changes = []*ownerv1.OwnerChange{ownerChangeOf(giveID, ownerv1.OwnerChangeAction_OWNER_CHANGE_ACTION_ACCESS_GIVE)}
+			w.co.mu.Unlock()
+			w.pending(true)
+			w.co.mu.Lock()
+			w.co.changes = nil
+			w.co.activity = []*ownerv1.ActivityEvent{{At: epochTS - 30, Kind: ownerv1.ActivityKind_ACTIVITY_KIND_OWNER_CHANGE_DENIED, Actor: "console", Subject: giveID}}
+			w.co.mu.Unlock()
+			var once sync.Once
+			hook := func() {
+				once.Do(func() {
+					if err := tc.between(w); err != nil {
+						t.Error(err)
+					}
+				})
+			}
+			w.co.onCall.Store(&hook)
+			var stderr bytes.Buffer
+			w.admin.Err, w.admin.LockWait = &stderr, 50*time.Millisecond
+			var doc struct {
+				Waiting  []json.RawMessage `json:"waiting"`
+				Answered []json.RawMessage `json:"answered"`
+			}
+			if err := json.Unmarshal([]byte(w.pending(true)), &doc); err != nil {
+				t.Fatalf("pending --json is not 1 JSON document: %v", err)
+			}
+			if len(doc.Waiting) != 0 || len(doc.Answered) != 0 {
+				t.Errorf("waiting = %s and answered = %s, want both empty", doc.Waiting, doc.Answered)
+			}
+			if stderr.String() != tc.says {
+				t.Errorf("stderr = %q, want %q", stderr.String(), tc.says)
+			}
+		})
 	}
 }
 

@@ -183,6 +183,9 @@ func (m *Removal) build(ctx context.Context, c appChoice, dropCarry bool) (remov
 	if err := addsNoKey(head, next); err != nil {
 		return removalBuilt{}, err
 	}
+	if err := checkServerAccounts(p.Admin.Err, head, over); err != nil {
+		return removalBuilt{}, err
+	}
 	keyList, err := policydoc.EncodeKeyList(policydoc.NewKeyList(next, policydoc.Hash(over.out.Raw)))
 	if err != nil {
 		return removalBuilt{}, err

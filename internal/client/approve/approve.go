@@ -108,7 +108,11 @@ func (a Approver) follow(ctx context.Context, paths localstate.Paths, s *keys.St
 }
 
 func (a Approver) followHead(ctx context.Context, paths localstate.Paths, s *keys.State, sess session) (policydoc.Parsed, sigdoc.Verifier, error) {
-	return publish.Publisher{Admin: a.Admin, Verifier: a.Verifier}.FollowHead(ctx, paths, sess.service, s, sess.read)
+	return a.publisher().FollowHead(ctx, paths, sess.service, s, sess.read)
+}
+
+func (a Approver) publisher() publish.Publisher {
+	return publish.Publisher{Admin: a.Admin, Verifier: a.Verifier}
 }
 
 // ParseID reads a request ID as the owner types it, `r-` and 32 lower-case hex digits, and returns the digits. A change's ID

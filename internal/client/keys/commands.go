@@ -282,7 +282,7 @@ func (a Admin) locked(ensure bool, fn func(p localstate.Paths, s *State) error) 
 
 // lockedWith is [Admin.locked] with the locks of the retired state directory retired last, when it is not "".
 func (a Admin) lockedWith(ensure bool, retired string, fn func(p localstate.Paths, s *State, retired *localstate.RetiredLock) error) error {
-	h, err := a.holdLocks()
+	h, err := a.holdLocks(context.Background(), a.lockWait())
 	if err != nil {
 		return err
 	}
@@ -318,10 +318,17 @@ type HeldState struct {
 }
 
 // HoldState takes the mode lock and then the owner lock and reads the state, holding the locks across calls. Another
-// command's lock is [localstate.ErrBusy]. The caller releases the locks with [HeldState.Release], and an error releases them
-// here.
+// command's lock that outlasts [Admin.LockWait] is [localstate.ErrBusy]. The caller releases the locks with
+// [HeldState.Release], and an error releases them here.
 func (a Admin) HoldState() (*HeldState, error) {
-	h, err := a.holdLocks()
+	return a.HoldStateWithin(context.Background(), a.lockWait())
+}
+
+// HoldStateWithin is [Admin.HoldState] that waits for another command's lock for wait, or until ctx ends, in place of
+// [Admin.LockWait]. A wait of 0 tries once. A lock that is held for all of the wait is [localstate.ErrBusy], and the end of ctx
+// is returned as its cause.
+func (a Admin) HoldStateWithin(ctx context.Context, wait time.Duration) (*HeldState, error) {
+	h, err := a.holdLocks(ctx, wait)
 	if err != nil {
 		return nil, err
 	}
@@ -334,12 +341,43 @@ func (a Admin) HoldState() (*HeldState, error) {
 	return h, nil
 }
 
-// holdLocks takes the mode lock and then the owner lock, and releases the first when the second fails.
-func (a Admin) holdLocks() (*HeldState, error) {
+const (
+	// DefaultLockWait is how long a command waits for another command's lock before it ends at [localstate.ErrBusy]. It is
+	// short so that a command stuck on a service that doesn't answer ends the wait at the busy error that the apps already
+	// retry on.
+	DefaultLockWait = 5 * time.Second
+	lockPoll        = 50 * time.Millisecond
+)
+
+func (a Admin) lockWait() time.Duration {
+	if a.LockWait == 0 {
+		return DefaultLockWait
+	}
+	return a.LockWait
+}
+
+// holdLocks tries both locks together again every [lockPoll] for at most wait, so the mode lock is never held while the owner lock is waited for; a lock held all of the wait is [localstate.ErrBusy]. A
+// command that holds the locks must not take them again, or it would wait on itself until the bound ran out.
+func (a Admin) holdLocks(ctx context.Context, wait time.Duration) (*HeldState, error) {
 	p, err := a.paths()
 	if err != nil {
 		return nil, err
 	}
+	if wait <= 0 {
+		return takeLocks(p)
+	}
+	waiting, stop := context.WithTimeoutCause(ctx, wait, localstate.ErrBusy)
+	defer stop()
+	h, err := localstate.RetryBusy(waiting, lockPoll, "the owner lock", func() (*HeldState, error) { return takeLocks(p) })
+	if errors.Is(err, localstate.ErrBusy) {
+		return nil, localstate.ErrBusy
+	}
+	return h, err
+}
+
+// takeLocks takes the mode lock and then the owner lock, each without waiting, and releases the first when the second
+// fails.
+func takeLocks(p localstate.Paths) (*HeldState, error) {
 	ml, err := localstate.LockMode(p)
 	if err != nil {
 		return nil, err

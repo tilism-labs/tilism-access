@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"unicode"
 
@@ -59,37 +58,12 @@ func hostUser(s string) bool {
 	return s != "" && s[0] != '-' && !strings.ContainsAny(s, " \t\r\n\x00,")
 }
 
-// sshdConn is the `-C` argument of sshd -T: a user on the loopback address, or a user from a session with its client and
-// server addresses, each address in its one spelling with no zone. No other connection field is taken.
+// sshdConn is the `-C` argument of sshd -T: a user on the loopback address. No check judges a session of its own, so no
+// other connection is taken.
 func sshdConn(s string) bool {
 	u, ok := strings.CutPrefix(s, "user=")
-	if user, loopback := strings.CutSuffix(u, ",host=localhost,addr=127.0.0.1"); ok && loopback {
-		return hostUser(user)
-	}
-	f := strings.Split(u, ",")
-	if !ok || len(f) != 5 || !hostUser(f[0]) {
-		return false
-	}
-	host, _ := strings.CutPrefix(f[1], "host=")
-	addr, isAddr := strings.CutPrefix(f[2], "addr=")
-	laddr, isLaddr := strings.CutPrefix(f[3], "laddr=")
-	lport, isLport := strings.CutPrefix(f[4], "lport=")
-	_, validPort := Port(lport)
-	return isAddr && isLaddr && isLport && host == addr && oneSpelling(addr) && oneSpelling(laddr) && validPort
-}
-
-func oneSpelling(s string) bool {
-	a, err := netip.ParseAddr(s)
-	return err == nil && a.Zone() == "" && a.String() == s
-}
-
-// Port is s as a port from 1 to 65535, in its decimal spelling with no sign or leading zero, and false for anything else.
-func Port(s string) (uint16, bool) {
-	n, err := strconv.ParseUint(s, 10, 16)
-	if err != nil || n == 0 || strconv.FormatUint(n, 10) != s {
-		return 0, false
-	}
-	return uint16(n), true
+	user, loopback := strings.CutSuffix(u, ",host=localhost,addr=127.0.0.1")
+	return ok && loopback && hostUser(user)
 }
 
 // exact permits the argument lists given. Each is words separated by spaces, and a word is a named kind (@acct) or a

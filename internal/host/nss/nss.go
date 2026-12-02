@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -31,6 +32,14 @@ const compatBlanks = " \t\n\v\f\r"
 // localSources are the nsswitch.conf sources that a local file answers. "compat" is not one, because of its NIS "+"
 // lines, which localCompat judges.
 var localSources = []string{"files", "systemd"}
+
+// unlistedSource is the local source whose accounts resolve by name but need not all be listed: systemd's userdb may
+// refuse to enumerate, so `getent passwd` can lack accounts that a lookup finds.
+const unlistedSource = "systemd"
+
+// machinedUserDB is the varlink socket of systemd-machined's userdb service, which refuses an enumeration of users that
+// persist with their machines. A systemd source is unlisted only while this socket is there.
+const machinedUserDB = "run/systemd/userdb/io.systemd.Machine"
 
 type Runner interface {
 	Output(runner.Cmd) ([]byte, error)
@@ -128,6 +137,34 @@ func (r Reader) UIDs(ctx context.Context) (map[string]int, error) {
 		}
 	}
 	return uids, nil
+}
+
+// Accounts are the names of the accounts that UIDs lists, in ascending order, and unlisted true when a source of passwd may
+// hold accounts that getent does not list. That is systemd while machined's userdb service is there, and a source that is not
+// local, which gives no names.
+func (r Reader) Accounts(ctx context.Context) (accounts []string, unlisted bool, err error) {
+	switch err := r.Local("passwd"); {
+	case errors.Is(err, ErrRead):
+		return nil, true, nil
+	case err != nil:
+		return nil, false, err
+	}
+	conf, err := r.nsswitch()
+	if err != nil {
+		return nil, false, err
+	}
+	uids, err := r.UIDs(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	return slices.Sorted(maps.Keys(uids)), slices.Contains(sources(conf, "passwd"), unlistedSource) && r.machined(), nil
+}
+
+// machined is whether systemd-machined's userdb service may answer for passwd here: its socket is there, or a stat of it
+// failed with anything but not-found.
+func (r Reader) machined() bool {
+	_, err := fs.Stat(r.Host, machinedUserDB)
+	return !errors.Is(err, fs.ErrNotExist)
 }
 
 // ParsePasswd is the uid and the home directory of the passwd entry of name. An entry that is not 7 fields of that
@@ -267,17 +304,14 @@ func GroupGID(entry string) (string, error) {
 // Local is nil when every source that the host's nsswitch.conf names for db is local. A host with no nsswitch.conf or
 // no line for db is local, and a "compat" line is local only when localCompat says so.
 func (r Reader) Local(db string) error {
-	text, err := fs.ReadFile(r.Host, nsswitchConf)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
+	conf, err := r.nsswitch()
 	if err != nil {
 		return err
 	}
-	for _, s := range sources(string(text), db) {
+	for _, s := range sources(conf, db) {
 		switch {
 		case s == "compat":
-			if err := r.localCompat(string(text), db); err != nil {
+			if err := r.localCompat(conf, db); err != nil {
 				return err
 			}
 		case !slices.Contains(localSources, s):
@@ -285,6 +319,15 @@ func (r Reader) Local(db string) error {
 		}
 	}
 	return nil
+}
+
+// nsswitch is the text of the host's nsswitch.conf, and empty for a host that has none.
+func (r Reader) nsswitch() (string, error) {
+	text, err := fs.ReadFile(r.Host, nsswitchConf)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	return string(text), err
 }
 
 // localCompat is nil when db's "compat" source reads local files alone. A "-" line is never local, a "+" line is local

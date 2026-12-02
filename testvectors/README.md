@@ -10,9 +10,9 @@ cover the signed documents, the `signer` family, which covers the requests that 
 covers the software recovery key file, the `pairing` family, which holds the worked examples of `spec/pairing.md`, and
 the `push` family, which holds the framing and envelope checks of `spec/push.md`, the `auditlog` family, which holds the
 rows, the chain and the signed heads of `spec/auditlog.md`, and the `hostcert` family, which holds the bytes of a bundle
-before and after a signing helper adds its `host_cert` (`spec/signer.md`, "`sign-host-certs`", step 8). `hostjoin/`
-holds only the draft's vectors for the PAKE of `spec/hostjoin.md` and 1 full run of its profile so far, as 2 data files
-that no runner of this package reads. User certificates, KRLs and `authorized_keys` lines join with the first code that
+before and after a signing helper adds its `host_cert` (`spec/signer.md`, "`sign-host-certs`", step 8), and the `hostjoin`
+family, which holds the full run and the refusals of the PAKE of `spec/hostjoin.md`, its code reader and its account check,
+beside the draft's own vectors for that PAKE. User certificates, KRLs and `authorized_keys` lines join with the first code that
 reads or renders them.
 
 ## Layout
@@ -38,9 +38,10 @@ reads or renders them.
 - `signer/manifest.json` is canonical JSON with 1 entry per case, and "The signer family" below gives its fields.
 - `pairing/manifest.json` is canonical JSON that is written by hand, as `strings/escapes.json` is, and `make vectors`
   does not touch it. "The pairing family" below gives its fields.
-- `hostjoin/cpace-draft21-ristretto255.json` is canonical JSON of the draft's own vectors for the PAKE of
-  `spec/hostjoin.md`, and `hostjoin/profile-full-run.json` is canonical JSON of 1 full run of that file's profile. Neither
-  is a family of this loader. "The hostjoin data files" below gives their fields.
+- `hostjoin/manifest.json` is canonical JSON with 1 entry per case, and the changed values of each case are in
+  `hostjoin/<id>/`. Every PAKE case names `hostjoin/profile-full-run.json`, canonical JSON of 1 full run of the profile of
+  `spec/hostjoin.md`, and `hostjoin/cpace-draft21-ristretto255.json` is canonical JSON of the draft's own vectors for that
+  profile's PAKE, which no case names. "The hostjoin family" below gives their fields.
 - `push/manifest.json` is canonical JSON with 1 entry per case, and the push of each is a file in `push/push/`. "The push
   family" below gives its fields.
 - `hostcert/manifest.json` is canonical JSON with 1 entry per case, and the files of each case are in `hostcert/<id>/`.
@@ -214,17 +215,75 @@ confirmation), and the 12 inputs of "Typed input". The row that needs a seal sta
 This package checks the shape of the manifest only. The Go computations are `pkg/agentdoc`'s corpus test, and the Rust
 ones are the decoder's runner in `decode/`.
 
-## The hostjoin data files
+## The hostjoin family
 
-`hostjoin/cpace-draft21-ristretto255.json` holds the test vectors of the cipher suite CPACE-RISTR255-SHA512 that
-draft-irtf-cfrg-cpace-21 publishes, which is the PAKE of `spec/hostjoin.md`, "The PAKE profile". They are the draft's
-cases and not ours. `hostjoin/profile-full-run.json` holds 1 full run of the profile's own inputs, which is ours. The
-other cases of the profile's inputs (a wrong code, swapped ADa or ADb, a role swap, a reflected Y, the identity K, the
-reader of 12 characters and the account check) join as the `hostjoin` family's `manifest.json` in a later change, and
-the PAKE's cases among them are computed as the full run is, by the spec's own implementation and apart from the
-library that the build uses, because the build is reviewed against them. This loader neither embeds nor reads either
-file, and no runner of this package reads them. The PAKE's own tests read them from the tree, so that any library that
-implements the profile is held to the draft and to the profile.
+A PAKE case of `hostjoin` is the full run of `spec/hostjoin.md`'s profile, or that run with 1 value changed and the
+verdict of the side that checks it. The cases of the code reader and of the account check are below the PAKE's. The full run is the data file `hostjoin/profile-full-run.json` below, which the spec's
+own implementation computed apart from the build's, because the build is reviewed against it. A refusal holds no value
+that the build computed: each changed value is a constant of the generator or a stated edit of the run's own bytes, and
+the generator writes the family from the run on every run of `make vectors`, so a rerun repeats it byte for byte. The
+family is single-message: a case is 1 side's check of its peer's message, and the rules that need a side's store or
+clock stay with that side's tests.
+
+An entry has `id`, `source`, which is `authored`, `want`, `reason` on a refusal that hostjoin.md names, and `files`. In a
+PAKE case `files` maps `run` to `profile-full-run.json`, and maps the name of each value that the case changes, as the
+run file names it among its inputs and outputs, to a file in `hostjoin/<id>/` that holds the value's bytes: `ADa.json`
+and `ADb.json` for the offer and the answer, and `<name>.bin` for the rest. Every value that a case does not change is
+the run's.
+
+The id is `<side>-<want>-<what>`, and the first word of a PAKE case's id is its side. The side `run` is the full run itself, which changes nothing and which both sides
+accept, and its outputs hold each side's messages. A case of the side `server` is the server's check of message 2: it
+starts with PRS, `sid`, ADa and `ya`, and checks Yb, ADb and Tb. A case of the side `device` is the owner's device's
+check of message 1 and Ta: it answers Ya and ADa with PRS, `sid`, ADb and `yb`, and checks Ta once it has answered. A
+side's case is a refusal, and `reason` is hostjoin.md's name for it, `Point` or `Confirm`.
+
+- `run-accept-full-run` is the run unchanged.
+- `server-refuse-wrong-code` changes the server's PRS to the secret of `4F7K-29QD-M3XQ`, the examples' code with its last
+  character 1 step on in the alphabet, so the device's Tb does not verify: `Confirm`.
+- `device-refuse-swapped-ada` exchanges `host_pub` and `report_pub` in the offer that the device answers, so the server's
+  Ta does not verify: `Confirm`.
+- `server-refuse-swapped-adb` changes the tenant of the answer and of its anchor to
+  `00000000-0000-4000-8000-00000000000b`, so the device's Tb does not verify: `Confirm`.
+- `device-refuse-role-swap` returns the device's own Tb to it as Ta, which does not verify, because the tags carry no
+  role label and their inputs hold the roles apart: `Confirm`.
+- `server-refuse-reflected-y` returns the server's own Ya to it as Yb: `Point`.
+- `device-refuse-identity-y` gives the device the identity's encoding, 32 zero bytes, as Ya, so K is the identity:
+  `Point`.
+
+The id of a case of the code reader starts with `reader`, and the id of a case of the account check starts with `check`.
+Each has 1 file, in `hostjoin/<id>/`, which is JSON on 1 line and which `files` names by that first word: `reader` is
+`<id>/reader.json` and `check` is `<id>/check.json`. Their values are the worked examples of `spec/hostjoin.md` and the
+generator holds them as constants, so that the family holds no byte that the build computed.
+
+- `reader.json` has `typed`, the list of spellings that the owner types, each as the bytes of the line, and on an accept
+  `code`, which has `handle`, `secret` and `prs`, the PRS as 10 lower-case hexadecimal digits. Every spelling reads as that
+  code. A refusal has `reason` `Typo` and each of its spellings is a typo.
+  - `reader-accept-3-spellings` has `4F7K-29QD-M3XP`, `4f7k-29qd-m3xp` and `4F7K29QDM3XP`, which read as the handle
+    `4F7K` and the secret `29QDM3XP`.
+  - `reader-refuse-1-of-2-hyphens` has `4F7K-29QDM3XP`, whose 1 hyphen step 4 of `spec/pairing.md`'s "Reading a typed
+    code" does not remove, so that it is not 12 characters of the alphabet.
+- `check.json` has `tenant`, `threshold`, `keys`, the admin keys as `authorized_keys` lines without a comment, and on an
+  accept `check`, the account check as `AccountCheck` writes it: its 16 characters in 4 groups of 4 with hyphens between, 19 in all. A refusal has no `reason`, because hostjoin.md gives the
+  account check's refusal no name.
+  - `check-accept-threshold-2` is the worked example's account at the threshold 2, whose keys are listed in the anchor's
+    order and not in the order that the check sorts them to: `9K3K-9CYS-05KH-GE7Z`.
+  - `check-accept-threshold-3` is the same account at the threshold 3: `NAG4-6BNK-KXPD-2Y7E`.
+  - `check-accept-keys-2-and-3` is the example's keys 2 and 3 alone at the threshold 2: `SZHY-EJ56-JHW5-V9DS`.
+  - `check-refuse-upper-case-tenant` is the example's tenant in upper case, which is no tenant ID, so that no 2 spellings
+    of 1 tenant give 2 checks.
+
+The Go runner of the PAKE's cases is `internal/cpace`'s corpus test, which runs each through the production run, and
+fails a case that changes a value its side does not read before its verdict. The Go runner of the other 2 groups is
+`pkg/agentdoc`'s `hostjoin_corpus_test.go`, which runs `ReadJoinCode` on each spelling and checks only `Secret()` and
+`PRS()` of the code that it gives, and runs `AccountCheck` on each check. `gen/hostjoin_test.go` holds the checked-in
+family to the generator byte for byte. `4F7K 29QD M3XP`, the other typo that `spec/hostjoin.md`'s "Reading the code"
+names, has no case of its own, because step 5 refuses it as it refuses `4F7K-29QDM3XP`.
+
+The 2 data files are written by hand and the generator never writes them. `hostjoin/cpace-draft21-ristretto255.json`
+holds the test vectors of the cipher suite CPACE-RISTR255-SHA512 that draft-irtf-cfrg-cpace-21 publishes, which is the
+PAKE of `spec/hostjoin.md`, "The PAKE profile". They are the draft's cases and not ours, no case of the family names
+them, and the PAKE's own tests read them from the tree. `hostjoin/profile-full-run.json` holds 1 full run of the
+profile's own inputs, which is ours.
 
 The draft's file is canonical JSON written from the draft's text, which was fetched from `url` and whose SHA-256 is
 `draft_sha256`. The extraction decoded the draft's base64 JSON of each section, compared it with the hex that the text

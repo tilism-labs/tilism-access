@@ -28,6 +28,7 @@ const (
 	rollbackMarker   = "tlmaccess-apply rollback"
 	rolledBackAnswer = `{"rolled_back":true,"v":1}` + "\n"
 	pendingAnswer    = `{"pending":true,"rolled_back":false,"v":1}` + "\n"
+	caCheckMarker    = "tlmaccess-ca --installed"
 	removeGrants     = "grants:\n  - {who: owner, as: deploy, on: web1}\n  - {who: owner, as: deploy, on: db1}\n"
 	removeDB1        = "deploy@db1.test"
 )
@@ -130,12 +131,15 @@ func TestHostRemove(t *testing.T) {
 		wantErr   error
 		look      bool
 		failText  string
+		notFail   []string
 		wantOut   []string
 		notOut    []string
 		danger    bool
 		rollbacks int
 		outcome   int
 		marked    bool
+		caChecks  int
+		caDropped bool
 	}{
 		{name: "a reachable host is rolled back, published without, and its record dropped", delegate: true, rollbacks: 1, outcome: outcomeRemoved,
 			wantOut: []string{"web1 confirmed its rollback", "web1 is out of the policy (version 4), and serves its own sshd configuration", "sudo sh uninstall.sh", "Its last host certificate lapses at", "re-enrol of #339", "Run tilism login to rewrite your ssh config without web1"}},
@@ -221,14 +225,36 @@ func TestHostRemove(t *testing.T) {
 				a.co.downPublish.Store(false)
 				a.admin.In = strings.NewReader("y\n")
 			}},
-		{name: "a host that runs the routine CA, which is refused before ssh and names the command that takes the CA off", outcome: outcomeUntouched, failText: "tilism ca uninstall web1",
-			prepare: func(t *testing.T, a *addWorld, _ *bool) {
-				_, _, reply := newCAKeys(t, cacmd.CustodyTPM)
-				a.host.ScriptContaining(caMarker, reply)
-				if err := a.hostCA(t, a.caArgs(t)); err != nil {
-					t.Fatalf("ca host: %v\n%s", err, a.out)
+		{name: "the CA's server whose CA still runs, which is refused before its rollback and names the command that takes the CA off", caChecks: 1,
+			outcome: outcomeUntouched, failText: "web1 runs your routine CA", prepare: caServer(enroltest.Reply{})},
+		{name: "the same server with --force, which is refused alike", caChecks: 1, outcome: outcomeUntouched, failText: "Run tilism ca uninstall web1 first",
+			prepare: caServer(enroltest.Reply{}, withForce)},
+		{name: "the CA's server that answers no CA, which is rolled back and removed with the CA host while the routine CA stays", caChecks: 1, rollbacks: 1,
+			outcome: outcomeRemoved, caDropped: true, prepare: caServer(enroltest.Reply{Status: 3}),
+			wantOut: []string{"web1 answered that it runs no routine CA", "until tilism ca host on another server moves the CA"}},
+		{name: "the CA's server whose check fails on the server, which is refused", caChecks: 1, outcome: outcomeUntouched, failText: "whether the CA still runs there could not be read",
+			prepare: caServer(enroltest.Reply{Status: 1, Stderr: "the server says so\n"})},
+		{name: "a forced removal of the CA's server with no record of it, whose check can't reach it, which is refused", outcome: outcomeUntouched,
+			failText: "Run tilism ca host on another server first", notFail: []string{"again once"},
+			prepare: caServer(enroltest.Reply{Status: 3}, withForce, func(t *testing.T, a *addWorld, _ *bool) {
+				store := a.hostStore(t)
+				delete(store, "web1")
+				a.saveStore(t, store)
+			})},
+		{name: "the CA's server whose record is marked rolled back, which runs no check and is removed", outcome: outcomeRemoved, caDropped: true,
+			prepare: caServer(enroltest.Reply{}, func(t *testing.T, a *addWorld, _ *bool) { a.markRolledBack(t) })},
+		{name: "the CA's server whose removal pair could not be sent, which tilism publish sends without the CA host", caChecks: 1, rollbacks: 1,
+			outcome: outcomeRemoved, caDropped: true, wantOut: []string{"Your policy names no server for your routine CA"},
+			prepare: caServer(enroltest.Reply{Status: 3}, func(_ *testing.T, a *addWorld, _ *bool) { a.co.downPublish.Store(true) }),
+			run: func(t *testing.T, a *addWorld) error {
+				if err := a.remove(t, false); !errors.Is(err, ErrPairWaits) {
+					t.Fatalf("the removal whose pair could not be sent = %v, want %v\n%s", err, ErrPairWaits, a.out)
 				}
-				a.admin.In = strings.NewReader("y\n")
+				a.co.downPublish.Store(false)
+				if err := a.publisher().Publish(t.Context()); err != nil {
+					return err
+				}
+				return a.remove(t, false)
 			}},
 		{name: "a device with no record of web1 and no --force, which has no pin to reach it with", outcome: outcomeUntouched, failText: "holds no pin for web1",
 			prepare: func(t *testing.T, a *addWorld, _ *bool) {
@@ -335,8 +361,19 @@ func TestHostRemove(t *testing.T) {
 			case err != nil && !strings.Contains(err.Error(), tc.failText):
 				t.Fatalf("the run = %v, want it to say %q", err, tc.failText)
 			}
+			for _, not := range tc.notFail {
+				if err != nil && strings.Contains(err.Error(), not) {
+					t.Errorf("the run = %v, which says %q", err, not)
+				}
+			}
 			if got := a.rollbacks() - rollbacksBefore; got != tc.rollbacks {
 				t.Errorf("the host saw %d rollback commands, want %d", got, tc.rollbacks)
+			}
+			if got := len(a.commandsWith(caCheckMarker)); got != tc.caChecks {
+				t.Errorf("the host saw %d tlmaccess-ca --installed commands, want %d", got, tc.caChecks)
+			}
+			if doc, err := a.tryHeadDoc(); tc.caDropped && (err != nil || doc.CAHost != (policydoc.CAHost{}) || doc.RoutineCA == "") {
+				t.Errorf("the head names %+v as its CA's server with routine CA %q (%v), want no CA host and the routine CA kept", doc.CAHost, doc.RoutineCA, err)
 			}
 			for _, want := range tc.wantOut {
 				if !strings.Contains(a.out.String(), want) {
@@ -417,6 +454,27 @@ func isLookWithNoLock(err error) bool {
 	var look *LookError
 	return errors.As(err, &look) && !errors.Is(err, localstate.ErrBusy)
 }
+
+// caServer is a prepare of TestHostRemove that makes web1 the CA's server through `ca host`, has it answer check to
+// tlmaccess-ca --installed, and then runs then. The install's script is cleared, because its marker is in the check's command.
+func caServer(check enroltest.Reply, then ...func(t *testing.T, a *addWorld, force *bool)) func(t *testing.T, a *addWorld, force *bool) {
+	return func(t *testing.T, a *addWorld, force *bool) {
+		_, _, reply := newCAKeys(t, cacmd.CustodyTPM)
+		a.host.ScriptContaining(caMarker, reply)
+		if err := a.hostCA(t, a.caArgs(t)); err != nil {
+			t.Fatalf("ca host: %v\n%s", err, a.out)
+		}
+		a.host.ScriptContaining(caMarker)
+		a.host.ScriptContaining(caCheckMarker, check)
+		a.admin.In = strings.NewReader("y\n")
+		a.out.Reset()
+		for _, f := range then {
+			f(t, a, force)
+		}
+	}
+}
+
+func withForce(_ *testing.T, _ *addWorld, force *bool) { *force = true }
 
 func cmpReply(r enroltest.Reply) enroltest.Reply {
 	if r == (enroltest.Reply{}) {

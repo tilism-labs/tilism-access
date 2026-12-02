@@ -21,7 +21,11 @@ import (
 const (
 	caInstallDeadline   = 10 * time.Minute
 	caUninstallDeadline = 5 * time.Minute
-	maxCAAnswer         = 4 << 10
+	caInstalledDeadline = time.Minute
+	// caNotInstalled is the exit status of tlmaccess-ca --installed for a host with no part of a CA (cahost.ExitNotInstalled).
+	// It is an answer, and never the 3 of --install's [ErrCANoTPM], because --installed gives every error 1.
+	caNotInstalled = 3
+	maxCAAnswer    = 4 << 10
 	// maxCASpec is what tlmaccess-ca --install reads of its standard input, so that the host's own cap is never the first to
 	// fire.
 	maxCASpec = 64 << 10
@@ -99,11 +103,27 @@ func UninstallCA(ctx context.Context, s *Session, server string) error {
 	return nil
 }
 
+// CAInstalled has the server of s run `sudo -n tlmaccess-ca --installed`, which changes nothing, and reports whether any part
+// of a CA is on it: true for exit status 0 and false for [caNotInstalled]. Any other end is an error, so that only the host's
+// answer of none is ever read as no CA.
+func CAInstalled(ctx context.Context, s *Session, server string) (bool, error) {
+	_, err := s.Run(ctx, caInstalledCommand, nil, ownerssh.Limits{Deadline: caInstalledDeadline, MaxStdout: maxCAAnswer, MaxStderr: maxStderr})
+	var exit interface{ ExitCode() int }
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.As(err, &exit) && exit.ExitCode() == caNotInstalled:
+		return false, nil
+	}
+	return false, caError(caInstalled, server, err)
+}
+
 type caMode int
 
 const (
 	caInstall caMode = iota
 	caUninstall
+	caInstalled
 )
 
 // removalRefused is a refusal of --uninstall. It prints the sentinel's reason after its own lead, because the sentinels' texts
@@ -132,11 +152,13 @@ func caError(mode caMode, server string, err error) error {
 }
 
 // caRefusal is the 1 table of what the exit status of tlmaccess-ca means to the owner's tool, for the mode that ran: codes 3 to 6
-// are those of cmd/tlmaccess-ca/main.go, and 127 is the shell's for a host with no such file. --uninstall never exits 3 or 6, so
-// those are no refusal of it. A status that it does not know is a nil refusal.
+// are those of cmd/tlmaccess-ca/main.go, and 127 is the shell's for a host with no such file. --uninstall never exits 3 or 6, and
+// --installed refuses nothing, so no such status is a refusal. A status that it does not know is a nil refusal.
 func caRefusal(mode caMode, status int, server string) (advice string, refusal error) {
 	uninstall := mode == caUninstall
 	switch {
+	case mode == caInstalled:
+		return "", nil
 	case status == 3 && !uninstall:
 		return fmt.Sprintf("Run tilism ca host %s --no-tpm to keep the CA's key in a 0600 file that only the CA's own user reads, which is not encrypted", server), ErrCANoTPM
 	case status == 4 || status == 127:

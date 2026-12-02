@@ -83,7 +83,10 @@ type Applied struct {
 	// for, and for a host whose Caps hold routine-accounts, none means none.
 	Caps, RoutineAccounts   []string
 	Expired, RoutineDropped bool
-	RolledBack              bool
+	// ServerAccounts is what the host read of its user database. Nil is a database that the host could not read, so the
+	// report lacks the cap, which says unknown.
+	ServerAccounts *ServerAccounts
+	RolledBack     bool
 	// Rejected is what the run refused or reverted. Kept is the newest document that any run did, which the report names
 	// only when the run named no versioned one, and only while RolledBack.
 	Rejected, Kept *Rejected
@@ -100,7 +103,7 @@ type Applied struct {
 // decoder, so that apply never signs a report that the coordinator would refuse for its form. A key.pub that the format
 // refuses gives [ErrFetcherKey].
 func BuildApplied(in Applied, nonce string, ts uint64) ([]byte, error) {
-	r := withLogins(in.report(nonce, ts), in.Logins)
+	r := withServerAccounts(withLogins(in.report(nonce, ts), in.Logins), in.ServerAccounts)
 	return encodeApplied(&r)
 }
 

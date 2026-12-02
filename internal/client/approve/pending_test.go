@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -425,6 +426,45 @@ func TestPendingNeverCountsWhatTheVerifierCouldNotRead(t *testing.T) {
 	screen := w.out.String()
 	if !errors.Is(err, sshsig.ErrCannotVerify) || !strings.Contains(screen, held.ID()+": its signatures could not be counted, because ssh-keygen could not be run") || strings.Contains(screen, "waits for") || strings.Contains(screen, "(version") {
 		t.Errorf("pending = %v and the screen is\n%s\nwant an error that wraps %v, and the line that says that the signatures could not be counted, with no number", err, screen, sshsig.ErrCannotVerify)
+	}
+}
+
+func TestPendingHoldsNoLockWhileTheServiceAnswersAnyOfItsCalls(t *testing.T) {
+	tests := []struct {
+		name string
+		run  func(w *world) error
+	}{
+		{"pending, which follows the head and lists the requests", func(w *world) error {
+			return Approver{Admin: w.admin, Verifier: w.verifier, JSON: true}.Pending(w.t.Context())
+		}},
+		{"pending --no-follow, which reads 1 request", func(w *world) error {
+			_, err := w.pendingNoFollow(reqID)
+			return err
+		}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld(t)
+			w.co.list(request(t, edSigner(1), nil))
+			w.pending(true)
+			var calls, busy atomic.Int64
+			try := func() {
+				calls.Add(1)
+				h, err := w.admin.HoldStateWithin(context.Background(), 0)
+				if err != nil {
+					busy.Add(1)
+					return
+				}
+				_ = h.Release()
+			}
+			w.co.onCall.Store(&try)
+			if err := tc.run(w); err != nil {
+				t.Fatal(err)
+			}
+			if calls.Load() == 0 || busy.Load() != 0 {
+				t.Errorf("%d of %d calls to the service found the owner locks held, want none of at least 1", busy.Load(), calls.Load())
+			}
+		})
 	}
 }
 

@@ -216,7 +216,7 @@ func prepareJoin(ctx context.Context, e Env, addrs []string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	judged, err := facts.Enrol(ctx, e.SudoUser, "")
+	judged, err := facts.Enrol(ctx, e.SudoUser)
 	if err != nil {
 		return nil, err
 	}

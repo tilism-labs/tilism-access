@@ -28,6 +28,8 @@ import (
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 )
 
+// caMarker is in the command that installs the CA and also in `tlmaccess-ca --installed`, which host remove sends, so a
+// script that answers the marker answers that check too.
 const caMarker = "tlmaccess-ca --install"
 
 func addedWorld(t *testing.T) *addWorld {

@@ -27,7 +27,7 @@ const (
 	// and claims report. They copy hostreport.MaxAppliedReport, hostreport.MaxLoginReport and
 	// hostreport.MaxClaimReport, which this package does not import so that the wire package stays free of the
 	// verifier.
-	MaxAppliedDocBytes = 17 << 10
+	MaxAppliedDocBytes = 19 << 10
 	MaxLoginsDocBytes  = 448 << 10
 	MaxClaimsDocBytes  = 320 << 10
 

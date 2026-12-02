@@ -91,9 +91,14 @@ func TestAppliedReportKeepsToTheDecodersCaps(t *testing.T) {
 	in.Logins = LoginRun{Read: true, Proof: true, Unshown: 4, Full: true, Last: (ts - 2*3600) * 1e6}
 	in.Rejected = &Rejected{Hash: testHash, Why: errors.New(long)}
 	in.Kept = &Rejected{Hash: testHash, Version: 3, Why: errors.New(long)}
+	in.RoutineAccounts = accountNames(64, 32)
+	in.ServerAccounts = &ServerAccounts{Listed: accountNames(65, 32), Unlisted: true, Created: func(string) bool { return false }}
 	raw, err := BuildApplied(in, testNonce, ts)
 	if err != nil {
 		t.Fatalf("BuildApplied: %v", err)
+	}
+	if len(raw) > hostreport.MaxAppliedReport {
+		t.Errorf("the widest report is %d bytes; want at most %d", len(raw), hostreport.MaxAppliedReport)
 	}
 	r, err := hostreport.DecodeApplied(raw)
 	if err != nil {

@@ -5,12 +5,19 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tilism-labs/tilism-access/internal/client/approve"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/signer"
 )
+
+func busyAdmin(getenv func(string) string) keys.Admin {
+	a := keys.New(getenv)
+	a.LockWait = 50 * time.Millisecond
+	return a
+}
 
 func holdModeLock(t *testing.T, getenv func(string) string) {
 	t.Helper()
@@ -64,7 +71,7 @@ func TestDenyAndPendingReadTheirArguments(t *testing.T) {
 				holdModeLock(t, getenv)
 			}
 			var out, errOut bytes.Buffer
-			env := Env{Admin: keys.New(getenv), Stdin: strings.NewReader(""), Stdout: &out, Stderr: &errOut}
+			env := Env{Admin: busyAdmin(getenv), Stdin: strings.NewReader(""), Stdout: &out, Stderr: &errOut}
 			if code := Dispatch(t.Context(), Commands(), env, tc.args); code != tc.code || !strings.Contains(errOut.String(), tc.says) {
 				t.Errorf("%q = %d, stderr %q, want %d and %q", tc.args, code, errOut.String(), tc.code, tc.says)
 			}

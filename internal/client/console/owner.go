@@ -8,7 +8,6 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/client/gate"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/publish"
 	"github.com/tilism-labs/tilism-access/internal/sigdoc"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
@@ -21,8 +20,6 @@ var errNoPolicy = errors.New("console: this device follows no published policy, 
 
 var errNotAdminKey = errors.New("console: the key that signs for this device is not an admin key of the policy that you follow, so it can't sign you in to the Console")
 
-const holdPoll = 50 * time.Millisecond
-
 // Owner is `tilism console`: [Flow.Run] over the owner state of Admin. A nil Verifier means the one that
 // [publish.Publisher] makes.
 type Owner struct {
@@ -34,17 +31,17 @@ type Owner struct {
 }
 
 // Run signs 1 browser in, opening path, holding the owner lock only while [Flow.Run] reads or writes the owner state, so that
-// the app's own commands run while it waits. A lock that another command holds is [localstate.ErrBusy], and a locked read key is
-// [keys.ErrReadKeyLocked], each before any question when step 1 meets it.
+// the app's own commands run while it waits. A lock held for all of step 1's wait ([keys.Admin.LockWait]) is
+// [localstate.ErrBusy], and a locked read key is [keys.ErrReadKeyLocked], each before any question.
 func (o Owner) Run(ctx context.Context, path string, p Prompter) (Result, error) {
-	return Flow{Hold: o.hold, Open: o.Open, Prompt: p, Wait: o.Wait, HoldWait: o.HoldWait}.Run(ctx, path)
+	return Flow{Hold: o.hold, Open: o.Open, Prompt: p, Wait: o.Wait, FirstWait: o.Admin.LockWait, HoldWait: o.HoldWait}.Run(ctx, path)
 }
 
 // hold takes the mode lock and then the owner lock, as every command that changes owner state does, and reads the state again
-// under them, so that it signs and pins over what another command saved while the run waited. A lock that is held for all of
-// wait is [localstate.ErrBusy].
+// under them, so it signs and pins over what another command saved. Step 1 waits [Flow.FirstWait], and the hold before the
+// touch waits [Flow.HoldWait], which outlasts the typing of the code. A lock held for all of wait is [localstate.ErrBusy].
 func (o Owner) hold(ctx context.Context, wait time.Duration) (Held, error) {
-	h, err := o.holdState(ctx, wait)
+	h, err := o.Admin.HoldStateWithin(ctx, wait)
 	if err != nil {
 		return nil, err
 	}
@@ -54,21 +51,6 @@ func (o Owner) hold(ctx context.Context, wait time.Duration) (Held, error) {
 		return nil, err
 	}
 	return held, nil
-}
-
-// holdState tries the locks of [keys.Admin.HoldState] every [holdPoll] for at most wait, and a wait of 0 tries once. The wait's
-// own end has [localstate.ErrBusy] as its cause, so that it is told from the end of ctx.
-func (o Owner) holdState(ctx context.Context, wait time.Duration) (*keys.HeldState, error) {
-	if wait <= 0 {
-		return o.Admin.HoldState()
-	}
-	waiting, stop := context.WithTimeoutCause(ctx, wait, localstate.ErrBusy)
-	defer stop()
-	h, err := localstate.RetryBusy(waiting, holdPoll, "the owner lock", o.Admin.HoldState)
-	if err != nil && errors.Is(context.Cause(waiting), localstate.ErrBusy) {
-		return nil, localstate.ErrBusy
-	}
-	return h, err
 }
 
 func (o Owner) over(ctx context.Context, h *keys.HeldState) (*ownerHeld, error) {

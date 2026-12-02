@@ -209,11 +209,15 @@ func TestParseAcceptsALegalGrantsDocument(t *testing.T) {
 			g.Accounts = put(g.Accounts, "root", Account{Bounded: NewList(Line{CA: "routine", Principal: "root@s2", Command: "/usr/bin/id"})})
 		}},
 		{"a root account and a break-glass account", func(g *Grants) { g.RootAccount, g.BreakGlassAccount = "tlmroot", "owner" }},
-		{"a delegation that signs certificates only, with the root account and an account that has sudo in its scope", func(g *Grants) {
+		{"tilism's root account as the root account, with the owner's admin principal on it", func(g *Grants) {
+			g.RootAccount, g.BreakGlassAccount = names.TilismRootAccount, "owner"
+			g.Accounts = put(g.Accounts, names.TilismRootAccount, Account{AdminPrincipals: NewList(names.TilismRootAccount + "@s2")})
+		}},
+		{"a delegation that signs certificates only, with the root accounts and an account that has sudo in its scope", func(g *Grants) {
 			g.RootAccount, g.BreakGlassAccount = "tlmroot", "owner"
 			g.Delegations = put(g.Delegations, "certs", Delegation{
 				Keys: NewList(testKey(30)), Quorum: 1, Expires: 4_000_000_000,
-				Scope: DelegationScope{Hosts: NewList("s2"), Kinds: NewList("cert"), Accounts: NewList("tlmroot", "ops", "root")},
+				Scope: DelegationScope{Hosts: NewList("s2"), Kinds: NewList("cert"), Accounts: NewList("tlmroot", names.TilismRootAccount, "ops", "root")},
 			})
 			g.Accounts = put(g.Accounts, "tlmroot", Account{Bounded: NewList(Line{CA: "certs", Principal: "tlmroot@s2", Command: "/usr/bin/id"})})
 		}},
@@ -366,6 +370,26 @@ func TestParseRefusesAGrantsDocumentThatBreaksARule(t *testing.T) {
 		}, ErrName, "delegation account"},
 		{"a root account that is toor", func(g *Grants) { g.RootAccount, g.BreakGlassAccount = "toor", "owner" }, ErrName, "root_account"},
 		{"a break-glass account that is toor", func(g *Grants) { g.RootAccount, g.BreakGlassAccount = "tlmroot", "toor" }, ErrName, "break_glass_account"},
+
+		{"an agent named tlmaccess-root", func(g *Grants) {
+			g.Agents = ents(Entry[Agent]{Name: names.TilismRootAccount, Value: Agent{Keys: NewList(testKey(4))}})
+		}, ErrName, "agent name"},
+		{"a role whose account is tlmaccess-root", func(g *Grants) {
+			g.Roles = put(g.Roles, "logs", AccessRole{Account: names.TilismRootAccount})
+		}, ErrName, "role account"},
+		{"a run-as user that is tlmaccess-root", func(g *Grants) {
+			g.Roles = put(g.Roles, "logs", AccessRole{Account: "logs", SudoAs: ents(Entry[List[string]]{Name: names.TilismRootAccount, Value: NewList("/usr/bin/id")})})
+		}, ErrName, "run-as user"},
+		{"a delegation named tlmaccess-root", func(g *Grants) {
+			d, _ := g.Delegations.Get("ci")
+			g.Delegations = put(Entries[Delegation]{}, names.TilismRootAccount, d)
+		}, ErrName, "delegation ID"},
+		{"a break-glass account that is tlmaccess-root", func(g *Grants) { g.RootAccount, g.BreakGlassAccount = "tlmroot", names.TilismRootAccount }, ErrName, "break_glass_account"},
+		{"an account of a delegation that signs documents that is tlmaccess-root", func(g *Grants) {
+			d, _ := g.Delegations.Get("ci")
+			d.Scope.Accounts = NewList(names.TilismRootAccount)
+			g.Delegations = put(g.Delegations, "ci", d)
+		}, ErrName, "delegation account"},
 
 		{"a role whose account is root", func(g *Grants) { g.Roles = put(g.Roles, "logs", AccessRole{Account: "root"}) }, ErrInvalid, "role account"},
 		{"a role whose account is the root account", func(g *Grants) {

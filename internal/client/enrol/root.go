@@ -22,4 +22,5 @@ const (
 	caAsRoot           = rootShell + "exec " + packaging.LinuxSbin + "/tlmaccess-ca "
 	caInstallCommand   = caAsRoot + "--install" + rootEnd
 	caUninstallCommand = caAsRoot + "--uninstall" + rootEnd
+	caInstalledCommand = caAsRoot + "--installed" + rootEnd
 )

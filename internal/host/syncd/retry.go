@@ -4,6 +4,7 @@ package syncd
 
 import (
 	"errors"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -39,6 +40,18 @@ func (b *backoff) ready(now time.Time) bool { return !now.Before(b.until) }
 func coordinatorSaid(err error, codes ...connect.Code) bool {
 	var ce *connect.Error
 	return errors.As(err, &ce) && ce.IsRemote() && slices.Contains(codes, ce.Code())
+}
+
+// failureLevel is Info for the coordinator's unauthenticated to a server that holds a pending join, since that refusal is
+// the wait for the owner's publish, and Warn for every other failure.
+func (s *syncd) failureLevel(err error) slog.Level {
+	if !coordinatorSaid(err, connect.CodeUnauthenticated) {
+		return slog.LevelWarn
+	}
+	if o, oerr := s.side.JoinOutcome(); oerr == nil && !o.Refused {
+		return slog.LevelInfo
+	}
+	return slog.LevelWarn
 }
 
 const maxLogText = 512

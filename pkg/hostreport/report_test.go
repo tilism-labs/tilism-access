@@ -84,13 +84,22 @@ func largestApplied(t testing.TB) AppliedReport {
 	r.FetcherKey = keyLine(hostSigner(t, 9).PublicKey(), " "+strings.Repeat(`\`, (2*MaxRejectedText-len(r.FetcherKey)-1)/2))
 	r.Build, r.Host = quotes(MaxBuild), longHost
 	r.RecordsCount, r.TimeMark, r.TS, r.Version = canon.MaxSafeInt, canon.MaxSafeInt, canon.MaxSafeInt, canon.MaxSafeInt
-	r.Caps = repeat(quotes(maxTag), 16)
+	r.Caps = bundle.NewList(append(slices.Repeat([]string{quotes(maxTag)}, 15), CapServerAccounts)...)
 	r.Refused = repeat(Refusal{Kind: quotes(maxTag), Subject: quotes(maxSubject), Text: quotes(MaxRefusedText)}, MaxRefusals)
 	r.RefusedPlain = repeat(largestPlain(), 16)
 	r.Rejected = Rejection{Hash: hash, Text: quotes(MaxRejectedText), Version: canon.MaxSafeInt}
 	r.RoutineAccounts = repeat(strings.Repeat("a", 32), 64)
-	r.Expired, r.RoutineDropped, r.Unconfirmed = true, true, true
+	r.ServerAccounts = largestServerAccounts()
+	r.Expired, r.RolledBack, r.RoutineDropped, r.ServerAccountsCut, r.Unconfirmed = true, true, true, true, true
 	return r
+}
+
+func largestServerAccounts() bundle.List[string] {
+	accounts := make([]string, 64)
+	for i := range accounts {
+		accounts[i] = fmt.Sprintf("a%031d", i)
+	}
+	return bundle.NewList(accounts...)
 }
 
 // largestAppliedWithLoginSeq is the largest applied report that has a login_seq, which needs the cap login-proof. That cap
@@ -98,8 +107,8 @@ func largestApplied(t testing.TB) AppliedReport {
 // legal applied report has no login_seq.
 func largestAppliedWithLoginSeq(t testing.TB) AppliedReport {
 	r := largestApplied(t)
-	caps := slices.Repeat([]string{quotes(maxTag)}, 15)
-	r.Caps = bundle.NewList(append(caps, CapLoginProof)...)
+	caps := slices.Repeat([]string{quotes(maxTag)}, 14)
+	r.Caps = bundle.NewList(append(caps, CapServerAccounts, CapLoginProof)...)
 	r.LoginSeq = canon.MaxSafeInt
 	return r
 }
@@ -140,8 +149,8 @@ func TestTheLargestReportOfEachKindFitsItsCap(t *testing.T) {
 		decode func([]byte) error
 		size   int
 	}{
-		{"applied", encode(t, largestApplied(t)), MaxAppliedReport, func(b []byte) error { _, err := DecodeApplied(b); return err }, 16_901},
-		{"applied with login_seq", encode(t, largestAppliedWithLoginSeq(t)), MaxAppliedReport, func(b []byte) error { _, err := DecodeApplied(b); return err }, 16_877},
+		{"applied", encode(t, largestApplied(t)), MaxAppliedReport, func(b []byte) error { _, err := DecodeApplied(b); return err }, 19_158},
+		{"applied with login_seq", encode(t, largestAppliedWithLoginSeq(t)), MaxAppliedReport, func(b []byte) error { _, err := DecodeApplied(b); return err }, 19_134},
 		{"logins", encode(t, largestLogins(t)), MaxLoginReport, func(b []byte) error { _, err := DecodeLogins(b); return err }, 452_257},
 		{"claims", encode(t, largestClaims()), MaxClaimReport, func(b []byte) error { _, err := DecodeClaims(b); return err }, 0},
 		{"key document", encode(t, largestKeyDoc(t)), MaxKeyDoc, func(b []byte) error { _, err := DecodeKeyDoc(b); return err }, 0},
@@ -245,6 +254,20 @@ func TestDecodeRefusesAReportThatBreaksARule(t *testing.T) {
 			{name: "an empty cap", edit: func(r *AppliedReport) { r.Caps = bundle.NewList("") }, want: bundle.ErrInvalid},
 			{name: "17 caps", edit: func(r *AppliedReport) { r.Caps = repeat("a", 17) }, want: bundle.ErrLimit},
 			{name: "a routine account with a dot", edit: func(r *AppliedReport) { r.RoutineAccounts = bundle.NewList("a.b") }, want: bundle.ErrName},
+			{name: "a server account with a dot", edit: func(r *AppliedReport) {
+				r.Caps, r.ServerAccounts = bundle.NewList(CapServerAccounts), bundle.NewList("a.b")
+			}, want: bundle.ErrName},
+			{name: "server accounts without the server-accounts cap", edit: func(r *AppliedReport) { r.ServerAccounts = bundle.NewList("a") }, want: bundle.ErrInvalid},
+			{name: "server accounts out of order", edit: func(r *AppliedReport) {
+				r.Caps, r.ServerAccounts = bundle.NewList(CapServerAccounts), bundle.NewList("b", "a")
+			}, want: bundle.ErrInvalid},
+			{name: "a server account twice", edit: func(r *AppliedReport) {
+				r.Caps, r.ServerAccounts = bundle.NewList(CapServerAccounts), bundle.NewList("a", "a")
+			}, want: bundle.ErrInvalid},
+			{name: "65 server accounts", edit: func(r *AppliedReport) {
+				r.Caps, r.ServerAccounts = bundle.NewList(CapServerAccounts), repeat("a", 65)
+			}, want: bundle.ErrLimit},
+			{name: "server_accounts_cut without the cap", edit: func(r *AppliedReport) { r.ServerAccountsCut = true }, want: bundle.ErrInvalid},
 			{name: "a refusal with no text", edit: func(r *AppliedReport) { r.Refused = bundle.NewList(Refusal{Kind: "k"}) }, want: bundle.ErrInvalid},
 			{name: "a refusal kind of 33 bytes", edit: func(r *AppliedReport) {
 				r.Refused = bundle.NewList(Refusal{Kind: strings.Repeat("a", maxTag+1), Text: "t"})

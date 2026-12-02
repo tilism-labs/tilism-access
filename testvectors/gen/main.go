@@ -97,6 +97,9 @@ func (g *gen) generate(ctx context.Context) error {
 	if fams[hostCertFamily], err = g.hostCertCases(); err != nil {
 		return err
 	}
+	if fams[hostJoinFamily], err = g.hostJoinCases(); err != nil {
+		return err
+	}
 	signerCases, err := g.signerCases()
 	if err != nil {
 		return err
@@ -278,16 +281,7 @@ func (g *gen) flush(fams map[string][]*rec, signerCases []testvectors.SignerEntr
 	}
 	manifests[path.Join(pushFamily, "manifest.json")] = pushManifest
 	for fam, recs := range fams {
-		slices.SortFunc(recs, func(a, b *rec) int { return strings.Compare(a.id, b.id) })
-		entries := make([]testvectors.Entry, 0, len(recs))
-		for _, r := range recs {
-			e, err := r.entry()
-			if err != nil {
-				return err
-			}
-			entries = append(entries, e)
-		}
-		manifest, err := canon.Encode(testvectors.Manifest{Cases: canon.NewList(entries...)})
+		manifest, err := encodeManifest(recs)
 		if err != nil {
 			return err
 		}
@@ -321,6 +315,19 @@ func (g *gen) flush(fams map[string][]*rec, signerCases []testvectors.SignerEntr
 	fmt.Printf("%s: %d cases\n", pushFamily, len(pushCases))
 	fmt.Printf("%d files written\n", written)
 	return nil
+}
+
+func encodeManifest(recs []*rec) ([]byte, error) {
+	slices.SortFunc(recs, func(a, b *rec) int { return strings.Compare(a.id, b.id) })
+	entries := make([]testvectors.Entry, 0, len(recs))
+	for _, r := range recs {
+		e, err := r.entry()
+		if err != nil {
+			return nil, err
+		}
+		entries = append(entries, e)
+	}
+	return canon.Encode(testvectors.Manifest{Cases: canon.NewList(entries...)})
 }
 
 func (r *rec) entry() (testvectors.Entry, error) {

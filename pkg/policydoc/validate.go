@@ -41,11 +41,11 @@ const (
 	OwnerLoginKeyID = "owner-login"
 )
 
-// ValidAgentName reports whether name may name an agent: an account name other than [OwnerWho] and [OwnerLoginKeyID].
-// It is the 1 owner of that grammar, so that an invite or a request for a name that no policy can hold is refused where
-// it is read.
+// ValidAgentName reports whether name may name an agent: an account name other than [OwnerWho], [OwnerLoginKeyID] and a
+// name that [names.RootAccountOnly] keeps for a root account. It is the 1 owner of that grammar, so a name that no
+// policy can hold is refused where it is read.
 func ValidAgentName(name string) bool {
-	return names.ValidAccount(name) && name != OwnerWho && name != OwnerLoginKeyID
+	return names.ValidAccount(name) && name != OwnerWho && name != OwnerLoginKeyID && !names.RootAccountOnly(name)
 }
 
 // ValidOn reports whether on is spelled as the on of a grant or a scope: "*", the key of a host, or "tag:" and a tag.
@@ -364,9 +364,9 @@ func (h Host) OwnerAccount() string {
 }
 
 // breakGlass holds a host with a root account to what the grants document asks of its break-glass account, the target's
-// user: not reserved (toor is), root or the host's own root account. Without that the grants document never renders and
-// the host loses its emergency keys. A target outside its grammar is refused as the hosts check refuses it
-// ([refuseTarget]).
+// user: not reserved (toor is), root, the host's own root account or [names.RootAccountOnly]'s name. Without that the
+// grants document never renders and the host loses its emergency keys. A target outside its grammar is refused as the
+// hosts check refuses it ([refuseTarget]).
 func breakGlass(at string, h Host, keys bool) error {
 	if h.RootLogsIn() {
 		return nil
@@ -386,6 +386,8 @@ func breakGlass(at string, h Host, keys bool) error {
 		return refuseAt(target, ErrName, "the user %s is reserved, and it is the break-glass account", quote(user))
 	case user == names.RootAccount || user == h.RootAccount:
 		return refuseAt(target, ErrInvalid, "the user %s is root or its root account, and it is the break-glass account", quote(user))
+	case names.RootAccountOnly(user):
+		return refuseAt(target, ErrName, "the user %s is tilism's root account, which only a host's root account may be, and it is the break-glass account", quote(user))
 	}
 	return nil
 }
@@ -500,14 +502,12 @@ func rolePath(host, name string) string {
 	return canon.PathKey(canon.PathField(canon.PathKey("hosts", host), "roles"), name)
 }
 
-// roleBody holds a role's account and run-as users out of root, toor and the root account of any host, since root is
-// reached by a sudo command and by approval, and a routine certificate for 1 of them would be root.
 func (c *checker) roleBody(host, name string, r Role) error {
 	at := rolePath(host, name)
 	if !names.ValidAccount(name) {
 		return refuseAt(at, ErrName, "the name is not an account name")
 	}
-	if !names.ValidAccount(r.Account) || c.rootNames[r.Account] {
+	if !c.roleAccount(r.Account) {
 		return refuseAt(canon.PathField(at, "account"), ErrName, "%s", quote(r.Account))
 	}
 	for i, g := range r.Groups.All() {
@@ -516,11 +516,17 @@ func (c *checker) roleBody(host, name string, r Role) error {
 		}
 	}
 	for u := range r.SudoAs.All() {
-		if !names.ValidAccount(u.Name) || c.rootNames[u.Name] {
+		if !c.roleAccount(u.Name) {
 			return refuseAt(canon.PathKey(canon.PathField(at, "sudo_as"), u.Name), ErrName, "a run-as user is an account name that is not root")
 		}
 	}
 	return nil
+}
+
+// roleAccount reports whether s may be a role's account or run-as user: no root name of the document and none that
+// [names.RootAccountOnly] keeps for a root account, since a routine certificate for 1 of them would be root.
+func (c *checker) roleAccount(s string) bool {
+	return names.ValidAccount(s) && !c.rootNames[s] && !names.RootAccountOnly(s)
 }
 
 func (c *checker) roles() error {
@@ -536,7 +542,7 @@ func (c *checker) agents() error {
 	for a := range c.d.Agents.All() {
 		at := canon.PathKey("agents", a.Name)
 		if !ValidAgentName(a.Name) {
-			return refuseAt(at, ErrName, "an agent name is an account name that is not %q or %q", OwnerWho, OwnerLoginKeyID)
+			return refuseAt(at, ErrName, "an agent name is an account name that is not %q, %q or %q", OwnerWho, OwnerLoginKeyID, names.TilismRootAccount)
 		}
 		if a.Value.From != "" && !validFrom(a.Value.From) {
 			return refuseAt(canon.PathField(at, "from"), ErrName, "%s", quote(a.Value.From))
@@ -707,8 +713,9 @@ func (c *checker) scope(at string, s Scope) error {
 			return err
 		}
 	}
+	policyKind := canon.ListHas(s.Kinds, "policy")
 	for i, a := range s.Accounts.All() {
-		if !names.ValidAccount(a) {
+		if !names.ValidAccount(a) || policyKind && names.RootAccountOnly(a) {
 			return refuseAt(canon.PathIndex(canon.PathField(at, "accounts"), i), ErrName, "%s", quote(a))
 		}
 	}

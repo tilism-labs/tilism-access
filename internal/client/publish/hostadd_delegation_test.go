@@ -39,7 +39,7 @@ func TestHostAddWritesTheDelegationOnlyForATrustedTPM(t *testing.T) {
 	}{
 		{name: "a P-256 key from a listed issuer, in a file with no delegations", delegate: true, issuer: listedIssuer, wantID: "web1", recorded: true,
 			wantOut: []string{`held by the host "web1"`, "and the delegation web1 names it"}},
-		{name: "an answer with no delegate key", delegate: false, wantOut: []string{"web1 has no TPM, so it holds no delegate key, and you approve its agents' requests"}, notOut: []string{"held by the host"}},
+		{name: "an answer with no delegate key", delegate: false, wantOut: []string{"web1 offers no delegate key, so you approve its agents' requests"}, notOut: []string{"held by the host"}},
 		{name: "a key and no issuer", delegate: true, wantOut: []string{"names no issuer", "you approve its agents' requests"}},
 		{name: "a key from swtpm", delegate: true, issuer: "CN=swtpm-localca", wantOut: []string{`issued by "CN=swtpm-localca", which tilism does not trust`}},
 		{name: "a key from an issuer of 1,000 bytes, which is quoted and clipped", delegate: true, issuer: "O=" + strings.Repeat("a", 1000), wantOut: []string{"(1002 bytes)"},

@@ -63,7 +63,7 @@ func TestAgentRevokeThatMeetsABusyLockBeforeItPostsExits75(t *testing.T) {
 	}
 	holdModeLock(t, getenv)
 	var out, errOut bytes.Buffer
-	env := Env{Admin: keys.New(getenv), Stdin: strings.NewReader(""), Stdout: &out, Stderr: &errOut}
+	env := Env{Admin: busyAdmin(getenv), Stdin: strings.NewReader(""), Stdout: &out, Stderr: &errOut}
 	code := Dispatch(t.Context(), Commands(), env, []string{"agent", "revoke", "bot"})
 	if code != ExitBusy || out.Len() != 0 || !strings.Contains(errOut.String(), localstate.ErrBusy.Error()) {
 		t.Errorf("exit %d with stdout %q and stderr %q, want exit %d, no stdout and the lock's text", code, out.String(), errOut.String(), ExitBusy)

@@ -15,6 +15,7 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/host/apply"
 	"github.com/tilism-labs/tilism-access/internal/host/netdenial"
+	"github.com/tilism-labs/tilism-access/internal/host/render"
 	"github.com/tilism-labs/tilism-access/internal/host/report"
 	"github.com/tilism-labs/tilism-access/internal/host/spool"
 	"github.com/tilism-labs/tilism-access/internal/host/state"
@@ -139,7 +140,7 @@ func (h *host) report(ctx context.Context, key ssh.Signer, now time.Time) error 
 	}
 	return h.publish(ctx, seal(key), now, func(pub report.Publisher, logins report.LoginRun) error {
 		if applied {
-			if err := pub.Reissue(last, logins, fetcher, now); err != nil {
+			if err := pub.Reissue(last, logins, h.serverAccounts(ctx), fetcher, now); err != nil {
 				return err
 			}
 			h.reported(ctx, logins)
@@ -153,8 +154,7 @@ func (h *host) report(ctx context.Context, key ssh.Signer, now time.Time) error 
 	})
 }
 
-// fresh writes with pub the applied report that state/, rep and logins describe at the time mark mark. The caller holds the state lock and is inside
-// publish.
+// fresh writes with pub the applied report that state/, rep and logins describe at the time mark mark. The caller holds the state lock and is inside publish.
 func (h *host) fresh(ctx context.Context, pub report.Publisher, rep apply.Report, logins report.LoginRun, mark uint64, now time.Time) error {
 	en, err := h.store.Enrolment(ctx)
 	if err != nil {
@@ -170,7 +170,7 @@ func (h *host) fresh(ctx context.Context, pub report.Publisher, rep apply.Report
 	}
 	in := report.Applied{Host: en.Server, Build: h.e.Build, Mark: mark, FetcherKey: fetcher, Rejected: rep.Rejected,
 		Dangers: rep.Dangers, InboxLeft: rep.Pulled.Inbox.Left, InboxUnread: rep.Pulled.Inbox.Unread, Logins: logins,
-		Denial: h.denial, DenialErr: h.denialErr}
+		Denial: h.denial, DenialErr: h.denialErr, ServerAccounts: h.serverAccounts(ctx)}
 	var g bundle.Grants
 	// A record that arrives before a document applies is Deferred and never kept, so a host that has applied none has a
 	// digest of none.
@@ -202,6 +202,42 @@ func (h *host) fresh(ctx context.Context, pub report.Publisher, rep apply.Report
 	}
 	h.reported(ctx, in.Logins)
 	return h.spool.ReleaseRecords()
+}
+
+// serverAccounts is what the report says of the server's own accounts, or nil with a note when the user database or the
+// accounts record can't be read, so the report says unknown. The read holds the state lock, so it has the scan's bound
+// (apply.ScanBound).
+func (h *host) serverAccounts(ctx context.Context) *report.ServerAccounts {
+	s, err := h.readServerAccounts(ctx)
+	if err != nil {
+		note(h.e, "the applied report does not list the server's own accounts: %v", err)
+		return nil
+	}
+	return s
+}
+
+func (h *host) readServerAccounts(ctx context.Context) (*report.ServerAccounts, error) {
+	facts, err := h.e.Facts()
+	if err != nil {
+		return nil, err
+	}
+	rec, err := h.store.Accounts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	created := render.Input{RoutineAccounts: rec.CreatedSet()}.Created
+	bound := cmp.Or(h.e.UsersBound, apply.ScanBound)
+	readCtx, cancel := context.WithTimeout(ctx, bound)
+	defer cancel()
+	listed, unlisted, err := facts.Users(readCtx)
+	switch {
+	case err != nil && errors.Is(readCtx.Err(), context.DeadlineExceeded):
+		note(h.e, "the user database did not answer within %v, so the applied report lists none of the server's own accounts and says the list is cut: %v", bound, err)
+		return &report.ServerAccounts{Unlisted: true, Created: created}, nil
+	case err != nil:
+		return nil, fmt.Errorf("the user database does not read: %w", err)
+	}
+	return &report.ServerAccounts{Listed: listed, Unlisted: unlisted, Created: created}, nil
 }
 
 // reported spends the losses that the login notice of logins showed, once an applied report with that notice is durable

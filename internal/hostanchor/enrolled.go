@@ -74,10 +74,11 @@ func ValidIssuer(s string) bool { return names.Text(s, 1, MaxIssuer) }
 // ValidRootLoginWhy is whether s may be an enrol answer's root_login_why: 1 to [MaxRootLoginWhy] bytes of printable ASCII.
 func ValidRootLoginWhy(s string) bool { return names.Text(s, 1, MaxRootLoginWhy) }
 
-// ValidInstallUser is whether s may be an enrol answer's install_user: an account name that is not root, not tilism's root
-// account and not one that [names.Reserved] keeps, since the owner's tool may make it the user of the host's target.
+// ValidInstallUser is whether s may be an enrol answer's install_user: an account name that is not root, not one that
+// [names.RootAccountOnly] keeps for a root account and not one that [names.Reserved] keeps, since the owner's tool may
+// make it the user of the host's target.
 func ValidInstallUser(s string) bool {
-	return names.ValidAccount(s) && s != names.RootAccount && s != names.TilismRootAccount && !names.Reserved(s)
+	return names.ValidAccount(s) && s != names.RootAccount && !names.RootAccountOnly(s) && !names.Reserved(s)
 }
 
 // DecodeEnrolled reads an enrol answer, without the line end that the host prints after it, and refuses with

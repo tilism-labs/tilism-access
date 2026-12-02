@@ -13,42 +13,55 @@ import (
 // it, "" for the login shell. The zero finding is a login that the rule lets in.
 type finding struct{ why, keyword string }
 
-// refusal says why OpenSSH's allowed_user and auth_root_allowed would turn a key login of a away, or the zero finding.
-// A login with tilism's admin lines forces no command, so forced-commands-only refuses it as no does. The groups and
-// the shell of an account that the host does not have yet are not judged.
-func (c Checker) refusal(t map[string][]string, a account, from client) finding {
+// refusal says why OpenSSH's allowed_user and auth_root_allowed would turn a key login of a away, or the zero finding. A
+// login with tilism's admin lines forces no command, so forced-commands-only refuses it as no does. The groups and the
+// shell of an account that the host does not have yet are not judged.
+func (c Checker) refusal(t map[string][]string, a account, from clients) finding {
+	return first(c.refusals(t, a, from))
+}
+
+func (c Checker) refusals(t map[string][]string, a account, from clients) []finding {
+	var found []finding
 	if v := t["permitrootlogin"]; a.root && len(v) > 0 && (v[0] == "no" || v[0] == "forced-commands-only") {
-		return finding{"PermitRootLogin " + v[0] + " turns its key logins away", "permitrootlogin"}
+		found = append(found, finding{"PermitRootLogin " + v[0] + " turns its key logins away", "permitrootlogin"})
 	}
 	if v := t["pubkeyauthentication"]; len(v) > 0 && v[0] == "no" {
-		return finding{"PubkeyAuthentication no turns its key logins away", "pubkeyauthentication"}
+		found = append(found, finding{"PubkeyAuthentication no turns its key logins away", "pubkeyauthentication"})
 	}
-	useDNS := value(t, "usedns") == "yes"
 	listed := func(deny bool) func(string) bool {
 		return func(p string) bool {
-			u, host := userPart(p)
-			return match(u, a.name) && (host == "" || from.holds(host, deny, useDNS))
+			u, everyHost := userPart(p)
+			return match(u, a.name) && (everyHost || from.holds(deny))
 		}
 	}
 	if slices.ContainsFunc(t["denyusers"], listed(true)) {
-		return finding{"DenyUsers names it", "denyusers"}
+		found = append(found, finding{"DenyUsers names it", "denyusers"})
 	}
 	if l := t["allowusers"]; len(l) > 0 && !slices.ContainsFunc(l, listed(false)) {
-		return finding{"AllowUsers does not list it", "allowusers"}
+		found = append(found, finding{"AllowUsers does not list it", "allowusers"})
 	}
 	if a.unmade {
-		return finding{}
+		return found
 	}
 	if anyGroup(t["denygroups"], a.groups) {
-		return finding{"DenyGroups names a group that it is in", "denygroups"}
+		found = append(found, finding{"DenyGroups names a group that it is in", "denygroups"})
 	}
 	if l := t["allowgroups"]; len(l) > 0 && !anyGroup(l, a.groups) {
-		return finding{"AllowGroups lists none of its groups", "allowgroups"}
+		found = append(found, finding{"AllowGroups lists none of its groups", "allowgroups"})
 	}
 	if chroot := value(t, "chrootdirectory"); chroot == "" || chroot == "none" {
-		return finding{why: c.shellRefusal(a.shell)}
+		if why := c.shellRefusal(a.shell); why != "" {
+			found = append(found, finding{why: why})
+		}
 	}
-	return finding{}
+	return found
+}
+
+func first(found []finding) finding {
+	if len(found) == 0 {
+		return finding{}
+	}
+	return found[0]
 }
 
 func (c Checker) shellRefusal(shell string) string {
@@ -75,17 +88,14 @@ func (c Checker) ShellProblem(shell string) string {
 
 const shellEnds = "its login shell ends every login"
 
-// userPart splits an AllowUsers or DenyUsers entry at its last `@`, as match_user does. A host part of `*` holds for every
-// client, so it is no host part.
-func userPart(entry string) (user, host string) {
+// userPart is the user part of an AllowUsers or DenyUsers entry, split at its last `@` as match_user does, and whether the
+// entry holds for every client: it has no `@`, or its host part is `*`.
+func userPart(entry string) (user string, everyHost bool) {
 	i := strings.LastIndexByte(entry, '@')
-	switch {
-	case i < 0:
-		return entry, ""
-	case entry[i+1:] == "*":
-		return entry[:i], ""
+	if i < 0 {
+		return entry, true
 	}
-	return entry[:i], entry[i+1:]
+	return entry[:i], entry[i+1:] == "*"
 }
 
 func anyGroup(list, groups []string) bool {
@@ -124,32 +134,38 @@ func match(pattern, s string) bool {
 // that is not the owner's is the host's own restriction and stays, and the command is not named, since a command line can
 // hold a secret.
 func (c Checker) trap(t map[string][]string, a account, owner bool) finding {
+	return first(c.traps(t, a, owner))
+}
+
+func (c Checker) traps(t map[string][]string, a account, owner bool) []finding {
+	var found []finding
 	if endsAtOnce(a.shell) {
-		return finding{why: shellEnds}
+		found = append(found, finding{why: shellEnds})
 	}
 	if fc := value(t, "forcecommand"); fc != "" && fc != "none" {
 		forced := func(why string) finding { return finding{why, "forcecommand"} }
 		switch prog := program(fc); {
 		case endsAtOnce(prog):
-			return forced("ForceCommand runs a program that ends every login")
+			found = append(found, forced("ForceCommand runs a program that ends every login"))
 		case path.IsAbs(prog) && c.missing(prog):
-			return forced("ForceCommand runs a program that is not there")
+			found = append(found, forced("ForceCommand runs a program that is not there"))
 		case owner:
-			return forced("ForceCommand keeps it from a shell, which every way in of the owner's must reach")
+			found = append(found, forced("ForceCommand keeps it from a shell, which every way in of the owner's must reach"))
 		}
 	}
-	switch chroot := value(t, "chrootdirectory"); {
-	case value(t, "maxsessions") == "0":
-		return finding{"MaxSessions 0 lets no login open a session", "maxsessions"}
-	case chroot != "" && chroot != "none":
-		return finding{"ChrootDirectory keeps its logins from the host's shell and files", "chrootdirectory"}
-	case value(t, "permittty") == "no":
-		return finding{"PermitTTY no gives its logins no terminal", "permittty"}
+	if value(t, "maxsessions") == "0" {
+		found = append(found, finding{"MaxSessions 0 lets no login open a session", "maxsessions"})
+	}
+	if chroot := value(t, "chrootdirectory"); chroot != "" && chroot != "none" {
+		found = append(found, finding{"ChrootDirectory keeps its logins from the host's shell and files", "chrootdirectory"})
+	}
+	if value(t, "permittty") == "no" {
+		found = append(found, finding{"PermitTTY no gives its logins no terminal", "permittty"})
 	}
 	if m := t["authenticationmethods"]; len(m) > 0 && !slices.Contains(m, "publickey") && !slices.Contains(m, "any") {
-		return finding{"AuthenticationMethods asks for more than its key", "authenticationmethods"}
+		found = append(found, finding{"AuthenticationMethods asks for more than its key", "authenticationmethods"})
 	}
-	return finding{}
+	return found
 }
 
 func value(t map[string][]string, k string) string { return strings.Join(t[k], " ") }

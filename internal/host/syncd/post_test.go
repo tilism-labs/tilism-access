@@ -3,9 +3,12 @@
 package syncd
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -288,6 +291,40 @@ func TestAFailingReportHoldsBackOnlyItsOwnKind(t *testing.T) {
 	}
 	if r := f.drain(); len(r.Items) != 1 || r.Items[0].Kind != wire.KindGrants {
 		t.Errorf("apply read %d files; want the grants document", len(r.Items))
+	}
+}
+
+func TestAnUnauthenticatedPostIsAWarningUnlessAPendingJoinWaitsForThePublish(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		pending bool
+		want    string
+	}{
+		{name: "a server that holds a pending join", pending: true, want: "level=INFO"},
+		{name: "a server that holds none", want: "level=WARN"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			k := newCoordinator(t)
+			k.post = func(string) error { return failWith(connect.CodeUnauthenticated) }
+			f.point(k)
+			f.report("")
+			if tc.pending {
+				o := wire.JoinOutcome{SID: bytes.Repeat([]byte{1}, wire.JoinSIDSize), TA: bytes.Repeat([]byte{4}, wire.JoinTagSize)}
+				if err := f.apply.WriteJoinOutcome(o); err != nil {
+					t.Fatal(err)
+				}
+			}
+			s, w := f.start()
+			var logs bytes.Buffer
+			s.Log = slog.New(slog.NewTextHandler(&logs, nil))
+			_, _ = s.round(t.Context(), w)
+			lines := strings.Split(logs.String(), "\n")
+			i := slices.IndexFunc(lines, func(l string) bool { return strings.Contains(l, "posting failed") })
+			if i < 0 || !strings.Contains(lines[i], tc.want) {
+				t.Errorf("sync logged %q; want the failed post at %s", logs.String(), tc.want)
+			}
+		})
 	}
 }
 

@@ -35,125 +35,175 @@ const (
 )
 
 // Pending is `tilism pending`. A request is shown only when an agent of the followed head signed it and its ts is inside the stored window, and one with a signed line in the journal is never offered for
-// `approve` or `deny` again. With a.JSON the rows are printed in 1 write after every row is built, so any error leaves Admin.Out empty.
+// `approve` or `deny` again. No lock is held across a call to the service, and with a.JSON the rows are printed in 1 write, so any error leaves Admin.Out empty.
 func (a Approver) Pending(ctx context.Context) error {
-	return a.Admin.LockedState(func(paths localstate.Paths, s *keys.State) error {
-		sess, err := a.openPublished(ctx, paths, s)
-		if err != nil {
+	var (
+		sess    session
+		journal journalRead
+		record  ownerchange.Record
+		kept    *changes.Change
+	)
+	snap, err := a.Admin.TakeSnapshot(ctx, func(paths localstate.Paths, s keys.State) (err error) {
+		if sess, err = a.openPublished(ctx, paths, &s); err != nil {
 			return err
 		}
-		j, err := approvaljournal.Open(filepath.Join(paths.Owner, localstate.ApprovalJournalFile), a.Admin.Now())
-		if err != nil {
+		if journal, err = a.readJournal(paths); err != nil {
 			return err
 		}
-		defer func() { _ = j.Close() }()
-		unsent := j.Pending(a.Admin.Now())
-		record, err := ownerchange.LoadRecord(paths.Owner)
-		if err != nil {
+		if record, err = ownerchange.LoadRecord(paths.Owner); err != nil {
 			return err
 		}
-		var kept *changes.Change
 		if !a.JSON {
-			if kept, err = readHeld(ctx, paths); err != nil {
-				return err
+			kept, err = readHeld(ctx, paths)
+		}
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	s, unsent := &snap.State, journal.unsent
+	followed, err := a.publisher().FollowToRead(ctx, snap.Paths, sess.service, s, sess.read)
+	if err != nil {
+		return a.ended(unsent, uncounted(kept, "the head could not be read"), err)
+	}
+	head, v := followed.Head(), followed.Verifier()
+	held, err := a.heldLine(ctx, v, head, kept)
+	if err != nil {
+		return a.ended(unsent, held, err)
+	}
+	resp, err := coordinator.ListRequests(ctx, sess.service, s.Tenant, sess.read, nil)
+	if err != nil {
+		return a.ended(unsent, held, fmt.Errorf("the pending requests could not be read: %w", err))
+	}
+	var rows []row
+	var waiting []ownerchange.Change
+	var asked []shownChange
+	for i, listed := range resp.GetRequests() {
+		if change := listed.GetOwnerChange(); change != nil {
+			if c, ok := a.ownerChange(i+1, change); ok && !record.Ended(c.ID) {
+				waiting = append(waiting, c)
+				asked = append(asked, shownOf(c, head.Doc()))
 			}
+			continue
 		}
-		head, v, err := a.followHead(ctx, paths, s, sess)
-		if err != nil {
-			return a.ended(unsent, uncounted(kept, "the head could not be read"), err)
-		}
-		held, err := a.heldLine(ctx, v, head, kept)
+		r, err := a.classify(ctx, v, head.Doc(), s.Tenant, i+1, "", listed.GetAccess().GetRequest(), journal.fate)
 		if err != nil {
 			return a.ended(unsent, held, err)
 		}
-		resp, err := coordinator.ListRequests(ctx, sess.service, s.Tenant, sess.read, nil)
-		if err != nil {
-			return a.ended(unsent, held, fmt.Errorf("the pending requests could not be read: %w", err))
+		if r.id != "" && slices.ContainsFunc(rows, func(earlier row) bool { return earlier.id == r.id }) {
+			return a.ended(unsent, held, repeatedID(r.id))
 		}
-		var rows []row
-		var waiting []ownerchange.Change
-		var asked []shownChange
-		for i, listed := range resp.GetRequests() {
-			if change := listed.GetOwnerChange(); change != nil {
-				if c, ok := a.ownerChange(i+1, change); ok && !record.Ended(c.ID) {
-					waiting = append(waiting, c)
-					asked = append(asked, shownOf(c, head.Doc()))
-				}
-				continue
-			}
-			r, err := a.classify(ctx, v, head.Doc(), s.Tenant, i+1, "", listed.GetAccess().GetRequest(), journaled(j, unsent))
-			if err != nil {
-				return a.ended(unsent, held, err)
-			}
-			if r.id != "" && slices.ContainsFunc(rows, func(earlier row) bool { return earlier.id == r.id }) {
-				return a.ended(unsent, held, repeatedID(r.id))
-			}
-			rows = append(rows, r)
-		}
-		more := resp.GetNext() != ""
-		// readAt is both the document's read_at and the HeldAt that the record keeps, so that they are 1 time.
-		readAt := a.Admin.Now()
-		record = record.Update(waiting, head.Doc(), more, readAt, func(due []ownerchange.Seen) map[string]ownerchange.Ended {
-			return a.decide(ctx, sess, s.Tenant, head, readAt, due)
-		})
-		if err := record.Save(paths.Owner); err != nil {
+		rows = append(rows, r)
+	}
+	more := resp.GetNext() != ""
+	// readAt is both the document's read_at and the HeldAt that the record keeps, so that they are 1 time.
+	readAt := a.Admin.Now()
+	updated := record.Update(waiting, head.Doc(), more, readAt, func(due []ownerchange.Seen) map[string]ownerchange.Ended {
+		return a.decide(ctx, sess, s.Tenant, head, readAt, due)
+	})
+	err = snap.Keep(ctx, func() error {
+		if err := a.publisher().KeepRead(ctx, snap.Paths, s, followed); err != nil {
 			return err
 		}
-		if a.JSON {
-			l := newListing(readAt, rows, asked, unsent, more)
-			for _, e := range record.Answered() {
-				l.Answered = append(l.Answered, answerOf(e))
-			}
-			return jsondoc.Write(a.Admin.Out, l)
-		}
-		a.listPending(rows, asked, unsent, held, more)
-		return nil
+		return updated.Save(snap.Paths.Owner)
 	})
+	// An end that was not saved is not printed, because the next read decides it again.
+	switch {
+	case keys.SayDropped(a.Admin.Err, "pending", "the head that it followed and the owner changes that it decided", err):
+	case err != nil:
+		return err
+	default:
+		record = updated
+	}
+	if a.JSON {
+		l := newListing(readAt, rows, asked, unsent, more)
+		for _, e := range record.Answered() {
+			l.Answered = append(l.Answered, answerOf(e))
+		}
+		return jsondoc.Write(a.Admin.Out, l)
+	}
+	a.listPending(rows, asked, unsent, held, more)
+	return nil
+}
+
+type journalRead struct {
+	unsent []approvaljournal.Signed
+	fate   func(id string) fate
+}
+
+// readJournal reads the approvals journal under the caller's hold of the locks ([keys.Admin.TakeSnapshot]), because
+// [approvaljournal.Open] rewrites the file, which an `approve` that holds the locks appends to.
+func (a Approver) readJournal(paths localstate.Paths) (journalRead, error) {
+	j, err := approvaljournal.Open(filepath.Join(paths.Owner, localstate.ApprovalJournalFile), a.Admin.Now())
+	if err != nil {
+		return journalRead{}, err
+	}
+	defer func() { _ = j.Close() }()
+	unsent := j.Pending(a.Admin.Now())
+	return journalRead{unsent: unsent, fate: journaled(j, unsent)}, nil
 }
 
 // PendingNoFollow is `tilism pending --json --request ID --no-follow`, for a process such as the app's push extension that may be
-// ended at any point. It judges request id under the head that this device stored, asks the service only with GetRequest, and
-// rewrites no file but the journal. A request that is unknown, not pending or another ID than the one asked is the empty
-// document.
+// ended at any point. It judges request id under the head that this device stored, asks the service only with GetRequest, with no
+// lock held, and rewrites no file but the journal. A request that is unknown, not pending or another ID than the one asked is the
+// empty document.
 func (a Approver) PendingNoFollow(ctx context.Context, id string) error {
-	return a.Admin.LockedState(func(paths localstate.Paths, s *keys.State) error {
-		sess, err := a.openPublished(ctx, paths, s)
-		if err != nil {
-			return err
-		}
-		v, err := publish.Publisher{Admin: a.Admin, Verifier: a.Verifier}.OpenVerifier(ctx, paths)
-		if err != nil {
-			return err
-		}
-		head, err := publish.Publisher{Admin: a.Admin, Verifier: v}.StateHead(ctx, paths, *s)
-		if err != nil {
-			return err
-		}
-		j, err := approvaljournal.Open(filepath.Join(paths.Owner, localstate.ApprovalJournalFile), a.Admin.Now())
-		if err != nil {
-			return err
-		}
-		defer func() { _ = j.Close() }()
-		unsent := j.Pending(a.Admin.Now())
-		got, ok, err := coordinator.GetRequest(ctx, sess.service, s.Tenant, sess.read, id)
-		switch {
-		case coordinator.Unimplemented(err):
-			return fmt.Errorf("the coordination service gives no single request, and reading the listing is what this path avoids: %w", err)
-		case err != nil:
-			return fmt.Errorf("the request could not be read: %w", err)
-		}
-		var rows []row
-		if ok && got.GetState() == ownerv1.RequestState_REQUEST_STATE_PENDING {
-			switch r, err := a.classify(ctx, v, head.Doc(), s.Tenant, 1, id, got.GetRequest(), journaled(j, unsent)); {
-			case errors.Is(err, ErrNotFound):
-			case err != nil:
-				return err
-			default:
-				rows = append(rows, r)
-			}
-		}
-		return jsondoc.Write(a.Admin.Out, newListing(a.Admin.Now(), rows, nil, unsent, false))
+	var local noFollowLocal
+	snap, err := a.Admin.TakeSnapshot(ctx, func(paths localstate.Paths, s keys.State) (err error) {
+		local, err = a.readNoFollowLocal(ctx, paths, s)
+		return err
 	})
+	if err != nil {
+		return err
+	}
+	tenant, sess, v, journal := snap.State.Tenant, local.sess, local.v, local.journal
+	got, ok, err := coordinator.GetRequest(ctx, sess.service, tenant, sess.read, id)
+	switch {
+	case coordinator.Unimplemented(err):
+		return fmt.Errorf("the coordination service gives no single request, and reading the listing is what this path avoids: %w", err)
+	case err != nil:
+		return fmt.Errorf("the request could not be read: %w", err)
+	}
+	var rows []row
+	if ok && got.GetState() == ownerv1.RequestState_REQUEST_STATE_PENDING {
+		switch r, err := a.classify(ctx, v, local.head.Doc(), tenant, 1, id, got.GetRequest(), journal.fate); {
+		case errors.Is(err, ErrNotFound):
+		case err != nil:
+			return err
+		default:
+			rows = append(rows, r)
+		}
+	}
+	return jsondoc.Write(a.Admin.Out, newListing(a.Admin.Now(), rows, nil, journal.unsent, false))
+}
+
+type noFollowLocal struct {
+	sess    session
+	v       sigdoc.Verifier
+	head    policydoc.Parsed
+	journal journalRead
+}
+
+// readNoFollowLocal is the snapshot's read of [Approver.PendingNoFollow], in the order of the refusals that [Approver.Pending]
+// makes before its first call. It asks the network nothing.
+func (a Approver) readNoFollowLocal(ctx context.Context, paths localstate.Paths, s keys.State) (noFollowLocal, error) {
+	sess, err := a.openPublished(ctx, paths, &s)
+	if err != nil {
+		return noFollowLocal{}, err
+	}
+	v, err := a.publisher().OpenVerifier(ctx, paths)
+	if err != nil {
+		return noFollowLocal{}, err
+	}
+	head, err := publish.Publisher{Admin: a.Admin, Verifier: v}.StateHead(ctx, paths, s)
+	if err != nil {
+		return noFollowLocal{}, err
+	}
+	journal, err := a.readJournal(paths)
+	if err != nil {
+		return noFollowLocal{}, err
+	}
+	return noFollowLocal{sess: sess, v: v, head: head, journal: journal}, nil
 }
 
 // readHeld is the change that this device holds, or nil when it holds none. A file that can't be read is an error, because

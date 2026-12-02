@@ -13,7 +13,7 @@ const (
 	MaxBatch = 500
 	// MaxAppliedReport, MaxLoginReport and MaxClaimReport are the largest report of each kind, in bytes, and the wire
 	// caps of pkg/proto are derived from these.
-	MaxAppliedReport = 17 << 10
+	MaxAppliedReport = 19 << 10
 	MaxLoginReport   = 448 << 10
 	MaxClaimReport   = 320 << 10
 
@@ -43,6 +43,10 @@ const CapLoginProof = "login-proof"
 // CapConfirmState is the cap that says that the host takes confirm_by and sets Unconfirmed in every report while it holds an armed
 // change. A report without it has an armed state that is unknown, so that a binary older than the field never reads as confirmed.
 const CapConfirmState = "confirm-state"
+
+// CapServerAccounts says that the host reports the server's own accounts in ServerAccounts, so that absent means none
+// and not unknown.
+const CapServerAccounts = "server-accounts"
 
 // limits returns the caps of a document of at most max bytes and values values, set just over the largest legal report
 // of each kind, so a hostile report costs a coordinator no more than a legal one.
@@ -79,6 +83,13 @@ type AppliedReport struct {
 	// host whose Caps list routine-accounts, and unknown for one that does not.
 	RoutineAccounts bundle.List[string] `bundle:"routine_accounts,omitempty,max=64"`
 	RoutineDropped  bool                `bundle:"routine_dropped,omitempty"`
+	// ServerAccounts are the accounts other than root that the host's render takes as ones the host service did not
+	// create, in ascending byte order and each once. Empty means none for a host whose Caps hold [CapServerAccounts] and
+	// unknown otherwise; over 64, the host gives the 64 lowest and sets ServerAccountsCut.
+	ServerAccounts bundle.List[string] `bundle:"server_accounts,omitempty,max=64"`
+	// ServerAccountsCut says that the server may have more such accounts than ServerAccounts holds. It is written only
+	// as true, and only with [CapServerAccounts].
+	ServerAccountsCut bool `bundle:"server_accounts_cut,omitempty"`
 	// TimeMark is the host's high-water mark of the time it has seen, in Unix seconds.
 	TimeMark uint64 `bundle:"time_mark"`
 	TS       uint64 `bundle:"ts"`
@@ -183,6 +194,10 @@ func (r AppliedReport) validate() error {
 		return invalid("hash and version are given together or not at all")
 	case r.LoginSeq != 0 && !canon.ListHas(r.Caps, CapLoginProof):
 		return invalid("login_seq is given without the cap %s", CapLoginProof)
+	case r.ServerAccounts.Len() != 0 && !canon.ListHas(r.Caps, CapServerAccounts):
+		return invalid("server_accounts is given without the cap %s", CapServerAccounts)
+	case r.ServerAccountsCut && !canon.ListHas(r.Caps, CapServerAccounts):
+		return invalid("server_accounts_cut is given without the cap %s", CapServerAccounts)
 	case r.Hash != "" && !names.ValidPreviousHash(r.Hash):
 		return invalid("hash %s is not sha256: and 64 hex digits", quote(r.Hash))
 	case !names.ValidPreviousHash(r.Records):
@@ -203,6 +218,9 @@ func (r AppliedReport) validate() error {
 			return refuse(bundle.ErrName, "routine account %s", quote(a))
 		}
 	}
+	if err := validServerAccounts(r.ServerAccounts); err != nil {
+		return err
+	}
 	for _, f := range r.Refused.All() {
 		if !names.Text(f.Kind, 0, maxTag) || !names.Text(f.Subject, 0, maxSubject) || !names.Text(f.Text, 1, MaxRefusedText) {
 			return invalid("a refusal has a kind, a subject or a text outside its length or printable characters")
@@ -216,6 +234,20 @@ func (r AppliedReport) validate() error {
 	if j := r.Rejected; j != (Rejection{}) {
 		if j.Version == 0 || !names.ValidPreviousHash(j.Hash) || !names.Text(j.Text, 0, MaxRejectedText) {
 			return invalid("rejected has no version, a hash that is not sha256: and 64 hex digits, or a text over %d characters", MaxRejectedText)
+		}
+	}
+	return nil
+}
+
+// validServerAccounts checks the list of a report's server accounts. An entry that is not an account name is
+// [bundle.ErrName], and a list that is not in ascending byte order, or that holds an entry twice, is [bundle.ErrInvalid].
+func validServerAccounts(accounts bundle.List[string]) error {
+	for i, a := range accounts.All() {
+		if !names.ValidAccount(a) {
+			return refuse(bundle.ErrName, "server account %s", quote(a))
+		}
+		if i > 0 && a <= accounts.At(i-1) {
+			return invalid("server account %s is not above the one before it", quote(a))
 		}
 	}
 	return nil
