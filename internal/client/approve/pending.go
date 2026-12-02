@@ -15,6 +15,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/jsondoc"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tilism-access/internal/client/ownerchange"
 	"github.com/tilism-labs/tilism-access/internal/client/policy"
 	"github.com/tilism-labs/tilism-access/internal/client/publish"
 	"github.com/tilism-labs/tilism-access/internal/sigdoc"
@@ -33,9 +34,8 @@ const (
 	stopRemoved     = "removed"
 )
 
-// Pending is `tilism pending`. A request is shown only when an agent of the followed head signed it and its ts is inside the stored
-// window, and one with a signed line in the journal is never offered for `approve` or `deny` again. With a.JSON the rows are printed in
-// 1 write after every row is built, so any error leaves Admin.Out empty.
+// Pending is `tilism pending`. A request is shown only when an agent of the followed head signed it and its ts is inside the stored window, and one with a signed line in the journal is never offered for
+// `approve` or `deny` again. With a.JSON the rows are printed in 1 write after every row is built, so any error leaves Admin.Out empty.
 func (a Approver) Pending(ctx context.Context) error {
 	return a.Admin.LockedState(func(paths localstate.Paths, s *keys.State) error {
 		sess, err := a.openPublished(ctx, paths, s)
@@ -48,6 +48,10 @@ func (a Approver) Pending(ctx context.Context) error {
 		}
 		defer func() { _ = j.Close() }()
 		unsent := j.Pending(a.Admin.Now())
+		record, err := ownerchange.LoadRecord(paths.Owner)
+		if err != nil {
+			return err
+		}
 		var kept *changes.Change
 		if !a.JSON {
 			if kept, err = readHeld(ctx, paths); err != nil {
@@ -67,11 +71,13 @@ func (a Approver) Pending(ctx context.Context) error {
 			return a.ended(unsent, held, fmt.Errorf("the pending requests could not be read: %w", err))
 		}
 		var rows []row
+		var waiting []ownerchange.Change
 		var asked []shownChange
 		for i, listed := range resp.GetRequests() {
 			if change := listed.GetOwnerChange(); change != nil {
-				if shown, ok := a.ownerChangeRow(head.Doc(), i+1, change); ok {
-					asked = append(asked, shown)
+				if c, ok := a.ownerChange(i+1, change); ok && !record.Ended(c.ID) {
+					waiting = append(waiting, c)
+					asked = append(asked, shownOf(c, head.Doc()))
 				}
 				continue
 			}
@@ -79,11 +85,26 @@ func (a Approver) Pending(ctx context.Context) error {
 			if err != nil {
 				return a.ended(unsent, held, err)
 			}
+			if r.id != "" && slices.ContainsFunc(rows, func(earlier row) bool { return earlier.id == r.id }) {
+				return a.ended(unsent, held, repeatedID(r.id))
+			}
 			rows = append(rows, r)
 		}
 		more := resp.GetNext() != ""
+		// readAt is both the document's read_at and the HeldAt that the record keeps, so that they are 1 time.
+		readAt := a.Admin.Now()
+		record = record.Update(waiting, head.Doc(), more, readAt, func(due []ownerchange.Seen) map[string]ownerchange.Ended {
+			return a.decide(ctx, sess, s.Tenant, head, readAt, due)
+		})
+		if err := record.Save(paths.Owner); err != nil {
+			return err
+		}
 		if a.JSON {
-			return jsondoc.Write(a.Admin.Out, newListing(a.Admin.Now(), rows, asked, unsent, more))
+			l := newListing(readAt, rows, asked, unsent, more)
+			for _, e := range record.Answered() {
+				l.Answered = append(l.Answered, answerOf(e))
+			}
+			return jsondoc.Write(a.Admin.Out, l)
 		}
 		a.listPending(rows, asked, unsent, held, more)
 		return nil
@@ -223,9 +244,16 @@ const (
 
 type row struct {
 	n    int
+	id   string
 	req  *shownRequest
 	why  notShown
 	fate fate
+}
+
+// repeatedID refuses a page that holds 2 requests that agents signed under id. No document of such a page is shown or signed,
+// because which of the 2 an approval would pick is the service's choice, not the agent's.
+func repeatedID(id string) error {
+	return fmt.Errorf("the coordination service lists %s twice in 1 page, and a request ID names 1 request, so nothing of the page is shown or signed", FormatID(id))
 }
 
 // Every text value of shownRequest is quoted by [policy.Verbatim], once, here. The fields are listed one by one so that the CI
@@ -273,7 +301,7 @@ func (a Approver) classify(ctx context.Context, v sigdoc.Verifier, d policydoc.D
 		return row{}, ErrNotFound
 	case agentdoc.CheckStoredWindow(req.TS, a.Admin.Now()) != nil:
 		//nolint:nilerr // the window's refusal is the row's reason, and carries the ts, which is a field
-		return row{n: n, why: outsideWindow()}, nil
+		return row{n: n, id: req.ID, why: outsideWindow()}, nil
 	}
 	q := policy.Verbatim
 	shown := shownRequest{
@@ -283,7 +311,7 @@ func (a Approver) classify(ctx context.Context, v sigdoc.Verifier, d policydoc.D
 	if req.Command != "" {
 		shown.Command = q(req.Command)
 	}
-	return row{n: n, req: &shown, fate: journal(req.ID)}, nil
+	return row{n: n, id: req.ID, req: &shown, fate: journal(req.ID)}, nil
 }
 
 func (r row) text() string {
@@ -373,8 +401,11 @@ type listing struct {
 	Waiting  []any        `json:"waiting"`
 	NotShown []hiddenDoc  `json:"not_shown"`
 	Unsent   []unsentCert `json:"unsent"`
-	More     bool         `json:"more"`
-	Stop     *string      `json:"stop"`
+	// Answered is the owner changes that this device saw waiting and that ended, and `[]` in the no-follow form, which lists no
+	// owner change.
+	Answered []shownAnswer `json:"answered"`
+	More     bool          `json:"more"`
+	Stop     *string       `json:"stop"`
 }
 
 type hiddenDoc struct {
@@ -389,7 +420,10 @@ type unsentCert struct {
 // `waiting` holds only what waits for the owner, so a request that this device signed is not in it: an unsent one is in
 // `unsent`, and a sent one is nowhere.
 func newListing(now time.Time, rows []row, asked []shownChange, unsent []approvaljournal.Signed, more bool) listing {
-	l := listing{V: jsonVersion, ReadAt: jsondoc.Time(now), Waiting: []any{}, NotShown: []hiddenDoc{}, Unsent: []unsentCert{}, More: more}
+	l := listing{
+		V: jsonVersion, ReadAt: jsondoc.Time(now), Waiting: []any{}, NotShown: []hiddenDoc{}, Unsent: []unsentCert{}, Answered: []shownAnswer{},
+		More: more,
+	}
 	for _, r := range rows {
 		switch {
 		case r.req == nil:

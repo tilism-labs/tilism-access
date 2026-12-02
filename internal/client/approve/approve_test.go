@@ -207,7 +207,7 @@ func TestApproveRefusesBeforeItSigns(t *testing.T) {
 	}
 }
 
-func TestApproveStopsReadingAListingAtItsCaps(t *testing.T) {
+func TestApproveRefusesAListingPastItsCapsOrWithAnIDTwice(t *testing.T) {
 	other := func(t *testing.T, n int) []*ownerv1.AccessRequest {
 		var out []*ownerv1.AccessRequest
 		for i := range n {
@@ -232,6 +232,17 @@ func TestApproveStopsReadingAListingAtItsCaps(t *testing.T) {
 			}
 			return append(out, request(t, edSigner(1), nil))
 		}, 0, "lists more than 4 documents", 1},
+		{"a page with the ID twice", func(t *testing.T) []*ownerv1.AccessRequest {
+			return []*ownerv1.AccessRequest{
+				request(t, edSigner(2), func(r *agentdoc.Request) { r.Reason = "rogue" }),
+				request(t, edSigner(1), func(r *agentdoc.Request) { r.TTL = 600 }),
+				request(t, edSigner(1), func(r *agentdoc.Request) { r.TTL = 3600 }),
+			}
+		}, 0, "lists r-" + reqID + " twice in 1 page", 1},
+		{"a page with the same document twice", func(t *testing.T) []*ownerv1.AccessRequest {
+			r := request(t, edSigner(1), nil)
+			return []*ownerv1.AccessRequest{r, r}
+		}, 0, "lists r-" + reqID + " twice in 1 page", 1},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -250,31 +261,6 @@ func TestApproveStopsReadingAListingAtItsCaps(t *testing.T) {
 				t.Errorf("the helper was asked to sign %d times, want 0", got)
 			}
 		})
-	}
-}
-
-func TestAServiceThatListsOneIDTwiceGetsOneCertificate(t *testing.T) {
-	w := newWorld(t)
-	w.co.noGet.Store(true)
-	rogue := request(t, edSigner(2), func(r *agentdoc.Request) { r.TTL, r.Reason = 1200, "rogue" })
-	a := request(t, edSigner(1), func(r *agentdoc.Request) { r.TTL, r.Reason = 600, "A" })
-	b := request(t, edSigner(1), func(r *agentdoc.Request) { r.TTL, r.Reason = 3600, "B" })
-	w.co.list(rogue, a, b)
-	if err := w.approve(reqID, "y\n", false); err != nil {
-		t.Fatalf("the first approval: %v", err)
-	}
-	if got := certOf(t, w, reqID).ValidBefore - epochTS; got != 600 {
-		t.Errorf("the certificate lives %d seconds after now, want the 600 of the first document that an agent signed", got)
-	}
-	w.co.list(b)
-	if err := w.approve(reqID, "y\n", false); !errors.Is(err, ErrSigned) {
-		t.Errorf("the second approval = %v, want %v", err, ErrSigned)
-	}
-	if got := len(w.co.certs()); got != 1 {
-		t.Errorf("the service holds %d certificates, want 1", got)
-	}
-	if got := w.asked(); len(got) != 1 {
-		t.Errorf("the helper was asked %v, want the certificate of the first approval alone", got)
 	}
 }
 

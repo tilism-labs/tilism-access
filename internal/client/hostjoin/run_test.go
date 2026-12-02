@@ -627,6 +627,8 @@ func TestAnEndRecordsWhatTheServiceSays(t *testing.T) {
 		cancelState ownerv1.HostJoinState
 		cancelErr   error
 		endJoin     End
+		endSID      []byte
+		want        error
 		wantEnd     End
 		wantCancels int
 	}{
@@ -634,6 +636,7 @@ func TestAnEndRecordsWhatTheServiceSays(t *testing.T) {
 		{name: "a cancel of a join that the server refused", rec: waiting, cancelState: ownerv1.HostJoinState_HOST_JOIN_STATE_REFUSED, wantEnd: EndWrongCode, wantCancels: 1},
 		{name: "a cancel of a join that expired", rec: waiting, cancelState: ownerv1.HostJoinState_HOST_JOIN_STATE_EXPIRED, wantEnd: EndExpired, wantCancels: 1},
 		{name: "an end after the approval", rec: approved, endJoin: "apply-refused", wantEnd: "apply-refused"},
+		{name: "an end of an earlier join of the name", rec: approved, endJoin: "joined", endSID: bytes.Repeat([]byte{7}, 16), want: ErrEnded},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			coord := &fakeCoordinator{cancelState: tc.cancelState, cancelErr: tc.cancelErr}
@@ -643,12 +646,16 @@ func TestAnEndRecordsWhatTheServiceSays(t *testing.T) {
 			}
 			var err error
 			if tc.endJoin != "" {
-				err = r.EndJoin(t.Context(), "db2", tc.endJoin)
+				joined := Joined{Name: "db2", SID: tc.rec.SID}
+				if tc.endSID != nil {
+					joined.SID = tc.endSID
+				}
+				err = r.EndJoin(t.Context(), joined, Ending{End: tc.endJoin})
 			} else {
 				_, _, err = r.Cancel(t.Context(), "db2")
 			}
-			if err != nil {
-				t.Fatal(err)
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("the end = %v, want %v", err, tc.want)
 			}
 			if rec, _, _ := r.Store.Read("db2"); rec.End != tc.wantEnd || coord.cancels != tc.wantCancels {
 				t.Errorf("the record ends %q and the service got %d cancels, want %q and %d", rec.End, coord.cancels, tc.wantEnd, tc.wantCancels)
@@ -699,6 +706,38 @@ func TestARecordThatLapsesBeforeTheApprovalEndsWithTheService(t *testing.T) {
 				t.Errorf("the record ends %q and the service got %d cancels, want %q and %d", rec.End, coord.cancels, wantEnd, wantCancels)
 			}
 		})
+	}
+}
+
+func TestASecondApprovalOfAJoinWaitsForTheFirstAndPublishesNothing(t *testing.T) {
+	r := runOf(t, t.TempDir(), newFixture(t), &fakeCoordinator{srv: newServer(t, typedCode, offerOf(t))}, newClock())
+	joined, err := r.Answer(t.Context(), []byte(typedCode), "db2", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondDone := make(chan error, 1)
+	var secondErr error
+	secondEarly, secondPublished := false, false
+	firstErr := r.Approve(t.Context(), joined, func(context.Context) (Approval, error) {
+		go func() {
+			secondDone <- r.Approve(t.Context(), joined, func(context.Context) (Approval, error) {
+				secondPublished = true
+				return Approval{Published: true}, nil
+			})
+		}()
+		select {
+		case secondErr = <-secondDone:
+			secondEarly = true
+		case <-time.After(200 * time.Millisecond):
+		}
+		return Approval{Published: true}, nil
+	})
+	if !secondEarly {
+		secondErr = <-secondDone
+	}
+	if rec, _, _ := r.Store.Read("db2"); firstErr != nil || secondEarly || !errors.Is(secondErr, ErrApproved) || secondPublished || !rec.Approved {
+		t.Errorf("the approvals ended %v and %v, the second was done before db2 was let go %t and published %t, and db2 is approved %t, want nil, %v, false, false and true",
+			firstErr, secondErr, secondEarly, secondPublished, rec.Approved, ErrApproved)
 	}
 }
 

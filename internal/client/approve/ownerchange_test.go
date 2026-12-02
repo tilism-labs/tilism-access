@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -70,6 +71,67 @@ func TestPendingListsOwnerChangesAfterTheRequestsByTheirPlaceInThePage(t *testin
 	}
 	if lines := strings.Split(strings.TrimSpace(stderr.String()), "\n"); len(lines) != 1 || !strings.Contains(lines[0], "position 3") {
 		t.Errorf("stderr = %q, want 1 line for the owner change at position 3", stderr.String())
+	}
+}
+
+func TestPendingAnswersTheOwnerChangesThatLeftTheListing(t *testing.T) {
+	w := newWorld(t)
+	both := []*ownerv1.OwnerChange{
+		ownerChangeOf(giveID, ownerv1.OwnerChangeAction_OWNER_CHANGE_ACTION_ACCESS_GIVE),
+		ownerChangeOf(takeID, ownerv1.OwnerChangeAction_OWNER_CHANGE_ACTION_ACCESS_TAKE),
+	}
+	listing := func(changes []*ownerv1.OwnerChange) (waiting int, answered []string) {
+		w.co.mu.Lock()
+		w.co.changes = changes
+		w.co.mu.Unlock()
+		var doc struct {
+			Waiting  []json.RawMessage `json:"waiting"`
+			Answered []json.RawMessage `json:"answered"`
+		}
+		if err := json.Unmarshal([]byte(w.pending(true)), &doc); err != nil {
+			t.Fatalf("pending --json is not 1 JSON document: %v", err)
+		}
+		answered = []string{}
+		for _, a := range doc.Answered {
+			answered = append(answered, string(a))
+		}
+		return len(doc.Waiting), answered
+	}
+	reads := func() int {
+		w.co.mu.Lock()
+		defer w.co.mu.Unlock()
+		return w.co.reads
+	}
+	if waiting, got := listing(both); waiting != 2 || len(got) != 0 || reads() != 0 {
+		t.Fatalf("with both changes waiting, waiting holds %d and answered %v after %d reads of the activity log, want 2, none and 0", waiting, got, reads())
+	}
+	var stderr bytes.Buffer
+	w.admin.Err = &stderr
+	w.co.downLog.Store(true)
+	waiting, got := listing(nil)
+	if lines := strings.Split(strings.TrimSpace(stderr.String()), "\n"); waiting != 0 || len(got) != 0 || reads() != 1 ||
+		len(lines) != 1 || !strings.HasPrefix(lines[0], "tilism: ") {
+		t.Fatalf("with the activity log down, waiting holds %d, answered %v and stderr %q after %d reads of it, want none, none, "+
+			"1 tilism: line and 1", waiting, got, stderr.String(), reads())
+	}
+	w.co.downLog.Store(false)
+	detail := "by " + sessionKey
+	w.co.mu.Lock()
+	w.co.activity = []*ownerv1.ActivityEvent{
+		{At: epochTS - 30, Kind: ownerv1.ActivityKind_ACTIVITY_KIND_OWNER_CHANGE_DENIED, Actor: "console", Subject: giveID, Detail: &detail},
+		{At: epochTS - 3600, Kind: ownerv1.ActivityKind_ACTIVITY_KIND_POLICY_PUBLISHED, Actor: "owner", Subject: "policy v1"},
+	}
+	w.co.mu.Unlock()
+	fields := `"agent":"\"agent-m\"","as":"\"ops\"","on":["\"s1\""],"ttl_s":null,"server":null,`
+	want := []string{
+		`{"id":"` + giveID + `","action":"access_give",` + fields + `"end":"denied","by":"console","device":null,"ended_at":"2027-01-15T07:59:30Z","session_key":"` + sessionKey + `"}`,
+		`{"id":"` + takeID + `","action":"access_take",` + fields + `"end":"approved","by":"device","device":"\"mac\"","ended_at":"2027-01-15T07:58:00Z","session_key":null}`,
+	}
+	for read, listed := range [][]*ownerv1.OwnerChange{nil, both} {
+		if waiting, got := listing(listed); waiting != 0 || !slices.Equal(got, want) || reads() != 2 {
+			t.Errorf("read %d: waiting holds %d and answered =\n%s\nafter %d reads of the activity log, want none and\n%s\nafter 2",
+				read+3, waiting, strings.Join(got, "\n"), reads(), strings.Join(want, "\n"))
+		}
 	}
 }
 

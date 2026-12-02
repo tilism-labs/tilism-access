@@ -219,14 +219,16 @@ func lowerHex(s string, digits int) bool {
 	return true
 }
 
-const fingerprintLen = len("SHA256:") + 43
+// FingerprintLen is the length in bytes of a SHA256 fingerprint: "SHA256:" and the 43 characters of the unpadded base64 of 32
+// bytes, which is 50.
+const FingerprintLen = len("SHA256:") + 43
 
 // ValidFingerprint reports whether s is "SHA256:" and the unpadded standard base64 of 32 bytes, as ssh.FingerprintSHA256
 // writes it. A string of another length is refused before it is decoded, since a caller without a token can pass any
 // string.
 func ValidFingerprint(s string) bool {
 	body, ok := strings.CutPrefix(s, "SHA256:")
-	if !ok || len(s) != fingerprintLen {
+	if !ok || len(s) != FingerprintLen {
 		return false
 	}
 	e := base64.RawStdEncoding

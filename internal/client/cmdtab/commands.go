@@ -71,6 +71,7 @@ func Commands() Table {
 				{Name: "service", Kind: String, Value: "URL", Help: "the https address that the server reaches the coordination service at, when this device reaches it by a name that the server can't use, such as a VPN or localhost name. The coordinator must serve that URL too, as a serve --service value with the same pin, and under a ca-sha256 pin its certificate must be valid for that name. It applies only to a server that is not enrolled yet"},
 			},
 			Example: "tilism host add web1 --target deploy@web1.example", Handler: hostAddHandler},
+		{Name: "host join", Sets: Owner, Args: "NAME", Summary: "add a server that ran the install command, by the code that it shows, and publish it in 1 approval", Flags: hostJoinFlags, Output: "host join --json (cmd/tilism/JSON.md)", Example: "tilism host join db2 --addr 10.0.0.12", InCall: true, Handler: hostJoinHandler},
 		{Name: "host remove", Sets: Owner, Args: "NAME", Summary: "take a server out of the policy and restore its static keys", Example: "tilism host remove web1",
 			Flags: []Flag{{Name: "force", Kind: Bool, Help: "publish without the server's rollback when it can't be reached, which leaves it its last access until that expires"}}, Handler: hostRemoveHandler},
 		stub("host list", Owner, "", "list the servers in the policy"),

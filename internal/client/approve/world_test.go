@@ -92,6 +92,7 @@ type coordinatorFake struct {
 	downPolicy  atomic.Bool
 	downGet     atomic.Bool
 	anyChange   atomic.Bool
+	downLog     atomic.Bool
 
 	raw atomic.Pointer[rawAnswer]
 
@@ -105,6 +106,18 @@ type coordinatorFake struct {
 	approved  map[string][]byte
 	denials   []denial
 	denyWith  ownerv1.Refusal
+	activity  []*ownerv1.ActivityEvent
+	reads     int
+}
+
+func (f *coordinatorFake) ListActivity(context.Context, *ownerv1.ListActivityRequest) (*ownerv1.ListActivityResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.reads++
+	if f.downLog.Load() {
+		return nil, connect.NewError(connect.CodeUnavailable, "down")
+	}
+	return &ownerv1.ListActivityResponse{Events: f.activity}, nil
 }
 
 type rawAnswer struct {

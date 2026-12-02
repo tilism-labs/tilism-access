@@ -43,6 +43,10 @@ const ApprovalJournalFile = "approvals.journal"
 // older binary refuse a new field.
 const NotificationsFile = "notifications.json"
 
+// OwnerChangesFile is the record of the owner changes that this device last saw waiting and of the ends that it decided for
+// them, which `pending --json` lists as `answered`.
+const OwnerChangesFile = "owner-changes.json"
+
 // InvitePinsDir is the directory of the approver's invite pins and their counts, in the owner state directory. It is not in
 // a key directory, because a pin is no key material.
 const InvitePinsDir = "invite-pins"

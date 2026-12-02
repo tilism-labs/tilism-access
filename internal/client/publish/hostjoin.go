@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 
@@ -28,6 +29,8 @@ type HostJoin struct {
 	// Anchor is the anchor that the answer carried, which the server holds as its pending join. It must be the anchor that
 	// this device makes for Name from the head that it follows ([addition.anchorFor]).
 	Anchor hostanchor.Anchor
+	// Wait bounds the wait for the server's report ([JoinPublish.AwaitReport]); 0 is host add's 90 seconds.
+	Wait time.Duration
 }
 
 // joinBuildFloor is the lowest build of the host service that a server may join with. Release prep raises it whenever a
@@ -44,21 +47,35 @@ var (
 )
 
 // JoinHost publishes the server that a host join confirmed, in 1 approval, pinning the offer's host key by [hosts.PinCode]
-// and never by known_hosts or a fingerprint. The first refusal is returned with nothing signed, and otherwise the run waits
-// for the report as host add does. A refusal after the anchor was sent leaves the server holding a pending join, which the
-// caller ends with the coordinator.
-func (p Publisher) JoinHost(ctx context.Context, j HostJoin) error {
+// and never by known_hosts or a fingerprint. The first refusal is returned with nothing signed, and otherwise JoinHost
+// returns the publish, whose report the caller waits for ([JoinPublish.AwaitReport]) once it has recorded that the publish
+// landed. A refusal after the anchor was sent leaves the server holding a pending join, which the caller ends with the
+// coordinator.
+func (p Publisher) JoinHost(ctx context.Context, j HostJoin) (JoinPublish, error) {
 	if err := checkLife(p.Life); err != nil {
-		return err
+		return JoinPublish{}, err
 	}
 	if err := checkHostName(j.Name); err != nil {
-		return err
+		return JoinPublish{}, err
 	}
 	ad := &addition{p: p, a: HostAdd{Name: j.Name}, join: &j}
 	if err := ad.readJoinLocally(); err != nil {
-		return err
+		return JoinPublish{}, err
 	}
-	return ad.enrolOver(ctx, joinReach{join: j})
+	out, err := ad.reachAndEnrol(ctx, joinReach{join: j})
+	return JoinPublish{ad: ad, out: out}, err
+}
+
+type JoinPublish struct {
+	ad  *addition
+	out Enrolled
+}
+
+// AwaitReport waits at most the join's Wait for the server's report. It is nil once the server reports that it applied
+// the published policy, a [refusedReport] when its report refused it, and a [LookError] when no such report came in the
+// wait.
+func (j JoinPublish) AwaitReport(ctx context.Context) error {
+	return j.ad.awaitReport(ctx, j.out)
 }
 
 func (ad *addition) readJoinLocally() error {

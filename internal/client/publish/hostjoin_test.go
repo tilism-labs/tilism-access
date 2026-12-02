@@ -49,7 +49,11 @@ func (a *addWorld) joinHost(t *testing.T, j HostJoin) error {
 	t.Helper()
 	p := a.publisher()
 	p.reportWaitOverride = 90 * time.Millisecond
-	return p.JoinHost(t.Context(), j)
+	published, err := p.JoinHost(t.Context(), j)
+	if err != nil {
+		return err
+	}
+	return published.AwaitReport(t.Context())
 }
 
 func TestJoinHostPublishesTheServerPinnedByItsCode(t *testing.T) {

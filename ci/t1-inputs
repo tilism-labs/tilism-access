@@ -30,6 +30,7 @@ internal/client/enrol/
 internal/client/ensure/
 internal/client/gate/
 internal/client/held/
+internal/client/hostjoin/
 internal/client/hosts/
 internal/client/join/
 internal/client/jsondoc/

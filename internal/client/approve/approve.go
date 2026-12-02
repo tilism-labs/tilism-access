@@ -190,29 +190,46 @@ func findRequest(ctx context.Context, service *svc.Service, tenant string, read 
 	return verifyAs(ctx, v, d, tenant, id, got.GetRequest().GetPayload(), got.GetRequest().GetSig())
 }
 
-// findListed is [findRequest] for a service that lists its requests and cannot give 1. A document is picked by decoding it
-// unchecked, but only what [verifyAs] returns is used, and both the pages and the documents that are verified are capped.
+// findListed is [findRequest] for a service that lists its requests and cannot give 1, and only what [verifyAs] returns is
+// used. A second document of the page that verifies under the ID refuses the page ([repeatedID]), because which of the 2 is
+// signed would be the service's choice.
 func findListed(ctx context.Context, service *svc.Service, tenant string, read coordinator.Signer, v sigdoc.Verifier, d policydoc.Doc, id string) (agentdoc.Request, error) {
-	tried := map[[2]string]bool{}
+	verified := map[[2]string]bool{}
 	var after *string
 	for range maxPages {
 		resp, err := coordinator.ListRequests(ctx, service, tenant, read, after)
 		if err != nil {
 			return agentdoc.Request{}, fmt.Errorf("the pending requests could not be read: %w", err)
 		}
+		var found *agentdoc.Request
 		for _, listed := range resp.AccessRequests() {
 			payload, sig := listed.GetRequest().GetPayload(), listed.GetRequest().GetSig()
-			pair := [2]string{string(payload), string(sig)}
-			if r, err := agentdoc.DecodeRequest(payload); err != nil || r.ID != id || tried[pair] {
+			if r, err := agentdoc.DecodeRequest(payload); err != nil || r.ID != id {
 				continue
 			}
-			tried[pair] = true
-			if len(tried) > maxCandidates {
-				return agentdoc.Request{}, fmt.Errorf("the coordination service lists more than %d documents with that ID, which no agent makes", maxCandidates)
+			pair := [2]string{string(payload), string(sig)}
+			signed, tried := verified[pair]
+			if !tried {
+				if len(verified) == maxCandidates {
+					return agentdoc.Request{}, fmt.Errorf("the coordination service lists more than %d documents with that ID, which no agent makes", maxCandidates)
+				}
+				req, err := verifyAs(ctx, v, d, tenant, id, payload, sig)
+				if err != nil && !errors.Is(err, ErrNotFound) {
+					return agentdoc.Request{}, err
+				}
+				signed = err == nil
+				verified[pair] = signed
+				if signed && found == nil {
+					found = &req
+					continue
+				}
 			}
-			if req, err := verifyAs(ctx, v, d, tenant, id, payload, sig); !errors.Is(err, ErrNotFound) {
-				return req, err
+			if signed {
+				return agentdoc.Request{}, repeatedID(id)
 			}
+		}
+		if found != nil {
+			return *found, nil
 		}
 		if resp.GetNext() == "" {
 			break

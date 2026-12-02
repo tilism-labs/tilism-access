@@ -80,9 +80,35 @@ func (p Publisher) openRevocation(ctx context.Context, paths localstate.Paths, s
 		return revocation{}, err
 	}
 	if expired {
-		return revocation{}, fmt.Errorf("the head policy expired at %s, so nothing was revoked. %s", expiryOf(head.Doc()), republishAdvice)
+		return revocation{}, errRevocationExpired(head.Doc())
 	}
 	return revocation{p: p, owner: paths.Owner, service: service, s: s, read: read, head: head, verifier: v}, nil
+}
+
+// revocationOn is [Publisher.openRevocation] for a run that has followed the head already, and refuses a lapsed head as
+// openRevocation does. It follows nothing, so a publish from another device after the run's follow can't change which key it
+// revokes.
+func (p Publisher) revocationOn(ctx context.Context, paths localstate.Paths, s *keys.State, head policydoc.Parsed, expired bool) (revocation, error) {
+	if expired {
+		return revocation{}, errRevocationExpired(head.Doc())
+	}
+	service, err := s.Service()
+	if err != nil {
+		return revocation{}, err
+	}
+	read, err := p.Admin.OpenReadKey(ctx, paths.Owner, *s)
+	if err != nil {
+		return revocation{}, err
+	}
+	v, err := p.verifier(ctx, paths)
+	if err != nil {
+		return revocation{}, err
+	}
+	return revocation{p: p, owner: paths.Owner, service: service, s: s, read: read, head: head, verifier: v}, nil
+}
+
+func errRevocationExpired(doc policydoc.Doc) error {
+	return fmt.Errorf("the head policy expired at %s, so nothing was revoked. %s", expiryOf(doc), republishAdvice)
 }
 
 // openStoredRevocation is [Publisher.openRevocation] for a run that asks the coordination service nothing and opens no read

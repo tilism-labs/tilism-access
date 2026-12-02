@@ -164,6 +164,13 @@ func listRequests(ctx context.Context, s *svc.Service, tenant string, sign Signe
 		&ownerv1.OwnerServiceListRequestsRequest{State: state, After: after, Limit: ownerv1.MaxPage})
 }
 
+// ListActivity returns the first page of the activity log of tenant, of the kinds given, newest first and at most
+// [ownerv1.MaxLimit] events. The events are the service's word, which no signature backs.
+func ListActivity(ctx context.Context, s *svc.Service, tenant string, sign Signer, kinds ...ownerv1.ActivityKind) (*ownerv1.ListActivityResponse, error) {
+	return call(ctx, s, tenant, readauth.Header, sign, ownerv1connect.OwnerServiceClient.ListActivity,
+		&ownerv1.ListActivityRequest{Kinds: kinds, Limit: ownerv1.MaxLimit})
+}
+
 // GetRequest returns the request id of tenant, and ok false when the service stores none or stores an owner change under
 // id. The request is the service's word, and a service that does not implement the procedure gives an error for which
 // [Unimplemented] holds.

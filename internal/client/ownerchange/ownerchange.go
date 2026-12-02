@@ -1,6 +1,6 @@
 // Package ownerchange is the owner device's half of an owner change, a policy change that a Console session asked for. It
-// holds a listed change to this device's verified head and builds the edit of policy.yaml that makes the head hold it, and
-// it signs and sends nothing.
+// holds a listed change to this device's verified head, builds the edit of policy.yaml that makes the head hold it, and
+// keeps in [Record] how each change it saw waiting ended, and it signs and sends nothing.
 package ownerchange
 
 import (
@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
@@ -61,6 +63,7 @@ type Change struct {
 	SessionKey string
 	AskedAt    time.Time
 	State      ownerv1.RequestState
+	wire       *ownerv1.OwnerChange
 }
 
 // ErrMalformed is an owner change that the wire's check passed and that this device still can't show or judge: an unspellable
@@ -87,6 +90,7 @@ func Parse(c *ownerv1.OwnerChange) (Change, error) {
 		ID: c.GetId(), Action: a.policy, Name: a.name, Agent: c.GetAgent(), As: c.GetAs(), On: c.GetOn(),
 		TTL: uint64(c.GetTtlS()), SessionKey: c.GetSessionKey(), State: c.GetState(),
 		AskedAt: time.Unix(int64(c.GetTs()), 0).UTC(), //nolint:gosec // G115: bounded by latest just above
+		wire:    proto.CloneOf(c),
 	}
 	if h := c.GetCaHost(); h != nil {
 		out.CAHost = policydoc.CAHost{Name: h.GetName(), RelayKey: h.GetRelayKey()}

@@ -44,6 +44,8 @@ var (
 	ErrNoRecord = errors.New("hostjoin: no join of that server waits on this device")
 	// ErrEnded is a join that has ended. Its error names the [End].
 	ErrEnded = errors.New("hostjoin: the join has ended")
+	// ErrApproved is an approval of a join that another run of its name approved first ([Run.Approve]), which publishes nothing.
+	ErrApproved = errors.New("hostjoin: another run approved the join")
 	// ErrOfferChanged is a claim again whose offer is not the one that the peek kept and the owner confirmed the sheet from.
 	ErrOfferChanged = errors.New("hostjoin: the service offered other bytes than the peek showed")
 )
@@ -56,19 +58,22 @@ type Coordinator interface {
 	Cancel(ctx context.Context, sid []byte) (ownerv1.HostJoinState, error)
 }
 
-// Service is the [Coordinator] of the coordination service S for Tenant, whose calls sign with the read key's Read.
+// Service is the [Coordinator] of the coordination service S for Tenant. Wait signs with a read token, and Claim, Answer
+// and Cancel, which store, with a call token that covers the body, because a coordinator holds each procedure to its
+// token kind.
 type Service struct {
 	S      *svc.Service
 	Tenant string
 	Read   coordinator.Signer
+	Call   coordinator.Signer
 }
 
 func (s Service) Claim(ctx context.Context, handle string) (*ownerv1.ClaimHostJoinResponse, error) {
-	return coordinator.ClaimHostJoin(ctx, s.S, s.Tenant, s.Read, handle)
+	return coordinator.ClaimHostJoin(ctx, s.S, s.Tenant, s.Call, handle)
 }
 
 func (s Service) Answer(ctx context.Context, req *ownerv1.AnswerHostJoinRequest) (ownerv1.HostJoinState, error) {
-	return coordinator.AnswerHostJoin(ctx, s.S, s.Tenant, s.Read, req)
+	return coordinator.AnswerHostJoin(ctx, s.S, s.Tenant, s.Call, req)
 }
 
 func (s Service) Wait(ctx context.Context, sid []byte, stateWas *ownerv1.HostJoinState) (*ownerv1.WaitHostJoinResponse, error) {
@@ -76,7 +81,7 @@ func (s Service) Wait(ctx context.Context, sid []byte, stateWas *ownerv1.HostJoi
 }
 
 func (s Service) Cancel(ctx context.Context, sid []byte) (ownerv1.HostJoinState, error) {
-	return coordinator.CancelHostJoin(ctx, s.S, s.Tenant, s.Read, sid)
+	return coordinator.CancelHostJoin(ctx, s.S, s.Tenant, s.Call, sid)
 }
 
 // Head is what step 2 gives the run: the policy head that this device followed and verified, with its hash, and hosts.json
@@ -111,10 +116,12 @@ type Peeked struct {
 	Unverified   hostanchor.Offer
 }
 
-// Joined is a join whose Ta verified: the offer that the code bound, the name and the addresses that the owner confirmed, in
-// the owner's order, the anchor that the answer carried, and the account check of the followed head.
+// Joined is a join whose Ta verified: the offer that the code bound, the confirmed name and addresses in the owner's order,
+// the anchor that the answer carried, and the account check of the followed head. SID is the claim's, which tells this
+// join's record from a later one of the name.
 type Joined struct {
 	Name         string
+	SID          []byte
 	Handle       string
 	Offer        hostanchor.Offer
 	Addrs        []string
@@ -190,7 +197,7 @@ func (r Run) Answer(ctx context.Context, typed []byte, name string, addrs []stri
 			return r.resume(ctx, lock, old)
 		}
 		if !old.Approved {
-			if _, err := r.endWithService(ctx, old, EndCancelled); err != nil {
+			if _, err := r.endWithService(ctx, old, Ending{End: EndCancelled}); err != nil {
 				return Joined{}, err
 			}
 		}
@@ -258,21 +265,22 @@ func (r Run) Cancel(ctx context.Context, name string) (_ Record, _ bool, err err
 	case rec.End != "" || rec.Approved:
 		return rec, true, nil
 	}
-	_, err = r.endWithService(ctx, rec, EndCancelled)
+	_, err = r.endWithService(ctx, rec, Ending{End: EndCancelled})
 	return Record{}, false, err
 }
 
-// EndJoin records the end e of name's join, ending it with the service first unless the record is past the approval,
-// which nothing undoes, so a server that has the publish keeps its pending join.
-func (r Run) EndJoin(ctx context.Context, name string, e End) (err error) {
-	lock, err := r.Store.lockName(ctx, name)
+// EndJoin records the end e of joined, ending it with the service first unless the record is past the approval, so a server
+// that has the publish keeps its pending join. A record of the name that is another join's, or that holds an end, is
+// [ErrEnded], and EndJoin writes nothing and sends nothing.
+func (r Run) EndJoin(ctx context.Context, joined Joined, e Ending) (err error) {
+	lock, err := r.Store.lockName(ctx, joined.Name)
 	if err != nil {
 		return err
 	}
 	defer lock.releaseTo(&err)
-	rec, found, err := r.Store.Read(name)
+	rec, err := r.Store.readJoin(joined.Name, joined.SID)
 	switch {
-	case err != nil || !found:
+	case err != nil:
 		return err
 	case rec.Approved:
 		return r.Store.write(rec.ended(e))
@@ -281,10 +289,47 @@ func (r Run) EndJoin(ctx context.Context, name string, e End) (err error) {
 	return err
 }
 
+// Approval is what the approval's publish of a join did, which [Run.Approve] records. Published marks the record approved;
+// otherwise a set End is a refusal that no later run gets past, and with neither the record stays as it was.
+type Approval struct {
+	Published bool
+	Ending
+}
+
+// Approve holds name's lock from 1 read of joined's record to the write of what publish did, so a cancel or another run that
+// comes meanwhile finds the record as the approval left it. Before publish runs it refuses a record that is not joined's or
+// that holds an end with [ErrEnded], and one that another run approved with [ErrApproved].
+func (r Run) Approve(ctx context.Context, joined Joined, publish func(context.Context) (Approval, error)) (err error) {
+	lock, err := r.Store.lockName(ctx, joined.Name)
+	if err != nil {
+		return err
+	}
+	defer lock.releaseTo(&err)
+	rec, err := r.Store.readJoin(joined.Name, joined.SID)
+	switch {
+	case err != nil:
+		return err
+	case rec.Approved:
+		return ErrApproved
+	case rec.lapsed(r.Now()):
+		return r.expire(ctx, rec)
+	}
+	did, err := publish(ctx)
+	switch {
+	case did.Published:
+		rec.Approved = true
+		return errors.Join(err, r.Store.write(rec))
+	case did.End != "":
+		_, eerr := r.endWithService(ctx, rec, did.Ending)
+		return errors.Join(err, eerr)
+	}
+	return err
+}
+
 // endWithService ends rec's join with the service when rec holds a claim, and only then records the end e, or the end that
 // the service says the join had first. A not_found answer leaves nothing to cancel, and a failed call records nothing, so
 // that the next run sends the cancel again.
-func (r Run) endWithService(ctx context.Context, rec Record, e End) (End, error) {
+func (r Run) endWithService(ctx context.Context, rec Record, e Ending) (End, error) {
 	if rec.SID != nil {
 		state, err := r.Coordinator.Cancel(ctx, rec.SID)
 		switch {
@@ -292,18 +337,18 @@ func (r Run) endWithService(ctx context.Context, rec Record, e End) (End, error)
 		case err != nil:
 			return "", fmt.Errorf("hostjoin: the cancel of the join of %s: %w", rec.Name, err)
 		case state == ownerv1.HostJoinState_HOST_JOIN_STATE_REFUSED:
-			e = EndWrongCode
+			e = Ending{End: EndWrongCode}
 		case state == ownerv1.HostJoinState_HOST_JOIN_STATE_EXPIRED:
-			e = EndExpired
+			e = Ending{End: EndExpired}
 		}
 	}
-	return e, r.Store.write(rec.ended(e))
+	return e.End, r.Store.write(rec.ended(e))
 }
 
 // expire ends rec, which lapsed before the approval, at expired, and with the service first, so that a server that confirmed
 // meanwhile drops its pending join and the tenant's claim frees. It is [ErrEnded] with the end that it recorded.
 func (r Run) expire(ctx context.Context, rec Record) error {
-	e, err := r.endWithService(ctx, rec, EndExpired)
+	e, err := r.endWithService(ctx, rec, Ending{End: EndExpired})
 	if err != nil {
 		return err
 	}
@@ -408,14 +453,14 @@ func checkOffer(store hosts.Hosts, name string, raw []byte) (hostanchor.Offer, e
 // answerFor refuses a name or addr that the head's hosts already hold, and returns the answer and the anchor that the
 // publish makes for name, as `host add` makes it.
 func (r Run) answerFor(ctx context.Context, head Head, name string, addrs []string) (answer, anchor []byte, err error) {
-	if holder, held := holderOf(head.Doc, name); held {
+	if holder, held := HolderOf(head.Doc, name); held {
 		return nil, nil, fmt.Errorf("%w: %s is a name of host %s", ErrTaken, name, holder)
 	}
 	for _, a := range addrs {
 		if !policydoc.ValidAddr(a) {
 			return nil, nil, fmt.Errorf("%w: %s is not an address", bundle.ErrName, canon.Quote([]byte(a)))
 		}
-		if holder, held := holderOf(head.Doc, a); held {
+		if holder, held := HolderOf(head.Doc, a); held {
 			return nil, nil, fmt.Errorf("%w: %s is held by %s", ErrAddrTaken, a, holder)
 		}
 	}
@@ -443,7 +488,9 @@ func (r Run) answerFor(ctx context.Context, head Head, name string, addrs []stri
 	return answer, anchor, nil
 }
 
-func holderOf(head policydoc.Doc, s string) (string, bool) {
+// HolderOf is the host of head that holds s as its name, among its names or among its addrs, which is how step 5 and the
+// CLI's check at the approval tell that a name or an address is taken.
+func HolderOf(head policydoc.Doc, s string) (string, bool) {
 	for e := range head.Hosts.All() {
 		h := e.Value
 		if e.Name == s || canon.ListHas(h.Names, s) || canon.ListHas(h.Addrs, s) {
@@ -599,14 +646,8 @@ func (r Run) poll(ctx context.Context, lock *nameLock, rec Record, was *ownerv1.
 		}
 		return Record{}, nil, nil, err
 	}
-	cur, found, err := r.Store.Read(rec.Name)
-	switch {
-	case err != nil:
+	if cur, err = r.Store.readJoin(rec.Name, rec.SID); err != nil {
 		return Record{}, nil, nil, err
-	case !found || !bytes.Equal(cur.SID, rec.SID):
-		return Record{}, nil, nil, fmt.Errorf("%w: %s", ErrEnded, EndCancelled)
-	case cur.End != "":
-		return Record{}, nil, nil, fmt.Errorf("%w: %s", ErrEnded, cur.End)
 	}
 	return cur, resp, callErr, nil
 }
@@ -659,7 +700,7 @@ func (r Run) mismatch(ctx context.Context, rec Record, cause error) error {
 }
 
 func (r Run) end(rec Record, e End) error {
-	if err := r.Store.write(rec.ended(e)); err != nil {
+	if err := r.Store.write(rec.ended(Ending{End: e})); err != nil {
 		return err
 	}
 	return fmt.Errorf("%w: %s", ErrEnded, e)
@@ -674,5 +715,5 @@ func joinedOf(rec Record) (Joined, error) {
 	if err != nil {
 		return Joined{}, err
 	}
-	return Joined{Name: rec.Name, Handle: rec.Handle, Offer: offer, Addrs: rec.Addrs, Anchor: anchor, AccountCheck: rec.AccountCheck}, nil
+	return Joined{Name: rec.Name, SID: rec.SID, Handle: rec.Handle, Offer: offer, Addrs: rec.Addrs, Anchor: anchor, AccountCheck: rec.AccountCheck}, nil
 }

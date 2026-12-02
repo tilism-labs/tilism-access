@@ -147,11 +147,19 @@ type reach interface {
 // the owner lock, the enrol, the publish, the nudge and the wait for the report. Each step runs only when the ones before it
 // did, and the first error is returned with close's error joined to it.
 func (ad *addition) enrolOver(ctx context.Context, r reach) error {
+	out, err := ad.reachAndEnrol(ctx, r)
+	if err != nil || !ad.enrol {
+		return err
+	}
+	return ad.awaitReport(ctx, out)
+}
+
+func (ad *addition) reachAndEnrol(ctx context.Context, r reach) (Enrolled, error) {
 	// A key read with no login is taken only with the owner's --fingerprint, and only for a host that the stored head names.
 	ad.presentedOnly = ad.a.Fingerprint != "" && ad.storedHeadNames(ctx)
 	seen, err := r.readKey(ctx, ad.presentedOnly)
 	if err != nil {
-		return err
+		return Enrolled{}, err
 	}
 	// The fingerprint is the owner's, so that no reach vouches for the key that it read itself.
 	seen.Fingerprint = ad.a.Fingerprint
@@ -160,10 +168,7 @@ func (ad *addition) enrolOver(ctx context.Context, r reach) error {
 	if closeErr := r.close(); closeErr != nil {
 		err = errors.Join(err, closeErr)
 	}
-	if err != nil || !ad.enrol {
-		return err
-	}
-	return ad.awaitReport(ctx, out)
+	return out, err
 }
 
 func (ad *addition) routeAndEnrol(ctx context.Context, r reach) (Enrolled, error) {
@@ -699,6 +704,24 @@ func afterStep(err error, lead, step, rerun string) error {
 	return &LookError{fmt.Sprintf("%s, and %s %s: %s. %v", lead, step, met, rerun, err)}
 }
 
+// refusedReport is the [LookError] of a host whose report refused the policy that it was sent, with the host's own words of
+// why, unquoted.
+type refusedReport struct {
+	*LookError
+	text string
+}
+
+func (e refusedReport) Unwrap() error { return e.LookError }
+
+// reportWait is how long the run waits for the host's report: a join's own wait, which --wait-s bounds, and [reportWait]
+// otherwise.
+func (ad *addition) reportWait() time.Duration {
+	if ad.join != nil && ad.join.Wait > 0 {
+		return ad.join.Wait
+	}
+	return reportWait
+}
+
 // awaitReport returns nil only for a report that verifies under the host's key document, is for this host, is fresh, and
 // names the hash of the grants document that this publish sent it, from a pin that vouches for the key. The report's words
 // are the host's, so they are quoted.
@@ -723,7 +746,7 @@ func (ad *addition) awaitReport(ctx context.Context, out Enrolled) error {
 	if err != nil {
 		return notYet(err.Error())
 	}
-	every := cmp.Or(ad.p.reportWaitOverride, reportWait) / reportPolls
+	every := cmp.Or(ad.p.reportWaitOverride, ad.reportWait()) / reportPolls
 	last := "no report has been read"
 	for range reportPolls {
 		select {
@@ -738,7 +761,8 @@ func (ad *addition) awaitReport(ctx context.Context, out Enrolled) error {
 		case err != nil:
 			last = "the last read was " + canon.Quote([]byte(err.Error()))
 		case verdict == enrol.Refused:
-			return &LookError{fmt.Sprintf("host %s refused version %d of the policy: %s", name, out.Head.Version, canon.Quote([]byte(report.Rejected.Text)))}
+			return refusedReport{&LookError{fmt.Sprintf("host %s refused version %d of the policy: %s", name, out.Head.Version, canon.Quote([]byte(report.Rejected.Text)))},
+				report.Rejected.Text}
 		case verdict == enrol.NotYet:
 			last = fmt.Sprintf("its newest report names version %d", report.Version)
 		case verdict == enrol.NotConfirmed:

@@ -157,7 +157,6 @@ func TestPublishAppEditEndsAsADeclineWhenTheRevocationFails(t *testing.T) {
 		{name: "a prompt that the owner declines", asked: true, during: func(t *testing.T, rw *revokeWorld) {
 			rw.helper.set(t, signertest.FaultEnv, signertest.FaultDecline)
 		}},
-		{name: "a follow that fails after the build", during: func(_ *testing.T, rw *revokeWorld) { rw.co.down.Store(true) }},
 		{name: "a read key that won't open after the build", during: func(t *testing.T, rw *revokeWorld) {
 			rw.readKeyStore(t).OpenErr = errors.New("the read key is locked")
 		}},
@@ -187,7 +186,6 @@ func TestPublishAppEditEndsAsADeclineWhenTheRevocationFails(t *testing.T) {
 				return rw.buildOf(c)(ctx, service, read, tenant, head)
 			}
 			res, err := rw.publisher().PublishAppEdit(t.Context(), changeID, build)
-			rw.co.down.Store(false)
 			if err == nil || errors.Is(err, ErrRecordHeld) || strings.Contains(err.Error(), "nothing changed") != tc.approved {
 				t.Fatalf("PublishAppEdit = %v, want a failure that is no held record and says that nothing changed = %v", err, tc.approved)
 			}
@@ -381,6 +379,12 @@ func TestPublishAppEditSaysWhatBecameOfARevocationThatWentOutWhenThePolicyDidNot
 			rw.co.refuse.Store(true)
 			rw.anotherDevicePublishes(t)
 		}, ErrRevokedPolicyWaits, WaitHeadMoved, "is posted to the coordination service. Your policy changed on another device, so the policy without the agent was not published and policy.yaml is restored"},
+		{"a head that gave the agent another key after the run followed it", func(t *testing.T, rw *revokeWorld) {
+			rw.co.refuse.Store(true)
+			rw.phonePublishes(t, func(d *policydoc.Doc) {
+				d.Agents, d.Expires = entries(t, policydoc.Entry[policydoc.Agent]{Name: botName, Value: policydoc.Agent{Key: keyLineOf(t)}}), d.Expires+2
+			})
+		}, ErrRevokedPolicyWaits, WaitHeadMoved, "is posted to the coordination service"},
 		{"a send that failed after the revocation was held", func(_ *testing.T, rw *revokeWorld) {
 			answer := postFails
 			rw.co.answerRecords.Store(&answer)
@@ -401,7 +405,14 @@ func TestPublishAppEditSaysWhatBecameOfARevocationThatWentOutWhenThePolicyDidNot
 				t.Fatalf("PublishAppEdit = %v, want %v saying %q", err, tc.err, tc.says)
 			}
 			if res.Waiting != tc.waiting || res.Policy != nil || len(rw.co.posted) != 1 {
-				t.Errorf("PublishAppEdit = %+v with %d records posted, want %q, no policy and the 1 record", res, len(rw.co.posted), tc.waiting)
+				t.Fatalf("PublishAppEdit = %+v with %d records posted, want %q, no policy and the 1 record", res, len(rw.co.posted), tc.waiting)
+			}
+			kind := bundle.KindRevokeAgent
+			if rw.postedNamespace(t, 0) == bundle.NamespaceRevokeOwner {
+				kind = bundle.KindRevokeOwner
+			}
+			if got := targets(rw.postedRevocation(t, 0, kind)); !slices.Contains(got, bundle.Target{Key: rw.botLine}) {
+				t.Errorf("the record revokes %+v, want the key %s that the head the run built on gives the agent", got, rw.botLine)
 			}
 			if kept, err := changes.Read(t.Context(), filepath.Join(rw.paths.Owner, localstate.PendingPublishFile)); err == nil && kept.Revoke != "" {
 				t.Errorf("the kept pair owes the revocation of %q, which went out, want it free for tilism publish", kept.Revoke)

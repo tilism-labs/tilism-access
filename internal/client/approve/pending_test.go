@@ -328,30 +328,49 @@ func TestPendingListsTheChangeThatThisDeviceHolds(t *testing.T) {
 }
 
 func TestPendingPrintsWhatThisDeviceKnowsWhenTheServiceFails(t *testing.T) {
-	for _, form := range forms {
-		t.Run(form.name, func(t *testing.T) {
-			w := newWorldAt(t, 2)
-			w.signedHere(t, false)
-			held := w.hold(t, phoneKey)
-			w.co.downPolicy.Store(true)
-			err := (Approver{Admin: w.admin, Verifier: w.verifier, JSON: form.json}).Pending(t.Context())
-			screen := w.out.String()
-			switch {
-			case err == nil:
-				t.Error("pending against a service that can't give the head succeeded")
-			case form.json && screen != "":
-				t.Errorf("pending --json printed %q on an error, want nothing", screen)
-			case !form.json:
-				for _, want := range []string{"r-" + reqID + "  tilism approve r-" + reqID + " sends it", held.ID() + ": its signatures could not be counted, because the head could not be read"} {
-					if !strings.Contains(screen, want) {
-						t.Errorf("the screen lacks %q:\n%s", want, screen)
+	tests := []struct {
+		name  string
+		fail  func(t *testing.T, w *world)
+		says  string
+		held  string
+		shown bool
+	}{
+		{"a head that can't be read", func(_ *testing.T, w *world) { w.co.downPolicy.Store(true) }, "",
+			": its signatures could not be counted, because the head could not be read", false},
+		{"a page that lists 1 request ID twice", func(t *testing.T, w *world) {
+			twice := func(r *agentdoc.Request) { r.ID, r.Reason = goodID, "restart nginx" }
+			w.co.list(request(t, edSigner(1), twice), request(t, edSigner(1), twice))
+		}, "lists r-" + goodID + " twice in 1 page", "", true},
+	}
+	for _, tc := range tests {
+		for _, form := range forms {
+			t.Run(tc.name+"/"+form.name, func(t *testing.T) {
+				w := newWorldAt(t, 2)
+				w.signedHere(t, false)
+				held := w.hold(t, phoneKey)
+				tc.fail(t, w)
+				err := (Approver{Admin: w.admin, Verifier: w.verifier, JSON: form.json}).Pending(t.Context())
+				screen := w.out.String()
+				switch {
+				case err == nil || !strings.Contains(err.Error(), tc.says):
+					t.Errorf("pending = %v, want a failure that says %q", err, tc.says)
+				case form.json && screen != "":
+					t.Errorf("pending --json printed %q on an error, want nothing", screen)
+				case !form.json:
+					for _, want := range []string{"r-" + reqID + "  tilism approve r-" + reqID + " sends it", held.ID() + tc.held} {
+						if !strings.Contains(screen, want) {
+							t.Errorf("the screen lacks %q:\n%s", want, screen)
+						}
+					}
+					if !tc.shown && strings.Contains(screen, "(version") {
+						t.Errorf("the screen names a version that no signature was read for:\n%s", screen)
+					}
+					if strings.Contains(screen, "nginx") {
+						t.Errorf("the screen shows a field of the page that failed:\n%s", screen)
 					}
 				}
-				if strings.Contains(screen, "(version") {
-					t.Errorf("the screen names a version that no signature was read for:\n%s", screen)
-				}
-			}
-		})
+			})
+		}
 	}
 }
 

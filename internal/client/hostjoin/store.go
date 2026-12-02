@@ -101,10 +101,19 @@ type Record struct {
 	AnsweredAt int64 `json:"answered_at"`
 	Answered   bool  `json:"answered"`
 	Confirmed  bool  `json:"confirmed"`
-	// Approved is set by the CLI, with [Store.Write], once the approval has published the server. Nothing past the
-	// approval is undone, so a cancel leaves such a record.
-	Approved bool `json:"approved"`
-	End      End  `json:"end"`
+	// Approved is set by [Run.Approve] once the approval has published the server. Nothing past the approval is undone, so a
+	// cancel leaves such a record.
+	Approved bool   `json:"approved"`
+	End      End    `json:"end"`
+	Reason   string `json:"reason"`
+	Detail   string `json:"detail"`
+}
+
+// Ending is an end with the reason and the detail that its document carries, both "" for an end that has neither.
+type Ending struct {
+	End    End
+	Reason string
+	Detail string
 }
 
 // lapsed is whether r has lapsed at now: 930 seconds after its answer was made, or 900 after its claim when it has
@@ -117,8 +126,8 @@ func (r Record) lapsed(now time.Time) bool {
 }
 
 // ended is r with the end e and without its TaSHA256, which nothing needs once a record has ended.
-func (r Record) ended(e End) Record {
-	r.End, r.TaSHA256 = e, nil
+func (r Record) ended(e Ending) Record {
+	r.End, r.Reason, r.Detail, r.TaSHA256 = e.End, e.Reason, e.Detail, nil
 	return r
 }
 
@@ -430,6 +439,21 @@ func (s *Store) Read(name string) (Record, bool, error) {
 		return Record{}, false, fmt.Errorf("hostjoin: the join record %s is of another version or another name. Move it away", path)
 	}
 	return r, true, nil
+}
+
+// readJoin is name's record while it is the join of sid and holds no end, for a run that holds name's lock. Any other is
+// [ErrEnded], with the record's end, or with cancelled when another run replaced the join or the record is gone.
+func (s *Store) readJoin(name string, sid []byte) (Record, error) {
+	rec, found, err := s.Read(name)
+	switch {
+	case err != nil:
+		return Record{}, err
+	case !found || !bytes.Equal(rec.SID, sid):
+		return Record{}, fmt.Errorf("%w: %s", ErrEnded, EndCancelled)
+	case rec.End != "":
+		return Record{}, fmt.Errorf("%w: %s", ErrEnded, rec.End)
+	}
+	return rec, nil
 }
 
 // Write replaces the record of r.Name with r, setting its V, under r.Name's lock, so that it never lands between a run's read

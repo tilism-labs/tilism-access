@@ -24,6 +24,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/changes"
 	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
 	"github.com/tilism-labs/tilism-access/internal/client/gate"
+	"github.com/tilism-labs/tilism-access/internal/client/hostjoin"
 	"github.com/tilism-labs/tilism-access/internal/client/hosts"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
@@ -82,12 +83,13 @@ type Publisher struct {
 	listCapOverride   int
 	// buildCertsOverride replaces [hosts.BuildCerts] when it is not nil. Only a test sets it, because no real input makes the
 	// builder certify a key other than the pinned one.
-	buildCertsOverride   func(hosts.Hosts, policydoc.Doc, time.Time) (map[string]*ssh.Certificate, error)
-	maxChangeOverride    int64
-	maxLinesOverride     int
-	maxAfterPairOverride int
-	reportWaitOverride   time.Duration
-	sleepOverride        func(context.Context, time.Duration) error
+	buildCertsOverride      func(hosts.Hosts, policydoc.Doc, time.Time) (map[string]*ssh.Certificate, error)
+	maxChangeOverride       int64
+	maxLinesOverride        int
+	maxAfterPairOverride    int
+	reportWaitOverride      time.Duration
+	joinCoordinatorOverride hostjoin.Coordinator
+	sleepOverride           func(context.Context, time.Duration) error
 	// report collects the servers that the grants documents of a [Publisher.PublishApp] run reached or were refused by, and is
 	// nil for every other publish. It is a pointer so that every copy of the Publisher shares it.
 	report                    *appReport

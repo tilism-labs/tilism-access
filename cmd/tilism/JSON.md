@@ -34,6 +34,7 @@ The full document, from a device whose policy lists the agent `agent-m`, with a 
   ],
   "not_shown": [{"n": 2, "why": "no-agent"}],
   "unsent": [{"id": "r-0123456789abcdef0123456789abcdef"}],
+  "answered": [],
   "more": true,
   "stop": null
 }
@@ -42,7 +43,7 @@ The full document, from a device whose policy lists the agent `agent-m`, with a 
 The document when nothing waits:
 
 ```json
-{"v": 2, "read_at": "2027-01-15T08:00:00Z", "waiting": [], "not_shown": [], "unsent": [], "more": false, "stop": null}
+{"v": 2, "read_at": "2027-01-15T08:00:00Z", "waiting": [], "not_shown": [], "unsent": [], "answered": [], "more": false, "stop": null}
 ```
 
 From the build of the Console's owner changes, `waiting` also lists each change that a Console session asked the owner to
@@ -89,7 +90,7 @@ approved it on `laptop`:
 The document of a device that another device removed (rule 12), which is exit 1:
 
 ```json
-{"v": 2, "read_at": "2027-01-15T08:00:00Z", "waiting": [], "not_shown": [], "unsent": [], "more": false, "stop": "removed"}
+{"v": 2, "read_at": "2027-01-15T08:00:00Z", "waiting": [], "not_shown": [], "unsent": [], "answered": [], "more": false, "stop": "removed"}
 ```
 
 The rules, each of which holds for version 2:
@@ -109,9 +110,9 @@ The rules, each of which holds for version 2:
 13. `owner-change` is a change to the policy that a Console session asked the owner to make, and only the owner's approval on this device makes it (`tilism approve o-… --json`, below). `id` is `o-` and the 32 lower-case hexadecimal digits, as `tilism approve` and `tilism deny` take it. `action` is `agent_remove`, `access_give`, `access_take` or `ca_server`, and a reader shows an `action` that it doesn't know as unsupported, as it shows a `kind` that it doesn't know. `agent` is the agent that the change removes or whose access it gives or takes, and null for `ca_server`. `as` is the account that `access_give` gives and `access_take` takes, and null for the other actions. `on` lists the 1 to 16 targets of `access_give` and `access_take`, each a server's name, `tag:T` or `*`, and is `[]` for the other actions. `ttl_s` is the seconds for which `access_give` gives the access, and null when it gives no limit and for every other action. `server` is the server that `ca_server` makes the CA, and null for the other actions. `asked_at` and `expires_at` are the service's times of the ask and of its end, by rule 6's form. `session_key` is the SHA256 fingerprint of the key that signed the asking Console session in, in the form that `ssh-keygen -l` prints, so that the owner can tell which session asked. `held` is true when this device's verified head already holds the change, which for `agent_remove` and `access_take` is a head that holds none of what they take, and `approve` then publishes nothing (its end `already`).
     Every text of the entry that comes from the service is Go-quoted as rule 4 says, which is `agent`, `as`, `server` and each element of `on`. `id`, `action`, `session_key`, the times and `ttl_s` are held to the forms above and shown raw, and an owner change that breaks one is left out of `waiting`, with 1 `tilism:` line on stderr, and out of `not_shown`, whose `why` names only a request's check, though it keeps its position (rule 7). Owner changes come from the same page of the service's list as the requests and take positions in it, and they follow the requests in `waiting`, in the service's order. A change past its `expires_at` by this device's clock leaves `waiting` and is in `answered` as `expired`, whatever the service still lists. Rule 11's form names 1 request and never lists an owner change.
     The service's own view of whether a change is approved never reaches this document, because the device decides `held` from its verified head alone. The service reads a change as approved once the head holds it, and that reading is for the Console's display only.
-14. From the build of the Console's owner changes, the document has the key `answered`, in version 2 by rule 2: the owner changes that ended in the last 24 hours by this device's clock, newest first and at most 20, for the app's Activity. Each entry has the change's `id`, `action`, `agent`, `as`, `on`, `ttl_s` and `server` as rule 13 gives them, then `end`, `by`, `device`, `ended_at` and `session_key`.
-    `end` is `approved`, `denied` or `expired`, and each end has its own source. `denied`, with its `by`, `device`, `ended_at` and `session_key`, comes from the service's activity log, which is the `OWNER_CHANGE_DENIED` row whose `subject` is the change's `id`, and that row makes the end `denied`, whatever the chain later holds. Without 1, `approved` comes from this device's own followed chain: the first version published at or after `asked_at`, and no later than `expires_at`, whose policy holds the change, with that version's publish time as `ended_at` and the device whose admin key signed it as `device`. When the version that this device followed at `asked_at` already held the change, the end is `approved` with `ended_at` `asked_at` and `device` that version's signer. It is taken from that first version and never computed again from a later head, so a later version that takes the change back leaves the entry `approved`. Without either by `expires_at`, the ask plus 900 seconds, the end is `expired`, and its `ended_at` is that `expires_at`.
-    `by` is `device` for an end that an owner device made, `console` for a `denied` that the Console made, which no key signed, and null for `expired`. `device` is the label of the owner device that approved or denied, Go-quoted as rule 4 says, which for `approved` is its label in the head and for `denied` is the label that the service's row names, and it is null for `console` and `expired`. `ended_at` is in rule 6's form. `session_key` is the fingerprint of the key that signed in the Console session that denied, in rule 13's form, for `by` `console`, and null otherwise.
+14. From the build of the Console's owner changes, the document has the key `answered`, in version 2 by rule 2: the owner changes whose end this device decided in the last 24 hours by its clock, newest first and at most 20, for the app's Activity. The device keeps them in its owner state, in `owner-changes.json`, with the changes that it last listed in `waiting`. Each entry has the change's `id`, `action`, `agent`, `as`, `on`, `ttl_s` and `server` as rule 13 gives them, then `end`, `by`, `device`, `ended_at` and `session_key`.
+    `end` is `approved`, `denied` or `expired`, and each end has its own source. The device decides a change's end once, when the change leaves the service's list or passes its `expires_at`, and never again, so a change with an end is never in `waiting` again, whatever the service lists, and a later version that takes the change back leaves the entry `approved`. A change that is missing from a page whose `more` is true may be on a later page, so it is decided only at its `expires_at`. The end is decided by these steps, in this order. An `OWNER_CHANGE_DENIED` row of the service's activity log whose `subject` is the change's `id` (spec/proto.md, "The `ActivityKind` enum") makes it `denied`, whatever the head holds, with the row's time as `ended_at`. Otherwise a verified head that holds the change, as rule 13's `held` reads it, makes it `approved`, with the time of the oldest `POLICY_PUBLISHED` row of that head's version as `ended_at`, or, when the page holds none, the `read_at` of the first read whose verified head held the change, which the device keeps in `owner-changes.json` with the change while it waits, because that read is the earliest time that the device knows of. Otherwise, once this device's clock is past the change's `expires_at`, the end is `expired`, and its `ended_at` is that `expires_at`. A change that meets none of these has no end yet, as when it leaves the list before its `expires_at` with no denial row while the head lacks it, which is also a change that another device approved after this device followed its head: it stays out of `waiting`, and the device decides it on a later read or once it expires. The `ended_at` of `approved` and `denied` is held between `asked_at` and `read_at`, because the times of the service's rows are its word, so a change that the version this device followed at `asked_at` already held is `approved` with `ended_at` `asked_at`. A read whose activity log can't be read decides nothing, prints the document with 1 `tilism:` line on stderr, and leaves its changes to a later read.
+    `by` is `device` for an end that an owner device made, `console` for a `denied` that the Console made, which no key signed, and null for `expired`. `device` is the label of the owner device that approved or denied, Go-quoted as rule 4 says, and it is null for `console` and `expired`. For `approved` it is the head's label of the first admin key, in the head's order, whose signature the head carries. For a `denied` by a device it is the head's label of the key whose fingerprint the row's `detail` names after `by ` (spec/proto.md, "The `ActivityKind` enum"), and null when the head has no key with that fingerprint. `ended_at` is in rule 6's form. `session_key` is the fingerprint of the key that signed in the Console session that denied, in rule 13's form, for `by` `console`, and null otherwise.
     A `denied` entry is the service's word, which no signature backs, and the app shows it as that. An `approved` entry is what this device verified on its own chain. A change that is still in `waiting`, whether `held` is true or not, is not in `answered`, so the same change is never in both lists.
     The app's words are these, where DEVICE is `device` and SESSION_KEY is `session_key`. `approved`: "Approved on DEVICE." `denied` by a device: "Denied on DEVICE." `denied` by the Console: "The Console denied this, from the session signed in by SESSION_KEY." `expired`: "Nobody answered this, and it expired." When `device` is this device's own label, the app says "Approved on this device." and "Denied on this device."
 
@@ -4301,34 +4302,32 @@ The document of the same invite on `phone` when `laptop` revealed first:
 The examples in this section are real output, because a test of the CLI compares each to what `device approve --json` prints,
 from the build of this form on (#764).
 
-## `tilism host join NAME --json [--addr ADDR]... [--wait-s N] [--code-stdin | --cancel]`
+## `tilism host join NAME --json [--addr ADDR]... [--wait-s N] [--code-stdin | --code-file PATH | --cancel]`
 `tilism host join --peek --json [--wait-s N] (--code-stdin | --code-file PATH)`
 
 This is the owner's side of adding a server that installed tilism by the install command, for a program that runs it,
 such as the tilism app. The server prints a code such as `4F7K-29QD-M3XP` on its own terminal, and the owner types it
 here. The command follows `device add --json` in style: each run goes as far as it can, prints its document, and the
 app runs it again with what the document asks for. Its other form, the `--peek` line under the heading, takes no NAME
-and no `--addr` and is the first run below. The app runs the bundled CLI as a child process, gives it all of its stdin
-before it starts, and reads its stdout when it exits, and it shows the sheet, the approval window and every sentence
-below itself. The sentences below name the server `db2`, and the app puts `server` there, which is NAME, or the words
-"the server" when `server` is null, as it is in a peek. The app doesn't use `--code-file`, which is the iPhone's call
-form and is not part of this contract.
+and no `--addr` and is the first run below. The Mac app runs the bundled CLI as a child process with no terminal and
+reads its stdout when it exits, and the iPhone app runs it in a call (`TilismCall`), which has no stdin. Each shows
+the sheet, the approval window and every sentence below itself. The sentences below name the server `db2`, and the
+app puts `server` there, which is NAME, or the words "the server" when `server` is null, as it is in a peek.
 
 A server is added in these runs, and a run that stops goes on from where it stopped when the app runs it again:
 
-- `--peek` with `--code-stdin` claims the code's handle at the coordination service, keeps what the server offered
+- `--peek` with a code claims the code's handle at the coordination service, keeps what the server offered
   under that handle in the owner state, and prints the offer marked unverified, so that the sheet can prefill the
   server's name and addresses. It signs nothing, and a claimed code can be answered only from this account. A claim
   lapses after 300 seconds unanswered, so the answering run claims again first when it must.
-- A run with NAME and `--code-stdin` answers the code from the kept claim, waits for the server's confirmation, records
+- A run with NAME and a code answers the code from the kept claim, waits for the server's confirmation, records
   the verified offer under NAME, and goes on to the approval. NAME and the repeatable `--addr ADDR` are what the owner
   confirmed in the sheet, and the run checks them against the head before it answers (rule 8's `name-taken` and
   `addr-taken`), so the sheet confirms them before this run and not after it. The run needs at least 1 `--addr`, and
   without one it is exit 2. The app passes the addresses that the owner confirmed, which the sheet prefills from
   `offer.addrs`.
 - A run with NAME and no code goes on from the record, and when this device holds no record for NAME it is the stop
-  `no-record`. The app keeps the typed code in memory only, passes it to the peek and to the answering run, and passes
-  it to no later run.
+  `no-record`. The app keeps the typed code only for the peek and the answering run, and passes it to no later run.
 - `--cancel` sends `CancelHostJoin` and ends the record with the end `cancelled` (rule 7), and the server reads the
   cancel and shows a new code. It is harmless on a record that doesn't exist, and it ends every other record
   `cancelled`, except a record at the `report` wait or one that holds an end, any end. On those it sends nothing and
@@ -4341,9 +4340,11 @@ A server is added in these runs, and a run that stops goes on from where it stop
   whole. It is an integer from 1 to 270,
   and 60 when it is not given, as in `init --device-token-file --json` (its rule 1).
 
-In this contract the code reaches a run only on stdin through `--code-stdin`, as `device add --json` takes its code,
-and never on the command line. The run reads it by the code's own reader (spec/pairing.md, "Reading a typed code"),
-and the CLI stores it nowhere.
+A code reaches a run in 1 of 2 ways, and never on the command line. `--code-stdin` reads it from the first line of
+stdin. `--code-file PATH` reads it from the first line of the file at the absolute PATH, which the app creates with mode
+0600 for the run, and the CLI refuses a link and a file that anyone but its user may reach. The Mac app passes the code with
+`--code-file`, and so does a call, which has no stdin. The run reads the code by the code's own reader (spec/pairing.md,
+"Reading a typed code"), and the CLI stores it nowhere.
 
 The document of a join that is added and waits for the server's first report, which is the example of the server-enrol
 design (#395):
@@ -4353,7 +4354,7 @@ design (#395):
   "v": 1, "server": "db2", "handle": "4F7K", "account_check": "X7RM-2KQ9-H4TW-8NCE", "answered": true,
   "offer": {
     "verified": true, "hostname": "\"db2\"", "suggested_name": "db2", "addrs": ["10.0.0.12"],
-    "fingerprint": "SHA256:r6QdU5CmXo2lT9vBq7nE1sZkWg4yHjA8pLfR3uYcN0M",
+    "fingerprint": "SHA256:mU8+Z5mR4ub1b1BpemOxa35dDXwY0UAX4KZTm3GdrMI",
     "os": "linux", "arch": "amd64", "build": "v0.2.0",
     "root_login": "account", "install_user": "\"aarajh\"", "delegation": true
   },
@@ -4492,9 +4493,8 @@ The rules, each of which holds for version 1:
     the server's confirmation verifies. The document of a `--cancel` that ends `cancelled` holds `v`, `server` and
     `end`, its `waiting_for` is empty, `answered` is false, and every other key is null. A `--cancel` at `report` or
     over a record that holds an end prints the record's own document.
-14. The example is not yet the output of a built command, and C2 (#1553) makes it one. Until then no document of
-    version 1 exists, so ids added before C2 stay in version 1, and so do the meaning that root's question (#1590)
-    gave the `answer` wait and `wrong-code`, the key `answered`, and the ends `name-taken` and `addr-taken`.
+14. The example is the output of the built command (#1553), which TestHostJoinJSONMatchesTheExampleOfJSONMd holds byte
+    for byte.
 
 The ids and the words that the app shows are these.
 
@@ -4518,7 +4518,10 @@ The ids and the words that the app shows are these.
   for a new code." It has no override, and the activity record keeps it. After the answer, `name-taken`: "Another
   server took the name db2 before this one was added, so it wasn't. Run sudo tlmaccess-apply join on the server again
   and give it another name." `addr-taken`: "Another server now holds an address of db2, so it wasn't added. Run sudo
-  tlmaccess-apply join on db2 again and confirm its addresses." followed by its `detail`.
+  tlmaccess-apply join on db2 again and confirm its addresses." followed by its `detail`. `publish-refused`: "Your
+  policy refused this server, so it wasn't added. Start a new join on the server to try again." It is a refusal at the
+  approval that no later run can get past, such as a head that moved since the answer gave db2 its anchor, and the run
+  ends the join with the coordination service, so that db2 drops it.
 - Ends of the offer. `offer-refused`: "db2 sent something this Mac can't accept, so it wasn't added." followed by the
   sentence of its `reason`, which is 1 of these and null at every other end. In a peek it is a stop, with the `reason`
   `format`. `format`: "Reinstall tilism on db2." `host-key-in-use`: the `detail`, which is, for example, "db2 has
@@ -4528,8 +4531,8 @@ The ids and the words that the app shows are these.
 - Ends of the account. `root-blocked`: "db2's sshd won't let tlmaccess-root log in." followed by its `detail`.
   `no-break-glass-account`: "Run the install with sudo from your own account on db2, so your emergency keys have an
   account there." `apply-refused`: "db2 refused its first access." followed by its `detail`, which is, for example,
-  "tlmaccess-root can't log in (AllowGroups, sshd_config line 8). Fix that line on db2, then remove db2 and add it
-  again." The first 2 sign nothing. `apply-refused` comes from the server's report, because 3 sshd rows depend on
+  `It says "tlmaccess-root can't log in (AllowGroups, sshd_config line 8)". Fix that on db2, then remove db2 and add
+  it again.`, with db2's own words Go-quoted. The first 2 sign nothing. `apply-refused` comes from the server's report, because 3 sshd rows depend on
   groups that `tlmaccess-root` has only after apply creates it, so no check before the approval can see them.
 - Stops. `bad-code`: "That isn't a code that db2 showed. Check it and type it again." Nothing is sent and nothing is
   burned. `name-taken`: "There's already a server called db2. Choose another name." `addr-taken`: "An address of db2

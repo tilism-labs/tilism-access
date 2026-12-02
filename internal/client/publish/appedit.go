@@ -94,14 +94,14 @@ func (p Publisher) publishAppEdit(ctx context.Context, paths localstate.Paths, s
 	signed := func(context.Context) error { return nil }
 	var removal *appRemoval
 	if edit.Revoke != "" {
-		r, err := p.openRevocation(ctx, paths, s, "")
+		r, err := p.revocationOn(ctx, paths, s, pl.head, pl.expired)
 		if err != nil {
 			return AppResult{}, err
 		}
 		removal = &appRemoval{name: edit.Revoke, file: file, r: r, restores: true}
 		apply, words = p.agentRemoval(paths, edit.Revoke, words.lead)
 		// build ends an agent_remove of an agent that the head lacks at ErrAlready, so the head gives the key that the owner
-		// approved the removal of. The save of the pair refuses an empty key.
+		// approved the removal of, and r revokes that same head's key. The save of the pair refuses an empty key.
 		agent, _ := pl.head.Doc().Agents.Get(edit.Revoke)
 		words.next, pl.revoke = "tilism approve "+id, policydoc.Entry[policydoc.Agent]{Name: edit.Revoke, Value: agent}
 		signed = removal.revoke
@@ -121,9 +121,9 @@ func (p Publisher) publishAppEdit(ctx context.Context, paths localstate.Paths, s
 	return res, err
 }
 
-// appRemoval is the agent_remove of 1 run of `approve o-…`. Its revocation r is opened before the pair is built, so that a
-// follow that fails or a read key that won't open ends the run before anything is signed. Its record is signed and posted
-// only once the helper's 1 approval has signed the pair.
+// appRemoval is the agent_remove of 1 run of `approve o-…`. Its revocation r is opened on the head that the run built the
+// edit on, before the pair is built, so that a read key that won't open ends the run before anything is signed. Its record
+// is signed and posted only once the helper's 1 approval has signed the pair.
 type appRemoval struct {
 	name     string
 	file     string
