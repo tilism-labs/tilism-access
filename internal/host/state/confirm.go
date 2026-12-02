@@ -69,6 +69,17 @@ func (s *Store) Staged(ctx context.Context) (verify.Applying, bool, error) {
 	})
 }
 
+// AppliedOrStaged is whether the host has applied a grants document or has one staged, so that the host counts as
+// having applied from the moment it stages its first. Damage in either file is its error.
+func (s *Store) AppliedOrStaged(ctx context.Context) (bool, error) {
+	_, applied, err := s.Applied(ctx)
+	if err != nil || applied {
+		return applied, err
+	}
+	_, staged, err := s.Staged(ctx)
+	return staged, err
+}
+
 func (s *Store) Unstage(ctx context.Context) error { return s.remove(ctx, applyingName) }
 
 // confirmed is the bytes and grants of confirmed.json, which hash must name, verified as applied.json is. A missing file

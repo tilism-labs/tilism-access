@@ -1,7 +1,8 @@
 //go:build unix
 
-// Package cmd is the verbs of tlmaccess-apply, each answering in versioned JSON. Each verb takes a fixed set of typed flags and no path, command text or bytes to pass through, so the
-// caller decides nothing that root then acts on, except verify-release, which only reads its 1 path.
+// Package cmd is the verbs of tlmaccess-apply, each answering in versioned JSON. Each verb takes a fixed set of typed flags and no path, command text or bytes to pass through, so the caller
+// decides nothing that root then acts on, except verify-release, which only reads its 1 path, and join, whose --code-out it writes only as a new file of root's at mode 0600 in a directory
+// that only root can write.
 package cmd
 
 import (
@@ -12,6 +13,7 @@ import (
 	"io"
 	"io/fs"
 	"maps"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -57,6 +59,7 @@ type Runner interface {
 	state.Runner
 	Run(c runner.Cmd) error
 	Path(name string) (string, error)
+	CreateFile(path string, mode os.FileMode) (*os.File, error)
 }
 
 // Paths are Etc, /etc/tilism-access, which holds the report key, and Base, the spool directory /var/lib/tilism-access
@@ -107,6 +110,7 @@ type Env struct {
 	ReleaseKey     string
 	Build, Version string
 	Pull           PullTimes
+	Join           JoinEnv
 	// Units is the systemd units that this binary carries, and UnitDir is where systemd reads them, empty on a platform
 	// with no systemd, where install-units refuses.
 	Units   fs.FS
@@ -128,6 +132,8 @@ type verb struct {
 
 var verbs = map[string]verb{
 	"enroll": {"enroll [--again] [--session SSH_CONNECTION] < ANCHOR", "Enrol this server from the anchor on standard input and print its host keys, and its delegate key when it has a TPM. Run by tilism host add.", true, confined, enroll},
+	"join": {"join --coordinator URL --pin PIN [--code-out FILE]", "Join an owner's account from this server: show a code to type in the owner's tilism app, " +
+		"and keep the account's answer once you confirm its account check. Run by hand or by the installer.", true, confined, join},
 	"status": {"status", "Print this server's newest signed applied report, or without root its liveness and version. Run by tilism or by hand.", false, confined, status},
 	"pull":   {"pull", "Ask tlmaccess-syncd to fetch updates now, and wait up to 30 seconds for a run to answer. Run by tilism or by hand.", true, confined, pull},
 	"run":    {"run", "Apply what tlmaccess-syncd delivered, and finish or revert what an earlier run left. Run by the units and cron.", true, confined, run},

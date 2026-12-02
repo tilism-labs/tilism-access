@@ -222,6 +222,11 @@ func (f *Fake) WriteFile(path string, data []byte, mode os.FileMode) error {
 	return f.disk.WriteFile(path, data, mode)
 }
 
+func (f *Fake) CreateFile(path string, mode os.FileMode) (*os.File, error) {
+	f.add("create %s %04o", path, mode.Perm())
+	return f.disk.CreateFile(path, mode)
+}
+
 func (f *Fake) WriteTemp(dir, prefix string, data []byte, mode os.FileMode) (string, error) {
 	name, err := f.disk.WriteTemp(dir, prefix, data, mode)
 	f.add("writetemp %s %04o\n%s", name, mode.Perm(), strings.TrimSuffix(body(data), "\n"))

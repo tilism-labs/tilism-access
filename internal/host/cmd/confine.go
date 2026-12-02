@@ -36,12 +36,18 @@ const (
 var notProperties = []string{"Type", "ExecStart", "TimeoutStartSec", "Environment"}
 
 // applyCgroup is the end of a cgroup path that belongs to apply's own unit, or to a one-shot that this binary started.
-var applyCgroup = regexp.MustCompile("/" + regexp.QuoteMeta(Name) + `(?:-oneshot-[0-9]+)?\.service$`)
+var applyCgroup = regexp.MustCompile("/" + regexp.QuoteMeta(Name) + `(-oneshot-[0-9]+)?\.service$`)
 
 // inApplyUnit is whether cgroup, the text of /proc/self/cgroup, puts the process in apply's unit or a one-shot of it. This
 // is the only guard against a re-exec loop, and it needs no bound, because systemd puts the child in the transient unit
 // before it runs.
 func inApplyUnit(cgroup []byte) bool { return applyCgroup.MatchString(linux.SystemdCgroup(cgroup)) }
+
+// inOneShotUnit is whether cgroup puts the process in a one-shot of apply's unit, and not in the unit itself.
+func inOneShotUnit(cgroup []byte) bool {
+	m := applyCgroup.FindStringSubmatch(linux.SystemdCgroup(cgroup))
+	return len(m) == 2 && m[1] != ""
+}
 
 const systemBusSocket = "/run/dbus/system_bus_socket"
 
@@ -76,13 +82,16 @@ func confine(ctx context.Context, e Env, name string, args []string, c confineme
 	if code, ok := runner.ExitCode(err); ok && code > 0 {
 		return code
 	}
+	if errors.Is(err, errUsage) {
+		return usageRefusal(e, verbs[name])
+	}
 	if err != nil {
 		return fail(e, name, err)
 	}
 	return exitOK
 }
 
-func reexec(ctx context.Context, e Env, name string, args []string, c confinement) error {
+func reexec(ctx context.Context, e Env, name string, args []string, c confinement) (err error) {
 	if _, err := e.Run.Path("systemd-run"); err != nil {
 		return refusal(err)
 	}
@@ -96,22 +105,53 @@ func reexec(ctx context.Context, e Env, name string, args []string, c confinemen
 	if same, err := e.IsSelf(self); err != nil || !same {
 		return refusal(errors.Join(fmt.Errorf("this process is not the installed %s", self), err))
 	}
-	argv, err := oneShotArgv(e.Units, self, name, args, c, e.SudoUser)
+	call := runner.Cmd{Name: "systemd-run", Stdout: e.Stdout, Stderr: e.Stderr}
+	onTerminal := false
+	var relay *codeRelay
+	switch {
+	case name == "join":
+		shot, perr := prepareJoinShot(e, args)
+		if perr != nil {
+			return perr
+		}
+		defer func() { err = errors.Join(err, shot.close()) }()
+		args, onTerminal = shot.args, shot.term != nil
+		switch {
+		case onTerminal:
+			// systemd-run relays the terminal to the child, so that join's code reaches root's terminal and never a
+			// redirected standard output, and root's answer comes from the keyboard and never a pipe.
+			call.Stdin, call.Stdout = shot.term, shot.term
+		case shot.codes != nil:
+			relay = &codeRelay{codes: shot.codes, out: e.Stdout}
+			call.Stdout = relay
+		}
+	case runner.OneShotReadsStdin(name):
+		call.Stdin = e.Stdin
+	}
+	argv, err := oneShotArgv(e.Units, self, name, args, c, e.SudoUser, onTerminal)
 	if err != nil {
 		return refusal(err)
 	}
-	ctx, cancel := context.WithTimeout(ctx, RunTimeout)
+	ctx, cancel := context.WithTimeout(ctx, oneShotTimeout(name))
 	defer cancel()
-	call := runner.Cmd{Ctx: ctx, Name: "systemd-run", Args: argv, Stdout: e.Stdout, Stderr: e.Stderr}
-	if runner.OneShotReadsStdin(name) {
-		call.Stdin = e.Stdin
+	call.Ctx, call.Args = ctx, argv
+	err = e.Run.Run(call)
+	if relay != nil {
+		err = errors.Join(err, relay.flush())
 	}
-	return e.Run.Run(call)
+	return err
+}
+
+func oneShotTimeout(verb string) time.Duration {
+	if verb == "join" {
+		return joinRunTimeout
+	}
+	return RunTimeout
 }
 
 // oneShotArgv passes sudoUser as the child's SUDO_USER only when [hostanchor.ValidInstallUser] would take it, so the child
-// otherwise has none.
-func oneShotArgv(units fs.FS, self, verb string, args []string, c confinement, sudoUser string) ([]string, error) {
+// otherwise has none. onTerminal gives the child a pseudo-terminal by --pty in the place of --pipe's streams.
+func oneShotArgv(units fs.FS, self, verb string, args []string, c confinement, sudoUser string, onTerminal bool) ([]string, error) {
 	raw, err := fs.ReadFile(units, applyService)
 	if err != nil {
 		return nil, err
@@ -120,7 +160,11 @@ func oneShotArgv(units fs.FS, self, verb string, args []string, c confinement, s
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", applyService, err)
 	}
-	argv := []string{"--pipe", "--wait", "--quiet", "--collect", fmt.Sprintf("--unit=%s-oneshot-%d.service", Name, os.Getpid())}
+	streams := "--pipe"
+	if onTerminal {
+		streams = "--pty"
+	}
+	argv := []string{streams, "--wait", "--quiet", "--collect", fmt.Sprintf("--unit=%s-oneshot-%d.service", Name, os.Getpid())}
 	for _, d := range service {
 		if d.Section == "Service" && !slices.Contains(notProperties, d.Key) && (d.Key != "PrivateTmp" || c != confinedSharingTmp) {
 			argv = append(argv, "-p", d.Key+"="+d.Value)
@@ -128,7 +172,7 @@ func oneShotArgv(units fs.FS, self, verb string, args []string, c confinement, s
 	}
 	// RuntimeMaxSec stands for the unit's TimeoutStartSec: systemd ends a one-shot at the outer deadline even when the
 	// waiting systemd-run is gone, so a child stuck on a hung disk cannot hold the state lock for ever.
-	argv = append(argv, "-p", fmt.Sprintf("RuntimeMaxSec=%d", int(RunTimeout/time.Second)))
+	argv = append(argv, "-p", fmt.Sprintf("RuntimeMaxSec=%d", int(oneShotTimeout(verb)/time.Second)))
 	env, _ := packaging.Value(service, "Service", "Environment")
 	for _, word := range strings.Fields(env) {
 		argv = append(argv, "--setenv="+word)

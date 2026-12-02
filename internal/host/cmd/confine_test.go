@@ -5,6 +5,9 @@ package cmd
 import (
 	"errors"
 	"io"
+	"net/netip"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -22,6 +25,7 @@ func TestARootVerbRunsUnderSystemdRunOnlyWhereItMust(t *testing.T) {
 	)
 	anch := anchor(t, testTenant)
 	both := []string{"systemd-run", Name}
+	joinArgs := []string{"join", "--coordinator", testCoordinator, "--pin", testPin}
 	for _, c := range []struct {
 		name       string
 		args       []string
@@ -56,6 +60,16 @@ func TestARootVerbRunsUnderSystemdRunOnlyWhereItMust(t *testing.T) {
 			stdin: "an anchor", systemd: true, cgroup: session, have: both, code: exitUsage, inErr: "Usage: tlmaccess-apply anchor-policy"},
 		{name: "verify-release keeps the host's /tmp", args: []string{"verify-release", "/srv/release"}, systemd: true, cgroup: session, have: both,
 			code: 7, shot: true, inLog: []string{`"-p" "ProtectSystem=strict"`}, notInLog: []string{"PrivateTmp"}},
+		{name: "a join on a terminal runs under --pty with root's terminal for its 80 minutes, given the server's addresses", args: joinArgs, systemd: true,
+			cgroup: session, have: both, shot: true, tweak: func(r *rig) { joinHost(r, testTerminal(r.t)) },
+			inLog: []string{`"--pty"`, `"-p" "RuntimeMaxSec=4800"`, `"--self-addr" "192.0.2.10"`}, notInLog: []string{`"--pipe"`, "fe80::1"}},
+		{name: "a join with a code file and no terminal runs under --pipe for its 80 minutes, and the parent makes the file and removes it after",
+			args: append(joinArgs, "--code-out", "CODE"), systemd: true, cgroup: session, have: both, shot: true, tweak: func(r *rig) { joinHost(r, nil) },
+			inLog: []string{`"--pipe"`, `"-p" "RuntimeMaxSec=4800"`, `"--code-stdout"`, "create ", "remove "}, notInLog: []string{`"--pty"`, `"--code-out"`}},
+		{name: "a join with neither a terminal nor a code file starts no child", args: joinArgs, systemd: true, cgroup: session, have: both, code: exitFail,
+			tweak: func(r *rig) { joinHost(r, nil) }, inErr: errJoinNoTerminal.Error()},
+		{name: "a join with both a terminal and a code file starts no child", args: append(joinArgs, "--code-out", "CODE"), systemd: true, cgroup: session,
+			have: both, code: exitFail, tweak: func(r *rig) { joinHost(r, testTerminal(r.t)) }, inErr: errJoinCodeOutOnTerminal.Error()},
 		{name: "install-units is never confined", args: []string{"install-units"}, systemd: true, cgroup: session, have: both, here: true},
 		{name: "a host with no systemd runs the verb as it is", args: []string{"confirm"}, cgroup: session, have: both, here: true},
 		{name: "a host without systemd-run refuses the verb", args: []string{"confirm"}, systemd: true, cgroup: session, have: []string{Name}, code: exitFail,
@@ -84,7 +98,7 @@ func TestARootVerbRunsUnderSystemdRunOnlyWhereItMust(t *testing.T) {
 				if cmd.Name != "systemd-run" {
 					return nil, nil
 				}
-				if cmd.Stdin != nil {
+				if _, relayed := cmd.Stdin.(*os.File); cmd.Stdin != nil && !relayed {
 					got, _ = io.ReadAll(cmd.Stdin)
 				}
 				if c.code != 0 {
@@ -94,6 +108,11 @@ func TestARootVerbRunsUnderSystemdRunOnlyWhereItMust(t *testing.T) {
 			}
 			if c.tweak != nil {
 				c.tweak(r)
+			}
+			for i, a := range c.args {
+				if a == "CODE" {
+					c.args[i] = filepath.Join(r.paths.Etc, "code")
+				}
 			}
 			if code := r.run(c.stdin, c.args...); code != c.code {
 				t.Errorf("%v exited %d (%s); want %d", c.args, code, r.errOut.String(), c.code)
@@ -127,20 +146,30 @@ func TestARootVerbRunsUnderSystemdRunOnlyWhereItMust(t *testing.T) {
 	}
 }
 
+func joinHost(r *rig, term *os.File) {
+	r.join.TTY = func() (*os.File, bool) { return term, term != nil }
+	r.join.Addrs = func() ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr("fe80::1"), netip.MustParseAddr("192.0.2.10")}, nil
+	}
+}
+
 func TestOnlyApplysOwnUnitsCountAsConfined(t *testing.T) {
 	for _, c := range []struct {
-		cgroup string
-		want   bool
+		cgroup        string
+		want, oneShot bool
 	}{
-		{"0::/system.slice/tlmaccess-apply.service\n", true},
-		{"0::/system.slice/tlmaccess-apply-oneshot-12.service\n", true},
-		{"0::/user.slice/user-0.slice/session-3.scope\n", false},
-		{"12:cpu,cpuacct:/user.slice\n1:name=systemd:/system.slice/tlmaccess-apply.service\n", true},
-		{"0::/system.slice/tlmaccess-apply-oneshot-x.service\n", false},
-		{"", false},
+		{"0::/system.slice/tlmaccess-apply.service\n", true, false},
+		{"0::/system.slice/tlmaccess-apply-oneshot-12.service\n", true, true},
+		{"0::/user.slice/user-0.slice/session-3.scope\n", false, false},
+		{"12:cpu,cpuacct:/user.slice\n1:name=systemd:/system.slice/tlmaccess-apply.service\n", true, false},
+		{"0::/system.slice/tlmaccess-apply-oneshot-x.service\n", false, false},
+		{"", false, false},
 	} {
 		if got := inApplyUnit([]byte(c.cgroup)); got != c.want {
 			t.Errorf("inApplyUnit(%q) = %v, want %v", c.cgroup, got, c.want)
+		}
+		if got := inOneShotUnit([]byte(c.cgroup)); got != c.oneShot {
+			t.Errorf("inOneShotUnit(%q) = %v, want %v", c.cgroup, got, c.oneShot)
 		}
 	}
 }

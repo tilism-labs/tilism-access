@@ -102,6 +102,7 @@ func TestFileMethodsRefuseADirectoryOthersCanWrite(t *testing.T) {
 	}{
 		{"WriteFile", func(h *Host, bad, _ string) error { return h.WriteFile(filepath.Join(bad, "f"), []byte("x"), 0o644) }},
 		{"WriteTemp", func(h *Host, bad, _ string) error { _, err := h.WriteTemp(bad, ".t-", []byte("x"), 0o644); return err }},
+		{"CreateFile", func(h *Host, bad, _ string) error { _, err := h.CreateFile(filepath.Join(bad, "f"), 0o600); return err }},
 		{"Remove", func(h *Host, bad, _ string) error { return h.Remove(filepath.Join(bad, "keep")) }},
 		{"Symlink", func(h *Host, bad, _ string) error { return h.Symlink("/etc", filepath.Join(bad, "l")) }},
 		{"Mkdir", func(h *Host, bad, _ string) error { return h.Mkdir(filepath.Join(bad, "d"), 0o700) }},

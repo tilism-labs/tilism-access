@@ -110,6 +110,8 @@ type rig struct {
 	judged                          EnrolFacts
 	judgedErr                       error
 	judgedFor, sessionFor, sudoUser string
+	join                            JoinEnv
+	clock                           func() time.Time
 }
 
 type faultingRunner struct {
@@ -257,9 +259,16 @@ func (r *rig) env(stdin string) Env {
 			r.pipe.store = st
 			return r.pipe, nil
 		},
-		Clock: func() time.Time { return r.now }, ReleaseKey: r.releaseKey,
-		Build: "v-test@0123abcd", Version: "v-test", Pull: r.pull, Units: r.units, UnitDir: r.unitDir,
+		Clock: r.clockOrNow(), ReleaseKey: r.releaseKey,
+		Build: "v-test@0123abcd", Version: "v-test", Pull: r.pull, Join: r.join, Units: r.units, UnitDir: r.unitDir,
 	}
+}
+
+func (r *rig) clockOrNow() func() time.Time {
+	if r.clock != nil {
+		return r.clock
+	}
+	return func() time.Time { return r.now }
 }
 
 func (r *rig) facts() Facts {

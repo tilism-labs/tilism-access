@@ -34,6 +34,9 @@ var ErrAnswer = errors.New("hostanchor: not an answer of a server join")
 type Answer struct {
 	Server, Tenant string
 	Anchor         Anchor
+	// CoordinatorURL is the anchor's coordinator_url as written, which the server holds byte for byte to the URL that it
+	// registered with, while Anchor's coordinator may be any spelling of the same origin. [DecodeAnswer] sets it.
+	CoordinatorURL string
 	Labels         []string
 	Policy         policydoc.Anchor
 }
@@ -116,7 +119,7 @@ func (f answerFile) answer() (Answer, error) {
 	if err != nil {
 		return Answer{}, err
 	}
-	return Answer{Server: f.Server, Tenant: f.Tenant, Anchor: anchor, Labels: f.Labels, Policy: policy}, nil
+	return Answer{Server: f.Server, Tenant: f.Tenant, Anchor: anchor, CoordinatorURL: f.Anchor.CoordinatorURL, Labels: f.Labels, Policy: policy}, nil
 }
 
 // checkLabels holds labels to their rules other than their count: each an account name, which is [bundle.ErrName], and none

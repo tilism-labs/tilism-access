@@ -46,6 +46,12 @@ var readsByOpen = map[string]string{
 	hostDir + "/regfile/hostfs.go": "opens the host's sshd config files and the account's auth file read-only with O_NONBLOCK, and O_NOFOLLOW for the last, which only unix.Open sets, and writes nothing: its flags are fixed and carry no O_CREAT",
 }
 
+// opensTerminal lists the files that may call os.OpenFile and nothing else of fileBans, because they open only the
+// controlling terminal, /dev/tty, and create nothing.
+var opensTerminal = map[string]string{
+	"internal/tty/tty.go": "opens /dev/tty, or a pseudo-terminal that a test names, read-write with no O_CREAT, for join's question to root (hostjoin.md, \"The code\") and the CLI's prompts",
+}
+
 var execExempt = map[string]string{
 	"pkg/sshsig/openssh.go": "runs the ssh-keygen path runner.Host resolved, with a fixed argv and LC_ALL=C: a public package cannot import a host one (host-service.md, \"Root exec allowlist\")",
 }
@@ -216,6 +222,7 @@ func inspect(s source) (found []string) {
 	}
 	_, own := writesOwnTree[rel]
 	_, reads := readsByOpen[rel]
+	_, term := opensTerminal[rel]
 	exemptCall := rawCallsAllowed(rel, f, local)
 	ast.Inspect(f, func(n ast.Node) bool {
 		sel, ok := n.(*ast.SelectorExpr)
@@ -228,7 +235,8 @@ func inspect(s source) (found []string) {
 		}
 		p := local[id.Name]
 		opensToRead := reads && p == "golang.org/x/sys/unix" && sel.Sel.Name == "Open"
-		if slices.Contains(procBans[p], sel.Sel.Name) || (!own && !opensToRead && slices.Contains(fileBans[p], sel.Sel.Name)) {
+		opensTerm := term && p == "os" && sel.Sel.Name == "OpenFile"
+		if slices.Contains(procBans[p], sel.Sel.Name) || (!own && !opensToRead && !opensTerm && slices.Contains(fileBans[p], sel.Sel.Name)) {
 			found = append(found, fmt.Sprintf("%s:%d uses %s.%s", rel, fset.Position(sel.Pos()).Line, id.Name, sel.Sel.Name))
 		}
 		return true
@@ -296,6 +304,7 @@ func TestHostCodeStartsAndWritesOnlyThroughRunner(t *testing.T) {
 		rawFiles[rel] = c.why
 	}
 	for _, f := range slices.Concat(staleEntries(modRoot, "writesOwnTree", writesOwnTree), staleEntries(modRoot, "readsByOpen", readsByOpen),
+		staleEntries(modRoot, "opensTerminal", opensTerminal),
 		staleEntries(modRoot, "execExempt", execExempt), staleEntries(modRoot, "rawCallExempt", rawFiles)) {
 		t.Error(f)
 	}

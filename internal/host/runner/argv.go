@@ -164,10 +164,9 @@ var (
 	// oneShotPinned are the properties that keep a one-shot off the network. Each must be given with exactly this
 	// value, so that a builder that drops one or widens it is refused here and does not run root verbs networked.
 	oneShotPinned = map[string]string{"IPAddressDeny": "any", "RestrictAddressFamilies": "AF_UNIX"}
-	// oneShotExact are the properties that a one-shot may be given with exactly this value, and need not be given. systemd
-	// makes and chowns whatever directory RuntimeDirectory names, so the value is pinned and not free.
-	oneShotExact = map[string]string{"RuntimeDirectory": "sshd", "RuntimeDirectoryMode": "0755", "RuntimeDirectoryPreserve": "yes",
-		"RuntimeMaxSec": "2400"}
+	// oneShotExact are the properties that a one-shot may be given with exactly this value, and need not be given.
+	// systemd makes and chowns whatever directory RuntimeDirectory names, so the value is pinned and not free.
+	oneShotExact = map[string]string{"RuntimeDirectory": "sshd", "RuntimeDirectoryMode": "0755", "RuntimeDirectoryPreserve": "yes"}
 	// oneShotFree are the other properties a confined one-shot may be given. Anything that names a program to run or an
 	// identity to take (Exec*, User, Environment) is absent.
 	oneShotFree = []string{"ProtectSystem", "ProtectHome", "PrivateTmp", "PrivateDevices", "NoNewPrivileges", "CapabilityBoundingSet",
@@ -184,12 +183,25 @@ var (
 // break or worse.
 func hasControl(s string) bool { return strings.ContainsFunc(s, unicode.IsControl) }
 
-// oneShotProp is the property name p sets and whether a one-shot may be given it. A value is never empty, because an
-// empty value resets a systemd list, and holds no control character.
-func oneShotProp(p string) (key string, ok bool) {
+// oneShotRuntime is the RuntimeMaxSec of a one-shot of verb, so that a child stuck on a hung disk is ended even when the
+// systemd-run that waits for it is gone. It is 40 minutes in seconds (cmd.RunTimeout), and 80 minutes for join
+// (cmd.joinRunTimeout).
+func oneShotRuntime(verb string) string {
+	if verb == "join" {
+		return "4800"
+	}
+	return "2400"
+}
+
+// oneShotProp is the property name p sets and whether a one-shot of verb may be given it. A value is never empty, because
+// an empty value resets a systemd list, and holds no control character.
+func oneShotProp(p, verb string) (key string, ok bool) {
 	key, val, found := strings.Cut(p, "=")
 	if !found || val == "" || hasControl(val) {
 		return key, false
+	}
+	if key == "RuntimeMaxSec" {
+		return key, val == oneShotRuntime(verb)
 	}
 	for _, pins := range []map[string]string{oneShotPinned, oneShotExact} {
 		if want, pinned := pins[key]; pinned {
@@ -203,10 +215,15 @@ func oneShotProp(p string) (key string, ok bool) {
 }
 
 // systemdOneShot is a root one-shot of apply's own binary under systemd-run, confined with apply's unit properties: the
-// pinned ones all present, and after `--` the resolved tlmaccess-apply followed by its verb and arguments.
+// pinned ones all present, and after `--` the resolved tlmaccess-apply followed by its verb and arguments. A join may
+// lead with --pty in the place of --pipe ([OneShotOnTerminal]).
 func systemdOneShot(args []string, path pathFunc) bool {
+	verb, lead := oneShotVerb(args), "--pipe"
+	if verb == "join" && OneShotOnTerminal(args) {
+		lead = "--pty"
+	}
 	i := 0
-	for _, f := range []string{"--pipe", "--wait", "--quiet", "--collect"} {
+	for _, f := range []string{lead, "--wait", "--quiet", "--collect"} {
 		if i >= len(args) || args[i] != f {
 			return false
 		}
@@ -222,7 +239,7 @@ func systemdOneShot(args []string, path pathFunc) bool {
 	for i++; i < len(args) && args[i] != "--"; i++ {
 		if args[i] == "-p" && i+1 < len(args) {
 			i++
-			key, ok := oneShotProp(args[i])
+			key, ok := oneShotProp(args[i], verb)
 			if !ok {
 				return false
 			}
@@ -237,7 +254,42 @@ func systemdOneShot(args []string, path pathFunc) bool {
 		}
 	}
 	self, err := path("tlmaccess-apply")
-	return err == nil && i+1 < len(args) && args[i] == "--" && args[i+1] == self
+	verbArgs := args[min(i+3, len(args)):]
+	return err == nil && i+1 < len(args) && args[i] == "--" && args[i+1] == self && selfAddrsOK(verb, verbArgs) &&
+		pipedJoinOK(verb, lead, verbArgs)
+}
+
+// pipedJoinOK is whether a join's one-shot under --pipe carries --code-stdout, the only shape in which a join runs off a
+// terminal, so that a piped join always has a reader of its code.
+func pipedJoinOK(verb, lead string, args []string) bool {
+	return verb != "join" || lead != "--pipe" || slices.Contains(args, "--code-stdout")
+}
+
+// maxSelfAddrs is the most --self-addr words of a join, the most addresses that an offer holds, which
+// internal/host/cmd's maxOfferAddrs is.
+const maxSelfAddrs = 16
+
+// selfAddrsOK is whether a one-shot's verb arguments hold --self-addr only in join's form: the word --self-addr followed
+// by an address, at most [maxSelfAddrs] of them, and none for another verb. Another spelling is refused, since Go's flag
+// package reads -self-addr and --self-addr=A as the same flag.
+func selfAddrsOK(verb string, args []string) bool {
+	n := 0
+	for i := 0; i < len(args); i++ {
+		name, _, _ := strings.Cut(strings.TrimLeft(args[i], "-"), "=")
+		if name != "self-addr" {
+			continue
+		}
+		if verb != "join" || args[i] != "--self-addr" || i+1 >= len(args) {
+			return false
+		}
+		a, err := netip.ParseAddr(args[i+1])
+		if err != nil || a.String() != args[i+1] {
+			return false
+		}
+		i++
+		n++
+	}
+	return n <= maxSelfAddrs
 }
 
 var journalctlFlags = map[string]int{"-o": 1, "--no-pager": 0, "-q": 0, "--since": 1, "-F": 1, "--output-fields": 1, "-n": 1, "--show-cursor": 0, "--after-cursor": 1}

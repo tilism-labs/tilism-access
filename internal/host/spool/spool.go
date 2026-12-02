@@ -178,9 +178,13 @@ func prefixOf(k wire.Kind) string {
 	return ""
 }
 
-// namePrefix picks the pass that reads an inbox name, and gives "" for a name that no prefix starts, which is the first
-// pass's.
+// namePrefix picks the pass that reads an inbox name, "" being the first pass's. Only the exact names [JoinHandleName]
+// and [JoinAnswerName] give [JoinPrefix], which picks no pass, so that no run reads or removes a join's file while join
+// waits for it.
 func namePrefix(name string) string {
+	if name == JoinHandleName || name == JoinAnswerName {
+		return JoinPrefix
+	}
 	for _, p := range []string{PolicyPrefix, RequestPrefix} {
 		if strings.HasPrefix(name, p) {
 			return p

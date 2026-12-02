@@ -25,7 +25,7 @@ func TestOneShotAcceptsTheApplyUnitSandbox(t *testing.T) {
 			continue
 		}
 		given = append(given, d.Key)
-		if _, ok := oneShotProp(d.Key + "=" + d.Value); !ok {
+		if _, ok := oneShotProp(d.Key+"="+d.Value, "status"); !ok {
 			t.Errorf("a one-shot refuses %s=%s, which the apply unit carries", d.Key, d.Value)
 		}
 	}

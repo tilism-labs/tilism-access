@@ -73,15 +73,22 @@ func (r *rig) firstDoc() (bundle.Grants, verify.Signed, bundle.Parsed, *state.St
 	must(t, err)
 	sig, err := sshsig.Sign(signer(t, "admin"), bundle.NamespaceGrants, raw)
 	must(t, err)
-	v, err := r.verifier.VerifyAll(t.Context(), []ssh.PublicKey{pubKey(t, "admin")}, bundle.NamespaceGrants, raw, [][]byte{sig}, 1)
-	must(t, err)
-	doc, err := bundle.Parse(v)
-	must(t, err)
+	signed := verify.Signed{Raw: raw, Sigs: [][]byte{sig}}
 	store, err := state.Open(r.paths.State(), r.fake, r.verifier)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return g, verify.Signed{Raw: raw, Sigs: [][]byte{sig}}, doc, store
+	return g, signed, r.parsedBy("admin", signed), store
+}
+
+func (r *rig) parsedBy(key string, s verify.Signed) bundle.Parsed {
+	t := r.t
+	t.Helper()
+	v, err := r.verifier.VerifyAll(t.Context(), []ssh.PublicKey{pubKey(t, key)}, bundle.NamespaceGrants, s.Raw, s.Sigs, 1)
+	must(t, err)
+	doc, err := bundle.Parse(v)
+	must(t, err)
+	return doc
 }
 
 func realVerifier(t *testing.T) *sshsig.OpenSSHVerifier {
@@ -102,7 +109,7 @@ func anchorFiles(t *testing.T, stdin string) [2]string {
 	t.Helper()
 	a, err := hostanchor.Decode([]byte(stdin))
 	must(t, err)
-	en, err := verify.EncodeEnrolment(enrolmentOf(a))
+	en, err := verify.EncodeEnrolment(state.EnrolmentOf(a))
 	must(t, err)
 	cfg, err := syncConfigOf(a).Encode()
 	must(t, err)

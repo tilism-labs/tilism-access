@@ -131,7 +131,7 @@ func tempName(dir, prefix string) (string, error) {
 // writeNew creates path, which must not exist (a link there is refused, not followed), and fills it. The file is created 0600 and given its mode only after the write, so the data
 // is never readable by more than its mode allows.
 func writeNew(path string, data []byte, mode os.FileMode) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600) //nolint:gosec // G304: callers give fixed paths
+	f, err := createNew(path)
 	if err != nil {
 		return err
 	}
@@ -147,6 +147,27 @@ func writeNew(path string, data []byte, mode os.FileMode) error {
 		return discard(path, err)
 	}
 	return nil
+}
+
+// createNew creates path at 0600 for writing, by the rules of [writeNew], and refuses whatever is already there.
+func createNew(path string) (*os.File, error) {
+	return os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0o600) //nolint:gosec // G304: callers give fixed paths
+}
+
+// CreateFile creates path as a new file at exactly mode.Perm(), in a directory that only root can replace, and returns it
+// open for writing. It refuses whatever is already at path, a link included, and the caller closes the file.
+func (*Host) CreateFile(path string, mode os.FileMode) (*os.File, error) {
+	if err := safePath(path); err != nil {
+		return nil, err
+	}
+	f, err := createNew(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := f.Chmod(mode.Perm()); err != nil {
+		return nil, discard(path, errors.Join(err, f.Close()))
+	}
+	return f, nil
 }
 
 // discard removes a temporary file after cause stopped its use, and returns cause, joined with the removal's own error

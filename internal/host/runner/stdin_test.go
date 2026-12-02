@@ -20,6 +20,7 @@ func TestCommandGivesAProgramOnlyTheStandardInputItIsPinnedTo(t *testing.T) {
 		return []string{"--pipe", "--wait", "--quiet", "--collect", "--unit=tlmaccess-apply-oneshot-1.service", "-p", "IPAddressDeny=any",
 			"-p", "RestrictAddressFamilies=AF_UNIX", "--", filepath.Join(d, "tlmaccess-apply"), verb}
 	}
+	onTerminal := append([]string{"--pty"}, oneShot("join")[1:]...)
 	h := newHost(tools{programs: linuxTools().programs, dirs: []string{d}})
 	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
 	if err != nil {
@@ -30,7 +31,11 @@ func TestCommandGivesAProgramOnlyTheStandardInputItIsPinnedTo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range []*os.File{conn, peer, pipeR, pipeW} {
+	zero, err := os.Open("/dev/zero")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []*os.File{conn, peer, pipeR, pipeW, zero} {
 		defer func() { _ = f.Close() }()
 	}
 	const probe = "tlmaccess-probe:*\n"
@@ -58,6 +63,8 @@ func TestCommandGivesAProgramOnlyTheStandardInputItIsPinnedTo(t *testing.T) {
 		{"systemd-run", oneShot("anchor-policy"), strings.NewReader(strings.Repeat("a", PolicyAnchorStdinMax)), nil},
 		{"systemd-run", oneShot("anchor-policy"), strings.NewReader(strings.Repeat("a", PolicyAnchorStdinMax+1)), ErrBadStdin},
 		{"systemd-run", oneShot("confirm"), strings.NewReader("anchor"), ErrBadStdin},
+		{"systemd-run", onTerminal, pipeR, ErrBadStdin},
+		{"systemd-run", onTerminal, zero, ErrBadStdin},
 	} {
 		e, err := h.command(Cmd{Name: c.name, Args: c.args, Stdin: c.stdin})
 		if !errors.Is(err, c.want) {

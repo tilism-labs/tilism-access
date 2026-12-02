@@ -11,6 +11,7 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/hostanchor"
 	"github.com/tilism-labs/tilism-access/internal/hostanswer"
+	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 )
 
 var errRolledBackAnchor = errors.New("this server is rolled back, so it takes no policy anchor until enroll runs again")
@@ -49,6 +50,21 @@ func anchorPolicy(ctx context.Context, e Env, args []string) error {
 	case off:
 		return errRolledBackAnchor
 	}
+	if err := h.anchorFollower(ctx, a); err != nil {
+		return err
+	}
+	saved, ok, err := h.store.Follower().Load(ctx)
+	switch {
+	case err != nil:
+		return fmt.Errorf("read back what was written: %w", err)
+	case !ok:
+		return errors.New("read back what was written: there is no record")
+	}
+	return answer(e, &hostanswer.PolicyAnchored{Hash: saved.Anchor.Hash, V: outputVersion, Version: saved.Anchor.Version})
+}
+
+// anchorFollower makes a the host's policy anchor, under the state lock that the caller holds.
+func (h *host) anchorFollower(ctx context.Context, a policydoc.Anchor) error {
 	// The outbox's policy.json goes first, then the staged files, then the marker, then the record, so that every stop
 	// leaves a host that either follows nothing yet or has policy.json written again from its record by the next run. The
 	// other order would leave a policy.json that describes the replaced head.
@@ -61,15 +77,5 @@ func anchorPolicy(ctx context.Context, e Env, args []string) error {
 	if err := h.store.DropPolicyMarker(ctx); err != nil {
 		return err
 	}
-	if err := h.store.WriteAnchor(ctx, a); err != nil {
-		return err
-	}
-	saved, ok, err := h.store.Follower().Load(ctx)
-	switch {
-	case err != nil:
-		return fmt.Errorf("read back what was written: %w", err)
-	case !ok:
-		return errors.New("read back what was written: there is no record")
-	}
-	return answer(e, &hostanswer.PolicyAnchored{Hash: saved.Anchor.Hash, V: outputVersion, Version: saved.Anchor.Version})
+	return h.store.WriteAnchor(ctx, a)
 }

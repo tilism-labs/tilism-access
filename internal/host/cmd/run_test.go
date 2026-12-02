@@ -33,6 +33,9 @@ type fakePipeline struct {
 	seen     *hostreport.AppliedReport
 	hold     chan struct{}
 	copies   int
+	first    *verify.Signed
+	verdict  verify.Verdict
+	between  func()
 }
 
 var errKilledRun = errors.New("the run was killed")
@@ -47,11 +50,27 @@ func (f *fakePipeline) Run(ctx context.Context, t apply.Trigger, body func(conte
 	if t.RollBack {
 		must(f.r.t, f.store.RollBack(ctx))
 	}
+	if f.between != nil {
+		f.between()
+	}
 	if t.Begin != nil {
 		t.Begin(ctx)
 	}
+	var pullErr error
+	if t.Inbox != nil && t.Inbox.Pushed == nil {
+		sp := f.r.spool()
+		pullErr = sp.WriteSyncConfig(t.Inbox.Sync)
+		sp.Close()
+	}
 	for range f.copies {
 		must(f.r.t, t.Inbox.From.QueueRecord(ctx, verify.Signed{Raw: []byte("a record"), Sigs: [][]byte{[]byte("sig")}}))
+	}
+	var checkErr error
+	if f.first != nil {
+		v, err := verify.New(f.r.verifier, f.store, nil).Grants(ctx, f.first.Raw, f.first.Sigs, f.r.now)
+		if f.verdict, checkErr = v.Verdict, err; err == nil && v.Outcome == verify.Accepted {
+			must(f.r.t, f.store.RecordApplied(ctx, *f.first, v.Doc, v.Step))
+		}
 	}
 	if t.Revert {
 		f.rep.Refused = append(f.rep.Refused, f.marked...)
@@ -67,7 +86,7 @@ func (f *fakePipeline) Run(ctx context.Context, t apply.Trigger, body func(conte
 	if body != nil {
 		err = body(ctx)
 	}
-	return f.rep, errors.Join(err, f.err, t.End(ctx, f.rep))
+	return f.rep, errors.Join(pullErr, checkErr, err, f.err, t.End(ctx, f.rep))
 }
 
 func (f *fakePipeline) Confirm(context.Context) (apply.Confirmation, error) { return f.confirm, nil }

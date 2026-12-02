@@ -93,6 +93,7 @@ func env() cmd.Env {
 		Build:      version.BuildID(),
 		Version:    version.String(),
 		Pull:       cmd.DefaultPullTimes,
+		Join:       cmd.NewJoinEnv(),
 		Units:      packaging.Units(),
 		UnitDir:    unitDir,
 		Exit:       os.Exit,

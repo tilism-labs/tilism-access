@@ -52,7 +52,7 @@ func run(ctx context.Context, e Env, args []string) error {
 		return err
 	}
 	defer h.close()
-	en, err := h.enrolment(ctx)
+	en, joining, err := h.runEnrolment(ctx)
 	switch {
 	case errors.Is(err, state.ErrNotEnrolled):
 		note(e, "this server is not enrolled, so the run applies nothing")
@@ -61,14 +61,17 @@ func run(ctx context.Context, e Env, args []string) error {
 		return err
 	}
 	t := apply.Trigger{}
-	in, err := h.inbox(en)
+	in, err := h.inbox(en, joining)
 	if err != nil {
 		noteDanger(e, "the inbox waits for the next run, since %v", err)
 	} else {
 		defer in.From.Close()
 		t.Inbox = in
 	}
-	t.Begin = func(ctx context.Context) { h.begin(ctx, in) }
+	t.Begin = func(ctx context.Context) {
+		h.rejudge(ctx, in)
+		h.begin(ctx, in)
+	}
 	rep, err := h.pipelineRun(ctx, t, false, nil)
 	if err != nil {
 		return err
@@ -87,24 +90,60 @@ func (h *host) enrolment(ctx context.Context) (verify.Enrolment, error) {
 	return en, errors.Join(err, unlock())
 }
 
-func (h *host) inbox(en verify.Enrolment) (*apply.Inbox, error) {
-	cfg, err := h.spool.ReadSyncConfig()
-	if err != nil {
-		return nil, err
-	}
-	coord, err := svc.New(cfg.CoordinatorURL, cfg.CoordinatorPin, cfg.CoordinatorCA, "")
-	if err != nil {
-		return nil, err
-	}
-	aud, err := readauth.Audience(cfg.Tenant, coord)
-	if err != nil {
+func (h *host) inbox(en verify.Enrolment, joining *state.PendingJoin) (*apply.Inbox, error) {
+	in := &apply.Inbox{}
+	if err := h.aim(in, en, joining); err != nil {
 		return nil, err
 	}
 	tr, err := h.transport()
 	if err != nil {
 		return nil, err
 	}
-	return &apply.Inbox{From: tr, Sync: cfg, Want: verify.Expect{Aud: aud, Host: en.Server}}, nil
+	in.From = tr
+	return in, nil
+}
+
+func (h *host) aim(in *apply.Inbox, en verify.Enrolment, joining *state.PendingJoin) error {
+	var cfg spool.SyncConfig
+	if joining != nil {
+		cfg = syncConfigOf(joining.Anchor)
+	} else {
+		var err error
+		if cfg, err = h.spool.ReadSyncConfig(); err != nil {
+			return err
+		}
+	}
+	coord, err := svc.New(cfg.CoordinatorURL, cfg.CoordinatorPin, cfg.CoordinatorCA, "")
+	if err != nil {
+		return err
+	}
+	aud, err := readauth.Audience(cfg.Tenant, coord)
+	if err != nil {
+		return err
+	}
+	in.Sync, in.Want = cfg, verify.Expect{Aud: aud, Host: en.Server}
+	return nil
+}
+
+// rejudge judges the pending join again under the pipeline's lock, since an enroll, a join or the end of a pending join can
+// come in between. A state that cannot be read leaves in with no sync config, so that the run fails rather than point sync
+// at an account it did not judge.
+func (h *host) rejudge(ctx context.Context, in *apply.Inbox) {
+	en, joining, err := h.judgeJoin(ctx)
+	switch {
+	case in == nil:
+		return
+	case errors.Is(err, state.ErrNotEnrolled):
+		note(h.e, "the run's inbox writes no sync.json, since the pending join ended after the run began")
+		in.Sync = spool.SyncConfig{}
+		return
+	case err == nil:
+		err = h.aim(in, en, joining)
+	}
+	if err != nil {
+		noteDanger(h.e, "the run's inbox writes no sync.json, since what the run applies under could not be read again: %v", err)
+		in.Sync = spool.SyncConfig{}
+	}
 }
 
 func (h *host) transport() (*hostspool.Transport, error) {
@@ -141,8 +180,9 @@ func (h *host) mark(st spool.Status) {
 	}
 }
 
-// pipelineRun is 1 apply run of a verb, with body as its body. Its End writes the applied report before the lock goes,
-// when asked or when it is due, and then clears the running mark that Begin made.
+// pipelineRun is 1 apply run of a verb, with body as its body. Its End commits a pending join under which a document has
+// applied, writes the applied report before the lock goes, when asked or when it is due, and then clears the running mark
+// that Begin made.
 func (h *host) pipelineRun(ctx context.Context, t apply.Trigger, asked bool, body func(context.Context, Pipeline) error) (apply.Report, error) {
 	p, err := h.e.Pipeline(ctx, h.store, h.v)
 	if err != nil {
@@ -150,7 +190,8 @@ func (h *host) pipelineRun(ctx context.Context, t apply.Trigger, asked bool, bod
 	}
 	t.Last = h.last
 	t.End = func(ctx context.Context, rep apply.Report) error {
-		err := h.reportRun(ctx, rep, asked)
+		// The commit goes before the report, which then names the host by its enrolment.
+		err := errors.Join(h.commitJoin(ctx), h.reportRun(ctx, rep, asked))
 		h.mark(spool.Status{Running: false, Started: h.started})
 		return err
 	}

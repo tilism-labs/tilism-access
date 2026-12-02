@@ -50,6 +50,7 @@ internal/client/scan/
 internal/client/secretstore/
 internal/client/sshconfig/
 internal/client/unixpeer/
+internal/cpace/
 internal/daemon/
 internal/delegatecheck/
 internal/flock/

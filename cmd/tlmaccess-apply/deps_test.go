@@ -26,6 +26,10 @@ func TestApplysOwnCodeOpensNoSocketBeyondItsTwoProbes(t *testing.T) {
 		nonettest.Exemption{
 			File: "internal/host/netdenial/netdenial.go", Func: "Probe",
 			Uses: []string{"golang.org/x/sys/unix.Socket"},
+		},
+		nonettest.Exemption{
+			File: "internal/host/cmd/hostaddrs.go", Func: "hostAddrs",
+			Uses: []string{"net.Interfaces"},
 		})
 }
 

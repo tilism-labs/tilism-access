@@ -72,3 +72,14 @@ func (s *Spool) WriteSyncConfig(c SyncConfig) error {
 	}
 	return writeAtomic(fd, name, want, configMode, s.l.RootUID, -1)
 }
+
+// RemoveSyncConfig removes etc/sync.json and makes the removal durable, so that sync has no account to fetch from. A spool
+// with no etc directory or no file is no error.
+func (s *Spool) RemoveSyncConfig() error {
+	fd, err := s.openOptional(s.root, etcDir, -1, etcMode)
+	if fd < 0 || err != nil {
+		return err
+	}
+	defer func() { _ = unix.Close(fd) }()
+	return errors.Join(unlinkFile(fd, path.Base(SyncConfigName)), syncDirFD(fd, etcDir))
+}

@@ -55,7 +55,7 @@ func enroll(ctx context.Context, e Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	en, cfg := enrolmentOf(a), syncConfigOf(a)
+	en, cfg := state.EnrolmentOf(a), syncConfigOf(a)
 	if _, err := cfg.Encode(); err != nil {
 		return err
 	}
@@ -126,33 +126,32 @@ func answerEnrolled(e Env, judged EnrolFacts, en hostanchor.Enrolled) error {
 	return err
 }
 
-func enrolmentOf(a hostanchor.Anchor) verify.Enrolment {
-	return verify.Enrolment{Tenant: a.Tenant, Server: a.Server, AdminKeys: a.AdminKeys, Threshold: a.Threshold, Version: a.Version}
-}
-
 func syncConfigOf(a hostanchor.Anchor) spool.SyncConfig {
 	return spool.SyncConfig{CoordinatorCA: a.CoordinatorCA, CoordinatorPin: a.Coordinator.Pin().String(),
 		CoordinatorURL: a.Coordinator.URL(), Server: a.Server, Tenant: a.Tenant}
 }
 
 // mayEnrol refuses en on an enrolled host without again, with another tenant or server than the enrolment, and on a host
-// that has applied or staged a document, for anything but its enrolment. Only a first document is verified against the
-// enrolment, so a new anchor on an applied host would change nothing while enroll said it had.
+// that has applied a document, for anything but its enrolment. Only a first document is verified against the enrolment,
+// so a new anchor on an applied host would change nothing while enroll said it had.
 func (h *host) mayEnrol(ctx context.Context, en verify.Enrolment, again bool) (rolledBack bool, err error) {
-	switch rolledBack, err = h.store.RolledBack(ctx); {
-	case err != nil:
+	if rolledBack, err = h.enrolsAfresh(ctx); err != nil || rolledBack {
+		return rolledBack, err
+	}
+	return false, h.mayReplace(ctx, en, again)
+}
+
+// enrolsAfresh is whether the host is rolled back; such a host enrols afresh only when it has applied and staged nothing,
+// and is errRolledBack otherwise. A staged document counts as applied, since the next run's settle would record it under
+// the new enrolment unverified by it.
+func (h *host) enrolsAfresh(ctx context.Context) (rolledBack bool, err error) {
+	if rolledBack, err = h.store.RolledBack(ctx); err != nil || !rolledBack {
 		return false, err
-	case !rolledBack:
-		return false, h.mayReplace(ctx, en, again)
 	}
-	_, applied, err := h.store.Applied(ctx)
-	if err != nil {
-		return true, err
-	}
-	switch _, staged, err := h.store.Staged(ctx); {
+	switch held, err := h.store.AppliedOrStaged(ctx); {
 	case err != nil:
 		return true, err
-	case applied || staged:
+	case held:
 		return true, errRolledBack
 	}
 	return true, nil
@@ -191,9 +190,9 @@ func sameEnrolment(a, b verify.Enrolment) (bool, error) {
 	return bytes.Equal(x, y), err
 }
 
-// forgetOtherTenant forgets the outbox, policy anchor and delegate keys held for the tenant that etc/sync.json names when that is not
-// tenant, or the file names none or does not read. policy.json goes first, so that sync stops asking for the old chain before the
-// record is gone. The delegate keys go last, so that a forget that fails leaves them and the next enrol forgets again.
+// forgetOtherTenant forgets the outbox, policy anchor and delegate keys held for the tenant that etc/sync.json names when that is
+// not tenant, or the file names none or does not read. policy.json goes first, so that sync stops asking for the old chain before
+// the record is gone. The delegate keys go last, so that a forget that fails leaves them and the next enrol forgets again.
 func (h *host) forgetOtherTenant(ctx context.Context, tenant string) error {
 	if en, err := h.store.Enrolment(ctx); err == nil && en.Tenant == tenant {
 		return nil

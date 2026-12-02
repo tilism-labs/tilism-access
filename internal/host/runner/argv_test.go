@@ -12,11 +12,12 @@ import (
 // fixtures, except the safe and loose directories, which are real since rootowned reads the disk.
 func TestArgvShapesPermitTheirCallersAndRefuseTheRest(t *testing.T) {
 	const (
-		conn  = "user=root,host=localhost,addr=127.0.0.1"
-		timer = "--quiet --collect --on-active=61s -p AccuracySec=1s --unit=tlmaccess-revert-r1-1700000000"
-		bare  = "--pipe --wait --quiet --collect --unit=tlmaccess-apply-oneshot-42.service"
-		shot  = bare + " -p IPAddressDeny=any -p RestrictAddressFamilies=AF_UNIX"
-		self  = " -- /usr/bin/tlmaccess-apply status"
+		conn    = "user=root,host=localhost,addr=127.0.0.1"
+		timer   = "--quiet --collect --on-active=61s -p AccuracySec=1s --unit=tlmaccess-revert-r1-1700000000"
+		bare    = "--pipe --wait --quiet --collect --unit=tlmaccess-apply-oneshot-42.service"
+		shot    = bare + " -p IPAddressDeny=any -p RestrictAddressFamilies=AF_UNIX"
+		self    = " -- /usr/bin/tlmaccess-apply status"
+		ptyShot = "--pty --wait --quiet --collect --unit=tlmaccess-apply-oneshot-42.service -p IPAddressDeny=any -p RestrictAddressFamilies=AF_UNIX"
 	)
 	safe, loose := dir(t), dir(t)
 	if err := os.Chmod(loose, 0o777); err != nil { //nolint:gosec // G302: the fixture is the directory rootowned must refuse
@@ -41,6 +42,8 @@ func TestArgvShapesPermitTheirCallersAndRefuseTheRest(t *testing.T) {
 		{"sshd", "-T -f /etc/ssh/sshd_config -C user=root,host=web1,addr=192.0.2.1,laddr=192.0.2.10,lport=22", false},
 		{"sshd", "-T -f /etc/ssh/sshd_config -C user=root,host=2001:DB8::1,addr=2001:DB8::1,laddr=192.0.2.10,lport=22", false},
 		{"sshd", "-T -f /etc/ssh/sshd_config -C user=root,host=192.0.2.1,addr=192.0.2.1,laddr=192.0.2.10,lport=0", false},
+		{"sshd", "-T -f /etc/ssh/sshd_config -C user=root,host=192.0.2.1,addr=192.0.2.1,laddr=192.0.2.10,lport=022", false},
+		{"sshd", "-T -f /etc/ssh/sshd_config -C user=root,host=192.0.2.1,addr=192.0.2.1,laddr=192.0.2.10,lport=65536", false},
 		{"sshd", "-i -e -f /dev/null -o AuthorizedKeysCommand=/s/run", false},
 		{"sshd", "-i -e -f /dev/null -o HostKey=/s/../hostkey", false},
 		{"sshd", "-i -e -f /dev/null -o PidFile=/etc/passwd", false},
@@ -90,6 +93,17 @@ func TestArgvShapesPermitTheirCallersAndRefuseTheRest(t *testing.T) {
 		{"systemd-run", shot + " -p RuntimeDirectory=../etc" + self, false},
 		{"systemd-run", shot + " -p RuntimeMaxSec=2400" + self, true},
 		{"systemd-run", shot + " -p RuntimeMaxSec=infinity" + self, false},
+		{"systemd-run", ptyShot + " -p RuntimeMaxSec=4800 -- /usr/bin/tlmaccess-apply join", true},
+		{"systemd-run", shot + " -p RuntimeMaxSec=4800 -- /usr/bin/tlmaccess-apply join --code-stdout", true},
+		// Off a terminal, a join's code reaches root only through the parent's code file, so --pipe needs --code-stdout.
+		{"systemd-run", shot + " -p RuntimeMaxSec=4800 -- /usr/bin/tlmaccess-apply join", false},
+		{"systemd-run", shot + " -p RuntimeMaxSec=4800" + self, false},
+		{"systemd-run", ptyShot + self, false},
+		{"systemd-run", ptyShot + " -p RuntimeMaxSec=4800 -- /usr/bin/tlmaccess-apply join --self-addr 192.0.2.10 --self-addr 2001:db8::1", true},
+		{"systemd-run", shot + " -- /usr/bin/tlmaccess-apply status --self-addr 192.0.2.10", false},
+		{"systemd-run", ptyShot + " -p RuntimeMaxSec=4800 -- /usr/bin/tlmaccess-apply join --self-addr=192.0.2.10", false},
+		{"systemd-run", ptyShot + " -p RuntimeMaxSec=4800 -- /usr/bin/tlmaccess-apply join --self-addr 2001:DB8::1", false},
+		{"systemd-run", ptyShot + " -p RuntimeMaxSec=4800 -- /usr/bin/tlmaccess-apply join" + strings.Repeat(" --self-addr 192.0.2.10", 17), false},
 		{"getent", "passwd alice", true},
 		{"getent", "passwd" + strings.Repeat(" alice", MaxGetentKeys), true},
 		{"getent", "group" + strings.Repeat(" 1000", MaxGetentKeys+1), false},

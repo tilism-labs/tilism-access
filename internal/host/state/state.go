@@ -78,6 +78,8 @@ type Store struct {
 	// seen is what this store last read or wrote of follower.json, which [followerStore.Save] compares the file with by hash so
 	// that an unchanged file is not decoded again.
 	seen *followerSeen
+
+	joins bool
 }
 
 // appliedDoc is the answer of [Store.AppliedCurrent], kept for the run: ok is false for a host that has applied none.
@@ -245,14 +247,27 @@ func (s *Store) AppliedCurrent(ctx context.Context) (bundle.Current, bool, error
 	return cur, ok, err
 }
 
-// Enrolment is the anchor that the host enrolled with, or [ErrNotEnrolled].
+// Enrolment is the anchor that the host enrolled with, or [ErrNotEnrolled]. After [Store.EnrolByPendingJoin], a host with no
+// enrolment.json answers its pending join's instead.
 func (s *Store) Enrolment(ctx context.Context) (verify.Enrolment, error) {
 	e, ok, err := read(ctx, s, enrolmentName, verify.DecodeEnrolment)
-	if err == nil && !ok {
-		err = ErrNotEnrolled
+	switch {
+	case err != nil || ok:
+		return e, err
+	case s.joins:
+		return s.joinEnrolment(ctx)
 	}
-	return e, err
+	return e, ErrNotEnrolled
 }
+
+// HasEnrolment is whether the host holds enrolment.json, which is the commit point of an enrol and of a pending join.
+func (s *Store) HasEnrolment(ctx context.Context) (bool, error) {
+	_, ok, err := read(ctx, s, enrolmentName, verify.DecodeEnrolment)
+	return ok, err
+}
+
+// DropEnrolment removes enrolment.json, which only a rolled-back host that joins afresh does.
+func (s *Store) DropEnrolment(ctx context.Context) error { return s.remove(ctx, enrolmentName) }
 
 func (s *Store) SetEnrolment(ctx context.Context, e verify.Enrolment) error {
 	b, err := verify.EncodeEnrolment(e)

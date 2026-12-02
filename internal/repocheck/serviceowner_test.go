@@ -15,6 +15,7 @@ var serviceFences = fenceTable{
 	"svc.FromToken": {pkg: svcPkg, sites: map[string]string{
 		"internal/client/keys/account.go AccountOf":       "reads the pin of an account's words, which may be a CA pin",
 		"internal/client/keys/account.go Account.Service": "the 1 owner of the client's Service",
+		"internal/host/cmd/join.go join":                  "holds root's --pin of a server join to svc's grammar; a ca-sha256 pin's root is the coordinator's handshake (policydoc.md, \"Checking a pin\")",
 	}},
 	"svc.New": {pkg: svcPkg, under: "internal/client/", sites: map[string]string{
 		"internal/client/coordinator/agenttest/agenttest.go New": "a fake coordinator, whose pin is its test certificate's leaf pin",
