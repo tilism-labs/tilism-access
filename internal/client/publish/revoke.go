@@ -2,6 +2,7 @@ package publish
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -504,8 +505,8 @@ var errNothingToEdit = errors.New("publish: policy.yaml needs no edit")
 var errPolicyOut = errors.New("the coordination service holds the policy")
 
 type editWords struct {
-	lead, kept, change, afterPair string
-	restored                      func(old []byte) string
+	lead, kept, change, afterPair, next string
+	restored                            func(old []byte) string
 }
 
 // editPolicyFile replaces policy.yaml with what edit makes of it and returns the file as it was. A file that edit leaves as it
@@ -555,7 +556,7 @@ func (p Publisher) withPolicyEdit(ctx context.Context, paths localstate.Paths, e
 	}
 	waits, statErr := localstate.PendingPublishExists(paths.Owner)
 	if waits || statErr != nil {
-		return errors.Join(fmt.Errorf("%s, and %s %s, because %w in %s. The next step is %s%s: %w", w.lead, file, w.kept, ErrPairWaits, filepath.Join(paths.Owner, localstate.PendingPublishFile), SavedPairNext, w.afterPair, err), statErr)
+		return errors.Join(fmt.Errorf("%s, and %s %s, because %w in %s. The next step is %s%s: %w", w.lead, file, w.kept, ErrPairWaits, filepath.Join(paths.Owner, localstate.PendingPublishFile), cmp.Or(w.next, SavedPairNext), w.afterPair, err), statErr)
 	}
 	msg := fmt.Sprintf("%s, and %s is restored because the policy was not published", w.lead, file)
 	if w.restored != nil {

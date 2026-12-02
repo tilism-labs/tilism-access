@@ -7,10 +7,17 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/approve"
 )
 
-// approveHandler is `tilism approve`. A change's ID (c-…) is a usage error.
+// approveHandler is `tilism approve`: a request's ID (r-…), and with --json an owner change's (o-…). A change's (c-…)
+// is a usage error.
 func approveHandler(ctx context.Context, c *Call) error {
 	if len(c.Args) != 1 {
-		return &ExitError{ExitUsage, errors.New("approve takes 1 request ID, r- and 32 hex digits. Run tilism help approve for its form")}
+		return &ExitError{ExitUsage, errors.New("approve takes 1 ID, r- or o- and 32 hex digits. Run tilism help approve for its form")}
+	}
+	if isOwnerChangeID(c.Args[0]) {
+		return approveOwnerChangeHandler(ctx, c)
+	}
+	if c.Has("json") {
+		return &ExitError{ExitUsage, errors.New("approve takes --json only with an owner change's ID, o- and 32 hex digits")}
 	}
 	id, err := approve.ParseID(c.Args[0])
 	if err != nil {
@@ -48,10 +55,17 @@ func pendingHandler(ctx context.Context, c *Call) error {
 	return approve.Approver{Admin: c.adminFor(), JSON: true}.PendingNoFollow(ctx, id)
 }
 
-// denyHandler is `tilism deny`. A change's ID (c-…) is `tilism change cancel`, which takes no note.
+// denyHandler is `tilism deny`: a request's ID (r-…), and with --json an owner change's (o-…). A change's ID (c-…) is
+// `tilism change cancel`, which takes no note.
 func denyHandler(ctx context.Context, c *Call) error {
 	if len(c.Args) != 1 {
-		return &ExitError{ExitUsage, errors.New("deny takes 1 request ID, r- and 32 hex digits. Run tilism help deny for its form")}
+		return &ExitError{ExitUsage, errors.New("deny takes 1 ID, r- or o- and 32 hex digits. Run tilism help deny for its form")}
+	}
+	if isOwnerChangeID(c.Args[0]) {
+		return denyOwnerChangeHandler(ctx, c)
+	}
+	if c.Has("json") {
+		return &ExitError{ExitUsage, errors.New("deny takes --json only with an owner change's ID, o- and 32 hex digits")}
 	}
 	id, err := approve.ParseID(c.Args[0])
 	switch {

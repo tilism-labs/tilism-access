@@ -27,9 +27,10 @@ import (
 
 const (
 	// jsonVersion is the `v` of `pending --json`. A change to a key, a type or a meaning of it is the next version.
-	jsonVersion = 2
-	kindRequest = "request"
-	stopRemoved = "removed"
+	jsonVersion     = 2
+	kindRequest     = "request"
+	kindOwnerChange = "owner-change"
+	stopRemoved     = "removed"
 )
 
 // Pending is `tilism pending`. A request is shown only when an agent of the followed head signed it and its ts is inside the stored
@@ -65,10 +66,16 @@ func (a Approver) Pending(ctx context.Context) error {
 		if err != nil {
 			return a.ended(unsent, held, fmt.Errorf("the pending requests could not be read: %w", err))
 		}
-		agentRequests := resp.AccessRequests()
-		rows := make([]row, 0, len(agentRequests))
-		for i, listed := range agentRequests {
-			r, err := a.classify(ctx, v, head.Doc(), s.Tenant, i+1, "", listed.GetRequest(), journaled(j, unsent))
+		var rows []row
+		var asked []shownChange
+		for i, listed := range resp.GetRequests() {
+			if change := listed.GetOwnerChange(); change != nil {
+				if shown, ok := a.ownerChangeRow(head.Doc(), i+1, change); ok {
+					asked = append(asked, shown)
+				}
+				continue
+			}
+			r, err := a.classify(ctx, v, head.Doc(), s.Tenant, i+1, "", listed.GetAccess().GetRequest(), journaled(j, unsent))
 			if err != nil {
 				return a.ended(unsent, held, err)
 			}
@@ -76,9 +83,9 @@ func (a Approver) Pending(ctx context.Context) error {
 		}
 		more := resp.GetNext() != ""
 		if a.JSON {
-			return jsondoc.Write(a.Admin.Out, newListing(a.Admin.Now(), rows, unsent, more))
+			return jsondoc.Write(a.Admin.Out, newListing(a.Admin.Now(), rows, asked, unsent, more))
 		}
-		a.listPending(rows, unsent, held, more)
+		a.listPending(rows, asked, unsent, held, more)
 		return nil
 	})
 }
@@ -124,7 +131,7 @@ func (a Approver) PendingNoFollow(ctx context.Context, id string) error {
 				rows = append(rows, r)
 			}
 		}
-		return jsondoc.Write(a.Admin.Out, newListing(a.Admin.Now(), rows, unsent, false))
+		return jsondoc.Write(a.Admin.Out, newListing(a.Admin.Now(), rows, nil, unsent, false))
 	})
 }
 
@@ -183,7 +190,7 @@ func (a Approver) ended(unsent []approvaljournal.Signed, held string, err error)
 func (a Approver) removed() error {
 	if a.JSON {
 		stop := stopRemoved
-		doc := newListing(a.Admin.Now(), nil, nil, false)
+		doc := newListing(a.Admin.Now(), nil, nil, nil, false)
 		doc.Stop = &stop
 		if err := jsondoc.Write(a.Admin.Out, doc); err != nil {
 			return err
@@ -299,7 +306,7 @@ func (r row) text() string {
 
 // A request that this device signed and has not sent is listed among the certificates, not the requests, so that it is
 // offered once, with the command that sends it.
-func (a Approver) listPending(rows []row, unsent []approvaljournal.Signed, held string, more bool) {
+func (a Approver) listPending(rows []row, asked []shownChange, unsent []approvaljournal.Signed, held string, more bool) {
 	w := a.Admin.Out
 	var offered, sent []row
 	for _, r := range rows {
@@ -311,7 +318,7 @@ func (a Approver) listPending(rows []row, unsent []approvaljournal.Signed, held 
 		case signedUnsent:
 		}
 	}
-	if len(offered) == 0 && len(unsent) == 0 && held == "" {
+	if len(offered) == 0 && len(asked) == 0 && len(unsent) == 0 && held == "" {
 		say(w, "Nothing waits for you.\n")
 	}
 	if len(offered) > 0 {
@@ -319,6 +326,12 @@ func (a Approver) listPending(rows []row, unsent []approvaljournal.Signed, held 
 	}
 	for _, r := range offered {
 		say(w, "%s", r.text())
+	}
+	if len(asked) > 0 {
+		say(w, "Changes that a Console session asked for (tilism approve o-… --json or tilism deny o-… --json):\n")
+	}
+	for _, c := range asked {
+		say(w, "%s", c.text())
 	}
 	if more {
 		say(w, "  The coordination service lists more requests than this page holds.\n")
@@ -352,15 +365,16 @@ func uncounted(kept *changes.Change, because string) string {
 	return fmt.Sprintf("%s: its signatures could not be counted, because %s", kept.ID(), because)
 }
 
-// listing is the document that `pending --json` prints, with lists never nil so that an empty one is `[]`.
+// listing is the document that `pending --json` prints, with lists never nil so that an empty one is `[]`. Waiting holds a
+// [shownRequest] or a [shownChange], by its kind.
 type listing struct {
-	V        int            `json:"v"`
-	ReadAt   string         `json:"read_at"`
-	Waiting  []shownRequest `json:"waiting"`
-	NotShown []hiddenDoc    `json:"not_shown"`
-	Unsent   []unsentCert   `json:"unsent"`
-	More     bool           `json:"more"`
-	Stop     *string        `json:"stop"`
+	V        int          `json:"v"`
+	ReadAt   string       `json:"read_at"`
+	Waiting  []any        `json:"waiting"`
+	NotShown []hiddenDoc  `json:"not_shown"`
+	Unsent   []unsentCert `json:"unsent"`
+	More     bool         `json:"more"`
+	Stop     *string      `json:"stop"`
 }
 
 type hiddenDoc struct {
@@ -374,8 +388,8 @@ type unsentCert struct {
 
 // `waiting` holds only what waits for the owner, so a request that this device signed is not in it: an unsent one is in
 // `unsent`, and a sent one is nowhere.
-func newListing(now time.Time, rows []row, unsent []approvaljournal.Signed, more bool) listing {
-	l := listing{V: jsonVersion, ReadAt: jsondoc.Time(now), Waiting: []shownRequest{}, NotShown: []hiddenDoc{}, Unsent: []unsentCert{}, More: more}
+func newListing(now time.Time, rows []row, asked []shownChange, unsent []approvaljournal.Signed, more bool) listing {
+	l := listing{V: jsonVersion, ReadAt: jsondoc.Time(now), Waiting: []any{}, NotShown: []hiddenDoc{}, Unsent: []unsentCert{}, More: more}
 	for _, r := range rows {
 		switch {
 		case r.req == nil:
@@ -383,6 +397,9 @@ func newListing(now time.Time, rows []row, unsent []approvaljournal.Signed, more
 		case r.fate == notSigned:
 			l.Waiting = append(l.Waiting, *r.req)
 		}
+	}
+	for _, c := range asked {
+		l.Waiting = append(l.Waiting, c)
 	}
 	for _, c := range unsent {
 		l.Unsent = append(l.Unsent, unsentCert{ID: idPrefix + c.ID})

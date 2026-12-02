@@ -288,7 +288,7 @@ func (p Publisher) publishApp(ctx context.Context, paths localstate.Paths, s *ke
 		}
 		pl.compile = p.compilePick(ctx, paths, service, s, pl, cl, pick)
 	}
-	pub, err := p.pair(ctx, paths, file, *s, pl)
+	pub, err := p.pair(ctx, paths, file, s, pl)
 	switch {
 	case errors.Is(err, ErrChangeWaits):
 		return p.report.result(AppResult{Changes: staged, Waiting: WaitCoSigners}, pl.head.Doc()), nil
@@ -301,9 +301,23 @@ func (p Publisher) publishApp(ctx context.Context, paths localstate.Paths, s *ke
 }
 
 // publishKept sends the pair that an earlier run kept first, whatever is staged and whatever `--change` names, so nothing is
-// classified, chosen or signed. A pair that the head moved away from can never land, so it is removed with its documents before
+// classified, chosen or signed. A pair that owes its agent's revocation has it paid before anything else
+// ([Publisher.settleOwed]). A pair that the head moved away from can never land, so it is removed with its documents before
 // anything asks the owner.
 func (p Publisher) publishKept(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, pl plan, file string, kept changes.Change) (AppResult, error) {
+	removal, err := p.settleOwed(ctx, paths, s, file, &kept)
+	if err != nil {
+		return AppResult{}, err
+	}
+	res, err := p.sendKept(ctx, paths, service, s, pl, file, kept)
+	if pl.ownerChange == kept.OwnerChange {
+		return res, removal.end(res, err)
+	}
+	removal.tell(p.Admin.Err)
+	return res, err
+}
+
+func (p Publisher) sendKept(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, pl plan, file string, kept changes.Change) (AppResult, error) {
 	moved, err := pairHeadMoved(pl.head, kept.Pair)
 	if err != nil {
 		return AppResult{}, err

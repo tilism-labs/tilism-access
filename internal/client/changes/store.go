@@ -12,7 +12,10 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tilism-access/internal/client/ownerchange"
+	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
 	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
 	"github.com/tilism-labs/tilism-access/pkg/proto/wire"
@@ -34,11 +37,14 @@ var (
 // envelope is the file as it is written. Pair and the request of each entry are kept raw so that the file's own keys are
 // checked before any message is decoded.
 type envelope struct {
-	V       int             `json:"v"`
-	Pair    json.RawMessage `json:"pair"`
-	Grants  json.RawMessage `json:"grants"`
-	Records json.RawMessage `json:"records,omitempty"`
-	Refused Refusal         `json:"refused,omitempty"`
+	V           int             `json:"v"`
+	Pair        json.RawMessage `json:"pair"`
+	Grants      json.RawMessage `json:"grants"`
+	Records     json.RawMessage `json:"records,omitempty"`
+	Refused     Refusal         `json:"refused,omitempty"`
+	OwnerChange string          `json:"owner_change,omitempty"`
+	Revoke      string          `json:"revoke,omitempty"`
+	RevokeKey   string          `json:"revoke_key,omitempty"`
 }
 
 type entry struct {
@@ -150,7 +156,7 @@ func checkKeys(raw []byte, allowed ...string) error {
 // decodeEnvelope reads the file of version 1 in raw. The entries are counted as they are split, so that more than
 // [MaxGrants] of them end the read before the first is decoded.
 func decodeEnvelope(ctx context.Context, raw []byte) (Change, error) {
-	if err := checkKeys(raw, "v", "pair", "grants", "records", "refused"); err != nil {
+	if err := checkKeys(raw, "v", "pair", "grants", "records", "refused", "owner_change", "revoke", "revoke_key"); err != nil {
 		return Change{}, err
 	}
 	var env envelope
@@ -162,6 +168,20 @@ func decodeEnvelope(ctx context.Context, raw []byte) (Change, error) {
 	}
 	if !env.Refused.valid() {
 		return Change{}, fmt.Errorf("%w: %q is not how a refusal ends", ErrFormat, string(env.Refused))
+	}
+	if env.OwnerChange != "" {
+		if _, err := ownerchange.ParseID(env.OwnerChange); err != nil {
+			return Change{}, fmt.Errorf("%w: %w", ErrFormat, err)
+		}
+	}
+	switch {
+	case env.Revoke == "" && env.RevokeKey == "":
+	case !policydoc.ValidAgentName(env.Revoke):
+		return Change{}, fmt.Errorf("%w: %q is not the name of an agent", ErrFormat, env.Revoke)
+	case !validKeyLine(env.RevokeKey):
+		return Change{}, fmt.Errorf("%w: the revocation owed for %q names no key", ErrFormat, env.Revoke)
+	case env.OwnerChange == "":
+		return Change{}, fmt.Errorf("%w: a revocation is owed only by the pair of an owner change", ErrFormat)
 	}
 	pair, err := decodePair(ctx, env.Pair)
 	if err != nil {
@@ -188,7 +208,12 @@ func decodeEnvelope(ctx context.Context, raw []byte) (Change, error) {
 	if err != nil {
 		return Change{}, err
 	}
-	return Change{Pair: pair, Grants: grants, Records: records, Refused: env.Refused}, nil
+	return Change{Pair: pair, Grants: grants, Records: records, Refused: env.Refused, OwnerChange: env.OwnerChange, Revoke: env.Revoke, RevokeKey: env.RevokeKey}, nil
+}
+
+func validKeyLine(line string) bool {
+	_, err := names.KeyLine(line)
+	return err == nil
 }
 
 func decodeRecords(ctx context.Context, array json.RawMessage) ([]Record, error) {
@@ -290,7 +315,7 @@ func encode(ctx context.Context, c Change, limit int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	raw, err := json.Marshal(envelope{V: version, Pair: pair.Bytes(), Grants: grants, Records: records, Refused: c.Refused})
+	raw, err := json.Marshal(envelope{V: version, Pair: pair.Bytes(), Grants: grants, Records: records, Refused: c.Refused, OwnerChange: c.OwnerChange, Revoke: c.Revoke, RevokeKey: c.RevokeKey})
 	if err != nil {
 		return nil, fmt.Errorf("changes: %w", err)
 	}
@@ -322,8 +347,8 @@ func encodeRecords(ctx context.Context, records []Record) (json.RawMessage, erro
 	return array, nil
 }
 
-// Cancel removes the change that file keeps when its ID is id, the 32 digits that [ParseID] returns, and returns it. It
-// is [ErrNoChange] for a missing file and [ErrOtherChange] for another change, and the file stays for both.
+// Cancel removes the change that file keeps when its ID is id ([Change.HasID]), and returns it. It is [ErrNoChange] for a
+// missing file and [ErrOtherChange] for another change, and the file stays for both.
 func Cancel(ctx context.Context, file, id string) (Change, error) {
 	c, err := Read(ctx, file)
 	switch {
@@ -331,7 +356,7 @@ func Cancel(ctx context.Context, file, id string) (Change, error) {
 		return Change{}, ErrNoChange
 	case err != nil:
 		return Change{}, err
-	case digits(c.policy()) != id:
+	case !c.HasID(id):
 		return Change{}, fmt.Errorf("%w, and its ID is %s", ErrOtherChange, c.ID())
 	}
 	if err := os.Remove(file); err != nil {

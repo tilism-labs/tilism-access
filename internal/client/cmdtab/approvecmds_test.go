@@ -34,7 +34,7 @@ func TestDenyAndPendingReadTheirArguments(t *testing.T) {
 		says string
 		busy bool
 	}{
-		{"deny with no ID", []string{"deny"}, ExitUsage, "deny takes 1 request ID", false},
+		{"deny with no ID", []string{"deny"}, ExitUsage, "deny takes 1 ID", false},
 		{"deny of a change reaches the keys, as change cancel does", []string{"deny", "c-" + strings.Repeat("ab", 16)}, ExitFailed, "this machine has no admin keys", false},
 		{"deny of a change with a note", []string{"deny", "c-" + strings.Repeat("ab", 16), "--note", "no"}, ExitUsage, "tilism change cancel, which takes no note", false},
 		{"deny with a note", []string{"deny", id, "--note", "no"}, ExitFailed, "this machine has no admin keys", false},
@@ -83,7 +83,7 @@ func TestApproveReadsItsArgumentsAndItsYesFlag(t *testing.T) {
 		code int
 		says string
 	}{
-		{"no ID", []string{"approve"}, ExitUsage, "approve takes 1 request ID"},
+		{"no ID", []string{"approve"}, ExitUsage, "approve takes 1 ID"},
 		{"a change's ID", []string{"approve", "c-" + strings.Repeat("ab", 16)}, ExitUsage, "not built yet"},
 		{"32 digits with no r-", []string{"approve", strings.Repeat("ab", 16)}, ExitUsage, "is not one"},
 		{"a request ID of 31 digits", []string{"approve", id[:len(id)-1]}, ExitUsage, "is not one"},

@@ -47,13 +47,18 @@ func (w *world) pending(asJSON bool) string {
 	return w.out.String()
 }
 
-func (w *world) pendingDoc() listing {
+func (w *world) pendingDoc() decodedListing {
 	w.t.Helper()
-	var l listing
+	var l decodedListing
 	if err := json.Unmarshal([]byte(w.pending(true)), &l); err != nil {
 		w.t.Fatalf("pending --json is not 1 JSON document: %v", err)
 	}
 	return l
+}
+
+type decodedListing struct {
+	listing
+	Waiting []shownRequest `json:"waiting"`
 }
 
 func TestPendingWithALockedReadKeyPrintsNothingAndCallsNoService(t *testing.T) {
@@ -113,7 +118,7 @@ func TestPendingShowsNoFieldOfADocumentThatFailsItsCheck(t *testing.T) {
 				)
 				screen := w.pending(form.json)
 				if form.json {
-					var l listing
+					var l decodedListing
 					if err := json.Unmarshal([]byte(screen), &l); err != nil {
 						t.Fatalf("pending --json is not 1 JSON document: %v", err)
 					}
@@ -429,7 +434,7 @@ func TestPendingNoFollowJudgesUnderTheStoredHeadAndFetchesNoPolicy(t *testing.T)
 	w.co.downPolicy.Store(true)
 	before := w.ownerFiles()
 	out, err := w.pendingNoFollow(reqID)
-	var got listing
+	var got decodedListing
 	if jsonErr := json.Unmarshal([]byte(out), &got); err != nil || jsonErr != nil {
 		t.Fatalf("pending --no-follow = %v, %v and %q, want 1 JSON document", err, jsonErr, out)
 	}
@@ -514,7 +519,7 @@ func TestPendingNoFollowShowsNothingForAnAnswerThatIsNotThePendingRequestAsked(t
 			w.co.answerEveryGetWith(tc.answer)
 			out, err := w.pendingNoFollow(reqID)
 			if tc.notShown != nil {
-				var got listing
+				var got decodedListing
 				if jsonErr := json.Unmarshal([]byte(out), &got); err != nil || jsonErr != nil || !slices.Equal(got.NotShown, tc.notShown) || len(got.Waiting) != 0 {
 					t.Errorf("pending --no-follow = %v, %v and %q, want 1 document with only the not_shown %v", err, jsonErr, out, tc.notShown)
 				}

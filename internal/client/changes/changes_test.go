@@ -102,6 +102,8 @@ func TestReadRefusesWhatItDoesNotRead(t *testing.T) {
 	file := func(layout, extra, grants string) string {
 		return `{"v":` + layout + `,` + extra + `"pair":` + pair + `,"grants":` + grants + `}`
 	}
+	_, lines := newKeys(t, 1)
+	owner, key := `"owner_change":"o-00112233445566778899aabbccddeeff",`, `"revoke_key":"`+lines[0]+`",`
 	tests := []struct {
 		name string
 		text string
@@ -112,6 +114,10 @@ func TestReadRefusesWhatItDoesNotRead(t *testing.T) {
 		{"a key of the layout in another case", `{"v":1,"Pair":` + pair + `,"grants":[]}`, ErrFormat},
 		{"a key of the layout twice", file("1", `"v":1,`, "[]"), ErrFormat},
 		{"a word for a refusal that it does not write", file("1", `"refused":"maybe",`, "[]"), ErrFormat},
+		{"an owner change that is no owner change's ID", file("1", `"owner_change":"r-00112233445566778899aabbccddeeff",`, "[]"), ErrFormat},
+		{"a revocation owed for no agent's name", file("1", owner+key+`"revoke":"Deploy Bot",`, "[]"), ErrFormat},
+		{"a revocation owed with no key line", file("1", owner+`"revoke":"deploy-bot","revoke_key":"deploy-bot",`, "[]"), ErrFormat},
+		{"a revocation owed with no owner change", file("1", key+`"revoke":"deploy-bot",`, "[]"), ErrFormat},
 		{"a key of an entry in another case", file("1", "", `[{"Server":"web1","request":`+good+`}]`), ErrFormat},
 		{"no JSON", `{"v":1`, ErrFormat},
 		{"no pair", `{"v":1,"grants":[]}`, ErrFormat},

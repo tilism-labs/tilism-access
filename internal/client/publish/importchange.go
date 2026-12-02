@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/client/changes"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
@@ -47,13 +48,20 @@ func (p Publisher) ImportChange(ctx context.Context, file string) error {
 		if err != nil {
 			return err
 		}
+		// A debt of a revocation ([changes.Change.Revoke]) is paid only by the device that approved the owner change, so a
+		// change that owes one is never kept here, where nothing would post it first.
+		if imported.Revoke != "" {
+			return fmt.Errorf("nothing was kept, because the change owes the revocation of the agent %s. Run tilism approve %s on the device that approved it, which posts the revocation and sends the change",
+				canon.Quote([]byte(imported.Revoke)), imported.OwnerChange)
+		}
 		verified, err := changes.Verify(ctx, v, head, imported, p.Admin.Now())
 		if err != nil {
 			return fmt.Errorf("nothing was kept, because %w", err)
 		}
 		// A refusal is this device's own record of the service's answer to the pair, so the one that another device's file
-		// carries is never kept.
-		imported.Refused = changes.NotRefused
+		// carries is never kept. So is the owner change that a pair was built for, because a rerun of that ID sends the pair as
+		// its own.
+		imported.Refused, imported.OwnerChange = changes.NotRefused, ""
 		raw, err := changes.Encode(ctx, imported)
 		if err != nil {
 			return fmt.Errorf("nothing was kept, because %w", err)

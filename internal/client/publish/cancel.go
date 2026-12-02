@@ -10,11 +10,19 @@ import (
 )
 
 // CancelChange is `tilism change cancel`: under the owner lock it removes the change that this device keeps when its ID is
-// id. It needs no network and no key, because the change was never sent. It is [changes.ErrNoChange] when nothing is kept
-// and [changes.ErrOtherChange] for another ID, and the file stays for both.
+// id. It needs no network and no key unless the change owes its agent's revocation, which is posted or held first. It is
+// [changes.ErrNoChange] when nothing is kept and [changes.ErrOtherChange] for another ID, and the file stays for both.
 func (p Publisher) CancelChange(ctx context.Context, id string) error {
-	return p.Admin.LockedState(func(paths localstate.Paths, _ *keys.State) error {
-		gone, err := changes.Cancel(ctx, filepath.Join(paths.Owner, localstate.PendingPublishFile), id)
+	return p.Admin.LockedState(func(paths localstate.Paths, s *keys.State) error {
+		file := filepath.Join(paths.Owner, localstate.PendingPublishFile)
+		if kept, err := changes.Read(ctx, file); err == nil && kept.HasID(id) {
+			removal, err := p.settleOwed(ctx, paths, s, file, &kept)
+			if err != nil {
+				return err
+			}
+			removal.tell(p.Admin.Err)
+		}
+		gone, err := changes.Cancel(ctx, file, id)
 		if err != nil {
 			return err
 		}

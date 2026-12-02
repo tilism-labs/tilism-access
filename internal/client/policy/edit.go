@@ -460,29 +460,91 @@ func AddOwnerGrant(data []byte, account, host string) ([]byte, error) {
 	if !names.ValidAccount(account) || !names.ValidLowerHost(host) {
 		return nil, fmt.Errorf("%w: %s on %s", errBadOwnerGrant, canon.Quote([]byte(account)), canon.Quote([]byte(host)))
 	}
+	out, err := appendGrants(data, flowMapping("who", policydoc.OwnerWho, "as", account, "on", host))
+	if errors.Is(err, errGrantsNotList) {
+		return nil, fmt.Errorf("%w: %w", errBadOwnerGrant, err)
+	}
+	return out, err
+}
+
+var errGrantsNotList = errors.New("grants is not a list")
+
+// AddRoutineGrants is data, a policy.yaml, with the routine grant `{who, as, on, ttl}` for each entry of on at the end of
+// `grants`. ttl is in seconds and 0 writes none, and a grant that the file holds already is not written again.
+func AddRoutineGrants(data []byte, who, as string, on []string, ttl uint64) ([]byte, error) {
+	nodes := make([]*yaml.Node, 0, len(on))
+	for _, target := range on {
+		kv := []string{"who", who, "as", as, "on", target}
+		if ttl != 0 {
+			kv = append(kv, "ttl", spell(ttl))
+		}
+		nodes = append(nodes, flowMapping(kv...))
+	}
+	return appendGrants(data, nodes...)
+}
+
+// appendGrants is data with each of grants at the end of `grants`, except a grant that the file holds already ([sameGrant]),
+// so that a second run never writes a duplicate line.
+func appendGrants(data []byte, grants ...*yaml.Node) ([]byte, error) {
 	doc, found := parse(data)
 	if found != nil {
 		return nil, fmt.Errorf("policy.yaml does not read: %s", found[0].Message)
 	}
 	top := doc.Content[0]
-	grants := section(top, "grants")
+	list := section(top, "grants")
 	switch {
-	case grants == nil:
-		grants = &yaml.Node{Kind: yaml.SequenceNode}
-		top.Content = append(top.Content, text("grants"), grants)
-	case grants.Kind == yaml.ScalarNode && grants.Tag == "!!null":
-		*grants = yaml.Node{Kind: yaml.SequenceNode}
-	case grants.Kind != yaml.SequenceNode:
-		return nil, fmt.Errorf("%w: grants is not a list", errBadOwnerGrant)
+	case list == nil:
+		list = &yaml.Node{Kind: yaml.SequenceNode}
+		top.Content = append(top.Content, text("grants"), list)
+	case list.Kind == yaml.ScalarNode && list.Tag == "!!null":
+		*list = yaml.Node{Kind: yaml.SequenceNode}
+	case list.Kind != yaml.SequenceNode:
+		return nil, errGrantsNotList
 	}
-	grant := flowMapping("who", policydoc.OwnerWho, "as", account, "on", host)
-	if slices.ContainsFunc(grants.Content, func(g *yaml.Node) bool { return sameGrant(g, grant) }) {
+	added := false
+	for _, grant := range grants {
+		if slices.ContainsFunc(list.Content, func(g *yaml.Node) bool { return sameGrant(g, grant) }) {
+			continue
+		}
+		if len(list.Content) == 0 {
+			list.Style &^= yaml.FlowStyle
+		}
+		list.Content, added = append(list.Content, grant), true
+	}
+	if !added {
 		return data, nil
 	}
-	if len(grants.Content) == 0 {
-		grants.Style &^= yaml.FlowStyle
+	return encode(&doc)
+}
+
+var ErrNoSuchGrant = errors.New("policy.yaml has none of the grants to take away")
+
+// RemoveGrants is data, a policy.yaml, without each grant that drop accepts, judged on the grant as the file decodes it. A
+// file that does not decode is an error, and a drop that accepts no grant is [ErrNoSuchGrant].
+func RemoveGrants(data []byte, drop func(policydoc.Grant) bool) ([]byte, error) {
+	f, found := Decode(data)
+	if len(found) > 0 {
+		return nil, fmt.Errorf("policy.yaml does not read: %s", found[0].Message)
 	}
-	grants.Content = append(grants.Content, grant)
+	doc, _ := parse(data)
+	top := doc.Content[0]
+	list := section(top, "grants")
+	if list == nil || list.Kind != yaml.SequenceNode || len(list.Content) != f.Grants.Len() {
+		return nil, ErrNoSuchGrant
+	}
+	kept := make([]*yaml.Node, 0, len(list.Content))
+	for i, node := range list.Content {
+		if !drop(f.Grants.At(i)) {
+			kept = append(kept, node)
+		}
+	}
+	if len(kept) == len(list.Content) {
+		return nil, ErrNoSuchGrant
+	}
+	list.Content = kept
+	if len(kept) == 0 {
+		dropEntry(top, hasKey("grants"))
+	}
 	return encode(&doc)
 }
 

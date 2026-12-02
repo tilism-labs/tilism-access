@@ -146,7 +146,7 @@ func (p Publisher) publishEnrolment(ctx context.Context, paths localstate.Paths,
 		return Enrolled{}, err
 	}
 	file := filepath.Join(paths.Owner, localstate.PendingPublishFile)
-	pub, err := p.pair(ctx, paths, file, *s, pl)
+	pub, err := p.pair(ctx, paths, file, s, pl)
 	switch {
 	case errors.Is(err, errNothing):
 		return Enrolled{}, ErrNoChange

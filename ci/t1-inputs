@@ -39,6 +39,7 @@ internal/client/localstate/
 internal/client/login/
 internal/client/machine/
 internal/client/notify/
+internal/client/ownerchange/
 internal/client/ownerssh/
 internal/client/policy/
 internal/client/publish/

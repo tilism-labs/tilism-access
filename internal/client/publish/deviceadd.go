@@ -1133,7 +1133,7 @@ func (p Publisher) publishDevice(ctx context.Context, paths localstate.Paths, s 
 	if pl, err = recordingKept(paths.Owner, id, rec, pl); err != nil {
 		return DevicePublished{}, err
 	}
-	pub, err := p.pair(ctx, paths, file, *s, pl)
+	pub, err := p.pair(ctx, paths, file, s, pl)
 	if err != nil {
 		return DevicePublished{}, err
 	}

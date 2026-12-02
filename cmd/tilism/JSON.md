@@ -210,8 +210,22 @@ The rules, each of which holds for version 1 of both documents:
 1. `v` is 1, any change to a key, a type or a meaning of version 1 is version 2, and so is a new id of an `end` or a
    `stop`. A reader refuses a `v` that it doesn't know. Every key is always present.
 2. Exit 0 is a change that `approve` published or found held (`already`), or that `deny` denied. Exit 3 is a wait of
-   `publish --json`'s rule 6. Exit 1 is a stop, which prints the document with `stop` set and its reason in 1 `tilism:`
-   line on stderr, and every exit 1 of `publish --json`'s rule 7 is the stop `other` here. `approve`'s stops are
+   `publish --json`'s rule 6, or the end `revocation-held`: an `agent_remove` whose policy was published, with
+   `waiting_for` empty, or waits for the other admin keys, with `co-signers` in it, while the agent's revocation is
+   signed and held on this device because the service gave its post no verdict, and the next publish or `tilism host
+   push` sends it (exit 3). The end's words and its `tilism:` line on stderr are chosen by
+   `waiting_for`. An `agent_remove` signs and posts its revocation only after the owner's approval. A revocation
+   that then fails in any other way drops the signed policy and restores policy.yaml when the owner's signer can sign
+   that version again, so the stop `other` leaves nothing changed. Under a signer that keeps a baseline, or beside
+   another admin key's signature, the signed policy and policy.yaml are kept, and the stop `other` names a rerun of
+   `approve`, which posts the revocation before it sends the policy. Every other run that sends, drops or cancels that
+   policy, `publish --json`, `tilism publish` and `tilism change cancel` among them, posts or holds the revocation first
+   on a head that still gives the agent the key whose removal the owner approved, and says so in 1 `tilism:` line on
+   stderr. A
+   revocation that was posted or held before a wait for `head-moved`, or before a send that
+   failed, is said in 1 `tilism:` line on stderr, posted or held on this device. Exit 1 is a stop, which prints the
+   document with `stop` set and its reason in 1 `tilism:` line on stderr, and every exit 1 of `publish --json`'s
+   rule 7 is the stop `other` here. `approve`'s stops are
    `not-found`, `expired`, `no-agent`, `no-role` and `no-host`, which only `access_give` meets, `still-covered`,
    `ca-host` and `other`, and `deny`'s are `expired`, `not-found` and `other`, so `deny` of a `ca_server` closes it
    as it closes any other change. Exit 2 is a flag that breaks step 1 and prints nothing on stdout. Exit 75 and 77 are as for `pending --json` (its rule 9).
@@ -221,7 +235,11 @@ The rules, each of which holds for version 1 of both documents:
    each example to what its command prints.
 
 The ids and the words that the app shows are these. `already`: "Your policy already has this change. Nothing was
-signed." `denied`: "Declined. Nothing changed." `no-agent`, of an `access_give`: "That agent isn't in your policy any
+signed." `revocation-held`, where AGENT is the entry's `agent` in `pending --json`, Go-quoted as its rule 4 says, with
+`waiting_for` empty: "AGENT is removed from your policy. Its revocation is saved on this device and will be sent the
+next time you publish." With `co-signers` in `waiting_for`: "AGENT will be removed from your policy once your other
+admin keys sign. Its revocation is saved on this device and will be sent then."
+`denied`: "Declined. Nothing changed." `no-agent`, of an `access_give`: "That agent isn't in your policy any
 more, so nothing changed." `no-role`, of an `access_give`: "That account isn't in your policy, so nothing changed."
 `no-host`, of an `access_give`: "A server that this change names isn't in your policy, so nothing changed."
 `still-covered`, where GRANT is `covered_by` and AGENT is the entry's `agent` in `pending --json`, both Go-quoted as

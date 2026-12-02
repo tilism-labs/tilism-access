@@ -75,7 +75,18 @@ type Change struct {
 	// the pair so that a retry posts the records that were signed and signs no others.
 	Records []Record
 	Refused Refusal
+	// OwnerChange is the ID of the owner change that `tilism approve o-…` built the pair for, and "" for a pair that any other
+	// command kept. A rerun of the same ID sends the pair first, as its own, and every other run reads it as another change.
+	OwnerChange string
+	// Revoke is the name of the agent whose revocation the pair owes, and "" for a pair that owes none. No publish sends a
+	// pair that owes a revocation: only a rerun of OwnerChange does, which posts the revocation first.
+	Revoke string
+	// RevokeKey is the key line that the owner approved the removal of, and "" exactly when Revoke is. It is kept so that
+	// the revocation names that key and never a key that another device gave the same name after the approval.
+	RevokeKey string
 }
+
+func (c *Change) ClearRevoke() { c.Revoke, c.RevokeKey = "", "" }
 
 // Refusal is what became of the coordination service's refusal of a kept pair, in the words that `tilism status --json` gives
 // the app.
@@ -117,6 +128,10 @@ func ParseID(arg string) (string, error) {
 }
 
 func (c Change) ID() string { return ID(c.policy()) }
+
+// HasID is whether id, the 32 digits that [ParseID] returns, is c's. The IDs are compared as digits, and never as the text
+// that the owner typed.
+func (c Change) HasID(id string) bool { return digits(c.policy()) == id }
 
 func (c Change) Hash() string { return policydoc.Hash(c.policy()) }
 

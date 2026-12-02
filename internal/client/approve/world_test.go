@@ -91,12 +91,14 @@ type coordinatorFake struct {
 	noGet       atomic.Bool
 	downPolicy  atomic.Bool
 	downGet     atomic.Bool
+	anyChange   atomic.Bool
 
 	raw atomic.Pointer[rawAnswer]
 
 	mu        sync.Mutex
 	policy    *commonv1.Entry
 	listed    []*ownerv1.AccessRequest
+	changes   []*ownerv1.OwnerChange
 	getAnswer *ownerv1.AccessRequest
 	lists     int
 	pageSize  int
@@ -154,6 +156,11 @@ func (f *coordinatorFake) ListRequests(_ context.Context, req *ownerv1.OwnerServ
 		next := strconv.Itoa(start + f.pageSize)
 		resp.Next = &next
 	}
+	if start == 0 {
+		for _, c := range f.changes {
+			resp.Requests = append(resp.Requests, &ownerv1.ListedRequest{Kind: &ownerv1.ListedRequest_OwnerChange{OwnerChange: c}})
+		}
+	}
 	for _, r := range page {
 		resp.Requests = append(resp.Requests, ownerv1.ListedAccess(r))
 	}
@@ -171,6 +178,11 @@ func (f *coordinatorFake) GetRequest(_ context.Context, req *ownerv1.OwnerServic
 	defer f.mu.Unlock()
 	if f.getAnswer != nil {
 		return &ownerv1.OwnerServiceGetRequestResponse{Request: ownerv1.ListedAccess(f.getAnswer)}, nil
+	}
+	for _, c := range f.changes {
+		if c.GetId() == req.GetId() || f.anyChange.Load() {
+			return &ownerv1.OwnerServiceGetRequestResponse{Request: &ownerv1.ListedRequest{Kind: &ownerv1.ListedRequest_OwnerChange{OwnerChange: c}}}, nil
+		}
 	}
 	for _, listed := range f.listed {
 		if doc, err := agentdoc.DecodeRequest(listed.GetRequest().GetPayload()); err == nil && doc.ID == req.GetId() {

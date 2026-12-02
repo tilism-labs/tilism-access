@@ -168,15 +168,30 @@ func listRequests(ctx context.Context, s *svc.Service, tenant string, sign Signe
 // id. The request is the service's word, and a service that does not implement the procedure gives an error for which
 // [Unimplemented] holds.
 func GetRequest(ctx context.Context, s *svc.Service, tenant string, sign Signer, id string) (req *ownerv1.AccessRequest, ok bool, err error) {
+	listed, err := getListed(ctx, s, tenant, sign, id)
+	access := listed.GetAccess()
+	return access, access != nil, err
+}
+
+// GetOwnerChange is [GetRequest] for an owner change, with ok false when the service stores none or stores an agent's
+// request under id. The change is the service's word, its state included, and a caller builds nothing from it but what it
+// holds to a verified head.
+func GetOwnerChange(ctx context.Context, s *svc.Service, tenant string, sign Signer, id string) (change *ownerv1.OwnerChange, ok bool, err error) {
+	listed, err := getListed(ctx, s, tenant, sign, id)
+	change = listed.GetOwnerChange()
+	return change, change != nil, err
+}
+
+// getListed is the request id of tenant of either kind, and nil with no error when the service stores none.
+func getListed(ctx context.Context, s *svc.Service, tenant string, sign Signer, id string) (*ownerv1.ListedRequest, error) {
 	resp, err := call(ctx, s, tenant, readauth.Header, sign, ownerv1connect.OwnerServiceClient.GetRequest, &ownerv1.OwnerServiceGetRequestRequest{Id: id})
 	switch {
 	case connect.CodeOf(err) == connect.CodeNotFound:
-		return nil, false, nil
+		return nil, nil
 	case err != nil:
-		return nil, false, err
+		return nil, err
 	}
-	access := resp.GetRequest().GetAccess()
-	return access, access != nil, nil
+	return resp.GetRequest(), nil
 }
 
 func ApproveRequest(ctx context.Context, s *svc.Service, tenant string, sign Signer, id string, cert []byte) (*ownerv1.ApproveRequestResponse, error) {

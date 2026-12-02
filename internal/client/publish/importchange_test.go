@@ -232,6 +232,18 @@ func TestImportKeepsAChangeOnlyWhenEverySignatureVerifies(t *testing.T) {
 			c.Refused = changes.RefusedFinal
 			return w, c
 		}, nil, "", "needs 1 more of your admin keys"},
+		{"a change whose file names the owner change that another device built it for", func(t *testing.T) (*world, changes.Change) {
+			w := thresholdTwoWorld(t)
+			c := w.foreignChange(t, needsTwo(t), w.phone)
+			c.OwnerChange = "o-00112233445566778899aabbccddeeff"
+			return w, c
+		}, nil, "", "needs 1 more of your admin keys"},
+		{"a change that owes the revocation of an agent", func(t *testing.T) (*world, changes.Change) {
+			w := thresholdTwoWorld(t)
+			c := w.foreignChange(t, needsTwo(t), w.phone)
+			c.OwnerChange, c.Revoke, c.RevokeKey = "o-00112233445566778899aabbccddeeff", "deploy-bot", keyLineOf(t)
+			return w, c
+		}, nil, "owes the revocation of the agent", ""},
 		{"a change that adds a key, which signs its policy and its key list beside the phone", func(t *testing.T) (*world, changes.Change) {
 			w := thresholdTwoWorld(t)
 			tablet := p256Signer(t)
@@ -313,8 +325,8 @@ func TestImportKeepsAChangeOnlyWhenEverySignatureVerifies(t *testing.T) {
 				if err != nil || statErr != nil {
 					t.Fatalf("import = %v, and the store is %v, want the change kept", err, statErr)
 				}
-				// The refusal of the file's maker is not this device's, so the store holds the change with none.
-				c.Refused = changes.NotRefused
+				// The refusal and the owner change of the file's maker are not this device's, so the store holds the change with neither.
+				c.Refused, c.OwnerChange = changes.NotRefused, ""
 				want, encErr := changes.Encode(t.Context(), c)
 				got, readErr := os.ReadFile(w.storeFile())
 				if encErr != nil || readErr != nil || !bytes.Equal(got, want) {

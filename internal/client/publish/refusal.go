@@ -20,14 +20,20 @@ func recordRefusal(ctx context.Context, file string, r ownerv1.Refusal, failure 
 }
 
 func markRefused(ctx context.Context, file string, r ownerv1.Refusal) error {
+	return markChange(ctx, file, func(kept *changes.Change) {
+		kept.Refused = changes.RefusedRetrying
+		if finalRefusal(r) {
+			kept.Refused = changes.RefusedFinal
+		}
+	})
+}
+
+func markChange(ctx context.Context, file string, mark func(*changes.Change)) error {
 	kept, err := changes.Read(ctx, file)
 	if err != nil {
 		return err
 	}
-	kept.Refused = changes.RefusedRetrying
-	if finalRefusal(r) {
-		kept.Refused = changes.RefusedFinal
-	}
+	mark(&kept)
 	raw, err := changes.Encode(ctx, kept)
 	if err != nil {
 		return err

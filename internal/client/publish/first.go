@@ -144,6 +144,8 @@ type plan struct {
 	enrolling    *enrolling
 	head         policydoc.Parsed
 	expired      bool
+	ownerChange  string
+	revoke       policydoc.Entry[policydoc.Agent]
 }
 
 type recordWords struct {
@@ -268,7 +270,7 @@ func (p Publisher) publishUnderLock(ctx context.Context, paths localstate.Paths,
 		return nil, nil, err
 	}
 	file := filepath.Join(paths.Owner, localstate.PendingPublishFile)
-	pub, err := p.pair(ctx, paths, file, *s, pl)
+	pub, err := p.pair(ctx, paths, file, s, pl)
 	if errors.Is(err, errNothing) {
 		return nil, nil, nil
 	}
@@ -505,20 +507,30 @@ func coSigned(pair *ownerv1.PublishPolicyRequest, own ssh.PublicKey) bool {
 // pair returns the signed change to send. A new change is compiled, shown and confirmed before the key is opened to sign it,
 // and is saved before it is returned so that no network call comes before the save. A change that still needs more of the
 // head's admin keys is saved and never returned: its error is [ErrChangeWaits].
-func (p Publisher) pair(ctx context.Context, paths localstate.Paths, file string, s keys.State, pl plan) (publication, error) {
+func (p Publisher) pair(ctx context.Context, paths localstate.Paths, file string, s *keys.State, pl plan) (publication, error) {
 	kept, err := changes.Read(ctx, file)
 	switch {
 	case err == nil:
-		return p.keptChange(ctx, file, s, pl, kept)
+		removal, err := p.settleOwed(ctx, paths, s, file, &kept)
+		if err != nil {
+			return publication{}, err
+		}
+		removal.tell(p.Admin.Err)
+		return p.keptChange(ctx, file, *s, pl, kept)
 	case !errors.Is(err, fs.ErrNotExist):
 		return publication{}, err
 	}
-	return p.newChange(ctx, paths, file, s, pl)
+	return p.newChange(ctx, paths, file, *s, pl)
 }
 
 // keptChange sends again, without signing, a kept change that needs no more keys, because a signer that keeps a baseline
-// would refuse the version a second time. A change that another key signed is held only to the chain and its expiry.
+// would refuse the version a second time. A change that another key signed is held only to the chain and its expiry. A
+// change that still owes a revocation ([Publisher.settleOwed]) is refused, so that a caller that skips the payment sends
+// nothing.
 func (p Publisher) keptChange(ctx context.Context, file string, s keys.State, pl plan, kept changes.Change) (publication, error) {
+	if kept.Revoke != "" {
+		return publication{}, owedKept(file, kept, errOwedAtSend)
+	}
 	g, err := p.Admin.SigningGate(ctx, s)
 	if err != nil {
 		return publication{}, err
@@ -661,7 +673,7 @@ func (p Publisher) newChange(ctx context.Context, paths localstate.Paths, file s
 		Policy:  &commonv1.Entry{Object: c.policy, Sigs: [][]byte{sigs.policy}},
 		Keylist: &commonv1.Entry{Object: c.keyList, Sigs: [][]byte{sigs.keyList}},
 	}
-	kept := changes.Change{Pair: req}
+	kept := changes.Change{Pair: req, OwnerChange: pl.ownerChange, Revoke: pl.revoke.Name, RevokeKey: pl.revoke.Value.Key}
 	if signErr == nil {
 		kept.Records = keptRecords(c.records, sigs.records)
 	}
