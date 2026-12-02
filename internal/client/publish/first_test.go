@@ -158,6 +158,19 @@ func startCoordinator(t *testing.T, anchor []ssh.PublicKey, readKey ssh.PublicKe
 	})
 }
 
+type callerKey struct{}
+
+// callerContext is the context of the HTTP request that ctx serves, which ends when the caller abandons the call, while ctx
+// carries connect's deadline cut to the millisecond and can end up to 1 ms early. It panics when the handler kept none,
+// because falling back to ctx would bring that race back unseen.
+func callerContext(ctx context.Context) context.Context {
+	c, ok := ctx.Value(callerKey{}).(context.Context)
+	if !ok {
+		panic("callerContext: the call did not pass through startCoordinatorWith's handler, which keeps the caller's context")
+	}
+	return c
+}
+
 func startCoordinatorWith(t *testing.T, anchor []ssh.PublicKey, readKey ssh.PublicKey, verifier *sshsig.OpenSSHVerifier, cert tls.Certificate, service func(url string) (*svc.Service, error)) *coordinatorFake {
 	t.Helper()
 	f := &coordinatorFake{anchor: anchor, anchorRead: []ssh.PublicKey{readKey}, verifier: verifier, now: time.Now}
@@ -192,7 +205,7 @@ func startCoordinatorWith(t *testing.T, anchor []ssh.PublicKey, readKey ssh.Publ
 		f.timeouts = append(f.timeouts, r.Header.Get("Connect-Timeout-Ms"))
 		f.mu.Unlock()
 		r.Body = io.NopCloser(bytes.NewReader(body))
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), callerKey{}, r.Context())))
 	}))
 	ts.TLS = &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}}
 	ts.StartTLS()

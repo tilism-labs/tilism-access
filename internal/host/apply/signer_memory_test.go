@@ -14,6 +14,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/host/render"
 	"github.com/tilism-labs/tilism-access/internal/host/spool/wire"
 	"github.com/tilism-labs/tilism-access/internal/raceflag"
+	"github.com/tilism-labs/tilism-access/internal/testtier"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc/policydoctest"
 )
@@ -75,6 +76,7 @@ func largestDelegatedHead(t *testing.T, admins []string, key, agent string) (pol
 }
 
 func TestTheSignerStaysWithinApplysMemoryLimit(t *testing.T) {
+	testtier.Heavy(t)
 	bound := uint64(signerBound)
 	if raceflag.On {
 		bound = signerRaceBound

@@ -343,9 +343,14 @@ func TestPublishAppSendsAKeptRepublishPair(t *testing.T) {
 
 func TestSealOnlyIsThePairThatAddsTheSealKeyAndNothingElse(t *testing.T) {
 	t.Parallel()
-	w := helperWorld(t, sealKeyNamed(t, "A"))
-	head := w.headDoc(t)
-	b := w.state(t)
+	read, admin := keyLineOf(t), newKeyLine(t)
+	head := policydoc.Doc{
+		Tenant: tenant, Version: 1, Expires: 2_000_000_000, AdminThreshold: 1,
+		AdminKeys: policydoc.NewList(policydoc.AdminKey{Key: admin, Label: "mac", Kind: "software"}),
+		ReadKeys:  policydoc.NewList(policydoc.ReadKey{Key: read, Device: "mac", SealKey: sealKeyNamed(t, "A")}),
+	}
+	a := keys.State{ReadKey: read, SealKey: sealKeyNamed(t, "A"), Keys: []keys.Key{{Pub: admin, Signer: signer.Config{Kind: signer.KindExec}}}}
+	b := a
 	b.SealKey = sealKeyNamed(t, "B")
 	withB := head
 	withB.ReadKeys = policy.WithOwnSealKey(head.ReadKeys, b)
@@ -357,8 +362,8 @@ func TestSealOnlyIsThePairThatAddsTheSealKeyAndNothingElse(t *testing.T) {
 	}{
 		{"the head with the state's seal key", b, withB, true},
 		{"the head's own content, with a seal key that differs", b, head, false},
-		{"the head's own content, with the head's seal key", w.state(t), head, false},
-		{"the head with another seal key", w.state(t), withB, false},
+		{"the head's own content, with the head's seal key", a, head, false},
+		{"the head with another seal key", a, withB, false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

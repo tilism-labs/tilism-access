@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math/big"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -60,7 +61,11 @@ type headFor func(t *testing.T, admins []string, key, agent string) (head policy
 
 func newDelegated(t *testing.T, edit func(*policydoc.Doc)) *delegated {
 	t.Helper()
-	return newDelegatedWith(t, []ssh.Signer{signer(t, "admin")}, atCap, func(t *testing.T, admins []string, key, agent string) (policydoc.Doc, string) {
+	return newDelegatedWith(t, []ssh.Signer{signer(t, "admin")}, atCap, smallHead(edit))
+}
+
+func smallHead(edit func(*policydoc.Doc)) headFor {
+	return func(t *testing.T, admins []string, key, agent string) (policydoc.Doc, string) {
 		t.Helper()
 		head := policydoc.Doc{
 			Tenant: tenant, Expires: headExpires, AdminThreshold: 1,
@@ -73,7 +78,7 @@ func newDelegated(t *testing.T, edit func(*policydoc.Doc)) *delegated {
 			edit(&head)
 		}
 		return head, "agent-m"
-	})
+	}
 }
 
 func hostDelegation(key string) policydoc.Delegation {
@@ -461,6 +466,36 @@ func TestTheSignerKeepsNothingThatItsOwnStepsRefuse(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestCheck10RefusesARequestWhoseKeysFileIsOverTheCap(t *testing.T) {
+	t.Parallel()
+	var keys []string
+	for i := range 16 {
+		keys = append(keys, line(signer(t, fmt.Sprintf("filler %02d", i)).PublicKey()))
+	}
+	filler := policydoc.Delegation{
+		Keys: policydoc.NewList(keys...), Quorum: 1, Expires: delegateExpires,
+		Scope: policydoc.Scope{Hosts: policydoc.NewList(server), Kinds: policydoc.NewList("cert"), Accounts: policydoc.NewList(deploy), MaxTTL: 3600},
+	}
+	d := newDelegatedWith(t, []ssh.Signer{signer(t, "admin")}, overCap, smallHead(func(head *policydoc.Doc) {
+		own, _ := head.Delegations.Get(delegationID)
+		head.Delegations = entriesOf(t,
+			policydoc.Entry[policydoc.Delegation]{Name: "d01", Value: filler},
+			policydoc.Entry[policydoc.Delegation]{Name: delegationID, Value: own})
+	}))
+	keysFile, _, err := d.gens().LiveFile(path.Join(render.KeysDir, deploy), 4*render.MaxKeysFile)
+	must(t, err)
+	if len(keysFile) <= render.MaxKeysFile {
+		t.Fatalf("deploy's keys file is %d bytes; want it over render.MaxKeysFile, %d", len(keysFile), render.MaxKeysFile)
+	}
+	d.request(requestID)
+	_, rep, err := d.walk(d.b)
+	must(t, err)
+	const noLine = ": refused revoked: the live generation has no line of the delegation for the certificate"
+	if n := linesWith(rep.Signings, noLine); n != 1 || len(rep.Signings) != 1 || len(rep.Dangers) != 0 {
+		t.Errorf("the run said %q with dangers %q; want the 1 request refused as revoked and no danger", rep.Signings, rep.Dangers)
 	}
 }
 

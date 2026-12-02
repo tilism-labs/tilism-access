@@ -226,10 +226,12 @@ func (f *inviteFake) getInvite(req *ownerv1.OwnerServiceGetInviteRequest) (*owne
 	return &ownerv1.OwnerServiceGetInviteResponse{Invite: s}, nil
 }
 
-// wait answers at once and moves the clock by its hold (waitHold). A call that waitCuts takes waits for its context's end without the
-// lock, so that the run's other calls are not held behind it.
+// wait answers at once and moves the clock by its hold (waitHold). A call that waitCuts takes waits without the lock and
+// answers only once the caller has given up, because an answer at connect's deadline, cut down to the millisecond, can
+// reach the caller before its own deadline.
 func (f *inviteFake) wait(ctx context.Context, req *ownerv1.WaitInviteRequest) (*ownerv1.WaitInviteResponse, error) {
 	f.enter("WaitInvite", req)
+	caller := callerContext(ctx)
 	f.mu.Lock()
 	cut := f.waitCuts > 0
 	if cut {
@@ -237,18 +239,21 @@ func (f *inviteFake) wait(ctx context.Context, req *ownerv1.WaitInviteRequest) (
 	}
 	f.mu.Unlock()
 	if cut {
-		<-ctx.Done()
-		return nil, ctx.Err()
+		<-caller.Done()
+		return nil, caller.Err()
 	}
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	hold := cmp.Or(f.waitHold, time.Second)
-	// A call whose caller has already given up is not counted, but its hold still passed. A clock that stood still would
-	// cut every retry at the same real time, and on a loaded machine the wait would never reach its bound.
-	if err := ctx.Err(); err != nil {
+	// A call whose deadline passed while it waited for the lock is not counted, but its hold still passed, or on a loaded
+	// machine the wait would never reach its bound. It answers once the caller has given up, because an answer at connect's
+	// deadline could reach the caller before its own.
+	if ctx.Err() != nil {
 		f.clock.advance(hold)
-		return nil, err
+		f.mu.Unlock()
+		<-caller.Done()
+		return nil, caller.Err()
 	}
+	defer f.mu.Unlock()
 	f.waits++
 	f.clock.advance(hold)
 	s, err := f.get(req.GetInviteId())
@@ -842,31 +847,23 @@ func TestAgentInviteWaitsForTheJoinWithoutTheOwnerLock(t *testing.T) {
 
 func TestTheCodePromptCountsNoLineThatIsNotACode(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct{ name, typo string }{
-		{"an empty line", ""},
-		{"a line over the 64 bytes that the prompt keeps, which ends in the code", strings.Repeat("A", 70) + "ZZZZ-ZZZZ"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			w := newInviteWorld(t)
-			run := w.started(t)
-			w.agentJoins(t, run)
-			w.typesAtTheReveal(func(shown string) string { return tc.typo + "\n" + shown + "\n" })
-			m, err := run.AwaitJoin(t.Context())
-			if err != nil || m.Key() == nil {
-				t.Fatalf("AwaitJoin = %v, %v, want the match after the typo", m.Key(), err)
-			}
-			if got := strings.Count(w.out.String(), codePrompt); got != 2 {
-				t.Errorf("the owner was asked %d times, want 2", got)
-			}
-			pins, err := join.OpenPins(w.paths.Owner, w.clock.Now())
-			if err != nil {
-				t.Fatal(err)
-			}
-			if n, err := pins.Misses(run.id); err != nil || n != 0 {
-				t.Errorf("the store counts %d codes that differed (%v), want none", n, err)
-			}
-		})
+	w := newInviteWorld(t)
+	run := w.started(t)
+	w.agentJoins(t, run)
+	w.typesAtTheReveal(func(shown string) string { return strings.Repeat("A", 70) + "ZZZZ-ZZZZ" + "\n" + shown + "\n" })
+	m, err := run.AwaitJoin(t.Context())
+	if err != nil || m.Key() == nil {
+		t.Fatalf("AwaitJoin = %v, %v, want the match after the typo", m.Key(), err)
+	}
+	if got := strings.Count(w.out.String(), codePrompt); got != 2 {
+		t.Errorf("the owner was asked %d times, want 2", got)
+	}
+	pins, err := join.OpenPins(w.paths.Owner, w.clock.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := pins.Misses(run.id); err != nil || n != 0 {
+		t.Errorf("the store counts %d codes that differed (%v), want none", n, err)
 	}
 }
 

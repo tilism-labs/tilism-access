@@ -13,6 +13,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/internal/raceflag"
+	"github.com/tilism-labs/tilism-access/internal/testtier"
 	"github.com/tilism-labs/tilism-access/packaging"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc/policydoctest"
@@ -108,6 +109,7 @@ func (h *heapPeak) end() (raw, net, inUse uint64) {
 // The pass over the largest legal documents that 16 admin keys sign raises the live heap by no more than policyPassBound. The
 // race detector holds about 10 MiB more of the same run, so a run under it is held to policyPassRaceBound.
 func TestPolicyPassStaysWithinApplysMemoryLimit(t *testing.T) {
+	testtier.Heavy(t)
 	bound := uint64(policyPassBound)
 	if raceflag.On {
 		bound = policyPassRaceBound

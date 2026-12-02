@@ -376,31 +376,6 @@ func TestAPolicyThatKeepsTheHeadsAllKeysThresholdPublishesWithAWarning(t *testin
 	}
 }
 
-func TestAOneKeyPolicyIsStillPublished(t *testing.T) {
-	t.Parallel()
-	w := publishedWorld(t)
-	w.phonePublishes(t, func(d *policydoc.Doc) {
-		withoutAdmin(d, "phone")
-		withoutAdmin(d, "backup-1")
-		withoutAdmin(d, "backup-2")
-		var reads []policydoc.ReadKey
-		for _, k := range d.ReadKeys.All() {
-			k.Device = "mac"
-			reads = append(reads, k)
-		}
-		d.ReadKeys = policydoc.NewList(reads...)
-	})
-	w.follow(t)
-	w.admin.In = strings.NewReader("y\n")
-	w.writePolicy(t, changedFile)
-	if err := w.publish(t); err != nil || w.headDoc(t).Version != 3 {
-		t.Fatalf("publish = %v with the head at version %d, want the policy published as version 3", err, w.headDoc(t).Version)
-	}
-	if strings.Contains(w.out.String(), "Warning: ") {
-		t.Errorf("the owner was warned about a threshold of 1 of 1 keys:\n%s\nwant no warning, because 1 key is no lock-out", w.out)
-	}
-}
-
 func (w *world) rewriteStore(t *testing.T, old, replacement string) {
 	t.Helper()
 	raw, err := os.ReadFile(w.storeFile())

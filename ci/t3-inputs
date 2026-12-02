@@ -55,6 +55,7 @@ internal/rootgroups/
 internal/sigdoc/
 internal/signer/
 internal/sshdlog/
+internal/testtier/
 internal/tpmkey/
 internal/tty/
 internal/version/

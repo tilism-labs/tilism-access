@@ -237,6 +237,45 @@ func TestRevokingAnAgentPutsItsKeyAndNameOnTheRevocationList(t *testing.T) {
 	}
 }
 
+func TestAgentRevocationNamesOnlyAnAgentOfThePolicy(t *testing.T) {
+	t.Parallel()
+	agent := policydoc.Entry[policydoc.Agent]{Name: botName, Value: policydoc.Agent{Key: newKeyLine(t)}}
+	agents, err := policydoc.NewEntries(agent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := policydoc.Doc{
+		Tenant: tenant, Agents: agents,
+		AdminKeys: policydoc.NewList(policydoc.AdminKey{Key: newKeyLine(t), Label: "phone", Kind: "software"}),
+	}
+	now := time.Unix(1_800_000_000, 0)
+	tests := []struct {
+		name  string
+		agent string
+		want  string
+	}{
+		{"an agent of the policy", botName, ""},
+		{"a name that no agent has", "ghost", `no agent "ghost"`},
+		{"the label of an admin key", "phone", `no agent "phone"`},
+		{"an empty name", "", `no agent ""`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			rev, err := agentRevocation(doc, tc.agent, now)
+			if tc.want != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Errorf("agentRevocation(%q) = %v, want a refusal that says %q", tc.agent, err, tc.want)
+				}
+				return
+			}
+			if err != nil || rev.Role != "agent" || rev.Scope != "tenant" || rev.Tenant != tenant || !slices.Contains(targets(rev), bundle.Target{Key: agent.Value.Key}) {
+				t.Errorf("agentRevocation(%q) = %+v, %v, want an agent record of the tenant that revokes the agent's key", tc.agent, rev, err)
+			}
+		})
+	}
+}
+
 func TestARevocationThatThePolicyCannotMakeIsRefusedAndNothingIsSent(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -246,8 +285,6 @@ func TestARevocationThatThePolicyCannotMakeIsRefusedAndNothingIsSent(t *testing.
 		wantErr string
 	}{
 		{"a name that no agent has", "ghost", false, "has no agent"},
-		{"the label of an admin key", "phone", false, "has no agent"},
-		{"an empty name", "", false, "has no agent"},
 		{"a head that has expired", botName, true, "expired at"},
 	}
 	for _, tc := range tests {

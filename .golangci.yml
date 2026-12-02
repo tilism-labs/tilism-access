@@ -33,6 +33,12 @@ linters:
               desc: use crypto/rand; nothing here needs non-cryptographic randomness
             - pkg: github.com/pkg/errors
               desc: wrap with fmt.Errorf and %w
+        testonly:
+          files:
+            - "!$test"
+          deny:
+            - pkg: github.com/tilism-labs/tilism-access/internal/testtier
+              desc: it sorts tests into CI tiers, and only a test may import it
     nolintlint:
       require-explanation: true
       require-specific: true

@@ -25,6 +25,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/signer"
 	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
+	"github.com/tilism-labs/tilism-access/internal/testtier"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
@@ -341,7 +342,7 @@ func TestTheDropsOfALostPhoneDropItsAgentWithItsGrantScopeEntriesAndDelegation(t
 }
 
 func TestTheDropsOfTwoLostDevicesDropWhatTheTerminalsRecoveryDrops(t *testing.T) {
-	heavy(t)
+	testtier.Heavy(t)
 	t.Parallel()
 	laptop, laptopRead, slate, glass := newKeyLine(t), newKeyLine(t), newKeyLine(t), newKeyLine(t)
 	withKeeper, withBot := botPolicy(t)

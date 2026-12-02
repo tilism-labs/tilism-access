@@ -581,11 +581,41 @@ func TestAJoinRefusedForItsWindowReadsTheInviteAndSignsNoOther(t *testing.T) {
 	}
 }
 
+func TestStep4EndsAnInviteByItsStateAndItsWaitBeforeAJoinIsSent(t *testing.T) {
+	t.Parallel()
+	waitEnd := inviteWaitEnd(joinExpires)
+	tests := []struct {
+		name    string
+		state   ownerv1.InviteState
+		now     time.Time
+		want    string
+		wantErr error
+	}{
+		{"a cancelled invite", ownerv1.InviteState_INVITE_STATE_CANCELLED, waitEnd.Add(-time.Hour), endCancelled, nil},
+		{"an expired invite", ownerv1.InviteState_INVITE_STATE_EXPIRED, waitEnd.Add(-time.Hour), endExpired, nil},
+		{"an approved invite", ownerv1.InviteState_INVITE_STATE_APPROVED, waitEnd.Add(-time.Hour), "", errInviteTaken},
+		{"an approved invite whose wait has ended", ownerv1.InviteState_INVITE_STATE_APPROVED, waitEnd.Add(time.Hour), "", errInviteTaken},
+		{"an open invite 1 second before its wait ends", ownerv1.InviteState_INVITE_STATE_OPEN, waitEnd.Add(-time.Second), "", nil},
+		{"a joined invite 1 second before its wait ends", ownerv1.InviteState_INVITE_STATE_JOINED, waitEnd.Add(-time.Second), "", nil},
+		{"an open invite when its wait ends", ownerv1.InviteState_INVITE_STATE_OPEN, waitEnd, endExpired, nil},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r := deviceJoinRun{p: Publisher{Admin: keys.Admin{Now: func() time.Time { return tc.now }}}}
+			end, err := r.inviteEnd(tc.state, joinExpires)
+			if end != tc.want || !errors.Is(err, tc.wantErr) || (tc.wantErr != nil && !strings.Contains(err.Error(), "Make a new device invite")) {
+				t.Errorf("inviteEnd = %q, %v, want %q and the error %v, which says to make a new device invite", end, err, tc.want, tc.wantErr)
+			}
+		})
+	}
+}
+
 func TestAnInviteApprovedBeforeTheJoinIsSentWritesNothing(t *testing.T) {
 	w := newJoinWorld(t, false)
 	w.agent.script(func(a *deviceAgent) { a.state = ownerv1.InviteState_INVITE_STATE_APPROVED })
-	if err := w.run(t, nil); err == nil || !errors.Is(err, errInviteTaken) || !strings.Contains(err.Error(), "Make a new device invite") {
-		t.Fatalf("the run = %v, want %v with the line that asks for a new invite", err, errInviteTaken)
+	if err := w.run(t, nil); !errors.Is(err, errInviteTaken) {
+		t.Fatalf("the run = %v, want %v", err, errInviteTaken)
 	}
 	if _, found := w.record(t); found {
 		t.Error("a join record exists after step 4 read an approved invite, want none")

@@ -1,6 +1,7 @@
 package publish
 
 import (
+	"context"
 	"errors"
 	"maps"
 	"os"
@@ -306,23 +307,152 @@ func TestAHeldDocumentSignedBelowTheThresholdOfTheDocumentItFollowsIsNotSentAfte
 	}
 }
 
+type heldRule struct {
+	mac, phone, backup ssh.Signer
+}
+
+func newHeldRule(t *testing.T) heldRule {
+	t.Helper()
+	return heldRule{mac: p256Signer(t), phone: p256Signer(t), backup: p256Signer(t)}
+}
+
+func (r heldRule) policy(t *testing.T, version, threshold uint64) policydoc.Doc {
+	t.Helper()
+	line := func(s ssh.Signer) string { return lineOf(s.PublicKey()) }
+	_, readLine := ed25519Signer(t)
+	d := policydoc.Doc{
+		Tenant: tenant, Version: version, Expires: 2_000_000_000, AdminThreshold: threshold,
+		AdminKeys: policydoc.NewList(
+			policydoc.AdminKey{Key: line(r.mac), Label: "mac", Kind: "software"},
+			policydoc.AdminKey{Key: line(r.phone), Label: "phone", Kind: "device"},
+			policydoc.AdminKey{Key: line(r.backup), Label: "backup", Kind: policydoc.KindRecovery},
+		),
+		ReadKeys: policydoc.NewList(policydoc.ReadKey{Key: readLine, Device: "mac"}),
+	}
+	if version > 1 {
+		d.Previous = "sha256:" + strings.Repeat("a", 64)
+	}
+	return d
+}
+
+func (r heldRule) held(t *testing.T, threshold uint64, signers ...ssh.Signer) signedGrants {
+	t.Helper()
+	line := func(s ssh.Signer) string { return lineOf(s.PublicKey()) }
+	_, raw, err := bundle.NewGrantsDraft(bundle.Grants{
+		Tenant: tenant, Server: "web1", Version: 2, Previous: "sha256:" + strings.Repeat("b", 64), Expires: 2_000_000_000,
+		AdminKeys:      bundle.NewList(line(r.mac), line(r.phone), line(r.backup)),
+		AdminThreshold: threshold, RecoveryKeys: bundle.NewList(line(r.backup)), HostCertKeep: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := &commonv1.Entry{Object: raw}
+	for _, s := range signers {
+		sig, err := sshsig.Sign(s, bundle.NamespaceGrants, raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		entry.Sigs = append(entry.Sigs, sig)
+	}
+	return signedGrants{req: &ownerv1.PublishGrantsRequest{Grants: entry}}
+}
+
 func TestAHeldDocumentIsCountedUnderTheThresholdOfTheDocumentItFollows(t *testing.T) {
+	t.Parallel()
+	const below = "1 signatures from the admin keys, and admin_threshold is 2"
+	type doc struct {
+		threshold uint64
+		signers   []string
+	}
+	type outcome struct {
+		counted bool
+		refusal string
+	}
+	counted := outcome{counted: true}
+	tests := []struct {
+		name     string
+		from, to uint64
+		floor    keys.GrantsFloor
+		held     []doc
+		want     []outcome
+		ruleErr  string
+	}{
+		{"a threshold lowered from 2 to 1, which the floor's 2 still needs", 2, 1, keys.GrantsFloor{Version: 1, Policy: 1}, []doc{{1, []string{"phone"}}}, []outcome{{refusal: below}}, ""},
+		{"a threshold raised from 1 to 2, which the floor's 1 is met by", 1, 2, keys.GrantsFloor{Version: 1, Policy: 1}, []doc{{2, []string{"phone", "backup"}}}, []outcome{counted}, ""},
+		{"a threshold raised from 1 to 2, which no recovery key signed", 1, 2, keys.GrantsFloor{Version: 1, Policy: 1}, []doc{{2, []string{"phone"}}},
+			[]outcome{{refusal: "no recovery key of the applied document signed"}}, ""},
+		{"a threshold raised from 1 to 2, and a second document that follows the first's 2", 1, 2, keys.GrantsFloor{Version: 1, Policy: 1},
+			[]doc{{2, []string{"phone", "backup"}}, {2, []string{"phone"}}}, []outcome{counted, {refusal: below}}, ""},
+		{"a server with no floor, whose first document is counted under the head's 2", 2, 2, keys.GrantsFloor{}, []doc{{2, []string{"phone"}}}, []outcome{{refusal: below}}, ""},
+		{"a threshold lowered from 2 to 1 and a floor that records no policy", 2, 1, keys.GrantsFloor{Version: 2}, []doc{{1, []string{"phone"}}}, nil,
+			"the floor records version 2 and no policy that it ties to"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r, v := newHeldRule(t), newVerifier(t)
+			prior, head := r.policy(t, 1, tc.from), r.policy(t, 2, tc.to)
+			priorRaw, err := policydoc.Encode(&prior)
+			if err != nil {
+				t.Fatal(err)
+			}
+			head.Previous = policydoc.Hash(priorRaw)
+			fetch := func(_ context.Context, version uint64) (policydoc.Signed, bool, error) {
+				return policydoc.Signed{Doc: priorRaw}, version == 1, nil
+			}
+			follows, err := newPolicyChain(fetch, head).floorRule(t.Context(), head, tc.floor)
+			if tc.ruleErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.ruleErr) {
+					t.Fatalf("floorRule = %v, want an error that says %q", err, tc.ruleErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("floorRule: %v", err)
+			}
+			byName := map[string]ssh.Signer{"phone": r.phone, "backup": r.backup}
+			var got []error
+			for _, d := range tc.held {
+				var signers []ssh.Signer
+				for _, name := range d.signers {
+					signers = append(signers, byName[name])
+				}
+				next, err := heldQuorum(t.Context(), v, follows, r.held(t, d.threshold, signers...))
+				got = append(got, err)
+				if err != nil {
+					break
+				}
+				follows = next
+			}
+			if len(got) != len(tc.want) {
+				t.Fatalf("the answers for the held documents are %v, want %d of them", got, len(tc.want))
+			}
+			for i, want := range tc.want {
+				switch err := got[i]; {
+				case want.counted && err != nil:
+					t.Errorf("held document %d is refused (%v), want it counted", i, err)
+				case !want.counted && (err == nil || !strings.Contains(err.Error(), want.refusal)):
+					t.Errorf("held document %d is answered with %v, want a refusal that says %q", i, err, want.refusal)
+				}
+			}
+		})
+	}
+}
+
+func TestAHeldDocumentThatFallsShortOfItsRuleIsNotSentAndTheOutputSaysSo(t *testing.T) {
 	t.Parallel()
 	const below = "1 signatures from the admin keys, and admin_threshold is 2"
 	tests := []struct {
 		name     string
 		from, to uint64
 		held     int
-		recovery bool
+		cosigned bool
 		noPolicy bool
-		want     []uint64
 		said     string
 	}{
-		{"a threshold lowered from 2 to 1, which the floor's 2 still needs", 2, 1, 1, false, false, []uint64{1, 2}, below},
-		{"a threshold raised from 1 to 2, which the floor's 1 is met by", 1, 2, 1, true, false, []uint64{1, 2}, ""},
-		{"a threshold raised from 1 to 2, which no recovery key signed", 1, 2, 1, false, false, []uint64{1}, "no recovery key of the applied document signed"},
-		{"a threshold raised from 1 to 2, and a second document that follows the first's 2", 1, 2, 2, true, false, []uint64{1, 2}, below},
-		{"a threshold lowered from 2 to 1 and a floor that records no policy", 2, 1, 1, false, true, []uint64{1, 2}, "the floor records version 2 and no policy that it ties to"},
+		{"a threshold lowered from 2 to 1, which the floor's 2 still needs", 2, 1, 1, true, false, below},
+		{"a threshold lowered from 2 to 1 and a floor that records no policy", 2, 1, 1, true, true, "the floor records version 2 and no policy that it ties to"},
+		{"a threshold raised from 1 to 2, and a second document that follows the first's 2", 1, 2, 2, false, false, below},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -334,17 +464,17 @@ func TestAHeldDocumentIsCountedUnderTheThresholdOfTheDocumentItFollows(t *testin
 			if _, err := w.publishFile(t, serversFile); err != nil {
 				t.Fatal(err)
 			}
-			if tc.from == 2 {
+			if tc.cosigned {
 				w.phonePublishes(t, func(d *policydoc.Doc) { d.AdminThreshold = 2 })
 				w.serveCosigned(t)
 				w.follow(t)
 			}
-			w.nextPolicy(t, func(d *policydoc.Doc) { d.AdminThreshold = tc.to }, tc.from == 2)
+			w.nextPolicy(t, func(d *policydoc.Doc) { d.AdminThreshold = tc.to }, tc.cosigned)
 			w.publishWhileServersLag(t)
 			prev, _ := w.co.chainAt(t, "web1", len(w.versionsAt(t, "web1"))-1)
 			for i := range tc.held {
 				var also []ssh.Signer
-				if tc.recovery && i == 0 {
+				if tc.to > tc.from && i == 0 {
 					also = append(also, w.backupSigner(t))
 				}
 				prev = w.holdAfter(t, prev, func(g *bundle.Grants) { g.AdminThreshold = tc.to }, also...)
@@ -360,17 +490,17 @@ func TestAHeldDocumentIsCountedUnderTheThresholdOfTheDocumentItFollows(t *testin
 			}
 			w.out.Reset()
 			w.publishWhileServersLag(t)
-			if got := w.versionsAt(t, "web1"); !slices.Equal(got, tc.want) {
-				t.Errorf("web1's chain at the service has the versions %v, want %v", got, tc.want)
+			if got, want := w.versionsAt(t, "web1"), []uint64{1, 2}; !slices.Equal(got, want) {
+				t.Errorf("web1's chain at the service has the versions %v, want %v", got, want)
 			}
 			wantLines := 0
-			if tc.said != "" && !tc.noPolicy {
+			if !tc.noPolicy {
 				wantLines = 1
 			}
 			if got := strings.Count(w.out.String(), "did not send version"); got != wantLines {
 				t.Errorf("the output names %d held documents that were not sent, want %d: %q", got, wantLines, w.out.String())
 			}
-			if tc.said != "" && strings.Count(w.out.String(), tc.said) != 1 {
+			if strings.Count(w.out.String(), tc.said) != 1 {
 				t.Errorf("the output is %q, want %q once", w.out.String(), tc.said)
 			}
 		})

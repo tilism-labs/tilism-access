@@ -2,6 +2,7 @@ package publish
 
 import (
 	"cmp"
+	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
@@ -892,38 +893,70 @@ func TestAnAdoptedPolicyOrAnUnchangedFileNamesEveryServerThatLagsTheHead(t *test
 	}
 }
 
+func lookbackChain(t *testing.T) (head policydoc.Doc, fetch policydoc.Fetch, asked *[]uint64, g bundle.Grants) {
+	t.Helper()
+	line := newKeyLine(t)
+	hostsOf, err := policydoc.NewEntries(policydoc.Entry[policydoc.Host]{Name: "web1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	served := map[uint64]policydoc.Signed{}
+	var doc policydoc.Doc
+	for v, expires := uint64(1), int64(lookbackFirstExpires); v <= 5; v, expires = v+1, expires+1 {
+		doc = policydoc.Doc{
+			Tenant: tenant, Version: v, Expires: expires, Hosts: hostsOf,
+			AdminKeys: policydoc.NewList(policydoc.AdminKey{Key: line, Label: "mac", Kind: "software"}), AdminThreshold: 1,
+		}
+		if v > 1 {
+			doc.Previous = policydoc.Hash(served[v-1].Doc)
+		}
+		raw, err := policydoc.Encode(&doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		served[v] = policydoc.Signed{Doc: raw}
+	}
+	asked = new([]uint64)
+	fetch = func(_ context.Context, version uint64) (policydoc.Signed, bool, error) {
+		*asked = append(*asked, version)
+		s, ok := served[version]
+		return s, ok, nil
+	}
+	g = bundle.Grants{
+		Tenant: tenant, Server: "web1", Expires: lookbackFirstExpires + 1,
+		AdminKeys: bundle.NewList(line), AdminThreshold: 1,
+	}
+	return doc, fetch, asked, g
+}
+
+const lookbackFirstExpires = 2_000_000_000
+
 func TestAGrantsDocumentOlderThanTheLookbackIsNotTrusted(t *testing.T) {
 	t.Parallel()
-	w, _ := serverWorld(t, "")
-	if _, err := w.publisher().PublishWithHashes(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	for range 3 {
-		w.phonePublishes(t, func(d *policydoc.Doc) { d.Expires++ })
-	}
-	draft, err := bundle.ParseDraft(bundle.KindGrants, w.co.heldObject("web1"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	g, _ := draft.DraftGrants()
-	s := w.state(t)
-	read, err := w.admin.OpenReadKey(t.Context(), w.paths.Owner, s)
-	if err != nil {
-		t.Fatal(err)
-	}
 	for _, tc := range []struct {
 		limit int
 		want  string
-	}{{3, "no further back"}, {4, ""}} {
-		chain := newPolicyChain(fetcher(w.co.service, s.Tenant, read.Read), w.headDoc(t))
-		chain.limit = tc.limit
-		tied, err := chain.tying(t.Context(), g)
-		switch {
-		case tc.want == "" && (err != nil || tied.Version != 2):
-			t.Errorf("limit %d: tying = version %d, %v, want version 2", tc.limit, tied.Version, err)
-		case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
-			t.Errorf("limit %d: tying = %v, want an error that says %q", tc.limit, err, tc.want)
-		}
+		asked []uint64
+	}{
+		{3, "no further back", []uint64{4, 3}},
+		{4, "", []uint64{4, 3, 2}},
+	} {
+		t.Run(fmt.Sprintf("limit %d", tc.limit), func(t *testing.T) {
+			t.Parallel()
+			head, fetch, asked, g := lookbackChain(t)
+			chain := newPolicyChain(fetch, head)
+			chain.limit = tc.limit
+			tied, err := chain.tying(t.Context(), g)
+			switch {
+			case tc.want == "" && (err != nil || tied.Version != 2):
+				t.Errorf("tying = version %d, %v, want version 2", tied.Version, err)
+			case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+				t.Errorf("tying = %v, want an error that says %q", err, tc.want)
+			}
+			if !slices.Equal(*asked, tc.asked) {
+				t.Errorf("the walk fetched versions %v, want %v", *asked, tc.asked)
+			}
+		})
 	}
 }
 

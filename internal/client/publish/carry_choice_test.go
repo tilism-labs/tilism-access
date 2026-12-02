@@ -12,6 +12,7 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/client/changes"
 	"github.com/tilism-labs/tilism-access/internal/client/hosts"
+	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/signer"
 	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
@@ -178,15 +179,64 @@ func TestTheCarryChoice(t *testing.T) {
 
 func TestADroppedItemIsNotSigned(t *testing.T) {
 	t.Parallel()
-	w := newKeptSignerCarryWorld(t)
-	added := w.ownerRecordsBy(t, w.lost, 2)
-	w.publishDown(t, "c\ny\nn\ny\n")
-	var raws [][]byte
-	for _, r := range w.keptChange(t).Records {
-		raws = append(raws, r.Entry.GetObject())
+	both := []string{"db1", "web1"}
+	first, second := bundle.Target{Key: keyLineOf(t)}, bundle.Target{Key: keyLineOf(t)}
+	one := func(id string, target bundle.Target) bundle.DroppedRecord {
+		return listed(id, "tenant", bundle.CaseNoSigner, both, nil, carriedOn(bundle.EntryVerdict{Target: target, Counts: true}, both...))
 	}
-	if got := recordKeys(t, raws); !slices.Equal(got, added[:1]) {
-		t.Errorf("the signed records add %v, want only the first item's %v and not the dropped %v", got, added[:1], added[1:])
+	distinct := planOf(one("a", first), one("b", second))
+	copies := planOf(one("a", first), one("b", first))
+	tests := []struct {
+		name    string
+		plan    bundle.Plan
+		answers string
+		kept    []string
+		signed  []bundle.Target
+		wantErr string
+	}{
+		{"the owner keeps the first item and drops the second", distinct, "c\ny\nn\n", []string{"a"}, []bundle.Target{first}, ""},
+		{"the owner drops the first item and keeps the second", distinct, "c\nn\ny\n", []string{"b"}, []bundle.Target{second}, ""},
+		{"the owner answers none of y and n to the second item", distinct, "c\ny\nmaybe\n", []string{"a", "b"}, []bundle.Target{first, second}, "is not an answer"},
+		{"the owner keeps the first of 2 copies of a target and drops the second", copies, "c\ny\nn\n", []string{"a"}, []bundle.Target{first}, ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			plan := tc.plan
+			c := listedCarry(plan, nil, "owner")
+			c.offered = c.carriedItems()
+			if len(c.offered) != len(plan.Records) {
+				t.Fatalf("the plan offers %d items, want 1 for each of its %d listed records", len(c.offered), len(plan.Records))
+			}
+			c.keep = keepEvery(c.offered)
+			var asked strings.Builder
+			p := Publisher{Admin: keys.Admin{Terminal: true, In: strings.NewReader(tc.answers), Err: &asked}}
+			if err := p.carryChoice(c); (err == nil) != (tc.wantErr == "") || (err != nil && !strings.Contains(err.Error(), tc.wantErr)) {
+				t.Fatalf("carryChoice = %v, want an error that says %q\n%s", err, tc.wantErr, &asked)
+			}
+			var kept []string
+			for _, it := range c.offered {
+				if c.keep(it.id, it.retire, it.index) {
+					kept = append(kept, it.id)
+				}
+			}
+			if !slices.Equal(kept, tc.kept) {
+				t.Errorf("the keep holds the items of the records %v, want %v", kept, tc.kept)
+			}
+			packed, err := bundle.PackCarry(tenant, plan, c.keep, 1, func(string) bool { return false })
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, target := range []bundle.Target{first, second} {
+				want := 0
+				if slices.Contains(tc.signed, target) {
+					want = 1
+				}
+				if got := signsOf(packed, target); got != want {
+					t.Errorf("the records sign %s %d times, want %d", target.Key, got, want)
+				}
+			}
+		})
 	}
 }
 
@@ -352,36 +402,63 @@ func TestACarriedRecordNeverHasTheIDOfAListedRecord(t *testing.T) {
 
 func TestATargetThatOneCopyKeepsIsKeptInBothCopies(t *testing.T) {
 	t.Parallel()
-	w := newKeptSignerCarryWorld(t)
-	key := keyLineOf(t)
-	for ts := uint64(1000); ts < 1002; ts++ {
-		rev := bundle.Revocation{Tenant: tenant, Role: "owner", Scope: "tenant", TS: ts, Add: bundle.NewList(bundle.Target{Key: key})}
-		w.co.listed = append(w.co.listed, w.signedBy(t, bundle.KindRevokeOwner, bundle.NamespaceRevokeOwner, rev, w.lost))
+	both := []string{"db1", "web1"}
+	same, other := bundle.Target{Key: keyLineOf(t)}, bundle.Target{Key: keyLineOf(t)}
+	carriedCopy := func(id string, target bundle.Target) bundle.DroppedRecord {
+		return listed(id, "tenant", bundle.CaseNoSigner, both, nil, carriedOn(bundle.EntryVerdict{Target: target, Counts: true}, both...))
 	}
-	w.admin.In = strings.NewReader("c\ny\nn\ny\n")
-	c, err := w.compiled(t)
-	if err != nil {
-		t.Fatal(err)
+	tests := []struct {
+		name   string
+		second bundle.Target
+		keep   []int
+		want   []bool
+		signed int
+	}{
+		{"the owner keeps the copy of the first record", same, []int{0}, []bool{true, true}, 1},
+		{"the owner keeps the copy of the second record", same, []int{1}, []bool{true, true}, 1},
+		{"the owner keeps neither copy", same, nil, []bool{false, false}, 0},
+		{"the owner keeps the entry of another target in the first record", other, []int{0}, []bool{true, false}, 1},
 	}
-	items := c.carry.carriedItems()
-	if len(items) != 2 {
-		t.Fatalf("the carry has %d items, want the 2 copies", len(items))
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			plan := planOf(carriedCopy("a", same), carriedCopy("b", tc.second))
+			c := listedCarry(plan, nil, "owner")
+			var kept []carriedItem
+			for _, i := range tc.keep {
+				kept = append(kept, carriedItem{id: plan.Records[i].ID})
+			}
+			c.keep = keepEvery(kept)
+			byTarget, err := c.targetKeep()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, rec := range plan.Records {
+				if got := byTarget(rec.ID, false, 0).kept; got != tc.want[i] {
+					t.Errorf("record %s is kept per target = %v, want %v", rec.ID, got, tc.want[i])
+				}
+			}
+			packed, err := bundle.PackCarry(tenant, plan, c.keep, 1, func(string) bool { return false })
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := signsOf(packed, same); got != tc.signed {
+				t.Errorf("the owner's records sign the target %d times, want %d", got, tc.signed)
+			}
+		})
 	}
-	byTarget, err := c.carry.targetKeep()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i, it := range items {
-		if got, want := c.carry.keep(it.id, it.retire, it.index), i == 0; got != want {
-			t.Errorf("the owner's choice for copy %d = %v, want %v", i, got, want)
+}
+
+func signsOf(revocations []bundle.Revocation, target bundle.Target) int {
+	n := 0
+	for _, r := range revocations {
+		for _, added := range r.Add.All() {
+			if added == target {
+				n++
+			}
 		}
-		if !byTarget(it.id, it.retire, it.index).kept {
-			t.Errorf("copy %d is not kept per target, though the other copy of the same entry is signed", i)
-		}
 	}
-	if got := recordKeys(t, c.records); !slices.Equal(got, []string{key}) {
-		t.Errorf("the records add %v, want the key once", got)
-	}
+	return n
 }
 
 func TestTheRequestListsTheRecordsInPlanOrder(t *testing.T) {

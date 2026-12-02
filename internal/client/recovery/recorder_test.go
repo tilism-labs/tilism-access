@@ -11,6 +11,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/tilism-labs/tilism-access/internal/testtier"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
@@ -203,9 +204,7 @@ func TestAWalkPastTheListingCapListsOnlyTheHead(t *testing.T) {
 }
 
 func TestAWalkAtItsCapsHoldsItsChainAndTheSetsOfItsListingsInAtMost48MiB(t *testing.T) {
-	if testing.Short() {
-		t.Skip("heavy: runs in nightly.yml and at the release tag (build-sheets.md, Heavy tests)")
-	}
+	testtier.Heavy(t)
 	const perVersion, hostVersions = 4096, maxListed / 4096
 	f := newFeed(t)
 	signers := make([]ssh.Signer, bundle.MaxAdminKeys)

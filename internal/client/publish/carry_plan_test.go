@@ -125,15 +125,6 @@ func (dw *dropWorld) ownerRecord(t *testing.T, retire []string, signers ...ssh.S
 	return e
 }
 
-func (dw *dropWorld) forgedRecord(t *testing.T) *commonv1.Entry {
-	t.Helper()
-	e := dw.record(t, "agent", "", dw.k)
-	e.Object = dw.signedBy(t, bundle.KindRevokeAgent, bundle.NamespaceRevokeAgent, bundle.Revocation{
-		Tenant: tenant, Role: "agent", Scope: "tenant", TS: 99, Add: bundle.NewList(bundle.Target{Key: keyLineOf(t)}),
-	}).GetObject()
-	return e
-}
-
 func (dw *dropWorld) mixedNamespaces(t *testing.T, e *commonv1.Entry) *commonv1.Entry {
 	t.Helper()
 	sig, err := sshsig.Sign(p256Signer(t), bundle.NamespaceRevokeOwner, e.GetObject())
@@ -146,41 +137,40 @@ func (dw *dropWorld) mixedNamespaces(t *testing.T, e *commonv1.Entry) *commonv1.
 
 func TestTheCarryPassListsOnlyWhatADroppedKeySigned(t *testing.T) {
 	t.Parallel()
+	k := newCarryKeys(t)
+	forged := func(t *testing.T) *commonv1.Entry {
+		e := agentRecord(t, "", k.k)
+		e.Object = agentRecord(t, "").GetObject()
+		return e
+	}
+	ownerNamespace := func(t *testing.T) *commonv1.Entry {
+		rev := bundle.Revocation{Tenant: tenant, Role: "agent", Scope: "tenant", TS: 1, Add: bundle.NewList(bundle.Target{Key: keyLineOf(t)})}
+		return signedRecord(t, bundle.KindRevokeAgent, bundle.NamespaceRevokeOwner, rev, k.k)
+	}
 	tests := []struct {
 		name    string
-		records func(t *testing.T, w *carryWorld) (listed []*commonv1.Entry)
+		record  func(t *testing.T) *commonv1.Entry
+		listed  bool
 		skipped int
 	}{
-		{"a record that the dropped read key signed", func(t *testing.T, w *carryWorld) []*commonv1.Entry {
-			return []*commonv1.Entry{w.record(t, "agent", "", w.k)}
-		}, 0},
-		{"a record that the dropped admin key signed", func(t *testing.T, w *carryWorld) []*commonv1.Entry {
-			return []*commonv1.Entry{w.ownerRecord(t, nil, w.mac)}
-		}, 0},
-		{"a signature that names the dropped read key over other bytes", func(t *testing.T, w *carryWorld) []*commonv1.Entry {
-			w.forgedRecord(t)
-			return nil
-		}, 0},
-		{"a record that the dropped read key and a key that stays signed", func(t *testing.T, w *carryWorld) []*commonv1.Entry {
-			w.record(t, "agent", "", w.k, w.read)
-			return nil
-		}, 0},
-		{"a record of another tenant that the dropped read key signed", func(t *testing.T, w *carryWorld) []*commonv1.Entry {
-			w.record(t, "agent", w.otherTenant, w.k)
-			return nil
-		}, 1},
+		{"a record that the dropped read key signed", func(t *testing.T) *commonv1.Entry { return agentRecord(t, "", k.k) }, true, 0},
+		{"a record that the dropped admin key signed", func(t *testing.T) *commonv1.Entry { return ownerRecordOf(t, nil, k.mac) }, true, 0},
+		{"a signature that names the dropped read key over other bytes", forged, false, 0},
+		{"a record that the dropped read key signed in the namespace of another role", ownerNamespace, false, 0},
+		{"a record that the dropped read key and a key that stays signed", func(t *testing.T) *commonv1.Entry { return agentRecord(t, "", k.k, k.read) }, false, 0},
+		{"a record of another tenant that the dropped read key signed", func(t *testing.T) *commonv1.Entry { return agentRecord(t, otherTenant, k.k) }, false, 1},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			w := newCarryWorld(t, false)
-			want := idsOf(tc.records(t, w)...)
-			c, err := w.carried(t)
-			if err != nil {
-				t.Fatal(err)
+			record := tc.record(t)
+			pass, plan := passOver(t, newVerifier(t), k.change, record)
+			var want []string
+			if tc.listed {
+				want = []string{bundle.RecordID(record.GetObject())}
 			}
-			if got := listedIDs(c.plan); !slices.Equal(got, want) || c.skipped != tc.skipped {
-				t.Errorf("the carry lists %v and left out %d records, want %v and %d", got, c.skipped, want, tc.skipped)
+			if got := listedIDs(plan); !slices.Equal(got, want) || pass.skipped != tc.skipped {
+				t.Errorf("the carry lists %v and left out %d records, want %v and %d", got, pass.skipped, want, tc.skipped)
 			}
 		})
 	}
@@ -466,18 +456,14 @@ func TestACarryOverAListPastWhatAHostHoldsIsUnjudgedAndThePublishGoesOn(t *testi
 
 func TestACarryPastItsLimitIsUnjudgedAndThePublishGoesOn(t *testing.T) {
 	t.Parallel()
-	w := newCarryWorld(t, false)
-	c, err := w.carried(t)
-	if err != nil {
-		t.Fatal(err)
-	}
+	change := newCarryKeys(t).change
 	tests := []struct {
 		name      string
 		in        bundle.CarryInput
 		unjudged  bool
 		wantError bool
 	}{
-		{"more records than a coordinator stores", bundle.CarryInput{Change: c.change, Records: make([]bundle.Stored, 200_001)}, true, false},
+		{"more records than a coordinator stores", bundle.CarryInput{Change: change, Records: make([]bundle.Stored, 200_001)}, true, false},
 		{"a change that drops no key", bundle.CarryInput{}, false, true},
 	}
 	for _, tc := range tests {

@@ -1,6 +1,7 @@
 package keys
 
 import (
+	"errors"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -18,6 +19,27 @@ func publishedWithBothKeys(t *testing.T) *world {
 	w.withBothKeys(t)
 	w.setState(t, func(s *State) { s.Published, s.Head = true, &Head{Version: 1, Hash: "sha256:head", Threshold: 1} })
 	return w
+}
+
+func TestCheckAllKeysRefusesOnlyAThresholdThatNeedsEveryKeyOfTwoOrMore(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name             string
+		threshold, count int
+		want             error
+	}{
+		{"1 of 1 keys", 1, 1, nil},
+		{"1 of 2 keys", 1, 2, nil},
+		{"2 of 2 keys", 2, 2, ErrAllKeys},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if err := CheckAllKeys(tc.threshold, tc.count); !errors.Is(err, tc.want) {
+				t.Errorf("CheckAllKeys(%d, %d) = %v, want %v", tc.threshold, tc.count, err, tc.want)
+			}
+		})
+	}
 }
 
 func TestKeyChangesRefuseAndLeaveTheStateAlone(t *testing.T) {

@@ -227,7 +227,7 @@ func TestARerunAfterAFailedCancelRefusesTheSameJoinAndCancelsAgain(t *testing.T)
 	}
 }
 
-func TestADeviceApprovalRefusesALabelOutsideTheGrammarBeforeAnyCall(t *testing.T) {
+func TestADeviceApprovalChecksTheLabelBeforeAnyCall(t *testing.T) {
 	t.Parallel()
 	w := newInviteWorld(t)
 	a, err := w.publisher().DeviceApproval(t.Context(), "Not A Label", join.Want{InviteID: strings.Repeat("ab", 16)}, w.clock.Now().Add(time.Minute))

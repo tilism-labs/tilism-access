@@ -234,6 +234,51 @@ func TestKeyRevokeOfTheKeyThisDeviceSignsWithIsSignedByTheKeyThatIsLeft(t *testi
 	}
 }
 
+func TestNextThresholdNeverLeavesAThresholdThatNeedsEveryKey(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		heads   int
+		need    uint64
+		removed int
+		staged  int
+		require uint64
+		want    uint64
+	}{
+		{name: "2 of 3 with 1 removed would be 2 of 2", heads: 3, need: 2, removed: 1, want: 1},
+		{name: "3 of 3 with 1 removed is capped at the 2 that stay, which would be 2 of 2", heads: 3, need: 3, removed: 1, want: 1},
+		{name: "2 of 4 with 1 removed is 2 of 3 and stands", heads: 4, need: 2, removed: 1, want: 0},
+		{name: "1 of 2 with 1 removed is 1 of 1, which no rule refuses", heads: 2, need: 1, removed: 1, want: 0},
+		{name: "2 of 3 with 1 removed and 1 staged is 2 of 3 and stands", heads: 3, need: 2, removed: 1, staged: 1, want: 0},
+		{name: "a require of 2 from 2 of 4 with 1 removed is 2 of 3 and stands as the state has it", heads: 4, need: 2, removed: 1, require: 2, want: 2},
+		{name: "a require of 3 from 2 of 4 with 1 removed would be 3 of 3", heads: 4, need: 2, removed: 1, require: 3, want: 2},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var head policydoc.Doc
+			var admins []policydoc.AdminKey
+			s := keys.State{Require: tc.require}
+			for i := range tc.heads {
+				k := policydoc.AdminKey{Key: newKeyLine(t), Label: "key-" + string(rune('a'+i)), Kind: "software"}
+				admins = append(admins, k)
+				if i < tc.removed {
+					if err := s.MarkRemoving(k.Key); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			for range tc.staged {
+				s.Keys = append(s.Keys, keys.Key{Pub: newKeyLine(t), Staged: true})
+			}
+			head.AdminKeys, head.AdminThreshold = policydoc.NewList(admins...), tc.need
+			if got := nextThreshold(s, head); got != tc.want {
+				t.Errorf("nextThreshold = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestKeyRevokeNeverLeavesAThresholdThatNeedsEveryKey(t *testing.T) {
 	t.Parallel()
 	w := thresholdTwoWorld(t)

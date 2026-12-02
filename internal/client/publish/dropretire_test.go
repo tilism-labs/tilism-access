@@ -180,19 +180,7 @@ func cmpTenant(id string) string {
 
 func (dw *dropWorld) signedBy(t *testing.T, kind bundle.Kind, namespace string, rev bundle.Revocation, signers ...ssh.Signer) *commonv1.Entry {
 	t.Helper()
-	_, msg, err := bundle.NewRevocationDraft(kind, rev)
-	if err != nil {
-		t.Fatal(err)
-	}
-	e := &commonv1.Entry{Object: msg}
-	for _, s := range signers {
-		sig, err := sshsig.Sign(s, namespace, msg)
-		if err != nil {
-			t.Fatal(err)
-		}
-		e.Sigs = append(e.Sigs, sig)
-	}
-	return e
+	return signedRecord(t, kind, namespace, rev, signers...)
 }
 
 func (dw *dropWorld) retire(t *testing.T, answers string, change ...func(*Publisher)) error {

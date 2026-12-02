@@ -1,6 +1,7 @@
 package publish
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/rand"
 	"errors"
@@ -464,6 +465,82 @@ func TestASecondRecoveryFromTheSameBackupDropsTheOldReadKeyAndKeepsTheBackup(t *
 	if len(r.old.co.posted) != 0 || len(r.old.co.requests) != 2 || r.mode(t) != machine.Done {
 		t.Errorf("the run posted %d records and %d policies and left mode %q, want no record, the first policy and 1 more, and done", len(r.old.co.posted), len(r.old.co.requests), r.mode(t))
 	}
+}
+
+func TestChooseLostTakesOnlyTheDevicesThatTheOwnerSaysAreLost(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name     string
+		devices  []string
+		stale    bool
+		recorded []string
+		answers  string
+		lost     []string
+		asked    int
+		refused  bool
+	}{
+		{name: "a single device that the owner says is not lost", devices: []string{"mac"}, answers: "n\n", asked: 1, refused: true},
+		{name: "a device that the owner says is not lost, and the stale read key of an earlier recovery", devices: []string{"mac"}, stale: true, answers: "n\ny\n", asked: 1, refused: true},
+		{name: "a no to the first device and a yes to the second", devices: []string{"mac", "phone"}, answers: "n\ny\n", lost: []string{"phone"}, asked: 2},
+		{name: "a head with only the backup's own read key", stale: true},
+		{name: "a rerun whose lost device is recorded", devices: []string{"mac", "phone"}, recorded: []string{"phone"}, lost: []string{"phone"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			doc, backup := lostChoiceHead(t, tc.devices, tc.stale)
+			var s keys.State
+			for _, label := range tc.recorded {
+				if err := s.RecordLost(policydoc.AdminKey{Key: adminKeyLine(t, doc, label), Label: label}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var asked bytes.Buffer
+			p := Publisher{Admin: keys.Admin{In: bufio.NewReader(strings.NewReader(tc.answers)), Err: &asked}}
+			lost, err := p.chooseLost(doc, backup, &s)
+			var got []string
+			for _, k := range lost {
+				got = append(got, k.Label)
+			}
+			if !slices.Equal(got, tc.lost) {
+				t.Errorf("chooseLost took %v as lost, want %v", got, tc.lost)
+			}
+			if n := strings.Count(asked.String(), "Is the device of the admin key"); n != tc.asked {
+				t.Errorf("the owner was asked %d questions, in %q, want %d", n, asked.String(), tc.asked)
+			}
+			if !tc.refused {
+				if err != nil {
+					t.Errorf("chooseLost = %v, want no error", err)
+				}
+				return
+			}
+			if !errors.Is(err, errNoLostDevice) {
+				t.Fatalf("chooseLost = %v, want %v", err, errNoLostDevice)
+			}
+			for _, say := range []string{`"mac" all remain`, "nothing was pinned, published or removed", "tilism device add"} {
+				if !strings.Contains(err.Error(), say) {
+					t.Errorf("the refusal %q lacks %q", err, say)
+				}
+			}
+			if len(s.RecoveryLost) != 0 || s.RecoveryChosen {
+				t.Errorf("the state records %v as lost with the choice made: %v, want nothing recorded", s.RecoveryLost, s.RecoveryChosen)
+			}
+		})
+	}
+}
+
+func lostChoiceHead(t *testing.T, devices []string, stale bool) (policydoc.Doc, policydoc.AdminKey) {
+	t.Helper()
+	backup := policydoc.AdminKey{Key: newKeyLine(t), Label: "backup-1", Kind: "software"}
+	admins, reads := []policydoc.AdminKey{backup}, []policydoc.ReadKey{}
+	for _, label := range devices {
+		admins = append(admins, policydoc.AdminKey{Key: newKeyLine(t), Label: label, Kind: "software"})
+		reads = append(reads, policydoc.ReadKey{Key: keyLineOf(t), Device: label})
+	}
+	if stale {
+		reads = append(reads, policydoc.ReadKey{Key: keyLineOf(t), Device: backup.Label})
+	}
+	return policydoc.Doc{AdminKeys: policydoc.NewList(admins...), ReadKeys: policydoc.NewList(reads...)}, backup
 }
 
 func recoveredWithTheMacLeft(t *testing.T) (*recoveryWorld, string) {
