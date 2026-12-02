@@ -289,11 +289,20 @@ func (r Run) EndJoin(ctx context.Context, joined Joined, e Ending) (err error) {
 	return err
 }
 
-// Approval is what the approval's publish of a join did, which [Run.Approve] records. Published marks the record approved;
-// otherwise a set End is a refusal that no later run gets past, and with neither the record stays as it was.
+// Approval is what the approval's publish of a join did, which [Run.Approve] records. Published marks the record approved and
+// keeps CA in it; otherwise a set End is a refusal that no later run gets past, and with neither the record stays as it was.
 type Approval struct {
 	Published bool
+	CA        RoutineCA
 	Ending
+}
+
+// RoutineCA is what a join's published approval did to the routine CA: Named is that it made the server the routine CA,
+// and MovesFrom the CA that it replaced, "" for none. A record keeps it, so that a later run reports the publish and not
+// its own flags.
+type RoutineCA struct {
+	Named     bool   `json:"named"`
+	MovesFrom string `json:"moves_from"`
 }
 
 // Approve holds name's lock from 1 read of joined's record to the write of what publish did, so a cancel or another run that
@@ -317,7 +326,7 @@ func (r Run) Approve(ctx context.Context, joined Joined, publish func(context.Co
 	did, err := publish(ctx)
 	switch {
 	case did.Published:
-		rec.Approved = true
+		rec.Approved, rec.CA = true, did.CA
 		return errors.Join(err, r.Store.write(rec))
 	case did.End != "":
 		_, eerr := r.endWithService(ctx, rec, did.Ending)

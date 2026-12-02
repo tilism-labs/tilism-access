@@ -14,7 +14,6 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/enrol"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/enroltest"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 )
 
 func TestCAHostRefusesAWrongCommandLineBeforeTouchingAnyState(t *testing.T) {
@@ -76,32 +75,30 @@ func TestCAUninstallRefusesAWrongCommandLineBeforeTouchingAnyState(t *testing.T)
 	}
 }
 
-func TestCAHostSaysWhyTheServerRefusedAndExits1(t *testing.T) {
+func TestCAUninstallSaysWhyTheServerRefusedAndExits1(t *testing.T) {
 	tests := []struct {
 		name   string
 		status uint32
 		stderr string
 		want   string
 	}{
-		{"no TPM", 3, "", "--no-tpm"},
-		{"not Linux with systemd", 4, "", "upgrade web1"},
+		{"not Linux with systemd", 4, "", "a CA runs only on a server that has Linux with systemd"},
 		{"a user that is taken", 5, "", "Rename or remove that account on web1"},
-		{"a lost key", 6, "", "tilism ca uninstall web1 and then tilism ca host web1"},
-		{"no tlmaccess-ca on the server", 127, "", "upgrade web1"},
+		{"no tlmaccess-ca on the server", 127, "", "a CA runs only on a server that has Linux with systemd"},
 		{"a sudo that needs a password", 1, "sudo: a password is required\n", "a password is required"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			host := enroltest.NewServer(t, false)
 			owner := enroltest.NewOwner(t, host, "web1.test")
-			host.ScriptContaining("tlmaccess-ca --install", enroltest.Reply{Status: tc.status, Stderr: tc.stderr})
+			host.ScriptContaining("tlmaccess-ca --uninstall", enroltest.Reply{Status: tc.status, Stderr: tc.stderr})
 			session, err := enrol.OpenSession(enrol.ProbeConfig{Environ: os.Environ(), Config: owner.Config, Scratch: t.TempDir()}, "owner@web1.test", host.HostKey.PublicKey())
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer func() { _ = session.Close() }()
-			_, installErr := enrol.InstallCA(t.Context(), session, "web1", enrol.CASpec{Anchor: policydoc.Anchor{}})
-			table := Table{{Name: "refused", Sets: Owner, Handler: func(context.Context, *Call) error { return hostAddExit(installErr) }}}
+			removeErr := enrol.UninstallCA(t.Context(), session, "web1")
+			table := Table{{Name: "refused", Sets: Owner, Handler: func(context.Context, *Call) error { return hostAddExit(removeErr) }}}
 			var out, errOut bytes.Buffer
 			code := Dispatch(t.Context(), table, Env{Stdout: &out, Stderr: &errOut}, []string{"refused"})
 			if code != ExitFailed || !strings.Contains(errOut.String(), tc.want) {

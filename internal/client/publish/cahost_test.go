@@ -2,22 +2,16 @@ package publish
 
 import (
 	"bytes"
-	"encoding/json"
-	"encoding/pem"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/cacmd"
-	"github.com/tilism-labs/tilism-access/internal/cahost"
 	"github.com/tilism-labs/tilism-access/internal/client/enrol"
 	"github.com/tilism-labs/tilism-access/internal/client/hosts"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
@@ -25,21 +19,14 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/sshconfig"
 	"github.com/tilism-labs/tilism-access/internal/enroltest"
 	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
+	"github.com/tilism-labs/tilism-access/pkg/hostreport"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 )
 
-// caMarker is in the command that installs the CA and also in `tlmaccess-ca --installed`, which host remove sends, so a
-// script that answers the marker answers that check too.
-const caMarker = "tlmaccess-ca --install"
-
 func addedWorld(t *testing.T) *addWorld {
 	t.Helper()
-	return addedWorldWith(t)
-}
-
-func addedWorldWith(t *testing.T, opts ...worldOption) *addWorld {
-	t.Helper()
-	a := newAddWorld(t, opts...)
+	a := newAddWorld(t)
 	a.vouch(t)
 	if err := a.addNamed(t); err != nil {
 		t.Fatalf("host add: %v\n%s", err, a.out)
@@ -64,32 +51,23 @@ func waitingPairWorld(t *testing.T) *addWorld {
 	return a
 }
 
-func newCAKeys(t *testing.T, custody string) (ca, relay string, reply enroltest.Reply) {
-	t.Helper()
-	if custody == cacmd.CustodyTPM {
-		ca = lineOf(p256Signer(t).PublicKey())
-	} else {
-		_, ca = ed25519Signer(t)
+func (a *addWorld) reportCA(k hostreport.CAKeys, shift time.Duration) {
+	a.co.mu.Lock()
+	defer a.co.mu.Unlock()
+	if a.co.reports == nil {
+		a.co.reports = map[string]func(*hostreport.AppliedReport){}
 	}
-	_, relay = ed25519Signer(t)
-	var out bytes.Buffer
-	if err := json.NewEncoder(&out).Encode(cacmd.Keys{CA: ca, Relay: relay}); err != nil {
-		t.Fatal(err)
+	a.co.reports["web1"] = func(r *hostreport.AppliedReport) {
+		r.SetCAKeys(k)
+		at := uint64(int64(r.TS) + int64(shift/time.Second)) //nolint:gosec // G115: the fake's clock is far from 0
+		r.TS, r.TimeMark = at, at
 	}
-	return ca, relay, enroltest.Reply{Text: out.String()}
-}
-
-func (a *addWorld) caArgs(t *testing.T) HostCAArgs {
-	t.Helper()
-	return HostCAArgs{Server: "web1", Environ: os.Environ()}
 }
 
 func (a *addWorld) hostCA(t *testing.T, args HostCAArgs) error {
 	t.Helper()
 	return a.publisher().HostCA(t.Context(), args)
 }
-
-func (a *addWorld) installs() []enroltest.Conn { return a.commandsWith(caMarker) }
 
 func (a *addWorld) commandsWith(marker string) []enroltest.Conn {
 	var out []enroltest.Conn
@@ -101,18 +79,19 @@ func (a *addWorld) commandsWith(marker string) []enroltest.Conn {
 	return out
 }
 
-func TestCAHostReachesOnlyAnAddedServerWithAPinThatVouches(t *testing.T) {
+func TestCAHostRefusesBeforeItPublishes(t *testing.T) {
 	t.Parallel()
+	tpm := func(t *testing.T, a *addWorld) { a.reportCA(caKeysOf(t, hostreport.CustodyTPM), 0) }
 	tests := []struct {
 		name    string
 		world   func(t *testing.T) *addWorld
-		args    func(a *addWorld, h *HostCAArgs)
+		report  func(t *testing.T, a *addWorld)
+		args    func(h *HostCAArgs)
 		wantErr error
 		want    string
 		usage   bool
 	}{
-		{name: "a name that is no host name", usage: true, want: "is not a host name", world: addedWorld,
-			args: func(_ *addWorld, h *HostCAArgs) { h.Server = "Web 1" }},
+		{name: "a name that is no host name", usage: true, want: "is not a host name", world: addedWorld, args: func(h *HostCAArgs) { h.Server = "Web 1" }},
 		{name: "no terminal", wantErr: ErrNeedsTerminal, world: func(t *testing.T) *addWorld {
 			a := addedWorld(t)
 			a.admin.Terminal = false
@@ -157,16 +136,41 @@ func TestCAHostReachesOnlyAnAddedServerWithAPinThatVouches(t *testing.T) {
 			a.later(2 * DefaultLife)
 			return a
 		}},
+		{name: "a server that never reported", wantErr: enrol.ErrNoReport, world: addedWorld, report: func(_ *testing.T, a *addWorld) {
+			a.co.mu.Lock()
+			defer a.co.mu.Unlock()
+			a.co.reports = map[string]func(*hostreport.AppliedReport){"web1": nil}
+		}},
+		{name: "a report more than 10 minutes old", wantErr: ErrOldReport, want: "hasn't reported in the last 10 minutes", world: addedWorld,
+			report: func(t *testing.T, a *addWorld) { a.reportCA(caKeysOf(t, hostreport.CustodyTPM), -11*time.Minute) }},
+		{name: "a report more than 10 minutes ahead", wantErr: ErrOldReport, world: addedWorld,
+			report: func(t *testing.T, a *addWorld) { a.reportCA(caKeysOf(t, hostreport.CustodyTPM), 11*time.Minute) }},
+		{name: "a report with no routine CA key", wantErr: ErrCAKey, want: "It makes one on its next run", world: addedWorld,
+			report: func(_ *testing.T, a *addWorld) { a.reportCA(hostreport.CAKeys{}, 0) }},
+		{name: "a report whose key the removal mark holds", wantErr: ErrCARemoved, world: addedWorld, report: func(t *testing.T, a *addWorld) {
+			k := caKeysOf(t, hostreport.CustodyTPM)
+			a.reportCA(k, 0)
+			if err := markCARemoved(a.paths.Owner, "web1", k.RelayPub); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "a report whose key the head holds", wantErr: ErrCAKeyHeld, world: addedWorld,
+			report: func(t *testing.T, a *addWorld) { a.reportCA(heldCAKeys(t, a), 0) }},
+		{name: "a key in a file and no --no-tpm", wantErr: ErrCACustody, want: "Run it again with --no-tpm", world: addedWorld,
+			report: func(t *testing.T, a *addWorld) { a.reportCA(caKeysOf(t, hostreport.CustodyFile), 0) }},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			a := tc.world(t)
-			_, _, reply := newCAKeys(t, cacmd.CustodyTPM)
-			a.host.ScriptContaining(caMarker, reply)
-			args := a.caArgs(t)
+			report := tc.report
+			if report == nil {
+				report = tpm
+			}
+			report(t, a)
+			args := HostCAArgs{Server: "web1"}
 			if tc.args != nil {
-				tc.args(a, &args)
+				tc.args(&args)
 			}
 			seen, policies := len(a.host.Seen()), len(a.co.requests)
 			err := a.hostCA(t, args)
@@ -178,275 +182,103 @@ func TestCAHostReachesOnlyAnAddedServerWithAPinThatVouches(t *testing.T) {
 				t.Fatalf("HostCA = %v, want usage: %v, %v and text %q", err, tc.usage, tc.wantErr, tc.want)
 			}
 			if got := len(a.host.Seen()) - seen; got != 0 || len(a.co.requests) != policies {
-				t.Errorf("the host was connected to %d more times and the coordinator took %d policies, want none: nothing runs as root for a refusal", got, len(a.co.requests)-policies)
+				t.Errorf("the host was connected to %d more times and the coordinator took %d policies, want none", got, len(a.co.requests)-policies)
 			}
 		})
 	}
 }
 
-// TestCAHostRunsNoSSHUnderTheOwnerLock has the host try the owner lock on each command, which only a run that holds it would
-// meet busy, and checks that the host was asked to install, so that a run that never reached it cannot pass.
-func TestCAHostRunsNoSSHUnderTheOwnerLock(t *testing.T) {
+func TestCAHostPublishesTheReportedKeysInOneApprovalWithNoSSH(t *testing.T) {
 	t.Parallel()
-	a := addedWorld(t)
-	_, _, reply := newCAKeys(t, cacmd.CustodyTPM)
-	a.host.ScriptContaining(caMarker, reply)
-	var mu sync.Mutex
-	var busy []string
-	a.host.OnCommand(func(command string) {
-		err := a.admin.LockedState(func(localstate.Paths, *keys.State) error { return nil })
-		mu.Lock()
-		defer mu.Unlock()
-		if err != nil {
-			busy = append(busy, fmt.Sprintf("%q met %v", command, err))
-		}
-	})
-	if err := a.hostCA(t, a.caArgs(t)); err != nil {
-		t.Fatalf("HostCA: %v\n%s", err, a.out)
-	}
-	if mu.Lock(); len(a.installs()) != 1 || len(busy) != 0 {
-		t.Errorf("the host was asked to install the CA %d times, and the owner lock was held when it was asked: %q", len(a.installs()), busy)
-	}
-	mu.Unlock()
-}
-
-func TestCAHostPublishesTheKeysThisRunInstalled(t *testing.T) {
-	t.Parallel()
-	a := addedWorld(t)
-	ca, relay, reply := newCAKeys(t, cacmd.CustodyTPM)
-	a.host.ScriptContaining(caMarker, reply)
-	seen, asked := len(a.host.Seen()), len(a.asked(t))
-	if err := a.hostCA(t, a.caArgs(t)); err != nil {
-		t.Fatalf("HostCA: %v\n%s", err, a.out)
-	}
-	if got := len(a.host.Seen()) - seen; got != 1 || len(a.installs()) != 1 {
-		t.Errorf("the host saw %d connections, %d of them to install the CA, want 1 of each", got, len(a.installs()))
-	}
-	asks := a.asked(t)
-	if got := len(asks) - asked; got != 2 || !slices.Contains(asks, "sign-host-certs") || strings.Contains(a.out.String(), "Sign and publish this?") {
-		t.Errorf("the helper was asked %d times and the terminal asked = %v, want its 2 signing calls and no question at the terminal", got, strings.Contains(a.out.String(), "Sign and publish this?"))
-	}
-	doc := a.headDoc(t)
-	if doc.RoutineCA != ca || doc.CAHost.Name != "web1" || doc.CAHost.RelayKey != relay {
-		t.Errorf("the head names the CA %q at %q with the relay key %q, want %q at web1 with %q", doc.RoutineCA, doc.CAHost.Name, doc.CAHost.RelayKey, ca, relay)
-	}
-	for _, s := range []string{"Signing this makes web1 your routine CA (key SHA256:", "web1 is now your routine CA."} {
-		if !strings.Contains(a.out.String(), s) {
-			t.Errorf("the output lacks %q:\n%s", s, a.out)
-		}
-	}
-}
-
-func TestTheCASpecIsTheVerifiedHeadsAndOneCahostReads(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
+	for _, tc := range []struct {
 		name    string
-		noTPM   bool
 		custody string
-		caPin   bool
-	}{
-		{"the TPM by default", false, cacmd.CustodyTPM, false},
-		{"a file with --no-tpm", true, cacmd.CustodyFile, false},
-		{"a ca-sha256 pin, with the head's root", false, cacmd.CustodyTPM, true},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			var opts []worldOption
-			wantRoot := ""
-			if tc.caPin {
-				opt, root := caCoordinator(t)
-				opts, wantRoot = []worldOption{opt}, string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: root.Raw}))
-			}
-			a := addedWorldWith(t, opts...)
-			_, _, reply := newCAKeys(t, tc.custody)
-			a.host.ScriptContaining(caMarker, reply)
-			want, err := a.publisher().CASetup(t.Context(), "web1")
-			if err != nil {
-				t.Fatalf("CASetup: %v", err)
-			}
-			args := a.caArgs(t)
-			args.NoTPM = tc.noTPM
-			if err := a.hostCA(t, args); err != nil {
-				t.Fatalf("HostCA: %v\n%s", err, a.out)
-			}
-			spec := readSpec(t, a.installs()[0])
-			if spec.Custody != tc.custody {
-				t.Errorf("the custody is %q, want %q", spec.Custody, tc.custody)
-			}
-			if spec.Tenant != tenant || spec.CoordinatorURL != a.co.service.URL() || spec.CoordinatorPin != a.co.service.Pin().String() || spec.CoordinatorRoot != wantRoot {
-				t.Errorf("the spec names the tenant %q at %q pinned %q with the root %q, want this device's, %q at %q and the root %q", spec.Tenant, spec.CoordinatorURL, spec.CoordinatorPin, spec.CoordinatorRoot, tenant, a.co.service.URL(), wantRoot)
-			}
-			if !reflect.DeepEqual(spec.Anchor, want.Anchor) {
-				t.Errorf("the anchor is %+v, want the head's, %+v", spec.Anchor, want.Anchor)
-			}
-		})
-	}
-	t.Run("a run again after the policy names the CA", func(t *testing.T) {
-		t.Parallel()
-		a := addedWorld(t)
-		_, _, reply := newCAKeys(t, cacmd.CustodyTPM)
-		a.host.ScriptContaining(caMarker, reply)
-		if err := a.hostCA(t, a.caArgs(t)); err != nil {
-			t.Fatalf("the first HostCA: %v\n%s", err, a.out)
-		}
-		a.admin.In = strings.NewReader("y\n")
-		a.out.Reset()
-		if err := a.hostCA(t, a.caArgs(t)); err != nil || !strings.Contains(a.out.String(), "web1 is already your routine CA.") {
-			t.Fatalf("the second HostCA = %v, want nil and a line that says that web1 is already the CA:\n%s", err, a.out)
-		}
-		first, second := readSpec(t, a.installs()[0]), readSpec(t, a.installs()[1])
-		if second.Anchor.Version != first.Anchor.Version+1 || second.Anchor.Hash == first.Anchor.Hash {
-			t.Errorf("the second run sent the anchor of version %d, want the head that it followed then, version %d", second.Anchor.Version, first.Anchor.Version+1)
-		}
-	})
-}
-
-func readSpec(t *testing.T, conn enroltest.Conn) cahost.Spec {
-	t.Helper()
-	spec, err := cahost.ReadSpec(bytes.NewReader(conn.Stdin))
-	if err != nil {
-		t.Fatalf("cahost refuses the spec that the host was sent: %v\n%s", err, conn.Stdin)
-	}
-	cfg := cacmd.Config{CoordinatorURL: spec.CoordinatorURL, CoordinatorPin: spec.CoordinatorPin, CoordinatorRoot: spec.CoordinatorRoot,
-		Tenant: spec.Tenant, KeyCustody: spec.Custody, CAKeyFile: "/ca.key", RelayKeyFile: "/relay.key", StateDir: "/state"}
-	if err := cfg.Validate(); err != nil {
-		t.Errorf("cacmd refuses the config that the spec makes: %v", err)
-	}
-	if err := policydoc.CheckAnchor(spec.Anchor); err != nil {
-		t.Errorf("the anchor of the spec is refused: %v", err)
-	}
-	return spec
-}
-
-func TestCAHostAfterTheInstallSaysSoAndARerunFinishesIt(t *testing.T) {
-	t.Parallel()
-	// The lead says "may run" for every row, because a sudo that needs a password fails after the install began and ran nothing.
-	const lead = "web1 may run the routine CA, and your policy doesn't name it yet"
-	tests := []struct {
-		name    string
-		first   *enroltest.Reply
 		noTPM   bool
-		prepare func(t *testing.T, a *addWorld) (repair func())
-		wantErr error
-		want    string
-		look    bool
-		refused bool
 	}{
-		{name: "a policy.yaml with a role that is not published", wantErr: ErrCAMoveDiffers, prepare: func(t *testing.T, a *addWorld) func() {
-			good := a.policyBytes(t)
-			a.writePolicy(t, string(good)+"roles:\n  deploy: {account: deploy}\n")
-			return func() { a.writePolicy(t, string(good)) }
-		}},
-		{name: "a move that was signed and could not be sent", want: "The signed move is kept, and tilism publish sends it", prepare: func(t *testing.T, a *addWorld) func() {
-			a.co.downPublish.Store(true)
-			return func() {
-				a.co.downPublish.Store(false)
-				if err := a.publish(t); err != nil {
-					t.Fatalf("tilism publish did not send the kept move: %v", err)
-				}
-			}
-		}},
-		{name: "a confirm that is declined", want: "not confirmed", prepare: func(t *testing.T, a *addWorld) func() {
-			a.helper.withoutBatches(t)
-			a.admin.In = strings.NewReader("n\n")
-			return func() {}
-		}},
-		{name: "a lock that is busy when the host answers", look: true, want: "tilism ca host web1", prepare: func(t *testing.T, a *addWorld) func() {
-			var mu sync.Mutex
-			var held *localstate.ModeLock
-			a.host.OnCommand(func(command string) {
-				mu.Lock()
-				defer mu.Unlock()
-				if !strings.Contains(command, caMarker) || held != nil {
-					return
-				}
-				var err error
-				if held, err = localstate.LockMode(a.paths); err != nil {
-					t.Error(err)
-				}
-			})
-			return func() {
-				mu.Lock()
-				defer mu.Unlock()
-				if err := held.Release(); err != nil {
-					t.Error(err)
-				}
-			}
-		}},
-		{name: "an answer that is lost", wantErr: enrol.ErrCAAnswer, first: &enroltest.Reply{}},
-		{name: "an answer that is lost, under --no-tpm", noTPM: true, wantErr: enrol.ErrCAAnswer, want: "Run tilism ca host web1 --no-tpm again", first: &enroltest.Reply{}},
-		{name: "a sudo that needs a password", want: "a password is required", first: &enroltest.Reply{Status: 1, Stderr: "sudo: a password is required\n"}},
-		{name: "a server that lost a key, which says so before it writes", wantErr: enrol.ErrCAKeyLost, want: "tilism ca uninstall web1 and then tilism ca host web1", refused: true,
-			first: &enroltest.Reply{Status: 6, Stderr: "config in place\n"}},
-	}
-	for _, tc := range tests {
+		{"a TPM key", hostreport.CustodyTPM, false},
+		{"a file key with --no-tpm", hostreport.CustodyFile, true},
+		{"a TPM key with --no-tpm", hostreport.CustodyTPM, true},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			a := addedWorld(t)
-			custody := cacmd.CustodyTPM
-			if tc.noTPM {
-				custody = cacmd.CustodyFile
-			}
-			ca, _, reply := newCAKeys(t, custody)
-			if tc.first != nil {
-				a.host.ScriptContaining(caMarker, *tc.first, reply)
-			} else {
-				a.host.ScriptContaining(caMarker, reply)
-			}
-			repair := func() {}
-			if tc.prepare != nil {
-				repair = tc.prepare(t, a)
-			}
-			policies := len(a.co.requests)
-			args := a.caArgs(t)
-			args.NoTPM = tc.noTPM
-			err := a.hostCA(t, args)
-			var look *LookError
-			switch {
-			case err == nil:
-				t.Fatal("HostCA succeeded")
-			case tc.wantErr != nil && !errors.Is(err, tc.wantErr), !strings.Contains(err.Error(), tc.want), tc.look != errors.As(err, &look):
-				t.Fatalf("HostCA = %v, want %v, text %q and look %v", err, tc.wantErr, tc.want, tc.look)
-			case errors.Is(err, localstate.ErrBusy), strings.Contains(err.Error(), lead) == tc.refused:
-				t.Fatalf("HostCA = %v, want no busy lock, and a text that holds %q: %v", err, lead, !tc.refused)
-			}
-			if len(a.co.requests) != policies {
-				t.Errorf("the coordinator took %d policies of a run that failed", len(a.co.requests)-policies)
-			}
-			repair()
-			a.admin.In = strings.NewReader("y\n")
+			k := caKeysOf(t, tc.custody)
+			a.reportCA(k, 0)
+			approvals := t.TempDir()
+			a.helper.set(t, signertest.StateEnv, approvals)
+			seen, policies := len(a.host.Seen()), len(a.co.requests)
+			args := HostCAArgs{Server: "web1", NoTPM: tc.noTPM}
 			if err := a.hostCA(t, args); err != nil {
-				t.Fatalf("the run again: %v\n%s", err, a.out)
+				t.Fatalf("HostCA: %v\n%s", err, a.out)
 			}
-			if doc := a.headDoc(t); doc.RoutineCA != ca || doc.CAHost.Name != "web1" {
-				t.Errorf("the head names the CA %q at %q after the run again, want the keys of the host's answer, %q at web1", doc.RoutineCA, doc.CAHost.Name, ca)
+			if got, err := signertest.Approvals(approvals); err != nil || !slices.Equal(got, []string{"sign-host-certs"}) || len(a.co.requests)-policies != 1 {
+				t.Errorf("the owner was asked %v (%v) and %d policies went out, want 1 approval of sign-host-certs and 1 policy", got, err, len(a.co.requests)-policies)
+			}
+			if got := len(a.host.Seen()) - seen; got != 0 {
+				t.Errorf("the host was connected to %d times, want none", got)
+			}
+			doc := a.headDoc(t)
+			if got := holdsMove(doc.RoutineCA, doc.RoutineCAOperator, doc.CAHost, CAMove{CA: k.Pub, Relay: k.RelayPub, Name: "web1"}); got != "" {
+				t.Errorf("%s, of web1's report", got)
+			}
+			for _, s := range []string{"Signing this makes web1 your routine CA (key " + ssh.FingerprintSHA256(k.Pub) + ")", "web1 is now your routine CA"} {
+				if !strings.Contains(a.out.String(), s) {
+					t.Errorf("the output lacks %q:\n%s", s, a.out)
+				}
+			}
+			a.admin.In = strings.NewReader("y\n")
+			if err := a.hostCA(t, args); err != nil || !strings.Contains(a.out.String(), "web1 is already your routine CA.") || len(a.co.requests)-policies != 1 {
+				t.Errorf("the run again = %v with %d policies, want nil, none more, and a line that says that web1 is already the CA:\n%s", err, len(a.co.requests)-policies-1, a.out)
 			}
 		})
 	}
 }
 
-func TestCAHostTellsWhatMovingTheCADoesToTheServerThatHasIt(t *testing.T) {
+func TestCAHostHoldsTheReportToTheHeadThatItsPublishFollows(t *testing.T) {
 	t.Parallel()
-	const line = "Your routine CA is on ca1 now."
-	for _, held := range []bool{true, false} {
-		t.Run(fmt.Sprintf("another machine is the CA: %v", held), func(t *testing.T) {
+	a := addedWorld(t)
+	k := caKeysOf(t, hostreport.CustodyTPM)
+	a.reportCA(k, 0)
+	move, err := a.publisher().reportedCA(t.Context(), HostCAArgs{Server: "web1"})
+	if err != nil {
+		t.Fatalf("the checks of ca host: %v", err)
+	}
+	other := caMove(t)
+	other.CA = k.Pub
+	if err := a.moveCA(t, other); err != nil {
+		t.Fatalf("the other device's move: %v", err)
+	}
+	policies := len(a.co.requests)
+	a.admin.In = strings.NewReader("y\n")
+	if err := a.publisher().PublishCAMove(t.Context(), move); !errors.Is(err, ErrCAKeyHeld) || len(a.co.requests) != policies {
+		t.Errorf("the publish = %v with %d policies, want %v and none", err, len(a.co.requests)-policies, ErrCAKeyHeld)
+	}
+}
+
+func TestTheWordsBeforeTheApprovalNameTheCAThatAMoveReplaces(t *testing.T) {
+	t.Parallel()
+	const other, hosted = "Your routine CA is on ca1 now. Once this publish is out ca1 signs nothing, and tilism ca uninstall ca1 removes its key.", "Your routine CA is tilism's hosted CA now."
+	ca, relay := keyLineOf(t), keyLineOf(t)
+	for _, tc := range []struct {
+		name string
+		head policydoc.Doc
+		want string
+	}{
+		{name: "no CA", head: policydoc.Doc{}},
+		{name: "the owner's CA on ca1", head: policydoc.Doc{RoutineCA: ca, RoutineCAOperator: names.OperatorCustomer, CAHost: policydoc.CAHost{Name: "ca1", RelayKey: relay}}, want: other},
+		{name: "the owner's CA on web1", head: policydoc.Doc{RoutineCA: ca, RoutineCAOperator: names.OperatorCustomer, CAHost: policydoc.CAHost{Name: "web1", RelayKey: relay}}},
+		{name: "the owner's CA with no host", head: policydoc.Doc{RoutineCA: ca, RoutineCAOperator: names.OperatorCustomer}},
+		{name: "tilism's hosted CA", head: policydoc.Doc{RoutineCA: ca}, want: hosted},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			a := addedWorld(t)
-			_, _, reply := newCAKeys(t, cacmd.CustodyTPM)
-			a.host.ScriptContaining(caMarker, reply)
-			if held {
-				if err := a.moveCA(t, caMove(t)); err != nil {
-					t.Fatalf("the first move: %v", err)
-				}
-				a.admin.In = strings.NewReader("y\n")
-				a.out.Reset()
-			}
-			if err := a.hostCA(t, a.caArgs(t)); err != nil {
-				t.Fatalf("HostCA: %v\n%s", err, a.out)
-			}
-			if got := strings.Contains(a.out.String(), line) && strings.Contains(a.out.String(), "tilism ca uninstall ca1"); got != held {
-				t.Errorf("the output says that ca1 is the CA now and how to remove it: %v, want %v:\n%s", got, held, a.out)
+			var out bytes.Buffer
+			p := Publisher{Admin: keys.Admin{Out: &out}}
+			k := caKeysOf(t, hostreport.CustodyTPM)
+			p.sayCAChoice(tc.head, CAMove{CA: k.Pub, Relay: k.RelayPub, Name: "web1"})
+			lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+			if moved := lines[len(lines)-1]; (tc.want == "") != (len(lines) == 1) || (tc.want != "" && !strings.HasPrefix(moved, tc.want)) {
+				t.Errorf("the words are %q, want the line %q after the first", out.String(), tc.want)
 			}
 		})
 	}
@@ -475,6 +307,82 @@ func caNamedWorld(t *testing.T) *addWorld {
 	a.admin.In = strings.NewReader("y\n")
 	a.out.Reset()
 	return a
+}
+
+func TestCAUninstallMarksTheKeysThatItRemovesBeforeItsSSH(t *testing.T) {
+	t.Parallel()
+	a := caNamedWorld(t)
+	head := a.headDoc(t)
+	old := caKeysOf(t, hostreport.CustodyTPM)
+	a.reportCA(old, 0)
+	a.host.ScriptContaining(uninstallMarker, enroltest.Reply{Status: 1, Stderr: "sudo: a password is required\n"})
+	if err := a.uninstallCA(t, a.uninstallArgs(t, true)); err == nil {
+		t.Fatal("a removal that the host failed succeeded")
+	}
+	marked, err := caRemoved(a.paths.Owner, "web1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lines []string
+	for _, k := range marked {
+		lines = append(lines, keyLine(k))
+	}
+	for _, want := range []string{head.RoutineCA, head.CAHost.RelayKey, keyLine(old.Pub), keyLine(old.RelayPub)} {
+		if !slices.Contains(lines, want) {
+			t.Errorf("the mark holds %q, want %q among them", lines, want)
+		}
+	}
+	policies := len(a.co.requests)
+	if err := a.hostCA(t, HostCAArgs{Server: "web1"}); !errors.Is(err, ErrCARemoved) || len(a.co.requests) != policies {
+		t.Fatalf("ca host over the removed pair = %v with %d policies, want %v and none", err, len(a.co.requests)-policies, ErrCARemoved)
+	}
+	fresh := caKeysOf(t, hostreport.CustodyTPM)
+	a.reportCA(fresh, 0)
+	if err := a.hostCA(t, HostCAArgs{Server: "web1"}); err != nil {
+		t.Fatalf("ca host over the new pair: %v\n%s", err, a.out)
+	}
+	if doc := a.headDoc(t); doc.RoutineCA != keyLine(fresh.Pub) {
+		t.Errorf("the head names the CA %q, want the new pair's", doc.RoutineCA)
+	}
+}
+
+func TestCAUninstallWithNoReportMarksTheHeadsKeysAndSaysWhatThatLeavesOpen(t *testing.T) {
+	t.Parallel()
+	a := caNamedWorld(t)
+	head := a.headDoc(t)
+	a.co.mu.Lock()
+	a.co.reports = map[string]func(*hostreport.AppliedReport){"web1": nil}
+	a.co.mu.Unlock()
+	a.host.ScriptContaining(uninstallMarker, enroltest.Reply{})
+	if err := a.uninstallCA(t, a.uninstallArgs(t, true)); err != nil {
+		t.Fatalf("UninstallCA: %v\n%s", err, a.out)
+	}
+	if !strings.Contains(a.out.String(), "Couldn't read web1's latest report, so for the next 10 minutes tilism ca host web1 may not tell its removed key from its new one.") {
+		t.Errorf("the run said\n%s\nwant the line on the report that it couldn't read", a.out)
+	}
+	marked, err := caRemoved(a.paths.Owner, "web1")
+	if err != nil || len(marked) != 2 || keyLine(marked[0]) == keyLine(marked[1]) ||
+		!slices.ContainsFunc(marked, func(k ssh.PublicKey) bool { return keyLine(k) == head.RoutineCA }) {
+		t.Errorf("the mark holds %d keys (%v), want the head's CA key and relay key", len(marked), err)
+	}
+}
+
+func TestARemovalMarkRefusesAFileThatIsNotItsKeysName(t *testing.T) {
+	t.Parallel()
+	owner := t.TempDir()
+	ca, relay := caKeysOf(t, hostreport.CustodyTPM).Pub, caKeysOf(t, hostreport.CustodyTPM).RelayPub
+	if err := markCARemoved(owner, "web1", ca, relay); err != nil {
+		t.Fatal(err)
+	}
+	if marked, err := caRemoved(owner, "web1"); err != nil || len(marked) != 2 {
+		t.Fatalf("a mark of 2 keys reads as %d keys (%v), want 2", len(marked), err)
+	}
+	if err := localstate.WriteFile(filepath.Join(caRemovedPath(owner, "web1"), caRemovedName(ca)), []byte(keyLine(relay)+"\n")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := caRemoved(owner, "web1"); err == nil {
+		t.Error("a mark whose file holds another key than its name reads, want a refusal")
+	}
 }
 
 func TestCAUninstallReachesOnlyAnAddedServer(t *testing.T) {
@@ -713,7 +621,7 @@ func TestCAUninstallWritesNoSharedSSHFileAndRemovesItsPrivateDirectory(t *testin
 	}
 }
 
-func TestCAUninstallNeedsNoLockNoVouchingPinAndWritesNothing(t *testing.T) {
+func TestCAUninstallNeedsNoLockNoVouchingPinAndWritesOnlyItsMark(t *testing.T) {
 	t.Parallel()
 	a := newAddWorld(t)
 	a.admin.In = strings.NewReader("y\ny\n")
@@ -738,5 +646,8 @@ func TestCAUninstallNeedsNoLockNoVouchingPinAndWritesNothing(t *testing.T) {
 	}
 	if !bytes.Equal(a.hostsBytes(t), hostsBefore) || !bytes.Equal(a.policyBytes(t), policyBefore) || len(a.co.requests) != requests || len(a.uninstalls()) != 1 {
 		t.Errorf("the run changed hosts.json or policy.yaml, or published (%d requests, was %d), or asked the host %d times, want none and 1", len(a.co.requests), requests, len(a.uninstalls()))
+	}
+	if marked, err := caRemoved(a.paths.Owner, "web1"); err != nil || len(marked) != 0 {
+		t.Errorf("the mark holds %d keys (%v), want none", len(marked), err)
 	}
 }

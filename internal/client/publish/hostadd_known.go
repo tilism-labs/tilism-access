@@ -37,6 +37,14 @@ func (ad *addition) known(ctx context.Context, f followed) error {
 		return fmt.Errorf("%w: host %s. To enrol it under the new URL, run tilism host remove %s and then %s --service URL, and to go on with this run, leave --service off",
 			ErrServiceOfKnownHost, canon.Quote([]byte(name)), canon.ShellWord(name), ad.addAgain())
 	}
+	// The head already names the host as its CA, so --ca asks for nothing more. A CA key that the server offers now is never
+	// taken here, because only ca host holds a new one to its report's age and the removal mark.
+	if ad.a.CA && f.head.Doc().CAHost.Name == name {
+		ad.a.CA = false
+	}
+	if ad.a.CA {
+		return fmt.Errorf("%w: host %s. Run tilism ca host %s to make it your routine CA, and leave --ca off host add", ErrCAOfKnownHost, canon.Quote([]byte(name)), canon.ShellWord(name))
+	}
 	record, held := f.store[name]
 	if !held {
 		return ad.pinKnown(ctx, f)

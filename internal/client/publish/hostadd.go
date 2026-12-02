@@ -43,6 +43,10 @@ var ErrNotBuiltYet = errors.New("publish: host add does not replace the key of a
 // host that is being enrolled, so a run on a known host cannot send the flag.
 var ErrServiceOfKnownHost = errors.New("publish: the host is enrolled already, so --service changes nothing")
 
+// ErrCAOfKnownHost is a --ca on a host that the head already names, which host add no longer enrols: its keys come from
+// its latest report.
+var ErrCAOfKnownHost = errors.New("publish: the host is enrolled already, so host add does not make it the routine CA")
+
 // ErrHostDropped is a run that took the key of a host with no login, because the stored head named the host, and then followed
 // a head that no longer does. Enrolling it again takes the owner's own ssh login, which a host that applied its grants refuses,
 // and a rerun of host add cannot take that login for it.
@@ -66,6 +70,7 @@ type HostAdd struct {
 	Name, Target, Fingerprint, Release, Service string
 	Keys                                        []ssh.PublicKey
 	ProbeConfig                                 enrol.ProbeConfig
+	CAChoice
 }
 
 // Command is the command line that runs this host add again, with every flag the run was given and no other. It quotes each
@@ -77,7 +82,7 @@ func (a HostAdd) Command() string {
 			words = append(words, "--"+flag.name, canon.ShellWord(flag.value))
 		}
 	}
-	return strings.Join(words, " ")
+	return strings.Join(append(words, a.words()...), " ")
 }
 
 // checkHostName holds a policy host name to the grammar of one, a [UsageError] otherwise. It is the 1 owner of that rule,
@@ -91,6 +96,9 @@ func checkHostName(name string) error {
 
 func (a HostAdd) check() error {
 	if err := checkHostName(a.Name); err != nil {
+		return err
+	}
+	if err := a.Check(); err != nil {
 		return err
 	}
 	err := hosts.CheckFingerprint(a.Fingerprint)
@@ -107,9 +115,9 @@ func (a HostAdd) check() error {
 	return nil
 }
 
-// AddHost is `tilism host add NAME`: it pins the server, installs and enrols it, publishes the policy that names it in 1 approval, and waits up to 90 seconds
-// for a report that verifies under the host's key document. A server that the head policy already names is never installed or enrolled again, unless its add
-// did not finish. No ssh runs under the owner lock.
+// AddHost is `tilism host add NAME`: it pins the server, installs and enrols it, publishes the policy that names it in 1
+// approval, and waits up to 90 seconds for a report that verifies under the host's key document. A server that the head policy
+// already names is never installed or enrolled again, unless its add did not finish. No ssh runs under the owner lock.
 func (p Publisher) AddHost(ctx context.Context, a HostAdd) error {
 	if err := checkLife(p.Life); err != nil {
 		return err
@@ -214,6 +222,10 @@ type addition struct {
 
 	join           *HostJoin
 	breakGlassKeys bool
+
+	headDoc   policydoc.Doc
+	ca        *CAMove
+	rootLogin string
 }
 
 func (ad *addition) readState() error {
@@ -422,7 +434,11 @@ func (ad *addition) anchorFor(ctx context.Context, f followed) error {
 	if err != nil {
 		return err
 	}
+	if ad.a.CA && !pinned.Vouches() {
+		return fmt.Errorf("%w, so nothing was installed or enrolled. %s", ErrCAPinUnconfirmed, ad.unconfirmed())
+	}
 	ad.pinnedBy(pinned)
+	ad.headDoc = f.head.Doc()
 	if old, held := f.store[ad.a.Name]; held && !old.PinsKey(ad.seen.Key) {
 		oldKey, err := names.KeyLine(old.Key)
 		if err != nil {
@@ -464,6 +480,9 @@ func (ad *addition) enrolAndPublish(ctx context.Context, r reach) (Enrolled, err
 			return Enrolled{}, err
 		}
 	}
+	if err := ad.chooseCA(enrolled); err != nil {
+		return Enrolled{}, err
+	}
 	ad.installUser = enrolled.InstallUser
 	say(ad.p.Admin.Out, "Enrolled %s, which reports under %s.\n", ad.a.Name, ssh.FingerprintSHA256(enrolled.ReportPub))
 	var delegateLine string
@@ -477,6 +496,10 @@ func (ad *addition) enrolAndPublish(ctx context.Context, r reach) (Enrolled, err
 	e := Enrolment{
 		Name: ad.a.Name, Head: ad.head, Version: ad.version, ReplacesKey: ad.a.Fingerprint != "" || ad.join != nil,
 		Record: hosts.Host{Key: keyLine(ad.seen.Key), ReportKey: keyLine(enrolled.ReportPub), Pin: ad.pinned, EnrolledAt: ad.p.Admin.Now().Unix(), DelegateKey: delegateLine},
+		CA:     ad.ca,
+	}
+	if ad.ca != nil {
+		ad.p.sayCAChoice(ad.headDoc, *ad.ca)
 	}
 	var out Enrolled
 	pub := ad.p
@@ -494,7 +517,45 @@ func (ad *addition) enrolAndPublish(ctx context.Context, r reach) (Enrolled, err
 	}
 	say(ad.p.Admin.Out, "Published version %d, which names %s.\n", out.Head.Version, ad.a.Name)
 	ad.sayDelegation()
+	ad.sayRootLogin()
+	if ad.ca != nil {
+		say(ad.p.Admin.Out, "%s starts your routine CA once it applies this policy.\n", ad.a.Name)
+	}
 	return out, nil
+}
+
+// chooseCA holds the routine CA keys of e, the enrol answer, to the owner's --ca and --no-tpm, and keeps the CA that the
+// publish names in ad.ca. The host is enrolled and nothing is published when it refuses, so the refusal says so.
+func (ad *addition) chooseCA(e hostanchor.Enrolled) error {
+	if !ad.a.CA {
+		return nil
+	}
+	name := ad.a.Name
+	ca, err := caOf(ad.headDoc, name, e.CA, ad.a.CAChoice)
+	if err != nil {
+		return fmt.Errorf("host %s is enrolled and not published: %w", name, err)
+	}
+	ad.ca = &ca
+	return nil
+}
+
+// withRootLogin adds the owner's root login on the server to data, the grant that `tilism host setup-root` adds. It rides in
+// every publish that adds a server because the grant needs the head's threshold, which every enrolling publish already needs, so
+// it never raises what the publish needs.
+func (ad *addition) withRootLogin(data []byte) ([]byte, error) {
+	next, account, err := addRootLogin(data, ad.a.Name)
+	if err != nil {
+		return nil, err
+	}
+	ad.rootLogin = account
+	return next, nil
+}
+
+// sayRootLogin is the 1 line about the owner's root login, which a run says only after its publish is out. The approval
+// signs no login certificate, so the owner's first login is the session that `tilism login` signs.
+func (ad *addition) sayRootLogin() {
+	say(ad.p.Admin.Out, "You log in as %s on %s, which reaches root there, once it applies this policy. Adding a server is 1 approval, and the login is the session's: tilism login signs your first login to %s.\n",
+		ad.rootLogin, ad.a.Name, ad.a.Name)
 }
 
 // ErrRootBlocked is an enrol answer whose host's sshd lets neither root nor [names.TilismRootAccount] log in with a key, so
@@ -556,12 +617,16 @@ func delegateKey(name string, e hostanchor.Enrolled) (ssh.PublicKey, string) {
 }
 
 // editPolicy is the edit of policy.yaml that [Publisher.withPolicyEdit] restores when nothing was published: the server's
-// entry with its root account and, for a host with a delegate key, its delegation, in 1 edit so that no restore leaves a
-// part of it. A host with a root account is held to [addition.breakGlassAccount] before anything is written.
+// entry with its root account, the owner's root login on it and, for a host with a delegate key, its delegation, in 1 edit so
+// that no restore leaves a part of it. A host with a root account is held to [addition.breakGlassAccount] before anything is
+// written.
 func (ad *addition) editPolicy(old []byte) ([]byte, error) {
 	next, err := ad.addHostEntry(old)
 	if err == nil && ad.rootAccount != "" {
 		next, err = ad.withRootAccount(next)
+	}
+	if err == nil {
+		next, err = ad.withRootLogin(next)
 	}
 	if err != nil || ad.delegatePub == nil {
 		return next, err

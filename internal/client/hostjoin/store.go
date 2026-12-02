@@ -103,10 +103,12 @@ type Record struct {
 	Confirmed  bool  `json:"confirmed"`
 	// Approved is set by [Run.Approve] once the approval has published the server. Nothing past the approval is undone, so a
 	// cancel leaves such a record.
-	Approved bool   `json:"approved"`
-	End      End    `json:"end"`
-	Reason   string `json:"reason"`
-	Detail   string `json:"detail"`
+	Approved bool `json:"approved"`
+	// CA is what the approval's publish did to the routine CA, the zero value before the approval.
+	CA     RoutineCA `json:"routine_ca"`
+	End    End       `json:"end"`
+	Reason string    `json:"reason"`
+	Detail string    `json:"detail"`
 }
 
 // Ending is an end with the reason and the detail that its document carries, both "" for an end that has neither.

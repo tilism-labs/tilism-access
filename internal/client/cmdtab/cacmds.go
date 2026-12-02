@@ -9,18 +9,15 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/publish"
 )
 
-// caHostHandler is `tilism ca host SERVER`, an adapter over [publish.Publisher.HostCA] that gives its usage errors and looks
-// the codes that host add gives them ([hostAddExit]). Every other error is exit 1, including the 4 that tlmaccess-ca tells
-// apart by its exit status, whose numbers (3 to 6) are never tilism's.
+// caHostHandler is `tilism ca host SERVER [--no-tpm]`, an adapter over [publish.Publisher.HostCA] that gives its usage errors
+// the code that host add gives them ([hostAddExit]). It is a publish that logs in to nothing, so it reads nothing of this
+// machine's platform.
 func caHostHandler(ctx context.Context, c *Call) error {
 	if len(c.Args) != 1 {
 		return &ExitError{ExitUsage, errors.New("ca host takes 1 server name. Run tilism help ca host for its form")}
 	}
-	p, err := ownerSessionPublisher(c, "ca host")
-	if err != nil {
-		return err
-	}
-	return hostAddExit(p.HostCA(ctx, publish.HostCAArgs{Server: c.Args[0], NoTPM: c.Has("no-tpm"), Environ: os.Environ()}))
+	p := publish.Publisher{Admin: c.adminFor(), Life: publish.DefaultLife}
+	return hostAddExit(p.HostCA(ctx, publish.HostCAArgs{Server: c.Args[0], NoTPM: c.Has(noTPMFlag.Name)}))
 }
 
 // ownerSessionPublisher is the Publisher of a command that logs in to an enrolled server as the owner, which needs the tilism

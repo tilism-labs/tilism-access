@@ -23,9 +23,20 @@ var hostJoinFlags = []Flag{
 	{Name: "code-stdin", Kind: Bool, Help: "read the code that the server shows from the first line of stdin"},
 	{Name: "code-file", Kind: String, Value: "PATH", Help: "read the code that the server shows from the first line of the private file at the absolute PATH, as an app with no stdin passes it"},
 	{Name: "cancel", Kind: Bool, Help: "cancel the join of NAME that this device holds"},
+	caFlag,
+	noTPMFlag,
 }
 
-const hostJoinVersion = 1
+var (
+	caFlag    = Flag{Name: "ca", Kind: Bool, Help: "make the server your routine CA, which signs your agents' certificates, in the same approval, with the key that it made"}
+	noTPMFlag = Flag{Name: "no-tpm", Kind: Bool, Help: "with --ca, accept a routine CA key that the server keeps in a 0600 file, which is not encrypted, because it has no TPM"}
+)
+
+func (c *Call) caChoice() publish.CAChoice {
+	return publish.CAChoice{CA: c.Has(caFlag.Name), NoTPM: c.Has(noTPMFlag.Name)}
+}
+
+const hostJoinVersion = 2
 
 // hostJoinHandler holds the flags to their rules before anything is opened and leaves every decision to
 // [publish.Publisher.Join]. A call into the app runs only the JSON form, because the terminal's form reads the code from a
@@ -73,8 +84,8 @@ func hostJoinExit(res publish.JoinResult, peek bool) error {
 }
 
 // hostJoinArgs holds the command line to its forms: a peek takes no NAME, no --addr and 1 code flag, and every other run
-// takes NAME, at most 1 of --code-stdin, --code-file and --cancel, and --addr only with a code. Each flag but --addr comes at
-// most once.
+// takes NAME, at most 1 of --code-stdin, --code-file and --cancel, and --addr only with a code. --ca and --no-tpm come only
+// with NAME and not with --cancel, and --no-tpm only with --ca ([checkCA]).
 func (c *Call) hostJoinArgs() (publish.JoinArgs, error) {
 	for _, f := range hostJoinFlags {
 		if f.Name != "addr" && c.Repeated(f.Name) {
@@ -89,7 +100,10 @@ func (c *Call) hostJoinArgs() (publish.JoinArgs, error) {
 	if err != nil {
 		return publish.JoinArgs{}, err
 	}
-	a := publish.JoinArgs{Wait: wait, Peek: c.Has("peek"), Cancel: c.Has("cancel"), CodeStdin: c.Has("code-stdin"), CodeFile: codeFile}
+	a := publish.JoinArgs{Wait: wait, Peek: c.Has("peek"), Cancel: c.Has("cancel"), CodeStdin: c.Has("code-stdin"), CodeFile: codeFile, CAChoice: c.caChoice()}
+	if err := checkCA(a); err != nil {
+		return publish.JoinArgs{}, err
+	}
 	if a.Peek {
 		return a, c.checkPeek(a)
 	}
@@ -113,6 +127,15 @@ func (c *Call) hostJoinArgs() (publish.JoinArgs, error) {
 		return publish.JoinArgs{}, errors.New("--addr goes only with a code, because the answer to the code binds the addresses")
 	}
 	return a, nil
+}
+
+// checkCA refuses with exit 2 --no-tpm without --ca, and either of them with --peek or --cancel, which publish nothing that
+// the choice could go into.
+func checkCA(a publish.JoinArgs) error {
+	if (a.CA || a.NoTPM) && (a.Peek || a.Cancel) {
+		return errors.New("--ca and --no-tpm come only with NAME, and not with --peek or --cancel")
+	}
+	return a.Check()
 }
 
 // checkPeek holds a peek to its form: no NAME, no --addr, no --cancel, and exactly 1 of --code-stdin and --code-file.
@@ -141,13 +164,18 @@ func (c *Call) joinAddrs() ([]string, error) {
 	return addrs, nil
 }
 
-// hostJoinInTerminal answers the code that the owner types when --addr is given, and otherwise goes on from NAME's record. Its
-// exits are the JSON form's.
+// hostJoinInTerminal answers the code that the owner types when --addr is given, and otherwise goes on from NAME's record.
+// Its exits are the JSON form's.
 func hostJoinInTerminal(ctx context.Context, c *Call, p publish.Publisher) error {
+	inTerminal := map[string]bool{"addr": true, caFlag.Name: true, noTPMFlag.Name: true}
 	for _, f := range hostJoinFlags {
-		if f.Name != "addr" && c.Has(f.Name) {
-			return &ExitError{ExitUsage, errors.New("host join takes only --addr in a terminal, and its other flags with --json, the app's form")}
+		if !inTerminal[f.Name] && c.Has(f.Name) {
+			return &ExitError{ExitUsage, errors.New("host join takes only --addr, --ca and --no-tpm in a terminal, and its other flags with --json, the app's form")}
 		}
+	}
+	ca := c.caChoice()
+	if err := ca.Check(); err != nil {
+		return &ExitError{ExitUsage, err}
 	}
 	if len(c.Args) != 1 || !bundle.ValidServer(c.Args[0]) {
 		return &ExitError{ExitUsage, errors.New("host join takes 1 server name in lower case. Run tilism help host join for its form")}
@@ -160,7 +188,7 @@ func hostJoinInTerminal(ctx context.Context, c *Call, p publish.Publisher) error
 	if len(addrs) > 0 {
 		say(c.Stderr, "Type the code that %s shows: ", name)
 	}
-	res, err := p.JoinInTerminal(ctx, name, addrs, defaultWaitS*time.Second)
+	res, err := p.JoinInTerminal(ctx, name, addrs, ca, defaultWaitS*time.Second)
 	if err != nil {
 		return err
 	}
@@ -198,6 +226,8 @@ type hostJoinOffer struct {
 	RootLogin     string   `json:"root_login"`
 	InstallUser   *string  `json:"install_user"`
 	Delegation    bool     `json:"delegation"`
+	CACustody     *string  `json:"ca_custody"`
+	CAFingerprint *string  `json:"ca_fingerprint"`
 }
 
 // hostJoinGets is `gets`. break_glass_account is Go-quoted.
@@ -206,6 +236,9 @@ type hostJoinGets struct {
 	BreakGlassAccount *string `json:"break_glass_account"`
 	Delegation        bool    `json:"delegation"`
 	HostCert          bool    `json:"host_cert"`
+	RootLogin         *string `json:"root_login"`
+	RoutineCA         bool    `json:"routine_ca"`
+	CAMovesFrom       *string `json:"ca_moves_from"`
 }
 
 func newHostJoinDoc(res publish.JoinResult) hostJoinDoc {
@@ -225,10 +258,13 @@ func newHostJoinDoc(res publish.JoinResult) hostJoinDoc {
 		if o.Offer.HostPub != nil {
 			doc.Offer.Fingerprint = ssh.FingerprintSHA256(o.Offer.HostPub)
 		}
+		if ca := o.Offer.CA; ca.Held() {
+			doc.Offer.CACustody, doc.Offer.CAFingerprint = orNull(ca.Custody), orNull(ssh.FingerprintSHA256(ca.Pub))
+		}
 	}
 	if g := res.Gets; g != nil {
 		doc.Gets = &hostJoinGets{RootAccount: orNull(g.RootAccount), BreakGlassAccount: quotedOrNull(g.BreakGlassAccount),
-			Delegation: g.Delegation, HostCert: g.HostCert}
+			Delegation: g.Delegation, HostCert: g.HostCert, RootLogin: orNull(g.RootLogin), RoutineCA: g.RoutineCA, CAMovesFrom: orNull(g.CAMovesFrom)}
 	}
 	return doc
 }
@@ -278,10 +314,15 @@ func hostJoinSentence(res publish.JoinResult) string {
 		publish.JoinStopTooManyJoins:  "This account has 10 servers waiting to join. Finish adding one, or cancel it, then type the code again.",
 		publish.JoinStopService:       "Couldn't reach your account's service. Nothing is lost. Try again.",
 		publish.JoinStopOther:         "Something went wrong, and nothing more changed. Try again.",
+		publish.JoinStopNoCAKey: fmt.Sprintf("%s has no key for a routine CA, so it can't sign your agents' certificates. Run tilism host join %[1]s again without --ca to add it without that choice, and tilism ca host %[1]s once it has a key.",
+			name),
+		publish.JoinStopCAKeyInFile: fmt.Sprintf("%s has no TPM, so its routine CA key would sit unencrypted in a file on its disk. Run tilism host join %[1]s --ca --no-tpm if you accept that, or without --ca to add it without that choice.",
+			name),
 	}
 	reasons := map[string]string{
 		publish.JoinReasonFormat:     fmt.Sprintf("Reinstall tilism on %s.", name),
 		publish.JoinReasonKRLListing: fmt.Sprintf("%s couldn't check its own SSH key revocation list. Run the install's join again on %[1]s.", name),
+		publish.JoinReasonCAKeyInUse: fmt.Sprintf("%s offered a routine CA key that your account already uses. Reinstall tilism on %[1]s, then run the install's join again.", name),
 	}
 	id := res.Stop
 	if id == "" {
@@ -299,6 +340,39 @@ func hostJoinSentence(res publish.JoinResult) string {
 		s += " " + reasons[res.Reason]
 	case res.Detail != "":
 		s += " " + res.Detail
+	}
+	if ca := routineCASentence(res, name); ca != "" {
+		s += " " + ca
+	}
+	return s
+}
+
+// routineCASentence says which CA signs once a --ca run's publish is stored: name with its key in place of the CA of
+// ca_moves_from, or at apply-refused nothing until name applies the policy. It is "" for every other run.
+func routineCASentence(res publish.JoinResult, name string) string {
+	landed := res.End == publish.JoinEndJoined || res.End == publish.JoinEndApplyRefused || res.Waiting == publish.JoinWaitReport
+	if res.Gets == nil || !res.Gets.RoutineCA || !landed || res.Offer == nil || !res.Offer.Offer.CA.Held() {
+		return ""
+	}
+	from := res.Gets.CAMovesFrom
+	if res.End == publish.JoinEndApplyRefused {
+		s := fmt.Sprintf("%s is your routine CA, but it refused the policy, so nothing signs your agents' certificates until it applies it. If you remove %[1]s, choose another server to sign them.", name)
+		switch from {
+		case "":
+		case publish.HostedCA:
+			s += " tilism's hosted CA doesn't come back by itself."
+		default:
+			s += fmt.Sprintf(" %s can sign them again if you make it your routine CA.", from)
+		}
+		return s
+	}
+	s := fmt.Sprintf("%s is your routine CA, so it signs your agents' everyday certificates. Its key is %s.", name, ssh.FingerprintSHA256(res.Offer.Offer.CA.Pub))
+	switch from {
+	case "":
+	case publish.HostedCA:
+		s += fmt.Sprintf(" Your routine CA moves from tilism's hosted CA to %s, which then signs your agents' certificates in its place.", name)
+	default:
+		s += fmt.Sprintf(" Your routine CA moves from %s to %s.", from, name)
 	}
 	return s
 }

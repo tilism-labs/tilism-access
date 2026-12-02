@@ -62,13 +62,13 @@ func (p Publisher) SetupRoot(ctx context.Context, name string) error {
 		return err
 	}
 	add := func(old []byte) ([]byte, error) {
-		// The wrapper reads the file again, and an edit of it in between shows in the diff that the owner confirms, so the
-		// account that the head was asked about is the one that is written.
-		next, err := policy.AddOwnerGrant(old, account, name)
+		// The wrapper reads the file again, and an edit of it in between shows in the diff that the owner confirms, so the line
+		// names the account of the file that is written.
+		next, written, err := addRootLogin(old, name)
 		if err != nil {
 			return nil, err
 		}
-		say(p.Admin.Out, "This lets you log in as %s on %s, which reaches root there. It takes effect when %s applies the new policy.\n", account, name, name)
+		say(p.Admin.Out, "This lets you log in as %s on %s, which reaches root there. It takes effect when %s applies the new policy.\n", written, name, name)
 		return next, nil
 	}
 	words := editWords{lead: fmt.Sprintf("%s is not set up for your root login yet", name), kept: "keeps the grant for it", change: "The grant"}
@@ -87,5 +87,26 @@ func rootLogin(data []byte, name string) (string, error) {
 	case !named:
 		return "", fmt.Errorf("%s names no host %s, so there is no login to set up. Run tilism host add %s --target USER@HOST", policy.FileName, name, name)
 	}
-	return cmp.Or(host.RootAccount, names.RootAccount), nil
+	return rootLoginAccount(host.RootAccount), nil
+}
+
+// rootLoginAccount falls back to root only when there is no root_account, because a server that has a root_account lets root
+// in only through it.
+func rootLoginAccount(rootAccount string) string { return cmp.Or(rootAccount, names.RootAccount) }
+
+// addRootLogin adds to data the owner grant `{who: owner, as: ACCOUNT, on: name}` and returns ACCOUNT. A file whose grants
+// already give the owner that login, such as one on `*`, is returned as it is, so that no second grant is written.
+func addRootLogin(data []byte, name string) (next []byte, account string, err error) {
+	if account, err = rootLogin(data, name); err != nil {
+		return nil, "", err
+	}
+	f, err := decodeFile(data)
+	if err != nil {
+		return nil, "", err
+	}
+	if slices.Contains(policydoc.OwnerLogins(policydoc.Doc{Hosts: f.Hosts, Grants: f.Grants}), account+"@"+name) {
+		return data, account, nil
+	}
+	next, err = policy.AddOwnerGrant(data, account, name)
+	return next, account, err
 }

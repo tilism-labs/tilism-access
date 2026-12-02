@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/cacmd"
 	"github.com/tilism-labs/tilism-access/internal/client/enrol"
 	"github.com/tilism-labs/tilism-access/internal/client/hosts"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
@@ -20,6 +19,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/policy"
 	"github.com/tilism-labs/tilism-access/internal/enroltest"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tilism-access/pkg/hostreport"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 )
 
@@ -29,7 +29,6 @@ const (
 	rolledBackAnswer = `{"rolled_back":true,"v":1}` + "\n"
 	pendingAnswer    = `{"pending":true,"rolled_back":false,"v":1}` + "\n"
 	caCheckMarker    = "tlmaccess-ca --installed"
-	removeGrants     = "grants:\n  - {who: owner, as: deploy, on: web1}\n  - {who: owner, as: deploy, on: db1}\n"
 	removeDB1        = "deploy@db1.test"
 )
 
@@ -51,7 +50,12 @@ func newRemoveWorld(t *testing.T, delegate bool) *addWorld {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.publishFile(t, string(file)+removeGrants); err != nil {
+	for _, server := range []string{"web1", "db1"} {
+		if file, err = policy.AddOwnerGrant(file, "deploy", server); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := a.publishFile(t, string(file)); err != nil {
 		t.Fatalf("the publish that adds db1: %v\n%s", err, a.out)
 	}
 	a.admin.In = strings.NewReader("y\n")
@@ -455,16 +459,12 @@ func isLookWithNoLock(err error) bool {
 	return errors.As(err, &look) && !errors.Is(err, localstate.ErrBusy)
 }
 
-// caServer is a prepare of TestHostRemove that makes web1 the CA's server through `ca host`, has it answer check to
-// tlmaccess-ca --installed, and then runs then. The install's script is cleared, because its marker is in the check's command.
 func caServer(check enroltest.Reply, then ...func(t *testing.T, a *addWorld, force *bool)) func(t *testing.T, a *addWorld, force *bool) {
 	return func(t *testing.T, a *addWorld, force *bool) {
-		_, _, reply := newCAKeys(t, cacmd.CustodyTPM)
-		a.host.ScriptContaining(caMarker, reply)
-		if err := a.hostCA(t, a.caArgs(t)); err != nil {
+		a.reportCA(caKeysOf(t, hostreport.CustodyTPM), 0)
+		if err := a.hostCA(t, HostCAArgs{Server: "web1"}); err != nil {
 			t.Fatalf("ca host: %v\n%s", err, a.out)
 		}
-		a.host.ScriptContaining(caMarker)
 		a.host.ScriptContaining(caCheckMarker, check)
 		a.admin.In = strings.NewReader("y\n")
 		a.out.Reset()

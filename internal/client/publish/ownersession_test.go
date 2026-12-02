@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/cacmd"
 	"github.com/tilism-labs/tilism-access/internal/client/enrol"
 	"github.com/tilism-labs/tilism-access/internal/client/sshconfig"
 	"github.com/tilism-labs/tilism-access/internal/enroltest"
@@ -23,12 +22,6 @@ type ownerCommand struct {
 
 func ownerCommands() []ownerCommand {
 	return []ownerCommand{
-		{name: "ca host", world: addedWorld, marker: caMarker,
-			script: func(t *testing.T, a *addWorld) {
-				_, _, reply := newCAKeys(t, cacmd.CustodyTPM)
-				a.host.ScriptContaining(caMarker, reply)
-			},
-			run: func(t *testing.T, a *addWorld) error { return a.hostCA(t, a.caArgs(t)) }},
 		{name: "ca uninstall", world: addedWorld, marker: uninstallMarker,
 			script: func(_ *testing.T, a *addWorld) { a.host.ScriptContaining(uninstallMarker, enroltest.Reply{}) },
 			run:    func(t *testing.T, a *addWorld) error { return a.uninstallCA(t, a.uninstallArgs(t, true)) }},

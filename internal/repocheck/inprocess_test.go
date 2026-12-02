@@ -239,7 +239,6 @@ var callUsesAllowed = allowUses(map[string][]string{
 		"cmd/tilism/main.go main os.Stdout", "cmd/tilism/main.go main os.Stderr",
 	},
 	notReached: {
-		"internal/client/cmdtab/cacmds.go caHostHandler os.Environ",
 		"internal/client/cmdtab/cacmds.go caUninstallHandler os.Environ",
 		"internal/client/cmdtab/cacmds.go ownerSessionPublisher os.Executable",
 		"internal/client/cmdtab/hostcmds.go hostAddOf os.Environ",

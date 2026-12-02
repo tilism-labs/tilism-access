@@ -20,7 +20,6 @@ const (
 	// caAsRoot opens a root script that runs tlmaccess-ca, which only the Linux release carries, so it is named by its Linux
 	// directory. exec makes ssh's exit status tlmaccess-ca's own, and the shell's 127 is a host with no such file.
 	caAsRoot           = rootShell + "exec " + packaging.LinuxSbin + "/tlmaccess-ca "
-	caInstallCommand   = caAsRoot + "--install" + rootEnd
 	caUninstallCommand = caAsRoot + "--uninstall" + rootEnd
 	caInstalledCommand = caAsRoot + "--installed" + rootEnd
 )

@@ -15,11 +15,15 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/publish"
 	"github.com/tilism-labs/tilism-access/internal/hostanchor"
 	"github.com/tilism-labs/tilism-access/internal/signer"
+	"github.com/tilism-labs/tilism-access/pkg/hostreport"
 )
 
-const exampleHostKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIImwHTj580KxT/7YD9GMo6Itghj+Y1f4USrpRrUcrY9F"
+const (
+	exampleHostKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIImwHTj580KxT/7YD9GMo6Itghj+Y1f4USrpRrUcrY9F"
+	exampleCAKey   = "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBO0U1qK4DR5AU8bKKflWrpMMsbbt/1IvS8+WewHWwJgShLeAn6pKcVr2193+D6jUpcV9GIKAgpMfaDeRmkKDils="
+)
 
-const hostJoinSection = "`tilism host join NAME --json [--addr ADDR]... [--wait-s N] [--code-stdin | --code-file PATH | --cancel]`"
+const hostJoinSection = "`tilism host join NAME --json [--addr ADDR]... [--ca [--no-tpm]] [--wait-s N] [--code-stdin | --code-file PATH | --cancel]`"
 
 func TestHostJoinJSONMatchesTheExampleOfJSONMd(t *testing.T) {
 	t.Parallel()
@@ -31,19 +35,66 @@ func TestHostJoinJSONMatchesTheExampleOfJSONMd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	ca, _, _, _, err := ssh.ParseAuthorizedKey([]byte(exampleCAKey))
+	if err != nil {
+		t.Fatal(err)
+	}
 	res := publish.JoinResult{
 		Server: "db2", Handle: "4F7K", AccountCheck: "X7RM-2KQ9-H4TW-8NCE", Answered: true, Waiting: publish.JoinWaitReport,
 		Offer: &publish.JoinOffer{Verified: true, SuggestedName: "db2", Offer: hostanchor.Offer{
 			Hostname: "db2", Addrs: []string{"10.0.0.12"}, HostPub: key, OS: "linux", Arch: "amd64", Build: "v0.2.0",
 			RootLogin: hostanchor.RootAccount, InstallUser: "aarajh", DelegatePub: key,
+			CA: hostreport.CAKeys{Custody: hostreport.CustodyTPM, Pub: ca, RelayPub: key},
 		}},
-		Gets: &publish.JoinGets{RootAccount: "tlmaccess-root", BreakGlassAccount: "aarajh", Delegation: true, HostCert: true},
+		Gets: &publish.JoinGets{RootAccount: "tlmaccess-root", BreakGlassAccount: "aarajh", Delegation: true, HostCert: true,
+			RootLogin: "tlmaccess-root", RoutineCA: true},
 	}
 	var out bytes.Buffer
 	c := &Call{Args: []string{"db2"}, Stdout: &out, flags: map[string][]string{"json": nil}}
 	err = hostJoinJSONWith(t.Context(), c, func(context.Context, publish.JoinArgs) (publish.JoinResult, error) { return res, nil })
 	if exitCode(err, false) != ExitLook || out.String() != examples[0] {
 		t.Errorf("host join --json returned %v and printed\n%s\nwant exit %d and\n%s", err, out.String(), ExitLook, examples[0])
+	}
+}
+
+func TestAJoinWithCASaysWhichCASignsOnceItsPublishIsStored(t *testing.T) {
+	t.Parallel()
+	ca, _, _, _, err := ssh.ParseAuthorizedKey([]byte(exampleCAKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, end, stop, from string
+		want, wantNot         []string
+	}{
+		{name: "joined, in place of the owner's CA on web1", end: publish.JoinEndJoined, from: "web1",
+			want: []string{"db2 is your routine CA, so it signs your agents' everyday certificates. Its key is " + ssh.FingerprintSHA256(ca), "Your routine CA moves from web1 to db2."}},
+		{name: "joined, in place of the hosted CA", end: publish.JoinEndJoined, from: publish.HostedCA,
+			want: []string{"Your routine CA moves from tilism's hosted CA to db2, which then signs your agents' certificates in its place."}},
+		{name: "apply-refused, in place of the owner's CA on web1", end: publish.JoinEndApplyRefused, from: "web1",
+			want:    []string{"db2 is your routine CA, but it refused the policy", "web1 can sign them again if you make it your routine CA."},
+			wantNot: []string{"Its key is"}},
+		{name: "apply-refused, in place of the hosted CA", end: publish.JoinEndApplyRefused, from: publish.HostedCA,
+			want: []string{"tilism's hosted CA doesn't come back by itself."}},
+		{name: "a stop before the approval", stop: publish.JoinStopService, from: "web1", wantNot: []string{"routine CA"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			res := publish.JoinResult{Server: "db2", End: tc.end, Stop: tc.stop,
+				Offer: &publish.JoinOffer{Offer: hostanchor.Offer{CA: hostreport.CAKeys{Custody: hostreport.CustodyTPM, Pub: ca, RelayPub: ca}}},
+				Gets:  &publish.JoinGets{RoutineCA: true, CAMovesFrom: tc.from}}
+			s := hostJoinSentence(res)
+			for _, w := range tc.want {
+				if !strings.Contains(s, w) {
+					t.Errorf("the sentence is %q, want it to hold %q", s, w)
+				}
+			}
+			for _, w := range tc.wantNot {
+				if strings.Contains(s, w) {
+					t.Errorf("the sentence is %q, want it without %q", s, w)
+				}
+			}
+		})
 	}
 }
 
@@ -103,7 +154,11 @@ func TestHostJoinHoldsItsCommandLineToItsForms(t *testing.T) {
 		{"a relative --code-file", []string{"--json", "--peek", "--code-file", "code"}, "takes an absolute path"},
 		{"--wait-s 271", []string{"db2", "--json", "--wait-s", "271"}, "from 1 to 270"},
 		{"a flag twice", []string{"db2", "--json", "--cancel", "--cancel"}, "--cancel comes at most once"},
-		{"a flag of the JSON form in a terminal", []string{"db2", "--cancel"}, "takes only --addr in a terminal"},
+		{"a flag of the JSON form in a terminal", []string{"db2", "--cancel"}, "takes only --addr, --ca and --no-tpm in a terminal"},
+		{"--no-tpm without --ca", []string{"db2", "--json", "--no-tpm"}, "--no-tpm comes only with --ca"},
+		{"--no-tpm without --ca in a terminal", []string{"db2", "--no-tpm"}, "--no-tpm comes only with --ca"},
+		{"--ca with a peek", []string{"--json", "--peek", "--code-stdin", "--ca"}, "not with --peek or --cancel"},
+		{"--ca with --cancel", []string{"db2", "--json", "--cancel", "--ca"}, "not with --peek or --cancel"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

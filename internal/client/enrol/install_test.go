@@ -525,7 +525,7 @@ func TestInstallSendsOnlyTheVerifiedCopy(t *testing.T) {
 
 func TestInstallScriptsSurviveTheLoginShell(t *testing.T) {
 	for name, command := range map[string]string{"probe": probeCommand, "install": installCommand, "upgrade": upgradeCommand, "enroll": enrollCommand, "pull": pullCommand, "rollback": rollbackCommand,
-		"ca install": caInstallCommand, "ca uninstall": caUninstallCommand, "ca installed": caInstalledCommand, "receive": ReceiveCommand, "status": StatusCommand} {
+		"ca uninstall": caUninstallCommand, "ca installed": caInstalledCommand, "receive": ReceiveCommand, "status": StatusCommand} {
 		first, last := strings.Index(command, "'"), strings.LastIndex(command, "'")
 		if strings.Count(command, "'") != 2 || last != len(command)-1 || strings.ContainsAny(command[first+1:last], "\n!") {
 			t.Errorf("the %s command holds a single quote, a newline or a ! inside its 1 word, or does not end with it: %s", name, command)
@@ -596,7 +596,7 @@ func TestSudoCommandsFindNoProgramThroughPATH(t *testing.T) {
 		}
 	}
 	for name, command := range map[string]string{"install": installCommand, "upgrade": upgradeCommand, "enroll": enrollCommand, "pull": pullCommand, "rollback": rollbackCommand,
-		"ca install": caInstallCommand, "ca uninstall": caUninstallCommand, "ca installed": caInstalledCommand, "receive": ReceiveCommand, "status": StatusCommand} {
+		"ca uninstall": caUninstallCommand, "ca installed": caInstalledCommand, "receive": ReceiveCommand, "status": StatusCommand} {
 		t.Run(name, func(t *testing.T) {
 			// Under root's PATH a tlmaccess-apply named by its program name is found on Linux (/usr/sbin) but not on FreeBSD
 			// (/usr/local/sbin), so only a name that holds its directory is right on both.

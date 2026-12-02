@@ -49,10 +49,13 @@ const (
 	JoinStopNoRecord     = "no-record"
 	JoinStopService      = "service"
 	JoinStopOther        = "other"
+	JoinStopNoCAKey      = "no-ca-key"
+	JoinStopCAKeyInFile  = "ca-key-in-file"
 
 	JoinReasonFormat     = "format"
 	JoinReasonHostKey    = "host-key-in-use"
 	JoinReasonKRLListing = "krl-listing"
+	JoinReasonCAKeyInUse = "ca-key-in-use"
 )
 
 // JoinArgs is 1 run of `tilism host join --json`, whose flags the caller has held to their rules. Name is "" for a peek, a
@@ -65,6 +68,7 @@ type JoinArgs struct {
 	Cancel    bool
 	CodeStdin bool
 	CodeFile  string
+	CAChoice
 }
 
 func (a JoinArgs) hasCode() bool { return a.CodeStdin || a.CodeFile != "" }
@@ -100,6 +104,9 @@ type JoinGets struct {
 	BreakGlassAccount string
 	Delegation        bool
 	HostCert          bool
+	RootLogin         string
+	RoutineCA         bool
+	CAMovesFrom       string
 }
 
 // Join is `tilism host join --json`: the peek, the answering run, the run with NAME and no code that goes on from NAME's
@@ -110,11 +117,11 @@ func (p Publisher) Join(ctx context.Context, a JoinArgs) (JoinResult, error) {
 	return p.join(ctx, a, false)
 }
 
-// JoinInTerminal is `tilism host join NAME [--addr ADDR]...` at a terminal, with each wait bounded by wait. The account
-// check of the head is said on Admin.Err as soon as the head verifies, so that the owner compares it with the server's
-// before the approval.
-func (p Publisher) JoinInTerminal(ctx context.Context, name string, addrs []string, wait time.Duration) (JoinResult, error) {
-	return p.join(ctx, JoinArgs{Name: name, Addrs: addrs, Wait: wait, CodeStdin: len(addrs) > 0}, true)
+// JoinInTerminal is `tilism host join NAME` at a terminal, with each wait bounded by wait. The account check of the head that
+// the run follows is said on Admin.Err as soon as the head verifies, so that the owner compares it with the server's before
+// the approval.
+func (p Publisher) JoinInTerminal(ctx context.Context, name string, addrs []string, ca CAChoice, wait time.Duration) (JoinResult, error) {
+	return p.join(ctx, JoinArgs{Name: name, Addrs: addrs, Wait: wait, CodeStdin: len(addrs) > 0, CAChoice: ca}, true)
 }
 
 // join is [Publisher.Join] over p as the caller set it, and says the account check on Admin.Err when tell is set.
@@ -382,16 +389,21 @@ func (j *joinRun) beforeApproval(ctx context.Context, res JoinResult, err error)
 // approval holds NAME's lock from the read of its record to the write of what the approval did, so that a cancel meanwhile
 // waits and then finds the record approved. A refusal ends the join with the service, so that the server drops it.
 func (j *joinRun) approval(ctx context.Context, joined hostjoin.Joined) (JoinResult, error) {
-	res := j.joinedResult(joined)
 	var out approvalOutcome
 	err := j.run.Approve(ctx, joined, func(ctx context.Context) (hostjoin.Approval, error) {
 		var err error
 		out, err = j.publish(ctx, joined)
 		return out.did, err
 	})
+	res := j.joinedResult(joined, out.did)
 	switch {
 	case errors.Is(err, hostjoin.ErrApproved):
-		return j.finish(ctx, res)
+		// The other run's record says what its publish did, which this run did not see.
+		rec, found, rerr := j.run.Store.Read(joined.Name)
+		if rerr != nil || !found {
+			return j.stopped(res, errors.Join(err, rerr))
+		}
+		return j.afterApproval(ctx, rec)
 	case errors.Is(err, hostjoin.ErrEnded):
 		return j.beforeApproval(ctx, res, err)
 	case err != nil:
@@ -426,14 +438,16 @@ func (j *joinRun) publish(ctx context.Context, joined hostjoin.Joined) (approval
 		end := hostjoin.Ending{End: hostjoin.End(held.Stop), Detail: held.Detail}
 		return approvalOutcome{did: hostjoin.Approval{Ending: end}, cause: held.Cause}, nil
 	}
-	pub, err := j.p.JoinHost(ctx, HostJoin{Name: joined.Name, Offer: joined.Offer, Addrs: joined.Addrs, Anchor: joined.Anchor, Wait: j.args.Wait})
+	pub, err := j.p.JoinHost(ctx, HostJoin{Name: joined.Name, Offer: joined.Offer, Addrs: joined.Addrs, Anchor: joined.Anchor, Wait: j.args.Wait,
+		CAChoice: j.args.CAChoice})
 	if err == nil {
-		return approvalOutcome{did: hostjoin.Approval{Published: true}, keyDoc: true, pub: pub}, nil
+		return approvalOutcome{did: hostjoin.Approval{Published: true, CA: pub.routineCA()}, keyDoc: true, pub: pub}, nil
 	}
 	switch out, mine, perr := j.landed(ctx, joined, err); {
 	case perr != nil:
 		return approvalOutcome{}, errors.Join(err, perr)
 	case mine:
+		out.did.CA = pub.routineCA()
 		return out, nil
 	}
 	if end := j.approvalEnd(joined, err); end.End != "" {
@@ -442,12 +456,19 @@ func (j *joinRun) publish(ctx context.Context, joined hostjoin.Joined) (approval
 	return approvalOutcome{}, err
 }
 
+func (j JoinPublish) routineCA() hostjoin.RoutineCA {
+	if j.ad == nil || j.ad.ca == nil {
+		return hostjoin.RoutineCA{}
+	}
+	return hostjoin.RoutineCA{Named: true, MovesFrom: caMovesFrom(j.ad.headDoc, j.ad.a.Name)}
+}
+
 func (j *joinRun) landed(ctx context.Context, joined hostjoin.Joined, cause error) (_ approvalOutcome, mine bool, _ error) {
-	mine, keyDoc, err := j.p.joinPublished(ctx, joined)
+	did, keyDoc, mine, err := j.p.joinPublished(ctx, joined)
 	if err != nil || !mine {
 		return approvalOutcome{}, false, err
 	}
-	return approvalOutcome{did: hostjoin.Approval{Published: true}, cause: cause, keyDoc: keyDoc}, true, nil
+	return approvalOutcome{did: did, cause: cause, keyDoc: keyDoc}, true, nil
 }
 
 // reported is the run once the record is approved. A publish that landed whole waits for the server's report for at most
@@ -520,6 +541,8 @@ func (j *joinRun) approvalEnd(joined hostjoin.Joined, err error) hostjoin.Ending
 		return hostjoin.Ending{End: JoinOfferRefused, Reason: JoinReasonKRLListing}
 	case errors.Is(err, hosts.ErrHeldByOther):
 		return hostjoin.Ending{End: JoinOfferRefused, Reason: JoinReasonHostKey, Detail: hostKeyDetail(joined.Name, j.holderOfKeys(joined.Offer))}
+	case errors.Is(err, ErrCAKeyHeld):
+		return hostjoin.Ending{End: JoinOfferRefused, Reason: JoinReasonCAKeyInUse}
 	case errors.Is(err, ErrEnrolmentDeclined), errors.Is(err, signer.ErrDeclined):
 		return hostjoin.Ending{End: JoinEndDeclined}
 	case errors.Is(err, ErrJoinAnchor):
@@ -547,7 +570,7 @@ func (j *joinRun) ofRecord(rec hostjoin.Record) JoinResult {
 	if offer, err := hostanchor.DecodeOffer(rec.Offer); err == nil {
 		res.Offer = &JoinOffer{Offer: offer, Verified: rec.Confirmed}
 		if rec.Confirmed {
-			res.Gets = j.gets(offer)
+			res.Gets = j.gets(offer, hostjoin.Approval{Published: rec.Approved, CA: rec.CA})
 		}
 	}
 	switch {
@@ -560,14 +583,22 @@ func (j *joinRun) ofRecord(rec hostjoin.Record) JoinResult {
 	return res
 }
 
-func (j *joinRun) joinedResult(joined hostjoin.Joined) JoinResult {
+func (j *joinRun) joinedResult(joined hostjoin.Joined, did hostjoin.Approval) JoinResult {
 	return JoinResult{Server: joined.Name, Handle: joined.Handle, AccountCheck: joined.AccountCheck, Answered: true,
-		Offer: &JoinOffer{Offer: joined.Offer, Verified: true}, Gets: j.gets(joined.Offer)}
+		Offer: &JoinOffer{Offer: joined.Offer, Verified: true}, Gets: j.gets(joined.Offer, did)}
 }
 
-func (j *joinRun) gets(offer hostanchor.Offer) *JoinGets {
-	g := &JoinGets{Delegation: offer.DelegatePub != nil && enrol.TrustedEKIssuer(offer.EKIssuer), HostCert: hosts.PinCode.Vouches()}
-	breakGlass := j.owner.head != nil && j.owner.head.Doc.BreakGlass.Len() > 0
+// gets is what the server of offer gets under the head that this run followed last. Once the approval's publish is published,
+// the routine CA is what it did, whatever this run's own flags, so the document says what the approval signs or signed.
+func (j *joinRun) gets(offer hostanchor.Offer, did hostjoin.Approval) *JoinGets {
+	head := j.followedDoc()
+	ca := did.CA
+	if !did.Published && j.args.CA {
+		ca = hostjoin.RoutineCA{Named: true, MovesFrom: caMovesFrom(head, j.args.Name)}
+	}
+	g := &JoinGets{Delegation: offer.DelegatePub != nil && enrol.TrustedEKIssuer(offer.EKIssuer), HostCert: hosts.PinCode.Vouches(),
+		RoutineCA: ca.Named, CAMovesFrom: ca.MovesFrom}
+	breakGlass := head.BreakGlass.Len() > 0
 	switch offer.RootLogin {
 	case hostanchor.RootDirect:
 		if breakGlass {
@@ -579,8 +610,17 @@ func (j *joinRun) gets(offer hostanchor.Offer) *JoinGets {
 			g.BreakGlassAccount = offer.InstallUser
 		}
 	case hostanchor.RootBlocked:
+		return g
 	}
+	g.RootLogin = rootLoginAccount(g.RootAccount)
 	return g
+}
+
+func (j *joinRun) followedDoc() policydoc.Doc {
+	if j.owner.head == nil {
+		return policydoc.Doc{}
+	}
+	return j.owner.head.Doc
 }
 
 func (j *joinRun) suggestedName(hostname string) string {
@@ -689,6 +729,10 @@ func joinRefusal(err error) (id, reason string) {
 		return JoinNameTaken, ""
 	case errors.Is(err, hostjoin.ErrAddrTaken):
 		return JoinAddrTaken, ""
+	case errors.Is(err, ErrCAKey):
+		return JoinStopNoCAKey, ""
+	case errors.Is(err, ErrCACustody):
+		return JoinStopCAKeyInFile, ""
 	case errors.Is(err, hostanchor.ErrOffer):
 		return JoinOfferRefused, JoinReasonFormat
 	case errors.Is(err, hostjoin.ErrHostKey):
@@ -734,27 +778,29 @@ func rootCause(err error) error {
 // joinPublished is whether the head names joined's server while hosts.json pins it with the report key of joined's offer, and
 // whether hosts.json keeps a key document for it. It tells a publish of this join that landed from a refusal and from another
 // device's publish of the name.
-func (p Publisher) joinPublished(ctx context.Context, joined hostjoin.Joined) (mine, keyDoc bool, err error) {
+func (p Publisher) joinPublished(ctx context.Context, joined hostjoin.Joined) (did hostjoin.Approval, keyDoc, mine bool, err error) {
 	paths, s, err := p.Admin.Owner()
 	if err != nil {
-		return false, false, err
+		return did, false, false, err
 	}
 	head, err := p.StateHead(ctx, paths, s)
 	if err != nil {
-		return false, false, err
+		return did, false, false, err
 	}
-	if _, named := head.Doc().Hosts.Get(joined.Name); !named {
-		return false, false, nil
+	doc := head.Doc()
+	if _, named := doc.Hosts.Get(joined.Name); !named {
+		return did, false, false, nil
 	}
 	store, err := hosts.Load(paths.Owner)
 	if err != nil {
-		return false, false, err
+		return did, false, false, err
 	}
 	record, held := store[joined.Name]
 	if !held || joined.Offer.ReportPub == nil || record.ReportKey != keyLine(joined.Offer.ReportPub) {
-		return false, false, nil
+		return did, false, false, nil
 	}
-	return true, record.KeyDoc != nil, nil
+	named := doc.CAHost.Name == joined.Name && doc.RoutineCAOperator == names.OperatorCustomer
+	return hostjoin.Approval{Published: true, CA: hostjoin.RoutineCA{Named: named}}, record.KeyDoc != nil, true, nil
 }
 
 func (p Publisher) finishJoin(ctx context.Context, server string) error {

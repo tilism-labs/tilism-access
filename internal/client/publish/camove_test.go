@@ -2,7 +2,6 @@ package publish
 
 import (
 	"errors"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -62,7 +61,7 @@ func holdsMove(ca, operator string, host policydoc.CAHost, m CAMove) string {
 	return ""
 }
 
-func TestACAMovePublishesOnlyTheCAThisRunInstalled(t *testing.T) {
+func TestACAMovePublishesOnlyTheCAThisRunNamed(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name    string
@@ -214,7 +213,7 @@ func TestACAMoveSignsEveryServersGrantsDocumentInItsOneApproval(t *testing.T) {
 	})
 }
 
-func TestCASetupRefusesAStateNoCAMoveCanFollow(t *testing.T) {
+func TestACAMoveRefusesAStateThatNoMoveCanFollow(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name  string
@@ -234,85 +233,15 @@ func TestCASetupRefusesAStateNoCAMoveCanFollow(t *testing.T) {
 		}, policydoc.ErrExpired},
 	}
 	for _, tc := range tests {
-		for _, run := range []struct {
-			name string
-			do   func(t *testing.T, w *world, m CAMove) error
-		}{
-			{"setup", func(t *testing.T, w *world, _ CAMove) error {
-				_, err := w.publisher().CASetup(t.Context(), "web1")
-				return err
-			}},
-			{"move", func(t *testing.T, w *world, m CAMove) error { return w.moveCA(t, m) }},
-		} {
-			t.Run(tc.name+"/"+run.name, func(t *testing.T) {
-				t.Parallel()
-				w := tc.world(t)
-				asked, policies := len(w.asked(t)), len(w.co.requests)
-				if err := run.do(t, w, caMove(t)); !errors.Is(err, tc.want) {
-					t.Fatalf("it failed with %v, want %v", err, tc.want)
-				}
-				if got := len(w.asked(t)) - asked; got != 0 || len(w.co.requests) != policies {
-					t.Errorf("the helper was asked %d times and the coordinator took %d policies, want none", got, len(w.co.requests)-policies)
-				}
-			})
-		}
-	}
-}
-
-func TestTheCAAnchorIsTheVerifiedHead(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name    string
-		prepare func(t *testing.T, w *world) (staged string)
-	}{
-		{"the head that this device published", nil},
-		{"a head that another device published and this one follows", func(t *testing.T, w *world) string {
-			w.phonePublishes(t, func(d *policydoc.Doc) { d.Expires++ })
-			return ""
-		}},
-		{"a head, with a key that this device staged", func(t *testing.T, w *world) string {
-			staged := keyLineOf(t)
-			w.setState(t, func(s *keys.State) {
-				s.Keys = append(s.Keys, keys.Key{Label: "added", Pub: staged, Storage: "device", Kind: "device", Staged: true})
-			})
-			return staged
-		}},
-	}
-	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			w := addedWorld(t).world
-			staged := ""
-			if tc.prepare != nil {
-				staged = tc.prepare(t, w)
+			w := tc.world(t)
+			asked, policies := len(w.asked(t)), len(w.co.requests)
+			if err := w.moveCA(t, caMove(t)); !errors.Is(err, tc.want) {
+				t.Fatalf("it failed with %v, want %v", err, tc.want)
 			}
-			got, err := w.publisher().CASetup(t.Context(), "web1")
-			if err != nil {
-				t.Fatalf("CASetup: %v", err)
-			}
-			head, s := w.headDoc(t), w.state(t)
-			var lines []string
-			for _, k := range head.AdminKeys.All() {
-				lines = append(lines, k.Key)
-			}
-			threshold := int(head.AdminThreshold) //nolint:gosec // G115: the threshold is at most 15
-			want := policydoc.Anchor{Keys: lines, Threshold: threshold, Version: head.Version, Hash: policydoc.Hash(w.co.head.GetObject())}
-			if !reflect.DeepEqual(got.Anchor, want) {
-				t.Errorf("the anchor is %+v, want the head's, %+v", got.Anchor, want)
-			}
-			if err := policydoc.CheckAnchor(got.Anchor); err != nil {
-				t.Errorf("CheckAnchor refuses the anchor: %v", err)
-			}
-			own := s.Anchor()
-			slices.Sort(own.Keys)
-			if sorted := slices.Sorted(slices.Values(got.Anchor.Keys)); !slices.Equal(sorted, own.Keys) || got.Anchor.Threshold != own.Threshold || got.Anchor.Version != own.Version || got.Anchor.Hash != own.Hash {
-				t.Errorf("the anchor is %+v, and this device's follower is anchored on %+v", got.Anchor, own)
-			}
-			if staged != "" && slices.Contains(got.Anchor.Keys, staged) {
-				t.Errorf("the anchor holds the staged key %q", staged)
-			}
-			if got.Tenant != tenant || got.CoordinatorURL != w.co.service.URL() || got.CoordinatorPin != w.co.service.Pin().String() {
-				t.Errorf("CASetup names the tenant %q at %q pinned %q, want the account's, %q at %q", got.Tenant, got.CoordinatorURL, got.CoordinatorPin, tenant, w.co.service.URL())
+			if got := len(w.asked(t)) - asked; got != 0 || len(w.co.requests) != policies {
+				t.Errorf("the helper was asked %d times and the coordinator took %d policies, want none", got, len(w.co.requests)-policies)
 			}
 		})
 	}

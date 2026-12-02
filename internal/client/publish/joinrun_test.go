@@ -302,6 +302,11 @@ func TestAJoinRunStopsOrEndsAtTheIdOfEachRefusal(t *testing.T) {
 		}, end: JoinEndRootBlocked, answered: true},
 		{name: "a server with no KRL listing", args: answerArgs, offer: func(o *hostanchor.Offer) { o.KRLListing = false },
 			end: JoinOfferRefused, reason: JoinReasonKRLListing, answered: true},
+		{name: "a server with --ca whose routine CA key the head holds", args: JoinArgs{Name: "web1", Addrs: joinAddrs, Wait: time.Second, CodeStdin: true, CAChoice: CAChoice{CA: true}},
+			setup: func(t *testing.T, w *serverJoinWorld) {
+				w.offer.CA = heldCAKeys(t, w.addWorld)
+				w.jc = newJoinCoordinator(t, joinTyped, w.offer)
+			}, end: JoinOfferRefused, reason: JoinReasonCAKeyInUse, answered: true},
 		{name: "a server below the build floor", args: answerArgs, offer: func(o *hostanchor.Offer) { o.Build = "v0.0.9" }, end: JoinEndOldBuild, answered: true},
 		{name: "a server that only the root account reaches, with no install user and with break-glass keys", args: answerArgs,
 			offer: func(o *hostanchor.Offer) { o.RootLogin, o.InstallUser = hostanchor.RootAccount, "" },
@@ -536,7 +541,7 @@ func TestAPublishOfTheNameIsTheJoinsOnlyWithItsReportKey(t *testing.T) {
 		{"this join's offer", w.offer, true},
 		{"another server's offer for the name", other, false},
 	} {
-		mine, _, err := w.publisher().joinPublished(t.Context(), hostjoin.Joined{Name: "web1", Offer: tc.offer})
+		_, _, mine, err := w.publisher().joinPublished(t.Context(), hostjoin.Joined{Name: "web1", Offer: tc.offer})
 		if err != nil || mine != tc.mine {
 			t.Errorf("%s: the publish is the join's %v (%v), want %v", tc.name, mine, err, tc.mine)
 		}
@@ -618,6 +623,100 @@ func TestACancelEndsOnlyAJoinBeforeTheApproval(t *testing.T) {
 			res := w.join(t, cancelArgs, "")
 			if _, _, cancels := w.jc.counts(); res.End != tc.end || res.Detail != tc.detail || res.Stop != "" || cancels != tc.cancels {
 				t.Errorf("the cancel is %+v (%v) with %d cancels sent, want the end %q with the detail %q and %d", res, res.Cause, cancels, tc.end, tc.detail, tc.cancels)
+			}
+		})
+	}
+}
+
+func TestACAStopKeepsTheJoinAndTheRunAfterItPublishesTheNewChoice(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		custody string
+		stop    string
+		then    CAChoice
+	}{
+		{name: "an offer with no routine CA key", stop: JoinStopNoCAKey},
+		{name: "an offer whose key is in a file", custody: hostreport.CustodyFile, stop: JoinStopCAKeyInFile, then: CAChoice{CA: true, NoTPM: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var k hostreport.CAKeys
+			if tc.custody != "" {
+				k = caKeysOf(t, tc.custody)
+			}
+			w := newServerJoinWorld(t, func(o *hostanchor.Offer) { o.CA = k })
+			args := answerArgs
+			args.CAChoice = CAChoice{CA: true}
+			policies := len(w.co.requests)
+			res := w.join(t, args, joinTyped+"\n")
+			if _, _, cancels := w.jc.counts(); res.Stop != tc.stop || res.Gets == nil || !res.Gets.RoutineCA || cancels != 0 || len(w.co.requests) != policies || w.record(t).Approved {
+				t.Fatalf("the answering run is %+v (%v) with %d cancels and %d policies, want the stop %q with gets and none of either", res, res.Cause, cancels, len(w.co.requests)-policies, tc.stop)
+			}
+			if tc.stop == JoinStopNoCAKey && !strings.Contains(res.Cause.Error(), "tilism ca host web1") {
+				t.Errorf("the stop's line is %q, want it to name tilism ca host web1", res.Cause)
+			}
+			then := resumeArgs
+			then.CAChoice = tc.then
+			if res := w.join(t, then, ""); res.End != JoinEndJoined || res.Gets == nil || res.Gets.RoutineCA != tc.then.CA {
+				t.Fatalf("the run after the stop is %+v (%v), want joined with routine_ca %v", res, res.Cause, tc.then.CA)
+			}
+			if doc := w.headDoc(t); (doc.CAHost.Name == "web1") != tc.then.CA {
+				t.Errorf("the head names %q as the CA's host, want web1: %v", doc.CAHost.Name, tc.then.CA)
+			}
+		})
+	}
+}
+
+func TestAJoinsGetsSayWhatItsPublishDidToTheCA(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name           string
+		ca             bool
+		moveDuring     bool
+		rerun, rerunCA bool
+		wantFrom       string
+	}{
+		{name: "a join with --ca during whose wait the CA moves to ca2", ca: true, moveDuring: true, wantFrom: "ca2"},
+		{name: "an approval with --ca, and a run after it without", ca: true, rerun: true, wantFrom: "ca1"},
+		{name: "an approval without --ca, and a run after it with", rerun: true, rerunCA: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w := newServerJoinWorld(t, func(o *hostanchor.Offer) { o.CA = caKeysOf(t, hostreport.CustodyTPM) })
+			moveTo := func(name string) {
+				m := caMove(t)
+				m.Name = name
+				w.writePolicy(t, "hosts: {}\n")
+				if err := w.moveCA(t, m); err != nil {
+					t.Errorf("moving the CA to %s: %v", name, err)
+				}
+				w.writePolicy(t, addPolicy)
+			}
+			moveTo("ca1")
+			if tc.moveDuring {
+				w.jc.onWait = func() { moveTo("ca2") }
+			}
+			down := func(*ownerv1.PutHostKeyRequest) (*ownerv1.PutHostKeyResponse, error) {
+				return nil, errors.New("the key document upload is down")
+			}
+			if tc.rerun {
+				w.co.answerHostKey.Store(&down)
+			}
+			args := answerArgs
+			args.CAChoice = CAChoice{CA: tc.ca}
+			res := w.join(t, args, joinTyped+"\n")
+			if tc.rerun {
+				if res.Stop != JoinStopService {
+					t.Fatalf("the answering run is %+v (%v), want the stop service", res, res.Cause)
+				}
+				w.co.answerHostKey.Store(nil)
+				then := resumeArgs
+				then.CAChoice = CAChoice{CA: tc.rerunCA}
+				res = w.join(t, then, "")
+			}
+			if res.Gets == nil || res.Gets.RoutineCA != tc.ca || res.Gets.CAMovesFrom != tc.wantFrom {
+				t.Errorf("the run is %+v (%v), want routine_ca %v and ca_moves_from %q", res, res.Cause, tc.ca, tc.wantFrom)
 			}
 		})
 	}

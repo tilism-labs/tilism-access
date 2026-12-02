@@ -69,6 +69,10 @@ func (p Publisher) laterPlan(ctx context.Context, paths localstate.Paths, servic
 		return plan{}, false, err
 	}
 	vet := func(compiled) error { return nil }
+	move := m
+	if e != nil {
+		move = e.CA
+	}
 	switch {
 	case en != nil:
 		vet = func(c compiled) error { return en.vet(head.Doc(), c) }
@@ -85,7 +89,7 @@ func (p Publisher) laterPlan(ctx context.Context, paths localstate.Paths, servic
 	return plan{
 		name: nameLater,
 		compile: func() (compiled, error) {
-			return p.compileNext(ctx, paths, service, s, read, head, expired, vet, m, d, e == nil && m == nil && d == nil)
+			return p.compileNext(ctx, paths, service, s, read, head, expired, vet, move, d, e == nil && m == nil && d == nil)
 		},
 		sign: func(g *gate.Gate, c compiled) (signatures, error) {
 			g.WithFollow(signerChain(ctx, v, fetcher(service, s.Tenant, read), head, c.bases.of(c.grants)))

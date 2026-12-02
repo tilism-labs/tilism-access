@@ -351,7 +351,9 @@ func TestHostAddOnAKnownHost(t *testing.T) {
 		{name: "a head that dropped the host since this device stored it, and the --fingerprint of its key, which is refused before any enrol", first: hosts.PinFirstUse,
 			prepare: func(t *testing.T, a *addWorld, h *HostAdd) {
 				h.Fingerprint = a.fingerprint()
-				if _, err := a.tryNextPolicy(func(d *policydoc.Doc) { d.Hosts = policydoc.Entries[policydoc.Host]{} }, nil); err != nil {
+				if _, err := a.tryNextPolicy(func(d *policydoc.Doc) {
+					d.Hosts, d.Grants = policydoc.Entries[policydoc.Host]{}, policydoc.List[policydoc.Grant]{}
+				}, nil); err != nil {
 					t.Fatal(err)
 				}
 			},

@@ -64,6 +64,7 @@ type Enrolment struct {
 	Head        string
 	Version     uint64
 	ReplacesKey bool
+	CA          *CAMove
 }
 
 // Enrolled is what a publish that enrolled a host leaves for the report that `host add` waits for: the grants document

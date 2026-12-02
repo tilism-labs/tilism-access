@@ -4396,7 +4396,7 @@ The document of the same invite on `phone` when `laptop` revealed first:
 The examples in this section are real output, because a test of the CLI compares each to what `device approve --json` prints,
 from the build of this form on (#764).
 
-## `tilism host join NAME --json [--addr ADDR]... [--wait-s N] [--code-stdin | --code-file PATH | --cancel]`
+## `tilism host join NAME --json [--addr ADDR]... [--ca [--no-tpm]] [--wait-s N] [--code-stdin | --code-file PATH | --cancel]`
 `tilism host join --peek --json [--wait-s N] (--code-stdin | --code-file PATH)`
 
 This is the owner's side of adding a server that installed tilism by the install command, for a program that runs it,
@@ -4433,6 +4433,13 @@ A server is added in these runs, and a run that stops goes on from where it stop
 - `--wait-s N` bounds each wait of 1 run on its own, the wait for the server's report included, and not the run as a
   whole. It is an integer from 1 to 270,
   and 60 when it is not given, as in `init --device-token-file --json` (its rule 1).
+- `--ca` is the sheet's choice "This server signs my agents' certificates". The approval then also makes the server
+  the routine CA with the key that its offer carries, which the server starts once it applies that policy, so adding
+  a server that is also the routine CA is still 1 approval. `--no-tpm` accepts a routine CA key that the server holds
+  in a file and not in a TPM (rule 4), and it comes only with `--ca`. Both come only with NAME, so a peek or a
+  `--cancel` with either is exit 2. The approval publishes by the flags of the run that reaches it. A run after a CA
+  stop (rule 8) has NAME and no code, so it takes NAME and the addresses from the record that the answer bound, and
+  it may change only `--ca` and `--no-tpm`.
 
 A code reaches a run in 1 of 2 ways, and never on the command line. `--code-stdin` reads it from the first line of
 stdin. `--code-file PATH` reads it from the first line of the file at the absolute PATH, which the app creates with mode
@@ -4445,24 +4452,28 @@ design (#395):
 
 ```json
 {
-  "v": 1, "server": "db2", "handle": "4F7K", "account_check": "X7RM-2KQ9-H4TW-8NCE", "answered": true,
+  "v": 2, "server": "db2", "handle": "4F7K", "account_check": "X7RM-2KQ9-H4TW-8NCE", "answered": true,
   "offer": {
     "verified": true, "hostname": "\"db2\"", "suggested_name": "db2", "addrs": ["10.0.0.12"],
     "fingerprint": "SHA256:mU8+Z5mR4ub1b1BpemOxa35dDXwY0UAX4KZTm3GdrMI",
     "os": "linux", "arch": "amd64", "build": "v0.2.0",
-    "root_login": "account", "install_user": "\"aarajh\"", "delegation": true
+    "root_login": "account", "install_user": "\"aarajh\"", "delegation": true,
+    "ca_custody": "tpm", "ca_fingerprint": "SHA256:aBjoQVgYpvDotFmrBMh2yYwfQItikhlVj1SWpUIaXrs"
   },
   "gets": {
-    "root_account": "tlmaccess-root", "break_glass_account": "\"aarajh\"", "delegation": true, "host_cert": true
+    "root_account": "tlmaccess-root", "break_glass_account": "\"aarajh\"", "delegation": true, "host_cert": true,
+    "root_login": "tlmaccess-root", "routine_ca": true, "ca_moves_from": null
   },
   "waiting_for": ["report"], "end": null, "reason": null, "detail": null, "stop": null
 }
 ```
 
-The rules, each of which holds for version 1:
+The rules, each of which holds for version 2:
 
-1. `v` is 1, any change to a key, a type or a meaning of version 1 is version 2, and so is a new id of an `end`, a
-   `stop`, a `reason` or a `waiting_for`. A reader refuses a `v` that it doesn't know. Every key is present. `end` is
+1. `v` is 2, any change to a key, a type or a meaning of version 2 is version 3, and so is a new id of an `end`, a
+   `stop`, a `reason` or a `waiting_for`. Version 2 is version 1 with the keys `offer.ca_custody`,
+   `offer.ca_fingerprint`, `gets.root_login`, `gets.routine_ca` and `gets.ca_moves_from`, the stops `no-ca-key` and
+   `ca-key-in-file` and the `reason` `ca-key-in-use` added, and every key of version 1 keeps its meaning. A reader refuses a `v` that it doesn't know. Every key is present. `end` is
    null unless the document is an end (rule 7), `stop` is null unless it is a stop, `reason` is null unless `end` or
    `stop` is `offer-refused` (rule 8), `detail` is null unless the id is `root-blocked`, `apply-refused`, `addr-taken`
    or `offer-refused` with the `reason` `host-key-in-use` (rule 7), and `waiting_for` holds the id of the wait that the
@@ -4499,7 +4510,13 @@ The rules, each of which holds for version 1:
    when the server's sshd lets root in with keys, `account` when it doesn't and the account `tlmaccess-root` can log in,
    and `blocked` when neither holds. `install_user` is the account that ran the install under sudo, and it is null when
    the offer has none. `delegation` is true when the offer asks for a delegation by carrying `delegate_pub`, and false
-   when it doesn't.
+   when it doesn't. `ca_custody` is how the server holds the routine CA key that it made when it started the join:
+   `tpm` in its TPM, `file` in a 0600 file on its disk, which is not encrypted, and null when the offer carries no
+   such key, as from a server that can't run a routine CA (spec/hostjoin.md, "The offer"). `ca_fingerprint` is the
+   SHA-256 fingerprint of that key, null exactly when `ca_custody` is. Both are shown raw, because the format check
+   closed their grammar. The sheet offers the choice "This server signs my agents' certificates" only when
+   `ca_custody` is not null, and for `file` it says that the key sits unencrypted on db2's disk and passes `--no-tpm`
+   only once the owner accepts that.
 5. `gets` is null until the server's confirmation verifies. After that it is what the server gets, or would have got at
    an end before the approval, and the approval window also shows it. `root_account` is the account that tilism
    creates on the server for the owner's root logins. It is `tlmaccess-root` when `offer.root_login` is `account`, and
@@ -4508,7 +4525,24 @@ The rules, each of which holds for version 1:
    It is null when `offer.root_login` is `blocked` or the head has no break-glass keys. `delegation` is true when the
    server gets its delegation, and
    false when the offer asks for none, or when its `ek_issuer` is not trusted, which gives no delegation and is not a
-   refusal. `host_cert` is true when the server gets a host certificate.
+   refusal. `host_cert` is true when the server gets a host certificate. `root_login` is the account that the owner's
+   root login on the server logs in as once the approval's policy applies: `root` when `offer.root_login` is `direct`
+   and `tlmaccess-root` when it is `account`. The approval adds that grant, which `tilism host setup-root` adds on its
+   own, unless the policy already gives the owner that login. It is null when `offer.root_login` is `blocked`. A head
+   whose `admin_threshold` is above 1 never reaches the approval, because every publish that enrols a server needs
+   that many keys, as `host add`'s does. `routine_ca` is true when the run has `--ca`, and false otherwise, and past
+   the approval it is true when the approval's publish made db2 the routine CA, whatever the flags of the run that
+   prints it. `ca_moves_from` names the routine CA that db2 replaces, which signs nothing once the approval's publish
+   is stored: the name of the server that the head's `ca_host` names when the head's `routine_ca_operator` is
+   `customer`, the id `@hosted` when the head has a `routine_ca` that the vendor runs, and null when `routine_ca` is
+   false or the head names no CA that runs. Past an approval whose publish an earlier run stored and did not record, as
+   after a crash, `routine_ca` is true when the current head names db2 as its CA, and `ca_moves_from` is null, because
+   the head that the publish replaced is gone. The head is the one that the
+   approval's publish was built on, so a CA that another device moved while the join waited is the one that it names.
+   A server name has no `@`, so the id is never a server. The name is the head's own, which the CLI verified, so it is
+   shown raw. With a name, the app shows "Your routine CA moves from web1 to db2." once the run ends, as rule 9 says,
+   with the name in place of web1, and with `@hosted` it shows "Your routine CA moves from tilism's hosted CA to db2,
+   which then signs your agents' certificates in its place."
 6. `waiting_for` is `answer` or `report`. `answer` is a join whose answer is out and whose confirmation hasn't come,
    which on a server with a terminal waits for root to answer db2's question. The app shows `account_check` beside its
    words (below), which ask the owner to compare it with the check on db2's terminal and to answer db2's question
@@ -4563,15 +4597,35 @@ The rules, each of which holds for version 1:
    `offer-refused` with the `reason` `krl-listing`. The root login check passes, or the end is
    `root-blocked`, and a server with no `install_user` whose sshd refuses root, in a head that has break-glass keys, is
    `no-break-glass-account`. The certificate's principals are NAME and the addresses that the owner confirmed. The
-   version of `build` is at or above the floor, or the end is `old-build`. A failure that no id here or in the list
-   names reads `other`.
-9. The approval is the signer's window "db2 wants to join" with what the server gets, and it costs 1 touch. The
+   version of `build` is at or above the floor, or the end is `old-build`. With `--ca`, the verified offer carries a
+   routine CA key, or the stop is `no-ca-key`, and its `ca_custody` is `tpm` or the run has `--no-tpm`, or the stop is
+   `ca-key-in-file`. These 2 are stops and not ends, because the flags are not in the answer, so the record stays. The
+   peek's `ca_custody` lets the sheet avoid both, and the run checks the verified offer because a coordinator can
+   change an unverified one. So the app asks the owner at both stops, by their words below, and never drops `--ca`
+   on its own, which would let a coordinator that changed the peek drop the owner's choice unseen. Neither of the
+   offer's routine CA keys is a key that the head holds (spec/hostjoin.md, step 12), or the end is `offer-refused`
+   with the `reason` `ca-key-in-use`, because a server that offers another's key is not the server that it claims to
+   be. A failure that no id here or in the list names reads `other`.
+9. The approval is the signer's window "db2 wants to join" with what the server gets, and it costs 1 touch. The run
+   that answers goes from the server's confirmation to the approval with no document between, so the app holds no
+   `gets` before the window opens. The window shows the change of the routine CA's key and of the CA host, with the
+   server that stops being the CA, in the lines that it shows for any publish, so signer.md has no rule of its own for
+   it. With `--ca`, once the run ends the app shows "db2 is your routine CA, so it signs your agents' everyday
+   certificates. Its key is SHA256:…", with `offer.ca_fingerprint` in full, and the line of `ca_moves_from` (rule 5).
+   At `apply-refused` the publish is stored, so the head names db2 as the CA, but nothing signs, and removing db2
+   leaves no routine CA, because host remove puts back none. So there the app shows instead "db2 is your routine CA,
+   but it refused the policy, so nothing signs your agents' certificates until it applies it. If you remove db2, choose
+   another server to sign them.", followed by "web1 can sign them again if you make it your routine CA." when
+   `ca_moves_from` names a server, and by "tilism's hosted CA doesn't come back by itself." when it is `@hosted`.
+   Adding a server is this 1 approval, and the owner's first ssh to db2 uses
+   the session of `tilism login`, because the approval signs no login certificate. The
    coordination calls before it sign with the read key and need no touch. After the approval the run waits for the
    server's report, as long as `--wait-s` allows, and ends at `joined`, at `apply-refused`, or at the wait `report`. A
    publish that fails after the touch is the stop `service`. The run keeps the signed publish, and the next run posts
    it before it signs anything else, so the stop still changed nothing more on the server.
 10. Exit 0 is `joined` or a `--peek` document (rule 12), exit 1 is a stop, which prints the document (rule 7), exit 2
-    is a run with NAME and a code and no `--addr`, exit 3 is a wait or another end, and exit 75 and 77 are as for
+    is a run with NAME and a code and no `--addr`, a run with `--addr` and no code, `--no-tpm` without `--ca`, or
+    either of them with `--peek` or `--cancel`, exit 3 is a wait or another end, and exit 75 and 77 are as for
     `pending --json` (its rule 9). Exit 2 and any other exit print nothing on stdout and 1 `tilism:` line on stderr.
 11. No document holds the code or any part of it, except `handle`, which is the code's public first group and is not
     secret (D2). The app keeps the code out of every push and every log, and so logs no stdin of a run.
@@ -4588,7 +4642,8 @@ The rules, each of which holds for version 1:
     `end`, its `waiting_for` is empty, `answered` is false, and every other key is null. A `--cancel` at `report` or
     over a record that holds an end prints the record's own document.
 14. The example is the output of the built command (#1553), which TestHostJoinJSONMatchesTheExampleOfJSONMd holds byte
-    for byte.
+    for byte. Its version 2 keys were written before the build of #1660, whose run with `--ca` the test then holds to
+    it, and its `ca_fingerprint` is that of the corpus key `ecdsa-p256`.
 
 The ids and the words that the app shows are these.
 
@@ -4621,7 +4676,8 @@ The ids and the words that the app shows are these.
   `format`. `format`: "Reinstall tilism on db2." `host-key-in-use`: the `detail`, which is, for example, "db2 has
   the same SSH host key as web1, as a cloned image does. Give db2 its own host keys, then run the install's join
   again." `krl-listing`: "db2 couldn't check its own SSH key revocation list. Run the install's join again on db2."
-  Nothing is signed.
+  `ca-key-in-use`: "db2 offered a routine CA key that your account already uses. Reinstall tilism on db2, then run
+  the install's join again." Nothing is signed.
 - Ends of the account. `root-blocked`: "db2's sshd won't let tlmaccess-root log in." followed by its `detail`.
   `no-break-glass-account`: "Run the install with sudo from your own account on db2, so your emergency keys have an
   account there." `apply-refused`: "db2 refused its first access." followed by its `detail`, which is, for example,
@@ -4632,7 +4688,16 @@ The ids and the words that the app shows are these.
   burned. `name-taken`: "There's already a server called db2. Choose another name." `addr-taken`: "An address of db2
   already belongs to another server, so nothing was sent to db2. Remove that address from db2's addresses, or remove the
   other server first." followed by its `detail`, such as "10.0.0.12 is held by web1." `no-record`: "There's no join
-  of db2 waiting on this device. Type the code that the server shows." `too-many`: "Too many codes didn't match. Try
+  of db2 waiting on this device. Type the code that the server shows." `no-ca-key`: "db2 has no key for a routine
+  CA, so it can't sign your agents' certificates. You can add db2 without that choice, and make it your routine CA
+  later once it has a key." The app asks whether to add db2 without it, and runs the command again without `--ca` on
+  a yes and `--cancel` on a no. `ca-key-in-file`: "db2 has no TPM, so its routine CA key would sit unencrypted in a
+  file on its disk. Add db2 that way only if you accept that." The app runs the command again with `--no-tpm`,
+  without `--ca`, or with `--cancel`, by the owner's choice. It may ask 1 question with those 3 choices, or ask
+  whether to accept the file key and, on a no, whether to add db2 without that choice, as at `no-ca-key`, and either
+  form meets this rule. The app's words
+  name no command. The CLI puts the command in 1 `tilism:` line on stderr, which the app doesn't show: `tilism ca host
+  db2` at `no-ca-key`. `too-many`: "Too many codes didn't match. Try
   again in a few minutes.", because the
   coordination service gives back 1 try every 180 seconds (spec/proto.md, "Host joins", the limits).
   `too-many-joins`: "This account has 10 servers waiting to join. Finish adding one, or cancel it, then type the code

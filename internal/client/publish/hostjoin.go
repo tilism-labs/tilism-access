@@ -31,6 +31,7 @@ type HostJoin struct {
 	Anchor hostanchor.Anchor
 	// Wait bounds the wait for the server's report ([JoinPublish.AwaitReport]); 0 is host add's 90 seconds.
 	Wait time.Duration
+	CAChoice
 }
 
 // joinBuildFloor is the lowest build of the host service that a server may join with. Release prep raises it whenever a
@@ -58,7 +59,10 @@ func (p Publisher) JoinHost(ctx context.Context, j HostJoin) (JoinPublish, error
 	if err := checkHostName(j.Name); err != nil {
 		return JoinPublish{}, err
 	}
-	ad := &addition{p: p, a: HostAdd{Name: j.Name}, join: &j}
+	if err := j.Check(); err != nil {
+		return JoinPublish{}, err
+	}
+	ad := &addition{p: p, a: HostAdd{Name: j.Name, CAChoice: j.CAChoice}, join: &j}
 	if err := ad.readJoinLocally(); err != nil {
 		return JoinPublish{}, err
 	}
@@ -158,7 +162,7 @@ func (r joinReach) enrol(_ context.Context, _ ssh.PublicKey, anchor hostanchor.A
 	if !hostanchor.ValidInstallUser(user) {
 		user = ""
 	}
-	return hostanchor.Enrolled{HostPub: o.HostPub, ReportPub: o.ReportPub, DelegatePub: o.DelegatePub, EKIssuer: o.EKIssuer,
+	return hostanchor.Enrolled{HostPub: o.HostPub, ReportPub: o.ReportPub, DelegatePub: o.DelegatePub, CA: o.CA, EKIssuer: o.EKIssuer,
 		RootLogin: o.RootLogin, RootLoginWhy: o.RootLoginWhy, InstallUser: user, KRLListing: o.KRLListing}, nil
 }
 

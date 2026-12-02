@@ -2,9 +2,7 @@ package enrol
 
 import (
 	"bytes"
-	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"go/ast"
@@ -17,128 +15,10 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/crypto/ssh"
-
 	"github.com/tilism-labs/tilism-access/internal/cahost"
 	"github.com/tilism-labs/tilism-access/internal/client/ownerssh"
 	"github.com/tilism-labs/tilism-access/internal/enroltest"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 )
-
-// caInstallMarker is in the command that installs the CA and in no other, --installed's included, so it holds the quote that
-// closes the command.
-const caInstallMarker = "tlmaccess-ca --install" + rootEnd
-
-func caSpecFor(adminKey string) CASpec {
-	return CASpec{CoordinatorURL: "https://coordinator.example.test", CoordinatorPin: coordinatorPin, Tenant: "123e4567-e89b-42d3-a456-426614174000",
-		Custody: CustodyTPM, Anchor: policydoc.Anchor{Keys: []string{adminKey}, Threshold: 1}}
-}
-
-func installOn(t *testing.T, r rig, spec CASpec, reply enroltest.Reply) (CAKeys, error) {
-	t.Helper()
-	r.host.ScriptContaining(caInstallMarker, reply)
-	s, err := OpenSession(r.probeConfig(), testTarget, r.host.HostKey.PublicKey())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = s.Close() }()
-	return InstallCA(t.Context(), s, "web1", spec)
-}
-
-func TestInstallCATakesOnlyTheAnswerItKnows(t *testing.T) {
-	line := func(s ssh.Signer) string { return enroltest.Line(s.PublicKey()) }
-	ca, relay, fileCA, p256Relay := line(enroltest.NewECDSASigner(t)), line(enroltest.NewSigner(t)), line(enroltest.NewSigner(t)), line(enroltest.NewECDSASigner(t))
-	tests := []struct {
-		name            string
-		answer          string
-		custody, wantCA string
-		wantErr         error
-	}{
-		{name: "the 2 keys, as cmd/tlmaccess-ca prints them", answer: fmt.Sprintf(`{"ca":%q,"relay":%q}`+"\n", ca, relay)},
-		{name: "the 2 keys of a file custody", custody: CustodyFile, wantCA: fileCA, answer: fmt.Sprintf(`{"ca":%q,"relay":%q}`+"\n", fileCA, relay)},
-		{name: "a CA key of the TPM's type, under a file custody", custody: CustodyFile, answer: fmt.Sprintf(`{"ca":%q,"relay":%q}`+"\n", ca, relay), wantErr: ErrCAAnswer},
-		{name: "a relay key that is not ed25519", answer: fmt.Sprintf(`{"ca":%q,"relay":%q}`+"\n", ca, p256Relay), wantErr: ErrCAAnswer},
-		{name: "no answer", answer: "", wantErr: ErrCAAnswer},
-		{name: "an answer with no line end", answer: fmt.Sprintf(`{"ca":%q,"relay":%q}`, ca, relay), wantErr: ErrCAAnswer},
-		{name: "no relay key", answer: fmt.Sprintf(`{"ca":%q}`+"\n", ca), wantErr: ErrCAAnswer},
-		{name: "a field that the answer does not have", answer: fmt.Sprintf(`{"ca":%q,"relay":%q,"extra":1}`+"\n", ca, relay), wantErr: ErrCAAnswer},
-		{name: "a second object after the first", answer: fmt.Sprintf(`{"ca":%q,"relay":%q}`+"\n"+`{"ca":%q,"relay":%q}`+"\n", ca, relay, ca, relay), wantErr: ErrCAAnswer},
-		{name: "a line that is no key", answer: fmt.Sprintf(`{"ca":%q,"relay":"not a key"}`+"\n", ca), wantErr: ErrCAAnswer},
-		{name: "more than the cap", answer: strings.Repeat("a", maxCAAnswer+1), wantErr: ownerssh.ErrTooLong},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			r := newRig(t, false)
-			spec := caSpecFor(ca)
-			spec.Custody = cmp.Or(tt.custody, CustodyTPM)
-			got, err := installOn(t, r, spec, enroltest.Reply{Text: tt.answer})
-			if !errors.Is(err, tt.wantErr) {
-				t.Fatalf("InstallCA = %v, want %v", err, tt.wantErr)
-			}
-			if err != nil {
-				if got.CA != nil || got.Relay != nil {
-					t.Errorf("InstallCA refused and still returned %+v", got)
-				}
-				return
-			}
-			if wantCA := cmp.Or(tt.wantCA, ca); enroltest.Line(got.CA) != wantCA || enroltest.Line(got.Relay) != relay {
-				t.Errorf("InstallCA returned %s and %s, want the answer's 2 keys", enroltest.Line(got.CA), enroltest.Line(got.Relay))
-			}
-			conns := r.host.Seen()
-			if last := conns[len(conns)-1]; last.Command != caInstallCommand {
-				t.Errorf("the host was asked %q, want %q", last.Command, caInstallCommand)
-			}
-			var sent map[string]json.RawMessage
-			if err := json.Unmarshal(conns[len(conns)-1].Stdin, &sent); err != nil || len(sent) != 5 {
-				t.Errorf("the host read %q, want 1 JSON object of the 5 fields of the spec: %v", conns[len(conns)-1].Stdin, err)
-			}
-		})
-	}
-}
-
-func TestInstallCATellsApartWhyTheServerRefused(t *testing.T) {
-	tests := []struct {
-		name    string
-		status  uint32
-		wantErr error
-		advice  string
-	}{
-		{"no TPM", 3, ErrCANoTPM, "tilism ca host web1 --no-tpm to keep the CA's key in a 0600 file that only the CA's own user reads, which is not encrypted"},
-		{"not Linux with systemd", 4, ErrCAPlatform, "upgrade web1"},
-		{"no tlmaccess-ca on the server", 127, ErrCAPlatform, "upgrade web1"},
-		{"an account that is not the CA's", 5, ErrCAUserTaken, "Rename or remove that account on web1"},
-		{"a key that is gone", 6, ErrCAKeyLost, "tilism ca uninstall web1 and then tilism ca host web1"},
-		{"a failed install", 1, nil, ""},
-		{"the ssh that could not connect", 255, nil, ""},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			r := newRig(t, false)
-			ca := enroltest.Line(enroltest.NewSigner(t).PublicKey())
-			got, err := installOn(t, r, caSpecFor(ca), enroltest.Reply{Status: tt.status, Stderr: "the server says so\n"})
-			switch {
-			case err == nil:
-				t.Fatal("InstallCA succeeded")
-			case tt.wantErr != nil && !errors.Is(err, tt.wantErr), errors.Is(err, ErrCARefused) != (tt.wantErr != nil):
-				t.Fatalf("InstallCA = %v, want %v, and a refusal of the server only for a status that it tells apart", err, tt.wantErr)
-			case !strings.Contains(err.Error(), tt.advice), !strings.Contains(err.Error(), `"the server says so"`):
-				t.Fatalf("InstallCA = %v, want the advice %q and the server's own line", err, tt.advice)
-			}
-			if got.CA != nil || got.Relay != nil {
-				t.Errorf("InstallCA failed and still returned %+v", got)
-			}
-		})
-	}
-}
-
-func TestInstallCARefusesASpecOverWhatTheHostReads(t *testing.T) {
-	r := newRig(t, false)
-	spec := caSpecFor("k")
-	spec.Anchor.Keys = make([]string, 70000)
-	if _, err := installOn(t, r, spec, enroltest.Reply{}); !errors.Is(err, ErrCASpec) || len(r.host.Seen()) != 0 {
-		t.Errorf("InstallCA = %v after %d connections, want %v and none", err, len(r.host.Seen()), ErrCASpec)
-	}
-}
 
 func TestUninstallCAIsNilOnlyForAnExitOfZero(t *testing.T) {
 	const platform = "Nothing was removed on web1, because a CA runs only on a server that has Linux with systemd"
@@ -152,12 +32,12 @@ func TestUninstallCAIsNilOnlyForAnExitOfZero(t *testing.T) {
 	}{
 		{name: "exit 0", reply: enroltest.Reply{Text: "removed\n"}},
 		{name: "not Linux with systemd", reply: enroltest.Reply{Status: 4}, wantErr: ErrCAPlatform, refused: true,
-			want: []string{"the server refused to remove the CA: it is not Linux with systemd and tlmaccess-ca. " + platform, "run tilism ca host on another server now"}, not: []string{"refused to install", "upgrade"}},
+			want: []string{"the server refused to remove the CA: it is not Linux with systemd and tlmaccess-ca. " + platform, "run tilism ca host on another server now"}, not: []string{"upgrade"}},
 		{name: "no tlmaccess-ca on the server", reply: enroltest.Reply{Status: 127}, wantErr: ErrCAPlatform, refused: true,
-			want: []string{"the server refused to remove the CA: it is not Linux with systemd and tlmaccess-ca. " + platform}, not: []string{"refused to install", "upgrade"}},
+			want: []string{"the server refused to remove the CA: it is not Linux with systemd and tlmaccess-ca. " + platform}, not: []string{"upgrade"}},
 		{name: "an account that is not the CA's", reply: enroltest.Reply{Status: 5}, wantErr: ErrCAUserTaken, refused: true,
-			want: []string{"the server refused to remove the CA: it has an account called tlmaccess-ca that is not a service account. Nothing was removed on web1, because tilism never deletes an account that it did not make. Rename or remove that account on web1, and run tilism ca uninstall web1 again"}, not: []string{"refused to install", "repairs"}},
-		{name: "a status that only an install exits with", reply: enroltest.Reply{Status: 3, Stderr: "the server says so\n"}, want: []string{"did not finish", `"the server says so"`}},
+			want: []string{"the server refused to remove the CA: it has an account called tlmaccess-ca that is not a service account. Nothing was removed on web1, because tilism never deletes an account that it did not make. Rename or remove that account on web1, and run tilism ca uninstall web1 again"}, not: []string{"repairs"}},
+		{name: "a status that the removal does not tell apart", reply: enroltest.Reply{Status: 3, Stderr: "the server says so\n"}, want: []string{"did not finish", `"the server says so"`}},
 		{name: "a failed removal", reply: enroltest.Reply{Status: 1, Stderr: "the server says so\n"}, want: []string{`"the server says so"`}},
 		{name: "more than the cap", reply: enroltest.Reply{Text: strings.Repeat("a", maxCAAnswer+1)}, wantErr: ownerssh.ErrTooLong},
 	}
@@ -306,11 +186,11 @@ func caRefusalDrift(src []byte) []string {
 	for _, c := range []struct {
 		name string
 		want error
-	}{{"exitNoTPM", ErrCANoTPM}, {"exitPlatform", ErrCAPlatform}, {"exitUserTaken", ErrCAUserTaken}, {"exitKeyLost", ErrCAKeyLost}} {
+	}{{"exitPlatform", ErrCAPlatform}, {"exitUserTaken", ErrCAUserTaken}} {
 		code, found := codes[c.name]
 		if !found {
 			drift = append(drift, c.name+" is not a constant of main.go")
-		} else if _, got := caRefusal(caInstall, code, "web1"); !errors.Is(got, c.want) {
+		} else if _, got := caRefusal(caUninstall, code, "web1"); !errors.Is(got, c.want) {
 			drift = append(drift, fmt.Sprintf("%s is %d, which caRefusal gives %v, want %v", c.name, code, got, c.want))
 		}
 	}
@@ -331,7 +211,7 @@ func TestCARefusalIsTheTableOfTheCAsExitCodes(t *testing.T) {
 		{name: "main.go as it is"},
 		{name: "a code that main.go changed", pattern: `(exitUserTaken\s*=\s*)5`, repl: "${1}9", want: "exitUserTaken is 9"},
 		{name: "a constant that main.go lost", pattern: `\bexitPlatform\b`, repl: "exitPlatformGone", want: "exitPlatform is not a constant"},
-		{name: "a code that is no integer", pattern: `(exitNoTPM\s*=\s*)3`, repl: "${1}1 + 2", want: "neither an integer"},
+		{name: "a code that is no integer", pattern: `(exitPlatform\s*=\s*)4`, repl: "${1}1 + 3", want: "neither an integer"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
