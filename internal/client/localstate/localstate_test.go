@@ -292,7 +292,7 @@ func TestReleaseEndsTheLockWhileAnotherDescriptorSharesTheFile(t *testing.T) {
 }
 
 func TestTheLoginCertificateLockIsOneLockWhoeverTakesIt(t *testing.T) {
-	p := Paths{ModeLock: filepath.Join(t.TempDir(), "tilism", "mode.lock"), Owner: filepath.Join(t.TempDir(), "owner")}
+	p := Paths{ModeLock: filepath.Join(t.TempDir(), "tilism", "mode.lock"), Owner: t.TempDir()}
 	held, err := TryEnsure(p.Owner)
 	if err != nil {
 		t.Fatal(err)
@@ -321,8 +321,18 @@ func TestTheLoginCertificateLockIsOneLockWhoeverTakesIt(t *testing.T) {
 	}
 }
 
-func TestWaitEnsureStopsWithItsContext(t *testing.T) {
+func TestWaitEnsureMakesNoOwnerStateDirectoryThatIsGone(t *testing.T) {
 	owner := filepath.Join(t.TempDir(), "owner")
+	if l, err := WaitEnsure(t.Context(), owner, 10*time.Millisecond); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("WaitEnsure = %v, %v, want the directory missing", l, err)
+	}
+	if _, err := os.Lstat(owner); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the owner state directory after the wait: %v, want none made", err)
+	}
+}
+
+func TestWaitEnsureStopsWithItsContext(t *testing.T) {
+	owner := t.TempDir()
 	held, err := TryEnsure(owner)
 	if err != nil {
 		t.Fatal(err)

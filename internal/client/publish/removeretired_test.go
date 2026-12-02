@@ -65,6 +65,13 @@ func TestRemoveRetiredRemovesOnlyARetiredDirectoryThatHoldsNoKeyOfTheHead(t *tes
 		{name: "a DIR that is no retired directory beside the state directory", prepare: func(t *testing.T, w *world) string {
 			return filepath.Join(filepath.Dir(w.paths.Owner), "owner-old")
 		}, want: isUsage, says: "is not a directory that a recovery with --fresh-state retired"},
+		{name: "a DIR that state end-account renamed, which only that command deletes", prepare: func(t *testing.T, w *world) string {
+			dir := w.paths.Owner + "-ended-" + retiredStamp
+			if err := keys.Save(dir, w.state(t)); err != nil {
+				t.Fatal(err)
+			}
+			return dir
+		}, want: isUsage, says: "is not a directory that a recovery with --fresh-state retired", kept: true},
 		{name: "a DIR that is a link", prepare: func(t *testing.T, w *world) string {
 			real := w.retiredCopy(t, retiredStamp, asIs)
 			dir := w.paths.Owner + "-retired-20261124T090000Z"

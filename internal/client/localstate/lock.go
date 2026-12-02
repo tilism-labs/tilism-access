@@ -77,11 +77,11 @@ func (*ModeLock) LockAgent(p Paths) (*AgentLock, error) {
 // before the owner lock. It gets [ErrBusy] when `ensure` is signing, and does not wait.
 func (*OwnerLock) LockEnsure(p Paths) (*EnsureLock, error) { return TryEnsure(p.Owner) }
 
-// TryEnsure takes the lock of the login certificate in owner without waiting, and without the mode lock or the owner lock,
-// for `tilism ensure` and [OwnerLock.LockEnsure]. It makes the directory when it is missing, so a caller that must not make
-// one checks [OwnerStatePresent] first. A held lock is [ErrBusy].
+// TryEnsure takes the lock of the login certificate in owner without waiting, and without the mode lock or the owner lock, for
+// `tilism ensure` and [OwnerLock.LockEnsure]. It never makes the directory, and a missing one is an error that wraps
+// [fs.ErrNotExist], so an ensure that waited on `tilism state end-account` does not make it again. A held lock is [ErrBusy].
 func TryEnsure(owner string) (*EnsureLock, error) {
-	l, err := take(filepath.Join(owner, EnsureLockFile))
+	l, err := takeIn(filepath.Join(owner, EnsureLockFile))
 	if err != nil {
 		return nil, err
 	}
@@ -133,6 +133,12 @@ func take(path string) (*lock, error) {
 	if err := os.MkdirAll(filepath.Dir(path), dirMode); err != nil {
 		return nil, fmt.Errorf("localstate: %w", err)
 	}
+	return takeIn(path)
+}
+
+// takeIn opens and locks the lock file, creating it but not its directory. A directory that is missing is an error that
+// wraps [fs.ErrNotExist].
+func takeIn(path string) (*lock, error) {
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600) //nolint:gosec // G304: a fixed name inside the CLI's own directory
 	if err != nil {
 		return nil, fmt.Errorf("localstate: %w", err)

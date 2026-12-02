@@ -27,9 +27,9 @@ import (
 )
 
 // OfAccount reports whether s is a state of the account acct, by the tenant, the URL and the pin that name it.
-func (s State) OfAccount(acct Account) bool {
-	return Account{s.Tenant, s.CoordinatorURL, s.CoordinatorPin} == acct
-}
+func (s State) OfAccount(acct Account) bool { return s.Account() == acct }
+
+func (s State) Account() Account { return Account{s.Tenant, s.CoordinatorURL, s.CoordinatorPin} }
 
 // HoldsDeviceKey reports whether doc holds an admin key that the device of s signs with, staged or marked for removal included,
 // or its read key. The recovery keys that s records are not the device's, because a head of the account holds them whether the
@@ -114,25 +114,50 @@ func (a Admin) RetireKeeping(ctx context.Context, root *os.Root, dir string, s S
 // that state's device keys nor any key file in it holds a key of head. Other files with no state, or a state that can't be read,
 // keep dir.
 func CheckRetiredRemovable(root *os.Root, dir string, acct Account, head policydoc.Doc) (State, error) {
+	return checkRemovable(root, dir, []Account{acct}, &head)
+}
+
+// CheckEndedRemovable is [CheckRetiredRemovable] for a directory beside the owner state directory when the owner has ended the
+// accounts accts, with the owner's choice in place of the head's test. dir is removable when it holds no [localstate.StateFile]
+// or a state of 1 of accts whatever keys it holds. A state of another account, or one that can't be read, keeps dir.
+func CheckEndedRemovable(root *os.Root, dir string, accts []Account) (State, error) {
+	return checkRemovable(root, dir, accts, nil)
+}
+
+// ErrKept marks each refusal of [CheckRetiredRemovable] and [CheckEndedRemovable] that judged that dir stays. Their other
+// refusal is a dir that could not be read to the end, which a caller counts as a failure that a rerun takes up.
+var ErrKept = errors.New("keys: the directory is kept")
+
+type keptError struct{ error }
+
+func (keptError) Is(target error) bool { return target == ErrKept }
+
+func (e keptError) Unwrap() error { return e.error }
+
+func kept(format string, args ...any) error { return keptError{fmt.Errorf(format, args...)} }
+
+func checkRemovable(root *os.Root, dir string, accts []Account, head *policydoc.Doc) (State, error) {
 	scan, err := scanRetired(root, dir, head)
 	switch {
 	case err != nil:
 		return State{}, fmt.Errorf("keys: %s can't be read to the end, so tilism can't tell that it holds no key that your account uses: %w", dir, err)
-	case !scan.holdsFiles:
+	case !scan.holdsFiles, !scan.holdsState && head == nil:
 		return State{}, nil
 	case !scan.holdsState:
-		return State{}, fmt.Errorf("keys: %s holds files and no %s, so nothing says whose keys they are, and tilism keeps it", dir, localstate.StateFile)
+		return State{}, kept("keys: %s holds files and no %s, so nothing says whose keys they are, and tilism keeps it", dir, localstate.StateFile)
 	}
 	s, err := loadIn(root)
 	switch {
 	case err != nil:
-		return State{}, fmt.Errorf("keys: the state in %s can't be read, so nothing says whose keys it holds, and tilism keeps it: %w", dir, err)
-	case !s.OfAccount(acct):
-		return State{}, fmt.Errorf("keys: %s holds the state of another account, and tilism keeps it", dir)
-	case s.HoldsDeviceKey(head):
-		return State{}, fmt.Errorf("keys: tilism keeps %s, because your account still uses a key of the device whose state it holds", dir)
+		return State{}, kept("keys: the state in %s can't be read, so nothing says whose keys it holds, and tilism keeps it: %w", dir, err)
+	case !slices.ContainsFunc(accts, s.OfAccount):
+		return State{}, kept("keys: %s holds the state of another account, and tilism keeps it", dir)
+	case head == nil:
+		return s, nil
+	case s.HoldsDeviceKey(*head):
+		return State{}, kept("keys: tilism keeps %s, because your account still uses a key of the device whose state it holds", dir)
 	case len(scan.keeping) > 0:
-		return State{}, fmt.Errorf("keys: tilism keeps %s, because it holds a key that your account still uses, or a private key whose public key can't be read, in %s. Move those files out of it to remove it", dir, strings.Join(scan.keeping, ", "))
+		return State{}, kept("keys: tilism keeps %s, because it holds a key that your account still uses, or a private key whose public key can't be read, in %s. Move those files out of it to remove it", dir, strings.Join(scan.keeping, ", "))
 	}
 	return s, nil
 }
@@ -144,8 +169,8 @@ type retiredScan struct {
 }
 
 // scanRetired judges each regular file below root, at any depth and following no link, with [keepsRetired], not counting the
-// lock files at the top of dir.
-func scanRetired(root *os.Root, dir string, head policydoc.Doc) (retiredScan, error) {
+// lock files at the top of dir. A nil head judges no file, because the owner who ended the account chose to remove its keys.
+func scanRetired(root *os.Root, dir string, head *policydoc.Doc) (retiredScan, error) {
 	var scan retiredScan
 	err := fs.WalkDir(root.FS(), ".", func(name string, d fs.DirEntry, err error) error {
 		switch {
@@ -161,10 +186,10 @@ func scanRetired(root *os.Root, dir string, head policydoc.Doc) (retiredScan, er
 		}
 		scan.holdsFiles = true
 		scan.holdsState = scan.holdsState || (top && regular && name == localstate.StateFile)
-		if !regular {
+		if !regular || head == nil {
 			return nil
 		}
-		keeps, err := keepsRetired(root, name, head)
+		keeps, err := keepsRetired(root, name, *head)
 		if keeps {
 			scan.keeping = append(scan.keeping, filepath.Join(dir, filepath.FromSlash(name)))
 		}

@@ -8,9 +8,9 @@ import (
 	"path/filepath"
 )
 
-// RetiredLock is the 2 locks of a retired state directory, its owner lock and the lock of the login certificate in it, so while
-// they are held nothing writes a state into it. It also holds the directory opened as a root ([RetiredLock.Root]), through
-// which its holder reads and deletes it.
+// RetiredLock is the 2 locks of a retired state directory, or of a directory that `tilism state end-account` deletes: its owner
+// lock and the lock of the login certificate in it, so while they are held nothing writes a state into it. It also holds the
+// directory opened as a root ([RetiredLock.Root]), through which its holder reads and deletes it.
 type RetiredLock struct {
 	dir    string
 	root   *os.Root
@@ -32,15 +32,22 @@ func (m *ModeLock) LockRetired(dir string) (*RetiredLock, error) {
 	if err != nil {
 		return nil, errors.Join(err, owner.Release())
 	}
-	root, err := OpenPrivateRoot(dir)
-	if err == nil {
-		err = owner.heldIn(root)
-		if err != nil {
-			err = errors.Join(err, root.Close())
-		}
-	}
+	held, err := rootRetired(dir, owner, ensure)
 	if err != nil {
 		return nil, errors.Join(err, ensure.Release(), owner.Release())
+	}
+	return held, nil
+}
+
+// rootRetired opens dir with [OpenPrivateRoot] and holds the root to be the directory whose lock file owner holds. On an error
+// both locks are still the caller's.
+func rootRetired(dir string, owner *OwnerLock, ensure *EnsureLock) (*RetiredLock, error) {
+	root, err := OpenPrivateRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	if err := owner.heldIn(root); err != nil {
+		return nil, errors.Join(err, root.Close())
 	}
 	return &RetiredLock{dir: dir, root: root, owner: owner, ensure: ensure}, nil
 }

@@ -2094,6 +2094,100 @@ has no document to print, and it needs no network and no key.
    treats a key whose file is gone as nothing to end. The lock files go last so that no command takes DIR's lock
    while its state is still there.
 
+## `tilism state end-account --confirm-tenant T --json`
+
+This ends the account whose owner state this device holds, from #1673, for the tilism app's Make new keys,
+which runs it before it sets anything up again. Start over doesn't run it, because `init owner --drop-account` keeps the
+owner's keys on purpose. T is the tenant of the account that the caller ends, which the app takes from the account
+whose keys it is about to retire and not from `status --json`, and it is empty (`--confirm-tenant=`) for an owner state
+that holds no account, as after `init owner --drop-account`. The command deletes the
+owner state directory, which holds `state.json` with its keys, the rest of the owner files, the ssh config and known_hosts
+that tilism wrote, and the login key, certificate and holder sockets, and it deletes the retired directories and the
+directories where a recovery with `--fresh-state` began beside it. For each of them it first ends what the state kept of its
+device's keys outside its directory. It deletes with the functions of `tilism state remove-retired DIR` (its section), so
+tilism has 1 way to delete an owner state. It ends the account on this device only: it needs no network and no key, and the
+coordination service and the account's other devices are not told.
+
+```json
+{
+  "v": 1,
+  "tenant": "123e4567-e89b-42d3-a456-426614174000",
+  "ended": true,
+  "removed": ["/home/me/.config/tilism/owner-retired-20261123T110800Z", "/home/me/.config/tilism/owner-ended-20261124T120000Z"],
+  "kept": [],
+  "agent_joined": false,
+  "failed": []
+}
+```
+
+1. Exit 0 is a run with nothing in `failed`, and so is a device that had nothing to end, so a rerun is harmless. It
+   prints the document.
+2. Exit 2 is a form that breaks its rule, which is a missing `--confirm-tenant` or an argument, and a T that is
+   not the tenant of the owner state, an empty T included when the state holds an account, which changes nothing, so an app whose view is stale can't end another account. It
+   prints nothing on stdout and 1 `tilism:` line on stderr.
+3. Exit 75 is as for `pending --json`: another tilism command holds the lock, nothing was done, and the app tries again.
+4. Exit 1 prints the document, and stderr has `tilism:` and the failures, 1 to a line. `failed` names each path whose
+   keys or files could not be removed, or the state directory when it was not ended, so a rerun finishes the job. It
+   includes an owner state that can't be read, or whose directory is a link or can be reached by the group or others,
+   which changes nothing. It also includes a name of an ended directory (item 8) that is a link, a file or a directory
+   that others can reach, which is refused before anything is written in it and stays until the owner moves it, and a
+   directory of item 9 that can't be read to the end. A failure to take the locks of item 6 for any reason but another
+   command's hold is exit 1 with no document, only the `tilism:` line, because the run read nothing and has no document
+   to print.
+5. In the document, `v` is 1 and `tenant` is T as the call gave it. `ended` is true when no owner state of the account is
+   left in the state directory's place, so it is false only when the run did not rename the state directory. `removed`
+   is the absolute paths of the directories that the run deleted, in the order that it deleted them. `kept` is the
+   directories beside the state directory that the run judged and keeps (item 9), and stderr has a line for each that
+   says why, at exit 0 too. `agent_joined` is true when the agent directory holds a join, or a record that this tilism
+   can't read, which may hold one (item 10). Every key is always present, and a list with nothing in it is `[]`.
+6. The run takes the mode lock, the state directory's own lock and the lock of the login certificate in it, each without
+   a wait, so a held one is exit 75 before anything changes. A device with no owner state and no ended directory has
+   nothing to end, and the run changes nothing, the mode file included.
+7. An owner state is held to T, and its directory to `remove-retired`'s checks of what DIR is (its item 4), because a
+   rename moves a link and not what it names. Then the run renames the state directory to its name followed by
+   `-ended-` and the UTC time, such as `owner-ended-20261124T120000Z`, in 1 rename within its parent, and syncs the
+   parent. The rename takes the state and its ssh config and known_hosts out of ssh's `Include` at once, and that is the
+   only ssh config that tilism wrote. The `Include` line in `~/.ssh/config` stays, because it names a path and not an
+   account. Once no owner state is in the state directory's place, the run drops the owner mode from the mode file, as
+   `tilism mode remove owner` does, so the next `tilism init owner` starts as on a machine that never had one.
+8. The ended directories are then taken up together, and each is deleted in the order of its name, so one that a crash
+   left goes first. One that this run did not rename is held to `remove-retired`'s item 4 checks before its locks are
+   taken, and its locks are taken without a wait. Under them it is read and deleted only through 1 open of it, as
+   `remove-retired` reads DIR. Once the run holds every ended directory's locks and has read each one's `state.json`, it
+   takes the directories of item 9 once, for the accounts of all of those states, so no path is in both `kept` and
+   `removed`. For each ended directory it then ends what the state
+   kept of its device's keys outside the directory, keeping none: the holder of its read key under `$XDG_RUNTIME_DIR`,
+   the items of a store that sealed its read key, seal key and login key, and the holders whose sockets are in the
+   directory's own `run`, which are the login holder at `run/login.sock` and the read key's holder when it is there. A
+   holder watches the path that its socket had, which the rename took away, and ends at its next look, within 2 seconds.
+   The run waits until nothing answers at each of those sockets, for at most 6 seconds, so the holder has ended before
+   the run reports. Last it deletes the directory in `remove-retired`'s order (its item 7). A key that could not be
+   ended, or a directory of item 9 that could not be removed, keeps the ended directory, because its `state.json` names
+   those keys and that account to a rerun.
+9. Beside the state directory the run judges each retired directory of status's rule 16 and each directory where a
+   recovery with `--fresh-state` began, under that directory's own locks, as item 8 takes an ended one. A directory where
+   a recovery began is one only by the name that `init --recover --fresh-state` gives it, the state directory's name,
+   `-recovering-` and a UTC time in the form of status's rule 16, so a directory that a person named is never one. The owner's
+   choice stands in place of `removable`'s test of the head. A directory is ended and deleted as in item 8 when it holds
+   no `state.json`, as an empty one or a recovery's scratch does, or a `state.json` of an account that an ended state
+   names, whatever keys it holds. A directory whose `state.json` is of another account, or can't be read, is kept and
+   listed in `kept`, because the owner ended this account and no other, and that directory can hold the other account's
+   recovery keys. A directory that can't be read to the end is in `failed`, not `kept`, because nothing was judged, and
+   the ended directories that hold a `state.json` stay with it, so a rerun takes it up.
+10. The agent directory (`--agent-dir`, by default `~/.config/tilism-agent`) stays, with its mode, because an agent is
+    its own identity with its own key. `agent_joined` says whether an agent may still be joined, so that the app can say
+    so.
+11. A rerun after a stop at any point finishes the job. A stop before the rename changed nothing. A stop after it leaves
+    the ended directory, which the next run takes up first (item 8). That run needs no T to match when no owner state is
+    in place, because the owner chose to end the account when the directory was renamed. A stop within a deletion leaves
+    what `remove-retired`'s item 7 says, which a rerun takes up. Status does not show an ended directory, so the app runs
+    this command again until it exits 0 before it sets anything up.
+12. On a Mac the app's signer helper holds the admin key and the read key in the keychain, and the app retires those
+    items itself. tilism ends what tilism made: the holders, the items of a store that it sealed a key with, which is the
+    Secret Service on Linux, and every file.
+13. An ended directory is never a retired one. Status never lists it in `retired`, and `tilism state remove-retired`
+    refuses it as a DIR that breaks its path rule (its item 2), because this command is its 1 deleter.
+
 ## `tilism init owner --signer-cmd CMD --read-signer-cmd CMD2 --label LABEL --pub FILE --recovery-pub FILE --recovery-pub FILE --json`
 
 This is what the setup recorded when the tilism app makes this device's first owner key and its 2 recovery keys, for a

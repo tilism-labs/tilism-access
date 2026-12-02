@@ -193,6 +193,37 @@ func Retire(sock string) error {
 	return nil
 }
 
+const (
+	// endWait is 3 of the holder's looks at its socket ([watchEvery]), so a holder whose socket went just after a look has
+	// seen it gone by the next.
+	endWait = 3 * watchEvery
+	endPoll = 50 * time.Millisecond
+)
+
+// AwaitEnd returns once no holder answers at sock ([ErrNotRunning]), so that a caller that took the socket's path away knows the holder has
+// stopped serving before it reports. A holder that still answers after [endWait] is an error, and so is a socket directory that is not private
+// to this user ([ErrSocketDir]).
+func AwaitEnd(ctx context.Context, sock string) error {
+	ctx, cancel := context.WithTimeout(ctx, endWait)
+	defer cancel()
+	tick := time.NewTicker(endPoll)
+	defer tick.Stop()
+	for {
+		_, err := Holds(ctx, sock)
+		switch {
+		case errors.Is(err, ErrNotRunning):
+			return nil
+		case errors.Is(err, ErrSocketDir):
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("readagent: the holder at %s still answered when the wait for its end stopped: %w", canon.Quote([]byte(sock)), ctx.Err())
+		case <-tick.C:
+		}
+	}
+}
+
 // privateSocket refuses sock unless it is a socket, and not a link, in a directory that only this user may reach. A missing
 // directory or socket matches [fs.ErrNotExist] with [errors.Is], and a file that is not a socket is [ErrNotTheHolder].
 func privateSocket(sock string) error {
