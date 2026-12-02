@@ -39,6 +39,7 @@ func TestDecideRefusesAKeyItMustNotTrust(t *testing.T) {
 		{"known_hosts that holds another key, with a yes ready", nil, Seen{Key: keyA, KnownHosts: KnownHostsDisagrees}, answer(true, nil), ErrKnownHostsDisagree},
 		{"a key that changed, though known_hosts authenticated it", pinned(t, "web", 1, PinKnownHosts), Seen{Key: keyB, KnownHosts: KnownHostsAuthenticated}, answer(true, nil), ErrKeyChanged},
 		{"a key that another host holds, though the fingerprint is right", pinned(t, "db", 1, PinKnownHosts), Seen{Key: keyA, KnownHosts: KnownHostsAuthenticated, Fingerprint: ssh.FingerprintSHA256(keyA)}, answer(true, nil), ErrHeldByOther},
+		{"a key that another host holds, though a join's code bound it", pinned(t, "db", 1, PinCode), Seen{Key: keyA, Code: true}, nil, ErrHeldByOther},
 		{"a store whose duplicate key hides the host that holds this one", Hosts{
 			"a": {Key: ed25519Line(t, 1), ReportKey: ed25519Line(t, 101), Pin: PinKnownHosts},
 			"b": {Key: ed25519Line(t, 1), ReportKey: ed25519Line(t, 102), Pin: PinKnownHosts},
@@ -103,6 +104,7 @@ func TestDecidePinsByWhatVouchedForTheKey(t *testing.T) {
 		{"a key that changed, accepted by its fingerprint", pinned(t, "web", 2, PinKnownHosts), Seen{Key: keyA, KnownHosts: KnownHostsAbsent, Fingerprint: fingerprint}, nil, PinFingerprint},
 		{"a first-use pin of the same key is raised by known_hosts", pinned(t, "web", 1, PinFirstUse), Seen{Key: keyA, KnownHosts: KnownHostsAuthenticated}, nil, PinKnownHosts},
 		{"a fingerprint pin of the same key stays when nothing vouches again", pinned(t, "web", 1, PinFingerprint), Seen{Key: keyA, KnownHosts: KnownHostsAbsent}, nil, PinFingerprint},
+		{"a join's code bound it, over a record of another key, known_hosts that disagrees and a fingerprint", pinned(t, "web", 2, PinKnownHosts), Seen{Key: keyA, KnownHosts: KnownHostsDisagrees, Fingerprint: fingerprint, Code: true}, nil, PinCode},
 	}
 	for _, r := range rows {
 		t.Run(r.name, func(t *testing.T) {

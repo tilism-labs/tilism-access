@@ -205,11 +205,12 @@ type addition struct {
 	noDelegation error
 
 	rootAccount, installUser string
+
+	join           *HostJoin
+	breakGlassKeys bool
 }
 
-// readLocally reads the state and policy.yaml with no lock, because a later step holds each of them again where it
-// decides.
-func (ad *addition) readLocally() error {
+func (ad *addition) readState() error {
 	paths, s, err := ad.p.Admin.Owner()
 	if err != nil {
 		return err
@@ -221,6 +222,16 @@ func (ad *addition) readLocally() error {
 	case !later:
 		return ErrNoHead
 	}
+	return nil
+}
+
+// readLocally reads the state and policy.yaml with no lock, because a later step holds each of them again where it
+// decides.
+func (ad *addition) readLocally() error {
+	if err := ad.readState(); err != nil {
+		return err
+	}
+	paths := ad.paths
 	data, err := policy.ReadFile(filepath.Join(paths.Owner, policy.FileName))
 	if err != nil {
 		return fmt.Errorf("reading %s: %w", policy.FileName, err)
@@ -265,12 +276,20 @@ func (ad *addition) fileReach(host policydoc.Host) (fileEntry, error) {
 }
 
 func fileHost(data []byte, name string) (policydoc.Host, bool, error) {
-	f, found := policy.Decode(data)
-	if len(found) > 0 {
-		return policydoc.Host{}, false, fmt.Errorf("%s does not read: %s. Run tilism check --offline", policy.FileName, found[0].Message)
+	f, err := decodeFile(data)
+	if err != nil {
+		return policydoc.Host{}, false, err
 	}
 	host, named := f.Hosts.Get(name)
 	return host, named, nil
+}
+
+func decodeFile(data []byte) (policy.File, error) {
+	f, found := policy.Decode(data)
+	if len(found) > 0 {
+		return policy.File{}, fmt.Errorf("%s does not read: %s. Run tilism check --offline", policy.FileName, found[0].Message)
+	}
+	return f, nil
 }
 
 type fileEntry struct {
@@ -374,7 +393,10 @@ func (ad *addition) followAndRoute(ctx context.Context) error {
 		}
 		f := followed{paths: paths, s: s, service: service, read: read, head: head, verifier: verifier, store: store}
 		ad.head = head.Hash()
-		if _, named := head.Doc().Hosts.Get(ad.a.Name); named {
+		switch _, named := head.Doc().Hosts.Get(ad.a.Name); {
+		case named && ad.join != nil:
+			return fmt.Errorf("%w: the published policy names %s", ErrNameTaken, canon.Quote([]byte(ad.a.Name)))
+		case named:
 			return ad.known(ctx, f)
 		}
 		if ad.presentedOnly {
@@ -386,14 +408,22 @@ func (ad *addition) followAndRoute(ctx context.Context) error {
 	})
 }
 
-// anchorFor settles the pin of a host that the head lacks, which a person confirms when nothing vouches for the key, and
-// makes the anchor that the host's first document is judged by.
+// anchorFor settles the pin of a host that the head lacks, which a person confirms when nothing vouches for the key, and makes
+// the anchor that the host's first document is judged by. A record that pins another key is replaced, and the run says so
+// before the approval with the old key's fingerprint, because nothing else would show the owner that it goes.
 func (ad *addition) anchorFor(ctx context.Context, f followed) error {
 	pinned, err := f.store.Decide(ad.a.Name, ad.seen, ad.ask())
 	if err != nil {
 		return err
 	}
 	ad.pinnedBy(pinned)
+	if old, held := f.store[ad.a.Name]; held && !old.PinsKey(ad.seen.Key) {
+		oldKey, err := names.KeyLine(old.Key)
+		if err != nil {
+			return fmt.Errorf("the record of host %s: %w", canon.Quote([]byte(ad.a.Name)), err)
+		}
+		say(ad.p.Admin.Out, "This replaces this device's old record of %s, which pinned %s.\n", ad.a.Name, ssh.FingerprintSHA256(oldKey))
+	}
 	if ad.version, err = ad.p.EnrolVersion(ctx, f.paths, f.service, f.s, f.read.Read, f.head.Doc(), ad.a.Name); err != nil {
 		return err
 	}
@@ -420,8 +450,13 @@ func (ad *addition) enrolAndPublish(ctx context.Context, r reach) (Enrolled, err
 	if err := enrol.CheckHostPub(enrolled, ad.seen.Key); err != nil {
 		return Enrolled{}, err
 	}
-	if ad.rootAccount, err = rootAccountFor(ad.a.Name, enrolled, ad.a.Command()); err != nil {
+	if ad.rootAccount, err = rootAccountFor(ad.a.Name, enrolled, ad.rerun()); err != nil {
 		return Enrolled{}, err
+	}
+	if ad.join != nil {
+		if ad.target, err = ad.join.checkJoined(ad.rootAccount, ad.breakGlassKeys); err != nil {
+			return Enrolled{}, err
+		}
 	}
 	ad.installUser = enrolled.InstallUser
 	say(ad.p.Admin.Out, "Enrolled %s, which reports under %s.\n", ad.a.Name, ssh.FingerprintSHA256(enrolled.ReportPub))
@@ -432,8 +467,9 @@ func (ad *addition) enrolAndPublish(ctx context.Context, r reach) (Enrolled, err
 	default:
 		say(ad.p.Admin.Out, "%s\n", why)
 	}
+	// A join's code vouches for a new key over a record of another, as a --fingerprint does.
 	e := Enrolment{
-		Name: ad.a.Name, Head: ad.head, Version: ad.version, ReplacesKey: ad.a.Fingerprint != "",
+		Name: ad.a.Name, Head: ad.head, Version: ad.version, ReplacesKey: ad.a.Fingerprint != "" || ad.join != nil,
 		Record: hosts.Host{Key: keyLine(ad.seen.Key), ReportKey: keyLine(enrolled.ReportPub), Pin: ad.pinned, EnrolledAt: ad.p.Admin.Now().Unix(), DelegateKey: delegateLine},
 	}
 	var out Enrolled
@@ -566,7 +602,13 @@ func (ad *addition) breakGlassAccount(next []byte) error {
 	}
 	host, _ := f.Hosts.Get(ad.a.Name)
 	user := host.OwnerAccount()
-	if user == "" {
+	switch {
+	case user == "" && ad.join != nil:
+		// A join's entry is the one that it confirmed, so an entry with no target means policy.yaml had no break-glass keys
+		// when the join read it; they came after, and a new join reads them.
+		return fmt.Errorf("%w: only %s reaches root on %s, where the break-glass keys go to the user of its target, and policy.yaml gained break-glass keys after this join read it. Run %s",
+			ErrBreakGlassAccount, names.TilismRootAccount, ad.a.Name, ad.rerun())
+	case user == "":
 		return fmt.Errorf("%w: only %s reaches root on %s, where the break-glass keys go to the user of its target, and policy.yaml gives %s no target. Give it the target USER@HOST in policy.yaml, where USER is your own local account on %s that you run sudo from, then run %s",
 			ErrBreakGlassAccount, names.TilismRootAccount, ad.a.Name, ad.a.Name, ad.a.Name, ad.a.Command())
 	}
@@ -596,8 +638,13 @@ func (ad *addition) sayDelegation() {
 }
 
 // addHostEntry is the edit of policy.yaml that names the server, and it refuses a file whose entry is no longer the one that
-// was probed, which another editor may have changed while the host was installed and enrolled.
+// was probed, which another editor may have changed while the host was installed and enrolled. A join's entry is exactly the
+// one that it confirmed ([policy.AddJoinedHost]): the confirmed addresses, which the host certificate names after the server's
+// name ([hosts.CertNames]), and the target of [HostJoin.checkJoined].
 func (ad *addition) addHostEntry(old []byte) ([]byte, error) {
+	if ad.join != nil {
+		return policy.AddJoinedHost(old, ad.a.Name, ad.join.Addrs, ad.target)
+	}
 	next, err := policy.AddHost(old, ad.a.Name, ad.target)
 	if err != nil {
 		return nil, err
@@ -613,9 +660,19 @@ func (ad *addition) addHostEntry(old []byte) ([]byte, error) {
 }
 
 // afterEnrol makes a busy lock or a locked read key after the enrol into a [LookError]. The host is enrolled, so exit 75
-// and 77, which promise that nothing was done, would be false, and running host add again is what finishes it.
+// and 77, which promise that nothing was done, would be false, and [addition.rerun] is what finishes it.
 func (ad *addition) afterEnrol(err error) error {
-	return afterRemote(err, "host "+ad.a.Name+" is installed and enrolled", ad.a.Command())
+	return afterRemote(err, "host "+ad.a.Name+" is installed and enrolled", ad.rerun())
+}
+
+// rerun is what the owner runs to finish a run that a refusal ended after the server was enrolled: host add's own command
+// line, or for a join the join on the server, which replaces its pending join. A join is never run again from this device,
+// because the server holds the anchor of its own pending join and nothing else.
+func (ad *addition) rerun() string {
+	if ad.join != nil {
+		return "sudo tlmaccess-apply join on " + ad.a.Name + " again for a new code"
+	}
+	return ad.a.Command()
 }
 
 // afterRemote makes a busy lock or a locked read key, after a change on a host, into a [LookError] that says lead and names

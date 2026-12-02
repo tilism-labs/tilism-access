@@ -161,6 +161,43 @@ func TestAddHostAddsTheServerOnceAndLeavesTheRestOfTheFile(t *testing.T) {
 	}
 }
 
+func TestAddJoinedHostWritesExactlyTheConfirmedEntry(t *testing.T) {
+	for _, tc := range []struct {
+		name, file, target string
+		addrs              []string
+		wantErr            error
+	}{
+		{name: "addresses and a target", file: "# my servers\nhosts:\n  web1: {target: root@web1.example.com}\n", addrs: []string{"10.0.0.12", "2001:db8::12"}, target: "aarajh@10.0.0.12"},
+		{name: "addresses and no target", file: "hosts: {}\n", addrs: []string{"10.0.0.12"}},
+		{name: "a server that the file names", file: "hosts:\n  db2: {addrs: [10.0.0.12]}\n", addrs: []string{"10.0.0.12"}, wantErr: ErrHostExists},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := AddJoinedHost([]byte(tc.file), "db2", tc.addrs, tc.target)
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("AddJoinedHost = %v, want %v", err, tc.wantErr)
+			}
+			if tc.wantErr != nil {
+				return
+			}
+			f, found := Decode(got)
+			db2, named := f.Hosts.Get("db2")
+			var addrs []string
+			for _, a := range db2.Addrs.All() {
+				addrs = append(addrs, a)
+			}
+			if len(found) != 0 || !named || !slices.Equal(addrs, tc.addrs) || db2.Target != tc.target || db2.Names.Len()+db2.Tags.Len() != 0 {
+				t.Fatalf("db2 is not the confirmed entry: %v\n%s", found, got)
+			}
+			if _, kept := f.Hosts.Get("web1"); strings.Contains(tc.file, "web1") && !kept {
+				t.Errorf("the other server was dropped:\n%s", got)
+			}
+			if strings.Contains(tc.file, "# my servers") && !strings.Contains(string(got), "# my servers") {
+				t.Errorf("the comment was dropped:\n%s", got)
+			}
+		})
+	}
+}
+
 func TestSetRootAccountWritesTheAccountOnlyWhereTheFileNamesNoOther(t *testing.T) {
 	for _, tc := range []struct {
 		name      string

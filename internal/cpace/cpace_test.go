@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"slices"
@@ -338,6 +339,12 @@ func TestRunRefuses(t *testing.T) {
 		{"a Ta for a Responder that Respond did not make", ErrConfirm, func(*testing.T) error {
 			return new(Responder).Confirm(tag(nil, nil, nil))
 		}},
+		{"an expected Ta from a Responder that Respond did not make", ErrConfirm, func(*testing.T) error {
+			if ta := new(Responder).ExpectedTa(); ta != nil {
+				return fmt.Errorf("the expected Ta is %d bytes", len(ta))
+			}
+			return ErrConfirm
+		}},
 		{"a PRS of 4 bytes", errBound, func(*testing.T) error {
 			server, _ := honestBounds()
 			server.PRS = server.PRS[:4]
@@ -401,5 +408,23 @@ func TestSideRefusesASecondPeerMessageAfterAFailedOne(t *testing.T) {
 				t.Fatalf("the second gave %v, want %v", second, ErrUsed)
 			}
 		})
+	}
+}
+
+func TestExpectedTaIsTheTaOfItsOwnRun(t *testing.T) {
+	taOfRun := func() (expected, ta []byte) {
+		server, device := honestBounds()
+		i, ya := mustStart(t, server)
+		r, yb, tb := mustRespond(t, device, ya, server.AD)
+		ta, err := i.Finish(yb, device.AD, tb)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.ExpectedTa(), ta
+	}
+	expected, ta := taOfRun()
+	_, other := taOfRun()
+	if !bytes.Equal(expected, ta) || bytes.Equal(expected, other) {
+		t.Errorf("the expected Ta equals the run's own Ta %t and another run's %t", bytes.Equal(expected, ta), bytes.Equal(expected, other))
 	}
 }

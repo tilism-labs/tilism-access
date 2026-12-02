@@ -265,6 +265,56 @@ func AddHost(data []byte, name, target string) ([]byte, error) {
 	return encode(&doc)
 }
 
+var ErrHostExists = errors.New("policy.yaml already has that host")
+
+// AddJoinedHost is data, a policy.yaml, with the server called name under `hosts` as `name: {addrs: [A, ...], target: T}`.
+// The entry is exactly the one that the join confirmed, so a file that names the server already is [ErrHostExists]. It
+// returns [ErrNoHosts] for a file with no mapping under `hosts`.
+func AddJoinedHost(data []byte, name string, addrs []string, target string) ([]byte, error) {
+	doc, found := parse(data)
+	if found != nil {
+		return nil, fmt.Errorf("policy.yaml does not read: %s", found[0].Message)
+	}
+	hosts := section(doc.Content[0], "hosts")
+	switch {
+	case hosts == nil || hosts.Kind != yaml.MappingNode:
+		return nil, ErrNoHosts
+	case section(hosts, name) != nil:
+		return nil, fmt.Errorf("%w: %s", ErrHostExists, canon.Quote([]byte(name)))
+	}
+	entry := &yaml.Node{Kind: yaml.MappingNode, Style: yaml.FlowStyle}
+	if len(addrs) > 0 {
+		list := &yaml.Node{Kind: yaml.SequenceNode, Style: yaml.FlowStyle}
+		for _, a := range addrs {
+			list.Content = append(list.Content, text(a))
+		}
+		entry.Content = append(entry.Content, text("addrs"), list)
+	}
+	if target != "" {
+		entry.Content = append(entry.Content, text("target"), text(target))
+	}
+	if len(hosts.Content) == 0 {
+		hosts.Style &^= yaml.FlowStyle
+	}
+	hosts.Content = append(hosts.Content, text(name), entry)
+	out, err := encode(&doc)
+	if err != nil {
+		return nil, err
+	}
+	after, found := Decode(out)
+	written, named := after.Hosts.Get(name)
+	if len(found) > 0 || !named || !sameEncoding(written, policydoc.Host{Addrs: policydoc.NewList(addrs...), Target: target}) {
+		return nil, fmt.Errorf("host %s was not written as the entry that its join confirmed", canon.Quote([]byte(name)))
+	}
+	return out, nil
+}
+
+func sameEncoding[T any](a, b T) bool {
+	ea, errA := canon.Encode(a)
+	eb, errB := canon.Encode(b)
+	return errA == nil && errB == nil && bytes.Equal(ea, eb)
+}
+
 var ErrNoSuchHost = errors.New("policy.yaml has no such host")
 
 // ErrOtherRootAccount is a host whose entry in policy.yaml names a root account other than the one that an edit would

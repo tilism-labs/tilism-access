@@ -44,6 +44,9 @@ type Seen struct {
 	Key         ssh.PublicKey
 	KnownHosts  KnownHosts
 	Fingerprint string
+	// Code is that Key is the host_pub of a host join's offer, already bound to the code the owner typed, so neither
+	// known_hosts nor a fingerprint has a say in its pin.
+	Code bool
 }
 
 // CheckFingerprint refuses a --fingerprint that is not a SHA256 fingerprint in its 1 spelling, and accepts "" as none. The
@@ -60,9 +63,10 @@ func CheckFingerprint(fingerprint string) error {
 // terminal, and never built from --yes, which does not answer a first use.
 type Ask func(fingerprint string) (bool, error)
 
-// Decide says how the key that the probe saw is pinned for name, or why it must not be, and writes nothing. It refuses a key
-// that is not ssh-ed25519, that another host holds, that a --fingerprint or known_hosts contradicts, or that replaces this
-// device's pin without a --fingerprint ([ErrKeyChanged]). A new [PinFirstUse] comes only after a person says yes to ask.
+// Decide says how the key that the probe saw is pinned for name, or why it must not be, and writes nothing. It pins a key
+// that a host join's code bound as [PinCode], and refuses a key that is not ssh-ed25519, that another host holds, that a
+// --fingerprint or known_hosts contradicts, or that replaces this device's pin without a --fingerprint or a code
+// ([ErrKeyChanged]). A new [PinFirstUse] comes only after a person says yes to ask.
 func (h Hosts) Decide(name string, seen Seen, ask Ask) (Pin, error) {
 	if err := CheckFingerprint(seen.Fingerprint); err != nil {
 		return "", err
@@ -74,6 +78,9 @@ func (h Hosts) Decide(name string, seen Seen, ask Ask) (Pin, error) {
 	fingerprint := ssh.FingerprintSHA256(seen.Key)
 	if err := h.CheckNotHeld(name, seen.Key); err != nil {
 		return "", err
+	}
+	if seen.Code {
+		return PinCode, nil
 	}
 	if seen.Fingerprint != "" {
 		if seen.Fingerprint != fingerprint {

@@ -117,6 +117,15 @@ func (i *Initiator) macKeyWith(yb, adB []byte) ([]byte, error) {
 	return confirmKey(i.sid, i.scalar, i.ownY, yb, transcriptIR(i.ownY, i.ownAD, yb, adB))
 }
 
+// ExpectedTa is the Ta that [Responder.Confirm] accepts, for a device that checks Ta in a later process than the one
+// that called [Respond]. Whoever holds it can pass it off as Ta, so a caller keeps only a hash of it.
+func (r *Responder) ExpectedTa() []byte {
+	if len(r.macKey) == 0 {
+		return nil
+	}
+	return tag(r.macKey, r.peerY, r.peerAD)
+}
+
 // Confirm checks the server's Ta. A Ta that does not verify is [ErrConfirm], and a second call is [ErrUsed], whatever
 // the first returned.
 func (r *Responder) Confirm(ta []byte) error {

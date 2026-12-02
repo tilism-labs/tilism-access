@@ -51,6 +51,10 @@ const InvitePinsDir = "invite-pins"
 // keeps the pin and the count of the same invites. It is not in a key directory, because a record holds no key material.
 const DeviceInvitesDir = "device-invites"
 
+// HostJoinsDir is the directory of the records of server joins: 1 record for each server name that a join answered or
+// claimed for, and 1 mark for each code secret that this device answered, kept for 930 seconds across restarts.
+const HostJoinsDir = "host-joins"
+
 // DeviceJoinFile is the record of the join of this device to the owner's account by a device token. It is 1 file apart from
 // state.json, because keys.Load refuses a field that it does not know and a device joins once.
 const DeviceJoinFile = "device-join.json"

@@ -94,6 +94,21 @@ func WaitEnsure(ctx context.Context, owner string, poll time.Duration) (*EnsureL
 	return RetryBusy(ctx, poll, EnsureLockFile, func() (*EnsureLock, error) { return TryEnsure(owner) })
 }
 
+// FileLock is the lock of 1 file of a package's own directory in the owner state, which [WaitLock] takes.
+type FileLock struct{ lock }
+
+// WaitLock takes the lock file at path. It tries again every poll while the lock is held, until ctx ends, and it then
+// returns the error of ctx.
+func WaitLock(ctx context.Context, path string, poll time.Duration) (*FileLock, error) {
+	return RetryBusy(ctx, poll, filepath.Base(path), func() (*FileLock, error) {
+		l, err := take(path)
+		if err != nil {
+			return nil, err
+		}
+		return &FileLock{*l}, nil
+	})
+}
+
 // RetryBusy runs try again every poll while it fails with [ErrBusy], until ctx ends, and then returns the cause of ctx wrapped with what,
 // the name of the lock. Any other result of try ends the wait at once, and a poll of 0 or less is refused, since it would spin.
 func RetryBusy[L any](ctx context.Context, poll time.Duration, what string, try func() (L, error)) (L, error) {

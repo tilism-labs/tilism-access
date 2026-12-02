@@ -39,8 +39,8 @@ var (
 	// ErrHeadMoved is a head that is not the one that a publish began from, such as the head that the host's anchor came from.
 	// The text names no command, because the way out differs, so each caller wraps it with its own.
 	ErrHeadMoved = errors.New("publish: the policy moved since this command began from it, so nothing was signed")
-	// ErrRecordMoved is a record for the host that pins another key than the one found, with no --fingerprint, the only
-	// pin that accepts a changed key.
+	// ErrRecordMoved is a record for the host that pins another key than the one found, in a run that neither a
+	// --fingerprint nor a join's code vouches for, the only 2 that accept a changed key.
 	ErrRecordMoved = errors.New("publish: this device holds a record for the host that pins another key")
 	ErrNotInPolicy = errors.New("publish: policy.yaml names no host of that name")
 	// ErrAnchorVersion is a first grants document for the host that is not the version that its anchor names, which the
@@ -56,8 +56,8 @@ var (
 )
 
 // Enrolment is a host that `host add` has pinned and enrolled, as the publish that carries its key document needs it.
-// ReplacesKey is that this run was given a --fingerprint that matched the key, which is the only thing that accepts a key
-// other than the one that the store's record pins.
+// ReplacesKey is that this run was given a --fingerprint that matched the key, or is a server join, the only 2 that accept a
+// key other than the one that the store's record pins.
 type Enrolment struct {
 	Name        string
 	Record      hosts.Host
