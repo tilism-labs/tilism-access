@@ -12,7 +12,8 @@ the `push` family, which holds the framing and envelope checks of `spec/push.md`
 rows, the chain and the signed heads of `spec/auditlog.md`, and the `hostcert` family, which holds the bytes of a bundle
 before and after a signing helper adds its `host_cert` (`spec/signer.md`, "`sign-host-certs`", step 8), and the `hostjoin`
 family, which holds the full run and the refusals of the PAKE of `spec/hostjoin.md`, its code reader and its account check,
-beside the draft's own vectors for that PAKE. User certificates, KRLs and `authorized_keys` lines join with the first code that
+beside the draft's own vectors for that PAKE, and the `closure` family, which holds account closure documents and the
+verdict of their check (`spec/signin.md`, "Checking a closure"). User certificates, KRLs and `authorized_keys` lines join with the first code that
 reads or renders them.
 
 ## Layout
@@ -46,6 +47,8 @@ reads or renders them.
   family" below gives its fields.
 - `hostcert/manifest.json` is canonical JSON with 1 entry per case, and the files of each case are in `hostcert/<id>/`.
   "The hostcert family" below gives its fields.
+- `closure/manifest.json` is canonical JSON with 1 entry per case, and the files of each case are in `closure/msg/` and
+  `closure/stored/`. "The closure family" below gives its fields.
 - `vectors.go` is the Go loader, package `github.com/tilism-labs/tilism-access/testvectors`, which embeds the corpus. A case id is unique
   in its family, and every family but `strings`, whose cases have no id, loads through 1 reader that refuses 2 cases
   with 1 id.
@@ -174,43 +177,55 @@ case is `internal/signer`'s corpus test, and what the decoder makes of it is the
 
 ## The pairing family
 
-A case of `pairing` is 1 value that `spec/pairing.md` defines, or 1 line that an owner typed, with the answer that a
-conforming implementation reaches. Its inputs are in the case and no file is named, since each is a few dozen bytes, so
+A case of `pairing` is 1 value that `spec/pairing.md` defines, 1 line that an owner typed, or 1 scan that a camera read,
+with the answer that a conforming implementation reaches. Its inputs are in the case and no file is named, since each is a few dozen bytes, so
 there is no `files`, `source`, `namespace` or `openssh`. The manifest is written by hand from the file's "Worked
 examples", and each case is cited there as `[vector: pairing/<id>]`. An entry has these fields.
 
-- `function` is `commit` ("The commitment"), `code` ("The code"), `confirm` ("The confirmation code") or `read`
-  ("Reading a typed code").
+- `function` is `commit` ("The commitment"), `code` ("The code"), `confirm` ("The confirmation code"), `read`
+  ("Reading a typed code"), `payload` ("The scan payload"), `scan` ("Reading a scanned payload") or `proof` ("The
+  proof of the role swap").
 - `inputs` maps each input name to its value, and `LoadPairing()` holds each function to the names that it reads. A name
   that is absent is the empty string, which the formulas frame as `S("")`. `flow` is `agent-invite`, `device-invite` or
   `device-signin`, and `tenant` and `device` are text. `head` is `sha256:` and 64 lower-case hex digits, which a runner
   turns into the 32 bytes. `run_id` is the text of the `invite_id` or `request_id`, which a runner turns into its 32
   ASCII bytes in an invite flow and its 16 bytes in `device-signin`, as "Encoding" gives. `joiner_key`, `commit_nonce`,
-  `answer_nonce` and `typed` are lower-case hex of at least 1 byte, so a value that is set is never the empty string.
-  `joiner_key` is the hex of the wire encoding and not a key line, and `typed` is the hex of the bytes that the owner
-  typed, so that no JSON escape can hide a byte. `LoadPairing()` holds `flow`, `head` and the hex inputs to these forms,
-  and `tenant`, `device` and `run_id` to none.
+  `answer_nonce`, `typed` and `payload` are lower-case hex of at least 1 byte, so a value that is set is never the empty
+  string. `joiner_key` is the hex of the wire encoding and not a key line, and `typed` and `payload` are the hex of the
+  bytes that the owner typed or the camera read, so that no JSON escape can hide a byte. `secret` is the 32 lower-case
+  hex digits of the role swap's 16 bytes, `kind` is `code` or `confirm`, the input `code` is 8 characters of the
+  alphabet, and `swap` is `true` where it is set. `LoadPairing()` holds `flow`, `head`, `secret`, `kind`, `code`, `swap`
+  and the hex inputs to these forms, and `tenant`, `device` and `run_id` to none.
 - `commit` reads `flow`, `tenant`, `run_id` and `commit_nonce`, and in `device-signin` also `joiner_key` and `head`,
   which are its extra. `code` reads `flow`, `tenant`, `run_id`, `joiner_key` and `commit_nonce`, and may set `device`,
   `answer_nonce` and `head`, which are empty in some flows. `confirm` reads `flow`, `tenant`, `run_id`, `joiner_key`,
   `commit_nonce` (N), `answer_nonce` (E) and `head`. It does not hash `flow`, but `run_id` takes its byte form from it, so
-  every case names it. `read` reads `typed` alone.
-- `hash` is the full SHA-256, which is the commitment itself for a `commit`. It is set on every `commit`, and on a `code`
-  or `confirm` only where `pairing.md` prints it. `code` is the 8 characters of the alphabet, without the hyphen that the
-  joiner shows. `preimage` is the hex of the bytes that the hash is over, set only where `pairing.md` gives them.
+  every case names it. `read` reads `typed` alone. `proof` reads the inputs of a device flow's `code`, with `head`
+  required, and `secret`. `payload` reads `flow`, `run_id`, `kind` and `code`, and may set `device` and `secret`, which
+  are the payload's DEVICE and SECRET. `scan` reads `payload`, and the `flow`, `run_id`, `kind` and the optional `device`
+  that the reader expects, and `swap` when the reader is the new device in the role swap, which reads 8 fields.
+- `hash` is the full SHA-256, which is the commitment itself for a `commit`, or for a `proof` the HMAC-SHA-256 that is
+  the proof. It is set on every `commit` and `proof`, and on a `code` or `confirm` only where `pairing.md` prints it.
+  `code` is the 8 characters of the alphabet, without the hyphen that the joiner shows. `payload` is the hex of the scan
+  payload that a `payload` case writes, and is set exactly on one. `preimage` is the hex of the bytes that the hash is
+  over, set only where `pairing.md` gives them.
 - `want` is `accept` for every computation. A `read` is `accept`, with the normalized `code`, or `refuse`, with the
   `reason` `Typo`. `65E6-H7P1` is an accept with the code `65E6H7P1`, because reading only normalizes, and comparing it
-  with the expected code is the flow's.
+  with the expected code is the flow's. A `scan` is `accept`, with the payload's `code`, or `refuse`, with the `reason`
+  `Payload` and the `step` of "Reading a scanned payload" that refuses, 1 to 3, which `pairing.md`'s table of refused
+  payloads gives.
 
-A case id is `<function>-<what>`, and a `read` id is `read-<want>-<what>`, where `<what>` is lower-case words joined by
-`-`. `LoadPairing()` computes the prefix from `function` and `want` and compares it, so a copied case whose function or
-verdict is stale fails. It does not compare `<what>`. It also holds `reason` to a refusal and a refusal to `Typo`, `hash`,
-`code` and `preimage` to their forms and functions, and every case to its inputs, and it decodes the manifest with no
-unknown field.
+A case id is `<function>-<what>`, and a `read` or `scan` id is `<function>-<want>-<what>`, where `<what>` is lower-case
+words joined by `-`. `LoadPairing()` computes the prefix from `function` and `want` and compares it, so a copied case
+whose function or verdict is stale fails. It does not compare `<what>`. It also holds `reason` and `step` to a refusal
+and a refusal to `Typo` or `Payload` by its function, `hash`, `code`, `payload` and `preimage` to their forms and
+functions, and every case to its inputs, and it decodes the manifest with no unknown field.
 
-The cases are the 2 commitments and codes of the agent invite, the commitment, code and confirmation of the sign-in
-join, the 6 rows of "Cases that must differ or fail" that compute a value (the forked head gives a code and a
-confirmation), and the 12 inputs of "Typed input". The row that needs a seal stays with `pkg/agentdoc`'s seal tests.
+The cases are the commitments and codes of the agent invite and the device invite, the commitment, code and confirmation
+of the sign-in join, the rows of "Cases that must differ or fail" that compute a value (the forked head gives a code and
+a confirmation), the 12 inputs of "Typed input", the 4 payloads of "Scan payloads" and "The role swap", the 2 accepted
+reads of them and the 8 rows of the table of refused payloads, and the 3 proofs of "The role swap". The row that needs a
+seal stays with `pkg/agentdoc`'s seal tests.
 
 This package checks the shape of the manifest only. The Go computations are `pkg/agentdoc`'s corpus test, and the Rust
 ones are the decoder's runner in `decode/`.
@@ -366,6 +381,27 @@ An entry has `id`, `source`, which is `authored`, `want`, which is `accept`, and
 The case `grants-add-host-cert` is the bundle of the signer family's `sign-host-certs-accept-one-cert`, for the server
 `db1`, with a host certificate of `db1` that the helper's key signed. This package's test decodes `before` with
 `pkg/bundle`, adds `cert` in that spelling, encodes the document again and compares it with `after` byte for byte.
+
+## The closure family
+
+A case of `closure` is an account closure document (`spec/signin.md`, "The account closure document") and what the
+coordinator stores for the tenant, with the verdict that steps 1 to 5 of "Checking a closure" reach on it. The steps
+after them, whether the head can close and the signatures and their need, are not cases, because they need the head's
+keys and the signers, which `pkg/policydoc`'s tests hold. The generator builds each document in Go with `pkg/readauth`'s
+maker, or in canonical form without its rules for a document that breaks 1, so a rerun repeats the family byte for byte.
+Nothing is signed, so there is no `namespace` or `openssh`. An entry has `id`, `source`, which is `authored`, `want`,
+`reason` for a refusal, with the sentinels of `pkg/readauth`, and `files` with these 2 roles.
+
+- `msg` is the document, under `msg/`.
+- `stored` is the tenant's stored state, canonical JSON in the 2 forms of a closure: `stored/head.json` holds `head` and
+  `version`, the head of version 7 whose Hash is `sha256:` and 32 bytes of 0xCD, and `stored/anchor.json` holds
+  `anchor`, the fingerprints of `ed25519` and `ecdsa-p256` in that order, for a tenant with no head.
+
+The coordinator is the one of `spec/readauth.md`'s worked example, which `closure.go` names: the tenant
+`0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77`, the coordination service `https://coordinator.example.com:8443` with the pin
+`sha256:` and 32 bytes of 0xAB, and the clock 1,800,000,000. The case `closure-accept-head` is the example of "Example of a
+closure", byte for byte. `pkg/readauth`'s test runs each case through `ParseClosure` and `Closure.Check`, and the
+decoder reads the same cases.
 
 ## The recoverykey family
 

@@ -53,23 +53,34 @@ func (j DeviceJoin) validate() error {
 	if err := validateIDs(j.Tenant, "invite_id", j.InviteID); err != nil {
 		return err
 	}
-	if !slices.Contains(policydoc.AdminKinds(), j.Kind) || j.Kind == policydoc.KindRecovery {
-		return invalid("kind %s is none of the kinds that a joining device may take", quote(j.Kind))
-	}
-	if _, err := parseBareKey("key", j.Key); err != nil {
+	if err := checkDeviceKeys(j.Kind, j.Key, j.ReadKey); err != nil {
 		return err
 	}
-	read, err := parseBareKey("read_key", j.ReadKey)
+	// A device join's seal_key is optional, for a device that has no place to hold one, and a join request's is not.
+	if j.SealKey != "" {
+		if _, err := names.SealKey(j.SealKey); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkDeviceKeys holds the kind, the admin key and the read key of a joining device to their rules. A kind outside
+// [policydoc.AdminKinds] or [policydoc.KindRecovery] is [bundle.ErrInvalid], and a key or readKey that is not exactly 1
+// public key without a comment, or a readKey that is not ssh-ed25519 or ecdsa-sha2-nistp256, is [bundle.ErrKey].
+func checkDeviceKeys(kind, key, readKey string) error {
+	if !slices.Contains(policydoc.AdminKinds(), kind) || kind == policydoc.KindRecovery {
+		return invalid("kind %s is none of the kinds that a joining device may take", quote(kind))
+	}
+	if _, err := parseBareKey("key", key); err != nil {
+		return err
+	}
+	read, err := parseBareKey("read_key", readKey)
 	if err != nil {
 		return err
 	}
 	if t := read.Type(); t != ssh.KeyAlgoED25519 && t != ssh.KeyAlgoECDSA256 {
 		return refuse(bundle.ErrKey, "read_key is %s, and a read key is ssh-ed25519 or ecdsa-sha2-nistp256", t)
-	}
-	if j.SealKey != "" {
-		if _, err := names.SealKey(j.SealKey); err != nil {
-			return err
-		}
 	}
 	return nil
 }

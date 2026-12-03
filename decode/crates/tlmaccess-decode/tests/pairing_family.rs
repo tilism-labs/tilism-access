@@ -1,6 +1,7 @@
 //! The `pairing` family of the corpus (testvectors/README.md, "The pairing family"), run through the decoder's
-//! `pairing` module. Each computation must give the case's `hash`, `code` and `preimage` byte for byte, wherever the case
-//! sets them, and each read must give the case's normalized code or refuse with `Typo`.
+//! `pairing` module. Each computation must give the case's `hash`, `code`, `payload` and `preimage` byte for byte,
+//! wherever the case sets them, each read must give the case's normalized code or refuse with `Typo`, and each scan must
+//! give the case's code or refuse with `Payload` at the case's step.
 
 mod common;
 mod family;
@@ -8,19 +9,22 @@ mod family;
 use common::{MANIFEST_LIMITS, hex, manifest, unhex};
 use tlmaccess_decode::canonical::{Field, Object, Schema, read};
 use tlmaccess_decode::pairing::{
-    self, Flow, Hashed, Inputs, Typo, code, commitment, confirmation, read_typed,
+    self, Flow, Hashed, Inputs, Kind, PayloadRefusal, PayloadWant, SWAP_SECRET_LEN, Scanned, Typo,
+    code, commitment, confirmation, payload, read_payload, read_typed, swap_proof,
 };
 
 const FAMILY: &str = "pairing";
 const STR: Schema = Schema::Str;
-const CASE: [Field; 8] = [
+const CASE: [Field; 10] = [
     Field::optional("code", STR),
     Field::required("function", STR),
     Field::optional("hash", STR),
     Field::required("id", STR),
     Field::required("inputs", Schema::map(&STR)),
+    Field::optional("payload", STR),
     Field::optional("preimage", STR),
     Field::optional("reason", STR),
+    Field::optional("step", Schema::Uint),
     Field::required("want", STR),
 ];
 static CASES: [Field; 1] = [Field::required(
@@ -29,7 +33,7 @@ static CASES: [Field; 1] = [Field::required(
 )];
 
 #[test]
-fn every_pairing_case_gives_its_hash_code_and_preimage_or_its_typo() {
+fn every_pairing_case_gives_its_values_or_its_refusal() {
     let manifest = manifest(FAMILY, &CASES);
     let failures = family::failures(manifest.list("cases").unwrap(), |_, case| run(case));
     assert!(failures.is_empty(), "{}", failures.join("\n"));
@@ -87,6 +91,11 @@ struct Given<'a> {
     answer_nonce: Vec<u8>,
     head: Vec<u8>,
     typed: Vec<u8>,
+    kind: &'a str,
+    code: &'a str,
+    payload: Vec<u8>,
+    secret: Vec<u8>,
+    swap: bool,
 }
 
 impl<'a> Given<'a> {
@@ -109,16 +118,40 @@ impl<'a> Given<'a> {
                     given.head = unhex(digits)?;
                 }
                 "typed" => given.typed = unhex(value)?,
+                "kind" => given.kind = value,
+                "code" => given.code = value,
+                "payload" => given.payload = unhex(value)?,
+                "secret" => given.secret = unhex(value)?,
+                "swap" => given.swap = value == "true",
                 other => return Err(format!("the input {other} is no input of the family")),
             }
         }
         Ok(given)
     }
 
+    fn flow(&self) -> Result<Flow, String> {
+        Flow::parse(self.flow)
+            .ok_or_else(|| format!("the flow {:?} is no flow of pairing.md", self.flow))
+    }
+
+    fn kind(&self) -> Result<Kind, String> {
+        Kind::parse(self.kind)
+            .ok_or_else(|| format!("the kind {:?} is no kind of pairing.md", self.kind))
+    }
+
+    fn secret(&self) -> Result<Option<[u8; SWAP_SECRET_LEN]>, String> {
+        if self.secret.is_empty() {
+            return Ok(None);
+        }
+        let secret = self.secret.as_slice().try_into();
+        secret
+            .map(Some)
+            .map_err(|_| format!("the secret is not {SWAP_SECRET_LEN} bytes"))
+    }
+
     fn inputs(&self) -> Result<Inputs<'_>, String> {
         Ok(Inputs {
-            flow: Flow::parse(self.flow)
-                .ok_or_else(|| format!("the flow {:?} is no flow of pairing.md", self.flow))?,
+            flow: self.flow()?,
             tenant: self.tenant,
             run_id: self.run_id,
             device: self.device,
@@ -134,32 +167,77 @@ fn run(case: &Object) -> Result<(), String> {
     let field = |name: &str| case.string(name).map_err(|err| err.to_string());
     let given = Given::of(case)?;
     let function = field("function")?;
-    if function == "read" {
-        return hold_read(
-            field("want")?,
-            read_typed(&given.typed),
-            field("code")?,
-            field("reason")?,
-        );
-    }
-    let compute: fn(&Inputs<'_>) -> Result<Hashed, pairing::RunIdFault> = match function {
-        "commit" => commitment,
-        "code" => code,
-        "confirm" => confirmation,
+    match function {
+        "read" => {
+            return hold_read(
+                field("want")?,
+                read_typed(&given.typed),
+                field("code")?,
+                field("reason")?,
+            );
+        }
+        "scan" => {
+            let want = PayloadWant {
+                flow: given.flow()?,
+                run_id: given.run_id,
+                device: given.device,
+                kind: given.kind()?,
+                swap: given.swap,
+            };
+            let step = case.uint("step").map_err(|err| err.to_string())?;
+            let got = read_payload(&given.payload, &want);
+            return hold_scan(field("want")?, got, field("code")?, field("reason")?, step);
+        }
+        "payload" => {
+            let secret = given.secret()?;
+            let got = payload(
+                given.flow()?,
+                given.run_id,
+                given.device,
+                given.kind()?,
+                given.code,
+                secret.as_ref(),
+            )
+            .map_err(|err| err.to_string())?;
+            let want = field("payload")?;
+            return if hex(got.as_bytes()) == want {
+                Ok(())
+            } else {
+                Err(format!(
+                    "its payload is {}, not {want}",
+                    hex(got.as_bytes())
+                ))
+            };
+        }
+        "commit" | "code" | "confirm" | "proof" => {}
         other => return Err(format!("the function {other} is no function of the family")),
-    };
+    }
     if field("want")? != "accept" {
         return Err("a computation always accepts".to_owned());
     }
-    // The README sets the hash of every commit and the code of every code and confirmation, so a case without it has
-    // nothing to compare.
-    let required = if function == "commit" { "hash" } else { "code" };
+    // The README sets the hash of every commit and proof and the code of every code and confirmation, so a case without
+    // it has nothing to compare.
+    let required = if matches!(function, "commit" | "proof") {
+        "hash"
+    } else {
+        "code"
+    };
     if field(required)?.is_empty() {
         return Err(format!("a {function} case gives no {required}"));
     }
-    let hashed = compute(&given.inputs()?).map_err(|err| err.to_string())?;
-    // A commitment is its hash, and only a code and a confirmation are written as a code.
-    let written = (function != "commit").then(|| hashed.code().to_string());
+    let inputs = given.inputs()?;
+    let hashed = match function {
+        "commit" => commitment(&inputs),
+        "code" => code(&inputs),
+        "confirm" => confirmation(&inputs),
+        _ => {
+            let secret = given.secret()?.ok_or("a proof case gives no secret")?;
+            swap_proof(&secret, &inputs)
+        }
+    };
+    let hashed: Hashed = hashed.map_err(|err: pairing::RunIdFault| err.to_string())?;
+    // A commitment and a proof are their hash, and only a code and a confirmation are written as a code.
+    let written = matches!(function, "code" | "confirm").then(|| hashed.code().to_string());
     for (name, got) in [
         ("hash", Some(hex(hashed.hash()))),
         ("code", written),
@@ -178,6 +256,22 @@ fn run(case: &Object) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+fn hold_scan(
+    want: &str,
+    got: Result<Scanned, PayloadRefusal>,
+    code: &str,
+    reason: &str,
+    step: u64,
+) -> Result<(), String> {
+    match (want, got) {
+        ("accept", Ok(got)) if got.code.as_str() == code => Ok(()),
+        ("refuse", Err(refusal)) if reason == "Payload" && refusal.step() == step => Ok(()),
+        (want, got) => Err(format!(
+            "wanted {want} {code}{reason} at step {step}, got {got:?}"
+        )),
+    }
 }
 
 fn hold_read(

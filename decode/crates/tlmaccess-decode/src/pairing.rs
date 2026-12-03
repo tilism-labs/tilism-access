@@ -1,5 +1,6 @@
 //! The pairing code (pairing.md): the commitment that comes before a code, the code, the confirmation code of a sign-in
-//! join, the anchor check of a device token, and the reading of a code that the owner typed.
+//! join, the anchor check of a device token, the reading of a code that the owner typed, the scan payload and its
+//! reading, and the role swap's proof.
 //!
 //! Each hash is SHA-256 over its label and its inputs, each framed as `S(x)`, the 4-byte big-endian length of x and then
 //! x ("Encoding"). The functions compute what the formulas give for the inputs that they are handed, and hold no state:
@@ -8,10 +9,12 @@
 
 use std::fmt;
 
+use hmac::{Hmac, KeyInit, Mac};
 use sha2::{Digest, Sha256};
 
 use crate::canonical::hex_digit;
 use crate::head::HASH_LEN;
+use crate::names::{check_account_name, check_hex16};
 use crate::text::Text;
 use crate::wire;
 
@@ -89,7 +92,7 @@ impl fmt::Display for RunIdFault {
 
 impl std::error::Error for RunIdFault {}
 
-/// The bytes that a hash is over, and the SHA-256 of them.
+/// The bytes that a hash is over, and the SHA-256 of them, or for [`swap_proof`] their HMAC-SHA-256 under the secret.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hashed {
     input: Vec<u8>,
@@ -98,10 +101,7 @@ pub struct Hashed {
 
 impl Hashed {
     fn of(label: &str, fields: &[&[u8]]) -> Self {
-        let mut input = Vec::new();
-        for field in std::iter::once(label.as_bytes()).chain(fields.iter().copied()) {
-            wire::push_string(&mut input, field);
-        }
+        let input = framed(label, fields);
         let hash = Sha256::digest(&input).into();
         Self { input, hash }
     }
@@ -147,22 +147,25 @@ impl Hashed {
 /// The bytes of `run_id` (pairing.md, "Encoding"): the 32 ASCII bytes of its text in an invite flow, and the 16 bytes that
 /// its digits spell in `device-signin`.
 fn run_id_bytes(flow: Flow, run_id: &str) -> Result<Vec<u8>, RunIdFault> {
-    let digits = run_id.as_bytes();
-    if digits.len() != RUN_ID_DIGITS {
-        return Err(RunIdFault);
-    }
-    let values = digits
-        .iter()
-        .map(|&digit| hex_digit(digit))
-        .collect::<Option<Vec<u8>>>()
-        .ok_or(RunIdFault)?;
+    let bytes = id_bytes(run_id).ok_or(RunIdFault)?;
     if flow != Flow::DeviceSignin {
-        return Ok(digits.to_vec());
+        return Ok(run_id.as_bytes().to_vec());
     }
-    Ok(values
-        .chunks(2)
-        .map(|pair| pair[0] << 4 | pair[1])
-        .collect())
+    Ok(bytes.to_vec())
+}
+
+/// The 16 bytes that 32 lower-case hexadecimal digits spell, which is the form of a `run_id` and of the role swap's
+/// SECRET, or `None` for any other text.
+fn id_bytes(digits: &str) -> Option<[u8; RUN_ID_DIGITS / 2]> {
+    let digits = digits.as_bytes();
+    if digits.len() != RUN_ID_DIGITS {
+        return None;
+    }
+    let mut bytes = [0; RUN_ID_DIGITS / 2];
+    for (byte, pair) in bytes.iter_mut().zip(digits.chunks(2)) {
+        *byte = hex_digit(pair[0])? << 4 | hex_digit(pair[1])?;
+    }
+    Some(bytes)
 }
 
 /// The commitment of pairing.md's "The commitment", over the committer's nonce. `extra` is empty in the invite flows, and
@@ -199,17 +202,57 @@ pub fn code(inputs: &Inputs<'_>) -> Result<Hashed, RunIdFault> {
     let run_id = run_id_bytes(inputs.flow, inputs.run_id)?;
     Ok(Hashed::of(
         "tlmaccess-sas-code-v1",
-        &[
-            inputs.flow.name().as_bytes(),
-            inputs.tenant.as_bytes(),
-            &run_id,
-            inputs.device.as_bytes(),
-            inputs.joiner_key,
-            inputs.commit_nonce,
-            inputs.answer_nonce,
-            inputs.head,
-        ],
+        &code_fields(inputs, &run_id),
     ))
+}
+
+/// The fields of pairing.md's "The code" after its label, which the role swap's proof covers too, so that both are over
+/// 1 transcript of the run. `run_id` is the run's id as [`run_id_bytes`] gives it.
+fn code_fields<'a>(inputs: &'a Inputs<'_>, run_id: &'a [u8]) -> [&'a [u8]; 8] {
+    [
+        inputs.flow.name().as_bytes(),
+        inputs.tenant.as_bytes(),
+        run_id,
+        inputs.device.as_bytes(),
+        inputs.joiner_key,
+        inputs.commit_nonce,
+        inputs.answer_nonce,
+        inputs.head,
+    ]
+}
+
+/// The bytes of `label` and then each of `fields`, each framed as `S(x)` ("Encoding").
+fn framed(label: &str, fields: &[&[u8]]) -> Vec<u8> {
+    let mut input = Vec::new();
+    for field in std::iter::once(label.as_bytes()).chain(fields.iter().copied()) {
+        wire::push_string(&mut input, field);
+    }
+    input
+}
+
+/// The bytes of the role swap's secret (pairing.md, "The proof of the role swap").
+pub const SWAP_SECRET_LEN: usize = 16;
+
+/// The role swap's proof of pairing.md's "The proof of the role swap": HMAC-SHA-256 keyed with `secret` over the input of
+/// [`code`] with the label `tlmaccess-sas-swap-v1` in place of the code's. Its [`Hashed::hash`] is the proof.
+///
+/// # Errors
+///
+/// [`RunIdFault`] for a `run_id` that is not 32 lower-case hexadecimal digits.
+pub fn swap_proof(
+    secret: &[u8; SWAP_SECRET_LEN],
+    inputs: &Inputs<'_>,
+) -> Result<Hashed, RunIdFault> {
+    let run_id = run_id_bytes(inputs.flow, inputs.run_id)?;
+    let input = framed("tlmaccess-sas-swap-v1", &code_fields(inputs, &run_id));
+    // RFC 2104 pads a key shorter than the hash's block with zero bytes, so the secret padded to SHA-256's block is the
+    // same key, and it takes the constructor that has no length to refuse.
+    let mut key = hmac::digest::Key::<Hmac<Sha256>>::default();
+    key[..SWAP_SECRET_LEN].copy_from_slice(secret);
+    let mut mac = <Hmac<Sha256> as KeyInit>::new(&key);
+    mac.update(&input);
+    let hash = mac.finalize().into_bytes().into();
+    Ok(Hashed { input, hash })
 }
 
 /// The hash of pairing.md's "The confirmation code", over N, the `commit_nonce`, and E, the `answer_nonce`. The flow is
@@ -311,8 +354,220 @@ pub fn read_typed(typed: &[u8]) -> Result<Code, Typo> {
     }
 }
 
-// The corpus's `pairing` family holds the formulas and the reading (tests/pairing_family.rs). These hold what no case
-// of it reaches.
+/// The first 2 fields of every scan payload, its format and its version (pairing.md, "The scan payload").
+const PAYLOAD_FORMAT: &str = "tlmaccess-pair";
+const PAYLOAD_VERSION: &str = "1";
+/// The byte between 2 fields of a payload.
+const PAYLOAD_SEPARATOR: &str = ":";
+/// The fields of a payload, which ends at CODE, and of the role swap's, which adds SECRET.
+const PAYLOAD_FIELDS: usize = 7;
+const SWAP_PAYLOAD_FIELDS: usize = 8;
+/// The cap on a scan payload in bytes, which the role swap of a `device-invite` whose approver's `device` has 32 bytes
+/// reaches.
+pub const MAX_PAYLOAD: usize = 143;
+
+/// The KIND of a scan payload: a pairing code, or the confirmation code that only `device-signin` has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Code,
+    Confirm,
+}
+
+impl Kind {
+    /// The kind that `name` spells, or `None` for a name that pairing.md does not give.
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        match name {
+            "code" => Some(Self::Code),
+            "confirm" => Some(Self::Confirm),
+            _ => None,
+        }
+    }
+
+    /// The name that a payload writes.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Code => "code",
+            Self::Confirm => "confirm",
+        }
+    }
+}
+
+/// What a reader of a scanned payload expects (pairing.md, "Reading a scanned payload"): its flow, its run's id, the
+/// device that it computes its code with (an approver's own, and on the new device the `device` of the reveal that it
+/// took, empty in `device-signin`) and the kind. `swap` is set on the new device in the role swap, which reads the
+/// approver's payload of 8 fields.
+#[derive(Debug, Clone, Copy)]
+pub struct PayloadWant<'a> {
+    pub flow: Flow,
+    pub run_id: &'a str,
+    pub device: &'a str,
+    pub kind: Kind,
+    pub swap: bool,
+}
+
+/// What a scanned payload holds once [`read_payload`] took it: the code, which step 4 has the caller compare with the
+/// code that it expects, and in the role swap the secret.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Scanned {
+    pub code: Code,
+    pub secret: Option<[u8; SWAP_SECRET_LEN]>,
+}
+
+/// A scanned payload that "Reading a scanned payload" refuses (pairing.md, "Refusals", `Payload`), with what the reader
+/// tells the owner. It counts for nothing, as a typo does, and holds no byte of the payload except the DEVICE of step 3,
+/// which step 2 has held to the account name grammar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PayloadRefusal {
+    /// Step 1: the bytes are over [`MAX_PAYLOAD`].
+    Size,
+    /// Step 2: the bytes are not a payload in the form that the reader takes. `for_other_reader` is set when they are a
+    /// payload with the other count of fields, so that the code is for the other device to scan.
+    Form { for_other_reader: bool },
+    /// Step 3: the flow, the run or the kind is not the reader's, so the code is of another run or another step.
+    OtherRun,
+    /// Step 3: the DEVICE is not the reader's, and it is the device whose code this is.
+    OtherDevice(String),
+}
+
+impl PayloadRefusal {
+    /// The step of "Reading a scanned payload" that refused.
+    #[must_use]
+    pub fn step(&self) -> u64 {
+        match self {
+            Self::Size => 1,
+            Self::Form { .. } => 2,
+            Self::OtherRun | Self::OtherDevice(_) => 3,
+        }
+    }
+}
+
+impl fmt::Display for PayloadRefusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Size => write!(f, "the scan is over {MAX_PAYLOAD} bytes"),
+            Self::Form {
+                for_other_reader: true,
+            } => f.write_str("the scan is the code for the other device to scan"),
+            Self::Form { .. } => f.write_str("the scan is not in the form of a scan payload"),
+            Self::OtherRun => f.write_str("the scan is the code of another run or another step"),
+            Self::OtherDevice(device) => write!(f, "the scan is the code of the device {device}"),
+        }
+    }
+}
+
+impl std::error::Error for PayloadRefusal {}
+
+/// Writes the scan payload of a code (pairing.md, "The scan payload"): `flow`, `run_id`, `device` and `kind` as the
+/// reader expects them, `code` as its 8 characters without the hyphen, and in the role swap the secret, which no
+/// confirmation has. `device` is the approver's in `device-invite` and empty in `device-signin`.
+///
+/// # Errors
+///
+/// [`PayloadRefusal::Form`] when the fields are not in the form of a payload.
+pub fn payload(
+    flow: Flow,
+    run_id: &str,
+    device: &str,
+    kind: Kind,
+    code: &str,
+    secret: Option<&[u8; SWAP_SECRET_LEN]>,
+) -> Result<String, PayloadRefusal> {
+    let secret = secret.map(|secret| Text::hex(secret).as_str().to_owned());
+    let mut fields = vec![
+        PAYLOAD_FORMAT,
+        PAYLOAD_VERSION,
+        flow.name(),
+        run_id,
+        device,
+        kind.name(),
+        code,
+    ];
+    fields.extend(secret.as_deref());
+    if !in_form(&fields) {
+        return Err(PayloadRefusal::Form {
+            for_other_reader: false,
+        });
+    }
+    Ok(fields.join(PAYLOAD_SEPARATOR))
+}
+
+/// Reads `bytes`, what a QR decoder returned, by steps 1 to 3 of pairing.md's "Reading a scanned payload". The steps
+/// normalize nothing, because a program writes the payload and no person types it.
+///
+/// # Errors
+///
+/// The [`PayloadRefusal`] of the step that refuses.
+pub fn read_payload(bytes: &[u8], want: &PayloadWant<'_>) -> Result<Scanned, PayloadRefusal> {
+    if bytes.len() > MAX_PAYLOAD {
+        return Err(PayloadRefusal::Size);
+    }
+    // A payload is ASCII, so bytes that are not UTF-8 read as the empty text, which is in no form.
+    let text = std::str::from_utf8(bytes).unwrap_or_default();
+    let fields: Vec<&str> = text.split(PAYLOAD_SEPARATOR).collect();
+    let (count, other) = if want.swap {
+        (SWAP_PAYLOAD_FIELDS, PAYLOAD_FIELDS)
+    } else {
+        (PAYLOAD_FIELDS, SWAP_PAYLOAD_FIELDS)
+    };
+    if fields.len() != count || !in_form(&fields) {
+        return Err(PayloadRefusal::Form {
+            for_other_reader: fields.len() == other && in_form(&fields),
+        });
+    }
+    if fields[2] != want.flow.name() || fields[3] != want.run_id || fields[5] != want.kind.name() {
+        return Err(PayloadRefusal::OtherRun);
+    }
+    if fields[4] != want.device {
+        return Err(PayloadRefusal::OtherDevice(fields[4].to_owned()));
+    }
+    let secret = match fields.get(7) {
+        Some(digits) => Some(id_bytes(digits).ok_or(PayloadRefusal::Form {
+            for_other_reader: false,
+        })?),
+        None => None,
+    };
+    Ok(Scanned {
+        code: Code(fields[6].to_owned()),
+        secret,
+    })
+}
+
+/// Whether `fields` are a scan payload of 7 or 8 fields, each in its form of "The scan payload": the format and the
+/// version, FLOW a device flow, `RUN_ID` 32 lower-case hexadecimal digits, DEVICE empty exactly in `device-signin` and an
+/// account name otherwise, KIND `confirm` only in `device-signin`, CODE 8 characters of the alphabet, and SECRET, which a
+/// confirmation never has, 32 lower-case hexadecimal digits. It is the 1 owner of the form, for [`payload`] and
+/// [`read_payload`].
+fn in_form(fields: &[&str]) -> bool {
+    let [format, version, flow, run_id, device, kind, code, rest @ ..] = fields else {
+        return false;
+    };
+    let (Some(flow), Some(kind)) = (Flow::parse(flow), Kind::parse(kind)) else {
+        return false;
+    };
+    let device_in_form = match flow {
+        Flow::AgentInvite => false,
+        Flow::DeviceInvite => check_account_name(device).is_ok(),
+        Flow::DeviceSignin => device.is_empty(),
+    };
+    let secret_in_form = match rest {
+        [] => true,
+        [secret] => kind == Kind::Code && check_hex16(secret).is_ok(),
+        _ => false,
+    };
+    *format == PAYLOAD_FORMAT
+        && *version == PAYLOAD_VERSION
+        && check_hex16(run_id).is_ok()
+        && device_in_form
+        && (kind == Kind::Code || flow == Flow::DeviceSignin)
+        && code.len() == CODE_LENGTH
+        && code.bytes().all(|character| ALPHABET.contains(&character))
+        && secret_in_form
+}
+
+// The corpus's `pairing` family holds the formulas, the reading of typed codes and of payloads, and the payloads
+// (tests/pairing_family.rs). These hold what no case of it reaches.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -336,5 +591,34 @@ mod tests {
     fn a_code_is_shown_as_its_first_4_characters_a_hyphen_and_its_last_4() {
         let code = read_typed(b"65E6H7P0").expect("a code of pairing.md's example");
         assert_eq!(code.shown(), "65E6-H7P0");
+    }
+
+    const LAPTOP: PayloadWant<'static> = PayloadWant {
+        flow: Flow::DeviceInvite,
+        run_id: "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f",
+        device: "laptop",
+        kind: Kind::Code,
+        swap: false,
+    };
+
+    #[test]
+    fn a_payload_over_its_cap_is_refused_at_step_1_before_it_is_split() {
+        let separators = [b':'; MAX_PAYLOAD + 1];
+        assert_eq!(
+            read_payload(&separators, &LAPTOP),
+            Err(PayloadRefusal::Size)
+        );
+    }
+
+    #[test]
+    fn the_new_device_reads_the_role_swaps_secret_from_the_approvers_payload() {
+        let swap = PayloadWant {
+            swap: true,
+            ..LAPTOP
+        };
+        let payload = b"tlmaccess-pair:1:device-invite:3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f:laptop:code:4143E0PF:66666666666666666666666666666666";
+        let scanned =
+            read_payload(payload, &swap).expect("laptop's role swap payload of pairing.md");
+        assert_eq!(scanned.secret, Some([0x66; SWAP_SECRET_LEN]));
     }
 }

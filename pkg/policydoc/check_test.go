@@ -266,6 +266,68 @@ func TestCheckAcceptsOptingInToAQuorumWithOneKeyOfTheHead(t *testing.T) {
 	}
 }
 
+func TestClosureShortfallCountsTheNeedOfAClosure(t *testing.T) {
+	laptop, phone := AdminKey{Key: keyN(1), Label: "laptop", Kind: "se"}, AdminKey{Key: keyN(2), Label: "phone", Kind: "software"}
+	backup := AdminKey{Key: keyN(3), Label: "backup-1", Kind: "sk"}
+	r1, r2 := AdminKey{Key: keyN(5), Label: "recovery-1", Kind: KindRecovery}, AdminKey{Key: keyN(6), Label: "recovery-2", Kind: KindRecovery}
+	head := func(threshold uint64, admins ...AdminKey) func([]ssh.PublicKey) error {
+		d := baseDoc()
+		d.AdminKeys, d.AdminThreshold = NewList(admins...), threshold
+		return func(signers []ssh.PublicKey) error { return ClosureShortfall(d, signers) }
+	}
+	phoneAnchor := func(signers []ssh.PublicKey) error {
+		return AnchorClosureShortfall(Anchor{Keys: []string{keyN(1), keyN(5)}, Threshold: 1}, []string{keyN(5)}, signers)
+	}
+	by := func(ns ...int) []ssh.PublicKey {
+		keys := make([]ssh.PublicKey, len(ns))
+		for i, n := range ns {
+			keys[i] = signerN(n).PublicKey()
+		}
+		return keys
+	}
+	for _, row := range []struct {
+		name      string
+		need      func([]ssh.PublicKey) error
+		signers   []ssh.PublicKey
+		want      error
+		wantCount int
+	}{
+		{"a head at threshold 2 that a device, the backup security key and a recovery key sign", head(2, laptop, backup, r1), by(1, 3, 5), nil, 0},
+		{"a head at threshold 2 that 1 device and 2 recovery keys sign", head(2, laptop, phone, r1, r2), by(1, 5, 6), ErrQuorum, 1},
+		{"a head at threshold 1 that 2 devices and no recovery key sign", head(1, laptop, phone, r1), by(1, 2), ErrQuorum, 2},
+		{"a head at threshold 2 that a device, its FIDO twin and a recovery key sign", head(2, laptop, phone, r1),
+			[]ssh.PublicKey{signerN(1).PublicKey(), fidoTwinOf(t, signerN(1).PublicKey()), signerN(5).PublicKey()}, ErrQuorum, 1},
+		{"a head at threshold 2 with 1 device and 1 recovery key, which both sign", head(2, laptop, r1), by(1, 5), ErrCannotClose, 1},
+		{"a head with 2 devices and no recovery key, before anyone signs", head(1, laptop, phone), nil, ErrCannotClose, 2},
+		{"a phone's anchor that its device and its recovery key sign", phoneAnchor, by(1, 5), nil, 0},
+		{"a phone's anchor that its recovery key alone signs", phoneAnchor, by(5), ErrQuorum, 1},
+		{"an anchor whose only key is its recovery key, which signs", func(signers []ssh.PublicKey) error {
+			return AnchorClosureShortfall(Anchor{Keys: []string{keyN(5)}, Threshold: 1}, []string{keyN(5)}, signers)
+		}, by(5), ErrCannotClose, 1},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			err := row.need(row.signers)
+			if row.want == nil {
+				if err != nil {
+					t.Fatalf("the need = %v", err)
+				}
+				return
+			}
+			var shortErr *ShortError
+			var cannot *CannotCloseError
+			count := 0
+			if errors.As(err, &shortErr) {
+				count = shortErr.Count
+			} else if errors.As(err, &cannot) {
+				count = cannot.Count
+			}
+			if !errors.Is(err, row.want) || count != row.wantCount {
+				t.Errorf("the need = %v (count %d); want %v of count %d", err, count, row.want, row.wantCount)
+			}
+		})
+	}
+}
+
 func TestNamespaceKeysAreTheAdminKeysOfTheHead(t *testing.T) {
 	notAKey := baseDoc()
 	notAKey.AdminKeys = NewList(

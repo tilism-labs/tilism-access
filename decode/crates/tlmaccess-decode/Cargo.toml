@@ -41,6 +41,9 @@ rsa = { version = "=0.10.0", default-features = false, features = ["pkcs1v15"] }
 # cipher's key state is wiped when it drops. Both releases share the lock's `digest`, `crypto-common`, `hybrid-array`
 # and `cpufeatures`, which `multiple-versions = "deny"` requires.
 hkdf = { version = "=0.13.0", default-features = false }
+# HMAC-SHA-256 of the role swap's proof (pairing.md, "The proof of the role swap"), which pairing.md has the decoder's
+# runner hold to its vectors. It is RustCrypto's release that `hkdf` above already locks, so it adds no crate.
+hmac = "=0.13.0"
 chacha20poly1305 = { version = "=0.11.0", default-features = false, features = ["zeroize"] }
 # Wipes the ECDH output, the HPKE secrets and the opened nonce E when they drop (signer.md, "`seal-pub` and
 # `open-seal`", step 4). It is the release the curve crates already lock, and needs none of its default features.

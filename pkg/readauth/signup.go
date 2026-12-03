@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io"
-	"strings"
 
 	"golang.org/x/crypto/ssh"
 
@@ -25,8 +24,6 @@ const (
 	minVerifier       = 43
 	maxVerifier       = 128
 	verifierBytes     = 32
-	maxEmail          = 254
-	maxGitHubLogin    = 39
 )
 
 // signUpClaims holds its fields in the order RFC 8785 writes the names. It is unexported because no function reads one:
@@ -143,8 +140,6 @@ func S256(verifier string) (string, error) {
 
 func unreserved(c byte) bool { return alnum(c) || c == '-' || c == '.' || c == '_' || c == '~' }
 
-func loginByte(c byte) bool { return alnum(c) || c == '-' }
-
 func alnum(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' }
 
 func allOf(s string, ok func(byte) bool) bool {
@@ -166,21 +161,10 @@ func MethodEmail(s string) (string, bool) {
 }
 
 // ValidEmail reports whether s is 3 to 254 bytes of printable ASCII from 0x21 to 0x7E other than `"` and `\`, with
-// exactly 1 "@" that is neither the first nor the last byte. An address outside it is left out of what a device shows
-// or signs, and not written another way.
-func ValidEmail(s string) bool {
-	if len(s) < 3 || len(s) > maxEmail || strings.Count(s, "@") != 1 || s[0] == '@' || s[len(s)-1] == '@' {
-		return false
-	}
-	for i := range len(s) {
-		if c := s[i]; c < 0x21 || c > 0x7e || c == '"' || c == '\\' {
-			return false
-		}
-	}
-	return true
-}
+// exactly 1 "@" that is neither the first nor the last byte. An address outside it is left out of what a device shows or
+// signs, and not written another way.
+func ValidEmail(s string) bool { return names.ValidEmail(s) }
 
-// ValidGitHubLogin reports whether s is a GitHub login: 1 to 39 ASCII letters, digits and hyphens.
-func ValidGitHubLogin(s string) bool {
-	return len(s) >= 1 && len(s) <= maxGitHubLogin && allOf(s, loginByte)
-}
+// ValidGitHubLogin reports whether s is a GitHub login: 1 to 39 ASCII letters, digits and hyphens. Its 1 owner is
+// internal/names, as [ValidEmail]'s is.
+func ValidGitHubLogin(s string) bool { return names.ValidGitHubLogin(s) }

@@ -55,12 +55,13 @@ var corpusIDs = []string{
 // statefulOnly names the sentinels that only a check beyond the parse rules returns, each with the exported checks that
 // return it. A sentinel is on this list only when Parse cannot return it, and one that Parse can return has a case.
 var statefulOnly = map[string]string{
-	"Chain":     "Check and CheckFirst",
-	"Quorum":    "Check, CheckFirst and CheckAnchor",
-	"Expired":   "Check, CheckFirst and DelegateAllows",
-	"Scope":     "DelegateAllows and CheckHandleFor",
-	"NotNewer":  "CheckKeyListReplaces and CheckHandleReplaces",
-	"RootGroup": "CheckRootGroups",
+	"Chain":       "Check and CheckFirst",
+	"Quorum":      "Check, CheckFirst and CheckAnchor",
+	"Expired":     "Check, CheckFirst and DelegateAllows",
+	"Scope":       "DelegateAllows and CheckHandleFor",
+	"NotNewer":    "CheckKeyListReplaces and CheckHandleReplaces",
+	"RootGroup":   "CheckRootGroups",
+	"CannotClose": "ClosureShortfall and AnchorClosureShortfall",
 }
 
 var corpusSentinels = map[string]error{

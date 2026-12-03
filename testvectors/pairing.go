@@ -18,10 +18,21 @@ const (
 	FunctionCode    = "code"
 	FunctionConfirm = "confirm"
 	FunctionRead    = "read"
+	FunctionPayload = "payload"
+	FunctionScan    = "scan"
+	FunctionProof   = "proof"
 )
 
 // ReasonTypo is the reason of a read case that refuses its input, matching pkg/agentdoc's ErrTypo.
 const ReasonTypo = "Typo"
+
+// ReasonPayload is the reason of a scan case that refuses its input, matching pkg/agentdoc's ErrPayload.
+const ReasonPayload = "Payload"
+
+const (
+	firstScanStep = 1
+	lastScanStep  = 3
+)
 
 // flowDeviceSignin is the 1 flow whose commitment has an extra.
 const flowDeviceSignin = "device-signin"
@@ -29,28 +40,34 @@ const flowDeviceSignin = "device-signin"
 const codeAlphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 
 var (
-	codeText = regexp.MustCompile("^[" + codeAlphabet + "]{8}$")
-	bytesHex = regexp.MustCompile(`^([0-9a-f]{2})+$`)
+	codeText  = regexp.MustCompile("^[" + codeAlphabet + "]{8}$")
+	bytesHex  = regexp.MustCompile(`^([0-9a-f]{2})+$`)
+	secretHex = regexp.MustCompile(`^[0-9a-f]{32}$`)
 )
 
 // PairingEntry is 1 case of the pairing family, as its manifest writes it. A case holds its inputs inline and names no
 // file.
 type PairingEntry struct {
-	// Code is the code that the case computes, or the code that a read case normalizes its input to. It is set on code
-	// and confirm, and on a read that accepts.
+	// Code is the code that the case computes, or the code that a read or a scan case reads from its input. It is set on
+	// code and confirm, and on a read or a scan that accepts.
 	Code     string `bundle:"code,omitempty"`
 	Function string `bundle:"function"`
-	// Hash is the 64 lower-case hex digits of the SHA-256 that the case computes, which is the commitment itself for a
-	// commit. It is set on every commit, and on a code or confirm only where the spec prints it.
+	// Hash is the 64 lower-case hex digits of the SHA-256 that the case computes, the commitment for a commit, or of the
+	// HMAC-SHA-256 proof for a proof. It is set on every commit and proof, and on a code or confirm only where the spec
+	// prints it.
 	Hash string `bundle:"hash,omitempty"`
-	// ID is <function>-<what>, and <function>-<want>-<what> for a read, so that a copied case with a stale id fails.
+	// ID is <function>-<what>, and <function>-<want>-<what> for a read or a scan, so that a copied case with a stale id
+	// fails.
 	ID string `bundle:"id"`
 	// Inputs maps an input name to its value. A name that is absent is the empty string, which the formulas frame as
 	// S("").
 	Inputs   canon.Entries[string] `bundle:"inputs"`
+	Payload  string                `bundle:"payload,omitempty"`
 	Preimage string                `bundle:"preimage,omitempty"`
 	Reason   string                `bundle:"reason,omitempty"`
-	// Want is accept for every computation, and for a read accept or refuse.
+	// Step is the step that refuses, set exactly on a scan that refuses.
+	Step uint64 `bundle:"step,omitempty"`
+	// Want is accept for every computation, and for a read or a scan accept or refuse.
 	Want string `bundle:"want"`
 }
 
@@ -82,7 +99,7 @@ func (PairingEntry) caseFiles() canon.Entries[string] { return canon.Entries[str
 func (e PairingEntry) check() error {
 	rule, ok := e.inputRule()
 	if !ok {
-		return fmt.Errorf("%w: the function %q is not commit, code, confirm or read", ErrPairingCase, e.Function)
+		return fmt.Errorf("%w: the function %q is none of the family's", ErrPairingCase, e.Function)
 	}
 	if err := e.checkVerdict(); err != nil {
 		return err
@@ -96,28 +113,36 @@ func (e PairingEntry) check() error {
 	return e.checkResults()
 }
 
-func (e PairingEntry) computes() bool { return e.Function != FunctionRead }
+func (e PairingEntry) reads() bool { return e.Function == FunctionRead || e.Function == FunctionScan }
+
+func (e PairingEntry) hashes() bool { return !e.reads() && e.Function != FunctionPayload }
 
 func (e PairingEntry) checkVerdict() error {
 	if e.Want != Accept && e.Want != Refuse {
 		return fmt.Errorf("%w: want is %q, which is not accept or refuse", ErrPairingCase, e.Want)
 	}
-	if e.computes() && e.Want != Accept {
+	if !e.reads() && e.Want != Accept {
 		return fmt.Errorf("%w: a %s that refuses, and every computation is an accept", ErrPairingCase, e.Function)
 	}
-	wantReason := ""
-	if e.Want == Refuse {
+	wantReason, scanRefusal := "", e.Function == FunctionScan && e.Want == Refuse
+	switch {
+	case e.Want == Refuse && e.Function == FunctionRead:
 		wantReason = ReasonTypo
+	case scanRefusal:
+		wantReason = ReasonPayload
 	}
 	if e.Reason != wantReason {
-		return fmt.Errorf("%w: want %s with the reason %q, and exactly a refusal has the reason %s", ErrPairingCase, e.Want, e.Reason, ReasonTypo)
+		return fmt.Errorf("%w: a %s %s with the reason %q, and exactly a read that refuses has %s and a scan that refuses %s", ErrPairingCase, e.Function, e.Want, e.Reason, ReasonTypo, ReasonPayload)
+	}
+	if (e.Step != 0) != scanRefusal || scanRefusal && (e.Step < firstScanStep || e.Step > lastScanStep) {
+		return fmt.Errorf("%w: a %s %s at the step %d, and exactly a scan that refuses has a step, from %d to %d", ErrPairingCase, e.Function, e.Want, e.Step, firstScanStep, lastScanStep)
 	}
 	return nil
 }
 
 func (e PairingEntry) checkID() error {
 	prefix := e.Function + "-"
-	if !e.computes() {
+	if e.reads() {
 		prefix += e.Want + "-"
 	}
 	if what, ok := strings.CutPrefix(e.ID, prefix); !ok || !caseWords.MatchString(what) {
@@ -145,9 +170,20 @@ func (e PairingEntry) inputRule() (inputRule, bool) {
 		return inputRule{required: []string{"flow", "tenant", "run_id", "joiner_key", "commit_nonce", "answer_nonce", "head"}}, true
 	case FunctionRead:
 		return inputRule{required: []string{"typed"}}, true
+	case FunctionPayload:
+		return inputRule{required: []string{"flow", "run_id", "kind", "code"}, optional: []string{"device", "secret"}}, true
+	case FunctionScan:
+		return inputRule{required: []string{"payload", "flow", "run_id", "kind"}, optional: []string{"device", "swap"}}, true
+	case FunctionProof:
+		return inputRule{
+			required: []string{"flow", "tenant", "run_id", "joiner_key", "commit_nonce", "head", "secret"},
+			optional: []string{"device", "answer_nonce"},
+		}, true
 	}
 	return inputRule{}, false
 }
+
+var payloadKinds = []string{"code", "confirm"}
 
 var pairingFlows = []string{"agent-invite", "device-invite", flowDeviceSignin}
 
@@ -155,10 +191,18 @@ func inputForm(name, value string) bool {
 	switch name {
 	case "flow":
 		return slices.Contains(pairingFlows, value)
-	case "joiner_key", "commit_nonce", "answer_nonce", "typed":
+	case "joiner_key", "commit_nonce", "answer_nonce", "typed", "payload":
 		return bytesHex.MatchString(value)
 	case "head":
 		return sha256Hash.MatchString(value)
+	case "secret":
+		return secretHex.MatchString(value)
+	case "kind":
+		return slices.Contains(payloadKinds, value)
+	case "code":
+		return codeText.MatchString(value)
+	case "swap":
+		return value == "true"
 	}
 	return true
 }
@@ -181,20 +225,23 @@ func (e PairingEntry) checkInputs(rule inputRule) error {
 }
 
 func (e PairingEntry) checkResults() error {
-	if e.Hash == "" && e.Function == FunctionCommit {
-		return fmt.Errorf("%w: a commit with no hash, which is the commitment", ErrPairingCase)
+	if e.Hash == "" && (e.Function == FunctionCommit || e.Function == FunctionProof) {
+		return fmt.Errorf("%w: a %s with no hash, which is its value", ErrPairingCase, e.Function)
 	}
-	if e.Hash != "" && (!e.computes() || !digestHex.MatchString(e.Hash)) {
+	if e.Hash != "" && (!e.hashes() || !digestHex.MatchString(e.Hash)) {
 		return fmt.Errorf("%w: the hash %q is not 64 lower-case hex digits on a case that computes one", ErrPairingCase, e.Hash)
 	}
-	hasCode := e.Function == FunctionCode || e.Function == FunctionConfirm || e.Function == FunctionRead && e.Want == Accept
+	hasCode := e.Function == FunctionCode || e.Function == FunctionConfirm || e.reads() && e.Want == Accept
 	if (e.Code != "") != hasCode {
-		return fmt.Errorf("%w: a %s %s with the code %q, and exactly a code, a confirm and a read that accepts have one", ErrPairingCase, e.Function, e.Want, e.Code)
+		return fmt.Errorf("%w: a %s %s with the code %q, and exactly a code, a confirm and a read or scan that accepts have one", ErrPairingCase, e.Function, e.Want, e.Code)
 	}
 	if e.Code != "" && !codeText.MatchString(e.Code) {
 		return fmt.Errorf("%w: the code %q is not 8 characters of the alphabet", ErrPairingCase, e.Code)
 	}
-	if e.Preimage != "" && (!e.computes() || !bytesHex.MatchString(e.Preimage)) {
+	if (e.Payload != "") != (e.Function == FunctionPayload) || e.Payload != "" && !bytesHex.MatchString(e.Payload) {
+		return fmt.Errorf("%w: a %s with the payload %q, and exactly a payload case has one, as lower-case hex", ErrPairingCase, e.Function, e.Payload)
+	}
+	if e.Preimage != "" && (!e.hashes() || !bytesHex.MatchString(e.Preimage)) {
 		return fmt.Errorf("%w: the preimage is not lower-case hex of bytes on a case that computes a hash", ErrPairingCase)
 	}
 	return nil

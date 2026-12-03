@@ -15,6 +15,8 @@ var inputsOf = filesOf
 const (
 	pairingTenant = "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77"
 	pairingHead   = "sha256:ab998269d4c3b58714867444408a0f3ace5b0d0cf57a02b8e729d719eb3c1658"
+	swapRun       = "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f"
+	swapSecret    = "66666666666666666666666666666666"
 )
 
 func validPairingCases(t *testing.T) map[string]PairingEntry {
@@ -37,6 +39,22 @@ func validPairingCases(t *testing.T) map[string]PairingEntry {
 		},
 		"read-accept": {Code: "65E6H7P0", Function: FunctionRead, ID: "read-accept-hyphen", Inputs: inputsOf(t, map[string]string{"typed": "363565362d48375030"}), Want: Accept},
 		"read-refuse": {Function: FunctionRead, ID: "read-refuse-too-short", Inputs: inputsOf(t, map[string]string{"typed": "36356536483750"}), Reason: ReasonTypo, Want: Refuse},
+		"payload": {
+			Function: FunctionPayload, ID: "payload-role-swap-laptop", Payload: "746c", Want: Accept,
+			Inputs: inputsOf(t, map[string]string{"code": "4143E0PF", "device": "laptop", "flow": "device-invite", "kind": "code", "run_id": swapRun, "secret": swapSecret}),
+		},
+		"scan-accept": {
+			Code: "4143E0PF", Function: FunctionScan, ID: "scan-accept-role-swap-laptop", Want: Accept,
+			Inputs: inputsOf(t, map[string]string{"device": "laptop", "flow": "device-invite", "kind": "code", "payload": "746c", "run_id": swapRun, "swap": "true"}),
+		},
+		"scan-refuse": {
+			Function: FunctionScan, ID: "scan-refuse-other-run", Reason: ReasonPayload, Step: 3, Want: Refuse,
+			Inputs: inputsOf(t, map[string]string{"flow": "device-invite", "kind": "code", "payload": "746c", "run_id": swapRun}),
+		},
+		"proof": {
+			Function: FunctionProof, Hash: hash, ID: "proof-device-signin", Preimage: "00ff", Want: Accept,
+			Inputs: inputsOf(t, map[string]string{"answer_nonce": "55", "commit_nonce": "44", "flow": "device-signin", "head": pairingHead, "joiner_key": "00", "run_id": signin["run_id"], "secret": swapSecret, "tenant": pairingTenant}),
+		},
 	}
 }
 
@@ -130,6 +148,12 @@ func TestLoadPairingRefusesACaseThatBreaksARuleOfTheFamily(t *testing.T) {
 		{"a read that refuses with a code", "read-refuse", func(e *PairingEntry) { e.Code = "65E6H7P0" }},
 		{"a preimage of odd length", "code", func(e *PairingEntry) { e.Preimage = "00f" }},
 		{"a preimage on a read", "read-accept", func(e *PairingEntry) { e.Preimage = "00ff" }},
+		{"a scan that refuses with the reason Typo", "scan-refuse", func(e *PairingEntry) { e.Reason = ReasonTypo }},
+		{"a scan that refuses at no step", "scan-refuse", func(e *PairingEntry) { e.Step = 0 }},
+		{"a scan that refuses at step 4, which compares", "scan-refuse", func(e *PairingEntry) { e.Step = 4 }},
+		{"a payload case with no payload", "payload", func(e *PairingEntry) { e.Payload = "" }},
+		{"a secret of 15 bytes", "payload", func(e *PairingEntry) { e.Inputs = with(*e, "secret", swapSecret[2:]) }},
+		{"a proof with no hash", "proof", func(e *PairingEntry) { e.Hash = "" }},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			e := validPairingCases(t)[row.from]

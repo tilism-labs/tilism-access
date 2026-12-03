@@ -39,6 +39,12 @@ func validateCommon(aud, key string, exp, iat int64) error {
 	if !names.ValidFingerprint(key) {
 		return fmt.Errorf("%w: key is not a SHA256 fingerprint", ErrMalformed)
 	}
+	return validLifetime(exp, iat)
+}
+
+// validLifetime is the lifetime rule that every signed document of this package holds, so that no 2 of them allow
+// different lifetimes: exp is greater than iat by 1 to the seconds in [Life]. Otherwise it wraps [ErrMalformed].
+func validLifetime(exp, iat int64) error {
 	if life := exp - iat; life < 1 || life > int64(Life/time.Second) {
 		return fmt.Errorf("%w: lifetime is not 1 to %d seconds", ErrMalformed, int64(Life/time.Second))
 	}

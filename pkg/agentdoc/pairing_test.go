@@ -83,10 +83,10 @@ func TestInviteCodeIsTheFormulaOfPairingMd(t *testing.T) {
 		{"phone's", laptop("phone", agent, nonceOf(0x22)), "93DQS63G", nil},
 		{"a swapped key", laptop("laptop", inviteKey, nonceOf(0x11)), "SSN0473E", nil},
 		{"another flow", func() (string, error) {
-			return codeOf(FlowDeviceInvite, tenant, id, "laptop", agent.Marshal(), nonceOf(0x11), nil, nil), nil
+			return codeArgs{flow: FlowDeviceInvite, tenant: tenant, run: []byte(id), device: "laptop", wire: agent.Marshal(), commitNonce: nonceOf(0x11)}.code(), nil
 		}, "15QP76S2", nil},
 		{"framing, where a plain concatenation would join to laptop's", func() (string, error) {
-			return codeOf(FlowAgentInvite, tenant, id, "lapto", append([]byte("p"), agent.Marshal()...), nonceOf(0x11), nil, nil), nil
+			return codeArgs{flow: FlowAgentInvite, tenant: tenant, run: []byte(id), device: "lapto", wire: append([]byte("p"), agent.Marshal()...), commitNonce: nonceOf(0x11)}.code(), nil
 		}, "S3K0VPAT", nil},
 		{"a tenant in upper case", upper, "", bundle.ErrName},
 		{"a nonce of 31 bytes", laptop("laptop", agent, nonceOf(0x11)[1:]), "", bundle.ErrInvalid},
@@ -146,6 +146,76 @@ func TestReadCodeReadsATypedCodeByTheStepsOfPairingMd(t *testing.T) {
 			}
 		})
 	}
+}
+
+const (
+	laptopPayload     = "tlmaccess-pair:1:device-invite:3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f:laptop:code:4143E0PF"
+	laptopSwapPayload = laptopPayload + ":66666666666666666666666666666666"
+)
+
+func TestReadPayloadSaysWhyItRefuses(t *testing.T) {
+	laptop := PayloadWant{Flow: FlowDeviceInvite, RunID: strings.Repeat("3f", 16), Device: "laptop", Kind: KindCode}
+	phone := laptop
+	phone.Device = "phone"
+	for _, row := range []struct {
+		name    string
+		payload string
+		want    PayloadWant
+		refusal PayloadError
+	}{
+		{"144 bytes of the separator, at step 1 and not split", strings.Repeat(":", MaxPayload+1), laptop, PayloadError{Step: 1}},
+		{"laptop's role swap payload read by laptop", laptopSwapPayload, laptop, PayloadError{Step: 2, ForOtherReader: true}},
+		{"laptop's code read by phone", laptopPayload, phone, PayloadError{Step: 3, Device: "laptop"}},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			_, _, err := ReadPayload([]byte(row.payload), row.want)
+			var got *PayloadError
+			if !errors.As(err, &got) || *got != row.refusal || !errors.Is(err, ErrPayload) {
+				t.Fatalf("got %v, want %+v", err, row.refusal)
+			}
+			if msg := err.Error(); strings.Contains(msg, "4143E0PF") || strings.Contains(msg, "6666") {
+				t.Errorf("the refusal %q repeats the code or the secret", msg)
+			}
+		})
+	}
+}
+
+func TestReadPayloadGivesTheRoleSwapsSecret(t *testing.T) {
+	want := PayloadWant{Flow: FlowDeviceInvite, RunID: strings.Repeat("3f", 16), Device: "laptop", Kind: KindCode, Swap: true}
+	code, secret, err := ReadPayload([]byte(laptopSwapPayload), want)
+	if err != nil || code != "4143E0PF" || secret == nil || *secret != [SwapSecretSize]byte(bytes.Repeat([]byte{0x66}, SwapSecretSize)) {
+		t.Errorf("got %q, %x and %v, want 4143E0PF and 16 bytes of 66", code, secret, err)
+	}
+}
+
+func TestVerifySwapProofRefusesAProofThatIsNotLaptopsOwn(t *testing.T) {
+	key, err := ssh.ParsePublicKey(mustHex(t, "0000000b7373682d65643235353139000000208a875fff1eb38451577acd5afee405456568dd7c89e090863a0557bc7af49f17"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret := [SwapSecretSize]byte(bytes.Repeat([]byte{0x66}, SwapSecretSize))
+	lastByteOff := mustHex(t, "6a7206da5c712c713c2efc695cee9d0c42ec14b8c5d31687bed2e1b8e4e4efee")
+	lastByteOff[sha256.Size-1] ^= 1
+	for name, proof := range map[string][]byte{
+		"the proof under another secret":            mustHex(t, "ed05e35aa6b01490a6a5c197a258bcb631f08b418deede3b33a1c7247e46c9c9"),
+		"laptop's proof with its last byte changed": lastByteOff,
+	} {
+		t.Run(name, func(t *testing.T) {
+			ok, err := VerifySwapProof(proof, secret, FlowDeviceInvite, baseAsk().Tenant, strings.Repeat("3f", 16), "laptop", key, nonceOf(0x11), nil, "sha256:ab998269d4c3b58714867444408a0f3ace5b0d0cf57a02b8e729d719eb3c1658")
+			if ok || err != nil {
+				t.Errorf("got %v and %v, want false", ok, err)
+			}
+		})
+	}
+}
+
+func mustHex(t *testing.T, s string) []byte {
+	t.Helper()
+	b, err := hex.DecodeString(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }
 
 func TestCheckRevealHoldsARevealToTheCommitmentOfItsDevice(t *testing.T) {

@@ -2,6 +2,7 @@ package agentdoc
 
 import (
 	"bytes"
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base32"
 	"encoding/binary"
@@ -18,13 +19,17 @@ import (
 )
 
 const (
-	commitLabel = "tlmaccess-sas-commit-v1"
-	codeLabel   = "tlmaccess-sas-code-v1"
+	commitLabel  = "tlmaccess-sas-commit-v1"
+	codeLabel    = "tlmaccess-sas-code-v1"
+	confirmLabel = "tlmaccess-sas-confirm-v1"
+	swapLabel    = "tlmaccess-sas-swap-v1"
 )
 
 const NonceSize = 32
 
 const codeAlphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+
+const codeLength = 8
 
 var pairingAlphabet = base32.NewEncoding(codeAlphabet).WithPadding(base32.NoPadding)
 
@@ -107,24 +112,69 @@ func runField(flow Flow, runID string) ([]byte, error) {
 // InviteCode is the 8 characters, without the hyphen, that the agent shows and the owner types into the approver in the flow
 // agent-invite. agentKey is the key of the join that the approver verified, and nonce is device's reveal E.
 func InviteCode(tenant, inviteID, device string, agentKey ssh.PublicKey, nonce []byte) (string, error) {
-	if err := checkCodeInputs(tenant, inviteID, device, agentKey, nonce); err != nil {
+	a, err := checkCodeArgs(FlowAgentInvite, tenant, inviteID, device, agentKey, nonce, nil, "")
+	if err != nil {
 		return "", err
 	}
-	return codeOf(FlowAgentInvite, tenant, inviteID, device, agentKey.Marshal(), nonce, nil, nil), nil
+	return a.code(), nil
 }
 
 // DeviceInviteCode is [InviteCode] in the flow device-invite, with the head that the code binds. The new device passes
 // the device token's HASH and the approver the hash of its own verified head, so the 2 codes differ when the approver
 // holds another head.
 func DeviceInviteCode(tenant, inviteID, device string, adminKey ssh.PublicKey, nonce []byte, head string) (string, error) {
-	if err := checkCodeInputs(tenant, inviteID, device, adminKey, nonce); err != nil {
+	a, err := checkCodeArgs(FlowDeviceInvite, tenant, inviteID, device, adminKey, nonce, nil, head)
+	if err != nil {
 		return "", err
 	}
-	h, err := policydoc.ParseHash(head)
+	return a.code(), nil
+}
+
+// SigninCode is the code of the flow device-signin, which the new device shows and the approver compares. commitNonce is
+// the new device's N, answerNonce the approver's E, and head the hash that each side fills the slot with.
+func SigninCode(tenant, requestID string, key ssh.PublicKey, commitNonce, answerNonce []byte, head string) (string, error) {
+	a, err := checkCodeArgs(FlowDeviceSignin, tenant, requestID, "", key, commitNonce, answerNonce, head)
 	if err != nil {
-		return "", invalid("the head: %v", err)
+		return "", err
 	}
-	return codeOf(FlowDeviceInvite, tenant, inviteID, device, adminKey.Marshal(), nonce, nil, h[:]), nil
+	return a.code(), nil
+}
+
+// ConfirmCode is the confirmation code of device-signin, over the inputs of [SigninCode] less the flow and the device,
+// under its own label. The approver shows it once the owner's code matched, and the new device compares it.
+func ConfirmCode(tenant, requestID string, key ssh.PublicKey, commitNonce, answerNonce []byte, head string) (string, error) {
+	a, err := checkCodeArgs(FlowDeviceSignin, tenant, requestID, "", key, commitNonce, answerNonce, head)
+	if err != nil {
+		return "", err
+	}
+	return a.confirm(), nil
+}
+
+const SwapSecretSize = 16
+
+// SwapProof is the proof that the new device sends in the role swap of a device flow: HMAC-SHA-256 keyed with secret
+// over the input of the run's code, with the swap's label in place of the code's. agent-invite has no role swap, so it
+// is refused with [bundle.ErrInvalid].
+func SwapProof(secret [SwapSecretSize]byte, flow Flow, tenant, runID, device string, key ssh.PublicKey, commitNonce, answerNonce []byte, head string) ([sha256.Size]byte, error) {
+	if flow != FlowDeviceInvite && flow != FlowDeviceSignin {
+		return [sha256.Size]byte{}, invalid("the flow %s has no role swap", quote(string(flow)))
+	}
+	a, err := checkCodeArgs(flow, tenant, runID, device, key, commitNonce, answerNonce, head)
+	if err != nil {
+		return [sha256.Size]byte{}, err
+	}
+	return a.swapProof(secret), nil
+}
+
+// VerifySwapProof reports whether proof is the [SwapProof] of the approver's own view of the run, comparing in constant
+// time. Its errors come from the approver's own inputs, so a caller treats them as its fault and never as the new
+// device's.
+func VerifySwapProof(proof []byte, secret [SwapSecretSize]byte, flow Flow, tenant, runID, device string, key ssh.PublicKey, commitNonce, answerNonce []byte, head string) (bool, error) {
+	want, err := SwapProof(secret, flow, tenant, runID, device, key, commitNonce, answerNonce, head)
+	if err != nil {
+		return false, err
+	}
+	return hmac.Equal(proof, want[:]), nil
 }
 
 const anchorLabel = "tlmaccess-device-anchor-v1"
@@ -141,31 +191,97 @@ func AnchorCheck(inviteHash [sha256.Size]byte, head string) (string, error) {
 	return hex.EncodeToString(sum[:16]), nil
 }
 
-func checkCodeInputs(tenant, inviteID, device string, key ssh.PublicKey, nonce []byte) error {
-	if err := validateIDs(tenant, "invite_id", inviteID); err != nil {
-		return err
+// codeArgs is the input that the code, the confirmation and the role swap's proof of 1 run are computed over.
+// [checkCodeArgs] is the 1 way that an exported function makes one.
+type codeArgs struct {
+	flow   Flow
+	tenant string
+	run    []byte
+	device string
+	wire   []byte
+	// commitNonce is the committer's nonce, the approver's E in an invite flow and the new device's N in device-signin.
+	commitNonce []byte
+	// answerNonce is the approver's E in device-signin, and empty in the invite flows.
+	answerNonce []byte
+	// head is the 32 bytes of the head's hash in the 2 device flows, and empty in agent-invite.
+	head []byte
+}
+
+// checkCodeArgs holds the inputs of a code of flow to their rules. A tenant or a device outside its grammar is
+// [bundle.ErrName], and any other input that breaks its rule [bundle.ErrInvalid].
+func checkCodeArgs(flow Flow, tenant, runID, device string, key ssh.PublicKey, commitNonce, answerNonce []byte, head string) (codeArgs, error) {
+	idField := "invite_id"
+	if flow == FlowDeviceSignin {
+		idField = "request_id"
 	}
-	if err := checkNonce(nonce); err != nil {
-		return err
+	if err := validateIDs(tenant, idField, runID); err != nil {
+		return codeArgs{}, err
+	}
+	if err := checkNonce(commitNonce); err != nil {
+		return codeArgs{}, err
 	}
 	switch {
-	case !names.ValidAccount(device):
-		return refuse(bundle.ErrName, "device %s", quote(device))
+	case flow == FlowDeviceSignin && device != "":
+		return codeArgs{}, invalid("a code of %s has no device", flow)
+	case flow != FlowDeviceSignin && !names.ValidAccount(device):
+		return codeArgs{}, refuse(bundle.ErrName, "device %s", quote(device))
 	case key == nil:
-		return invalid("the code binds the joiner's key, and none was given")
+		return codeArgs{}, invalid("the code binds the joiner's key, and none was given")
+	case flow != FlowDeviceSignin && len(answerNonce) != 0:
+		return codeArgs{}, invalid("a code of %s has no answer nonce", flow)
 	}
-	return nil
+	if flow == FlowDeviceSignin {
+		if err := checkNonce(answerNonce); err != nil {
+			return codeArgs{}, err
+		}
+	}
+	h, err := codeHead(flow, head)
+	if err != nil {
+		return codeArgs{}, err
+	}
+	run, err := runField(flow, runID)
+	if err != nil {
+		return codeArgs{}, invalid("%s: %v", idField, err)
+	}
+	return codeArgs{flow: flow, tenant: tenant, run: run, device: device, wire: key.Marshal(), commitNonce: commitNonce, answerNonce: answerNonce, head: h}, nil
 }
 
-// codeOf checks nothing, so that a test can hold the formula to the cases of the spec that no caller reaches.
-func codeOf(flow Flow, tenant, runID, device string, wire, nonce, answer, head []byte) string {
-	sum := sha256.Sum256(codeInput(flow, tenant, runID, device, wire, nonce, answer, head))
-	return pairingAlphabet.EncodeToString(sum[:5])
+// codeHead is the head field of a code of flow: none in agent-invite, and in a device flow the 32 bytes of head, in the
+// sha256:<hex> spelling. A head that breaks that rule is [bundle.ErrInvalid].
+func codeHead(flow Flow, head string) ([]byte, error) {
+	if flow == FlowAgentInvite {
+		if head != "" {
+			return nil, invalid("a code of %s binds no head", flow)
+		}
+		return nil, nil
+	}
+	h, err := policydoc.ParseHash(head)
+	if err != nil {
+		return nil, invalid("the head: %v", err)
+	}
+	return h[:], nil
 }
 
-func codeInput(flow Flow, tenant, runID, device string, wire, nonce, answer, head []byte) []byte {
-	return sasInput(codeLabel, []byte(flow), []byte(tenant), []byte(runID), []byte(device), wire, nonce, answer, head)
+func (a codeArgs) input(label string) []byte {
+	return sasInput(label, []byte(a.flow), []byte(a.tenant), a.run, []byte(a.device), a.wire, a.commitNonce, a.answerNonce, a.head)
 }
+
+func (a codeArgs) code() string { return codeText(sha256.Sum256(a.input(codeLabel))) }
+
+// confirmSum is the confirmation code's hash over a, which frames neither the flow nor the device.
+func (a codeArgs) confirmSum() [sha256.Size]byte {
+	return sas(confirmLabel, []byte(a.tenant), a.run, a.wire, a.commitNonce, a.answerNonce, a.head)
+}
+
+func (a codeArgs) confirm() string { return codeText(a.confirmSum()) }
+
+func (a codeArgs) swapProof(secret [SwapSecretSize]byte) [sha256.Size]byte {
+	mac := hmac.New(sha256.New, secret[:])
+	mac.Write(a.input(swapLabel))
+	return [sha256.Size]byte(mac.Sum(nil))
+}
+
+func codeText(sum [sha256.Size]byte) string { return pairingAlphabet.EncodeToString(sum[:5]) }
 
 // InCodeAlphabet reports whether every character of s is in the code alphabet, which is upper case. It is true of an
 // empty s, so a caller checks the length itself.

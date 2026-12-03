@@ -17,7 +17,7 @@ import (
 
 // The private halves of keys/ are not embedded; a test never needs one.
 //
-//go:embed README.md keys/*.pub sshsig bundle policydoc strings signer recoverykey pairing push auditlog hostcert hostjoin
+//go:embed README.md keys/*.pub sshsig bundle policydoc strings signer recoverykey pairing push auditlog hostcert hostjoin closure
 var corpus embed.FS
 
 // Entry is 1 case of a manifest. Its fields are in the order RFC 8785 writes them.

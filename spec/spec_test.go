@@ -137,6 +137,28 @@ func TestTheDeviceInviteAndDeviceJoinExamplesOfPairingMdDecode(t *testing.T) {
 	}
 }
 
+func TestTheMethodChangeExamplesOfSigninMdParseAndEncodeToTheirBytes(t *testing.T) {
+	lines, ok := section(read(t, "signin.md"), "Examples")
+	text := strings.Join(lines, "\n")
+	examples := regexp.MustCompile("(?s) is (\\d+) bytes, and its SHA-256 is `([0-9a-f]{64})`.*?```\n(.*?)\n```").FindAllStringSubmatch(text, -1)
+	if !ok || len(examples) != 2 {
+		t.Fatalf("signin.md's method change examples are %d blocks with a length and a SHA-256, want 2", len(examples))
+	}
+	for i, m := range examples {
+		size, sum, doc := m[1], m[2], m[3]
+		c, err := readauth.ParseMethodChange([]byte(doc))
+		if err != nil {
+			t.Errorf("example %d: %v", i, err)
+			continue
+		}
+		out, err := c.Encode()
+		got := sha256.Sum256(out)
+		if err != nil || string(out) != doc || strconv.Itoa(len(out)) != size || hex.EncodeToString(got[:]) != sum {
+			t.Errorf("example %d encodes to %s (%d bytes, SHA-256 %x, %v); want signin.md's %s bytes with SHA-256 %s:\n%s", i, out, len(out), got, err, size, sum, doc)
+		}
+	}
+}
+
 func TestTheExampleOfTheSignUpClaimsIsWhatTheBuilderWrites(t *testing.T) {
 	fence := regexp.MustCompile("(?s)```\n(.*?)\n```")
 	_, worked, _ := strings.Cut(read(t, "readauth.md"), "## A worked example")
