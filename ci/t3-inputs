@@ -26,10 +26,12 @@ internal/certshape/
 internal/citier/
 internal/client/coordinator/
 internal/client/gate/
+internal/client/handoff/
 internal/client/hosts/
 internal/client/jsondoc/
 internal/client/keys/
 internal/client/localstate/
+internal/client/loopback/
 internal/client/machine/
 internal/client/readagent/
 internal/client/recoverykey/

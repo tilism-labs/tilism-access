@@ -7,10 +7,11 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/client/join"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
+	"github.com/tilism-labs/tilism-access/internal/client/loopback"
 )
 
 func TestTheSignInCodeIsTheSpecsFormula(t *testing.T) {
-	b, ok := parseChallenge(chal)
+	b, ok := loopback.ParseChallenge(chal)
 	if !ok {
 		t.Fatalf("the example's challenge %q is refused", chal)
 	}
@@ -21,31 +22,6 @@ func TestTheSignInCodeIsTheSpecsFormula(t *testing.T) {
 	}
 	if got := join.FormatCode(codeOf(b)); got != "4THF-4T1A" {
 		t.Errorf("the code is %s, want 4THF-4T1A", got)
-	}
-}
-
-func TestAChallengeHasOneSpelling(t *testing.T) {
-	state, err := newState()
-	if err != nil {
-		t.Fatal(err)
-	}
-	tests := []struct {
-		name string
-		s    string
-		ok   bool
-	}{
-		{"the example's challenge", chal, true},
-		{"a state that a sign-in makes", state, true},
-		{"unused bits that are not zero", badChal, false},
-		{"1 character short", chal[:42], false},
-		{"padding", chal + "=", false},
-		{"the standard alphabet", strings.Replace(chal, "A", "+", 1), false},
-		{"a line break inside", chal[:20] + "\n" + chal[20:42], false},
-	}
-	for _, tt := range tests {
-		if _, ok := parseChallenge(tt.s); ok != tt.ok {
-			t.Errorf("%s: parseChallenge(%q) = %v, want %v", tt.name, tt.s, ok, tt.ok)
-		}
 	}
 }
 

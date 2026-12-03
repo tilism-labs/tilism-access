@@ -11,7 +11,9 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/client/agentdir"
 	"github.com/tilism-labs/tilism-access/internal/client/cmdtab"
+	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
+	"github.com/tilism-labs/tilism-access/internal/client/loopback"
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
 	"github.com/tilism-labs/tilism-access/internal/client/publish"
 	"github.com/tilism-labs/tilism-access/internal/signer"
@@ -28,6 +30,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 	m := machine.New(getenv)
 	m.Terminal, m.StdoutTerminal = isTerminal(stdin), isTerminal(stdout)
 	m.ReadSecret = signer.PromptPassphrase
+	m.SignUpNet = coordinator.SignUpNet(loopback.OpenBrowser)
 	admin := newAdmin(getenv, m.Terminal, stdin, stdout, stderr)
 	m.Setups[machine.Owner] = admin.OwnerSetup
 	m.Recover = publish.Publisher{Admin: admin, Life: publish.DefaultLife}.Recover

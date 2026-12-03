@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tilism-access/pkg/svc"
 )
 
 // Setup runs 1 mode's setup while the mode lock is held. It writes its own progress to the mode file, started first and
@@ -55,6 +57,54 @@ type SetupInput struct {
 	// DropAccount is `init owner --drop-account`, which the owner setup runs in place of its key step, with the key flags in
 	// Owner and JSON beside it, and nothing else.
 	DropAccount bool
+	// SignUp is `init owner --service URL --pin PIN --console ORIGIN`, which signs up in the browser in place of waiting for
+	// an account token, and nil for every other run.
+	SignUp *SignUpFlags
+	Net    SignUpNet
+}
+
+// SignUpFlags are the 3 values of the sign-up form, as typed: the coordination service's URL and pin, and the console's
+// origin, which the owner confirms before any key is made. The parser holds them only to being given.
+type SignUpFlags struct {
+	Service, Pin, Console string
+}
+
+// SignUpNet is the network half of the sign-up. Its functions are nil in a build that wires none, which a sign-up
+// refuses.
+type SignUpNet struct {
+	// HandOff runs 1 hand-off for a sign-up at the console's origin with the PKCE challenge, and calls use with what the
+	// coordinator's redirect carried while the browser waits. A second code while use runs ends it with an error that
+	// [ErrSecondCode] matches.
+	HandOff func(ctx context.Context, console, challenge string, use func(ctx context.Context, got SignUpCode) error) error
+	Call    func(ctx context.Context, s *svc.Service, req *ownerv1.SignUpRequest) (*ownerv1.SignUpResponse, SignUpFailure, error)
+}
+
+type SignUpCode struct{ Code, Provider, Identity string }
+
+var ErrSecondCode = errors.New("a second code came for the same sign-in")
+
+// SignUpFailure is how a SignUp call failed, so that the setup decides what each means with no network client linked.
+type SignUpFailure int
+
+const (
+	SignUpAnswered  SignUpFailure = iota
+	SignUpTransport               // the answer was lost on the way, and the service may have acted
+	SignUpUnauthenticated
+	SignUpExhausted
+	SignUpUnavailable
+	SignUpInvalid
+	SignUpUnimplemented
+	SignUpRefused
+)
+
+func (f *SignUpFlags) flag(name string) *string {
+	switch name {
+	case "service":
+		return &f.Service
+	case "pin":
+		return &f.Pin
+	}
+	return &f.Console
 }
 
 // The bounds of --wait-s, in seconds, and its value when it is not given. A call into the app lasts at most 300 seconds, so
@@ -110,6 +160,9 @@ type Machine struct {
 	IsDeviceToken func(text string) bool
 	// ReadSecret writes its prompt and reads 1 line from the person with no echo.
 	ReadSecret func(prompt string) ([]byte, error)
+	// SignUpNet is the network half of the sign-up, which the program sets so that this package and the setups that it
+	// runs link no network client. Its zero value signs nobody up.
+	SignUpNet SignUpNet
 }
 
 func New(getenv func(string) string) Machine {
@@ -215,7 +268,7 @@ func (m Machine) add(ctx context.Context, args []string, modes []Mode, fl initFl
 			return ErrOwnerDone
 		}
 		for _, mode := range asked {
-			input := SetupInput{Lock: l, Paths: p, Args: args, Owner: fl.key, Confirmed: fl.confirm, JSON: fl.json, Recover: fl.recover, RecoverKey: fl.recoverKey, RecoverApp: fl.app, DeviceJoin: fl.device, DropAccount: fl.dropAccount}
+			input := SetupInput{Lock: l, Paths: p, Args: args, Owner: fl.key, Confirmed: fl.confirm, JSON: fl.json, Recover: fl.recover, RecoverKey: fl.recoverKey, RecoverApp: fl.app, DeviceJoin: fl.device, DropAccount: fl.dropAccount, SignUp: fl.signUp, Net: m.SignUpNet}
 			if mode == forToken {
 				input.Token, input.TokenStdin, input.TokenPrompt = m.tokenReader(fl.tok, mode), fl.tok.stdin(), fl.tok.prompt
 			}

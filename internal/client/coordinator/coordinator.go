@@ -236,6 +236,13 @@ func callOn[C, Q, R any](ctx context.Context, s *svc.Service, tenant, header str
 	if err != nil {
 		return nil, err
 	}
+	return send(ctx, cc, tc, newClient, method, req)
+}
+
+// send holds the call to [readauth.Life], closes its connection when it returns, and passes its error through
+// [quoteRemote].
+func send[C, Q, R any](ctx context.Context, cc *connect.Client, tc *tokenClient, newClient func(*connect.Client) C,
+	method func(C, context.Context, *Q) (*R, error), req *Q) (*R, error) {
 	defer tc.next.CloseIdleConnections()
 	ctx, cancel := context.WithTimeout(ctx, readauth.Life)
 	defer cancel()
@@ -258,6 +265,11 @@ func NewClient(s *svc.Service, tenant, header string, sign Signer) (*connect.Cli
 }
 
 func newConnectClient(s *svc.Service, tenant, header string, sign Signer) (*connect.Client, *tokenClient, error) {
+	// A nil sign marks a tokenless call, which only [callTokenless] makes, so a call that must carry a token is refused
+	// here rather than sent without one.
+	if sign == nil {
+		return nil, nil, errors.New("coordinator: a call with no way to sign its token")
+	}
 	aud, err := readauth.Audience(tenant, s)
 	if err != nil {
 		return nil, nil, fmt.Errorf("coordinator: %w", err)
@@ -346,7 +358,7 @@ type tokenClient struct {
 	tenant string
 	aud    string
 	header string
-	sign   Signer
+	sign   Signer // nil for a call that carries no token and names no tenant ([callTokenless])
 
 	// witness reads each OwnerService error answer's body for [callOn], which the Connect client's own error can't tell from a
 	// code that it filled in from the HTTP status. Another service's answers are left unread.
@@ -359,13 +371,15 @@ func (c *tokenClient) Do(req *http.Request) (*http.Response, error) {
 	if err != nil {
 		return nil, fmt.Errorf("coordinator: %w", err)
 	}
-	token, err := c.sign(c.aud, req.URL.Path, body)
-	if err != nil {
-		return nil, err
-	}
 	req = req.Clone(req.Context())
-	req.Header.Set(c.header, token)
-	req.Header.Set(TenantHeader, c.tenant)
+	if c.sign != nil {
+		token, err := c.sign(c.aud, req.URL.Path, body)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set(c.header, token)
+		req.Header.Set(TenantHeader, c.tenant)
+	}
 	req.Body, req.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
 	req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(body)), nil }
 	resp, err := c.next.Do(req) //nolint:gosec // G704: next is dial.Client's, which sends to the pinned service only and refuses any other origin

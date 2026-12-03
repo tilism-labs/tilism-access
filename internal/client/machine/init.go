@@ -249,6 +249,14 @@ type initFlags struct {
 	app         *RecoverAppFlags
 	device      *DeviceJoinFlags
 	dropAccount bool
+	signUp      *SignUpFlags
+}
+
+func (f *initFlags) signUpFlags() *SignUpFlags {
+	if f.signUp == nil {
+		f.signUp = &SignUpFlags{}
+	}
+	return f.signUp
 }
 
 func (f *initFlags) deviceFlags() *DeviceJoinFlags {
@@ -378,6 +386,10 @@ func parseInit(args []string, inCall bool) (modes []Mode, fl initFlags, err erro
 			} else {
 				fl.appFlags().ConfirmDrops = v
 			}
+		case name == "service" || name == "pin" || name == "console":
+			if *fl.signUpFlags().flag(name), i, err = flagValue(args, i, value, hasValue, usageError("--"+name+" needs a value. Run tilism help init for the forms")); err != nil {
+				return nil, initFlags{}, err
+			}
 		case name == "device-token-file" || name == "wait-s":
 			if i, err = fl.deviceFlag(args, i, name, value, hasValue); err != nil {
 				return nil, initFlags{}, err
@@ -404,6 +416,8 @@ func parseInit(args []string, inCall bool) (modes []Mode, fl initFlags, err erro
 		fl.key.App = true
 	case fl.dropAccount:
 		refusals = []error{dropFormRefusal(modes, fl)}
+	case fl.signUp != nil:
+		refusals = []error{signUpFormRefusal(modes, fl)}
 	case fl.device != nil:
 		refusals = []error{deviceFormRefusal(modes, fl, false)}
 	case fl.appRecover():
@@ -458,6 +472,20 @@ func deviceFormRefusal(modes []Mode, fl initFlags, inCall bool) error {
 		return usageError("--device-token-file needs --json, because only the app runs this form. Run tilism help init for the forms")
 	case !inCall && keys.set() < 3:
 		return usageError("--device-token-file needs --signer-cmd, --read-signer-cmd and --pub together outside a call. Run tilism help init for the forms")
+	}
+	return nil
+}
+
+// signUpFormRefusal is the rule for the sign-up form: owner and --service, --pin and --console together, and nothing
+// else, because the sign-up makes the account that a token would name. --json is refused. Its messages repeat no value.
+func signUpFormRefusal(modes []Mode, fl initFlags) error {
+	switch {
+	case fl.signUp.Service == "" || fl.signUp.Pin == "" || fl.signUp.Console == "":
+		return usageError("--service, --pin and --console come together. Run tilism help init for the forms")
+	case fl.json:
+		return usageError("--service prints no document, so --json is refused. Run tilism help init for the forms")
+	case !slices.Equal(modes, []Mode{Owner}) || fl != (initFlags{signUp: fl.signUp}):
+		return usageError("--service, --pin and --console set up an owner alone, with no token, no key flag, no --recover and no other mode. Run tilism help init for the forms")
 	}
 	return nil
 }

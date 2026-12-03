@@ -1,0 +1,81 @@
+package coordinator
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"connectrpc.com/connect/v2"
+
+	"github.com/tilism-labs/tilism-access/internal/client/handoff"
+	"github.com/tilism-labs/tilism-access/internal/client/loopback"
+	"github.com/tilism-labs/tilism-access/internal/client/machine"
+	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tilism-access/pkg/proto/owner/v1/ownerv1connect"
+	"github.com/tilism-labs/tilism-access/pkg/proto/wire"
+	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tilism-access/pkg/svc/dial"
+)
+
+// SignUp sends req with no token and no tenant, because the sign-up makes the tenant and its code is what authenticates
+// it. Its answer is the service's word, which the caller checks.
+func SignUp(ctx context.Context, s *svc.Service, req *ownerv1.SignUpRequest) (*ownerv1.SignUpResponse, error) {
+	return callTokenless(ctx, s, ownerv1connect.NewOwnerServiceClient, ownerv1connect.OwnerServiceClient.SignUp, req)
+}
+
+// SignUpNet is the network half of `tilism init owner --service` for the owner setup, which links no network client.
+func SignUpNet(open loopback.Opener) machine.SignUpNet {
+	return machine.SignUpNet{
+		HandOff: func(ctx context.Context, console, challenge string, use func(context.Context, machine.SignUpCode) error) error {
+			err := handoff.Run(ctx, handoff.Input{Console: console, Purpose: handoff.PurposeSignUp, Challenge: challenge, Open: open},
+				func(ctx context.Context, got handoff.Got) error {
+					return use(ctx, machine.SignUpCode{Code: got.Code, Provider: got.Provider, Identity: got.Identity})
+				})
+			if errors.Is(err, loopback.ErrSecondRequest) {
+				return fmt.Errorf("%w: %w", machine.ErrSecondCode, err)
+			}
+			return err
+		},
+		Call: func(ctx context.Context, s *svc.Service, req *ownerv1.SignUpRequest) (*ownerv1.SignUpResponse, machine.SignUpFailure, error) {
+			resp, err := SignUp(ctx, s, req)
+			return resp, signUpFailure(err), err
+		},
+	}
+}
+
+// signUpFailure is how a SignUp call failed. An error that the service did not send, such as a connection reset after the
+// request went out, is a transport failure, because the service may have acted on the request.
+func signUpFailure(err error) machine.SignUpFailure {
+	if err == nil {
+		return machine.SignUpAnswered
+	}
+	var ce *connect.Error
+	if !errors.As(err, &ce) || !ce.IsRemote() {
+		return machine.SignUpTransport
+	}
+	if f, ok := remoteFailures[ce.Code()]; ok {
+		return f
+	}
+	return machine.SignUpRefused
+}
+
+// remoteFailures are the codes of the service that a sign-up tells apart. Every other code is [machine.SignUpRefused].
+var remoteFailures = map[connect.Code]machine.SignUpFailure{
+	connect.CodeUnauthenticated:   machine.SignUpUnauthenticated,
+	connect.CodeResourceExhausted: machine.SignUpExhausted,
+	connect.CodeUnavailable:       machine.SignUpUnavailable,
+	connect.CodeInvalidArgument:   machine.SignUpInvalid,
+	connect.CodeUnimplemented:     machine.SignUpUnimplemented,
+}
+
+// callTokenless is [callOn] for a call that carries no token and sends no [TenantHeader], so that the 2 paths differ
+// only in the token.
+func callTokenless[C, Q, R any](ctx context.Context, s *svc.Service, newClient func(*connect.Client) C,
+	method func(C, context.Context, *Q) (*R, error), req *Q) (*R, error) {
+	hc, err := dial.Client(s)
+	if err != nil {
+		return nil, fmt.Errorf("coordinator: %w", err)
+	}
+	tc := &tokenClient{next: hc}
+	return send(ctx, wire.NewClient(tc, s.URL()), tc, newClient, method, req)
+}

@@ -215,9 +215,6 @@ const FirstThreshold = 1
 // an anchor that the coordinator refuses. Each recovery key is also named by an --anchor-recovery-key, in the order the keys
 // were made, and a state that holds none is refused with [errAnchorNoRecoveryKey], because a coordinator makes no such tenant.
 func AnchorFlags(s State) (string, error) {
-	if !slices.ContainsFunc(s.Keys, func(k Key) bool { return k.Kind == kindRecovery }) {
-		return "", errAnchorNoRecoveryKey
-	}
 	anchor := policydoc.Anchor{Threshold: FirstThreshold}
 	flags := make([]string, 0, len(s.Keys)+len(recoveryLabels)+2)
 	var recovery []string
@@ -228,12 +225,24 @@ func AnchorFlags(s State) (string, error) {
 			recovery = append(recovery, "--anchor-recovery-key "+canon.ShellWord(k.Pub))
 		}
 	}
-	if err := policydoc.CheckAnchorReadKeys(anchor, []string{s.ReadKey}); err != nil {
+	switch err := anchorChecks(s, anchor); {
+	case errors.Is(err, errAnchorNoRecoveryKey):
+		return "", err
+	case err != nil:
 		return "", fmt.Errorf("the anchor of this device's keys is one that a coordinator refuses, so there are no flags to give your operator: %w. %s", err, machine.SetUpAgain("to run tilism init owner and make new keys"))
 	}
 	flags = append(flags, recovery...)
 	flags = append(flags, "--anchor-read-key "+canon.ShellWord(s.ReadKey), fmt.Sprintf("--anchor-threshold %d", FirstThreshold))
 	return strings.Join(flags, " "), nil
+}
+
+// anchorChecks are the refusals that the operator's anchor and a sign-up's share: a state that holds no recovery key is
+// [errAnchorNoRecoveryKey], and an anchor and read key that [policydoc.CheckAnchorReadKeys] refuses is its error.
+func anchorChecks(s State, anchor policydoc.Anchor) error {
+	if !slices.ContainsFunc(s.Keys, func(k Key) bool { return k.Kind == kindRecovery }) {
+		return errAnchorNoRecoveryKey
+	}
+	return policydoc.CheckAnchorReadKeys(anchor, []string{s.ReadKey})
 }
 
 // AccountPresence is the probe that status gives [machine.Inputs.OwnerAccount]: Present when the owner state in dir names

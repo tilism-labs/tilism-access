@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
+	"github.com/tilism-labs/tilism-access/internal/client/loopback"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	"github.com/tilism-labs/tilism-access/pkg/readauth"
 )
@@ -424,8 +425,8 @@ func browse(t *testing.T, f *fakes, probes []probe, act, then string, wantStatus
 		t.Fatalf("the state %q is not in the challenge grammar", state)
 	}
 	for _, p := range probes {
-		if got := send(t, port, p.method, p.target, state); got.status != http.StatusBadRequest || got.body != otherPage {
-			t.Errorf("%s %s got %d %q, want 400 %q", p.method, p.target, got.status, got.body, otherPage)
+		if got := send(t, port, p.method, p.target, state); got.status != http.StatusBadRequest || got.body != loopback.OtherPage {
+			t.Errorf("%s %s got %d %q, want 400 %q", p.method, p.target, got.status, got.body, loopback.OtherPage)
 		}
 	}
 	if act == noRequest && then == "cancel" {
@@ -444,8 +445,8 @@ func browse(t *testing.T, f *fakes, probes []probe, act, then string, wantStatus
 		var repeated chan reply
 		switch then {
 		case "second":
-			if got := send(t, port, http.MethodGet, actOther, state); got.status != http.StatusBadRequest || got.body != endedPage {
-				t.Errorf("the 2nd browser's request got %d %q, want 400 %q", got.status, got.body, endedPage)
+			if got := send(t, port, http.MethodGet, actOther, state); got.status != http.StatusBadRequest || got.body != loopback.EndedPage {
+				t.Errorf("the 2nd browser's request got %d %q, want 400 %q", got.status, got.body, loopback.EndedPage)
 			}
 		case "repeat":
 			// The repeat is sent while the code is asked, and the code is typed only once it has had time to reach the flow.
@@ -467,14 +468,14 @@ func browse(t *testing.T, f *fakes, probes []probe, act, then string, wantStatus
 			t.Errorf("the request got %d, want %d", got.status, wantStatus)
 		case got.status == http.StatusSeeOther && got.location != site+"/signin/device/done#"+token:
 			t.Errorf("the redirect went to %q", got.location)
-		case got.status == http.StatusBadRequest && got.body != endedPage:
-			t.Errorf("the 400 page is %q, want %q", got.body, endedPage)
+		case got.status == http.StatusBadRequest && got.body != loopback.EndedPage:
+			t.Errorf("the 400 page is %q, want %q", got.body, loopback.EndedPage)
 		}
 		switch then {
 		case "late":
 			for range 2 {
-				if late := send(t, port, http.MethodGet, actOther, state); late.status != http.StatusBadRequest || late.body != endedPage {
-					t.Errorf("a late browser's request got %d %q, want 400 %q", late.status, late.body, endedPage)
+				if late := send(t, port, http.MethodGet, actOther, state); late.status != http.StatusBadRequest || late.body != loopback.EndedPage {
+					t.Errorf("a late browser's request got %d %q, want 400 %q", late.status, late.body, loopback.EndedPage)
 				}
 			}
 		case "late repeat":
@@ -507,7 +508,7 @@ var (
 )
 
 func inGrammar(s string) bool {
-	_, ok := parseChallenge(s)
+	_, ok := loopback.ParseChallenge(s)
 	return ok
 }
 

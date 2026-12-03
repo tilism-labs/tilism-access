@@ -22,6 +22,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/sshconfig"
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/signer"
+	"github.com/tilism-labs/tilism-access/pkg/svc"
 )
 
 func (a Admin) errNoTerminal() error {
@@ -60,6 +61,12 @@ func (a Admin) OwnerSetup(ctx context.Context, in machine.SetupInput) error {
 	if err != nil {
 		return err
 	}
+	var service *svc.Service
+	if in.SignUp != nil {
+		if service, err = a.confirmSignUp(input, *in.SignUp); err != nil {
+			return err
+		}
+	}
 	if err := machine.SetState(in.Paths.Mode, machine.Owner, machine.Started); err != nil {
 		return err
 	}
@@ -90,6 +97,11 @@ func (a Admin) OwnerSetup(ctx context.Context, in machine.SetupInput) error {
 	if given && s.changesConsole(tok) {
 		return errConsoleSet
 	}
+	if service != nil {
+		if err := s.refusesSignUp(service, in.SignUp.Console); err != nil {
+			return err
+		}
+	}
 	if s.waitsFor(waitBackup) {
 		if err := a.completeKeys(ctx, input, in.Paths.Owner, s); err != nil {
 			return err
@@ -98,6 +110,10 @@ func (a Admin) OwnerSetup(ctx context.Context, in machine.SetupInput) error {
 	switch {
 	case given:
 		if err := recordAccount(in.Paths.Owner, tok); err != nil {
+			return err
+		}
+	case service != nil && s.waitsFor(waitAccount):
+		if err := a.signUp(ctx, in, input, service); err != nil {
 			return err
 		}
 	case s.waitsFor(waitAccount):

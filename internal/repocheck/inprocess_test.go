@@ -245,7 +245,6 @@ var callUsesAllowed = allowUses(map[string][]string{
 		"internal/client/cmdtab/hostremovecmd.go hostRemoveHandler os.Environ",
 		"internal/client/cmdtab/logincmd.go loginHandler os.Executable",
 		"internal/client/cmdtab/consolecmd.go consoleOver os/signal.NotifyContext",
-		"internal/client/console/browser.go OpenBrowser os/exec.CommandContext",
 		"internal/client/cmdtab/pushcmd.go hostPushHandler os.Environ",
 		"internal/client/cmdtab/pushcmd.go hostPushHandler os.Executable",
 		"internal/client/cmdtab/requestcmds.go keepApproval os.Executable",
@@ -262,13 +261,14 @@ var callUsesAllowed = allowUses(map[string][]string{
 	// init runs in a call only as `init owner --label LABEL [--json]` or `init --device-token-file FILE ... --json`, which
 	// parseInit holds it to before any setup runs. Only init's other forms reach these, and the commands that a call does not
 	// run.
-	refusedAt("internal/client/machine/init.go:454") + ", init's 2 forms in a call": {
+	refusedAt("internal/client/machine/init.go:482") + ", init's 2 forms in a call": {
 		"cmd/tilism/main.go passwdHome os/user.Current",
 		"internal/client/agentdir/setup.go Setup.readyForSSH os.Executable",
 		"internal/client/keys/keygen.go Admin.runKeygen os/exec.CommandContext", "internal/client/keys/keygen.go Admin.runKeygen os.Environ",
 		"internal/client/keys/setup.go Admin.execConfig os/exec.LookPath", "internal/client/keys/setup.go Admin.execConfig path/filepath.Abs",
 		"internal/client/keys/recoverysetup.go Admin.appRecoveryKeys path/filepath.Abs",
 		"internal/client/keys/recoverkey.go Admin.AppRecoveryKey path/filepath.Abs",
+		"internal/client/loopback/browser.go OpenBrowser os/exec.CommandContext",
 		"internal/ownerwarn/ownerwarn.go CanWrite os.UserHomeDir", "internal/ownerwarn/ownerwarn.go canWrite path/filepath.Abs",
 	},
 	appCheckAt("internal/client/publish/later.go:430") + ", or not reached through daemon.OpenVerifier": {

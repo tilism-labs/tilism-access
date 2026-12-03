@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/tilism-labs/tilism-access/internal/client/console"
+	"github.com/tilism-labs/tilism-access/internal/client/loopback"
 )
 
 // consoleEntry is not InCall, because it opens the system's browser and listens on 127.0.0.1 for it, which a call into the
@@ -30,7 +31,7 @@ type consoleRun func(ctx context.Context, path string, p console.Prompter) (cons
 func consoleHandler(ctx context.Context, c *Call) error {
 	a := c.adminFor()
 	a.Out = c.Stderr
-	return consoleOver(console.Owner{Admin: a, Open: console.OpenBrowser}.Run)(ctx, c)
+	return consoleOver(console.Owner{Admin: a, Open: loopback.OpenBrowser}.Run)(ctx, c)
 }
 
 // consoleOver holds the path to its grammar as a usage error before anything is read or opened, and SIGTERM and Ctrl-C end the

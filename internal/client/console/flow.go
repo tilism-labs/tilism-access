@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
+	"github.com/tilism-labs/tilism-access/internal/client/loopback"
 	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	"github.com/tilism-labs/tilism-access/pkg/readauth"
@@ -63,7 +64,7 @@ type Held interface {
 	Release()
 }
 
-type Opener func(ctx context.Context, url string) error
+type Opener = loopback.Opener
 
 // TokenInput is what a console token is made for. The signing key must be among the admin keys of the head read before the
 // touch, the account's tenant and coordination service are the token's `aud`, and the console's origin that the device
@@ -164,7 +165,7 @@ func (f Flow) Run(ctx context.Context, path string) (Result, error) {
 	if err := f.confirmSite(ctx, at.pinned, site); err != nil {
 		return res, endOf(ctx, err)
 	}
-	state, err := newState()
+	state, err := loopback.NewState()
 	if err != nil {
 		return res, err
 	}
@@ -175,12 +176,12 @@ func (f Flow) Run(ctx context.Context, path string) (Result, error) {
 	until := time.Now().Add(wait)
 	ctx, stop := context.WithDeadlineCause(ctx, until, ErrTimeout)
 	defer stop()
-	l, err := listen(ctx, state)
+	l, err := loopback.Listen(ctx, loopback.ConsoleRoute(state))
 	if err != nil {
 		return res, err
 	}
-	defer l.close()
-	if err := f.Open(ctx, site+"/signin/device?port="+strconv.Itoa(l.port)+"&state="+state); err != nil {
+	defer l.Close()
+	if err := f.Open(ctx, site+"/signin/device?port="+strconv.Itoa(l.Port())+"&state="+state); err != nil {
 		return res, endOf(ctx, err)
 	}
 	f.Prompt.Opened(site, until)
@@ -284,7 +285,7 @@ func (f Flow) confirmSite(ctx context.Context, pinned, site string) error {
 
 type signIn struct {
 	f       Flow
-	l       *listener
+	l       *loopback.Listener
 	p       Purpose
 	account keys.Account
 	until   time.Time
@@ -304,60 +305,42 @@ func (g signature) discard() {
 
 type signedIn struct {
 	held  Held
-	first *stateRequest
-	gave  answer
+	first *loopback.Request
+	gave  loopback.Answer
 }
 
-// toToken is step 3 up to and including the answer of step 4. A repeat of the request that it acts on is held open, given that
-// request's answer and is no second request, and ctx ends at the deadline with [ErrTimeout] as its cause.
+// errNotAChallenge is a first request whose challenge [loopback.ParseChallenge] can't read. It keeps a challenge that is not
+// the browser's from ever being signed.
+var errNotAChallenge = errors.New("console: the browser's challenge is not one that the Console makes, so nothing was signed")
+
+// toToken is step 3 up to and including the answer of step 4, run by [loopback.Hold]: a repeat of the request that it acts on
+// gets that request's answer, and a second request is [ErrTwoBrowsers]. ctx ends at the deadline with [ErrTimeout] as its
+// cause.
 func (s signIn) toToken(ctx context.Context) (signedIn, error) {
-	var first *stateRequest
-	select {
-	case first = <-s.l.requests:
-	case <-ctx.Done():
-		return signedIn{}, context.Cause(ctx)
-	}
-	if first.refused {
-		first.answerWith(ended)
-		return signedIn{}, ErrRefused
-	}
-	actx, stop := context.WithCancelCause(ctx)
-	defer stop(nil)
-	done := make(chan signature, 1)
-	go func() { done <- s.approve(actx, first.chal) }()
-	held := []*stateRequest{first}
-	answerAll := func(a answer) {
-		for _, r := range held {
-			r.answerWith(a)
+	var g signature
+	first, gave, err := loopback.Hold(ctx, s.l, func(actx context.Context, first *loopback.Request) (loopback.Answer, error) {
+		f := first.Fields()
+		if f.Refused {
+			return loopback.Ended, ErrRefused
 		}
-	}
-	for {
-		select {
-		case g := <-done:
-			if err := endOf(ctx, g.err); err != nil {
-				g.discard()
-				answerAll(ended)
-				return signedIn{}, err
-			}
-			gave := redirect(s.p.Site + "/signin/device/done#" + g.token)
-			answerAll(gave)
-			return signedIn{held: g.held, first: first, gave: gave}, nil
-		case next := <-s.l.requests:
-			if next.repeats(first) {
-				held = append(held, next)
-				continue
-			}
-			stop(ErrTwoBrowsers)
-			(<-done).discard()
-			next.answerWith(ended)
-			answerAll(ended)
-			return signedIn{}, ErrTwoBrowsers
-		case <-ctx.Done():
-			(<-done).discard()
-			answerAll(ended)
-			return signedIn{}, context.Cause(ctx)
+		chal, ok := loopback.ParseChallenge(f.Value)
+		if !ok {
+			return loopback.Ended, errNotAChallenge
 		}
+		g = s.approve(actx, chal)
+		if err := endOf(ctx, g.err); err != nil {
+			return loopback.Ended, err
+		}
+		return loopback.Redirect(s.p.Site + "/signin/device/done#" + g.token), nil
+	})
+	if errors.Is(err, loopback.ErrSecondRequest) {
+		err = ErrTwoBrowsers
 	}
+	if err != nil {
+		g.discard()
+		return signedIn{}, err
+	}
+	return signedIn{held: g.held, first: first, gave: gave}, nil
 }
 
 // afterToken pins the origin under the hold that signed, ends that hold, and listens until ctx ends. A repeat of the acted-on
@@ -375,12 +358,12 @@ func (s signIn) afterToken(ctx context.Context, in signedIn) (another bool, err 
 	}
 	for {
 		select {
-		case late := <-s.l.requests:
-			if late.repeats(in.first) {
-				late.answerWith(in.gave)
+		case late := <-s.l.Requests():
+			if late.Repeats(in.first) {
+				late.Answer(in.gave)
 				continue
 			}
-			late.answerWith(ended)
+			late.Answer(loopback.Ended)
 			another = true
 		case <-ctx.Done():
 			return another, nil
@@ -391,7 +374,7 @@ func (s signIn) afterToken(ctx context.Context, in signedIn) (another bool, err 
 // approve takes the code with no hold of the owner lock, then under the second hold reads the head again, shows the [Purpose]
 // and gets the token for chal. It checks ctx after each code and before the touch, so an answer that comes after the end
 // signs nothing.
-func (s signIn) approve(ctx context.Context, chal [challengeSize]byte) signature {
+func (s signIn) approve(ctx context.Context, chal [loopback.ChallengeSize]byte) signature {
 	if err := s.checkCode(ctx, chal); err != nil {
 		return signature{err: err}
 	}
@@ -408,7 +391,7 @@ func (s signIn) approve(ctx context.Context, chal [challengeSize]byte) signature
 }
 
 // sign reads the head again, which must name the console that step 1 opened, and signs the token for chal.
-func (s signIn) sign(ctx context.Context, h Held, chal [challengeSize]byte) (string, error) {
+func (s signIn) sign(ctx context.Context, h Held, chal [loopback.ChallengeSize]byte) (string, error) {
 	head, err := h.Head(ctx)
 	if err != nil {
 		return "", err
@@ -435,7 +418,7 @@ func (s signIn) sign(ctx context.Context, h Held, chal [challengeSize]byte) (str
 
 // checkCode asks for the code, asks again after a typo without counting it, and returns nil for a code that is chal's. The
 // [maxTries]th code that differs is [ErrCodesDiffer], and it never shows chal's code.
-func (s signIn) checkCode(ctx context.Context, chal [challengeSize]byte) error {
+func (s signIn) checkCode(ctx context.Context, chal [loopback.ChallengeSize]byte) error {
 	want := codeOf(chal)
 	ask := CodeAsk{Again: AskFirst, TriesLeft: maxTries, Purpose: s.p, Until: s.until}
 	for {

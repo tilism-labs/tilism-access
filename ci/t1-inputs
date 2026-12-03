@@ -29,6 +29,7 @@ internal/client/coordinator/
 internal/client/enrol/
 internal/client/ensure/
 internal/client/gate/
+internal/client/handoff/
 internal/client/held/
 internal/client/hostjoin/
 internal/client/hosts/
@@ -38,6 +39,7 @@ internal/client/keys/
 internal/client/local/
 internal/client/localstate/
 internal/client/login/
+internal/client/loopback/
 internal/client/machine/
 internal/client/notify/
 internal/client/ownerchange/
